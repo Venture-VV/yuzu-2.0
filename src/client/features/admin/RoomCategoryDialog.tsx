@@ -1,4 +1,4 @@
-// 后台「空间台账 → 房态房型」的新建、修改一个房型（从 RoomCategoriesCard 拆出来，店主 2026-12-10 加「大类」「板块」）：
+// 后台「房间 → 房型与房价」的新建、修改一个房型（从 RoomCategoriesCard 拆出来，店主 2026-12-10 加「大类」「板块」）：
 // 名称、大类（同一个大类的房型在房态页上合成一个页签）、板块（康美养生 / 休闲娱乐，客房一律康美养生；没单独设过、房间按业态分在两边的
 // 多一个「按业态分」照旧）、是哪一类房间、管哪几种业态、房间编号开头字母、排序、启用或停用。保存前页面先核对，服务端再核对一遍。
 
@@ -23,8 +23,6 @@ import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Button, Field, Input, Notice } from '../../components/ui';
 
-type DeptChoice = RoomDepartment | 'auto';
-
 export interface CategoryPreset {
   name?: string;
   source?: RoomSource;
@@ -32,7 +30,8 @@ export interface CategoryPreset {
   groupName?: string;
   department?: RoomDepartment;
 }
-const DEPT_CHOICES: DeptChoice[] = ['kangmei', 'leisure', 'auto'];
+// 店主 2026-12-15（FJ20）：板块只看房型上设的，不再有「按业态分」
+const DEPT_CHOICES: RoomDepartment[] = ['kangmei', 'leisure'];
 
 /** 大类可以点选的：别的房型写过的大类、别的房型的名字（把它当大类，例如按摩中式房的大类选「按摩房」） */
 function groupChoices(admin: RoomCategoriesAdmin, self: number | null): string[] {
@@ -60,9 +59,9 @@ export function CategoryDialog({
   const [source, setSource] = useState<RoomSource>(category?.source ?? preset?.source ?? 'service');
   const [types, setTypes] = useState<string[]>(category?.businessTypes ?? preset?.businessTypes ?? []);
   const [group, setGroup] = useState(category?.groupName ?? preset?.groupName ?? '');
-  // 板块：设过的照设的；没设的照现在的样子（房间分在两边的给「按业态分」）；新建的没点过就按业态猜（都在休闲娱乐清单里的归休闲娱乐）
+  // 板块：设过的照设的；没设的照现在列在哪一页（房间分在两边的、新建的没点过的按业态猜），保存时定下来（FJ20）
   const placed = category ? admin.placement.find((p) => p.id === category.id)?.department : undefined;
-  const [dept, setDept] = useState<DeptChoice | null>(category ? (category.department ?? (placed === 'split' ? 'auto' : (placed ?? 'kangmei'))) : (preset?.department ?? null));
+  const [dept, setDept] = useState<RoomDepartment | null>(category ? (category.department ?? (placed === 'kangmei' || placed === 'leisure' ? placed : null)) : (preset?.department ?? null));
   const guessed: RoomDepartment = types.some((t) => admin.leisureTypes.includes(t)) ? 'leisure' : 'kangmei';
   const department = dept ?? guessed;
   const [extra, setExtra] = useState('');
@@ -103,7 +102,7 @@ export function CategoryDialog({
       codePrefix: codePrefix.trim(),
       groupName: group.trim() === name.trim() ? '' : group.trim(),
       // 客房一律在康美养生，不单独设
-      department: source === 'hotel' || department === 'auto' ? null : department,
+      department: source === 'hotel' ? null : department,
       ...(category ? { version: category.version } : {}),
     };
     try {
@@ -122,7 +121,7 @@ export function CategoryDialog({
       onClose={busy ? () => {} : onClose}
       width="max-w-2xl"
       title={category ? `修改房型 · ${category.name}` : '新建房型'}
-      description="名称、大类、板块、是哪一类房间、管哪几种业态（一种业态只归一个在用的房型）、房间编号开头字母、排序、启用或停用。"
+      description="名称、大类、板块、种类、管哪几种业态（一种业态只归一个在用的房型）、房间编号开头字母、排序、启用或停用。"
       footer={
         <>
           {problem && <span className="mr-auto self-center text-[13px] text-clay">{problem}</span>}
@@ -161,9 +160,18 @@ export function CategoryDialog({
               ))}
             </datalist>
           </Field>
-          <Field label="板块" hint={source === 'hotel' ? '客房在康美养生' : '这个房型的房间在哪一页列（侧栏「康美养生」或「休闲娱乐」）；只是在哪一页看，房间与单据都不动'}>
+          <Field
+            label="板块"
+            hint={
+              source === 'hotel'
+                ? '客房在康美养生'
+                : category && category.department === null
+                  ? `以前没单独设（${placed === 'split' ? '房间按业态分在两个板块' : '按业态分'}），保存时按选的定下来；房间与单据都不动`
+                  : '这个房型的房间在哪一页列（侧栏「康美养生」或「休闲娱乐」）；只是在哪一页看，房间与单据都不动'
+            }
+          >
             <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="板块" data-testid="room-category-dept">
-              {(placed === 'split' || category?.department === null ? DEPT_CHOICES : DEPT_CHOICES.filter((d) => d !== 'auto')).map((d) => (
+              {DEPT_CHOICES.map((d) => (
                 <button
                   key={d}
                   type="button"
@@ -177,14 +185,14 @@ export function CategoryDialog({
                   )}
                   data-testid={`room-category-dept-${d}`}
                 >
-                  {d === 'auto' ? (placed === 'split' ? '按业态分（现在两个板块都有）' : '按业态分') : DEPARTMENT_NAMES[d]}
+                  {DEPARTMENT_NAMES[d]}
                 </button>
               ))}
             </div>
           </Field>
         </div>
-        <Field label="是哪一类房间">
-          <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="是哪一类房间">
+        <Field label="种类（决定门店里怎么开房）" hint={source === 'wormhole' ? '管的业态里的房间都算虫洞位；清洁时段、虫洞费照旧在「房间 → 规则」里设' : undefined}>
+          <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="种类">
             {ROOM_SOURCES.map((s) => (
               <button
                 key={s}

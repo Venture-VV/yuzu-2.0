@@ -921,7 +921,7 @@ function RoomPart({
   if (!r) {
     return status.state === 'unlinked' ? (
       <Notice tone="info" title="还没挂客房房间">
-        「客房」空间要在「后台 → 客房 → 房间」里挂接房间后才能开房（房号就是编码 {space.code}）。
+        「客房」空间要在「后台 → 房间 → 客房」里挂接房间后才能开房（房号就是编码 {space.code}）。
       </Notice>
     ) : (
       <p className="text-[13px] text-ink-3">{space.roomId ? '挂接的客房房间已停用。' : '空间台账里停用或不可售。'}</p>

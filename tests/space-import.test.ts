@@ -2,7 +2,7 @@
 //   · 两张模版照门店的表（第一行填写须知、第二行表头），按表头认出是哪一张（八列房型台账也认）；
 //   · 《房间列表》：每个房型放进房态页哪个页签（大类，TZ15）——已有的照现在的，新房型认这些房间现在在的、名字对得上的，认不出来的单独一个，
 //     可以选已有的、新建；「楼层与区域」不再问（表里写的、名字一样的照写，推测的不算，已有房间不动；原来的页面带区域选择的照旧认）；
-//     房间名称、英文名、描述写进空间；客房那几间建客房房间（房价用「客房 → 房型」里已有的，没有的写明）；
+//     房间名称、英文名、描述写进空间；客房那几间建客房房间（房价用「房间 → 客房」里已有的，没有的写明）；
 //   · 《桌台列表》：店主 2026-12-13（第三次，TZ16）起不在这里导，认出来的拒绝、写明去「餐饮 → 桌台」（七列新表的导法在 dining-tables-import.test.ts）；
 //   · 《娱乐设备》：一行一台建台位，新业态设成台位（要「系统设置」权限），区域同上，字母 O 与价目表对不上的提醒。
 // 文件内容是合成样例。
@@ -195,7 +195,7 @@ test('房间列表：房态页的页签（大类）与区域', async ({ step }) 
 });
 
 describe('房间列表：客房', () => {
-  it('客房那几间建客房房间，房价用「客房 → 房型」里同名的；没有这个房型的只建空间、写明', async () => {
+  it('客房那几间建客房房间，房价用「房间 → 客房」里同名的；没有这个房型的只建空间、写明', async () => {
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/rooms/rules', { enabled: true, checkoutMinute: 720, lateFullMinute: 1080, hourlyGraceMinutes: 15, defaultDeposit: 0 })).status).toBe(200);
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/rooms/types', { name: '合成客房', kind: 'daily', price: 59900 })).status).toBe(200);
     const csv = csvOf(ROOM_HEAD, [
@@ -205,7 +205,7 @@ describe('房间列表：客房', () => {
     ]);
     const p = await preview(csv);
     if (p.body.kind !== 'rooms') throw new Error(p.body.kind);
-    expect(p.body.notices.join('；')).toContain('「客房 → 房型」里还没有「合成客房B」');
+    expect(p.body.notices.join('；')).toContain('「房间 → 客房」里还没有「合成客房B」');
     const r = await writeRooms(csv, {
       confirmNew: ['合成客房', '合成客房B'],
       zones: [

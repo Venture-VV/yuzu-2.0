@@ -16,10 +16,12 @@ import {
 } from '../src/utils/device';
 import { loadPending, sendPending } from '../src/utils/pending';
 import {
+  buildAcceptDispatchOp,
   buildConfirmBookingOp,
   buildDeclineBookingOp,
   buildDisputeOp,
   buildRebindSubmitOp,
+  formatDispatchCountdown,
   shiftIsoDate,
   summarizeCommissionRules,
   techMobileEntryOpen,
@@ -87,6 +89,47 @@ describe('技师手机端纯函数展示辅助', () => {
     expect(lines[0]).toContain('40%');
     expect(lines[1]).toContain('¥20.00');
     expect(lines.some((l) => l.includes('1 项单项目专项提成规则'))).toBe(true);
+
+    // 2026-12-15 需求 1：两档（专业/资深）+ 按分钟板块 + 扩钟固定提成摘要
+    const v2Lines = summarizeCommissionRules({
+      calcVersion: 2,
+      base: { kind: 'fixed', perClock: { professional: 8000, premium: 10000 } },
+      designatedBonus: 0,
+      callBonus: 3000,
+      items: {},
+      perMinute: {
+        boards: [{ key: 'spa', name: 'SPA·采耳·中医', professional: 190, premium: 210 }],
+        categories: { SPA身体: 'spa' },
+        items: {},
+      },
+    });
+    expect(v2Lines[0]).toContain('SPA·采耳·中医');
+    expect(v2Lines[0]).toContain('专业 ¥1.90/分');
+    expect(v2Lines[1]).toContain('扩钟提成：每钟另加 ¥30.00');
+    expect(v2Lines[2]).toContain('专业 ¥80.00 / 资深 ¥100.00');
+
+    // 历史按分钟规则（未带 calcVersion: 2）不展示扩钟固定加价
+    const legacyPerMin = summarizeCommissionRules({
+      base: { kind: 'fixed', perClock: { professional: 8000, premium: 10000 } },
+      designatedBonus: 0,
+      callBonus: 3000,
+      items: {},
+      perMinute: {
+        boards: [{ key: 'spa', name: 'SPA·采耳·中医', professional: 190, premium: 210 }],
+        categories: {},
+        items: {},
+      },
+    });
+    expect(legacyPerMin.some((l) => l.includes('扩钟提成'))).toBe(false);
+  });
+
+  it('开房派单 5 分钟倒计时纯函数格式化与过期判定', () => {
+    const baseMs = Date.parse('2026-12-15T06:00:00.000Z');
+    const deadline = '2026-12-15T06:05:00.000Z';
+    expect(formatDispatchCountdown(deadline, baseMs)).toEqual({ leftSeconds: 300, text: '05:00', expired: false });
+    expect(formatDispatchCountdown(deadline, baseMs + 255000)).toEqual({ leftSeconds: 45, text: '00:45', expired: false });
+    expect(formatDispatchCountdown(deadline, baseMs + 300000)).toEqual({ leftSeconds: 0, text: '00:00', expired: true });
+    expect(formatDispatchCountdown(deadline, baseMs + 310000)).toEqual({ leftSeconds: 0, text: '00:00', expired: true });
   });
 });
 
@@ -160,5 +203,31 @@ describe('写操作「结果待确认」：提交前持久化与 5xx/断网/跨�
     fake.reply({ status: 200, data: { id: 77, status: 'pending' } });
     expect((await sendPending(loadPending(12, 'tech_rebind_submit')!)).status).toBe('ok');
     expect(loadPending(12, 'tech_rebind_submit')).toBeNull();
+  });
+
+  it('开房派单 5 分钟占屏接钟：5xx/设备门禁保留原编号原样重提，超时 409 明确拒绝或 200 成功后清除', async () => {
+    const devKey = ensureDeviceKey();
+    const acceptOp = buildAcceptDispatchOp(12, { sessionId: 801, sessionNo: 'ZD-801', itemName: '芳香理疗', roomCode: 'S301' }, 'k-accept-1');
+    fake.reply({ status: 503, data: { error: { code: 'BUSY', message: '门店系统正忙' } } });
+    expect((await sendPending(acceptOp)).status).toBe('unknown');
+    const saved = loadPending(12, 'tech_dispatch_accept', 801);
+    expect(saved?.key).toBe('k-accept-1');
+    expect(saved?.headers?.[HEADER_DEVICE_KEY]).toBe(devKey);
+
+    // 遇到设备门禁不误删
+    fake.reply({ status: 403, data: { error: { code: 'DEVICE_MISMATCH', message: '请用已绑定手机操作' } } });
+    expect((await sendPending(saved!)).status).toBe('unknown');
+    expect(loadPending(12, 'tech_dispatch_accept', 801)?.key).toBe('k-accept-1');
+
+    // 原样重提接钟成功 → 清除
+    fake.reply({ status: 200, data: { sessionId: 801, status: 'waiting', startDeadline: '2026-12-15T06:15:00.000Z' } });
+    expect((await sendPending(saved!)).status).toBe('ok');
+    expect(loadPending(12, 'tech_dispatch_accept', 801)).toBeNull();
+
+    // 超时 5 分钟被 409 DISPATCH_EXPIRED 拒绝 → 清除并交出拒绝原因
+    const lateOp = buildAcceptDispatchOp(12, { sessionId: 802, sessionNo: 'ZD-802', itemName: '芳香理疗', roomCode: 'S302' }, 'k-accept-2');
+    fake.reply({ status: 409, data: { error: { code: 'DISPATCH_EXPIRED', message: '派单已超过 5 分钟未接单' } } });
+    expect((await sendPending(lateOp)).status).toBe('rejected');
+    expect(loadPending(12, 'tech_dispatch_accept', 802)).toBeNull();
   });
 });

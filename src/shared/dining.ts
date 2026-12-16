@@ -680,8 +680,11 @@ export interface TableSessionBrief {
   mergedInto: number | null;
   /** 8.2.30 待催：最早一道下了单、还没出餐的菜的下单时刻（等叫的不算）；没有为 null。超过「多少分钟没出餐标红」就标待催 */
   oldestWaitingAt?: string | null;
-  /** 餐厅第 3 批：buffet 自助桌（菜不收钱、吃完清台不经收银），regular 收费台 */
-  kind?: 'regular' | 'buffet';
+  /**
+   * 餐厅第 3 批：buffet 自助桌（菜不收钱、吃完清台不经收银），regular 收费台；
+   * tag 平板手牌开的台（电子菜单第 E3 批：菜记在客人手牌上、离店一起结，桌台账单是空的，吃完 F9 清台）
+   */
+  kind?: 'regular' | 'buffet' | 'tag';
 }
 
 export interface TablesBoard {

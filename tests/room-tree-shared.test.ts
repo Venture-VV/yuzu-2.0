@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { test } from './steps';
+import { EMPTY_HOTEL_LINK } from '../src/shared/room-hotel-link';
 import { DEFAULT_ROOM_CATEGORIES, defaultCategoriesWithout, type RoomCategoriesAdmin, type RoomCategory } from '../src/shared/room-center';
 import { buildRoomTree, categoriesFor, filterRoomTree, roomTreePath, tableTypeChoices, tableTypeProblem, visibleRoomTree, type RoomTreeNode, type TreeSpace } from '../src/shared/room-tree';
 
@@ -18,6 +19,7 @@ const cat = (id: number, name: string, patch: Partial<RoomCategory> = {}): RoomC
   codePrefix: null,
   groupName: '',
   department: null,
+  hotelRoomTypeId: null,
   ...patch,
 });
 const sp = (spaceId: number, code: string, businessType: string, patch: Partial<TreeSpace> = {}): TreeSpace => ({
@@ -83,7 +85,10 @@ const admin: RoomCategoriesAdmin = {
   leisureTypes: ['派对房'],
   tableTypes: ['台球', '足球'],
   itemCategories: {},
+  itemPreferred: {},
   itemCategoryOptions: [],
+  feePlans: [],
+  hotel: EMPTY_HOTEL_LINK,
 };
 
 /** 树摊平成「层级 + 标识」好比对 */
@@ -101,7 +106,7 @@ test('buildRoomTree', async ({ step }) => {
       '      space:13 0',
       '  cat:3 1',
       '    space:14 0',
-      // 客房的房间在「客房 → 房间」，这里不列
+      // 客房的房间在「房间 → 客房」，这里不列
       '  cat:5 3',
       'dept:leisure 3',
       '  cat:4 1',

@@ -2,7 +2,7 @@
  * 前端线第二波：房态新版（RoomDeskPage）用到的、不带界面的小工具。
  * 规矩都是柚子现有的（看板字段见 src/shared/room-center.ts），这里只做页面上的挑选与写法。
  */
-import { categoryIdOfKey, itemFitsRoom, itemNotFitText, type ItemFit, type RoomWaitView } from '@shared/room-waits';
+import { categoryIdOfKey, itemFitsRoom, itemNotFitText, roomFitLevel, type ItemFit, type RoomWaitView } from '@shared/room-waits';
 import { tierPrice, type PriceTier } from '@shared/catalog';
 import type { BoardTechnician } from '@shared/clockroom';
 import { TAG_CODE_PATTERN, normalizeTagCode } from '@shared/frontdesk';
@@ -138,8 +138,16 @@ export const HOTEL_KEYS_HINT = '客房能办：回车入住，F6 退房，F10 �
 /** 能安排项目、而且现在空着的（已预订的也能排，照柚子现在的规矩） */
 export const canHost = (r: RoomCard) => isServiceRoom(r) && (r.status === 'free' || r.status === 'booked');
 
-type FitRoom = Pick<RoomCard, 'spaceId' | 'categoryKey' | 'itemCategories'>;
-const slotOf = (r: FitRoom & { spaceId: number }) => ({ spaceId: r.spaceId, categoryId: categoryIdOfKey(r.categoryKey), itemCategories: r.itemCategories ?? null });
+type FitRoom = Pick<RoomCard, 'spaceId' | 'categoryKey' | 'itemCategories'> & Partial<Pick<RoomCard, 'preferredCategories'>>;
+const slotOf = (r: FitRoom & { spaceId: number }) => ({
+  spaceId: r.spaceId,
+  categoryId: categoryIdOfKey(r.categoryKey),
+  itemCategories: r.itemCategories ?? null,
+  preferredCategories: r.preferredCategories ?? [],
+});
+
+/** 店主 2026-12-15（FJ35）：这间房的房型把这个项目设成了「首选」（「房间 → 项目与房间」）；没选项目、不能做的为 false */
+export const prefersItem = (item: ItemFit | null, r: FitRoom) => !!item && r.spaceId !== null && roomFitLevel(item, slotOf({ ...r, spaceId: r.spaceId })) === 'preferred';
 
 /**
  * 这个项目能不能在这间房做（与服务端同一个判断）：项目配了可用房型、房间的只在这些房间做（1206-05）；

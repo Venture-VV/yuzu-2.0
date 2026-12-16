@@ -1,4 +1,4 @@
-// 后台「空间台账 → 房态房型」的树（店主 2026-12-10，docs/CRM_ROOM_FLOW.md 第 22 节）：从 GET /api/admin/room-categories 搭出来，
+// 后台「房间 → 房型与房价」的树（店主 2026-12-10，docs/CRM_ROOM_FLOW.md 第 22 节）：从 GET /api/admin/room-categories 搭出来，
 // 页面与单元用例共用。板块（康美养生 / 休闲娱乐）→ 大类（两个以上房型同一个大类才有这一层，与房态页页签一致）→ 房型 → 房间；
 // 休闲娱乐下另有「台位 → 业态 → 台位」（PS5、台球、乒乓球……不归房型）；有空间却没归到房型的、停用的房型各一个顶层节点。
 // 房型列在哪个板块照原来卡片的分法：房间都在一边的列那一边，按业态分在两边的（没单独设板块）列在房型本身算的那一栏。
@@ -46,7 +46,7 @@ export function buildRoomTree(d: RoomCategoriesAdmin): RoomTreeNode[] {
     id: `cat:${c.id}`,
     label: c.name,
     count: roomsOf(c),
-    // 客房的卡片来自「客房 → 房间」，这里不列
+    // 客房的卡片来自「房间 → 客房」，这里不列
     children:
       c.source === 'hotel'
         ? []
@@ -158,7 +158,7 @@ export function tableTypeChoices(d: RoomCategoriesAdmin): { type: string; spaces
   }));
 }
 
-/** 这间房能归到的房型：在用、不是客房那一类、来源与它的业态对得上 */
+/** 这间房能归到的房型：在用、不是客房那一类、来源与它的业态对得上；虫洞房型只列管着它这种业态的（别的业态归进去门店里不按虫洞开，服务端同样拒绝） */
 export function categoriesFor(d: RoomCategoriesAdmin, s: TreeSpace): RoomCategory[] {
-  return d.categories.filter((c) => c.active && c.source !== 'hotel' && categoryProblem(c.source, [s.businessType]) === null);
+  return d.categories.filter((c) => c.active && c.source !== 'hotel' && categoryProblem(c.source, [s.businessType]) === null && (c.source !== 'wormhole' || c.businessTypes.includes(s.businessType)));
 }

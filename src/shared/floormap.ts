@@ -36,7 +36,7 @@ export const FLOOR_MAP_LEGEND: Record<FloorMapState, FloorMapLegendItem> = {
   serving: { label: '服务中', fill: ROOM_COLORS.in_use.map, stroke: ROOM_COLORS.in_use.ink, hint: '技师房有技师在钟上' },
   dirty: { label: '待打扫', fill: ROOM_COLORS.dirty.map, stroke: ROOM_COLORS.dirty.ink, hint: '客房退房后还没打扫' },
   maintenance: { label: '维修', fill: ROOM_COLORS.maintenance.map, stroke: ROOM_COLORS.maintenance.ink, hint: '客房在维修，不能入住' },
-  unlinked: { label: '未挂接', fill: '#ffffff', stroke: '#808780', hint: '「客房」空间还没挂客房房间，在「后台 → 客房 → 房间」里挂接' },
+  unlinked: { label: '未挂接', fill: '#ffffff', stroke: '#808780', hint: '「客房」空间还没挂客房房间，在「后台 → 房间 → 客房」里挂接' },
   other: { label: '其他业态', fill: '#e4dcef', stroke: '#7a6a99', hint: '没有业务单据的业态，只显示业态' },
   off: { label: '停用 / 不可售', fill: '#d9d9d5', stroke: '#9a9e97', hint: '空间台账里停用或不可售，或挂的客房房间停用' },
   missing: { label: '台账里没有', fill: '#f4f1ea', stroke: '#b9b09c', hint: '图上有这个编码、空间台账里没有：在「后台 → 空间台账」补上' },

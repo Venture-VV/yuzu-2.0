@@ -18,7 +18,7 @@ import { z } from 'zod';
 import { PRICE_TIERS, type PriceTier } from '@shared/catalog';
 import type { FrontdeskOpLookup } from '@shared/frontdesk';
 import { hostsTechnicians, roomKindOf } from '@shared/room-center';
-import { itemCategoriesOf } from '@shared/room-center-rules';
+import { itemCategoriesOf, itemPreferredOf } from '@shared/room-center-rules';
 import { itemFitsRoom, itemNotFitText, planHolds, type ItemFit, type ItemRoomOptions, type ItemRooms, type RoomSlot, type RoomWaitView } from '@shared/room-waits';
 import type { Db, Sql, Tx } from '../db';
 import { guard } from '../auth/guard';
@@ -105,7 +105,7 @@ export async function assertItemsFitRoom(tx: Tx, a: { spaceId: number; businessT
     SELECT name, category, technician_required, room_category_ids, room_space_ids FROM service_items WHERE id IN ${tx(ids)} ORDER BY id`;
   const [cats, rules] = await Promise.all([activeCategories(tx), loadRoomCenterRules(tx)]);
   const categoryId = categoryResolver(cats)(a);
-  const slot: RoomSlot = { spaceId: a.spaceId, categoryId, itemCategories: itemCategoriesOf(rules, categoryId) };
+  const slot: RoomSlot = { spaceId: a.spaceId, categoryId, itemCategories: itemCategoriesOf(rules, categoryId), preferredCategories: itemPreferredOf(rules, categoryId) };
   const bad = items.find((i) => !itemFitsRoom(fitOf(i), slot));
   if (bad) throw unprocessable('ROOM_NOT_FOR_ITEM', itemNotFitText({ ...fitOf(bad), name: bad.name }, a.label));
 }
@@ -298,7 +298,7 @@ export async function settleRoomWaits(deps: Pick<Deps, 'sql' | 'config'>, at = n
       .filter((f) => !kept.has(Number(f.space.id)) && !excluded.has(Number(f.space.id)) && freeForWait(f, usage.businessTypes, rules.wormhole.businessTypes))
       .map((f) => {
         const categoryId = categoryOf(f.space);
-        return { spaceId: Number(f.space.id), categoryId, itemCategories: itemCategoriesOf(rules, categoryId) };
+        return { spaceId: Number(f.space.id), categoryId, itemCategories: itemCategoriesOf(rules, categoryId), preferredCategories: itemPreferredOf(rules, categoryId) };
       });
     const plan = planHolds(
       waits.filter((w) => w.status === 'waiting').map((w) => ({ id: Number(w.id), rooms: fitOf(w) })),

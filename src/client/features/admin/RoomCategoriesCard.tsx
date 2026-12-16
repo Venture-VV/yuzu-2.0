@@ -1,4 +1,4 @@
-// 后台「空间台账 → 房态房型」（8.1.15 / 8.1.16，docs/ROOM_CENTER_V8115.md 第 7.4 节）：房态页按房型分页签，房型在这里配。
+// 后台「房间 → 房型与房价」（店主 2026-12-15 从「空间台账 → 房态房型」搬来，FJ1；8.1.15 / 8.1.16，docs/ROOM_CENTER_V8115.md 第 7.4 节）：房态页按房型分页签，房型在这里配。
 // 店主 2026-12-10（docs/CRM_ROOM_FLOW.md 第 22 节）改成左树右详情：板块（康美养生 / 休闲娱乐）→ 大类 → 房型 → 房间逐级看、增删查改，
 // 休闲娱乐下另有「台位 → 业态 → 台位」（PS5、台球、乒乓球、足球……按台开的，不归房型）；有空间却没归到房型的、停用的房型各一个节点。
 // 树按 GET /api/admin/room-categories 搭（@shared/room-tree，与单元用例共用）；右边的详情与写入在 RoomTreePanels：
@@ -29,7 +29,8 @@ import { CategoryDialog } from './RoomCategoryDialog';
 import { RoomCountDialog } from './RoomCountDialog';
 import { RoomNamesDialog } from './RoomNamesDialog';
 import { OrderSwitchDialog } from './RoomOrderSwitchDialog';
-import { ItemCategoriesDialog } from './RoomItemCategoriesDialog';
+import { FeePlanDialog } from './RoomFeePlanDialog';
+import { HotelTypeDialog } from './RoomHotelBlock';
 import { ChildList, countText, NodeDetail, RecodeDialog, secondaryText, type TreeDialog, type TreeSaved } from './RoomTreePanels';
 import { SpaceDialog } from './SpacesSection';
 import { SpaceLedgerBar } from './SpaceLedgerBar';
@@ -213,7 +214,7 @@ export function RoomCategoriesCard() {
   return (
     <Card className="space-y-4 p-5" data-testid="room-categories">
       <div className="flex flex-wrap items-center gap-3">
-        <SectionTitle className="flex-1">房态房型</SectionTitle>
+        <SectionTitle className="flex-1">房型与房间</SectionTitle>
         <Button variant="secondary" icon={<Plus className="size-4" />} className="h-11" onClick={() => setDialog({ kind: 'space-new' })} disabled={!ledger.data} data-testid="spaces-new">
           新建空间
         </Button>
@@ -296,7 +297,7 @@ export function RoomCategoriesCard() {
             {shown.length === 0 ? (
               <p className="px-3 py-6 text-center text-[13px] text-ink-3">没有对得上「{query.trim()}」的</p>
             ) : (
-              <ul role="tree" aria-label="房态房型" onKeyDown={onTreeKey}>
+              <ul role="tree" aria-label="房型与房间" onKeyDown={onTreeKey}>
                 <TreeBranch
                   nodes={shown}
                   level={1}
@@ -322,7 +323,7 @@ export function RoomCategoriesCard() {
           ) : (
             <section className="space-y-4" data-testid="room-tree-detail">
               <p className="text-[13px] text-ink-2">点左边的一项看详情、改；或从这里进去。</p>
-              <ChildList title="房态房型" nodes={tree} onSelect={reveal} empty="还没有房型" />
+              <ChildList title="房型与房间" nodes={tree} onSelect={reveal} empty="还没有房型" />
             </section>
           )}
         </div>
@@ -341,13 +342,18 @@ export function RoomCategoriesCard() {
           }}
         />
       )}
-      {dialog?.kind === 'count' && <RoomCountDialog category={dialog.target} noun={dialog.noun} counts={new Map(d.businessTypes.map((x) => [x.type, x.spaces]))} onClose={close} />}
+      {dialog?.kind === 'count' && (
+        <RoomCountDialog category={dialog.target} noun={dialog.noun} hotelCategoryId={dialog.hotelCategoryId} counts={new Map(d.businessTypes.map((x) => [x.type, x.spaces]))} onClose={close} />
+      )}
+      {dialog?.kind === 'hotel-type' && d.categories.some((c) => c.id === dialog.categoryId) && (
+        <HotelTypeDialog d={d} category={d.categories.find((c) => c.id === dialog.categoryId)!} onClose={close} onSaved={saved} />
+      )}
       {dialog?.kind === 'names' && <RoomNamesDialog category={{ name: dialog.name }} spaceIds={dialog.spaceIds} onClose={close} />}
       {dialog?.kind === 'switch' && d.categories.some((c) => c.id === dialog.categoryId) && (
         <OrderSwitchDialog admin={d} category={d.categories.find((c) => c.id === dialog.categoryId)!} onClose={close} onSaved={saved} />
       )}
-      {dialog?.kind === 'items' && d.categories.some((c) => c.id === dialog.categoryId) && (
-        <ItemCategoriesDialog admin={d} category={d.categories.find((c) => c.id === dialog.categoryId)!} onClose={close} onSaved={saved} />
+      {dialog?.kind === 'fee' && d.categories.some((c) => c.id === dialog.categoryId) && (
+        <FeePlanDialog category={d.categories.find((c) => c.id === dialog.categoryId)!} plan={d.feePlans.find((p) => p.categoryId === dialog.categoryId) ?? null} onClose={close} onSaved={saved} />
       )}
       {dialog?.kind === 'space' && space && ledger.data && <SpaceDialog target={space} ledger={ledger.data} onClose={close} />}
       {dialog?.kind === 'space-new' && ledger.data && <SpaceDialog target="new" ledger={ledger.data} onClose={close} />}

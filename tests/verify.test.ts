@@ -124,7 +124,7 @@ describe('结果', () => {
     await step('一行结论：通过、没过、重试后才过（算没过）、受阻未测、不用起应用', () => {
       const base = { sha: 'abc1234', dirty: 2, seconds: 61, files: ['e2e/flows.spec.ts', 'e2e/dining.spec.ts'], check: true, left: ['e2e/a.spec.ts'] };
       expect(verifyLine({ ...base, status: 'pass', stats: { passed: 9, failed: 0, flaky: 0, skipped: 1 } })).toBe(
-        '验证（verify）：✓ 门店电脑 2 个文件（flows、dining）9 条通过、按尺寸跳过 1；改过数据之后 cli check ✓；61 秒；基于 abc1234（另有 2 个没提交的文件）；没在本机跑、交给 CI 的 1 个文件',
+        '验证（verify）：✓ 门店电脑 2 个文件（flows、dining）9 条通过、跳过 1；改过数据之后 cli check ✓；61 秒；基于 abc1234（另有 2 个没提交的文件）；没在本机跑、交给 CI 的 1 个文件',
       );
       const failed = verifyLine({ ...base, dirty: 0, left: [], status: 'fail', check: false, stats: { passed: 7, failed: 1, flaky: 1, skipped: 0 } });
       expect(failed).toContain('✗');

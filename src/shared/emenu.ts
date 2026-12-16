@@ -549,6 +549,8 @@ export interface EmenuTableCheck {
   guest?: EmenuGuest;
   /** 能只填桌号时：核对的那一刻（门店系统的钟，ISO）；平板只填桌号下单时原样带回 seenAt（#332）。升级前的没有 */
   checkedAt?: string;
+  /** 只填桌号时，标记核对时已结束的开台和换入、换出记录。原样随 seenAt 传回，不依赖平板时钟。 */
+  tableRevision?: string;
 }
 
 // ───────────────────────── 下单 ─────────────────────────
@@ -582,6 +584,8 @@ export interface EmenuOrderBody {
   queuedAt?: string;
   /** 只填桌号、当场发的单：核对桌号时门店系统答的 checkedAt；这之后清过台、换过台的拒绝（TABLE_TURNED_OVER，#332） */
   seenAt?: string;
+  /** 同次核对返回的桌台版本。旧平板只带 seenAt。 */
+  tableRevision?: string;
   /** 第 E3 批（MU10）：服务员这一餐选的菜单、这张桌交给客人的那一刻；旧平板不带 */
   menuId?: number;
   menuSince?: string;

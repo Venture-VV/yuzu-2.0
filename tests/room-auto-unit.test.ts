@@ -75,7 +75,7 @@ describe('自动排房：按人数挑空房', () => {
       expect(codes(two, got)).toEqual(['F103', 'F103']);
       expect(got.seats.get('r1')!.reason).toBe('3 人间，够 2 位里最小的 · 第 1、2 位排在一起');
       const one = [row(1)];
-      expect(autoArrange(one, env([R4, R3, R2, R1]), NONE).seats.get('r1')).toEqual({ room: R1, reason: '1 人间，刚好 1 位' });
+      expect(autoArrange(one, env([R4, R3, R2, R1]), NONE).seats.get('r1')).toEqual({ room: R1, reason: '1 人间，刚好 1 位', confirm: false });
     });
     await step('五位、最大四人间：先占四人间排四位，剩下一位再挑', () => {
       const rows = [1, 2, 3, 4, 5].map((n) => row(n));

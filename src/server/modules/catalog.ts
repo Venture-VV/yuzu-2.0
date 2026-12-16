@@ -88,6 +88,12 @@ const ItemInput = z
   .refine((v) => v.tiers.length > 0, '请至少填写一档价格');
 export type ItemData = z.output<typeof ItemInput>;
 
+/** 只改项目的可用房型、房间（「房间 → 项目与房间」里单个项目的例外）：两样都空 = 跟分类（照房型能做的项目） */
+const ItemRoomsInput = z.object({
+  roomCategoryIds: z.array(z.number().int().positive()).max(MAX_ITEM_ROOMS, `可用房型最多 ${MAX_ITEM_ROOMS} 个`),
+  roomSpaceIds: z.array(z.number().int().positive()).max(MAX_ITEM_ROOMS, `可用房间最多 ${MAX_ITEM_ROOMS} 间`),
+});
+
 const ITEM_COLUMNS = (db: Db, base = false) => db`
   i.id, i.name, i.category, i.price, i.duration_minutes, i.clock_kind, i.prep_minutes, i.gender, i.strength, i.essential_oil, i.heat_therapy, i.popular,
   i.technician_required, i.room_category_ids, i.room_space_ids, i.note, i.active, i.sort_order, i.catalog_code, i.catalog_managed,
@@ -277,6 +283,24 @@ export function registerCatalogRoutes(app: FastifyInstance, { sql }: Deps) {
     await sql.begin(async (tx) => {
       await assertNotDish(tx, id);
       await updateItemTx(tx, id, i, { staffId: req.actor.id, ip: req.ip, reason: '在后台价目里修改' });
+    });
+    return loadCatalog(sql, true);
+  });
+
+  /**
+   * 店主 2026-12-15（FJ24，docs/ROOM_BILLING_1215.md 第 5 节）：项目的可用房型、房间（单个项目的例外）改到「房间 → 项目与房间」里配，
+   * 只改这两列、别的字段不带也不动。锁：这个项目一行（FOR UPDATE，与保存同一个顺序）→ 核对房型、房间是本店在用的 → 写这两列、审计
+   */
+  app.put('/api/items/:id/rooms', { preHandler: guard('catalog.manage') }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const rooms = parse(ItemRoomsInput, req.body);
+    await sql.begin(async (tx) => {
+      const [cur] = await tx<{ name: string; technicianRequired: boolean }[]>`SELECT name, technician_required FROM service_items WHERE id = ${id} FOR UPDATE`;
+      if (!cur) throw notFound('项目不存在，请刷新');
+      if (!cur.technicianRequired) throw unprocessable('ITEM_NO_ROOMS', `「${cur.name}」不要技师，不用配能在哪些房间做`);
+      await assertItemRooms(tx, rooms, id);
+      await tx`UPDATE service_items SET room_category_ids = ${rooms.roomCategoryIds}::bigint[], room_space_ids = ${rooms.roomSpaceIds}::bigint[], updated_at = now() WHERE id = ${id}`;
+      await writeAudit(tx, { staffId: req.actor.id, action: 'item_saved', targetType: 'item', targetId: id, detail: { name: cur.name, ...rooms }, ip: req.ip });
     });
     return loadCatalog(sql, true);
   });

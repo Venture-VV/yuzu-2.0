@@ -71,10 +71,11 @@ export const ADMIN_SECTIONS = {
   library: { path: '/admin/design/library', label: '素材库', perms: ['studio.edit', 'settings.manage'] },
   // UI 工作台（8.1.1，docs/WORKBENCH_V811.md；GZ4：工作台就在后台）：设计师改版面、发布、回滚；编辑器在 /studio/<界面>（整屏）
   studio: { path: '/admin/studio', label: '工作台', perms: ['studio.edit'] },
-  rooms: { path: '/admin/rooms', label: '客房', perms: ['settings.manage', 'catalog.manage'] },
+  // 房间（原「客房」，店主 2026-12-15 FJ1）：所有房间、床位、台位的房型、房价与规则都在这里；路径照旧
+  rooms: { path: '/admin/rooms', label: '房间', perms: ['settings.manage', 'catalog.manage'] },
   // 预约（v0.7.28 ③）：能约的时段、小程序预约的限制、爽约规则
   bookings: { path: '/admin/bookings', label: '预约', perms: ['settings.manage'] },
-  // 空间台账（RQ-004 第一段，v0.7.14）：店主、店总，与「客房」同一组权限
+  // 空间台账（RQ-004 第一段，v0.7.14）：店主、店总，与「房间」同一组权限；店主 2026-12-15 起只管楼层与区域、底图、实时位置（FJ1）
   spaces: { path: '/admin/spaces', label: '空间台账', perms: ['settings.manage', 'catalog.manage'] },
   // 对客导览（8.0.19）：原来是空间台账里的一个页签，是对客的内容（区域色块、设施图标、大屏轮播），单列出来；权限与空间台账相同
   guide: { path: '/admin/guide', label: '对客导览', perms: ['settings.manage', 'catalog.manage'] },
@@ -249,7 +250,7 @@ export const RULE_GROUPS = {
   technicians: '技师',
   dining: '餐饮',
   emenu: '点餐系统（平板电子菜单）',
-  rooms: '客房',
+  rooms: '房间',
   bookings: '预约',
   floormap: '平面图与导览',
   locations: '实时位置',

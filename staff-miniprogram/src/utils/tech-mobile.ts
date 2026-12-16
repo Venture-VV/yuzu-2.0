@@ -9,6 +9,7 @@ import type {
   TechMobileCommissionPeriod,
   TechMobileCommissionView,
   TechMobileDashboard,
+  TechMobilePendingDispatch,
   TechMobileRebindRow,
   TechMobileReminderItem,
   TechMobileSessionItem,
@@ -113,25 +114,43 @@ export function yuanText(cents: number | null | undefined): string {
   return `¥${yuan(cents)}`;
 }
 
-/** 概括当前门店生效的提成规则（给手机端「提成规则」卡片展示，只读） */
+/** 概括当前门店生效的提成规则（给手机端「提成规则」卡片展示，只读；同步两档专业/资深与扩钟固定提成） */
 export function summarizeCommissionRules(rules: CommissionRules): string[] {
   const lines: string[] = [];
-  if (rules.base.kind === 'percent') {
-    lines.push(`基础提成：项目实收的 ${(rules.base.rateBp / 100).toFixed(1).replace(/\.0$/, '')}%`);
-  } else {
-    const parts = [
-      rules.base.perClock.standard ? `普通 ¥${yuan(rules.base.perClock.standard)}` : '',
-      rules.base.perClock.professional ? `专业 ¥${yuan(rules.base.perClock.professional)}` : '',
-      rules.base.perClock.premium ? `资深 ¥${yuan(rules.base.perClock.premium)}` : '',
-    ].filter(Boolean);
-    lines.push(`基础提成：按档固定（${parts.join(' / ') || '按门店规则'}）`);
-  }
-  if (rules.designatedBonus > 0) {
-    lines.push(`点钟奖励：每单加 ¥${yuan(rules.designatedBonus)}`);
-  }
-  if (rules.perMinute && rules.perMinute.boards.length > 0) {
-    const names = rules.perMinute.boards.map((b) => `${b.name}（专业 ¥${yuan(b.professional)}/分 · 资深 ¥${yuan(b.premium)}/分）`).join('；');
+  const isV2 = (rules.calcVersion ?? 1) >= 2;
+  const callBonus = typeof rules.callBonus === 'number' && rules.callBonus > 0 ? rules.callBonus : 0;
+  const hasPerMinute = !!(rules.perMinute && rules.perMinute.boards.length > 0);
+
+  if (hasPerMinute && rules.perMinute) {
+    const names = rules.perMinute.boards
+      .map((b) => (b.professional === b.premium ? `${b.name}（¥${yuan(b.professional)}/分）` : `${b.name}（专业 ¥${yuan(b.professional)}/分 · 资深 ¥${yuan(b.premium)}/分）`))
+      .join('；');
     lines.push(`按分钟板块提成：${names}`);
+    if (isV2 && callBonus > 0) {
+      lines.push(`扩钟提成：每钟另加 ¥${yuan(callBonus)}（结账后需在「扩钟提成」页确认金额）`);
+    }
+    if (rules.base.kind === 'fixed') {
+      const parts = [
+        rules.base.perClock.professional !== undefined ? `专业 ¥${yuan(rules.base.perClock.professional)}` : '',
+        rules.base.perClock.premium !== undefined ? `资深 ¥${yuan(rules.base.perClock.premium)}` : '',
+      ].filter(Boolean);
+      if (parts.length > 0) lines.push(`未归板块兜底（两档固定）：${parts.join(' / ')}`);
+    }
+  } else {
+    if (rules.base.kind === 'percent') {
+      lines.push(`基础提成：项目实收的 ${(rules.base.rateBp / 100).toFixed(1).replace(/\.0$/, '')}%`);
+    } else {
+      const pro = rules.base.perClock.professional ?? rules.base.perClock.standard;
+      const prem = rules.base.perClock.premium;
+      const parts = [pro !== undefined ? `专业 ¥${yuan(pro)}` : '', prem !== undefined ? `资深 ¥${yuan(prem)}` : ''].filter(Boolean);
+      lines.push(`基础提成（两档固定）：${parts.join(' / ') || '按门店规则'}`);
+    }
+    if (rules.designatedBonus > 0) {
+      lines.push(`点钟奖励：每单加 ¥${yuan(rules.designatedBonus)}`);
+    }
+    if (callBonus > 0) {
+      lines.push(`扩钟提成：每钟另加 ¥${yuan(callBonus)}`);
+    }
   }
   const itemCount = Object.keys(rules.items || {}).length;
   if (itemCount > 0) {
@@ -141,9 +160,35 @@ export function summarizeCommissionRules(rules: CommissionRules): string[] {
   return lines;
 }
 
+/** 计算开房派单 5 分钟接钟剩余倒计时（MM:SS） */
+export function formatDispatchCountdown(deadlineIso: string, nowMs = Date.now()): { leftSeconds: number; text: string; expired: boolean } {
+  const targetMs = Date.parse(deadlineIso);
+  if (!isFinite(targetMs)) return { leftSeconds: 0, text: '00:00', expired: true };
+  const leftSeconds = Math.max(0, Math.ceil((targetMs - nowMs) / 1000));
+  const mins = Math.floor(leftSeconds / 60);
+  const secs = leftSeconds % 60;
+  return {
+    leftSeconds,
+    text: `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`,
+    expired: leftSeconds <= 0,
+  };
+}
+
+/** 紧急接钟长震动（静默容错，真机触发物理马达震动） */
+export function vibrateUrgent(): void {
+  try {
+    wx.vibrateLong({ fail: () => {} });
+  } catch {
+    // 模拟器或不支持震动的环境跳过
+  }
+}
+
 // ── API 读取封装（全部自动附带一人一机设备请求头） ──
 
 export const loadTechMobileHome = () => call<TechMobileDashboard>('GET', '/tech-mobile/home', undefined, deviceHeaders());
+
+export const loadPendingDispatches = () =>
+  call<{ serverTime: string; dispatches: TechMobilePendingDispatch[] }>('GET', '/tech-mobile/dispatches/pending', undefined, deviceHeaders());
 
 export const loadMyBookings = (filter: 'all' | 'pending' | 'confirmed' | 'declined' = 'all') =>
   call<{ bookings: TechMobileBookingItem[] }>('GET', `/tech-mobile/bookings?filter=${filter}`, undefined, deviceHeaders());
@@ -214,6 +259,25 @@ export function buildDeclineBookingOp(
     headers: deviceHeaders(),
     at: Date.now(),
     label: `婉拒预约 ${booking.bookingNo}（${reason.slice(0, 10)}）`,
+  };
+}
+
+export function buildAcceptDispatchOp(
+  staffId: number,
+  dispatch: { sessionId: number; sessionNo: string; itemName: string; roomCode: string | null },
+  clientKey = uuid(),
+): PendingOp {
+  const room = dispatch.roomCode ? `${dispatch.roomCode} 房 · ` : '';
+  return {
+    staffId,
+    kind: 'tech_dispatch_accept',
+    ref: dispatch.sessionId,
+    key: clientKey,
+    path: `/tech-mobile/dispatches/${dispatch.sessionId}/accept`,
+    body: { clientKey },
+    headers: deviceHeaders(),
+    at: Date.now(),
+    label: `立即接钟 ${room}${dispatch.itemName}（${dispatch.sessionNo}）`,
   };
 }
 

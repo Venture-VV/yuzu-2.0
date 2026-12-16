@@ -25,6 +25,8 @@ export interface RoomSlot {
   spaceId: number;
   categoryId: number | null;
   itemCategories: readonly string[] | null;
+  /** 店主 2026-12-15（FJ35）：这个房型首选的项目分类（「房间 → 项目与房间」设的）；没设为空或不带 */
+  preferredCategories?: readonly string[];
 }
 
 /** 项目限定了房间（配了房型或房间） */
@@ -40,11 +42,21 @@ export const roomTypeAllows = (list: readonly string[] | null, i: Pick<ItemFit, 
 export const itemFitsRoom = (i: ItemFit, r: RoomSlot) =>
   itemRoomLimited(i) ? i.roomSpaceIds.includes(r.spaceId) || (r.categoryId !== null && i.roomCategoryIds.includes(r.categoryId)) : roomTypeAllows(r.itemCategories, i);
 
+/** 一间房对一个项目：首选 / 能做 / 不能做（「房间 → 项目与房间」那张表的一格；店主 2026-12-15 FJ24、FJ35） */
+export type RoomFitLevel = 'preferred' | 'ok' | 'no';
+
+/** 首选：能做、房型把这个项目的分类设成了首选 */
+export const roomFitLevel = (i: ItemFit, r: RoomSlot): RoomFitLevel =>
+  !itemFitsRoom(i, r) ? 'no' : i.technicianRequired && (r.preferredCategories ?? []).includes(i.category.trim()) ? 'preferred' : 'ok';
+
+/** 表上一格的意思（后台、页面提示同一套字） */
+export const ROOM_FIT_LABELS: Record<RoomFitLevel, string> = { preferred: '首选', ok: '能做', no: '不能做' };
+
 /** 不能做时说的那一句（服务端拒绝、页面提示同一句） */
 export const itemNotFitText = (i: ItemFit & { name: string }, roomLabel: string) =>
   itemRoomLimited(i)
-    ? `「${i.name}」只在配好的房型、房间里做，${roomLabel} 不在里面：请换一间（项目的可用房间在后台「价目与套餐 → 消费项目」里配）`
-    : `「${i.name}」是「${i.category.trim() || '没分类'}」的项目，${roomLabel} 不做这一类：请换一间能做的（房型能做哪几类在后台「空间台账 → 房型」里配）`;
+    ? `「${i.name}」只在配好的房型、房间里做，${roomLabel} 不在里面：请换一间（项目的可用房间在后台「房间 → 项目与房间」里配）`
+    : `「${i.name}」是「${i.category.trim() || '没分类'}」的项目，${roomLabel} 不做这一类：请换一间能做的（房型能做哪几类在后台「房间 → 项目与房间」里配）`;
 
 /**
  * 「按店主说的填好」（需求 4，店主 2026-12-15）：按房型的名称与业态、照店里现有的项目分类给一份建议，后台核对后保存（待确认 RF82）——
@@ -103,14 +115,15 @@ export interface WaitSlot {
 }
 
 /**
- * 空出来的房间按排队先后留（每分钟的扫描、清洁完成与下钟之后各算一次）：排在前面的先挑，挑空房里排在前面的第一间能做的；
- * 一间房只留给一位，一位只留一间。waits 按排队先后、free 按房号给（调用方排好）。返回 [排队编号, 空间编号]
+ * 空出来的房间按排队先后留（每分钟的扫描、清洁完成与下钟之后各算一次）：排在前面的先挑，挑空房里排在前面的第一间首选的房型（FJ35），
+ * 没有首选的空着再挑第一间能做的；一间房只留给一位，一位只留一间。waits 按排队先后、free 按房号给（调用方排好）。返回 [排队编号, 空间编号]
  */
 export function planHolds(waits: readonly WaitSlot[], free: readonly RoomSlot[]): [number, number][] {
   const taken = new Set<number>();
   const out: [number, number][] = [];
   for (const w of waits) {
-    const room = free.find((r) => !taken.has(r.spaceId) && itemFitsRoom(w.rooms, r));
+    const open = free.filter((r) => !taken.has(r.spaceId));
+    const room = open.find((r) => roomFitLevel(w.rooms, r) === 'preferred') ?? open.find((r) => itemFitsRoom(w.rooms, r));
     if (!room) continue;
     taken.add(room.spaceId);
     out.push([w.id, room.spaceId]);

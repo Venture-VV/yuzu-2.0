@@ -15,7 +15,7 @@ import type { LevelView } from '../../utils/academy';
 import { levelView, loadAcademyMe } from '../../utils/academy';
 import { largeTextOn, loadPrefs, savePrefs } from '../../utils/prefs';
 import { logout, refreshMe, watchMe } from '../../utils/session';
-import { checkMiniProgramUpdate } from '../../utils/version';
+import { checkMiniProgramUpdate, displayAppVersion } from '../../utils/version';
 
 let unwatch: (() => void) | null = null;
 let acGen = 0;
@@ -119,7 +119,7 @@ Page({
       subtitle: [me.staff.positionTitle, me.store.name].filter(Boolean).join(' · '),
       largeText: largeTextOn(),
       vibrate: prefs.vibrate,
-      appVersion: appVersion() || '开发版',
+      appVersion: displayAppVersion(appVersion(), me.build.version),
       serverVersion: versionText(me.build.version, me.build.commit),
       tag: instanceTag(me.build.instance),
     });

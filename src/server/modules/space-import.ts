@@ -31,8 +31,7 @@ import {
   type RoomTabOption,
   type SpaceTabGroup,
 } from '@shared/space-import';
-import { isLobbyBusinessType, looksNotLobby } from '@shared/room-center';
-import { MAX_BUSINESS_TYPE, ROOM_BUSINESS_TYPE, SPACE_BUSINESS_TYPES, TECHNICIAN_BUSINESS_TYPES } from '@shared/spaces';
+import { ROOM_BUSINESS_TYPE } from '@shared/spaces';
 import type { Db } from '../db';
 import { guardAny } from '../auth/guard';
 import type { Actor, Deps } from '../lib/context';
@@ -42,13 +41,14 @@ import { listTemplate } from '../lib/list-template';
 import { readSheet, type Sheet } from '../lib/sheet-read';
 import { currentStoreId } from '../lib/store-context';
 import { parse } from '../lib/validate';
-import { applyRoomTypeImport, plan as planLedger, planRows, previewOfPlan, type Plan, type State } from './room-types';
+import { applyRoomTypeImport, businessTypeOfList, plan as planLedger, planRows, previewOfPlan, type Plan } from './room-types';
 import { syncHotelRoomsFromImport } from './room-hotel-sync';
 import { loadRoomRules } from './rooms';
 import { loadRoomCenterRules } from './room-center-fees';
 import { applyTabChoices, tabGroupsOf, tabOptionsOf, type TabChoices } from './space-import-tabs';
 import { createChosenZones, loadFloorsZones, newZoneKey, nextZoneOf, resolveArea, zoneGroupsOf, zoneTargetsOf, type FloorRow, type ZoneChoices } from './space-import-zones';
 import { previewDevices, registerDeviceImportRoutes } from './space-device-import';
+import { placeImportedHotelRooms, planRoomPrices } from './room-price-sheet';
 
 const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
@@ -71,30 +71,11 @@ export function readSpaceSheet(f: { csv?: string; xlsxBase64?: string }): { shee
   if (spaceImportKindOf(sheet.header) === null && isTableListHeader(sheet.header))
     throw unprocessable('IMPORT_KIND_TABLES', '这是《桌台列表》：桌台在「餐饮 → 桌台」点「批量导入」导（下载模板、预览、两种写入方式都在那里），空间台账只导房间与娱乐设备');
   const kind = spaceImportKindOf(sheet.header) ?? (isLedgerHeader(sheet.header) ? 'ledger' : null);
-  if (!kind) throw unprocessable('IMPORT_KIND', '认不出是哪一张表：请用「下载模版」的《房间列表》，或《娱乐设备》（第一行填写须知、第二行表头），也认八列的房型台账');
+  if (!kind) throw unprocessable('IMPORT_KIND', '认不出是哪一张表：请用「导出《房间与房价》」那一份，或「下载模版」的《房间列表》、《娱乐设备》（第一行填写须知、第二行表头），也认八列的房型台账');
   return { sheet, kind };
 }
 
 // ───────────────────────── 房间列表 → 房型与房间 ─────────────────────────
-
-/** 新房间的业态（TZ7）：这个房型已有房间的照它们，名字里含常用业态的用它（取最长的），否则名字去掉「房」 */
-function businessTypeOfList(row: RoomTypeRow, state: State): string {
-  const cat = state.all.find((c) => c.name.toLowerCase() === row.name.toLowerCase());
-  // 店主 2026-12-15 需求 3：房型名带电竞、虫洞、娱乐这类字眼的不照着休息大厅（以前导错成休息大厅的房间不再往下传）
-  const fits = (t: string) => !(looksNotLobby(row.name) && isLobbyBusinessType(t));
-  if (cat) {
-    const mine = state.rooms
-      .filter((r) => r.active && state.typeOf(r)?.id === cat.id)
-      .map((r) => r.businessType)
-      .filter(fits);
-    if (mine.length) return mine.sort((a, b) => mine.filter((x) => x === b).length - mine.filter((x) => x === a).length)[0]!;
-    if (cat.businessTypes[0] && fits(cat.businessTypes[0])) return cat.businessTypes[0];
-  }
-  const upper = row.name.toUpperCase();
-  const known = [...new Set<string>([...SPACE_BUSINESS_TYPES, ...TECHNICIAN_BUSINESS_TYPES])];
-  const hit = known.filter((t) => upper.includes(t.toUpperCase())).sort((a, b) => b.length - a.length)[0];
-  return hit ?? [...(row.name.replace(/(包房|房间|房|间)$/, '') || row.name)].slice(0, MAX_BUSINESS_TYPE).join('');
-}
 
 type RoomListPlan = Plan & { tabGroups: SpaceTabGroup[]; tabOptions: RoomTabOption[]; notices: string[] };
 
@@ -207,7 +188,7 @@ export async function planRoomList(db: Db, sheet: Sheet, choices: { zones?: Zone
     }
   }
 
-  // 客房那几间（业态「客房」）：「客房 → 房型」里没有同名房型、又还没有客房房间的，导入时只建空间（TZ5）
+  // 客房那几间（业态「客房」）：「房间 → 客房」里没有同名房型、又还没有客房房间的，导入时只建空间（TZ5）
   const notices: string[] = [];
   const hotelLines = p.rows.flatMap((row) => row.rooms.filter((x) => (state.roomOf(x.code)?.businessType ?? row.businessType) === ROOM_BUSINESS_TYPE).map((x) => ({ code: x.code, type: row.name })));
   if (hotelLines.length) {
@@ -219,10 +200,10 @@ export async function planRoomList(db: Db, sheet: Sheet, choices: { zones?: Zone
       const lacking = hotelLines.filter((h) => !hotelTypes.some((t) => norm(t.name) === norm(h.type)) && !hotelRooms.has(h.code));
       for (const type of new Set(lacking.map((h) => h.type)))
         notices.push(
-          `「客房 → 房型」里还没有「${type}」：${lacking
+          `「房间 → 客房」里还没有「${type}」：${lacking
             .filter((h) => h.type === type)
             .map((h) => h.code)
-            .join('、')} 导入时只建空间，不建客房房间（房态「客房」页签上没有）。先在「客房 → 房型」里建好「${type}」、定好每晚房价，再导一次`,
+            .join('、')} 导入时只建空间，不建客房房间（房态「客房」页签上没有）。先在「房间 → 客房」里建好「${type}」、定好每晚房价，再导一次`,
         );
     }
   }
@@ -273,6 +254,7 @@ export async function planRoomList(db: Db, sheet: Sheet, choices: { zones?: Zone
 async function planAny(db: Db, f: { csv?: string; xlsxBase64?: string }, choices: { zones?: ZoneChoices; tabs?: TabChoices } | undefined): Promise<Plan> {
   const { sheet, kind } = readSpaceSheet(f);
   if (kind === 'ledger') return planLedger(db, f);
+  if (kind === 'prices') return planRoomPrices(db, sheet);
   if (kind === 'rooms') return planRoomList(db, sheet, choices);
   throw unprocessable('IMPORT_KIND', '这是《娱乐设备》，不是房间：请重新选择文件、预览以后再导入');
 }
@@ -282,6 +264,10 @@ export async function previewSpaceImport(deps: Deps, raw: unknown, actor: Actor)
   const { sheet, kind } = readSpaceSheet(f);
   if (kind === 'ledger') return { kind, rooms: await previewOfPlan(deps, await planLedger(deps.sql, f), f.fileName) };
   if (kind === 'devices') return { kind, devices: await previewDevices(deps.sql, sheet, f.fileName, actor) };
+  if (kind === 'prices') {
+    const p = await planRoomPrices(deps.sql, sheet);
+    return { kind, rooms: await previewOfPlan(deps, p, f.fileName), notices: p.notices };
+  }
   const p = await planRoomList(deps.sql, sheet, undefined);
   return { kind, rooms: await previewOfPlan(deps, p, f.fileName), tabs: p.tabGroups, tabOptions: p.tabOptions, notices: p.notices };
 }
@@ -290,12 +276,21 @@ export async function previewSpaceImport(deps: Deps, raw: unknown, actor: Actor)
 export async function applySpaceImport(deps: Deps, raw: unknown, actor: Actor, ip?: string): Promise<SpaceImportResult> {
   const r = await applyRoomTypeImport(deps, raw, actor, ip, planAny);
   let hotel: HotelImportResult | null = null;
+  // 《房间与房价》客房这一类的行：照 2e 对上客房房型、建客房房间（placeImportedHotelRooms 自己写明做不成的）
+  if (!r.replayed && r.place?.length) {
+    try {
+      hotel = await placeImportedHotelRooms(deps, { actor, ip }, r.place);
+    } catch (e) {
+      const why = e instanceof AppError ? e.message : '服务器出错';
+      hotel = { created: [], updated: [], removed: [], blocked: [`客房房间没对上（${why}）：房间已经导好了，在房型详情里点「全部对上」「建客房房间」`] };
+    }
+  }
   if (!r.replayed && r.hotel?.size) {
     try {
       hotel = await syncHotelRoomsFromImport(deps, { actor, ip }, { wanted: r.hotel, replace: r.mode === 'replace', fileName: r.fileName });
     } catch (e) {
       const why = e instanceof AppError ? e.message : '服务器出错';
-      hotel = { created: [], updated: [], removed: [], blocked: [`客房房间没建（${why}）：房间已经导好了，原样再导一次，或到「客房 → 房间」里加`] };
+      hotel = { created: [], updated: [], removed: [], blocked: [`客房房间没建（${why}）：房间已经导好了，原样再导一次，或到「房间 → 客房」里加`] };
     }
   }
   return { import: r.import, replayed: r.replayed, hotel };

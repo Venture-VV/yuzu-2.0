@@ -67,7 +67,7 @@ export async function deleteSpaces(deps: Deps, raw: unknown, ctx: OpContext): Pr
     const linked = await tx<{ code: string; roomNo: string }[]>`
       SELECT s.code, r.room_no FROM rooms r JOIN spaces s ON s.id = r.space_id WHERE r.space_id IN ${tx(todoIds)} ORDER BY s.code`;
     if (linked.length) {
-      throw conflict('SPACE_HAS_ROOM', `${some(linked.map((r) => `${r.code}（客房 ${r.roomNo}）`))} 还挂着客房房间，不能删；先在后台「客房 → 房间」里取消挂接`);
+      throw conflict('SPACE_HAS_ROOM', `${some(linked.map((r) => `${r.code}（客房 ${r.roomNo}）`))} 还挂着客房房间，不能删；先在后台「房间 → 客房」里取消挂接`);
     }
     const busy = await busySpaceIds(tx, deps, todoIds);
     if (busy.size) {

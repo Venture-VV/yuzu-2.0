@@ -26,18 +26,21 @@ import type { ServiceItem } from '@shared/types';
 import { CALL_TYPE_LABELS } from '@shared/technicians';
 import { LoadFailed } from '../../components/LoadFailed';
 import { Dialog } from '../../components/Overlay';
-import { Badge, Button, Input, Kbd, Notice, Segmented, Skeleton } from '../../components/ui';
+import { Badge, Button, Field, Input, Kbd, Notice, Segmented, Skeleton } from '../../components/ui';
 import { api, errorMessage } from '../../lib/api';
 import { composing } from '../../lib/keymap';
+import { noKeys } from '../../lib/keysMode';
 import { useCatalog } from '../../lib/queries';
 import { serverNowMs } from '../../lib/serverClock';
 import { useSession } from '../../lib/session';
+import { cn } from '../../lib/utils';
 import { PendingPanel, pendingFor, useFrontdeskOp, useFrontdeskPending } from '../frontdesk/pending';
 import { ArrangeColumn } from './RoomArrangeColumn';
 import { bindNightSlips } from './NightSlip';
 import {
   autoArrange,
   autoTypeChoices,
+  ARRANGE_BATCH_URL,
   arrangePreset,
   autoTypeScope,
   blankRow,
@@ -56,7 +59,6 @@ import { OpErrorNotice } from './roomDeskConflicts';
 import { canDo, dispatchable, byTechNo, fitsItem, itemsForRoom, roomItemsFor, roomName, techLabel } from './roomDeskModel';
 import { foundPosted, useClockroom, useRefreshRoomCenter, useRoomCenter } from './roomQueries';
 
-const BATCH_URL = '/api/room-center/arrange-batch';
 let rowSeq = 0;
 const nextRow = () => blankRow(`r${++rowSeq}`);
 
@@ -78,7 +80,8 @@ export function RoomArrangePage() {
   const [confirm, setConfirm] = useState<PlannedRow[] | null>(null);
   const [done, setDone] = useState<string | null>(null);
   /** 点了「自动排房」：排进了哪几间、哪几位没排上（店主 2026-12-12） */
-  const [autoNote, setAutoNote] = useState<{ tone: 'success' | 'warning' | 'info'; title: string; lines: string[] } | null>(null);
+  /** confirm：首选房满了推的能做的几间（店主 2026-12-15 FJ35），前台点「确认排进去」才填上 */
+  const [autoNote, setAutoNote] = useState<{ tone: 'success' | 'warning' | 'info'; title: string; lines: string[]; confirm?: { rowId: string; room: RoomCard; line: string }[] } | null>(null);
   /** 自动排房排进哪几类房（店主 2026-12-12）：null 是没动过、每一位按自己的项目；底部与选房弹窗同一份 */
   const [autoTypes, setAutoTypes] = useState<AutoTypes>(null);
   /** 正在给哪一位选房间 / 项目（弹窗） */
@@ -195,26 +198,49 @@ export function RoomArrangePage() {
         lines: [],
       });
     }
+    // 店主 2026-12-15（FJ35）：首选房满了推的能做的那间先不填，前台确认了才排进去
     setRows((list) =>
       list.map((r) => {
         const got = seats.get(r.id);
-        return got ? { ...r, ...roomPatch(got.room, false, true) } : r;
+        return got && !got.confirm ? { ...r, ...roomPatch(got.room, false, true) } : r;
       }),
     );
+    const confirm = rows.flatMap((r, i) => {
+      const got = seats.get(r.id);
+      return got?.confirm ? [{ rowId: r.id, room: got.room, line: `第 ${i + 1} 位 → ${roomName(got.room)}（${got.reason}）` }] : [];
+    });
     // 按房间写：哪几位进了哪一间、为什么
     const byRoom = new Map<string, { room: RoomCard; reason: string; who: number[] }>();
     rows.forEach((r, i) => {
       const got = seats.get(r.id);
-      if (!got) return;
+      if (!got || got.confirm) return;
       const cur = byRoom.get(got.room.key) ?? { room: got.room, reason: got.reason, who: [] };
       cur.who.push(i + 1);
       byRoom.set(got.room.key, cur);
     });
+    const placed = seats.size - confirm.length;
     setAutoNote({
-      tone: misses.length ? 'warning' : 'success',
-      title: seats.size === 0 ? `${misses.length} 位都没排上（一单都还没出）` : `自动排好 ${seats.size} 位${misses.length ? `，${misses.length} 位没排上` : ''}：看一眼不合适的点房间换（还没出单）`,
+      tone: misses.length || confirm.length ? 'warning' : 'success',
+      title:
+        placed === 0 && confirm.length === 0
+          ? `${misses.length} 位都没排上（一单都还没出）`
+          : `自动排好 ${placed} 位${confirm.length ? `，${confirm.length} 位首选房已满、等你确认` : ''}${misses.length ? `，${misses.length} 位没排上` : ''}：看一眼不合适的点房间换（还没出单）`,
       lines: [...[...byRoom.values()].map((x) => `第 ${x.who.join('、')} 位 → ${roomName(x.room)}（${x.reason}）`), ...misses.map((m) => `第 ${m.row} 位：${m.text}`)],
+      confirm,
     });
+  };
+  /** 首选房满了推的能做的那几间：前台确认了才填上（FJ35）；不确认的照旧空着，可以排队等首选房 */
+  const confirmAuto = () => {
+    const list = autoNote?.confirm ?? [];
+    setRows((rs) =>
+      rs.map((r) => {
+        const got = list.find((x) => x.rowId === r.id);
+        return got && r.roomKey === null ? { ...r, ...roomPatch(got.room, false, true) } : r;
+      }),
+    );
+    setAutoNote((n) =>
+      n ? { ...n, tone: 'success', title: `首选房已满的 ${list.length} 位已确认排进去：看一眼不合适的点房间换（还没出单）`, lines: [...n.lines, ...list.map((x) => x.line)], confirm: [] } : n,
+    );
   };
   /** 选房弹窗里的「自动排房」：与整批排的同一个结果，只填这一位 */
   const autoFor = (row: ArrangeRow, picks: RoomPick[]): RoomAuto => {
@@ -239,7 +265,7 @@ export function RoomArrangePage() {
     const waiting = plan.filter((p) => p.awaitTech).length;
     sent.current = plan.map((p) => ({ id: rows[p.row - 1]!.id, tag: p.tagCode, visitId: p.visitId, spaceId: p.room.spaceId, photos: p.overnight ? rows[p.row - 1]!.photos : [] }));
     const r = await op.submit((key) => ({
-      url: BATCH_URL,
+      url: ARRANGE_BATCH_URL,
       body: {
         clientKey: key,
         sellerNo: seller.trim(),
@@ -344,12 +370,168 @@ export function RoomArrangePage() {
           rows.filter((x) => x.id !== active.id).map((x) => x.roomKey),
         )
       : [];
-  /** 填了手牌、项目或房间的几位（底部出单按钮上写着，没填的空列不算） */
+  /** 填了手牌、项目或房间的几位（没填的空列、空卡不算） */
   const filled = rows.filter((r) => r.tag.trim() || r.itemId !== null || r.roomKey !== null).length;
+  /**
+   * 电脑与 iPad 两种排法（店主 2026-12-16，docs/CRM_ROOM_FLOW.md 第 58 节）：「项目安排这个 PC 端应该还是延用之前一列一列的排版，这种排版是只针对 iPad 做的调整」。
+   * 电脑照 8.4.193 以前：一列一位、横着排（多了左右滑），开始时间在标题右边，下面一行是房型、自动排房、开单员与出单。
+   * iPad（不用快捷键的设备，lib/keysMode.ts）照店主确认的预览（#601）：一张卡一位、卡里左右两列，底栏常驻。两种排法里填的、出的单一样
+   */
+  const tablet = noKeys();
+  const unit = tablet ? '张' : '列';
+  const columns = rows.map((r, i) => (
+    <ArrangeColumn
+      key={r.id}
+      n={i + 1}
+      layout={tablet ? 'card' : 'column'}
+      row={r}
+      item={itemOf(r)}
+      room={roomOf(r)}
+      techs={techs}
+      rules={clock.techRules}
+      designatedIdleOnly={board.designatedIdleOnly}
+      problem={problemOf(i)}
+      canCopy={rows.length < ROOM_BATCH_MAX}
+      onTag={(tag) => patch(r.id, { tag, guest: null, lookupError: null })}
+      onLookup={() => void lookup(r)}
+      onRoom={() => setPicking({ id: r.id, what: 'room' })}
+      onClearRoom={() => patch(r.id, { roomKey: null, join: false, autoRoom: false })}
+      onItem={() => setPicking({ id: r.id, what: 'item' })}
+      onClearItem={() => patch(r.id, { itemId: null, tier: null })}
+      onTier={(tier) => patch(r.id, { tier })}
+      onTech={(techId) => patch(r.id, { techId, techText: '' })}
+      onTechText={(techText) => patch(r.id, { techText })}
+      onSeller={(seller) => patch(r.id, { seller })}
+      sellerFallback={sellerFallback}
+      onNight={(overnight) => patch(r.id, { overnight })}
+      canSlip={!board.statusOnly}
+      onPhotos={(photos) => patch(r.id, { photos })}
+      onSlipBusy={(busy) =>
+        setSlipBusy((cur) => {
+          if (busy === cur.has(r.id)) return cur;
+          const next = new Set(cur);
+          if (busy) next.add(r.id);
+          else next.delete(r.id);
+          return next;
+        })
+      }
+      onCopy={() =>
+        setRows((list) =>
+          list.length >= ROOM_BATCH_MAX
+            ? list
+            : list.flatMap((x) => (x.id === r.id ? [x, { ...nextRow(), itemId: x.itemId, tier: x.tier, roomKey: x.roomKey, join: x.join, overnight: x.overnight, seller: x.seller }] : [x])),
+        )
+      }
+      onDelete={() => setRows((list) => (list.length > 1 ? list.filter((x) => x.id !== r.id) : [nextRow()]))}
+    />
+  ));
+  const addButton = (
+    <button
+      type="button"
+      onClick={() => setRows((list) => [...list, nextRow()])}
+      disabled={rows.length >= ROOM_BATCH_MAX}
+      className={cn(
+        'tap relative flex flex-col items-center justify-center gap-1 self-stretch rounded-xl border border-dashed border-line-strong text-[13px] font-semibold text-ink-3 transition-colors hover:border-pine hover:text-ink disabled:opacity-50',
+        tablet ? 'min-h-28' : 'min-h-40 w-[120px] shrink-0',
+      )}
+      data-testid="arrange-add"
+    >
+      <Plus className="size-5" aria-hidden />
+      加一位
+    </button>
+  );
+  const startPick = (
+    <Segmented
+      ariaLabel="开始时间"
+      value={start}
+      onChange={setStart}
+      options={[
+        { value: 'later', label: '稍后上钟' },
+        { value: 'now', label: '现在开始' },
+      ]}
+    />
+  );
+  const sellerInput = (className: string, describedBy?: string) => (
+    <Input
+      id="arrange-seller"
+      value={seller}
+      onChange={(e) => setSeller(e.target.value)}
+      maxLength={MAX_SELLER_NO}
+      placeholder={`工号；不填记 ${session.staff.username}`}
+      aria-describedby={describedBy}
+      className={className}
+      data-testid="arrange-seller"
+    />
+  );
+  /** 房型（先勾房型再点自动排房，店主 2026-12-12；没动过的按还没选房间的几位的项目勾） */
+  const typesPick = <AutoRoomTypes box={typesBox(rows.filter((r) => r.roomKey === null && r.itemId !== null).map((r) => itemById(r.itemId)))} testId="arrange-auto-types" />;
+  const autoButton = (
+    <Button size="lg" icon={<WandSparkles className="size-4" aria-hidden />} onClick={autoAll} disabled={op.locked} data-testid="arrange-auto">
+      自动排房
+    </Button>
+  );
+  const submitButton = (
+    <Button variant="primary" size="lg" loading={op.busy} onClick={review} disabled={op.locked} kbd="Ctrl+Enter" data-testid="arrange-submit">
+      一次性出单{tablet && filled > 0 ? ` · ${filled} 位` : ''}
+    </Button>
+  );
+  /** 这一批的提示与「结果待确认」：电脑在出单那一行下面，iPad 在底栏里 */
+  const notices = (
+    <>
+      {autoNote && (
+        <Notice tone={autoNote.tone} title={autoNote.title} data-testid="arrange-auto-note">
+          {autoNote.lines.length > 0 && (
+            <ul className="mt-1 space-y-0.5 text-[13px]">
+              {autoNote.lines.map((x) => (
+                <li key={x}>{x}</li>
+              ))}
+            </ul>
+          )}
+          {autoNote.confirm && autoNote.confirm.length > 0 && (
+            <div className="mt-2 space-y-1.5" data-testid="arrange-auto-confirm">
+              <ul className="space-y-0.5 text-[13px]">
+                {autoNote.confirm.map((x) => (
+                  <li key={x.rowId}>{x.line}</li>
+                ))}
+              </ul>
+              <Button size="sm" onClick={confirmAuto} data-testid="arrange-auto-confirm-ok">
+                确认排进去
+              </Button>
+            </div>
+          )}
+        </Notice>
+      )}
+      {problems.length > 0 && (
+        <Notice tone="error" title={`有 ${problems.length} 位要改（标红的那几${unit}），改好了再出单（一单都还没出）`} data-testid="arrange-problems">
+          <ul className="mt-1 space-y-0.5 text-[13px]">
+            {problems.map((p) => (
+              <li key={p.row}>
+                第 {p.row} 位：{p.text}
+              </li>
+            ))}
+          </ul>
+        </Notice>
+      )}
+      <OpErrorNotice state={op.state} prefix="一单都没出 · " onRoom={() => navigate('/crm/room-center')} />
+      <PendingPanel op={op} onResolved={() => finished(null)} />
+      {done && <Notice tone="success" title={done} data-testid="arrange-done" />}
+      {slipErr.length > 0 && (
+        <Notice tone="error" title={`单已经出了，${slipErr.length} 位的${NIGHT_SLIP}没挂上：去康美养生选中那间房，在这位客人下面点「拍照补传」`} data-testid="arrange-slip-error">
+          <ul className="mt-1 space-y-0.5 text-[13px]">
+            {slipErr.map((x) => (
+              <li key={x}>{x}</li>
+            ))}
+          </ul>
+        </Notice>
+      )}
+    </>
+  );
+  const intro = `几位客人一起来：一${unit}一位，刷手牌、选房间、项目、技师，填完一次出单。技师默认轮排：没人空的先开房候排，钟房补排。`;
   return (
     <div
-      className="flex h-full min-h-0 flex-col"
+      className={tablet ? 'flex h-full min-h-0 flex-col' : 'flex min-h-0 flex-col gap-3 p-4'}
       data-testid="room-arrange"
+      data-layout={tablet ? 'cards' : 'columns'}
       onKeyDown={(e) => {
         // Ctrl + Enter 一次性出单（选房、选项目、核对的弹窗开着时不接）
         if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey) || composing(e) || picking || confirm) return;
@@ -357,176 +539,104 @@ export function RoomArrangePage() {
         review();
       }}
     >
-      {/* 上：标题、这一批的开始时间（与标题同一行、标签在左），键盘说明 */}
-      <header className="shrink-0 px-4 pt-4 pb-3">
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-          <div className="min-w-0 flex-1 basis-96">
-            <h1 className="text-[18px] font-semibold text-ink">项目安排</h1>
-            <p className="text-[12.5px] text-ink-3">几位客人一起来：一张卡一位，刷手牌、选房间、项目、技师，填完一次出单。技师默认轮排：没人空的先开房候排，钟房补排。</p>
-          </div>
-          <div className="flex shrink-0 items-center gap-2" data-testid="arrange-start">
-            <span className="text-[12.5px] font-semibold text-ink-3">开始时间</span>
-            {tagCheck ? (
-              <span className="text-[13px]">
-                <span className="font-semibold text-ink-2">稍后上钟</span>
-                <span className="ml-1.5 text-[12px] text-ink-3">技师到房核对手牌后开始计时</span>
-              </span>
-            ) : (
-              <Segmented
-                ariaLabel="开始时间"
-                value={start}
-                onChange={setStart}
-                options={[
-                  { value: 'later', label: '稍后上钟' },
-                  { value: 'now', label: '现在开始' },
-                ]}
-              />
-            )}
-          </div>
-        </div>
-        <p className="mt-2 hidden flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-ink-3 sm:flex nokeys:!hidden" data-testid="arrange-hints">
-          <span>
-            <Kbd>Enter</Kbd> 查手牌；选房、选项目的框里敲房号 / 名称回车直接选
-          </span>
-          <span>
-            <Kbd>Ctrl</Kbd> + <Kbd>Enter</Kbd> 一次性出单
-          </span>
-          <span>复制：同项目、同房间再加一位</span>
-          <span>一次最多 {ROOM_BATCH_MAX} 位，没填的空卡不算</span>
-        </p>
-      </header>
+      {tablet ? (
+        <>
+          {/* 上：标题、这一批的开始时间（与标题同一行、标签在左） */}
+          <header className="shrink-0 px-4 pt-4 pb-3">
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+              <div className="min-w-0 flex-1 basis-96">
+                <h1 className="text-[18px] font-semibold text-ink">项目安排</h1>
+                <p className="text-[12.5px] text-ink-3">{intro}</p>
+              </div>
+              <div className="flex shrink-0 items-center gap-2" data-testid="arrange-start">
+                <span className="text-[12.5px] font-semibold text-ink-3">开始时间</span>
+                {tagCheck ? (
+                  <span className="text-[13px]">
+                    <span className="font-semibold text-ink-2">稍后上钟</span>
+                    <span className="ml-1.5 text-[12px] text-ink-3">技师到房核对手牌后开始计时</span>
+                  </span>
+                ) : (
+                  startPick
+                )}
+              </div>
+            </div>
+          </header>
 
-      {/* 中：一张卡一位，卡里左右两列（左：手牌、房间、项目；右：技师、开单员、过夜），够宽时一行排几张，竖着滚 */}
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4">
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,30rem),1fr))] items-start gap-3" data-testid="arrange-columns">
-          {rows.map((r, i) => (
-            <ArrangeColumn
-              key={r.id}
-              n={i + 1}
-              row={r}
-              item={itemOf(r)}
-              room={roomOf(r)}
-              techs={techs}
-              rules={clock.techRules}
-              designatedIdleOnly={board.designatedIdleOnly}
-              problem={problemOf(i)}
-              canCopy={rows.length < ROOM_BATCH_MAX}
-              onTag={(tag) => patch(r.id, { tag, guest: null, lookupError: null })}
-              onLookup={() => void lookup(r)}
-              onRoom={() => setPicking({ id: r.id, what: 'room' })}
-              onClearRoom={() => patch(r.id, { roomKey: null, join: false, autoRoom: false })}
-              onItem={() => setPicking({ id: r.id, what: 'item' })}
-              onClearItem={() => patch(r.id, { itemId: null, tier: null })}
-              onTier={(tier) => patch(r.id, { tier })}
-              onTech={(techId) => patch(r.id, { techId, techText: '' })}
-              onTechText={(techText) => patch(r.id, { techText })}
-              onSeller={(seller) => patch(r.id, { seller })}
-              sellerFallback={sellerFallback}
-              onNight={(overnight) => patch(r.id, { overnight })}
-              canSlip={!board.statusOnly}
-              onPhotos={(photos) => patch(r.id, { photos })}
-              onSlipBusy={(busy) =>
-                setSlipBusy((cur) => {
-                  if (busy === cur.has(r.id)) return cur;
-                  const next = new Set(cur);
-                  if (busy) next.add(r.id);
-                  else next.delete(r.id);
-                  return next;
-                })
-              }
-              onCopy={() =>
-                setRows((list) =>
-                  list.length >= ROOM_BATCH_MAX
-                    ? list
-                    : list.flatMap((x) => (x.id === r.id ? [x, { ...nextRow(), itemId: x.itemId, tier: x.tier, roomKey: x.roomKey, join: x.join, overnight: x.overnight, seller: x.seller }] : [x])),
-                )
-              }
-              onDelete={() => setRows((list) => (list.length > 1 ? list.filter((x) => x.id !== r.id) : [nextRow()]))}
-            />
-          ))}
-          <button
-            type="button"
-            onClick={() => setRows((list) => [...list, nextRow()])}
-            disabled={rows.length >= ROOM_BATCH_MAX}
-            className="tap relative flex min-h-28 flex-col items-center justify-center gap-1 self-stretch rounded-xl border border-dashed border-line-strong text-[13px] font-semibold text-ink-3 transition-colors hover:border-pine hover:text-ink disabled:opacity-50"
-            data-testid="arrange-add"
-          >
-            <Plus className="size-5" aria-hidden />
-            加一位
-          </button>
-        </div>
-      </div>
+          {/* 中：一张卡一位，卡里左右两列（左：手牌、房间、项目；右：技师、开单员、过夜），够宽时一行排几张，竖着滚 */}
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4">
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,30rem),1fr))] items-start gap-3" data-testid="arrange-columns">
+              {columns}
+              {addButton}
+            </div>
+          </div>
 
-      {/* 下：常驻底栏（同康美养生的底栏）。先是这一批的提示与「结果待确认」，再一行：左边排房（勾房型 + 自动排房），右边出单（这一批的开单员 + 一次性出单） */}
-      <footer className="shrink-0 border-t border-line bg-paper-2 px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]" data-testid="arrange-bar">
-        <div className="grid max-h-[40dvh] gap-2 overflow-y-auto overscroll-contain empty:hidden [&:not(:empty)]:mb-3">
-          {autoNote && (
-            <Notice tone={autoNote.tone} title={autoNote.title} data-testid="arrange-auto-note">
-              {autoNote.lines.length > 0 && (
-                <ul className="mt-1 space-y-0.5 text-[13px]">
-                  {autoNote.lines.map((x) => (
-                    <li key={x}>{x}</li>
-                  ))}
-                </ul>
-              )}
-            </Notice>
-          )}
-          {problems.length > 0 && (
-            <Notice tone="error" title={`有 ${problems.length} 位要改（标红的那几张），改好了再出单（一单都还没出）`} data-testid="arrange-problems">
-              <ul className="mt-1 space-y-0.5 text-[13px]">
-                {problems.map((p) => (
-                  <li key={p.row}>
-                    第 {p.row} 位：{p.text}
-                  </li>
-                ))}
-              </ul>
-            </Notice>
-          )}
-          <OpErrorNotice state={op.state} prefix="一单都没出 · " onRoom={() => navigate('/crm/room-center')} />
-          <PendingPanel op={op} onResolved={() => finished(null)} />
-          {done && <Notice tone="success" title={done} data-testid="arrange-done" />}
-          {slipErr.length > 0 && (
-            <Notice tone="error" title={`单已经出了，${slipErr.length} 位的${NIGHT_SLIP}没挂上：去康美养生选中那间房，在这位客人下面点「拍照补传」`} data-testid="arrange-slip-error">
-              <ul className="mt-1 space-y-0.5 text-[13px]">
-                {slipErr.map((x) => (
-                  <li key={x}>{x}</li>
-                ))}
-              </ul>
-            </Notice>
-          )}
-        </div>
-        <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
-          {/* 排房：先勾房型再点自动排房（店主 2026-12-12）；没动过的按还没选房间的几位的项目勾 */}
-          <div className="flex min-w-0 flex-1 basis-[26rem] flex-wrap items-center gap-x-3 gap-y-2" data-testid="arrange-bar-auto">
-            <AutoRoomTypes box={typesBox(rows.filter((r) => r.roomKey === null && r.itemId !== null).map((r) => itemById(r.itemId)))} testId="arrange-auto-types" />
-            <Button size="lg" icon={<WandSparkles className="size-4" aria-hidden />} onClick={autoAll} disabled={op.locked} data-testid="arrange-auto">
-              自动排房
-            </Button>
+          {/* 下：常驻底栏（同康美养生的底栏）。先是这一批的提示与「结果待确认」，再一行：左边排房（勾房型 + 自动排房），右边出单（这一批的开单员 + 一次性出单） */}
+          <footer className="shrink-0 border-t border-line bg-paper-2 px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]" data-testid="arrange-bar">
+            <div className="grid max-h-[40dvh] gap-2 overflow-y-auto overscroll-contain empty:hidden [&:not(:empty)]:mb-3">{notices}</div>
+            <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
+              <div className="flex min-w-0 flex-1 basis-[26rem] flex-wrap items-center gap-x-3 gap-y-2" data-testid="arrange-bar-auto">
+                {typesPick}
+                {autoButton}
+              </div>
+              {/* 出单：这一批的开单员与出单按钮挨着；标签在框左边，与按钮一样高 */}
+              <div className="ml-auto flex shrink-0 flex-wrap items-center gap-3" data-testid="arrange-bar-submit">
+                <label htmlFor="arrange-seller" className="flex items-center gap-2">
+                  <span className="shrink-0 text-[12.5px] font-semibold text-ink-3">本批开单员</span>
+                  {sellerInput('h-12 w-48', 'arrange-seller-hint')}
+                  <span id="arrange-seller-hint" className="sr-only">
+                    每一位没填自己的开单员就记这个
+                  </span>
+                </label>
+                {submitButton}
+              </div>
+            </div>
+          </footer>
+        </>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="mr-auto min-w-0">
+              <h1 className="text-[18px] font-semibold text-ink">项目安排</h1>
+              <p className="text-[12.5px] text-ink-3">{intro}</p>
+            </div>
+            <Field label="开始时间" hint={tagCheck ? '技师到房核对手牌后开始计时' : undefined}>
+              {tagCheck ? <span className="flex h-11 items-center text-[13px] font-semibold text-ink-2">稍后上钟</span> : startPick}
+            </Field>
           </div>
-          {/* 出单：这一批的开单员与出单按钮挨着；标签在框左边，与按钮一样高，不再上下错开 */}
-          <div className="ml-auto flex shrink-0 flex-wrap items-center gap-3" data-testid="arrange-bar-submit">
-            <label htmlFor="arrange-seller" className="flex items-center gap-2">
-              <span className="shrink-0 text-[12.5px] font-semibold text-ink-3">本批开单员</span>
-              <Input
-                id="arrange-seller"
-                value={seller}
-                onChange={(e) => setSeller(e.target.value)}
-                maxLength={MAX_SELLER_NO}
-                placeholder={`工号；不填记 ${session.staff.username}`}
-                aria-describedby="arrange-seller-hint"
-                className="h-12 w-48"
-                data-testid="arrange-seller"
-              />
-              <span id="arrange-seller-hint" className="sr-only">
-                每一位没填自己的开单员就记这个
-              </span>
-            </label>
-            <Button variant="primary" size="lg" loading={op.busy} onClick={review} disabled={op.locked} kbd="Ctrl+Enter" data-testid="arrange-submit">
-              一次性出单{filled > 0 ? ` · ${filled} 位` : ''}
-            </Button>
+
+          <p className="hidden flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-ink-3 sm:flex" data-testid="arrange-hints">
+            <span>
+              <Kbd>Enter</Kbd> 查手牌；选房、选项目的框里敲房号 / 名称回车直接选
+            </span>
+            <span>
+              <Kbd>Ctrl</Kbd> + <Kbd>Enter</Kbd> 一次性出单
+            </span>
+            <span>复制：同项目、同房间再加一位（几位客人做一样的）</span>
+            <span>自动排房：没选房间的几位按人数挑空房，一起来的尽量排进一间；前面勾房型只排进那几类（没勾过按项目勾）</span>
+            <span>一次最多 {ROOM_BATCH_MAX} 位，没填的空列不算</span>
+          </p>
+
+          {/* 一列一位、横着排，多了左右滑 */}
+          <div className="scroll-thin -mx-4 flex items-start gap-3 overflow-x-auto px-4 pb-2" data-testid="arrange-columns">
+            {columns}
+            {addButton}
           </div>
-        </div>
-      </footer>
+
+          <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2" data-testid="arrange-bar">
+            <span className="mr-auto text-[12.5px] text-ink-3">{filled} 位已填</span>
+            {typesPick}
+            <div className="flex flex-wrap items-end justify-end gap-3" data-testid="arrange-bar-submit">
+              <Field label="开单员（选填）" hint="每一位没填自己的就记这个" htmlFor="arrange-seller" className="w-48">
+                {sellerInput('')}
+              </Field>
+              {autoButton}
+              {submitButton}
+            </div>
+          </div>
+
+          {notices}
+        </>
+      )}
 
       <Dialog
         open={confirm !== null}

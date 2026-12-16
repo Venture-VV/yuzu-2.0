@@ -217,7 +217,7 @@ async function planDevices(db: Db, sheet: Sheet, fileName: string, actor: Actor,
   };
 }
 
-/** 预览（只读）：页面上「空间台账 → 导入」选了《娱乐设备》 */
+/** 预览（只读）：页面上「房间 → 导入导出」选了《娱乐设备》 */
 export async function previewDevices(db: Db, sheet: Sheet, fileName: string, actor: Actor): Promise<DevicePreview> {
   const { lines: _l, had: _h, targetOf: _t, newTypes: _n, dropped: _d, ...preview } = await planDevices(db, sheet, fileName, actor, undefined);
   return preview;

@@ -37,7 +37,13 @@ export interface RoomCenterRules {
   /** FT-17 ④：房间按时间计费的规则（按业态）；没设的业态不收房费 */
   roomFees: RoomFeeRule[];
   /** FT-18：虫洞位（这几种业态）与清洁时段 */
-  wormhole: { businessTypes: string[]; cleanWindows: CleanWindow[]; feeItemId: number | null };
+  wormhole: {
+    businessTypes: string[];
+    cleanWindows: CleanWindow[];
+    feeItemId: number | null;
+    /** 种类是虫洞的房型（在用的）管的业态：读规则时从房型带上（loadRoomCenterRules），不存进规则；与 businessTypes 一起算虫洞位（2d，FJ21） */
+    kindTypes?: string[];
+  };
   /** FT-17 ②③：房间里能挂的零售商品与杂项费——这几个分类里的项目（项目在后台「价目」里维护名称、编号、价格） */
   goodsCategories: string[];
   /** 8.2.37 第五项：技师到房核对手牌（核对通过才开始计时）；店主文档里是固定环节，默认开 */
@@ -91,6 +97,11 @@ export interface RoomCenterRules {
    */
   itemCategories: Record<string, string[]>;
   /**
+   * 店主 2026-12-15（FJ24、FJ35，docs/ROOM_BILLING_1215.md 第 5 节）：「房间 → 项目与房间」里每个房型「首选」的项目分类（键是房型编号）。
+   * 首选的一定也能做（没设能做的房型不限，首选照样记）；自动排房、先选项目时首选的房型排前面，首选都满了推能做的、前台确认才排进去
+   */
+  itemPreferred: Record<string, string[]>;
+  /**
    * 店主 2026-12-15 需求 2：今日过夜标准（分）。退房、收银台结账时把这间房客人的按摩（照按摩礼遇的口径，打折、改价以后的）加起来，
    * 到了这个数前厅可以免这间房的房费（「免房费（已达过夜标准）」），没到不能免。0 = 没设，一律不能免（docs/CRM_ROOM_FLOW.md 第 56 节，RF91）
    */
@@ -120,6 +131,7 @@ export const DEFAULT_ROOM_CENTER_RULES: RoomCenterRules = {
   roomPrice: { enabled: true, graceMinutes: 10 },
   inspectStep: true,
   itemCategories: {},
+  itemPreferred: {},
   overnightStandard: 0,
 };
 /** 今日过夜标准最多填多少（分）：¥100,000 */
@@ -167,6 +179,7 @@ export function normalizeRoomCenterRules(raw: unknown): RoomCenterRules {
     },
     inspectStep: typeof r.inspectStep === 'boolean' ? r.inspectStep : DEFAULT_ROOM_CENTER_RULES.inspectStep,
     itemCategories: normalizeItemCategories(r.itemCategories),
+    itemPreferred: preferredWithin(normalizeItemCategories(r.itemPreferred), normalizeItemCategories(r.itemCategories)),
     overnightStandard:
       typeof r.overnightStandard === 'number' && Number.isInteger(r.overnightStandard) && r.overnightStandard >= 0 && r.overnightStandard <= MAX_OVERNIGHT_STANDARD ? r.overnightStandard : 0,
   };
@@ -191,6 +204,20 @@ export function normalizeItemCategories(raw: unknown): Record<string, string[]> 
   }
   return out;
 }
+
+/** 首选只留能做的（能做的没设 = 不限，都留）；空的房型不记 */
+function preferredWithin(preferred: Record<string, string[]>, allowed: Record<string, string[]>): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const [k, list] of Object.entries(preferred)) {
+    const ok = allowed[k];
+    const kept = ok ? list.filter((c) => ok.includes(c)) : list;
+    if (kept.length) out[k] = kept;
+  }
+  return out;
+}
+
+/** 这个房型首选的项目分类；没设或房间没归房型为空 */
+export const itemPreferredOf = (rules: Pick<RoomCenterRules, 'itemPreferred'>, categoryId: number | null): string[] => (categoryId === null ? [] : (rules.itemPreferred[String(categoryId)] ?? []));
 
 /** 这个房型能做的项目分类；没设（不限）或房间没归房型为 null */
 export const itemCategoriesOf = (rules: Pick<RoomCenterRules, 'itemCategories'>, categoryId: number | null): string[] | null =>
@@ -245,8 +272,9 @@ export function inCleanWindow(windows: readonly CleanWindow[], at: Date, timeZon
   });
 }
 
-/** 是不是虫洞位（FT-18） */
-export const isWormholeType = (rules: Pick<RoomCenterRules, 'wormhole'>, businessType: string) => rules.wormhole.businessTypes.includes(businessType);
+/** 是不是虫洞位（FT-18）：「虫洞位的业态」清单里的，或种类是虫洞的房型管的业态（2d，FJ21） */
+export const isWormholeType = (rules: Pick<RoomCenterRules, 'wormhole'>, businessType: string) =>
+  rules.wormhole.businessTypes.includes(businessType) || (rules.wormhole.kindTypes ?? []).includes(businessType);
 
 /**
  * 这间房归哪个部门（板块）。第二份文档需求 3（店主 2026-12-09）：业态在「休闲娱乐」清单里的（默认派对房、宠物轰趴房、电竞房）、

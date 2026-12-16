@@ -63,4 +63,4 @@ npm run check      # 类型检查 + 单元测试；CI 的「员工小程序：�
 - 样式不用 flex 的 `gap`（老 iOS 不认），间距用外边距或 grid 的 `grid-gap`；不写 `transition: all`；页面里不写十六进制颜色。
 - 每个页面都有加载、空、出错、连不上几种样子；错误写原因和怎么办、留在原地，成功才用一闪而过的提示。
 - 写操作带操作编号（`utils/uuid.ts`）；没收到回复的进「结果待确认」，按原编号原样重提（`AGENTS.md` 开发约定）。
-- 版本号是本目录 `package.json` 的 `version`（从 `1.0.0` 起），上传体验版、正式版用它；yuzu 自己的版本号另算。
+- 版本号同步门店系统版本（店主 2026-12-16）：执行 `npm run version:sync` 可同步 `package.json` / `package-lock.json` 到根 `package.json` 的系统版本号；执行 `npm run devtools:upload` 会自动以根系统版本号（如 `8.5.3`）上传体验版。

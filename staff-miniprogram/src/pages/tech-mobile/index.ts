@@ -1,9 +1,10 @@
-// 技师手机端（员工小程序 1.18.0，docs/TECH_MOBILE.md）：
+// 技师手机端（员工小程序 1.19.0，docs/TECH_MOBILE.md）：
 // 工作台「功能模块 → 技师手机端」，覆盖：
 //   · 一人一机首次绑定与异机拦阻（引导提交换机审批）；
+//   · 开房派单 5 分钟占屏接钟弹窗 + 手机震动提醒（手动接钟取消弹窗，5 分钟未接自动倒牌，接单 10 分钟内需在对应包房终端起钟）；
 //   · 工作台：上牌状态、排位、待本人确认预约高亮卡、最近一次回执、今日钟数/提成概览、实时收派钟提醒流水；
 //   · 预约与钟单：钟房推送的预约单（本人二次确认接钟回传钟房 / 婉拒必填原因）、本人今日/近期钟单；
-//   · 提成：今日/近 7 天/本月只读提成明细、当前生效规则、提成异议申诉；
+//   · 提成：今日/近 7 天/本月只读提成明细（含扩钟提成确认状态）、当前生效两档与扩钟规则、提成异议申诉；
 //   · 我的：部门岗位权限边界、一人一机绑定与换机审批入口、主管换机审批入口、早/晚班护眼屏幕亮度调节。
 
 import type { StaffMpMe } from '../../../../src/shared/staffmp';
@@ -13,6 +14,7 @@ import type {
   TechMobileCommissionView,
   TechMobileDashboard,
   TechMobileDisputeRow,
+  TechMobilePendingDispatch,
   TechMobileReminderItem,
   TechMobileSessionItem,
 } from '../../../../src/shared/tech-mobile';
@@ -33,6 +35,7 @@ import type { PendingKind, PendingOp } from '../../utils/pending';
 import { listPending, loadPending, SAVE_FAILED, sendPending } from '../../utils/pending';
 import { buzz, largeTextOn } from '../../utils/prefs';
 import {
+  buildAcceptDispatchOp,
   buildBindDeviceOp,
   buildConfirmBookingOp,
   buildDeclineBookingOp,
@@ -42,10 +45,12 @@ import {
   DECLINE_REASON_CHIPS,
   DISPUTE_STATUS_LABELS,
   formatDateTimeShort,
+  formatDispatchCountdown,
   formatShortTime,
   loadMyBookings,
   loadMyCommission,
   loadMySessions,
+  loadPendingDispatches,
   loadTechMobileHome,
   PERIOD_LABELS,
   shiftIsoDate,
@@ -54,6 +59,7 @@ import {
   TECH_MOBILE_LOCKED_TEXT,
   TECH_STATE_LABELS,
   techMobileEntryOpen,
+  vibrateUrgent,
   yuanText,
 } from '../../utils/tech-mobile';
 
@@ -93,7 +99,15 @@ interface CommissionLineView {
   amountText: string;
   settled: boolean;
   callPending: boolean;
+  callStatus: 'pending' | 'confirmed' | null;
+  callBonusText: string;
   summaryForDispute: string;
+}
+
+interface ActiveDispatchView extends TechMobilePendingDispatch {
+  callTypeLabel: string;
+  roomText: string;
+  dispatchedAtText: string;
 }
 
 interface DisputeCardView extends TechMobileDisputeRow {
@@ -137,8 +151,53 @@ function mapDispute(d: TechMobileDisputeRow): DisputeCardView {
 
 let homeSeq = 0;
 let me: StaffMpMe | null = null;
+let pageVisible = false;
+let serverOffsetMs = 0;
+let pollTimer: ReturnType<typeof setInterval> | null = null;
+let countdownTimer: ReturnType<typeof setInterval> | null = null;
+let vibrateTimer: ReturnType<typeof setInterval> | null = null;
+let vibratingSessionId = 0;
+let pollingDispatches = false;
 
-const PAGE_PENDING_KINDS: readonly PendingKind[] = ['tech_device_bind', 'tech_booking_confirm', 'tech_booking_decline', 'tech_dispute_submit'];
+const DISPATCH_POLL_MS = 5000;
+const DISPATCH_TICK_MS = 1000;
+const DISPATCH_VIBRATE_MS = 3000;
+
+const PAGE_PENDING_KINDS: readonly PendingKind[] = ['tech_device_bind', 'tech_dispatch_accept', 'tech_booking_confirm', 'tech_booking_decline', 'tech_dispute_submit'];
+
+function mapActiveDispatch(d: TechMobilePendingDispatch): ActiveDispatchView {
+  const roomText = d.roomCode ? (d.roomName && d.roomName !== d.roomCode ? `${d.roomCode} · ${d.roomName}` : `${d.roomCode} 房`) : '待分配包房';
+  return {
+    ...d,
+    callTypeLabel: CALL_TYPE_LABELS[d.callType] || d.callType,
+    roomText,
+    dispatchedAtText: formatShortTime(d.dispatchedAt),
+  };
+}
+
+function stopDispatchVibration(): void {
+  if (vibrateTimer !== null) {
+    clearInterval(vibrateTimer);
+    vibrateTimer = null;
+  }
+  vibratingSessionId = 0;
+}
+
+function stopDispatchCountdown(): void {
+  if (countdownTimer !== null) {
+    clearInterval(countdownTimer);
+    countdownTimer = null;
+  }
+}
+
+function stopAllDispatchTimers(): void {
+  if (pollTimer !== null) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+  stopDispatchCountdown();
+  stopDispatchVibration();
+}
 
 interface PendingBannerView {
   kind: PendingKind;
@@ -203,8 +262,16 @@ Page({
     // 操作中状态与「结果待确认」恢复列表
     binding: false,
     actingBookingId: 0,
+    acceptingDispatchId: 0,
     resendingKey: '',
     pendingOps: [] as PendingBannerView[],
+
+    // 开房派单 5 分钟占屏接钟弹窗 + 震动提醒
+    pendingDispatches: [] as TechMobilePendingDispatch[],
+    pendingDispatchCount: 0,
+    activeDispatch: null as ActiveDispatchView | null,
+    dispatchCountdownText: '05:00',
+    dispatchExpiredTip: '',
 
     // 婉拒弹窗
     declineOpen: false,
@@ -239,15 +306,155 @@ Page({
   },
 
   async onShow() {
+    pageVisible = true;
     this.setData({ large: largeTextOn() });
     me = await requireMe();
     if (!me) return;
     if (!techMobileEntryOpen(me.entries)) {
-      this.setData({ pageState: 'locked', lockedText: TECH_MOBILE_LOCKED_TEXT, pendingOps: [] });
+      stopAllDispatchTimers();
+      this.setData({ pageState: 'locked', lockedText: TECH_MOBILE_LOCKED_TEXT, pendingOps: [], activeDispatch: null, pendingDispatches: [], pendingDispatchCount: 0 });
       return;
     }
     this.showPending();
     await this.refreshHome();
+    this.startDispatchPolling();
+  },
+
+  onHide() {
+    pageVisible = false;
+    stopAllDispatchTimers();
+  },
+
+  onUnload() {
+    pageVisible = false;
+    stopAllDispatchTimers();
+  },
+
+  syncServerClock(serverTime?: string) {
+    if (!serverTime) return;
+    const ms = Date.parse(serverTime);
+    if (isFinite(ms)) serverOffsetMs = ms - Date.now();
+  },
+
+  applyPendingDispatches(list: readonly TechMobilePendingDispatch[], serverTime?: string) {
+    this.syncServerClock(serverTime);
+    const nowMs = Date.now() + serverOffsetMs;
+    const activeList = list.filter((d) => {
+      if (formatDispatchCountdown(d.acceptDeadline, nowMs).expired) return false;
+      // 已经发过接钟但结果待确认的留在顶部「原样重提」条里，避免轮询反复把占屏弹窗弹回打断重提
+      if (me && loadPending(me.staff.id, 'tech_dispatch_accept', d.sessionId)) return false;
+      return true;
+    });
+    const first = activeList.length > 0 ? activeList[0]! : null;
+    if (!first) {
+      stopDispatchCountdown();
+      stopDispatchVibration();
+      const hadActive = !!this.data.activeDispatch;
+      this.setData({
+        pendingDispatches: [],
+        pendingDispatchCount: 0,
+        activeDispatch: null,
+        dispatchCountdownText: '00:00',
+        ...(hadActive && !this.data.dispatchExpiredTip ? {} : {}),
+      });
+      return;
+    }
+    const cd = formatDispatchCountdown(first.acceptDeadline, nowMs);
+    const view = mapActiveDispatch(first);
+    this.setData({
+      pendingDispatches: [...activeList],
+      pendingDispatchCount: activeList.length,
+      activeDispatch: view,
+      dispatchCountdownText: cd.text,
+      dispatchExpiredTip: '',
+    });
+    this.ensureDispatchCountdown();
+    if (pageVisible && vibratingSessionId !== first.sessionId) {
+      stopDispatchVibration();
+      vibratingSessionId = first.sessionId;
+      vibrateUrgent();
+      vibrateTimer = setInterval(() => {
+        if (!pageVisible || !this.data.activeDispatch) {
+          stopDispatchVibration();
+          return;
+        }
+        vibrateUrgent();
+      }, DISPATCH_VIBRATE_MS);
+    }
+  },
+
+  ensureDispatchCountdown() {
+    if (countdownTimer !== null) return;
+    countdownTimer = setInterval(() => {
+      const cur = this.data.activeDispatch;
+      if (!cur) {
+        stopDispatchCountdown();
+        stopDispatchVibration();
+        return;
+      }
+      const cd = formatDispatchCountdown(cur.acceptDeadline, Date.now() + serverOffsetMs);
+      if (cd.expired) {
+        stopDispatchCountdown();
+        stopDispatchVibration();
+        this.setData({
+          activeDispatch: null,
+          pendingDispatches: [],
+          pendingDispatchCount: 0,
+          dispatchCountdownText: '00:00',
+          dispatchExpiredTip: `派单「${cur.roomText} · ${cur.itemName}」已超过 5 分钟未接单，系统已自动倒牌至队尾。`,
+        });
+        void this.refreshHome();
+        return;
+      }
+      if (cd.text !== this.data.dispatchCountdownText) {
+        this.setData({ dispatchCountdownText: cd.text });
+      }
+    }, DISPATCH_TICK_MS);
+  },
+
+  startDispatchPolling() {
+    if (pollTimer !== null) return;
+    pollTimer = setInterval(() => {
+      if (!pageVisible || !this.canUseBusinessApis() || pollingDispatches) return;
+      void this.pollDispatches();
+    }, DISPATCH_POLL_MS);
+  },
+
+  async pollDispatches() {
+    if (!this.canUseBusinessApis() || pollingDispatches) return;
+    pollingDispatches = true;
+    try {
+      const res = await loadPendingDispatches();
+      if (!pageVisible) return;
+      this.applyPendingDispatches(res.dispatches, res.serverTime);
+    } catch {
+      // 轮询遇瞬时抖动静默重试，不打断当前界面
+    } finally {
+      pollingDispatches = false;
+    }
+  },
+
+  onDismissDispatchExpiredTip() {
+    this.setData({ dispatchExpiredTip: '' });
+  },
+
+  async onAcceptDispatch() {
+    const target = this.data.activeDispatch;
+    if (!me || !target || this.data.acceptingDispatchId || this.data.resendingKey) return;
+    if (loadPending(me.staff.id, 'tech_dispatch_accept', target.sessionId)) {
+      stopDispatchVibration();
+      this.setData({ activeDispatch: null });
+      wx.showToast({ title: '这笔接钟还没收到结果：请点页面顶部的「原样重提」', icon: 'none' });
+      return;
+    }
+    this.setData({ acceptingDispatchId: target.sessionId });
+    stopDispatchVibration();
+    try {
+      await this.dispatchPending(buildAcceptDispatchOp(me.staff.id, target));
+    } finally {
+      this.setData({ acceptingDispatchId: 0 });
+      this.showPending();
+    }
   },
 
   showPending() {
@@ -267,7 +474,7 @@ Page({
   },
 
   async onResendPending(e: WechatMiniprogram.TouchEvent) {
-    if (!me || this.data.resendingKey || this.data.binding || this.data.actingBookingId || this.data.declineSubmitting || this.data.disputeSubmitting) return;
+    if (!me || this.data.resendingKey || this.data.binding || this.data.actingBookingId || this.data.acceptingDispatchId || this.data.declineSubmitting || this.data.disputeSubmitting) return;
     const ds = e.currentTarget.dataset as { kind?: PendingKind; key?: string };
     if (!ds.kind || !ds.key) return;
     const op = listPending(me.staff.id, ds.kind).find((x) => x.key === ds.key);
@@ -288,6 +495,13 @@ Page({
       if (op.kind === 'tech_device_bind') {
         wx.showToast({ title: '本机绑定成功', icon: 'success' });
         await this.refreshHome();
+      } else if (op.kind === 'tech_dispatch_accept') {
+        stopDispatchCountdown();
+        stopDispatchVibration();
+        this.setData({ activeDispatch: null, dispatchExpiredTip: '' });
+        wx.showToast({ title: '已接钟，请 10 分钟内到对应包房终端起钟', icon: 'none', duration: 2800 });
+        await this.refreshHome();
+        if (this.data.activeTab === 'work') await this.loadWorkData();
       } else if (op.kind === 'tech_booking_confirm') {
         wx.showToast({ title: '已确认并回传钟房', icon: 'success' });
         await this.refreshHome();
@@ -330,12 +544,21 @@ Page({
       } else {
         wx.showModal({ title: '操作未成功', content: msg, showCancel: false });
       }
-      if (op.kind === 'tech_booking_confirm' || op.kind === 'tech_booking_decline' || op.kind === 'tech_device_bind') {
+      if (op.kind === 'tech_booking_confirm' || op.kind === 'tech_booking_decline' || op.kind === 'tech_device_bind' || op.kind === 'tech_dispatch_accept') {
+        if (op.kind === 'tech_dispatch_accept') {
+          stopDispatchCountdown();
+          stopDispatchVibration();
+          this.setData({ activeDispatch: null });
+        }
         void this.refreshHome();
       }
       return;
     }
     // unknown（断网、超时、HTTP 5xx 或门禁挡下）：原请求已持久化在手机上，只能按原编号原样重提
+    if (op.kind === 'tech_dispatch_accept') {
+      stopDispatchVibration();
+      this.setData({ activeDispatch: null });
+    }
     if (op.kind === 'tech_booking_decline') this.setData({ declineOpen: false, declineTarget: null, declineError: '' });
     if (op.kind === 'tech_dispute_submit') this.setData({ disputeOpen: false, disputeError: '' });
     wx.showToast({ title: '没收到门店系统的回复：请在上方点「原样重提」', icon: 'none' });
@@ -376,6 +599,7 @@ Page({
         sessionDate: this.data.sessionDate || today,
         sessionDateOptions: dateOpts,
       });
+      this.applyPendingDispatches(home.pendingDispatches || [], home.serverTime);
     } catch (e) {
       if (seq !== homeSeq) return;
       if (isApiError(e) && e.status === 401) return toLogin();
@@ -608,6 +832,8 @@ Page({
         amountText: yuanText(l.amountCents),
         settled: l.settled,
         callPending: l.callPending,
+        callStatus: l.callStatus ?? (l.callPending ? 'pending' : null),
+        callBonusText: l.callBonusCents && l.callBonusCents > 0 ? yuanText(l.callBonusCents) : '',
         summaryForDispute: `${l.businessDate} ${l.itemName}（手牌 ${l.tagCode} · ${yuanText(l.commissionCents)}）`,
       }));
       this.setData({

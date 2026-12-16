@@ -5,6 +5,7 @@
 //     并逐项核对每条通道实际报告里的 `尺寸|文件` 集合与用例数（防参数正则漏配、误配或跨通道重复），免去汇总 job 重装依赖与重跑 19 次 --list；
 //     旧版 test-plan.json 没有 expectedCounts 时自动回退到逐条 `playwright test --list`；
 //   · 全量时，各组应跑合起来 = 不拆分时的 `playwright test --list` 总数；
+//   · 全量时，同一用例至少在一个尺寸直接通过。尺寸之间可以分工，不能全部跳过；
 //   · 没有失败的用例，也没有「重试后才通过」的。
 // 用法：node scripts/ci/e2e-summary.mjs <test-plan.json> <分组结果目录>
 // 分组结果是 Playwright json reporter 的输出（PLAYWRIGHT_JSON_OUTPUT_FILE），每组一个文件。
@@ -47,6 +48,10 @@ async function mapLimit(items, fn, limit = Math.max(1, availableParallelism())) 
   return out;
 }
 
+const definitions = new Map();
+const problems = [];
+let passed = 0;
+
 /** 从 Playwright json 报告的 suites 树统计每个 `project|file` 实际包含的用例数 */
 function collectReportUnitCounts(report) {
   const counts = {};
@@ -56,18 +61,29 @@ function collectReportUnitCounts(report) {
       .join('/');
     return s.startsWith('e2e/') ? s : `e2e/${s}`;
   };
-  const walk = (suite, file) => {
+  const walk = (suite, file, parents) => {
+    const path = [...parents, suite.title];
     const f = suite.file ?? file;
     for (const spec of suite.specs ?? []) {
       const specFile = normFile(spec.file ?? f);
+      // Playwright 在同一文件内按完整标题路径判重。不同机器报告的行列可能不同，只用于定位。
+      const id = JSON.stringify([specFile, ...path, spec.title]);
+      const definition = definitions.get(id) ?? { label: `${specFile}:${spec.line} ${spec.title}`, projects: new Set(), passed: false };
+      definitions.set(id, definition);
       for (const t of spec.tests ?? []) {
+        if (definition.projects.has(t.projectName)) problems.push(`${t.projectName} 重复报告同一用例：${definition.label}`);
+        definition.projects.add(t.projectName);
+        if (t.status === 'expected' && t.expectedStatus === 'passed' && t.results?.length === 1 && t.results[0].status === 'passed') {
+          definition.passed = true;
+          passed++;
+        }
         const key = `${t.projectName}|${specFile}`;
         counts[key] = (counts[key] ?? 0) + 1;
       }
     }
-    for (const child of suite.suites ?? []) walk(child, f);
+    for (const child of suite.suites ?? []) walk(child, f, path);
   };
-  for (const s of report.suites ?? []) walk(s, s.file);
+  for (const s of report.suites ?? []) walk(s, s.file, []);
   return counts;
 }
 
@@ -113,7 +129,7 @@ const nameOf = Object.fromEntries(shards.map((s) => [s.id, s.name]));
 const skippedProjects = plan.e2e?.skippedProjects ?? [];
 const modeLabel = plan.mode === 'draft' ? '草稿快检' : plan.e2e.all ? '全量' : skippedProjects.length ? `按改动/跳过平板（${skippedProjects.join('、')}）` : '按改动挑选';
 const lines = [
-  '| 通道 | 通过 | 跳过（按尺寸，设计如此） | 失败 | 重试后通过 | 应跑 | 用时（秒） |',
+  '| 通道 | 通过 | 跳过 | 失败 | 重试后通过 | 应跑 | 用时（秒） |',
   '| --- | --- | --- | --- | --- | --- | --- |',
   ...rows.map((r) => `| ${nameOf[r.id] ?? r.id} | ${r.expected} | ${r.skipped} | ${r.unexpected} | ${r.flaky} | ${expectedById[r.id] ?? '—'} | ${r.seconds} |`),
   `| **合计** | **${sum.expected}** | **${sum.skipped}** | **${sum.unexpected}** | **${sum.flaky}** | **${expected}** | |`,
@@ -121,8 +137,11 @@ const lines = [
   `测试计划：${modeLabel}，${shards.length} 条通道（${plan.shards.e2eJobs?.length ?? shards.length} 台机器）；应跑 ${expected} 项，各条合计跑过 ${ran} 项${precomputed ? '（复用 plan 阶段 --list 清单并逐单元核对）' : ''}`,
 ];
 
-const problems = [];
 if (plan.e2e.all) {
+  const missed = [...definitions.values()].filter((d) => !d.passed).map((d) => d.label);
+  lines.push(`按文件、分组和标题核对：共 ${definitions.size} 条用例，至少一个尺寸直接通过 ${definitions.size - missed.length} 条。`);
+  if (passed !== sum.expected) problems.push(`直接通过 ${passed} 项，与报告的 ${sum.expected} 项不一致`);
+  if (missed.length) problems.push(`有 ${missed.length} 条用例在所有尺寸上都没通过：${missed.slice(0, 10).join('、')}`);
   lines.push(`不拆分时的用例总数（playwright test --list）：${unsplitTotal}`);
   if (expected !== unsplitTotal) problems.push(`各组的 --list 合起来 ${expected} 项，与不拆分时的 ${unsplitTotal} 项不一致（分组漏了或重复了「尺寸 × 文件」）`);
 }

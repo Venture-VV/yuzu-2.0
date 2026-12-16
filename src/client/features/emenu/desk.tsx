@@ -1,7 +1,9 @@
 // 平板开台（电子菜单第 E3 批，店主 2026-12-14 确认，docs/EMENU_MENUS.md 第 7 节，MU9、MU10、MU12、MU19、MU24）：服务员用的一屏。
 //   锁着 → 服务员解锁（开着「点单密码」要输密码）→ 选这一餐的菜单（只有一份直接选上；到了下一餐提示重新选）
 //   → 选桌页：这份菜单所在位置的桌，顶上按桌号首字母分区（这台平板记住上次点的），也能直接输桌号；
-//     空桌点了交给客人（欢迎页填手牌、人数），用餐中的桌点了直接进菜单接着点；收银开的台、待清台不能点。
+//     空桌点了交给客人（欢迎页填手牌、人数），用餐中的桌点了直接进菜单接着点；收银开的台不能点。
+//   清台（店主 2026-12-15）：平板手牌开的桌点了先问「继续点餐 / 改人数 / 换手牌 / 清台」；客人结账离店、待清台的直接点就问清台；
+//   顶上「清台」按钮照旧（点了再点桌）。不是平板开的待清台（收银结过账的）、自助桌照旧在收银桌台页清。
 //   1 分钟没人动自动锁。后台「餐饮设置 → 平板点餐 → 平板开台」开着才用这一屏（第 E4 批删旧的起始页时去掉开关）。
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -292,7 +294,7 @@ function MenuChoice({ meal, ended, menus, onChoose }: { meal: string | null; end
   );
 }
 
-/** 选桌页（MU12、MU19）：首字母分区、直接输桌号；空桌、用餐中的能点 */
+/** 选桌页（MU12、MU19）：首字母分区、直接输桌号；空桌、用餐中的能点，平板手牌开的待清台点了问清台 */
 function TablePicker({
   menuId,
   group,
@@ -306,7 +308,19 @@ function TablePicker({
   onGroup: (g: string) => void;
   onPick: (t: TabletTable, resume: DeskResume | null) => void;
 }) {
-  const q = useQuery({ queryKey: ['emenu', 'desk', 'tables', menuId], queryFn: () => api.get<TabletTables>(`/api/emenu/tables?menu=${menuId}`) });
+  // 开台、下单、清台可能都在全局 5 秒缓存内完成。每次进入必须等这一次的桌单，
+  // 不能点上一轮的空桌。订阅取消信号，离开后较慢的旧回包也不复用。
+  const q = useQuery({
+    queryKey: ['emenu', 'desk', 'tables', menuId],
+    queryFn: async ({ signal }) => {
+      const data = await api.get<TabletTables>(`/api/emenu/tables?menu=${menuId}`);
+      signal.throwIfAborted();
+      return data;
+    },
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnMount: 'always',
+  });
   // 别的平板开了台、收银开了台：10 秒跟上
   useLivePoll(
     async () => {
@@ -319,7 +333,8 @@ function TablePicker({
   const [choosing, setChoosing] = useState<{ table: TabletTable; info: TabletResume } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const tables = useMemo(() => q.data?.tables ?? [], [q.data]);
+  const current = q.isFetchedAfterMount && !q.isError && !q.isPaused ? q.data : undefined;
+  const tables = useMemo(() => current?.tables ?? [], [current]);
   const groups = useMemo(() => tableGroups(tables.map((t) => t.name)), [tables]);
   const active = group && groups.includes(group) ? group : '';
   const needle = typed.trim().toLowerCase();
@@ -364,8 +379,8 @@ function TablePicker({
       if (isRejected(e)) dropDeskOp('edit');
       setError(isRejected(e) ? errorMessage(e) : '没连上门店系统，请再点一次「确定」');
     } finally {
+      await q.refetch();
       setBusy(false);
-      void q.refetch();
     }
   };
   const [toClear, setToClear] = useState<{ table: TabletTable; key: string } | null>(null);
@@ -388,8 +403,6 @@ function TablePicker({
       }
       setError(kind === 'edit' ? '上一次的修改还没确认结果、门店系统没回话：请等网通了再点一次' : '上一次的清台还没确认结果、门店系统没回话：请等网通了再点一次');
       return false;
-    } finally {
-      void q.refetch();
     }
   };
   const clearOne = async () => {
@@ -416,21 +429,26 @@ function TablePicker({
         setToClear(null);
       }
     } finally {
+      await q.refetch();
       setBusy(false);
-      void q.refetch();
     }
+  };
+  /** 问一句清台：这张桌、这次开台上一次清台没回话的用同一个编号（门店系统拿回原结果） */
+  const askClear = (t: TabletTable) => {
+    const saved = loadDeskOp('clear', t.id);
+    setToClear({ table: t, key: saved && saved.body.sessionId === t.sessionId ? saved.key : uuid() });
   };
   const pick = async (t: TabletTable) => {
     if (busy) return;
     if (clearing) {
       if (!t.tablet || t.state === 'free') return;
-      // 这张桌、这次开台上一次清台没回话的：用同一个编号（门店系统拿回原结果）
-      const saved = loadDeskOp('clear', t.id);
-      return setToClear({ table: t, key: saved && saved.body.sessionId === t.sessionId ? saved.key : uuid() });
+      return askClear(t);
     }
+    // 平板手牌开的桌、客人结账离店了（待清台）：直接点就问清台（店主 2026-12-15）
+    if (t.tablet && t.state === 'dirty') return askClear(t);
     if (t.state === 'cashier' || t.state === 'dirty') return;
     if (t.state === 'free') return onPick(t, null);
-    // 平板手牌开的桌（MU20）：接着点、改人数、换手牌，先问做哪一样
+    // 平板手牌开的桌（MU20；店主 2026-12-15 加清台）：继续点餐、改人数、换手牌、清台，先问做哪一样
     if (t.tablet && !acting) return setActing({ table: t, mode: 'menu' });
     return resume(t);
   };
@@ -487,7 +505,12 @@ function TablePicker({
           {clearing ? '点要清的桌（再点这里取消）' : '清台'}
         </button>
       </div>
-      {q.isError && !q.data && (
+      {!q.isError && !current && (
+        <p className="px-5 text-[15px] text-ink-3" role="status" data-testid="emenu-desk-loading">
+          {q.isPaused ? '网络断开，连上后会重新取桌台' : '正在取桌台…'}
+        </p>
+      )}
+      {q.isError && (
         <LoadFailed className="mx-5" title="桌台没取回来" onRetry={() => void q.refetch()} retrying={q.isFetching} testId="emenu-desk-tables-failed">
           {errorMessage(q.error)}
         </LoadFailed>
@@ -498,18 +521,19 @@ function TablePicker({
         </p>
       )}
       <div className="grid min-h-0 flex-1 auto-rows-min grid-cols-3 gap-3 overflow-y-auto px-5 pb-5 sm:grid-cols-4 lg:grid-cols-6">
-        {q.data && shown.length === 0 && <p className="col-span-full text-[15px] text-black/60">{tables.length === 0 ? '这份菜单所在的位置还没有桌：请在后台「餐饮 → 桌台」里建。' : '没有这张桌'}</p>}
+        {current && shown.length === 0 && <p className="col-span-full text-[15px] text-black/60">{tables.length === 0 ? '这份菜单所在的位置还没有桌：请在后台「餐饮 → 桌台」里建。' : '没有这张桌'}</p>}
         {shown.map((t) => {
-          const off = clearing ? !(t.tablet && t.state !== 'free') : t.state === 'cashier' || t.state === 'dirty';
+          const off = clearing ? !(t.tablet && t.state !== 'free') : t.state === 'cashier' || (t.state === 'dirty' && !t.tablet);
           return (
             <button
               key={t.id}
               type="button"
-              disabled={off}
+              disabled={busy || off}
               className={cn(
                 'tap relative flex min-h-24 flex-col items-start rounded-xl border p-3 text-left',
                 t.state === 'free' && 'border-black/15 bg-card',
                 t.state === 'dining' && 'border-ember bg-ember-soft',
+                t.state === 'dirty' && 'border-clay bg-clay-soft',
                 off && 'border-black/10 bg-black/5 text-black/45',
               )}
               onClick={() => void pick(t)}
@@ -523,6 +547,8 @@ function TablePicker({
                   {[t.tags.join('、'), t.guests ? `${t.guests} 位` : '', sinceText(t.since), t.orders ? `${t.orders} 单` : ''].filter(Boolean).join(' · ')}
                 </span>
               )}
+              {t.state === 'dirty' && !off && <span className="text-[12px] text-black/60">客人已离店 · 点一下清台</span>}
+              {t.state === 'dirty' && off && !t.tablet && <span className="text-[12px]">在收银桌台页清台</span>}
             </button>
           );
         })}
@@ -553,20 +579,25 @@ function TablePicker({
           <div className="space-y-3">
             {(
               [
-                ['resume', '接着点'],
+                ['resume', '继续点餐'],
                 ['guests', '改人数'],
                 ['tag', '换手牌（下第一单前）'],
+                ['clear', '清台'],
               ] as const
             ).map(([k, label]) => (
               <button
                 key={k}
                 type="button"
-                className="tap relative min-h-12 w-full rounded-lg border border-black/15 text-[17px]"
+                className={cn('tap relative min-h-12 w-full rounded-lg border text-[17px]', k === 'clear' ? 'border-clay text-clay' : 'border-black/15')}
                 onClick={() => {
                   const t = acting.table;
                   if (k === 'resume') {
                     setActing(null);
                     void resume(t);
+                  } else if (k === 'clear') {
+                    // 清台（店主 2026-12-15）：不用先点顶上的「清台」，在这里问一句、清掉
+                    setActing(null);
+                    askClear(t);
                   } else {
                     setValue(k === 'guests' ? String(t.guests ?? '') : '');
                     setActing({ table: t, mode: k });

@@ -24,6 +24,7 @@ import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, rm
 import { createServer } from 'node:net';
 import { posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { browserAppMocks } from './ci/e2e-plan.mjs';
 import { run, SEEDS, stop, waitHealthy } from './ci/e2e-lanes.mjs';
 import { buildDigest, verifyCopy } from './workspace/verify-build.mjs';
 import { estimate, loadTimings } from './ci/shards.mjs';
@@ -341,8 +342,10 @@ async function main() {
 
     const port = await freePort();
     const env = { DATABASE_URL: databaseUrl(adminUrl, dbName), PORT: String(port), APP_ENV: 'development', STATIC_DIR: runtime.client };
+    const files = chosen.run.map((r) => r.file);
+    const mock = args.serve ? {} : browserAppMocks(files);
     const appLog = createWriteStream(resolve(CACHE, 'app.log'));
-    app = spawn(process.execPath, [runtime.app], { cwd: ROOT, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    app = spawn(process.execPath, [runtime.app], { cwd: ROOT, env: { ...process.env, ...env, ...mock }, stdio: ['ignore', 'pipe', 'pipe'] });
     app.stdout.pipe(appLog);
     app.stderr.pipe(appLog);
     const base = `http://127.0.0.1:${port}`;
@@ -361,7 +364,6 @@ async function main() {
 
     const results = resolve(CACHE, 'results.json');
     rmSync(results, { force: true });
-    const files = chosen.run.map((r) => r.file);
     // 时限：估计用时的两倍，至少 3 分钟；到点还没跑完算「没跑成」，不在本机干等
     const limitMs = Math.max(180, chosen.run.reduce((s, r) => s + r.seconds, 0) * 2) * 1000;
     const pwArgs = [

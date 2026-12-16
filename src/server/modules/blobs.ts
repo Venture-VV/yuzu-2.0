@@ -9,7 +9,7 @@
 import { createHash } from 'node:crypto';
 import type { Db, Sql, Tx } from '../db';
 import { writeAudit } from '../lib/audit';
-import { BLOB_DOMAINS, blobKey, blobMissing, blobStoreOf, blobUnavailable, parseBlobKey, type BlobDomain, type BlobHealth, type BlobStore } from '../lib/blob-store';
+import { BLOB_DOMAINS, blobCorrupt, blobKey, blobMissing, blobStoreOf, blobUnavailable, parseBlobKey, type BlobDomain, type BlobHealth, type BlobStore } from '../lib/blob-store';
 import { AppError } from '../lib/errors';
 import { lockSettings } from '../lib/rule-settings';
 import { settingRow, upsertSetting } from '../lib/store-settings';
@@ -370,11 +370,21 @@ export async function readBlobBuffer(
 /** 登记一个已经写好、读回核对过的对象（在业务事务里调）；同一安全域同一份内容只有一行，返回它的编号；若该对象正在 S4 隔离区则自动标为已拿回并记审计 */
 export async function registerBlobObject(tx: Tx, o: { domain: BlobDomain; sha256: string; sizeBytes: number }): Promise<number> {
   const key = blobKey(o.domain, o.sha256);
-  const [row] = await tx<{ id: number }[]>`
+  // 794 的 key 和 (domain, sha256) 各自唯一。并发首次登记时只按 key 处理冲突，另一个索引仍可能报 23505。
+  const [inserted] = await tx<{ id: number }[]>`
     INSERT INTO blob_objects (domain, key, sha256, size_bytes) VALUES (${o.domain}, ${key}, ${o.sha256}, ${o.sizeBytes})
-    ON CONFLICT (key) DO UPDATE SET status = 'stored', updated_at = now()
-    RETURNING id`;
-  const objectId = Number(row!.id);
+    ON CONFLICT DO NOTHING RETURNING id`;
+  // READ COMMITTED 下要另发一句，才能看见插入时刚等到的那笔提交。内容一致才恢复，不能把不同长度的记录标成正常。
+  const row =
+    inserted ??
+    (
+      await tx<{ id: number }[]>`
+    UPDATE blob_objects SET status = 'stored', updated_at = now()
+    WHERE key = ${key} AND domain = ${o.domain} AND sha256 = ${o.sha256} AND size_bytes = ${o.sizeBytes}
+    RETURNING id`
+    )[0];
+  if (!row) throw blobCorrupt(key);
+  const objectId = Number(row.id);
   const [hasQuarantine] = await tx<{ ok: boolean }[]>`SELECT to_regclass('public.blob_gc_quarantine') IS NOT NULL AS ok`;
   if (hasQuarantine?.ok) {
     const [restored] = await tx<{ id: number }[]>`

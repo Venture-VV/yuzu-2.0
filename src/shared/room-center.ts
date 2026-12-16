@@ -5,11 +5,13 @@
 //   · 开单即占用的房间（party，派对房等）：沿用使用单（开单、结束计费、撤单）；
 //   · 客房（hotel）：沿用入住单与原来的房态（入住、续住、换房、退房、打扫、维修）；
 //   · 大厅类（hall）：没有业务单据，只有待清、维修两样手动的状态。
+// 房型的「种类」（2026-12-15 FJ3）在这四类之外多一种虫洞（wormhole）：门店里照大厅一类的卡片，入住、离开按虫洞位走（room-center-hall.ts）。
 // 这里是页面与服务端共用的名称、状态口径与接口返回的形状。
 
 import type { RoomWaitView } from './room-waits';
 import type { PriceTier } from './catalog';
 import type { CallType } from './technicians';
+import type { HotelLinkAdmin } from './room-hotel-link';
 import type { RoomBoardRoom } from './rooms';
 import { isTechnicianBusinessType, ROOM_BUSINESS_TYPE } from './spaces';
 import type { UsageDetail } from './usages';
@@ -17,6 +19,7 @@ import type { OrderSwitch, RoomOrderSummary } from './room-orders';
 import type { BookingKind, BookingSource, BookingStatus } from './bookings';
 import type { RoomDepartment } from './room-center-rules';
 import type { RoomCleanTaskView, RoomCreditView, RoomReminderView } from './room-center-1211';
+import type { RoomFeePlanView } from './room-fees';
 
 /** 店主 2026-12-14：待清后面加「待查」（待清 → 待查 → 空闲，docs/CRM_ROOM_FLOW.md 第 50 节）；数组的先后就是房态页上分类的先后 */
 export const ROOM_STATUSES = ['free', 'in_use', 'dirty', 'inspect', 'maintenance', 'booked'] as const;
@@ -37,26 +40,34 @@ export function roomStatusOf(f: { maintenance: boolean; inUse: boolean; dirty: b
   return f.booked ? 'booked' : 'free';
 }
 
-export const ROOM_SOURCES = ['service', 'party', 'hotel', 'hall'] as const;
+/**
+ * 房型的种类（店主 2026-12-15 FJ3，docs/ROOM_BILLING_1215.md 第 3.1 节）：决定门店里怎么开房。
+ * 虫洞（2d，迁移 690）：种类是虫洞的房型里的业态都算虫洞位（不派技师、不点单、有清洁时段），与「房间 → 规则」里「虫洞位的业态」清单一起算
+ */
+export const ROOM_SOURCES = ['service', 'party', 'hotel', 'hall', 'wormhole'] as const;
 export type RoomSource = (typeof ROOM_SOURCES)[number];
+/** 一间房在门店里按哪一类开（卡片能做什么）：虫洞位照大厅一类，另按虫洞位走入住、离开 */
+export type RoomKind = Exclude<RoomSource, 'wormhole'>;
 export const ROOM_SOURCE_LABELS: Record<RoomSource, string> = {
-  service: '技师服务的房间',
-  party: '开单即占用的房间',
+  service: '技师服务房',
+  party: '开房计时房',
   hotel: '客房',
-  hall: '大厅类',
+  hall: '休息大厅',
+  wormhole: '虫洞',
 };
 export const ROOM_SOURCE_HINTS: Record<RoomSource, string> = {
-  service: '点卡片登记手牌、项目与技师；之后换房、加钟、退房',
-  party: '点卡片开单（使用单），结束时按时长计费',
-  hotel: '照客房的入住单：入住、续住、换房、退房',
-  hall: '没有业务单据，只标待清、维修',
+  service: '按摩房、足浴房、SPA 房：开房，可安排项目、派技师',
+  party: '棋牌房、轰趴房、娱乐室：开房计时或选套餐，不派技师',
+  hotel: '小房间、大房间：入住，过夜或钟点，有押金、夜审',
+  hall: '休息床位：安排休息，只做大堂局部项目',
+  wormhole: '虫洞位：不派技师、不点单，有清洁时段',
 };
 
 /**
  * 一个空间按它的业态算哪一类（卡片能做什么跟着这个走，房型上选的「来源」保存时核对过与它一致）：
  * 「客房」是客房；技师服务类业态是技师服务的房间；后台设成「开单即占用」的业态是派对房一类；其余是大厅类。
  */
-export function roomKindOf(businessType: string, usageTypes: readonly string[]): RoomSource {
+export function roomKindOf(businessType: string, usageTypes: readonly string[]): RoomKind {
   if (businessType === ROOM_BUSINESS_TYPE) return 'hotel';
   if (isTechnicianBusinessType(businessType)) return 'service';
   return usageTypes.includes(businessType) ? 'party' : 'hall';
@@ -66,15 +77,16 @@ export function roomKindOf(businessType: string, usageTypes: readonly string[]):
 export function categoryProblem(source: RoomSource, businessTypes: readonly string[], directRooms = false, inactive = false): string | null {
   // 房型台账导入建的房型按房号直接管房间（迁移 910）：有直接指定的房间时可以一种业态都不管（服务端同一条，店主 2026-12-10 后台改细分房型的大类、板块）
   // 店主 2026-12-14：停用的房型（多半是一间房都没有的）不要求选业态，直接能停用（docs/CRM_ROOM_FLOW.md 第 50 节）
-  if (businessTypes.length === 0) return directRooms || inactive ? null : '请至少选一种业态';
+  // 客房这一类（第 2 批 2e）：房间按选的客房房型归进来，第二个起的客房房型（大房间……）可以一种业态都不管
+  if (businessTypes.length === 0) return directRooms || inactive || source === 'hotel' ? null : '请至少选一种业态';
   if (source === 'hotel') return businessTypes.length === 1 && businessTypes[0] === ROOM_BUSINESS_TYPE ? null : `「客房」这一类只管空间台账里的「${ROOM_BUSINESS_TYPE}」业态`;
   if (businessTypes.includes(ROOM_BUSINESS_TYPE)) return `「${ROOM_BUSINESS_TYPE}」业态按入住单算占用，只能放在来源是「客房」的房型里`;
   const tech = businessTypes.filter(isTechnicianBusinessType);
   if (source === 'service') {
     const rest = businessTypes.filter((t) => !isTechnicianBusinessType(t));
-    return rest.length ? `「${rest.join('」「')}」不是技师服务类的业态，不能放在「技师服务的房间」里` : null;
+    return rest.length ? `「${rest.join('」「')}」不是技师服务类的业态，不能放在「技师服务房」里` : null;
   }
-  return tech.length ? `「${tech.join('」「')}」是技师服务类的业态，要放在来源是「技师服务的房间」的房型里` : null;
+  return tech.length ? `「${tech.join('」「')}」是技师服务类的业态，要放在种类是「技师服务房」的房型里` : null;
 }
 
 export const MAX_CATEGORY_NAME = 12;
@@ -123,6 +135,8 @@ export interface RoomCategory {
   groupName: string;
   /** 板块（存在房型台账「CRM模块」那一列）：单独设了的；null = 没设，按「按部门划分」的业态分 */
   department: RoomDepartment | null;
+  /** 客房这一类的房型挂的客房房型（迁移 692，第 2 批 2e）：「新房费计价」打开以前这个房型下的客房按它收；别的种类、没选为 null */
+  hotelRoomTypeId: number | null;
 }
 
 export interface RoomCategoriesAdmin {
@@ -161,8 +175,14 @@ export interface RoomCategoriesAdmin {
   tableTypes: string[];
   /** 店主 2026-12-15 需求 4：房型能做的项目分类（键是房型编号）；没设的房型不限 */
   itemCategories: Record<string, string[]>;
+  /** 店主 2026-12-15（FJ35）：房型首选的项目分类（键是房型编号）；首选的一定也能做 */
+  itemPreferred: Record<string, string[]>;
+  /** 店主 2026-12-15 第 2 批：每个房型的收费方案（迁移 688）；没设的房型不在里面，价格总览里标「未定价」 */
+  feePlans: RoomFeePlanView[];
   /** 能勾的项目分类：在用、要技师的收银项目的分类（按项目的排序） */
   itemCategoryOptions: string[];
+  /** 客房（第 2 批 2e）：客房房型、客房房间归哪个房型、对不上的与还没建房间的空间 */
+  hotel: HotelLinkAdmin;
 }
 
 export interface RoomCounts {
@@ -341,8 +361,10 @@ export interface RoomCard {
   wormhole: { stay: { id: number; tagCode: string; gender: 'male' | 'female'; fee: number; openedAt: string } | null } | null;
   /** 并房：一起的几间（含自己；第一间是主房）；没并房为空 */
   merged: { spaceId: number; code: string }[];
-  /** 店主 2026-12-15 需求 4：这间房的房型能做的项目分类（后台「空间台账 → 房型」设的）；没设、不限的为 null */
+  /** 店主 2026-12-15 需求 4：这间房的房型能做的项目分类（后台「房间 → 房型与房价」设的）；没设、不限的为 null */
   itemCategories: string[] | null;
+  /** 店主 2026-12-15（FJ35）：这间房的房型首选的项目分类（「房间 → 项目与房间」设的）；没设为空 */
+  preferredCategories: string[];
   /** 卡片上的四样：客人、技师、从什么时候起算已用时长、金额（没人用为 null） */
   guestText: string | null;
   techText: string | null;

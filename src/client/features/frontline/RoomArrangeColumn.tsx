@@ -26,6 +26,11 @@ import { capacityText, notIdleText } from './roomDeskCrm';
 
 export interface ArrangeColumnProps {
   n: number;
+  /**
+   * column：电脑上一列一位（272 宽、横着排，店主 2026-12-16 照旧）；card：iPad 上一张卡一位，卡够宽时里面左右两列（#601 预览）。
+   * 不给按 column
+   */
+  layout?: 'column' | 'card';
   row: ArrangeRow;
   item: ServiceItem | null;
   room: RoomCard | null;
@@ -97,7 +102,8 @@ export function ArrangeColumn(p: ArrangeColumnProps) {
     <section
       aria-label={`第 ${n} 位客人`}
       className={cn(
-        '@container flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-3 shadow-[0_1px_2px_rgb(28_35_31/0.06)] transition-[border-color,box-shadow] duration-150',
+        '@container flex flex-col gap-3 rounded-xl border bg-card p-3 shadow-[0_1px_2px_rgb(28_35_31/0.06)] transition-[border-color,box-shadow] duration-150',
+        p.layout === 'card' ? 'min-w-0' : 'w-[272px] shrink-0',
         p.problem ? 'border-clay ring-2 ring-clay/20' : 'border-line hover:border-line-strong focus-within:border-pine focus-within:ring-2 focus-within:ring-pine/20',
       )}
       data-testid={`arrange-col-${n}`}

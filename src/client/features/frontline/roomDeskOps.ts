@@ -165,7 +165,7 @@ export function useRoomOps(c: RoomOpsCtx) {
     const found = byKey ? byKey.items : all.filter((i) => matchesQuery(normalizeQuery(v), [i.name, i.catalogCode ?? '']));
     const hits = room ? found.filter((i) => fitsItem(i, room)) : found;
     if (!hits.length && room && found.length) {
-      no(byKey ? `${roomName(room)}不做「${byKey.name ?? v.trim()}」这一类` : notFitText(found[0]!, room), '换这间能做的项目（房型能做哪几类在后台「空间台账 → 房型」里配）');
+      no(byKey ? `${roomName(room)}不做「${byKey.name ?? v.trim()}」这一类` : notFitText(found[0]!, room), '换这间能做的项目（房型能做哪几类在后台「房间 → 房型与房价」里配）');
       return null;
     }
     if (!hits.length) {

@@ -1,4 +1,4 @@
-// 后台「空间台账 → 房态房型」树上选中一项后右边的详情（店主 2026-12-10，docs/CRM_ROOM_FLOW.md 第 22 节），逐级看、就地改：
+// 后台「房间 → 房型与房价」树上选中一项后右边的详情（店主 2026-12-10，docs/CRM_ROOM_FLOW.md 第 22 节），逐级看、就地改：
 //   板块：几个房型几间、下一级；在这个板块新建房型。大类：改名、解散（房型、房间不动）、在这个大类新建房型。
 //   房型：类别、板块、大类、排序、开头字母、点单、管的业态；修改、批量建房间、房间名字与人数（勾几间一次设几人间，店主 2026-12-11）、点单开关、停用 / 启用。
 //   台位：哪些业态算台位（PS5、台球、乒乓球……不归房型，休闲娱乐页「台位」里开台）。台位的一种业态：批量建台位、不再算台位。
@@ -7,12 +7,14 @@
 // 停用的不要了，在那两处「多选删除」（店主 2026-12-12，docs/CRM_ROOM_FLOW.md 第 46 节：从台账拿掉，历史单据照旧）。
 
 import { useState, type ReactNode } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, Plus } from 'lucide-react';
+import { Link } from 'react-router';
+import { ADMIN_SECTIONS } from '@shared/admin';
 import { BED_NO_RE, isLobbyBusinessType, MAX_CATEGORY_GROUP, normalizeBedNo, ROOM_SOURCE_LABELS, type RoomCategoriesAdmin, type RoomCategory } from '@shared/room-center';
-import { DEPARTMENT_NAMES } from '@shared/room-center-rules';
+import { DEPARTMENT_NAMES, type RoomCenterRules } from '@shared/room-center-rules';
 import { categoriesFor, tableTypeChoices, tableTypeProblem, type RoomTreeNode, type TreeSpace } from '@shared/room-tree';
-import { MAX_BUSINESS_TYPE, MAX_SPACE_CODE, SPACE_ALIAS_LABELS, SPACE_CODE_RE, type Space, type SpaceLedger } from '@shared/spaces';
+import { MAX_BUSINESS_TYPE, MAX_SPACE_CODE, ROOM_BUSINESS_TYPE, SPACE_ALIAS_LABELS, SPACE_CODE_RE, type Space, type SpaceLedger } from '@shared/spaces';
 import { api, errorMessage, isRejected } from '../../lib/api';
 import { composing } from '../../lib/keymap';
 import { useCan } from '../../lib/session';
@@ -24,16 +26,21 @@ import { useInvalidateSpaces } from '../spaces/queries';
 import { DeletePicker } from './DeletePicker';
 import type { CategoryPreset } from './RoomCategoryDialog';
 import { switchText } from './RoomOrderSwitchDialog';
-import { hostsItems, itemCategoriesText } from './RoomItemCategoriesDialog';
+import { feeCell } from './roomFeePlanDraft';
+import { HotelLinkText, HotelRoomsBlock } from './RoomHotelBlock';
+import { hostsItems, itemCategoriesText } from './roomItemCategories';
 
 /** 树上点出来的对话框（页面统一放一份） */
 export type TreeDialog =
   | { kind: 'category'; category: RoomCategory | null; preset?: CategoryPreset }
-  | { kind: 'count'; target: Pick<RoomCategory, 'name' | 'businessTypes' | 'codePrefix'>; noun: '房间' | '台位' }
+  | { kind: 'count'; target: Pick<RoomCategory, 'name' | 'businessTypes' | 'codePrefix'>; noun: '房间' | '台位' | '客房'; hotelCategoryId?: number }
+  /** 客房这一类的房型挂哪个客房房型（第 2 批 2e） */
+  | { kind: 'hotel-type'; categoryId: number }
   | { kind: 'names'; name: string; spaceIds: number[] }
   | { kind: 'switch'; categoryId: number }
+  /** 房型的收费（店主 2026-12-15 第 2 批） */
+  | { kind: 'fee'; categoryId: number }
   /** 房型能做的项目分类（店主 2026-12-15 需求 4） */
-  | { kind: 'items'; categoryId: number }
   | { kind: 'space'; spaceId: number }
   /** 新建空间（店主 2026-12-11 从删掉的「空间」页签挪到房态房型的标题栏） */
   | { kind: 'space-new' }
@@ -376,13 +383,29 @@ function CategoryPanel({ d, node, open, onSelect, onSaved }: PanelProps & { node
           {node.split && <Badge tone="ember">房间按业态分在两个板块</Badge>}
         </>
       }
-      sub={c.source === 'hotel' ? `${node.count} 间：客房的房间在「客房 → 房间」里加、挂接，这里不列` : `${node.count} 间`}
+      sub={`${node.count} 间`}
       error={error}
       actions={
         <>
           <Button variant="secondary" onClick={() => open({ kind: 'category', category: c })} data-testid={`room-category-edit-${c.name}`}>
             修改
           </Button>
+          {c.source === 'hotel' && (
+            <>
+              <Button variant="ghost" onClick={() => open({ kind: 'hotel-type', categoryId: c.id })} data-testid={`room-category-hotel-type-edit-${c.name}`}>
+                选客房房型
+              </Button>
+              <Button
+                variant="ghost"
+                disabled={c.hotelRoomTypeId === null || !d.hotel.enabled || !c.active}
+                title={c.hotelRoomTypeId === null ? '先选客房房型' : !d.hotel.enabled ? '客房功能没有开启' : undefined}
+                onClick={() => open({ kind: 'count', target: { ...c, businessTypes: [ROOM_BUSINESS_TYPE] }, noun: '客房', hotelCategoryId: c.id })}
+                data-testid={`room-category-count-${c.name}`}
+              >
+                批量建客房
+              </Button>
+            </>
+          )}
           {c.source !== 'hotel' && (
             <>
               <Button variant="ghost" onClick={() => open({ kind: 'count', target: c, noun: '房间' })} data-testid={`room-category-count-${c.name}`}>
@@ -393,13 +416,20 @@ function CategoryPanel({ d, node, open, onSelect, onSaved }: PanelProps & { node
               </Button>
             </>
           )}
+          <Button variant="ghost" onClick={() => open({ kind: 'fee', categoryId: c.id })} data-testid={`room-category-fee-${c.name}`}>
+            改收费
+          </Button>
           <Button variant="ghost" onClick={() => open({ kind: 'switch', categoryId: c.id })} data-testid={`room-category-order-${c.name}`}>
             点单开关
           </Button>
           {hostsItems(c) && (
-            <Button variant="ghost" onClick={() => open({ kind: 'items', categoryId: c.id })} data-testid={`room-category-items-${c.name}`}>
-              能做的项目
-            </Button>
+            <Link
+              to={`${ADMIN_SECTIONS.rooms.path}/items`}
+              className="tap relative inline-flex h-10 items-center rounded-lg px-3 text-[14px] font-semibold text-pine hover:bg-pine-soft"
+              data-testid={`room-category-items-${c.name}`}
+            >
+              能做的项目（项目与房间）
+            </Link>
           )}
           {c.active ? (
             <Button variant="ghost" onClick={() => setStopping(true)} disabled={busy !== null} data-testid={`room-category-deactivate-${c.name}`}>
@@ -414,11 +444,19 @@ function CategoryPanel({ d, node, open, onSelect, onSaved }: PanelProps & { node
       }
     >
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-[14px] sm:grid-cols-3">
-        <InfoItem label="板块">{c.source === 'hotel' ? '康美养生（客房一律）' : c.department ? DEPARTMENT_NAMES[c.department] : '没单独设，按业态分'}</InfoItem>
+        <InfoItem label="板块">{c.source === 'hotel' ? '康美养生（客房一律）' : c.department ? DEPARTMENT_NAMES[c.department] : '没单独设（按业态分），改房型时定下来'}</InfoItem>
         <InfoItem label="大类">{c.groupName || '自己就是一个大类'}</InfoItem>
         <InfoItem label="排序">{c.sortOrder}</InfoItem>
         <InfoItem label="房间编号开头字母">
           <span data-testid={`room-category-prefix-${c.name}`}>{c.codePrefix ?? '未设'}</span>
+        </InfoItem>
+        {c.source === 'hotel' && (
+          <InfoItem label="客房房型" wide>
+            <HotelLinkText d={d} category={c} />
+          </InfoItem>
+        )}
+        <InfoItem label="收费" wide>
+          <FeeText d={d} category={c} />
         </InfoItem>
         <InfoItem label="点单" wide>
           <span data-testid={`room-category-switches-${c.name}`}>{switchText(c)}</span>
@@ -433,7 +471,7 @@ function CategoryPanel({ d, node, open, onSelect, onSaved }: PanelProps & { node
         <h4 className="text-[13px] font-bold text-ink-2">管的业态</h4>
         <div className="flex flex-wrap gap-1.5">
           {c.businessTypes.length === 0 ? (
-            <span className="text-[13px] text-ink-3">按房号直接管房间（房型台账导入、或在房间详情里归进来）</span>
+            <span className="text-[13px] text-ink-3">{c.source === 'hotel' ? '按选的客房房型管客房房间（下面「客房房间」）' : '按房号直接管房间（房型台账导入、或在房间详情里归进来）'}</span>
           ) : (
             c.businessTypes.map((t) => (
               <Badge key={t} tone="lake">
@@ -444,7 +482,11 @@ function CategoryPanel({ d, node, open, onSelect, onSaved }: PanelProps & { node
           )}
         </div>
       </div>
-      {c.source !== 'hotel' && <ChildList title="房间" nodes={node.children} onSelect={onSelect} empty="还没有房间：点「批量建房间」建几间，或在「还没归到房型」里点一间归进来。" />}
+      {c.source === 'hotel' ? (
+        <HotelRoomsBlock d={d} category={c} onSaved={onSaved} />
+      ) : (
+        <ChildList title="房间" nodes={node.children} onSelect={onSelect} empty="还没有房间：点「批量建房间」建几间，或在「还没归到房型」里点一间归进来。" />
+      )}
       {stopping && (
         <ConfirmDialog
           title={`停用房型「${c.name}」？`}
@@ -458,6 +500,19 @@ function CategoryPanel({ d, node, open, onSelect, onSaved }: PanelProps & { node
         </ConfirmDialog>
       )}
     </Panel>
+  );
+}
+
+/** 房型详情里的「收费」：设了的照价格总览写；没设的红字「未定价」 */
+function FeeText({ d, category }: { d: RoomCategoriesAdmin; category: RoomCategory }) {
+  const cell = feeCell(
+    d.feePlans.find((p) => p.categoryId === category.id),
+    category.source,
+  );
+  return (
+    <span className={cell.warn ? 'font-semibold text-clay' : undefined} data-testid={`room-category-fee-text-${category.name}`}>
+      {cell.text}
+    </span>
   );
 }
 
@@ -719,12 +774,66 @@ function SpacePanel({ d, node, ledger, open, onSaved, onLedger }: PanelProps & {
           </div>
         </section>
       )}
+      {!s.table && <AutoArrangeSwitch spaceId={s.spaceId} code={s.code} />}
       {stopping && (
         <ConfirmDialog title={`停用 ${s.code}？`} confirm="停用" busy={busy === 'stop'} onClose={() => setStopping(false)} onConfirm={() => void stop()} testId="room-tree-space-stop">
           房态页、登记、排钟里不再出这一间；历史单据照旧。有客人在用的停不了（服务端核对）。要再用，在上面「停用的空间」里点它改回在用。
         </ConfirmDialog>
       )}
     </Panel>
+  );
+}
+
+const RULES_KEY = ['admin', 'room-center-rules'] as const;
+
+/**
+ * 这一间参不参加自动排房（店主 2026-12-15 FJ22：原来在房态规则里敲房号的清单，改成每间房自己的开关）。
+ * 开单不选房间时系统按房型挑一间空闲的、排队等房按先后留房：关掉的这间都跳过（VIP 专用房、维修备用房之类），前台手动选这间照样能开。
+ * 存在房态中心规则里（服务端在锁里只加减这一间）；改规则要「系统设置」权限，没有的只看
+ */
+function AutoArrangeSwitch({ spaceId, code }: { spaceId: number; code: string }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const can = useCan();
+  const rules = useQuery({ queryKey: RULES_KEY, queryFn: () => api.get<RoomCenterRules>('/api/admin/room-center-rules') });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!rules.data) return null;
+  const excluded = rules.data.autoExcluded.includes(spaceId);
+  const editable = can('settings.manage');
+  const toggle = async (next: boolean) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const saved = await api.put<RoomCenterRules>(`/api/admin/room-center-rules/auto-excluded/${spaceId}`, { excluded: next });
+      qc.setQueryData(RULES_KEY, saved);
+      void qc.invalidateQueries({ queryKey: ['room-center'] });
+      toast({ tone: 'success', title: next ? `${code} 不再参加自动排房` : `${code} 参加自动排房` });
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="space-y-2 rounded-lg border border-line p-3" data-testid="room-tree-auto-arrange">
+      <h4 className="text-[13px] font-bold text-ink-2">自动排房</h4>
+      <label className="flex items-start gap-2 text-[13.5px]">
+        <input
+          type="checkbox"
+          className="mt-0.5 size-4 accent-pine"
+          checked={excluded}
+          disabled={!editable || busy}
+          onChange={(e) => void toggle(e.target.checked)}
+          data-testid="room-tree-auto-excluded"
+        />
+        <span>
+          这间不参加自动排房：开单不选房间、排队等房时跳过它（VIP 专用房、维修备用房之类）；前台手动选这间照样能开
+          {!editable && <span className="text-ink-3">（改要「系统设置」权限）</span>}
+        </span>
+      </label>
+      {error && <Notice tone="error" title={error} />}
+    </section>
   );
 }
 

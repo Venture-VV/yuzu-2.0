@@ -1,11 +1,16 @@
-// 后台「客房」（S7，v0.7.4，见 docs/ROOMS.md）：客房规则（只有店主能改：开关、退房时间、加收一晚的时刻、钟点房宽限、入住默认押金）、
+// 后台「房间」（原「客房」，店主 2026-12-15 改名并把所有房间的配置集中到这里：FJ1，docs/ROOM_BILLING_1215.md 第 2.2 节）。
+// 页签：房型与房价（板块 → 大类 → 房型 → 房间的树，原「空间台账 → 房态房型」）、项目与房间（首选 / 能做 / 不能做，FJ24、FJ35）、规则（开房与计费 / 排房与清扫 / 客房三组）、
+// 客房（客房的房型房价与房间，第 2 批并进「房型与房价」）、休息大厅（床位分区，原在房态规则下面）、渠道（OTA）、导入导出（原「空间台账 → 导入」）。
+// 旧地址：/admin/rooms/rooms → 客房；/admin/spaces/room-categories、room-rules、import 在空间台账那边跳过来。
+//
+// 客房（S7，v0.7.4，见 docs/ROOMS.md）：客房规则（只有店主能改：开关、退房时间、加收一晚的时刻、钟点房宽限、入住默认押金）、
 // 房型与房价（全天房每晚、钟点房每段；能管理价目的岗位）、房间（房号、楼层、房型）。
 // 房型、房间停用不删除，历史入住单与结账单照常显示；有人住的房间不能停用、不能改房型；改房价只影响之后的入住。
 // v0.7.14：房间挂接空间台账里的「客房」空间（RQ-003 剩余项），挂上后房号就是空间编码；台账里有客房后新建房间必须选空间；
 // 换挂、取消挂接要写原因；有人住时不改挂接。
 
-import { useState } from 'react';
-import { Link } from 'react-router';
+import { useState, type ReactNode } from 'react';
+import { Link, Navigate, useParams } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { formatYuan, centsToInput, parseYuan } from '@shared/money';
@@ -38,33 +43,95 @@ import { AdminPage } from './AdminShell';
 import { UsageRulesCard } from './UsageRulesCard';
 import { SubPane } from '../../components/SubNav';
 import { OtaChannelsCard } from '../ota/OtaPanels';
+import { ErpPendingPanel } from '../../components/ErpPendingPanel';
+import { useInvalidateSpaces } from '../spaces/queries';
+import { RoomCategoriesCard } from './RoomCategoriesCard';
+import { RoomPriceOverviewCard } from './RoomPriceOverviewCard';
+import { RoomItemMatrixCard } from './RoomItemMatrixCard';
+import { RoomArrangeRulesCard, RoomBillingRulesCard } from './RoomCenterRulesCard';
+import { HallZonesCard } from './HallZonesCard';
+import { RoomTypeImportCard } from './RoomTypeImportCard';
 
-/** 二级页签（8.0.17）：规则 → 清单 */
+/**
+ * 二级页签（8.0.17，写进地址 /admin/rooms/<页签>）。店主 2026-12-15（FJ1）：第一个是房型与房价的树，规则分三组放一页，导入导出放最后。
+ * 规则、客房、休息大厅、导入导出第一次点到才挂上（lazy）：每张卡各自取数，不点不取
+ */
 const ROOM_TABS = [
-  { key: 'rules', label: '客房规则' },
   { key: 'types', label: '房型与房价' },
-  { key: 'rooms', label: '房间' },
+  { key: 'items', label: '项目与房间' },
+  { key: 'rules', label: '规则' },
+  { key: 'hotel', label: '客房' },
+  { key: 'hall', label: '休息大厅' },
   // 8.0.21 OTA 渠道：渠道、佣金、渠道房型 → 本店房型的对照
   { key: 'channels', label: '渠道' },
+  { key: 'import', label: '导入导出' },
 ];
 
+/** 改版前的页签地址：原「房间」页签（客房的房间清单）去「客房」 */
+const LEGACY_ROOM_TABS: Record<string, string> = { rooms: 'hotel' };
+
 export function RoomsSection() {
+  const { tab } = useParams();
+  if (tab && LEGACY_ROOM_TABS[tab]) return <Navigate to={`${ADMIN_SECTIONS.rooms.path}/${LEGACY_ROOM_TABS[tab]}`} replace />;
   return (
-    <AdminPage section="rooms" description="客房功能开关与退房、押金规则，房型与房价（全天房、钟点房），房间（房号、楼层、挂接空间台账）。" tabs={ROOM_TABS}>
-      <SubPane tab="rules" className="space-y-5">
-        <RulesCard />
-        <UsageRulesCard />
-      </SubPane>
+    <AdminPage section="rooms" wide description="所有房间、床位、台位在这里配：房型、房间、房价、开房与排房规则；楼层与区域在「空间台账」。" tabs={ROOM_TABS}>
       <SubPane tab="types">
-        <TypesCard />
+        <RoomPriceOverviewCard />
+        <RoomCategoriesCard />
       </SubPane>
-      <SubPane tab="rooms">
+      <SubPane tab="items" lazy>
+        <RoomItemMatrixCard />
+      </SubPane>
+      <SubPane tab="rules" lazy className="space-y-6">
+        <RuleGroup title="开房与计费" hint="开房以后怎么收房费、什么时候收尾" testId="room-rules-billing">
+          <RoomBillingRulesCard />
+          <UsageRulesCard />
+        </RuleGroup>
+        <RuleGroup title="排房与清扫" hint="开单派钟、自动排房、清扫查房、虫洞" testId="room-rules-arrange">
+          <RoomArrangeRulesCard />
+        </RuleGroup>
+        <RuleGroup title="客房" hint="退房时间、加收一晚、钟点房宽限、入住默认押金" testId="room-rules-hotel">
+          <RulesCard />
+        </RuleGroup>
+      </SubPane>
+      <SubPane tab="hotel" lazy className="space-y-5">
+        <TypesCard />
         <RoomsCard />
       </SubPane>
-      <SubPane tab="channels">
+      <SubPane tab="hall" lazy>
+        <HallZonesCard />
+      </SubPane>
+      <SubPane tab="channels" lazy>
         <OtaChannelsCard />
       </SubPane>
+      <SubPane tab="import" lazy>
+        <ImportPane />
+      </SubPane>
     </AdminPage>
+  );
+}
+
+/** 规则的一组：标题、一句说明，下面是这一组的卡 */
+function RuleGroup({ title, hint, testId, children }: { title: string; hint: string; testId: string; children: ReactNode }) {
+  return (
+    <section className="space-y-3" aria-label={title} data-testid={testId}>
+      <div>
+        <h2 className="text-[16px] font-bold text-ink">{title}</h2>
+        <p className="text-[12.5px] text-ink-3">{hint}</p>
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** 导入导出（原「空间台账 → 导入」）：《房间列表》《娱乐设备》、八列房型台账；导入的「结果待确认」在这里查回 */
+function ImportPane() {
+  const invalidate = useInvalidateSpaces();
+  return (
+    <div className="space-y-4">
+      <ErpPendingPanel types={['space_import']} className="space-y-2" onFound={() => void invalidate()} />
+      <RoomTypeImportCard />
+    </div>
   );
 }
 
