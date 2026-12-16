@@ -23,7 +23,8 @@ test('《台位与价格》：台位页签导出、导入预览写出台数与�
   await page.goto('/admin/rooms/tables');
   const card = page.getByTestId('table-prices');
   await expect(card).toContainText('按时长写「39/2H，加钟/19.9」');
-  await expect(card.getByTestId('table-prices-table')).toBeVisible();
+  // 演示库不一定有台位：有的列表，没有的写怎么加
+  await expect(card.getByTestId(/^table-prices-table(-empty)?$/)).toBeVisible();
   await expect(card.getByTestId('table-prices-export')).toHaveAttribute('href', '/api/admin/table-prices/sheet');
   const file = await page.request.get('/api/admin/table-prices/sheet');
   expect(file.status()).toBe(200);
