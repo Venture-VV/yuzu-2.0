@@ -526,9 +526,11 @@ describe('康美部用「项目安排」与平面图（店主 2026-12-15，docs/
     const s403 = await room('S403');
     expect(s403.guests[0]).toMatchObject({ tagCode: g.tagCode, sellerName: '合成康美部员工' });
     expect(s403.guests[0]!.sessions[0]).toMatchObject({ techNo: idle.techNo, status: 'serving' });
-    // 康美养生照旧（FT-13）：房间历史、结账预览照旧拒绝
+    // 康美养生照旧（FT-13）：房间历史照旧拒绝；退房预览 12-16 起给精简的（第 60 节，tests/kangmei-room-dispatch.test.ts），没有账与技师
     expect((await api(ctx.app, km, 'GET', on('S403', 'history'))).status).toBe(403);
-    expect((await api(ctx.app, km, 'GET', on('S403', 'checkout-preview'))).status).toBe(403);
+    const kmPreview = (await api(ctx.app, km, 'GET', on('S403', 'checkout-preview'))).body as RoomCheckoutPreview;
+    expect(kmPreview).toMatchObject({ statusOnly: true, unpaidTotal: 0 });
+    expect(kmPreview.guests[0]!.running).toEqual([expect.objectContaining({ techNo: '', techName: '', status: 'serving' })]);
     // 店主 2026-12-16（第 58 节）：康美养生里就地开这一单，页面照项目安排一位出（上面那一笔）。开单员按工号查名字也给；
     // 钟房那一条单间登记（能补记开始时间、轮钟改派、VIP 队列）照旧拒绝
     expect((await api(ctx.app, km, 'GET', `/api/room-center/seller?no=${username.toUpperCase()}`)).body).toEqual({ no: username, name: '合成康美部员工' });
