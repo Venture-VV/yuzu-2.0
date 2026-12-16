@@ -5,7 +5,7 @@
 // 设计师在工作台里挪、拉某一块，版面里只存改过的那几项（templates[版式][块][原样 / 放大]）；没改的照这里的数，
 // 所以没改过的版面与以前逐屏一致。文字块的高跟着内容走，这里的 h 只是编辑器里画框用。
 
-import type { EmenuLayout } from '../emenu';
+import { parseGridLayout, type EmenuGridSpec, type EmenuLayout, type EmenuStdLayout } from '../emenu';
 import type { StudioDishState, StudioDishStateStyle, StudioDoc, StudioPartOverride, StudioSlotOverride } from './format';
 
 export type EmenuSlotKind = 'photo' | 'text' | 'title' | 'coverTitle' | 'intro' | 'row' | 'logo' | 'cats' | 'icon' | 'tag';
@@ -48,6 +48,8 @@ export interface EmenuSlotDef {
   plus?: EmenuPlusKind;
   /** 照片位：用菜品的哪张图（image 餐品图、detail 特写图）；tint 第二张浅一点的底色 */
   source?: 'image' | 'detail';
+  /** 用特写图（详情大图）的照片位：菜品没有时用餐品图（自定义版式的第 2 张图，WP9）；不写时空着（灰底） */
+  fallback?: boolean;
   tint?: boolean;
   /** 第几道菜（从 0 起） */
   dish?: number;
@@ -97,7 +99,7 @@ const TRIO_MIXED = [
   { x: 812.4, w: 171.6, h: 234.4, textY: 401.6 },
 ] as const;
 
-export const EMENU_TEMPLATES: Record<EmenuLayout, EmenuTemplateDef> = {
+export const EMENU_TEMPLATES: Record<EmenuStdLayout, EmenuTemplateDef> = {
   cover: {
     layout: 'cover',
     slots: [
@@ -274,8 +276,116 @@ export const EMENU_HEADER_TEMPLATE: EmenuTemplateDef = {
   ],
 };
 
-/** 平板菜单的卡片模板与顶栏（工作台、服务端核对用这一份） */
+/** 平板菜单设计稿的 11 种与顶栏（自定义版式不在这里：按编号算，见 emenuTemplate） */
 export const EMENU_ALL_TEMPLATES: Readonly<Record<string, EmenuTemplateDef>> = { ...EMENU_TEMPLATES, [EMENU_HEADER_LAYOUT]: EMENU_HEADER_TEMPLATE };
+
+// ───────────────────────── 自定义版式（2026-12-16，docs/EMENU_STUDIO_1216.md 第 6 节） ─────────────────────────
+// 几道菜、每道几张图、怎么排写在编号里（emenu-grid.ts）；各块默认在哪照下面算，平板、工作台、服务端算出来一样。
+// 内容区与设计稿的版式一样：左右 40–984，上 133.8（顶栏下面）到下 728。文字块下面留的高放得下放大一档、菜名两行的文字。
+
+const AREA = { x: 40, y: 133.8, w: 944, h: 594.2 } as const;
+/** 图下沿到文字（原样 33，放大一档 27，与「三菜 · 等宽」一样）；文字块连同上面的空一共留多高 */
+const TEXT_GAP = 33;
+const TEXT_ROOM = 123;
+/** 并排的几格之间、两排之间、左图右字的两列之间 */
+const COL_GAP = 24;
+const ROW_GAP = 24;
+const SIDE_COL_GAP = 32;
+/** 一道菜两张图时两张之间；格子宽过这个数两张左右并排（大的 62%），窄了上下叠（上面的 60%） */
+const PAIR_GAP = 12;
+const PAIR_SIDE_W = 360;
+const DISH_KEYS = 'abcdefgh';
+
+const r1 = (v: number) => Math.round(v * 10) / 10;
+
+/** 一道菜的图：一张占满；两张按格子宽左右并排或上下叠。第 2 张用详情大图（没有时用餐品图） */
+function dishPhotos(i: number, photos: 1 | 2, x: number, y: number, w: number, h: number): EmenuSlotDef[] {
+  const k = DISH_KEYS[i]!;
+  const n = i + 1;
+  if (photos === 1) return [photo(`${k}.photo`, `第 ${n} 道的图`, i, r1(x), r1(y), r1(w), r1(h))];
+  const second = { source: 'detail' as const, fallback: true, tint: true };
+  if (w >= PAIR_SIDE_W) {
+    const w1 = (w - PAIR_GAP) * 0.62;
+    return [
+      photo(`${k}.photo`, `第 ${n} 道的图`, i, r1(x), r1(y), r1(w1), r1(h)),
+      photo(`${k}.detail`, `第 ${n} 道的第 2 张图`, i, r1(x + w1 + PAIR_GAP), r1(y), r1(w - w1 - PAIR_GAP), r1(h), second),
+    ];
+  }
+  const h1 = (h - PAIR_GAP) * 0.6;
+  return [photo(`${k}.photo`, `第 ${n} 道的图`, i, r1(x), r1(y), r1(w), r1(h1)), photo(`${k}.detail`, `第 ${n} 道的第 2 张图`, i, r1(x), r1(y + h1 + PAIR_GAP), r1(w), r1(h - h1 - PAIR_GAP), second)];
+}
+
+/** 图在上、文字在下的一格：图的区域 (x, y, w, h)，文字跟在下面 */
+function stackedCell(i: number, photos: 1 | 2, x: number, y: number, w: number, h: number): EmenuSlotDef[] {
+  const ty = y + h + TEXT_GAP;
+  return [...dishPhotos(i, photos, x, y, w, h), text(`${DISH_KEYS[i]}.text`, `第 ${i + 1} 道的文字`, i, r1(x), r1(ty), r1(w), 'none', { y: r1(ty - 6) })];
+}
+
+/** n 格等宽排在 width 里的格宽 */
+const cellW = (n: number, width: number, gap: number) => (width - (n - 1) * gap) / n;
+
+/** 一排：每格宽按道数分，图的高不超过宽的 4/3（两张上下叠时 2 倍）；整组在内容区里上下居中 */
+function rowSlots(g: EmenuGridSpec): EmenuSlotDef[] {
+  const w = cellW(g.dishes, AREA.w, COL_GAP);
+  const tall = g.photos === 2 && w < PAIR_SIDE_W ? 2 : 4 / 3;
+  const h = Math.min(AREA.h - TEXT_ROOM, w * tall);
+  const y = AREA.y + (AREA.h - h - TEXT_ROOM) / 2;
+  return Array.from({ length: g.dishes }, (_, i) => stackedCell(i, g.photos, AREA.x + i * (w + COL_GAP), y, w, h)).flat();
+}
+
+/** 两排：上排一半（单数多放一道），下排的格子与上排一样宽、左右居中 */
+function rowsSlots(g: EmenuGridSpec): EmenuSlotDef[] {
+  const top = Math.ceil(g.dishes / 2);
+  const w = cellW(top, AREA.w, COL_GAP);
+  const band = (AREA.h - ROW_GAP) / 2;
+  const h = band - TEXT_ROOM;
+  const out: EmenuSlotDef[] = [];
+  for (let i = 0; i < g.dishes; i += 1) {
+    const lower = i >= top;
+    const col = lower ? i - top : i;
+    const count = lower ? g.dishes - top : top;
+    const left = AREA.x + (AREA.w - (count * w + (count - 1) * COL_GAP)) / 2;
+    out.push(...stackedCell(i, g.photos, left + col * (w + COL_GAP), AREA.y + (lower ? band + ROW_GAP : 0), w, h));
+  }
+  return out;
+}
+
+/** 左图右字：三道以内一列，四道起两列；每张卡片图在左（不超过卡片宽的六成）、文字在右，卡片高够时带介绍 */
+function sideSlots(g: EmenuGridSpec): EmenuSlotDef[] {
+  const cols = g.dishes >= 4 ? 2 : 1;
+  const rows = Math.ceil(g.dishes / cols);
+  const cw = cellW(cols, AREA.w, SIDE_COL_GAP);
+  const ch = cellW(rows, AREA.h, ROW_GAP);
+  const pw = Math.min(ch * (g.photos === 2 ? 2.2 : 4 / 3), cw * 0.6);
+  const desc: EmenuSlotDef['desc'] = ch >= 260 ? 'normal' : ch >= 160 ? 'tight' : 'none';
+  const out: EmenuSlotDef[] = [];
+  for (let i = 0; i < g.dishes; i += 1) {
+    const x = AREA.x + (i % cols) * (cw + SIDE_COL_GAP);
+    const y = AREA.y + Math.floor(i / cols) * (ch + ROW_GAP);
+    out.push(...dishPhotos(i, g.photos, x, y, pw, ch));
+    out.push(text(`${DISH_KEYS[i]}.text`, `第 ${i + 1} 道的文字`, i, r1(x + pw + COL_GAP), r1(y), r1(cw - pw - COL_GAP), desc, {}));
+  }
+  return out;
+}
+
+/** 按「几道、几张、怎么排」记算好的各块（最多 8 × 2 × 3 种；后缀不同的编号共用一份，块是同一组对象） */
+const GRID_SLOTS = new Map<string, readonly EmenuSlotDef[]>();
+
+/** 自定义版式各块默认在哪（照编号里的几道、几张、怎么排算）；不是自定义版式的编号给 undefined */
+export function gridTemplate(layout: string): EmenuTemplateDef | undefined {
+  const g = parseGridLayout(layout);
+  if (!g) return undefined;
+  const spec = `${g.dishes}.${g.photos}.${g.arrange}`;
+  let slots = GRID_SLOTS.get(spec);
+  if (!slots) {
+    slots = g.arrange === 'row' ? rowSlots(g) : g.arrange === 'rows' ? rowsSlots(g) : sideSlots(g);
+    GRID_SLOTS.set(spec, slots);
+  }
+  return { layout: layout as EmenuLayout, slots };
+}
+
+/** 一种版式（11 种、顶栏或自定义版式）的卡片模板；认不出的给 undefined */
+export const emenuTemplate = (layout: string): EmenuTemplateDef | undefined => (Object.hasOwn(EMENU_ALL_TEMPLATES, layout) ? EMENU_ALL_TEMPLATES[layout] : gridTemplate(layout));
 
 /** 顶栏里只能等比缩放的块（字标、图标、手牌）：宽高比 */
 export const headerSlotRatio = (def: EmenuSlotDef): number | null => (def.kind === 'logo' || def.kind === 'icon' || def.kind === 'tag' ? def.w / def.h : null);
@@ -382,7 +492,7 @@ export function slotScale(s: ResolvedSlot, mode: EmenuSlotMode): number {
   return Math.abs(k - 1) < 0.0005 ? 1 : k;
 }
 
-export const findSlotDef = (layout: string, key: string): EmenuSlotDef | undefined => (EMENU_ALL_TEMPLATES as Record<string, EmenuTemplateDef | undefined>)[layout]?.slots.find((s) => s.key === key);
+export const findSlotDef = (layout: string, key: string): EmenuSlotDef | undefined => emenuTemplate(layout)?.slots.find((s) => s.key === key);
 
 type Templates = NonNullable<StudioDoc['templates']>;
 

@@ -6,6 +6,9 @@
 
 import type { DishMethodGroup, DishMethodOption, DishSwapChoice } from './dishes';
 import { normalizeTagCode, tagDigits } from './frontdesk';
+import { EMENU_GRID_ARRANGE_HINTS, gridSpecLabel, isGridLayout, parseGridLayout, type EmenuGridLayout } from './emenu-grid';
+
+export * from './emenu-grid';
 
 // ───────────────────────── 设置 ─────────────────────────
 
@@ -268,7 +271,7 @@ export function emenuEnglishGaps(data: {
     if (!c.active) continue;
     if (!c.nameEn.trim() && zh(c.name)) out.push({ kind: 'category', categoryId: c.id, label: c.name });
     c.pages.forEach((p, i) => {
-      if (EMENU_LAYOUT_INFO[p.layout]?.titled && p.title.trim() && !p.titleEn.trim() && zh(p.title))
+      if (emenuLayoutInfo(p.layout).titled && p.title.trim() && !p.titleEn.trim() && zh(p.title))
         out.push({ kind: 'pageTitle', categoryId: c.id, page: i, label: `${c.name} · 第 ${i + 1} 页「${p.title}」` });
       for (const id of p.dishIds) if (id !== null) shown.add(id);
     });
@@ -301,8 +304,15 @@ export function emenuNoteWorstCase(avoidOptions: readonly string[], serveOptions
 
 // ───────────────────────── 版面 ─────────────────────────
 
+/** 设计稿的 11 种版式 */
 export const EMENU_LAYOUTS = ['cover', 'list_image', 'single_wide', 'single_left', 'single_right', 'duo_stagger', 'duo_row', 'duo_mixed', 'trio_row', 'trio_mixed', 'list_text'] as const;
-export type EmenuLayout = (typeof EMENU_LAYOUTS)[number];
+export type EmenuStdLayout = (typeof EMENU_LAYOUTS)[number];
+/** 一页的版式：11 种里的一种，或工作台里新建的自定义版式（2026-12-16，emenu-grid.ts） */
+export type EmenuLayout = EmenuStdLayout | EmenuGridLayout;
+
+export const isStdLayout = (layout: string): layout is EmenuStdLayout => (EMENU_LAYOUTS as readonly string[]).includes(layout);
+/** 一页能用的版式：11 种或写法对的自定义版式编号 */
+export const isEmenuLayout = (layout: string): layout is EmenuLayout => isStdLayout(layout) || isGridLayout(layout);
 
 export interface EmenuLayoutInfo {
   label: string;
@@ -315,7 +325,7 @@ export interface EmenuLayoutInfo {
   hint: string;
 }
 
-export const EMENU_LAYOUT_INFO: Record<EmenuLayout, EmenuLayoutInfo> = {
+export const EMENU_LAYOUT_INFO: Record<EmenuStdLayout, EmenuLayoutInfo> = {
   cover: { label: '分类封面', design: '分类启始页', slots: 1, titled: false, hint: '分类大标题 + 一道主推菜的文字、特写图、大图' },
   list_image: { label: '大图 + 文字', design: '部分菜不展示图', slots: 6, titled: true, hint: '左边是第一道菜的大图，右边竖排小标题与两列菜名' },
   single_wide: { label: '单菜 · 横幅', design: '单个菜——大图', slots: 1, titled: false, hint: '横幅大图，下面左菜名、右介绍' },
@@ -328,6 +338,26 @@ export const EMENU_LAYOUT_INFO: Record<EmenuLayout, EmenuLayoutInfo> = {
   trio_mixed: { label: '三菜 · 错落', design: '三个菜', slots: 3, titled: false, hint: '三张图大小不一，文字在下' },
   list_text: { label: '文字陈列', design: '无图——文字陈列', slots: 10, titled: true, hint: '竖排小标题，两列各 5 行：名称、英文名、属性行、价格' },
 };
+
+/** 认不出的版式（写法不对的自定义版式编号）：一道菜也放不下，平板上画空页 */
+const UNKNOWN_LAYOUT: EmenuLayoutInfo = { label: '认不出的版式', design: '', slots: 0, titled: false, hint: '' };
+
+/**
+ * 一种版式的名字、几道菜、有没有竖排小标题。自定义版式照编号算（名字是「自定义 · 4 道 · 每道 2 张图 · 一排」，
+ * 设计师起的名字在版面的 grids 里，要的地方自己换上）
+ */
+export function emenuLayoutInfo(layout: string): EmenuLayoutInfo {
+  if (isStdLayout(layout)) return EMENU_LAYOUT_INFO[layout];
+  const g = parseGridLayout(layout);
+  if (!g) return UNKNOWN_LAYOUT;
+  return {
+    label: `自定义 · ${gridSpecLabel(g)}`,
+    design: '自定义版式',
+    slots: g.dishes,
+    titled: false,
+    hint: `${EMENU_GRID_ARRANGE_HINTS[g.arrange]}${g.photos === 2 ? '；第 2 张图用菜品的详情大图，没有时用餐品图' : ''}`,
+  };
+}
 
 // ───────────────────────── 供应时段 ─────────────────────────
 
@@ -706,6 +736,15 @@ export interface EmenuAdmin {
   pages?: import('./studio').StudioDoc['pages'] | null;
   /** 新增的版式（2026-12-15）：用它的页照它画 */
   layouts?: import('./studio').StudioDoc['layouts'] | null;
+  /** 排页时能选的自定义版式（2026-12-16）：工作台草稿与发布的版面里的；升级前的服务端没有这一项 */
+  grids?: EmenuGridChoice[];
+}
+
+/** 排页下拉里的一种自定义版式：编号、设计师起的名字、发布了没有（没发布的平板上照编号算的默认样子画） */
+export interface EmenuGridChoice {
+  key: EmenuGridLayout;
+  name: string;
+  published: boolean;
 }
 
 /** 图片地址（要登录、要能打开平板点餐或维护电子菜单） */

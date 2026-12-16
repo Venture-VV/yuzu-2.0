@@ -9,8 +9,9 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronsDown, ChevronsUp, Lock, RotateCcw } from 'lucide-react';
-import { EMENU_LAYOUT_INFO, type EmenuLayout } from '@shared/emenu';
+import type { EmenuLayout } from '@shared/emenu';
 import {
+  layoutName,
   editSlot,
   effectiveOverride,
   EMENU_HEADER_LAYOUT,
@@ -82,7 +83,7 @@ function PageLayoutSelect({ tpl, doc, ownN }: { tpl: TplEditor; doc: StudioDoc; 
         title="11 种版式在后台「电子菜单」排页时选；在它上面新增的各种在这里换"
         data-testid="studio-page-variant"
       >
-        <option value="">{EMENU_LAYOUT_INFO[layout].label}（原来的）</option>
+        <option value="">{layoutName(doc, layout)}（原来的）</option>
         {options.map(([id, l]) => (
           <option key={id} value={id}>
             {l.name}
@@ -107,7 +108,7 @@ export function ScopeBar({ tpl, doc, onChange }: { tpl: TplEditor; doc: StudioDo
       .filter(([k, p]) => p.layout === tpl.layout && Object.keys(p.slots).length > 0 && pageVariant(doc, k, tpl.layout) === tpl.variant)
       .map(([k]) => k),
   );
-  const label = tpl.variant ? (doc.layouts?.[tpl.variant]?.name ?? '') : isHead ? '' : EMENU_LAYOUT_INFO[tpl.layout as EmenuLayout].label;
+  const label = tpl.variant ? (doc.layouts?.[tpl.variant]?.name ?? '') : isHead ? '' : layoutName(doc, tpl.layout);
   useEffect(() => setAsking(false), [tpl.pageKey, tpl.layout]);
   return (
     <div className="space-y-2 rounded-md border border-line bg-paper-2/60 px-2.5 py-2 text-[12px] text-ink-2" data-testid="studio-scope">

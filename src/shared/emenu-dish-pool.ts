@@ -10,7 +10,7 @@
 //     菜品理顺第 2 批（店主 2026-12-13 LS11）：拼音首字母（酸菜鱼 → scy）、商品库的 SKU 编码也认；每项带小图、出品口。
 //   · 卡停用了的（「菜品图文」页签取消以后没处开回来）按菜品管理的那道菜列，选它时门店系统把卡开回来。
 
-import { EMENU_LAYOUT_INFO, type EmenuAdmin, type EmenuItemOption, type EmenuPageAdmin } from './emenu';
+import { emenuLayoutInfo, type EmenuAdmin, type EmenuItemOption, type EmenuPageAdmin } from './emenu';
 import { MEAL_PERIOD_KEYS, type MealPeriodKey } from './dining-meals';
 import { cropsWithoutDish } from './emenu-crops';
 import { pinyinInitials } from './pinyin-initials';
@@ -141,7 +141,7 @@ export function searchDishPool(pool: readonly EmenuPoolEntry[], q: string, scope
 
 /** 一页里第 slot 个位置换成 dishId（null 为空着）：末尾空着的去掉；原来那道菜的图片裁切不要了（店主 2026-12-11） */
 export function withDishAt(page: EmenuPageAdmin, slot: number, dishId: number | null): EmenuPageAdmin {
-  const slots = Array.from({ length: EMENU_LAYOUT_INFO[page.layout].slots }, (_, i) => page.dishIds[i] ?? null);
+  const slots = Array.from({ length: emenuLayoutInfo(page.layout).slots }, (_, i) => page.dishIds[i] ?? null);
   slots[slot] = dishId;
   while (slots.length && slots.at(-1) === null) slots.pop();
   return { ...page, dishIds: slots, crops: cropsWithoutDish(page.layout, page.crops, slot) };

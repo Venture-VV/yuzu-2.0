@@ -1,7 +1,7 @@
 // UI 工作台里改卡片模板（8.1.2，GZ13）用的那一页：菜单里用这种版式的真实一页（空位用示例菜补上，每一块都看得到），
 // 菜单里还没有这种版式的页时整页用示例菜。示例菜只在编辑器里出现，平板上是后台「电子菜单」排的菜。
 
-import { EMENU_LAYOUT_INFO, type EmenuDishView, type EmenuLayout, type EmenuMenu, type EmenuPageView } from '@shared/emenu';
+import { emenuLayoutInfo, type EmenuDishView, type EmenuLayout, type EmenuMenu, type EmenuPageView } from '@shared/emenu';
 import { pageKeyOf, pageVariant, type StudioDishState, type StudioDoc } from '@shared/studio';
 import { flatPages, type FlatEmenuPage } from './emenuBlocks';
 
@@ -79,7 +79,7 @@ export interface TemplatePage {
 
 /** 画布上画哪一页：which 是第几页（在 list 里数，默认菜单里用这种版式的页），-1 或没有这种页时用示例页 */
 export function templatePage(menu: EmenuMenu | null, layout: EmenuLayout, which: number, list: FlatEmenuPage[] = pagesWithLayout(menu, layout)): TemplatePage {
-  const n = EMENU_LAYOUT_INFO[layout].slots;
+  const n = emenuLayoutInfo(layout).slots;
   const at = which >= 0 ? list[which] : undefined;
   let filled = 0;
   const dishes = Array.from({ length: n }, (_, i) => {

@@ -4,13 +4,13 @@
 // 没改过时数与以前一模一样。
 
 import { createContext, useContext, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
-import { dishBlock, emenuHasZh, type EmenuBlock, type EmenuDishView, type EmenuPageView, type EmenuSpecView } from '@shared/emenu';
+import { dishBlock, emenuHasZh, isStdLayout, type EmenuBlock, type EmenuDishView, type EmenuPageView, type EmenuSpecView, type EmenuStdLayout } from '@shared/emenu';
 import { blockLabel, dishAttrs, dishDescription, dishNames, dishTagline, dishUnit, EnName, namePair, useLang, useM } from './i18n';
 import { COVER_RING_PATH, COVER_RING_VIEWBOX } from './coverRing';
 import { PlusDot } from './icons';
 import { designPoint, FadeImg } from './motion';
 import { BIG, box, useBig, ZoomAt } from './stage';
-import { EMENU_PLUS_GAP, partOf, slotScale, type EmenuPlusKind, type ResolvedPart } from '@shared/studio';
+import { EMENU_PLUS_GAP, emenuTemplate, partOf, slotScale, type EmenuPlusKind, type ResolvedPart } from '@shared/studio';
 import { EmenuPageKey, inkCss, shadeCss, useDishState, useSlotPos, useSlots, type ResolvedSlot } from './templates';
 import { Part, textStyle } from './parts';
 import { imageCrop } from '../../studio-render/StudioNodes';
@@ -548,7 +548,8 @@ function SlotPhoto({ s, dish, ctx }: { s: SlotCfg; dish: Slot; ctx: PageCtx }) {
   const crop = useContext(PageCrops)?.[s.def.key];
   if (s.hidden) return null;
   const p = pos(s);
-  const url = s.def.source === 'detail' ? (dish?.detailUrl ?? null) : (dish?.imageUrl ?? null);
+  // 自定义版式的第 2 张图（2026-12-16，WP9）：菜品没有详情大图时用餐品图
+  const url = s.def.source === 'detail' ? (dish?.detailUrl ?? (s.def.fallback ? dish?.imageUrl : null) ?? null) : (dish?.imageUrl ?? null);
   return (
     <Photo
       url={url}
@@ -1018,7 +1019,25 @@ function ListText({ page, ctx }: { page: EmenuPageView; ctx: PageCtx }) {
   );
 }
 
-const LAYOUTS: Record<EmenuPageView['layout'], (p: { page: EmenuPageView; ctx: PageCtx }) => ReactNode> = {
+/**
+ * 自定义版式（2026-12-16，docs/EMENU_STUDIO_1216.md 第 6 节）：照编号算出来的各块一道道画——每道菜的图（1 或 2 张）与文字。
+ * 这一页没放菜的位置图是灰底、没有文字，与三菜等宽一样
+ */
+function GridPage({ page, ctx }: { page: EmenuPageView; ctx: PageCtx }) {
+  const slot = useSlots(page.layout);
+  const defs = emenuTemplate(page.layout)?.slots ?? [];
+  return (
+    <>
+      {defs.map((def) => {
+        const d: Slot = page.dishes[def.dish ?? 0];
+        if (def.kind === 'photo') return <SlotPhoto key={def.key} s={slot(def.key)} dish={d} ctx={ctx} />;
+        return d ? <SlotText key={def.key} s={slot(def.key)} dish={d} ctx={ctx} noteByPrice={noteIfNoImage(d, d.imageUrl)} /> : null;
+      })}
+    </>
+  );
+}
+
+const LAYOUTS: Record<EmenuStdLayout, (p: { page: EmenuPageView; ctx: PageCtx }) => ReactNode> = {
   cover: Cover,
   list_image: ListImage,
   single_wide: SingleWide,
@@ -1034,7 +1053,7 @@ const LAYOUTS: Record<EmenuPageView['layout'], (p: { page: EmenuPageView; ctx: P
 
 /** 一整页（1024×768，顶栏那一条留空给外面画） */
 export function PageCanvas({ page, ctx, style }: { page: EmenuPageView; ctx: PageCtx; style?: CSSProperties }) {
-  const Layout = LAYOUTS[page.layout];
+  const Layout = isStdLayout(page.layout) ? LAYOUTS[page.layout] : GridPage;
   return (
     <div style={{ position: 'relative', width: 1024, height: 768, flex: 'none', overflow: 'hidden', ...style }} data-layout={page.layout}>
       <EmenuPageKey value={ctx.pageKey}>
