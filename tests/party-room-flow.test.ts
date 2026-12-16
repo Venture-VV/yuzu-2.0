@@ -7,7 +7,7 @@
 
 import { expect } from 'vitest';
 import { test } from './steps';
-import { hostsTechnicians, isPartyHostType, notHostText, partyHostsItems, partyNotOpenText, type RoomCard } from '../src/shared/room-center';
+import { hostsTechnicians, isPartyHostType, notHostText, partyHostsItems, partyNotOpenText, takesSessions, type RoomCard } from '../src/shared/room-center';
 import { isPartyHost, isServiceRoom, noHostBlocks, noHostText, openable, opensLikeTable, partyOpen, tagOpenAt, TECH_ONLY_KEYS } from '../src/client/features/frontline/roomDeskModel';
 import { leisureChoices, leisureTagRoute, wormholeGenderOf } from '../src/client/features/frontline/roomDeskTableLike';
 import { roomOrderTarget } from '../src/client/features/frontline/roomOutlets';
@@ -43,6 +43,13 @@ test('哪间算轰趴房（isPartyHostType、partyHostsItems）', async ({ step 
     expect(partyHostsItems('party', '电竞房', false)).toBe(false);
     // 技师房那一条不变：轰趴房本身不是技师房（不进自动排房、排队等房、项目安排）
     expect(hostsTechnicians('party', '轰趴房', false)).toBe(false);
+  });
+  await step('钟单能记在哪种空间（takesSessions，#680；派钟、改业态、每日自检共用）：技师服务类、休息大厅床位、开着使用单的轰趴房', () => {
+    for (const t of ['足浴', 'SPA', '休息大厅', '大堂休息区']) expect(takesSessions(t, false), t).toBe(true);
+    expect(takesSessions('派对房', true)).toBe(true);
+    // 没开单的轰趴房、娱乐室、客房、大厅电竞不行；不是轰趴房的开着使用单也不行
+    for (const t of ['派对房', '轰趴房', '娱乐室', '客房', '大厅电竞']) expect(takesSessions(t, false), t).toBe(false);
+    expect(takesSessions('娱乐室', true)).toBe(false);
   });
   await step('没开房时拒绝的那一句、不能安排的那一句', () => {
     expect(partyNotOpenText('P01')).toBe('P01 是轰趴房：先开单计时，再给房里的客人安排康美项目');

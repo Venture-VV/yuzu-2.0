@@ -45,7 +45,6 @@ import {
   TECHNICIAN_BUSINESS_TYPES,
   ZONE_IMPORT_COLUMNS,
   areaText,
-  isTechnicianBusinessType,
   parseArea,
   parseCapacity,
   parseSellable,
@@ -63,6 +62,7 @@ import {
   type SpaceVerifyStatus,
   type Zone,
 } from '@shared/spaces';
+import { takesSessions } from '@shared/room-center';
 import type { Db, Tx } from '../db';
 import { isUniqueViolation } from '../db';
 import { guardAny } from '../auth/guard';
@@ -614,7 +614,8 @@ async function updateSpace(deps: Deps, id: number, raw: unknown, ctx: OpContext)
         throw conflict('SPACE_HAS_USAGE', `空间 ${cur.code} 有开着的使用单 ${usage.usageNo}，不能${s.active ? `改成「${s.businessType}」` : '停用'}；先在平面图上结束使用`);
       }
     }
-    if ((!s.active && cur.active) || (!isTechnicianBusinessType(s.businessType) && isTechnicianBusinessType(cur.businessType))) {
+    // 钟单：停用、改成派不了钟的业态（takesSessions，#680：技师服务类、休息大厅床位；轰趴房改业态上面已经要先结束使用单）时，房间里不能有没结束的钟单
+    if ((!s.active && cur.active) || (s.businessType !== cur.businessType && !takesSessions(s.businessType, false))) {
       const open = await openSessionsIn(tx, id);
       if (open.n > 0) {
         throw conflict(
@@ -1253,11 +1254,15 @@ export async function spaceChecks(db: Db): Promise<{ label: string; ok: boolean;
     LIMIT 5`;
   const [links] = await db<{ linked: number; unlinked: number }[]>`
     SELECT count(*) FILTER (WHERE space_id IS NOT NULL)::int AS linked, count(*) FILTER (WHERE space_id IS NULL AND active)::int AS unlinked FROM rooms`;
-  // ③ 钟单记的房间（v0.7.16）：还没结束的钟单（客人在店）记的房间是在用的技师服务类空间
-  const sessionDiff = await db<{ ref: string; total: number }[]>`
-    SELECT s.session_no || ' ' || sp.code AS ref, count(*) OVER ()::int AS total FROM technician_sessions s JOIN visits v ON v.id = s.visit_id JOIN spaces sp ON sp.id = s.space_id
+  // ③ 钟单记的房间（v0.7.16）：还没结束的钟单（客人在店）记的房间在用、是派钟时认的那几种（takesSessions，#680：
+  // 技师服务类、休息大厅床位、开着使用单的轰趴房）。不是技师服务类的先取出来，再照派钟那一条判
+  const sessionRows = await db<{ ref: string; active: boolean; businessType: string; partyOpen: boolean }[]>`
+    SELECT s.session_no || ' ' || sp.code AS ref, sp.active, sp.business_type,
+           EXISTS (SELECT 1 FROM space_usages u WHERE u.space_id = sp.id AND u.status = 'open') AS party_open
+    FROM technician_sessions s JOIN visits v ON v.id = s.visit_id JOIN spaces sp ON sp.id = s.space_id
     WHERE s.status IN ('waiting', 'serving') AND v.status = 'open' AND (NOT sp.active OR sp.business_type NOT IN ${db([...TECHNICIAN_BUSINESS_TYPES])})
-    LIMIT 5`;
+    ORDER BY s.id`;
+  const sessionDiff = sessionRows.filter((r) => !r.active || !takesSessions(r.businessType, r.partyOpen));
   const [sessionRooms] = await db<{ open: number; total: number }[]>`
     SELECT count(*) FILTER (WHERE s.status IN ('waiting', 'serving') AND v.status = 'open')::int AS open, count(*)::int AS total
     FROM technician_sessions s JOIN visits v ON v.id = s.visit_id WHERE s.space_id IS NOT NULL`;
@@ -1280,8 +1285,11 @@ export async function spaceChecks(db: Db): Promise<{ label: string; ok: boolean;
       label: '钟单记的房间是在用的技师服务类空间',
       ok: sessionDiff.length === 0,
       detail: sessionDiff.length
-        ? `${sessionDiff[0]!.total} 张没结束的钟单记的房间已停用或不是技师服务类业态（如 ${sessionDiff.map((d) => d.ref).join('、')}）`
-        : `记了房间的钟单 ${sessionRooms!.total} 张（客人在店、没结束的 ${sessionRooms!.open} 张），房间都是在用的技师服务类空间`,
+        ? `${sessionDiff.length} 张没结束的钟单记的房间已停用或派不了钟（不是技师服务类、休息大厅床位或开着的轰趴房；如 ${sessionDiff
+            .slice(0, 5)
+            .map((d) => d.ref)
+            .join('、')}）`
+        : `记了房间的钟单 ${sessionRooms!.total} 张（客人在店、没结束的 ${sessionRooms!.open} 张），房间都在用、派得了钟（技师服务类、休息大厅床位、开着的轰趴房）`,
     },
   ];
 }
