@@ -67,7 +67,6 @@ export function ScreensSection() {
 function RulesCard({ view }: { view: TechnicianRankingAdmin }) {
   const qc = useQueryClient();
   const toast = useToast();
-  const editable = view.canEdit;
   const [draft, setDraft] = useState<TechnicianRankingRules>(view.rules);
   // 数字先按字符串编辑，保存时再核对
   const [text, setText] = useState({
@@ -79,6 +78,8 @@ function RulesCard({ view }: { view: TechnicianRankingAdmin }) {
     extension: String(view.rules.weights.extension),
   });
   const [saving, setSaving] = useState(false);
+  // 保存在路上时整张表锁住（回来以后按服务端的口径重画，不让中途改的被盖掉）
+  const editable = view.canEdit && !saving;
   const [error, setError] = useState<string | null>(null);
   const set = (patch: Partial<TechnicianRankingRules>) => setDraft((d) => ({ ...d, ...patch }));
   const setDisplay = (patch: Partial<RankingDisplay>) => setDraft((d) => ({ ...d, display: { ...d.display, ...patch } }));
@@ -132,7 +133,7 @@ function RulesCard({ view }: { view: TechnicianRankingAdmin }) {
 
   return (
     <Card className="p-5" data-testid="ranking-rules">
-      <SectionTitle aside={!editable && <Badge tone="neutral">只能看：改口径要「修改门店规则」</Badge>}>技师榜单</SectionTitle>
+      <SectionTitle aside={!view.canEdit && <Badge tone="neutral">只能看：改口径要「修改门店规则」</Badge>}>技师榜单</SectionTitle>
       <div className="mt-3 grid grid-cols-1 gap-5 md:grid-cols-2">
         <Field label="统计周期" hint={`近 ${draft.windowDays} 个营业日（不含今天）已下钟的钟单；现在是 ${view.window.from} 至 ${view.window.to}`}>
           <Segmented
@@ -252,7 +253,7 @@ function RulesCard({ view }: { view: TechnicianRankingAdmin }) {
             恢复默认
           </Button>
         )}
-        {editable && (
+        {view.canEdit && (
           <Button variant="primary" loading={saving} disabled={!!problem || !dirty} onClick={() => void save()} data-testid="ranking-save">
             保存
           </Button>
