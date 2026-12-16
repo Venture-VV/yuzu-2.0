@@ -1,7 +1,7 @@
-// 重点观察：员工小程序「技师」图标仅保健部管理/员工与高级管理者可见，其他部门员工与管理者一律隐藏；到期 2027-02-15；来源本次修复 PR
+// 重点观察：员工小程序「技师」图标仅保健部管理/员工与高级管理者可见，其他部门员工与管理者一律隐藏；到期 2027-02-15；来源 PR #709
 
 import { describe, expect, it } from 'vitest';
-import { techMobileVisibleInStaffMp } from '../src/server/modules/staffmp/auth';
+import { techMobileVisibleInStaffMp } from '../src/shared/staffmp';
 
 describe('员工小程序「技师」入口可见范围', () => {
   it('保健部管理与员工可见', () => {

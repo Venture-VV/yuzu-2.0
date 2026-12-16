@@ -8,7 +8,7 @@ import { departmentName, isPositionKey, positionOf } from '@shared/positions';
 import { can } from '@shared/permissions';
 import { canSeeDailySensitive } from '@shared/daily-sensitive';
 import { businessDateOf } from '@shared/business-date';
-import type { StaffMpEntryKey, StaffMpMe } from '@shared/staffmp';
+import { techMobileVisibleInStaffMp, type StaffMpEntryKey, type StaffMpMe } from '@shared/staffmp';
 import { normalizeTechMobileSettings, type TechMobileSettings } from '@shared/tech-mobile';
 import type { Db, Sql, Tx } from '../../db';
 import { withTx } from '../../lib/tx';
@@ -171,19 +171,6 @@ export async function unbindWechat(
 async function scheduleEntries(db: Db, actor: Actor, today: string): Promise<StaffMpEntryKey[]> {
   const { summary } = await resolveScheduleAccess(db, actor, today);
   return [...(summary.canView ? (['scheduleManage'] as const) : []), ...(summary.canGrant ? (['scheduleGrants'] as const) : [])];
-}
-
-/**
- * 员工小程序工作台「技师」功能可见范围（店主 2026-12-16）：
- * 仅保健部（wellness：保健部负责人 / 保健部员工）与高级管理者（总裁 company、总经办 gmo、技术支持部 tech，以及未选新岗位的店主 / 店总账号）可见；
- * 其他部门的员工与管理者一律隐藏图标（不返回 techMobileHub，也不再返回 techMobileHubLocked）。
- */
-const TECH_MOBILE_SENIOR_DEPARTMENTS: readonly string[] = ['company', 'gmo', 'tech'];
-
-export function techMobileVisibleInStaffMp(actor: Pick<Actor, 'role' | 'position'>): boolean {
-  if (!actor.position || !isPositionKey(actor.position)) return actor.role === 'owner' || actor.role === 'store_manager';
-  const department: string = positionOf(actor.position).department;
-  return department === 'wellness' || TECH_MOBILE_SENIOR_DEPARTMENTS.includes(department);
 }
 
 /** 技师模块入口（员工小程序 1.18.0，docs/TECH_MOBILE.md；2026-12-16 仅保健部与高级管理者可见，其他部门隐藏图标） */

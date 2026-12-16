@@ -5,6 +5,7 @@ import type { AcademyLessonView } from './academy';
 import type { AcademyBlock } from './academy-markup';
 import type { CanteenRole, Meal } from './canteen';
 import type { InstanceKind } from './instance';
+import { isPositionKey, positionOf } from './positions';
 
 /** 员工小程序端口上所有接口的前缀：放 Caddy 的服务器按它把 sys.yuzusystem.xyz 上的请求转到员工小程序端口（第 5 节） */
 export const STAFFMP_PREFIX = '/api/staffmp';
@@ -55,6 +56,19 @@ export function staffMpPath(path: string): string {
 
 /** 认证用的请求头：Authorization: Bearer <令牌> */
 export const STAFFMP_BEARER = 'Bearer ';
+
+/**
+ * 员工小程序工作台「技师」功能可见范围（店主 2026-12-16）：
+ * 仅保健部（wellness：保健部负责人 / 保健部员工）与高级管理者（总裁 company、总经办 gmo、技术支持部 tech，以及未选新岗位的店主 / 店总账号）可见；
+ * 其他部门的员工与管理者一律隐藏图标（服务端不返回 techMobileHub，也不再返回 techMobileHubLocked）。
+ */
+const TECH_MOBILE_SENIOR_DEPARTMENTS: readonly string[] = ['company', 'gmo', 'tech'];
+
+export function techMobileVisibleInStaffMp(actor: { role: string; position?: string | null }): boolean {
+  if (!actor.position || !isPositionKey(actor.position)) return actor.role === 'owner' || actor.role === 'store_manager';
+  const department: string = positionOf(actor.position).department;
+  return department === 'wellness' || TECH_MOBILE_SENIOR_DEPARTMENTS.includes(department);
+}
 
 /**
  * 「办事」与首页的入口（第 2.4 节）：服务端按这个人能用的给出，小程序按它显示。
