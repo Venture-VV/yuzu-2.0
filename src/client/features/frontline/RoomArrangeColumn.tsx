@@ -107,6 +107,8 @@ export function ArrangeColumn(p: ArrangeColumnProps) {
         p.problem ? 'border-clay ring-2 ring-clay/20' : 'border-line hover:border-line-strong focus-within:border-pine focus-within:ring-2 focus-within:ring-pine/20',
       )}
       data-testid={`arrange-col-${n}`}
+      // 刷手牌填进光标所在的那一位（店主 2026-12-16，DV8）：页面按它认这一位
+      data-arrange-row={r.id}
     >
       <header className="flex items-center gap-1">
         <h2 className="mr-auto min-w-0 truncate text-[14px] font-semibold text-ink">

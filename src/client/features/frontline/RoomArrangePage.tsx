@@ -13,28 +13,35 @@
  * 店主 2026-12-12（第 45 节）：「自动排房」前面勾房型（底部与每一位的选房弹窗是同一份勾选）：没动过时每一位按自己的项目排进对得上的房型
  * （头疗项目进头疗房），勾过的这一批都只排进勾的那几类；出单以后回到按项目。
  * 店主 2026-12-14（第 51 节）：每一列能填这一位自己的开单员（选填），空着的照最下面的开单员，那个也空着记登录账号；一列就是一位，不写人数。
+ * 店主 2026-12-16（第 61 节，DV8）：「项目安排也要改可以支持刷手牌，光标在哪列就填入哪列」——键盘式读卡器、本机设备服务报的读卡都认
+ * （新版共用的 deskCard.ts，光标在不在输入框里都认），按芯片号查到手牌填进光标所在的那一位（placeSwipe），再查出客人；
+ * 手牌框里敲（或慢的读卡器打）进芯片号回车，也按芯片号查。
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { Plus, WandSparkles } from 'lucide-react';
 import type { ClockroomBoard } from '@shared/clockroom';
 import { formatYuan } from '@shared/money';
-import { normalizeTagCode } from '@shared/frontdesk';
+import { normalizeTagCode, TAG_CODE_PATTERN } from '@shared/frontdesk';
+import { CARD_UID_PATTERN, normalizeCardUid } from '@shared/frontdesk-risk';
 import { asksOvernight, MAX_SELLER_NO, NIGHT_SLIP, ROOM_BATCH_MAX, type RoomCard, type RoomCenterBoard, type RoomGuestLookup } from '@shared/room-center';
 import type { ImageRef } from '@shared/requests';
 import type { ServiceItem } from '@shared/types';
 import { CALL_TYPE_LABELS } from '@shared/technicians';
 import { LoadFailed } from '../../components/LoadFailed';
 import { Dialog } from '../../components/Overlay';
+import { useToast } from '../../components/Toast';
 import { Badge, Button, Input, Kbd, Notice, Segmented, Skeleton } from '../../components/ui';
 import { api, errorMessage } from '../../lib/api';
 import { composing } from '../../lib/keymap';
-import { noKeys } from '../../lib/keysMode';
+import { noKeys, typesText } from '../../lib/keysMode';
 import { useCatalog } from '../../lib/queries';
 import { serverNowMs } from '../../lib/serverClock';
 import { useSession } from '../../lib/session';
 import { cn } from '../../lib/utils';
 import { PendingPanel, pendingFor, useFrontdeskOp, useFrontdeskPending } from '../frontdesk/pending';
+import { lookupCard } from '../frontdesk/TagCardInput';
+import { SWIPE_TEXT, useDeskCardSwipe, type CardMessage } from './deskCard';
 import { ArrangeColumn } from './RoomArrangeColumn';
 import { bindNightSlips } from './NightSlip';
 import {
@@ -44,6 +51,7 @@ import {
   arrangePreset,
   autoTypeScope,
   blankRow,
+  placeSwipe,
   planArrange,
   roomPicks,
   shownTypes,
@@ -61,6 +69,11 @@ import { foundPosted, useClockroom, useRefreshRoomCenter, useRoomCenter } from '
 
 let rowSeq = 0;
 const nextRow = () => blankRow(`r${++rowSeq}`);
+/** 开着窗口时刷卡不读（DV9 默认）：不往窗口后面的几位里填，选房、选项目的搜索框里也不留卡号 */
+const SWIPE_PAUSED = '正在选房间、项目或核对出单，刷卡没有读：关掉窗口再刷';
+const dialogOpen = () => !!document.querySelector('[role="dialog"], [role="alertdialog"]');
+/** 这个元素在哪一位客人的列（卡）里：那一位的 id；不在哪一位里为 null */
+const colOf = (el: EventTarget | null): string | null => (el instanceof Element ? (el.closest('[data-arrange-row]')?.getAttribute('data-arrange-row') ?? null) : null);
 
 export function RoomArrangePage() {
   const session = useSession();
@@ -117,12 +130,80 @@ export function RoomArrangePage() {
     // 查回来时这一行的手牌已经改了（又刷了另一张）：旧的结果不盖新输入
     const settle = (p: Partial<ArrangeRow>) => setRows((list) => list.map((x) => (x.id === r.id && x.tag.trim() === tag ? { ...x, ...p } : x)));
     try {
-      const g = await api.get<RoomGuestLookup>(`/api/room-center/guest?tag=${encodeURIComponent(tag)}`);
+      // 框里是芯片号（手敲的，或慢的读卡器没被认成刷卡）：先按芯片号查到手牌（DV8）
+      let code = tag;
+      const uid = normalizeCardUid(tag);
+      if (!TAG_CODE_PATTERN.test(normalizeTagCode(tag)) && CARD_UID_PATTERN.test(uid)) {
+        const found = await lookupCard(uid);
+        if (!found.found) return settle({ guest: null, lookupError: SWIPE_TEXT.unbound });
+        code = found.tag.code;
+      }
+      const g = await api.get<RoomGuestLookup>(`/api/room-center/guest?tag=${encodeURIComponent(code)}`);
       settle({ guest: g, tag: g.tagCode, lookupError: null });
     } catch (e) {
       settle({ guest: null, lookupError: errorMessage(e) });
     }
   };
+
+  // 刷手牌（店主 2026-12-16「光标在哪列就填入哪列」，DV8）：填进光标所在的那一位；光标不在哪一位里时看刚点过的那一位（iPad 上点按钮不留光标）
+  const touched = useRef<string | null>(null);
+  const toast = useToast();
+  const say = (m: CardMessage) => toast({ tone: m.tone === 'ok' ? 'success' : m.tone === 'warn' ? 'info' : 'error', title: m.text });
+  const remember = (e: { target: EventTarget }) => {
+    const id = colOf(e.target);
+    if (id) touched.current = id;
+  };
+  /** 挂在放各位的那一层上：点过、光标进过哪一位都记下 */
+  const trackCol = { onPointerDownCapture: remember, onFocusCapture: remember };
+  useDeskCardSwipe<Map<string, Pick<ArrangeRow, 'tag' | 'guest' | 'lookupError'>>>({
+    // 房态、钟房、项目取回来以后才收（还没取到时读卡器打的字照常进框）
+    active: !!board && !!clock && !!catalog.data,
+    paused: picking || confirm ? SWIPE_PAUSED : null,
+    // 窗口里也收（选房、选项目的搜索框不留卡号），开着窗口时不读（paused、onTag 里的 dialogOpen）；只排除自己收读卡的框
+    accept: (t) => !(t instanceof Element) || !t.closest('[data-tag-input], [data-no-swipe]'),
+    // 读卡器打进手牌框的头几个字已经改了那一位的手牌（清掉了查到的客人）：认出是刷卡以后连客人一起恢复
+    snapshot: () => new Map(rows.map((r) => [r.id, { tag: r.tag, guest: r.guest, lookupError: r.lookupError }])),
+    restore: (saved) =>
+      setRows((list) =>
+        list.map((r) => {
+          const s = saved.get(r.id);
+          return s ? { ...r, ...s } : r;
+        }),
+      ),
+    // 已经在哪一位由 onTag 说；这里只防读卡器一次滴卡报两遍（3 秒内）
+    isDuplicate: () => false,
+    onTag: (hit) => {
+      // 别的窗口开着（结果待确认的作废、授权……）：不往后面的几位里填
+      if (dialogOpen()) {
+        say({ tone: 'warn', text: SWIPE_PAUSED });
+        return false;
+      }
+      // 光标 = 能敲字的框里的光标；焦点在按钮上（选完房间、项目，窗口把焦点还给那一位的按钮）只算刚点过的那一位，不换掉它的手牌
+      const active = document.activeElement;
+      const at = placeSwipe(rows, hit.code, { focused: typesText(active) ? colOf(active) : null, touched: colOf(active) ?? touched.current, max: ROOM_BATCH_MAX });
+      if (at.kind === 'elsewhere') {
+        say({ tone: 'warn', text: `手牌 ${hit.code} 已经在第 ${at.n} 位` });
+        return false;
+      }
+      if (at.kind === 'full') {
+        say({ tone: 'warn', text: `${ROOM_BATCH_MAX} 位都有手牌了：要换哪一位，点一下那一位的手牌框再刷` });
+        return false;
+      }
+      setDone(null);
+      if (at.kind === 'add') {
+        const row: ArrangeRow = { ...nextRow(), tag: hit.code };
+        setRows((list) => (list.length >= ROOM_BATCH_MAX ? list : [...list, row]));
+        void lookup(row);
+        say({ tone: 'ok', text: `加了第 ${rows.length + 1} 位：手牌 ${hit.code}` });
+        return;
+      }
+      const row = rows.find((r) => r.id === at.rowId)!;
+      patch(row.id, { tag: hit.code, guest: null, lookupError: null });
+      void lookup({ ...row, tag: hit.code });
+      say(at.replaced ? { tone: 'warn', text: `第 ${at.n} 位的手牌 ${at.replaced} 换成了 ${hit.code}` } : { tone: 'ok', text: `第 ${at.n} 位：手牌 ${hit.code}` });
+    },
+    onMessage: say,
+  });
 
   const env = () => ({
     items: catalog.data?.items ?? [],
@@ -526,7 +607,7 @@ export function RoomArrangePage() {
       )}
     </>
   );
-  const intro = `几位客人一起来：一${unit}一位，刷手牌、选房间、项目、技师，填完一次出单。技师默认轮排：没人空的先开房候排，钟房补排。`;
+  const intro = `几位客人一起来：一${unit}一位，刷手牌（填进光标所在的那一${unit}）、选房间、项目、技师，填完一次出单。技师默认轮排：没人空的先开房候排，钟房补排。`;
   return (
     <div
       className="flex h-full min-h-0 flex-col"
@@ -563,6 +644,7 @@ export function RoomArrangePage() {
             <span>
               <Kbd>Enter</Kbd> 查手牌；选房、选项目的框里敲房号 / 名称回车直接选
             </span>
+            <span>刷手牌：填进光标所在的那一列，光标不在哪一列时填第一位空着的</span>
             <span>
               <Kbd>Ctrl</Kbd> + <Kbd>Enter</Kbd> 一次性出单
             </span>
@@ -575,14 +657,14 @@ export function RoomArrangePage() {
       {/* 中：iPad 一张卡一位（卡里左右两列），够宽时一行排几张、竖着滚；电脑一列一位、横着排，多了左右滑（店主 2026-12-16） */}
       {tablet ? (
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4">
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,30rem),1fr))] items-start gap-3" data-testid="arrange-columns">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,30rem),1fr))] items-start gap-3" data-testid="arrange-columns" {...trackCol}>
             {columns}
             {addButton}
           </div>
         </div>
       ) : (
         <div className="scroll-thin min-h-0 flex-1 overflow-auto overscroll-contain px-4 pb-4">
-          <div className="flex w-max items-start gap-3" data-testid="arrange-columns">
+          <div className="flex w-max items-start gap-3" data-testid="arrange-columns" {...trackCol}>
             {columns}
             {addButton}
           </div>
