@@ -202,7 +202,7 @@ test('新房费计价：开始计费、撤销计费、房间结束补差', async
     await register('F311', g!.tagCode, '01');
     await register('F311', h!.tagCode, '02', true);
     const card = (await room('F311')).fee;
-    expect(card).toMatchObject({ status: 'off', runId: null, choices: [] });
+    expect(card).toMatchObject({ status: 'off', runId: null, choices: [], round: null });
     expect(card!.startText).toContain('¥176');
     const key = randomUUID();
     const version = (await room('F311')).version;
@@ -217,7 +217,7 @@ test('新房费计价：开始计费、撤销计费、房间结束补差', async
     const [run] = await runs('F311');
     expect(run).toMatchObject({ status: 'running', visitId: g!.visitId });
     expect(run!.segments).toHaveLength(1);
-    expect((await room('F311')).fee).toMatchObject({ status: 'running', runId: run!.id, amount: 17600 });
+    expect((await room('F311')).fee).toMatchObject({ status: 'running', runId: run!.id, amount: 17600, round: null, until: null });
     const dup = await act('F311', 'fee-start');
     expect([dup.status, errCode(dup)]).toEqual([409, 'FEE_RUNNING']);
     const revokeRoom = await act('F311', 'revoke', { reason: '开错了' });

@@ -407,6 +407,8 @@ export interface RoomFeeCard {
   amount: number;
   text: string;
   until: string | null;
+  /** 计费中、在套餐或档里：这一轮是什么（「12 小时套餐」「6 小时档」，卡片写「12 小时套餐到 03:20」）；按小时的、未计费为 null（3c） */
+  round: string | null;
   /** 未计费：开始计费时能选的档（只卖套餐的）；按小时的为空 */
   choices: { value: string; label: string }[];
   /** 未计费：开始计费时先挂的起开费（「起开 2 小时 ¥176」）；只卖套餐的要先选档，为 null */
