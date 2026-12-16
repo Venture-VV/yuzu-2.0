@@ -149,7 +149,8 @@ test('部门小仓与总仓', async ({ step }) => {
   expect(depts.length).toBeGreaterThanOrEqual(2);
   const a = depts[0]!;
   const b = depts[1]!;
-  const meta = async (u: string) => (await api<{ departments: { id: number }[]; canOperate: boolean; canAudit: boolean }>(ctx.app, who[u]!, 'GET', '/api/erp/dept-stock/meta')).body;
+  const meta = async (u: string) =>
+    (await api<{ departments: { id: number; warehouseId: number }[]; canOperate: boolean; canAudit: boolean }>(ctx.app, who[u]!, 'GET', '/api/erp/dept-stock/meta')).body;
   await step('餐饮部、出品部、工程部负责人：总仓看不了；只看员工账号里设的那个小仓，看不了别的部门的', async () => {
     for (const u of ['acc_dining_lead', 'acc_kitchen_lead', 'acc_eng_lead']) {
       expect((await api(ctx.app, who[u]!, 'GET', '/api/inventory/warehouses')).status, `${u} 总仓`).toBe(403);
@@ -203,5 +204,28 @@ test('部门小仓与总仓', async ({ step }) => {
     await ctx.sql`UPDATE staff SET department_id = ${b.id} WHERE id = ${staffId.acc_buyer!}`;
     expect((await meta('acc_buyer')).departments.map((d) => d.id)).toEqual([b.id]);
     expect((await api(ctx.app, who.acc_buyer!, 'GET', `/api/erp/dept-stock/${a.id}/stock`)).status).toBe(403);
+  });
+  await step('多店：小仓每家店一个，本店的账号看不到、登记不了别的店同一部门的小仓（PR #671 Codex 安全审查）', async () => {
+    const entity = await api(ctx.app, ctx.owner, 'POST', '/api/admin/entities', { name: '二店主体' });
+    const other = await api(ctx.app, ctx.owner, 'POST', '/api/admin/stores', { code: 'QB', name: '二店', entityId: entity.body.id });
+    expect(other.status, JSON.stringify(other.body)).toBe(201);
+    // 二店的男宾部小仓（部门全公司一套，小仓按「部门 + 门店」各一个）
+    const [far] = await ctx.sql<{ id: number }[]>`
+      INSERT INTO warehouses (kind, department_id, store_id) VALUES ('department', ${b.id}, ${other.body.id as number}) RETURNING id`;
+    const farId = Number(far!.id);
+    const [mat] = await ctx.sql<{ id: number }[]>`SELECT id FROM materials WHERE active AND tracked ORDER BY id LIMIT 1`;
+    const lines = mat ? [{ materialId: Number(mat.id), qtyMilli: 1000 }] : [];
+    for (const u of ['acc_male', 'acc_keeper']) {
+      const m = await meta(u);
+      expect(
+        m.departments.map((d) => d.warehouseId),
+        u,
+      ).not.toContain(farId);
+      // 本部门（库管：所有部门）本店的小仓照旧
+      expect(m.departments.find((d) => d.id === b.id)?.warehouseId, u).toBe(b.warehouseId);
+      const r = await api(ctx.app, who[u]!, 'POST', '/api/erp/dept-stock/docs', { clientKey: randomUUID(), docType: 'direct_use', warehouseId: farId, purpose: '客用消耗', lines });
+      expect(r.status, `${u} ${JSON.stringify(r.body)}`).toBe(403);
+    }
+    expect((await ctx.sql`SELECT 1 FROM inv_docs WHERE warehouse_id = ${farId}`).length).toBe(0);
   });
 });
