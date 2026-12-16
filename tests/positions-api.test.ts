@@ -33,15 +33,19 @@ test('按岗位建账号（GW1、GW2）', async ({ step }) => {
     expect(info.staff.role).toBe('clerk');
     expect(info.permissions.sort()).toEqual(positionDefaults('front.staff', ALL_PERMISSIONS).sort());
   });
-  await step('总裁 = 店主（全部权限）；外联部员工同时有库存与采购（不受分岗不兼任限制）', async () => {
+  await step('总裁 = 店主（全部权限）；外联部员工只做采购，总仓的收货领料盘点归财务部库管（店主 2026-12-16）', async () => {
     const boss = await hire('pres2', { position: 'president' });
     expect((await me(boss.cookie)).staff.role).toBe('owner');
     expect((await me(boss.cookie)).permissions).toContain('staff.manage');
     const out = await hire('out_staff', { position: 'outreach.staff' });
     const p = (await me(out.cookie)).permissions;
-    expect(p).toContain('inventory.operate');
+    expect(p).not.toContain('inventory.operate');
     expect(p).toContain('purchase.manage');
     expect(p).not.toContain('inventory.approve');
+    const keeper = await hire('keeper', { position: 'finance.keeper' });
+    const k = (await me(keeper.cookie)).permissions;
+    expect(k).toContain('inventory.operate');
+    expect(k).not.toContain('purchase.manage');
   });
   await step('个人微调只有总裁能给；店主专属的权限给不了', async () => {
     const r = await api(ctx.app, ctx.owner, 'POST', '/api/staff', { username: 'bad_adj', displayName: 'x', position: 'front.staff', permissionAdjust: { add: ['settings.manage'], remove: [] } });

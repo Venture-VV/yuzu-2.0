@@ -2,20 +2,26 @@
 //   · 下单就是钟房的「派钟」（/api/clockroom/dispatch：挂账、建钟单、立即上钟，一个操作编号），这里只给泡池面板认人：
 //     刷到的芯片号先认手牌（客人）、再认技师工牌；手输的按牌号（客人）或工号（技师）；
 //   · 技师工牌：技师管理的岗位在泡池面板上给技师绑芯片号（technicians.card_uid，同一门店不重复，不能是手牌的芯片号）。
+//   · 「泡池」权限（technician.pool，店主 2026-12-16，docs/POSITIONS_V8118.md 第 6 节）：男宾部、女宾部看泡池、不看钟房与房态。
+//     没有「钟房派钟」只有这一项的账号：看板只给泡池的钟（poolClockBoard），派钟只放助浴的项目、不选房间、不按预约（assertPoolDispatch），
+//     上钟、下钟只放泡池的钟（assertPoolSession）；钟房的其他接口照旧要「钟房派钟」。
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { normalizeTagCode } from '@shared/frontdesk';
 import { CARD_UID_PATTERN, normalizeCardUid } from '@shared/frontdesk-risk';
-import type { PoolGuest, PoolTechnician } from '@shared/pool';
+import type { ClockroomBoard } from '@shared/clockroom';
+import { can } from '@shared/permissions';
+import { POOL_CATEGORY, type PoolGuest, type PoolTechnician } from '@shared/pool';
 import type { Db } from '../db';
 import { isUniqueViolation } from '../db';
 import { guard, guardAny } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
 import { ctxOf, type Deps, type OpContext } from '../lib/context';
-import { badRequest, conflict, notFound } from '../lib/errors';
+import { badRequest, conflict, forbidden, notFound } from '../lib/errors';
 import { lockCardBindings } from '../lib/card-bindings';
 import { currentStoreId } from '../lib/store-context';
+import type { Actor } from '../lib/context';
 import { idParam, parse } from '../lib/validate';
 import { awayLockBriefOf } from './frontdesk/index';
 
@@ -86,6 +92,52 @@ export async function bindTechnicianCard(deps: Deps, id: number, raw: unknown, c
     const [r] = await tx<PoolTechnician[]>`SELECT id, tech_no, name, nickname FROM technicians WHERE id = ${id}`;
     return { ...r!, id: Number(r!.id) };
   });
+}
+
+/**
+ * 泡池那一类项目（与页面 poolMenu 同一个认法：menuGroupOf——价目表的分类名优先，没有的看项目自己的分类，空的算「其他」）。
+ * 只认要技师的项目（服务端派钟碰到不要技师的本来就拒）
+ */
+const poolItemWhere = (db: Db) => db`
+  i.technician_required
+  AND (CASE WHEN i.catalog_category_code IS NOT NULL AND btrim(coalesce(i.catalog_category_name, '')) <> '' THEN btrim(i.catalog_category_name)
+            WHEN btrim(coalesce(i.category, '')) <> '' THEN btrim(i.category) ELSE '其他' END) = ${POOL_CATEGORY}`;
+
+/** 只有「泡池」、没有「钟房派钟」的账号（男宾部、女宾部）：泡池以外的钟一律不给看、不给动 */
+export const poolOnly = (actor: Actor) => !can(actor, 'technician.dispatch') && can(actor, 'technician.pool');
+
+/** 只有「泡池」的看钟房看板：技师名册、状态与排位照给（泡池要挑技师、看谁空闲），钟单只给泡池的（不进房间的助浴项目）；待派、叫号、今天的钟数、技师的备注与停牌暂离的原因不给 */
+export async function poolClockBoard(db: Db, b: ClockroomBoard): Promise<ClockroomBoard> {
+  const ids = new Set((await db<{ id: number }[]>`SELECT i.id FROM service_items i WHERE ${poolItemWhere(db)}`).map((r) => Number(r.id)));
+  const sessions = b.sessions.filter((s) => s.space === null && ids.has(s.itemId));
+  const mine = new Set(sessions.map((s) => s.id));
+  return {
+    ...b,
+    technicians: b.technicians.map((t) => ({ ...t, note: '', suspendedReason: t.suspendedReason === null ? null : '', away: t.away ? { ...t.away, reason: '' } : null })),
+    sessions,
+    ...(b.startOverdueAlerts ? { startOverdueAlerts: b.startOverdueAlerts.filter((a) => mine.has(a.sessionId)) } : {}),
+    pending: [],
+    today: { clocks: 0, designated: 0, rotation: 0, call: 0 },
+    calls: [],
+    announcer: null,
+  };
+}
+
+const POOL_ONLY_MESSAGE = '只有「泡池」权限的账号只能在泡池派、上、下助浴的钟；别的项目与房间里的钟到钟房、康美养生办';
+
+/** 只有「泡池」的派钟：只放助浴的项目，不选房间、不按预约（派钟本身的核对照旧在挂账入口） */
+export async function assertPoolDispatch(db: Db, d: { itemId: number; spaceId?: number | null; bookingId?: number | null }): Promise<void> {
+  if (d.spaceId != null || d.bookingId != null) throw forbidden(POOL_ONLY_MESSAGE);
+  const [ok] = await db<{ id: number }[]>`SELECT i.id FROM service_items i WHERE i.id = ${d.itemId} AND ${poolItemWhere(db)}`;
+  if (!ok) throw forbidden(POOL_ONLY_MESSAGE);
+}
+
+/** 只有「泡池」的上钟、下钟：只放不进房间的助浴项目的钟 */
+export async function assertPoolSession(db: Db, sessionId: number): Promise<void> {
+  const [ok] = await db<{ id: number }[]>`
+    SELECT s.id FROM technician_sessions s JOIN service_items i ON i.id = s.item_id
+    WHERE s.id = ${sessionId} AND s.space_id IS NULL AND ${poolItemWhere(db)}`;
+  if (!ok) throw forbidden(POOL_ONLY_MESSAGE);
 }
 
 export function registerPoolRoutes(app: FastifyInstance, deps: Deps) {
