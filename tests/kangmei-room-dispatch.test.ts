@@ -56,9 +56,11 @@ const register = (code: string, tagCode: string, technicianId: number, join = fa
     technicianId,
     ...(join ? { join: true } : {}),
   });
-/** 康美部员工做的房间动作（带上这一刻的房态版本号） */
+/** 康美部员工自己看板上的这间房（只看房态的卡片） */
+const kmRoom = async (code: string) => ((await api(ctx.app, km, 'GET', '/api/room-center')).body as RoomCenterBoard).rooms.find((r) => r.code === code)!;
+/** 康美部员工做的房间动作：版本号取自己看板上的（页面就是这样带的；只看房态的卡片以前版本号是 0，页面退房、换房一律「状态刚刚变了」） */
 const kmAct = async (code: string, action: string, body: Record<string, unknown> = {}, clientKey = randomUUID()) =>
-  api(ctx.app, km, 'POST', on(code, action), { clientKey, expectedVersion: (await room(code)).version, ...body });
+  api(ctx.app, km, 'POST', on(code, action), { clientKey, expectedVersion: (await kmRoom(code)).version, ...body });
 const finishAll = async (code: string) => {
   for (const g of (await room(code)).guests)
     for (const s of g.sessions) if (s.status !== 'done') expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/sessions/${s.id}/finish`)).status).toBe(200);
@@ -165,7 +167,7 @@ describe('康美部在康美养生退房、换房（店主 2026-12-16，docs/CRM
 
     // 退房：账单合计不核对（看不到），房费照看过的金额记上；回来的看板照旧只看房态
     const key = randomUUID();
-    const sent = { clientKey: key, expectedVersion: (await room('F711')).version, seenUnpaid: 0, inHouse: true, seenRoomFee: 39900 };
+    const sent = { clientKey: key, expectedVersion: (await kmRoom('F711')).version, seenUnpaid: 0, inHouse: true, seenRoomFee: 39900 };
     const ok = await api(ctx.app, km, 'POST', on('F711', 'checkout'), sent);
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     expect((ok.body as RoomCenterBoard).statusOnly).toBe(true);

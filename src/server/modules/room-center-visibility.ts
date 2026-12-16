@@ -33,7 +33,7 @@ export function orderOnlyCard(r: RoomCard): RoomCard {
 }
 
 /**
- * 康美部的账户（福田店 FT-13）：只留房态与客人的手牌号——没有项目、技师、钟、金额、客人姓名、出单员、备注、预约、维修与打扫的说明；
+ * 康美部的账户（福田店 FT-13）：只留房态、房态版本号与客人的手牌号——没有项目、技师、钟、金额、客人姓名、出单员、备注、预约、维修与打扫的说明；
  * 房内点单的单数与金额照给（店主 2026-11-26 定：康美部能看到）；能给房里的客人挂零售、杂项（店主 2026-11-27），结账照旧在前厅收银台
  */
 export function statusOnlyCard(r: RoomCard): RoomCard {
@@ -41,6 +41,9 @@ export function statusOnlyCard(r: RoomCard): RoomCard {
   return {
     ...orderOnlyCard(r),
     status: r.status,
+    // 房态版本号照给（店主 2026-12-16 给康美部退房、换房，docs/CRM_ROOM_FLOW.md 第 60 节）：只是房间变过几次的计数，不带客人与金额；
+    // 是 0 的话页面带去的版本号永远对不上，退房、换房一律「状态刚刚变了」
+    version: r.version,
     guests: r.guests.map((g) => ({
       registrationId: null,
       // 来访编号照给（8.1.57，店主 2026-11-27）：康美部能给房里的客人挂零售、杂项（照旧到前厅收银台统一结账），挂的时候要指明是哪位客人
