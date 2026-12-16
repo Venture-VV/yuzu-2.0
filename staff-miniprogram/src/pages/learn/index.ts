@@ -7,7 +7,7 @@ import type { AssignedRow, CategoryRow, LevelView, PathRow } from '../../utils/a
 import { assignedRows, categoryRows, dailyLine, levelView, loadAcademyHome, loadDaily, pathRow } from '../../utils/academy';
 import { isApiError, isOffline, messageOf } from '../../utils/api';
 import { listPending, sendPending } from '../../utils/pending';
-import { requireMe, toLogin } from '../../utils/guard';
+import { openLogin, optionalMe, toLogin } from '../../utils/guard';
 import { largeTextOn } from '../../utils/prefs';
 import type { FolderRow } from '../../utils/training';
 import { folderRows, loadFolders } from '../../utils/training';
@@ -34,6 +34,7 @@ let genAc = 0;
 Page({
   data: {
     large: false,
+    guest: false,
     state: 'loading',
     error: '',
     stale: false,
@@ -49,12 +50,19 @@ Page({
 
   async onShow() {
     this.setData({ large: largeTextOn() });
-    const me = await requireMe();
-    if (!me) return;
+    const me = await optionalMe();
+    if (!me) {
+      this.setData({ guest: true });
+      return;
+    }
     const hasAcademy = me.entries.indexOf('academy') >= 0;
-    this.setData({ hasAcademy, coach: me.entries.indexOf('academyCoach') >= 0 });
+    this.setData({ guest: false, hasAcademy, coach: me.entries.indexOf('academyCoach') >= 0 });
     this.load(++genKb);
     if (hasAcademy) this.loadAcademy(++genAc, me.staff.id);
+  },
+
+  onLogin() {
+    openLogin();
   },
 
   onHide() {

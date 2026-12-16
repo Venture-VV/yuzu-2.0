@@ -1,6 +1,6 @@
 .hero {
-  padding-top: calc(env(safe-area-inset-top) + 160rpx);
-  padding-bottom: 48rpx;
+  padding-top: 32rpx;
+  padding-bottom: 40rpx;
 }
 .brand {
   font-size: 64rpx;
@@ -85,6 +85,9 @@
 }
 .submit {
   margin-top: 48rpx !important;
+}
+.skip-btn {
+  margin-top: 24rpx !important;
 }
 .privacy {
   margin-top: 16rpx;

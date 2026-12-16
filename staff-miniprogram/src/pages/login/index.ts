@@ -62,6 +62,18 @@ Page({
     this.load();
   },
 
+  /** 取消 / 暂不登录：返回上一页或回到首页浏览态，不强制登录 */
+  onSkip() {
+    const pages = getCurrentPages();
+    if (pages.length > 1) {
+      wx.navigateBack({
+        fail: () => wx.switchTab({ url: '/pages/today/index' }),
+      });
+    } else {
+      wx.switchTab({ url: '/pages/today/index' });
+    }
+  },
+
   onUsername(e: WechatMiniprogram.Input) {
     this.setData({ username: e.detail.value, usernameError: '', error: '' });
   },
