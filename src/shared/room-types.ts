@@ -1,41 +1,16 @@
-// 空间台账的新导入模版「房型台账」（店主 2026-12-07《CRM空间台账模版替换与导入需求说明》，docs/SPACES.md 第 13 节）：
-// 一行一个房型，八列：房型、总数、收费参考、费用备注、区域、CRM模块、房间备注、其他备注。
-// 「房间备注」一行一种几人房：「单人间：S310—S311（2间）」——房号区间展开成一间一间，数出来的要与「（N间）」一致，
-// 各行加起来要等于「总数」。页面预览与服务端共用这一份解析（服务端写入前在锁里再解析一遍）。
+// 房型与房间导入的共用部分（店主 2026-12-07 起的「房型台账」，docs/SPACES.md 第 13 节）：房号写法（区间展开、压成区间）、
+// 「单人间：S310—S311（2间）」这种一行一种几人房的写法、预览与导入记录的样子。第 4 批（店主 2026-12-15 FJ25）起八列的房型台账不再收，
+// 文件只有《房间与房价》（读法在 ./room-price-sheet，房间号一格照这里的写法）。页面预览与服务端共用。
 
-import { FEE_COLUMNS, parseFeeCells, type FeeCells, type FeeColumn } from './room-fees';
+import type { FeeCells } from './room-fees';
 import type { RoomPriceExtra } from './room-price-sheet';
 import { MAX_BUSINESS_TYPE, SPACE_BUSINESS_TYPES, SPACE_CODE_RE } from './spaces';
 
-export const ROOM_TYPE_COLUMNS = ['房型', '总数', '收费参考', '费用备注', '区域', 'CRM模块', '房间备注', '其他备注'] as const;
-export type RoomTypeColumn = (typeof ROOM_TYPE_COLUMNS)[number];
-/** 表头的其他写法（去掉空格、全角括号以后比） */
-export const ROOM_TYPE_COLUMN_ALIASES: Record<string, RoomTypeColumn> = {
-  房型名称: '房型',
-  间数: '总数',
-  总间数: '总数',
-  费用标准: '收费参考',
-  收费标准: '收费参考',
-  费用标注: '费用备注',
-  板块: 'CRM模块',
-  CRM板块: 'CRM模块',
-  模块: 'CRM模块',
-  房间明细: '房间备注',
-  备注: '其他备注',
-};
-export const ROOM_TYPE_REQUIRED: readonly RoomTypeColumn[] = ['房型', '总数', '区域', '房间备注'];
-
 export const MAX_ROOM_TYPE_NAME = 12;
-export const MAX_ROOM_TYPE_AREA = 8;
-export const MAX_ROOM_TYPE_MODULE = 12;
-export const MAX_FEE_REF = 60;
-export const MAX_FEE_NOTE = 200;
 export const MAX_OTHER_NOTE = 200;
 /** 一个区间最多展开多少间（写错成 S310—S3180 时不至于展开出几千间） */
 export const MAX_RANGE_ROOMS = 200;
 export const MAX_ROOM_TYPE_ROWS = 300;
-/** CRM模块空着按「房态中心」（SL4） */
-export const DEFAULT_ROOM_TYPE_MODULE = '房态中心';
 
 export interface RoomTypeGroup {
   /** 几人房：「单人间」「双人间」；没写就是空 */
@@ -60,7 +35,7 @@ export interface RoomTypeRow {
   otherNote: string;
   /** 收费四列（第 2 批 2b，可选列）写的；没这几列或这一行四列都空为 null / 不带（这个房型的收费不动） */
   fee?: FeeCells | null;
-  /** 《房间与房价》来的行（第 2 批 2f）：大类、板块、种类、备注；房型台账、《房间列表》没有 */
+  /** 《房间与房价》来的行（第 2 批 2f）：大类、板块、种类、备注 */
   price?: RoomPriceExtra;
 }
 
@@ -77,12 +52,6 @@ export function capacityOfLabel(label: string): number | null {
   if (!m) return null;
   const n = /^\d+$/.test(m[1]!) ? Number(m[1]) : CN_DIGITS[m[1]!]!;
   return n >= 1 && n <= 999 ? n : null;
-}
-
-/** 「8间」「8」→ 8；写不对为空 */
-export function parseRoomTotal(text: string): number | null {
-  const m = /^(\d{1,4})\s*间?$/.exec(text.normalize('NFKC').trim());
-  return m ? Number(m[1]) : null;
 }
 
 const RANGE_SEP = /\s*(?:[—–―‒−\-~～]+|至|到)\s*/;
@@ -219,117 +188,12 @@ export function compressRooms(codes: readonly string[]): string {
   return out.join('、');
 }
 
-/** 导出：每种几人房一行「单人间：S310—S311（2间）」 */
-export function formatRoomNote(groups: readonly { label: string; rooms: readonly string[] }[]): string {
-  return groups
-    .filter((g) => g.rooms.length)
-    .map((g) => `${g.label ? `${g.label}：` : ''}${compressRooms(g.rooms)}（${g.rooms.length}间）`)
-    .join('\n');
-}
-
 /** 容量推回几人房的名字（导出时房间没有记几人房类型用） */
 export function labelOfCapacity(capacity: number | null): string {
   if (capacity === 1) return '单人间';
   if (capacity === 2) return '双人间';
   if (capacity && capacity <= 10) return `${'一二三四五六七八九十'[capacity - 1]}人间`;
   return capacity ? `${capacity}人间` : '';
-}
-
-/** 开瓶费那一列的其他写法 */
-const FEE_COLUMN_ALIASES: Record<string, FeeColumn> = { 开瓶费: '能挂开瓶费', 挂开瓶费: '能挂开瓶费', 收费方法: '收费方式', 计费方式: '收费方式' };
-const squashHeader = (h: string) => h.normalize('NFKC').trim().replace(/\s+/g, '').toUpperCase();
-/** 表头认成哪一列（旧文件的「收费标准」当「收费参考」那段文字） */
-export const normalizeRoomTypeHeader = (h: string): string => {
-  const t = squashHeader(h);
-  return ROOM_TYPE_COLUMN_ALIASES[t] ?? t;
-};
-/** 表头里有「收费方式」（第 2 批 2b 的收费四列）时：「收费标准」就是新写法那一列（88/1H/2H起开），别的照旧 */
-const normalizeFeeHeader = (h: string): string => {
-  const t = squashHeader(h);
-  if ((FEE_COLUMNS as readonly string[]).includes(t) || FEE_COLUMN_ALIASES[t]) return FEE_COLUMN_ALIASES[t] ?? t;
-  return normalizeRoomTypeHeader(h);
-};
-
-/** 读出的一张表（表头 + 各行单元格）→ 房型行与问题；只看文件本身，与系统里已有的比对由服务端做 */
-export function parseRoomTypeSheet(header: readonly string[], rows: readonly { row: number; cells: readonly string[] }[]): { rows: RoomTypeRow[]; issues: RoomTypeIssue[] } {
-  const withFee = header.some((h) => {
-    const t = squashHeader(h);
-    return t === '收费方式' || FEE_COLUMN_ALIASES[t] === '收费方式';
-  });
-  const norm = header.map(withFee ? normalizeFeeHeader : normalizeRoomTypeHeader);
-  const col = new Map(ROOM_TYPE_COLUMNS.map((c) => [c, norm.indexOf(c)]));
-  const feeCol = new Map(FEE_COLUMNS.map((c) => [c, withFee ? norm.indexOf(c) : -1]));
-  const missing = ROOM_TYPE_REQUIRED.filter((c) => (col.get(c) ?? -1) < 0);
-  if (missing.length) return { rows: [], issues: [{ row: 1, message: `表头缺少「${missing.join('」「')}」列（模版的列：${ROOM_TYPE_COLUMNS.join('、')}）` }] };
-  const issues: RoomTypeIssue[] = [];
-  const cell = (cells: readonly string[], c: RoomTypeColumn, keepLines = false) => {
-    const i = col.get(c) ?? -1;
-    const v = i >= 0 ? (cells[i] ?? '') : '';
-    return keepLines
-      ? v
-          .replace(/\r\n?/g, '\n')
-          .split('\n')
-          .map((l) => l.trim())
-          .filter(Boolean)
-          .join('\n')
-      : v.replace(/\s*\n\s*/g, ' ').trim();
-  };
-  const body = rows.filter((r) => r.cells.some((c) => c.trim()));
-  if (body.length === 0) issues.push({ row: 1, message: '文件里只有表头，没有要导入的房型' });
-  if (body.length > MAX_ROOM_TYPE_ROWS) issues.push({ row: 1, message: `一份文件最多 ${MAX_ROOM_TYPE_ROWS} 个房型，请分批导入` });
-  const out: RoomTypeRow[] = [];
-  const nameAt = new Map<string, number>();
-  const roomAt = new Map<string, { row: number; name: string }>();
-  for (const r of body) {
-    const problems: string[] = [];
-    const name = cell(r.cells, '房型');
-    const area = cell(r.cells, '区域');
-    const totalText = cell(r.cells, '总数');
-    const total = parseRoomTotal(totalText);
-    const feeRef = cell(r.cells, '收费参考');
-    const feeNote = cell(r.cells, '费用备注', true);
-    const module = cell(r.cells, 'CRM模块') || DEFAULT_ROOM_TYPE_MODULE;
-    const otherNote = cell(r.cells, '其他备注', true);
-    if (!name) problems.push('房型没填');
-    else if ([...name].length > MAX_ROOM_TYPE_NAME) problems.push(`房型「${name}」超过 ${MAX_ROOM_TYPE_NAME} 个字`);
-    if (!area) problems.push('区域没填');
-    else if ([...area].length > MAX_ROOM_TYPE_AREA) problems.push(`区域「${area}」超过 ${MAX_ROOM_TYPE_AREA} 个字`);
-    if (total === null) problems.push(totalText ? `总数「${totalText}」看不懂，请写成「8间」或 8` : '总数没填');
-    if ([...feeRef].length > MAX_FEE_REF) problems.push(`收费参考超过 ${MAX_FEE_REF} 个字`);
-    if ([...feeNote].length > MAX_FEE_NOTE) problems.push(`费用备注超过 ${MAX_FEE_NOTE} 个字`);
-    if ([...otherNote].length > MAX_OTHER_NOTE) problems.push(`其他备注超过 ${MAX_OTHER_NOTE} 个字`);
-    if ([...module].length > MAX_ROOM_TYPE_MODULE) problems.push(`CRM模块超过 ${MAX_ROOM_TYPE_MODULE} 个字`);
-    const { groups, errors } = parseRoomNote(cell(r.cells, '房间备注', true));
-    problems.push(...errors);
-    const feeText = (c: FeeColumn) => {
-      const i = feeCol.get(c) ?? -1;
-      return i >= 0 ? (r.cells[i] ?? '') : '';
-    };
-    const fee = withFee ? parseFeeCells({ 收费方式: feeText('收费方式'), 收费标准: feeText('收费标准'), 套餐: feeText('套餐'), 能挂开瓶费: feeText('能挂开瓶费') }) : { fee: null, errors: [] };
-    problems.push(...fee.errors);
-    const count = groups.reduce((s, g) => s + g.rooms.length, 0);
-    if (!errors.length && total !== null && count !== total) problems.push(`总间数与房间明细不符：总数 ${total} 间，房间备注里是 ${count} 间`);
-    if (name) {
-      const key = name.toLowerCase();
-      const first = nameAt.get(key);
-      if (first !== undefined) problems.push(`房型「${name}」与第 ${first} 行重复`);
-      else nameAt.set(key, r.row);
-    }
-    const seen = new Set<string>();
-    for (const code of groups.flatMap((g) => g.rooms)) {
-      if (seen.has(code)) {
-        problems.push(`房号 ${code} 在这一行写了两次`);
-        continue;
-      }
-      seen.add(code);
-      const other = roomAt.get(code);
-      if (other) problems.push(`房号 ${code} 与第 ${other.row} 行（${other.name}）重复`);
-      else roomAt.set(code, { row: r.row, name });
-    }
-    for (const p of problems) issues.push({ row: r.row, message: p });
-    out.push({ row: r.row, name, total: total ?? 0, feeRef, feeNote, area, module, groups, otherNote, fee: fee.fee });
-  }
-  return { rows: out, issues };
 }
 
 // ───────────────────────── 预览与写入（服务端与系统里已有的比对后返回） ─────────────────────────

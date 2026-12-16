@@ -90,7 +90,7 @@ describe('《房间与房价》', () => {
     expect(await planOf('合成双人足浴')).toMatchObject({ mode: 'hourly', hourPrice: 8800, minHours: 2, autoPackage: true, packages: [{ hours: 12, price: 69900 }] });
     expect(await planOf('合成派对房')).toMatchObject({ mode: 'package', corkage: true });
     const [audit] = await ctx.sql<{ detail: { summary: string } }[]>`SELECT detail FROM audit_logs WHERE action = 'room_fee_plan' ORDER BY id DESC LIMIT 1`;
-    expect(audit!.detail.summary).toContain('房型台账导入「房间与房价.csv」');
+    expect(audit!.detail.summary).toContain('《房间与房价》导入「房间与房价.csv」');
   });
 
   it('导出每个在用的房型一行，再导回来一样都不改；只有能管房型的岗位能导出，导出记操作记录', async () => {
