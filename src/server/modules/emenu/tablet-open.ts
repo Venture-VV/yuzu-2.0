@@ -2,7 +2,8 @@
 //   · 开台：服务员在选桌页点空桌交给客人，客人在欢迎页输手牌、人数，门店系统核对通过的这一刻开台（MU18）。
 //     收费区的桌是手牌开台（table_sessions.kind = tag，连上那张手牌的来访）：桌台账单不记菜，菜照旧记在手牌上、离店一起结；
 //     收银桌台看板显示「用餐中 · 手牌 · 人数」（guest_label 写手牌号）。自助餐区的桌照旧是自助桌（不带手牌）。
-//   · 清台（MU21）：服务员在选桌页清台 = 撤掉这次手牌开台（桌台账单是空的）。收银桌台看板的「撤台」也行。
+//   · 清台（MU21）：服务员在选桌页清台 = 撤掉这次手牌开台（桌台账单是空的）；收银桌台页 F9 也行（MU37）。
+//     自助桌也能在选桌页清（MU41），还有没上的菜的不清、到收银桌台页处理。
 // 写入照 docs/LOCKING.md「平板手牌开台」：操作编号 → 桌台 FOR UPDATE →（手牌开台）来访 FOR SHARE → 建账单与开台。
 
 import { z } from 'zod';
@@ -18,7 +19,7 @@ import { parse } from '../../lib/validate';
 import { businessDate, hashRequest, runIdempotent, saveKey, setTxTimeouts } from '../frontdesk';
 import { activeBuffetAreas } from '../buffet-tables';
 import { assertTablesEnabled, lockTableForOpen, openSessionTx } from '../tables';
-import { assertTableUsable } from '../tables-v8115';
+import { assertTableUsable, insertEvent } from '../tables-v8115';
 import { emenuEnabled } from './core';
 import { tabletMenuById } from './tablet-tables';
 
@@ -112,8 +113,12 @@ const ClearInput = z.object({
 });
 
 /**
- * 选桌页清台（MU21）：撤掉这张桌开着的手牌开台（桌台账单是空的，菜在手牌上）。服务员凭点单密码（路由里核对）。
- * 同一个编号原样重提拿回原结果。自助桌的清台照旧在收银桌台页（没上的菜要先处理，buffet-tables.ts）
+ * 选桌页清台（MU21；店主 2026-12-16 MU41 加自助桌）：服务员凭点单密码（路由里核对），同一个编号原样重提拿回原结果。
+ *   · 平板手牌开的台：撤掉这次开台（桌台账单是空的，菜在手牌上）；
+ *   · 自助桌（平板或收银开的）：与收银桌台页的自助桌清台一样，账单与开台一起结束（不生成结账单）。还有没上的菜不清，
+ *     列出几道、请服务员先上菜或到收银桌台页写原因退掉再清——退菜只在收银台做（MU41）。
+ * 记一条桌台「清台」记录，操作编号记它的编号：前台「结果待确认」按编号查回的就是这一条（#661）。
+ * 锁：编号 → 桌台 → 这次开台 → 账单（docs/LOCKING.md 第 1 节，与收银桌台页清台同一个顺序）
  */
 export async function tabletClearTable(deps: Deps, tableId: number, raw: unknown, ctx: OpContext, authorize: () => Promise<Actor>): Promise<{ tableName: string }> {
   const { clientKey: key, sessionId } = parse(ClearInput, raw);
@@ -127,24 +132,48 @@ export async function tabletClearTable(deps: Deps, tableId: number, raw: unknown
     // 只清确认时看到的那一次开台：别的平板刚清了、又给下一拨客人开了，不能把新开的清掉
     const [s] = await tx<{ id: number; sessionNo: string; billId: number; tableId: number; status: string; kind: string }[]>`
       SELECT id, session_no, bill_id, table_id, status, kind FROM table_sessions WHERE id = ${sessionId} AND store_id = ${currentStoreId()} FOR UPDATE`;
-    if (!s || Number(s.tableId) !== t.id || s.kind !== 'tag') throw conflict('TABLE_NOT_DINING', `桌「${t.name}」没有这次平板手牌开的台，请刷新选桌页；自助桌、收银开的台在收银桌台页清台`);
+    if (!s || Number(s.tableId) !== t.id || (s.kind !== 'tag' && s.kind !== 'buffet')) {
+      throw conflict('TABLE_NOT_DINING', `桌「${t.name}」没有这次开的台，请刷新选桌页；收银开的收费台在收银桌台页清台`);
+    }
     if (s.status !== 'open') throw conflict('TABLE_CHANGED', `桌「${t.name}」的这拨客人已经清台了，请刷新选桌页`);
     const [bill] = await tx<{ lineCount: number }[]>`SELECT line_count FROM bills WHERE id = ${s.billId} FOR UPDATE`;
-    if (bill!.lineCount > 0) throw conflict('BILL_UNSETTLED', `桌「${t.name}」的桌台账单上有消费，请到收银台处理`);
-    await tx`UPDATE bills SET status = 'cancelled', closed_at = ${at} WHERE id = ${s.billId}`;
-    await tx`UPDATE table_sessions SET status = 'cancelled', closed_at = ${at}, closed_by = ${waiter.id}, close_reason = '平板清台' WHERE id = ${s.id}`;
-    await saveKey(tx, key, 'table_state', requestHash, Number(s.id), waiter.id);
+    const buffet = s.kind === 'buffet';
+    if (buffet) {
+      // 没上的菜与收银桌台页的自助桌清台同一个口径（buffet-tables.ts）：排队、在做、出了没上桌的都算，分次上菜只算没上的份数
+      const unserved = await tx<{ name: string; quantity: number; status: string }[]>`
+        SELECT l.name, k.quantity - k.served_qty AS quantity, k.status
+          FROM kitchen_items k JOIN bill_lines l ON l.id = k.bill_line_id
+         WHERE k.table_session_id = ${s.id} AND k.status IN ('queued', 'cooking', 'done') ORDER BY k.id`;
+      if (unserved.length) {
+        throw conflict('BUFFET_UNSERVED', `桌「${t.name}」还有 ${unserved.length} 道菜没上：先去上菜，或到收银桌台页写原因退掉再清台`, {
+          dishes: unserved.map((d) => ({ name: d.name, quantity: Number(d.quantity), status: d.status })),
+        });
+      }
+      await tx`UPDATE bills SET status = 'settled', closed_at = ${at} WHERE id = ${s.billId}`;
+      await tx`UPDATE table_sessions SET status = 'settled', closed_at = ${at}, closed_by = ${waiter.id}, close_reason = '自助桌清台' WHERE id = ${s.id}`;
+    } else {
+      if (bill!.lineCount > 0) throw conflict('BILL_UNSETTLED', `桌「${t.name}」的桌台账单上有消费，请到收银台处理`);
+      await tx`UPDATE bills SET status = 'cancelled', closed_at = ${at} WHERE id = ${s.billId}`;
+      await tx`UPDATE table_sessions SET status = 'cancelled', closed_at = ${at}, closed_by = ${waiter.id}, close_reason = '平板清台' WHERE id = ${s.id}`;
+    }
+    const date = await businessDate(tx, deps, at);
+    const eventId = await insertEvent(tx, { tableId: t.id, kind: 'clear', sessionId: s.id }, { key, actorId: waiter.id, date, at });
+    await saveKey(tx, key, 'table_state', requestHash, eventId, waiter.id);
     await writeAudit(tx, {
       staffId: waiter.id,
-      action: 'table_cancel',
+      action: buffet ? 'table_clear' : 'table_cancel',
       targetType: 'table_session',
       targetId: Number(s.id),
-      detail: { sessionNo: s.sessionNo, reason: '平板清台', table: t.name, tablet: true },
+      detail: buffet ? { table: t.name, sessionNo: s.sessionNo, buffet: true, tablet: true } : { sessionNo: s.sessionNo, reason: '平板清台', table: t.name, tablet: true },
       ip: ctx.ip,
-      businessDate: await businessDate(tx, deps, at),
+      businessDate: date,
     });
-    return Number(s.id);
+    return eventId;
   });
+  // 编号记的是那条清台记录（核对是这个编号记的）；这一版以前清的台编号记的是开台号，原样重提照那样查回
+  const [e] = await deps.sql<{ tableName: string }[]>`
+    SELECT d.name AS table_name FROM table_events e JOIN dining_tables d ON d.id = e.table_id WHERE e.id = ${run.refId} AND e.op_key = ${key} AND e.kind = 'clear'`;
+  if (e) return { tableName: e.tableName };
   const [r] = await deps.sql<{ tableName: string }[]>`SELECT d.name AS table_name FROM table_sessions s JOIN dining_tables d ON d.id = s.table_id WHERE s.id = ${run.refId}`;
   return { tableName: r!.tableName };
 }

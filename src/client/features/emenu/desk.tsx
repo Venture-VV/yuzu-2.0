@@ -3,7 +3,8 @@
 //   → 选桌页：这份菜单所在位置的桌，顶上按桌号首字母分区（这台平板记住上次点的），也能直接输桌号；
 //     空桌点了交给客人（欢迎页填手牌、人数），用餐中的桌点了直接进菜单接着点；收银开的台不能点。
 //   清台（店主 2026-12-15）：平板手牌开的桌点了先问「继续点餐 / 改人数 / 换手牌 / 清台」；客人结账离店、待清台的直接点就问清台；
-//   顶上「清台」按钮照旧（点了再点桌）。不是平板开的待清台（收银结过账的）、自助桌照旧在收银桌台页清。
+//   顶上「清台」按钮照旧（点了再点桌）。用餐中的自助桌（平板或收银开的）点了先问「继续点餐 / 清台」，还有没上的菜清不了（MU41）。
+//   不是平板开的待清台（收银结过账的）、收银开的收费台照旧在收银桌台页清。
 //   1 分钟没人动自动锁。后台「餐饮设置 → 平板点餐 → 平板开台」开着才用这一屏（第 E4 批删旧的起始页时去掉开关）。
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -294,6 +295,12 @@ function MenuChoice({ meal, ended, menus, onChoose }: { meal: string | null; end
   );
 }
 
+/**
+ * 能在选桌页清台的桌：平板手牌开的台、自助桌（MU41）——门店系统给了这次开台的编号的。
+ * 收银开的收费台、按手牌单认出来的用餐中没有
+ */
+const clearable = (t: TabletTable) => t.sessionId !== undefined;
+
 /** 选桌页（MU12、MU19）：首字母分区、直接输桌号；空桌、用餐中的能点，平板手牌开的待清台点了问清台 */
 function TablePicker({
   menuId,
@@ -339,7 +346,7 @@ function TablePicker({
   const active = group && groups.includes(group) ? group : '';
   const needle = typed.trim().toLowerCase();
   const shown = tables.filter((t) => (needle ? t.name.toLowerCase().includes(needle) : !active || t.group === active));
-  // 清台（第 E3 批第三步，MU21）：点「清台」以后再点平板手牌开的桌（用餐中、待清台）问一句、清掉
+  // 清台（第 E3 批第三步，MU21）：点「清台」以后再点平板手牌开的桌（用餐中、待清台）、用餐中的自助桌（MU41）问一句、清掉
   const [clearing, setClearing] = useState(false);
   // 改人数、换手牌（第 E3 批，MU20）：服务员点单密码；发之前存好原请求（结果待确认），没回话原样重提
   const [acting, setActing] = useState<{ table: TabletTable; mode: 'menu' | 'guests' | 'tag' } | null>(null);
@@ -441,15 +448,16 @@ function TablePicker({
   const pick = async (t: TabletTable) => {
     if (busy) return;
     if (clearing) {
-      if (!t.tablet || t.state === 'free') return;
+      if (!clearable(t) || t.state === 'free') return;
       return askClear(t);
     }
     // 平板手牌开的桌、客人结账离店了（待清台）：直接点就问清台（店主 2026-12-15）
     if (t.tablet && t.state === 'dirty') return askClear(t);
     if (t.state === 'cashier' || t.state === 'dirty') return;
     if (t.state === 'free') return onPick(t, null);
-    // 平板手牌开的桌（MU20；店主 2026-12-15 加清台）：继续点餐、改人数、换手牌、清台，先问做哪一样
-    if (t.tablet && !acting) return setActing({ table: t, mode: 'menu' });
+    // 平板手牌开的桌（MU20；店主 2026-12-15 加清台）：继续点餐、改人数、换手牌、清台；
+    // 自助桌（MU41）：继续点餐、清台。先问做哪一样
+    if (clearable(t) && !acting) return setActing({ table: t, mode: 'menu' });
     return resume(t);
   };
   const resume = async (t: TabletTable) => {
@@ -523,7 +531,7 @@ function TablePicker({
       <div className="grid min-h-0 flex-1 auto-rows-min grid-cols-3 gap-3 overflow-y-auto px-5 pb-5 sm:grid-cols-4 lg:grid-cols-6">
         {current && shown.length === 0 && <p className="col-span-full text-[15px] text-black/60">{tables.length === 0 ? '这份菜单所在的位置还没有桌：请在后台「餐饮 → 桌台」里建。' : '没有这张桌'}</p>}
         {shown.map((t) => {
-          const off = clearing ? !(t.tablet && t.state !== 'free') : t.state === 'cashier' || (t.state === 'dirty' && !t.tablet);
+          const off = clearing ? !(clearable(t) && t.state !== 'free') : t.state === 'cashier' || (t.state === 'dirty' && !t.tablet);
           return (
             <button
               key={t.id}
@@ -577,13 +585,18 @@ function TablePicker({
       >
         {acting?.mode === 'menu' ? (
           <div className="space-y-3">
-            {(
-              [
-                ['resume', '继续点餐'],
-                ['guests', '改人数'],
-                ['tag', '换手牌（下第一单前）'],
-                ['clear', '清台'],
-              ] as const
+            {(acting.table.tablet
+              ? ([
+                  ['resume', '继续点餐'],
+                  ['guests', '改人数'],
+                  ['tag', '换手牌（下第一单前）'],
+                  ['clear', '清台'],
+                ] as const)
+              : // 自助桌（MU41）：不带手牌，只有继续点餐、清台
+                ([
+                  ['resume', '继续点餐'],
+                  ['clear', '清台'],
+                ] as const)
             ).map(([k, label]) => (
               <button
                 key={k}
@@ -648,7 +661,13 @@ function TablePicker({
           </button>
         }
       >
-        <p className="text-[15px]">{toClear?.table.state === 'dirty' ? '客人已经结账离店。' : '客人还在店：清了以后这张桌空出来，客人的手牌照旧在、已点的菜照旧记在手牌上。'}</p>
+        <p className="text-[15px]">
+          {toClear?.table.state === 'dirty'
+            ? '客人已经结账离店。'
+            : toClear?.table.tablet
+              ? '客人还在店：清了以后这张桌空出来，客人的手牌照旧在、已点的菜照旧记在手牌上。'
+              : '自助桌：客人吃完了就清，清了以后这张桌空出来、能给下一拨开。还有没上的菜清不了，要先上菜，或到收银桌台页退掉再清。'}
+        </p>
       </Dialog>
       <Dialog open={!!choosing} onClose={() => setChoosing(null)} title={choosing ? `桌 ${choosing.table.name}：给哪张手牌接着点？` : ''} width="max-w-sm">
         <div className="space-y-3">

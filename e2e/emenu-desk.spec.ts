@@ -2,6 +2,8 @@
 //   后台开着「平板开台」时，平板打开是锁着的选桌页 → 服务员输点单密码解锁 → 选这一餐的菜单 → 选桌页按首字母分区（记住上次点的）、收银开的台点不了
 //   → 点空桌交给客人 → 欢迎页填手牌、人数（桌号已带上）→ 点菜、下单：单上带着选的菜单与交出去的时刻 → 回到选桌页（没开点单密码的锁着）
 //   → 用餐中的桌点了直接进菜单接着点。
+// 店主 2026-12-16（MU39–MU41）：欢迎页（桌还没开）左下角「返回」→ 员工按住「回选桌页」；开了台的菜单页只有继续点餐、结束点餐回选桌页，
+//   没有返回工作台、退出登录（平板在客人手上，那两样只在选桌页）；用餐中的自助桌点了先问「继续点餐 / 清台」，还有没上的菜清不了。
 // 只在「门店电脑」这一组跑，另开小米平板 6S Pro 12.4 大小的窗口（1355 × 903）；菜单、桌、下单都是拦在浏览器里的合成数据（不进库）。
 // 只要 seed-demo 的店主 linlan（密码 yuzu2026）。可重复执行。
 import { expect, test } from '@playwright/test';
@@ -84,7 +86,7 @@ const TABLES: TabletTables = {
     { id: 4, name: '8号', group: '其他', state: 'free', ...free },
     { id: 5, name: 'A3', group: 'A', state: 'dirty', ...free, guests: 2, tags: ['··62'], tablet: true, sessionId: 55 },
     { id: 6, name: 'A4', group: 'A', state: 'dining', ...free, guests: 2, tags: ['··63'], tablet: true, sessionId: 66, since: new Date().toISOString(), orders: 0 },
-    { id: 7, name: 'A5', group: 'A', state: 'dining', ...free, area: '自助区', buffet: true, guests: 2, since: new Date().toISOString(), orders: 1 },
+    { id: 7, name: 'A5', group: 'A', state: 'dining', ...free, area: '自助区', buffet: true, guests: 2, sessionId: 77, since: new Date().toISOString(), orders: 1 },
   ],
 };
 
@@ -98,6 +100,7 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
   const pins: string[] = [];
   const opens: Record<string, unknown>[] = [];
   const clears: Record<string, unknown>[] = [];
+  const buffetClears: Record<string, unknown>[] = [];
   const edits: Record<string, unknown>[] = [];
   // 第一次下单后重返选桌时先扣住回包，防止轮询或机器速度影响验收。
   let sendAfterClear!: () => void;
@@ -142,6 +145,16 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
       if (url.pathname === '/api/emenu/tables/5/clear') {
         clears.push(request.postDataJSON() as Record<string, unknown>);
         return route.fulfill({ json: { tableName: 'A3' } });
+      }
+      // 自助桌清台（MU41）：还有没上的菜，门店系统拒绝
+      if (url.pathname === '/api/emenu/tables/7/clear') {
+        buffetClears.push(request.postDataJSON() as Record<string, unknown>);
+        return route.fulfill({
+          status: 409,
+          json: {
+            error: { code: 'BUFFET_UNSERVED', message: '桌「A5」还有 1 道菜没上：先去上菜，或到收银桌台页写原因退掉再清台', details: { dishes: [{ name: '牛肉面', quantity: 1, status: 'queued' }] } },
+          },
+        });
       }
       if (url.pathname === '/api/emenu/tables/2/resume') {
         pins.push((request.postDataJSON() as { pin: string }).pin);
@@ -218,7 +231,31 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
     await expect(page.getByTestId('emenu-desk-table-A2')).toContainText('··61');
     await expect(page.getByTestId('emenu-desk-table-A2')).not.toContainText('A8061');
 
-    // ④ 点空桌 A1 → 欢迎页 → 客人填手牌、人数（桌号带上了）→ 菜单按选的那一份
+    // ④ 点空桌 A1 → 欢迎页（桌还没开）：左下角是「返回」，点开只有「留在这里」和员工按住的「回选桌页」，
+    //    没有返回工作台、退出登录（MU39、MU40）；按住走满回锁着的选桌页，桌没开、什么请求都不发
+    await page.getByTestId('emenu-desk-table-A1').click();
+    await expect(page.getByTestId('emenu-start')).toBeVisible();
+    const back = page.getByTestId('emenu-leave-key');
+    await expect(back).toHaveAttribute('data-kind', 'back');
+    await expect(back).toContainText('返回');
+    await back.click();
+    const sheet = page.getByTestId('emenu-leave');
+    await expect(sheet).toContainText('返回选桌页');
+    await expect(sheet.getByTestId('emenu-leave-home')).toHaveCount(0);
+    await expect(sheet.getByTestId('emenu-leave-signout')).toHaveCount(0);
+    const toDesk = sheet.getByTestId('emenu-leave-desk');
+    await expect(toDesk).toContainText('回选桌页');
+    // 点一下只提示要按住
+    await toDesk.click();
+    await expect(sheet.getByTestId('emenu-leave-hint')).toContainText('按住约 1.5 秒');
+    await expect(page.getByTestId('emenu-desk-locked')).toHaveCount(0);
+    await toDesk.hover();
+    await page.mouse.down();
+    await expect(page.getByTestId('emenu-desk-locked')).toBeVisible({ timeout: 10_000 });
+    await page.mouse.up();
+    expect(opens).toHaveLength(0);
+    // 再解锁、再点 A1 交给客人
+    await unlock();
     await page.getByTestId('emenu-desk-table-A1').click();
     await page.getByTestId('emenu-start').click();
     await expect(page.getByTestId('emenu-field-table')).toHaveAttribute('data-value', 'A1');
@@ -236,6 +273,15 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
     expect(opens[0]).toMatchObject({ menuId: 7, visitId: 1, tagCode: 'A8060', guests: 2 });
     // 开成了：存在平板上的「待确认的开台」清掉（#634 审查 P1：发之前先存、没回话原样重提）
     await expect.poll(() => page.evaluate(() => localStorage.getItem('yuzu.emenu.open.v1'))).toBeNull();
+
+    // 开了台的菜单页：左下角「返回」点开只有客人的继续点餐、结束点餐回选桌页，没有员工的那一栏（MU40）
+    await page.getByTestId('emenu-leave-key').click();
+    await expect(sheet.getByTestId('emenu-leave-stay')).toContainText('继续点餐');
+    await expect(sheet.getByTestId('emenu-leave-end')).toContainText('结束点餐 · 回到选桌页');
+    for (const id of ['emenu-leave-home', 'emenu-leave-signout', 'emenu-leave-desk']) await expect(sheet.getByTestId(id)).toHaveCount(0);
+    await expect(sheet).not.toContainText('员工操作');
+    await sheet.getByTestId('emenu-leave-stay').click();
+    await expect(sheet).toHaveCount(0);
 
     // ⑤ 点一道、下单：单上带着菜单与交出去的时刻 → 回到选桌页（锁着）
     await page.getByTestId('emenu-add-1').first().click();
@@ -276,7 +322,13 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
     await expect(page.getByTestId('emenu-desk-locked')).toBeVisible({ timeout: 10_000 });
     await unlock();
     await expect(a1).toHaveAttribute('data-state', 'free');
+    // 用餐中的自助桌（MU41）：先问继续点餐 / 清台（不带手牌，没有改人数、换手牌）
     await page.getByTestId('emenu-desk-table-A5').click();
+    await expect(page.getByTestId('emenu-desk-act-resume')).toHaveText('继续点餐');
+    await expect(page.getByTestId('emenu-desk-act-clear')).toBeVisible();
+    await expect(page.getByTestId('emenu-desk-act-guests')).toHaveCount(0);
+    await expect(page.getByTestId('emenu-desk-act-tag')).toHaveCount(0);
+    await page.getByTestId('emenu-desk-act-resume').click();
     await expect(page.getByTestId('emenu-header')).toBeVisible();
     expect(tableChecks.length).toBeGreaterThan(0);
     await page.getByTestId('emenu-add-1').first().click();
@@ -347,6 +399,23 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
     await expect.poll(() => edits.length).toBe(3);
     expect(edits[2]).toMatchObject({ guests: 5 });
     expect(edits[2]!.clientKey).not.toBe(edits[0]!.clientKey);
+
+    // ⑨ 自助桌清台（MU41）：弹窗里点「清台」，说明是自助桌；还有没上的菜门店系统不清，平板写出来、桌还是用餐中
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('emenu-desk-edit-value')).toHaveCount(0);
+    await page.getByTestId('emenu-desk-table-A5').click();
+    await page.getByTestId('emenu-desk-act-clear').click();
+    await expect(page.getByRole('dialog')).toContainText('清台：桌 A5');
+    await expect(page.getByRole('dialog')).toContainText('自助桌');
+    await page.getByTestId('emenu-desk-clear-ok').click();
+    await expect.poll(() => buffetClears.length).toBe(1);
+    expect(buffetClears[0]).toMatchObject({ pin: PIN, sessionId: 77 });
+    await expect(page.getByTestId('emenu-desk-error')).toContainText('还有 1 道菜没上');
+    await expect(page.getByTestId('emenu-desk-error')).toContainText('收银桌台页');
+    await expect(page.getByTestId('emenu-desk-clear-ok')).toHaveCount(0);
+    // 拒绝了：存着的待确认清台清掉
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('yuzu.emenu.clear.v1'))).toBeNull();
+    await expect(page.getByTestId('emenu-desk-table-A5')).toHaveAttribute('data-state', 'dining');
   } finally {
     sendTables();
     sendAfterClear();
