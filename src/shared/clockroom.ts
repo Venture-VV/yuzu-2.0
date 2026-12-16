@@ -312,8 +312,12 @@ export function startOverdueAlertsOf(
 /** 钟房看板上的技师 */
 export interface BoardTechnician extends Technician {
   state: TechState;
-  /** 在岗技师在轮钟队列里的位置（1 起）；休息、未上牌为 null */
+  /** 在岗技师在主工种队列里的位置（1 起）；休息、未上牌为 null */
   position: number | null;
+  /** 技师板块第 4 批（JF1）：全店总排位（1 起）；不在岗为 null */
+  totalPosition: number | null;
+  /** 各工种的排位（主工种与兼做的，总队里会这个工种的人依次数）；不在岗为空 */
+  kindPositions: Record<string, number>;
   /** 在钟上（上钟中）或已派了钟（待上钟） */
   busy: { sessionId: number; status: 'waiting' | 'serving' } | null;
   /** 今天接下来的预约（8.1.38）：到了开始前锁定的时候 locked，派钟时当作已约 */

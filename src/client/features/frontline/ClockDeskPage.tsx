@@ -59,12 +59,16 @@ import {
   callCheck,
   categoriesOf,
   genderText,
+  extraKindsOf,
   inScope,
   kindOf,
+  kindPositionOf,
+  kindsText,
   leavePlan,
   leaveReasonProblem,
   leaveRequest,
   LEAVES_PATH,
+  queueKindsOf,
   resumeTechOf,
   servingOf,
   signPlan,
@@ -185,7 +189,7 @@ export function ClockDeskPage() {
   // 快到钟、超时、待上钟等了几分钟按服务器时间算（前台电脑的钟不准也不影响，同旧版钟房）
   const srvNow = useServerNow(board?.serverTime, 20_000);
   const techs = useMemo(() => board?.technicians ?? [], [board]);
-  const kinds = useMemo(() => [...new Set([...(board?.kinds ?? []), ...techs.map(kindOf)])].filter((k) => techs.some((t) => kindOf(t) === k)), [board, techs]);
+  const kinds = useMemo(() => [...new Set([...(board?.kinds ?? []), ...techs.map(kindOf)])].filter((k) => techs.some((t) => queueKindsOf(t).includes(k))), [board, techs]);
   const stateOf = (t: BoardTechnician): State => techFilterOf(t, true);
   const sessionOf = (t: BoardTechnician) => (t.busy ? (board?.sessions.find((x) => x.id === t.busy!.sessionId) ?? null) : null);
   /** 快到钟：在钟上、离预计下钟不到提醒的分钟数（后台设的，默认 5 分钟） */
@@ -199,8 +203,10 @@ export function ClockDeskPage() {
   };
   /** 超时：在钟上、过了预计下钟（同旧版钟房标红） */
   const overOf = (t: BoardTechnician) => (leftOf(t) ?? 0) < 0;
-  /** 各队在牌上的，按排位 */
-  const queueOf = (k: string) => techs.filter((t) => kindOf(t) === k && t.position !== null).sort((a, b) => a.position! - b.position!);
+  /** 各队在牌上的，按排位（技师板块第 4 批：兼做这个工种的也在这一队，按总队的先后） */
+  const queueOf = (k: string) => techs.filter((t) => kindPositionOf(t, k) !== null).sort((a, b) => kindPositionOf(a, k)! - kindPositionOf(b, k)!);
+  /** 总队：在牌上的全店一条队（调排位在这里调） */
+  const totalQueue = useMemo(() => techs.filter((t) => t.totalPosition != null).sort((a, b) => a.totalPosition! - b.totalPosition!), [techs]);
   const nextIds = useMemo(() => new Set(kinds.map((k) => queueOf(k).find((t) => !t.busy && t.state === 'on')?.id).filter((x): x is number => x !== undefined)), [kinds, techs]); // eslint-disable-line react-hooks/exhaustive-deps
   /** 表里的先后（照 demo）：在牌上的按各队排位在前；不在排位里的按状态排在后 */
   const sorted = useMemo(
@@ -341,7 +347,7 @@ export function ClockDeskPage() {
   /** 动作做完以后这位排在哪（从接口回来的新看板里看） */
   const placeOf = (b: ClockroomBoard | null, id: number) => {
     const t = b?.technicians.find((x) => x.id === id);
-    return t?.position ? `${kindOf(t)}队第 ${t.position} 位` : '';
+    return t?.position ? `${kindOf(t)}队第 ${t.position} 位${t.totalPosition ? `（总第 ${t.totalPosition}）` : ''}` : '';
   };
   /** 不用留「待确认」的动作：上牌、下牌、暂离、回来、排到队尾 */
   const post = async (t: BoardTechnician, action: string, reason?: string) => {
@@ -393,14 +399,15 @@ export function ClockDeskPage() {
       fail(t.state === 'rest' ? '没记上回来' : '没记上暂离', e);
     }
   };
-  /** F4 调排位：输「#工号」调到那位前面，或输第几位；然后写原因 */
+  /** F4 调排位：输「#工号」调到那位前面，或输总队第几位；然后写原因。技师板块第 4 批（JF1）：在总队里调，可以调到别的工种的人前面 */
   const move = async (t: BoardTechnician) => {
-    if (t.position === null) return no(`${t.techNo} 号现在不在排位里（${TECH_FILTER_LABELS[stateOf(t)]}）`, '先上牌');
-    const queue = queueOf(kindOf(t));
-    if (queue.length < 2) return no(`${kindOf(t)}队在牌上的只有 ${t.techNo} 号一位，不用调`);
+    if (t.totalPosition == null) return no(`${t.techNo} 号现在不在排位里（${TECH_FILTER_LABELS[stateOf(t)]}）`, '先上牌');
+    const queue = totalQueue;
+    const at = t.totalPosition;
+    if (queue.length < 2) return no(`在牌上的只有 ${t.techNo} 号一位，不用调`);
     const raw = await kit.askFor({
-      title: `调排位 · ${label(t)}（${kindOf(t)}队第 ${t.position} 位，共 ${queue.length} 位）`,
-      prompt: `输「#工号」调到那位前面，或输第几位。本队：${queue.map((x) => `${x.position} ${x.techNo} 号`).join('、')}`,
+      title: `调排位 · ${label(t)}（总第 ${at} 位，共 ${queue.length} 位）`,
+      prompt: `输「#工号」调到那位前面，或输总队第几位。总队：${queue.map((x) => `${x.totalPosition} ${x.techNo} 号${x.kind.trim() ? `（${kindsText(x)}）` : ''}`).join('、')}`,
       placeholder: '#工号 或 第几位',
     });
     if (raw === null) return;
@@ -413,21 +420,20 @@ export function ClockDeskPage() {
       target = byNo(no2);
       if (!target) return no(`没有 ${no2} 号技师`);
       if (target.id === t.id) return no('就是他自己');
-      if (kindOf(target) !== kindOf(t)) return no(`${target.techNo} 号是${kindOf(target)}队的`, `只能调到同一队（${kindOf(t)}）的人前面`);
-      if (target.position === null) return no(`${target.techNo} 号不在牌上（${TECH_FILTER_LABELS[stateOf(target)]}）`, '只能调到在牌上的人前面');
+      if (target.totalPosition == null) return no(`${target.techNo} 号不在牌上（${TECH_FILTER_LABELS[stateOf(target)]}）`, '只能调到在牌上的人前面');
     } else if (/^\d+$/.test(v)) {
       const n = Number(v);
       if (n < 1 || n > queue.length) return no(`输 1 到 ${queue.length} 之间的第几位，或 #工号`);
-      if (n === t.position) return no('就是他自己现在的位置');
+      if (n === at) return no('就是他自己现在的位置');
       if (n === queue.length) toEndInstead = true;
-      else target = n < t.position ? queue[n - 1] : queue[n];
+      else target = n < at ? queue[n - 1] : queue[n];
     } else return no('输 #工号 或第几位');
-    if (target && target.position === t.position + 1) return no(`${t.techNo} 号本来就在 ${target.techNo} 号前面`);
+    if (target && target.totalPosition === at + 1) return no(`${t.techNo} 号本来就在 ${target.techNo} 号前面`);
     // 技师 12.02：调之前写清从第几位到第几位，写原因就是确认；调错了按 Ctrl+Z 撤销
-    const to = toEndInstead ? queue.length : target!.position! < t.position ? target!.position! : target!.position! - 1;
+    const to = toEndInstead ? queue.length : target!.totalPosition! < at ? target!.totalPosition! : target!.totalPosition! - 1;
     const reason = await kit.askFor({
-      title: `调排位 · ${label(t)} · 第 ${t.position} 位 → 第 ${to} 位`,
-      prompt: `${toEndInstead ? '调到队尾' : `调到 ${target!.techNo} 号前面`}（${kindOf(t)}队第 ${t.position} 位 → 第 ${to} 位）：写原因（至少 2 个字）就调，Esc 不调；可以按数字键选`,
+      title: `调排位 · ${label(t)} · 总第 ${at} 位 → 第 ${to} 位`,
+      prompt: `${toEndInstead ? '调到队尾' : `调到 ${target!.techNo} 号前面`}（总第 ${at} 位 → 第 ${to} 位，${kindsText(t)}各队跟着变）：写原因（至少 2 个字）就调，Esc 不调；可以按数字键选`,
       options: moveReasons.slice(0, 9).map((r) => ({ label: r, value: r })),
       placeholder: '原因',
     });
@@ -448,7 +454,7 @@ export function ClockDeskPage() {
       if (!done) return;
       if (done !== true) await setBoard(done);
       else await boardQ.refetch();
-      say(t, `${label(t)}调到了 ${target!.techNo} 号前面（第 ${to} 位）`, `原因：${reason.trim()}；调错了按 Ctrl+Z 撤销`);
+      say(t, `${label(t)}调到了 ${target!.techNo} 号前面（总第 ${to} 位）`, `原因：${reason.trim()}；调错了按 Ctrl+Z 撤销`);
     } catch (e) {
       fail('没调成', e);
     }
@@ -623,7 +629,7 @@ export function ClockDeskPage() {
   const ACTS: { key: string; name: (t: BoardTechnician) => string; on: (t: BoardTechnician) => boolean; run: (t: BoardTechnician) => unknown }[] = [
     { key: 'F2', name: (t) => (t.state === 'on' || t.state === 'rest' ? '下牌' : '上牌'), on: (t) => !refused(signPlan(t)), run: toggleSign },
     { key: 'F3', name: (t) => (t.state === 'rest' ? '回来' : '暂离'), on: (t) => t.state === 'rest' || (t.state === 'on' && !t.busy), run: toggleRest },
-    { key: 'F4', name: () => '调排位', on: (t) => t.position !== null && queueOf(kindOf(t)).length > 1, run: move },
+    { key: 'F4', name: () => '调排位', on: (t) => t.totalPosition != null && totalQueue.length > 1, run: move },
     { key: 'F5', name: (t) => (t.busy?.status === 'waiting' || t.waiting ? '重叫' : '叫号'), on: (t) => !callCheck(t), run: call },
     { key: 'F6', name: (t) => (t.state !== 'leave' ? '休假' : t.approvedLeave ? '去销假' : '取消休假'), on: (t) => !refused(leavePlan(t)), run: leave },
     { key: 'F7', name: () => '排到队尾', on: (t) => t.position !== null, run: toEnd },
@@ -852,7 +858,23 @@ export function ClockDeskPage() {
     cn('flex h-8 items-center gap-1.5 rounded-full border px-3 text-[12.5px] font-semibold', on ? 'border-pine bg-pine-tint text-ink' : 'border-line bg-paper-2 text-ink-2');
   const selSession = sel ? sessionOf(sel) : null;
   const columns: DataColumn<BoardTechnician>[] = [
-    { key: 'kind', header: '工种', className: 'pl-4', cell: (t) => kindOf(t) },
+    {
+      key: 'kind',
+      header: '工种',
+      className: 'pl-4',
+      cell: (t) => (
+        <>
+          {kindOf(t)}
+          {/* 技师板块第 4 批：兼做的工种带「兼」字 */}
+          {extraKindsOf(t).map((k) => (
+            <span key={k} className="ml-1 rounded bg-paper-2 px-1 text-[11.5px] text-ink-2" data-testid={`tech-${t.techNo}-extra-${k}`}>
+              兼{k}
+              {t.kindPositions?.[k] ? ` ${t.kindPositions[k]}` : ''}
+            </span>
+          ))}
+        </>
+      ),
+    },
     {
       key: 'position',
       header: '排位',
@@ -868,6 +890,11 @@ export function ClockDeskPage() {
             ) : (
               '—'
             ))}
+          {t.totalPosition != null && (
+            <span className="ml-1 text-[11.5px] font-normal text-ink-3" data-testid={`tech-${t.techNo}-total`}>
+              总{t.totalPosition}
+            </span>
+          )}
           {nextIds.has(t.id) && <span className="ml-1.5 text-[12px] font-semibold text-pine">下一位</span>}
         </>
       ),
@@ -1114,7 +1141,8 @@ export function ClockDeskPage() {
               <ul className="mt-1.5 grid gap-0.5 text-[12.5px] text-ink-2">
                 <li>
                   {kindOf(sel)}
-                  {sel.position ? ` · 队内第 ${sel.position} 位${nextIds.has(sel.id) ? '（下一位）' : ''}` : ' · 不在排位里'}
+                  {extraKindsOf(sel).length ? ` · 兼${extraKindsOf(sel).join('、')}` : ''}
+                  {sel.position ? ` · 队内第 ${sel.position} 位${sel.totalPosition ? ` · 总第 ${sel.totalPosition} 位` : ''}${nextIds.has(sel.id) ? '（下一位）' : ''}` : ' · 不在排位里'}
                   {sel.groupName ? ` · ${sel.groupName}` : ''}
                 </li>
                 <li>

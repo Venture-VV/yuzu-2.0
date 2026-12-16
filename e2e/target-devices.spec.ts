@@ -468,6 +468,7 @@ const tech = (id: number, techNo: string, name: string, extra: Partial<BoardTech
   suspendedReason: null,
   nickname: '',
   kind: '足浴',
+  extraKinds: [],
   hiredOn: '2025-03-01',
   leftOn: null,
   groupId: null,
@@ -477,6 +478,7 @@ const tech = (id: number, techNo: string, name: string, extra: Partial<BoardTech
   listed: true,
   state: 'off',
   position: null,
+  kindPositions: {},
   busy: null,
   booking: null,
   waiting: 0,
@@ -490,6 +492,8 @@ const tech = (id: number, techNo: string, name: string, extra: Partial<BoardTech
   overtime: false,
   away: null,
   ...extra,
+  // 技师板块第 4 批：总排位没写的照主工种的号（这几位假技师互相不交错）
+  totalPosition: extra.totalPosition ?? extra.position ?? null,
 });
 const EARLY = { id: 990_401, name: '早班（含午休）', startMinute: 600, endMinute: 1080 };
 const LATE = { id: 990_402, name: '晚班', startMinute: 1080, endMinute: 120 };

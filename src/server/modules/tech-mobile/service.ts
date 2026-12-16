@@ -8,7 +8,7 @@
 
 import { z } from 'zod';
 import { ISO_DATE } from '@shared/business-date';
-import { CALL_TYPE_LABELS, type CallType } from '@shared/technicians';
+import { CALL_TYPE_LABELS, queueRankText, type CallType } from '@shared/technicians';
 import { EVENT_KIND_LABELS, lineCommission, type ClockEventKind } from '@shared/clockroom';
 import { shiftDate } from '@shared/labels';
 import { can } from '@shared/permissions';
@@ -59,6 +59,8 @@ export interface LinkedTechnician {
   name: string;
   nickname: string;
   kind: string;
+  /** 兼做工种（技师板块第 4 批） */
+  extraKinds: string[];
   grade: 'standard' | 'professional' | 'premium';
   star: number | null;
 }
@@ -66,7 +68,7 @@ export interface LinkedTechnician {
 /** 找当前 WCP 员工在本店绑定的在职技师档案（复用 technicians.staff_id） */
 export async function myTechnician(db: Db, staffId: number): Promise<LinkedTechnician | null> {
   const [row] = await db<LinkedTechnician[]>`
-    SELECT id, store_id, tech_no, name, nickname, kind, grade, star
+    SELECT id, store_id, tech_no, name, nickname, kind, extra_kinds, grade, star
     FROM technicians
     WHERE staff_id = ${staffId} AND active AND store_id = ${currentStoreId()}
     LIMIT 1`;
@@ -1101,6 +1103,10 @@ export async function getTechMobileDashboard(deps: Deps, actor: Actor, meta: Req
         grade: tech.grade,
         todayState: st?.state ?? 'off',
         queueRank: st?.position ?? null,
+        queueTotalRank: st?.rank?.total ?? null,
+        extraKinds: tech.extraKinds,
+        queueKindRanks: st?.rank?.byKind ?? {},
+        queueText: queueRankText(tech.kind.trim(), st?.rank),
         activeSessionCount: activeCount,
       };
       const pending = bookings.filter((b) => b.techConfirmStatus === 'pending' && b.status !== 'arrived');

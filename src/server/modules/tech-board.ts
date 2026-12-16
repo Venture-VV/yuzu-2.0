@@ -35,9 +35,22 @@ export async function techBoard(db: Db, deps: Deps): Promise<TechBoardView> {
     .flatMap((t) => {
       const status = techFilterOf(t);
       if (status === 'leave' || status === 'off') return [];
-      return [{ id: t.id, techNo: t.techNo, name: t.nickname || t.name, kind: t.kind, status: status as TechBoardStatus, position: t.position }];
+      return [
+        {
+          id: t.id,
+          techNo: t.techNo,
+          name: t.nickname || t.name,
+          kind: t.kind,
+          status: status as TechBoardStatus,
+          position: t.position,
+          totalPosition: t.totalPosition,
+          extraKinds: t.extraKinds,
+          kindPositions: t.kindPositions,
+        },
+      ];
     })
-    .sort((a, b) => (a.position ?? Infinity) - (b.position ?? Infinity) || a.techNo.localeCompare(b.techNo, 'zh-CN', { numeric: true }));
+    // 技师板块第 4 批：「排钟顺序」按全店总排位排（以前按各工种自己的号，几个工种的号混在一起）
+    .sort((a, b) => (a.totalPosition ?? Infinity) - (b.totalPosition ?? Infinity) || a.techNo.localeCompare(b.techNo, 'zh-CN', { numeric: true }));
   const sessions: TechBoardSession[] = board.sessions.map((s) => ({
     id: s.id,
     technicianId: s.technicianId,
@@ -53,7 +66,7 @@ export async function techBoard(db: Db, deps: Deps): Promise<TechBoardView> {
   }));
   const latest = board.sessions.filter((s) => s.status === 'waiting' && callOf.has(s.id)).sort((a, b) => Number(callOf.get(b.id)!.lastId) - Number(callOf.get(a.id)!.lastId))[0];
   const lastCall = latest ? callOf.get(latest.id)! : null;
-  const next = techs.find((t) => t.status === 'idle' && t.position !== null) ?? null;
+  const next = techs.find((t) => t.status === 'idle' && t.totalPosition != null) ?? null;
   return {
     serverTime: board.serverTime,
     businessDate: board.businessDate,

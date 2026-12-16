@@ -28,6 +28,7 @@ import { RoomCard } from './RoomCard';
 import { bookingFits, type ResumeAt } from './roomDeskMerge';
 import { capacityText } from './roomDeskCrm';
 import { DIRTY_LATE_MINUTES, awaitingOf, minutesSince, overdueOf, roomName, sessionText, sessionsOf, techLabel, type DeskKey, type GuestSession } from './roomDeskModel';
+import { kindOf, kindPositionOf, queueKindsOf } from './clockDeskModel';
 
 const box = 'rounded-[14px] border border-line bg-card px-4 py-3';
 
@@ -546,7 +547,8 @@ export const TechBox = memo(function TechBox({
   vipSessions?: ReadonlySet<number>;
 }) {
   const on = techs.filter((t) => t.position !== null);
-  const kinds = [...new Set(on.map((t) => t.kind.trim() || '未分工种'))];
+  // 技师板块第 4 批（JF1）：兼做的工种也成一队，兼做的人在几队里都有，带「兼」字
+  const kinds = [...new Set(on.flatMap(queueKindsOf))];
   return (
     <div className={box} data-testid="room-techs">
       <h2 className="text-[13px] font-bold">技师牌（按轮钟顺序）</h2>
@@ -555,17 +557,18 @@ export const TechBox = memo(function TechBox({
           {kinds.length > 1 && <p className="text-[12px] font-semibold text-ink-3">{k}</p>}
           <ul className="grid gap-0.5 text-[12.5px] text-ink-2">
             {on
-              .filter((t) => (t.kind.trim() || '未分工种') === k)
-              .sort((a, b) => a.position! - b.position!)
+              .filter((t) => kindPositionOf(t, k) !== null)
+              .sort((a, b) => kindPositionOf(a, k)! - kindPositionOf(b, k)!)
               .slice(0, 8)
               .map((t) => {
                 const end = t.busy?.status === 'serving' ? plannedEnd(t.busy.sessionId) : null;
                 const left = end ? Math.round((new Date(end).getTime() - now) / 60_000) : null;
                 return (
                   <li key={t.id} className="flex gap-2">
-                    <span className="num w-5 text-ink-3">{t.position}</span>
+                    <span className="num w-5 text-ink-3">{kindPositionOf(t, k)}</span>
                     <span className="min-w-0 flex-1 truncate">
                       {techLabel(t)}
+                      {kindOf(t) !== k && <span className="ml-1 text-[12px] text-ink-3">兼</span>}
                       {t.busy && vipSessions?.has(t.busy.sessionId) && (
                         <span className="ml-1 rounded bg-ember-soft px-1 text-[12px] font-bold text-ember" data-testid={`tech-vip-${t.techNo}`}>
                           VIP

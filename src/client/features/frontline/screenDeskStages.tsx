@@ -259,7 +259,7 @@ export function BoardStage(p: BoardStageProps) {
             <div className="flex h-[2.6em] items-center border-b border-line px-[0.7em] font-bold text-ink-3">排钟顺序</div>
             {rows.map((t, i) => (
               <div key={t.id} className="flex h-[3.6em] items-center gap-[0.4em] border-b border-line/70 px-[0.7em]" data-testid={`screens-board-row-${t.techNo}`} data-status={t.status}>
-                <span className="num w-[1.5em] shrink-0 text-right font-bold text-ink-3">{t.position ?? (full ? p.rowPage * p.rowsPerPage : 0) + i + 1}</span>
+                <span className="num w-[1.5em] shrink-0 text-right font-bold text-ink-3">{t.totalPosition ?? t.position ?? (full ? p.rowPage * p.rowsPerPage : 0) + i + 1}</span>
                 <span className="min-w-0 flex-1">
                   <span className="num block truncate font-bold">{t.techNo} 号</span>
                   <span className="block truncate text-[length:max(12px,0.9em)] text-ink-2">{t.name}</span>
