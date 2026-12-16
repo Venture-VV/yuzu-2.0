@@ -2,7 +2,7 @@
 // 「敏感操作」一组动作——动钱、动余额、撤销、授权、改身份的，店主、财务按天查、导出对账。
 
 /** 敏感操作：手工扣款（会员消费，含手动金额）、撤销会员消费、退储值、反结账、结账退款、作废明细、当场授权、改会员手机号、解绑微信、合并会员、作废券、次卡退卡、平台核销作废、钟房换房间；
- *  8.3.31 起加收银台的单项打折、整单调整、门票降档（都含撤销）与解开结账锁单 */
+ *  8.3.31 起加收银台的单项打折、整单调整、门票降档（都含撤销）与解开结账锁单；第 3 批 3b 起加撤销计费 */
 export const SENSITIVE_AUDIT_ACTIONS = [
   'consumption_created',
   'consumption_reversed',
@@ -35,6 +35,8 @@ export const SENSITIVE_AUDIT_ACTIONS = [
   'frontdesk_ticket_discount',
   'frontdesk_ticket_discount_revoke',
   'frontdesk_bill_unlocked',
+  // 第 3 批 3b（FJ41）：撤销计费（起开费作废）
+  'room_fee_revoke',
 ] as const;
 
 /** 一次最多看、导出多少条 */

@@ -56,6 +56,7 @@ export const RecordsQuery = z
   .refine((q) => q.kind !== ROOM_RECORD_ALL || q.space !== undefined, { path: ['kind'], message: '四类合在一起只能看一间房：全店请分开查排房、下单、提醒、清扫' });
 
 const ARRANGE_KINDS: readonly RoomEventKind[] = ['register', 'move_out', 'move_in', 'checkout', 'merge', 'unmerge', 'revoke', 'assign', 'amend'];
+// 开始计费、撤销计费（第 3 批 3b，FJ41）进下单这一类，与房费在一起
 const ORDER_KINDS: readonly RoomEventKind[] = ['register', 'extend', 'add_item', 'goods', 'backfill', 'room_fee', 'queue', 'credit'];
 
 /** 详情里一项一项列的（房间事件 detail 里认得的几样；别的不列，内容一句已经说清楚） */
@@ -81,6 +82,7 @@ const DETAIL_LABELS: Record<string, string> = {
   kindLabel: '标记',
   price: '价格',
   minutes: '用了（分钟）',
+  plan: '怎么收',
 };
 const MONEY_KEYS = new Set(['amount', 'roomFee', 'unpaid']);
 

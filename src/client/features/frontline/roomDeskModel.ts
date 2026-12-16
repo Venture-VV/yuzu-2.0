@@ -9,7 +9,17 @@ import { TAG_CODE_PATTERN, normalizeTagCode } from '@shared/frontdesk';
 import type { TagCardFound } from '@shared/frontdesk-risk';
 import { formatYuan } from '@shared/money';
 import { ROOM_SERVICE_EXCLUDED_CATEGORIES } from '@shared/price-catalog';
-import { hostsTechnicians, isLobbyBusinessType, MAX_ROOM_NOTE, notHostText, type RoomCard, type RoomGuestLookup, type RoomGuestView, type RoomSessionView } from '@shared/room-center';
+import {
+  FEE_REVOKE_MINUTES,
+  hostsTechnicians,
+  isLobbyBusinessType,
+  MAX_ROOM_NOTE,
+  notHostText,
+  type RoomCard,
+  type RoomGuestLookup,
+  type RoomGuestView,
+  type RoomSessionView,
+} from '@shared/room-center';
 import { spaceLabel } from '@shared/spaces';
 import { canServe, gradeLabel, gradeTier, tierFor, tierLabelsOf, type TechnicianRules } from '@shared/technicians';
 import type { ServiceItem } from '@shared/types';
@@ -32,7 +42,7 @@ export const ROOM_KEYS: DeskKey[] = [
   { key: 'F12', name: '按状态筛', st: 'ok' },
 ];
 /** 两个字母的命令（F 键用完了，照 demo；也认汉字） */
-export type RoomCommand = 'jl' | 'pm' | 'dd' | 'cf' | 'ft' | 'ch' | 'fx' | 'zx' | 'bd' | 'ls' | 'dt' | 'dj' | 'cd' | 'wf' | 'hx' | 'tx' | 'tc' | 'xf' | 'dy' | 'qs' | 'cx';
+export type RoomCommand = 'jl' | 'pm' | 'dd' | 'cf' | 'ft' | 'ch' | 'fx' | 'zx' | 'bd' | 'ls' | 'dt' | 'dj' | 'cd' | 'wf' | 'hx' | 'tx' | 'tc' | 'xf' | 'dy' | 'qs' | 'cx' | 'jf' | 'cj';
 export const ROOM_COMMANDS: Record<string, RoomCommand> = {
   jl: 'jl',
   记录: 'jl',
@@ -93,7 +103,24 @@ export const ROOM_COMMANDS: Record<string, RoomCommand> = {
   查记录: 'cx',
   房态记录: 'cx',
   记录查询: 'cx',
+  // 第 3 批 3b（店主 2026-12-15）：新房费计价的开始计费、撤销计费
+  jf: 'jf',
+  计费: 'jf',
+  开始计费: 'jf',
+  cj: 'cj',
+  撤销计费: 'cj',
 };
+
+/**
+ * 第 3 批 3b（店主 2026-12-15）：门店打开「新房费计价」以后技师服务房的「开始计费」（jf）或「撤销计费」（cj），房态底栏、详情里列；
+ * 没有房费卡片的房间不列。撤销超过 15 分钟要值班经理，到服务端再拦（页面在 roomDeskOps 里先说一句）
+ */
+export function feeActionsOf(r: Pick<RoomCard, 'fee'>, dispatcher: boolean, run: (cmd: 'jf' | 'cj') => void) {
+  if (!r.fee) return [];
+  return r.fee.status === 'off'
+    ? [{ key: 'jf', name: '开始计费', on: dispatcher, why: '要「钟房派钟」权限', run: () => run('jf') }]
+    : [{ key: 'cj', name: '撤销计费', on: dispatcher, why: `要「钟房派钟」权限；开始计费超过 ${FEE_REVOKE_MINUTES} 分钟要值班经理`, run: () => run('cj') }];
+}
 
 /** 派了钟多久还没到房算超时（分钟）：跟钟房统一（店主 2026-11-28 给钟房定的 5 分钟；需求方 2026-11-30 同意按默认做） */
 export const LATE_ARRIVE_MINUTES = 5;

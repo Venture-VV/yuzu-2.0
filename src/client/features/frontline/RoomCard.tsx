@@ -53,6 +53,28 @@ function StayLines({ stay: s, now }: { stay: StaySummary; now: number }) {
   );
 }
 
+/**
+ * 第 3 批 3b（店主 2026-12-15，docs/ROOM_BILLING_1215.md 第 4.4 节）：门店打开「新房费计价」以后技师服务房的房费——
+ * 计费中写到这一刻整张应收多少、怎么算、这一档到几点；没开始计费的写「未计费」（FJ5：下钟以后也不自动收）
+ */
+function FeeLine({ room }: { room: Room }) {
+  const fee = room.fee;
+  if (!fee) return null;
+  if (fee.status === 'off') {
+    return (
+      <p className="text-[12.5px] font-semibold text-ink-3" data-testid="rc-fee" data-fee="off">
+        未计费
+      </p>
+    );
+  }
+  return (
+    <p className="truncate text-[12.5px] text-ink-2" data-testid="rc-fee" data-fee="running" title={fee.text}>
+      <span className="font-semibold text-pine">计费中</span> · <b className="num">{formatYuan(fee.amount)}</b>
+      {fee.until && <span className="text-ink-3"> · 到 {formatTime(fee.until)}</span>}
+    </p>
+  );
+}
+
 /** 卡片中间那几行：按状态说这间房现在怎么样 */
 function CardBody({ room, now, awaitAlert }: { room: Room; now: number; awaitAlert: number }) {
   if (room.status === 'maintenance') {
@@ -147,6 +169,7 @@ function CardBody({ room, now, awaitAlert }: { room: Room; now: number; awaitAle
             已用 <b className="num">{elapsedText(room.since, now)}</b>
           </p>
         ) : null}
+        <FeeLine room={room} />
         {room.orders && (
           <p className="truncate text-[12.5px] text-ink-2" data-testid="rc-orders">
             <CupSoda className="mr-1 inline size-3.5 text-lake" aria-hidden />

@@ -1,5 +1,5 @@
 // 福田店整改（2026-11-26《福田店餐饮与房态中心整改需求文档》，docs/FUTIAN_1126.md）浏览器验收：
-//   批次 2：后台房态中心规则（撤房时限改了看板跟着变）。
+//   批次 2：后台房态中心规则（撤房时限改了看板跟着变）；第 3 批 3b 的「新房费计价」开关（打开记下时刻、关掉清空）。
 // 8.3.23 起旧版房态删了（店主 2026-12-03 QM9、QM10）：在旧版房态上做的那几条（FT-01 至 FT-19 的页面部分）随之删掉——
 //   新版房态的输编号即选、括单、换技师、撤房、补单、留宿、大厅开单、加项目、零售与点餐、右键改房态在 frontline-rooms.spec.ts；
 //   时限、房费、同类型换房、业绩归属、括单、补单、留宿确认单、康美部只看房态、分区与大厅开单、虫洞的服务端规则在 tests/futian-1126.test.ts。
@@ -50,5 +50,26 @@ test.describe('福田店整改 2026-11-26', () => {
     await rulesCard.getByTestId('rc-rule-revokeMinutes').fill('15');
     await rulesCard.getByTestId('rc-rules-save').click();
     await expect.poll(async () => (await getJson<RoomCenterRules>(page, '/api/admin/room-center-rules')).revokeMinutes).toBe(15);
+
+    // 第 3 批 3b（FJ47）：「新房费计价」开关默认关；打开保存，服务端记下打开的时刻、卡片写出来；关掉清空（做完关回去，不影响别的用例）
+    const newFee = rulesCard.getByTestId('rc-rule-new-fee');
+    const box = newFee.getByRole('checkbox', { name: /新房费计价/ });
+    await expect(box).not.toBeChecked();
+    try {
+      await newFee.getByText('新房费计价：', { exact: false }).click();
+      await expect(box).toBeChecked();
+      await rulesCard.getByTestId('rc-rules-save').click();
+      await expect.poll(async () => (await getJson<RoomCenterRules>(page, '/api/admin/room-center-rules')).newRoomFee.enabled).toBe(true);
+      await expect(newFee).toContainText('打开。在这之前开的房照原来的规矩结算');
+    } finally {
+      const now = await getJson<RoomCenterRules>(page, '/api/admin/room-center-rules');
+      if (now.newRoomFee.enabled) {
+        const off = await page.request.put('/api/admin/room-center-rules', { data: { ...now, newRoomFee: { enabled: false } } });
+        expect(off.ok(), await off.text()).toBe(true);
+      }
+    }
+    await page.reload();
+    await expect(page.getByTestId('rc-rule-new-fee').getByRole('checkbox', { name: /新房费计价/ })).not.toBeChecked();
+    expect((await getJson<RoomCenterRules>(page, '/api/admin/room-center-rules')).newRoomFee).toEqual({ enabled: false, since: null });
   });
 });

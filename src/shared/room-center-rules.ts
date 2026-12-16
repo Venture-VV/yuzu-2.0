@@ -106,6 +106,12 @@ export interface RoomCenterRules {
    * 到了这个数前厅可以免这间房的房费（「免房费（已达过夜标准）」），没到不能免。0 = 没设，一律不能免（docs/CRM_ROOM_FLOW.md 第 56 节，RF91）
    */
   overnightStandard: number;
+  /**
+   * 店主 2026-12-15 第 3 批（FJ47，docs/ROOM_BILLING_1215.md 第 4、8 节）：门店开关「新房费计价」。打开以后房间按房型的收费方案收房费——
+   * 点「开始计费」才计（为做按摩开的房默认未计费，FJ4），按开始那一刻的价格快照算（@shared/room-fee-calc）；没开始计费的不收房费。
+   * since 是打开的那一刻：在这之前开的房照旧按原来的规则结算，不中途变价。默认关
+   */
+  newRoomFee: { enabled: boolean; since: string | null };
 }
 
 /** 默认归「休闲娱乐」的业态（第二份文档需求 3：轰趴房、电竞房等；娱乐室即棋牌房归康美养生） */
@@ -133,6 +139,7 @@ export const DEFAULT_ROOM_CENTER_RULES: RoomCenterRules = {
   itemCategories: {},
   itemPreferred: {},
   overnightStandard: 0,
+  newRoomFee: { enabled: false, since: null },
 };
 /** 今日过夜标准最多填多少（分）：¥100,000 */
 export const MAX_OVERNIGHT_STANDARD = 10_000_000;
@@ -182,7 +189,24 @@ export function normalizeRoomCenterRules(raw: unknown): RoomCenterRules {
     itemPreferred: preferredWithin(normalizeItemCategories(r.itemPreferred), normalizeItemCategories(r.itemCategories)),
     overnightStandard:
       typeof r.overnightStandard === 'number' && Number.isInteger(r.overnightStandard) && r.overnightStandard >= 0 && r.overnightStandard <= MAX_OVERNIGHT_STANDARD ? r.overnightStandard : 0,
+    newRoomFee: normalizeNewRoomFee(r.newRoomFee),
   };
+}
+
+/** 「新房费计价」补齐：开着的要有打开的时刻（没有的当没开） */
+function normalizeNewRoomFee(raw: unknown): RoomCenterRules['newRoomFee'] {
+  const n = (raw && typeof raw === 'object' ? raw : {}) as { enabled?: unknown; since?: unknown };
+  const since = typeof n.since === 'string' && !Number.isNaN(Date.parse(n.since)) ? new Date(n.since).toISOString() : null;
+  return n.enabled === true && since ? { enabled: true, since } : { enabled: false, since: null };
+}
+
+/**
+ * 这一段（从 segmentStart 开房起）按不按新房费计价：开关开着、这一段是打开以后开的。
+ * 打开以前开的房照旧按原来的规则结算（FJ47）；开关关了以后新开的也照旧
+ */
+export function newRoomFeeApplies(rules: Pick<RoomCenterRules, 'newRoomFee'>, segmentStart: Date): boolean {
+  const { enabled, since } = rules.newRoomFee;
+  return enabled && since !== null && segmentStart.getTime() >= Date.parse(since);
 }
 
 /** 一个房型最多勾几类项目、一类的名字最长几个字、最多给几个房型设 */

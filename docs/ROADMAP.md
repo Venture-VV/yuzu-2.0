@@ -554,13 +554,15 @@
 - **技师需求同步（2026-12-15《技师需求开发》，主线与员工小程序线两步合入）**：迁移号 `686`–`687`（已放回的空号段，在 Issue #384 占号登记）：
   - `686`（`686_tech_sync_extend_dispatch.sql`）：账单明细 `bill_lines` 加单双钟加钟方式 `clock_extend_mode`（`single` / `double`）与计划时长 `planned_minutes`（1–1440 分钟）并更新 `yuzu_bill_line_guard()`；钟单 `technician_sessions` 加手机端派单接钟与超时追踪列（`mobile_dispatch_status`、`mobile_accept_deadline`、`mobile_accepted_at`、`mobile_accepted_by`、`mobile_start_deadline`、`mobile_start_overdue_at`、`mobile_expired_at`）及扫检部分索引；约束先 `NOT VALID`。回滚 `docs/rollback/686_tech_sync_extend_dispatch.down.sql`。
   - `687`（`687_tech_sync_extend_dispatch_validate.sql`，`yuzu:no-transaction`）：`VALIDATE CONSTRAINT` 全部新约束。回滚 `docs/rollback/687_tech_sync_extend_dispatch_validate.down.sql`。
-- **房间开房计费与后台归一（店主 2026-12-15，主线会话，设计见 `docs/ROOM_BILLING_1215.md`，决定 FJ1–FJ50）**：后台「客房」改名「房间」集中所有房间配置，空间台账只留楼层与区域、底图、实时位置；房价只挂在房型的收费方案上；开房登记手牌、开始 / 暂不计费、起开、满额转套餐、项目安排的房默认不计费。分四批：① 后台搬家 ② 收费方案与价格总览（这两批不动钱）③ 开房与计费（资金版本独立验收，门店开关「新房费计价」默认关）④ 清理。客房大小房间（FJ28）、餐饮包房（FJ29）待店主与业务确认。迁移号开工时在 Issue #384 占号后补在这里。
+- **房间开房计费与后台归一（店主 2026-12-15，主线会话，设计见 `docs/ROOM_BILLING_1215.md`，决定 FJ1–FJ51）**：后台「客房」改名「房间」集中所有房间配置，空间台账只留楼层与区域、底图、实时位置；房价只挂在房型的收费方案上；开房登记手牌、开始 / 暂不计费、起开、满额转套餐、项目安排的房默认不计费。分四批：① 后台搬家 ② 收费方案与价格总览（这两批不动钱）③ 开房与计费（资金版本独立验收，门店开关「新房费计价」默认关）④ 清理。客房大小房间（FJ28）、餐饮包房（FJ29）待店主与业务确认。迁移号开工时在 Issue #384 占号后补在这里。
   - `688`（`688_room_category_fee_plans.sql`，第 2 批，2026-12-15 在 #384 占号）：新表房型收费方案 `room_category_fee_plans`（每个房型一行：不收 / 按小时可满额转套餐 / 只卖套餐 / 过夜加钟点，金额整数分，带版本号；按店分），外键与 CHECK 先 `NOT VALID`；只加表，计费仍走旧的。回滚 `docs/rollback/688_room_category_fee_plans.down.sql`（设过方案的中止）。
   - `689`（`689_room_category_fee_plans_validate.sql`，`yuzu:no-transaction`）：`VALIDATE CONSTRAINT` 全部新约束。回滚 `docs/rollback/689_room_category_fee_plans_validate.down.sql`。
   - `690`（`690_room_category_wormhole.sql`，第 2 批 2d，2026-12-15 在 #384 占号）：房型种类 `room_categories.source` 的 CHECK 读出原表达式再追加 `wormhole`（虫洞，FJ3、FJ21），新约束先 `NOT VALID`；不改数据。回滚 `docs/rollback/690_room_category_wormhole.down.sql`（有虫洞房型的中止）。
   - `691`（`691_room_category_wormhole_validate.sql`，`yuzu:no-transaction`）：`VALIDATE CONSTRAINT room_categories_source_check`。回滚 `docs/rollback/691_room_category_wormhole_validate.down.sql`。
   - `692`（`692_room_category_hotel_type.sql`，第 2 批 2e，2026-12-16 在 #384 占号）：`room_categories` 加 `hotel_room_type_id`（客房这一类的房型挂的客房房型，FJ23、FJ28），外键与「只有客房这一类能设」的 CHECK 先 `NOT VALID`，外键建索引；不改数据。回滚 `docs/rollback/692_room_category_hotel_type.down.sql`。
   - `693`（`693_room_category_hotel_type_validate.sql`，`yuzu:no-transaction`）：`VALIDATE CONSTRAINT` 两条新约束。回滚 `docs/rollback/693_room_category_hotel_type_validate.down.sql`。
+  - `694`（`694_room_fee_runs.sql`，第 3 批 3b，2026-12-16 在 #384 占号）：新表房间计费单 `room_fee_runs`（开始计费建一张，存这间房房型收费方案的快照，换房一段一份；running / ended / revoked，撤销写原因；一间房同时只有一张在计费的，部分唯一索引兜底；按店分）；`room_fee_charges` 加可空的 `run_id`（哪张计费单收的，旧行为空）。外键、CHECK 先 `NOT VALID`，外键各建索引；不改数据、不加操作编号类型。开始计费、撤销计费记成「房费」房间事件（`detail.feeAction`），**不动** `space_room_events_kind_check`：`775`、`830` 按名单重建过它，`6xx` 新装时排在它们前面，在这里追加的种类会被冲掉。回滚 `docs/rollback/694_room_fee_runs.down.sql`（有计费单的中止）。
+  - `695`（`695_room_fee_runs_validate.sql`，`yuzu:no-transaction`）：`VALIDATE CONSTRAINT` 全部新约束。回滚 `docs/rollback/695_room_fee_runs_validate.down.sql`。
 
 ## 8. 店主决策（2026-10-29 已签认）
 

@@ -14,7 +14,8 @@ import { lockServiceSpace, setSessionSpaceTx } from './clockroom';
 import { hashRequest } from './frontdesk';
 import { assertNoBookingClash, remainingMinutes } from './room-center-conflicts';
 import { assertRoomVersion, bumpRoomVersion, logRoomEvent } from './room-center-core';
-import { loadRoomCenterRules } from './room-center-fees';
+import { carryFeeRunTx, loadRoomCenterRules } from './room-center-fees';
+import { runningFeeRun } from './room-fee-runs-core';
 import { assertOpenable, assertRoomCapacity, HOTEL_ELSEWHERE, openRooms, roomCategoryOf, roomOf, runRoomOp } from './room-center-ops';
 import { assertItemsFitRoom, takeHeldRoom } from './room-waits';
 
@@ -49,6 +50,11 @@ export async function moveGuest(deps: Deps, spaceId: number, raw: unknown, ctx: 
     }
     // 去的房间：空房，或还有位置的在用房间（同房加人一样的核对：维修、待清的不行）
     assertOpenable(to, true, deps.config.timezone);
+    // 第 3 批 3b：在计费的房里最后一位换走，计费单跟着走——只能换到空房（换到有人的房间两边的计费接不上）
+    const left = from.room.guests.filter((g) => g !== guest);
+    if (!left.length && to.room.guests.length > 0 && (await runningFeeRun(tx, spaceId))) {
+      throw conflict('FEE_RUN_MOVE_JOIN', `${from.label} 在计费：最后一位客人换到有人的 ${to.label}，计费接不上。先在这间房退房结房费，或换到空房`);
+    }
     // CRM 房态 P02 需求 6：换去的房间在这位还要做的时段里有预约的拒绝
     await assertNoBookingClash(tx, to, at, remainingMinutes(guest.sessions, at), deps.config.timezone);
     assertRoomCapacity(to, [input.visitId], await loadRoomCenterRules(tx));
@@ -61,8 +67,17 @@ export async function moveGuest(deps: Deps, spaceId: number, raw: unknown, ctx: 
       await setSessionSpaceTx(tx, deps, Number(s.id), { spaceId: input.toSpaceId, expectedVersion: s.spaceVersion }, ctx);
     }
     if (guest.registration) await tx`UPDATE room_registrations SET space_id = ${input.toSpaceId} WHERE id = ${Number(guest.registration.id)} AND status = 'open'`;
+    // 第 3 批 3b：最后一位换到空房，在计费的计费单跟着换过去、接一段（登记单之后锁计费单）
+    if (!left.length) {
+      await carryFeeRunTx(tx, {
+        fromSpaceId: spaceId,
+        regIds: guest.registration ? [Number(guest.registration.id)] : [],
+        to: { spaceId: input.toSpaceId, room: to.room.space.code },
+        at,
+        staffId: ctx.actor.id,
+      });
+    }
     // 原房间：这一位走了以后没人了、而且这间房里有人上过钟的，转待清（都还没上钟的不算用过，与整间换房一样）
-    const left = from.room.guests.filter((g) => g !== guest);
     if (!left.length && from.room.guests.some((g) => g.sessions.some((s) => s.status !== 'waiting'))) {
       await tx`UPDATE space_room_states SET dirty_at = ${at}, dirty_note = ${`换房换到 ${to.label}`.slice(0, 100)} WHERE space_id = ${spaceId}`;
     }
