@@ -413,3 +413,32 @@ export function createDigitHold(ms = DIGIT_HOLD_MS) {
     pending: () => run !== null,
   };
 }
+
+/** 这间房的状态用不上这个键时，说一句能用哪几个（房间页的 F 键、命令按了不管用时） */
+export const stateHintOf = (r: RoomCard): string =>
+  r.kind === 'hotel'
+    ? r.status === 'in_use'
+      ? '退房按 F6，点单输 dd'
+      : HOTEL_KEYS_HINT
+    : (r.status === 'free' || r.status === 'booked') && !isServiceRoom(r)
+      ? // 店主 2026-12-15 需求 3：虫洞位、电竞机位、娱乐室不安排技师，不写康美养生那一套；2026-12-16 第 59 节：虫洞、电竞房跟台位一样开，轰趴房先开房
+        `${opensLikeTable(r) ? '刷手牌或回车开台，' : isPartyHost(r) ? '回车开房（登记开房的手牌），开了再给客人安排康美项目，' : r.kind === 'party' ? '回车开单计时，' : '不安排技师；'}F10 标待清，F11 维修`
+      : r.status === 'free' || r.status === 'booked'
+        ? `刷手牌安排项目，F8 ${r.kind === 'hall' ? '安排休息' : '指定这间'}，F10 标待清，F11 维修`
+        : r.status === 'dirty'
+          ? '回车清洁完成，F11 报修'
+          : r.status === 'inspect'
+            ? '回车查房完成，F10 标回待清，F11 报修'
+            : r.status === 'maintenance'
+              ? '回车恢复使用，F11 改维修信息'
+              : !isServiceRoom(r)
+                ? r.wormhole?.stay
+                  ? '再刷这张手牌、回车或按 F6 离开'
+                  : r.usage && opensLikeTable(r)
+                    ? '再刷开台的手牌、回车或按 F6 结束；开错了输 cf 撤单'
+                    : r.usage && isPartyHost(r)
+                      ? 'F8 或刷客人的手牌安排康美项目，dd 点单，F6 结束计费，开错了输 cf 撤单'
+                      : r.usage
+                        ? '结束计费按 F6，开错了输 cf 撤单'
+                        : '有客人在用'
+                : '回车打开客人的操作；钟都做完了按 F10 马上转待清';
