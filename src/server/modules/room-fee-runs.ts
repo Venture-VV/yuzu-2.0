@@ -294,6 +294,14 @@ export async function changeRoomFeePayer(deps: Deps, spaceId: number, raw: unkno
           WHERE id IN ${tx(moving.map((c) => Number(c.lineId)))} AND status = 'active' AND source = 'room' ORDER BY id FOR UPDATE`
       : [];
     if (lines.length !== moving.length) throw conflict('FEE_LINES_CHANGED', `${x.label} 的房费明细刚有变化（作废或结账了），请刷新`);
+    // 免过房费的（收 0 的单项折扣跟着这一行，room-fee-waive.ts）：原条作废、新牌补的那条没有折扣，客人反倒要付；
+    // 与转单一样先在收银台恢复原价再换，换过去以后再免（这几行已锁，免房费、单项打折都先锁明细，碰不到这里）
+    if (lines.length) {
+      const [discounted] = await tx<{ name: string }[]>`
+        SELECT l.name FROM bill_line_discounts d JOIN bill_lines l ON l.id = d.line_id
+        WHERE d.line_id IN ${tx(lines.map((l) => l.id))} AND d.status = 'active' ORDER BY d.id LIMIT 1`;
+      if (discounted) throw unprocessable('FEE_LINE_DISCOUNTED', `「${discounted.name}」免过房费（或打过折）：先在收银台恢复原价再换付费人，换过去以后再免`);
+    }
     const spans = lines.length
       ? await tx<{ billLineId: number; startsAt: Date; endsAt: Date; chargedMinutes: number }[]>`
           SELECT bill_line_id, starts_at, ends_at, charged_minutes FROM room_fee_charges WHERE bill_line_id IN ${tx(lines.map((l) => l.id))}`

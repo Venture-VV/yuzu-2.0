@@ -608,6 +608,27 @@ test('换付费人与日结敏感操作（3d-1，FJ31、FJ32、FJ41）', async (
     expect((await lock(h!.visitId)).status).toBe(200);
     expect(errCode(await act('F311', 'fee-payer', { runId: card.runId, visitId: h!.visitId, reason: '朋友请客' }))).toBe('BILL_LOCKED');
     expect((await unlock(h!.visitId)).status).toBe(200);
+    // 拦的缺陷：免过房费的起开费原条作废、新牌补的那条没有折扣，客人反倒要付（转单也是先恢复原价再转）
+    const startLine = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/visits/${g!.visitId}`)).body.lines.find(
+      (l: { name: string; status: string }) => l.status === 'active' && l.name.includes('房费'),
+    ) as { id: number; roomFee: { registrationId: number } };
+    // 按摩合计到了今日过夜标准才能免：挂一项 ¥1 的康疗（按摩礼遇口径的板块），标准设 ¥1
+    const spa = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '合成康疗', category: '康疗', price: 100 });
+    const spaId = spa.body.items.find((i: { name: string }) => i.name === '合成康疗').id as number;
+    const posted = await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${g!.visitId}/charges`, { clientKey: randomUUID(), lines: [{ itemId: spaId, quantity: 1 }], expectedTotal: 100 });
+    expect(posted.status, JSON.stringify(posted.body)).toBe(200);
+    await rules({ overnightStandard: 100 });
+    const waived = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/room-fees/waive', {
+      clientKey: randomUUID(),
+      visitIds: [g!.visitId],
+      registrationId: startLine.roomFee.registrationId,
+      expectedAmount: 17600,
+    });
+    expect(waived.status, JSON.stringify(waived.body)).toBe(200);
+    const blocked = await act('F311', 'fee-payer', { runId: card.runId, visitId: h!.visitId, reason: '朋友请客' });
+    expect([blocked.status, errCode(blocked)]).toEqual([422, 'FEE_LINE_DISCOUNTED']);
+    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/lines/${startLine.id}/discount/revoke`, { clientKey: randomUUID(), reason: '合成恢复' })).status).toBe(200);
+    await rules({ overnightStandard: 0 });
     const gBefore = (await bill(g!.visitId)).bill.amountCents;
     const hBefore = (await bill(h!.visitId)).bill.amountCents;
     const body = { clientKey: randomUUID(), expectedVersion: (await room('F311')).version, runId: card.runId, visitId: h!.visitId, reason: '朋友请客' };
