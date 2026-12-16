@@ -93,14 +93,15 @@ const checkoutNote = (note: string, returnNote: string | undefined) => (returnNo
 
 /**
  * 团里有人先离场的团只能整团一起结账：这次结账里有这样的团，团里在店的手牌都要勾上（调用方已锁同行组与这几位的来访）。
- * 这几位都不在同行组里的（多数结账）不用查
+ * 这几位都不在同行组里的（多数结账）不用查。只看团队（按团队预订来的同行组）：普通同行组里有人代付离场（店主 2026-12-16），
+ * 只要它和付钱的那张一起结（assertPayByTogether），同行的别人照常各自结
  */
 async function assertTeamSettlesTogether(tx: Tx, ids: number[], groupIds: (number | null)[]) {
   const groups = [...new Set(groupIds.filter((g): g is number => g !== null))];
   if (groups.length === 0) return;
   const missing = await tx<{ tagCode: string; gone: boolean }[]>`
-    SELECT h.code AS tag_code, v.team_left_at IS NOT NULL AS gone FROM visits v JOIN hand_tags h ON h.id = v.tag_id
-    WHERE v.status = 'open' AND v.id NOT IN ${tx(ids)} AND v.group_id IN ${tx(groups)}
+    SELECT h.code AS tag_code, v.team_left_at IS NOT NULL AS gone FROM visits v JOIN hand_tags h ON h.id = v.tag_id JOIN visit_groups g ON g.id = v.group_id
+    WHERE v.status = 'open' AND v.id NOT IN ${tx(ids)} AND v.group_id IN ${tx(groups)} AND g.group_booking_id IS NOT NULL
       AND EXISTS (SELECT 1 FROM visits l WHERE l.group_id = v.group_id AND l.status = 'open' AND l.team_left_at IS NOT NULL)
     ORDER BY h.code`;
   if (missing.length) {

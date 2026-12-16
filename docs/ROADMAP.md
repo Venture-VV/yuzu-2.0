@@ -572,6 +572,9 @@
   - `696`（`696_room_fee_revoke_grant.sql`，第 3 批 3d-2，2026-12-16 在 #384 占号）：授权用途约束 `auth_grants_purpose_check` 读出当时的表达式再 OR 上 `room_fee_revoke`（开始计费超过 15 分钟撤销计费的当场授权，FJ13），先 `NOT VALID`；不加表、不改数据。回滚 `docs/rollback/696_room_fee_revoke_grant.down.sql`（有这种授权记录的只去掉迁移记录）。
   - `701`（`701_room_fee_revoke_grant_validate.sql`，`yuzu:no-transaction`，用 8.2.13 那一段剩下的号）：`VALIDATE CONSTRAINT auth_grants_purpose_check`。回滚 `docs/rollback/701_room_fee_revoke_grant_validate.down.sql`。
   - `702`（`702_item_no_service_fee.sql`，第 3 批 3d-3，2026-12-16 在 #384 占号，用 8.2.13 那一段剩下的号）：消费项目加「不收服务费」`service_items.no_service_fee`（默认 false，FJ26、FJ45）：勾上的（开瓶费、赔偿费）手牌结账、团员结账、桌台结账算服务费时不进基数。只加列，不改数据、不加约束。回滚 `docs/rollback/702_item_no_service_fee.down.sql`。
+- **代付离场：被代付的不付钱先走（店主 2026-12-16，主线会话，`docs/CASHIER_REVAMP.md` 第 20 节，`docs/PENDING_DECISIONS.md` DL1–DL7；用 8.2.13 那一段剩下的号，#384 最后一条写着 `703`–`709` 空着）**：
+  - `703`（`703_pay_by_leave_op.sql`）：操作编号 `idempotency_keys` 与「确认作废」`op_fences` 的业务类型约束读出当时的表达式再 OR 上 `visit_pay_by_leave`，先 `NOT VALID`（照 `857`）；不加表、不改数据。离场写的是团员离场已有的列（`team_left_at` 等），来访保护函数（`851`）不用改。回滚 `docs/rollback/703_pay_by_leave_op.down.sql`（关掉只追加的保护、删掉这一类的记录、去掉这一类）。
+  - `704`（`704_pay_by_leave_op_validate.sql`，`yuzu:no-transaction`）：`VALIDATE CONSTRAINT` 两条约束。回滚 `docs/rollback/704_pay_by_leave_op_validate.down.sql`。
 
 ## 8. 店主决策（2026-10-29 已签认）
 

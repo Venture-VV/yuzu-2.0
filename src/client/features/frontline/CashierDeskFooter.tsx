@@ -26,6 +26,7 @@ import { awayCodes, awayMinutesLabel, awayPlanLine, type AwayDone, type AwayPlan
 import { DeskStatusRow, type DeskStatus } from './CashierDeskStatus';
 import { CashierDeskAllCmds } from './CashierDeskAllCmds';
 import { HeldPayNote, type HeldPay } from './cashierDeskHeld';
+import type { DeskFix, PayByLeaveView } from './cashierDeskPayByLeave';
 
 /** 底部左边：命令栏（敲牌号、「/」敲命令、敲项目名加项目、就地问一句）+ F 键一排 + 全部功能（CX84：分组、有说明、能搜） */
 export function CashierDeskCommandBar({
@@ -355,6 +356,7 @@ export function CashierDeskCheckout({
   onDropHeld,
   doneSplit = null,
   fetching = false,
+  payBy = null,
 }: {
   v: VisitDetail | null;
   open: boolean;
@@ -432,12 +434,15 @@ export function CashierDeskCheckout({
   doneSplit?: DoneSplit | null;
   /** 前台体验 09：结清后按了「下一位」，下一张的账还没取回来（屏上先不显示结账前的旧名单、旧金额，结账停用） */
   fetching?: boolean;
+  /** 代付离场（店主 2026-12-16，cashierDeskPayByLeave.tsx）：view 是只勾了被代付的、不收钱先走时画的；fixes 是付钱的离场、被代付的没跟上时的「去办」 */
+  payBy?: { view: PayByLeaveView | null; fixes: DeskFix[] } | null;
 }) {
   const staysTotal = stays.reduce((n, l) => n + (l.amount ?? 0), 0);
   // 收款前的大字连买单不离场的一起算（店主 2026-12-12：原来只算离场的，看着像没收那几张的钱）
   const dueAll = dueWithStays(dueShown, payIds.length, stays);
   // 收银改版第一批：大按钮只写这一下做什么（店主 12-13「按钮上的文字太多了」，CX83）；办不了是灰的，原因在大字上面，旁边给「去办」
-  const go = goLabelOf({ open: !!v && open, block, leave, mates, payIds, stayCodes: stays.map((l) => l.tagCode) });
+  const pbv = payBy?.view ?? null;
+  const go = goLabelOf({ open: !!v && open, block, leave, mates, payIds, stayCodes: stays.map((l) => l.tagCode), payBy: !!pbv });
   // CX79：勾了主手牌、团里还有在店的没勾：原因写在大字上面那一行（按钮只写「还不能结」）
   const untickedNote = v && open && !leave && unticked.length > 0 ? `${codesText(unticked.map((m) => m.tagCode))} 还在店，没勾` : null;
   // CX89：团员结账收的只是自己付的：结清按钮写这个数，不写整张单的应收
@@ -456,17 +461,19 @@ export function CashierDeskCheckout({
   const goTotal = split ? split.total : payTotal;
   const done = result && doneSplit?.id === result.id ? doneSplit : null;
   const me = v ? mates.find((m) => m.visitId === v.id) : undefined;
-  const fixes: { key: string; text: string; run: () => void }[] =
+  const fixes: DeskFix[] =
     !v || !open || leave
       ? []
-      : unticked.length > 0
-        ? [
-            { key: 'tick-also', text: `把 ${codesText(unticked.map((m) => m.tagCode))} 也勾上`, run: () => tickAlso?.(unticked.map((m) => m.visitId)) },
-            { key: 'tick-only', text: `先让 ${codesText(unticked.map((m) => m.tagCode))} 走`, run: () => tickOnly?.(unticked.map((m) => m.visitId)) },
-          ]
-        : payIds.length === 0 && stays.length === 0 && me && !me.teamLeft
-          ? [{ key: 'tick-me', text: `勾上开着的这张 ${me.tagCode}`, run: () => tickAlso?.([me.visitId]) }]
-          : [];
+      : payBy?.fixes.length
+        ? payBy.fixes
+        : unticked.length > 0
+          ? [
+              { key: 'tick-also', text: `把 ${codesText(unticked.map((m) => m.tagCode))} 也勾上`, run: () => tickAlso?.(unticked.map((m) => m.visitId)) },
+              { key: 'tick-only', text: `先让 ${codesText(unticked.map((m) => m.tagCode))} 走`, run: () => tickOnly?.(unticked.map((m) => m.visitId)) },
+            ]
+          : payIds.length === 0 && stays.length === 0 && me && !me.teamLeft
+            ? [{ key: 'tick-me', text: `勾上开着的这张 ${me.tagCode}`, run: () => tickAlso?.([me.visitId]) }]
+            : [];
   return (
     <div className="w-full min-w-0 lg:w-[420px] lg:min-w-[320px]" data-testid="checkout-area" aria-label="结账区">
       {!result && !leaveDone && !awayDone && <DeskStatusRow items={status} />}
@@ -489,7 +496,7 @@ export function CashierDeskCheckout({
         </div>
       ) : leaveDone ? (
         // CX89：团员结账收好了：和普通买单收完一样，大字写收了多少，下面写牌收回了、挂主的转给谁；回车下一位
-        <div data-testid="pay-done" data-route="leave">
+        <div data-testid="pay-done" data-route={leaveDone.payBy ? 'pay_by_leave' : 'leave'}>
           <div className="mb-2 flex items-end justify-between gap-3">
             <span className="text-[12.5px] text-ink-3">{leaveDone.paid > 0 ? `已收款${leaveDone.change > 0 ? ` · 找零 ${formatYuan(leaveDone.change)}` : ''}` : '不用收钱'}</span>
             <Money cents={leaveDone.paid} className="text-[26px] leading-none font-bold" />
@@ -498,7 +505,9 @@ export function CashierDeskCheckout({
             手牌 {leaveDone.codes.join('、')} 已收回，可以发给下一位客人
           </p>
           <p className="mb-2 text-[12.5px] text-ink-2">
-            挂主的 {formatYuan(leaveDone.masterAmount)} 转给主手牌 {leaveDone.masterTagCode ?? ''}，最后一起结
+            {leaveDone.payBy
+              ? `代付离场：${formatYuan(leaveDone.masterAmount)} 记到 ${leaveDone.masterTagCode ?? ''}，${leaveDone.masterTagCode ?? ''} 结账时一起付`
+              : `挂主的 ${formatYuan(leaveDone.masterAmount)} 转给主手牌 ${leaveDone.masterTagCode ?? ''}，最后一起结`}
           </p>
           <Button variant="primary" size="lg" className="h-14 w-full text-[16px]" onClick={() => nextGuest()}>
             下一位 <Kbd>Enter</Kbd>
@@ -787,6 +796,25 @@ export function CashierDeskCheckout({
                 </p>
               )}
             </>
+          ) : v && open && pbv ? (
+            // 代付离场：不收钱，大字写记到付钱那张上的（这几张此刻应收扣掉自己押着的），下面写牌当场收回
+            <>
+              <div className="mb-2 flex items-end justify-between gap-3">
+                <span className="text-[12.5px] text-ink-3">
+                  手牌 {codesText(pbv.codes)} · 记到 {pbv.payerCodes.join('、')}
+                </span>
+                {pbv.amount === null ? (
+                  <span className="text-[13px] text-ink-3">算着…</span>
+                ) : (
+                  <span data-testid="checkout-due" data-pay-by-leave="1">
+                    <Money cents={pbv.amount} size="key" className="text-[26px] leading-none" />
+                  </span>
+                )}
+              </div>
+              <p className="mb-2 text-right text-[12.5px] text-ink-3" data-testid="checkout-pay-by-leave">
+                不收钱，{pbv.payerCodes.join('、')} 结账时一起付；手牌当场收回，可以再发
+              </p>
+            </>
           ) : (
             <>
               <div className="mb-2 flex items-end justify-between gap-3">
@@ -864,7 +892,7 @@ export function CashierDeskCheckout({
               disabled={go.off}
               title={go.text}
               data-testid="checkout-start"
-              data-route={leave ? 'leave' : payIds.length === 0 && stays.length > 0 ? 'stay' : 'pay'}
+              data-route={leave ? 'leave' : pbv ? 'pay_by_leave' : payIds.length === 0 && stays.length > 0 ? 'stay' : 'pay'}
             >
               <span className="min-w-0 truncate">{held && !go.off ? '接着收' : go.text}</span> <Kbd>F12</Kbd>
             </Button>

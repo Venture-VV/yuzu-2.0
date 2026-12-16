@@ -4,6 +4,7 @@
  *     两个台共用的在 deskMember.tsx，这里只接收银台的问一句、刷新与现场办卡；
  *   · 代付（F7，A11）存到服务端（CX49）：原来只在这一页的 payBy 里，现在设 / 撤都发到服务端（带操作编号 visit_pay_by），
  *     页面按手牌详情里的「由哪张代付」画（useServerPayBy），刷新、换电脑都还在；结账时服务端核对被代付的跟着付钱的那张一起结；
+ *     代付离场（店主 2026-12-16）在 cashierDeskPayByLeave.tsx，这里只给「去办」里的撤销代付（revoke）；
  *   · 抬头的会员那一行加「设消费密码 / 改消费密码」「撤下会员」两个按钮（CashierMemberActs）。
  */
 import { useMemo } from 'react';
@@ -121,6 +122,16 @@ export function useCashierMember(o: {
     await submitPayBy(x.id, payer.visitId);
   };
 
+  /**
+   * 付钱的那张离场、被代付的还要留下（结账区「去办」，店主 2026-12-16 代付离场）：撤销这张的代付，它改回自己结；
+   * 要付钱的那张替它先付一笔的，到它上面按 F8（金额照填、不设上限，付款人写付钱的那张；结账时多出的扫码原路退回）
+   */
+  const revoke = async (payee: number) => {
+    const payer = payByMap[payee];
+    if (!(await submitPayBy(payee, null)) || !payer) return;
+    toast({ tone: 'info', title: `要 ${codeOf(payer)} 替 ${codeOf(payee)} 先付一笔`, body: `Tab 到 ${codeOf(payee)} 按 F8 预付当前消费：金额照填（不设上限），付款人写 ${codeOf(payer)}` });
+  };
+
   /** 中栏代付那几行的「撤销」（原来改页面上的 payBy）：少了的那几张撤销、多了或变了的设上 */
   const applyPayBy = (x: { key: string; map: Record<number, number> }) => {
     for (const k of Object.keys(payByMap)) if (!(Number(k) in x.map)) void submitPayBy(Number(k), null);
@@ -131,6 +142,7 @@ export function useCashierMember(o: {
     cmdMember,
     cmdProxy,
     applyPayBy,
+    revoke: (payee: number) => void revoke(payee),
     askPin: desk.askPin,
     askPins: desk.askPins,
     /** 抬头会员那一行的两个按钮 */

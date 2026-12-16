@@ -221,7 +221,7 @@ export function CashierDeskTeam({
                       {/* CX79：已办团员离场的不能手勾，跟主手牌（或团里最后在店的几位）一起结 */}
                       {m.teamLeft && !m.merged ? (
                         <span className="block text-[12px] font-semibold text-ink-3" data-testid={`mate-left-${m.tagCode}`}>
-                          {on ? '这次一起结' : '等团队一起结'}
+                          {on ? '这次一起结' : payByMap[m.visitId] ? `等 ${codeOf(payByMap[m.visitId]!)} 一起结` : '等团队一起结'}
                         </span>
                       ) : stay ? (
                         <span className="block text-[12px] font-semibold text-lake" data-testid={`mate-stay-${m.tagCode}`}>

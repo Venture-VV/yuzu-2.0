@@ -38,11 +38,14 @@ export function goLabelOf(o: {
   payIds: readonly number[];
   /** 买单不离场的几张牌号（CX11） */
   stayCodes: readonly string[];
+  /** 代付离场（店主 2026-12-16）：只勾了由别人代付的，不收钱先走 */
+  payBy?: boolean;
 }): GoLabel {
   if (!o.open) return { text: '结账', off: true, amount: false };
   const stayOnly = o.payIds.length === 0 && o.stayCodes.length > 0;
   if (o.payIds.length === 0 && !stayOnly) return { text: '先勾要走的人', off: true, amount: false };
   // CX89（店主 12-13「团队非主手牌的其他人可以正常买单离场」）：只勾了团员也叫「结账」，和普通买单一样；收的只是他自己付的
+  if (o.payBy) return { text: o.block ? '还不能走' : '代付离场', off: !!o.block, amount: true };
   if (o.block && !stayOnly) return { text: '还不能结', off: true, amount: true };
   if (stayOnly) return { text: '买单不离场', off: false, amount: true };
   return { text: wholeTeam(o.mates, o.payIds) ? '全团结账' : '结账', off: false, amount: true };

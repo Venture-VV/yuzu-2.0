@@ -88,6 +88,8 @@ export type FrontdeskOpType =
   /** 收银台改版 ⑦：撤下会员（CX66，收银台、发卡台）、设 / 撤代付（CX49，收银台）；对象是那张手牌的来访 */
   | 'member_detach'
   | 'visit_pay_by'
+  /** 代付离场（店主 2026-12-16）：被代付的手牌不付钱先离场，账记到付钱的那张；对象是离场的那张来访，在收银台 */
+  | 'visit_pay_by_leave'
   /** 团队负责人先离场的预授权登记、做单、撤销（收银台改版 CX23，对象是这个团的主手牌来访，在收银台） */
   | 'team_preauth'
   /** 取消一张浴票的超时提醒（收银台改版 CX37，对象是那位客人的来访，在收银台；值班经理） */
@@ -162,6 +164,7 @@ export const CASHIER_OPS: readonly FrontdeskOpType[] = [
   'group_master',
   'member_detach',
   'visit_pay_by',
+  'visit_pay_by_leave',
   'team_preauth',
   'overtime_dismiss',
 ];
@@ -216,6 +219,7 @@ export const FRONTDESK_OP_LABELS: Record<FrontdeskOpType, string> = {
   group_master: '团队换主手牌',
   member_detach: '撤下会员',
   visit_pay_by: '设 / 撤代付',
+  visit_pay_by_leave: '代付离场',
   team_preauth: '团队预授权',
   overtime_dismiss: '取消超时提醒',
   room_wait: '排队等房',

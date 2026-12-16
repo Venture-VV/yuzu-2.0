@@ -137,11 +137,11 @@ export async function unlockBills(deps: Deps, raw: unknown, ctx: OpContext): Pro
   return refId;
 }
 
-/** 账单解锁时：先离场的团队成员不解锁（最后一起结账时自动解开）。调用方已锁来访 */
+/** 账单解锁时：先离场的（团员离场、代付离场）不解锁（最后一起结账时自动解开）。调用方已锁来访 */
 export async function assertNotTeamLeft(tx: Tx, visitIds: number[]) {
   if (visitIds.length === 0) return;
   const [left] = await tx<{ tagCode: string }[]>`
     SELECT h.code AS tag_code FROM visits v JOIN hand_tags h ON h.id = v.tag_id
     WHERE v.id IN ${tx(visitIds)} AND v.team_left_at IS NOT NULL ORDER BY h.code LIMIT 1`;
-  if (left) throw conflict('TEAM_LEFT', `手牌 ${left.tagCode} 的客人已经离场（团队），账单不能再改；最后一起结账时自动解开`);
+  if (left) throw conflict('TEAM_LEFT', `手牌 ${left.tagCode} 的客人已经先离场（团员离场或代付离场），账单不能再改；最后一起结账时自动解开`);
 }

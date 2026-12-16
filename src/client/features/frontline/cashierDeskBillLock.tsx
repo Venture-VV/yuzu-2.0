@@ -103,7 +103,7 @@ export function useBillLock(o: {
     if (!todo.length)
       return toast(
         left.length
-          ? { tone: 'info', title: `${left.map((m) => m.tagCode).join('、')} 的客人已经离场（团队）`, body: '先离场的账单不能单独解锁，最后一起结账时自动解开' }
+          ? { tone: 'info', title: `${left.map((m) => m.tagCode).join('、')} 的客人已经先离场`, body: '先离场（团员离场、代付离场）的账单不能单独解锁，最后一起结账时自动解开' }
           : { tone: 'info', title: '这几张手牌没有锁单' },
       );
     if (!o.canLock) return toast({ tone: 'error', title: '这个账号不能解锁', body: '要有结账权限' });
@@ -161,12 +161,15 @@ export function useBillLock(o: {
 /** 中栏抬头的锁单条：谁、几点锁的，原因，「解锁」 */
 export function BillLockStrip({ lock, onUnlock }: { lock: BillLock; onUnlock?: () => void }) {
   // 团员先走以后（收银改版第一批）：一行写完——几点走的、牌收回了、账锁到团队最后一起结（原来折成两三行，把下面的明细挤掉）
+  // 代付离场（店主 2026-12-16）的锁单原因以「代付离场」开头：账等付钱的那张结账时一起结
+  const payBy = !!lock.reason?.startsWith('代付离场');
   if (lock.teamLeft)
     return (
       <span className="flex w-full min-w-0 items-center gap-2 rounded-sm bg-ember-soft px-2 py-1 text-[12.5px] font-semibold text-ember" data-testid="bill-lock-strip" data-team-left="1">
         <Lock className="size-3.5 shrink-0" />
-        <span className="min-w-0 truncate" title="团队成员已离场：不能再改账，团队最后一起结账时自动解开">
-          {formatTime(lock.lockedAt)} 已离场 · 牌已收回 · <span className="font-normal text-ink-3">账锁着，团队最后一起结账时解开</span>
+        <span className="min-w-0 truncate" title={payBy ? '已代付离场：不能再改账，付钱的手牌结账时一起结、自动解开' : '团队成员已离场：不能再改账，团队最后一起结账时自动解开'}>
+          {formatTime(lock.lockedAt)} {payBy ? '代付离场' : '已离场'} · 牌已收回 ·{' '}
+          <span className="font-normal text-ink-3">{payBy ? '账锁着，付钱的手牌结账时一起结' : '账锁着，团队最后一起结账时解开'}</span>
         </span>
       </span>
     );

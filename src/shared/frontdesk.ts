@@ -660,10 +660,34 @@ export interface VisitDetail {
   memberAttach?: import('./member-pin').VisitMemberAttach | null;
   /** 收银台改版 CX49：这张由哪张手牌代付（两张都在店才有）；自己付为 null，升级前的服务端没有这一项 */
   payBy?: { visitId: number; tagCode: string } | null;
-  /** 收银台改版 CX49：这张替哪几张代付（在店的） */
-  paysFor?: { visitId: number; tagCode: string }[];
+  /** 收银台改版 CX49：这张替哪几张代付（在店的）；left：已代付离场（店主 2026-12-16），这张结账时一定一起结 */
+  paysFor?: { visitId: number; tagCode: string; left?: boolean }[];
   history: VisitHistoryEvent[];
   serverTime: string;
+}
+
+/** 代付离场（店主 2026-12-16，docs/CASHIER_REVAMP.md 第 20 节）：勾的一张的核对 */
+export interface PayByLeaveItem {
+  visitId: number;
+  tagCode: string;
+  /** 付钱的那张（在店的）；没设代付为 null */
+  payerVisitId: number | null;
+  payerTagCode: string | null;
+  /** 记到付钱的那张的（分）：这张此刻结要付多少，扣掉它自己押着的押金、预付 */
+  amount: number;
+  /** 这张自己押着的押金、预付（分），付钱的那张结账时照押金抵扣 */
+  prepaid: number;
+  /** 走不了的原因（空 = 能走） */
+  blockers: string[];
+}
+
+/** 代付离场：勾的这几张一起的核对 */
+export interface PayByLeavePlan {
+  items: PayByLeaveItem[];
+  /** 合计记到付钱的那几张的（分） */
+  amount: number;
+  /** 各张的拦截与整笔的拦截（去重）；有一条就整笔不办 */
+  blockers: string[];
 }
 
 /** 按操作编号查回 / 作废的结果 */
@@ -697,6 +721,7 @@ export type FrontdeskOpLookup =
         | 'group_master'
         | 'member_detach'
         | 'visit_pay_by'
+        | 'visit_pay_by_leave'
         | 'team_preauth'
         | 'overtime_dismiss';
       visit: VisitDetail;

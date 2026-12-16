@@ -526,7 +526,7 @@ export async function swapTag(deps: Deps, visitId: number, raw: SwapInputData, c
     if (visit.tagId !== peek.tagId) throw conflict('VISIT_CHANGED', '这位客人刚刚已换过牌，请刷新后再操作');
     // 团队成员已离场（8.3.39；1205-11 起手牌已收回、挂在占位牌上）：人已经走了，不再换牌
     const [left] = await tx<{ teamLeftAt: Date | null }[]>`SELECT team_left_at FROM visits WHERE id = ${visit.id}`;
-    if (left?.teamLeftAt) throw conflict('TEAM_LEFT', `手牌 ${peek.code} 的团队客人已经离场，不能再换牌；等团队一起结账`);
+    if (left?.teamLeftAt) throw conflict('TEAM_LEFT', `手牌 ${peek.code} 的客人已经先离场（团员离场或代付离场），不能再换牌；等最后一起结账`);
     // 补录接待的客人：手牌之后又发给了别人时，换牌也不能绕过，要先按纸质单补录结账时间
     await assertNotReused(tx, at, [visit.id], deps.config.timezone);
     const from = tags.get(peek.code)!;
@@ -1265,6 +1265,8 @@ export async function lookupFrontdeskOp(db: Db, key: string, timezone: string, e
     // 收银台改版 ⑦：撤下会员、设 / 撤代付（编号记在那张手牌的来访上）
     'member_detach',
     'visit_pay_by',
+    // 代付离场（店主 2026-12-16）：编号记在第一张离场的来访上
+    'visit_pay_by_leave',
     // 收银台改版 CX23：团队预授权（编号记在这个团的主手牌来访上）
     'team_preauth',
     // 收银台改版 CX37：取消超时提醒，编号记在那次来访上

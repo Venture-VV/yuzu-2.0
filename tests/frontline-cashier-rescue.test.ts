@@ -105,6 +105,10 @@ describe('payByNote：代付写进结账单备注（排查 2026-12-05）', () =>
     const many = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [i + 10, 2]));
     expect(payByNote(many, () => 'X12345678').length).toBeLessThanOrEqual(200);
   });
+  it('带上这次结账离场的几张时，只写付钱的那张在里面的那几对（代付离场 2026-12-16 起组里别的代付不写进来）', () => {
+    expect(payByNote({ 1: 2, 3: 4 }, code, [1, 2])).toBe('代付：A8060 由 B8186 买单');
+    expect(payByNote({ 1: 2 }, code, [3])).toBe('');
+  });
 });
 
 describe('dropPayees：设代付时被代付的那张手选的去掉（排查 2026-12-05；CX10 起每张三种）', () => {

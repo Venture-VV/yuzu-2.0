@@ -42,10 +42,17 @@ test('choiceOf / chooseAll / remainingAfter', async ({ step }) => {
     expect([1, 2, 3].map((id) => choiceOf(id, {}, [1], {}))).toEqual(['leave', 'skip', 'skip']);
     expect([1, 2, 3].map((id) => choiceOf(id, { 2: 'stay', 1: 'skip' }, [1], {}))).toEqual(['skip', 'stay', 'skip']);
   });
-  await step('代付的跟着付钱的那张走：付钱的离场它就结；付钱的留下或不管，它这次不结', () => {
+  await step('代付的跟着付钱的那张走：付钱的离场它默认一起结；付钱的留下或不管，它这次不结', () => {
     expect(choiceOf(3, {}, [1], { 3: 1 })).toBe('leave');
     expect(choiceOf(3, { 1: 'stay' }, [1], { 3: 1 })).toBe('skip');
-    expect(choiceOf(3, { 3: 'stay' }, [1], { 3: 1 })).toBe('leave');
+  });
+  await step('代付离场（店主 2026-12-16）：付钱的离场时被代付的可以买单不离场、这次不管；付钱的不走时只勾它就是代付离场，不能买单不离场', () => {
+    expect(choiceOf(3, { 3: 'stay' }, [1], { 3: 1 })).toBe('stay');
+    expect(choiceOf(3, { 3: 'skip' }, [1], { 3: 1 })).toBe('skip');
+    expect(choiceOf(3, {}, [3], { 3: 1 })).toBe('leave');
+    expect(choiceOf(3, { 3: 'leave' }, [], { 3: 1 })).toBe('leave');
+    expect(choiceOf(3, { 3: 'stay' }, [], { 3: 1 })).toBe('skip');
+    expect(choiceOf(3, { 1: 'skip' }, [1, 3], { 3: 1 })).toBe('leave');
   });
   await step('全组离场 / 全部不管（CX11）：只记付钱的那几张（代付的跟着走）', () => {
     expect(chooseAll(A, {}, 'leave')).toEqual({ 1: 'leave', 2: 'leave', 3: 'leave' });

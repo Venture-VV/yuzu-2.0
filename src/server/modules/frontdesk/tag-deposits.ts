@@ -296,7 +296,7 @@ export async function refundDeposit(deps: Deps, depositId: number, raw: unknown,
         SELECT v.team_left_at AS left_at,
                (SELECT m.team_left_at FROM visit_groups g JOIN visits m ON m.id = g.master_visit_id WHERE g.id = v.group_id AND m.status = 'open') AS master_left_at
         FROM visits v WHERE v.id = ${d!.visitId}`;
-      if (left?.leftAt) throw conflict('TEAM_LEFT', `这张手牌已团队先离场，预付 ${d!.depositNo} 是放行时收的，等团队一起结账时抵扣，不能单独退`);
+      if (left?.leftAt) throw conflict('TEAM_LEFT', `这张手牌已先离场（团员离场或代付离场），预付 ${d!.depositNo} 等最后一起结账时抵扣，不能单独退`);
       if (left?.masterLeftAt) throw conflict('TEAM_LEFT', `团队的主手牌已先离场，预付 ${d!.depositNo} 算进了放行时的全团应收，等团队一起结账时抵扣，不能单独退`);
     }
     // 锁牌外出的预售（8.2.7）：牌还锁着不能单独退
