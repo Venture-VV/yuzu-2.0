@@ -170,12 +170,20 @@ const ZH = {
   signOutFull: '退出登录',
   leaveHolding: '继续按住…',
   leaveHoldSub: '按住 1.5 秒',
-  leaveHoldHint: '这两个键要按住约 1.5 秒才生效（免得误触）',
+  leaveHoldHint: '员工的键要按住约 1.5 秒才生效（免得误触）',
   leaveStaffNote: '返回工作台：回到门店系统；退出登录：换一个账号。都要按住',
   leaveStaffNoteDevice: '退出这台平板登录的账号，回到登录页；要重新登录才能点餐。要按住',
   leaveWarnCart: (n: number) => `还有 ${n} 份没下单，离开后清掉`,
   leaveWarnPending: '有一单结果待确认：记在这台平板上，回来以后先处理它',
   leaveWho: (name: string) => `现在登录的是：${name}`,
+  // 平板开台（店主 2026-12-16 MU39、MU40）：欢迎页、菜单页不给返回工作台、退出登录，只在选桌页给
+  leaveDesk: '回选桌页',
+  // 与选桌页弹窗同一个叫法（MU36「接着点」改叫「继续点餐」）
+  leaveKeepDesk: '继续点餐',
+  leaveDeskNote: '桌还没开，回选桌页换一张桌；选桌页锁着，要点单密码解锁。要按住',
+  leaveEndDesk: '结束点餐 · 回到选桌页',
+  leaveEndNoteDesk: (code: string, n: number, table = false) =>
+    n > 0 ? `${table ? '桌' : '手牌'} ${code}：没下单的 ${n} 份留在这台平板上，3 小时内回这张桌接着点还在` : `${table ? '桌' : '手牌'} ${code}：已经下单的不受影响`,
   leaveGoing: '正在离开…',
   leavePreviewBody: '这是工作台的预览（草稿，不能下单）。退出预览回到工作台。',
   leaveKeepPreview: '接着看',
@@ -346,6 +354,14 @@ const EN: typeof ZH = {
   leaveWarnCart: (n) => `${n} item${n === 1 ? '' : 's'} not ordered yet — cleared when you leave`,
   leaveWarnPending: 'One order is not confirmed yet: it stays on this tablet — handle it first when you are back',
   leaveWho: (name) => `Signed in as: ${name}`,
+  leaveDesk: 'Back to tables',
+  leaveKeepDesk: 'Keep ordering',
+  leaveDeskNote: 'The table is not open yet: go back and pick another one. The table page is locked (order PIN). Press and hold',
+  leaveEndDesk: 'Finish ordering · back to tables',
+  leaveEndNoteDesk: (code, n, table = false) =>
+    n > 0
+      ? `${table ? 'Table' : 'Tag'} ${code}: ${n} item${n === 1 ? '' : 's'} in the cart stay on this tablet for 3 hours for this table; placed orders are not affected`
+      : `${table ? 'Table' : 'Tag'} ${code}: placed orders are not affected`,
   leaveGoing: 'Leaving…',
   leavePreviewBody: 'This is a workspace preview (a draft; ordering is off). Leaving returns to the workspace.',
   leaveKeepPreview: 'Keep looking',

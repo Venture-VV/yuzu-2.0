@@ -16,10 +16,11 @@
 
 import type { RoomTypeImportRecord, RoomTypePreview } from './room-types';
 import { isRoomPriceHeader } from './room-price-sheet';
+import { isTablePriceHeader, type TableFeePreview } from './table-price-sheet';
 import { MAX_DISPLAY_NAME, MAX_NAME_EN, MAX_SPACE_NOTE, MAX_ZONE_NAME, SPACE_CODE_RE } from './spaces';
 
 /** 《房间与房价》（prices，第 2 批 2f）：一行一个房型，带大类、板块、种类与收费（@shared/room-price-sheet） */
-export type SpaceImportKind = 'ledger' | 'rooms' | 'devices' | 'prices';
+export type SpaceImportKind = 'ledger' | 'rooms' | 'devices' | 'prices' | 'tablePrices';
 
 /** 表头比对：NFKC、去掉空格与星号（有的表在必填列上标 *），英文转大写 */
 export const importHeadKey = (h: string): string =>
@@ -74,13 +75,14 @@ export const SPACE_TEMPLATE_FILES: Record<'rooms' | 'devices', string> = {
 /** 一份最多几行 */
 export const MAX_SPACE_IMPORT_ROWS = 1000;
 
-/** 表头是哪一种（认不出为 null）：房间列表看「房号 + 房间类型」，设备看「设备类型 + 位置号 / 设备号」，八列房型台账看「房型 + 房间备注」 */
+/** 表头是哪一种（认不出为 null）：房间列表看「房号 + 房间类型」，设备看「设备类型 + 位置号 / 设备号」，八列房型台账看「房型 + 房间备注」，《房间与房价》看「房型 + 房间号」，《台位与价格》看「台位类型 + 台位号」 */
 export function spaceImportKindOf(header: readonly string[]): SpaceImportKind | null {
   const h = new Set(header.map(importHeadKey));
   if (h.has('房号') && h.has('房间类型')) return 'rooms';
   if (h.has('设备类型') && (h.has('位置号') || h.has('设备号'))) return 'devices';
   if (h.has('房型') && h.has('房间备注')) return 'ledger';
   if (isRoomPriceHeader(header)) return 'prices';
+  if (isTablePriceHeader(header)) return 'tablePrices';
   return null;
 }
 
@@ -434,6 +436,8 @@ export interface DeviceImportResult {
   newTypes: string[];
   /** 导入以后对一遍价目表的计费：设好的、没设成的 */
   pricing: { types: string[]; blocked: { name: string; reason: string }[] } | null;
+  /** 《台位与价格》照表改了收费的台位类型（2g） */
+  fees?: string[];
 }
 
 // ───────────────────────── 一个入口的预览与导入结果 ─────────────────────────
@@ -443,7 +447,8 @@ export type SpaceImportPreview =
   | { kind: 'ledger'; rooms: RoomTypePreview }
   | { kind: 'rooms'; rooms: RoomTypePreview; tabs: SpaceTabGroup[]; tabOptions: RoomTabOption[]; notices: string[] }
   | { kind: 'devices'; devices: DevicePreview }
-  | { kind: 'prices'; rooms: RoomTypePreview; notices: string[] };
+  | { kind: 'prices'; rooms: RoomTypePreview; notices: string[] }
+  | { kind: 'tablePrices'; devices: DevicePreview; fees: TableFeePreview[] };
 
 /** 房型台账、《房间列表》导入的结果（POST /api/admin/spaces/room-types/imports）：导入记录，加上客房那一步（《房间列表》里有客房的） */
 export interface SpaceImportResult {

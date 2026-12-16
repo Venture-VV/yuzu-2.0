@@ -107,7 +107,8 @@ async function tableRows(_db: Db, rows: TableRow[], buffet: Set<string>, tagged:
     const s = sessions.find((x) => Number(x.tableId) === id);
     if (s) {
       const since = new Date(s.openedAt).toISOString();
-      if (s.kind === 'buffet') return { ...base, state: 'dining', guests: s.guests, since, orders: s.orders };
+      // 自助桌（平板或收银开的）：选桌页也能清台（MU41），带着这次开台的编号
+      if (s.kind === 'buffet') return { ...base, state: 'dining', guests: s.guests, since, orders: s.orders, sessionId: Number(s.id) };
       // 平板手牌开台（第 E3 批第三步）：客人在店是用餐中；手牌结账离店了是待清台（MU21）
       if (s.kind === 'tag') {
         const tags = s.tagCode ? [maskTag(s.tagCode)] : [];

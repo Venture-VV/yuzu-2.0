@@ -249,6 +249,7 @@ import { registerRoomRecordRoutes } from './modules/room-records';
 import { registerRoomTreeRoutes } from './modules/room-tree';
 import { registerHotelLinkRoutes } from './modules/room-hotel-link';
 import { registerRoomPriceSheetRoutes } from './modules/room-price-sheet';
+import { registerTablePriceRoutes } from './modules/table-price-sheet';
 import { registerSpaceDeleteRoutes } from './modules/space-delete';
 
 function originHost(origin: string): string | null {
@@ -725,6 +726,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerRoomTreeRoutes(app, deps);
   registerHotelLinkRoutes(app, deps);
   registerRoomPriceSheetRoutes(app, deps);
+  registerTablePriceRoutes(app, deps);
   registerSpaceDeleteRoutes(app, deps);
   // 技师管理（8.1.15，docs/TECHNICIANS_V8115.md）：组别、班次与排班、休假；名册与钟房的接口在各自原来的模块里
   registerTechnicianAdminRoutes(app, deps);

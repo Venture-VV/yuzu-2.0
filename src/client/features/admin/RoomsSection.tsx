@@ -47,6 +47,7 @@ import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { useInvalidateSpaces } from '../spaces/queries';
 import { RoomCategoriesCard } from './RoomCategoriesCard';
 import { RoomPriceOverviewCard } from './RoomPriceOverviewCard';
+import { TablePricesCard } from './TablePricesCard';
 import { RoomItemMatrixCard } from './RoomItemMatrixCard';
 import { RoomArrangeRulesCard, RoomBillingRulesCard } from './RoomCenterRulesCard';
 import { HallZonesCard } from './HallZonesCard';
@@ -62,6 +63,8 @@ const ROOM_TABS = [
   { key: 'rules', label: '规则' },
   { key: 'hotel', label: '客房' },
   { key: 'hall', label: '休息大厅' },
+  // 2g（FJ25、FJ49）：台位的台位号与收费，《台位与价格》导出在这里
+  { key: 'tables', label: '台位' },
   // 8.0.21 OTA 渠道：渠道、佣金、渠道房型 → 本店房型的对照
   { key: 'channels', label: '渠道' },
   { key: 'import', label: '导入导出' },
@@ -100,6 +103,9 @@ export function RoomsSection() {
       </SubPane>
       <SubPane tab="hall" lazy>
         <HallZonesCard />
+      </SubPane>
+      <SubPane tab="tables" lazy>
+        <TablePricesCard />
       </SubPane>
       <SubPane tab="channels" lazy>
         <OtaChannelsCard />
