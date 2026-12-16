@@ -568,6 +568,8 @@
   - `693`（`693_room_category_hotel_type_validate.sql`，`yuzu:no-transaction`）：`VALIDATE CONSTRAINT` 两条新约束。回滚 `docs/rollback/693_room_category_hotel_type_validate.down.sql`。
   - `694`（`694_room_fee_runs.sql`，第 3 批 3b，2026-12-16 在 #384 占号）：新表房间计费单 `room_fee_runs`（开始计费建一张，存这间房房型收费方案的快照，换房一段一份；running / ended / revoked，撤销写原因；一间房同时只有一张在计费的，部分唯一索引兜底；按店分）；`room_fee_charges` 加可空的 `run_id`（哪张计费单收的，旧行为空）。外键、CHECK 先 `NOT VALID`，外键各建索引；不改数据、不加操作编号类型。开始计费、撤销计费记成「房费」房间事件（`detail.feeAction`），**不动** `space_room_events_kind_check`：`775`、`830` 按名单重建过它，`6xx` 新装时排在它们前面，在这里追加的种类会被冲掉。回滚 `docs/rollback/694_room_fee_runs.down.sql`（有计费单的中止）。
   - `695`（`695_room_fee_runs_validate.sql`，`yuzu:no-transaction`）：`VALIDATE CONSTRAINT` 全部新约束。回滚 `docs/rollback/695_room_fee_runs_validate.down.sql`。
+  - `696`（`696_room_fee_revoke_grant.sql`，第 3 批 3d-2，2026-12-16 在 #384 占号）：授权用途约束 `auth_grants_purpose_check` 读出当时的表达式再 OR 上 `room_fee_revoke`（开始计费超过 15 分钟撤销计费的当场授权，FJ13），先 `NOT VALID`；不加表、不改数据。回滚 `docs/rollback/696_room_fee_revoke_grant.down.sql`（有这种授权记录的只去掉迁移记录）。
+  - `701`（`701_room_fee_revoke_grant_validate.sql`，`yuzu:no-transaction`，用 8.2.13 那一段剩下的号）：`VALIDATE CONSTRAINT auth_grants_purpose_check`。回滚 `docs/rollback/701_room_fee_revoke_grant_validate.down.sql`。
 
 ## 8. 店主决策（2026-10-29 已签认）
 

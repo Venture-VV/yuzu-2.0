@@ -124,7 +124,7 @@ export function feeActionsOf(r: Pick<RoomCard, 'fee'>, turnover: boolean, run: (
   if (!r.fee) return [];
   return r.fee.status === 'off'
     ? [{ key: 'jf', name: '开始计费', on: turnover, why: FEE_WHY, run: () => run('jf') }]
-    : [{ key: 'cj', name: '撤销计费', on: turnover, why: `${FEE_WHY}；开始计费超过 ${FEE_REVOKE_MINUTES} 分钟要值班经理`, run: () => run('cj') }];
+    : [{ key: 'cj', name: '撤销计费', on: turnover, why: `${FEE_WHY}；开始计费超过 ${FEE_REVOKE_MINUTES} 分钟要值班经理（或当场授权）`, run: () => run('cj') }];
 }
 /** 开始计费、撤销计费要哪样权限（页面上灰着时写的） */
 export const FEE_WHY = '要「钟房派钟」或「房间调度」权限';
