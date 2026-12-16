@@ -145,11 +145,12 @@ export const noHostText = (r: RoomCard) =>
   isPartyHost(r) ? `${roomName(r)}是轰趴房：开单计时以后能给房里的客人安排康美项目，不换房、不补单（补单在发卡台）` : notHostText(roomName(r), r.businessType, !!r.wormhole);
 /**
  * 跟台位一样开（店主 2026-12-16「虫洞和电竞房开台的流程还是跟台位那边的流程是一样的操作」）：
- * 虫洞位，与休闲娱乐里轰趴房以外开单计时的房间（电竞房这类）。刷手牌（或选中回车）→ 开哪一间 → 开上；再刷同一张手牌问结束。
- * 不安排康美项目；电竞房照使用单计时收费，虫洞照后台的虫洞费一次收（FT-18）
+ * 虫洞位，与休闲娱乐里开单计时的电竞房（业态带「电竞」，待确认 RF110）。刷手牌（或选中回车）→ 开哪一间 → 开上；再刷同一张手牌问结束。
+ * 不安排康美项目；电竞房照使用单计时收费，虫洞照后台的虫洞费一次收（FT-18）。娱乐室、棋牌房这类照旧开单计时（问人数、备注）
  */
+export const isEsportsType = (businessType: string): boolean => /电竞/.test(businessType) && !isPartyHostType(businessType);
 export const opensLikeTable = (r: Pick<RoomCard, 'spaceId' | 'kind' | 'businessType' | 'department'> & { wormhole?: unknown }) =>
-  r.spaceId !== null && (!!r.wormhole || (r.kind === 'party' && r.department === 'leisure' && !isPartyHostType(r.businessType)));
+  r.spaceId !== null && (!!r.wormhole || (r.kind === 'party' && r.department === 'leisure' && isEsportsType(r.businessType)));
 /** 这间空着、能开（空闲或已预订；待清、待查、维修的先收拾，与房态卡片开单一样拦） */
 export const openable = (r: Pick<RoomCard, 'status'>) => r.status === 'free' || r.status === 'booked';
 /** 这张手牌在这一页开着的那一间（使用单的开单手牌、虫洞位上的客人）；没有为 null */

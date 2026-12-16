@@ -12,7 +12,7 @@ import type { useAsk } from './deskKit';
 import type { useRoomAction } from './roomQueries';
 import { roomUrl } from './roomQueries';
 import type { useFrontdeskOp } from '../frontdesk/pending';
-import { askTag, isPartyHost, openable, opensLikeTable, partyOpen, roomName, tagLike, tagOpenAt } from './roomDeskModel';
+import { askTag, openable, opensLikeTable, partyOpen, roomName, tagLike, tagOpenAt } from './roomDeskModel';
 
 /**
  * 休闲娱乐「房间」页刷到（敲了）一张手牌、没在安排时做什么：
@@ -20,7 +20,7 @@ import { askTag, isPartyHost, openable, opensLikeTable, partyOpen, roomName, tag
  *   opener = 这张手牌开着的轰趴房（问给他安排康美项目还是结束计时）；
  *   items = 选中的是开着的轰趴房：给这位客人在这间安排康美项目；
  *   open = 选中的是空着、跟台位一样开的：开这一间；
- *   party = 选中的是空着的轰趴房：用这张手牌开单计时；
+ *   party = 选中的是空着的别的开单计时的房间（轰趴房、娱乐室、棋牌房）：用这张手牌开单计时（照旧问人数、备注）；
  *   choose = 别的：照台位问「开哪一间」
  */
 export type LeisureTagRoute =
@@ -33,11 +33,12 @@ export type LeisureTagRoute =
 
 export function leisureTagRoute(rooms: readonly Room[], sel: Room | null, tag: string): LeisureTagRoute {
   const mine = tagOpenAt(rooms, tag);
-  if (mine && opensLikeTable(mine)) return { kind: 'end', room: mine };
   if (mine && partyOpen(mine)) return { kind: 'opener', room: mine };
+  // 这张手牌开着的别的（电竞房、虫洞，与娱乐室这类开单计时的）：再刷就是问结束（结束那一问再确认一次）
+  if (mine && mine.spaceId !== null) return { kind: 'end', room: mine };
   if (sel && partyOpen(sel)) return { kind: 'items', room: sel };
   if (sel && opensLikeTable(sel) && openable(sel)) return { kind: 'open', room: sel };
-  if (sel && isPartyHost(sel) && openable(sel)) return { kind: 'party', room: sel };
+  if (sel && sel.kind === 'party' && sel.spaceId !== null && openable(sel)) return { kind: 'party', room: sel };
   return { kind: 'choose' };
 }
 

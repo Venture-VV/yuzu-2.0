@@ -68,10 +68,13 @@ test('房间页上轰趴房的键（noHostBlocks）：开房以后康美那一�
 });
 
 test('跟台位一样开的（opensLikeTable）', async ({ step }) => {
-  await step('虫洞位、休闲娱乐里轰趴房以外开单计时的（电竞房这类）算；轰趴房、技师房、康美养生的包房不算', () => {
+  await step('虫洞位、休闲娱乐里开单计时的电竞房算；娱乐室、棋牌房（照旧开单计时）、轰趴房、技师房、康美养生的包房不算', () => {
     expect(opensLikeTable(card('hall', '虫洞', { wormhole: true }))).toBe(true);
     expect(opensLikeTable(card('party', '电竞房'))).toBe(true);
-    expect(opensLikeTable(card('party', '棋牌房'))).toBe(true);
+    expect(opensLikeTable(card('party', '大厅电竞'))).toBe(true);
+    expect(opensLikeTable(card('hall', '大厅电竞'))).toBe(false);
+    expect(opensLikeTable(card('party', '棋牌房'))).toBe(false);
+    expect(opensLikeTable(card('party', '娱乐室'))).toBe(false);
     expect(opensLikeTable(card('party', '轰趴房'))).toBe(false);
     expect(opensLikeTable(card('party', '电竞房', { department: 'kangmei' }))).toBe(false);
     expect(opensLikeTable(card('service', 'SPA'))).toBe(false);
@@ -97,10 +100,14 @@ test('休闲娱乐「房间」页刷到手牌（leisureTagRoute）', async ({ st
   const w2 = card('hall', '虫洞', { key: 'W02', stayTag: 'A002' });
   const p1 = card('party', '轰趴房', { key: 'P01', usageTag: 'A003' });
   const p2 = card('party', '轰趴房', { key: 'P02' });
-  const all = [e1, e2, w1, w2, p1, p2];
+  const y1 = card('party', '娱乐室', { key: 'Y01' });
+  const y2 = card('party', '娱乐室', { key: 'Y02', usageTag: 'A004' });
+  const all = [e1, e2, w1, w2, p1, p2, y1, y2];
   await step('跟台位一样：这张手牌开着的电竞房、虫洞，再刷就是问结束（选中哪间都一样）', () => {
     expect(leisureTagRoute(all, null, 'A001')).toEqual({ kind: 'end', room: e2 });
     expect(leisureTagRoute(all, e1, 'A002')).toEqual({ kind: 'end', room: w2 });
+    // 娱乐室这类开单计时的，开单的手牌再刷也是问结束
+    expect(leisureTagRoute(all, null, 'A004')).toEqual({ kind: 'end', room: y2 });
   });
   await step('开房的那张手牌再刷：问给他安排康美项目还是结束计时', () => {
     expect(leisureTagRoute(all, null, 'A003')).toEqual({ kind: 'opener', room: p1 });
@@ -108,10 +115,11 @@ test('休闲娱乐「房间」页刷到手牌（leisureTagRoute）', async ({ st
   await step('选中开着的轰趴房再刷别的手牌：给这位客人在这间安排康美项目', () => {
     expect(leisureTagRoute(all, p1, 'B001')).toEqual({ kind: 'items', room: p1 });
   });
-  await step('选中空着的电竞房、虫洞：开这一间；选中空着的轰趴房：用这张手牌开房', () => {
+  await step('选中空着的电竞房、虫洞：开这一间；选中空着的轰趴房、娱乐室：用这张手牌开单计时（照旧问人数、备注）', () => {
     expect(leisureTagRoute(all, e1, 'B001')).toEqual({ kind: 'open', room: e1 });
     expect(leisureTagRoute(all, w1, 'B001')).toEqual({ kind: 'open', room: w1 });
     expect(leisureTagRoute(all, p2, 'B001')).toEqual({ kind: 'party', room: p2 });
+    expect(leisureTagRoute(all, y1, 'B001')).toEqual({ kind: 'party', room: y1 });
   });
   await step('没选中、选中的开着或开不了：照台位问「开哪一间」', () => {
     expect(leisureTagRoute(all, null, 'B001')).toEqual({ kind: 'choose' });

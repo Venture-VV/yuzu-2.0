@@ -788,7 +788,8 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     }
     if (!g) return false;
     setSelKey(r.key);
-    const ok = openGuest(g, r.key);
+    // 问了一句以后才走到这里的（开房的手牌、开哪一间）：按最新的页面走
+    const ok = openGuestNow.current(g, r.key);
     if (ok && !g.registeredIn) no(`给 ${roomName(r)} 的手牌 ${g.tagCode} 安排康美项目`, '敲项目名或首字母，回车；房间就是这一间');
     return ok;
   };
