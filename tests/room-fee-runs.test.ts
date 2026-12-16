@@ -727,12 +727,17 @@ test('超过 15 分钟撤销计费的当场授权（3d-2，FJ13）', async ({ st
     api(ctx.app, cookie, 'POST', '/api/auth/authorize', { username, password: PASSWORD, purpose: 'room_fee_revoke', scope });
   const grantRow = async (id: string) => (await ctx.sql<{ usedAt: string | null; usedRef: string | null }[]>`SELECT used_at, used_ref FROM auth_grants WHERE id = ${id}`)[0]!;
   let clerk2 = '';
+  let km = '';
 
-  await step('打开开关，备一位值班经理、一位店员', async () => {
+  await step('打开开关，备一位值班经理、一位店员、一位没有「钟房派钟」的康美部员工', async () => {
     expect((await rules({ newRoomFee: { enabled: true } })).newRoomFee.enabled).toBe(true);
     await createStaff(ctx.sql, { username: 'fduty', displayName: '值班小梅', role: 'duty_manager', password: PASSWORD, mustChangePassword: false });
     await createStaff(ctx.sql, { username: 'fclerk2', displayName: '收银小二', role: 'clerk', password: PASSWORD, mustChangePassword: false });
     clerk2 = await login(ctx.app, 'fclerk2');
+    const r = await api(ctx.app, ctx.owner, 'POST', '/api/staff', { username: 'km_grant', displayName: 'km_grant', position: 'kangmei.staff', password: PASSWORD });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    await ctx.sql`UPDATE staff SET must_change_password = false WHERE username = 'km_grant'`;
+    km = await login(ctx.app, 'km_grant');
   });
 
   // 拦的缺陷：授权不绑这张计费单与原因（拿一张授权撤别的房、改了原因照撤），授权给了别人也能用、用过还能再用，
@@ -749,7 +754,8 @@ test('超过 15 分钟撤销计费的当场授权（3d-2，FJ13）', async ({ st
     expect(errCode(await authorize(scope, 'fduty', ctx.owner))).toBe('GRANT_NOT_NEEDED');
     const bare = await act('F312', 'fee-revoke', { runId, reason: '客人临时不用房' });
     expect([bare.status, errCode(bare)]).toEqual([403, 'FEE_REVOKE_NEEDS_GRANT']);
-    // 授权人是店员（岗位不够）、计费单不对
+    // 申请人没有「钟房派钟」（撤销不了计费的）申请不了；授权人是店员（岗位不够）、计费单不对
+    expect((await authorize(scope, 'fduty', km)).status).toBe(403);
     expect(errCode(await authorize(scope, 'fclerk2'))).toBe('AUTH_NOT_ALLOWED');
     expect(errCode(await authorize({ ...scope, runId: runId + 999 }))).toBe('FEE_NOT_RUNNING');
     const granted = await authorize(scope);
