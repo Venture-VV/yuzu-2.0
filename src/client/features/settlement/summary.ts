@@ -43,6 +43,8 @@ export const ANOMALY_LABELS: Record<SettlementAnomaly['kind'], string> = {
   member_pin_cancel: '取消消费密码',
   preauth: '预授权',
   overtime_dismiss: '取消超时提醒',
+  room_fee_revoke: '撤销计费（房费）',
+  room_fee_payer: '房费换付费人',
 };
 
 /**

@@ -436,7 +436,10 @@ export interface SettlementAnomaly {
     // CX23：团队负责人先离场的预授权（登记、做单、撤销）
     | 'preauth'
     // CX37：值班经理取消了一张浴票的超时提醒（写了原因）
-    | 'overtime_dismiss';
+    | 'overtime_dismiss'
+    // 房间第 3 批 3d-1（FJ41、FJ32）：撤销计费（开始计费以来挂上的房费作废）、房费换付费人（已挂没结的房费转到另一张牌）
+    | 'room_fee_revoke'
+    | 'room_fee_payer';
   at: string | null;
   docNo: string | null;
   memberName: string | null;

@@ -1005,6 +1005,29 @@ export function useRoomOps(c: RoomOpsCtx) {
     if (ok) say(`${roomName(r)}撤销计费`, '开始计费以来挂上的房费作废，房间回到未计费', r.key);
   };
 
+  /**
+   * 换付费人（3d-1，FJ31、FJ32）：计费中的房，房费改挂这位客人的手牌。已挂、还没结账的房费一起转（原条作废、新牌补一条同样的），
+   * 房间结束时补的余下或差额也挂他；原牌已经结账的那几条照旧。写原因，进日结敏感操作
+   */
+  const payerFee = async (r: Room, g: RoomGuestView) => {
+    if (!c.can('technician.dispatch')) return no('换付费人要「钟房派钟」权限');
+    const fee = r.fee;
+    if (!fee || fee.status !== 'running' || fee.runId === null) return no(`${roomName(r)}现在没在计费`);
+    const from = r.guests.find((x) => x.visitId === fee.payerVisitId)?.tagCode;
+    const reason = await kit.askFor({
+      title: `房费改挂手牌 ${g.tagCode} · ${roomName(r)}`,
+      prompt: `房费现在挂${from ? `手牌 ${from}` : '已经离开这间房的客人'}：已挂、还没结账的一起转到 ${g.tagCode}（原条作废、补一条同样的），房间结束时的余下或差额也挂 ${g.tagCode}。写原因（至少 2 个字）`,
+      placeholder: '原因',
+    });
+    if (!reasonOk(reason)) return;
+    const ok = await c.dispatchAct.run(
+      'fee-payer',
+      { expectedVersion: r.version, runId: fee.runId, visitId: g.visitId, reason: reason.trim() },
+      `房费改挂手牌 ${g.tagCode}（${r.code}）：${reason.trim()}`,
+    );
+    if (ok) say(`${roomName(r)}房费改挂手牌 ${g.tagCode}`, '已挂、没结的房费转过去了，以后的也挂这张牌', r.key);
+  };
+
   /** F11 维修：写哪里坏了，再选预计多久修好；维修中的再按一次是改维修信息（照柚子，同一个接口） */
   const maintenance = async (r: Room) => {
     if (!c.can('room.housekeep')) return no('维修要「客房打扫、维修」权限');
@@ -1090,6 +1113,13 @@ export function useRoomOps(c: RoomOpsCtx) {
         value: 'fee-revoke',
         on: r.fee?.status === 'running',
       },
+      // 3d-1 换付费人（FJ31、FJ32）：房里登记了的另一位
+      {
+        label: '房费改挂这张牌',
+        sub: '计费中：已挂、没结的房费一起转过来，以后的也挂这张牌',
+        value: 'fee-payer',
+        on: r.fee?.status === 'running' && g.registrationId !== null && (g.kind === 'normal' || g.kind === 'bracket') && g.visitId !== r.fee.payerVisitId,
+      },
     ].filter((o) => o.on);
     const v = await kit.askFor({
       title: `手牌 ${g.tagCode} · ${roomName(r)}`,
@@ -1118,6 +1148,7 @@ export function useRoomOps(c: RoomOpsCtx) {
     else if (v === 'revoke') await revoke(r);
     else if (v === 'fee-start') await startFee(r);
     else if (v === 'fee-revoke') await revokeFee(r);
+    else if (v === 'fee-payer') await payerFee(r, g);
     else if (v === 'leave') await checkout(r);
   };
 
