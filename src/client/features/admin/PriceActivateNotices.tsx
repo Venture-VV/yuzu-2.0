@@ -55,7 +55,7 @@ export function LeisureSyncNotice({ r, onClose }: { r: LeisureSyncResult; onClos
     <SyncNotice
       testId="price-catalog-leisure"
       warn={r.blocked.length > 0}
-      title={done ? `休闲娱乐的台位计费跟着「娱乐价格」设好了${r.created.length ? `：新建 ${r.created.length} 台` : ''}` : '「娱乐价格」里有几种没设台位计费'}
+      title={done ? `休闲娱乐的台位计费跟着「娱乐价格」设好了${r.created.length ? `：新建 ${r.created.length} 台` : ''}` : '「娱乐价格」里有几种台位计费没跟着改'}
       onClose={onClose}
       blocked={r.blocked}
     >

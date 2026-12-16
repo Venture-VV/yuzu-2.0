@@ -129,7 +129,10 @@ export async function setupLeisure(deps: Deps, raw: unknown, ctx: OpContext): Pr
           next.businessTypes.push(row.name);
         }
         if (!next.leisureTypes!.includes(row.name)) next.leisureTypes!.push(row.name);
-        next.pricing[row.name] = { feeItemId: row.itemId, minMinutes: row.minMinutes, stepMinutes: row.stepMinutes, openFeeItemId: null, extraPrice: row.extraPrice };
+        // 套餐（3d-4）只在「房间 → 台位」设：一键建按价目表设时长价，套餐留着
+        const was = next.pricing[row.name];
+        const packages = was?.packages?.length ? { packages: was.packages, ...(was.packageOnly ? { packageOnly: true } : {}) } : {};
+        next.pricing[row.name] = { feeItemId: row.itemId, minMinutes: row.minMinutes, stepMinutes: row.stepMinutes, openFeeItemId: null, extraPrice: row.extraPrice, ...packages };
         result.types.push(row.name);
         // 价目表写了设备号的（店主 2026-12-11）按设备号建，不用前缀编号
         const wanted = row.codes.length ? row.codes : Array.from({ length: row.units }, (_, i) => leisureCode(t.prefix, i + 1));
@@ -163,6 +166,18 @@ export async function setupLeisure(deps: Deps, raw: unknown, ctx: OpContext): Pr
   );
   return result;
 }
+
+/** 价目表与台位的价不一样、切换生效没改的说法（第 3 批 FJ49） */
+const PRICE_MOVED = '台位的价不再跟价目表改（第 3 批起）：要改请到后台「房间 → 台位」，或导入《台位与价格》';
+
+/** 本店对接了价目表的收银项目（价目表生效、改价时这些项目的价跟着价目表变）；只读 */
+async function catalogItemIds(db: Db): Promise<Set<number>> {
+  const rows = await db<{ itemId: number }[]>`SELECT item_id FROM price_catalog_links WHERE store_id = ${currentStoreId()}`;
+  return new Set(rows.map((r) => Number(r.itemId)));
+}
+
+/** 台位的价就是对接了价目表的收银项目的价（没单独填房费价格） */
+const followsCatalog = (p: UsagePricing, linked: ReadonlySet<number>) => (p.hourPrice ?? null) === null && linked.has(p.feeItemId);
 
 /** 计费是不是已经跟价目表一样（一样的不再写规则）；手填了房费价格（hourPrice）的不算一样：价目表生效以后按收银项目的价（与一键建相同） */
 const samePricing = (p: UsagePricing | undefined, r: LeisurePlanRow) =>
@@ -217,6 +232,13 @@ export async function syncLeisureTables(deps: Deps, ctx: OpContext, opts: { pric
         ).map((x) => x.businessType)
       : [],
   );
+  /**
+   * 价目表切换生效（pricingOnly）不改已经单独设了价的台位（第 3 批 FJ49：台位的价挪到「房间 → 台位」）；还没设价的照旧按价目表设上。
+   * 没单独填价、记到对接了价目表的收银项目上的（一键建设的就是这样）不算：收银项目的价已经跟着价目表变了（syncLinkedPrices），
+   * 时长、加钟不跟着改就成了按新价、旧时长收，所以照旧整份跟价目表（套餐留着）
+   */
+  const linked = await catalogItemIds(deps.sql);
+  const keepPrice = (p: UsagePricing | undefined, links = linked) => !!opts.pricingOnly && !!p && !followsCatalog(p, links);
   const noTables = (name: string) => `台账里还没有「${name}」的台位，计费没设：在空间台账导入《娱乐设备》（设备类型写「${name}」），名字要与价目表这一行一样`;
   // 都已经是台位、计费一样、台数够的什么都不写
   const before = await loadUsageRules(deps.sql);
@@ -236,11 +258,14 @@ export async function syncLeisureTables(deps: Deps, ctx: OpContext, opts: { pric
       !r.problem &&
       r.itemId !== null &&
       (!opts.pricingOnly || placed.has(r.name)) &&
-      (!(before.leisureTypes ?? []).includes(r.name) || !samePricing(before.pricing[r.name], r) || (!opts.pricingOnly && short(r))),
+      (!(before.leisureTypes ?? []).includes(r.name) || (!keepPrice(before.pricing[r.name]) && !samePricing(before.pricing[r.name], r)) || (!opts.pricingOnly && short(r))),
   );
   if (todo.length === 0) {
     out.blocked = plan.rows.filter((r) => r.problem).map((r) => ({ name: r.name, reason: r.problem! }));
     if (opts.pricingOnly) for (const r of plan.rows.filter((x) => !x.problem && !placed.has(x.name))) out.blocked.push({ name: r.name, reason: noTables(r.name) });
+    for (const r of plan.rows.filter((x) => !x.problem && x.itemId !== null && keepPrice(before.pricing[x.name]) && !samePricing(before.pricing[x.name], x))) {
+      out.blocked.push({ name: r.name, reason: PRICE_MOVED });
+    }
     return out;
   }
   await saveRuleSetting<UsageRules>(
@@ -261,6 +286,7 @@ export async function syncLeisureTables(deps: Deps, ctx: OpContext, opts: { pric
           SELECT code, business_type, floor_id, active FROM spaces WHERE store_id = ${currentStoreId()}`
       ).map((x) => ({ ...x, floorId: Number(x.floorId) }));
       const taken = new Set(spaces.map((x) => x.code));
+      const linkedNow = await catalogItemIds(tx);
       const next: UsageRules = { businessTypes: [...cur.businessTypes], pricing: { ...cur.pricing }, leisureTypes: [...(cur.leisureTypes ?? [])] };
       for (const row of fresh.rows.filter((r) => !only || only.has(r.name))) {
         if (row.problem || row.itemId === null) {
@@ -287,7 +313,22 @@ export async function syncLeisureTables(deps: Deps, ctx: OpContext, opts: { pric
           next.leisureTypes!.push(row.name);
         }
         const was = cur.pricing[row.name];
-        next.pricing[row.name] = { feeItemId: row.itemId, minMinutes: row.minMinutes, stepMinutes: row.stepMinutes, openFeeItemId: was?.openFeeItemId ?? null, extraPrice: row.extraPrice };
+        if (keepPrice(was, linkedNow)) {
+          // 第 3 批（FJ49）：已经设了价的台位，价只在「房间 → 台位」改，价目表切换生效不再改它；不一样的写明
+          if (!samePricing(was, row)) out.blocked.push({ name: row.name, reason: PRICE_MOVED });
+          if (!(cur.leisureTypes ?? []).includes(row.name)) out.types.push(row.name);
+          continue;
+        }
+        // 套餐（3d-4）只在「房间 → 台位」设：《娱乐设备》导入对价目表时留着
+        const packages = was?.packages?.length ? { packages: was.packages, ...(was.packageOnly ? { packageOnly: true } : {}) } : {};
+        next.pricing[row.name] = {
+          feeItemId: row.itemId,
+          minMinutes: row.minMinutes,
+          stepMinutes: row.stepMinutes,
+          openFeeItemId: was?.openFeeItemId ?? null,
+          extraPrice: row.extraPrice,
+          ...packages,
+        };
         if (!(cur.leisureTypes ?? []).includes(row.name) || !samePricing(was, row)) out.types.push(row.name);
         if (opts.pricingOnly) continue;
         const mine = spaces.filter((x) => x.businessType === row.name);

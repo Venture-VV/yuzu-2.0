@@ -22,7 +22,7 @@ import {
   type TableFeePreview,
   type TablePriceType,
 } from '@shared/table-price-sheet';
-import { DINING_CATEGORY_RE, type UsagePricing, type UsageRules } from '@shared/usages';
+import { DEFAULT_USAGE_MIN_MINUTES, DEFAULT_USAGE_STEP_MINUTES, DINING_CATEGORY_RE, type UsagePricing, type UsageRules } from '@shared/usages';
 import type { Db } from '../db';
 import { guardAny } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
@@ -59,11 +59,15 @@ async function itemsById(db: Db, ids: readonly number[]): Promise<Map<number, It
 
 /** 开单即占用的计费 → 台位的收费（价格以手填的为准，没手填按房费项目的价；项目没有价的为 null，导出时那两列空着、导回不动） */
 export function feeOfPricing(p: UsagePricing, itemPrice: number | null): TableFee | null {
+  // 台位套餐（3d-4）：只卖套餐的只看几档；满额转的跟在按时长、按小时后面
+  const packages = p.packages?.length ? p.packages : null;
+  if (packages && p.packageOnly) return { mode: 'package', packages };
   const price = p.hourPrice ?? itemPrice;
   if (price === null) return null;
+  const auto = packages ? { packages } : {};
   return p.extraPrice != null
-    ? { mode: 'block', price, minMinutes: p.minMinutes, stepMinutes: p.stepMinutes, extraPrice: p.extraPrice }
-    : { mode: 'hourly', price, minMinutes: p.minMinutes, stepMinutes: p.stepMinutes };
+    ? { mode: 'block', price, minMinutes: p.minMinutes, stepMinutes: p.stepMinutes, extraPrice: p.extraPrice, ...auto }
+    : { mode: 'hourly', price, minMinutes: p.minMinutes, stepMinutes: p.stepMinutes, ...auto };
 }
 
 /** 预览里一种台位的收费写成一句：「39/2H，加钟/19.9 · 记到「台球」· 开台费「台球开台」」，没设的「不收」 */
@@ -161,7 +165,9 @@ const samePricing = (a: UsagePricing | null, b: UsagePricing | null): boolean =>
       a.stepMinutes === b.stepMinutes &&
       (a.openFeeItemId ?? null) === (b.openFeeItemId ?? null) &&
       (a.extraPrice ?? null) === (b.extraPrice ?? null) &&
-      (a.hourPrice ?? null) === (b.hourPrice ?? null);
+      (a.hourPrice ?? null) === (b.hourPrice ?? null) &&
+      JSON.stringify(a.packages ?? []) === JSON.stringify(b.packages ?? []) &&
+      !!a.packageOnly === !!b.packageOnly;
 
 /**
  * 表里写了收费、收费项目或开台费的几种台位 → 写进开单即占用规则的计费（预览与导入共用；导入时在规则设置的锁里算）。
@@ -228,16 +234,31 @@ export async function planTableFees(db: Db, fees: readonly TableFeeLine[], rules
         out.issues.push({ row: f.row, message: `「${f.type}」原来的收费项目没有价，算不出原来收多少：把收费方式、收费标准也写上` });
         continue;
       }
-      const keepHand = cur && (cur.hourPrice ?? null) !== null && cur.hourPrice === fee.price;
-      const hourPrice = fee.price === item.price && !keepHand ? null : fee.price;
-      next = {
-        feeItemId: item.id,
-        minMinutes: fee.minMinutes,
-        stepMinutes: fee.stepMinutes,
-        openFeeItemId: openId,
-        ...(fee.mode === 'block' ? { extraPrice: fee.extraPrice } : {}),
-        ...(hourPrice === null ? {} : { hourPrice }),
-      };
+      if (fee.mode === 'package') {
+        // 只卖套餐（3d-4）：按几档收；时长那几项照原来的留着（不用来算钱，改回按时长时收费标准照样要写全）
+        next = {
+          feeItemId: item.id,
+          minMinutes: cur?.minMinutes ?? DEFAULT_USAGE_MIN_MINUTES,
+          stepMinutes: cur?.stepMinutes ?? DEFAULT_USAGE_STEP_MINUTES,
+          openFeeItemId: openId,
+          ...(cur?.extraPrice != null ? { extraPrice: cur.extraPrice } : {}),
+          ...(cur?.hourPrice != null ? { hourPrice: cur.hourPrice } : {}),
+          packages: fee.packages,
+          packageOnly: true,
+        };
+      } else {
+        const keepHand = cur && (cur.hourPrice ?? null) !== null && cur.hourPrice === fee.price;
+        const hourPrice = fee.price === item.price && !keepHand ? null : fee.price;
+        next = {
+          feeItemId: item.id,
+          minMinutes: fee.minMinutes,
+          stepMinutes: fee.stepMinutes,
+          openFeeItemId: openId,
+          ...(fee.mode === 'block' ? { extraPrice: fee.extraPrice } : {}),
+          ...(hourPrice === null ? {} : { hourPrice }),
+          ...(fee.packages?.length ? { packages: fee.packages } : {}),
+        };
+      }
     }
     if (problems.length) {
       out.issues.push(...problems.map((message) => ({ row: f.row, message })));
@@ -249,18 +270,6 @@ export async function planTableFees(db: Db, fees: readonly TableFeeLine[], rules
       continue;
     }
     out.changes.push({ row: f.row, type: f.type, before: pricingSummary(cur, items), after: pricingSummary(next, items), changed, next });
-    // 价目表「娱乐价格」有同名那一行、写得不一样：价目表下次切换生效会对回去（TZ12）
-    const c = catalogOf.get(f.type);
-    if (changed && c && !c.problem && c.itemId !== null) {
-      const same =
-        next !== null &&
-        next.feeItemId === c.itemId &&
-        next.minMinutes === c.minMinutes &&
-        next.stepMinutes === c.stepMinutes &&
-        (next.extraPrice ?? null) === (c.extraPrice ?? null) &&
-        next.hourPrice === undefined;
-      if (!same) out.notices.push(`价目表「娱乐价格」里也有「${f.type}」：价目表下次切换生效时会把它的收费改回价目表写的，要一起改价目表（第 3 批起台位的价只在「房间 → 台位」改）`);
-    }
   }
   return out;
 }

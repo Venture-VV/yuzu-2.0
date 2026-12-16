@@ -103,6 +103,21 @@ export function defaultFeePlan(source: RoomSource): RoomFeePlan {
 
 const priceOk = (cents: Cents | null): cents is Cents => cents !== null && Number.isInteger(cents) && cents >= 1 && cents <= MAX_ROOM_FEE;
 
+/** 几档套餐哪里不对（档数、时长、价钱、从少到多）；没问题返回 null。房型收费与台位的套餐（第 3 批 3d-4）共用 */
+export function feePackagesProblem(list: readonly FeePackage[]): string | null {
+  if (list.length > MAX_FEE_PACKAGES) return `套餐最多 ${MAX_FEE_PACKAGES} 档`;
+  for (const p of list) {
+    if (!Number.isInteger(p.hours) || p.hours < 1 || p.hours > MAX_PACKAGE_HOURS) return `套餐时长是 1–${MAX_PACKAGE_HOURS} 小时`;
+    if (!priceOk(p.price)) return '套餐价要在 ¥0.01 到 ¥100,000 之间';
+  }
+  for (let i = 1; i < list.length; i += 1) {
+    const [a, b] = [list[i - 1]!, list[i]!];
+    if (b.hours <= a.hours) return '套餐按小时数从少到多填，同样的小时数只填一档';
+    if (b.price <= a.price) return `${b.hours} 小时的套餐要比 ${a.hours} 小时的贵`;
+  }
+  return null;
+}
+
 /** 这份收费方案哪里不对；没问题返回 null。服务端保存、后台弹窗共用 */
 export function feePlanProblem(plan: RoomFeePlan, source: RoomSource): string | null {
   if (!FEE_MODES_BY_SOURCE[source].includes(plan.mode)) {
@@ -110,16 +125,8 @@ export function feePlanProblem(plan: RoomFeePlan, source: RoomSource): string | 
   }
   if (!Number.isInteger(plan.minHours) || plan.minHours < 0 || plan.minHours > MAX_MIN_HOURS) return `起开时长是 0–${MAX_MIN_HOURS} 小时`;
   if (!Number.isInteger(plan.graceMinutes) || plan.graceMinutes < 0 || plan.graceMinutes > MAX_GRACE_MINUTES) return `不加收的分钟数是 0–${MAX_GRACE_MINUTES}`;
-  if (plan.packages.length > MAX_FEE_PACKAGES) return `套餐最多 ${MAX_FEE_PACKAGES} 档`;
-  for (const p of plan.packages) {
-    if (!Number.isInteger(p.hours) || p.hours < 1 || p.hours > MAX_PACKAGE_HOURS) return `套餐时长是 1–${MAX_PACKAGE_HOURS} 小时`;
-    if (!priceOk(p.price)) return '套餐价要在 ¥0.01 到 ¥100,000 之间';
-  }
-  for (let i = 1; i < plan.packages.length; i += 1) {
-    const [a, b] = [plan.packages[i - 1]!, plan.packages[i]!];
-    if (b.hours <= a.hours) return '套餐按小时数从少到多填，同样的小时数只填一档';
-    if (b.price <= a.price) return `${b.hours} 小时的套餐要比 ${a.hours} 小时的贵`;
-  }
+  const pkg = feePackagesProblem(plan.packages);
+  if (pkg) return pkg;
   if (plan.mode !== 'hourly' && plan.hourPrice !== null) return '只有按小时收费填每小时价';
   if (plan.mode !== 'hotel' && plan.nightPrice !== null) return '只有客房填过夜价';
   switch (plan.mode) {

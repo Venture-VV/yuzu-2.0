@@ -238,9 +238,7 @@ export function UsageRulesCard() {
                       </option>
                     ))}
                   </Select>
-                  {item && (
-                    <span className="w-full text-[12px] text-ink-3">{pricingText({ hourPrice, minMinutes: p.minMinutes, stepMinutes: p.stepMinutes, openFee: open?.price ?? 0 }, formatYuan)}</span>
-                  )}
+                  {item && <span className="w-full text-[12px] text-ink-3">{pricingText({ ...p, hourPrice, openFee: open?.price ?? 0 }, formatYuan)}</span>}
                 </>
               )}
             </div>

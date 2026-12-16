@@ -32,6 +32,8 @@ import {
   DINING_CATEGORY_RE,
   USAGE_STEP_OPTIONS,
   usageEstimate,
+  usagePackageFee,
+  usagePackagesText,
   usageFee,
   blockUsageFee,
   usageLineName,
@@ -43,6 +45,7 @@ import {
 } from '@shared/usages';
 import { defaultTier, tierPrice } from '@shared/catalog';
 import { partyRoomFee, type PartyRoomPriceView } from '@shared/party-room-price';
+import { feePackagesProblem } from '@shared/room-fees';
 import type { Db, Tx } from '../db';
 import { guard, guardAny } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
@@ -103,8 +106,24 @@ const RulesInput = z.object({
           extraPrice: z.number('加钟价不正确').int('加钟价不正确').min(1, '加钟价要大于 0').max(10_000_000, '加钟价太大').nullable().default(null),
           // 手填的房费价格（分，2026-12-07）：填了按它算，房费项目只决定记到哪个部门
           hourPrice: z.number('房费价格不正确').int('房费价格不正确').min(0, '房费价格不能是负数').max(10_000_000, '房费价格太大').nullable().default(null),
+          // 第 3 批 3d-4（FJ55）：台位套餐与只卖套餐；不带的保存时去掉（与原来一样没有套餐），页面原样带回读到的
+          packages: z
+            .array(z.object({ hours: z.number('套餐时长不正确').int('套餐时长要是整小时'), price: z.number('套餐价不正确').int('套餐价不正确') }))
+            .nullable()
+            .default(null),
+          packageOnly: z.boolean('只卖套餐应为是或否').default(false),
         })
-        .transform(({ extraPrice, hourPrice, ...p }) => ({ ...p, ...(extraPrice === null ? {} : { extraPrice }), ...(hourPrice === null ? {} : { hourPrice }) })),
+        .superRefine((p, c) => {
+          const problem = p.packages ? feePackagesProblem(p.packages) : null;
+          if (problem) c.addIssue({ code: 'custom', message: problem });
+          else if (p.packageOnly && !p.packages?.length) c.addIssue({ code: 'custom', message: '只卖套餐至少填一档套餐' });
+        })
+        .transform(({ extraPrice, hourPrice, packages, packageOnly, ...p }) => ({
+          ...p,
+          ...(extraPrice === null ? {} : { extraPrice }),
+          ...(hourPrice === null ? {} : { hourPrice }),
+          ...(packages?.length ? { packages, ...(packageOnly ? { packageOnly } : {}) } : {}),
+        })),
     )
     .optional(),
   /** 8.2.20 在「休闲娱乐」页上的业态；不带时保留原来的 */
@@ -189,6 +208,8 @@ export async function usagePricingViews(db: Db, rules: UsageRules): Promise<Map<
       stepMinutes: p.stepMinutes,
       openFee: price(p.openFeeItemId) ?? 0,
       extraPrice: p.extraPrice ?? null,
+      packages: p.packages?.length ? p.packages : null,
+      packageOnly: p.packageOnly === true,
     });
   }
   return out;
@@ -514,10 +535,37 @@ async function chargeUsage(tx: Tx, a: UsageCharge & { pricing: UsagePricing }): 
   // 手填的房费价格（2026-12-07）在先；项目只决定记到哪个部门
   const feeItem = { ...fromItem, price: pricing.hourPrice ?? fromItem.price };
   const lines: UsageChargeLine[] = [];
+  // 第 3 批 3d-4（FJ55）：只卖套餐、或满额转下来按套餐更省的：套餐一条（几档合在一起），套餐以后按段接着收的另一条；与页面估算同一个算法
+  const pkg = usagePackageFee(minutes, pricing, feeItem.price);
   // 8.2.20 基础价 + 加钟：基础价一条（含起步时长），起步以后的加钟另一条（数量 = 几个计费单位，超过 99 合成一行）
-  const block = pricing.extraPrice != null ? blockUsageFee(minutes, pricing, feeItem.price, pricing.extraPrice) : null;
-  const fee = block ? { amount: block.amount, chargedMinutes: block.chargedMinutes } : usageFee(minutes, pricing, feeItem.price);
-  if (block) {
+  const block = !pkg && pricing.extraPrice != null ? blockUsageFee(minutes, pricing, feeItem.price, pricing.extraPrice) : null;
+  const fee = pkg ? { amount: pkg.amount, chargedMinutes: pkg.chargedMinutes } : block ? { amount: block.amount, chargedMinutes: block.chargedMinutes } : usageFee(minutes, pricing, feeItem.price);
+  if (pkg) {
+    const hours = pkg.packages.reduce((n, x) => n + x.hours * x.count, 0);
+    lines.push({
+      kind: 'fee',
+      itemId: feeItem.item.id,
+      tier: feeItem.tier,
+      name: usageLineName(usage.businessType, usage.spaceCode, usagePackagesText(pkg.packages)),
+      unitPrice: pkg.packageAmount,
+      quantity: 1,
+      amount: pkg.packageAmount,
+      charged: hours * 60,
+    });
+    if (pkg.tailAmount > 0) {
+      const perStep = pkg.tailSteps <= 99;
+      lines.push({
+        kind: 'extra',
+        itemId: feeItem.item.id,
+        tier: feeItem.tier,
+        name: usageLineName(usage.businessType, usage.spaceCode, perStep ? `套餐后（每 ${pricing.stepMinutes} 分钟）` : `套餐后（${durationText(pkg.tailSteps * pricing.stepMinutes)}）`),
+        unitPrice: perStep ? pkg.tailUnit : pkg.tailAmount,
+        quantity: perStep ? pkg.tailSteps : 1,
+        amount: pkg.tailAmount,
+        charged: pkg.tailSteps * pricing.stepMinutes,
+      });
+    }
+  } else if (block) {
     if (block.basePrice > 0) {
       lines.push({
         kind: 'fee',
