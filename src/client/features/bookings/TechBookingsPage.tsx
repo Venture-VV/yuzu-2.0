@@ -336,7 +336,7 @@ function BookingLine({
           </Button>
         </span>
       )}
-      {/* 已到店：派了钟的写哪一钟；还没派的点了带着手牌、项目、技师去钟房派钟（8.0.8 A04，原来在前台「预约」，TB5） */}
+      {/* 已到店：派了钟的写哪一钟；还没派的默认去康美选房派钟，另保留钟房直派次入口（店主 2026-12-16） */}
       {b.status === 'arrived' &&
         (b.sessionNo ? (
           // Badge 不往下传 data-testid：外面包一层
@@ -344,9 +344,14 @@ function BookingLine({
             <Badge tone="pine">已派钟 {b.sessionNo}</Badge>
           </span>
         ) : (
-          <Link to={`/crm/clockroom?booking=${b.id}`} className="text-[13px] font-semibold text-pine hover:underline" data-testid={`tb-go-dispatch-${b.bookingNo}`}>
-            去派钟 →
-          </Link>
+          <span className="flex items-center gap-2.5">
+            <Link to={`/crm/room-center?booking=${b.id}`} className="text-[13px] font-semibold text-pine hover:underline" data-testid={`tb-go-dispatch-${b.bookingNo}`}>
+              去康美选房 →
+            </Link>
+            <Link to={`/crm/clockroom?booking=${b.id}`} className="text-[12.5px] font-medium text-ink-3 hover:text-ink hover:underline" data-testid={`tb-go-clockroom-${b.bookingNo}`}>
+              钟房直派
+            </Link>
+          </span>
         ))}
     </div>
   );

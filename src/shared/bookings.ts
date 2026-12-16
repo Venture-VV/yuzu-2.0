@@ -4,6 +4,9 @@
 //   · 到店：先接待开手牌，再在预约看板点「到店」——派对房直接开使用单，技师的去派钟，客房的去开房；
 //   · 不收订金、不动钱（MP36）；爽约按规则记（MP37）。
 
+import type { PriceTier } from './catalog';
+import type { TechBookingStage, TechBookingType } from './tech-bookings';
+
 export const BOOKING_KINDS = ['technician', 'space', 'room'] as const;
 export type BookingKind = (typeof BOOKING_KINDS)[number];
 export const BOOKING_KIND_LABELS: Record<BookingKind, string> = { technician: '技师', space: '派对房等', room: '客房' };
@@ -133,6 +136,12 @@ export interface BookingDetail {
   memberOpenTag: string | null;
   /** 预约时报的手牌号（8.2.2 一报多，可空）：到店时参考 */
   tagCode: string;
+  /** 技师预约的类型（到店 / 店外 / 技师邀约）；其他预约不带 */
+  bookingType?: TechBookingType;
+  /** 技师预约的项目等级（双价项目的专业 / 资深）；单价或其他预约为空 */
+  itemTier?: PriceTier | null;
+  /** 技师预约的审批阶段（待支付 / 待接单 / 待确认 / 待使用）；旧预约或非技师预约为空 */
+  stage?: TechBookingStage | null;
 }
 
 /** 一报多（8.2.2）：一次提交最多几行；页面默认给几行 */

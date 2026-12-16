@@ -11,8 +11,9 @@
 import { itemCategoryKey, itemCategoryTabs, matchesItemSearch, type PriceTier } from '@shared/catalog';
 import type { BoardTechnician } from '@shared/clockroom';
 import type { ImageRef } from '@shared/requests';
-import { isLobbyBusinessType, type RoomCard, type RoomGuestLookup } from '@shared/room-center';
+import { isLobbyBusinessType, type RoomCard, type RoomGuestBooking, type RoomGuestLookup } from '@shared/room-center';
 import type { RoomWaitView } from '@shared/room-waits';
+import { bookingCallType } from '@shared/tech-bookings';
 import { gradeTier, type CallType, type TechnicianRules } from '@shared/technicians';
 import type { ServiceItem } from '@shared/types';
 import { bookingClash, notIdleText } from './roomDeskCrm';
@@ -56,6 +57,10 @@ export interface ArrangeRow {
   techId: number | null;
   /** 技师框里敲了还没选定的字（店主 2026-12-10：点钟敲工号回车）；没选定就出单会拦下，不悄悄按轮排 */
   techText: string;
+  /** 选定技师后的上钟方式（点钟 / 扩钟；未选技师时按轮排） */
+  callType?: 'designated' | 'call';
+  /** 关联的待派钟技师预约（店主 2026-12-16：一键套用后自动记扩钟并在出单时核销到店） */
+  booking?: RoomGuestBooking | null;
   roomKey: string | null;
   /** 选的是有人在用的多人间、确认过同房加人（店主 2026-12-12）：出单时按同房加人提交 */
   join: boolean;
@@ -78,6 +83,8 @@ export const blankRow = (id: string): ArrangeRow => ({
   tier: null,
   techId: null,
   techText: '',
+  callType: 'designated',
+  booking: null,
   roomKey: null,
   join: false,
   autoRoom: false,
@@ -111,6 +118,8 @@ export interface PlannedRow {
   overnight: boolean;
   /** 这一位自己填的开单员工号（去掉首尾空格）；空的提交时不带，服务端照这一批最下面的那一个 */
   sellerNo: string;
+  /** 关联的技师预约编号（出单时核销到店并写入钟单 booking_id） */
+  bookingId?: number;
 }
 
 export interface ArrangeEnv {
@@ -591,17 +600,23 @@ export function planArrange(rows: readonly ArrangeRow[], env: ArrangeEnv): { pla
     }
     let named: BoardTechnician | null = null;
     if (r.techId === null && r.techText.trim()) return say(row, `技师「${r.techText.trim()}」还没选定：在技师框里按回车选定，或清空按轮排`);
+    let resolvedCall: CallType = 'rotation';
     if (r.techId !== null) {
       named = env.techs.find((t) => t.id === r.techId) ?? null;
       if (!named) return say(row, '点的技师不在名册里了，请重新选');
       const why = cantServe(named, item, env.rules, dualTierFor(item, named, r.tier));
       if (why) return say(row, `${techLabel(named)}${why}，请换一位`);
+      const bookingCall = r.booking ? bookingCallType(r.booking.bookingType, r.booking.technicianId, named.id) : null;
+      resolvedCall = r.callType === 'call' || bookingCall === 'call' ? 'call' : 'designated';
       const busy = notIdleText(named);
-      if (busy && env.designatedIdleOnly) return say(row, `${techLabel(named)}现在${busy}：点钟只能选当班、空闲的技师，请改选或按轮钟`);
+      if (busy && env.designatedIdleOnly && resolvedCall !== 'call') return say(row, `${techLabel(named)}现在${busy}：点钟只能选当班、空闲的技师，请改选或按轮钟`);
       const twice = drafts.find((d) => d.named?.id === named!.id);
       if (twice) return say(row, `${techLabel(named)}已经在第 ${twice.row} 位点了：一位技师同一时间只接一位`);
     }
-    drafts.push({ row, r, guest: g, item, room, named, join: inUse });
+    if (r.booking && drafts.some((d) => d.r.booking?.id === r.booking!.id)) {
+      return say(row, `预约 ${r.booking.bookingNo} 已经给前面一位用上了：一张预约只能派一钟`);
+    }
+    drafts.push({ row, r: { ...r, callType: resolvedCall === 'call' ? 'call' : 'designated' }, guest: g, item, room, named, join: inUse });
   });
   if (problems.length > 0) return { plan: [], problems };
   // 轮钟：点了名的技师先拿走，其余按此刻的排位一个个派给空闲的（服务端照这个先后派）；
@@ -629,7 +644,7 @@ export function planArrange(rows: readonly ArrangeRow[], env: ArrangeEnv): { pla
       guest: d.guest.guest,
       item: d.item,
       tech,
-      callType: d.named ? 'designated' : 'rotation',
+      callType: d.named ? (d.r.callType === 'call' ? 'call' : 'designated') : 'rotation',
       awaitTech: !tech,
       room: d.room,
       join: d.join,
@@ -638,6 +653,7 @@ export function planArrange(rows: readonly ArrangeRow[], env: ArrangeEnv): { pla
       unit,
       overnight: d.r.overnight && !isLobbyBusinessType(d.room.businessType),
       sellerNo: d.r.seller.trim(),
+      ...(d.r.booking && d.named ? { bookingId: d.r.booking.id } : {}),
     });
   }
   return problems.length > 0 ? { plan: [], problems } : { plan, problems };
@@ -688,6 +704,8 @@ export interface SoloArrange {
   start: 'now' | 'later';
   /** 页面算的合计（分）；候排的也送 1 分以上，服务端照技师定价时再算 */
   expectedTotal: number;
+  /** 关联的技师预约编号（出单时自动核销到店并写入钟单 booking_id） */
+  bookingId?: number;
 }
 
 /**
@@ -708,6 +726,7 @@ export function soloArrangeBody(clientKey: string, o: SoloArrange) {
         ...(o.sendTier ? { tier: o.sendTier } : {}),
         ...(o.technicianId !== null ? { technicianId: o.technicianId } : { awaitTech: true }),
         callType: o.technicianId !== null ? o.callType : 'rotation',
+        ...(o.technicianId !== null && o.bookingId !== undefined ? { bookingId: o.bookingId } : {}),
         overnight: o.overnight,
         ...(o.join ? { join: true } : {}),
         ...(o.autoRoom && !o.join ? { autoRoom: true } : {}),

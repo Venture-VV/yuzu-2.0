@@ -25,6 +25,7 @@ import { idParam, parse, positiveCents } from '../lib/validate';
 import { PostInput, postChargesTx } from './frontdesk/bills';
 import { businessDate, hashRequest, runIdempotent, saveKey } from './frontdesk/common';
 import { assertRoomVersion, bumpRoomVersion, logRoomEvent } from './room-center-core';
+import { assertRoomCallTypeAllowed, lockBookingsForRoomTx, prepareRoomBookingTx } from './room-center-bookings';
 import { loadRoomCenterRules } from './room-center-fees';
 import { HOTEL_ELSEWHERE, openRooms, roomOf, runRoomOp } from './room-center-ops';
 import { assertNotFenced, lockOpKey } from '../lib/fences';
@@ -43,8 +44,10 @@ export const AddItemInput = z.object({
   tier: z.enum(PRICE_TIERS, '档次不正确').optional(),
   quantity: z.number().int().min(1).max(9).default(1),
   technicianId: z.number('请选择技师').int().positive('请选择技师'),
-  callType: z.enum(CALL_TYPES, '上钟方式应为点钟或轮钟'),
+  callType: z.enum(CALL_TYPES, '上钟方式应为轮钟、点钟或扩钟'),
   skipReason: z.string().trim().max(100).optional(),
+  /** 店主 2026-12-16：关联的技师预约（已到店或待使用） */
+  bookingId: z.number('预约编号不正确').int().positive().optional(),
   start: z.enum(['now', 'later']).default('now'),
   expectedTotal: positiveCents('本次合计'),
 });
@@ -60,6 +63,7 @@ export async function addRoomItem(deps: Deps, spaceId: number, raw: unknown, ctx
   await runIdempotent(deps, { key, opType: 'bill_post', requestHash }, async (tx) => {
     const at = ctx.at ?? new Date();
     const today = await businessDate(tx, deps, at);
+    const lockedBookings = await lockBookingsForRoomTx(tx, [input.bookingId]);
     const x = roomOf(await openRooms(tx, today, [spaceId]), spaceId);
     if (x.kind === 'hotel') throw unprocessable('ROOM_NOT_SERVICE', HOTEL_ELSEWHERE);
     const guest = x.room.guests.find((g) => Number(g.visit.id) === input.visitId && g.registration !== null);
@@ -68,6 +72,22 @@ export async function addRoomItem(deps: Deps, spaceId: number, raw: unknown, ctx
     // 休息的登记（8.3.57 FL5，房11）就地加项目：加出来的钟补到这张登记单上（只能从空补一次）
     const reg = guest.registration!;
     if (reg.sessionId === null && reg.kind !== 'rest') throw conflict('AWAITING_TECH', `手牌 ${guest.visit.tagCode} 还在候排，请先补排技师再加项目`);
+    const canDispatch = can(ctx.actor, 'technician.dispatch');
+    const booking =
+      input.bookingId !== undefined
+        ? await prepareRoomBookingTx(tx, {
+            bookingId: input.bookingId,
+            locked: lockedBookings,
+            visitId: input.visitId,
+            tagCode: guest.visit.tagCode,
+            technicianId: input.technicianId,
+            callType: input.callType,
+            canDispatch,
+            actorId: ctx.actor.id,
+            at,
+            ip: ctx.ip,
+          })
+        : (assertRoomCallTypeAllowed({ callType: input.callType, technicianId: input.technicianId, booking: null, canDispatch }), null);
     const posted = await postChargesTx(
       tx,
       deps,
@@ -80,7 +100,17 @@ export async function addRoomItem(deps: Deps, spaceId: number, raw: unknown, ctx
       { key, requestHash, backfill: null },
       ctx,
       // 8.2.37 5.2：到房核对开着时，加的这一钟也要技师到房核对手牌才开始计时
-      { session: { dispatch: { startNow: input.start === 'now', skipReason: input.skipReason, spaceId, tagCheck: (await loadRoomCenterRules(tx)).tagCheck } } },
+      {
+        session: {
+          dispatch: {
+            startNow: input.start === 'now',
+            skipReason: input.skipReason,
+            spaceId,
+            tagCheck: (await loadRoomCenterRules(tx)).tagCheck,
+            ...(input.bookingId === undefined ? {} : { bookingId: input.bookingId }),
+          },
+        },
+      },
     );
     const line = posted.lines[0]!;
     const [s] = await tx<{ id: number; sessionNo: string; techNo: string; techName: string }[]>`
@@ -92,7 +122,15 @@ export async function addRoomItem(deps: Deps, spaceId: number, raw: unknown, ctx
       if (!filled) throw conflict('REGISTRATION_CHANGED', `手牌 ${guest.visit.tagCode} 的登记刚刚变了，请刷新后重试`);
     }
     await bumpRoomVersion(tx, [spaceId], ctx.actor.id, at);
-    const detail = { room: x.label, tag: guest.visit.tagCode, item: line.name, technician: `${s.techNo} 号 ${s.techName}`, amount: posted.total, sessionNo: s.sessionNo };
+    const detail = {
+      room: x.label,
+      tag: guest.visit.tagCode,
+      item: line.name,
+      technician: `${s.techNo} 号 ${s.techName}`,
+      amount: posted.total,
+      sessionNo: s.sessionNo,
+      ...(booking ? { bookingNo: booking.bookingNo } : {}),
+    };
     await logRoomEvent(tx, { spaceId, kind: 'add_item', registrationId: Number(reg.id), detail, staffId: ctx.actor.id, at });
     await writeAudit(tx, { staffId: ctx.actor.id, action: 'room_center_add_item', targetType: 'space', targetId: spaceId, detail, ip: ctx.ip, businessDate: today });
     return input.visitId;
