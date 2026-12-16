@@ -5,6 +5,7 @@
 //   · 只新建与更新（楼层、区域、名称、启用），不删；位置号在台账里已经是别的业态（房间、别的台位）的那一行报错；
 //   · 带操作编号（业务类型沿用 space_import），记一条导入记录（方式记「覆盖」，文件名前面加「娱乐设备：」）；
 //   · 提交以后对一遍价目表「娱乐价格」同名那一行，设台位的计费（leisure.ts 的 syncLeisureTables，只看这份文件里的业态，TZ12）。
+// 《台位与价格》（2g，FJ25、FJ49，table-price-sheet.ts）走同一条：一个台位号展开成这里的一台，收费在同一个事务、规则设置的锁之内写进开单即占用的规则。
 // 加锁（docs/LOCKING.md 第 5 节）：操作编号 → 规则设置的锁（与休闲娱乐「按价目表一键建」、开单即占用规则的保存同一把）→
 // 台账咨询锁 → 房型咨询锁（新设成台位的业态核对不在房型里）→ 要改的空间 id 升序 FOR UPDATE → 建区域、插入新台位。
 
@@ -12,7 +13,8 @@ import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { can } from '@shared/permissions';
-import { hasLetterO, parseDeviceList, type DeviceImportResult, type DevicePreview, type DevicePreviewRow } from '@shared/space-import';
+import { floorNumberOf, hasLetterO, parseDeviceList, type DeviceImportResult, type DevicePreview, type DevicePreviewRow, type DeviceRow, type SpaceImportIssue } from '@shared/space-import';
+import { parseTablePriceSheet, type TableFeePreview } from '@shared/table-price-sheet';
 import type { Db } from '../db';
 import { guardAny } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
@@ -29,6 +31,7 @@ import { parse } from '../lib/validate';
 import { erpOpAbandoned } from './erp-ops';
 import { leisurePlan, syncLeisureTables } from './leisure';
 import { readSpaceSheet } from './space-import';
+import { planTableFees, type TableFeeChange, type TableFeePlan } from './table-price-sheet';
 import {
   ZoneChoiceInput,
   createChosenZones,
@@ -85,11 +88,16 @@ interface DevicePlan extends DevicePreview {
   newTypes: string[];
   /** 有问题、没算进来的行（跳过有问题的行时只跳这几行；没有行号的整份问题记在第 1 行之前的 0） */
   dropped: Set<number>;
+  /** 《台位与价格》照表改的收费（《娱乐设备》为空） */
+  fees: TableFeeChange[];
+  /** 《台位与价格》表里写了收费的台位类型（这几种导入以后不再跟价目表对一遍） */
+  feeTypes: Set<string>;
 }
 
+type ParsedDevices = { rows: DeviceRow[]; issues: SpaceImportIssue[] };
+
 /** 按这家店此刻的台账算一遍（预览与导入共用；导入时在锁里算）。choices 为 undefined 是预览 */
-async function planDevices(db: Db, sheet: Sheet, fileName: string, actor: Actor, choices: ZoneChoices | undefined): Promise<DevicePlan> {
-  const parsed = parseDeviceList(sheet.header, sheet.rows);
+async function planDevices(db: Db, parsed: ParsedDevices, sha256: string, fileName: string, actor: Actor, choices: ZoneChoices | undefined, tables = false): Promise<DevicePlan> {
   const issues = [...parsed.issues];
   const dropped = new Set(parsed.issues.filter((i) => parsed.rows.length > 0 || i.row > 1).map((i) => i.row));
   const drop = (row: number, message: string) => {
@@ -191,13 +199,13 @@ async function planDevices(db: Db, sheet: Sheet, fileName: string, actor: Actor,
   const withO = lines.filter((l) => hasLetterO(l.code)).map((l) => l.code);
   if (withO.length) notices.push(`位置号里有字母 O：${withO.join('、')}——是不是想写数字 0？照表里的原样建，要改先改表`);
   const unpriced = typeNames.filter((t) => !priced.has(t));
-  if (unpriced.length)
+  if (unpriced.length && !tables)
     notices.push(
       `价目表「娱乐价格」里没有${unpriced.map((t) => `「${t}」`).join('')}这一行：台位照建，计费不设（开台不收台费）。设备类型与价目表这一行写成同一个名字就对上了${priced.size ? `（价目表里有：${[...priced].join('、')}）` : ''}`,
     );
   return {
     fileName,
-    fileSha256: sheet.sha256,
+    fileSha256: sha256,
     rows,
     types: typeNames.map((t) => ({ name: t, count: lines.filter((l) => l.type === t).length, isTable: tableTypes.has(t), priced: priced.has(t) })),
     zones: zoneGroups,
@@ -214,13 +222,68 @@ async function planDevices(db: Db, sheet: Sheet, fileName: string, actor: Actor,
     targetOf,
     newTypes: typeNames.filter((t) => !tableTypes.has(t)),
     dropped,
+    fees: [],
+    feeTypes: new Set(),
   };
+}
+
+/**
+ * 《台位与价格》：一个台位号展开成《娱乐设备》的一台，建台位照上面；收费照表算（在锁里调用时在规则设置的锁之内）。
+ * 表里一行是一个整体，有问题的那一行整行不写（台位、收费都不写），区域分组、要选的区域里也没有它：
+ *   先核对收费、去掉收费有问题的行；再不带区域选择算一遍台位，一行里有一个台位号写不了（已是别的业态、房型里的房间……）的，
+ *   这一行的台位号全部去掉、问题照记；剩下的照选的区域算（导入时）
+ */
+async function planTablePrices(db: Db, sheet: Sheet, fileName: string, actor: Actor, choices: ZoneChoices | undefined): Promise<DevicePlan> {
+  const parsed = parseTablePriceSheet(sheet.header, sheet.rows);
+  const f = await planTableFees(db, parsed.fees, await loadUsageRules(db), actor);
+  const issues: SpaceImportIssue[] = [...parsed.issues, ...f.issues];
+  const bad = new Set(f.issues.map((i) => i.row));
+  const devicesOf = (): DeviceRow[] =>
+    parsed.lines
+      .filter((l) => !bad.has(l.row))
+      .flatMap((l) => l.codes.map((code) => ({ row: l.row, code, type: l.type, area: l.area, floorNo: floorNumberOf(l.area), name: null, nameEn: null, note: null })));
+  // 每一轮至少去掉一行，行数有限
+  for (;;) {
+    const probe = await planDevices(db, { rows: devicesOf(), issues }, sheet.sha256, fileName, actor, undefined, true);
+    const partial = new Set(probe.lines.filter((l) => probe.dropped.has(l.row)).map((l) => l.row));
+    if (partial.size === 0) {
+      if (choices === undefined) return finishTablePlan(probe, f, parsed.fees);
+      break;
+    }
+    issues.push(...probe.issues.filter((i) => partial.has(i.row) && !issues.includes(i)));
+    for (const r of partial) bad.add(r);
+  }
+  return finishTablePlan(await planDevices(db, { rows: devicesOf(), issues }, sheet.sha256, fileName, actor, choices, true), f, parsed.fees);
+}
+
+/** 《台位与价格》的计划补上收费：台位那边有问题的行，它写的收费也不改 */
+function finishTablePlan(p: DevicePlan, f: TableFeePlan, fees: readonly { type: string }[]): DevicePlan {
+  p.issues.sort((a, b) => a.row - b.row);
+  p.fees = f.changes.filter((x) => !p.dropped.has(x.row));
+  p.notices.push(...f.notices);
+  p.feeTypes = new Set(fees.map((x) => x.type));
+  return p;
 }
 
 /** 预览（只读）：页面上「房间 → 导入导出」选了《娱乐设备》 */
 export async function previewDevices(db: Db, sheet: Sheet, fileName: string, actor: Actor): Promise<DevicePreview> {
-  const { lines: _l, had: _h, targetOf: _t, newTypes: _n, dropped: _d, ...preview } = await planDevices(db, sheet, fileName, actor, undefined);
+  const {
+    lines: _l,
+    had: _h,
+    targetOf: _t,
+    newTypes: _n,
+    dropped: _d,
+    fees: _f,
+    feeTypes: _ft,
+    ...preview
+  } = await planDevices(db, parseDeviceList(sheet.header, sheet.rows), sheet.sha256, fileName, actor, undefined);
   return preview;
+}
+
+/** 预览（只读）：《台位与价格》——台位照《娱乐设备》那样预览，另列每种台位的收费改成什么 */
+export async function previewTablePrices(db: Db, sheet: Sheet, fileName: string, actor: Actor): Promise<{ devices: DevicePreview; fees: TableFeePreview[] }> {
+  const { lines: _l, had: _h, targetOf: _t, newTypes: _n, dropped: _d, fees, feeTypes: _ft, ...preview } = await planTablePrices(db, sheet, fileName, actor, undefined);
+  return { devices: preview, fees: fees.map(({ next: _x, ...f }) => f) };
 }
 
 export async function applyDeviceImport(deps: Deps, raw: unknown, actor: Actor, ip?: string): Promise<DeviceImportResult> {
@@ -228,20 +291,22 @@ export async function applyDeviceImport(deps: Deps, raw: unknown, actor: Actor, 
   if (f.storeId !== undefined && f.storeId !== currentStoreId()) throw conflict('STORE_MISMATCH', '这次导入是在另一家门店提交的：请切回原来的门店再查回或重提');
   const requestHash = hashRequest({ ...f, clientKey: undefined });
   const { sheet, kind } = readSpaceSheet(f);
-  if (kind !== 'devices') throw unprocessable('IMPORT_KIND', '这不是《娱乐设备》：请重新选择文件、预览以后再导入');
+  if (kind !== 'devices' && kind !== 'tablePrices') throw unprocessable('IMPORT_KIND', '这不是《娱乐设备》或《台位与价格》：请重新选择文件、预览以后再导入');
+  const tables = kind === 'tablePrices';
+  const label = tables ? '台位与价格' : '娱乐设备';
   const r = await deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
     await lockOpKey(tx, f.clientKey);
     const [seen] = await tx<{ opType: string; requestHash: string; refId: number }[]>`SELECT op_type, request_hash, ref_id FROM idempotency_keys WHERE key = ${f.clientKey}`;
     if (seen) {
       if (seen.opType !== 'space_import' || seen.requestHash !== requestHash) throw conflict('IDEMPOTENCY_CONFLICT', '该操作编号已用于另一次导入，请刷新页面后重新选择文件');
-      return { importId: Number(seen.refId), replayed: true, created: [], updated: [], newTypes: [], types: [] };
+      return { importId: Number(seen.refId), replayed: true, created: [], updated: [], newTypes: [], types: [], fees: [] as string[] };
     }
     await assertNotFenced(tx, f.clientKey, 'space_import', erpOpAbandoned);
     // 规则设置的锁在台账锁之前（与「按价目表一键建」同一个顺序）
     await lockSettings(tx);
     await lockLedger(tx);
-    const p = await planDevices(tx, sheet, f.fileName, actor, f.zones);
+    const p = tables ? await planTablePrices(tx, sheet, f.fileName, actor, f.zones) : await planDevices(tx, parseDeviceList(sheet.header, sheet.rows), sheet.sha256, f.fileName, actor, f.zones);
     const blocking = f.skipInvalid ? p.issues.filter((i) => !p.dropped.has(i.row)) : p.issues;
     if (blocking.length) {
       throw unprocessable(
@@ -254,18 +319,31 @@ export async function applyDeviceImport(deps: Deps, raw: unknown, actor: Actor, 
       );
     }
     if (p.lines.length === 0) throw unprocessable('IMPORT_NOTHING_NEW', '没有要写的：每一行都有问题');
-    // 新设成台位的业态：核对不在房型里（拿房型锁），写进开单即占用的规则
+    // 新设成台位的业态：核对不在房型里（拿房型锁），写进开单即占用的规则；《台位与价格》改的收费一起写（同一次、同一条操作记录）
     const newTypes = p.newTypes.filter((t) => p.lines.some((l) => l.type === t));
-    if (newTypes.length) {
-      await assertNewTableTypes(tx, newTypes);
+    const feeChanges = p.fees.filter((x) => x.changed && p.lines.some((l) => l.type === x.type));
+    if (newTypes.length || feeChanges.length) {
+      if (newTypes.length) await assertNewTableTypes(tx, newTypes);
       const before = await loadUsageRules(tx);
+      const pricing = { ...before.pricing };
+      for (const x of feeChanges) {
+        if (x.next) pricing[x.type] = x.next;
+        else delete pricing[x.type];
+      }
       const after = {
         ...before,
         businessTypes: [...before.businessTypes, ...newTypes.filter((t) => !before.businessTypes.includes(t))],
+        pricing,
         leisureTypes: [...(before.leisureTypes ?? []), ...newTypes.filter((t) => !(before.leisureTypes ?? []).includes(t))],
       };
       await upsertSetting(tx, 'usage_rules', after, actor.id);
-      await writeAudit(tx, { staffId: actor.id, action: 'settings_updated', targetType: 'settings', detail: { key: 'usage_rules', before, after, source: 'space_device_import' }, ip });
+      await writeAudit(tx, {
+        staffId: actor.id,
+        action: 'settings_updated',
+        targetType: 'settings',
+        detail: { key: 'usage_rules', before, after, source: tables ? 'table_price_sheet' : 'space_device_import' },
+        ip,
+      });
     }
     // 要改的已有空间按 id 升序锁住，锁住以后照锁住时的样子写
     const changed = p.rows.filter((x) => x.state === 'updated');
@@ -293,7 +371,7 @@ export async function applyDeviceImport(deps: Deps, raw: unknown, actor: Actor, 
       if (!x) {
         await tx`
           INSERT INTO spaces (code, floor_id, zone_id, business_type, capacity, display_name, name_en, note, sellable, verify_status, verified_by, verified_at, created_by)
-          VALUES (${l.code}, ${l.floor.id}, ${zoneOf(l, null)}, ${l.type}, 1, ${row.name}, ${l.nameEn ?? ''}, ${l.note ?? `空间台账导入《娱乐设备》「${f.fileName}」`.slice(0, 200)},
+          VALUES (${l.code}, ${l.floor.id}, ${zoneOf(l, null)}, ${l.type}, 1, ${row.name}, ${l.nameEn ?? ''}, ${l.note ?? `空间台账导入《${label}》「${f.fileName}」`.slice(0, 200)},
                   true, 'confirmed', ${actor.id}, now(), ${actor.id})`;
         created.push(l.code);
       } else if (row.state === 'updated') {
@@ -308,7 +386,7 @@ export async function applyDeviceImport(deps: Deps, raw: unknown, actor: Actor, 
     const types = [...new Set(p.lines.map((l) => l.type))];
     const [imp] = await tx<{ id: number }[]>`
       INSERT INTO room_type_imports (mode, file_name, file_sha256, type_count, created_types, unchanged_types, created_rooms, updated_rooms, skipped_types, client_key, request_hash, created_by)
-      VALUES ('overlay', ${`娱乐设备：${f.fileName}`.slice(0, 200)}, ${createHash('sha256').update(p.fileSha256).digest('hex')}, ${types.length}, ${newTypes.length},
+      VALUES ('overlay', ${`${label}：${f.fileName}`.slice(0, 200)}, ${createHash('sha256').update(p.fileSha256).digest('hex')}, ${types.length}, ${newTypes.length},
               ${types.length - newTypes.length}, ${created.length}, ${updated.length}, ${skipped}, ${f.clientKey}, ${requestHash}, ${actor.id})
       RETURNING id`;
     const importId = Number(imp!.id);
@@ -319,16 +397,19 @@ export async function applyDeviceImport(deps: Deps, raw: unknown, actor: Actor, 
       targetType: 'room_type_import',
       targetId: importId,
       detail: {
-        summary: `导入娱乐设备「${f.fileName}」：新建台位 ${created.length}、更新 ${updated.length}${newTypes.length ? `，设成台位 ${newTypes.join('、')}` : ''}${skipped.length ? `；没写入：${skipped.join('、')}` : ''}`,
+        summary: `导入${label}「${f.fileName}」：新建台位 ${created.length}、更新 ${updated.length}${newTypes.length ? `，设成台位 ${newTypes.join('、')}` : ''}${feeChanges.length ? `，改收费 ${feeChanges.map((x) => x.type).join('、')}` : ''}${skipped.length ? `；没写入：${skipped.join('、')}` : ''}`,
         fileName: f.fileName,
         created,
         updated,
         newTypes,
+        fees: feeChanges.map((x) => ({ type: x.type, before: x.before, after: x.after })),
         skipped,
       },
       ip,
     });
-    return { importId, replayed: false, created, updated, newTypes, types };
+    // 《娱乐设备》导入以后对一遍价目表；《台位与价格》只给这次新设成台位、表里没写收费的对（写了的以表为准）
+    const follow = tables ? newTypes.filter((t) => !p.feeTypes.has(t)) : types;
+    return { importId, replayed: false, created, updated, newTypes, types: follow, fees: feeChanges.map((x) => x.type) };
   });
   let pricing: DeviceImportResult['pricing'] = null;
   if (!r.replayed && r.types.length) {
@@ -339,7 +420,7 @@ export async function applyDeviceImport(deps: Deps, raw: unknown, actor: Actor, 
       pricing = { types: [], blocked: [{ name: '台位计费', reason: `没跟着价目表设（${e instanceof AppError ? e.message : '服务器出错'}）：到休闲娱乐的台位里核对` }] };
     }
   }
-  return { importId: r.importId, replayed: r.replayed, created: r.created, updated: r.updated, newTypes: r.newTypes, pricing };
+  return { importId: r.importId, replayed: r.replayed, created: r.created, updated: r.updated, newTypes: r.newTypes, pricing, ...(tables ? { fees: r.fees } : {}) };
 }
 
 export function registerDeviceImportRoutes(app: FastifyInstance, deps: Deps) {

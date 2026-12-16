@@ -47,7 +47,7 @@ import { loadRoomRules } from './rooms';
 import { loadRoomCenterRules } from './room-center-fees';
 import { applyTabChoices, tabGroupsOf, tabOptionsOf, type TabChoices } from './space-import-tabs';
 import { createChosenZones, loadFloorsZones, newZoneKey, nextZoneOf, resolveArea, zoneGroupsOf, zoneTargetsOf, type FloorRow, type ZoneChoices } from './space-import-zones';
-import { previewDevices, registerDeviceImportRoutes } from './space-device-import';
+import { previewDevices, previewTablePrices, registerDeviceImportRoutes } from './space-device-import';
 import { placeImportedHotelRooms, planRoomPrices } from './room-price-sheet';
 
 const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -71,7 +71,11 @@ export function readSpaceSheet(f: { csv?: string; xlsxBase64?: string }): { shee
   if (spaceImportKindOf(sheet.header) === null && isTableListHeader(sheet.header))
     throw unprocessable('IMPORT_KIND_TABLES', '这是《桌台列表》：桌台在「餐饮 → 桌台」点「批量导入」导（下载模板、预览、两种写入方式都在那里），空间台账只导房间与娱乐设备');
   const kind = spaceImportKindOf(sheet.header) ?? (isLedgerHeader(sheet.header) ? 'ledger' : null);
-  if (!kind) throw unprocessable('IMPORT_KIND', '认不出是哪一张表：请用「导出《房间与房价》」那一份，或「下载模版」的《房间列表》、《娱乐设备》（第一行填写须知、第二行表头），也认八列的房型台账');
+  if (!kind)
+    throw unprocessable(
+      'IMPORT_KIND',
+      '认不出是哪一张表：请用「导出《房间与房价》」「导出《台位与价格》」那一份，或「下载模版」的《房间列表》、《娱乐设备》（第一行填写须知、第二行表头），也认八列的房型台账',
+    );
   return { sheet, kind };
 }
 
@@ -256,7 +260,7 @@ async function planAny(db: Db, f: { csv?: string; xlsxBase64?: string }, choices
   if (kind === 'ledger') return planLedger(db, f);
   if (kind === 'prices') return planRoomPrices(db, sheet);
   if (kind === 'rooms') return planRoomList(db, sheet, choices);
-  throw unprocessable('IMPORT_KIND', '这是《娱乐设备》，不是房间：请重新选择文件、预览以后再导入');
+  throw unprocessable('IMPORT_KIND', `这是《${kind === 'tablePrices' ? '台位与价格' : '娱乐设备'}》，不是房间：请重新选择文件、预览以后再导入`);
 }
 
 export async function previewSpaceImport(deps: Deps, raw: unknown, actor: Actor): Promise<SpaceImportPreview> {
@@ -264,6 +268,7 @@ export async function previewSpaceImport(deps: Deps, raw: unknown, actor: Actor)
   const { sheet, kind } = readSpaceSheet(f);
   if (kind === 'ledger') return { kind, rooms: await previewOfPlan(deps, await planLedger(deps.sql, f), f.fileName) };
   if (kind === 'devices') return { kind, devices: await previewDevices(deps.sql, sheet, f.fileName, actor) };
+  if (kind === 'tablePrices') return { kind, ...(await previewTablePrices(deps.sql, sheet, f.fileName, actor)) };
   if (kind === 'prices') {
     const p = await planRoomPrices(deps.sql, sheet);
     return { kind, rooms: await previewOfPlan(deps, p, f.fileName), notices: p.notices };
