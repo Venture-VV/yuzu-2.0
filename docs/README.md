@@ -196,6 +196,7 @@
 - [`SUPPLIER_SETTLEMENT.md`](SUPPLIER_SETTLEMENT.md)：供应商结算与库存采购收尾（v0.7.12，RQ-002 第二步）
 - [`TECHNICIANS_V8115.md`](TECHNICIANS_V8115.md)：8.1.16 技师：钟房搜索与筛选、排位播报、技师管理
 - [`TECH_1213.md`](TECH_1213.md)：技师需求汇总 · 功能优化 1（12.13）
+- [`TECH_1216.md`](TECH_1216.md)：技师板块优化方案：钟房看板、候钟大屏、对客照片墙（店主 2026-12-16）
 - [`TECH_COMMISSION_1208.md`](TECH_COMMISSION_1208.md)：汤崎技师项目与提成同步（12.08）：等级两档、分钟单价提成、泡池准备期、项目时长与分类快捷键
 - [`TECH_DEPT_1208.md`](TECH_DEPT_1208.md)：技师部前端需求汇总（12.08）：验收单
 - [`TECH_MOBILE.md`](TECH_MOBILE.md)：技师手机端（WCP 应用工作台 + 汤崎 OA 小程序）
