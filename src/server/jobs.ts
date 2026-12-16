@@ -225,10 +225,11 @@ export async function runMinuteJobs(deps: { sql: Sql; config: AppConfig }, log: 
     const n = await sweepPrepOverdue({ sql, config }, now);
     if (n > 0) log.info(`泡池准备超时：处理 ${n} 张钟单`);
   });
-  // 技师手机端派单接钟超时（2026-12-15 需求 3）：5 分钟未接单自动倒牌；接单 10 分钟未在对应终端起钟标红告警并写钟房日志
+  // 技师派单超时（2026-12-15 需求 3；技师板块第 3 批）：接单超时轮钟单改派、点钟扩钟只提醒；起钟超时提醒并每隔几分钟再提醒（时限在后台「钟房提醒」）
   await step('技师手机端派单接钟超时', '技师手机端派单接钟超时扫检失败，下一分钟重试', async () => {
     const r = await sweepMobileDispatchTimeouts({ sql, config }, now);
-    if (r.expired || r.startOverdue) log.info(`技师手机端派单超时：自动倒牌 ${r.expired} 人、接单 10 分钟未起钟告警 ${r.startOverdue} 单`);
+    if (r.expired || r.reassigned || r.startOverdue || r.startRepeats)
+      log.info(`技师派单超时：接单超时改派 ${r.reassigned} 单、倒牌 ${r.expired} 人；起钟超时 ${r.startOverdue} 单、再提醒 ${r.startRepeats} 次`);
   });
   // 排队等房（1206-05）：空出来的房间按排队先后留给项目对得上的客人；客人离店的从队里拿掉；留着的房间不空了放回排队
   await step('排队等房', '排队等房没留完，下一分钟重试', async () => {

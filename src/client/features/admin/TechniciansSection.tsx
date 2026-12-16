@@ -20,6 +20,7 @@ import {
 } from '@shared/technicians';
 import { api, errorMessage } from '../../lib/api';
 import { ClockroomRulesCard, CommissionCard } from './ClockroomCards';
+import { ClockroomAlertsCard } from './ClockroomAlertsCard';
 import { TechnicianImportCard } from './TechnicianImportCard';
 import { qk, useCatalog } from '../../lib/queries';
 import { useCan } from '../../lib/session';
@@ -48,6 +49,7 @@ export function TechniciansSection() {
       <SubPane tab="rules" className="space-y-5">
         <RulesCard />
         <ClockroomRulesCard />
+        <ClockroomAlertsCard />
         {(can('settings.manage') || can('report.commission')) && <CommissionCard />}
       </SubPane>
       <SubPane tab="roster" className="space-y-5">
