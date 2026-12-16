@@ -1,51 +1,81 @@
-// 技师管理 · 提成绩效（店主 2026-12-13 第一份技师需求第 3 条，docs/TECH_1213.md 第 4 节）：只有「技师提成绩效」的人看得到。
+// 技师管理 · 提成绩效（店主 2026-12-13 第一份技师需求第 3 条，docs/TECH_1213.md 第 4 节；店主 2026-12-16 确认方案 A 双口径）：只有「技师提成绩效」的人看得到。
 // 技师与名册一致（在职的全列，离职的有业绩才列），按岗位（技师类型）分段、每段小计；提成按后台「技师提成」的规则，按板块分列。
+// 双口径：默认「含已下钟待结账」（实时同步刚下钟未结账的预计提成），可切换「仅已结账」（严格财务对账口径）；每 15 秒自动同步，切回页签即刷新。
 // 时段：今天、昨天、本周、本月、上月、自定义；搜姓名、工号、花名、拼音首字母；勾选一位或几位导出（不勾导出全部），导出记审计。
 
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Download, Search } from 'lucide-react';
+import { Download, RefreshCw, Search } from 'lucide-react';
 import { formatYuan } from '@shared/money';
 import { normalizeQuery } from '@shared/pinyin-initials';
 import { matchesTechnician } from '@shared/technician-admin';
 import {
+  displayPerformance,
   groupByKind,
   PERFORMANCE_PRESETS,
+  PERFORMANCE_SCOPES,
   presetRange,
   sumPerformance,
+  type PerformanceDisplayTotals,
   type PerformancePreset,
+  type PerformanceScope,
   type PerformanceTotals,
   type TechPerformance,
   type TechPerformanceRow,
 } from '@shared/technician-performance';
 import { api } from '../../lib/api';
-import { useSession } from '../../lib/session';
-import { downloadUrl } from '../../lib/utils';
+import { useLivePoll } from '../../lib/livePoll';
+import { REVENUE_REFRESH_MS, useBusinessToday } from '../../lib/revenue';
+import { cn, downloadUrl } from '../../lib/utils';
 import { DataTable, type DataColumn } from '../../components/DataTable';
 import { EmptyState } from '../../components/EmptyState';
 import { LoadFailed } from '../../components/LoadFailed';
+import { useActiveSubTab } from '../../components/SubNav';
 import { Badge, Button, Card, Input, Segmented, Skeleton } from '../../components/ui';
 
 type Range = PerformancePreset | 'custom';
 
 export function PerformanceTab() {
-  const session = useSession();
+  const today = useBusinessToday();
+  const activeTab = useActiveSubTab();
+  const shown = activeTab === null || activeTab === 'performance';
   const [range, setRange] = useState<Range>('month');
-  const [custom, setCustom] = useState(() => presetRange('month', session.today));
+  const [scope, setScope] = useState<PerformanceScope>('live');
+  const [custom, setCustom] = useState(() => presetRange('month', today));
   const [text, setText] = useState('');
   const [picked, setPicked] = useState<ReadonlySet<number>>(new Set());
-  const { from, to } = range === 'custom' ? custom : presetRange(range, session.today);
-  const bad = !from || !to || from > to || to > session.today;
+  const { from, to } = range === 'custom' ? custom : presetRange(range, today);
+  const bad = !from || !to || from > to || to > today;
   const q = useQuery({
     queryKey: ['technician-admin', 'performance', from, to],
     queryFn: () => api.get<TechPerformance>(`/api/technician-admin/performance?from=${from}&to=${to}`),
     enabled: !bad,
   });
+  const { refetch } = q;
+  const live = shown && !bad;
+  // 停留在提成绩效页签时每 15 秒自动同步（与营业额页面同周期），切走页签不发请求
+  useLivePoll(
+    async () => {
+      if (live) await refetch({ cancelRefetch: false });
+    },
+    [live, refetch, from, to],
+    { intervalMs: REVENUE_REFRESH_MS, delayMs: REVENUE_REFRESH_MS },
+  );
+  // SubPane 切页签不卸载：从别的页签切回提成绩效时立刻拉取最新数据
+  const wasShown = useRef(shown);
+  useEffect(() => {
+    if (shown && !wasShown.current && !bad) void refetch({ cancelRefetch: false });
+    wasShown.current = shown;
+  }, [shown, bad, refetch]);
+
   const p = q.data;
+  const includeUnsettled = scope === 'live';
   const query = normalizeQuery(text);
   const rows = p ? p.rows.filter((r) => matchesTechnician(query, r)) : [];
   const groups = p ? groupByKind(rows, p.kinds) : [];
   const total = sumPerformance(rows);
+  const shownTotal = displayPerformance(total, includeUnsettled);
+  const hasUnsettled = total.unsettled.clocks > 0 || total.unsettled.commission !== 0;
   const chosen = p ? p.rows.filter((r) => picked.has(r.technicianId)) : [];
   const exportQuery = new URLSearchParams({ from, to, ...(chosen.length ? { ids: chosen.map((r) => r.technicianId).join(',') } : {}) }).toString();
   const toggle = (ids: number[], on: boolean) => {
@@ -69,27 +99,22 @@ export function PerformanceTab() {
           }}
           options={[...PERFORMANCE_PRESETS.map((x) => ({ value: x.key as Range, label: x.label })), { value: 'custom' as Range, label: '自定义' }]}
         />
+        <div data-testid="perf-scope">
+          <Segmented ariaLabel="统计口径" value={scope} onChange={setScope} options={PERFORMANCE_SCOPES.map((x) => ({ value: x.key as PerformanceScope, label: x.label }))} />
+        </div>
         {range === 'custom' && (
           <span className="flex items-center gap-1.5 text-[13px] text-ink-2">
             <Input
               type="date"
               value={custom.from}
-              max={session.today}
+              max={today}
               onChange={(e) => setCustom({ ...custom, from: e.target.value })}
               className="h-10 w-[150px]"
               aria-label="开始日期"
               data-testid="perf-from"
             />
             至
-            <Input
-              type="date"
-              value={custom.to}
-              max={session.today}
-              onChange={(e) => setCustom({ ...custom, to: e.target.value })}
-              className="h-10 w-[150px]"
-              aria-label="结束日期"
-              data-testid="perf-to"
-            />
+            <Input type="date" value={custom.to} max={today} onChange={(e) => setCustom({ ...custom, to: e.target.value })} className="h-10 w-[150px]" aria-label="结束日期" data-testid="perf-to" />
           </span>
         )}
         <div className="relative min-w-0 flex-1 basis-52">
@@ -107,6 +132,15 @@ export function PerformanceTab() {
         </div>
         <Button
           variant="secondary"
+          icon={<RefreshCw className={cn('size-4', q.isFetching && 'animate-spin')} />}
+          disabled={bad || q.isFetching}
+          onClick={() => void q.refetch()}
+          data-testid="perf-refresh"
+        >
+          刷新
+        </Button>
+        <Button
+          variant="secondary"
           icon={<Download className="size-4" />}
           disabled={bad || !p}
           onClick={() => downloadUrl(`/api/technician-admin/performance.csv?${exportQuery}`)}
@@ -116,7 +150,10 @@ export function PerformanceTab() {
         </Button>
       </div>
       <p className="mt-2 text-[12.5px] text-ink-3">
-        {from === to ? from : `${from} 至 ${to}`} · 结账时刻的提成规则（后台「技师提成」），反结账的冲回；扩钟待确认的按建议金额算进合计
+        {from === to ? from : `${from} 至 ${to}`} ·{' '}
+        {includeUnsettled
+          ? '含已下钟待结账（按当前提成规则与实际分钟实时估算），结账后自动转入已结账；导出表已结账列为正式对账口径、末尾附待结账预计列 · 每 15 秒自动同步'
+          : '仅已结账（结账时刻的提成规则，反结账冲回；扩钟待确认按建议金额算进合计）· 每 15 秒自动同步'}
         {bad && <span className="ml-2 font-semibold text-clay">起止日期不对（开始不能晚于结束，结束不能晚于今天）</span>}
       </p>
       {bad ? null : q.isPending ? (
@@ -127,22 +164,32 @@ export function PerformanceTab() {
         <EmptyState art="search" title={p.rows.length ? '没有符合条件的技师' : '还没有技师'} description={p.rows.length ? '换个搜索词试试。' : '在「技师名册」里新建技师。'} />
       ) : (
         <>
-          <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-[13px] text-ink-2" data-testid="perf-summary">
+          <div className="mt-3 flex flex-wrap items-baseline gap-x-6 gap-y-1 text-[13px] text-ink-2" data-testid="perf-summary">
             <span>
-              提成合计 <b className="num text-[18px] text-ink">{formatYuan(total.commission)}</b>
+              提成合计 <b className="num text-[18px] text-ink">{formatYuan(shownTotal.commission)}</b>
+            </span>
+            {hasUnsettled && includeUnsettled && (
+              <span className="text-lake" data-testid="perf-unsettled-summary">
+                已结账 {formatYuan(total.commission)} · 已下钟待结账（预计）{formatYuan(total.unsettled.commission)}（{total.unsettled.clocks} 钟）
+              </span>
+            )}
+            {hasUnsettled && !includeUnsettled && (
+              <span className="text-ink-3" data-testid="perf-unsettled-summary">
+                另有已下钟待结账 {total.unsettled.clocks} 钟（预计 {formatYuan(total.unsettled.commission)}）未计入
+              </span>
+            )}
+            <span>
+              上钟 <b className="num text-[16px] text-ink">{shownTotal.clocks}</b> 钟
             </span>
             <span>
-              上钟 <b className="num text-[16px] text-ink">{total.clocks}</b> 钟
+              扩钟 <b className="num text-[16px] text-ink">{shownTotal.call}</b> 钟
             </span>
-            <span>
-              扩钟 <b className="num text-[16px] text-ink">{total.call}</b> 钟
-            </span>
-            {total.pending !== 0 && <span className="text-ember">其中扩钟待确认 {formatYuan(total.pending)}</span>}
+            {shownTotal.pending !== 0 && <span className="text-ember">其中扩钟待确认 {formatYuan(shownTotal.pending)}</span>}
           </div>
           <DataTable
             className="mt-3"
-            tableClassName="min-w-[860px]"
-            columns={columns(p.boards, rows, picked, toggle)}
+            tableClassName={includeUnsettled ? 'min-w-[960px]' : 'min-w-[860px]'}
+            columns={columns(p.boards, rows, picked, toggle, includeUnsettled)}
             rows={linesOf(groups)}
             rowKey={(l) => (l.t === 'row' ? `r${l.r.technicianId}` : `${l.t}-${l.kind}`)}
             rowTestId={(l) => (l.t === 'row' ? `perf-row-${l.r.techNo}` : l.t === 'sub' ? `perf-subtotal-${l.kind}` : `perf-kind-${l.kind}`)}
@@ -167,16 +214,16 @@ const linesOf = (groups: { kind: string; rows: TechPerformanceRow[] }[]): Line[]
 
 const totalsOf = (l: Line): PerformanceTotals | null => (l.t === 'row' ? l.r : l.t === 'sub' ? l.totals : null);
 
-/** 列：勾选、工号、技师，上钟数、扩钟、加钟、点 / 轮、营业额、各板块、合计（带待确认） */
-function columns(boards: readonly string[], rows: TechPerformanceRow[], picked: ReadonlySet<number>, toggle: (ids: number[], on: boolean) => void): DataColumn<Line>[] {
-  const n = (key: string, header: string, cell: (t: PerformanceTotals) => ReactNode, bold = false): DataColumn<Line> => ({
+/** 列：勾选、工号、技师，上钟数、扩钟、加钟、点 / 轮、营业额、各板块、（待结账预计）、合计（带待确认） */
+function columns(boards: readonly string[], rows: TechPerformanceRow[], picked: ReadonlySet<number>, toggle: (ids: number[], on: boolean) => void, includeUnsettled: boolean): DataColumn<Line>[] {
+  const n = (key: string, header: string, cell: (d: PerformanceDisplayTotals) => ReactNode, bold = false): DataColumn<Line> => ({
     key,
     header,
     numeric: true,
     cellClassName: bold ? 'font-bold' : undefined,
     cell: (l) => {
       const t = totalsOf(l);
-      return t ? cell(t) : null;
+      return t ? cell(displayPerformance(t, includeUnsettled)) : null;
     },
   });
   return [
@@ -234,23 +281,37 @@ function columns(boards: readonly string[], rows: TechPerformanceRow[], picked: 
           </>
         ),
     },
-    n('clocks', '上钟数', (t) => t.clocks, true),
-    n('call', '扩钟', (t) => t.call),
-    n('extension', '加钟', (t) => t.extension),
-    n('mix', '点钟 / 轮钟', (t) => (
+    n('clocks', '上钟数', (d) => d.clocks, true),
+    n('call', '扩钟', (d) => d.call),
+    n('extension', '加钟', (d) => d.extension),
+    n('mix', '点钟 / 轮钟', (d) => (
       <span className="text-ink-3">
-        {t.designated} / {t.rotation}
+        {d.designated} / {d.rotation}
       </span>
     )),
-    n('amount', '营业额', (t) => formatYuan(t.amount)),
-    ...boards.map((b) => n(`board-${b}`, b, (t) => (t.byBoard[b] ? formatYuan(t.byBoard[b]) : <span className="text-ink-4">—</span>))),
+    n('amount', '营业额', (d) => formatYuan(d.amount)),
+    ...boards.map((b) => n(`board-${b}`, b, (d) => (d.byBoard[b] ? formatYuan(d.byBoard[b]) : <span className="text-ink-4">—</span>))),
+    ...(includeUnsettled
+      ? [
+          n('unsettled', '待结账（预计）', (d) =>
+            d.unsettledClocks > 0 || d.unsettledCommission !== 0 ? (
+              <>
+                <span className="text-lake">{formatYuan(d.unsettledCommission)}</span>
+                <span className="block text-[12px] font-normal text-ink-3">{d.unsettledClocks} 钟</span>
+              </>
+            ) : (
+              <span className="text-ink-4">—</span>
+            ),
+          ),
+        ]
+      : []),
     n(
       'commission',
       '提成合计',
-      (t) => (
+      (d) => (
         <>
-          {formatYuan(t.commission)}
-          {t.pending !== 0 && <span className="block text-[12px] font-normal text-ember">待确认 {formatYuan(t.pending)}</span>}
+          {formatYuan(d.commission)}
+          {d.pending !== 0 && <span className="block text-[12px] font-normal text-ember">待确认 {formatYuan(d.pending)}</span>}
         </>
       ),
       true,

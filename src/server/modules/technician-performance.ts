@@ -1,12 +1,30 @@
-// 技师提成绩效（店主 2026-12-13 第一份技师需求第 3 条，docs/TECH_1213.md 第 4 节）：技师管理「提成绩效」页签的数据与导出。
+// 技师提成绩效（店主 2026-12-13 第一份技师需求第 3 条，docs/TECH_1213.md 第 4 节；店主 2026-12-16 确认方案 A 双口径）：技师管理「提成绩效」页签的数据与导出。
 // 权限「技师提成绩效」（technician.performance，TO5：默认店主、店总，岗位保健部负责人〔高级管理员〕与总经办）。
-// 口径与「技师业绩」「提成明细」相同：settledTechnicianLines + withCommission（结账时刻的规则版本，反结账的冲回，扩钟待确认按建议金额）。
+// 双口径并存（TO6）：
+//   · 已结账（正式发薪与对账口径）：与「技师业绩」「提成明细」完全一致（settledTechnicianLines + withCommission，结账时刻版本，反结账冲回）；
+//   · 已下钟待结账（预计口径，unsettled）：客人仍在店未结账（visits.status = 'open'）、钟单已下钟（technician_sessions.status = 'done'）的有效明细，
+//     按下钟时刻所在门店营业日落入查询区间，按当前生效提成规则与实际分钟分摊实时估算，结账后自动转入已结账，跨日反结账按同明细净结账次数防重。
 // 只读：一次快照里读完；导出记审计。
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { DEFAULT_STORE_TIMEZONE } from '@shared/business-date';
+import type { PriceTier } from '@shared/catalog';
+import { lineCommission } from '@shared/clockroom';
 import { formatAmount } from '@shared/money';
-import { groupByKind, PERFORMANCE_NO_KIND, PERFORMANCE_OTHER_BOARD, sumPerformance, type PerformanceTotals, type TechPerformance, type TechPerformanceRow } from '@shared/technician-performance';
+import { distributeUnsettledMinutes } from '@shared/tech-mobile';
+import {
+  emptyUnsettled,
+  groupByKind,
+  includeUnsettledLine,
+  PERFORMANCE_NO_KIND,
+  PERFORMANCE_OTHER_BOARD,
+  sumPerformance,
+  type PerformanceTotals,
+  type TechPerformance,
+  type TechPerformanceRow,
+} from '@shared/technician-performance';
+import type { CallType } from '@shared/technicians';
 import { readSnapshot, type Db } from '../db';
 import { guard } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
@@ -16,14 +34,63 @@ import { badRequest } from '../lib/errors';
 import { currentStoreId } from '../lib/store-context';
 import { parse } from '../lib/validate';
 import { commissionSettings, settledTechnicianLines, withCommission } from './commission';
+import { loadSettings } from './settings';
 import { reportClock, reportPeriod } from './reports';
 import { loadTechnicianKinds, loadTechnicians } from './technicians';
 
-export async function technicianPerformance(db: Db, from: string, to: string): Promise<TechPerformance> {
-  const lines = await withCommission(db, await settledTechnicianLines(db, from, to));
+interface UnsettledFinishedLine {
+  lineId: number;
+  sessionId: number;
+  technicianId: number;
+  itemId: number | null;
+  tier: PriceTier | null;
+  quantity: number;
+  amount: number;
+  callType: CallType;
+  extension: boolean;
+  star: number | null;
+  category: string | null;
+  duration: number | null;
+  plannedMinutes: number | null;
+  startedAt: Date | string;
+  endedAt: Date | string;
+  pausedSeconds: number | null;
+}
+
+/** 查本店在店未结账、钟单已下钟的有效技师明细（不碰已关联未作废结账单的明细，保证与已结账互斥） */
+async function loadUnsettledFinishedLines(db: Db): Promise<UnsettledFinishedLine[]> {
+  return db<UnsettledFinishedLine[]>`
+    SELECT l.id AS line_id, l.session_id, l.technician_id, l.item_id, l.tier, l.quantity, l.amount,
+           l.call_type, l.clock_extension AS extension, l.tech_star AS star,
+           i.category, i.duration_minutes AS duration, l.planned_minutes,
+           s.started_at, s.ended_at, s.paused_seconds
+    FROM bill_lines l
+    JOIN technician_sessions s ON s.id = l.session_id
+    JOIN visits v ON v.bill_id = l.bill_id
+    LEFT JOIN service_items i ON i.id = l.item_id
+    WHERE l.technician_id IS NOT NULL
+      AND l.status = 'active'
+      AND s.status = 'done'
+      AND s.ended_at IS NOT NULL
+      AND v.status = 'open'
+      AND v.store_id = ${currentStoreId()}
+      AND NOT EXISTS (
+        SELECT 1 FROM checkout_bills cb JOIN checkouts k ON k.id = cb.checkout_id
+        WHERE cb.bill_id = l.bill_id AND k.voided_at IS NULL AND l.posted_at <= k.created_at
+      )
+    ORDER BY s.ended_at, l.id`;
+}
+
+export async function technicianPerformance(db: Db, from: string, to: string, clock?: { tz: string; startHour: number }): Promise<TechPerformance> {
+  const settledLines = await withCommission(db, await settledTechnicianLines(db, from, to));
   const techs = await loadTechnicians(db);
-  const groups = new Map((await db<{ id: number; name: string }[]>`SELECT id, name FROM technician_groups WHERE store_id = ${currentStoreId()}`).map((g) => [Number(g.id), g.name]));
-  const current = (await commissionSettings(db)).current.rules.perMinute?.boards.map((b) => b.name) ?? [];
+  const groupRows = await db<{ id: number; name: string }[]>`SELECT id, name FROM technician_groups WHERE store_id = ${currentStoreId()}`;
+  const commSettings = await commissionSettings(db);
+  const unsettledRaw = await loadUnsettledFinishedLines(db);
+  const storeClock = clock ?? { tz: DEFAULT_STORE_TIMEZONE, startHour: (await loadSettings(db)).businessDayStartHour };
+  const groups = new Map(groupRows.map((g) => [Number(g.id), g.name]));
+  const currentRules = commSettings.current.rules;
+  const current = currentRules.perMinute?.boards.map((b) => b.name) ?? [];
   const rows = new Map<number, TechPerformanceRow>();
   const rowOf = (id: number): TechPerformanceRow => {
     const had = rows.get(id);
@@ -47,15 +114,19 @@ export async function technicianPerformance(db: Db, from: string, to: string): P
       commission: 0,
       pending: 0,
       byBoard: {},
+      unsettled: emptyUnsettled(),
     };
     rows.set(id, row);
     return row;
   };
-  // 在职的都列（没钟的也列，人数、类型与名册一致）；离职的有业绩才列
+  // 在职的都列（没钟的也列，人数、类型与名册一致）；离职的有业绩（已结账或已下钟待结账）才列
   for (const t of techs.values()) if (t.active) rowOf(t.id);
   const seen = new Set<string>();
-  for (const l of lines) {
-    const r = rowOf(l.technicianId);
+  const settledNet = new Map<number, number>();
+  for (const l of settledLines) {
+    const lineId = Number(l.lineId);
+    settledNet.set(lineId, (settledNet.get(lineId) ?? 0) + l.sign);
+    const r = rowOf(Number(l.technicianId));
     const q = l.sign * l.quantity;
     r.clocks += q;
     r.amount += l.sign * l.amount;
@@ -70,6 +141,48 @@ export async function technicianPerformance(db: Db, from: string, to: string): P
     r.commission += money;
     if (l.call?.status === 'pending') r.pending += l.base + l.bonus;
   }
+
+  // 已下钟待结账（方案 A）：按下钟时刻所在门店营业日落入 [from, to]；若跨日反结账且该明细在本区间已作为已结账计入（净值 > 0），跳过防双计
+  const unsettledInRange = unsettledRaw.filter((u) => includeUnsettledLine(u.endedAt, settledNet.get(Number(u.lineId)) ?? 0, { from, to }, storeClock));
+  if (unsettledInRange.length > 0) {
+    const minutes = distributeUnsettledMinutes(
+      unsettledInRange.map((u) => ({
+        sessionId: Number(u.sessionId),
+        quantity: u.quantity,
+        duration: u.duration,
+        plannedMinutes: u.plannedMinutes,
+        startedAt: new Date(u.startedAt).toISOString(),
+        endedAt: new Date(u.endedAt).toISOString(),
+        pausedSeconds: u.pausedSeconds,
+      })),
+      new Date().toISOString(),
+    );
+    unsettledInRange.forEach((u, idx) => {
+      const r = rowOf(Number(u.technicianId));
+      const c = lineCommission(currentRules, {
+        itemId: u.itemId === null ? null : Number(u.itemId),
+        tier: u.tier,
+        quantity: u.quantity,
+        amount: u.amount,
+        callType: u.callType,
+        star: u.star,
+        category: u.category,
+        minutes: minutes[idx] ?? null,
+      });
+      r.unsettled.clocks += u.quantity;
+      r.unsettled.amount += u.amount;
+      if (u.extension) r.unsettled.extension += u.quantity;
+      else if (u.callType === 'designated') r.unsettled.designated += u.quantity;
+      else if (u.callType === 'call') r.unsettled.call += u.quantity;
+      else r.unsettled.rotation += u.quantity;
+      const money = c.base + c.bonus;
+      const board = c.board ?? PERFORMANCE_OTHER_BOARD;
+      seen.add(board);
+      r.unsettled.byBoard[board] = (r.unsettled.byBoard[board] ?? 0) + money;
+      r.unsettled.commission += money;
+    });
+  }
+
   const older = [...seen].filter((b) => b !== PERFORMANCE_OTHER_BOARD && !current.includes(b));
   const boards = [...current, ...older, ...(seen.has(PERFORMANCE_OTHER_BOARD) ? [PERFORMANCE_OTHER_BOARD] : [])];
   const order = [...techs.keys()];
@@ -85,7 +198,7 @@ export async function technicianPerformance(db: Db, from: string, to: string): P
 const yuan = (c: number) => `${c < 0 ? '-' : ''}${formatAmount(c).replaceAll(',', '')}`;
 const kindOf = (r: TechPerformanceRow) => r.kind || PERFORMANCE_NO_KIND;
 
-/** 导出：按岗位分段、每段小计、最后合计；ids 给了只导出勾上的那几位 */
+/** 导出：按岗位分段、每段小计、最后合计；已结账列保持正式对账口径，末尾附已下钟待结账预计列；ids 给了只导出勾上的那几位 */
 export function performanceCsv(p: TechPerformance, ids: readonly number[] | null): { csv: string; count: number } {
   const picked = ids ? p.rows.filter((r) => ids.includes(r.technicianId)) : p.rows;
   const total = (label: string, t: PerformanceTotals) => [
@@ -104,9 +217,29 @@ export function performanceCsv(p: TechPerformance, ids: readonly number[] | null
     yuan(t.commission),
     yuan(t.pending),
     ...p.boards.map((b) => yuan(t.byBoard[b] ?? 0)),
+    t.unsettled.clocks,
+    yuan(t.unsettled.commission),
   ];
   const out: (string | number)[][] = [
-    ['岗位', '工号', '名字', '花名', '组别', '状态', '上钟数', '点钟', '轮钟', '扩钟', '加钟', '营业额（元）', '提成合计（元）', '其中扩钟待确认（元）', ...p.boards.map((b) => `${b}提成（元）`)],
+    [
+      '岗位',
+      '工号',
+      '名字',
+      '花名',
+      '组别',
+      '状态',
+      '上钟数',
+      '点钟',
+      '轮钟',
+      '扩钟',
+      '加钟',
+      '营业额（元）',
+      '提成合计（元）',
+      '其中扩钟待确认（元）',
+      ...p.boards.map((b) => `${b}提成（元）`),
+      '已下钟待结账钟数',
+      '已下钟待结账预计提成（元）',
+    ],
   ];
   for (const g of groupByKind(picked, p.kinds)) {
     for (const r of g.rows) {
@@ -126,6 +259,8 @@ export function performanceCsv(p: TechPerformance, ids: readonly number[] | null
         yuan(r.commission),
         yuan(r.pending),
         ...p.boards.map((b) => yuan(r.byBoard[b] ?? 0)),
+        r.unsettled.clocks,
+        yuan(r.unsettled.commission),
       ]);
     }
     out.push(total(`${g.kind}小计`, sumPerformance(g.rows)));
@@ -145,9 +280,9 @@ export function registerTechnicianPerformanceRoutes(app: FastifyInstance, deps: 
   const { sql } = deps;
   const perf = guard('technician.performance');
   const load = async (q: unknown) => {
-    const { today } = await reportClock(deps);
+    const { c, today } = await reportClock(deps);
     const { from, to } = reportPeriod(q, today);
-    return readSnapshot(sql, (tx) => technicianPerformance(tx, from, to));
+    return readSnapshot(sql, (tx) => technicianPerformance(tx, from, to, c));
   };
   app.get('/api/technician-admin/performance', { preHandler: perf }, async (req) => load(req.query));
   app.get('/api/technician-admin/performance.csv', { preHandler: perf }, async (req, reply) => {
