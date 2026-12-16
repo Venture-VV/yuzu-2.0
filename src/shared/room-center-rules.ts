@@ -110,10 +110,21 @@ export interface RoomCenterRules {
    * 店主 2026-12-15 第 3 批（FJ47，docs/ROOM_BILLING_1215.md 第 4、8 节）：门店开关「新房费计价」。打开以后房间按房型的收费方案收房费——
    * 点「开始计费」才计（为做按摩开的房默认未计费，FJ4），按开始那一刻的价格快照算（@shared/room-fee-calc）；没开始计费的不收房费。
    * since 是（最近一次）打开的那一刻：在这之前开的房照旧按原来的规则结算，不中途变价。默认关。
-   * 关掉时 since 留着不清（newRoomFeeUsed）：打开过的店可能还有在计费的房，结账、退房要照计费单收完；没打开过的不用去查
+   * 关掉时 since 留着不清（newRoomFeeUsed）：打开过的店可能还有在计费的房，结账、退房要照计费单收完；没打开过的不用去查。
+   * periods 是以前打开过的几段（关掉时记一段 from = 那次打开、to = 关掉）：那几段里开的房照新规矩收完——没开始计费的不收、
+   * 关掉以后也能开始计费，不因为关了开关就退回原来的规矩把整段补收（Codex 审查 #686）；最多留最近 MAX_NEW_ROOM_FEE_PERIODS 段
    */
-  newRoomFee: { enabled: boolean; since: string | null };
+  newRoomFee: { enabled: boolean; since: string | null; periods: NewRoomFeePeriod[] };
 }
+
+/** 「新房费计价」打开过的一段：from 打开、to 关掉（ISO 时刻） */
+export interface NewRoomFeePeriod {
+  from: string;
+  to: string;
+}
+
+/** 「新房费计价」以前打开过的几段最多留几段（再早的房早就结完了） */
+export const MAX_NEW_ROOM_FEE_PERIODS = 20;
 
 /** 默认归「休闲娱乐」的业态（第二份文档需求 3：轰趴房、电竞房等；娱乐室即棋牌房归康美养生） */
 export const DEFAULT_LEISURE_BUSINESS_TYPES = ['派对房', '宠物轰趴房', '电竞房'];
@@ -140,7 +151,7 @@ export const DEFAULT_ROOM_CENTER_RULES: RoomCenterRules = {
   itemCategories: {},
   itemPreferred: {},
   overnightStandard: 0,
-  newRoomFee: { enabled: false, since: null },
+  newRoomFee: { enabled: false, since: null, periods: [] },
 };
 /** 今日过夜标准最多填多少（分）：¥100,000 */
 export const MAX_OVERNIGHT_STANDARD = 10_000_000;
@@ -194,26 +205,50 @@ export function normalizeRoomCenterRules(raw: unknown): RoomCenterRules {
   };
 }
 
-/** 「新房费计价」补齐：开着的要有打开的时刻（没有的当没开）；关着的留着上次打开的时刻 */
+const isoOf = (v: unknown): string | null => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : null);
+
+/** 「新房费计价」补齐：开着的要有打开的时刻（没有的当没开）；关着的留着上次打开的时刻；以前的几段去掉不成样的、按时刻排好、留最近几段 */
 function normalizeNewRoomFee(raw: unknown): RoomCenterRules['newRoomFee'] {
-  const n = (raw && typeof raw === 'object' ? raw : {}) as { enabled?: unknown; since?: unknown };
-  const since = typeof n.since === 'string' && !Number.isNaN(Date.parse(n.since)) ? new Date(n.since).toISOString() : null;
-  return { enabled: n.enabled === true && since !== null, since };
+  const n = (raw && typeof raw === 'object' ? raw : {}) as { enabled?: unknown; since?: unknown; periods?: unknown };
+  const since = isoOf(n.since);
+  const periods = (Array.isArray(n.periods) ? n.periods : [])
+    .flatMap((p) => {
+      const o = (p && typeof p === 'object' ? p : {}) as { from?: unknown; to?: unknown };
+      const from = isoOf(o.from);
+      const to = isoOf(o.to);
+      return from && to && Date.parse(from) < Date.parse(to) ? [{ from, to }] : [];
+    })
+    .sort((a, b) => Date.parse(a.from) - Date.parse(b.from))
+    .slice(-MAX_NEW_ROOM_FEE_PERIODS);
+  return { enabled: n.enabled === true && since !== null, since, periods };
+}
+
+/**
+ * 后台改开关（第 3 批 3b，店主 2026-12-15 FJ47）：打开的那一刻记成 since（已经开着的不改）；关掉时把这次打开到现在记成一段，
+ * since 留着（newRoomFeeUsed）。没变的原样返回
+ */
+export function toggleNewRoomFee(before: RoomCenterRules['newRoomFee'], enabled: boolean, at: Date): RoomCenterRules['newRoomFee'] {
+  if (enabled === before.enabled) return before;
+  if (enabled) return { ...before, enabled: true, since: at.toISOString() };
+  const opened = before.since !== null && Date.parse(before.since) < at.getTime() ? [{ from: before.since, to: at.toISOString() }] : [];
+  return { enabled: false, since: before.since, periods: [...before.periods, ...opened].slice(-MAX_NEW_ROOM_FEE_PERIODS) };
 }
 
 /**
  * 门店打开过「新房费计价」（现在开着，或开过又关了）：只有这样的店会有计费单，收银台结账才去查（第 3 批 3b）。
  * 没打开过的店不碰计费单这几张表（升级用例在旧库上结账也照旧）
  */
-export const newRoomFeeUsed = (rules: Pick<RoomCenterRules, 'newRoomFee'>): boolean => rules.newRoomFee.since !== null;
+export const newRoomFeeUsed = (rules: Pick<RoomCenterRules, 'newRoomFee'>): boolean => rules.newRoomFee.since !== null || rules.newRoomFee.periods.length > 0;
 
 /**
- * 这一段（从 segmentStart 开房起）按不按新房费计价：开关开着、这一段是打开以后开的。
- * 打开以前开的房照旧按原来的规则结算（FJ47）；开关关了以后新开的也照旧
+ * 这一段（从 segmentStart 开房起）按不按新房费计价：开关开着、这一段是打开以后开的；或者是以前打开着的那几段里开的
+ * （关掉以前开的照新规矩收完，不中途变价）。打开以前开的房照旧按原来的规则结算（FJ47）；开关关了以后新开的也照旧
  */
 export function newRoomFeeApplies(rules: Pick<RoomCenterRules, 'newRoomFee'>, segmentStart: Date): boolean {
-  const { enabled, since } = rules.newRoomFee;
-  return enabled && since !== null && segmentStart.getTime() >= Date.parse(since);
+  const { enabled, since, periods } = rules.newRoomFee;
+  const t = segmentStart.getTime();
+  if (enabled && since !== null && t >= Date.parse(since)) return true;
+  return periods.some((p) => t >= Date.parse(p.from) && t < Date.parse(p.to));
 }
 
 /** 一个房型最多勾几类项目、一类的名字最长几个字、最多给几个房型设 */

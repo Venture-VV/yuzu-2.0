@@ -15,7 +15,7 @@ import { hashRequest } from './frontdesk';
 import { assertNoBookingClash, remainingMinutes } from './room-center-conflicts';
 import { assertRoomVersion, bumpRoomVersion, logRoomEvent } from './room-center-core';
 import { carryFeeRunTx, loadRoomCenterRules } from './room-center-fees';
-import { runningFeeRun } from './room-fee-runs-core';
+import { endIdleFeeRunsTx, runningFeeRun } from './room-fee-runs-core';
 import { assertOpenable, assertRoomCapacity, HOTEL_ELSEWHERE, openRooms, roomCategoryOf, roomOf, runRoomOp } from './room-center-ops';
 import { assertItemsFitRoom, takeHeldRoom } from './room-waits';
 
@@ -66,12 +66,14 @@ export async function moveGuest(deps: Deps, spaceId: number, raw: unknown, ctx: 
     for (const s of [...mine].sort((a, b) => Number(a.id) - Number(b.id))) {
       await setSessionSpaceTx(tx, deps, Number(s.id), { spaceId: input.toSpaceId, expectedVersion: s.spaceVersion }, ctx);
     }
+    // 第 3 批 3b：换去的房间空着、剩下没收尾的计费单（那间房从别的路径空出来的）先收尾，不接着它算；有人的不动
+    await endIdleFeeRunsTx(tx, [input.toSpaceId], at, ctx.actor.id);
     if (guest.registration) await tx`UPDATE room_registrations SET space_id = ${input.toSpaceId} WHERE id = ${Number(guest.registration.id)} AND status = 'open'`;
-    // 第 3 批 3b：最后一位换到空房，在计费的计费单跟着换过去、接一段（登记单之后锁计费单）
+    // 第 3 批 3b：最后一位换到空房，在计费的计费单跟着换过去、接一段（登记单之后锁计费单）。
+    // 房里还有别人的，计费单留在原来的房间接着算（这一位开始计费的也一样，房费照旧挂给他，见 quoteRoomFee）
     if (!left.length) {
       await carryFeeRunTx(tx, {
         fromSpaceId: spaceId,
-        regIds: guest.registration ? [Number(guest.registration.id)] : [],
         to: { spaceId: input.toSpaceId, room: to.room.space.code },
         at,
         staffId: ctx.actor.id,
