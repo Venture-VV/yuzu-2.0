@@ -21,10 +21,12 @@ import { formatTime } from '../../lib/utils';
 
 /** 项目安排页的地址 */
 export const ARRANGE_PATH = '/crm/room-arrange';
+/** 项目安排一次出几单（康美养生里康美部开的一单也走它，第 58 节） */
+export const ARRANGE_BATCH_URL = '/api/room-center/arrange-batch';
 
 /**
- * 从康美养生带着手牌、房间去项目安排（店主 2026-12-15「让康美部能开房」，docs/CRM_ROOM_FLOW.md 第 57 节）：
- * 康美部在康美养生刷手牌、敲牌号、点空房的「开房」，到项目安排里第一位填好这张手牌（查出客人）、选好这间房，再选项目、技师出单
+ * 带着手牌、房间去项目安排的地址（第 57 节）：项目安排认地址上的 ?tag= ?room=，第一位填好这张手牌（查出客人）、选好这间房。
+ * 店主 2026-12-16（第 58 节）起康美养生不再跳过来（就在康美养生开这一单，soloArrangeBody）；地址照旧认
  */
 export function arrangeHref(tag: string | null, roomKey: string | null): string {
   const q = new URLSearchParams();
@@ -665,4 +667,53 @@ export function techHits<T extends Pick<BoardTechnician, 'techNo' | 'name'>>(tec
   const up = q.toUpperCase();
   const trimmed = /^\d+$/.test(q) ? String(Number(q)) : null;
   return techs.filter((t) => t.techNo.toUpperCase().startsWith(up) || (trimmed !== null && /^\d+$/.test(t.techNo) && String(Number(t.techNo)).startsWith(trimmed)) || t.name.includes(q));
+}
+
+/** 康美养生里开的这一单（一位），照「项目安排」出单要的那几样 */
+export interface SoloArrange {
+  tagCode: string;
+  spaceId: number;
+  itemId: number;
+  /** 价格档（双价项目按技师等级的不带） */
+  sendTier: PriceTier | null | undefined;
+  /** null：没人空，先开房候排 */
+  technicianId: number | null;
+  callType: CallType;
+  overnight: boolean;
+  join: boolean;
+  autoRoom: boolean;
+  /** 开单员的工号；空着记登录账号 */
+  sellerNo: string;
+  note: string;
+  start: 'now' | 'later';
+  /** 页面算的合计（分）；候排的也送 1 分以上，服务端照技师定价时再算 */
+  expectedTotal: number;
+}
+
+/**
+ * 没有钟房派钟、靠「项目安排」出单的账户（康美部）在康美养生开的这一单（店主 2026-12-16，docs/CRM_ROOM_FLOW.md 第 58 节）：
+ * 照项目安排一位出（POST /api/room-center/arrange-batch 一行），与项目安排出的单同一条路、同样的核对；
+ * 钟房才有的几样（补记开始时间、轮钟改派原因、括单、VIP 队列）批量出单本来就不收，这里也不带
+ */
+export function soloArrangeBody(clientKey: string, o: SoloArrange) {
+  return {
+    clientKey,
+    sellerNo: o.sellerNo.trim(),
+    start: o.start,
+    rows: [
+      {
+        tagCode: o.tagCode,
+        spaceId: o.spaceId,
+        itemId: o.itemId,
+        ...(o.sendTier ? { tier: o.sendTier } : {}),
+        ...(o.technicianId !== null ? { technicianId: o.technicianId } : { awaitTech: true }),
+        callType: o.technicianId !== null ? o.callType : 'rotation',
+        overnight: o.overnight,
+        ...(o.join ? { join: true } : {}),
+        ...(o.autoRoom && !o.join ? { autoRoom: true } : {}),
+        note: o.note,
+        expectedTotal: Math.max(1, o.expectedTotal),
+      },
+    ],
+  };
 }
