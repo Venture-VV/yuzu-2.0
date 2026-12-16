@@ -152,8 +152,10 @@ test('按表格导入设备', async ({ step }) => {
     expect(by('TRM-AM-01')).toMatchObject({ name: '康美部 · 智能移动终端 1', kind: 'terminal', model: 'L3 NFC 版', area: '按摩', connection: 'none', catalogKey: null });
     expect(by('SCN-HC-01')).toMatchObject({ name: '工程部 · 扫码枪 1', kind: 'scanner', area: '后厨', connection: 'keyboard' });
     // 编号记在第一台上；对数按采购清单（手工登记的那台没有清单行，不算）
-    const [first] = await ctx.sql<{ clientKey: string }[]>`SELECT client_key FROM devices WHERE code = 'RDR-SY-02'`;
+    const [first] = await ctx.sql<{ id: number; clientKey: string }[]>`SELECT id, client_key FROM devices WHERE code = 'RDR-SY-02'`;
     expect(first!.clientKey).toBe(key);
+    // 页面「结果待确认」重提成功后按 id 认已登记：就是带编号的那一台
+    expect(result.id).toBe(Number(first!.id));
     const overview = (await api<DeviceOverview>(ctx.app, ctx.owner, 'GET', '/api/devices/overview')).body;
     expect(overview.catalog.find((c) => c.key === 'rc300')).toMatchObject({ registered: 2 });
     expect(overview.catalog.find((c) => c.key === 'tmt83')).toMatchObject({ registered: 2 });
@@ -166,11 +168,11 @@ test('按表格导入设备', async ({ step }) => {
     // 页面原样重提带的是当时的摘要（这时再预览已经不一样了），照样回第一次的结果、不多建
     const replay = await apply({ ...FILE, areas: AREAS }, firstHash, key);
     expect(replay.status, JSON.stringify(replay.body)).toBe(200);
-    expect(replay.body).toEqual({ replayed: true, created: result.created, importId: result.importId });
+    expect(replay.body).toEqual({ replayed: true, id: result.id, created: result.created, importId: result.importId });
     expect((await devices()).length).toBe(10);
     const changed = await apply({ ...FILE, areas: { ...AREAS, 康美部: '休息' } }, firstHash, key);
     expect([changed.status, code(changed)]).toEqual([409, 'IDEMPOTENCY_CONFLICT']);
-    expect((await api(ctx.app, ctx.owner, 'GET', `/api/erp/ops/${key}?type=device_create`)).body).toMatchObject({ found: true, abandoned: false });
+    expect((await api(ctx.app, ctx.owner, 'GET', `/api/erp/ops/${key}?type=device_create`)).body).toMatchObject({ found: true, abandoned: false, refId: result.id });
     const abandon = await api(ctx.app, ctx.owner, 'POST', `/api/erp/ops/${key}/abandon`, { type: 'device_create', summary: '按表格登记设备' });
     expect(abandon.body).toMatchObject({ found: true });
     expect((await devices()).length).toBe(10);

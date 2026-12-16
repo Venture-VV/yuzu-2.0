@@ -90,7 +90,7 @@ export async function applyDeviceSheet(deps: Deps, raw: unknown, ctx: OpContext)
         if (!a || a.detail.clientKey !== f.clientKey || a.detail.requestHash !== requestHash) {
           throw conflict('IDEMPOTENCY_CONFLICT', '该操作编号已用于另一次登记，请刷新页面后重新选择文件');
         }
-        return { replayed: true, created: a.detail.codes ?? [], importId: Number(a.id) };
+        return { replayed: true, id: Number(seen.id), created: a.detail.codes ?? [], importId: Number(a.id) };
       }
       await assertNotFenced(tx, f.clientKey, 'device_create', erpOpAbandoned);
       // 与按采购清单导入同一把锁：两份导入不会同时算编号
@@ -122,16 +122,18 @@ export async function applyDeviceSheet(deps: Deps, raw: unknown, ctx: OpContext)
         client_key: i === 0 ? f.clientKey : null,
         created_by: ctx.actor.id,
       }));
-      const ids = await tx<{ id: number }[]>`
+      const inserted = await tx<{ id: number; clientKey: string | null }[]>`
         INSERT INTO devices ${tx(values, 'code', 'name', 'kind', 'brand', 'model', 'area', 'connection', 'options', 'catalog_key', 'note', 'client_key', 'created_by')}
-        RETURNING id`;
+        RETURNING id, client_key`;
+      // 审计挂在带操作编号的那一台上（查回按 client_key 找到它，再找这条审计）
+      const firstId = Number(inserted.find((r) => r.clientKey === f.clientKey)!.id);
       const codes = devices.map((d) => d.code);
       const list = codes.length > 30 ? `${codes.slice(0, 30).join('、')}……` : codes.join('、');
       const auditId = await writeAudit(tx, {
         staffId: ctx.actor.id,
         action: 'devices_sheet_imported',
         targetType: 'device',
-        targetId: Number(ids[0]!.id),
+        targetId: firstId,
         detail: {
           summary: `按表格登记设备（${f.fileName}）：${codes.length} 台（${list}）${plan.registeredCount ? `；已登记 ${plan.registeredCount} 台没重复登记` : ''}${plan.skippedUnits ? `；跳过 ${plan.skippedUnits} 台（系统不连的、未到货的）` : ''}`,
           fileName: f.fileName,
@@ -144,7 +146,7 @@ export async function applyDeviceSheet(deps: Deps, raw: unknown, ctx: OpContext)
         },
         ip: ctx.ip,
       });
-      return { replayed: false, created: codes, importId: auditId };
+      return { replayed: false, id: firstId, created: codes, importId: auditId };
     });
   } catch (error) {
     // 单台登记不拿导入锁：预览以后有人登记了同一个编号，唯一索引挡住，整份不写

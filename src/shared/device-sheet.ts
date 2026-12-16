@@ -275,6 +275,8 @@ export interface DeviceSheetPreview extends DeviceSheetPlan {
 
 export interface DeviceSheetResult {
   replayed: boolean;
+  /** 带操作编号的那一台（这次的第一台）：「结果待确认」重提成功后按它认已登记 */
+  id: number;
   /** 这次登记的设备编号 */
   created: string[];
   /** 审计记录的编号 */
