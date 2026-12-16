@@ -13,6 +13,7 @@ import { claimedMigrationNumbers, MIGRATION_NUMBER as PREFLIGHT_NUMBER, migratio
 import { compareMigrationFiles, migrationNumber, sortMigrationFiles } from '../src/server/migrate';
 
 const real = readdirSync(fileURLToPath(new URL('../src/server/migrations/', import.meta.url))).filter((f) => f.endsWith('.sql'));
+const legacyNames = real.filter((f) => /^\d{3}_/.test(f));
 
 describe('执行顺序', () => {
   it('四位号排在三位号之后：990、993、1000、1001', () => {
@@ -21,7 +22,14 @@ describe('执行顺序', () => {
   });
 
   it('现有三位号之间的先后与原来按文件名排完全一样', () => {
-    expect(sortMigrationFiles(real)).toEqual([...real].sort());
+    // 只比三位号：以后加了 1000_ 起的迁移，按字符串排它会跑到 101_ 前面，那正是这次要改掉的（Codex 审查 ae23bd8 P1）
+    const legacy = legacyNames;
+    expect(legacy.length).toBeGreaterThan(500);
+    expect(sortMigrationFiles(legacy)).toEqual([...legacy].sort());
+    // 模拟加了四位号以后：三位号的相对先后照旧，四位号都排在最后
+    const withNew = sortMigrationFiles([...legacy, '1000_example.sql', '1001_example_validate.sql']);
+    expect(withNew.filter((f) => legacy.includes(f))).toEqual([...legacy].sort());
+    expect(withNew.slice(-2)).toEqual(['1000_example.sql', '1001_example_validate.sql']);
   });
 
   it('编号一样的再按文件名；前导零不改变数值', () => {
@@ -45,7 +53,8 @@ describe('编号写法（check-migrations）', () => {
   it('放行：现有三位号、1000–9999 的四位号', () => {
     for (const f of ['001_init.sql', '993_room_terminal_device_validate.sql', '1000_room_price.sql', '1001_a_validate.sql', '9999_x.sql']) {
       expect(MIGRATION_FILE.test(f), f).toBe(true);
-      expect(migrationNameProblem(f, real), f).toBeNull();
+      // 已有清单只取三位号：以后真加了 1000_ 起的迁移，这里的样例名不会因撞号失败
+      expect(migrationNameProblem(f, legacyNames), f).toBeNull();
     }
     expect(migrationNumberOf('1000_room_price.sql')).toBe(1000);
     expect(migrationNumberOf('001_init.sql')).toBe(1);
