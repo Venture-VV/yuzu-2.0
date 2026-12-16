@@ -17,6 +17,7 @@
 
 import { z } from 'zod';
 import { SHADOWS, STUDIO_LIMITS, STUDIO_SCHEMA, walkNodes } from './core';
+import { EMENU_GRID_KEY_PATTERN } from '../emenu-grid';
 import { EMENU_LOGO_RATIO, EMENU_LOGO_RATIO_V1 } from './emenu-templates';
 
 // 不依赖 zod 的常数与小工具（格式版本、上限、投影、遍历、颜色）在 core.ts：员工食堂等只画版面的地方不用带上 zod；这里照旧都能取到
@@ -311,8 +312,16 @@ export const CustomLayoutId = z.string().regex(/^u[a-z0-9]{3,15}$/, '版式的�
  */
 export const CustomLayoutSchema = z.object({ name: z.string().trim().min(1).max(16), base: LayoutKey, slots: z.record(SlotKey, SlotOverrideSchema) });
 export type StudioCustomLayout = z.infer<typeof CustomLayoutSchema>;
-/** 一份版面里最多新增多少种版式 */
+/** 一份版面里最多新增多少种版式（照现有的复制、上传的，与新建的自定义版式各算各的） */
 export const STUDIO_MAX_LAYOUTS = 40;
+/** 自定义版式（2026-12-16）的编号：grid_几道_几张_排法_后缀（emenu-grid.ts） */
+export const GridLayoutKey = z.string().regex(new RegExp(EMENU_GRID_KEY_PATTERN), '自定义版式的编号不对');
+/**
+ * 自定义版式（店主 2026-12-16「在版式模块允许自定义创建版式，版式支持自定义添加菜品数量，一个菜品允许添加 1–2 张图片」，
+ * docs/EMENU_STUDIO_1216.md 第 6 节）：几道菜、每道几张图、怎么排写在编号里，各块默认在哪照编号算；这里只记设计师起的名字。
+ * 挪过、改过的样子与 11 种版式一样存在 templates[编号]；哪一页用它在后台排页时选（数据库里这一页的版式就是这个编号）
+ */
+export const GridLayoutSchema = z.object({ name: z.string().trim().min(1).max(16) });
 /**
  * 单独改过的一页（8.4.x，需求四）：编号是「分类编号-第几页」（从 0 起），记着改的时候是哪种版式——那一页后来换了版式就不再套用。
  * 只存与版式不一样的（slots 的格式与 templates 里一块的一样）。
@@ -372,6 +381,11 @@ export const DocSchema = z.object({
   layouts: z
     .record(CustomLayoutId, CustomLayoutSchema)
     .refine((o) => Object.keys(o).length <= STUDIO_MAX_LAYOUTS, `最多新增 ${STUDIO_MAX_LAYOUTS} 种版式`)
+    .optional(),
+  /** 自定义版式（店主 2026-12-16）：编号 → 名字；几道、几张、怎么排在编号里。只有平板菜单有 */
+  grids: z
+    .record(GridLayoutKey, GridLayoutSchema)
+    .refine((o) => Object.keys(o).length <= STUDIO_MAX_LAYOUTS, `最多新建 ${STUDIO_MAX_LAYOUTS} 种自定义版式`)
     .optional(),
   /** 每份菜单的氛围大图（店主 2026-12-16）：菜单编号 → 图与裁切；没写的菜单用后台设置里的那张。只有平板菜单有 */
   menuCovers: z

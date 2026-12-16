@@ -6,6 +6,7 @@ export * from './api';
 export * from './emenu-templates';
 export * from './emenu-edit';
 export * from './emenu-check';
+export * from './emenu-grids';
 export * from './components';
 export * from './copy';
 export * from './devices';

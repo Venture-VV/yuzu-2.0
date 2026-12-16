@@ -23,7 +23,7 @@ import {
   colorValue,
   editSlot,
   effectiveOverride,
-  EMENU_ALL_TEMPLATES,
+  emenuTemplate,
   EMENU_HEADER_H,
   EMENU_HEADER_LAYOUT,
   EMENU_HEADER_MID,
@@ -181,7 +181,7 @@ export function TemplateCanvas({
   const mode = big ? 'big' : 'design';
   const menuScreen = screenOf(doc, 'menu');
   const isHead = layout === EMENU_HEADER_LAYOUT;
-  const slots: ResolvedSlot[] = EMENU_ALL_TEMPLATES[layout]!.slots.map((def) => resolveSlot(def, effectiveOverride(doc, scope, def.key)));
+  const slots: ResolvedSlot[] = emenuTemplate(layout)!.slots.map((def) => resolveSlot(def, effectiveOverride(doc, scope, def.key)));
   /** 画成虚线框的：藏起来的块；顶栏里后台关了中英切换时的那一块（平板上没有它，位置照样能改） */
   const ghost = (s: ResolvedSlot) => s.hidden || (isHead && !langOn && s.def.key === 'lang');
   const safe = isHead ? HEAD_AREA : SAFE_BOX;

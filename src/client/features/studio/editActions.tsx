@@ -8,7 +8,7 @@
 //     菜名、价格、加号、顶栏的字标、分类、图标、手牌也能藏（原来藏不掉，WT4 / FE7）；Delete 键也是这样。
 
 import { Trash2, Undo2 } from 'lucide-react';
-import { copyPicks, editSlot, EMENU_ALL_TEMPLATES, effectiveOverride, pastePicks, resolveSlot, setPartFlags, type StudioDoc, type TplClip } from '@shared/studio';
+import { copyPicks, editSlot, emenuTemplate, effectiveOverride, pastePicks, resolveSlot, setPartFlags, type StudioDoc, type TplClip } from '@shared/studio';
 import { Button } from '../../components/ui';
 import { pickLabel, picksOf } from './pickAlign';
 import { splitPick, type TplEditor } from './tplEditor';
@@ -18,7 +18,7 @@ type Change = (fn: (d: StudioDoc) => StudioDoc, coalesce?: string) => void;
 /** 卡片模板里选中的这一项还要不要藏：要藏给 null，不用（已经藏了、不在这种版式里）给原因 */
 function hideBlocked(d: StudioDoc, tpl: Pick<TplEditor, 'scope' | 'layout'>, id: string): string | null {
   const { slot, part } = splitPick(id);
-  const def = EMENU_ALL_TEMPLATES[tpl.layout]?.slots.find((x) => x.key === slot);
+  const def = emenuTemplate(tpl.layout)?.slots.find((x) => x.key === slot);
   if (!def) return '不在这种版式里';
   const s = resolveSlot(def, effectiveOverride(d, tpl.scope, slot));
   // 整块已经藏了：里面的元素跟着看不见，不用再藏

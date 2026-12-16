@@ -18,8 +18,12 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, ExternalLink, Eye, ImagePlus, Info, ListPlus, Pencil, Plus, Trash2, X } from 'lucide-react';
 import {
   DEFAULT_EMENU_RULES,
-  EMENU_LAYOUT_INFO,
+  emenuLayoutInfo,
   EMENU_LAYOUTS,
+  gridSpecLabel,
+  isGridLayout,
+  parseGridLayout,
+  type EmenuGridChoice,
   EMENU_MAX_FOOTER,
   EMENU_MAX_IDLE_MINUTES,
   EMENU_MAX_NOTE,
@@ -62,6 +66,12 @@ import { useLivePoll } from '../../lib/livePoll';
 import { onTabSignal } from '../../lib/tabSignal';
 import './emenu.css';
 import { SubPane, useGoSubTab } from '../../components/SubNav';
+
+/** 排页下拉里自定义版式后面的括号：几道、几张、怎么排；还没发布的写上 */
+const gridChoiceLabel = (g: EmenuGridChoice): string => {
+  const spec = parseGridLayout(g.key);
+  return `${spec ? gridSpecLabel(spec) : '认不出'}${g.published ? '' : '，还没发布'}`;
+};
 
 const adminKey = ['admin', 'emenu'] as const;
 const useEmenuAdmin = () => useQuery({ queryKey: adminKey, queryFn: () => api.get<EmenuAdmin>('/api/admin/emenu') });
@@ -712,8 +722,13 @@ function PageCard({
   /** 选了还没配图文的菜：建好图文再放进第 slot 个位置（snapshot 是点的时候这一页） */
   onPickItem: (itemId: number, at: { slot: number; snapshot: EmenuPageAdmin }) => Promise<void>;
 }) {
-  const info = EMENU_LAYOUT_INFO[page.layout];
+  const info = emenuLayoutInfo(page.layout);
   const slots = Array.from({ length: info.slots }, (_, i) => page.dishIds[i] ?? null);
+  // 工作台里新建的自定义版式（2026-12-16，WP7）：草稿与发布的版面里的；这一页用着、工作台里已经删了的也列上，不然下拉里选不中
+  const grids = useMemo(() => {
+    const list = data.grids ?? [];
+    return isGridLayout(page.layout) && !list.some((g) => g.key === page.layout) ? [...list, { key: page.layout, name: '已删掉的自定义版式', published: false }] : list;
+  }, [data.grids, page.layout]);
   // 换了这个位置的菜：原来那道菜的图片的裁切不要了（店主 2026-12-11，withDishAt）
   const setSlot = (i: number, dishId: number | null) => {
     const next = withDishAt(page, i, dishId);
@@ -745,19 +760,28 @@ function PageCard({
           value={page.layout}
           onChange={(e) => {
             const layout = e.target.value as EmenuLayout;
-            const n = EMENU_LAYOUT_INFO[layout].slots;
+            const n = emenuLayoutInfo(layout).slots;
             const kept = page.dishIds.slice(0, n);
             while (kept.length && kept.at(-1) === null) kept.pop();
             // 换了版面：图片位置不一样了，这一页的裁切都不要了
-            onChange({ layout, dishIds: kept, crops: {}, ...(EMENU_LAYOUT_INFO[layout].titled ? {} : { title: '', titleEn: '' }) });
+            onChange({ layout, dishIds: kept, crops: {}, ...(emenuLayoutInfo(layout).titled ? {} : { title: '', titleEn: '' }) });
           }}
           data-testid={`emenu-admin-page-layout-${index}`}
         >
           {EMENU_LAYOUTS.map((l) => (
             <option key={l} value={l}>
-              {EMENU_LAYOUT_INFO[l].label}（{EMENU_LAYOUT_INFO[l].slots} 道）
+              {emenuLayoutInfo(l).label}（{emenuLayoutInfo(l).slots} 道）
             </option>
           ))}
+          {grids.length > 0 && (
+            <optgroup label="工作台里新建的">
+              {grids.map((g) => (
+                <option key={g.key} value={g.key}>
+                  {g.name}（{gridChoiceLabel(g)}）
+                </option>
+              ))}
+            </optgroup>
+          )}
         </Select>
         <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink-3">{info.hint}</span>
         <div className="flex gap-1">

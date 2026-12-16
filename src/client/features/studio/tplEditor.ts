@@ -11,7 +11,7 @@ import type { EmenuLayout, EmenuMenu } from '@shared/emenu';
 import {
   editSlot,
   effectiveOverride,
-  EMENU_ALL_TEMPLATES,
+  emenuTemplate,
   EMENU_HEADER_LAYOUT,
   findPartDef,
   pageKeyOf,
@@ -66,7 +66,7 @@ export interface TplSelectOpts {
 
 /** 一块挪 dx、dy（这一档；两档联动时另一档按比例跟着）：锁了的、藏起来的不挪 */
 export function moveSlotBy(d: StudioDoc, scope: EmenuScope, key: string, mode: 'design' | 'big', dx: number, dy: number, sync: boolean): StudioDoc {
-  const def = EMENU_ALL_TEMPLATES[scope.layout]?.slots.find((x) => x.key === key);
+  const def = emenuTemplate(scope.layout)?.slots.find((x) => x.key === key);
   if (!def) return d;
   const s = resolveSlot(def, effectiveOverride(d, scope, key));
   if (s.hidden || s.locked) return d;
@@ -167,7 +167,7 @@ export function useTplEditor(menu: EmenuMenu | null, big: boolean, change: Chang
           let out = d;
           for (const id of picks) {
             const { slot: sk, part: pk } = splitPick(id);
-            const def = EMENU_ALL_TEMPLATES[layout]?.slots.find((x) => x.key === sk);
+            const def = emenuTemplate(layout)?.slots.find((x) => x.key === sk);
             if (!def) continue;
             const pd = pk ? findPartDef(def, pk) : undefined;
             if (pd?.move) {

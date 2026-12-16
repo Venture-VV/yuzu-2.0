@@ -6,7 +6,7 @@
 // 元素用 partMove（块里面的像素，按量到的放大倍数换算；两档联动时另一档挪同样的距离）；不能单独挪的元素（小标题的中英文、介绍……）挪它所在的整块。
 // 锁了的、藏起来的不挪。
 
-import { effectiveOverride, editSlot, EMENU_ALL_TEMPLATES, EMENU_HEADER_LAYOUT, findPartDef, partMove, resolveSlot, slotSpot, type StudioDoc } from '@shared/studio';
+import { effectiveOverride, editSlot, emenuTemplate, EMENU_HEADER_LAYOUT, findPartDef, partMove, resolveSlot, slotSpot, type StudioDoc } from '@shared/studio';
 import { round1, type Box } from './model';
 import { alignMid, alignPlan, type AlignHow } from './snapping';
 import { moveSlotBy, splitPick, pickId, type PartBox, type TplEditor } from './tplEditor';
@@ -17,7 +17,7 @@ export const picksOf = (tpl: Pick<TplEditor, 'slot' | 'part' | 'extra'>): string
 /** 一项的名字：「第二道菜 · 菜名」 */
 export function pickLabel(layout: string, id: string): string {
   const { slot, part } = splitPick(id);
-  const def = EMENU_ALL_TEMPLATES[layout]?.slots.find((x) => x.key === slot);
+  const def = emenuTemplate(layout)?.slots.find((x) => x.key === slot);
   if (!def) return id;
   const pd = part ? findPartDef(def, part) : undefined;
   return pd ? `${def.label} · ${pd.label}` : def.label;
@@ -26,7 +26,7 @@ export function pickLabel(layout: string, id: string): string {
 /** 一项现在挪不挪得动（锁了、藏起来了的不挪）：给回挪不动的原因，挪得动为 null */
 export function pickBlocked(d: StudioDoc, tpl: Pick<TplEditor, 'scope' | 'layout'>, id: string): string | null {
   const { slot, part } = splitPick(id);
-  const def = EMENU_ALL_TEMPLATES[tpl.layout]?.slots.find((x) => x.key === slot);
+  const def = emenuTemplate(tpl.layout)?.slots.find((x) => x.key === slot);
   if (!def) return '不在这种版式里';
   const s = resolveSlot(def, effectiveOverride(d, tpl.scope, slot));
   if (s.hidden) return '藏起来了';
@@ -63,7 +63,7 @@ export function alignPicks(
   for (const [id, mv] of alignPlan(at, how, alignMid(tpl.layout === EMENU_HEADER_LAYOUT), anchor)) {
     if (pickBlocked(out, tpl, id)) continue;
     const { slot, part } = splitPick(id);
-    const def = EMENU_ALL_TEMPLATES[tpl.layout]?.slots.find((x) => x.key === slot);
+    const def = emenuTemplate(tpl.layout)?.slots.find((x) => x.key === slot);
     if (!def) continue;
     const pd = part ? findPartDef(def, part) : undefined;
     if (pd?.move) {
@@ -90,7 +90,7 @@ export function alignDoc(d: StudioDoc, tpl: Pick<TplEditor, 'scope' | 'layout'>,
   const other = mode === 'design' ? 'big' : 'design';
   const ob = new Map<string, Box>();
   for (const [k, b] of boxes) {
-    const def = EMENU_ALL_TEMPLATES[tpl.layout]?.slots.find((x) => x.key === k);
+    const def = emenuTemplate(tpl.layout)?.slots.find((x) => x.key === k);
     if (!def) continue;
     const s = resolveSlot(def, effectiveOverride(d, tpl.scope, k));
     const sc = slotSpot(s, mode);

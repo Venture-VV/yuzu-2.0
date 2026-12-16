@@ -1,4 +1,4 @@
-// 平板电子菜单的卡片模板（8.1.2，GZ13）：11 种版式里每一块在哪，照 @shared/studio 的 EMENU_TEMPLATES（设计稿量的数），
+// 平板电子菜单的卡片模板（8.1.2，GZ13）：11 种版式里每一块在哪，照 @shared/studio 的 EMENU_TEMPLATES（设计稿量的数；自定义版式照编号算，emenuTemplate），
 // 再叠上版面里设计师改过的（templates[版式][块]）；菜的几种状态（售罄、当前时段不可售、已下架）的样子照版面里的 dishStates（变体）。
 // 平板、编辑器、后台的版面预览都从这里取，没给改动时与以前一模一样。
 
@@ -10,7 +10,7 @@ import {
   EMENU_HEADER_LAYOUT,
   EMENU_HEADER_TEMPLATE,
   EMENU_SURFACE,
-  EMENU_TEMPLATES,
+  emenuTemplate,
   mergeOverride,
   pageSlots,
   pageVariant,
@@ -72,7 +72,7 @@ export function useSlots(layout: EmenuLayout): (key: string) => ResolvedSlot & {
     const own = pageSlots(pages, pageKey, layout);
     const v = pageVariant({ pages: pages ?? undefined, layouts: layouts ?? undefined }, pageKey, layout);
     const layer = v ? layouts?.[v]?.slots : all?.[layout];
-    const list = EMENU_TEMPLATES[layout].slots.map((def) => resolveSlot(def, mergeOverride(layer?.[def.key], own?.[def.key])));
+    const list = (emenuTemplate(layout)?.slots ?? []).map((def) => resolveSlot(def, mergeOverride(layer?.[def.key], own?.[def.key])));
     const z = slotZIndex(list);
     return new Map(list.map((s) => [s.def.key, z ? { ...s, zIndex: z.get(s.def.key) } : s]));
   }, [all, pages, layouts, pageKey, layout]);

@@ -4,7 +4,7 @@
 
 import { z } from 'zod';
 import type { EmenuLayout } from './emenu';
-import { EMENU_TEMPLATES, type EmenuSlotDef } from './studio/emenu-templates';
+import { emenuTemplate, type EmenuSlotDef } from './studio/emenu-templates';
 
 /** 一个图片位置的裁切：焦点 0–100（%），放大 1–4 */
 export interface EmenuCrop {
@@ -18,8 +18,8 @@ export type EmenuCrops = Record<string, EmenuCrop>;
 
 export const EMENU_CROP_ZOOM_MAX = 4;
 
-/** 这种版面里的图片位置（餐品图、特写图） */
-export const cropSlots = (layout: EmenuLayout): readonly EmenuSlotDef[] => (EMENU_TEMPLATES[layout]?.slots ?? []).filter((s) => s.kind === 'photo');
+/** 这种版面里的图片位置（餐品图、特写图；自定义版式照编号算，2026-12-16） */
+export const cropSlots = (layout: EmenuLayout): readonly EmenuSlotDef[] => (emenuTemplate(layout)?.slots ?? []).filter((s) => s.kind === 'photo');
 
 const one = (n: number) => Math.round(n * 10) / 10;
 
