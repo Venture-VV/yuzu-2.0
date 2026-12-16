@@ -476,9 +476,10 @@ export function registerGrantRoutes(app: FastifyInstance, deps: Deps) {
       }
       scope = { visitId: v.visitId, tagCode: r.tagCode, memberId: Number(r.memberId), memberName: r.memberName ?? '', reason: v.reason };
     } else if (input.purpose === 'room_fee_revoke') {
-      // 房间第 3 批 3d-2（FJ13）：开始计费超过 15 分钟，开房的店员撤销计费要值班经理及以上到场授权；申请与撤销计费同一项权限（钟房派钟），
+      // 房间第 3 批 3d-2（FJ13）：开始计费超过 15 分钟，开房的店员撤销计费要值班经理及以上到场授权；申请与撤销计费同样的权限
+      // （钟房派钟，或康美部的房间调度：店主 2026-12-16「计费也给康美部」，docs/CRM_ROOM_FLOW.md 第 64 节；授权人照旧值班经理及以上），
       // 自己就能撤的（值班经理以上、15 分钟内）不用。授权绑定这间房、这张在计费的计费单与原因；撤销时核销（room-fee-runs.ts）
-      if (!can(req.actor, 'technician.dispatch')) throw forbidden();
+      if (!can(req.actor, 'technician.dispatch') && !can(req.actor, 'room.dispatch')) throw forbidden();
       if (can(req.actor, GRANT_APPROVER_PERMISSION.room_fee_revoke)) throw conflict('GRANT_NOT_NEEDED', '你的岗位可以直接撤销计费，不需要授权');
       const v = parse(RoomFeeRevokeScopeInput, rawScope);
       const run = await runningFeeRun(sql, v.spaceId);

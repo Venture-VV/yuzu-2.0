@@ -1158,7 +1158,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         sel.usage
           ? { key: 'cf', name: '撤单', on: can('room.operate'), why: '要「客房入住、退房」权限', run: () => void runCommand('cf') }
           : { key: 'cf', name: '撤房', on: ops.canRevoke(sel), why: '超过撤房时限、有钟下过或在计费；要「钟房派钟」或「房间调度」', run: () => void runCommand('cf') },
-        ...feeActionsOf(sel, dispatcher, (k) => void runCommand(k)),
+        ...feeActionsOf(sel, turnover, (k) => void runCommand(k)),
         {
           key: 'ft',
           name: '改房态',

@@ -4,8 +4,9 @@
 //   · 撤销计费：15 分钟内店员能撤，超过要值班经理及以上（FJ13）；写原因，起开费作废、账单合计跟着减，审计记下是不是超时；
 //   · 房间结束：房态退房、换房以后在新房退房、收银台最后一位结账，按用的时间挂余下的或差额（只收一次）；
 //   · 计费中的房下钟以后不自动转待清（FJ5）；没开始计费的照常自动转待清、不收房费；
-//   · 没有「钟房派钟」的岗位开始不了、撤销不了，只看房态的看板上没有房费；
+//   · 康美部的看板（只看房态）上照给房费；去掉「房间调度」的开始不了、撤销不了、看板上没有房费；
 //   · 康美部靠「房间调度」（店主 2026-12-16，迁移 762）换在计费的房、退房，计费单照样跟着走、退房收尾，预览只给房费；
+//     同日「计费也给康美部」（docs/CRM_ROOM_FLOW.md 第 64 节）：康美部开始计费、撤销计费，超过 15 分钟照旧要值班经理；
 //   · 换付费人（3d-1，FJ31、FJ32）：已挂没结的房费原条作废、新牌补一条同样的，补差也挂新牌；原牌已结账的照旧；
 //     撤销计费、换付费人进日结敏感操作（FJ41）；
 //   · 超过 15 分钟店员请值班经理当场授权撤销计费（3d-2，FJ13）：授权绑定这间房、这张计费单与原因，撤销时核销，授权人进房间记录与日结；
@@ -241,17 +242,24 @@ test('新房费计价：开始计费、撤销计费、房间结束补差', async
     await selfCheck();
   });
 
-  await step('没有「钟房派钟」的岗位开始不了、撤销不了；只看房态的看板上没有房费', async () => {
+  await step('康美部的看板（只看房态）上有计费（店主 2026-12-16「计费也给康美部」）；去掉「房间调度」的开始不了、撤销不了，看板上没有房费', async () => {
     const r = await api(ctx.app, ctx.owner, 'POST', '/api/staff', { username: 'km_fee', displayName: 'km_fee', position: 'kangmei.staff', password: PASSWORD });
     expect(r.status, JSON.stringify(r.body)).toBe(201);
     await ctx.sql`UPDATE staff SET must_change_password = false WHERE username = 'km_fee'`;
     const km = await login(ctx.app, 'km_fee');
     const card = await room('F311');
+    const kmRoom = async () => ((await api(ctx.app, km, 'GET', '/api/room-center')).body as RoomCenterBoard).rooms.find((x) => x.code === 'F311')!;
+    // 康美部的卡片照 FT-13 只有手牌号，房费照给（在计费、开始多久、到这一刻多少）
+    const seen = await kmRoom();
+    expect(seen.guests.map((g) => g.guest)).toEqual(card.guests.map((g) => `手牌 ${g.tagCode}`));
+    expect(seen.fee).toMatchObject({ status: 'running', runId: card.fee!.runId, startedAt: card.fee!.startedAt, amount: 17600 });
+    // 个人微调去掉「房间调度」：开始、撤销都 403，看板上没有房费
+    await ctx.sql`UPDATE staff SET permission_adjust = ${ctx.sql.json({ add: [], remove: ['room.dispatch'] })} WHERE username = 'km_fee'`;
     expect((await act('F311', 'fee-revoke', { runId: card.fee!.runId, reason: '客人不续房' }, km)).status).toBe(403);
     expect((await act('F311', 'fee-start', {}, km)).status).toBe(403);
-    const seen = ((await api(ctx.app, km, 'GET', '/api/room-center')).body as RoomCenterBoard).rooms.find((x) => x.code === 'F311')!;
-    expect(seen.fee ?? null).toBeNull();
+    expect((await kmRoom()).fee ?? null).toBeNull();
     expect((await runs('F311')).map((x) => x.status)).toEqual(['running']);
+    await ctx.sql`UPDATE staff SET permission_adjust = ${ctx.sql.json({})} WHERE username = 'km_fee'`;
   });
 
   await step('15 分钟内店员能撤销计费：要写原因；起开费作废、账单减回去，卡片回到未计费；审计记下', async () => {
@@ -358,6 +366,48 @@ test('新房费计价：开始计费、撤销计费、房间结束补差', async
     expect((await runs('F313')).map((x) => x.status)).toEqual(['ended', 'ended']);
     await clean('F312');
     await clean('F313');
+    await selfCheck();
+  });
+
+  await step('康美部靠「房间调度」开始计费、撤销计费（店主 2026-12-16，第 64 节）：照样挂起开费、作废；超过 15 分钟要值班经理；在计费的先撤销再撤房', async () => {
+    const km = await login(ctx.app, 'km_fee');
+    const kmRoom = async () => ((await api(ctx.app, km, 'GET', '/api/room-center')).body as RoomCenterBoard).rooms.find((x) => x.code === 'F312')!;
+    const [kmId] = await ctx.sql<{ id: number }[]>`SELECT id FROM staff WHERE username = 'km_fee'`;
+    const [g] = await enter();
+    await register('F312', g!.tagCode, '02');
+    const off = (await kmRoom()).fee;
+    expect(off).toMatchObject({ status: 'off', runId: null, choices: [] });
+    expect(off!.startText).toContain('¥176');
+    const start = await act('F312', 'fee-start', {}, km);
+    expect(start.status, JSON.stringify(start.body)).toBe(200);
+    expect((await feeLines(g!.visitId)).map((l) => [l.status, l.amount])).toEqual([['active', 17600]]);
+    const [run] = await ctx.sql<{ id: number; startedBy: number }[]>`SELECT id, started_by FROM room_fee_runs WHERE space_id = ${spaceId.F312!} AND status = 'running'`;
+    expect(Number(run!.startedBy)).toBe(Number(kmId!.id));
+    expect((await kmRoom()).fee).toMatchObject({ status: 'running', runId: run!.id, amount: 17600 });
+    // 换付费人（3d-1）照旧只给钟房派钟（RF123）：康美部 403，计费单不动
+    expect((await act('F312', 'fee-payer', { runId: run!.id, visitId: g!.visitId, reason: '合成：换人付' }, km)).status).toBe(403);
+    // 在计费的撤房：康美部与钟房同一个说法（先撤销计费），康美部自己就能撤销
+    const revokeRoom = await act('F312', 'revoke', { reason: '合成：开错了' }, km);
+    expect([revokeRoom.status, errCode(revokeRoom)]).toEqual([409, 'FEE_RUNNING']);
+    expect((revokeRoom.body as { error: { message: string } }).error.message).toBe('F312 · 合成足浴二号 在计费：先撤销计费（起开费作废），再撤房');
+    const undo = await act('F312', 'fee-revoke', { runId: run!.id, reason: '合成：客人不续房' }, km);
+    expect(undo.status, JSON.stringify(undo.body)).toBe(200);
+    expect((await feeLines(g!.visitId)).map((l) => [l.status, l.amount])).toEqual([['voided', 17600]]);
+    expect((await runs('F312')).filter((x) => x.id === run!.id).map((x) => [x.status, x.revokeReason])).toEqual([['revoked', '合成：客人不续房']]);
+    const [audit] = await ctx.sql<{ staffId: number }[]>`SELECT staff_id FROM audit_logs WHERE action = 'room_fee_revoke' ORDER BY id DESC LIMIT 1`;
+    expect(Number(audit!.staffId)).toBe(Number(kmId!.id));
+    expect((await kmRoom()).fee).toMatchObject({ status: 'off' });
+    // 再开始计费，过了 15 分钟：康美部撤销不了（要值班经理及以上），计费单不动
+    expect((await act('F312', 'fee-start', {}, km)).status).toBe(200);
+    await age('F312', 20);
+    const late = (await kmRoom()).fee!;
+    const lateUndo = await act('F312', 'fee-revoke', { runId: late.runId, reason: '合成：客人不续房' }, km);
+    expect(lateUndo.status).toBe(403);
+    expect((await runs('F312')).at(-1)!.status).toBe('running');
+    await finishAll('F312');
+    await checkout('F312');
+    expect((await runs('F312')).at(-1)!.status).toBe('ended');
+    await clean('F312');
     await selfCheck();
   });
 
@@ -729,7 +779,7 @@ test('超过 15 分钟撤销计费的当场授权（3d-2，FJ13）', async ({ st
   let clerk2 = '';
   let km = '';
 
-  await step('打开开关，备一位值班经理、一位店员、一位没有「钟房派钟」的康美部员工', async () => {
+  await step('打开开关，备一位值班经理、一位店员、一位没有「钟房派钟」、靠「房间调度」撤销计费的康美部员工', async () => {
     expect((await rules({ newRoomFee: { enabled: true } })).newRoomFee.enabled).toBe(true);
     await createStaff(ctx.sql, { username: 'fduty', displayName: '值班小梅', role: 'duty_manager', password: PASSWORD, mustChangePassword: false });
     await createStaff(ctx.sql, { username: 'fclerk2', displayName: '收银小二', role: 'clerk', password: PASSWORD, mustChangePassword: false });
@@ -754,8 +804,10 @@ test('超过 15 分钟撤销计费的当场授权（3d-2，FJ13）', async ({ st
     expect(errCode(await authorize(scope, 'fduty', ctx.owner))).toBe('GRANT_NOT_NEEDED');
     const bare = await act('F312', 'fee-revoke', { runId, reason: '客人临时不用房' });
     expect([bare.status, errCode(bare)]).toEqual([403, 'FEE_REVOKE_NEEDS_GRANT']);
-    // 申请人没有「钟房派钟」（撤销不了计费的）申请不了；授权人是店员（岗位不够）、计费单不对
+    // 申请人撤销不了计费的申请不了（康美部去掉「房间调度」：钟房派钟、房间调度都没有）；授权人是店员（岗位不够）、计费单不对
+    await ctx.sql`UPDATE staff SET permission_adjust = ${ctx.sql.json({ add: [], remove: ['room.dispatch'] })} WHERE username = 'km_grant'`;
     expect((await authorize(scope, 'fduty', km)).status).toBe(403);
+    await ctx.sql`UPDATE staff SET permission_adjust = ${ctx.sql.json({})} WHERE username = 'km_grant'`;
     expect(errCode(await authorize(scope, 'fclerk2'))).toBe('AUTH_NOT_ALLOWED');
     expect(errCode(await authorize({ ...scope, runId: runId + 999 }))).toBe('FEE_NOT_RUNNING');
     const granted = await authorize(scope);
@@ -791,6 +843,27 @@ test('超过 15 分钟撤销计费的当场授权（3d-2，FJ13）', async ({ st
     const reused = await act('F313', 'fee-revoke', { runId: (await room('F313')).fee!.runId, reason: '客人临时不用房', grantId });
     expect([reused.status, errCode(reused)]).toEqual([422, 'GRANT_USED']);
     expect((await room('F313')).fee).toMatchObject({ status: 'running' });
+    // 康美部靠「房间调度」撤销计费（店主 2026-12-16「计费也给康美部」，docs/CRM_ROOM_FLOW.md 第 64 节）：超过 15 分钟同样不带授权拒，
+    // 请值班经理当场授权以后撤成；授权里只有房间、计费单、分钟数与原因（看不到客人），只给申请的本人用；经办人记康美部、授权人照写
+    const run313 = (await room('F313')).fee!.runId!;
+    const kmBare = await act('F313', 'fee-revoke', { runId: run313, reason: '康美部客人改约' }, km);
+    expect([kmBare.status, errCode(kmBare)]).toEqual([403, 'FEE_REVOKE_NEEDS_GRANT']);
+    const kmGrant = await authorize({ spaceId: spaceId.F313, runId: run313, reason: '康美部客人改约' }, 'fduty', km);
+    expect(kmGrant.status, JSON.stringify(kmGrant.body)).toBe(200);
+    expect(Object.keys(kmGrant.body.scope as object).sort()).toEqual(['minutes', 'reason', 'room', 'runId', 'spaceId']);
+    const kmGrantId = kmGrant.body.grantId as string;
+    const kmByClerk = await act('F313', 'fee-revoke', { runId: run313, reason: '康美部客人改约', grantId: kmGrantId });
+    expect([kmByClerk.status, errCode(kmByClerk)]).toEqual([422, 'GRANT_INVALID']);
+    const kmOk = await act('F313', 'fee-revoke', { runId: run313, reason: '康美部客人改约', grantId: kmGrantId }, km);
+    expect(kmOk.status, JSON.stringify(kmOk.body)).toBe(200);
+    expect(await feeLines(h!.visitId)).toEqual([expect.objectContaining({ status: 'voided', amount: 17600, voidReason: '撤销计费：康美部客人改约（值班小梅授权）' })]);
+    expect((await runs('F313')).at(-1)).toMatchObject({ status: 'revoked', revokeReason: '康美部客人改约' });
+    const [kmAudit] = await ctx.sql<{ staffId: number; detail: Record<string, unknown> }[]>`
+      SELECT staff_id, detail FROM audit_logs WHERE action = 'room_fee_revoke' ORDER BY id DESC LIMIT 1`;
+    const [kmRow] = await ctx.sql<{ id: number }[]>`SELECT id FROM staff WHERE username = 'km_grant'`;
+    expect(Number(kmAudit!.staffId)).toBe(Number(kmRow!.id));
+    expect(kmAudit!.detail).toMatchObject({ late: true, amount: 17600, reason: '康美部客人改约', approverName: '值班小梅' });
+    expect((await grantRow(kmGrantId)).usedAt).not.toBeNull();
     await selfCheck();
   });
 

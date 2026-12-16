@@ -119,14 +119,17 @@ export const ROOM_COMMANDS: Record<string, RoomCommand> = {
 
 /**
  * 第 3 批 3b（店主 2026-12-15）：门店打开「新房费计价」以后技师服务房的「开始计费」（jf）或「撤销计费」（cj），房态底栏、详情里列；
- * 没有房费卡片的房间不列。撤销超过 15 分钟要值班经理，到服务端再拦（页面在 roomDeskOps 里先说一句）
+ * 没有房费卡片的房间不列。撤销超过 15 分钟要值班经理，到服务端再拦（页面在 roomDeskOps 里先说一句）。
+ * `turnover`：钟房派钟或房间调度（店主 2026-12-16「计费也给康美部」，docs/CRM_ROOM_FLOW.md 第 64 节）
  */
-export function feeActionsOf(r: Pick<RoomCard, 'fee'>, dispatcher: boolean, run: (cmd: 'jf' | 'cj') => void) {
+export function feeActionsOf(r: Pick<RoomCard, 'fee'>, turnover: boolean, run: (cmd: 'jf' | 'cj') => void) {
   if (!r.fee) return [];
   return r.fee.status === 'off'
-    ? [{ key: 'jf', name: '开始计费', on: dispatcher, why: '要「钟房派钟」权限', run: () => run('jf') }]
-    : [{ key: 'cj', name: '撤销计费', on: dispatcher, why: `要「钟房派钟」权限；开始计费超过 ${FEE_REVOKE_MINUTES} 分钟要值班经理（或当场授权）`, run: () => run('cj') }];
+    ? [{ key: 'jf', name: '开始计费', on: turnover, why: FEE_WHY, run: () => run('jf') }]
+    : [{ key: 'cj', name: '撤销计费', on: turnover, why: `${FEE_WHY}；开始计费超过 ${FEE_REVOKE_MINUTES} 分钟要值班经理（或当场授权）`, run: () => run('cj') }];
 }
+/** 开始计费、撤销计费要哪样权限（页面上灰着时写的） */
+export const FEE_WHY = '要「钟房派钟」或「房间调度」权限';
 
 /** 派了钟多久还没到房算超时（分钟）：跟钟房统一（店主 2026-11-28 给钟房定的 5 分钟；需求方 2026-11-30 同意按默认做） */
 export const LATE_ARRIVE_MINUTES = 5;
