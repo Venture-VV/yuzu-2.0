@@ -152,9 +152,17 @@ describe('员工小程序端口 · 技师手机端入口与白名单隔离', () 
     const DEV_3 = 'tm-mp-device-dispatch-0003';
     // 新建空间、手牌与项目并关联技师丙
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'T', from: 1, to: 10, width: 3, zone: 'female' })).status).toBe(200);
-    const spRes = await api(ctx.app, ctx.owner, 'POST', '/api/spaces', { code: 'MP301', displayName: '小程序SPA房', businessType: 'SPA房', capacity: 1 });
-    expect(spRes.status, JSON.stringify(spRes.body)).toBe(200);
-    const spaceId = (spRes.body.spaces as { id: number; code: string }[]).find((s) => s.code === 'MP301')!.id;
+    const spCsv = ['楼层,区域字母,编码,业态,容量(人),建议显示名,面积,编码图原始标注,备注', 'L3,S,S311,SPA,1,小程序SPA房,,合成 S311,'].join('\r\n');
+    const imp = await api(ctx.app, ctx.owner, 'POST', '/api/admin/spaces/imports', {
+      kind: 'spaces',
+      fileName: 'mp-spaces.csv',
+      csv: spCsv,
+      encoding: 'UTF-8',
+      clientKey: randomUUID(),
+    });
+    expect(imp.status, JSON.stringify(imp.body)).toBe(201);
+    const ledger = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/spaces')).body as { spaces: { id: number; code: string }[] };
+    const spaceId = ledger.spaces.find((s) => s.code === 'S311')!.id;
     const itemRes = await api(ctx.app, ctx.owner, 'POST', '/api/items', { technicianRequired: true, name: '舒缓推拿', category: 'SPA身体', durationMinutes: 60, price: 26800 });
     const itemId = itemRes.body.items.find((i: { name: string }) => i.name === '舒缓推拿').id as number;
     const tRes = await api(ctx.app, ctx.owner, 'POST', '/api/admin/technicians', { techNo: '89', name: '保健技师丙', gender: 'female', grade: 'professional', kind: 'SPA' });
