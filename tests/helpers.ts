@@ -530,6 +530,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '703_pay_by_leave_op.sql',
   '704_pay_by_leave_op_validate.sql',
   '705_tag_deposit_refund_ref.sql',
+  '706_emenu_grid_layout.sql',
+  '707_emenu_grid_layout_validate.sql',
   '710_gf_role_snapshot.sql',
   '720_gf_flow_config.sql',
   '730_oa_expense_retire.sql',

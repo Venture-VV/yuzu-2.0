@@ -185,7 +185,7 @@ export function validateStudioDoc(doc: StudioDoc): StudioIssue[] {
   if (doc.menuCovers && Object.keys(doc.menuCovers).length > 0 && doc.surface !== 'emenu') err(`${def.label}没有按菜单换的氛围大图`);
   // 卡片模板的改动（8.1.2）：只有登记了模板的界面有；版式、块按登记；藏、改大小、圆角只给能改的块
   for (const [layout, slots] of Object.entries(doc.templates ?? {})) {
-    const t = def.templates?.[layout];
+    const t = def.templates?.(layout);
     if (!t) {
       err(def.templates ? `没有「${layout}」这种版式` : `${def.label}没有卡片模板`);
       continue;
@@ -215,14 +215,25 @@ export function validateStudioDoc(doc: StudioDoc): StudioIssue[] {
     }
   }
   // 新增的版式（2026-12-15《工作台优化需求》第 4 条）：基础版式是 11 种里的一种（顶栏不行），块与改动的规矩与版式的一样；名字不重
+  // 自定义版式（2026-12-16）：编号的写法在格式里核对过；只有登记了模板的界面有；名字与新增的版式也不重
+  const gridNames = new Set<string>();
+  for (const g of Object.values(doc.grids ?? {})) {
+    if (!def.templates) {
+      err(`${def.label}没有自定义版式`);
+      break;
+    }
+    if (gridNames.has(g.name)) err(`自定义版式里有两种都叫「${g.name}」`);
+    gridNames.add(g.name);
+  }
   const names = new Set<string>();
   for (const [id, l] of Object.entries(doc.layouts ?? {})) {
-    const t = l.base === EMENU_HEADER_LAYOUT ? undefined : def.templates?.[l.base];
+    const t = l.base === EMENU_HEADER_LAYOUT ? undefined : def.templates?.(l.base);
     if (!t) {
       err(def.templates ? `新增的版式「${l.name}」的基础版式「${l.base}」没有` : `${def.label}没有卡片模板`);
       continue;
     }
     if (names.has(l.name)) err(`新增的版式里有两种都叫「${l.name}」`);
+    else if (gridNames.has(l.name)) err(`新增的版式「${l.name}」与一种自定义版式重名`);
     names.add(l.name);
     for (const [key, o] of Object.entries(l.slots)) {
       const slot = t.slots.find((x) => x.key === key);
@@ -233,7 +244,7 @@ export function validateStudioDoc(doc: StudioDoc): StudioIssue[] {
   // 单独改过的页（8.4.x，元素自由编辑）：版式按登记（顶栏每一页都一样，不能单独改），块与改动的规矩与版式的一样；
   // 用新增版式的页（2026-12-15）：那一种要还在、基础版式与这一页的一样
   for (const [page, p] of Object.entries(doc.pages ?? {})) {
-    const t = p.layout === EMENU_HEADER_LAYOUT ? undefined : def.templates?.[p.layout];
+    const t = p.layout === EMENU_HEADER_LAYOUT ? undefined : def.templates?.(p.layout);
     if (!t) {
       err(def.templates ? `单独改过的一页（${page}）没有「${p.layout}」这种版式` : `${def.label}没有卡片模板`);
       continue;
@@ -385,7 +396,7 @@ export function checkStudioDoc(doc: StudioDoc, ctx: StudioCheckContext = {}): St
     });
   }
   // 顶栏（8.1.6，QZ8）：改过的顶栏里两块叠在一起（按登记的大小算；手牌里的字长了还会往外长）提醒一下
-  const head = def.templates?.[EMENU_HEADER_LAYOUT];
+  const head = def.templates?.(EMENU_HEADER_LAYOUT);
   if (head && doc.templates?.[EMENU_HEADER_LAYOUT]) {
     for (const mode of ['design', 'big'] as const) {
       const boxes = head.slots.map((slot) => ({ slot, p: slotSpot(resolveSlot(slot, doc.templates?.[EMENU_HEADER_LAYOUT]?.[slot.key]), mode) }));

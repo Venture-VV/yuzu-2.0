@@ -4,7 +4,7 @@
 
 import { createContext, useContext, useLayoutEffect, useRef, useState } from 'react';
 import {
-  EMENU_LAYOUT_INFO,
+  emenuLayoutInfo,
   emenuImageUrl,
   type EmenuAdmin,
   type EmenuCategoryAdmin,
@@ -49,7 +49,7 @@ export function previewDish(d: EmenuDishAdmin): EmenuDishView {
 /** 一页排的菜（按位置；空位、找不到的为 null） */
 export function previewDishes(page: EmenuPageAdmin, data: EmenuAdmin): (EmenuDishView | null)[] {
   const dishOf = new Map(data.dishes.map((d) => [d.id, d]));
-  return Array.from({ length: EMENU_LAYOUT_INFO[page.layout].slots }, (_, i) => {
+  return Array.from({ length: emenuLayoutInfo(page.layout).slots }, (_, i) => {
     const d = page.dishIds[i] != null ? dishOf.get(page.dishIds[i]!) : undefined;
     return d ? previewDish(d) : null;
   });

@@ -21,7 +21,11 @@ import {
   DEFAULT_EMENU_RULES,
   emenuNoteWorstCase,
   EMENU_LAYOUT_INFO,
-  EMENU_LAYOUTS,
+  emenuLayoutInfo,
+  isEmenuLayout,
+  isGridLayout,
+  type EmenuGridChoice,
+  type EmenuGridLayout,
   emenuHasZh,
   EMENU_MAX_AVOID_OPTIONS,
   EMENU_MAX_FOOTER,
@@ -176,9 +180,33 @@ async function loadItemOptions(db: Db): Promise<EmenuItemOption[]> {
 }
 
 /** 现在发布的版面里的卡片模板、菜的几种样子（8.1.2）与单独改过的页（8.4.x）：后台的版面预览照它画 */
-async function publishedCards(db: Db): Promise<Pick<EmenuAdmin, 'templates' | 'dishStates' | 'pages' | 'layouts'>> {
+async function publishedCards(db: Db): Promise<Pick<EmenuAdmin, 'templates' | 'dishStates' | 'pages' | 'layouts' | 'grids'>> {
   const doc = (await readPublishedStudio(db, 'emenu'))?.doc;
-  return { templates: doc?.templates ?? null, dishStates: doc?.dishStates ?? null, pages: doc?.pages ?? null, layouts: doc?.layouts ?? null };
+  return {
+    templates: doc?.templates ?? null,
+    dishStates: doc?.dishStates ?? null,
+    pages: doc?.pages ?? null,
+    layouts: doc?.layouts ?? null,
+    grids: await gridChoices(db, doc?.grids),
+  };
+}
+
+/**
+ * 排页时能选的自定义版式（2026-12-16，WP7）：工作台草稿里的（新建了还没发布的也列，写「还没发布」）与发布的版面里的。
+ * 名字照草稿的；草稿里删掉了、发布的版面里还有的照旧列（平板上还照它画）
+ */
+async function gridChoices(db: Db, published: Record<string, { name: string }> | undefined): Promise<EmenuGridChoice[]> {
+  const [row] = await db<{ grids: unknown }[]>`SELECT doc -> 'grids' AS grids FROM studio_designs WHERE surface = 'emenu' AND store_id = ${currentStoreId()}`;
+  const draft = new Map<string, string>();
+  if (row?.grids && typeof row.grids === 'object')
+    for (const [key, g] of Object.entries(row.grids as Record<string, unknown>)) {
+      const name = (g as { name?: unknown } | null)?.name;
+      if (isGridLayout(key) && typeof name === 'string' && name.trim()) draft.set(key, name.trim().slice(0, 16));
+    }
+  const out: EmenuGridChoice[] = [];
+  for (const [key, name] of draft) out.push({ key: key as EmenuGridLayout, name, published: !!published?.[key] });
+  for (const [key, g] of Object.entries(published ?? {})) if (!draft.has(key) && isGridLayout(key)) out.push({ key, name: g.name, published: true });
+  return out;
 }
 
 export async function emenuAdmin(db: Db): Promise<EmenuAdmin> {
@@ -379,7 +407,8 @@ const PagesInput = z.object({
   pages: z
     .array(
       z.object({
-        layout: z.enum(EMENU_LAYOUTS, '版面不对'),
+        // 11 种或工作台里新建的自定义版式（2026-12-16，编号里写着几道、几张、怎么排；迁移 706 的约束认同样的写法）
+        layout: z.string('版面不对').refine(isEmenuLayout, '版面不对'),
         title: z.string().trim().max(8, '小标题最多 8 个字').default(''),
         titleEn: z.string().trim().max(24, '小标题的英文最多 24 个字').default(''),
         dishIds: z.array(z.number().int().positive().nullable()).max(10),
@@ -395,7 +424,7 @@ const PagesInput = z.object({
 export async function saveEmenuPages(deps: Deps, id: number, raw: unknown, ctx: OpContext): Promise<EmenuAdmin> {
   const input = parse(PagesInput, raw);
   const pages = input.pages.map((p, i) => {
-    const info = EMENU_LAYOUT_INFO[p.layout];
+    const info = emenuLayoutInfo(p.layout);
     // 末尾的空位去掉；中间的空位留着（版面上那一块空着）
     const dishIds = [...p.dishIds];
     while (dishIds.length && dishIds.at(-1) === null) dishIds.pop();

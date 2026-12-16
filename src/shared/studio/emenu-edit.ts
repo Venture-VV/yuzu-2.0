@@ -12,7 +12,7 @@
 import type { StudioCustomLayout, StudioDoc, StudioPageOverride, StudioPartOverride, StudioPartPatch, StudioSlotOverride } from './format';
 import {
   cleanOverride,
-  EMENU_ALL_TEMPLATES,
+  emenuTemplate,
   EMENU_HEADER_LAYOUT,
   findSlotDef,
   resolveSlot,
@@ -204,7 +204,7 @@ function diffOverride(layout: string, def: EmenuSlotDef, t: StudioSlotOverride |
   if (Object.keys(design).length) out.design = design;
   if (Object.keys(big).length) out.big = big;
   for (const f of ['hidden', 'locked', 'fixedH'] as const) if (!!next[f] !== !!t?.[f]) out[f] = !!next[f];
-  if (next.z !== t?.z) out.z = next.z ?? (EMENU_ALL_TEMPLATES[layout]?.slots.indexOf(def) ?? 0) + 1;
+  if (next.z !== t?.z) out.z = next.z ?? (emenuTemplate(layout)?.slots.indexOf(def) ?? 0) + 1;
   if (!eq(next.focus?.x, t?.focus?.x) || !eq(next.focus?.y, t?.focus?.y)) out.focus = next.focus ?? { x: 50, y: 50 };
   if (!eq(next.zoom ?? 1, t?.zoom ?? 1)) out.zoom = next.zoom ?? 1;
   const parts: Record<string, StudioPartOverride> = {};
@@ -539,7 +539,7 @@ export function resetPart(o: StudioSlotOverride, key: string): StudioSlotOverrid
 
 /** 一种版式里各块从下到上的先后：写了层级的按层级，没写的按登记的先后（平板上就是这样叠的） */
 export function layerOrder(doc: Layered, scope: EmenuScope): string[] {
-  const slots = EMENU_ALL_TEMPLATES[scope.layout]?.slots ?? [];
+  const slots = emenuTemplate(scope.layout)?.slots ?? [];
   return slots
     .map((def, i) => ({ key: def.key, z: effectiveOverride(doc, scope, def.key)?.z ?? i + 1, i }))
     .sort((a, b) => a.z - b.z || a.i - b.i)
