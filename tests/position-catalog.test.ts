@@ -109,6 +109,10 @@ test('岗位职权数据（P04）', async ({ step }) => {
         'vip.staff',
         'wellness.lead',
         'wellness.staff',
+        // 762（店主 2026-12-16 康美部在康美养生退房、换房）：「房间调度」给总经办、康美部负责人与员工，各记一条（新库里排在 699 之后、781 之前）
+        'gmo',
+        'kangmei.lead',
+        'kangmei.staff',
         'kitchen.lead',
         'kitchen.staff',
         'hr.lead',
@@ -182,7 +186,8 @@ test('岗位职权数据（P04）', async ({ step }) => {
         .sort(),
     ).toEqual(['gmo', 'vip.lead', 'vip.staff']);
     // 979：「项目安排」「看平面图」只给这三个岗位（别的部门有钟房派钟 + 前台操作的本来就能用项目安排，不靠它）
-    for (const perm of ['room.arrange', 'room.map']) {
+    // 762：「房间调度：退房、换房」也只给这三个岗位（有钟房派钟的岗位本来就能退房、换房）
+    for (const perm of ['room.arrange', 'room.map', 'room.dispatch']) {
       expect(
         rows
           .filter((r) => r.permission === perm)

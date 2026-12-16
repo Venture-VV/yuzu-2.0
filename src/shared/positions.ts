@@ -163,6 +163,7 @@ export const PERMISSION_COLUMN: Record<Permission, PermissionColumn> = {
   // 项目安排、看平面图（店主 2026-12-15，康美部）：开单与看房态，跟着业务录入走
   'room.arrange': 'entry',
   'room.map': 'entry',
+  'room.dispatch': 'entry',
   // 泡池（店主 2026-12-16，男宾部、女宾部看泡池、不看钟房）：刷手牌、刷工牌派钟，跟着业务录入走
   'technician.pool': 'entry',
   // 看技师电话（技师 12.02）：门店管理者看，随部门负责人
@@ -541,6 +542,8 @@ const BASE_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>, readonly P
     // 店主 2026-12-15：康美部用「项目安排」一次出单、看平面图（迁移 979）；康美养生房态页照旧只看房态与手牌号（FT-13）
     'room.arrange',
     'room.map',
+    // 店主 2026-12-16：康美部在康美养生退房、换房（迁移 762）；看不到客人的账，免房费由前厅在收银台办
+    'room.dispatch',
   ],
   'kangmei.staff': [
     ...BASE_OWN,
@@ -556,6 +559,7 @@ const BASE_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>, readonly P
     'costcard.kangmei',
     'room.arrange',
     'room.map',
+    'room.dispatch',
   ],
   // 店主 2026-12-16：「查看库存」「看成本」「核库」（都看得到总仓）收回，只看本部门的小仓；核库照 12-12（ES39）由采购做
   'kitchen.lead': [...BASE_OWN, ...LEAD_COMMON, ...DEPT_STOCK, 'dining.kitchen', 'canteen.menu', 'canteen.checkin', 'costcard.dining'],

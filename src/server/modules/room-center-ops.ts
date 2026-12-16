@@ -29,6 +29,7 @@ import {
   hostsTechnicians,
   isLobbyBusinessType,
   isPartyHostType,
+  isRoomStatusOnly,
   notHostText,
   partyHostsItems,
   partyNotOpenText,
@@ -45,7 +46,8 @@ import { isWormholeType, type RoomCenterRules } from '@shared/room-center-rules'
 import type { Db, Tx } from '../db';
 import { writeAudit } from '../lib/audit';
 import type { Deps, OpContext } from '../lib/context';
-import { conflict, notFound, unprocessable } from '../lib/errors';
+import { can } from '@shared/permissions';
+import { conflict, forbidden, notFound, unprocessable } from '../lib/errors';
 import { currentStoreId } from '../lib/store-context';
 import { parse, positiveCents } from '../lib/validate';
 import { loadClockroomRules, lockServiceSpace, setSessionSpaceTx } from './clockroom';
@@ -72,6 +74,7 @@ import { endIdleFeeRunsTx } from './room-fee-runs-core';
 import { roomOvernightOf, waiveRoomFeeLineTx } from './room-overnight';
 import { assertDesignatedIdle, assertNoBookingClash, conflictText, guestConflicts, remainingMinutes } from './room-center-conflicts';
 import { assertItemsFitRoom, claimRoomForItem, takeHeldRoom } from './room-waits';
+import { refuseAsStatusOnly } from './room-center-cards';
 import { memberGradeBadges } from './membership';
 import { plannedEndMs } from '@shared/clockroom';
 
@@ -794,10 +797,12 @@ export const MoveInput = z.object({
 export async function moveRoom(deps: Deps, spaceId: number, raw: unknown, ctx: OpContext): Promise<void> {
   const { clientKey: key, ...input } = parse(MoveInput, raw);
   if (input.toSpaceId === spaceId) throw unprocessable('MOVE_SAME', '换到的是同一间房，请换一间');
+  const dest = { label: '换去的房间' }; // 康美部（FT-13）被拦时的说法要房号（refuseAsStatusOnly）
   await runRoomOp(deps, ctx, { key, opType: 'space_dispatch', requestHash: hashRequest({ op: 'room_move', spaceId, ...input }) }, async (tx, at, today) => {
     const opened = await openRooms(tx, today, [spaceId, input.toSpaceId]);
     const from = roomOf(opened, spaceId);
     const to = roomOf(opened, input.toSpaceId);
+    dest.label = to.label;
     assertRoomVersion(from.version, input.expectedVersion, from.label);
     if (from.kind !== 'service' || to.kind !== 'service') {
       throw unprocessable('MOVE_NOT_SERVICE', from.kind === 'hotel' || to.kind === 'hotel' ? HOTEL_ELSEWHERE : '只有技师服务的房间之间可以这样换房（派对房等请结束使用后在新房间开单）');
@@ -859,7 +864,7 @@ export async function moveRoom(deps: Deps, spaceId: number, raw: unknown, ctx: O
     await logRoomEvent(tx, { spaceId: input.toSpaceId, kind: 'move_in', detail, staffId: ctx.actor.id, at });
     await writeAudit(tx, { staffId: ctx.actor.id, action: 'room_center_move', targetType: 'space', targetId: spaceId, detail, ip: ctx.ip, businessDate: today });
     return first;
-  });
+  }).catch(refuseAsStatusOnly(ctx.actor, dest));
 }
 
 // ───────────────────────── 退房 ─────────────────────────
@@ -958,6 +963,15 @@ export async function checkoutRoom(deps: Deps, spaceId: number, raw: unknown, ct
   // 不免房费的照升级前的写法算请求摘要（升级前没收到结果的那一笔原样重提照样认）
   const { waiveRoomFee, ...hashed } = input;
   const requestHash = hashRequest({ op: 'room_checkout', spaceId, ...hashed, ...(waiveRoomFee ? { waiveRoomFee } : {}) });
+  /**
+   * 店主 2026-12-16（docs/CRM_ROOM_FLOW.md 第 60 节）：康美部的账户（FT-13）靠「房间调度」退房，预览里看不到客人的账、技师与按摩合计——
+   * 不核对账单合计（看不到），账没结的一律记成客人带着手牌在店、到前厅收银台结；报错里不写技师与项目。
+   * 免房费要看得到按摩合计与标准：照旧只给有「钟房派钟」、不是只看房态的账户；康美部与只靠「房间调度」的由前厅在收银台办（收银台的免房费）
+   */
+  const statusOnly = isRoomStatusOnly(ctx.actor);
+  if (waiveRoomFee && (statusOnly || !can(ctx.actor, 'technician.dispatch'))) {
+    throw forbidden(`${OVERNIGHT_WAIVE_LABEL}由前厅在收银台办：这里先记房费退房，客人结账时前厅照今日过夜标准免`);
+  }
   await runRoomOp(deps, ctx, { key, opType: 'space_dispatch', requestHash }, async (tx, at, today) => {
     const x = roomOf(await openRooms(tx, today, [spaceId]), spaceId);
     assertRoomVersion(x.version, input.expectedVersion, x.label);
@@ -985,18 +999,25 @@ export async function checkoutRoom(deps: Deps, spaceId: number, raw: unknown, ct
     const running = guests.flatMap((g) => g.running);
     if (running.length) {
       const r = running[0]!;
-      throw conflict('SESSION_RUNNING', `${r.techNo} 号 ${r.techName}${r.status === 'serving' ? '还在钟上' : '的钟派了还没上'}（${r.sessionNo}）：先下钟或取消派钟，再退房`, {
-        sessionIds: running.map((s) => s.sessionId),
-      });
+      const what = statusOnly
+        ? `${x.label} 还有 ${running.length} 个项目没做完（${running.some((s) => s.status === 'serving') ? '有在钟上的' : '派了还没上钟'}）：请技师下钟或钟房取消派钟，再退房`
+        : `${r.techNo} 号 ${r.techName}${r.status === 'serving' ? '还在钟上' : '的钟派了还没上'}（${r.sessionNo}）：先下钟或取消派钟，再退房`;
+      throw conflict('SESSION_RUNNING', what, { sessionIds: running.map((s) => s.sessionId) });
     }
     // 排队的钟（8.3.57 FL3，房2）还排着的：到点要派进这间房，先派或退掉再退房（排进去也先锁房态行，与这里排队）
     const [queued] = await tx<{ tagCode: string; itemName: string }[]>`
       SELECT t.code AS tag_code, l.name AS item_name FROM queued_clocks q
       JOIN room_registrations r ON r.visit_id = q.visit_id JOIN visits v ON v.id = q.visit_id JOIN hand_tags t ON t.id = v.tag_id JOIN bill_lines l ON l.id = q.line_id
       WHERE r.id IN ${tx(guests.map((g) => g.registrationId))} AND q.status = 'queued' ORDER BY q.id LIMIT 1`;
-    if (queued) throw conflict('QUEUE_PENDING', `手牌 ${queued.tagCode} 还有排着的钟（${queued.itemName}）：先在「排队的钟」里现在就派或退掉，再退房`);
+    if (queued)
+      throw conflict(
+        'QUEUE_PENDING',
+        statusOnly
+          ? `手牌 ${queued.tagCode} 还有排着的钟：请钟房在「排队的钟」里现在就派或退掉，再退房`
+          : `手牌 ${queued.tagCode} 还有排着的钟（${queued.itemName}）：先在「排队的钟」里现在就派或退掉，再退房`,
+      );
     const billed = guests.reduce((n, g) => n + g.billAmount, 0);
-    if (billed !== input.seenUnpaid) throw conflict('BILL_CHANGED', `账单在你看过预览以后有变化（现在 ${formatYuan(billed)}），请重新看一遍再退房`, { unpaid: billed });
+    if (!statusOnly && billed !== input.seenUnpaid) throw conflict('BILL_CHANGED', `账单在你看过预览以后有变化（现在 ${formatYuan(billed)}），请重新看一遍再退房`, { unpaid: billed });
     const feeAmount = fee && guests.some((g) => g.visitId === fee.visitId) ? fee.amount : 0;
     if (fee && feeAmount > 0) {
       const over = fee.overMinutes > 0 ? `已超过规定时间 ${fee.overMinutes} 分钟（${fee.priceText}），` : '';
@@ -1022,7 +1043,7 @@ export async function checkoutRoom(deps: Deps, spaceId: number, raw: unknown, ct
     if (waive && !waive.reached) throw unprocessable('OVERNIGHT_NOT_REACHED', overnightRefusal(x.label, waive), { ...waive });
     const feeOwed = waive ? 0 : feeAmount;
     const unpaid = billed + feeOwed;
-    if (unpaid > 0 && !input.inHouse) {
+    if (unpaid > 0 && !input.inHouse && !statusOnly) {
       throw unprocessable('UNPAID_CONFIRM', `账单还有 ${formatYuan(unpaid)} 没结：请客人到收银台结清，或确认「客人带着手牌继续在店，离店时在收银台结」再退房`, { unpaid });
     }
     if (fee && feeAmount > 0) {

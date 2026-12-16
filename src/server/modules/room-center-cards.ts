@@ -1,7 +1,11 @@
 // 房态看板的精简卡片（从 room-center.ts 搬出来，文件不超过 1,500 行，docs/GOVERNANCE.md）：
 // 只为点单来看房态的账户（orderOnlyCard）、康美部只看房态的账户（statusOnlyCard，福田店 FT-13）。看板按账户的权限挑用哪一种。
+// 同一类的裁剪也放在这里（店主 2026-12-16 给康美部退房、换房，docs/CRM_ROOM_FLOW.md 第 60 节）：康美部的退房预览（statusOnlyCheckoutPreview）、
+// 只靠「项目安排」查手牌的（arrangeOnlyGuest）、康美部换房被拦时的说法（refuseAsStatusOnly）。只做裁剪，不读库、不改数据。
 
-import type { RoomCard } from '@shared/room-center';
+import { isRoomStatusOnly, type RoomCard, type RoomCheckoutPreview, type RoomGuestLookup } from '@shared/room-center';
+import type { Actor } from '../lib/context';
+import { AppError } from '../lib/errors';
 
 /**
  * 只为点单来看房态的（回测整改 P07，Codex 安全审查 e1c3203）：只留挑房间要的——是哪间、什么状态、这次在用点了几单；
@@ -35,7 +39,7 @@ export function orderOnlyCard(r: RoomCard): RoomCard {
 }
 
 /**
- * 康美部的账户（福田店 FT-13）：只留房态与客人的手牌号——没有项目、技师、钟、金额、客人姓名、出单员、备注、预约、维修与打扫的说明；
+ * 康美部的账户（福田店 FT-13）：只留房态、房态版本号与客人的手牌号——没有项目、技师、钟、金额、客人姓名、出单员、备注、预约、维修与打扫的说明；
  * 房内点单的单数与金额照给（店主 2026-11-26 定：康美部能看到）；能给房里的客人挂零售、杂项（店主 2026-11-27），结账照旧在前厅收银台
  */
 export function statusOnlyCard(r: RoomCard): RoomCard {
@@ -43,6 +47,9 @@ export function statusOnlyCard(r: RoomCard): RoomCard {
   return {
     ...orderOnlyCard(r),
     status: r.status,
+    // 房态版本号照给（店主 2026-12-16 给康美部退房、换房，docs/CRM_ROOM_FLOW.md 第 60 节）：只是房间变过几次的计数，不带客人与金额；
+    // 是 0 的话页面带去的版本号永远对不上，退房、换房一律「状态刚刚变了」
+    version: r.version,
     guests: r.guests.map((g) => ({
       registrationId: null,
       // 来访编号照给（8.1.57，店主 2026-11-27）：康美部能给房里的客人挂零售、杂项（照旧到前厅收银台统一结账），挂的时候要指明是哪位客人
@@ -72,3 +79,64 @@ export function statusOnlyCard(r: RoomCard): RoomCard {
     wormhole: r.wormhole ? { stay: r.wormhole.stay ? { ...r.wormhole.stay, fee: 0 } : null } : null,
   };
 }
+
+const NO_SPEND = { amount: 0, count: 0, lastAt: null } as const;
+/**
+ * 只为「项目安排」出单查手牌的（康美部，店主 2026-12-15「只开项目安排」）：留出单要的——姓名、性别（按入场的区，挑项目要）、登记在哪间、入场时刻；
+ * 账单金额、这次的消费、会员档阶、电话、前台备注都不给（照 FT-13，康美部不看客人的金额与资料）
+ */
+export function arrangeOnlyGuest(g: RoomGuestLookup): RoomGuestLookup {
+  return { ...g, memberGradeLabel: null, billAmount: 0, profile: { gender: g.profile.gender, phone: null, dining: { ...NO_SPEND }, massage: { ...NO_SPEND }, remark: '' } };
+}
+
+/**
+ * 康美部的账户（FT-13）的退房预览（店主 2026-12-16「康美部的员工也需要开启退房、换房等操作权限」，docs/CRM_ROOM_FLOW.md 第 60 节）：
+ * 只给要记进手牌的房费（按房间价格算，经办人要看过金额才能退）与还有几个项目没做完（在钟上 / 还没上钟）；
+ * 客人的账（账单合计、这次登记的明细与金额）、客人姓名、技师与钟单号、按摩合计与今日过夜标准都不给。
+ * 退房时服务端对这样的账户不核对账单合计（看不到），账没结的一律记成客人带着手牌在店、到前厅收银台结；免房费由前厅在收银台办
+ */
+export function statusOnlyCheckoutPreview(p: RoomCheckoutPreview): RoomCheckoutPreview {
+  let roomFee: RoomCheckoutPreview['roomFee'] = null;
+  if (p.roomFee) {
+    const { overnight: _hidden, ...fee } = p.roomFee;
+    roomFee = fee;
+  }
+  return {
+    ...p,
+    statusOnly: true,
+    guests: p.guests.map((g) => ({
+      ...g,
+      guest: `手牌 ${g.tagCode}`,
+      roomAmount: 0,
+      billAmount: 0,
+      lines: [],
+      running: g.running.map((r) => ({ sessionId: r.sessionId, sessionNo: '', techNo: '', techName: '', status: r.status })),
+    })),
+    unpaidTotal: 0,
+    roomFee,
+  };
+}
+
+/**
+ * 康美部的账户（FT-13）换房被拦时的说法（店主 2026-12-16 第 60 节；Codex 审查 P1）：照样拦，只是不写房里客人是谁与钟单号、预约的单号与客人和时段、
+ * 维修原因、项目名称（看板上这几样本来就不给），也不带 details（钟房页面「查看冲突订单」那份）。别的拦法的说法里只有房号、房型、手牌号，照原样
+ */
+const STATUS_ONLY_REFUSALS: Record<string, (label: string) => string> = {
+  ROOM_IN_USE: (label) => `${label} 现在有客人，整间换房只能换到空房：请换一间；只换一位客人用「只换一位」`,
+  ROOM_BOOKED: (label) => `${label} 这个时段已有预约，不能换过去：请换一间；是预约的客人到了，请前厅在「预约」里点到店`,
+  ROOM_MAINTENANCE: (label) => `${label} 在维修，恢复以后才能用，请换一间`,
+  ROOM_NOT_FOR_ITEM: (label) => `${label} 做不了房里客人的项目（项目配的可用房型、房间不含这间），请换一间`,
+};
+
+export function statusOnlyRefusal(e: unknown, label: string): unknown {
+  if (!(e instanceof AppError)) return e;
+  const text = STATUS_ONLY_REFUSALS[e.code];
+  return text ? new AppError(e.status, e.code, text(label)) : e;
+}
+
+/** 接在换房（整间、只换一位）的 runRoomOp 后面：to.label 在事务里读到换去的房间以后填上 */
+export const refuseAsStatusOnly =
+  (actor: Actor, to: { label: string }) =>
+  (e: unknown): never => {
+    throw isRoomStatusOnly(actor) ? statusOnlyRefusal(e, to.label) : e;
+  };

@@ -5,6 +5,7 @@
 //   · 房间结束：房态退房、换房以后在新房退房、收银台最后一位结账，按用的时间挂余下的或差额（只收一次）；
 //   · 计费中的房下钟以后不自动转待清（FJ5）；没开始计费的照常自动转待清、不收房费；
 //   · 没有「钟房派钟」的岗位开始不了、撤销不了，只看房态的看板上没有房费；
+//   · 康美部靠「房间调度」（店主 2026-12-16，迁移 762）换在计费的房、退房，计费单照样跟着走、退房收尾，预览只给房费；
 //   · 房费与账单的自检（room_charges）照常通过。
 // 时间用改库里的时刻模拟（登记、计费单、钟单往前挪）。全部是合成数据。
 
@@ -325,6 +326,31 @@ test('新房费计价：开始计费、撤销计费、房间结束补差', async
     expect(p.roomFee).toMatchObject({ mode: 'plan', amount: 8800, alreadyCharged: 17600 });
     expect((await feeLines(g!.visitId)).filter((l) => l.status === 'active').map((l) => l.amount)).toEqual([17600, 8800]);
     expect((await runs('F313')).map((x) => x.status)).toEqual(['ended']);
+    await clean('F312');
+    await clean('F313');
+    await selfCheck();
+  });
+
+  await step('康美部靠「房间调度」（店主 2026-12-16，迁移 762）换在计费的房、退房：计费单照样跟着走、退房补差收尾；预览只给房费', async () => {
+    const km = await login(ctx.app, 'km_fee');
+    const [g] = await enter();
+    await register('F312', g!.tagCode, '02');
+    expect((await act('F312', 'fee-start')).status).toBe(200);
+    await age('F312', 60);
+    const mv = await act('F312', 'move', { toSpaceId: spaceId.F313, note: '' }, km);
+    expect(mv.status, JSON.stringify(mv.body)).toBe(200);
+    expect((await runs('F313')).filter((x) => x.status === 'running').map((x) => x.segments.length)).toEqual([2]);
+    await age('F313', 90);
+    await finishAll('F313');
+    const p = (await api(ctx.app, km, 'GET', on('F313', 'checkout-preview'))).body as RoomCheckoutPreview;
+    expect(p.statusOnly).toBe(true);
+    expect(p.roomFee).toMatchObject({ mode: 'plan', amount: 8800, alreadyCharged: 17600 });
+    expect(p.roomFee!.overnight).toBeUndefined();
+    expect([p.unpaidTotal, p.guests[0]!.billAmount]).toEqual([0, 0]);
+    const out = await act('F313', 'checkout', { seenUnpaid: p.unpaidTotal, inHouse: true, seenRoomFee: p.roomFee!.amount }, km);
+    expect(out.status, JSON.stringify(out.body)).toBe(200);
+    expect((await feeLines(g!.visitId)).filter((l) => l.status === 'active').map((l) => l.amount)).toEqual([17600, 8800]);
+    expect((await runs('F313')).map((x) => x.status)).toEqual(['ended', 'ended']);
     await clean('F312');
     await clean('F313');
     await selfCheck();
