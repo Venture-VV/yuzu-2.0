@@ -50,6 +50,7 @@ import {
   UtensilsCrossed,
   type LucideIcon,
   Store,
+  MonitorSmartphone,
 } from 'lucide-react';
 import { ADMIN_BOARDS, ADMIN_GROUPS, ADMIN_SECTION_MODULES, ADMIN_SECTIONS, adminSectionOfPath, boardOfSection, visibleAdminSections, type AdminSection } from '@shared/admin';
 import { ERP_MODULES } from '@shared/erp';
@@ -87,6 +88,7 @@ const ICONS: Record<AdminSection, LucideIcon> = {
   bookings: CalendarClock,
   spaces: Layers,
   guide: MapIcon,
+  screens: MonitorSmartphone,
   devices: Printer,
   integrations: PlugZap,
   mp: Smartphone,

@@ -3,7 +3,7 @@
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { LeaveStatus, ScheduleView, TechLeave, TechnicianAdminView } from '@shared/technician-admin';
-import type { TechnicianRankingView } from '@shared/technician-ranking';
+import type { CustomerRankingView } from '@shared/technician-ranking';
 import type { TechRota } from '@shared/technician-rota';
 import { api } from '../../lib/api';
 import { useLivePoll } from '../../lib/livePoll';
@@ -39,11 +39,11 @@ export const useRotas = () => useQuery({ queryKey: rotasKey, queryFn: () => api.
 export const useLeaves = (status: LeaveStatus | 'all') =>
   useQuery({ queryKey: leavesKey(status), queryFn: () => api.get<TechLeave[]>(`/api/technician-admin/leaves${status === 'all' ? '' : `?status=${status}`}`) });
 
-/** 技师榜单（docs/TECH_RANKING.md）：名册 + 钟房状态 */
+/** 对客屏的技师榜单（技师板块第 5 批，docs/TECH_1216.md 第 6 节）：三张榜与全部技师；后台的预览与第 6 批座位屏共用 */
 export const rankingKey = ['technician-ranking'] as const;
 /** 第三批：按技师规则里的间隔（默认 30 秒）再取，后台不取、断网不取、回到页面与网络恢复时马上取 */
 export function useTechRanking() {
-  const query = useQuery({ queryKey: rankingKey, queryFn: () => api.get<TechnicianRankingView>('/api/technician-ranking') });
+  const query = useQuery({ queryKey: rankingKey, queryFn: () => api.get<CustomerRankingView>('/api/technician-ranking') });
   const { refetch } = query;
   const intervalMs = (query.data?.refreshSeconds ?? 30) * 1000;
   useLivePoll(
