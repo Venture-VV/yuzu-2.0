@@ -77,7 +77,7 @@ describe('收费方案的写法', () => {
 
   it('开房规则那一列', () => {
     expect(feePlanRulesText(hourly(8800, [12, 69900]))).toBe('每次问，整点后 10 分钟内不加收，做按摩开的房不计费');
-    expect(feePlanRulesText({ ...packages([6, 99900]), openAsk: 'defer', freeForService: false, capacityBlock: true })).toBe('默认暂不计费，能挂开瓶费，超人数拦住');
+    expect(feePlanRulesText({ ...packages([6, 99900]), openAsk: 'defer', freeForService: false, capacityBlock: true })).toBe('默认暂不计费，超出选的档 10 分钟内不升档，能挂开瓶费，超人数拦住');
     expect(feePlanRulesText(hotel(59900, 3, 39900))).toBe('每次问，钟点宽限 15 分钟，做按摩开的房不计费');
     expect(feePlanRulesText(base)).toBe('');
   });
@@ -122,7 +122,10 @@ describe('后台草稿', () => {
         { hours: 12, price: 159900 },
       ],
       hourPrice: null,
+      graceMinutes: 10,
     });
+    // 只卖套餐的「超出几分钟内不升档」照填的存（第 3 批 3a 按它升档）
+    expect(planOfDraft({ ...two, graceMinutes: '20' }, 'party')).toMatchObject({ graceMinutes: 20 });
     // 不收房费：别的几样不送
     expect(planOfDraft({ ...d, mode: 'none' }, 'party')).toMatchObject({ mode: 'none', hourPrice: null, packages: [], minHours: 0, autoPackage: false });
   });
@@ -134,6 +137,7 @@ describe('后台草稿', () => {
     expect(switchMode({ ...none, graceMinutes: '10' }, 'hotel').graceMinutes).toBe('15');
     expect(switchMode({ ...none, graceMinutes: '15' }, 'hourly').graceMinutes).toBe('10');
     expect(switchMode({ ...none, graceMinutes: '5' }, 'hotel').graceMinutes).toBe('5');
+    expect(switchMode({ ...none, graceMinutes: '15' }, 'package').graceMinutes).toBe('10');
   });
 
   it('价格总览：在用的房型康美养生在前，带房号；客房只有间数；「收费」那一格', () => {

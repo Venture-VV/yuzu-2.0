@@ -84,6 +84,13 @@ export function FeePlanDialog({ category, plan, onClose, onSaved }: { category: 
             </Field>
           </div>
         )}
+        {draft.mode === 'package' && (
+          <div className="grid gap-4 sm:grid-cols-3">
+            <Field label="超出几分钟内不升档" htmlFor="fee-grace" hint="超出选的档过了这几分钟升到盖得住的一档">
+              <Input id="fee-grace" inputMode="numeric" value={draft.graceMinutes} onChange={(e) => set({ graceMinutes: e.target.value })} data-testid="fee-plan-grace" />
+            </Field>
+          </div>
+        )}
         {draft.mode === 'hotel' && (
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="过夜" htmlFor="fee-night-price">
