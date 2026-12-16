@@ -150,6 +150,8 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
    * 这一页的卡片照旧只看房态与手牌号（FT-13）
    */
   const arranger = !dispatcher && can('room.arrange') && can('frontdesk.operate') && session.technicians;
+  /** 退房、换房、有客人的房间转待清（走退房）：钟房派钟，或「房间调度」（店主 2026-12-16 给康美部，docs/CRM_ROOM_FLOW.md 第 60 节） */
+  const turnover = dispatcher || can('room.dispatch');
   const clockOn = (dispatcher || arranger) && session.technicians;
   const clock = useQuery({ queryKey: clockroomKey, queryFn: () => api.get<ClockroomBoard>('/api/clockroom'), enabled: clockOn });
   // 20 秒取一次（QM13）：收银台、钟房派的没有房间的钟要列出来；房间里的钟跟着房态看板走
@@ -1151,7 +1153,12 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
           : { key: 'F8', name: '同房加人', on: isServiceRoom(sel) && (sel.status === 'in_use' || sel.status === 'free' || sel.status === 'booked'), why: '有位置的技师房才能加人' },
         { key: 'F9', name: '排候排的技师', on: awaitingOf(sel).length > 0, why: '这间没有候排的客人' },
         sel.status === 'in_use'
-          ? { key: 'F10', name: '转待清', on: isServiceRoom(sel) && !sel.usage && openSessionsOf(sel).length === 0 && dispatcher, why: '钟都做完了才能转待清（走退房、结房费）；要「钟房派钟」权限' }
+          ? {
+              key: 'F10',
+              name: '转待清',
+              on: isServiceRoom(sel) && !sel.usage && openSessionsOf(sel).length === 0 && turnover,
+              why: '钟都做完了才能转待清（走退房、结房费）；要「钟房派钟」或「房间调度」权限',
+            }
           : {
               key: 'F10',
               name: sel.status === 'inspect' ? '标回待清' : '标待清',
@@ -1170,11 +1177,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         {
           key: 'ft',
           name: '改房态',
-          on: sel.hotel
-            ? can('room.housekeep') && !sel.hotel.stay
-            : sel.status === 'in_use'
-              ? isServiceRoom(sel) && !sel.usage && openSessionsOf(sel).length === 0 && dispatcher
-              : can('room.housekeep'),
+          on: sel.hotel ? can('room.housekeep') && !sel.hotel.stay : sel.status === 'in_use' ? isServiceRoom(sel) && !sel.usage && openSessionsOf(sel).length === 0 && turnover : can('room.housekeep'),
           why: '在住的客房、还有项目在做的房间不能改房态（下了钟马上能转待清）；要「客房打扫、维修」权限',
           run: () => void runCommand('ft'),
         },

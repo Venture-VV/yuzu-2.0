@@ -1,0 +1,108 @@
+// 房态中心给看得少的账户的精简内容（从 room-center.ts 拆出来，店主 2026-12-16 加退房预览时那份文件过了 1500 行）：
+// 只为点单来看房态的（orderOnlyCard）、康美部的账户（福田店 FT-13：statusOnlyCard、statusOnlyCheckoutPreview）、只靠「项目安排」查手牌的（arrangeOnlyGuest）。
+// 只做裁剪，不读库、不改数据；给谁用哪一份由 room-center.ts 的路由决定。
+import type { RoomCard, RoomCheckoutPreview, RoomGuestLookup } from '@shared/room-center';
+
+/**
+ * 只为点单来看房态的（回测整改 P07，Codex 安全审查 e1c3203）：只留挑房间要的——是哪间、什么状态、这次在用点了几单；
+ * 不给客人、手牌与来访、技师与钟、金额、客房的房价与押金、预约、维修与打扫的说明
+ */
+export function orderOnlyCard(r: RoomCard): RoomCard {
+  return {
+    ...r,
+    version: 0,
+    guests: [],
+    usage: null,
+    usagePriced: false,
+    hotel: null,
+    maintenance: null,
+    dirtySince: null,
+    dirtyNote: '',
+    dirtyOvernight: false,
+    booking: null,
+    merged: [],
+    guestText: null,
+    techText: null,
+    since: null,
+    amount: null,
+    phase: null,
+    plannedEnd: null,
+    wormhole: r.wormhole ? { stay: null } : null,
+  };
+}
+
+/**
+ * 康美部的账户（福田店 FT-13）：只留房态与客人的手牌号——没有项目、技师、钟、金额、客人姓名、出单员、备注、预约、维修与打扫的说明；
+ * 房内点单的单数与金额照给（店主 2026-11-26 定：康美部能看到）；能给房里的客人挂零售、杂项（店主 2026-11-27），结账照旧在前厅收银台
+ */
+export function statusOnlyCard(r: RoomCard): RoomCard {
+  const tags = [...r.guests.map((g) => g.tagCode), ...(r.usage ? [r.usage.tagCode] : []), ...(r.hotel?.stay ? [r.hotel.stay.tagCode] : [])];
+  return {
+    ...orderOnlyCard(r),
+    status: r.status,
+    guests: r.guests.map((g) => ({
+      registrationId: null,
+      // 来访编号照给（8.1.57，店主 2026-11-27）：康美部能给房里的客人挂零售、杂项（照旧到前厅收银台统一结账），挂的时候要指明是哪位客人
+      visitId: g.visitId,
+      tagCode: g.tagCode,
+      guest: `手牌 ${g.tagCode}`,
+      memberGradeLabel: null,
+      sellerNo: '',
+      sellerName: '',
+      note: '',
+      overnight: false,
+      overnightPhotos: [],
+      kind: 'normal',
+      since: '',
+      sessions: [],
+      amount: 0,
+      billAmount: 0,
+      pending: null,
+      queued: [],
+      vip: false,
+      vipLevel: 0,
+      credits: [],
+    })),
+    guestText: tags.length ? tags.map((t) => `手牌 ${t}`).join('、') : r.wormhole?.stay ? `手牌 ${r.wormhole.stay.tagCode}` : null,
+    // 房内点单的单数与金额照给（店主 2026-11-26：康美部能看到）
+    orders: r.orders,
+    wormhole: r.wormhole ? { stay: r.wormhole.stay ? { ...r.wormhole.stay, fee: 0 } : null } : null,
+  };
+}
+
+const NO_SPEND = { amount: 0, count: 0, lastAt: null } as const;
+/**
+ * 只为「项目安排」出单查手牌的（康美部，店主 2026-12-15「只开项目安排」）：留出单要的——姓名、性别（按入场的区，挑项目要）、登记在哪间、入场时刻；
+ * 账单金额、这次的消费、会员档阶、电话、前台备注都不给（照 FT-13，康美部不看客人的金额与资料）
+ */
+export function arrangeOnlyGuest(g: RoomGuestLookup): RoomGuestLookup {
+  return { ...g, memberGradeLabel: null, billAmount: 0, profile: { gender: g.profile.gender, phone: null, dining: { ...NO_SPEND }, massage: { ...NO_SPEND }, remark: '' } };
+}
+
+/**
+ * 康美部的账户（FT-13）的退房预览（店主 2026-12-16「康美部的员工也需要开启退房、换房等操作权限」，docs/CRM_ROOM_FLOW.md 第 60 节）：
+ * 只给要记进手牌的房费（按房间价格算，经办人要看过金额才能退）与还有几个项目没做完（在钟上 / 还没上钟）；
+ * 客人的账（账单合计、这次登记的明细与金额）、客人姓名、技师与钟单号、按摩合计与今日过夜标准都不给。
+ * 退房时服务端对这样的账户不核对账单合计（看不到），账没结的一律记成客人带着手牌在店、到前厅收银台结；免房费由前厅在收银台办
+ */
+export function statusOnlyCheckoutPreview(p: RoomCheckoutPreview): RoomCheckoutPreview {
+  let roomFee: RoomCheckoutPreview['roomFee'] = null;
+  if (p.roomFee) {
+    const { overnight: _hidden, ...fee } = p.roomFee;
+    roomFee = fee;
+  }
+  return {
+    ...p,
+    statusOnly: true,
+    guests: p.guests.map((g) => ({
+      ...g,
+      guest: `手牌 ${g.tagCode}`,
+      roomAmount: 0,
+      billAmount: 0,
+      lines: [],
+      running: g.running.map((r) => ({ sessionId: r.sessionId, sessionNo: '', techNo: '', techName: '', status: r.status })),
+    })),
+    unpaidTotal: 0,
+    roomFee,
+  };
+}

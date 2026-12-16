@@ -633,7 +633,7 @@ test('FT-03 留宿确认单照片 + FT-04 待清房标留宿', async ({ step }) 
 });
 
 describe('FT-13 康美部只看房态与手牌号', () => {
-  it('康美部员工、康美部主管：卡片只有房态与手牌号，没有项目、技师、金额、客人姓名；历史、结账预览、查客人都拒绝；店主照常看全', async () => {
+  it('康美部员工、康美部主管：卡片只有房态与手牌号，没有项目、技师、金额、客人姓名；历史拒绝，结账预览与查客人只给精简的；店主照常看全', async () => {
     const hire = async (username: string, position: string) => {
       const r = await api(ctx.app, ctx.owner, 'POST', '/api/staff', { username, displayName: username, position, password: PASSWORD });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
@@ -663,7 +663,11 @@ describe('FT-13 康美部只看房态与手牌号', () => {
       expect(gl.body).toMatchObject({ tagCode: g!.tagCode, billAmount: 0, memberGradeLabel: null, profile: { phone: null, remark: '', dining: { amount: 0 }, massage: { amount: 0 } } });
       for (const secret of ['19800', '足疗', '技师03']) expect(JSON.stringify(gl.body), secret).not.toContain(secret);
     }
-    expect((await api(ctx.app, lead, 'GET', on('S301', 'checkout-preview'))).status).toBe(403);
+    // 店主 2026-12-16（docs/CRM_ROOM_FLOW.md 第 60 节）：康美部靠「房间调度」退房，预览只给房费与几个没做完——账、项目、技师照 FT-13 不给
+    const kmPreview = await api(ctx.app, lead, 'GET', on('S301', 'checkout-preview'));
+    expect(kmPreview.status, JSON.stringify(kmPreview.body)).toBe(200);
+    expect(kmPreview.body).toMatchObject({ statusOnly: true, unpaidTotal: 0 });
+    for (const secret of ['足疗', '技师03', '19800']) expect(JSON.stringify(kmPreview.body), secret).not.toContain(secret);
     // 店主 2026-11-27：康美部能给房里的客人挂零售、杂项（照卡片上的客人挂），结账照旧只在前厅收银台
     const fee = ((await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '康美部杂项费', category: '杂项', price: 3000 })).body.items as { id: number; name: string }[]).find(
       (i) => i.name === '康美部杂项费',

@@ -107,6 +107,8 @@ export interface RoomOpsCtx {
 export function useRoomOps(c: RoomOpsCtx) {
   const { kit, no, fail, say } = c;
   const limits = c.board?.limits;
+  /** 退房、换房：钟房派钟，或「房间调度」（店主 2026-12-16 给康美部，docs/CRM_ROOM_FLOW.md 第 60 节）；撤房、并房照旧只认钟房派钟 */
+  const canTurnover = c.can('technician.dispatch') || c.can('room.dispatch');
   const rules = c.clock?.techRules;
   const skipNeedsReason = !!c.clock?.rules.skipNeedsReason;
   const reasonOk = (v: string | null): v is string => {
@@ -767,7 +769,8 @@ export function useRoomOps(c: RoomOpsCtx) {
    * 预约和这几位剩下的时段撞上的房间不列（重房检查，服务端照样拦 ROOM_BOOKED）
    */
   const move = async (r: Room, who?: Room['guests'][number]) => {
-    if (!c.can('technician.dispatch')) return no('换房要「钟房派钟」权限');
+    // 店主 2026-12-16（docs/CRM_ROOM_FLOW.md 第 60 节）：没有钟房派钟的康美部靠「房间调度」换房；看板只有房态与手牌号，预约、项目合不合适由服务端照样拦
+    if (!canTurnover) return no('换房要「钟房派钟」或「房间调度」权限');
     if (r.status !== 'in_use' || !isServiceRoom(r) || !r.guests.length) return no(`${roomName(r)}现在没有客人在做项目，不用换房`);
     let one: Room['guests'][number] | null = null;
     if (who && r.guests.length > 1) {
@@ -856,7 +859,7 @@ export function useRoomOps(c: RoomOpsCtx) {
    * 有房费的（按导入的房间价格，从开房算到现在）先把金额、用了多久、超没超规定时间给前台看，只能「记房费并退房」——房费记进先登记那位客人的消费
    */
   const checkout = async (r: Room, via?: 'state') => {
-    if (!c.can('technician.dispatch')) return no(via ? '有客人的房间转待清要先退房：要「钟房派钟」权限' : '退房要「钟房派钟」权限');
+    if (!canTurnover) return no(via ? '有客人的房间转待清要先退房：要「钟房派钟」或「房间调度」权限' : '退房要「钟房派钟」或「房间调度」权限');
     if (r.status !== 'in_use' || !isServiceRoom(r)) return no(`${roomName(r)}现在没有客人，不用退房`, r.usage || r.hotel ? '包房、客房选中那间按 F6（包房结束计费、客房退房）' : undefined);
     let p: RoomCheckoutPreview;
     try {
@@ -864,37 +867,59 @@ export function useRoomOps(c: RoomOpsCtx) {
     } catch (e) {
       return fail('退房预览没取到', e);
     }
+    // 康美部的账户（FT-13，p.statusOnly）：预览里没有客人的账、技师与按摩合计，只有房费与还有几个项目没做完（店主 2026-12-16，第 60 节）
+    const blind = !!p.statusOnly;
     const running = p.guests.flatMap((g) => g.running);
-    if (running.length)
+    if (running.length) {
+      const serving = running.filter((x) => x.status === 'serving').length;
       return no(
-        `还有 ${running.length} 个项目没做完（${running.map((x) => `${x.techNo} 号${x.status === 'serving' ? '在钟上' : '还没上钟'}`).join('、')}）`,
-        via ? '下了钟马上就能转待清（不用等自动转待清）；还没上钟的不做了：回车选客人「退项目」' : '在钟上的先下钟（F5）；还没上钟的不做了：回车选客人「退项目」；开错了房整间撤房输 cf',
+        blind
+          ? `还有 ${running.length} 个项目没做完（${[serving ? `${serving} 个在钟上` : '', running.length - serving ? `${running.length - serving} 个还没上钟` : ''].filter(Boolean).join('、')}）`
+          : `还有 ${running.length} 个项目没做完（${running.map((x) => `${x.techNo} 号${x.status === 'serving' ? '在钟上' : '还没上钟'}`).join('、')}）`,
+        blind
+          ? '请技师下钟，或请钟房取消没上的钟，下了钟再退房'
+          : via
+            ? '下了钟马上就能转待清（不用等自动转待清）；还没上钟的不做了：回车选客人「退项目」'
+            : '在钟上的先下钟（F5）；还没上钟的不做了：回车选客人「退项目」；开错了房整间撤房输 cf',
       );
+    }
     const fee = p.roomFee && p.roomFee.amount > 0 ? p.roomFee : null;
     const feeText = fee ? roomFeeText(fee) : '';
-    // 店主 2026-12-15 需求 2：这间房客人的按摩到了今日过夜标准，可以选免房费（服务端退房时再按那一刻核对一遍）；没到的写差多少
+    // 店主 2026-12-15 需求 2：这间房客人的按摩到了今日过夜标准，可以选免房费（服务端退房时再按那一刻核对一遍）；没到的写差多少。
+    // 免房费照旧只给有钟房派钟的（12-16：康美部与只靠「房间调度」的由前厅在收银台免）
     const night = fee?.overnight ?? null;
+    const canWaive = !blind && c.can('technician.dispatch');
+    const tags = p.guests.map((g) => g.tagCode).join('、');
     const v = await kit.askFor({
       title: `${via ? '转待清（先退房）' : '退房'} · ${roomName(r)}${fee?.overMinutes ? ' · 已超时' : ''}`,
-      prompt: `${p.guests.map((g) => `手牌 ${g.tagCode} 账上 ${formatYuan(g.billAmount)}`).join('，')}${feeText ? `；${feeText}` : ''}${night ? `；${overnightText(night)}` : ''}${p.unpaidTotal + (fee?.amount ?? 0) > 0 ? '（账没结，客人带着手牌接着在店，离店在收银台结）' : ''}`,
+      prompt: blind
+        ? `手牌 ${tags}${feeText ? `；${feeText}` : ''}（账没结的客人带着手牌接着在店，离店在前厅收银台结${fee ? '；到了今日过夜标准的，前厅结账时免房费' : ''}）`
+        : `${p.guests.map((g) => `手牌 ${g.tagCode} 账上 ${formatYuan(g.billAmount)}`).join('，')}${feeText ? `；${feeText}` : ''}${night ? `；${overnightText(night)}` : ''}${p.unpaidTotal + (fee?.amount ?? 0) > 0 ? '（账没结，客人带着手牌接着在店，离店在收银台结）' : ''}`,
       options: [
         fee
           ? { label: `记房费 ${formatYuan(fee.amount)} 并退房`, sub: `房费记进手牌 ${fee.tagCode} 的消费，房间转待清`, value: 'ok' }
           : { label: via ? '退房并转待清' : '确认退房', sub: '房间转待清', value: 'ok' },
-        ...(fee && night?.reached ? [{ label: `${OVERNIGHT_WAIVE_LABEL}并退房`, sub: `房费 ${formatYuan(fee.amount)} 记上再免掉（写明按摩与标准），房间转待清`, value: 'waive' }] : []),
+        ...(fee && night?.reached && canWaive ? [{ label: `${OVERNIGHT_WAIVE_LABEL}并退房`, sub: `房费 ${formatYuan(fee.amount)} 记上再免掉（写明按摩与标准），房间转待清`, value: 'waive' }] : []),
       ],
     });
     if (v !== 'ok' && v !== 'waive') return;
     const waive = v === 'waive';
     const unpaid = p.unpaidTotal + (fee && !waive ? fee.amount : 0);
-    const tags = p.guests.map((g) => g.tagCode).join('、');
     const feeSaid = fee ? (waive ? `房费 ${formatYuan(fee.amount)} 已免（达到今日过夜标准）` : `房费 ${formatYuan(fee.amount)} 记到手牌 ${fee.tagCode}`) : '';
+    // 看不到账的照服务端的口径：不核对账单合计，账没结的一律带着手牌在店
     const ok = await c.dispatchAct.run(
       'checkout',
-      { expectedVersion: r.version, seenUnpaid: p.unpaidTotal, inHouse: unpaid > 0, seenRoomFee: fee ? fee.amount : null, ...(waive ? { waiveRoomFee: true } : {}) },
-      `退房 ${r.code}（手牌 ${tags}${feeSaid ? `，${feeSaid}` : ''}${unpaid > 0 ? `，账单未结 ${formatYuan(unpaid)}，客人带手牌在店` : ''}）`,
+      { expectedVersion: r.version, seenUnpaid: p.unpaidTotal, inHouse: blind || unpaid > 0, seenRoomFee: fee ? fee.amount : null, ...(waive ? { waiveRoomFee: true } : {}) },
+      blind
+        ? `退房 ${r.code}（手牌 ${tags}${feeSaid ? `，${feeSaid}` : ''}，账没结的客人带手牌在店）`
+        : `退房 ${r.code}（手牌 ${tags}${feeSaid ? `，${feeSaid}` : ''}${unpaid > 0 ? `，账单未结 ${formatYuan(unpaid)}，客人带手牌在店` : ''}）`,
     );
-    if (ok) say(`${roomName(r)}退房，转待清`, [feeSaid, unpaid > 0 ? `手牌 ${tags} 的账离店时在收银台结` : ''].filter(Boolean).join('；') || undefined, r.key);
+    if (ok)
+      say(
+        `${roomName(r)}退房，转待清`,
+        [feeSaid, blind ? `手牌 ${tags} 的账离店时在前厅收银台结` : unpaid > 0 ? `手牌 ${tags} 的账离店时在收银台结` : ''].filter(Boolean).join('；') || undefined,
+        r.key,
+      );
   };
 
   /** 撤房（输 cf）：开房后限时内、还没有钟下过；写原因，这次登记的都不收费，房间直接回空闲（照柚子） */
@@ -999,8 +1024,10 @@ export function useRoomOps(c: RoomOpsCtx) {
     ].filter((o) => o.on);
     const v = await kit.askFor({
       title: `手牌 ${g.tagCode} · ${roomName(r)}`,
-      prompt:
-        mine.map((x) => `${x.s.itemName}（${x.s.techNo} 号 · ${sessionSub(x.s)}）`).join('、') || (g.pending ? `${g.pending.itemName}（候排）` : g.kind === 'rest' ? '在床位上休息' : '项目都做完了'),
+      // 康美部的看板（FT-13）没有项目与钟：不说「项目都做完了」，退房时预览里再说还有几个没做完
+      prompt: c.board?.statusOnly
+        ? '只看房态与手牌号'
+        : mine.map((x) => `${x.s.itemName}（${x.s.techNo} 号 · ${sessionSub(x.s)}）`).join('、') || (g.pending ? `${g.pending.itemName}（候排）` : g.kind === 'rest' ? '在床位上休息' : '项目都做完了'),
       options: opts.map(({ label, sub, value }) => ({ label, sub, value })),
     });
     const one = async (list: GuestSession[], title: string) => (list.length === 1 ? list[0]! : await pickSession(r, list, title));
