@@ -8,6 +8,8 @@ import android.hardware.usb.UsbConstants;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbInterface;
 import android.hardware.usb.UsbManager;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.view.InputDevice;
 import android.view.KeyEvent;
@@ -18,11 +20,12 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * USB 读卡器管理器（Android 11 全链路防崩溃加固版）：
+ * USB 读卡器管理器（Android 11 全链路防崩溃加固版 · v2.0.0）：
  * 1. 通过 UsbManager 静默检测外接 USB 读卡器插拔、产品名与协议类型（HID / CDC 串口 / CCID / 厂商自定义），
  *    所有系统调用均有异常保护，绝不因定制 Android 11 固件限制 USB 访问而导致启动闪退；
- * 2. 在 Activity.dispatchKeyEvent 层拦截外接 USB HID 免驱读卡器的毫秒级高速刷卡流，
- *    无需提前点击网页输入框，同时避免干扰屏幕软键盘与人工慢速输入。
+ * 2. 在 Activity.dispatchKeyEvent 层拦截外接 USB HID 免驱读卡器的毫秒级高速刷卡流
+ *    （已实机验证匹配 Sycreader SYC ID&IC USB Reader [FFFF:0035] 等标准 HID 键盘口读卡器），
+ *    同时兼容「带回车后缀」与「无回车后缀（180ms 静默自动提交）」两种硬件配置，不干扰屏幕软键盘。
  */
 public class UsbCardReader {
 
@@ -33,14 +36,19 @@ public class UsbCardReader {
 
     /** 硬件读卡器相邻字符最大间隔（毫秒）；人类键盘敲击一般 > 90ms */
     private static final long MAX_CHAR_GAP_MS = 120L;
+    /** 无回车后缀读卡器：连续高速输入结束后 180ms 自动提交卡号 */
+    private static final long NO_ENTER_FLUSH_MS = 180L;
     private static final int MIN_CARD_LEN = 4;
+    private static final int MIN_NO_ENTER_LEN = 6;
 
     private final Context context;
     private final Listener listener;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private UsbManager usbManager;
     private final StringBuilder buffer = new StringBuilder(32);
 
     private long lastKeyTimeMs = 0L;
+    private boolean sawHardwareBurst = false;
     private String lastKeyDeviceName = "USB 读卡器";
     private String lastReadUid = "";
     private boolean registered = false;
@@ -48,6 +56,18 @@ public class UsbCardReader {
     private boolean usbConnected = false;
     private String connectedDeviceName = "";
     private String detailedUsbSummary = "未检测到外接 USB 设备（HID 键盘口读卡器插入即自动生效）";
+
+    private final Runnable noEnterFlushTask = () -> {
+        if (paused) {
+            resetBuffer();
+            return;
+        }
+        if (sawHardwareBurst && buffer.length() >= MIN_NO_ENTER_LEN) {
+            emitBufferedCard();
+        } else {
+            resetBuffer();
+        }
+    };
 
     private final BroadcastReceiver usbReceiver = new BroadcastReceiver() {
         @Override
@@ -73,11 +93,33 @@ public class UsbCardReader {
         }
     }
 
+    private void resetBuffer() {
+        mainHandler.removeCallbacks(noEnterFlushTask);
+        buffer.setLength(0);
+        lastKeyTimeMs = 0L;
+        sawHardwareBurst = false;
+    }
+
+    private void emitBufferedCard() {
+        mainHandler.removeCallbacks(noEnterFlushTask);
+        String uid = buffer.toString().trim();
+        buffer.setLength(0);
+        lastKeyTimeMs = 0L;
+        sawHardwareBurst = false;
+        if (uid.length() < MIN_CARD_LEN) {
+            return;
+        }
+        lastReadUid = uid;
+        String devName = connectedDeviceName.isEmpty() ? lastKeyDeviceName : connectedDeviceName;
+        if (listener != null) {
+            listener.onCardRead(uid, devName);
+        }
+    }
+
     public void setPaused(boolean paused) {
         this.paused = paused;
         if (paused) {
-            buffer.setLength(0);
-            lastKeyTimeMs = 0L;
+            resetBuffer();
         }
     }
 
@@ -97,6 +139,7 @@ public class UsbCardReader {
     }
 
     public void stop() {
+        resetBuffer();
         if (registered) {
             try {
                 context.unregisterReceiver(usbReceiver);
@@ -225,23 +268,15 @@ public class UsbCardReader {
 
             long now = SystemClock.uptimeMillis();
             if (lastKeyTimeMs > 0 && (now - lastKeyTimeMs) > MAX_CHAR_GAP_MS) {
-                buffer.setLength(0);
+                resetBuffer();
             }
 
             if (keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {
                 if (buffer.length() >= MIN_CARD_LEN) {
-                    String uid = buffer.toString().trim();
-                    buffer.setLength(0);
-                    lastKeyTimeMs = 0L;
-                    lastReadUid = uid;
-                    String devName = connectedDeviceName.isEmpty() ? lastKeyDeviceName : connectedDeviceName;
-                    if (listener != null) {
-                        listener.onCardRead(uid, devName);
-                    }
+                    emitBufferedCard();
                     return true;
                 }
-                buffer.setLength(0);
-                lastKeyTimeMs = 0L;
+                resetBuffer();
                 return false;
             }
 
@@ -253,11 +288,18 @@ public class UsbCardReader {
                         || (ch >= 'A' && ch <= 'Z')
                         || ch == ':' || ch == '-' || ch == '_') {
                     boolean isBurst = (lastKeyTimeMs > 0 && (now - lastKeyTimeMs) <= MAX_CHAR_GAP_MS);
+                    if (isBurst) {
+                        sawHardwareBurst = true;
+                    }
                     buffer.append(ch);
                     lastKeyTimeMs = now;
                     String n = device.getName();
                     if (n != null && !n.trim().isEmpty()) {
                         lastKeyDeviceName = n.trim();
+                    }
+                    mainHandler.removeCallbacks(noEnterFlushTask);
+                    if (sawHardwareBurst && buffer.length() >= MIN_NO_ENTER_LEN) {
+                        mainHandler.postDelayed(noEnterFlushTask, NO_ENTER_FLUSH_MS);
                     }
                     // 高速连续刷卡第 2 位起拦截，防止向当前焦点输入框双写
                     return isBurst && buffer.length() >= 2;

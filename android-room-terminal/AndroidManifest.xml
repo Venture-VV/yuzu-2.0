@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.yuzu.roomterminal"
-    android:versionCode="900110"
-    android:versionName="1.1.0">
+    android:versionCode="900200"
+    android:versionName="2.0.0">
 
     <uses-sdk
         android:minSdkVersion="24"
@@ -12,23 +12,29 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <!-- Android 10/11 后台开机自启豁免路径之一（授予「显示在其他应用上层」时允许 BootReceiver 直接拉起终端） -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.HIGH_SAMPLING_RATE_SENSORS" />
 
-    <!-- Android 11 (API 30) 包可见性声明：允许发现系统已安装的语音合成（TTS）引擎 -->
     <queries>
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
     </queries>
 
-    <!-- USB 读卡器主机模式支持（非强制，未插读卡器也可安装运行） -->
+    <uses-feature
+        android:glEsVersion="0x00020000"
+        android:required="true" />
     <uses-feature
         android:name="android.hardware.usb.host"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.touchscreen"
         android:required="false" />
 
     <application
         android:allowBackup="false"
+        android:extractNativeLibs="true"
         android:hardwareAccelerated="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
@@ -49,7 +55,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- Android 11 官方支持的商用面板开机直进方式：可在系统设置中设为默认主屏幕（HOME）应用 -->
+            <!-- Android 11 商用面板官方开机直进方案（默认主屏幕 / Kiosk） -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.HOME" />
@@ -57,7 +63,6 @@
             </intent-filter>
         </activity>
 
-        <!-- 开机广播：仅在 Android 9 及以下，或 Android 10/11 已获 SYSTEM_ALERT_WINDOW 豁免时直接拉起；否则发高优先级通知引导进入 -->
         <receiver
             android:name=".BootReceiver"
             android:enabled="true"
@@ -66,5 +71,95 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
+
+        <!-- AndroidX Startup：初始化 ProcessLifecycleOwner（GeckoView 128 运行期依赖） -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="com.yuzu.roomterminal.androidx-startup"
+            android:exported="false">
+            <meta-data
+                android:name="androidx.lifecycle.ProcessLifecycleInitializer"
+                android:value="androidx.startup" />
+        </provider>
+
+        <!-- Mozilla GeckoView 128 ESR 多进程渲染、网络与 GPU 服务 -->
+        <service
+            android:name="org.mozilla.gecko.process.GeckoChildProcessServices$tab0"
+            android:enabled="true"
+            android:exported="false"
+            android:isolatedProcess="false"
+            android:process=":tab0" />
+        <service
+            android:name="org.mozilla.gecko.process.GeckoChildProcessServices$tab1"
+            android:enabled="true"
+            android:exported="false"
+            android:isolatedProcess="false"
+            android:process=":tab1" />
+        <service
+            android:name="org.mozilla.gecko.process.GeckoChildProcessServices$tab2"
+            android:enabled="true"
+            android:exported="false"
+            android:isolatedProcess="false"
+            android:process=":tab2" />
+        <service
+            android:name="org.mozilla.gecko.process.GeckoChildProcessServices$tab3"
+            android:enabled="true"
+            android:exported="false"
+            android:isolatedProcess="false"
+            android:process=":tab3" />
+        <service
+            android:name="org.mozilla.gecko.process.GeckoChildProcessServices$tab4"
+            android:enabled="true"
+            android:exported="false"
+            android:isolatedProcess="false"
+            android:process=":tab4" />
+        <service
+            android:name="org.mozilla.gecko.process.GeckoChildProcessServices$tab5"
+            android:enabled="true"
+            android:exported="false"
+            android:isolatedProcess="false"
+            android:process=":tab5" />
+        <service
+            android:name="org.mozilla.gecko.process.GeckoChildProcessServices$tab6"
+            android:enabled="true"
+            android:exported="false"
+            android:isolatedProcess="false"
+            android:process=":tab6" />
+        <service
+            android:name="org.mozilla.gecko.process.GeckoChildProcessServices$tab7"
+            android:enabled="true"
+            android:exported="false"
+            android:isolatedProcess="false"
+            android:process=":tab7" />
+        <service
+            android:name="org.mozilla.gecko.media.MediaManager"
+            android:enabled="true"
+            android:exported="false"
+            android:isolatedProcess="false"
+            android:process=":media" />
+        <service
+            android:name="org.mozilla.gecko.process.GeckoChildProcessServices$gmplugin"
+            android:enabled="true"
+            android:exported="false"
+            android:isolatedProcess="false"
+            android:process=":gmplugin" />
+        <service
+            android:name="org.mozilla.gecko.process.GeckoChildProcessServices$socket"
+            android:enabled="true"
+            android:exported="false"
+            android:isolatedProcess="false"
+            android:process=":socket" />
+        <service
+            android:name="org.mozilla.gecko.process.GeckoChildProcessServices$gpu"
+            android:enabled="true"
+            android:exported="false"
+            android:isolatedProcess="false"
+            android:process=":gpu" />
+        <service
+            android:name="org.mozilla.gecko.process.GeckoChildProcessServices$utility"
+            android:enabled="true"
+            android:exported="false"
+            android:isolatedProcess="false"
+            android:process=":utility" />
     </application>
 </manifest>

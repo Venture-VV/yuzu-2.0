@@ -4,10 +4,11 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 /**
- * 终端外壳持久化配置（SharedPreferences）
+ * 终端外壳持久化配置（SharedPreferences · Shell v2.0.0）
+ * - 内置 Mozilla GeckoView 128 ESR 独立现代内核，彻底脱离老旧系统 WebView（如 Chrome 83）限制；
  * - 支持正式服（prod）与演示服（demo）渠道自动切换，避免覆盖安装时残留旧环境地址；
- * - 记录云端已同步的 version/commit，云端发版后自动清缓存热同步至最新版本（不丢登录 Cookie）；
- * - 支持 1920×1080 按物理密度自动缩放（textZoom=0）或人工指定 70%–150%。
+ * - 记录云端已同步的 version / commit / client 入口脚本，云端发版后在空闲时自动清缓存热同步（保留登录态与房号绑定）；
+ * - 支持 1920×1080 物理密度自适应与 70%–150% 手动字号缩放。
  */
 public final class TerminalConfig {
     public static final String SHELL_VERSION_NAME = BuildConfig.VERSION_NAME;
@@ -16,6 +17,7 @@ public final class TerminalConfig {
     public static final String ENV_NAME = BuildConfig.ENV_NAME;
     public static final String ENV_LABEL = BuildConfig.ENV_LABEL;
     public static final String CLOUD_BASELINE_VERSION = BuildConfig.CLOUD_BASELINE_VERSION;
+    public static final String ENGINE_LABEL = "GeckoView 128 ESR (独立现代内核)";
 
     private static final String PREF_NAME = "yuzu_room_terminal_shell";
     private static final String KEY_SERVER_URL = "server_url";
@@ -27,12 +29,12 @@ public final class TerminalConfig {
     private static final String KEY_AUTO_SYNC_CLOUD = "auto_sync_cloud";
     private static final String KEY_CLOUD_VERSION = "cloud_version";
     private static final String KEY_CLOUD_COMMIT = "cloud_commit";
+    private static final String KEY_CLOUD_CLIENT = "cloud_client";
 
     private final SharedPreferences prefs;
 
     public TerminalConfig(Context context) {
         this.prefs = context.getApplicationContext().getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
-        // 若安装包从演示版升级为正式版（或切换了构建渠道），自动切换为新渠道默认地址，防止误连旧环境
         String lastEnv = prefs.getString(KEY_LAST_ENV, "");
         if (!ENV_NAME.equals(lastEnv)) {
             prefs.edit()
@@ -81,7 +83,7 @@ public final class TerminalConfig {
         prefs.edit().putBoolean(KEY_FHD_ENHANCE, enabled).apply();
     }
 
-    /** 0 表示自动按 1920×1080 面板物理密度适配；70–150 表示手动百分比 */
+    /** 0 表示 1080p 自动适配；70–150 表示手动字号缩放百分比 */
     public int getTextZoom() {
         int z = prefs.getInt(KEY_TEXT_ZOOM, 0);
         if (z == 0) {
@@ -119,10 +121,15 @@ public final class TerminalConfig {
         return prefs.getString(KEY_CLOUD_COMMIT, "");
     }
 
-    public void saveCloudBuild(String version, String commit) {
+    public String getLastCloudClient() {
+        return prefs.getString(KEY_CLOUD_CLIENT, "");
+    }
+
+    public void saveCloudBuild(String version, String commit, String client) {
         prefs.edit()
                 .putString(KEY_CLOUD_VERSION, version == null ? "" : version)
                 .putString(KEY_CLOUD_COMMIT, commit == null ? "" : commit)
+                .putString(KEY_CLOUD_CLIENT, client == null ? "" : client)
                 .apply();
     }
 }

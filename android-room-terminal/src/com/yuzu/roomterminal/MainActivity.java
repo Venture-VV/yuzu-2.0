@@ -1,15 +1,13 @@
 package com.yuzu.roomterminal;
 
-import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
-import android.content.pm.PackageInfo;
 import android.graphics.Color;
 import android.graphics.Rect;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
-import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -27,18 +25,6 @@ import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
-import android.webkit.ConsoleMessage;
-import android.webkit.CookieManager;
-import android.webkit.JavascriptInterface;
-import android.webkit.RenderProcessGoneDetail;
-import android.webkit.SslErrorHandler;
-import android.webkit.WebChromeClient;
-import android.webkit.WebResourceError;
-import android.webkit.WebResourceRequest;
-import android.webkit.WebResourceResponse;
-import android.webkit.WebSettings;
-import android.webkit.WebView;
-import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
@@ -48,12 +34,25 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONObject;
+import org.mozilla.geckoview.AllowOrDeny;
+import org.mozilla.geckoview.GeckoResult;
+import org.mozilla.geckoview.GeckoRuntime;
+import org.mozilla.geckoview.GeckoRuntimeSettings;
+import org.mozilla.geckoview.GeckoSession;
+import org.mozilla.geckoview.GeckoSessionSettings;
+import org.mozilla.geckoview.GeckoView;
+import org.mozilla.geckoview.StorageController;
+import org.mozilla.geckoview.WebExtension;
+import org.mozilla.geckoview.WebRequestError;
+
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -61,60 +60,86 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 柚子 · 包房技师终端 WebView 外壳（Shell v1.1.0）
+ * 柚子 · 包房技师终端 Android 11 独立内核外壳（Shell v2.0.0 · 内置 Mozilla GeckoView 128 ESR）
  *
- * 设计原则：
- * 1. 直连正式服/门店地址（默认 https://sys.yuzusystem.xyz/room-terminal），并定时核对同源 /api/health
- *    云端版本（version + commit），云端一发新版本即自动清缓存热同步（保留登录 Cookie），无需重装 APK。
- * 2. 专为 Android 11（API 30）1920×1080 横屏智能面板打造：按真实物理像素与屏幕密度自动校正缩放、
- *    沉浸式全屏、常亮、持久化登录态。
- * 3. 全链路防闪退兜底：WebView 缺失/特权进程受限/渲染进程崩溃/老旧系统 WebView 均有清晰中文诊断页与自愈机制，
- *    绝不出现点开闪退或无提示白屏。
- * 4. 原生 USB HID 读卡器全局拦截，自动适配云端 RoomTerminalPage.tsx（含 #rt-badge / #rt-tag）。
- * 5. 原生中文 TextToSpeech 自动接管 window.speechSynthesis，未就绪时自动回退浏览器朗读。
- * 6. 左上角隐蔽热区 2.5 秒连点 5 下呼出「终端外壳设置」，随时查看云端同步版本、系统 WebView 版本与 USB 设备清单。
+ * 核心设计：
+ * 1. 内置 Mozilla GeckoView 128 ESR（Firefox 128 现代引擎，arm64-v8a），彻底摆脱国产 Android 11
+ *    无 GMS 商显面板（如 rockchip TS-2288）出厂老旧系统 WebView（Chrome 83）导致的 ES2021 / Tailwind v4 白屏问题；
+ * 2. 定时轮询同源 /api/ping（Cache-Control: no-store，每 60 秒）核对 version / commit / client 入口脚本，
+ *    发现云端发版后自动避让操作弹窗与 5 秒撤销倒计时，空闲时自动清理 ALL_CACHES 并热刷新（完整保留登录 Cookie 与房号绑定）；
+ * 3. 原生 USB HID 读卡器全局拦截（适配 Sycreader SYC ID&IC USB Reader [FFFF:0035]，兼容带回车与无回车 180ms 自动提交），
+ *    经 GeckoView 内置 WebExtension 通道无侵入回填云端 #rt-badge / #rt-tag，100% 遵循服务端 CSP；
+ * 4. 专为 1920×1080 横屏智能面板打造：沉浸式全屏、常亮、进程崩溃自动恢复、原生断网诊断覆盖层（5 秒自动重连）；
+ * 5. 左上角热区 2.5 秒内连续轻点 5 下（或按菜单键）呼出「终端外壳设置与诊断」。
  */
 public class MainActivity extends Activity implements UsbCardReader.Listener {
 
-    private static final String OFFLINE_PAGE = "file:///android_asset/offline.html";
-    /** 云端版本静默巡检间隔（10 分钟） */
-    private static final long CLOUD_SYNC_INTERVAL_MS = 10 * 60 * 1000L;
-    /** 线上页面现代语法所需推荐 WebView 最低主版本 */
-    private static final int MIN_RECOMMENDED_WEBVIEW_MAJOR = 105;
+    private static final String EXTENSION_LOCATION = "resource://android/assets/yuzu-bridge/";
+    private static final String EXTENSION_ID = "yuzu-bridge@yuzusystem.xyz";
+    private static final String NATIVE_APP_NAME = "yuzuShell";
+
+    /** 云端版本静默巡检间隔（60 秒，轮询带 no-store 的 /api/ping） */
+    private static final long CLOUD_SYNC_INTERVAL_MS = 60 * 1000L;
+    /** 技师操作中延后自动刷新的重试间隔（15 秒） */
+    private static final long CLOUD_SYNC_DEFER_MS = 15 * 1000L;
+    /** 断网诊断页自动重试倒计时（秒） */
+    private static final int OFFLINE_RETRY_SECONDS = 5;
+    /** 页面加载完成后等待云端 React 应用挂载的看门狗超时（毫秒），用于识别 HTTP 502/503 等网关错误页 */
+    private static final long APP_MOUNT_WATCHDOG_MS = 6000L;
 
     private static final Pattern JSON_VERSION_PAT = Pattern.compile("\"version\"\\s*:\\s*\"([^\"]{1,64})\"");
     private static final Pattern JSON_COMMIT_PAT = Pattern.compile("\"commit\"\\s*:\\s*\"([^\"]{1,64})\"");
+    private static final Pattern JSON_CLIENT_PAT = Pattern.compile("\"client\"\\s*:\\s*\"([^\"]{1,160})\"");
     private static final Pattern JSON_INSTANCE_PAT = Pattern.compile("\"instance\"\\s*:\\s*\"([^\"]{1,32})\"");
     private static final Pattern SAFE_HOST_PAT = Pattern.compile("^[A-Za-z0-9.-]{1,253}$");
 
+    /** GeckoRuntime 在单个 Android 进程内必须保持唯一单例 */
+    private static GeckoRuntime sRuntime;
+
     private TerminalConfig config;
     private FrameLayout rootLayout;
-    private WebView webView;
+    private GeckoView geckoView;
+    private GeckoSession geckoSession;
+    private WebExtension bridgeExtension;
+    private WebExtension.Port activeBridgePort;
     private UsbCardReader usbCardReader;
     private TextToSpeech tts;
     private boolean ttsReady = false;
     private long lastBackPressMs = 0L;
 
+    // 原生加载与断网诊断覆盖层
+    private View overlayContainer;
+    private TextView overlayTitleView;
+    private TextView overlaySubView;
+    private TextView overlayDetailView;
+    private TextView overlayCountdownView;
+    private View overlayActionsRow;
+    private boolean showingOfflineOverlay = false;
+    private int offlineRetryLeftSec = OFFLINE_RETRY_SECONDS;
+
     // 左上角连续 5 次点击呼出管理员外壳设置
     private int cornerTapCount = 0;
     private long firstCornerTapMs = 0L;
 
-    // 运行期诊断状态
-    private String webViewPkgName = "未知";
-    private String webViewVersionName = "未知";
-    private int webViewMajorVersion = 0;
-    private String lastErrorTitle = "";
-    private String lastErrorDetail = "";
-    private String lastJsConsoleError = "";
+    // 运行期状态
+    private String currentLocation = "";
+    private boolean pageCanGoBack = false;
+    private boolean appMountedOnCurrentLoad = false;
+    private int pageLoadGeneration = 0;
     private String liveCloudVersion = "";
     private String liveCloudCommit = "";
+    private String liveCloudClient = "";
     private String liveCloudInstance = "";
+    private String pendingSyncVersion = "";
+    private int idleCheckSeq = 0;
+    private boolean waitingIdleCheck = false;
     private int physWidthPx = 1920;
     private int physHeightPx = 1080;
     private float screenDensity = 1.0f;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
+
     private final Runnable cloudSyncTicker = new Runnable() {
         @Override
         public void run() {
@@ -122,18 +147,59 @@ public class MainActivity extends Activity implements UsbCardReader.Listener {
             mainHandler.postDelayed(this, CLOUD_SYNC_INTERVAL_MS);
         }
     };
-    private final Runnable mountWatchdog = this::verifyWebAppMounted;
 
-    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
+    private final Runnable deferredSyncTask = () -> {
+        if (!pendingSyncVersion.isEmpty() && !isFinishing()) {
+            requestIdleCheckAndSync(pendingSyncVersion);
+        }
+    };
+
+    private final Runnable idleCheckTimeoutTask = () -> {
+        if (waitingIdleCheck && !pendingSyncVersion.isEmpty()) {
+            waitingIdleCheck = false;
+            performCloudHotSync(pendingSyncVersion);
+        }
+    };
+
+    private final Runnable offlineCountdownTicker = new Runnable() {
+        @Override
+        public void run() {
+            if (!showingOfflineOverlay || isFinishing()) {
+                return;
+            }
+            offlineRetryLeftSec -= 1;
+            if (offlineRetryLeftSec <= 0) {
+                offlineRetryLeftSec = OFFLINE_RETRY_SECONDS;
+                if (overlayCountdownView != null) {
+                    overlayCountdownView.setText("正在重新连接门店服务器…");
+                }
+                loadTargetUrl(true);
+                mainHandler.removeCallbacks(mountWatchdogTask);
+                mainHandler.postDelayed(mountWatchdogTask, APP_MOUNT_WATCHDOG_MS);
+                return;
+            }
+            if (overlayCountdownView != null) {
+                overlayCountdownView.setText(offlineRetryLeftSec + " 秒后自动重试…");
+            }
+            mainHandler.postDelayed(this, 1000L);
+        }
+    };
+
+    private final Runnable mountWatchdogTask = () -> {
+        if (isFinishing() || showingOfflineOverlay || appMountedOnCurrentLoad) {
+            return;
+        }
+        final int gen = pageLoadGeneration;
+        probeMainEndpointAndRecover(gen, "页面未能正常挂载（可能遇到 HTTP 5xx 维护页或脚本异常）");
+    };
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
         config = new TerminalConfig(this);
         detectScreenMetrics();
-        detectSystemWebViewInfo();
 
-        // 强制横屏 + 保持屏幕常亮
         try {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -147,15 +213,17 @@ public class MainActivity extends Activity implements UsbCardReader.Listener {
         setContentView(rootLayout);
         applyImmersiveFullscreen();
 
+        buildOverlayView();
+
         usbCardReader = new UsbCardReader(this, this);
         usbCardReader.start();
 
-        if (!createAndAttachWebView()) {
+        if (!initGeckoEngine()) {
             return;
         }
 
-        loadTargetUrl();
-        mainHandler.postDelayed(cloudSyncTicker, 1500L);
+        loadTargetUrl(false);
+        mainHandler.postDelayed(cloudSyncTicker, 2000L);
     }
 
     private void detectScreenMetrics() {
@@ -186,126 +254,821 @@ public class MainActivity extends Activity implements UsbCardReader.Listener {
         }
     }
 
-    private void detectSystemWebViewInfo() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            try {
-                PackageInfo pkg = WebView.getCurrentWebViewPackage();
-                if (pkg != null) {
-                    webViewPkgName = pkg.packageName != null ? pkg.packageName : "未知";
-                    webViewVersionName = pkg.versionName != null ? pkg.versionName : "未知";
-                    int dot = webViewVersionName.indexOf('.');
-                    String majorStr = dot > 0 ? webViewVersionName.substring(0, dot) : webViewVersionName;
-                    webViewMajorVersion = Integer.parseInt(majorStr.replaceAll("[^0-9]", ""));
-                }
-            } catch (Throwable ignored) {
-            }
-        }
+    private int dp(int value) {
+        return Math.round(value * screenDensity);
     }
 
-    private boolean createAndAttachWebView() {
-        try {
-            if (webView != null) {
-                try {
-                    rootLayout.removeView(webView);
-                    webView.destroy();
-                } catch (Throwable ignored) {
-                }
-                webView = null;
-            }
-            WebView wv = new WebView(this);
-            wv.setBackgroundColor(Color.parseColor("#F6F3EC"));
-            wv.setOverScrollMode(View.OVER_SCROLL_NEVER);
-            rootLayout.removeAllViews();
-            rootLayout.addView(wv, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-            ));
-            webView = wv;
-            configureWebView(wv);
-            return true;
-        } catch (Throwable err) {
-            showNativeFatalFallback("无法初始化系统 WebView 组件", err);
-            return false;
-        }
+    private boolean isFhdPhysicalPanel() {
+        return physWidthPx >= 1600 && physHeightPx >= 900;
     }
 
-    /**
-     * 纯原生兜底诊断页：当商显固件缺失/禁用 Android System WebView 或特权进程限制 WebView 时展示，绝不闪退。
-     */
-    private void showNativeFatalFallback(String title, Throwable err) {
-        rootLayout.removeAllViews();
+    private void buildOverlayView() {
+        FrameLayout container = new FrameLayout(this);
+        container.setBackgroundColor(Color.parseColor("#F6F3EC"));
+        container.setClickable(true);
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(Color.parseColor("#F6F3EC"));
+        scroll.setFillViewport(true);
 
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setGravity(Gravity.CENTER_HORIZONTAL);
-        box.setPadding(dp(48), dp(40), dp(48), dp(40));
-        scroll.addView(box);
+        LinearLayout centerWrap = new LinearLayout(this);
+        centerWrap.setOrientation(LinearLayout.VERTICAL);
+        centerWrap.setGravity(Gravity.CENTER);
+        centerWrap.setPadding(dp(32), dp(24), dp(32), dp(24));
 
-        TextView tvTitle = new TextView(this);
-        tvTitle.setText("柚子包房终端 · " + title);
-        tvTitle.setTextSize(22f);
-        tvTitle.setTextColor(Color.parseColor("#1C231F"));
-        box.addView(tvTitle);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        card.setPadding(dp(36), dp(30), dp(36), dp(28));
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(Color.parseColor("#FFFDF8"));
+        cardBg.setCornerRadius(dp(18));
+        cardBg.setStroke(dp(2), Color.parseColor("#E4DED1"));
+        card.setBackground(cardBg);
 
-        TextView tvBody = new TextView(this);
-        String msg = err != null ? (err.getClass().getSimpleName() + ": " + err.getMessage()) : "未知原因";
-        tvBody.setText("\n本设备未能正常加载 Android 系统 WebView，请检查系统是否已启用或安装 Android System WebView。\n\n"
-                + "系统版本：Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")\n"
-                + "设备型号：" + Build.MANUFACTURER + " " + Build.MODEL + "\n"
-                + "屏幕像素：" + physWidthPx + " × " + physHeightPx + " (density=" + screenDensity + ")\n"
-                + "系统 WebView：" + webViewPkgName + " (" + webViewVersionName + ")\n"
-                + "错误详情：" + msg + "\n");
-        tvBody.setTextSize(15f);
-        tvBody.setTextColor(Color.parseColor("#4A524C"));
-        box.addView(tvBody);
+        TextView badge = new TextView(this);
+        badge.setText("柚");
+        badge.setTextSize(24f);
+        badge.setTextColor(Color.parseColor("#F2C230"));
+        badge.setGravity(Gravity.CENTER);
+        GradientDrawable badgeBg = new GradientDrawable();
+        badgeBg.setColor(Color.parseColor("#24493A"));
+        badgeBg.setCornerRadius(dp(14));
+        badge.setBackground(badgeBg);
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(dp(56), dp(56));
+        badgeLp.bottomMargin = dp(16);
+        card.addView(badge, badgeLp);
+
+        overlayTitleView = new TextView(this);
+        overlayTitleView.setText("柚子包房终端 · 正在启动独立现代内核");
+        overlayTitleView.setTextSize(22f);
+        overlayTitleView.setTextColor(Color.parseColor("#1C231F"));
+        overlayTitleView.setGravity(Gravity.CENTER);
+        card.addView(overlayTitleView);
+
+        overlaySubView = new TextView(this);
+        overlaySubView.setText("正在连接门店云端系统，请稍候…");
+        overlaySubView.setTextSize(15f);
+        overlaySubView.setTextColor(Color.parseColor("#4A524C"));
+        overlaySubView.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(8);
+        card.addView(overlaySubView, subLp);
+
+        overlayDetailView = new TextView(this);
+        overlayDetailView.setTextSize(14f);
+        overlayDetailView.setTextColor(Color.parseColor("#4A524C"));
+        overlayDetailView.setPadding(dp(16), dp(12), dp(16), dp(12));
+        GradientDrawable detailBg = new GradientDrawable();
+        detailBg.setColor(Color.parseColor("#F6F3EC"));
+        detailBg.setCornerRadius(dp(10));
+        overlayDetailView.setBackground(detailBg);
+        LinearLayout.LayoutParams detailLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        detailLp.topMargin = dp(16);
+        card.addView(overlayDetailView, detailLp);
 
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
         actions.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        actLp.topMargin = dp(20);
 
         Button btnRetry = new Button(this);
-        btnRetry.setText("重新检测并启动");
-        btnRetry.setOnClickListener(v -> {
-            detectSystemWebViewInfo();
-            if (createAndAttachWebView()) {
-                loadTargetUrl();
-            }
-        });
+        btnRetry.setText("立即重连");
+        btnRetry.setOnClickListener(v -> loadTargetUrl(true));
         actions.addView(btnRetry);
-
-        Button btnApps = new Button(this);
-        btnApps.setText("打开系统应用设置");
-        btnApps.setOnClickListener(v -> openSystemAppSettings());
-        actions.addView(btnApps);
 
         Button btnShell = new Button(this);
         btnShell.setText("终端外壳设置");
         btnShell.setOnClickListener(v -> showShellSettingsDialog());
         actions.addView(btnShell);
 
-        box.addView(actions);
-        rootLayout.addView(scroll, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-        ));
+        Button btnSys = new Button(this);
+        btnSys.setText("系统设置");
+        btnSys.setOnClickListener(v -> openSystemSettings());
+        actions.addView(btnSys);
+
+        overlayActionsRow = actions;
+        card.addView(actions, actLp);
+
+        overlayCountdownView = new TextView(this);
+        overlayCountdownView.setTextSize(13f);
+        overlayCountdownView.setTextColor(Color.parseColor("#616761"));
+        overlayCountdownView.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams cdLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cdLp.topMargin = dp(12);
+        card.addView(overlayCountdownView, cdLp);
+
+        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                Math.min(dp(680), ViewGroup.LayoutParams.MATCH_PARENT),
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        cardLp.width = dp(680);
+        centerWrap.addView(card, cardLp);
+        scroll.addView(centerWrap, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        container.addView(scroll, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        overlayContainer = container;
+        showLoadingOverlay();
     }
 
-    private void openSystemAppSettings() {
+    private void showLoadingOverlay() {
+        showingOfflineOverlay = false;
+        mainHandler.removeCallbacks(offlineCountdownTicker);
+        if (overlayTitleView != null) {
+            overlayTitleView.setText("柚子包房终端 · 正在连接云端");
+            overlaySubView.setText("已启用内置独立现代内核（GeckoView 128 ESR），正在加载包房终端…");
+            overlayDetailView.setText("目标地址：" + config.getServerUrl() + "\n"
+                    + "渲染内核：" + TerminalConfig.ENGINE_LABEL + "\n"
+                    + "屏幕像素：" + physWidthPx + " × " + physHeightPx + " (density=" + screenDensity + ")\n"
+                    + "外壳版本：v" + TerminalConfig.SHELL_VERSION_NAME + " (" + TerminalConfig.SHELL_VERSION_CODE + ")");
+            overlayActionsRow.setVisibility(View.GONE);
+            overlayCountdownView.setText("首次冷启动内核约需 2–4 秒，请稍候…");
+            overlayContainer.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void showOfflineOverlay(String title, String detail) {
+        showingOfflineOverlay = true;
+        offlineRetryLeftSec = OFFLINE_RETRY_SECONDS;
+        mainHandler.removeCallbacks(offlineCountdownTicker);
+        if (overlayTitleView != null) {
+            overlayTitleView.setText(title);
+            overlaySubView.setText("终端将自动重试连接云端包房页面，网络恢复后自动进入。");
+            overlayDetailView.setText("目标地址：" + config.getServerUrl() + "\n"
+                    + "诊断详情：" + detail + "\n"
+                    + "系统环境：Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ") · "
+                    + Build.MANUFACTURER + " " + Build.MODEL + "\n"
+                    + "渲染内核：" + TerminalConfig.ENGINE_LABEL + "\n"
+                    + "屏幕像素：" + physWidthPx + " × " + physHeightPx + " (density=" + screenDensity + ")\n"
+                    + "外壳版本：v" + TerminalConfig.SHELL_VERSION_NAME + " (" + TerminalConfig.SHELL_VERSION_CODE + ")");
+            overlayActionsRow.setVisibility(View.VISIBLE);
+            overlayCountdownView.setText(offlineRetryLeftSec + " 秒后自动重试…");
+            overlayContainer.setVisibility(View.VISIBLE);
+        }
+        mainHandler.postDelayed(offlineCountdownTicker, 1000L);
+    }
+
+    private void hideOverlay() {
+        showingOfflineOverlay = false;
+        mainHandler.removeCallbacks(offlineCountdownTicker);
+        if (overlayContainer != null) {
+            overlayContainer.setVisibility(View.GONE);
+        }
+    }
+
+    private synchronized GeckoRuntime ensureRuntime() {
+        if (sRuntime == null) {
+            GeckoRuntimeSettings.Builder builder = new GeckoRuntimeSettings.Builder()
+                    .javaScriptEnabled(true)
+                    .remoteDebuggingEnabled(BuildConfig.WEBVIEW_DEBUG)
+                    .consoleOutput(true)
+                    .automaticFontSizeAdjustment(false)
+                    .fontInflation(false)
+                    .doubleTapZoomingEnabled(false)
+                    .inputAutoZoomEnabled(false)
+                    .enterpriseRootsEnabled(true)
+                    .extensionsWebAPIEnabled(true)
+                    .preferredColorScheme(GeckoRuntimeSettings.COLOR_SCHEME_LIGHT)
+                    .locales(new String[]{"zh-CN"});
+            sRuntime = GeckoRuntime.create(getApplicationContext(), builder.build());
+        }
+        applyRuntimeZoom();
+        return sRuntime;
+    }
+
+    private void applyRuntimeZoom() {
+        if (sRuntime == null) return;
+        int manualZoom = config.getTextZoom();
+        float factor = (manualZoom > 0) ? (manualZoom / 100.0f) : 1.0f;
         try {
-            startActivity(new Intent(Settings.ACTION_APPLICATION_SETTINGS));
+            sRuntime.getSettings().setFontSizeFactor(factor);
         } catch (Throwable ignored) {
+        }
+    }
+
+    private boolean initGeckoEngine() {
+        try {
+            GeckoRuntime runtime = ensureRuntime();
+
+            if (geckoView != null) {
+                try {
+                    geckoView.releaseSession();
+                } catch (Throwable ignored) {
+                }
+                rootLayout.removeView(geckoView);
+                geckoView = null;
+            }
+
+            GeckoView gv = new GeckoView(this);
+            gv.coverUntilFirstPaint(Color.parseColor("#F6F3EC"));
+            geckoView = gv;
+
+            rootLayout.removeAllViews();
+            rootLayout.addView(gv, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            rootLayout.addView(overlayContainer, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+            createAndAttachSession(runtime);
+            ensureBridgeExtension(runtime);
+            return true;
+        } catch (Throwable err) {
+            rootLayout.removeAllViews();
+            rootLayout.addView(overlayContainer, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            showOfflineOverlay("内置现代内核启动失败", err.getClass().getSimpleName() + ": " + err.getMessage());
+            return false;
+        }
+    }
+
+    private void createAndAttachSession(GeckoRuntime runtime) {
+        if (geckoSession != null) {
             try {
-                startActivity(new Intent(Settings.ACTION_SETTINGS));
-            } catch (Throwable ignored2) {
+                geckoSession.close();
+            } catch (Throwable ignored) {
+            }
+            geckoSession = null;
+        }
+        activeBridgePort = null;
+
+        GeckoSessionSettings settings = new GeckoSessionSettings.Builder()
+                .usePrivateMode(false)
+                .useTrackingProtection(false)
+                .allowJavascript(true)
+                .displayMode(GeckoSessionSettings.DISPLAY_MODE_STANDALONE)
+                .viewportMode(GeckoSessionSettings.VIEWPORT_MODE_MOBILE)
+                .suspendMediaWhenInactive(false)
+                .build();
+
+        GeckoSession session = new GeckoSession(settings);
+
+        session.setNavigationDelegate(new GeckoSession.NavigationDelegate() {
+            @Override
+            public void onLocationChange(GeckoSession s, String url,
+                                         List<GeckoSession.PermissionDelegate.ContentPermission> perms,
+                                         Boolean hasUserGesture) {
+                if (url != null) {
+                    currentLocation = url;
+                }
+            }
+
+            @Override
+            public void onCanGoBack(GeckoSession s, boolean canGoBack) {
+                pageCanGoBack = canGoBack;
+            }
+
+            @Override
+            public GeckoResult<AllowOrDeny> onLoadRequest(GeckoSession s, LoadRequest request) {
+                if (request == null || request.uri == null) {
+                    return GeckoResult.allow();
+                }
+                if (isAllowedNavigationUri(request.uri)) {
+                    return GeckoResult.allow();
+                }
+                mainHandler.post(() -> Toast.makeText(MainActivity.this,
+                        "已拦截非受信任域名的跳转", Toast.LENGTH_SHORT).show());
+                return GeckoResult.deny();
+            }
+
+            @Override
+            public GeckoResult<String> onLoadError(GeckoSession s, String uri, WebRequestError error) {
+                String title = "暂时连不上门店服务器";
+                String detail = "网络未连接或服务器正在重启";
+                if (error != null) {
+                    if (error.category == WebRequestError.ERROR_CATEGORY_SECURITY) {
+                        title = "HTTPS 安全证书校验失败";
+                        detail = "请检查平板「系统设置 → 日期和时间」是否准确（错误码 " + error.code + "）";
+                    } else if (error.code == WebRequestError.ERROR_UNKNOWN_HOST) {
+                        detail = "域名解析失败，请检查门店网线/Wi-Fi 与 DNS 配置";
+                    } else if (error.code == WebRequestError.ERROR_NET_TIMEOUT) {
+                        detail = "连接服务器超时，请检查门店外网连接";
+                    } else if (error.code == WebRequestError.ERROR_CONNECTION_REFUSED) {
+                        detail = "服务器拒绝连接，可能正在发版重启中";
+                    } else {
+                        detail = "网络请求异常（类别 " + error.category + " / 错误码 " + error.code + "）";
+                    }
+                }
+                final String fTitle = title;
+                final String fDetail = detail;
+                mainHandler.post(() -> showOfflineOverlay(fTitle, fDetail));
+                return GeckoResult.fromValue(null);
+            }
+        });
+
+        session.setProgressDelegate(new GeckoSession.ProgressDelegate() {
+            @Override
+            public void onPageStart(GeckoSession s, String url) {
+                mainHandler.post(() -> {
+                    pageLoadGeneration += 1;
+                    appMountedOnCurrentLoad = false;
+                    mainHandler.removeCallbacks(mountWatchdogTask);
+                });
+            }
+
+            @Override
+            public void onPageStop(GeckoSession s, boolean success) {
+                if (success) {
+                    mainHandler.post(() -> {
+                        if (showingOfflineOverlay) {
+                            return;
+                        }
+                        if (appMountedOnCurrentLoad) {
+                            hideOverlay();
+                        } else {
+                            // GeckoView 对 HTTP 502/503 等网关错误页也会回调 onPageStop(success=true)，
+                            // 此处先等待 WebExtension 确认 #root 挂载或超时后主动探测主地址 HTTP 状态，防止卡死在 5xx 错误页。
+                            requestBridgeMountCheck();
+                            mainHandler.removeCallbacks(mountWatchdogTask);
+                            mainHandler.postDelayed(mountWatchdogTask, APP_MOUNT_WATCHDOG_MS);
+                        }
+                    });
+                }
+            }
+        });
+
+        session.setContentDelegate(new GeckoSession.ContentDelegate() {
+            @Override
+            public void onFirstContentfulPaint(GeckoSession s) {
+                mainHandler.post(() -> {
+                    if (appMountedOnCurrentLoad && !showingOfflineOverlay) {
+                        hideOverlay();
+                    }
+                });
+            }
+
+            @Override
+            public void onCrash(GeckoSession s) {
+                recoverGeckoSession("页面渲染进程异常，已自动恢复");
+            }
+
+            @Override
+            public void onKill(GeckoSession s) {
+                recoverGeckoSession("页面渲染进程被系统回收，已自动恢复");
+            }
+        });
+
+        session.open(runtime);
+        geckoSession = session;
+        if (geckoView != null) {
+            geckoView.setSession(session);
+        }
+        if (bridgeExtension != null) {
+            bindExtensionToSession(bridgeExtension, session);
+        }
+    }
+
+    private void recoverGeckoSession(String toastText) {
+        mainHandler.post(() -> {
+            if (isFinishing()) return;
+            Toast.makeText(MainActivity.this, toastText, Toast.LENGTH_SHORT).show();
+            try {
+                GeckoRuntime runtime = ensureRuntime();
+                createAndAttachSession(runtime);
+                loadTargetUrl(false);
+            } catch (Throwable err) {
+                showOfflineOverlay("内置渲染内核恢复失败", err.getClass().getSimpleName() + ": " + err.getMessage());
+            }
+        });
+    }
+
+    private void ensureBridgeExtension(GeckoRuntime runtime) {
+        if (bridgeExtension != null) {
+            if (geckoSession != null) {
+                bindExtensionToSession(bridgeExtension, geckoSession);
+            }
+            return;
+        }
+        runtime.getWebExtensionController()
+                .ensureBuiltIn(EXTENSION_LOCATION, EXTENSION_ID)
+                .accept(ext -> {
+                    if (ext != null) {
+                        bridgeExtension = ext;
+                        if (geckoSession != null) {
+                            bindExtensionToSession(ext, geckoSession);
+                        }
+                    }
+                }, err -> {
+                    // 扩展注册失败不影响主页面打开
+                });
+    }
+
+    private void bindExtensionToSession(WebExtension ext, GeckoSession session) {
+        session.getWebExtensionController().setMessageDelegate(ext, new WebExtension.MessageDelegate() {
+            @Override
+            public void onConnect(WebExtension.Port port) {
+                activeBridgePort = port;
+                port.setDelegate(new WebExtension.PortDelegate() {
+                    @Override
+                    public void onPortMessage(Object message, WebExtension.Port p) {
+                        handleBridgeMessage(message);
+                    }
+
+                    @Override
+                    public void onDisconnect(WebExtension.Port p) {
+                        if (activeBridgePort == p) {
+                            activeBridgePort = null;
+                        }
+                    }
+                });
+                pushBridgeConfig();
+            }
+        }, NATIVE_APP_NAME);
+    }
+
+    private void handleBridgeMessage(Object message) {
+        if (!(message instanceof JSONObject)) {
+            return;
+        }
+        JSONObject obj = (JSONObject) message;
+        String type = obj.optString("type", "");
+        if ("ready".equals(type)) {
+            pushBridgeConfig();
+            handleMountStatusReport(obj.optBoolean("hasRoot", false), obj.optBoolean("mounted", false));
+        } else if ("mount_status".equals(type)) {
+            handleMountStatusReport(obj.optBoolean("hasRoot", false), obj.optBoolean("mounted", false));
+        } else if ("tts_speak".equals(type)) {
+            String text = obj.optString("text", "");
+            speakNow(text);
+        } else if ("idle_status".equals(type)) {
+            int reqId = obj.optInt("requestId", -1);
+            boolean busy = obj.optBoolean("busy", false);
+            if (!waitingIdleCheck || reqId != idleCheckSeq) {
+                return;
+            }
+            waitingIdleCheck = false;
+            mainHandler.removeCallbacks(idleCheckTimeoutTask);
+            if (busy) {
+                // 技师正在操作弹窗或 5 秒撤销倒计时中：延后 15 秒再检测，绝不打断
+                mainHandler.removeCallbacks(deferredSyncTask);
+                mainHandler.postDelayed(deferredSyncTask, CLOUD_SYNC_DEFER_MS);
+            } else if (!pendingSyncVersion.isEmpty()) {
+                performCloudHotSync(pendingSyncVersion);
             }
         }
     }
 
-    private int dp(int value) {
-        return Math.round(value * screenDensity);
+    private void handleMountStatusReport(boolean hasRoot, boolean mounted) {
+        if (mounted) {
+            appMountedOnCurrentLoad = true;
+            mainHandler.removeCallbacks(mountWatchdogTask);
+            hideOverlay();
+            return;
+        }
+        if (!hasRoot && !showingOfflineOverlay) {
+            // 缺少 #root（例如反向代理返回的 HTTP 502/503/504 错误页）：立即探测 HTTP 状态并切入 5 秒自动重连
+            final int gen = pageLoadGeneration;
+            probeMainEndpointAndRecover(gen, "服务器返回了非终端页面（可能为维护/网关错误页）");
+        }
+    }
+
+    private void requestBridgeMountCheck() {
+        WebExtension.Port port = activeBridgePort;
+        if (port == null) return;
+        try {
+            JSONObject msg = new JSONObject();
+            msg.put("type", "check_mount");
+            port.postMessage(msg);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 针对 GeckoView 不触发 onLoadError 的 HTTP 5xx 响应（如网关 502/503）做兜底探测：
+     * 主地址返回 >= 500、连接失败或未挂载终端应用时，切入原生诊断覆盖层并每 5 秒自动带 BYPASS_CACHE 重连。
+     */
+    private void probeMainEndpointAndRecover(int expectedGen, String fallbackReason) {
+        final URL targetUrl = buildValidatedServerUrl(config.getServerUrl());
+        if (targetUrl == null) {
+            return;
+        }
+        ioExecutor.execute(() -> {
+            HttpURLConnection conn = null;
+            int statusCode = -1;
+            String errMsg = null;
+            try {
+                conn = (HttpURLConnection) targetUrl.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(5000);
+                conn.setReadTimeout(5000);
+                conn.setUseCaches(false);
+                conn.setRequestProperty("Cache-Control", "no-cache");
+                statusCode = conn.getResponseCode();
+            } catch (Throwable e) {
+                errMsg = e.getClass().getSimpleName() + ": " + e.getMessage();
+            } finally {
+                if (conn != null) {
+                    conn.disconnect();
+                }
+            }
+
+            final int finalStatus = statusCode;
+            final String finalErr = errMsg;
+            mainHandler.post(() -> {
+                if (isFinishing() || pageLoadGeneration != expectedGen || appMountedOnCurrentLoad) {
+                    return;
+                }
+                if (finalStatus >= 500) {
+                    showOfflineOverlay("服务器正在维护或重启（HTTP " + finalStatus + "）",
+                            "云端服务返回状态码 " + finalStatus + "，终端将每 " + OFFLINE_RETRY_SECONDS + " 秒自动重试连接。");
+                } else if (finalStatus < 0) {
+                    showOfflineOverlay("暂时连不上门店服务器",
+                            finalErr != null ? finalErr : fallbackReason);
+                } else if (activeBridgePort != null) {
+                    showOfflineOverlay("包房终端页面未就绪（HTTP " + finalStatus + "）",
+                            fallbackReason + "，终端将每 " + OFFLINE_RETRY_SECONDS + " 秒自动重试连接。");
+                } else {
+                    // 服务器已返回 2xx/3xx 且仅扩展通道暂未就绪时放行页面，避免遮挡正常已渲染界面
+                    hideOverlay();
+                }
+            });
+        });
+    }
+
+    private static URL buildValidatedServerUrl(String serverUrl) {
+        try {
+            Uri u = Uri.parse(serverUrl);
+            if (u == null) return null;
+            String scheme = u.getScheme();
+            String host = u.getHost();
+            if (scheme == null || host == null) return null;
+            String lowerScheme = scheme.toLowerCase(Locale.US);
+            if (!"https".equals(lowerScheme) && !"http".equals(lowerScheme)) return null;
+            if (!SAFE_HOST_PAT.matcher(host).matches()) return null;
+            int port = u.getPort();
+            if (port < -1 || port > 65535) return null;
+            String path = (u.getPath() == null || u.getPath().isEmpty()) ? "/" : u.getPath();
+            return new URI(lowerScheme, null, host, port, path, u.getQuery(), null).toURL();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private void pushBridgeConfig() {
+        WebExtension.Port port = activeBridgePort;
+        if (port == null) return;
+        try {
+            JSONObject msg = new JSONObject();
+            msg.put("type", "config");
+            msg.put("enhanceFhd", config.isFhdEnhanceEnabled() && isFhdPhysicalPanel());
+            msg.put("shellVersion", TerminalConfig.SHELL_VERSION_NAME);
+            msg.put("ttsReady", ttsReady);
+            msg.put("usbConnected", usbCardReader != null && usbCardReader.isConnected());
+            msg.put("usbDevice", usbCardReader != null ? usbCardReader.getDeviceName() : "");
+            port.postMessage(msg);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 云端版本迭代自动热同步（升级为 /api/ping + Cache-Control: no-store + 避让技师操作）：
+     * 每 60 秒及切回前台时静默探测 version / commit / client 入口脚本；
+     * 检测到云端发版后先确认页面无弹窗/无倒计时，再仅清理 HTTP 缓存（保留登录 Cookie 与房间绑定）并热刷新。
+     */
+    private void checkCloudVersionAndSync(boolean manual) {
+        if (!manual && !config.isAutoSyncCloudEnabled()) {
+            return;
+        }
+        final String configuredUrl = config.getServerUrl();
+        final URL pingUrl = buildSameOriginApiUrl(configuredUrl, "/api/ping");
+        if (pingUrl == null) {
+            return;
+        }
+
+        ioExecutor.execute(() -> {
+            String body = fetchJsonNoCache(pingUrl);
+            if (body == null) {
+                URL healthUrl = buildSameOriginApiUrl(configuredUrl, "/api/health");
+                if (healthUrl != null) {
+                    body = fetchJsonNoCache(healthUrl);
+                }
+            }
+            if (body == null) {
+                return;
+            }
+
+            String ver = extractJsonField(JSON_VERSION_PAT, body);
+            String commit = extractJsonField(JSON_COMMIT_PAT, body);
+            String client = extractJsonField(JSON_CLIENT_PAT, body);
+            String inst = extractJsonField(JSON_INSTANCE_PAT, body);
+            if (ver.isEmpty() && commit.isEmpty() && client.isEmpty()) {
+                return;
+            }
+
+            final String prevVer = config.getLastCloudVersion();
+            final String prevCommit = config.getLastCloudCommit();
+            final String prevClient = config.getLastCloudClient();
+            final boolean changed = (!prevCommit.isEmpty() && !commit.isEmpty() && !prevCommit.equals(commit))
+                    || (!prevVer.isEmpty() && !ver.isEmpty() && !prevVer.equals(ver))
+                    || (!prevClient.isEmpty() && !client.isEmpty() && !prevClient.equals(client));
+
+            liveCloudVersion = ver;
+            liveCloudCommit = commit;
+            liveCloudClient = client;
+            liveCloudInstance = inst;
+            config.saveCloudBuild(ver, commit, client);
+
+            if (changed || manual) {
+                mainHandler.post(() -> {
+                    if (isFinishing() || geckoSession == null) return;
+                    if (changed) {
+                        if (manual) {
+                            performCloudHotSync(ver);
+                        } else {
+                            requestIdleCheckAndSync(ver);
+                        }
+                    } else if (manual) {
+                        Toast.makeText(MainActivity.this,
+                                "已同步云端最新版本 v" + ver,
+                                Toast.LENGTH_SHORT).show();
+                    }
+                });
+            }
+        });
+    }
+
+    private void requestIdleCheckAndSync(String newVersion) {
+        pendingSyncVersion = newVersion != null ? newVersion : "";
+        WebExtension.Port port = activeBridgePort;
+        if (port == null) {
+            performCloudHotSync(pendingSyncVersion);
+            return;
+        }
+        try {
+            idleCheckSeq += 1;
+            waitingIdleCheck = true;
+            JSONObject msg = new JSONObject();
+            msg.put("type", "check_idle");
+            msg.put("requestId", idleCheckSeq);
+            port.postMessage(msg);
+            mainHandler.removeCallbacks(idleCheckTimeoutTask);
+            mainHandler.postDelayed(idleCheckTimeoutTask, 2000L);
+        } catch (Throwable ignored) {
+            waitingIdleCheck = false;
+            performCloudHotSync(pendingSyncVersion);
+        }
+    }
+
+    private void performCloudHotSync(String newVersion) {
+        pendingSyncVersion = "";
+        waitingIdleCheck = false;
+        mainHandler.removeCallbacks(deferredSyncTask);
+        mainHandler.removeCallbacks(idleCheckTimeoutTask);
+        if (isFinishing() || geckoSession == null) return;
+
+        Toast.makeText(MainActivity.this,
+                "检测到云端已更新至 v" + newVersion + "，正在自动同步…",
+                Toast.LENGTH_LONG).show();
+
+        // 仅清理 HTTP / 图片缓存（ALL_CACHES），绝不清理 COOKIES 与 DOM_STORAGES，保证不掉登录态、不解绑房间
+        if (sRuntime != null) {
+            sRuntime.getStorageController()
+                    .clearData(StorageController.ClearFlags.ALL_CACHES)
+                    .finally_(() -> mainHandler.post(() -> loadTargetUrl(true)));
+        } else {
+            loadTargetUrl(true);
+        }
+    }
+
+    private static String fetchJsonNoCache(URL url) {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(5000);
+            conn.setReadTimeout(5000);
+            conn.setUseCaches(false);
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("Cache-Control", "no-cache");
+
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                return null;
+            }
+            InputStream is = conn.getInputStream();
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[1024];
+            int n;
+            int total = 0;
+            while ((n = is.read(buf)) > 0 && total < 4096) {
+                bos.write(buf, 0, n);
+                total += n;
+            }
+            is.close();
+            return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
+    }
+
+    private static URL buildSameOriginApiUrl(String serverUrl, String apiPath) {
+        try {
+            Uri u = Uri.parse(serverUrl);
+            if (u == null) return null;
+            String scheme = u.getScheme();
+            String host = u.getHost();
+            if (scheme == null || host == null) return null;
+            String lowerScheme = scheme.toLowerCase(Locale.US);
+            if (!"https".equals(lowerScheme) && !"http".equals(lowerScheme)) return null;
+            if (!SAFE_HOST_PAT.matcher(host).matches()) return null;
+            int port = u.getPort();
+            if (port < -1 || port > 65535) return null;
+            return new URI(lowerScheme, null, host, port, apiPath, null, null).toURL();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static String extractJsonField(Pattern pattern, String json) {
+        if (json == null) return "";
+        Matcher m = pattern.matcher(json);
+        return m.find() && m.group(1) != null ? m.group(1).trim() : "";
+    }
+
+    /** 仅放行当前配置的同源地址及内部空白/Blob 页，拦截非受信任外域跳转 */
+    private boolean isAllowedNavigationUri(String rawUri) {
+        if (rawUri == null || rawUri.isEmpty()) return false;
+        if ("about:blank".equalsIgnoreCase(rawUri) || rawUri.startsWith("blob:") || rawUri.startsWith("resource://")) {
+            return true;
+        }
+        Uri target = Uri.parse(rawUri);
+        Uri configured = Uri.parse(config.getServerUrl());
+        if (target == null || configured == null) return false;
+        String cScheme = configured.getScheme();
+        String cHost = configured.getHost();
+        String tScheme = target.getScheme();
+        String tHost = target.getHost();
+        if (cScheme == null || cHost == null || tScheme == null || tHost == null) {
+            return false;
+        }
+        return cScheme.equalsIgnoreCase(tScheme)
+                && cHost.equalsIgnoreCase(tHost)
+                && configured.getPort() == target.getPort();
+    }
+
+    private void loadTargetUrl(boolean bypassCache) {
+        if (geckoSession == null) return;
+        applyRuntimeZoom();
+        pageLoadGeneration += 1;
+        appMountedOnCurrentLoad = false;
+        showingOfflineOverlay = false;
+        mainHandler.removeCallbacks(offlineCountdownTicker);
+        mainHandler.removeCallbacks(mountWatchdogTask);
+        String url = config.getServerUrl();
+        if (bypassCache) {
+            geckoSession.load(new GeckoSession.Loader()
+                    .uri(url)
+                    .flags(GeckoSession.LOAD_FLAGS_BYPASS_CACHE));
+        } else {
+            geckoSession.loadUri(url);
+        }
+    }
+
+    private void initTts() {
+        try {
+            tts = new TextToSpeech(getApplicationContext(), status -> {
+                if (status == TextToSpeech.SUCCESS && tts != null) {
+                    int res = tts.setLanguage(Locale.CHINA);
+                    if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                        tts.setLanguage(Locale.SIMPLIFIED_CHINESE);
+                    }
+                    tts.setSpeechRate(0.95f);
+                    ttsReady = true;
+                    mainHandler.post(this::pushBridgeConfig);
+                }
+            });
+        } catch (Throwable ignored) {
+            ttsReady = false;
+        }
+    }
+
+    private void speakNow(String text) {
+        if (text == null || text.trim().isEmpty()) return;
+        mainHandler.post(() -> {
+            if (tts != null && ttsReady) {
+                try {
+                    tts.speak(text, TextToSpeech.QUEUE_ADD, null, "yuzu_" + System.currentTimeMillis());
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
+    private void openSystemSettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_SETTINGS));
+        } catch (Throwable ignored) {
+        }
     }
 
     private void onCornerHotspotTap() {
@@ -321,466 +1084,6 @@ public class MainActivity extends Activity implements UsbCardReader.Listener {
             firstCornerTapMs = 0L;
             showShellSettingsDialog();
         }
-    }
-
-    private void initTts() {
-        try {
-            tts = new TextToSpeech(getApplicationContext(), status -> {
-                if (status == TextToSpeech.SUCCESS && tts != null) {
-                    int res = tts.setLanguage(Locale.CHINA);
-                    if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                        tts.setLanguage(Locale.SIMPLIFIED_CHINESE);
-                    }
-                    tts.setSpeechRate(0.95f);
-                    ttsReady = true;
-                }
-            });
-        } catch (Throwable ignored) {
-            ttsReady = false;
-        }
-    }
-
-    private boolean isFhdPhysicalPanel() {
-        return physWidthPx >= 1600 && physHeightPx >= 900;
-    }
-
-    /**
-     * 针对 1920×1080 面板的真实密度适配：
-     * - 若设备把 1920×1080 设成 240dpi (density=1.5) 或 320dpi (density=2.0)，默认 WebView 会把 CSS 宽压到 960–1280px；
-     * - 自动模式下按 setInitialScale(125) 固定到 1536 CSS px 宽屏（完整命中三栏 1080p 布局且字号清晰）；
-     * - 160dpi (density=1.0) 或用户手动设了 textZoom 时沿用自然缩放 + 用户百分比。
-     */
-    private void applyViewportScaling(WebView view) {
-        int manualZoom = config.getTextZoom();
-        WebSettings s = view.getSettings();
-        if (manualZoom > 0) {
-            view.setInitialScale(0);
-            s.setTextZoom(manualZoom);
-        } else if (isFhdPhysicalPanel() && screenDensity > 1.35f) {
-            // 1920 / 1.25 = 1536 CSS px，稳定落在宽屏三栏版式且字号与触控按钮放大 1.25x
-            view.setInitialScale(125);
-            s.setTextZoom(100);
-        } else {
-            view.setInitialScale(0);
-            s.setTextZoom(100);
-        }
-    }
-
-    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
-    private void configureWebView(WebView view) {
-        try {
-            WebView.setWebContentsDebuggingEnabled(BuildConfig.WEBVIEW_DEBUG);
-        } catch (Throwable ignored) {
-        }
-
-        // 持久化 Cookie：设备专用账号登录一次后断电重启免重登
-        try {
-            CookieManager cm = CookieManager.getInstance();
-            cm.setAcceptCookie(true);
-            cm.setAcceptThirdPartyCookies(view, true);
-        } catch (Throwable ignored) {
-        }
-
-        WebSettings s = view.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);
-        s.setDatabaseEnabled(true);
-        s.setUseWideViewPort(true);
-        s.setLoadWithOverviewMode(false);
-        s.setSupportZoom(false);
-        s.setBuiltInZoomControls(false);
-        s.setDisplayZoomControls(false);
-        s.setMediaPlaybackRequiresUserGesture(false);
-        s.setAllowFileAccess(true);
-        s.setAllowContentAccess(true);
-        s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-        // 遵循服务端 Cache-Control: no-cache，云端发版即刻同步最新代码
-        s.setCacheMode(WebSettings.LOAD_DEFAULT);
-
-        applyViewportScaling(view);
-
-        view.addJavascriptInterface(new NativeBridge(), "YuzuNative");
-
-        view.setWebChromeClient(new WebChromeClient() {
-            @Override
-            public boolean onConsoleMessage(ConsoleMessage consoleMessage) {
-                if (consoleMessage != null && consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
-                    String m = consoleMessage.message();
-                    if (m != null && !m.trim().isEmpty()) {
-                        lastJsConsoleError = m.trim();
-                    }
-                }
-                return super.onConsoleMessage(consoleMessage);
-            }
-        });
-
-        view.setWebViewClient(new WebViewClient() {
-            @Override
-            public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
-                if (request == null || request.getUrl() == null) {
-                    return false;
-                }
-                Uri target = request.getUrl();
-                if (isAllowedNavigationUri(target)) {
-                    return false;
-                }
-                Toast.makeText(MainActivity.this, "已拦截非受信任域名的跳转", Toast.LENGTH_SHORT).show();
-                return true;
-            }
-
-            @Override
-            public void onPageFinished(WebView v, String url) {
-                super.onPageFinished(v, url);
-                try {
-                    CookieManager.getInstance().flush();
-                } catch (Throwable ignored) {
-                }
-                if (url != null && !url.startsWith(OFFLINE_PAGE)) {
-                    injectRuntimeEnhancements();
-                    pushUsbStatusToWeb();
-                    mainHandler.removeCallbacks(mountWatchdog);
-                    mainHandler.postDelayed(mountWatchdog, 6000L);
-                }
-            }
-
-            @Override
-            public void onReceivedError(WebView v, WebResourceRequest request, WebResourceError error) {
-                super.onReceivedError(v, request, error);
-                if (request != null && request.isForMainFrame()) {
-                    String failingUrl = request.getUrl() != null ? request.getUrl().toString() : config.getServerUrl();
-                    String desc = (error != null && error.getDescription() != null)
-                            ? error.getDescription().toString()
-                            : "无法连接到服务器";
-                    if (!failingUrl.startsWith("file:///android_asset/")) {
-                        showOfflineDiagnostic("暂时连不上门店服务器", desc);
-                    }
-                }
-            }
-
-            @Override
-            public void onReceivedHttpError(WebView v, WebResourceRequest request, WebResourceResponse errorResponse) {
-                super.onReceivedHttpError(v, request, errorResponse);
-                if (request != null && request.isForMainFrame() && errorResponse != null) {
-                    int code = errorResponse.getStatusCode();
-                    if (code >= 500) {
-                        showOfflineDiagnostic("服务器正在维护或重启（HTTP " + code + "）",
-                                "云端服务返回状态码 " + code + "，终端将每 5 秒自动重试连接。");
-                    }
-                }
-            }
-
-            @Override
-            public void onReceivedSslError(WebView v, SslErrorHandler handler, SslError error) {
-                // 不跳过 TLS 证书校验，确保门店与云端通信安全；清晰提示检查设备系统时间
-                if (handler != null) {
-                    handler.cancel();
-                }
-                showOfflineDiagnostic("HTTPS 安全证书校验失败",
-                        "请检查平板「系统设置 → 日期和时间」是否准确（系统时间错误会导致 HTTPS 无法打开），确认后点立即重连。");
-            }
-
-            @Override
-            public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail detail) {
-                // WebView 渲染进程崩溃自愈：立即重建 WebView 并重连，绝不黑屏或退出应用
-                mainHandler.post(() -> {
-                    if (!isFinishing() && createAndAttachWebView()) {
-                        Toast.makeText(MainActivity.this, "页面渲染进程已自动恢复", Toast.LENGTH_SHORT).show();
-                        loadTargetUrl();
-                    }
-                });
-                return true;
-            }
-        });
-    }
-
-    private void showOfflineDiagnostic(String title, String detail) {
-        mainHandler.removeCallbacks(mountWatchdog);
-        lastErrorTitle = title != null ? title : "暂时连不上门店服务器";
-        lastErrorDetail = detail != null ? detail : "网络未连接或服务器维护中";
-        if (webView != null) {
-            webView.loadUrl(OFFLINE_PAGE);
-        }
-    }
-
-    /**
-     * 加载完成后 6 秒检测前端 React 应用是否成功挂载：
-     * 针对无 GMS 的国产 Android 11 商显板预装老旧 WebView（如 Chrome 83）白屏问题，主动给出明确诊断与升级指引。
-     */
-    private void verifyWebAppMounted() {
-        if (webView == null || isFinishing()) return;
-        String url = webView.getUrl();
-        if (url == null || url.startsWith(OFFLINE_PAGE)) return;
-        webView.evaluateJavascript(
-                "(function(){var r=document.getElementById('root');var len=r?r.innerHTML.trim().length:document.body.innerText.trim().length;return String(len);})()",
-                value -> {
-                    int contentLen = 0;
-                    if (value != null) {
-                        try {
-                            contentLen = Integer.parseInt(value.replace("\"", "").trim());
-                        } catch (NumberFormatException ignored) {
-                        }
-                    }
-                    if (contentLen == 0) {
-                        if (webViewMajorVersion > 0 && webViewMajorVersion < MIN_RECOMMENDED_WEBVIEW_MAJOR) {
-                            showOfflineDiagnostic(
-                                    "设备内置 WebView 版本过低（v" + webViewMajorVersion + "）",
-                                    "当前设备系统自带的 Android System WebView 版本为 " + webViewVersionName
-                                            + "（" + webViewPkgName + "），低于云端页面运行所需的 Chromium "
-                                            + MIN_RECOMMENDED_WEBVIEW_MAJOR + "+。\n"
-                                            + (lastJsConsoleError.isEmpty() ? "" : ("页面报错：" + lastJsConsoleError + "\n"))
-                                            + "解决方法：请联系硬件厂家或运维在本机安装新版「Android System WebView」APK（建议 114+ 版本），安装后重新打开即可。"
-                            );
-                        } else if (!lastJsConsoleError.isEmpty()) {
-                            showOfflineDiagnostic(
-                                    "页面脚本初始化异常",
-                                    "页面未能完成渲染，控制台错误：" + lastJsConsoleError
-                                            + "\n系统 WebView：" + webViewPkgName + " (" + webViewVersionName + ")"
-                            );
-                        }
-                    }
-                }
-        );
-    }
-
-    /**
-     * 云端版本迭代自动同步：
-     * 向当前配置服务器同源的 /api/health 轻量查询 version/commit；
-     * 一旦云端发布了新版本，自动清缓存并热刷新（保留登录 Cookie），保证设备上永远跟随云端最新迭代。
-     */
-    private void checkCloudVersionAndSync(boolean manual) {
-        if (!manual && !config.isAutoSyncCloudEnabled()) {
-            return;
-        }
-        final String configuredUrl = config.getServerUrl();
-        final URL healthUrl = buildSameOriginHealthUrl(configuredUrl);
-        if (healthUrl == null) {
-            return;
-        }
-
-        ioExecutor.execute(() -> {
-            HttpURLConnection conn = null;
-            try {
-                conn = (HttpURLConnection) healthUrl.openConnection();
-                conn.setRequestMethod("GET");
-                conn.setInstanceFollowRedirects(false);
-                conn.setConnectTimeout(5000);
-                conn.setReadTimeout(5000);
-                conn.setUseCaches(false);
-                conn.setRequestProperty("Accept", "application/json");
-                conn.setRequestProperty("Cache-Control", "no-cache");
-
-                int code = conn.getResponseCode();
-                if (code < 200 || code >= 300) {
-                    return;
-                }
-                InputStream is = conn.getInputStream();
-                ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                byte[] buf = new byte[1024];
-                int n;
-                int total = 0;
-                while ((n = is.read(buf)) > 0 && total < 4096) {
-                    bos.write(buf, 0, n);
-                    total += n;
-                }
-                is.close();
-                String body = new String(bos.toByteArray(), StandardCharsets.UTF_8);
-                String ver = extractJsonField(JSON_VERSION_PAT, body);
-                String commit = extractJsonField(JSON_COMMIT_PAT, body);
-                String inst = extractJsonField(JSON_INSTANCE_PAT, body);
-                if (ver.isEmpty() && commit.isEmpty()) {
-                    return;
-                }
-
-                final String prevVer = config.getLastCloudVersion();
-                final String prevCommit = config.getLastCloudCommit();
-                final boolean changed = (!prevCommit.isEmpty() && !commit.isEmpty() && !prevCommit.equals(commit))
-                        || (!prevVer.isEmpty() && !ver.isEmpty() && !prevVer.equals(ver));
-
-                liveCloudVersion = ver;
-                liveCloudCommit = commit;
-                liveCloudInstance = inst;
-                config.saveCloudBuild(ver, commit);
-
-                if (changed || manual) {
-                    mainHandler.post(() -> {
-                        if (isFinishing() || webView == null) return;
-                        if (changed) {
-                            webView.clearCache(true);
-                            try {
-                                CookieManager.getInstance().flush();
-                            } catch (Throwable ignored) {
-                            }
-                            Toast.makeText(MainActivity.this,
-                                    "检测到云端已更新至 v" + ver + "，正在自动同步…",
-                                    Toast.LENGTH_LONG).show();
-                            loadTargetUrl();
-                        } else if (manual) {
-                            Toast.makeText(MainActivity.this,
-                                    "已同步云端最新版本 v" + ver,
-                                    Toast.LENGTH_SHORT).show();
-                        }
-                    });
-                }
-            } catch (Throwable ignored) {
-                // 断网时静默跳过，不影响主页面与离线页自愈
-            } finally {
-                if (conn != null) {
-                    conn.disconnect();
-                }
-            }
-        });
-    }
-
-    private static URL buildSameOriginHealthUrl(String serverUrl) {
-        try {
-            Uri u = Uri.parse(serverUrl);
-            if (u == null) return null;
-            String scheme = u.getScheme();
-            String host = u.getHost();
-            if (scheme == null || host == null) return null;
-            String lowerScheme = scheme.toLowerCase(Locale.US);
-            if (!"https".equals(lowerScheme) && !"http".equals(lowerScheme)) return null;
-            if (!SAFE_HOST_PAT.matcher(host).matches()) return null;
-            int port = u.getPort();
-            if (port < -1 || port > 65535) return null;
-            return new URI(lowerScheme, null, host, port, "/api/health", null, null).toURL();
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    private static String extractJsonField(Pattern pattern, String json) {
-        if (json == null) return "";
-        Matcher m = pattern.matcher(json);
-        return m.find() && m.group(1) != null ? m.group(1).trim() : "";
-    }
-
-    /** 仅允许加载当前配置的门店/云端同源地址与内置离线重连页，防止外部非受信任页面访问原生桥 */
-    private boolean isAllowedNavigationUri(Uri target) {
-        if (target == null) return false;
-        String url = target.toString();
-        if (url.startsWith(OFFLINE_PAGE)) {
-            return true;
-        }
-        Uri configured = Uri.parse(config.getServerUrl());
-        if (configured == null || configured.getScheme() == null || configured.getHost() == null) {
-            return false;
-        }
-        String tScheme = target.getScheme();
-        String tHost = target.getHost();
-        if (tScheme == null || tHost == null) {
-            return false;
-        }
-        return configured.getScheme().equalsIgnoreCase(tScheme)
-                && configured.getHost().equalsIgnoreCase(tHost)
-                && configured.getPort() == target.getPort();
-    }
-
-    private void loadTargetUrl() {
-        if (webView != null) {
-            lastJsConsoleError = "";
-            mainHandler.removeCallbacks(mountWatchdog);
-            applyViewportScaling(webView);
-            webView.loadUrl(config.getServerUrl());
-        }
-    }
-
-    /**
-     * 注入云端无侵入运行期增强脚本：
-     * 1. 接管 window.speechSynthesis 到 Android 11 原生中文 TTS（云端代码零改动即发声）
-     * 2. 提供 window.__yuzuShellReceiveCard(uid, dev) 自动驱动云端 RoomTerminalPage.tsx 的 React 19 受控输入框
-     * 3. 基于设备真实物理像素（1920×1080）标记 .yuzu-panel-1080p，避免受 density=1.5/2.0 媒体查询失效影响
-     */
-    private void injectRuntimeEnhancements() {
-        boolean enhanceFhd = config.isFhdEnhanceEnabled() && isFhdPhysicalPanel();
-        String js = "(function(){"
-                + "if(window.__yuzuShellInjected)return;window.__yuzuShellInjected=true;"
-                + "window.__yuzuShellVersion='" + TerminalConfig.SHELL_VERSION_NAME + "';"
-                + "if(window.YuzuNative && typeof window.YuzuNative.speak==='function'){"
-                + "  try{"
-                + "    var origSynth=window.speechSynthesis;"
-                + "    var fakeVoice={lang:'zh-CN',name:'Android Native TTS',localService:true,default:true,voiceURI:'android-tts'};"
-                + "    var useNativeTts=function(){try{return !!(window.YuzuNative.isTtsReady && window.YuzuNative.isTtsReady());}catch(e){return false;}};"
-                + "    var bridgeSynth={"
-                + "      speaking:false,pending:false,paused:false,"
-                + "      getVoices:function(){"
-                + "        if(useNativeTts())return [fakeVoice];"
-                + "        return (origSynth&&origSynth.getVoices)?origSynth.getVoices():[];"
-                + "      },"
-                + "      addEventListener:function(t,fn){if(origSynth&&origSynth.addEventListener)origSynth.addEventListener(t,fn);},"
-                + "      removeEventListener:function(t,fn){if(origSynth&&origSynth.removeEventListener)origSynth.removeEventListener(t,fn);},"
-                + "      cancel:function(){"
-                + "        try{window.YuzuNative.stopSpeak();}catch(e){}"
-                + "        if(origSynth&&origSynth.cancel)try{origSynth.cancel();}catch(e){}"
-                + "      },"
-                + "      resume:function(){if(origSynth&&origSynth.resume)try{origSynth.resume();}catch(e){}},"
-                + "      pause:function(){if(origSynth&&origSynth.pause)try{origSynth.pause();}catch(e){}},"
-                + "      speak:function(u){"
-                + "        var txt=(u&&typeof u.text==='string')?u.text:String(u||'');"
-                + "        if(!txt)return;"
-                + "        if(useNativeTts()){"
-                + "          try{u&&u.onstart&&u.onstart();}catch(e){}"
-                + "          try{window.YuzuNative.speak(txt);}catch(e){}"
-                + "          setTimeout(function(){try{u&&u.onend&&u.onend();}catch(e){}},400);"
-                + "          return;"
-                + "        }"
-                + "        if(origSynth&&origSynth.speak){origSynth.speak(u);}"
-                + "      }"
-                + "    };"
-                + "    try{Object.defineProperty(window,'speechSynthesis',{value:bridgeSynth,configurable:true});}catch(e){}"
-                + "    if(typeof window.SpeechSynthesisUtterance==='undefined'){"
-                + "      window.SpeechSynthesisUtterance=function(t){this.text=t||'';this.lang='zh-CN';this.volume=1;this.rate=1;};"
-                + "    }"
-                + "  }catch(e){}"
-                + "}"
-                + "function setReactInput(el,val){"
-                + "  var proto=window.HTMLInputElement&&window.HTMLInputElement.prototype;"
-                + "  var desc=proto&&Object.getOwnPropertyDescriptor(proto,'value');"
-                + "  if(desc&&desc.set){desc.set.call(el,val);}else{el.value=val;}"
-                + "  el.dispatchEvent(new Event('input',{bubbles:true}));"
-                + "  el.dispatchEvent(new Event('change',{bubbles:true}));"
-                + "}"
-                + "window.__yuzuShellReceiveCard=function(uid,dev){"
-                + "  if(typeof window.onYuzuUsbCardRead==='function'){"
-                + "    window.onYuzuUsbCardRead(uid,{deviceName:dev,source:'android-usb-hid'});return;"
-                + "  }"
-                + "  var badge=document.getElementById('rt-badge');"
-                + "  if(badge&&!badge.disabled){"
-                + "    badge.focus();setReactInput(badge,uid);"
-                + "    setTimeout(function(){"
-                + "      var go=document.querySelector('[data-testid=\"rt-badge-go\"]');"
-                + "      if(go&&!go.disabled)go.click();"
-                + "    },30);"
-                + "    return;"
-                + "  }"
-                + "  var tag=document.getElementById('rt-tag');"
-                + "  if(tag&&!tag.disabled){"
-                + "    tag.focus();setReactInput(tag,uid);return;"
-                + "  }"
-                + "  var act=document.activeElement;"
-                + "  if(act&&act.tagName==='INPUT'&&!act.disabled&&!act.readOnly){"
-                + "    setReactInput(act,uid);"
-                + "    act.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}));"
-                + "  }"
-                + "};"
-                + (enhanceFhd
-                ? "document.documentElement.classList.add('yuzu-panel-1080p');"
-                + "if(!document.getElementById('yuzu-fhd-1080p-style')){"
-                + "  var st=document.createElement('style');st.id='yuzu-fhd-1080p-style';"
-                + "  st.textContent='"
-                + "    html.yuzu-panel-1080p [data-testid=\"room-terminal\"] header{height:68px!important;padding-left:28px!important;padding-right:28px!important;}"
-                + "    html.yuzu-panel-1080p [data-testid=\"room-terminal\"]>div.grid{grid-template-columns:320px minmax(0,1fr) 340px!important;}"
-                + "    html.yuzu-panel-1080p [data-testid=\"rt-countdown\"]{font-size:116px!important;}"
-                + "    html.yuzu-panel-1080p [data-testid=\"rt-extend\"],html.yuzu-panel-1080p [data-testid=\"rt-finish\"],html.yuzu-panel-1080p [data-testid=\"rt-pause\"],html.yuzu-panel-1080p [data-testid=\"rt-resume\"],html.yuzu-panel-1080p [data-testid=\"rt-more\"]{height:82px!important;font-size:19px!important;}"
-                + "    html.yuzu-panel-1080p [data-testid=\"rt-start\"]{max-width:720px!important;}"
-                + "    html.yuzu-panel-1080p [data-testid=\"rt-badge\"],html.yuzu-panel-1080p [data-testid=\"rt-tag\"]{height:54px!important;font-size:17px!important;}"
-                + "    html.yuzu-panel-1080p [data-testid=\"rt-start-go\"]{height:64px!important;font-size:18px!important;}"
-                + "  ';"
-                + "  document.head&&document.head.appendChild(st);"
-                + "}"
-                : "")
-                + "})();";
-        runJs(js);
     }
 
     @SuppressWarnings("deprecation")
@@ -809,7 +1112,7 @@ public class MainActivity extends Activity implements UsbCardReader.Listener {
     }
 
     /**
-     * 管理员外壳设置弹窗（左上角连点 5 下、菜单键或离线页点击呼出）
+     * 管理员外壳设置弹窗（左上角连点 5 下、菜单键或诊断页呼出）
      */
     private void showShellSettingsDialog() {
         if (usbCardReader != null) {
@@ -817,7 +1120,6 @@ public class MainActivity extends Activity implements UsbCardReader.Listener {
             usbCardReader.refreshUsbDevices();
         }
         detectScreenMetrics();
-        detectSystemWebViewInfo();
 
         ScrollView scroll = new ScrollView(this);
         LinearLayout box = new LinearLayout(this);
@@ -839,19 +1141,17 @@ public class MainActivity extends Activity implements UsbCardReader.Listener {
                 : (!config.getLastCloudVersion().isEmpty()
                     ? ("v" + config.getLastCloudVersion() + "（已缓存）")
                     : ("基线 v" + TerminalConfig.CLOUD_BASELINE_VERSION + "（连接中）"));
-        String wvWarn = (webViewMajorVersion > 0 && webViewMajorVersion < MIN_RECOMMENDED_WEBVIEW_MAJOR)
-                ? " [警告：版本偏低，建议升级至 105+]"
-                : "";
         info.setText("外壳版本：v" + TerminalConfig.SHELL_VERSION_NAME + " (code " + TerminalConfig.SHELL_VERSION_CODE + ") · " + TerminalConfig.ENV_LABEL + "\n"
+                + "渲染内核：" + TerminalConfig.ENGINE_LABEL + "\n"
                 + "云端同步版本：" + cloudDesc + "\n"
                 + "系统版本：Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ") · " + Build.MANUFACTURER + " " + Build.MODEL + "\n"
                 + "物理分辨率：" + physWidthPx + " × " + physHeightPx + " (density=" + screenDensity + ")\n"
-                + "系统 WebView：" + webViewPkgName + " " + webViewVersionName + wvWarn + "\n"
-                + "原生中文语音：" + (ttsReady ? "已就绪" : "未就绪（将回退浏览器朗读）") + "\n"
+                + "桥接通道：" + (activeBridgePort != null ? "已连接（支持免聚焦刷卡与空闲热同步）" : "等待页面就绪") + "\n"
+                + "原生中文语音：" + (ttsReady ? "已就绪" : "未安装系统 TTS 引擎（自动回退浏览器语音）") + "\n"
                 + "开机自启权限：" + (overlayGranted ? "已具备后台拉起豁免" : "建议设为默认主屏幕或授予上层显示权限") + "\n"
                 + "USB 设备清单：" + usbDesc + "\n"
                 + "最近刷卡 UID：" + lastUid + "\n"
-                + "当前页面：" + (webView != null && webView.getUrl() != null ? webView.getUrl() : "-"));
+                + "当前页面：" + (!currentLocation.isEmpty() ? currentLocation : config.getServerUrl()));
         box.addView(info);
 
         LinearLayout bootTools = new LinearLayout(this);
@@ -884,7 +1184,7 @@ public class MainActivity extends Activity implements UsbCardReader.Listener {
         box.addView(bootTools);
 
         TextView lblUrl = new TextView(this);
-        lblUrl.setText("\n云端 / 门店服务器地址（云端发版自动热同步）：");
+        lblUrl.setText("\n云端 / 门店服务器地址（云端发版 60 秒内空闲自动热同步）：");
         lblUrl.setTextSize(14f);
         lblUrl.setTextColor(Color.parseColor("#1C231F"));
         box.addView(lblUrl);
@@ -896,7 +1196,7 @@ public class MainActivity extends Activity implements UsbCardReader.Listener {
         box.addView(etUrl);
 
         TextView lblZoom = new TextView(this);
-        lblZoom.setText("\n页面文字缩放百分比（0 = 1080p 自动适配，或手动 70–150）：");
+        lblZoom.setText("\n页面字号缩放百分比（0 = 1080p 默认，或手动 70–150）：");
         lblZoom.setTextSize(14f);
         lblZoom.setTextColor(Color.parseColor("#1C231F"));
         box.addView(lblZoom);
@@ -907,7 +1207,7 @@ public class MainActivity extends Activity implements UsbCardReader.Listener {
         box.addView(etZoom);
 
         CheckBox cbSync = new CheckBox(this);
-        cbSync.setText("自动跟随云端版本迭代热同步（保留登录态，免重装 APK）");
+        cbSync.setText("自动跟随云端版本迭代热同步（空闲时静默刷新，保留登录态）");
         cbSync.setChecked(config.isAutoSyncCloudEnabled());
         box.addView(cbSync);
 
@@ -922,7 +1222,7 @@ public class MainActivity extends Activity implements UsbCardReader.Listener {
         box.addView(cbBoot);
 
         AlertDialog dlg = new AlertDialog.Builder(this)
-                .setTitle("柚子包房终端 · 外壳设置与诊断")
+                .setTitle("柚子包房终端 · 外壳设置与诊断 (v2.0.0)")
                 .setView(scroll)
                 .setPositiveButton("保存并重新加载", (d, w) -> {
                     config.setServerUrl(etUrl.getText().toString());
@@ -933,15 +1233,19 @@ public class MainActivity extends Activity implements UsbCardReader.Listener {
                     config.setAutoSyncCloudEnabled(cbSync.isChecked());
                     config.setFhdEnhanceEnabled(cbFhd.isChecked());
                     config.setAutoBootEnabled(cbBoot.isChecked());
-                    loadTargetUrl();
+                    pushBridgeConfig();
+                    loadTargetUrl(true);
                     checkCloudVersionAndSync(true);
                     Toast.makeText(this, "设置已保存并重新连接云端", Toast.LENGTH_SHORT).show();
                 })
                 .setNeutralButton("立即同步云端最新版 / 试音", (d, w) -> {
                     speakNow("语音播报正常，18号技师上钟，泰式古法舒压，90分钟");
-                    if (webView != null) {
-                        webView.clearCache(true);
-                        loadTargetUrl();
+                    if (sRuntime != null) {
+                        sRuntime.getStorageController()
+                                .clearData(StorageController.ClearFlags.ALL_CACHES)
+                                .finally_(() -> mainHandler.post(() -> loadTargetUrl(true)));
+                    } else {
+                        loadTargetUrl(true);
                     }
                     checkCloudVersionAndSync(true);
                 })
@@ -957,23 +1261,22 @@ public class MainActivity extends Activity implements UsbCardReader.Listener {
         dlg.show();
     }
 
-    private void speakNow(String text) {
-        if (text == null || text.trim().isEmpty()) return;
-        mainHandler.post(() -> {
-            if (tts != null && ttsReady) {
-                try {
-                    tts.speak(text, TextToSpeech.QUEUE_ADD, null, "yuzu_" + System.currentTimeMillis());
-                } catch (Throwable ignored) {
-                }
-            }
-        });
-    }
-
     @Override
     protected void onResume() {
         super.onResume();
         applyImmersiveFullscreen();
+        if (geckoSession != null) {
+            geckoSession.setActive(true);
+        }
         checkCloudVersionAndSync(false);
+    }
+
+    @Override
+    protected void onPause() {
+        if (geckoSession != null) {
+            geckoSession.setActive(false);
+        }
+        super.onPause();
     }
 
     @Override
@@ -1017,8 +1320,8 @@ public class MainActivity extends Activity implements UsbCardReader.Listener {
 
     @Override
     public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) {
-            webView.goBack();
+        if (pageCanGoBack && geckoSession != null) {
+            geckoSession.goBack();
             return;
         }
         long now = System.currentTimeMillis();
@@ -1032,52 +1335,38 @@ public class MainActivity extends Activity implements UsbCardReader.Listener {
 
     @Override
     public void onCardRead(String uid, String deviceName) {
-        String safeUid = escapeJs(uid);
-        String safeDev = escapeJs(deviceName);
-        String js = "window.__yuzuShellReceiveCard && window.__yuzuShellReceiveCard('"
-                + safeUid + "', '" + safeDev + "');";
-        runJs(js);
+        mainHandler.post(() -> {
+            WebExtension.Port port = activeBridgePort;
+            if (port != null) {
+                try {
+                    JSONObject msg = new JSONObject();
+                    msg.put("type", "usb_card");
+                    msg.put("uid", uid);
+                    msg.put("deviceName", deviceName != null ? deviceName : "");
+                    port.postMessage(msg);
+                    return;
+                } catch (Throwable ignored) {
+                }
+            }
+            Toast.makeText(MainActivity.this, "已识别刷卡：" + uid + "（页面加载完成后即可自动填入）", Toast.LENGTH_SHORT).show();
+        });
     }
 
     @Override
     public void onStatusChanged(boolean connected, String deviceName) {
-        pushUsbStatusToWeb();
-    }
-
-    private void pushUsbStatusToWeb() {
-        if (usbCardReader == null) return;
-        String safeDev = escapeJs(usbCardReader.getDeviceName());
-        String js = "window.onYuzuUsbStatus && window.onYuzuUsbStatus({ connected: "
-                + usbCardReader.isConnected()
-                + ", deviceName: '" + safeDev + "' });";
-        runJs(js);
-    }
-
-    private void runJs(String script) {
         mainHandler.post(() -> {
-            if (webView != null) {
+            WebExtension.Port port = activeBridgePort;
+            if (port != null) {
                 try {
-                    webView.evaluateJavascript(script, null);
+                    JSONObject msg = new JSONObject();
+                    msg.put("type", "usb_status");
+                    msg.put("connected", connected);
+                    msg.put("deviceName", deviceName != null ? deviceName : "");
+                    port.postMessage(msg);
                 } catch (Throwable ignored) {
                 }
             }
         });
-    }
-
-    private static String escapeJs(String raw) {
-        if (raw == null) return "";
-        return raw.replace("\\", "\\\\")
-                .replace("'", "\\'")
-                .replace("\r", "")
-                .replace("\n", "");
-    }
-
-    private static String escapeJson(String raw) {
-        if (raw == null) return "";
-        return raw.replace("\\", "\\\\")
-                .replace("\"", "\\\"")
-                .replace("\r", "")
-                .replace("\n", "\\n");
     }
 
     @Override
@@ -1094,86 +1383,22 @@ public class MainActivity extends Activity implements UsbCardReader.Listener {
             } catch (Throwable ignored) {
             }
         }
-        if (webView != null) {
+        if (geckoView != null) {
             try {
-                webView.destroy();
+                geckoView.releaseSession();
+                rootLayout.removeView(geckoView);
             } catch (Throwable ignored) {
             }
+            geckoView = null;
         }
+        if (geckoSession != null) {
+            try {
+                geckoSession.close();
+            } catch (Throwable ignored) {
+            }
+            geckoSession = null;
+        }
+        activeBridgePort = null;
         super.onDestroy();
-    }
-
-    /**
-     * 暴露给前端网页与本地诊断页的原生桥（window.YuzuNative）
-     */
-    private class NativeBridge {
-        @JavascriptInterface
-        public boolean isTtsReady() {
-            return ttsReady;
-        }
-
-        @JavascriptInterface
-        public void speak(String text) {
-            speakNow(text);
-        }
-
-        @JavascriptInterface
-        public void stopSpeak() {
-            mainHandler.post(() -> {
-                if (tts != null) {
-                    try { tts.stop(); } catch (Throwable ignored) {}
-                }
-            });
-        }
-
-        @JavascriptInterface
-        public String getShellInfo() {
-            return "{\"shellVersion\":\"" + escapeJson(TerminalConfig.SHELL_VERSION_NAME)
-                    + "\",\"shellCode\":" + TerminalConfig.SHELL_VERSION_CODE
-                    + ",\"env\":\"" + escapeJson(TerminalConfig.ENV_LABEL)
-                    + "\",\"cloudVersion\":\"" + escapeJson(!liveCloudVersion.isEmpty() ? liveCloudVersion : config.getLastCloudVersion())
-                    + "\",\"android\":\"" + escapeJson(Build.VERSION.RELEASE)
-                    + "\",\"sdk\":" + Build.VERSION.SDK_INT
-                    + ",\"width\":" + physWidthPx
-                    + ",\"height\":" + physHeightPx
-                    + ",\"density\":" + screenDensity
-                    + ",\"webviewPkg\":\"" + escapeJson(webViewPkgName)
-                    + "\",\"webviewVersion\":\"" + escapeJson(webViewVersionName)
-                    + "\",\"serverUrl\":\"" + escapeJson(config.getServerUrl()) + "\"}";
-        }
-
-        @JavascriptInterface
-        public String getDiagnosticsJson() {
-            return "{\"title\":\"" + escapeJson(lastErrorTitle)
-                    + "\",\"detail\":\"" + escapeJson(lastErrorDetail)
-                    + "\",\"serverUrl\":\"" + escapeJson(config.getServerUrl())
-                    + "\",\"android\":\"" + escapeJson("Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")")
-                    + "\",\"device\":\"" + escapeJson(Build.MANUFACTURER + " " + Build.MODEL)
-                    + "\",\"resolution\":\"" + physWidthPx + "×" + physHeightPx + " (density=" + screenDensity + ")"
-                    + "\",\"webview\":\"" + escapeJson(webViewPkgName + " " + webViewVersionName)
-                    + "\",\"shell\":\"v" + escapeJson(TerminalConfig.SHELL_VERSION_NAME) + " (" + TerminalConfig.SHELL_VERSION_CODE + ")\"}";
-        }
-
-        @JavascriptInterface
-        public String getUsbStatus() {
-            boolean conn = usbCardReader != null && usbCardReader.isConnected();
-            String dev = usbCardReader != null ? usbCardReader.getDeviceName() : "";
-            return "{\"connected\":" + conn + ",\"deviceName\":\"" + escapeJson(dev) + "\"}";
-        }
-
-        @JavascriptInterface
-        public void reloadTarget() {
-            mainHandler.post(MainActivity.this::loadTargetUrl);
-        }
-
-        @JavascriptInterface
-        public void openSettings() {
-            mainHandler.post(MainActivity.this::showShellSettingsDialog);
-        }
-
-        @JavascriptInterface
-        public void openSystemApps() {
-            mainHandler.post(MainActivity.this::openSystemAppSettings);
-        }
     }
 }
