@@ -95,9 +95,14 @@ test('一个终端号绑两台设备：设备上选房型房号确认，第二�
     await expect(second.page.getByTestId('rt-bind')).toHaveCount(0);
     await expect(second.page.getByTestId('room-terminal').locator('header')).toContainText(ROOM);
 
-    // 第一台被换下来：再取数据就回到选房间
+    // 第一台被换下来：再取数据就回到选房间。没绑房间时默认翻在第一个房型上，别的用例导入的样例房间（locations 先跑时的「按摩房」）
+    // 可能排在 Q391 那一类前面：先翻到 Q391 那一类再看（#695 的 CI 与 main 上 locations → room-terminal-bind 连跑都红过）
     await first.page.reload();
     await expect(first.page.getByTestId('rt-bind')).toBeVisible();
+    const again = await request<TerminalBindOptions>(first.page.request, 'get', '/api/room-terminal/rooms');
+    const backType = again.types.find((t) => t.rooms.some((r) => r.code === ROOM));
+    expect(backType, `${ROOM} 要在可绑的房间里`).toBeTruthy();
+    await first.page.getByTestId(`rt-bind-type-${backType!.key}`).click();
     await expect(first.page.getByTestId(`rt-bind-room-${ROOM}`)).toContainText('已有终端 · 在线'); // 现在是第二台的
 
     // 后台：只剩一台绑着 V312，按设备绑的；终端号一栏写着 1 台设备
