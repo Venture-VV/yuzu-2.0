@@ -21,7 +21,7 @@ import type { Deps, OpContext } from '../lib/context';
 import { writeAudit } from '../lib/audit';
 import { conflict, forbidden, unprocessable } from '../lib/errors';
 import { parse } from '../lib/validate';
-import { assertBillUnlocked, assertOpen, hashRequest, lockVisits } from './frontdesk';
+import { assertBillUnlocked, assertOpen, assertVisitWritable, hashRequest, lockVisits } from './frontdesk';
 import { assertRoomVersion, bumpRoomVersion, logRoomEvent } from './room-center-core';
 import { chargeRoomEndFeeTx, loadRoomCenterRules, roomSegmentOf, type RoomFeeQuote } from './room-center-fees';
 import { openRooms, roomCategoryOf, roomOf, runRoomOp } from './room-center-ops';
@@ -81,7 +81,8 @@ export async function startRoomFee(deps: Deps, spaceId: number, raw: unknown, ct
     const visitId = Number(first.visit.id);
     const v = (await lockVisits(tx, [visitId])).get(visitId)!;
     assertOpen(v);
-    assertBillUnlocked(v, first.visit.tagCode);
+    // 锁了单、外出锁着牌的不能挂（与挂账、转入同一个入口核对；Codex 审查 #699）
+    await assertVisitWritable(tx, visitId, first.visit.tagCode);
     await tx`SELECT id FROM bills WHERE id = ${v.billId} FOR UPDATE`;
     const regIds = registered.map((g) => Number(g.registration!.id)).sort((a, b) => a - b);
     const locked = await tx<{ id: number }[]>`SELECT id FROM room_registrations WHERE id IN ${tx(regIds)} AND status = 'open' ORDER BY id FOR UPDATE`;
@@ -253,7 +254,8 @@ export async function revokeRoomFee(deps: Deps, spaceId: number, raw: unknown, c
 /**
  * 换付费人（3d-1，FJ31、FJ32）：计费中的房，房费改挂房里登记的另一位。开始计费以来挂上、还没结账的房费一起转：
  * 原条作废、新牌补一条同样的（同一张计费单、记在新付费人的登记单上），写原因、记经办人；计费单的付费人改成他，
- * 房间结束时补的余下或差额也挂他。原牌已经结账离店的那几条照旧（已经收了），只改以后的。原牌、新牌锁了单的拒绝（先在收银台解锁）。
+ * 房间结束时补的余下或差额也挂他。原牌已经结账离店的那几条照旧（已经收了），只改以后的。原牌、新牌锁了单的拒绝（先在收银台解锁），
+ * 新牌外出锁着牌的也拒绝（与转单转入同一个核对，Codex 审查 #699）。
  * 加锁顺序与撤销计费一样：来访 → 账单 → 登记单 → 计费单 → 明细
  */
 export async function changeRoomFeePayer(deps: Deps, spaceId: number, raw: unknown, ctx: OpContext): Promise<void> {
@@ -274,7 +276,8 @@ export async function changeRoomFeePayer(deps: Deps, spaceId: number, raw: unkno
     const visits = await lockVisits(tx, [input.visitId, ...charged.map((c) => Number(c.visitId))]);
     const to = visits.get(input.visitId)!;
     assertOpen(to);
-    assertBillUnlocked(to, target.visit.tagCode);
+    // 新付费人锁了单、外出锁着牌的不能转进去（与转单转入同一个入口核对，Codex 审查 #699）
+    await assertVisitWritable(tx, input.visitId, target.visit.tagCode);
     // 还没结账的那几条要转（新付费人自己账上已经有的不动）；锁了单的不能改，已经结账离店的照旧
     const open = (visitId: number) => visits.get(visitId)!.status === 'open';
     for (const c of charged) if (open(Number(c.visitId))) assertBillUnlocked(visits.get(Number(c.visitId))!);
