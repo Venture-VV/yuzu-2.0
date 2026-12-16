@@ -54,7 +54,7 @@ import {
   LogoBlock,
   LogoRowBlock,
   PageWithImages,
-  skipPageImages,
+  skipPageNodes,
   StartCoverBlock,
   StartFooterBlock,
   StartPendingBlock,
@@ -63,7 +63,7 @@ import {
   studioAssetUrl,
   useEmenuLayout,
 } from './studio';
-import { colorValue, EMENU_SURFACE, pageKeyOf, type StudioDoc, type StudioNode } from '@shared/studio';
+import { colorValue, coverNodeFor, EMENU_SURFACE, pageKeyOf, resolveStartCover, type StudioDoc, type StudioNode } from '@shared/studio';
 import { StudioNodes, type StudioRenderCtx } from '../../studio-render/StudioNodes';
 import {
   cartKey,
@@ -1052,7 +1052,7 @@ export function EmenuPage() {
                   assetUrl: studioAssetUrl,
                   components: layout.doc.components,
                   // 嵌在某一页里的图（8.4.x 图片导入）画在那一页里面、跟着翻页，不在这一层
-                  skip: skipPageImages,
+                  skip: skipPageNodes,
                   blocks: {
                     'menu.pages': () =>
                       flat.length === 0 ? (
@@ -1385,7 +1385,12 @@ export function EmenuPage() {
               </span>
             </SmallDialog>
           )}
-          {leaveLayer(inMenu ? 'menu' : 'start', inMenu ? 'var(--em-mute)' : menu.rules.coverUrl ? 'var(--em-bg)' : 'var(--em-ink)', phase === 'desk', true)}
+          {leaveLayer(
+            inMenu ? 'menu' : 'start',
+            inMenu ? 'var(--em-mute)' : resolveStartCover(layout.doc, menu.menuId, menu.rules.coverUrl, studioAssetUrl).url ? 'var(--em-bg)' : 'var(--em-ink)',
+            phase === 'desk',
+            true,
+          )}
           <StudioPreviewBand preview={layout.preview} error={layout.previewError} />
           <QueueBar text={bar?.text ?? null} tone={bar?.tone ?? 'calm'} onClick={bar && 'open' in bar && bar.open ? () => setOverlay({ kind: 'pending' }) : undefined} />
           <Toast text={toast} />
@@ -1441,7 +1446,8 @@ function StartPage({
 }) {
   const lang = useLang();
   const m = useM();
-  const cover = menu.rules.coverUrl;
+  // 氛围大图（店主 2026-12-16）：服务员选的这份菜单在版面里设了自己的图就用它（与它的裁切），没设的用后台设置里那张
+  const { url: cover, own } = resolveStartCover(doc, menu.menuId, menu.rules.coverUrl, studioAssetUrl);
   // 压在氛围图上的字：有图时用浅色（图一般偏深），没图时照设计稿的深棕
   const tone = cover ? '#f4f3f2' : 'var(--em-ink)';
   const screen = doc.screens.start ?? { background: '$photo', nodes: [] };
@@ -1451,7 +1457,7 @@ function StartPage({
     assetUrl: studioAssetUrl,
     components: doc.components,
     blocks: {
-      'start.cover': (n) => <StartCoverBlock node={n} coverUrl={cover} still={asking} />,
+      'start.cover': (n) => <StartCoverBlock node={coverNodeFor(n, own)} coverUrl={cover} still={asking} />,
       'brand.logo': (n) => <LogoBlock node={n} tone={tone} />,
       'brand.logoRow': (n) => <LogoRowBlock node={n} tone={tone} />,
       'start.pending': (n) => <StartPendingBlock node={n} tone={tone} show={!asking && pending} />,

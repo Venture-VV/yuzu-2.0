@@ -45,6 +45,7 @@ export function ImageImportDialog({
   page,
   menuLayers,
   replacing,
+  cover,
   assets,
   assetsLoading,
   onUploaded,
@@ -60,6 +61,8 @@ export function ImageImportDialog({
   menuLayers: boolean;
   /** 换一张图：只选图 */
   replacing: boolean;
+  /** 给一份菜单选氛围大图（2026-12-16）：只选图，说明写这一句 */
+  cover?: boolean;
   assets: StudioAssetView[];
   assetsLoading: boolean;
   onUploaded: () => void;
@@ -140,8 +143,14 @@ export function ImageImportDialog({
   return (
     <Dialog
       open
-      title={replacing ? '换一张图' : '导入图片'}
-      description={replacing ? '位置、大小、填充方式都不变，只换成新的图。' : '从电脑里选一张图放进版面：可以只放在菜单的某一页，也可以垫在菜下面当底图。保存后平板上照样显示。'}
+      title={cover ? '这份菜单的氛围大图' : replacing ? '换一张图' : '导入图片'}
+      description={
+        cover
+          ? '只换画布上这份菜单的欢迎页大图，别的菜单不变；铺满整屏，多出来的裁掉（裁哪里之后可以调）。建议横图，至少 2048 × 1536。'
+          : replacing
+            ? '位置、大小、填充方式都不变，只换成新的图。'
+            : '从电脑里选一张图放进版面：可以只放在菜单的某一页，也可以垫在菜下面当底图。保存后平板上照样显示。'
+      }
       width="max-w-3xl"
       dismissible={!busy}
       onClose={onClose}

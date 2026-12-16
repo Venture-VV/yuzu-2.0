@@ -153,6 +153,8 @@ test('带菜单下单（MU10）', async ({ step }) => {
     expect(m.status).toBe(200);
     expect(m.body.meal).toBe(mealAt(new Date()));
     expect(m.body.categories.map((c) => c.name)).toContain('热菜');
+    // 每份菜单的氛围大图（2026-12-16）：欢迎页按这一项取版面里这份菜单的图
+    expect(m.body.menuId).toBe(all.id);
   });
   await step('菜单不管这一餐：拒绝（请服务员选这一餐的菜单）；停用的拒绝', async () => {
     const other = (await adminMenus()).find((m) => m.name === '别的餐')!;

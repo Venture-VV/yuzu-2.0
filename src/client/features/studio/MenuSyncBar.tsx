@@ -68,7 +68,7 @@ export function MenuSyncBar({
         )}
         {(gaps.length > 0 || stale.length > 0 || lost.length > 0) && (
           <button type="button" className="text-clay underline" onClick={() => setOpen((o) => !o)} data-testid="studio-menu-sync-issues">
-            {[gaps.length ? `${gaps.length} 道菜缺图 / 英文 / 价格` : '', stale.length ? `${stale.length} 页单独改的后台已没有` : '', lost.length ? `${lost.length} 张图嵌的页已没有` : '']
+            {[gaps.length ? `${gaps.length} 道菜缺图 / 英文 / 价格` : '', stale.length ? `${stale.length} 页单独改的后台已没有` : '', lost.length ? `${lost.length} 处图、字嵌的页已没有` : '']
               .filter(Boolean)
               .join('，')}
             {open ? ' ▴' : ' ▾'}
@@ -99,7 +99,7 @@ export function MenuSyncBar({
           )}
           {lost.length > 0 && onFixImages && (
             <div className="flex items-center gap-2 px-1.5 py-1" data-testid="studio-menu-sync-lost-images">
-              <span className="min-w-0 flex-1">{lost.length} 张图只嵌在某一页里，那一页在后台已经没有了：平板上哪一页都不显示。</span>
+              <span className="min-w-0 flex-1">{lost.length} 处图、字只嵌在某一页里，那一页在后台已经没有了：平板上哪一页都不显示。</span>
               <button type="button" className="shrink-0 rounded border border-pine px-1.5 text-pine" onClick={() => onFixImages(lost, false)} data-testid="studio-menu-sync-unpin">
                 改成每一页都有
               </button>

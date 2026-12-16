@@ -16,6 +16,7 @@ import {
   isFlow,
   pageKeyOf,
   screenLabel,
+  setMenuCover,
   STUDIO_SURFACE_DEFS,
   STUDIO_SURFACES,
   themeVars,
@@ -75,6 +76,7 @@ import {
 import { phoneEditorBlocks } from './phoneBlocks';
 import { ChecksPanel, InsertPanel, LayersPanel, PropsPanel, ThemePanel, type ComponentOps } from './panels';
 import { AssetsPanel } from './imagePanels';
+import type { MenuCoverOps } from './menuCoverPanel';
 import { useImageImport } from './imageImport';
 import { PreviewDialog } from './previewDialog';
 import { TemplateCanvas } from './TemplateCanvas';
@@ -248,6 +250,8 @@ export function StudioPage() {
   const assetDims = useMemo(() => new Map((assetsQ.data ?? []).flatMap((a) => (a.width && a.height ? [[a.id, { w: a.width, h: a.height }] as const] : []))), [assetsQ.data]);
   // 单独改过的页在检查里写成「热菜 第 2 页」（8.4.x）
   const pageNames = useMemo(() => Object.fromEntries(flatPages(menuQ.data ?? null).map((f) => [pageKeyOf(f.category.id, f.pageNo), `${f.category.name} 第 ${f.pageNo + 1} 页`])), [menuQ.data]);
+  // 每份菜单的氛围大图在检查里写菜单的名字（2026-12-16）
+  const menuNames = useMemo(() => Object.fromEntries((menuList?.menus ?? []).map((m) => [String(m.id), m.name])), [menuList]);
   const issues: StudioIssue[] = useMemo(
     () =>
       checkStudioDoc(doc, {
@@ -256,18 +260,19 @@ export function StudioPage() {
         pageNames,
         assetDims: isEmenu ? assetDims : undefined,
         device: isEmenu ? device : undefined,
+        menuNames,
       }),
-    [doc, assetSizes, assetsQ.data, stateQ.data?.langSwitch, pageNames, assetDims, isEmenu, device],
+    [doc, assetSizes, assetsQ.data, stateQ.data?.langSwitch, pageNames, assetDims, isEmenu, device, menuNames],
   );
   const red = issues.filter((i) => i.level === 'error').length;
   // 手机界面在工作台里画：那个界面自己的样式表不在这里，主题色、字体全写上（员工食堂的默认值也要）
   const vars = useMemo(() => themeVars(doc, phone), [doc, phone]);
   // 后台排了什么、画布按哪个时段看、菜单页空着时的说明、重新同步（8.4.x，品牌部第 3 条）
   const sync = useMenuSync(isEmenu, menuQ, { menuId: menuView, menuName: menuView === null ? null : (shownMenu?.name ?? null) });
-  const { templates, dishStates, pages, layouts } = doc;
+  const { templates, dishStates, pages, layouts, menuCovers } = doc;
   const blocks = useMemo(
-    () => (isEmenu ? emenuEditorBlocks(menuQ.data ?? null, { lang, pageIndex, templates, dishStates, pages, layouts, menuNodes: doc.screens.menu?.nodes }) : phoneEditorBlocks(def)),
-    [isEmenu, def, menuQ.data, lang, pageIndex, templates, dishStates, pages, layouts, doc.screens.menu?.nodes],
+    () => (isEmenu ? emenuEditorBlocks(menuQ.data ?? null, { lang, pageIndex, templates, dishStates, pages, layouts, menuNodes: doc.screens.menu?.nodes, menuCovers }) : phoneEditorBlocks(def)),
+    [isEmenu, def, menuQ.data, lang, pageIndex, templates, dishStates, pages, layouts, doc.screens.menu?.nodes, menuCovers],
   );
   const flat = useMemo(() => flatPages(menuQ.data ?? null), [menuQ.data]);
   // 后台删了页、换了时段以后画布上的页少了：停在最后一页（不残留看不到的那一页）
@@ -300,6 +305,8 @@ export function StudioPage() {
    * 插入：选中了一个框时插到框里（功能块除外，它们只能放在屏上）；放进自动排列的（屏或框）时大小跟着排
    * （文字、框宽撑满、高跟内容……），自由摆放的框里放在框的中间。
    */
+  // 画布上菜单页现在是哪一页（useImageImport 算的，下面接上）：新加的文字、矩形、圆形默认只在这一页（店主 2026-12-16）
+  const pinTo = useRef<string | null>(null);
   const insert = useCallback(
     (node: StudioNode, opts: { edit?: boolean } = {}) => {
       const d0 = latest.current;
@@ -318,6 +325,8 @@ export function StudioPage() {
       const flow = into ? (into.layout && isFlow(into.layout) ? into.layout : null) : sc.layout && isFlow(sc.layout) ? sc.layout : null;
       let n = sizeForFlow(node, flow, def);
       if (into && !flow) n = { ...n, x: round1(Math.max(0, (into.w - n.w) / 2)), y: round1(Math.max(0, (into.h - n.h) / 2)) } as StudioNode;
+      // 平板菜单的菜单页上（不在框里）：文字、矩形、圆形默认只在画布上这一页，右边「放在哪」可改成每一页都有（docs/EMENU_STUDIO_1216.md 第 2 节）
+      if (isEmenu && screen === 'menu' && !into && pinTo.current && (n.type === 'text' || n.type === 'rect' || n.type === 'ellipse')) n = { ...n, page: pinTo.current };
       change((d) => insertNode(d, screen, n, undefined, into?.id));
       setSelection([n.id]);
       // 文字（8.4.x）：左边停在「插入」好接着加；加的是示例字时马上在画布上打开改字的小窗
@@ -325,7 +334,7 @@ export function StudioPage() {
       setInlineId(n.type === 'text' && opts.edit ? n.id : null);
       setRight('props');
     },
-    [change, screen, selection, def, toast],
+    [change, screen, selection, def, toast, isEmenu],
   );
   // 导入图片（8.4.x，docs/STUDIO_IMAGES.md）：窗口、放进版面、换一张、这一页是哪一页
   const img = useImageImport({
@@ -351,7 +360,22 @@ export function StudioPage() {
     onUploaded: () => void qc.invalidateQueries({ queryKey: ['studio', 'assets'] }),
     onPageHidden: () => toast({ tone: 'info', title: '那一页不在画布现在看的时段里', body: '上面「时段」换成「全部分类」再点一次。' }),
     blocked: !!dialog,
+    // 每份菜单的氛围大图（店主 2026-12-16，docs/EMENU_STUDIO_1216.md 第 3 节）：换了以后裁切回到正中
+    onCover: (menuId, a) => change((d) => setMenuCover(d, menuId, { asset: a.id }), `cover.${menuId}`),
   });
+  // 起始页的氛围大图（2026-12-16）：画布上看的是哪份菜单就换哪份的
+  const coverMenuId = menuQ.data?.menuId ?? null;
+  const coverOps = useMemo<MenuCoverOps | undefined>(
+    () =>
+      isEmenu
+        ? {
+            menu: coverMenuId ? { id: coverMenuId, name: menuList?.menus.find((m) => m.id === coverMenuId)?.name ?? `菜单 ${coverMenuId}` } : null,
+            hasDefault: !!menuQ.data?.rules.coverUrl,
+            pick: () => coverMenuId && img.openCover(coverMenuId),
+          }
+        : undefined,
+    [isEmenu, coverMenuId, menuList, menuQ.data?.rules.coverUrl, img],
+  );
   // 删掉选中的（Delete 键、右边「删除」）。必需的功能块（版权行、待确认提示、菜单页、顶栏……）不真删，是藏起来
   // （店主 2026-12-12《品牌部工作台优化需求》第 2 条「任何元素都能删」，docs/EMENU_STUDIO_1212.md 第 4 节）：图层里点眼睛显示回来
   const deleteSelection = useCallback(() => {
@@ -483,6 +507,7 @@ export function StudioPage() {
     },
     [flat, tpl],
   );
+  pinTo.current = img.pageKey;
   const clip = useStudioClipboard({ latest, screen, selection, pageKey: img.pageKey, tpl, change, set: history.set, select: setSelection });
   // ── 快捷键（照 Figma 的习惯） ──
   useEffect(() => {
@@ -673,7 +698,8 @@ export function StudioPage() {
             </button>
           </div>
         )}
-        {isEmenu && (tplMode || screen === 'menu') && menuList && menuList.menus.length > 0 && (
+        {/* 起始页也能切（2026-12-16 每份菜单的氛围大图：切到哪份菜单就看、改哪份的欢迎页大图） */}
+        {isEmenu && (tplMode || screen === 'menu' || screen === 'start') && menuList && menuList.menus.length > 0 && (
           <StudioMenuSelect
             list={menuList}
             value={menuView}
@@ -1076,6 +1102,7 @@ export function StudioPage() {
                   onOpenTemplates={isEmenu ? (l) => (l ? openTemplates(l) : openPageInTemplates(pageIndex)) : undefined}
                   components={componentOps}
                   image={img.ops}
+                  cover={coverOps}
                 />
               )
             ) : right === 'comments' ? (
