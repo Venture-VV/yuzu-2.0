@@ -16,7 +16,8 @@ import { parse } from '../lib/validate';
 import { currentStoreId } from '../lib/store-context';
 import { businessDate, hashRequest, runIdempotent, saveKey, setTxTimeouts } from './frontdesk/common';
 import { loadTechnicians } from './technicians';
-import { clockroomBoard, lockQueue, logEvent, offStatus, statusMap, totalQueueOrder, writeStatus, type Status } from './clockroom';
+import { clockroomBoard, lockQueue, logEvent, offStatus, statusMap, writeStatus, type Status } from './clockroom';
+import { totalQueueOrder } from './clockroom-order';
 
 export const MoveBeforeInput = z.object({
   clientKey: z.uuid('缺少有效的操作编号，请刷新页面后重试'),

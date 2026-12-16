@@ -867,7 +867,7 @@ export function ClockDeskPage() {
           {kindOf(t)}
           {/* 技师板块第 4 批：兼做的工种带「兼」字 */}
           {extraKindsOf(t).map((k) => (
-            <span key={k} className="ml-1 rounded bg-paper-2 px-1 text-[11.5px] text-ink-2" data-testid={`tech-${t.techNo}-extra-${k}`}>
+            <span key={k} className="ml-1 rounded bg-paper-2 px-1 text-[12px] text-ink-2" data-testid={`tech-${t.techNo}-extra-${k}`}>
               兼{k}
               {t.kindPositions?.[k] ? ` ${t.kindPositions[k]}` : ''}
             </span>
@@ -891,7 +891,7 @@ export function ClockDeskPage() {
               '—'
             ))}
           {t.totalPosition != null && (
-            <span className="ml-1 text-[11.5px] font-normal text-ink-3" data-testid={`tech-${t.techNo}-total`}>
+            <span className="ml-1 text-[12px] font-normal text-ink-3" data-testid={`tech-${t.techNo}-total`}>
               总{t.totalPosition}
             </span>
           )}
