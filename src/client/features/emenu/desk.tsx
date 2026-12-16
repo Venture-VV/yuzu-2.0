@@ -40,13 +40,14 @@ export interface DeskProps {
   /** 选好（或换了）这一餐的菜单：菜单页按这一份显示 */
   onMenu: (menuId: number | null) => void;
   /**
-   * 点了用餐中的桌接着点：门店系统凭解锁时的点单密码给的这张桌的手牌（几张的点了哪一张）
+   * 点了用餐中的桌接着点：门店系统凭解锁时的点单密码给的这张桌的手牌（几张的点了哪一张）。
+   * 和 onOpened 一样等它把桌、菜单接好才放开选桌页（#703 审查 P1：没接好之前不能再点别的桌）
    */
-  onPick: (table: TabletTable, menuId: number, resume: DeskResume) => void;
+  onPick: (table: TabletTable, menuId: number, resume: DeskResume) => Promise<void>;
   /**
    * 点了空桌、服务员填好人数（收费区的桌连手牌）、门店系统开好了台（MU43）：把平板交给客人——欢迎页点一下就进菜单
    */
-  onOpened: (table: TabletTable, menuId: number, opened: TabletOpened) => void;
+  onOpened: (table: TabletTable, menuId: number, opened: TabletOpened) => Promise<void>;
   /**
    * 断网了、店里有自助位置（ZB21，第 E4 批）：选桌页取不到桌、核不了点单密码，锁着也能点「断网点餐」——
    * 回到欢迎页只填桌号点自助桌，单存在平板上、网通了补发。连得上时不给
@@ -342,8 +343,8 @@ function TablePicker({
   group: string;
   pin: () => string | null;
   onGroup: (g: string) => void;
-  onPick: (t: TabletTable, resume: DeskResume) => void;
-  onOpened: (t: TabletTable, opened: TabletOpened) => void;
+  onPick: (t: TabletTable, resume: DeskResume) => Promise<void>;
+  onOpened: (t: TabletTable, opened: TabletOpened) => Promise<void>;
 }) {
   // 开台、下单、清台可能都在全局 5 秒缓存内完成。每次进入必须等这一次的桌单，
   // 不能点上一轮的空桌。订阅取消信号，离开后较慢的旧回包也不复用。
@@ -515,8 +516,9 @@ function TablePicker({
         void q.refetch();
         return;
       }
+      // 开好了：等平板把这张桌接好（自助桌要取核对桌号的时刻）再关框交给客人；接好之前框开着、点不了别的桌（#703 审查 P1）
+      await onOpened(t, opened);
       setOpening(null);
-      onOpened(t, opened);
     } catch (e) {
       if (sent && isRejected(e)) dropDeskOp('open');
       setError(sent && !isRejected(e) ? '没连上门店系统，请再点一次「开台」（同一笔，不会开两张）' : errorMessage(e));
@@ -582,7 +584,7 @@ function TablePicker({
     try {
       const info = await api.post<TabletResume>(`/api/emenu/tables/${t.id}/resume`, { pin: pin() ?? '' });
       if (info.tags.length > 1) return setChoosing({ table: t, info });
-      onPick(t, { info, tag: info.tags[0] ?? null });
+      await onPick(t, { info, tag: info.tags[0] ?? null });
     } catch (e) {
       setError(errorMessage(e));
       void q.refetch();
@@ -902,7 +904,7 @@ function TablePicker({
               className="tap relative min-h-12 w-full rounded-lg border border-black/15 text-[17px]"
               onClick={() => {
                 setChoosing(null);
-                onPick(choosing.table, { info: choosing.info, tag });
+                void onPick(choosing.table, { info: choosing.info, tag });
               }}
               data-testid={`emenu-desk-tag-${tag.code}`}
             >

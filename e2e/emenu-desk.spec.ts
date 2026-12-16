@@ -472,6 +472,10 @@ test('开台框（MU43）：手牌对不上不开、数字重了点选、没回�
     ],
   };
   const SEEN = { checkedAt: '2026-12-16T04:00:00.000Z', tableRevision: 'a'.repeat(64) };
+  // 自助桌开好以后取核对桌号的时刻：先压着不回，看平板等它（#703 审查 P1）
+  let releaseSeen = () => {};
+  let seenAsked = 0;
+  const seenGate = new Promise<void>((done) => (releaseSeen = done));
   try {
     await page.goto('/login');
     await page.fill('#username', 'linlan');
@@ -519,6 +523,8 @@ test('开台框（MU43）：手牌对不上不开、数字重了点选、没回�
         return route.fulfill({ status: 404, json: { error: { code: 'TAG_NOT_IN_STORE', message: `手牌 ${tag} 现在没有在店客人，请核对牌号` } } });
       }
       if (url.pathname === '/api/emenu/table' && url.searchParams.get('table') === 'Z1') {
+        seenAsked++;
+        await seenGate;
         const guest = { visitId: 0, tagCode: '', checkedInAt: SEEN.checkedAt, ordered: [], orderedTotal: 0, table: { name: 'Z1', sessionNo: 'T0109' } };
         return route.fulfill({ json: { tableName: 'Z1', buffet: true, guest, ...SEEN } });
       }
@@ -592,7 +598,18 @@ test('开台框（MU43）：手牌对不上不开、数字重了点选、没回�
     const asked = guestQueries.length;
     await page.getByTestId('emenu-desk-open-guests-4').click();
     await page.getByTestId('emenu-desk-open-ok').click();
+    // 开好了、平板还在取核对桌号的时刻（门店系统慢）：框开着、键灰着，不交给客人，也点不了别的桌（#703 审查 P1：
+    // 原来框先关、选桌页先放开，服务员能接着开别的桌，晚到的这一份回来把会话换回 Z1、单记错桌）
+    // 等平板真去取了（开台已回话、交接开始）再看：框还开着、键灰着
+    await expect.poll(() => seenAsked).toBe(1);
+    expect(opens).toHaveLength(3);
+    await expect(page.getByTestId('emenu-desk-open-ok')).toBeVisible();
+    await expect(page.getByTestId('emenu-desk-open-ok')).toBeDisabled();
+    await expect(page.getByTestId('emenu-start')).toHaveCount(0);
+    await expect(page.getByTestId('emenu-desk-open')).toContainText('自助位置');
+    releaseSeen();
     await expect(page.getByTestId('emenu-start')).toBeVisible();
+    expect(opens).toHaveLength(3);
     expect(guestQueries).toHaveLength(asked);
     expect(opens[2]).toMatchObject({ table: 'Z1', body: { menuId: 7, visitId: 0, tagCode: '', guests: 4 } });
     // 点进菜单、下一单：与接着点自助桌一样带着开好台以后核对桌号的那一刻（#332），清台换了一拨晚到的单不记到下一拨上
