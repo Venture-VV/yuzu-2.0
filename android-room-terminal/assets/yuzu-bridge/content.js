@@ -2,6 +2,7 @@
  * Yuzu Room Terminal GeckoView Built-in WebExtension Content Script (v2.0.0)
  * - 无内联 <script>，100% 兼容服务端 Content-Security-Policy；
  * - 负责接收原生 USB HID 刷卡 UID 并驱动云端 RoomTerminalPage.tsx（React 19 受控输入框 #rt-badge / #rt-tag）；
+ * - 负责监测云端 React 应用（#root）是否真实挂载，协助原生层识别 HTTP 502/503 网关错误页并触发 5 秒自动重连；
  * - 负责注入 1920×1080 大屏增强样式；
  * - 负责响应原生空闲巡检（避让操作弹窗与 5 秒撤销倒计时），确保云端自动热同步不打断技师操作。
  */
@@ -15,6 +16,7 @@
 
   var nativePort = null;
   var ttsEnabled = false;
+  var mountReported = false;
 
   function applyFhdStyle(enable) {
     var existing = document.getElementById('yuzu-fhd-1080p-style');
@@ -147,6 +149,69 @@
     }
   }
 
+  function getMountSnapshot() {
+    var root = document.getElementById('root');
+    var hasRoot = !!root;
+    var mounted = !!(root && root.children && root.children.length > 0 && root.innerHTML.trim().length > 0);
+    return {
+      hasRoot: hasRoot,
+      mounted: mounted,
+      title: String(document.title || '').slice(0, 80)
+    };
+  }
+
+  function sendMountStatus(force) {
+    if (!nativePort) {
+      return;
+    }
+    var snap = getMountSnapshot();
+    if (!force && snap.mounted && mountReported) {
+      return;
+    }
+    if (snap.mounted) {
+      mountReported = true;
+    }
+    try {
+      nativePort.postMessage({
+        type: 'mount_status',
+        hasRoot: snap.hasRoot,
+        mounted: snap.mounted,
+        title: snap.title,
+        href: window.location.href
+      });
+    } catch (_e) {}
+  }
+
+  function observeRootMount() {
+    var root = document.getElementById('root');
+    if (!root) {
+      // 缺少 #root（例如网关 502/503 错误页）：立即上报未挂载，由原生层校验 HTTP 状态并启动 5 秒重连
+      sendMountStatus(true);
+      return;
+    }
+    if (getMountSnapshot().mounted) {
+      sendMountStatus(true);
+      return;
+    }
+    try {
+      var observer = new MutationObserver(function () {
+        if (getMountSnapshot().mounted) {
+          observer.disconnect();
+          sendMountStatus(true);
+        }
+      });
+      observer.observe(root, { childList: true, subtree: true });
+      setTimeout(function () {
+        observer.disconnect();
+        sendMountStatus(true);
+      }, 5000);
+    } catch (_e) {
+      setTimeout(function () {
+        sendMountStatus(true);
+      }, 1500);
+    }
+  }
+
   function isUserBusy() {
     if (document.querySelector('[role="dialog"]')) {
       return true;
@@ -198,15 +263,21 @@
               requestId: msg.requestId || 0
             });
           } catch (_e) {}
+        } else if (msg.type === 'check_mount') {
+          sendMountStatus(true);
         }
       });
       nativePort.onDisconnect.addListener(function () {
         nativePort = null;
       });
+      var snap = getMountSnapshot();
       nativePort.postMessage({
         type: 'ready',
-        href: window.location.href
+        href: window.location.href,
+        hasRoot: snap.hasRoot,
+        mounted: snap.mounted
       });
+      observeRootMount();
     } catch (_e) {
       nativePort = null;
     }

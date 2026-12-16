@@ -84,6 +84,8 @@ public class MainActivity extends Activity implements UsbCardReader.Listener {
     private static final long CLOUD_SYNC_DEFER_MS = 15 * 1000L;
     /** 断网诊断页自动重试倒计时（秒） */
     private static final int OFFLINE_RETRY_SECONDS = 5;
+    /** 页面加载完成后等待云端 React 应用挂载的看门狗超时（毫秒），用于识别 HTTP 502/503 等网关错误页 */
+    private static final long APP_MOUNT_WATCHDOG_MS = 6000L;
 
     private static final Pattern JSON_VERSION_PAT = Pattern.compile("\"version\"\\s*:\\s*\"([^\"]{1,64})\"");
     private static final Pattern JSON_COMMIT_PAT = Pattern.compile("\"commit\"\\s*:\\s*\"([^\"]{1,64})\"");
@@ -122,6 +124,8 @@ public class MainActivity extends Activity implements UsbCardReader.Listener {
     // 运行期状态
     private String currentLocation = "";
     private boolean pageCanGoBack = false;
+    private boolean appMountedOnCurrentLoad = false;
+    private int pageLoadGeneration = 0;
     private String liveCloudVersion = "";
     private String liveCloudCommit = "";
     private String liveCloudClient = "";
@@ -166,7 +170,12 @@ public class MainActivity extends Activity implements UsbCardReader.Listener {
             offlineRetryLeftSec -= 1;
             if (offlineRetryLeftSec <= 0) {
                 offlineRetryLeftSec = OFFLINE_RETRY_SECONDS;
-                loadTargetUrl(false);
+                if (overlayCountdownView != null) {
+                    overlayCountdownView.setText("正在重新连接门店服务器…");
+                }
+                loadTargetUrl(true);
+                mainHandler.removeCallbacks(mountWatchdogTask);
+                mainHandler.postDelayed(mountWatchdogTask, APP_MOUNT_WATCHDOG_MS);
                 return;
             }
             if (overlayCountdownView != null) {
@@ -174,6 +183,14 @@ public class MainActivity extends Activity implements UsbCardReader.Listener {
             }
             mainHandler.postDelayed(this, 1000L);
         }
+    };
+
+    private final Runnable mountWatchdogTask = () -> {
+        if (isFinishing() || showingOfflineOverlay || appMountedOnCurrentLoad) {
+            return;
+        }
+        final int gen = pageLoadGeneration;
+        probeMainEndpointAndRecover(gen, "页面未能正常挂载（可能遇到 HTTP 5xx 维护页或脚本异常）");
     };
 
     @Override
@@ -545,11 +562,29 @@ public class MainActivity extends Activity implements UsbCardReader.Listener {
 
         session.setProgressDelegate(new GeckoSession.ProgressDelegate() {
             @Override
+            public void onPageStart(GeckoSession s, String url) {
+                mainHandler.post(() -> {
+                    pageLoadGeneration += 1;
+                    appMountedOnCurrentLoad = false;
+                    mainHandler.removeCallbacks(mountWatchdogTask);
+                });
+            }
+
+            @Override
             public void onPageStop(GeckoSession s, boolean success) {
                 if (success) {
                     mainHandler.post(() -> {
-                        if (!showingOfflineOverlay) {
+                        if (showingOfflineOverlay) {
+                            return;
+                        }
+                        if (appMountedOnCurrentLoad) {
                             hideOverlay();
+                        } else {
+                            // GeckoView 对 HTTP 502/503 等网关错误页也会回调 onPageStop(success=true)，
+                            // 此处先等待 WebExtension 确认 #root 挂载或超时后主动探测主地址 HTTP 状态，防止卡死在 5xx 错误页。
+                            requestBridgeMountCheck();
+                            mainHandler.removeCallbacks(mountWatchdogTask);
+                            mainHandler.postDelayed(mountWatchdogTask, APP_MOUNT_WATCHDOG_MS);
                         }
                     });
                 }
@@ -559,7 +594,11 @@ public class MainActivity extends Activity implements UsbCardReader.Listener {
         session.setContentDelegate(new GeckoSession.ContentDelegate() {
             @Override
             public void onFirstContentfulPaint(GeckoSession s) {
-                mainHandler.post(() -> hideOverlay());
+                mainHandler.post(() -> {
+                    if (appMountedOnCurrentLoad && !showingOfflineOverlay) {
+                        hideOverlay();
+                    }
+                });
             }
 
             @Override
@@ -649,6 +688,9 @@ public class MainActivity extends Activity implements UsbCardReader.Listener {
         String type = obj.optString("type", "");
         if ("ready".equals(type)) {
             pushBridgeConfig();
+            handleMountStatusReport(obj.optBoolean("hasRoot", false), obj.optBoolean("mounted", false));
+        } else if ("mount_status".equals(type)) {
+            handleMountStatusReport(obj.optBoolean("hasRoot", false), obj.optBoolean("mounted", false));
         } else if ("tts_speak".equals(type)) {
             String text = obj.optString("text", "");
             speakNow(text);
@@ -667,6 +709,103 @@ public class MainActivity extends Activity implements UsbCardReader.Listener {
             } else if (!pendingSyncVersion.isEmpty()) {
                 performCloudHotSync(pendingSyncVersion);
             }
+        }
+    }
+
+    private void handleMountStatusReport(boolean hasRoot, boolean mounted) {
+        if (mounted) {
+            appMountedOnCurrentLoad = true;
+            mainHandler.removeCallbacks(mountWatchdogTask);
+            hideOverlay();
+            return;
+        }
+        if (!hasRoot && !showingOfflineOverlay) {
+            // 缺少 #root（例如反向代理返回的 HTTP 502/503/504 错误页）：立即探测 HTTP 状态并切入 5 秒自动重连
+            final int gen = pageLoadGeneration;
+            probeMainEndpointAndRecover(gen, "服务器返回了非终端页面（可能为维护/网关错误页）");
+        }
+    }
+
+    private void requestBridgeMountCheck() {
+        WebExtension.Port port = activeBridgePort;
+        if (port == null) return;
+        try {
+            JSONObject msg = new JSONObject();
+            msg.put("type", "check_mount");
+            port.postMessage(msg);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 针对 GeckoView 不触发 onLoadError 的 HTTP 5xx 响应（如网关 502/503）做兜底探测：
+     * 主地址返回 >= 500、连接失败或未挂载终端应用时，切入原生诊断覆盖层并每 5 秒自动带 BYPASS_CACHE 重连。
+     */
+    private void probeMainEndpointAndRecover(int expectedGen, String fallbackReason) {
+        final URL targetUrl = buildValidatedServerUrl(config.getServerUrl());
+        if (targetUrl == null) {
+            return;
+        }
+        ioExecutor.execute(() -> {
+            HttpURLConnection conn = null;
+            int statusCode = -1;
+            String errMsg = null;
+            try {
+                conn = (HttpURLConnection) targetUrl.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(5000);
+                conn.setReadTimeout(5000);
+                conn.setUseCaches(false);
+                conn.setRequestProperty("Cache-Control", "no-cache");
+                statusCode = conn.getResponseCode();
+            } catch (Throwable e) {
+                errMsg = e.getClass().getSimpleName() + ": " + e.getMessage();
+            } finally {
+                if (conn != null) {
+                    conn.disconnect();
+                }
+            }
+
+            final int finalStatus = statusCode;
+            final String finalErr = errMsg;
+            mainHandler.post(() -> {
+                if (isFinishing() || pageLoadGeneration != expectedGen || appMountedOnCurrentLoad) {
+                    return;
+                }
+                if (finalStatus >= 500) {
+                    showOfflineOverlay("服务器正在维护或重启（HTTP " + finalStatus + "）",
+                            "云端服务返回状态码 " + finalStatus + "，终端将每 " + OFFLINE_RETRY_SECONDS + " 秒自动重试连接。");
+                } else if (finalStatus < 0) {
+                    showOfflineOverlay("暂时连不上门店服务器",
+                            finalErr != null ? finalErr : fallbackReason);
+                } else if (activeBridgePort != null) {
+                    showOfflineOverlay("包房终端页面未就绪（HTTP " + finalStatus + "）",
+                            fallbackReason + "，终端将每 " + OFFLINE_RETRY_SECONDS + " 秒自动重试连接。");
+                } else {
+                    // 服务器已返回 2xx/3xx 且仅扩展通道暂未就绪时放行页面，避免遮挡正常已渲染界面
+                    hideOverlay();
+                }
+            });
+        });
+    }
+
+    private static URL buildValidatedServerUrl(String serverUrl) {
+        try {
+            Uri u = Uri.parse(serverUrl);
+            if (u == null) return null;
+            String scheme = u.getScheme();
+            String host = u.getHost();
+            if (scheme == null || host == null) return null;
+            String lowerScheme = scheme.toLowerCase(Locale.US);
+            if (!"https".equals(lowerScheme) && !"http".equals(lowerScheme)) return null;
+            if (!SAFE_HOST_PAT.matcher(host).matches()) return null;
+            int port = u.getPort();
+            if (port < -1 || port > 65535) return null;
+            String path = (u.getPath() == null || u.getPath().isEmpty()) ? "/" : u.getPath();
+            return new URI(lowerScheme, null, host, port, path, u.getQuery(), null).toURL();
+        } catch (Throwable ignored) {
+            return null;
         }
     }
 
@@ -880,8 +1019,11 @@ public class MainActivity extends Activity implements UsbCardReader.Listener {
     private void loadTargetUrl(boolean bypassCache) {
         if (geckoSession == null) return;
         applyRuntimeZoom();
+        pageLoadGeneration += 1;
+        appMountedOnCurrentLoad = false;
         showingOfflineOverlay = false;
         mainHandler.removeCallbacks(offlineCountdownTicker);
+        mainHandler.removeCallbacks(mountWatchdogTask);
         String url = config.getServerUrl();
         if (bypassCache) {
             geckoSession.load(new GeckoSession.Loader()
