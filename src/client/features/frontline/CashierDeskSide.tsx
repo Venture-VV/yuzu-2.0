@@ -8,7 +8,7 @@ import type { CheckoutCouponOption } from '@shared/coupons';
 import type { BoardTag, VisitDetail } from '@shared/frontdesk';
 import { formatYuan } from '@shared/money';
 import type { useSession } from '../../lib/session';
-import { cn } from '../../lib/utils';
+import { cn, displayTimeZone } from '../../lib/utils';
 import { LoadFailed } from '../../components/LoadFailed';
 import { Money } from '../../components/Money';
 import type { useToast } from '../../components/Toast';
@@ -27,7 +27,7 @@ import { dueWithStays, type StayLine } from './cashierDeskStay';
 import { MATE_CHOICE_LABELS } from './cashierDeskTeam';
 import type { CashierDeskAway } from './cashierDeskAway';
 import { AwaySideList, AwaySideToggle } from './CashierDeskAwayList';
-import type { TeamLeavePlan } from '@shared/group-reception';
+import { leaveTicketText, type TeamLeavePlan } from '@shared/group-reception';
 import { leaveCollectOf, leaveRoundOffText } from './cashierDeskTeamLeave';
 import { isKid, KidMark } from './cashierDeskKid';
 import { RoomFeeWaive } from './CashierRoomFeeWaive';
@@ -757,7 +757,7 @@ function LeaveReceipt({ leave }: { leave: TeamLeavePlan | 'loading' }) {
         <span className="text-ink-3">转给主手牌合计</span>
         <Money cents={leave.masterAmount} />
       </div>
-      <p className="mt-1 text-[12px] text-ink-3">门票停在此刻，手牌收回；挂主的由主手牌最后一起结</p>
+      <p className="mt-1 text-[12px] text-ink-3">{leaveTicketText(leave.splits, displayTimeZone())}，手牌收回；挂主的由主手牌最后一起结</p>
     </div>
   );
 }

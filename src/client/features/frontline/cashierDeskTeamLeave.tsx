@@ -16,13 +16,14 @@ import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { BoardTag, VisitDetail } from '@shared/frontdesk';
 import { CHECKOUT_METHOD_LABELS } from '@shared/checkout';
-import { exposureText, GROUP_PAY_MODE_LABELS, leaveRouteOf, type TeamLeavePlan, type TeamPendingItem, type TeamSplit } from '@shared/group-reception';
+import { exposureText, GROUP_PAY_MODE_LABELS, leaveRouteOf, leaveTicketText, type TeamLeavePlan, type TeamPendingItem, type TeamSplit } from '@shared/group-reception';
 import { centsToInput, formatYuan, parseYuan } from '@shared/money';
 import { MAX_TAG_DEPOSIT, TAG_DEPOSIT_METHOD_LABELS } from '@shared/tag-deposit';
 import { PREAUTH_REF_PATTERN, normalizePreauthRef, type TeamPreauth } from '@shared/team-preauth';
 import { useToast } from '../../components/Toast';
 import { api, errorMessage } from '../../lib/api';
 import { useLivePoll } from '../../lib/livePoll';
+import { displayTimeZone } from '../../lib/utils';
 import { useSession } from '../../lib/session';
 import { useFrontdeskOp } from '../frontdesk/pending';
 import type { PaymentBody } from '../frontdesk/payments';
@@ -309,7 +310,7 @@ export function useTeamLeave(o: { v: VisitDetail | null; askFor: AskFor; refresh
       const after = s.master ? '人走了不能回来，手牌留在团里等最后一起结账' : '手牌收回、可以再发给别的客人，挂主的记在团里跟主手牌一起结';
       const ok = await o.askFor({
         title: titleOf(s),
-        prompt: `${teamSplitText(s)}。离场以后门票停在此刻、账单锁住，${after}`,
+        prompt: `${teamSplitText(s)}。离场以后${leaveTicketText([s], displayTimeZone())}、账单锁住，${after}`,
         options: [{ label: s.master ? '负责人离场' : leaveLabel(s), value: 'go' }],
       });
       if (ok !== 'go') return;
