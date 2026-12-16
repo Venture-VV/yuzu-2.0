@@ -452,6 +452,8 @@ export async function finishRegister(tx: Tx, deps: Deps, plan: RegisterPlan, a: 
     await tx`UPDATE technician_sessions SET started_at = ${new Date(Math.min(startedAt.getTime(), at.getTime()))} WHERE id = ${sessionId} AND status = 'serving'`;
   }
   const vip = await vipOf(tx, { vip: input.vip, visitId, today, rules });
+  // 第 3 批 3b：房间空着时剩下没收尾的计费单（房间从别的路径空出来的）先收尾，新开的房不接着它算；同房加人的房里有人，不动
+  await endIdleFeeRunsTx(tx, [spaceId], at, ctx.actor.id);
   const [reg] = await tx<{ id: number }[]>`
     INSERT INTO room_registrations (space_id, visit_id, session_id, seller_no, seller_name, note, opened_at, opened_by, open_key, overnight, kind, vip, vip_level)
     VALUES (${spaceId}, ${visitId}, ${sessionId}, ${seller.no}, ${seller.name}, ${input.note}, ${at}, ${ctx.actor.id}, ${key}, ${input.overnight},
@@ -513,6 +515,8 @@ export async function registerAwaiting(
   assertOpen((await lockVisits(tx, [visitId])).get(visitId)!);
   await saveKey(tx, key, 'bill_post', requestHash, visitId, ctx.actor.id);
   const vip = await vipOf(tx, { vip: input.vip, visitId, today, rules: a.rules });
+  // 第 3 批 3b：房间空着时剩下没收尾的计费单（房间从别的路径空出来的）先收尾，新开的房不接着它算；同房加人的房里有人，不动
+  await endIdleFeeRunsTx(tx, [spaceId], at, ctx.actor.id);
   const [reg] = await tx<{ id: number }[]>`
     INSERT INTO room_registrations (space_id, visit_id, session_id, seller_no, seller_name, note, opened_at, opened_by, open_key, overnight, kind,
                                     pending_item_id, pending_tier, pending_quantity, vip, vip_level)
@@ -835,9 +839,11 @@ export async function moveRoom(deps: Deps, spaceId: number, raw: unknown, ctx: O
       await setSessionSpaceTx(tx, deps, Number(s.id), { spaceId: input.toSpaceId, expectedVersion: s.spaceVersion }, ctx);
     }
     const regIds = from.room.guests.flatMap((g) => (g.registration ? [Number(g.registration.id)] : []));
+    // 第 3 批 3b：换去的空房剩下没收尾的计费单（那间房从别的路径空出来的）先收尾，不接着它算
+    await endIdleFeeRunsTx(tx, [input.toSpaceId], at, ctx.actor.id);
     if (regIds.length) await tx`UPDATE room_registrations SET space_id = ${input.toSpaceId} WHERE id IN ${tx(regIds)} AND status = 'open'`;
     // 第 3 批 3b：在计费的跟着换过去、接一段（FJ36；登记单之后锁计费单，与退房同一个顺序）
-    await carryFeeRunTx(tx, { fromSpaceId: spaceId, regIds, to: { spaceId: input.toSpaceId, room: to.room.space.code }, at, staffId: ctx.actor.id });
+    await carryFeeRunTx(tx, { fromSpaceId: spaceId, to: { spaceId: input.toSpaceId, room: to.room.space.code }, at, staffId: ctx.actor.id });
     // 原来的房间：有人上过钟（在钟上，或已经做完）就算用过，转待清；都还没上钟的不算
     const used = from.room.guests.some((g) => g.sessions.some((s) => s.status !== 'waiting'));
     if (used) await tx`UPDATE space_room_states SET dirty_at = ${at}, dirty_note = ${`换房换到 ${to.label}`.slice(0, 100)} WHERE space_id = ${spaceId}`;

@@ -14,7 +14,7 @@ import type { Deps, OpContext } from '../../lib/context';
 import { currentStoreId } from '../../lib/store-context';
 import { conflict, notFound, unprocessable } from '../../lib/errors';
 import { parse } from '../../lib/validate';
-import { cashierRoomFees, chargeCashierRoomFeesTx, loadRoomCenterRules } from '../room-center-fees';
+import { cashierRoomFees, chargeCashierRoomFeesTx, loadRoomCenterRules, lockRoomFeeRoomsTx } from '../room-center-fees';
 import { roomOvernightOf, waiveRoomFeeLineTx } from '../room-overnight';
 import { assertBillUnlocked, assertOpen, businessDate, hashRequest, lockVisits, runIdempotent, saveKey } from './common';
 import { getVisit } from './visits';
@@ -55,6 +55,8 @@ export async function waiveRoomFee(deps: Deps, raw: unknown, ctx: OpContext) {
     // 账单按 id 升序锁（与结账同一个顺序），锁住以后再看这张登记单记上的房费
     const billIds = [...visits.values()].map((v) => Number(v.billId)).sort((a, b) => a - b);
     await tx`SELECT id FROM bills WHERE id IN ${tx(billIds)} ORDER BY id FOR UPDATE`;
+    // 账单之后锁这几位所在房间开着的登记单、在计费的计费单（与收银台结账同一把，同房的客人同时结账、免房费时排着队）
+    await lockRoomFeeRoomsTx(tx, visitIds);
     const charged = await chargedLinesOf(tx, Number(reg.id), billIds);
     const date = await businessDate(tx, deps, at);
     const changed = (now: number) => conflict('ROOM_FEE_CHANGED', `${room} 的房费在你看过以后变了（现在 ${formatYuan(now)}），请重新看一遍`, { roomFee: now });

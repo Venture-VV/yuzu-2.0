@@ -29,7 +29,7 @@ import { currentStoreId } from '../lib/store-context';
 import { logRoomEvent, roomLabel, type RoomFacts } from './room-center-core';
 import { loadPricedItems } from './pricing';
 import { catalogRoomPrices } from './room-price';
-import { chargedOfRun, endFeeRunTx, feeRunQuote, moveFeeRunTx, runFitsSegment, runningFeeRun, runningFeeRuns, segmentFeeRun, type FeeRun } from './room-fee-runs-core';
+import { chargedOfRun, feeRunQuote, moveFeeRunTx, runningFeeRun, runningFeeRuns, segmentFeeRun, type FeeRun } from './room-fee-runs-core';
 
 /** 存着的房态中心规则（后台改规则时在锁里读它、改完写回；不带从房型算出来的几样） */
 export async function loadStoredRoomCenterRules(db: Db): Promise<RoomCenterRules> {
@@ -189,9 +189,9 @@ export async function quoteRoomFee(db: Db, room: RoomFacts, at: Date, rules?: Ro
     Number(room.space.id),
     registered.map((g) => Number(g.registration!.id)),
   );
-  // 第 3 批 3b：这一段点了开始计费的照计费单算（房费挂给开始计费时的那位，他不在房里了挂先登记的那位）；已经结束的这一段收过了；
+  // 第 3 批 3b：在计费的照计费单算（房费挂给开始计费时的那位，他不在房里了挂先登记的那位）；这一段里已经结束的收过了；
   // 「新房费计价」打开以后开的房没点开始计费的不收房费
-  const run = await segmentFeeRun(db, Number(room.space.id), seg.start, at);
+  const run = (await runningFeeRun(db, Number(room.space.id))) ?? (await segmentFeeRun(db, Number(room.space.id), seg.start, at));
   if (run) {
     if (run.status !== 'running') return null;
     const payer = registered.find((g) => Number(g.visit.id) === run.visitId) ?? first;
@@ -439,12 +439,6 @@ async function cashierPlanFees(db: Db, visitIds: number[], at: Date): Promise<Ca
   )) {
     const mine = regs.filter((r) => Number(r.spaceId) === spaceId);
     if (mine.length === 0 || mine.some((r) => r.othersOpen)) continue;
-    const seg = await roomSegmentOf(
-      db,
-      spaceId,
-      mine.map((r) => Number(r.id)),
-    );
-    if (!runFitsSegment(run, seg.start)) continue;
     const payer = mine.find((r) => Number(r.visitId) === run.visitId) ?? mine[0]!;
     const label = roomLabel({ code: payer.code, displayName: payer.displayName });
     const quote = await planRoomFeeQuote(db, run, at, { visitId: Number(payer.visitId), tagCode: payer.tagCode }, label);
@@ -502,16 +496,34 @@ export async function chargeRoomEndFeeTx(
 
 /**
  * 换房（第 3 批 3b，FJ36）：原来那间房在计费的计费单跟着换过去、接一段（事务里，两间房的房态行已锁、这几张登记单已经改到新房间）。
- * 计费单对不上这一段的（之前一段剩下没收尾的）就地收尾，不带过去。返回带过去了没有
+ * 在计费的单就是这一段的（runningFeeRun），整张带过去。返回带过去了没有
  */
-export async function carryFeeRunTx(tx: Tx, a: { fromSpaceId: number; regIds: number[]; to: { spaceId: number; room: string }; at: Date; staffId: number }): Promise<boolean> {
+export async function carryFeeRunTx(tx: Tx, a: { fromSpaceId: number; to: { spaceId: number; room: string }; at: Date; staffId: number }): Promise<boolean> {
   const run = await runningFeeRun(tx, a.fromSpaceId, true);
   if (!run) return false;
-  const fits = a.regIds.length > 0 && runFitsSegment(run, (await roomSegmentOf(tx, a.fromSpaceId, a.regIds)).start);
-  if (!fits) {
-    await endFeeRunTx(tx, run.id, a.at, a.staffId);
-    return false;
-  }
   await moveFeeRunTx(tx, run, a.to, a.at, a.staffId);
   return true;
+}
+
+/**
+ * 收银台结账、免房费算房费之前（事务里，来访、账单已锁）：这几位客人所在的房间里开着的登记单（不只是他们自己的，id 升序）、
+ * 这几间房在计费的计费单（id 升序）都锁上，再去看「这次结完房间还有没有人」。同房的两位分开、同时结账时，后结的等先结的提交、
+ * 看见先结的那位已经走了，房间结束的房费由它收；不锁时两边都以为对方还在、都不收，房间却空了（Codex 审查 #686）。
+ * 来访 → 账单 → 登记单 → 计费单，与退房、开始计费同一个方向
+ */
+export async function lockRoomFeeRoomsTx(tx: Tx, visitIds: number[]): Promise<void> {
+  if (visitIds.length === 0) return;
+  // 与 cashierRoomFees 同一个前提：没打开过新房费计价、也没开旧的房费的店不收房费，不碰登记单（升级用例在旧库上结账也照旧）
+  const rules = await loadRoomCenterRules(tx);
+  const used = newRoomFeeUsed(rules);
+  if (!used && !rules.roomFees.some((f) => f.enabled && f.feeItemId) && !rules.roomPrice.enabled) return;
+  const rows = await tx<{ spaceId: number }[]>`
+    SELECT r.space_id FROM room_registrations r
+    WHERE r.status = 'open' AND r.kind IN ('normal', 'bracket')
+      AND r.space_id IN (SELECT m.space_id FROM room_registrations m WHERE m.visit_id IN ${tx(visitIds)} AND m.status = 'open' AND m.kind IN ('normal', 'bracket'))
+    ORDER BY r.id FOR UPDATE OF r`;
+  if (rows.length === 0 || !used) return;
+  await tx`
+    SELECT id FROM room_fee_runs WHERE store_id = ${currentStoreId()} AND status = 'running' AND space_id IN ${tx([...new Set(rows.map((r) => Number(r.spaceId)))])}
+    ORDER BY id FOR UPDATE`;
 }

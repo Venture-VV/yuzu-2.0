@@ -10,7 +10,7 @@
 import { z } from 'zod';
 import { can } from '@shared/permissions';
 import { FEE_REVOKE_MINUTES, type RoomFeeAction } from '@shared/room-center';
-import { newRoomFeeApplies } from '@shared/room-center-rules';
+import { newRoomFeeApplies, newRoomFeeUsed } from '@shared/room-center-rules';
 import { feeChoicesOf, feeQuoteText, roomFeeQuote, type FeeChoice } from '@shared/room-fee-calc';
 import { feePlanText } from '@shared/room-fees';
 import { formatYuan } from '@shared/money';
@@ -22,7 +22,7 @@ import { assertBillUnlocked, assertOpen, hashRequest, lockVisits } from './front
 import { assertRoomVersion, bumpRoomVersion, logRoomEvent } from './room-center-core';
 import { chargeRoomEndFeeTx, loadRoomCenterRules, roomSegmentOf, type RoomFeeQuote } from './room-center-fees';
 import { openRooms, roomCategoryOf, roomOf, runRoomOp } from './room-center-ops';
-import { endFeeRunTx, runFitsSegment, runningFeeRun, type FeeRunSegment } from './room-fee-runs-core';
+import { runningFeeRun, type FeeRunSegment } from './room-fee-runs-core';
 import { feePlansByCategory } from './room-fee-plans';
 
 export const MAX_FEE_REVOKE_REASON = 64;
@@ -52,7 +52,7 @@ export async function startRoomFee(deps: Deps, spaceId: number, raw: unknown, ct
     assertRoomVersion(x.version, input.expectedVersion, x.label);
     if (x.kind !== 'service') throw unprocessable('FEE_NOT_SERVICE', `${x.label} 不是技师服务房：这一步只管技师服务房，派对房、客房照原来的开单、入住单收`);
     const rules = await loadRoomCenterRules(tx);
-    if (!rules.newRoomFee.enabled) throw unprocessable('NEW_ROOM_FEE_OFF', '门店还没打开「新房费计价」：房费照原来的规矩在退房、结账时算');
+    if (!newRoomFeeUsed(rules)) throw unprocessable('NEW_ROOM_FEE_OFF', '门店还没打开「新房费计价」：房费照原来的规矩在退房、结账时算');
     const registered = x.room.guests.filter((g) => g.registration && (g.registration.kind === 'normal' || g.registration.kind === 'bracket'));
     const first = registered[0];
     if (!first) throw conflict('NO_REGISTRATION', `${x.label} 现在没有登记的客人：先开房登记手牌，再开始计费`);
@@ -65,14 +65,18 @@ export async function startRoomFee(deps: Deps, spaceId: number, raw: unknown, ct
     const regIds = registered.map((g) => Number(g.registration!.id)).sort((a, b) => a - b);
     const locked = await tx<{ id: number }[]>`SELECT id FROM room_registrations WHERE id IN ${tx(regIds)} AND status = 'open' ORDER BY id FOR UPDATE`;
     if (locked.length !== regIds.length) throw conflict('ROOM_CHANGED', `${x.label} 的客人刚有变化（退房或结账了），请刷新后再开始计费`);
+    // 这一段是哪个规矩开的就照哪个规矩收完（开关后来关了也一样，关掉以前开的、按新规矩的房照样能开始计费）
     const seg = await roomSegmentOf(tx, spaceId, regIds);
     if (!newRoomFeeApplies(rules, seg.start)) {
-      throw unprocessable('NEW_ROOM_FEE_LATER', `${x.label} 是打开「新房费计价」以前开的房：房费照原来的规矩在退房、结账时算，退房以后再开的房才能开始计费`);
+      throw unprocessable(
+        rules.newRoomFee.enabled ? 'NEW_ROOM_FEE_LATER' : 'NEW_ROOM_FEE_OFF',
+        rules.newRoomFee.enabled
+          ? `${x.label} 是打开「新房费计价」以前开的房：房费照原来的规矩在退房、结账时算，退房以后再开的房才能开始计费`
+          : `门店关了「新房费计价」，${x.label} 是关掉以后（或打开以前）开的房：房费照原来的规矩在退房、结账时算`,
+      );
     }
-    const current = await runningFeeRun(tx, spaceId, true);
-    if (current && runFitsSegment(current, seg.start)) throw conflict('FEE_RUNNING', `${x.label} 已经在计费了，请刷新`);
-    // 之前一段剩下没收尾的（那间房早就空过）先收尾
-    if (current) await endFeeRunTx(tx, current.id, at, ctx.actor.id);
+    // 在计费的单就是这一段的（房间空了、从没人到有人都先收尾旧单，见 room-fee-runs-core 的 runningFeeRun）
+    if (await runningFeeRun(tx, spaceId, true)) throw conflict('FEE_RUNNING', `${x.label} 已经在计费了，请刷新`);
     const cat = await roomCategoryOf(tx, x.room.space);
     const categoryId = cat.key.startsWith('c') ? Number(cat.key.slice(1)) : null;
     const plan = categoryId === null ? undefined : (await feePlansByCategory(tx)).get(categoryId);
