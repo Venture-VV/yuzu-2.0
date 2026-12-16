@@ -3,7 +3,7 @@
  * 都不碰组件状态，要用的东西从参数传进来。
  */
 import { AREA_BUSY_WINDOW_MINUTES, AREA_STATE_LABELS, type AreaStatus } from '@shared/desk-areas';
-import { tagArea, tagIssuable, TAG_ZONES, type BoardTag, type BoardVisit, type TagZone } from '@shared/frontdesk';
+import { MAX_CHECKIN_GUESTS, tagArea, tagIssuable, TAG_ZONES, type BoardTag, type BoardVisit, type TagZone } from '@shared/frontdesk';
 import { overstayOf } from '@shared/frontdesk-risk';
 import { highRiskOf, type GuestRules } from '@shared/frontdesk-v8223';
 import type { Ask } from './deskKit';
@@ -11,8 +11,13 @@ import type { Ask } from './deskKit';
 export type Sex = 'male' | 'female';
 export const SEXES: readonly Sex[] = ['male', 'female'];
 export type View = 'areas' | 'tags';
-/** 柚子发牌接口一次最多收几位（服务端的规矩）。一单超过这个数，页面分几次提交，后面的并进第一次那一组 */
-export const MAX_GUESTS = 12;
+/**
+ * 柚子发牌接口一次最多收几位（服务端的规矩）。店主 2026-12-16 取消原来一次 12 张的限制：一单一次提交、要么全发要么全不发；
+ * 只有超过这个数（500）时页面才分几次提交，后面的并进第一次那一组
+ */
+export const MAX_GUESTS = MAX_CHECKIN_GUESTS;
+/** 当场授权（VIP 柜、免票、上次未结放行）一次最多几张：服务端授权的上限（auth/grants.ts），没跟着发牌放开 */
+export const MAX_GRANT_TAGS = 12;
 /**
  * 发卡台的 F 键（照 demo 的键位）。st：ok 已接上；todo 柚子有现成接口、下一批接；wait 要等主线加接口。
  * 前台体验 12（店主 2026-12-15）：没接上的键在按键旁直接写「未开放」（原来只有鼠标停上去才看得到），where 写这件事现在去哪办——
@@ -70,7 +75,7 @@ export function planTags(tags: readonly BoardTag[], areas: readonly AreaStatus[]
 }
 
 /**
- * 一单超过 12 位、只发出去一部分以后留在接待单里的：没发的牌照原顺序留作手点，男 / 女格只算大人，
+ * 一单超过 MAX_GUESTS 位分几次提交、只发出去一部分以后留在接待单里的：没发的牌照原顺序留作手点，男 / 女格只算大人，
  * 没发的儿童回到儿童格（儿童牌在那一边排最后，留下的还是最后几张）。不把儿童算进男 / 女格，免得再多分几张
  */
 export function leftAfterPartial(plan: IssuePlan, got: ReadonlySet<string>, kids: ReadonlySet<string>, kidSex: Sex) {

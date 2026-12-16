@@ -12,7 +12,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { normalizeTagCode, TAG_CODE_PATTERN, ZONE_LABELS, type CheckinResult, type TagZone } from '@shared/frontdesk';
+import { MAX_CHECKIN_GUESTS, normalizeTagCode, TAG_CODE_PATTERN, ZONE_LABELS, type CheckinResult, type TagZone } from '@shared/frontdesk';
 import { useBoard } from '../frontdesk/queries';
 import {
   GROUP_BOOKING_SOURCE_LABELS,
@@ -38,8 +38,8 @@ import { FrontdeskTabs } from './FrontdeskTabs';
 import { useDeskCardSwipe } from './deskCard';
 import { LeaderReturn } from './groupDeskLeaderReturn';
 
-/** 一次接待最多 12 位（服务端同样的上限） */
-const MAX_BATCH = 12;
+/** 一批最多几张：服务端接待发牌的上限（店主 2026-12-16 取消原来的 12 张，现在 = 团队人数上限，一个团一批就发得完） */
+const MAX_BATCH = MAX_CHECKIN_GUESTS;
 type Sex = 'male' | 'female';
 /** 扫了一半、还没发的一批（按团记着，前台体验 03） */
 type Draft = { codes: { code: string; zone: Sex }[]; masterCode: string | null };
