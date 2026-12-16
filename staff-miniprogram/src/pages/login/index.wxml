@@ -1,4 +1,5 @@
 <view class="page {{large ? 'large-text' : ''}}">
+  <nav-bar title="登录" />
   <view class="hero gutter">
     <view class="brand">汤崎 WCP</view>
     <view class="t-body muted hero-sub">汤崎员工的工作台 · {{storeName || '门店系统'}}</view>
@@ -10,10 +11,12 @@
   <view wx:elif="{{offline}}" class="gutter">
     <view class="notice warn">现在连不上门店系统：到信号好的地方再试。</view>
     <button class="btn secondary block retry" hover-class="pressed" hover-stay-time="120" bindtap="onRetry">重新加载</button>
+    <button class="btn secondary block skip-btn" hover-class="pressed" hover-stay-time="120" bindtap="onSkip">暂不登录，先浏览</button>
   </view>
 
   <view wx:elif="{{closed}}" class="gutter">
     <view class="notice info">员工小程序暂停使用了。需要打卡、请假的请先用电脑上的 WCP，或找管理员。</view>
+    <button class="btn secondary block skip-btn" hover-class="pressed" hover-stay-time="120" bindtap="onSkip">暂不登录，先浏览</button>
   </view>
 
   <view wx:else class="gutter form">
@@ -54,6 +57,7 @@
 
     <button wx:if="{{privacyAgreed}}" class="btn {{wechat && boundName ? 'secondary' : 'primary'}} block submit" hover-class="pressed" hover-stay-time="120" disabled="{{busy}}" open-type="agreePrivacyAuthorization" bindagreeprivacyauthorization="onLogin">登录</button>
     <button wx:else class="btn {{wechat && boundName ? 'secondary' : 'primary'}} block submit" hover-class="pressed" hover-stay-time="120" disabled="{{busy}}" bindtap="onNeedPrivacy">登录</button>
+    <button class="btn secondary block skip-btn" hover-class="pressed" hover-stay-time="120" disabled="{{busy}}" bindtap="onSkip">暂不登录，先浏览</button>
   </view>
 
   <view class="foot gutter t-caption">

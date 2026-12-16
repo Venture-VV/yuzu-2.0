@@ -96,6 +96,7 @@ import { loadRoomRules, roomsBoard } from './rooms';
 import { loadUsageRules, usageBoard } from './usages';
 import { lockCategories } from './table-types';
 import { loadFeePlans, saveFeePlan, saveFeePlans } from './room-fee-plans';
+import { feeEventText, registerRoomFeeRoutes, roomFeeCards } from './room-fee-board';
 import { hotelRoomHomes, loadHotelLink } from './room-hotel-link';
 import { hotelCategoryOf } from '@shared/room-hotel-link';
 import { feeConvertPreview } from './room-fee-convert';
@@ -650,6 +651,8 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
     return count > 0 || amount > 0 ? { count, amount } : null;
   };
 
+  const fees = await roomFeeCards(db, rules, [...facts.keys()], at, showGuests); // 第 3 批 3b：卡片上的房费、计费中不自动转待清
+
   const rooms: RoomCard[] = [];
   for (const [id, f] of facts) {
     const sp = f.space;
@@ -730,7 +733,7 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
       amount: guests.length ? guests.reduce((n, g) => n + g.amount, 0) : null,
       phase,
       plannedEnd: latest(all.map((s) => s.plannedEnd)),
-      autoDirtyAt: autoDirtyDue(lastEnd, rules.autoDirtyMinutes, { from: f.state?.autoDirtyFrom ?? null, at: f.state?.autoDirtyAt ?? null }),
+      autoDirtyAt: fees.billing(id) ? null : autoDirtyDue(lastEnd, rules.autoDirtyMinutes, { from: f.state?.autoDirtyFrom ?? null, at: f.state?.autoDirtyAt ?? null }),
       department: roomDepartmentOf(rules, {
         businessType: sp.businessType,
         categoryId: categoryKey === OTHER_CATEGORY_KEY ? null : Number(categoryKey.slice(1)),
@@ -740,6 +743,7 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
       orderOutlets: switchesOf(sp.businessType, id, sp.roomCategoryId),
       itemCategories: itemCategoriesOf(rules, categoryKey === OTHER_CATEGORY_KEY ? null : Number(categoryKey.slice(1))),
       preferredCategories: itemPreferredOf(rules, categoryKey === OTHER_CATEGORY_KEY ? null : Number(categoryKey.slice(1))),
+      fee: fees.cardOf(f, kind, categoryKey),
     });
   }
   // 客房归哪个房型（第 2 批 2e）：按房号直接指定的、选了这间客房房型的、管「客房」业态的，依次找
@@ -991,7 +995,7 @@ export function eventText(kind: RoomEventKind, d: Record<string, unknown>, tz: s
         s('note'),
       ]);
     case 'room_fee':
-      return parts([`手牌 ${s('tag')} 房费 ${formatYuan(n('amount'))}`, `下钟后 ${n('freeMinutes')} 分钟内不计，计 ${n('chargedMinutes')} 分钟${d.capped ? '（封顶）' : ''}`]);
+      return feeEventText(d) ?? parts([`手牌 ${s('tag')} 房费 ${formatYuan(n('amount'))}`, `下钟后 ${n('freeMinutes')} 分钟内不计，计 ${n('chargedMinutes')} 分钟${d.capped ? '（封顶）' : ''}`]);
     case 'add_item':
       return parts([`手牌 ${s('tag')} 加项目 ${s('item')}`, s('technician'), formatYuan(n('amount'))]);
     case 'goods':
@@ -1253,6 +1257,7 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
   registerReminderRoutes(app, deps, { board, space });
   registerCreditRoutes(app, deps, { board, space });
   registerCleanRoutes(app, deps, { board, space });
+  registerRoomFeeRoutes(app, deps, { board, space }); // 第 3 批 3b：开始计费、撤销计费
   // 8.3.57 FL4（房4 / 房5）安排记录、改已做完的安排
   registerAmendRoutes(app, deps);
   app.post('/api/room-center/rooms/:id/goods', { preHandler: guard('frontdesk.operate') }, async (req) => {

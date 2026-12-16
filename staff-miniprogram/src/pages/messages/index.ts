@@ -14,7 +14,7 @@ import { call, isApiError, isOffline, messageOf } from '../../utils/api';
 import type { PersonHit } from '../../utils/directory';
 import { searchColleagues } from '../../utils/directory';
 import { cachedDirectory, loadDirectory } from '../../utils/directory-store';
-import { requireMe, toLogin } from '../../utils/guard';
+import { openLogin, optionalMe, toLogin } from '../../utils/guard';
 import { convRow, GROUP_MIN, groupDraftError, POLL_MS, setMessagesBadge, swipeOf, syncKey } from '../../utils/im';
 import { avatarNow, loadAvatars } from '../../utils/avatar';
 import type { ConvRow } from '../../utils/im';
@@ -35,6 +35,7 @@ let touch = { x: 0, y: 0, id: 0 };
 Page({
   data: {
     large: false,
+    guest: false,
     state: 'loading',
     error: '',
     q: '',
@@ -57,13 +58,24 @@ Page({
   async onShow() {
     const my = ++gen;
     this.setData({ large: largeTextOn() });
-    me = await requireMe();
-    if (!me || my !== gen) return;
+    me = await optionalMe();
+    if (my !== gen) return;
+    if (!me) {
+      if (timer !== null) clearInterval(timer);
+      timer = null;
+      this.setData({ guest: true, state: 'ready', rows: [], hits: [] });
+      return;
+    }
+    if (this.data.guest) this.setData({ guest: false });
     this.setData({ selfIds: [me.staff.id] });
     this.showPendingGroup();
     lastKey = '';
     await this.tick(true);
     if (my === gen && timer === null) timer = setInterval(() => this.tick(false), POLL_MS) as unknown as number;
+  },
+
+  onLogin() {
+    openLogin();
   },
 
   onHide() {

@@ -11,6 +11,7 @@ import { shiftDate } from '@shared/labels';
 import { matchesQuery, normalizeQuery } from '@shared/pinyin-initials';
 import {
   AMEND_KIND_LABELS,
+  FEE_REVOKE_MINUTES,
   OTHER_CATEGORY_KEY,
   ROOM_STATUS_LABELS,
   asksOvernight,
@@ -63,6 +64,9 @@ import {
 } from './roomDeskModel';
 
 type Kit = ReturnType<typeof useAsk>;
+
+/** 开始计费时说一句撤销的规矩（FJ13） */
+const FEE_REVOKE_HINT = `开错了 ${FEE_REVOKE_MINUTES} 分钟内能撤销计费，超过要值班经理`;
 
 /** 安排记录里每种修改的说明 */
 const AMEND_SUB: Record<AmendKind, string> = {
@@ -944,6 +948,60 @@ export function useRoomOps(c: RoomOpsCtx) {
     }
   };
 
+  /**
+   * 第 3 批 3b 开始计费（店主 2026-12-15，docs/ROOM_BILLING_1215.md 第 4.2 节）：门店打开「新房费计价」以后，技师服务房开了房默认未计费，
+   * 客人要用房（做完项目续房、只用房不做项目）时点这里。先把起开费挂进先登记那位的手牌（FJ7、FJ40），房间结束时挂余下的或差额；
+   * 只卖套餐的房型先选一档
+   */
+  const startFee = async (r: Room) => {
+    if (!c.can('technician.dispatch')) return no('开始计费要「钟房派钟」权限');
+    const fee = r.fee;
+    if (!fee || fee.status !== 'off') return no(fee ? `${roomName(r)}已经在计费了` : `${roomName(r)}不用开始计费`, fee ? undefined : '门店打开「新房费计价」以后开的技师服务房才有');
+    const tag = r.guests.find((g) => g.registrationId !== null)?.tagCode ?? '';
+    let choice = '';
+    let said = fee.startText ?? '';
+    if (fee.choices.length) {
+      const v = await kit.askFor({
+        title: `开始计费 · ${roomName(r)}`,
+        prompt: `这间房只卖套餐：选一档，先挂进手牌 ${tag}`,
+        options: fee.choices.map((o) => ({ label: o.label, value: o.value })),
+      });
+      if (v === null) return;
+      const picked = fee.choices.find((o) => o.value === v);
+      if (!picked) return no('按数字选一档');
+      choice = picked.value;
+      said = picked.label;
+    } else {
+      const v = await kit.askFor({
+        title: `开始计费 · ${roomName(r)}`,
+        prompt: `从现在起计房费：${said || '照房型的收费方案'}，先挂进手牌 ${tag}；房间结束时挂余下的或差额。${FEE_REVOKE_HINT}`,
+        options: [{ label: '开始计费', sub: said ? `先挂 ${said}` : undefined, value: 'ok' }],
+      });
+      if (v !== 'ok') return;
+    }
+    const ok = await c.dispatchAct.run('fee-start', { expectedVersion: r.version, choice }, `开始计费 ${r.code}（手牌 ${tag}${said ? `，${said}` : ''}）`);
+    if (ok) say(`${roomName(r)}开始计费`, `${said ? `${said} 先挂进手牌 ${tag}；` : ''}房间结束时按用的时间挂余下的或差额`, r.key);
+  };
+
+  /** 撤销计费：开始计费 15 分钟内能开房的人都能撤，超过要值班经理及以上；写原因，起开费作废（FJ13） */
+  const revokeFee = async (r: Room) => {
+    if (!c.can('technician.dispatch')) return no('撤销计费要「钟房派钟」权限');
+    const fee = r.fee;
+    if (!fee || fee.status !== 'running' || fee.runId === null || !fee.startedAt) return no(`${roomName(r)}现在没在计费`);
+    const minutes = Math.max(0, Math.floor((c.now - new Date(fee.startedAt).getTime()) / 60_000));
+    if (minutes > FEE_REVOKE_MINUTES && !c.can('frontdesk.correct')) {
+      return no(`开始计费已经 ${minutes} 分钟，超过 ${FEE_REVOKE_MINUTES} 分钟要值班经理及以上撤销`, '请值班经理登录后撤销');
+    }
+    const reason = await kit.askFor({
+      title: `撤销计费 · ${roomName(r)}（开始计费 ${minutes} 分钟）`,
+      prompt: '开始计费以来挂上的房费作废，这间房回到未计费。写原因（至少 2 个字）',
+      placeholder: '原因',
+    });
+    if (!reasonOk(reason)) return;
+    const ok = await c.dispatchAct.run('fee-revoke', { expectedVersion: r.version, runId: fee.runId, reason: reason.trim() }, `撤销计费 ${r.code}：${reason.trim()}`);
+    if (ok) say(`${roomName(r)}撤销计费`, '开始计费以来挂上的房费作废，房间回到未计费', r.key);
+  };
+
   /** F11 维修：写哪里坏了，再选预计多久修好；维修中的再按一次是改维修信息（照柚子，同一个接口） */
   const maintenance = async (r: Room) => {
     if (!c.can('room.housekeep')) return no('维修要「客房打扫、维修」权限');
@@ -1020,7 +1078,15 @@ export function useRoomOps(c: RoomOpsCtx) {
       { label: '换房', sub: '整间一起换', value: 'move', on: true },
       // 8.3.57 FL5（房11）：休息大厅的床位，项目都做完了的离开床位（退房），之后床位转待清
       { label: '离开床位', sub: '退房：床位转待清', value: 'leave', on: r.kind === 'hall' && mine.length === 0 && g.queued.length === 0 },
-      { label: '撤房（整间）', sub: `开房 ${limits?.revokeMinutes ?? 0} 分钟内、还没有钟下过`, value: 'revoke', on: revokeLeft(r) > 0 },
+      { label: '撤房（整间）', sub: `开房 ${limits?.revokeMinutes ?? 0} 分钟内、还没有钟下过`, value: 'revoke', on: revokeLeft(r) > 0 && r.fee?.status !== 'running' },
+      // 第 3 批 3b：新房费计价（整间房一起算）
+      { label: '开始计费', sub: r.fee?.choices.length ? '只卖套餐：选一档先挂' : r.fee?.startText ? `先挂 ${r.fee.startText}` : '', value: 'fee-start', on: r.fee?.status === 'off' },
+      {
+        label: '撤销计费',
+        sub: `开始计费 ${FEE_REVOKE_MINUTES} 分钟内都能撤，超过要值班经理；起开费作废`,
+        value: 'fee-revoke',
+        on: r.fee?.status === 'running',
+      },
     ].filter((o) => o.on);
     const v = await kit.askFor({
       title: `手牌 ${g.tagCode} · ${roomName(r)}`,
@@ -1047,6 +1113,8 @@ export function useRoomOps(c: RoomOpsCtx) {
       if (x) await voidItem(r, x);
     } else if (v === 'move') await move(r);
     else if (v === 'revoke') await revoke(r);
+    else if (v === 'fee-start') await startFee(r);
+    else if (v === 'fee-revoke') await revokeFee(r);
     else if (v === 'leave') await checkout(r);
   };
 
@@ -1088,5 +1156,25 @@ export function useRoomOps(c: RoomOpsCtx) {
     c.startJoin(r);
   };
 
-  return { extend, assign, assignNext, addItem, swapTech, changeItem, voidItem, move, checkout, revoke, maintenance, changeState, guestMenu, join, revokeLeft, swapLeft, records };
+  return {
+    extend,
+    assign,
+    assignNext,
+    addItem,
+    swapTech,
+    changeItem,
+    voidItem,
+    move,
+    checkout,
+    revoke,
+    startFee,
+    revokeFee,
+    maintenance,
+    changeState,
+    guestMenu,
+    join,
+    revokeLeft,
+    swapLeft,
+    records,
+  };
 }

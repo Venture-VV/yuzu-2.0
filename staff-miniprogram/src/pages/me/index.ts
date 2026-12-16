@@ -9,12 +9,12 @@ import { call, messageOf } from '../../utils/api';
 import { avatarLink } from '../../utils/avatar';
 import { appVersion } from '../../config/env';
 import { initialOf } from '../../utils/format';
-import { requireMe, toLogin } from '../../utils/guard';
+import { openLogin, optionalMe, toLogin } from '../../utils/guard';
 import { instanceTag, versionText } from '../../utils/instance';
 import type { LevelView } from '../../utils/academy';
 import { levelView, loadAcademyMe } from '../../utils/academy';
 import { largeTextOn, loadPrefs, savePrefs } from '../../utils/prefs';
-import { logout, refreshMe, watchMe } from '../../utils/session';
+import { info, logout, refreshMe, watchMe } from '../../utils/session';
 import { checkMiniProgramUpdate, displayAppVersion } from '../../utils/version';
 
 let unwatch: (() => void) | null = null;
@@ -35,6 +35,7 @@ Page({
   data: {
     large: false,
     ready: false,
+    guest: false,
     me: null as StaffMpMe | null,
     initial: '',
     /** 1.17.0：自己换过的头像（短时地址；没换过为空，写名字第一个字） */
@@ -62,15 +63,51 @@ Page({
   },
 
   onProfile() {
+    if (this.data.guest) return openLogin();
     wx.navigateTo({ url: '/pages/profile/index' });
   },
 
+  onLogin() {
+    openLogin();
+  },
+
   async onShow() {
-    const me = await requireMe();
-    if (!me) return;
+    const me = await optionalMe();
+    if (!me) {
+      await this.showGuest();
+      return;
+    }
     this.show(me);
     this.loadLevel(me);
     this.loadAvatar();
+  },
+
+  async showGuest() {
+    const prefs = loadPrefs();
+    this.setData({
+      large: largeTextOn(),
+      ready: true,
+      guest: true,
+      me: null,
+      avatar: '',
+      initial: '登',
+      subtitle: '点击登录汤崎员工账号，使用全部工作台功能',
+      largeText: largeTextOn(),
+      vibrate: prefs.vibrate,
+      hasAcademy: false,
+      level: null,
+      appVersion: displayAppVersion(appVersion(), ''),
+    });
+    try {
+      const i = await info(false);
+      this.setData({
+        appVersion: displayAppVersion(appVersion(), i.version),
+        serverVersion: versionText(i.version, i.commit),
+        tag: instanceTag(i.instance),
+      });
+    } catch {
+      // 没信号时留空系统版本
+    }
   },
 
   /** 自己的头像（取不到照旧写名字第一个字） */
@@ -114,6 +151,7 @@ Page({
     this.setData({
       large: largeTextOn(),
       ready: true,
+      guest: false,
       me,
       initial: initialOf(me.staff.displayName),
       subtitle: [me.staff.positionTitle, me.store.name].filter(Boolean).join(' · '),
@@ -126,6 +164,11 @@ Page({
   },
 
   async onPullDownRefresh() {
+    if (this.data.guest) {
+      await this.showGuest();
+      wx.stopPullDownRefresh();
+      return;
+    }
     try {
       const me = await refreshMe();
       this.show(me);
@@ -141,10 +184,21 @@ Page({
     if (this.data.syncing) return;
     this.setData({ syncing: true, error: '' });
     try {
-      const me = await refreshMe();
-      this.show(me);
-      checkMiniProgramUpdate(true);
-      wx.showToast({ title: `已同步 ${versionText(me.build.version, me.build.commit)}`, icon: 'none' });
+      if (this.data.guest) {
+        const i = await info(true);
+        this.setData({
+          appVersion: displayAppVersion(appVersion(), i.version),
+          serverVersion: versionText(i.version, i.commit),
+          tag: instanceTag(i.instance),
+        });
+        checkMiniProgramUpdate(true);
+        wx.showToast({ title: `已同步 ${versionText(i.version, i.commit)}`, icon: 'none' });
+      } else {
+        const me = await refreshMe();
+        this.show(me);
+        checkMiniProgramUpdate(true);
+        wx.showToast({ title: `已同步 ${versionText(me.build.version, me.build.commit)}`, icon: 'none' });
+      }
     } catch (e) {
       this.setData({ error: messageOf(e) });
     } finally {

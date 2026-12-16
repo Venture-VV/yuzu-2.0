@@ -2,15 +2,15 @@
   <nav-bar large title="我的" eyebrow="PROFILE" />
   <state-view wx:if="{{!ready}}" state="loading" rows="3" />
   <view wx:else class="gutter">
-    <view class="card card-pad profile" hover-class="row-pressed" hover-stay-time="120" bindtap="onProfile" aria-role="button" aria-label="个人资料">
+    <view class="card card-pad profile" hover-class="row-pressed" hover-stay-time="120" bindtap="onProfile" aria-role="button" aria-label="{{guest ? '登录员工账号' : '个人资料'}}">
       <image wx:if="{{avatar}}" class="avatar" src="{{avatar}}" mode="aspectFill" />
       <view wx:else class="avatar">{{initial}}</view>
       <view class="profile-main">
-        <view class="t-title-s">{{me.staff.displayName}}</view>
+        <view class="t-title-s">{{guest ? '未登录' : me.staff.displayName}}</view>
         <view class="t-body muted ellipsis">{{subtitle}}</view>
-        <view wx:if="{{me.staff.empNo}}" class="t-caption num">工号 {{me.staff.empNo}}</view>
+        <view wx:if="{{!guest && me.staff.empNo}}" class="t-caption num">工号 {{me.staff.empNo}}</view>
       </view>
-      <view class="profile-go">个人资料</view>
+      <view class="profile-go">{{guest ? '去登录' : '个人资料'}}</view>
       <image class="chevron" src="/assets/icons/chevron.png" />
     </view>
 
@@ -28,7 +28,7 @@
       </view>
     </view>
 
-    <view class="section">
+    <view wx:if="{{!guest}}" class="section">
       <view class="section-head"><view class="section-title">账号</view></view>
       <view class="card list">
         <view class="row">
@@ -91,6 +91,7 @@
       <view class="t-caption hint">报问题时，把这一块截图发给人事。</view>
     </view>
 
-    <button class="btn secondary block logout" hover-class="pressed" hover-stay-time="120" disabled="{{busy}}" bindtap="onLogout">退出登录</button>
+    <button wx:if="{{guest}}" class="btn primary block logout" hover-class="pressed" hover-stay-time="120" bindtap="onLogin">登录员工账号</button>
+    <button wx:else class="btn secondary block logout" hover-class="pressed" hover-stay-time="120" disabled="{{busy}}" bindtap="onLogout">退出登录</button>
   </view>
 </view>

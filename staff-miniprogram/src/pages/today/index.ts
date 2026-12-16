@@ -12,7 +12,7 @@ import type { CsMe } from '../../../../src/shared/cs-reviews';
 import { call, isApiError } from '../../utils/api';
 import { canteenStatus, isMealCode, loadMealKey, loadMenus, patrolCodeOf, patrolDay, refreshMealKey } from '../../utils/canteen';
 import { dayLabel, greeting, initialOf, shortTime, storeClock } from '../../utils/format';
-import { requireMe, toLogin } from '../../utils/guard';
+import { openLogin, optionalMe, toLogin } from '../../utils/guard';
 import { loadPending } from '../../utils/pending';
 import { hasPatrolLink, patrolView, savePatrolLink } from '../../utils/patrol';
 import { setMessagesBadge } from '../../utils/im';
@@ -23,7 +23,7 @@ import type { MealWindowLite, PatrolNow, TodayCard, TodoInput, TodoRow } from '.
 import { mealOfNow, rejectedTodo, routeScan, shiftLine, todayCard, todoRows } from '../../utils/today';
 import { seenRejected } from '../../utils/seen';
 import { dueSoon, loadAcademyHome } from '../../utils/academy';
-import { watchMe } from '../../utils/session';
+import { info, watchMe } from '../../utils/session';
 import { watchBuild } from '../../utils/version';
 
 /** 上次取到的（按员工存在手机上；没信号时先画它）。存的是原料，每次画都按本机时钟重算 */
@@ -91,6 +91,8 @@ Page({
   data: {
     large: false,
     ready: false,
+    guest: false,
+    guestStore: '',
     stale: false,
     hello: '',
     sub: '',
@@ -128,8 +130,17 @@ Page({
     this.setData({ large: largeTextOn() });
     // 启动时等「我是谁」的这一会儿切去了别的 Tab：回来以后不再在藏起来的首页上起刷新与计时器
     const vis = visible;
-    me = await requireMe();
-    if (!me || vis !== visible) return;
+    me = await optionalMe();
+    if (vis !== visible) return;
+    if (!me) {
+      this.stop();
+      this.setData({ ready: true, guest: true, initial: '登', unread: 0 });
+      info(false)
+        .then((i) => this.setData({ guestStore: i.storeName || '' }))
+        .catch(() => undefined);
+      return;
+    }
+    if (this.data.guest) this.setData({ guest: false });
     // 微信扫一扫扫了巡场码打开、要先登录的：登录以后接着去巡场页交
     if (hasPatrolLink() && me.entries.indexOf('patrol') >= 0) {
       wx.navigateTo({ url: '/pages/patrol/index' });
@@ -173,6 +184,13 @@ Page({
   },
 
   async onPullDownRefresh() {
+    if (!me) {
+      await info(true)
+        .then((i) => this.setData({ guestStore: i.storeName || '' }))
+        .catch(() => undefined);
+      wx.stopPullDownRefresh();
+      return;
+    }
     await this.refresh();
     wx.stopPullDownRefresh();
   },
@@ -335,7 +353,16 @@ Page({
   },
 
   onBell() {
+    if (!me) return openLogin();
     wx.navigateTo({ url: '/pages/notifications/index' });
+  },
+
+  onLogin() {
+    openLogin();
+  },
+
+  onExploreWorkbench() {
+    wx.switchTab({ url: '/pages/workbench/index' });
   },
 
   onMe() {

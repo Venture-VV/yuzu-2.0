@@ -6,6 +6,10 @@
       <input class="search-input" value="{{keyword}}" placeholder="找功能，例如：工资、请假" placeholder-class="input-placeholder" maxlength="20" bindinput="onKeyword" aria-label="找功能" />
       <view wx:if="{{keyword}}" class="clear" hover-class="pressed" hover-stay-time="120" bindtap="onClear" aria-role="button" aria-label="清空">清空</view>
     </view>
+    <view wx:if="{{guest}}" class="guest-banner" hover-class="row-pressed" hover-stay-time="120" bindtap="onLogin" aria-role="button">
+      <view class="guest-banner-text t-caption">当前为功能浏览模式，点击具体模块后按需登录</view>
+      <view class="guest-banner-act t-caption">去登录</view>
+    </view>
   </view>
 
   <view wx:if="{{!groups.length}}" class="gutter section t-body muted">{{keyword ? '没有叫「' + keyword + '」的功能' : '能用的功能会出现在这里'}}</view>

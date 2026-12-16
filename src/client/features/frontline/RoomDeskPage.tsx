@@ -99,6 +99,7 @@ import {
   askTag,
   awaitingOf,
   canHost,
+  feeActionsOf,
   HOTEL_KEYS_HINT,
   HOTEL_NO_ITEMS,
   hotelBlocks,
@@ -871,6 +872,8 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     if (cmd === 'dj') return sel.status === 'in_use' ? void setShowOrders((x) => !x) : no(`${roomName(sel)}现在没有客人`, '点单记录看的是房里现在的客人');
     if (cmd === 'cd') return sel.status === 'in_use' ? orderVoid.voidLine(sel) : no(`${roomName(sel)}现在没有客人`, '撤的是房里现在的客人点的');
     if (cmd === 'cf') return sel.usage ? hotel.cancelUsage(sel) : ops.revoke(sel);
+    if (cmd === 'jf') return ops.startFee(sel);
+    if (cmd === 'cj') return ops.revokeFee(sel);
     if (cmd === 'hx') return sel.status === 'in_use' ? ops.changeItem(sel) : no(`${roomName(sel)}现在${ROOM_STATUS_LABELS[sel.status]}`, stateHint(sel));
     if (cmd === 'ft') return ops.changeState(sel, roomState);
     if (cmd === 'tx') return d12.remind(sel);
@@ -1153,12 +1156,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
           : { key: 'F8', name: '同房加人', on: isServiceRoom(sel) && (sel.status === 'in_use' || sel.status === 'free' || sel.status === 'booked'), why: '有位置的技师房才能加人' },
         { key: 'F9', name: '排候排的技师', on: awaitingOf(sel).length > 0, why: '这间没有候排的客人' },
         sel.status === 'in_use'
-          ? {
-              key: 'F10',
-              name: '转待清',
-              on: isServiceRoom(sel) && !sel.usage && openSessionsOf(sel).length === 0 && turnover,
-              why: '钟都做完了才能转待清（走退房、结房费）；要「钟房派钟」或「房间调度」权限',
-            }
+          ? { key: 'F10', name: '转待清', on: isServiceRoom(sel) && !sel.usage && openSessionsOf(sel).length === 0 && turnover, why: '钟做完才能转待清（走退房）；要「钟房派钟」或「房间调度」' }
           : {
               key: 'F10',
               name: sel.status === 'inspect' ? '标回待清' : '标待清',
@@ -1173,7 +1171,8 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         },
         sel.usage
           ? { key: 'cf', name: '撤单', on: can('room.operate'), why: '要「客房入住、退房」权限', run: () => void runCommand('cf') }
-          : { key: 'cf', name: '撤房', on: ops.revokeLeft(sel) > 0, why: '开房超过撤房时限、或已经有钟下过', run: () => void runCommand('cf') },
+          : { key: 'cf', name: '撤房', on: ops.revokeLeft(sel) > 0 && sel.fee?.status !== 'running', why: '超过撤房时限、有钟下过或在计费', run: () => void runCommand('cf') },
+        ...feeActionsOf(sel, dispatcher, (k) => void runCommand(k)),
         {
           key: 'ft',
           name: '改房态',

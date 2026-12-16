@@ -28,6 +28,7 @@ export function orderOnlyCard(r: RoomCard): RoomCard {
     phase: null,
     plannedEnd: null,
     wormhole: r.wormhole ? { stay: null } : null,
+    fee: null,
   };
 }
 
