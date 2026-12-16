@@ -51,6 +51,7 @@ import type { ClockKind } from '@shared/catalog';
 import { EXTEND_MODES, extensionOptionsFor, itemClockCategory, plannedEndIso } from '@shared/clockroom';
 import { can } from '@shared/permissions';
 import { isTechnicianBusinessType, spaceLabel, TECHNICIAN_BUSINESS_TYPES } from '@shared/spaces';
+import { isLobbyBusinessType, lobbyRowOf } from '@shared/room-center';
 import type { Db, Tx } from '../db';
 import { isUniqueViolation } from '../db';
 import { guard, guardAny } from '../auth/guard';
@@ -85,7 +86,7 @@ const DEVICE_COOKIE_DAYS = 365;
 /** 终端取数据时最多每 15 秒记一次「最近在线」 */
 const SEEN_THROTTLE_SECONDS = 15;
 
-interface Bound {
+export interface Bound {
   id: number;
   spaceId: number;
   note: string;
@@ -94,7 +95,7 @@ interface Bound {
 
 /** 设备钥匙的摘要（库里只存它）；没带、格式不对的为 null */
 const deviceHashOf = (key: string | undefined): string | null => (key && DEVICE_KEY_PATTERN.test(key) ? createHash('sha256').update(key).digest('hex') : null);
-const deviceOf = (req: FastifyRequest) => deviceHashOf(req.cookies[ROOM_TERMINAL_DEVICE_COOKIE]);
+export const deviceOf = (req: FastifyRequest) => deviceHashOf(req.cookies[ROOM_TERMINAL_DEVICE_COOKIE]);
 
 /**
  * 这台设备绑的终端（只认本店、还在用的）；没绑为 null。
@@ -108,7 +109,7 @@ async function boundOf(db: Db, actor: Actor, device: string | null): Promise<Bou
   return t ? { id: Number(t.id), spaceId: Number(t.spaceId), note: t.note, byDevice: t.byDevice } : null;
 }
 
-async function requireBound(db: Db, actor: Actor, device: string | null): Promise<Bound> {
+export async function requireBound(db: Db, actor: Actor, device: string | null): Promise<Bound> {
   const t = await boundOf(db, actor, device);
   if (!t) throw conflict('TERMINAL_NOT_BOUND', '这台终端还没绑房间：请用终端号登录后在这台设备上选房型、房号');
   return t;
@@ -370,11 +371,18 @@ export async function bindOptions(db: Db, actor: Actor, bindable: BindWindow): P
     ORDER BY f.sort_order, f.code, coalesce(sp.bed_no, sp.code)`;
   const types = new Map<string, { key: string; label: string; order: [number, number, number]; rooms: TerminalBindRoom[] }>();
   for (const r of rows) {
-    if (!isTechnicianBusinessType(r.businessType)) continue;
-    const key = r.categoryId !== null ? `c${Number(r.categoryId)}` : `t:${r.businessType}`;
-    const order: [number, number, number] =
-      r.categoryId !== null ? [0, Number(r.categorySort ?? 0), Number(r.categoryId)] : [1, TECHNICIAN_BUSINESS_TYPES.indexOf(r.businessType as (typeof TECHNICIAN_BUSINESS_TYPES)[number]), 0];
-    const group = types.get(key) ?? { key, label: r.categoryName ?? r.businessType, order, rooms: [] };
+    // 座位屏（技师板块第 6 批，JF17）：休息大厅的床位也能绑，按排分（L1 排……，与房态中心一样），排在技师房后面
+    const lobby = isLobbyBusinessType(r.businessType);
+    if (!isTechnicianBusinessType(r.businessType) && !lobby) continue;
+    const row = lobby ? (lobbyRowOf(r.code) ?? '') : '';
+    const key = lobby ? `lobby:${row}` : r.categoryId !== null ? `c${Number(r.categoryId)}` : `t:${r.businessType}`;
+    const order: [number, number, number] = lobby
+      ? [2, 0, 0]
+      : r.categoryId !== null
+        ? [0, Number(r.categorySort ?? 0), Number(r.categoryId)]
+        : [1, TECHNICIAN_BUSINESS_TYPES.indexOf(r.businessType as (typeof TECHNICIAN_BUSINESS_TYPES)[number]), 0];
+    const label = lobby ? `座位屏 · ${row ? `${row}排` : r.businessType}` : (r.categoryName ?? r.businessType);
+    const group = types.get(key) ?? { key, label, order, rooms: [] };
     group.rooms.push({ ...roomOfRow(r), taken: r.terminalId === null ? null : { online: r.online, lastSeenAt: r.lastSeenAt, legacy: r.legacy } });
     types.set(key, group);
   }
@@ -440,8 +448,9 @@ export async function bindDevice(deps: Deps, raw: unknown, ctx: OpContext, binda
         SELECT business_type, active, deleted_at IS NOT NULL AS deleted, coalesce(bed_no, code) AS code, display_name
         FROM spaces WHERE id = ${input.spaceId} AND store_id = ${store} FOR UPDATE`;
       if (!sp) throw notFound('房间不存在');
-      if (!sp.active || sp.deleted || !isTechnicianBusinessType(sp.businessType)) {
-        throw unprocessable('NOT_TECHNICIAN_ROOM', '只能绑在用的技师服务房间（按摩、足浴、SPA 等）', { field: 'spaceId' });
+      // 座位屏（技师板块第 6 批，JF17）：休息大厅的床位也能绑
+      if (!sp.active || sp.deleted || !(isTechnicianBusinessType(sp.businessType) || isLobbyBusinessType(sp.businessType))) {
+        throw unprocessable('NOT_TECHNICIAN_ROOM', '只能绑在用的技师服务房间（按摩、足浴、SPA 等）或休息大厅的床位（座位屏）', { field: 'spaceId' });
       }
       const room = spaceLabel(sp.code, sp.displayName);
       // 这间房原来的终端、这台设备（Cookie 里上一次的钥匙）原来绑的房间（可能在别的门店）：都锁住再看。
