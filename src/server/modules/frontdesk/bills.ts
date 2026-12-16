@@ -653,6 +653,12 @@ export async function voidLine(deps: Deps, lineId: number, raw: unknown, ctx: Op
     if (line!.status === 'voided') {
       throw conflict('ALREADY_VOIDED', `这项明细已由${line!.voidedByName ?? '其他人'}作废，不会重复冲减`);
     }
+    // 第 3 批 3b（Codex 安全审查 #686）：房间计费单挂的房费不能单条作废——房间结束以后计费单已经收尾，作废了没人补回来。
+    // 开始计费不久的在房态「撤销计费」（超过 15 分钟要值班经理及以上），要少收用免房费或单项打折（都留痕）
+    const [runFee] = await tx<{ runId: number }[]>`SELECT run_id FROM room_fee_charges WHERE bill_line_id = ${line!.id} AND run_id IS NOT NULL LIMIT 1`;
+    if (runFee) {
+      throw unprocessable('ROOM_FEE_RUN_LINE', `「${line!.name}」是房间计费单挂的房费，不能单条作废：开始计费不久的到房态点「撤销计费」；要少收请用免房费或单项打折`);
+    }
     // 8.1.17（BW8）：退主菜带加料——主菜那一行之后按 id 升序锁它没退的加料行
     const addons = input.withAddons ? await lockAddonLines(tx, line!.id) : [];
     // 8.0.8（B02）：餐饮的菜小额直接退；超过的经理、当场授权或本人 15 分钟内（其他明细照旧）

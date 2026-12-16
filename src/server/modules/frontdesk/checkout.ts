@@ -42,7 +42,7 @@ import { settleSessionsAtCheckout } from '../clockroom';
 import { assertDealSettlable, dealAmountsOf, dealPlanOf, lockTeamBookings, passAmountsOf } from '../group-deal';
 import { locateGone, locateSessionEnd } from '../locations';
 import { settleMemberDiscount } from '../member-discounts';
-import { cashierRoomFees, chargeCashierRoomFeesTx } from '../room-center-fees';
+import { cashierRoomFees, chargeCashierRoomFeesTx, lockRoomFeeRoomsTx } from '../room-center-fees';
 import { lockPaymentShift, openShiftOf } from '../shifts';
 import { recordSaleUsage } from '../stock-usage';
 import { memberTicketExtensions } from '../ticket-extensions';
@@ -338,7 +338,9 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
       const t = { segments: p.segments, segmentsDelta: p.segmentsDelta, amount: p.ticketAmount, stayMinutes: p.stayMinutes };
       return { ...r, ticket: t, pick: p, extension, amount: r.linesAmount + p.amount };
     });
-    // 房费（福田店：只在收银台收）：钟已在上面收尾，按结账这一刻算（与预览同一个算法），算进各自的应收
+    // 房费（福田店：只在收银台收）：钟已在上面收尾，按结账这一刻算（与预览同一个算法），算进各自的应收。
+    // 先锁这几位所在房间开着的登记单与在计费的计费单（同房的客人分开同时结账时排着队，后结的看得见先结的已经走了，见 lockRoomFeeRoomsTx）
+    await lockRoomFeeRoomsTx(tx, ids);
     const roomFees = await cashierRoomFees(tx, ids, at);
     for (const r of priced) r.amount += roomFees.filter((f) => f.visitId === Number(r.id)).reduce((n, f) => n + f.quote.amount, 0);
     // 8.3.32 门票打折（改价失效的整笔拒绝）；门店需求 1205-00 服务费：店主 2026-12-07 CX03 一律折后——每位客人的计费基数（门票打折以后），

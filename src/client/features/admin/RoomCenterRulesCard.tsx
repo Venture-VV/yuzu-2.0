@@ -170,7 +170,7 @@ export function RoomBillingRulesCard() {
     }),
     goodsCategories: splitList(draft.goods),
     ...fromPriceDraft(draft.price, minutes),
-    newRoomFee: { enabled: draft.newRoomFee, since: null },
+    newRoomFee: { enabled: draft.newRoomFee, since: null, periods: [] },
   });
 
   return (
@@ -188,7 +188,7 @@ export function RoomBillingRulesCard() {
         <p className="text-[12.5px] text-ink-3">
           {q.data?.newRoomFee.enabled && q.data.newRoomFee.since
             ? `${formatDateTime(q.data.newRoomFee.since)} 打开。在这之前开的房照原来的规矩结算，退房以后再开的房按新规矩。`
-            : '打开的那一刻起开的房按新规矩；已经开着的房照原来的规矩结算，不中途变价。关掉以后新开的房回到下面原来的规矩。'}
+            : '打开的那一刻起开的房按新规矩；已经开着的房照原来的规矩结算，不中途变价。关掉以后新开的房回到下面原来的规矩，关掉以前按新规矩开的房照新规矩收完。'}
           收费方案在「房间 → 房型与房价」。
         </p>
       </div>
