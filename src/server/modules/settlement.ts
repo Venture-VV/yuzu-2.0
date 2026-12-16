@@ -28,6 +28,7 @@ import { EMPTY_PLATFORM_DAY_TOTALS } from '@shared/platform';
 import { EMPTY_CARD_DEPOSIT_TOTALS } from '@shared/member-form';
 import { blindRestricted, shiftBlindError } from './shifts';
 import { cashierSensitiveAnomalies, manualEpayExport } from './settlement-sensitive';
+import { roomFeeSensitiveAnomalies } from './room-fee-sensitive';
 
 type Pair = { principal: number; bonus: number };
 
@@ -293,6 +294,8 @@ const ANOMALY_LABELS: Record<SettlementAnomaly['kind'], string> = {
   member_pin_cancel: '取消消费密码',
   preauth: '预授权',
   overtime_dismiss: '取消超时提醒',
+  room_fee_revoke: '撤销计费（房费）',
+  room_fee_payer: '房费换付费人',
 };
 const pairText = (p: Pair) => `本金 ${formatYuan(p.principal)} / 赠金 ${formatYuan(p.bonus)}`;
 /** 补录隔了多久：90 → 1.5 小时 */
@@ -793,6 +796,8 @@ export async function computeSettlement(db: Db, date: string, today: string): Pr
   }
   // CX70：团购、手工电子支付、押金退款、挂账、自动抹零、补记会员用储值、只记账不派钟、外出、扫码收款退款
   anomalies.push(...(await cashierSensitiveAnomalies(db, date)));
+  // 房间第 3 批 3d-1（FJ41、FJ32）：撤销计费、房费换付费人
+  anomalies.push(...(await roomFeeSensitiveAnomalies(db, date)));
   for (const c of chainBreaks) {
     anomalies.push({ kind: 'chain_break', at: c.createdAt, docNo: c.docNo, memberName: c.memberName, amount: null, description: '流水变动后余额不连续，请联系维护人员' });
   }

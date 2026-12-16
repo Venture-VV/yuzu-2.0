@@ -419,6 +419,8 @@ export interface RoomFeeCard {
   choices: { value: string; label: string }[];
   /** 未计费：开始计费时先挂的起开费（「起开 2 小时 ¥176」）；只卖套餐的要先选档，为 null */
   startText: string | null;
+  /** 计费中：房费挂在哪位客人（来访）的手牌上（开始计费时先登记的那位，换过付费人的是换成的那位，3d-1）；未计费为 null */
+  payerVisitId: number | null;
 }
 
 export interface RoomCenterBoard {
@@ -567,8 +569,8 @@ export const ROOM_EVENT_LABELS: Record<RoomEventKind, string> = {
   inspected: '查房完成',
 };
 
-/** 第 3 批 3b：「房费」房间事件里的计费动作（detail.feeAction）；没写的是挂房费 */
-export const ROOM_FEE_ACTIONS = { start: '开始计费', revoke: '撤销计费' } as const;
+/** 第 3 批 3b：「房费」房间事件里的计费动作（detail.feeAction）；没写的是挂房费。3d-1 加换付费人（FJ31、FJ32） */
+export const ROOM_FEE_ACTIONS = { start: '开始计费', revoke: '撤销计费', payer: '换付费人' } as const;
 export type RoomFeeAction = keyof typeof ROOM_FEE_ACTIONS;
 
 /** 登记单的种类（福田店整改 FT-07 括单、FT-19 补单；8.3.57 FL5 休息：休息大厅床位上休息、不带项目的客人） */

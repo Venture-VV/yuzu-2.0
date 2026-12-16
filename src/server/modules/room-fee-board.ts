@@ -1,5 +1,5 @@
 // 第 3 批 3b（店主 2026-12-15，docs/ROOM_BILLING_1215.md 第 4.2、4.4 节）：房态中心里的计费——看板卡片上的房费、
-// 「房费」房间事件里开始计费、撤销计费、按计费单挂房费的说法、开始计费与撤销计费的路由（写入在 room-fee-runs.ts）。
+// 「房费」房间事件里开始计费、撤销计费、换付费人、按计费单挂房费的说法，这几样的路由（写入在 room-fee-runs.ts）。
 // 从 room-center.ts 拆出来（那份文件按治理基线不超过 1500 行）。
 
 import type { FastifyInstance } from 'fastify';
@@ -8,12 +8,12 @@ import { OTHER_CATEGORY_KEY, type RoomFeeCard, type RoomSource } from '@shared/r
 import { newRoomFeeApplies, newRoomFeeUsed, type RoomCenterRules } from '@shared/room-center-rules';
 import { feeChoicesOf, feeQuoteText, feeRoundText, roomFeeQuote } from '@shared/room-fee-calc';
 import type { RoomFeePlan } from '@shared/room-fees';
-import { guardAny } from '../auth/guard';
+import { guard, guardAny } from '../auth/guard';
 import type { Db } from '../db';
 import { ctxOf, type Actor, type Deps } from '../lib/context';
 import type { RoomFacts } from './room-center-core';
 import { feePlansByCategory } from './room-fee-plans';
-import { revokeRoomFee, startRoomFee } from './room-fee-runs';
+import { changeRoomFeePayer, revokeRoomFee, startRoomFee } from './room-fee-runs';
 import { feeRunQuote, runningFeeRuns } from './room-fee-runs-core';
 
 export interface RoomFeeCards {
@@ -35,9 +35,10 @@ export async function roomFeeCards(db: Db, rules: RoomCenterRules, spaceIds: num
     const run = runs.get(Number(f.space.id));
     if (run) {
       const q = feeRunQuote(run, at);
-      if (typeof q === 'string') return { status: 'running', runId: run.id, startedAt: run.startedAt, amount: 0, text: q, until: null, round: null, choices: [], startText: null };
+      const payerVisitId = run.visitId;
+      if (typeof q === 'string') return { status: 'running', runId: run.id, startedAt: run.startedAt, amount: 0, text: q, until: null, round: null, choices: [], startText: null, payerVisitId };
       const until = q.untilMs === null ? null : new Date(q.untilMs).toISOString();
-      return { status: 'running', runId: run.id, startedAt: run.startedAt, amount: q.amount, text: feeQuoteText(q), until, round: feeRoundText(q), choices: [], startText: null };
+      return { status: 'running', runId: run.id, startedAt: run.startedAt, amount: q.amount, text: feeQuoteText(q), until, round: feeRoundText(q), choices: [], startText: null, payerVisitId };
     }
     const regs = f.guests.flatMap((g) => (g.registration && (g.registration.kind === 'normal' || g.registration.kind === 'bracket') ? [g.registration] : []));
     if (kind !== 'service' || !newRoomFeeUsed(rules) || regs.length === 0 || categoryKey === OTHER_CATEGORY_KEY) return null;
@@ -46,7 +47,18 @@ export async function roomFeeCards(db: Db, rules: RoomCenterRules, spaceIds: num
     if (!plan || plan.mode === 'none' || plan.mode === 'hotel' || !newRoomFeeApplies(rules, new Date(opened))) return null;
     const choices = feeChoicesOf(plan).map((o) => ({ value: o.value, label: o.label }));
     const q0 = choices.length ? null : roomFeeQuote([{ startMs: at.getTime(), plan, room: f.space.code }], at.getTime());
-    return { status: 'off', runId: null, startedAt: null, amount: 0, text: '', until: null, round: null, choices, startText: q0 && typeof q0 !== 'string' ? feeQuoteText(q0) : null };
+    return {
+      status: 'off',
+      runId: null,
+      startedAt: null,
+      amount: 0,
+      text: '',
+      until: null,
+      round: null,
+      choices,
+      startText: q0 && typeof q0 !== 'string' ? feeQuoteText(q0) : null,
+      payerVisitId: null,
+    };
   };
   return { billing: (id) => runs.has(id), cardOf };
 }
@@ -65,6 +77,14 @@ export function feeEventText(d: Record<string, unknown>): string | null {
   if (d.feeAction === 'revoke') {
     return parts([`撤销计费（开始计费 ${n('minutes')} 分钟后）`, n('amount') > 0 ? `作废房费 ${formatYuan(n('amount'))}` : '没挂房费', `原因：${s('reason')}`]);
   }
+  if (d.feeAction === 'payer') {
+    return parts([
+      `换付费人 · 房费从手牌 ${s('from')} 改挂 ${s('tag')}`,
+      n('amount') > 0 ? `已挂的 ${formatYuan(n('amount'))} 转过去` : '还没挂房费',
+      n('kept') > 0 ? `原牌已结账的 ${formatYuan(n('kept'))} 照旧` : '',
+      `原因：${s('reason')}`,
+    ]);
+  }
   if (s('plan')) {
     return parts([`手牌 ${s('tag')} 房费 ${formatYuan(n('amount'))}`, s('plan'), n('alreadyCharged') > 0 ? `开始计费以来已挂 ${formatYuan(n('alreadyCharged'))}，这次补差` : '']);
   }
@@ -73,7 +93,7 @@ export function feeEventText(d: Record<string, unknown>): string | null {
 
 /**
  * 路由（房态中心 registerRoomCenterRoutes 里调）：与退房同一个权限（钟房派钟或房间调度，店主 2026-12-16「计费也给康美部」，
- * docs/CRM_ROOM_FLOW.md 第 62 节）、同一类操作编号（space_dispatch）。撤销超过 15 分钟照旧要值班经理（frontdesk.correct，在 revokeRoomFee 里拦）
+ * docs/CRM_ROOM_FLOW.md 第 63 节）、同一类操作编号（space_dispatch）。撤销超过 15 分钟照旧要值班经理（frontdesk.correct，在 revokeRoomFee 里拦）
  */
 export function registerRoomFeeRoutes(app: FastifyInstance, deps: Deps, h: { board: (req: { actor: Actor }) => Promise<unknown>; space: (req: { params: unknown }) => Promise<number> }) {
   const dispatch = guardAny('technician.dispatch', 'room.dispatch');
@@ -83,6 +103,12 @@ export function registerRoomFeeRoutes(app: FastifyInstance, deps: Deps, h: { boa
   });
   app.post('/api/room-center/rooms/:id/fee-revoke', { preHandler: dispatch }, async (req) => {
     await revokeRoomFee(deps, await h.space(req), req.body, ctxOf(req));
+    return h.board(req);
+  });
+  // 3d-1 换付费人（FJ31、FJ32）：把已挂的房费从一位客人的账转到另一位（原条作废、新牌补挂），照旧只给钟房派钟——
+  // 店主 12-16 给康美部的是开始计费、撤销计费（第 63 节）；康美部看不到客人的账，换付费人给不给待确认（RF122）
+  app.post('/api/room-center/rooms/:id/fee-payer', { preHandler: guard('technician.dispatch') }, async (req) => {
+    await changeRoomFeePayer(deps, await h.space(req), req.body, ctxOf(req));
     return h.board(req);
   });
 }

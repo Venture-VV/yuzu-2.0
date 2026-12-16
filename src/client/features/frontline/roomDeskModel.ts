@@ -118,7 +118,7 @@ export const ROOM_COMMANDS: Record<string, RoomCommand> = {
 /**
  * 第 3 批 3b（店主 2026-12-15）：门店打开「新房费计价」以后技师服务房的「开始计费」（jf）或「撤销计费」（cj），房态底栏、详情里列；
  * 没有房费卡片的房间不列。撤销超过 15 分钟要值班经理，到服务端再拦（页面在 roomDeskOps 里先说一句）。
- * `turnover`：钟房派钟或房间调度（店主 2026-12-16「计费也给康美部」，docs/CRM_ROOM_FLOW.md 第 62 节）
+ * `turnover`：钟房派钟或房间调度（店主 2026-12-16「计费也给康美部」，docs/CRM_ROOM_FLOW.md 第 63 节）
  */
 export function feeActionsOf(r: Pick<RoomCard, 'fee'>, turnover: boolean, run: (cmd: 'jf' | 'cj') => void) {
   if (!r.fee) return [];
