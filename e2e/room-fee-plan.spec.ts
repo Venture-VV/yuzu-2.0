@@ -72,7 +72,7 @@ test('价格总览：未定价标红；改收费按小时、只卖套餐，总�
     await expect(tryDlg.getByTestId('fee-try-text')).toHaveText('12 小时套餐 ¥699');
     await tryDlg.getByTestId('fee-try-minutes').fill('75');
     await expect(tryDlg.getByTestId('fee-try-problem')).toHaveText('用时填整数：几小时、几分（0–59）');
-    await page.getByRole('button', { name: '关闭', exact: true }).click();
+    await page.getByTestId('fee-try-close').click();
     await expect(tryDlg).toHaveCount(0);
 
     // 从房型树改：只卖套餐，两档填的先后反着；套餐越长越便宜存不了

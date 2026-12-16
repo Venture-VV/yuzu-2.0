@@ -28,7 +28,7 @@ export function FeeTryDialog({ categories, plans, onClose }: { categories: RoomC
       title="试算房费"
       description="照新房费计价的算法算：每个整点后几分钟内不加收、起开、满额转套餐、只卖套餐超时升档、客房钟点超时转过夜。只算不记，结账暂时照旧。"
       footer={
-        <Button variant="primary" onClick={onClose}>
+        <Button variant="primary" onClick={onClose} data-testid="fee-try-close">
           关闭
         </Button>
       }
