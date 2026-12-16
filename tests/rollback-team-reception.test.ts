@@ -23,6 +23,8 @@ const DOWN = [
   '939_team_revamp',
   '875_group_deal_price_validate',
   '874_group_deal_price',
+  // 反结账重结的团员离场（迁移 851，CX97）换过来访保护函数：先换回 822 那一版，再回退 822（不然升级回来 851 不再跑）
+  '851_team_leave_reopened',
   '823_team_leave_validate',
   '822_team_leave',
   '821_group_reception_validate',
