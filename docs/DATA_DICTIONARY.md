@@ -6589,9 +6589,9 @@ ERP 供应链优化需求 11：价目表项目编码登记——门店的一项�
 | tag_id | bigint |  |  |  | hand_tags |  |
 | technician_id | bigint |  |  |  | technicians |  |
 | item_id | bigint |  |  |  | service_items |  |
-| session_id | bigint |  |  |  | technician_sessions | 派出的钟单（点钟）；技师下单时在忙就是她的下一钟（待上钟，手上这钟做完再上） |
+| session_id | bigint |  |  |  | technician_sessions | 派出的钟单（点钟）；技师下单时在忙就是这位技师的下一钟（待上钟，手上这钟做完再上） |
 | amount_cents | integer |  |  |  |  | 下单时屏上写的标价（分）：按技师等级取的专业价 / 资深价，会员折扣、券在离店结账时算（JF24）；账以账单明细为准 |
-| queued | boolean |  |  | false |  | 下单时这位技师在忙：排她的下一钟（JF15） |
+| queued | boolean |  |  | false |  | 下单时这位技师在忙：排这位技师的下一钟（JF15） |
 | status | text |  |  | 'placed'::text |  |  |
 | client_key | uuid |  |  |  |  | 操作编号：与这一单挂账明细的 post_key、idempotency_keys 里那一行（类型 bill_post）相同；原样重提认出这一单 |
 | created_by | bigint |  |  |  | staff |  |

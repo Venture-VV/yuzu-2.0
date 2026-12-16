@@ -2,7 +2,7 @@
 -- 座位屏照包房终端的绑法（JF17）：同一个终端号（岗位 room_terminal）登录，在设备上选休息大厅的床位绑定，记在 room_terminals（space_id 是床位）——
 -- 绑的是床位就是座位屏，不另加列；这里只加座位屏下的单。
 --   seat_orders：客人在座位屏上选技师、选项目、刷手牌确认的一单。下单在同一个事务里：挂账（明细的 post_key 就是这一单的 client_key，
---   操作编号类型照旧是 bill_post）+ 给这位技师派一个点钟、钟单写床位（技师在忙就是排她的下一钟，JF15，不收订金）+ 记这一行。
+--   操作编号类型照旧是 bill_post）+ 给这位技师派一个点钟、钟单写床位（技师在忙就是排这位技师的下一钟，JF15，不收订金）+ 记这一行。
 --   不用员工确认；钟房 2 分钟内能撤（JF16）：撤销作废那条明细、取消那张钟单，这一行只把状态改成 cancelled 并记原因、经办人、时刻。
 --   一张手牌同时只能有一张还没开始的座位屏单（JF23）：下单时锁住来访再查，不靠索引（「没开始」看的是钟单的状态）。
 -- 金额：amount_cents 是下单时的标价（分，按技师等级的专业价 / 资深价，JF24）；账以账单明细为准，这里只留底给钟房和屏上看。
@@ -61,8 +61,8 @@ CREATE INDEX seat_orders_cancelled_by_fk_idx ON seat_orders (cancelled_by) WHERE
 
 COMMENT ON TABLE seat_orders IS '座位屏刷手牌下的单（技师板块第 6 批，JF15–JF17、JF21、JF23–JF25）：挂账 + 点钟派钟同一个事务；钟房 2 分钟内撤销只改状态并记原因、经办人';
 COMMENT ON COLUMN seat_orders.space_id IS '下单的座位屏绑的床位（休息大厅），也是派出的钟单记的服务地点';
-COMMENT ON COLUMN seat_orders.session_id IS '派出的钟单（点钟）；技师下单时在忙就是她的下一钟（待上钟，手上这钟做完再上）';
+COMMENT ON COLUMN seat_orders.session_id IS '派出的钟单（点钟）；技师下单时在忙就是这位技师的下一钟（待上钟，手上这钟做完再上）';
 COMMENT ON COLUMN seat_orders.amount_cents IS '下单时屏上写的标价（分）：按技师等级取的专业价 / 资深价，会员折扣、券在离店结账时算（JF24）；账以账单明细为准';
-COMMENT ON COLUMN seat_orders.queued IS '下单时这位技师在忙：排她的下一钟（JF15）';
+COMMENT ON COLUMN seat_orders.queued IS '下单时这位技师在忙：排这位技师的下一钟（JF15）';
 COMMENT ON COLUMN seat_orders.client_key IS '操作编号：与这一单挂账明细的 post_key、idempotency_keys 里那一行（类型 bill_post）相同；原样重提认出这一单';
 COMMENT ON COLUMN seat_orders.cancel_reason IS '钟房撤销的原因（2～60 字）；没撤销为空';

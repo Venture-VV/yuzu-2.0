@@ -79,7 +79,7 @@ export interface SeatView {
   techs: SeatTech[];
 }
 
-/** 能下的一个项目（JF21：这位技师会做、能在这张床位上做；价钱按她的等级，JF24） */
+/** 能下的一个项目（JF21：这位技师会做、能在这张床位上做；价钱按这位技师的等级，JF24） */
 export interface SeatItem {
   id: number;
   name: string;
@@ -117,7 +117,7 @@ export interface SeatOrderView {
   techName: string;
   itemName: string;
   amountCents: number;
-  /** 下单时技师在忙：排的是她的下一钟 */
+  /** 下单时技师在忙：排的是这位技师的下一钟 */
   queued: boolean;
   createdAt: string;
   /** 钟单现在的状态：waiting 待上钟 / serving 在做 / done 下钟 / cancelled 取消 */
