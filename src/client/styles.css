@@ -307,6 +307,36 @@
 }
 
 /*
+ * 候钟室电视（技师第 2 批，screenDeskWaiting.tsx 标了 data-surface="tv"）：两套主题里都用上面深色主题的这几样（候钟室暗，电视远看）。
+ * 值与上面一段相同，改深色主题时一起改。
+ */
+[data-surface='tv'] {
+  color-scheme: dark;
+  --color-paper: #131714;
+  --color-paper-2: #191e1a;
+  --color-paper-3: #212722;
+  --color-card: #1c211d;
+  --color-line: #2c332d;
+  --color-line-strong: #3d463f;
+  --color-ink: #eceee8;
+  --color-ink-2: #bcc1b9;
+  --color-ink-3: #939a91;
+  --color-ink-4: #687069;
+  --color-pine: #7cc4a0;
+  --color-pine-soft: #1f3329;
+  --color-yuzu: #f2c230;
+  --color-yuzu-deep: #e3b445;
+  --color-yuzu-soft: #3a3013;
+  --color-ember: #f08a4b;
+  --color-ember-deep: #f39a62;
+  --color-ember-soft: #3d2618;
+  --color-clay: #e88f79;
+  --color-clay-soft: #40221b;
+  --color-lake: #72c1c8;
+  --color-lake-soft: #1b3235;
+}
+
+/*
  * 深底的条（门店主导航、后台与 ERP 的顶栏，标了 data-surface="rail"）：两套主题里都是深底浅字。
  * 里面照旧写 text-paper，这里把「纸色」指回浅色；条里弹出来的菜单（卡片底）再指回页面的纸色。
  */
@@ -638,6 +668,25 @@
 tbody tr,
 [role='row'] {
   transition: background-color var(--dur-micro) ease;
+}
+
+/* 候钟大屏（技师第 2 批，screenDeskWaiting.tsx）：排队匀速向上滚（两份接起来，走一份的高度）、底部字幕从右往左走；
+   减少动态效果时下面那条把动画压没了，页面改成每 10 秒翻一页、字幕不走 */
+@keyframes waiting-roll {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(-50%);
+  }
+}
+@keyframes waiting-ticker {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-100%);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
