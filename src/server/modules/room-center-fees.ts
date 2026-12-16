@@ -5,6 +5,7 @@
 // 收银台结账时只收还没记过的。同房加人里先登记的那位先在收银台结了账（收过这一段的房费）的，房间结束时按整段算、只补还没收的（不重复收起步价）。
 
 import { defaultTier, tierPrice } from '@shared/catalog';
+import { isPartyHostType } from '@shared/room-center';
 import { DEFAULT_ROOM_CENTER_RULES, normalizeRoomCenterRules, ROOM_CENTER_RULES_KEY, roomFeeRuleOf, roomFeeStartsAt, roomTimeFee, type RoomCenterRules } from '@shared/room-center-rules';
 import { catalogPriceText, catalogRoomFee, type CatalogRoomPrice } from '@shared/room-center-1211';
 import type { Db, Tx } from '../db';
@@ -245,7 +246,7 @@ export async function cashierRoomFees(db: Db, visitIds: number[], at: Date): Pro
   const rules = await loadRoomCenterRules(db);
   if (!rules.roomFees.some((f) => f.enabled && f.feeItemId) && !rules.roomPrice.enabled) return [];
   // later：这一段里有比它先登记、时间上连着的（同房加人的后来者）；othersOpen：这间房里还有这次不结账的客人开着的登记单（房间没结束）
-  const regs = await db<
+  const rows = await db<
     {
       id: number;
       spaceId: number;
@@ -273,6 +274,8 @@ export async function cashierRoomFees(db: Db, visitIds: number[], at: Date): Pro
     WHERE r.visit_id IN ${db(visitIds)} AND r.kind IN ('normal', 'bracket') AND (r.status = 'open' OR r.close_kind = 'checkout')
       AND NOT EXISTS (SELECT 1 FROM room_fee_charges c JOIN bill_lines l ON l.id = c.bill_line_id WHERE c.registration_id = r.id AND l.status = 'active')
     ORDER BY r.id`;
+  // 店主 2026-12-16（docs/CRM_ROOM_FLOW.md 第 59 节）：轰趴房里的登记只是给客人派技师，房费照使用单收（结束计费、收银台结束使用），这里不另算
+  const regs = rows.filter((r) => !isPartyHostType(r.businessType));
   // 这次结完房间就结束的：每间房一段一笔，记在这次结账里先登记的那位；这一段里这次一起结账的别的登记单不再单收
   const ending = new Map<number, { regId: number; start: Date; charged: number }>();
   const covered = new Set<number>();

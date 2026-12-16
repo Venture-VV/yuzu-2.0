@@ -25,6 +25,7 @@ import {
   ROOM_COUNT_KEY,
   ROOM_EVENT_LABELS,
   isLobbyBusinessType,
+  isPartyHostType,
   isRoomStatusOnly,
   lobbyRowName,
   lobbyRowOf,
@@ -782,7 +783,8 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
           }
         : null,
       merged: (groupOf.get(id) ?? []).map((m) => ({ spaceId: m, code: facts.get(m)!.space.code })),
-      guestText: guests.length ? guests.map((g) => g.guest).join('、') : usage ? `手牌 ${usage.tagCode} · ${usage.guests} 人` : stay ? `手牌 ${stay.tagCode}` : null,
+      // 轰趴房（店主 2026-12-16）开着使用单、里面又有客人在做康美项目的：客人、时长、金额照使用单写，技师照常写在下一行
+      guestText: usage ? `手牌 ${usage.tagCode} · ${usage.guests} 人` : guests.length ? guests.map((g) => g.guest).join('、') : stay ? `手牌 ${stay.tagCode}` : null,
       hallZone: (() => {
         const row = kind === 'hall' ? rowOf(sp.businessType, sp.code) : null;
         return row ? { id: row, name: lobbyRowName(row) } : null;
@@ -792,8 +794,8 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
         : null,
       techText: techs.length ? techs.join('、') : awaiting.length ? '待排钟' : null,
       // 待排钟的从开房起算（候排等了多久）
-      since: guests.length ? (earliest(all.map((s) => s.startedAt)) ?? (phase === 'await' ? earliest(awaiting.map((g) => g.since)) : null)) : (usage?.openedAt ?? null),
-      amount: guests.length ? guests.reduce((n, g) => n + g.amount, 0) : null,
+      since: usage ? usage.openedAt : guests.length ? (earliest(all.map((s) => s.startedAt)) ?? (phase === 'await' ? earliest(awaiting.map((g) => g.since)) : null)) : null,
+      amount: !usage && guests.length ? guests.reduce((n, g) => n + g.amount, 0) : null,
       phase,
       plannedEnd: latest(all.map((s) => s.plannedEnd)),
       autoDirtyAt: autoDirtyDue(lastEnd, rules.autoDirtyMinutes, { from: f.state?.autoDirtyFrom ?? null, at: f.state?.autoDirtyAt ?? null }),
@@ -1208,8 +1210,8 @@ export async function lookupGuest(deps: Deps, raw: unknown): Promise<RoomGuestLo
   const [found] = await db<{ code: string; displayName: string; businessType: string; finished: boolean }[]>`
     SELECT sp.code, sp.display_name, sp.business_type, ${finishedLobbyRegSql(db)} AS finished
     FROM room_registrations r JOIN spaces sp ON sp.id = r.space_id WHERE r.visit_id = ${v.id} AND r.status = 'open'`;
-  // 休息大厅的床位上钟都下了的（FT-12）不算还登记着：再登记时那张自动收尾
-  const reg = found && !(isLobbyBusinessType(found.businessType) && found.finished) ? found : undefined;
+  // 休息大厅的床位、轰趴房（店主 2026-12-16）上钟都下了的（FT-12）不算还登记着：再登记时那张自动收尾
+  const reg = found && !((isLobbyBusinessType(found.businessType) || isPartyHostType(found.businessType)) && found.finished) ? found : undefined;
   const profile = await guestProfile(db, Number(v.id), v.zone, v.memberId === null ? null : Number(v.memberId));
   return {
     visitId: Number(v.id),

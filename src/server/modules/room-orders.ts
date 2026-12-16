@@ -125,7 +125,7 @@ async function switchesOf(db: Db, ref: RoomRef): Promise<OrderSwitch[]> {
   return effectiveOrderSwitches(c?.orderOutlets ?? null, null, ROOM_BUSINESS_TYPE);
 }
 
-/** 这间房现在的客人（点单挂在他的手牌上）：空间按 currentGuestOfSpace（先登记的、最早的钟、开着的使用单）；客房取在住的那一张入住单；没人为 null */
+/** 这间房现在的客人（点单挂在他的手牌上）：空间按 currentGuestOfSpace（开着的使用单、先登记的、最早的钟）；客房取在住的那一张入住单；没人为 null */
 async function guestOf(db: Db, ref: RoomRef): Promise<{ visitId: number; tagCode: string } | null> {
   if ('spaceId' in ref) {
     const [st] = await db<{ maintenance: boolean }[]>`SELECT maintenance FROM space_room_states WHERE space_id = ${ref.spaceId}`;

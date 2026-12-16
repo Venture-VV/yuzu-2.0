@@ -105,8 +105,11 @@ import {
   noHostBlocks,
   noHostText,
   createDigitHold,
+  isPartyHost,
   isServiceRoom,
   openSessionsOf,
+  opensLikeTable,
+  partyOpen,
   roomCardProblem,
   ROOM_COMMANDS,
   ROOM_KEYS,
@@ -121,11 +124,18 @@ import {
   type RoomCommand,
 } from './roomDeskModel';
 import { roomOrderHref } from './orderDeskRoom';
+import { leaveWormhole, leisureChoices, leisureTagRoute, openWormhole, type WormholeCtx } from './roomDeskTableLike';
 
 /** 价目还没取到时（「这一单」的项目表跟着它算，给同一个空表免得每次重算） */
 const NO_ITEMS: ServiceItem[] = [];
-/** 选中一间以后再做的（右键改房态，平面图上点的开房、退房、改房态、开单、结束、撤单） */
-type Later = 'menu' | 'checkin' | 'checkout' | 'housekeep' | 'open' | 'end' | 'cancel';
+/**
+ * 选中一间以后再做的（右键改房态，平面图上点的开房、退房、改房态、开单、结束、撤单）。
+ * 休闲娱乐「房间」页刷手牌（店主 2026-12-16，docs/CRM_ROOM_FLOW.md 第 59 节）：table = 跟台位一样开（电竞房、虫洞），
+ * leave = 结束跟台位一样开的那一间，party = 用刷到的手牌给轰趴房开单计时
+ */
+type Later = 'menu' | 'checkin' | 'checkout' | 'housekeep' | 'open' | 'end' | 'cancel' | 'table' | 'leave' | 'party';
+/** 刷到的手牌（不再问），虫洞按入场的区带上性别 */
+type LaterPreset = { tag?: string; zone?: RoomGuestLookup['zone'] | null };
 /** 客房详情「换日子」那一问：敲的是日期（「2026-11-01 2026-11-30」至少 8 个字，手快时像慢的读卡器），这一问里不认刷卡 */
 const RANGE_ASK = '客房详情 · 换日子';
 
@@ -317,7 +327,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
    * 敲了（或刷到）一位在店客人的手牌：已经登记在房里的选中那间、说一句；没登记的开一单（按了 F8 同房加人的，房间就是那一间）。
    * 正在给别的客人安排时不换人，返回 false
    */
-  const openGuest = (g: RoomGuestLookup): boolean => {
+  const openGuest = (g: RoomGuestLookup, into?: string): boolean => {
     // 退到「手牌」那一步（Esc，需求 7）时刷了另一位：换人，项目、房间这些都留着
     const swap = !!order && order.guest.visitId !== g.visitId && order.back === 'guest';
     if (order && order.guest.visitId !== g.visitId && !swap) {
@@ -334,8 +344,9 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     if (swap) {
       arrange.swapGuest(g);
       no(`换成手牌 ${g.tagCode}`, '项目、房间这些照旧；回车往下走');
-    } else if (joinRoom) {
-      setOrder(newOrder(g, joinRoom, true));
+    } else if (into || joinRoom) {
+      // into：休闲娱乐页给开着的轰趴房里的客人安排康美项目（店主 2026-12-16），与 F8 同房加人一样房间就是那一间、不换房
+      setOrder(newOrder(g, into ?? joinRoom, true));
       setJoinRoom(null);
     } else setOrder(newOrder(g, order?.roomKey ?? (sel && canHost(sel) ? sel.key : null))); // 点了一间空房再刷手牌：默认就是这间（需求 5）
     void clock.refetch();
@@ -395,6 +406,10 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     }
   };
 
+  /** 休闲娱乐「房间」页刷到手牌（leisureTag，定义在下面，选中一间以后再做的那一段旁边）：输入框、刷卡都经它 */
+  const leisureTagNow = useRef<(tag: string, g: RoomGuestLookup | null) => boolean>(() => false);
+  /** 能按手牌查客人（服务端 /api/room-center/guest：钟房派钟或项目安排） */
+  const canLookup = dispatcher || can('room.arrange');
   /** 输入框里的一样东西：手牌、房号、技师、项目都查一遍；只对上一个直接用，对上不止一个就地问（需求方 2026-11-30 定） */
   const take = async (input: string): Promise<boolean> => {
     // 门店电脑的中文输入法开着全角时敲出来的「Ｆ３０３」「＃０１２」（店主 2026-12-15 真机）：房号、工号、项目都先按半角认（手牌本来就按半角认）
@@ -405,14 +420,19 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     const hits: Hit[] = [];
     /** 像手牌、但不是在店的手牌：别的（房号、技师、项目）也都没对上时才把原因说出来 */
     let tagErr: unknown = null;
-    if (tagLike(tok) && (dispatcher || arranger)) {
+    // 休闲娱乐「房间」页没在安排时，手牌照台位走（店主 2026-12-16）：查不了客人的（没有钟房派钟、项目安排）照样能开电竞房、虫洞，服务端核对手牌
+    const leisure = dept === 'leisure' && !order;
+    const up0 = tok.toUpperCase();
+    if (leisure && tagLike(tok) && !canLookup && !rooms.some((x) => x.code.toUpperCase() === up0))
+      hits.push({ kind: '手牌', label: `手牌 ${normalizeTagCode(tok)}`, sub: '开台、结束', run: () => void leisureTagNow.current(normalizeTagCode(tok), null) });
+    else if (tagLike(tok) && (dispatcher || arranger || (leisure && canLookup))) {
       try {
         const g = await api.get<RoomGuestLookup>(`/api/room-center/guest?tag=${encodeURIComponent(normalizeTagCode(tok))}`);
         hits.push({
           kind: '手牌',
           label: `手牌 ${g.tagCode}`,
           sub: g.registeredIn ? `在 ${g.registeredIn}` : g.guest,
-          run: () => void openGuest(g),
+          run: () => void (leisure ? leisureTagNow.current(g.tagCode, g) : openGuest(g)),
         });
       } catch (e) {
         // 不是在店的手牌：接着当房号、技师、项目查；只像手牌、别的都没对上时把原因说出来
@@ -644,6 +664,11 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     refresh,
     refetchClock: () => void clock.refetch(),
     startJoin: (r) => {
+      // 开着的轰趴房（店主 2026-12-16，第 59 节）：房间由使用单占着，不按核定人数拦；刷哪位客人的手牌就给他安排
+      if (isPartyHost(r)) {
+        setJoinRoom(r.key);
+        return no(`给 ${roomName(r)} 的客人安排康美项目`, '刷客人的手牌或输牌号，再输项目首字母');
+      }
       if (r.status === 'free' || r.status === 'booked') {
         setJoinRoom(r.key);
         return no(`给 ${roomName(r)} 安排项目`, '刷手牌或输牌号，再输项目首字母');
@@ -704,7 +729,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
    * 平面图上点的开房、退房、改房态、开单、结束、撤单（R-17）同样先选中那间。选中以后下一次画页面时才做：房间动作（useRoomAction、useHotelOps）
    * 认的是画页面时选中的那间，同一下里直接做会提交到原来选中的那间
    */
-  const [later, setLater] = useState<{ key: string; act: Later } | null>(null);
+  const [later, setLater] = useState<({ key: string; act: Later } & LaterPreset) | null>(null);
   const laterNow = useRef<(key: string | undefined, act: Later) => void>(() => undefined);
   laterNow.current = (key, act) => {
     if (!key || !rooms.some((x) => x.key === key)) return no('这间房现在不在房态上', '可能刚改过房号或停用了；刷新一下再看');
@@ -722,13 +747,111 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
       checkin: () => hotel.checkIn(sel, forBooking),
       checkout: () => hotel.checkOut(sel),
       housekeep: () => hotel.housekeep(sel),
-      open: () => hotel.openUsage(sel),
+      open: () => openHere(sel, later),
       end: () => hotel.endUsage(sel),
       cancel: () => hotel.cancelUsage(sel),
+      table: () => openHere(sel, later),
+      leave: () => (sel.wormhole ? leaveWormhole(worm, sel) : hotel.endUsage(sel)),
+      party: () => hotel.openUsage(sel, { tag: later.tag }),
     };
     void run[later.act]();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [later, sel?.key]);
+  /**
+   * 店主 2026-12-16（docs/CRM_ROOM_FLOW.md 第 59 节）：休闲娱乐「房间」页上虫洞、电竞房「开台的流程还是跟台位那边的流程是一样的操作」，
+   * 只有轰趴房能安排康美养生的项目。虫洞照 FT-18 的虫洞单（性别、虫洞费一次收），电竞房这类照台位记使用单（1 位、问备注）
+   */
+  const worm: WormholeCtx = {
+    kit,
+    canOpen: can('frontdesk.operate'),
+    canLeave: can('frontdesk.operate') || dispatcher,
+    fee: board?.wormholeFee ?? null,
+    bill: guestOp,
+    moves,
+    say,
+    no,
+    refresh,
+  };
+  /** 开空着的这一间：虫洞下单，电竞房这类开台（不问人数），轰趴房等开单计时 */
+  const openHere = (r: Room, p: LaterPreset = {}) => (r.wormhole ? openWormhole(worm, r, p) : opensLikeTable(r) ? hotel.openUsage(r, { tag: p.tag, table: true }) : hotel.openUsage(r, { tag: p.tag }));
+  /** 选中这一间，下一次画页面时再做（开、结束都按选中的那一间认「结果待确认」） */
+  const runOn = (r: Room, act: Later, p: LaterPreset = {}) => {
+    setSelKey(r.key);
+    f.reveal(r, false);
+    setLater({ key: r.key, act, ...p });
+  };
+  /** 刷了手牌要给开着的轰趴房里的客人安排康美项目：要「钟房派钟」或「项目安排」（与这一页开单同一组）；房间就是那一间 */
+  const itemsIn = (r: Room, g: RoomGuestLookup | null): boolean => {
+    if (!dispatcher && !arranger) {
+      no(`给 ${roomName(r)} 的客人安排康美项目要「钟房派钟」或「项目安排」权限`, '请钟房或康美部安排');
+      return false;
+    }
+    if (!g) return false;
+    setSelKey(r.key);
+    const ok = openGuest(g, r.key);
+    if (ok && !g.registeredIn) no(`给 ${roomName(r)} 的手牌 ${g.tagCode} 安排康美项目`, '敲项目名或首字母，回车；房间就是这一间');
+    return ok;
+  };
+  /**
+   * 休闲娱乐「房间」页刷到（敲了）一张手牌、没在安排时（照台位）：这张手牌开着的电竞房、虫洞问结束；开着的轰趴房问安排项目还是结束；
+   * 选中的是开着的轰趴房就给这位客人安排项目；选中空着的就开它；别的问「开哪一间」。返回 false 是没接这张手牌
+   */
+  const leisureTag = (tag: string, g: RoomGuestLookup | null): boolean => {
+    // 按了 F8「安排康美项目」的轰趴房：刷谁的手牌就给谁安排（开房的那位也一样）
+    const joined = joinRoom ? rooms.find((x) => x.key === joinRoom) : undefined;
+    if (joined && partyOpen(joined)) return itemsIn(joined, g);
+    const route = leisureTagRoute(rooms, sel, tag);
+    if (route.kind === 'end') return (runOn(route.room, 'leave'), true);
+    if (route.kind === 'items') return itemsIn(route.room, g);
+    if (route.kind === 'open') return (runOn(route.room, 'table', { tag, zone: g?.zone }), true);
+    if (route.kind === 'party') return (runOn(route.room, 'party', { tag }), true);
+    if (route.kind === 'opener') {
+      const r = route.room;
+      setSelKey(r.key);
+      void kit
+        .askFor({
+          title: `手牌 ${tag} · ${roomName(r)}`,
+          prompt: '这张手牌开着这间轰趴房：给这位客人安排康美项目，还是结束计时？',
+          options: [
+            { label: '安排康美项目', sub: '房间就是这一间，敲项目名或首字母', value: 'items' },
+            { label: '结束计时', sub: '费用按店里的规则算，挂到手牌；房间转待清', value: 'end' },
+          ],
+        })
+        .then((v) => (v === 'items' ? void itemsIn(r, g) : v === 'end' ? runOn(r, 'end') : undefined));
+      return true;
+    }
+    const mine = leisureChoices(shown, sel);
+    const list = mine.length
+      ? mine
+      : leisureChoices(
+          rooms.filter((x) => x.department === 'leisure'),
+          sel,
+        );
+    if (!list.length) {
+      no('没有空着的电竞房、虫洞，也没有开着的轰趴房', '轰趴房：选中空着的那一间回车开单计时，开了再刷手牌安排康美项目');
+      return false;
+    }
+    void kit
+      .askFor({
+        title: `开台 · 手牌 ${tag}`,
+        prompt: `开哪一间？回车开第一间${list.length > 1 ? '，或按数字键选' : ''}；敲房号也行`,
+        options: list.map((x) => ({
+          label: roomName(x.room),
+          sub: x.act === 'items' ? `轰趴房开着（手牌 ${x.room.usage?.tagCode ?? ''}）：安排康美项目` : x.room.status === 'booked' ? '已预订' : x.room.wormhole ? '虫洞 · 空闲' : '空闲',
+          value: x.room.key,
+        })),
+        placeholder: '回车开第一间，或敲房号',
+      })
+      .then((v) => {
+        if (v === null) return;
+        const hit = list.find((x) => x.room.key === v) ?? list.find((x) => x.room.code.toUpperCase() === toHalfWidth(v).trim().toUpperCase());
+        if (!hit) return no(`「${v.trim()}」不在可开的这几间里`, '按数字键选，或敲列出来的房号');
+        if (hit.act === 'items') return void itemsIn(hit.room, g);
+        runOn(hit.room, 'table', { tag, zone: g?.zone });
+      });
+    return true;
+  };
+  leisureTagNow.current = leisureTag;
   /** 平面图（R-17，照旧版房态的「视图 → 平面图」）：客房的颜色按房态上的客房；图上点的动作在这一页就地做，在住客房的续住、押金、换房不做 */
   const hotelBoard = useMemo(() => ({ rooms: rooms.flatMap((r) => (r.hotel ? [r.hotel] : [])) }), [rooms]);
   const keyOf = (pred: (r: Room) => boolean) => rooms.find(pred)?.key;
@@ -811,8 +934,8 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         ? '退房按 F6，点单输 dd'
         : HOTEL_KEYS_HINT
       : (r.status === 'free' || r.status === 'booked') && !isServiceRoom(r)
-        ? // 店主 2026-12-15 需求 3：虫洞位、电竞机位、娱乐室不安排技师，不写康美养生那一套
-          `${r.kind === 'party' ? '回车开单计时，' : '不安排技师；'}F10 标待清，F11 维修`
+        ? // 店主 2026-12-15 需求 3：虫洞位、电竞机位、娱乐室不安排技师，不写康美养生那一套；2026-12-16 第 59 节：虫洞、电竞房跟台位一样开，轰趴房先开房
+          `${opensLikeTable(r) ? '刷手牌或回车开台，' : isPartyHost(r) ? '回车开房（登记开房的手牌），开了再给客人安排康美项目，' : r.kind === 'party' ? '回车开单计时，' : '不安排技师；'}F10 标待清，F11 维修`
         : r.status === 'free' || r.status === 'booked'
           ? `刷手牌安排项目，F8 ${r.kind === 'hall' ? '安排休息' : '指定这间'}，F10 标待清，F11 维修`
           : r.status === 'dirty'
@@ -822,24 +945,35 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
               : r.status === 'maintenance'
                 ? '回车恢复使用，F11 改维修信息'
                 : !isServiceRoom(r)
-                  ? r.usage
-                    ? '结束计费按 F6，开错了输 cf 撤单'
-                    : '有客人在用'
+                  ? r.wormhole?.stay
+                    ? '再刷这张手牌、回车或按 F6 离开'
+                    : r.usage && opensLikeTable(r)
+                      ? '再刷开台的手牌、回车或按 F6 结束；开错了输 cf 撤单'
+                      : r.usage && isPartyHost(r)
+                        ? 'F8 或刷客人的手牌安排康美项目，dd 点单，F6 结束计费，开错了输 cf 撤单'
+                        : r.usage
+                          ? '结束计费按 F6，开错了输 cf 撤单'
+                          : '有客人在用'
                   : '回车打开客人的操作；钟都做完了按 F10 马上转待清';
   /**
    * 点单的餐饮：带着手牌、房号去新版点单页（几位客人先问挂到谁）。asRoom：康美部的房间点单（店主 2026-12-15）整个去点单页，
    * 「桌号」就是这间房，水吧、果吧照房态点单记进这间房（orderDeskRoom.ts），下完回这一页
    */
   const goDining = async (r: Room, asRoom = false) => {
+    // 开着使用单的（轰趴房，店主 2026-12-16 第 59 节）：开房的手牌排第一（与服务端 currentGuestOfSpace 同一个先后），房里登记了康美项目的客人也列出来
+    const who = [
+      ...(r.usage ? [{ visitId: r.usage.visitId, tagCode: r.usage.tagCode, sub: '开房的手牌' }] : []),
+      ...r.guests.filter((x) => x.visitId !== r.usage?.visitId).map((x) => ({ visitId: x.visitId, tagCode: x.tagCode, sub: showMoney ? `账上 ${formatYuan(x.billAmount)}` : x.guest })),
+    ];
     const picked =
-      r.guests.length <= 1
-        ? String(r.guests[0]?.visitId ?? '')
+      who.length <= 1
+        ? String(who[0]?.visitId ?? '')
         : await kit.askFor({
             title: `点餐 · ${roomName(r)}`,
             prompt: '挂到哪位客人的手牌上',
-            options: r.guests.map((x) => ({ label: `手牌 ${x.tagCode}`, sub: showMoney ? `账上 ${formatYuan(x.billAmount)}` : x.guest, value: String(x.visitId) })),
+            options: who.map((x) => ({ label: `手牌 ${x.tagCode}`, sub: x.sub, value: String(x.visitId) })),
           });
-    const g = r.guests.find((x) => String(x.visitId) === picked);
+    const g = who.find((x) => String(x.visitId) === picked);
     if (!g) return;
     if (asRoom) return navigate(roomOrderHref(FRONTLINE_PATHS.order, g.tagCode, r, dept === 'leisure' ? LEISURE_ROOMS_PATH : FRONTLINE_PATHS.rooms));
     navigate(`${FRONTLINE_PATHS.order}?tag=${encodeURIComponent(g.tagCode)}&room=${encodeURIComponent(r.code)}`);
@@ -889,11 +1023,20 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
       // 整间都在候排：回车就是排技师；有别的客人在做项目时回车打开客人的操作（候排的那位在里面「排技师」）
       const aw = awaitingOf(sel);
       if (aw.length && aw.length === sel.guests.length) return ops.assign(sel, aw[0]!);
+      // 店主 2026-12-16（第 59 节）：虫洞、电竞房跟台位一样，开着的回车就是结束；开着的轰趴房说能做什么
+      if (sel.wormhole?.stay) return leaveWormhole(worm, sel);
+      if (sel.usage && opensLikeTable(sel)) return hotel.endUsage(sel);
+      if (sel.usage && isPartyHost(sel))
+        return no(
+          `${roomName(sel)}开着（开房的手牌 ${sel.usage.tagCode}）`,
+          keyed('给房里的客人安排康美项目：按 F8 或刷他的手牌；点单输 dd；结束按 F6', '安排康美项目点「安排康美项目」；点单点「点单」；结束点「结束计费」'),
+        );
       if (sel.usage) return no(`${roomName(sel)}在开单计时`, keyed('结束按 F6；开错了输 cf 撤单', '结束点「结束计费」；开错了点「撤单」'));
       if (sel.hotel) return no(`${roomName(sel)}有客人在住`, keyed('退房按 F6；续住、押金、换房新版不做', '退房点「退房」；续住、押金、换房新版不做'));
       return ops.guestMenu(sel);
     }
     if (sel.hotel) return hotel.checkIn(sel, forBooking);
+    if (opensLikeTable(sel)) return openHere(sel);
     if (sel.kind === 'party' && sel.spaceId !== null) return hotel.openUsage(sel);
     no(`${roomName(sel)}空着`, canHost(sel) ? '刷手牌开始安排，会优先排到这间' : !isServiceRoom(sel) ? noHostText(sel) : undefined);
   };
@@ -957,6 +1100,19 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
       onReader({ tone: 'ok', text: `刷到手牌 ${hit.code}` });
       kit.done(os[0]!.value);
       return true;
+    }
+    if (dept === 'leisure' && !order) {
+      // 休闲娱乐「房间」页（店主 2026-12-16）：照台位，刷到的手牌开着的问结束、没开的问开哪一间；轰趴房里的客人安排康美项目
+      let found: RoomGuestLookup | null = null;
+      if (canLookup)
+        try {
+          found = await api.get<RoomGuestLookup>(`/api/room-center/guest?tag=${encodeURIComponent(hit.code)}`);
+        } catch (e) {
+          return bad(`手牌 ${hit.code}：${errorMessage(e)}；可以换一张牌再刷，或手输牌号`);
+        }
+      const ok = leisureTagNow.current(found?.tagCode ?? hit.code, found);
+      if (ok) onReader({ tone: 'ok', text: `刷到手牌 ${found?.tagCode ?? hit.code}` });
+      return ok;
     }
     if (!dispatcher && !arranger) return bad('刷手牌安排项目要「钟房派钟」或「项目安排」权限');
     let g: RoomGuestLookup;
@@ -1049,7 +1205,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         if (e.key === 'F2') return void ops.extend(sel);
         if (e.key === 'F3') return void ops.addItem(sel);
         if (e.key === 'F4') return void ops.swapTech(sel);
-        if (e.key === 'F6') return void (sel.usage ? hotel.endUsage(sel) : sel.hotel ? hotel.checkOut(sel) : ops.checkout(sel));
+        if (e.key === 'F6') return void (sel.wormhole?.stay ? leaveWormhole(worm, sel) : sel.usage ? hotel.endUsage(sel) : sel.hotel ? hotel.checkOut(sel) : ops.checkout(sel));
         if (e.key === 'F7') return void ops.move(sel);
         if (e.key === 'F8') return ops.join(sel);
         if (e.key === 'F11') return void ops.maintenance(sel);
@@ -1141,14 +1297,16 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         { key: 'F5', name: '上钟 / 下钟', on: openSessionsOf(sel).length > 0 && dispatcher, why: '房里没有待上钟、在钟上的项目' },
         {
           key: 'F6',
-          name: sel.usage ? '结束计费' : '退房',
-          on: sel.status === 'in_use' && (!!sel.usage || !!sel.hotel?.stay || (isServiceRoom(sel) && openSessionsOf(sel).length === 0)),
+          name: sel.usage ? '结束计费' : sel.wormhole ? '离开' : '退房',
+          on: sel.status === 'in_use' && (!!sel.usage || !!sel.hotel?.stay || !!sel.wormhole?.stay || (isServiceRoom(sel) && openSessionsOf(sel).length === 0)),
           why: '房里的项目都下钟了才能退房',
         },
         { key: 'F7', name: '换房', on: sel.status === 'in_use' && isServiceRoom(sel), why: '有客人的技师房才能换房' },
-        sel.kind === 'hall'
-          ? { key: 'F8', name: '安排休息', on: isServiceRoom(sel) && (sel.status === 'free' || sel.status === 'booked'), why: '空着的大厅床位才能安排休息' }
-          : { key: 'F8', name: '同房加人', on: isServiceRoom(sel) && (sel.status === 'in_use' || sel.status === 'free' || sel.status === 'booked'), why: '有位置的技师房才能加人' },
+        isPartyHost(sel)
+          ? { key: 'F8', name: '安排康美项目', on: partyOpen(sel) && (dispatcher || arranger), why: '轰趴房开单计时（登记开房的手牌）以后才能安排；要「钟房派钟」或「项目安排」权限' }
+          : sel.kind === 'hall'
+            ? { key: 'F8', name: '安排休息', on: isServiceRoom(sel) && (sel.status === 'free' || sel.status === 'booked'), why: '空着的大厅床位才能安排休息' }
+            : { key: 'F8', name: '同房加人', on: isServiceRoom(sel) && (sel.status === 'in_use' || sel.status === 'free' || sel.status === 'booked'), why: '有位置的技师房才能加人' },
         { key: 'F9', name: '排候排的技师', on: awaitingOf(sel).length > 0, why: '这间没有候排的客人' },
         sel.status === 'in_use'
           ? { key: 'F10', name: '转待清', on: isServiceRoom(sel) && !sel.usage && openSessionsOf(sel).length === 0 && dispatcher, why: '钟都做完了才能转待清（走退房、结房费）；要「钟房派钟」权限' }

@@ -262,9 +262,10 @@ describe('卡片式登记', () => {
     expect((await register('S301', { ...ok, tagCode: 'F059' })).body.error.code).toBe('TAG_NOT_IN_STORE');
     expect((await register('S301', { ...ok, sellerNo: 'nobody' })).body.error.code).toBe('SELLER_NOT_FOUND');
     expect((await register('S301', { ...ok, expectedTotal: 100 })).body.error.code).toBe('PRICE_CHANGED');
-    // 不是技师服务的房间：派对房、客房业态、茶室一类的空间都不能这样登记（休息大厅的床位福田店 FT-16 起能登记，见 tests/futian-1126.test.ts）
+    // 不是技师服务的房间：客房业态、茶室一类的空间都不能这样登记（休息大厅的床位福田店 FT-16 起能登记，见 tests/futian-1126.test.ts）；
+    // 派对房（轰趴房）店主 2026-12-16 起开了房能给房里的客人登记，没开房的说先开单计时（tests/party-room-items.test.ts）
     expect((await register('Z201', ok)).body.error.code).toBe('ROOM_NOT_SERVICE');
-    expect((await register('P201', ok)).body.error.code).toBe('ROOM_NOT_SERVICE');
+    expect((await register('P201', ok)).body.error.code).toBe('PARTY_NOT_OPEN');
     expect((await register('G301', ok)).body.error.code).toBe('ROOM_NOT_SERVICE');
     // 没上牌的技师：钟房原来的核对照样生效，整笔回滚
     const r = await api(ctx.app, ctx.owner, 'POST', '/api/admin/technicians', { techNo: '99', name: '没上牌', gender: 'female', grade: 'professional' });

@@ -71,7 +71,8 @@ function CardBody({ room, now, awaitAlert }: { room: Room; now: number; awaitAle
   }
   if (room.status === 'in_use') {
     // 需求 10：在用的写客人的手牌号（姓名在详情里看）；第二份文档需求 4：只写号（B8202），不带「手牌」两个字
-    const tags = room.guests.map((g) => g.tagCode);
+    // 轰趴房（店主 2026-12-16）开着使用单的照使用单写（开单的手牌、几人），房里做项目的客人看下一行的技师与详情
+    const tags = room.usage ? [] : room.guests.map((g) => g.tagCode);
     // 第二份文档需求 4：每位技师「S401 待上钟」「S401 已上钟 12 分钟」（钟房的数据，按上钟时刻走）
     const techs = techStatusOf(room, now);
     return (
