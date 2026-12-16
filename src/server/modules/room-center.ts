@@ -1231,16 +1231,16 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
   const read = guardAny(...ROOM_CENTER_READ);
   // 看板（回测整改 P07）：能在水吧、果吧下单的（康美部）也能取，好在「在用」的房间上点单——但只给精简的卡片（orderOnlyCard），房间历史等照旧要上面那几样
   const boardRead = guardAny(...ROOM_CENTER_READ, 'dining.orderWater', 'dining.orderFruit');
-  // 登记、续钟要挂账、派钟：与钟房派钟同一组权限；换房、退房、并房是钟房的调度；改房态（待清、清洁完成、维修、恢复）是打扫与维修；
+  // 登记、续钟要挂账、派钟：与钟房派钟同一组权限；换房、退房、撤房、并房是调度；改房态（待清、清洁完成、维修、恢复）是打扫与维修；
   // 派对房开单沿用「客房入住、退房」（与平面图、派对房看板上的开单一样）
   const post = guard('technician.dispatch', 'frontdesk.operate');
-  const dispatch = guard('technician.dispatch');
   // 「项目安排」（店主 2026-12-15，docs/CRM_ROOM_FLOW.md 第 55 节）：有钟房派钟的照旧；没有的（康美部）靠「项目安排」（room.arrange）
   const arranger = guardAny('technician.dispatch', 'room.arrange');
-  // 退房、换房（店主 2026-12-16，docs/CRM_ROOM_FLOW.md 第 60 节）：有钟房派钟的照旧；没有的（康美部）靠「房间调度」（room.dispatch）。
-  // 撤房、并房、拆并照旧只给钟房派钟
+  // 退房、换房（店主 2026-12-16，docs/CRM_ROOM_FLOW.md 第 60 节）、撤房、并房、拆并（同日「关于房间的行为都要拥有这些操作权限」，第 61 节）：
+  // 有钟房派钟的照旧；没有的（康美部）靠「房间调度」（room.dispatch）
   const turnover = guardAny('technician.dispatch', 'room.dispatch');
-  const housekeep = guard('room.housekeep');
+  // 改房态（待清、清洁完成、查房完成、维修、恢复）：客房打扫、维修，或房间调度（康美部，第 61 节；客房不在这里改）
+  const housekeep = guardAny('room.housekeep', 'room.dispatch');
   const board = (req: { actor: Actor }) => roomCenterBoard(deps, req.actor);
   const space = async (req: { params: unknown }) => {
     const { id } = parse(idParam, req.params);
@@ -1353,11 +1353,11 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
     await checkoutRoom(deps, await space(req), req.body, ctxOf(req));
     return board(req);
   });
-  app.post('/api/room-center/rooms/:id/merge', { preHandler: dispatch }, async (req) => {
+  app.post('/api/room-center/rooms/:id/merge', { preHandler: turnover }, async (req) => {
     await mergeRooms(deps, await space(req), req.body, ctxOf(req));
     return board(req);
   });
-  app.post('/api/room-center/rooms/:id/unmerge', { preHandler: dispatch }, async (req) => {
+  app.post('/api/room-center/rooms/:id/unmerge', { preHandler: turnover }, async (req) => {
     await unmergeRoom(deps, await space(req), req.body, ctxOf(req));
     return board(req);
   });
@@ -1385,8 +1385,8 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
     await settleQuietly(deps);
     return board(req);
   });
-  // 福田店整改（2026-11-26，docs/FUTIAN_1126.md）：撤房（FT-09，调度那一类）、换技师（FT-06，就是转钟：挂账那一类）、补单（FT-19，补录纸质单的权限）
-  app.post('/api/room-center/rooms/:id/revoke', { preHandler: dispatch }, async (req) => {
+  // 福田店整改（2026-11-26，docs/FUTIAN_1126.md）：撤房（FT-09，调度那一类，第 61 节起也认房间调度）、换技师（FT-06，就是转钟：挂账那一类）、补单（FT-19，补录纸质单的权限）
+  app.post('/api/room-center/rooms/:id/revoke', { preHandler: turnover }, async (req) => {
     await revokeRoom(deps, await space(req), req.body, ctxOf(req));
     return board(req);
   });
@@ -1400,15 +1400,15 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   // 「结果待确认」（8.1.16）：房间动作按编号只读查回（GET）、确认作废（POST abandon；之后原请求即使到达也整笔不做）。
-  // 只认房态中心的两类，按原业务的权限（改房态要「客房打扫、维修」，换房、退房、并房要「钟房派钟」）——只管打扫的后勤没有前台权限，
+  // 只认房态中心的两类，按原业务的权限（改房态要「客房打扫、维修」，换房、退房、撤房、并房要「钟房派钟」）——只管打扫的后勤没有前台权限，
   // 走前台的 /api/frontdesk/ops 查不了自己改房态的那一笔，所以在这里另开一个。查到的是别的业务的编号按查不到回（不给别的业务的内容）。
-  // 店主 2026-12-16：康美部靠「房间调度」退房、换房，自己那一笔也要查得回、作废得了（调度那一类认钟房派钟或房间调度其中一样）
+  // 店主 2026-12-16：康美部靠「房间调度」退房、换房、撤房、并房、改房态，自己那一笔也要查得回、作废得了（两类都认房间调度：第 60、61 节）
   const SpaceOpQuery = z.object({ type: z.enum(['space_state', 'space_dispatch'], '缺少原操作的业务类型') });
   const OpKey = z.object({ key: z.uuid('操作编号格式不正确') });
   const spaceOp = (req: { actor: Actor; params: unknown }, raw: unknown) => {
     const { key } = parse(OpKey, req.params);
     const { type } = parse(SpaceOpQuery, raw ?? {});
-    const allowed = type === 'space_dispatch' ? can(req.actor, 'technician.dispatch') || can(req.actor, 'room.dispatch') : FRONTDESK_OP_PERMISSIONS[type].every((p) => can(req.actor, p));
+    const allowed = can(req.actor, 'room.dispatch') || FRONTDESK_OP_PERMISSIONS[type].every((p) => can(req.actor, p));
     if (!allowed) throw forbidden('处理这笔要有原业务的权限，请由有权限的员工处理');
     return { key, type };
   };
