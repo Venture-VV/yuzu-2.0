@@ -149,6 +149,24 @@ describe('《台位与价格》', () => {
     expect(r.body).toMatchObject({ created: [], updated: [], newTypes: [], fees: [] });
   });
 
+  it('一行几个台位号有一个写不了：那一行整行不写（台位、收费都不写），不要它选区域', async () => {
+    // FB92 是新的、PS91 已是「合成PS」：跳过有问题的行时 FB92 不能建出来却没有台费
+    const csv = csvOf(['合成飞镖,三楼,"FB92、PS91",按时长,"10/1H，加钟/5",合成台费,', '合成桌游,三楼,ZY92,不收,,,']);
+    const p = await preview({ csv });
+    expect(p.devices.rows.map((r) => r.code)).toEqual(['ZY92']);
+    expect(p.devices.issues).toEqual([{ row: 2, message: expect.stringContaining('PS91') }]);
+    expect(p.devices.types.map((t) => t.name)).toEqual(['合成桌游']);
+    expect(p.devices.zones.map((z) => z.key)).toEqual(['合成桌游@L3']);
+    expect(p.fees).toEqual([{ row: 3, type: '合成桌游', before: '不收', after: '不收', changed: false }]);
+    const r = await write({ csv }, { zones: [{ key: '合成桌游@L3', later: true }], skipInvalid: true });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    expect(r.body).toMatchObject({ created: ['ZY92'], newTypes: ['合成桌游'], fees: [] });
+    expect(await space('FB92')).toBeUndefined();
+    const u = await rules();
+    expect(u.leisureTypes).not.toContain('合成飞镖');
+    expect(u.pricing['合成飞镖']).toBeUndefined();
+  });
+
   it('改价、改成不收照表改；只换收费项目的照原来实际收的价；店总改不了收费，店员导不出', async () => {
     const before = await rules();
     const change = csvOf(['合成台球,合成台球区,TQ91—TQ93,按时长,"49/2H，加钟/19.9/30分钟",,', '合成PS,三楼,PS91—PS92,不收,,,']);

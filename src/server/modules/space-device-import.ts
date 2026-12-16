@@ -31,7 +31,7 @@ import { parse } from '../lib/validate';
 import { erpOpAbandoned } from './erp-ops';
 import { leisurePlan, syncLeisureTables } from './leisure';
 import { readSpaceSheet } from './space-import';
-import { planTableFees, type TableFeeChange } from './table-price-sheet';
+import { planTableFees, type TableFeeChange, type TableFeePlan } from './table-price-sheet';
 import {
   ZoneChoiceInput,
   createChosenZones,
@@ -229,20 +229,39 @@ async function planDevices(db: Db, parsed: ParsedDevices, sha256: string, fileNa
 
 /**
  * 《台位与价格》：一个台位号展开成《娱乐设备》的一台，建台位照上面；收费照表算（在锁里调用时在规则设置的锁之内）。
- * 收费有问题的那一行整行不写：先核对收费，去掉这几行再算台位（区域分组、要选的区域里就没有它们）；台位那边有问题的行，它写的收费也不改
+ * 表里一行是一个整体，有问题的那一行整行不写（台位、收费都不写），区域分组、要选的区域里也没有它：
+ *   先核对收费、去掉收费有问题的行；再不带区域选择算一遍台位，一行里有一个台位号写不了（已是别的业态、房型里的房间……）的，
+ *   这一行的台位号全部去掉、问题照记；剩下的照选的区域算（导入时）
  */
 async function planTablePrices(db: Db, sheet: Sheet, fileName: string, actor: Actor, choices: ZoneChoices | undefined): Promise<DevicePlan> {
   const parsed = parseTablePriceSheet(sheet.header, sheet.rows);
   const f = await planTableFees(db, parsed.fees, await loadUsageRules(db), actor);
+  const issues: SpaceImportIssue[] = [...parsed.issues, ...f.issues];
   const bad = new Set(f.issues.map((i) => i.row));
-  const devices: DeviceRow[] = parsed.lines
-    .filter((l) => !bad.has(l.row))
-    .flatMap((l) => l.codes.map((code) => ({ row: l.row, code, type: l.type, area: l.area, floorNo: floorNumberOf(l.area), name: null, nameEn: null, note: null })));
-  const p = await planDevices(db, { rows: devices, issues: [...parsed.issues, ...f.issues] }, sheet.sha256, fileName, actor, choices, true);
+  const devicesOf = (): DeviceRow[] =>
+    parsed.lines
+      .filter((l) => !bad.has(l.row))
+      .flatMap((l) => l.codes.map((code) => ({ row: l.row, code, type: l.type, area: l.area, floorNo: floorNumberOf(l.area), name: null, nameEn: null, note: null })));
+  // 每一轮至少去掉一行，行数有限
+  for (;;) {
+    const probe = await planDevices(db, { rows: devicesOf(), issues }, sheet.sha256, fileName, actor, undefined, true);
+    const partial = new Set(probe.lines.filter((l) => probe.dropped.has(l.row)).map((l) => l.row));
+    if (partial.size === 0) {
+      if (choices === undefined) return finishTablePlan(probe, f, parsed.fees);
+      break;
+    }
+    issues.push(...probe.issues.filter((i) => partial.has(i.row) && !issues.includes(i)));
+    for (const r of partial) bad.add(r);
+  }
+  return finishTablePlan(await planDevices(db, { rows: devicesOf(), issues }, sheet.sha256, fileName, actor, choices, true), f, parsed.fees);
+}
+
+/** 《台位与价格》的计划补上收费：台位那边有问题的行，它写的收费也不改 */
+function finishTablePlan(p: DevicePlan, f: TableFeePlan, fees: readonly { type: string }[]): DevicePlan {
   p.issues.sort((a, b) => a.row - b.row);
   p.fees = f.changes.filter((x) => !p.dropped.has(x.row));
   p.notices.push(...f.notices);
-  p.feeTypes = new Set(parsed.fees.map((x) => x.type));
+  p.feeTypes = new Set(fees.map((x) => x.type));
   return p;
 }
 
