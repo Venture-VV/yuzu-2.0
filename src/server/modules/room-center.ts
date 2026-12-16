@@ -64,6 +64,7 @@ import { currentStoreId } from '../lib/store-context';
 import { idParam, parse } from '../lib/validate';
 import { monthDayTime, readBookings } from './bookings';
 import { openCleanTasks, registerCleanRoutes } from './room-clean';
+import { findGuestPendingBookings } from './room-center-bookings';
 import { loadCredits, registerCreditRoutes } from './room-credits';
 import { loadOpenReminders, registerReminderRoutes } from './room-reminders';
 import { businessDate, FRONTDESK_OP_PERMISSIONS, setTxTimeouts } from './frontdesk/common';
@@ -945,6 +946,7 @@ export function eventText(kind: RoomEventKind, d: Record<string, unknown>, tz: s
         // 房态功能优化（迁移 985）：VIP 队列、自动排的房间
         d.vip ? `VIP 队列${n('vipLevel') > 0 ? ` L${n('vipLevel')}` : ''}` : '',
         d.autoRoom ? '自动排房' : '',
+        s('bookingNo') ? `按预约 ${s('bookingNo')}` : '',
         START_TEXT(d, tz),
         s('note') ? `备注：${s('note')}` : '',
       ]);
@@ -1001,7 +1003,7 @@ export function eventText(kind: RoomEventKind, d: Record<string, unknown>, tz: s
     case 'room_fee':
       return feeEventText(d) ?? parts([`手牌 ${s('tag')} 房费 ${formatYuan(n('amount'))}`, `下钟后 ${n('freeMinutes')} 分钟内不计，计 ${n('chargedMinutes')} 分钟${d.capped ? '（封顶）' : ''}`]);
     case 'add_item':
-      return parts([`手牌 ${s('tag')} 加项目 ${s('item')}`, s('technician'), formatYuan(n('amount'))]);
+      return parts([`手牌 ${s('tag')} 加项目 ${s('item')}`, s('technician'), formatYuan(n('amount')), s('bookingNo') ? `按预约 ${s('bookingNo')}` : '']);
     case 'goods':
       return parts([`手牌 ${s('tag')} ${Array.isArray(d.items) ? (d.items as string[]).join('、') : ''}`, formatYuan(n('amount'))]);
     case 'wormhole_in':
@@ -1140,8 +1142,19 @@ const TagQuery = z.object({
 export async function lookupGuest(deps: Deps, raw: unknown): Promise<RoomGuestLookup> {
   const { tag } = parse(TagQuery, raw);
   const db = deps.sql;
-  const [v] = await db<{ id: number; zone: RoomGuestLookup['zone']; memberId: number | null; memberName: string | null; guestLabel: string; billAmount: number; checkedInAt: string }[]>`
-    SELECT v.id, v.zone, v.member_id, m.name AS member_name, v.guest_label, b.amount_cents AS bill_amount, v.checked_in_at
+  const [v] = await db<
+    {
+      id: number;
+      zone: RoomGuestLookup['zone'];
+      memberId: number | null;
+      memberName: string | null;
+      memberPhone: string | null;
+      guestLabel: string;
+      billAmount: number;
+      checkedInAt: string;
+    }[]
+  >`
+    SELECT v.id, v.zone, v.member_id, m.name AS member_name, m.phone AS member_phone, v.guest_label, b.amount_cents AS bill_amount, v.checked_in_at
     FROM visits v JOIN hand_tags t ON t.id = v.tag_id JOIN bills b ON b.id = v.bill_id LEFT JOIN members m ON m.id = v.member_id
     WHERE t.code = ${tag} AND v.status = 'open' AND t.store_id = ${currentStoreId()}`;
   if (!v) throw conflict('TAG_NOT_IN_STORE', `手牌 ${tag} 没有在店客人，请核对牌号；客人要先在发卡台接待、领手牌`);
@@ -1152,7 +1165,11 @@ export async function lookupGuest(deps: Deps, raw: unknown): Promise<RoomGuestLo
     FROM room_registrations r JOIN spaces sp ON sp.id = r.space_id WHERE r.visit_id = ${v.id} AND r.status = 'open'`;
   // 休息大厅的床位、轰趴房（店主 2026-12-16）上钟都下了的（FT-12）不算还登记着：再登记时那张自动收尾
   const reg = found && !((isLobbyBusinessType(found.businessType) || isPartyHostType(found.businessType)) && found.finished) ? found : undefined;
-  const profile = await guestProfile(db, Number(v.id), v.zone, v.memberId === null ? null : Number(v.memberId));
+  const memberId = v.memberId === null ? null : Number(v.memberId);
+  const [profile, pendingBookings] = await Promise.all([
+    guestProfile(db, Number(v.id), v.zone, memberId),
+    findGuestPendingBookings(db, { visitId: Number(v.id), tagCode: tag, memberId, memberPhone: v.memberPhone, today }),
+  ]);
   return {
     visitId: Number(v.id),
     tagCode: tag,
@@ -1163,6 +1180,7 @@ export async function lookupGuest(deps: Deps, raw: unknown): Promise<RoomGuestLo
     registeredIn: reg ? roomLabel(reg) : null,
     checkedInAt: v.checkedInAt,
     profile,
+    ...(pendingBookings.length > 0 ? { pendingBookings } : {}),
   };
 }
 

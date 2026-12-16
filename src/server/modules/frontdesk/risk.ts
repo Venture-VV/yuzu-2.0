@@ -245,15 +245,22 @@ export async function visitsToday(db: Db, memberId: number, date: string): Promi
 /** 这几位会员今天待到店的预约（本店） */
 export async function openBookings(db: Db, memberIds: number[], date: string): Promise<(RiskBooking & { memberId: number })[]> {
   if (memberIds.length === 0) return [];
-  const rows = await db<(Omit<RiskBooking, 'autoArrive'> & { memberId: number })[]>`
-    SELECT b.id, b.member_id, b.booking_no, b.kind, b.status, b.starts_at, b.note,
+  const rows = await db<(Omit<RiskBooking, 'autoArrive'> & { memberId: number; stage: string | null })[]>`
+    SELECT b.id, b.member_id, b.booking_no, b.kind, b.status, b.stage, b.starts_at, b.note,
            coalesce(i.name, sp.display_name, rt.name, '') AS what,
            CASE WHEN t.id IS NOT NULL THEN t.tech_no || ' 号 ' || t.name WHEN b.kind = 'technician' THEN '不指定' END AS technician_text
     FROM bookings b LEFT JOIN service_items i ON i.id = b.item_id LEFT JOIN technicians t ON t.id = b.technician_id
     LEFT JOIN spaces sp ON sp.id = b.space_id LEFT JOIN room_types rt ON rt.id = b.room_type_id
     WHERE b.member_id IN ${db(memberIds)} AND b.status IN ('pending', 'confirmed') AND b.business_date = ${date} AND b.store_id = ${currentStoreId()}
     ORDER BY b.starts_at, b.id`;
-  return rows.map((r) => ({ ...r, id: Number(r.id), memberId: Number(r.memberId), startsAt: new Date(r.startsAt).toISOString(), autoArrive: r.kind !== 'space' }));
+  return rows.map(({ stage, ...r }) => ({
+    ...r,
+    id: Number(r.id),
+    memberId: Number(r.memberId),
+    startsAt: new Date(r.startsAt).toISOString(),
+    // 技师预约未走完待支付 / 待接单 / 待确认前不自动到店（TB9）
+    autoArrive: r.kind !== 'space' && (stage === null || stage === 'ready'),
+  }));
 }
 
 /** 一位会员发牌前的风控结果（只读；页面预先看） */
@@ -294,7 +301,7 @@ export async function lockArrivableBookings(tx: Tx, memberIds: number[], date: s
   const rows = await tx<{ id: number; bookingNo: string; memberId: number }[]>`
     SELECT id, booking_no, member_id FROM bookings
     WHERE id IN ${tx(candidates)} AND member_id IN ${tx(memberIds)} AND business_date = ${date} AND store_id = ${currentStoreId()}
-      AND status IN ('pending', 'confirmed') AND kind <> 'space'
+      AND status IN ('pending', 'confirmed') AND kind <> 'space' AND (stage IS NULL OR stage = 'ready')
     ORDER BY id FOR UPDATE`;
   return rows.map((r) => ({ id: Number(r.id), bookingNo: r.bookingNo, memberId: Number(r.memberId) }));
 }
