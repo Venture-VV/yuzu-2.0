@@ -178,7 +178,8 @@ async function loadDishRows(db: Db, today: string, onlyIds?: number[]): Promise<
            i.price_mode, i.sale_windows, i.sale_periods, i.water_gift
     FROM service_items i JOIN kitchen_stations s ON s.id = i.station_id
     LEFT JOIN emenu_dish_specs sp ON sp.item_id = i.id LEFT JOIN emenu_dishes ed ON ed.id = sp.dish_id
-    WHERE NOT i.technician_required ${onlyIds ? db`AND i.id IN ${db(onlyIds)}` : db``}
+    -- 已清理的菜（LS17，迁移 763）哪里都不列，「已删除的菜」里也没有
+    WHERE NOT i.technician_required AND i.dish_purged_at IS NULL ${onlyIds ? db`AND i.id IN ${db(onlyIds)}` : db``}
     ORDER BY i.active DESC, i.dish_sort NULLS LAST, s.sort_order, s.id, i.sort_order, i.id`;
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.id);
@@ -351,6 +352,8 @@ export interface ItemState {
   prices: TierPrice[];
   /** 删除了（8.1.17：下架并从菜品表隐藏） */
   deleted: boolean;
+  /** 已清理（LS17，升级 763 一次清掉的「已删除的菜」）：不能恢复、上架、再改 */
+  purged: boolean;
   rev: string;
   /** 现在算在哪个点单分类（8.1.39：按后台设的小分类名单，读的时候算好） */
   slot: DiningSlot;
@@ -375,7 +378,8 @@ export async function readItems(db: Db, ids: number[]): Promise<Map<number, Item
   if (ids.length === 0) return new Map();
   const rows = await db<Omit<ItemState, 'slot'>[]>`
     SELECT i.id, i.name, i.category, i.active, i.station_id, s.name AS station_name, i.technician_required, i.dining_outlet, i.dining_group,
-           i.dish_image_id, ${pricesColumn(db, { base: true })} AS prices, ${REV(db)} AS rev, i.dish_deleted_at IS NOT NULL AS deleted
+           i.dish_image_id, ${pricesColumn(db, { base: true })} AS prices, ${REV(db)} AS rev, i.dish_deleted_at IS NOT NULL AS deleted,
+           i.dish_purged_at IS NOT NULL AS purged
     FROM service_items i LEFT JOIN kitchen_stations s ON s.id = i.station_id WHERE i.id IN ${db(ids)}`;
   const outlets = await loadDiningOutlets(db);
   return new Map(
@@ -391,6 +395,8 @@ export function assertOutlet(actor: Actor, outlet: DiningOutlet, what: string) {
 }
 
 const notDish = () => notFound('菜品不存在（或不是菜品：没挂出品档口、需要技师的项目不在这里维护）');
+/** 已清理的菜（LS17）：哪里都不列，不能恢复、上架、改；绕过页面直接调接口的也拒绝（数据库的 CHECK 再兜一层） */
+export const purgedDish = (s: Pick<ItemState, 'name'>) => notFound(`「${s.name}」已经清理掉了，不能恢复、上架或修改；要卖请新建一道菜`);
 
 // ───────────────────────── 入参 ─────────────────────────
 
@@ -599,6 +605,7 @@ async function checkFields(tx: Tx, cur: ItemState | null, f: DishFieldsData, ref
   for (const refId of refIds) {
     const r = refs.get(refId);
     if (!r) throw notFound('选的加料或套餐内容里有菜已经不存在，请刷新后重试');
+    if (r.purged) throw purgedDish(r);
     if (!isDishState(r)) throw unprocessable('DISH_REF_NOT_DISH', `「${r.name}」不是菜品（没挂出品档口，或需要技师），不能当加料、放进套餐或当可换成的菜`);
   }
   if (refIds.length) {
@@ -845,6 +852,7 @@ export async function updateDishTx(tx: Tx, ctx: OpContext, id: number, f: DishFi
   const locked = await lockItems(tx, [id, ...f.addons, ...f.combo.map((c) => c.itemId), ...swapTargetsOf(f)]);
   const cur = locked.get(id);
   if (!cur || !isDishState(cur)) throw notDish();
+  if (cur.purged) throw purgedDish(cur);
   if (opts.rev !== undefined && opts.rev !== cur.rev) throw conflict('DISH_CHANGED', `「${cur.name}」刚刚被别人改过，请刷新后再改`);
   const outlets = await loadDiningOutlets(tx);
   const from = slotOfState(cur);
@@ -924,6 +932,7 @@ export async function updateDishTx(tx: Tx, ctx: OpContext, id: number, f: DishFi
 export async function setDishActiveTx(tx: Tx, ctx: OpContext, id: number, active: boolean, opts: { rev?: string } = {}): Promise<{ name: string; changed: boolean }> {
   const cur = (await lockItems(tx, [id])).get(id);
   if (!cur || !isDishState(cur)) throw notDish();
+  if (cur.purged) throw purgedDish(cur);
   assertOutlet(ctx.actor, slotOfState(cur).outlet, `把「${cur.name}」${active ? '上架' : '下架'}`);
   if (opts.rev !== undefined && opts.rev !== cur.rev) throw changedSince(cur, active ? '上架' : '下架');
   if (cur.active === active) return { name: cur.name, changed: false };
@@ -950,6 +959,7 @@ export async function changeDishPriceTx(
 ): Promise<{ name: string; diff: ReturnType<typeof priceDiff> }> {
   const cur = (await lockItems(tx, [id])).get(id);
   if (!cur || !isDishState(cur)) throw notDish();
+  if (cur.purged) throw purgedDish(cur);
   const outlet = slotOfState(cur).outlet;
   if (!can(ctx.actor, DISH_PRICE_PERMISSION)) throw forbidden('没有「菜品管理：定价与改价」的权限');
   assertOutlet(ctx.actor, outlet, `改「${cur.name}」的价格`);
@@ -1133,6 +1143,7 @@ async function setDishesActive(deps: Deps, raw: unknown, ctx: OpContext): Promis
     for (const id of sorted) {
       const cur = locked.get(id);
       if (!cur || !isDishState(cur)) throw notDish();
+      if (cur.purged) throw purgedDish(cur);
       if (!can(ctx.actor, DISH_OUTLET_PERMISSIONS[slotOfState(cur).outlet])) denied.push(`「${cur.name}」`);
     }
     if (denied.length) throw forbidden(`没有这几道菜所在出品口的维护权限，不能批量${active ? '上架' : '下架'}：${denied.join('')}`);
@@ -1175,6 +1186,8 @@ async function setDishDeleted(deps: Deps, id: number, raw: unknown, ctx: OpConte
   const run = await runDishOp(deps, { key, opType: deleted ? 'delete' : 'restore', requestHash: hashRequest({ id, rev }), staffId: ctx.actor.id }, async (tx) => {
     const cur = (await lockItems(tx, [id])).get(id);
     if (!cur || !isDishState(cur)) throw notDish();
+    // 已清理的：再删一次照旧不动（原样重提拿回原结果在锁之前就返回了），恢复明确拒绝
+    if (cur.purged && !deleted) throw purgedDish(cur);
     assertOutlet(ctx.actor, slotOfState(cur).outlet, `${deleted ? '删除' : '恢复'}「${cur.name}」`);
     if (rev !== cur.rev) throw changedSince(cur, deleted ? '删除' : '恢复');
     if (cur.deleted === deleted) return { itemId: id, result: {} };

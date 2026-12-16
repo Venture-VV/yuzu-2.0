@@ -609,6 +609,8 @@ export type AuditAction =
   | 'dish_restored'
   // 菜品理顺第 1 批（docs/DISH_UNIFY.md 第 3 节，LS12）：要清理的菜成批删除
   | 'dishes_cleanup'
+  // 店主 2026-12-16（LS17）：升级 763 一次清掉当时「已删除的菜」，每道一条（staff_id 为空，照 918）
+  | 'dishes_purged'
   // 菜品 SKU 表（店主 2026-12-14，dish-sheet.ts）：上传一份表、退回上一份
   | 'dish_sheet_uploaded'
   | 'dish_locations_converted'
