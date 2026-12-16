@@ -497,7 +497,7 @@ export function registerPriceCatalogEditRoutes(app: FastifyInstance, deps: Deps)
     const overview = await activatePriceCatalog(deps, req.body, ctx);
     const why = (e: unknown) => (e instanceof AppError ? e.message : '服务器出错');
     // 店主 2026-12-13（TZ2、TZ12，docs/PRICE_CATALOG.md 第 15 节）：价目表只管价格——切换生效不再建房型、房间、客房房间、
-    // 休息大厅分区、餐饮包房的桌台与台位（这些在空间台账导入《房间列表》《桌台列表》《娱乐设备》）；
+    // 休息大厅分区、餐饮包房的桌台与台位（这些在「房间 → 导入导出」导入《房间列表》《台位与价格》、在「餐饮 → 桌台」导入《桌台列表》）；
     // 台位的计费照「娱乐价格」同名的那一行，只给台账里已有台位、还没设价的业态设（第 3 批 FJ49：设了价的在「房间 → 台位」改）（另起一个事务，没写成不影响已经生效的价目表）
     let leisure: LeisureSyncResult | null;
     try {

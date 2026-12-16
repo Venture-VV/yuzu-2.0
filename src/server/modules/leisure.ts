@@ -213,7 +213,7 @@ export async function syncLeisureTables(deps: Deps, ctx: OpContext, opts: { pric
   const out: LeisureSyncResult = { types: [], created: [], blocked: [], skippedAll: null };
   const plan = await leisurePlan(deps.sql);
   // pricingOnly（店主 2026-12-13，TZ2、TZ12：价目表只管价格）：不建台位，只给台账里已有在用台位的业态设台位与计费；
-  // types：只看这几种（空间台账导入《娱乐设备》以后对一遍刚导进来的业态）
+  // types：只看这几种（导入《台位与价格》以后对一遍这次新设成台位、表里没写收费的业态）
   const only = opts.types ? new Set(opts.types) : null;
   if (only) plan.rows = plan.rows.filter((r) => only.has(r.name));
   if (plan.rows.length === 0) return out;
@@ -239,7 +239,7 @@ export async function syncLeisureTables(deps: Deps, ctx: OpContext, opts: { pric
    */
   const linked = await catalogItemIds(deps.sql);
   const keepPrice = (p: UsagePricing | undefined, links = linked) => !!opts.pricingOnly && !!p && !followsCatalog(p, links);
-  const noTables = (name: string) => `台账里还没有「${name}」的台位，计费没设：在空间台账导入《娱乐设备》（设备类型写「${name}」），名字要与价目表这一行一样`;
+  const noTables = (name: string) => `台账里还没有「${name}」的台位，计费没设：在「房间 → 导入导出」导入《台位与价格》（台位类型写「${name}」），名字要与价目表这一行一样`;
   // 都已经是台位、计费一样、台数够的什么都不写
   const before = await loadUsageRules(deps.sql);
   const allCodes = plan.rows.flatMap((r) => r.codes);
@@ -319,7 +319,7 @@ export async function syncLeisureTables(deps: Deps, ctx: OpContext, opts: { pric
           if (!(cur.leisureTypes ?? []).includes(row.name)) out.types.push(row.name);
           continue;
         }
-        // 套餐（3d-4）只在「房间 → 台位」设：《娱乐设备》导入对价目表时留着
+        // 套餐（3d-4）只在「房间 → 台位」设：导入以后对价目表时留着
         const packages = was?.packages?.length ? { packages: was.packages, ...(was.packageOnly ? { packageOnly: true } : {}) } : {};
         next.pricing[row.name] = {
           feeItemId: row.itemId,

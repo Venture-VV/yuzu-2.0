@@ -101,7 +101,7 @@ function storeRows(entries: PriceCatalogEntry[], linked: readonly StoreLinkedRow
 
 /**
  * 《价目表 1119》的四列：类型、数量、价格、备注。以前导入时记下的设备号写在备注最后（「设备号：PS01-PS03 PS05-PS13」），
- * 导回去照样认（parse.ts 的 deviceCodesOf）；台位不再按它建（TZ2），在空间台账导入《娱乐设备》
+ * 导回去照样认（parse.ts 的 deviceCodesOf）；台位不再按它建（TZ2），在「房间 → 导入导出」导入《台位与价格》
  */
 function entertainmentRows(entries: PriceCatalogEntry[]): Cell[][] {
   return live(entries, 'entertainment').map((e) => {
