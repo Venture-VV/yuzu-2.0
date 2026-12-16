@@ -12,7 +12,8 @@ import { isPartyHost, isServiceRoom, noHostBlocks, noHostText, openable, opensLi
 import { leisureChoices, leisureTagRoute, wormholeGenderOf } from '../src/client/features/frontline/roomDeskTableLike';
 import { roomOrderTarget } from '../src/client/features/frontline/roomOutlets';
 
-type Opts = { key?: string; status?: RoomCard['status']; usageTag?: string; stayTag?: string; wormhole?: boolean; department?: RoomCard['department']; guests?: string[] };
+/** statusOnly：康美部的账户看到的卡片（FT-13）——使用单不给（usage 为 null），只有 usageOpen 说开着 */
+type Opts = { key?: string; status?: RoomCard['status']; usageTag?: string; stayTag?: string; wormhole?: boolean; department?: RoomCard['department']; guests?: string[]; statusOnly?: boolean };
 const card = (kind: RoomCard['kind'], businessType: string, o: Opts = {}) =>
   ({
     key: o.key ?? `s-${businessType}`,
@@ -23,7 +24,8 @@ const card = (kind: RoomCard['kind'], businessType: string, o: Opts = {}) =>
     businessType,
     department: o.department ?? 'leisure',
     status: o.status ?? (o.usageTag || o.stayTag ? 'in_use' : 'free'),
-    usage: o.usageTag ? { visitId: 900, tagCode: o.usageTag } : null,
+    usage: o.usageTag && !o.statusOnly ? { visitId: 900, tagCode: o.usageTag } : null,
+    usageOpen: !!o.usageTag,
     wormhole: o.wormhole || o.stayTag ? { stay: o.stayTag ? { id: 1, tagCode: o.stayTag, gender: 'male', fee: 0, openedAt: '' } : null } : null,
     guests: (o.guests ?? []).map((t, i) => ({ visitId: 100 + i, tagCode: t })),
     hotel: null,
@@ -64,6 +66,13 @@ test('房间页上轰趴房的键（noHostBlocks）：开房以后康美那一�
     expect(partyOpen(party)).toBe(true);
     expect(partyOpen(card('party', '轰趴房'))).toBe(false);
     expect(partyOpen(card('party', '电竞房', { usageTag: 'A002' }))).toBe(false);
+  });
+  await step('康美部只看房态（卡片上没有使用单，Codex 审查 #683）：照样认得开着的轰趴房，选中它刷手牌就是安排康美项目', () => {
+    const kmParty = card('party', '轰趴房', { usageTag: 'A001', statusOnly: true });
+    expect(kmParty.usage).toBeNull();
+    expect(partyOpen(kmParty)).toBe(true);
+    expect(leisureTagRoute([kmParty], kmParty, 'B009')).toEqual({ kind: 'items', room: kmParty });
+    expect(leisureChoices([kmParty], null)).toEqual([{ room: kmParty, act: 'items' }]);
   });
 });
 

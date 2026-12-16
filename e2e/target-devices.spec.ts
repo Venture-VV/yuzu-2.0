@@ -941,6 +941,7 @@ const rcRoom = (spaceId: number, code: string, categoryKey: string, kind: RoomCa
   version: 1,
   guests: [],
   usage: null,
+  usageOpen: false,
   usagePriced: kind === 'party',
   hotel: null,
   maintenance: null,

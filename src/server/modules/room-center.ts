@@ -536,6 +536,8 @@ function orderOnlyCard(r: RoomCard): RoomCard {
     version: 0,
     guests: [],
     usage: null,
+    // 开没开着照给（看板上本来就有「在用」，不带手牌与金额）：康美部靠它认得开着的轰趴房（第 59 节）
+    usageOpen: r.usageOpen,
     usagePriced: false,
     hotel: null,
     maintenance: null,
@@ -757,6 +759,7 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
       version: f.state?.version ?? 0,
       guests,
       usage,
+      usageOpen: f.usageOpen,
       usagePriced: usageOf.get(id)?.priced ?? false,
       hotel: null,
       maintenance: f.state?.maintenance
@@ -832,6 +835,7 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
       version: 0,
       guests: [],
       usage: null,
+      usageOpen: false,
       usagePriced: false,
       hotel: showGuests ? r : r.stay ? { ...r, stay: { ...r.stay, memberName: null, guestLabel: '', memberId: null } } : r,
       maintenance: null,

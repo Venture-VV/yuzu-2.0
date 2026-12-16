@@ -861,9 +861,9 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
       // 店主 2026-12-16（第 59 节）：虫洞、电竞房跟台位一样，开着的回车就是结束；开着的轰趴房说能做什么
       if (sel.wormhole?.stay) return leisure.leave(sel);
       if (sel.usage && opensLikeTable(sel)) return hotel.endUsage(sel);
-      if (sel.usage && isPartyHost(sel))
+      if (partyOpen(sel))
         return no(
-          `${roomName(sel)}开着（开房的手牌 ${sel.usage.tagCode}）`,
+          `${roomName(sel)}开着${sel.usage ? `（开房的手牌 ${sel.usage.tagCode}）` : ''}`,
           keyed('给房里的客人安排康美项目：按 F8 或刷他的手牌；点单输 dd；结束按 F6', '安排康美项目点「安排康美项目」；点单点「点单」；结束点「结束计费」'),
         );
       if (sel.usage) return no(`${roomName(sel)}在开单计时`, keyed('结束按 F6；开错了输 cf 撤单', '结束点「结束计费」；开错了点「撤单」'));

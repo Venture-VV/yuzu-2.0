@@ -132,8 +132,8 @@ export const TECH_ONLY_KEYS: ReadonlySet<string> = new Set(['F2', 'F3', 'F4', 'h
  * 开单计时以后能给房里的客人安排康美项目（与服务端 partyHostsItems 同一条）；不参加自动排房、排队等房、项目安排
  */
 export const isPartyHost = (r: Pick<RoomCard, 'spaceId' | 'kind' | 'businessType'> & { wormhole?: unknown }) => r.spaceId !== null && partyHostsItems(r.kind, r.businessType, !!r.wormhole);
-/** 开着的轰趴房（使用单在计时）：这时才能给房里的客人安排项目 */
-export const partyOpen = (r: RoomCard) => isPartyHost(r) && !!r.usage;
+/** 开着的轰趴房（使用单在计时）：这时才能给房里的客人安排项目。康美部的账户只看房态、usage 是 null，看 usageOpen（Codex 审查 #683） */
+export const partyOpen = (r: Pick<RoomCard, 'spaceId' | 'kind' | 'businessType' | 'usage' | 'usageOpen'> & { wormhole?: unknown }) => isPartyHost(r) && (!!r.usage || r.usageOpen);
 /** 轰趴房还没开单计时的那一句（与服务端 PARTY_NOT_OPEN 同一句） */
 export const partyNotOpen = (r: Pick<RoomCard, 'code' | 'name'>) => partyNotOpenText(roomName(r));
 /** 轰趴房上照旧不用的康美键：换房（只在技师房之间换，服务端 MOVE_NOT_SERVICE）、补单（服务端拒绝，到发卡台补录） */
@@ -436,7 +436,7 @@ export const stateHintOf = (r: RoomCard): string =>
                   ? '再刷这张手牌、回车或按 F6 离开'
                   : r.usage && opensLikeTable(r)
                     ? '再刷开台的手牌、回车或按 F6 结束；开错了输 cf 撤单'
-                    : r.usage && isPartyHost(r)
+                    : partyOpen(r)
                       ? 'F8 或刷客人的手牌安排康美项目，dd 点单，F6 结束计费，开错了输 cf 撤单'
                       : r.usage
                         ? '结束计费按 F6，开错了输 cf 撤单'

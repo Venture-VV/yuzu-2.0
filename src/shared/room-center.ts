@@ -340,6 +340,11 @@ export interface RoomCard {
   guests: RoomGuestView[];
   /** 派对房等开着的使用单 */
   usage: UsageDetail | null;
+  /**
+   * 开着使用单（Codex 审查 #683）：只看房态、只为点单来看的账户 usage 给 null（不给客人、金额），
+   * 靠这一项认得开着的轰趴房（店主 2026-12-16 第 59 节：开了房才能给房里的客人安排康美项目）
+   */
+  usageOpen: boolean;
   /** 这个业态设了计费（派对房等；没设的结束不收房费） */
   usagePriced: boolean;
   /** 客房：房态看板上的那一间（入住、入住单、改房态的对话框直接用它） */

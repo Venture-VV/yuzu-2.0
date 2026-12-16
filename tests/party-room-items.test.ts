@@ -12,10 +12,13 @@ import type { RoomCenterRules } from '../src/shared/room-center-rules';
 import type { SpaceLedger } from '../src/shared/spaces';
 import type { UsageRules } from '../src/shared/usages';
 import { cashierRoomFees } from '../src/server/modules/room-center-fees';
-import { currentGuestOfSpace } from '../src/server/modules/room-state';
-import { api, setup, type TestContext } from './helpers';
+import { currentGuestOfSpace, isPartySpace, leftPartyRegSql } from '../src/server/modules/room-state';
+import { createStaff } from '../src/server/modules/staff';
+import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
+/** 康美部的账户（只看房态，FT-13） */
+let km = '';
 let foot = 0;
 let feeItem = 0;
 const tech: Record<string, number> = {};
@@ -95,7 +98,17 @@ beforeAll(async () => {
   for (const no of Object.keys(tech)) expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/technicians/${tech[no]}/state`, { action: 'sign_in' })).status).toBe(200);
   // 开房即上钟（到房核对另见 room-center-v8237.test.ts）；核定人数照默认开着
   await rules({ tagCheck: false });
+  await createStaff(ctx.sql, { username: 'pkm', displayName: '康美小吴', role: 'backoffice', duties: ['kangmei'], password: PASSWORD, mustChangePassword: false });
+  km = await login(ctx.app, 'pkm');
 });
+/** 这间房里还算在房里的登记（点单「只填房号」、选客人核对用的同一个条件） */
+const inRoomRegs = async (code: string) => {
+  const party = await isPartySpace(ctx.sql, spaceId[code]!);
+  const rows = await ctx.sql<{ visitId: number }[]>`
+    SELECT r.visit_id FROM room_registrations r
+    WHERE r.space_id = ${spaceId[code]!} AND r.status = 'open' ${party ? ctx.sql`AND NOT ${leftPartyRegSql(ctx.sql)}` : ctx.sql``} ORDER BY r.id`;
+  return rows.map((r) => Number(r.visitId));
+};
 afterAll(async () => ctx.close());
 
 test('轰趴房：先开房，开了房才安排康美项目（店主 2026-12-16）', async ({ step }) => {
@@ -120,6 +133,12 @@ test('轰趴房：先开房，开了房才安排康美项目（店主 2026-12-16
     expect(p).toMatchObject({ status: 'in_use', guestText: `手牌 ${opener.tagCode} · 4 人`, amount: null });
     expect(p.usage).toMatchObject({ tagCode: opener.tagCode, status: 'open' });
     expect(p.guests.map((g) => g.tagCode).sort()).toEqual([b.tagCode, c.tagCode].sort());
+  });
+  await step('康美部只看房态：卡片不给使用单（手牌、金额），但看得出这间轰趴房开着（Codex 审查 #683：不然 F8 安排康美项目按不了）', async () => {
+    const kb = (await api(ctx.app, km, 'GET', '/api/room-center')).body as RoomCenterBoard;
+    expect(kb.statusOnly).toBe(true);
+    expect(kb.rooms.find((r) => r.code === 'P201')).toMatchObject({ status: 'in_use', usage: null, usageOpen: true, amount: null });
+    expect(kb.rooms.find((r) => r.code === 'S201')).toMatchObject({ usageOpen: false });
   });
   await step('点单挂开房的手牌（餐饮「只填房号」、房里点水吧果吧同一个口径）：有人登记了项目也不改挂', async () => {
     expect(await currentGuestOfSpace(ctx.sql, spaceId.P201!)).toEqual({ visitId: opener.visitId, tagNo: opener.tagCode, memberId: null });
@@ -148,6 +167,12 @@ test('轰趴房：先开房，开了房才安排康美项目（店主 2026-12-16
     const end = await api(ctx.app, ctx.clerk, 'POST', `/api/usages/${p.usage!.id}/end`, { clientKey: randomUUID() });
     expect(end.status, JSON.stringify(end.body)).toBe(200);
     expect((await room('P201')).status).toBe('in_use');
+    expect((await room('P201')).usageOpen).toBe(false);
+    // 下了钟的 c 登记单还开着（另登记、结账时才收尾），但已经不在房里：「只填房号」的点单挂还在做的 b，不挂 c（Codex 审查 #683）
+    const [cReg] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM room_registrations WHERE visit_id = ${c.visitId} AND status = 'open'`;
+    expect(cReg!.n).toBe(1);
+    expect(await inRoomRegs('P201')).toEqual([b.visitId]);
+    expect(await currentGuestOfSpace(ctx.sql, spaceId.P201!)).toMatchObject({ visitId: b.visitId });
     for (const s of await sessionsOf('P201', b.visitId)) if (s.status !== 'done') expect((await finish(s.id)).status).toBe(200);
     expect((await room('P201')).status).toBe('dirty');
   });

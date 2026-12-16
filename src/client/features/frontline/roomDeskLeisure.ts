@@ -117,7 +117,8 @@ export function leisureDesk(c: LeisureCtx) {
         prompt: `开哪一间？回车开第一间${list.length > 1 ? '，或按数字键选' : ''}；敲房号也行`,
         options: list.map((x) => ({
           label: roomName(x.room),
-          sub: x.act === 'items' ? `轰趴房开着（手牌 ${x.room.usage?.tagCode ?? ''}）：安排康美项目` : x.room.status === 'booked' ? '已预订' : x.room.wormhole ? '虫洞 · 空闲' : '空闲',
+          sub:
+            x.act === 'items' ? `轰趴房开着${x.room.usage ? `（手牌 ${x.room.usage.tagCode}）` : ''}：安排康美项目` : x.room.status === 'booked' ? '已预订' : x.room.wormhole ? '虫洞 · 空闲' : '空闲',
           value: x.room.key,
         })),
         placeholder: '回车开第一间，或敲房号',
