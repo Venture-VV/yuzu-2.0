@@ -24,6 +24,7 @@ import { AppError, badRequest } from '../lib/errors';
 import { currentStoreId } from '../lib/store-context';
 import { parse, positiveCents } from '../lib/validate';
 import { businessDate, derivedKey, hashRequest, lockVisits, runIdempotent, saveKey } from './frontdesk';
+import { lockBookingsForRoomTx } from './room-center-bookings';
 import { finishRegister, openRooms, prepareRegister, RegisterInput, registerAwaiting, type RegisterPlan } from './room-center-ops';
 
 const BatchRow = z.object({
@@ -34,9 +35,11 @@ const BatchRow = z.object({
   quantity: z.number('请填写钟数').int('钟数要是整数').min(1, '钟数至少为 1').max(9, '一次最多 9 个钟').default(1),
   /** 候排的行不带 */
   technicianId: z.number('请选择技师').int().positive('请选择技师').optional(),
-  callType: z.enum(CALL_TYPES, '上钟方式应为点钟或轮钟'),
+  callType: z.enum(CALL_TYPES, '上钟方式应为轮钟、点钟或扩钟'),
   /** 店主 2026-12-10：轮钟没人空时先开房候排（钟房补排技师）；不带时与以前的请求一样（摘要不变） */
   awaitTech: z.boolean().optional(),
+  /** 店主 2026-12-16：关联的技师预约（已到店或待使用）；不带时与以前的请求一样（摘要不变） */
+  bookingId: z.number('预约编号不正确').int().positive().optional(),
   overnight: z.boolean().default(false),
   /** 店主 2026-12-12：进的是有人在用、还没满的多人间，页面上确认过同房加人；不带时与以前的请求一样（摘要不变） */
   join: z.boolean().optional(),
@@ -73,6 +76,7 @@ type Row = { spaceId: number; input: z.infer<typeof RegisterInput>; key: string;
 async function parseRows(batch: z.infer<typeof BatchRegisterInput>): Promise<Row[]> {
   const rows: Row[] = [];
   const seen = new Map<string, number>();
+  const seenBookings = new Map<number, number>();
   for (const [i, raw] of batch.rows.entries()) {
     rows.push(
       await atRow(i, () => {
@@ -81,6 +85,11 @@ async function parseRows(batch: z.infer<typeof BatchRegisterInput>): Promise<Row
         const dup = seen.get(tag);
         if (dup !== undefined) throw badRequest(`手牌 ${tag} 和第 ${dup + 1} 位重复：一位客人一列`, { field: 'tagCode' });
         seen.set(tag, i);
+        if (r.bookingId !== undefined) {
+          const dupB = seenBookings.get(r.bookingId);
+          if (dupB !== undefined) throw badRequest(`同一张技师预约和第 ${dupB + 1} 位重复：一张预约只能派一钟`, { field: 'bookingId' });
+          seenBookings.set(r.bookingId, i);
+        }
         const key = derivedKey(batch.clientKey, `room-batch:${i}`);
         const { spaceId, sellerNo: own, ...rest } = r;
         // 这一位自己填的开单员（空的当没填）进这一行的摘要；没填的行摘要与以前一样
@@ -136,6 +145,11 @@ export async function registerBatch(deps: Deps, raw: unknown, ctx: OpContext): P
   await runIdempotent(deps, { key, opType: 'bill_post', requestHash }, async (tx) => {
     const at = ctx.at ?? new Date();
     const today = await businessDate(tx, deps, at);
+    // 加锁顺序：若这一批有关联的技师预约，在锁房态行之前先按 id 升序锁住 bookings 行
+    const lockedBookings = await lockBookingsForRoomTx(
+      tx,
+      rows.map((r) => r.input.bookingId),
+    );
     const opened = await openRooms(tx, today, [...new Set(rows.map((r) => r.spaceId))]);
     await lockOpenRegistrations(
       tx,
@@ -160,7 +174,7 @@ export async function registerBatch(deps: Deps, raw: unknown, ctx: OpContext): P
       await atRow(i, () =>
         r.input.awaitTech
           ? registerAwaiting(tx, { input: p.input, key: r.key, requestHash: r.requestHash, x: p.x, spaceId: p.spaceId, visitId: p.visitId, seller: p.seller, at, today, ctx, rules: p.rules })
-          : finishRegister(tx, deps, p, { key: r.key, requestHash: r.requestHash, at, today, ctx }),
+          : finishRegister(tx, deps, p, { key: r.key, requestHash: r.requestHash, at, today, ctx, lockedBookings }),
       );
     }
     await saveKey(tx, key, 'bill_post', requestHash, plans[0]!.visitId, ctx.actor.id);

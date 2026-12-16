@@ -140,6 +140,7 @@ async function readBookingRows(db: Db, where: { id?: number; date?: string; memb
            b.space_id, sp.code AS space_code, sp.display_name AS space_name, b.room_type_id, rt.name AS room_type_name,
            b.starts_at, b.ends_at, b.hold_until, b.note, b.business_date::text AS business_date, st.display_name AS created_by_name, b.created_at,
            b.confirmed_at, b.arrived_at, ht.code AS arrival_tag_code, b.arrival_ref, b.cancelled_at, b.cancel_reason, b.no_show_at, b.version, b.tag_code,
+           b.booking_type, b.item_tier, b.stage,
            (SELECT s.session_no FROM technician_sessions s WHERE s.booking_id = b.id AND s.status IN ('waiting', 'serving', 'done') ORDER BY s.id DESC LIMIT 1) AS session_no,
            (SELECT rs.stay_no FROM room_stays rs WHERE rs.booking_id = b.id AND rs.status <> 'cancelled' ORDER BY rs.id DESC LIMIT 1) AS stay_no,
            (SELECT h2.code FROM visits v2 JOIN hand_tags h2 ON h2.id = v2.tag_id WHERE b.member_id IS NOT NULL AND v2.member_id = b.member_id AND v2.status = 'open' LIMIT 1) AS member_open_tag
@@ -153,8 +154,9 @@ async function readBookingRows(db: Db, where: { id?: number; date?: string; memb
       -- 前台看板、单张预约只看当前门店（8.0.22）；小程序「我的预约」按会员看全部门店
       AND ${where.memberId !== undefined ? db`true` : db`b.store_id = ${currentStoreId()}`}
     ORDER BY b.starts_at, b.id`;
-  return rows.map(({ techNo, techName, sessionNo, stayNo, ...r }) => ({
+  return rows.map(({ techNo, techName, sessionNo, stayNo, bookingType, itemTier, stage, ...r }) => ({
     ...r,
+    ...(r.kind === 'technician' ? { bookingType, itemTier: itemTier ?? null, stage: stage ?? null } : {}),
     techNo,
     service:
       r.kind === 'technician' && sessionNo

@@ -24,7 +24,6 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Navigate, useNavigate, useSearchParams } from 'react-router';
 import { Brush, Search } from 'lucide-react';
 import { itemDurationText } from '@shared/catalog';
-import type { BookingDetail } from '@shared/bookings';
 import type { ClockroomBoard } from '@shared/clockroom';
 import type { ServiceItem } from '@shared/types';
 import { formatYuan } from '@shared/money';
@@ -75,7 +74,8 @@ import { DEPARTMENT_LABELS, RoomFilterBars, useRoomFilters } from './RoomDeskFil
 import type { RoomDepartment } from '@shared/room-center-rules';
 import { OpErrorNotice } from './roomDeskConflicts';
 import { GuestProfileBox } from './roomDeskGuest';
-import { bookingProblem, parseDateRange, parseResume, resumeRoomOf, roomsByGuestName, tabElsewhere, type ResumeAt } from './roomDeskMerge';
+import { parseDateRange, parseResume, resumeRoomOf, roomsByGuestName, tabElsewhere, type ResumeAt } from './roomDeskMerge';
+import { invalidateBookingQueries, openTechBookingInDesk, OrderBookingBanner, useRoomBookingParam } from './roomDeskBooking';
 import { useHotelOps } from './roomDeskHotel';
 import { useRoomOps } from './roomDeskOps';
 import { useDesk1211 } from './roomDesk1211';
@@ -276,35 +276,21 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     refresh,
     cleared: () => setText(''),
     focusInput: () => autoFocusField(inputRef.current),
+    onBookingUsed: () => invalidateBookingQueries(qc),
   });
   const { order, setOrder, item, op, waitOp } = arrange;
 
-  // 按预约入住（R-20，照旧版房态）：预约页「去开房」带 ?booking=；认过就从地址上去掉（筛选写回地址时），到第一个客房页签、标出同房型的空房
+  // 按预约入住（客房 R-20）或按技师预约选房派钟（店主 2026-12-16）：认过 ?booking= 就从地址上去掉
   const qc = useQueryClient();
-  const bookingSig = params.get('booking');
-  const [bookingId, setBookingId] = useState<number | null>(null);
-  const [forBooking, setForBooking] = useState<BookingDetail | null>(null);
-  useEffect(() => {
-    const n = Number(bookingSig);
-    if (bookingSig && Number.isSafeInteger(n) && n > 0) setBookingId(n);
-  }, [bookingSig]);
-  const bookingQ = useQuery({ queryKey: ['bookings', 'one', bookingId], queryFn: () => api.get<BookingDetail>(`/api/bookings/${bookingId}`), enabled: bookingId !== null, retry: false });
-  useEffect(() => {
-    if (bookingId === null) return;
-    if (bookingQ.error) {
-      setBookingId(null);
-      return fail('预约没取到', bookingQ.error);
-    }
-    const bk = bookingQ.data;
-    if (!bk || bk.id !== bookingId || !board) return;
-    setBookingId(null);
-    const why = bookingProblem(bk);
-    if (why) return toast({ tone: bk.service ? 'info' : 'error', title: why });
-    setForBooking(bk);
-    f.goHotel();
-    no(`预约 ${bk.bookingNo} 到店`, '选中一间空闲的客房回车入住（同房型的空房已标出）');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookingId, bookingQ.data, bookingQ.error, board]);
+  const { forBooking, setForBooking } = useRoomBookingParam({
+    bookingSig: params.get('booking'),
+    boardReady: !!board,
+    onHotelBooking: (bk) => (f.goHotel(), no(`预约 ${bk.bookingNo} 到店`, '选中一间空闲的客房回车入住（同房型的空房已标出）')),
+    onTechBooking: (bk, guest) =>
+      openTechBookingInDesk({ bk, guest, rooms, sel, canHost, setSelKey, no, apply: (b, g, rk) => arrange.applyBooking(b, newOrder(g, rk)), refetchClock: () => void clock.refetch() }),
+    onError: fail,
+    onToast: (tone, title, body) => toast({ tone, title, body }),
+  });
   const hotel = useHotelOps(sel, {
     kit,
     staffName: session.staff.displayName,
@@ -1321,7 +1307,18 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
               at={arrange.at}
               rows={arrange.rows}
               visitId={order.guest.visitId}
-              guest={<GuestProfileBox guest={order.guest} showMoney={showMoney} />}
+              guest={
+                <>
+                  <GuestProfileBox guest={order.guest} showMoney={showMoney} />
+                  <OrderBookingBanner
+                    bookings={order.guest.pendingBookings ?? []}
+                    active={order.booking}
+                    callType={order.call}
+                    onApply={(bk) => arrange.applyBooking(bk)}
+                    onClear={arrange.clearBooking}
+                  />
+                </>
+              }
               nightSlip={arrange.slip && <NightSlipDraft photos={arrange.slip.photos} onChange={arrange.slip.set} onBusyChange={arrange.slip.busy} testId="room-order-slip" />}
               note="一次登记一个项目；一次几个项目、排在后面做的暂未开放，要别的项目派完以后再加。"
             >
