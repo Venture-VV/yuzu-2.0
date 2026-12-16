@@ -104,8 +104,9 @@ export type StaffMpEntryKey =
   | 'canteenHubLocked'
   | 'patrolHub'
   | 'patrolHubLocked'
-  /** 技师手机端模块（员工小程序 1.18.0，docs/TECH_MOBILE.md）：保健部技师、审批与管理岗位打开，其余部门给 Locked 格子写清楚 */
+  /** 技师模块（员工小程序 1.18.0，docs/TECH_MOBILE.md；2026-12-16 更名为「技师」，仅保健部管理/员工与高级管理者可见，其他部门隐藏图标不再下发 techMobileHubLocked） */
   | 'techMobileHub'
+  /** @deprecated 2026-12-16 起非保健部与非高级管理者隐藏「技师」图标，服务端不再下发该键，保留仅兼容历史类型 */
   | 'techMobileHubLocked'
   /** 差评公示模块（员工小程序 1.19.0，docs/CS_REVIEWS.md）：应用开关开启时全店员工可见，涉及部门负责人实时接收并回复整改 */
   | 'csReviewsHub'

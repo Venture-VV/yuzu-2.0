@@ -1,5 +1,5 @@
 <view class="page {{large ? 'large-text' : ''}}">
-  <nav-bar title="技师手机端" />
+  <nav-bar title="技师" />
 
   <view wx:if="{{pageState === 'locked'}}" class="gutter">
     <view class="notice info section">{{lockedText}}</view>

@@ -3,6 +3,8 @@
 //   · 一人一机本机标识持久生成与脱敏、早/晚班护眼屏幕亮度策略
 //   · 提成规则摘要、金额展示与日期偏移纯函数
 
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { installFakeWx } from './fake-wx';
 import { clearToken, saveToken, setRelogin, setRetryDelayForTest } from '../src/utils/api';
@@ -39,19 +41,33 @@ beforeEach(() => {
   resetDeviceKeyCacheForTest();
 });
 
-describe('工作台功能模块：技师手机端入口', () => {
-  it('在「功能模块」组下展示，开放与锁定状态均保留格子且可按关键词搜索', () => {
+describe('工作台功能模块：技师入口', () => {
+  it('在「功能模块」组下展示为「技师」，支持关键词搜索，无权限键（含旧 Locked）不展示格子', () => {
     const openGroups = entryGroups(['canteenHub', 'patrolHub', 'techMobileHub']);
     const mod = openGroups.find((g) => g.group === 'modules')!;
     expect(mod.label).toBe('功能模块');
     expect(mod.entries.map((e) => e.key)).toEqual(['canteenHub', 'patrolHub', 'techMobileHub']);
-    expect(mod.entries[2]).toMatchObject({ label: '技师手机端', icon: 'techMobile', page: '/pages/tech-mobile/index' });
+    expect(mod.entries[2]).toMatchObject({ label: '技师', icon: 'techMobile', page: '/pages/tech-mobile/index' });
     expect(techMobileEntryOpen(['techMobileHub'])).toBe(true);
     expect(techMobileEntryOpen(['techMobileHubLocked'])).toBe(false);
+    expect(techMobileEntryOpen([])).toBe(false);
 
-    const lockedGroups = entryGroups(['techMobileHubLocked'], '换机');
-    expect(lockedGroups.flatMap((g) => g.entries.map((e) => e.key))).toEqual(['techMobileHubLocked']);
+    // 非保健部与非高级管理者不展示锁定格子（图标完全隐藏）
+    expect(entryGroups(['techMobileHubLocked'])).toEqual([]);
+    expect(entryGroups(['techMobileHubLocked'], '技师')).toEqual([]);
+    expect(entryGroups(['techMobileHub'], '技师').flatMap((g) => g.entries.map((e) => e.key))).toEqual(['techMobileHub']);
     expect(entryGroups(['techMobileHub'], '提成').flatMap((g) => g.entries.map((e) => e.key))).toEqual(['techMobileHub']);
+  });
+
+  it('技师（B2）与差评公示（A2）图标均为 96×96 RGBA 透明底 PNG', () => {
+    for (const file of ['techMobile.png', 'csReviews.png']) {
+      const buf = readFileSync(join(__dirname, '..', 'src', 'assets', 'icons', file));
+      // PNG 魔数 + IHDR 宽高 96×96 + 色彩类型 6（RGBA）
+      expect(buf.subarray(0, 8).toString('hex'), file).toBe('89504e470d0a1a0a');
+      expect(buf.readUInt32BE(16), `${file} width`).toBe(96);
+      expect(buf.readUInt32BE(20), `${file} height`).toBe(96);
+      expect(buf[25], `${file} colorType=RGBA`).toBe(6);
+    }
   });
 });
 

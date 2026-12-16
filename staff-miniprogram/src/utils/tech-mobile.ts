@@ -20,7 +20,7 @@ import { yuan } from './money';
 import type { PendingOp } from './pending';
 import { uuid } from './uuid';
 
-export const TECH_MOBILE_LOCKED_TEXT = '技师手机端面向保健部技师及相关审批管理岗位开放。如需开通使用，请联系保健部负责人或人事在 WCP「岗位权限」中调整岗位与权限。';
+export const TECH_MOBILE_LOCKED_TEXT = '「技师」功能仅面向保健部管理与员工及高级管理者开放。如需开通使用，请联系保健部负责人或人事在 WCP「岗位权限」中调整岗位与权限。';
 
 export const DECLINE_REASON_CHIPS = ['身体不适，暂不能上钟', '与现有排钟冲突', '该项目非本人服务范围', '客人要求更换技师', '其他原因'] as const;
 
