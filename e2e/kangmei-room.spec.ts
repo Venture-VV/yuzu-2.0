@@ -3,7 +3,8 @@
 //   ② 店主 2026-12-16（第 58 节）：康美养生里就地开这一单，不跳项目安排——选中空房敲手牌，这一单就在右边打开、房间是这间（没有 VIP 队列）；
 //      Esc 退掉；再点这间房的「开房」问手牌，项目 → #工号点钟 → 回车出单（照项目安排一位出），开单员记这个康美部账号；
 //   ③ 有客人的房间点「点单」：到点单页，桌号默认这间房；点水吧的饮品下单，记成这间房的点单，回到康美养生，卡片的点单数加一；
-//   ④ 店主 2026-12-16（第 60 节）：钟做完了，康美部在康美养生点「退房」——预览只写手牌与房费（没有账上多少），确认以后房间转待清。
+//   ④ 店主 2026-12-16（第 60 节）：钟做完了，康美部在康美养生点「退房」——预览只写手牌与房费（没有账上多少），确认以后房间转待清；
+//   ⑤ 同日（第 61 节）：康美部自己点「清洁完成」（先待查的再点「查房完成」），房间回到空闲。
 // 店主（接口）准备专用的技师房（三层 Q398，SPA）、项目、技师、水吧饮品，发一张牌、派一个钟把客人放进这间房；新建一个康美部员工账号（每次一个新手机号）。
 // 依赖演示数据（店主 linlan，密码 yuzu2026；仅独立演示库）。会写数据，只在门店电脑跑一次；走完撤掉钟、点单与来访，房间收拾成空闲。
 import { randomUUID } from 'node:crypto';
@@ -153,7 +154,10 @@ async function typeEnter(page: Page, text: string) {
 test.describe('康美部开房、在房间里点单（店主 2026-12-15）', () => {
   test.setTimeout(180_000);
 
-  test('侧栏只有康美养生、项目安排；在康美养生敲手牌、点空房「开房」就地开单；房间里「点单」到点单页，桌号是这间房，水吧下单记进这间房；下了钟自己退房', async ({ page: owner, browser }, info) => {
+  test('侧栏只有康美养生、项目安排；在康美养生敲手牌、点空房「开房」就地开单；房间里「点单」到点单页，桌号是这间房，水吧下单记进这间房；下了钟自己退房、清洁完成', async ({
+    page: owner,
+    browser,
+  }, info) => {
     test.skip(info.project.name !== '门店电脑', '会建账号、派钟、点单，只在门店电脑跑一次');
     await login(owner, 'linlan');
     const { spaceId, drinkId } = await prepare(owner);
@@ -234,6 +238,18 @@ test.describe('康美部开房、在房间里点单（店主 2026-12-15）', () 
       await page.keyboard.press('Enter');
       await expect(page.getByTestId('room-recent')).toContainText('退房，转待清', { timeout: 30_000 });
       await expect.poll(async () => (await cardOf(owner, spaceId)).status).toBe('dirty');
+
+      // ⑤ 店主 2026-12-16（第 61 节「关于房间的行为都要拥有这些操作权限」）：康美部自己点「清洁完成」（后台开着先待查的再点「查房完成」），房间回到空闲
+      const step = (await boardOf(owner)).inspectStep !== false;
+      await expect(page.getByTestId('room-primary')).toContainText('清洁完成', { timeout: 30_000 });
+      await page.getByTestId('room-primary').click();
+      if (step) {
+        await expect(page.getByTestId('room-detail-status')).toHaveText('待查', { timeout: 30_000 });
+        await expect(page.getByTestId('room-primary')).toContainText('查房完成');
+        await page.getByTestId('room-primary').click();
+      }
+      await expect(page.getByTestId('room-detail-status')).toHaveText('空闲', { timeout: 30_000 });
+      await expect.poll(async () => (await cardOf(owner, spaceId)).status).toBe('free');
     } finally {
       await km.ctx.close();
       await clearRoom(owner, spaceId);

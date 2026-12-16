@@ -24,10 +24,12 @@ import {
   ROOM_STATUS_LABELS,
   type RoomCard as Room,
   type RoomCenterBoard,
+  type RoomGuestBooking,
   type RoomGuestLookup,
   type RoomSellerLookup,
   type RoomStartMode,
 } from '@shared/room-center';
+import { bookingCallType, TECH_BOOKING_TYPE_LABELS } from '@shared/tech-bookings';
 import { CALL_TYPE_LABELS, type CallType } from '@shared/technicians';
 import type { ImageRef } from '@shared/requests';
 import type { ServiceItem } from '@shared/types';
@@ -99,6 +101,8 @@ export type Order = {
   autoRoom: boolean;
   /** 自动排房排进哪几类房（店主 2026-12-12，选房弹窗里勾的）：null 是没动过、按项目勾；换了项目回到按项目 */
   autoTypes: AutoTypes;
+  /** 店主 2026-12-16：关联的技师预约（一键套用或 ?booking= 带入；派钟时透传 bookingId 核销到店并按规则记扩钟） */
+  booking: RoomGuestBooking | null;
 };
 
 export const newOrder = (guest: RoomGuestLookup, roomKey: string | null = null, join = false): Order => ({
@@ -121,6 +125,7 @@ export const newOrder = (guest: RoomGuestLookup, roomKey: string | null = null, 
   vip: false,
   autoRoom: false,
   autoTypes: null,
+  booking: null,
 });
 
 export interface ArrangeCtx {
@@ -146,6 +151,8 @@ export interface ArrangeCtx {
   cleared: () => void;
   /** 选项目、选房的弹窗关了：焦点回到底部输入框（店主 2026-12-12） */
   focusInput?: () => void;
+  /** 关联预约的这一单派钟成功以后刷新预约缓存 */
+  onBookingUsed?: () => void;
 }
 
 export function useArrange(c: ArrangeCtx) {
@@ -376,14 +383,82 @@ export function useArrange(c: ArrangeCtx) {
   };
   /** 定了项目与档（敲的、弹窗里点的）：技师重新按这个项目排；先选中的房间做不了的放开，还没定房间的接着自动排房 */
   const setItem = async (cur: Order, i: ServiceItem, tier: PriceTier | null) => {
-    // 换了项目：自动排房的房型回到按项目勾（店主 2026-12-12）
-    const next: Order = { ...cur, itemId: i.id, tier, techId: null, call: 'rotation', skipReason: null, awaitTech: false, back: null, autoTypes: i.id === cur.itemId ? cur.autoTypes : null };
+    // 换了项目：自动排房的房型回到按项目勾（店主 2026-12-12）；若新项目与已关联预约不符，取消预约关联
+    const keepBooking = cur.booking && (cur.booking.itemId === null || cur.booking.itemId === i.id) ? cur.booking : null;
+    const next: Order = {
+      ...cur,
+      itemId: i.id,
+      tier,
+      techId: null,
+      call: 'rotation',
+      skipReason: null,
+      awaitTech: false,
+      back: null,
+      autoTypes: i.id === cur.itemId ? cur.autoTypes : null,
+      booking: keepBooking,
+    };
     // 先选中的房间做不了这个项目、或留给了别人（1206-05）：放开房间，接着问能做的
     const pre = next.roomKey && !next.join ? rooms.find((r) => r.key === next.roomKey) : null;
     const held = pre ? heldFor(c.board?.waits, pre) : null;
     if (pre && (!fitsItem(i, pre) || (held && held.visitId !== cur.guest.visitId))) next.roomKey = null;
     setOrder(next);
     if (!next.roomKey) await pickRoom(next);
+  };
+
+  /** 店主 2026-12-16：一键套用技师预约（自动带出项目、档次、固定技师与扩钟 / 点钟标记） */
+  const applyBooking = (bk: RoomGuestBooking, base?: Order) => {
+    const cur = base ?? order;
+    if (!cur) return;
+    const guestItems = roomItemsFor(c.catalogItems, cur.guest.zone);
+    const pickedItem = bk.itemId !== null ? (guestItems.find((i) => i.id === bk.itemId) ?? null) : null;
+    const pickedTier = pickedItem && bk.itemTier && pickedItem.prices.some((p) => p.tier === bk.itemTier) ? bk.itemTier : null;
+    const pickedDual = dualTierOf(pickedItem, pickedTier);
+    const bookedTech = bk.technicianId !== null ? (techs.find((t) => t.id === bk.technicianId) ?? null) : null;
+    const techWhy = !bookedTech
+      ? null
+      : !dispatchable(bookedTech)
+        ? `${bookedTech.techNo} 号不在牌上`
+        : pickedItem
+          ? cantServe(bookedTech, pickedItem, rules, pickedDual)
+            ? `${bookedTech.techNo} 号${cantServe(bookedTech, pickedItem, rules, pickedDual)}`
+            : null
+          : null;
+    const canUseTech = !!bookedTech && !techWhy;
+    const call: CallType = canUseTech ? bookingCallType(bk.bookingType, bk.technicianId, bookedTech.id) : 'rotation';
+    let roomKey = cur.roomKey;
+    if (roomKey && !cur.join && pickedItem) {
+      const pre = rooms.find((r) => r.key === roomKey);
+      const held = pre ? heldFor(c.board?.waits, pre) : null;
+      if (pre && (!fitsItem(pickedItem, pre) || (held && held.visitId !== cur.guest.visitId))) roomKey = null;
+    }
+    const next: Order = {
+      ...cur,
+      itemId: pickedItem?.id ?? cur.itemId,
+      tier: pickedItem ? pickedTier : cur.tier,
+      techId: canUseTech ? bookedTech.id : null,
+      call,
+      skipReason: null,
+      awaitTech: false,
+      roomKey,
+      note: cur.note || bk.note,
+      back: null,
+      autoTypes: null,
+      booking: bk,
+    };
+    setOrder(next);
+    if (techWhy) {
+      no(`已套用预约 ${bk.bookingNo}（${techWhy}）`, '请先在钟房上牌或按 F2 换一位技师（换人后不自动记扩钟）');
+    } else if (!pickedItem && bk.itemId !== null) {
+      no(`已套用预约 ${bk.bookingNo}`, '预约的项目在当前价目里找不到，请手动选项目');
+    } else {
+      no(`已套用预约 ${bk.bookingNo}：${TECH_BOOKING_TYPE_LABELS[bk.bookingType]} · ${CALL_TYPE_LABELS[call]}`, roomKey ? '核对无误后回车派钟' : '请选房间或回车自动排房');
+    }
+  };
+
+  /** 取消关联当前技师预约（康美部无钟房权限时自动退出扩钟，避免无权提交） */
+  const clearBooking = () => {
+    setOrder((o) => (o ? { ...o, booking: null, call: solo && o.call === 'call' ? 'designated' : o.call } : o));
+    no('已取消预约关联');
   };
 
   /**
@@ -457,33 +532,43 @@ export function useArrange(c: ArrangeCtx) {
     if (order) void setItem(order, i, tier);
   };
 
-  /** 定了一位技师：排第一的就是轮钟；点名的就是点钟；轮钟不派排第一的，问是客人点名还是轮钟改派（照柚子：改派写原因、记「跳过」） */
+  /** 定了一位技师：排第一的就是轮钟；点名的就是点钟；有技师邀约预约且选原预约技师自动记扩钟；钟房派钟权限可手选扩钟 */
   const chooseTech = async (techId: number, direct: boolean) => {
     const t = techs.find((x) => x.id === techId);
     if (!order || !t) return;
     const why = cantServe(t, item, rules, dualTier);
     if (why) return no(`${t.techNo} 号${why}`);
+    const bookedCall = order.booking ? bookingCallType(order.booking.bookingType, order.booking.technicianId, t.id) : null;
+    // 命中「技师邀约 + 原预约固定技师」：自动记扩钟，不受点钟空闲开关拦阻
+    if (bookedCall === 'call') {
+      setOrder({ ...order, techId: t.id, call: 'call', skipReason: null, awaitTech: false, back: null });
+      return no(`${techLabel(t)} · 扩钟（按技师邀约预约 ${order.booking!.bookingNo}）`);
+    }
+    const switchedFromBooked = !!order.booking && order.booking.technicianId !== null && order.booking.technicianId !== t.id;
     // CRM 房态 P02 需求 9：点钟只能选当班、空闲的（后台能关）；不是的提示重新选择，再打开选技师
     const notIdle = idleOnly && (direct || queue[0]?.id !== t.id) ? notIdleText(t) : null;
     if (notIdle) {
       c.bad(`${techLabel(t)}现在${notIdle}，不是当班空闲，请重新选择`, '点钟只能选当班、空闲的技师；不指定就按轮钟排');
       return void pickTech();
     }
-    // 康美部（solo）照项目安排：选了谁就是点钟，轮钟改派是钟房的事
+    // 康美部（solo）照项目安排：选了谁就是点钟，轮钟改派与无预约手选扩钟是钟房的事
     if (direct || solo || !queue[0] || queue[0].id === t.id || t.busy) {
       // 敲 #工号 是点钟；在钟上的只能点钟（要等钟）
       const call: CallType = queue[0]?.id === t.id && !direct ? 'rotation' : 'designated';
-      return setOrder({ ...order, techId: t.id, call, skipReason: null, awaitTech: false, back: null });
+      setOrder({ ...order, techId: t.id, call, skipReason: null, awaitTech: false, back: null });
+      if (switchedFromBooked) no(`已换为非预约技师 ${techLabel(t)}，按${CALL_TYPE_LABELS[call]}记`, '换人后不自动记扩钟');
+      return;
     }
     const how = await kit.askFor({
-      title: `${techLabel(t)} · 算点钟还是轮钟`,
-      prompt: `轮钟现在轮到 ${techLabel(queue[0])}。客人点名要他，还是轮钟改派给他？`,
+      title: `${techLabel(t)} · 算点钟、扩钟还是轮钟`,
+      prompt: `轮钟现在轮到 ${techLabel(queue[0])}。客人点名要他、记扩钟，还是轮钟改派给他？`,
       options: [
-        { label: '客人点名（点钟）', sub: '记点钟，按点钟算提成', value: 'designated' },
+        { label: '客人点名（点钟）', sub: '记点钟', value: 'designated' },
+        { label: '扩钟', sub: '记扩钟（结账后到「扩钟提成」页确认金额）', value: 'call' },
         { label: '轮钟改派', sub: c.clock?.rules.skipNeedsReason ? '记轮钟，要写改派原因；跳过的技师记进钟房日志' : '记轮钟；跳过的技师记进钟房日志', value: 'rotation' },
       ],
     });
-    if (how === 'designated') return setOrder({ ...order, techId: t.id, call: 'designated', skipReason: null, awaitTech: false, back: null });
+    if (how === 'designated' || how === 'call') return setOrder({ ...order, techId: t.id, call: how, skipReason: null, awaitTech: false, back: null });
     if (how !== 'rotation') return;
     const reason = await kit.askFor({ title: `轮钟改派 · ${techLabel(t)}`, prompt: `为什么不派 ${techLabel(queue[0])}？至少 2 个字`, placeholder: '改派原因' });
     if (reason === null) return;
@@ -591,6 +676,13 @@ export function useArrange(c: ArrangeCtx) {
       title: `选技师 · ${item.name}`,
       prompt: '默认按轮钟排（回车）；指定技师按数字键选，或直接敲 #工号',
       options: [
+        ...(!solo && named
+          ? [
+              order.call === 'call'
+                ? { label: `${techLabel(named)} 改记点钟`, sub: '不按扩钟算', value: 'toggle-designated' }
+                : { label: `${techLabel(named)} 改记扩钟`, sub: '结账后到「扩钟提成」页确认金额', value: 'toggle-call' },
+            ]
+          : []),
         { label: '轮钟（默认）', sub: queue[0] ? `轮到 ${techLabel(queue[0])}` : '现在没人空：先开房候排，钟房补排技师', value: 'rotation' },
         ...list.slice(0, 8).map((t) => ({
           label: `指定 ${techLabel(t)}`,
@@ -611,6 +703,14 @@ export function useArrange(c: ArrangeCtx) {
       placeholder: '#工号',
     });
     if (v === null) return;
+    if (v === 'toggle-call' && named && !solo) {
+      setOrder({ ...order, call: 'call', skipReason: null, back: null });
+      return no(`${techLabel(named)} 已改记扩钟`, '结账后到「技师管理 → 扩钟提成」确认金额');
+    }
+    if (v === 'toggle-designated' && named && !solo) {
+      setOrder({ ...order, call: 'designated', skipReason: null, back: null });
+      return no(`${techLabel(named)} 已改记点钟`);
+    }
     if (v === 'rotation') return setOrder({ ...order, techId: null, call: 'rotation', skipReason: null, awaitTech: false, back: null });
     const t = list.find((x) => String(x.id) === v) ?? techs.find((x) => x.techNo.toUpperCase() === v.replace(/^[#＃jJ]/, '').toUpperCase());
     if (!t) return no(`没有 ${v.replace(/^[#＃jJ]/, '')} 号技师`);
@@ -644,6 +744,7 @@ export function useArrange(c: ArrangeCtx) {
               note: order.note,
               start: start === 'now' ? 'now' : 'later',
               expectedTotal: price.unit!,
+              ...(!waiting && order.booking ? { bookingId: order.booking.id } : {}),
             }),
             tagCodes: [order.guest.tagCode],
             summary,
@@ -671,6 +772,7 @@ export function useArrange(c: ArrangeCtx) {
               expectedTotal: Math.max(1, price.unit!),
               ...(order.vip ? { vip: true } : {}),
               ...(order.autoRoom && !order.join ? { autoRoom: true } : {}),
+              ...(!waiting && order.booking ? { bookingId: order.booking.id } : {}),
             },
             tagCodes: [order.guest.tagCode],
             summary,
@@ -679,6 +781,7 @@ export function useArrange(c: ArrangeCtx) {
     );
     if (!done) return;
     c.refresh(done === true ? null : done);
+    if (order.booking) c.onBookingUsed?.();
     const slips = slipsOf(order, room).length;
     void bindSlips(order, done === true ? null : done);
     setOrder(null);
@@ -747,8 +850,8 @@ export function useArrange(c: ArrangeCtx) {
             : '敲 #工号或按 F2 换技师；回车保留',
     );
   };
-  /** 退到「手牌」那一步时刷了另一位客人：换人，别的都留着（需求 7） */
-  const swapGuest = (g: RoomGuestLookup) => setOrder((o) => (o ? { ...o, guest: g, back: nextStep('guest', filled) } : o));
+  /** 退到「手牌」那一步时刷了另一位客人：换人，清掉旧客人的预约关联，别的都留着（需求 7） */
+  const swapGuest = (g: RoomGuestLookup) => setOrder((o) => (o ? { ...o, guest: g, booking: null, call: solo && o.call === 'call' ? 'designated' : o.call, back: nextStep('guest', filled) } : o));
   /** 正在安排时按的 F 键 */
   const fkey = (key: string) => {
     if (key === 'F2') return void pickTech();
@@ -909,6 +1012,8 @@ export function useArrange(c: ArrangeCtx) {
     pickItem,
     chooseTech,
     pickTech,
+    applyBooking,
+    clearBooking,
     step,
     back,
     swapGuest,

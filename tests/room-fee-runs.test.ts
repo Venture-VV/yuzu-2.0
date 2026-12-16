@@ -610,6 +610,11 @@ test('换付费人与日结敏感操作（3d-1，FJ31、FJ32、FJ41）', async (
     expect((await lock(h!.visitId)).status).toBe(200);
     expect(errCode(await act('F311', 'fee-payer', { runId: card.runId, visitId: h!.visitId, reason: '朋友请客' }))).toBe('BILL_LOCKED');
     expect((await unlock(h!.visitId)).status).toBe(200);
+    // 拦的缺陷：新付费人外出锁着牌，别人的房费照样转进他的账（锁牌外出期间不能挂账，Codex 审查 #699）
+    const away = await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${h!.visitId}/away-lock`, { clientKey: randomUUID(), minutes: null, deposit: null });
+    expect(away.status, JSON.stringify(away.body)).toBe(200);
+    expect(errCode(await act('F311', 'fee-payer', { runId: card.runId, visitId: h!.visitId, reason: '朋友请客' }))).toBe('TAG_AWAY_LOCKED');
+    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${h!.visitId}/away-unlock`, { clientKey: randomUUID() })).status).toBe(200);
     // 拦的缺陷：免过房费的起开费原条作废、新牌补的那条没有折扣，客人反倒要付（转单也是先恢复原价再转）
     const startLine = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/visits/${g!.visitId}`)).body.lines.find(
       (l: { name: string; status: string }) => l.status === 'active' && l.name.includes('房费'),

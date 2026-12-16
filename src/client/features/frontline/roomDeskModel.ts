@@ -8,6 +8,7 @@ import type { BoardTechnician } from '@shared/clockroom';
 import { TAG_CODE_PATTERN, normalizeTagCode } from '@shared/frontdesk';
 import type { TagCardFound } from '@shared/frontdesk-risk';
 import { formatYuan } from '@shared/money';
+import type { Permission } from '@shared/permissions';
 import { ROOM_SERVICE_EXCLUDED_CATEGORIES } from '@shared/price-catalog';
 import {
   FEE_REVOKE_MINUTES,
@@ -138,6 +139,14 @@ export const tagLike = (s: string) => TAG_CODE_PATTERN.test(normalizeTagCode(s))
 
 /** 技师服务的房间、休息大厅的床位（能在这里登记项目的空间）；虫洞位、电竞机位、娱乐室不算（店主 2026-12-15 需求 3，与服务端同一条 hostsTechnicians） */
 export const isServiceRoom = (r: RoomCard) => r.spaceId !== null && hostsTechnicians(r.kind, r.businessType, !!r.wormhole);
+
+/**
+ * 技师房、床位的打扫与维修（改房态、维修、派清房员 / 查房员）：「客房打扫、维修」，或「房间调度」（店主 2026-12-16 给康美部
+ * 「关于房间的行为都要拥有这些操作权限」，docs/CRM_ROOM_FLOW.md 第 61 节）；客房的改房态照旧只认「客房打扫、维修」（客房自己的接口）
+ */
+export const canKeepRooms = (can: (p: Permission) => boolean, r?: Pick<RoomCard, 'hotel'>) => can('room.housekeep') || (!r?.hotel && can('room.dispatch'));
+/** 没有改房态的权限时的说法 */
+export const KEEP_ROOMS_WHY = '要「客房打扫、维修」或「房间调度」权限';
 /** 休息大厅的床位：看板上开单即占用的棋牌房、轰趴房 kind 也是 hall，不算；虫洞位也不算 */
 export const isLobbyBed = (r: Pick<RoomCard, 'kind' | 'businessType'> & { wormhole?: unknown }) => r.kind === 'hall' && isLobbyBusinessType(r.businessType) && !r.wormhole;
 /**

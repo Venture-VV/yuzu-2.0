@@ -15,12 +15,14 @@
  * 店主 2026-12-14（第 51 节）：每一列能填这一位自己的开单员（选填），空着的照最下面的开单员，那个也空着记登录账号；一列就是一位，不写人数。
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router';
 import { Plus, WandSparkles } from 'lucide-react';
 import type { ClockroomBoard } from '@shared/clockroom';
 import { formatYuan } from '@shared/money';
 import { normalizeTagCode } from '@shared/frontdesk';
-import { asksOvernight, MAX_SELLER_NO, NIGHT_SLIP, ROOM_BATCH_MAX, type RoomCard, type RoomCenterBoard, type RoomGuestLookup } from '@shared/room-center';
+import { asksOvernight, MAX_SELLER_NO, NIGHT_SLIP, ROOM_BATCH_MAX, type RoomCard, type RoomCenterBoard, type RoomGuestBooking, type RoomGuestLookup } from '@shared/room-center';
+import { bookingCallType } from '@shared/tech-bookings';
 import type { ImageRef } from '@shared/requests';
 import type { ServiceItem } from '@shared/types';
 import { CALL_TYPE_LABELS } from '@shared/technicians';
@@ -32,7 +34,7 @@ import { composing } from '../../lib/keymap';
 import { noKeys } from '../../lib/keysMode';
 import { useCatalog } from '../../lib/queries';
 import { serverNowMs } from '../../lib/serverClock';
-import { useSession } from '../../lib/session';
+import { useCan, useSession } from '../../lib/session';
 import { cn } from '../../lib/utils';
 import { PendingPanel, pendingFor, useFrontdeskOp, useFrontdeskPending } from '../frontdesk/pending';
 import { ArrangeColumn } from './RoomArrangeColumn';
@@ -64,6 +66,9 @@ const nextRow = () => blankRow(`r${++rowSeq}`);
 
 export function RoomArrangePage() {
   const session = useSession();
+  const can = useCan();
+  const canManualCall = can('technician.dispatch');
+  const qc = useQueryClient();
   const navigate = useNavigate();
   const boardQ = useRoomCenter();
   const clockQ = useClockroom();
@@ -284,6 +289,8 @@ export function RoomArrangePage() {
           ...(p.autoRoom ? { autoRoom: true } : {}),
           // 店主 2026-12-14：这一位自己填了开单员的才带；没带的服务端照上面的 sellerNo
           ...(p.sellerNo ? { sellerNo: p.sellerNo } : {}),
+          // 店主 2026-12-16：关联的技师预约（出单时核销到店并写入钟单 booking_id）
+          ...(p.bookingId ? { bookingId: p.bookingId } : {}),
           expectedTotal: p.unit,
         })),
       },
@@ -314,6 +321,8 @@ export function RoomArrangePage() {
   const finished = (n: number | null, board: RoomCenterBoard | null = null) => {
     refresh(board);
     void clockQ.refetch();
+    void qc.invalidateQueries({ queryKey: ['bookings'] });
+    void qc.invalidateQueries({ queryKey: ['tech-bookings'] });
     const out = sent.current;
     sent.current = [];
     setSlipErr([]);
@@ -392,15 +401,35 @@ export function RoomArrangePage() {
       designatedIdleOnly={board.designatedIdleOnly}
       problem={problemOf(i)}
       canCopy={rows.length < ROOM_BATCH_MAX}
-      onTag={(tag) => patch(r.id, { tag, guest: null, lookupError: null })}
+      onTag={(tag) => patch(r.id, { tag, guest: null, lookupError: null, booking: null, callType: 'designated' })}
       onLookup={() => void lookup(r)}
       onRoom={() => setPicking({ id: r.id, what: 'room' })}
       onClearRoom={() => patch(r.id, { roomKey: null, join: false, autoRoom: false })}
       onItem={() => setPicking({ id: r.id, what: 'item' })}
-      onClearItem={() => patch(r.id, { itemId: null, tier: null })}
+      onClearItem={() => patch(r.id, { itemId: null, tier: null, booking: null, callType: 'designated' })}
       onTier={(tier) => patch(r.id, { tier })}
-      onTech={(techId) => patch(r.id, { techId, techText: '' })}
+      onTech={(techId) => {
+        const bk = r.booking ?? null;
+        const nextCall = techId === null ? 'designated' : bk && bookingCallType(bk.bookingType, bk.technicianId, techId) === 'call' ? 'call' : 'designated';
+        patch(r.id, { techId, techText: '', callType: nextCall });
+      }}
       onTechText={(techText) => patch(r.id, { techText })}
+      canManualCall={canManualCall}
+      onCallType={(callType) => patch(r.id, { callType })}
+      onApplyBooking={(bk: RoomGuestBooking) => {
+        const bookedItem = bk.itemId !== null ? (items.find((x) => x.id === bk.itemId) ?? null) : null;
+        const bookedTech = bk.technicianId !== null ? (techs.find((t) => t.id === bk.technicianId) ?? null) : null;
+        const call = bookedTech ? bookingCallType(bk.bookingType, bk.technicianId, bookedTech.id) : 'designated';
+        patch(r.id, {
+          booking: bk,
+          itemId: bookedItem?.id ?? r.itemId,
+          tier: bookedItem && bk.itemTier && bookedItem.prices.some((x) => x.tier === bk.itemTier) ? bk.itemTier : null,
+          techId: bookedTech?.id ?? null,
+          techText: '',
+          callType: call === 'call' ? 'call' : 'designated',
+        });
+      }}
+      onClearBooking={() => patch(r.id, { booking: null, callType: canManualCall ? r.callType : 'designated' })}
       onSeller={(seller) => patch(r.id, { seller })}
       sellerFallback={sellerFallback}
       onNight={(overnight) => patch(r.id, { overnight })}

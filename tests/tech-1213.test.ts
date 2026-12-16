@@ -9,12 +9,16 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { test } from './steps';
 import { businessDayStart } from '@shared/business-date';
+import type { CommissionCallList } from '@shared/clockroom';
+import type { RoomGuestLookup } from '@shared/room-center';
+import type { SpaceLedger } from '@shared/spaces';
 import type { TechBookingList, TechBookingRow } from '@shared/tech-bookings';
 import type { TechPerformance } from '@shared/technician-performance';
 import type { Actor, Deps } from '../src/server/lib/context';
 import { finishSession } from '../src/server/modules/clockroom';
 import { sweepShiftEnds } from '../src/server/modules/technician-shift-end';
-import { api, setup, type TestContext } from './helpers';
+import { pinBusinessDayAwayFromNow } from './business-day-pin';
+import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let spa = 0;
@@ -406,5 +410,217 @@ test('预约技师（第 5 条）', async ({ step: checkStep }) => {
     const far = new Date(Date.parse(`${date}T00:00:00Z`) + 92 * 86_400_000).toISOString().slice(0, 10);
     expect((await api(ctx.app, ctx.owner, 'GET', `/api/tech-bookings?from=${date}&to=${far}`)).status).toBe(400);
     expect((await api(ctx.app, ctx.clerk, 'GET', `/api/tech-bookings?from=${date}&to=${date}`)).status).toBe(403);
+  });
+});
+
+test('技师邀约与康美开单扩钟闭环（店主 2026-12-16 确认按推荐方案）', async ({ step: checkStep }) => {
+  const startHour = await pinBusinessDayAwayFromNow(ctx);
+  const currentDate = (await board()).businessDate;
+  // 放宽当日可约时段至整个营业日，避免 CI 在非 11:00–02:00 区间跑时触发 BOOKING_TIME
+  const hh = `${String(startHour).padStart(2, '0')}:00`;
+  const curBkRules = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/booking-rules')).body;
+  expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/booking-rules', { ...curBkRules, openTime: hh, closeTime: hh })).status).toBe(200);
+  await addTech('91', { kind: 'SPA' });
+  await addTech('92', { kind: 'SPA' });
+  await signIn('91');
+  await signIn('92');
+
+  // 导入两间 SPA 技师房（使用默认台账楼层 L3），关闭到房核对以便立即上钟测试
+  const imp = await api(ctx.app, ctx.owner, 'POST', '/api/admin/spaces/imports', {
+    kind: 'spaces',
+    fileName: 'spaces-booking-call.csv',
+    csv: ['楼层,区域字母,编码,业态,容量(人),建议显示名,面积,编码图原始标注,备注', 'L3,S,S301,SPA,2,合成SPA 301,,S301,', 'L3,S,S302,SPA,2,合成SPA 302,,S302,'].join('\r\n'),
+    encoding: 'UTF-8',
+    clientKey: randomUUID(),
+  });
+  expect(imp.status, JSON.stringify(imp.body)).toBe(201);
+  const ledger = (await api<SpaceLedger>(ctx.app, ctx.owner, 'GET', '/api/admin/spaces')).body;
+  const s901 = ledger.spaces.find((s) => s.code === 'S301')!.id;
+  const s902 = ledger.spaces.find((s) => s.code === 'S302')!.id;
+  const curRules = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/room-center-rules')).body;
+  expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/room-center-rules', { ...curRules, tagCheck: false })).status).toBe(200);
+
+  // 开启带 callBonus 的按分钟规则（v2）
+  expect(
+    (
+      await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/commission', {
+        rules: { base: { kind: 'percent', rateBp: 4000 }, designatedBonus: 0, callBonus: 2000, items: {}, perMinute: BOARDS },
+      })
+    ).status,
+  ).toBe(200);
+
+  // 创建普通康美部账号（仅有 room.arrange，无 technician.dispatch）
+  const kmUser = 'km_booking_call';
+  expect((await api(ctx.app, ctx.owner, 'POST', '/api/staff', { username: kmUser, displayName: '合成康美扩钟测试员', position: 'kangmei.staff', password: PASSWORD })).status).toBe(201);
+  await ctx.sql`UPDATE staff SET must_change_password = false WHERE username = ${kmUser}`;
+  const km = await login(ctx.app, kmUser);
+
+  const soon = (mins: number) => new Date(Date.now() + mins * 60_000).toISOString();
+
+  await checkStep('技师邀约待使用未点到店：康美页刷手牌自动识别 → 康美部套用开单自动核销到店并记扩钟 → 防重派 → 结账进扩钟提成待确认', async () => {
+    const v1 = await enter();
+    const [t1] = await ctx.sql<{ code: string }[]>`SELECT h.code FROM visits v JOIN hand_tags h ON h.id = v.tag_id WHERE v.id = ${v1}`;
+    // 建一张技师邀约预约并填手牌号，走钟房确认到「待使用」，故意不点「到店」
+    const created = await api<TechBookingRow>(ctx.app, ctx.owner, 'POST', '/api/tech-bookings', {
+      clientKey: randomUUID(),
+      bookingType: 'invite',
+      technicianId: tech['91'],
+      itemId: spa,
+      guestName: '林女士',
+      guestPhone: '13900009101',
+      startsAt: soon(20),
+      tagCode: t1!.code,
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(200);
+    expect(created.body.stage).toBe('confirming');
+    const confirmed = await api<TechBookingRow>(ctx.app, ctx.owner, 'POST', `/api/tech-bookings/${created.body.id}/step`, {
+      clientKey: randomUUID(),
+      action: 'confirm',
+      expectedVersion: created.body.version,
+    });
+    expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
+    expect(confirmed.body.stage).toBe('ready');
+
+    // 康美部账号刷手牌即可自动识别待派钟技师邀约（defaultCallType = 'call'）
+    const lookup = await api<RoomGuestLookup>(ctx.app, km, 'GET', `/api/room-center/guest?tag=${t1!.code}`);
+    expect(lookup.status, JSON.stringify(lookup.body)).toBe(200);
+    expect(lookup.body.pendingBookings?.[0]).toMatchObject({
+      id: created.body.id,
+      bookingNo: created.body.bookingNo,
+      bookingType: 'invite',
+      status: 'confirmed',
+      technicianId: tech['91'],
+      defaultCallType: 'call',
+    });
+
+    // 康美部账号（无 technician.dispatch）无预约手选扩钟被 403 拒绝
+    const noBkDenied = await api(ctx.app, km, 'POST', '/api/room-center/arrange-batch', {
+      clientKey: randomUUID(),
+      sellerNo: '',
+      start: 'now',
+      rows: [{ tagCode: t1!.code, spaceId: s901, itemId: spa, technicianId: tech['91'], callType: 'call', expectedTotal: 39800 }],
+    });
+    expect(noBkDenied.status).toBe(403);
+
+    // 康美部账号换成非预约技师 92 仍传扩钟被 403 拒绝
+    const wrongTechDenied = await api(ctx.app, km, 'POST', '/api/room-center/arrange-batch', {
+      clientKey: randomUUID(),
+      sellerNo: '',
+      start: 'now',
+      rows: [{ tagCode: t1!.code, spaceId: s901, itemId: spa, technicianId: tech['92'], callType: 'call', bookingId: created.body.id, expectedTotal: 39800 }],
+    });
+    expect(wrongTechDenied.status).toBe(403);
+
+    // 康美部账号按技师邀约预约 + 原预约固定技师 91 走项目安排开单记扩钟：成功，自动核销到店并写入 booking_id
+    const arranged = await api(ctx.app, km, 'POST', '/api/room-center/arrange-batch', {
+      clientKey: randomUUID(),
+      sellerNo: '',
+      start: 'now',
+      rows: [{ tagCode: t1!.code, spaceId: s901, itemId: spa, technicianId: tech['91'], callType: 'call', bookingId: created.body.id, expectedTotal: 39800 }],
+    });
+    expect(arranged.status, JSON.stringify(arranged.body)).toBe(200);
+
+    const [bkAfter] = await ctx.sql<{ status: string; arrivalVisitId: number | null }[]>`SELECT status, arrival_visit_id FROM bookings WHERE id = ${created.body.id}`;
+    expect(bkAfter).toMatchObject({ status: 'arrived', arrivalVisitId: v1 });
+    const [sess] = await ctx.sql<{ id: number; callType: string; bookingId: number | null }[]>`
+      SELECT id, call_type, booking_id FROM technician_sessions WHERE booking_id = ${created.body.id}`;
+    expect(sess).toMatchObject({ callType: 'call', bookingId: created.body.id });
+
+    // 同一张预约不能再次被派钟（BOOKING_DISPATCHED）
+    const v2 = await enter();
+    const [t2] = await ctx.sql<{ code: string }[]>`SELECT h.code FROM visits v JOIN hand_tags h ON h.id = v.tag_id WHERE v.id = ${v2}`;
+    const dup = await api(ctx.app, ctx.clerk, 'POST', `/api/room-center/rooms/${s902}/register`, {
+      clientKey: randomUUID(),
+      tagCode: t2!.code,
+      itemId: spa,
+      quantity: 1,
+      technicianId: tech['92'],
+      callType: 'call',
+      bookingId: created.body.id,
+      sellerNo: '',
+      start: 'now',
+      expectedTotal: 39800,
+    });
+    expect(dup.status).toBe(409);
+    expect(dup.body.error.code).toBe('BOOKING_DISPATCHED');
+
+    // 下钟结账后进入「技师管理 → 扩钟提成」待确认列表，建议金额 = 实际分钟 × 单价 + 扩钟提成
+    await served(sess!.id, 60);
+    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/sessions/${sess!.id}/finish`)).status).toBe(200);
+    await pay(v1);
+    const calls = await api<CommissionCallList>(ctx.app, ctx.owner, 'GET', `/api/admin/technicians/commission/calls?from=${currentDate}&to=${currentDate}`);
+    expect(calls.status, JSON.stringify(calls.body)).toBe(200);
+    const hit = calls.body.rows.find((r) => r.techNo === '91' && r.tagCode === t1!.code);
+    expect(hit).toBeDefined();
+    expect(hit).toMatchObject({ status: 'pending', suggested: 60 * 190 + 2000 });
+  });
+
+  await checkStep('到店预约默认点钟；钟房派钟权限可无预约手选扩钟；未走完审批的预约发牌不提前自动到店', async () => {
+    // 建一位会员，再按该手机号建一张「到店预约」（处于待接单 accepting）
+    const phone = '13900009102';
+    const mRes = await api(ctx.app, ctx.owner, 'POST', '/api/members', { name: '赵会员', phone });
+    expect(mRes.status, JSON.stringify(mRes.body)).toBe(201);
+    const memberId = mRes.body.id as number;
+    const storeBk = await api<TechBookingRow>(ctx.app, ctx.owner, 'POST', '/api/tech-bookings', {
+      clientKey: randomUUID(),
+      bookingType: 'store',
+      technicianId: tech['92'],
+      itemId: spa,
+      guestName: '赵会员',
+      guestPhone: phone,
+      startsAt: soon(40),
+    });
+    expect(storeBk.status, JSON.stringify(storeBk.body)).toBe(200);
+    expect(storeBk.body.stage).toBe('accepting');
+    // 已自动匹配绑定 member_id
+    const [bkMember] = await ctx.sql<{ memberId: number | null }[]>`SELECT member_id FROM bookings WHERE id = ${storeBk.body.id}`;
+    expect(Number(bkMember!.memberId)).toBe(memberId);
+
+    // 会员发牌时，处于 accepting 阶段的预约不得被自动到店
+    tagNo += 1;
+    const mTag = `M${String(tagNo).padStart(3, '0')}`;
+    const checkin = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: mTag, zone: 'female', memberId }] });
+    expect(checkin.status, JSON.stringify(checkin.body)).toBe(201);
+    const [bkStillOpen] = await ctx.sql<{ status: string }[]>`SELECT status FROM bookings WHERE id = ${storeBk.body.id}`;
+    expect(bkStillOpen!.status).toBe('confirmed');
+
+    // 走完接单 + 确认到 ready 后，康美页按手牌（通过会员/手机号）自动识别，且到店预约 defaultCallType = 'designated'
+    const accepted = await api<TechBookingRow>(ctx.app, ctx.owner, 'POST', `/api/tech-bookings/${storeBk.body.id}/step`, {
+      clientKey: randomUUID(),
+      action: 'accept',
+      expectedVersion: storeBk.body.version,
+    });
+    const ready = await api<TechBookingRow>(ctx.app, ctx.owner, 'POST', `/api/tech-bookings/${storeBk.body.id}/step`, {
+      clientKey: randomUUID(),
+      action: 'confirm',
+      expectedVersion: accepted.body.version,
+    });
+    expect(ready.body.stage).toBe('ready');
+
+    const lookup = await api<RoomGuestLookup>(ctx.app, km, 'GET', `/api/room-center/guest?tag=${mTag}`);
+    expect(lookup.body.pendingBookings?.find((x) => x.id === storeBk.body.id)).toMatchObject({ bookingType: 'store', defaultCallType: 'designated' });
+
+    // 康美部拿「到店预约」强传扩钟被 403 拒绝；钟房派钟权限（ctx.clerk）允许手选扩钟并自动核销预约
+    const kmDenied = await api(ctx.app, km, 'POST', '/api/room-center/arrange-batch', {
+      clientKey: randomUUID(),
+      sellerNo: '',
+      start: 'now',
+      rows: [{ tagCode: mTag, spaceId: s902, itemId: spa, technicianId: tech['92'], callType: 'call', bookingId: storeBk.body.id, expectedTotal: 39800 }],
+    });
+    expect(kmDenied.status).toBe(403);
+
+    const clerkOk = await api(ctx.app, ctx.clerk, 'POST', `/api/room-center/rooms/${s902}/register`, {
+      clientKey: randomUUID(),
+      tagCode: mTag,
+      itemId: spa,
+      quantity: 1,
+      technicianId: tech['92'],
+      callType: 'call',
+      bookingId: storeBk.body.id,
+      sellerNo: '',
+      start: 'now',
+      expectedTotal: 39800,
+    });
+    expect(clerkOk.status, JSON.stringify(clerkOk.body)).toBe(200);
   });
 });

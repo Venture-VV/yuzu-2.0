@@ -18,6 +18,7 @@ import { PRICE_TIER_LABELS, PRICE_TIERS, type ClockKind } from '@shared/catalog'
 import { EXTEND_MODES, quoteExtension } from '@shared/clockroom';
 import { normalizeTagCode, TAG_CODE_PATTERN } from '@shared/frontdesk';
 import { formatYuan } from '@shared/money';
+import { can } from '@shared/permissions';
 import { OVERNIGHT_WAIVE_LABEL, overnightRefusal } from '@shared/room-overnight';
 import {
   MAX_MAINTENANCE_DAYS,
@@ -46,12 +47,12 @@ import { isWormholeType, type RoomCenterRules } from '@shared/room-center-rules'
 import type { Db, Tx } from '../db';
 import { writeAudit } from '../lib/audit';
 import type { Deps, OpContext } from '../lib/context';
-import { can } from '@shared/permissions';
 import { conflict, forbidden, notFound, unprocessable } from '../lib/errors';
 import { currentStoreId } from '../lib/store-context';
 import { parse, positiveCents } from '../lib/validate';
 import { loadClockroomRules, lockServiceSpace, setSessionSpaceTx } from './clockroom';
 import { extensionLine } from './clockroom-extend';
+import { assertRoomCallTypeAllowed, lockBookingsForRoomTx, prepareRoomBookingTx, type LockedRoomBooking } from './room-center-bookings';
 import { PostInput, postChargesTx } from './frontdesk/bills';
 import { assertBillUnlocked, assertOpen, businessDate, hashRequest, lockVisits, runIdempotent, saveKey } from './frontdesk/common';
 import {
@@ -230,10 +231,12 @@ export const RegisterInput = z
     quantity: z.number('请填写钟数').int('钟数要是整数').min(1, '钟数至少为 1').max(9, '一次最多 9 个钟').default(1),
     /** 候排（8.2.37 5.1）时不带：先开房、暂不指定技师 */
     technicianId: z.number('请选择技师').int().positive('请选择技师').optional(),
-    callType: z.enum(CALL_TYPES, '上钟方式应为点钟或轮钟'),
+    callType: z.enum(CALL_TYPES, '上钟方式应为轮钟、点钟或扩钟'),
     skipReason: z.string().trim().max(100, '原因最多 100 字').optional(),
     /** 8.2.37 5.1：轮钟先开房、暂不指定技师（候排），房间进「待排钟」，有空闲技师时再补排。不带时与以前的请求一样（摘要不变） */
     awaitTech: z.boolean().optional(),
+    /** 店主 2026-12-16：关联的技师预约（已到店或待使用）；开单时自动核销到店并写入钟单 booking_id。不带时与以前的请求一样（摘要不变） */
+    bookingId: z.number('预约编号不正确').int().positive().optional(),
     /** 开单员（原「出单员」）的工号。店主 2026-12-14：选填，空着记这次登录的系统账号（`sellerOf`） */
     sellerNo: z.string('开单员的工号不正确').trim().max(MAX_SELLER_NO, `工号最多 ${MAX_SELLER_NO} 位`).default(''),
     note: z.string().trim().max(MAX_ROOM_NOTE, `备注最多 ${MAX_ROOM_NOTE} 字`).default(''),
@@ -254,7 +257,7 @@ export const RegisterInput = z
   })
   .refine((v) => v.start !== 'at' || !!v.startedAt, '已经开始了的，请填写几点开始的')
   .refine((v) => (v.awaitTech ? v.technicianId === undefined : v.technicianId !== undefined), '请选择技师（全员上钟时可以选「暂不指定技师」先开房）')
-  .refine((v) => !v.awaitTech || (v.callType === 'rotation' && !v.bracket && v.start === 'later'), '暂不指定技师只用于轮钟：补排技师后技师到房再开始')
+  .refine((v) => !v.awaitTech || (v.callType === 'rotation' && !v.bracket && v.start === 'later' && v.bookingId === undefined), '暂不指定技师只用于轮钟：补排技师后技师到房再开始')
   .refine((v) => !v.bracket || v.callType === 'designated', '括单是技师自己约的客人，上钟方式请选点钟（约他的那位技师）');
 
 /**
@@ -298,10 +301,12 @@ export async function registerRoom(deps: Deps, spaceId: number, raw: unknown, ct
   await runIdempotent(deps, { key, opType: 'bill_post', requestHash }, async (tx) => {
     const at = ctx.at ?? new Date();
     const today = await businessDate(tx, deps, at);
+    // 加锁顺序：若关联技师预约，在锁房态行（space_room_states）之前先锁 bookings 行，与 bookings 模块同向
+    const lockedBookings = await lockBookingsForRoomTx(tx, [input.bookingId]);
     const opened = await openRooms(tx, today, [spaceId]);
     const plan = await prepareRegister(tx, deps, { spaceId, input, opened, at, ctx });
     if (input.awaitTech) return registerAwaiting(tx, { input, key, requestHash, x: plan.x, spaceId, visitId: plan.visitId, seller: plan.seller, at, today, ctx, rules: plan.rules });
-    return finishRegister(tx, deps, plan, { key, requestHash, at, today, ctx });
+    return finishRegister(tx, deps, plan, { key, requestHash, at, today, ctx, lockedBookings });
   });
 }
 
@@ -410,9 +415,30 @@ const registerFlags = (vip: { level: number } | null, autoRoom?: boolean) => ({
  * 登记的后半段：挂账 + 派钟（来访 → 账单 → 技师队列 → 空间一行 → 钟单 → 技师状态 → 位置；操作编号 key 也在这里写下），
  * 补记开始时间，写登记单、房间事件与审计。返回来访 id
  */
-export async function finishRegister(tx: Tx, deps: Deps, plan: RegisterPlan, a: { key: string; requestHash: string; at: Date; today: string; ctx: OpContext }): Promise<number> {
+export async function finishRegister(
+  tx: Tx,
+  deps: Deps,
+  plan: RegisterPlan,
+  a: { key: string; requestHash: string; at: Date; today: string; ctx: OpContext; lockedBookings?: Map<number, LockedRoomBooking> },
+): Promise<number> {
   const { input, spaceId, x, rules, seller, visitId, startedAt, together } = plan;
   const { key, requestHash, at, today, ctx } = a;
+  const canDispatch = can(ctx.actor, 'technician.dispatch');
+  const booking =
+    input.bookingId !== undefined
+      ? await prepareRoomBookingTx(tx, {
+          bookingId: input.bookingId,
+          locked: a.lockedBookings ?? new Map(),
+          visitId,
+          tagCode: input.tagCode,
+          technicianId: input.technicianId,
+          callType: input.callType,
+          canDispatch,
+          actorId: ctx.actor.id,
+          at,
+          ip: ctx.ip,
+        })
+      : (assertRoomCallTypeAllowed({ callType: input.callType, technicianId: input.technicianId, booking: null, canDispatch }), null);
   const posted = await postChargesTx(
     tx,
     deps,
@@ -425,7 +451,18 @@ export async function finishRegister(tx: Tx, deps: Deps, plan: RegisterPlan, a: 
     { key, requestHash, backfill: null },
     ctx,
     // 需求 4：项目在 prepareRegister 里已经对这间房核对过（claimRoomForItem）
-    { session: { dispatch: { startNow: input.start !== 'later', skipReason: input.skipReason, spaceId, tagCheck: rules.tagCheck, itemChecked: true } } },
+    {
+      session: {
+        dispatch: {
+          startNow: input.start !== 'later',
+          skipReason: input.skipReason,
+          spaceId,
+          tagCheck: rules.tagCheck,
+          itemChecked: true,
+          ...(input.bookingId === undefined ? {} : { bookingId: input.bookingId }),
+        },
+      },
+    },
   );
   const line = posted.lines[0]!;
   const [s] = await tx<{ id: number; sessionNo: string; status: string; technicianId: number; techNo: string; techName: string; tier: keyof typeof PRICE_TIER_LABELS | null }[]>`
@@ -478,6 +515,7 @@ export async function finishRegister(tx: Tx, deps: Deps, plan: RegisterPlan, a: 
     ...(input.note ? { note: input.note } : {}),
     ...(input.join ? { join: true } : {}),
     ...(input.overnight ? { overnight: true } : {}),
+    ...(booking ? { bookingNo: booking.bookingNo } : {}),
     ...(input.bracket ? { bracket: true } : {}),
     ...registerFlags(vip, input.autoRoom),
   };
