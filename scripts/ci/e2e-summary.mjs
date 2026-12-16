@@ -49,6 +49,7 @@ async function mapLimit(items, fn, limit = Math.max(1, availableParallelism())) 
 }
 
 const definitions = new Map();
+const problems = [];
 let passed = 0;
 
 /** 从 Playwright json 报告的 suites 树统计每个 `project|file` 实际包含的用例数 */
@@ -65,12 +66,15 @@ function collectReportUnitCounts(report) {
     const f = suite.file ?? file;
     for (const spec of suite.specs ?? []) {
       const specFile = normFile(spec.file ?? f);
-      // 同一行参数化生成的标题可能不同。同一标题也可能出现在不同的 describe 里。
-      const id = JSON.stringify([specFile, spec.line, spec.column, ...path, spec.title]);
-      if (!definitions.has(id)) definitions.set(id, `${specFile}:${spec.line} ${spec.title}`);
+      // Playwright 在同一文件内按完整标题路径判重。不同机器报告的行列可能不同，只用于定位。
+      const id = JSON.stringify([specFile, ...path, spec.title]);
+      const definition = definitions.get(id) ?? { label: `${specFile}:${spec.line} ${spec.title}`, projects: new Set(), passed: false };
+      definitions.set(id, definition);
       for (const t of spec.tests ?? []) {
+        if (definition.projects.has(t.projectName)) problems.push(`${t.projectName} 重复报告同一用例：${definition.label}`);
+        definition.projects.add(t.projectName);
         if (t.status === 'expected' && t.expectedStatus === 'passed' && t.results?.length === 1 && t.results[0].status === 'passed') {
-          definitions.set(id, null);
+          definition.passed = true;
           passed++;
         }
         const key = `${t.projectName}|${specFile}`;
@@ -133,10 +137,9 @@ const lines = [
   `测试计划：${modeLabel}，${shards.length} 条通道（${plan.shards.e2eJobs?.length ?? shards.length} 台机器）；应跑 ${expected} 项，各条合计跑过 ${ran} 项${precomputed ? '（复用 plan 阶段 --list 清单并逐单元核对）' : ''}`,
 ];
 
-const problems = [];
 if (plan.e2e.all) {
-  const missed = [...definitions.values()].filter(Boolean);
-  lines.push(`按文件、位置、分组和标题核对：共 ${definitions.size} 条用例，至少一个尺寸直接通过 ${definitions.size - missed.length} 条。`);
+  const missed = [...definitions.values()].filter((d) => !d.passed).map((d) => d.label);
+  lines.push(`按文件、分组和标题核对：共 ${definitions.size} 条用例，至少一个尺寸直接通过 ${definitions.size - missed.length} 条。`);
   if (passed !== sum.expected) problems.push(`直接通过 ${passed} 项，与报告的 ${sum.expected} 项不一致`);
   if (missed.length) problems.push(`有 ${missed.length} 条用例在所有尺寸上都没通过：${missed.slice(0, 10).join('、')}`);
   lines.push(`不拆分时的用例总数（playwright test --list）：${unsplitTotal}`);
