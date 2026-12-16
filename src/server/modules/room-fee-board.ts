@@ -5,8 +5,8 @@
 import type { FastifyInstance } from 'fastify';
 import { formatYuan } from '@shared/money';
 import { OTHER_CATEGORY_KEY, type RoomFeeCard, type RoomSource } from '@shared/room-center';
-import { newRoomFeeApplies, type RoomCenterRules } from '@shared/room-center-rules';
-import { feeChoicesOf, feeQuoteText, roomFeeQuote } from '@shared/room-fee-calc';
+import { newRoomFeeApplies, newRoomFeeUsed, type RoomCenterRules } from '@shared/room-center-rules';
+import { feeChoicesOf, feeQuoteText, feeRoundText, roomFeeQuote } from '@shared/room-fee-calc';
 import type { RoomFeePlan } from '@shared/room-fees';
 import { guard } from '../auth/guard';
 import type { Db } from '../db';
@@ -19,31 +19,31 @@ import { feeRunQuote, runningFeeRuns } from './room-fee-runs-core';
 export interface RoomFeeCards {
   /** 这间房在计费（下钟后不自动转待清，FJ5） */
   billing: (spaceId: number) => boolean;
-  /** 卡片上的房费：在计费的照计费单算到这一刻；没计费的、这一段在「新房费计价」打开以后开的写「未计费」；别的为 null */
+  /** 卡片上的房费：在计费的照计费单算到这一刻；没计费的、这一段在「新房费计价」打开着的时候开的（关掉以前开的也算）写「未计费」；别的为 null */
   cardOf: (f: RoomFacts, kind: RoomSource, categoryKey: string) => RoomFeeCard | null;
 }
 
 /** 看板这一刻各间房的房费；看不到客人信息的岗位不给卡片（金额跟着客人走） */
 export async function roomFeeCards(db: Db, rules: RoomCenterRules, spaceIds: number[], at: Date, show: boolean): Promise<RoomFeeCards> {
   const runs = await runningFeeRuns(db, spaceIds);
-  const plans = show && (rules.newRoomFee.enabled || runs.size > 0) ? await feePlansByCategory(db) : new Map<number, RoomFeePlan>();
+  const plans = show && (newRoomFeeUsed(rules) || runs.size > 0) ? await feePlansByCategory(db) : new Map<number, RoomFeePlan>();
   const cardOf = (f: RoomFacts, kind: RoomSource, categoryKey: string): RoomFeeCard | null => {
     if (!show) return null;
     const run = runs.get(Number(f.space.id));
     if (run) {
       const q = feeRunQuote(run, at);
-      if (typeof q === 'string') return { status: 'running', runId: run.id, startedAt: run.startedAt, amount: 0, text: q, until: null, choices: [], startText: null };
+      if (typeof q === 'string') return { status: 'running', runId: run.id, startedAt: run.startedAt, amount: 0, text: q, until: null, round: null, choices: [], startText: null };
       const until = q.untilMs === null ? null : new Date(q.untilMs).toISOString();
-      return { status: 'running', runId: run.id, startedAt: run.startedAt, amount: q.amount, text: feeQuoteText(q), until, choices: [], startText: null };
+      return { status: 'running', runId: run.id, startedAt: run.startedAt, amount: q.amount, text: feeQuoteText(q), until, round: feeRoundText(q), choices: [], startText: null };
     }
     const regs = f.guests.flatMap((g) => (g.registration && (g.registration.kind === 'normal' || g.registration.kind === 'bracket') ? [g.registration] : []));
-    if (kind !== 'service' || !rules.newRoomFee.enabled || regs.length === 0 || categoryKey === OTHER_CATEGORY_KEY) return null;
+    if (kind !== 'service' || !newRoomFeeUsed(rules) || regs.length === 0 || categoryKey === OTHER_CATEGORY_KEY) return null;
     const opened = Math.min(...regs.map((r) => new Date(r.openedAt).getTime()));
     const plan = plans.get(Number(categoryKey.slice(1)));
     if (!plan || plan.mode === 'none' || plan.mode === 'hotel' || !newRoomFeeApplies(rules, new Date(opened))) return null;
     const choices = feeChoicesOf(plan).map((o) => ({ value: o.value, label: o.label }));
     const q0 = choices.length ? null : roomFeeQuote([{ startMs: at.getTime(), plan, room: f.space.code }], at.getTime());
-    return { status: 'off', runId: null, startedAt: null, amount: 0, text: '', until: null, choices, startText: q0 && typeof q0 !== 'string' ? feeQuoteText(q0) : null };
+    return { status: 'off', runId: null, startedAt: null, amount: 0, text: '', until: null, round: null, choices, startText: q0 && typeof q0 !== 'string' ? feeQuoteText(q0) : null };
   };
   return { billing: (id) => runs.has(id), cardOf };
 }

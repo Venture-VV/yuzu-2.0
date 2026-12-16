@@ -327,6 +327,19 @@ export function feeQuoteText(q: FeeQuote): string {
   return text;
 }
 
+/**
+ * 卡片上「这一轮到几点」前面那几个字：现在在套餐、档或钟点里的写它（「12 小时套餐」「6 小时档」「钟点 3 小时」），
+ * 按小时、过夜、不收的为 null（第 4.4 节「12 小时套餐 ¥699 · 到 03:20」，第 3 批 3c）
+ */
+export function feeRoundText(q: FeeQuote): string | null {
+  const last = q.lines.at(-1);
+  if (q.untilMs === null || !last) return null;
+  if (last.kind === 'package') return `${last.hours} 小时套餐`;
+  if (last.kind === 'tier') return `${last.hours} 小时档`;
+  if (last.kind === 'clock') return `钟点 ${last.hours} 小时`;
+  return null;
+}
+
 /** 开房（开始计费）时能选的：只卖套餐的几档、客房的过夜与钟点几档；按小时、不收房费的不用选（空） */
 export interface FeeChoiceOption {
   /** 「package:6」「clock:3」「night」 */

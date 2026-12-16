@@ -2,7 +2,8 @@
 //   ① 侧栏只有康美养生、项目安排（餐饮、休闲娱乐不显示），餐饮的地址照旧进得去；
 //   ② 店主 2026-12-16（第 58 节）：康美养生里就地开这一单，不跳项目安排——选中空房敲手牌，这一单就在右边打开、房间是这间（没有 VIP 队列）；
 //      Esc 退掉；再点这间房的「开房」问手牌，项目 → #工号点钟 → 回车出单（照项目安排一位出），开单员记这个康美部账号；
-//   ③ 有客人的房间点「点单」：到点单页，桌号默认这间房；点水吧的饮品下单，记成这间房的点单，回到康美养生，卡片的点单数加一。
+//   ③ 有客人的房间点「点单」：到点单页，桌号默认这间房；点水吧的饮品下单，记成这间房的点单，回到康美养生，卡片的点单数加一；
+//   ④ 店主 2026-12-16（第 60 节）：钟做完了，康美部在康美养生点「退房」——预览只写手牌与房费（没有账上多少），确认以后房间转待清。
 // 店主（接口）准备专用的技师房（三层 Q398，SPA）、项目、技师、水吧饮品，发一张牌、派一个钟把客人放进这间房；新建一个康美部员工账号（每次一个新手机号）。
 // 依赖演示数据（店主 linlan，密码 yuzu2026；仅独立演示库）。会写数据，只在门店电脑跑一次；走完撤掉钟、点单与来访，房间收拾成空闲。
 import { randomUUID } from 'node:crypto';
@@ -100,6 +101,16 @@ async function clearRoom(owner: Page, spaceId: number) {
   if (r.status === 'inspect') await send(owner, 'post', `/api/room-center/rooms/${spaceId}/inspected`, { clientKey: randomUUID(), expectedVersion: r.version });
 }
 
+/** 店主把这间房的钟做完：要到房核对的先核对，没上的上钟，再下钟（康美部没有钟房派钟，F5 不归它） */
+async function finishRoom(owner: Page, spaceId: number, tag: string) {
+  const sessions = async () => (await cardOf(owner, spaceId)).guests.flatMap((g) => g.sessions);
+  for (const s of await sessions()) {
+    if (s.status === 'waiting' && s.needsTagCheck) await send(owner, 'post', `/api/clockroom/sessions/${s.id}/arrive`, { tagCode: tag });
+    if ((await sessions()).find((x) => x.id === s.id)?.status === 'waiting') await send(owner, 'post', `/api/clockroom/sessions/${s.id}/start`);
+    await send(owner, 'post', `/api/clockroom/sessions/${s.id}/finish`);
+  }
+}
+
 /** 发一张男宾牌（不结账） */
 async function checkin(owner: Page, label: string) {
   const board = await getJson<{ tags: BoardTag[] }>(owner, '/api/frontdesk/board');
@@ -142,7 +153,7 @@ async function typeEnter(page: Page, text: string) {
 test.describe('康美部开房、在房间里点单（店主 2026-12-15）', () => {
   test.setTimeout(180_000);
 
-  test('侧栏只有康美养生、项目安排；在康美养生敲手牌、点空房「开房」就地开单；房间里「点单」到点单页，桌号是这间房，水吧下单记进这间房', async ({ page: owner, browser }, info) => {
+  test('侧栏只有康美养生、项目安排；在康美养生敲手牌、点空房「开房」就地开单；房间里「点单」到点单页，桌号是这间房，水吧下单记进这间房；下了钟自己退房', async ({ page: owner, browser }, info) => {
     test.skip(info.project.name !== '门店电脑', '会建账号、派钟、点单，只在门店电脑跑一次');
     await login(owner, 'linlan');
     const { spaceId, drinkId } = await prepare(owner);
@@ -208,6 +219,21 @@ test.describe('康美部开房、在房间里点单（店主 2026-12-15）', () 
       await expect(page).toHaveURL(/\/crm\/room-center/, { timeout: 30_000 });
       await expect.poll(async () => (await cardOf(owner, spaceId)).orders?.count ?? 0).toBe(before + 1);
       await expect(page.locator('[role="dialog"]')).toHaveCount(0);
+
+      // ④ 店主 2026-12-16（第 60 节）：钟做完了，康美部自己退房——预览只写手牌与房费，不写账上多少；确认以后房间转待清
+      await finishRoom(owner, spaceId, tag);
+      await page.goto('/crm/room-center');
+      await page.getByTestId(`room-${ROOM}`).click();
+      await page.getByTestId('room-act-F6').click();
+      const ask = page.getByTestId('room-ask');
+      await expect(ask).toContainText(`退房 · ${ROOM}`, { timeout: 30_000 });
+      await expect(ask).toContainText(`手牌 ${tag}`);
+      await expect(ask).toContainText('前厅收银台');
+      await expect(ask).not.toContainText('账上');
+      await expect(ask).not.toContainText('免房费（已达过夜标准）并退房');
+      await page.keyboard.press('Enter');
+      await expect(page.getByTestId('room-recent')).toContainText('退房，转待清', { timeout: 30_000 });
+      await expect.poll(async () => (await cardOf(owner, spaceId)).status).toBe('dirty');
     } finally {
       await km.ctx.close();
       await clearRoom(owner, spaceId);

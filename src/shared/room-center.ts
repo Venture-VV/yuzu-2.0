@@ -412,6 +412,8 @@ export interface RoomFeeCard {
   amount: number;
   text: string;
   until: string | null;
+  /** 计费中、在套餐或档里：这一轮是什么（「12 小时套餐」「6 小时档」，卡片写「12 小时套餐到 03:20」）；按小时的、未计费为 null（3c） */
+  round: string | null;
   /** 未计费：开始计费时能选的档（只卖套餐的）；按小时的为空 */
   choices: { value: string; label: string }[];
   /** 未计费：开始计费时先挂的起开费（「起开 2 小时 ¥176」）；只卖套餐的要先选档，为 null */
@@ -661,6 +663,11 @@ export interface RoomCheckoutPreview {
   }[];
   /** 几位客人手牌账单的合计（退房时带回来核对：看过预览以后账又变了要重新看） */
   unpaidTotal: number;
+  /**
+   * 店主 2026-12-16（docs/CRM_ROOM_FLOW.md 第 60 节）：给康美部的账户（FT-13）的精简预览——客人的账、技师、按摩合计都是空的，
+   * 只有房费与还有几个项目没做完。退房时不核对账单合计，账没结的一律带着手牌在店；没有这一项的是完整预览
+   */
+  statusOnly?: true;
   /**
    * 房费（福田店 FT-10 / FT-17）：这间房按时间计费时，按现在退房要收多少（退房时按那一刻重算，记在先登记的那位客人的手牌上）；
    * 这个业态没设计费为 null
