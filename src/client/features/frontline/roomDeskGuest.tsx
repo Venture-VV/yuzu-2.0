@@ -5,9 +5,10 @@
  * 第二份文档需求 7（店主 2026-12-09）：①手牌、姓名、性别、联系方式只在「这一单」最上面的手牌一行写一次，这一块不再重复，只留消费与备注。
  * 店主 2026-12-10：手牌、入场与这几行合成一块放在「这一单」最上面（OrderBox 的客人信息块，另一个底色）；
  * 没有消费的照样两行写「¥0.00 0 件」「¥0.00 0 项」，没有备注写「无」（不再写「暂无消费」「无备注」）。
+ * 店主 2026-12-16：再加「上次备注」——这次在店早先安排项目时写的备注（服务端 lookupGuest 的 itemNotes），到另一间房再安排时看得到。
  */
 import { formatYuan } from '@shared/money';
-import type { RoomGuestLookup, RoomGuestSpend } from '@shared/room-center';
+import type { RoomGuestItemNote, RoomGuestLookup, RoomGuestSpend } from '@shared/room-center';
 import { formatTime } from '../../lib/utils';
 
 /** 客人信息块里每一行左边的名目（「餐饮娱乐」四个字放得下） */
@@ -28,7 +29,29 @@ function SpendLine({ label, unit, s, showMoney }: { label: string; unit: string;
   );
 }
 
-/** 这次的消费与前台备注（放进「这一单」最上面的客人信息块里） */
+/** 一条上次备注写在哪：房间 · 项目（康美部的账户不给项目）· 登记的时刻 */
+const itemNoteWhere = (n: RoomGuestItemNote) => [n.room, n.item, formatTime(n.at)].filter(Boolean).join(' · ');
+
+/**
+ * 上次备注（店主 2026-12-16）：新的在前，一条一行，写的什么在前、写在哪间房几点在后（浅色）。
+ * 旧版服务端回的没有 itemNotes，当没有
+ */
+export function GuestItemNotes({ guest, testId }: { guest: RoomGuestLookup; testId: string }) {
+  const notes = guest.itemNotes ?? [];
+  if (!notes.length) return null;
+  return (
+    <ul className="grid gap-0.5" data-testid={testId}>
+      {notes.map((n, i) => (
+        <li key={`${n.at}-${i}`} className="break-words whitespace-pre-wrap">
+          <span className="text-ink">{n.note}</span>
+          <span className="num ml-1.5 text-ink-3">{itemNoteWhere(n)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** 这次的消费与前台备注、上次备注（放进「这一单」最上面的客人信息块里） */
 export function GuestProfileBox({ guest, showMoney }: { guest: RoomGuestLookup; showMoney: boolean }) {
   const p = guest.profile;
   return (
@@ -41,6 +64,10 @@ export function GuestProfileBox({ guest, showMoney }: { guest: RoomGuestLookup; 
           {p.remark || '无'}
         </span>
       </p>
+      <div className="flex items-baseline gap-2">
+        <span className={GUEST_LABEL}>上次备注</span>
+        <div className="min-w-0 flex-1 text-ink">{guest.itemNotes?.length ? <GuestItemNotes guest={guest} testId="room-guest-item-notes" /> : <span data-testid="room-guest-item-notes">无</span>}</div>
+      </div>
     </div>
   );
 }

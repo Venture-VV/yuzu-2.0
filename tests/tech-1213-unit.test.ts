@@ -356,6 +356,7 @@ describe('技师预约与康美开单扩钟闭环（店主 2026-12-16 确认按�
       registeredIn: null,
       checkedInAt: '2026-12-16T08:00:00Z',
       profile: { gender: '女', phone: null, dining: { amount: 0, count: 0, lastAt: null }, massage: { amount: 0, count: 0, lastAt: null }, remark: '' },
+      itemNotes: [],
     });
     const r1 = { ...blankRow('r1'), tag: 'A001', guest: guest(1, 'A001'), itemId: 10, roomKey: 's1', techId: 12, callType: 'call' as const, booking: bk };
     const env = {

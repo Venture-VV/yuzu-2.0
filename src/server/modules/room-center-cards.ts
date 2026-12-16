@@ -83,10 +83,17 @@ export function statusOnlyCard(r: RoomCard): RoomCard {
 const NO_SPEND = { amount: 0, count: 0, lastAt: null } as const;
 /**
  * 只为「项目安排」出单查手牌的（康美部，店主 2026-12-15「只开项目安排」）：留出单要的——姓名、性别（按入场的区，挑项目要）、登记在哪间、入场时刻；
- * 账单金额、这次的消费、会员档阶、电话、前台备注都不给（照 FT-13，康美部不看客人的金额与资料）
+ * 账单金额、这次的消费、会员档阶、电话、前台备注都不给（照 FT-13，康美部不看客人的金额与资料）。
+ * 上次安排项目写的备注（店主 2026-12-16）照给，是出单要看的；只是不写做的什么项目（FT-13 不看项目）
  */
 export function arrangeOnlyGuest(g: RoomGuestLookup): RoomGuestLookup {
-  return { ...g, memberGradeLabel: null, billAmount: 0, profile: { gender: g.profile.gender, phone: null, dining: { ...NO_SPEND }, massage: { ...NO_SPEND }, remark: '' } };
+  return {
+    ...g,
+    memberGradeLabel: null,
+    billAmount: 0,
+    profile: { gender: g.profile.gender, phone: null, dining: { ...NO_SPEND }, massage: { ...NO_SPEND }, remark: '' },
+    itemNotes: g.itemNotes.map((n) => ({ ...n, item: null })),
+  };
 }
 
 /**

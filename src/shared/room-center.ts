@@ -646,6 +646,24 @@ export interface RoomGuestLookup {
   profile: RoomGuestProfile;
   /** 店主 2026-12-16：这位客人当天未派钟的技师预约（已到店或待使用），康美养生 / 项目安排可一键套用开单 */
   pendingBookings?: RoomGuestBooking[];
+  /**
+   * 店主 2026-12-16：这次在店（手牌没离场）派过的项目登记时写的备注（F7、项目安排的备注），新的在前、最多 ROOM_GUEST_NOTES_MAX 条；
+   * 到另一间房再安排项目时看得到上次写的。撤房撤掉的不算；没写备注的不列
+   */
+  itemNotes: RoomGuestItemNote[];
+}
+
+/** 「项目安排」刷手牌带出的上次备注最多几条（新的在前） */
+export const ROOM_GUEST_NOTES_MAX = 10;
+
+/** 一条上次的项目备注：写在哪间房（换过房的是换去的那间）的登记上、做的什么项目、几点登记的、写的什么 */
+export interface RoomGuestItemNote {
+  /** 登记的时刻 */
+  at: string;
+  room: string;
+  /** 项目名称；康美部的账户（FT-13，不看项目）为 null */
+  item: string | null;
+  note: string;
 }
 
 /** 一类消费的合计：金额（分）、件数、最近一笔的时刻；没有为 0 / null */
