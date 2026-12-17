@@ -187,7 +187,7 @@ export const FRONTDESK_OP_LABELS: Record<FrontdeskOpType, string> = {
   usage_open: '开单使用',
   usage_end: '结束使用',
   usage_cancel: '撤使用单',
-  usage_guest: '加人、移出、换付费人',
+  usage_guest: '加人、移出、换付费人、付费人先走',
   checkout_refund: '退款单',
   cashier_request: '收银申请',
   cashier_void_approve: '批准反结账申请',
