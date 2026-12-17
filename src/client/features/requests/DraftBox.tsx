@@ -101,8 +101,9 @@ export function DraftBox({ open, onClose, currentKey }: { open: boolean; onClose
                 const left = daysLeft(d.expiresAt);
                 return (
                   <li key={d.key} className="rounded-lg border border-line bg-card shadow-card" data-testid={`draft-${d.key}`}>
+                    {/* 说明一栏至少留 14rem：放不下时按钮组换到下一行，不再把说明挤成一字一行（#555） */}
                     <div className="flex flex-wrap items-start gap-x-3 gap-y-2 p-4">
-                      <div className="min-w-0 flex-1">
+                      <div className="min-w-0 grow basis-56">
                         <p className="flex flex-wrap items-center gap-2 text-[14px] font-bold">
                           {d.request ? <Badge tone="lake">修改 {d.request.docNo}</Badge> : <Badge tone="yuzu">新需求</Badge>}
                           <span className="truncate">{d.title || '还没填产品名'}</span>

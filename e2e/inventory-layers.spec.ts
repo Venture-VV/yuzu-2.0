@@ -5,10 +5,13 @@
 //   ③ 手机宽度（商米 V3，360 × 800）：ERP 顶栏的实例标识被挤成一列一个字、压在「ERP」标题上过（标识显示错是阻断项），
 //      单据页底部操作条左边的说明被确认按钮挤成一列一个字过；部门小仓单据页的标题被切成「新建直接耗」、返回按钮被压到一半宽过；
 //      物料发配记录的五个页签被卡片边缘切掉、「全部」点不到过。
+//   ④ #555 扫描（四种尺寸、113 个弹窗与抽屉）找到的：布草收回单在手机上「品类」被挤没、下拉被「完好」盖住点不到；草稿箱的说明
+//      被按钮组挤成一列一个字；登记报价的「/盒」在每种尺寸都上下拆开；采购单详情的收货记录单号、日期、状态折行；编辑物料的「商品图」折行。
 // 依赖演示数据（seed-demo 与 seed-inventory-demo：店主 linlan，密码 yuzu2026）。① 用自己建的两张采购单（同 inventory-inbound 只用
-// M006、M007），看完作废，不收货；②③ 只读。窗口大小在用例里自己设，只在门店电脑这一组执行一次。
+// M006、M007），看完作废，不收货；②③ 只读；④ 自己建一张询价单、一份需求单草稿，用完撤销、删除，其余只读。
+// 窗口大小在用例里自己设，只在门店电脑这一组执行一次。
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { expectFits } from './fits';
+import { expectFits, settleAnimations } from './fits';
 import { passPortal } from './portal';
 
 const getJson = async <T>(page: Page, url: string) => (await (await page.request.get(url)).json()) as T;
@@ -47,6 +50,28 @@ async function expectUncovered(page: Page, pop: Locator) {
     return out;
   });
   expect(covered, '浮层没被别的图层盖住').toEqual([]);
+}
+
+/** 一段字只占一行：里面的字上沿相差不超过 6px（不被挤成一列一个字、不在半截处折行） */
+async function expectOneLine(l: Locator, what: string) {
+  await expect(l).toBeVisible();
+  const spread = await l.evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const tops = [...range.getClientRects()].filter((r) => r.width > 0).map((r) => r.top);
+    return tops.length ? Math.max(...tops) - Math.min(...tops) : 0;
+  });
+  expect(spread, `${what}一行`).toBeLessThanOrEqual(6);
+}
+
+/** 正中间最上面的是它自己（没被别的格子盖住），点得到 */
+async function expectOnTop(l: Locator, what: string) {
+  const hit = await l.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return top && el.contains(top) ? 'self' : `${top?.tagName.toLowerCase()}.${(top?.getAttribute('class') ?? '').split(' ').slice(0, 2).join('.')}`;
+  });
+  expect(hit, `${what}没被盖住`).toBe('self');
 }
 
 test.describe('ERP 供应链：浮层与小部件不压别的图层（2026-12-14）', () => {
@@ -172,5 +197,103 @@ test.describe('ERP 供应链：浮层与小部件不压别的图层（2026-12-14
     await all.scrollIntoViewIfNeeded();
     await expect(all).toBeInViewport({ ratio: 1 });
     await expectFits(page);
+  });
+  test('④ #555 扫描：手机上布草收回单的品类点得到；草稿箱、采购单收货记录、编辑物料的字不被挤；登记报价的单位一行', async ({ page }) => {
+    test.setTimeout(120_000);
+    await login(page);
+    const mats = await getJson<{ id: number; code: string; name: string }[]>(page, '/api/inventory/materials');
+    const m6 = mats.find((m) => m.code === 'M006')!;
+    const m1 = mats.find((m) => m.code === 'M001')!;
+    const dept = (await getJson<{ id: number }[]>(page, '/api/inventory/departments'))[0];
+    expect(dept, '演示数据里有部门').toBeTruthy();
+    // 一张询价单（看登记报价）、一份需求单草稿（看草稿箱）
+    const made = await page.request.post('/api/purchase-sourcing', {
+      data: { clientKey: crypto.randomUUID(), title: `浏览器用例 · 布局 ${Date.now() % 100_000}`, lines: [{ materialId: m6.id, purchaseQtyMilli: 20_000 }] },
+    });
+    expect(made.status(), await made.text()).toBe(201);
+    const { event } = (await made.json()) as { event: { id: number; lines: { id: number }[] } };
+    const eventId = event.id;
+    const lineId = event.lines[0]!.id;
+    const draftKey = crypto.randomUUID();
+    const put = await page.request.put(`/api/erp/requests/drafts/${draftKey}`, {
+      data: {
+        rev: 0,
+        saveId: crypto.randomUUID(),
+        requestId: null,
+        body: {
+          departmentId: dept!.id,
+          needBy: '',
+          priority: 'normal',
+          note: '',
+          lines: [{ kind: 'new', materialId: null, name: '布局用例的草稿', purpose: '', qty: '1', unit: '', refPrice: '', link: '', details: '', note: '', imageIds: [] }],
+        },
+      },
+    });
+    expect(put.ok(), await put.text()).toBe(true);
+    try {
+      // 登记报价：单价框后面的「/单位」在宽屏和手机上都一行
+      for (const size of [
+        { width: 1280, height: 720 },
+        { width: 360, height: 800 },
+      ]) {
+        await page.setViewportSize(size);
+        await page.goto(`/purchasing/sourcing/${eventId}`);
+        await page.getByTestId('quote-new').click();
+        await expect(page.getByTestId(`qt-price-${lineId}`)).toBeVisible();
+        await settleAnimations(page);
+        await expectOneLine(page.getByTestId(`qt-unit-${lineId}`), `${size.width} 宽：单价后面的单位`);
+        await page.keyboard.press('Escape');
+      }
+
+      await page.setViewportSize({ width: 360, height: 800 });
+      // 布草收回单：品类单独一行、下拉够宽、没被「完好」盖住；三个数一行，每栏都写着名字
+      await page.goto('/erp/linen');
+      await page.getByTestId('linen-new-return').click();
+      const dialog = page.getByTestId('linen-doc-dialog');
+      await expect(dialog).toBeVisible();
+      await settleAnimations(page);
+      const pick = dialog.getByTestId('linen-doc-item-0');
+      expect((await box(pick)).width, '品类下拉没被挤没').toBeGreaterThanOrEqual(200);
+      await expectOnTop(pick, '品类下拉');
+      for (const name of ['品类', '完好', '破损', '丢失']) await expectOneLine(dialog.getByText(name, { exact: true }), `「${name}」`);
+      await page.keyboard.press('Escape');
+
+      // 草稿箱：说明一栏够宽（按钮组换到下一行），「还有 N 天过期」不被挤成一列
+      await page.goto('/erp/requests');
+      await page.getByTestId('requests-draft-box').click();
+      const card = page.getByTestId(`draft-${draftKey}`);
+      await expect(card).toBeVisible();
+      await settleAnimations(page);
+      expect((await box(card.getByText(/保存于/))).width, '说明一栏没被挤窄').toBeGreaterThanOrEqual(200);
+      await expectOneLine(card.getByText(/还有 \d+ 天过期|今天过期/), '「还有几天过期」');
+      await page.keyboard.press('Escape');
+
+      // 采购单详情的收货记录：单号、日期、状态各自一行（放不下时金额与状态换到第二行）
+      let withReceipt: number | null = null;
+      for (const po of (await getJson<{ id: number }[]>(page, '/api/purchase-orders')).slice(0, 40)) {
+        const d = await getJson<{ receipts?: unknown[] }>(page, `/api/purchase-orders/${po.id}`);
+        if ((d.receipts?.length ?? 0) > 0) {
+          withReceipt = po.id;
+          break;
+        }
+      }
+      expect(withReceipt, '演示数据里有收过货的采购单').not.toBeNull();
+      await page.goto(`/purchasing?po=${withReceipt}`);
+      const rows = page.getByTestId('po-receipt-row');
+      await expect(rows.first()).toBeVisible();
+      await settleAnimations(page);
+      for (const row of await rows.all()) for (const span of await row.locator(':scope > span').all()) await expectOneLine(span, `收货记录「${(await span.textContent())?.trim()}」`);
+
+      // 编辑物料：「商品图」标题一行，说明在旁边换行
+      await page.goto('/erp/info');
+      await page.getByText(m1.name, { exact: true }).first().click();
+      const images = page.getByTestId('shop-mat-images');
+      await expect(images).toBeVisible();
+      await settleAnimations(page);
+      await expectOneLine(images.getByText('商品图', { exact: true }), '「商品图」');
+    } finally {
+      await page.request.post(`/api/purchase-sourcing/${eventId}/cancel`, { data: { reason: '浏览器用例：只看布局，用完撤销' } });
+      await page.request.post(`/api/erp/requests/drafts/${draftKey}/delete`, { data: {} });
+    }
   });
 });
