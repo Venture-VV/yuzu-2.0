@@ -155,6 +155,9 @@ export const STAFFMP_ALLOWLIST: readonly string[] = [
   'POST /api/tech-mobile/bookings/:id/decline',
   'GET /api/tech-mobile/dispatches/pending',
   'POST /api/tech-mobile/dispatches/:id/accept',
+  // 叫来加班（技师板块第 3 批，JF8）：今天钟房叫我的、回复马上到 / 来不了
+  'GET /api/tech-mobile/call-ins',
+  'POST /api/tech-mobile/call-ins/:id/reply',
   'GET /api/tech-mobile/sessions',
   'GET /api/tech-mobile/reminders',
   'GET /api/tech-mobile/commission',

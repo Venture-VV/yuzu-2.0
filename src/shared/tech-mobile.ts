@@ -9,9 +9,9 @@ export const TECH_MOBILE_DEVICE_HEADER = 'x-device-key';
 export const TECH_MOBILE_MODEL_HEADER = 'x-device-model';
 export const TECH_MOBILE_OS_HEADER = 'x-device-os';
 
-/** 康美部开房派单推送至技师手机端占屏接钟的时限（分钟）：满 5 分钟未接单自动倒牌 */
+/** 接单时限的默认值（分钟）。实际按后台「技师规则 → 钟房提醒」（@shared/clockroom-alerts，技师板块第 3 批起可调） */
 export const MOBILE_DISPATCH_ACCEPT_MINUTES = 5;
-/** 技师手机端接单后需在对应包房终端起钟的时限（分钟）：满 10 分钟未起钟钟房标红 + 右上角弹窗提醒 + 写钟房日志 */
+/** 起钟时限的默认值（分钟）。实际按后台「技师规则 → 钟房提醒」 */
 export const MOBILE_DISPATCH_START_MINUTES = 10;
 
 export const TECH_MOBILE_COMMISSION_PERIODS = ['today', 'week', 'month'] as const;

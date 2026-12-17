@@ -24,14 +24,14 @@ export function TechnicianTimeouts({ from, to }: { from: string; to: string }) {
     enabled: from <= to && !tooLong,
   });
   const d = q.data;
-  const late = d?.rows.filter((r) => r.prepLate + r.overrun > 0) ?? [];
+  const late = d?.rows.filter((r) => r.prepLate + r.overrun + r.acceptTimeout + r.startTimeout > 0) ?? [];
   return (
     <Card className="overflow-hidden" data-testid="technician-timeouts">
       <div className="p-4 pb-2">
         <SectionTitle>超时统计</SectionTitle>
         <p className="text-[12px] text-ink-3">
           {d
-            ? `准备超时：叫号后 ${d.callLateMinutes} 分钟还没到房；下钟超时：比计划多做 ${d.overrunMinutes} 分钟以上才下钟（店里后台「钟房规则」可改）。时段同上面选的。`
+            ? `准备超时：叫号后 ${d.callLateMinutes} 分钟还没到房；下钟超时：比计划多做 ${d.overrunMinutes} 分钟以上才下钟（店里后台「钟房规则」可改）；接单超时、起钟超时按后台「钟房提醒」的时限，系统记一次算一次。时段同上面选的。`
             : '准备超时按叫号到房算，下钟超时按比计划多做的分钟算；时段同上面选的。'}
         </p>
       </div>
@@ -47,7 +47,9 @@ export function TechnicianTimeouts({ from, to }: { from: string; to: string }) {
         <>
           <p className="px-4 pb-2 text-[13px] text-ink-2">
             共 <b className="num text-ink">{d.totals.sessions}</b> 个钟，准备超时 <b className={cn('num', d.totals.prepLate ? 'text-clay' : 'text-ink')}>{d.totals.prepLate}</b> 次，下钟超时{' '}
-            <b className={cn('num', d.totals.overrun ? 'text-clay' : 'text-ink')}>{d.totals.overrun}</b> 次
+            <b className={cn('num', d.totals.overrun ? 'text-clay' : 'text-ink')}>{d.totals.overrun}</b> 次，接单超时{' '}
+            <b className={cn('num', d.totals.acceptTimeout ? 'text-clay' : 'text-ink')}>{d.totals.acceptTimeout}</b> 次，起钟超时{' '}
+            <b className={cn('num', d.totals.startTimeout ? 'text-clay' : 'text-ink')}>{d.totals.startTimeout}</b> 次
           </p>
           {late.length === 0 ? (
             <p className="px-4 pb-4 text-[13px] text-ink-3">这段时间没有超时的</p>
@@ -76,6 +78,8 @@ export function TechnicianTimeouts({ from, to }: { from: string; to: string }) {
                   { key: 'prepMax', header: '最长', numeric: true, cell: (r) => (r.prepMaxMinutes === null ? '—' : `${r.prepMaxMinutes} 分钟`) },
                   { key: 'over', header: '下钟超时', numeric: true, cellClassName: (r) => cn('num', r.overrun && 'font-bold text-clay'), cell: (r) => r.overrun },
                   { key: 'overAvg', header: '平均多做', numeric: true, cell: (r) => (r.overrunAvgMinutes === null ? '—' : `${r.overrunAvgMinutes} 分钟`) },
+                  { key: 'accept', header: '接单超时', numeric: true, cellClassName: (r) => cn('num', r.acceptTimeout && 'font-bold text-clay'), cell: (r) => r.acceptTimeout },
+                  { key: 'start', header: '起钟超时', numeric: true, cellClassName: (r) => cn('num', r.startTimeout && 'font-bold text-clay'), cell: (r) => r.startTimeout },
                 ]}
               />
               <details className="border-t border-line px-4 py-2 text-[12.5px]">
