@@ -257,6 +257,12 @@ describe('按小时写纯数字过夜价（JG28 第 1 条，待确认：起开 1
     // 同样的两个时刻按北京时间是 20:00–次日 06:00，也过了 0 点
     expect(quote(plan, { mode: 'hourly', startMs: at10('2026-12-16T12:00') }, at10('2026-12-16T15:00'), tz10).amount).toBe(18800 + 8800);
   });
+  it('过夜价要比起开价、每小时都贵：不然开始计费先挂的起开比过夜封顶以后的应收多（Codex 审查 #758）', () => {
+    expect(roomPricePlanProblem({ ...plan, overnightPrice: 18800 })).toBe('过夜价要比起开价贵');
+    expect(roomPricePlanProblem({ ...plan, overnightPrice: 10000 })).toBe('过夜价要比起开价贵');
+    expect(roomPricePlanProblem({ mode: 'hourly', hourPrice: 8800, overnightPrice: 8800 })).toBe('过夜价要比每小时贵');
+    expect(roomPricePlanProblem(plan)).toBeNull();
+  });
   it('封顶和过夜价只能填一样（校验照旧）', () => {
     expect(roomPricePlanProblem({ ...plan, capPrice: 79900, capHours: 12 })).toMatch(/只填一样/);
   });

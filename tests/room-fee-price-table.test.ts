@@ -17,6 +17,7 @@ import type { RoomPricePlan } from '../src/shared/room-price-plan';
 import type { SpaceLedger } from '../src/shared/spaces';
 import { frontdeskChecks } from '../src/server/modules/frontdesk/checks';
 import { couponLines } from '../src/server/modules/coupon-checkout';
+import { feeRunFacts, runningFeeRun } from '../src/server/modules/room-fee-runs-core';
 import { lineSkuRefSql } from '../src/server/modules/product-sku-codes';
 import { DEFAULT_ROOM_DISCOUNT_GROUPS, discountLines } from '../src/shared/benefits';
 import { pinBusinessDayAwayFromNow } from './business-day-pin';
@@ -345,6 +346,34 @@ test('新房费计价按价格表收（5e-1）', async ({ step }) => {
     expect((await checkout('F322')).roomFee?.amount).toBe(17600);
     expect((await feeLines(g!.visitId)).map((l) => [l.amount, l.roomDepartment])).toEqual([[17600, '按摩房']]);
     await clean('F322');
+    await selfCheck();
+  });
+
+  await step('按摩后计时换房以后：原来那间房又来了别的客人上钟，不算这张计费单的「又上钟」（Codex 审查 #758 的 P1）', async () => {
+    const [g] = await enter();
+    await register('F321', g!.tagCode, '01');
+    await finishAll('F321');
+    await ctx.sql`UPDATE technician_sessions SET ended_at = ended_at - interval '40 minutes', started_at = started_at - interval '40 minutes'
+                  WHERE space_id = ${spaceId.F321!} AND status = 'done'`;
+    expect((await act('F321', 'fee-start')).status).toBe(200);
+    await age('F321', 60);
+    const before = (await room('F321')).fee!.amount;
+    expect(before).toBe(8800);
+    const mv = await act('F321', 'move', { toSpaceId: spaceId.F323, note: '' });
+    expect(mv.status, JSON.stringify(mv.body)).toBe(200);
+    // 原来那间房来了别的客人、上着钟
+    await clean('F321');
+    const [other] = await enter();
+    await register('F321', other!.tagCode, '02');
+    const run = (await runningFeeRun(ctx.sql, spaceId.F323!))!;
+    expect((await feeRunFacts(ctx.sql, [run])).later.get(run.id)).toEqual([]);
+    expect((await room('F323')).fee).toMatchObject({ status: 'running', amount: before });
+    await finishAll('F321');
+    await finishAll('F323');
+    expect((await checkout('F323')).roomFee?.amount).toBe(8800);
+    await checkout('F321');
+    await clean('F321');
+    await clean('F323');
     await selfCheck();
   });
 });

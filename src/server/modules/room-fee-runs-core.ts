@@ -108,22 +108,27 @@ export async function feeClock(db: Db): Promise<PlanClock> {
 
 /**
  * 这几张计费单算价要的事实（只读）：按价格表收的按摩后计时单，开始计费以后在它待过的房间里又上的钟（技师上钟期间不计房费、
- * 下钟后再免费、再确认，JG18；不算「不占房」的钟）
+ * 下钟后再免费、再确认，JG18；不算「不占房」的钟）。每间房只认这张单在那间房的那一段时间里上的钟：
+ * 换走以后那间房来了别的客人，他们的钟跟这张单无关（Codex 审查 #758）
  */
 export async function feeRunFacts(db: Db, runs: readonly Pick<FeeRun, 'id' | 'startedAt' | 'segments'>[]): Promise<FeeRunFacts> {
   const clock = await feeClock(db);
   const later = new Map<number, PlanInterval[]>();
   const massage = runs.filter((r) => r.segments[0]?.price?.plan.mode === 'massage');
   for (const r of massage) {
-    const spaces = [...new Set(r.segments.map((s) => s.spaceId))];
-    const rows = await db<{ startedAt: Date; endedAt: Date | null }[]>`
-      SELECT started_at, ended_at FROM technician_sessions
-      WHERE space_id IN ${db(spaces)} AND NOT room_neutral AND status IN ('serving', 'done') AND started_at IS NOT NULL AND started_at >= ${r.startedAt}
-      ORDER BY started_at, id`;
-    later.set(
-      r.id,
-      rows.map((x) => ({ startMs: new Date(x.startedAt).getTime(), endMs: x.endedAt ? new Date(x.endedAt).getTime() : null })),
-    );
+    const out: PlanInterval[] = [];
+    for (const [i, seg] of r.segments.entries()) {
+      // 这一段：从开始计费（第一段）或换进来那一刻，到换走那一刻（最后一段到现在）
+      const from = i === 0 ? new Date(r.startedAt) : new Date(seg.at);
+      const to = r.segments[i + 1] ? new Date(r.segments[i + 1]!.at) : null;
+      const rows = await db<{ startedAt: Date; endedAt: Date | null }[]>`
+        SELECT started_at, ended_at FROM technician_sessions
+        WHERE space_id = ${seg.spaceId} AND NOT room_neutral AND status IN ('serving', 'done') AND started_at IS NOT NULL
+          AND started_at >= ${from} AND (${to}::timestamptz IS NULL OR started_at < ${to})
+        ORDER BY started_at, id`;
+      for (const x of rows) out.push({ startMs: new Date(x.startedAt).getTime(), endMs: x.endedAt ? new Date(x.endedAt).getTime() : null });
+    }
+    later.set(r.id, out);
   }
   return { clock, later };
 }

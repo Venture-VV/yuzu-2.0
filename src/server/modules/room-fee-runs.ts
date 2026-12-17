@@ -153,7 +153,9 @@ export async function startRoomFee(deps: Deps, spaceId: number, raw: unknown, ct
       RETURNING id`;
     const runId = Number(run!.id);
     const startText = q0.text;
-    const detail = { room: x.label, tag: first.visit.tagCode, plan: startText, amount: q0.amount, runId, ...(choice ? { choice: options.find((o) => o.value === input.choice)!.label } : {}) };
+    // 按摩后计时没有起开：开始计费那一刻不先挂，房间结束时照计费单一次挂（免得过 0 点封顶以后已挂的比应收多，Codex 审查 #758）
+    const posted = snapshot?.plan.mode === 'massage' ? 0 : q0.amount;
+    const detail = { room: x.label, tag: first.visit.tagCode, plan: startText, amount: posted, runId, ...(choice ? { choice: options.find((o) => o.value === input.choice)!.label } : {}) };
     // 记成「房费」事件、写明是开始计费（不另加事件种类，见 @shared/room-center ROOM_FEE_ACTIONS）
     const eventId = await logRoomEvent(tx, {
       spaceId,
@@ -163,7 +165,7 @@ export async function startRoomFee(deps: Deps, spaceId: number, raw: unknown, ct
       staffId: ctx.actor.id,
       at,
     });
-    if (q0.amount > 0) {
+    if (posted > 0) {
       const hours = q0.startHours;
       const quote: RoomFeeQuote = {
         mode: 'plan',

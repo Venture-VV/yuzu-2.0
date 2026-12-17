@@ -155,6 +155,12 @@ export function roomPricePlanProblem(plan: RoomPricePlan): string | null {
         if (isSet(plan.startPrice) && plan.capPrice! <= plan.startPrice!) return '封顶价要比起开价贵';
         if (plan.capPrice! <= plan.hourPrice!) return '封顶价要比每小时贵';
       }
+      // 过夜价（JG28 第 1 条）：开始计费那一刻先挂起开（至少一小时），过 0 点这一晚最多收过夜价；过夜价不比它贵，
+      // 结账时已挂的起开就比应收多、退不回来（Codex 审查 #758），所以过夜价要比起开价、每小时都贵
+      if (isSet(plan.overnightPrice)) {
+        if (isSet(plan.startPrice) && plan.overnightPrice! <= plan.startPrice!) return '过夜价要比起开价贵';
+        if (plan.overnightPrice! <= plan.hourPrice!) return '过夜价要比每小时贵';
+      }
       return null;
     }
     case 'package': {
