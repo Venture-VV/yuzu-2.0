@@ -3,7 +3,7 @@
 import { expect } from 'vitest';
 import { test } from './steps';
 import type { TechBoardSession, TechBoardTech, TechBoardView } from '../src/shared/tech-board';
-import { countdownText, DEFAULT_WAITING_RULES, laneFootText, planCues, prepClockOf, waitingLanes, waitingTicker, type CueMemory, type WaitingCue } from '../src/shared/waiting-screen';
+import { countdownText, DEFAULT_WAITING_RULES, laneFootText, waitingRulesOf, planCues, prepClockOf, waitingLanes, waitingTicker, type CueMemory, type WaitingCue } from '../src/shared/waiting-screen';
 
 const T0 = Date.parse('2026-12-16T12:00:00Z');
 const at = (sec: number) => new Date(T0 + sec * 1000).toISOString();
@@ -103,9 +103,9 @@ test('分列：每个工种一列本工种排位，只上准备和没上钟的',
     expect(laneFootText(foot)).toBe('上钟 2 · 即将回队 09 老周 8 分 · 暂离 1');
     expect(laneFootText(lanes[1]!)).toBe('上钟 0');
   });
-  await step('没设工种的归「其他」一列', () => {
+  await step('没设工种的归「未分工种」一列（与钟房看板、缺技师同一个叫法）', () => {
     const l = waitingLanes(view([tech({ id: 9, kind: '' })], []), T0);
-    expect(l.map((x) => x.title)).toEqual(['其他']);
+    expect(l.map((x) => x.title)).toEqual(['未分工种']);
   });
 });
 
@@ -139,8 +139,13 @@ test('播报：排队念、念过的不再念、刚打开不补念', async ({ st
   const rules = DEFAULT_WAITING_RULES;
   const run = (memory: CueMemory | null, v: TechBoardView, sec: number) => planCues(memory, waitingLanes(v, T0 + sec * 1000, rules), rules);
   const texts = (due: WaitingCue[]) => due.map((c) => c.text);
+  // 到了截止、系统扫检处理过（没改派，钟单还在他名下）手机端状态变 expired
   const accepting = (sec: number) =>
-    view([tech({ id: 2, techNo: '12', name: '阿杰', status: 'waiting' })], [session({ id: 2, technicianId: 2, mobile: { status: 'pending', acceptDeadline: at(5 * MIN), startDeadline: null } })], sec);
+    view(
+      [tech({ id: 2, techNo: '12', name: '阿杰', status: 'waiting' })],
+      [session({ id: 2, technicianId: 2, mobile: { status: sec >= 5 * MIN ? 'expired' : 'pending', acceptDeadline: at(5 * MIN), startDeadline: null } })],
+      sec,
+    );
 
   await step('页面刚打开：已经快超时的只记下、不念', () => {
     const first = run(null, accepting(4.5 * MIN), 4.5 * MIN);
@@ -162,6 +167,28 @@ test('播报：排队念、念过的不再念、刚打开不补念', async ({ st
   await step('时间窗过了才取到的不补（5 秒一取正好跨过「剩 1 分钟」，直接到超时）', () => {
     const m = run(null, accepting(3 * MIN), 3 * MIN).memory;
     expect(texts(run(m, accepting(5 * MIN + 1), 5 * MIN + 1).due)).toEqual(['12 号阿杰超时没接']);
+  });
+  await step('到点了、系统还没处理（还是待接）先不念「超时没接」：处理后要么改派、要么排到队尾，各念各的', () => {
+    const pending = view(
+      [tech({ id: 2, techNo: '12', name: '阿杰', status: 'waiting' })],
+      [session({ id: 2, technicianId: 2, mobile: { status: 'pending', acceptDeadline: at(5 * MIN), startDeadline: null } })],
+      5 * MIN + 2,
+    );
+    const m = run(null, accepting(4.5 * MIN), 4.5 * MIN).memory;
+    expect(run(m, pending, 5 * MIN + 2).due).toEqual([]);
+  });
+  await step('系统改派（第 3 批）：念「超时没接，改派 n 号」一次；刚打开时已有的不补', () => {
+    const v = view([tech({ id: 3, techNo: '18', name: '小美', status: 'waiting' })], [session({ id: 5, technicianId: 3 })]);
+    const lanes = waitingLanes(v, T0, rules);
+    const r = { id: 77, at: at(0), from: '12 号 阿杰', to: '18 号 小美', shortage: false };
+    const m0 = planCues(null, lanes, rules, [r]).memory;
+    expect(planCues(m0, lanes, rules, [r]).due).toEqual([]);
+    const m1 = planCues(null, lanes, rules, []).memory;
+    const said = planCues(m1, lanes, rules, [r]);
+    expect(texts(said.due)).toEqual(['12 号 阿杰超时没接，改派 18 号 小美，请接单']);
+    expect(planCues(said.memory, lanes, rules, [r]).due).toEqual([]);
+    // 没人可派（转缺技师）的不另念改派，缺人由缺技师那一条念
+    expect(planCues(m1, lanes, rules, [{ ...r, id: 78, to: null, shortage: true }]).due).toEqual([]);
   });
   await step('起钟：剩 2 分钟念一次；超时每 3 分钟 1 次，最多 3 次', () => {
     const v = (sec: number) => view([tech({ id: 1, techNo: '07', name: '小慧', status: 'waiting' })], [session({ id: 1, technicianId: 1, room: 'A203' })], sec);
@@ -189,5 +216,49 @@ test('播报：排队念、念过的不再念、刚打开不补念', async ({ st
     expect(texts(run(m, after, 5).due)).toEqual(['足疗下一位，18 号小美，请准备']);
     const off = { ...rules, firstChange: false };
     expect(planCues(m, waitingLanes(after, T0, off), off).due).toEqual([]);
+  });
+  await step('缺技师（第 1 批）：客人等满 5 分钟念一次；同一段缺人不重复，换了一段再念', () => {
+    const v = (sec: number, since = at(0)) => ({ ...view([tech({ id: 1, status: 'serving' })], [], sec), shortage: [{ kind: '足疗', short: 1, since }] });
+    let m = run(null, v(4 * MIN), 4 * MIN).memory;
+    expect(run(m, v(4.5 * MIN), 4.5 * MIN).due).toEqual([]);
+    const said = run(m, v(5 * MIN), 5 * MIN);
+    expect(texts(said.due)).toEqual(['足疗缺 1 位，客人已等 5 分钟']);
+    m = said.memory;
+    expect(run(m, v(6 * MIN), 6 * MIN).due).toEqual([]);
+    expect(texts(run(m, v(20 * MIN, at(14 * MIN)), 20 * MIN).due)).toEqual(['足疗缺 1 位，客人已等 6 分钟']);
+  });
+  await step('设置里的开关与时限（第 3 批钟房提醒）：关了的不念；起钟超时照设置隔几分钟、最多几次', () => {
+    const alerts = {
+      acceptMinutes: 5,
+      acceptWarnMinutes: 1,
+      startMinutes: 10,
+      startWarnMinutes: 2,
+      startRepeatMinutes: 5,
+      startRepeatTimes: 2,
+      announce: { newDispatch: true, nearDeadline: false, timeout: true, shortage: false, firstChanged: true },
+    };
+    const r = waitingRulesOf(alerts);
+    expect(r).toMatchObject({ acceptWarnSeconds: 60, startWarnSeconds: 120, nearDeadline: false, shortage: false });
+    expect(waitingRulesOf(null)).toEqual(DEFAULT_WAITING_RULES);
+    const v = (sec: number) => view([tech({ id: 1, techNo: '07', name: '小慧', status: 'waiting' })], [session({ id: 1, technicianId: 1, room: 'A203' })], sec);
+    let m = planCues(null, waitingLanes(v(0), T0, r), r).memory;
+    const said: string[] = [];
+    for (let sec = 5; sec <= 25 * MIN; sec += 5) {
+      const x = planCues(m, waitingLanes(v(sec), T0 + sec * 1000, r), r);
+      m = x.memory;
+      said.push(...texts(x.due));
+    }
+    expect(said).toEqual(['07 号小慧已超时，请立即到 A203', '07 号小慧已超时，请立即到 A203']);
+  });
+});
+
+test('字幕与列：缺技师', async ({ step }) => {
+  await step('缺人的工种列带缺几位、等了几分钟；字幕排最前，等满 5 分钟标红', () => {
+    const v = { ...view([tech({ id: 1 }), tech({ id: 2, kind: '按摩', status: 'serving' })], []), shortage: [{ kind: '按摩', short: 2, since: at(-6 * MIN) }] };
+    const lanes = waitingLanes(v, T0);
+    expect(lanes.find((l) => l.title === '按摩')!.short).toEqual({ count: 2, minutes: 6, since: at(-6 * MIN) });
+    expect(lanes.find((l) => l.title === '足疗')!.short).toBeNull();
+    const items = waitingTicker(v, lanes, T0);
+    expect(items[0]).toEqual({ key: 'short:按摩', tone: 'late', text: '按摩 缺 2 位，客人已等 6 分钟' });
   });
 });

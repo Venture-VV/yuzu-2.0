@@ -9,7 +9,19 @@
 // 算法都在 shared/waiting-screen.ts；时刻按门店系统的钟（useServerNow），不按电视的钟。只读，没有任何改钟的入口。
 import { useEffect, useMemo, useState } from 'react';
 import type { TechBoardView } from '@shared/tech-board';
-import { countdownText, laneFootText, WAITING_PAGE_SECONDS, WAITING_PIN, WAITING_ROLL_SECONDS_PER_ROW, waitingLanes, waitingTicker, type WaitingCard, type WaitingLane } from '@shared/waiting-screen';
+import {
+  countdownText,
+  laneFootText,
+  WAITING_PAGE_SECONDS,
+  WAITING_PIN,
+  WAITING_ROLL_SECONDS_PER_ROW,
+  waitingLanes,
+  waitingRulesOf,
+  waitingTicker,
+  type WaitingCard,
+  type WaitingLane,
+} from '@shared/waiting-screen';
+import { SHORT_ALERT_MINUTES } from '@shared/clockroom-board';
 import { prefersReducedMotion } from '../../lib/motion';
 import { useServerNow } from '../../lib/serverClock';
 import { cn, formatTime } from '../../lib/utils';
@@ -61,7 +73,8 @@ export interface WaitingStageProps {
 export function WaitingStage({ view, top, full, paused }: WaitingStageProps) {
   const now = useServerNow(view?.serverTime, 1_000);
   const reduced = useReducedMotion();
-  const lanes = useMemo(() => (view ? waitingLanes(view, now) : []), [view, now]);
+  // 时限、变橙的提前量照「技师规则 → 钟房提醒」（第 3 批）
+  const lanes = useMemo(() => (view ? waitingLanes(view, now, waitingRulesOf(view.alerts)) : []), [view, now]);
   const ticker = useMemo(() => (view ? waitingTicker(view, lanes, now) : []), [view, lanes, now]);
   const [setLanesEl, lanesBox] = useBox();
   const perPage = Math.max(1, Math.floor(lanesBox.w / (LANE_EM * lanesBox.font)) || lanes.length || 1);
@@ -144,9 +157,21 @@ function Lane({ lane, reduced, paused }: { lane: WaitingLane; reduced: boolean; 
       aria-label={`${lane.title}排位`}
     >
       <header className="border-b border-line px-[0.7em] py-[0.4em]">
-        <b className="block truncate text-[1.35em] leading-tight">{lane.title}</b>
+        <span className="flex min-w-0 items-baseline gap-[0.4em]">
+          <b className="truncate text-[1.35em] leading-tight">{lane.title}</b>
+          {lane.short && (
+            // 缺技师（第 1 批）：客人等满 5 分钟变实心红
+            <span
+              className={cn('shrink-0 rounded-[0.3em] px-[0.35em] font-bold', lane.short.minutes >= SHORT_ALERT_MINUTES ? 'bg-clay text-paper' : 'bg-clay-soft text-clay')}
+              data-testid="screens-lane-short"
+            >
+              缺 {lane.short.count}
+            </span>
+          )}
+        </span>
         <span className="block truncate text-[length:max(12px,0.85em)] text-ink-3">
           排队 {lane.queue.length} · 准备 {lane.prep.length}
+          {lane.short ? ` · 客人已等 ${lane.short.minutes} 分钟` : ''}
         </span>
       </header>
       <div className="flex flex-col gap-[0.3em] p-[0.35em]">

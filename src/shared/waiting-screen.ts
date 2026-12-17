@@ -2,15 +2,17 @@
 //   · 每个工种一列本工种排位：顶上是准备中的（派了还没接 / 接了还没起钟，带倒计时），再是排队的前 3 位（第一位放大写「准备」），
 //     下面的匀速向上滚（不满一屏不滚；减少动态效果时每 10 秒翻一页）；在钟上、暂离的不上卡，只在列尾写人数和 10 分钟内回队的（JF10）。
 //     「总排位」一列与「兼」字归第 4 批（多工种与总排位）：这里的列是通用的，那一批加一列 kind = null 的就行，合并前不出。
-//   · 倒计时：接单（手机端派单）5 分钟、起钟 10 分钟（MOBILE_DISPATCH_*_MINUTES，第 3 批改成后台可调以后改读设置，JF4）；
-//     接单剩 1 分钟、起钟剩 2 分钟变橙，超时变红；没开手机端的用「叫号 → 到房」当起钟时限（JF5）。
-//   · 底部字幕：新派单、快超时、超时一条条走；缺人等第 1 批的缺技师算法合并后再接。
-//   · 播报：在叫号之外加「接单剩 1 分钟」「起钟剩 2 分钟」「起钟超时（每 3 分钟 1 次，最多 3 次）」「接单超时没接」「某工种第一位换人（可关）」；
+//   · 倒计时：接单、起钟的时限与变橙的提前量读「技师规则 → 钟房提醒」（第 3 批，/api/tech-board 带的 alerts，默认接单 5、起钟 10 分钟，JF4）；
+//     超时变红；没开手机端的用「叫号 → 到房」当起钟时限（JF5）。手机端派单的截止以服务端记的为准。
+//   · 底部字幕：缺人（第 1 批的缺技师）、超时、快超时、新派单一条条走。
+//   · 播报：在叫号之外加「接单快超时」「起钟快超时」「起钟超时（每隔几分钟 1 次、最多几次，照设置）」「超时没接，改派 n 号 / 转缺技师」
+//     「某工种缺技师满 5 分钟」「某工种第一位换人」，各自听设置里的开关（nearDeadline、timeout、shortage、firstChanged）；
 //     每一条有自己的编号，念过的不再念，页面刚打开时已经有的不补念，错过了时间窗的不补念（planCues）。
 // 时刻一律按门店系统的钟（服务端给的 serverTime、页面的 serverNowMs），不按设备的钟。
 
-import type { TechBoardSession, TechBoardTech, TechBoardView } from './tech-board';
-import { MOBILE_DISPATCH_ACCEPT_MINUTES, MOBILE_DISPATCH_START_MINUTES } from './tech-mobile';
+import { DEFAULT_CLOCKROOM_ALERTS, type ClockroomAlerts } from './clockroom-alerts';
+import { kindName, SHORT_ALERT_MINUTES } from './clockroom-board';
+import type { TechBoardReassign, TechBoardSession, TechBoardTech, TechBoardView } from './tech-board';
 
 /** 每列顶上固定几位（排队的，准备中的另算、都固定） */
 export const WAITING_PIN = 3;
@@ -22,27 +24,41 @@ export const WAITING_PAGE_SECONDS = 10;
 export const WAITING_ROLL_SECONDS_PER_ROW = 2.5;
 /** 字幕里「新派单」留多久 */
 export const NEW_DISPATCH_MINUTES = 3;
-/** 起钟超时每隔几分钟再念、最多念几次 */
-export const START_LATE_REPEAT_MINUTES = 3;
-export const START_LATE_TIMES = 3;
-
-/** 播报与时限的设置：第 3 批「技师规则 → 钟房提醒」合并前用这份默认值 */
+/** 播报与时限：照「技师规则 → 钟房提醒」（第 3 批）换算 */
 export interface WaitingRules {
   acceptMinutes: number;
   startMinutes: number;
   /** 剩几秒变橙、念一次 */
   acceptWarnSeconds: number;
   startWarnSeconds: number;
-  /** 「某工种第一位换人」要不要念（后台可关） */
+  /** 起钟超时每隔几分钟再念、最多念几次 */
+  startRepeatMinutes: number;
+  startRepeatTimes: number;
+  /** 播报开关：快超时、超时与改派、缺技师、第一位换人 */
+  nearDeadline: boolean;
+  timeout: boolean;
+  shortage: boolean;
   firstChange: boolean;
 }
-export const DEFAULT_WAITING_RULES: WaitingRules = {
-  acceptMinutes: MOBILE_DISPATCH_ACCEPT_MINUTES,
-  startMinutes: MOBILE_DISPATCH_START_MINUTES,
-  acceptWarnSeconds: 60,
-  startWarnSeconds: 120,
-  firstChange: true,
-};
+
+type AlertsPart = Pick<ClockroomAlerts, 'acceptMinutes' | 'acceptWarnMinutes' | 'startMinutes' | 'startWarnMinutes' | 'startRepeatMinutes' | 'startRepeatTimes' | 'announce'>;
+/** 钟房提醒设置 → 大屏用的这几样（升级前的服务端没带设置的照默认值） */
+export function waitingRulesOf(a: AlertsPart | null | undefined): WaitingRules {
+  const x = a ?? DEFAULT_CLOCKROOM_ALERTS;
+  return {
+    acceptMinutes: x.acceptMinutes,
+    startMinutes: x.startMinutes,
+    acceptWarnSeconds: x.acceptWarnMinutes * 60,
+    startWarnSeconds: x.startWarnMinutes * 60,
+    startRepeatMinutes: x.startRepeatMinutes,
+    startRepeatTimes: x.startRepeatTimes,
+    nearDeadline: x.announce.nearDeadline,
+    timeout: x.announce.timeout,
+    shortage: x.announce.shortage,
+    firstChange: x.announce.firstChanged,
+  };
+}
+export const DEFAULT_WAITING_RULES: WaitingRules = waitingRulesOf(DEFAULT_CLOCKROOM_ALERTS);
 
 export type PrepStage = 'accept' | 'start';
 export type PrepTone = 'ok' | 'warn' | 'late';
@@ -52,6 +68,8 @@ export interface PrepClock {
   deadline: number;
   leftMs: number;
   tone: PrepTone;
+  /** 手机端超时没接、系统已处理过（排到队尾，没改派的钟单还在他名下） */
+  expired: boolean;
 }
 
 const ms = (iso: string | null | undefined) => (iso ? Date.parse(iso) : NaN);
@@ -79,7 +97,7 @@ export function prepClockOf(s: TechBoardSession, now: number, rules: WaitingRule
   const leftMs = deadline - now;
   const warn = (stage === 'accept' ? rules.acceptWarnSeconds : rules.startWarnSeconds) * 1000;
   const tone: PrepTone = leftMs <= 0 || m?.status === 'expired' ? 'late' : leftMs <= warn ? 'warn' : 'ok';
-  return { stage, deadline, leftMs, tone };
+  return { stage, deadline, leftMs, tone, expired: m?.status === 'expired' };
 }
 
 /** 倒计时的字：「4:12」；超时的「超 3:05」 */
@@ -109,10 +127,12 @@ export interface WaitingLane {
   /** 在钟上、10 分钟内下钟回队的：剩几分钟（已经到点的写 0） */
   soon: { techNo: string; name: string; minutes: number }[];
   away: number;
+  /** 这个工种缺几位、客人等了几分钟（第 1 批的缺技师）；不缺为 null */
+  short: { count: number; minutes: number; since: string | null } | null;
 }
 
-/** 没设工种的技师归到哪一列 */
-export const NO_KIND = '其他';
+/** 没设工种的技师归到哪一列（与钟房看板、缺技师同一个叫法） */
+export const NO_KIND = kindName('');
 const byNo = (a: { techNo: string }, b: { techNo: string }) => a.techNo.localeCompare(b.techNo, 'zh-CN', { numeric: true });
 
 /** 每个工种一列（有在岗技师的工种才列）；列的先后照工种清单 */
@@ -141,7 +161,9 @@ export function waitingLanes(view: TechBoardView, now: number, rules: WaitingRul
         return minutes <= WAITING_SOON_MINUTES ? [{ techNo: t.techNo, name: t.name, minutes }] : [];
       })
       .sort((a, b) => a.minutes - b.minutes || byNo(a, b));
-    return { kind, title: kind, prep, queue, serving: serving.length, soon, away: techs.filter((t) => t.status === 'rest').length };
+    const sh = (view.shortage ?? []).find((k) => k.kind === kind && k.short > 0);
+    const short = sh ? { count: sh.short, minutes: sh.since ? Math.max(0, Math.floor((now - Date.parse(sh.since)) / 60_000)) : 0, since: sh.since } : null;
+    return { kind, title: kind, prep, queue, serving: serving.length, soon, away: techs.filter((t) => t.status === 'rest').length, short };
   });
 }
 
@@ -167,6 +189,11 @@ export function waitingTicker(view: TechBoardView, lanes: readonly WaitingLane[]
   const late: TickerItem[] = [];
   const warn: TickerItem[] = [];
   const fresh: TickerItem[] = [];
+  const short: TickerItem[] = lanes.flatMap((l) =>
+    l.short && l.kind !== null
+      ? [{ key: `short:${l.kind}`, tone: l.short.minutes >= SHORT_ALERT_MINUTES ? ('late' as const) : ('warn' as const), text: `${l.title} 缺 ${l.short.count} 位，客人已等 ${l.short.minutes} 分钟` }]
+      : [],
+  );
   for (const l of lanes)
     for (const c of l.prep) {
       const p = c.prep!;
@@ -179,7 +206,7 @@ export function waitingTicker(view: TechBoardView, lanes: readonly WaitingLane[]
         if (s && now - Date.parse(s.calledAt) <= NEW_DISPATCH_MINUTES * 60_000) fresh.push({ key: `new:${p.sessionId}`, tone: 'new', text: `新派单 ${who(c)} · ${p.itemName}${room}` });
       }
     }
-  return [...late, ...warn, ...fresh];
+  return [...short, ...late, ...warn, ...fresh];
 }
 
 export interface WaitingCue {
@@ -188,24 +215,36 @@ export interface WaitingCue {
   text: string;
 }
 
-/** 现在该念的提醒（每条带编号；planCues 去掉念过的） */
-export function waitingCues(lanes: readonly WaitingLane[]): WaitingCue[] {
+/**
+ * 现在该念的提醒（每条带编号；planCues 去掉念过的），各自听设置里的开关：
+ *   快超时（nearDeadline）：接单、起钟剩几分钟；超时（timeout）：起钟超时按设置隔几分钟再念、最多几次，
+ *   手机端超时没接（系统已排到队尾、钟单还在他名下的）念「超时没接」，近 10 分钟系统改派了的念「超时没接，改派 n 号」；
+ *   缺技师（shortage）：某工种缺人、客人等满 5 分钟念一次（同一段缺人只念一次）
+ */
+export function waitingCues(lanes: readonly WaitingLane[], rules: WaitingRules = DEFAULT_WAITING_RULES, reassigns: readonly TechBoardReassign[] = []): WaitingCue[] {
+  const short: WaitingCue[] = [];
   const late: WaitingCue[] = [];
   const soon: WaitingCue[] = [];
+  if (rules.shortage)
+    for (const l of lanes)
+      if (l.kind !== null && l.short && l.short.minutes >= SHORT_ALERT_MINUTES)
+        short.push({ key: `short:${l.kind}:${l.short.since ?? ''}`, text: `${l.title}缺 ${l.short.count} 位，客人已等 ${l.short.minutes} 分钟` });
+  if (rules.timeout) for (const r of reassigns) if (r.to) late.push({ key: `reassign:${r.id}`, text: `${r.from}超时没接，改派 ${r.to}，请接单` });
   for (const l of lanes)
     for (const c of l.prep) {
       const p = c.prep!;
-      const { stage, leftMs, tone } = p.clock;
+      const { stage, leftMs, tone, expired } = p.clock;
       if (stage === 'accept') {
-        // 接单超时：第 3 批改派落地前照现在的做法（排到队尾），念「超时没接」
-        if (tone === 'late') late.push({ key: `accept-late:${p.sessionId}`, text: `${who(c)}超时没接` });
-        else if (tone === 'warn') soon.push({ key: `accept-soon:${p.sessionId}`, text: `${who(c)}，还有 1 分钟，请接单` });
+        // 到点还没被系统处理的先不念：系统处理后要么改派（上面那条），要么排到队尾、钟单还在他名下（这一条）
+        if (tone === 'late') {
+          if (expired && rules.timeout) late.push({ key: `accept-late:${p.sessionId}`, text: `${who(c)}超时没接` });
+        } else if (tone === 'warn' && rules.nearDeadline) soon.push({ key: `accept-soon:${p.sessionId}`, text: `${who(c)}，还有 ${Math.max(1, Math.ceil(leftMs / 60_000))} 分钟，请接单` });
       } else if (tone === 'late') {
-        const n = Math.floor(-leftMs / (START_LATE_REPEAT_MINUTES * 60_000));
-        if (n < START_LATE_TIMES) late.push({ key: `start-late:${p.sessionId}:${n}`, text: `${who(c)}已超时，请立即${p.room ? `到 ${p.room}` : '起钟'}` });
-      } else if (tone === 'warn') soon.push({ key: `start-soon:${p.sessionId}`, text: `${who(c)}，请尽快${p.room ? `到 ${p.room} ` : ''}起钟` });
+        const n = Math.floor(-leftMs / (rules.startRepeatMinutes * 60_000));
+        if (rules.timeout && n < rules.startRepeatTimes) late.push({ key: `start-late:${p.sessionId}:${n}`, text: `${who(c)}已超时，请立即${p.room ? `到 ${p.room}` : '起钟'}` });
+      } else if (tone === 'warn' && rules.nearDeadline) soon.push({ key: `start-soon:${p.sessionId}`, text: `${who(c)}，请尽快${p.room ? `到 ${p.room} ` : ''}起钟` });
     }
-  return [...late, ...soon];
+  return [...short, ...late, ...soon];
 }
 
 /** 每列现在排第一的（工种 → 技师 id） */
@@ -223,8 +262,13 @@ export interface CueMemory {
  *   某工种第一位换了人（原来有人排第一、现在换成另一位）念「足疗下一位，5 号小雅，请准备」（rules.firstChange 关了不念）。
  * 静音不在这里管：调用方照样调用（记下念过），只是不出声、记漏了几条（不补念）。
  */
-export function planCues(memory: CueMemory | null, lanes: readonly WaitingLane[], rules: WaitingRules = DEFAULT_WAITING_RULES): { memory: CueMemory; due: WaitingCue[] } {
-  const cues = waitingCues(lanes);
+export function planCues(
+  memory: CueMemory | null,
+  lanes: readonly WaitingLane[],
+  rules: WaitingRules = DEFAULT_WAITING_RULES,
+  reassigns: readonly TechBoardReassign[] = [],
+): { memory: CueMemory; due: WaitingCue[] } {
+  const cues = waitingCues(lanes, rules, reassigns);
   const firsts = laneFirsts(lanes);
   const spoken = new Set(cues.map((c) => c.key));
   if (!memory) return { memory: { spoken, firsts }, due: [] };

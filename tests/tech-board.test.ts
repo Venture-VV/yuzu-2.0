@@ -82,6 +82,22 @@ test('技师上钟轮播（P09）', async ({ step }) => {
     expect(b.items).toEqual(['足疗']);
     expect(b.areas).toEqual(['三层']); // 空间没挂区域的写楼层
     expect(JSON.stringify(b)).not.toContain('B001');
+    // 技师第 2 批跟进：钟房提醒设置（第 3 批，默认值）、缺技师（第 1 批，没人在等就是空的）、近 10 分钟的接单超时改派
+    expect(b.alerts).toMatchObject({ acceptMinutes: 5, acceptWarnMinutes: 1, startMinutes: 10, startWarnMinutes: 2, announce: { newDispatch: true, shortage: true } });
+    expect(b.shortage).toEqual([]);
+    expect(b.reassigns).toEqual([]);
+  });
+  await step('接单超时被系统改派的（钟房日志 to_end、auto = mobile_accept_timeout）近 10 分钟的带上：原技师、改派给谁', async () => {
+    const b0 = (await board()).body;
+    const techId = tech['23']!;
+    const detail = ctx.sql.json({ auto: 'mobile_accept_timeout', operator: '系统', reassignedTo: '22 号 李婷' });
+    const rows: { id: number }[] = await ctx.sql`
+      INSERT INTO technician_events (technician_id, session_id, kind, detail, business_date, staff_id, created_at)
+      SELECT ${techId}, NULL, 'to_end', ${detail}, ${b0.businessDate}, id, now()
+      FROM staff ORDER BY id LIMIT 1 RETURNING id`;
+    const row = rows[0];
+    // 钟房日志只追加，合成的这一条留着（不影响后面的排位）
+    expect((await board()).body.reassigns).toEqual([{ id: Number(row!.id), at: expect.any(String), from: '23 号 王芳', to: '22 号 李婷', shortage: false }]);
   });
   await step('只读：钟房的岗位能看；都没有的看不到；新权限进了有「上钟播报」的岗位的建议权限', async () => {
     expect((await board(backoffice)).status).toBe(403);

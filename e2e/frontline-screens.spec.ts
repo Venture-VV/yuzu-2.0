@@ -320,7 +320,7 @@ test.describe('前端线 · 大屏（新版）', () => {
       await expect(big).toContainText(`手牌 ${tag}`);
       await expect(big).toContainText(ITEM.name);
       await expect(page.getByTestId('screens-board')).toHaveAttribute('data-surface', 'tv');
-      // 派了还没到房：在「其他」一列（这位没设工种）顶上，准备中、起钟倒计时（没开手机端：叫号 + 10 分钟，JF5）；
+      // 派了还没到房：在「未分工种」一列（这位没设工种）顶上，准备中、起钟倒计时（没开手机端：叫号 + 10 分钟，JF5）；
       // 工种多、一屏放不下时每 15 秒换一组列，等它转到
       const card = page.getByTestId(`screens-lane-card-${TECH.techNo}`);
       await expect(card).toBeVisible({ timeout: 50_000 });
