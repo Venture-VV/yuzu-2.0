@@ -122,7 +122,7 @@ const outletText = (o: OrderSwitch[] | null) => (o === null ? '跟这一行' : o
 export async function planRoomSettings(
   db: Db,
   sheet: SettingsSheet,
-  ctx: { table: RoomPriceTableView; main: Map<string, MainRoom>; renamed: Map<string, string>; fresh: Map<string, FreshRoom> },
+  ctx: { table: RoomPriceTableView; main: Map<string, MainRoom>; renamed: Map<string, string>; fresh: Map<string, FreshRoom>; canRules: boolean },
 ): Promise<SettingsPlan> {
   const plan: SettingsPlan = { changes: [], blocked: [], warns: [], writes: [] };
   const store = currentStoreId();
@@ -245,6 +245,11 @@ export async function planRoomSettings(
     }
     const excludedBefore = s.id !== 0 && excludedNow.has(Number(s.id));
     const excluded = ex === '' ? null : ex === YES;
+    // 改「不参加自动排房」与房态规则同一道门（settings.manage）；照原样（导出再导回）不算改
+    if (excluded !== null && excluded !== excludedBefore && !ctx.canRules) {
+      block(`${code} 改「不参加自动排房」要有店铺设置权限（与房态规则同一道门）：请让有权限的人导入，或这一格照原样、空着`);
+      continue;
+    }
     const add = (field: RoomSettingChange['field'], before: string, after: string) => {
       if (before !== after) plan.changes.push({ code, row, field, before, after, ...(fresh ? { fresh: true as const } : {}) });
     };

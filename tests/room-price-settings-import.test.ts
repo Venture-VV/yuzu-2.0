@@ -12,7 +12,8 @@ import type { RoomPriceImportPreview, RoomPriceTableView } from '../src/shared/r
 import type { RoomCenterRules } from '../src/shared/room-center-rules';
 import { readXlsx } from '../src/server/lib/xlsx-read';
 import { buildWorkbook } from '../src/server/lib/xlsx';
-import { api, setup, type TestContext } from './helpers';
+import { createStaff } from '../src/server/modules/staff';
+import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let floor8 = 0;
@@ -42,9 +43,10 @@ const xlsxOf = (main: Grid, settings: Grid | null) =>
     { name: '房间价格表', widths: [], rows: main.map((r) => ({ cells: r })) },
     ...(settings ? [{ name: '单间设置', widths: [], rows: settings.map((r) => ({ cells: r })) }] : []),
   ]).toString('base64');
-const preview = (xlsxBase64: string) => api<RoomPriceImportPreview>(ctx.app, ctx.owner, 'POST', '/api/admin/room-price-table/import/preview', { fileName: '房间价格.xlsx', xlsxBase64 });
-const apply = (xlsxBase64: string, p: RoomPriceImportPreview, clientKey = randomUUID()) =>
-  api<{ replayed: boolean; table: RoomPriceTableView }>(ctx.app, ctx.owner, 'POST', '/api/admin/room-price-table/import', { fileName: '房间价格.xlsx', xlsxBase64, digest: p.digest, clientKey });
+const preview = (xlsxBase64: string, cookie = ctx.owner) =>
+  api<RoomPriceImportPreview>(ctx.app, cookie, 'POST', '/api/admin/room-price-table/import/preview', { fileName: '房间价格.xlsx', xlsxBase64 });
+const apply = (xlsxBase64: string, p: RoomPriceImportPreview, clientKey = randomUUID(), cookie = ctx.owner) =>
+  api<{ replayed: boolean; table: RoomPriceTableView }>(ctx.app, cookie, 'POST', '/api/admin/room-price-table/import', { fileName: '房间价格.xlsx', xlsxBase64, digest: p.digest, clientKey });
 const space = async (c: string) =>
   (
     await ctx.sql<{ id: number; displayName: string; capacity: number; floorId: number; zoneId: number | null; orderOutlets: string[] | null; version: number }[]>`
@@ -171,5 +173,24 @@ test('单间设置批量导入（5d-5）', async ({ step }) => {
     expect(p.roomSettings).toBeNull();
     expect((await apply(x, p)).status).toBe(201);
     expect(await space('F301')).toEqual(before);
+  });
+
+  await step('店长（能改价格表、不能改店铺设置）：改「不参加自动排房」要先改表；照原样导回、改几人间照常（与房态规则同一道门）', async () => {
+    await createStaff(ctx.sql, { username: 'sm5d5', displayName: '合成店长', role: 'store_manager', password: PASSWORD, mustChangePassword: false });
+    const sm = await login(ctx.app, 'sm5d5');
+    const { main, settings } = await exportGrids();
+    const flip = edit(settings, 'F302', { 不参加自动排房: '是' });
+    const p = (await preview(xlsxOf(main, flip), sm)).body;
+    expect(p.ok).toBe(false);
+    expect(p.blocked.map((b) => b.reason).join()).toMatch(/F302 改「不参加自动排房」要有店铺设置权限/);
+    const r = await apply(xlsxOf(main, flip), p, randomUUID(), sm);
+    expect([r.status, code(r)]).toEqual([422, 'IMPORT_INVALID']);
+    expect(await excluded()).not.toContain(Number((await space('F302')).id));
+    // 照原样（F304 还是「是」）、只改几人间：照常
+    const cap = edit(settings, 'F302', { 几人间: '5' });
+    const p2 = (await preview(xlsxOf(main, cap), sm)).body;
+    expect(p2.ok, JSON.stringify(p2.blocked)).toBe(true);
+    expect((await apply(xlsxOf(main, cap), p2, randomUUID(), sm)).status).toBe(201);
+    expect((await space('F302')).capacity).toBe(5);
   });
 });

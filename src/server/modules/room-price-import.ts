@@ -27,6 +27,7 @@ import {
 } from '@shared/room-price-table';
 import { boardTabOf, defaultGroupHead, DEFAULT_PRICE_MORE, ROOM_PRICE_TABLE_FILE, sourceOfMode, type RoomPriceImportPreview, type RoomSkuPlan, type RoomPriceTableView } from '@shared/room-groups';
 import { MAX_BUSINESS_TYPE } from '@shared/spaces';
+import { can } from '@shared/permissions';
 import type { RoomTypeImportRecord } from '@shared/room-types';
 import type { Db } from '../db';
 import { guardAny } from '../auth/guard';
@@ -148,7 +149,8 @@ function readTable(f: { csv?: string; xlsxBase64?: string }): { parsed: RoomPric
 const confirmedCodes = (codes: Record<string, string>) => Object.fromEntries(Object.entries(codes).map(([k, v]) => [k, v.normalize('NFKC').trim().toUpperCase()]));
 
 /** 算预览（只读）；apply 在锁里用同一个函数重算 */
-async function computePreview(deps: Deps, db: Db, f: { fileName: string; csv?: string; xlsxBase64?: string; codes: Record<string, string>; floorId: number | null }) {
+/** canRules：导入的人能不能改房态规则（settings.manage）：改不了的，第二张表改「不参加自动排房」要先改表（与房态规则、单间设置对话框同一道门） */
+async function computePreview(deps: Deps, db: Db, f: { fileName: string; csv?: string; xlsxBase64?: string; codes: Record<string, string>; floorId: number | null }, canRules: boolean) {
   const { parsed, sha256 } = readTable(f);
   const codes = confirmedCodes(f.codes);
   const state = await loadState(deps, db, parsed);
@@ -220,7 +222,7 @@ async function computePreview(deps: Deps, db: Db, f: { fileName: string; csv?: s
       fresh.set(nr.code, { spaceId: sp ? Number(sp.id) : null, displayName: nr.displayName ?? nr.code, capacity: row?.capacity ?? 1, floorId: placeOf(nr.group, nr.name) ?? f.floorId });
       if (!sp && nr.displayName) renamed.set(nr.code, nr.displayName);
     }
-    settingsPlan = await planRoomSettings(db, settings, { table: state.table, main, renamed, fresh });
+    settingsPlan = await planRoomSettings(db, settings, { table: state.table, main, renamed, fresh, canRules });
     blocked.push(...settingsPlan.blocked);
   }
   const preview: Omit<RoomPriceImportPreview, 'digest'> = {
@@ -251,9 +253,9 @@ async function computePreview(deps: Deps, db: Db, f: { fileName: string; csv?: s
   return { preview: { ...preview, digest }, parsed, codes, state, placeOf, settingsPlan };
 }
 
-export async function previewRoomPriceImport(deps: Deps, raw: unknown): Promise<RoomPriceImportPreview> {
+export async function previewRoomPriceImport(deps: Deps, raw: unknown, canRules: boolean): Promise<RoomPriceImportPreview> {
   const f = parse(PreviewInput, raw);
-  return (await computePreview(deps, deps.sql, f)).preview;
+  return (await computePreview(deps, deps.sql, f, canRules)).preview;
 }
 
 /** 导入（以表为准） */
@@ -277,11 +279,12 @@ export async function applyRoomPriceImport(deps: Deps, raw: unknown, ctx: OpCont
     await tx`SELECT id FROM room_groups WHERE store_id = ${currentStoreId()} ORDER BY id FOR UPDATE`;
     await tx`SELECT id FROM room_categories WHERE store_id = ${currentStoreId()} AND deleted_at IS NULL ORDER BY id FOR UPDATE`;
     await tx`SELECT category_id FROM room_category_fee_plans WHERE store_id = ${currentStoreId()} ORDER BY category_id FOR UPDATE`;
-    const first = await computePreview(deps, tx, f);
+    const canRules = can(ctx.actor, 'settings.manage');
+    const first = await computePreview(deps, tx, f, canRules);
     const spaceIds = [...first.state.spaces.values()].map((s) => Number(s.id)).sort((a, b) => a - b);
     if (spaceIds.length) await tx`SELECT id FROM spaces WHERE id IN ${tx(spaceIds)} ORDER BY id FOR UPDATE`;
     // 锁住以后重算（有没有人在用、房在哪一行都以这时为准）
-    const { preview: p, parsed, codes, state, placeOf, settingsPlan } = await computePreview(deps, tx, f);
+    const { preview: p, parsed, codes, state, placeOf, settingsPlan } = await computePreview(deps, tx, f, canRules);
     const errors = p.issues.filter((i) => i.level === 'error');
     if (errors.length || p.blocked.length) {
       throw unprocessable(
@@ -554,7 +557,7 @@ export function registerRoomPriceImportRoutes(app: FastifyInstance, deps: Deps):
     reply.header('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(ROOM_PRICE_TABLE_FILE)}`);
     return exportRoomPriceTableXlsx(deps);
   });
-  app.post('/api/admin/room-price-table/import/preview', { preHandler: admin, bodyLimit }, async (req) => previewRoomPriceImport(deps, req.body));
+  app.post('/api/admin/room-price-table/import/preview', { preHandler: admin, bodyLimit }, async (req) => previewRoomPriceImport(deps, req.body, can(req.actor, 'settings.manage')));
   app.post('/api/admin/room-price-table/import', { preHandler: admin, bodyLimit }, async (req, reply) => {
     const r = await applyRoomPriceImport(deps, req.body, ctxOf(req));
     reply.code(r.replayed ? 200 : 201);
