@@ -150,7 +150,7 @@ export function peelStays<P extends CheckoutPaymentInput>(
       left -= take;
     }
     if (left > 0) {
-      throw unprocessable('STAY_NOT_COVERED', `替留下的手牌先付还差 ${formatYuan(left)}：先付只能收现金、银行卡、微信、支付宝（储值、团购券、挂账不能替别人先付），请核对收款`, {
+      throw unprocessable('STAY_NOT_COVERED', `买单不离场的手牌还差 ${formatYuan(left)} 没收到：买单不离场只能用现金、银行卡、微信、支付宝付（储值、团购券、挂账不能替别人付），请核对收款`, {
         visitId: s.visitId,
         short: left,
       });
