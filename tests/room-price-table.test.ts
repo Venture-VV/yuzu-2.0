@@ -6,9 +6,10 @@
 //   · 权限照现在：前台岗位改不了。
 // 全部是合成数据。
 
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { RoomCategoriesAdmin } from '../src/shared/room-center';
-import type { RoomPriceChangeView, RoomPriceTableView } from '../src/shared/room-groups';
+import type { RoomCellPlan, RoomPriceChangeView, RoomPriceTableView } from '../src/shared/room-groups';
 import { api, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -202,5 +203,156 @@ describe('房间价格表', () => {
     const gone = await api<RoomPriceTableView>(ctx.app, ctx.owner, 'POST', `/api/admin/room-price-table/groups/${empty.body.id}/delete`, { version: 1 });
     expect(gone.status, JSON.stringify(gone.body)).toBe(200);
     expect(gone.body.groups.some((x) => x.name === '休息大厅')).toBe(false);
+  });
+});
+
+describe('房号格子与单间设置（5d-2）', () => {
+  let gid = 0;
+  let footId = 0;
+  let massageId = 0;
+  let floor = 0;
+  const preview = (id: number, rooms: string, extra: object = {}) => api<RoomCellPlan>(ctx.app, ctx.owner, 'POST', `/api/admin/room-price-table/rows/${id}/rooms/preview`, { rooms, ...extra });
+  const apply = async (id: number, rooms: string, extra: object = {}) => {
+    const p = (await preview(id, rooms, extra)).body;
+    return api<{ plan: RoomCellPlan; table: RoomPriceTableView }>(ctx.app, ctx.owner, 'PUT', `/api/admin/room-price-table/rows/${id}/rooms`, {
+      rooms,
+      ...extra,
+      version: p.version,
+      expect: { create: p.create, restore: p.restore, move: p.move.map((m) => m.code), disable: p.disable },
+    });
+  };
+
+  beforeAll(async () => {
+    const [f] = await ctx.sql<{ id: number }[]>`INSERT INTO floors (code, name) VALUES ('L7', '合成七楼') RETURNING id`;
+    floor = Number(f!.id);
+    const g = await api<{ id: number }>(ctx.app, ctx.owner, 'POST', '/api/admin/room-price-table/groups', { name: '足浴包房', ...head, dispatchTechnician: false, businessType: '足浴' });
+    gid = g.body.id;
+    const hourly = { mode: 'hourly', startPrice: 18800, startHours: 2, hourPrice: 8800, capPrice: 79900, capHours: 12 };
+    footId = (await api<{ id: number }>(ctx.app, ctx.owner, 'POST', '/api/admin/room-price-table/rows', { groupId: gid, name: '足浴包房 · 双人', capacity: 2, remark: '', plan: hourly })).body.id;
+    massageId = (await api<{ id: number }>(ctx.app, ctx.owner, 'POST', '/api/admin/room-price-table/rows', { groupId: gid, name: '足浴包房 · 四人', capacity: 4, remark: '', plan: hourly })).body.id;
+  });
+
+  it('新建：这一行还没有房的要选楼层；区间照写的展开（确认框里列出每一间）', async () => {
+    const noFloor = (await preview(footId, 'F301–F303、F305')).body;
+    expect(noFloor.blocked.map((b) => b.reason).join()).toMatch(/选放在哪一层/);
+    const r = await apply(footId, 'F301–F303、F305', { floorId: floor });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.plan.create).toEqual(['F301', 'F302', 'F303', 'F305']);
+    const row = r.body.table.groups.flatMap((g) => g.rows).find((x) => x.categoryId === footId)!;
+    expect(row.rooms.map((x) => x.code).sort()).toEqual(['F301', 'F302', 'F303', 'F305']);
+    expect(row.rooms[0]).toMatchObject({ floorId: floor, capacity: 2, inUse: false });
+    const [s] = await ctx.sql<{ businessType: string }[]>`SELECT business_type FROM spaces WHERE code = 'F301'`;
+    expect(s!.businessType).toBe('足浴');
+  });
+
+  it('移过来、停用；确认时跟预览对不上拒绝；有人在用的不能停', async () => {
+    // 从「双人」移 F305 到「四人」，新的放在这一行默认（不用再选楼层，跟这一行别的房间一样——这一行还没有房，所以要选）
+    const moved = await apply(massageId, 'F305、F306', { floorId: floor });
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    expect(moved.body.plan.move).toEqual([{ code: 'F305', from: '足浴包房 · 双人' }]);
+    expect(moved.body.plan.create).toEqual(['F306']);
+
+    // 预览以后有人动了：确认拒绝
+    const p = (await preview(footId, 'F301、F302')).body;
+    expect(p.disable).toEqual(['F303']);
+    await apply(massageId, 'F303、F305、F306');
+    const stale = await api(ctx.app, ctx.owner, 'PUT', `/api/admin/room-price-table/rows/${footId}/rooms`, {
+      rooms: 'F301、F302',
+      version: p.version,
+      expect: { create: p.create, restore: p.restore, move: p.move.map((m) => m.code), disable: p.disable },
+    });
+    expect([stale.status, code(stale)]).toEqual([409, 'ROOM_CELL_CHANGED']);
+
+    // F301 有人在用：不能停
+    await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'R', from: 1, to: 2, width: 3, zone: 'female' });
+    const v = await api<{ visits: { id: number }[] }>(ctx.app, ctx.owner, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: 'R001', zone: 'female' }] });
+    expect(v.status, JSON.stringify(v.body)).toBe(201);
+    const [f301] = await ctx.sql<{ id: number }[]>`SELECT id FROM spaces WHERE code = 'F301'`;
+    await ctx.sql`
+      INSERT INTO wormhole_stays (space_id, visit_id, gender, open_key, opened_at, opened_by)
+      VALUES (${f301!.id}, ${v.body.visits[0]!.id}, 'female', ${randomUUID()}, now(), ${ctx.ownerId})`;
+    const busy = (await preview(footId, 'F302')).body;
+    expect(busy.blocked).toEqual([{ code: 'F301', reason: 'F301 有人在用，不能停用' }]);
+    const blocked = await apply(footId, 'F302');
+    expect([blocked.status, code(blocked)]).toEqual([409, 'ROOM_CELL_BLOCKED']);
+    const row = (await table()).groups.flatMap((g) => g.rows).find((x) => x.categoryId === footId)!;
+    expect(row.rooms.find((x) => x.code === 'F301')?.inUse).toBe(true);
+  });
+
+  it('停用的同一房号写回来按原来那间恢复；改动记录写房号', async () => {
+    const off = await apply(massageId, 'F305、F306');
+    expect(off.body.plan.disable).toEqual(['F303']);
+    const back = await apply(footId, 'F301、F302、F303');
+    expect(back.status, JSON.stringify(back.body)).toBe(200);
+    expect(back.body.plan.restore).toEqual(['F303']);
+    const log = (await api<RoomPriceChangeView[]>(ctx.app, ctx.owner, 'GET', `/api/admin/room-price-table/changes?categoryId=${footId}`)).body;
+    expect(log[0]).toMatchObject({ fields: ['房号'], note: '恢复 F303' });
+  });
+
+  it('单间设置：显示名、几人间、点单开关；带版本号', async () => {
+    const room = (await table()).groups
+      .flatMap((g) => g.rows)
+      .find((x) => x.categoryId === footId)!
+      .rooms.find((x) => x.code === 'F302')!;
+    const body = { displayName: '情侣足浴 F302', capacity: 2, floorId: floor, zoneId: null, orderOutlets: ['water'], version: room.version };
+    expect((await api(ctx.app, ctx.clerk, 'PUT', `/api/admin/room-price-table/spaces/${room.spaceId}`, body)).status).toBe(403);
+    const ok = await api<RoomPriceTableView>(ctx.app, ctx.owner, 'PUT', `/api/admin/room-price-table/spaces/${room.spaceId}`, body);
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    const after = ok.body.groups
+      .flatMap((g) => g.rows)
+      .flatMap((r) => r.rooms)
+      .find((x) => x.code === 'F302')!;
+    expect(after).toMatchObject({ displayName: '情侣足浴 F302', orderOutlets: ['water'], version: room.version + 1 });
+    const stale = await api(ctx.app, ctx.owner, 'PUT', `/api/admin/room-price-table/spaces/${room.spaceId}`, body);
+    expect([stale.status, code(stale)]).toEqual([409, 'SPACE_STALE']);
+  });
+});
+
+describe('台位行（娱乐区的台球、斯诺克）', () => {
+  it('台位房态页不归房型，价格表上照直接指定的归到这一行；再改房号照旧对得上', async () => {
+    await ctx.sql`
+      INSERT INTO settings (key, value) VALUES ('usage_rules', ${ctx.sql.json({ businessTypes: ['台球'], leisureTypes: ['台球'] })})
+      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+    const [f] = await ctx.sql<{ id: number }[]>`INSERT INTO floors (code, name) VALUES ('L5', '合成五楼') RETURNING id`;
+    const g = await api<{ id: number }>(ctx.app, ctx.owner, 'POST', '/api/admin/room-price-table/groups', {
+      name: '娱乐区',
+      ...head,
+      department: 'leisure',
+      dispatchTechnician: false,
+      businessType: '台球',
+    });
+    const row = (
+      await api<{ id: number }>(ctx.app, ctx.owner, 'POST', '/api/admin/room-price-table/rows', {
+        groupId: g.body.id,
+        name: '台球',
+        capacity: 1,
+        remark: '',
+        plan: { mode: 'hourly', startPrice: 2900, startHours: 1, hourPrice: 2900 },
+      })
+    ).body.id;
+    const cell = async (rooms: string) => {
+      const p = (await api<RoomCellPlan>(ctx.app, ctx.owner, 'POST', `/api/admin/room-price-table/rows/${row}/rooms/preview`, { rooms, floorId: Number(f!.id) })).body;
+      return {
+        p,
+        r: await api<{ table: RoomPriceTableView }>(ctx.app, ctx.owner, 'PUT', `/api/admin/room-price-table/rows/${row}/rooms`, {
+          rooms,
+          floorId: Number(f!.id),
+          version: p.version,
+          expect: { create: p.create, restore: p.restore, move: p.move.map((m) => m.code), disable: p.disable },
+        }),
+      };
+    };
+    const first = await cell('TQ01、TQ02');
+    expect(first.r.status, JSON.stringify(first.r.body)).toBe(200);
+    const mine = first.r.body.table.groups.flatMap((x) => x.rows).find((x) => x.categoryId === row)!;
+    expect(mine.rooms.map((x) => x.code)).toEqual(['TQ01', 'TQ02']);
+    // 房态页上照旧不当房间：后台房型接口里这两间不归房型
+    const admin = (await api<RoomCategoriesAdmin>(ctx.app, ctx.owner, 'GET', '/api/admin/room-categories')).body;
+    expect(admin.spaces.filter((s) => ['TQ01', 'TQ02'].includes(s.code)).map((s) => [s.table, s.categoryId])).toEqual([
+      [true, null],
+      [true, null],
+    ]);
+    const again = (await api<RoomCellPlan>(ctx.app, ctx.owner, 'POST', `/api/admin/room-price-table/rows/${row}/rooms/preview`, { rooms: 'TQ01、TQ02、TQ03' })).body;
+    expect([again.keep, again.move, again.create]).toEqual([['TQ01', 'TQ02'], [], ['TQ03']]);
   });
 });

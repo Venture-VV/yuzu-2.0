@@ -47,6 +47,7 @@ import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { useInvalidateSpaces } from '../spaces/queries';
 import { RoomCategoriesCard } from './RoomCategoriesCard';
 import { RoomPriceOverviewCard } from './RoomPriceOverviewCard';
+import { RoomPriceTableCard } from './RoomPriceTableCard';
 import { TablePricesCard } from './TablePricesCard';
 import { RoomItemMatrixCard } from './RoomItemMatrixCard';
 import { RoomArrangeRulesCard, RoomBillingRulesCard } from './RoomCenterRulesCard';
@@ -58,7 +59,8 @@ import { RoomTypeImportCard } from './RoomTypeImportCard';
  * 规则、客房、休息大厅、导入导出第一次点到才挂上（lazy）：每张卡各自取数，不点不取
  */
 const ROOM_TABS = [
-  { key: 'types', label: '房型与房价' },
+  // 店主 2026-12-16（JG1、JG2，5d-2）：第一个页签是价格表；原来的房型树先留在下面，5d-4 收成 4 个页签
+  { key: 'types', label: '价格表' },
   { key: 'items', label: '项目与房间' },
   { key: 'rules', label: '规则' },
   { key: 'hotel', label: '客房' },
@@ -78,9 +80,12 @@ export function RoomsSection() {
   if (tab && LEGACY_ROOM_TABS[tab]) return <Navigate to={`${ADMIN_SECTIONS.rooms.path}/${LEGACY_ROOM_TABS[tab]}`} replace />;
   return (
     <AdminPage section="rooms" wide description="所有房间、床位、台位在这里配：房型、房间、房价、开房与排房规则；楼层与区域在「空间台账」。" tabs={ROOM_TABS}>
-      <SubPane tab="types">
-        <RoomPriceOverviewCard />
-        <RoomCategoriesCard />
+      <SubPane tab="types" className="space-y-6">
+        <RoomPriceTableCard />
+        <RuleGroup title="原来的房型与房价" hint="价格表接管以前的配置（结账照旧按这里）；导入店里的价格表、门店打开「新房费计价」以后不再用" testId="room-legacy-types">
+          <RoomPriceOverviewCard />
+          <RoomCategoriesCard />
+        </RuleGroup>
       </SubPane>
       <SubPane tab="items" lazy>
         <RoomItemMatrixCard />
