@@ -12,7 +12,7 @@ import type { RoomCenterRules } from '../src/shared/room-center-rules';
 import type { SpaceLedger } from '../src/shared/spaces';
 import type { UsageRules } from '../src/shared/usages';
 import { cashierRoomFees } from '../src/server/modules/room-center-fees';
-import { currentGuestOfSpace, isPartySpace, leftPartyRegSql } from '../src/server/modules/room-state';
+import { currentGuestOfSpace, leftRegsDrop, leftRegSql } from '../src/server/modules/room-state';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
@@ -103,10 +103,10 @@ beforeAll(async () => {
 });
 /** 这间房里还算在房里的登记（点单「只填房号」、选客人核对用的同一个条件） */
 const inRoomRegs = async (code: string) => {
-  const party = await isPartySpace(ctx.sql, spaceId[code]!);
+  const drop = await leftRegsDrop(ctx.sql, spaceId[code]!);
   const rows = await ctx.sql<{ visitId: number }[]>`
     SELECT r.visit_id FROM room_registrations r
-    WHERE r.space_id = ${spaceId[code]!} AND r.status = 'open' ${party ? ctx.sql`AND NOT ${leftPartyRegSql(ctx.sql)}` : ctx.sql``} ORDER BY r.id`;
+    WHERE r.space_id = ${spaceId[code]!} AND r.status = 'open' ${drop ? ctx.sql`AND NOT ${leftRegSql(ctx.sql)}` : ctx.sql``} ORDER BY r.id`;
   return rows.map((r) => Number(r.visitId));
 };
 afterAll(async () => ctx.close());
