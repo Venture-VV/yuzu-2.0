@@ -804,14 +804,19 @@ function QuoteDialog({ ev, open, onClose }: { ev: SourcingEvent; open: boolean; 
               </span>
             </span>
             <label className="flex items-center gap-1 text-[12px] text-ink-3">
-              <MoneyInput
-                aria-label={`${l.materialName} 含税单价`}
-                value={prices[l.id] ?? ''}
-                onChange={(e) => setPrices((p) => ({ ...p, [l.id]: e.target.value }))}
-                className="h-9 text-right"
-                data-testid={`qt-price-${l.id}`}
-              />
-              /{l.purchaseUnit}
+              {/* 单价框可以收窄、单位不拆行（#555：原来单价框占满 150px，「/盒」被挤成上下两行） */}
+              <span className="min-w-0 flex-1">
+                <MoneyInput
+                  aria-label={`${l.materialName} 含税单价`}
+                  value={prices[l.id] ?? ''}
+                  onChange={(e) => setPrices((p) => ({ ...p, [l.id]: e.target.value }))}
+                  className="h-9 text-right"
+                  data-testid={`qt-price-${l.id}`}
+                />
+              </span>
+              <span className="shrink-0 whitespace-nowrap" data-testid={`qt-unit-${l.id}`}>
+                /{l.purchaseUnit}
+              </span>
             </label>
           </li>
         ))}
