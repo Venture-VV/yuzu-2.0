@@ -6,6 +6,7 @@ import { randomInt, randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import type { TerminalBindOptions } from '../src/shared/room-terminal';
 import type { SpaceLedger } from '../src/shared/spaces';
+import { swipe } from './card-reader';
 import { passPortal } from './portal';
 
 const PASSWORD = 'seat-screen-e2e-2026';
@@ -96,8 +97,7 @@ test('座位屏：绑床位、照片墙选技师、选项目、刷手牌下单�
     await seat.getByTestId('seat-items').getByText(itemName).click();
     await expect(seat.getByTestId('seat-swipe')).toBeVisible();
     // 键盘式读卡器：一串很快打进来、带回车
-    await seat.keyboard.type(uid, { delay: 5 });
-    await seat.keyboard.press('Enter');
+    await swipe(seat, uid);
     await expect(seat.getByTestId('seat-confirm')).toContainText(tag.code.slice(-2));
     await expect(seat.getByTestId('seat-confirm')).toContainText('¥158.00');
     await seat.screenshot({ path: info.outputPath('seat-confirm.png') });
