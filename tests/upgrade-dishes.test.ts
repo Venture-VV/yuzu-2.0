@@ -6,7 +6,7 @@
 //   · 再跑一次迁移什么都不做。
 
 import { randomUUID } from 'node:crypto';
-import { readdir, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/server/app';
@@ -16,7 +16,7 @@ import { createSql, type Sql } from '../src/server/db';
 import { migrate } from '../src/server/migrate';
 import type { DiningMenu, KitchenBoard } from '../src/shared/dining';
 import type { DishesBoard } from '../src/shared/dishes';
-import { api, login, migrationsFrom, PASSWORD, TEST_DB } from './helpers';
+import { ALL_MIGRATIONS, api, login, migrationsFrom, PASSWORD, TEST_DB } from './helpers';
 import { resetPublicSchema } from './test-db';
 
 const MIGRATIONS = new URL('../src/server/migrations/', import.meta.url);
@@ -37,7 +37,7 @@ afterAll(async () => {
 async function schemaBefore189() {
   await resetPublicSchema(sql);
   await sql`CREATE TABLE schema_migrations (version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`;
-  for (const f of (await readdir(MIGRATIONS)).filter((x) => x.endsWith('.sql') && !NEW.includes(x)).sort()) {
+  for (const f of ALL_MIGRATIONS.filter((x) => !NEW.includes(x))) {
     await sql.unsafe(await readFile(new URL(f, MIGRATIONS), 'utf8'));
     await sql`INSERT INTO schema_migrations (version) VALUES (${f})`;
   }

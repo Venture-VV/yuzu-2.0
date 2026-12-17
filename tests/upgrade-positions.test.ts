@@ -2,11 +2,11 @@
 //   · 店主账号定成总裁，不用选岗；点餐平板、他店查询、设计师与系统账号不用选；其余老账号（含停用的）标要选岗；
 //   · 老账号的旧岗位、职责照旧（选岗之前权限不变）；新建的账号默认不用选；岗位只能写认识的格式；再跑一次迁移什么都不做。
 
-import { readdir, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createSql, type Sql } from '../src/server/db';
 import { migrate } from '../src/server/migrate';
-import { TEST_DB } from './helpers';
+import { migrationsBefore, TEST_DB } from './helpers';
 import { resetPublicSchema } from './test-db';
 
 const MIGRATIONS = new URL('../src/server/migrations/', import.meta.url);
@@ -23,7 +23,7 @@ afterAll(async () => {
 async function schemaBefore194() {
   await resetPublicSchema(sql);
   await sql`CREATE TABLE schema_migrations (version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`;
-  for (const f of (await readdir(MIGRATIONS)).filter((x) => x.endsWith('.sql') && x < MINE).sort()) {
+  for (const f of migrationsBefore(MINE)) {
     await sql.unsafe(await readFile(new URL(f, MIGRATIONS), 'utf8'));
     await sql`INSERT INTO schema_migrations (version) VALUES (${f})`;
   }

@@ -3,11 +3,11 @@
 //   · 发券记录的种类加「小程序领取」：升级后能写，约束照旧把住（1 张、有会员、去重键 mp_claim:）；
 //   · 「交给门店系统原路退回」只能是充值、微信、不带单号的行。
 
-import { readdir, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createSql, type Sql } from '../src/server/db';
 import { migrate } from '../src/server/migrate';
-import { migrationsFrom, TEST_DB } from './helpers';
+import { ALL_MIGRATIONS, migrationNo, migrationsFrom, TEST_DB } from './helpers';
 import { resetPublicSchema } from './test-db';
 
 const MIGRATIONS = new URL('../src/server/migrations/', import.meta.url);
@@ -24,7 +24,7 @@ afterAll(async () => {
 async function schemaBefore049() {
   await resetPublicSchema(sql);
   await sql`CREATE TABLE schema_migrations (version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`;
-  for (const f of (await readdir(MIGRATIONS)).filter((x) => x.endsWith('.sql') && x < '049').sort()) {
+  for (const f of ALL_MIGRATIONS.filter((x) => migrationNo(x) < 49)) {
     await sql.unsafe(await readFile(new URL(f, MIGRATIONS), 'utf8'));
     await sql`INSERT INTO schema_migrations (version) VALUES (${f})`;
   }
