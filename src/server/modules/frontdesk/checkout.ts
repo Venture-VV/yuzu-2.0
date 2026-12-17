@@ -21,6 +21,7 @@
 // 反结账 checkout-void.ts、查询 checkout-read.ts；这里只留结账本身。
 
 import { processRefunds } from '../pay-terminal';
+import { normalizeTagCode } from '@shared/frontdesk';
 import { isFreeTicket, type CheckoutDetail } from '@shared/checkout';
 import { leisureExtraLineName, mealExtraName, passCharged } from '@shared/ticket-pick';
 import { dealLineName, dealMinLineName } from '@shared/group-deal';
@@ -89,18 +90,27 @@ export { voidCheckout, type VoidCheckoutHooks } from './checkout-void';
 // ───────────────────────── 结账 ─────────────────────────
 
 /** CX13：别人付的预付多出来、当面退现金时写的「退给谁」记在结账单备注后面（备注最多 200 字） */
-const checkoutNote = (note: string, returnNote: string | undefined) => (returnNote ? `${note}${note ? '；' : ''}多出的预付退给：${returnNote}`.slice(0, 200) : note);
+/** 结账单备注：CX13 别人付的现金预付多出来退给谁；DL3 手工登记的微信、支付宝、银行卡多出的原路退回、各笔的退款参考号（押金上另记 refund_ref） */
+function checkoutNote(note: string, returnNote: string | undefined, refs: readonly { depositNo: string; ref: string }[] | undefined): string {
+  const parts = [
+    note,
+    returnNote ? `多出的预付退给：${returnNote}` : '',
+    refs?.length ? `多出的预付原路退回（退款参考号）：${refs.map((r) => `${r.depositNo} ${normalizeTagCode(r.ref)}`).join('、')}` : '',
+  ];
+  return parts.filter(Boolean).join('；').slice(0, 200);
+}
 
 /**
  * 团里有人先离场的团只能整团一起结账：这次结账里有这样的团，团里在店的手牌都要勾上（调用方已锁同行组与这几位的来访）。
- * 这几位都不在同行组里的（多数结账）不用查
+ * 这几位都不在同行组里的（多数结账）不用查。只看团队（按团队预订来的同行组）：普通同行组里有人代付离场（店主 2026-12-16），
+ * 只要它和付钱的那张一起结（assertPayByTogether），同行的别人照常各自结
  */
 async function assertTeamSettlesTogether(tx: Tx, ids: number[], groupIds: (number | null)[]) {
   const groups = [...new Set(groupIds.filter((g): g is number => g !== null))];
   if (groups.length === 0) return;
   const missing = await tx<{ tagCode: string; gone: boolean }[]>`
-    SELECT h.code AS tag_code, v.team_left_at IS NOT NULL AS gone FROM visits v JOIN hand_tags h ON h.id = v.tag_id
-    WHERE v.status = 'open' AND v.id NOT IN ${tx(ids)} AND v.group_id IN ${tx(groups)}
+    SELECT h.code AS tag_code, v.team_left_at IS NOT NULL AS gone FROM visits v JOIN hand_tags h ON h.id = v.tag_id JOIN visit_groups g ON g.id = v.group_id
+    WHERE v.status = 'open' AND v.id NOT IN ${tx(ids)} AND v.group_id IN ${tx(groups)} AND g.group_booking_id IS NOT NULL
       AND EXISTS (SELECT 1 FROM visits l WHERE l.group_id = v.group_id AND l.status = 'open' AND l.team_left_at IS NOT NULL)
     ORDER BY h.code`;
   if (missing.length) {
@@ -475,7 +485,7 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
     const checkoutNo = await nextDocNo(tx, 'checkout', 'JZ', date);
     const [c] = await tx<{ id: number }[]>`
       INSERT INTO checkouts (checkout_no, client_key, total_amount, paid_amount, note, business_date, operator_id, created_at, shift_id)
-      VALUES (${checkoutNo}, ${key}, ${total}, ${paid}, ${checkoutNote(input.note, input.depositReturnNote)}, ${date}, ${ctx.actor.id}, ${at}, ${shiftId})
+      VALUES (${checkoutNo}, ${key}, ${total}, ${paid}, ${checkoutNote(input.note, input.depositReturnNote, input.depositRefundRefs)}, ${date}, ${ctx.actor.id}, ${at}, ${shiftId})
       RETURNING id`;
     const checkoutId = c!.id;
     if (adjustment) await markAdjustmentApplied(tx, adjustment.adjustmentId, checkoutId);
@@ -577,6 +587,7 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
       ctx,
       offsets: payments.flatMap((p) => (isDepositOffset(p) ? [{ depositNo: p.depositNo, method: p.method, amount: p.amount }] : [])),
       returnNote: input.depositReturnNote,
+      refundRefs: input.depositRefundRefs,
     });
     const deposits = settled.deposits;
     overScanRefunds.push(...settled.payRefunds);

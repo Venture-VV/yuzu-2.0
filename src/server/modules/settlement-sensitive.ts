@@ -90,8 +90,10 @@ export async function cashierSensitiveAnomalies(db: Db, date: string): Promise<S
   }
 
   // 押金 / 预付退款：一键退押金、撤销来访时退的（结账时抵扣的不算退款）
-  const deposits = await db<{ at: string; depositNo: string; kind: string; method: PaymentMethod; amount: number; refundKind: string; tagCode: string | null; staffId: number; staffName: string }[]>`
-    SELECT d.refunded_at AS at, d.deposit_no, d.kind, d.method, d.amount, d.refund_kind, t.code AS tag_code, s.id AS staff_id, s.display_name AS staff_name
+  const deposits = await db<
+    { at: string; depositNo: string; kind: string; method: PaymentMethod; amount: number; refundKind: string; refundRef: string; tagCode: string | null; staffId: number; staffName: string }[]
+  >`
+    SELECT d.refunded_at AS at, d.deposit_no, d.kind, d.method, d.amount, d.refund_kind, d.refund_ref, t.code AS tag_code, s.id AS staff_id, s.display_name AS staff_name
     FROM tag_deposits d JOIN staff s ON s.id = d.refunded_by LEFT JOIN visits v ON v.id = d.visit_id LEFT JOIN hand_tags t ON t.id = v.tag_id
     WHERE d.refund_business_date = ${date} AND d.refund_kind IN ('manual', 'cancel') AND d.store_id = ${sid()}
     ORDER BY d.refunded_at, d.id`;
@@ -104,7 +106,7 @@ export async function cashierSensitiveAnomalies(db: Db, date: string): Promise<S
       amount: Number(d.amount),
       staffId: Number(d.staffId),
       staffName: d.staffName,
-      description: `${d.kind === 'deposit' ? '退押金' : '退预付'}${d.tagCode ? `（手牌 ${d.tagCode}）` : ''} · ${PAYMENT_METHOD_LABELS[d.method]} ${formatYuan(Number(d.amount))}${d.refundKind === 'cancel' ? ' · 撤销来访时退' : ''} · ${d.staffName}`,
+      description: `${d.kind === 'deposit' ? '退押金' : '退预付'}${d.tagCode ? `（手牌 ${d.tagCode}）` : ''} · ${PAYMENT_METHOD_LABELS[d.method]} ${formatYuan(Number(d.amount))}${d.refundRef ? `（原路退回，退款参考号 ${d.refundRef}）` : ''}${d.refundKind === 'cancel' ? ' · 撤销来访时退' : ''} · ${d.staffName}`,
     });
   }
 

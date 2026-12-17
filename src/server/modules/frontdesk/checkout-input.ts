@@ -166,6 +166,15 @@ export const CheckoutInput = z.object({
     .optional(),
   /** CX13：这次抵扣的押金 / 预付是别人付的、多出的当面退现金时，写一句退给了谁（记在审计与结账单备注上）。不带时不进请求摘要 */
   depositReturnNote: z.string().trim().min(2, '请写多出的预付退给了谁（至少 2 个字）').max(64, '最多 64 字').optional(),
+  /**
+   * DL3（店主 2026-12-16）：抵扣的押金 / 预付是手工登记的微信、支付宝、银行卡收的、多出来的在 POS 机或商户后台原路退回，
+   * 各笔登记退款参考号（4–32 位字母或数字，服务端按押金核对）。不带时不进请求摘要
+   */
+  depositRefundRefs: z
+    .array(z.object({ depositNo: z.string().trim().min(1).max(32), ref: z.string().trim().max(64, '退款参考号最多 64 字') }))
+    .min(1)
+    .max(30)
+    .optional(),
 });
 export type CheckoutInputData = z.input<typeof CheckoutInput>;
 

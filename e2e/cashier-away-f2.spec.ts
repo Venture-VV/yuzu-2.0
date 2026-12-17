@@ -15,7 +15,7 @@ import type { CheckoutPreview } from '../src/shared/checkout';
 import type { VisitDetail } from '../src/shared/frontdesk';
 import { checkoutRoundOff, checkoutServiceFee, withServiceFees } from '../src/shared/frontdesk-billing';
 import { formatYuan } from '../src/shared/money';
-import { waivedOf, type PrepayQuote } from '../src/shared/tag-deposit';
+import { refundsByOrigin, waivedOf, type PrepayQuote } from '../src/shared/tag-deposit';
 import { passPortal } from './portal';
 import { ensureShift } from './shift';
 
@@ -68,10 +68,13 @@ async function settle(page: Page, ids: number[]) {
       expectedTotal: p.totalAmount + fee.amount,
       expectedLineDiscount: p.lineDiscountAmount,
       payments: [{ method: 'cash', amount: due + fee.amount - round }],
+      // 收尾不抵押金、押金整笔退：手工登记的微信、支付宝、银行卡收的原路退回，登记参考号（DL3）
+      ...withRefundRefs((p.deposits ?? []).filter((d) => d.status === 'held' && refundsByOrigin(d)).map((d) => ({ depositNo: d.depositNo, ref: `E2EREF${d.id}` }))),
     },
   });
   expect(r.status(), await r.text()).toBe(200);
 }
+const withRefundRefs = (refs: { depositNo: string; ref: string }[]) => (refs.length ? { depositRefundRefs: refs } : {});
 
 /** 补录一位 hours 小时前进店的客人（店主能补录）：那段时间空着的牌才行，被占过的换下一张 */
 /**
@@ -333,7 +336,7 @@ test('第三版（AW12–AW16）：外出满 24 小时没回来——左栏写�
   }
 });
 
-test('#537 P1：微信收的外出预付结账时自动抵、不要参考号；结完切到下一张、核对没回来就按 F12，不带上一单的押金抵扣', async ({ page }, info) => {
+test('#537 P1：微信收的外出预付结账时自动抵、不要收款参考号，多出的原路退要退款参考号（DL3）；结完切到下一张、核对没回来就按 F12，不带上一单的押金抵扣', async ({ page }, info) => {
   test.skip(info.project.name !== '门店电脑', '会收钱、改数据：只在门店电脑尺寸跑一次');
   await page.setViewportSize({ width: 1280, height: 720 });
   await login(page);
@@ -345,7 +348,7 @@ test('#537 P1：微信收的外出预付结账时自动抵、不要参考号；�
   const [va] = await checkin(page, [a]);
   const [vb] = await checkin(page, [b]);
   const quote = (await (await page.request.get(`/api/frontdesk/visits/${va!.id}/prepay-quote`)).json()) as PrepayQuote;
-  // 手工登记的微信预付（扫码通道没开），多收 ¥100：结账时抵到应收为止，多的照原方式退
+  // 手工登记的微信预付（扫码通道没开），多收 ¥100：结账时抵到应收为止，多的原路退回、问退款参考号（DL3）
   const lock = await page.request.post(`/api/frontdesk/visits/${va!.id}/away-lock`, {
     data: { clientKey: randomUUID(), minutes: null, keepAt: '前台', deposit: { amount: quote.currentDueCents + 10_000, method: 'wechat', ref: 'E2E537WX01', kind: 'current_bill_prepay' } },
   });
@@ -355,7 +358,7 @@ test('#537 P1：微信收的外出预付结账时自动抵、不要参考号；�
     await page.goto('/crm/cashier');
     await expect(page.getByTestId('cashier-desk')).toBeVisible();
     await open(page, a);
-    // P1-2：F12 自动带出押金抵扣（写「押金抵扣（微信）」），不要参考号，回车就结
+    // P1-2：F12 自动带出押金抵扣（写「押金抵扣（微信）」），不要收款参考号，回车就结
     await page.keyboard.press('F12');
     await expect(page.getByTestId('pay-dock')).toContainText('押金抵扣（微信）');
     await page.getByTestId('cashier-search').focus();
@@ -363,8 +366,16 @@ test('#537 P1：微信收的外出预付结账时自动抵、不要参考号；�
     await expect(page.getByTestId('settle-summary')).toHaveAttribute('data-ripe', 'true');
     await expect(page.getByTestId('settle-summary')).toContainText('押金抵扣（微信）');
     await page.keyboard.press('Enter');
+    // DL3：多出的 ¥100 在商户后台原路退回，结账前问退款参考号（小写、空格收拾好）
+    const ask = page.getByTestId('ask-panel');
+    await expect(ask).toContainText('原路退回');
+    await expect(ask).toContainText(`（微信）多 ${formatYuan(10_000)}`);
+    await page.keyboard.type('e2e537 rf01');
+    await page.keyboard.press('Enter');
     await expect(page.getByTestId('pay-done')).toBeVisible();
-    expect((await visitOf(page, va!.id)).status).not.toBe('open');
+    const settled = await visitOf(page, va!.id);
+    expect(settled.status).not.toBe('open');
+    expect((settled.deposits ?? []).map((d) => ({ status: d.status, refundRef: d.refundRef }))).toEqual([{ status: 'refunded', refundRef: 'E2E537RF01' }]);
 
     // P1-1：下一位；B 的核对拖住不回，打开 B 马上按 F12——不能按 A 的核对带出 A 的押金抵扣
     const held = new Promise<void>((r) => (release = r));

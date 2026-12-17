@@ -159,6 +159,8 @@ beforeAll(async () => {
   // 押金表上面临时建的那张也带上买单不离场结账时要读的列（CX12、CX13：935 的 pay_tx_id、paid_in_checkout_id，与付款人备注 payer_note，都空）
   // 与结账算团员已抹的零头要读的 round_off（CX95，682 才有，都是 0）
   await sql`ALTER TABLE visits ADD COLUMN pay_by_visit_id bigint`;
+  // 代付离场（店主 2026-12-16）：结账核对代付时看被代付的是不是已先离场（团员离场的列，8.3.39 才有）：写入期间临时加列（都没离场），迁移前删掉
+  await sql`ALTER TABLE visits ADD COLUMN team_left_at timestamptz`;
   // 团队预订来的客人只补不退（同行组的团队预订，8.3.43 才有这一列）：写入期间临时加列（都不是），迁移前删掉
   await sql`ALTER TABLE visit_groups ADD COLUMN group_booking_id bigint`;
   // 现版本结账时取用整单打折、减免（8.3.30，806 才有）：写入期间临时建最小的空表，迁移前删掉
@@ -250,6 +252,7 @@ beforeAll(async () => {
   await sql`DROP TABLE pay_refunds`;
   await sql`DROP TABLE pay_transactions`;
   await sql`ALTER TABLE visits DROP COLUMN pay_by_visit_id`;
+  await sql`ALTER TABLE visits DROP COLUMN team_left_at`;
 
   expect(await migrate(sql)).toEqual(migrationsFrom('016_shift_boundary.sql'));
 

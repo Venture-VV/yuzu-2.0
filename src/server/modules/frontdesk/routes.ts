@@ -66,6 +66,7 @@ import { registerTeamLeaveRoutes } from './team-leave';
 import { bindVisitMember, lookupCashierMembers, memberByProof, MemberLookupQuery } from './cashier-member';
 import { detachVisitMember } from './member-detach';
 import { setPayBy } from './pay-by';
+import { registerPayByLeaveRoutes } from './pay-by-leave';
 import { registerPayPinRoutes } from './pay-pin';
 import { registerAwayRoutes } from './away-batch';
 import { registerAwayHistoryRoutes } from './away-history';
@@ -642,6 +643,8 @@ export function registerFrontdeskRoutes(app: FastifyInstance, deps: Deps) {
   registerGroupRoutes(app, deps);
   // 团队成员先离场（8.3.39 I09）：分账、离场、收银台「团队待结」
   registerTeamLeaveRoutes(app, deps);
+  // 代付离场（店主 2026-12-16）：被代付的手牌不付钱先离场，账记到付钱的那张，手牌当场收回再发
+  registerPayByLeaveRoutes(app, deps);
   // 收银台改版 ⑤b：外出清单、几个人一起外出（CX31、CX32），取消本次超时提醒（CX37）
   registerAwayRoutes(app, deps);
   registerAwayHistoryRoutes(app, deps);

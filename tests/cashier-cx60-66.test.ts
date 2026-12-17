@@ -371,8 +371,11 @@ describe('代付存到服务端（CX49）', () => {
     const dueA = await total([a]);
     const leaveA = await checkout([a], dueA, [{ method: 'cash', amount: dueA, ref: '' }]);
     expect(leaveA.body.error.code).toBe('PAY_BY_FOLLOWER_MISSING');
-    // 被代付的不能留下先付
-    expect((await checkout([a], dueA, [{ method: 'cash', amount: dueA + 1000, ref: '' }], ctx.clerk, { stays: [{ visitId: b, amount: 1000 }] })).body.error.code).toBe('PAY_BY_FOLLOWER_MISSING');
+    // 被代付的买单不离场只能跟着付钱的那张走（店主 2026-12-16：A 离场时 B 可以买单不离场，见 pay-by-leave.test.ts）；别人离场时替它先付：拒绝
+    const dueC = await total([c]);
+    const dueStayB = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/visits/${b}/prepay-quote`)).body.currentDueCents as number;
+    const stayAlone = await checkout([c], dueC, [{ method: 'cash', amount: dueC + dueStayB, ref: '' }], ctx.clerk, { stays: [{ visitId: b, amount: dueStayB }] });
+    expect(stayAlone.body.error.code, JSON.stringify(stayAlone.body)).toBe('PAY_BY_PAYER_MISSING');
 
     // 撤了以后 B 能单独结
     const undo = await payBy(b, null);

@@ -203,10 +203,13 @@ export function notifyOverPaid(remaining: number | null, toast: (x: { tone: 'err
 
 /**
  * 代付写进结账单的备注（收银台排查 2026-12-05）：原来只在这一页上，结账单、小票、审计里看不出谁替谁付的。
- * 「代付：A8060 由 B8186 买单」，几对用「；」隔开；备注最多 200 字（服务端校验），超出截断
+ * 「代付：A8060 由 B8186 买单」，几对用「；」隔开；备注最多 200 字（服务端校验），超出截断。ids：这次结账离场的几张（付钱的那张在里面才写）
  */
-export function payByNote(payBy: Readonly<Record<number, number>>, codeOf: (id: number) => string): string {
-  const pairs = Object.entries(payBy).map(([payee, payer]) => `${codeOf(Number(payee))} 由 ${codeOf(payer)} 买单`);
+export function payByNote(payBy: Readonly<Record<number, number>>, codeOf: (id: number) => string, ids?: readonly number[]): string {
+  // 只写这张结账单上付钱的那几对（原来组里别的代付也写进来）
+  const pairs = Object.entries(payBy)
+    .filter(([, payer]) => !ids || ids.includes(payer))
+    .map(([payee, payer]) => `${codeOf(Number(payee))} 由 ${codeOf(payer)} 买单`);
   return pairs.length ? `代付：${pairs.join('；')}`.slice(0, 200) : '';
 }
 

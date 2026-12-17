@@ -219,6 +219,8 @@ export const FENCED_OPS = [
   // 收银台改版 ⑦（迁移 941）：撤下会员、设 / 撤代付（编号记在 idempotency_keys，ref_id 是那张手牌的来访）
   'member_detach',
   'visit_pay_by',
+  // 代付离场（店主 2026-12-16，迁移 703）：编号记在 idempotency_keys，ref_id 是第一张离场的来访
+  'visit_pay_by_leave',
   // 收银台改版 CX23（迁移 939）：团队预授权的登记、做单、撤销（编号记在 idempotency_keys，ref_id 是这个团的主手牌来访；登记的编号也记在 team_preauths.client_key）
   'team_preauth',
   // 收银台改版 CX37（迁移 937）：取消超时提醒（编号记在 idempotency_keys，ref_id 是那次来访，也记在 visit_overtime_dismissals.client_key）

@@ -138,14 +138,18 @@ export function useScannedTags(selectedId: number | null, teamKey: string, mates
  * 收银台改版 CX10（店主 2026-12-07）：每张手牌三种之一——结账离场 / 买单不离场 / 这次不管。
  * 「买单不离场」原来写「留下 · 先付到现在」，店主 2026-12-12 改名（钱是当场收齐的，只是人不走；记账照旧记成这张的预付，CX12）。
  * 手选过的照手选的；没选过的，滴过的（敲牌号、刷卡、扫码打开）是结账离场，其余这次不管（在组里 Tab 换焦点不算滴）。
- * 代付的跟着付钱的那张走：付钱的离场它就结，付钱的留下或不管，它这次不结
+ * 被代付的（店主 2026-12-16 代付离场，cashierDeskPayByLeave.tsx）：付钱的那张离场，它默认一起结，也可以手选买单不离场
+ * （付钱的那张这次替它付到现在）或这次不管（结账区拦着，给「去办」）；付钱的那张不走，它自己勾上（或滴过）就是代付离场，
+ * 不能买单不离场
  */
 export type MateChoice = 'leave' | 'stay' | 'skip';
 export const MATE_CHOICE_LABELS: Record<MateChoice, string> = { leave: '结账离场', stay: '买单不离场', skip: '这次不管' };
 export function choiceOf(id: number, picks: Readonly<Record<number, MateChoice>>, scanned: readonly number[], payByMap: Readonly<Record<number, number>>): MateChoice {
-  const payer = payByMap[id] ?? id;
-  const c = picks[payer] ?? (scanned.includes(payer) ? 'leave' : 'skip');
-  return payer !== id && c === 'stay' ? 'skip' : c;
+  const own = (x: number): MateChoice => picks[x] ?? (scanned.includes(x) ? 'leave' : 'skip');
+  const payer = payByMap[id];
+  if (payer === undefined) return own(id);
+  if (own(payer) === 'leave') return picks[id] ?? 'leave';
+  return own(id) === 'leave' ? 'leave' : 'skip';
 }
 
 /**
@@ -173,11 +177,12 @@ export function ticksOf(mates: readonly Mate[], ticked: readonly number[]): { pa
   };
 }
 
-/** CX79：已办团员离场的不能手勾、不能标买单不离场：是这种就提示一句、返回 true */
-export function leftMateNote(mates: readonly Mate[], id: number, note: (t: { tone: 'info'; title: string; body: string }) => void): boolean {
+/** CX79：已办团员离场的不能手勾、不能标买单不离场：是这种就提示一句、返回 true。已代付离场的（payer 是付钱那张的牌号）跟着付钱的那张走 */
+export function leftMateNote(mates: readonly Mate[], id: number, note: (t: { tone: 'info'; title: string; body: string }) => void, payer?: string): boolean {
   const m = mates.find((x) => x.visitId === id);
-  if (!m?.teamLeft || m.merged) return false;
-  note({ tone: 'info', title: `${m.tagCode} 已办团员离场`, body: '勾了主手牌（或团里还在店的都勾上）就自动带上，跟团队一起结' });
+  if (!m?.teamLeft || (m.merged && !payer)) return false;
+  if (payer) note({ tone: 'info', title: `${m.tagCode} 已代付离场`, body: `勾了付钱的 ${payer} 就自动带上，跟 ${payer} 一起结` });
+  else note({ tone: 'info', title: `${m.tagCode} 已办团员离场`, body: '勾了主手牌（或团里还在店的都勾上）就自动带上，跟团队一起结' });
   return true;
 }
 
@@ -241,14 +246,13 @@ export function useMateTicks(o: {
   const { mates, teamKey, pickMap, choiceFor, payByMap, setPicks, locked, leavePay, toast } = o;
   const codeOf = (id: number) => mates.find((m) => m.visitId === id)?.tagCode ?? '';
   const free = mates.filter((m) => !payByMap[m.visitId]);
-  const leftNote = (id: number) => leftMateNote(mates, id, toast); // CX79：已办团员离场的不能手勾、不能标买单不离场
+  const leftNote = (id: number) => leftMateNote(mates, id, toast, payByMap[id] ? codeOf(payByMap[id]) : undefined); // CX79：已离场的不能手勾、不能标买单不离场
   const setChoice = (id: number, c: MateChoice) => setPicks({ key: teamKey, map: { ...pickMap, [id]: c } });
   /** 只分「这次结 / 这次不结」两种的老入口（团队先离场、本人买单）：列着的不结，其余离场 */
   const setSkip = (x: { key: string; ids: number[] }) => setPicks({ key: x.key, map: Object.fromEntries(free.map((m) => [m.visitId, x.ids.includes(m.visitId) ? 'skip' : 'leave'])) });
+  /** 被代付的也能勾：付钱的那张不走时只勾它就是代付离场；付钱的离场时取消勾，结账区拦着给「去办」（店主 2026-12-16） */
   const toggleMate = (id: number) => {
     if (locked || leftNote(id)) return;
-    const payer = payByMap[id];
-    if (payer) return toast({ tone: 'info', title: `${codeOf(id)} 由 ${codeOf(payer)} 代付`, body: `跟着 ${codeOf(payer)} 一起结；要单独结，先在这张牌上按 F7 撤销代付` });
     if (!leavePay()) return;
     setChoice(id, choiceFor(id) === 'leave' ? 'skip' : 'leave');
   };
@@ -259,8 +263,9 @@ export function useMateTicks(o: {
   const toggleStay = (id: number): boolean => {
     if (locked || leftNote(id)) return false;
     const payer = payByMap[id];
-    if (payer) {
-      toast({ tone: 'info', title: `${codeOf(id)} 由 ${codeOf(payer)} 代付`, body: '要先付它自己的，先在这张牌上按 F7 撤销代付' });
+    // 被代付的：付钱的那张这次离场才能买单不离场（付钱的那张替它付到现在，店主 2026-12-16）
+    if (payer && choiceFor(payer) !== 'leave') {
+      toast({ tone: 'info', title: `${codeOf(id)} 由 ${codeOf(payer)} 代付`, body: `${codeOf(payer)} 这次离场时 ${codeOf(id)} 才能买单不离场；要它自己先付，先在这张牌上按 F7 撤销代付` });
       return false;
     }
     if (!leavePay()) return false;
@@ -272,10 +277,10 @@ export function useMateTicks(o: {
     if (locked || !leavePay()) return;
     setSkip({ key: teamKey, ids: free.filter((m) => !ids.includes(m.visitId)).map((m) => m.visitId) });
   };
-  /** 「去办」：把这几张也勾上，一起结 */
+  /** 「去办」：把这几张也勾上，一起结（被代付的勾它自己：付钱的那张不走就是代付离场） */
   const tickAlso = (ids: readonly number[]) => {
     if (locked || !leavePay()) return;
-    setPicks({ key: teamKey, map: { ...pickMap, ...Object.fromEntries(ids.map((id) => [payByMap[id] ?? id, 'leave' as const])) } }); // 代付的勾付钱的那张
+    setPicks({ key: teamKey, map: { ...pickMap, ...Object.fromEntries(ids.map((id) => [id, 'leave' as const])) } });
   };
   return { setSkip, toggleMate, toggleStay, tickOnly, tickAlso };
 }
