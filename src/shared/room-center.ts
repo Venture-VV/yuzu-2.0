@@ -585,8 +585,14 @@ export const ROOM_FEE_ACTIONS = { start: '开始计费', revoke: '撤销计费',
 export type RoomFeeAction = keyof typeof ROOM_FEE_ACTIONS;
 
 /** 登记单的种类（福田店整改 FT-07 括单、FT-19 补单；8.3.57 FL5 休息：休息大厅床位上休息、不带项目的客人） */
-export const REGISTRATION_KINDS = ['normal', 'bracket', 'backfill', 'rest'] as const;
+export const REGISTRATION_KINDS = ['normal', 'bracket', 'backfill', 'rest', 'room'] as const;
 export type RegistrationKind = (typeof REGISTRATION_KINDS)[number];
+/**
+ * 房费、计费单认的登记单种类：普通、括单，加上 5e-2b 的「只开房」（room：不做项目、只用房，迁移 1006）。
+ * 补单（backfill）、休息大厅的休息（rest）不收房费。SQL 里用 FEE_REGISTRATION_KINDS，代码里用 isFeeRegistration
+ */
+export const FEE_REGISTRATION_KINDS = ['normal', 'bracket', 'room'] as const satisfies readonly RegistrationKind[];
+export const isFeeRegistration = (kind: RegistrationKind): boolean => (FEE_REGISTRATION_KINDS as readonly string[]).includes(kind);
 
 /**
  * 房间动作（换房、退房、并房、拆并、维修、恢复、标待清、清洁完成）带的操作编号记下的那一条房间事件（8.1.16）：

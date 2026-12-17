@@ -73,7 +73,8 @@ export async function addRoomItem(deps: Deps, spaceId: number, raw: unknown, ctx
     // 候排（8.2.37 5.1，还没排技师）：先补排技师，再加项目——否则加出来的钟挂不到这次登记上。
     // 休息的登记（8.3.57 FL5，房11）就地加项目：加出来的钟补到这张登记单上（只能从空补一次）
     const reg = guest.registration!;
-    if (reg.sessionId === null && reg.kind !== 'rest') throw conflict('AWAITING_TECH', `手牌 ${guest.visit.tagCode} 还在候排，请先补排技师再加项目`);
+    // 5e-2b：只开房（room）的客人也能就地加项目，加出来的钟补到这张登记单上
+    if (reg.sessionId === null && reg.kind !== 'rest' && reg.kind !== 'room') throw conflict('AWAITING_TECH', `手牌 ${guest.visit.tagCode} 还在候排，请先补排技师再加项目`);
     const canDispatch = can(ctx.actor, 'technician.dispatch');
     const booking =
       input.bookingId !== undefined

@@ -3,6 +3,7 @@
 // 退房、下钟后自动转待清、收银台结账时房费按它算（room-center-fees.ts 的 quoteRoomFee、cashierRoomFees），房间结束时收尾（这里的 endIdleFeeRunsTx）。
 // 这个文件只读计费单、收尾，不引房态中心的写操作，免得互相引用。
 
+import { FEE_REGISTRATION_KINDS } from '@shared/room-center';
 import type { FeeChoice } from '@shared/room-fee-calc';
 import { feeRunQuoteOf, type FeeRunPrice, type FeeRunQuote } from '@shared/room-fee-run-quote';
 import type { RoomFeePlan } from '@shared/room-fees';
@@ -148,7 +149,7 @@ export async function endIdleFeeRunsTx(tx: Tx, spaceIds: number[], at: Date, sta
   const rows = await tx<{ id: number }[]>`
     UPDATE room_fee_runs r SET status = 'ended', ended_at = greatest(${at}::timestamptz, r.started_at), ended_by = ${staffId}, version = r.version + 1
     WHERE r.store_id = ${currentStoreId()} AND r.status = 'running' AND r.space_id IN ${tx([...new Set(spaceIds)])}
-      AND NOT EXISTS (SELECT 1 FROM room_registrations g WHERE g.space_id = r.space_id AND g.status = 'open' AND g.kind IN ('normal', 'bracket'))
+      AND NOT EXISTS (SELECT 1 FROM room_registrations g WHERE g.space_id = r.space_id AND g.status = 'open' AND g.kind IN ${tx([...FEE_REGISTRATION_KINDS])})
     RETURNING r.id`;
   return rows.map((r) => Number(r.id));
 }

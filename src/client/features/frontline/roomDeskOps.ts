@@ -23,6 +23,7 @@ import {
   type RoomGuestLookup,
   type RoomGuestView,
   type RoomSessionView,
+  isFeeRegistration,
 } from '@shared/room-center';
 import { normalizeTagCode } from '@shared/frontdesk';
 import { awaitOrder, roomFeeText } from '@shared/room-center-1211';
@@ -1173,7 +1174,7 @@ export function useRoomOps(c: RoomOpsCtx) {
         label: '房费改挂这张牌',
         sub: '计费中：已挂、没结的房费一起转过来，以后的也挂这张牌',
         value: 'fee-payer',
-        on: r.fee?.status === 'running' && g.registrationId !== null && (g.kind === 'normal' || g.kind === 'bracket') && g.visitId !== r.fee.payerVisitId,
+        on: r.fee?.status === 'running' && g.registrationId !== null && isFeeRegistration(g.kind) && g.visitId !== r.fee.payerVisitId,
       },
     ].filter((o) => o.on);
     const v = await kit.askFor({

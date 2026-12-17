@@ -11,7 +11,7 @@
 
 import { z } from 'zod';
 import { can } from '@shared/permissions';
-import { FEE_REVOKE_MINUTES, MAX_FEE_REVOKE_REASON, type RoomFeeAction } from '@shared/room-center';
+import { FEE_REVOKE_MINUTES, MAX_FEE_REVOKE_REASON, type RoomFeeAction, isFeeRegistration } from '@shared/room-center';
 import { newRoomFeeApplies, newRoomFeeUsed } from '@shared/room-center-rules';
 import { feeChoicesOf, type FeeChoice } from '@shared/room-fee-calc';
 import { feeRunQuoteOf, priceChoicesOf, priceStartProblem, type FeeRunPrice } from '@shared/room-fee-run-quote';
@@ -78,7 +78,7 @@ export async function startRoomFee(deps: Deps, spaceId: number, raw: unknown, ct
     if (x.kind !== 'service') throw unprocessable('FEE_NOT_SERVICE', `${x.label} 不是技师服务房：这一步只管技师服务房，派对房、客房照原来的开单、入住单收`);
     const rules = await loadRoomCenterRules(tx);
     if (!newRoomFeeUsed(rules)) throw unprocessable('NEW_ROOM_FEE_OFF', '门店还没打开「新房费计价」：房费照原来的规矩在退房、结账时算');
-    const registered = x.room.guests.filter((g) => g.registration && (g.registration.kind === 'normal' || g.registration.kind === 'bracket'));
+    const registered = x.room.guests.filter((g) => g.registration && isFeeRegistration(g.registration.kind));
     const first = registered[0];
     if (!first) throw conflict('NO_REGISTRATION', `${x.label} 现在没有登记的客人：先开房登记手牌，再开始计费`);
     // 来访 → 账单 → 登记单（与退房同一个顺序）；房费挂先登记的那位（FJ40）
@@ -313,7 +313,7 @@ export async function changeRoomFeePayer(deps: Deps, spaceId: number, raw: unkno
     assertRoomVersion(x.version, input.expectedVersion, x.label);
     const peek = await runningFeeRun(tx, spaceId);
     if (!peek || peek.id !== input.runId) throw conflict('FEE_NOT_RUNNING', `${x.label} 现在没在计费（可能已经撤销或房间已经结束），请刷新`);
-    const registered = x.room.guests.filter((g) => g.registration && (g.registration.kind === 'normal' || g.registration.kind === 'bracket'));
+    const registered = x.room.guests.filter((g) => g.registration && isFeeRegistration(g.registration.kind));
     const target = registered.find((g) => Number(g.visit.id) === input.visitId);
     if (!target) throw conflict('FEE_PAYER_NOT_IN_ROOM', `${x.label} 现在没有这位登记的客人：房费只能改挂房里登记了的手牌，先登记再换`);
     if (peek.visitId === input.visitId) throw conflict('FEE_PAYER_SAME', `房费已经挂在手牌 ${target.visit.tagCode} 上了`);

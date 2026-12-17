@@ -942,6 +942,7 @@ export function eventText(kind: RoomEventKind, d: Record<string, unknown>, tz: s
     case 'register':
       // 8.3.57 FL5：休息大厅床位上休息（不挂账、不派钟）
       if (d.rest) return parts([`手牌 ${s('tag')} 在床位上休息`, `经办 ${s('seller') || '—'}`, s('note') ? `备注：${s('note')}` : '']);
+      if (d.roomOnly) return parts([`手牌 ${s('tag')} 只开房（不做项目）`, `经办 ${s('seller') || '—'}`, s('note') ? `备注：${s('note')}` : '']);
       return parts([
         `手牌 ${s('tag')}${d.join ? '（同房加人）' : ''}`,
         `${s('item')}${s('tier') ? `（${s('tier')}）` : ''} × ${n('clocks') || 1}`,
