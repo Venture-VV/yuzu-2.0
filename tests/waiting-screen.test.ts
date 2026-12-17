@@ -1,0 +1,193 @@
+// 技师板块第 2 批（docs/TECH_1216.md 第 4 节）：候钟大屏的分列、倒计时变色、列尾、字幕与播报（src/shared/waiting-screen.ts）。
+// 秒级，不连数据库；时刻都是合成的门店系统时刻。
+import { expect } from 'vitest';
+import { test } from './steps';
+import type { TechBoardSession, TechBoardTech, TechBoardView } from '../src/shared/tech-board';
+import { countdownText, DEFAULT_WAITING_RULES, laneFootText, planCues, prepClockOf, waitingLanes, waitingTicker, type CueMemory, type WaitingCue } from '../src/shared/waiting-screen';
+
+const T0 = Date.parse('2026-12-16T12:00:00Z');
+const at = (sec: number) => new Date(T0 + sec * 1000).toISOString();
+const MIN = 60;
+
+const tech = (over: Partial<TechBoardTech>): TechBoardTech => ({ id: 1, techNo: '01', name: '小雅', kind: '足疗', status: 'idle', position: 1, ...over });
+const session = (over: Partial<TechBoardSession>): TechBoardSession => ({
+  id: 1,
+  technicianId: 1,
+  itemName: '足疗 60 分钟',
+  status: 'waiting',
+  room: 'A201',
+  area: null,
+  startedAt: null,
+  plannedEnd: null,
+  minutes: 60,
+  clocks: 1,
+  calledAt: at(0),
+  prepUntil: null,
+  mobile: null,
+  ...over,
+});
+const view = (techs: TechBoardTech[], sessions: TechBoardSession[], serverSec = 0): TechBoardView => ({
+  serverTime: at(serverSec),
+  businessDate: '2026-12-16',
+  techs,
+  sessions,
+  next: null,
+  latestCall: null,
+  kinds: ['足疗', '按摩', 'SPA'],
+  items: [],
+  areas: [],
+});
+
+test('倒计时：在哪一步、什么颜色', async ({ step }) => {
+  await step('手机端派了没接：接单，截止照服务端；剩 1 分钟以内橙、到点红；超时没接（expired）红', () => {
+    const s = session({ mobile: { status: 'pending', acceptDeadline: at(5 * MIN), startDeadline: null } });
+    expect(prepClockOf(s, T0 + 2 * MIN * 1000)).toMatchObject({ stage: 'accept', tone: 'ok', leftMs: 3 * MIN * 1000 });
+    expect(prepClockOf(s, T0 + 4 * MIN * 1000 + 1000).tone).toBe('warn');
+    expect(prepClockOf(s, T0 + 5 * MIN * 1000).tone).toBe('late');
+    const ex = session({ mobile: { status: 'expired', acceptDeadline: at(5 * MIN), startDeadline: null } });
+    expect(prepClockOf(ex, T0 + MIN * 1000)).toMatchObject({ stage: 'accept', tone: 'late' });
+  });
+  await step('手机端接了：起钟，截止照服务端；剩 2 分钟以内橙', () => {
+    const s = session({ mobile: { status: 'accepted', acceptDeadline: at(5 * MIN), startDeadline: at(12 * MIN) } });
+    expect(prepClockOf(s, T0 + 9 * MIN * 1000)).toMatchObject({ stage: 'start', tone: 'ok' });
+    expect(prepClockOf(s, T0 + 10 * MIN * 1000).tone).toBe('warn');
+    expect(prepClockOf(s, T0 + 12 * MIN * 1000 + 1).tone).toBe('late');
+  });
+  await step('没开手机端（JF5）：第一次叫号 + 10 分钟；准备期派的照准备截止', () => {
+    const s = session({ calledAt: at(30) });
+    expect(prepClockOf(s, T0).deadline).toBe(T0 + 30_000 + 10 * MIN * 1000);
+    expect(prepClockOf(session({ prepUntil: at(6 * MIN) }), T0).deadline).toBe(T0 + 6 * MIN * 1000);
+  });
+  await step('倒计时的字', () => {
+    expect(countdownText(252_000)).toBe('4:12');
+    expect(countdownText(-185_000)).toBe('超 3:05');
+    expect(countdownText(0)).toBe('超 0:00');
+  });
+});
+
+test('分列：每个工种一列本工种排位，只上准备和没上钟的', async ({ step }) => {
+  const techs = [
+    tech({ id: 1, techNo: '05', name: '小雅', position: 2 }),
+    tech({ id: 2, techNo: '18', name: '小美', position: 1 }),
+    tech({ id: 3, techNo: '12', name: '阿杰', status: 'waiting', position: 3 }),
+    tech({ id: 4, techNo: '09', name: '老周', status: 'serving', position: 4 }),
+    tech({ id: 5, techNo: '27', name: '婷婷', status: 'rest', position: null }),
+    tech({ id: 6, techNo: '31', name: '小林', status: 'serving', position: 5 }),
+    tech({ id: 7, techNo: '41', name: 'Lily', kind: 'SPA', position: 1 }),
+    tech({ id: 8, techNo: '50', name: '停牌的', status: 'suspended', position: null }),
+  ];
+  const sessions = [
+    session({ id: 11, technicianId: 3, mobile: { status: 'pending', acceptDeadline: at(5 * MIN), startDeadline: null } }),
+    session({ id: 12, technicianId: 4, status: 'serving', startedAt: at(-50 * MIN), plannedEnd: at(8 * MIN) }),
+    session({ id: 13, technicianId: 6, status: 'serving', startedAt: at(-10 * MIN), plannedEnd: at(50 * MIN) }),
+  ];
+  const lanes = waitingLanes(view(techs, sessions), T0);
+  await step('有在岗技师的工种才出列，照工种清单的先后；「总排位」列归第 4 批，这里没有', () => {
+    expect(lanes.map((l) => l.title)).toEqual(['足疗', 'SPA']);
+    expect(lanes.every((l) => l.kind !== null)).toBe(true);
+  });
+  await step('排队的按排位重新数 1、2…；准备中的另在上面、带倒计时；在钟上、暂离、停牌的不上卡', () => {
+    const foot = lanes[0]!;
+    expect(foot.queue.map((c) => [c.techNo, c.rank])).toEqual([
+      ['18', 1],
+      ['05', 2],
+    ]);
+    expect(foot.prep.map((c) => [c.techNo, c.prep!.clock.stage])).toEqual([['12', 'accept']]);
+    const shown = [...foot.queue, ...foot.prep].map((c) => c.techNo);
+    for (const no of ['09', '27', '31', '50']) expect(shown).not.toContain(no);
+  });
+  await step('列尾：上钟人数、10 分钟内回队的、暂离人数（JF10）', () => {
+    const foot = lanes[0]!;
+    expect(foot.serving).toBe(2);
+    expect(foot.soon).toEqual([{ techNo: '09', name: '老周', minutes: 8 }]);
+    expect(laneFootText(foot)).toBe('上钟 2 · 即将回队 09 老周 8 分 · 暂离 1');
+    expect(laneFootText(lanes[1]!)).toBe('上钟 0');
+  });
+  await step('没设工种的归「其他」一列', () => {
+    const l = waitingLanes(view([tech({ id: 9, kind: '' })], []), T0);
+    expect(l.map((x) => x.title)).toEqual(['其他']);
+  });
+});
+
+test('底部字幕：超时在前、快超时、新派单', async ({ step }) => {
+  const techs = [
+    tech({ id: 1, techNo: '07', name: '小慧', status: 'waiting' }),
+    tech({ id: 2, techNo: '12', name: '阿杰', status: 'waiting' }),
+    tech({ id: 3, techNo: '05', name: '小雅', status: 'waiting' }),
+  ];
+  const sessions = [
+    session({ id: 1, technicianId: 1, calledAt: at(-11 * MIN), room: 'A203' }),
+    session({ id: 2, technicianId: 2, calledAt: at(-4.5 * MIN), mobile: { status: 'pending', acceptDeadline: at(30), startDeadline: null } }),
+    session({ id: 3, technicianId: 3, calledAt: at(-MIN) }),
+  ];
+  const v = view(techs, sessions);
+  await step('一条条：超时的、剩几秒的、3 分钟内派的', () => {
+    const items = waitingTicker(v, waitingLanes(v, T0), T0);
+    expect(items.map((i) => i.tone)).toEqual(['late', 'warn', 'new']);
+    expect(items[0]!.text).toBe('07 号小慧 起钟超时，请立即到A203');
+    expect(items[1]!.text).toBe('12 号阿杰 还剩 0:30 接单 · A201');
+    expect(items[2]!.text).toBe('新派单 05 号小雅 · 足疗 60 分钟 · A201');
+  });
+  await step('派了 3 分钟以上、还没到快超时的不在字幕里', () => {
+    const later = T0 + 3 * MIN * 1000;
+    const quiet = view([techs[2]!], [sessions[2]!]);
+    expect(waitingTicker(quiet, waitingLanes(quiet, later), later)).toEqual([]);
+  });
+});
+
+test('播报：排队念、念过的不再念、刚打开不补念', async ({ step }) => {
+  const rules = DEFAULT_WAITING_RULES;
+  const run = (memory: CueMemory | null, v: TechBoardView, sec: number) => planCues(memory, waitingLanes(v, T0 + sec * 1000, rules), rules);
+  const texts = (due: WaitingCue[]) => due.map((c) => c.text);
+  const accepting = (sec: number) =>
+    view([tech({ id: 2, techNo: '12', name: '阿杰', status: 'waiting' })], [session({ id: 2, technicianId: 2, mobile: { status: 'pending', acceptDeadline: at(5 * MIN), startDeadline: null } })], sec);
+
+  await step('页面刚打开：已经快超时的只记下、不念', () => {
+    const first = run(null, accepting(4.5 * MIN), 4.5 * MIN);
+    expect(first.due).toEqual([]);
+    const again = run(first.memory, accepting(4.6 * MIN), 4.6 * MIN);
+    expect(again.due).toEqual([]);
+  });
+  await step('接单剩 1 分钟念一次，再取到也不重复；超时念「超时没接」一次', () => {
+    let m = run(null, accepting(3 * MIN), 3 * MIN).memory;
+    const soon = run(m, accepting(4 * MIN + 5), 4 * MIN + 5);
+    expect(texts(soon.due)).toEqual(['12 号阿杰，还有 1 分钟，请接单']);
+    m = soon.memory;
+    const still = run(m, accepting(4 * MIN + 10), 4 * MIN + 10);
+    expect(still.due).toEqual([]);
+    const late = run(still.memory, accepting(5 * MIN + 5), 5 * MIN + 5);
+    expect(texts(late.due)).toEqual(['12 号阿杰超时没接']);
+    expect(run(late.memory, accepting(5 * MIN + 10), 5 * MIN + 10).due).toEqual([]);
+  });
+  await step('时间窗过了才取到的不补（5 秒一取正好跨过「剩 1 分钟」，直接到超时）', () => {
+    const m = run(null, accepting(3 * MIN), 3 * MIN).memory;
+    expect(texts(run(m, accepting(5 * MIN + 1), 5 * MIN + 1).due)).toEqual(['12 号阿杰超时没接']);
+  });
+  await step('起钟：剩 2 分钟念一次；超时每 3 分钟 1 次，最多 3 次', () => {
+    const v = (sec: number) => view([tech({ id: 1, techNo: '07', name: '小慧', status: 'waiting' })], [session({ id: 1, technicianId: 1, room: 'A203' })], sec);
+    let m = run(null, v(0), 0).memory;
+    const said: string[] = [];
+    for (let sec = 5; sec <= 25 * MIN; sec += 5) {
+      const r = run(m, v(sec), sec);
+      m = r.memory;
+      said.push(...texts(r.due));
+    }
+    expect(said).toEqual(['07 号小慧，请尽快到 A203 起钟', '07 号小慧已超时，请立即到 A203', '07 号小慧已超时，请立即到 A203', '07 号小慧已超时，请立即到 A203']);
+  });
+  await step('同时来几条：超时的排在快超时的前面，一条条念（不叠音由浏览器朗读排队）', () => {
+    const techs = [tech({ id: 1, techNo: '07', name: '小慧', status: 'waiting' }), tech({ id: 2, techNo: '12', name: '阿杰', status: 'waiting' })];
+    const v = (sec: number) =>
+      view(techs, [session({ id: 1, technicianId: 1, room: null }), session({ id: 2, technicianId: 2, mobile: { status: 'pending', acceptDeadline: at(10 * MIN + 30), startDeadline: null } })], sec);
+    const m = run(null, v(7 * MIN), 7 * MIN).memory;
+    expect(texts(run(m, v(10 * MIN + 1), 10 * MIN + 1).due)).toEqual(['07 号小慧已超时，请立即起钟', '12 号阿杰，还有 1 分钟，请接单']);
+  });
+  await step('某工种第一位换人念「下一位，请准备」；刚打开、没变的不念；关掉不念', () => {
+    const before = view([tech({ id: 1, techNo: '05', name: '小雅', position: 1 }), tech({ id: 2, techNo: '18', name: '小美', position: 2 })], []);
+    const after = view([tech({ id: 1, techNo: '05', name: '小雅', status: 'waiting', position: 1 }), tech({ id: 2, techNo: '18', name: '小美', position: 2 })], [session({ id: 9, technicianId: 1 })]);
+    const m = run(null, before, 0).memory;
+    expect(run(m, before, 5).due).toEqual([]);
+    expect(texts(run(m, after, 5).due)).toEqual(['足疗下一位，18 号小美，请准备']);
+    const off = { ...rules, firstChange: false };
+    expect(planCues(m, waitingLanes(after, T0, off), off).due).toEqual([]);
+  });
+});

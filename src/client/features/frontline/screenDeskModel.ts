@@ -1,22 +1,13 @@
-// 大屏新版（ScreenDeskPage）的纯逻辑：三块屏、播报记录后面「到没到」、休息区屏顶上的最新叫号、轮播的筛选与分列、
-// 导览换层、输入框里敲的是什么（技师号、音量、秒数、楼层、筛选），以及这台电脑记住的几样（看哪块屏、轮播间隔、看法）。
+// 大屏新版（ScreenDeskPage）的纯逻辑：三块屏、播报记录后面「到没到」、候钟大屏顶上的最新叫号、
+// 导览换层、输入框里敲的是什么（技师号、音量、秒数、楼层），以及这台电脑记住看哪块屏。
+// 候钟大屏的分列、倒计时、字幕、播报在 shared/waiting-screen.ts（技师第 2 批）。
 // 不依赖 React，单元用例 tests/frontline-screens.test.ts。
 import type { BoardSession, BoardTechnician, ClockroomBoard } from '@shared/clockroom';
-import { prepText, TECH_FILTER_LABELS } from '@shared/clockroom';
+import { prepText } from '@shared/clockroom';
 import type { GuideFloor } from '@shared/guide';
 import { toHalfWidth } from '@shared/halfwidth';
 import type { ClockCall } from '@shared/technician-admin';
-import {
-  NO_AREA,
-  TECH_BOARD_DEFAULT_INTERVAL,
-  TECH_BOARD_INTERVALS,
-  TECH_BOARD_STATUSES,
-  type TechBoardMode,
-  type TechBoardSession,
-  type TechBoardStatus,
-  type TechBoardTech,
-  type TechBoardView,
-} from '@shared/tech-board';
+import type { TechBoardView } from '@shared/tech-board';
 
 // ───────────── 三块屏 ─────────────
 
@@ -24,7 +15,7 @@ export type ScreenId = 'call' | 'rest' | 'guide';
 export const SCREEN_IDS: readonly ScreenId[] = ['call', 'rest', 'guide'];
 export const SCREEN_META: Record<ScreenId, { name: string; where: string }> = {
   call: { name: '上钟播报', where: '前台电脑音箱' },
-  rest: { name: '上钟轮播', where: '技师休息区电视' },
+  rest: { name: '候钟大屏', where: '候钟室电视' },
   guide: { name: '对客导览', where: '大堂导览屏' },
 };
 
@@ -32,9 +23,6 @@ export const SCREEN_META: Record<ScreenId, { name: string; where: string }> = {
 export const LATE_MINUTES = 5;
 
 const SCREEN_STORE = 'yuzu.frontline.screens.screen';
-const MODE_STORE = 'yuzu.frontline.screens.mode';
-/** 轮播间隔与旧版上钟轮播同一个键（这台电脑记住；换过来照旧，不要改名） */
-const INTERVAL_STORE = 'yuzu.techBoard.interval';
 
 function read(key: string): string | null {
   try {
@@ -56,15 +44,6 @@ export const loadScreen = (): ScreenId => {
   return v === 'rest' || v === 'guide' ? v : 'call';
 };
 export const saveScreen = (s: ScreenId) => write(SCREEN_STORE, s);
-export const loadMode = (): TechBoardMode => (read(MODE_STORE) === 'area' ? 'area' : 'item');
-export const saveMode = (m: TechBoardMode) => write(MODE_STORE, m);
-export function loadInterval(): number {
-  const n = Number(read(INTERVAL_STORE));
-  return (TECH_BOARD_INTERVALS as readonly number[]).includes(n) ? n : TECH_BOARD_DEFAULT_INTERVAL;
-}
-export const saveInterval = (n: number) => write(INTERVAL_STORE, String(n));
-/** 下一档翻页间隔（5 → 8 → 10 → 15 → 5） */
-export const nextInterval = (n: number) => TECH_BOARD_INTERVALS[(TECH_BOARD_INTERVALS.indexOf(n as (typeof TECH_BOARD_INTERVALS)[number]) + 1) % TECH_BOARD_INTERVALS.length]!;
 
 /** 看得到的屏里，从 cur 往后（往前）挪一块 */
 export function stepScreen(list: readonly ScreenId[], cur: ScreenId, delta: number): ScreenId {
@@ -76,7 +55,6 @@ export function stepScreen(list: readonly ScreenId[], cur: ScreenId, delta: numb
 // ───────────── 时间 ─────────────
 
 export const minutesSince = (at: string, now: number) => Math.max(0, Math.floor((now - new Date(at).getTime()) / 60_000));
-export const durationText = (m: number) => (m >= 60 ? `${Math.floor(m / 60)} 小时 ${m % 60} 分` : `${m} 分钟`);
 
 // ───────────── 播报 ─────────────
 
@@ -165,13 +143,6 @@ export function topCall(view: TechBoardView | null, clock: ClockroomBoard | null
   return l ? { text: l.call.text, itemName: l.session.itemName, tagCode: l.session.tagCode, firstCalledAt: firstCalledAt(clock, l.session), recalled: l.recalled } : null;
 }
 
-/** 轮播格子里待上钟的叫了几分钟：8.3.44 起钟单带第一次叫号的时刻（calledAt）；升级前的服务端没有，读得到排位的按排位算，都没有为 null */
-export function boardWaitMinutes(s: TechBoardSession, clock: ClockroomBoard | null, now: number): number | null {
-  if (s.calledAt) return minutesSince(s.calledAt, now);
-  const b = clock?.sessions.find((x) => x.id === s.id);
-  return b && clock ? minutesSince(firstCalledAt(clock, b), now) : null;
-}
-
 /** 输入框里认技师号（大小写、全角都行，D3 也认 D03） */
 export function findTech(techs: readonly BoardTechnician[], raw: string): BoardTechnician | null {
   const v = toHalfWidth(raw).trim().replace(/^#/, '').replace(/号$/, '').toUpperCase();
@@ -200,94 +171,6 @@ export function parseVolume(raw: string): number | null {
 
 /** 一串像卡号（8 位以上的字母数字）：这一页没有敲手牌号的地方，刷卡不读 */
 export const looksLikeCard = (raw: string) => /^[0-9A-Za-z]{8,}$/.test(toHalfWidth(raw).trim());
-
-// ───────────── 轮播（休息区电视） ─────────────
-
-export type BoardFilters = { kind: string; item: string; area: string; status: TechBoardStatus | '' };
-export const NO_FILTERS: BoardFilters = { kind: '', item: '', area: '', status: '' };
-export const filtersOn = (f: BoardFilters) => !!(f.kind || f.item || f.area || f.status);
-export function filterText(f: BoardFilters): string {
-  return [f.kind && `类型 ${f.kind}`, f.item && `项目 ${f.item}`, f.area && `区域 ${f.area}`, f.status && `状态 ${TECH_FILTER_LABELS[f.status]}`].filter(Boolean).join(' + ');
-}
-
-/** 输状态的几种说法 */
-const STATUS_WORDS: Record<string, TechBoardStatus> = {
-  空闲: 'idle',
-  上钟: 'serving',
-  在钟: 'serving',
-  上钟中: 'serving',
-  待中: 'waiting',
-  待上钟: 'waiting',
-  已派待上: 'waiting',
-  叫号中: 'waiting',
-  暂离: 'rest',
-  停牌: 'suspended',
-};
-const squash = (s: string) => toHalfWidth(s).replace(/\s+/g, '').toUpperCase();
-
-/** 输入框里认筛选：类型、项目、区域、状态（对得上一样就加一样）；「全部」「重置」是清掉 */
-export function matchFilter(view: TechBoardView, raw: string): Partial<BoardFilters> | 'reset' | null {
-  const v = squash(raw);
-  if (!v) return null;
-  if (v === '全部' || v === '重置') return 'reset';
-  const kind = view.kinds.find((k) => squash(k) === v);
-  if (kind) return { kind };
-  const status = STATUS_WORDS[v] ?? TECH_BOARD_STATUSES.find((s) => squash(TECH_FILTER_LABELS[s]) === v);
-  if (status) return { status };
-  const item = view.items.find((k) => squash(k) === v);
-  if (item) return { item };
-  const area = view.areas.find((k) => squash(k) === v);
-  if (area) return { area };
-  return null;
-}
-
-/** 下一个（类型、状态轮着筛：全部 → 第一个 → … → 全部） */
-export function cycleValue<T extends string>(list: readonly T[], cur: T | ''): T | '' {
-  const all: (T | '')[] = ['', ...list];
-  return all[(all.indexOf(cur) + 1) % all.length]!;
-}
-
-export interface BoardColumn {
-  name: string;
-  techs: number;
-  serving: number;
-}
-export interface BoardShape {
-  techs: TechBoardTech[];
-  columns: BoardColumn[];
-  cellOf: (techId: number, col: string) => TechBoardSession[];
-  serving: number;
-}
-
-/** 照旧版上钟轮播（TechBoardPage，8.3.55 删了）：左边排钟顺序，右边一个项目（或区域）一列；筛选可以叠加 */
-export function shapeBoard(d: TechBoardView, f: BoardFilters, mode: TechBoardMode): BoardShape {
-  const sessionMatches = (s: TechBoardSession) => (!f.item || s.itemName === f.item) && (!f.area || (s.area ?? NO_AREA) === f.area);
-  const sessions = d.sessions.filter(sessionMatches);
-  const narrowed = !!f.item || !!f.area;
-  const techs = d.techs.filter((t) => (!f.kind || t.kind === f.kind) && (!f.status || t.status === f.status) && (!narrowed || sessions.some((s) => s.technicianId === t.id)));
-  const keyOf = (s: TechBoardSession) => (mode === 'item' ? s.itemName : (s.area ?? NO_AREA));
-  const shown = new Set(techs.map((t) => t.id));
-  const counts = new Map<string, { ids: Set<number>; serving: number }>();
-  for (const s of sessions) {
-    if (!shown.has(s.technicianId)) continue;
-    const k = keyOf(s);
-    const c = counts.get(k) ?? { ids: new Set<number>(), serving: 0 };
-    c.ids.add(s.technicianId);
-    if (s.status === 'serving') c.serving++;
-    counts.set(k, c);
-  }
-  // 列：在钟人多的在前，一样多的按名字；没有钟的项目、区域不出列
-  const columns = [...counts.entries()].sort((a, b) => b[1].ids.size - a[1].ids.size || a[0].localeCompare(b[0], 'zh-CN')).map(([name, c]) => ({ name, techs: c.ids.size, serving: c.serving }));
-  return {
-    techs,
-    columns,
-    cellOf: (techId, col) => sessions.filter((s) => s.technicianId === techId && keyOf(s) === col),
-    serving: new Set(sessions.filter((s) => s.status === 'serving' && shown.has(s.technicianId)).map((s) => s.technicianId)).size,
-  };
-}
-
-/** 「在岗 10 位」，有筛选时「在岗 10 位 · 筛出 3 位」 */
-export const onDutyText = (all: number, shown: number, filtered: boolean) => (filtered ? `在岗 ${all} 位 · 筛出 ${shown} 位` : `在岗 ${all} 位`);
 
 // ───────────── 导览 ─────────────
 

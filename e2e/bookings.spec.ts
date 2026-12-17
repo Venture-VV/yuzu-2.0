@@ -130,7 +130,7 @@ test.describe('v0.7.28 预约', () => {
 
   // 店主 2026-12-14《技师预约功能需求》（docs/TECH_1213.md 第 10 节，TB1）：技师预约从前台「预约」下面挪到技师组（上钟轮播与技师管理之间），
   // 点进去侧栏停在技师组、不落到前台；原来的地址跳到新地址。只看页面，不建预约
-  test('技师预约在技师组：上钟轮播与技师管理之间，点进去侧栏停在技师组；旧地址跳过来', async ({ page }) => {
+  test('技师预约在技师组：候钟大屏（原上钟轮播）与技师管理之间，点进去侧栏停在技师组；旧地址跳过来', async ({ page }) => {
     await login(page, 'linlan');
     const before = await getJson<{ rules: { enabled: boolean } }>(page, '/api/admin/technicians');
     if (!before.rules.enabled) await send(page, 'put', '/api/admin/technicians/rules', { enabled: true });
@@ -140,7 +140,7 @@ test.describe('v0.7.28 预约', () => {
       // 等技师组的入口出来再读（evaluateAll 不等：页面还在取会话时读到的是空的，verify 在 4878af8 上碰到过）
       await expect(group.locator('[data-nav-item="技师管理"]')).toBeAttached({ timeout: 30_000 });
       const labels = await group.locator('[data-nav-item]').evaluateAll((els) => els.map((e) => e.getAttribute('data-nav-item')));
-      expect(labels.indexOf('技师预约'), labels.join('、')).toBe(labels.indexOf('上钟轮播') + 1);
+      expect(labels.indexOf('技师预约'), labels.join('、')).toBe(labels.indexOf('候钟大屏') + 1);
       expect(labels.indexOf('技师管理'), labels.join('、')).toBe(labels.indexOf('技师预约') + 1);
       await clickNav(page, '技师预约');
       await expect(page).toHaveURL(/\/crm\/tech-bookings$/);

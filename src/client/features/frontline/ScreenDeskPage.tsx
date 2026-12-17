@@ -9,9 +9,10 @@
  * 整页一个底部输入框、一排 F 键（照 demo），右下就地问一句；Esc 一层层退；F10 把下面那一块全屏投屏（这台电脑就是那块屏）。
  *   · 上钟播报：F2 由本机播报 / 接管 / 不再播报，F3 试音，F4 静音，F5 重播上一条，F6 播一条（暂未开放），F7 / F8 音量，输 0–100 调音量；
  *     播报记录后面写技师到没到（超过 5 分钟标红）；输技师号或 Enter 菜单里重叫「叫了还没到」的（需求方第 2 条 B，页面只列派了钟没到房的）。
- *   · 上钟轮播：照柚子的看板（左边排钟顺序、右边按项目或区域分列，需求方第 1 条 B），顶上一行大字最新叫号（带项目、手牌、已叫几分钟，
- *     超 5 分钟变红）；F5 暂停、F7 / F8 翻页、F9 细调（F2 换看法、F3 类型、F4 状态、F6 间隔、F9 重置；输类型、项目、区域、状态筛；
- *     有筛选时 Esc 先清筛选）。
+ *   · 候钟大屏（原「上钟轮播」，技师第 2 批 docs/TECH_1216.md 第 4 节）：深色底，顶上一行大字最新叫号（带项目、手牌、已叫几分钟，
+ *     超 5 分钟变红）；每个工种一列本工种排位，准备中的带倒计时，排队的前 3 位钉住、后面匀速滚，底部字幕（screenDeskWaiting.tsx）；
+ *     F5 暂停滚动、F10 全屏投屏。原来的按项目 / 区域分列、筛选、翻页间隔随旧看板去掉了。
+ *     播报跟着多念接单、起钟快超时与超时、某工种第一位换人（screenDeskAnnouncer.ts）。
  *   · 对客导览：楼层图、图例、按全店的秒数轮播；F5 换层、输 L2 / 2F / 二层，F7 停住，F8 改每层秒数（只有「门店设置」的，改全店那一份，
  *     需求方第 4 条 B），F9 待机照柚子只在没有底图时自动放待机视频（第 3 条 B）。
  * 这一页没有敲手牌号的地方（重叫输的是技师号），不接刷卡（验收单写明）；有选项的就地问里数字键先等一下（读卡器的头一个字不选项）。
@@ -26,11 +27,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Navigate, useLocation, useNavigate } from 'react-router';
 import { Maximize2 } from 'lucide-react';
-import { TECH_FILTER_LABELS, type BoardSession, type BoardTechnician, type ClockroomBoard } from '@shared/clockroom';
+import type { BoardSession, BoardTechnician, ClockroomBoard } from '@shared/clockroom';
 import { MAX_CAROUSEL_SECONDS, MIN_CAROUSEL_SECONDS, type GuideData } from '@shared/guide';
 import { spaceLabel } from '@shared/spaces';
 import { spokenText } from '@shared/technician-admin';
-import { TECH_BOARD_MODE_LABELS, TECH_BOARD_REFRESH_MS, TECH_BOARD_STATUSES, type TechBoardMode, type TechBoardView } from '@shared/tech-board';
+import { TECH_BOARD_REFRESH_MS, type TechBoardView } from '@shared/tech-board';
+import { waitingLanes } from '@shared/waiting-screen';
 import { api, errorMessage, isRejected, notSentAsRejection, UncertainError } from '../../lib/api';
 import { useDesignSlot } from '../../lib/design';
 import { useLivePoll } from '../../lib/livePoll';
@@ -45,38 +47,26 @@ import { SCREEN_PATHS, screenAt } from './frontlinePaths';
 import { useScreenAnnouncer } from './screenDeskAnnouncer';
 import { useScreenDigitPick } from './screenDeskKeys';
 import {
-  cycleValue,
-  filtersOn,
-  filterText,
   findFloor,
   findTech,
   firstCalledAt,
-  loadInterval,
-  loadMode,
   loadScreen,
   looksLikeCard,
-  matchFilter,
   minutesSince,
-  nextInterval,
-  NO_FILTERS,
-  onDutyText,
   parseSeconds,
   parseVolume,
-  saveInterval,
-  saveMode,
   saveScreen,
   SCREEN_IDS,
   SCREEN_META,
-  shapeBoard,
   sortFloors,
   stepScreen,
   topCall,
   waitingSessions,
-  type BoardFilters,
   type ScreenId,
 } from './screenDeskModel';
 import { HintCard, LogCard, RecentCard, ScreenCard, type Act, type Recent } from './screenDeskSide';
-import { BoardStage, CallStage, GuideStage } from './screenDeskStages';
+import { CallStage, GuideStage } from './screenDeskStages';
+import { WaitingStage } from './screenDeskWaiting';
 import { autoFocusField, autoFocusOn } from '../../lib/keysMode';
 
 const SOON = '暂未开放';
@@ -159,7 +149,8 @@ export function ScreenDeskPage() {
   const guide = canGuide ? (guideQ.data ?? null) : null;
   const now = useServerNow(clock?.serverTime ?? board?.serverTime, 15_000);
   const setClock = useCallback((b: ClockroomBoard) => qc.setQueryData(clockroomKey, b), [qc]);
-  const ann = useScreenAnnouncer(clock, setClock);
+  // 播报也看候钟大屏的数据（接单、起钟快超时与超时、第一位换人）：能播报的岗位都读得到 /api/tech-board
+  const ann = useScreenAnnouncer(clock, setClock, board);
   const { claim, mine, pref, speech } = ann;
   const muted = mine && pref.muted;
 
@@ -173,38 +164,20 @@ export function ScreenDeskPage() {
   const [full, setFull] = useState(false);
   /** 想不想全屏（Esc 按得比浏览器真进全屏还快时，进全屏那一下回来要立刻退掉，见下面 fullscreenchange） */
   const wantFull = useRef(false);
-  // 轮播
-  const [sub, setSub] = useState(false);
-  const [filters, setFilters] = useState<BoardFilters>(NO_FILTERS);
-  const [mode, setModeState] = useState<TechBoardMode>(loadMode);
-  const [interval, setIntervalSec] = useState(loadInterval);
+  // 候钟大屏：F5 暂停滚动（列表、字幕都停）
   const [paused, setPaused] = useState(false);
-  const [page, setPage] = useState(0);
-  const [perPage, setPerPage] = useState(3);
-  /** 全屏投屏时一屏放几行（0 = 不全屏，不按行分页、这一块自己滚） */
-  const [rowsPer, setRowsPer] = useState(0);
   // 导览
   const [gIndex, setGIndex] = useState(0);
   const [gStopped, setGStopped] = useState(false);
 
-  const shape = useMemo(() => (board ? shapeBoard(board, filters, mode) : null), [board, filters, mode]);
-  // 列（项目、区域）一屏放不下按列翻页；全屏投屏时行（技师）放不下也翻：先翻完这几行的列，再翻下几行
-  const colPages = shape ? Math.max(1, Math.ceil(shape.columns.length / perPage)) : 1;
-  const rowPages = shape && full && rowsPer > 0 ? Math.max(1, Math.ceil(shape.techs.length / rowsPer)) : 1;
-  const pages = colPages * rowPages;
-  const current = Math.min(page, pages - 1);
+  // 候钟大屏的人数（右栏、屏卡片用；屏上自己按秒算倒计时）
+  const lanes = useMemo(() => (board ? waitingLanes(board, Date.parse(board.serverTime)) : []), [board]);
+  const queued = lanes.reduce((n, l) => n + l.queue.length, 0);
+  const preparing = lanes.reduce((n, l) => n + l.prep.length, 0);
   const floors = useMemo(() => sortFloors(guide?.floors ?? []), [guide]);
   const gN = floors.length;
   const gAt = gN ? gIndex % gN : 0;
   const seconds = guide?.carouselSeconds ?? 15;
-  const fOn = filtersOn(filters);
-
-  // 轮播自动翻页（暂停、只有一页时不翻；每翻一页重新计时）；只在看这块屏时翻
-  useEffect(() => {
-    if (screen !== 'rest' || paused || pages <= 1) return;
-    const t = window.setTimeout(() => setPage((p) => (Math.min(p, pages - 1) + 1) % pages), interval * 1000);
-    return () => window.clearTimeout(t);
-  }, [screen, current, paused, pages, interval]);
   // 导览自己按楼层轮播（同旧版大屏模式）
   useEffect(() => {
     if (screen !== 'guide' || gStopped || gN < 2) return;
@@ -269,7 +242,6 @@ export function ScreenDeskPage() {
       setPicked({ from: pathname, s });
       void navigate(SCREEN_PATHS[s], { replace: true });
     }
-    setSub(false);
     setText('');
     const m = SCREEN_META[s];
     tell(`选中 ${m.name}（${m.where}）：右边是它的详情；F 键直接做，Enter 看能做什么`);
@@ -424,55 +396,12 @@ export function ScreenDeskPage() {
     void recall(s);
   };
 
-  // ───────────── 轮播（休息区电视） ─────────────
+  // ───────────── 候钟大屏（候钟室电视） ─────────────
 
-  const boardFoot = () =>
-    `${onDutyText(board?.techs.length ?? 0, shape?.techs.length ?? 0, fOn)} · 第 ${current + 1} / ${pages} 页 · ${pages < 2 ? '一屏放得下' : paused ? '翻页已暂停' : `每 ${interval} 秒自动翻页`} · ${TECH_BOARD_MODE_LABELS[mode]}${fOn ? ` · 只看 ${filterText(filters)}` : ''} · 叫号 5 分钟没到房标红`;
-  const applyFilters = (next: BoardFilters, title: string) => {
-    setFilters(next);
-    setPage(0);
-    say({ tone: 'ok', title, sub: filtersOn(next) ? `只看 ${filterText(next)}（再输一个叠加；F9 重置）` : '看全部在岗技师（休假、未上牌的不列）' });
-  };
   const restPause = () => {
     const was = paused;
     setPaused(!was);
-    say({ tone: 'ok', title: was ? `轮播继续自动翻页，每 ${interval} 秒一页` : `轮播停在第 ${current + 1} 页`, sub: was ? undefined : 'F7 / F8 手动翻；F5 继续' });
-  };
-  const flip = (d: number) => {
-    if (pages < 2) return tell('只有 1 页，不用翻', true);
-    const p = (current + d + pages) % pages;
-    setPage(p);
-    say({ tone: 'ok', title: `轮播翻到第 ${p + 1} / ${pages} 页`, sub: paused ? undefined : `${interval} 秒后接着自动翻` });
-  };
-  const restSub = () => {
-    setSub(true);
-    tell('细调轮播：F2 换看法、F3 筛类型、F4 筛状态、F6 翻页间隔、F9 重置；输项目、区域、类型、状态筛；有筛选时 Esc 先清筛选，再按一次回到三块屏');
-  };
-  const restMode = () => {
-    const m: TechBoardMode = mode === 'area' ? 'item' : 'area';
-    setModeState(m);
-    saveMode(m);
-    setPage(0);
-    say({ tone: 'ok', title: `轮播${m === 'area' ? '按区域分列' : '按项目分列'}`, sub: '左边排钟顺序不变；这台电脑记住' });
-  };
-  const restKind = () => {
-    if (!board?.kinds.length) return tell('技师还没有分类型（技师管理里设），不用按类型筛', true);
-    const kind = cycleValue(board.kinds, filters.kind);
-    applyFilters({ ...filters, kind }, kind ? `轮播只看「${kind}」` : '轮播的类型筛选去掉了');
-  };
-  const restStatus = () => {
-    const status = cycleValue(TECH_BOARD_STATUSES, filters.status);
-    applyFilters({ ...filters, status }, status ? `轮播只看「${TECH_FILTER_LABELS[status]}」的` : '轮播的状态筛选去掉了');
-  };
-  const restInterval = () => {
-    const n = nextInterval(interval);
-    setIntervalSec(n);
-    saveInterval(n);
-    say({ tone: 'ok', title: `轮播翻页间隔 ${interval} → ${n} 秒`, sub: '可选 5、8、10、15 秒；这台电脑记住' });
-  };
-  const restReset = () => {
-    if (!fOn) return tell('现在没有筛选，看的就是全部在岗技师', true);
-    applyFilters(NO_FILTERS, `筛选重置了：轮播看全部在岗技师（${board?.techs.length ?? 0} 位）`);
+    say({ tone: 'ok', title: was ? '候钟大屏接着滚动' : '候钟大屏停住了：列表不滚、不翻页，字幕不走', sub: was ? undefined : 'F5 继续；倒计时照走' });
   };
 
   // ───────────── 导览 ─────────────
@@ -559,24 +488,9 @@ export function ScreenDeskPage() {
         { key: 'F10', name: '全屏投屏', run: enterFull },
       ];
     }
-    if (s === 'rest' && sub)
-      return [
-        { key: 'F2', name: mode === 'area' ? '按项目分列' : '按区域分列', run: restMode },
-        { key: 'F3', name: '筛类型', run: restKind },
-        { key: 'F4', name: '筛状态', run: restStatus },
-        { key: 'F5', name: paused ? '继续翻页' : '暂停翻页', run: restPause },
-        { key: 'F6', name: '翻页间隔', run: restInterval },
-        { key: 'F7', name: '上一页', run: () => flip(-1) },
-        { key: 'F8', name: '下一页', run: () => flip(1) },
-        { key: 'F9', name: '重置筛选', run: restReset, off: !fOn && '没有筛选' },
-        { key: 'F10', name: '全屏投屏', run: enterFull },
-      ];
     if (s === 'rest')
       return [
-        { key: 'F5', name: paused ? '继续翻页' : '暂停翻页', run: restPause },
-        { key: 'F7', name: '上一页', run: () => flip(-1) },
-        { key: 'F8', name: '下一页', run: () => flip(1) },
-        { key: 'F9', name: '细调（筛选、换看法）', run: restSub },
+        { key: 'F5', name: paused ? '继续滚动' : '暂停滚动', run: restPause },
         { key: 'F10', name: '全屏投屏', run: enterFull },
       ];
     return [
@@ -590,7 +504,6 @@ export function ScreenDeskPage() {
   const fkey = (k: string) => {
     const hit = actsOf(screen).find((a) => a.key === k);
     if (hit) return hit.run();
-    if (screen === 'rest' && !sub && ['F2', 'F3', 'F4', 'F6'].includes(k)) return tell('换看法、筛选、翻页间隔在细调里：按 F9', true);
     tell(`${k} 在这块屏上没有用；看底下的快捷键`, true);
   };
 
@@ -649,14 +562,8 @@ export function ScreenDeskPage() {
       if (t) return recallTech(t);
       return notFound(raw, '技师号或音量：输技师号（D03，纯数字的输「60号」）重叫没到的，输 0–100 调音量');
     }
-    if (screen === 'rest') {
-      if (!board) return tell('轮播还没取到，稍等一下', true);
-      const m = matchFilter(board, raw);
-      if (m === 'reset') return restReset();
-      if (!m) return notFound(raw, '类型、项目、区域或状态（足疗、项目名、区域名、空闲、上钟、待上钟、暂离、停牌）');
-      setSub(true);
-      return applyFilters({ ...filters, ...m }, `轮播只看 ${filterText({ ...filters, ...m })}`);
-    }
+    if (screen === 'rest')
+      return tell(looksLikeCard(raw) ? '这一页不认刷卡；候钟大屏不用输东西：F5 暂停滚动、F10 全屏投屏' : '候钟大屏不用输东西（每个工种一列，自己滚）：F5 暂停滚动、F10 全屏投屏', true);
     if (!guide) return tell('导览还没取到，稍等一下', true);
     const i = findFloor(floors, raw);
     if (i < 0) return notFound(raw, `楼层：输 L2、2F、二层${gN ? `（现在有 ${floors.map((f) => f.code).join('、')}）` : '；还没有在用的底图'}`);
@@ -669,17 +576,11 @@ export function ScreenDeskPage() {
       setText('');
       return take(t);
     }
-    if (screen === 'rest' && sub) return flip(1);
     void menu();
   };
   const esc = () => {
     if (full) return exitFull();
     if (text) return setText('');
-    if (screen === 'rest' && fOn) return applyFilters(NO_FILTERS, '筛选清掉了：轮播看全部在岗技师');
-    if (sub) {
-      setSub(false);
-      return tell('回到三块屏');
-    }
     tell('已经在最外层：↑↓ 换屏，Enter 看能做什么');
   };
 
@@ -754,9 +655,9 @@ export function ScreenDeskPage() {
   const waits = clock ? waitingSessions(clock) : [];
   const keyList: Key[] = [
     { key: '↑↓', name: '换屏' },
-    { key: 'Enter', name: screen === 'rest' && sub ? '下一页' : '能做什么' },
+    { key: 'Enter', name: '能做什么' },
     ...acts.map((a) => ({ key: a.key, name: a.name, soon: a.soon, off: !!a.off })),
-    { key: 'Escape', name: full ? '退出全屏' : text ? '清空' : screen === 'rest' && fOn ? '清筛选' : sub ? '回到三块屏' : '退一步' },
+    { key: 'Escape', name: full ? '退出全屏' : text ? '清空' : '退一步' },
   ];
   const pressKey = (k: string) => {
     autoFocusField(inputRef.current);
@@ -783,11 +684,7 @@ export function ScreenDeskPage() {
     }
     if (s === 'rest') {
       if (!board) return [{ text: '正在取…', tone: 'plain' }];
-      return [
-        { text: onDutyText(board.techs.length, shape?.techs.length ?? 0, fOn), tone: 'plain' },
-        { text: `第 ${current + 1} / ${pages} 页${paused ? ' · 暂停' : ''}`, tone: 'plain' },
-        ...(fOn ? [{ text: '筛选中', tone: 'warn' as const }] : []),
-      ];
+      return [{ text: `排队 ${queued}`, tone: 'plain' }, ...(preparing ? [{ text: `准备中 ${preparing}`, tone: 'warn' as const }] : []), ...(paused ? [{ text: '暂停', tone: 'warn' as const }] : [])];
     }
     if (!guide) return [{ text: '正在取…', tone: 'plain' }];
     return gN ? [{ text: `${floors[gAt]!.code}${gStopped ? ' · 停住' : ' · 轮播'}`, tone: 'ok' }] : [{ text: idleVideo ? '没有底图 · 放待机视频' : '没有底图', tone: 'warn' }];
@@ -803,11 +700,9 @@ export function ScreenDeskPage() {
           ? { text: '在另一台', tone: 'warn' }
           : { text: '没人在念', tone: 'bad' }
       : screen === 'rest'
-        ? sub
-          ? { text: '细调中', tone: 'warn' }
-          : paused
-            ? { text: '暂停翻页', tone: 'warn' }
-            : { text: '显示中', tone: 'ok' }
+        ? paused
+          ? { text: '暂停滚动', tone: 'warn' }
+          : { text: '显示中', tone: 'ok' }
         : !gN
           ? { text: '待机', tone: 'warn' }
           : gStopped
@@ -825,12 +720,11 @@ export function ScreenDeskPage() {
         ]
       : screen === 'rest'
         ? [
-            ['内容', '最新叫号 + 在岗技师看板（左边排钟顺序，右边按项目或区域分列）'],
-            ['在岗', `${onDutyText(board?.techs.length ?? 0, shape?.techs.length ?? 0, fOn)}（休假、未上牌的不列；暂离、停牌的排在后面）`],
-            ['翻页', `${paused ? '已暂停' : `每 ${interval} 秒一页`}；现在 ${pages} 页，放到第 ${current + 1} 页`],
-            ['看法', TECH_BOARD_MODE_LABELS[mode]],
-            ['筛选', fOn ? filterText(filters) : '全部在岗'],
-            ['电视那头', `开这一页（${SCREEN_PATHS.rest}，侧栏「上钟轮播」）按 F10 全屏投屏`],
+            ['内容', '最新叫号 + 每个工种一列本工种排位（准备中的带倒计时；在钟上、暂离的只在列尾写人数）+ 底部超时字幕'],
+            ['现在', `${lanes.length} 个工种 · 排队 ${queued} 位 · 准备中 ${preparing} 位`],
+            ['滚动', `${paused ? '已暂停（F5 继续）' : '前 3 位钉住，后面放不下的匀速向上滚'}；系统开了「减少动态效果」改成每 10 秒翻一页、字幕不走`],
+            ['倒计时', '接单 5 分钟、起钟 10 分钟（剩 1、2 分钟变橙，超时变红）；按门店系统的钟'],
+            ['电视那头', `开这一页（${SCREEN_PATHS.rest}，侧栏「候钟大屏」）按 F10 全屏投屏`],
             ['在不在线', `${SOON}；远程翻页、换筛选也${SOON}`],
           ]
         : [
@@ -845,25 +739,21 @@ export function ScreenDeskPage() {
     screen === 'call'
       ? '只有一台终端念；别的终端写明谁在念、可以接管 · 音量、静音只管本机'
       : screen === 'rest'
-        ? sub
-          ? '细调轮播：F2 换看法 · F3 类型 · F4 状态 · 输项目、区域、类型、状态筛 · F9 重置 · Esc 先清筛选、再回到三块屏'
-          : '给休息区的技师看：叫到谁了、排第几、谁在哪个钟上；只看，不能在这里上钟下钟 · F9 细调筛选和看法'
+        ? '给候钟室的技师看：叫到谁了、本工种排第几、谁该接单起钟；只看，不能在这里上钟下钟 · F5 暂停滚动'
         : '给客人看：楼层平面的区域一级、中英文、设施图标；不显示房号、人数';
   const placeholder = kit.ask
     ? (kit.ask.placeholder ?? '按数字键选，或 ↑↓ 再回车')
     : screen === 'call'
       ? '输技师号（D03）重叫没到的；输 0–100 调音量；Enter 看能做什么'
       : screen === 'rest'
-        ? sub
-          ? '输类型、项目、区域、状态筛（足疗、空闲、待上钟）；直接 Enter 翻下一页'
-          : '↑↓ 换屏；F5 暂停、F7 / F8 翻页、F9 细调；输类型、状态也能直接筛'
+        ? '↑↓ 换屏；F5 暂停滚动、F10 全屏投屏；Enter 看能做什么'
         : '输楼层（L2、2F、二层）换过去；F5 换下一层；Enter 看能做什么';
-  const inputLabel = kit.ask ? (kit.ask.options?.length ? '选一项' : '输入') : screen === 'rest' && sub ? '轮播细调' : `大屏 · ${meta.name}`;
+  const inputLabel = kit.ask ? (kit.ask.options?.length ? '选一项' : '输入') : `大屏 · ${meta.name}`;
   const askHint =
     screen === 'call'
       ? '派钟、重叫时本机念（本机在念时）。输技师号就地重叫叫了还没到的；Enter 菜单里也列着'
       : screen === 'rest'
-        ? '这台电脑全屏投屏（F10）就是休息区那块电视；翻页、筛选只管这台电脑'
+        ? '这台电脑全屏投屏（F10）就是候钟室那块电视；暂停只管这台电脑。播报由登记成主播报终端的那一台念'
         : '这台电脑全屏投屏（F10）就是大堂导览屏；换层、停住只管这台电脑；每层几秒是全店设置';
   const loadFailed = (screen === 'call' && clockQ.isError && !clock) || (screen === 'rest' && boardQ.isError && !board) || (screen === 'guide' && guideQ.isError && !guide);
 
@@ -880,28 +770,7 @@ export function ScreenDeskPage() {
       );
     }
     if (screen === 'call') return clock ? <CallStage board={clock} ann={ann} now={now} canRecall={canCall} /> : <p className="p-6 text-center text-[13px] text-ink-3">正在取…</p>;
-    if (screen === 'rest')
-      return (
-        <BoardStage
-          shape={shape}
-          clock={clock}
-          top={topCall(board, clock)}
-          next={board?.next ?? null}
-          mode={mode}
-          page={current % colPages}
-          perPage={perPage}
-          onPerPage={setPerPage}
-          now={now}
-          full={full}
-          foot={boardFoot()}
-          rowPage={Math.floor(current / colPages)}
-          rowsPerPage={rowsPer}
-          onRows={setRowsPer}
-          progress={{ seconds: interval, running: !paused && pages > 1, keyId: `${current}-${interval}` }}
-          loading={!board}
-          empty={fOn ? `没有对得上「${filterText(filters)}」的技师；Esc 清筛选` : '现在没有在岗的技师（休假、未上牌的不列）'}
-        />
-      );
+    if (screen === 'rest') return <WaitingStage view={board} top={topCall(board, clock)} full={full} paused={paused} />;
     if (!guide) return <p className="p-6 text-center text-[13px] text-ink-3">正在取…</p>;
     return (
       <GuideStage
