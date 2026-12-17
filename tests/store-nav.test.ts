@@ -215,10 +215,10 @@ test('8.1.37：只有「餐饮台账」也进得了餐饮（Codex 审查 f260ca3
 });
 
 test('技师预约挪到钟房（店主 2026-12-14《技师预约功能需求》，docs/TECH_1213.md 第 10 节，TB1–TB2、TB5）', async ({ step }) => {
-  await step('技师组里排在上钟轮播与技师管理之间；地址属于技师组、按「技师预约」准入；技师功能没开不显示', () => {
+  await step('技师组里排在候钟大屏（原上钟轮播）与技师管理之间；地址属于技师组、按「技师预约」准入；技师功能没开不显示', () => {
     const perms: Permission[] = [...OWNER, 'booking.technician'];
     const tech = visibleStoreNav(canOf(perms), session({ permissions: perms })).find((d) => d.key === 'technicians')!;
-    expect(tech.items.map((i) => i.label)).toEqual(['钟房', '上钟播报', '泡池', '上钟轮播', '技师预约', '技师管理']);
+    expect(tech.items.map((i) => i.label)).toEqual(['钟房', '上钟播报', '泡池', '候钟大屏', '技师预约', '技师管理']);
     expect(tech.items.find((i) => i.label === '技师预约')!.to).toBe('/crm/tech-bookings');
     // 打开页面（两个页签）侧栏停在技师组、「技师预约」是当前项，不再落到前台组的「预约」
     for (const path of ['/crm/tech-bookings', '/crm/tech-bookings/query']) {

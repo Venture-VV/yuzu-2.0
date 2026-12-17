@@ -124,7 +124,7 @@ test('页面地址的登记（底座；8.3.18 客诉台账、柜况，8.3.19 休
     for (const p of ['/crm/new/screens', '/guide/screen', '/crm/announcer-old', '/crm/guide/x', '/crm/clockroom']) expect(screenAt(p), p).toBeNull();
     // 三个原地址都在侧栏的导航表里：门店外壳照旧按入口的权限拦（上钟播报、上钟轮播、导览）
     expect(storePageOf('/crm/announcer')?.label).toBe('上钟播报');
-    expect(storePageOf('/crm/tech-board')?.label).toBe('上钟轮播');
+    expect(storePageOf('/crm/tech-board')?.label).toBe('候钟大屏');
     expect(storePageOf('/crm/guide')?.label).toBe('导览');
     expect(LEGACY_PATHS.screens).toBe(SCREEN_PATHS.call);
   });

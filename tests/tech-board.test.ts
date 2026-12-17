@@ -119,6 +119,8 @@ test('钟房与大屏补的接口（8.3.44）', async ({ step }) => {
 
     const b = (await board()).body;
     expect(b.sessions.find((s) => s.id === w.id)!.calledAt).toBe(new Date(dispatchCall.at).toISOString());
+    // 技师第 2 批（候钟大屏倒计时）：没开手机端、不是准备期派的，两样都是 null（大屏照「叫号 + 10 分钟」算起钟截止，JF5）
+    expect(b.sessions.find((s) => s.id === w.id)).toMatchObject({ prepUntil: null, mobile: null });
     expect(b.latestCall).toMatchObject({ sessionId: w.id, text: dispatchCall.text, recalled: false, itemName: '足疗', tagCode: 'B002', room: 'F312' });
     expect(b.latestCall!.firstCalledAt).toBe(new Date(dispatchCall.at).toISOString());
 
@@ -127,6 +129,12 @@ test('钟房与大屏补的接口（8.3.44）', async ({ step }) => {
     expect(again.status, JSON.stringify(again.body)).toBe(200);
     const b2 = (await board()).body;
     expect(b2.latestCall).toMatchObject({ sessionId: w.id, recalled: true, firstCalledAt: b.latestCall!.firstCalledAt });
+
+    // 技师第 2 批：走手机端接单的钟单带服务端记的接单、起钟截止（合成：直接在测试库里标上，看大屏原样带出来）
+    const acceptBy = new Date(Date.now() + 5 * 60_000);
+    await ctx.sql`UPDATE technician_sessions SET mobile_dispatch_status = 'pending', mobile_accept_deadline = ${acceptBy} WHERE id = ${w.id}`;
+    expect((await board()).body.sessions.find((s) => s.id === w.id)!.mobile).toEqual({ status: 'pending', acceptDeadline: acceptBy.toISOString(), startDeadline: null });
+    await ctx.sql`UPDATE technician_sessions SET mobile_dispatch_status = NULL, mobile_accept_deadline = NULL WHERE id = ${w.id}`;
 
     // 钟房第 6 项：派了没到房的、在钟上的，暂离、下牌都拦（以前只拦休假、停牌）
     for (const no of ['22', '21']) {

@@ -2,6 +2,7 @@
 // 与钟房、排位播报同一份排位（clockroomBoard），只多查一下房间在哪个区域；不带客人的姓名，大屏上只看技师与钟。
 // 8.3.44（docs/FRONTLINE_SCREENS_API.md 第 5–7 项）：每张钟单带第一次叫号的时刻；顶上一行最新叫号（念的那句、项目、手牌、房间），
 // 给只有「上钟轮播」权限、读不到排位的休息区电视用。手牌只在这一行写。
+// 技师第 2 批（docs/TECH_1216.md 第 4 节）：每张钟单多带准备截止与手机端接单、起钟的截止，候钟大屏算倒计时（shared/waiting-screen.ts）。
 // 不加锁、不写任何东西。
 
 import type { FastifyInstance } from 'fastify';
@@ -31,6 +32,14 @@ export async function techBoard(db: Db, deps: Deps): Promise<TechBoardView> {
         FROM technician_calls WHERE session_id IN ${db(sessionIds)} ORDER BY session_id, id DESC`
     : [];
   const callOf = new Map(callRows.map((c) => [Number(c.sessionId), c]));
+  // 技师第 2 批（候钟大屏倒计时）：手机端接单、起钟的截止，服务端派单、接单时记下的（clockroom-mobile-timeout.ts）
+  const mobileRows = sessionIds.length
+    ? await db<{ id: number; acceptDeadline: Date | null; startDeadline: Date | null }[]>`
+        SELECT id, mobile_accept_deadline AS accept_deadline, mobile_start_deadline AS start_deadline
+        FROM technician_sessions WHERE id IN ${db(sessionIds)} AND mobile_dispatch_status IS NOT NULL`
+    : [];
+  const mobileOf = new Map(mobileRows.map((m) => [Number(m.id), m]));
+  const iso = (d: Date | string | null | undefined) => (d ? new Date(d).toISOString() : null);
   const techs: TechBoardTech[] = board.technicians
     .flatMap((t) => {
       const status = techFilterOf(t);
@@ -63,6 +72,8 @@ export async function techBoard(db: Db, deps: Deps): Promise<TechBoardView> {
     minutes: s.minutes,
     clocks: s.clocks,
     calledAt: callOf.has(s.id) ? new Date(callOf.get(s.id)!.firstAt).toISOString() : s.createdAt,
+    prepUntil: s.prepUntil ?? null,
+    mobile: s.mobileDispatchStatus ? { status: s.mobileDispatchStatus, acceptDeadline: iso(mobileOf.get(s.id)?.acceptDeadline), startDeadline: iso(mobileOf.get(s.id)?.startDeadline) } : null,
   }));
   const latest = board.sessions.filter((s) => s.status === 'waiting' && callOf.has(s.id)).sort((a, b) => Number(callOf.get(b.id)!.lastId) - Number(callOf.get(a.id)!.lastId))[0];
   const lastCall = latest ? callOf.get(latest.id)! : null;
@@ -86,7 +97,8 @@ export async function techBoard(db: Db, deps: Deps): Promise<TechBoardView> {
             room: latest.space?.code ?? null,
           }
         : null,
-    kinds: [...new Set(techs.map((t) => t.kind).filter(Boolean))].sort(byText),
+    // 第 4 批：兼做的工种也算（大屏、筛选里有这一列）
+    kinds: [...new Set(techs.flatMap((t) => [t.kind, ...(t.extraKinds ?? [])]).filter(Boolean))].sort(byText),
     items: [...new Set(sessions.map((s) => s.itemName))].sort(byText),
     areas: [...new Set(sessions.map((s) => s.area ?? NO_AREA))].sort(byText),
   };

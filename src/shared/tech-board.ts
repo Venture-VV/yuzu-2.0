@@ -1,4 +1,6 @@
 // 回测整改 P09（回测 4-2，docs/YUZU_REQ_V820.md 第 10 节）：技师上钟轮播（大屏，只读）。
+// 技师第 2 批（docs/TECH_1216.md 第 4 节）起页面改成候钟大屏（每个工种一列、倒计时、字幕，shared/waiting-screen.ts），
+// 下面四行说的是原来的看板，接口照旧给这些（项目、区域、下一位），页面不再按项目 / 区域分列、不再筛选。
 //   · 最左一列固定：排钟顺序（序号、技师号与花名、现在的状态），不跟着轮播；
 //   · 右边一列一个「指标」：按项目看是一个项目一列，按区域看是一个区域一列；列里的卡片写房间、开始时间、已上钟、预计下钟，列头写下一位排钟；
 //   · 列多了一屏放不下就自动翻页轮播（间隔 5–15 秒可调），能暂停、继续、手动左右翻，鼠标停在上面暂停；
@@ -6,19 +8,11 @@
 
 import type { TechFilter } from './clockroom';
 
-export const TECH_BOARD_MODES = ['item', 'area'] as const;
-export type TechBoardMode = (typeof TECH_BOARD_MODES)[number];
-export const TECH_BOARD_MODE_LABELS: Record<TechBoardMode, string> = { item: '按项目', area: '按区域' };
-
-/** 轮播间隔（秒）：可选的几档，默认 8 秒 */
-export const TECH_BOARD_INTERVALS = [5, 8, 10, 15] as const;
-export const TECH_BOARD_DEFAULT_INTERVAL = 8;
 /** 大屏多久取一次数 */
 export const TECH_BOARD_REFRESH_MS = 5_000;
 
 /** 大屏上列的技师状态（不列休假、未上牌的） */
 export type TechBoardStatus = Exclude<TechFilter, 'all' | 'leave' | 'off' | 'brought'>;
-export const TECH_BOARD_STATUSES: readonly TechBoardStatus[] = ['serving', 'waiting', 'idle', 'rest', 'suspended'];
 
 /** 没选房间的钟归到哪个区域 */
 export const NO_AREA = '未选房间';
@@ -54,6 +48,10 @@ export interface TechBoardSession {
   clocks: number;
   /** 第一次叫号的时刻（8.3.44，大屏第 7 项）：待上钟的格子写「叫了 n 分钟没到」；没有叫号记录的为派钟时刻 */
   calledAt: string;
+  /** 准备截止（泡池准备期派的）；没有为 null。候钟大屏（技师第 2 批）当起钟截止 */
+  prepUntil: string | null;
+  /** 技师手机端接单（迁移 686）：待接、已接、超时没接，与服务端记的接单、起钟截止；没走手机端的为 null */
+  mobile: { status: 'pending' | 'accepted' | 'expired'; acceptDeadline: string | null; startDeadline: string | null } | null;
 }
 
 /**
