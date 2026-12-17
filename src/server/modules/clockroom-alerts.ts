@@ -91,7 +91,8 @@ export async function callInTechnician(deps: Deps, technicianId: number, raw: un
   const note = input.note ?? '';
   const requestHash = hashRequest({ clockroomCallIn: true, technicianId, note });
   let pushed = false;
-  const { refId } = await runIdempotent(deps, { key: input.clientKey, opType: 'technician_state', requestHash }, async (tx) => {
+  let id = 0;
+  await runIdempotent(deps, { key: input.clientKey, opType: 'technician_state', requestHash }, async (tx) => {
     const at = new Date();
     const [t] = await tx<{ id: number; techNo: string; name: string; staffId: number | null; suspendedAt: string | null }[]>`
       SELECT id, tech_no, name, staff_id, suspended_at FROM technicians WHERE id = ${technicianId} AND store_id = ${currentStoreId()} AND active`;
@@ -101,7 +102,8 @@ export async function callInTechnician(deps: Deps, technicianId: number, raw: un
     const evId = await logEvent(tx, {
       technicianId: t.id,
       kind: 'call',
-      detail: { auto: 'call_in', reason: `钟房叫来加班${note ? `：${note}` : ''}`, ...(note ? { note } : {}) },
+      // opKey：原样重提时按操作编号查回这一条（操作编号表里的 ref 照别的技师动作存技师编号，前台「结果待确认」查回按技师显示）
+      detail: { auto: 'call_in', opKey: input.clientKey, reason: `钟房叫来加班${note ? `：${note}` : ''}`, ...(note ? { note } : {}) },
       staffId: actor.id,
       businessDate: today,
       at,
@@ -128,15 +130,23 @@ export async function callInTechnician(deps: Deps, technicianId: number, raw: un
       ip,
       businessDate: today,
     });
-    await saveKey(tx, input.clientKey, 'technician_state', requestHash, evId, actor.id);
-    return evId;
+    await saveKey(tx, input.clientKey, 'technician_state', requestHash, t.id, actor.id);
+    id = evId;
+    return t.id;
   });
+  if (!id) {
+    const [ev] = await deps.sql<{ id: number }[]>`
+      SELECT id FROM technician_events WHERE technician_id = ${technicianId} AND kind = 'call' AND detail->>'auto' = 'call_in' AND detail->>'opKey' = ${input.clientKey}
+      ORDER BY id LIMIT 1`;
+    if (!ev) throw notFound('这次叫来加班的记录没找到，请刷新后再看');
+    id = Number(ev.id);
+  }
   if (!pushed) {
     // 原样重提时按技师有没有关联手机端账号说
     const [t] = await deps.sql<{ staffId: number | null }[]>`SELECT staff_id FROM technicians WHERE id = ${technicianId}`;
     pushed = !!t && t.staffId !== null;
   }
-  return { id: refId, pushed };
+  return { id, pushed };
 }
 
 /** 技师手机端回复叫来加班：只能回自己的、只认第一次（之后的回复拒绝 CALL_IN_ANSWERED，原样重提返回原结果） */
@@ -185,8 +195,8 @@ export async function replyCallIn(deps: Deps, tech: { id: number; techNo: string
       ip,
       businessDate: today,
     });
-    await saveKey(tx, input.clientKey, 'technician_state', requestHash, callInId, actor.id);
-    return callInId;
+    await saveKey(tx, input.clientKey, 'technician_state', requestHash, tech.id, actor.id);
+    return tech.id;
   });
   const rows = await callInRows(deps.sql, { id: callInId });
   return rows[0]!;
