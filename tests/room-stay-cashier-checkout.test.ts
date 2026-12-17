@@ -166,12 +166,18 @@ test('客房在收银台退房并结账（5e-4a，JG45）', async ({ step }) => 
     const v = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode, zone: 'male', memberId }] });
     expect(v.status, JSON.stringify(v.body)).toBe(201);
     const visitId = v.body.visits[0].id as number;
+    // 还没住客房：会员券不带提醒
+    const none = (await preview(visitId)).storeCoupons?.find((c) => c.code === coupon!.code);
+    expect([none?.code, none?.stayHint]).toEqual([coupon!.code, undefined]);
     const stay = await checkin('K706', tagCode, 49900, 'clock');
     await age(stay, 200);
     const p = await preview(visitId);
     expect(p.rooms?.[0]?.due).toBe(9900);
     const q = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkout-coupon', { visitIds: [visitId], code: coupon!.code });
     expect(q.body.option?.amount, JSON.stringify(q.body)).toBe(4990);
+    // JG52（待确认）：一步退房补的那笔不进券的抵扣——会员券列表与输券码核对都提醒先到前台退房
+    expect(p.storeCoupons?.find((c) => c.code === coupon!.code)?.stayHint).toBe('有客房券，要抵请先到前台退房再结账');
+    expect(q.body.option?.stayHint).toBe('有客房券，要抵请先到前台退房再结账');
     const r = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkouts', {
       clientKey: randomUUID(),
       visitIds: [visitId],

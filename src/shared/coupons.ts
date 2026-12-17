@@ -160,6 +160,15 @@ export function couponCategoryMatches(categories: readonly string[], l: Pick<Cou
   return ROOM_COUPON_COVERS_PRICED_ROOMS && !!l.roomGroup && categories.includes('客房');
 }
 
+/** 5e-4a（JG52 待确认）：收银台一步「退房并结账」补的房费不进券的抵扣——提醒「要抵请先到前台退房再结账」 */
+export const STAY_COUPON_HINT = '有客房券，要抵请先到前台退房再结账';
+
+/** 这张券认不认客房的房费（代金券、折扣券，全场或部门里有「客房」）：收银台一步退房时提醒先到前台退房（STAY_COUPON_HINT） */
+export function couponCoversRoomStay(t: Pick<CouponTerms, 'kind' | 'scope' | 'scopeCategories' | 'designatedOnly'>): boolean {
+  if ((t.kind !== 'cash' && t.kind !== 'discount') || t.designatedOnly) return false;
+  return t.scope === 'all' || (t.scope === 'categories' && couponCategoryMatches(t.scopeCategories, { category: '客房', roomGroup: null }));
+}
+
 const inScope = (t: CouponTerms, l: CouponLine) =>
   // 点钟券（8.1.40）：只认客人点名的技师项目
   (!t.designatedOnly || l.callType === 'designated') &&
@@ -403,4 +412,6 @@ export interface CheckoutCouponOption {
   reason: string | null;
   /** 签赠券（8.1.9）：板块，发放时的授权人、渠道、事由；8.1.15 起还有发放人（收银台账单上写全经办人）；普通券为 null */
   gift: { segment: string; authorizerName: string; channel: string; reason: string; issuerName: string } | null;
+  /** 5e-4a（JG52 待确认）：这次有收银台一步「退房并结账」、这张券又认客房房费时的提醒（STAY_COUPON_HINT）；别的时候没有 */
+  stayHint?: string;
 }
