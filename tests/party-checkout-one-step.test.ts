@@ -170,6 +170,48 @@ test('轰趴房在收银台结束并结账（5e-4a）', async ({ step }) => {
     await selfCheck();
   });
 
+  await step('打单并锁单以后照样一步结束并结账（锁在这笔结账里一并解开；Codex #808 P1）', async () => {
+    const g = await enter();
+    const u = (await open(g.tagCode, { tierHours: 4 })).body as UsageDetail;
+    await ageUsage(u.id, 5 * 60);
+    const lock = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/visits/bill-lock', { clientKey: randomUUID(), visitIds: [g.visitId], reason: '打单' });
+    expect(lock.status, JSON.stringify(lock.body)).toBe(200);
+    const p = await preview(g.visitId);
+    expect(p.usages?.[0]?.due).toBe(159900);
+    const r = await pay(g.visitId, p.totalAmount, { usageCheckouts: [{ usageId: u.id, expectedFee: 159900 }] });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(await usageStatus(u.id)).toEqual(['closed', 'end']);
+    expect((await feeLines(g.billId)).map((l) => l.amount)).toEqual([159900]);
+  });
+
+  await step('通用团购券不抵一步结束的房费（JG52；Codex #808 P1）：能抵的上限不含它，房费照收', async () => {
+    const g = await enter();
+    const u = (await open(g.tagCode, { tierHours: 4 })).body as UsageDetail;
+    await ageUsage(u.id, 5 * 60);
+    const h = await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${g.visitId}/group-buys`, {
+      clientKey: randomUUID(),
+      platform: 'meituan',
+      dealName: '合成通用券',
+      code: 'MT0000008081',
+      faceCents: 500000,
+    });
+    expect(h.status, JSON.stringify(h.body)).toBe(200);
+    const p = await preview(g.visitId);
+    expect(p.usages?.[0]?.due).toBe(159900);
+    // 能抵的只有一步结束以外的（门票等）：应收减去团购券以后还剩整笔房费
+    expect(p.totalAmount - (p.groupBuyAmount ?? 0) - (p.lineDiscountAmount ?? 0)).toBe(159900);
+    const held = (p.groupBuys ?? []).filter((x) => x.amount > 0).map((x) => ({ method: 'coupon', platform: x.platform, code: x.code, dealName: x.dealName, amount: x.amount, holdId: x.id }));
+    const r = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkouts', {
+      clientKey: randomUUID(),
+      visitIds: [g.visitId],
+      expectedTotal: p.totalAmount,
+      payments: [...held, { method: 'cash', amount: 159900 }],
+      usageCheckouts: [{ usageId: u.id, expectedFee: 159900 }],
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    await selfCheck();
+  });
+
   await step('对照：先结束使用、再到收银台结账，收的一样', async () => {
     const g = await enter();
     const u = (await open(g.tagCode, { tierHours: 4 })).body as UsageDetail;

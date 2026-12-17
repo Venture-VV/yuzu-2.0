@@ -311,7 +311,9 @@ export async function previewCheckout(
     const ticketNet = new Map(visits.map((v) => [Number(v.visitId), v.ticket ? v.ticket.amount - (v.ticket.discount?.discount ?? 0) - giftCutOf(gift, Number(v.visitId)) : 0]));
     const dueNow = visitsOut.reduce((s, v) => s + v.amount, 0) - lineDiscounts.total - ticketDiscountTotal - dealCoveredTotal - giftTotal;
     // 团队套餐的成交价与保底差额不再用团购券（通用代金券）、整单打折（TD10）
-    const groupBuys = applyGroupBuys(holds, { lineNet, ticketNet, due: dueNow - dealAddTotal });
+    // 5e-4a（JG52 待确认）：一步退房、一步结束要挂的房费不进团购券的抵扣（通用团购券能抵的上限不含它们，与结账同一个口径，Codex #808 P1）
+    const oneStepTotal = visitsOut.reduce((n, v) => n + (v.stayFees ?? []).reduce((m, f) => m + f.amount, 0) + (v.usageFees ?? []).reduce((m, f) => m + f.amount, 0), 0);
+    const groupBuys = applyGroupBuys(holds, { lineNet, ticketNet, due: dueNow - dealAddTotal - oneStepTotal });
     // 打过折的门票、团购券抵掉的门票、团队套餐抵到的门票、按摩礼遇减过的门票（AY13）不再用券、次卡、会员折扣、抹零
     const couponTicket = (v: (typeof visits)[number]) =>
       v.ticket &&

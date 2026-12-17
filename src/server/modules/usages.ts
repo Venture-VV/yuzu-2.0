@@ -1028,7 +1028,7 @@ export async function planUsageCheckoutsTx(tx: Tx, a: { visitIds: number[]; requ
 export async function endUsagesAtCheckoutTx(
   tx: Tx,
   plans: readonly CashierUsageDue[],
-  a: { visitIds: number[]; visits: ReadonlyMap<number, LockedVisit>; billOf: (visitId: number) => number; at: Date; date: string; key: string; actor: { id: number }; ip?: string },
+  a: { visitIds: number[]; billOf: (visitId: number) => number; at: Date; date: string; key: string; actor: { id: number }; ip?: string },
 ): Promise<void> {
   if (plans.length === 0) return;
   await closeRegistrationsOfVisits(tx, a.visitIds, 'checkout', { at: a.at, staffId: a.actor.id });
@@ -1045,7 +1045,8 @@ export async function endUsagesAtCheckoutTx(
     const fee = await chargePricedUsage(tx, {
       usage: u,
       billId: a.billOf(p.visitId),
-      visit: a.visits.get(p.visitId) ?? null,
+      // 结账里挂的：不再核对「结账锁单」（打单并锁单以后照样能结，锁在这笔结账里一并解开；Codex #808 P1）。单独「结束使用」照旧核对
+      visit: null,
       at: a.at,
       date: a.date,
       key: a.key,

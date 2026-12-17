@@ -72,7 +72,7 @@ beforeAll(async () => {
   const t = await api(ctx.app, ctx.owner, 'POST', '/api/admin/rooms/types', { name: '合成大床房', kind: 'daily', price: 30000 });
   expect(t.status, JSON.stringify(t.body)).toBe(200);
   typeId = t.body.types.find((x: { name: string }) => x.name === '合成大床房').id;
-  for (const roomNo of ['K701', 'K702', 'K703', 'K704', 'K705', 'K706']) {
+  for (const roomNo of ['K701', 'K702', 'K703', 'K704', 'K705', 'K706', 'K707']) {
     const rm = await api(ctx.app, ctx.owner, 'POST', '/api/admin/rooms/rooms', { roomNo, floor: '7', roomTypeId: typeId });
     expect(rm.status, JSON.stringify(rm.body)).toBe(200);
     room[roomNo] = rm.body.rooms.find((x: { roomNo: string }) => x.roomNo === roomNo).id;
@@ -190,6 +190,34 @@ test('客房在收银台退房并结账（5e-4a，JG45）', async ({ step }) => 
     });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(await stayRow(stay)).toEqual(['checked_out', 'dirty']);
+    await selfCheck();
+  });
+
+  await step('通用团购券不抵一步退房补的房费（JG52；Codex #808 P1，与轰趴同一个口径）', async () => {
+    const g = await enter();
+    const stay = await checkin('K707', g.tagCode, 49900, 'clock');
+    await age(stay, 200);
+    const h = await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${g.visitId}/group-buys`, {
+      clientKey: randomUUID(),
+      platform: 'meituan',
+      dealName: '合成通用券',
+      code: 'MT0000008082',
+      faceCents: 500000,
+    });
+    expect(h.status, JSON.stringify(h.body)).toBe(200);
+    const p = await preview(g.visitId);
+    expect(p.rooms?.[0]?.due).toBe(9900);
+    // 入住挂的 499 能抵，退房补的 99 照收
+    expect(p.totalAmount - (p.groupBuyAmount ?? 0) - (p.lineDiscountAmount ?? 0)).toBe(9900);
+    const held = (p.groupBuys ?? []).filter((x) => x.amount > 0).map((x) => ({ method: 'coupon', platform: x.platform, code: x.code, dealName: x.dealName, amount: x.amount, holdId: x.id }));
+    const r = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkouts', {
+      clientKey: randomUUID(),
+      visitIds: [g.visitId],
+      expectedTotal: p.totalAmount,
+      payments: [...held, { method: 'cash', amount: 9900 }],
+      roomCheckouts: [{ stayId: stay, expectedDue: 9900 }],
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
     await selfCheck();
   });
 

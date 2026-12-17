@@ -466,7 +466,8 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
       lineNet: holdLines,
       ticketNet: new Map(priced.map((r) => [Number(r.id), r.ticket.amount - (ticketCuts.get(Number(r.id))?.discount ?? 0)])),
       // 团队套餐的成交价、保底差额不用团购券（TD10）
-      due: preFeeTotal - lineDiscountTotal - dealAddTotal,
+      // 5e-4a（JG52 待确认）：一步退房、一步结束挂的房费不进券、团购券的抵扣——通用团购券能抵的上限不含它们（与核对同一个口径，Codex #808 P1）
+      due: preFeeTotal - lineDiscountTotal - dealAddTotal - stayFees.reduce((n, f) => n + f.quote.amount, 0),
       // 会员折扣、店内券、次卡先抵，通用代金券抵剩下的（Codex #169）：按收款里的算；这几样各自的金额在下面按自己的算法核对，对不上整笔拒绝
       benefit: payments.reduce((n, p) => (p.method === 'member_discount' || p.method === 'store_coupon' || p.method === 'count_card' ? n + p.amount : n), 0),
     });
@@ -641,7 +642,6 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
     // 5e-4a：结束并结账——登记单 → 使用单（与结账收尾同一个顺序），挂房费、结束使用单；同样挂在记收款以后（不进券、次卡的抵扣）、部门快照以前
     await endUsagesAtCheckoutTx(tx, usagePlans, {
       visitIds: ids,
-      visits: locked,
       billOf: (visitId) => priced.find((r) => Number(r.id) === visitId)!.billId,
       at,
       date,
