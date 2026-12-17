@@ -219,3 +219,21 @@ test('点到：整班下班的记录写出那一刻打白板的人（第 3.5 节
     expect(view.rolls.find((x) => x.mode === 'off')!.whiteboard).toEqual([]);
   });
 });
+
+test('看板的叫号到房时限与服务端起钟超时同一个口径（JF5）', async ({ step }) => {
+  type Limits = { arriveMinutes: number; rules: { callLateMinutes: number }; alerts: { startMinutes: number } };
+  const limits = async () => (await api(ctx.app, ctx.clerk, 'GET', '/api/clockroom')).body as Limits;
+  await step('没开「开房派单占屏接钟」：照技师规则的叫号超时', async () => {
+    const b = await limits();
+    expect(b.arriveMinutes).toBe(b.rules.callLateMinutes);
+  });
+  await step('开了：照钟房提醒的起钟时限（服务端没开手机端的技师也按它算起钟超时）；关回去又照叫号超时', async () => {
+    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/tech-mobile/settings', { enabled: true, dispatchAcceptEnabled: true })).status).toBe(200);
+    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/clockroom-alerts', { startMinutes: 12 })).status).toBe(200);
+    const on = await limits();
+    expect(on.alerts.startMinutes).toBe(12);
+    expect(on.arriveMinutes).toBe(12);
+    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/tech-mobile/settings', { dispatchAcceptEnabled: false })).status).toBe(200);
+    expect((await limits()).arriveMinutes).toBe(on.rules.callLateMinutes);
+  });
+});

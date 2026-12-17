@@ -33,7 +33,7 @@ export function boardFacts(board: ClockroomBoard, now: number) {
   const sessionOf = (t: BoardTechnician): BoardSession | null => (t.busy ? (board.sessions.find((s) => s.id === t.busy!.sessionId) ?? null) : null);
   const prepOf = (t: BoardTechnician): PrepLook | null => {
     const s = sessionOf(t);
-    return s && t.busy?.status === 'waiting' ? prepLook(s, board.rules, now, alerts) : null;
+    return s && t.busy?.status === 'waiting' ? prepLook(s, board.rules, now, { ...alerts, arriveMinutes: board.arriveMinutes }) : null;
   };
   const white = (t: BoardTechnician) => isWhiteboard(t, serverMs, now, alerts.whiteboardHours);
   const listed = board.technicians.filter((t) => t.active && t.listed !== false);

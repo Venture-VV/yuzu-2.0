@@ -62,14 +62,15 @@ export interface PrepLook {
 
 /**
  * 准备中的倒计时（docs/TECH_1216.md 第 3.2 节，JF4、JF5）：手机端派单的先「待接单」（派单起 5 分钟，剩 1 分钟标橙），
- * 接了再「待起钟」（接单起 10 分钟，剩 2 分钟标橙）；泡池准备期的按准备截止；没开手机端的按「叫号 → 到房」的时限（后台的叫号超时）。
- * 不是待上钟的为 null。时限第 3 批做成后台可调，到时由调用的地方传进来
+ * 接了再「待起钟」（接单起 10 分钟，剩 2 分钟标橙）；泡池准备期的按准备截止；没开手机端的按「叫号 → 到房」的时限：
+ * 看板带的 arriveMinutes（与服务端起钟超时同一个口径，JF5），老服务端没给的照叫号超时；从派钟起算（重叫、前一钟下钟不另起算，起钟超时以服务端标红为准）。
+ * 不是待上钟的为 null。时限由调用的地方照后台「钟房提醒」传进来
  */
 export function prepLook(
   s: Pick<BoardSession, 'status' | 'createdAt'> & Partial<Pick<BoardSession, 'prepUntil' | 'mobileDispatchStatus' | 'mobileAcceptedAt'>>,
   rules: Pick<ClockroomRules, 'callLateMinutes'>,
   now: number,
-  limits: { acceptMinutes: number; startMinutes: number; acceptWarnMinutes?: number; startWarnMinutes?: number } = {
+  limits: { acceptMinutes: number; startMinutes: number; acceptWarnMinutes?: number; startWarnMinutes?: number; arriveMinutes?: number } = {
     acceptMinutes: MOBILE_DISPATCH_ACCEPT_MINUTES,
     startMinutes: MOBILE_DISPATCH_START_MINUTES,
   },
@@ -98,7 +99,7 @@ export function prepLook(
   } else {
     stage = 'arrive';
     from = created;
-    deadline = created + rules.callLateMinutes * MINUTE;
+    deadline = created + (limits.arriveMinutes ?? rules.callLateMinutes) * MINUTE;
     warn = limits.startWarnMinutes ?? START_WARN_MINUTES;
   }
   const left = deadline - now;

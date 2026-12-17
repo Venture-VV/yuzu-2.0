@@ -101,6 +101,14 @@ describe('准备中的倒计时（JF4、JF5）', () => {
     expect(prepLook(s({ mobileDispatchStatus: 'pending' }), rules, T0 + 5.5 * MIN, limits)?.tone).toBe('soon');
     expect(prepLook(s({ mobileDispatchStatus: 'pending' }), rules, T0 + 9 * MIN, limits)?.tone).toBe('over');
   });
+
+  it('没开手机端的叫号到房照看板给的 arriveMinutes（与服务端起钟超时同一个口径，JF5）；没给的照叫号超时', () => {
+    const limits = { acceptMinutes: 5, startMinutes: 10, arriveMinutes: 10 };
+    // 叫号超时 5 分钟：6 分钟时已超时；店里开了占屏接钟、看板给 10 分钟：还没到、也没进提前提醒
+    expect(prepLook(s({}), rules, T0 + 6 * MIN)?.tone).toBe('over');
+    expect(prepLook(s({}), rules, T0 + 6 * MIN, limits)).toMatchObject({ stage: 'arrive', tone: 'ok', left: 4 * MIN });
+    expect(prepLook(s({}), rules, T0 + 11 * MIN, limits)?.tone).toBe('over');
+  });
 });
 
 describe('缺技师（JF2）', () => {

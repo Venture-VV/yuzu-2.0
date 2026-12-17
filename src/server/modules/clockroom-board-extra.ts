@@ -18,6 +18,7 @@ import { settingRow } from '../lib/store-settings';
 import { businessDate } from './frontdesk';
 import { loadPricedItems } from './pricing';
 import { approvedLeavesOn } from './technician-day';
+import { loadTechMobileSettings } from './tech-mobile';
 import { loadTechnicians } from './technicians';
 
 /** 上了钟的钟单（换项目换下来的那张不算，同房态） */
@@ -96,8 +97,8 @@ async function awaitingOrders(db: Db): Promise<AwaitingOrder[]> {
  */
 export async function boardExtras(
   db: Db,
-  a: { today: string; at: Date; technicians: BoardTechnician[]; pending: Pick<PendingLine, 'itemId' | 'postedAt'>[]; tierByGrade: boolean; kinds: readonly string[] },
-): Promise<{ technicians: BoardTechnician[]; awaiting: AwaitingOrder[]; shortage: KindShortage[]; alerts: ClockroomAlerts }> {
+  a: { today: string; at: Date; technicians: BoardTechnician[]; pending: Pick<PendingLine, 'itemId' | 'postedAt'>[]; tierByGrade: boolean; kinds: readonly string[]; callLateMinutes: number },
+): Promise<{ technicians: BoardTechnician[]; awaiting: AwaitingOrder[]; shortage: KindShortage[]; alerts: ClockroomAlerts; arriveMinutes: number }> {
   const rounds = await todayRounds(db, a.today);
   const times = boardTimesOf(await boardEvents(db, a.today, a.today, null), a.at.getTime());
   const awaiting = await awaitingOrders(db);
@@ -107,7 +108,11 @@ export async function boardExtras(
     const time = times.get(t.id);
     return { ...t, rounds: rounds.get(t.id) ?? [], signedInAt: time?.signedInAt ? new Date(time.signedInAt).toISOString() : null, onBoardMinutes: time?.onBoardMinutes ?? 0 };
   });
-  return { technicians, awaiting, shortage: shortageByKind(technicians, orders, items, a.tierByGrade, a.kinds), alerts: await boardAlerts(db) };
+  const alerts = await boardAlerts(db);
+  // 没开手机端的叫号到房时限：照服务端起钟超时（clockroom-mobile-timeout.ts，JF5）——开了「开房派单占屏接钟」的用起钟时限，没开的照叫号超时
+  const mobile = await loadTechMobileSettings(db);
+  const arriveMinutes = mobile.enabled && mobile.dispatchAcceptEnabled ? alerts.startMinutes : a.callLateMinutes;
+  return { technicians, awaiting, shortage: shortageByKind(technicians, orders, items, a.tierByGrade, a.kinds), alerts, arriveMinutes };
 }
 
 /**
