@@ -88,6 +88,10 @@ export interface Technician {
   star: number | null;
   /** 挂牌（1205-10，8.3.91）：未挂牌的不能上牌、排班、派钟（服务端核对）；新技师默认挂牌 */
   listed: boolean;
+  /** 对客资料（技师板块第 5 批，迁移 708）：一句话简介、擅长标签、对客展示开关（JF22，默认关） */
+  intro: string;
+  skillTags: string[];
+  customerVisible: boolean;
 }
 
 export interface TechnicianRules {
