@@ -1061,7 +1061,9 @@ test.describe('前端线 · 收银台（新版）· 现金结账', () => {
       await page.keyboard.press('F12');
       const dock = page.getByTestId('pay-dock');
       await expect(dock).toBeVisible();
-      await expect(page.getByTestId('cashier-search')).toBeFocused();
+      // SY 第二批：输入框跟着搬进结账区（按钮正上方），左下命令栏那一格淡下来写怎么回账单
+      await expect(dock.getByTestId('cashier-search')).toBeFocused();
+      await expect(page.getByTestId('cmd-paying')).toContainText('正在收款 · Esc 退回账单');
       await expect(page.locator('[role="dialog"]')).toHaveCount(0);
       await expect(page.getByTestId('bill-lines')).toBeVisible();
       await expect(page.getByTestId('checkout-due')).toHaveText(total);
@@ -1079,8 +1081,9 @@ test.describe('前端线 · 收银台（新版）· 现金结账', () => {
       expect((await dock.boundingBox())!.height).toBeGreaterThanOrEqual(dockH - 1);
       await expect(summary).toContainText(total);
       await expect(page.getByTestId('pay-go')).toContainText(`结清 ${total}`);
-      // 核对清单就地换掉收款方式那一排（SY1）：核对时点不到、也看不到收款方式
+      // 核对清单就地换掉收款方式那一排（SY1）：核对时点不到、也看不到收款方式，也没有输入框
       await expect(page.getByTestId('pay-methods')).toHaveCount(0);
+      await expect(page.getByTestId('cashier-search')).toHaveCount(0);
       // 按住回车不放：刚出来时按下的不算，停够了以后自动连发的那几下也不算（SY1，原来停够 0.6 秒就被按住的回车结掉了）
       await page.keyboard.down('Enter');
       // 刚出来的回车不算：等到停够了（data-ripe）也还没结
@@ -1104,6 +1107,9 @@ test.describe('前端线 · 收银台（新版）· 现金结账', () => {
       await expect(page.getByTestId('pay-done')).toContainText('已收款');
       await expect(page.getByTestId('receipt')).toContainText('结账单');
       await expect(page.locator('[role="dialog"]')).toHaveCount(0);
+      // 结清了：输入框回到左下命令栏
+      await expect(page.getByTestId('cmd-paying')).toHaveCount(0);
+      await expect(page.getByTestId('cashier-command-bar').getByTestId('cashier-search')).toBeVisible();
 
       // 库里：这张牌空出来了，这次来访已结账，结账单是一笔现金、金额对
       expect((await boardTags(page)).find((t) => t.code === tag)!.visit).toBeNull();
@@ -1789,7 +1795,11 @@ test.describe('前端线 · 收银台（新版）· 收款方式与 ⌥ 键（�
       await page.keyboard.press('Alt+Digit7');
       await expect(pickedPay(page)).toContainText('挂账');
       await page.keyboard.press('Enter');
+      // SY 第二批：已经有协议单位的，结账区先问挂到哪个；要当场新建的选「新建协议单位」，照旧在中栏那一笔旁边新建
+      const unitAsk = page.getByTestId('checkout-area').getByTestId('ask-panel');
       const row = page.getByTestId('on-account-row');
+      await expect(unitAsk.or(row)).toBeVisible();
+      if (await unitAsk.isVisible()) await unitAsk.getByRole('button', { name: /新建协议单位/ }).click();
       await expect(row).toBeVisible();
       await row.getByTestId('on-account-new').click();
       const code = `E${Date.now().toString().slice(-7)}`;
@@ -1805,6 +1815,64 @@ test.describe('前端线 · 收银台（新版）· 收款方式与 ⌥ 键（�
       // 不结账：退出收款
       await page.keyboard.press('Escape');
       await page.keyboard.press('Escape');
+    } finally {
+      await prep.cleanup();
+    }
+  });
+
+  test('收银台结账流程第二批：选挂账回车，结账区里问挂到哪个协议单位、签单人，问完才记；核对清单写挂到哪', async ({ page }) => {
+    await page.route('**/api/pay/terminal/status', (route) => route.fulfill({ json: { mode: 'mock', enabled: true } }));
+    await login(page, 'linlan');
+    const code = `S${Date.now().toString().slice(-7)}`;
+    const name = `E2E 就地挂账 ${code}`;
+    const made = await page.request.post('/api/erp/receivables/accounts', { data: { code, name, creditLimitCents: 100_000_000 } });
+    expect(made.status(), await made.text()).toBeLessThan(300);
+    const prep = await preparePayKeys(page);
+    try {
+      await prep.ready();
+      await openDesk(page);
+      await openTag(page, prep.tag);
+      await page.keyboard.press('F12');
+      const area = page.getByTestId('checkout-area');
+      await expect(area.getByTestId('cashier-search')).toBeVisible();
+      await page.keyboard.press('Alt+Digit7');
+      await expect(pickedPay(page)).toContainText('挂账');
+      await page.keyboard.press('Enter');
+      // 不再先记一笔空的挂账、展开中栏：就在结账区问挂到哪个协议单位（数字键选，或敲编号）
+      const ask = area.getByTestId('ask-panel');
+      await expect(ask).toContainText('挂到哪个协议单位');
+      await expect(ask).toContainText('挂账 ¥');
+      await expect(ask).not.toContainText('挂账 ¥0.00');
+      // 问着不能换方式：收款方式那一排收起来（1280×720 上不把上面三栏挤没）
+      await expect(area.getByTestId('pay-methods')).toHaveCount(0);
+      await expect(page.getByTestId('on-account-row')).toHaveCount(0);
+      await expect(page.getByTestId('pay-got')).toHaveCount(0);
+      await page.keyboard.type(code.toLowerCase(), { delay: HAND_DELAY });
+      await expect(area.getByTestId('ask-live')).toHaveText(`对上：${code} · ${name}`);
+      await page.keyboard.press('Enter');
+      // 签单人空着回车不记，写明为什么
+      await expect(ask).toContainText(`挂到 ${name}`);
+      await page.keyboard.press('Enter');
+      await expect(area.getByTestId('pay-note')).toContainText('没写签单人，这一笔没挂');
+      await expect(page.getByTestId('pay-got')).toHaveCount(0);
+      // 再来一次，写了签单人才记：正好收齐，核对清单写挂到哪
+      await page.keyboard.press('Enter');
+      await expect(ask).toContainText('挂到哪个协议单位');
+      await page.keyboard.type(code, { delay: HAND_DELAY });
+      await page.keyboard.press('Enter');
+      await expect(ask).toContainText(`挂到 ${name}`);
+      await expect(area.getByTestId('cashier-search')).toBeFocused();
+      await page.keyboard.type('E2E 王经理', { delay: HAND_DELAY });
+      await page.keyboard.press('Enter');
+      const summary = page.getByTestId('settle-summary');
+      await expect(summary).toContainText(`挂账 · ${name}`);
+      await expect(page.getByTestId('on-account-row')).toHaveCount(0);
+      // 不结账：Esc 回去改收款（中栏那一笔已选好单位、写好签单人），再放弃登记的退出收款
+      await page.keyboard.press('Escape');
+      await expect(summary).toHaveCount(0);
+      await expect(page.getByTestId('on-account-row').getByTestId('on-account-unit').locator('option:checked')).toContainText(code);
+      await expect(page.getByTestId('on-account-row').getByTestId('on-account-signer')).toHaveValue('E2E 王经理');
+      await dropHeldAndLeave(page, '挂账');
     } finally {
       await prep.cleanup();
     }

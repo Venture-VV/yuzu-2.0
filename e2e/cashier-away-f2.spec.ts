@@ -364,14 +364,17 @@ test('#537 P1：微信收的外出预付结账时自动抵、不要收款参考�
     await expect(page.getByTestId('pay-dock')).toContainText('押金抵扣（微信）');
     await page.getByTestId('cashier-search').focus();
     await page.keyboard.press('Enter');
-    await expect(page.getByTestId('settle-summary')).toHaveAttribute('data-ripe', 'true');
-    await expect(page.getByTestId('settle-summary')).toContainText('押金抵扣（微信）');
-    await page.keyboard.press('Enter');
-    // DL3：多出的 ¥100 在商户后台原路退回，结账前问退款参考号（小写、空格收拾好）
-    const ask = page.getByTestId('ask-panel');
+    // DL3：多出的 ¥100 在商户后台原路退回，问退款参考号（小写、空格收拾好）。SY 第二批：出核对清单之前就在结账区问，答案写进清单
+    const ask = page.getByTestId('checkout-area').getByTestId('ask-panel');
     await expect(ask).toContainText('原路退回');
     await expect(ask).toContainText(`（微信）多 ${formatYuan(10_000)}`);
+    await expect(page.getByTestId('settle-summary')).toHaveCount(0);
     await page.keyboard.type('e2e537 rf01');
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('settle-summary')).toHaveAttribute('data-ripe', 'true');
+    await expect(page.getByTestId('settle-summary')).toContainText('押金抵扣（微信）');
+    await expect(page.getByTestId('settle-deposit-return')).toContainText('原路退回 · 参考号 E2E537RF01');
+    // 按了结清就是最后一步：不再问
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('pay-done')).toBeVisible();
     const settled = await visitOf(page, va!.id);
@@ -434,10 +437,8 @@ test('DL3 连着原路退几笔、中途取消（#739）：这次不结、押金
     await expect(page.getByTestId('pay-dock')).toContainText('押金抵扣（银行卡）');
     await page.getByTestId('cashier-search').focus();
     await page.keyboard.press('Enter');
-    await expect(summary).toHaveAttribute('data-ripe', 'true');
-    await page.keyboard.press('Enter');
 
-    // 第一笔：照常问，填好（照提示先在 POS 上退了）
+    // 第一笔：照常问（SY 第二批：出核对清单之前问），填好（照提示先在 POS 上退了）
     await expect(ask).toContainText('原路退回');
     await expect(ask).not.toContainText('填过参考号');
     const text = (await ask.textContent()) ?? '';
@@ -446,10 +447,11 @@ test('DL3 连着原路退几笔、中途取消（#739）：这次不结、押金
     const second = deposits.find((d) => d.depositNo !== first!.depositNo)!;
     await page.keyboard.type('e2e739 rf01');
     await page.keyboard.press('Enter');
-    // 第二笔问另一张；这里取消：这次不结，两笔都还押着，第一笔的参考号记在本机
+    // 第二笔问另一张；这里取消：不出核对清单、这次不结，两笔都还押着，第一笔的参考号记在本机
     await expect(ask).toContainText(second.depositNo);
     await page.keyboard.press('Escape');
     await expect(ask).toHaveCount(0);
+    await expect(summary).toHaveCount(0);
     await expect(page.getByTestId('pay-done')).toHaveCount(0);
     expect((await held()).map((d) => d.depositNo).sort()).toEqual(deposits.map((d) => d.depositNo).sort());
     const kept = JSON.parse((await page.evaluate(() => localStorage.getItem('yuzu.cashier.originRefunds'))) ?? '{}') as Record<string, { ref: string }>;
@@ -457,7 +459,6 @@ test('DL3 连着原路退几笔、中途取消（#739）：这次不结、押金
     expect(kept[second.depositNo]).toBeUndefined();
 
     // 再结：第一笔写明填过、按多少退的，空着回车沿用（不再让人在 POS 上退第二次）；第二笔没填过，照常问
-    await expect(summary).toHaveAttribute('data-ripe', 'true');
     await page.keyboard.press('Enter');
     await expect(ask).toContainText(first!.depositNo);
     await expect(ask).toContainText('这一笔填过参考号 E2E739RF01');
@@ -466,6 +467,10 @@ test('DL3 连着原路退几笔、中途取消（#739）：这次不结、押金
     await expect(ask).toContainText(second.depositNo);
     await expect(ask).not.toContainText('填过参考号');
     await page.keyboard.type('e2e739 rf02');
+    await page.keyboard.press('Enter');
+    // 两笔的退法都写进核对清单，回车结清
+    await expect(summary).toHaveAttribute('data-ripe', 'true');
+    await expect(page.getByTestId('settle-deposit-return')).toHaveCount(2);
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('pay-done')).toBeVisible();
     const done = await visitOf(page, v!.id);
