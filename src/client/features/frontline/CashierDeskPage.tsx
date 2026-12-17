@@ -662,11 +662,11 @@ export function CashierDeskPage() {
   // 收款中按 Esc：结清汇总 / 等扫码 / 离开收款；还有亲手登记的钱先问一句、不丢（前台体验 01，cashierDeskHeld.tsx）
   const payEsc = payEscOf({ op, settle, setShowRows, payStep, setPayStep, scanWaiting, scan, autoSubmit, setPayText, pay, payRemain, leavePay, setPaying, inputRef, askFor, toast });
   // 通道变成没开时退回能用的收款方式（换走了扫码支付的，第一次回车先确认：payHold）；收款时 ⌥数字 选第几种收款方式、不跳页（cashierDeskActions.ts）
-  const more = usePayMore({ paying, away: !!awayPlan, leave: !!leavePlan, due, pay, askFor, setShowRows, note: setPayNote }); // ⌥0 更多方式（SY2）
+  const more = usePayMore({ paying, away: !!awayPlan, leave: !!leavePlan, due, pay, askFor, setShowRows, note: setPayNote, teamKey }); // ⌥0 更多方式（SY2）
   const keyArgs = { paying, methods: payMs, payM, setPayM, payStep, setPayStep, setPayText, scanOn, scanWaiting, busy: op.busy, locked: op.locked, ask, askPick, toast };
   const { payHold } = useCashierDeskPayKeys({ ...keyArgs, note: setPayNote, reviewing: settle.reviewing, onMore: more.onKey }); // 提示写在按钮上方；核对时不换方式；⌥0 更多方式
   const arrived = (label: string, amount: number, add: () => void, ref: string) => void confirmArrived(askFor, (t) => setPayNote({ tone: 'info', ...t }), label, formatYuan(amount), add, ref); // CX48：没到账写在等待卡里
-  const onAccount = useOnAccountPay({ paying, askFor, pay, note: setPayNote, setPayText, setShowRows, autoSubmit });
+  const onAccount = useOnAccountPay({ paying, askFor, pay, note: setPayNote, setPayText, setShowRows, autoSubmit, teamKey });
   const say = (t: { tone: string; title: string; body?: string }) => setPayNote({ tone: t.tone === 'error' ? 'error' : 'info', title: t.title, body: t.body }); // 收款时的提示写在结账区（SY1）
   const deposit = useDepositAnswer({ on: paying && !!p && !awayPlan && !leavePlan, deposits: p?.deposits, rows: pay.rows, cents: pay.rowCents, askFor, say }); // 多出的押金、预付核对前问
   const openReview = () => void deposit.ask().then((r) => r && settle.open()); // 问完才出核对清单，答案写进清单（SY 第二批）

@@ -352,6 +352,25 @@ test('挂账就地问（accountAsk、matchAccount、askOnAccount）', async ({ s
     expect(await askOnAccount({ list: undefined, canNew: true, amount: 100, askFor: answer() })).toMatchObject({ kind: 'none', note: { title: '协议单位没取到' } });
     expect(await askOnAccount({ list: units, canNew: true, amount: 100, askFor: answer('new') })).toEqual({ kind: 'new' });
   });
+  await checkStep('问的时候退出了收款或换了一单（Codex #790 P1）：不再问签单人、不记，不管答了什么', async () => {
+    let live = true;
+    const n = asks.length;
+    const flip = async (a: { title: string; swipe?: string }) => {
+      asks.push(a.title);
+      live = false; // 问着的时候换了一单
+      return '2';
+    };
+    expect(await askOnAccount({ list: units, canNew: true, amount: 30000, askFor: flip, alive: () => live })).toEqual({ kind: 'stale' });
+    expect(asks.slice(n)).toEqual(['挂账 ¥300.00']); // 签单人那一句没问
+    live = true;
+    let i = 0;
+    const flipLate = async (a: { title: string; swipe?: string }) => {
+      asks.push(a.title);
+      if (++i === 2) live = false; // 写签单人的时候换了一单
+      return i === 1 ? '2' : '王经理';
+    };
+    expect(await askOnAccount({ list: units, canNew: true, amount: 30000, askFor: flipLate, alive: () => live })).toEqual({ kind: 'stale' });
+  });
 });
 
 test('结清之前问完（depositOffsetsOf、depositReturnLines、reviewChecksOf）', async ({ step: checkStep }) => {
