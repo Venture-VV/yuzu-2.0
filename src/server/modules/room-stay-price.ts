@@ -14,7 +14,6 @@ import { feePlansByCategory, feeSourceOf, pricePlansByCategory } from './room-fe
 import { feeClock } from './room-fee-runs-core';
 
 export type HotelStayChoice = 'clock' | 'night';
-export const HOTEL_STAY_CHOICES: readonly HotelStayChoice[] = ['clock', 'night'];
 
 /** 入住单上的快照（room_stays.price） */
 export interface HotelPriceSnapshot {
