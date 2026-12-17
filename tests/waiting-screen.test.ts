@@ -84,12 +84,12 @@ test('分列：每个工种一列本工种排位，只上准备和没上钟的',
     session({ id: 13, technicianId: 6, status: 'serving', startedAt: at(-10 * MIN), plannedEnd: at(50 * MIN) }),
   ];
   const lanes = waitingLanes(view(techs, sessions), T0);
-  await step('有在岗技师的工种才出列，照工种清单的先后；「总排位」列归第 4 批，这里没有', () => {
-    expect(lanes.map((l) => l.title)).toEqual(['足疗', 'SPA']);
-    expect(lanes.every((l) => l.kind !== null)).toBe(true);
+  await step('有在岗技师的工种才出列，照工种清单的先后；两列以上时最左加一列「总排位」（第 4 批，kind = null）', () => {
+    expect(lanes.map((l) => l.title)).toEqual(['总排位', '足疗', 'SPA']);
+    expect(lanes.map((l) => l.kind)).toEqual([null, '足疗', 'SPA']);
   });
   await step('排队的按排位重新数 1、2…；准备中的另在上面、带倒计时；在钟上、暂离、停牌的不上卡', () => {
-    const foot = lanes[0]!;
+    const foot = lanes[1]!;
     expect(foot.queue.map((c) => [c.techNo, c.rank])).toEqual([
       ['18', 1],
       ['05', 2],
@@ -99,15 +99,61 @@ test('分列：每个工种一列本工种排位，只上准备和没上钟的',
     for (const no of ['09', '27', '31', '50']) expect(shown).not.toContain(no);
   });
   await step('列尾：上钟人数、10 分钟内回队的、暂离人数（JF10）', () => {
-    const foot = lanes[0]!;
+    const foot = lanes[1]!;
     expect(foot.serving).toBe(2);
     expect(foot.soon).toEqual([{ techNo: '09', name: '老周', minutes: 8 }]);
     expect(laneFootText(foot)).toBe('上钟 2 · 即将回队 09 老周 8 分 · 暂离 1');
-    expect(laneFootText(lanes[1]!)).toBe('上钟 0');
+    expect(laneFootText(lanes[2]!)).toBe('上钟 0');
   });
   await step('没设工种的归「未分工种」一列（与钟房看板、缺技师同一个叫法）', () => {
     const l = waitingLanes(view([tech({ id: 9, kind: '' })], []), T0);
     expect(l.map((x) => x.title)).toEqual(['未分工种']);
+  });
+});
+
+test('多工种与总排位（第 4 批）：兼做的在几列都有、带「兼」；卡片写总第几；字幕、播报不重复', async ({ step }) => {
+  // 总队：01 足疗、02 按摩、03 足疗兼按摩、04 按摩；05 足疗兼按摩，派了没接
+  const techs = [
+    tech({ id: 1, techNo: '01', kind: '足疗', position: 1, totalPosition: 1, kindPositions: { 足疗: 1 } }),
+    tech({ id: 2, techNo: '02', kind: '按摩', position: 1, totalPosition: 2, kindPositions: { 按摩: 1 } }),
+    tech({ id: 3, techNo: '03', kind: '足疗', extraKinds: ['按摩'], position: 2, totalPosition: 3, kindPositions: { 足疗: 2, 按摩: 2 } }),
+    tech({ id: 4, techNo: '04', kind: '按摩', position: 3, totalPosition: 4, kindPositions: { 按摩: 3 } }),
+    tech({ id: 5, techNo: '05', kind: '足疗', extraKinds: ['按摩'], status: 'waiting', position: 3, totalPosition: 5, kindPositions: { 足疗: 3, 按摩: 4 } }),
+  ];
+  const sessions = [session({ id: 21, technicianId: 5, mobile: { status: 'pending', acceptDeadline: at(5 * MIN), startDeadline: null } })];
+  const v = view(techs, sessions);
+  const lanes = waitingLanes(v, T0);
+  await step('最左是总排位；工种列收主工种和兼做的人，按本工种排位', () => {
+    expect(lanes.map((l) => l.title)).toEqual(['总排位', '足疗', '按摩']);
+    expect(lanes[0]!.queue.map((c) => [c.techNo, c.rank, c.secondary])).toEqual([
+      ['01', 1, false],
+      ['02', 2, false],
+      ['03', 3, false],
+      ['04', 4, false],
+    ]);
+    expect(lanes[1]!.queue.map((c) => [c.techNo, c.rank, c.totalRank, c.secondary])).toEqual([
+      ['01', 1, 1, false],
+      ['03', 2, 3, false],
+    ]);
+    expect(lanes[2]!.queue.map((c) => [c.techNo, c.rank, c.totalRank, c.secondary])).toEqual([
+      ['02', 1, 2, false],
+      ['03', 2, 3, true],
+      ['04', 3, 4, false],
+    ]);
+    // 准备中的兼做技师在几列都有，兼做那一列带「兼」
+    expect(lanes.map((l) => l.prep.map((c) => [c.techNo, c.secondary]))).toEqual([[['05', false]], [['05', false]], [['05', true]]]);
+  });
+  await step('同一张钟单在几列里都有：字幕、播报只出一条；总排位那一列不念「下一位」', () => {
+    expect(waitingTicker(v, lanes, T0).filter((x) => x.key.endsWith(':21'))).toHaveLength(1);
+    const first = planCues(null, lanes);
+    // 4 分 30 秒后剩不到 1 分钟：「请接单」只念一次（三列里都有这张钟单）
+    const later = waitingLanes(view(techs, sessions, 270), T0 + 270_000);
+    const { due } = planCues(first.memory, later);
+    expect(due.filter((c) => c.key === 'accept-soon:21')).toHaveLength(1);
+    expect(first.memory.firsts.has('总排位')).toBe(false);
+  });
+  await step('只有一个工种：不另加总排位列（和那一列一样）', () => {
+    expect(waitingLanes(view([tech({ id: 1 }), tech({ id: 2, techNo: '02', position: 2 })], []), T0).map((l) => l.title)).toEqual(['足疗']);
   });
 });
 

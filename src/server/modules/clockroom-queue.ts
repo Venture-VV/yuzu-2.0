@@ -16,7 +16,8 @@ import { parse } from '../lib/validate';
 import { currentStoreId } from '../lib/store-context';
 import { businessDate, hashRequest, runIdempotent, saveKey, setTxTimeouts } from './frontdesk/common';
 import { loadTechnicians } from './technicians';
-import { clockroomBoard, lockQueue, logEvent, offStatus, queueKindOf, queueOrderOfKind, statusMap, writeStatus, type Status } from './clockroom';
+import { clockroomBoard, lockQueue, logEvent, offStatus, statusMap, writeStatus, type Status } from './clockroom';
+import { totalQueueOrder } from './clockroom-order';
 
 export const MoveBeforeInput = z.object({
   clientKey: z.uuid('缺少有效的操作编号，请刷新页面后重试'),
@@ -26,7 +27,7 @@ export const MoveBeforeInput = z.object({
 });
 
 /**
- * 按调好以后的顺序算新的 queue_key：order 是调好以后同工种的顺序（mover 已经插在 before 前面），
+ * 按调好以后的顺序算新的 queue_key：order 是调好以后总队的顺序（mover 已经插在 before 前面），
  * 返回要改的技师 → 新的 queue_key（不用改的不在里面）。只往前挪，不动 before 和后面的人
  */
 export function moveBeforeKeys(order: number[], keys: Map<number, number>, moverId: number): Map<number, number> {
@@ -47,7 +48,7 @@ export function moveBeforeKeys(order: number[], keys: Map<number, number>, mover
   return out;
 }
 
-/** 把 technicianId 调到 beforeId 前面（同工种、两位都在岗）；原因必填，记进钟房日志「调整排位」 */
+/** 把 technicianId 调到 beforeId 前面（总队里，两位都在岗）；原因必填，记进钟房日志「调整排位」 */
 export async function moveBefore(deps: Deps, technicianId: number, raw: unknown, ctx: OpContext) {
   const { clientKey, beforeId, reason = '' } = parse(MoveBeforeInput, raw);
   if (reason.length < 2) throw unprocessable('REASON_REQUIRED', '调位请写原因（至少 2 个字，例如：客人等着先叫他、补回刚才跳过的）');
@@ -78,12 +79,7 @@ export async function moveBefore(deps: Deps, technicianId: number, raw: unknown,
     const theirs: Status = statuses.get(target.id) ?? offStatus;
     if (mine.state !== 'on') throw conflict('NOT_ON', `${label}不在岗（暂离、休假、未上牌的不在排位里），不能调位`);
     if (theirs.state !== 'on') throw conflict('TARGET_NOT_ON', `${targetLabel}不在排位里（暂离、休假、未上牌），请选在岗的技师`);
-    const kind = queueKindOf(techs, me.id);
-    const kindOfTarget = queueKindOf(techs, target.id);
-    if (kind !== kindOfTarget) {
-      throw unprocessable('QUEUE_KIND_MISMATCH', `${label}是「${kind || '未分工种'}」，${targetLabel}是「${kindOfTarget || '未分工种'}」：排位按工种分开，只能调到同工种的技师前面`);
-    }
-    const current = queueOrderOfKind(statuses, techs, kind);
+    const current = totalQueueOrder(statuses);
     const rest = current.filter((id) => id !== me.id);
     const order = [...rest.slice(0, rest.indexOf(target.id)), me.id, ...rest.slice(rest.indexOf(target.id))];
     // 已经就在他前面：不改、不记日志
@@ -94,10 +90,17 @@ export async function moveBefore(deps: Deps, technicianId: number, raw: unknown,
       moves.push({ id, from: new Date(keys.get(id)!).toISOString(), to: new Date(key).toISOString() });
       await writeStatus(tx, id, today, { ...statuses.get(id)!, queueKey: new Date(key) }, ctx.actor.id, at);
     }
-    // 技师 12.02：记下这次动了谁、从哪到哪（撤销时照着改回去），以及调之前、之后排第几
+    // 技师 12.02：记下这次动了谁、从哪到哪（撤销时照着改回去），以及调之前、之后排第几（第 4 批起是总排位）
     const from = current.indexOf(me.id) + 1;
     const to = order.indexOf(me.id) + 1;
-    await logEvent(tx, { technicianId: me.id, kind: 'queue', detail: { reason, before: target.techNo, fromPosition: from, toPosition: to, moves }, staffId: ctx.actor.id, businessDate: today, at });
+    await logEvent(tx, {
+      technicianId: me.id,
+      kind: 'queue',
+      detail: { reason, before: target.techNo, fromPosition: from, toPosition: to, total: true, moves },
+      staffId: ctx.actor.id,
+      businessDate: today,
+      at,
+    });
   }
 }
 

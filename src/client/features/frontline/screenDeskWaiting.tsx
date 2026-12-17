@@ -223,7 +223,18 @@ function Card({ card, ghost }: { card: WaitingCard; ghost?: boolean }) {
           <span className="num shrink-0 text-ink-2">{card.techNo}</span>
           <span className="truncate">{card.name}</span>
           {first && !p && <span className="shrink-0 rounded-[0.3em] bg-yuzu px-[0.3em] text-[length:max(12px,0.65em)] text-on-bright">准备</span>}
+          {/* 第 4 批：这一列的工种是他兼做的 */}
+          {card.secondary && (
+            <span className="shrink-0 rounded-[0.3em] bg-lake-soft px-[0.3em] text-[length:max(12px,0.65em)] text-lake" data-testid={ghost ? undefined : 'screens-lane-secondary'}>
+              兼
+            </span>
+          )}
         </span>
+        {!p && card.totalRank != null && (
+          <span className="block truncate text-[length:max(12px,0.8em)] text-ink-3" data-testid={ghost ? undefined : 'screens-lane-total'}>
+            总第 {card.totalRank}
+          </span>
+        )}
         {p && (
           <span className={cn('block truncate text-[length:max(12px,0.85em)] font-semibold', PREP_INK[tone!])}>
             {tone === 'late' ? (p.clock.stage === 'accept' ? '超时没接' : '超时，请立即起钟') : p.clock.stage === 'accept' ? '请接单' : '请到房起钟'}

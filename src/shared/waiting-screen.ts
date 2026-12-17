@@ -1,7 +1,9 @@
 // 技师板块第 2 批（docs/TECH_1216.md 第 4 节，店主 2026-12-16）：候钟室大屏（原「上钟轮播」，地址、岗位不变）与播报的算法，前后端共用、只读。
 //   · 每个工种一列本工种排位：顶上是准备中的（派了还没接 / 接了还没起钟，带倒计时），再是排队的前 3 位（第一位放大写「准备」），
 //     下面的匀速向上滚（不满一屏不滚；减少动态效果时每 10 秒翻一页）；在钟上、暂离的不上卡，只在列尾写人数和 10 分钟内回队的（JF10）。
-//     「总排位」一列与「兼」字归第 4 批（多工种与总排位）：这里的列是通用的，那一批加一列 kind = null 的就行，合并前不出。
+//     第 4 批（多工种与总排位，JF1）：最左加一列全店「总排位」（kind = null；只有一个工种列时不加，和那一列一样）；
+//     工种列收会做这个工种的人（主工种或兼做），兼做的卡片带「兼」字；卡片小字写「总第几」（总排位那一列里排第几）。
+//     兼做的人、准备中的钟单会在几列里都出现，字幕与播报按编号去重。
 //   · 倒计时：接单、起钟的时限与变橙的提前量读「技师规则 → 钟房提醒」（第 3 批，/api/tech-board 带的 alerts，默认接单 5、起钟 10 分钟，JF4）；
 //     超时变红；没开手机端的用「叫号 → 到房」当起钟时限（JF5）。手机端派单的截止以服务端记的为准。
 //   · 底部字幕：缺人（第 1 批的缺技师）、超时、快超时、新派单一条条走。
@@ -115,6 +117,10 @@ export interface WaitingCard {
   name: string;
   /** 本列第几（1 起）；准备中的为 null */
   rank: number | null;
+  /** 总排位那一列里第几（第 4 批）；准备中的、不在总队里的为 null */
+  totalRank?: number | null;
+  /** 这一列的工种是他兼做的（第 4 批，卡片上写「兼」） */
+  secondary?: boolean;
   /** 准备中的钟单（派了还没起钟的）；排队的为 null */
   prep: { sessionId: number; itemName: string; room: string | null; clock: PrepClock } | null;
 }
@@ -137,23 +143,42 @@ export interface WaitingLane {
 export const NO_KIND = kindName('');
 const byNo = (a: { techNo: string }, b: { techNo: string }) => a.techNo.localeCompare(b.techNo, 'zh-CN', { numeric: true });
 
-/** 每个工种一列（有在岗技师的工种才列）；列的先后照工种清单 */
+/** 每个工种一列（有在岗技师的工种才列）；列的先后照工种清单。有两列以上时最左加一列全店总排位（第 4 批） */
 export function waitingLanes(view: TechBoardView, now: number, rules: WaitingRules = DEFAULT_WAITING_RULES): WaitingLane[] {
   const kindOf = (t: TechBoardTech) => t.kind || NO_KIND;
-  const kinds = [...view.kinds.filter((k) => view.techs.some((t) => t.kind === k)), ...(view.techs.some((t) => !t.kind) ? [NO_KIND] : [])];
-  return kinds.map((kind) => {
-    const techs = view.techs.filter((t) => kindOf(t) === kind);
+  /** 这位在哪几列：主工种在前，再是兼做的 */
+  const kindsOf = (t: TechBoardTech) => [kindOf(t), ...(t.extraKinds ?? []).filter((k) => k && k !== t.kind)];
+  const used = new Set(view.techs.flatMap(kindsOf));
+  const kinds = [...view.kinds.filter((k) => used.has(k)), ...[...used].filter((k) => !view.kinds.includes(k)).sort((a, b) => (a === NO_KIND ? 1 : b === NO_KIND ? -1 : a.localeCompare(b, 'zh-CN')))];
+  // 总排位那一列里排第几（只数排队的空闲技师，与各列的「本列第几」同一个数法）
+  const totalOf = (t: TechBoardTech) => t.totalPosition ?? t.position;
+  const totalRank = new Map(
+    view.techs
+      .filter((t) => t.status === 'idle' && totalOf(t) != null)
+      .sort((a, b) => totalOf(a)! - totalOf(b)! || byNo(a, b))
+      .map((t, i) => [t.id, i + 1] as const),
+  );
+  const lane = (kind: string | null, techs: TechBoardTech[], posOf: (t: TechBoardTech) => number | null | undefined): WaitingLane => {
+    const secondary = (t: TechBoardTech) => kind !== null && kindOf(t) !== kind;
     const prep: WaitingCard[] = [];
     for (const t of techs.filter((x) => x.status === 'waiting')) {
       const s = view.sessions.filter((x) => x.technicianId === t.id && x.status === 'waiting').sort((a, b) => a.id - b.id)[0];
       if (!s) continue;
-      prep.push({ techId: t.id, techNo: t.techNo, name: t.name, rank: null, prep: { sessionId: s.id, itemName: s.itemName, room: s.room, clock: prepClockOf(s, now, rules) } });
+      prep.push({
+        techId: t.id,
+        techNo: t.techNo,
+        name: t.name,
+        rank: null,
+        totalRank: null,
+        secondary: secondary(t),
+        prep: { sessionId: s.id, itemName: s.itemName, room: s.room, clock: prepClockOf(s, now, rules) },
+      });
     }
     prep.sort((a, b) => a.prep!.clock.deadline - b.prep!.clock.deadline || byNo(a, b));
     const queue = techs
-      .filter((t) => t.status === 'idle' && t.position !== null)
-      .sort((a, b) => a.position! - b.position! || byNo(a, b))
-      .map((t, i): WaitingCard => ({ techId: t.id, techNo: t.techNo, name: t.name, rank: i + 1, prep: null }));
+      .filter((t) => t.status === 'idle' && posOf(t) != null)
+      .sort((a, b) => posOf(a)! - posOf(b)! || byNo(a, b))
+      .map((t, i): WaitingCard => ({ techId: t.id, techNo: t.techNo, name: t.name, rank: i + 1, totalRank: totalRank.get(t.id) ?? null, secondary: secondary(t), prep: null }));
     const serving = techs.filter((t) => t.status === 'serving');
     const soon = serving
       .flatMap((t) => {
@@ -163,11 +188,29 @@ export function waitingLanes(view: TechBoardView, now: number, rules: WaitingRul
         return minutes <= WAITING_SOON_MINUTES ? [{ techNo: t.techNo, name: t.name, minutes }] : [];
       })
       .sort((a, b) => a.minutes - b.minutes || byNo(a, b));
-    const sh = (view.shortage ?? []).find((k) => k.kind === kind && k.short > 0);
+    const sh = kind === null ? undefined : (view.shortage ?? []).find((k) => k.kind === kind && k.short > 0);
     const short = sh ? { count: sh.short, minutes: sh.since ? Math.max(0, Math.floor((now - Date.parse(sh.since)) / 60_000)) : 0, since: sh.since } : null;
-    return { kind, title: kind, prep, queue, serving: serving.length, soon, away: techs.filter((t) => t.status === 'rest').length, short };
-  });
+    return { kind, title: kind ?? TOTAL_LANE_TITLE, prep, queue, serving: serving.length, soon, away: techs.filter((t) => t.status === 'rest').length, short };
+  };
+  const lanes = kinds.map((kind) =>
+    lane(
+      kind,
+      view.techs.filter((t) => kindsOf(t).includes(kind)),
+      // 本工种的排位：主工种用 position，兼做的用 kindPositions（升级前的服务端没有，按主工种的号）
+      (t) => (kindOf(t) === kind ? t.position : (t.kindPositions?.[kind] ?? null)),
+    ),
+  );
+  return lanes.length > 1 ? [lane(null, view.techs, totalOf), ...lanes] : lanes;
 }
+
+/** 总排位那一列的标题 */
+export const TOTAL_LANE_TITLE = '总排位';
+
+/** 去掉同一编号的（兼做的人、准备中的钟单在几列里都有） */
+const uniqueBy = <T extends { key: string }>(list: T[]): T[] => {
+  const seen = new Set<string>();
+  return list.filter((x) => (seen.has(x.key) ? false : (seen.add(x.key), true)));
+};
 
 /** 列尾的一行：「上钟 6 · 即将回队 09 老周 8 分 · 暂离 1」 */
 export function laneFootText(l: WaitingLane): string {
@@ -208,7 +251,7 @@ export function waitingTicker(view: TechBoardView, lanes: readonly WaitingLane[]
         if (s && now - Date.parse(s.calledAt) <= NEW_DISPATCH_MINUTES * 60_000) fresh.push({ key: `new:${p.sessionId}`, tone: 'new', text: `新派单 ${who(c)} · ${p.itemName}${room}` });
       }
     }
-  return [...short, ...late, ...warn, ...fresh];
+  return uniqueBy([...short, ...late, ...warn, ...fresh]);
 }
 
 export interface WaitingCue {
@@ -246,11 +289,11 @@ export function waitingCues(lanes: readonly WaitingLane[], rules: WaitingRules =
         if (rules.timeout && n < rules.startRepeatTimes) late.push({ key: `start-late:${p.sessionId}:${n}`, text: `${who(c)}已超时，请立即${p.room ? `到 ${p.room}` : '起钟'}` });
       } else if (tone === 'warn' && rules.nearDeadline) soon.push({ key: `start-soon:${p.sessionId}`, text: `${who(c)}，请尽快${p.room ? `到 ${p.room} ` : ''}起钟` });
     }
-  return [...short, ...late, ...soon];
+  return uniqueBy([...short, ...late, ...soon]);
 }
 
 /** 每列现在排第一的（工种 → 技师 id） */
-export const laneFirsts = (lanes: readonly WaitingLane[]) => new Map(lanes.flatMap((l) => (l.queue[0] ? [[l.title, l.queue[0].techId] as const] : [])));
+export const laneFirsts = (lanes: readonly WaitingLane[]) => new Map(lanes.flatMap((l) => (l.kind !== null && l.queue[0] ? [[l.title, l.queue[0].techId] as const] : [])));
 
 export interface CueMemory {
   spoken: Set<string>;
@@ -277,6 +320,8 @@ export function planCues(
   const due = cues.filter((c) => !memory.spoken.has(c.key));
   if (rules.firstChange)
     for (const l of lanes) {
+      // 总排位那一列不念「下一位」（各工种列各念各的）
+      if (l.kind === null) continue;
       const first = l.queue[0];
       const before = memory.firsts.get(l.title);
       if (first && before !== undefined && before !== first.techId) due.push({ key: `first:${l.title}:${first.techId}`, text: `${l.title}下一位，${who(first)}，请准备` });

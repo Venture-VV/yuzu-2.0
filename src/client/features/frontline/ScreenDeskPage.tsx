@@ -172,8 +172,10 @@ export function ScreenDeskPage() {
 
   // 候钟大屏的人数（右栏、屏卡片用；屏上自己按秒算倒计时）
   const lanes = useMemo(() => (board ? waitingLanes(board, Date.parse(board.serverTime), waitingRulesOf(board.alerts)) : []), [board]);
-  const queued = lanes.reduce((n, l) => n + l.queue.length, 0);
-  const preparing = lanes.reduce((n, l) => n + l.prep.length, 0);
+  // 第 4 批：兼做的人在几列里都有，按人数（不按卡片数）；总排位那一列不算一个工种
+  const kindLanes = lanes.filter((l) => l.kind !== null);
+  const queued = new Set(kindLanes.flatMap((l) => l.queue.map((c) => c.techId))).size;
+  const preparing = new Set(kindLanes.flatMap((l) => l.prep.map((c) => c.prep!.sessionId))).size;
   const floors = useMemo(() => sortFloors(guide?.floors ?? []), [guide]);
   const gN = floors.length;
   const gAt = gN ? gIndex % gN : 0;
@@ -721,7 +723,7 @@ export function ScreenDeskPage() {
       : screen === 'rest'
         ? [
             ['内容', '最新叫号 + 每个工种一列本工种排位（准备中的带倒计时；在钟上、暂离的只在列尾写人数）+ 底部超时字幕'],
-            ['现在', `${lanes.length} 个工种 · 排队 ${queued} 位 · 准备中 ${preparing} 位`],
+            ['现在', `${kindLanes.length} 个工种 · 排队 ${queued} 位 · 准备中 ${preparing} 位`],
             ['滚动', `${paused ? '已暂停（F5 继续）' : '前 3 位钉住，后面放不下的匀速向上滚'}；系统开了「减少动态效果」改成每 10 秒翻一页、字幕不走`],
             [
               '倒计时',

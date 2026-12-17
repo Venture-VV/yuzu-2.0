@@ -14,6 +14,7 @@ import { MAX_SKILL_TAG, MAX_SKILL_TAGS, MAX_TECH_INTRO, TECH_PHOTO_SLOT_LABELS, 
 import {
   gradeCantDo,
   isTechGrade,
+  MAX_EXTRA_KINDS,
   MAX_TECH_NAME,
   TECH_GRADE_LABELS,
   TECH_GRADES,
@@ -26,6 +27,7 @@ import {
   type Technician,
   type TechnicianAdmin,
 } from '@shared/technicians';
+import { cn } from '../../lib/utils';
 import { api, errorMessage, isRejected, notSentAsRejection } from '../../lib/api';
 import { imagePayload } from '../../components/Images';
 import { Dialog } from '../../components/Overlay';
@@ -65,6 +67,8 @@ export function TechnicianDialog({
   const [name, setName] = useState('');
   const [nickname, setNickname] = useState('');
   const [kind, setKind] = useState('');
+  // 技师板块第 4 批（JF1）：兼做工种，可多选、不含主工种；钟房里这几个工种的队都有他，提成照主工种
+  const [extraKinds, setExtraKinds] = useState<string[]>([]);
   const [gender, setGender] = useState<'male' | 'female'>('female');
   const [grade, setGrade] = useState<PriceTier>('professional');
   // 能做的项目：勾上的项目编号（一个都不勾 = 全部都能做）
@@ -92,6 +96,7 @@ export function TechnicianDialog({
     setName(existing?.name ?? '');
     setNickname(existing?.nickname ?? '');
     setKind(existing?.kind ?? '');
+    setExtraKinds(existing?.extraKinds ?? []);
     setGender(existing?.gender ?? 'female');
     setGrade(existing?.grade ?? 'professional');
     setPicked(new Set(pickedSkillIds(existing, skillOptions)));
@@ -114,6 +119,9 @@ export function TechnicianDialog({
   const cantDo = skillOptions.flatMap((g) => g.items).filter((i) => gradeCantDo(grade, i.tiers, tierByGrade));
   // 名册里的类型可能已不在清单里，照样列出，方便去掉
   const kindOptions = [...new Set([...kinds, ...(kind ? [kind] : [])])];
+  // 兼做工种的选项：清单里的（已经兼做、清单里去掉了的照样列出，方便去掉），不含主工种
+  const extraOptions = [...new Set([...kinds, ...extraKinds])].filter((k) => k !== kind);
+  const extraPicked = extraKinds.filter((k) => k !== kind);
   const num = (v: string) => (v.trim() ? Number(v.trim()) : null);
   const tagList = [
     ...new Set(
@@ -139,11 +147,15 @@ export function TechnicianDialog({
                 ? '体重写 30–200 的整数公斤'
                 : !between(star, 1, MAX_TECH_STAR)
                   ? `星级写 1–${MAX_TECH_STAR}`
-                  : tagList.length > MAX_SKILL_TAGS
-                    ? `擅长标签最多 ${MAX_SKILL_TAGS} 个`
-                    : tagList.some((x) => x.length > MAX_SKILL_TAG)
-                      ? `擅长标签每个最多 ${MAX_SKILL_TAG} 字`
-                      : null;
+                  : extraPicked.length && !kind
+                    ? '先选主工种（类型），再选兼做工种'
+                    : extraPicked.length > MAX_EXTRA_KINDS
+                      ? `兼做工种最多 ${MAX_EXTRA_KINDS} 个`
+                      : tagList.length > MAX_SKILL_TAGS
+                        ? `擅长标签最多 ${MAX_SKILL_TAGS} 个`
+                        : tagList.some((x) => x.length > MAX_SKILL_TAG)
+                          ? `擅长标签每个最多 ${MAX_SKILL_TAG} 字`
+                          : null;
 
   const save = async () => {
     setSaving(true);
@@ -152,6 +164,7 @@ export function TechnicianDialog({
       name: name.trim(),
       nickname: nickname.trim(),
       kind,
+      extraKinds: extraPicked,
       gender,
       grade,
       ...skillsFromPicked(picked, skillOptions),
@@ -242,6 +255,31 @@ export function TechnicianDialog({
             </Select>
           </Field>
         </div>
+        {extraOptions.length > 0 && (
+          <Field label="兼做工种" hint="可多选；钟房排位里他在这几个工种的队里都出现（带「兼」字），派走一次几队都排到队尾；提成照主工种">
+            <div className="flex flex-wrap gap-2" role="group" aria-label="兼做工种" data-testid="technician-extra-kinds">
+              {extraOptions.map((k) => {
+                const on = extraPicked.includes(k);
+                return (
+                  <button
+                    key={k}
+                    type="button"
+                    aria-pressed={on}
+                    disabled={!kind}
+                    onClick={() => setExtraKinds((list) => (on ? list.filter((x) => x !== k) : [...list, k]))}
+                    className={cn(
+                      'h-10 rounded-full border px-4 text-[13.5px] font-semibold transition-colors disabled:opacity-50',
+                      on ? 'border-pine bg-pine-tint text-ink' : 'border-line bg-paper-2 text-ink-2',
+                    )}
+                    data-testid={`technician-extra-kind-${k}`}
+                  >
+                    {on ? '✓ ' : ''}兼{k}
+                  </button>
+                );
+              })}
+            </div>
+          </Field>
+        )}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="性别">
             <Segmented

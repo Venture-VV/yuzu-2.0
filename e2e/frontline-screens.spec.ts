@@ -322,7 +322,8 @@ test.describe('前端线 · 大屏（新版）', () => {
       await expect(page.getByTestId('screens-board')).toHaveAttribute('data-surface', 'tv');
       // 派了还没到房：在「未分工种」一列（这位没设工种）顶上，准备中、起钟倒计时（没开手机端：叫号 + 10 分钟，JF5）；
       // 工种多、一屏放不下时每 15 秒换一组列，等它转到
-      const card = page.getByTestId(`screens-lane-card-${TECH.techNo}`);
+      // 第 4 批：两列以上时最左还有一列「总排位」，同一张卡在那里也有；这里看「未分工种」那一列（没设工种的，同钟房看板）
+      const card = page.locator('[data-testid="screens-lane"][data-kind="未分工种"]').getByTestId(`screens-lane-card-${TECH.techNo}`);
       await expect(card).toBeVisible({ timeout: 50_000 });
       await expect(card).toHaveAttribute('data-stage', 'start');
       await expect(card).toHaveAttribute('data-tone', 'ok');

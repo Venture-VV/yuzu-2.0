@@ -50,9 +50,22 @@ export async function techBoard(db: Db, deps: Deps): Promise<TechBoardView> {
     .flatMap((t) => {
       const status = techFilterOf(t);
       if (status === 'leave' || status === 'off') return [];
-      return [{ id: t.id, techNo: t.techNo, name: t.nickname || t.name, kind: t.kind, status: status as TechBoardStatus, position: t.position }];
+      return [
+        {
+          id: t.id,
+          techNo: t.techNo,
+          name: t.nickname || t.name,
+          kind: t.kind,
+          status: status as TechBoardStatus,
+          position: t.position,
+          totalPosition: t.totalPosition,
+          extraKinds: t.extraKinds,
+          kindPositions: t.kindPositions,
+        },
+      ];
     })
-    .sort((a, b) => (a.position ?? Infinity) - (b.position ?? Infinity) || a.techNo.localeCompare(b.techNo, 'zh-CN', { numeric: true }));
+    // 技师板块第 4 批：「排钟顺序」按全店总排位排（以前按各工种自己的号，几个工种的号混在一起）
+    .sort((a, b) => (a.totalPosition ?? Infinity) - (b.totalPosition ?? Infinity) || a.techNo.localeCompare(b.techNo, 'zh-CN', { numeric: true }));
   const sessions: TechBoardSession[] = board.sessions.map((s) => ({
     id: s.id,
     technicianId: s.technicianId,
@@ -71,7 +84,7 @@ export async function techBoard(db: Db, deps: Deps): Promise<TechBoardView> {
   }));
   const latest = board.sessions.filter((s) => s.status === 'waiting' && callOf.has(s.id)).sort((a, b) => Number(callOf.get(b.id)!.lastId) - Number(callOf.get(a.id)!.lastId))[0];
   const lastCall = latest ? callOf.get(latest.id)! : null;
-  const next = techs.find((t) => t.status === 'idle' && t.position !== null) ?? null;
+  const next = techs.find((t) => t.status === 'idle' && t.totalPosition != null) ?? null;
   const alerts = await loadClockroomAlerts(db);
   const reassignRows = await db<{ id: number; createdAt: Date; techNo: string | null; name: string | null; nickname: string | null; reassignedTo: string | null; shortage: boolean }[]>`
     SELECT e.id, e.created_at, t.tech_no, t.name, t.nickname, e.detail->>'reassignedTo' AS reassigned_to, coalesce((e.detail->>'shortage')::boolean, false) AS shortage
@@ -105,7 +118,8 @@ export async function techBoard(db: Db, deps: Deps): Promise<TechBoardView> {
             room: latest.space?.code ?? null,
           }
         : null,
-    kinds: [...new Set(techs.map((t) => t.kind).filter(Boolean))].sort(byText),
+    // 第 4 批：兼做的工种也算（大屏、筛选里有这一列）
+    kinds: [...new Set(techs.flatMap((t) => [t.kind, ...(t.extraKinds ?? [])]).filter(Boolean))].sort(byText),
     items: [...new Set(sessions.map((s) => s.itemName))].sort(byText),
     areas: [...new Set(sessions.map((s) => s.area ?? NO_AREA))].sort(byText),
     shortage: (board.shortage ?? []).filter((k) => k.short > 0).map((k) => ({ kind: k.kind, short: k.short, since: k.since })),
