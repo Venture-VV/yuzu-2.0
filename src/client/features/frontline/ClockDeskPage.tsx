@@ -83,15 +83,20 @@ import {
 import { ClockCallsTable, useCallLog } from './ClockDeskCalls';
 import { SeatOrderAlerts } from './SeatOrderAlerts';
 import { ClockStartOverdueAlerts } from './ClockStartOverdueAlerts';
+import { ClockDeskKanban, type BoardAct, type BoardAlert } from './ClockDeskKanban';
+import { BoardAlertPanel, TechLookupPanel } from './ClockDeskLookup';
+import { kindName, laneOf } from '@shared/clockroom-board';
 import { ShiftRollPanel, useShiftRoll } from './ClockDeskRoll';
 import { useCatalog } from '../../lib/queries';
 import { clockroomKey, useClockroom } from './roomQueries';
 import { autoFocusField, autoFocusOn } from '../../lib/keysMode';
 
 type State = Exclude<TechFilter, 'all'>;
-type TabKey = 'techs' | 'serving' | 'waiting' | 'pending' | 'log' | 'calls' | 'shiftOn' | 'shiftOff';
+type TabKey = 'board' | 'techs' | 'serving' | 'waiting' | 'pending' | 'log' | 'calls' | 'shiftOn' | 'shiftOff';
 /** 页签（照 demo 的五个；8.3.23 照旧版加了上钟中、待上钟、钟房日志；技师 12.02 接上了叫号记录、整班上班、整班下班） */
 const TABS: { key: TabKey; name: string }[] = [
+  // 技师板块第 1 批（docs/TECH_1216.md 第 3 节）：一打开停在看板；原来的技师牌（表格）留作第二个页签
+  { key: 'board', name: '看板' },
   { key: 'techs', name: '技师牌' },
   { key: 'serving', name: '上钟中' },
   { key: 'waiting', name: '待上钟' },
@@ -112,7 +117,7 @@ const KEYS: { key: string; name: string; st: 'ok' | 'wait' }[] = [
   { key: 'F5', name: '叫号', st: 'ok' },
   { key: 'F6', name: '休假 / 取消休假', st: 'ok' },
   { key: 'F7', name: '排到队尾', st: 'ok' },
-  { key: 'F8', name: '今天的班', st: 'wait' },
+  { key: 'F8', name: '技师查询', st: 'ok' },
   { key: 'F9', name: '派待派钟', st: 'ok' },
   { key: 'F10', name: '停牌 / 复牌', st: 'ok' },
   { key: 'F12', name: '筛选', st: 'ok' },
@@ -169,7 +174,13 @@ export function ClockDeskPage() {
   const callStat = useMemo(() => new Map((callLog.log?.byTech ?? []).map((x) => [x.technicianId, x])), [callLog.log]);
   const [phone, setPhone] = useState<{ id: number; phone: string | null } | null>(null);
 
-  const [tab, setTab] = useState<TabKey>('techs');
+  const [tab, setTab] = useState<TabKey>('board');
+  // 看板（技师板块第 1 批）：工种页签、显示没当班的、提醒条点开的那件事、点开菜单的卡片、右栏的技师查询（F8）
+  const [kindTab, setKindTab] = useState<string | null>(null);
+  const [showOff, setShowOff] = useState(false);
+  const [boardAlert, setBoardAlert] = useState<BoardAlert | null>(null);
+  const [menuFor, setMenuFor] = useState<number | null>(null);
+  const [lookupOn, setLookupOn] = useState(false);
   const [text, setText] = useState('');
   // 筛选（8.3.23 照旧版钟房：工种、项目分类各自多选，与状态、快到钟、敲的字叠加）；按状态排
   const [kindsPicked, setKindsPicked] = useState<string[]>([]);
@@ -238,7 +249,16 @@ export function ClockDeskPage() {
   const scope = { kinds: kindsPicked, categories: cats };
   const picked = sorted.filter((t) => inScope(t, scope) && (!status || stateOf(t) === status) && (!soonOnly || soonOf(t)) && (typedAll || tokens.every((q) => matchesQuery(q, fieldsOf(t)))));
   const shown = byState ? byStatus(picked) : picked;
-  const sel = shown.find((t) => t.id === selId) ?? shown[0] ?? null;
+  // 看板上的：敲的字、工种页签筛；没勾「显示没当班的」时休假、停牌、未上牌的不列（也搜不到）；先后同卡片的三段
+  const boardList = useMemo(() => {
+    const laneRank = { prep: 0, wait: 1, serve: 2, off: 3 } as const;
+    return sorted
+      .filter((t) => t.active && t.listed !== false && (kindTab === null || kindName(t.kind) === kindTab) && (showOff || laneOf(t) !== 'off'))
+      .filter((t) => typedAll || tokens.every((q) => matchesQuery(q, fieldsOf(t))))
+      .sort((a, b) => laneRank[laneOf(a)] - laneRank[laneOf(b)]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sorted, kindTab, showOff, text]);
+  const sel = tab === 'board' ? (boardList.find((t) => t.id === selId) ?? boardList[0] ?? null) : (shown.find((t) => t.id === selId) ?? shown[0] ?? null);
   const counts = useMemo(() => {
     const c = Object.fromEntries(TECH_STATUS_ORDER.map((s) => [s, 0])) as Record<State, number>;
     for (const t of techs) if (inScope(t, { kinds: kindsPicked, categories: cats })) c[techFilterOf(t, true)] += 1;
@@ -636,6 +656,18 @@ export function ClockDeskPage() {
     { key: 'F7', name: () => '排到队尾', on: (t) => t.position !== null, run: toEnd },
     { key: 'F10', name: (t) => (t.suspendedAt ? '复牌' : '停牌'), on: (t) => !refused(suspendPlan(t)), run: suspend },
   ];
+  /** F8 技师查询（技师板块第 1 批）：右栏打开这位的今天的班、近 7 天出勤、资料 */
+  const lookup = (t: BoardTechnician) => {
+    setSelId(t.id);
+    setBoardAlert(null);
+    setLookupOn(true);
+  };
+  /** 看板上点一张卡片：选中这位、开关菜单 */
+  const pickCard = (t: BoardTechnician) => {
+    setSelId(t.id);
+    setBoardAlert(null);
+    setMenuFor((x) => (x === t.id ? null : t.id));
+  };
   /**
    * 这位有一笔停牌、复牌、休假、调排位结果待确认（同旧版钟房）：先在右边查回或确认作废，才能做别的（叫号除外），
    * 免得超时的那一笔迟到生效、盖掉之后的操作
@@ -648,6 +680,8 @@ export function ClockDeskPage() {
   const act = (a: (typeof ACTS)[number], t: BoardTechnician) => {
     if (a.key === 'F5' || !blocked(t)) void a.run(t);
   };
+  /** 看板卡片菜单里的动作：同 F 键（结果待确认的照样先拦） */
+  const boardActs: BoardAct[] = ACTS.map((a) => ({ ...a, run: (t: BoardTechnician) => act(a, t) }));
   /** 回车：列出选中这位现在能做的事 */
   const listActs = async (t: BoardTechnician) => {
     if (blocked(t)) return;
@@ -762,7 +796,7 @@ export function ClockDeskPage() {
       return void (s?.prepUntil ? arriveWaiting(s) : callWaiting());
     }
     if (roll.mode) return roll.enter();
-    if (tab !== 'techs') return;
+    if (tab !== 'techs' && tab !== 'board') return;
     if (typedAll) return signInAll();
     if (!sel) return no(text.trim() ? `没有找到「${text.trim()}」` : '表里没有技师');
     setSelId(sel.id);
@@ -783,8 +817,14 @@ export function ClockDeskPage() {
         if (k.st === 'wait') return no(`「${k.name}」暂未开放`);
         if (e.key === 'F9') return void runPending();
         if (e.key === 'F5' && tab === 'waiting') return void callWaiting();
-        if (tab !== 'techs') return no(TAB_KEYS_HINT[tab] ?? (roll.mode ? '这个页签里：↑ ↓ 选人，← → 改，回车两次确认' : '叫号记录只看不改'), '技师的事先按 Tab 回到「技师牌」');
-        if (e.key === 'F12') return void pickFilter();
+        if (e.key === 'F8') {
+          if (tab !== 'techs' && tab !== 'board') setTab('board');
+          if (!sel) return no('先选中一位技师', '敲工号、名字，或点一张卡片');
+          return lookup(sel);
+        }
+        if (tab !== 'techs' && tab !== 'board') return no(TAB_KEYS_HINT[tab] ?? (roll.mode ? '这个页签里：↑ ↓ 选人，← → 改，回车两次确认' : '叫号记录只看不改'), '技师的事先按 Tab 回到「技师牌」');
+        if (e.key === 'F12') return tab === 'board' ? no('看板上点顶上的工种页签筛', '要按状态筛、按项目筛，按 Tab 到「技师牌」') : void pickFilter();
+        setMenuFor(null);
         if (e.key !== 'F10') setArmed(null);
         if (!sel) return no('先选中一位技师', '↑ ↓ 选，或敲工号、名字');
         const a = ACTS.find((x) => x.key === e.key);
@@ -809,7 +849,9 @@ export function ClockDeskPage() {
         e.preventDefault();
         void enter();
       } else if (e.key === 'Escape') {
-        if (text) setText('');
+        if (menuFor !== null) setMenuFor(null);
+        else if (boardAlert) setBoardAlert(null);
+        else if (text) setText('');
         else if (armed) setArmed(null);
         else if (roll.armed) roll.disarm();
         else if (filtering) clearFilters();
@@ -823,6 +865,12 @@ export function ClockDeskPage() {
         const n = tab === 'pending' ? pendingLines.length : tab === 'serving' ? servingList.length : waitingList.length;
         const setCur = tab === 'pending' ? setPendCur : tab === 'serving' ? setServCur : setWaitCur;
         setCur((c) => Math.max(0, Math.min(n - 1, c + (e.key === 'ArrowDown' ? 1 : -1))));
+      } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && tab === 'board') {
+        e.preventDefault();
+        setMenuFor(null);
+        const i = boardList.findIndex((t) => t.id === sel?.id);
+        const next = boardList[Math.max(0, Math.min(boardList.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))];
+        if (next) setSelId(next.id);
       } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && tab === 'techs') {
         e.preventDefault();
         const i = shown.findIndex((t) => t.id === sel?.id);
@@ -842,8 +890,8 @@ export function ClockDeskPage() {
     return () => window.removeEventListener('keydown', onKey);
   });
   useEffect(() => {
-    document.querySelector(`[data-testid="tech-${sel?.id ?? 0}"]`)?.scrollIntoView({ block: 'nearest' });
-  }, [sel?.id]);
+    document.querySelector(`[data-testid="${tab === 'board' ? 'board-card' : 'tech'}-${sel?.id ?? 0}"]`)?.scrollIntoView({ block: 'nearest' });
+  }, [sel?.id, tab]);
   // 页签一行放不下时（平板竖屏），按 Tab 换到的那一个滑进来
   useEffect(() => {
     document.querySelector(`[data-testid="clock-tab-${tab}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -994,7 +1042,33 @@ export function ClockDeskPage() {
               </span>
             </div>
           </div>
-          {tab === 'pending' ? (
+          {tab === 'board' ? (
+            board && (
+              <ClockDeskKanban
+                board={board}
+                list={boardList}
+                kinds={kinds}
+                kindTab={kindTab}
+                onKindTab={(k) => {
+                  setKindTab(k);
+                  setMenuFor(null);
+                }}
+                showOff={showOff}
+                onShowOff={setShowOff}
+                alert={boardAlert}
+                onAlert={(a) => {
+                  setBoardAlert(a);
+                  setMenuFor(null);
+                }}
+                selId={sel?.id ?? null}
+                menuFor={menuFor}
+                onPick={pickCard}
+                onCloseMenu={() => setMenuFor(null)}
+                acts={boardActs}
+                onLookup={lookup}
+              />
+            )
+          ) : tab === 'pending' ? (
             <>
               <ClockPendingTable lines={pendingLines} cur={pendCur} onPick={setPendCur} onDispatch={(l) => void runPending(l)} />
               <div className="px-4 pb-2">
@@ -1131,7 +1205,18 @@ export function ClockDeskPage() {
               <span className="mt-0.5 block text-[13px] text-ink">{fresh.text}</span>
             </button>
           )}
-          {tab === 'techs' && sel && (
+          {tab === 'board' && board && boardAlert && (
+            <BoardAlertPanel
+              board={board}
+              alert={boardAlert}
+              onPickTech={(id) => {
+                setSelId(id);
+                setBoardAlert(null);
+              }}
+              onClose={() => setBoardAlert(null)}
+            />
+          )}
+          {(tab === 'techs' || (tab === 'board' && !boardAlert)) && sel && (
             <div className="rounded-[14px] border border-line bg-card px-4 py-3" data-testid="clock-detail">
               <div className="flex items-baseline gap-2">
                 <h2 className="min-w-0 flex-1 truncate text-[15px] font-bold">
@@ -1241,6 +1326,7 @@ export function ClockDeskPage() {
               {op.state.phase === 'error' && <Notice tone="error" title={op.state.message} className="mt-2" />}
             </div>
           )}
+          {(tab === 'board' ? !boardAlert : tab === 'techs' && lookupOn) && sel && board && <TechLookupPanel t={sel} board={board} />}
           <AnnouncerTip />
           <div className="rounded-[14px] border border-line bg-card px-4 py-3" data-testid="clock-next">
             <h2 className="text-[13px] font-bold">各队下一位</h2>
@@ -1303,7 +1389,7 @@ export function ClockDeskPage() {
         <div className="min-w-0 flex-1 basis-full lg:basis-[420px]">
           <div className={cn('flex h-14 items-center gap-3 rounded-[14px] border bg-card px-4', kit.ask ? 'border-pine' : 'border-line-strong focus-within:border-pine')}>
             <span className="shrink-0 rounded-md bg-paper-3 px-2 py-1 text-[12.5px] font-bold text-ink-2" data-testid="clock-input-label">
-              {kit.ask ? (kit.ask.options?.length ? '选择' : '输入') : tab === 'techs' ? '技师' : tabNow.name}
+              {kit.ask ? (kit.ask.options?.length ? '选择' : '输入') : tab === 'techs' || tab === 'board' ? '技师' : tabNow.name}
             </span>
             <input
               ref={inputRef}
@@ -1318,17 +1404,19 @@ export function ClockDeskPage() {
               placeholder={
                 kit.ask
                   ? (kit.ask.placeholder ?? '按数字键选，或 ↑ ↓ 再回车')
-                  : tab === 'techs'
-                    ? '敲工号、名字、首字母、工种、状态找技师（空格隔开是叠加）；回车列出能做的事；qb = 全部上牌'
-                    : tab === 'pending'
-                      ? '↑ ↓ 选一条待派的钟，回车或 F9 补派；按 Tab 回到技师牌'
-                      : tab === 'serving'
-                        ? '↑ ↓ 选一个钟，回车看这位技师；按 Tab 换页签'
-                        : tab === 'waiting'
-                          ? '↑ ↓ 选一个钟，回车或 F5 重叫（准备中的回车是确认到岗）；按 Tab 换页签'
-                          : tab === 'log'
-                            ? '敲工号、名字或字筛钟房日志；Esc 清掉'
-                            : '这个页签暂未开放；按 Tab 回到技师牌'
+                  : tab === 'board'
+                    ? '敲工号、名字、首字母找技师；点卡片出菜单，回车列出能做的事；F8 技师查询；qb = 全部上牌'
+                    : tab === 'techs'
+                      ? '敲工号、名字、首字母、工种、状态找技师（空格隔开是叠加）；回车列出能做的事；qb = 全部上牌'
+                      : tab === 'pending'
+                        ? '↑ ↓ 选一条待派的钟，回车或 F9 补派；按 Tab 回到技师牌'
+                        : tab === 'serving'
+                          ? '↑ ↓ 选一个钟，回车看这位技师；按 Tab 换页签'
+                          : tab === 'waiting'
+                            ? '↑ ↓ 选一个钟，回车或 F5 重叫（准备中的回车是确认到岗）；按 Tab 换页签'
+                            : tab === 'log'
+                              ? '敲工号、名字或字筛钟房日志；Esc 清掉'
+                              : '这个页签暂未开放；按 Tab 回到技师牌'
               }
               aria-label={kit.ask ? kit.ask.title : '找技师'}
               autoComplete="off"
