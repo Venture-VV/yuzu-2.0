@@ -555,6 +555,9 @@ export type AuditAction =
   | 'room_terminal_request'
   | 'room_terminal_request_handled'
   | 'room_terminal_call'
+  // 座位屏（技师板块第 6 批，docs/TECH_1216.md 第 5 节）：刷手牌下单、钟房 2 分钟内撤销
+  | 'seat_order_placed'
+  | 'seat_order_cancelled'
   | 'room_center_move'
   | 'room_center_checkout'
   // CRM 房态 P02：下钟后自动转待清（每分钟的任务，经办人「系统」）、项目安排一次出单
