@@ -1213,7 +1213,7 @@ export function StudioPage() {
         />
       )}
       {img.dialog}
-      {dialog === 'preview' && <PreviewDialog surface={surface} doc={doc} onClose={() => setDialog(null)} />}
+      {dialog === 'preview' && <PreviewDialog surface={surface} doc={doc} emenu={isEmenu ? { menuList, menuView, lang, big } : null} onClose={() => setDialog(null)} />}
       {dialog === 'copy' && <CopyDialog doc={doc} onChange={change} onClose={() => setDialog(null)} />}
       {dialog === 'layout' && <AddLayoutDialog doc={doc} menu={menuQ.data ?? null} tpl={tpl} onChange={change} onClose={() => setDialog(null)} />}
       {dialog === 'pack' && (

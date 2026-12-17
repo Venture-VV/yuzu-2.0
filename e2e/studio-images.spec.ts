@@ -141,6 +141,11 @@ async function pad(browser: Browser, baseURL: string | undefined) {
     if (url.pathname.startsWith('/api/emenu/orders/by-key/')) return route.fulfill({ json: { found: false, abandoned: false } });
     return route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND', message: '没有' } } });
   });
+  // 工作台预览（设计师 2026-12-17 起凭预览码另取菜单 /api/studio/preview/<码>/menu，docs/EMENU_STUDIO_1217.md）：同一份合成菜单
+  await page.route(
+    (u) => /^\/api\/studio\/preview\/[^/]+\/menu$/.test(u.pathname),
+    (route) => route.fulfill({ json: syntheticMenu() }),
+  );
   await page.evaluate(() =>
     Object.keys(localStorage)
       .filter((k) => k.startsWith('yuzu.emenu.'))

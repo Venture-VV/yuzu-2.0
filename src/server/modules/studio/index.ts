@@ -10,12 +10,16 @@
 import { randomInt } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { MEAL_PERIOD_LABELS } from '@shared/dining-meals';
+import { minuteOfDay } from '@shared/emenu';
 import {
+  allOrderableMenu,
   changedScreens,
   checkStudioDoc,
   defaultStudioDoc,
   docAssets,
   DocSchema,
+  parseStudioClock,
   STUDIO_LIMITS,
   STUDIO_SURFACE_LABELS,
   STUDIO_SURFACES,
@@ -43,7 +47,7 @@ import { setTxTimeouts } from '../../lib/tx';
 import { parse } from '../../lib/validate';
 import { erpOpAbandoned } from '../erp-ops';
 import { emenuMenu, loadEmenuRules } from '../emenu/core';
-import { loadMenus, tabletMenuId } from '../emenu';
+import { loadMenus, previewMenuId, storeMealPeriods, tabletMenuId } from '../emenu';
 import { assetHeaders, parseStudioAsset } from './assets';
 import { registerStudioCollab } from './collab';
 import { bindStudioBlobConfig, readStudioAssetById, saveStudioAsset, studioPublishedRef } from './published';
@@ -53,6 +57,28 @@ export { studioPublishedRef };
 /** 预览码多久有效 */
 const PREVIEW_MINUTES = 30;
 const PREVIEW_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const PREVIEW_GONE = '预览码不对或已经过期（30 分钟有效）：在工作台里重新生成';
+const PreviewCodeParams = z.object({
+  code: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z2-9]{8}$/, '预览码不对'),
+});
+/** 预览页取菜单的条件（设计师 2026-12-17）：哪份菜单（不给按时间自动）、门店的几点（「HH:MM」，不给按现在）、菜怎么显示 */
+const PreviewMenuQuery = z.object({
+  menu: z.coerce.number().int().positive().optional(),
+  at: z
+    .string()
+    .optional()
+    .transform((v, c) => {
+      if (v === undefined || v === '') return null;
+      const minute = parseStudioClock(v);
+      if (minute === null) c.addIssue({ code: 'custom', message: '时间写成 07:30 这样' });
+      return minute;
+    }),
+  dishes: z.enum(['all', 'live']).default('all'),
+});
 
 const SurfaceParam = z.object({ surface: z.enum(STUDIO_SURFACES, '没有这个界面') });
 
@@ -453,20 +479,30 @@ export function registerStudioRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   app.get('/api/studio/preview/:code', { preHandler: reader }, async (req) => {
-    const { code } = parse(
-      z.object({
-        code: z
-          .string()
-          .trim()
-          .toUpperCase()
-          .regex(/^[A-Z2-9]{8}$/, '预览码不对'),
-      }),
-      req.params,
-    );
+    const { code } = parse(PreviewCodeParams, req.params);
     const [r] = await sql<{ surface: StudioSurface; doc: unknown; expiresAt: string }[]>`
       SELECT surface, doc, expires_at FROM studio_preview_codes WHERE code = ${code} AND expires_at > now()`;
-    if (!r) throw notFound('预览码不对或已经过期（30 分钟有效）：在工作台里重新生成');
+    if (!r) throw notFound(PREVIEW_GONE);
     return { surface: r.surface, doc: parseDoc(r.doc, r.surface), expiresAt: new Date(r.expiresAt).toISOString() };
+  });
+
+  // 预览页取菜单（设计师 2026-12-17，docs/EMENU_STUDIO_1217.md）：凭这家店没过期的平板菜单预览码，按链接上的条件画——
+  // 哪份菜单（停用的也行；不给按时间自动，口径同选桌页）、门店的几点（不给按现在）、all 全部能点 / live 照这个时间灰显。
+  // 平板的实时接口 /api/emenu/menu 不认这些条件：模拟的时间只活在 30 分钟的预览码里。只读，预览里照旧不能下单
+  app.get('/api/studio/preview/:code/menu', { preHandler: reader }, async (req) => {
+    const { code } = parse(PreviewCodeParams, req.params);
+    const q = parse(PreviewMenuQuery, req.query ?? {});
+    return readSnapshot(sql, async (tx) => {
+      const [r] = await tx<{ surface: StudioSurface }[]>`
+        SELECT surface FROM studio_preview_codes WHERE code = ${code} AND store_id = ${currentStoreId()} AND expires_at > now()`;
+      if (!r || r.surface !== 'emenu') throw notFound(PREVIEW_GONE);
+      if (q.menu !== undefined && !(await loadMenus(tx)).some((m) => m.id === q.menu)) throw notFound('菜单不存在，请在工作台重新选');
+      // 门店的钟点（门店时区，不看设备的钟）
+      const minute = q.at ?? minuteOfDay(new Date(), deps.config.timezone);
+      const menuId = q.menu ?? (await previewMenuId(tx, minute)) ?? 0;
+      const menu = await emenuMenu(tx, deps, req.actor, { menuId, minute });
+      return q.dishes === 'all' ? allOrderableMenu(menu) : menu;
+    });
   });
 
   // 编辑器里用真实的菜单画菜单页、顶栏（设计师看不到「打开平板点餐」的接口）：与平板读的是同一份。
@@ -485,8 +521,10 @@ export function registerStudioRoutes(app: FastifyInstance, deps: Deps) {
     { preHandler: edit },
     async (): Promise<StudioMenuList> =>
       readSnapshot(sql, async (tx) => ({
-        menus: (await loadMenus(tx)).map((m) => ({ id: m.id, name: m.name, active: m.active })),
+        menus: (await loadMenus(tx)).map((m) => ({ id: m.id, name: m.name, active: m.active, periods: m.periods })),
         tabletMenuId: await tabletMenuId(tx, deps),
+        // 预览的「时间」（设计师 2026-12-17）：餐饮设置的各餐段
+        meals: (await storeMealPeriods(tx)).map((p) => ({ key: p.key, name: MEAL_PERIOD_LABELS[p.key], start: p.start, end: p.end })),
       })),
   );
 

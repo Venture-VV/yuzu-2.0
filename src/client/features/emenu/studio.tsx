@@ -8,7 +8,22 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { colorValue, defaultStudioDoc, DocSchema, EMENU_SURFACE, isPageNode, pageNodesOf, themeVars, upgradeStudioDoc, type StudioBlockNode, type StudioDoc, type StudioNode } from '@shared/studio';
+import {
+  colorValue,
+  defaultStudioDoc,
+  DocSchema,
+  EMENU_SURFACE,
+  isPageNode,
+  pageNodesOf,
+  readStudioPreviewView,
+  studioClockText,
+  themeVars,
+  upgradeStudioDoc,
+  type StudioBlockNode,
+  type StudioDoc,
+  type StudioNode,
+  type StudioPreviewView,
+} from '@shared/studio';
 import type { EmenuMenu } from '@shared/emenu';
 import { api } from '../../lib/api';
 import { blockScale, imageCrop, StudioNodes } from '../../studio-render/StudioNodes';
@@ -40,6 +55,20 @@ export interface EmenuLayout {
   /** 预览码打开的草稿：不能下单 */
   preview: { code: string; expiresAt: string } | null;
   previewError: string | null;
+}
+
+/**
+ * 工作台预览（/emenu?studio=<码>&menu=…&at=…）的码与条件（设计师 2026-12-17）：看哪份菜单、门店的几点、菜怎么显示、语言与字号。
+ * 不是预览为 null
+ */
+export function studioPreviewOf(): { code: string; view: StudioPreviewView } | null {
+  try {
+    const q = new URLSearchParams(window.location.search);
+    const code = q.get('studio')?.trim().toUpperCase();
+    return code ? { code, view: readStudioPreviewView(q) } : null;
+  } catch {
+    return null;
+  }
 }
 
 /** 平板现在用哪一份版面。canSwap：现在能不能换成新的一版（停在起始页、没有弹窗） */
@@ -236,18 +265,25 @@ export function StudioVersionMark({ version, tone }: { version: number | null; t
 }
 
 /** 预览码打开的草稿：顶上一条提示（不能下单） */
-export function StudioPreviewBand({ preview, error }: { preview: EmenuLayout['preview']; error: string | null }): ReactNode {
+export function StudioPreviewBand({ preview, error, view }: { preview: EmenuLayout['preview']; error: string | null; view?: StudioPreviewView | null }): ReactNode {
   const en = useLang() === 'en';
   if (!preview && !error) return null;
   const until = preview ? new Date(preview.expiresAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) : '';
+  // 预览条件（设计师 2026-12-17）：选了门店的几点、菜怎么显示，写在这一条里
+  const at = view && view.at !== null ? studioClockText(view.at) : null;
+  const how = !view
+    ? ''
+    : en
+      ? ` · ${at ? `store time ${at} · ` : ''}${view.dishes === 'all' ? 'every dish orderable' : 'dishes as at this time'}`
+      : ` · ${at ? `门店 ${at} · ` : ''}${view.dishes === 'all' ? '全部能点' : '照这个时间灰显'}`;
   // 切到英文时这一条也是英文（8.4.x EE4：预览里看到的就是平板上的样子，不留中文）
   const text = error
     ? en
       ? 'This preview code is wrong or has expired (valid for 30 minutes) — make a new one in the studio'
       : error
     : en
-      ? `Studio preview (code ${preview!.code}) · draft, ordering is off · valid until ${until}`
-      : `工作台预览（码 ${preview!.code}）· 这是草稿，不能下单 · ${until} 前有效`;
+      ? `Studio preview (code ${preview!.code}) · draft, ordering is off${how} · valid until ${until}`
+      : `工作台预览（码 ${preview!.code}）· 这是草稿，不能下单${how} · ${until} 前有效`;
   return (
     <div
       style={{
