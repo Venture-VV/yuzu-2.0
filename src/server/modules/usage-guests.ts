@@ -103,8 +103,8 @@ export const JoinGuestInput = z.object({
 });
 export const GuestActionInput = z.object({ clientKey, visitId: z.number('请选择是哪一位客人').int().positive('请选择是哪一位客人') });
 
-export type GuestOp = 'join' | 'leave' | 'payer';
-const OP_TEXT: Record<GuestOp, string> = { join: '加人', leave: '移出', payer: '换付费人' };
+export type GuestOp = 'join' | 'leave' | 'payer' | 'payer_leave';
+const OP_TEXT: Record<GuestOp, string> = { join: '加人', leave: '移出', payer: '换付费人', payer_leave: '付费人先走' };
 
 /** 锁这一张按人按小时的使用单（来访已锁），读这一单还在的几段 */
 async function lockPersonUsage(tx: Tx, usageId: number) {
@@ -135,7 +135,7 @@ export async function usageGuestOp(deps: Deps, usageId: number, op: GuestOp, raw
       visitId = Number(v.id);
     } else visitId = payload.visitId;
     const [peekPayer] = await tx<{ visitId: number }[]>`SELECT visit_id FROM space_usage_guests WHERE usage_id = ${usageId} AND payer AND left_at IS NULL`;
-    const visitIds = [...new Set([visitId, ...(op === 'payer' && peekPayer ? [Number(peekPayer.visitId)] : [])])].sort((a, b) => a - b);
+    const visitIds = [...new Set([visitId, ...((op === 'payer' || op === 'payer_leave') && peekPayer ? [Number(peekPayer.visitId)] : [])])].sort((a, b) => a - b);
     const locked = await tx<{ id: number; status: string; visitNo: string; ticket: boolean; billId: number; billLockedAt: Date | null }[]>`
       SELECT id, status, visit_no, ticket_type_id IS NOT NULL AS ticket, bill_id, bill_locked_at
       FROM visits WHERE id IN ${tx(visitIds)} AND store_id = ${currentStoreId()} ORDER BY id FOR NO KEY UPDATE`;
@@ -145,6 +145,11 @@ export async function usageGuestOp(deps: Deps, usageId: number, op: GuestOp, raw
     const ownBill = op === 'leave' && me.status === 'open' && me.ticket ? await lockBandBills(tx, [{ ...me, id: visitId }]) : null;
     if (op !== 'leave' && me.status !== 'open') throw conflict('VISIT_CLOSED', `来访 ${me.visitNo} 已经结账或撤销，请刷新`);
     if (op === 'join') await assertVisitWritable(tx, visitId, (payload as { tagCode: string }).tagCode);
+    // 付费人先走（请客的人先走）：他自己那段结到现在挂他——先锁他的账单（来访 → 账单 → 使用单）
+    const leaver = op === 'payer_leave' && peekPayer ? locked.find((v) => Number(v.id) === Number(peekPayer.visitId)) : undefined;
+    if (op === 'payer_leave' && !leaver) throw conflict('GUEST_NOT_IN', '这一单现在没有付费人，请刷新');
+    if (leaver && leaver.status !== 'open') throw conflict('VISIT_CLOSED', `来访 ${leaver.visitNo} 已经结账或撤销，请刷新`);
+    const leaverBill = leaver ? await lockBandBills(tx, [{ ...leaver, id: Number(leaver.id) }]) : null;
     // ② 使用单与这一单还在的几段
     const { u, guests } = await lockPersonUsage(tx, usageId);
     let charged: { amount: number } | null = null;
@@ -183,6 +188,28 @@ export async function usageGuestOp(deps: Deps, usageId: number, op: GuestOp, raw
           staffId: ctx.actor.id,
         });
       }
+    } else if (op === 'payer_leave') {
+      const old = guests.find((g) => g.payer);
+      if (!old || Number(old.visitId) !== Number(leaver!.id)) throw conflict('USAGE_PAYER_MOVED', `${u.spaceCode} 刚换了付费人，请刷新`);
+      if (!mine) throw conflict('GUEST_NOT_IN', `这位客人不在 ${u.spaceCode} 里：新付费人要是房里还在的客人`);
+      if (mine.payer) throw conflict('GUEST_IS_PAYER', '先走的就是这一位：请选房里另一位接着付');
+      const leaverId = Number(old.visitId);
+      // 他这一段停在现在、不再是付费人；新付费人接着付（没门票的那几段——还在的、已经先走的——整段留给结束时的付费人，不切开、不多收起开价）
+      await tx`UPDATE space_usage_guests SET left_at = greatest(joined_at, ${at}), left_by = ${ctx.actor.id}, left_kind = 'leave', payer = false WHERE id = ${old.id}`;
+      await tx`UPDATE space_usage_guests SET payer = true WHERE id = ${mine.id}`;
+      await leaveUsages(tx, [{ id: usageId, visitId: leaverId, spaceId: Number(u.spaceId) }], { at, staffId: ctx.actor.id });
+      charged = await chargeBandsTx(tx, {
+        usage: { id: usageId, spaceCode: u.spaceCode, businessType: u.businessType },
+        plan: u.plan,
+        // 店主 2026-12-17 定（JG49）：先走的只结他自己那段；别人的段（还在的、已经先走没门票的）结束时挂当时的付费人
+        bands: (await bandsOf(tx, usageId)).filter((b) => !b.charged && b.leftAt !== null && b.visitId === leaverId),
+        payerVisitId: leaverId,
+        bills: leaverBill!,
+        at,
+        date: await businessDate(tx, deps, at),
+        key,
+        staffId: ctx.actor.id,
+      });
     } else {
       if (!mine) throw conflict('GUEST_NOT_IN', `这位客人不在 ${u.spaceCode} 里：付费人要是房里登记着的客人`);
       if (mine.payer) throw conflict('GUEST_IS_PAYER', '这位已经是付费人了');
@@ -211,4 +238,6 @@ export function registerUsageGuestRoutes(app: FastifyInstance, deps: Deps): void
   app.post('/api/usages/:id/guests', { preHandler: operate }, async (req) => usageGuestOp(deps, parse(idParam, req.params).id, 'join', req.body, ctxOf(req)));
   app.post('/api/usages/:id/guests/leave', { preHandler: operate }, async (req) => usageGuestOp(deps, parse(idParam, req.params).id, 'leave', req.body, ctxOf(req)));
   app.post('/api/usages/:id/payer', { preHandler: operate }, async (req) => usageGuestOp(deps, parse(idParam, req.params).id, 'payer', req.body, ctxOf(req)));
+  // 请客的人先走：收银台结账前，付费人那几段结到现在、改由房里另一位付（visitId 是新付费人）
+  app.post('/api/usages/:id/payer-leave', { preHandler: operate }, async (req) => usageGuestOp(deps, parse(idParam, req.params).id, 'payer_leave', req.body, ctxOf(req)));
 }

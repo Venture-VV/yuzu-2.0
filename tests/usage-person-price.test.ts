@@ -15,6 +15,7 @@ import type { RoomCenterRules } from '../src/shared/room-center-rules';
 import type { Deps } from '../src/server/lib/context';
 import { frontdeskChecks } from '../src/server/modules/frontdesk/checks';
 import { endUsage } from '../src/server/modules/usages';
+import { lineSkuRefSql } from '../src/server/modules/product-sku-codes';
 import { api, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -119,6 +120,8 @@ test('电竞、拼豆按人按小时（5e-3b）', async ({ step }) => {
   });
 
   await step('3 位玩 2 小时：每人 19 + 19.9，一段一行挂各自手牌，共 116.7', async () => {
+    // 价格表那一行填了营业额项（JG21，5e-4b）：开单那一刻记进快照，结账按它记部门
+    await ctx.sql`UPDATE room_category_fee_plans SET revenue_item = '电竞营业' WHERE category_id = ${categoryId}`;
     const [a, b, c] = [await enter(), await enter(), await enter()];
     const u = (await open('E301', a.tagCode)).body as UsageDetail;
     expect(u.people?.map((p) => [p.tagCode, p.payer])).toEqual([[a.tagCode, true]]);
@@ -134,7 +137,22 @@ test('电竞、拼豆按人按小时（5e-3b）', async ({ step }) => {
     const done = await end(u.id);
     expect(done.fee?.amount).toBe(11670);
     for (const g of [a, b, c]) expect((await feeLines(g.billId)).map((l) => [l.name, l.amount])).toEqual([[`电竞房 E301 房费（${g.tagCode} 按人）`, 3890]]);
-    for (const g of [a, b, c]) expect((await pay(g.visitId)).status).toBe(200);
+    // 5e-4b（JG27）：一人一条，每条都对上价格表的房型，不重复、不翻倍
+    const ref = lineSkuRefSql(ctx.sql, 'l');
+    for (const g of [a, b, c]) {
+      const refs = await ctx.sql<{ kind: string | null; key: string | null }[]>`
+        SELECT ${ref.kind} AS kind, ${ref.key} AS key FROM bill_lines l WHERE l.bill_id = ${g.billId} AND l.status = 'active' AND l.ticket_type_id IS NULL`;
+      expect(refs).toEqual([{ kind: 'room_category', key: String(categoryId) }]);
+    }
+    for (const g of [a, b, c]) {
+      const paid = await pay(g.visitId);
+      expect(paid.status).toBe(200);
+      // 5e-4b（JG21）：每位自己那份按快照里的营业额项记部门，一行、金额不翻倍
+      const items = await ctx.sql<{ category: string; name: string; amount: number }[]>`
+        SELECT category, name, amount::int AS amount FROM checkout_items WHERE checkout_id = ${paid.body.id} AND category <> '门票'`;
+      expect(items).toEqual([{ category: '电竞营业', name: '房费', amount: 3890 }]);
+    }
+    await ctx.sql`UPDATE room_category_fee_plans SET revenue_item = '' WHERE category_id = ${categoryId}`;
     await selfCheck();
   });
 

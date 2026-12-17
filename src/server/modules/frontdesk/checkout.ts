@@ -604,10 +604,6 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
     overScanRefunds.push(...settled.payRefunds);
     // 锁牌外出（8.2.7）：结了账的客人不再锁着（预售已经作为押金在上面一起抵扣）
     await releaseAwayLocksAtCheckout(tx, ids, ctx.actor.id, at);
-    // 房费挂到账单上（在会员折扣之后：房费不打会员折扣，与预览一致），记哪张登记单收过、房间事件
-    if (roomFees.length) {
-      await chargeCashierRoomFeesTx(tx, roomFees, { billOf: (visitId) => priced.find((r) => Number(r.id) === visitId)!.billId, key, at, today: date, staffId: ctx.actor.id });
-    }
     await recordCheckoutPayments(tx, deps, {
       checkoutId,
       checkoutNo,
@@ -630,6 +626,11 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
       pinProofs,
       giftLines: giftMassageLines(gift),
     });
+    // 房费挂到账单上，记哪张登记单收过、房间事件。挂在会员折扣与记收款以后：房费不打会员折扣、不进券的抵扣（与核对、预览一致）——
+    // 先挂再记收款时，券、次卡按挂上以后的明细重算（redeemCoupon 重读 couponLines），限部门的折扣券多算房费那一行，整笔报「券额变了」（与 #803 客房同一个缺陷）
+    if (roomFees.length) {
+      await chargeCashierRoomFeesTx(tx, roomFees, { billOf: (visitId) => priced.find((r) => Number(r.id) === visitId)!.billId, key, at, today: date, staffId: ctx.actor.id });
+    }
     // 5e-4a（JG45）：退房并结账——要补的客房房费挂上、入住单退房、房间待打扫（与前台退房一样）。挂在记收款以后：券、次卡按核对时的明细
     // 重新核对与计算（redeemCoupon 重读 couponLines），补的这一行不进券的抵扣（与核对、预览一致，Codex #803 P1）；在部门快照之前，快照照样算进它
     if (stayPlans.length) await closeStaysAtCheckoutTx(tx, stayPlans, { key, actorId: ctx.actor.id, at, date, ip: ctx.ip });
