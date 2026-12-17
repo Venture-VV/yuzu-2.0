@@ -705,6 +705,26 @@ export async function cancelVisit(deps: Deps, visitId: number, raw: unknown, ctx
     // 门票结账时才计价，账单上没有明细，原来只拦明细与押金拦不住）。同换牌那一条
     const [left] = await tx<{ teamLeftAt: Date | null }[]>`SELECT team_left_at FROM visits WHERE id = ${visit.id}`;
     if (left?.teamLeftAt) throw conflict('TEAM_LEFT', '这位客人已经先离场（团员离场或代付离场），账等最后一起结，不能撤销这张手牌');
+    // 反过来，别人先离场、账等这一张一起结的（v8.5.47 独立验收 P1）：撤销这一张，那几位的账就没人结了——代付离场的被代付手牌
+    // 代付不能撤、不能改（pay-by.ts），团员离场挂主的要跟主手牌一起结（team-leave.ts）。这两处写先离场都锁着这一张来访
+    // （代付离场锁付钱的那张、团员离场锁全团在店的），这里锁住以后读到的就是准的
+    const owed = await tx<{ kind: 'pay_by' | 'team'; tagCode: string }[]>`
+      SELECT 'pay_by' AS kind, h.code AS tag_code FROM visits f JOIN hand_tags h ON h.id = f.tag_id
+      WHERE f.pay_by_visit_id = ${visit.id} AND f.status = 'open' AND f.team_left_at IS NOT NULL
+      UNION ALL
+      SELECT 'team', h.code FROM visit_groups g JOIN visits m ON m.group_id = g.id JOIN hand_tags h ON h.id = m.tag_id
+      WHERE g.master_visit_id = ${visit.id} AND g.group_booking_id IS NOT NULL AND m.id <> ${visit.id} AND m.status = 'open' AND m.team_left_at IS NOT NULL
+      ORDER BY 1, 2`;
+    const payees = owed.filter((o) => o.kind === 'pay_by').map((o) => o.tagCode);
+    if (payees.length) {
+      throw conflict('PAY_BY_LEFT', `${payees.join('、')} 已经代付离场，账要和这张手牌一起结，不能撤销这张手牌；开错了的请结账时一起结清`, { tagCodes: payees });
+    }
+    const members = owed.map((o) => o.tagCode);
+    if (members.length) {
+      throw conflict('TEAM_LEFT', `团里 ${members.join('、')} 已经先离场，挂主的账要跟主手牌一起结，不能撤销主手牌；要撤销先在团队接待把主手牌换给团里还在店的人`, {
+        tagCodes: members,
+      });
+    }
     // 客房（S7）：还住着客房的不能释放手牌，先在客房页退房或撤销入住
     const [room] = await tx<{ roomNo: string }[]>`
       SELECT r.room_no FROM room_stays s JOIN rooms r ON r.id = s.room_id WHERE s.visit_id = ${visit.id} AND s.status = 'open' LIMIT 1`;
