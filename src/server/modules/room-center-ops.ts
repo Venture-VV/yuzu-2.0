@@ -43,7 +43,7 @@ import {
 } from '@shared/room-center';
 import { CALL_TYPE_LABELS, CALL_TYPES, TECH_TIER_LABELS } from '@shared/technicians';
 import type { UsageDetail } from '@shared/usages';
-import { isWormholeType, type RoomCenterRules } from '@shared/room-center-rules';
+import { isWormholeType, newRoomFeeApplies, type RoomCenterRules } from '@shared/room-center-rules';
 import type { Db, Tx } from '../db';
 import { writeAudit } from '../lib/audit';
 import type { Deps, OpContext } from '../lib/context';
@@ -161,6 +161,35 @@ export async function roomCategoryOf(db: Db, space: { businessType: string; room
       AND (id = ${space.roomCategoryId === null ? null : Number(space.roomCategoryId)} OR ${businessType} = ANY(business_types))
     ORDER BY (id = ${space.roomCategoryId === null ? null : Number(space.roomCategoryId)}) IS TRUE DESC, sort_order, id LIMIT 1`;
   return c ? { key: `c${c.id}`, name: c.name } : { key: `t:${businessType}`, name: businessType };
+}
+
+/**
+ * 换房能不能换到这一间（整间换、只换一位同一个口径）：同一个房型照旧能换（福田店 FT-11）；门店打开「新房费计价」以后，
+ * 同一个房间类型（价格表的组）里的房型之间也能换，房费从换的那刻按新房型（房间价格表 5e-2c，docs/ROOM_PRICE_TABLE.md 第 8 节第 8 条）。
+ * 在计费的房换到收法不一样的房型，换房那一步再拦（carryFeeRunTx）。返回换去那间的房型编号（没归房型的为 null）
+ */
+export async function assertMoveRoomType(
+  tx: Tx,
+  from: { label: string; space: { businessType: string; roomCategoryId: number | null } },
+  to: { label: string; space: { businessType: string; roomCategoryId: number | null } },
+  at: Date,
+): Promise<number | null> {
+  const [fromCat, toCat] = [await roomCategoryOf(tx, from.space), await roomCategoryOf(tx, to.space)];
+  const toId = toCat.key.startsWith('c') ? Number(toCat.key.slice(1)) : null;
+  if (fromCat.key === toCat.key) return toId;
+  const rules = await loadRoomCenterRules(tx);
+  const priced = rules.newRoomFee.enabled && newRoomFeeApplies(rules, at);
+  if (priced && toId !== null && fromCat.key.startsWith('c')) {
+    const groups = await tx<{ groupId: number | null }[]>`
+      SELECT group_id FROM room_categories WHERE id IN ${tx([Number(fromCat.key.slice(1)), toId])} AND store_id = ${currentStoreId()}`;
+    if (groups.length === 2 && groups[0]!.groupId !== null && Number(groups[0]!.groupId) === Number(groups[1]!.groupId)) return toId;
+  }
+  throw unprocessable(
+    'MOVE_OTHER_TYPE',
+    priced
+      ? `${from.label} 是「${fromCat.name}」，${to.label} 是「${toCat.name}」，不在同一个房间类型：换房只能在同一个房间类型（价格表的一组）里换`
+      : `${from.label} 是「${fromCat.name}」，${to.label} 是「${toCat.name}」：换房只能换同类型的房间，请换一间「${fromCat.name}」`,
+  );
 }
 
 // ───────────────────────── 房间动作的操作编号（8.1.16） ─────────────────────────
@@ -846,11 +875,8 @@ export async function moveRoom(deps: Deps, spaceId: number, raw: unknown, ctx: O
       throw unprocessable('MOVE_NOT_SERVICE', from.kind === 'hotel' || to.kind === 'hotel' ? HOTEL_ELSEWHERE : '只有技师服务的房间之间可以这样换房（派对房等请结束使用后在新房间开单）');
     }
     if (from.room.guests.length === 0) throw conflict('ROOM_NOT_IN_USE', `${from.label} 现在没有客人，不用换房，请刷新`);
-    // 福田店 FT-11：只能换到同类型（同一个房态中心房型；没归房型的按业态）的房间
-    const [fromCat, toCat] = [await roomCategoryOf(tx, from.room.space), await roomCategoryOf(tx, to.room.space)];
-    if (fromCat.key !== toCat.key) {
-      throw unprocessable('MOVE_OTHER_TYPE', `${from.label} 是「${fromCat.name}」，${to.label} 是「${toCat.name}」：换房只能换同类型的房间，请换一间「${fromCat.name}」`);
-    }
+    // 福田店 FT-11：只能换到同类型（同一个房态中心房型；没归房型的按业态）的房间；新房费计价打开以后同一个房间类型里也能换（5e-2c）
+    const toCategoryId = await assertMoveRoomType(tx, { label: from.label, space: from.room.space }, { label: to.label, space: to.room.space }, at);
     assertOpenable(to, false, deps.config.timezone);
     // 需求 6：换去的房间在这几位还要做的时段里有预约的拒绝
     await assertNoBookingClash(
@@ -886,7 +912,7 @@ export async function moveRoom(deps: Deps, spaceId: number, raw: unknown, ctx: O
     await endIdleFeeRunsTx(tx, [input.toSpaceId], at, ctx.actor.id);
     if (regIds.length) await tx`UPDATE room_registrations SET space_id = ${input.toSpaceId} WHERE id IN ${tx(regIds)} AND status = 'open'`;
     // 第 3 批 3b：在计费的跟着换过去、接一段（FJ36；登记单之后锁计费单，与退房同一个顺序）
-    await carryFeeRunTx(tx, { fromSpaceId: spaceId, to: { spaceId: input.toSpaceId, room: to.room.space.code }, at, staffId: ctx.actor.id });
+    await carryFeeRunTx(tx, { fromSpaceId: spaceId, to: { spaceId: input.toSpaceId, room: to.room.space.code, label: to.label, categoryId: toCategoryId }, at, staffId: ctx.actor.id });
     // 原来的房间：有人上过钟（在钟上，或已经做完）就算用过，转待清；都还没上钟的不算
     const used = from.room.guests.some((g) => g.sessions.some((s) => s.status !== 'waiting'));
     if (used) await tx`UPDATE space_room_states SET dirty_at = ${at}, dirty_note = ${`换房换到 ${to.label}`.slice(0, 100)} WHERE space_id = ${spaceId}`;

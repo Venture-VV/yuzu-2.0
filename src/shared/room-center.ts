@@ -401,6 +401,8 @@ export interface RoomCard {
   corkage?: boolean;
   /** 5e-2b：这个房型能「只开房」（按小时 / 只卖套餐收、「新房费计价」开着）；F8 先问做项目还是只开房 */
   openOnly?: boolean;
+  /** 5e-2c：换房能换到 moveKey 一样的房（「新房费计价」开着时同一个房间类型，否则同一个房型）；旧数据没有的照 categoryKey */
+  moveKey?: string;
 }
 
 /** 卡片上的房费（第 3 批 3b，docs/ROOM_BILLING_1215.md 第 4.4 节）：计费中、未计费 */

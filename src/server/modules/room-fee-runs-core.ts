@@ -165,17 +165,26 @@ async function endFeeRunTx(tx: Tx, runId: number, at: Date, staffId: number): Pr
 export const MAX_FEE_SEGMENTS = 50;
 
 /**
- * 换房：计费单跟着换到新房间（事务里，两间房的房态行、登记单、这张计费单都已锁），接一段——照原来那一段的收费方案快照
- * （整间换、单独换都只能换同一个房型，FT-11；FJ42 开始计费以后按那一刻的价）。换去的房间剩下没收尾的旧单先收尾
+ * 换房：计费单跟着换到新房间（事务里，两间房的房态行、登记单、这张计费单都已锁），接一段——同一个房型照原来那一段的收费快照
+ * （FJ42 开始计费以后按那一刻的价）；换到同一个房间类型里别的房型（5e-2c）用调用方给的新房型快照。换去的房间剩下没收尾的旧单先收尾
  */
-export async function moveFeeRunTx(tx: Tx, run: FeeRun, to: { spaceId: number; room: string }, at: Date, staffId: number): Promise<void> {
+export async function moveFeeRunTx(
+  tx: Tx,
+  run: FeeRun,
+  to: { spaceId: number; room: string } & Partial<Pick<FeeRunSegment, 'categoryId' | 'price' | 'plan'>>,
+  at: Date,
+  staffId: number,
+): Promise<void> {
   if (run.segments.length >= MAX_FEE_SEGMENTS) {
     throw conflict('FEE_RUN_SEGMENTS', `这间房计费以来已经换了 ${MAX_FEE_SEGMENTS - 1} 次房：先退房结房费，再开房重新计费`);
   }
   const stale = await runningFeeRun(tx, to.spaceId, true);
   if (stale) await endFeeRunTx(tx, stale.id, at, staffId);
   const last = run.segments[run.segments.length - 1]!;
-  const next: FeeRunSegment = { ...last, at: new Date(Math.max(at.getTime(), Date.parse(last.at))).toISOString(), spaceId: to.spaceId, room: to.room };
+  const moved = { at: new Date(Math.max(at.getTime(), Date.parse(last.at))).toISOString(), spaceId: to.spaceId, room: to.room };
+  // 同一个房型照抄上一段的收费快照；换到同一个房间类型里别的房型（5e-2c），记换去那个房型这一刻的价（按摩的上下钟与「还在」只在第一段）
+  const next: FeeRunSegment =
+    to.categoryId === undefined || to.categoryId === last.categoryId ? { ...last, ...moved } : { ...moved, categoryId: to.categoryId, ...(to.price ? { price: to.price } : { plan: to.plan! }) };
   await tx`
     UPDATE room_fee_runs SET space_id = ${to.spaceId}, segments = ${tx.json([...run.segments, next] as never)}, version = version + 1
     WHERE id = ${run.id} AND status = 'running'`;

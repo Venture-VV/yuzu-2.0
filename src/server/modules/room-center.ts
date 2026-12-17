@@ -72,7 +72,7 @@ import { loadOpenReminders, registerReminderRoutes } from './room-reminders';
 import { businessDate, FRONTDESK_OP_PERMISSIONS, setTxTimeouts } from './frontdesk/common';
 import { memberGradeBadges } from './membership';
 import { queuedClocksOf, queueEventText, registerQueueRoutes } from './room-center-queue';
-import { loadWaitViews, registerRoomWaitRoutes, settleQuietly } from './room-waits';
+import { itemSlotsOf, loadWaitViews, registerRoomWaitRoutes, settleQuietly } from './room-waits';
 import { registerAmendRoutes } from './room-center-amend';
 import { autoDirtyLastEnd, guestName, loadRoomFacts, roomLabel, statusOfFacts, type GuestFact, type SessionFact } from './room-center-core';
 import {
@@ -117,8 +117,6 @@ import {
   DEPARTMENT_NAMES,
   departmentOfModule,
   isWormholeType,
-  itemCategoriesOf,
-  itemPreferredOf,
   MAX_ITEM_CATEGORY_LENGTH,
   MAX_ROOM_ITEM_CATEGORIES,
   MAX_ROOM_ITEM_CATEGORY_ROOMS,
@@ -543,6 +541,7 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
   const usageOf = new Map(usages.spaces.map((s) => [Number(s.id), s]));
   const facts = await loadRoomFacts(db, today);
   const rules = await loadRoomCenterRules(db);
+  const itemSlot = await itemSlotsOf(db, rules);
   const hotelOn = (await loadRoomRules(db)).enabled;
   const hotel = hotelOn ? await roomsBoard(deps) : null;
   const showGuests = seesGuests(actor);
@@ -749,11 +748,11 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
       }),
       orders: sumOrders([...guests.map((g) => g.visitId), ...(usage ? [usage.visitId] : [])]),
       orderOutlets: switchesOf(sp.businessType, id, sp.roomCategoryId),
-      itemCategories: itemCategoriesOf(rules, categoryKey === OTHER_CATEGORY_KEY ? null : Number(categoryKey.slice(1))),
-      preferredCategories: itemPreferredOf(rules, categoryKey === OTHER_CATEGORY_KEY ? null : Number(categoryKey.slice(1))),
+      ...itemSlot(categoryKey === OTHER_CATEGORY_KEY ? null : Number(categoryKey.slice(1))),
       fee: fees.cardOf(f, kind, categoryKey),
       corkage: kind === 'service' && fees.corkage(categoryKey),
       openOnly: kind === 'service' && fees.openOnly(categoryKey),
+      moveKey: fees.moveKey(categoryKey),
     });
   }
   // 客房归哪个房型（第 2 批 2e）：按房号直接指定的、选了这间客房房型的、管「客房」业态的，依次找

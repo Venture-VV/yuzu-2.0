@@ -827,7 +827,7 @@ export function useRoomOps(c: RoomOpsCtx) {
     }
     const movers = one ? [one] : r.guests;
     const check = c.board?.capacityCheck !== false;
-    const same = (x: Room) => x.categoryKey === r.categoryKey && (x.categoryKey !== OTHER_CATEGORY_KEY || x.businessType === r.businessType);
+    const same = (x: Room) => (x.moveKey ?? x.categoryKey) === (r.moveKey ?? r.categoryKey) && (x.categoryKey !== OTHER_CATEGORY_KEY || x.businessType === r.businessType);
     // 1206-05：客人还没做完的项目（含候排的）都要能在那间做；留给了排队等房的别的客人的不列（服务端同样核对）
     const openItems = [...openSessionsOf({ ...r, guests: movers }).map((x) => x.s.itemId), ...movers.flatMap((g) => (g.pending ? [g.pending.itemId] : []))].map(itemOf);
     const ours = new Set(movers.map((g) => g.visitId));
@@ -844,7 +844,7 @@ export function useRoomOps(c: RoomOpsCtx) {
     if (!targets.length)
       return no(
         `没有同类的${one ? '空房或有位置的房间' : '空房'}可以换`,
-        `只能换到同一房型${one ? '' : '的空房'}；放不下${movers.length > 1 ? `这 ${movers.length} 位` : ''}的（按核定人数）、项目做不了的、预约和剩下的时段撞上的不列`,
+        `只能换到同一类的房（同一房型；新房费计价打开以后同一个房间类型）${one ? '' : '的空房'}；放不下${movers.length > 1 ? `这 ${movers.length} 位` : ''}的（按核定人数）、项目做不了的、预约和剩下的时段撞上的不列`,
       );
     const v = await kit.askFor({
       title: `换房 · ${one ? `手牌 ${one.tagCode} · ` : ''}${roomName(r)}`,

@@ -4,7 +4,17 @@
 // 结账、退房、门店卡片、开始计费时的起开都走这一份；金额整数分，门店的日子与钟点按传进来的门店时区（APP_TIMEZONE）。
 import { formatYuan } from './money';
 import { feeChoicesOf, feeQuoteText, feeRoundText, roomFeeQuote, type FeeChoice } from './room-fee-calc';
-import { planQuoteText, ROOM_PRICE_MODE_LABELS, roomPriceQuote, type PlanClock, type PlanInterval, type RoomPricePlanFull, type RoomPriceTimeline } from './room-price-plan';
+import {
+  planQuoteText,
+  ROOM_PRICE_MODE_LABELS,
+  roomPriceQuote,
+  samePricePlan,
+  type PlanClock,
+  type PlanInterval,
+  type PlanQuote,
+  type RoomPricePlanFull,
+  type RoomPriceTimeline,
+} from './room-price-plan';
 import type { RoomFeePlan } from './room-fees';
 
 /** 价格表那一行在开始计费（或换进这间房）那一刻的快照 */
@@ -46,6 +56,7 @@ export interface FeeRunQuote {
 }
 
 const MINUTE_MS = 60_000;
+const yuan = (c: number) => formatYuan(c).replace(/^¥/, '').replace(/\.00$/, '');
 
 /** 开始计费时能选的：只卖套餐的几档（「package:6」）；别的不用选 */
 export function priceChoicesOf(plan: RoomPricePlanFull): { value: string; label: string; choice: FeeChoice }[] {
@@ -77,6 +88,90 @@ function priceTimeline(seg: FeeRunSegmentLike & { price: FeeRunPrice }, choice: 
   }
 }
 
+/** 一段的价（换房型以后各段的价不一样）：这一段从几点到几点、用哪个收法 */
+interface PricePiece {
+  room: string;
+  plan: RoomPricePlanFull;
+  fromMs: number;
+  toMs: number;
+}
+
+/** 卡片「这一轮」：套餐档、过夜、待确认、下钟后免费 */
+function roundOf(q: PlanQuote): string | null {
+  if (q.untilMs === null) return null;
+  if (q.pending) return '待确认';
+  const tier = q.lines.filter((l) => l.kind === 'tier').at(-1);
+  if (tier) return tier.text.replace(/ ¥.*$/, '');
+  if (q.lines.some((l) => l.kind === 'night')) return '过夜';
+  return q.lines.at(-1)?.kind === 'free' ? '下钟后免费' : null;
+}
+
+/**
+ * 按价格表收的计费单（5e-1；5e-2c 起同一个房间类型里换房型分段，docs/ROOM_PRICE_TABLE.md 第 8 节第 8 条）。
+ * 时间线（开始计费的时刻、按摩的上下钟与「还在」）始终从第一段算，不重新起开；换房型以后每一段只收「这一段的收法按整条时间线
+ * 算到段尾 − 算到段头」：起开由第一间房收，之后每小时、过夜封顶按当时所在的房；一直同价和不分段一分不差，只增不减。
+ * 只卖套餐的（FJ43）：不少于在前面每一间房走掉时该收的（同一档按新房型补差价，只补不退），超时升档按现在这间房。
+ * 收法不一样的房之间不分段（换房那一步先拦，这里再兜一次）
+ */
+function priceRunQuote(
+  segments: readonly FeeRunSegmentLike[],
+  head: FeeRunSegmentLike & { price: FeeRunPrice },
+  choice: FeeChoice | null,
+  atMs: number,
+  clock: PlanClock,
+  later: readonly PlanInterval[],
+): FeeRunQuote | string {
+  const t = priceTimeline(head, choice, later);
+  if (typeof t === 'string') return t;
+  const startMs = Date.parse(head.at);
+  const pieces: PricePiece[] = [];
+  for (const [i, seg] of segments.entries()) {
+    if (!seg.price) return '计费单的收费快照不全，请值班经理核对';
+    if (seg.price.plan.mode !== head.price.plan.mode) return '换房前后收法不一样，这张计费单算不了，请值班经理核对';
+    const fromMs = i === 0 ? startMs : Math.min(Math.max(Date.parse(seg.at), pieces.at(-1)!.fromMs), atMs);
+    const prev = pieces.at(-1);
+    // 起开（起开价、起开小时）与按摩后计时下钟后免费几分钟照第一间房（ROOM_BILLING_1215 第 4.2 节、FJ50；Codex #775）：
+    // 后面的房只换每小时、封顶、过夜与整点后不加收的分钟，不另给或少给起开包含的时长
+    const first = pieces[0]?.plan;
+    const plan = first ? { ...seg.price.plan, startPrice: first.startPrice, startHours: first.startHours, freeMinutes: first.freeMinutes } : seg.price.plan;
+    // 换到同一个价的房：接着上一段，不另起
+    if (prev && samePricePlan(prev.plan, plan)) continue;
+    if (prev) prev.toMs = fromMs;
+    pieces.push({ room: seg.room, plan, fromMs, toMs: atMs });
+  }
+  const last = pieces.at(-1)!;
+  const q = roomPriceQuote(last.plan, t, atMs, clock);
+  if (typeof q === 'string') return q;
+  let amount = q.amount;
+  let text = planQuoteText(q);
+  if (pieces.length > 1) {
+    const parts: { room: string; amount: number }[] = [];
+    for (const p of pieces) {
+      const end = roomPriceQuote(p.plan, t, p.toMs, clock);
+      if (typeof end === 'string') return end;
+      if (head.price.plan.mode === 'package') {
+        parts.push({ room: p.room, amount: end.amount });
+        continue;
+      }
+      const begin = p === pieces[0] ? 0 : roomPriceQuote(p.plan, t, p.fromMs, clock);
+      if (typeof begin === 'string') return begin;
+      parts.push({ room: p.room, amount: Math.max(0, end.amount - (typeof begin === 'number' ? begin : begin.amount)) });
+    }
+    if (head.price.plan.mode === 'package') {
+      // 只补不退：不少于在前面哪一间房走掉时该收的
+      amount = Math.max(...parts.map((x) => x.amount));
+      text = `换房补差：${parts.map((x) => `${x.room} ¥${yuan(x.amount)}`).join('，')}，收最高 ¥${yuan(amount)}`;
+    } else {
+      amount = parts.reduce((n, x) => n + x.amount, 0);
+      text = `换房分段：${parts.map((x) => `${x.room} ¥${yuan(x.amount)}`).join(' + ')} = ¥${yuan(amount)}`;
+    }
+  }
+  const first = pieces.length > 1 ? roomPriceQuote(pieces[0]!.plan, t, atMs, clock) : q;
+  const startHours = typeof first === 'string' ? 0 : first.lines.filter((l) => l.kind === 'start' || l.kind === 'tier').reduce((n, l) => n + l.count, 0);
+  const usedMinutes = Math.max(0, Math.floor((atMs - startMs) / MINUTE_MS));
+  return { amount, usedMinutes, text, round: roundOf(q), untilMs: q.untilMs, pending: q.pending, startHours, priced: true };
+}
+
 /**
  * 计费单到 atMs 这一刻应收多少。segments 按先后，换房一次一段；第一段带 price 的整张照价格表收（5e-1 换房只在同一个房型里，
  * 快照跟着带过去；换房型分段在 5e-2），否则照旧算法。later 是开始计费以后又上的钟（按摩后计时：上钟期间不计、下钟后再免费再确认，JG18）。
@@ -85,29 +180,7 @@ function priceTimeline(seg: FeeRunSegmentLike & { price: FeeRunPrice }, choice: 
 export function feeRunQuoteOf(segments: readonly FeeRunSegmentLike[], choice: FeeChoice | null, atMs: number, clock: PlanClock, later: readonly PlanInterval[] = []): FeeRunQuote | string {
   const head = segments[0];
   if (!head) return '还没开始计费';
-  if (head.price) {
-    const t = priceTimeline({ ...head, price: head.price }, choice, later);
-    if (typeof t === 'string') return t;
-    const q = roomPriceQuote(head.price.plan, t, atMs, clock);
-    if (typeof q === 'string') return q;
-    const startMs = Date.parse(head.at);
-    const usedMinutes = Math.max(0, Math.floor((atMs - startMs) / MINUTE_MS));
-    const tier = q.lines.filter((l) => l.kind === 'tier').at(-1);
-    const round =
-      q.untilMs === null
-        ? null
-        : q.pending
-          ? '待确认'
-          : tier
-            ? tier.text.replace(/ ¥.*$/, '')
-            : q.lines.some((l) => l.kind === 'night')
-              ? '过夜'
-              : q.lines.at(-1)?.kind === 'free'
-                ? '下钟后免费'
-                : null;
-    const startHours = q.lines.filter((l) => l.kind === 'start' || l.kind === 'tier').reduce((n, l) => n + l.count, 0);
-    return { amount: q.amount, usedMinutes, text: planQuoteText(q), round, untilMs: q.untilMs, pending: q.pending, startHours, priced: true };
-  }
+  if (head.price) return priceRunQuote(segments, { ...head, price: head.price }, choice, atMs, clock, later);
   if (segments.some((s) => !s.plan)) return '计费单的收费快照不全，请值班经理核对';
   const q = roomFeeQuote(
     segments.map((s) => ({ startMs: Date.parse(s.at), plan: s.plan!, room: s.room })),
