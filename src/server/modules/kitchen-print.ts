@@ -962,14 +962,15 @@ export async function dismissKitchenTicket(deps: Deps, id: number, raw: unknown,
 export async function kitchenPrinterOptions(db: Db): Promise<KitchenPrinterOption[]> {
   return db<KitchenPrinterOption[]>`
     SELECT id, code, name, area, enabled, status, status_code FROM devices
-    WHERE store_id = ${currentStoreId()} AND kind = 'printer' AND connection IN ${db([...NETWORK_CONNECTIONS])} ORDER BY area, code`;
+    WHERE store_id = ${currentStoreId()} AND kind = 'printer' AND connection IN ${db([...NETWORK_CONNECTIONS])}
+      AND NOT (options ? 'archived') AND options #>> '{registry,pending}' IS NULL ORDER BY area, code`;
 }
 
 /** 档口改出单打印机时核对：当前门店的、能用的小票打印机（停用的不让选） */
 export async function assertStationPrinter(tx: Tx, deviceId: number | null) {
   if (deviceId === null) return;
   const [d] = await tx<{ kind: string; enabled: boolean; connection: string }[]>`
-    SELECT kind, enabled, connection FROM devices WHERE id = ${deviceId} AND store_id = ${currentStoreId()}`;
+    SELECT kind, enabled, connection FROM devices WHERE id = ${deviceId} AND store_id = ${currentStoreId()} FOR SHARE`;
   if (!d) throw notFound('打印机不存在，请刷新后重试');
   if (d.kind !== 'printer' || !NETWORK_CONNECTIONS.includes(d.connection as never)) throw unprocessable('DEVICE_UNSUPPORTED', '出单打印机要选网口或打印服务器接的小票打印机');
   if (!d.enabled) throw unprocessable('DEVICE_DISABLED', '这台打印机已停用，请先在「设备」里启用');

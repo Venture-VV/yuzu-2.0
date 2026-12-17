@@ -21,6 +21,7 @@ export function DeviceSheetImportDialog({ open, onClose, onDone }: { open: boole
   const session = useSession();
   /** 上一次登记、导入结果待确认：先在设备页上方处理，再导新的 */
   const pending = useErpPending(['device_create']);
+  const [allDevices, setAllDevices] = useState(true);
   const [file, setFile] = useState<LoadedTable | null>(null);
   /** 预览与算它时用的区域：导入时原样带回（摘要按它算） */
   const [preview, setPreview] = useState<{ result: DeviceSheetPreview; areas: Record<string, string> } | null>(null);
@@ -37,8 +38,11 @@ export function DeviceSheetImportDialog({ open, onClose, onDone }: { open: boole
     setError(null);
     setUncertain(false);
   };
-  useResetOnOpen(open, reset);
-  const body = (f: LoadedTable, areas: Record<string, string>): DeviceSheetFile => ({ fileName: f.fileName, csv: f.csv, xlsxBase64: f.xlsxBase64, areas });
+  useResetOnOpen(open, () => {
+    reset();
+    setAllDevices(true);
+  });
+  const body = (f: LoadedTable, areas: Record<string, string>): DeviceSheetFile => ({ fileName: f.fileName, csv: f.csv, xlsxBase64: f.xlsxBase64, areas, allDevices });
 
   const choose = async (f: File | undefined) => {
     reset();
@@ -82,7 +86,9 @@ export function DeviceSheetImportDialog({ open, onClose, onDone }: { open: boole
     : p.issues.length > 0
       ? '有问题要先改好（见上面）'
       : p.createCount === 0
-        ? '表里系统要连的设备都已经登记了'
+        ? allDevices
+          ? '本次没有新增设备。已删除的设备可在登记表底部恢复。'
+          : '表里系统要连的设备都已经登记了'
         : pending.length > 0
           ? '上一次登记或导入结果待确认：先在页面上方查回、按原内容重新提交或作废'
           : busy === 'preview'
@@ -109,7 +115,7 @@ export function DeviceSheetImportDialog({ open, onClose, onDone }: { open: boole
       toast({
         tone: 'success',
         title: r.replayed ? '这次导入之前已经登记过了' : `已按表格登记 ${r.created.length} 台设备`,
-        body: r.created.length ? `编号 ${r.created[0]} 起；IP、端口与所属终端到「设备登记表」里逐台填` : undefined,
+        body: '已打开设备登记表，可按编号或部门查找。',
       });
       onDone();
       onClose();
@@ -119,7 +125,6 @@ export function DeviceSheetImportDialog({ open, onClose, onDone }: { open: boole
       else setError(errorMessage(e));
       // 拒绝（预览以后设备登记变了）或没收到结果：都要重新预览再导
       setPreview(null);
-      onDone();
     } finally {
       setBusy(null);
     }
@@ -130,7 +135,7 @@ export function DeviceSheetImportDialog({ open, onClose, onDone }: { open: boole
       open={open}
       onClose={busy === 'apply' ? () => {} : onClose}
       title="按表格导入设备"
-      description="选门店的《电子设备统计表》，先预览、再导入。只登记系统要连的设备，已经登记的不重复登记。"
+      description="选择 Excel 或 CSV，核对部门、台数和设备编号后再登记。"
       width="max-w-3xl"
       footer={
         <>
@@ -163,12 +168,32 @@ export function DeviceSheetImportDialog({ open, onClose, onDone }: { open: boole
       }
     >
       <div className="space-y-3" data-testid="device-sheet-import">
-        <ul className="list-disc space-y-0.5 pl-5 text-[12.5px] leading-relaxed text-ink-3">
-          <li>表头要有「设备名称」与「台数」（或「型号」），品牌、型号、使用部门、备注有就读；一个部门一张工作表时按工作表名分部门，只有一张表时按「使用部门」列。</li>
-          <li>只登记小票机、标签机、读卡器、扫码盒、商米终端与打印服务器；电视、电脑、投影、手机这些系统不连，跳过（在 ERP「资产与易耗」登记）。备注写着「未到货」「未定」的也跳过，到货后再导。</li>
-          <li>每台都有编号：类型 + 区域 + 序号（如 PRN-SY-03 是收银的 3 号小票机），接着已有的往下编；表里的序号、用途、存放位置写进备注。一次最多登记 {MAX_DEVICE_SHEET_CREATE} 台。</li>
-          <li>同一区域、同一型号已经登记了几台，就算表里这几台已登记，只补差的：同一份表再导一次不会重复。导入以后 IP、端口、所属终端到「设备登记表」逐台填。</li>
-        </ul>
+        <div className="space-y-2 text-[13px]">
+          <label className="flex flex-wrap items-center gap-2 font-semibold">
+            导入范围
+            <Select
+              fullWidth={false}
+              className="max-w-full"
+              value={allDevices ? 'all' : 'connected'}
+              data-testid="device-scope"
+              disabled={busy !== null}
+              onChange={(e) => {
+                setAllDevices(e.target.value === 'all');
+                setPreview(null);
+                setError(null);
+              }}
+            >
+              <option value="all">全表逐台登记</option>
+              <option value="connected">仅登记系统要连接的设备</option>
+            </Select>
+          </label>
+          <p className="text-ink-2">
+            {allDevices
+              ? '按台数分配独立编号，原表序号仅用于对照。电视、电脑等只登记资料，未到货或未定的设备要确认后才启用。重导同一份表只补缺少的台数，手工登记的同型号设备不抵扣。'
+              : '只登记已到货的打印机、读卡器、扫码盒、终端和打印服务器。同区域同种类同型号的启用设备计入已有台数。'}
+          </p>
+          <p className="text-ink-3">表头须有设备名称和台数（或型号）。多张表按工作表名归属，单张表优先看使用部门。一次最多登记 {MAX_DEVICE_SHEET_CREATE} 台。</p>
+        </div>
         <label className="flex min-h-11 min-w-0 cursor-pointer items-center gap-3 rounded-md border border-dashed border-line-strong px-4 py-2 text-[13.5px] hover:border-ink-3">
           <FileUp className="size-5 shrink-0 text-ink-3" aria-hidden />
           <span className="min-w-0 truncate font-semibold">{file ? `${file.fileName}（${file.encoding}）` : busy === 'read' ? '读取中…' : '选择 Excel（.xlsx）或 CSV 文件'}</span>
@@ -200,7 +225,13 @@ export function DeviceSheetImportDialog({ open, onClose, onDone }: { open: boole
               <span>
                 登记 <b className="num">{p.createCount}</b> 台
               </span>
+              {allDevices && (
+                <span>
+                  表内 {p.rows.reduce((n, r) => n + r.quantity, 0)} 台 · 待确认 {p.rows.reduce((n, r) => n + (r.pending ? r.create.length : 0), 0)} 台
+                </span>
+              )}
               {p.registeredCount > 0 && <span className="text-ink-3">已登记 {p.registeredCount} 台、不重复</span>}
+              {p.rows.some((r) => r.backfill?.length) && <span>同步补齐 {p.rows.reduce((n, r) => n + (r.backfill?.length ?? 0), 0)} 台旧设备的部门、类别和来源，保留原编号及连接设置</span>}
               {p.skippedUnits > 0 && <span className="text-ink-3">跳过 {p.skippedUnits} 台</span>}
               {p.sheets.some((s) => !s.read) && (
                 <span className="text-ink-3">
@@ -279,24 +310,44 @@ export function DeviceSheetImportDialog({ open, onClose, onDone }: { open: boole
               <ul className="max-h-80 divide-y divide-line/70 overflow-y-auto overscroll-contain rounded-lg border border-line bg-card text-[13px]" data-testid="device-sheet-rows">
                 {p.rows.map((r) => (
                   <li key={`${r.sheet}-${r.row}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2" data-testid="device-sheet-row">
-                    <span className="num w-24 shrink-0 text-ink-3">
+                    <span className="num sm:w-24 shrink-0 text-ink-3">
                       {r.sheet ? `${r.sheet} ` : ''}第 {r.row} 行
                     </span>
                     {r.action === 'skip' ? <Badge tone="neutral">跳过</Badge> : r.create.length > 0 ? <Badge tone="pine">登记 {r.create.length} 台</Badge> : <Badge tone="lake">已登记</Badge>}
-                    <span className="min-w-0 flex-1">
+                    <span className="min-w-0 flex-1 basis-40">
                       <b>{r.name}</b>
                       <span className="text-ink-2">
-                        {r.kind ? ` · ${DEVICE_KIND_LABELS[r.kind]}` : ''}
+                        {r.only ? ' · 仅登记' : r.kind ? ` · ${DEVICE_KIND_LABELS[r.kind]}` : ''}
+                        {r.pending && ` · ${r.pending}`}
+                        {allDevices && ` · ${r.department}`}
+                        {r.userDepartment && r.userDepartment !== r.department && ` · 使用部门 ${r.userDepartment}`}
                         {[r.brand, r.model].filter(Boolean).length ? ` · ${[r.brand, r.model].filter(Boolean).join(' ')}` : ''} · {r.quantity} 台
                       </span>
                     </span>
                     {r.action === 'skip' ? (
-                      <span className="basis-full pl-[108px] text-[12px] text-ink-3">{r.skipReason}</span>
+                      <span className="basis-full sm:pl-[108px] text-[12px] text-ink-3">{r.skipReason}</span>
                     ) : (
-                      <span className="num basis-full pl-[108px] text-[12px] text-ink-3 [overflow-wrap:anywhere]">
-                        {r.create.length > 0 && `编号 ${r.create.map((c) => c.code).join('、')}`}
-                        {r.registered > 0 && `${r.create.length > 0 ? '；' : ''}${r.area}已登记 ${r.registered} 台、不重复`}
-                      </span>
+                      <div className="num basis-full sm:pl-[108px] text-[12px] text-ink-3 [overflow-wrap:anywhere]">
+                        {r.create.length > 0 &&
+                          (r.create.length > 5 ? (
+                            <details>
+                              <summary className="cursor-pointer">
+                                编号 {r.create[0]?.code} 至 {r.create.at(-1)?.code}（展开全部）
+                              </summary>
+                              {r.create.map((c) => c.code).join('、')}
+                            </details>
+                          ) : (
+                            `编号 ${r.create.map((c) => c.code).join('、')}`
+                          ))}
+                        {r.registered > 0 && `${r.create.length > 0 ? '；' : ''}${allDevices ? '原表' : r.area}已登记 ${r.registered} 台、不重复`}
+                        {!!r.coveredCodes?.length && (
+                          <details>
+                            <summary className="cursor-pointer">查看原编号</summary>
+                            {r.coveredCodes.join('、')}
+                            {r.backfill && <div>将补齐资料的原编号 {r.backfill.map((d) => d.code).join('、')}</div>}
+                          </details>
+                        )}
+                      </div>
                     )}
                   </li>
                 ))}

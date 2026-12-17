@@ -281,6 +281,8 @@ test.describe('设备', () => {
       .getByRole('dialog', { name: `修改设备 ${code}` })
       .getByTestId('device-toggle')
       .click();
+    await expect(row).toHaveCount(0);
+    await page.getByTestId('device-status-filter').selectOption('disabled');
     await expect(row).toContainText('已停用');
   });
 
@@ -308,6 +310,7 @@ test.describe('设备', () => {
     const dialog = page.getByRole('dialog', { name: '按表格导入设备' });
     await expect(dialog.getByTestId('device-sheet-apply')).toBeDisabled();
     await expect(dialog.getByTestId('device-sheet-why-not')).toHaveText('先选文件、预览');
+    await dialog.getByTestId('device-scope').selectOption('connected');
     await dialog.getByTestId('device-sheet-file').setInputFiles({ name: `设备统计-${run}.xlsx`, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: xlsx });
     await dialog.getByTestId('device-sheet-preview').click();
     await expect(dialog.getByTestId('device-sheet-state')).toHaveText('1 处要先改好');
@@ -330,12 +333,78 @@ test.describe('设备', () => {
     // 同一份表再导一次：都已经登记了，导入键灰着并写明为什么
     await page.goto('/admin/devices/import');
     await page.getByTestId('device-sheet-open').click();
+    await dialog.getByTestId('device-scope').selectOption('connected');
     await dialog.getByTestId('device-sheet-file').setInputFiles({ name: `设备统计-${run}.xlsx`, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: xlsx });
     await dialog.getByTestId('device-sheet-preview').click();
     await dialog.getByTestId(`device-sheet-area-${dept}`).selectOption('后厨');
     await expect(dialog.getByTestId('device-sheet-state')).toHaveText('都已经登记了');
     await expect(dialog.getByTestId('device-sheet-apply')).toBeDisabled();
     await expect(dialog.getByTestId('device-sheet-why-not')).toHaveText('表里系统要连的设备都已经登记了');
+  });
+
+  test('全表按台登记，编号查找、改归属、删除恢复和手动增补', async ({ page }, info) => {
+    test.skip(info.project.name !== '门店电脑', '写数据的只在门店电脑尺寸执行一次');
+    await login(page);
+    const dept = `前厅${run}`;
+    const model = `T-${run}`;
+    const file = {
+      name: '全表.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from(`设备名称,台数,使用部门,型号,存放位置,用途,备注\n电视,3,${dept},${model},大厅,轮播,\n电视,1,${dept},${model},二厅,,未到货`),
+    };
+    await page.goto('/admin/devices/import');
+    await page.getByTestId('device-sheet-open').click();
+    await expect(page.getByTestId('device-scope')).toHaveValue('all');
+    await page.getByTestId('device-sheet-file').setInputFiles(file);
+    await page.getByTestId('device-sheet-preview').click();
+    await expect(page.getByTestId('device-sheet-result')).toContainText('表内 4 台 · 待确认 1 台');
+    await page.getByTestId('device-sheet-apply').click();
+    await expect(page).toHaveURL(/\/admin\/devices$/);
+    await page.getByTestId('device-department-filter').selectOption(dept);
+    const rows = page.getByTestId('device-table').locator('tbody tr');
+    await expect(rows).toHaveCount(4);
+    const ids = await rows.evaluateAll((list) => list.map((el) => el.getAttribute('data-testid')!.slice('device-row-'.length)));
+    expect(new Set(ids).size).toBe(4);
+    const code = ids[0]!;
+    await expect(rows.last()).toContainText('未到货');
+    for (const [width, height] of [
+      [1920, 1080],
+      [1355, 903],
+      [360, 800],
+      [1280, 720],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await expect(page.getByTestId(`device-edit-${code}`)).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    }
+    await page.getByTestId('device-department-filter').selectOption('');
+    await page.getByTestId('device-search').fill(code);
+    await expect(rows).toHaveCount(1);
+    await page.getByTestId(`device-edit-${code}`).click();
+    await expect(page.getByTestId('device-source')).toContainText('第 1 台 / 共 3 台');
+    await page.getByTestId('device-department').fill('新部门');
+    await page.getByTestId('device-location').fill('机房');
+    await page.getByTestId('device-save').click();
+    await expect(rows.first()).toContainText('新部门');
+    await page.reload();
+    await page.getByTestId('device-search').fill(model);
+    await expect(rows).toHaveCount(4);
+    await expect(page.getByTestId(`device-row-${code}`)).toContainText('机房');
+    await expect(page.getByTestId(`device-row-${ids[1]}`)).toContainText('大厅');
+    await page.getByTestId(`device-remove-${code}`).click();
+    await page.getByTestId('device-confirm-change').click();
+    await expect(rows).toHaveCount(3);
+    await page.getByRole('button', { name: /已删除的设备/ }).click();
+    await page.getByTestId(`device-restore-${code}`).click();
+    await page.getByTestId('device-confirm-change').click();
+    await expect(rows).toHaveCount(4);
+    await page.getByTestId('device-new').click();
+    await page.getByTestId('device-kind').selectOption('only');
+    await page.getByTestId('device-code').fill(`EQ-M-${run}`);
+    await page.getByTestId('device-name').fill('会议投影');
+    await page.getByTestId('device-department').fill(dept);
+    await page.getByTestId('device-save').click();
+    await expect(page.getByTestId(`device-row-EQ-M-${run}`)).toContainText(dept);
   });
 
   test('设备页各尺寸不横向溢出', async ({ page }) => {

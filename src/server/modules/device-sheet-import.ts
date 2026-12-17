@@ -7,7 +7,7 @@
 //   · 查回（fences.ts 的 deviceOpRef）按 devices.client_key 找得到，作废接口也就认得这笔已经写了。
 // 加锁（docs/LOCKING.md 第 5 节「设备」）：操作编号的咨询锁 → 设备导入的咨询锁（与按采购清单导入同一把，导入之间串行）→
 // 在锁里读这家店的设备、照预览的同一套重算一遍，与页面带来的摘要对不上拒绝（IMPORT_CHANGED）→ 插入新设备。
-// 不改、不锁已有的设备（单台登记不拿导入锁：编号撞上了靠 (store_id, code) 唯一索引挡住，整份不写，请重新预览）。
+// 有补登时可一并补齐旧版缺失的登记资料。只锁明细里的旧记录，争用或版本变化就整份拒绝。
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -26,6 +26,8 @@ import { parse } from '../lib/validate';
 import { erpOpAbandoned } from './erp-ops';
 
 const FileFields = {
+  // 旧客户端未传时保留接入设备模式及原请求摘要。
+  allDevices: z.boolean().optional(),
   fileName: z.string('请选择文件').trim().min(1, '请选择文件').max(200, '文件名太长'),
   csv: z.string().max(1_000_000, '文件太大，请分批导入').optional(),
   xlsxBase64: z.string().max(2_800_000, '文件太大，请分批导入').optional(),
@@ -60,8 +62,8 @@ export async function planDeviceSheetImport(db: Db | Tx, f: PreviewInput): Promi
   }
   const total = sheets.reduce((n, s) => n + s.rows.length, 0);
   if (total > MAX_DEVICE_SHEET_ROWS) throw unprocessable('IMPORT_TOO_MANY', `一次最多读 ${MAX_DEVICE_SHEET_ROWS} 行，这份有 ${total} 行，请分成几份`);
-  const existing = await db<ExistingDevice[]>`SELECT code, kind, model, area, enabled FROM devices WHERE store_id = ${currentStoreId()} ORDER BY id`;
-  const plan = planDeviceSheet({ fileName: f.fileName, sheets: sheets.map((s) => ({ name: s.name, header: s.header, rows: s.rows })), existing, areas: f.areas });
+  const existing = await db<ExistingDevice[]>`SELECT code, name, kind, model, area, enabled, options, note, version FROM devices WHERE store_id = ${currentStoreId()} ORDER BY id`;
+  const plan = planDeviceSheet({ fileName: f.fileName, sheets: sheets.map((s) => ({ name: s.name, header: s.header, rows: s.rows })), existing, areas: f.areas, allDevices: f.allDevices });
   // 摘要：要登记的每一台（编号、名称、设置……）、跳过与已登记的、部门的区域与问题；页面带着它来导入
   const planHash = hashRequest({ departments: plan.departments, rows: plan.rows, issues: plan.issues });
   return { fileName: f.fileName, ...plan, planHash };
@@ -105,7 +107,23 @@ export async function applyDeviceSheet(deps: Deps, raw: unknown, ctx: OpContext)
       }
       if (plan.planHash !== f.planHash) throw conflict('IMPORT_CHANGED', '预览以后设备登记有变化（或换了文件、改了区域），请重新预览再导入');
       const devices = plan.rows.flatMap((r) => r.create);
-      if (devices.length === 0) throw unprocessable('IMPORT_NOTHING', '没有要登记的：表里系统要连的设备都已经登记了');
+      if (devices.length === 0) throw unprocessable('IMPORT_NOTHING', '没有要登记的，所选范围已全部登记');
+
+      const backfill = plan.rows.flatMap((r) => r.backfill ?? []);
+      if (backfill.length) {
+        // 批量锁不等待终端上报或人工编辑。少一行就整笔回滚，不会只补到一部分。
+        const changed = await tx`
+          WITH source AS (
+            SELECT * FROM jsonb_to_recordset(${tx.json(backfill as never)}::jsonb) AS s(code text, version int, registry jsonb)
+          ), matched AS (
+            SELECT d.id, s.registry FROM devices d JOIN source s ON d.code = s.code AND d.version = s.version
+            WHERE d.store_id = ${currentStoreId()} AND NOT (d.options ? 'registry') AND NOT (d.options ? 'archived')
+            ORDER BY d.id FOR UPDATE OF d SKIP LOCKED
+          )
+          UPDATE devices d SET options = jsonb_set(d.options, '{registry}', m.registry), version = d.version + 1, updated_at = now()
+          FROM matched m WHERE m.id = d.id AND d.store_id = ${currentStoreId()} RETURNING d.id`;
+        if (changed.length !== backfill.length) throw conflict('IMPORT_CHANGED', '旧设备正在使用或已修改，请重新预览后再补登');
+      }
 
       const values = devices.map((d, i) => ({
         code: d.code,
@@ -116,6 +134,7 @@ export async function applyDeviceSheet(deps: Deps, raw: unknown, ctx: OpContext)
         area: d.area,
         connection: d.connection,
         options: tx.json(d.options as never),
+        enabled: !d.options.registry?.pending,
         catalog_key: d.catalogKey,
         note: d.note,
         // 编号记在第一台上（查回、作废按它认）
@@ -123,7 +142,7 @@ export async function applyDeviceSheet(deps: Deps, raw: unknown, ctx: OpContext)
         created_by: ctx.actor.id,
       }));
       const inserted = await tx<{ id: number; clientKey: string | null }[]>`
-        INSERT INTO devices ${tx(values, 'code', 'name', 'kind', 'brand', 'model', 'area', 'connection', 'options', 'catalog_key', 'note', 'client_key', 'created_by')}
+        INSERT INTO devices ${tx(values, 'code', 'name', 'kind', 'brand', 'model', 'area', 'connection', 'options', 'enabled', 'catalog_key', 'note', 'client_key', 'created_by')}
         RETURNING id, client_key`;
       // 审计挂在带操作编号的那一台上（查回按 client_key 找到它，再找这条审计）
       const firstId = Number(inserted.find((r) => r.clientKey === f.clientKey)!.id);
@@ -135,12 +154,14 @@ export async function applyDeviceSheet(deps: Deps, raw: unknown, ctx: OpContext)
         targetType: 'device',
         targetId: firstId,
         detail: {
-          summary: `按表格登记设备（${f.fileName}）：${codes.length} 台（${list}）${plan.registeredCount ? `；已登记 ${plan.registeredCount} 台没重复登记` : ''}${plan.skippedUnits ? `；跳过 ${plan.skippedUnits} 台（系统不连的、未到货的）` : ''}`,
+          summary: `按表格登记设备（${f.fileName}）：${codes.length} 台（${list}）${plan.registeredCount ? `；已登记 ${plan.registeredCount} 台没重复登记` : ''}${plan.skippedUnits ? `；跳过 ${plan.skippedUnits} 台` : ''}`,
           fileName: f.fileName,
           clientKey: f.clientKey,
           requestHash,
           codes,
           areas: Object.fromEntries(plan.departments.map((d) => [d.name, d.area])),
+          allDevices: !!f.allDevices,
+          backfilledCodes: backfill.map((d) => d.code),
           registered: plan.registeredCount,
           skippedUnits: plan.skippedUnits,
         },
