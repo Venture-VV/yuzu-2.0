@@ -7,7 +7,7 @@
 - 前台下单流程要不要跟着调、能不能顺利下单，不顺的地方一起出方案；
 - 空间台账要不要同步调整。
 
-决定记在 `docs/PENDING_DECISIONS.md`「房间价格表」（JG1–JG44）。本文是设计稿，接着 `docs/ROOM_BILLING_1215.md`（第 1–4 批）往下做第 5 批，代码按第 9 节分批。
+决定记在 `docs/PENDING_DECISIONS.md`「房间价格表」（JG1–JG45）。本文是设计稿，接着 `docs/ROOM_BILLING_1215.md`（第 1–4 批）往下做第 5 批，代码按第 9 节分批。
 
 ## 1. 一句话
 
