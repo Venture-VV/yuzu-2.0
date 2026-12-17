@@ -16,7 +16,6 @@ import {
   isPageNode,
   pageNodesOf,
   readStudioPreviewView,
-  studioClockText,
   themeVars,
   upgradeStudioDoc,
   type StudioBlockNode,
@@ -260,47 +259,6 @@ export function StudioVersionMark({ version, tone }: { version: number | null; t
   return (
     <div className="em-en" style={{ ...box(0, 754, 1016), textAlign: 'right', fontSize: 7, lineHeight: '7px', color: tone, opacity: 0.35, pointerEvents: 'none' }} data-testid="emenu-studio-version">
       v{version}
-    </div>
-  );
-}
-
-/** 预览码打开的草稿：顶上一条提示（不能下单） */
-export function StudioPreviewBand({ preview, error, view }: { preview: EmenuLayout['preview']; error: string | null; view?: StudioPreviewView | null }): ReactNode {
-  const en = useLang() === 'en';
-  if (!preview && !error) return null;
-  const until = preview ? new Date(preview.expiresAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) : '';
-  // 预览条件（设计师 2026-12-17）：选了门店的几点、菜怎么显示，写在这一条里
-  const at = view && view.at !== null ? studioClockText(view.at) : null;
-  const how = !view
-    ? ''
-    : en
-      ? ` · ${at ? `store time ${at} · ` : ''}${view.dishes === 'all' ? 'every dish orderable' : 'dishes as at this time'}`
-      : ` · ${at ? `门店 ${at} · ` : ''}${view.dishes === 'all' ? '全部能点' : '照这个时间灰显'}`;
-  // 切到英文时这一条也是英文（8.4.x EE4：预览里看到的就是平板上的样子，不留中文）
-  const text = error
-    ? en
-      ? 'This preview code is wrong or has expired (valid for 30 minutes) — make a new one in the studio'
-      : error
-    : en
-      ? `Studio preview (code ${preview!.code}) · draft, ordering is off${how} · valid until ${until}`
-      : `工作台预览（码 ${preview!.code}）· 这是草稿，不能下单${how} · ${until} 前有效`;
-  return (
-    <div
-      style={{
-        ...box(0, 0, 1024, 22),
-        zIndex: 50,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 10,
-        background: error ? 'var(--em-error)' : 'var(--em-tan)',
-        color: 'var(--em-light)',
-        fontSize: 11,
-        pointerEvents: 'none',
-      }}
-      data-testid="emenu-studio-preview"
-    >
-      {text}
     </div>
   );
 }
