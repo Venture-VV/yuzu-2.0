@@ -18,6 +18,7 @@ import { dealAmountsOf, dealGroupViews, dealPlanOf, passAmountsOf } from '../gro
 import { memberDiscountPreview } from '../member-discounts';
 import { otaPrepaidHints } from '../ota';
 import { cashierRoomFees, loadRoomCenterRules } from '../room-center-fees';
+import { cashierStayDues } from '../rooms';
 import { roomOvernightOf } from '../room-overnight';
 import { loadSettings } from '../settings';
 import { withSpendQuota } from '../spend-quota';
@@ -80,7 +81,14 @@ export async function loadVisitRows(db: Db, ids: number[]): Promise<VisitRow[]> 
  * inTx：在调用方的事务里算（8.3.28 Codex 审查 a0def7b P1：锁牌外出不收钱时，锁住来访以后用同一个事务重算此刻应收，
  * 押金退了、单项打折撤了、门票跳了档都算进去）；这时不作废到期赠金（那要另开事务，余额与应收无关）
  */
-export async function previewCheckout(deps: Deps, visitIds: number[], at = new Date(), inTx?: Tx, opts: { massageGift?: boolean } = {}): Promise<CheckoutPreview> {
+export async function previewCheckout(
+  deps: Deps,
+  visitIds: number[],
+  at = new Date(),
+  inTx?: Tx,
+  /** roomCheckout（5e-4a，JG45）：收银台结账核对——还住着客房的按「退房并结账」算进要补的房费（买单不离场、团员离场不带） */
+  opts: { massageGift?: boolean; roomCheckout?: boolean } = {},
+): Promise<CheckoutPreview> {
   const ids = [...new Set(visitIds)];
   if (ids.length === 0) throw badRequest('请选择要结账的手牌');
   // 会员到期的赠金先作废，员工核对的余额与入账时一致
@@ -120,6 +128,10 @@ export async function previewCheckout(deps: Deps, visitIds: number[], at = new D
     );
     // 房费（福田店：只在收银台收）：与结账时同一个算法，按此刻算
     const roomFees = await cashierRoomFees(tx, ids, at);
+    // 5e-4a（JG45）：收银台「退房并结账」——门店打开「新房费计价」以后，还住着客房的按此刻退房要补的房费算（与前台退房、结账入账同一个算法）
+    const newRoomFee = opts.roomCheckout ? (await loadRoomCenterRules(tx)).newRoomFee.enabled : false;
+    const stayDues = newRoomFee ? await cashierStayDues(tx, deps, ids, at) : [];
+    const oneStep = stayDues.filter((d) => d.depositBalance === 0);
     // 店主 2026-12-15 需求 2：每笔房费（还没记上的、已经记在账单上的房费那一行）带上这间房客人的按摩合计与今日过夜标准，到了收银台可以免
     const feeLines = await tx<{ lineId: number; registrationId: number; spaceId: number }[]>`
       SELECT c.bill_line_id AS line_id, c.registration_id, r.space_id FROM room_fee_charges c JOIN room_registrations r ON r.id = c.registration_id
@@ -152,7 +164,8 @@ export async function previewCheckout(deps: Deps, visitIds: number[], at = new D
       const extension = r.memberId ? (extensions.get(Number(r.memberId)) ?? null) : null;
       const graceMinutes = rules.overtimeGraceMinutes + (extension?.minutes ?? 0);
       const fees = roomFees.filter((f) => f.visitId === Number(r.id));
-      const feeAmount = fees.reduce((n, f) => n + f.quote.amount, 0);
+      const stayFees = oneStep.filter((d) => d.visitId === Number(r.id)).map((d) => ({ stayId: d.stayId, stayNo: d.stayNo, roomNo: d.roomNo, amount: d.dueAmount }));
+      const feeAmount = fees.reduce((n, f) => n + f.quote.amount, 0) + stayFees.reduce((n, f) => n + f.amount, 0);
       const t = pickVisitTicket(pickCtx, r, ticketEnd(r, at), graceMinutes);
       return {
         visitId: r.id,
@@ -194,6 +207,7 @@ export async function previewCheckout(deps: Deps, visitIds: number[], at = new D
         extension,
         needsTicket: r.ticketTypeId === null,
         roomFees: fees.map((f) => ({ room: f.label, chargedMinutes: f.quote.chargedMinutes, amount: f.quote.amount, ...overnightOf.get(f.registrationId)! })),
+        ...(newRoomFee ? { stayFees } : {}),
         lineDiscount: lineDiscounts.byBill.get(Number(r.billId)) ?? 0,
         // 随票餐费（1206-07）结账时另记一行，算进这位客人的应收
         amount: r.linesAmount + (t?.amount ?? 0) + feeAmount,
@@ -280,7 +294,7 @@ export async function previewCheckout(deps: Deps, visitIds: number[], at = new D
         visitId: Number(v.visitId),
         billId: Number(v.billId),
         ticketNet: v.ticket ? v.ticket.amount - (v.ticket.discount?.discount ?? 0) - giftCutOf(gift, Number(v.visitId)) : 0,
-        roomFee: v.roomFees.reduce((n, f) => n + f.amount, 0),
+        roomFee: v.roomFees.reduce((n, f) => n + f.amount, 0) + (v.stayFees ?? []).reduce((n, f) => n + f.amount, 0),
         mealExtra: (v.ticket?.pick?.mealAmount ?? 0) + (v.ticket?.pick?.leisureAmount ?? 0),
         dealCovered: dealPlan.visits.get(Number(v.visitId))?.covered ?? [],
       })),
@@ -386,7 +400,13 @@ export async function previewCheckout(deps: Deps, visitIds: number[], at = new D
       pricedAt: at.toISOString(),
       sessions: await openSessionsOf(tx, ids),
       dishes: await unservedDishesOf(tx, ids),
-      rooms: await openRoomsOf(tx, ids),
+      // 5e-4a（JG45）：门店打开「新房费计价」以后才带能不能一步退房、要补多少；关着照旧（一字不变）
+      rooms: (await openRoomsOf(tx, ids)).map((r) => {
+        if (!newRoomFee) return r;
+        const d = stayDues.find((x) => x.stayId === Number(r.stayId));
+        const blocked = d && d.depositBalance > 0 ? '有押金：请先到前台退房（押金原路退回）' : null;
+        return { ...r, due: blocked || !d ? null : d.dueAmount, blocked };
+      }),
       usages: await openUsagesOf(tx, ids, at),
       otaPrepaid: await otaPrepaidHints(tx, ids),
     };

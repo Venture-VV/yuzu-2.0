@@ -164,6 +164,16 @@ export const CheckoutInput = z.object({
     .min(1)
     .max(30, '一次最多 30 张手牌买单不离场')
     .optional(),
+  /**
+   * 收银台「退房并结账」（5e-4a，JG45）：还住着客房的手牌一步退房、结账——每张入住单与收银员看到的要补房费（与前台退房同一个算法）。
+   * 门店「新房费计价」打开以后才能用；不带时照旧「请先退房」（不进请求摘要）
+   */
+  roomCheckouts: z
+    .array(z.object({ stayId: z.number().int().positive(), expectedDue: cents('要补的房费') }))
+    .min(1)
+    .max(30, '一次最多 30 间客房')
+    .refine((list) => new Set(list.map((r) => r.stayId)).size === list.length, '同一张入住单只能退一次')
+    .optional(),
   /** CX13：这次抵扣的押金 / 预付是别人付的、多出的当面退现金时，写一句退给了谁（记在审计与结账单备注上）。不带时不进请求摘要 */
   depositReturnNote: z.string().trim().min(2, '请写多出的预付退给了谁（至少 2 个字）').max(64, '最多 64 字').optional(),
   /**
