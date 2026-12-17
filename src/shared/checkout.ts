@@ -480,6 +480,8 @@ export interface CheckoutPreview {
      * 门店没打开「新房费计价」、有押金的不在这里（照旧先到前台退房）。升级前的服务端没有这一项
      */
     stayFees?: { stayId: number; stayNo: string; roomNo: string; amount: number }[];
+    /** 收银台「结束并结账」（5e-4a）：这位客人付费的、按价格表开的轰趴房结束要收的房费（已算进 amount）；升级前的服务端、开关关着没有这一项 */
+    usageFees?: { usageId: number; usageNo: string; spaceCode: string; amount: number }[];
     /** 这位客人账单上单项打折折掉的钱（8.2.1）；amount 照旧是原价算的。团队套餐抵掉的也算在这里（见 deal） */
     lineDiscount?: number;
     /**
@@ -572,7 +574,19 @@ export interface CheckoutPreview {
    * 开着的派对房等使用单：没设计费的结账后自动结束；设了计费的（v0.7.28，priced）要先「结束使用」挂房费才能结账，
    * minutes 是到此刻用了多久，estimate 是按此刻算的房费与开台费（结束时按结束那一刻再算）
    */
-  usages?: { usageId: number; usageNo: string; tagCode: string; spaceCode: string; spaceName: string; priced?: boolean; guest?: boolean; minutes?: number; estimate?: number | null }[];
+  usages?: {
+    usageId: number;
+    usageNo: string;
+    tagCode: string;
+    spaceCode: string;
+    spaceName: string;
+    priced?: boolean;
+    guest?: boolean;
+    minutes?: number;
+    estimate?: number | null;
+    /** 5e-4a：门店打开「新房费计价」以后，能在收银台一步「结束并结账」的（按价格表开的轰趴房）结束要收的房费（已算进付费那位的应收）；不能的为 null，开关关着没有这一项 */
+    due?: number | null;
+  }[];
 }
 
 /** 反结账退现金可以选的钱箱（v0.7.1，跨钱箱退款）：此刻当班的班次；original 原单收款的班次，mine 反结账人自己的班次 */

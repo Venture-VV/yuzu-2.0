@@ -44,6 +44,7 @@ import {
   type UsageRules,
 } from '@shared/usages';
 import { defaultTier, tierPrice } from '@shared/catalog';
+import { formatYuan } from '@shared/money';
 import { partyRoomFee, type PartyRoomPriceView } from '@shared/party-room-price';
 import { planQuoteText } from '@shared/room-price-plan';
 import { partyPlansOf, personPriceQuote, tierForMinutes, usagePriceQuote, type UsagePriceSnapshot } from './usage-price';
@@ -948,6 +949,122 @@ export async function closeUsagesOfVisits(tx: Tx, visitIds: number[], kind: 'che
     UPDATE space_usages SET status = 'closed', closed_at = greatest(opened_at, ${c.at}), closed_by = ${c.staffId}, close_kind = ${kind}
     WHERE id IN ${tx(rows.map((r) => r.id))}`;
   return rows.map((r) => r.usageNo);
+}
+
+// ───────────────────────── 收银台「结束并结账」（房间价格表 5e-4a） ─────────────────────────
+// 门店打开「新房费计价」以后、按价格表开的轰趴房（带价格快照、只卖套餐，不是按人按小时）：收银台一步结束使用、结账。
+// 结束要收的房费与「结束使用」同一个算法（usagePriceQuote），核对与结账都按结账这一刻算、算进付费那位的应收（与收银台算的房态房费一样
+// 不打会员折扣、不进券的抵扣，待确认）；入账在结账事务里结束使用单、挂房费。畅玩券免费的那几类（WQ5）、按人按小时、旧价目 / 业态计费的照旧先结束。
+
+/** 收银台结账核对：这几位客人能一步结束并结账的轰趴房、此刻结束要收的房费（只读，不加锁） */
+export interface CashierUsageDue {
+  usageId: number;
+  usageNo: string;
+  spaceCode: string;
+  visitId: number;
+  amount: number;
+}
+
+export async function cashierUsageDues(db: Db, visitIds: number[], at: Date): Promise<CashierUsageDue[]> {
+  if (visitIds.length === 0) return [];
+  const rows = await db<{ id: number; usageNo: string; visitId: number; spaceCode: string; businessType: string; openedAt: string; price: UsagePriceSnapshot; tierHours: number }[]>`
+    SELECT u.id, u.usage_no, u.visit_id, sp.code AS space_code, sp.business_type, u.opened_at, u.price, u.price_tier_hours AS tier_hours
+    FROM space_usages u JOIN spaces sp ON sp.id = u.space_id
+    WHERE u.status = 'open' AND u.visit_id IN ${db(visitIds)} AND u.store_id = ${currentStoreId()}
+      AND u.price IS NOT NULL AND u.price_tier_hours IS NOT NULL AND coalesce(u.price->'plan'->>'mode', '') <> 'person'
+      AND NOT EXISTS (SELECT 1 FROM space_usage_guests g WHERE g.usage_id = u.id)
+    ORDER BY u.id`;
+  if (rows.length === 0) return [];
+  const pass = await loadPlayPass(db);
+  const out: CashierUsageDue[] = [];
+  for (const r of rows) {
+    if (pass.active && pass.freeTypes.includes(r.businessType)) continue;
+    const q = await usagePriceQuote(db, { price: r.price, tierHours: Number(r.tierHours), openedAt: r.openedAt, spaceCode: r.spaceCode }, at);
+    if (typeof q === 'string') continue;
+    out.push({ usageId: Number(r.id), usageNo: r.usageNo, spaceCode: r.spaceCode, visitId: Number(r.visitId), amount: q.amount });
+  }
+  return out;
+}
+
+/** 收银员确认「结束并结账」的使用单与当时看到的房费 */
+export interface UsageCheckoutRequest {
+  usageId: number;
+  expectedFee: number;
+}
+
+/**
+ * 结账事务里、来访与账单锁好以后、算应收时：收银员确认的就是此刻能一步结束的那几张、房费与看到的一样（只读，使用单在入账时才锁）。
+ * 门店开关关着的拒绝（先「结束使用」）
+ */
+export async function planUsageCheckoutsTx(tx: Tx, a: { visitIds: number[]; requests: readonly UsageCheckoutRequest[]; at: Date }): Promise<CashierUsageDue[]> {
+  const on = (await loadRoomCenterRules(tx)).newRoomFee.enabled;
+  if (a.requests.length === 0 && !on) return [];
+  if (!on) throw unprocessable('USAGE_CHECKOUT_OFF', '收银台「结束并结账」要门店打开「新房费计价」以后才能用；请先「结束使用」把房费挂上，再结账');
+  const dues = new Map((await cashierUsageDues(tx, a.visitIds, a.at)).map((d) => [d.usageId, d]));
+  // 核对里已经算进应收、这次却没带上的（升级前的页面）：照旧拒，提示先结束使用（不然应收对不上报的是「金额变了」）
+  const asked = new Set(a.requests.map((r) => r.usageId));
+  const left = [...dues.values()].filter((d) => !asked.has(d.usageId));
+  if (left.length) {
+    throw conflict('USAGE_UNCHARGED', `${left.map((d) => d.spaceCode).join('、')} 还在使用：这类房间按时长收房费，请先「结束使用」把房费挂到手牌账单上，再结账`, {
+      usageIds: left.map((d) => d.usageId),
+    });
+  }
+  const plans: CashierUsageDue[] = [];
+  for (const r of a.requests) {
+    const d = dues.get(r.usageId);
+    if (!d) throw conflict('USAGE_CHANGED', '要一起结束的房间刚有变化（结束了、换了人或不能一步结束），请刷新后重新核对');
+    if (d.amount !== r.expectedFee) {
+      throw conflict('USAGE_FEE_CHANGED', `${d.spaceCode} 结束要收的房费刚刚变为 ${formatYuan(d.amount)}（可能刚升了一档），请核对后重新确认`, { usageId: d.usageId, amount: d.amount });
+    }
+    plans.push(d);
+  }
+  return plans;
+}
+
+/**
+ * 结账事务里、记收款之前（来访、账单已锁）：先结束这几位的登记单（与结账收尾同一个顺序：登记单在使用单之前），再按 id 升序锁使用单，
+ * 照「结束使用」挂房费、结束、客人离开那间房；锁住以后再算一次，与算进应收的不一样整笔拒绝
+ */
+export async function endUsagesAtCheckoutTx(
+  tx: Tx,
+  plans: readonly CashierUsageDue[],
+  a: { visitIds: number[]; billOf: (visitId: number) => number; at: Date; date: string; key: string; actor: { id: number }; ip?: string },
+): Promise<void> {
+  if (plans.length === 0) return;
+  await closeRegistrationsOfVisits(tx, a.visitIds, 'checkout', { at: a.at, staffId: a.actor.id });
+  for (const p of [...plans].sort((x, y) => x.usageId - y.usageId)) {
+    const u = await lockUsage(tx, p.usageId);
+    const [snap] = await tx<{ price: UsagePriceSnapshot; tierHours: number }[]>`SELECT price, price_tier_hours AS tier_hours FROM space_usages WHERE id = ${u.id}`;
+    const q = await usagePriceQuote(tx, { price: snap!.price, tierHours: Number(snap!.tierHours), openedAt: u.openedAt, spaceCode: u.spaceCode }, a.at);
+    if (typeof q === 'string' || q.amount !== p.amount || Number(u.visitId) !== p.visitId) {
+      throw conflict('USAGE_FEE_CHANGED', `${u.spaceCode} 的房费刚有变化，请刷新后重新核对`);
+    }
+    await tx`
+      UPDATE space_usages SET status = 'closed', closed_at = greatest(opened_at, ${a.at}), closed_by = ${a.actor.id}, close_kind = 'end'
+      WHERE id = ${u.id}`;
+    const fee = await chargePricedUsage(tx, {
+      usage: u,
+      billId: a.billOf(p.visitId),
+      // 结账里挂的：不再核对「结账锁单」（打单并锁单以后照样能结，锁在这笔结账里一并解开；Codex #808 P1）。单独「结束使用」照旧核对
+      visit: null,
+      at: a.at,
+      date: a.date,
+      key: a.key,
+      actor: a.actor,
+      price: snap!.price,
+      tierHours: Number(snap!.tierHours),
+    });
+    await leaveUsages(tx, [{ id: u.id, visitId: u.visitId, spaceId: u.spaceId }], { at: a.at, staffId: a.actor.id });
+    await writeAudit(tx, {
+      staffId: a.actor.id,
+      action: 'usage_end',
+      targetType: 'space_usage',
+      targetId: u.id,
+      detail: { usageNo: u.usageNo, space: u.spaceCode, minutes: fee.minutes, chargedMinutes: fee.chargedMinutes, fee: fee.amount, openFee: 0, priceTable: true, tiers: fee.tiers, atCheckout: true },
+      ip: a.ip,
+      businessDate: a.date,
+    });
+  }
 }
 
 /** 这几位客人开着的使用单（结账预览里提示「结账后自动结束」） */

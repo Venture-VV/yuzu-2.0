@@ -23,7 +23,7 @@ import { roomOvernightOf } from '../room-overnight';
 import { loadSettings } from '../settings';
 import { withSpendQuota } from '../spend-quota';
 import { memberTicketExtensions } from '../ticket-extensions';
-import { openUsagesOf } from '../usages';
+import { cashierUsageDues, openUsagesOf } from '../usages';
 import { assertNotReused } from './backfill';
 import { activeAdjustmentsOf } from './bill-adjustments';
 import { roundOffPlanOf, serviceFeePlanOf } from './checkout-charges';
@@ -132,6 +132,8 @@ export async function previewCheckout(
     const newRoomFee = opts.roomCheckout ? (await loadRoomCenterRules(tx)).newRoomFee.enabled : false;
     const stayDues = newRoomFee ? await cashierStayDues(tx, deps, ids, at) : [];
     const oneStep = stayDues.filter((d) => d.depositBalance === 0);
+    // 5e-4a：按价格表开的轰趴房「结束并结账」——结束要收的房费（与「结束使用」同一个算法）算进付费那位的应收
+    const usageDues = newRoomFee ? await cashierUsageDues(tx, ids, at) : [];
     // 店主 2026-12-15 需求 2：每笔房费（还没记上的、已经记在账单上的房费那一行）带上这间房客人的按摩合计与今日过夜标准，到了收银台可以免
     const feeLines = await tx<{ lineId: number; registrationId: number; spaceId: number }[]>`
       SELECT c.bill_line_id AS line_id, c.registration_id, r.space_id FROM room_fee_charges c JOIN room_registrations r ON r.id = c.registration_id
@@ -165,7 +167,8 @@ export async function previewCheckout(
       const graceMinutes = rules.overtimeGraceMinutes + (extension?.minutes ?? 0);
       const fees = roomFees.filter((f) => f.visitId === Number(r.id));
       const stayFees = oneStep.filter((d) => d.visitId === Number(r.id)).map((d) => ({ stayId: d.stayId, stayNo: d.stayNo, roomNo: d.roomNo, amount: d.dueAmount }));
-      const feeAmount = fees.reduce((n, f) => n + f.quote.amount, 0) + stayFees.reduce((n, f) => n + f.amount, 0);
+      const usageFees = usageDues.filter((d) => d.visitId === Number(r.id)).map((d) => ({ usageId: d.usageId, usageNo: d.usageNo, spaceCode: d.spaceCode, amount: d.amount }));
+      const feeAmount = fees.reduce((n, f) => n + f.quote.amount, 0) + stayFees.reduce((n, f) => n + f.amount, 0) + usageFees.reduce((n, f) => n + f.amount, 0);
       const t = pickVisitTicket(pickCtx, r, ticketEnd(r, at), graceMinutes);
       return {
         visitId: r.id,
@@ -207,7 +210,7 @@ export async function previewCheckout(
         extension,
         needsTicket: r.ticketTypeId === null,
         roomFees: fees.map((f) => ({ room: f.label, chargedMinutes: f.quote.chargedMinutes, amount: f.quote.amount, ...overnightOf.get(f.registrationId)! })),
-        ...(newRoomFee ? { stayFees } : {}),
+        ...(newRoomFee ? { stayFees, usageFees } : {}),
         lineDiscount: lineDiscounts.byBill.get(Number(r.billId)) ?? 0,
         // 随票餐费（1206-07）结账时另记一行，算进这位客人的应收
         amount: r.linesAmount + (t?.amount ?? 0) + feeAmount,
@@ -294,7 +297,7 @@ export async function previewCheckout(
         visitId: Number(v.visitId),
         billId: Number(v.billId),
         ticketNet: v.ticket ? v.ticket.amount - (v.ticket.discount?.discount ?? 0) - giftCutOf(gift, Number(v.visitId)) : 0,
-        roomFee: v.roomFees.reduce((n, f) => n + f.amount, 0) + (v.stayFees ?? []).reduce((n, f) => n + f.amount, 0),
+        roomFee: v.roomFees.reduce((n, f) => n + f.amount, 0) + (v.stayFees ?? []).reduce((n, f) => n + f.amount, 0) + (v.usageFees ?? []).reduce((n, f) => n + f.amount, 0),
         mealExtra: (v.ticket?.pick?.mealAmount ?? 0) + (v.ticket?.pick?.leisureAmount ?? 0),
         dealCovered: dealPlan.visits.get(Number(v.visitId))?.covered ?? [],
       })),
@@ -308,7 +311,9 @@ export async function previewCheckout(
     const ticketNet = new Map(visits.map((v) => [Number(v.visitId), v.ticket ? v.ticket.amount - (v.ticket.discount?.discount ?? 0) - giftCutOf(gift, Number(v.visitId)) : 0]));
     const dueNow = visitsOut.reduce((s, v) => s + v.amount, 0) - lineDiscounts.total - ticketDiscountTotal - dealCoveredTotal - giftTotal;
     // 团队套餐的成交价与保底差额不再用团购券（通用代金券）、整单打折（TD10）
-    const groupBuys = applyGroupBuys(holds, { lineNet, ticketNet, due: dueNow - dealAddTotal });
+    // 5e-4a（JG52 待确认）：一步退房、一步结束要挂的房费不进团购券的抵扣（通用团购券能抵的上限不含它们，与结账同一个口径，Codex #808 P1）
+    const oneStepTotal = visitsOut.reduce((n, v) => n + (v.stayFees ?? []).reduce((m, f) => m + f.amount, 0) + (v.usageFees ?? []).reduce((m, f) => m + f.amount, 0), 0);
+    const groupBuys = applyGroupBuys(holds, { lineNet, ticketNet, due: dueNow - dealAddTotal - oneStepTotal });
     // 打过折的门票、团购券抵掉的门票、团队套餐抵到的门票、按摩礼遇减过的门票（AY13）不再用券、次卡、会员折扣、抹零
     const couponTicket = (v: (typeof visits)[number]) =>
       v.ticket &&
@@ -408,7 +413,12 @@ export async function previewCheckout(
         const blocked = d && d.depositBalance > 0 ? '有押金：请先到前台退房（押金原路退回）' : null;
         return { ...r, due: blocked || !d ? null : d.dueAmount, blocked };
       }),
-      usages: await openUsagesOf(tx, ids, at),
+      // 5e-4a：门店打开「新房费计价」以后才带能不能一步结束、结束要收多少；关着照旧（一字不变）
+      usages: (await openUsagesOf(tx, ids, at)).map((u) => {
+        if (!newRoomFee || !u.priced || ('guest' in u && u.guest)) return u;
+        const d = usageDues.find((x) => x.usageId === Number(u.usageId));
+        return { ...u, due: d ? d.amount : null };
+      }),
       otaPrepaid: await otaPrepaidHints(tx, ids),
     };
   };
