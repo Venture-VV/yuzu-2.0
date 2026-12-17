@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { ISO_DATE } from '@shared/business-date';
 import { PRICE_TIERS, sortTiers, type PriceTier } from '@shared/catalog';
 import { DEFAULT_TECH_KINDS, MAX_TECH_KIND } from '@shared/technician-admin';
+import { MAX_SKILL_TAG, MAX_SKILL_TAGS, MAX_TECH_INTRO } from '@shared/technician-ranking';
 import { MAX_PREP_MINUTES, PREP_OVERDUE } from '@shared/clockroom';
 import {
   CALL_TYPES,
@@ -57,7 +58,7 @@ export async function loadTechnicianKinds(db: Db): Promise<string[]> {
 // skill_items（1206-04）：单独勾的项目，名字、分类取项目当前的；项目删了的自然不在
 const TECH_COLUMNS = (db: Db) => db`
   t.id, t.tech_no, t.name, t.gender, t.grade, t.skills, t.active, t.sort_order, t.note, t.is_synthetic, t.suspended_at, t.suspended_reason,
-  t.nickname, t.kind, t.hired_on, t.left_on, t.group_id, t.height_cm, t.weight_kg, t.star, t.listed,
+  t.nickname, t.kind, t.hired_on, t.left_on, t.group_id, t.height_cm, t.weight_kg, t.star, t.listed, t.intro, t.skill_tags, t.customer_visible,
   coalesce((SELECT json_agg(json_build_object('id', si.id, 'name', si.name, 'category', coalesce(nullif(si.category, ''), '其他')) ORDER BY si.sort_order, si.id)
             FROM service_items si WHERE si.id = ANY(t.skill_item_ids)), '[]'::json) AS skill_items`;
 
@@ -190,6 +191,14 @@ const TechnicianInput = z.object({
   heightCm: z.number('身高要写厘米数').int('身高写整数厘米').min(100, '身高在 100–230 厘米之间').max(230, '身高在 100–230 厘米之间').nullable().optional(),
   weightKg: z.number('体重要写公斤数').int('体重写整数公斤').min(30, '体重在 30–200 公斤之间').max(200, '体重在 30–200 公斤之间').nullable().optional(),
   star: z.number('星级要写数字').int('星级写整数').min(1, `星级在 1–${MAX_TECH_STAR} 之间`).max(MAX_TECH_STAR, `星级在 1–${MAX_TECH_STAR} 之间`).nullable().optional(),
+  // 技师板块第 5 批（迁移 708）：对客资料。不带的新建时为空 / 关、修改时不动
+  intro: z.string().trim().max(MAX_TECH_INTRO, `一句话简介最多 ${MAX_TECH_INTRO} 字`).optional(),
+  skillTags: z
+    .array(z.string().trim().min(1, '擅长标签不能为空').max(MAX_SKILL_TAG, `擅长标签每个最多 ${MAX_SKILL_TAG} 字`))
+    .max(MAX_SKILL_TAGS, `擅长标签最多 ${MAX_SKILL_TAGS} 个`)
+    .transform((list) => [...new Set(list)])
+    .optional(),
+  customerVisible: z.boolean().optional(),
 });
 
 /** 类型要在清单里（没设类型可以；清单里已经去掉、这位技师原来就是这一类的照旧留着） */
@@ -356,9 +365,10 @@ export function registerTechnicianRoutes(app: FastifyInstance, deps: Deps) {
         const skillItemIds = await skillItemIdsOf(tx, t.skills, t.skillItemIds ?? []);
         const [row] = await tx<{ id: number }[]>`
           INSERT INTO technicians (tech_no, name, gender, grade, skills, skill_item_ids, active, sort_order, note, created_by, nickname, kind, hired_on, phone,
-                                   height_cm, weight_kg, star, listed)
+                                   height_cm, weight_kg, star, listed, intro, skill_tags, customer_visible)
           VALUES (${t.techNo}, ${t.name}, ${t.gender}, ${t.grade}, ${t.skills}::text[], ${skillItemIds}::bigint[], ${t.active}, ${t.sortOrder}, ${t.note}, ${req.actor.id},
-                  ${t.nickname ?? ''}, ${t.kind ?? ''}, ${t.hiredOn ?? null}, ${t.phone ?? ''}, ${t.heightCm ?? null}, ${t.weightKg ?? null}, ${t.star ?? null}, ${t.listed ?? true})
+                  ${t.nickname ?? ''}, ${t.kind ?? ''}, ${t.hiredOn ?? null}, ${t.phone ?? ''}, ${t.heightCm ?? null}, ${t.weightKg ?? null}, ${t.star ?? null}, ${t.listed ?? true},
+                  ${t.intro ?? ''}, ${t.skillTags ?? []}::text[], ${t.customerVisible ?? false})
           RETURNING id`;
         await writeAudit(tx, {
           staffId: req.actor.id,
@@ -401,13 +411,19 @@ export function registerTechnicianRoutes(app: FastifyInstance, deps: Deps) {
         weightKg: t.weightKg === undefined ? before.weightKg : t.weightKg,
         star: t.star === undefined ? before.star : t.star,
       };
+      // 技师板块第 5 批：对客资料没带的不动
+      const facing = {
+        intro: t.intro ?? before.intro,
+        skillTags: t.skillTags ?? before.skillTags,
+        customerVisible: t.customerVisible ?? before.customerVisible,
+      };
       // 1206-04：单独勾的项目没带的不动（整类改了以后，落在整类里的那几项顺手去掉）
       const skillItemIds = await skillItemIdsOf(tx, t.skills, t.skillItemIds ?? before.skillItems.map((x) => x.id));
       await tx`
         UPDATE technicians SET name = ${t.name}, gender = ${t.gender}, grade = ${t.grade}, skills = ${t.skills}::text[], skill_item_ids = ${skillItemIds}::bigint[], active = ${t.active},
                sort_order = ${t.sortOrder}, note = ${t.note}, nickname = ${extra.nickname}, kind = ${extra.kind}, hired_on = ${extra.hiredOn},
                left_on = ${leftOn}, phone = ${profile.phone}, height_cm = ${profile.heightCm}, weight_kg = ${profile.weightKg}, star = ${profile.star},
-               listed = ${listed}, updated_at = now()
+               listed = ${listed}, intro = ${facing.intro}, skill_tags = ${facing.skillTags}::text[], customer_visible = ${facing.customerVisible}, updated_at = now()
         WHERE id = ${id}`;
       await writeAudit(tx, {
         staffId: req.actor.id,
@@ -433,8 +449,11 @@ export function registerTechnicianRoutes(app: FastifyInstance, deps: Deps) {
             heightCm: before.heightCm,
             weightKg: before.weightKg,
             star: before.star,
+            intro: before.intro,
+            skillTags: before.skillTags,
+            customerVisible: before.customerVisible,
           },
-          after: { ...t, ...extra, ...profile, skillItemIds, listed, phone: profile.phone ? maskPhone(profile.phone) : '' },
+          after: { ...t, ...extra, ...profile, ...facing, skillItemIds, listed, phone: profile.phone ? maskPhone(profile.phone) : '' },
           summary: `修改技师 ${describeTechnician({ ...t, listed, techNo: before.techNo })}`,
         },
         ip: req.ip,

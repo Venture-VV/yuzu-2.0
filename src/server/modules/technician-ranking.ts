@@ -1,148 +1,349 @@
-// 技师榜单（docs/TECH_RANKING.md，店主 2026-11-24《技师榜单模块需求说明》）第一批：数据接口与照片。
-//   · 榜单：与钟房、上钟轮播同一份数据（clockroomBoard），只读、不加锁、不写；状态在这里按钟房算好（TR2），页面不推算；
-//     不给客人姓名、手牌与房间（TR6）。人气值 = 近 30 天的点钟钟数（TR3）。
-//   · 照片：名册上挂一张（technicians.photo_id），按门店、按内容去重，只追加；换、去掉照片记审计「保存技师」。
+// 技师榜单（技师板块第 5 批，店主 2026-12-16，docs/TECH_1216.md 第 6、7 节；JF11–JF14、JF18、JF22、JF25，改了 TR1、TR3、TR8）。
+//   · 对客屏读的三张榜与「全部技师」、技师详情：只读、不加锁、不写；名次按今天之前的 N 个整营业日（门店时区）算，
+//     一天之内不跳；空闲、在忙按钟房实时算（与钟房同一份 clockroomBoard）。不给姓名、手机、客人、手牌与房间（TR6）。
+//   · 后台「对客屏 → 技师榜单」：口径存设置 technician_ranking（按店），缺照片、没开对客展示的名单。
+//   · 照片：名册上最多 3 张（photo_id 是第 1 张 / 封面，迁移 708 加了 photo2_id、photo3_id），按门店、按内容去重，只追加；
+//     换、去掉照片记审计「保存技师」。
 
 import type { FastifyInstance } from 'fastify';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { sortBoardTechnicians, techFilterOf, type BoardSession, type BoardTechnician } from '@shared/clockroom';
+import { techFilterOf, type BoardTechnician } from '@shared/clockroom';
 import { MAX_IMAGE_BYTES } from '@shared/requests';
+import { can } from '@shared/permissions';
+import { gradeLabel } from '@shared/technicians';
 import {
-  RANKING_PAGE_SIZE,
-  RANKING_POPULARITY_DAYS,
+  DEFAULT_TECHNICIAN_RANKING_RULES,
+  EMPTY_STATS,
+  hiredDaysOf,
+  isNewcomer,
+  MAX_PINNED_NEWCOMERS,
+  MAX_RANKING_WEIGHT,
+  photoUrlsOf,
+  RANKING_BOARD_SIZE_RANGE,
+  RANKING_MIN_CLOCKS_MAX,
+  RANKING_NEWCOMER_DAYS_RANGE,
+  RANKING_WINDOW_CHOICES,
+  rankBoards,
+  rankingWindow,
   technicianPhotoUrl,
-  type RankingNote,
-  type RankingService,
-  type RankingStatus,
-  type RankingTech,
-  type TechnicianRankingView,
+  TECH_PHOTO_SLOTS,
+  withRankingDefaults,
+  yearsInStoreOf,
+  type CustomerBoard,
+  type CustomerRankingView,
+  type CustomerTech,
+  type CustomerTechDetail,
+  type CustomerTechStatus,
+  type RankingCandidate,
+  type RankingStats,
+  type TechnicianRankingAdmin,
+  type TechnicianRankingRules,
+  type TechPhotoSlot,
 } from '@shared/technician-ranking';
 import type { Db, Sql } from '../db';
 import { guard, guardAny } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
 import type { Deps } from '../lib/context';
+import { ctxOf } from '../lib/context';
 import { badRequest, conflict, notFound, unprocessable } from '../lib/errors';
+import { saveRuleSetting } from '../lib/rule-settings';
+import { settingRow, type SettingSource } from '../lib/store-settings';
 import { idParam, parse } from '../lib/validate';
 import { currentStoreId } from '../lib/store-context';
 import { clockroomBoard } from './clockroom';
 import { cleanupQuarantinedAfterCommit, placeBufferBlob, readBlobBuffer, registerBlobObject, withBlobGcSharedLock } from './blobs';
 import { sniffImage } from './emenu/core';
 
-/** 钟房的状态 → 榜单的三种状态与小字（TR2） */
-export function rankingStatusOf(t: BoardTechnician): { status: RankingStatus; note: RankingNote } {
+export const RANKING_SETTING_KEY = 'technician_ranking';
+
+export async function loadRankingRules(db: SettingSource): Promise<TechnicianRankingRules> {
+  const row = await settingRow<Partial<TechnicianRankingRules>>(db, RANKING_SETTING_KEY);
+  return withRankingDefaults(row?.value);
+}
+
+const weight = z.number('权重要写数字').int('权重写 0–10 的整数').min(0, '权重写 0–10 的整数').max(MAX_RANKING_WEIGHT, '权重写 0–10 的整数');
+const RulesInput = z
+  .object({
+    windowDays: z.union(RANKING_WINDOW_CHOICES.map((n) => z.literal(n)) as [z.ZodLiteral<7>, z.ZodLiteral<14>, z.ZodLiteral<30>], '统计周期只有 7、14、30 天'),
+    newcomerDays: z
+      .number('新人天数要写数字')
+      .int('新人天数写整数')
+      .min(RANKING_NEWCOMER_DAYS_RANGE[0], `新人天数在 ${RANKING_NEWCOMER_DAYS_RANGE[0]}–${RANKING_NEWCOMER_DAYS_RANGE[1]} 天之间`)
+      .max(RANKING_NEWCOMER_DAYS_RANGE[1], `新人天数在 ${RANKING_NEWCOMER_DAYS_RANGE[0]}–${RANKING_NEWCOMER_DAYS_RANGE[1]} 天之间`),
+    pinnedNewcomers: z
+      .array(z.number().int().positive())
+      .max(MAX_PINNED_NEWCOMERS, `新人榜最多置顶 ${MAX_PINNED_NEWCOMERS} 位`)
+      .refine((l) => new Set(l).size === l.length, '置顶的技师重复了'),
+    weights: z.object({ designated: weight, call: weight, extension: weight }).strict(),
+    overallIncludesExtension: z.boolean(),
+    minClocks: z.number('上榜钟数要写数字').int('上榜钟数写整数').min(0, '上榜钟数不能为负').max(RANKING_MIN_CLOCKS_MAX, `上榜钟数最多 ${RANKING_MIN_CLOCKS_MAX}`),
+    boardSize: z
+      .number('每榜几位要写数字')
+      .int('每榜几位写整数')
+      .min(RANKING_BOARD_SIZE_RANGE[0], `每榜显示 ${RANKING_BOARD_SIZE_RANGE[0]}–${RANKING_BOARD_SIZE_RANGE[1]} 位`)
+      .max(RANKING_BOARD_SIZE_RANGE[1], `每榜显示 ${RANKING_BOARD_SIZE_RANGE[0]}–${RANKING_BOARD_SIZE_RANGE[1]} 位`),
+    display: z.object({ star: z.boolean(), status: z.boolean(), popularity: z.boolean(), overallClocks: z.boolean() }).strict(),
+  })
+  .strict();
+
+/**
+ * 统计周期内每位技师的钟数：已下钟的钟单（钟单的营业日在窗口里）挂的、没作废的明细；加钟单列，点钟、扩钟、轮钟不含加钟
+ * （与技师业绩报表同一个分法，technicians.ts technicianReport）
+ */
+async function statsOf(db: Db, from: string, to: string): Promise<Map<number, RankingStats>> {
+  const rows = await db<{ technicianId: number; designated: number; call: number; rotation: number; extension: number }[]>`
+    SELECT s.technician_id,
+           coalesce(sum(l.quantity) FILTER (WHERE NOT l.clock_extension AND l.call_type = 'designated'), 0)::int AS designated,
+           coalesce(sum(l.quantity) FILTER (WHERE NOT l.clock_extension AND l.call_type = 'call'), 0)::int AS call,
+           coalesce(sum(l.quantity) FILTER (WHERE NOT l.clock_extension AND l.call_type NOT IN ('designated', 'call')), 0)::int AS rotation,
+           coalesce(sum(l.quantity) FILTER (WHERE l.clock_extension), 0)::int AS extension
+    FROM technician_sessions s JOIN technicians t ON t.id = s.technician_id JOIN bill_lines l ON l.session_id = s.id
+    WHERE s.status = 'done' AND l.status = 'active' AND t.store_id = ${currentStoreId()}
+      AND s.business_date BETWEEN ${from}::date AND ${to}::date
+    GROUP BY 1`;
+  return new Map(rows.map((r) => [Number(r.technicianId), { designated: r.designated, call: r.call, rotation: r.rotation, extension: r.extension }]));
+}
+
+interface ProfileRow {
+  id: number;
+  techNo: string;
+  name: string;
+  nickname: string;
+  kind: string;
+  grade: string;
+  star: number | null;
+  hiredOn: string | null;
+  listed: boolean;
+  suspendedAt: string | null;
+  customerVisible: boolean;
+  intro: string;
+  skillTags: string[];
+  photoId: number | null;
+  photo2Id: number | null;
+  photo3Id: number | null;
+}
+
+/** 在职技师的对客资料，按名册顺序 */
+async function profilesOf(db: Db): Promise<ProfileRow[]> {
+  const rows = await db<ProfileRow[]>`
+    SELECT t.id, t.tech_no, t.name, t.nickname, t.kind, t.grade, t.star, to_char(t.hired_on, 'YYYY-MM-DD') AS hired_on, t.listed, t.suspended_at,
+           t.customer_visible, t.intro, t.skill_tags, t.photo_id, t.photo2_id, t.photo3_id
+    FROM technicians t
+    WHERE t.store_id = ${currentStoreId()} AND t.active
+    ORDER BY t.sort_order, (t.tech_no ~ '^[0-9]+$') DESC, length(t.tech_no), t.tech_no COLLATE "C", t.id`;
+  return rows.map((r) => ({
+    ...r,
+    id: Number(r.id),
+    photoId: r.photoId === null ? null : Number(r.photoId),
+    photo2Id: r.photo2Id === null ? null : Number(r.photo2Id),
+    photo3Id: r.photo3Id === null ? null : Number(r.photo3Id),
+  }));
+}
+const photosOf = (p: ProfileRow) => photoUrlsOf([p.photoId, p.photo2Id, p.photo3Id]);
+
+/**
+ * 钟房的状态 → 对客的三种（JF25）：在钟上、已派待上、暂离 = 在忙；上了牌没钟 = 空闲；休假、今天没上牌 = 今天休息；
+ * 停牌的不上对客屏（返回 null）。在钟上的给大约几分钟后空
+ */
+export function customerStatusOf(t: BoardTechnician | undefined, plannedEnd: number | null, now: number): { status: CustomerTechStatus; freeInMinutes: number | null } | null {
+  if (!t) return { status: 'rest', freeInMinutes: null };
   switch (techFilterOf(t)) {
-    case 'serving':
-      return { status: 'serving', note: null };
-    case 'waiting':
-      return { status: 'serving', note: 'waiting' };
-    case 'idle':
-      return { status: 'idle', note: null };
-    case 'rest':
-      return { status: 'idle', note: 'rest' };
-    case 'leave':
-      return { status: 'off', note: 'leave' };
     case 'suspended':
-      return { status: 'off', note: 'suspended' };
+      return null;
+    case 'serving':
+      return { status: 'busy', freeInMinutes: plannedEnd === null ? null : Math.max(0, Math.ceil((plannedEnd - now) / 60_000)) };
+    case 'waiting':
+    case 'rest':
+      return { status: 'busy', freeInMinutes: null };
+    case 'idle':
+    case 'brought':
+      return { status: 'idle', freeInMinutes: null };
     default:
-      return { status: 'off', note: null };
+      return { status: 'rest', freeInMinutes: null };
   }
 }
 
-function serviceOf(t: BoardTechnician, sessions: BoardSession[], now: number): RankingService | null {
-  if (!t.busy) return null;
-  const s = sessions.find((x) => x.id === t.busy!.sessionId);
-  if (!s) return null;
-  const started = s.status === 'serving' && s.startedAt ? new Date(s.startedAt).getTime() : null;
-  // 包房终端暂停计时（迁移 990）：看板的计划下钟已经顺延了暂停的时长
-  const end = started === null ? null : s.plannedEnd ? new Date(s.plannedEnd).getTime() : started + s.minutes * 60_000;
-  return {
-    sessionId: s.id,
-    itemName: s.itemName,
-    phase: started === null ? 'waiting' : 'serving',
-    startedAt: started === null ? null : s.startedAt,
-    minutes: s.minutes,
-    plannedEnd: end === null ? null : new Date(end).toISOString(),
-    elapsedSeconds: started === null ? null : Math.max(0, Math.floor((now - started) / 1000)),
-    remainingSeconds: end === null ? null : Math.max(0, Math.ceil((end - now) / 1000)),
-  };
+interface Computed {
+  serverTime: string;
+  businessDate: string;
+  refreshSeconds: number;
+  kindsDict: string[];
+  rules: TechnicianRankingRules;
+  window: { days: number; from: string; to: string };
+  profiles: ProfileRow[];
+  candidates: RankingCandidate[];
+  ranked: ReturnType<typeof rankBoards>;
 }
 
-/**
- * 人气值：近 N 个营业日（含今天）已下钟的钟单里，按点钟记的钟数。按钟单挂的账单明细算（没作废的），
- * 轮钟的钟单「加钟算点钟」时加的那几钟记在明细上是点钟，也算进去（钟单本身仍是轮钟）
- */
-async function popularityOf(db: Db, businessDate: string): Promise<Map<number, number>> {
-  const rows = await db<{ technicianId: number; clocks: number }[]>`
-    SELECT s.technician_id, sum(l.quantity)::int AS clocks
-    FROM technician_sessions s JOIN technicians t ON t.id = s.technician_id JOIN bill_lines l ON l.session_id = s.id
-    WHERE s.status = 'done' AND l.status = 'active' AND l.call_type = 'designated' AND t.store_id = ${currentStoreId()}
-      AND s.business_date > ${businessDate}::date - ${RANKING_POPULARITY_DAYS}::int AND s.business_date <= ${businessDate}::date
-    GROUP BY 1`;
-  return new Map(rows.map((r) => [Number(r.technicianId), r.clocks]));
-}
-
-export async function technicianRanking(db: Db, deps: Deps): Promise<TechnicianRankingView> {
+async function compute(db: Db, deps: Deps): Promise<Computed> {
   const board = await clockroomBoard(db, deps);
   const now = new Date(board.serverTime).getTime();
-  const photos = await db<{ id: number; photoId: number }[]>`
-    SELECT id, photo_id FROM technicians WHERE store_id = ${currentStoreId()} AND photo_id IS NOT NULL`;
-  const photoOf = new Map(photos.map((p) => [Number(p.id), Number(p.photoId)]));
-  const popularity = await popularityOf(db, board.businessDate);
-  // 在职的都列（TR4）；离职的只在手上还有没结束的钟时列（clockroomBoard 已经这样筛过）
-  const techs: RankingTech[] = sortBoardTechnicians(board.technicians, 'queue').map((t, i) => {
-    const { status, note } = rankingStatusOf(t);
+  const rules = await loadRankingRules(db);
+  const window = rankingWindow(board.businessDate, rules.windowDays);
+  const [profiles, stats] = await Promise.all([profilesOf(db), statsOf(db, window.from, window.to)]);
+  const onBoard = new Map(board.technicians.map((t) => [t.id, t]));
+  const sessionEnd = new Map(
+    board.sessions.map((s) => {
+      const started = s.status === 'serving' && s.startedAt ? new Date(s.startedAt).getTime() : null;
+      // 包房终端暂停计时（迁移 990）：看板的计划下钟已经顺延了暂停的时长
+      return [s.id, started === null ? null : s.plannedEnd ? new Date(s.plannedEnd).getTime() : started + s.minutes * 60_000] as const;
+    }),
+  );
+  const candidates: RankingCandidate[] = profiles.map((p, order) => {
+    const t = onBoard.get(p.id);
+    const st = customerStatusOf(t, t?.busy ? (sessionEnd.get(t.busy.sessionId) ?? null) : null, now);
+    const hiredDays = hiredDaysOf(p.hiredOn, board.businessDate);
     return {
-      id: t.id,
-      techNo: t.techNo,
-      name: t.nickname || t.name,
-      realName: t.name,
-      kind: t.kind,
-      photoUrl: technicianPhotoUrl(photoOf.get(t.id) ?? null),
-      status,
-      note,
-      popularity: popularity.get(t.id) ?? 0,
-      overallRank: i + 1,
-      service: status === 'serving' ? serviceOf(t, board.sessions, now) : null,
+      id: p.id,
+      techNo: p.techNo,
+      order,
+      hiredOn: p.hiredOn,
+      hiredDays,
+      // 上榜条件（docs/TECH_1216.md 第 6 节）：在职（profilesOf 只取在职的）、挂牌、今天没停牌、有照片、开了对客展示
+      eligible: st !== null && p.listed && p.suspendedAt === null && p.customerVisible && photosOf(p).length > 0,
+      status: st?.status ?? 'rest',
+      freeInMinutes: st?.freeInMinutes ?? null,
+      star: p.star,
+      stats: stats.get(p.id) ?? EMPTY_STATS,
     };
   });
-  // 工种标签：字典的顺序在前，名册里用着、字典里已经删掉的接在后面
-  const dict = board.kinds;
-  const extra = [...new Set(techs.map((t) => t.kind).filter((k) => k && !dict.includes(k)))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
   return {
     serverTime: board.serverTime,
     businessDate: board.businessDate,
     refreshSeconds: board.techRules.rankingRefreshSeconds,
-    pageSize: RANKING_PAGE_SIZE,
-    popularityDays: RANKING_POPULARITY_DAYS,
-    kinds: [...dict, ...extra],
-    techs,
-    counts: {
-      idle: techs.filter((t) => t.status === 'idle').length,
-      serving: techs.filter((t) => t.status === 'serving').length,
-      off: techs.filter((t) => t.status === 'off').length,
-    },
+    kindsDict: board.kinds,
+    rules,
+    window,
+    profiles,
+    candidates,
+    ranked: rankBoards(candidates, rules),
   };
+}
+
+function customerTech(c: Computed, p: ProfileRow): CustomerTech {
+  const cand = c.candidates.find((x) => x.id === p.id)!;
+  const d = c.rules.display;
+  return {
+    id: p.id,
+    techNo: p.techNo,
+    name: p.nickname || p.name,
+    kind: p.kind,
+    grade: p.grade,
+    gradeLabel: gradeLabel(p.grade as never),
+    star: d.star ? p.star : null,
+    photos: photosOf(p),
+    intro: p.intro,
+    skillTags: p.skillTags,
+    status: cand.status,
+    freeInMinutes: cand.freeInMinutes,
+    hiredDays: cand.hiredDays,
+    yearsInStore: yearsInStoreOf(p.hiredOn, c.businessDate),
+    popularity: d.popularity ? (c.ranked.popularity.get(p.id) ?? 0) : null,
+    clocks: d.overallClocks ? (c.ranked.clocks.get(p.id) ?? 0) : null,
+  };
+}
+
+/** 对客屏读的三张榜与全部技师（docs/TECH_1216.md 第 6 节；第 6 批座位屏用） */
+export async function customerRanking(db: Db, deps: Deps): Promise<CustomerRankingView> {
+  const c = await compute(db, deps);
+  const shown = new Set([...Object.values(c.ranked.boards).flatMap((b) => b.map((e) => e.techId)), ...c.ranked.all]);
+  const techs = c.profiles.filter((p) => shown.has(p.id)).map((p) => customerTech(c, p));
+  const used = new Set(techs.map((t) => t.kind).filter(Boolean));
+  const extra = [...used].filter((k) => !c.kindsDict.includes(k)).sort((a, b) => a.localeCompare(b, 'zh-CN'));
+  return {
+    serverTime: c.serverTime,
+    businessDate: c.businessDate,
+    window: c.window,
+    refreshSeconds: c.refreshSeconds,
+    display: c.rules.display,
+    newcomerDays: c.rules.newcomerDays,
+    kinds: [...c.kindsDict.filter((k) => used.has(k)), ...extra],
+    techs,
+    boards: c.ranked.boards,
+    all: c.ranked.all,
+  };
+}
+
+/** 技师详情：只给能上对客屏的（没开对客展示、没照片、停牌、离职的 404，与不存在一样） */
+export async function customerTechDetail(db: Db, deps: Deps, id: number): Promise<CustomerTechDetail> {
+  const c = await compute(db, deps);
+  const p = c.profiles.find((x) => x.id === id);
+  const cand = c.candidates.find((x) => x.id === id);
+  if (!p || !cand?.eligible) throw notFound('这位技师不在对客屏上');
+  const ranks = (Object.entries(c.ranked.boards) as [CustomerBoard, CustomerRankingView['boards'][CustomerBoard]][]).flatMap(([board, list]) =>
+    list.filter((e) => e.techId === id).map((e) => ({ board, rank: e.rank, pinned: e.pinned })),
+  );
+  return { serverTime: c.serverTime, businessDate: c.businessDate, window: c.window, display: c.rules.display, tech: customerTech(c, p), ranks };
+}
+
+/** 后台「对客屏 → 技师榜单」：口径与在职技师的上榜条件、钟数 */
+export async function rankingAdmin(db: Db, deps: Deps, can: { edit: boolean; roster: boolean }): Promise<TechnicianRankingAdmin> {
+  const c = await compute(db, deps);
+  const [meta] = await db<{ updatedAt: string; updatedBy: string | null }[]>`
+    SELECT s.updated_at, st.display_name AS updated_by FROM settings s LEFT JOIN staff st ON st.id = s.updated_by WHERE s.key = ${RANKING_SETTING_KEY}`;
+  return {
+    rules: c.rules,
+    defaults: DEFAULT_TECHNICIAN_RANKING_RULES,
+    updatedAt: meta ? new Date(meta.updatedAt).toISOString() : null,
+    updatedBy: meta?.updatedBy ?? null,
+    businessDate: c.businessDate,
+    window: c.window,
+    canEdit: can.edit,
+    canEditRoster: can.roster,
+    technicians: c.profiles.map((p) => {
+      const cand = c.candidates.find((x) => x.id === p.id)!;
+      return {
+        id: p.id,
+        techNo: p.techNo,
+        name: p.nickname ? `${p.nickname}（${p.name}）` : p.name,
+        kind: p.kind,
+        listed: p.listed,
+        suspended: p.suspendedAt !== null,
+        customerVisible: p.customerVisible,
+        photoCount: photosOf(p).length,
+        hiredOn: p.hiredOn,
+        hiredDays: cand.hiredDays,
+        newcomer: isNewcomer(cand.hiredDays, c.rules.newcomerDays),
+        clocks: c.ranked.clocks.get(p.id) ?? 0,
+        popularity: c.ranked.popularity.get(p.id) ?? 0,
+      };
+    }),
+  };
+}
+
+/** 置顶的只能是本店在职的技师（是不是新人不拦：过了新人期的自动不显示） */
+async function assertPinned(db: Db, ids: number[]) {
+  if (ids.length === 0) return;
+  const rows = await db<{ id: number }[]>`SELECT id FROM technicians WHERE store_id = ${currentStoreId()} AND active AND id IN ${db(ids)}`;
+  if (rows.length !== ids.length) throw badRequest('置顶的技师不在名册上或已离职，请刷新后重选', { field: 'pinnedNewcomers' });
 }
 
 // ───────────────────────── 照片 ─────────────────────────
 
 /** version：页面看到的照片版本号（名册里带着）；对不上说明别人刚改过，拒绝（没收到结果的原样重提也不会覆盖后来的修改） */
 const Version = z.number('缺少照片的版本号，请刷新页面').int().min(0);
+/** slot：第几张（1 是封面，迁移 708 起最多 3 张；不带是第 1 张，旧页面照旧能用） */
+const Slot = z.union(TECH_PHOTO_SLOTS.map((n) => z.literal(n)) as [z.ZodLiteral<1>, z.ZodLiteral<2>, z.ZodLiteral<3>], '照片只有第 1–3 张').default(1);
 const PhotoInput = z.union([
-  z.object({ remove: z.literal(true), version: Version }).strict(),
+  z.object({ remove: z.literal(true), version: Version, slot: Slot }).strict(),
   z
     .object({
       mime: z.enum(['image/jpeg', 'image/png', 'image/webp'], '只能上传 JPEG、PNG、WebP 图片'),
       data: z.string('照片内容为空').min(16, '照片内容为空').max(1_500_000, '照片太大'),
       version: Version,
+      slot: Slot,
     })
     .strict(),
 ]);
+const SLOT_COLUMN: Record<TechPhotoSlot, 'photo_id' | 'photo2_id' | 'photo3_id'> = { 1: 'photo_id', 2: 'photo2_id', 3: 'photo3_id' };
 
 export interface PhotoResult {
+  /** 这一张的地址 */
   photoUrl: string | null;
   photoVersion: number;
+  /** 三张的地址（按第 1、2、3 张，空的为 null） */
+  photoUrls: (string | null)[];
 }
 
 /**
@@ -165,10 +366,12 @@ export async function saveTechnicianPhoto(db: Sql, config: object, id: number, r
   const runTx = (conn: Sql, storage: 'db' | 'external' | null) =>
     conn.begin(async (tx) => {
       // 名册的写法：先锁技师那一行（docs/LOCKING.md「技师榜单」，持 blob_gc 共享锁之后）
-      const [before] = await tx<{ techNo: string; name: string; photoId: number | null; photoVersion: number }[]>`
-        SELECT tech_no, name, photo_id, photo_version FROM technicians WHERE id = ${id} AND store_id = ${currentStoreId()} FOR UPDATE`;
+      const [before] = await tx<{ techNo: string; name: string; photoId: number | null; photo2Id: number | null; photo3Id: number | null; photoVersion: number }[]>`
+        SELECT tech_no, name, photo_id, photo2_id, photo3_id, photo_version FROM technicians WHERE id = ${id} AND store_id = ${currentStoreId()} FOR UPDATE`;
       if (!before) throw notFound('技师不存在');
-      const prev = before.photoId === null ? null : Number(before.photoId);
+      const slots = [before.photoId, before.photo2Id, before.photo3Id].map((x) => (x === null ? null : Number(x)));
+      const prev = slots[input.slot - 1]!;
+      const urls = (list: (number | null)[]) => list.map((x) => technicianPhotoUrl(x));
       // 这次要的照片：同一家店同一张图只存一份
       let photoId: number | null = null;
       let insertedExternal = false;
@@ -195,7 +398,7 @@ export async function saveTechnicianPhoto(db: Sql, config: object, id: number, r
         }
       }
       const wantsNone = !image;
-      const current = { photoUrl: technicianPhotoUrl(prev), photoVersion: before.photoVersion };
+      const current = { photoUrl: technicianPhotoUrl(prev), photoVersion: before.photoVersion, photoUrls: urls(slots) };
       if (before.photoVersion !== input.version) {
         const replay = before.photoVersion === input.version + 1 && (wantsNone ? prev === null : photoId !== null && prev === photoId);
         if (replay) return { result: current, insertedExternal };
@@ -203,7 +406,8 @@ export async function saveTechnicianPhoto(db: Sql, config: object, id: number, r
       }
       if (prev === photoId) return { result: current, insertedExternal };
       const version = before.photoVersion + 1;
-      await tx`UPDATE technicians SET photo_id = ${photoId}, photo_version = ${version}, updated_at = now() WHERE id = ${id}`;
+      await tx`UPDATE technicians SET ${tx(SLOT_COLUMN[input.slot])} = ${photoId}, photo_version = ${version}, updated_at = now() WHERE id = ${id}`;
+      const after = slots.map((x, i) => (i === input.slot - 1 ? photoId : x));
       await writeAudit(tx, {
         staffId: actor.id,
         action: 'technician_saved',
@@ -211,13 +415,14 @@ export async function saveTechnicianPhoto(db: Sql, config: object, id: number, r
         targetId: id,
         detail: {
           name: before.name,
+          slot: input.slot,
           before: { photoId: prev },
           after: { photoId },
-          summary: `${photoId === null ? '去掉' : prev === null ? '上传' : '更换'}技师照片 ${before.techNo} ${before.name}`,
+          summary: `${photoId === null ? '去掉' : prev === null ? '上传' : '更换'}技师照片${input.slot === 1 ? '' : `（第 ${input.slot} 张）`} ${before.techNo} ${before.name}`,
         },
         ip,
       });
-      return { result: { photoUrl: technicianPhotoUrl(photoId), photoVersion: version }, insertedExternal };
+      return { result: { photoUrl: technicianPhotoUrl(photoId), photoVersion: version, photoUrls: urls(after) }, insertedExternal };
     });
 
   if (!image) {
@@ -252,9 +457,28 @@ export async function saveTechnicianPhoto(db: Sql, config: object, id: number, r
 
 export function registerTechnicianRankingRoutes(app: FastifyInstance, deps: Deps) {
   const { sql } = deps;
-  // 只读：维护名册、钟房、上钟轮播任一项权限都能看（TR1）
+  // 只读：维护名册、钟房、上钟轮播任一项权限都能看（沿用 TR1 的三项；对客屏的设备账号给「技师上钟轮播」就能读，第 6 批）
   const read = guardAny('technician.manage', 'technician.dispatch', 'technician.board');
-  app.get('/api/technician-ranking', { preHandler: read }, async () => technicianRanking(sql, deps));
+  app.get('/api/technician-ranking', { preHandler: read }, async () => customerRanking(sql, deps));
+  app.get('/api/technician-ranking/techs/:id', { preHandler: read }, async (req) => customerTechDetail(sql, deps, parse(idParam, req.params).id));
+  // 后台「对客屏 → 技师榜单」：维护名册、改门店规则的能看；改口径要「修改门店规则」（与技师规则一样）
+  app.get('/api/admin/technician-ranking', { preHandler: guardAny('settings.manage', 'technician.manage') }, async (req) =>
+    rankingAdmin(sql, deps, { edit: can(req.actor, 'settings.manage'), roster: can(req.actor, 'technician.manage') }),
+  );
+  app.put('/api/admin/technician-ranking', { preHandler: guard('settings.manage') }, async (req) => {
+    await saveRuleSetting(
+      sql,
+      RANKING_SETTING_KEY,
+      loadRankingRules,
+      async (before, tx) => {
+        const next = parse(RulesInput, { ...before, ...parse(RulesInput.partial(), req.body) });
+        await assertPinned(tx, next.pinnedNewcomers);
+        return next;
+      },
+      ctxOf(req),
+    );
+    return rankingAdmin(sql, deps, { edit: true, roster: can(req.actor, 'technician.manage') });
+  });
   // 照片的内容不会变（按内容去重、只追加）：浏览器长期缓存；只给本店的
   app.get('/api/technician-photos/:id', { preHandler: read }, async (req, reply) => {
     const { id } = parse(idParam, req.params);
