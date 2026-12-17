@@ -32,7 +32,7 @@ import { api, ApiError, errorMessage, UncertainError } from '../../lib/api';
 import { onTabSignal } from '../../lib/tabSignal';
 import { sendErpOp } from '../../lib/erpPending';
 import { useCan, useSession } from '../../lib/session';
-import { cn, formatDateTime, uuid } from '../../lib/utils';
+import { cn, formatDateTime, formatFullDateTime, uuid } from '../../lib/utils';
 import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { Dialog } from '../../components/Overlay';
 import { LoadFailed } from '../../components/LoadFailed';
@@ -1301,7 +1301,7 @@ function PublishDialog({
       title="发布"
       description={
         published
-          ? `${SHOWN_ON[surface].where}现在用的是第 ${published.version} 版（${published.publishedBy} ${new Date(published.publishedAt).toLocaleString('zh-CN')}）`
+          ? `${SHOWN_ON[surface].where}现在用的是第 ${published.version} 版（${published.publishedBy} ${formatFullDateTime(published.publishedAt)}）`
           : `${SHOWN_ON[surface].where}现在用的是内置的默认版面（还没发布过）`
       }
       onClose={onClose}
@@ -1456,7 +1456,7 @@ function VersionsDialog({
                 )}
                 {v.kind === 'rollback' && <span className="rounded bg-paper-2 px-1.5 text-[12px] text-ink-3">回到第 {v.rollbackOf} 版</span>}
                 <span className="ml-auto text-[12px] text-ink-3">
-                  {v.publishedBy} · {new Date(v.publishedAt).toLocaleString('zh-CN')}
+                  {v.publishedBy} · {formatFullDateTime(v.publishedAt)}
                 </span>
               </div>
               <div className="mt-0.5 text-[12.5px] text-ink-2">{v.note}</div>
