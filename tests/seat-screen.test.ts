@@ -2,7 +2,7 @@
 //   绑休息大厅床位（同一个终端号、设备钥匙）；照片墙只上有照片的、今天休息的灰显；项目只列能在床位上做的、价钱按等级；
 //   刷手牌只认芯片号；下单挂账 + 派点钟（钟单写床位、待上钟）；原样重提不重复记账、编号换内容拒绝；手牌已结账、同手牌第二单、
 //   技师刚被派走、今天休息的拒绝；断网后按编号查回；钟房 2 分钟内撤销（作废明细、取消钟单、记原因与经办人），过了时限拒绝。
-//   后台预览（#733）：店员看同一份照片墙与项目，设备账号进不来。
+//   后台预览（#733）：店员看同一份照片墙与项目，设备账号进不来；店里没有在用的休息大厅床位时不列项目。
 // 全部是合成数据。
 
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -157,6 +157,24 @@ test('后台预览座位屏（#733）', async ({ step }) => {
   await step('设备账号（座位屏、包房终端）进不了预览：只给维护名册、钟房派钟、上钟轮播的员工', async () => {
     expect((await call(seat, 'GET', '/api/seat-screen/preview')).status).toBe(403);
     expect((await call(seat, 'GET', `/api/seat-screen/preview/techs/${tech['01']}/items`)).status).toBe(403);
+  });
+  await step('店里没有在用的休息大厅床位：照片墙照常，项目一个不列；不在墙上的照样 404（#740 留下没测的分支）', async () => {
+    const before = (await call<SeatView>(ctx.clerk, 'GET', '/api/seat-screen/preview')).body;
+    await ctx.sql`UPDATE spaces SET active = false WHERE id = ${spaceId.L105!}`;
+    try {
+      const r = await call<SeatView>(ctx.clerk, 'GET', '/api/seat-screen/preview');
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body.bed).toEqual({ spaceId: 0, label: '' });
+      expect(r.body.techs.map((t) => [t.techNo, t.status])).toEqual(before.techs.map((t) => [t.techNo, t.status]));
+      expect(r.body.boards).toEqual(before.boards);
+      const items = await call<SeatItemsView>(ctx.clerk, 'GET', `/api/seat-screen/preview/techs/${tech['01']}/items`);
+      expect(items.status, JSON.stringify(items.body)).toBe(200);
+      expect(items.body).toEqual({ technicianId: tech['01'], items: [], roomOnly: 0 });
+      expect((await call(ctx.clerk, 'GET', `/api/seat-screen/preview/techs/${tech['03']}/items`)).status).toBe(404);
+    } finally {
+      await ctx.sql`UPDATE spaces SET active = true WHERE id = ${spaceId.L105!}`;
+    }
+    expect((await call<SeatView>(ctx.clerk, 'GET', '/api/seat-screen/preview')).body.bed).toEqual({ spaceId: spaceId.L105, label: 'L105' });
   });
 });
 
