@@ -15,7 +15,7 @@ import { HOUSEKEEPING_LABELS, HOUSEKEEPING_SOURCE_LABELS, MAX_HOUSEKEEPING_NOTE,
 import { MAX_USAGE_GUESTS, MAX_USAGE_NOTE, type UsageDetail } from '@shared/usages';
 import { normalizeTagCode } from '@shared/frontdesk';
 import { api, ApiError, UncertainError } from '../../lib/api';
-import { formatDateTime } from '../../lib/utils';
+import { formatDateTime, formatTime } from '../../lib/utils';
 import { useFrontdeskOp } from '../frontdesk/pending';
 import { roomUrl } from './roomQueries';
 import type { useAsk } from './deskKit';
@@ -126,7 +126,7 @@ export function useHotelOps(sel: Room | null, c: HotelCtx) {
     if (bookedSoon(r, c.now)) {
       const v = await c.kit.askFor({
         title: `${roomName(r)}一小时内有预订`,
-        prompt: `${r.booking!.guest} · ${new Date(r.booking!.startsAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}。现在给手牌 ${tag} 开单，注意别和预约的时间撞上`,
+        prompt: `${r.booking!.guest} · ${formatTime(r.booking!.startsAt)}。现在给手牌 ${tag} 开单，注意别和预约的时间撞上`,
         options: [{ label: '仍要现场开单', sub: '记进审计', value: 'yes' }],
       });
       if (v !== 'yes') return;
