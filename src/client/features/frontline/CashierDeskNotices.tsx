@@ -44,6 +44,9 @@ function NoticeList({ testId, tone, title, items, children }: { testId: string; 
 
 const Code = ({ children }: { children: ReactNode }) => <span className="num font-semibold">{children}</span>;
 
+/** 5e-4a（JG52 待确认）：轰趴房一步「结束并结账」的房费不打会员折扣、不进券和团购券的抵扣 */
+export const PARTY_ONE_STEP_HINT = '用团购券、会员折扣请先结束使用再结账';
+
 export function CashierDeskNotices({
   p,
   unstartedOk,
@@ -236,7 +239,14 @@ export function CashierDeskNotices({
                     <Code>{u.tagCode}</Code> · <Code>{u.spaceCode}</Code> {u.spaceName}
                     {u.minutes !== undefined ? `，已用 ${minutesText(u.minutes)}` : ''}
                     {usageOneStep(u) ? (
-                      <span data-testid={`checkout-usage-due-${u.spaceCode}`}>，结束收房费 {formatYuan(u.due!)}</span>
+                      <>
+                        <span data-testid={`checkout-usage-due-${u.spaceCode}`}>，结束收房费 {formatYuan(u.due!)}</span>
+                        {/* 5e-4a（JG52 待确认）：一步结束的房费不打会员折扣、不进券和团购券的抵扣 */}
+                        <span className="ml-1 font-semibold text-ember-deep" data-testid={`checkout-usage-coupon-hint-${u.spaceCode}`}>
+                          （{PARTY_ONE_STEP_HINT}
+                          {(p.storeCoupons ?? []).some((c) => c.usable) ? '；会员有能用的券' : ''}）
+                        </span>
+                      </>
                     ) : u.estimate != null ? (
                       `，房费约 ${formatYuan(u.estimate)}`
                     ) : (

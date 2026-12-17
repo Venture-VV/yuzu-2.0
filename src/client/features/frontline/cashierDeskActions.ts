@@ -1244,3 +1244,20 @@ export function useSeedPresets(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paying, p, due, s.reduce, s.coupons, s.perkCoupon, pay.rows.length]);
 }
+
+/**
+ * 5e-4a：结账请求里一步「退房并结账」（JG45）、「结束并结账」的部分——核对给了 due 的客房、轰趴房各带上看到的金额（服务端按此刻重算、对不上拒绝），
+ * 与待确认记录里的说明前缀
+ */
+export function oneStepCheckouts(p: CheckoutPreview): {
+  body: { roomCheckouts?: { stayId: number; expectedDue: number }[]; usageCheckouts?: { usageId: number; expectedFee: number }[] };
+  summary: string;
+} {
+  const roomCheckouts = (p.rooms ?? []).flatMap((r) => (r.due != null ? [{ stayId: r.stayId, expectedDue: r.due }] : []));
+  const usages = (p.usages ?? []).filter((u) => u.priced && u.due != null);
+  const usageCheckouts = usages.map((u) => ({ usageId: u.usageId, expectedFee: u.due! }));
+  return {
+    body: { ...(roomCheckouts.length ? { roomCheckouts } : {}), ...(usageCheckouts.length ? { usageCheckouts } : {}) },
+    summary: `${roomCheckouts.length ? `退房 ${roomCheckouts.length} 间并` : ''}${usages.length ? `结束 ${usages.map((u) => u.spaceCode).join('、')} 并` : ''}`,
+  };
+}
