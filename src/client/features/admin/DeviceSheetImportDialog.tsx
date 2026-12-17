@@ -231,6 +231,7 @@ export function DeviceSheetImportDialog({ open, onClose, onDone }: { open: boole
                 </span>
               )}
               {p.registeredCount > 0 && <span className="text-ink-3">已登记 {p.registeredCount} 台、不重复</span>}
+              {p.rows.some((r) => r.backfill?.length) && <span>同步补齐 {p.rows.reduce((n, r) => n + (r.backfill?.length ?? 0), 0)} 台旧设备的部门、类别和来源，保留原编号及连接设置</span>}
               {p.skippedUnits > 0 && <span className="text-ink-3">跳过 {p.skippedUnits} 台</span>}
               {p.sheets.some((s) => !s.read) && (
                 <span className="text-ink-3">
@@ -343,6 +344,7 @@ export function DeviceSheetImportDialog({ open, onClose, onDone }: { open: boole
                           <details>
                             <summary className="cursor-pointer">查看原编号</summary>
                             {r.coveredCodes.join('、')}
+                            {r.backfill && <div>将补齐资料的原编号 {r.backfill.map((d) => d.code).join('、')}</div>}
                           </details>
                         )}
                       </div>

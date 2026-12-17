@@ -278,6 +278,64 @@ test('按表格导入设备', async ({ step }) => {
   });
 });
 
+test('补导时按原编号补齐旧设备的使用部门，不覆盖已有资料', async ({ step }) => {
+  const file = {
+    fileName: '原始表.xlsx',
+    xlsxBase64: book([
+      ['娱乐部', [[1, '小票机', '票据打印', '', 'B-32', 3, '出单', '服务组', '柜台', '']]],
+      ['出品部', [[1, '电视', '大屏', '', 'S-11', 2, '展示', '后厨组', '后厨', '']]],
+    ]),
+  };
+  const full = { ...file, allDevices: true };
+  const before = await preview(file);
+  const originalKey = randomUUID();
+  const legacy = await apply(file, before.planHash, originalKey);
+  expect(legacy.body.created).toHaveLength(3);
+  const [first, second, third] = (await devices()).filter((d) => legacy.body.created.includes(d.code));
+  const old = async () => (await devices()).find((d) => d.id === first!.id)!;
+  const initial = await preview(full);
+  await step('有人调拨后旧预览作废，保留已手工维护的资料', async () => {
+    const edited = await api(ctx.app, ctx.owner, 'PUT', `/api/devices/${third!.id}`, {
+      ...third,
+      expectedVersion: third!.version,
+      registry: { department: '另一个部门', userDepartment: '手工指定', category: '自定', purpose: '', location: '', only: false },
+    });
+    expect(edited.status).toBe(200);
+    expect((await apply(full, initial.planHash)).status).toBe(409);
+    expect((await old()).options.registry).toBeUndefined();
+  });
+  const p = await preview(full);
+  await step('旧设备正被占用时整份回滚，连新增也不写', async () => {
+    expect(p.createCount).toBe(2);
+    expect(p.rows[0]!.backfill?.map((d) => d.code).sort()).toEqual([first!.code, second!.code].sort());
+    const conn = await ctx.sql.reserve();
+    try {
+      await conn.unsafe('BEGIN');
+      await conn`SELECT id FROM devices WHERE id = ${second!.id} FOR UPDATE`;
+      const busy = await apply(full, p.planHash);
+      expect([busy.status, code(busy)]).toEqual([409, 'IMPORT_CHANGED']);
+    } finally {
+      await conn.unsafe('ROLLBACK');
+      conn.release();
+    }
+    expect((await old()).options.registry).toBeUndefined();
+    expect((await preview(full)).createCount).toBe(2);
+  });
+  await step('只补登记字段，保留编号、设置和原操作编号，重提与重导均不会重复写', async () => {
+    const key = randomUUID();
+    const added = await apply(full, p.planHash, key);
+    expect(added.status, JSON.stringify(added.body)).toBe(200);
+    const d = await old();
+    expect(d).toMatchObject({ code: first!.code, name: first!.name, connection: first!.connection, options: first!.options, version: first!.version + 1 });
+    expect(d.options.registry).toMatchObject({ department: '娱乐部', userDepartment: '服务组', category: '票据打印', location: '柜台', source: { row: 3, quantity: 3 } });
+    expect((await devices()).find((v) => v.id === third!.id)?.options.registry?.userDepartment).toBe('手工指定');
+    expect((await apply(full, p.planHash, key)).body.replayed).toBe(true);
+    expect((await apply(file, before.planHash, originalKey)).body.replayed).toBe(true);
+    expect((await old()).version).toBe(d.version);
+    expect((await preview(full)).createCount).toBe(0);
+  });
+});
+
 test('全表逐台登记、调拨、确认到货与可恢复删除', async ({ step }) => {
   const file = {
     fileName: '一机一号.xlsx',

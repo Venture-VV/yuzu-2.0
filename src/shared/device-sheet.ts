@@ -204,6 +204,7 @@ export interface ExistingDevice {
   name?: string;
   note?: string;
   options?: DeviceOptions;
+  version?: number;
   code: string;
   kind: DeviceKind;
   model: string;
@@ -233,6 +234,8 @@ export interface DeviceSheetRow {
   pending?: string;
   only?: boolean;
   coveredCodes?: string[];
+  /** 补登新设备时，同时补全旧版缺失的原表资料，不改已有配置。 */
+  backfill?: { code: string; version: number; registry: DeviceRegistry }[];
   /** 表里写的设备名称 */
   name: string;
   quantity: number;
@@ -434,11 +437,13 @@ export function planDeviceSheet(input: { fileName: string; sheets: DeviceSheetIn
   // 旧版没有来源键，按原工作表、行、部门和接入型号核对，不拿另一部门的同型号抵扣。
   const legacyKey = (sheet: string, row: number, department: string, kind: DeviceKind, model: string) => JSON.stringify([sheet, row, department, kind, modelKey(model)]);
   const bySource = new Map<string, string[]>();
+  const legacy = new Map<string, ExistingDevice>();
   const have = new Map<string, number>();
   for (const e of input.existing) {
     const entry = registryOf(e);
     if (input.allDevices && entry?.source) {
       const src = entry.source;
+      if (!src.key && !e.options?.registry && !e.options?.archived) legacy.set(e.code, e);
       const key = src.key || legacyKey(src.sheet, src.row, src.department, e.kind, src.model);
       const codes = bySource.get(key) ?? [];
       codes.push(e.code);
@@ -475,7 +480,15 @@ export function planDeviceSheet(input: { fileName: string; sheets: DeviceSheetIn
       if (registry?.source) {
         const codes = bySource.get(registry.source.key)?.splice(0, r.quantity) ?? [];
         const older = bySource.get(legacyKey(r.sheet, r.row, r.department, hit.kind, hit.model));
-        if (!registry.only && older) codes.push(...older.splice(0, r.quantity - codes.length));
+        if (!registry.only && older) {
+          for (const code of older.splice(0, r.quantity - codes.length)) {
+            codes.push(code);
+            const old = legacy.get(code);
+            // 必须仍是原导入器生成的名称与来源，且未被手工维护过登记资料。
+            if (!old?.version || registry.pending || old.name?.replace(/ \d+$/, '') !== `${r.department} · ${r.name}`) continue;
+            (r.backfill ??= []).push({ code, version: old.version, registry: { ...registry, source: { ...registry.source, unit: codes.length } } });
+          }
+        }
         r.coveredCodes = codes;
         r.registered = codes.length;
       } else {
@@ -505,6 +518,8 @@ export function planDeviceSheet(input: { fileName: string; sheets: DeviceSheetIn
   }
 
   const createCount = rows.reduce((n, r) => n + r.create.length, 0);
+  // 操作编号挂在本次新增的第一台上。没有新增时预览和提交都不改旧记录。
+  if (!createCount) for (const r of rows) delete r.backfill;
   if (createCount > MAX_DEVICE_SHEET_CREATE) {
     issues.push({ sheet: '', row: 0, message: `一次最多登记 ${MAX_DEVICE_SHEET_CREATE} 台，这份要登记 ${createCount} 台：请分成几份导入` });
   }
