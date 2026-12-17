@@ -38,14 +38,6 @@ export async function techBoard(db: Db, deps: Deps): Promise<TechBoardView> {
         FROM technician_calls WHERE session_id IN ${db(sessionIds)} ORDER BY session_id, id DESC`
     : [];
   const callOf = new Map(callRows.map((c) => [Number(c.sessionId), c]));
-  // 技师第 2 批（候钟大屏倒计时）：手机端接单、起钟的截止，服务端派单、接单时记下的（clockroom-mobile-timeout.ts）
-  const mobileRows = sessionIds.length
-    ? await db<{ id: number; acceptDeadline: Date | null; startDeadline: Date | null }[]>`
-        SELECT id, mobile_accept_deadline AS accept_deadline, mobile_start_deadline AS start_deadline
-        FROM technician_sessions WHERE id IN ${db(sessionIds)} AND mobile_dispatch_status IS NOT NULL`
-    : [];
-  const mobileOf = new Map(mobileRows.map((m) => [Number(m.id), m]));
-  const iso = (d: Date | string | null | undefined) => (d ? new Date(d).toISOString() : null);
   const techs: TechBoardTech[] = board.technicians
     .flatMap((t) => {
       const status = techFilterOf(t);
@@ -80,7 +72,9 @@ export async function techBoard(db: Db, deps: Deps): Promise<TechBoardView> {
     calledAt: callOf.has(s.id) ? new Date(callOf.get(s.id)!.firstAt).toISOString() : s.createdAt,
     lastCalledAt: callOf.has(s.id) ? new Date(callOf.get(s.id)!.lastAt).toISOString() : s.createdAt,
     prepUntil: s.prepUntil ?? null,
-    mobile: s.mobileDispatchStatus ? { status: s.mobileDispatchStatus, acceptDeadline: iso(mobileOf.get(s.id)?.acceptDeadline), startDeadline: iso(mobileOf.get(s.id)?.startDeadline) } : null,
+    // 到房起算点、手机端接单与起钟截止：钟房看板同一份（服务端超时也按这几个算，技师板块收尾）
+    arriveFrom: s.arriveFrom ?? null,
+    mobile: s.mobileDispatchStatus ? { status: s.mobileDispatchStatus, acceptDeadline: s.mobileAcceptDeadline ?? null, startDeadline: s.mobileStartDeadline ?? null } : null,
   }));
   const latest = board.sessions.filter((s) => s.status === 'waiting' && callOf.has(s.id)).sort((a, b) => Number(callOf.get(b.id)!.lastId) - Number(callOf.get(a.id)!.lastId))[0];
   const lastCall = latest ? callOf.get(latest.id)! : null;

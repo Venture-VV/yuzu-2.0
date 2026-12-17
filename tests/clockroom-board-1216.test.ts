@@ -237,3 +237,51 @@ test('看板的叫号到房时限与服务端起钟超时同一个口径（JF5�
     expect((await limits()).arriveMinutes).toBe(on.rules.callLateMinutes);
   });
 });
+
+test('到房的起算点与服务端同一个：接着前一钟派的从前一钟下钟算，重叫过的从重叫算（技师板块收尾）', async ({ step }) => {
+  type S = { id: number; technicianId: number; status: string; createdAt: string; arriveFrom: string | null; mobileAcceptDeadline: string | null; mobileStartDeadline: string | null };
+  const sessions = async () => ((await api(ctx.app, ctx.clerk, 'GET', '/api/clockroom')).body as { sessions: S[] }).sessions;
+  const dispatchAccept = (on: boolean) => api(ctx.app, ctx.owner, 'PUT', '/api/admin/tech-mobile/settings', { enabled: true, dispatchAcceptEnabled: on });
+  let next!: S;
+  await step('21 号还在钟上时再派一张（待上钟）：没开占屏接钟的店照派钟起算（叫号超时统计），手机端截止为空', async () => {
+    const v = await enter();
+    const r = await api(ctx.app, ctx.clerk, 'POST', '/api/clockroom/dispatch', {
+      clientKey: randomUUID(),
+      visitId: v,
+      itemId: foot,
+      quantity: 1,
+      technicianId: tech['21'],
+      callType: 'designated',
+      startNow: false,
+      expectedTotal: 12800,
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    next = (await sessions()).find((s) => s.technicianId === tech['21'] && s.status === 'waiting')!;
+    expect(next.arriveFrom).toBe(next.createdAt);
+    expect(next).toMatchObject({ mobileAcceptDeadline: null, mobileStartDeadline: null });
+    expect((await sessions()).find((s) => s.technicianId === tech['21'] && s.status === 'serving')!.arriveFrom).toBeNull();
+  });
+  await step('开了占屏接钟：前一钟下钟以后从下钟那一刻起算（同服务端起钟超时）；关回去又照派钟', async () => {
+    // 合成数据：把这张待上钟的派钟时刻往前挪 5 分钟，前一钟下钟一定在它之后
+    await ctx.sql`UPDATE technician_sessions SET created_at = created_at - interval '5 minutes' WHERE id = ${next.id}`;
+    const serving = (await sessions()).find((s) => s.technicianId === tech['21'] && s.status === 'serving')!;
+    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/sessions/${serving.id}/finish`)).status).toBe(200);
+    const [done] = await ctx.sql<{ endedAt: Date }[]>`SELECT ended_at FROM technician_sessions WHERE id = ${serving.id}`;
+    expect((await dispatchAccept(true)).status).toBe(200);
+    const on = (await sessions()).find((s) => s.id === next.id)!;
+    expect(on.arriveFrom).toBe(new Date(done!.endedAt).toISOString());
+    expect(Date.parse(on.arriveFrom!) - Date.parse(on.createdAt)).toBeGreaterThanOrEqual(5 * 60_000 - 1000);
+    expect((await dispatchAccept(false)).status).toBe(200);
+    const off = (await sessions()).find((s) => s.id === next.id)!;
+    expect(off.arriveFrom).toBe(off.createdAt);
+  });
+  await step('重叫过的从最后一次叫号起算（开了占屏接钟）', async () => {
+    const at = new Date(Date.now() + 60_000);
+    await ctx.sql`
+      INSERT INTO technician_calls (technician_id, session_id, kind, text, business_date, staff_id, created_at)
+      VALUES (${tech['21']!}, ${next.id}, 'manual', '合成重叫', current_date, ${ctx.clerkId}, ${at})`;
+    expect((await dispatchAccept(true)).status).toBe(200);
+    expect((await sessions()).find((s) => s.id === next.id)!.arriveFrom).toBe(at.toISOString());
+    expect((await dispatchAccept(false)).status).toBe(200);
+  });
+});

@@ -1225,6 +1225,7 @@ export async function clockroomBoard(db: Db, deps: Deps): Promise<ClockroomBoard
       spaceCode: string | null;
       spaceName: string | null;
       pausedSeconds: number;
+      calledFrom: string | null;
     })[]
   >`
     SELECT s.id, s.session_no, s.technician_id, t.tech_no, t.name AS tech_name, s.visit_id, h.code AS tag_code, v.zone,
@@ -1232,7 +1233,11 @@ export async function clockroomBoard(db: Db, deps: Deps): Promise<ClockroomBoard
            s.space_id, s.space_version, coalesce(sp.bed_no, sp.code) AS space_code, sp.display_name AS space_name,
            EXISTS (SELECT 1 FROM technician_session_changes c WHERE c.session_id = s.id OR c.new_session_id = s.id) AS changed,
            (s.tag_check AND s.tag_checked_at IS NULL) AS needs_tag_check, s.prep_until, s.prep_late, s.paused_at, s.paused_seconds,
-           s.mobile_dispatch_status, s.mobile_accepted_at, s.mobile_start_overdue_at
+           s.mobile_dispatch_status, s.mobile_accepted_at, s.mobile_start_overdue_at, s.mobile_accept_deadline, s.mobile_start_deadline,
+           -- 「叫号 → 到房」的起算点：派钟、重叫、手上前一钟下钟里最晚的（与 clockroom-mobile-timeout.ts 的起钟超时同一个式子）
+           CASE WHEN s.status = 'waiting' THEN greatest(s.created_at,
+             (SELECT max(c.created_at) FROM technician_calls c WHERE c.session_id = s.id),
+             (SELECT max(o.ended_at) FROM technician_sessions o WHERE o.technician_id = s.technician_id AND o.id <> s.id AND o.ended_at > s.created_at)) END AS called_from
     FROM technician_sessions s JOIN technicians t ON t.id = s.technician_id JOIN visits v ON v.id = s.visit_id
     JOIN hand_tags h ON h.id = v.tag_id JOIN service_items i ON i.id = s.item_id LEFT JOIN members m ON m.id = v.member_id
     LEFT JOIN spaces sp ON sp.id = s.space_id
@@ -1296,7 +1301,7 @@ export async function clockroomBoard(db: Db, deps: Deps): Promise<ClockroomBoard
     rules,
     techRules,
     technicians: extra.technicians,
-    sessions: sessions.map(({ memberName, guestLabel, spaceId, spaceCode, spaceName, pausedSeconds, ...s }) => ({
+    sessions: sessions.map(({ memberName, guestLabel, spaceId, spaceCode, spaceName, pausedSeconds, calledFrom, ...s }) => ({
       ...s,
       space: spaceId !== null ? { id: spaceId, code: spaceCode!, displayName: spaceName! } : null,
       createdAt: new Date(s.createdAt).toISOString(),
@@ -1307,6 +1312,10 @@ export async function clockroomBoard(db: Db, deps: Deps): Promise<ClockroomBoard
       pausedAt: s.pausedAt ? new Date(s.pausedAt).toISOString() : null,
       mobileAcceptedAt: s.mobileAcceptedAt ? new Date(s.mobileAcceptedAt).toISOString() : null,
       mobileStartOverdueAt: s.mobileStartOverdueAt ? new Date(s.mobileStartOverdueAt).toISOString() : null,
+      mobileAcceptDeadline: s.mobileAcceptDeadline ? new Date(s.mobileAcceptDeadline).toISOString() : null,
+      mobileStartDeadline: s.mobileStartDeadline ? new Date(s.mobileStartDeadline).toISOString() : null,
+      // 开了「开房派单占屏接钟」的照服务端起钟超时的起算点；没开的照叫号超时统计（从派钟起算）
+      arriveFrom: s.status === 'waiting' ? new Date(extra.arriveFromLatest && calledFrom ? calledFrom : s.createdAt).toISOString() : null,
       guest: memberName ?? (guestLabel || `${ZONE_LABELS[s.zone].title}散客`),
     })),
     pending: pending.map(({ memberName, guestLabel, ...p }) => ({ ...p, guest: memberName ?? (guestLabel || `${ZONE_LABELS[p.zone].title}散客`) })),

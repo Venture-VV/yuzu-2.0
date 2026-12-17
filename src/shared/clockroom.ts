@@ -426,6 +426,15 @@ export interface BoardSession {
   mobileDispatchStatus?: 'pending' | 'accepted' | 'expired' | null;
   mobileAcceptedAt?: string | null;
   mobileStartOverdueAt?: string | null;
+  /** 手机端派单时记下的接单截止、接单时记下的起钟截止（服务端的超时按这两个算；看板、候钟大屏也照它倒数） */
+  mobileAcceptDeadline?: string | null;
+  mobileStartDeadline?: string | null;
+  /**
+   * 没开手机端的「叫号 → 到房」从哪一刻起算（与服务端同一个起算点，看板、候钟大屏照它倒数）：
+   * 店里开了「开房派单占屏接钟」的 = 派钟、重叫、这位技师手上前一钟下钟里最晚的（服务端起钟超时，clockroom-mobile-timeout.ts）；
+   * 没开的 = 派钟（叫号超时统计，technician-timeouts.ts）。上钟了的为 null；老服务端没给的照派钟
+   */
+  arriveFrom?: string | null;
 }
 
 /**

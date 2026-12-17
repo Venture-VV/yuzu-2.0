@@ -74,11 +74,13 @@ export interface PrepLook {
 /**
  * 准备中的倒计时（docs/TECH_1216.md 第 3.2 节，JF4、JF5）：手机端派单的先「待接单」（派单起 5 分钟，剩 1 分钟标橙），
  * 接了再「待起钟」（接单起 10 分钟，剩 2 分钟标橙）；泡池准备期的按准备截止；没开手机端的按「叫号 → 到房」的时限：
- * 看板带的 arriveMinutes（与服务端起钟超时同一个口径，JF5），老服务端没给的照叫号超时；从派钟起算（重叫、前一钟下钟不另起算，起钟超时以服务端标红为准）。
+ * 看板带的 arriveMinutes（与服务端起钟超时同一个口径，JF5），老服务端没给的照叫号超时；从服务端给的 arriveFrom 起算（重叫过、接着前一钟派的从更晚的那一刻，
+ * 与服务端起钟超时同一个起算点），手机端的接单、起钟截止照服务端记下的。
  * 不是待上钟的为 null。时限由调用的地方照后台「钟房提醒」传进来
  */
 export function prepLook(
-  s: Pick<BoardSession, 'status' | 'createdAt'> & Partial<Pick<BoardSession, 'prepUntil' | 'mobileDispatchStatus' | 'mobileAcceptedAt'>>,
+  s: Pick<BoardSession, 'status' | 'createdAt'> &
+    Partial<Pick<BoardSession, 'prepUntil' | 'mobileDispatchStatus' | 'mobileAcceptedAt' | 'mobileAcceptDeadline' | 'mobileStartDeadline' | 'arriveFrom'>>,
   rules: Pick<ClockroomRules, 'callLateMinutes'>,
   now: number,
   limits: { acceptMinutes: number; startMinutes: number; acceptWarnMinutes?: number; startWarnMinutes?: number; arriveMinutes?: number } = {
@@ -100,17 +102,19 @@ export function prepLook(
   } else if (s.mobileDispatchStatus === 'pending' || s.mobileDispatchStatus === 'expired') {
     stage = 'accept';
     from = created;
-    deadline = created + limits.acceptMinutes * MINUTE;
+    // 服务端派单时记下的接单截止（后台改了时限不影响已经派出去的）；老服务端没给的照派钟 + 时限
+    deadline = s.mobileAcceptDeadline ? Date.parse(s.mobileAcceptDeadline) : created + limits.acceptMinutes * MINUTE;
     warn = limits.acceptWarnMinutes ?? ACCEPT_WARN_MINUTES;
   } else if (s.mobileDispatchStatus === 'accepted' && s.mobileAcceptedAt) {
     stage = 'start';
     from = Date.parse(s.mobileAcceptedAt);
-    deadline = from + limits.startMinutes * MINUTE;
+    deadline = s.mobileStartDeadline ? Date.parse(s.mobileStartDeadline) : from + limits.startMinutes * MINUTE;
     warn = limits.startWarnMinutes ?? START_WARN_MINUTES;
   } else {
     stage = 'arrive';
-    from = created;
-    deadline = created + (limits.arriveMinutes ?? rules.callLateMinutes) * MINUTE;
+    // 与服务端同一个起算点（重叫过、接着前一钟派的从更晚的那一刻算）；老服务端没给的照派钟
+    from = s.arriveFrom ? Date.parse(s.arriveFrom) : created;
+    deadline = from + (limits.arriveMinutes ?? rules.callLateMinutes) * MINUTE;
     warn = limits.startWarnMinutes ?? START_WARN_MINUTES;
   }
   const left = deadline - now;

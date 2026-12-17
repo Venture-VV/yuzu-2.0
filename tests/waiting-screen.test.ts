@@ -63,6 +63,8 @@ test('倒计时：在哪一步、什么颜色', async ({ step }) => {
     expect(prepClockOf(session({ mobile: { status: 'accepted', acceptDeadline: null, startDeadline: at(10 * MIN) } }), T0, arrive5).deadline).toBe(T0 + 10 * MIN * 1000);
     // 重叫过的从最后一次叫号重新算（同服务端，主线会话 12-17 定）
     expect(prepClockOf(session({ calledAt: at(0), lastCalledAt: at(4 * MIN) }), T0).deadline).toBe(T0 + 14 * MIN * 1000);
+    // 服务端给了起算点的照它（接着前一钟派的从前一钟下钟算，与钟房看板、起钟超时同一个，技师板块收尾）
+    expect(prepClockOf(session({ calledAt: at(0), lastCalledAt: at(0), arriveFrom: at(7 * MIN) }), T0, arrive5).deadline).toBe(T0 + 12 * MIN * 1000);
   });
   await step('倒计时的字', () => {
     expect(countdownText(252_000)).toBe('4:12');
