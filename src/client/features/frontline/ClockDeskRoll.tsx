@@ -6,8 +6,15 @@
  * 「结果」一列照服务端同一套规则（rollResult）提前写出来：停牌中、在已批准的休假里的不动，标黄。
  * 键盘：↑ ↓ 选人，← → 改这一位记的，PageUp / PageDown 换班次，回车两次确认；也可以点「确认」按钮。
  * 提交走「结果待确认」（technician_state，名单上的每位技师都认这一笔），服务端在技师队列锁里按那一刻的状态再算一遍。
+ *
+ * 技师板块第 1 批（docs/TECH_1216.md 第 3.5 节）：两个页签并成一个「点到」，左栏上班（应到、已到、请假、未到，已到的写迟到几分）、
+ * 右栏下班（应下、在钟上、白板）同时摆出来；Shift + ← → 换栏，默认停在离现在最近的那一边。整班下班的记录写出那一刻打白板的人。
+ * 迟到只记录不扣钱（JF9）。
  */
 import { useState } from 'react';
+import type { ClockroomBoard } from '@shared/clockroom';
+import { isWhiteboard, lateMinutesOf } from '@shared/clockroom-board';
+import { minuteOfDay } from '@shared/business-date';
 import { useQuery } from '@tanstack/react-query';
 import {
   ROLL_MARK_LABELS,
@@ -30,7 +37,7 @@ import { matchesQuery, normalizeQuery } from '@shared/pinyin-initials';
 import { shiftTimeText } from '@shared/technician-admin';
 import { api } from '../../lib/api';
 import { storeMinuteOfDay } from '../../lib/storeTime';
-import { cn, formatTime } from '../../lib/utils';
+import { cn, displayTimeZone, formatTime } from '../../lib/utils';
 import { DataTable, type DataColumn } from '../../components/DataTable';
 import { useToast } from '../../components/Toast';
 import { Button, Kbd, Notice } from '../../components/ui';
@@ -177,7 +184,134 @@ export function useShiftRoll(o: { mode: RollMode | null; text: string; staffName
   };
 }
 
-export function ShiftRollPanel({ roll, onResolved }: { roll: ReturnType<typeof useShiftRoll>; onResolved: () => void }) {
+/** 点到页签：左右两栏各一套点到（各自的班次、名单、回车确认、结果待确认），键盘只管正在点的那一栏 */
+export function useRollDesk(o: { open: boolean; text: string; staffName: string; onDone: (title: string, body: string) => void }) {
+  const on = useShiftRoll({ mode: o.open ? 'on' : null, text: o.text, staffName: o.staffName, onDone: o.onDone });
+  const off = useShiftRoll({ mode: o.open ? 'off' : null, text: o.text, staffName: o.staffName, onDone: o.onDone });
+  const [side, setSide] = useState<RollMode | null>(null);
+  const nowMinute = storeMinuteOfDay();
+  const near = (r: typeof on, m: RollMode) => (r.shift ? gap(m === 'on' ? r.shift.shift.startMinute : r.shift.shift.endMinute, nowMinute) : 1440);
+  const active: RollMode = side ?? (near(off, 'off') < near(on, 'on') ? 'off' : 'on');
+  const cur = active === 'on' ? on : off;
+  const pickSide = (m: RollMode) => {
+    if (side === null) setSide(active);
+    if (m === active) return;
+    on.disarm();
+    off.disarm();
+    setSide(m);
+  };
+  /** 开始点了就钉住这一栏，不随钟点自己换过去 */
+  const pin = () => {
+    if (side === null) setSide(active);
+  };
+  return {
+    mode: o.open ? active : null,
+    on,
+    off,
+    active,
+    pickSide,
+    armed: cur.armed,
+    disarm: cur.disarm,
+    enter: () => {
+      pin();
+      return cur.enter();
+    },
+    refetch: () => {
+      void on.q.refetch();
+      void off.q.refetch();
+    },
+    /** 页签里的方向键；Shift + ← → 换栏，其余交给正在点的那一栏 */
+    onKey: (e: KeyboardEvent) => {
+      if (!o.open) return false;
+      if (e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        pickSide(e.key === 'ArrowLeft' ? 'on' : 'off');
+        return true;
+      }
+      const done = cur.onKey(e);
+      if (done) pin();
+      return done;
+    },
+  };
+}
+
+type Count = [string, number];
+/** 左栏：应到、已到（在牌上或暂离）、请假（记了休假或有休假单）、未到 */
+function onCounts(rows: RollRow[]): Count[] {
+  const here = rows.filter((r) => r.state === 'on' || r.state === 'rest').length;
+  const leave = rows.filter((r) => r.state !== 'on' && r.state !== 'rest' && (r.state === 'leave' || r.approvedLeave)).length;
+  return [
+    ['应到', rows.length],
+    ['已到', here],
+    ['请假', leave],
+    ['未到', rows.length - here - leave],
+  ];
+}
+/** 右栏：应下（还在牌上的）、在钟上（下钟后自动下牌）、白板 */
+function offCounts(rows: RollRow[], white: Set<number>): Count[] {
+  return [
+    ['应下', rows.filter((r) => r.state === 'on' || r.state === 'rest').length],
+    ['在钟上', rows.filter((r) => r.busy).length],
+    ['白板', rows.filter((r) => white.has(r.technicianId)).length],
+  ];
+}
+
+export function RollDesk({ desk, board, now, onResolved }: { desk: ReturnType<typeof useRollDesk>; board: ClockroomBoard | undefined; now: number; onResolved: () => void }) {
+  const techs = board?.technicians ?? [];
+  const serverMs = board ? Date.parse(board.serverTime) : now;
+  const white = new Set(techs.filter((t) => isWhiteboard(t, serverMs, now, board?.alerts?.whiteboardHours)).map((t) => t.id));
+  const signedAt = new Map(techs.map((t) => [t.id, t.signedInAt ?? null]));
+  const start = desk.on.shift?.shift.startMinute;
+  const lateOf = (r: RollRow) => {
+    const at = signedAt.get(r.technicianId);
+    if (!at || start == null || (r.state !== 'on' && r.state !== 'rest')) return null;
+    const late = lateMinutesOf(minuteOfDay(new Date(at), displayTimeZone()), start);
+    return late > 0 ? `迟到 ${late} 分` : null;
+  };
+  const cols = [
+    { mode: 'on' as const, roll: desk.on, counts: onCounts(desk.on.shift?.rows ?? []), note: lateOf },
+    { mode: 'off' as const, roll: desk.off, counts: offCounts(desk.off.shift?.rows ?? [], white), note: (r: RollRow) => (white.has(r.technicianId) ? '白板' : null) },
+  ];
+  return (
+    <div className="flex min-h-0 flex-1 flex-col divide-y divide-line 2xl:flex-row 2xl:divide-x 2xl:divide-y-0" data-testid="roll-desk">
+      {cols.map((c) => (
+        <section
+          key={c.mode}
+          aria-label={c.mode === 'on' ? '上班点到' : '下班点到'}
+          onClickCapture={() => desk.pickSide(c.mode)}
+          className={cn('flex min-h-0 min-w-0 flex-1 flex-col', desk.active === c.mode ? 'bg-paper' : 'bg-paper-2/60')}
+          data-testid={`roll-col-${c.mode}`}
+          data-active={desk.active === c.mode}
+        >
+          <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-4 py-2">
+            <h3 className="text-[14px] font-bold">
+              {c.mode === 'on' ? '上班' : '下班'}
+              {c.roll.shift && <span className="font-semibold text-ink-2"> · {c.roll.shift.shift.name}</span>}
+            </h3>
+            <span className="flex flex-wrap gap-x-2.5 text-[12.5px] text-ink-2" data-testid={`roll-counts-${c.mode}`}>
+              {c.counts.map(([k, v]) => (
+                <span key={k}>
+                  {k} <b className={cn('num', k === '未到' && v > 0 ? 'text-ember-deep' : k === '白板' && v > 0 ? 'text-yuzu-deep' : 'text-ink')}>{v}</b>
+                </span>
+              ))}
+            </span>
+            <span className="ml-auto text-[12px] text-ink-3">
+              {desk.active === c.mode ? (
+                <b className="text-pine">正在点</b>
+              ) : (
+                <>
+                  <Kbd>Shift</Kbd> + <Kbd>{c.mode === 'on' ? '←' : '→'}</Kbd> 换到这一栏
+                </>
+              )}
+            </span>
+          </header>
+          <ShiftRollPanel roll={c.roll} onResolved={onResolved} note={c.note} />
+        </section>
+      ))}
+    </div>
+  );
+}
+
+export function ShiftRollPanel({ roll, onResolved, note }: { roll: ReturnType<typeof useShiftRoll>; onResolved: () => void; note?: (r: RollRow) => string | null }) {
   const { mode, view, shift } = roll;
   if (!mode) return null;
   if (roll.q.isError && !view) {
@@ -213,6 +347,7 @@ export function ShiftRollPanel({ roll, onResolved }: { roll: ReturnType<typeof u
           r.approvedLeave ? '有休假单' : '',
           r.offAfterSession ? '下钟后下牌' : '',
           r.overtime ? '加班' : '',
+          note?.(r) ?? '',
         ]
           .filter(Boolean)
           .join(' · '),
@@ -324,6 +459,11 @@ export function ShiftRollPanel({ roll, onResolved }: { roll: ReturnType<typeof u
                     .map((l) => `${l.techNo} 号${RESULT_SHORT[l.result]}`)
                     .join('、') || '都本来就是，没动'}
                 </span>
+                {!!x.whiteboard?.length && (
+                  <span className="block font-semibold text-yuzu-deep" data-testid="roll-record-white">
+                    白板 {x.whiteboard.length} 位：{x.whiteboard.join('、')}
+                  </span>
+                )}
               </li>
             ))}
           </ul>

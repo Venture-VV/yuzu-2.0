@@ -107,6 +107,21 @@ describe('准备中的倒计时（JF4、JF5）', () => {
     expect(prepLook(s({ prepUntil: new Date(T0 + 10 * MIN).toISOString() }), rules, T0 + 2 * MIN)).toMatchObject({ stage: 'prep', tone: 'ok' });
     expect(prepLook(s({ status: 'serving' }), rules, T0)).toBeNull();
   });
+
+  it('时限与提前提醒照后台「钟房提醒」（第 3 批）：接单 8 分钟剩 3 分钟标橙', () => {
+    const limits = { acceptMinutes: 8, startMinutes: 15, acceptWarnMinutes: 3, startWarnMinutes: 4 };
+    expect(prepLook(s({ mobileDispatchStatus: 'pending' }), rules, T0 + 4.5 * MIN, limits)).toMatchObject({ stage: 'accept', tone: 'ok' });
+    expect(prepLook(s({ mobileDispatchStatus: 'pending' }), rules, T0 + 5.5 * MIN, limits)?.tone).toBe('soon');
+    expect(prepLook(s({ mobileDispatchStatus: 'pending' }), rules, T0 + 9 * MIN, limits)?.tone).toBe('over');
+  });
+
+  it('没开手机端的叫号到房照看板给的 arriveMinutes（与服务端起钟超时同一个口径，JF5）；没给的照叫号超时', () => {
+    const limits = { acceptMinutes: 5, startMinutes: 10, arriveMinutes: 10 };
+    // 叫号超时 5 分钟：6 分钟时已超时；店里开了占屏接钟、看板给 10 分钟：还没到、也没进提前提醒
+    expect(prepLook(s({}), rules, T0 + 6 * MIN)?.tone).toBe('over');
+    expect(prepLook(s({}), rules, T0 + 6 * MIN, limits)).toMatchObject({ stage: 'arrive', tone: 'ok', left: 4 * MIN });
+    expect(prepLook(s({}), rules, T0 + 11 * MIN, limits)?.tone).toBe('over');
+  });
 });
 
 describe('缺技师（JF2）', () => {
@@ -204,6 +219,8 @@ describe('即将上班与能补的人（JF8）', () => {
       [soon.id, 'shift', 30],
       [rest.id, 'rest', 0],
     ]);
+    // 「即将上班」改成 20 分钟：30 分钟后上班的不列
+    expect(fillInsFor('足疗', [soon, rest], sessions, T0, 12 * 60, 20).map((x) => x.why)).toEqual(['rest']);
   });
 });
 

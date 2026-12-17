@@ -9,6 +9,7 @@
 import { CLOCK_KIND_LABELS, halfClockCents, PRICE_TIERS, type ClockKind, type PriceTier } from './catalog';
 import type { CallType, Technician, TechnicianBookingHint, TechnicianRules } from './technicians';
 import { spaceLabel } from './spaces';
+import type { ClockroomAlerts } from './clockroom-alerts';
 import { normalizeQuery } from './pinyin-initials';
 import { matchesTechnician, servesCategory, type AnnouncerClaim, type ClockCall, type LeaveType, type TechShift } from './technician-admin';
 
@@ -496,6 +497,13 @@ export interface ClockroomBoard {
   awaiting?: AwaitingOrder[];
   /** 各工种缺技师（技师板块第 1 批，JF2）：只列有单在等的工种 */
   shortage?: KindShortage[];
+  /** 钟房提醒设置（第 3 批，后台「技师规则 → 钟房提醒」）：看板的倒计时、白板、即将上班、暂离标橙照这个算 */
+  alerts?: ClockroomAlerts;
+  /**
+   * 没开手机端的技师「叫号 → 到房」的时限（分钟，看板准备中的倒计时用）：与服务端算起钟超时同一个口径——
+   * 店里开了「开房派单占屏接钟」的照钟房提醒的起钟时限（JF5），没开的照技师规则的叫号超时
+   */
+  arriveMinutes?: number;
 }
 
 /**

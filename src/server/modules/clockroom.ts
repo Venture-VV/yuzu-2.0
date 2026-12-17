@@ -1289,7 +1289,7 @@ export async function clockroomBoard(db: Db, deps: Deps): Promise<ClockroomBoard
     });
   // 技师板块第 1 批：轮次、上牌时刻与在牌上的分钟数、候排的客人、各工种缺技师
   const kinds = await loadTechnicianKinds(db);
-  const extra = await boardExtras(db, { today, at, technicians: board, pending, tierByGrade: techRules.tierByGrade, kinds });
+  const extra = await boardExtras(db, { today, at, technicians: board, pending, tierByGrade: techRules.tierByGrade, kinds, callLateMinutes: rules.callLateMinutes });
   return {
     serverTime: at.toISOString(),
     businessDate: today,
@@ -1324,6 +1324,8 @@ export async function clockroomBoard(db: Db, deps: Deps): Promise<ClockroomBoard
     startOverdueAlerts: overdue.alerts,
     awaiting: extra.awaiting,
     shortage: extra.shortage,
+    alerts: extra.alerts,
+    arriveMinutes: extra.arriveMinutes,
   };
 }
 
