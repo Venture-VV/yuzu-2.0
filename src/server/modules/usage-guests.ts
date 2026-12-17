@@ -201,7 +201,7 @@ export async function usageGuestOp(deps: Deps, usageId: number, op: GuestOp, raw
       charged = await chargeBandsTx(tx, {
         usage: { id: usageId, spaceCode: u.spaceCode, businessType: u.businessType },
         plan: u.plan,
-        // 店主 2026-12-17 定 a（JG49）：先走的只结他自己那段；别人的段（还在的、已经先走没门票的）结束时挂当时的付费人
+        // 店主 2026-12-17 定（JG49）：先走的只结他自己那段；别人的段（还在的、已经先走没门票的）结束时挂当时的付费人
         bands: (await bandsOf(tx, usageId)).filter((b) => !b.charged && b.leftAt !== null && b.visitId === leaverId),
         payerVisitId: leaverId,
         bills: leaverBill!,
