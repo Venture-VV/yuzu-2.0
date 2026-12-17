@@ -74,7 +74,7 @@ export function WaitingStage({ view, top, full, paused }: WaitingStageProps) {
   const now = useServerNow(view?.serverTime, 1_000);
   const reduced = useReducedMotion();
   // 时限、变橙的提前量照「技师规则 → 钟房提醒」（第 3 批）
-  const lanes = useMemo(() => (view ? waitingLanes(view, now, waitingRulesOf(view.alerts)) : []), [view, now]);
+  const lanes = useMemo(() => (view ? waitingLanes(view, now, waitingRulesOf(view.alerts, view.arriveMinutes)) : []), [view, now]);
   const ticker = useMemo(() => (view ? waitingTicker(view, lanes, now) : []), [view, lanes, now]);
   const [setLanesEl, lanesBox] = useBox();
   const perPage = Math.max(1, Math.floor(lanesBox.w / (LANE_EM * lanesBox.font)) || lanes.length || 1);

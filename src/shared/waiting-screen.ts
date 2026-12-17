@@ -30,6 +30,8 @@ export const NEW_DISPATCH_MINUTES = 3;
 export interface WaitingRules {
   acceptMinutes: number;
   startMinutes: number;
+  /** 没开手机端的「叫号 → 到房」时限（服务端照 JF5 定好给的；没给的照起钟时限） */
+  arriveMinutes: number;
   /** 剩几秒变橙、念一次 */
   acceptWarnSeconds: number;
   startWarnSeconds: number;
@@ -45,11 +47,12 @@ export interface WaitingRules {
 
 type AlertsPart = Pick<ClockroomAlerts, 'acceptMinutes' | 'acceptWarnMinutes' | 'startMinutes' | 'startWarnMinutes' | 'startRepeatMinutes' | 'startRepeatTimes' | 'announce'>;
 /** 钟房提醒设置 → 大屏用的这几样（升级前的服务端没带设置的照默认值） */
-export function waitingRulesOf(a: AlertsPart | null | undefined): WaitingRules {
+export function waitingRulesOf(a: AlertsPart | null | undefined, arriveMinutes?: number): WaitingRules {
   const x = a ?? DEFAULT_CLOCKROOM_ALERTS;
   return {
     acceptMinutes: x.acceptMinutes,
     startMinutes: x.startMinutes,
+    arriveMinutes: arriveMinutes ?? x.startMinutes,
     acceptWarnSeconds: x.acceptWarnMinutes * 60,
     startWarnSeconds: x.startWarnMinutes * 60,
     startRepeatMinutes: x.startRepeatMinutes,
@@ -96,7 +99,8 @@ export function prepClockOf(s: TechBoardSession, now: number, rules: WaitingRule
   } else {
     stage = 'start';
     deadline = m?.status === 'accepted' ? ms(m.startDeadline) : ms(s.prepUntil);
-    if (!Number.isFinite(deadline)) deadline = lastCalled + rules.startMinutes * 60_000;
+    // 手机端接了的照起钟时限；没开手机端的照服务端给的到房时限（JF5）
+    if (!Number.isFinite(deadline)) deadline = lastCalled + (m?.status === 'accepted' ? rules.startMinutes : rules.arriveMinutes) * 60_000;
   }
   const leftMs = deadline - now;
   const warn = (stage === 'accept' ? rules.acceptWarnSeconds : rules.startWarnSeconds) * 1000;

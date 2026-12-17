@@ -119,7 +119,7 @@ export function useScreenAnnouncer(board: ClockroomBoard | null, onBoard: (b: Cl
   const cueMemory = useRef<CueMemory | null>(null);
   useEffect(() => {
     if (!view) return;
-    const rules = waitingRulesOf(view.alerts);
+    const rules = waitingRulesOf(view.alerts, view.arriveMinutes);
     const { memory, due } = planCues(cueMemory.current, waitingLanes(view, Date.parse(view.serverTime), rules), rules, view.reassigns ?? []);
     cueMemory.current = memory;
     if (!mine || due.length === 0) return;

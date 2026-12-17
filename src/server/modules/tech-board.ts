@@ -122,6 +122,7 @@ export async function techBoard(db: Db, deps: Deps): Promise<TechBoardView> {
     kinds: [...new Set(techs.flatMap((t) => [t.kind, ...(t.extraKinds ?? [])]).filter(Boolean))].sort(byText),
     items: [...new Set(sessions.map((s) => s.itemName))].sort(byText),
     areas: [...new Set(sessions.map((s) => s.area ?? NO_AREA))].sort(byText),
+    arriveMinutes: board.arriveMinutes,
     shortage: (board.shortage ?? []).filter((k) => k.short > 0).map((k) => ({ kind: k.kind, short: k.short, since: k.since })),
     alerts: {
       acceptMinutes: alerts.acceptMinutes,

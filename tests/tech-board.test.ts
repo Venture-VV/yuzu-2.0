@@ -86,6 +86,7 @@ test('技师上钟轮播（P09）', async ({ step }) => {
     expect(b.alerts).toMatchObject({ acceptMinutes: 5, acceptWarnMinutes: 1, startMinutes: 10, startWarnMinutes: 2, announce: { newDispatch: true, shortage: true } });
     expect(b.shortage).toEqual([]);
     expect(b.reassigns).toEqual([]);
+    expect(b.arriveMinutes).toEqual(expect.any(Number));
   });
   await step('接单超时被系统改派的（钟房日志 to_end、auto = mobile_accept_timeout）近 10 分钟的带上：原技师、改派给谁', async () => {
     const b0 = (await board()).body;

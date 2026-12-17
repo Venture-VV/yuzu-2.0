@@ -171,7 +171,7 @@ export function ScreenDeskPage() {
   const [gStopped, setGStopped] = useState(false);
 
   // 候钟大屏的人数（右栏、屏卡片用；屏上自己按秒算倒计时）
-  const lanes = useMemo(() => (board ? waitingLanes(board, Date.parse(board.serverTime), waitingRulesOf(board.alerts)) : []), [board]);
+  const lanes = useMemo(() => (board ? waitingLanes(board, Date.parse(board.serverTime), waitingRulesOf(board.alerts, board.arriveMinutes)) : []), [board]);
   // 第 4 批：兼做的人在几列里都有，按人数（不按卡片数）；总排位那一列不算一个工种
   const kindLanes = lanes.filter((l) => l.kind !== null);
   const queued = new Set(kindLanes.flatMap((l) => l.queue.map((c) => c.techId))).size;
@@ -728,8 +728,8 @@ export function ScreenDeskPage() {
             [
               '倒计时',
               (() => {
-                const r = waitingRulesOf(board?.alerts);
-                return `接单 ${r.acceptMinutes} 分钟、起钟 ${r.startMinutes} 分钟（剩 ${r.acceptWarnSeconds / 60}、${r.startWarnSeconds / 60} 分钟变橙，超时变红；「技师规则 → 钟房提醒」里改）；按门店系统的钟`;
+                const r = waitingRulesOf(board?.alerts, board?.arriveMinutes);
+                return `接单 ${r.acceptMinutes} 分钟、起钟 ${r.startMinutes} 分钟、没开手机端的到房 ${r.arriveMinutes} 分钟（剩 ${r.acceptWarnSeconds / 60}、${r.startWarnSeconds / 60} 分钟变橙，超时变红；「技师规则 → 钟房提醒」里改）；按门店系统的钟`;
               })(),
             ],
             ['电视那头', `开这一页（${SCREEN_PATHS.rest}，侧栏「候钟大屏」）按 F10 全屏投屏`],

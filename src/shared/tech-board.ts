@@ -91,6 +91,8 @@ export interface TechBoardView {
   shortage?: { kind: string; short: number; since: string | null }[];
   /** 技师第 3 批「技师规则 → 钟房提醒」：时限、再提醒与播报开关（候钟大屏只用这几样）；升级前的服务端没有，用默认值 */
   alerts?: Pick<ClockroomAlerts, 'acceptMinutes' | 'acceptWarnMinutes' | 'startMinutes' | 'startWarnMinutes' | 'startRepeatMinutes' | 'startRepeatTimes' | 'announce'>;
+  /** 没开手机端的钟单「叫号 → 到房」的时限（分钟，第 1 批跟进 #735 照 JF5 定：开了接钟用起钟时限，没开用叫号超时）；升级前的服务端没有 */
+  arriveMinutes?: number;
   /** 近 10 分钟手机端接单超时被系统处理的（第 3 批）：改派给谁、没人可派转缺技师；大屏据此念一次 */
   reassigns?: TechBoardReassign[];
 }
