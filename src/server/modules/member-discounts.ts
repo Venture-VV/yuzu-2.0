@@ -41,6 +41,8 @@ interface DiscountDef {
   quantity: number | null;
   tierQuantities: TierQuantity[];
   discountTarget: DiscountTarget | null;
+  /** 包房房费折扣打哪几个房间类型（按价格表收的房费明细，JG20） */
+  discountRoomGroups: string[];
   companionCount: number | null;
   companionCounts: TierQuantity[];
   weekdays: number[];
@@ -51,7 +53,7 @@ interface DiscountDef {
 /** 已发布的折扣类（不加锁，读已提交的；结账事务里读到的就是这一刻的） */
 async function publishedDiscounts(db: Db): Promise<DiscountDef[]> {
   return db<DiscountDef[]>`
-    SELECT id, code, name, version, start_grade, start_tier, quantity, tier_quantities, discount_target, companion_count, companion_counts,
+    SELECT id, code, name, version, start_grade, start_tier, quantity, tier_quantities, discount_target, discount_room_groups, companion_count, companion_counts,
            weekdays::int[] AS weekdays, month_days::int[] AS month_days, sort_order
     FROM benefits WHERE status = 'published' AND category = 'discount' AND discount_target IS NOT NULL
     ORDER BY sort_order, id`;
@@ -76,10 +78,10 @@ export interface CompanionGuest {
 /**
  * 同行优惠打哪几位同行（M80）：每位按适用明细的合计，省得多的（合计大的）先挑，相同时按手牌号；最多 n 位、合计为 0 的不挑
  */
-function pickCompanions(target: DiscountTarget, companions: CompanionGuest[], n: number) {
+function pickCompanions(target: DiscountTarget, companions: CompanionGuest[], n: number, roomGroups: readonly string[]) {
   return companions
     .map((c) => {
-      const lines = discountLines(target, c.lines).filter((l) => l.amount > 0);
+      const lines = discountLines(target, c.lines, roomGroups).filter((l) => l.amount > 0);
       return { tagCode: c.tagCode, lines, base: lines.reduce((s, l) => s + l.amount, 0) };
     })
     .filter((c) => c.base > 0)
@@ -108,11 +110,11 @@ export function discountOptions(
       let withWhom: string[] = [];
       if (isCompanionTarget(d.discountTarget)) {
         const n = benefitCompanionCount(d, g.grade, g.tier) ?? 0;
-        const picked = n > 0 ? pickCompanions(d.discountTarget, companions, n) : [];
+        const picked = n > 0 ? pickCompanions(d.discountTarget, companions, n, d.discountRoomGroups ?? []) : [];
         lines = picked.flatMap((c) => c.lines);
         withWhom = picked.map((c) => c.tagCode);
       } else {
-        lines = discountLines(d.discountTarget, g.lines).filter((l) => l.amount > 0);
+        lines = discountLines(d.discountTarget, g.lines, d.discountRoomGroups ?? []).filter((l) => l.amount > 0);
       }
       const base = lines.reduce((s, l) => s + l.amount, 0);
       const amount = discountOff(base, rate);

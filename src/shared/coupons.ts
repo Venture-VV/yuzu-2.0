@@ -139,14 +139,31 @@ export interface CouponLine {
   usageCharge?: 'fee' | 'open_fee' | null;
   /** 技师项目是点钟还是轮钟（8.1.40 点钟券用）；别的明细为空 */
   callType?: 'designated' | 'rotation' | null;
+  /** 按价格表收的房费明细（5e-1）是哪个房间类型（价格表的组名，没归组的用房型名）；别的明细为空（JG20：包房房费折扣按它认） */
+  roomGroup?: string | null;
 }
 
 export type CouponEvaluation = { usable: true; amount: number; lineIds: number[]; base: number } | { usable: false; reason: string; base: number };
 
+/**
+ * 限「客房」的券碰到按价格表收的房费（5e-1，部门是营业额项，不再是「客房」）怎么算——店主 2026-12-17 定「只抵客房房费」（JG33）：
+ *   · false（已定）：照部门走，限「客房」的券只抵部门是「客房」的房费；打开新房费计价后不再抵足浴包房、棋牌房等房费，
+ *     要抵的另建选了那个房间类型部门的新券；
+ *   · true：限「客房」的券抵全部房费（没选）。
+ * 只改这一处（couponCategoryMatches 用它）
+ */
+export const ROOM_COUPON_COVERS_PRICED_ROOMS = false;
+
+/** 限部门的券认不认这一行：部门对上；房费另见 ROOM_COUPON_COVERS_PRICED_ROOMS。券的部门判断只在这里 */
+export function couponCategoryMatches(categories: readonly string[], l: Pick<CouponLine, 'category' | 'roomGroup'>): boolean {
+  if (categories.includes(l.category)) return true;
+  return ROOM_COUPON_COVERS_PRICED_ROOMS && !!l.roomGroup && categories.includes('客房');
+}
+
 const inScope = (t: CouponTerms, l: CouponLine) =>
   // 点钟券（8.1.40）：只认客人点名的技师项目
   (!t.designatedOnly || l.callType === 'designated') &&
-  (t.scope === 'all' || (t.scope === 'categories' ? t.scopeCategories.includes(l.category) : l.itemId !== null && t.scopeItems.includes(l.itemId)));
+  (t.scope === 'all' || (t.scope === 'categories' ? couponCategoryMatches(t.scopeCategories, l) : l.itemId !== null && t.scopeItems.includes(l.itemId)));
 
 /**
  * 这张券在这些明细上能抵多少（不找零）：

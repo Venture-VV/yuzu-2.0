@@ -104,7 +104,7 @@ export interface RoomPriceRowView {
   /** 收费方案那一行的版本号；还没有那一行为 null */
   planVersion: number | null;
   more: RoomPriceMore;
-  /** 旧的收费方式（第 2 批，现在结账照它；5e 前不变）的一句话；没设为 null */
+  /** 旧的收费方式（第 2 批）的一句话：价格表还没设收法的，「新房费计价」打开以后照它收（5e-1，待确认）；没设为 null */
   legacyText: string | null;
   rooms: RoomPriceRoomView[];
   updatedAt: string;

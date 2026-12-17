@@ -20,7 +20,8 @@ export async function skuCodesOf(db: Db, kind: ProductSourceKind): Promise<Map<s
  *   · 挂的项目、菜 → 消费项目；门票 → 票种；
  *   · 结账时按规则自动记的低消补差、包厢费、随票餐费、随票娱乐费 → 系统收费那几样；手牌丢失赔偿、超时加收 → 系统收费；
  *   · 别的没有项目的明细（手动金额、临时项目）→ 系统收费「手动金额」；
- *   · 服务费、客房房费、派对房的场地费是按价目表的条目算出来的，明细上没记是哪一条，先不对（为空）。
+ *   · 按价格表收的房费（5e-1，JG27）记了是哪个房型 → 价格表的房型（房间 FX、台位 YL）；
+ *   · 服务费、旧的客房房费、派对房的场地费是按价目表的条目算出来的，明细上没记是哪一条，先不对（为空）。
  * 判断「手动金额」的条件与来访明细的「改价」标记（visits.ts manual_price）同一套
  */
 export const lineSkuRefSql = (db: Db, line: string) => {
@@ -31,6 +32,7 @@ export const lineSkuRefSql = (db: Db, line: string) => {
     return db`CASE
       WHEN ${col('item_id')} IS NOT NULL THEN ${v('service_item', db`${col('item_id')}::text`)}
       WHEN ${col('ticket_type_id')} IS NOT NULL THEN ${v('ticket_type', db`${col('ticket_type_id')}::text`)}
+      WHEN ${col('room_category_id')} IS NOT NULL THEN ${v('room_category', db`${col('room_category_id')}::text`)}
       WHEN ${col('charge_kind')} IN ('min_spend', 'room_fee', 'meal_extra', 'leisure_extra') THEN ${v('builtin', db`'charge:' || ${col('charge_kind')}`)}
       WHEN ${col('charge_kind')} IS NOT NULL OR ${col('source')} = 'room' THEN NULL
       WHEN ${col('name')} LIKE '手牌丢失赔偿%' THEN ${v('builtin', db`'fee:lost_tag'`)}

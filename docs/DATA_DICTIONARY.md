@@ -7,7 +7,7 @@
 「只追加」的表（账本、流水、审批动作、归档表）有触发器拒绝改删，改错走冲正或作废登记。
 列表里「键」：`PK` 主键；「引用」是外键指向的表。
 
-共 598 张表、7220 列。
+共 598 张表、7223 列。
 
 ## 目录
 
@@ -939,6 +939,7 @@ R1.9 按实际时间补录纸质单（店主 2026-10-29 决定要做，见 docs/
 | is_parking | boolean |  |  | false |  |  |
 | parking_hours | smallint |  | 是 |  |  |  |
 | parking_hours_by_tier | jsonb |  |  | '[]'::jsonb |  |  |
+| discount_room_groups | text[] |  |  | '{}'::text[] |  | 包房房费折扣打哪几个房间类型（价格表的组名，JG20）：只管按价格表收的房费明细；旧的客房房费、派对房房费照旧 |
 
 ### bill_line_discounts
 
@@ -1019,6 +1020,8 @@ R1.9 按实际时间补录纸质单（店主 2026-10-29 决定要做，见 docs/
 | clock_extend_mode | text |  | 是 |  |  | 单双钟加钟选择（single 加单钟 / double 加双钟）；空为普通挂账或未区分 |
 | planned_minutes | integer |  | 是 |  |  | 本明细计划时长（分钟），用于双钟加单钟半时长等；空时按项目默认时长乘以数量 |
 | no_dispatch | boolean |  |  | false |  | 只记账、不派钟（1206-01）：收银台补单挂上的要技师的项目、没选技师的为 true——不进钟房「待派钟」、不能补派；其余为 false |
+| room_category_id | bigint |  | 是 |  | room_categories | 房费明细是哪个房型（价格表的行，5e-1）：按价格表收的房费才有，商品库按它对 SKU 编码；别的为空 |
+| room_department | text |  | 是 |  |  | 这一行房费记哪项营业额（JG21，挂账那一刻的「营业额项」或房间类型名）；为空的算「客房」 |
 
 ### bill_supplements
 

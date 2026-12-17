@@ -766,6 +766,10 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '997_technician_extra_kinds_validate.sql',
   '1000_room_price_table.sql',
   '1001_room_price_table_validate.sql',
+  '1002_room_fee_line_category.sql',
+  '1003_room_fee_line_category_validate.sql',
+  '1004_benefit_room_groups.sql',
+  '1005_benefit_room_groups_validate.sql',
 ];
 
 /** 从 first（含）起到最后一个迁移：升级用例从某个版本的库升级时应该应用的迁移 */

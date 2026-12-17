@@ -98,7 +98,15 @@ export function RoomPriceTableCard() {
     {
       key: 'mode',
       header: '怎么收',
-      cell: (r) => (r.plan ? ROOM_PRICE_MODE_LABELS[r.plan.mode] : <span className="text-clay">还没设</span>),
+      // 5e-1（待确认，默认做法 a）：没设收法的房型，「新房费计价」打开以后照原来的房费设置收；原来也没设的开不了计费
+      cell: (r) =>
+        r.plan ? (
+          ROOM_PRICE_MODE_LABELS[r.plan.mode]
+        ) : (
+          <span className="text-clay" title={r.legacyText ? `还没设：新房费计价照原来的设置收（${r.legacyText}）` : '还没设：新房费计价开不了计费'}>
+            {r.legacyText ? '还没设 · 照原来的收' : '还没设'}
+          </span>
+        ),
       cellTestId: (r) => `rpt-mode-${r.name}`,
     },
     { key: 'start', header: '起开', cell: (r) => (r.plan ? planCells(r.plan).start : ''), cellClassName: 'whitespace-normal max-w-[200px] text-ink-2' },
