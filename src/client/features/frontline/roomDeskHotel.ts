@@ -89,6 +89,21 @@ export function useHotelOps(sel: Room | null, c: HotelCtx) {
     const verb = preset.table ? '开台' : '开单';
     const tag = preset.tag ?? (await askTag(`${verb} · ${roomName(r)}`));
     if (!tag) return;
+    // 房间价格表 5e-3a（FJ10）：按价格表收的轰趴房开单先选一档（超了自动升档、只升不降）
+    let tierHours: number | undefined;
+    if (r.partyTiers?.length) {
+      const tiers = [...r.partyTiers].sort((a, b) => a.hours - b.hours);
+      const v = await c.kit.askFor({
+        title: `${verb} · ${roomName(r)} · 手牌 ${tag}`,
+        prompt: '选一档（超了自动升到能盖住的档，只升不降）',
+        options: tiers.map((t) => ({ label: `${t.hours} 小时`, sub: formatYuan(t.price), value: String(t.hours) })),
+        placeholder: '小时',
+      });
+      if (!v) return;
+      const picked = tiers.find((t) => String(t.hours) === v.trim());
+      if (!picked) return c.no(`没有「${v}」这一档`, `能选：${tiers.map((t) => `${t.hours} 小时`).join('、')}`);
+      tierHours = picked.hours;
+    }
     let guests = 1;
     if (!preset.table) {
       const n = await c.kit.askFor({ title: `开单 · ${roomName(r)} · 手牌 ${tag}`, prompt: `几位？空着回车 = 1 位（最多 ${MAX_USAGE_GUESTS}）`, placeholder: '人数', fallback: '1' });
@@ -118,7 +133,7 @@ export function useHotelOps(sel: Room | null, c: HotelCtx) {
     }
     const u = await open.submit((key) => ({
       url: roomUrl(r.spaceId!, 'usage'),
-      body: { clientKey: key, spaceId: r.spaceId, tagCode: tag, guests, note, ...(useReserved ? { useReserved: true } : {}) },
+      body: { clientKey: key, spaceId: r.spaceId, tagCode: tag, guests, note, ...(useReserved ? { useReserved: true } : {}), ...(tierHours ? { tierHours } : {}) },
       tagCodes: [`房 ${r.code}`],
       summary: preset.table ? `开台（手牌 ${tag}）` : `开单 ${guests} 人（手牌 ${tag}）`,
       amount: null,

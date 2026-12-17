@@ -348,6 +348,8 @@ export interface RoomCard {
   usageOpen: boolean;
   /** 这个业态设了计费（派对房等；没设的结束不收房费） */
   usagePriced: boolean;
+  /** 房间价格表 5e-3a（FJ10）：现在开单按价格表收的轰趴房，开单要先选一档；不按价格表的为空 */
+  partyTiers?: { hours: number; price: number }[] | null;
   /** 客房：房态看板上的那一间（入住、入住单、改房态的对话框直接用它） */
   hotel: RoomBoardRoom | null;
   maintenance: RoomMaintenance | null;

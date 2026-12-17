@@ -35,9 +35,9 @@ export async function floorMapData(db: Db): Promise<FloorMapData> {
     JOIN hand_tags h ON h.id = v.tag_id JOIN service_items i ON i.id = s.item_id
     WHERE s.space_id IS NOT NULL AND s.status IN ('waiting', 'serving') AND v.status = 'open' AND v.store_id = ${currentStoreId()}
     ORDER BY s.space_id, (s.status = 'serving') DESC, coalesce(s.started_at, s.created_at), s.id`;
-  const usages = await db<(Omit<FloorMapUsage, 'openedAt' | 'pricing' | 'catalog'> & { openedAt: string; businessType: string })[]>`
+  const usages = await db<(Omit<FloorMapUsage, 'openedAt' | 'pricing' | 'catalog'> & { openedAt: string; businessType: string; priceTable: boolean })[]>`
     SELECT u.id, u.usage_no, u.space_id, u.visit_id, h.code AS tag_code, u.guests, u.note, u.opened_at, st.display_name AS opened_by_name,
-           sp.business_type
+           sp.business_type, u.price IS NOT NULL AS price_table
     FROM space_usages u JOIN visits v ON v.id = u.visit_id JOIN hand_tags h ON h.id = v.tag_id JOIN staff st ON st.id = u.opened_by
     JOIN spaces sp ON sp.id = u.space_id
     WHERE u.status = 'open' AND u.store_id = ${currentStoreId()}
@@ -53,12 +53,13 @@ export async function floorMapData(db: Db): Promise<FloorMapData> {
     floorplanBatchId: batch?.id ?? null,
     floorplanRev: await outlineRev(db, batch ? Number(batch.id) : null),
     usageTypes: usageRules.businessTypes,
-    usages: usages.map(({ businessType, ...u }) => ({
+    usages: usages.map(({ businessType, priceTable, ...u }) => ({
       ...u,
       openedAt: new Date(u.openedAt).toISOString(),
-      pricing: pricingViews.get(businessType) ?? null,
+      // 5e-3a：按价格表开的轰趴房不按价目表、业态计费估（平面图上不写估价，房态与结账预览照快照算）
+      pricing: priceTable ? null : (pricingViews.get(businessType) ?? null),
       // 价目表「轰趴房」写了这间房号的才带（2026-12-11）；只有价，没有客人的资料
-      ...(catalogViews.has(Number(u.spaceId)) ? { catalog: catalogViews.get(Number(u.spaceId))! } : {}),
+      ...(!priceTable && catalogViews.has(Number(u.spaceId)) ? { catalog: catalogViews.get(Number(u.spaceId))! } : {}),
     })),
     spaces,
     sessions: sessions.map(({ pausedAt, pausedSeconds, ...s }) => ({
