@@ -4,6 +4,7 @@
 
 import type { AwaitingOrder, BoardRound, BoardTechnician, KindShortage, PendingLine } from '@shared/clockroom';
 import { boardTimesOf, lateMinutesOf, shortageByKind, type TechLookup, type TechLookupClock, type TechLookupDay } from '@shared/clockroom-board';
+import { normalizeClockroomAlerts, type ClockroomAlerts } from '@shared/clockroom-alerts';
 import { minuteOfDay } from '@shared/business-date';
 import { shiftDate } from '@shared/labels';
 import { maskPhone } from '@shared/mask';
@@ -13,9 +14,11 @@ import type { Db } from '../db';
 import type { Deps } from '../lib/context';
 import { notFound } from '../lib/errors';
 import { currentStoreId } from '../lib/store-context';
+import { settingRow } from '../lib/store-settings';
 import { businessDate } from './frontdesk';
 import { loadPricedItems } from './pricing';
 import { approvedLeavesOn } from './technician-day';
+import { loadTechMobileSettings } from './tech-mobile';
 import { loadTechnicians } from './technicians';
 
 /** 上了钟的钟单（换项目换下来的那张不算，同房态） */
@@ -41,6 +44,31 @@ async function boardEvents(db: Db, from: string, to: string, technicianId: numbe
       AND t.store_id = ${currentStoreId()} ${technicianId === null ? db`` : db`AND e.technician_id = ${technicianId}`}
     ORDER BY e.created_at, e.id`;
   return rows.map((r) => ({ technicianId: r.technicianId, kind: r.kind, at: new Date(r.createdAt).getTime(), date: r.businessDate }));
+}
+
+/**
+ * 钟房提醒设置（第 3 批，按店，键 clockroom_alerts）：与 clockroom-alerts.ts 的 loadClockroomAlerts 同一个读法，
+ * 这里直接读设置表，不引那个模块（它引钟房模块，钟房模块引这里）
+ */
+export async function boardAlerts(db: Db): Promise<ClockroomAlerts> {
+  return normalizeClockroomAlerts((await settingRow<unknown>(db, 'clockroom_alerts'))?.value);
+}
+
+/**
+ * 某天任一时刻谁在打白板（整班下班的记录用，docs/TECH_1216.md 第 3.5 节「进日报」）：到那一刻一轮没上、在牌上满几小时（JF6）。
+ * 按钟房日志与钟单当场算，不另存；返回判断函数，一天的几次整班下班共用一次查询
+ */
+export async function whiteboardJudge(db: Db, day: string) {
+  const hours = (await boardAlerts(db)).whiteboardHours;
+  const events = await boardEvents(db, day, day, null);
+  const started = await db<{ technicianId: number; startedAt: Date }[]>`
+    SELECT s.technician_id, s.started_at FROM technician_sessions s JOIN visits v ON v.id = s.visit_id
+    WHERE s.business_date = ${day} AND v.store_id = ${currentStoreId()} AND s.started_at IS NOT NULL AND ${counted(db)}`;
+  return (technicianId: number, at: number) => {
+    if (started.some((s) => s.technicianId === technicianId && new Date(s.startedAt).getTime() <= at)) return false;
+    const mine = events.filter((e) => e.technicianId === technicianId && e.at <= at);
+    return (boardTimesOf(mine, at).get(technicianId)?.onBoardMinutes ?? 0) >= hours * 60;
+  };
 }
 
 /** 房态先开房候排、还没派技师的客人（登记单开着、客人在店），候得久的在前 */
@@ -69,8 +97,8 @@ async function awaitingOrders(db: Db): Promise<AwaitingOrder[]> {
  */
 export async function boardExtras(
   db: Db,
-  a: { today: string; at: Date; technicians: BoardTechnician[]; pending: Pick<PendingLine, 'itemId' | 'postedAt'>[]; tierByGrade: boolean; kinds: readonly string[] },
-): Promise<{ technicians: BoardTechnician[]; awaiting: AwaitingOrder[]; shortage: KindShortage[] }> {
+  a: { today: string; at: Date; technicians: BoardTechnician[]; pending: Pick<PendingLine, 'itemId' | 'postedAt'>[]; tierByGrade: boolean; kinds: readonly string[]; callLateMinutes: number },
+): Promise<{ technicians: BoardTechnician[]; awaiting: AwaitingOrder[]; shortage: KindShortage[]; alerts: ClockroomAlerts; arriveMinutes: number }> {
   const rounds = await todayRounds(db, a.today);
   const times = boardTimesOf(await boardEvents(db, a.today, a.today, null), a.at.getTime());
   const awaiting = await awaitingOrders(db);
@@ -80,7 +108,11 @@ export async function boardExtras(
     const time = times.get(t.id);
     return { ...t, rounds: rounds.get(t.id) ?? [], signedInAt: time?.signedInAt ? new Date(time.signedInAt).toISOString() : null, onBoardMinutes: time?.onBoardMinutes ?? 0 };
   });
-  return { technicians, awaiting, shortage: shortageByKind(technicians, orders, items, a.tierByGrade, a.kinds) };
+  const alerts = await boardAlerts(db);
+  // 没开手机端的叫号到房时限：照服务端起钟超时（clockroom-mobile-timeout.ts，JF5）——开了「开房派单占屏接钟」的用起钟时限，没开的照叫号超时
+  const mobile = await loadTechMobileSettings(db);
+  const arriveMinutes = mobile.enabled && mobile.dispatchAcceptEnabled ? alerts.startMinutes : a.callLateMinutes;
+  return { technicians, awaiting, shortage: shortageByKind(technicians, orders, items, a.tierByGrade, a.kinds), alerts, arriveMinutes };
 }
 
 /**

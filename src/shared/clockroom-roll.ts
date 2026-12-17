@@ -72,6 +72,8 @@ export interface RollRecord {
   at: string;
   staffName: string;
   lines: { techNo: string; name: string; mark: RollMark; result: RollResult }[];
+  /** 整班下班那一刻打白板的人（「12 号 小美」；docs/TECH_1216.md 第 3.5 节「进日报」）：按钟房日志与钟单当场算，不另存；整班上班的没有 */
+  whiteboard?: string[];
 }
 
 export interface ShiftRollView {

@@ -7,6 +7,7 @@
  * 派钟、上钟、下钟、加钟、退钟、换技师在房态新版（/crm/room-center）做，钟房和房态一起上。
  * 「待派钟」「叫号记录」「整班上班」「整班下班」四个页签照 demo 留着；技师 12.02（docs/TECH_V1202.md）接上了叫号记录（ClockDeskCalls）、
  * 整班上班 / 整班下班（ClockDeskRoll），技师牌的「叫号超时」一列，钟房记录里调排位的「撤销」（Ctrl+Z）。
+ * 技师板块第 1 批（docs/TECH_1216.md 第 3 节）：一打开是看板；整班上班、整班下班并成看板旁边的「点到」（左上班、右下班）。
  *
  * 版面：左边一张技师表（工种、排位、技师、会做、班次、状态、今日钟、叫号超时），右边「刚刚」、选中这位的详情和动作、各队下一位、钟房记录；
  * 底部左是整页唯一的输入框和一排 F 键，右是「就地问一句」。接口都用现成的（/api/clockroom 及其动作），服务端一行没动。
@@ -86,29 +87,28 @@ import { ClockStartOverdueAlerts } from './ClockStartOverdueAlerts';
 import { ClockDeskKanban, type BoardAct, type BoardAlert } from './ClockDeskKanban';
 import { BoardAlertPanel, TechLookupPanel } from './ClockDeskLookup';
 import { inKind, laneOf } from '@shared/clockroom-board';
-import { ShiftRollPanel, useShiftRoll } from './ClockDeskRoll';
+import { RollDesk, useRollDesk } from './ClockDeskRoll';
 import { useCatalog } from '../../lib/queries';
 import { clockroomKey, useClockroom } from './roomQueries';
 import { autoFocusField, autoFocusOn } from '../../lib/keysMode';
 
 type State = Exclude<TechFilter, 'all'>;
-type TabKey = 'board' | 'techs' | 'serving' | 'waiting' | 'pending' | 'log' | 'calls' | 'shiftOn' | 'shiftOff';
+type TabKey = 'board' | 'roll' | 'techs' | 'serving' | 'waiting' | 'pending' | 'log' | 'calls';
 /** 页签（照 demo 的五个；8.3.23 照旧版加了上钟中、待上钟、钟房日志；技师 12.02 接上了叫号记录、整班上班、整班下班） */
 const TABS: { key: TabKey; name: string }[] = [
   // 技师板块第 1 批（docs/TECH_1216.md 第 3 节）：一打开停在看板；原来的技师牌（表格）留作第二个页签
   { key: 'board', name: '看板' },
+  // 第 3.5 节：整班上班、整班下班并成「点到」，放在看板旁边（左栏上班、右栏下班）
+  { key: 'roll', name: '点到' },
   { key: 'techs', name: '技师牌' },
   { key: 'serving', name: '上钟中' },
   { key: 'waiting', name: '待上钟' },
   // 待派钟（需求方 2026-12-01）：先放柚子现成的「前台点了没派的」，等候名单以后再说
   { key: 'pending', name: '待派钟' },
   { key: 'log', name: '钟房日志' },
-  // 技师 12.02：叫号记录（今天每一次叫号、几分钟到房、超时标红）；整班上班 / 整班下班（按班次点到）
+  // 技师 12.02：叫号记录（今天每一次叫号、几分钟到房、超时标红）
   { key: 'calls', name: '叫号记录' },
-  { key: 'shiftOn', name: '整班上班' },
-  { key: 'shiftOff', name: '整班下班' },
 ];
-const ROLL_TAB: Partial<Record<TabKey, 'on' | 'off'>> = { shiftOn: 'on', shiftOff: 'off' };
 /** 钟房的 F 键（照 demo 的键位）。st：ok 已接上；wait 还没有接口（暂未开放） */
 const KEYS: { key: string; name: string; st: 'ok' | 'wait' }[] = [
   { key: 'F2', name: '上牌 / 下牌', st: 'ok' },
@@ -320,8 +320,8 @@ export function ClockDeskPage() {
   };
   const fail = (title: string, e: unknown) => toast({ tone: 'error', title, body: errorMessage(e) });
   const no = (title: string, body?: string) => toast({ tone: 'info', title, body });
-  const roll = useShiftRoll({
-    mode: ROLL_TAB[tab] ?? null,
+  const roll = useRollDesk({
+    open: tab === 'roll',
     text,
     staffName: session.staff.displayName,
     onDone: (title, body) => {
@@ -822,7 +822,8 @@ export function ClockDeskPage() {
           if (!sel) return no('先选中一位技师', '敲工号、名字，或点一张卡片');
           return lookup(sel);
         }
-        if (tab !== 'techs' && tab !== 'board') return no(TAB_KEYS_HINT[tab] ?? (roll.mode ? '这个页签里：↑ ↓ 选人，← → 改，回车两次确认' : '叫号记录只看不改'), '技师的事先按 Tab 回到「技师牌」');
+        if (tab !== 'techs' && tab !== 'board')
+          return no(TAB_KEYS_HINT[tab] ?? (roll.mode ? '点到：↑ ↓ 选人，← → 改，Shift + ← → 换左右栏，回车两次确认' : '叫号记录只看不改'), '技师的事先按 Tab 回到「技师牌」');
         if (e.key === 'F12') return tab === 'board' ? no('看板上点顶上的工种页签筛', '要按状态筛、按项目筛，按 Tab 到「技师牌」') : void pickFilter();
         setMenuFor(null);
         if (e.key !== 'F10') setArmed(null);
@@ -1101,11 +1102,13 @@ export function ClockDeskPage() {
           ) : tab === 'calls' ? (
             <ClockCallsTable log={callLog.log} failed={callLog.failed} onPickTech={pickTech} />
           ) : roll.mode ? (
-            <ShiftRollPanel
-              roll={roll}
+            <RollDesk
+              desk={roll}
+              board={board}
+              now={srvNow}
               onResolved={() => {
                 void boardQ.refetch();
-                void roll.q.refetch();
+                roll.refetch();
                 setEventsTick((x) => x + 1);
               }}
             />
@@ -1209,6 +1212,7 @@ export function ClockDeskPage() {
             <BoardAlertPanel
               board={board}
               alert={boardAlert}
+              staffName={session.staff.displayName}
               onPickTech={(id) => {
                 setSelId(id);
                 setBoardAlert(null);
@@ -1416,7 +1420,9 @@ export function ClockDeskPage() {
                             ? '↑ ↓ 选一个钟，回车或 F5 重叫（准备中的回车是确认到岗）；按 Tab 换页签'
                             : tab === 'log'
                               ? '敲工号、名字或字筛钟房日志；Esc 清掉'
-                              : '这个页签暂未开放；按 Tab 回到技师牌'
+                              : tab === 'roll'
+                                ? '敲工号、名字筛两栏；↑ ↓ 选人，← → 改，Shift + ← → 换栏，回车两次确认'
+                                : '叫号记录只看不改；按 Tab 换页签'
               }
               aria-label={kit.ask ? kit.ask.title : '找技师'}
               autoComplete="off"
