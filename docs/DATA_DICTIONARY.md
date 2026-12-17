@@ -7042,7 +7042,7 @@ v0.7.28 ②（主线）：派对房等「开单即占用」的计费（设计见
 | 列 | 类型 | 键 | 可空 | 默认 | 引用 | 说明 |
 | --- | --- | --- | --- | --- | --- | --- |
 | id | bigint | PK |  | nextval('space_usage_guests_id_seq'::regclass) |  |  |
-| store_id | bigint |  |  | yuzu_store() |  |  |
+| store_id | bigint |  |  | yuzu_store() | stores | 所属门店 |
 | usage_id | bigint |  |  |  | space_usages |  |
 | visit_id | bigint |  |  |  | visits |  |
 | payer | boolean |  |  | false |  | 房费挂在这位的手牌账单上（默认开单的那位，能改）；一张使用单同时只有一位 |

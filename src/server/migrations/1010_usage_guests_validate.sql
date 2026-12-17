@@ -3,3 +3,4 @@
 -- 风险已知：只校验约束，不改数据。回滚：docs/rollback/1010_usage_guests_validate.down.sql。
 ALTER TABLE idempotency_keys VALIDATE CONSTRAINT idempotency_keys_op_type_check;
 ALTER TABLE op_fences VALIDATE CONSTRAINT op_fences_op_type_check;
+ALTER TABLE space_usage_guests VALIDATE CONSTRAINT space_usage_guests_store_id_fkey;
