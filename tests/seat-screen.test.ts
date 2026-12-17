@@ -2,6 +2,7 @@
 //   绑休息大厅床位（同一个终端号、设备钥匙）；照片墙只上有照片的、今天休息的灰显；项目只列能在床位上做的、价钱按等级；
 //   刷手牌只认芯片号；下单挂账 + 派点钟（钟单写床位、待上钟）；原样重提不重复记账、编号换内容拒绝；手牌已结账、同手牌第二单、
 //   技师刚被派走、今天休息的拒绝；断网后按编号查回；钟房 2 分钟内撤销（作废明细、取消钟单、记原因与经办人），过了时限拒绝。
+//   后台预览（#733）：店员看同一份照片墙与项目，设备账号进不来。
 // 全部是合成数据。
 
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -131,6 +132,31 @@ test('座位屏绑床位与照片墙', async ({ step }) => {
     expect(r.body.roomOnly).toBe(1);
     // 不在墙上的（没照片）
     expect((await call(seat, 'GET', `/api/room-terminal/seat/techs/${tech['03']}/items`)).status).toBe(404);
+  });
+});
+
+test('后台预览座位屏（#733）', async ({ step }) => {
+  await step('店员（钟房）看得到同一份照片墙：项目按店里最前的休息大厅床位，照片走第 5 批的地址、店员取得到', async () => {
+    const r = await call<SeatView>(ctx.clerk, 'GET', '/api/seat-screen/preview');
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.bed).toEqual({ spaceId: spaceId.L105, label: 'L105' });
+    const wall = await seatView();
+    expect(r.body.techs.map((t) => [t.techNo, t.status])).toEqual(wall.techs.map((t) => [t.techNo, t.status]));
+    expect(r.body.boards).toEqual(wall.boards);
+    const photo = r.body.techs[0]!.photos[0]!;
+    expect(photo).toMatch(/^\/api\/technician-photos\/\d+$/);
+    const img = await ctx.app.inject({ method: 'GET', url: photo, headers: { cookie: ctx.clerk } });
+    expect(img.statusCode).toBe(200);
+  });
+  await step('预览的项目与床位上的座位屏一样；不在墙上的 404', async () => {
+    const r = await call<SeatItemsView>(ctx.clerk, 'GET', `/api/seat-screen/preview/techs/${tech['01']}/items`);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toEqual((await call<SeatItemsView>(seat, 'GET', `/api/room-terminal/seat/techs/${tech['01']}/items`)).body);
+    expect((await call(ctx.clerk, 'GET', `/api/seat-screen/preview/techs/${tech['03']}/items`)).status).toBe(404);
+  });
+  await step('设备账号（座位屏、包房终端）进不了预览：只给维护名册、钟房派钟、上钟轮播的员工', async () => {
+    expect((await call(seat, 'GET', '/api/seat-screen/preview')).status).toBe(403);
+    expect((await call(seat, 'GET', `/api/seat-screen/preview/techs/${tech['01']}/items`)).status).toBe(403);
   });
 });
 
