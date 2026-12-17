@@ -536,6 +536,65 @@ describe('康美部用「项目安排」与平面图（店主 2026-12-15，docs/
     expect((await api(ctx.app, km, 'GET', `/api/room-center/seller?no=${username.toUpperCase()}`)).body).toEqual({ no: username, name: '合成康美部员工' });
     expect((await api(ctx.app, km, 'POST', on('S401', 'register'), { clientKey: randomUUID() })).status).toBe(403);
 
+    // 店主 2026-12-18 照默认定（RF116，照换房的写法改）：康美部就地开房、同房加人被拦时照样拦，说法里没有房里客人的钟单号与技师、
+    // 预约的单号与客人和时段、维修原因，也不带 details.conflicts（只剩第几位）；钟房的照旧全写
+    const message = (r: { body: unknown }) => (r.body as { error: { message: string } }).error.message;
+    const errDetails = (r: { body: unknown }) => (r.body as { error: { details?: Record<string, unknown> } }).error.details;
+    const one = (cookie: string, tagCode: string, code: string) =>
+      api(ctx.app, cookie, 'POST', '/api/room-center/arrange-batch', {
+        clientKey: randomUUID(),
+        sellerNo: '',
+        start: 'now',
+        rows: [{ tagCode, spaceId: spaceId[code], itemId: foot, tier: 'standard', technicianId: idle.id, callType: 'designated', expectedTotal: 19800 }],
+      });
+    const k = await enter();
+    const sessionNo = (await room('S403')).guests[0]!.sessions[0]!.sessionNo;
+    const inUse = await one(km, k.tagCode, 'S403');
+    expect([inUse.status, inUse.body.error.code]).toEqual([409, 'ROOM_IN_USE']);
+    expect(message(inUse)).toMatch(/^第 1 位：.*S403.*现在有客人/);
+    for (const hidden of [sessionNo, idle.techNo, idle.name, g.tagCode]) expect(message(inUse)).not.toContain(hidden);
+    expect(errDetails(inUse)).toEqual({ row: 1 });
+    const clerkInUse = await one(ctx.clerk, k.tagCode, 'S403');
+    expect([clerkInUse.status, clerkInUse.body.error.code]).toEqual([409, 'ROOM_IN_USE']);
+    expect(message(clerkInUse)).toContain(sessionNo);
+    expect(errDetails(clerkInUse)!.conflicts).toBeTruthy();
+
+    const today = (await board()).businessDate;
+    await ctx.sql`
+      INSERT INTO bookings (booking_no, kind, source, status, guest_name, guests, space_id, starts_at, ends_at, business_date, created_by, client_key, request_hash, confirmed_by, confirmed_at)
+      VALUES ('YY-SYN-KM', 'space', 'phone', 'confirmed', '电话合成客人', 2, ${spaceId.S401!}, now() + interval '30 minutes', now() + interval '180 minutes', ${today},
+              ${ctx.clerkId}, ${randomUUID()}, ${'a'.repeat(64)}, ${ctx.clerkId}, now())`;
+    try {
+      const booked = await one(km, k.tagCode, 'S401');
+      expect([booked.status, booked.body.error.code]).toEqual([409, 'ROOM_BOOKED']);
+      expect(message(booked)).toMatch(/^第 1 位：.*S401.*这个时段已有预约/);
+      for (const hidden of ['YY-SYN-KM', '电话合成客人']) expect(message(booked)).not.toContain(hidden);
+      expect(errDetails(booked)).toEqual({ row: 1 });
+      const clerkBooked = await one(ctx.clerk, k.tagCode, 'S401');
+      expect(message(clerkBooked)).toContain('YY-SYN-KM');
+    } finally {
+      await ctx.sql`UPDATE bookings SET status = 'cancelled', cancelled_at = now(), cancel_reason = '合成：收掉' WHERE booking_no = 'YY-SYN-KM'`;
+    }
+
+    const soon = new Date(Date.now() + 3 * 3600_000).toISOString();
+    const broken = await api(ctx.app, ctx.owner, 'POST', on('S402', 'maintenance'), {
+      clientKey: randomUUID(),
+      expectedVersion: (await room('S402')).version,
+      reason: '合成：空调漏水',
+      expectedAt: soon,
+    });
+    expect(broken.status, JSON.stringify(broken.body)).toBe(200);
+    try {
+      const fixing = await one(km, k.tagCode, 'S402');
+      expect([fixing.status, fixing.body.error.code]).toEqual([409, 'ROOM_MAINTENANCE']);
+      expect(message(fixing)).toMatch(/^第 1 位：.*S402.*在维修/);
+      expect(message(fixing)).not.toContain('空调漏水');
+      expect(message(await one(ctx.clerk, k.tagCode, 'S402'))).toContain('空调漏水');
+    } finally {
+      expect((await api(ctx.app, ctx.owner, 'POST', on('S402', 'restore'), { clientKey: randomUUID(), expectedVersion: (await room('S402')).version })).status).toBe(200);
+    }
+    expect(await lineCount()).toBe(before + 1);
+
     // 平面图：能看，钟单只剩手牌与状态；钟房的岗位照旧看全
     const fm = await api(ctx.app, km, 'GET', '/api/floormap');
     expect(fm.status, JSON.stringify(fm.body)).toBe(200);
