@@ -753,6 +753,7 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
       preferredCategories: itemPreferredOf(rules, categoryKey === OTHER_CATEGORY_KEY ? null : Number(categoryKey.slice(1))),
       fee: fees.cardOf(f, kind, categoryKey),
       corkage: kind === 'service' && fees.corkage(categoryKey),
+      openOnly: kind === 'service' && fees.openOnly(categoryKey),
     });
   }
   // 客房归哪个房型（第 2 批 2e）：按房号直接指定的、选了这间客房房型的、管「客房」业态的，依次找
@@ -942,6 +943,7 @@ export function eventText(kind: RoomEventKind, d: Record<string, unknown>, tz: s
     case 'register':
       // 8.3.57 FL5：休息大厅床位上休息（不挂账、不派钟）
       if (d.rest) return parts([`手牌 ${s('tag')} 在床位上休息`, `经办 ${s('seller') || '—'}`, s('note') ? `备注：${s('note')}` : '']);
+      if (d.roomOnly) return parts([`手牌 ${s('tag')} 只开房（不做项目）`, `经办 ${s('seller') || '—'}`, s('note') ? `备注：${s('note')}` : '']);
       return parts([
         `手牌 ${s('tag')}${d.join ? '（同房加人）' : ''}`,
         `${s('item')}${s('tier') ? `（${s('tier')}）` : ''} × ${n('clocks') || 1}`,

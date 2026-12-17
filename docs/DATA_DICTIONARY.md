@@ -6359,7 +6359,7 @@ ERP 供应链优化需求 11：价目表项目编码登记——门店的一项�
 | close_kind | text |  | 是 |  |  | 怎么结束的：房态中心退房 / 客人结账离店 / 撤销来访 |
 | unpaid_cents | integer |  | 是 |  |  | 退房时这位客人手牌账单上还没结的金额（退房前预览看到的；结账离店的为 0）；单位：分 |
 | overnight | boolean |  |  | false |  |  |
-| kind | text |  |  | 'normal'::text |  | 登记单的种类：normal 普通 / bracket 括单 / backfill 补单 / rest 休息（8.3.57 FL5：休息大厅床位上休息的客人，不带项目也占床位） |
+| kind | text |  |  | 'normal'::text |  | 种类：normal 普通 / bracket 括单 / backfill 补单 / rest 休息大厅床位休息 / room 只开房（不做项目，5e-2b） |
 | pending_item_id | bigint |  | 是 |  | service_items | 候排（迁移 775）：先开房、暂不排技师时客人要做的项目；补排技师后照样留着（钟单记在 session_id） |
 | pending_tier | text |  | 是 |  |  |  |
 | pending_quantity | integer |  | 是 |  |  |  |

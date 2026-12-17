@@ -7,7 +7,7 @@
 // 开始计费时已经挂了起开费，房间结束时挂余下的或差额；门店开关「新房费计价」打开以后开的房没点开始计费的不收房费；打开以前开的照旧。
 
 import { defaultTier, tierPrice } from '@shared/catalog';
-import { isPartyHostType } from '@shared/room-center';
+import { FEE_REGISTRATION_KINDS, isPartyHostType } from '@shared/room-center';
 import {
   DEFAULT_ROOM_CENTER_RULES,
   newRoomFeeApplies,
@@ -158,7 +158,7 @@ export async function roomSegmentOf(db: Db, spaceId: number, openIds: number[]):
       SELECT id, opened_at, closed_at FROM room_registrations WHERE id IN ${db(openIds)}
       UNION
       SELECT o.id, o.opened_at, o.closed_at FROM seg s JOIN room_registrations o
-        ON o.space_id = ${spaceId} AND o.kind IN ('normal', 'bracket')
+        ON o.space_id = ${spaceId} AND o.kind IN ${db([...FEE_REGISTRATION_KINDS])}
        AND (o.close_kind IS NULL OR o.close_kind NOT IN ('revoked', 'visit_cancel', 'backfill'))
        AND o.opened_at < coalesce(s.closed_at, 'infinity'::timestamptz) AND coalesce(o.closed_at, 'infinity'::timestamptz) > s.opened_at
     )
@@ -330,14 +330,14 @@ export async function cashierRoomFees(db: Db, visitIds: number[], at: Date): Pro
   >`
     SELECT r.id, r.space_id, r.visit_id, r.opened_at, r.closed_at, r.status, sp.code, sp.display_name, sp.business_type, h.code AS tag_code,
       EXISTS (
-        SELECT 1 FROM room_registrations o WHERE o.space_id = r.space_id AND o.id <> r.id AND o.kind IN ('normal', 'bracket')
+        SELECT 1 FROM room_registrations o WHERE o.space_id = r.space_id AND o.id <> r.id AND o.kind IN ${db([...FEE_REGISTRATION_KINDS])}
           AND (o.close_kind IS NULL OR o.close_kind NOT IN ('revoked', 'visit_cancel', 'backfill'))
           AND o.opened_at < r.opened_at AND (o.closed_at IS NULL OR o.closed_at > r.opened_at)) AS later,
       EXISTS (
-        SELECT 1 FROM room_registrations o WHERE o.space_id = r.space_id AND o.id <> r.id AND o.kind IN ('normal', 'bracket')
+        SELECT 1 FROM room_registrations o WHERE o.space_id = r.space_id AND o.id <> r.id AND o.kind IN ${db([...FEE_REGISTRATION_KINDS])}
           AND o.status = 'open' AND NOT (o.visit_id IN ${db(visitIds)})) AS others_open
     FROM room_registrations r JOIN spaces sp ON sp.id = r.space_id JOIN visits v ON v.id = r.visit_id JOIN hand_tags h ON h.id = v.tag_id
-    WHERE r.visit_id IN ${db(visitIds)} AND r.kind IN ('normal', 'bracket') AND (r.status = 'open' OR r.close_kind = 'checkout')
+    WHERE r.visit_id IN ${db(visitIds)} AND r.kind IN ${db([...FEE_REGISTRATION_KINDS])} AND (r.status = 'open' OR r.close_kind = 'checkout')
       AND NOT EXISTS (SELECT 1 FROM room_fee_charges c JOIN bill_lines l ON l.id = c.bill_line_id WHERE c.registration_id = r.id AND l.status = 'active')
     ORDER BY r.id`;
   // 店主 2026-12-16（docs/CRM_ROOM_FLOW.md 第 59 节）：轰趴房里的登记只是给客人派技师，房费照使用单收（结束计费、收银台结束使用），这里不另算
@@ -431,10 +431,10 @@ async function cashierPlanFees(db: Db, visitIds: number[], at: Date): Promise<Ca
   const regs = await db<{ id: number; spaceId: number; visitId: number; code: string; displayName: string; businessType: string; tagCode: string; othersOpen: boolean }[]>`
     SELECT r.id, r.space_id, r.visit_id, sp.code, sp.display_name, sp.business_type, h.code AS tag_code,
       EXISTS (
-        SELECT 1 FROM room_registrations o WHERE o.space_id = r.space_id AND o.id <> r.id AND o.kind IN ('normal', 'bracket')
+        SELECT 1 FROM room_registrations o WHERE o.space_id = r.space_id AND o.id <> r.id AND o.kind IN ${db([...FEE_REGISTRATION_KINDS])}
           AND o.status = 'open' AND NOT (o.visit_id IN ${db(visitIds)})) AS others_open
     FROM room_registrations r JOIN spaces sp ON sp.id = r.space_id JOIN visits v ON v.id = r.visit_id JOIN hand_tags h ON h.id = v.tag_id
-    WHERE r.visit_id IN ${db(visitIds)} AND r.kind IN ('normal', 'bracket') AND r.status = 'open'
+    WHERE r.visit_id IN ${db(visitIds)} AND r.kind IN ${db([...FEE_REGISTRATION_KINDS])} AND r.status = 'open'
     ORDER BY r.opened_at, r.id`;
   if (regs.length === 0) return [];
   const out: CashierRoomFee[] = [];
@@ -524,8 +524,8 @@ export async function lockRoomFeeRoomsTx(tx: Tx, visitIds: number[]): Promise<vo
   if (!used && !rules.roomFees.some((f) => f.enabled && f.feeItemId) && !rules.roomPrice.enabled) return;
   const rows = await tx<{ spaceId: number }[]>`
     SELECT r.space_id FROM room_registrations r
-    WHERE r.status = 'open' AND r.kind IN ('normal', 'bracket')
-      AND r.space_id IN (SELECT m.space_id FROM room_registrations m WHERE m.visit_id IN ${tx(visitIds)} AND m.status = 'open' AND m.kind IN ('normal', 'bracket'))
+    WHERE r.status = 'open' AND r.kind IN ${tx([...FEE_REGISTRATION_KINDS])}
+      AND r.space_id IN (SELECT m.space_id FROM room_registrations m WHERE m.visit_id IN ${tx(visitIds)} AND m.status = 'open' AND m.kind IN ${tx([...FEE_REGISTRATION_KINDS])})
     ORDER BY r.id FOR UPDATE OF r`;
   if (rows.length === 0 || !used) return;
   await tx`
