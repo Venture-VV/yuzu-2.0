@@ -536,7 +536,7 @@ export async function attachSessions(
         clocks: l.quantity,
         callType: l.callType,
         tag: args.tagCode,
-        via: options.dispatch?.assign ? 'assign' : options.dispatch ? 'clockroom' : 'frontdesk',
+        via: options.dispatch?.via ?? (options.dispatch?.assign ? 'assign' : options.dispatch ? 'clockroom' : 'frontdesk'),
         ...(space ? { room: spaceLabel(space.code, space.displayName) } : {}),
         ...(bookingId !== null ? { booking: bookingId } : {}),
         ...(mobilePending ? { mobilePending: true } : {}),

@@ -757,6 +757,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '991_room_terminal_validate.sql',
   '992_room_terminal_device.sql',
   '993_room_terminal_device_validate.sql',
+  '994_seat_screen.sql',
+  '995_seat_screen_validate.sql',
 ];
 
 /** 从 first（含）起到最后一个迁移：升级用例从某个版本的库升级时应该应用的迁移 */
