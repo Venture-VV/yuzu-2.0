@@ -612,19 +612,6 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
     if (roomFees.length) {
       await chargeCashierRoomFeesTx(tx, roomFees, { billOf: (visitId) => priced.find((r) => Number(r.id) === visitId)!.billId, key, at, today: date, staffId: ctx.actor.id });
     }
-    // 5e-4a（JG45）：退房并结账——要补的客房房费挂上、入住单退房、房间待打扫（与前台退房一样）
-    if (stayPlans.length) await closeStaysAtCheckoutTx(tx, stayPlans, { key, actorId: ctx.actor.id, at, date, ip: ctx.ip });
-    // 5e-4a：结束并结账——登记单 → 使用单（与结账收尾同一个顺序），挂房费、结束使用单
-    await endUsagesAtCheckoutTx(tx, usagePlans, {
-      visitIds: ids,
-      visits: locked,
-      billOf: (visitId) => priced.find((r) => Number(r.id) === visitId)!.billId,
-      at,
-      date,
-      key,
-      actor: ctx.actor,
-      ip: ctx.ip,
-    });
     await recordCheckoutPayments(tx, deps, {
       checkoutId,
       checkoutNo,
@@ -646,6 +633,20 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
       stayVisitIds: stayIds,
       pinProofs,
       giftLines: giftMassageLines(gift),
+    });
+    // 5e-4a（JG45）：退房并结账——要补的客房房费挂上、入住单退房、房间待打扫（与前台退房一样）。挂在记收款以后：券、次卡按核对时的明细
+    // 重新核对与计算（redeemCoupon 重读 couponLines），补的这一行不进券的抵扣（与核对、预览一致，Codex #803 P1）；在部门快照之前，快照照样算进它
+    if (stayPlans.length) await closeStaysAtCheckoutTx(tx, stayPlans, { key, actorId: ctx.actor.id, at, date, ip: ctx.ip });
+    // 5e-4a：结束并结账——登记单 → 使用单（与结账收尾同一个顺序），挂房费、结束使用单；同样挂在记收款以后（不进券、次卡的抵扣）、部门快照以前
+    await endUsagesAtCheckoutTx(tx, usagePlans, {
+      visitIds: ids,
+      visits: locked,
+      billOf: (visitId) => priced.find((r) => Number(r.id) === visitId)!.billId,
+      at,
+      date,
+      key,
+      actor: ctx.actor,
+      ip: ctx.ip,
     });
     // CX12：留下的每张各记一笔「预付当前消费」，写付款人；扫码的那几笔记下是哪笔扫码的钱、在这张结账单里收的（CX13 退钱原路退回付款人）
     const stayRecords: { tagCode: string; amount: number; depositIds: number[] }[] = [];
