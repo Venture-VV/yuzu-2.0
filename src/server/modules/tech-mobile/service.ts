@@ -17,7 +17,6 @@ import type { TechBookingStage, TechBookingType, TechConfirmStatus } from '@shar
 import { spaceLabel } from '@shared/spaces';
 import {
   distributeUnsettledMinutes,
-  MOBILE_DISPATCH_START_MINUTES,
   TECH_MOBILE_COMMISSION_PERIODS,
   TECH_MOBILE_SIDE_LABELS,
   type MobileDispatchStatus,
@@ -49,6 +48,7 @@ import { notify, orgScope, storeCond } from '../oa';
 import { loadPricedItems } from '../pricing';
 import { assertDeviceReady, getDeviceState, listAdminRebindRequests, listMyRebindRequests, type RequestDeviceMeta } from './devices';
 import { loadTechMobileSettings, storeNameOf, storeRecipientsFor } from './settings';
+import { loadClockroomAlerts } from '../clockroom-alerts';
 
 const iso = (v: Date | string | null | undefined) => (v == null ? null : new Date(v).toISOString());
 
@@ -157,12 +157,16 @@ const DISPATCH_NOTIFY_KINDS: ReadonlySet<ClockEventKind> = new Set(['dispatch', 
  * 钟房收派钟提醒钩子（由 clockroom.ts 的 logEvent 在同一事务内调用，无新增锁）：
  * 当发生派钟、上钟、下钟、加钟、退钟、取消、转钟、换项目、叫号且技师已绑定 WCP 账号时，实时写站内通知与同步流水。
  */
+const SELF_NOTIFIED_AUTO = new Set(['mobile_start_overdue', 'mobile_accepted', 'call_in', 'call_in_reply', 'start_overdue', 'start_overdue_repeat', 'accept_timeout_remind']);
+
 export async function notifyClockEventTx(
   tx: Tx,
   e: { technicianId: number | null; sessionId?: number | null; kind: ClockEventKind; detail?: Record<string, unknown>; staffId: number; at: Date },
 ): Promise<void> {
   if (!e.technicianId || !DISPATCH_NOTIFY_KINDS.has(e.kind)) return;
-  if (e.detail?.backfill || e.detail?.mobilePending || e.detail?.auto === 'mobile_start_overdue' || e.detail?.auto === 'mobile_accepted') return;
+  if (e.detail?.backfill || e.detail?.mobilePending) return;
+  // 系统自己另发通知的几种（起钟超时、接单回执、叫来加班与回复、接单超时提醒）不再发一条「收派钟提醒」
+  if (typeof e.detail?.auto === 'string' && SELF_NOTIFIED_AUTO.has(e.detail.auto)) return;
   const [tech] = await tx<{ id: number; storeId: number; staffId: number | null; techNo: string; name: string }[]>`
     SELECT id, store_id, staff_id, tech_no, name FROM technicians WHERE id = ${e.technicianId} AND active`;
   if (!tech || tech.staffId === null) return;
@@ -636,9 +640,10 @@ export async function acceptMyDispatch(
       return sessionId;
     }
     if (s.mobileDispatchStatus === 'expired' || (s.mobileAcceptDeadline && new Date(s.mobileAcceptDeadline).getTime() <= at.getTime())) {
-      throw conflict('DISPATCH_EXPIRED', '派单已超过 5 分钟未接单，系统已自动倒牌');
+      throw conflict('DISPATCH_EXPIRED', '派单已超过接单时限未接单，系统已自动倒牌（轮钟单会改派给下一位）');
     }
-    const startDeadline = new Date(at.getTime() + MOBILE_DISPATCH_START_MINUTES * 60_000);
+    const { startMinutes } = await loadClockroomAlerts(tx);
+    const startDeadline = new Date(at.getTime() + startMinutes * 60_000);
     await tx`
       UPDATE technician_sessions
       SET mobile_dispatch_status = 'accepted',
@@ -657,7 +662,7 @@ export async function acceptMyDispatch(
         ...(room ? { room } : {}),
         tag: s.tagCode,
         item: s.itemName,
-        reason: `技师手机端已接钟${room ? `（${room} · 手牌 ${s.tagCode} · ${s.itemName}）` : `（手牌 ${s.tagCode} · ${s.itemName}）`}，请 ${MOBILE_DISPATCH_START_MINUTES} 分钟内到对应终端起钟`,
+        reason: `技师手机端已接钟${room ? `（${room} · 手牌 ${s.tagCode} · ${s.itemName}）` : `（手牌 ${s.tagCode} · ${s.itemName}）`}，请 ${startMinutes} 分钟内到对应终端起钟`,
       },
       staffId: actor.id,
       businessDate: today,
@@ -666,7 +671,7 @@ export async function acceptMyDispatch(
     await tx`
       INSERT INTO tech_mobile_events (store_id, technician_id, kind, source_side, target_side, ref_no, summary, actor_id)
       VALUES (${storeId}, ${tech.id}, 'dispatch', 'mobile', 'clockroom', ${s.sessionNo.slice(0, 40)},
-              ${`${tech.techNo} 号 ${tech.name} 已在手机端确认接钟（${room ? `${room} · ` : ''}${s.itemName}），请 ${MOBILE_DISPATCH_START_MINUTES} 分钟内到包房终端起钟`.slice(0, 300)}, ${actor.id})`;
+              ${`${tech.techNo} 号 ${tech.name} 已在手机端确认接钟（${room ? `${room} · ` : ''}${s.itemName}），请 ${startMinutes} 分钟内到包房终端起钟`.slice(0, 300)}, ${actor.id})`;
     await writeAudit(tx, {
       staffId: actor.id,
       action: 'tech_mobile_dispatch_accept',
@@ -684,7 +689,7 @@ export async function acceptMyDispatch(
     SELECT id, session_no, status, mobile_accepted_at, mobile_start_deadline FROM technician_sessions WHERE id = ${sessionId} AND store_id = ${storeId}`;
   if (!after) throw notFound('钟单不存在');
   const acceptedAt = iso(after.mobileAcceptedAt) ?? new Date().toISOString();
-  const startDeadline = iso(after.mobileStartDeadline) ?? new Date(Date.parse(acceptedAt) + MOBILE_DISPATCH_START_MINUTES * 60_000).toISOString();
+  const startDeadline = iso(after.mobileStartDeadline) ?? new Date(Date.parse(acceptedAt) + (await loadClockroomAlerts(deps.sql)).startMinutes * 60_000).toISOString();
   return { sessionId: Number(after.id), sessionNo: after.sessionNo, status: after.status, acceptedAt, startDeadline };
 }
 

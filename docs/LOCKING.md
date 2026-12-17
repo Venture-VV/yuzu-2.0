@@ -76,7 +76,7 @@
   - 这一组不取技师队列以后再取「技师管理」咨询锁，反过来也不取；钟房读休假单、排班（排位、派钟、全部上牌、看板）都只读、不加锁；
 - 技师榜单（`docs/TECH_RANKING.md`）：榜单只读、不加锁（与钟房看板同一份数据）；换照片（上传新图时先在事务外持 `blob_gc` 共享咨询锁并按需写盘，B7/S6）→ 锁技师一行（`FOR UPDATE`，与名册保存同一个写法）→ 在锁里核对照片版本号（对不上拒绝，重提原样返回）→ 照片（按门店、内容去重，只追加，重复的靠唯一索引兜底）→ 改技师上挂的照片、版本号加 1、记审计。
   - 叫号：派钟在派钟的事务里（技师状态之后）只插一行叫号记录；手动叫号单独一个事务，只读技师与状态、只插一行；主播报终端的登记先保证有那一行（`INSERT … ON CONFLICT DO NOTHING`）再锁那一行（`FOR UPDATE`），报到只改那一行，不碰别的锁；
-  - 名册的类型清单走规则锁；名册的新建照旧只锁技师一行。修改时带了工种或兼做工种（技师板块第 4 批，`docs/TECH_1216.md` 第 10.2 节）先拿技师队列锁 → 技师一行（`FOR UPDATE`），与停用、未挂牌同一个顺序：改到这位在哪几个工种的队里，和派钟（按共同工种核对排在前面的人）、调排位串行；没带的照旧只锁技师一行。
+  - 名册的类型清单走规则锁；名册的新建照旧只锁技师一行。修改时带了工种或兼做工种（技师板块第 4 批，`docs/TECH_1216.md` 第 10.3 节）先拿技师队列锁 → 技师一行（`FOR UPDATE`），与停用、未挂牌同一个顺序：改到这位在哪几个工种的队里，和派钟（按共同工种核对排在前面的人）、调排位串行；没带的照旧只锁技师一行。
   - 技师挂牌（1205-10，迁移 `850`）：名册里停用或设为未挂牌时先拿技师队列锁 → 技师一行（`FOR UPDATE`）→ 在钟上、派了没上的拒绝（`TECHNICIAN_BUSY`）→ 今天在牌上的写技师状态下牌（与停用同一个顺序，`signOutOnDeactivate`）；排班、临时调班、按轮班生成在「技师管理」咨询锁之后锁要排的技师（id 升序，`FOR SHARE`）再核对挂没挂牌（与名册的 `FOR UPDATE` 串行，读到的是最新一版）；上牌、暂离回牌、全部上牌、整班上班、休完自动上牌、派钟（`attachSessions`，含房态中心安排、轮钟、排队的钟派出）都在技师队列锁之后读技师再核对挂没挂牌，未挂牌的拒绝（`TECHNICIAN_UNLISTED`）或跳过，不新取锁。
 - 钟房 8.1.40（B，`docs/V8140_B.md`）：排位调到某人前面与排到队尾相同，只拿技师队列锁 → 写技师状态（只往前挪 queue_key，可能同时改几位同工种技师的状态行，都在同一把队列锁里）；
   - 一次给多张手牌派钟：先把这几位客人的来访（id 升序）→ 账单（id 升序）都锁上，再按来访编号从小到大逐条走单张派钟的挂账（每条里技师队列 → 房间共享锁 → 技师状态 → 技师预约咨询锁 → 钟单），不会拿着技师队列再去锁另一位客人的来访；整批一个操作编号（`bill_post`），最后写编号前核对「确认作废」。
@@ -602,3 +602,8 @@
 - **开房派单手机端接钟与超时处理**（`src/server/modules/tech-mobile/service.ts`、`src/server/modules/clockroom-mobile-timeout.ts`，迁移 `686`–`687`）：
   - 技师手机端接钟（`acceptMyDispatch`）：先取操作编号咨询锁（`lockOpKey`，沿用 `technician_state` 业务类型）→ 技师队列锁（`lockQueue`）→ 钟单一行（`technician_sessions` `FOR UPDATE`），核对归属本人、仍为待上钟且未过 5 分钟截止后写 `mobile_dispatch_status = 'accepted'`、`mobile_accepted_at`、`mobile_accepted_by` 与 10 分钟起钟截止 `mobile_start_deadline`，写钟房日志与 `tech_mobile_events`。与钟房常规动作同向（先队列后钟单），不成环。
   - 5 分钟未接单自动倒牌与接单 10 分钟未起钟标红告警（`sweepMobileDispatchTimeouts`）：先只读筛出到期钟单编号，逐张独立事务执行 `lockQueue` → `technician_sessions FOR UPDATE`；5 分钟未接时设 `mobile_dispatch_status = 'expired'`、`mobile_expired_at`，在岗技师把 `queue_key` 排至队尾并记钟房日志（`to_end`）；接单 10 分钟未在对应终端起钟时设 `mobile_start_overdue_at`、记钟房日志（`call`）与站内告警并唤醒钟房告警推送。
+- **技师板块第 3 批：接单超时改派、起钟超时再提醒、叫来加班**（`clockroom-mobile-timeout.ts`、`clockroom-transfer.ts`、`clockroom-alerts.ts`，`docs/TECH_1216.md` 第 3.2 节，不加表）：
+  - 接单超时（`handleAcceptTimeout`，每张一个事务）：轮钟单且后台「钟房提醒」是「自动改派」的，照转钟的顺序先锁来访（`lockVisits`）→ 账单一行 `FOR UPDATE` → 原明细按 id 升序 `FOR UPDATE`（`lockTransferLines`）→ 技师队列 → 钟单一行 `FOR UPDATE`，在锁里重核「还在等接单、到期了」；找改派对象（`pickReassignTarget`，只读状态、钟单与预约）→ 转钟锁住以后的那一段（`transferLockedTx`，与手动转钟同一个函数：作废原明细 → 原钟单收尾 → 房间共享锁 → 新技师状态 → 技师预约咨询锁 → 建钟单与叫号 → 照抄明细）→ 原技师写技师状态（排到队尾）→ 钟房日志、通知。点钟、扩钟与「只提醒」的不锁来访，照旧技师队列 → 钟单。中途出错整笔回滚，下一分钟照样扫到；同一张钟单只能转出一次的唯一索引兜底。
+  - 起钟超时与再提醒（`handleStartOverdue`）：技师队列 → 钟单一行 `FOR UPDATE`，在锁里数这张钟单的提醒日志与最后一次时刻再决定写不写，同一分钟两次扫检不会多记。
+  - 叫来加班（`callInTechnician`）与技师回复（`replyCallIn`）：操作编号咨询锁（`technician_state`）→ 只追加钟房日志、`tech_mobile_events` 与通知，不取技师队列锁；回复先锁发出的那一条钟房日志（`FOR UPDATE`），在锁里查有没有回复过（只认第一次，`CALL_IN_ANSWERED`）。
+  - 钟房提醒设置保存走规则设置锁（`saveRuleSetting`，键 `clockroom_alerts`，按店）。
