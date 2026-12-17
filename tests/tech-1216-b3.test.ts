@@ -371,6 +371,9 @@ describe('叫来加班（JF8）', () => {
       // 原样重提拿回同一条
       const again = await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/technicians/${techB}/call-in`, { clientKey: key, note: '足疗缺人' });
       expect(again.body.id).toBe(r.body.id);
+      // 「结果待确认」查回：操作编号记的是这位技师（与停牌、点到同一个口径），不是钟房日志编号
+      const found = await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/ops/${key}?type=technician_state`);
+      expect(found.body).toMatchObject({ found: true, type: 'technician_state', technicianId: techB });
       const c = await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/technicians/${techC}/call-in`, { clientKey: randomUUID() });
       expect(c.body.pushed).toBe(false);
       const [n] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM oa_notifications WHERE ref_type = 'tech_call_in' AND ref_id = ${r.body.id}`;
@@ -386,7 +389,11 @@ describe('叫来加班（JF8）', () => {
       const ok = await mobileApi<CallInRow>(cookieB, 'POST', `/api/tech-mobile/call-ins/${row.id}/reply`, DEV_B, { clientKey: key, answer: 'coming' });
       expect(ok.status, JSON.stringify(ok.body)).toBe(200);
       expect(ok.body.answer).toBe('coming');
-      expect((await mobileApi(cookieB, 'POST', `/api/tech-mobile/call-ins/${row.id}/reply`, DEV_B, { clientKey: key, answer: 'coming' })).status).toBe(200);
+      const replay = await mobileApi<CallInRow>(cookieB, 'POST', `/api/tech-mobile/call-ins/${row.id}/reply`, DEV_B, { clientKey: key, answer: 'coming' });
+      expect(replay.status).toBe(200);
+      expect(replay.body).toMatchObject({ id: row.id, answer: 'coming' });
+      const found = await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/ops/${key}?type=technician_state`);
+      expect(found.body).toMatchObject({ found: true, technicianId: techB });
       const late = await mobileApi(cookieB, 'POST', `/api/tech-mobile/call-ins/${row.id}/reply`, DEV_B, { clientKey: randomUUID(), answer: 'cannot' });
       expect(late.status).toBe(409);
       expect(late.body.error.code).toBe('CALL_IN_ANSWERED');

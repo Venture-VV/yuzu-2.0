@@ -81,6 +81,7 @@ import {
   type Refusal,
 } from './clockDeskModel';
 import { ClockCallsTable, useCallLog } from './ClockDeskCalls';
+import { SeatOrderAlerts } from './SeatOrderAlerts';
 import { ClockStartOverdueAlerts } from './ClockStartOverdueAlerts';
 import { ShiftRollPanel, useShiftRoll } from './ClockDeskRoll';
 import { useCatalog } from '../../lib/queries';
@@ -948,6 +949,7 @@ export function ClockDeskPage() {
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="clock-desk">
       <ClockStartOverdueAlerts alerts={board?.startOverdueAlerts ?? []} onPickTech={pickTech} />
+      <SeatOrderAlerts />
       <main className="@container flex min-h-0 flex-1 flex-wrap content-start items-stretch gap-4 overflow-y-auto p-4 lg:flex-nowrap lg:overflow-hidden lg:p-6">
         {/* 左：页签、筛选小块、技师表 */}
         <section className="flex min-h-0 min-w-0 flex-1 basis-[560px] flex-col rounded-[14px] border border-line bg-card" data-testid="clock-main">

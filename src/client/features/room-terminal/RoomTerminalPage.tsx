@@ -11,7 +11,9 @@
 
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { BellRing, Clock3, DoorOpen, Hand, LogOut, Pause, Play, Plus, ReceiptText, RefreshCw, Repeat2, TimerOff, TriangleAlert, UserRound } from 'lucide-react';
+import { Navigate } from 'react-router';
 import { normalizeTagCode } from '@shared/frontdesk';
+import { isLobbyBusinessType } from '@shared/room-center';
 import { CARD_UID_PATTERN, normalizeCardUid } from '@shared/frontdesk-risk';
 import { EXTEND_MODE_LABELS, extensionOptionsFor, type ExtendMode } from '@shared/clockroom';
 import { formatYuan } from '@shared/money';
@@ -93,7 +95,8 @@ export function RoomTerminalPage() {
   const pending = allPending.filter((o) => o.staffId === staffId);
   // 设备绑房间：没确认的绑定（没收到结果）留在绑定页上原样重提；换房间时打开绑定页
   const bindPending = bindOps.useOps().filter((o) => o.staffId === staffId).length > 0;
-  const [changingRoom, setChangingRoom] = useState(false);
+  // 座位屏（技师板块第 6 批）换床位：地址带 ?bind=1 打开绑定页（座位屏上不放换床位的按钮，免得客人点到）
+  const [changingRoom, setChangingRoom] = useState(() => new URLSearchParams(window.location.search).has('bind'));
   // 正在发的加钟（本机记录在发出去的这段时间不列在「结果待确认」里）
   const [extending, setExtending] = useState<number | null>(null);
   const extendBlocked = (sessionId: number) => extendBlockedBy(sessionId, { counting: undo !== null, sending: extending !== null, pending: allPending });
@@ -206,6 +209,9 @@ export function RoomTerminalPage() {
       </Shell>
     );
   }
+
+  // 绑的是休息大厅的床位：这台是座位屏（技师照片墙，对客固定浅色的另一页）
+  if (isLobbyBusinessType(bound.businessType)) return <Navigate to="/seat-screen" replace />;
 
   return (
     <Shell roomLabel={bound.label} serverTime={view.serverTime} offline={!!loadError} onReload={() => void load()} onChangeRoom={() => setChangingRoom(true)}>

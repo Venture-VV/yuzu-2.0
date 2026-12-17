@@ -757,6 +757,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '991_room_terminal_validate.sql',
   '992_room_terminal_device.sql',
   '993_room_terminal_device_validate.sql',
+  '994_seat_screen.sql',
+  '995_seat_screen_validate.sql',
   '996_technician_extra_kinds.sql',
   '997_technician_extra_kinds_validate.sql',
 ];

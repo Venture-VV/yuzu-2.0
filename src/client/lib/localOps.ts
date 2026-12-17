@@ -124,6 +124,11 @@ export function createLocalOps(store: string, options: LocalOpsOptions = {}) {
   return {
     /** 本机没确认的记录（全部；按经办人分的在调用方筛） */
     useOps: (): LocalOp[] => useSyncExternalStore(subscribe, readShown, () => shown),
+    /**
+     * 查回确认已经生效的（服务端按编号查得到原来那一次，如座位屏下单）：删掉本机记录。只在查到了的时候用——
+     * 查不到不能断定没生效（AGENTS.md「结果待确认」），记录要留着
+     */
+    settle: (key: string) => remove(key),
     /** 同上，不在组件里用（发请求以前查这一样有没有没确认的那一次） */
     list: (): LocalOp[] => readShown(),
     /**
