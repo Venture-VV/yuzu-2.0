@@ -20,6 +20,7 @@ import {
 } from '@shared/technicians';
 import { api, errorMessage } from '../../lib/api';
 import { ClockroomRulesCard, CommissionCard } from './ClockroomCards';
+import { ClockroomAlertsCard } from './ClockroomAlertsCard';
 import { TechnicianImportCard } from './TechnicianImportCard';
 import { qk, useCatalog } from '../../lib/queries';
 import { useCan } from '../../lib/session';
@@ -48,6 +49,7 @@ export function TechniciansSection() {
       <SubPane tab="rules" className="space-y-5">
         <RulesCard />
         <ClockroomRulesCard />
+        <ClockroomAlertsCard />
         {(can('settings.manage') || can('report.commission')) && <CommissionCard />}
       </SubPane>
       <SubPane tab="roster" className="space-y-5">
@@ -163,7 +165,7 @@ function RulesCard() {
         )}
         {row(
           '技师榜单刷新间隔',
-          '技师管理里的「技师榜单」多久从钟房取一次状态；服务中的剩余时间每秒倒计时，不靠它。',
+          '对客屏的技师榜单多久取一次空闲、在忙（名次一天之内不变）；口径在「后台 → 对客屏」。',
           <Select
             aria-label="技师榜单刷新间隔"
             value={String(draft.rankingRefreshSeconds)}
@@ -269,6 +271,11 @@ function RosterCard() {
                 {t.nickname && <span className="ml-1 text-[12.5px] font-semibold text-ink-3">「{t.nickname}」</span>}
               </span>
               {t.kind && <Badge tone="lake">{t.kind}</Badge>}
+              {(t.extraKinds ?? []).map((k) => (
+                <Badge key={k} tone="neutral">
+                  兼{k}
+                </Badge>
+              ))}
               <Badge tone={t.gender === 'female' ? 'clay' : 'lake'}>{t.gender === 'female' ? '女' : '男'}</Badge>
               <Badge tone={t.grade === 'premium' ? 'yuzu' : t.grade === 'professional' ? 'pine' : 'neutral'}>{gradeLabel(t.grade)}</Badge>
               <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink-3">

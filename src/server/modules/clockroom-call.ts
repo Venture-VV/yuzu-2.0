@@ -10,7 +10,8 @@ import { parse } from '../lib/validate';
 import { businessDate, setTxTimeouts } from './frontdesk';
 import { loadTechnicians } from './technicians';
 import { recordCall, spokenRoom } from './clock-calls';
-import { clockroomBoard, logEvent, offStatus, queuePositions, statusMap } from './clockroom';
+import { clockroomBoard, logEvent, offStatus, statusMap } from './clockroom';
+import { queuePositions } from './clockroom-order';
 
 const CallInput = z.object({
   technicianId: z.number().int().positive(),

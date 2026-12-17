@@ -32,7 +32,9 @@ export function RosterTab({ view }: { view: TechnicianAdminView }) {
   const query = normalizeQuery(text);
   const all = view.technicians;
   const active = all.filter((t) => t.active);
-  const list = active.filter((t) => (kind === null || t.kind === kind) && matchesTechnician(query, t));
+  // 技师板块第 4 批：按工种筛时兼做这个工种的也列出来
+  const hasKind = (t: (typeof active)[number], k: string) => t.kind === k || (t.extraKinds ?? []).includes(k);
+  const list = active.filter((t) => (kind === null || hasKind(t, kind)) && matchesTechnician(query, t));
   // 类型的选项：清单里的，加上名册里还在用的
   const kinds = [...new Set([...view.kinds, ...active.map((t) => t.kind).filter(Boolean)])];
 
@@ -70,7 +72,7 @@ export function RosterTab({ view }: { view: TechnicianAdminView }) {
         </KindChip>
         {kinds.map((k) => (
           <KindChip key={k} on={kind === k} onClick={() => setKind(kind === k ? null : k)}>
-            {k} <span className="num">{active.filter((t) => t.kind === k).length}</span>
+            {k} <span className="num">{active.filter((t) => hasKind(t, k)).length}</span>
           </KindChip>
         ))}
       </div>
@@ -116,7 +118,14 @@ export function RosterTab({ view }: { view: TechnicianAdminView }) {
                     {t.staff && <span className="text-lake">员工账号 {t.staff.displayName}</span>}
                   </span>
                 </span>
-                <span>{t.kind ? <Badge tone="lake">{t.kind}</Badge> : <span className="text-[12.5px] text-ink-4">未设</span>}</span>
+                <span>
+                  {t.kind ? <Badge tone="lake">{t.kind}</Badge> : <span className="text-[12.5px] text-ink-4">未设</span>}
+                  {(t.extraKinds ?? []).map((k) => (
+                    <Badge key={k} tone="neutral" className="ml-1">
+                      兼{k}
+                    </Badge>
+                  ))}
+                </span>
                 <span>
                   <Badge tone={t.grade === 'premium' ? 'yuzu' : t.grade === 'professional' ? 'pine' : 'neutral'}>{gradeName(t.grade)}</Badge>
                 </span>

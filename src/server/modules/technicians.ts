@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { ISO_DATE } from '@shared/business-date';
 import { PRICE_TIERS, sortTiers, type PriceTier } from '@shared/catalog';
 import { DEFAULT_TECH_KINDS, MAX_TECH_KIND } from '@shared/technician-admin';
+import { MAX_SKILL_TAG, MAX_SKILL_TAGS, MAX_TECH_INTRO } from '@shared/technician-ranking';
 import { MAX_PREP_MINUTES, PREP_OVERDUE } from '@shared/clockroom';
 import {
   CALL_TYPES,
@@ -16,6 +17,7 @@ import {
   gradeLabel,
   gradeName,
   isTechGrade,
+  MAX_EXTRA_KINDS,
   MAX_TECH_NAME,
   TECH_GRADES,
   MAX_TECH_STAR,
@@ -57,7 +59,7 @@ export async function loadTechnicianKinds(db: Db): Promise<string[]> {
 // skill_items（1206-04）：单独勾的项目，名字、分类取项目当前的；项目删了的自然不在
 const TECH_COLUMNS = (db: Db) => db`
   t.id, t.tech_no, t.name, t.gender, t.grade, t.skills, t.active, t.sort_order, t.note, t.is_synthetic, t.suspended_at, t.suspended_reason,
-  t.nickname, t.kind, t.hired_on, t.left_on, t.group_id, t.height_cm, t.weight_kg, t.star, t.listed,
+  t.nickname, t.kind, t.extra_kinds, t.hired_on, t.left_on, t.group_id, t.height_cm, t.weight_kg, t.star, t.listed, t.intro, t.skill_tags, t.customer_visible,
   coalesce((SELECT json_agg(json_build_object('id', si.id, 'name', si.name, 'category', coalesce(nullif(si.category, ''), '其他')) ORDER BY si.sort_order, si.id)
             FROM service_items si WHERE si.id = ANY(t.skill_item_ids)), '[]'::json) AS skill_items`;
 
@@ -83,7 +85,7 @@ export async function frontdeskTechnicians(db: Db, deps: Deps): Promise<Frontdes
     FROM technicians t WHERE t.active AND t.store_id = ${currentStoreId()} ORDER BY ${ORDER(db)}`;
   // 8.1.37：带上今天的排位，前台按轮钟选人时能看出谁没上牌、谁在钟上、轮到谁
   const snap = await queueSnapshot(db, today);
-  return { rules, technicians: technicians.map((t) => ({ ...t, queue: snap.get(t.id) ?? { state: 'off' as const, busy: false, position: null, booking: null } })) };
+  return { rules, technicians: technicians.map((t) => ({ ...t, queue: snap.get(t.id) ?? { state: 'off' as const, busy: false, position: null, rank: null, booking: null } })) };
 }
 
 export async function technicianAdmin(db: Db): Promise<TechnicianAdmin> {
@@ -180,6 +182,11 @@ const TechnicianInput = z.object({
   // 8.1.15：花名、类型、入职日期。不带的（后台原来的名册卡片）新建时为空、修改时不动
   nickname: z.string().trim().max(MAX_TECH_NAME, `花名最多 ${MAX_TECH_NAME} 个字`).optional(),
   kind: z.string().trim().max(MAX_TECH_KIND, `类型最多 ${MAX_TECH_KIND} 个字`).optional(),
+  // 技师板块第 4 批（JF1）：兼做工种，可多个、不含主工种。不带的（旧页面、导入）新建时为空、修改时不动
+  extraKinds: z
+    .array(z.string().trim().min(1, '兼做工种不能为空').max(MAX_TECH_KIND, `工种最多 ${MAX_TECH_KIND} 个字`))
+    .max(MAX_EXTRA_KINDS, `兼做工种最多 ${MAX_EXTRA_KINDS} 个`)
+    .optional(),
   hiredOn: z.string().regex(ISO_DATE, '入职日期格式应为 YYYY-MM-DD').nullable().optional(),
   // 8.2.2：手机（不带的不动，空字符串清掉）、身高、体重、星级（不带的不动，null 清掉）
   phone: z
@@ -190,7 +197,31 @@ const TechnicianInput = z.object({
   heightCm: z.number('身高要写厘米数').int('身高写整数厘米').min(100, '身高在 100–230 厘米之间').max(230, '身高在 100–230 厘米之间').nullable().optional(),
   weightKg: z.number('体重要写公斤数').int('体重写整数公斤').min(30, '体重在 30–200 公斤之间').max(200, '体重在 30–200 公斤之间').nullable().optional(),
   star: z.number('星级要写数字').int('星级写整数').min(1, `星级在 1–${MAX_TECH_STAR} 之间`).max(MAX_TECH_STAR, `星级在 1–${MAX_TECH_STAR} 之间`).nullable().optional(),
+  // 技师板块第 5 批（迁移 708）：对客资料。不带的新建时为空 / 关、修改时不动
+  intro: z.string().trim().max(MAX_TECH_INTRO, `一句话简介最多 ${MAX_TECH_INTRO} 字`).optional(),
+  skillTags: z
+    .array(z.string().trim().min(1, '擅长标签不能为空').max(MAX_SKILL_TAG, `擅长标签每个最多 ${MAX_SKILL_TAG} 字`))
+    .max(MAX_SKILL_TAGS, `擅长标签最多 ${MAX_SKILL_TAGS} 个`)
+    .transform((list) => [...new Set(list)])
+    .optional(),
+  customerVisible: z.boolean().optional(),
 });
+
+/**
+ * 兼做工种（技师板块第 4 批，JF1）：去重、去掉和主工种一样的；新加的要在工种清单里（清单里已经去掉、这位技师原来就兼做的照旧留着）。
+ * 没设主工种的不能兼做（不然「未分工种」那一队和兼做的队对不上，先设主工种）
+ */
+async function cleanExtraKinds(db: Db, main: string, extra: string[], before: readonly string[] = []): Promise<string[]> {
+  const list = [...new Set(extra.map((k) => k.trim()).filter((k) => k && k !== main))];
+  if (list.length && !main) throw badRequest('先设主工种（类型），再选兼做工种');
+  const fresh = list.filter((k) => !before.includes(k));
+  if (fresh.length) {
+    const kinds = await loadTechnicianKinds(db);
+    const bad = fresh.filter((k) => !kinds.includes(k));
+    if (bad.length) throw badRequest(`兼做工种「${bad.join('、')}」不在清单里（${kinds.join('、')}），请先在「技师管理 → 名册」里加上`);
+  }
+  return list;
+}
 
 /** 类型要在清单里（没设类型可以；清单里已经去掉、这位技师原来就是这一类的照旧留着） */
 async function assertKind(db: Db, kind: string | undefined, before = '') {
@@ -351,21 +382,23 @@ export function registerTechnicianRoutes(app: FastifyInstance, deps: Deps) {
   app.post('/api/admin/technicians', { preHandler: guard('technician.manage') }, async (req) => {
     const t = parse(NewTechnicianInput, req.body);
     await assertKind(sql, t.kind);
+    const extraKinds = await cleanExtraKinds(sql, t.kind ?? '', t.extraKinds ?? []);
     try {
       await sql.begin(async (tx) => {
         const skillItemIds = await skillItemIdsOf(tx, t.skills, t.skillItemIds ?? []);
         const [row] = await tx<{ id: number }[]>`
-          INSERT INTO technicians (tech_no, name, gender, grade, skills, skill_item_ids, active, sort_order, note, created_by, nickname, kind, hired_on, phone,
-                                   height_cm, weight_kg, star, listed)
+          INSERT INTO technicians (tech_no, name, gender, grade, skills, skill_item_ids, active, sort_order, note, created_by, nickname, kind, extra_kinds, hired_on, phone,
+                                   height_cm, weight_kg, star, listed, intro, skill_tags, customer_visible)
           VALUES (${t.techNo}, ${t.name}, ${t.gender}, ${t.grade}, ${t.skills}::text[], ${skillItemIds}::bigint[], ${t.active}, ${t.sortOrder}, ${t.note}, ${req.actor.id},
-                  ${t.nickname ?? ''}, ${t.kind ?? ''}, ${t.hiredOn ?? null}, ${t.phone ?? ''}, ${t.heightCm ?? null}, ${t.weightKg ?? null}, ${t.star ?? null}, ${t.listed ?? true})
+                  ${t.nickname ?? ''}, ${t.kind ?? ''}, ${extraKinds}::text[], ${t.hiredOn ?? null}, ${t.phone ?? ''}, ${t.heightCm ?? null}, ${t.weightKg ?? null}, ${t.star ?? null}, ${t.listed ?? true},
+                  ${t.intro ?? ''}, ${t.skillTags ?? []}::text[], ${t.customerVisible ?? false})
           RETURNING id`;
         await writeAudit(tx, {
           staffId: req.actor.id,
           action: 'technician_saved',
           targetType: 'technician',
           targetId: row!.id,
-          detail: { ...t, skillItemIds, listed: t.listed ?? true, phone: t.phone ? maskPhone(t.phone) : '', summary: `新建技师 ${describeTechnician(t)}` },
+          detail: { ...t, extraKinds, skillItemIds, listed: t.listed ?? true, phone: t.phone ? maskPhone(t.phone) : '', summary: `新建技师 ${describeTechnician(t)}` },
           ip: req.ip,
         });
       });
@@ -380,8 +413,9 @@ export function registerTechnicianRoutes(app: FastifyInstance, deps: Deps) {
     const { id } = parse(idParam, req.params);
     const t = parse(TechnicianInput, req.body);
     await sql.begin(async (tx) => {
-      // 8.1.37：停用、设为未挂牌（1205-10）要动今天的排位，先拿技师队列锁再锁技师一行（与休假单批准同一个顺序）
-      if (!t.active || t.listed === false) await lockQueue(tx);
+      // 8.1.37：停用、设为未挂牌（1205-10）要动今天的排位，先拿技师队列锁再锁技师一行（与休假单批准同一个顺序）。
+      // 技师板块第 4 批：改工种、兼做工种也改他在哪几列排队，同样先拿队列锁，和派钟、调排位串行（派钟按工种核对排在前面的人）
+      if (!t.active || t.listed === false || t.kind !== undefined || t.extraKinds !== undefined) await lockQueue(tx);
       const [before] = await tx<(Technician & { phone: string })[]>`
         SELECT ${TECH_COLUMNS(tx)}, t.phone FROM technicians t WHERE t.id = ${id} AND t.store_id = ${currentStoreId()} FOR UPDATE`;
       if (!before) throw notFound('技师不存在');
@@ -394,6 +428,8 @@ export function registerTechnicianRoutes(app: FastifyInstance, deps: Deps) {
       // 8.1.15：停用（离职）记下离职日期（没记过的记当前营业日），重新启用清掉；花名、类型、入职日期没带的不动
       const leftOn = t.active ? null : (before.leftOn ?? (await businessDate(tx, deps, new Date())));
       const extra = { nickname: t.nickname ?? before.nickname, kind: t.kind ?? before.kind, hiredOn: t.hiredOn === undefined ? before.hiredOn : t.hiredOn };
+      // 兼做工种没带的不动；主工种改成原来兼做的那一个时，兼做里自动去掉它（库里的 CHECK 不许兼做含主工种）
+      const extraKinds = await cleanExtraKinds(tx, extra.kind.trim(), t.extraKinds ?? before.extraKinds, before.extraKinds);
       // 8.2.2：手机、身高、体重、星级没带的不动
       const profile = {
         phone: t.phone ?? before.phone,
@@ -401,13 +437,19 @@ export function registerTechnicianRoutes(app: FastifyInstance, deps: Deps) {
         weightKg: t.weightKg === undefined ? before.weightKg : t.weightKg,
         star: t.star === undefined ? before.star : t.star,
       };
+      // 技师板块第 5 批：对客资料没带的不动
+      const facing = {
+        intro: t.intro ?? before.intro,
+        skillTags: t.skillTags ?? before.skillTags,
+        customerVisible: t.customerVisible ?? before.customerVisible,
+      };
       // 1206-04：单独勾的项目没带的不动（整类改了以后，落在整类里的那几项顺手去掉）
       const skillItemIds = await skillItemIdsOf(tx, t.skills, t.skillItemIds ?? before.skillItems.map((x) => x.id));
       await tx`
         UPDATE technicians SET name = ${t.name}, gender = ${t.gender}, grade = ${t.grade}, skills = ${t.skills}::text[], skill_item_ids = ${skillItemIds}::bigint[], active = ${t.active},
-               sort_order = ${t.sortOrder}, note = ${t.note}, nickname = ${extra.nickname}, kind = ${extra.kind}, hired_on = ${extra.hiredOn},
+               sort_order = ${t.sortOrder}, note = ${t.note}, nickname = ${extra.nickname}, kind = ${extra.kind}, extra_kinds = ${extraKinds}::text[], hired_on = ${extra.hiredOn},
                left_on = ${leftOn}, phone = ${profile.phone}, height_cm = ${profile.heightCm}, weight_kg = ${profile.weightKg}, star = ${profile.star},
-               listed = ${listed}, updated_at = now()
+               listed = ${listed}, intro = ${facing.intro}, skill_tags = ${facing.skillTags}::text[], customer_visible = ${facing.customerVisible}, updated_at = now()
         WHERE id = ${id}`;
       await writeAudit(tx, {
         staffId: req.actor.id,
@@ -428,13 +470,17 @@ export function registerTechnicianRoutes(app: FastifyInstance, deps: Deps) {
             note: before.note,
             nickname: before.nickname,
             kind: before.kind,
+            extraKinds: before.extraKinds,
             hiredOn: before.hiredOn,
             phone: before.phone ? maskPhone(before.phone) : '',
             heightCm: before.heightCm,
             weightKg: before.weightKg,
             star: before.star,
+            intro: before.intro,
+            skillTags: before.skillTags,
+            customerVisible: before.customerVisible,
           },
-          after: { ...t, ...extra, ...profile, skillItemIds, listed, phone: profile.phone ? maskPhone(profile.phone) : '' },
+          after: { ...t, ...extra, extraKinds, ...profile, ...facing, skillItemIds, listed, phone: profile.phone ? maskPhone(profile.phone) : '' },
           summary: `修改技师 ${describeTechnician({ ...t, listed, techNo: before.techNo })}`,
         },
         ip: req.ip,

@@ -312,8 +312,12 @@ export function startOverdueAlertsOf(
 /** 钟房看板上的技师 */
 export interface BoardTechnician extends Technician {
   state: TechState;
-  /** 在岗技师在轮钟队列里的位置（1 起）；休息、未上牌为 null */
+  /** 在岗技师在主工种队列里的位置（1 起）；休息、未上牌为 null */
   position: number | null;
+  /** 技师板块第 4 批（JF1）：全店总排位（1 起）；不在岗为 null */
+  totalPosition: number | null;
+  /** 各工种的排位（主工种与兼做的，总队里会这个工种的人依次数）；不在岗为空 */
+  kindPositions: Record<string, number>;
   /** 在钟上（上钟中）或已派了钟（待上钟） */
   busy: { sessionId: number; status: 'waiting' | 'serving' } | null;
   /** 今天接下来的预约（8.1.38）：到了开始前锁定的时候 locked，派钟时当作已约 */
@@ -338,6 +342,42 @@ export interface BoardTechnician extends Technician {
   away: BoardAway | null;
   /** 手机端接单满 10 分钟仍未在对应包房终端起钟：非空时钟房自动把该技师标红 */
   startOverdue?: ClockStartOverdueAlert | null;
+  /** 今天的轮次（技师板块第 1 批，JF7）：上了钟的钟单一张一轮（加钟记在原钟单上、不另算），按上钟先后 */
+  rounds?: BoardRound[];
+  /** 今天第一次上牌的时刻；今天没上过牌为 null */
+  signedInAt?: string | null;
+  /** 到 serverTime 为止今天在牌上的分钟数（上牌、回来起算，暂离、下牌、休假、停牌不算）：算打白板用（JF6） */
+  onBoardMinutes?: number;
+}
+
+/** 一轮（技师板块第 1 批）：上钟方式与上钟时刻 */
+export interface BoardRound {
+  callType: CallType;
+  at: string;
+}
+
+/** 房态先开房候排、还没派技师的客人（技师板块第 1 批，缺技师按它与待派钟算） */
+export interface AwaitingOrder {
+  registrationId: number;
+  tagCode: string;
+  itemId: number;
+  itemName: string;
+  quantity: number;
+  room: string;
+  since: string;
+}
+
+/** 一个工种缺几位（技师板块第 1 批，JF2）：等着派的单（候排 + 待派钟）比空闲在牌上的人多 */
+export interface KindShortage {
+  kind: string;
+  /** 等着派的单 */
+  orders: number;
+  /** 这个工种在牌上、空闲、没被预约锁住的人 */
+  idle: number;
+  /** 缺几位：orders − idle，不够 0 记 0 */
+  short: number;
+  /** 等得最久的那一单从什么时候起等；没有单为 null */
+  since: string | null;
 }
 
 /** 暂离中的技师（8.3.44）：position 按后台「暂离回来排哪」算（保留原位就是原来的位置）；since 取今天最后一条暂离的钟房日志，查不到为 null */
@@ -452,6 +492,10 @@ export interface ClockroomBoard {
   announcer: AnnouncerClaim | null;
   /** 接单 10 分钟未在对应终端起钟的告警列表（钟房页右上角弹窗提醒） */
   startOverdueAlerts?: ClockStartOverdueAlert[];
+  /** 房态先开房候排的客人（技师板块第 1 批） */
+  awaiting?: AwaitingOrder[];
+  /** 各工种缺技师（技师板块第 1 批，JF2）：只列有单在等的工种 */
+  shortage?: KindShortage[];
 }
 
 /**

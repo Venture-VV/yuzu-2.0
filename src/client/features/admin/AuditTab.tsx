@@ -210,6 +210,8 @@ const ACTION_LABELS: Record<string, { label: string; tone: 'neutral' | 'pine' | 
   // 8.1.15 房态中心
   room_center_register: { label: '房态中心 · 登记', tone: 'lake' },
   room_terminal_bind: { label: '包房终端 · 绑定房间', tone: 'neutral' },
+  seat_order_placed: { label: '座位屏 · 刷手牌下单', tone: 'neutral' },
+  seat_order_cancelled: { label: '座位屏 · 钟房撤销', tone: 'ember' },
   room_terminal_unbind: { label: '包房终端 · 解绑', tone: 'neutral' },
   room_terminal_pause: { label: '包房终端 · 暂停计时', tone: 'yuzu' },
   room_terminal_resume: { label: '包房终端 · 恢复计时', tone: 'lake' },

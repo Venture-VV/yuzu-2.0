@@ -17,22 +17,35 @@ import { dispatchBatch } from './clockroom-batch';
 import { moveBefore, undoQueueMove } from './clockroom-queue';
 import { parseRollMode, shiftRoll, shiftRollView, signInAll } from './clockroom-roll';
 import { clockEvents } from './clockroom-events';
+import { technicianLookup } from './clockroom-board-extra';
 import { changeSessionItem } from './clockroom-change';
 import { extensionLine } from './clockroom-extend';
 import { setLeaveDays } from './technician-leave-return';
 import { settleQuietly } from './room-waits';
 import { assertPoolDispatch, assertPoolSession, poolClockBoard, poolOnly } from './pool';
-import { assignLine, changeState, clockroomBoard, clockSpaces, DispatchInput, ExtendInput, finishSession, setSessionSpace, startSession, transferSession, voidSession } from './clockroom';
+import { assignLine, changeState, clockroomBoard, clockSpaces, DispatchInput, ExtendInput, finishSession, setSessionSpace, startSession, voidSession } from './clockroom';
+import { transferSession } from './clockroom-transfer';
 
 /**
  * 只为「项目安排」出单来看钟房的（康美部，店主 2026-12-15「只开项目安排」）：只留排技师要的——技师名册、状态与排位、技师与钟房的规则；
- * 钟单（客人手牌、房间、项目、金额）、待派、叫号、今天的钟数都不给，技师的备注、停牌与暂离的原因也不给
+ * 钟单（客人手牌、房间、项目、金额）、待派、叫号、今天的钟数都不给，技师的备注、停牌与暂离的原因也不给；
+ * 技师板块第 1 批加的也不给：候排的客人（手牌、房间、项目）、各工种缺技师、每人今天的轮次、上牌时刻与在牌上的分钟数（泡池同，pool.ts）
  */
 export function arrangeClockBoard(b: ClockroomBoard): ClockroomBoard {
   return {
     ...b,
-    technicians: b.technicians.map((t) => ({ ...t, note: '', suspendedReason: t.suspendedReason === null ? null : '', away: t.away ? { ...t.away, reason: '' } : null })),
+    technicians: b.technicians.map((t) => ({
+      ...t,
+      note: '',
+      suspendedReason: t.suspendedReason === null ? null : '',
+      away: t.away ? { ...t.away, reason: '' } : null,
+      rounds: undefined,
+      signedInAt: undefined,
+      onBoardMinutes: undefined,
+    })),
     sessions: [],
+    awaiting: undefined,
+    shortage: undefined,
     pending: [],
     today: { clocks: 0, designated: 0, rotation: 0, call: 0 },
     calls: [],
@@ -53,6 +66,11 @@ export function registerClockroomRoutes(app: FastifyInstance, deps: Deps) {
     if (can(req.actor, 'technician.dispatch') || can(req.actor, 'technician.announce')) return b;
     return can(req.actor, 'technician.pool') ? poolClockBoard(sql, b) : arrangeClockBoard(b);
   });
+
+  // 技师查询（技师板块第 1 批，F8）：今天的班、近 7 天出勤、资料；打码电话同名册，只给能维护名册或看技师电话的
+  app.get('/api/clockroom/technicians/:id/lookup', { preHandler: guard('technician.dispatch') }, async (req) =>
+    technicianLookup(sql, deps, parse(idParam, req.params).id, { phone: can(req.actor, 'technician.manage') || can(req.actor, 'technician.phone') }),
+  );
 
   app.get('/api/clockroom/events', { preHandler: guard('technician.dispatch') }, async (req) => {
     const { date } = parse(z.object({ date: z.string().regex(ISO_DATE, '日期格式应为 YYYY-MM-DD').optional() }), req.query ?? {});

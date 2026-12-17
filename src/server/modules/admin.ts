@@ -72,6 +72,8 @@ import { DEFAULT_APPROVAL_RULES, DEFAULT_APPROVAL_THRESHOLD_CENTS, DEFAULT_URGEN
 import { DEFAULT_SETTINGS, loadSettings, SETTINGS_KEYS } from './settings';
 import { loadTechnicianRules } from './technicians';
 import { loadClockroomRules } from './clockroom';
+import { loadClockroomAlerts } from './clockroom-alerts';
+import { DEFAULT_CLOCKROOM_ALERTS, describeClockroomAlerts } from '@shared/clockroom-alerts';
 import { loadPurchaseRules } from './inventory/purchase-rules';
 import { DEFAULT_AUTO_REPLENISH, loadAutoReplenish } from './inventory/auto-replenish';
 import { loadStockUsageRules } from './stock-usage';
@@ -728,6 +730,20 @@ export async function ruleCatalog(db: Db): Promise<RuleEntry[]> {
     current: cr.singleClockMaxMinutes,
     dflt: crd.singleClockMaxMinutes,
     metaKey: 'clockroom_rules',
+  });
+  // 技师板块第 3 批：钟房提醒（接单、起钟时限，超时改派，白板、即将上班、暂离、播报）
+  const ca = await loadClockroomAlerts(db);
+  add({
+    key: 'clockroom_alerts',
+    group: 'technicians',
+    label: '钟房提醒',
+    value: describeClockroomAlerts(ca),
+    defaultValue: describeClockroomAlerts(DEFAULT_CLOCKROOM_ALERTS),
+    pending: true,
+    section: 'technicians',
+    current: ca,
+    dflt: DEFAULT_CLOCKROOM_ALERTS,
+    metaKey: 'clockroom_alerts',
   });
   const cs = await commissionSettings(db);
   const commissionText = (r: typeof cs.current.rules) =>

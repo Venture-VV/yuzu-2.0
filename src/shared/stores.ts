@@ -25,6 +25,10 @@ export const STORE_SCOPED_SETTING_KEYS = [
   'play_pass_rules',
   'technician_rules',
   'clockroom_rules',
+  // 技师板块第 3 批（2026-12-16，docs/TECH_1216.md 第 7 节）：钟房提醒（接单、起钟时限与提醒，超时改派，白板、即将上班、暂离、播报）
+  'clockroom_alerts',
+  // 技师板块第 5 批（店主 2026-12-16，docs/TECH_1216.md 第 7 节）：对客屏技师榜单的口径（周期、权重、置顶）
+  'technician_ranking',
   'location_rules',
   'guide_rules',
   'stock_usage_rules',

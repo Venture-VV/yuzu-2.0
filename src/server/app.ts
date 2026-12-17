@@ -182,6 +182,7 @@ import { registerTechnicianPerformanceRoutes } from './modules/technician-perfor
 import { registerShiftEndRoutes } from './modules/technician-shift-end';
 import { registerTechnicianRankingRoutes } from './modules/technician-ranking';
 import { registerClockroomRoutes } from './modules/clockroom-routes';
+import { registerClockroomAlertRoutes } from './modules/clockroom-alerts';
 import { registerDiningRoutes } from './modules/dining';
 import { registerTableRoutes } from './modules/tables';
 import { registerTableImportRoutes } from './modules/tables-import';
@@ -210,6 +211,7 @@ import { registerLeisureRoutes } from './modules/leisure';
 import { registerPlayPassRoutes } from './modules/play-pass';
 import { registerPoolRoutes } from './modules/pool';
 import { registerRoomTerminalRoutes } from './modules/room-terminal';
+import { registerSeatScreenRoutes } from './modules/seat-screen';
 import { registerBookingRoutes } from './modules/bookings';
 import { registerTechBookingRoutes } from './modules/tech-bookings';
 import { registerTechMobileAdminRoutes, registerTechMobileRoutes } from './modules/tech-mobile';
@@ -642,6 +644,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerLockerRoutes(app, deps);
   registerTechnicianRoutes(app, deps);
   registerClockroomRoutes(app, deps);
+  registerClockroomAlertRoutes(app, deps);
   registerDiningRoutes(app, deps);
   registerTableRoutes(app, deps);
   registerTableImportRoutes(app, deps);
@@ -679,6 +682,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerPlayPassRoutes(app, deps);
   registerPoolRoutes(app, deps);
   registerRoomTerminalRoutes(app, deps);
+  registerSeatScreenRoutes(app, deps);
   registerBookingRoutes(app, deps);
   // 12.13 预约技师（docs/TECH_1213.md 第 6 节）：「预约技师」「技师预约查询」两个页签
   registerTechBookingRoutes(app, deps);

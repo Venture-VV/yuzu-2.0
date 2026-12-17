@@ -222,7 +222,7 @@ export function demoSeedTime(now = new Date()): Date {
 }
 
 /**
- * 全部迁移（按号排好；v0.7.25 起只维护这一处）：两条开发线各加迁移时只在这里加一行，升级用例用 migrationsFrom 取
+ * 全部迁移（按号的数值排好，`1000_` 起的四位号接在 `993_` 后面；v0.7.25 起只维护这一处）：两条开发线各加迁移时只在这里加一行，升级用例用 migrationsFrom 取
  * 「从某个迁移起应该应用哪些」，不再各写一份。tests/migrations-list.test.ts 核对这份清单与 src/server/migrations 一致、编号不撞。
  */
 export const ALL_MIGRATIONS: readonly string[] = [
@@ -532,6 +532,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '705_tag_deposit_refund_ref.sql',
   '706_emenu_grid_layout.sql',
   '707_emenu_grid_layout_validate.sql',
+  '708_technician_profile.sql',
+  '709_technician_profile_validate.sql',
   '710_gf_role_snapshot.sql',
   '720_gf_flow_config.sql',
   '730_oa_expense_retire.sql',
@@ -758,6 +760,10 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '991_room_terminal_validate.sql',
   '992_room_terminal_device.sql',
   '993_room_terminal_device_validate.sql',
+  '994_seat_screen.sql',
+  '995_seat_screen_validate.sql',
+  '996_technician_extra_kinds.sql',
+  '997_technician_extra_kinds_validate.sql',
 ];
 
 /** 从 first（含）起到最后一个迁移：升级用例从某个版本的库升级时应该应用的迁移 */
