@@ -164,7 +164,7 @@ async function loadLines(db: Db, checkoutIds: readonly number[]): Promise<LineRe
            coalesce(m.name, tm.name, nullif(btrim(v.guest_label), ''), nullif(btrim(ts.guest_label), ''), '') AS guest,
            l.name,
            CASE WHEN l.ticket_type_id IS NOT NULL THEN '门票'
-                WHEN l.source = 'room' THEN '客房'
+                WHEN l.source = 'room' THEN coalesce(l.room_department, '客房')
                 WHEN uc.line_id IS NOT NULL THEN coalesce(nullif(sp.business_type, ''), '派对房')
                 WHEN l.item_id IS NULL THEN '其他（手动金额、赔偿等）'
                 ELSE coalesce(nullif(si.category, ''), '未分类') END AS category,

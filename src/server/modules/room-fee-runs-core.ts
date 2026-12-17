@@ -3,19 +3,27 @@
 // 退房、下钟后自动转待清、收银台结账时房费按它算（room-center-fees.ts 的 quoteRoomFee、cashierRoomFees），房间结束时收尾（这里的 endIdleFeeRunsTx）。
 // 这个文件只读计费单、收尾，不引房态中心的写操作，免得互相引用。
 
-import { roomFeeQuote, type FeeChoice, type FeeQuote } from '@shared/room-fee-calc';
+import type { FeeChoice } from '@shared/room-fee-calc';
+import { feeRunQuoteOf, type FeeRunPrice, type FeeRunQuote } from '@shared/room-fee-run-quote';
 import type { RoomFeePlan } from '@shared/room-fees';
+import type { PlanClock, PlanInterval } from '@shared/room-price-plan';
 import type { Db, Tx } from '../db';
+import { storeTimeZone } from '../lib/dates';
 import { conflict } from '../lib/errors';
 import { currentStoreId } from '../lib/store-context';
+import { loadSettings } from './settings';
 
-/** 一段：开始计费或换进这间房那一刻的房间与收费方案快照 */
+/**
+ * 一段：开始计费或换进这间房那一刻的房间与收费快照。5e 以前开始计费的带旧收费方案 plan；
+ * 5e-1 起「新房费计价」按价格表收的带 price（价格表那一行的收法、营业额项，@shared/room-fee-run-quote）
+ */
 export interface FeeRunSegment {
   at: string;
   spaceId: number;
   room: string;
   categoryId: number;
-  plan: RoomFeePlan;
+  plan?: RoomFeePlan;
+  price?: FeeRunPrice;
 }
 
 export interface FeeRun {
@@ -87,13 +95,42 @@ export async function chargedOfRun(db: Db, runId: number): Promise<number> {
   return Number(row?.amount ?? 0);
 }
 
-/** 计费单到 at 这一刻应收多少（@shared/room-fee-calc）；算不了返回原因 */
-export function feeRunQuote(run: Pick<FeeRun, 'segments' | 'choice'>, at: Date): FeeQuote | string {
-  return roomFeeQuote(
-    run.segments.map((s) => ({ startMs: Date.parse(s.at), plan: s.plan, room: s.room })),
-    at.getTime(),
-    run.choice,
-  );
+/** 算计费单要的：门店时区与营业日切换（不用进程时区），按价格表收的按摩后计时房开始计费以后又上的钟（JG18） */
+export interface FeeRunFacts {
+  clock: PlanClock;
+  later: Map<number, PlanInterval[]>;
+}
+
+/** 门店时区与营业日几点切换 */
+export async function feeClock(db: Db): Promise<PlanClock> {
+  return { timeZone: storeTimeZone(), businessStartHour: (await loadSettings(db)).businessDayStartHour };
+}
+
+/**
+ * 这几张计费单算价要的事实（只读）：按价格表收的按摩后计时单，开始计费以后在它待过的房间里又上的钟（技师上钟期间不计房费、
+ * 下钟后再免费、再确认，JG18；不算「不占房」的钟）
+ */
+export async function feeRunFacts(db: Db, runs: readonly Pick<FeeRun, 'id' | 'startedAt' | 'segments'>[]): Promise<FeeRunFacts> {
+  const clock = await feeClock(db);
+  const later = new Map<number, PlanInterval[]>();
+  const massage = runs.filter((r) => r.segments[0]?.price?.plan.mode === 'massage');
+  for (const r of massage) {
+    const spaces = [...new Set(r.segments.map((s) => s.spaceId))];
+    const rows = await db<{ startedAt: Date; endedAt: Date | null }[]>`
+      SELECT started_at, ended_at FROM technician_sessions
+      WHERE space_id IN ${db(spaces)} AND NOT room_neutral AND status IN ('serving', 'done') AND started_at IS NOT NULL AND started_at >= ${r.startedAt}
+      ORDER BY started_at, id`;
+    later.set(
+      r.id,
+      rows.map((x) => ({ startMs: new Date(x.startedAt).getTime(), endMs: x.endedAt ? new Date(x.endedAt).getTime() : null })),
+    );
+  }
+  return { clock, later };
+}
+
+/** 计费单到 at 这一刻应收多少（旧单照 @shared/room-fee-calc，按价格表的照 5a）；算不了返回原因 */
+export function feeRunQuote(run: Pick<FeeRun, 'id' | 'segments' | 'choice'>, at: Date, facts: FeeRunFacts): FeeRunQuote | string {
+  return feeRunQuoteOf(run.segments, run.choice, at.getTime(), facts.clock, facts.later.get(run.id) ?? []);
 }
 
 /**

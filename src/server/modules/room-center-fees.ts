@@ -20,7 +20,6 @@ import {
   type RoomCenterRules,
 } from '@shared/room-center-rules';
 import { catalogPriceText, catalogRoomFee, type CatalogRoomPrice } from '@shared/room-center-1211';
-import { feeQuoteText } from '@shared/room-fee-calc';
 import { feePlanText } from '@shared/room-fees';
 import type { Db, Tx } from '../db';
 import { conflict } from '../lib/errors';
@@ -29,7 +28,7 @@ import { currentStoreId } from '../lib/store-context';
 import { logRoomEvent, roomLabel, type RoomFacts } from './room-center-core';
 import { loadPricedItems } from './pricing';
 import { catalogRoomPrices } from './room-price';
-import { chargedOfRun, feeRunQuote, moveFeeRunTx, runningFeeRun, runningFeeRuns, segmentFeeRun, type FeeRun } from './room-fee-runs-core';
+import { chargedOfRun, feeRunFacts, feeRunQuote, moveFeeRunTx, runningFeeRun, runningFeeRuns, segmentFeeRun, type FeeRun } from './room-fee-runs-core';
 
 /** 存着的房态中心规则（后台改规则时在锁里读它、改完写回；不带从房型算出来的几样） */
 export async function loadStoredRoomCenterRules(db: Db): Promise<RoomCenterRules> {
@@ -84,6 +83,9 @@ export interface RoomFeeQuote {
   /** 照计费单算的：怎么算的（「12 小时套餐 ¥699 + 1 小时 ¥88 = ¥787」）与哪一张计费单；别的没有 */
   planText?: string;
   runId?: number;
+  /** 按价格表收的（5e-1）：哪个房型、记哪项营业额（明细带房型的 SKU 编码，JG21、JG27） */
+  roomCategoryId?: number;
+  department?: string;
 }
 
 /**
@@ -91,15 +93,16 @@ export interface RoomFeeQuote {
  * 算不了（超过 90 天等）拒绝，前台核对开始计费的时刻
  */
 export async function planRoomFeeQuote(db: Db, run: FeeRun, at: Date, guest: { visitId: number; tagCode: string }, label: string): Promise<RoomFeeQuote> {
-  const q = feeRunQuote(run, at);
+  const q = feeRunQuote(run, at, await feeRunFacts(db, [run]));
   if (typeof q === 'string') throw conflict('ROOM_FEE_PLAN', `${label} 的房费算不出来：${q}`);
   const charged = await chargedOfRun(db, run.id);
+  const last = run.segments[run.segments.length - 1]!;
   return {
     mode: 'plan',
     itemId: null,
     tier: null,
     itemName: '房费',
-    priceText: feePlanText(run.segments[run.segments.length - 1]!.plan),
+    priceText: last.plan ? feePlanText(last.plan) : q.text,
     hourPrice: 0,
     stepMinutes: 60,
     minutes: q.usedMinutes,
@@ -112,8 +115,9 @@ export async function planRoomFeeQuote(db: Db, run: FeeRun, at: Date, guest: { v
     overMinutes: 0,
     alreadyCharged: charged,
     ...guest,
-    planText: feeQuoteText(q),
+    planText: q.text,
     runId: run.id,
+    ...(last.price ? { roomCategoryId: last.categoryId, department: last.price.department } : {}),
   };
 }
 
@@ -252,8 +256,9 @@ export async function chargeRoomFeeTx(
   const planNote = `（${q.planText ?? q.priceText}${topUp}）`;
   const name = (q.mode === 'plan' ? `${a.code} 房费${planNote}` : q.mode === 'catalog' ? `${q.itemName} ${a.code} 房费${catalogNote}` : `${a.businessType} ${a.code} 房费${ruleNote}`).slice(0, 48);
   const [line] = await tx<{ id: number }[]>`
-    INSERT INTO bill_lines (bill_id, source, item_id, tier, name, unit_price, quantity, amount, post_key, business_date, posted_by, posted_at)
-    VALUES (${a.billId}, 'room', ${q.itemId}, ${q.tier}, ${name}, ${unitPrice}, ${quantity}, ${unitPrice * quantity}, ${a.key}, ${a.today}, ${a.staffId}, ${a.at})
+    INSERT INTO bill_lines (bill_id, source, item_id, tier, name, unit_price, quantity, amount, post_key, business_date, posted_by, posted_at, room_category_id, room_department)
+    VALUES (${a.billId}, 'room', ${q.itemId}, ${q.tier}, ${name}, ${unitPrice}, ${quantity}, ${unitPrice * quantity}, ${a.key}, ${a.today}, ${a.staffId}, ${a.at},
+            ${q.roomCategoryId ?? null}, ${q.department ?? null})
     RETURNING id`;
   await tx`UPDATE bills SET amount_cents = amount_cents + ${unitPrice * quantity}, line_count = line_count + 1 WHERE id = ${a.billId}`;
   await logRoomEvent(tx, {

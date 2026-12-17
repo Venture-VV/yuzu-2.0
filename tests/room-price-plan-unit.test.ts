@@ -221,6 +221,47 @@ describe('按小时（起开 188 / 2 小时，每小时 88，封顶 799 / 12 小
 
 // ───────────────────────── 4.3 只卖套餐 ─────────────────────────
 
+describe('按小时写纯数字过夜价（JG28 第 1 条，待确认：起开 188 / 2 小时，每小时 88，过夜 499）', () => {
+  const plan: RoomPricePlan = { mode: 'hourly', startPrice: 18800, startHours: 2, hourPrice: 8800, overnightPrice: 49900 };
+  const from = (a: string, b: string, clock = CLOCK) => quote(plan, { mode: 'hourly', startMs: at(a) }, at(b), clock);
+
+  it('不过 0 点：跟没写过夜价一样（起开 + 之后每小时）', () => {
+    expect(from('2026-12-16T14:00', '2026-12-16T17:15').amount).toBe(18800 + 2 * 8800);
+    expect(from('2026-12-16T14:00', '2026-12-16T17:15').untilMs).toBeNull();
+  });
+  it('过了 0 点没到过夜价：照按小时收（22:00–次日 01:05 收 188 + 88）', () => {
+    expect(from('2026-12-16T22:00', '2026-12-17T01:05').amount).toBe(18800 + 8800);
+  });
+  it('过了 0 点、按小时超过过夜价：这一晚最多收 499（0 点前的、起开都算在里面），卡片写管到次日 12:00', () => {
+    const q = from('2026-12-16T22:00', '2026-12-17T08:00');
+    expect(q.amount).toBe(49900);
+    expect(q.lines.map((l) => l.kind)).toEqual(['night']);
+    expect(q.untilMs).toBe(at('2026-12-17T12:00'));
+  });
+  it('过夜管到次日 12:00，之后接着按小时、不再起开（12:10 不加、12:11 加一小时）', () => {
+    expect(from('2026-12-16T22:00', '2026-12-17T12:10').amount).toBe(49900);
+    expect(from('2026-12-16T22:00', '2026-12-17T12:11').amount).toBe(49900 + 8800);
+    expect(from('2026-12-16T22:00', '2026-12-17T14:30').amount).toBe(49900 + 3 * 8800);
+  });
+  it('凌晨才开的房（03:00 开、10:00 走）：这一晚照样封顶', () => {
+    expect(from('2026-12-17T03:00', '2026-12-17T10:00').amount).toBe(49900);
+  });
+  it('跨两晚：每晚封顶一次', () => {
+    expect(from('2026-12-16T22:00', '2026-12-18T12:00').amount).toBe(2 * 49900);
+  });
+  it('换个门店时区（UTC+10）照门店的 0 点与 12:00 算', () => {
+    const tz10: PlanClock = { timeZone: 'Australia/Brisbane', businessStartHour: 6 };
+    const at10 = (s: string) => new Date(`${s}+10:00`).getTime();
+    const q = quote(plan, { mode: 'hourly', startMs: at10('2026-12-16T22:00') }, at10('2026-12-17T08:00'), tz10);
+    expect(q.amount).toBe(49900);
+    // 同样的两个时刻按北京时间是 20:00–次日 06:00，也过了 0 点
+    expect(quote(plan, { mode: 'hourly', startMs: at10('2026-12-16T12:00') }, at10('2026-12-16T15:00'), tz10).amount).toBe(18800 + 8800);
+  });
+  it('封顶和过夜价只能填一样（校验照旧）', () => {
+    expect(roomPricePlanProblem({ ...plan, capPrice: 79900, capHours: 12 })).toMatch(/只填一样/);
+  });
+});
+
 describe('只卖套餐（70㎡：6 小时 999，12 小时 1599）', () => {
   const plan: RoomPricePlan = {
     mode: 'package',
@@ -446,8 +487,6 @@ describe('校验', () => {
     const start = at('2026-12-16T14:00');
     expect(roomPriceQuote({ mode: 'hourly' }, { mode: 'hourly', startMs: start }, start + H, CLOCK)).toBe('按小时的房要填「之后每小时」');
     expect(roomPriceQuote({ mode: 'hourly', hourPrice: 8800 }, { mode: 'free' }, start, CLOCK)).toBe('这间房是按小时，时间线却是不收');
-    // 按小时带过夜价（JG26）：存得下、先不试算，等 5e 定怎么收
-    expect(roomPriceQuote({ mode: 'hourly', hourPrice: 8800, overnightPrice: 49900 }, { mode: 'hourly', startMs: start }, start + H, CLOCK)).toMatch(/先不试算/);
     expect(roomPriceQuote({ mode: 'hourly', hourPrice: 8800 }, { mode: 'hourly', startMs: start }, start - M, CLOCK)).toBe('结束的时刻不能早于开始');
     expect(roomPriceQuote({ mode: 'hourly', hourPrice: 8800 }, { mode: 'hourly', startMs: start }, start + 91 * 24 * H, CLOCK)).toBe('计费超过 90 天，核对开始的时刻');
     expect(roomPriceQuote({ mode: 'massage', hourPrice: 8800 }, { mode: 'massage', services: [], stillHereAt: [] }, start, CLOCK)).toBe('还没上过钟');

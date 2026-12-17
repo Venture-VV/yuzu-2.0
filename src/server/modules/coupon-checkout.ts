@@ -45,7 +45,7 @@ async function couponLineRows(db: Db, billIds: number[]): Promise<CouponLine[]> 
   return db<CouponLine[]>`
     SELECT l.id,
            CASE WHEN l.ticket_type_id IS NOT NULL THEN '门票'
-                WHEN l.source = 'room' THEN '客房'
+                WHEN l.source = 'room' THEN coalesce(l.room_department, '客房')
                 WHEN l.item_id IS NULL THEN '其他（手动金额、赔偿等）'
                 ELSE coalesce(nullif(si.category, ''), '未分类') END AS category,
            l.item_id, l.ticket_type_id, l.name, l.unit_price, l.quantity, l.amount, l.call_type,

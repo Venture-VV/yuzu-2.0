@@ -6,15 +6,15 @@ import type { FastifyInstance } from 'fastify';
 import { formatYuan } from '@shared/money';
 import { OTHER_CATEGORY_KEY, type RoomFeeCard, type RoomSource } from '@shared/room-center';
 import { newRoomFeeApplies, newRoomFeeUsed, type RoomCenterRules } from '@shared/room-center-rules';
-import { feeChoicesOf, feeQuoteText, feeRoundText, roomFeeQuote } from '@shared/room-fee-calc';
+import { feeStartPreview, priceStartProblem } from '@shared/room-fee-run-quote';
 import type { RoomFeePlan } from '@shared/room-fees';
 import { guard, guardAny } from '../auth/guard';
 import type { Db } from '../db';
 import { ctxOf, type Actor, type Deps } from '../lib/context';
 import type { RoomFacts } from './room-center-core';
-import { feePlansByCategory } from './room-fee-plans';
+import { feePlansByCategory, pricePlansByCategory, type CategoryPrice } from './room-fee-plans';
 import { changeRoomFeePayer, revokeRoomFee, startRoomFee } from './room-fee-runs';
-import { feeRunQuote, runningFeeRuns } from './room-fee-runs-core';
+import { feeClock, feeRunFacts, feeRunQuote, runningFeeRuns } from './room-fee-runs-core';
 
 export interface RoomFeeCards {
   /** 这间房在计费（下钟后不自动转待清，FJ5） */
@@ -33,23 +33,27 @@ export async function roomFeeCards(db: Db, rules: RoomCenterRules, spaceIds: num
   const runs = await runningFeeRuns(db, spaceIds);
   // 开瓶费（3d-3）不看「新房费计价」，看得到客人的都读收费方案
   const plans = show ? await feePlansByCategory(db) : new Map<number, RoomFeePlan>();
+  // 5e-1：价格表设了收法的房型照价格表（开始计费以前的卡片、在计费的单都按它）；门店时区照 APP_TIMEZONE
+  const prices = show && newRoomFeeUsed(rules) ? await pricePlansByCategory(db) : new Map<number, CategoryPrice>();
+  const facts = show && runs.size ? await feeRunFacts(db, [...runs.values()]) : { clock: await feeClock(db), later: new Map() };
   const cardOf = (f: RoomFacts, kind: RoomSource, categoryKey: string): RoomFeeCard | null => {
     if (!show) return null;
     const run = runs.get(Number(f.space.id));
     if (run) {
-      const q = feeRunQuote(run, at);
+      const q = feeRunQuote(run, at, facts);
       const payerVisitId = run.visitId;
       if (typeof q === 'string') return { status: 'running', runId: run.id, startedAt: run.startedAt, amount: 0, text: q, until: null, round: null, choices: [], startText: null, payerVisitId };
       const until = q.untilMs === null ? null : new Date(q.untilMs).toISOString();
-      return { status: 'running', runId: run.id, startedAt: run.startedAt, amount: q.amount, text: feeQuoteText(q), until, round: feeRoundText(q), choices: [], startText: null, payerVisitId };
+      return { status: 'running', runId: run.id, startedAt: run.startedAt, amount: q.amount, text: q.text, until, round: q.round, choices: [], startText: null, payerVisitId };
     }
     const regs = f.guests.flatMap((g) => (g.registration && (g.registration.kind === 'normal' || g.registration.kind === 'bracket') ? [g.registration] : []));
     if (kind !== 'service' || !newRoomFeeUsed(rules) || regs.length === 0 || categoryKey === OTHER_CATEGORY_KEY) return null;
     const opened = Math.min(...regs.map((r) => new Date(r.openedAt).getTime()));
+    if (!newRoomFeeApplies(rules, new Date(opened))) return null;
+    const price = prices.get(Number(categoryKey.slice(1)));
     const plan = plans.get(Number(categoryKey.slice(1)));
-    if (!plan || plan.mode === 'none' || plan.mode === 'hotel' || !newRoomFeeApplies(rules, new Date(opened))) return null;
-    const choices = feeChoicesOf(plan).map((o) => ({ value: o.value, label: o.label }));
-    const q0 = choices.length ? null : roomFeeQuote([{ startMs: at.getTime(), plan, room: f.space.code }], at.getTime());
+    if (price ? price.plan.mode === 'free' || priceStartProblem(price.plan) !== null : !plan || plan.mode === 'none' || plan.mode === 'hotel') return null;
+    const { choices, startText } = feeStartPreview(price ? { price: price.plan } : { plan: plan! }, at.getTime(), facts.clock);
     return {
       status: 'off',
       runId: null,
@@ -59,7 +63,7 @@ export async function roomFeeCards(db: Db, rules: RoomCenterRules, spaceIds: num
       until: null,
       round: null,
       choices,
-      startText: q0 && typeof q0 !== 'string' ? feeQuoteText(q0) : null,
+      startText,
       payerVisitId: null,
     };
   };
