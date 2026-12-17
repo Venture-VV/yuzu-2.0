@@ -58,6 +58,7 @@ import {
   type ImportInputData,
 } from './tags';
 import { registerIncidentRoutes } from './incidents';
+import { registerKidsRoutes } from './kids';
 import { registerRiskRoutes } from './risk';
 import { registerGuestRoutes } from './guest';
 import { registerRemarkRoutes } from './remarks';
@@ -637,6 +638,7 @@ export function registerFrontdeskRoutes(app: FastifyInstance, deps: Deps) {
   // ── 8.1.15：发牌前风控（黑名单、未结离店、重复到店、预约）与发牌后的异常处置 ──
   registerRiskRoutes(app, deps);
   registerIncidentRoutes(app, deps);
+  registerKidsRoutes(app, deps);
   // 8.1.44：前台备注（同组 / 单人，记经办人与时间）
   registerRemarkRoutes(app, deps);
   // 团队接待（8.3.38 I09）：管家套餐、团队预订、签字；按预订发牌走接待发牌（/api/frontdesk/checkins 带 groupBookingId）

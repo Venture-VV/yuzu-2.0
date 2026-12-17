@@ -645,6 +645,8 @@ export type AuditAction =
   // 8.1.44 前台备注（docs/V8144_CASHIER.md）：写一条、撤下一条
   | 'visit_remark'
   | 'visit_remark_removed'
+  // 1 米以下儿童（店主 2026-12-17，docs/KIDS_REGISTRATION.md）：在店里改记在这张牌上的男童、女童人数
+  | 'visit_kids'
   // 8.2.3 前台（docs/V8223_FRONTDESK.md）：改客人类别、改客人偏好、客诉标已处理
   | 'visit_category'
   | 'guest_preferences'

@@ -180,6 +180,8 @@ const ACTION_LABELS: Record<string, { label: string; tone: 'neutral' | 'pine' | 
   incident_resolved: { label: '异常待办处理结果', tone: 'pine' },
   // 8.1.44 前台备注
   visit_remark: { label: '前台备注', tone: 'neutral' },
+  // 1 米以下儿童（店主 2026-12-17）：在店里改记在这张牌上的男童、女童人数
+  visit_kids: { label: '改儿童人数', tone: 'neutral' },
   visit_remark_removed: { label: '撤下前台备注', tone: 'clay' },
   visit_category: { label: '改客人类别', tone: 'lake' },
   guest_preferences: { label: '改客人偏好', tone: 'lake' },

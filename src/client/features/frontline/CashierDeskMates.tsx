@@ -15,7 +15,7 @@ import { useVisitsBatch } from '../frontdesk/queries';
 import { TICKET_LINE, type Mate } from './cashierDeskModel';
 import { memberPayState } from './cashierDeskPay';
 import { MATE_CHOICE_LABELS } from './cashierDeskTeam';
-import { isKid, KidMark, kidTicketNote } from './cashierDeskKid';
+import { isKid, KidMark, kidTicketNote, SmallKidsMark } from './cashierDeskKid';
 
 /** 中栏连续排要的东西（页面一个对象传进来） */
 export type MateStream = {
@@ -119,6 +119,7 @@ function BlockHead({
       {d?.memberGrade && <span className="rounded-sm bg-yuzu-soft px-1 text-[12px] font-bold text-yuzu-deep">{d.memberGrade.label}</span>}
       {/* 前台体验 04：发卡台标了儿童的，区块头上标出来 */}
       {isKid(d?.guest.category) && <KidMark code={`head-${mate.tagCode}`} />}
+      <SmallKidsMark kids={d?.kids} code={`head-${mate.tagCode}`} />
       {d?.billLock && (
         <span className="rounded-sm bg-ember-soft px-1 text-[12px] font-bold text-ember" data-testid={`mate-locked-${mate.tagCode}`}>
           已锁单

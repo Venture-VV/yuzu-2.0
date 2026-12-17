@@ -46,7 +46,7 @@ import { LineOpStrip, type LineOp } from './CashierLineOps';
 import { DealTag, TeamSelfDue, TeamCard } from './TeamCard';
 import { giftOriginText, TICKET_LINE, type CountCardPick, type DeferredPick, type LookupInfo, type Mate, type MidTab, type StagedCoupon, type StagedReduce } from './cashierDeskModel';
 import type { DoneSplit } from './cashierDeskStay';
-import { isKid, KidMark, kidTicketNote } from './cashierDeskKid';
+import { isKid, KidMark, kidTicketNote, SmallKidsMark } from './cashierDeskKid';
 import { CheckoutReceipt, PerkRow } from '../frontdesk/CheckoutReceipt';
 import { BillPerks } from '../frontdesk/desk';
 import { CashierDeskNotices } from './CashierDeskNotices';
@@ -538,6 +538,8 @@ export function CashierDeskBill({
               {v.member ? v.member.name : v.guestLabel || '散客'}
               {/* 前台体验 04：发卡台标了儿童的，收银台看得见 */}
               {isKid(v.guest.category) && <KidMark code={v.tag.code} />}
+              {/* 店主 2026-12-17：记在这张牌上的 1 米以下儿童，跟着这张牌离店 */}
+              <SmallKidsMark kids={v.kids} code={v.tag.code} note />
               {v.memberGrade && (
                 <span className={cn('rounded-sm px-1 text-[12px] font-bold', v.memberGrade.graceUntil ? 'bg-ember-soft text-ember' : 'bg-yuzu-soft text-yuzu-deep')} data-testid="bill-member-grade">
                   {v.memberGrade.label}
