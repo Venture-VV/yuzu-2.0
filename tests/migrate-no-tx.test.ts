@@ -96,6 +96,49 @@ describe('不在事务里的迁移', () => {
   });
 });
 
+describe('按编号数值排（FJ52 / JG23：1000 起四位号）', () => {
+  // 每份迁移往 seq 里记一笔自己的名字，按 id 读出来就是真实的执行顺序
+  const step = (name: string) => `INSERT INTO seq (name) VALUES ('${name}');`;
+  const noTx = (name: string) => `-- yuzu:no-transaction\n${step(name)}\n`;
+
+  it('990、993（不在事务里）、1000、1001（不在事务里）按数值执行；已应用的照旧认、不重跑', async () => {
+    await resetPublicSchema(sql);
+    await sql`CREATE TABLE seq (id bigserial PRIMARY KEY, name text NOT NULL)`;
+    const files = {
+      '1001_d.sql': noTx('1001_d'),
+      '1000_c.sql': step('1000_c'),
+      '993_b.sql': noTx('993_b'),
+      '990_a.sql': step('990_a'),
+    };
+    // 先只有三位号的老库：按原来的方式应用过 990、993
+    const old = await dirWith({ '990_a.sql': files['990_a.sql'], '993_b.sql': files['993_b.sql'] });
+    expect(await migrate(sql, () => {}, { dir: old })).toEqual(['990_a.sql', '993_b.sql']);
+    // 升级到有四位号的版本：只补跑 1000、1001，按数值排在 993 之后
+    const dir = await dirWith(files);
+    expect(await migrate(sql, () => {}, { dir })).toEqual(['1000_c.sql', '1001_d.sql']);
+    expect(await migrate(sql, () => {}, { dir })).toEqual([]);
+    expect((await sql<{ name: string }[]>`SELECT name FROM seq ORDER BY id`).map((r) => r.name)).toEqual(['990_a', '993_b', '1000_c', '1001_d']);
+    // version 照旧存文件名
+    const versions = (await sql<{ version: string }[]>`SELECT version FROM schema_migrations`).map((r) => r.version).sort();
+    expect(versions).toEqual(['1000_c.sql', '1001_d.sql', '990_a.sql', '993_b.sql']);
+  });
+
+  it('新库一次跑完也是数值顺序', async () => {
+    await resetPublicSchema(sql);
+    await sql`CREATE TABLE seq (id bigserial PRIMARY KEY, name text NOT NULL)`;
+    const dir = await dirWith({ '1001_d.sql': noTx('1001_d'), '1000_c.sql': step('1000_c'), '993_b.sql': noTx('993_b'), '990_a.sql': step('990_a'), '832_z.sql': step('832_z') });
+    expect(await migrate(sql, () => {}, { dir })).toEqual(['832_z.sql', '990_a.sql', '993_b.sql', '1000_c.sql', '1001_d.sql']);
+    expect((await sql<{ name: string }[]>`SELECT name FROM seq ORDER BY id`).map((r) => r.name)).toEqual(['832_z', '990_a', '993_b', '1000_c', '1001_d']);
+  });
+
+  it('目录里有不以编号开头的 .sql：不执行任何迁移，直接报错', async () => {
+    await resetPublicSchema(sql);
+    const dir = await dirWith({ '001_t.sql': 'CREATE TABLE t (id int);', 'extra.sql': 'CREATE TABLE e (id int);' });
+    await expect(migrate(sql, () => {}, { dir })).rejects.toThrow('迁移文件名要以「编号_」开头');
+    expect(await sql`SELECT to_regclass('t') AS t`).toEqual([{ t: null }]);
+  });
+});
+
 describe('报表快照的语句上限', () => {
   it('默认每句 60 秒、只在这个事务里；传 null 不限；写法不对的拒绝', async () => {
     const show = (db: Sql) => db<{ v: string }[]>`SELECT current_setting('statement_timeout') AS v`.then((r) => r[0]!.v);
