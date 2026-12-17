@@ -277,3 +277,115 @@ test('按表格导入设备', async ({ step }) => {
     }
   });
 });
+
+test('全表逐台登记、调拨、确认到货与可恢复删除', async ({ step }) => {
+  const file = {
+    fileName: '一机一号.xlsx',
+    allDevices: true,
+    xlsxBase64: book([
+      [
+        '男宾部',
+        [
+          [1, '屏幕', '电视', '某牌', 'T-9', 100, '展示', '大厅', '一区', ''],
+          [2, '读卡器', '', '', 'RC300', 2, '读卡', '一组', '', ''],
+        ],
+      ],
+      [
+        '女宾部',
+        [
+          [1, '读卡器', '', '', 'RC300', 2, '读卡', '二组', '', ''],
+          [2, '屏幕', '电视', '某牌', 'T-9', 2, '展示', '大厅', '二区', '未到货'],
+        ],
+      ],
+    ]),
+  };
+  const p = await preview(file);
+  const codesBefore = codes(p);
+  const byCode = async (c: string) => (await devices()).find((d) => d.code === c)!;
+  const change = (d: Device, action: string) => api<Device>(ctx.app, ctx.owner, 'POST', `/api/devices/${d.id}/enabled`, { enabled: action !== 'remove', action, expectedVersion: d.version });
+  const first = codesBefore[0]!;
+  const last = codesBefore.at(-1)!;
+  await step('两部门同区同型号各记足台数，100 台不同号，另 2 台待确认，重导不重复', async () => {
+    expect(p.issues).toEqual([]);
+    expect([p.createCount, new Set(codesBefore).size, p.skippedUnits]).toEqual([106, 106, 0]);
+    expect(p.departments.map((d) => d.units)).toEqual([102, 4]);
+    const result = await apply(file, p.planHash);
+    expect(result.status).toBe(200);
+    expect(result.body.created).toEqual(codesBefore);
+    expect((await preview(file)).createCount).toBe(0);
+    const rows = (await devices()).filter((d) => codesBefore.includes(d.code));
+    expect(rows.filter((d) => d.options.registry?.department === '女宾部' && d.model === 'RC300')).toHaveLength(2);
+    expect((await byCode(first)).options.registry).toMatchObject({
+      department: '男宾部',
+      userDepartment: '大厅',
+      only: true,
+      location: '一区',
+      source: { sheet: '男宾部', row: 3, unit: 1, quantity: 100 },
+    });
+    const overview = (await api<DeviceOverview>(ctx.app, ctx.owner, 'GET', '/api/devices/overview')).body;
+    expect(overview.devices.filter((d) => codesBefore.includes(d.code))).toHaveLength(4);
+    expect(
+      (
+        await api(ctx.app, ctx.owner, 'POST', '/api/devices', {
+          clientKey: randomUUID(),
+          code: 'RD-FOO',
+          name: '挂载测试',
+          kind: 'card_reader',
+          area: '收银',
+          connection: 'keyboard',
+          hostDeviceCode: first,
+        })
+      ).status,
+    ).toBe(400);
+  });
+  await step('修改只动一台，重导不会抹去调拨或补出另一台', async () => {
+    const d = await byCode(first);
+    const r = await api<Device>(ctx.app, ctx.owner, 'PUT', `/api/devices/${d.id}`, {
+      ...d,
+      expectedVersion: d.version,
+      name: '新名称',
+      registry: { ...d.options.registry, department: '接待部', location: '门厅', source: { key: '不能伪造' } },
+    });
+    expect(r.status).toBe(200);
+    expect(r.body.options.registry?.source).toEqual(d.options.registry?.source);
+    expect((await byCode(first)).options.registry).toMatchObject({ department: '接待部', location: '门厅' });
+    expect((await byCode(codesBefore[1]!)).options.registry?.department).toBe('男宾部');
+    expect((await preview(file)).createCount).toBe(0);
+    expect((await change(d, 'remove')).status).toBe(409);
+  });
+  await step('删除后保留号，不能靠编辑或重导绕过，恢复仍为同一台', async () => {
+    const d = await byCode(first);
+    const removed = await change(d, 'remove');
+    expect(removed.body).toMatchObject({ enabled: false, options: { archived: 'enabled' } });
+    expect((await api(ctx.app, ctx.owner, 'PUT', `/api/devices/${d.id}`, { ...d, expectedVersion: removed.body.version })).status).toBe(409);
+    expect((await preview(file)).createCount).toBe(0);
+    const restored = await change(removed.body, 'restore');
+    expect(restored.body).toMatchObject({ id: d.id, enabled: true, code: first, name: '新名称' });
+    expect(restored.body.options.archived).toBeUndefined();
+  });
+  await step('未到货仍有编号，单台确认到货后状态独立', async () => {
+    const d = await byCode(last);
+    expect(d).toMatchObject({ enabled: false, options: { registry: { pending: '未到货' } } });
+    const arrived = await change(d, 'arrive');
+    expect(arrived.body.enabled).toBe(true);
+    expect(arrived.body.options.registry?.pending).toBeUndefined();
+    expect((await byCode(codesBefore.at(-2)!)).enabled).toBe(false);
+    expect((await preview(file)).createCount).toBe(0);
+  });
+  await step('有关联的终端和杯贴打印机先解除关联，删除后不能被挂靠', async () => {
+    const add = async (code: string, kind: string, connection: string, hostDeviceCode?: string) =>
+      api<Device>(ctx.app, ctx.owner, 'POST', '/api/devices', { clientKey: randomUUID(), code, name: code, kind, connection, area: '收银', hostDeviceCode });
+    const host = (await add('T-REG', 'terminal', 'none')).body;
+    const reader = (await add('R-REG', 'card_reader', 'keyboard', host.code)).body;
+    expect(code(await change(host, 'remove'))).toBe('DEVICE_IN_USE');
+    const deletedReader = await change(reader, 'remove');
+    expect(deletedReader.status).toBe(200);
+    expect((await change(host, 'remove')).status).toBe(200);
+    expect((await add('R-REG-2', 'card_reader', 'keyboard', host.code)).status).toBe(400);
+    expect(code(await change(deletedReader.body, 'restore'))).toBe('DEVICE_IN_USE');
+    const label = (await add('L-REG', 'label_printer', 'network')).body;
+    const [staff] = await ctx.sql`SELECT id FROM staff ORDER BY id LIMIT 1`;
+    await ctx.sql`INSERT INTO cup_label_settings (device_id,updated_by) VALUES (${label.id},${staff!.id}) ON CONFLICT(store_id) DO UPDATE SET device_id=EXCLUDED.device_id`;
+    expect(code(await change(label, 'remove'))).toBe('DEVICE_IN_USE');
+  });
+});

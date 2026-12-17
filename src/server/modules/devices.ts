@@ -1,6 +1,6 @@
 // 硬件连接（飞书需求 RQ-001，v0.7.21，docs/HARDWARE.md）：设备登记与采购清单、网口打印任务、心跳与状态、终端替桥上报。
 //
-// · 设备登记：每台一行；修改带版本号，对不上拒绝；不能删除，只能停用。新建带操作编号（「结果待确认」同 ERP 一套）。
+// · 设备登记：每台一行；修改带版本号，对不上拒绝；删除时停用并保留编号和历史。新建带操作编号（「结果待确认」同 ERP 一套）。
 // · 打印任务：先锁设备一行（同一台串行）再建任务，发送在事务外、由进程内的按台队列执行；同一操作编号只打一张。
 // · 心跳：每 2 秒查一次网口设备（连上发实时状态查询）；最近一次联系上超过 5 秒记离线；终端 5 秒没上报，它与它下面的设备记离线。
 // · 终端上报：开着页面的终端用登录身份每 2 秒替桥上报（锁顺序：终端一行 → 它下面的设备 id 升序），读卡、扫码事件按编号去重。
@@ -34,9 +34,11 @@ import {
   type DeviceJobKind,
   type DeviceKind,
   type DeviceOverview,
+  type DeviceOptions,
   type DeviceStatus,
   type BridgeReportResult,
 } from '@shared/devices';
+import { registryOf } from '@shared/device-registry';
 import { INSTANCE_LABELS } from '@shared/instance';
 import { isUniqueViolation, type Db, type Sql, type Tx } from '../db';
 import { guard } from '../auth/guard';
@@ -86,7 +88,9 @@ export async function getDevice(db: Db, id: number): Promise<Device> {
 
 /** 一屏看全部设备：设备、各状态台数、采购清单对数（采购 / 已登记 / 在线） */
 export async function deviceOverview(db: Db): Promise<DeviceOverview> {
-  const devices = await listDevices(db);
+  // 业务设备看板只展示可接入的设备，原表归属、用途和来源仅在维护页读取。
+  const devices = (await listDevices(db)).filter((d) => !d.options.archived && !d.options.registry?.only && !d.options.registry?.pending);
+  for (const d of devices) delete d.options.registry;
   const counts = { total: devices.length, disabled: 0, unknown: 0, online: 0, offline: 0, error: 0 };
   for (const d of devices) {
     if (!d.enabled) counts.disabled += 1;
@@ -155,7 +159,16 @@ const optionalText = (max: number) =>
     .nullish()
     .transform((v) => (v ? v : null));
 
+const RegistryFields = z.object({
+  department: z.string().trim().max(40),
+  userDepartment: z.string().trim().max(40),
+  category: z.string().trim().max(40),
+  purpose: z.string().trim().max(200),
+  location: z.string().trim().max(200),
+  only: z.boolean(),
+});
 const DeviceFields = z.object({
+  registry: RegistryFields.optional(),
   name: z.string('请填写设备名称').trim().min(1, '请填写设备名称').max(40, '名称最多 40 个字'),
   kind: z.enum(DEVICE_KINDS, '请选择设备种类'),
   brand: z.string().trim().max(40, '品牌最多 40 个字').default(''),
@@ -193,12 +206,17 @@ const CreateInput = DeviceFields.extend({
     .regex(/^[A-Z0-9][A-Z0-9-]{1,31}$/, '编号用大写字母、数字与「-」，2–32 位'),
 });
 const UpdateInput = DeviceFields.extend({ expectedVersion: z.number().int().positive() });
-const EnabledInput = z.object({ expectedVersion: z.number().int().positive(), enabled: z.boolean() });
+const EnabledInput = z.object({ expectedVersion: z.number().int().positive(), enabled: z.boolean(), action: z.enum(['remove', 'restore', 'arrive']).optional() });
 
 type Fields = z.infer<typeof DeviceFields>;
 
 /** 按种类与接法整理字段：用不上的清空；接法、所属设备、设备键对得上 */
-async function normalizeFields(db: Db, f: Fields, selfId: number | null) {
+async function normalizeFields(db: Db, f: Fields, before: Device | null) {
+  // 客户端只能编辑归属资料，来源、到货和删除状态由服务端维护。
+  const previous = before ? registryOf(before) : undefined;
+  if (before && f.registry && f.registry.only !== !!previous?.only) throw badRequest('登记后不能切换接入类型');
+  const registry = f.registry ? { ...previous, ...f.registry } : previous;
+  if (registry?.only && f.kind !== 'terminal') throw badRequest('仅登记实物不能配置接入能力');
   if (!DEVICE_KIND_CONNECTIONS[f.kind].includes(f.connection)) {
     throw badRequest(`这种设备不能选「${f.connection}」接法`, { field: 'connection' });
   }
@@ -209,14 +227,15 @@ async function normalizeFields(db: Db, f: Fields, selfId: number | null) {
   let hostDeviceId: number | null = null;
   const wantsHost = f.connection === 'bridge' || f.connection === 'keyboard' || f.connection === 'print_server';
   if (wantsHost && f.hostDeviceCode) {
-    const [h] = await db<{ id: number; kind: DeviceKind }[]>`SELECT id, kind FROM devices WHERE code = ${f.hostDeviceCode.toUpperCase()} AND store_id = ${currentStoreId()}`;
+    const [h] = await db<{ id: number; kind: DeviceKind }[]>`SELECT id, kind FROM devices WHERE code = ${f.hostDeviceCode.toUpperCase()} AND store_id = ${currentStoreId()}
+      AND NOT (options ? 'archived') AND NOT (options @> '{"registry":{"only":true}}') AND options #>> '{registry,pending}' IS NULL`;
     if (!h) throw badRequest(`没有编号为「${f.hostDeviceCode}」的设备`, { field: 'hostDeviceCode' });
     const need: DeviceKind = f.connection === 'print_server' ? 'print_server' : 'terminal';
     if (h.kind !== need) throw badRequest(f.connection === 'print_server' ? '「经打印服务器」要挂在打印服务器下' : '读卡、扫码要挂在终端下', { field: 'hostDeviceCode' });
-    if (selfId !== null && h.id === selfId) throw badRequest('不能挂在自己下面', { field: 'hostDeviceCode' });
+    if (h.id === before?.id) throw badRequest('不能挂在自己下面', { field: 'hostDeviceCode' });
     hostDeviceId = h.id;
   }
-  const options =
+  const options: DeviceOptions =
     f.kind === 'printer'
       ? { ...(f.options.touchill ? { touchill: true } : {}), paperWidth: f.options.paperWidth ?? 80 }
       : f.kind === 'label_printer'
@@ -227,7 +246,7 @@ async function normalizeFields(db: Db, f: Fields, selfId: number | null) {
             labelHeightMm: f.options.labelHeightMm ?? 30,
           }
         : {};
-  return { host, port, bridgeKey, hostDeviceId, options };
+  return { host, port, bridgeKey, hostDeviceId, options: registry ? { ...options, registry } : options };
 }
 
 const uniqueToConflict = (error: unknown) => {
@@ -238,6 +257,11 @@ const uniqueToConflict = (error: unknown) => {
 
 async function statusEvent(tx: Tx, deviceId: number, data: Record<string, unknown>, staffId: number | null = null) {
   await tx`INSERT INTO device_events (device_id, type, data, staff_id) VALUES (${deviceId}, 'status', ${tx.json(data as never)}, ${staffId})`;
+}
+
+// 挂靠和删除同店串行。先取此锁再锁设备，避免与桥上报的「终端 → 外设」反向加锁。
+async function lockDeviceLinks(tx: Tx) {
+  await tx`SELECT pg_advisory_xact_lock(hashtext('yuzu.devices.links'), ${currentStoreId()}::int)`;
 }
 
 export async function createDevice(deps: Deps, raw: unknown, ctx: OpContext): Promise<Device> {
@@ -257,6 +281,7 @@ export async function createDevice(deps: Deps, raw: unknown, ctx: OpContext): Pr
       await assertNotFenced(tx, input.clientKey, 'device_create', erpOpAbandoned);
       const again = await replay(tx);
       if (again !== null) return again;
+      if (input.hostDeviceCode) await lockDeviceLinks(tx);
       const n = await normalizeFields(tx, input, null);
       const [row] = await tx<{ id: number }[]>`
         INSERT INTO devices (code, name, kind, brand, model, area, connection, host, port, host_device_id, bridge_key, options, note, client_key, created_by)
@@ -291,11 +316,13 @@ export async function updateDevice(deps: Deps, id: number, raw: unknown, ctx: Op
   const input = parse(UpdateInput, raw);
   try {
     await deps.sql.begin(async (tx) => {
+      if (input.hostDeviceCode) await lockDeviceLinks(tx);
       const cur = await lockDevice(tx, id);
       if (cur.version !== input.expectedVersion) throw versionConflict();
       if (cur.kind !== input.kind) throw badRequest('设备种类登记后不能改；登记错了请停用后另登记一台', { field: 'kind' });
       const before = await getDevice(tx, id);
-      const n = await normalizeFields(tx, input, id);
+      if (before.options.archived) throw conflict('DEVICE_REMOVED', '设备已删除，请先恢复');
+      const n = await normalizeFields(tx, input, before);
       // 接法、地址、所属终端变了：状态回到「未知」，等下一次心跳或上报
       const moved = before.connection !== input.connection || before.host !== n.host || before.port !== n.port || before.hostDeviceId !== n.hostDeviceId || before.bridgeKey !== n.bridgeKey;
       await tx`
@@ -306,9 +333,15 @@ export async function updateDevice(deps: Deps, id: number, raw: unknown, ctx: Op
                status_code = CASE WHEN ${moved} THEN NULL ELSE status_code END,
                status_changed_at = CASE WHEN ${moved} THEN now() ELSE status_changed_at END
         WHERE id = ${id}`;
-      // 排着还没发的打印任务是按旧设置提交的：记失败、不按新设置改投（已经在发的照常发完）（Codex 预检 3efa3fe）；
-      // 等打印机恢复的业务单据（v0.7.28）一样
-      await tx`
+      // 只改归属信息不打断排队。连接或打印设置变更后，旧任务不能按新设置改投。
+      const printingChanged =
+        before.options.paperWidth !== n.options.paperWidth ||
+        before.options.labelLanguage !== n.options.labelLanguage ||
+        before.options.labelWidthMm !== n.options.labelWidthMm ||
+        before.options.labelHeightMm !== n.options.labelHeightMm ||
+        !!before.options.touchill !== !!n.options.touchill;
+      if (moved || printingChanged)
+        await tx`
         UPDATE device_jobs SET status = 'failed', error_code = 'DEVICE_CHANGED', error_message = '设备设置改了，这张排着还没发，没有按新设置发送，请重新提交', finished_at = now()
         WHERE device_id = ${id} AND status IN ('queued', 'waiting')`;
       const { expectedVersion: _v, ...after } = input;
@@ -320,6 +353,9 @@ export async function updateDevice(deps: Deps, id: number, raw: unknown, ctx: Op
         detail: {
           code: cur.code,
           before: {
+            registry: registryOf(before),
+            brand: before.brand,
+            model: before.model,
             name: before.name,
             area: before.area,
             connection: before.connection,
@@ -343,21 +379,57 @@ export async function updateDevice(deps: Deps, id: number, raw: unknown, ctx: Op
 export async function setDeviceEnabled(deps: Deps, id: number, raw: unknown, ctx: OpContext): Promise<Device> {
   const input = parse(EnabledInput, raw);
   await deps.sql.begin(async (tx) => {
+    if (input.action === 'remove' || input.action === 'restore') await lockDeviceLinks(tx);
     const cur = await lockDevice(tx, id);
     if (cur.version !== input.expectedVersion) throw versionConflict();
-    if (cur.enabled === input.enabled) return;
+    const { options, hostDeviceId } = await getDevice(tx, id);
+    const action = input.action;
+    let enabled = input.enabled;
+    if (action === 'restore') {
+      if (!options.archived) throw conflict('DEVICE_CHANGED', '这台设备未删除，请刷新');
+      if (hostDeviceId !== null) {
+        const [host] = await tx`SELECT code FROM devices WHERE id=${hostDeviceId} AND store_id=${currentStoreId()} AND options ? 'archived'`;
+        if (host) throw conflict('DEVICE_IN_USE', `请先恢复所在设备 ${host.code}`);
+      }
+      enabled = options.archived === 'enabled';
+      delete options.archived;
+    } else {
+      if (options.archived) throw conflict('DEVICE_REMOVED', '设备已删除，请先恢复');
+      if (action === 'remove') {
+        const [child] = await tx`SELECT code FROM devices WHERE store_id = ${currentStoreId()} AND host_device_id = ${id} AND NOT (options ? 'archived') LIMIT 1`;
+        if (child) throw conflict('DEVICE_IN_USE', `请先将设备 ${child.code} 从这台设备移开`);
+        if (cur.kind === 'printer' || cur.kind === 'label_printer') {
+          const [binding] = await tx`
+            SELECT 1 FROM kitchen_station_printers WHERE device_id=${id} AND store_id=yuzu_store()
+            UNION ALL SELECT 1 FROM kitchen_pass_printers WHERE device_id=${id} AND store_id=yuzu_store()
+            UNION ALL SELECT 1 FROM kitchen_area_printers WHERE device_id=${id} AND store_id=yuzu_store()
+            UNION ALL SELECT 1 FROM cup_label_settings WHERE device_id=${id} AND store_id=yuzu_store() LIMIT 1`;
+          if (binding) throw conflict('DEVICE_IN_USE', '请先在餐饮设置中解除这台打印机的档口、传菜、区域或杯贴关联');
+        }
+        options.archived = cur.enabled ? 'enabled' : 'disabled';
+        enabled = false;
+      } else if (action === 'arrive') {
+        if (!options.registry?.pending) throw conflict('DEVICE_CHANGED', '这台设备无需确认到货，请刷新');
+        delete options.registry.pending;
+        enabled = true;
+      } else {
+        if (options.registry?.pending && enabled) throw conflict('DEVICE_PENDING', '请先确认设备已到货');
+        if (cur.enabled === enabled) return;
+      }
+    }
     await tx`
-      UPDATE devices SET enabled = ${input.enabled}, version = version + 1, updated_at = now(),
+      UPDATE devices SET enabled = ${enabled}, options = ${tx.json(options as never)}, version = version + 1, updated_at = now(),
              status = 'unknown', status_code = NULL, status_changed_at = now()
       WHERE id = ${id}`;
     // 停用：排着还没发的打印任务记失败、不再发（已经在发的照常发完）（Codex 预检 3efa3fe）；等打印机恢复的（v0.7.28）一样
-    if (!input.enabled) {
+    if (!enabled) {
       await tx`
         UPDATE device_jobs SET status = 'failed', error_code = 'DEVICE_DISABLED', error_message = '设备已停用，这张排着还没发，没有发送', finished_at = now()
         WHERE device_id = ${id} AND status IN ('queued', 'waiting')`;
     }
-    await statusEvent(tx, id, { enabled: input.enabled }, ctx.actor.id);
-    await writeAudit(tx, { staffId: ctx.actor.id, action: 'device_enabled', targetType: 'device', targetId: id, detail: { code: cur.code, enabled: input.enabled }, ip: ctx.ip });
+    const detail = { enabled, ...(action ? { action } : {}) };
+    await statusEvent(tx, id, detail, ctx.actor.id);
+    await writeAudit(tx, { staffId: ctx.actor.id, action: 'device_enabled', targetType: 'device', targetId: id, detail: { code: cur.code, ...detail }, ip: ctx.ip });
   });
   return getDevice(deps.sql, id);
 }
@@ -447,7 +519,7 @@ export async function checkDevicesOnce(deps: Pick<Deps, 'sql'>, now = new Date()
       lastSeenAt: string | null;
       version: number;
     }[]
-  >`SELECT id, kind, connection, host, port, host_device_id, options, status, status_code, last_seen_at, version FROM devices WHERE enabled`;
+  >`SELECT id, kind, connection, host, port, host_device_id, options, status, status_code, last_seen_at, version FROM devices WHERE enabled AND NOT (options @> '{"registry":{"only":true}}')`;
   const stale = (seen: string | null) => !seen || now.getTime() - Date.parse(seen) > OFFLINE_AFTER_MS;
   // 本机打印（店主 2026-11-10）：服务器不连网口打印机，也就不探测它们（云上的正式服连不到门店局域网）
   const localPrint = (await loadSettings(sql)).printMode === 'local';
@@ -519,7 +591,8 @@ export async function reportBridge(deps: Deps, raw: unknown, ctx: OpContext): Pr
     await tx.unsafe("SET LOCAL lock_timeout = '3s'; SET LOCAL statement_timeout = '5s'");
     // 锁顺序：终端一行 → 它下面的设备（id 升序）
     const [terminal] = await tx<{ id: number; code: string; name: string; enabled: boolean; status: DeviceStatus; statusCode: string | null }[]>`
-      SELECT id, code, name, enabled, status, status_code FROM devices WHERE code = ${input.terminal} AND kind = 'terminal' AND store_id = ${currentStoreId()} FOR UPDATE`;
+      SELECT id, code, name, enabled, status, status_code FROM devices WHERE code = ${input.terminal} AND kind = 'terminal' AND store_id = ${currentStoreId()}
+      AND NOT (options @> '{"registry":{"only":true}}') AND NOT (options ? 'archived') FOR UPDATE`;
     if (!terminal) throw notFound(`没有登记编号为「${input.terminal}」的终端`);
     if (!terminal.enabled) throw unprocessable('DEVICE_DISABLED', `终端「${terminal.name}」已停用`);
     const children = await tx<{ id: number; code: string; name: string; bridgeKey: string | null; enabled: boolean; status: DeviceStatus; statusCode: string | null }[]>`

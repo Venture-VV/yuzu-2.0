@@ -50,7 +50,8 @@ type Log = (msg: string, err: unknown) => void;
 export async function labelPrinterOptions(db: Db): Promise<KitchenPrinterOption[]> {
   return db<KitchenPrinterOption[]>`
     SELECT id, code, name, area, enabled, status, status_code FROM devices
-    WHERE store_id = ${currentStoreId()} AND kind = 'label_printer' AND connection IN ${db([...NETWORK_CONNECTIONS])} ORDER BY area, code`;
+    WHERE store_id = ${currentStoreId()} AND kind = 'label_printer' AND connection IN ${db([...NETWORK_CONNECTIONS])}
+      AND NOT (options ? 'archived') AND options #>> '{registry,pending}' IS NULL ORDER BY area, code`;
 }
 
 /** 这家店选的杯贴标签机（没有设置的一行为不自动出） */
@@ -77,7 +78,7 @@ const ConfigInput = z.object({
 /** 选的标签机要是当前门店的、启用的、网口或打印服务器接的标签打印机 */
 async function assertLabelPrinter(tx: Tx, deviceId: number) {
   const [d] = await tx<{ kind: string; enabled: boolean; connection: string }[]>`
-    SELECT kind, enabled, connection FROM devices WHERE id = ${deviceId} AND store_id = ${currentStoreId()}`;
+    SELECT kind, enabled, connection FROM devices WHERE id = ${deviceId} AND store_id = ${currentStoreId()} FOR SHARE`;
   if (!d) throw notFound('标签机不存在，请刷新后重试');
   if (d.kind !== 'label_printer' || !NETWORK_CONNECTIONS.includes(d.connection as never)) throw unprocessable('DEVICE_UNSUPPORTED', '杯贴要选网口或打印服务器接的标签打印机');
   if (!d.enabled) throw unprocessable('DEVICE_DISABLED', '这台标签机已停用，请先在「设备」里启用');

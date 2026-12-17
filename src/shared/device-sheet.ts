@@ -1,16 +1,17 @@
-// 设备按表格导入（店主 2026-12-16，docs/HARDWARE.md 第 4.1 节）：后台「设备 → 导入」选门店的《电子设备统计表》（一个部门一张工作表，
-// 列：序号、设备名称、设备类别、品牌、型号、台数、用途、使用部门、存放位置、备注），预览以后一次登记。
-//
-// · 只登记系统要连的设备：小票机、标签机、读卡器、扫码、终端、打印服务器（按型号认，认不出型号的按名称）；电视、电脑、投影、手机这些
-//   系统不连，跳过并写明原因（在 ERP「资产与易耗」登记）。备注写着「未到货」「未定」的也跳过，到货后再导。
-// · 一行的「台数」展开成几台，编号照采购清单导入的规则（类型前缀 + 区域 + 序号，如 PRN-SY-03），接着这一区域这一类已有的最大序号往下编。
-// · 区域：部门按名字猜一个（前厅部 → 收银、康美部 → 按摩……，待确认），导入的人在预览里可以改；存放位置不用（店主：不是重要信息），只写进备注。
-// · 已登记的不重复登记：同一区域、同一种类、同一型号已经有几台（启用的），就算表里这几台已经登记了（按表里的先后），只补差的。
-//   所以同一份表再导一次什么都不建；表里加了几台再导，只建加的那几台；以前按采购清单导入过的也算在里面。
-//
-// 纯函数：页面与服务端共用；读文件、查已有设备、算摘要在服务端（src/server/modules/device-sheet-import.ts）。
-
-import { DEVICE_AREAS, DEVICE_KIND_PREFIX, DEVICE_MODEL_PRESETS, DEVICE_QUOTE, type DeviceConnection, type DeviceKind, type DeviceModelPreset, type DeviceOptions } from './devices';
+// CRM 默认按全表台数逐台登记，旧客户端仍可只登记需要连接的设备。
+// 两种范围沿用同一套编号、预览和提交。区域决定编号，归属与使用部门独立保存。
+import { registryOf } from './device-registry';
+import {
+  DEVICE_AREAS,
+  DEVICE_KIND_PREFIX,
+  DEVICE_MODEL_PRESETS,
+  DEVICE_QUOTE,
+  type DeviceConnection,
+  type DeviceKind,
+  type DeviceModelPreset,
+  type DeviceOptions,
+  type DeviceRegistry,
+} from './devices';
 import { importHeadKey } from './space-import';
 
 export const DEVICE_SHEET_COLUMNS = ['设备名称', '设备类别', '品牌', '型号', '台数', '用途', '使用部门', '存放位置', '备注'] as const;
@@ -200,6 +201,9 @@ export interface DeviceSheetInputSheet {
 }
 
 export interface ExistingDevice {
+  name?: string;
+  note?: string;
+  options?: DeviceOptions;
   code: string;
   kind: DeviceKind;
   model: string;
@@ -224,17 +228,22 @@ export interface DeviceSheetRow {
   sheet: string;
   row: number;
   department: string;
+  userDepartment?: string;
+  category?: string;
+  pending?: string;
+  only?: boolean;
+  coveredCodes?: string[];
   /** 表里写的设备名称 */
   name: string;
   quantity: number;
-  /** register：系统要连的，登记（已经登记了的不重复）；skip：跳过 */
+  /** register：按台数登记，已登记的不重复。skip：跳过。 */
   action: 'register' | 'skip';
   skipReason: string | null;
   kind: DeviceKind | null;
   brand: string;
   model: string;
   area: string | null;
-  /** 区域、种类、型号一样的已有设备算这一行的几台（按表里的先后） */
+  /** 本行已登记的台数。全表按来源核对，旧模式按区域、种类和型号核对。 */
   registered: number;
   create: DeviceSheetNewDevice[];
 }
@@ -245,7 +254,7 @@ export interface DeviceSheetDepartment {
   area: string | null;
   /** 区域是按部门名猜的（导入的人没选过） */
   guessed: boolean;
-  /** 这个部门要连的设备几台（含已登记的） */
+  /** 所选范围内有几台（含已登记的） */
   units: number;
 }
 
@@ -263,7 +272,7 @@ export interface DeviceSheetPlan {
   sheets: { name: string; rows: number; read: boolean }[];
   createCount: number;
   registeredCount: number;
-  /** 跳过的行写了几台（电视、电脑……） */
+  /** 跳过的行写了几台 */
   skippedUnits: number;
 }
 
@@ -285,6 +294,7 @@ export interface DeviceSheetResult {
 
 /** 文件 + 每个部门选的区域（页面提交的样子） */
 export interface DeviceSheetFile {
+  allDevices?: boolean;
   fileName: string;
   csv?: string;
   xlsxBase64?: string;
@@ -295,13 +305,13 @@ const GENERIC_SHEET = /^(sheet|工作表|表)\s*\d*$/i;
 const clip = (s: string, max: number) => (s.length <= max ? s : s.slice(0, max));
 
 /** 按表、已有设备与选的区域算出要登记的设备（预览与导入同一套） */
-export function planDeviceSheet(input: { fileName: string; sheets: DeviceSheetInputSheet[]; existing: ExistingDevice[]; areas: Record<string, string> }): DeviceSheetPlan {
+export function planDeviceSheet(input: { fileName: string; sheets: DeviceSheetInputSheet[]; existing: ExistingDevice[]; areas: Record<string, string>; allDevices?: boolean }): DeviceSheetPlan {
   const read = input.sheets.filter((s) => isDeviceSheetHeader(s.header));
   const oneSheet = read.length === 1;
   const issues: DeviceSheetIssue[] = [];
   const rows: DeviceSheetRow[] = [];
-  /** 要登记的行：认出来的设备与写进备注的原文（用途、存放位置、备注、序号） */
-  const detail = new Map<DeviceSheetRow, { hit: RecognizedDevice; source: string }>();
+  /** 要登记的行及来源。全表模式把归属与来源单独存放。 */
+  const detail = new Map<DeviceSheetRow, { hit: RecognizedDevice; source: string; registry?: DeviceRegistry }>();
   const departments: DeviceSheetDepartment[] = [];
   const deptOf = (name: string) => {
     let d = departments.find((x) => x.name === name);
@@ -324,19 +334,28 @@ export function planDeviceSheet(input: { fileName: string; sheets: DeviceSheetIn
       const brand = cell('品牌');
       const model = cell('型号');
       const name = cell('设备名称') || model;
-      if (!name) continue;
+      if (!name) {
+        if (input.allDevices && cell('台数') && sheetQuantity(cell('台数')) !== 0) issues.push({ sheet: s.name, row: r.row, message: '填了台数，请补上设备名称或型号' });
+        continue;
+      }
       // 一个部门一张表时按工作表名分部门；只有一张表（或 CSV）时按「使用部门」列
       const sheetDept = s.name.trim() && !GENERIC_SHEET.test(s.name.trim()) ? s.name.trim() : '';
-      const department = clip((oneSheet ? cell('使用部门') || sheetDept : sheetDept || cell('使用部门')) || NO_DEPARTMENT, 20);
+      const userDepartment = cell('使用部门');
+      const owner = (oneSheet ? userDepartment || sheetDept : sheetDept || userDepartment) || NO_DEPARTMENT;
+      const department = input.allDevices ? owner : clip(owner, 20);
       const base = { sheet: s.name, row: r.row, department, name, brand, model, registered: 0, create: [] as DeviceSheetNewDevice[] };
       const quantity = sheetQuantity(cell('台数'));
       const note = cell('备注');
       const skip = (reason: string) => rows.push({ ...base, quantity: quantity ?? 0, action: 'skip', skipReason: reason, kind: null, area: null });
-      const hit = recognizeDevice({ name, category: cell('设备类别'), brand, model });
-      if ('skip' in hit) {
-        skip(hit.skip);
+      const category = cell('设备类别');
+      const recognized = recognizeDevice({ name, category, brand, model });
+      const only = 'skip' in recognized;
+      if (only && !input.allDevices) {
+        skip(recognized.skip);
         continue;
       }
+      // 现有协议用 none 表示独立终端。仅登记的实物另有标志，不参与终端、桥和心跳。
+      const hit: RecognizedDevice = only ? { kind: 'terminal', connection: 'none', options: {}, brand, model, catalogKey: null, note: '' } : recognized;
       if (quantity === null) {
         issues.push({ sheet: s.name, row: r.row, message: `「${name}」的台数「${cell('台数')}」不对：写 0–${MAX_DEVICE_SHEET_QUANTITY} 的整数，空着按 1 台` });
         continue;
@@ -346,15 +365,51 @@ export function planDeviceSheet(input: { fileName: string; sheets: DeviceSheetIn
         continue;
       }
       const notYet = notArrivedWord(note);
-      if (notYet) {
+      if (notYet && !input.allDevices) {
         skip(`备注写着「${notYet}」：到货后再导入（再导一次只补没登记的）`);
         continue;
+      }
+      const purpose = cell('用途');
+      const location = cell('存放位置');
+      const seq = tidy(seqAt);
+      if (input.allDevices) {
+        const tooLong = Object.entries({
+          设备名称: name,
+          归属部门: department,
+          使用部门: userDepartment,
+          设备类别: category,
+          品牌: brand,
+          型号: model,
+          用途: purpose,
+          存放位置: location,
+          备注: note,
+          序号: seq,
+        }).find(([key, value]) => value.length > (['用途', '存放位置', '备注'].includes(key) ? 200 : key === '型号' ? 60 : 40));
+        if (tooLong) {
+          issues.push({ sheet: s.name, row: r.row, message: `「${name.slice(0, 40)}」的${tooLong[0]}过长，请缩短后再导入` });
+          continue;
+        }
       }
       const dept = deptOf(department);
       dept.units += quantity;
       const row: DeviceSheetRow = { ...base, quantity, action: 'register', skipReason: null, kind: hit.kind, brand: hit.brand, model: hit.model, area: dept.area };
       rows.push(row);
-      const seq = tidy(seqAt);
+      if (input.allDevices) {
+        const key = JSON.stringify([department, userDepartment || department, name, category, brand, model, purpose, location]);
+        const registry: DeviceRegistry = {
+          department,
+          userDepartment,
+          category,
+          location,
+          purpose,
+          only,
+          ...(notYet ? { pending: notYet } : {}),
+          source: { sheet: s.name, row: r.row, sequence: seq, department, unit: 0, quantity, key, brand, model },
+        };
+        Object.assign(row, { userDepartment, category, only, pending: notYet ?? undefined });
+        detail.set(row, { hit, source: note, registry });
+        continue;
+      }
       const source = [
         `按表格导入：${clip(input.fileName, 40)}${s.name ? ` · ${s.name}` : ''} 第 ${r.row} 行${seq ? `（序号 ${seq}）` : ''}`,
         hit.note,
@@ -375,9 +430,21 @@ export function planDeviceSheet(input: { fileName: string; sheets: DeviceSheetIn
 
   // 已经登记了几台：同一区域、同一种类、同一型号的启用设备，按表里的先后算到每一行
   const groupKey = (area: string, kind: DeviceKind, model: string) => `${area}|${kind}|${modelKey(model)}`;
+  // 全表只抵扣有来源的记录。调拨、改名和软删除都不改变来源，避免重导覆盖或复活。
+  // 旧版没有来源键，按原工作表、行、部门和接入型号核对，不拿另一部门的同型号抵扣。
+  const legacyKey = (sheet: string, row: number, department: string, kind: DeviceKind, model: string) => JSON.stringify([sheet, row, department, kind, modelKey(model)]);
+  const bySource = new Map<string, string[]>();
   const have = new Map<string, number>();
   for (const e of input.existing) {
-    if (!e.enabled) continue;
+    const entry = registryOf(e);
+    if (input.allDevices && entry?.source) {
+      const src = entry.source;
+      const key = src.key || legacyKey(src.sheet, src.row, src.department, e.kind, src.model);
+      const codes = bySource.get(key) ?? [];
+      codes.push(e.code);
+      bySource.set(key, codes);
+    }
+    if (!e.enabled || entry?.only || e.options?.archived) continue;
     const k = groupKey(e.area, e.kind, e.model);
     have.set(k, (have.get(k) ?? 0) + 1);
   }
@@ -390,7 +457,7 @@ export function planDeviceSheet(input: { fileName: string; sheets: DeviceSheetIn
       let max = 0;
       for (const e of input.existing) {
         const m = re.exec(e.code);
-        if (m) max = Math.max(max, Number(m[1]));
+        if (m && Number.isSafeInteger(Number(m[1]) + MAX_DEVICE_SHEET_ROWS * MAX_DEVICE_SHEET_QUANTITY)) max = Math.max(max, Number(m[1]));
       }
       nextNo.set(prefix, max + 1);
     }
@@ -402,26 +469,34 @@ export function planDeviceSheet(input: { fileName: string; sheets: DeviceSheetIn
     return { code, n };
   };
   if (issues.length === 0) {
-    for (const [r, { hit, source }] of detail) {
+    for (const [r, { hit, source, registry }] of detail) {
       const area = r.area!;
       const k = groupKey(area, hit.kind, hit.model);
-      const covered = Math.min(have.get(k) ?? 0, r.quantity);
-      have.set(k, (have.get(k) ?? 0) - covered);
-      r.registered = covered;
-      const prefix = `${DEVICE_KIND_PREFIX[hit.kind]}-${DEVICE_AREAS.find((a) => a.name === area)!.code}`;
+      if (registry?.source) {
+        const codes = bySource.get(registry.source.key)?.splice(0, r.quantity) ?? [];
+        const older = bySource.get(legacyKey(r.sheet, r.row, r.department, hit.kind, hit.model));
+        if (!registry.only && older) codes.push(...older.splice(0, r.quantity - codes.length));
+        r.coveredCodes = codes;
+        r.registered = codes.length;
+      } else {
+        r.registered = Math.min(have.get(k) ?? 0, r.quantity);
+        have.set(k, (have.get(k) ?? 0) - r.registered);
+      }
+      const covered = r.registered;
+      const prefix = `${registry?.only ? 'EQ' : DEVICE_KIND_PREFIX[hit.kind]}-${DEVICE_AREAS.find((a) => a.name === area)!.code}`;
       for (let i = covered; i < r.quantity; i++) {
         const { code, n } = allocate(prefix);
         const head = `${r.department} · `;
         const tail = ` ${n}`;
         r.create.push({
           code,
-          name: head + clip(r.name, Math.max(1, 40 - head.length - tail.length)) + tail,
+          name: registry ? r.name : head + clip(r.name, Math.max(1, 40 - head.length - tail.length)) + tail,
           kind: hit.kind,
           brand: clip(hit.brand, 40),
           model: clip(hit.model, 60),
           area,
           connection: hit.connection,
-          options: hit.options,
+          options: registry?.source ? { ...hit.options, registry: { ...registry, source: { ...registry.source, unit: i + 1 } } } : hit.options,
           catalogKey: hit.catalogKey,
           note: clip(source, 200),
         });

@@ -26,6 +26,8 @@ import { parse } from '../lib/validate';
 import { erpOpAbandoned } from './erp-ops';
 
 const FileFields = {
+  // 旧客户端未传时保留接入设备模式及原请求摘要。
+  allDevices: z.boolean().optional(),
   fileName: z.string('请选择文件').trim().min(1, '请选择文件').max(200, '文件名太长'),
   csv: z.string().max(1_000_000, '文件太大，请分批导入').optional(),
   xlsxBase64: z.string().max(2_800_000, '文件太大，请分批导入').optional(),
@@ -60,8 +62,8 @@ export async function planDeviceSheetImport(db: Db | Tx, f: PreviewInput): Promi
   }
   const total = sheets.reduce((n, s) => n + s.rows.length, 0);
   if (total > MAX_DEVICE_SHEET_ROWS) throw unprocessable('IMPORT_TOO_MANY', `一次最多读 ${MAX_DEVICE_SHEET_ROWS} 行，这份有 ${total} 行，请分成几份`);
-  const existing = await db<ExistingDevice[]>`SELECT code, kind, model, area, enabled FROM devices WHERE store_id = ${currentStoreId()} ORDER BY id`;
-  const plan = planDeviceSheet({ fileName: f.fileName, sheets: sheets.map((s) => ({ name: s.name, header: s.header, rows: s.rows })), existing, areas: f.areas });
+  const existing = await db<ExistingDevice[]>`SELECT code, name, kind, model, area, enabled, options, note FROM devices WHERE store_id = ${currentStoreId()} ORDER BY id`;
+  const plan = planDeviceSheet({ fileName: f.fileName, sheets: sheets.map((s) => ({ name: s.name, header: s.header, rows: s.rows })), existing, areas: f.areas, allDevices: f.allDevices });
   // 摘要：要登记的每一台（编号、名称、设置……）、跳过与已登记的、部门的区域与问题；页面带着它来导入
   const planHash = hashRequest({ departments: plan.departments, rows: plan.rows, issues: plan.issues });
   return { fileName: f.fileName, ...plan, planHash };
@@ -105,7 +107,7 @@ export async function applyDeviceSheet(deps: Deps, raw: unknown, ctx: OpContext)
       }
       if (plan.planHash !== f.planHash) throw conflict('IMPORT_CHANGED', '预览以后设备登记有变化（或换了文件、改了区域），请重新预览再导入');
       const devices = plan.rows.flatMap((r) => r.create);
-      if (devices.length === 0) throw unprocessable('IMPORT_NOTHING', '没有要登记的：表里系统要连的设备都已经登记了');
+      if (devices.length === 0) throw unprocessable('IMPORT_NOTHING', '没有要登记的，所选范围已全部登记');
 
       const values = devices.map((d, i) => ({
         code: d.code,
@@ -116,6 +118,7 @@ export async function applyDeviceSheet(deps: Deps, raw: unknown, ctx: OpContext)
         area: d.area,
         connection: d.connection,
         options: tx.json(d.options as never),
+        enabled: !d.options.registry?.pending,
         catalog_key: d.catalogKey,
         note: d.note,
         // 编号记在第一台上（查回、作废按它认）
@@ -123,7 +126,7 @@ export async function applyDeviceSheet(deps: Deps, raw: unknown, ctx: OpContext)
         created_by: ctx.actor.id,
       }));
       const inserted = await tx<{ id: number; clientKey: string | null }[]>`
-        INSERT INTO devices ${tx(values, 'code', 'name', 'kind', 'brand', 'model', 'area', 'connection', 'options', 'catalog_key', 'note', 'client_key', 'created_by')}
+        INSERT INTO devices ${tx(values, 'code', 'name', 'kind', 'brand', 'model', 'area', 'connection', 'options', 'enabled', 'catalog_key', 'note', 'client_key', 'created_by')}
         RETURNING id, client_key`;
       // 审计挂在带操作编号的那一台上（查回按 client_key 找到它，再找这条审计）
       const firstId = Number(inserted.find((r) => r.clientKey === f.clientKey)!.id);
@@ -135,12 +138,13 @@ export async function applyDeviceSheet(deps: Deps, raw: unknown, ctx: OpContext)
         targetType: 'device',
         targetId: firstId,
         detail: {
-          summary: `按表格登记设备（${f.fileName}）：${codes.length} 台（${list}）${plan.registeredCount ? `；已登记 ${plan.registeredCount} 台没重复登记` : ''}${plan.skippedUnits ? `；跳过 ${plan.skippedUnits} 台（系统不连的、未到货的）` : ''}`,
+          summary: `按表格登记设备（${f.fileName}）：${codes.length} 台（${list}）${plan.registeredCount ? `；已登记 ${plan.registeredCount} 台没重复登记` : ''}${plan.skippedUnits ? `；跳过 ${plan.skippedUnits} 台` : ''}`,
           fileName: f.fileName,
           clientKey: f.clientKey,
           requestHash,
           codes,
           areas: Object.fromEntries(plan.departments.map((d) => [d.name, d.area])),
+          allDevices: !!f.allDevices,
           registered: plan.registeredCount,
           skippedUnits: plan.skippedUnits,
         },

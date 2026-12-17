@@ -133,7 +133,33 @@ export const DEFAULT_BRIDGE_PORT = 17890;
 
 // ── 设备登记 ──
 
+/** 设备登记表按台保存。归属可变，原表信息仅由导入写入，重导时按原记录核对。 */
+export interface DeviceRegistry {
+  department: string;
+  userDepartment: string;
+  category: string;
+  purpose: string;
+  location: string;
+  /** 仅登记实物，无终端或打印能力。 */
+  only: boolean;
+  pending?: string;
+  source?: {
+    sheet: string;
+    row: number;
+    sequence: string;
+    department: string;
+    unit: number;
+    quantity: number;
+    key: string;
+    brand: string;
+    model: string;
+  };
+}
+
 export interface DeviceOptions {
+  registry?: DeviceRegistry;
+  /** 软删除前的状态。保留编号、操作查回和打印历史。 */
+  archived?: 'enabled' | 'disabled';
   touchill?: boolean;
   /** 小票打印机：纸宽（毫米） */
   paperWidth?: 58 | 80;
