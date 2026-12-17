@@ -85,6 +85,8 @@ export function CashierDeskNotices({
   const plain = (p.usages ?? []).filter((u) => !u.priced);
   const dishes = p.dishes ?? [];
   const deals = (p.groupDeals ?? []).map((g) => (leaving ? { ...g, blockers: [] } : g)).filter((g) => g.note || g.blockers.length > 0);
+  // 5e-4a（JG45）：能在收银台一步「退房并结账」的（门店打开了「新房费计价」、没押金、有客房权限）
+  const oneStep = (r: (typeof rooms)[number]) => roomOk && r.due != null;
   const noRoomRight = <span className="text-[12px] text-ink-3">请有客房权限的同事处理</span>;
   const done = () => {
     setStayId(null);
@@ -190,18 +192,19 @@ export function CashierDeskNotices({
           {rooms.length > 0 && (
             <NoticeList
               testId="checkout-rooms"
-              tone="warning"
-              title="有客人还住着客房：先退房，房费挂到手牌账单上再一起结账"
+              tone={rooms.every((r) => oneStep(r)) ? 'info' : 'warning'}
+              title={rooms.every((r) => oneStep(r)) ? '有客人还住着客房：结账时一起退房，要补的房费已算进应收（与前台退房同一个算法）' : '有客人还住着客房：先退房，房费挂到手牌账单上再一起结账'}
               items={rooms.map((r) => ({
                 key: r.stayId,
                 text: (
                   <>
                     <Code>{r.tagCode}</Code> · 客房 <Code>{r.roomNo}</Code>（{r.stayNo}）
+                    {oneStep(r) ? <span data-testid={`checkout-room-due-${r.roomNo}`}>，退房补房费 {formatYuan(r.due!)}</span> : r.blocked ? <span className="text-ink-3">（{r.blocked}）</span> : null}
                   </>
                 ),
                 action: roomOk ? (
                   <Button size="sm" variant="secondary" icon={<LogOut className="size-3.5" />} onClick={() => setStayId(r.stayId)} data-testid={`checkout-room-close-${r.roomNo}`}>
-                    退房
+                    {oneStep(r) ? '先单独退房' : '退房'}
                   </Button>
                 ) : (
                   noRoomRight

@@ -1185,6 +1185,8 @@ export function checkoutBlock(o: {
   needsTicket: boolean;
   backfillBlocked: boolean;
   canCheckout: boolean;
+  /** 5e-4a（JG45）：有客房操作的权限（收银台一步「退房并结账」要它）；不带按没有算 */
+  roomOk?: boolean;
   /** CX79：勾了主手牌、团里还没勾的在店团员（主手牌要最后结） */
   unticked?: readonly string[];
 }): string | null {
@@ -1195,7 +1197,8 @@ export function checkoutBlock(o: {
       .filter((x) => x.needsTicket)
       .map((x) => x.tagCode)
       .join('、')}）：切到那张手牌，敲 /改票种 选上`;
-  if ((o.p?.rooms ?? []).length > 0) return '还住着客房：先在明细上面的提醒里点「退房」，退完再结账';
+  // 5e-4a（JG45）：门店打开「新房费计价」、没押金、有客房权限的结账时一起退房（要补的房费已算进应收）；别的照旧先退房
+  if ((o.p?.rooms ?? []).some((r) => r.due == null || !o.roomOk)) return '还住着客房：先在明细上面的提醒里点「退房」，退完再结账';
   if ((o.p?.usages ?? []).some((u) => u.priced)) return '有计费的房间还没结束使用：先在明细上面的提醒里点「结束使用并挂房费」';
   // 团队套餐（店主 2026-12-11 TD8、TD10）：主手牌不在这次里、套餐内的打过折或登了团购券，结账核对给了原因
   const deal = (o.p?.groupDeals ?? []).flatMap((g) => g.blockers)[0];
