@@ -85,7 +85,7 @@ import { SeatOrderAlerts } from './SeatOrderAlerts';
 import { ClockStartOverdueAlerts } from './ClockStartOverdueAlerts';
 import { ClockDeskKanban, type BoardAct, type BoardAlert } from './ClockDeskKanban';
 import { BoardAlertPanel, TechLookupPanel } from './ClockDeskLookup';
-import { kindName, laneOf } from '@shared/clockroom-board';
+import { inKind, laneOf } from '@shared/clockroom-board';
 import { ShiftRollPanel, useShiftRoll } from './ClockDeskRoll';
 import { useCatalog } from '../../lib/queries';
 import { clockroomKey, useClockroom } from './roomQueries';
@@ -253,7 +253,7 @@ export function ClockDeskPage() {
   const boardList = useMemo(() => {
     const laneRank = { prep: 0, wait: 1, serve: 2, off: 3 } as const;
     return sorted
-      .filter((t) => t.active && t.listed !== false && (kindTab === null || kindName(t.kind) === kindTab) && (showOff || laneOf(t) !== 'off'))
+      .filter((t) => t.active && t.listed !== false && (kindTab === null || inKind(t, kindTab)) && (showOff || laneOf(t) !== 'off'))
       .filter((t) => typedAll || tokens.every((q) => matchesQuery(q, fieldsOf(t))))
       .sort((a, b) => laneRank[laneOf(a)] - laneRank[laneOf(b)]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
