@@ -7,9 +7,10 @@
 
 import { describe, expect, it } from 'vitest';
 import { test } from './steps';
+import { editedRow, type PayRow } from '../src/client/features/frontdesk/payments';
 import { normalizeQuery } from '../src/shared/pinyin-initials';
 import { deskStatus } from '../src/client/features/frontline/CashierDeskStatus';
-import { CMDS, cmdHit, LOCKED_CMDS, payAltKey, payChannelShift, payMethodsOf, type PayStep } from '../src/client/features/frontline/cashierDeskModel';
+import { CMDS, cmdHit, LOCKED_CMDS, morePayOptions, payAltKey, payChannelShift, payMethodsOf, payRowName, type PayStep } from '../src/client/features/frontline/cashierDeskModel';
 
 const ids = (scan: Parameters<typeof payMethodsOf>[0]) => payMethodsOf(scan).list.map((m) => m.id);
 
@@ -65,7 +66,7 @@ test('收款方式（payMethodsOf）', async ({ step: checkStep }) => {
 });
 
 test('收款时的 ⌥ 键（payAltKey）', async ({ step: checkStep }) => {
-  const base = { payStep: null, busy: false, locked: false, asking: null, rows: null };
+  const base = { payStep: null, busy: false, locked: false, asking: null };
   await checkStep('⌥1–⌥9 选第几种；不能用的、超出的只提示', () => {
     const off = payMethodsOf('off');
     expect(payAltKey('2', { ...base, methods: off })).toEqual({ pick: 1 });
@@ -75,9 +76,9 @@ test('收款时的 ⌥ 键（payAltKey）', async ({ step: checkStep }) => {
     expect(payAltKey('1', { ...base, methods: payMethodsOf('on') })).toEqual({ pick: 0 });
     expect(payAltKey('8', { ...base, methods: payMethodsOf('on') })).toMatchObject({ text: '收款方式只有 7 种' });
   });
-  await checkStep('⌥0、⌥N 收款时只提示，不打开全部功能、不去通知页', () => {
+  await checkStep('⌥0 是「更多方式」（不打开全部功能）；⌥N 只提示，不去通知页', () => {
     const methods = payMethodsOf('on');
-    expect(payAltKey('0', { ...base, methods })).toMatchObject({ text: '正在收款：⌥0 先不打开全部功能' });
+    expect(payAltKey('0', { ...base, methods })).toEqual({ more: true });
     expect(payAltKey('N', { ...base, methods })).toMatchObject({ text: '正在收款：⌥N 先不去系统通知' });
   });
   await checkStep('等扫码、等 POS、正在结账、结果待确认、就地问一句时不换方式', () => {
@@ -92,26 +93,50 @@ test('收款时的 ⌥ 键（payAltKey）', async ({ step: checkStep }) => {
   });
 });
 
-test('收款明细展开着时的 ⌥ 键（payAltKey 的 rows）', async ({ step: checkStep }) => {
+test('收款时 ⌥ 数字只认底部那一排；收齐了核对时不换方式（SY2）', async ({ step: checkStep }) => {
   const base = { payStep: null, busy: false, locked: false, asking: null };
-  const rows = [
-    { label: '微信', disabled: false },
-    { label: '支付宝', disabled: false },
-    { label: '现金', disabled: false },
-    { label: '优惠/免单', disabled: true },
-  ];
-  await checkStep('照明细按钮上写的加第几种，不改上面选着的收款方式', () => {
-    const methods = payMethodsOf('off');
-    expect(payAltKey('1', { ...base, methods, rows })).toEqual({ row: 0 });
-    expect(payAltKey('3', { ...base, methods, rows })).toEqual({ row: 2 });
-  });
-  await checkStep('灰的、超出的只提示；等扫码、正在结账时照旧不动', () => {
+  await checkStep('⌥2 就是底部按钮上写的 ⌥2，中栏收款明细展开着也一样', () => {
     const methods = payMethodsOf('on');
-    expect(payAltKey('4', { ...base, methods, rows })).toMatchObject({ text: '「优惠/免单」现在加不了' });
-    expect(payAltKey('6', { ...base, methods, rows })).toMatchObject({ text: '收款明细里只有 4 种可以加' });
-    expect(payAltKey('1', { ...base, methods, rows, busy: true })).toMatchObject({ text: '正在结账，稍等' });
-    expect(payAltKey('1', { ...base, methods, rows, payStep: { kind: 'scan', label: '扫码支付', amount: 1 } })).toMatchObject({ text: '正在等扫码，没有换方式' });
-    expect(payAltKey('0', { ...base, methods, rows })).toMatchObject({ text: '正在收款：⌥0 先不打开全部功能' });
+    expect(payAltKey('2', { ...base, methods })).toEqual({ pick: 1 });
+    expect(methods.list[1]!.label).toBe('人民币现金');
+  });
+  await checkStep('核对清单出来以后 ⌥ 数字、⌥0 都不动，只提示 Esc 回去改', () => {
+    const methods = payMethodsOf('on');
+    expect(payAltKey('2', { ...base, methods, reviewing: true })).toMatchObject({ text: '已经收齐，正在核对，没有换方式' });
+    expect(payAltKey('0', { ...base, methods, reviewing: true })).toMatchObject({ text: '已经收齐，正在核对，没有换方式' });
+    // 正在结账、等扫码时照旧先说那一句
+    expect(payAltKey('0', { ...base, methods, busy: true })).toMatchObject({ text: '正在结账，稍等' });
+    expect(payAltKey('0', { ...base, methods, payStep: { kind: 'scan', label: '扫码支付', amount: 1 } })).toMatchObject({ text: '正在等扫码，没有换方式' });
+  });
+});
+
+test('结账区一笔怎么叫（payRowName，SY3）与更多方式（morePayOptions）', async ({ step: checkStep }) => {
+  const row = { method: 'bank_card' as const, hkd: false };
+  await checkStep('照收的时候按的按钮叫；记账类别不一样的写「记银行卡」；扫码到账的写「扫码 · 微信」', () => {
+    expect(payRowName({ ...row, via: 'POS机' })).toEqual({ name: 'POS机', books: '记银行卡' });
+    expect(payRowName({ ...row, via: '第三方支付' })).toEqual({ name: '第三方支付', books: '记银行卡' });
+    expect(payRowName({ method: 'cash', hkd: false, via: '人民币现金' })).toEqual({ name: '人民币现金', books: null });
+    expect(payRowName({ method: 'wechat', hkd: false, payTx: {} })).toEqual({ name: '扫码 · 微信', books: null });
+    // 没按过底部按钮（自动带上的、中栏加的）照记账的叫法；港元、押金抵扣照 rowLabel
+    expect(payRowName(row)).toEqual({ name: '银行卡', books: null });
+    expect(payRowName({ method: 'cash', hkd: true, via: '港元' })).toEqual({ name: '港元', books: null });
+    expect(payRowName({ method: 'wechat', hkd: false, deposit: 'D1' }).name).toBe('押金抵扣（微信）');
+  });
+  await checkStep('更多方式：应收没取到都加不了；券抵扣、优惠和次卡只能用一种', () => {
+    const base = { ready: true, hasDiscount: false, hasStoreCoupon: false, hasCountCard: false, storeCoupons: true };
+    expect(morePayOptions(base).map((o) => [o.method, o.off])).toEqual([
+      ['coupon', null],
+      ['store_coupon', null],
+      ['discount', null],
+      ['company', null],
+      ['other', null],
+    ]);
+    expect(morePayOptions({ ...base, ready: false }).every((o) => o.off === '应收还没取到，稍等')).toBe(true);
+    const used = morePayOptions({ ...base, hasCountCard: true });
+    expect(used.find((o) => o.method === 'discount')!.off).toBe('这一单已经用了优惠、券或次卡，只能用一种');
+    expect(used.find((o) => o.method === 'store_coupon')!.off).toBe('这一单已经用了优惠、券或次卡，只能用一种');
+    expect(used.find((o) => o.method === 'coupon')!.off).toBeNull();
+    expect(morePayOptions({ ...base, storeCoupons: false }).find((o) => o.method === 'store_coupon')!.off).toBe('这里不能用券');
   });
 });
 
@@ -201,5 +226,44 @@ describe('结账区常驻的状态（deskStatus，CX59 G2）', () => {
     const all = deskStatus({ dueChange: { was: 8800, now: 9900 }, merged: 2, billLock: true, backfill: true, locked: true });
     expect(all.map((x) => x.text)).toEqual(['结果待确认：先查回', '应收变了 ¥88.00 → ¥99.00', '加入本单 2 张', '锁单中', '补录中']);
     expect(all.filter((x) => x.alarm).map((x) => x.key)).toEqual(['locked', 'due']);
+  });
+});
+
+test('收到一半改已收的一笔（editedRow，SY7）', async ({ step: checkStep }) => {
+  const cash = {
+    id: 1,
+    method: 'cash' as const,
+    amount: '200',
+    ref: '',
+    member: null,
+    platform: 'meituan' as const,
+    code: '',
+    dealName: '',
+    tendered: '',
+    hkd: false,
+    reason: '',
+    grant: null,
+    companyReason: 'other' as const,
+    coupon: null,
+    couponInput: '',
+    accountId: null,
+    signer: '',
+    payTx: null,
+    verification: null,
+    via: '人民币现金',
+    orig: 20000,
+  } as unknown as PayRow;
+  await checkStep('底部记下的现金改少了：原来收的记成客人给的，差额当找零', () => {
+    expect(editedRow(cash, { amount: '150' })).toEqual({ amount: '150', tendered: '200' });
+    // 客人给的写过了（收的时候就找过零）：照写的算，改少的差额并进找零
+    expect(editedRow({ ...cash, tendered: '300' } as PayRow, { amount: '150' })).toEqual({ amount: '150' });
+    // 改多了不动客人给的
+    expect(editedRow(cash, { amount: '250' })).toEqual({ amount: '250' });
+  });
+  await checkStep('不是底部记的、港元、别的方式照改；换了收款方式不再按原来的叫', () => {
+    expect(editedRow({ ...cash, orig: undefined } as PayRow, { amount: '150' })).toEqual({ amount: '150' });
+    expect(editedRow({ ...cash, hkd: true } as PayRow, { amount: '150' })).toEqual({ amount: '150' });
+    expect(editedRow({ ...cash, method: 'wallet' } as PayRow, { amount: '150' })).toEqual({ amount: '150' });
+    expect(editedRow(cash, { method: 'wechat', ref: '', tendered: '' })).toEqual({ method: 'wechat', ref: '', tendered: '', via: undefined });
   });
 });
