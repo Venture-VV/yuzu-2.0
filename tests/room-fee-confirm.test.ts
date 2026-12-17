@@ -263,4 +263,26 @@ test('按摩类房下钟后「待确认」（5e-2a）', async ({ step }) => {
     await clean('F332');
     await selfCheck();
   });
+
+  await step('计费中又上钟、下钟后再到点待确认时点「已走」：只收到上一段为止，不多挂、已收的也不退（@parent 提醒）', async () => {
+    const [g] = await enter();
+    await register('F331', g!.tagCode, '01');
+    await finishAll('F331');
+    await ageEnd('F331', 40);
+    expect((await act('F331', 'fee-start')).status).toBe(200);
+    await age('F331', 61);
+    expect((await room('F331')).fee).toMatchObject({ amount: 17600, pending: false });
+    const [h] = await enter();
+    await register('F331', h!.tagCode, '02', true);
+    await finishAll('F331');
+    await age('F331', 90);
+    // 第二次下钟 90 分钟，没确认：只算第一段 71 分钟（2 小时 176），待确认
+    expect((await room('F331')).fee).toMatchObject({ status: 'running', pending: true, amount: 17600 });
+    // 「已走」：退房只挂第一段的 176，挂在开始计费那位的手牌上；开始计费时没先挂，不用退
+    expect((await checkout('F331')).roomFee?.amount).toBe(17600);
+    expect((await feeLines(g!.visitId)).map((l) => [l.status, l.amount])).toEqual([['active', 17600]]);
+    expect(await feeLines(h!.visitId)).toEqual([]);
+    await clean('F331');
+    await selfCheck();
+  });
 });
