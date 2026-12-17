@@ -32,7 +32,7 @@ import { api, ApiError, errorMessage, UncertainError } from '../../lib/api';
 import { onTabSignal } from '../../lib/tabSignal';
 import { sendErpOp } from '../../lib/erpPending';
 import { useCan, useSession } from '../../lib/session';
-import { cn, uuid } from '../../lib/utils';
+import { cn, formatDateTime, uuid } from '../../lib/utils';
 import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { Dialog } from '../../components/Overlay';
 import { LoadFailed } from '../../components/LoadFailed';
@@ -782,7 +782,7 @@ export function StudioPage() {
         )}
         <PresenceChip others={others} />
         {(stateQ.data?.scheduled ?? []).slice(0, 1).map((v) => {
-          const at = new Date(v.effectiveAt!).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+          const at = formatDateTime(v.effectiveAt!);
           return (
             <button
               key={v.id}
@@ -1171,9 +1171,7 @@ export function StudioPage() {
             const later = v.effectiveAt && new Date(v.effectiveAt).getTime() > Date.now();
             toast({
               tone: 'success',
-              title: later
-                ? `第 ${v.version} 版定在 ${new Date(v.effectiveAt!).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} 生效`
-                : `已发布第 ${v.version} 版`,
+              title: later ? `第 ${v.version} 版定在 ${formatDateTime(v.effectiveAt!)} 生效` : `已发布第 ${v.version} 版`,
               body: later ? '到点以前在「版本」里可以撤销定时；到点以后照常' + SHOWN_ON[surface].when + '。' : `${SHOWN_ON[surface].when}；改坏了在「版本」里回到上一版。`,
             });
           }}
@@ -1448,12 +1446,12 @@ function VersionsDialog({
                 {v.current && <span className="rounded bg-pine-tint px-1.5 text-[12px] text-pine">现在用的</span>}
                 {v.effectiveAt && !v.cancelledAt && new Date(v.effectiveAt).getTime() > Date.now() && (
                   <span className="rounded bg-yuzu-soft px-1.5 text-[12px] text-yuzu-deep" data-testid={`studio-version-pending-${v.version}`}>
-                    定在 {new Date(v.effectiveAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} 生效
+                    定在 {formatDateTime(v.effectiveAt)} 生效
                   </span>
                 )}
                 {v.cancelledAt && (
                   <span className="rounded bg-paper-2 px-1.5 text-[12px] text-ink-3">
-                    {v.cancelledBy} 撤销了（{new Date(v.cancelledAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}）
+                    {v.cancelledBy} 撤销了（{formatDateTime(v.cancelledAt)}）
                   </span>
                 )}
                 {v.kind === 'rollback' && <span className="rounded bg-paper-2 px-1.5 text-[12px] text-ink-3">回到第 {v.rollbackOf} 版</span>}

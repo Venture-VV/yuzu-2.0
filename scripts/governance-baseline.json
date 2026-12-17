@@ -60,7 +60,7 @@
   "conventions": {
     "emoji-icon": 6,
     "group-raw-write": 4,
-    "locale-time": 27,
+    "locale-time": 1,
     "module-internal": 251,
     "outline-none": 3,
     "polling": 56,

@@ -32,7 +32,7 @@ import type { Permission } from '@shared/permissions';
 import { CALL_TYPE_LABELS, TECH_TIER_LABELS, type CallType } from '@shared/technicians';
 import type { ServiceItem } from '@shared/types';
 import { api } from '../../lib/api';
-import { formatTime } from '../../lib/utils';
+import { formatDateTime, formatTime } from '../../lib/utils';
 import type { useFrontdeskOp } from '../frontdesk/pending';
 import { roomUrl, type useRoomAction } from './roomQueries';
 import type { useAsk } from './deskKit';
@@ -1100,7 +1100,7 @@ export function useRoomOps(c: RoomOpsCtx) {
       prompt: '按数字选一档，或输小时数（12）、天数（2天）',
       options: REPAIR_CHOICES.map((x) => ({
         label: x.label,
-        sub: `预计 ${new Date(c.now + x.hours * 3_600_000).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`,
+        sub: `预计 ${formatDateTime(c.now + x.hours * 3_600_000)}`,
         value: String(x.hours),
       })),
       placeholder: '12 或 2天',
@@ -1112,12 +1112,7 @@ export function useRoomOps(c: RoomOpsCtx) {
     if (!(hours > 0) || hours > 365 * 24) return no('预计时间要比现在晚、一年以内');
     const expectedAt = new Date(c.now + hours * 3_600_000);
     const ok = await c.stateAct.run('maintenance', { reason: reason.trim(), expectedAt: expectedAt.toISOString(), expectedVersion: r.version }, `维修 ${r.code}：${reason.trim()}`);
-    if (ok)
-      say(
-        `${roomName(r)}设为维修：${reason.trim()}`,
-        `预计 ${expectedAt.toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} 修好；过了还没恢复会标红。修好以后选中它回车恢复使用`,
-        r.key,
-      );
+    if (ok) say(`${roomName(r)}设为维修：${reason.trim()}`, `预计 ${formatDateTime(expectedAt)} 修好；过了还没恢复会标红。修好以后选中它回车恢复使用`, r.key);
   };
 
   /** 改房态（输 ft）：按现在的状态列能改成什么（照柚子的右键菜单） */

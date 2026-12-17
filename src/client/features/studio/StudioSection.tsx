@@ -7,12 +7,13 @@ import { useQuery } from '@tanstack/react-query';
 import { PenTool } from 'lucide-react';
 import type { StudioOverview } from '@shared/studio';
 import { api } from '../../lib/api';
+import { formatDateTime } from '../../lib/utils';
 import { LoadFailed } from '../../components/LoadFailed';
 import { Card, Skeleton } from '../../components/ui';
 import { AdminPage } from '../admin/AdminShell';
 import { SHOWN_ON } from './shownOn';
 
-const short = (at: string) => new Date(at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const short = (at: string) => formatDateTime(at);
 
 export function StudioSection() {
   const q = useQuery({ queryKey: ['studio', 'overview'], queryFn: () => api.get<StudioOverview>('/api/studio') });
