@@ -23,6 +23,8 @@ export interface RoomFeeCards {
   billing: (spaceId: number) => boolean;
   /** 卡片上的房费：在计费的照计费单算到这一刻；没计费的、这一段在「新房费计价」打开着的时候开的（关掉以前开的也算）写「未计费」；别的为 null */
   cardOf: (f: RoomFacts, kind: RoomSource, categoryKey: string) => RoomFeeCard | null;
+  /** 5e-2b：这个房型能「只开房」（「新房费计价」开着、价格表或旧方案是按小时 / 只卖套餐） */
+  openOnly: (categoryKey: string) => boolean;
   /** 3d-3（FJ26）：房型「能挂开瓶费」（不看「新房费计价」开没开）；看不到客人信息的岗位为 false */
   corkage: (categoryKey: string) => boolean;
 }
@@ -106,7 +108,13 @@ export async function roomFeeCards(db: Db, rules: RoomCenterRules, rooms: Readon
     };
   };
   const corkage = (categoryKey: string) => categoryKey !== OTHER_CATEGORY_KEY && plans.get(Number(categoryKey.slice(1)))?.corkage === true;
-  return { billing: (id) => runs.has(id) || confirm.has(id), cardOf, corkage };
+  const openOnly = (categoryKey: string) => {
+    if (!rules.newRoomFee.enabled || categoryKey === OTHER_CATEGORY_KEY) return false;
+    const source = feeSourceOf(Number(categoryKey.slice(1)), prices, plans);
+    const mode = source?.kind === 'price' ? source.price.plan.mode : source?.kind === 'legacy' ? source.plan.mode : null;
+    return mode === 'hourly' || mode === 'package';
+  };
+  return { billing: (id) => runs.has(id) || confirm.has(id), cardOf, corkage, openOnly };
 }
 
 /**

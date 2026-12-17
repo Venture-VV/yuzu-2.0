@@ -1237,6 +1237,44 @@ export function useRoomOps(c: RoomOpsCtx) {
     say(`手牌 ${tagCode} 在 ${roomName(r)} 休息`, '床位算在用；要做项目按 F3 加，离开床位按 F6，之后床位转待清', r.key);
   };
 
+  /**
+   * 5e-2b 只开房（JG6、FJ6）：足浴包房、棋牌房这类按小时的房，客人只用房、不做项目。刷手牌开房（不挂账、不派钟），
+   * 开了以后照开始计费那一步问「开始计费 / 暂不计费」：暂不计费的以后随时点开始计费，从点的那一刻起算
+   */
+  const openOnly = async (r: Room, joinRoom: boolean) => {
+    if (r.spaceId === null) return;
+    if (!canTurnover) return no(`只开房${FEE_WHY}`);
+    const raw = await askTag(kit, {
+      title: `${joinRoom ? '同房加人 · 只开房' : '只开房'} · ${roomName(r)}`,
+      prompt: '刷手牌或输牌号：客人只用房、不做项目（要做项目以后按 F3 加）',
+      placeholder: '手牌号',
+    });
+    if (!raw?.trim()) return;
+    const tagCode = normalizeTagCode(raw);
+    const ok = await c.dispatchAct.run('open-room', { expectedVersion: r.version, tagCode, join: joinRoom }, `只开房 ${r.code}（手牌 ${tagCode}）`);
+    if (!ok) return;
+    say(`${roomName(r)}开房了（手牌 ${tagCode}，不做项目）`, '要计房费点「开始计费」；暂不计费的以后再点，从点的那一刻起算', r.key);
+    if (joinRoom) return;
+    // 开房就问（FJ6）：取这间房最新的样子（版本号、起开价）再走开始计费那一步；那一步按 Esc 就是暂不计费
+    const fresh = (await api.get<RoomCenterBoard>('/api/room-center').catch(() => null))?.rooms.find((x) => x.key === r.key);
+    if (fresh?.fee?.status === 'off') await startFee(fresh);
+  };
+
+  /** F8 的第一步（「新房费计价」开着）：做项目照旧登记，只开房走 openOnly；在用的房是同房加人 */
+  const pickOpen = async (r: Room) => {
+    const inUse = r.status === 'in_use';
+    const v = await kit.askFor({
+      title: `${inUse ? '同房加人' : '开房'} · ${roomName(r)}`,
+      prompt: '客人做项目，还是只用房？',
+      options: [
+        { label: '做项目', sub: '选项目、技师，照常登记', value: 'item' },
+        { label: '只开房', sub: '不做项目；开了以后问开始计费还是暂不计费', value: 'room' },
+      ],
+    });
+    if (v === 'item') c.startJoin(r);
+    else if (v === 'room') await openOnly(r, inUse);
+  };
+
   /** F8 同房加人：在用的技师房再登记一位（休息大厅不行，照柚子）；空闲的就是指定这间安排。休息大厅的空床位 F8 是安排休息（8.3.57 FL5） */
   const join = (r: Room) => {
     if (r.kind === 'hall' && isServiceRoom(r) && (r.status === 'free' || r.status === 'booked')) return void restBed(r);
@@ -1245,6 +1283,8 @@ export function useRoomOps(c: RoomOpsCtx) {
     if (!isServiceRoom(r)) return no(`${roomName(r)}不是技师房`, '包房、客房不能同房加人');
     if (r.status === 'dirty' || r.status === 'inspect' || r.status === 'maintenance') return no(`${roomName(r)}现在${ROOM_STATUS_LABELS[r.status]}`);
     if (r.kind === 'hall') return no('休息大厅的床位不能同房加人', '一个床位一位客人；空床位按 F8 安排休息');
+    // 5e-2b：按小时 / 只卖套餐的包房（「新房费计价」开着）先问做项目还是只开房
+    if (r.openOnly) return void pickOpen(r);
     c.startJoin(r);
   };
 

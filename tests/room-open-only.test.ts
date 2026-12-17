@@ -174,12 +174,15 @@ test('只开房（5e-2b）', async ({ step }) => {
     const r = await openOnly('F341', g!.tagCode);
     expect([r.status, errCode(r)]).toEqual([422, 'NEW_ROOM_FEE_OFF']);
     expect((await room('F341')).status).toBe('free');
+    // 卡片上不标「能只开房」（F8 照旧直接选项目）
+    expect((await room('F341')).openOnly ?? false).toBe(false);
   });
 
   await step('开关打开：只开房（不挂账、不派钟）→ 开始计费先挂起开 188；3 小时 15 分退房收 364', async () => {
     await rules({ newRoomFee: { enabled: true } });
     // 打开的时刻往前挪一天：下面把开房的时刻往前挪的用例，仍算「新房费计价」打开以后开的房
     await ctx.sql`UPDATE settings SET value = jsonb_set(value, '{newRoomFee,since}', to_jsonb((now() - interval '1 day')::text)) WHERE key = 'room_center_rules'`;
+    expect((await room('F341')).openOnly).toBe(true);
     const [g] = await enter();
     const r = await openOnly('F341', g!.tagCode);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -231,6 +234,7 @@ test('只开房（5e-2b）', async ({ step }) => {
 
   await step('按摩后计时的房不能只开房；同房加人要房里有人', async () => {
     await setPrice({ mode: 'massage', hourPrice: 8800 }, '按摩房');
+    expect((await room('F341')).openOnly).toBe(false);
     const [g] = await enter();
     const r = await openOnly('F341', g!.tagCode);
     expect([r.status, errCode(r)]).toEqual([422, 'OPEN_ONLY_PLAN']);
