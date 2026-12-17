@@ -194,10 +194,15 @@ export function useRollDesk(o: { open: boolean; text: string; staffName: string;
   const active: RollMode = side ?? (near(off, 'off') < near(on, 'on') ? 'off' : 'on');
   const cur = active === 'on' ? on : off;
   const pickSide = (m: RollMode) => {
+    if (side === null) setSide(active);
     if (m === active) return;
     on.disarm();
     off.disarm();
     setSide(m);
+  };
+  /** 开始点了就钉住这一栏，不随钟点自己换过去 */
+  const pin = () => {
+    if (side === null) setSide(active);
   };
   return {
     mode: o.open ? active : null,
@@ -207,7 +212,10 @@ export function useRollDesk(o: { open: boolean; text: string; staffName: string;
     pickSide,
     armed: cur.armed,
     disarm: cur.disarm,
-    enter: cur.enter,
+    enter: () => {
+      pin();
+      return cur.enter();
+    },
     refetch: () => {
       void on.q.refetch();
       void off.q.refetch();
@@ -219,7 +227,9 @@ export function useRollDesk(o: { open: boolean; text: string; staffName: string;
         pickSide(e.key === 'ArrowLeft' ? 'on' : 'off');
         return true;
       }
-      return cur.onKey(e);
+      const done = cur.onKey(e);
+      if (done) pin();
+      return done;
     },
   };
 }
