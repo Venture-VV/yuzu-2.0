@@ -55,23 +55,6 @@ const enter = async (n = 1) => {
   expect(r.status, JSON.stringify(r.body)).toBe(201);
   return (r.body.visits as { id: number }[]).map((v, i) => ({ visitId: v.id, tagCode: guests[i]!.tagCode }));
 };
-const register = async (code: string, tagCode: string, techNo: string, join = false) => {
-  const r = await api(ctx.app, ctx.clerk, 'POST', on(code, 'register'), {
-    clientKey: randomUUID(),
-    itemId: foot,
-    tier: 'standard',
-    quantity: 1,
-    callType: 'designated',
-    sellerNo: 'clerk',
-    note: '',
-    start: 'now',
-    expectedTotal: 19800,
-    tagCode,
-    technicianId: tech[techNo],
-    ...(join ? { join: true } : {}),
-  });
-  expect(r.status, JSON.stringify(r.body)).toBe(200);
-};
 const act = async (code: string, action: string, body: Record<string, unknown> = {}) =>
   api(ctx.app, ctx.clerk, 'POST', on(code, action), { clientKey: randomUUID(), expectedVersion: (await room(code)).version, ...body });
 const feeLines = async (visitId: number) =>
