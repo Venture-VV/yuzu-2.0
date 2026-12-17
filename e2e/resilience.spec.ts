@@ -224,3 +224,25 @@ test('系统更新了：提示方便时刷新（不自动刷新），可以先�
   await banner(page, 'updated').getByRole('button', { name: '稍后' }).click();
   await expect(page.getByTestId('network-banner')).toHaveCount(0);
 });
+
+// #649：页面上的钟点按门店时区显示（docs/CONVENTIONS.md 第 7 节），这台设备的时区设成纽约也一样。
+// 「网络与同步」页的「几点起在跑」原来不写 timeZone，按设备时区显示，差 13 个小时。
+test.describe('设备时区不是门店时区', () => {
+  test.use({ timezoneId: 'America/New_York' });
+
+  test('「网络与同步」页的钟点照门店时区显示，不照这台设备的时区', async ({ page }) => {
+    await login(page);
+    const ping = (await (await page.request.get('/api/ping')).json()) as { timezone: string };
+    const runtime = (await (await page.request.get('/api/admin/runtime')).json()) as { startedAt: string };
+    const shown = (timeZone: string) =>
+      new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZone }).format(
+        new Date(runtime.startedAt),
+      );
+    expect(ping.timezone).not.toBe('America/New_York');
+    expect(shown(ping.timezone)).not.toBe(shown('America/New_York')); // 两个时区写出来确实不一样，这条才验得出
+    expect(await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone)).toBe('America/New_York');
+    await page.goto('/network');
+    await expect(page.getByTestId('network-runtime')).toContainText(`${shown(ping.timezone)} 起在跑`);
+    await expect(page.getByTestId('network-runtime')).not.toContainText(shown('America/New_York'));
+  });
+});

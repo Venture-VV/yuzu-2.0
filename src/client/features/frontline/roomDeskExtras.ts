@@ -21,6 +21,7 @@ import { shiftDate } from '@shared/labels';
 import { api } from '../../lib/api';
 import { serverNowMs } from '../../lib/serverClock';
 import { storeTimeAt, storeToday } from '../../lib/storeTime';
+import { formatTime } from '../../lib/utils';
 import type { useFrontdeskOp } from '../frontdesk/pending';
 import { roomOrderTarget } from './roomOutlets';
 import type { useAsk } from './deskKit';
@@ -318,7 +319,7 @@ export function useRoomExtras(c: ExtrasCtx) {
         ...(extendNo ? { extendNo } : {}),
       },
       tagCodes: [guest.tagCode],
-      summary: `补单 ${roomName(r)}：${item.name}（${techLabel(tech)} · ${CALL_TYPE_LABELS[call]}，${at.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })} 开始${commissionNo ? `，提成人 ${commissionNo}` : ''}${extendNo ? `，扩钟人 ${extendNo}` : ''}）`,
+      summary: `补单 ${roomName(r)}：${item.name}（${techLabel(tech)} · ${CALL_TYPE_LABELS[call]}，${formatTime(at)} 开始${commissionNo ? `，提成人 ${commissionNo}` : ''}${extendNo ? `，扩钟人 ${extendNo}` : ''}）`,
       amount: p.unit,
       visitIds: [guest.visitId],
     }));

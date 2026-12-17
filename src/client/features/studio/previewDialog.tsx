@@ -19,6 +19,7 @@ import {
 } from '@shared/studio';
 import { api, errorMessage } from '../../lib/api';
 import { storeMinuteOfDay } from '../../lib/storeTime';
+import { formatTime } from '../../lib/utils';
 import { QrCode } from '../../components/QrCode';
 import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
@@ -82,7 +83,7 @@ export function PreviewDialog({ surface, doc, emenu, onClose }: { surface: Studi
                 <span className="font-mono text-[15px] font-bold tracking-wider text-ink" data-testid="studio-preview-code">
                   {code.code}
                 </span>
-                ，{new Date(code.expiresAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })} 前有效（30 分钟）。
+                ，{formatTime(code.expiresAt)} 前有效（30 分钟）。
               </p>
               {phone ? (
                 <p>

@@ -27,7 +27,7 @@ import { api } from '../../lib/api';
 import { useLivePoll } from '../../lib/livePoll';
 import { serverNowMs, useServerNow } from '../../lib/serverClock';
 import { useCan, useSession } from '../../lib/session';
-import { cn, formatTime, isTypingTarget } from '../../lib/utils';
+import { cn, formatDateTime, formatTime, isTypingTarget } from '../../lib/utils';
 import { LoadFailed } from '../../components/LoadFailed';
 import { useToast } from '../../components/Toast';
 import { Kbd, Notice, Skeleton } from '../../components/ui';
@@ -560,7 +560,7 @@ export function LeisureDeskPage() {
         prompt: '按数字选一档，或输小时数（12）、天数（2天）',
         options: REPAIR_CHOICES.map((x) => ({
           label: x.label,
-          sub: `预计 ${new Date(serverNowMs() + x.hours * 3_600_000).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`,
+          sub: `预计 ${formatDateTime(serverNowMs() + x.hours * 3_600_000)}`,
           value: String(x.hours),
         })),
         placeholder: '12 或 2天',
@@ -572,12 +572,7 @@ export function LeisureDeskPage() {
       if (!(hours > 0) || hours > 365 * 24) return no('预计时间要比现在晚、一年以内', '没有设维修');
       const expectedAt = new Date(serverNowMs() + hours * 3_600_000);
       const ok = await state.run('maintenance', { reason: reason.trim(), expectedAt: expectedAt.toISOString(), expectedVersion: room.version }, `维修 台 ${s.code}：${reason.trim()}`);
-      if (ok)
-        say(
-          `${s.code} 设为维修：${reason.trim()}`,
-          `预计 ${expectedAt.toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} 修好；维修期间不能开台，${keyed('修好以后选中它按 F9 恢复使用', '修好以后选中它点「恢复使用」')}`,
-          s.id,
-        );
+      if (ok) say(`${s.code} 设为维修：${reason.trim()}`, `预计 ${formatDateTime(expectedAt)} 修好；维修期间不能开台，${keyed('修好以后选中它按 F9 恢复使用', '修好以后选中它点「恢复使用」')}`, s.id);
       return;
     }
     const action = a.action;
