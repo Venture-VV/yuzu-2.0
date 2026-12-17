@@ -1,6 +1,7 @@
 // 系统门户页（店主 2026-11-24《系统门户页改造需求说明》，docs/PORTAL.md）：登录后先到门户页；四大板块卡片；
 // 顶栏右侧通知铃铛（面板）、环境标识、版本号、头像菜单；没有权限的板块置灰、点不进去；窄屏两列。
 import { expect, test, type Page } from '@playwright/test';
+import { settleAnimations } from './fits';
 
 const PASSWORD = 'yuzu2026';
 
@@ -116,6 +117,7 @@ test.describe('系统门户页', () => {
   test('窄屏：四张卡片两列两行，通知面板不伸出屏幕', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await loginToPortal(page, 'linlan');
+    await settleAnimations(page); // 过场走完再量，四张卡片才落在同一帧（docs/VERIFICATION.md 第 6 节）
     const boxes = await Promise.all(['crm', 'erp', 'wcp', 'design'].map(async (k) => (await page.getByTestId(`portal-board-${k}`).boundingBox())!));
     expect(Math.abs(boxes[0]!.y - boxes[1]!.y)).toBeLessThan(2);
     expect(boxes[2]!.y).toBeGreaterThan(boxes[0]!.y + boxes[0]!.height - 2);

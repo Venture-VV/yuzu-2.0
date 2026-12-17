@@ -2,9 +2,12 @@
 // 页面不横向滚动；除了有意横向滚动的区域（表格、标签栏，带 overflow-x-auto / overflow-x-scroll），没有横向滚动区，也没有内容超出屏幕右边。
 import { expect, type Page } from '@playwright/test';
 
-/** 列出前几处横向滚动或超出屏幕右边的元素；没有才算过 */
-export async function expectFits(page: Page) {
-  // 等弹出、滑入等动画结束再量（循环播放的加载动画除外），量到一半会差一两个像素
+/**
+ * 等弹出、滑入等动画结束（循环播放的加载动画除外）。量位置、比几个元素齐不齐之前先等：
+ * 窗口打开时带 translateY + scale 的过场（`dialog-in`，260 毫秒），量到一半会差一两个像素；
+ * 几个元素一个一个地量，还可能落在过场的不同帧上（docs/VERIFICATION.md 第 6 节，2026-12-17）
+ */
+export async function settleAnimations(page: Page) {
   await page.evaluate(() =>
     Promise.all(
       document
@@ -13,6 +16,11 @@ export async function expectFits(page: Page) {
         .map((a) => a.finished.catch(() => undefined)),
     ),
   );
+}
+
+/** 列出前几处横向滚动或超出屏幕右边的元素；没有才算过 */
+export async function expectFits(page: Page) {
+  await settleAnimations(page);
   const problems = await page.evaluate(() => {
     const vw = window.innerWidth;
     const scrollsOnPurpose = (el: Element | null) => {

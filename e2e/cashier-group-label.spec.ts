@@ -1,5 +1,6 @@
 // 重点观察：同行与风险标记不能遮住收银金额或在发卡台手牌卡内被裁掉；到期 2027-01-19；来源 PR #237
 import { test, expect, type Page } from '@playwright/test';
+import { settleAnimations } from './fits';
 import { passPortal } from './portal';
 import { formatYuan } from '../src/shared/money';
 
@@ -43,6 +44,7 @@ for (const width of [1280, 1920]) {
     await expect(mark).toHaveText(/同行17·2人/);
     await expect(risk).toBeVisible();
     await expect(money).toBeVisible();
+    await settleAnimations(page); // 过场走完再量，几个框才落在同一帧（docs/VERIFICATION.md 第 6 节）
     const outer = (await row.boundingBox())!;
     const boxes = await Promise.all([mark, risk, money].map((element) => element.boundingBox()));
     for (const box of boxes) {
@@ -68,6 +70,7 @@ test('发卡台：共享的同行标记在手牌卡内完整显示', async ({ pa
   const tile = page.getByTestId('issue-board').getByTestId(`tag-${code}`);
   const mark = tile.getByTitle(`同行组 ${groupNo}`, { exact: true });
   await expect(mark).toHaveText('同行17');
+  await settleAnimations(page);
   const [b, t] = await Promise.all([mark.boundingBox(), tile.boundingBox()]);
   expect(b!.x + b!.width).toBeLessThanOrEqual(t!.x + t!.width + 1);
 });

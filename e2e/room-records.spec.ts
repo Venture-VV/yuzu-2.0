@@ -12,7 +12,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import type { SpaceLedger } from '../src/shared/spaces';
-import { expectFits } from './fits';
+import { expectFits, settleAnimations } from './fits';
 import { passPortal } from './portal';
 
 const PASSWORD = 'yuzu2026';
@@ -82,7 +82,9 @@ test.describe('前端线 · 房态 · 记录查询的入口（店主 2026-12-13�
     await expect(dialog.locator('[data-testid^="rr-table"]')).toBeVisible();
     // 店主 2026-12-14：平时不写「一次最多 31 天」，几个框齐平；选超了「到」旁边才写红字、先不让查
     await expect(dialog.getByTestId('rr-range-problem')).toHaveCount(0);
-    const tops = await Promise.all(['rr-from', 'rr-to', 'rr-room'].map(async (id) => Math.round((await dialog.getByTestId(id).boundingBox())!.y)));
+    // 等窗口打开的过场走完，再在同一帧里一次量三个框（以前一个一个量，过场中途会差 1 像素：#730 的 CI）
+    await settleAnimations(page);
+    const tops = await dialog.evaluate((el) => ['rr-from', 'rr-to', 'rr-room'].map((id) => Math.round(el.querySelector(`[data-testid="${id}"]`)!.getBoundingClientRect().top)));
     expect(new Set(tops).size, `三个框的上沿 ${tops.join(' / ')}`).toBe(1);
     const to = await dialog.getByTestId('rr-to').inputValue();
     const back = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) - n * 86_400_000).toISOString().slice(0, 10);
