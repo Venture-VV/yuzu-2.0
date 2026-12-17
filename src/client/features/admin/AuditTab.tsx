@@ -228,6 +228,7 @@ const ACTION_LABELS: Record<string, { label: string; tone: 'neutral' | 'pine' | 
   room_center_revoke: { label: '房态中心 · 撤房', tone: 'clay' },
   room_center_backfill: { label: '房态中心 · 补单', tone: 'yuzu' },
   room_fee_start: { label: '房态中心 · 开始计费', tone: 'pine' },
+  room_fee_still_here: { label: '房态中心 · 还在（接着计费）', tone: 'pine' },
   room_fee_revoke: { label: '房态中心 · 撤销计费', tone: 'clay' },
   room_fee_payer: { label: '房态中心 · 房费换付费人', tone: 'clay' },
   session_amend: { label: '房态中心 · 改已做完的安排', tone: 'clay' },

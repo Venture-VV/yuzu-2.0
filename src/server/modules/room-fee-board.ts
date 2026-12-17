@@ -12,12 +12,13 @@ import { guard, guardAny } from '../auth/guard';
 import type { Db } from '../db';
 import { ctxOf, type Actor, type Deps } from '../lib/context';
 import type { RoomFacts } from './room-center-core';
+import { freeUntilOf, massageConfirmRooms, stillHere, type MassageConfirm } from './room-fee-confirm';
 import { feePlansByCategory, feeSourceOf, pricePlansByCategory, type CategoryPrice } from './room-fee-plans';
 import { changeRoomFeePayer, revokeRoomFee, startRoomFee } from './room-fee-runs';
 import { feeClock, feeRunFacts, feeRunQuote, runningFeeRuns } from './room-fee-runs-core';
 
 export interface RoomFeeCards {
-  /** 这间房在计费（下钟后不自动转待清，FJ5） */
+  /** 这间房在计费（下钟后不自动转待清，FJ5）；或是按摩类房走「待确认」（5e-2a，JG3：到点不自动转待清） */
   billing: (spaceId: number) => boolean;
   /** 卡片上的房费：在计费的照计费单算到这一刻；没计费的、这一段在「新房费计价」打开着的时候开的（关掉以前开的也算）写「未计费」；别的为 null */
   cardOf: (f: RoomFacts, kind: RoomSource, categoryKey: string) => RoomFeeCard | null;
@@ -29,8 +30,11 @@ export interface RoomFeeCards {
  * 看板这一刻各间房的房费；看不到客人信息的岗位不给卡片（金额跟着客人走）。康美部的账户（FT-13）有「房间调度」的照给
  * （店主 2026-12-16「计费也给康美部」：要看得到在不在计费才能开始、撤销；房费在退房预览里本来就给康美部看，第 60、62 节）
  */
-export async function roomFeeCards(db: Db, rules: RoomCenterRules, spaceIds: number[], at: Date, show: boolean): Promise<RoomFeeCards> {
+export async function roomFeeCards(db: Db, rules: RoomCenterRules, rooms: ReadonlyMap<number, RoomFacts>, at: Date, show: boolean): Promise<RoomFeeCards> {
+  const spaceIds = [...rooms.keys()];
   const runs = await runningFeeRuns(db, spaceIds);
+  // 5e-2a：按摩类房走「待确认」的（不看岗位：自动转待清的倒计时对谁都一样）
+  const confirm = newRoomFeeUsed(rules) ? await massageConfirmRooms(db, rules, rooms) : new Map<number, MassageConfirm>();
   // 开瓶费（3d-3）不看「新房费计价」，看得到客人的都读收费方案
   const plans = show ? await feePlansByCategory(db) : new Map<number, RoomFeePlan>();
   // 5e-1：价格表设了收法的房型照价格表（开始计费以前的卡片、在计费的单都按它）；门店时区照 APP_TIMEZONE
@@ -42,9 +46,38 @@ export async function roomFeeCards(db: Db, rules: RoomCenterRules, spaceIds: num
     if (run) {
       const q = feeRunQuote(run, at, facts);
       const payerVisitId = run.visitId;
-      if (typeof q === 'string') return { status: 'running', runId: run.id, startedAt: run.startedAt, amount: 0, text: q, until: null, round: null, choices: [], startText: null, payerVisitId };
+      if (typeof q === 'string')
+        return {
+          status: 'running',
+          runId: run.id,
+          startedAt: run.startedAt,
+          amount: 0,
+          text: q,
+          until: null,
+          round: null,
+          choices: [],
+          startText: null,
+          payerVisitId,
+          pending: false,
+          freeUntil: null,
+        };
       const until = q.untilMs === null ? null : new Date(q.untilMs).toISOString();
-      return { status: 'running', runId: run.id, startedAt: run.startedAt, amount: q.amount, text: q.text, until, round: q.round, choices: [], startText: null, payerVisitId };
+      // 计费中又上钟（JG18）：下钟后免费里写到几点，免费到点没确认的待确认
+      const free = q.pending || q.round === '下钟后免费';
+      return {
+        status: 'running',
+        runId: run.id,
+        startedAt: run.startedAt,
+        amount: q.amount,
+        text: q.text,
+        until,
+        round: q.round,
+        choices: [],
+        startText: null,
+        payerVisitId,
+        pending: q.pending,
+        freeUntil: free ? until : null,
+      };
     }
     const regs = f.guests.flatMap((g) => (g.registration && (g.registration.kind === 'normal' || g.registration.kind === 'bracket') ? [g.registration] : []));
     if (kind !== 'service' || !newRoomFeeUsed(rules) || regs.length === 0 || categoryKey === OTHER_CATEGORY_KEY) return null;
@@ -54,6 +87,8 @@ export async function roomFeeCards(db: Db, rules: RoomCenterRules, spaceIds: num
     if (!source) return null;
     if (source.kind === 'price' ? source.price.plan.mode === 'free' || priceStartProblem(source.price.plan) !== null : source.plan.mode === 'none' || source.plan.mode === 'hotel') return null;
     const { choices, startText } = feeStartPreview(source.kind === 'price' ? { price: source.price.plan } : { plan: source.plan }, at.getTime(), facts.clock);
+    const c = confirm.get(Number(f.space.id));
+    const freeUntil = c ? freeUntilOf(f, c) : null;
     return {
       status: 'off',
       runId: null,
@@ -65,10 +100,12 @@ export async function roomFeeCards(db: Db, rules: RoomCenterRules, spaceIds: num
       choices,
       startText,
       payerVisitId: null,
+      pending: freeUntil !== null && freeUntil <= at.getTime(),
+      freeUntil: freeUntil === null ? null : new Date(freeUntil).toISOString(),
     };
   };
   const corkage = (categoryKey: string) => categoryKey !== OTHER_CATEGORY_KEY && plans.get(Number(categoryKey.slice(1)))?.corkage === true;
-  return { billing: (id) => runs.has(id), cardOf, corkage };
+  return { billing: (id) => runs.has(id) || confirm.has(id), cardOf, corkage };
 }
 
 /**
@@ -89,6 +126,9 @@ export function feeEventText(d: Record<string, unknown>): string | null {
       `原因：${s('reason')}`,
       s('approverName') ? `${s('approverName')}当场授权` : '',
     ]);
+  }
+  if (d.feeAction === 'still_here') {
+    return parts(['还在（下钟后免费到点，接着按小时）', s('plan'), n('amount') > 0 ? `到这一刻 ${formatYuan(n('amount'))}` : '']);
   }
   if (d.feeAction === 'payer') {
     return parts([
@@ -112,6 +152,11 @@ export function registerRoomFeeRoutes(app: FastifyInstance, deps: Deps, h: { boa
   const dispatch = guardAny('technician.dispatch', 'room.dispatch');
   app.post('/api/room-center/rooms/:id/fee-start', { preHandler: dispatch }, async (req) => {
     await startRoomFee(deps, await h.space(req), req.body, ctxOf(req));
+    return h.board(req);
+  });
+  // 5e-2a（JG18）：计费中又上钟、下钟后免费到点，前台点「还在」接着算；与开始计费同一个权限
+  app.post('/api/room-center/rooms/:id/fee-still-here', { preHandler: dispatch }, async (req) => {
+    await stillHere(deps, await h.space(req), req.body, ctxOf(req));
     return h.board(req);
   });
   app.post('/api/room-center/rooms/:id/fee-revoke', { preHandler: dispatch }, async (req) => {

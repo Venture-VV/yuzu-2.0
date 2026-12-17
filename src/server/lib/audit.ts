@@ -574,6 +574,8 @@ export type AuditAction =
   | 'room_fee_start'
   | 'room_fee_revoke'
   | 'room_fee_payer'
+  // 房间价格表 5e-2a（JG18）：按摩类房计费中又上钟，下钟后免费到点前台点「还在」
+  | 'room_fee_still_here'
   // 8.3.57 FL4（房5）：改已做完的安排
   | 'session_amend'
   | 'room_center_overnight_photo'

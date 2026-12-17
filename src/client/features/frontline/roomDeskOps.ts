@@ -31,6 +31,7 @@ import type { Permission } from '@shared/permissions';
 import { CALL_TYPE_LABELS, TECH_TIER_LABELS, type CallType } from '@shared/technicians';
 import type { ServiceItem } from '@shared/types';
 import { api } from '../../lib/api';
+import { formatTime } from '../../lib/utils';
 import type { useFrontdeskOp } from '../frontdesk/pending';
 import { roomUrl, type useRoomAction } from './roomQueries';
 import type { useAsk } from './deskKit';
@@ -1011,6 +1012,28 @@ export function useRoomOps(c: RoomOpsCtx) {
   };
 
   /**
+   * 5e-2a「还在」（店主 2026-12-16 JG3、JG18）：按摩类房下钟后免费到点、客人还在——从免费结束那一刻起按小时算。
+   * 还没开始计费的就是开始计费（当一次「还在」，不先挂钱）；计费中又上钟、下钟后再到点的，接着算。「已走」就是退房（checkout）
+   */
+  const stayFee = async (r: Room) => {
+    if (!canTurnover) return no(`确认客人还在${FEE_WHY}`);
+    const fee = r.fee;
+    if (!fee?.pending || r.spaceId === null) return no(`${roomName(r)}现在不用确认`, '下钟后免费到点、还没确认的房才在「待确认」里');
+    const from = fee.freeUntil ? `从 ${formatTime(fee.freeUntil)}（免费结束）起` : '从免费结束那一刻起';
+    const v = await kit.askFor({
+      title: `客人还在 · ${roomName(r)}`,
+      prompt: `${from}按小时算房费，房间结束时一次挂进账单。客人已经走了的点「已走」退房，不收房费。${fee.status === 'off' ? FEE_REVOKE_HINT : ''}`,
+      options: [{ label: '还在，开始算', value: 'ok' }],
+    });
+    if (v !== 'ok') return;
+    const ok =
+      fee.status === 'off'
+        ? await c.dispatchAct.run('fee-start', { expectedVersion: r.version, choice: '' }, `还在 ${r.code}（开始计费）`)
+        : await c.dispatchAct.run('fee-still-here', { expectedVersion: r.version, runId: fee.runId }, `还在 ${r.code}（接着计费）`);
+    if (ok) say(`${roomName(r)}客人还在`, `${from}按小时算，房间结束时挂进账单`, r.key);
+  };
+
+  /**
    * 撤销计费：开始计费 15 分钟内能开房的人都能撤，超过要值班经理及以上；写原因，起开费作废（FJ13）。
    * 超过 15 分钟、自己没有这项权限的，写完原因请值班经理及以上当场授权（3d-2），带授权编号提交
    */
@@ -1236,6 +1259,7 @@ export function useRoomOps(c: RoomOpsCtx) {
     checkout,
     revoke,
     startFee,
+    stayFee,
     revokeFee,
     maintenance,
     changeState,
