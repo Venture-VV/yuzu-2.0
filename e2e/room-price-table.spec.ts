@@ -133,3 +133,28 @@ test('价格表：加一行、改房号、单间设置、试算、改动记录�
     if (g) await call(page, 'post', `/api/admin/room-price-table/groups/${g.id}/delete`, { version: g.version });
   }
 });
+
+test('价格表导入：只预览（以表为准会停用演示库里的房，不在这里真导）；中文房号给建议编号、斯诺克标黄', async ({ page }, info) => {
+  test.skip(info.project.name !== '门店电脑', '只读的预览，门店电脑尺寸跑一次');
+  await login(page);
+  await page.goto('/admin/rooms/types');
+  const card = page.getByTestId('room-price-table-card');
+  await card.getByTestId('rpt-import').click();
+  const dlg = page.getByTestId('rpt-import-dialog');
+  const csv = [
+    '房间价格表',
+    '房间类型,房间名称,可入住人数,房间数量,起开价,超时每小时/其他时段,过夜/封顶,备注,房号',
+    '台球,台球,1,2,29/1小时,29,,,台球01、台球02',
+    '斯诺克,斯诺克,1,1,19/1小时,59.9,,,SNK01',
+  ].join('\n');
+  await dlg.getByTestId('rpt-import-file').setInputFiles({ name: '房间价格.csv', mimeType: 'text/csv', buffer: Buffer.from(csv, 'utf8') });
+  await expect(dlg.getByTestId('rpt-import-summary')).toBeVisible({ timeout: 20_000 });
+  await expect(dlg.getByTestId('rpt-named-台球01')).toHaveValue('TQ01');
+  await expect(dlg.getByTestId('rpt-import-warns')).toContainText('写反');
+  // 演示库里别的房表里没有：以表为准会停用（列出来）
+  await expect(dlg.getByTestId('rpt-import-disabled')).toBeVisible();
+  // 编号是建议填上的，要重新预览才算确认
+  await expect(page.getByTestId('rpt-import-repreview')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dlg).toHaveCount(0);
+});
