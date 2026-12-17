@@ -425,6 +425,13 @@ export interface RoomFeeCard {
   startText: string | null;
   /** 计费中：房费挂在哪位客人（来访）的手牌上（开始计费时先登记的那位，换过付费人的是换成的那位，3d-1）；未计费为 null */
   payerVisitId: number | null;
+  /**
+   * 按摩类房「待确认」（5e-2a，JG3、JG18）：下钟后免费到点、前台还没点「还在」或「已走」（卡片变红、进右栏清单）。
+   * 还没开始计费的：点「还在」就是开始计费；计费中又上钟、下钟后再到点的：点「还在」接着算。别的为 false
+   */
+  pending: boolean;
+  /** 按摩类房下钟后免费到几点（还在免费里、或已经到点待确认）；别的为 null */
+  freeUntil: string | null;
 }
 
 export interface RoomCenterBoard {
@@ -574,7 +581,7 @@ export const ROOM_EVENT_LABELS: Record<RoomEventKind, string> = {
 };
 
 /** 第 3 批 3b：「房费」房间事件里的计费动作（detail.feeAction）；没写的是挂房费。3d-1 加换付费人（FJ31、FJ32） */
-export const ROOM_FEE_ACTIONS = { start: '开始计费', revoke: '撤销计费', payer: '换付费人' } as const;
+export const ROOM_FEE_ACTIONS = { start: '开始计费', revoke: '撤销计费', payer: '换付费人', still_here: '还在' } as const;
 export type RoomFeeAction = keyof typeof ROOM_FEE_ACTIONS;
 
 /** 登记单的种类（福田店整改 FT-07 括单、FT-19 补单；8.3.57 FL5 休息：休息大厅床位上休息、不带项目的客人） */
