@@ -20,7 +20,7 @@ import { cn, formatTime } from '../../lib/utils';
 import { BOARD_ALERT_LABELS, boardFacts, type BoardAlert } from './ClockDeskKanban';
 import { clockText } from './clockDeskModel';
 import { useToast } from '../../components/Toast';
-import { PendingPanel, useFrontdeskOp } from '../frontdesk/pending';
+import { frontdeskPendingNow, PendingPanel, pendingFor, useFrontdeskOp, useFrontdeskPending } from '../frontdesk/pending';
 
 const ROSTER_PATH = '/crm/technicians';
 const who = (t: Pick<BoardTechnician, 'techNo' | 'name'>) => `${t.techNo} 号 ${t.name}`;
@@ -37,13 +37,29 @@ function Row({ onClick, children, testId }: { onClick: () => void; children: Rea
 }
 
 const CALL_INS_KEY = ['clockroom', 'call-ins'] as const;
+const CALL_IN_URL = /^\/api\/clockroom\/technicians\/(\d+)\/call-in$/;
+const callInTechOf = (url: string | undefined) => {
+  const m = CALL_IN_URL.exec(url ?? '');
+  return m ? Number(m[1]) : null;
+};
 
-/** 叫来加班（JF8）：一次叫一位，带操作编号；没收到结果的在面板里查回或按原内容重提 */
+/**
+ * 叫来加班（JF8）：一次叫一位，带操作编号；没收到结果的在面板里查回或按原内容重提。
+ * 本机还存着没确认的一笔叫来加班时（关了面板再开、刷新页面），面板照那一笔的技师认，先处理完才能再叫；
+ * 点的那位身上有没确认的别的操作（停牌、暂离……）也先处理那一笔，不另起新编号（结果待确认，Codex P1）
+ */
 function useCallIn(staffName: string, enabled: boolean) {
   const qc = useQueryClient();
   const toast = useToast();
   const [target, setTarget] = useState<BoardTechnician | null>(null);
-  const op = useFrontdeskOp<{ id: number; pushed: boolean } | true>({ type: 'technician_state', visitId: null, technicianId: target?.id ?? null, staffName, pick: () => true as const });
+  const stale = useFrontdeskPending().find((p) => p.type === 'technician_state' && callInTechOf(p.url) !== null);
+  const op = useFrontdeskOp<{ id: number; pushed: boolean } | true>({
+    type: 'technician_state',
+    visitId: null,
+    technicianId: callInTechOf(stale?.url) ?? target?.id ?? null,
+    staffName,
+    pick: () => true as const,
+  });
   const list = useQuery({ queryKey: CALL_INS_KEY, queryFn: () => api.get<CallInList>('/api/clockroom/call-ins'), enabled });
   // 技师在手机上回了，30 秒内写到这里（后台、断网不取）
   useLivePoll(
@@ -57,6 +73,11 @@ function useCallIn(staffName: string, enabled: boolean) {
   const call = async (t: BoardTechnician) => {
     if (op.locked) return toast({ tone: 'info', title: '上一次叫来加班结果待确认', body: '先在下面处理完' });
     setTarget(t);
+    // 按本机此刻存着的认（不靠上一次渲染）：连点两下、或这位身上有别的没确认的操作，都先处理那一笔
+    const had = frontdeskPendingNow();
+    if (had.some((p) => callInTechOf(p.url) !== null && p.type === 'technician_state') || pendingFor(had, 'technician_state', null, { technicianId: t.id })) {
+      return toast({ tone: 'info', title: `${who(t)} 有一笔结果待确认`, body: '先在下面查回或按原内容重提' });
+    }
     const done = await op.submit((key) => ({
       url: `/api/clockroom/technicians/${t.id}/call-in`,
       body: { clientKey: key },

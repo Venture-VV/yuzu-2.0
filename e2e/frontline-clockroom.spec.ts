@@ -298,7 +298,7 @@ async function fakeBoard(page: Page, extra: () => BoardTechnician[] = () => []) 
 }
 
 test.describe('前端线 · 钟房（新版）· 技师板块第 1 批', () => {
-  test('只读：缺技师面板里今天排休的点「叫来加班」，带操作编号发出，回复写在那一行（第 3 批的接口，假数据）', async ({ page }, testInfo) => {
+  test('只读：缺技师面板里今天排休的点「叫来加班」，带操作编号发出，回复写在那一行；没收到结果的关了面板再开也先处理（第 3 批的接口，假数据）', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== '门店电脑', '假数据、只读，门店电脑跑一次');
     await login(page, 'linlan');
     const was = await techOn(page);
@@ -314,9 +314,11 @@ test.describe('前端线 · 钟房（新版）· 技师板块第 1 批', () => {
       });
       const sent: { clientKey?: string }[] = [];
       let rows: CallInRow[] = [];
+      let failNext = false;
       await page.route('**/api/clockroom/call-ins', (route) => route.fulfill({ json: { businessDate: '2026-12-17', serverTime: iso(FAKE_NOW()), rows } satisfies CallInList }));
       await page.route(`**/api/clockroom/technicians/${rest.id}/call-in`, async (route) => {
         sent.push(route.request().postDataJSON() as { clientKey?: string });
+        if (failNext) return route.fulfill({ status: 502, json: { error: { code: 'BAD_GATEWAY', message: '网关出错' } } });
         rows = [
           {
             id: 1,
@@ -348,7 +350,20 @@ test.describe('前端线 · 钟房（新版）· 技师板块第 1 批', () => {
       await page.getByTestId('board-alert-short').click();
       await page.getByTestId('board-alert-short').click();
       await expect(page.getByTestId(`board-callin-state-${rest.id}`)).toContainText('马上到');
+      // 结果待确认（Codex P1，PR #735）：再叫一次没收到结果；关了面板再开，面板照存着的那一笔认，按钮锁住，不另起编号
+      failNext = true;
+      await page.getByTestId(`board-callin-${rest.id}`).click();
+      await expect(page.getByTestId('pending-check')).toBeVisible();
+      expect(sent).toHaveLength(2);
+      await page.getByTestId('board-alert-short').click();
+      await page.getByTestId('board-alert-short').click();
+      await expect(page.getByTestId(`board-fill-${rest.id}`)).toBeVisible();
+      await expect(page.getByTestId('pending-check')).toBeVisible();
+      await expect(page.getByTestId(`board-callin-${rest.id}`)).toBeDisabled();
+      expect(sent).toHaveLength(2);
     } finally {
+      // 假的那一笔没真发到门店系统：只清本机记录，不去服务端作废
+      await page.evaluate(() => localStorage.removeItem('yuzu.frontdeskPending.v1'));
       await techRestore(page, was);
     }
   });
