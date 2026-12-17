@@ -217,6 +217,18 @@ test('按摩类房下钟后「待确认」（5e-2a）', async ({ step }) => {
     await selfCheck();
   });
 
+  await step('免费里（还没到点）点「已走」：退房不收房费（@parent 提醒的边界）', async () => {
+    const [g] = await enter();
+    await register('F331', g!.tagCode, '01');
+    await finishAll('F331');
+    await ageEnd('F331', 10);
+    expect((await room('F331')).fee).toMatchObject({ status: 'off', pending: false });
+    expect((await checkout('F331')).roomFee).toBeNull();
+    expect(await feeLines(g!.visitId)).toEqual([]);
+    await clean('F331');
+    await selfCheck();
+  });
+
   await step('点「还在」：开始计费、不先挂；从免费结束那一刻起按小时（下钟 40 分钟时点，再过 61 分钟：免费结束到现在 71 分钟收 2 小时；正好 70 分钟在整点后 10 分钟内，只收 1 小时）', async () => {
     const [g] = await enter();
     await register('F332', g!.tagCode, '02');
