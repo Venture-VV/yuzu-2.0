@@ -557,6 +557,10 @@ export async function endUsage(deps: Deps, id: number, raw: unknown, ctx: OpCont
       billId = Number(bill!.id);
     }
     const u = await lockUsage(tx, id);
+    // 5e-3b（Codex #784）：换付费人与结束同时到时，锁了使用单以后再看一次付费人——变了的整笔拒绝，刷新后再结束（锁的是旧付费人的来访、账单）
+    if (person && ((await payerOf(tx, id)) ?? Number(peek.visitId)) !== payer) {
+      throw conflict('USAGE_PAYER_MOVED', `${u.spaceCode} 刚换了付费人，请刷新后再结束`);
+    }
     const date = await businessDate(tx, deps, at);
     await tx`
       UPDATE space_usages SET status = 'closed', closed_at = greatest(opened_at, ${at}), closed_by = ${ctx.actor.id}, close_kind = 'end'
