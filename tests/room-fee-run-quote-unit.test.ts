@@ -186,6 +186,17 @@ describe('5e-2c 同一个房间类型里换房型：分段算，不重新起开�
       }
     }
   });
+  it('起开照第一间房（Codex #775）：换到起开更长的房不白给时长，换到起开更短的房不在原起开里加收', () => {
+    const long = fullPricePlan({ mode: 'hourly', startPrice: 42800, startHours: 4, hourPrice: 10800 });
+    // 188 / 2 小时开始，2 小时 5 分换到 428 / 4 小时 + 108 的房，3 小时 15 分走：第 3、4 小时按新房每小时 = 188 + 216
+    const up = [segAt('2026-12-16T14:00', 'F301', small), segAt('2026-12-16T16:05', 'F701', long)];
+    expect(ok(feeRunQuoteOf(up, null, at('2026-12-16T17:15'), CLOCK)).amount).toBe(18800 + 2 * 10800);
+    // 428 / 4 小时开始，2 小时 5 分换到 188 / 2 小时的房，3 小时 15 分走：还在第一间的起开 4 小时里，只收 428
+    const down = [segAt('2026-12-16T14:00', 'F701', long), segAt('2026-12-16T16:05', 'F301', small)];
+    expect(ok(feeRunQuoteOf(down, null, at('2026-12-16T17:15'), CLOCK)).amount).toBe(42800);
+    // 过了第一间的起开 4 小时，按现在这间的每小时 88
+    expect(ok(feeRunQuoteOf(down, null, at('2026-12-16T18:30'), CLOCK)).amount).toBe(42800 + 8800);
+  });
   it('收法不一样的段算不了（换房那一步先拦）', () => {
     const massage = fullPricePlan({ mode: 'massage', hourPrice: 8800, overnightPrice: 49900 });
     const segs = [segAt('2026-12-16T14:00', 'F301', small), segAt('2026-12-16T15:00', 'A1', massage)];

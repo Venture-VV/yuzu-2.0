@@ -28,7 +28,7 @@ let tagNo = 0;
 
 const SPACES_CSV = [
   '楼层,区域字母,编码,业态,容量(人),建议显示名,面积,编码图原始标注,备注',
-  ...['F351', 'F352', 'F353', 'F354', 'F355', 'F356', 'F357', 'F358'].map((c) => `L3,F,${c},足浴,2,合成包房 ${c},,合成 ${c},`),
+  ...['F351', 'F352', 'F353', 'F354', 'F355', 'F356', 'F357', 'F358', 'F359'].map((c) => `L3,F,${c},足浴,2,合成包房 ${c},,合成 ${c},`),
 ].join('\r\n');
 
 const board = async () => (await api(ctx.app, ctx.clerk, 'GET', '/api/room-center')).body as RoomCenterBoard;
@@ -146,6 +146,7 @@ beforeAll(async () => {
     ['p70', '合成 70㎡', foot1!.id, 'F356'],
     ['p100', '合成 100㎡', foot1!.id, 'F357'],
     ['p50', '合成 50㎡', foot1!.id, 'F358'],
+    ['p6', '合成只有 6 小时档', foot1!.id, 'F359'],
   ] as const) {
     const [c] = await ctx.sql<{ id: number }[]>`
       INSERT INTO room_categories (name, source, sort_order, group_id, created_by, updated_by) VALUES (${name}, 'service', 90, ${group}, ${by}, ${by}) RETURNING id`;
@@ -190,6 +191,17 @@ beforeAll(async () => {
     },
     '',
     cat.p50,
+  );
+  await setPrice(
+    {
+      mode: 'package',
+      tiers: [
+        { hours: 6, price: 149900 },
+        { hours: 12, price: 189900 },
+      ],
+    },
+    '',
+    cat.p6,
   );
 });
 afterAll(async () => ctx?.close());
@@ -338,6 +350,11 @@ test('同一个房间类型里换房型（5e-2c）', async ({ step }) => {
     expect((await act('F356', 'move', { toSpaceId: spaceId.F357, note: '' })).status).toBe(200);
     expect((await room('F357')).fee).toMatchObject({ status: 'running', amount: 129900 });
     await age('F357', 30);
+    // 换去的房型没有选的那一档（只有 6、12 小时档）：接不上，拒绝、什么都不动（Codex #775）
+    const tier = await act('F357', 'move', { toSpaceId: spaceId.F359, note: '' });
+    expect([tier.status, errCode(tier)]).toEqual([409, 'FEE_RUN_MOVE_TIER']);
+    expect((await room('F359')).status).toBe('free');
+    expect((await room('F357')).fee).toMatchObject({ status: 'running', amount: 129900 });
     expect((await act('F357', 'move', { toSpaceId: spaceId.F358, note: '' })).status).toBe(200);
     expect((await room('F358')).fee).toMatchObject({ status: 'running', amount: 129900 });
     expect((await checkout('F358')).roomFee?.amount).toBe(30000);

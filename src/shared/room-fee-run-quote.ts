@@ -130,10 +130,14 @@ function priceRunQuote(
     if (seg.price.plan.mode !== head.price.plan.mode) return '换房前后收法不一样，这张计费单算不了，请值班经理核对';
     const fromMs = i === 0 ? startMs : Math.min(Math.max(Date.parse(seg.at), pieces.at(-1)!.fromMs), atMs);
     const prev = pieces.at(-1);
+    // 起开（起开价、起开小时）与按摩后计时下钟后免费几分钟照第一间房（ROOM_BILLING_1215 第 4.2 节、FJ50；Codex #775）：
+    // 后面的房只换每小时、封顶、过夜与整点后不加收的分钟，不另给或少给起开包含的时长
+    const first = pieces[0]?.plan;
+    const plan = first ? { ...seg.price.plan, startPrice: first.startPrice, startHours: first.startHours, freeMinutes: first.freeMinutes } : seg.price.plan;
     // 换到同一个价的房：接着上一段，不另起
-    if (prev && samePricePlan(prev.plan, seg.price.plan)) continue;
+    if (prev && samePricePlan(prev.plan, plan)) continue;
     if (prev) prev.toMs = fromMs;
-    pieces.push({ room: seg.room, plan: seg.price.plan, fromMs, toMs: atMs });
+    pieces.push({ room: seg.room, plan, fromMs, toMs: atMs });
   }
   const last = pieces.at(-1)!;
   const q = roomPriceQuote(last.plan, t, atMs, clock);

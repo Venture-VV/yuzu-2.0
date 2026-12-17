@@ -521,6 +521,12 @@ export async function carryFeeRunTx(tx: Tx, a: { fromSpaceId: number; to: { spac
     } else {
       throw conflict('FEE_RUN_MOVE_MODE', `这间房在计费，${a.to.label} 的房型收法不一样，房费接不上：先退房结房费，再在 ${a.to.label} 开房`);
     }
+    // 只卖套餐：换去的房型要有开房时选的那一档（FJ43 同一档补差价），没有的接不上（Codex #775）
+    const hours = run.choice?.kind === 'package' ? run.choice.hours : null;
+    const tiers = price ? price.plan.tiers.map((x) => x.hours) : (plan?.packages ?? []).map((x) => x.hours);
+    if (hours !== null && !tiers.includes(hours)) {
+      throw conflict('FEE_RUN_MOVE_TIER', `这间房选的是 ${hours} 小时档，${a.to.label} 的房型没有这一档，房费接不上：换一间有 ${hours} 小时档的房，或先退房结房费`);
+    }
   }
   await moveFeeRunTx(
     tx,
