@@ -134,6 +134,8 @@ beforeAll(async () => {
   await sql`ALTER TABLE space_usages ADD COLUMN opened_at timestamptz`;
   // 房间价格表 5e-3a（迁移 1008）：结账核对使用单时看有没有价格表快照，多建一列
   await sql`ALTER TABLE space_usages ADD COLUMN price jsonb`;
+  // 5e-3b（迁移 1009）：结账先看这几位在按人按小时使用单里的那一段，另建最小的空表
+  await sql`CREATE TABLE space_usage_guests (id bigint, usage_id bigint, visit_id bigint, payer boolean, joined_at timestamptz, left_at timestamptz, left_by bigint, left_kind text)`;
   await sql`CREATE TABLE spaces (id bigint, business_type text)`;
   // 转单过来的「随门票结」顺着转单记录找回最初那一行（2026-12-11，WQ21；转单记录 025 才有）：写入期间临时建最小的空表，迁移前删掉
   await sql`CREATE TABLE bill_line_moves (from_visit_id bigint, from_line_id bigint, to_visit_id bigint, to_line_id bigint)`;
@@ -211,6 +213,7 @@ beforeAll(async () => {
   await sql`DROP TABLE room_stays`;
   await sql`DROP TABLE rooms`;
   await sql`DROP FUNCTION yuzu_snapshot_checkout_items(bigint, boolean)`;
+  await sql`DROP TABLE space_usage_guests`;
   await sql`DROP TABLE space_usages`;
   await sql`DROP TABLE room_registrations`;
   await sql`DROP TABLE room_categories`;
