@@ -246,8 +246,15 @@ test('按摩类房下钟后「待确认」（5e-2a）', async ({ step }) => {
     const r = await room('F332');
     expect(r.status).toBe('in_use');
     expect(r.fee).toMatchObject({ status: 'running', pending: true, amount: 17600 });
-    const ok = await act('F332', 'fee-still-here', { runId: r.fee!.runId });
+    // 带操作编号：同一个编号原样重提拿回原来的结果，「还在」只记一次（R01）
+    const body = { clientKey: randomUUID(), expectedVersion: r.version, runId: r.fee!.runId };
+    const ok = await api(ctx.app, ctx.clerk, 'POST', on('F332', 'fee-still-here'), body);
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    const again = await api(ctx.app, ctx.clerk, 'POST', on('F332', 'fee-still-here'), body);
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    const [seg] = await ctx.sql<{ n: number }[]>`
+      SELECT jsonb_array_length(segments -> 0 -> 'price' -> 'stillHereAt')::int AS n FROM room_fee_runs WHERE id = ${r.fee!.runId!}`;
+    expect(seg!.n).toBe(2);
     expect((await room('F332')).fee).toMatchObject({ pending: false });
     // 「还在」从这一次免费结束那一刻起：第一段 71 分钟 + 第二段 30 分钟 = 101 分钟，还是 2 小时
     expect((await room('F332')).fee!.amount).toBe(17600);
