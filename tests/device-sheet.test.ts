@@ -212,3 +212,40 @@ describe('算一遍', () => {
     expect(many.issues.map((i) => i.message)).toEqual(['一次最多登记 300 台，这份要登记 301 台：请分成几份导入']);
   });
 });
+
+describe('全表设备与旧版按表导入衔接', () => {
+  const tables = [
+    sheet('男宾部', [[1, '读卡器', '', '', 'RC300', 2, '核验', '接待组', '一区', '']]),
+    sheet('女宾部', [
+      [1, '读卡器', '', '', 'RC300', 2, '核验', '接待组', '二区', ''],
+      [2, '电视', '大屏', '甲', 'T', 3, '展示', '', '二区', '未定'],
+    ]),
+  ];
+  const file = { fileName: '登记.xlsx', sheets: tables, areas: {}, existing: [] };
+  it('旧版只导过同区一个部门，另一个部门照台数导入，手工同型号不抵扣', () => {
+    const older = planDeviceSheet(file).rows[0]!.create.map((d) => ({ ...d, enabled: true }));
+    const manual = { code: 'RDR-ZY-08', area: '助浴', kind: 'card_reader' as const, model: 'RC300', enabled: true };
+    const p = planDeviceSheet({ ...file, existing: [...older, manual], allDevices: true });
+    expect(p.rows.map((r) => [r.registered, r.create.length])).toEqual([
+      [2, 0],
+      [0, 2],
+      [0, 3],
+    ]);
+    expect(p.rows[1]!.create.map((d) => d.code)).toEqual(['RDR-ZY-09', 'RDR-ZY-10']);
+    expect(p.rows[2]!.create[2]!.options.registry).toMatchObject({ only: true, pending: '未定', department: '女宾部', source: { unit: 3, quantity: 3, sequence: '2' } });
+  });
+  it('同款拆行、不同使用部门各自对数，某行增量只补该行', () => {
+    const groups = (n: number) => [
+      sheet('前厅部', [
+        [1, '屏幕', '', '', 'T', 2, '展示', '甲组', 'A'],
+        [2, '屏幕', '', '', 'T', n, '展示', '乙组', 'B'],
+      ]),
+      sheet('餐饮部', []),
+    ];
+    const first = planDeviceSheet({ ...file, sheets: groups(3), allDevices: true });
+    const existing = first.rows.flatMap((r) => r.create.map((d) => ({ ...d, enabled: true })));
+    const next = planDeviceSheet({ ...file, existing, allDevices: true, sheets: groups(4) });
+    expect(next.createCount).toBe(1);
+    expect(next.rows[1]!.create[0]!.options.registry).toMatchObject({ userDepartment: '乙组', location: 'B', source: { unit: 4, quantity: 4 } });
+  });
+});
