@@ -132,6 +132,8 @@ beforeAll(async () => {
   await sql`CREATE TABLE bill_line_discounts (id bigint, line_id bigint, bill_id bigint, list_amount bigint, final_amount bigint, rate smallint, reason text, staff_id bigint, approved_by bigint, status text, created_at timestamptz, revoked_at timestamptz, tier text, rule text)`;
   await sql`CREATE TABLE space_usage_charges (line_id bigint, usage_id bigint)`;
   await sql`ALTER TABLE space_usages ADD COLUMN opened_at timestamptz`;
+  // 房间价格表 5e-3a（迁移 1008）：结账核对使用单时看有没有价格表快照，多建一列
+  await sql`ALTER TABLE space_usages ADD COLUMN price jsonb`;
   await sql`CREATE TABLE spaces (id bigint, business_type text)`;
   // 转单过来的「随门票结」顺着转单记录找回最初那一行（2026-12-11，WQ21；转单记录 025 才有）：写入期间临时建最小的空表，迁移前删掉
   await sql`CREATE TABLE bill_line_moves (from_visit_id bigint, from_line_id bigint, to_visit_id bigint, to_line_id bigint)`;
