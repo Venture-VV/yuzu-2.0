@@ -34,6 +34,7 @@ import { currentStoreId, DEFAULT_STORE_ID } from '../lib/store-context';
 import { assertSpaceNotInMaintenance } from './room-state';
 import { applyItemChange, assertCanVoidSession, mixedSessionMinutes, voidAnchor } from './clockroom-change';
 import { awayInfo } from './clockroom-away';
+import { boardExtras } from './clockroom-board-extra';
 import { releaseQueued } from './room-center-queue';
 import { assertLinesFitSpace, assertSessionFitsSpace } from './room-waits';
 import { markPrepLateOnStart, prepDeadline } from './clockroom-prep';
@@ -1297,12 +1298,15 @@ export async function clockroomBoard(db: Db, deps: Deps): Promise<ClockroomBoard
         startOverdue: overdue.byTech.get(t.id) ?? null,
       };
     });
+  // 技师板块第 1 批：轮次、上牌时刻与在牌上的分钟数、候排的客人、各工种缺技师
+  const kinds = await loadTechnicianKinds(db);
+  const extra = await boardExtras(db, { today, at, technicians: board, pending, tierByGrade: techRules.tierByGrade, kinds });
   return {
     serverTime: at.toISOString(),
     businessDate: today,
     rules,
     techRules,
-    technicians: board,
+    technicians: extra.technicians,
     sessions: sessions.map(({ memberName, guestLabel, spaceId, spaceCode, spaceName, pausedSeconds, ...s }) => ({
       ...s,
       space: spaceId !== null ? { id: spaceId, code: spaceCode!, displayName: spaceName! } : null,
@@ -1324,11 +1328,13 @@ export async function clockroomBoard(db: Db, deps: Deps): Promise<ClockroomBoard
       // 不含加钟（与扩钟统计同一口径，12.08 TK9）
       call: clocks.filter((c) => c.callType === 'call' && !c.extension).reduce((n, c) => n + c.clocks, 0),
     },
-    kinds: await loadTechnicianKinds(db),
+    kinds,
     categories: categories.map((c) => c.category),
     calls: await recentCalls(db, at),
     announcer: await announcerClaim(db),
     startOverdueAlerts: overdue.alerts,
+    awaiting: extra.awaiting,
+    shortage: extra.shortage,
   };
 }
 
