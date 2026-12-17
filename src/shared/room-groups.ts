@@ -14,6 +14,8 @@ export const MAX_BOARD_TAB = 12;
 export const MAX_ROW_REMARK = 200;
 export const MAX_REVENUE_ITEM = 12;
 export const MAX_ROW_CAPACITY = 999;
+/** 单间的显示名最多 24 字（与空间台账一样） */
+export const MAX_ROOM_DISPLAY_NAME = 24;
 /** 一起改一次最多几行；改动记录一页几条 */
 export const MAX_BATCH_ROWS = 200;
 export const ROOM_PRICE_CHANGES_PAGE = 50;
@@ -65,6 +67,26 @@ export interface RoomPriceRoomView {
   inUse: boolean;
   /** 点单开关的单间覆盖；null = 跟这一行 */
   orderOutlets: OrderSwitch[] | null;
+  /** 单间设置要的：几人间、楼层区域、版本号、不参加自动排房 */
+  capacity: number;
+  floorId: number;
+  zoneId: number | null;
+  version: number;
+  autoExcluded: boolean;
+}
+
+/** 改房号格子要做什么（先预览、再确认）：新建、恢复（停用或删了的同一房号）、从别的行移过来、停用；有一条 blocked 整格不写 */
+export interface RoomCellPlan {
+  /** 格子写的房号（展开区间以后） */
+  rooms: string[];
+  create: string[];
+  restore: string[];
+  move: { code: string; from: string }[];
+  disable: string[];
+  keep: string[];
+  blocked: { code: string; reason: string }[];
+  /** 预览时这一行的版本号（确认时带回） */
+  version: number;
 }
 
 /** 价格表的一行（一个房型） */
@@ -150,6 +172,12 @@ export function defaultGroupHead(name: string, modes: readonly RoomPriceMode[] =
 }
 
 /** 房态上实际放的页签：没写的用组名 */
+/**
+ * 价格表上这间房归哪一行：照房态页的归法（按房号直接指定的在先，其次按业态）；台位（休闲娱乐页开台的）房态页不归房型，
+ * 价格表上按直接指定的归（娱乐区那一组的台球、斯诺克……，JG2）。都没有为 null
+ */
+export const priceRowOfSpace = (s: { categoryId: number | null; roomCategoryId: number | null; table: boolean }): number | null => s.categoryId ?? (s.table ? s.roomCategoryId : null);
+
 export const boardTabOf = (g: Pick<RoomGroupHead, 'name' | 'boardTab'>): string => g.boardTab || g.name;
 
 // ───────────────────────── 核对 ─────────────────────────
@@ -184,6 +212,7 @@ export function roomRowProblem(r: { name: string; capacity: number | null; remar
 /** 改动记录里的格子（价格表的列名）；值都存成能比的样子（金额是分） */
 export const ROOM_PRICE_FIELDS = [
   '房间名称',
+  '房号',
   '人数',
   '备注',
   '收费',
@@ -204,6 +233,15 @@ export type RoomPriceField = (typeof ROOM_PRICE_FIELDS)[number];
 export type RoomPriceValues = Partial<Record<RoomPriceField, unknown>>;
 
 export type RoomPriceChangeAction = 'create' | 'edit' | 'batch' | 'import' | 'revert' | 'delete';
+export const ROOM_PRICE_ACTION_LABELS: Record<RoomPriceChangeAction, string> = {
+  create: '新建',
+  edit: '改',
+  batch: '一起改',
+  import: '导入',
+  revert: '改回去',
+  delete: '删',
+};
+
 export interface RoomPriceChangeView {
   id: number;
   groupId: number | null;
@@ -222,6 +260,15 @@ export interface RoomPriceChangeView {
   createdByName: string | null;
 }
 
+/** 一格的值写成一句话（改动记录里用） */
+export function fieldText(field: RoomPriceField, v: unknown): string {
+  if (v === null || v === undefined || v === '') return '（空）';
+  if (field === '收费') return planText(v as RoomPricePlan);
+  if (typeof v === 'boolean') return v ? '是' : '否';
+  if (Array.isArray(v)) return v.length ? v.join('、') : field === '点单开关' ? '都不开' : '（空）';
+  return String(v);
+}
+
 const yuan = (c: number | null | undefined) => (c === null || c === undefined ? '' : `¥${c % 100 === 0 ? c / 100 : (c / 100).toFixed(2).replace(/0$/, '')}`);
 
 /** 收费方案一句话：「按小时 起开 ¥188/2 小时，之后每小时 ¥88，封顶 ¥799/12 小时」 */
@@ -235,4 +282,48 @@ export function planText(p: RoomPricePlan | null): string {
   if (p.overnightPrice) parts.push(`过夜 ${yuan(p.overnightPrice)}`);
   if (p.tiers?.length) parts.push(p.tiers.map((t) => `${yuan(t.price)}/${t.hours} 小时`).join('、'));
   return parts.join('，');
+}
+
+// ───────────────────────── 导入导出（5d-3，第 6 节） ─────────────────────────
+
+/** 价格表导入导出的文件名 */
+export const ROOM_PRICE_TABLE_FILE = '房间价格表.xlsx';
+
+/** 一行在商品库的编码怎么来（第 6.3 节）：沿用这个房型自己的、对上价目表同名的旧房型条目沿用它的、新发；不收钱的不进商品库 */
+export interface RoomSkuPlan {
+  group: string;
+  name: string;
+  row: number;
+  how: 'keep' | 'link' | 'new' | 'none';
+  code: string | null;
+  /** 对上的价目表旧条目名（how = link） */
+  from?: string;
+}
+
+/** 导入预览：新建、改了哪些格子、停用哪些、要先改表的地方；有一处要先改整份不写 */
+export interface RoomPriceImportPreview {
+  fileName: string;
+  sha256: string;
+  /** 摘要：确认时带回，锁里重算对不上拒绝 */
+  digest: string;
+  issues: { row: number; level: 'error' | 'warn'; message: string }[];
+  skipped: { row: number; group: string; name: string; reason: string }[];
+  /** 中文房号：表里写的中文 → 建议编号（导入的人确认才用，JG14） */
+  namedRooms: { row: number; name: string; suggested: string | null }[];
+  newGroups: string[];
+  newRows: { group: string; name: string; row: number }[];
+  changedCells: { group: string; name: string; row: number; field: string; before: string; after: string }[];
+  newRooms: { code: string; group: string; name: string; displayName?: string }[];
+  restoredRooms: string[];
+  movedRooms: { code: string; group: string; name: string; from: { group: string; name: string } }[];
+  renamedRooms: { code: string; before: string; after: string }[];
+  disabledRooms: { code: string; group: string; name: string }[];
+  disabledRows: { group: string; name: string }[];
+  disabledGroups: string[];
+  /** 要先改表 / 有人在用：有一条整份不写 */
+  blocked: { code: string; row: number; reason: string }[];
+  skus: RoomSkuPlan[];
+  /** 有新建的房、这一行又没有别的房可以照着放：要选新建的房放哪一层 */
+  needFloor: boolean;
+  ok: boolean;
 }

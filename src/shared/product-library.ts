@@ -200,7 +200,18 @@ export const otherCategoryCode = (prefix: string): string => childCategoryCode(p
 // ───────────── 来源 ─────────────
 
 /** 一样商品的档案在哪张表里 */
-export const PRODUCT_SOURCE_KINDS = ['service_item', 'ticket_type', 'meal_period', 'price_entry', 'recharge_plan', 'count_card_type', 'coupon_template', 'group_package', 'builtin'] as const;
+export const PRODUCT_SOURCE_KINDS = [
+  'service_item',
+  'ticket_type',
+  'meal_period',
+  'price_entry',
+  'recharge_plan',
+  'count_card_type',
+  'coupon_template',
+  'group_package',
+  'builtin',
+  'room_category',
+] as const;
 export type ProductSourceKind = (typeof PRODUCT_SOURCE_KINDS)[number];
 export const PRODUCT_SOURCE_LABELS: Record<ProductSourceKind, string> = {
   service_item: '消费项目',
@@ -212,6 +223,8 @@ export const PRODUCT_SOURCE_LABELS: Record<ProductSourceKind, string> = {
   coupon_template: '券',
   group_package: '管家套餐',
   builtin: '系统收费',
+  // 房间价格表 5d-3（JG27）：一个房型一个编码，类目跟组头
+  room_category: '房间价格表',
 };
 
 /** 没有单独档案的收费（结账时系统加的、前台手动加的）：固定这几样，各占一个编码，账单上的每一种钱都对得上一样商品 */
@@ -247,6 +260,8 @@ export interface ProductFacts {
   gift?: boolean;
   /** 系统收费：直接写好的类目 */
   builtinCategory?: string;
+  /** 价格表的房型：组头的商品类目（没设的照 @shared/room-groups 的默认），JG27 */
+  roomCategory?: string;
 }
 
 const DRINK_WORDS = /酒|饮料|饮品|茶|咖啡/;
@@ -325,6 +340,8 @@ export function classifyProduct(f: ProductFacts): string | null {
       return COUPON_CATEGORY[f.couponKind ?? ''] ?? 'YH-99';
     case 'builtin':
       return f.builtinCategory ?? 'QT-99';
+    case 'room_category':
+      return f.roomCategory || 'FX-99';
     case 'price_entry': {
       if (f.priceKind === 'service_fee') return 'MD-04';
       if (f.priceKind === 'room_type') return 'FX-01';

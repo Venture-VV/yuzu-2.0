@@ -14,6 +14,7 @@ import type { RoomSource } from '@shared/room-center';
 import { fullPricePlan, MAX_PLAN_HOURS, ROOM_PRICE_MODES, roomPricePlanProblem, samePricePlan, type RoomPricePlan, type RoomPricePlanFull } from '@shared/room-price-plan';
 import {
   boardTabOf,
+  priceRowOfSpace,
   DEFAULT_PRICE_MORE,
   defaultProductCategory,
   MAX_BATCH_ROWS,
@@ -48,6 +49,7 @@ import { currentStoreId } from '../lib/store-context';
 import { setTxTimeouts } from '../lib/tx';
 import { parse } from '../lib/validate';
 import { roomCategoriesAdmin } from './room-center';
+import { loadRoomCenterRules } from './room-center-fees';
 import { busySpaceIds } from './room-types';
 import { lockCategories } from './table-types';
 
@@ -137,8 +139,7 @@ async function loadGroups(db: Db): Promise<GroupRow[]> {
  * 价格表：一组一个房间类型、一行一个房型、每行的房号。只读、不加锁。
  * 房间归哪个房型照房态页的归法（按房号直接指定的在先，其次按业态，roomCategoriesAdmin）；有人在用的标出来（不能移、不能停）。
  */
-export async function loadRoomPriceTable(deps: Deps): Promise<RoomPriceTableView> {
-  const db = deps.sql;
+export async function loadRoomPriceTable(deps: Deps, db: Db = deps.sql): Promise<RoomPriceTableView> {
   const groups = await loadGroups(db);
   const cats = await db<CategoryRow[]>`
     SELECT c.id, c.name, c.source, c.group_id, c.capacity, c.fee_note, c.sort_order, c.version, c.order_outlets, c.updated_at, s.display_name AS updated_by_name
@@ -147,16 +148,33 @@ export async function loadRoomPriceTable(deps: Deps): Promise<RoomPriceTableView
   const plans = new Map((await db<PlanCols[]>`SELECT ${selectPlanCols(db)} FROM room_category_fee_plans WHERE store_id = ${currentStoreId()}`).map((p) => [Number(p.categoryId), p]));
   const admin = await roomCategoriesAdmin(db);
   const legacy = new Map(admin.feePlans.map((p) => [p.categoryId, p]));
-  const spaces = admin.spaces.filter((s) => s.categoryId !== null);
-  const busy = await busySpaceIds(
-    db,
-    deps,
-    spaces.map((s) => s.spaceId),
+  const spaces = admin.spaces.map((s) => ({ ...s, categoryId: priceRowOfSpace(s) })).filter((s) => s.categoryId !== null);
+  const ids = spaces.map((s) => s.spaceId);
+  const busy = await busySpaceIds(db, deps, ids);
+  const detail = new Map(
+    (ids.length
+      ? await db<{ id: number; capacity: number; floorId: number; zoneId: number | null; version: number }[]>`
+          SELECT id, capacity, floor_id, zone_id, version FROM spaces WHERE id IN ${db(ids)}`
+      : []
+    ).map((d) => [Number(d.id), d]),
   );
+  const excluded = new Set((await loadRoomCenterRules(db)).autoExcluded);
   const roomsOf = new Map<number, RoomPriceRowView['rooms']>();
   for (const s of spaces) {
     const list = roomsOf.get(s.categoryId!) ?? [];
-    list.push({ spaceId: s.spaceId, code: s.code, displayName: s.name && s.name !== s.code ? s.name : '', inUse: busy.has(s.spaceId), orderOutlets: s.orderOutlets });
+    const d = detail.get(s.spaceId);
+    list.push({
+      spaceId: s.spaceId,
+      code: s.code,
+      displayName: s.name && s.name !== s.code ? s.name : '',
+      inUse: busy.has(s.spaceId),
+      orderOutlets: s.orderOutlets,
+      capacity: Number(d?.capacity ?? 1),
+      floorId: Number(d?.floorId ?? 0),
+      zoneId: d?.zoneId == null ? null : Number(d.zoneId),
+      version: Number(d?.version ?? 1),
+      autoExcluded: excluded.has(s.spaceId),
+    });
     roomsOf.set(s.categoryId!, list);
   }
   const rowOf = (c: CategoryRow): RoomPriceRowView => {
@@ -318,7 +336,7 @@ function diffValues(before: Values, after: Values): { fields: RoomPriceField[]; 
   return { fields, before: Object.fromEntries(fields.map((f) => [f, before[f] ?? null])), after: Object.fromEntries(fields.map((f) => [f, after[f] ?? null])) };
 }
 
-async function recordChange(
+export async function recordRoomPriceChange(
   tx: Db,
   c: { groupId: number | null; categoryId: number | null; action: RoomPriceChangeAction; fields: RoomPriceField[]; before: Values | null; after: Values; note?: string; revertedChangeId?: number },
   by: OpContext,
@@ -339,7 +357,7 @@ function checkPlan(plan: RoomPricePlan, rowName: string): RoomPricePlanFull {
 }
 
 /** 写收费方案的新收法与更多设置（这一行可能还没有：新建一行，旧的 mode 为空，旧计费不读） */
-async function writePlanCols(tx: Db, categoryId: number, plan: RoomPricePlanFull | null, more: RoomPriceMore, exists: boolean, by: OpContext): Promise<void> {
+export async function writePlanCols(tx: Db, categoryId: number, plan: RoomPricePlanFull | null, more: RoomPriceMore, exists: boolean, by: OpContext): Promise<void> {
   const at = by.at ?? new Date();
   const p = plan ?? null;
   const tiers = tx.json((p?.tiers ?? []) as never);
@@ -425,7 +443,7 @@ export async function saveRoomGroup(deps: Deps, id: number | null, raw: unknown,
                   ${sortOrder ?? Math.min(next!.n, 9999)}, ${ctx.actor.id}, ${at}, ${ctx.actor.id}, ${at})
           RETURNING id`;
         const gid = Number(row!.id);
-        await recordChange(tx, { groupId: gid, categoryId: null, action: 'create', fields: Object.keys(groupValues(head)) as RoomPriceField[], before: null, after: groupValues(head) }, ctx);
+        await recordRoomPriceChange(tx, { groupId: gid, categoryId: null, action: 'create', fields: Object.keys(groupValues(head)) as RoomPriceField[], before: null, after: groupValues(head) }, ctx);
         await writeAudit(tx, { staffId: ctx.actor.id, action: 'room_price_table', targetType: 'room_group', targetId: gid, detail: { summary: `价格表新建房间类型「${head.name}」` }, ip: ctx.ip });
         return gid;
       }
@@ -441,7 +459,7 @@ export async function saveRoomGroup(deps: Deps, id: number | null, raw: unknown,
         WHERE id = ${id}`;
       await syncMembers(tx, id, head, ctx);
       if (d.fields.length) {
-        await recordChange(tx, { groupId: id, categoryId: null, action: 'edit', ...d }, ctx);
+        await recordRoomPriceChange(tx, { groupId: id, categoryId: null, action: 'edit', ...d }, ctx);
         await writeAudit(tx, {
           staffId: ctx.actor.id,
           action: 'room_price_table',
@@ -475,7 +493,7 @@ export async function deleteRoomGroup(deps: Deps, id: number, raw: unknown, ctx:
     await tx`
       UPDATE room_groups SET active = false, deleted_at = ${at}, deleted_by = ${ctx.actor.id}, version = version + 1, updated_by = ${ctx.actor.id}, updated_at = ${at}
       WHERE id = ${id}`;
-    await recordChange(tx, { groupId: id, categoryId: null, action: 'delete', fields: ['房间类型'], before: { 房间类型: cur.name }, after: { 房间类型: null } }, ctx);
+    await recordRoomPriceChange(tx, { groupId: id, categoryId: null, action: 'delete', fields: ['房间类型'], before: { 房间类型: cur.name }, after: { 房间类型: null } }, ctx);
     await writeAudit(tx, { staffId: ctx.actor.id, action: 'room_price_table', targetType: 'room_group', targetId: id, detail: { summary: `价格表删房间类型「${cur.name}」` }, ip: ctx.ip });
   });
 }
@@ -516,7 +534,7 @@ export async function createRoomPriceRow(deps: Deps, raw: unknown, ctx: OpContex
       const cid = Number(row!.id);
       await writePlanCols(tx, cid, plan, more, false, ctx);
       const after = rowValues({ name: input.name, capacity: input.capacity, remark: input.remark, plan, more, group: g.name });
-      await recordChange(tx, { groupId: input.groupId, categoryId: cid, action: 'create', fields: Object.keys(after) as RoomPriceField[], before: null, after }, ctx);
+      await recordRoomPriceChange(tx, { groupId: input.groupId, categoryId: cid, action: 'create', fields: Object.keys(after) as RoomPriceField[], before: null, after }, ctx);
       await writeAudit(tx, {
         staffId: ctx.actor.id,
         action: 'room_price_table',
@@ -575,7 +593,7 @@ async function applyRow(
     WHERE id = ${cid}`;
   const planTouched = d.fields.some((f) => ['收费', '开房时问不问计费', '做按摩免房费', '开瓶费', '超人数拦住', '营业额项'].includes(f));
   if (planTouched) await writePlanCols(tx, cid, next.plan, next.more, !!p, ctx);
-  await recordChange(tx, { groupId: next.groupId, categoryId: cid, action, ...d, note, revertedChangeId }, ctx);
+  await recordRoomPriceChange(tx, { groupId: next.groupId, categoryId: cid, action, ...d, note, revertedChangeId }, ctx);
   return d.fields;
 }
 
@@ -739,7 +757,7 @@ export async function revertRoomPriceChange(deps: Deps, changeId: number, ctx: O
       throw unprocessable('ROOM_PRICE_REVERT_UNSUPPORTED', '这一条不能改回去（新建、删除、组头的改动在价格表上直接改）');
     }
     const fields = ch.fields.filter((f) => REVERTIBLE.includes(f));
-    if (!fields.length) throw unprocessable('ROOM_PRICE_REVERT_UNSUPPORTED', '这一条没有能改回去的格子（换组请在价格表上直接改）');
+    if (!fields.length) throw unprocessable('ROOM_PRICE_REVERT_UNSUPPORTED', '这一条没有能改回去的格子（房号、换组请在价格表上直接改）');
     const [done] = await tx<{ id: number }[]>`SELECT id FROM room_price_changes WHERE reverted_change_id = ${changeId} LIMIT 1`;
     if (done) throw conflict('ROOM_PRICE_REVERTED', '这一条已经改回去过了');
     const cid = Number(ch.categoryId);
