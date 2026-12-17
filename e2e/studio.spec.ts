@@ -214,6 +214,22 @@ test.describe('8.1.1 UI 工作台', () => {
       await expect(pad.getByTestId('emenu-studio-preview')).toContainText('不能下单');
       await expect(pad.getByTestId('emenu-start')).toContainText(words);
 
+      // 预览的条件（设计师 2026-12-17，docs/EMENU_STUDIO_1217.md）：弹窗里选门店的几点、照这个时间，链接跟着变，不用重新生成码；
+      // 平板照链接打开，顶上写着门店几点、照这个时间灰显，字号按选的
+      await page.getByTestId('studio-open-preview').click();
+      await expect(page.getByTestId('studio-preview-conditions')).toBeVisible();
+      await expect(page.getByTestId('studio-preview-code')).toBeVisible();
+      await page.getByTestId('studio-preview-time').selectOption('meal:breakfast');
+      await page.getByRole('radio', { name: '照这个时间' }).click();
+      await expect(page.getByTestId('studio-preview-dishes-hint')).toContainText('按 06:00 算');
+      const url = await page.getByTestId('studio-preview-url').innerText();
+      expect(url).toContain('at=06:00');
+      expect(url).toContain('dishes=live');
+      await page.keyboard.press('Escape');
+      await pad.goto(url);
+      await expect(pad.getByTestId('emenu-studio-preview')).toContainText('门店 06:00 · 照这个时间灰显');
+      await expect(pad.getByTestId('emenu-start')).toContainText(words);
+
       // 8.1.2 第 4 步 ── 谁在改：店主也打开这个界面的编辑器，设计师这边顶上写着有人也在改
       await pad.goto('/studio/emenu');
       await expect(pad.getByTestId('studio-canvas')).toBeVisible();

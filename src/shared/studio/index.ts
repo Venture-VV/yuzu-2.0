@@ -14,3 +14,4 @@ export * from './emenu-images';
 export * from './layout-file';
 export * from './emenu-clip';
 export * from './emenu-cover';
+export * from './preview';

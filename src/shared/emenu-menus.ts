@@ -79,12 +79,12 @@ export function tabletMenuOf<M extends Pick<EmenuMenuAdmin, 'id' | 'periods' | '
  * 平板上「这一餐」是哪一段：在某一段里就是那一段；两段之间的空当算下一段（午餐前半小时就能把平板备好）。
  * 一段都没有的为 null。until 是这一段到几点（一天里的第几分钟）
  */
-export function tabletMealAt(periods: readonly MealPeriod[], minute: number): { key: MealPeriodKey; until: number } | null {
+export function tabletMealAt(periods: readonly Pick<MealPeriod, 'key' | 'start' | 'end'>[], minute: number): { key: MealPeriodKey; until: number } | null {
   if (periods.length === 0) return null;
   const hit = periods.find((p) => inPeriod(p, minute));
   if (hit) return { key: hit.key, until: hit.end };
   // 往后找最近开始的一段（跨过午夜也算）
-  const ahead = (p: MealPeriod) => (p.start - minute + 1440) % 1440;
+  const ahead = (p: Pick<MealPeriod, 'start'>) => (p.start - minute + 1440) % 1440;
   const next = [...periods].sort((a, b) => ahead(a) - ahead(b))[0]!;
   return { key: next.key, until: next.end };
 }
@@ -93,6 +93,20 @@ export function tabletMealAt(periods: readonly MealPeriod[], minute: number): { 
 export function tabletMenusFor<M extends Pick<EmenuMenuAdmin, 'id' | 'periods' | 'sortOrder' | 'active'>>(menus: readonly M[], meal: MealPeriodKey | null): M[] {
   if (!meal) return [];
   return menus.filter((m) => m.active && m.periods.includes(meal)).sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
+}
+
+/**
+ * 工作台预览「按时间自动」（设计师 2026-12-17）：照选桌页的口径——这一餐（两段之间算下一段）能选的菜单里排在最前的；
+ * 这一餐一份都没有、或餐饮设置一段都没有的，用排在最前的启用的那份；一份启用的都没有为 null。
+ * （tabletMenuOf 只认「正在某一餐里」，两餐之间退到排在最前的那份，与平板选桌页不一致，预览不用它）
+ */
+export function previewMenuOf<M extends Pick<EmenuMenuAdmin, 'id' | 'periods' | 'sortOrder' | 'active'>>(
+  menus: readonly M[],
+  periods: readonly Pick<MealPeriod, 'key' | 'start' | 'end'>[],
+  minute: number,
+): M | null {
+  const meal = tabletMealAt(periods, minute);
+  return tabletMenusFor(menus, meal?.key ?? null)[0] ?? tabletMenuOf(menus, null);
 }
 
 /** 选桌页顶上的分区：桌号的首字母（大写）；不是字母开头的归「其他」 */
