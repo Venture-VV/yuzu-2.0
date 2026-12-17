@@ -22,7 +22,7 @@ import { idParam, parse } from '../lib/validate';
 import { assertVisitWritable, businessDate, hashRequest, runIdempotent, saveKey } from './frontdesk/index';
 import { leaveUsages, locateUsage } from './locations';
 import { getUsage, loadUsageRules } from './usages';
-import { bandOwnerOf, bandsOf, chargeBandsTx, lockBandBills } from './usage-guest-charges';
+import { bandsOf, chargeBandsTx, lockBandBills } from './usage-guest-charges';
 
 /** 开单时插第一段（开单的事务里，来访、空间已锁） */
 export async function addGuestTx(tx: Tx, a: { usageId: number; visitId: number; payer: boolean; at: Date; staffId: number }): Promise<void> {
@@ -145,7 +145,7 @@ export async function usageGuestOp(deps: Deps, usageId: number, op: GuestOp, raw
     const ownBill = op === 'leave' && me.status === 'open' && me.ticket ? await lockBandBills(tx, [{ ...me, id: visitId }]) : null;
     if (op !== 'leave' && me.status !== 'open') throw conflict('VISIT_CLOSED', `来访 ${me.visitNo} 已经结账或撤销，请刷新`);
     if (op === 'join') await assertVisitWritable(tx, visitId, (payload as { tagCode: string }).tagCode);
-    // 付费人先走（请客的人先走）：他自己那段与已经先走、没门票的那几段结到现在挂他——先锁他的账单（来访 → 账单 → 使用单）
+    // 付费人先走（请客的人先走）：他自己那段结到现在挂他——先锁他的账单（来访 → 账单 → 使用单）
     const leaver = op === 'payer_leave' && peekPayer ? locked.find((v) => Number(v.id) === Number(peekPayer.visitId)) : undefined;
     if (op === 'payer_leave' && !leaver) throw conflict('GUEST_NOT_IN', '这一单现在没有付费人，请刷新');
     if (leaver && leaver.status !== 'open') throw conflict('VISIT_CLOSED', `来访 ${leaver.visitNo} 已经结账或撤销，请刷新`);
@@ -194,14 +194,15 @@ export async function usageGuestOp(deps: Deps, usageId: number, op: GuestOp, raw
       if (!mine) throw conflict('GUEST_NOT_IN', `这位客人不在 ${u.spaceCode} 里：新付费人要是房里还在的客人`);
       if (mine.payer) throw conflict('GUEST_IS_PAYER', '先走的就是这一位：请选房里另一位接着付');
       const leaverId = Number(old.visitId);
-      // 他这一段停在现在、不再是付费人；新付费人接着付（还在房里、没门票的那几段整段留给新付费人，结束时一次算，不切开、不多收起开价）
+      // 他这一段停在现在、不再是付费人；新付费人接着付（没门票的那几段——还在的、已经先走的——整段留给结束时的付费人，不切开、不多收起开价）
       await tx`UPDATE space_usage_guests SET left_at = greatest(joined_at, ${at}), left_by = ${ctx.actor.id}, left_kind = 'leave', payer = false WHERE id = ${old.id}`;
       await tx`UPDATE space_usage_guests SET payer = true WHERE id = ${mine.id}`;
       await leaveUsages(tx, [{ id: usageId, visitId: leaverId, spaceId: Number(u.spaceId) }], { at, staffId: ctx.actor.id });
       charged = await chargeBandsTx(tx, {
         usage: { id: usageId, spaceCode: u.spaceCode, businessType: u.businessType },
         plan: u.plan,
-        bands: (await bandsOf(tx, usageId)).filter((b) => !b.charged && b.leftAt !== null && bandOwnerOf(b, leaverId) === leaverId),
+        // 店主 2026-12-17 定 a（JG49）：先走的只结他自己那段；别人的段（还在的、已经先走没门票的）结束时挂当时的付费人
+        bands: (await bandsOf(tx, usageId)).filter((b) => !b.charged && b.leftAt !== null && b.visitId === leaverId),
         payerVisitId: leaverId,
         bills: leaverBill!,
         at,

@@ -150,8 +150,8 @@ function CloseUsageDialog({
 }
 
 /**
- * 请客的人先走（按人按小时，房间价格表 5e-4）：付费人自己那段与已经先走、没门票的那几段结到现在挂他，改由房里另一位付，房间接着计时。
- * 还在房里、没门票的那几段整段留给新付费人（不切开、不多收起开价）。带操作编号（usage_guest），断网时走「结果待确认」
+ * 请客的人先走（按人按小时，房间价格表 5e-4，JG49）：付费人自己那段结到现在挂他，改由房里另一位付，房间接着计时。
+ * 没门票的那几段（还在的、已经先走的）整段留给结束时的付费人（不切开、不多收起开价）。带操作编号（usage_guest），断网时走「结果待确认」
  */
 function PayerLeave({ usage, people, onDone }: { usage: FloorMapUsage; people: NonNullable<UsageDetail['people']>; onDone: (u: UsageDetail) => void }) {
   const session = useSession();
@@ -179,7 +179,7 @@ function PayerLeave({ usage, people, onDone }: { usage: FloorMapUsage; people: N
     <div data-testid="usage-payer-leave">
       <PendingPanel op={op} onResolved={onDone} />
       <Notice tone="info" title={`付费人 ${payer.tagCode} 先走、房间接着计时`}>
-        <p>他自己那段和已经先走、没门票的那几段结到现在挂到他的手牌上，改由房里另一位接着付；还在房里的照常计时。</p>
+        <p>他自己那段结到现在挂到他的手牌上，改由房里另一位接着付；还在房里的照常计时，没门票的那几段结束时挂新付费人。</p>
         <div className="mt-2 flex flex-wrap gap-2">
           {others.map((o) => (
             <Button key={o.visitId} size="sm" variant="secondary" disabled={op.locked} loading={op.busy} onClick={() => void submit(o)} data-testid={`usage-payer-leave-${o.tagCode}`}>
