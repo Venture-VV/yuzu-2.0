@@ -227,6 +227,7 @@ test('同一个房间类型里换房型（5e-2c）', async ({ step }) => {
     const r = await act('F351', 'move', { toSpaceId: spaceId.F353, note: '' });
     expect([r.status, errCode(r)]).toEqual([422, 'MOVE_OTHER_TYPE']);
     expect((r.body as { error: { message: string } }).error.message).toContain('换房只能换同类型的房间');
+    expect((await room('F351')).moveKey).not.toBe((await room('F353')).moveKey);
     expect((await act('F351', 'move', { toSpaceId: spaceId.F352, note: '' })).status).toBe(200);
     await finishAll('F352');
     await checkout('F352');
@@ -241,6 +242,11 @@ test('同一个房间类型里换房型（5e-2c）', async ({ step }) => {
     expect((await openOnly('F351', g!.tagCode)).status).toBe(200);
     expect((await act('F351', 'fee-start')).status).toBe(200);
     await age('F351', 150);
+    // 卡片：同一组的 moveKey 一样（换房框照它列能去的房），别的组不一样
+    const keys = (await board()).rooms.filter((r) => r.code.startsWith('F35'));
+    const key = (code: string) => keys.find((r) => r.code === code)!.moveKey;
+    expect([key('F351'), key('F353'), key('F355')]).toEqual([key('F351'), key('F351'), key('F351')]);
+    expect(key('F354')).not.toBe(key('F351'));
     const mv = await act('F351', 'move', { toSpaceId: spaceId.F353, note: '' });
     expect(mv.status, JSON.stringify(mv.body)).toBe(200);
     const run = await runOf('F353');

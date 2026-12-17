@@ -752,6 +752,7 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
       fee: fees.cardOf(f, kind, categoryKey),
       corkage: kind === 'service' && fees.corkage(categoryKey),
       openOnly: kind === 'service' && fees.openOnly(categoryKey),
+      moveKey: fees.moveKey(categoryKey),
     });
   }
   // 客房归哪个房型（第 2 批 2e）：按房号直接指定的、选了这间客房房型的、管「客房」业态的，依次找

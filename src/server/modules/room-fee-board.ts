@@ -11,6 +11,7 @@ import type { RoomFeePlan } from '@shared/room-fees';
 import { guard, guardAny } from '../auth/guard';
 import type { Db } from '../db';
 import { ctxOf, type Actor, type Deps } from '../lib/context';
+import { currentStoreId } from '../lib/store-context';
 import type { RoomFacts } from './room-center-core';
 import { freeUntilOf, massageConfirmRooms, stillHere, type MassageConfirm } from './room-fee-confirm';
 import { feePlansByCategory, feeSourceOf, pricePlansByCategory, type CategoryPrice } from './room-fee-plans';
@@ -25,6 +26,8 @@ export interface RoomFeeCards {
   cardOf: (f: RoomFacts, kind: RoomSource, categoryKey: string) => RoomFeeCard | null;
   /** 5e-2b：这个房型能「只开房」（「新房费计价」开着、价格表或旧方案是按小时 / 只卖套餐） */
   openOnly: (categoryKey: string) => boolean;
+  /** 5e-2c：换房能换到哪些房（卡片 moveKey 一样的）：「新房费计价」开着时同一个房间类型（价格表的组）一样，否则同一个房型 */
+  moveKey: (categoryKey: string) => string;
   /** 3d-3（FJ26）：房型「能挂开瓶费」（不看「新房费计价」开没开）；看不到客人信息的岗位为 false */
   corkage: (categoryKey: string) => boolean;
 }
@@ -114,7 +117,18 @@ export async function roomFeeCards(db: Db, rules: RoomCenterRules, rooms: Readon
     const mode = source?.kind === 'price' ? source.price.plan.mode : source?.kind === 'legacy' ? source.plan.mode : null;
     return mode === 'hourly' || mode === 'package';
   };
-  return { billing: (id) => runs.has(id) || confirm.has(id), cardOf, corkage, openOnly };
+  // 5e-2c（第 8 节第 8 条）：与换房的核对（assertMoveRoomType）同一个口径
+  const grouped =
+    rules.newRoomFee.enabled && newRoomFeeApplies(rules, at)
+      ? new Map(
+          (await db<{ id: number; groupId: number }[]>`SELECT id, group_id FROM room_categories WHERE store_id = ${currentStoreId()} AND group_id IS NOT NULL`).map((c) => [
+            `c${c.id}`,
+            `g${c.groupId}`,
+          ]),
+        )
+      : new Map<string, string>();
+  const moveKey = (categoryKey: string) => grouped.get(categoryKey) ?? categoryKey;
+  return { billing: (id) => runs.has(id) || confirm.has(id), cardOf, corkage, openOnly, moveKey };
 }
 
 /**
