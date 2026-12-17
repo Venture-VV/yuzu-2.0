@@ -189,14 +189,14 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
   if (ids.length !== input.visitIds.length) throw badRequest('同一张手牌不能重复结账');
   const { wallets, discounts, storeCoupons, memberDiscounts, countCards } = splitPayments(input.payments, ctx.actor);
   for (const t of input.tickets) if (!ids.includes(t.visitId)) throw badRequest('补选票种的客人不在本次结账里');
-  // 收银台改版 CX12：留下 · 先付到现在的几张（不在这次结账里、各写一次）
+  // 收银台改版 CX12：买单不离场（原「留下 · 先付到现在」）的几张（不在这次结账里、各写一次）；报错照页面的说法写「买单不离场」（#482）
   const stays = input.stays ?? [];
   const stayIds = stays.map((x) => x.visitId);
-  if (new Set(stayIds).size !== stayIds.length) throw badRequest('同一张手牌只能先付一次');
-  if (stayIds.some((id) => ids.includes(id))) throw badRequest('结账离场的手牌不能同时「留下 · 先付到现在」');
+  if (new Set(stayIds).size !== stayIds.length) throw badRequest('同一张手牌只能买单不离场一次');
+  if (stayIds.some((id) => ids.includes(id))) throw badRequest('结账离场的手牌不能同时「买单不离场」');
   // 补录纸质单：按纸质单上的实际离店时间结账；储值流水按发生顺序连续记账，不能插到过去，补录的结账不能用储值
   const backfill = resolveBackfill(input.backfill, ctx.actor);
-  if (backfill && stays.length) throw badRequest('补录的结账不能替留下的手牌先付');
+  if (backfill && stays.length) throw badRequest('补录的结账不能带买单不离场的手牌');
   if (backfill && wallets.length) {
     throw unprocessable('BACKFILL_NO_WALLET', '补录的结账不能用会员储值（储值流水不能补记到过去）；请按纸质单上的实际收款方式登记，储值支付的单请联系店主处理');
   }
@@ -246,7 +246,7 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
     for (const st of stays) {
       const q = await prepayQuote(deps, st.visitId, ctx.at ?? new Date(), tx);
       if (q.currentDueCents !== st.amount) {
-        throw conflict('STAY_AMOUNT_CHANGED', `手牌 ${q.tagCode} 现在要先付 ${formatYuan(q.currentDueCents)}（刚才是 ${formatYuan(st.amount)}），请核对后重新确认`, {
+        throw conflict('STAY_AMOUNT_CHANGED', `手牌 ${q.tagCode} 买单不离场现在要付 ${formatYuan(q.currentDueCents)}（刚才是 ${formatYuan(st.amount)}），请核对后重新确认`, {
           visitId: st.visitId,
           amount: q.currentDueCents,
         });
