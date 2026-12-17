@@ -130,7 +130,8 @@ beforeAll(async () => {
   // 结账时不管畅玩券规则开没开都读「随门票结」的自动折扣（2026-12-11）：多建 tier、rule 两列，
   // 连带按开台记录认娱乐项目：开台表上面已经建了，再加开台时间一列，另建计费明细与空间两张最小的空表（052、032 才有），迁移前删掉
   await sql`CREATE TABLE bill_line_discounts (id bigint, line_id bigint, bill_id bigint, list_amount bigint, final_amount bigint, rate smallint, reason text, staff_id bigint, approved_by bigint, status text, created_at timestamptz, revoked_at timestamptz, tier text, rule text)`;
-  await sql`CREATE TABLE space_usage_charges (line_id bigint, usage_id bigint)`;
+  // 5e-3b-2（迁移 1012）：按人按小时一段一条的按这一位登记的时刻算，多建 guest_id 一列
+  await sql`CREATE TABLE space_usage_charges (line_id bigint, usage_id bigint, guest_id bigint)`;
   await sql`ALTER TABLE space_usages ADD COLUMN opened_at timestamptz`;
   // 房间价格表 5e-3a（迁移 1008）：结账核对使用单时看有没有价格表快照，多建一列
   await sql`ALTER TABLE space_usages ADD COLUMN price jsonb`;

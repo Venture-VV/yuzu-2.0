@@ -17,6 +17,7 @@ import { checkout } from '../src/server/modules/frontdesk/checkout';
 import { previewCheckout } from '../src/server/modules/frontdesk/checkout-preview';
 import { setVisitTicket } from '../src/server/modules/frontdesk/tickets';
 import { checkin } from '../src/server/modules/frontdesk/visits';
+import { loadPlayActivity, loadPlayPass } from '../src/server/modules/play-pass-data';
 import { usageGuestOp } from '../src/server/modules/usage-guests';
 import { endUsage, openUsage } from '../src/server/modules/usages';
 import { api, setup, type TestContext } from './helpers';
@@ -186,6 +187,9 @@ test('按人免：每位那份记在自己手牌上（5e-3b-2，JG44）', async 
     await end(u, clock(15));
     expect(await roomLines(p.id)).toEqual([{ name: `电竞房 E402 房费（${p.tagCode} 按人）`, amount: 1900 + 5 * 1990, final: 0 }]);
     expect(await roomLines(r.id)).toEqual([{ name: `电竞房 E402 房费（${r.tagCode} 按人）`, amount: 1900 + 2 * 1990, final: 0 }]);
+    // 随票结按这一位登记的时刻算（12:00），不按开台（9:00）算——跨 24 小时的票不会算到前一张票上（Codex #796）
+    const activity = await loadPlayActivity(ctx.sql, await loadPlayPass(ctx.sql), [r.id]);
+    expect(activity.get(r.id)?.leisure.map((l) => new Date(l.at).getTime())).toEqual([clock(12).getTime()]);
     // p：12 小时票、娱乐 118.5 超过券价 → 自动收一张畅玩券 99（并进门票），不另收娱乐费；r：58.8 不到券价 → 随票娱乐费 58.8
     const sp = await settle([p.id], clock(16));
     expect(sp.preview.visits[0]!.ticket).toMatchObject({ amount: 16800 + 9900 });
