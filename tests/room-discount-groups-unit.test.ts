@@ -64,8 +64,8 @@ describe('包房房费折扣按房间类型（JG20）', () => {
   });
 });
 
-describe('限部门的券碰到按价格表收的房费（问题 C，待店主定；判断只在 couponCategoryMatches）', () => {
-  it('现在照部门走（做法 a）：限「客房」的券抵旧客房房费，不抵足浴包房的新房费；限「足浴包房」的抵它', () => {
+describe('限部门的券碰到按价格表收的房费（JG33：只抵客房房费；判断只在 couponCategoryMatches）', () => {
+  it('照部门走：限「客房」的券抵旧客房房费，不抵足浴包房的新房费；限「足浴包房」的抵它', () => {
     expect(ROOM_COUPON_COVERS_PRICED_ROOMS).toBe(false);
     expect(couponCategoryMatches(['客房'], lines[0]!)).toBe(true);
     expect(couponCategoryMatches(['客房'], lines[1]!)).toBe(false);

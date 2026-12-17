@@ -146,9 +146,10 @@ export interface CouponLine {
 export type CouponEvaluation = { usable: true; amount: number; lineIds: number[]; base: number } | { usable: false; reason: string; base: number };
 
 /**
- * 限「客房」的券碰到按价格表收的房费（5e-1，部门是营业额项，不再是「客房」）怎么算——待店主定（问题 C，主线协调会话在问）：
- *   · false（现在，做法 a）：照部门走，限「客房」的券只抵部门是「客房」的房费；
- *   · true（做法 b，推荐）：限「客房」的券照旧抵全部房费（按价格表收的也算），新券另选各房间类型的部门。
+ * 限「客房」的券碰到按价格表收的房费（5e-1，部门是营业额项，不再是「客房」）怎么算——店主 2026-12-17 定「只抵客房房费」（JG33）：
+ *   · false（已定）：照部门走，限「客房」的券只抵部门是「客房」的房费；打开新房费计价后不再抵足浴包房、棋牌房等房费，
+ *     要抵的另建选了那个房间类型部门的新券；
+ *   · true：限「客房」的券抵全部房费（没选）。
  * 只改这一处（couponCategoryMatches 用它）
  */
 export const ROOM_COUPON_COVERS_PRICED_ROOMS = false;
