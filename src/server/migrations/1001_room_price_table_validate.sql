@@ -1,0 +1,33 @@
+-- yuzu:no-transaction
+-- 1000_room_price_table.sql 的外键与 CHECK 校验（新表是空的、新列旧行都是空或默认值，名称只放宽，校验很快）。
+-- 风险已知：旧行的名称都不超过 12 字、新列都是空或默认值，VALIDATE 不会失败。
+-- 回滚：docs/rollback/1001_room_price_table_validate.down.sql。
+
+ALTER TABLE room_groups VALIDATE CONSTRAINT room_groups_store_id_fkey;
+ALTER TABLE room_groups VALIDATE CONSTRAINT room_groups_created_by_fkey;
+ALTER TABLE room_groups VALIDATE CONSTRAINT room_groups_updated_by_fkey;
+ALTER TABLE room_groups VALIDATE CONSTRAINT room_groups_deleted_by_fkey;
+ALTER TABLE room_groups VALIDATE CONSTRAINT room_groups_name_check;
+ALTER TABLE room_groups VALIDATE CONSTRAINT room_groups_department_check;
+ALTER TABLE room_groups VALIDATE CONSTRAINT room_groups_text_check;
+ALTER TABLE room_groups VALIDATE CONSTRAINT room_groups_product_category_check;
+ALTER TABLE room_groups VALIDATE CONSTRAINT room_groups_numbers_check;
+ALTER TABLE room_groups VALIDATE CONSTRAINT room_groups_deleted_check;
+ALTER TABLE room_categories VALIDATE CONSTRAINT room_categories_group_id_fkey;
+ALTER TABLE room_categories VALIDATE CONSTRAINT room_categories_capacity_check;
+ALTER TABLE room_categories VALIDATE CONSTRAINT room_categories_name_check;
+ALTER TABLE room_category_fee_plans VALIDATE CONSTRAINT room_category_fee_plans_price_mode_check;
+ALTER TABLE room_category_fee_plans VALIDATE CONSTRAINT room_category_fee_plans_has_mode_check;
+ALTER TABLE room_category_fee_plans VALIDATE CONSTRAINT room_category_fee_plans_plan_price_check;
+ALTER TABLE room_category_fee_plans VALIDATE CONSTRAINT room_category_fee_plans_plan_time_check;
+ALTER TABLE room_category_fee_plans VALIDATE CONSTRAINT room_category_fee_plans_tiers_check;
+ALTER TABLE room_category_fee_plans VALIDATE CONSTRAINT room_category_fee_plans_revenue_item_check;
+ALTER TABLE room_category_fee_plans VALIDATE CONSTRAINT room_category_fee_plans_plan_shape_check;
+ALTER TABLE room_price_changes VALIDATE CONSTRAINT room_price_changes_store_id_fkey;
+ALTER TABLE room_price_changes VALIDATE CONSTRAINT room_price_changes_group_id_fkey;
+ALTER TABLE room_price_changes VALIDATE CONSTRAINT room_price_changes_category_id_fkey;
+ALTER TABLE room_price_changes VALIDATE CONSTRAINT room_price_changes_reverted_change_id_fkey;
+ALTER TABLE room_price_changes VALIDATE CONSTRAINT room_price_changes_created_by_fkey;
+ALTER TABLE room_price_changes VALIDATE CONSTRAINT room_price_changes_target_check;
+ALTER TABLE room_price_changes VALIDATE CONSTRAINT room_price_changes_action_check;
+ALTER TABLE room_price_changes VALIDATE CONSTRAINT room_price_changes_shape_check;
