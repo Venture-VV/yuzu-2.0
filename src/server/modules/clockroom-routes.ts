@@ -17,6 +17,7 @@ import { dispatchBatch } from './clockroom-batch';
 import { moveBefore, undoQueueMove } from './clockroom-queue';
 import { parseRollMode, shiftRoll, shiftRollView, signInAll } from './clockroom-roll';
 import { clockEvents } from './clockroom-events';
+import { technicianLookup } from './clockroom-board-extra';
 import { changeSessionItem } from './clockroom-change';
 import { extensionLine } from './clockroom-extend';
 import { setLeaveDays } from './technician-leave-return';
@@ -53,6 +54,11 @@ export function registerClockroomRoutes(app: FastifyInstance, deps: Deps) {
     if (can(req.actor, 'technician.dispatch') || can(req.actor, 'technician.announce')) return b;
     return can(req.actor, 'technician.pool') ? poolClockBoard(sql, b) : arrangeClockBoard(b);
   });
+
+  // 技师查询（技师板块第 1 批，F8）：今天的班、近 7 天出勤、资料；打码电话同名册，只给能维护名册或看技师电话的
+  app.get('/api/clockroom/technicians/:id/lookup', { preHandler: guard('technician.dispatch') }, async (req) =>
+    technicianLookup(sql, deps, parse(idParam, req.params).id, { phone: can(req.actor, 'technician.manage') || can(req.actor, 'technician.phone') }),
+  );
 
   app.get('/api/clockroom/events', { preHandler: guard('technician.dispatch') }, async (req) => {
     const { date } = parse(z.object({ date: z.string().regex(ISO_DATE, '日期格式应为 YYYY-MM-DD').optional() }), req.query ?? {});

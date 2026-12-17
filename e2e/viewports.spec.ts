@@ -167,6 +167,10 @@ test.describe('视口冒烟', () => {
     try {
       await page.goto('/crm/clockroom');
       await expect(page.getByTestId('clock-desk')).toBeVisible();
+      // 12-16 第 1 批起默认是「看板」页签（按工种分泳道），技师牌表格在「技师牌」页签
+      await expect(page.getByTestId('clock-board')).toBeVisible();
+      await expectFits(page);
+      await page.getByTestId('clock-tab-techs').click();
       await expect(page.getByTestId('clock-table')).toBeVisible();
       await expectFits(page);
       if (!isMobile) {

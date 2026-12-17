@@ -1300,11 +1300,16 @@ const PAGES: Record<PageKey, (page: Page) => Promise<void>> = {
     await expectOnScreen(page, ['dishes-bulk-all', 'dishes-bulk-on', 'dishes-bulk-off', 'dishes-bulk-clear']);
     await page.getByTestId('dishes-bulk-clear').click();
   },
-  // 8.1.16 钟房（合成的技师）；8.3.23 起原地址是新版钟房（旧版删了，QM9、QM10）：技师牌、上钟中、待上钟三个页签与底部输入框。
+  // 8.1.16 钟房（合成的技师）；8.3.23 起原地址是新版钟房（旧版删了，QM9、QM10）：看板（12-16 起默认）、技师牌、上钟中、待上钟页签与底部输入框。
   // 回测整改 P03：上钟播报移到了单独的页面（这台是主播报终端），最后看那一页；8.3.55 起是新版大屏的「上钟播报」那块屏（旧版删了，QM15），按键在底部一排
   clockroom: async (page) => {
     await page.evaluate((id) => localStorage.setItem('yuzu.clock.announcer.client', id), ANNOUNCER_CLIENT);
     await page.goto('/crm/clockroom');
+    // 12-16 第 1 批起默认是「看板」页签：提醒条、工种页签与泳道卡片；技师牌表格在「技师牌」页签
+    await expect(page.getByTestId('clock-board')).toContainText('欧阳晓晓');
+    await expectFits(page);
+    await expectOnScreen(page, ['clock-tabs', 'board-alerts', 'board-kinds', 'clock-input']);
+    await page.getByTestId('clock-tab-techs').click();
     await expect(page.getByTestId('clock-table')).toContainText('欧阳晓晓');
     await expectFits(page);
     await expectOnScreen(page, ['clock-tabs', 'clock-table', 'clock-input']);
