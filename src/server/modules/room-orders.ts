@@ -52,7 +52,7 @@ import { diningMenu } from './dining';
 import type { DiningMenu } from '@shared/dining';
 import { PostInput, postChargesTx } from './frontdesk/bills';
 import { hashRequest, runIdempotent } from './frontdesk/common';
-import { currentGuestOfSpace, isPartySpace, leftPartyRegSql } from './room-state';
+import { currentGuestOfSpace, leftRegsDrop, leftRegSql } from './room-state';
 
 type RoomRef = { spaceId: number } | { roomId: number };
 
@@ -139,14 +139,14 @@ async function guestOf(db: Db, ref: RoomRef): Promise<{ visitId: number; tagCode
   return stay ? { visitId: Number(stay.visitId), tagCode: stay.tagCode } : null;
 }
 
-/** 这间房里现在的几位客人（卡片上的单数与金额只算他们的）：空间是登记、钟、使用单上的全部在店来访（轰趴房里钟都下了的登记不算，leftPartyRegSql）；客房是在住的入住单 */
+/** 这间房里现在的几位客人（卡片上的单数与金额只算他们的）：空间是登记、钟、使用单上的全部在店来访（轰趴房、休息大厅的床位上钟都下了的登记不算，leftRegSql）；客房是在住的入住单 */
 async function currentVisitIds(db: Db, ref: RoomRef): Promise<number[]> {
-  const party = 'spaceId' in ref && (await isPartySpace(db, ref.spaceId));
+  const drop = 'spaceId' in ref && (await leftRegsDrop(db, ref.spaceId));
   const rows =
     'spaceId' in ref
       ? await db<{ visitId: number }[]>`
           SELECT g.visit_id FROM (
-            SELECT r.visit_id FROM room_registrations r WHERE r.space_id = ${ref.spaceId} AND r.status = 'open' ${party ? db`AND NOT ${leftPartyRegSql(db)}` : db``}
+            SELECT r.visit_id FROM room_registrations r WHERE r.space_id = ${ref.spaceId} AND r.status = 'open' ${drop ? db`AND NOT ${leftRegSql(db)}` : db``}
             UNION SELECT visit_id FROM technician_sessions WHERE space_id = ${ref.spaceId} AND status IN ('waiting', 'serving')
             UNION SELECT visit_id FROM space_usages WHERE space_id = ${ref.spaceId} AND status = 'open'
           ) g JOIN visits v ON v.id = g.visit_id WHERE v.status = 'open'`
