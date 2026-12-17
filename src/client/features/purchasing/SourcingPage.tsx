@@ -22,7 +22,7 @@ import { Money } from '../../components/Money';
 import { Dialog } from '../../components/Overlay';
 import { ReasonDialog } from '../../components/ReasonDialog';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, Card, Field, Input, MoneyInput, Notice, Select, Skeleton, Textarea } from '../../components/ui';
+import { Badge, Button, Card, Field, Input, KeepParens, MoneyInput, Notice, Select, Skeleton, Textarea } from '../../components/ui';
 import { MaterialPicker } from '../inventory/inputs';
 import { useMaterials, useSuppliers } from '../inventory/queries';
 import { PriceHistoryButton } from './PriceHistory';
@@ -909,7 +909,7 @@ function AwardDialog({ ev, quotes, open, onClose }: { ev: SourcingEvent; quotes:
             <label className={cn('flex cursor-pointer items-center gap-3 rounded-md border px-3 py-2 text-[13px]', quoteId === q.id ? 'border-pine bg-pine-tint/40' : 'border-line')}>
               <input type="radio" name="award-quote" className="accent-[var(--color-pine)]" checked={quoteId === q.id} onChange={() => setQuoteId(q.id)} data-testid={`award-quote-${q.id}`} />
               <span className="flex-1 font-semibold">
-                第 {q.rank} 名 · {q.supplier.name}
+                第 {q.rank} 名 · <KeepParens text={q.supplier.name} />
               </span>
               <span className="text-ink-3">{q.payTerms}</span>
               <Money cents={q.landedCents} className="font-bold" />

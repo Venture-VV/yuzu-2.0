@@ -2,7 +2,7 @@
  * 收银台结账流程（店主 2026-12-17，SY1、SY2、SY6、`docs/CASHIER_REVAMP.md` 第 21 节）：收款时要收银员看一眼的那一句写在结账区按钮正上方，
  * 不弹到屏幕顶上；⌥0「更多方式」就地问一句、加一笔。从 CashierDeskPage 拆出来（那个文件不超过 1500 行）。
  */
-import { useCallback, useEffect, useState, type SetStateAction } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type SetStateAction } from 'react';
 import { formatYuan } from '@shared/money';
 import { autoFocusField } from '../../lib/keysMode';
 import type { usePayRows } from '../frontdesk/payments';
@@ -31,6 +31,25 @@ export function usePayEntry(paying: boolean) {
 }
 
 /**
+ * 这一次收款的记号（同一组、同一次 F12）：等过网络、问过一句以后先对一下，退出了收款或换了一组就不再往收款里记
+ * （Codex #790 P1：原来接着记到正在收的那一单上，串单；同 CashierDeskPage 加别组手牌时的 teamKeyRef）。
+ * 用法：开头 const alive = scope()；每次 await 之后 if (!alive()) return
+ */
+export function usePayScope(paying: boolean, teamKey: string) {
+  const gen = useRef(0);
+  useLayoutEffect(() => {
+    gen.current += 1;
+  }, [paying, teamKey]);
+  return () => {
+    const at = gen.current;
+    return () => gen.current === at;
+  };
+}
+
+/** 问的时候已经退出收款或换了一单：这一笔不记，写明（写在正在收的那一单的按钮上方） */
+export const STALE_NOTE: PayNote = { tone: 'info', title: '刚才那一笔没记', body: '问的时候已经退出收款或换了一单；要记的回到那一单重新选' };
+
+/**
  * ⌥0「更多方式」（SY2）：底部那一排没有的团购券、券抵扣、优惠 / 免单、公司承担、其他。选了加一笔、展开中栏收款明细，
  * 光标落到这一笔上去填券码、原因、授权（原来在中栏那排按钮上，编号和底部那一排对不上）。外出收预付、团员结账不用这几种
  */
@@ -43,11 +62,14 @@ export function usePayMore(o: {
   askFor: (a: Omit<Ask, 'resolve'>) => Promise<string | null>;
   setShowRows: (x: boolean) => void;
   note: (n: PayNote) => void;
+  teamKey: string;
 }) {
   const ok = o.paying && !o.away && !o.leave;
+  const scope = usePayScope(o.paying, o.teamKey);
   const open = async () => {
     if (!ok) return;
     const { pay } = o;
+    const alive = scope();
     const opts = morePayOptions({ ready: o.due !== null, hasDiscount: pay.hasDiscount, hasStoreCoupon: pay.hasStoreCoupon, hasCountCard: pay.hasCountCard, storeCoupons: true });
     const m = await o.askFor({
       title: '更多方式',
@@ -56,6 +78,7 @@ export function usePayMore(o: {
     });
     const picked = opts.find((x) => x.method === m);
     if (!picked) return;
+    if (!alive()) return o.note(STALE_NOTE);
     if (picked.off) return o.note({ tone: 'error', title: `「${picked.label}」现在加不了`, body: picked.off });
     pay.addRow(picked.method);
     o.setShowRows(true);
