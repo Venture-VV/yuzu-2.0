@@ -63,12 +63,17 @@ function FeeLine({ room, now }: { room: Room; now: number }) {
   // 5e-2a（JG3、JG18）：按摩类房下钟后免费到点、前台还没点「还在」或「已走」——变红，右栏「待确认」里一键处理
   if (fee.pending) {
     return (
-      <p className="truncate text-[12.5px] font-semibold text-clay" data-testid="rc-fee" data-fee="pending">
-        待确认 · 客人还在吗
+      <p
+        className="truncate text-[12.5px] font-semibold text-clay"
+        data-testid="rc-fee"
+        data-fee="pending"
+        title={`待确认：下钟后免费到点，客人还在点「还在」、走了点「已走」${fee.status === 'running' ? `；到现在 ${formatYuan(fee.amount)}` : ''}`}
+      >
+        待确认
         {fee.freeUntil && (
           <span className="num">
             {' '}
-            · 免费到 {formatTime(fee.freeUntil)}（已过 <b>{elapsedText(fee.freeUntil, now)}</b>）
+            · 免费到 {formatTime(fee.freeUntil)}，过了 <b>{elapsedText(fee.freeUntil, now)}</b>
           </span>
         )}
         {fee.status === 'running' && <span className="num"> · {formatYuan(fee.amount)}</span>}

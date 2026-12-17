@@ -31,12 +31,11 @@ export const RoomFeeConfirmBox = memo(function RoomFeeConfirmBox({
       <ul className="mt-2 flex flex-col gap-1.5">
         {rooms.map((r) => (
           <li key={r.key} className="flex items-center gap-2" data-testid={`room-fee-confirm-${r.code}`}>
-            <button type="button" onClick={() => onOpen(r)} className="tap relative min-w-0 flex-1 truncate text-left text-[13px] font-bold text-ink underline underline-offset-2 hover:text-pine">
-              {roomName(r)}
+            <button type="button" onClick={() => onOpen(r)} className="tap relative flex min-w-0 flex-1 flex-col text-left">
+              <span className="truncate text-[13px] font-bold text-ink underline underline-offset-2 hover:text-pine">{roomName(r)}</span>
               {r.fee?.freeUntil && (
-                <span className="num font-normal text-ink-3">
-                  {' '}
-                  · 免费到 {formatTime(r.fee.freeUntil)}，已过 {elapsedText(r.fee.freeUntil, now)}
+                <span className="num truncate text-[12px] text-ink-3">
+                  免费到 {formatTime(r.fee.freeUntil)}，过了 {elapsedText(r.fee.freeUntil, now)}
                 </span>
               )}
             </button>
