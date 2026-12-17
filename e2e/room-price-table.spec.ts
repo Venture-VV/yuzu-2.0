@@ -1,0 +1,135 @@
+// 「房间 → 价格表」（店主 2026-12-16，docs/ROOM_PRICE_TABLE.md 第 3 节，5d-2）浏览器验收：
+// 新建一个房间类型（自编名字），页面上加一行按小时（起开 188/2 小时、之后 88、封顶 799/12 小时），表上照店里的写法显示；
+// 改房号先预览再确认（新建两间、放在演示库的第一层）；点房号开单间设置改显示名，房号旁带小点；
+// 试算 3 小时 15 分收 ¥364；改一行再从改动记录改回去。做完把这一行停用、删掉房间类型。
+// 账号：店主 linlan，密码 yuzu2026（仅独立演示库）。
+import { expect, test, type Page } from '@playwright/test';
+import type { RoomPriceTableView } from '../src/shared/room-groups';
+import type { SpaceLedger } from '../src/shared/spaces';
+import { passPortal } from './portal';
+
+async function login(page: Page) {
+  await page.goto('/login');
+  await page.fill('#username', 'linlan');
+  await page.fill('#password', 'yuzu2026');
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+  await passPortal(page);
+  await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible({ timeout: 30_000 });
+}
+
+async function call<T>(page: Page, method: 'get' | 'post' | 'put', url: string, data?: unknown): Promise<T> {
+  const res = await page.request[method](url, data === undefined ? undefined : { data });
+  expect(res.ok(), `${url} → ${res.status()} ${await res.text()}`).toBe(true);
+  return (await res.json()) as T;
+}
+
+test('价格表：加一行、改房号、单间设置、试算、改动记录改回去', async ({ page }, info) => {
+  test.skip(info.project.name !== '门店电脑', '会建一个房间类型（做完删掉），只在门店电脑尺寸跑一次');
+  await login(page);
+  const s = String(Date.now()).slice(-4);
+  const group = `E2E组${s}`;
+  const row = `E2E包房${s}`;
+  const codes = [`Q${s}1`, `Q${s}2`];
+  const ledger = await call<SpaceLedger>(page, 'get', '/api/admin/spaces');
+  const floor = ledger.floors.find((f) => f.active)!;
+  await page.goto('/admin/rooms/types');
+  const card = page.getByTestId('room-price-table-card');
+  await expect(card).toBeVisible();
+
+  // 新建房间类型
+  await card.getByTestId('rpt-group-new').click();
+  const gd = page.getByTestId('rpt-group-dialog');
+  await gd.getByTestId('rpt-group-name').fill(group);
+  await gd.getByTestId('rpt-group-biz').fill(`包${s}`);
+  await page.getByTestId('rpt-group-save').click();
+  await expect(gd).toHaveCount(0);
+  const section = card.getByTestId(`rpt-group-${group}`);
+  await expect(section).toBeVisible();
+
+  let categoryId = 0;
+  try {
+    // 加一行：按小时
+    await section.getByTestId(`rpt-row-new-${group}`).click();
+    const rd = page.getByTestId('rpt-row-dialog');
+    await rd.getByTestId('rpt-row-name').fill(row);
+    await rd.getByTestId('rpt-row-capacity').fill('4');
+    await rd.getByRole('radio', { name: '按小时', exact: true }).click();
+    await rd.getByTestId('rpt-plan-startPrice').fill('188');
+    await rd.getByTestId('rpt-plan-startHours').fill('2');
+    await rd.getByTestId('rpt-plan-hourPrice').fill('88');
+    await rd.getByTestId('rpt-plan-capPrice').fill('799');
+    await rd.getByTestId('rpt-plan-capHours').fill('12');
+    await page.getByTestId('rpt-row-save').click();
+    await expect(rd).toHaveCount(0);
+    const tr = section.getByTestId(`rpt-row-${row}`);
+    await expect(tr).toContainText('按小时');
+    await expect(tr).toContainText('188/2小时');
+    await expect(tr).toContainText('799/12H');
+    await expect(tr).toContainText('待补充');
+    categoryId = (await call<RoomPriceTableView>(page, 'get', '/api/admin/room-price-table')).groups.flatMap((g) => g.rows).find((r) => r.name === row)!.categoryId;
+
+    // 改房号：这一行还没有房，先选楼层；先看会改什么，再确认
+    await tr.getByTestId(`rpt-cell-${row}`).click();
+    const cd = page.getByTestId('rpt-cell-dialog');
+    await cd.getByTestId('rpt-cell-rooms').fill(codes.join('、'));
+    await cd.getByTestId('rpt-cell-floor').selectOption(String(floor.id));
+    await page.getByTestId('rpt-cell-preview-save').click();
+    await expect(cd.getByTestId('rpt-cell-plan')).toContainText(`新建：${codes.join('、')}`);
+    await page.getByTestId('rpt-cell-save').click();
+    await expect(cd).toHaveCount(0);
+    await expect(tr.getByTestId(`rpt-room-${codes[0]}`)).toBeVisible();
+
+    // 单间设置：改显示名，房号旁带小点
+    await tr.getByTestId(`rpt-room-${codes[0]}`).click();
+    const sd = page.getByTestId('rpt-space-dialog');
+    await sd.getByTestId('rpt-space-name').fill(`大包${s}`);
+    await page.getByTestId('rpt-space-save').click();
+    await expect(sd).toHaveCount(0);
+    await expect(tr.getByTestId(`rpt-room-${codes[0]}`)).toContainText(`大包${s}`);
+    await expect(tr.getByTestId(`rpt-room-${codes[0]}`).getByLabel('跟这一行不一样')).toBeVisible();
+
+    // 试算：3 小时 15 分 = 起开 188 + 之后 2 小时 176 = 364
+    await card.getByTestId('rpt-try').click();
+    const td = page.getByTestId('rpt-try-dialog');
+    await td.getByTestId('rpt-try-row').selectOption(String(categoryId));
+    await td.getByTestId('rpt-try-start').fill('2026-12-16T14:00');
+    await td.getByTestId('rpt-try-end').fill('2026-12-16T17:15');
+    await expect(td.getByTestId('rpt-try-amount')).toHaveText('¥364.00');
+    await page.keyboard.press('Escape');
+    await expect(td).toHaveCount(0);
+
+    // 改人数，再从这一行的改动记录改回去
+    await tr.getByTestId(`rpt-edit-${row}`).click();
+    await page.getByTestId('rpt-row-capacity').fill('6');
+    await page.getByTestId('rpt-row-save').click();
+    await expect(page.getByTestId('rpt-row-dialog')).toHaveCount(0);
+    await expect(tr.locator('td').nth(2)).toHaveText('6');
+    await tr.getByTestId(`rpt-history-${row}`).click();
+    const hd = page.getByTestId('rpt-changes-dialog');
+    const top = hd.locator('li[data-testid^="rpt-change-"]').first();
+    await expect(top).toContainText('人数');
+    // 改回去以后列表最上面多一条「改回去」：按编号盯住原来那一条
+    const last = hd.getByTestId((await top.getAttribute('data-testid'))!);
+    await last.getByRole('button', { name: '改回去' }).click();
+    await expect(last).toContainText('已改回', { timeout: 10_000 });
+    await page.keyboard.press('Escape');
+    await expect(tr.locator('td').nth(2)).toHaveText('4');
+  } finally {
+    // 收拾：停用这两间与这一行，删掉房间类型
+    const t = await call<RoomPriceTableView>(page, 'get', '/api/admin/room-price-table');
+    const r = t.groups.flatMap((g) => g.rows).find((x) => x.name === row);
+    if (r) {
+      if (r.rooms.length) {
+        const p = await call<{ version: number; disable: string[] }>(page, 'post', `/api/admin/room-price-table/rows/${r.categoryId}/rooms/preview`, { rooms: '' });
+        await call(page, 'put', `/api/admin/room-price-table/rows/${r.categoryId}/rooms`, { rooms: '', version: p.version, expect: { create: [], restore: [], move: [], disable: p.disable } });
+      }
+      const fresh = (await call<RoomPriceTableView>(page, 'get', '/api/admin/room-price-table')).groups.flatMap((g) => g.rows).find((x) => x.name === row)!;
+      await call(page, 'put', `/api/admin/room-categories/${r.categoryId}`, { name: row, source: fresh.source, businessTypes: [], sortOrder: 9999, active: false, version: fresh.version });
+      const cats = await call<{ categories: { id: number; version: number }[] }>(page, 'get', '/api/admin/room-categories');
+      const c = cats.categories.find((x) => x.id === r.categoryId);
+      if (c) await call(page, 'post', '/api/admin/room-categories/delete', { categories: [{ id: c.id, version: c.version }] });
+    }
+    const g = (await call<RoomPriceTableView>(page, 'get', '/api/admin/room-price-table')).groups.find((x) => x.name === group);
+    if (g) await call(page, 'post', `/api/admin/room-price-table/groups/${g.id}/delete`, { version: g.version });
+  }
+});
