@@ -246,9 +246,10 @@ test.describe('前端线 · 收银台（新版）', () => {
     await expect(page.getByTestId('checkout-start')).toBeEnabled();
     await expect(page.locator('[role="dialog"]')).toHaveCount(0);
 
-    // 结账中只有一种退出方式（需求方 2026-12-01）：Esc 按一次只提示，再按一次才放下这一组
+    // 结账中只有一种退出方式（需求方 2026-12-01）：Esc 按一次只提示，再按一次才放下这一组。提示就写在左栏「放下这组」按钮上（SY1），不弹到屏幕顶上
     await page.keyboard.press('Escape');
-    await expect(page.getByText('再按一次 Esc 放下这一组')).toBeVisible();
+    await expect(page.getByTestId('team-drop')).toHaveAttribute('data-armed', 'true');
+    await expect(page.getByTestId('team-drop')).toContainText('再按一次 Esc 放下这一组');
     await expect(page.getByTestId('bill-tag')).toHaveText(tag!.code);
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('bill-tag')).toHaveCount(0);
@@ -1070,14 +1071,22 @@ test.describe('前端线 · 收银台（新版）· 现金结账', () => {
       await expect(page.getByTestId('pay-go')).toContainText(`人民币现金 收 ${total}`);
 
       // 直接回车 = 收刚好：这一笔正好收齐，先出结清汇总（CX41）——马上再按回车不结清（连按几下不会结了账）
+      const dockH = (await dock.boundingBox())!.height;
       await page.keyboard.press('Enter');
       const summary = page.getByTestId('settle-summary');
       await expect(summary).toContainText('收齐了，核对一下再结清');
+      // 核对清单就地换掉收款方式那一排，结账区不变矮（SY1：上面三栏不跳）
+      expect((await dock.boundingBox())!.height).toBeGreaterThanOrEqual(dockH - 1);
       await expect(summary).toContainText(total);
       await expect(page.getByTestId('pay-go')).toContainText(`结清 ${total}`);
-      await page.keyboard.press('Enter');
+      // 核对清单就地换掉收款方式那一排（SY1）：核对时点不到、也看不到收款方式
+      await expect(page.getByTestId('pay-methods')).toHaveCount(0);
+      // 按住回车不放：刚出来时按下的不算，停够了以后自动连发的那几下也不算（SY1，原来停够 0.6 秒就被按住的回车结掉了）
+      await page.keyboard.down('Enter');
       // 刚出来的回车不算：等到停够了（data-ripe）也还没结
       await expect(summary).toHaveAttribute('data-ripe', 'true');
+      await page.keyboard.down('Enter'); // 还按着：这一下是连发（repeat）
+      await page.keyboard.up('Enter');
       await expect(page.getByTestId('checkout-done')).toHaveCount(0);
       // Esc 回去改收款：收款明细展开着、那一笔还在；再回车回到汇总
       await page.keyboard.press('Escape');
@@ -1655,10 +1664,13 @@ test.describe('前端线 · 收银台（新版）· 收款方式与 ⌥ 键（�
       await page.keyboard.press('Alt+Digit9');
       await expect(page.getByText('收款方式只有 7 种').first()).toBeVisible();
       await expect(pickedPay(page)).toContainText('POS机');
-      // ⌥0、⌥N：不打开全部功能、不去通知页
+      // ⌥0 是「更多方式」（SY2），就地在结账区里问；不打开全部功能。Esc 不加；⌥N 不去通知页
       await page.keyboard.press('Alt+Digit0');
-      await expect(page.getByText('正在收款：⌥0 先不打开全部功能').first()).toBeVisible();
+      await expect(page.getByTestId('checkout-area').getByTestId('ask-panel')).toContainText('更多方式');
       await expect(page.getByTestId('command-palette')).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('ask-panel')).toHaveCount(0);
+      await expect(pickedPay(page)).toContainText('POS机');
       await page.keyboard.press('Alt+KeyN');
       await expect(page.getByText('正在收款：⌥N 先不去系统通知').first()).toBeVisible();
       await expect(page).toHaveURL(new RegExp(NEW_URL));
@@ -2130,7 +2142,7 @@ test.describe('前端线 · 收银台（新版）· 收款方式与 ⌥ 键（�
     }
   });
 
-  test('审稿补的：「改这几笔」展开以后 ⌥数字 照明细按钮上写的加第几种（⌥1 微信、⌥3 现金），不改上面选着的收款方式、不跳页', async ({ page }) => {
+  test('收银台结账流程 SY2：「改这几笔」展开以后 ⌥数字 照旧是底部按钮上写的那一种，中栏不再有加方式的按钮；⌥0 是更多方式', async ({ page }) => {
     await page.route('**/api/pay/terminal/status', (route) => route.fulfill({ json: { mode: 'off', enabled: false } }));
     await login(page, 'xiaozhou');
     const prep = await preparePayKeys(page);
@@ -2140,28 +2152,41 @@ test.describe('前端线 · 收银台（新版）· 收款方式与 ⌥ 键（�
       await openTag(page, prep.tag);
       await page.keyboard.press('F12');
       await expect(pickedPay(page)).toContainText('人民币现金');
+      // 按钮上写的是 ⌥2，不是光秃秃的 2（光按数字是敲金额）
+      await expect(page.getByTestId('pay-methods').locator('[data-pay="cash"]')).toContainText('⌥2');
       await page.keyboard.type('1', { delay: HAND_DELAY });
       await page.keyboard.press('Enter');
-      await expect(page.getByTestId('pay-got')).toContainText('现金 ¥1.00');
+      // 分开收的一笔一行，照按的按钮叫；还差的写「还差」，按钮写「收剩下的」
+      await expect(page.getByTestId('pay-got-row')).toHaveCount(1);
+      await expect(page.getByTestId('pay-got')).toContainText('人民币现金 ¥1.00');
+      await expect(page.getByTestId('pay-go')).toContainText('人民币现金 收剩下的');
       await page.getByTestId('pay-got').getByRole('button', { name: '改这几笔' }).click();
       const extra = page.getByTestId('pay-extra');
       const rows = extra.locator('ul > li');
-      await expect(extra.getByTestId('pay-add-wechat')).toContainText('⌥1');
       await expect(rows).toHaveCount(1);
+      await expect(extra.getByTestId('pay-adders-off')).toBeVisible();
+      await expect(extra.locator('[data-paykey]')).toHaveCount(0);
 
-      await page.keyboard.press('Alt+Digit1');
-      await expect(rows).toHaveCount(2);
-      await expect(page.getByTestId('pay-got')).toContainText('微信');
-      await expect(rows.last().locator('input').first()).toBeFocused();
+      // ⌥1 选底部第一种（扫码支付，通道没开是灰的：只提示、不换），⌥4 选港元；中栏不加行
+      await page.keyboard.press('Alt+Digit4');
+      await expect(pickedPay(page)).toContainText('港元');
+      await expect(rows).toHaveCount(1);
+      await page.keyboard.press('Alt+Digit2');
       await expect(pickedPay(page)).toContainText('人民币现金');
-      // 焦点在明细的金额框里也一样
-      await page.keyboard.press('Alt+Digit3');
-      await expect(rows).toHaveCount(3);
-      await expect(pickedPay(page)).toContainText('人民币现金');
-      await expect(page.getByText('现在不能用，没有换')).toHaveCount(0);
+      await expect(rows).toHaveCount(1);
       await expect(page).toHaveURL(new RegExp(NEW_URL));
 
-      // 登记的现金 ¥1 要选「放弃登记」才退（前台体验 01）；另外两行没填金额，不算登记
+      // ⌥0：更多方式就地问（写在结账区里），选「其他」加一笔，光标落到这一笔上
+      await page.keyboard.press('Alt+Digit0');
+      const ask = page.getByTestId('checkout-area').getByTestId('ask-panel');
+      await expect(ask).toContainText('更多方式');
+      await expect(ask).toContainText('团购券');
+      await ask.getByRole('button', { name: /其他/ }).click();
+      await expect(rows).toHaveCount(2);
+      await expect(page.getByTestId('pay-note')).toContainText('加了一笔「其他」');
+      await expect(page).toHaveURL(new RegExp(NEW_URL));
+
+      // 登记的现金 ¥1 要选「放弃登记」才退（前台体验 01）；加的「其他」不是亲手收的钱，不算登记
       await dropHeldAndLeave(page, '现金 ¥1.00');
     } finally {
       await prep.cleanup();
@@ -2381,7 +2406,12 @@ test.describe('前端线 · 收银台（新版）· 刷卡', () => {
       await page.keyboard.press('Enter');
       await expect(page.getByTestId('pay-got')).toContainText('现金 ¥0.50');
       await page.getByText('改这几笔').first().click();
-      await page.getByTestId('pay-add-store_coupon').click();
+      // 券抵扣在「⌥0 更多方式」里（SY2：中栏不再有加方式的按钮）
+      await page.getByTestId('pay-more').click();
+      await page
+        .getByTestId('ask-panel')
+        .getByRole('button', { name: /券抵扣/ })
+        .click();
       const box = page.getByTestId('store-coupon-code');
       await box.click();
       await swipeCard(page, '123456789012', 8);

@@ -498,6 +498,7 @@ export function CashierDeskBill({
               {(showRows || (pay.rows.length > 0 && !pay.ok)) && (
                 <PaymentsSection
                   pay={pay}
+                  adders={false}
                   total={due}
                   members={p?.members ?? []}
                   canWallet={can('consume.create') && !backfill.state.active}

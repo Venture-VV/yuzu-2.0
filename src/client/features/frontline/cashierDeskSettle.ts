@@ -4,7 +4,10 @@
  * 汇总出来后停一下（SETTLE_PAUSE_MS）才认回车：原来回车从进收款一路连到结清，连按几下就结了账。
  */
 import { useEffect, useState, type RefObject } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import type { CheckoutDetail } from '@shared/checkout';
 import type { useToast } from '../../components/Toast';
+import { payKeys } from '../pay/ScanPay';
 
 export const SETTLE_PAUSE_MS = 600;
 
@@ -62,4 +65,19 @@ export async function confirmArrived(askFor: AskFor, toast: ReturnType<typeof us
   });
   if (r === 'yes') add();
   else toast({ tone: 'info', title: `${label} 这一笔没记`, body: '看到到账再按回车登记' });
+}
+
+/** 结清以后再刷新手牌（等小票那次核对停下来再刷，不去核对已经离店的手牌）；从 CashierDeskPage 搬来（那个文件不超过 1500 行） */
+export function useSettledRefresh(result: CheckoutDetail | null, refresh: (ids: number[]) => void) {
+  const qc = useQueryClient();
+  useEffect(() => {
+    if (result) {
+      refresh(result.bills.flatMap((b) => (b.visitId === null ? [] : [b.visitId])));
+      // 扫码收的钱这时已经入账，顶上「收了钱没入账」的提醒马上重取
+      void qc.invalidateQueries({ queryKey: payKeys.open });
+      // 「历史账单」与速查里的「今天结过几单」马上重取（不等 15 秒一次的定时刷新）
+      void qc.invalidateQueries({ queryKey: ['frontdesk', 'checkouts'] });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [result]);
 }

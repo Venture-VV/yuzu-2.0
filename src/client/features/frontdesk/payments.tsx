@@ -68,7 +68,18 @@ const walletCap = (m: PayMember) => Math.min(m.principalBalance + m.bonusBalance
 
 /** 能「补齐到应收」的一笔：金额能改（券、扫码到账、验过的券、优惠的金额不能随手改），补完以后大于 0 */
 const fillable = (r: PayRow, cents: number | null, remaining: number | null) =>
-  remaining !== null && remaining !== 0 && !['store_coupon', 'discount', 'company'].includes(r.method) && !r.payTx && !r.verification && !r.holdId && (cents ?? 0) + remaining > 0;
+  remaining !== null && remaining !== 0 && !['store_coupon', 'discount', 'company'].includes(r.method) && !r.payTx && !r.verification && !r.holdId && !r.collected && (cents ?? 0) + remaining > 0;
+
+/**
+ * 收银台（SY7）：在收款明细里改了底部记下的一笔。现金改少了、客人给的没写：原来收的就是客人给的，差额当找零
+ * （核对清单、完成页大字写「找零」，不会忘了退）；别的照改
+ */
+export function editedRow(r: PayRow, patch: Partial<PayRow>): Partial<PayRow> {
+  if (patch.method && patch.method !== r.method) return { ...patch, via: undefined };
+  if (patch.amount === undefined || r.method !== 'cash' || r.hkd || r.orig === undefined || r.tendered.trim()) return patch;
+  const next = parseYuan(patch.amount);
+  return next !== null && next < r.orig ? { ...patch, tendered: centsToInput(r.orig) } : patch;
+}
 
 export interface PayRow {
   id: number;
@@ -110,6 +121,21 @@ export interface PayRow {
    * 这一笔按这里的方式记收款，改了就成了凭空的「退现金、收微信」（Codex #309 P1）
    */
   deposit?: string;
+  /**
+   * 收银台（店主 2026-12-17，SY3）：收这一笔时按的那个按钮（人民币现金、POS机、第三方支付、会员卡……），结账区的分笔清单、核对清单照它叫；
+   * 只在页面上用，不发给服务端（payments() 照字段一个个拼）。在收款明细里换了收款方式就不再算数
+   */
+  via?: string;
+  /**
+   * 收银台（SY7）：在底部记这一笔时的金额（分）。后来在收款明细里改了的，结账区写「原 ¥x → ¥y」；
+   * 现金改少了，原来收的记成客人给的（差额当找零，不会忘了退）。只在页面上用，不发给服务端
+   */
+  orig?: number;
+  /**
+   * 收银台（SY7）：钱已经在机器上收到了（POS 刷了卡、收款机上到账了，记的时候输过单号）。金额锁住：
+   * 要改先在机器上撤销、删掉这一笔重收，不能光改数字（改了账和实际收的就对不上）。只在页面上用
+   */
+  collected?: boolean;
 }
 
 /**
@@ -381,7 +407,7 @@ export function usePayRows(opts: {
     });
   /** 带好内容的一笔（8.0.21：预付的渠道订单默认带一行团购券） */
   const addPreset = (method: CheckoutMethod, amount: number, patch: Partial<PayRow>) => setRows((list) => [...list, { ...newRow(method, amount), ...patch }]);
-  const update = (id: number, patch: Partial<PayRow>) => edit(() => setRows((list) => list.map((r) => (r.id === id ? { ...r, ...patch } : r))));
+  const update = (id: number, patch: Partial<PayRow>) => edit(() => setRows((list) => list.map((r) => (r.id === id ? { ...r, ...editedRow(r, patch) } : r))));
   /** CX53：已扫码到账的不能删（只能「退回这笔」，退了以后用 dropRefunded 去掉） */
   const remove = (id: number) => edit(() => setRows((list) => list.filter((x) => x.id !== id || !!x.payTx)));
   const dropRefunded = (id: number) => edit(() => setRows((list) => list.filter((x) => x.id !== id)));
@@ -488,6 +514,7 @@ export function PaymentsSection({
   authorize,
   coupons,
   scanScope,
+  adders = true,
 }: {
   pay: ReturnType<typeof usePayRows>;
   total: number | null;
@@ -501,6 +528,11 @@ export function PaymentsSection({
   authorize: (amount: number, reason: string) => { request: DiscountGrantRequest; lines: string[] };
   /** 结账用券（v0.7.20）；不传时不显示「券抵扣」 */
   coupons?: CouponSource;
+  /**
+   * 上面那排加收款方式的按钮（带 ⌥1–⌥9）。收银台不要（店主 2026-12-17，SY2）：收款方式只在底部结账区选（⌥ 数字同一套），
+   * 这里只改已经记下的几笔；桌台结账照旧
+   */
+  adders?: boolean;
 }) {
   /** 挂账（8.0.7）：有「挂账」权限、应收与挂账模块开着、有在用的协议单位时才显示 */
   const can = useCan();
@@ -520,6 +552,7 @@ export function PaymentsSection({
   // 数字键本身留给金额输入。点的是按钮本身，停用（例如应收还没取到）的按不动
   const section = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    if (!adders) return;
     const onKey = (e: KeyboardEvent) => {
       if (!e.altKey || e.ctrlKey || e.metaKey || composing(e) || !/^(Digit|Numpad)[1-9]$/.test(e.code)) return;
       const root = section.current;
@@ -536,12 +569,17 @@ export function PaymentsSection({
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, []);
+  }, [adders]);
   return (
     <div ref={section} className="rounded-lg border border-line bg-paper/50 p-3">
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="mr-1 text-[13px] font-bold text-ink-2">收款</span>
-        {methods.map((m, i) => (
+        {!adders && (
+          <span className="text-[12.5px] text-ink-3" data-testid="pay-adders-off">
+            在底部选收款方式（⌥ 数字同一套）；这里只改已经记下的几笔
+          </span>
+        )}
+        {(adders ? methods : []).map((m, i) => (
           <Button
             key={m}
             size="sm"
@@ -571,7 +609,9 @@ export function PaymentsSection({
             ? '正在取应收合计，取到后才能选收款方式。'
             : total === 0
               ? '应收为 0（例如儿童免票），不用登记收款，直接确认结清。'
-              : '点上面的收款方式添加一笔，金额默认为还差的部分；可组合多种方式。'}
+              : adders
+                ? '点上面的收款方式添加一笔，金额默认为还差的部分；可组合多种方式。'
+                : '还没记收款：在底部选收款方式、回车记一笔；分开收就先敲这一笔的金额。'}
         </p>
       ) : (
         <ul className="mt-3 space-y-2">
@@ -741,8 +781,9 @@ function PayRowEditor({
           <MoneyInput
             value={row.amount}
             onChange={(e) => onChange({ amount: e.target.value })}
-            // 券抵扣的金额由服务端按此刻的明细算好，不能改；扫码到账、验过券的金额也不能改
-            disabled={locked || row.method === 'store_coupon' || !!row.payTx || !!row.verification || !!row.adjustmentId || !!row.holdId}
+            // 券抵扣的金额由服务端按此刻的明细算好，不能改；扫码到账、验过券的金额也不能改；收银台在 POS、收款机上已经收到的也不能改（SY7）
+            disabled={locked || row.method === 'store_coupon' || !!row.payTx || !!row.verification || !!row.adjustmentId || !!row.holdId || !!row.collected}
+            title={row.collected ? `已经在${row.via ?? '机器'}上收了：要改金额先在机器上撤销，再删掉这一笔重收` : undefined}
             aria-label={`${CHECKOUT_METHOD_LABELS[row.method]}金额`}
             className="h-10"
           />
@@ -1085,6 +1126,11 @@ function PayRowEditor({
           </div>
         ))}
       {problem && <p className="mt-1.5 text-[12.5px] font-semibold text-clay">{problem}</p>}
+      {row.collected && (
+        <p className="mt-1.5 text-[12.5px] text-ink-3" data-testid="pay-row-collected">
+          已经在{row.via ?? '机器'}上收了，金额不能改：要改先在机器上撤销，再删掉这一笔重收
+        </p>
+      )}
     </li>
   );
 }

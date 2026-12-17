@@ -30,7 +30,7 @@ import { isTypingTarget } from '../../lib/utils';
 import { Money } from '../../components/Money';
 import { useToast } from '../../components/Toast';
 import { useCashierTopUp } from './cashierDeskTopUp';
-import { loadPending, payKeys, usePayTerminalStatus } from '../pay/ScanPay';
+import { loadPending, usePayTerminalStatus } from '../pay/ScanPay';
 import { useShiftReady } from '../shift/ShiftGate';
 import { backfillBody, backfillSummary, useBackfill } from '../frontdesk/backfill';
 import { openPrebill } from '../frontdesk/hotkeys';
@@ -57,7 +57,7 @@ import { addPlan, leavePayRows, leaveStayBlock, useLeaveView, useLeftTeamGroups,
 import { confirmMerge, useBackfillGuard } from './cashierDeskBackfill';
 import { useCmdSearch, useQuickbar } from './cashierDeskQuickbar';
 import { deskStatus } from './CashierDeskStatus';
-import { confirmArrived, useSettleAuto, useSettleReview } from './cashierDeskSettle';
+import { confirmArrived, useSettleAuto, useSettledRefresh, useSettleReview } from './cashierDeskSettle';
 import { useTicketDowngrade } from './cashierDeskTicket';
 import { useCashierMember, useServerPayBy } from './cashierDeskMember';
 import { usePayByLeave } from './cashierDeskPayByLeave';
@@ -71,6 +71,7 @@ import { CashierDeskAwayRecords } from './CashierDeskAwayList';
 import { deskSearchHandlers } from './cashierDeskSearch';
 import { payEscOf, usePayHeld } from './cashierDeskHeld';
 import { autoFocusField } from '../../lib/keysMode';
+import { usePayEntry, usePayMore, walletShortNote } from './cashierDeskPayNote';
 
 export function CashierDeskPage() {
   const session = useSession();
@@ -139,8 +140,7 @@ export function CashierDeskPage() {
   const ticketTypes = useTicketTypes();
   const [unstartedOk, setUnstartedOk] = useState('');
   /** 收款（照 demo，在底部结账区一步步收）：选中的方式（null = 默认：能用的第一种）、输入框里敲的金额 / 付款码 / 参考号、等扫码或等 POS 的那一步 */
-  const [payM, setPayM] = useState<number | null>(null);
-  const [payText, setPayText] = useState('');
+  const { payM, setPayM, payText, setPayText, payNote, setPayNote } = usePayEntry(paying); // payNote = 按钮上方那一句（SY1，cashierDeskPayNote.ts）
   const [payStep, setPayStep] = useState<null | PayStep>(null);
   const [showRows, setShowRows] = useState(false);
   const [bigOk, setBigOk] = useState('');
@@ -423,17 +423,7 @@ export function CashierDeskPage() {
     setPayText('');
     inputRef.current?.blur();
   };
-  // 结清以后再刷新手牌（等小票那次核对停下来再刷，不去核对已经离店的手牌）
-  useEffect(() => {
-    if (result) {
-      refresh(result.bills.flatMap((b) => (b.visitId === null ? [] : [b.visitId])));
-      // 扫码收的钱这时已经入账，顶上「收了钱没入账」的提醒马上重取
-      void qc.invalidateQueries({ queryKey: payKeys.open });
-      // 「历史账单」与速查里的「今天结过几单」马上重取（不等 15 秒一次的定时刷新）
-      void qc.invalidateQueries({ queryKey: ['frontdesk', 'checkouts'] });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [result]);
+  useSettledRefresh(result, refresh); // 结清以后再刷新手牌、扫码入账提醒、历史账单（cashierDeskSettle.ts）
   /** 下一位（I06）：同组还有没结的就接着结它们（默认全勾），整组结完才回到敲牌号；to = 点了左栏的哪一张 */
   const nextGuest = (to?: number) => {
     const next = to ?? remaining[0]?.visitId ?? null;
@@ -679,10 +669,13 @@ export function CashierDeskPage() {
   // 收款中按 Esc：结清汇总 / 等扫码 / 离开收款；还有亲手登记的钱先问一句、不丢（前台体验 01，cashierDeskHeld.tsx）
   const payEsc = payEscOf({ op, settle, setShowRows, payStep, setPayStep, scanWaiting, scan, autoSubmit, setPayText, pay, payRemain, leavePay, setPaying, inputRef, askFor, toast });
   // 通道变成没开时退回能用的收款方式（换走了扫码支付的，第一次回车先确认：payHold）；收款时 ⌥数字 选第几种收款方式、不跳页（cashierDeskActions.ts）
-  const { payHold } = useCashierDeskPayKeys({ paying, methods: payMs, payM, setPayM, payStep, setPayStep, setPayText, scanOn, scanWaiting, busy: op.busy, locked: op.locked, ask, askPick, toast });
+  const more = usePayMore({ paying, away: !!awayPlan, leave: !!leavePlan, due, pay, askFor, setShowRows, note: setPayNote }); // ⌥0 更多方式（SY2）
+  const keyArgs = { paying, methods: payMs, payM, setPayM, payStep, setPayStep, setPayText, scanOn, scanWaiting, busy: op.busy, locked: op.locked, ask, askPick, toast };
+  const { payHold } = useCashierDeskPayKeys({ ...keyArgs, note: setPayNote, reviewing: settle.reviewing, onMore: more.onKey }); // 提示写在按钮上方；核对时不换方式；⌥0 更多方式
   const arrived = (label: string, amount: number, add: () => void) => void confirmArrived(askFor, toast, label, formatYuan(amount), add); // CX48，cashierDeskSettle.ts
   const payGo = () => {
     if (!paying || op.locked) return;
+    setPayNote(null);
     if (!shiftReady.ready) return toast({ tone: 'error', title: '还没开班', body: '在中间先开班，开完接着收' });
     if (payStep) {
       const code = payText.trim().replace(/\s/g, '');
@@ -703,7 +696,7 @@ export function CashierDeskPage() {
       // 参考号栏只放参考号本身（原来写成「星POS 123456」，收款明细的校验只认 4–20 位字母数字、当天查重也按原样比，带了名字就结不了账）
       const step = payStep;
       return arrived(step.label, step.amount, () => {
-        pay.addPreset(step.method ?? 'bank_card', step.amount, { ref: code.toUpperCase() });
+        pay.addPreset(step.method ?? 'bank_card', step.amount, { ref: code.toUpperCase(), via: step.label, orig: step.amount, collected: true });
         autoSubmit.current = step.amount >= payRemain;
         setPayStep(null);
         setPayText('');
@@ -718,7 +711,7 @@ export function CashierDeskPage() {
     const off = payMs.offOf(payMethod);
     if (off) return toast({ tone: 'error', title: `「${payMethod.label}」现在不能用`, body: off });
     if (m === 'cash') {
-      pay.addPreset('cash', payThis, payTyped !== null && payTyped > payRemain ? { tendered: centsToInput(payTyped) } : {});
+      pay.addPreset('cash', payThis, { via: payMethod.label, orig: payThis, ...(payTyped !== null && payTyped > payRemain ? { tendered: centsToInput(payTyped) } : {}) });
       autoSubmit.current = payThis >= payRemain;
     } else if (m === 'hkd') {
       if (payTyped === null) return toast({ tone: 'info', title: '先敲客人给的港元', body: '按后台的汇率折成人民币，多的找零' });
@@ -743,18 +736,21 @@ export function CashierDeskPage() {
       // I15：扣谁、扣多少（手输的金额、余额、当天额度取小）先算好；扣不了直接说原因，不插 ¥0 行、没会员的行
       const w = walletPick({ members: p.members, rows: pay.rows, rowCents: pay.rowCents, remaining: payRemain, typed: payTyped });
       if (w.kind === 'error') return toast({ tone: 'error', title: w.title, body: w.body });
-      pay.addPreset('wallet', w.amount, { member: w.member });
+      pay.addPreset('wallet', w.amount, { member: w.member, via: payMethod.label, orig: w.amount });
       autoSubmit.current = w.short <= 0;
       if (w.short > 0) {
-        setShowRows(true);
+        // SY6：会员卡不够写在结账区按钮正上方，旁边给「去充值」；不再展开中栏、不弹到屏幕顶上。剩下的默认换成扫码 / 现金，回车收剩下的
         const nextM = payMs.list.findIndex((x) => (x.id === 'scan' || x.id === 'cash') && !payMs.offOf(x));
+        setPayText('');
         if (nextM >= 0) setPayM(nextM);
-        toast({ tone: 'info', title: `会员卡先扣 ${formatYuan(w.amount)}，还差 ${formatYuan(w.short)}`, body: '请选择其他方式补齐或立即续充（中栏会员条上「去充值」）' });
+        return setPayNote(walletShortNote(w, payMs.list[nextM]?.label, topUp.allowed ? () => setRechargeId(w.member.id) : null));
       }
     } else {
-      pay.addPreset('on_account', payThis, {});
+      pay.addPreset('on_account', payThis, { via: payMethod.label, orig: payThis });
       setShowRows(true);
       autoSubmit.current = false;
+      setPayText('');
+      return setPayNote({ tone: 'info', title: `记了一笔挂账 ${formatYuan(payThis)}`, body: '在中间收款明细里选协议单位、填签单人，填好回车结清' });
     }
     setPayText('');
   };
@@ -874,6 +870,8 @@ export function CashierDeskPage() {
         }
         return;
       }
+      // 按住回车不放的连发不算（SY1：原来停够 0.6 秒，按住的那一下就把核对过的单结了）；读卡器、扫码枪的回车不是连发
+      if (e.key === 'Enter' && e.repeat) return void e.preventDefault();
       // 正在问一句：焦点不在输入框也照样管用
       if (ask) {
         if (e.target === inputRef.current) return;
@@ -927,10 +925,7 @@ export function CashierDeskPage() {
         else if (!typing && selectedId) {
           // 结账中只有这一种退出方式：Esc 按两次（或左栏的「放下这组」）
           if (dropArmed) dropGroup();
-          else {
-            setDropArmed(true);
-            toast({ tone: 'info', title: '再按一次 Esc 放下这一组', body: '这次不买单：滴过的手牌都清掉，账照旧挂在手牌上' });
-          }
+          else setDropArmed(true); // 按了一次：左栏「放下这组」按钮上就地写「再按一次 Esc 放下这一组」（SY1）
         } else if (lookup) setLookup(null);
         else if (riskOnly || away.sideOpen) away.closeSide();
         return;
@@ -1262,6 +1257,7 @@ export function CashierDeskPage() {
           cursor={cursor}
           now={now}
           onDrop={dropGroup}
+          dropArmed={dropArmed}
           checkAll={checkAll}
           remaining={result ? remaining : []}
           nextGuest={nextGuest}
@@ -1432,6 +1428,10 @@ export function CashierDeskPage() {
           leave={awayPlan ? null : leave}
           leaveDone={teamLeave.done ?? pbl.done}
           payBy={pbl}
+          asking={{ ask, askCur, askText, askDone }}
+          payNote={payNote}
+          onMore={more.ok ? () => void more.open() : null}
+          onCheck={() => void op.check().then((r) => r && finish(r))} // 结果待确认（CX47）：结账区就地查回，查到已结清直接到完成页
           away={awayPlan}
           awayDone={away.done}
           awayBusy={awayOp.busy}

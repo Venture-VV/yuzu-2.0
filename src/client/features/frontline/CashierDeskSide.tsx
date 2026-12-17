@@ -67,6 +67,7 @@ export function CashierDeskTeam({
   cursor,
   now,
   onDrop,
+  dropArmed = false,
   checkAll,
   remaining,
   nextGuest,
@@ -95,6 +96,8 @@ export function CashierDeskTeam({
   deposits: readonly TagDeposit[] | undefined;
   /** 放下这一组（这次不买单），和按两次 Esc 一样 */
   onDrop: () => void;
+  /** 按了一次 Esc：按钮上就地写「再按一次 Esc 放下这一组」（SY1，原来是屏幕顶上的提示） */
+  dropArmed?: boolean;
   /** 全选 / 全不选（I06） */
   checkAll: (on: boolean) => void;
   /** 结清以后同组还没结的手牌（I06）：有就留在同组，点一张接着结 */
@@ -329,11 +332,22 @@ export function CashierDeskTeam({
             type="button"
             onClick={onDrop}
             title="这次不买单：滴过的手牌都清掉，账照旧挂在手牌上"
-            className="tap relative ml-auto flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-line px-2.5 font-semibold whitespace-nowrap text-ink-2 hover:border-line-strong"
+            className={cn(
+              'tap relative ml-auto flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-2.5 font-semibold whitespace-nowrap',
+              dropArmed ? 'border-clay bg-clay-soft text-clay' : 'border-line text-ink-2 hover:border-line-strong',
+            )}
             data-testid="team-drop"
+            data-armed={dropArmed || undefined}
           >
-            放下这组 <Kbd>Esc</Kbd>
-            <Kbd>Esc</Kbd>
+            {dropArmed ? (
+              <span role="status">
+                再按一次 <Kbd>Esc</Kbd> 放下这一组
+              </span>
+            ) : (
+              <>
+                放下这组 <Kbd>Esc</Kbd> ×2
+              </>
+            )}
           </button>
         </div>
       )}

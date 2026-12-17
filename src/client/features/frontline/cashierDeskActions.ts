@@ -45,6 +45,7 @@ import {
   type DeferredPick,
   type Mate,
   type PayMethods,
+  type PayNote,
   type PayStep,
   type StagedReduce,
 } from './cashierDeskModel';
@@ -61,7 +62,6 @@ import { seedPresetsFor } from './cashierDeskPay';
 import { dueSplitText, reduceAuthLines, reduceLiveText, reducePreviewOf, type DueSplit } from './cashierDeskReduce';
 import { frontdeskPendingNow, type useFrontdeskOp } from '../frontdesk/pending';
 import { previewCovers, type useBoard, type useRefreshFrontdesk, type useTicketTypes } from '../frontdesk/queries';
-import { autoFocusField } from '../../lib/keysMode';
 
 type VisitOp = ReturnType<typeof useFrontdeskOp<VisitDetail>>;
 
@@ -1026,8 +1026,9 @@ export type CashierDeskScan = ReturnType<typeof useCashierDeskScan>;
  * ① 扫码通道没开时「扫码支付」不能选：已经选着、正在「等待扫码」时通道变成没开的，退回默认（能用的第一种），
  *    正在等的那一笔还没发出去的作废这一步（已经发出去、结果不确定或等客人输密码的照旧先查回，不丢）；
  *    收款中实际用的从扫码支付换成了别的（默认选着的也算），之后第一次回车只提示、不收（payHold）；通道没开的店没自己选过方式、空着回车（整单按默认收齐）也先确认一次；
- * ② 收款时 ⌥1–⌥9 选第几种收款方式（收款明细展开着时照明细按钮上写的加第几种）、⌥0 / ⌥N 只提示，都不跳页
+ * ② 收款时 ⌥1–⌥9 选第几种收款方式（只认底部那一排，收款明细展开着也一样：店主 2026-12-17，SY2）、⌥0 打开「更多方式」、⌥N 只提示，都不跳页
  *    （frontlineAltKeys.ts 排在全局快捷键前面拦）；不在收款时照全局的规矩。
+ * 「再按一次回车」这几句（payHold）写在结账区按钮正上方（note），不弹到屏幕顶上（SY1）
  */
 export function useCashierDeskPayKeys({
   paying,
@@ -1044,6 +1045,9 @@ export function useCashierDeskPayKeys({
   ask,
   askPick,
   toast,
+  note,
+  reviewing,
+  onMore,
 }: {
   paying: boolean;
   methods: PayMethods;
@@ -1059,6 +1063,12 @@ export function useCashierDeskPayKeys({
   ask: Ask | null;
   askPick: RefObject<DeferredPick | null>;
   toast: ReturnType<typeof useToast>;
+  /** 结账区按钮上方那一句（PayNote） */
+  note: (n: PayNote) => void;
+  /** 收齐了正在核对：⌥ 数字不换方式 */
+  reviewing: boolean;
+  /** ⌥0：更多方式（团购券、券抵扣、优惠、公司承担、其他） */
+  onMore: () => void;
 }) {
   const now = methods.list[methods.resolve(payM)]!;
   /**
@@ -1077,7 +1087,10 @@ export function useCashierDeskPayKeys({
       setPayText('');
     }
     if (r.confirm !== undefined) setConfirm(r.confirm);
-    if (r.toast) toast(r.toast);
+    if (r.toast) {
+      if (paying) note(r.toast);
+      else toast(r.toast);
+    }
     // 只跟着通道状态走；was 是上一次画的时候实际用的那一种（下面那个 effect 每次画完记一下）
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [methods.scanOff]);
@@ -1101,22 +1114,22 @@ export function useCashierDeskPayKeys({
     if (confirm && payM === null) {
       setConfirm(false);
       offOk.current = true;
-      toast({ tone: 'info', title: `确认用「${now.label}」收：再按一次回车`, body: '扫码通道刚变成没开，收款方式是自动换的；不是这种就 ⌥数字 或 ↑↓ 换一种' });
+      note({ tone: 'confirm', title: `确认用「${now.label}」收：再按一次回车`, body: '扫码通道刚变成没开，收款方式是自动换的；不是这种就 ⌥数字 或 ↑↓ 换一种' });
       return true;
     }
     if (payM === null && methods.loading) {
-      toast({ tone: 'info', title: '正在查扫码通道开没开，这一笔先没收', body: '稍等就好；急的话先 ⌥数字 或 ↑↓ 自己选一种再回车' });
+      note({ tone: 'info', title: '正在查扫码通道开没开，这一笔先没收', body: '稍等就好；急的话先 ⌥数字 或 ↑↓ 自己选一种再回车' });
       return true;
     }
     // 敲了金额的是收银员自己定的，不再问；只拦空着回车（= 整单按默认方式收齐）
     if (payM === null && methods.scanOff && !offOk.current && !text.trim()) {
       offOk.current = true;
-      toast({ tone: 'info', title: `确认用「${now.label}」收：再按一次回车`, body: `${methods.scanOff}。不是这种就 ⌥数字 或 ↑↓ 换一种` });
+      note({ tone: 'confirm', title: `确认用「${now.label}」收：再按一次回车`, body: `${methods.scanOff}。不是这种就 ⌥数字 或 ↑↓ 换一种` });
       return true;
     }
     if (now.id !== 'scan' && AUTH_CODE_PATTERN.test(text.trim().replace(/\s/g, ''))) {
       setPayText('');
-      toast({ tone: 'error', title: `这像是付款码，「${now.label}」没有收`, body: methods.scanOff ?? '要扫码收先选「扫码支付」再回车' });
+      note({ tone: 'error', title: `这像是付款码，「${now.label}」没有收`, body: methods.scanOff ?? '要扫码收先选「扫码支付」再回车' });
       return true;
     }
     return false;
@@ -1125,18 +1138,10 @@ export function useCashierDeskPayKeys({
   useFrontlineAltKeys((k) => {
     if (!paying) return false;
     askPick.current?.cancel();
-    // 收款明细（旧版 PaymentsSection）展开着：照它按钮上写的 ⌥数字 加第几种；它自己挂的 ⌥ 监听排在后面收不到，这里替它点
-    const btns = [...document.querySelectorAll<HTMLButtonElement>('[data-testid="pay-extra"] button[data-paykey]')];
-    const rows = btns.length ? btns.map((b) => ({ label: (b.textContent ?? '').replace(/⌥\d$/, '').trim(), disabled: b.disabled })) : null;
-    const r = payAltKey(k, { methods, payStep, busy, locked, asking: ask?.title ?? null, rows });
+    const r = payAltKey(k, { methods, payStep, busy, locked, asking: ask?.title ?? null, reviewing });
     if ('pick' in r) setPayM(r.pick);
-    else if ('row' in r) {
-      const b = btns[r.row]!;
-      const root = b.parentElement?.parentElement;
-      b.click();
-      // 新加的那一笔在列表最后：光标放到它的金额框（同 PaymentsSection）
-      requestAnimationFrame(() => autoFocusField(root?.querySelector<HTMLInputElement>('ul > li:last-child input')));
-    } else toast({ tone: 'info', title: r.text, body: r.body });
+    else if ('more' in r) onMore();
+    else note({ tone: 'info', title: r.text, body: r.body });
     return true;
   });
   return { payHold };

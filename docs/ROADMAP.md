@@ -591,6 +591,7 @@
 - **工作台自定义版式（店主 2026-12-16，主线会话，`docs/EMENU_STUDIO_1216.md` 第 6 节，决定 `PENDING_DECISIONS.md` WP7–WP12；2026-12-16 在 #384 占号，用 8.2.13 那一段剩下的号）**：
   - `706`（`706_emenu_grid_layout.sql`）：电子菜单的页 `emenu_pages.layout` 的约束读出当时的表达式，再 OR 上自定义版式编号的写法 `grid_几道_几张_排法_后缀`（与 `src/shared/emenu-grid.ts` 的 `EMENU_GRID_KEY_PATTERN` 一字不差），先 `NOT VALID`；列加注释。不加表、不改数据。回滚 `docs/rollback/706_emenu_grid_layout.down.sql`（先把用自定义版式的页换回 11 种、工作台删掉自定义版式并发布）。
   - `707`（`707_emenu_grid_layout_validate.sql`，`yuzu:no-transaction`）：`VALIDATE CONSTRAINT emenu_pages_layout_check`。回滚 `docs/rollback/707_emenu_grid_layout_validate.down.sql`。
+- **收银台结账流程：原地核对、一套收款方式（店主 2026-12-17，主线会话，设计见 `docs/CASHIER_REVAMP.md` 第 21 节，决定 `PENDING_DECISIONS.md` SY1–SY7）**：收钱从选方式到结清都在右下结账区，核对就地出现，收款方式只留底部一套、一个编号一个名字，按住回车的连发不算。分三批：① 只改收银台页面（不改接口、不加迁移）② 金额框、问一句、交易号、挂账都收进结账区，会员消费密码前移（等 SY4）③ 优惠、团购券、券只留一个入口（等 SY5）。
 
 ## 8. 店主决策（2026-10-29 已签认）
 
