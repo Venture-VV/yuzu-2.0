@@ -137,3 +137,34 @@ test('技师查询（F8）', async ({ step }) => {
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/clockroom/technicians/999999/lookup')).status).toBe(404);
   });
 });
+
+test('只有「项目安排」或「泡池」的看板不带第 1 批加的客人与钟数（Codex P1，PR #729）', async ({ step }) => {
+  const hire = async (username: string, position: string) => {
+    const r = await api(ctx.app, ctx.owner, 'POST', '/api/staff', { username, displayName: username, position, password: PASSWORD });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    await ctx.sql`UPDATE staff SET must_change_password = false WHERE username = ${username}`;
+    return login(ctx.app, username);
+  };
+  await step('钟房照常有候排、缺技师、轮次与上牌时刻', async () => {
+    const full = (await api(ctx.app, ctx.clerk, 'GET', '/api/clockroom')).body as Record<string, unknown> & Board;
+    expect(full).toHaveProperty('awaiting');
+    expect(full.shortage.length).toBeGreaterThan(0);
+    expect(full.technicians.find((t) => t.techNo === '21')).toMatchObject({ rounds: [expect.objectContaining({ callType: 'designated' })] });
+  });
+  await step('康美部（项目安排）与男宾部（泡池）：候排的手牌、房间、项目，缺技师，每人的轮次、上牌时刻、在牌上的分钟数都不给', async () => {
+    for (const [username, position] of [
+      ['acc_kangmei', 'kangmei.staff'],
+      ['acc_pool', 'male.staff'],
+    ] as const) {
+      const r = await api(ctx.app, await hire(username, position), 'GET', '/api/clockroom');
+      expect(r.status, `${position} ${JSON.stringify(r.body)}`).toBe(200);
+      expect(r.body, position).not.toHaveProperty('awaiting');
+      expect(r.body, position).not.toHaveProperty('shortage');
+      for (const t of r.body.technicians as Record<string, unknown>[]) {
+        expect(t, position).not.toHaveProperty('rounds');
+        expect(t, position).not.toHaveProperty('signedInAt');
+        expect(t, position).not.toHaveProperty('onBoardMinutes');
+      }
+    }
+  });
+});
