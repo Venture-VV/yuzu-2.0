@@ -260,7 +260,7 @@ CX52（多扫了自动原路退回）、CX54（没入账的扫码钱只能回原
   - 单独退：`POST /api/frontdesk/deposits/:id/refund` 带 `refundRef`（进请求摘要：原样重提拿回原结果，同一编号换参考号明确拒绝）；没带、格式不对回 `DEPOSIT_REFUND_REF`。经理授权（CX09）照旧。
   - 记在哪：押金上的 `refund_ref`（迁移 705，只在押着改成已退时写，之后不能改）、审计「退手牌押金」（`originalRoute`、`refundRef`）、日报「押金 / 预付退款」那一行（「原路退回，退款参考号 …」）。结账时多出、原路退回的也在这一类各列一行（#739）：「结账时多出的押金 / 预付（手牌 …）· 方式 金额（原路退回，退款参考号 …；结账单 …）」，金额取那次结账审计里的 `depositReturned`（按押金编号）；结账单后来反结账了照样列、写「已反结账」（钱已经退回去了，反结账也不把押金改回押着）。
   - 填过的记在本机（Codex 审查 5ca0996）：收银员照提示先在 POS 上退、再填参考号；几笔里后面一笔取消了（或「退给谁」、授权、密码取消了），这次没发出去、押金还押着。所以每填一笔就按押金编号记在本机（`localStorage` 的 `yuzu.cashier.originRefunds`，记 3 天，存不了退回页面内存），再问这一笔时写明「填过参考号 X（按多少退的），已经退过的不要再退，空着回车沿用」，免得在 POS 上再退一次。本机存储读出来照样按参考号格式核对，只当回车的默认值。
-  - 现金照旧当面退；扫码收款自动记的照旧自动原路退；储值照旧退回原卡。用例：`tests/deposit-refund-origin-dl3.test.ts`、`tests/deposit-refund-origin-unit.test.ts`。
+  - 现金照旧当面退；扫码收款自动记的照旧自动原路退；储值照旧退回原卡。用例：`tests/deposit-refund-origin-dl3.test.ts`、`tests/deposit-refund-origin-unit.test.ts`；浏览器里连着退几笔、中途取消、再结时回车沿用本机记下的参考号：`e2e/cashier-away-f2.spec.ts`（#739）。
 - 收银台、柚子结账弹窗的押金抵扣行带上押金编号（`depositNo`），服务端按它算每笔预付用掉多少、多出多少。
 
 ### 10.4 发票（CX14）

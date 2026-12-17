@@ -7,6 +7,7 @@
 //    结单打开手牌直接进收款，账单上写待处理。
 // ⑤ #537 验收（2026-12-14）的两个 P1：微信收的外出预付结账时自动抵、不要参考号；结完一单、下一张的核对还没回来就按 F12，
 //    不能按上一单的核对带出上一单的押金抵扣（拖住下一张的核对请求，去掉修复这一条会红）。
+// ⑥ DL3 连着原路退几笔、中途取消（#739）：这次不结、押金都还押着；再结时填过的那一笔写明填过、空着回车沿用（cashierDeskStay.ts 记在本机的参考号），没填的照常问。
 // 会收钱、改数据，只在门店电脑尺寸跑一次；自己发牌，用完都结掉，不留在店的牌给别的用例。数据库一半在 tests/away-prepay-aw3.test.ts。
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -401,5 +402,78 @@ test('#537 P1：微信收的外出预付结账时自动抵、不要收款参考�
     release();
     if ((await visitOf(page, va!.id)).status === 'open') await settle(page, [va!.id]);
     await settle(page, [vb!.id]);
+  }
+});
+
+test('DL3 连着原路退几笔、中途取消（#739）：这次不结、押金都还押着；再结时填过的那一笔写明填过、空着回车沿用，没填的照常问', async ({ page }, info) => {
+  test.skip(info.project.name !== '门店电脑', '会收钱、改数据：只在门店电脑尺寸跑一次');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await login(page);
+  await ensureShift(page);
+  const [tag] = await freeTags(page, 1);
+  expect(tag).toBeTruthy();
+  const [v] = await checkin(page, [tag!]);
+  const quote = (await (await page.request.get(`/api/frontdesk/visits/${v!.id}/prepay-quote`)).json()) as PrepayQuote;
+  // 手工登记的银行卡两笔：预付比应收多 ¥100（抵到应收为止，多的原路退），押金 ¥50（整笔原路退）——结账时问两个退款参考号
+  const collect = async (amount: number, kind: string, reason: string, ref: string) => {
+    const r = await page.request.post(`/api/frontdesk/visits/${v!.id}/deposits`, { data: { clientKey: randomUUID(), amount, method: 'bank_card', reason, kind, ref } });
+    expect(r.status(), await r.text()).toBe(200);
+  };
+  await collect(quote.currentDueCents + 10_000, 'current_bill_prepay', '预付当前消费', 'E2E739PAY1');
+  await collect(5_000, 'deposit', '外出留牌', 'E2E739PAY2');
+  const held = async () => ((await visitOf(page, v!.id)).deposits ?? []).filter((d) => d.status === 'held');
+  const deposits = await held();
+  expect(deposits).toHaveLength(2);
+  try {
+    await page.goto('/crm/cashier');
+    await expect(page.getByTestId('cashier-desk')).toBeVisible();
+    await open(page, tag!);
+    const ask = page.getByTestId('ask-panel');
+    const summary = page.getByTestId('settle-summary');
+    await page.keyboard.press('F12');
+    await expect(page.getByTestId('pay-dock')).toContainText('押金抵扣（银行卡）');
+    await page.getByTestId('cashier-search').focus();
+    await page.keyboard.press('Enter');
+    await expect(summary).toHaveAttribute('data-ripe', 'true');
+    await page.keyboard.press('Enter');
+
+    // 第一笔：照常问，填好（照提示先在 POS 上退了）
+    await expect(ask).toContainText('原路退回');
+    await expect(ask).not.toContainText('填过参考号');
+    const text = (await ask.textContent()) ?? '';
+    const first = deposits.find((d) => text.includes(d.depositNo));
+    expect(first, text).toBeTruthy();
+    const second = deposits.find((d) => d.depositNo !== first!.depositNo)!;
+    await page.keyboard.type('e2e739 rf01');
+    await page.keyboard.press('Enter');
+    // 第二笔问另一张；这里取消：这次不结，两笔都还押着，第一笔的参考号记在本机
+    await expect(ask).toContainText(second.depositNo);
+    await page.keyboard.press('Escape');
+    await expect(ask).toHaveCount(0);
+    await expect(page.getByTestId('pay-done')).toHaveCount(0);
+    expect((await held()).map((d) => d.depositNo).sort()).toEqual(deposits.map((d) => d.depositNo).sort());
+    const kept = JSON.parse((await page.evaluate(() => localStorage.getItem('yuzu.cashier.originRefunds'))) ?? '{}') as Record<string, { ref: string }>;
+    expect(kept[first!.depositNo]?.ref).toBe('E2E739RF01');
+    expect(kept[second.depositNo]).toBeUndefined();
+
+    // 再结：第一笔写明填过、按多少退的，空着回车沿用（不再让人在 POS 上退第二次）；第二笔没填过，照常问
+    await expect(summary).toHaveAttribute('data-ripe', 'true');
+    await page.keyboard.press('Enter');
+    await expect(ask).toContainText(first!.depositNo);
+    await expect(ask).toContainText('这一笔填过参考号 E2E739RF01');
+    await expect(ask).toContainText('空着回车沿用');
+    await page.keyboard.press('Enter');
+    await expect(ask).toContainText(second.depositNo);
+    await expect(ask).not.toContainText('填过参考号');
+    await page.keyboard.type('e2e739 rf02');
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('pay-done')).toBeVisible();
+    const done = await visitOf(page, v!.id);
+    expect(done.status).not.toBe('open');
+    const refOf = (no: string) => (done.deposits ?? []).find((d) => d.depositNo === no);
+    expect(refOf(first!.depositNo)).toMatchObject({ status: 'refunded', refundRef: 'E2E739RF01' });
+    expect(refOf(second.depositNo)).toMatchObject({ status: 'refunded', refundRef: 'E2E739RF02' });
+  } finally {
+    if ((await visitOf(page, v!.id)).status === 'open') await settle(page, [v!.id]);
   }
 });
