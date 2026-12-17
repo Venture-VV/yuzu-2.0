@@ -4,12 +4,13 @@
 //   · 一组 = 房间类型（纵向合并格，只有第一行有值，往下填）；一行 = 房型；同组重名按人数补成「X · 单人 / 双人」；
 //   · 金额一律整数分；房号用 、，, 空格分隔，末尾多余的分隔符不管，F301—F307 区间照房型台账的写法（与房间数量对不上时去掉尾号 4 正好对上就按这样算）；
 //   · 收法六种（按摩后计时、按小时、只卖套餐、客房、按人按小时、不收），写了「怎么收」照写的，没写照第 6.1 节自动认；
-//     输出字段与 5a 的 RoomPricePlan（@shared/room-price-plan）同名，5d 再合成一个类型；
+//     收费方案与 5a 同一个类型（@shared/room-price-plan 的 RoomPricePlanFull，5d 合成），读出来以后照 5a 的规矩再核对一遍；
 //   · 中文房号（台球01、斯诺克、二人电竞房）只给建议编号（JG14），中文留作显示名，调用方确认了才用；
 //   · 餐饮包房跳过（FJ29，在「餐饮」里配）；床位号「待补充」照读、标没填全。
 // 问题分两档：error（整份不写）、warn（标黄，照导）。
 
 import { parseYuan } from './money';
+import { DEFAULT_FREE_MINUTES, ROOM_PRICE_MODE_LABELS, ROOM_PRICE_MODES, roomPricePlanProblem, type RoomPriceMode, type RoomPricePlanFull, type RoomPriceTier } from './room-price-plan';
 import { DEPARTMENT_NAMES, type RoomDepartment } from './room-center-rules';
 import { parseDepartment } from './room-price-sheet';
 import { compressRooms, expandRoomList } from './room-types';
@@ -77,17 +78,7 @@ export function isRoomPriceTableHeader(cells: readonly string[]): boolean {
 
 // ───────────────────────────── 收法 ─────────────────────────────
 
-/** 六种收法（第 4 节）；与 5a RoomPricePlan.mode 同名 */
-export const ROOM_PRICE_MODES = ['massage', 'hourly', 'package', 'hotel', 'person', 'free'] as const;
-export type RoomPriceMode = (typeof ROOM_PRICE_MODES)[number];
-export const ROOM_PRICE_MODE_LABELS: Record<RoomPriceMode, string> = {
-  massage: '按摩后计时',
-  hourly: '按小时',
-  package: '只卖套餐',
-  hotel: '客房',
-  person: '按人按小时',
-  free: '不收',
-};
+// 六种收法（第 4 节）与一行的收费方案跟 5a 共用 @shared/room-price-plan 的类型（5d 合成一个）
 const MODE_WORDS: Record<string, RoomPriceMode> = {
   ...Object.fromEntries(ROOM_PRICE_MODES.map((m) => [ROOM_PRICE_MODE_LABELS[m], m])),
   按摩: 'massage',
@@ -106,39 +97,12 @@ export function parseRoomPriceMode(text: string): RoomPriceMode | null | undefin
   return MODE_WORDS[t];
 }
 
-/** 一档套餐：几小时多少钱（分） */
-export interface RoomPriceTier {
-  hours: number;
-  price: number;
-}
-
-/**
- * 一行的收法（与 5a `RoomPricePlan` 字段同名，金额都是分；这一种收法用不到的为 null / 空数组）。5d 再与 5a 合成一个类型。
- *   massage：freeMinutes、hourPrice、overnightPrice；hourly：startPrice/startHours、hourPrice、capPrice/capHours 或 overnightPrice；
- *   package：tiers；hotel：startPrice/startHours、hourPrice、overnightPrice；person：startPrice/startHours、hourPrice（都是每人）；free：都空
- */
-export interface RoomPriceTablePlan {
-  mode: RoomPriceMode;
-  freeMinutes: number | null;
-  hourPrice: number | null;
-  startPrice: number | null;
-  startHours: number | null;
-  capPrice: number | null;
-  capHours: number | null;
-  overnightPrice: number | null;
-  tiers: RoomPriceTier[];
-  /** 整点后几分钟内不加收；表里没有这一格，按收法给默认（按摩后计时、按小时、按人 10 分钟，客房 15 分钟），在「更多设置」里改 */
-  graceMinutes: number | null;
-}
-
-/** 按摩后计时下钟后默认免费几分钟（JG3） */
-export const DEFAULT_FREE_MINUTES = 30;
 /** 默认宽限：JG5 整点后 10 分钟不加收；JG7 客房超时 15 分钟宽限 */
 export const DEFAULT_GRACE_MINUTES: Record<RoomPriceMode, number | null> = { massage: 10, hourly: 10, package: null, hotel: 15, person: 10, free: null };
 /** 之后每小时比起开的每小时贵这么多倍以上标黄（JG24 斯诺克「起开 19、之后 59.9」） */
 export const HOUR_PRICE_WARN_RATIO = 2;
 
-const emptyPlan = (mode: RoomPriceMode): RoomPriceTablePlan => ({
+const emptyPlan = (mode: RoomPriceMode): RoomPricePlanFull => ({
   mode,
   freeMinutes: null,
   hourPrice: null,
@@ -236,7 +200,7 @@ export interface RoomPriceTableRow {
   incomplete: boolean;
   department: RoomDepartment | null;
   /** 收法认不出为 null（这一行有 error） */
-  plan: RoomPriceTablePlan | null;
+  plan: RoomPricePlanFull | null;
   /** 「怎么收」是写的（true）还是自动认的 */
   modeWritten: boolean;
   remark: string;
@@ -407,7 +371,7 @@ function parsePlan(
   cells: { start: string; hour: string; cap: string },
   written: RoomPriceMode | null,
   ctx: { group: string; remark: string },
-): { plan: RoomPriceTablePlan | null; errors: string[]; warns: string[] } {
+): { plan: RoomPricePlanFull | null; errors: string[]; warns: string[] } {
   const errors: string[] = [];
   const warns: string[] = [];
   const start = cells.start.trim();
@@ -517,6 +481,11 @@ function parsePlan(
   if ((mode === 'hourly' || mode === 'person') && plan.startPrice !== null && plan.startHours && plan.hourPrice !== null) {
     if (plan.hourPrice * plan.startHours > plan.startPrice * HOUR_PRICE_WARN_RATIO)
       warns.push(`之后每小时 ${fmtYuan(plan.hourPrice)} 比起开 ${fmtYuan(plan.startPrice)}/${plan.startHours}小时 贵很多，请核对是不是写反了`);
+  }
+  // 跟存库、试算同一套规矩再核对一遍（过夜价要比每小时贵、封顶要比起开贵……）
+  if (!errors.length) {
+    const problem = roomPricePlanProblem(plan);
+    if (problem) errors.push(problem);
   }
   return { plan: errors.length ? null : plan, errors, warns };
 }
@@ -733,7 +702,7 @@ export function suggestedRoomCodes(p: RoomPriceTableParse): Record<string, strin
 // ───────────────────────────── 收法 ↔ 三格 ─────────────────────────────
 
 /** 收法写回店里那三格（起开价、超时每小时 / 其他时段、过夜 / 封顶）；再读回来是同一个收法 */
-export function planCells(plan: RoomPriceTablePlan): { start: string; hour: string; cap: string } {
+export function planCells(plan: RoomPricePlanFull): { start: string; hour: string; cap: string } {
   const ph = (price: number | null, hours: number | null, suffix = '') => (price === null || hours === null ? '' : `${fmtYuan(price)}/${hours}小时${suffix}`);
   const money = (v: number | null) => (v === null ? '' : fmtYuan(v));
   switch (plan.mode) {
@@ -771,7 +740,7 @@ export interface RoomPriceTableSnapshotRow {
   name: string;
   capacity: number | null;
   rooms: RoomPriceTableSnapshotRoom[];
-  plan: RoomPriceTablePlan;
+  plan: RoomPricePlanFull;
   remark: string;
 }
 export interface RoomPriceTableSnapshotGroup {
@@ -989,7 +958,7 @@ export function snapshotOfTable(parsed: RoomPriceTableParse, codes: Readonly<Rec
     name: g.name,
     department: g.department,
     rows: g.rows
-      .filter((r): r is RoomPriceTableRow & { plan: RoomPriceTablePlan } => r.plan !== null)
+      .filter((r): r is RoomPriceTableRow & { plan: RoomPricePlanFull } => r.plan !== null)
       .map((r) => ({
         name: r.name,
         capacity: r.capacity,

@@ -8,7 +8,7 @@
 // 写法与现在的接口逐项核对（最后一组用例）。全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
-import { readdir, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createSql, type Sql } from '../src/server/db';
 import { hashRequest } from '../src/server/lib/idempotency';
@@ -16,7 +16,7 @@ import { nextDocNo } from '../src/server/lib/tx';
 import { migrate } from '../src/server/migrate';
 import { batchRowKey, bookingChecks } from '../src/server/modules/bookings';
 import { createStaff } from '../src/server/modules/staff';
-import { ALL_MIGRATIONS, api, login, migrationsFrom, oldSchema, PASSWORD, schemaBefore, setup, TEST_DB, type TestContext } from './helpers';
+import { ALL_MIGRATIONS, api, login, migrationNo, migrationsFrom, oldSchema, PASSWORD, schemaBefore, setup, TEST_DB, type TestContext } from './helpers';
 
 const MIGRATIONS = new URL('../src/server/migrations/', import.meta.url);
 const M740 = '740_booking_batch_overlap.sql';
@@ -228,7 +228,7 @@ describe('b）已经跑过 570 的库（8.2.5–8.2.17）', () => {
     nos.broken0 = b0!.bookingNo;
 
     // 升到 8.2.17：570–730 都跑过，740 还没有
-    const later = (await readdir(MIGRATIONS)).filter((f) => f.endsWith('.sql') && f >= '570' && f < '740').sort();
+    const later = ALL_MIGRATIONS.filter((f) => migrationNo(f) >= 570 && migrationNo(f) < 740);
     for (const f of later) {
       await sql.unsafe(await readFile(new URL(f, MIGRATIONS), 'utf8'));
       await sql`INSERT INTO schema_migrations (version) VALUES (${f})`;

@@ -1,0 +1,238 @@
+// 房间价格表 5d（店主 2026-12-16，docs/ROOM_PRICE_TABLE.md 第 2、3、6.3、7 节，JG1、JG2、JG16、JG21、JG27）：
+// 后台价格表一组 = 一个房间类型（组头，迁移 1000 的 room_groups），一行 = 一个房型（room_categories + 收费方案）。
+// 这里是页面与服务端共用的形状、默认值与核对；不动钱：新收法这一批只存、只试算，接计费是 5e 的事。
+import type { OpenAsk } from './room-fees';
+import type { RoomSource } from './room-center';
+import type { OrderSwitch } from './room-orders';
+import type { RoomDepartment } from './room-center-rules';
+import { ROOM_PRICE_MODE_LABELS, type RoomPriceMode, type RoomPricePlan, type RoomPricePlanFull } from './room-price-plan';
+
+/** 房间类型名最多 12 字（与房态页签一样）；房型名最多 24 字（同组重名补「· 单人 / 双人」，5b 的上限） */
+export const MAX_ROOM_GROUP_NAME = 12;
+export const MAX_ROOM_ROW_NAME = 24;
+export const MAX_BOARD_TAB = 12;
+export const MAX_ROW_REMARK = 200;
+export const MAX_REVENUE_ITEM = 12;
+export const MAX_ROW_CAPACITY = 999;
+/** 一起改一次最多几行；改动记录一页几条 */
+export const MAX_BATCH_ROWS = 200;
+export const ROOM_PRICE_CHANGES_PAGE = 50;
+
+/** 组头（房间类型）：板块、开房派不派技师、业态、房态页签、商品类目 */
+export interface RoomGroupHead {
+  name: string;
+  department: RoomDepartment | null;
+  dispatchTechnician: boolean;
+  /** 业态（spaces.business_type 的写法）；空 = 没设 */
+  businessType: string;
+  /** 房态上放在哪个页签；空 = 用组名，一个房间类型一个页签 */
+  boardTab: string;
+  /** 商品类目编码（FX-01……）；空 = 照第 6.3 节的默认（defaultProductCategory） */
+  productCategoryCode: string;
+}
+
+export interface RoomGroupView extends RoomGroupHead {
+  id: number;
+  sortOrder: number;
+  version: number;
+  /** 空着时照默认算出来的类目（页面上灰字显示）；不收钱的（休息大厅）为空：不进商品库 */
+  defaultProductCategoryCode: string;
+  rows: RoomPriceRowView[];
+}
+
+/** 一行的「更多设置」（第 3 节）：开房时问不问计费、做按摩开的房免不免房费、开瓶费、超人数拦不拦、点单开关、房费记哪项营业额；
+ *  整点后几分钟不加收在收费方案里（graceMinutes） */
+export interface RoomPriceMore {
+  openAsk: OpenAsk;
+  freeForService: boolean;
+  corkage: boolean;
+  capacityBlock: boolean;
+  /** 点单开关；null = 默认（水吧果吧开，餐饮只足浴房开） */
+  orderOutlets: OrderSwitch[] | null;
+  /** 房费记哪项营业额（JG21）；空 = 记在房间类型下 */
+  revenueItem: string;
+}
+
+export const DEFAULT_PRICE_MORE: RoomPriceMore = { openAsk: 'ask', freeForService: true, corkage: false, capacityBlock: false, orderOutlets: null, revenueItem: '' };
+
+export interface RoomPriceRoomView {
+  spaceId: number;
+  /** 房号（床位有床位号的是床位号） */
+  code: string;
+  /** 显示名（中文房号导入的：台球01）；跟房号一样的为空 */
+  displayName: string;
+  /** 有人在用（开着的房、未结的单、排着的钟）：不能移、不能停 */
+  inUse: boolean;
+  /** 点单开关的单间覆盖；null = 跟这一行 */
+  orderOutlets: OrderSwitch[] | null;
+}
+
+/** 价格表的一行（一个房型） */
+export interface RoomPriceRowView {
+  categoryId: number;
+  groupId: number | null;
+  name: string;
+  source: RoomSource;
+  capacity: number | null;
+  remark: string;
+  /** 房型的版本号（改名、人数、备注、更多设置都带上） */
+  version: number;
+  /** 价格表的收法；没设为 null（还在用旧的收费方式，见 legacyText） */
+  plan: RoomPricePlanFull | null;
+  /** 收费方案那一行的版本号；还没有那一行为 null */
+  planVersion: number | null;
+  more: RoomPriceMore;
+  /** 旧的收费方式（第 2 批，现在结账照它；5e 前不变）的一句话；没设为 null */
+  legacyText: string | null;
+  rooms: RoomPriceRoomView[];
+  updatedAt: string;
+  updatedByName: string | null;
+}
+
+export interface RoomPriceTableView {
+  groups: RoomGroupView[];
+  /** 还没归组的旧房型（第 4 批以前建的）：导入店里的表或在页面上归组 */
+  ungrouped: RoomPriceRowView[];
+}
+
+// ───────────────────────── 默认值 ─────────────────────────
+
+/** 收法 → 房间种类（房态中心按它分：技师房、开单即占用、客房、大厅）。新建的行照这个定，已有的行不改 */
+export function sourceOfMode(mode: RoomPriceMode): RoomSource {
+  switch (mode) {
+    case 'massage':
+      return 'service';
+    case 'hotel':
+      return 'hotel';
+    case 'free':
+      return 'hall';
+    default:
+      return 'party';
+  }
+}
+
+/** 康美房（按摩、泰式、中医理疗、SPA、头疗）与足浴包房 */
+const KANGMEI_GROUP = /按摩|泰式|中医|理疗|SPA|头疗|足浴|足疗/i;
+const TABLE_GROUP = /台球|斯诺克|乒乓|桌球|台位|娱乐区/;
+const OTHER_ROOM_GROUP = /棋牌|麻将|电竞|拼豆|桌游|K歌|KTV/i;
+
+/**
+ * 商品类目的默认（第 6.3 节，JG27）：康美房与足浴包房 FX-01、客房 FX-02、轰趴房 FX-03、棋牌房电竞房拼豆房 FX-99、
+ * 台位（台球、斯诺克、乒乓）YL-02；不收钱的（休息大厅）不进商品库，返回空。按组名认，认不出看收法（客房、套餐），再不行 FX-99
+ */
+export function defaultProductCategory(groupName: string, modes: readonly RoomPriceMode[] = []): string {
+  const name = groupName.normalize('NFKC');
+  if (modes.length > 0 && modes.every((m) => m === 'free')) return '';
+  if (/休息大厅|大厅/.test(name)) return '';
+  if (/客房/.test(name)) return 'FX-02';
+  if (/轰趴|派对/.test(name)) return 'FX-03';
+  if (TABLE_GROUP.test(name)) return 'YL-02';
+  if (KANGMEI_GROUP.test(name)) return 'FX-01';
+  if (OTHER_ROOM_GROUP.test(name)) return 'FX-99';
+  if (modes.includes('hotel')) return 'FX-02';
+  if (modes.includes('package')) return 'FX-03';
+  return 'FX-99';
+}
+
+/** 组头的默认（新建组、导入按名字认的时候用）：板块、派不派技师按组名猜，店里能改 */
+export function defaultGroupHead(name: string, modes: readonly RoomPriceMode[] = []): RoomGroupHead {
+  const n = name.normalize('NFKC');
+  const massage = /按摩|泰式|中医|理疗|SPA|头疗/i.test(n) || modes.includes('massage');
+  const kangmei = massage || /足浴|足疗|客房/.test(n);
+  return {
+    name: name.trim(),
+    department: kangmei ? 'kangmei' : TABLE_GROUP.test(n) || OTHER_ROOM_GROUP.test(n) || /轰趴|派对/.test(n) ? 'leisure' : null,
+    dispatchTechnician: massage,
+    businessType: '',
+    boardTab: '',
+    productCategoryCode: '',
+  };
+}
+
+/** 房态上实际放的页签：没写的用组名 */
+export const boardTabOf = (g: Pick<RoomGroupHead, 'name' | 'boardTab'>): string => g.boardTab || g.name;
+
+// ───────────────────────── 核对 ─────────────────────────
+
+const PRODUCT_CODE_RE = /^[A-Z]{2}-\d{2}(-\d{2})?$/;
+
+/** 组头哪里不对；没问题返回 null */
+export function roomGroupProblem(g: RoomGroupHead): string | null {
+  const name = g.name.trim();
+  if (!name) return '请填房间类型';
+  if (name.length > MAX_ROOM_GROUP_NAME) return `房间类型最多 ${MAX_ROOM_GROUP_NAME} 个字`;
+  if (g.boardTab.trim().length > MAX_BOARD_TAB) return `房态页签最多 ${MAX_BOARD_TAB} 个字`;
+  if (g.businessType.length > 8) return '业态最多 8 个字';
+  if (g.productCategoryCode && !PRODUCT_CODE_RE.test(g.productCategoryCode)) return '商品类目写类目编码，如 FX-01、YL-02';
+  if (g.productCategoryCode && !/^(FX|YL)-/.test(g.productCategoryCode)) return '房型的商品类目只能在「房间包厢」(FX) 或「休闲娱乐」(YL) 下面';
+  return null;
+}
+
+/** 一行的名称、人数、备注、营业额项哪里不对 */
+export function roomRowProblem(r: { name: string; capacity: number | null; remark: string; more: Pick<RoomPriceMore, 'revenueItem'> }): string | null {
+  const name = r.name.trim();
+  if (!name) return '请填房间名称';
+  if (name.length > MAX_ROOM_ROW_NAME) return `房间名称最多 ${MAX_ROOM_ROW_NAME} 个字`;
+  if (r.capacity !== null && (!Number.isInteger(r.capacity) || r.capacity < 1 || r.capacity > MAX_ROW_CAPACITY)) return `人数是 1–${MAX_ROW_CAPACITY} 的整数`;
+  if (r.remark.length > MAX_ROW_REMARK) return `备注最多 ${MAX_ROW_REMARK} 个字`;
+  if (r.more.revenueItem.trim().length > MAX_REVENUE_ITEM) return `营业额项最多 ${MAX_REVENUE_ITEM} 个字`;
+  return null;
+}
+
+// ───────────────────────── 改动记录 ─────────────────────────
+
+/** 改动记录里的格子（价格表的列名）；值都存成能比的样子（金额是分） */
+export const ROOM_PRICE_FIELDS = [
+  '房间名称',
+  '人数',
+  '备注',
+  '收费',
+  '开房时问不问计费',
+  '做按摩免房费',
+  '开瓶费',
+  '超人数拦住',
+  '点单开关',
+  '营业额项',
+  '房间类型',
+  '板块',
+  '派技师',
+  '业态',
+  '房态页签',
+  '商品类目',
+] as const;
+export type RoomPriceField = (typeof ROOM_PRICE_FIELDS)[number];
+export type RoomPriceValues = Partial<Record<RoomPriceField, unknown>>;
+
+export type RoomPriceChangeAction = 'create' | 'edit' | 'batch' | 'import' | 'revert' | 'delete';
+export interface RoomPriceChangeView {
+  id: number;
+  groupId: number | null;
+  categoryId: number | null;
+  /** 这一行 / 这一组现在的名字（删了的照旧写） */
+  target: string;
+  action: RoomPriceChangeAction;
+  fields: RoomPriceField[];
+  before: RoomPriceValues | null;
+  after: RoomPriceValues;
+  note: string;
+  revertedChangeId: number | null;
+  /** 这一条已经被改回去过 */
+  reverted: boolean;
+  createdAt: string;
+  createdByName: string | null;
+}
+
+const yuan = (c: number | null | undefined) => (c === null || c === undefined ? '' : `¥${c % 100 === 0 ? c / 100 : (c / 100).toFixed(2).replace(/0$/, '')}`);
+
+/** 收费方案一句话：「按小时 起开 ¥188/2 小时，之后每小时 ¥88，封顶 ¥799/12 小时」 */
+export function planText(p: RoomPricePlan | null): string {
+  if (!p) return '还没设';
+  const parts: string[] = [ROOM_PRICE_MODE_LABELS[p.mode]];
+  if (p.mode === 'massage') parts.push(`下钟后免费 ${p.freeMinutes ?? 30} 分钟`);
+  if (p.startPrice) parts.push(`${p.mode === 'hotel' ? '钟点' : '起开'} ${yuan(p.startPrice)}/${p.startHours} 小时${p.mode === 'person' ? '/人' : ''}`);
+  if (p.hourPrice) parts.push(`${p.mode === 'hotel' ? '超时' : '之后'}每小时 ${yuan(p.hourPrice)}${p.mode === 'person' ? '/人' : ''}`);
+  if (p.capPrice) parts.push(`封顶 ${yuan(p.capPrice)}/${p.capHours} 小时`);
+  if (p.overnightPrice) parts.push(`过夜 ${yuan(p.overnightPrice)}`);
+  if (p.tiers?.length) parts.push(p.tiers.map((t) => `${yuan(t.price)}/${t.hours} 小时`).join('、'));
+  return parts.join('，');
+}

@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { hashPassword } from '../src/server/auth/password';
 import { createSql, type Sql } from '../src/server/db';
 import { migrate } from '../src/server/migrate';
-import { oldSchema, PASSWORD, schemaWhere, TEST_DB } from './helpers';
+import { migrationNo, oldSchema, PASSWORD, schemaWhere, TEST_DB } from './helpers';
 
 /** 8.0.4 新加的迁移：8.0.3 的库里没有（090–093 在 8.0.3 之前已发布） */
 const NEW_IN_804 = ['088_member_tags_vip.sql', '089_coupon_campaigns.sql', '094_coupon_campaign_ops.sql', '095_sms_outbox_lease.sql'];
@@ -26,7 +26,7 @@ afterAll(async () => {
  * 由下面的 migrate 按顺序补上（8.0.7 的 `105` 改 8.0.4 建的表，原来把以后的迁移也算进 8.0.3 的库就建不起来）
  */
 async function schemaAt803() {
-  sql = await oldSchema(sql, '8.0.3', (s) => schemaWhere(s, (x) => !NEW_IN_804.includes(x) && x < '094_'));
+  sql = await oldSchema(sql, '8.0.3', (s) => schemaWhere(s, (x) => !NEW_IN_804.includes(x) && migrationNo(x) < 94));
 }
 
 const FIELDS = [

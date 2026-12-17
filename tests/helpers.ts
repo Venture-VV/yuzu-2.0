@@ -764,9 +764,24 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '995_seat_screen_validate.sql',
   '996_technician_extra_kinds.sql',
   '997_technician_extra_kinds_validate.sql',
+  '1000_room_price_table.sql',
+  '1001_room_price_table_validate.sql',
 ];
 
 /** 从 first（含）起到最后一个迁移：升级用例从某个版本的库升级时应该应用的迁移 */
+/**
+ * 某份迁移之前的（按编号数值排，与 migrate 的执行顺序一样）。迁移号到了四位（1000 起，FJ52 / JG23）以后，
+ * 不能再拿文件名比大小（'1000_…' < '193_…'）或 .sort() 排：一律从 ALL_MIGRATIONS 里取。
+ */
+/** 迁移文件名的编号（「193_x.sql」→ 193）；按数值比，不按文字比 */
+export const migrationNo = (file: string): number => Number(/^(\d+)_/.exec(file)?.[1] ?? NaN);
+
+export function migrationsBefore(first: string): string[] {
+  const i = ALL_MIGRATIONS.indexOf(first);
+  if (i < 0) throw new Error(`迁移清单里没有 ${first}`);
+  return ALL_MIGRATIONS.slice(0, i);
+}
+
 export function migrationsFrom(first: string): string[] {
   const i = ALL_MIGRATIONS.indexOf(first);
   if (i < 0) throw new Error(`迁移清单里没有 ${first}`);

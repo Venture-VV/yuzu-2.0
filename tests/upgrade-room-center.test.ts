@@ -2,12 +2,12 @@
 //   · idempotency_keys、op_fences 的类型约束在当时的基础上多了 space_state、space_dispatch；原来的类型（含 190 之前、别的分支加的）照旧能写；
 //   · 升级前写下的操作编号、作废登记照旧在；乱写的类型照旧拒绝；再跑一次迁移什么都不做。
 
-import { readdir, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createSql, type Sql } from '../src/server/db';
 import { migrate } from '../src/server/migrate';
-import { TEST_DB } from './helpers';
+import { migrationsBefore, TEST_DB } from './helpers';
 import { resetPublicSchema } from './test-db';
 
 const MIGRATIONS = new URL('../src/server/migrations/', import.meta.url);
@@ -25,7 +25,7 @@ afterAll(async () => {
 async function schemaBefore193() {
   await resetPublicSchema(sql);
   await sql`CREATE TABLE schema_migrations (version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`;
-  for (const f of (await readdir(MIGRATIONS)).filter((x) => x.endsWith('.sql') && x < MINE).sort()) {
+  for (const f of migrationsBefore(MINE)) {
     await sql.unsafe(await readFile(new URL(f, MIGRATIONS), 'utf8'));
     await sql`INSERT INTO schema_migrations (version) VALUES (${f})`;
   }

@@ -407,7 +407,8 @@ describe('校验', () => {
     [{ mode: 'hourly', hourPrice: 8800, startPrice: 79900, startHours: 2, capPrice: 79900, capHours: 12 }, '封顶价要比起开价贵'],
     [{ mode: 'hourly', hourPrice: 8800, capPrice: 8800, capHours: 12 }, '封顶价要比每小时贵'],
     [{ mode: 'hourly', hourPrice: 8800, graceMinutes: 60 }, '「整点后几分钟不加收」是 0–59 的整分钟'],
-    [{ mode: 'hourly', hourPrice: 8800, overnightPrice: 49900 }, '按小时的房不填「过夜价」'],
+    // 5d 合类型：按小时写纯数字的过夜价存得下（JG26），跟封顶只填一样
+    [{ mode: 'hourly', hourPrice: 8800, overnightPrice: 49900, capPrice: 79900, capHours: 12 }, '按小时的房封顶和过夜价只填一样'],
     [{ mode: 'package' }, '只卖套餐的房至少填一档套餐'],
     [
       {
@@ -437,10 +438,16 @@ describe('校验', () => {
     expect(roomPricePlanProblem(plan)).toBe(msg);
   });
 
+  it('5d 合类型：没填的格子写成 null、空套餐都算没填', () => {
+    expect(roomPricePlanProblem({ mode: 'free', tiers: [], hourPrice: null })).toBeNull();
+  });
+
   it('算价前也校验；时间线跟收法对不上、结束早于开始的报错', () => {
     const start = at('2026-12-16T14:00');
     expect(roomPriceQuote({ mode: 'hourly' }, { mode: 'hourly', startMs: start }, start + H, CLOCK)).toBe('按小时的房要填「之后每小时」');
     expect(roomPriceQuote({ mode: 'hourly', hourPrice: 8800 }, { mode: 'free' }, start, CLOCK)).toBe('这间房是按小时，时间线却是不收');
+    // 按小时带过夜价（JG26）：存得下、先不试算，等 5e 定怎么收
+    expect(roomPriceQuote({ mode: 'hourly', hourPrice: 8800, overnightPrice: 49900 }, { mode: 'hourly', startMs: start }, start + H, CLOCK)).toMatch(/先不试算/);
     expect(roomPriceQuote({ mode: 'hourly', hourPrice: 8800 }, { mode: 'hourly', startMs: start }, start - M, CLOCK)).toBe('结束的时刻不能早于开始');
     expect(roomPriceQuote({ mode: 'hourly', hourPrice: 8800 }, { mode: 'hourly', startMs: start }, start + 91 * 24 * H, CLOCK)).toBe('计费超过 90 天，核对开始的时刻');
     expect(roomPriceQuote({ mode: 'massage', hourPrice: 8800 }, { mode: 'massage', services: [], stillHereAt: [] }, start, CLOCK)).toBe('还没上过钟');

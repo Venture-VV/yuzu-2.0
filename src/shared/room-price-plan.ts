@@ -23,17 +23,51 @@ export const ROOM_PRICE_MODE_LABELS: Record<RoomPriceMode, string> = {
   free: '不收',
 };
 
+/** 一档套餐：几小时多少钱（分） */
+export interface RoomPriceTier {
+  hours: number;
+  price: number;
+}
+
+/**
+ * 一行的收费方案（5a 算价、5b 读表、5d 存库共用这一个类型；没填的格子可以不写，也可以是 null / 空数组）。
+ * 存库、读表出来的是 RoomPricePlanFull：每一格都在，没填的为 null、套餐为空数组。
+ */
 export interface RoomPricePlan {
   mode: RoomPriceMode;
-  freeMinutes?: number; // massage：最后一位技师下钟后免费几分钟（默认 30）
-  hourPrice?: number; // 分。massage/hourly 之后每小时；hotel 超时每小时；person 之后每人每小时
-  startPrice?: number; // 分。hourly 起开；hotel 钟点价；person 每人起开
-  startHours?: number; // hourly 起开管几小时；hotel 钟点几小时；person 起开几小时
-  capPrice?: number; // 分。hourly 封顶
-  capHours?: number; // hourly 封顶管几小时
-  overnightPrice?: number; // 分。massage 0 点后过夜价；hotel 过夜价
-  tiers?: { hours: number; price: number }[]; // package 套餐档（分）
-  graceMinutes?: number; // 整点后几分钟不加收（默认 10）；hotel 钟点超时宽限（默认 15）
+  freeMinutes?: number | null; // massage：最后一位技师下钟后免费几分钟（默认 30）
+  hourPrice?: number | null; // 分。massage/hourly 之后每小时；hotel 超时每小时；person 之后每人每小时
+  startPrice?: number | null; // 分。hourly 起开；hotel 钟点价；person 每人起开
+  startHours?: number | null; // hourly 起开管几小时；hotel 钟点几小时；person 起开几小时
+  capPrice?: number | null; // 分。hourly 封顶
+  capHours?: number | null; // hourly 封顶管几小时
+  overnightPrice?: number | null; // 分。massage 0 点后过夜价；hotel 过夜价；hourly 写纯数字的过夜价（JG26，怎么收 5e 定）
+  tiers?: RoomPriceTier[] | null; // package 套餐档（分）
+  graceMinutes?: number | null; // 整点后几分钟不加收（默认 10）；hotel 钟点超时宽限（默认 15）
+}
+
+/** 每一格都在的样子（存库、读表、导出用）：没填的为 null，套餐为空数组 */
+export type RoomPricePlanFull = { [K in keyof RoomPricePlan]-?: Exclude<RoomPricePlan[K], undefined> } & { tiers: RoomPriceTier[] };
+
+/** 补齐成每一格都在的样子；套餐按小时数从少到多 */
+export function fullPricePlan(plan: RoomPricePlan): RoomPricePlanFull {
+  return {
+    mode: plan.mode,
+    freeMinutes: plan.freeMinutes ?? null,
+    hourPrice: plan.hourPrice ?? null,
+    startPrice: plan.startPrice ?? null,
+    startHours: plan.startHours ?? null,
+    capPrice: plan.capPrice ?? null,
+    capHours: plan.capHours ?? null,
+    overnightPrice: plan.overnightPrice ?? null,
+    tiers: [...(plan.tiers ?? [])].map((t) => ({ hours: t.hours, price: t.price })).sort((a, b) => a.hours - b.hours),
+    graceMinutes: plan.graceMinutes ?? null,
+  };
+}
+
+/** 两份方案一样不一样（没填与 null 算一样） */
+export function samePricePlan(a: RoomPricePlan, b: RoomPricePlan): boolean {
+  return JSON.stringify(fullPricePlan(a)) === JSON.stringify(fullPricePlan(b));
 }
 
 /** 下钟后免费几分钟默认 30（JG3）；整点后不加收默认 10 分钟（JG5）；客房钟点超时宽限默认 15 分钟（JG7） */
@@ -69,14 +103,15 @@ const FIELD_LABELS: Record<PlanField, string> = {
 /** 每种收法能填的格子；别的格子填了报错（填错了收法多半是表看错了） */
 const FIELDS_BY_MODE: Record<RoomPriceMode, readonly PlanField[]> = {
   massage: ['freeMinutes', 'hourPrice', 'overnightPrice', 'graceMinutes'],
-  hourly: ['startPrice', 'startHours', 'hourPrice', 'capPrice', 'capHours', 'graceMinutes'],
+  hourly: ['startPrice', 'startHours', 'hourPrice', 'capPrice', 'capHours', 'overnightPrice', 'graceMinutes'],
   package: ['tiers', 'graceMinutes'],
   hotel: ['startPrice', 'startHours', 'hourPrice', 'overnightPrice', 'graceMinutes'],
   person: ['startPrice', 'startHours', 'hourPrice', 'graceMinutes'],
   free: [],
 };
 
-const isSet = (v: unknown) => v !== undefined && v !== null;
+/** 填了没有：null、没写、空的套餐都算没填 */
+const isSet = (v: unknown) => v !== undefined && v !== null && !(Array.isArray(v) && v.length === 0);
 const priceOk = (c: unknown): c is Cents => typeof c === 'number' && Number.isInteger(c) && c >= 1 && c <= MAX_ROOM_FEE;
 const intIn = (v: unknown, min: number, max: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
 const PRICE_RANGE = '要在 ¥0.01 到 ¥100,000 之间';
@@ -111,8 +146,10 @@ export function roomPricePlanProblem(plan: RoomPricePlan): string | null {
         pair('capPrice', 'capHours'),
         price('capPrice'),
         hours('capHours'),
+        price('overnightPrice'),
       );
       if (basic) return basic;
+      if (isSet(plan.capPrice) && isSet(plan.overnightPrice)) return '按小时的房封顶和过夜价只填一样';
       if (isSet(plan.capPrice)) {
         if (isSet(plan.startHours) && plan.capHours! <= plan.startHours!) return '封顶的小时数要比起开的多';
         if (isSet(plan.startPrice) && plan.capPrice! <= plan.startPrice!) return '封顶价要比起开价贵';
@@ -520,6 +557,8 @@ export function roomPriceQuote(plan: RoomPricePlan, timeline: RoomPriceTimeline,
     case 'massage':
       return massageQuote(plan, timeline, endMs, clock, opts.reservice ?? DEFAULT_RESERVICE_RULE);
     case 'hourly':
+      // 按小时写纯数字过夜价的（JG26）：存得下，过夜怎么收等 5e 接计费时定，先不试算，免得算出来的数跟以后收的不一样
+      if (isSet(plan.overnightPrice)) return '按小时的房带过夜价怎么收还没定（5e 接计费时定），先不试算';
       return hourlyQuote(plan, timeline.startMs, endMs);
     case 'package':
       return packageQuote(plan, timeline.startMs, timeline.tierHours, endMs);

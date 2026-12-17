@@ -250,6 +250,7 @@ import { registerDishCostRoutes } from './modules/dish-cost';
 import { registerRoomCenterRoutes } from './modules/room-center';
 import { registerRoomRecordRoutes } from './modules/room-records';
 import { registerRoomTreeRoutes } from './modules/room-tree';
+import { registerRoomPriceTableRoutes } from './modules/room-price-table';
 import { registerHotelLinkRoutes } from './modules/room-hotel-link';
 import { registerRoomPriceSheetRoutes } from './modules/room-price-sheet';
 import { registerTablePriceRoutes } from './modules/table-price-sheet';
@@ -730,6 +731,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerRoomCenterRoutes(app, deps);
   registerRoomRecordRoutes(app, deps);
   registerRoomTreeRoutes(app, deps);
+  registerRoomPriceTableRoutes(app, deps);
   registerHotelLinkRoutes(app, deps);
   registerRoomPriceSheetRoutes(app, deps);
   registerTablePriceRoutes(app, deps);

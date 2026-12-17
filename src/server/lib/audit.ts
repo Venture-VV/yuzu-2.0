@@ -600,6 +600,8 @@ export type AuditAction =
   | 'room_category'
   // 店主 2026-12-15 房间第 2 批：房型的收费方案（detail.before / after，docs/ROOM_BILLING_1215.md 第 3.2 节）
   | 'room_fee_plan'
+  // 店主 2026-12-16 房间价格表 5d：价格表的组头、行、一起改、改回去（detail.summary；明细在 room_price_changes）
+  | 'room_price_table'
   // 8.1.15 技师管理（docs/TECHNICIANS_V8115.md）：组别、班次、排班与临时调班、休假单（detail.action：申请、批准、驳回、撤回、销假）、主播报终端的接管与放下
   | 'technician_group'
   | 'technician_shift'
