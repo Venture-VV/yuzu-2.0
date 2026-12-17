@@ -207,4 +207,12 @@ test('点到：整班下班的记录写出那一刻打白板的人（第 3.5 节
     const view = (await api(ctx.app, ctx.clerk, 'GET', '/api/clockroom/shift-roll?mode=off')).body as { rolls: Roll[] };
     expect(view.rolls.find((x) => x.mode === 'off')!.whiteboard).toEqual(['31 号 技师31']);
   });
+  await step('看板带上钟房提醒设置；白板改成 5 小时后，4 小时的不再算白板', async () => {
+    const before = (await api(ctx.app, ctx.clerk, 'GET', '/api/clockroom')).body as { alerts: { whiteboardHours: number; acceptMinutes: number } };
+    expect(before.alerts).toMatchObject({ whiteboardHours: 3, acceptMinutes: 5 });
+    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/clockroom-alerts', { whiteboardHours: 5 })).status).toBe(200);
+    expect(((await api(ctx.app, ctx.clerk, 'GET', '/api/clockroom')).body as typeof before).alerts.whiteboardHours).toBe(5);
+    const view = (await api(ctx.app, ctx.clerk, 'GET', '/api/clockroom/shift-roll?mode=off')).body as { rolls: Roll[] };
+    expect(view.rolls.find((x) => x.mode === 'off')!.whiteboard).toEqual([]);
+  });
 });

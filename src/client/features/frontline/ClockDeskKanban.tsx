@@ -7,20 +7,8 @@
 import { useEffect, useRef } from 'react';
 import { minuteOfDay } from '@shared/business-date';
 import { techFilterOf, type BoardSession, type BoardTechnician, type ClockroomBoard } from '@shared/clockroom';
-import {
-  AWAY_WARN_MINUTES,
-  ENDING_SOON_MINUTES,
-  isWhiteboard,
-  kindName,
-  laneOf,
-  minutesUntil,
-  PREP_STAGE_LABELS,
-  prepLook,
-  roundsOf,
-  upcomingOf,
-  type BoardLane,
-  type PrepLook,
-} from '@shared/clockroom-board';
+import { DEFAULT_CLOCKROOM_ALERTS } from '@shared/clockroom-alerts';
+import { ENDING_SOON_MINUTES, isWhiteboard, kindName, laneOf, minutesUntil, PREP_STAGE_LABELS, prepLook, roundsOf, upcomingOf, type BoardLane, type PrepLook } from '@shared/clockroom-board';
 import { spaceLabel } from '@shared/spaces';
 import { useServerNow } from '../../lib/serverClock';
 import { cn, displayTimeZone, formatTime } from '../../lib/utils';
@@ -38,32 +26,36 @@ const BUSY_BLOCKED = new Set(['F2', 'F3', 'F6', 'F10']);
 
 /** 看板上要用的几样（钟房页、右栏共用）：每位的准备倒计时、钟单、白板、提醒条的计数 */
 export function boardFacts(board: ClockroomBoard, now: number) {
+  // 时限、白板、即将上班、暂离标橙照后台「钟房提醒」（第 3 批）；老服务端没给的按默认
+  const alerts = board.alerts ?? DEFAULT_CLOCKROOM_ALERTS;
   const serverMs = Date.parse(board.serverTime);
   const nowMinute = minuteOfDay(new Date(now), displayTimeZone());
   const sessionOf = (t: BoardTechnician): BoardSession | null => (t.busy ? (board.sessions.find((s) => s.id === t.busy!.sessionId) ?? null) : null);
   const prepOf = (t: BoardTechnician): PrepLook | null => {
     const s = sessionOf(t);
-    return s && t.busy?.status === 'waiting' ? prepLook(s, board.rules, now) : null;
+    return s && t.busy?.status === 'waiting' ? prepLook(s, board.rules, now, alerts) : null;
   };
-  const white = (t: BoardTechnician) => isWhiteboard(t, serverMs, now);
+  const white = (t: BoardTechnician) => isWhiteboard(t, serverMs, now, alerts.whiteboardHours);
   const listed = board.technicians.filter((t) => t.active && t.listed !== false);
   const preps = listed.map((t) => ({ t, p: prepOf(t) })).filter((x): x is { t: BoardTechnician; p: PrepLook } => x.p !== null);
   const shortage = board.shortage ?? [];
+  const upcoming = upcomingOf(listed, nowMinute, alerts.upcomingShiftMinutes);
   return {
+    alerts,
     serverMs,
     nowMinute,
     sessionOf,
     prepOf,
     white,
     preps,
-    upcoming: upcomingOf(listed, nowMinute),
+    upcoming,
     whites: listed.filter(white),
     counts: {
       short: shortage.reduce((n, s) => n + s.short, 0),
       accept: preps.filter((x) => x.p.stage === 'accept' && x.p.tone !== 'over').length,
       late: preps.filter((x) => x.p.tone === 'over').length,
       white: listed.filter(white).length,
-      upcoming: upcomingOf(listed, nowMinute).length,
+      upcoming: upcoming.length,
     } satisfies Record<BoardAlert, number>,
   };
 }
@@ -299,7 +291,7 @@ function TechCard({
     status = `${serve.over ? '超时' : ending ? '即将结束 · 剩' : '剩'} ${serve.timer.replace('+', '')}${room ? ` · ${room}` : ''}`;
     statusTone = serve.over ? 'text-clay font-semibold' : ending ? 'text-yuzu-deep font-semibold' : 'text-lake';
   } else if (f === 'rest') {
-    const long = awayMin !== null && awayMin > AWAY_WARN_MINUTES;
+    const long = awayMin !== null && awayMin > facts.alerts.awayWarnMinutes;
     tone = long ? 'border-ember/60 bg-paper-2' : 'border-line bg-paper-2';
     status = `暂离${t.away?.reason ? `（${t.away.reason}）` : ''}${awayMin !== null ? ` ${awayMin} 分钟` : ''}`;
     statusTone = long ? 'text-ember-deep font-semibold' : 'text-ink-3';

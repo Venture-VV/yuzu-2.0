@@ -258,7 +258,7 @@ function offCounts(rows: RollRow[], white: Set<number>): Count[] {
 export function RollDesk({ desk, board, now, onResolved }: { desk: ReturnType<typeof useRollDesk>; board: ClockroomBoard | undefined; now: number; onResolved: () => void }) {
   const techs = board?.technicians ?? [];
   const serverMs = board ? Date.parse(board.serverTime) : now;
-  const white = new Set(techs.filter((t) => isWhiteboard(t, serverMs, now)).map((t) => t.id));
+  const white = new Set(techs.filter((t) => isWhiteboard(t, serverMs, now, board?.alerts?.whiteboardHours)).map((t) => t.id));
   const signedAt = new Map(techs.map((t) => [t.id, t.signedInAt ?? null]));
   const start = desk.on.shift?.shift.startMinute;
   const lateOf = (r: RollRow) => {

@@ -3,7 +3,8 @@
 // 只读、不加表、不取锁；不引钟房模块（钟房引它）。
 
 import type { AwaitingOrder, BoardRound, BoardTechnician, KindShortage, PendingLine } from '@shared/clockroom';
-import { boardTimesOf, lateMinutesOf, shortageByKind, WHITEBOARD_HOURS, type TechLookup, type TechLookupClock, type TechLookupDay } from '@shared/clockroom-board';
+import { boardTimesOf, lateMinutesOf, shortageByKind, type TechLookup, type TechLookupClock, type TechLookupDay } from '@shared/clockroom-board';
+import { normalizeClockroomAlerts, type ClockroomAlerts } from '@shared/clockroom-alerts';
 import { minuteOfDay } from '@shared/business-date';
 import { shiftDate } from '@shared/labels';
 import { maskPhone } from '@shared/mask';
@@ -13,6 +14,7 @@ import type { Db } from '../db';
 import type { Deps } from '../lib/context';
 import { notFound } from '../lib/errors';
 import { currentStoreId } from '../lib/store-context';
+import { settingRow } from '../lib/store-settings';
 import { businessDate } from './frontdesk';
 import { loadPricedItems } from './pricing';
 import { approvedLeavesOn } from './technician-day';
@@ -44,10 +46,19 @@ async function boardEvents(db: Db, from: string, to: string, technicianId: numbe
 }
 
 /**
+ * 钟房提醒设置（第 3 批，按店，键 clockroom_alerts）：与 clockroom-alerts.ts 的 loadClockroomAlerts 同一个读法，
+ * 这里直接读设置表，不引那个模块（它引钟房模块，钟房模块引这里）
+ */
+export async function boardAlerts(db: Db): Promise<ClockroomAlerts> {
+  return normalizeClockroomAlerts((await settingRow<unknown>(db, 'clockroom_alerts'))?.value);
+}
+
+/**
  * 某天任一时刻谁在打白板（整班下班的记录用，docs/TECH_1216.md 第 3.5 节「进日报」）：到那一刻一轮没上、在牌上满几小时（JF6）。
  * 按钟房日志与钟单当场算，不另存；返回判断函数，一天的几次整班下班共用一次查询
  */
-export async function whiteboardJudge(db: Db, day: string, hours = WHITEBOARD_HOURS) {
+export async function whiteboardJudge(db: Db, day: string) {
+  const hours = (await boardAlerts(db)).whiteboardHours;
   const events = await boardEvents(db, day, day, null);
   const started = await db<{ technicianId: number; startedAt: Date }[]>`
     SELECT s.technician_id, s.started_at FROM technician_sessions s JOIN visits v ON v.id = s.visit_id
@@ -86,7 +97,7 @@ async function awaitingOrders(db: Db): Promise<AwaitingOrder[]> {
 export async function boardExtras(
   db: Db,
   a: { today: string; at: Date; technicians: BoardTechnician[]; pending: Pick<PendingLine, 'itemId' | 'postedAt'>[]; tierByGrade: boolean; kinds: readonly string[] },
-): Promise<{ technicians: BoardTechnician[]; awaiting: AwaitingOrder[]; shortage: KindShortage[] }> {
+): Promise<{ technicians: BoardTechnician[]; awaiting: AwaitingOrder[]; shortage: KindShortage[]; alerts: ClockroomAlerts }> {
   const rounds = await todayRounds(db, a.today);
   const times = boardTimesOf(await boardEvents(db, a.today, a.today, null), a.at.getTime());
   const awaiting = await awaitingOrders(db);
@@ -96,7 +107,7 @@ export async function boardExtras(
     const time = times.get(t.id);
     return { ...t, rounds: rounds.get(t.id) ?? [], signedInAt: time?.signedInAt ? new Date(time.signedInAt).toISOString() : null, onBoardMinutes: time?.onBoardMinutes ?? 0 };
   });
-  return { technicians, awaiting, shortage: shortageByKind(technicians, orders, items, a.tierByGrade, a.kinds) };
+  return { technicians, awaiting, shortage: shortageByKind(technicians, orders, items, a.tierByGrade, a.kinds), alerts: await boardAlerts(db) };
 }
 
 /**

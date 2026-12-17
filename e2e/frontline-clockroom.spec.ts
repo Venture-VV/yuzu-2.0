@@ -17,6 +17,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import type { BoardSession, BoardTechnician, ClockEvent, ClockroomBoard } from '../src/shared/clockroom';
+import type { CallInList, CallInRow } from '../src/shared/clockroom-alerts';
 import type { TechLookup } from '../src/shared/clockroom-board';
 import type { BoardTag, VisitDetail } from '../src/shared/frontdesk';
 import type { TechLeave } from '../src/shared/technician-admin';
@@ -295,6 +296,63 @@ async function fakeBoard(page: Page, extra: () => BoardTechnician[] = () => []) 
   );
   return () => last;
 }
+
+test.describe('前端线 · 钟房（新版）· 技师板块第 1 批', () => {
+  test('只读：缺技师面板里今天排休的点「叫来加班」，带操作编号发出，回复写在那一行（第 3 批的接口，假数据）', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== '门店电脑', '假数据、只读，门店电脑跑一次');
+    await login(page, 'linlan');
+    const was = await techOn(page);
+    try {
+      const rest = fakeTech(990201, 'X95', { kind: 'E2E 缺人工种', state: 'off', restToday: true });
+      // 看板：多一位今天排休的、这个工种缺 1 位等了 6 分钟
+      await page.route('**/api/clockroom', async (route) => {
+        const res = await route.fetch();
+        const b = (await res.json()) as ClockroomBoard;
+        b.technicians = [...b.technicians, rest];
+        b.shortage = [{ kind: 'E2E 缺人工种', orders: 1, idle: 0, short: 1, since: iso(FAKE_NOW() - 6 * 60_000) }];
+        await route.fulfill({ response: res, json: b });
+      });
+      const sent: { clientKey?: string }[] = [];
+      let rows: CallInRow[] = [];
+      await page.route('**/api/clockroom/call-ins', (route) => route.fulfill({ json: { businessDate: '2026-12-17', serverTime: iso(FAKE_NOW()), rows } satisfies CallInList }));
+      await page.route(`**/api/clockroom/technicians/${rest.id}/call-in`, async (route) => {
+        sent.push(route.request().postDataJSON() as { clientKey?: string });
+        rows = [
+          {
+            id: 1,
+            technicianId: rest.id,
+            techNo: rest.techNo,
+            techName: rest.name,
+            note: '',
+            calledAt: iso(FAKE_NOW()),
+            calledBy: 'E2E',
+            answer: null,
+            answeredAt: null,
+            answerNote: '',
+            signedInAt: null,
+          },
+        ];
+        await route.fulfill({ json: { id: 1, pushed: true } });
+      });
+      await page.goto(NEW_URL);
+      await expect(page.getByTestId('board-alert-short')).toContainText('1');
+      await page.getByTestId('board-alert-short').click();
+      await expect(page.getByTestId(`board-fill-${rest.id}`)).toContainText('今天排休');
+      await page.getByTestId(`board-callin-${rest.id}`).click();
+      await expect(page.getByTestId(`board-callin-state-${rest.id}`)).toContainText('还没回');
+      await expect(page.getByTestId(`board-callin-${rest.id}`)).toHaveText('再叫一次');
+      expect(sent).toHaveLength(1);
+      expect(sent[0]!.clientKey).toMatch(/^[0-9a-f-]{36}$/);
+      // 技师回了「马上到」：下一次取回复写上
+      rows = [{ ...rows[0]!, answer: 'coming', answeredAt: iso(FAKE_NOW()) }];
+      await page.getByTestId('board-alert-short').click();
+      await page.getByTestId('board-alert-short').click();
+      await expect(page.getByTestId(`board-callin-state-${rest.id}`)).toContainText('马上到');
+    } finally {
+      await techRestore(page, was);
+    }
+  });
+});
 
 test.describe('前端线 · 钟房（新版）· 8.3.23 照旧版补的', () => {
   test('只读：今日统计、性别等级与连续被退、上钟中倒计时与超时标红、待上钟、钟房日志、上钟播报提示、结果待确认带回、预约核对', async ({ page }) => {

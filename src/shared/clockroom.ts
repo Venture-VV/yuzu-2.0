@@ -9,6 +9,7 @@
 import { CLOCK_KIND_LABELS, halfClockCents, PRICE_TIERS, type ClockKind, type PriceTier } from './catalog';
 import type { CallType, Technician, TechnicianBookingHint, TechnicianRules } from './technicians';
 import { spaceLabel } from './spaces';
+import type { ClockroomAlerts } from './clockroom-alerts';
 import { normalizeQuery } from './pinyin-initials';
 import { matchesTechnician, servesCategory, type AnnouncerClaim, type ClockCall, type LeaveType, type TechShift } from './technician-admin';
 
@@ -492,6 +493,8 @@ export interface ClockroomBoard {
   awaiting?: AwaitingOrder[];
   /** 各工种缺技师（技师板块第 1 批，JF2）：只列有单在等的工种 */
   shortage?: KindShortage[];
+  /** 钟房提醒设置（第 3 批，后台「技师规则 → 钟房提醒」）：看板的倒计时、白板、即将上班、暂离标橙照这个算 */
+  alerts?: ClockroomAlerts;
 }
 
 /**

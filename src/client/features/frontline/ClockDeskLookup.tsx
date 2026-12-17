@@ -2,19 +2,25 @@
  * 钟房看板的右栏（技师板块第 1 批，docs/TECH_1216.md 第 3.2、3.4 节）：
  *   · 提醒条点开的那件事：缺技师（各工种缺几位、等了多久、能补的人）、待接单与起钟超时、打白板、即将上班；
  *   · 选中技师的「技师查询」（F8）：今天的班（班次、几点上牌、早到迟到、每一钟）、近 7 天出勤、资料。只读。
+ * 缺技师里 1 小时内上班的、今天排休的可以点「叫来加班」（第 3 批的接口，JF8）：推到技师手机、写钟房日志，带操作编号走「结果待确认」；
+ * 叫过的写技师的回复（马上到 / 来不了 / 还没回）。
  */
-import type { ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useState, type ReactNode } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import type { BoardTechnician, ClockroomBoard } from '@shared/clockroom';
+import { CALL_IN_ANSWER_LABELS, type CallInList, type CallInRow } from '@shared/clockroom-alerts';
 import { fillInsFor, kindName, PREP_STAGE_LABELS, roundsOf, shortMinutes, SHORT_ALERT_MINUTES, onBoardMinutesAt, type TechLookup } from '@shared/clockroom-board';
 import { shiftTimeText } from '@shared/technician-admin';
 import { CALL_TYPE_LABELS, gradeLabel, skillsLimited, skillsText } from '@shared/technicians';
 import { api, errorMessage } from '../../lib/api';
+import { useLivePoll } from '../../lib/livePoll';
 import { useServerNow } from '../../lib/serverClock';
 import { cn, formatTime } from '../../lib/utils';
 import { BOARD_ALERT_LABELS, boardFacts, type BoardAlert } from './ClockDeskKanban';
 import { clockText } from './clockDeskModel';
+import { useToast } from '../../components/Toast';
+import { PendingPanel, useFrontdeskOp } from '../frontdesk/pending';
 
 const ROSTER_PATH = '/crm/technicians';
 const who = (t: Pick<BoardTechnician, 'techNo' | 'name'>) => `${t.techNo} 号 ${t.name}`;
@@ -30,10 +36,61 @@ function Row({ onClick, children, testId }: { onClick: () => void; children: Rea
   );
 }
 
+const CALL_INS_KEY = ['clockroom', 'call-ins'] as const;
+
+/** 叫来加班（JF8）：一次叫一位，带操作编号；没收到结果的在面板里查回或按原内容重提 */
+function useCallIn(staffName: string, enabled: boolean) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [target, setTarget] = useState<BoardTechnician | null>(null);
+  const op = useFrontdeskOp<{ id: number; pushed: boolean } | true>({ type: 'technician_state', visitId: null, technicianId: target?.id ?? null, staffName, pick: () => true as const });
+  const list = useQuery({ queryKey: CALL_INS_KEY, queryFn: () => api.get<CallInList>('/api/clockroom/call-ins'), enabled });
+  // 技师在手机上回了，30 秒内写到这里（后台、断网不取）
+  useLivePoll(
+    async () => {
+      if (enabled) await list.refetch();
+    },
+    [enabled],
+    { intervalMs: 30_000 },
+  );
+  const lastOf = (id: number): CallInRow | undefined => list.data?.rows.filter((r) => r.technicianId === id).at(-1);
+  const call = async (t: BoardTechnician) => {
+    if (op.locked) return toast({ tone: 'info', title: '上一次叫来加班结果待确认', body: '先在下面处理完' });
+    setTarget(t);
+    const done = await op.submit((key) => ({
+      url: `/api/clockroom/technicians/${t.id}/call-in`,
+      body: { clientKey: key },
+      tagCodes: [who(t)],
+      summary: '叫来加班',
+      amount: null,
+      technicianIds: [t.id],
+    }));
+    if (!done) return;
+    void qc.invalidateQueries({ queryKey: CALL_INS_KEY });
+    toast({ tone: 'success', title: `叫 ${who(t)} 来加班`, body: done !== true && !done.pushed ? '他没开手机端，只记在钟房日志里，请打电话叫' : '已推到他的手机，回复了这里会写' });
+  };
+  return { op, call, lastOf, refetch: () => void qc.invalidateQueries({ queryKey: CALL_INS_KEY }) };
+}
+
+const answerText = (r: CallInRow) => (r.signedInAt ? `已到 ${formatTime(r.signedInAt)}` : r.answer ? CALL_IN_ANSWER_LABELS[r.answer] : '还没回');
+
 /** 提醒条点开的那件事 */
-export function BoardAlertPanel({ board, alert, onPickTech, onClose }: { board: ClockroomBoard; alert: BoardAlert; onPickTech: (id: number) => void; onClose: () => void }) {
+export function BoardAlertPanel({
+  board,
+  alert,
+  staffName,
+  onPickTech,
+  onClose,
+}: {
+  board: ClockroomBoard;
+  alert: BoardAlert;
+  staffName: string;
+  onPickTech: (id: number) => void;
+  onClose: () => void;
+}) {
   const now = useServerNow(board.serverTime, 1000);
   const f = boardFacts(board, now);
+  const callIn = useCallIn(staffName, alert === 'short');
   const shortage = [...(board.shortage ?? [])].sort((a, b) => b.short - a.short);
   return (
     <div className="rounded-[14px] border border-line bg-card px-4 py-3" data-testid={`board-panel-${alert}`}>
@@ -48,7 +105,7 @@ export function BoardAlertPanel({ board, alert, onPickTech, onClose }: { board: 
           {!shortage.length && <p className="text-[13px] text-ink-3">现在没有在等技师的单</p>}
           {shortage.map((s) => {
             const m = shortMinutes(s, now);
-            const fill = s.short > 0 ? fillInsFor(s.kind, board.technicians, board.sessions, now, f.nowMinute) : [];
+            const fill = s.short > 0 ? fillInsFor(s.kind, board.technicians, board.sessions, now, f.nowMinute, f.alerts.upcomingShiftMinutes) : [];
             return (
               <section key={s.kind} data-testid={`board-short-row-${s.kind}`}>
                 <p className={cn('text-[13.5px] font-bold', s.short > 0 && m >= SHORT_ALERT_MINUTES ? 'text-clay' : 'text-ink')}>
@@ -60,16 +117,45 @@ export function BoardAlertPanel({ board, alert, onPickTech, onClose }: { board: 
                 </p>
                 {s.short > 0 && (
                   <>
-                    <p className="mt-1 text-[12px] text-ink-3">能补的人：① 10 分钟内下钟的 ② 1 小时内上班的 ③ 今天排休的</p>
+                    <p className="mt-1 text-[12px] text-ink-3">能补的人：① 10 分钟内下钟的 ② {f.alerts.upcomingShiftMinutes} 分钟内上班的 ③ 今天排休的；后两种可以叫来加班</p>
                     <ul className="mt-0.5 grid">
-                      {fill.map((x) => (
-                        <Row key={x.t.id} onClick={() => onPickTech(x.t.id)} testId={`board-fill-${x.t.id}`}>
-                          <span className="font-semibold">{who(x.t)}</span>
-                          <span className="ml-1.5 text-ink-2">
-                            {x.why === 'back' ? `${x.minutes} 分钟内下钟` : x.why === 'shift' ? `${x.minutes} 分钟后上班（${x.t.shiftToday?.name ?? ''}）` : '今天排休，可以打电话叫来加班'}
-                          </span>
-                        </Row>
-                      ))}
+                      {fill.map((x) => {
+                        const last = x.why === 'back' ? undefined : callIn.lastOf(x.t.id);
+                        return (
+                          <li key={x.t.id} className="flex min-w-0 items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => onPickTech(x.t.id)}
+                              className="tap relative min-w-0 flex-1 rounded-[8px] px-2 py-1.5 text-left text-[13px] hover:bg-paper-3"
+                              data-testid={`board-fill-${x.t.id}`}
+                            >
+                              <span className="font-semibold">{who(x.t)}</span>
+                              <span className="ml-1.5 text-ink-2">
+                                {x.why === 'back' ? `${x.minutes} 分钟内下钟` : x.why === 'shift' ? `${x.minutes} 分钟后上班（${x.t.shiftToday?.name ?? ''}）` : '今天排休'}
+                              </span>
+                              {last && (
+                                <span
+                                  className={cn('ml-1.5 font-semibold', last.answer === 'cannot' ? 'text-clay' : last.answer || last.signedInAt ? 'text-pine' : 'text-ember-deep')}
+                                  data-testid={`board-callin-state-${x.t.id}`}
+                                >
+                                  · {formatTime(last.calledAt)} 叫过，{answerText(last)}
+                                </span>
+                              )}
+                            </button>
+                            {x.why !== 'back' && (
+                              <button
+                                type="button"
+                                disabled={callIn.op.locked || callIn.op.busy}
+                                onClick={() => void callIn.call(x.t)}
+                                className="tap relative h-8 shrink-0 rounded-full border border-pine bg-paper px-3 text-[12.5px] font-semibold text-pine hover:bg-pine-tint disabled:opacity-50"
+                                data-testid={`board-callin-${x.t.id}`}
+                              >
+                                {last ? '再叫一次' : '叫来加班'}
+                              </button>
+                            )}
+                          </li>
+                        );
+                      })}
                       {!fill.length && <li className="px-2 text-[12.5px] text-ink-3">这个工种暂时没有能补的人</li>}
                     </ul>
                   </>
@@ -77,6 +163,8 @@ export function BoardAlertPanel({ board, alert, onPickTech, onClose }: { board: 
               </section>
             );
           })}
+          <PendingPanel op={callIn.op} onResolved={callIn.refetch} />
+          {callIn.op.state.phase === 'error' && <p className="text-[12.5px] text-clay">{callIn.op.state.message}</p>}
           {(board.awaiting?.length ?? 0) > 0 && (
             <p className="text-[12px] text-ink-3">
               房态候排 {board.awaiting!.length} 位：{board.awaiting!.map((a) => `${a.room} ${a.itemName}`).join('、')}

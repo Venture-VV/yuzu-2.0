@@ -1183,6 +1183,7 @@ export function ClockDeskPage() {
             <BoardAlertPanel
               board={board}
               alert={boardAlert}
+              staffName={session.staff.displayName}
               onPickTech={(id) => {
                 setSelId(id);
                 setBoardAlert(null);

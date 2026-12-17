@@ -1335,6 +1335,7 @@ export async function clockroomBoard(db: Db, deps: Deps): Promise<ClockroomBoard
     startOverdueAlerts: overdue.alerts,
     awaiting: extra.awaiting,
     shortage: extra.shortage,
+    alerts: extra.alerts,
   };
 }
 

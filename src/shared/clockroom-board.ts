@@ -19,8 +19,6 @@ export const BACK_SOON_MINUTES = 10;
 /** 接单剩几分钟标橙、起钟（到房）剩几分钟标橙（JF4） */
 export const ACCEPT_WARN_MINUTES = 1;
 export const START_WARN_MINUTES = 2;
-/** 暂离超过几分钟标橙（docs/TECH_1216.md 第 3.1 节） */
-export const AWAY_WARN_MINUTES = 30;
 /** 在钟上剩几分钟算即将结束 */
 export const ENDING_SOON_MINUTES = 5;
 
@@ -71,7 +69,10 @@ export function prepLook(
   s: Pick<BoardSession, 'status' | 'createdAt'> & Partial<Pick<BoardSession, 'prepUntil' | 'mobileDispatchStatus' | 'mobileAcceptedAt'>>,
   rules: Pick<ClockroomRules, 'callLateMinutes'>,
   now: number,
-  limits: { acceptMinutes: number; startMinutes: number } = { acceptMinutes: MOBILE_DISPATCH_ACCEPT_MINUTES, startMinutes: MOBILE_DISPATCH_START_MINUTES },
+  limits: { acceptMinutes: number; startMinutes: number; acceptWarnMinutes?: number; startWarnMinutes?: number } = {
+    acceptMinutes: MOBILE_DISPATCH_ACCEPT_MINUTES,
+    startMinutes: MOBILE_DISPATCH_START_MINUTES,
+  },
 ): PrepLook | null {
   if (s.status !== 'waiting') return null;
   const created = Date.parse(s.createdAt);
@@ -83,22 +84,22 @@ export function prepLook(
     stage = 'prep';
     from = created;
     deadline = Date.parse(s.prepUntil);
-    warn = START_WARN_MINUTES;
+    warn = limits.startWarnMinutes ?? START_WARN_MINUTES;
   } else if (s.mobileDispatchStatus === 'pending' || s.mobileDispatchStatus === 'expired') {
     stage = 'accept';
     from = created;
     deadline = created + limits.acceptMinutes * MINUTE;
-    warn = ACCEPT_WARN_MINUTES;
+    warn = limits.acceptWarnMinutes ?? ACCEPT_WARN_MINUTES;
   } else if (s.mobileDispatchStatus === 'accepted' && s.mobileAcceptedAt) {
     stage = 'start';
     from = Date.parse(s.mobileAcceptedAt);
     deadline = from + limits.startMinutes * MINUTE;
-    warn = START_WARN_MINUTES;
+    warn = limits.startWarnMinutes ?? START_WARN_MINUTES;
   } else {
     stage = 'arrive';
     from = created;
     deadline = created + rules.callLateMinutes * MINUTE;
-    warn = START_WARN_MINUTES;
+    warn = limits.startWarnMinutes ?? START_WARN_MINUTES;
   }
   const left = deadline - now;
   const span = Math.max(1, deadline - from);
@@ -179,6 +180,7 @@ export function fillInsFor<T extends Pick<BoardTechnician, 'id' | 'kind' | 'stat
   sessions: readonly Pick<BoardSession, 'technicianId' | 'status' | 'plannedEnd'>[],
   now: number,
   nowMinute: number,
+  upcomingWithin = UPCOMING_MINUTES,
 ): FillIn<T>[] {
   const mine = techs.filter((t) => kindName(t.kind) === kind && t.active && !t.suspendedAt);
   const back: FillIn<T>[] = [];
@@ -188,7 +190,7 @@ export function fillInsFor<T extends Pick<BoardTechnician, 'id' | 'kind' | 'stat
     const left = Math.ceil((Date.parse(s.plannedEnd!) - now) / MINUTE);
     if (left <= BACK_SOON_MINUTES) back.push({ t, why: 'back', minutes: Math.max(0, left) });
   }
-  const shift = upcomingOf(mine, nowMinute).map(({ t, inMinutes }) => ({ t, why: 'shift' as const, minutes: inMinutes }));
+  const shift = upcomingOf(mine, nowMinute, upcomingWithin).map(({ t, inMinutes }) => ({ t, why: 'shift' as const, minutes: inMinutes }));
   const rest = mine.filter((t) => t.restToday && t.state === 'off').map((t) => ({ t, why: 'rest' as const, minutes: 0 }));
   return [...back.sort((a, b) => a.minutes - b.minutes), ...shift, ...rest];
 }
