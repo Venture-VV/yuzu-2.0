@@ -32,7 +32,7 @@ import { MAX_CAROUSEL_SECONDS, MIN_CAROUSEL_SECONDS, type GuideData } from '@sha
 import { spaceLabel } from '@shared/spaces';
 import { spokenText } from '@shared/technician-admin';
 import { TECH_BOARD_REFRESH_MS, type TechBoardView } from '@shared/tech-board';
-import { waitingLanes } from '@shared/waiting-screen';
+import { waitingLanes, waitingRulesOf } from '@shared/waiting-screen';
 import { api, errorMessage, isRejected, notSentAsRejection, UncertainError } from '../../lib/api';
 import { useDesignSlot } from '../../lib/design';
 import { useLivePoll } from '../../lib/livePoll';
@@ -171,7 +171,7 @@ export function ScreenDeskPage() {
   const [gStopped, setGStopped] = useState(false);
 
   // 候钟大屏的人数（右栏、屏卡片用；屏上自己按秒算倒计时）
-  const lanes = useMemo(() => (board ? waitingLanes(board, Date.parse(board.serverTime)) : []), [board]);
+  const lanes = useMemo(() => (board ? waitingLanes(board, Date.parse(board.serverTime), waitingRulesOf(board.alerts, board.arriveMinutes)) : []), [board]);
   // 第 4 批：兼做的人在几列里都有，按人数（不按卡片数）；总排位那一列不算一个工种
   const kindLanes = lanes.filter((l) => l.kind !== null);
   const queued = new Set(kindLanes.flatMap((l) => l.queue.map((c) => c.techId))).size;
@@ -725,7 +725,13 @@ export function ScreenDeskPage() {
             ['内容', '最新叫号 + 每个工种一列本工种排位（准备中的带倒计时；在钟上、暂离的只在列尾写人数）+ 底部超时字幕'],
             ['现在', `${kindLanes.length} 个工种 · 排队 ${queued} 位 · 准备中 ${preparing} 位`],
             ['滚动', `${paused ? '已暂停（F5 继续）' : '前 3 位钉住，后面放不下的匀速向上滚'}；系统开了「减少动态效果」改成每 10 秒翻一页、字幕不走`],
-            ['倒计时', '接单 5 分钟、起钟 10 分钟（剩 1、2 分钟变橙，超时变红）；按门店系统的钟'],
+            [
+              '倒计时',
+              (() => {
+                const r = waitingRulesOf(board?.alerts, board?.arriveMinutes);
+                return `接单 ${r.acceptMinutes} 分钟、起钟 ${r.startMinutes} 分钟、没开手机端的到房 ${r.arriveMinutes} 分钟（剩 ${r.acceptWarnSeconds / 60}、${r.startWarnSeconds / 60} 分钟变橙，超时变红；「技师规则 → 钟房提醒」里改）；按门店系统的钟`;
+              })(),
+            ],
             ['电视那头', `开这一页（${SCREEN_PATHS.rest}，侧栏「候钟大屏」）按 F10 全屏投屏`],
             ['在不在线', `${SOON}；远程翻页、换筛选也${SOON}`],
           ]

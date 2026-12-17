@@ -7,6 +7,7 @@
 //   · 数据与钟房同一份（clockroomBoard），几秒取一次；只读，没有任何改钟的入口。
 
 import type { TechFilter } from './clockroom';
+import type { ClockroomAlerts } from './clockroom-alerts';
 
 /** 大屏多久取一次数 */
 export const TECH_BOARD_REFRESH_MS = 5_000;
@@ -48,6 +49,8 @@ export interface TechBoardSession {
   clocks: number;
   /** 第一次叫号的时刻（8.3.44，大屏第 7 项）：待上钟的格子写「叫了 n 分钟没到」；没有叫号记录的为派钟时刻 */
   calledAt: string;
+  /** 最后一次叫号的时刻（技师第 2 批跟进）：没开手机端的「叫号 → 到房」从这里起算（同服务端，JF5）；没有叫号记录的为派钟时刻；升级前的服务端没有 */
+  lastCalledAt?: string;
   /** 准备截止（泡池准备期派的）；没有为 null。候钟大屏（技师第 2 批）当起钟截止 */
   prepUntil: string | null;
   /** 技师手机端接单（迁移 686）：待接、已接、超时没接，与服务端记的接单、起钟截止；没走手机端的为 null */
@@ -84,4 +87,24 @@ export interface TechBoardView {
   kinds: string[];
   items: string[];
   areas: string[];
+  /** 技师第 2 批跟进：各工种缺技师（第 1 批看板的 shortage，只带缺人的工种与从什么时候起等）；升级前的服务端没有 */
+  shortage?: { kind: string; short: number; since: string | null }[];
+  /** 技师第 3 批「技师规则 → 钟房提醒」：时限、再提醒与播报开关（候钟大屏只用这几样）；升级前的服务端没有，用默认值 */
+  alerts?: Pick<ClockroomAlerts, 'acceptMinutes' | 'acceptWarnMinutes' | 'startMinutes' | 'startWarnMinutes' | 'startRepeatMinutes' | 'startRepeatTimes' | 'announce'>;
+  /** 没开手机端的钟单「叫号 → 到房」的时限（分钟，第 1 批跟进 #735 照 JF5 定：开了接钟用起钟时限，没开用叫号超时）；升级前的服务端没有 */
+  arriveMinutes?: number;
+  /** 近 10 分钟手机端接单超时被系统处理的（第 3 批）：改派给谁、没人可派转缺技师；大屏据此念一次 */
+  reassigns?: TechBoardReassign[];
+}
+
+/** 一次接单超时的系统处理（钟房日志 to_end，detail.auto = mobile_accept_timeout） */
+export interface TechBoardReassign {
+  id: number;
+  at: string;
+  /** 原技师「12 号 阿杰」 */
+  from: string;
+  /** 改派给的「18 号 小美」；没改派为 null */
+  to: string | null;
+  /** 轮钟单没人可派、转成缺技师 */
+  shortage: boolean;
 }

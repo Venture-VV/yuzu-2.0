@@ -3,15 +3,21 @@
 // 8.3.44（docs/FRONTLINE_SCREENS_API.md 第 5–7 项）：每张钟单带第一次叫号的时刻；顶上一行最新叫号（念的那句、项目、手牌、房间），
 // 给只有「上钟轮播」权限、读不到排位的休息区电视用。手牌只在这一行写。
 // 技师第 2 批（docs/TECH_1216.md 第 4 节）：每张钟单多带准备截止与手机端接单、起钟的截止，候钟大屏算倒计时（shared/waiting-screen.ts）。
+// 技师第 2 批跟进：带各工种缺技师（第 1 批）、钟房提醒设置与近 10 分钟的接单超时改派（第 3 批），大屏的字幕与播报用。
 // 不加锁、不写任何东西。
 
 import type { FastifyInstance } from 'fastify';
 import { techFilterOf } from '@shared/clockroom';
-import { NO_AREA, type TechBoardSession, type TechBoardStatus, type TechBoardTech, type TechBoardView } from '@shared/tech-board';
+import { NO_AREA, type TechBoardReassign, type TechBoardSession, type TechBoardStatus, type TechBoardTech, type TechBoardView } from '@shared/tech-board';
 import type { Db } from '../db';
 import { guardAny } from '../auth/guard';
 import type { Deps } from '../lib/context';
 import { clockroomBoard } from './clockroom';
+import { loadClockroomAlerts } from './clockroom-alerts';
+import { currentStoreId } from '../lib/store-context';
+
+/** 大屏念「改派」看多久以内的 */
+const REASSIGN_WITHIN_MINUTES = 10;
 
 const byText = (a: string, b: string) => a.localeCompare(b, 'zh-CN');
 
@@ -72,12 +78,27 @@ export async function techBoard(db: Db, deps: Deps): Promise<TechBoardView> {
     minutes: s.minutes,
     clocks: s.clocks,
     calledAt: callOf.has(s.id) ? new Date(callOf.get(s.id)!.firstAt).toISOString() : s.createdAt,
+    lastCalledAt: callOf.has(s.id) ? new Date(callOf.get(s.id)!.lastAt).toISOString() : s.createdAt,
     prepUntil: s.prepUntil ?? null,
     mobile: s.mobileDispatchStatus ? { status: s.mobileDispatchStatus, acceptDeadline: iso(mobileOf.get(s.id)?.acceptDeadline), startDeadline: iso(mobileOf.get(s.id)?.startDeadline) } : null,
   }));
   const latest = board.sessions.filter((s) => s.status === 'waiting' && callOf.has(s.id)).sort((a, b) => Number(callOf.get(b.id)!.lastId) - Number(callOf.get(a.id)!.lastId))[0];
   const lastCall = latest ? callOf.get(latest.id)! : null;
   const next = techs.find((t) => t.status === 'idle' && t.totalPosition != null) ?? null;
+  const alerts = await loadClockroomAlerts(db);
+  const reassignRows = await db<{ id: number; createdAt: Date; techNo: string | null; name: string | null; nickname: string | null; reassignedTo: string | null; shortage: boolean }[]>`
+    SELECT e.id, e.created_at, t.tech_no, t.name, t.nickname, e.detail->>'reassignedTo' AS reassigned_to, coalesce((e.detail->>'shortage')::boolean, false) AS shortage
+    FROM technician_events e LEFT JOIN technicians t ON t.id = e.technician_id
+    WHERE e.business_date = ${board.businessDate} AND coalesce(t.store_id, 1) = ${currentStoreId()} AND e.kind = 'to_end' AND e.detail->>'auto' = 'mobile_accept_timeout'
+      AND e.created_at > ${new Date(Date.parse(board.serverTime) - REASSIGN_WITHIN_MINUTES * 60_000)}
+    ORDER BY e.id`;
+  const reassigns: TechBoardReassign[] = reassignRows.map((r) => ({
+    id: Number(r.id),
+    at: new Date(r.createdAt).toISOString(),
+    from: r.techNo ? `${r.techNo} 号 ${r.nickname || r.name}` : '技师',
+    to: r.reassignedTo || null,
+    shortage: r.shortage,
+  }));
   return {
     serverTime: board.serverTime,
     businessDate: board.businessDate,
@@ -101,6 +122,18 @@ export async function techBoard(db: Db, deps: Deps): Promise<TechBoardView> {
     kinds: [...new Set(techs.flatMap((t) => [t.kind, ...(t.extraKinds ?? [])]).filter(Boolean))].sort(byText),
     items: [...new Set(sessions.map((s) => s.itemName))].sort(byText),
     areas: [...new Set(sessions.map((s) => s.area ?? NO_AREA))].sort(byText),
+    arriveMinutes: board.arriveMinutes,
+    shortage: (board.shortage ?? []).filter((k) => k.short > 0).map((k) => ({ kind: k.kind, short: k.short, since: k.since })),
+    alerts: {
+      acceptMinutes: alerts.acceptMinutes,
+      acceptWarnMinutes: alerts.acceptWarnMinutes,
+      startMinutes: alerts.startMinutes,
+      startWarnMinutes: alerts.startWarnMinutes,
+      startRepeatMinutes: alerts.startRepeatMinutes,
+      startRepeatTimes: alerts.startRepeatTimes,
+      announce: alerts.announce,
+    },
+    reassigns,
   };
 }
 
