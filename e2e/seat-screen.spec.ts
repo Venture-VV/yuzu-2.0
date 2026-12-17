@@ -2,7 +2,7 @@
 // 终端号在 1920 × 1080 的触屏上登录，选「座位屏 · …排」里的床位绑定 → 自动进照片墙（固定浅色）→ 点照片 → 选这位做项目 → 选项目 →
 // 刷手牌（键盘式读卡器：很快打进一串芯片号带回车）→ 确认 → 完成；钟房顶上出「座位屏新单」，2 分钟内能撤销（写原因）。
 // 用例自己建一张休息大厅床位、一位带照片的技师（上牌）、一个只在这张床位做的项目、一位在店客人（手牌绑合成芯片号），都带随机后缀，重跑不受影响。
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import type { TerminalBindOptions } from '../src/shared/room-terminal';
 import type { SpaceLedger } from '../src/shared/spaces';
@@ -29,7 +29,7 @@ test('座位屏：绑床位、照片墙选技师、选项目、刷手牌下单�
   test.skip(info.project.name !== '门店电脑', '有写入的流程只跑一次，座位屏另开 1920 × 1080 的触屏浏览器');
   test.setTimeout(120_000);
   const owner = page.request;
-  const suffix = String(Math.floor(Math.random() * 900) + 100);
+  const suffix = String(randomInt(100, 1000));
   const bed = `Q${suffix}`;
   const uid = `E2E5EA7${suffix}`;
   await login(page, 'linlan', 'yuzu2026');

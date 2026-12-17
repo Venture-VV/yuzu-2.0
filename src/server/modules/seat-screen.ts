@@ -34,7 +34,6 @@ import {
   type SeatView,
 } from '@shared/seat-screen';
 import { canServe, gradeLabel, TECH_TIER_LABELS, tierFor } from '@shared/technicians';
-import { spaceLabel } from '@shared/spaces';
 import type { Db } from '../db';
 import { guard } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
@@ -64,10 +63,11 @@ interface Seat extends Bound {
 /** 这台设备绑的床位（座位屏）；绑的是技师房（包房终端）的拒绝 */
 async function requireSeat(db: Db, req: FastifyRequest): Promise<Seat> {
   const t = await requireBound(db, req.actor, deviceOf(req));
-  const [sp] = await db<{ code: string; displayName: string; businessType: string }[]>`
-    SELECT coalesce(bed_no, code) AS code, display_name, business_type FROM spaces WHERE id = ${t.spaceId}`;
+  const [sp] = await db<{ code: string; businessType: string }[]>`
+    SELECT coalesce(bed_no, code) AS code, business_type FROM spaces WHERE id = ${t.spaceId}`;
   if (!sp || !isLobbyBusinessType(sp.businessType)) throw conflict('NOT_SEAT_SCREEN', '这台设备绑的是技师房（包房终端），不是休息大厅的床位');
-  return { ...t, label: spaceLabel(sp.code, sp.displayName) };
+  // 对客只写床位号（L105），不带空间的显示名
+  return { ...t, label: sp.code };
 }
 
 // ───────────────────────── 照片墙 ─────────────────────────
@@ -228,7 +228,7 @@ const OrderInput = z.object({
 });
 
 const orderSql = (db: Db) => db`
-  SELECT so.id, so.client_key, so.status, coalesce(sp.bed_no, sp.code) AS bed_code, sp.display_name AS bed_name, h.code AS tag_code,
+  SELECT so.id, so.client_key, so.status, coalesce(sp.bed_no, sp.code) AS bed_code, h.code AS tag_code,
          t.tech_no, coalesce(nullif(t.nickname, ''), t.name) AS tech_name, i.name AS item_name, so.amount_cents, so.queued, so.created_at,
          s.status AS session_status, so.cancel_reason, so.cancelled_at, cb.display_name AS cancelled_by_name
   FROM seat_orders so
@@ -241,7 +241,6 @@ interface OrderRow {
   clientKey: string;
   status: 'placed' | 'cancelled';
   bedCode: string;
-  bedName: string;
   tagCode: string;
   techNo: string;
   techName: string;
@@ -259,7 +258,7 @@ const orderView = (r: OrderRow): SeatOrderView => ({
   id: Number(r.id),
   clientKey: r.clientKey,
   status: r.status,
-  bedLabel: spaceLabel(r.bedCode, r.bedName),
+  bedLabel: r.bedCode,
   tagHint: maskTag(r.tagCode),
   techNo: r.techNo,
   techName: r.techName,

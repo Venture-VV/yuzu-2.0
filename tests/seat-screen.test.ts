@@ -110,7 +110,7 @@ test('座位屏绑床位与照片墙', async ({ step }) => {
   });
   await step('照片墙：没照片的不上（JF14），今天没上牌的灰显「今天休息」（JF25），照片走座位屏自己的地址', async () => {
     const v = await seatView();
-    expect(v.bed.label).toContain('L105');
+    expect(v.bed.label).toBe('L105');
     expect(v.techs.map((t) => [t.techNo, t.status]).sort()).toEqual([
       ['01', 'idle'],
       ['02', 'idle'],
