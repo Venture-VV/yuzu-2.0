@@ -264,6 +264,20 @@ export function useHotelOps(sel: Room | null, c: HotelCtx) {
       return c.fail('房价没取到', e);
     }
     const room = r.hotel;
+    // 房间价格表 5e-3c：按价格表收的客房入住先选钟点或过夜（不打会员价）
+    let rate = q.rate;
+    let stay: 'clock' | 'night' | undefined;
+    if (q.stays?.length) {
+      const v = await c.kit.askFor({
+        title: `入住 · ${roomName(r)} · 手牌 ${tag}`,
+        prompt: '钟点还是过夜？钟点超时宽限后按小时加收，加到过夜价改按过夜',
+        options: q.stays.map((o) => ({ label: o.stay === 'clock' ? `钟点 ${o.hours} 小时` : '过夜', sub: formatYuan(o.rate), value: o.stay })),
+      });
+      const picked = q.stays.find((o) => o.stay === v);
+      if (!picked) return;
+      stay = picked.stay;
+      rate = picked.rate;
+    }
     const d = await checkin.submit((key) => ({
       url: '/api/rooms/checkin',
       body: {
@@ -273,7 +287,8 @@ export function useHotelOps(sel: Room | null, c: HotelCtx) {
         guestLabel: b?.guestLabel ?? '',
         guests: b?.guests ?? 1,
         expectedCheckoutDate: null,
-        expectedRate: q.rate,
+        expectedRate: rate,
+        ...(stay ? { stay } : {}),
         deposit: null,
         ...(bk ? { bookingId: bk.id } : {}),
       },
@@ -284,7 +299,11 @@ export function useHotelOps(sel: Room | null, c: HotelCtx) {
     if (!d) return;
     c.refresh();
     if (bk) c.bookingDone();
-    c.say(`${roomName(r)}入住，${formatYuan(q.rate)} 挂到手牌 ${tag}`, `${bk ? `记到预约 ${bk.bookingNo}；` : ''}续住、收押金、预离新版不做；退房按 F6`, r.key);
+    c.say(
+      `${roomName(r)}入住${stay ? (stay === 'clock' ? '（钟点）' : '（过夜）') : ''}，${formatYuan(rate)} 挂到手牌 ${tag}`,
+      `${bk ? `记到预约 ${bk.bookingNo}；` : ''}续住、收押金、预离新版不做；退房按 F6`,
+      r.key,
+    );
   };
 
   /** 客房改房态、撤回出错：房态刚被别人改过的照柚子的话说；结果不确定的刷新以后看房态（改上了再提交柚子会拒绝，不会改两次） */

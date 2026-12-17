@@ -145,14 +145,16 @@ const publicOption = ({ lineIds: _l, sortOrder: _s, ...o }: MemberDiscountOption
 
 /**
  * 会员折扣能打的明细（8.0.20，会员联动房价 JX8「不叠加」）：账单上的有效明细里去掉**用了会员房价的入住单的房费**——
- * 入住时已经按会员价算过，结账不再打一次会员折扣（券不受影响，券用的是 couponLines）。只读，不加锁。
+ * 入住时已经按会员价算过，结账不再打一次会员折扣（券不受影响，券用的是 couponLines）。房间价格表 5e-3c 起按价格表入住的客房（入住单带快照）
+ * 也不打会员折扣（JG7「客房不参与会员价活动」，Codex #788）。只读，不加锁。
  */
 async function discountableLines(db: Db, billIds: number[]): Promise<CouponLine[]> {
   const lines = await couponLines(db, billIds);
   const rooms = lines.filter((l) => l.category === '客房').map((l) => Number(l.id));
   if (rooms.length === 0) return lines;
   const priced = await db<{ lineId: number }[]>`
-    SELECT c.line_id FROM room_stay_charges c JOIN room_stays s ON s.id = c.stay_id WHERE s.member_grade IS NOT NULL AND c.line_id IN ${db(rooms)}`;
+    SELECT c.line_id FROM room_stay_charges c JOIN room_stays s ON s.id = c.stay_id
+    WHERE (s.member_grade IS NOT NULL OR s.price IS NOT NULL) AND c.line_id IN ${db(rooms)}`;
   if (priced.length === 0) return lines;
   const skip = new Set(priced.map((p) => Number(p.lineId)));
   return lines.filter((l) => !skip.has(Number(l.id)));
