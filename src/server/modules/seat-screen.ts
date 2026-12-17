@@ -12,7 +12,7 @@
 //   · 钟房撤销：下单后 SEAT_CANCEL_MINUTES 分钟内、钟单还没开始的，作废那条明细、取消钟单（与「取消派钟」同一套），这一单记原因与经办人。
 //
 // 锁（docs/LOCKING.md「座位屏」）：下单 = 来访 → 账单 → 技师队列 →（挂账里再锁一遍来访、账单，同一事务里不冲突）→ 钟单；
-// 撤销 = 来访 → 账单 → 座位屏单 → 明细 → 技师队列 → 钟单（与钟房退钟同一顺序）。
+// 撤销 = 来访 → 账单 → 座位屏单 → 技师队列 → 钟单（与上钟同一顺序，锁住以后再核对待上钟）→ 明细。
 
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -42,7 +42,7 @@ import { conflict, notFound, unprocessable } from '../lib/errors';
 import { currentStoreId } from '../lib/store-context';
 import { idParam, parse, positiveCents } from '../lib/validate';
 import { assertBillUnlocked, assertOpen, businessDate, hashRequest, loadBills, lockVisits, runIdempotent, setTxTimeouts } from './frontdesk';
-import { busySessionOf, lockQueue, offStatus, statusMap, syncSessionAfterVoid } from './clockroom';
+import { busySessionOf, lockQueue, lockSession, offStatus, statusMap, syncSessionAfterVoid } from './clockroom';
 import { loadPricedItems, priceLine } from './pricing';
 import { releaseQueued } from './room-center-queue';
 import { itemIdsFittingSpace } from './room-waits';
@@ -373,7 +373,7 @@ export async function cancelSeatOrder(deps: Deps, id: number, raw: unknown, ctx:
   await deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
     const at = ctx.at ?? new Date();
-    // 来访 → 账单 → 座位屏单 → 明细 → 技师队列 → 钟单
+    // 来访 → 账单 → 座位屏单 → 技师队列 → 钟单 → 明细
     const visit = (await lockVisits(tx, [Number(peek.visitId)])).get(Number(peek.visitId))!;
     await tx`SELECT id FROM bills WHERE id = ${visit.billId} FOR UPDATE`;
     const [o] = await tx<{ status: string; sessionId: number; createdAt: Date; clientKey: string }[]>`
@@ -385,15 +385,17 @@ export async function cancelSeatOrder(deps: Deps, id: number, raw: unknown, ctx:
       throw conflict('SEAT_CANCEL_EXPIRED', `座位屏单下单超过 ${SEAT_CANCEL_MINUTES} 分钟，不能在这里撤销：请在钟房按「取消派钟 / 退钟」办`);
     }
     const sessionId = Number(o!.sessionId);
-    const [s] = await tx<{ status: string; sessionNo: string }[]>`SELECT status, session_no FROM technician_sessions WHERE id = ${sessionId}`;
-    if (s!.status !== 'waiting') throw conflict('SEAT_ORDER_STARTED', `钟单 ${s!.sessionNo} 已经开始或结束，不能在这里撤销：请在钟房按「退钟」办`);
+    // 技师队列 → 钟单一行（与上钟同一个顺序）：锁住以后再核对还是待上钟——同时有人点上钟的，等它提交后这里读到「在钟上」就拒绝，
+    // 不经这条特殊撤销退掉已经开始的钟（Codex 审查 ca779b1 的 P1）
+    await lockQueue(tx);
+    const s = await lockSession(tx, sessionId);
+    if (!s || s.status !== 'waiting') throw conflict('SEAT_ORDER_STARTED', `钟单 ${s?.sessionNo ?? ''} 已经开始或结束，不能在这里撤销：请在钟房按「退钟」办`);
     const text = `座位屏撤销：${reason}`;
     const lines = await tx<{ id: number; name: string; quantity: number; amount: number }[]>`
       SELECT id, name, quantity, amount FROM bill_lines WHERE session_id = ${sessionId} AND status = 'active' ORDER BY id FOR UPDATE`;
     for (const l of lines) await tx`UPDATE bill_lines SET status = 'voided', void_reason = ${text}, voided_by = ${ctx.actor.id}, voided_at = ${at} WHERE id = ${l.id}`;
     const total = lines.reduce((sum, l) => sum + Number(l.amount), 0);
     if (lines.length) await tx`UPDATE bills SET amount_cents = amount_cents - ${total}, line_count = line_count - ${lines.length} WHERE id = ${visit.billId}`;
-    await lockQueue(tx);
     await syncSessionAfterVoid(tx, deps, sessionId, text, ctx.actor, at);
     await tx`UPDATE seat_orders SET status = 'cancelled', cancelled_by = ${ctx.actor.id}, cancelled_at = ${at}, cancel_reason = ${reason} WHERE id = ${id}`;
     const date = await businessDate(tx, deps, at);

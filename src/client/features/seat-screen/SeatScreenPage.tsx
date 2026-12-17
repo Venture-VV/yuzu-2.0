@@ -40,6 +40,7 @@ import { cn } from '../../lib/utils';
 import { Button, Spinner } from '../../components/ui';
 import { Dialog } from '../../components/Overlay';
 import { callOp, terminalOps } from '../room-terminal/terminalOps';
+import type { LocalOp } from '../../lib/localOps';
 import { seatOpLabel, seatOps, seatOrderOp } from './seatOps';
 
 type Step = 'detail' | 'items' | 'swipe' | 'confirm' | 'sending' | 'done';
@@ -62,6 +63,11 @@ interface Flow {
   order: SeatOrderView | null;
   /** 这一步的提醒（服务端拒绝的原因、没读到卡……） */
   message: { tone: 'error' | 'warning'; text: string } | null;
+  /**
+   * 没收到结果的那一次下单（原编号与原请求）：只能原样重提或查回，不能退回去改、不能换编号再下（AGENTS.md「结果待确认」，
+   * Codex 审查 ca779b1 的 P1）。服务端明确拒绝的才清掉
+   */
+  unsure: LocalOp | null;
 }
 
 export function SeatScreenPage() {
@@ -140,7 +146,7 @@ export function SeatScreenPage() {
   const list = useMemo(() => (view ? seatBoardOf(view, board, { kind, idleOnly }) : []), [view, board, kind, idleOnly]);
   const update = (patch: Partial<Flow>) => setFlow((f) => (f ? { ...f, ...patch } : f));
 
-  const openTech = (tech: SeatTech) => setFlow({ tech, step: 'detail', photo: 0, items: null, item: null, tag: null, queued: tech.status !== 'idle', order: null, message: null });
+  const openTech = (tech: SeatTech) => setFlow({ tech, step: 'detail', photo: 0, items: null, item: null, tag: null, queued: tech.status !== 'idle', order: null, message: null, unsure: null });
 
   const toItems = async () => {
     if (!flow) return;
@@ -186,8 +192,19 @@ export function SeatScreenPage() {
 
   const submit = async () => {
     if (!flow?.item || !flow.tag) return;
-    const op = seatOrderOp({ cardUid: flow.tag.uid, technicianId: flow.tech.id, itemId: flow.item.id, expectedTotal: flow.item.priceCents, queued: flow.queued }, staffId);
-    update({ step: 'sending', message: null });
+    // 这台座位屏还有没确认的下单（别的客人的、或这一单上一次的）：不建新编号，只能原样重提那一次或查回（照片墙上方）
+    const other = pending.find((o) => o.key !== flow.unsure?.key);
+    if (other) {
+      update({ message: { tone: 'warning', text: '这台座位屏上一单还没核对结果，暂时不能再下：请呼叫服务顾问在照片墙上方查回' } });
+      return;
+    }
+    const op =
+      flow.unsure ??
+      ({
+        ...seatOrderOp({ cardUid: flow.tag.uid, technicianId: flow.tech.id, itemId: flow.item.id, expectedTotal: flow.item.priceCents, queued: flow.queued }, staffId),
+        createdAt: new Date().toISOString(),
+      } satisfies LocalOp);
+    update({ step: 'sending', message: null, unsure: null });
     try {
       const order = await seatOps.send<SeatOrderView>(op);
       update({ step: 'done', order });
@@ -195,7 +212,7 @@ export function SeatScreenPage() {
       void load();
     } catch (e) {
       if (!isRejected(e)) {
-        update({ step: 'confirm', message: { tone: 'warning', text: '这一单没收到结果，可能已经记上：请不要再点，呼叫服务顾问核对（照片墙上方能查回）' } });
+        update({ step: 'confirm', unsure: op, message: { tone: 'warning', text: '这一单没收到结果，可能已经记上：可以点「原样重提」核对（不会多记），或呼叫服务顾问' } });
         return;
       }
       // 技师刚被派走：让客人看清楚，可以排这位的下一钟（JF15）
@@ -542,9 +559,11 @@ function FlowBody({
 
   if (flow.step === 'confirm' || flow.step === 'sending') {
     const sending = flow.step === 'sending';
+    // 没收到结果的那一次：不能退回去改手牌、项目，只能原样重提（或呼叫服务顾问查回）
+    const locked = sending || flow.unsure !== null;
     return (
       <>
-        <StepTitle onBack={sending ? undefined : () => onBack('swipe')}>确认一下</StepTitle>
+        <StepTitle onBack={locked ? undefined : () => onBack('swipe')}>确认一下</StepTitle>
         <dl className="mt-2 divide-y divide-line rounded-2xl border border-line bg-card" data-testid="seat-confirm">
           <Row label="手牌">{flow.tag?.hint}</Row>
           <Row label="技师">
@@ -559,11 +578,11 @@ function FlowBody({
         </dl>
         {message}
         <div className="mt-auto grid grid-cols-[1fr_2fr] gap-3 pt-6">
-          <Button size="lg" variant="secondary" className="h-16 rounded-2xl text-[18px]" disabled={sending} onClick={() => onBack('swipe')}>
+          <Button size="lg" variant="secondary" className="h-16 rounded-2xl text-[18px]" disabled={locked} onClick={() => onBack('swipe')}>
             不是我的手牌
           </Button>
           <Button size="lg" variant="primary" className="h-16 rounded-2xl text-[20px]" loading={sending} onClick={onSubmit} data-testid="seat-submit">
-            确认下单
+            {flow.unsure ? '原样重提' : '确认下单'}
           </Button>
         </div>
       </>

@@ -244,6 +244,17 @@ test('钟房撤销座位屏单', async ({ step }) => {
     const again = await place(order(g.uid, '02'));
     expect(again.status, JSON.stringify(again.body)).toBe(200);
   });
+  await step('钟单已经上钟的（同时有人点了上钟）：撤销在锁里重新核对，拒绝，账照旧', async () => {
+    const h = await enter();
+    const placed = await place(order(h.uid, '02', { queued: true }));
+    expect(placed.status, JSON.stringify(placed.body)).toBe(200);
+    const [line] = await activeLines(h.visitId);
+    await ctx.sql`UPDATE technician_sessions SET status = 'serving', started_at = now(), started_by = created_by WHERE id = ${line!.sessionId}`;
+    const x = await call(ctx.clerk, 'POST', `/api/seat-orders/${placed.body.id}/cancel`, { reason: '客人改主意了' });
+    expect(code(x)).toBe('SEAT_ORDER_STARTED');
+    expect(await activeLines(h.visitId)).toHaveLength(1);
+    expect(await ctx.sql`SELECT 1 FROM seat_orders WHERE id = ${placed.body.id} AND status = 'placed'`).toHaveLength(1);
+  });
   await step('过了 2 分钟的、钟单已经开始的不能在这里撤，按退钟办', async () => {
     const h = await enter();
     const late = await place(order(h.uid, '01', { queued: true }));
