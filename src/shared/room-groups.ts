@@ -283,3 +283,47 @@ export function planText(p: RoomPricePlan | null): string {
   if (p.tiers?.length) parts.push(p.tiers.map((t) => `${yuan(t.price)}/${t.hours} 小时`).join('、'));
   return parts.join('，');
 }
+
+// ───────────────────────── 导入导出（5d-3，第 6 节） ─────────────────────────
+
+/** 价格表导入导出的文件名 */
+export const ROOM_PRICE_TABLE_FILE = '房间价格表.xlsx';
+
+/** 一行在商品库的编码怎么来（第 6.3 节）：沿用这个房型自己的、对上价目表同名的旧房型条目沿用它的、新发；不收钱的不进商品库 */
+export interface RoomSkuPlan {
+  group: string;
+  name: string;
+  row: number;
+  how: 'keep' | 'link' | 'new' | 'none';
+  code: string | null;
+  /** 对上的价目表旧条目名（how = link） */
+  from?: string;
+}
+
+/** 导入预览：新建、改了哪些格子、停用哪些、要先改表的地方；有一处要先改整份不写 */
+export interface RoomPriceImportPreview {
+  fileName: string;
+  sha256: string;
+  /** 摘要：确认时带回，锁里重算对不上拒绝 */
+  digest: string;
+  issues: { row: number; level: 'error' | 'warn'; message: string }[];
+  skipped: { row: number; group: string; name: string; reason: string }[];
+  /** 中文房号：表里写的中文 → 建议编号（导入的人确认才用，JG14） */
+  namedRooms: { row: number; name: string; suggested: string | null }[];
+  newGroups: string[];
+  newRows: { group: string; name: string; row: number }[];
+  changedCells: { group: string; name: string; row: number; field: string; before: string; after: string }[];
+  newRooms: { code: string; group: string; name: string; displayName?: string }[];
+  restoredRooms: string[];
+  movedRooms: { code: string; group: string; name: string; from: { group: string; name: string } }[];
+  renamedRooms: { code: string; before: string; after: string }[];
+  disabledRooms: { code: string; group: string; name: string }[];
+  disabledRows: { group: string; name: string }[];
+  disabledGroups: string[];
+  /** 要先改表 / 有人在用：有一条整份不写 */
+  blocked: { code: string; row: number; reason: string }[];
+  skus: RoomSkuPlan[];
+  /** 有新建的房、这一行又没有别的房可以照着放：要选新建的房放哪一层 */
+  needFloor: boolean;
+  ok: boolean;
+}

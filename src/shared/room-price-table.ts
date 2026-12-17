@@ -15,10 +15,11 @@ import { DEPARTMENT_NAMES, type RoomDepartment } from './room-center-rules';
 import { parseDepartment } from './room-price-sheet';
 import { compressRooms, expandRoomList } from './room-types';
 import { SPACE_CODE_RE } from './spaces';
+import { SKU_CODE_RE } from './product-library';
 
 // ───────────────────────────── 列与表头 ─────────────────────────────
 
-export const ROOM_PRICE_TABLE_COLUMNS = ['房间类型', '房间名称', '可入住人数', '房间数量', '起开价', '超时每小时/其他时段', '过夜/封顶', '备注', '房号', '板块', '怎么收'] as const;
+export const ROOM_PRICE_TABLE_COLUMNS = ['房间类型', '房间名称', '可入住人数', '房间数量', '起开价', '超时每小时/其他时段', '过夜/封顶', '备注', '房号', '板块', '怎么收', 'SKU编码'] as const;
 export type RoomPriceTableColumn = (typeof ROOM_PRICE_TABLE_COLUMNS)[number];
 /** 一定要有的列（认表也按这几列） */
 export const ROOM_PRICE_TABLE_REQUIRED: readonly RoomPriceTableColumn[] = ['房间类型', '房间名称', '可入住人数', '起开价', '房号'];
@@ -60,6 +61,10 @@ const ALIASES: Record<string, RoomPriceTableColumn> = {
   收法: '怎么收',
   收费方式: '怎么收',
   计费方式: '怎么收',
+  // 5d-3（JG27）：导出带的只读编码列
+  SKU: 'SKU编码',
+  商品编码: 'SKU编码',
+  编码: 'SKU编码',
 };
 
 export const roomPriceTableHeaderKey = (h: string): string => {
@@ -205,6 +210,8 @@ export interface RoomPriceTableRow {
   modeWritten: boolean;
   remark: string;
   flags: RoomPriceTableRemarkFlags;
+  /** 导出带的「SKU 编码」（只读，JG27）：导回时有编码的行按编码对上同一个房型（改名不换码）；空着为 null */
+  skuCode: string | null;
 }
 
 export interface RoomPriceTableGroup {
@@ -604,6 +611,8 @@ export function parseRoomPriceTable(header: readonly string[], rows: readonly { 
       warns.push(`房号「${roomText}」没填全：照导，填上前前台开不了`);
       if (rooms.length || rc.named.length) problems.push('房号写了「待补充」又写了房号，二选一');
     }
+    const skuText = cell(r.cells, 'SKU编码').normalize('NFKC').replace(/\s+/g, '').toUpperCase();
+    if (skuText && !SKU_CODE_RE.test(skuText)) problems.push(`SKU 编码「${skuText}」写法不对：导出带的编码别改，新加的行空着`);
     for (const p of problems) err(r.row, p);
     for (const w of warns) warn(r.row, w);
     const row: RoomPriceTableRow = {
@@ -623,6 +632,7 @@ export function parseRoomPriceTable(header: readonly string[], rows: readonly { 
       modeWritten: !!written,
       remark,
       flags: REMARK_FLAGS(remark),
+      skuCode: skuText && SKU_CODE_RE.test(skuText) ? skuText : null,
     };
     let g0 = groups.at(-1);
     if (!g0 || g0.name !== group) {
@@ -742,6 +752,8 @@ export interface RoomPriceTableSnapshotRow {
   rooms: RoomPriceTableSnapshotRoom[];
   plan: RoomPricePlanFull;
   remark: string;
+  /** 这个房型在商品库的编码（JG27）；还没有为空 */
+  skuCode?: string | null;
 }
 export interface RoomPriceTableSnapshotGroup {
   name: string;
@@ -789,6 +801,7 @@ export function exportRoomPriceTable(s: Pick<RoomPriceTableSnapshot, 'groups'>):
         房号: roomCellOf(r.rooms),
         板块: g.department ? DEPARTMENT_NAMES[g.department] : '',
         怎么收: ROOM_PRICE_MODE_LABELS[r.plan.mode],
+        SKU编码: r.skuCode ?? '',
       };
       rows.push(ROOM_PRICE_TABLE_COLUMNS.map((c) => byCol[c]));
     });
@@ -800,7 +813,7 @@ export function exportRoomPriceTable(s: Pick<RoomPriceTableSnapshot, 'groups'>):
 // ───────────────────────────── 以表为准的差异（第 6.2 节） ─────────────────────────────
 
 /** 差异里比的格子（与店里的列同名） */
-export type RoomPriceTableField = '可入住人数' | '怎么收' | '起开价' | '超时每小时/其他时段' | '过夜/封顶' | '备注' | '板块';
+export type RoomPriceTableField = '房间名称' | '房间类型' | '可入住人数' | '怎么收' | '起开价' | '超时每小时/其他时段' | '过夜/封顶' | '备注' | '板块';
 export interface RoomPriceTableCellChange {
   group: string;
   name: string;
@@ -861,13 +874,42 @@ export function diffRoomPriceTable(snapshot: RoomPriceTableSnapshot, parsed: Roo
   const inUse = new Set(snapshot.inUse);
   const key = (g: string, n: string) => `${g}\u0000${n}`;
   const oldRooms = new Map<string, { group: string; name: string; displayName?: string }>();
-  const oldRows = new Map<string, RoomPriceTableSnapshotRow>();
+  const oldRows = new Map<string, RoomPriceTableSnapshotRow & { group: string }>();
+  const oldBySku = new Map<string, RoomPriceTableSnapshotRow & { group: string }>();
   const oldGroups = new Map(snapshot.groups.map((g) => [g.name, g]));
   for (const g of snapshot.groups)
     for (const r of g.rows) {
-      oldRows.set(key(g.name, r.name), r);
+      oldRows.set(key(g.name, r.name), { ...r, group: g.name });
+      if (r.skuCode) oldBySku.set(r.skuCode, { ...r, group: g.name });
       for (const room of r.rooms) oldRooms.set(room.code, { group: g.name, name: r.name, displayName: room.displayName });
     }
+  // 表里每一行对上系统里哪一行（JG27）：有 SKU 编码的按编码对（在 Excel 里改名、换组不换码），没有的按「房间类型 + 名称」对
+  const matched = new Map<RoomPriceTableRow, RoomPriceTableSnapshotRow & { group: string }>();
+  const usedOld = new Set<string>();
+  for (const g of parsed.groups)
+    for (const r of g.rows) {
+      if (r.skuCode) {
+        const old = oldBySku.get(r.skuCode);
+        if (!old) out.blocked.push({ code: r.skuCode, row: r.row, reason: `SKU 编码 ${r.skuCode} 对不上系统里的房型：导出带的编码别改，新加的行空着` });
+        else if (usedOld.has(key(old.group, old.name))) out.blocked.push({ code: r.skuCode, row: r.row, reason: `SKU 编码 ${r.skuCode} 在表里用了两次` });
+        else {
+          matched.set(r, old);
+          usedOld.add(key(old.group, old.name));
+        }
+      }
+    }
+  for (const g of parsed.groups)
+    for (const r of g.rows) {
+      if (r.skuCode || matched.has(r)) continue;
+      const old = oldRows.get(key(g.name, r.name));
+      if (old && !usedOld.has(key(old.group, old.name))) {
+        matched.set(r, old);
+        usedOld.add(key(old.group, old.name));
+      }
+    }
+  /** 表里这一行在系统里原来叫什么（对上了的）；新行就是它自己 */
+  const identity = new Map<string, string>();
+  for (const g of parsed.groups) for (const r of g.rows) identity.set(key(g.name, r.name), matched.has(r) ? key(matched.get(r)!.group, matched.get(r)!.name) : key(g.name, r.name));
 
   // 表里每一间房（中文房号换成确认的编号）
   const tableRooms = new Map<string, RoomPriceTableRoomRef & { row: number }>();
@@ -903,7 +945,7 @@ export function diffRoomPriceTable(snapshot: RoomPriceTableSnapshot, parsed: Roo
         after: DEPARTMENT_NAMES[g.department],
       });
     for (const r of g.rows) {
-      const old = oldRows.get(key(g.name, r.name));
+      const old = matched.get(r);
       if (!old) {
         out.newRows.push({ group: g.name, name: r.name, row: r.row });
         continue;
@@ -912,6 +954,8 @@ export function diffRoomPriceTable(snapshot: RoomPriceTableSnapshot, parsed: Roo
       const a = planCells(old.plan);
       const b = planCells(r.plan);
       const pairs: [RoomPriceTableField, string, string][] = [
+        ['房间名称', old.name, r.name],
+        ['房间类型', old.group, g.name],
         ['可入住人数', old.capacity === null ? '' : String(old.capacity), r.capacity === null ? '' : String(r.capacity)],
         ['怎么收', ROOM_PRICE_MODE_LABELS[old.plan.mode], ROOM_PRICE_MODE_LABELS[r.plan.mode]],
         ['起开价', a.start, b.start],
@@ -931,7 +975,7 @@ export function diffRoomPriceTable(snapshot: RoomPriceTableSnapshot, parsed: Roo
       out.newRooms.push(ref);
       continue;
     }
-    if (old.group !== t.group || old.name !== t.name) {
+    if (key(old.group, old.name) !== identity.get(key(t.group, t.name))) {
       out.movedRooms.push({ ...ref, from: { group: old.group, name: old.name } });
       if (inUse.has(t.code)) out.blocked.push({ code: t.code, row: t.row, reason: `${t.code} 有人在用，不能从「${old.group} / ${old.name}」换到「${t.group} / ${t.name}」` });
     }
@@ -943,10 +987,9 @@ export function diffRoomPriceTable(snapshot: RoomPriceTableSnapshot, parsed: Roo
     out.disabledRooms.push({ code, group: old.group, name: old.name, ...(old.displayName ? { displayName: old.displayName } : {}) });
     if (inUse.has(code)) out.blocked.push({ code, row: 0, reason: `${code}（${old.group} / ${old.name}）有人在用，不能停用` });
   }
-  const tableRows = new Set(parsed.groups.flatMap((g) => g.rows.map((r) => key(g.name, r.name))));
   for (const g of snapshot.groups) {
     if (!parsed.groups.some((x) => x.name === g.name)) out.disabledGroups.push(g.name);
-    for (const r of g.rows) if (!tableRows.has(key(g.name, r.name))) out.disabledRows.push({ group: g.name, name: r.name });
+    for (const r of g.rows) if (!usedOld.has(key(g.name, r.name))) out.disabledRows.push({ group: g.name, name: r.name });
   }
   out.ok = parsed.ok && out.blocked.length === 0;
   return out;

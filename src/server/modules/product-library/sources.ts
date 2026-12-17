@@ -11,6 +11,8 @@ import { formatYuan } from '@shared/money';
 import { minutesText, PRICE_MOVED_KINDS, priceText, type PriceCatalogEntry } from '@shared/price-catalog';
 import { BUILTIN_PRODUCTS, type LibraryProduct, type ProductFacts, type ProductSourceKind } from '@shared/product-library';
 import { TECH_TIER_LABELS } from '@shared/technicians';
+import { fullPricePlan, ROOM_PRICE_MODE_LABELS, type RoomPricePlanFull } from '@shared/room-price-plan';
+import { defaultProductCategory, planText } from '@shared/room-groups';
 import type { Db } from '../../db';
 import { DEFAULT_STORE_ID, runInStore } from '../../lib/store-context';
 import { settingRow } from '../../lib/store-settings';
@@ -263,6 +265,41 @@ async function readSources(db: Db): Promise<SourceProduct[]> {
       link: '/group-bookings',
       priceCode: null,
       facts: { kind: 'group_package' },
+    });
+  }
+
+  // 价格表的房型（店主 2026-12-16 JG27，docs/ROOM_PRICE_TABLE.md 第 6.3 节）：一个房型一个编码，起开、套餐档、过夜价都是这个编码的价钱；
+  // 具体哪一间不发码；不收钱的（收法「不收」）不进商品库。类目跟组头（没设的照默认）。价目表里同名的旧房型、轰趴房条目已有编码的，
+  // 带上它的编码（priceCode）：同步时「对上档案」沿用，旧条目的那一行改挂到房型上（sync.ts 的 repoint），编码不换。删了的房型标「档案已删」、编码留档
+  const roomEntries = new Map<string, string>();
+  for (const e of await db<{ itemCode: string; name: string }[]>`
+    SELECT e.item_code, e.name FROM price_catalog_entries e JOIN price_catalog_sets s ON s.id = e.set_id
+    WHERE s.status = 'active' AND e.item_code IS NOT NULL AND e.deleted_at IS NULL AND e.kind IN ('room_type', 'party_room') ORDER BY e.id`) {
+    const k = e.name.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
+    if (!roomEntries.has(k)) roomEntries.set(k, e.itemCode);
+  }
+  for (const r of await db<{ id: number; name: string; groupName: string | null; productCategoryCode: string | null; active: boolean; deleted: boolean; plan: RoomPricePlanFull }[]>`
+    SELECT c.id, c.name, g.name AS group_name, g.product_category_code, c.active, c.deleted_at IS NOT NULL AS deleted,
+           json_build_object('mode', p.price_mode, 'freeMinutes', p.free_minutes, 'hourPrice', p.plan_hour_price, 'startPrice', p.start_price, 'startHours', p.start_hours,
+                             'capPrice', p.cap_price, 'capHours', p.cap_hours, 'overnightPrice', p.overnight_price, 'tiers', p.tiers, 'graceMinutes', p.plan_grace_minutes) AS plan
+    FROM room_categories c JOIN room_category_fee_plans p ON p.category_id = c.id LEFT JOIN room_groups g ON g.id = c.group_id
+    WHERE c.store_id = ${DEFAULT_STORE_ID} AND p.price_mode IS NOT NULL AND p.price_mode <> 'free'
+    ORDER BY c.id`) {
+    const plan = fullPricePlan(r.plan);
+    const linked = roomEntries.get(r.name.normalize('NFKC').replace(/\s+/g, '').toLowerCase()) ?? null;
+    out.push({
+      kind: 'room_category',
+      key: String(r.id),
+      name: r.name,
+      spec: join([r.groupName, ROOM_PRICE_MODE_LABELS[plan.mode]]),
+      priceText: planText(plan),
+      prices: [],
+      active: r.active,
+      deleted: r.deleted,
+      link: '/admin/rooms/types',
+      // 价目表的编码（对上档案）只在还没被别的商品用着时沿用，sync 里核对
+      priceCode: linked,
+      facts: { kind: 'room_category', roomCategory: r.productCategoryCode || defaultProductCategory(r.groupName ?? r.name, [plan.mode]) || 'FX-99' },
     });
   }
 

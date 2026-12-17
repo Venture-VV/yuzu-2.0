@@ -339,11 +339,11 @@ describe('导出再导回', () => {
 
   it('带「板块」「怎么收」两列；中文房号写成「台球01（TQ01）」；房间类型只写组的第一行', () => {
     const x = exportRoomPriceTable({ groups });
-    expect(x.header).toEqual([...HEADER, '板块', '怎么收']);
+    expect(x.header).toEqual([...HEADER, '板块', '怎么收', 'SKU编码']);
     expect(x.rows).toHaveLength(35);
     expect(x.groupSpans[0]).toEqual({ from: 0, to: 3 });
     const foot = x.rows.find((r) => r[1] === '四人足浴包房')!;
-    expect(foot).toEqual(['', '四人足浴包房', '4', '6', '288/2小时', '128', '999/12H', '', 'F310—F313、F315、F316', '', '按小时']);
+    expect(foot).toEqual(['', '四人足浴包房', '4', '6', '288/2小时', '128', '999/12H', '', 'F310—F313、F315、F316', '', '按小时', '']);
     expect(x.rows.find((r) => r[1] === '台球')![8]).toBe('台球01（TQ01）、台球02（TQ02）、台球03（TQ03）、台球04（TQ04）');
     expect(x.rows.find((r) => r[1] === '休息大厅')![8]).toBe('待补充');
     expect(x.rows.find((r) => r[1] === '轰趴房（70㎡）')!.slice(4, 7)).toEqual(['999/6小时', '1599/12小时', '']);
@@ -375,5 +375,44 @@ describe('导出再导回', () => {
     }
     const massage = rowNamed(p, '双人按摩房').plan!;
     expect([1905, 1990, 9900, 5].map((hourPrice) => planCells({ ...massage, hourPrice }).hour)).toEqual(['19.05', '19.9', '99', '0.05']);
+  });
+});
+
+describe('SKU 编码列（5d-3，JG27）', () => {
+  const p = parseRoomPriceTableGrid(gridOf(SHOP));
+  const codes = suggestedRoomCodes(p);
+  // 系统里每一行都有了编码：FX0001、FX0002……
+  const groups = snapshotOfTable(p, codes).map((g, gi) => ({ ...g, rows: g.rows.map((r, ri) => ({ ...r, skuCode: `FX${String(gi * 10 + ri + 1).padStart(4, '0')}` })) }));
+  const exported = exportRoomPriceTable({ groups });
+  const nameCol = exported.header.indexOf('房间名称');
+  const skuCol = exported.header.indexOf('SKU编码');
+  const regrid = (rows: string[][]) => parseRoomPriceTableGrid([{ row: 1, cells: [exported.title] }, { row: 2, cells: exported.header }, ...rows.map((cells, i) => ({ row: i + 3, cells }))]);
+
+  it('导出带编码；导回不改的差异为空', () => {
+    expect(exported.rows[0]![skuCol]).toBe('FX0001');
+    const d = diffRoomPriceTable({ groups, inUse: [] }, regrid(exported.rows), codes);
+    expect([d.newRows, d.changedCells, d.movedRooms, d.disabledRows, d.blocked]).toEqual([[], [], [], [], []]);
+  });
+
+  it('在 Excel 里改了名字：按编码对上同一行，记「房间名称」改了，房间不算移动、不新建也不停用', () => {
+    const rows = exported.rows.map((r) => [...r]);
+    const i = rows.findIndex((r) => r[nameCol] === '四人足浴包房');
+    rows[i]![nameCol] = '四人足浴大包';
+    const d = diffRoomPriceTable({ groups, inUse: [] }, regrid(rows), codes);
+    expect(d.changedCells).toEqual([expect.objectContaining({ field: '房间名称', before: '四人足浴包房', after: '四人足浴大包' })]);
+    expect([d.newRows, d.movedRooms, d.disabledRows, d.blocked]).toEqual([[], [], [], []]);
+  });
+
+  it('编码改坏了、对不上、用了两次的要先改表', () => {
+    const rows = exported.rows.map((r) => [...r]);
+    rows[0]![skuCol] = 'FX9999';
+    rows[2]![skuCol] = rows[1]![skuCol]!;
+    const d = diffRoomPriceTable({ groups, inUse: [] }, regrid(rows), codes);
+    expect(d.ok).toBe(false);
+    expect(d.blocked.map((b) => b.reason).join('\n')).toMatch(/FX9999 对不上/);
+    expect(d.blocked.map((b) => b.reason).join('\n')).toMatch(/用了两次/);
+    const bad = rows.map((r) => [...r]);
+    bad[0]![skuCol] = '甲1';
+    expect(regrid(bad).issues.some((x) => /SKU 编码「甲1」写法不对/.test(x.message))).toBe(true);
   });
 });

@@ -139,8 +139,7 @@ async function loadGroups(db: Db): Promise<GroupRow[]> {
  * 价格表：一组一个房间类型、一行一个房型、每行的房号。只读、不加锁。
  * 房间归哪个房型照房态页的归法（按房号直接指定的在先，其次按业态，roomCategoriesAdmin）；有人在用的标出来（不能移、不能停）。
  */
-export async function loadRoomPriceTable(deps: Deps): Promise<RoomPriceTableView> {
-  const db = deps.sql;
+export async function loadRoomPriceTable(deps: Deps, db: Db = deps.sql): Promise<RoomPriceTableView> {
   const groups = await loadGroups(db);
   const cats = await db<CategoryRow[]>`
     SELECT c.id, c.name, c.source, c.group_id, c.capacity, c.fee_note, c.sort_order, c.version, c.order_outlets, c.updated_at, s.display_name AS updated_by_name
@@ -358,7 +357,7 @@ function checkPlan(plan: RoomPricePlan, rowName: string): RoomPricePlanFull {
 }
 
 /** 写收费方案的新收法与更多设置（这一行可能还没有：新建一行，旧的 mode 为空，旧计费不读） */
-async function writePlanCols(tx: Db, categoryId: number, plan: RoomPricePlanFull | null, more: RoomPriceMore, exists: boolean, by: OpContext): Promise<void> {
+export async function writePlanCols(tx: Db, categoryId: number, plan: RoomPricePlanFull | null, more: RoomPriceMore, exists: boolean, by: OpContext): Promise<void> {
   const at = by.at ?? new Date();
   const p = plan ?? null;
   const tiers = tx.json((p?.tiers ?? []) as never);

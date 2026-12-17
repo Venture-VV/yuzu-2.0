@@ -6,15 +6,16 @@
 // 读 GET /api/admin/room-price-table；写的接口在 room-price-table.ts、room-price-rooms.ts，带看到的版本号。
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Clock3, History, Layers, Plus } from 'lucide-react';
+import { Clock3, Download, FileUp, History, Layers, Plus } from 'lucide-react';
 import { DEPARTMENT_NAMES } from '@shared/room-center-rules';
 import { planCells } from '@shared/room-price-table';
 import { ROOM_PRICE_MODE_LABELS } from '@shared/room-price-plan';
-import type { RoomGroupView, RoomPriceRoomView, RoomPriceRowView, RoomPriceTableView } from '@shared/room-groups';
+import { ROOM_PRICE_TABLE_FILE, type RoomGroupView, type RoomPriceRoomView, type RoomPriceRowView, type RoomPriceTableView } from '@shared/room-groups';
 import { api } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import { DataTable, type DataColumn } from '../../components/DataTable';
 import { Badge, Button, Card, Notice, SectionTitle } from '../../components/ui';
+import { RoomPriceImportDialog } from './RoomPriceImportDialog';
 import { BatchDialog, ChangesDialog, GroupDialog, RoomCellDialog, RoomSpaceDialog, RowDialog, TryDialog } from './RoomPriceDialogs';
 
 export const ROOM_PRICE_TABLE_KEY = ['admin', 'room-price-table'] as const;
@@ -27,6 +28,7 @@ type Open =
   | { kind: 'batch' }
   | { kind: 'changes'; row: RoomPriceRowView | null }
   | { kind: 'try' }
+  | { kind: 'import' }
   | null;
 
 /** 跟这一行不一样的单间（显示名、几人间、点单开关、不参加自动排房）：房号旁带小点 */
@@ -139,6 +141,14 @@ export function RoomPriceTableCard() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SectionTitle>价格表</SectionTitle>
         <div className="flex flex-wrap items-center gap-2">
+          <a href="/api/admin/room-price-table/export" download={ROOM_PRICE_TABLE_FILE} data-testid="rpt-export">
+            <Button size="sm" variant="ghost" icon={<Download className="size-4" />}>
+              导出
+            </Button>
+          </a>
+          <Button size="sm" variant="ghost" icon={<FileUp className="size-4" />} onClick={() => setOpen({ kind: 'import' })} data-testid="rpt-import">
+            导入
+          </Button>
           <Button size="sm" variant="ghost" icon={<Clock3 className="size-4" />} onClick={() => setOpen({ kind: 'try' })} disabled={!q.data} data-testid="rpt-try">
             试算
           </Button>
@@ -211,6 +221,7 @@ export function RoomPriceTableCard() {
         />
       )}
       {open?.kind === 'changes' && <ChangesDialog row={open.row} onClose={() => setOpen(null)} onSaved={saved} />}
+      {open?.kind === 'import' && <RoomPriceImportDialog onClose={() => setOpen(null)} onSaved={saved} />}
       {open?.kind === 'try' && <TryDialog rows={allRows.filter((r) => r.plan)} onClose={() => setOpen(null)} />}
     </Card>
   );
