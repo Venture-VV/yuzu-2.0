@@ -7,7 +7,7 @@
 「只追加」的表（账本、流水、审批动作、归档表）有触发器拒绝改删，改错走冲正或作废登记。
 列表里「键」：`PK` 主键；「引用」是外键指向的表。
 
-共 599 张表、7235 列。
+共 599 张表、7236 列。
 
 ## 目录
 
@@ -6468,6 +6468,7 @@ ERP 供应链优化需求 11：价目表项目编码登记——门店的一项�
 | list_rate | integer |  | 是 |  |  |  |
 | member_grade | smallint |  | 是 |  |  |  |
 | store_id | bigint |  |  | yuzu_store() | stores |  |
+| price | jsonb |  | 是 |  |  | 入住那一刻价格表那一行的收法快照（{plan, department, categoryId, stay: clock\|night}，金额单位分）：「新房费计价」打开以后入住的客房才有，钟点照它算；没有的照客房房型的价与会员价（5e-3c） |
 
 ### room_tag_checks
 
