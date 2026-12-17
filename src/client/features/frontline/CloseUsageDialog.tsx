@@ -82,7 +82,13 @@ function CloseUsageDialog({ usage, space, mode, onClose, onDone }: { usage: Floo
       <PendingPanel op={op} onResolved={finish} />
       <div className="space-y-3" data-testid="usage-close">
         {mode === 'end' ? (
-          catalogFee && usage.catalog ? (
+          usage.price ? (
+            <Notice tone="info" title={`结束时按价格表挂房费：到现在约 ${usage.price.amount === null ? '—' : formatYuan(usage.price.amount)}`}>
+              <p data-testid="usage-close-fee">
+                开单选的 {usage.price.tierHours} 小时档，超了自动升档、只升不降（{usage.price.text ?? '算不了，请值班经理核对价格表'}）；用了多久按确认结束那一刻算，挂到手牌 {usage.tagCode} 的账单上。
+              </p>
+            </Notice>
+          ) : catalogFee && usage.catalog ? (
             <Notice tone="info" title={`结束时按价目表挂房费：到现在约 ${formatYuan(catalogFee.amount)}`}>
               <p data-testid="usage-close-fee">
                 价目表「{usage.catalog.name}」：{partyRoomPriceText(usage.catalog, formatYuan)}。现在落在 {partyRoomPartsText(catalogFee.parts, formatYuan)}
@@ -140,6 +146,7 @@ function CloseUsageFor({ usage: d, mode, onClose, onDone }: { usage: UsageDetail
     openedByName: d.openedByName,
     pricing: d.pricing ?? null,
     catalog: d.catalog ?? null,
+    price: d.price ?? null,
   };
   const space = { id: d.spaceId, code: d.spaceCode, displayName: d.spaceName, businessType: d.businessType, capacity: null };
   return <CloseUsageDialog usage={usage} space={space} mode={mode} onClose={onClose} onDone={onDone} />;

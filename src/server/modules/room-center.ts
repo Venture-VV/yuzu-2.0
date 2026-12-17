@@ -700,6 +700,7 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
       usage,
       usageOpen: f.usageOpen,
       usagePriced: usageOf.get(id)?.priced ?? false,
+      partyTiers: usageOf.get(id)?.partyTiers ?? null,
       hotel: null,
       maintenance: f.state?.maintenance
         ? { reason: f.state.maintenanceReason ?? '', expectedAt: f.state.maintenanceUntil!, at: f.state.maintenanceAt!, byName: f.state.maintenanceByName ?? '' }

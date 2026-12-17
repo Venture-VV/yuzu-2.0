@@ -45,6 +45,7 @@ import {
 } from '@shared/usages';
 import { defaultTier, tierPrice } from '@shared/catalog';
 import { partyRoomFee, type PartyRoomPriceView } from '@shared/party-room-price';
+import { partyPlansOf, tierForMinutes, usagePriceQuote, type UsagePriceSnapshot } from './usage-price';
 import { feePackagesProblem } from '@shared/room-fees';
 import type { Db, Tx } from '../db';
 import { guard, guardAny } from '../auth/guard';
@@ -233,7 +234,9 @@ export async function partyRoomViews(db: Db, spaceIds: readonly number[]): Promi
 const iso = (v: string | Date | null) => (v === null ? null : new Date(v).toISOString());
 
 async function readUsages(db: Db, where: { id?: number; date?: string; spaceId?: number; openOnly?: boolean }): Promise<UsageDetail[]> {
-  type Row = Omit<UsageDetail, 'openedAt' | 'closedAt' | 'priced' | 'fee'> & {
+  type Row = Omit<UsageDetail, 'openedAt' | 'closedAt' | 'priced' | 'fee' | 'price'> & {
+    snapshot: UsagePriceSnapshot | null;
+    tierHours: number | null;
     openedAt: string;
     closedAt: string | null;
     feeAmount: number | null;
@@ -244,6 +247,7 @@ async function readUsages(db: Db, where: { id?: number; date?: string; spaceId?:
     SELECT u.id, u.usage_no, u.space_id, sp.code AS space_code, sp.display_name AS space_name, sp.business_type,
            u.visit_id, h.code AS tag_code, v.status AS visit_status, u.guests, u.note, u.status, u.business_date::text AS business_date,
            u.opened_at, so.display_name AS opened_by_name, u.closed_at, sc.display_name AS closed_by_name, u.close_kind, u.close_reason,
+           u.price AS snapshot, u.price_tier_hours AS tier_hours,
            (SELECT sum(l.amount)::int FROM space_usage_charges c JOIN bill_lines l ON l.id = c.line_id WHERE c.usage_id = u.id AND c.kind IN ('fee', 'extra')) AS fee_amount,
            (SELECT l.amount FROM space_usage_charges c JOIN bill_lines l ON l.id = c.line_id WHERE c.usage_id = u.id AND c.kind = 'open_fee') AS open_fee,
            (SELECT sum(c.charged_minutes)::int FROM space_usage_charges c WHERE c.usage_id = u.id AND c.kind IN ('fee', 'extra')) AS charged_minutes
@@ -261,15 +265,33 @@ async function readUsages(db: Db, where: { id?: number; date?: string; spaceId?:
     db,
     rows.map((r) => Number(r.spaceId)),
   );
-  return rows.map(({ feeAmount, openFee, chargedMinutes, ...r }) => ({
-    ...r,
-    openedAt: iso(r.openedAt)!,
-    closedAt: iso(r.closedAt),
-    priced: pricingOf(rules, r.businessType) !== null || catalog.has(Number(r.spaceId)),
-    pricing: views.get(r.businessType) ?? null,
-    catalog: catalog.get(Number(r.spaceId)) ?? null,
-    fee: feeAmount === null && openFee === null ? null : { amount: Number(feeAmount ?? 0), chargedMinutes: Number(chargedMinutes ?? 0), openFee: Number(openFee ?? 0) },
-  }));
+  const now = new Date();
+  const out: UsageDetail[] = [];
+  for (const { feeAmount, openFee, chargedMinutes, snapshot, tierHours, ...r } of rows) {
+    // 5e-3a：按价格表开的轰趴房只看快照（不看价目表、业态计费）；按此刻（结束了的按结束那刻）算一遍应收
+    let price: UsageDetail['price'] = null;
+    if (snapshot && tierHours !== null) {
+      const q = await usagePriceQuote(db, { price: snapshot, tierHours: Number(tierHours), openedAt: r.openedAt, spaceCode: r.spaceCode }, r.closedAt ? new Date(r.closedAt) : now);
+      price = {
+        tierHours: Number(tierHours),
+        tiers: snapshot.plan.tiers.map((t) => ({ hours: t.hours, price: t.price })),
+        amount: typeof q === 'string' ? null : q.amount,
+        text: typeof q === 'string' ? q : q.text,
+        round: typeof q === 'string' ? null : q.round,
+      };
+    }
+    out.push({
+      ...r,
+      openedAt: iso(r.openedAt)!,
+      closedAt: iso(r.closedAt),
+      priced: price !== null || pricingOf(rules, r.businessType) !== null || catalog.has(Number(r.spaceId)),
+      pricing: price ? null : (views.get(r.businessType) ?? null),
+      catalog: price ? null : (catalog.get(Number(r.spaceId)) ?? null),
+      price,
+      fee: feeAmount === null && openFee === null ? null : { amount: Number(feeAmount ?? 0), chargedMinutes: Number(chargedMinutes ?? 0), openFee: Number(openFee ?? 0) },
+    });
+  }
+  return out;
 }
 
 export async function getUsage(db: Db, id: number): Promise<UsageDetail> {
@@ -296,14 +318,21 @@ export async function usageBoard(db: Db): Promise<UsageBoard> {
     db,
     spaces.map((sp) => Number(sp.id)),
   );
+  // 5e-3a：现在开单按价格表收的轰趴房（开单要选档），不再看价目表那几档
+  const party = await partyPlansOf(
+    db,
+    spaces.map((sp) => Number(sp.id)),
+    new Date(),
+  );
   return {
     businessTypes: rules.businessTypes,
     leisureTypes: rules.leisureTypes ?? [],
     spaces: spaces.map((sp) => ({
       ...sp,
-      priced: pricingOf(rules, sp.businessType) !== null || catalog.has(Number(sp.id)),
+      priced: party.has(Number(sp.id)) || pricingOf(rules, sp.businessType) !== null || catalog.has(Number(sp.id)),
       pricing: views.get(sp.businessType) ?? null,
-      catalog: catalog.get(Number(sp.id)) ?? null,
+      catalog: party.has(Number(sp.id)) ? null : (catalog.get(Number(sp.id)) ?? null),
+      partyTiers: party.get(Number(sp.id))?.plan.tiers.map((t) => ({ hours: t.hours, price: t.price })) ?? null,
       usage: open.get(sp.id) ?? null,
     })),
   };
@@ -329,6 +358,8 @@ export const OpenUsageInput = z.object({
   note: z.string().trim().max(MAX_USAGE_NOTE, `备注最多 ${MAX_USAGE_NOTE} 字`).default(''),
   /** 8.1.37：这间房一小时内有预订、确认仍要现场开单（记进审计）；不带时与升级前的请求相同 */
   useReserved: z.boolean().optional(),
+  /** 房间价格表 5e-3a（FJ10）：按价格表收的轰趴房开单选的档（几小时）；别的房不用带 */
+  tierHours: z.number('档不正确').int('档不正确').positive('档不正确').max(240, '档不正确').optional(),
 });
 
 export async function openUsage(deps: Deps, raw: unknown, ctx: OpContext): Promise<UsageDetail> {
@@ -350,10 +381,10 @@ export async function openUsage(deps: Deps, raw: unknown, ctx: OpContext): Promi
 export async function openUsageTx(
   tx: Tx,
   deps: Deps,
-  input: { spaceId: number; tagCode: string; guests: number; note: string; useReserved?: boolean },
+  input: { spaceId: number; tagCode: string; guests: number; note: string; useReserved?: boolean; tierHours?: number },
   key: string,
   ctx: OpContext,
-  options: { guardBookings?: boolean } = {},
+  options: { guardBookings?: boolean; bookedMinutes?: number } = {},
 ): Promise<number> {
   const at = ctx.at ?? new Date();
   const rules = await loadUsageRules(tx);
@@ -380,6 +411,23 @@ export async function openUsageTx(
   if (!space.active || !space.sellable) throw conflict('SPACE_INACTIVE', `${space.code} 在空间台账里停用或不可售，不能开单，请换一间`);
   // 房态中心（8.1.15）：维修中的房间不能开单（设维修时也锁这一行，两边排队）
   await assertSpaceNotInMaintenance(tx, space.id, space.code);
+  // 房间价格表 5e-3a（FJ10）：门店打开「新房费计价」以后、价格表那一行只卖套餐的轰趴房，开单选一档、记下这一刻的收法快照（只读价格表，不加锁）。
+  // 预约到店没问档的照预约时长取盖得住的最短一档（待确认的默认做法）
+  const party = (await partyPlansOf(tx, [space.id], at)).get(Number(space.id)) ?? null;
+  let tierHours: number | null = null;
+  if (party) {
+    tierHours = input.tierHours ?? (options.bookedMinutes !== undefined ? tierForMinutes(party.plan, options.bookedMinutes) : null);
+    const tiers = party.plan.tiers.map((t) => t.hours);
+    if (tierHours === null || !tiers.includes(tierHours)) {
+      throw unprocessable(
+        'USAGE_TIER',
+        `${space.code} 按价格表只卖套餐：开单先选一档（${[...tiers]
+          .sort((a, b) => a - b)
+          .map((h) => `${h} 小时`)
+          .join('、')}）`,
+      );
+    }
+  }
   const [busy] = await tx<{ usageNo: string; tagCode: string }[]>`
     SELECT u.usage_no, h.code AS tag_code FROM space_usages u JOIN visits v ON v.id = u.visit_id JOIN hand_tags h ON h.id = v.tag_id
     WHERE u.space_id = ${space.id} AND u.status = 'open'`;
@@ -413,8 +461,9 @@ export async function openUsageTx(
   const date = await businessDate(tx, deps, at);
   const usageNo = await nextDocNo(tx, 'space_usage', 'SY', date);
   const [row] = await tx<{ id: number }[]>`
-    INSERT INTO space_usages (usage_no, space_id, visit_id, bill_id, guests, note, business_date, opened_at, opened_by, open_key)
-    VALUES (${usageNo}, ${space.id}, ${visit!.id}, ${visit!.billId}, ${input.guests}, ${input.note}, ${date}, ${at}, ${ctx.actor.id}, ${key})
+    INSERT INTO space_usages (usage_no, space_id, visit_id, bill_id, guests, note, business_date, opened_at, opened_by, open_key, price, price_tier_hours)
+    VALUES (${usageNo}, ${space.id}, ${visit!.id}, ${visit!.billId}, ${input.guests}, ${input.note}, ${date}, ${at}, ${ctx.actor.id}, ${key},
+            ${party ? tx.json(party as never) : null}, ${tierHours})
     RETURNING id`;
   const usageId = row!.id;
   // 实时位置：使用人在那间房
@@ -471,15 +520,18 @@ export async function endUsage(deps: Deps, id: number, raw: unknown, ctx: OpCont
   await runIdempotent(deps, { key: input.clientKey, opType: 'usage_end', requestHash }, async (tx) => {
     const at = ctx.at ?? new Date();
     // 计费的：先锁来访、账单（与结账同一个顺序：来访 → 账单 → 使用单），再锁使用单
-    const [peek] = await tx<{ visitId: number; spaceId: number; businessType: string }[]>`
-      SELECT u.visit_id, u.space_id, sp.business_type FROM space_usages u JOIN spaces sp ON sp.id = u.space_id WHERE u.id = ${id} AND u.store_id = ${currentStoreId()}`;
+    const [peek] = await tx<{ visitId: number; spaceId: number; businessType: string; snapshot: UsagePriceSnapshot | null; tierHours: number | null }[]>`
+      SELECT u.visit_id, u.space_id, sp.business_type, u.price AS snapshot, u.price_tier_hours AS tier_hours
+      FROM space_usages u JOIN spaces sp ON sp.id = u.space_id WHERE u.id = ${id} AND u.store_id = ${currentStoreId()}`;
     if (!peek) throw notFound('使用单不存在');
-    const pricing = pricingOf(await loadUsageRules(tx), peek.businessType);
+    // 5e-3a：按价格表开的轰趴房照开单那一刻的快照收（快照开单以后不变，在价目表、业态计费之前）
+    const snapshot = peek.snapshot && peek.tierHours !== null ? { price: peek.snapshot, tierHours: Number(peek.tierHours) } : null;
+    const pricing = snapshot ? null : pricingOf(await loadUsageRules(tx), peek.businessType);
     // 价目表「轰趴房」写了这间的房号的，按那几档算，在业态计费之前（只读价目表，不加锁）
-    const catalog = (await partyRoomViews(tx, [Number(peek.spaceId)])).get(Number(peek.spaceId)) ?? null;
+    const catalog = snapshot ? null : ((await partyRoomViews(tx, [Number(peek.spaceId)])).get(Number(peek.spaceId)) ?? null);
     let billId: number | null = null;
     let visit: LockedVisit | null = null;
-    if (pricing || catalog) {
+    if (pricing || catalog || snapshot) {
       visit = (await lockVisits(tx, [Number(peek.visitId)])).get(Number(peek.visitId))!;
       const [bill] = await tx<{ id: number; status: string }[]>`SELECT id, status FROM bills WHERE id = ${visit.billId} FOR UPDATE`;
       if (bill!.status !== 'open') throw conflict('BILL_CLOSED', '使用人的账单已结束，不能再挂房费，请刷新');
@@ -491,7 +543,16 @@ export async function endUsage(deps: Deps, id: number, raw: unknown, ctx: OpCont
       UPDATE space_usages SET status = 'closed', closed_at = greatest(opened_at, ${at}), closed_by = ${ctx.actor.id}, close_kind = 'end'
       WHERE id = ${id}`;
     const charge = { usage: u, billId: billId!, visit, at, date, key: input.clientKey, actor: ctx.actor };
-    const fee = billId === null ? null : catalog ? await chargeCatalogUsage(tx, { ...charge, catalog }) : pricing ? await chargeUsage(tx, { ...charge, pricing }) : null;
+    const fee =
+      billId === null
+        ? null
+        : snapshot
+          ? await chargePricedUsage(tx, { ...charge, ...snapshot })
+          : catalog
+            ? await chargeCatalogUsage(tx, { ...charge, catalog })
+            : pricing
+              ? await chargeUsage(tx, { ...charge, pricing })
+              : null;
     await leaveUsages(tx, [{ id, visitId: u.visitId, spaceId: u.spaceId }], { at, staffId: ctx.actor.id });
     await saveKey(tx, input.clientKey, 'usage_end', requestHash, id, ctx.actor.id);
     await writeAudit(tx, {
@@ -503,7 +564,7 @@ export async function endUsage(deps: Deps, id: number, raw: unknown, ctx: OpCont
         usageNo: u.usageNo,
         space: u.spaceCode,
         ...(fee ? { minutes: fee.minutes, chargedMinutes: fee.chargedMinutes, fee: fee.amount, openFee: fee.openFee } : {}),
-        ...(fee && 'tiers' in fee ? { catalog: catalog!.name, tiers: fee.tiers } : {}),
+        ...(fee && 'tiers' in fee ? (snapshot ? { priceTable: true, tiers: fee.tiers } : { catalog: catalog!.name, tiers: fee.tiers }) : {}),
       },
       ip: ctx.ip,
       businessDate: date,
@@ -649,6 +710,40 @@ type UsageCharge = {
 };
 
 /**
+ * 房间价格表 5e-3a（FJ10）：按价格表开的轰趴房，照开单那一刻的快照算——开单选的档，超了自动升档、只升不降（与计费单同一份算法）。
+ * 来访、账单、使用单都已锁。记一条房费明细，不另收开台费；明细照旧记在使用单上（营业额照业态归派对房，与价目表那几档一样）——
+ * 带房型编码与营业额项要放宽 bill_lines_room_category_check（只许 source = 'room'），留给 5e-4（待确认）
+ */
+async function chargePricedUsage(
+  tx: Tx,
+  a: UsageCharge & { price: UsagePriceSnapshot; tierHours: number },
+): Promise<{ minutes: number; chargedMinutes: number; amount: number; openFee: number; tiers: string }> {
+  const { usage } = a;
+  const minutes = Math.max(0, Math.floor((a.at.getTime() - new Date(usage.openedAt).getTime()) / 60_000));
+  const q = await usagePriceQuote(tx, { price: a.price, tierHours: a.tierHours, openedAt: usage.openedAt, spaceCode: usage.spaceCode }, a.at);
+  if (typeof q === 'string') throw conflict('USAGE_PRICE_PLAN', `${usage.spaceCode}：${q}`);
+  const tiers = q.text.replace(/ = ¥.*$/, '');
+  await postUsageLines(
+    tx,
+    a,
+    [
+      {
+        kind: 'fee',
+        itemId: null,
+        tier: null,
+        name: usageLineName(usage.businessType, usage.spaceCode, `房费（${tiers}）`),
+        unitPrice: q.amount,
+        quantity: 1,
+        amount: q.amount,
+        charged: minutes,
+      },
+    ],
+    minutes,
+  );
+  return { minutes, chargedMinutes: minutes, amount: q.amount, openFee: 0, tiers };
+}
+
+/**
  * 轰趴房按价目表那几档（2026-12-11，RF52–RF54）：来访、账单、使用单都已锁。用了多久（开单到结束，分钟向下取整）落到哪几档由 partyRoomFee 定，
  * 记一条房费明细（名称写收了哪几档；价目表的档没有收银项目，部门按业态归，与业态计费的房费一样），不另收开台费
  */
@@ -747,8 +842,8 @@ export async function closeUsagesOfVisits(tx: Tx, visitIds: number[], kind: 'che
   // 房态中心（8.1.15）：这几位客人在服务房间里的登记单一起结束（房间转待清）——同一个时机，登记单排在使用单之前锁
   await closeRegistrationsOfVisits(tx, visitIds, kind, c);
   // 先只锁使用单（id 升序）；没有开着的就不再读房间（大多数结账没有使用单）
-  const open = await tx<{ id: number; usageNo: string; spaceId: number }[]>`
-    SELECT id, usage_no, space_id FROM space_usages WHERE visit_id IN ${tx(visitIds)} AND status = 'open' ORDER BY id FOR UPDATE`;
+  const open = await tx<{ id: number; usageNo: string; spaceId: number; snapshot: boolean }[]>`
+    SELECT id, usage_no, space_id, price IS NOT NULL AS snapshot FROM space_usages WHERE visit_id IN ${tx(visitIds)} AND status = 'open' ORDER BY id FOR UPDATE`;
   if (open.length === 0) return [];
   const spaces = new Map(
     (await tx<{ id: number; code: string; businessType: string }[]>`SELECT id, code, business_type FROM spaces WHERE id IN ${tx(open.map((u) => u.spaceId))}`).map((x) => [Number(x.id), x]),
@@ -759,6 +854,7 @@ export async function closeUsagesOfVisits(tx: Tx, visitIds: number[], kind: 'che
     spaceId: Number(u.spaceId),
     spaceCode: spaces.get(Number(u.spaceId))?.code ?? '',
     businessType: spaces.get(Number(u.spaceId))?.businessType ?? '',
+    snapshot: u.snapshot,
   }));
   if (kind === 'checkout') {
     // 计费的业态（v0.7.28）、价目表「轰趴房」写了房号的（2026-12-11）：结账前要先「结束使用」把房费挂上（不在这里自动结束，免得漏收）；撤销来访照旧直接结束、不收
@@ -767,7 +863,7 @@ export async function closeUsagesOfVisits(tx: Tx, visitIds: number[], kind: 'che
       tx,
       rows.map((r) => r.spaceId),
     );
-    const priced = rows.filter((r) => pricingOf(rules, r.businessType) !== null || catalog.has(r.spaceId));
+    const priced = rows.filter((r) => r.snapshot || pricingOf(rules, r.businessType) !== null || catalog.has(r.spaceId));
     if (priced.length > 0) {
       throw conflict('USAGE_UNCHARGED', `${priced.map((r) => r.spaceCode).join('、')} 还在使用：这类房间按时长收房费，请先「结束使用」把房费挂到手牌账单上，再结账`, {
         usageIds: priced.map((r) => Number(r.id)),
@@ -783,8 +879,22 @@ export async function closeUsagesOfVisits(tx: Tx, visitIds: number[], kind: 'che
 /** 这几位客人开着的使用单（结账预览里提示「结账后自动结束」） */
 export async function openUsagesOf(db: Db, visitIds: number[], at = new Date()) {
   if (visitIds.length === 0) return [];
-  const rows = await db<{ usageId: number; usageNo: string; tagCode: string; spaceId: number; spaceCode: string; spaceName: string; businessType: string; openedAt: string }[]>`
-    SELECT u.id AS usage_id, u.usage_no, h.code AS tag_code, u.space_id, sp.code AS space_code, sp.display_name AS space_name, sp.business_type, u.opened_at
+  const rows = await db<
+    {
+      usageId: number;
+      usageNo: string;
+      tagCode: string;
+      spaceId: number;
+      spaceCode: string;
+      spaceName: string;
+      businessType: string;
+      openedAt: string;
+      snapshot: UsagePriceSnapshot | null;
+      tierHours: number | null;
+    }[]
+  >`
+    SELECT u.id AS usage_id, u.usage_no, h.code AS tag_code, u.space_id, sp.code AS space_code, sp.display_name AS space_name, sp.business_type, u.opened_at,
+           u.price AS snapshot, u.price_tier_hours AS tier_hours
     FROM space_usages u JOIN visits v ON v.id = u.visit_id JOIN hand_tags h ON h.id = v.tag_id JOIN spaces sp ON sp.id = u.space_id
     WHERE u.visit_id IN ${db(visitIds)} AND u.status = 'open' ORDER BY h.code, sp.code`;
   if (rows.length === 0) return [];
@@ -794,20 +904,27 @@ export async function openUsagesOf(db: Db, visitIds: number[], at = new Date()) 
     db,
     rows.map((r) => Number(r.spaceId)),
   );
-  return rows.map(({ businessType, openedAt, spaceId, ...r }) => {
+  const out = [];
+  for (const { businessType, openedAt, spaceId, snapshot, tierHours, ...r } of rows) {
     const minutes = Math.max(0, Math.floor((at.getTime() - new Date(openedAt).getTime()) / 60_000));
     // 结账前核对：按此刻算的房费（结束时按结束那一刻再算一次）；与页面同一个算法，休闲娱乐的「基础价 + 加钟」也照它算（8.3.72）；
-    // 价目表「轰趴房」写了房号的按那几档（2026-12-11）
+    // 价目表「轰趴房」写了房号的按那几档（2026-12-11）；5e-3a 按价格表开的照开单的快照
+    if (snapshot && tierHours !== null) {
+      const q = await usagePriceQuote(db, { price: snapshot, tierHours: Number(tierHours), openedAt, spaceCode: r.spaceCode }, at);
+      out.push({ ...r, usageId: Number(r.usageId), priced: true, minutes, estimate: typeof q === 'string' ? null : q.amount });
+      continue;
+    }
     const v = views.get(businessType);
     const c = catalog.get(Number(spaceId));
-    return {
+    out.push({
       ...r,
       usageId: Number(r.usageId),
       priced: pricingOf(rules, businessType) !== null || !!c,
       minutes,
       estimate: c ? (partyRoomFee(c.tiers, minutes, c.graceMinutes)?.amount ?? null) : v ? usageEstimate(minutes, v) : null,
-    };
-  });
+    });
+  }
+  return out;
 }
 
 /** 空间里开着的使用单（空间台账停用、改业态前核对） */

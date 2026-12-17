@@ -302,7 +302,17 @@ function CardFoot({ room, now, hint }: { room: Room; now: number; hint: string |
     const used = room.since ? Math.max(0, Math.floor((now - new Date(room.since).getTime()) / 60_000)) : null;
     // 价目表「轰趴房」写了这间房号的按那几档估（2026-12-11），在业态计费之前；与结束时记账同一个算法
     const catalog = room.usage?.catalog;
-    const estimate = used === null ? null : catalog ? (partyRoomFee(catalog.tiers, used, catalog.graceMinutes)?.amount ?? null) : room.usage?.pricing ? usageEstimate(used, room.usage.pricing) : null;
+    // 5e-3a：按价格表开的轰趴房照服务端按快照算的（看板刷新时的应收）
+    const estimate =
+      used === null
+        ? null
+        : room.usage?.price
+          ? room.usage.price.amount
+          : catalog
+            ? (partyRoomFee(catalog.tiers, used, catalog.graceMinutes)?.amount ?? null)
+            : room.usage?.pricing
+              ? usageEstimate(used, room.usage.pricing)
+              : null;
     if (room.amount === null && estimate === null) return null;
     return (
       <span className="flex items-baseline gap-1 text-[12px] whitespace-nowrap text-ink-3" data-testid="rc-amount">
