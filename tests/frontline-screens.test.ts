@@ -1,31 +1,13 @@
 // 大屏新版（src/client/features/frontline/screenDeskModel.ts，需求方 2026-12-01）：播报记录后面「到没到」、休息区屏顶上的最新叫号、
-// 叫了还没到的排序、输入框认技师号 / 音量 / 楼层 / 秒数 / 筛选、像卡号的一串（这一页不认刷卡）、轮播分列与筛选。秒级，不连数据库。
+// 叫了还没到的排序、输入框认技师号 / 音量 / 楼层 / 秒数、像卡号的一串（这一页不认刷卡）。秒级，不连数据库。
+// 候钟大屏（技师第 2 批）的分列、倒计时、字幕、播报另见 tests/waiting-screen.test.ts。
 import { describe, expect } from 'vitest';
 import { test } from './steps';
 import type { BoardSession, BoardTechnician, ClockroomBoard } from '../src/shared/clockroom';
 import type { GuideFloor } from '../src/shared/guide';
 import type { ClockCall } from '../src/shared/technician-admin';
 import type { TechBoardView } from '../src/shared/tech-board';
-import {
-  boardWaitMinutes,
-  callArrival,
-  cycleValue,
-  filterText,
-  findFloor,
-  findTech,
-  latestWaitingCall,
-  looksLikeCard,
-  matchFilter,
-  nextInterval,
-  NO_FILTERS,
-  onDutyText,
-  parseSeconds,
-  parseVolume,
-  shapeBoard,
-  stepScreen,
-  topCall,
-  waitingSessions,
-} from '../src/client/features/frontline/screenDeskModel';
+import { callArrival, findFloor, findTech, latestWaitingCall, looksLikeCard, parseSeconds, parseVolume, stepScreen, topCall, waitingSessions } from '../src/client/features/frontline/screenDeskModel';
 
 const T0 = Date.parse('2026-12-02T10:00:00Z');
 const at = (min: number) => new Date(T0 + min * 60_000).toISOString();
@@ -104,13 +86,6 @@ describe('8.3.44 休息区屏顶上一行与格子用 /api/tech-board 带的（�
       expect(topCall(old, null)).toBeUndefined();
       expect(topCall(null, null)).toBeUndefined();
     });
-    await step('格子里待上钟叫了几分钟：从钟单第一次叫号算；没带 calledAt 的按排位算，都没有为 null', () => {
-      const s = { id: 5, technicianId: 1, itemName: '采耳', status: 'waiting' as const, room: null, area: null, startedAt: null, plannedEnd: null, minutes: 30, clocks: 1, calledAt: at(0) };
-      expect(boardWaitMinutes(s, null, T0 + 6 * 60_000)).toBe(6);
-      const legacy = { ...s, calledAt: undefined } as unknown as typeof s;
-      expect(boardWaitMinutes(legacy, board([session({ id: 5, createdAt: at(2) })], []), T0 + 6 * 60_000)).toBe(4);
-      expect(boardWaitMinutes(legacy, null, T0)).toBeNull();
-    });
   });
 });
 
@@ -167,52 +142,5 @@ test('输入框', async ({ step }) => {
   await step('看得到的屏里换下一块（Tab、↑↓）', () => {
     expect(stepScreen(['call', 'rest', 'guide'], 'guide', 1)).toBe('call');
     expect(stepScreen(['rest', 'guide'], 'call', -1)).toBe('guide');
-    expect(nextInterval(15)).toBe(5);
-  });
-});
-
-describe('轮播：分列与筛选（照旧版上钟轮播）', () => {
-  const view: TechBoardView = {
-    serverTime: at(0),
-    businessDate: '2026-12-02',
-    techs: [
-      { id: 1, techNo: 'D01', name: '林', kind: '足疗', status: 'serving', position: 1 },
-      { id: 2, techNo: 'D02', name: '周', kind: '足疗', status: 'waiting', position: 2 },
-      { id: 3, techNo: 'D07', name: '郑', kind: '按摩', status: 'idle', position: 1 },
-    ],
-    sessions: [
-      { id: 1, technicianId: 1, itemName: '足疗 60 分钟', status: 'serving', room: '203', area: '二楼足疗区', startedAt: at(0), plannedEnd: at(60), minutes: 60, clocks: 1, calledAt: at(0) },
-      { id: 2, technicianId: 2, itemName: '采耳', status: 'waiting', room: null, area: null, startedAt: null, plannedEnd: null, minutes: 30, clocks: 1, calledAt: at(0) },
-    ],
-    next: { techNo: 'D07', name: '郑' },
-    latestCall: null,
-    kinds: ['足疗', '按摩'],
-    items: ['足疗 60 分钟', '采耳'],
-    areas: ['二楼足疗区'],
-  };
-  test('分列方式、轮播筛选和说明文字', async ({ step }) => {
-    await step('按项目一列一个项目；按区域没选房间的归「未选房间」；筛项目只留在这一项上有钟的', () => {
-      expect(shapeBoard(view, NO_FILTERS, 'item').columns.map((c) => c.name)).toEqual(['采耳', '足疗 60 分钟']);
-      expect(shapeBoard(view, NO_FILTERS, 'area').columns.map((c) => c.name)).toEqual(['二楼足疗区', '未选房间']);
-      const s = shapeBoard(view, { ...NO_FILTERS, item: '采耳' }, 'item');
-      expect(s.techs.map((t) => t.techNo)).toEqual(['D02']);
-      expect(shapeBoard(view, NO_FILTERS, 'item').serving).toBe(1);
-    });
-    await step('输入框认类型、状态（几种说法）、项目、区域；「全部」是清掉', () => {
-      expect(matchFilter(view, '足疗')).toEqual({ kind: '足疗' });
-      expect(matchFilter(view, '待上钟')).toEqual({ status: 'waiting' });
-      expect(matchFilter(view, '在钟')).toEqual({ status: 'serving' });
-      expect(matchFilter(view, '足疗60分钟')).toEqual({ item: '足疗 60 分钟' });
-      expect(matchFilter(view, '二楼足疗区')).toEqual({ area: '二楼足疗区' });
-      expect(matchFilter(view, '全部')).toBe('reset');
-      expect(matchFilter(view, 'zz')).toBeNull();
-    });
-    await step('轮着筛、写成一句、在岗人数', () => {
-      expect(cycleValue(['足疗', '按摩'], '')).toBe('足疗');
-      expect(cycleValue(['足疗', '按摩'], '按摩')).toBe('');
-      expect(filterText({ kind: '足疗', item: '', area: '', status: 'waiting' })).toBe('类型 足疗 + 状态 待中');
-      expect(onDutyText(10, 3, true)).toBe('在岗 10 位 · 筛出 3 位');
-      expect(onDutyText(10, 10, false)).toBe('在岗 10 位');
-    });
   });
 });
