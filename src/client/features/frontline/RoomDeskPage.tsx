@@ -69,7 +69,7 @@ import {
   TagAlertsBar,
   TechBox,
 } from './RoomDeskSide';
-import { RoomFeeConfirmBox } from './RoomFeeConfirmBox';
+import { feeConfirmActs, RoomFeeConfirmBox } from './RoomFeeConfirmBox';
 import { RoomTimelineBox } from './RoomDeskTimeline';
 import { DEPARTMENT_LABELS, RoomFilterBars, useRoomFilters } from './RoomDeskFilters';
 import type { RoomDepartment } from '@shared/room-center-rules';
@@ -135,7 +135,7 @@ import { clockToggle } from './roomDeskClock';
 /** 价目还没取到时（「这一单」的项目表跟着它算，给同一个空表免得每次重算） */
 const NO_ITEMS: ServiceItem[] = [];
 /** 选中一间以后再做的（右键改房态，平面图上点的开房、退房、改房态、开单、结束、撤单；休闲娱乐页刷手牌开、结束的，roomDeskLeisure.ts） */
-type Later = 'menu' | 'checkin' | 'checkout' | 'housekeep' | 'open' | 'cancel' | LeisureLater;
+type Later = 'menu' | 'checkin' | 'checkout' | 'housekeep' | 'open' | 'cancel' | 'stay' | 'gone' | LeisureLater;
 /** 客房详情「换日子」那一问：敲的是日期（「2026-11-01 2026-11-30」至少 8 个字，手快时像慢的读卡器），这一问里不认刷卡 */
 const RANGE_ASK = '客房详情 · 换日子';
 
@@ -680,6 +680,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
       table: () => leisure.openHere(sel, later),
       leave: () => leisure.leave(sel),
       party: () => hotel.openUsage(sel, { tag: later.tag }),
+      ...feeConfirmActs(ops, sel),
     };
     void run[later.act]();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1310,7 +1311,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         {/* 右：刚刚、这一单 / 选中这间房的详情、技师牌、今天的预约单 */}
         <aside className="flex min-h-0 w-full flex-col gap-3 overflow-y-auto lg:w-[clamp(290px,34cqw,420px)] lg:shrink-0" data-testid="room-side">
           {fresh && <RecentBox text={fresh.text} onClick={() => fresh.roomKey && setSelKey(fresh.roomKey)} />}
-          <RoomFeeConfirmBox rooms={rooms} dept={dept} now={now} ops={ops} onOpen={openRoom} />
+          <RoomFeeConfirmBox rooms={rooms} dept={dept} now={now} onOpen={openRoom} onAct={(r, act) => laterNow.current(r.key, act)} />
           {resume && <ResumeBox key={resume.sig} at={resume} staffName={session.staff.displayName} hidden={(k) => detailKeys.includes(k)} onDone={resumeDone} />}
           {forBooking && <BookingBox bk={forBooking} onCancel={() => setForBooking(null)} />}
           {order ? (

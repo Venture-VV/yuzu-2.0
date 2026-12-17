@@ -9,18 +9,25 @@ import { Button } from '../../components/ui';
 import { formatTime } from '../../lib/utils';
 import { roomName } from './roomDeskModel';
 
+/** 页面选中那一间以后要做的「还在」「已走」（房间动作认的是选中的那间） */
+export const feeConfirmActs = (ops: { stayFee: (r: Room) => Promise<void>; checkout: (r: Room) => Promise<void> }, sel: Room) => ({
+  stay: () => ops.stayFee(sel),
+  gone: () => ops.checkout(sel),
+});
+
 export const RoomFeeConfirmBox = memo(function RoomFeeConfirmBox({
   rooms: all,
   dept,
   now,
-  ops,
   onOpen,
+  onAct,
 }: {
   rooms: Room[];
   dept: RoomDepartment;
   now: number;
-  ops: { stayFee: (r: Room) => Promise<void>; checkout: (r: Room) => Promise<void> };
   onOpen: (r: Room) => void;
+  /** 「还在」「已走」：页面先选中这一间、下一次画页面时再做（房间动作认的是选中的那间，Codex 审查 #767） */
+  onAct: (r: Room, act: 'stay' | 'gone') => void;
 }) {
   const rooms = all.filter((r) => r.fee?.pending && r.department === dept);
   if (!rooms.length) return null;
@@ -39,10 +46,10 @@ export const RoomFeeConfirmBox = memo(function RoomFeeConfirmBox({
                 </span>
               )}
             </button>
-            <Button size="sm" variant="primary" onClick={() => void ops.stayFee(r)} data-testid={`room-fee-stay-${r.code}`}>
+            <Button size="sm" variant="primary" onClick={() => onAct(r, 'stay')} data-testid={`room-fee-stay-${r.code}`}>
               还在
             </Button>
-            <Button size="sm" variant="secondary" onClick={() => void ops.checkout(r)} data-testid={`room-fee-left-${r.code}`}>
+            <Button size="sm" variant="secondary" onClick={() => onAct(r, 'gone')} data-testid={`room-fee-left-${r.code}`}>
               已走
             </Button>
           </li>
