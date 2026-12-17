@@ -4,6 +4,7 @@ import { afterAll, beforeAll, expect } from 'vitest';
 import { test } from './steps';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { pinBusinessDayAwayFromNow } from './business-day-pin';
 
 let ctx: TestContext;
 let foot: number;
@@ -26,6 +27,8 @@ const lookup = (no: string, cookie = ctx.clerk) => api(ctx.app, cookie, 'GET', `
 
 beforeAll(async () => {
   ctx = await setup();
+  // 用例按「今天」查，点到白板那条又补一条 4 小时前的上牌：切换点挪到离现在最远的整点（至少 6 小时），整个文件不跨营业日（R40）
+  await pinBusinessDayAwayFromNow(ctx);
   await createStaff(ctx.sql, { username: 'dispatch', displayName: '钟房', role: 'backoffice', password: PASSWORD, mustChangePassword: false });
   expect((await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'J', from: 1, to: 40, width: 3, zone: 'female' })).status).toBe(200);
   const add = async (body: Record<string, unknown>) => {
