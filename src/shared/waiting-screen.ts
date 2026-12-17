@@ -78,10 +78,12 @@ const ms = (iso: string | null | undefined) => (iso ? Date.parse(iso) : NaN);
  * 这张待上钟的钟单现在在哪一步：
  *   手机端派了还没接（pending）→ 接单，截止是服务端记的接单截止；超时没接（expired）→ 接单、红；
  *   手机端接了（accepted）→ 起钟，截止是服务端记的起钟截止；
- *   没开手机端的 → 起钟，截止 = 准备截止（泡池准备期派的）或第一次叫号 + 起钟时限（JF5）。
+ *   没开手机端的 → 起钟，截止 = 准备截止（泡池准备期派的）或最后一次叫号 + 起钟时限（JF5；重叫过的从重叫起算，同服务端）。
  */
 export function prepClockOf(s: TechBoardSession, now: number, rules: WaitingRules = DEFAULT_WAITING_RULES): PrepClock {
   const called = ms(s.calledAt);
+  // 「叫号 → 到房」从最后一次叫号起算（重叫过的重新算，同服务端）；升级前的服务端没带，照第一次叫号
+  const lastCalled = ms(s.lastCalledAt ?? s.calledAt);
   const m = s.mobile;
   let stage: PrepStage;
   let deadline: number;
@@ -92,7 +94,7 @@ export function prepClockOf(s: TechBoardSession, now: number, rules: WaitingRule
   } else {
     stage = 'start';
     deadline = m?.status === 'accepted' ? ms(m.startDeadline) : ms(s.prepUntil);
-    if (!Number.isFinite(deadline)) deadline = called + rules.startMinutes * 60_000;
+    if (!Number.isFinite(deadline)) deadline = lastCalled + rules.startMinutes * 60_000;
   }
   const leftMs = deadline - now;
   const warn = (stage === 'accept' ? rules.acceptWarnSeconds : rules.startWarnSeconds) * 1000;

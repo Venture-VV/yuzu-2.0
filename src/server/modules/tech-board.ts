@@ -65,6 +65,7 @@ export async function techBoard(db: Db, deps: Deps): Promise<TechBoardView> {
     minutes: s.minutes,
     clocks: s.clocks,
     calledAt: callOf.has(s.id) ? new Date(callOf.get(s.id)!.firstAt).toISOString() : s.createdAt,
+    lastCalledAt: callOf.has(s.id) ? new Date(callOf.get(s.id)!.lastAt).toISOString() : s.createdAt,
     prepUntil: s.prepUntil ?? null,
     mobile: s.mobileDispatchStatus ? { status: s.mobileDispatchStatus, acceptDeadline: iso(mobileOf.get(s.id)?.acceptDeadline), startDeadline: iso(mobileOf.get(s.id)?.startDeadline) } : null,
   }));

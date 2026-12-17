@@ -57,6 +57,8 @@ test('倒计时：在哪一步、什么颜色', async ({ step }) => {
     const s = session({ calledAt: at(30) });
     expect(prepClockOf(s, T0).deadline).toBe(T0 + 30_000 + 10 * MIN * 1000);
     expect(prepClockOf(session({ prepUntil: at(6 * MIN) }), T0).deadline).toBe(T0 + 6 * MIN * 1000);
+    // 重叫过的从最后一次叫号重新算（同服务端，主线会话 12-17 定）
+    expect(prepClockOf(session({ calledAt: at(0), lastCalledAt: at(4 * MIN) }), T0).deadline).toBe(T0 + 14 * MIN * 1000);
   });
   await step('倒计时的字', () => {
     expect(countdownText(252_000)).toBe('4:12');
