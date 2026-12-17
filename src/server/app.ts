@@ -182,6 +182,7 @@ import { registerTechnicianPerformanceRoutes } from './modules/technician-perfor
 import { registerShiftEndRoutes } from './modules/technician-shift-end';
 import { registerTechnicianRankingRoutes } from './modules/technician-ranking';
 import { registerClockroomRoutes } from './modules/clockroom-routes';
+import { registerClockroomAlertRoutes } from './modules/clockroom-alerts';
 import { registerDiningRoutes } from './modules/dining';
 import { registerTableRoutes } from './modules/tables';
 import { registerTableImportRoutes } from './modules/tables-import';
@@ -642,6 +643,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerLockerRoutes(app, deps);
   registerTechnicianRoutes(app, deps);
   registerClockroomRoutes(app, deps);
+  registerClockroomAlertRoutes(app, deps);
   registerDiningRoutes(app, deps);
   registerTableRoutes(app, deps);
   registerTableImportRoutes(app, deps);

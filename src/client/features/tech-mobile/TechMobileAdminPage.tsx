@@ -22,6 +22,7 @@ import { Badge, Button, Card, Notice, SectionTitle, Segmented, Select, Skeleton 
 import { AdminPage } from '../admin/AdminShell';
 import { TechMobileDevicesTab } from './TechMobileDevicesTab';
 import { TechMobileSettingsTab } from './TechMobileSettingsTab';
+import { MyCallInsCard } from './MyCallInsCard';
 
 type Tab = 'overview' | 'links' | 'devices' | 'disputes' | 'settings';
 
@@ -61,6 +62,7 @@ export function TechMobileAdminPage() {
       description="门店技师归属保健部，在汤崎 OA 员工小程序「工作台 → 功能模块 → 技师手机端」查看本人钟单、提成、收派钟提醒、确认预约接钟，并按一人一机规则在小程序内提交换机审批。"
     >
       <div className="space-y-5" data-testid="tech-mobile-admin">
+        {can('techMobile.use') && <MyCallInsCard />}
         <Segmented<Tab>
           value={tab}
           onChange={setTab}

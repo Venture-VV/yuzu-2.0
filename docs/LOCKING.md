@@ -602,3 +602,8 @@
 - **开房派单手机端接钟与超时处理**（`src/server/modules/tech-mobile/service.ts`、`src/server/modules/clockroom-mobile-timeout.ts`，迁移 `686`–`687`）：
   - 技师手机端接钟（`acceptMyDispatch`）：先取操作编号咨询锁（`lockOpKey`，沿用 `technician_state` 业务类型）→ 技师队列锁（`lockQueue`）→ 钟单一行（`technician_sessions` `FOR UPDATE`），核对归属本人、仍为待上钟且未过 5 分钟截止后写 `mobile_dispatch_status = 'accepted'`、`mobile_accepted_at`、`mobile_accepted_by` 与 10 分钟起钟截止 `mobile_start_deadline`，写钟房日志与 `tech_mobile_events`。与钟房常规动作同向（先队列后钟单），不成环。
   - 5 分钟未接单自动倒牌与接单 10 分钟未起钟标红告警（`sweepMobileDispatchTimeouts`）：先只读筛出到期钟单编号，逐张独立事务执行 `lockQueue` → `technician_sessions FOR UPDATE`；5 分钟未接时设 `mobile_dispatch_status = 'expired'`、`mobile_expired_at`，在岗技师把 `queue_key` 排至队尾并记钟房日志（`to_end`）；接单 10 分钟未在对应终端起钟时设 `mobile_start_overdue_at`、记钟房日志（`call`）与站内告警并唤醒钟房告警推送。
+- **技师板块第 3 批：接单超时改派、起钟超时再提醒、叫来加班**（`clockroom-mobile-timeout.ts`、`clockroom-transfer.ts`、`clockroom-alerts.ts`，`docs/TECH_1216.md` 第 3.2 节，不加表）：
+  - 接单超时（`handleAcceptTimeout`，每张一个事务）：轮钟单且后台「钟房提醒」是「自动改派」的，照转钟的顺序先锁来访（`lockVisits`）→ 账单一行 `FOR UPDATE` → 原明细按 id 升序 `FOR UPDATE`（`lockTransferLines`）→ 技师队列 → 钟单一行 `FOR UPDATE`，在锁里重核「还在等接单、到期了」；找改派对象（`pickReassignTarget`，只读状态、钟单与预约）→ 转钟锁住以后的那一段（`transferLockedTx`，与手动转钟同一个函数：作废原明细 → 原钟单收尾 → 房间共享锁 → 新技师状态 → 技师预约咨询锁 → 建钟单与叫号 → 照抄明细）→ 原技师写技师状态（排到队尾）→ 钟房日志、通知。点钟、扩钟与「只提醒」的不锁来访，照旧技师队列 → 钟单。中途出错整笔回滚，下一分钟照样扫到；同一张钟单只能转出一次的唯一索引兜底。
+  - 起钟超时与再提醒（`handleStartOverdue`）：技师队列 → 钟单一行 `FOR UPDATE`，在锁里数这张钟单的提醒日志与最后一次时刻再决定写不写，同一分钟两次扫检不会多记。
+  - 叫来加班（`callInTechnician`）与技师回复（`replyCallIn`）：操作编号咨询锁（`technician_state`）→ 只追加钟房日志、`tech_mobile_events` 与通知，不取技师队列锁；回复先锁发出的那一条钟房日志（`FOR UPDATE`），在锁里查有没有回复过（只认第一次，`CALL_IN_ANSWERED`）。
+  - 钟房提醒设置保存走规则设置锁（`saveRuleSetting`，键 `clockroom_alerts`，按店）。

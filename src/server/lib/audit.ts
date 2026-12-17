@@ -153,6 +153,9 @@ export type AuditAction =
   | 'clock_assign'
   | 'clock_transfer'
   | 'clock_change'
+  // 技师板块第 3 批：叫来加班与技师的回复
+  | 'clock_call_in'
+  | 'clock_call_in_reply'
   | 'technician_targets_saved'
   // 技师 12.02：看技师完整手机号（每次记一条）
   | 'technician_phone_viewed'
