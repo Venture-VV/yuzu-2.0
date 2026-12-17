@@ -96,6 +96,12 @@ export function rulesFingerprint(entries) {
 // ───────────────────────── 迁移号占号 ─────────────────────────
 
 /**
+ * 迁移编号：三位号，或从 1000 起的四位号（店主 2026-12-16，FJ52 / JG23）。与 scripts/check-migrations.mjs 的同名常量一致
+ * （tests/migration-order.test.ts 核对）；这里不引用它，推送前钩子只靠这一份脚本就能跑。
+ */
+export const MIGRATION_NUMBER = String.raw`(?:\d{3}|[1-9]\d{3})`;
+
+/**
  * 从 #384 的评论里读出占过的号。comments = [{ body }]，按发表先后。「占 `664`–`665`」「占 `983`」算占；
  * 「放回 `985`–`989`」把号放回去（之后别人还能再占）。返回 Set<number>。
  */
@@ -103,7 +109,7 @@ export function claimedMigrationNumbers(comments) {
   const claimed = new Set();
   const ranges = (text, verb) => {
     const out = [];
-    const re = new RegExp(`${verb}\\s*\`(\\d{3})\`(?:\\s*[–—~-]\\s*\`(\\d{3})\`)?`, 'g');
+    const re = new RegExp(`${verb}\\s*\`(${MIGRATION_NUMBER})\`(?:\\s*[–—~-]\\s*\`(${MIGRATION_NUMBER})\`)?`, 'g');
     for (const m of text.matchAll(re)) {
       const a = Number(m[1]);
       const b = m[2] ? Number(m[2]) : a;
@@ -119,12 +125,12 @@ export function claimedMigrationNumbers(comments) {
   return claimed;
 }
 
-/** 新增迁移文件的编号：只认 src/server/migrations/NNN_*.sql */
+/** 新增迁移文件的编号：只认 src/server/migrations/<编号>_*.sql，编号三位或从 1000 起的四位号（规则在 scripts/check-migrations.mjs） */
 export function migrationNumbers(paths) {
   const out = [];
   for (const p of paths) {
     if (!p.startsWith(MIGRATIONS_DIR)) continue;
-    const m = /^(\d{3})_[^/]*\.sql$/.exec(p.slice(MIGRATIONS_DIR.length));
+    const m = new RegExp(String.raw`^(${MIGRATION_NUMBER})_[^/]*\.sql$`).exec(p.slice(MIGRATIONS_DIR.length));
     if (m) out.push({ path: p, num: Number(m[1]) });
   }
   return out;

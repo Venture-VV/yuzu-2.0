@@ -222,7 +222,7 @@ export function demoSeedTime(now = new Date()): Date {
 }
 
 /**
- * 全部迁移（按号排好；v0.7.25 起只维护这一处）：两条开发线各加迁移时只在这里加一行，升级用例用 migrationsFrom 取
+ * 全部迁移（按号的数值排好，`1000_` 起的四位号接在 `993_` 后面；v0.7.25 起只维护这一处）：两条开发线各加迁移时只在这里加一行，升级用例用 migrationsFrom 取
  * 「从某个迁移起应该应用哪些」，不再各写一份。tests/migrations-list.test.ts 核对这份清单与 src/server/migrations 一致、编号不撞。
  */
 export const ALL_MIGRATIONS: readonly string[] = [

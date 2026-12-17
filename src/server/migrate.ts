@@ -50,12 +50,38 @@ async function reapplyTableTags(tx: Tx, content: string): Promise<void> {
 }
 
 /**
- * 按文件名顺序执行未应用的 SQL 迁移；用咨询锁避免多个进程同时迁移。
+ * 迁移的先后（店主 2026-12-16，FJ52 / JG23）：按文件名开头的编号**数值**排，编号一样的再按文件名。三位号 `001`–`999` 之间的先后
+ * 与原来按文件名排完全一样；`1000_` 起的四位号排在 `993_` 之后（按字符串排会排到 `832_` 前面）。`schema_migrations.version`
+ * 照旧存文件名，已应用的迁移照旧认、不重跑。编号写法另由 `scripts/check-migrations.mjs` 管（三位号，或 `1000`–`9999`）。
+ * 开头不是「数字 + 下划线」的 .sql 文件不知道排在哪，直接报错（以前会按文件名混进去执行）。
+ */
+export function migrationNumber(file: string): string {
+  const m = /^(\d+)_/.exec(file);
+  if (!m) throw new Error(`迁移文件名要以「编号_」开头：${file}`);
+  return m[1]!.replace(/^0+(?=\d)/, '');
+}
+
+export function compareMigrationFiles(a: string, b: string): number {
+  const x = migrationNumber(a);
+  const y = migrationNumber(b);
+  // 去掉前导零后先比位数、再逐位比：任意长的编号都按数值排，不经过 Number 的精度
+  if (x.length !== y.length) return x.length - y.length;
+  if (x !== y) return x < y ? -1 : 1;
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** 目录里的迁移文件，按 compareMigrationFiles 排好 */
+export function sortMigrationFiles(files: readonly string[]): string[] {
+  return files.filter((f) => f.endsWith('.sql')).sort(compareMigrationFiles);
+}
+
+/**
+ * 按编号数值顺序执行未应用的 SQL 迁移；用咨询锁避免多个进程同时迁移。
  * 普通迁移连着放在一个事务里（一份失败整批回滚）；碰到标了 no-transaction 的，先提交前面的，再单独逐句执行它，然后接着往下。
  */
 export async function migrate(sql: Sql, log: (msg: string) => void = () => {}, opts: { dir?: URL } = {}): Promise<string[]> {
   const dir = opts.dir ?? MIGRATIONS_DIR;
-  const files = (await readdir(dir)).filter((f) => f.endsWith('.sql')).sort();
+  const files = sortMigrationFiles(await readdir(dir));
   const applied: string[] = [];
   let i = 0;
   while (i < files.length) {
