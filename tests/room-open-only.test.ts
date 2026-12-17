@@ -287,4 +287,24 @@ test('只开房（5e-2b）', async ({ step }) => {
     expect(await feeLines(g!.visitId)).toEqual([]);
     await selfCheck();
   });
+
+  await step('只开房的计费能撤销（15 分钟内，起开费作废）；两位只开房的客人一起结账只收一次', async () => {
+    const [g, h] = await enter(2);
+    expect((await openOnly('F341', g!.tagCode)).status).toBe(200);
+    expect((await act('F341', 'fee-start')).status).toBe(200);
+    const runId = (await room('F341')).fee!.runId;
+    const rv = await act('F341', 'fee-revoke', { runId, reason: '客人说不用房了' });
+    expect(rv.status, JSON.stringify(rv.body)).toBe(200);
+    expect((await feeLines(g!.visitId)).map((l) => [l.status, l.amount])).toEqual([['voided', 18800]]);
+    // 重新开始计费，再加一位只开房，两位合在一起结账：房费整段只收一次
+    expect((await act('F341', 'fee-start')).status).toBe(200);
+    expect((await openOnly('F341', h!.tagCode, { join: true })).status).toBe(200);
+    await age('F341', 195);
+    await pay([g!.visitId, h!.visitId]);
+    const active = [...(await feeLines(g!.visitId)), ...(await feeLines(h!.visitId))].filter((l) => l.status === 'active').map((l) => l.amount);
+    expect(active.reduce((a, b) => a + b, 0)).toBe(36400);
+    expect((await room('F341')).status).not.toBe('in_use');
+    await clean('F341');
+    await selfCheck();
+  });
 });
