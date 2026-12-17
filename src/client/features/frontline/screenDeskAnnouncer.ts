@@ -3,8 +3,13 @@
 //     这个浏览器的编号、音量与静音照旧版记在同一处（localStorage 同一个键）：换到新版以后门店电脑还是原来那台终端、音量照旧；
 //   · 页面刚打开时已有的叫号不补念；只念之后新来的、不超过一分半钟的（CALL_SPEAK_WITHIN_MS）；静音期间的记着数、不补念；
 //   · 三位以上的数字一位一位念（spokenText）；主播报终端开着这一页每半分钟报到一次。
+//   · 技师第 2 批（docs/TECH_1216.md 第 4 节）：叫号之外按候钟大屏的数据（/api/tech-board）念接单剩 1 分钟、起钟剩 2 分钟、
+//     起钟超时（每 3 分钟、最多 3 次）、接单超时没接、某工种第一位换人；排在叫号后面依次念（浏览器朗读自己排队，不叠音），
+//     念过的不再念、页面刚打开时已有的不补念、静音期间的记着数不补念（shared/waiting-screen.ts 的 planCues）。
 import { useEffect, useRef, useState } from 'react';
 import type { ClockroomBoard } from '@shared/clockroom';
+import type { TechBoardView } from '@shared/tech-board';
+import { DEFAULT_WAITING_RULES, planCues, waitingLanes, type CueMemory } from '@shared/waiting-screen';
 import { ANNOUNCER_STALE_MS, CALL_SPEAK_WITHIN_MS, spokenText } from '@shared/technician-admin';
 import { api } from '../../lib/api';
 import { useLivePoll } from '../../lib/livePoll';
@@ -61,7 +66,7 @@ function announcerClientId(): string {
  * board 为 null（没有播报权限、还没取到）时不念、不报到。
  * onBoard：报到、接管、放下以后服务端回的看板交给页面写进缓存
  */
-export function useScreenAnnouncer(board: ClockroomBoard | null, onBoard: (b: ClockroomBoard) => void) {
+export function useScreenAnnouncer(board: ClockroomBoard | null, onBoard: (b: ClockroomBoard) => void, view: TechBoardView | null = null) {
   const terminal = useTerminalState().terminal;
   const speech = useSpeech();
   const { speak } = speech;
@@ -105,6 +110,21 @@ export function useScreenAnnouncer(board: ClockroomBoard | null, onBoard: (b: Cl
     }
     for (const c of due) speak(spokenText(c.text), prefRef.current.volume / 100);
   }, [board, mine, speak]);
+
+  // 候钟大屏的提醒（技师第 2 批）：每取到一次 /api/tech-board 算一次；按这份数据带回的门店系统时刻算，不按本机的钟
+  const cueMemory = useRef<CueMemory | null>(null);
+  useEffect(() => {
+    if (!view) return;
+    const rules = DEFAULT_WAITING_RULES;
+    const { memory, due } = planCues(cueMemory.current, waitingLanes(view, Date.parse(view.serverTime), rules), rules);
+    cueMemory.current = memory;
+    if (!mine || due.length === 0) return;
+    if (prefRef.current.muted) {
+      setMissed((n) => n + due.length);
+      return;
+    }
+    for (const c of due) speak(spokenText(c.text), prefRef.current.volume / 100);
+  }, [view, mine, speak]);
 
   // 主播报终端开着这一页每半分钟报到一次：别的终端据此知道它还在不在
   const onBoardRef = useRef(onBoard);

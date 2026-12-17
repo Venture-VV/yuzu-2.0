@@ -198,10 +198,10 @@ const STORE_NAV: StoreNavDomain[] = [
       // 泡池（8.2.27，docs/V82227_POOL.md）：男汤 / 女汤泡池区刷客人手牌、刷技师工牌派钟上钟（排在上钟播报后面：上钟播报与钟房紧挨着）
       // 店主 2026-12-16：男宾部、女宾部看泡池、不看钟房——没有「钟房派钟」的靠「泡池」（technician.pool）
       { to: '/crm/pool', label: '泡池', icon: Bath, perm: ['technician.dispatch', 'technician.pool'], when: (s) => s.technicians },
-      // 回测整改 P09（回测 4-2）：技师上钟轮播，只读大屏；可单独授给值班经理、排位员
-      { to: '/crm/tech-board', label: '上钟轮播', icon: MonitorPlay, perm: ['technician.board', 'technician.dispatch', 'technician.announce'], when: (s) => s.technicians },
+      // 回测整改 P09（回测 4-2）：技师上钟轮播，只读大屏；可单独授给值班经理、排位员。技师第 2 批（docs/TECH_1216.md 第 4、8 节）改名「候钟大屏」，地址、权限不变
+      { to: '/crm/tech-board', label: '候钟大屏', icon: MonitorPlay, perm: ['technician.board', 'technician.dispatch', 'technician.announce'], when: (s) => s.technicians },
       // 技师预约（店主 2026-12-14《技师预约功能需求》，TB1–TB2）：原来在前台「预约」下面（/crm/bookings/technicians），挪到技师组、
-      // 由保健部钟房录入；店主指定放在上钟轮播与技师管理之间（不照「新页面加在组末尾」）。页面照旧（12.13 第 5 条，docs/TECH_1213.md 第 6 节），
+      // 由保健部钟房录入；店主指定放在上钟轮播（今「候钟大屏」）与技师管理之间（不照「新页面加在组末尾」）。页面照旧（12.13 第 5 条，docs/TECH_1213.md 第 6 节），
       // 地址换成 /crm/tech-bookings：打开时侧栏停在技师组，不再落到前台组、不收成前台的一列图标
       { to: '/crm/tech-bookings', label: '技师预约', icon: CalendarClock, perm: 'booking.technician', when: (s) => s.technicians },
       // 技师管理（8.1.16 块 E，docs/TECHNICIANS_V8115.md）：技师名册、组别、班次与排班、休假；钟房的岗位能看、能替技师申请休假。
