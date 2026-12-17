@@ -72,7 +72,7 @@ beforeAll(async () => {
   const t = await api(ctx.app, ctx.owner, 'POST', '/api/admin/rooms/types', { name: '合成大床房', kind: 'daily', price: 30000 });
   expect(t.status, JSON.stringify(t.body)).toBe(200);
   typeId = t.body.types.find((x: { name: string }) => x.name === '合成大床房').id;
-  for (const roomNo of ['K701', 'K702', 'K703', 'K704', 'K705']) {
+  for (const roomNo of ['K701', 'K702', 'K703', 'K704', 'K705', 'K706']) {
     const rm = await api(ctx.app, ctx.owner, 'POST', '/api/admin/rooms/rooms', { roomNo, floor: '7', roomTypeId: typeId });
     expect(rm.status, JSON.stringify(rm.body)).toBe(200);
     room[roomNo] = rm.body.rooms.find((x: { roomNo: string }) => x.roomNo === roomNo).id;
@@ -140,6 +140,50 @@ test('客房在收银台退房并结账（5e-4a，JG45）', async ({ step }) => 
     expect(await roomLines(g.billId)).toEqual([49900, 9900]);
     const [audit] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM audit_logs WHERE action = 'room_close' AND target_id = ${stay} AND (detail->>'atCheckout')::boolean`;
     expect(audit!.n).toBe(1);
+    await selfCheck();
+  });
+
+  await step('限「客房」的 9 折券：照核对时的明细抵（入住挂的 499 抵 49.90），一步退房补的 99 不进券的抵扣，结账不报券额变了（Codex #803 P1）', async () => {
+    const tpl = await api(ctx.app, ctx.owner, 'POST', '/api/coupons/templates', {
+      clientKey: randomUUID(),
+      name: '合成客房九折券',
+      kind: 'discount',
+      ratePercent: 90,
+      scope: 'categories',
+      scopeCategories: ['客房'],
+      validity: 'days',
+      validDays: 30,
+    });
+    expect(tpl.status, JSON.stringify(tpl.body)).toBe(200);
+    const m = await api(ctx.app, ctx.clerk, 'POST', '/api/members', { name: '合成客房券会员', phone: '19955550101' });
+    expect(m.status, JSON.stringify(m.body)).toBe(201);
+    const memberId = m.body.id as number;
+    const got = await api(ctx.app, ctx.owner, 'POST', `/api/members/${memberId}/coupons`, { clientKey: randomUUID(), templateId: tpl.body.id, quantity: 1, reason: '合成回馈' });
+    expect(got.status, JSON.stringify(got.body)).toBe(201);
+    const coupon = (got.body.coupons as { code: string }[])[0];
+    tagNo += 1;
+    const tagCode = `K${String(tagNo).padStart(3, '0')}`;
+    const v = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode, zone: 'male', memberId }] });
+    expect(v.status, JSON.stringify(v.body)).toBe(201);
+    const visitId = v.body.visits[0].id as number;
+    const stay = await checkin('K706', tagCode, 49900, 'clock');
+    await age(stay, 200);
+    const p = await preview(visitId);
+    expect(p.rooms?.[0]?.due).toBe(9900);
+    const q = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkout-coupon', { visitIds: [visitId], code: coupon!.code });
+    expect(q.body.option?.amount, JSON.stringify(q.body)).toBe(4990);
+    const r = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkouts', {
+      clientKey: randomUUID(),
+      visitIds: [visitId],
+      expectedTotal: p.totalAmount,
+      payments: [
+        { method: 'store_coupon', code: coupon!.code, amount: 4990 },
+        { method: 'cash', amount: p.totalAmount - 4990 },
+      ],
+      roomCheckouts: [{ stayId: stay, expectedDue: 9900 }],
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(await stayRow(stay)).toEqual(['checked_out', 'dirty']);
     await selfCheck();
   });
 
