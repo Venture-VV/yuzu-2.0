@@ -232,6 +232,38 @@ test('代付离场：不用付钱先走，账由付钱的那张一起结', async
       }
     }
     expect(await statusOf([a!, t2!])).toEqual(['open', 'open']);
+    // 反过来（v8.5.47 独立验收 P1）：账等它一起结的那张也不能撤——付钱的 B（只有门票、没挂账、没押金）、团的主手牌 t1
+    for (const who of [ctx.clerk, ctx.owner]) {
+      const cb = await api(ctx.app, who, 'POST', `/api/frontdesk/visits/${b!}/cancel`, { reason: '开错手牌' });
+      expect(cb.status, JSON.stringify(cb.body)).toBe(409);
+      expect(code(cb)).toBe('PAY_BY_LEFT');
+      expect(message(cb)).toContain('P032');
+      expect(message(cb)).toContain('不能撤销');
+      const cm = await api(ctx.app, who, 'POST', `/api/frontdesk/visits/${t1!}/cancel`, { reason: '开错手牌' });
+      expect(cm.status, JSON.stringify(cm.body)).toBe(409);
+      expect(code(cm)).toBe('TEAM_LEFT');
+      expect(message(cm)).toContain('P035');
+      expect(message(cm)).toContain('换给团里还在店的人');
+    }
+    expect(await statusOf([b!, t1!])).toEqual(['open', 'open']);
+    expect((await visitOf(a!)).payBy).toMatchObject({ visitId: b! });
+    await checksOk();
+    // 自检拦得住：付钱的那张、主手牌要是不在店了（这里直接改库，把代付、主手牌指到一张已结的来访上，模拟修复前撤掉的样子，查完放回），
+    // 先离场的那几位列出来
+    const settler = async () => ((await api(ctx.app, ctx.owner, 'GET', '/api/frontdesk/checks')).body as { key: string; ok: boolean; detail: string }[]).find((c) => c.key === 'left_visit_settler')!;
+    const [gone] = await ctx.sql<{ id: number }[]>`SELECT id FROM visits WHERE status = 'settled' ORDER BY id LIMIT 1`;
+    const [tg] = await ctx.sql<{ id: number }[]>`SELECT group_id AS id FROM visits WHERE id = ${t1!}`;
+    await ctx.sql`UPDATE visits SET pay_by_visit_id = ${gone!.id} WHERE id = ${a!}`;
+    let bad = await settler();
+    expect(bad.ok).toBe(false);
+    expect(bad.detail).toContain('P032');
+    await ctx.sql`UPDATE visits SET pay_by_visit_id = ${b!} WHERE id = ${a!}`;
+    await ctx.sql`UPDATE visit_groups SET master_visit_id = ${gone!.id} WHERE id = ${tg!.id}`;
+    bad = await settler();
+    expect(bad.ok).toBe(false);
+    expect(bad.detail).toContain('P035');
+    await ctx.sql`UPDATE visit_groups SET master_visit_id = ${t1!} WHERE id = ${tg!.id}`;
+    expect((await settler()).ok).toBe(true);
     const ok = await checkout([a!, b!]);
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     expect(await statusOf([a!, b!])).toEqual(['settled', 'settled']);
