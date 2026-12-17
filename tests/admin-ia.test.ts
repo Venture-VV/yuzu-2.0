@@ -39,7 +39,9 @@ describe('后台的一级分组', () => {
       expect(ADMIN_GROUPS.find((g) => g.key === 'members')!.items).toEqual(['membership', 'coupons', 'gifts']);
       expect(ADMIN_SECTIONS.guide).toMatchObject({ path: '/admin/guide', label: '对客导览', perms: ADMIN_SECTIONS.spaces.perms });
       // 店主 2026-11-24（docs/BOARDS.md）：对客导览归 Design，对外接口归 ERP
-      expect(ADMIN_GROUPS.find((g) => g.key === 'venue')!.items).toEqual(['spaces', 'devices', 'mp']);
+      // 技师板块第 5 批（JF18，docs/TECH_1216.md 第 8 节）：对客屏（技师榜单的口径）放在空间台账后面
+      expect(ADMIN_GROUPS.find((g) => g.key === 'venue')!.items).toEqual(['spaces', 'screens', 'devices', 'mp']);
+      expect(ADMIN_SECTIONS.screens).toMatchObject({ path: '/admin/screens', label: '对客屏', perms: ['settings.manage', 'technician.manage'] });
       for (const path of ["path: 'membership/:tab?'", "path: 'benefits'", "path: 'members'", "path: 'guide'", "path: 'spaces/guide'", "path: 'vip-lockers'"]) expect(routes, path).toContain(path);
       // 三个页签各自还是原来的权限，顺序：规则 → 清单 → 渠道与标签
       const section = readFileSync(join(ADMIN_DIR, '..', 'membership', 'MembershipSection.tsx'), 'utf8');
@@ -68,6 +70,7 @@ describe('后台的一级分组', () => {
         'rooms',
         'bookings',
         'spaces',
+        'screens',
         'devices',
         'mp',
       ]);

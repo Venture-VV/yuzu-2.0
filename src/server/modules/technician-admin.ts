@@ -90,8 +90,9 @@ async function adminView(db: Db, deps: Deps, canManage: boolean, canPhone = fals
   const names = await groupNames(db);
   const schedule = await scheduleOn(db, today);
   const leaves = new Map((await approvedLeavesOn(db, today)).map((l) => [l.technicianId, l]));
-  const photos = await db<{ id: number; photoId: number | null; photoVersion: number }[]>`
-    SELECT id, photo_id, photo_version FROM technicians WHERE store_id = ${currentStoreId()} AND (photo_id IS NOT NULL OR photo_version > 0)`;
+  // 技师板块第 5 批（迁移 708）：最多 3 张，第 1 张（photo_id）是封面
+  const photos = await db<{ id: number; photoId: number | null; photo2Id: number | null; photo3Id: number | null; photoVersion: number }[]>`
+    SELECT id, photo_id, photo2_id, photo3_id, photo_version FROM technicians WHERE store_id = ${currentStoreId()} AND (photo_id IS NOT NULL OR photo2_id IS NOT NULL OR photo3_id IS NOT NULL OR photo_version > 0)`;
   const photoOf = new Map(photos.map((p) => [Number(p.id), p]));
   // 8.2.2：手机号只给打码的，而且只给能改名册的；技师 12.02 起有「看技师电话」的也给（完整的逐个取，记审计）
   const phones =
@@ -111,6 +112,7 @@ async function adminView(db: Db, deps: Deps, canManage: boolean, canPhone = fals
       ...t,
       groupName: t.groupId === null ? null : (names.get(t.groupId) ?? null),
       photoUrl: technicianPhotoUrl(photoOf.get(t.id)?.photoId ?? null),
+      photoUrls: [photoOf.get(t.id)?.photoId, photoOf.get(t.id)?.photo2Id, photoOf.get(t.id)?.photo3Id].map((x) => technicianPhotoUrl(x == null ? null : Number(x))),
       photoVersion: photoOf.get(t.id)?.photoVersion ?? 0,
       shiftToday: schedule.get(t.id)?.shift ?? null,
       restToday: schedule.get(t.id)?.rest ?? false,
