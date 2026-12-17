@@ -6,6 +6,8 @@
 
 import { useMemo, useState } from 'react';
 import { Plus, Search } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import type { RoomPriceTableView } from '@shared/room-groups';
 import {
   FLOOR_CODE_RE,
   MAX_BUSINESS_TYPE,
@@ -119,6 +121,9 @@ export function SpaceDialog({ target, ledger, onClose }: { target: Space | 'new'
     setBaseVersion(target && target !== 'new' ? target.version : 0);
     setError(null);
   }
+  // 业态跟着房间类型走（JG16）：这一间归的房型在价格表的组里、组头设了业态的，这里不能改
+  const table = useQuery({ queryKey: ['admin', 'room-price-table'], queryFn: () => api.get<RoomPriceTableView>('/api/admin/room-price-table'), enabled: target !== null && target !== 'new' });
+  const groupOfSpace = target && target !== 'new' ? (table.data?.groups.find((g) => g.businessType && g.rows.some((r) => r.rooms.some((x) => x.spaceId === target.id))) ?? null) : null;
   // 挂着客房房间的提示看最新的台账
   const current = target && target !== 'new' ? (ledger.spaces.find((s) => s.id === target.id) ?? target) : null;
   if (!target || !draft) return null;
@@ -188,6 +193,8 @@ export function SpaceDialog({ target, ledger, onClose }: { target: Space | 'new'
       }
     >
       <div className="space-y-4">
+        {/* 店主 2026-12-16 JG16：房间只在价格表建（改房号），这里新建的空间不归房型 */}
+        {isNew && <Notice tone="info" title="房间（按摩房、包房、客房、台位……）在「房间 → 价格表」里改房号建；这里只建不归房型的空间（大厅、通道、库房……）" />}
         <div className="grid gap-4 sm:grid-cols-3">
           {isNew && (
             <Field label="编码" htmlFor="space-code" hint="大写字母开头，如 S301">
@@ -230,8 +237,16 @@ export function SpaceDialog({ target, ledger, onClose }: { target: Space | 'new'
           <Field label="显示名" htmlFor="space-name" hint="空着就用房号">
             <Input id="space-name" value={draft.displayName} maxLength={MAX_DISPLAY_NAME} onChange={(e) => set({ displayName: e.target.value })} data-testid="space-name" />
           </Field>
-          <Field label="业态" htmlFor="space-type" hint={`最多 ${MAX_BUSINESS_TYPE} 个字，可以写新的`}>
-            <Input id="space-type" value={draft.businessType} maxLength={MAX_BUSINESS_TYPE} list="space-types" onChange={(e) => set({ businessType: e.target.value })} data-testid="space-type" />
+          <Field label="业态" htmlFor="space-type" hint={groupOfSpace ? `跟房间类型「${groupOfSpace.name}」走，在价格表的组头改` : `最多 ${MAX_BUSINESS_TYPE} 个字，可以写新的`}>
+            <Input
+              id="space-type"
+              value={draft.businessType}
+              maxLength={MAX_BUSINESS_TYPE}
+              list="space-types"
+              disabled={!!groupOfSpace}
+              onChange={(e) => set({ businessType: e.target.value })}
+              data-testid="space-type"
+            />
             <datalist id="space-types">
               {ledger.businessTypes.map((t) => (
                 <option key={t} value={t} />

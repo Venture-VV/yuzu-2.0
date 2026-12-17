@@ -356,3 +356,48 @@ describe('台位行（娱乐区的台球、斯诺克）', () => {
     expect([again.keep, again.move, again.create]).toEqual([['TQ01', 'TQ02'], [], ['TQ03']]);
   });
 });
+
+describe('业态跟着房间类型、项目与房间跟着那一列（5d-4，JG9、JG16）', () => {
+  it('改组头的业态：组里的房跟着改；有人在用的整笔拒绝；新加的行抄组里第一行的能做项目', async () => {
+    const [f] = await ctx.sql<{ id: number }[]>`INSERT INTO floors (code, name) VALUES ('L6', '合成六楼') RETURNING id`;
+    const g = await api<{ id: number; table: RoomPriceTableView }>(ctx.app, ctx.owner, 'POST', '/api/admin/room-price-table/groups', { name: '泰式房', ...head, businessType: '泰式' });
+    const gid = g.body.id;
+    const plan = { mode: 'massage', freeMinutes: 30, hourPrice: 8800 };
+    const r1 = (await api<{ id: number }>(ctx.app, ctx.owner, 'POST', '/api/admin/room-price-table/rows', { groupId: gid, name: '泰式房 · 单人', capacity: 1, remark: '', plan })).body.id;
+    const cell = async (id: number, rooms: string) => {
+      const p = (await api<RoomCellPlan>(ctx.app, ctx.owner, 'POST', `/api/admin/room-price-table/rows/${id}/rooms/preview`, { rooms, floorId: Number(f!.id) })).body;
+      return api(ctx.app, ctx.owner, 'PUT', `/api/admin/room-price-table/rows/${id}/rooms`, {
+        rooms,
+        floorId: Number(f!.id),
+        version: p.version,
+        expect: { create: p.create, restore: p.restore, move: p.move.map((m) => m.code), disable: p.disable },
+      });
+    };
+    expect((await cell(r1, 'T601、T602')).status).toBe(200);
+    // 组里第一行设了能做的项目分类；新加的行跟着这一列
+    await api(ctx.app, ctx.owner, 'PUT', '/api/admin/room-item-matrix', { types: [{ categoryId: r1, categories: ['泰式按摩'], preferred: ['泰式按摩'] }] });
+    const r2 = (await api<{ id: number }>(ctx.app, ctx.owner, 'POST', '/api/admin/room-price-table/rows', { groupId: gid, name: '泰式房 · 双人', capacity: 2, remark: '', plan })).body.id;
+    const admin = (await api<RoomCategoriesAdmin>(ctx.app, ctx.owner, 'GET', '/api/admin/room-categories')).body;
+    expect([admin.itemCategories[String(r2)], admin.itemPreferred[String(r2)]]).toEqual([['泰式按摩'], ['泰式按摩']]);
+
+    const bt = async () => (await ctx.sql<{ code: string; bt: string }[]>`SELECT code, business_type AS bt FROM spaces WHERE code IN ('T601', 'T602') ORDER BY code`).map((x) => x.bt);
+    expect(await bt()).toEqual(['泰式', '泰式']);
+    const ver = async () => (await table()).groups.find((x) => x.id === gid)!.version;
+
+    // T601 有人在用：改业态整笔拒绝
+    await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'K', from: 1, to: 2, width: 3, zone: 'female' });
+    const v = await api<{ visits: { id: number }[] }>(ctx.app, ctx.owner, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: 'K001', zone: 'female' }] });
+    const [t601] = await ctx.sql<{ id: number }[]>`SELECT id FROM spaces WHERE code = 'T601'`;
+    const [stay] = await ctx.sql<{ id: number }[]>`
+      INSERT INTO wormhole_stays (space_id, visit_id, gender, open_key, opened_at, opened_by)
+      VALUES (${t601!.id}, ${v.body.visits[0]!.id}, 'female', ${randomUUID()}, now(), ${ctx.ownerId}) RETURNING id`;
+    const busy = await api(ctx.app, ctx.owner, 'PUT', `/api/admin/room-price-table/groups/${gid}`, { name: '泰式房', ...head, businessType: '按摩', version: await ver() });
+    expect([busy.status, code(busy)]).toEqual([409, 'ROOM_GROUP_IN_USE']);
+    expect(await bt()).toEqual(['泰式', '泰式']);
+
+    await ctx.sql`UPDATE wormhole_stays SET status = 'closed', closed_at = now(), closed_by = ${ctx.ownerId} WHERE id = ${stay!.id}`;
+    const ok = await api(ctx.app, ctx.owner, 'PUT', `/api/admin/room-price-table/groups/${gid}`, { name: '泰式房', ...head, businessType: '按摩', version: await ver() });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(await bt()).toEqual(['按摩', '按摩']);
+  });
+});

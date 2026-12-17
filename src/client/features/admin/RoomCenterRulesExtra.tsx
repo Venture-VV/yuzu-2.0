@@ -62,12 +62,12 @@ export function VipQueueRules({ draft, onChange }: { draft: QueueDraft; onChange
     <div className="space-y-3 border-t border-line pt-4" data-testid="rc-rule-vip">
       <h3 className="text-[14px] font-bold text-ink">VIP 队列（房态优化需求 6）</h3>
       <ConfirmCheck checked={draft.vipEnabled} onChange={(v) => set({ vipEnabled: v })}>
-        开单时可以勾「加入 VIP 队列」：先开房、等技师的客人里 VIP 先排；VIP 也能点钟（指定技师）。关掉以后开单不再给勾（默认开，待确认）
+        开单时可以勾「加入 VIP 队列」：先开房、等技师的客人里 VIP 先排；VIP 也能点钟（指定技师）。关掉以后开单不再给勾（默认开）
       </ConfirmCheck>
       <ConfirmCheck checked={draft.vipByGrade} onChange={(v) => set({ vipByGrade: v })}>
-        同是 VIP 的，会员等级高的先排，等级一样再按登记先后；不勾就只按登记先后（默认勾，待确认）
+        同是 VIP 的，会员等级高的先排，等级一样再按登记先后；不勾就只按登记先后（默认勾）
       </ConfirmCheck>
-      <Field label="VIP 候排提醒（分钟）" htmlFor="rc-rule-vip-alert" hint="VIP 开了房、超过这么久还没排到技师，房态中心标红提醒；填 0 不提醒（默认 10，待确认）" className="max-w-xs">
+      <Field label="VIP 候排提醒（分钟）" htmlFor="rc-rule-vip-alert" hint="VIP 开了房、超过这么久还没排到技师，房态中心标红提醒；填 0 不提醒（默认 10）" className="max-w-xs">
         <Input id="rc-rule-vip-alert" inputMode="numeric" className="num" value={draft.vipAlert} onChange={(e) => set({ vipAlert: digits(e.target.value) })} data-testid="rc-rule-vip-alert" />
       </Field>
     </div>
@@ -79,9 +79,9 @@ export function InspectRules({ draft, onChange }: { draft: QueueDraft; onChange:
   const set = (patch: Partial<QueueDraft>) => onChange({ ...draft, ...patch });
   return (
     <div className="space-y-3 border-t border-line pt-4" data-testid="rc-rule-inspect">
-      <h3 className="text-[14px] font-bold text-ink">待查（店主 2026-12-14）</h3>
+      <h3 className="text-[14px] font-bold text-ink">待查</h3>
       <ConfirmCheck checked={draft.inspectStep} onChange={(v) => set({ inspectStep: v })}>
-        清洁完成以后要查房：待清 → 清洁完成 → 待查 → 查房完成 → 空闲。待清的派给清房员、待查的派给查房员（房态页上各有名单、一键分配）；查房完成以前不能开房。关掉以后清洁完成直接空闲（默认开，待确认）
+        清洁完成以后要查房：待清 → 清洁完成 → 待查 → 查房完成 → 空闲。待清的派给清房员、待查的派给查房员（房态页上各有名单、一键分配）；查房完成以前不能开房。关掉以后清洁完成直接空闲（默认开）
       </ConfirmCheck>
     </div>
   );
@@ -92,16 +92,16 @@ export function RoomPriceRules({ draft, onChange }: { draft: PriceDraft; onChang
   const set = (patch: Partial<PriceDraft>) => onChange({ ...draft, ...patch });
   return (
     <div className="space-y-3 border-t border-line pt-4" data-testid="rc-rule-room-price">
-      <h3 className="text-[14px] font-bold text-ink">按导入的房间价格结房费（店主 2026-12-11）</h3>
+      <h3 className="text-[14px] font-bold text-ink">按导入的房间价格结房费</h3>
       <ConfirmCheck checked={draft.priceEnabled} onChange={(v) => set({ priceEnabled: v })}>
         房间结束（退房、自动转待清）时按价目表「房间价格」里这类房的价结房费：从开房到结束算时间，起步价含的时间以内收起步价，超时按超时价一段一段加、有封顶的不超封顶；
-        退房时先把房费给前台看、确认了才退，房费记进先登记的那位客人的消费里。价目表里没有这类房间价格的，照下面「房间按时间计费」的规则（默认开，待确认）
+        退房时先把房费给前台看、确认了才退，房费记进先登记的那位客人的消费里。价目表里没有这类房间价格的，照下面「房间按时间计费」的规则（默认开）
       </ConfirmCheck>
       <p className="text-[12.5px] text-ink-3" data-testid="rc-rule-party-price">
         开单即占用的轰趴房、派对房也看这一项：房号写在价目表「轰趴房」里的，结束使用时按那几档（6 小时、12 小时、包天）收一条房费——盖得住用的时间的几档里收最便宜的一档，包天算 24
-        小时，超出最长一档的一档一档收，宽限用下面这个分钟数（2026-12-11，待确认）
+        小时，超出最长一档的一档一档收，宽限用下面这个分钟数
       </p>
-      <Field label="超时宽限（分钟）" htmlFor="rc-rule-price-grace" hint="超出起步价含的时间不到这么多分钟不加收；超了的从起步时间满了开始算（默认 10，待确认）" className="max-w-xs">
+      <Field label="超时宽限（分钟）" htmlFor="rc-rule-price-grace" hint="超出起步价含的时间不到这么多分钟不加收；超了的从起步时间满了开始算（默认 10）" className="max-w-xs">
         <Input id="rc-rule-price-grace" inputMode="numeric" className="num" value={draft.priceGrace} onChange={(e) => set({ priceGrace: digits(e.target.value) })} data-testid="rc-rule-price-grace" />
       </Field>
     </div>
@@ -113,7 +113,7 @@ export function OvernightRules({ draft, onChange }: { draft: PriceDraft; onChang
   const set = (patch: Partial<PriceDraft>) => onChange({ ...draft, ...patch });
   return (
     <div className="space-y-2 border-t border-line pt-4" data-testid="rc-rule-overnight">
-      <h3 className="text-[14px] font-bold text-ink">今日过夜标准（店主 2026-12-15）</h3>
+      <h3 className="text-[14px] font-bold text-ink">今日过夜标准</h3>
       <p className="text-[12.5px] text-ink-3">
         房费照上面的价照常算。退房、收银台结账时，系统把这间房客人的按摩（价目表按摩那几个板块，打折、改价以后的）加起来：到了这个数，前厅可以点「免房费（已达过夜标准）」把这间房的房费免掉；
         没到不能免，房费那一行也不能赠送、打折、改价。空着就是不设，一律不能免。

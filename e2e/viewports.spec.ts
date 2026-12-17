@@ -112,7 +112,8 @@ test.describe('视口冒烟', () => {
     await expect(page.getByTestId('spaces-summary')).toBeVisible();
     await expect(page.getByTestId('room-categories')).toBeVisible();
     await expectFits(page);
-    await page.getByTestId('subnav-import').click();
+    // 店主 2026-12-16（JG1）：导入导出不画在页签条上，从价格表页下面「原来的配置」点开
+    await page.getByTestId('room-legacy-import').click();
     await expect(page.getByTestId('room-type-import')).toBeVisible();
     await expectFits(page);
     await page.goto('/admin/spaces');
@@ -254,7 +255,8 @@ test.describe('视口冒烟', () => {
       // 店主 2026-12-15（FJ1）：客房规则在「房间 → 规则」，客房房型与房间在「房间 → 客房」
       await page.goto('/admin/rooms/rules');
       await expect(page.getByTestId('rooms-rules-card')).toBeVisible();
-      await page.getByTestId('subnav-hotel').click();
+      // 店主 2026-12-16（JG1）：客房不画在页签条上，地址照样能开
+      await page.goto('/admin/rooms/hotel');
       await expect(page.getByTestId('rooms-types')).toBeVisible();
       await expect(page.getByTestId('rooms-rooms')).toBeVisible();
       await expectFits(page);

@@ -24,6 +24,8 @@ export interface SubTab {
   to?: string;
   /** 自动化用的标识；不给的是 `subnav-<key>` */
   testId?: string;
+  /** 不画在页签条上、地址照样认（旧链接、页面里的「去看」按钮还能打开；店主 2026-12-16 房间的 8 个页签收成 4 个，JG1） */
+  hidden?: boolean;
 }
 
 const SubTabContext = createContext<string | null>(null);
@@ -51,8 +53,9 @@ export function useGoSubTab(tabs: readonly SubTab[], base: string): (key: string
 
 /** 一排页签。base 是这个分区的地址（不带页签的那一段）；第一个页签的地址就是 base */
 export function SubNav({ tabs, base, active, label, className }: { tabs: readonly SubTab[]; base: string; active: string; label: string; className?: string }) {
-  const line = useSlidingIndicator<HTMLElement>('[aria-current="page"]', `${active}|${tabs.length}`);
-  if (tabs.length < 2) return null;
+  const shown = tabs.filter((t) => !t.hidden || t.key === active);
+  const line = useSlidingIndicator<HTMLElement>('[aria-current="page"]', `${active}|${shown.length}`);
+  if (shown.length < 2) return null;
   return (
     <nav ref={line.ref} aria-label={label} className={cn('scroll-thin relative flex gap-1 overflow-x-auto border-b border-line', className)} data-testid="subnav">
       {line.style && (
@@ -63,8 +66,9 @@ export function SubNav({ tabs, base, active, label, className }: { tabs: readonl
           style={{ ...line.style, height: 2, transform: `translate3d(${line.box!.x}px, ${line.box!.y + line.box!.h - 2}px, 0)` }}
         />
       )}
-      {tabs.map((t, i) => {
+      {shown.map((t) => {
         const on = t.key === active;
+        const i = tabs.indexOf(t);
         return (
           // 用 Link 不用 NavLink：是不是当前页签由 active 定。NavLink 自己按地址算——第一个页签的地址是别的页签的前缀，
           // 它会一直把第一个标成当前页
