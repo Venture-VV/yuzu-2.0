@@ -189,11 +189,11 @@ export function useHotelOps(sel: Room | null, c: HotelCtx) {
     const here = u.people.filter((p) => p.leftAt === null);
     const v = await c.kit.askFor({
       title: `${roomName(r)} · 按人按小时 · ${here.length} 位`,
-      prompt: `付费人 ${here.find((p) => p.payer)?.tagCode ?? '—'}；房费每人一段，都挂付费人。${hint}`,
+      prompt: `付费人 ${here.find((p) => p.payer)?.tagCode ?? '—'}；房费每人一段，记在各自手牌上（手牌没门票的挂付费人）。${hint}`,
       options: [
         { label: '加人', sub: '刷手牌，从现在起算', value: 'join' },
-        ...here.filter((p) => !p.payer).map((p) => ({ label: `移出 ${p.tagCode}`, sub: '这一位从现在起停', value: `leave:${p.visitId}` })),
-        ...here.filter((p) => !p.payer).map((p) => ({ label: `改由 ${p.tagCode} 付`, sub: '房费挂到这张手牌', value: `payer:${p.visitId}` })),
+        ...here.filter((p) => !p.payer).map((p) => ({ label: `移出 ${p.tagCode}`, sub: '这一位从现在起停；带门票的那份挂到他的手牌', value: `leave:${p.visitId}` })),
+        ...here.filter((p) => !p.payer).map((p) => ({ label: `改由 ${p.tagCode} 付`, sub: '没门票的那几份挂到这张手牌', value: `payer:${p.visitId}` })),
       ],
     });
     if (!v) return;
@@ -216,7 +216,7 @@ export function useHotelOps(sel: Room | null, c: HotelCtx) {
     const done = await people.submit((key) => ({ url, body: { clientKey: key, ...body }, tagCodes: [`房 ${r.code}`], summary, amount: null }));
     if (!done) return;
     c.refresh();
-    c.say(`${roomName(r)}：${summary}`, `现在 ${(done.people ?? []).filter((p) => p.leftAt === null).length} 位；房费在结束计费时按人算`, r.key);
+    c.say(`${roomName(r)}：${summary}`, `现在 ${(done.people ?? []).filter((p) => p.leftAt === null).length} 位；带门票的移出时那份挂他的手牌，其余结束计费时按人算`, r.key);
   };
   const endUsage = async (r: Room) => {
     if (!guard()) return;
