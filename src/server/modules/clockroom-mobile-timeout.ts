@@ -20,7 +20,8 @@ import { currentStoreId, forEachStore } from '../lib/store-context';
 import { eachIsolated } from '../lib/throttle';
 import { AppError } from '../lib/errors';
 import { businessDate, lockVisits, setTxTimeouts } from './frontdesk';
-import { checkTechnicianForLine, lockQueue, logEvent, offStatus, queueKindOf, queueOrderOfKind, statusMap, writeStatus } from './clockroom';
+import { checkTechnicianForLine, lockQueue, logEvent, offStatus, statusMap, writeStatus } from './clockroom';
+import { queueOrderSharing } from './clockroom-order';
 import { lockTransferLines, transferLockedTx, type LockedVisit, type TransferLine } from './clockroom-transfer';
 import { loadClockroomAlerts } from './clockroom-alerts';
 import { bookedTechnicianIds } from './booking-guard';
@@ -103,14 +104,14 @@ interface LockedDue {
 }
 
 /**
- * 接单超时改派给谁（JF3；第 4 批「多工种与总排位」会改这里怎么找「排第一的空闲」）：
- * 原技师那个工种在岗的、按排位从前往后，第一位不在钟上（派了没上的也算在忙）、没停牌、挂了牌、没记「下钟后下牌」、
+ * 接单超时改派给谁（JF3）：第 4 批（JF1）起按总队的先后，找和原技师有共同工种（主或兼做）的在岗技师——与派轮钟核对
+ * 「排在前面的人」同一个口径（clockroom-order.ts 的 queueOrderSharing），从前往后，第一位不在钟上（派了没上的也算在忙）、没停牌、挂了牌、没记「下钟后下牌」、
  * 这一钟的时段没有别的客人的预约、能做这张钟单上每一条明细（项目与价格档）的。找不到返回 null。在技师队列锁里调用
  */
 export async function pickReassignTarget(tx: Tx, s: Pick<LockedDue, 'id' | 'technicianId' | 'minutes' | 'memberId'>, lines: TransferLine[], today: string, at: Date): Promise<Technician | null> {
   const statuses = await statusMap(tx, today);
   const techs = await loadTechnicians(tx);
-  const order = queueOrderOfKind(statuses, techs, queueKindOf(techs, Number(s.technicianId))).filter((id) => id !== Number(s.technicianId) && techs.has(id));
+  const order = queueOrderSharing(statuses, techs, Number(s.technicianId)).filter((id) => id !== Number(s.technicianId) && techs.has(id));
   if (order.length === 0) return null;
   const busy = new Set(
     (

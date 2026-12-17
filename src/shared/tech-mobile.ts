@@ -283,6 +283,13 @@ export interface TechMobileDashboard {
     grade: string;
     todayState: string;
     queueRank: number | null;
+    /** 技师板块第 4 批（JF1）：总排位（在岗才有，没有为 null） */
+    queueTotalRank?: number | null;
+    /** 兼做工种与各工种排位（在岗才有） */
+    extraKinds?: string[];
+    queueKindRanks?: Record<string, number>;
+    /** 「我的排位」一句：「足疗第 2 · 总第 5」；不在岗为空 */
+    queueText?: string;
     activeSessionCount: number;
   } | null;
   device: {

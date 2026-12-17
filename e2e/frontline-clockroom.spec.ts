@@ -197,6 +197,7 @@ function fakeTech(id: number, techNo: string, p: Partial<BoardTechnician>): Boar
     suspendedReason: null,
     nickname: '',
     kind: '',
+    extraKinds: [],
     hiredOn: null,
     leftOn: null,
     groupId: null,
@@ -209,6 +210,7 @@ function fakeTech(id: number, techNo: string, p: Partial<BoardTechnician>): Boar
     customerVisible: false,
     state: 'on',
     position: 90 + (id % 10),
+    kindPositions: { '': 90 + (id % 10) },
     busy: null,
     booking: null,
     waiting: 0,
@@ -222,6 +224,7 @@ function fakeTech(id: number, techNo: string, p: Partial<BoardTechnician>): Boar
     overtime: false,
     away: null,
     ...p,
+    totalPosition: p.totalPosition ?? (p.position === undefined ? 90 + (id % 10) : p.position),
   };
 }
 function fakeSession(id: number, t: BoardTechnician, p: Partial<BoardSession>): BoardSession {

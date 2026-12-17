@@ -199,6 +199,26 @@ describe('接单超时（JF3）', () => {
     await cleanup(d.visitId);
   });
 
+  test('第 4 批（JF1）：主工种是按摩、兼做 SPA 的人排在前面，改派给他；派走后各列都到队尾', async () => {
+    const r = await api(ctx.app, ctx.owner, 'POST', '/api/admin/technicians', { techNo: '34', name: '合成丁', gender: 'female', grade: 'professional', kind: '按摩', extraKinds: ['SPA'] });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const techD = (r.body.technicians as { id: number; techNo: string }[]).find((t) => t.techNo === '34')!.id;
+    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/technicians/${techD}/state`, { action: 'sign_in' })).status).toBe(200);
+    try {
+      await order(techA, techD, techB, techC);
+      const d = await dispatch(techA, 'S402');
+      expect(await sweep(plus(d.deadline!, 5_000))).toMatchObject({ reassigned: 1 });
+      const moved = (await sessionsOf(d.visitId)).find((s) => s.status === 'waiting')!;
+      expect(moved.technicianId).toBe(techD);
+      // 34 号派走以后按摩、SPA 两列都排在 32、33 号后面
+      const me = (await board()).technicians.find((t) => t.id === techD)!;
+      expect(me.kindPositions.SPA).toBeGreaterThan((await board()).technicians.find((t) => t.id === techC)!.kindPositions.SPA!);
+      await cleanup(d.visitId);
+    } finally {
+      expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/technicians/${techD}/state`, { action: 'sign_out' })).status).toBe(200);
+    }
+  });
+
   test('改派对象同时被钟房手动派走：一位技师只接一单', async () => {
     await order(techA, techB, techC);
     const d = await dispatch(techA, 'S403');

@@ -1,7 +1,20 @@
 // 技师板块第 1 批（docs/TECH_1216.md 第 3 节）：钟房看板不带界面的规矩——轮数、打白板、准备中的倒计时、缺技师、即将上班、能补的人、在牌上的时间。
 import { describe, expect, it } from 'vitest';
 import type { BoardSession, BoardTechnician } from '../src/shared/clockroom';
-import { boardTimesOf, fillInsFor, isWhiteboard, laneOf, lateMinutesOf, minutesUntil, onBoardMinutesAt, prepLook, roundsOf, shortageByKind, upcomingOf } from '../src/shared/clockroom-board';
+import {
+  boardPositionOf,
+  boardTimesOf,
+  fillInsFor,
+  isWhiteboard,
+  laneOf,
+  lateMinutesOf,
+  minutesUntil,
+  onBoardMinutesAt,
+  prepLook,
+  roundsOf,
+  shortageByKind,
+  upcomingOf,
+} from '../src/shared/clockroom-board';
 
 const T0 = Date.parse('2026-12-16T12:00:00Z');
 const MIN = 60_000;
@@ -136,6 +149,41 @@ describe('缺技师（JF2）', () => {
     const techs = [tech({ kind: '足疗', skills: ['足疗'] }), tech({ kind: '按摩', skills: ['按摩'], active: false }), tech({ kind: '按摩', skills: ['按摩'], listed: false })];
     expect(shortageByKind(techs, [order(2, 1)], items, true).map((x) => x.kind)).toEqual(['未分工种']);
     expect(shortageByKind(techs, [], items, true)).toEqual([]);
+  });
+});
+
+describe('兼做工种（第 4 批，JF1）', () => {
+  const items = new Map([[1, { id: 1, category: '足疗', prices: [{ tier: 'standard' as const }] }]]);
+  const order = (m: number) => ({ itemId: 1, since: new Date(T0 - m * MIN).toISOString() });
+
+  it('缺技师：兼做足疗的空闲按摩技师算在足疗的空闲人数里，归队时也计人数', () => {
+    const techs = [
+      tech({ kind: '足疗', busy: { sessionId: 1, status: 'serving' } }),
+      tech({ kind: '按摩', extraKinds: ['足疗'] }),
+      tech({ kind: '按摩', busy: { sessionId: 2, status: 'serving' } }),
+      tech({ kind: '按摩', busy: { sessionId: 3, status: 'serving' } }),
+    ];
+    // 四位都会做：按摩 3 位、足疗 2 位（一位兼做）——一样按会做的人数归队，归按摩
+    expect(shortageByKind(techs, [order(2)], items, true, ['足疗', '按摩'])).toMatchObject([{ kind: '按摩', orders: 1, idle: 1, short: 0 }]);
+    // 只有足疗的人会做：归足疗，兼做的那位空闲，不缺
+    const footOnly = techs.map((t, i) => (i >= 2 ? { ...t, skills: ['按摩'] } : t));
+    expect(shortageByKind(footOnly, [order(2), order(1)], items, true, ['足疗', '按摩'])).toMatchObject([{ kind: '足疗', orders: 2, idle: 1, short: 1 }]);
+  });
+
+  it('能补的人：兼做这个工种的也列', () => {
+    const extra = tech({ kind: '按摩', extraKinds: ['足疗'], state: 'off', restToday: true });
+    expect(fillInsFor('足疗', [extra], [], T0, 12 * 60).map((x) => x.t.id)).toEqual([extra.id]);
+  });
+
+  it('看板排位：「全部」是总排位，主工种页签是本工种号，兼做页签取各工种排位，不在这一队为 null', () => {
+    const t = { kind: '足疗', position: 2, totalPosition: 5, kindPositions: { 足疗: 2, 按摩: 3 } };
+    expect(boardPositionOf(t, null)).toBe(5);
+    expect(boardPositionOf(t, '足疗')).toBe(2);
+    expect(boardPositionOf(t, '按摩')).toBe(3);
+    expect(boardPositionOf(t, 'SPA')).toBeNull();
+    expect(boardPositionOf({ ...t, position: null }, null)).toBeNull();
+    // 升级前的服务端没有总排位：用主工种的号
+    expect(boardPositionOf({ kind: '足疗', position: 4 }, null)).toBe(4);
   });
 });
 

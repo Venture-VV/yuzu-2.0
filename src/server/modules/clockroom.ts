@@ -10,7 +10,8 @@
 
 import { isPartyHostType, takesSessions } from '@shared/room-center';
 import { z } from 'zod';
-import { CALL_TYPES, canServe, gradeLabel, TECH_TIER_LABELS, technicianText, tierFor, unlistedText, type CallType, type Technician, type TechnicianBookingHint } from '@shared/technicians';
+import { CALL_TYPES, canServe, gradeLabel, TECH_TIER_LABELS, technicianText, tierFor, unlistedText, type CallType, type QueueRank, type TechnicianBookingHint } from '@shared/technicians';
+import { queueKindsOf, queueOrderSharing, queuePositions, queueRanks } from './clockroom-order';
 import type { PriceTier } from '@shared/catalog';
 import { ZONE_LABELS } from '@shared/frontdesk';
 import { DEFAULT_CLOCKROOM_RULES, designatedToEndAt, plannedEndIso, startOverdueAlertsOf } from '@shared/clockroom';
@@ -166,45 +167,29 @@ async function activeSessions(db: Db) {
  * 前台选技师用的排位快照（8.1.37）：每位技师今天的上牌状态、是不是在钟上或派了没上、在轮钟队列里排第几。
  * 只读、不取锁——真正挂账时按排位再核对一次
  */
-export async function queueSnapshot(db: Db, today: string, at = new Date()): Promise<Map<number, { state: TechState; busy: boolean; position: number | null; booking: TechnicianBookingHint | null }>> {
+export interface QueueSnap {
+  state: TechState;
+  busy: boolean;
+  /** 主工种队里排第几（在岗才有） */
+  position: number | null;
+  /** 技师板块第 4 批：总排位、各工种排位（在岗才有） */
+  rank: QueueRank | null;
+  booking: TechnicianBookingHint | null;
+}
+export async function queueSnapshot(db: Db, today: string, at = new Date()): Promise<Map<number, QueueSnap>> {
   const statuses = await statusMap(db, today);
   const busy = new Set((await activeSessions(db)).map((s) => s.technicianId));
-  const positions = queuePositions(statuses, await loadTechnicians(db));
+  const techs = await loadTechnicians(db);
+  const positions = queuePositions(statuses, techs);
+  const ranks = queueRanks(statuses, techs);
   const bookings = await upcomingTechnicianBookings(db, at);
-  const out = new Map<number, { state: TechState; busy: boolean; position: number | null; booking: TechnicianBookingHint | null }>();
-  for (const [id, st] of statuses) out.set(id, { state: st.state, busy: busy.has(id), position: st.state === 'on' ? (positions.get(id) ?? null) : null, booking: bookings.get(id) ?? null });
-  for (const id of busy) if (!out.has(id)) out.set(id, { state: 'off', busy: true, position: null, booking: bookings.get(id) ?? null });
-  for (const [id, b] of bookings) if (!out.has(id)) out.set(id, { state: 'off', busy: false, position: null, booking: b });
-  return out;
-}
-
-/** 在岗技师按排位排好：queue_key 越早越靠前，同一时刻按技师编号 */
-function queueOrder(statuses: Map<number, Status>) {
-  return [...statuses]
-    .filter(([, s]) => s.state === 'on' && s.queueKey)
-    .sort(([a, x], [b, y]) => x.queueKey!.getTime() - y.queueKey!.getTime() || a - b)
-    .map(([id]) => id);
-}
-
-/**
- * 按工种分开的排位（8.1.38，店主 2026-11-25「排位按 SPA、中医等工种分开陈列，各队列互不干扰」）：
- * 工种就是技师档案里的「类型」（technicians.kind）；同一工种的在岗技师排一队，排第几只在本工种里数，轮钟「该派给谁」也只看同工种的。
- * 没填类型的技师算一队（不分工种的店与以前一样只有一队）
- */
-export const queueKindOf = (techs: Map<number, Pick<Technician, 'kind'>>, id: number) => techs.get(id)?.kind.trim() ?? '';
-export function queueOrderOfKind(statuses: Map<number, Status>, techs: Map<number, Pick<Technician, 'kind'>>, kind: string) {
-  return queueOrder(statuses).filter((id) => queueKindOf(techs, id) === kind);
-}
-/** 每位在岗技师在本工种队列里排第几 */
-export function queuePositions(statuses: Map<number, Status>, techs: Map<number, Pick<Technician, 'kind'>>): Map<number, number> {
-  const out = new Map<number, number>();
-  const seen = new Map<string, number>();
-  for (const id of queueOrder(statuses)) {
-    const k = queueKindOf(techs, id);
-    const n = (seen.get(k) ?? 0) + 1;
-    seen.set(k, n);
-    out.set(id, n);
+  const out = new Map<number, QueueSnap>();
+  for (const [id, st] of statuses) {
+    const on = st.state === 'on';
+    out.set(id, { state: st.state, busy: busy.has(id), position: on ? (positions.get(id) ?? null) : null, rank: on ? (ranks.get(id) ?? null) : null, booking: bookings.get(id) ?? null });
   }
+  for (const id of busy) if (!out.has(id)) out.set(id, { state: 'off', busy: true, position: null, rank: null, booking: bookings.get(id) ?? null });
+  for (const [id, b] of bookings) if (!out.has(id)) out.set(id, { state: 'off', busy: false, position: null, rank: null, booking: b });
   return out;
 }
 
@@ -411,8 +396,9 @@ export async function attachSessions(
         const itemShape = { id: l.itemId, category: cat!.category, prices: prices.length ? prices : [{ tier: 'standard' as const }] };
         const fixed = check.fixedTier;
         const excluded = check.excludeId;
-        // 8.1.38：只和同工种的比（中医的轮钟不会因为 SPA 队列里有人排在前面而要跳过）
-        const candidates = queueOrderOfKind(statuses, techs, queueKindOf(techs, t.id)).filter((id) => techs.has(id));
+        // 8.1.38：只和同工种的比（中医的轮钟不会因为 SPA 队列里有人排在前面而要跳过）。
+        // 第 4 批（JF1）：和他有共同工种（主或兼）的都比——兼做足疗的人排在前面、也做得了这个项目，就该先派他（待确认：项目不带工种，按「共同工种 + 做得了这个项目」认）
+        const candidates = queueOrderSharing(statuses, techs, t.id).filter((id) => techs.has(id));
         const booked = await bookedTechnicianIds(tx, {
           technicianIds: candidates.filter((id) => id !== t.id),
           from: at.getTime(),
@@ -465,7 +451,7 @@ export async function attachSessions(
       if (toEnd) await writeStatus(tx, t.id, today, { ...status, queueKey: at }, actor.id, at);
       if (l.callType === 'rotation' && rules.afterDesignated === 'passed' && before) {
         const designatedBusy = new Set(active.filter((s) => s.callType === 'designated').map((s) => s.technicianId));
-        for (const id of queueOrderOfKind(statuses, techs, queueKindOf(techs, t.id))) {
+        for (const id of queueOrderSharing(statuses, techs, t.id)) {
           const s = statuses.get(id)!;
           if (id !== t.id && designatedBusy.has(id) && s.queueKey! < before) {
             const moved = { ...s, queueKey: new Date(at.getTime() + 1) };
@@ -1228,7 +1214,8 @@ export async function clockroomBoard(db: Db, deps: Deps): Promise<ClockroomBoard
   const statuses = await statusMap(db, today);
   const techs = await loadTechnicians(db);
   const positions = queuePositions(statuses, techs);
-  const away = await awayInfo(db, today, statuses, (id) => queueKindOf(techs, id), rules.backToEnd);
+  const ranks = queueRanks(statuses, techs);
+  const away = await awayInfo(db, today, statuses, (id) => queueKindsOf(techs, id), rules.backToEnd);
   const bookingHints = await upcomingTechnicianBookings(db, at);
   const sessions = await db<
     (Omit<BoardSession, 'plannedEnd' | 'guest' | 'space'> & {
@@ -1283,6 +1270,8 @@ export async function clockroomBoard(db: Db, deps: Deps): Promise<ClockroomBoard
         ...t,
         state: st.state,
         position: st.state === 'on' ? (positions.get(t.id) ?? null) : null,
+        totalPosition: st.state === 'on' ? (ranks.get(t.id)?.total ?? null) : null,
+        kindPositions: st.state === 'on' ? (ranks.get(t.id)?.byKind ?? {}) : {},
         booking: bookingHints.get(t.id) ?? null,
         busy: first ? { sessionId: first.id, status: first.status } : null,
         waiting: mine.filter((s) => s.status === 'waiting').length,

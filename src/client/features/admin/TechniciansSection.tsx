@@ -271,6 +271,11 @@ function RosterCard() {
                 {t.nickname && <span className="ml-1 text-[12.5px] font-semibold text-ink-3">「{t.nickname}」</span>}
               </span>
               {t.kind && <Badge tone="lake">{t.kind}</Badge>}
+              {(t.extraKinds ?? []).map((k) => (
+                <Badge key={k} tone="neutral">
+                  兼{k}
+                </Badge>
+              ))}
               <Badge tone={t.gender === 'female' ? 'clay' : 'lake'}>{t.gender === 'female' ? '女' : '男'}</Badge>
               <Badge tone={t.grade === 'premium' ? 'yuzu' : t.grade === 'professional' ? 'pine' : 'neutral'}>{gradeLabel(t.grade)}</Badge>
               <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink-3">

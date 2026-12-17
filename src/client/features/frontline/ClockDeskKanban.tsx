@@ -8,7 +8,22 @@ import { useEffect, useRef } from 'react';
 import { minuteOfDay } from '@shared/business-date';
 import { techFilterOf, type BoardSession, type BoardTechnician, type ClockroomBoard } from '@shared/clockroom';
 import { DEFAULT_CLOCKROOM_ALERTS } from '@shared/clockroom-alerts';
-import { ENDING_SOON_MINUTES, isWhiteboard, kindName, laneOf, minutesUntil, PREP_STAGE_LABELS, prepLook, roundsOf, upcomingOf, type BoardLane, type PrepLook } from '@shared/clockroom-board';
+import {
+  ENDING_SOON_MINUTES,
+  isWhiteboard,
+  boardPositionOf,
+  inKind,
+  kindName,
+  boardKindsOf,
+  laneOf,
+  minutesUntil,
+  PREP_STAGE_LABELS,
+  prepLook,
+  roundsOf,
+  upcomingOf,
+  type BoardLane,
+  type PrepLook,
+} from '@shared/clockroom-board';
 import { spaceLabel } from '@shared/spaces';
 import { useServerNow } from '../../lib/serverClock';
 import { cn, displayTimeZone, formatTime } from '../../lib/utils';
@@ -70,7 +85,7 @@ const offSoonText = (t: BoardTechnician, nowMinute: number) => {
 
 const LANES: { key: BoardLane; name: string; note: string }[] = [
   { key: 'prep', name: '准备', note: '派了还没接、接了还没起钟的' },
-  { key: 'wait', name: '等待', note: '按排位，右上角是本工种第几' },
+  { key: 'wait', name: '等待', note: '按排位：「全部」写总排位，工种页签写本工种第几' },
   { key: 'serve', name: '服务', note: '先下钟的在前' },
   { key: 'off', name: '没当班', note: '休假、未上牌、停牌' },
 ];
@@ -114,16 +129,13 @@ export function ClockDeskKanban({
   const f = boardFacts(board, now);
   const shortOf = new Map((board.shortage ?? []).map((s) => [s.kind, s]));
   const all = board.technicians.filter((t) => t.active && t.listed !== false);
-  const onDuty = (k: string | null) => all.filter((t) => (k === null || kindName(t.kind) === k) && laneOf(t) !== 'off').length;
+  const onDuty = (k: string | null) => all.filter((t) => (k === null || inKind(t, k)) && laneOf(t) !== 'off').length;
+  // 第 4 批：「全部」按总排位排，工种页签按本工种排位；暂离的照回来排第几（主工种）放在后面
+  const waitPos = (t: BoardTechnician) => boardPositionOf(t, kindTab) ?? t.away?.position ?? 999;
   const lanes = LANES.filter((l) => l.key !== 'off' || showOff).map((l) => {
     let rows = list.filter((t) => laneOf(t) === l.key);
     if (l.key === 'wait')
-      rows = [...rows].sort(
-        (a, b) =>
-          kinds.indexOf(kindName(a.kind)) - kinds.indexOf(kindName(b.kind)) ||
-          (a.position ?? a.away?.position ?? 999) - (b.position ?? b.away?.position ?? 999) ||
-          (a.state === 'rest' ? 1 : 0) - (b.state === 'rest' ? 1 : 0),
-      );
+      rows = [...rows].sort((a, b) => (a.state === 'rest' ? 1 : 0) - (b.state === 'rest' ? 1 : 0) || waitPos(a) - waitPos(b) || (a.state === 'rest' ? 1 : 0) - (b.state === 'rest' ? 1 : 0));
     if (l.key === 'serve') rows = [...rows].sort((a, b) => Date.parse(f.sessionOf(a)?.plannedEnd ?? '9999') - Date.parse(f.sessionOf(b)?.plannedEnd ?? '9999'));
     if (l.key === 'prep') rows = [...rows].sort((a, b) => (f.prepOf(a)?.left ?? 0) - (f.prepOf(b)?.left ?? 0));
     return { ...l, rows };
@@ -227,7 +239,7 @@ export function ClockDeskKanban({
                     acts={acts}
                     onLookup={onLookup}
                     kindTab={kindTab}
-                    short={(shortOf.get(kindName(t.kind))?.short ?? 0) > 0}
+                    short={boardKindsOf(t).some((k) => (shortOf.get(k)?.short ?? 0) > 0)}
                   />
                 ))}
               </div>
@@ -277,7 +289,13 @@ function TechCard({
   const awayMin = t.state === 'rest' && t.away?.since ? Math.max(0, Math.floor((now - Date.parse(t.away.since)) / 60_000)) : null;
   const room = s?.space ? spaceLabel(s.space.code, s.space.displayName) : null;
   const f = techFilterOf(t);
-  const pos = t.position ?? (t.state === 'rest' ? (t.away?.position ?? null) : null);
+  // 第 4 批：「全部」是总排位，工种页签是本工种排位；暂离的写回来排第几（主工种队）
+  const live = boardPositionOf(t, kindTab);
+  const pos = live ?? (t.state === 'rest' ? (t.away?.position ?? null) : null);
+  const posLabel = live !== null ? (kindTab ? `${kindTab}第 ${pos} 位` : `总第 ${pos} 位`) : `回来排${kindName(t.kind)}队第 ${pos} 位`;
+  /** 这一页签的工种是他兼做的 */
+  const secondary = kindTab !== null && kindTab !== kindName(t.kind);
+  const extras = boardKindsOf(t).slice(1);
   let tone = 'border-line';
   let status = '';
   let statusTone = 'text-ink-2';
@@ -329,16 +347,19 @@ function TechCard({
           <span className={cn('num text-[22px] leading-none font-bold', t.startOverdue && 'text-clay')}>{t.techNo}</span>
           <span className="min-w-0 flex-1 truncate text-[14px] font-bold">{t.name}</span>
           {pos !== null && lane === 'wait' && (
-            <span
-              className={cn('num text-[13px] font-bold', t.state === 'rest' ? 'text-ink-4' : 'text-ink-2')}
-              title={kindTab ? `${kindName(t.kind)}第 ${pos} 位` : `${kindName(t.kind)}队第 ${pos} 位`}
-            >
-              {kindTab ? '' : `${kindName(t.kind)} `}#{pos}
+            <span className={cn('num text-[13px] font-bold', t.state === 'rest' ? 'text-ink-4' : 'text-ink-2')} title={posLabel} data-testid={`board-pos-${t.id}`}>
+              {live !== null && !kindTab ? '总' : ''}#{pos}
             </span>
           )}
         </span>
         <span className="mt-1 flex flex-wrap items-center gap-1 text-[12px]">
-          {!(pos !== null && lane === 'wait' && !kindTab) && <span className="text-ink-3">{kindName(t.kind)}</span>}
+          <span className="text-ink-3">{kindName(t.kind)}</span>
+          {/* 第 4 批：兼做的工种带「兼」字；在兼做的那个工种页签里标出来 */}
+          {extras.map((k) => (
+            <span key={k} className={cn('rounded px-1', secondary && k === kindTab ? 'bg-lake-soft font-bold text-lake' : 'bg-paper-2 text-ink-2')} data-testid={`board-extra-${t.id}-${k}`}>
+              兼{k}
+            </span>
+          ))}
           {/* 今日轮数小点：一钟一个，点钟、call 钟的湖蓝 */}
           <span className="flex items-center gap-0.5" aria-label={`今天 ${r.total} 轮，点钟或 call 钟 ${r.picked} 轮`} data-testid={`board-rounds-${t.id}`}>
             {(t.rounds ?? []).slice(0, 8).map((x, i) => (

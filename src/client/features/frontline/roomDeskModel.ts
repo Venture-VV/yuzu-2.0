@@ -290,9 +290,14 @@ export function cantServe(t: BoardTechnician, item: ServiceItem | null, rules: T
 /** 选技师的列表只列做得了这个项目的（1206-04「等级不对的不列」）；敲 #工号 点到做不了的照旧说明为什么 */
 export const canDo = (item: ServiceItem | null, rules: TechnicianRules | undefined, dualTier: PriceTier | null) => (t: BoardTechnician) => !cantServe(t, item, rules, dualTier);
 
-/** 轮钟的队：在牌上、空闲、能做这个项目的，按排位；第一位就是该派的 */
+/**
+ * 轮钟的队：在牌上、空闲、能做这个项目的，按排位；第一位就是该派的。
+ * 技师板块第 4 批（JF1）：按全店总排位排（兼做的也算）——以前按各工种自己的号排，几个工种的号混在一起比不出先后
+ */
 export const rotationQueue = (techs: BoardTechnician[], item: ServiceItem | null, rules: TechnicianRules | undefined, dualTier: PriceTier | null) =>
-  techs.filter((t) => t.state === 'on' && t.listed && !t.busy && !t.suspendedAt && !cantServe(t, item, rules, dualTier)).sort((a, b) => a.position! - b.position!);
+  techs
+    .filter((t) => t.state === 'on' && t.listed && !t.busy && !t.suspendedAt && !cantServe(t, item, rules, dualTier))
+    .sort((a, b) => (a.totalPosition ?? a.position!) - (b.totalPosition ?? b.position!));
 
 /** 这一钟按哪一档、单价多少（分）；价格跟技师等级时档次由技师定，提交时不带档次 */
 export function priceFor(item: ServiceItem, tech: BoardTechnician | null, rules: TechnicianRules | undefined, picked: PriceTier | null) {

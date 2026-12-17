@@ -152,12 +152,15 @@ test('排位调到某人前面', async ({ step }) => {
     await state('02', 'back');
     // 未上牌
     expect((await move('05', '04')).body.error.code).toBe('NOT_ON');
-    // 不同工种
+    // 不同工种：技师板块第 4 批（JF1）起排位是一条总队，可以调到别的工种的人前面（以前 QUEUE_KIND_MISMATCH）
     await saveKind('01', '中医');
     const cross = await move('01', '03');
-    expect(cross.status).toBe(422);
-    expect(cross.body.error).toMatchObject({ code: 'QUEUE_KIND_MISMATCH' });
-    expect(cross.body.error.message).toContain('只能调到同工种的技师前面');
+    expect(cross.status, JSON.stringify(cross.body)).toBe(200);
+    const total = ((await board()).technicians as { techNo: string; totalPosition: number | null }[])
+      .filter((t) => t.totalPosition !== null)
+      .sort((x, y) => x.totalPosition! - y.totalPosition!)
+      .map((t) => t.techNo);
+    expect(total).toEqual(['01', '03', '04', '02']);
     await saveKind('01', '');
     // 没有钟房权限
     expect((await move('01', '03', '没有权限', await login(ctx.app, 'back'))).status).toBe(403);

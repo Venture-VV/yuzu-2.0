@@ -5,8 +5,9 @@
 //   node scripts/check-migrations.mjs --base <提交>     相对指定提交（CI 用 PR 的目标分支）
 //   node scripts/check-migrations.mjs --all            把所有迁移都过一遍（只报告，不算失败；看历史上有哪些高风险写法）
 //
-// 两类问题：
+// 三类问题：
 //   · 改了、删了、改名了已有的迁移：一律失败（迁移只增不改，AGENTS.md「开发约定」）。
+//   · 新迁移的文件名不合规或撞号：编号三位或从 1000 起的四位号（见下面 MIGRATION_FILE），一律失败。
 //   · 新迁移里的高风险写法：在那一句（或它前面紧挨着的注释）里写「-- 风险已知：<原因>」说明为什么这样做、怎么保证数据不丢不错，才算过；
 //     没写就失败。写了的照样列进报告，测试 AI 验收时按第 6.4 节逐条核对。
 
@@ -17,6 +18,39 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(fileURLToPath(import.meta.url), '../..');
 const DIR = 'src/server/migrations';
+
+/**
+ * 迁移文件名（店主 2026-12-16，FJ52 / JG23）：`编号_英文短名.sql`，短名只用小写字母、数字、下划线。
+ * 编号是三位数字（`001`–`999`，已有的老号照旧认），或从 `1000` 起的四位号（`1000`–`9999`）。
+ * 不合规：`0999_`（四位却以 0 开头，和 `999` 撞同一个数）、`10000_`（五位）、`99_`（两位）、没有编号的。
+ * 执行顺序按编号的数值（`src/server/migrate.ts` 的 compareMigrationFiles，两边由 tests/migration-order.test.ts 对齐）。
+ */
+export const MIGRATION_NUMBER = String.raw`(?:\d{3}|[1-9]\d{3})`;
+export const MIGRATION_FILE = new RegExp(String.raw`^(${MIGRATION_NUMBER})_[a-z0-9_]+\.sql$`);
+
+/** 合规文件名的编号数值；不合规返回 null */
+export function migrationNumberOf(file) {
+  const m = MIGRATION_FILE.exec(file);
+  return m ? Number(m[1]) : null;
+}
+
+/** 按编号数值排，编号一样的再按文件名（与 migrate.ts 一致；不合规的名字排在最后，由命名检查报出来） */
+export function compareMigrationFiles(a, b) {
+  const x = migrationNumberOf(a) ?? Infinity;
+  const y = migrationNumberOf(b) ?? Infinity;
+  if (x !== y) return x < y ? -1 : 1;
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * 新加的迁移文件名的问题：不合规的写法、与目录里别的迁移同一个编号。existing 是目录里其余的文件名。返回问题说明，没问题返回 null。
+ */
+export function migrationNameProblem(file, existing = []) {
+  const n = migrationNumberOf(file);
+  if (n === null) return `文件名要写成「编号_英文短名.sql」：编号三位（已有的老号）或从 1000 起的四位号（1000–9999，不以 0 开头），短名只用小写字母、数字、下划线；先在 #384 占号`;
+  const twin = existing.find((f) => f !== file && migrationNumberOf(f) === n);
+  return twin ? `编号 ${n} 已被 ${twin} 用了，换一个在 #384 占过的号` : null;
+}
 
 /** 账本与资金表：只追加，不改不删（AGENTS.md「已生效的单据、流水、明细只追加」） */
 export const LEDGER_TABLES = ['ledger_entries', 'recharges', 'consumptions', 'consumption_lines', 'reversals', 'checkout_payments', 'refund_payments', 'payments', 'audit_logs', 'daily_settlements'];
@@ -165,7 +199,7 @@ function main() {
   if (all) {
     targets = readdirSync(resolve(ROOT, DIR))
       .filter((f) => f.endsWith('.sql'))
-      .sort()
+      .sort(compareMigrationFiles)
       .map((f) => `${DIR}/${f}`);
   } else {
     const changes = migrationChanges(base);
@@ -176,6 +210,12 @@ function main() {
     for (const c of changes.filter((x) => x.status !== 'A' && !(x.status === 'M' && OWNER_APPROVED_EDITS[x.from.split('/').at(-1)])))
       problems.push(`${c.from}：已有的迁移被${{ M: '改动', D: '删除', R: '改名' }[c.status] ?? '改动'}了——迁移只增不改，新变化写新的迁移`);
     targets = changes.filter((c) => c.status === 'A').map((c) => c.file);
+    const present = readdirSync(resolve(ROOT, DIR)).filter((f) => f.endsWith('.sql'));
+    for (const file of targets) {
+      const name = file.split('/').at(-1);
+      const problem = migrationNameProblem(name, present);
+      if (problem) problems.push(`${file}：${problem}`);
+    }
   }
   for (const file of targets) {
     const findings = findRisks(readFileSync(resolve(ROOT, file), 'utf8'));
