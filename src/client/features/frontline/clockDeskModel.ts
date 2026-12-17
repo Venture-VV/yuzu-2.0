@@ -134,6 +134,18 @@ export const awayText = (a: NonNullable<BoardTechnician['away']>) => `${a.reason
 
 /** 工种（没填的算一队「未分工种」，同各队下一位） */
 export const kindOf = (t: Pick<BoardTechnician, 'kind'>) => t.kind.trim() || '未分工种';
+/** 兼做的工种（技师板块第 4 批，JF1）：去掉空的和主工种 */
+export const extraKindsOf = (t: Pick<BoardTechnician, 'kind' | 'extraKinds'>) => (t.extraKinds ?? []).filter((k) => k && k !== t.kind.trim());
+/** 这位在哪几队里（主工种在前；没设工种的是「未分工种」队） */
+export const queueKindsOf = (t: Pick<BoardTechnician, 'kind' | 'extraKinds'>) => [kindOf(t), ...extraKindsOf(t)];
+/** 「足疗、兼按摩」 */
+export const kindsText = (t: Pick<BoardTechnician, 'kind' | 'extraKinds'>) => [kindOf(t), ...extraKindsOf(t).map((k) => `兼${k}`)].join('、');
+/** 在某一队里排第几（服务端给的各工种排位；没设工种的那一队用主工种的号）；不在这一队、不在岗为 null */
+export const kindPositionOf = (t: Pick<BoardTechnician, 'kind' | 'extraKinds' | 'position' | 'kindPositions'>, k: string): number | null => {
+  if (t.position === null) return null;
+  if (k === kindOf(t)) return t.position;
+  return t.kindPositions?.[k] ?? null;
+};
 export const busyText = (t: Pick<BoardTechnician, 'busy'>) => (t.busy?.status === 'serving' ? '在钟上' : '叫了还没到房');
 /** 批过的休假单在技师管理「休假名册」里销假（同旧版钟房的链接；销假要「维护技师名册」权限） */
 export const LEAVES_PATH = '/crm/technicians/leaves';

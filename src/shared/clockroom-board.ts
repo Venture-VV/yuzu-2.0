@@ -26,6 +26,17 @@ export const ENDING_SOON_MINUTES = 5;
 
 /** 工种（没填的算一队「未分工种」，同钟房各队） */
 export const kindName = (kind: string) => kind.trim() || '未分工种';
+/** 这位技师在哪几个工种里（第 4 批，JF1）：主工种在前，再是兼做的 */
+export const boardKindsOf = (t: { kind: string; extraKinds?: readonly string[] }) => [kindName(t.kind), ...(t.extraKinds ?? []).filter((k) => k && k !== t.kind.trim())];
+/** 会不会做这个工种（主或兼） */
+export const inKind = (t: { kind: string; extraKinds?: readonly string[] }, kind: string) => boardKindsOf(t).includes(kind);
+/** 看板上的排位：「全部」页签是总排位，工种页签是本工种排位（第 4 批）；不在岗为 null */
+export function boardPositionOf(t: Pick<BoardTechnician, 'kind' | 'position'> & Partial<Pick<BoardTechnician, 'totalPosition' | 'kindPositions'>>, kindTab: string | null): number | null {
+  if (t.position === null) return null;
+  if (kindTab === null) return t.totalPosition ?? t.position;
+  if (kindTab === kindName(t.kind)) return t.position;
+  return t.kindPositions?.[kindTab] ?? null;
+}
 
 const MINUTE = 60_000;
 
@@ -107,7 +118,7 @@ export function prepLook(
 }
 
 type ShortTech = Pick<Technician, 'id' | 'kind' | 'active' | 'skills' | 'skillItems' | 'grade'> &
-  Partial<Pick<Technician, 'listed'>> &
+  Partial<Pick<Technician, 'listed' | 'extraKinds'>> &
   Pick<BoardTechnician, 'state' | 'busy' | 'booking' | 'suspendedAt'>;
 type ShortItem = { id: number; category: string; prices: { tier: PriceTier }[] };
 
@@ -116,7 +127,8 @@ export const idleNow = (t: Pick<BoardTechnician, 'state' | 'busy' | 'booking' | 
 
 /**
  * 缺技师（JF2）：每一单按会做这个项目的在职技师里人数最多的工种归队（一样多按工种清单的先后）；没人会做的归「未分工种」。
- * 某工种等着派的单比能马上派的人多就缺：缺 = 单数 − 空闲人数。只列有单在等的工种，按清单先后
+ * 某工种等着派的单比能马上派的人多就缺：缺 = 单数 − 空闲人数。只列有单在等的工种，按清单先后。
+ * 第 4 批（JF1「兼做的也算」）：归队时兼做的工种也计人数，空闲人数把兼做这个工种的也算上
  */
 export function shortageByKind(
   techs: readonly ShortTech[],
@@ -134,7 +146,7 @@ export function shortageByKind(
   for (const o of orders) {
     const item = items.get(o.itemId);
     const counts = new Map<string, number>();
-    if (item) for (const t of staff) if (canServe(t, item, tierByGrade) === null) counts.set(kindName(t.kind), (counts.get(kindName(t.kind)) ?? 0) + 1);
+    if (item) for (const t of staff) if (canServe(t, item, tierByGrade) === null) for (const k of boardKindsOf(t)) counts.set(k, (counts.get(k) ?? 0) + 1);
     const kind = [...counts.entries()].sort((a, b) => b[1] - a[1] || rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]))[0]?.[0] ?? '未分工种';
     const cur = byKind.get(kind) ?? { orders: 0, since: null };
     const at = Date.parse(o.since);
@@ -143,7 +155,7 @@ export function shortageByKind(
   return [...byKind.entries()]
     .sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]))
     .map(([kind, v]) => {
-      const idle = staff.filter((t) => kindName(t.kind) === kind && idleNow(t)).length;
+      const idle = staff.filter((t) => inKind(t, kind) && idleNow(t)).length;
       return { kind, orders: v.orders, idle, short: Math.max(0, v.orders - idle), since: v.since === null ? null : new Date(v.since).toISOString() };
     });
 }
@@ -173,14 +185,15 @@ export type FillIn<T> = { t: T; why: 'back' | 'shift' | 'rest'; minutes: number 
  * 缺技师时能补的人（docs/TECH_1216.md 第 3.2 节）：① 这个工种 10 分钟内下钟回队的；② 下一班开工前 60 分钟内的；③ 今天排休的。
  * 每一类里时间近的在前
  */
-export function fillInsFor<T extends Pick<BoardTechnician, 'id' | 'kind' | 'state' | 'shiftToday' | 'restToday' | 'suspendedAt' | 'active' | 'busy'>>(
+export function fillInsFor<T extends Pick<BoardTechnician, 'id' | 'kind' | 'state' | 'shiftToday' | 'restToday' | 'suspendedAt' | 'active' | 'busy'> & Partial<Pick<BoardTechnician, 'extraKinds'>>>(
   kind: string,
   techs: readonly T[],
   sessions: readonly Pick<BoardSession, 'technicianId' | 'status' | 'plannedEnd'>[],
   now: number,
   nowMinute: number,
 ): FillIn<T>[] {
-  const mine = techs.filter((t) => kindName(t.kind) === kind && t.active && !t.suspendedAt);
+  // 第 4 批：兼做这个工种的也能补
+  const mine = techs.filter((t) => inKind(t, kind) && t.active && !t.suspendedAt);
   const back: FillIn<T>[] = [];
   for (const t of mine) {
     const s = sessions.find((x) => x.technicianId === t.id && x.status === 'serving' && x.plannedEnd);

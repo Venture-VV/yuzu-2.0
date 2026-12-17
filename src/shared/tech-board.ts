@@ -24,8 +24,13 @@ export interface TechBoardTech {
   name: string;
   kind: string;
   status: TechBoardStatus;
-  /** 在轮钟队列里的位置（1 起）；不在队列里（休息、停牌）为 null */
+  /** 在主工种队列里的位置（1 起）；不在队列里（休息、停牌）为 null */
   position: number | null;
+  /** 技师板块第 4 批（JF1）：全店总排位；不在队列里为 null */
+  totalPosition?: number | null;
+  /** 兼做的工种（大屏在这几列也放他，带「兼」字）与各工种排位 */
+  extraKinds?: string[];
+  kindPositions?: Record<string, number>;
 }
 
 export interface TechBoardSession {
