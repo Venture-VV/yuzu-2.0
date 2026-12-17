@@ -30,7 +30,7 @@ import { assertRoomVersion, bumpRoomVersion, logRoomEvent } from './room-center-
 import { chargeRoomEndFeeTx, loadRoomCenterRules, roomSegmentOf, type RoomFeeQuote } from './room-center-fees';
 import { openRooms, roomCategoryOf, roomOf, runRoomOp } from './room-center-ops';
 import { feeClock, runningFeeRun, type FeeRunSegment } from './room-fee-runs-core';
-import { feePlansByCategory, pricePlansByCategory } from './room-fee-plans';
+import { feePlansByCategory, feeSourceOf, pricePlansByCategory } from './room-fee-plans';
 
 const clientKey = z.uuid('缺少有效的操作编号，请刷新页面后重试');
 const expectedVersion = z.number('缺少房态版本号，请刷新页面后重试').int().min(0);
@@ -105,9 +105,10 @@ export async function startRoomFee(deps: Deps, spaceId: number, raw: unknown, ct
     if (await runningFeeRun(tx, spaceId, true)) throw conflict('FEE_RUNNING', `${x.label} 已经在计费了，请刷新`);
     const cat = await roomCategoryOf(tx, x.room.space);
     const categoryId = cat.key.startsWith('c') ? Number(cat.key.slice(1)) : null;
-    // 5e-1：价格表里设了收法的房型照价格表收（存那一行的快照）；还没设的照第 3 批的旧收费方案（待确认，默认做法）
-    const price = categoryId === null ? undefined : (await pricePlansByCategory(tx)).get(categoryId);
-    const plan = price || categoryId === null ? undefined : (await feePlansByCategory(tx)).get(categoryId);
+    // 5e-1：照价格表还是旧收费方案收，只在 feeSourceOf 一处分（待确认的默认做法 a）
+    const source = feeSourceOf(categoryId, await pricePlansByCategory(tx), await feePlansByCategory(tx));
+    const price = source?.kind === 'price' ? source.price : undefined;
+    const plan = source?.kind === 'legacy' ? source.plan : undefined;
     if (price) {
       const problem = priceStartProblem(price.plan);
       if (problem) throw unprocessable('FEE_NOT_SERVICE', `${x.label}：${problem}`);

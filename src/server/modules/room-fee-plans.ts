@@ -244,3 +244,18 @@ export async function pricePlansByCategory(db: Db): Promise<Map<number, Category
     ORDER BY p.category_id`;
   return new Map(rows.map((r) => [Number(r.categoryId), { plan: fullPricePlan(r.plan), department: r.department.slice(0, 12).trim() }]));
 }
+
+/** 一个房型开始计费照什么收：价格表的收法（price）或第 3 批的旧收费方案（legacy）；都没有为 null */
+export type FeeSource = { kind: 'price'; price: CategoryPrice } | { kind: 'legacy'; plan: RoomFeePlan } | null;
+
+/**
+ * 「新房费计价」打开以后开始计费的房照什么收（5e-1）——这一处是唯一的分支：价格表设了收法的照价格表；
+ * 还没设的照第 3 批的旧收费方案（待确认，默认做法 a：不漏收）。店主改选「不收、提示先设收法」或「打开开关前先核对」时只改这里
+ */
+export function feeSourceOf(categoryId: number | null, prices: ReadonlyMap<number, CategoryPrice>, plans: ReadonlyMap<number, RoomFeePlan>): FeeSource {
+  if (categoryId === null) return null;
+  const price = prices.get(categoryId);
+  if (price) return { kind: 'price', price };
+  const plan = plans.get(categoryId);
+  return plan ? { kind: 'legacy', plan } : null;
+}

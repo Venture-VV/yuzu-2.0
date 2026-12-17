@@ -16,7 +16,9 @@ import type { RoomFeePlan } from '../src/shared/room-fees';
 import type { RoomPricePlan } from '../src/shared/room-price-plan';
 import type { SpaceLedger } from '../src/shared/spaces';
 import { frontdeskChecks } from '../src/server/modules/frontdesk/checks';
+import { couponLines } from '../src/server/modules/coupon-checkout';
 import { lineSkuRefSql } from '../src/server/modules/product-sku-codes';
+import { DEFAULT_ROOM_DISCOUNT_GROUPS, discountLines } from '../src/shared/benefits';
 import { pinBusinessDayAwayFromNow } from './business-day-pin';
 import { api, setup, type TestContext } from './helpers';
 
@@ -266,6 +268,15 @@ test('新房费计价按价格表收（5e-1）', async ({ step }) => {
       { kind: 'room_category', key: String(categoryId) },
       { kind: 'room_category', key: String(categoryId) },
     ]);
+    // 会员包房房费折扣认的是房间类型（JG20）：这两行是「足浴包房」，默认勾的两类里有它
+    const [v] = await ctx.sql<{ billId: number }[]>`SELECT bill_id FROM visits WHERE id = ${hourlyVisits[0]!}`;
+    const rooms = (await couponLines(ctx.sql, [Number(v!.billId)])).filter((l) => l.roomGroup);
+    expect(rooms.map((l) => [l.category, l.roomGroup, l.amount])).toEqual([
+      ['足浴包房', '足浴包房', 18800],
+      ['足浴包房', '足浴包房', 17600],
+    ]);
+    expect(discountLines('room', rooms, DEFAULT_ROOM_DISCOUNT_GROUPS)).toHaveLength(2);
+    expect(discountLines('room', rooms, ['棋牌房'])).toHaveLength(0);
   });
 
   await step('收银台直接结账（没在房态退房）：照计费单算到结账这一刻、补余下的，明细同样记房型与营业额项；预览与入账同一个数', async () => {

@@ -49,6 +49,8 @@ async function couponLineRows(db: Db, billIds: number[]): Promise<CouponLine[]> 
                 WHEN l.item_id IS NULL THEN '其他（手动金额、赔偿等）'
                 ELSE coalesce(nullif(si.category, ''), '未分类') END AS category,
            l.item_id, l.ticket_type_id, l.name, l.unit_price, l.quantity, l.amount, l.call_type,
+           -- 按价格表收的房费（5e-1）是哪个房间类型：包房房费折扣按它认（JG20）；别的明细为空
+           (SELECT coalesce(g.name, c.name) FROM room_categories c LEFT JOIN room_groups g ON g.id = c.group_id WHERE c.id = l.room_category_id) AS room_group,
            -- 派对房等的使用单费用（v0.7.28）：房费还是开台费；房费在营业日是周一至周四时包房房费折扣也打（M44），
            -- 开台费不打——与明细在价目里的分类无关（分类选了「客房」的也一样，测试会话 18d4344 的 P2）
            uc.kind AS usage_charge,

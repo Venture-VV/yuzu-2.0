@@ -7,7 +7,7 @@
 「只追加」的表（账本、流水、审批动作、归档表）有触发器拒绝改删，改错走冲正或作废登记。
 列表里「键」：`PK` 主键；「引用」是外键指向的表。
 
-共 598 张表、7222 列。
+共 598 张表、7223 列。
 
 ## 目录
 
@@ -939,6 +939,7 @@ R1.9 按实际时间补录纸质单（店主 2026-10-29 决定要做，见 docs/
 | is_parking | boolean |  |  | false |  |  |
 | parking_hours | smallint |  | 是 |  |  |  |
 | parking_hours_by_tier | jsonb |  |  | '[]'::jsonb |  |  |
+| discount_room_groups | text[] |  |  | '{}'::text[] |  | 包房房费折扣打哪几个房间类型（价格表的组名，JG20）：只管按价格表收的房费明细；旧的客房房费、派对房房费照旧 |
 
 ### bill_line_discounts
 

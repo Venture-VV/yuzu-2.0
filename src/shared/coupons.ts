@@ -139,6 +139,8 @@ export interface CouponLine {
   usageCharge?: 'fee' | 'open_fee' | null;
   /** 技师项目是点钟还是轮钟（8.1.40 点钟券用）；别的明细为空 */
   callType?: 'designated' | 'rotation' | null;
+  /** 按价格表收的房费明细（5e-1）是哪个房间类型（价格表的组名，没归组的用房型名）；别的明细为空（JG20：包房房费折扣按它认） */
+  roomGroup?: string | null;
 }
 
 export type CouponEvaluation = { usable: true; amount: number; lineIds: number[]; base: number } | { usable: false; reason: string; base: number };

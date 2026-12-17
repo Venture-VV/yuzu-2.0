@@ -12,7 +12,7 @@ import { guard, guardAny } from '../auth/guard';
 import type { Db } from '../db';
 import { ctxOf, type Actor, type Deps } from '../lib/context';
 import type { RoomFacts } from './room-center-core';
-import { feePlansByCategory, pricePlansByCategory, type CategoryPrice } from './room-fee-plans';
+import { feePlansByCategory, feeSourceOf, pricePlansByCategory, type CategoryPrice } from './room-fee-plans';
 import { changeRoomFeePayer, revokeRoomFee, startRoomFee } from './room-fee-runs';
 import { feeClock, feeRunFacts, feeRunQuote, runningFeeRuns } from './room-fee-runs-core';
 
@@ -50,10 +50,10 @@ export async function roomFeeCards(db: Db, rules: RoomCenterRules, spaceIds: num
     if (kind !== 'service' || !newRoomFeeUsed(rules) || regs.length === 0 || categoryKey === OTHER_CATEGORY_KEY) return null;
     const opened = Math.min(...regs.map((r) => new Date(r.openedAt).getTime()));
     if (!newRoomFeeApplies(rules, new Date(opened))) return null;
-    const price = prices.get(Number(categoryKey.slice(1)));
-    const plan = plans.get(Number(categoryKey.slice(1)));
-    if (price ? price.plan.mode === 'free' || priceStartProblem(price.plan) !== null : !plan || plan.mode === 'none' || plan.mode === 'hotel') return null;
-    const { choices, startText } = feeStartPreview(price ? { price: price.plan } : { plan: plan! }, at.getTime(), facts.clock);
+    const source = feeSourceOf(Number(categoryKey.slice(1)), prices, plans);
+    if (!source) return null;
+    if (source.kind === 'price' ? source.price.plan.mode === 'free' || priceStartProblem(source.price.plan) !== null : source.plan.mode === 'none' || source.plan.mode === 'hotel') return null;
+    const { choices, startText } = feeStartPreview(source.kind === 'price' ? { price: source.price.plan } : { plan: source.plan }, at.getTime(), facts.clock);
     return {
       status: 'off',
       runId: null,
