@@ -726,7 +726,7 @@ type UsageCharge = {
   usage: LockedUsage;
   billId: number;
   /** 结账锁单（8.3.27）：要挂房费时按来访核对，锁着的先解锁；不收费的照常结束 */
-  visit: Pick<LockedVisit, 'billLockedAt' | 'visitNo'> | null;
+  visit: Pick<LockedVisit, 'id' | 'billLockedAt' | 'visitNo'> | null;
   at: Date;
   date: string;
   key: string;
@@ -862,7 +862,8 @@ async function postUsageLines(tx: Tx, a: UsageCharge, lines: UsageChargeLine[], 
     // 畅玩券（WQ5）：休闲娱乐里「免费」的那几类随门票结（选了票种的客人；规则不生效的照价收）
     const pass = await loadPlayPass(tx);
     if (pass.active && pass.freeTypes.includes(usage.businessType)) {
-      await zeroForPlayPass(tx, pass, { visitId: Number(usage.visitId), billId: a.billId, date: a.date, at: a.at, opKey: a.key, staffId: a.actor.id, lines: posted });
+      // 账挂在谁的账单上就看谁的票（按人按小时的是付费人，能换；5e-3b-1。按人免 JG42 在 5e-3b-2）
+      await zeroForPlayPass(tx, pass, { visitId: a.visit ? Number(a.visit.id) : Number(usage.visitId), billId: a.billId, date: a.date, at: a.at, opKey: a.key, staffId: a.actor.id, lines: posted });
     }
   }
 }
