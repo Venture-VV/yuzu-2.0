@@ -884,3 +884,59 @@ test('超过 15 分钟撤销计费的当场授权（3d-2，FJ13）', async ({ st
     await selfCheck();
   });
 });
+
+// JG50（店主 2026-12-17）：按摩类一间一份房费——计费中最后一位换到有人的房。
+// 拦的缺陷：换到正在计费的房时原来那间的房费漏收、或两边都收；换到没在计费的房时计费单丢了、或那间又另开一张
+test('计费中最后一位换到有人的房（JG50）', async ({ step }) => {
+  const active = async (visitId: number) => (await feeLines(visitId)).filter((l) => l.status === 'active').map((l) => l.amount);
+
+  await step('换去的房正在计费：原来那间先给前台看房费、结到现在挂他，计费单收尾；过去以后算在那一份里，不另收', async () => {
+    const [g, h] = await enter(2);
+    await register('F311', g!.tagCode, '01');
+    expect((await act('F311', 'fee-start')).status).toBe(200);
+    await finishAll('F311');
+    await register('F312', h!.tagCode, '02');
+    expect((await act('F312', 'fee-start')).status).toBe(200);
+    await age('F311', 150);
+    const body = { visitId: g!.visitId, toSpaceId: spaceId.F312, note: '' };
+    const ask = await act('F311', 'move-guest', body);
+    expect([ask.status, errCode(ask)]).toEqual([422, 'ROOM_FEE_CONFIRM']);
+    const fee = (ask.body as { error: { details: { roomFee: number } } }).error.details.roomFee;
+    expect(fee).toBe(8800);
+    expect(errCode(await act('F311', 'move-guest', { ...body, seenRoomFee: fee + 1 }))).toBe('ROOM_FEE_CHANGED');
+    const mv = await act('F311', 'move-guest', { ...body, seenRoomFee: fee });
+    expect(mv.status, JSON.stringify(mv.body)).toBe(200);
+    expect(await active(g!.visitId)).toEqual([17600, 8800]);
+    expect((await runs('F311')).at(-1)!.status).toBe('ended');
+    expect((await runs('F312')).filter((r) => r.status === 'running')).toEqual([expect.objectContaining({ visitId: h!.visitId })]);
+    // 那一间退房：照它那一张收（挂开始计费的 h），g 不再另收
+    await finishAll('F312');
+    const p = await checkout('F312');
+    expect(p.roomFee?.tagCode ?? h!.tagCode).toBe(h!.tagCode);
+    expect(await active(g!.visitId)).toEqual([17600, 8800]);
+    await clean('F311');
+    await clean('F312');
+    await selfCheck();
+  });
+
+  await step('换去的房有人、没在计费：计费单整张跟过去接着算，那间不再另开', async () => {
+    const [g, h] = await enter(2);
+    await register('F311', g!.tagCode, '03');
+    expect((await act('F311', 'fee-start')).status).toBe(200);
+    await finishAll('F311');
+    await register('F313', h!.tagCode, '04');
+    const run = (await runs('F311')).at(-1)!;
+    // 没在计费的不用看房费
+    const mv = await act('F311', 'move-guest', { visitId: g!.visitId, toSpaceId: spaceId.F313, note: '' });
+    expect(mv.status, JSON.stringify(mv.body)).toBe(200);
+    expect((await runs('F313')).at(-1)).toMatchObject({ id: run.id, status: 'running', visitId: g!.visitId });
+    expect(errCode(await act('F313', 'fee-start'))).toBe('FEE_RUNNING');
+    expect(await active(g!.visitId)).toEqual([17600]);
+    await finishAll('F313');
+    await checkout('F313');
+    expect((await runs('F313')).at(-1)!.status).toBe('ended');
+    await clean('F311');
+    await clean('F313');
+    await selfCheck();
+  });
+});
