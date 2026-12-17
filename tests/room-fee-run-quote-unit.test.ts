@@ -105,3 +105,90 @@ describe('价格表快照：照 5a', () => {
     expect(q.amount).toBe(49900);
   });
 });
+
+describe('5e-2c 同一个房间类型里换房型：分段算，不重新起开（docs/ROOM_PRICE_TABLE.md 第 8 节第 8 条）', () => {
+  const small = fullPricePlan({ mode: 'hourly', startPrice: 18800, startHours: 2, hourPrice: 8800, capPrice: 79900, capHours: 12 });
+  const big = fullPricePlan({ mode: 'hourly', startPrice: 22800, startHours: 2, hourPrice: 10800, capPrice: 99900, capHours: 12 });
+  const segAt = (s: string, room: string, plan: typeof small) => ({ at: iso(s), room, price: { plan, department: '足浴包房' } });
+
+  it('换到同价的房和不分段一分不差', () => {
+    const one = [segAt('2026-12-16T14:00', 'F301', small)];
+    const two = [...one, segAt('2026-12-16T16:30', 'F302', small)];
+    for (const end of ['2026-12-16T14:00', '2026-12-16T16:31', '2026-12-16T17:15', '2026-12-17T02:00', '2026-12-17T15:00']) {
+      expect(ok(feeRunQuoteOf(two, null, at(end), CLOCK))).toEqual(ok(feeRunQuoteOf(one, null, at(end), CLOCK)));
+    }
+  });
+  it('2 小时 30 分换到贵的房、3 小时 15 分走：起开照第一间 188 + 第 3 小时 88（换房前过了宽限）+ 第 4 小时按新房 108 = 384', () => {
+    const segs = [segAt('2026-12-16T14:00', 'F301', small), segAt('2026-12-16T16:30', 'F501', big)];
+    const q = ok(feeRunQuoteOf(segs, null, at('2026-12-16T17:15'), CLOCK));
+    expect([q.amount, q.text, q.startHours]).toEqual([38400, '换房分段：F301 ¥276 + F501 ¥108 = ¥384', 2]);
+    // 换房那一刻不多收
+    expect(ok(feeRunQuoteOf(segs, null, at('2026-12-16T16:30'), CLOCK)).amount).toBe(27600);
+  });
+  it('换到便宜的房：之后按便宜的收，已经过去的不退', () => {
+    const segs = [segAt('2026-12-16T14:00', 'F501', big), segAt('2026-12-16T16:30', 'F301', small)];
+    expect(ok(feeRunQuoteOf(segs, null, at('2026-12-16T17:15'), CLOCK)).amount).toBe(22800 + 10800 + 8800);
+  });
+  it('只卖套餐：同一档按新房型补差价，换回小房不退；超时升档按现在这间', () => {
+    const p70 = fullPricePlan({
+      mode: 'package',
+      tiers: [
+        { hours: 4, price: 99900 },
+        { hours: 12, price: 159900 },
+      ],
+    });
+    const p100 = fullPricePlan({
+      mode: 'package',
+      tiers: [
+        { hours: 4, price: 129900 },
+        { hours: 12, price: 199900 },
+      ],
+    });
+    const choice = { kind: 'package' as const, hours: 4 };
+    const up = [segAt('2026-12-16T14:00', 'P1', p70), segAt('2026-12-16T15:00', 'P2', p100)];
+    expect(ok(feeRunQuoteOf(up, choice, at('2026-12-16T17:00'), CLOCK)).amount).toBe(129900);
+    const back = [...up, segAt('2026-12-16T16:00', 'P1', p70)];
+    expect(ok(feeRunQuoteOf(back, choice, at('2026-12-16T17:00'), CLOCK)).amount).toBe(129900);
+    // 在大房超时：升到大房的 12 小时档
+    const stay = ok(feeRunQuoteOf(up, choice, at('2026-12-16T19:00'), CLOCK));
+    expect(stay.amount).toBe(ok(feeRunQuoteOf([segAt('2026-12-16T14:00', 'P2', p100)], choice, at('2026-12-16T19:00'), CLOCK)).amount);
+  });
+  it('刚过整点、还在宽限里换房：旧房不多收这一小时，这一小时按新房收', () => {
+    const segs = [segAt('2026-12-16T14:00', 'F301', small), segAt('2026-12-16T16:05', 'F501', big)];
+    // 换房那一刻：2 小时 5 分还在宽限里，旧房只收起开
+    expect(ok(feeRunQuoteOf(segs, null, at('2026-12-16T16:05'), CLOCK)).amount).toBe(18800);
+    // 2 小时 30 分走：第 3 小时按大包 108，不是小包 88 再加大包
+    expect(ok(feeRunQuoteOf(segs, null, at('2026-12-16T16:30'), CLOCK))).toMatchObject({ amount: 18800 + 10800, text: '换房分段：F301 ¥188 + F501 ¥108 = ¥296' });
+  });
+  it('整点后不加收的分钟按当时所在的房（组里两行设得不一样，JG39 改 FJ50 的半句）', () => {
+    const lenient = fullPricePlan({ ...big, graceMinutes: 30 });
+    const segs = [segAt('2026-12-16T14:00', 'F301', small), segAt('2026-12-16T16:05', 'F501', lenient)];
+    // 2 小时 20 分：在大包的 30 分钟里，不加收；照第一间（10 分钟）会多收一小时
+    expect(ok(feeRunQuoteOf(segs, null, at('2026-12-16T16:20'), CLOCK)).amount).toBe(18800);
+    expect(ok(feeRunQuoteOf(segs, null, at('2026-12-16T16:31'), CLOCK)).amount).toBe(18800 + 10800);
+    // 反过来：从宽限 30 分钟的房换到 10 分钟的房，2 小时 20 分就加收（按小包每小时）
+    const back = [segAt('2026-12-16T14:00', 'F501', lenient), segAt('2026-12-16T16:05', 'F301', small)];
+    expect(ok(feeRunQuoteOf(back, null, at('2026-12-16T16:20'), CLOCK)).amount).toBe(22800 + 8800);
+  });
+  it('换房跨 0 点、两间房过夜价不一样：逐 5 分钟只增不减', () => {
+    const n1 = fullPricePlan({ mode: 'hourly', startPrice: 18800, startHours: 2, hourPrice: 8800, overnightPrice: 49900 });
+    const n2 = fullPricePlan({ mode: 'hourly', startPrice: 22800, startHours: 2, hourPrice: 10800, overnightPrice: 69900 });
+    for (const [a, b] of [
+      [n1, n2],
+      [n2, n1],
+    ] as const) {
+      const segs = [segAt('2026-12-16T22:00', 'F301', a), segAt('2026-12-17T00:30', 'F501', b)];
+      let prev = 0;
+      for (let t = at('2026-12-16T22:00'); t <= at('2026-12-17T16:00'); t += 5 * M) {
+        const q = ok(feeRunQuoteOf(segs, null, t, CLOCK));
+        expect(q.amount, new Date(t).toISOString()).toBeGreaterThanOrEqual(prev);
+        prev = q.amount;
+      }
+    }
+  });
+  it('收法不一样的段算不了（换房那一步先拦）', () => {
+    const massage = fullPricePlan({ mode: 'massage', hourPrice: 8800, overnightPrice: 49900 });
+    const segs = [segAt('2026-12-16T14:00', 'F301', small), segAt('2026-12-16T15:00', 'A1', massage)];
+    expect(feeRunQuoteOf(segs, null, at('2026-12-16T16:00'), CLOCK)).toMatch(/收法不一样/);
+  });
+});

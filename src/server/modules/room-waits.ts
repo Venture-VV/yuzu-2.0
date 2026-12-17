@@ -18,7 +18,7 @@ import { z } from 'zod';
 import { PRICE_TIERS, type PriceTier } from '@shared/catalog';
 import type { FrontdeskOpLookup } from '@shared/frontdesk';
 import { hostsTechnicians, roomKindOf } from '@shared/room-center';
-import { itemCategoriesOf, itemPreferredOf } from '@shared/room-center-rules';
+import { itemCategoriesOf, itemPreferredOf, newRoomFeeApplies } from '@shared/room-center-rules';
 import { itemFitsRoom, itemNotFitText, planHolds, type ItemFit, type ItemRoomOptions, type ItemRooms, type RoomSlot, type RoomWaitView } from '@shared/room-waits';
 import type { Db, Sql, Tx } from '../db';
 import { guard } from '../auth/guard';
@@ -33,6 +33,7 @@ import { idParam, parse } from '../lib/validate';
 import { businessDate } from './frontdesk';
 import { loadRoomFacts, lockRoomStates, statusOfFacts, type RoomFacts } from './room-center-core';
 import { loadRoomCenterRules } from './room-center-fees';
+import { pricePlansByCategory } from './room-fee-plans';
 import { loadUsageRules } from './usages';
 
 export const WaitInput = z.object({
@@ -53,11 +54,48 @@ const fitOf = (r: { roomCategoryIds: number[] | null; roomSpaceIds: number[] | n
   technicianRequired: r.technicianRequired,
 });
 
-type CategoryRow = { id: number; businessTypes: string[] };
+type CategoryRow = { id: number; businessTypes: string[]; groupId: number | null; source: string };
 
 /** 本店启用的房态中心房型（按排序） */
 const activeCategories = (db: Db) =>
-  db<(CategoryRow & { name: string })[]>`SELECT id, name, business_types FROM room_categories WHERE store_id = ${currentStoreId()} AND active ORDER BY sort_order, id`;
+  db<(CategoryRow & { name: string })[]>`
+    SELECT id, name, business_types, group_id, source FROM room_categories WHERE store_id = ${currentStoreId()} AND active AND deleted_at IS NULL ORDER BY sort_order, id`;
+
+/**
+ * 「项目与房间」一列一个房间类型（JG9；房间价格表 5e-2c，第 8 节第 9 条）：能做、首选的项目按这个房型所在的组读——组里第一个能做项目的房型存的，
+ * 与后台那一列显示的一样（组里几行原来设得不一样的也照第一行）；没归组的照房型自己。返回读哪个房型编号的设置
+ */
+function itemColumnResolver(rows: readonly CategoryRow[]): (categoryId: number | null) => number | null {
+  const first = new Map<number, number>();
+  const groupOf = new Map<number, number | null>();
+  for (const r of rows) {
+    const g = r.groupId === null ? null : Number(r.groupId);
+    groupOf.set(Number(r.id), g);
+    if (g !== null && (r.source === 'service' || r.source === 'hall') && !first.has(g)) first.set(g, Number(r.id));
+  }
+  return (id) => {
+    if (id === null) return null;
+    const g = groupOf.get(id);
+    return g === null || g === undefined ? id : (first.get(g) ?? id);
+  };
+}
+
+/** 一间房能做哪几类、首选哪几类（按房间类型读，见 itemColumnResolver） */
+function slotOf(
+  rules: Parameters<typeof itemCategoriesOf>[0] & Parameters<typeof itemPreferredOf>[0],
+  column: (id: number | null) => number | null,
+  spaceId: number,
+  categoryId: number | null,
+): RoomSlot {
+  const col = column(categoryId);
+  return { spaceId, categoryId, itemCategories: itemCategoriesOf(rules, col), preferredCategories: itemPreferredOf(rules, col) };
+}
+
+/** 房态卡片上这间房能做、首选的项目（与登记核对、自动排房同一个口径）：返回按房型编号取的函数。只读 */
+export async function itemSlotsOf(db: Db, rules: Parameters<typeof slotOf>[0]) {
+  const column = itemColumnResolver(await activeCategories(db));
+  return (categoryId: number | null) => ({ itemCategories: itemCategoriesOf(rules, column(categoryId)), preferredCategories: itemPreferredOf(rules, column(categoryId)) });
+}
 
 /**
  * 一间房归哪个房型（与房态中心的 categoryOf 一致）：直接指定了启用房型的（房型台账按房号写，迁移 910）归它，
@@ -104,8 +142,7 @@ export async function assertItemsFitRoom(tx: Tx, a: { spaceId: number; businessT
   const items = await tx<{ name: string; category: string; technicianRequired: boolean; roomCategoryIds: number[] | null; roomSpaceIds: number[] | null }[]>`
     SELECT name, category, technician_required, room_category_ids, room_space_ids FROM service_items WHERE id IN ${tx(ids)} ORDER BY id`;
   const [cats, rules] = await Promise.all([activeCategories(tx), loadRoomCenterRules(tx)]);
-  const categoryId = categoryResolver(cats)(a);
-  const slot: RoomSlot = { spaceId: a.spaceId, categoryId, itemCategories: itemCategoriesOf(rules, categoryId), preferredCategories: itemPreferredOf(rules, categoryId) };
+  const slot = slotOf(rules, itemColumnResolver(cats), a.spaceId, categoryResolver(cats)(a));
   const bad = items.find((i) => !itemFitsRoom(fitOf(i), slot));
   if (bad) throw unprocessable('ROOM_NOT_FOR_ITEM', itemNotFitText({ ...fitOf(bad), name: bad.name }, a.label));
 }
@@ -122,7 +159,7 @@ export async function itemIdsFittingSpace(db: Db, spaceId: number, itemIds: read
     SELECT id, name, category, technician_required, room_category_ids, room_space_ids FROM service_items WHERE id IN ${db(ids)}`;
   const [cats, rules] = await Promise.all([activeCategories(db), loadRoomCenterRules(db)]);
   const categoryId = categoryResolver(cats)({ businessType: sp.businessType, roomCategoryId: sp.roomCategoryId === null ? null : Number(sp.roomCategoryId) });
-  const slot: RoomSlot = { spaceId, categoryId, itemCategories: itemCategoriesOf(rules, categoryId), preferredCategories: itemPreferredOf(rules, categoryId) };
+  const slot = slotOf(rules, itemColumnResolver(cats), spaceId, categoryId);
   return new Set(items.filter((i) => itemFitsRoom(fitOf(i), slot)).map((i) => Number(i.id)));
 }
 
@@ -281,6 +318,12 @@ export async function settleRoomWaits(deps: Pick<Deps, 'sql' | 'config'>, at = n
   // 房态优化需求 10：后台设了「不加入自动排房」的房间不自动留给排队的客人（前台手动给照样能用）
   const excluded = new Set(rules.autoExcluded);
   const categoryOf = categoryResolver(cats);
+  const column = itemColumnResolver(cats);
+  // JG6（房间价格表第 4.2 节）：新房费计价打开以后，价格表上按小时、只卖套餐的房（足浴包房、棋牌房）开房就计费，不参加自动排房
+  const byHour =
+    rules.newRoomFee.enabled && newRoomFeeApplies(rules, at)
+      ? new Set([...(await pricePlansByCategory(db)).entries()].filter(([, p]) => p.plan.mode === 'hourly' || p.plan.mode === 'package').map(([id]) => id))
+      : new Set<number>();
   const free = (spaceId: number) => {
     const f = facts.get(spaceId);
     return !!f && freeForWait(f, usage.businessTypes, rules.wormhole.businessTypes);
@@ -312,10 +355,8 @@ export async function settleRoomWaits(deps: Pick<Deps, 'sql' | 'config'>, at = n
   const hold = () => {
     const slots: RoomSlot[] = [...facts.values()]
       .filter((f) => !kept.has(Number(f.space.id)) && !excluded.has(Number(f.space.id)) && freeForWait(f, usage.businessTypes, rules.wormhole.businessTypes))
-      .map((f) => {
-        const categoryId = categoryOf(f.space);
-        return { spaceId: Number(f.space.id), categoryId, itemCategories: itemCategoriesOf(rules, categoryId), preferredCategories: itemPreferredOf(rules, categoryId) };
-      });
+      .map((f) => ({ ...slotOf(rules, column, Number(f.space.id), categoryOf(f.space)), capacity: f.space.capacity === null ? null : Number(f.space.capacity) }))
+      .filter((r) => r.categoryId === null || !byHour.has(r.categoryId));
     const plan = planHolds(
       waits.filter((w) => w.status === 'waiting').map((w) => ({ id: Number(w.id), rooms: fitOf(w) })),
       slots,

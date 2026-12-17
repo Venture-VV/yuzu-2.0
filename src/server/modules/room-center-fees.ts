@@ -28,7 +28,8 @@ import { currentStoreId } from '../lib/store-context';
 import { logRoomEvent, roomLabel, type RoomFacts } from './room-center-core';
 import { loadPricedItems } from './pricing';
 import { catalogRoomPrices } from './room-price';
-import { chargedOfRun, feeRunFacts, feeRunQuote, moveFeeRunTx, runningFeeRun, runningFeeRuns, segmentFeeRun, type FeeRun } from './room-fee-runs-core';
+import { chargedOfRun, feeRunFacts, feeRunQuote, moveFeeRunTx, runningFeeRun, runningFeeRuns, segmentFeeRun, type FeeRun, type FeeRunSegment } from './room-fee-runs-core';
+import { feePlansByCategory, feeSourceOf, pricePlansByCategory } from './room-fee-plans';
 
 /** 存着的房态中心规则（后台改规则时在锁里读它、改完写回；不带从房型算出来的几样） */
 export async function loadStoredRoomCenterRules(db: Db): Promise<RoomCenterRules> {
@@ -501,12 +502,33 @@ export async function chargeRoomEndFeeTx(
 
 /**
  * 换房（第 3 批 3b，FJ36）：原来那间房在计费的计费单跟着换过去、接一段（事务里，两间房的房态行已锁、这几张登记单已经改到新房间）。
- * 在计费的单就是这一段的（runningFeeRun），整张带过去。返回带过去了没有
+ * 在计费的单就是这一段的（runningFeeRun），整张带过去。换到同一个房间类型里别的房型（5e-2c）：新的一段记换去那个房型这一刻的价，
+ * 从换的那刻按新房型算；收法不一样（按小时、只卖套餐、按摩后计时之间，或一边按价格表、一边按旧方案）的接不上，先退房结房费再换。
+ * 返回带过去了没有
  */
-export async function carryFeeRunTx(tx: Tx, a: { fromSpaceId: number; to: { spaceId: number; room: string }; at: Date; staffId: number }): Promise<boolean> {
+export async function carryFeeRunTx(tx: Tx, a: { fromSpaceId: number; to: { spaceId: number; room: string; label: string; categoryId: number | null }; at: Date; staffId: number }): Promise<boolean> {
   const run = await runningFeeRun(tx, a.fromSpaceId, true);
   if (!run) return false;
-  await moveFeeRunTx(tx, run, a.to, a.at, a.staffId);
+  const last = run.segments[run.segments.length - 1]!;
+  let price: FeeRunSegment['price'];
+  let plan: FeeRunSegment['plan'];
+  if (a.to.categoryId !== null && a.to.categoryId !== last.categoryId) {
+    const source = feeSourceOf(a.to.categoryId, await pricePlansByCategory(tx), await feePlansByCategory(tx));
+    if (last.price && source?.kind === 'price' && source.price.plan.mode === last.price.plan.mode) {
+      price = { plan: source.price.plan, department: source.price.department };
+    } else if (last.plan && source?.kind === 'legacy' && source.plan.mode === last.plan.mode) {
+      plan = source.plan;
+    } else {
+      throw conflict('FEE_RUN_MOVE_MODE', `这间房在计费，${a.to.label} 的房型收法不一样，房费接不上：先退房结房费，再在 ${a.to.label} 开房`);
+    }
+  }
+  await moveFeeRunTx(
+    tx,
+    run,
+    { spaceId: a.to.spaceId, room: a.to.room, ...(a.to.categoryId !== null && a.to.categoryId !== last.categoryId ? { categoryId: a.to.categoryId, price, plan } : {}) },
+    a.at,
+    a.staffId,
+  );
   return true;
 }
 

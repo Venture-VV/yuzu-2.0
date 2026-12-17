@@ -16,7 +16,7 @@ import { assertNoBookingClash, remainingMinutes } from './room-center-conflicts'
 import { assertRoomVersion, bumpRoomVersion, logRoomEvent } from './room-center-core';
 import { carryFeeRunTx, loadRoomCenterRules } from './room-center-fees';
 import { endIdleFeeRunsTx, runningFeeRun } from './room-fee-runs-core';
-import { assertOpenable, assertRoomCapacity, HOTEL_ELSEWHERE, openRooms, roomCategoryOf, roomOf, runRoomOp } from './room-center-ops';
+import { assertMoveRoomType, assertOpenable, assertRoomCapacity, HOTEL_ELSEWHERE, openRooms, roomOf, runRoomOp } from './room-center-ops';
 import { assertItemsFitRoom, takeHeldRoom } from './room-waits';
 import { refuseAsStatusOnly } from './room-center-cards';
 
@@ -47,10 +47,7 @@ export async function moveGuest(deps: Deps, spaceId: number, raw: unknown, ctx: 
     // 并房的房间先拆并再单独换（并房只是显示上连在一起，单独换一位时谁接替主房说不清）
     const merged = opened.versions.get(spaceId)!.mergedInto !== null || [...opened.versions.values()].some((v) => v.mergedInto === spaceId);
     if (merged) throw conflict('MOVE_GUEST_MERGED', `${from.label} 和别的房间并着房：先拆并，再单独换一位；或整间一起换`);
-    const [fromCat, toCat] = [await roomCategoryOf(tx, from.room.space), await roomCategoryOf(tx, to.room.space)];
-    if (fromCat.key !== toCat.key) {
-      throw unprocessable('MOVE_OTHER_TYPE', `${from.label} 是「${fromCat.name}」，${to.label} 是「${toCat.name}」：换房只能换同类型的房间，请换一间「${fromCat.name}」`);
-    }
+    const toCategoryId = await assertMoveRoomType(tx, { label: from.label, space: from.room.space }, { label: to.label, space: to.room.space }, at);
     // 去的房间：空房，或还有位置的在用房间（同房加人一样的核对：维修、待清的不行）
     assertOpenable(to, true, deps.config.timezone);
     // 第 3 批 3b：在计费的房里最后一位换走，计费单跟着走——只能换到空房（换到有人的房间两边的计费接不上）
@@ -77,7 +74,7 @@ export async function moveGuest(deps: Deps, spaceId: number, raw: unknown, ctx: 
     if (!left.length) {
       await carryFeeRunTx(tx, {
         fromSpaceId: spaceId,
-        to: { spaceId: input.toSpaceId, room: to.room.space.code },
+        to: { spaceId: input.toSpaceId, room: to.room.space.code, label: to.label, categoryId: toCategoryId },
         at,
         staffId: ctx.actor.id,
       });

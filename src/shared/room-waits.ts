@@ -27,6 +27,8 @@ export interface RoomSlot {
   itemCategories: readonly string[] | null;
   /** 店主 2026-12-15（FJ35）：这个房型首选的项目分类（「房间 → 项目与房间」设的）；没设为空或不带 */
   preferredCategories?: readonly string[];
+  /** 核定人数（房间价格表 5e-2c，第 5 节）：同一级里人数小的先排；没设的排在设了的后面 */
+  capacity?: number | null;
 }
 
 /** 项目限定了房间（配了房型或房间） */
@@ -116,14 +118,17 @@ export interface WaitSlot {
 
 /**
  * 空出来的房间按排队先后留（每分钟的扫描、清洁完成与下钟之后各算一次）：排在前面的先挑，挑空房里排在前面的第一间首选的房型（FJ35），
- * 没有首选的空着再挑第一间能做的；一间房只留给一位，一位只留一间。waits 按排队先后、free 按房号给（调用方排好）。返回 [排队编号, 空间编号]
+ * 没有首选的空着再挑第一间能做的；一间房只留给一位，一位只留一间。同一级里核定人数小的先排（人数刚好的优先，房间价格表第 5 节），
+ * 再按房号。waits 按排队先后、free 按房号给（调用方排好）。返回 [排队编号, 空间编号]
  */
 export function planHolds(waits: readonly WaitSlot[], free: readonly RoomSlot[]): [number, number][] {
   const taken = new Set<number>();
   const out: [number, number][] = [];
+  const cap = (r: RoomSlot) => (r.capacity && r.capacity > 0 ? r.capacity : Number.MAX_SAFE_INTEGER);
+  const snug = (list: RoomSlot[]) => list.reduce<RoomSlot | undefined>((best, r) => (!best || cap(r) < cap(best) ? r : best), undefined);
   for (const w of waits) {
     const open = free.filter((r) => !taken.has(r.spaceId));
-    const room = open.find((r) => roomFitLevel(w.rooms, r) === 'preferred') ?? open.find((r) => itemFitsRoom(w.rooms, r));
+    const room = snug(open.filter((r) => roomFitLevel(w.rooms, r) === 'preferred')) ?? snug(open.filter((r) => itemFitsRoom(w.rooms, r)));
     if (!room) continue;
     taken.add(room.spaceId);
     out.push([w.id, room.spaceId]);
