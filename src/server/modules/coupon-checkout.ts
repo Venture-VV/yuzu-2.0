@@ -7,11 +7,13 @@
 
 import { z } from 'zod';
 import {
+  couponCoversRoomStay,
   couponLimitProblem,
   couponTermsText,
   evaluateCoupon,
   formatStoreCouponCode,
   normalizeStoreCouponCode,
+  STAY_COUPON_HINT,
   STORE_COUPON_CODE_PATTERN,
   type CheckoutCouponOption,
   type CouponLine,
@@ -171,7 +173,7 @@ function judge(
   return ev.usable ? { usable: true, amount: ev.amount, reason: null, lineIds: ev.lineIds } : no(ev.reason);
 }
 
-const toOption = (r: CouponRowForCheckout, j: ReturnType<typeof judge>): CheckoutCouponOption => ({
+const toOption = (r: CouponRowForCheckout, j: ReturnType<typeof judge>, stayCheckout = false): CheckoutCouponOption => ({
   couponId: r.id,
   code: r.code,
   templateName: r.templateName,
@@ -183,25 +185,46 @@ const toOption = (r: CouponRowForCheckout, j: ReturnType<typeof judge>): Checkou
   amount: j.amount,
   reason: j.reason,
   gift: r.gift ? { segment: r.giftSegment, authorizerName: r.giftAuthorizerName ?? '', channel: r.giftChannel ?? '', reason: r.giftReason ?? '', issuerName: r.giftIssuerName ?? '' } : null,
+  // 5e-4a（JG52 待确认）：这次有一步退房、这张券又认客房房费——补的那笔不进券的抵扣，提醒先到前台退房
+  ...(stayCheckout && couponCoversRoomStay(r) ? { stayHint: STAY_COUPON_HINT } : {}),
 });
 
 /** 结账前核对：这几位会员没用过、没过期的券，能用的排前面（能抵多的在前） */
-export async function memberCouponOptions(db: Db, memberIds: number[], lines: CouponLine[], date: string, moment: CouponMoment): Promise<CheckoutCouponOption[]> {
+export async function memberCouponOptions(
+  db: Db,
+  memberIds: number[],
+  lines: CouponLine[],
+  date: string,
+  moment: CouponMoment,
+  /** 5e-4a：这次结账里有一步「退房并结账」的客房（认客房房费的券带上提醒） */
+  stayCheckout = false,
+): Promise<CheckoutCouponOption[]> {
   if (memberIds.length === 0) return [];
   const rows = await db<CouponRowForCheckout[]>`
     ${COUPON_FOR_CHECKOUT(db)}
     WHERE c.member_id IN ${db(memberIds)} AND c.status = 'available' AND c.valid_to >= ${date}
     ORDER BY c.valid_to, c.id LIMIT 100`;
-  return rows.map((r) => toOption(r, judge(r, { memberIds, lines, date, moment }))).sort((a, b) => Number(b.usable) - Number(a.usable) || b.amount - a.amount || a.validTo.localeCompare(b.validTo));
+  return rows
+    .map((r) => toOption(r, judge(r, { memberIds, lines, date, moment }), stayCheckout))
+    .sort((a, b) => Number(b.usable) - Number(a.usable) || b.amount - a.amount || a.validTo.localeCompare(b.validTo));
 }
 
 export const CouponCodeInput = z.string('请填写券码').transform(normalizeStoreCouponCode).pipe(z.string().regex(STORE_COUPON_CODE_PATTERN, '券码是 12 位字母数字（没有 0、O、1、I），请核对'));
 
 /** 输入券码核对（结账前）：没有这张券时 found 为 false */
-export async function couponByCode(db: Db, rawCode: string, memberIds: number[], lines: CouponLine[], date: string, moment: CouponMoment): Promise<CheckoutCouponOption | null> {
+export async function couponByCode(
+  db: Db,
+  rawCode: string,
+  memberIds: number[],
+  lines: CouponLine[],
+  date: string,
+  moment: CouponMoment,
+  /** 5e-4a：这次结账里有一步「退房并结账」的客房（认客房房费的券带上提醒） */
+  stayCheckout = false,
+): Promise<CheckoutCouponOption | null> {
   const code = parse(CouponCodeInput, rawCode);
   const [r] = await db<CouponRowForCheckout[]>`${COUPON_FOR_CHECKOUT(db)} WHERE c.code = ${code}`;
-  return r ? toOption(r, judge(r, { memberIds, lines, date, moment })) : null;
+  return r ? toOption(r, judge(r, { memberIds, lines, date, moment }), stayCheckout) : null;
 }
 
 /**
