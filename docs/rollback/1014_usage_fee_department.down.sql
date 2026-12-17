@@ -98,3 +98,4 @@ CREATE OR REPLACE FUNCTION yuzu_snapshot_checkout_items(p_checkout bigint, p_cur
          + x.cshare + CASE WHEN x.crn <= lo.cn AND x.coupon_base > 0 THEN 1 ELSE 0 END
   FROM ranked x, left_over lo
 $$;
+DELETE FROM schema_migrations WHERE version = '1014_usage_fee_department.sql';
