@@ -23,7 +23,6 @@ import { maskTag } from '@shared/room-terminal';
 import {
   SEAT_CANCEL_MINUTES,
   SEAT_CANCEL_REASON_MAX,
-  SEAT_NEW_DAYS,
   type SeatItem,
   type SeatItemsView,
   type SeatOrderAdmin,
@@ -33,7 +32,8 @@ import {
   type SeatTech,
   type SeatView,
 } from '@shared/seat-screen';
-import { canServe, gradeLabel, TECH_TIER_LABELS, tierFor } from '@shared/technicians';
+import type { CustomerTech } from '@shared/technician-ranking';
+import { canServe, TECH_TIER_LABELS, tierFor } from '@shared/technicians';
 import type { Db } from '../db';
 import { guard } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
@@ -47,11 +47,9 @@ import { loadPricedItems, priceLine } from './pricing';
 import { releaseQueued } from './room-center-queue';
 import { itemIdsFittingSpace } from './room-waits';
 import { deviceOf, requireBound, type Bound } from './room-terminal';
-import { technicianRanking } from './technician-ranking';
+import { customerRanking } from './technician-ranking';
 import { loadTechnicianRules, loadTechnicians } from './technicians';
 import { readBlobBuffer } from './blobs';
-
-const DAY_MS = 86_400_000;
 
 /** 照片走座位屏自己的地址（设备钥匙的 Cookie 只发给 /api/room-terminal 下） */
 const seatPhotoUrl = (photoId: number) => `/api/room-terminal/seat/photos/${photoId}`;
@@ -72,62 +70,59 @@ async function requireSeat(db: Db, req: FastifyRequest): Promise<Seat> {
 
 // ───────────────────────── 照片墙 ─────────────────────────
 
-/** 入职第几天（入职当天算第 1 天）；没填为 null */
-const hiredDaysOf = (hiredOn: string | null, today: string): number | null =>
-  hiredOn ? Math.max(1, Math.floor((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${hiredOn}T00:00:00Z`)) / DAY_MS) + 1) : null;
+/** 第 5 批的照片地址 /api/technician-photos/:id → 座位屏自己的地址（设备钥匙的 Cookie 只发给 /api/room-terminal 下） */
+const seatPhotosOf = (urls: readonly string[]) => urls.flatMap((u) => (/\/(\d+)$/.exec(u) ? [seatPhotoUrl(Number(/\/(\d+)$/.exec(u)![1]))] : []));
 
+/** 对客三种状态：第 5 批的 rest（今天休息：休假、没上牌）就是座位屏的 off（JF25 灰显、不能下单） */
+const seatStatusOf = (s: CustomerTech['status']): SeatTech['status'] => (s === 'rest' ? 'off' : s);
+
+/**
+ * 照片墙：第 5 批的 customerRanking（三张榜、全部技师；谁上墙在那里筛好：在职、挂牌、没停牌、有照片、开了对客展示，JF14、JF22），
+ * 换成座位屏的照片地址与三种状态
+ */
 export async function seatView(deps: Deps, seat: Seat): Promise<SeatView> {
-  const { sql } = deps;
-  const ranking = await technicianRanking(sql, deps);
-  const roster = await loadTechnicians(
-    sql,
-    ranking.techs.map((t) => t.id),
-  );
-  const photos = new Map(
-    (await sql<{ id: number; photoId: number }[]>`SELECT id, photo_id FROM technicians WHERE store_id = ${currentStoreId()} AND photo_id IS NOT NULL`).map((r) => [Number(r.id), Number(r.photoId)]),
-  );
-  const techs: SeatTech[] = [];
-  for (const r of ranking.techs) {
-    const t = roster.get(r.id);
-    const photo = photos.get(r.id);
-    // 没照片的不上对客屏（JF14）；停牌、未挂牌、离职、停用的不上（谁上榜，docs/TECH_1216.md 第 6 节）
-    if (!t || photo === undefined || !t.active || t.leftOn || t.suspendedAt || !t.listed) continue;
-    const hiredDays = hiredDaysOf(t.hiredOn, ranking.businessDate);
-    const status = r.status === 'off' ? 'off' : r.status === 'idle' && r.note === null ? 'idle' : 'busy';
-    const left = r.service?.remainingSeconds;
-    techs.push({
-      id: r.id,
-      techNo: r.techNo,
-      name: r.name,
-      kind: r.kind,
-      gradeLabel: gradeLabel(t.grade),
-      star: t.star,
-      photos: [seatPhotoUrl(photo)],
-      intro: '',
-      specialties: [],
-      status,
-      freeInMinutes: status === 'busy' && r.service?.phase === 'serving' && left !== null && left !== undefined ? Math.max(1, Math.ceil(left / 60)) : null,
-      hiredDays,
-      isNew: hiredDays !== null && hiredDays <= SEAT_NEW_DAYS,
-      popularity: r.popularity,
-      overallRank: r.overallRank,
-    });
-  }
-  const used = new Set(techs.map((t) => t.kind).filter(Boolean));
+  const r = await customerRanking(deps.sql, deps);
+  const newcomers = new Set(r.boards.newcomer.map((e) => e.techId));
+  const techs: SeatTech[] = r.techs.map((t) => ({
+    id: t.id,
+    techNo: t.techNo,
+    name: t.name,
+    kind: t.kind,
+    gradeLabel: t.gradeLabel,
+    star: t.star,
+    photos: seatPhotosOf(t.photos),
+    intro: t.intro,
+    specialties: t.skillTags,
+    status: seatStatusOf(t.status),
+    freeInMinutes: t.freeInMinutes,
+    hiredDays: t.hiredDays,
+    yearsInStore: t.yearsInStore,
+    isNew: newcomers.has(t.id),
+    popularity: t.popularity,
+  }));
   return {
     serverTime: new Date().toISOString(),
     bed: { spaceId: seat.spaceId, label: seat.label },
-    kinds: ranking.kinds.filter((k) => used.has(k)),
-    techs,
+    windowDays: r.window.days,
+    display: r.display,
+    kinds: r.kinds,
+    techs: techs.filter((t) => t.photos.length > 0),
+    boards: { newcomer: r.boards.newcomer, popular: r.boards.popular, overall: r.boards.overall },
+    all: r.all,
   };
 }
 
-/** 墙上那位技师（有照片、在职、没停牌、挂了牌）；不在墙上的为 null */
+/**
+ * 墙上那位技师：与第 5 批上墙的条件一样（在职、挂牌、没停牌、开了对客展示、有照片，JF14、JF22）；不在墙上的为 null。
+ * 下单时在技师队列锁里调，只读名册这一行，不算整张榜
+ */
 async function seatTechnician(db: Db, id: number) {
   const t = (await loadTechnicians(db, [id])).get(id);
   if (!t || !t.active || t.leftOn || t.suspendedAt || !t.listed) return null;
-  const [p] = await db<{ photoId: number | null }[]>`SELECT photo_id FROM technicians WHERE id = ${id} AND store_id = ${currentStoreId()}`;
-  return p?.photoId === null || p?.photoId === undefined ? null : t;
+  const [p] = await db<{ customerVisible: boolean; hasPhoto: boolean }[]>`
+    SELECT customer_visible, (photo_id IS NOT NULL OR photo2_id IS NOT NULL OR photo3_id IS NOT NULL) AS has_photo
+    FROM technicians WHERE id = ${id} AND store_id = ${currentStoreId()}`;
+  return p?.customerVisible && p.hasPhoto ? t : null;
 }
 
 /** 这位技师在座位屏上能下的项目（JF21、JF24） */
@@ -449,7 +444,7 @@ export function registerSeatScreenRoutes(app: FastifyInstance, deps: Deps) {
     if (!order) throw notFound('没查到这一单：没有记上');
     return order;
   });
-  // 照片：只给墙上那些技师名册上挂着的（本店、在职、有照片）；内容不会变，浏览器长期缓存
+  // 照片：只给开了对客展示的在职技师名册上挂着的那几张（本店，第 1–3 张）；内容不会变，浏览器长期缓存
   app.get('/api/room-terminal/seat/photos/:id', { preHandler: terminal }, async (req, reply) => {
     await seat(req);
     const { id } = parse(idParam, req.params);
@@ -457,7 +452,7 @@ export function registerSeatScreenRoutes(app: FastifyInstance, deps: Deps) {
       SELECT p.mime, p.size_bytes, p.data, p.storage, o.key AS object_key
       FROM technician_photos p LEFT JOIN blob_objects o ON o.id = p.object_id
       WHERE p.id = ${id} AND p.store_id = ${currentStoreId()}
-        AND EXISTS (SELECT 1 FROM technicians t WHERE t.photo_id = p.id AND t.store_id = ${currentStoreId()} AND t.active)`;
+        AND EXISTS (SELECT 1 FROM technicians t WHERE p.id IN (t.photo_id, t.photo2_id, t.photo3_id) AND t.store_id = ${currentStoreId()} AND t.active AND t.customer_visible)`;
     if (!img) throw notFound('照片不存在');
     const data = await readBlobBuffer(
       sql,

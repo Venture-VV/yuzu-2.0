@@ -48,6 +48,7 @@ test('座位屏：绑床位、照片墙选技师、选项目、刷手牌下单�
     name: `座位屏${suffix}`,
     gender: 'female',
     grade: 'professional',
+    customerVisible: true,
   });
   const techId = techs.technicians.find((t) => t.techNo === techNo)!.id;
   await request(owner, 'put', `/api/admin/technicians/${techId}/photo`, { mime: 'image/png', data: PNG, version: 0 });
@@ -104,7 +105,9 @@ test('座位屏：绑床位、照片墙选技师、选项目、刷手牌下单�
     await seat.getByTestId('seat-submit').click();
     await expect(seat.getByTestId('seat-done')).toContainText('下好了');
     await seat.getByRole('button', { name: '回照片墙' }).click();
-    await expect(seat.getByTestId('seat-wall')).toBeVisible();
+    // 回到首页（人气榜；演示库里这位新技师还没有人气，可能不在榜上）
+    await expect(seat.getByTestId('seat-detail')).toHaveCount(0);
+    await expect(seat.getByTestId('seat-boards')).toBeVisible();
     await seat.screenshot({ path: info.outputPath('seat-wall.png') });
 
     // 钟房：顶上「座位屏新单」，写原因撤销

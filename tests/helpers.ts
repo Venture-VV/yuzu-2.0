@@ -529,6 +529,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '702_item_no_service_fee.sql',
   '706_emenu_grid_layout.sql',
   '707_emenu_grid_layout_validate.sql',
+  '708_technician_profile.sql',
+  '709_technician_profile_validate.sql',
   '710_gf_role_snapshot.sql',
   '720_gf_flow_config.sql',
   '730_oa_expense_retire.sql',

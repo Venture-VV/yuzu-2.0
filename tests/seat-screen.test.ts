@@ -75,10 +75,12 @@ beforeAll(async () => {
   // 合成配置：精油开背只能在技师房 F311 做（「项目与房间」），座位屏上不列
   await ctx.sql`UPDATE service_items SET room_space_ids = ${[spaceId.F311!]}::bigint[] WHERE id = ${roomOnly}`;
   for (const no of ['01', '02', '03', '04']) {
-    const r = await api(ctx.app, ctx.owner, 'POST', '/api/admin/technicians', { techNo: no, name: `技师${no}`, gender: 'female', grade: 'professional' });
+    const r = await api(ctx.app, ctx.owner, 'POST', '/api/admin/technicians', { techNo: no, name: `技师${no}`, gender: 'female', grade: 'professional', customerVisible: true });
     tech[no] = r.body.technicians.find((t: { techNo: string }) => t.techNo === no).id;
   }
   expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/rules', { enabled: true })).status).toBe(200);
+  // 合成数据没有钟数：上榜钟数改成 0（第 5 批的口径，默认至少 1 钟），三张榜照样排得出
+  expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technician-ranking', { minClocks: 0 })).status).toBe(200);
   // 01、02、03 上牌；04 今天没上牌（今天休息）
   for (const no of ['01', '02', '03']) expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/technicians/${tech[no]}/state`, { action: 'sign_in' })).status).toBe(200);
   // 01、02、04 有照片；03 没照片（不上对客屏，JF14）

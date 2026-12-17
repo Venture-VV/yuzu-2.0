@@ -1,8 +1,8 @@
-// 座位屏（技师板块第 6 批）页面与服务端共用的算法：几张榜怎么排、筛选在排名之后、今天休息的只在三张榜里灰显（JF25）；
+// 座位屏（技师板块第 6 批）页面与服务端共用的算法：照第 5 批给的名次画榜、筛选在名次之后、全部技师照 all 的顺序；
 // 「结果待确认」的本机记录只认下单这一种请求的封闭格式。秒级用例，不连数据库。
 
 import { describe, expect, it } from 'vitest';
-import { seatBoardOf, seatStatusText, type SeatTech } from '../src/shared/seat-screen';
+import { seatBoardOf, seatStatusText, type SeatBoardRow, type SeatRankEntry, type SeatTech, type SeatView } from '../src/shared/seat-screen';
 import { seatOpLabel, SEAT_ORDER_URL } from '../src/client/features/seat-screen/seatOps';
 
 const tech = (id: number, patch: Partial<SeatTech>): SeatTech => ({
@@ -18,58 +18,44 @@ const tech = (id: number, patch: Partial<SeatTech>): SeatTech => ({
   status: 'idle',
   freeInMinutes: null,
   hiredDays: 400,
+  yearsInStore: 1,
   isNew: false,
   popularity: 0,
-  overallRank: id,
   ...patch,
 });
+const entry = (techId: number, rank: number | null, value: number | null = null, pinned = false): SeatRankEntry => ({ techId, rank, podium: null, pinned, value });
 
-const techs = [
-  tech(1, { popularity: 3 }),
-  tech(2, { popularity: 9, status: 'busy', freeInMinutes: 25 }),
-  tech(3, { popularity: 9, status: 'off', kind: 'SPA' }),
-  tech(4, { popularity: 1, isNew: true, hiredDays: 30 }),
-  tech(5, { popularity: 1, isNew: true, hiredDays: 10, status: 'busy' }),
-];
-const ids = (r: { tech: SeatTech; rank: number | null }[]) => r.map((x) => [x.tech.id, x.rank]);
+const view: Pick<SeatView, 'techs' | 'boards' | 'all'> = {
+  techs: [tech(1, {}), tech(2, { status: 'busy', freeInMinutes: 25 }), tech(3, { status: 'off', kind: 'SPA' }), tech(4, { isNew: true, hiredDays: 30 })],
+  boards: {
+    popular: [entry(2, 1, 9), entry(3, 2, 9), entry(1, 3, 3)],
+    overall: [entry(1, 1), entry(2, 2), entry(3, 3)],
+    newcomer: [entry(4, null, 30, true)],
+  },
+  all: [1, 4, 2, 99],
+};
+const rows = (r: SeatBoardRow[]) => r.map((x) => [x.tech.id, x.rank]);
 const all = { kind: null, idleOnly: false };
 
-describe('座位屏的榜', () => {
-  it('人气榜按人气值、同分按综合名次；今天休息的照列（JF25）', () => {
-    expect(ids(seatBoardOf(techs, 'popular', all))).toEqual([
+describe('座位屏的榜（名次照第 5 批服务端给的）', () => {
+  it('三张榜照服务端的顺序与名次，今天休息的照列（JF25）；置顶的没有名次', () => {
+    expect(rows(seatBoardOf(view, 'popular', all))).toEqual([
       [2, 1],
       [3, 2],
       [1, 3],
-      [4, 4],
-      [5, 5],
     ]);
+    expect(seatBoardOf(view, 'newcomer', all)).toMatchObject([{ tech: { id: 4 }, rank: null, pinned: true, value: 30 }]);
   });
-  it('新人榜只列新人，同分入职晚的在前；综合榜按综合名次', () => {
-    expect(ids(seatBoardOf(techs, 'new', all))).toEqual([
-      [5, 1],
-      [4, 2],
-    ]);
-    expect(seatBoardOf(techs, 'overall', all).map((x) => x.tech.id)).toEqual([1, 2, 3, 4, 5]);
-  });
-  it('全部技师只列今天在店的、空闲的在前，不写名次', () => {
-    expect(ids(seatBoardOf(techs, 'all', all))).toEqual([
+  it('全部技师照 all 的顺序、不写名次；墙上没有的编号跳过', () => {
+    expect(rows(seatBoardOf(view, 'all', all))).toEqual([
       [1, null],
       [4, null],
       [2, null],
-      [5, null],
     ]);
   });
-  it('工种筛选在排名之前、只看空闲在排名之后（筛掉的人不让后面的进位）', () => {
-    expect(ids(seatBoardOf(techs, 'popular', { kind: null, idleOnly: true }))).toEqual([
-      [1, 3],
-      [4, 4],
-    ]);
-    expect(ids(seatBoardOf(techs, 'popular', { kind: 'SPA', idleOnly: false }))).toEqual([[3, 1]]);
-  });
-  it('每张榜最多 10 位', () => {
-    const many = Array.from({ length: 14 }, (_, i) => tech(i + 1, { popularity: i }));
-    expect(seatBoardOf(many, 'popular', all)).toHaveLength(10);
-    expect(seatBoardOf(many, 'all', all)).toHaveLength(14);
+  it('工种筛选、只看空闲在名次之后（筛掉的人不让后面的进位）', () => {
+    expect(rows(seatBoardOf(view, 'popular', { kind: null, idleOnly: true }))).toEqual([[1, 3]]);
+    expect(rows(seatBoardOf(view, 'overall', { kind: 'SPA', idleOnly: false }))).toEqual([[3, 3]]);
   });
   it('状态小字：空闲 / 约 n 分钟后 / 马上空 / 服务中 / 今天休息', () => {
     expect(seatStatusText({ status: 'idle', freeInMinutes: null })).toBe('空闲');

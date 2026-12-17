@@ -24,6 +24,7 @@ import {
   seatOrderable,
   seatStatusText,
   type SeatBoard,
+  type SeatBoardRow,
   type SeatItem,
   type SeatItemsView,
   type SeatOrderView,
@@ -136,7 +137,7 @@ export function SeatScreenPage() {
     }
   };
 
-  const list = useMemo(() => (view ? seatBoardOf(view.techs, board, { kind, idleOnly }) : []), [view, board, kind, idleOnly]);
+  const list = useMemo(() => (view ? seatBoardOf(view, board, { kind, idleOnly }) : []), [view, board, kind, idleOnly]);
   const update = (patch: Partial<Flow>) => setFlow((f) => (f ? { ...f, ...patch } : f));
 
   const openTech = (tech: SeatTech) => setFlow({ tech, step: 'detail', photo: 0, items: null, item: null, tag: null, queued: tech.status !== 'idle', order: null, message: null });
@@ -294,7 +295,10 @@ export function SeatScreenPage() {
       <section className="flex items-end gap-6 px-10 pt-2">
         <div className="min-w-0 flex-1">
           <h1 className="text-[40px] leading-tight font-bold tracking-tight">{board === 'all' ? '全部技师' : `${SEAT_BOARD_LABELS[board]}榜`}</h1>
-          <p className="mt-1 text-[17px] text-ink-3">{SEAT_BOARD_NOTES[board]}</p>
+          <p className="mt-1 text-[17px] text-ink-3">
+            {SEAT_BOARD_NOTES[board]}
+            {board !== 'all' ? ` · 近 ${view.windowDays} 天` : ''}
+          </p>
         </div>
         <BigSegmented value={board} onChange={setBoard} options={SEAT_BOARDS.map((b) => ({ value: b, label: SEAT_BOARD_LABELS[b] }))} label="榜单" />
       </section>
@@ -318,9 +322,9 @@ export function SeatScreenPage() {
           <div className="grid h-[50vh] place-items-center text-[20px] text-ink-3">{idleOnly ? '这会儿没有空闲的技师，可以关掉「只看空闲」排下一钟' : '这里暂时没有技师'}</div>
         ) : (
           <ul className="grid grid-cols-2 gap-6 md:grid-cols-3 lg:grid-cols-5" data-testid="seat-wall">
-            {list.map(({ tech, rank }) => (
-              <li key={tech.id}>
-                <TechCard tech={tech} rank={rank} board={board} onOpen={() => openTech(tech)} />
+            {list.map((row) => (
+              <li key={row.tech.id}>
+                <TechCard row={row} board={board} display={view.display} onOpen={() => openTech(row.tech)} />
               </li>
             ))}
           </ul>
@@ -361,9 +365,11 @@ export function SeatScreenPage() {
   );
 }
 
-function TechCard({ tech, rank, board, onOpen }: { tech: SeatTech; rank: number | null; board: SeatBoard; onOpen: () => void }) {
+function TechCard({ row, board, display, onOpen }: { row: SeatBoardRow; board: SeatBoard; display: SeatView['display']; onOpen: () => void }) {
+  const { tech, rank, pinned, value } = row;
   const off = tech.status === 'off';
-  const metric = board === 'popular' ? `人气 ${tech.popularity}` : board === 'new' && tech.hiredDays !== null ? `入职 ${tech.hiredDays} 天` : null;
+  // 右边那一项（JF13）：新人榜入职天数，人气榜人气值，综合榜开了「写钟数」写出单量；其余写星级
+  const metric = value === null ? null : board === 'newcomer' ? `入职 ${value} 天` : board === 'popular' ? `人气 ${value}` : board === 'overall' && display.overallClocks ? `出单 ${value}` : null;
   return (
     <button
       type="button"
@@ -374,6 +380,7 @@ function TechCard({ tech, rank, board, onOpen }: { tech: SeatTech; rank: number 
     >
       <div className="relative aspect-[3/4] overflow-hidden bg-paper-3">
         <img src={tech.photos[0]} alt="" loading="lazy" className={cn('size-full object-cover', off && 'opacity-55 grayscale')} />
+        {pinned && <span className="absolute top-3 left-3 rounded-full bg-ink px-3 py-1.5 text-[14px] font-bold text-paper">店长推荐</span>}
         {rank !== null && (
           <span
             className={cn(
@@ -384,10 +391,12 @@ function TechCard({ tech, rank, board, onOpen }: { tech: SeatTech; rank: number 
             {rank}
           </span>
         )}
-        <span className="absolute top-3 right-3 flex items-center gap-1.5 rounded-full bg-card/92 px-3 py-1 text-[14px] font-semibold text-ink shadow-[0_1px_2px_rgb(28_35_31/0.12)]">
-          <span className={cn('size-2.5 rounded-full', tech.status === 'idle' ? 'bg-moss' : tech.status === 'busy' ? 'bg-ember' : 'bg-ink-4')} aria-hidden />
-          {seatStatusText(tech)}
-        </span>
+        {display.status && (
+          <span className="absolute top-3 right-3 flex items-center gap-1.5 rounded-full bg-card/92 px-3 py-1 text-[14px] font-semibold text-ink shadow-[0_1px_2px_rgb(28_35_31/0.12)]">
+            <span className={cn('size-2.5 rounded-full', tech.status === 'idle' ? 'bg-moss' : tech.status === 'busy' ? 'bg-ember' : 'bg-ink-4')} aria-hidden />
+            {seatStatusText(tech)}
+          </span>
+        )}
         {tech.isNew && !off && <span className="absolute bottom-3 left-3 rounded-full bg-yuzu px-3 py-1 text-[13px] font-bold text-on-bright">新人</span>}
       </div>
       <div className="flex items-end gap-2 px-4 pt-3 pb-4">
@@ -458,9 +467,9 @@ function FlowBody({
           </div>
         )}
         <dl className="mt-8 grid grid-cols-3 gap-4">
-          <Fact label="人气" value={String(t.popularity)} />
+          <Fact label="人气" value={t.popularity === null ? '—' : String(t.popularity)} />
           <Fact label="星级" value={t.star ? `${t.star} 星` : '—'} />
-          <Fact label="在本店" value={t.hiredDays === null ? '—' : t.hiredDays >= 365 ? `${Math.floor(t.hiredDays / 365)} 年` : `${t.hiredDays} 天`} />
+          <Fact label="在本店" value={t.hiredDays === null ? '—' : t.yearsInStore ? `${t.yearsInStore} 年` : `${t.hiredDays} 天`} />
         </dl>
         <div className="mt-auto pt-8">
           {seatOrderable(t) ? (

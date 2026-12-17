@@ -25,6 +25,8 @@ export const STORE_SCOPED_SETTING_KEYS = [
   'play_pass_rules',
   'technician_rules',
   'clockroom_rules',
+  // 技师板块第 5 批（店主 2026-12-16，docs/TECH_1216.md 第 7 节）：对客屏技师榜单的口径（周期、权重、置顶）
+  'technician_ranking',
   'location_rules',
   'guide_rules',
   'stock_usage_rules',
