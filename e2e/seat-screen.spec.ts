@@ -1,6 +1,7 @@
 // 座位屏照片墙与刷手牌下单（技师板块第 6 批，店主 2026-12-16，docs/TECH_1216.md 第 5 节；JF14–JF17、JF21、JF23–JF25）：
 // 终端号在 1920 × 1080 的触屏上登录，选「座位屏 · …排」里的床位绑定 → 自动进照片墙（固定浅色）→ 点照片 → 选这位做项目 → 选项目 →
 // 刷手牌（键盘式读卡器：很快打进一串芯片号带回车）→ 确认 → 完成；钟房顶上出「座位屏新单」，2 分钟内能撤销（写原因）。
+// 另有一条后台「预览座位屏」（#733）：店员看照片墙、选到项目为止。
 // 用例自己建一张休息大厅床位、一位带照片的技师（上牌）、一个只在这张床位做的项目、一位在店客人（手牌绑合成芯片号），都带随机后缀，重跑不受影响。
 import { randomInt, randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
@@ -122,4 +123,52 @@ test('座位屏：绑床位、照片墙选技师、选项目、刷手牌下单�
   } finally {
     await context.close();
   }
+});
+
+// 后台「对客屏 → 预览座位屏」（#733）：店员登录就能看客人看到的照片墙（固定浅色），只读到选项目为止：没有呼叫按钮、不进刷手牌。
+test('后台预览座位屏：店员看照片墙、选到项目为止，不能下单', async ({ page }, info) => {
+  test.skip(info.project.name !== '门店电脑', '要建技师与项目，只跑一次');
+  test.setTimeout(90_000);
+  const owner = page.request;
+  const suffix = String(randomInt(100, 1000));
+  await login(page, 'linlan', 'yuzu2026');
+  await passPortal(page);
+  // 至少有一张休息大厅床位（预览的项目按店里排在最前的那张算）
+  const bed = `P${suffix}`;
+  const csv = ['楼层,区域字母,编码,业态,容量(人),建议显示名,面积,编码图原始标注,备注', `L2,P,${bed},休息大厅,1,E2E 预览床位 ${bed},,E2E 预览,E2E`].join('\r\n');
+  await request(owner, 'post', '/api/admin/spaces/imports', { kind: 'spaces', fileName: `e2e-seat-preview-${bed}.csv`, csv, encoding: 'UTF-8', clientKey: randomUUID() });
+  await request(owner, 'put', '/api/admin/technicians/rules', { enabled: true });
+  const techNo = `V${suffix}`;
+  const techs = await request<{ technicians: { id: number; techNo: string }[] }>(owner, 'post', '/api/admin/technicians', {
+    techNo,
+    name: `预览${suffix}`,
+    gender: 'female',
+    grade: 'professional',
+    customerVisible: true,
+  });
+  const techId = techs.technicians.find((t) => t.techNo === techNo)!.id;
+  await request(owner, 'put', `/api/admin/technicians/${techId}/photo`, { mime: 'image/png', data: PNG, version: 0 });
+  await request(owner, 'post', `/api/clockroom/technicians/${techId}/state`, { action: 'sign_in' });
+  const preview = await request<{ bed: { spaceId: number; label: string } }>(owner, 'get', '/api/seat-screen/preview');
+  expect(preview.bed.spaceId).toBeGreaterThan(0);
+  const itemName = `E2E 预览足疗 ${suffix}`;
+  await request(owner, 'post', '/api/items', { name: itemName, category: '足疗', durationMinutes: 60, technicianRequired: true, price: 15800, roomSpaceIds: [preview.bed.spaceId] });
+
+  await page.goto('/admin/screens');
+  await page.getByTestId('ranking-seat-preview').click();
+  await expect(page).toHaveURL(/\/seat-screen\/preview$/);
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect(page.getByTestId('seat-preview')).toContainText(`项目按座位 ${preview.bed.label}`);
+  await expect(page.getByTestId('seat-call')).toHaveCount(0);
+  await page.getByRole('radio', { name: '全部技师' }).click();
+  await page.getByTestId(`seat-card-${techNo}`).click();
+  await page.getByTestId('seat-choose').click();
+  await page.getByTestId('seat-items').getByText(itemName).click();
+  await expect(page.getByRole('alert')).toContainText('预览到这里为止');
+  await expect(page.getByTestId('seat-swipe')).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('seat-preview.png') });
+  // 回后台
+  await page.keyboard.press('Escape');
+  await page.getByTestId('seat-preview-back').click();
+  await expect(page).toHaveURL(/\/admin\/screens$/);
 });

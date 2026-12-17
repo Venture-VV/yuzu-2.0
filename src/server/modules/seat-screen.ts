@@ -10,6 +10,7 @@
 //     一张手牌同时只有一张没开始的座位屏单（JF23）、技师（今天在牌上、在忙就是「排这位的下一钟」，客人看到空闲而此刻刚被派走的拒绝重新确认，JF15），
 //     挂账 + 派点钟（钟单写床位，待上钟，技师到床位后上钟）+ 记一行 seat_orders。不用员工确认（JF16）；
 //   · 钟房撤销：下单后 SEAT_CANCEL_MINUTES 分钟内、钟单还没开始的，作废那条明细、取消钟单（与「取消派钟」同一套），这一单记原因与经办人。
+//   · 后台预览（GET /api/seat-screen/preview，#733）：同一份照片墙给店员看，只读，不刷手牌、不下单。
 //
 // 锁（docs/LOCKING.md「座位屏」）：下单 = 来访 → 账单 → 技师队列 →（挂账里再锁一遍来访、账单，同一事务里不冲突）→ 钟单；
 // 撤销 = 来访 → 账单 → 座位屏单 → 技师队列 → 钟单（与上钟同一顺序，锁住以后再核对待上钟）→ 明细。
@@ -35,7 +36,7 @@ import {
 import type { CustomerTech } from '@shared/technician-ranking';
 import { canServe, TECH_TIER_LABELS, tierFor } from '@shared/technicians';
 import type { Db } from '../db';
-import { guard } from '../auth/guard';
+import { guard, guardAny } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
 import { ctxOf, type Deps, type OpContext } from '../lib/context';
 import { conflict, notFound, unprocessable } from '../lib/errors';
@@ -81,6 +82,11 @@ const seatStatusOf = (s: CustomerTech['status']): SeatTech['status'] => (s === '
  * 换成座位屏的照片地址与三种状态
  */
 export async function seatView(deps: Deps, seat: Seat): Promise<SeatView> {
+  return buildSeatView(deps, { spaceId: seat.spaceId, label: seat.label }, seatPhotosOf);
+}
+
+/** 照片墙的数据；photos 把第 5 批的照片地址换成这台设备打得开的（座位屏走设备钥匙、后台预览照原样） */
+async function buildSeatView(deps: Deps, bed: SeatView['bed'], photos: (urls: readonly string[]) => string[]): Promise<SeatView> {
   const r = await customerRanking(deps.sql, deps);
   const newcomers = new Set(r.boards.newcomer.map((e) => e.techId));
   const techs: SeatTech[] = r.techs.map((t) => ({
@@ -90,7 +96,7 @@ export async function seatView(deps: Deps, seat: Seat): Promise<SeatView> {
     kind: t.kind,
     gradeLabel: t.gradeLabel,
     star: t.star,
-    photos: seatPhotosOf(t.photos),
+    photos: photos(t.photos),
     intro: t.intro,
     specialties: t.skillTags,
     status: seatStatusOf(t.status),
@@ -102,7 +108,7 @@ export async function seatView(deps: Deps, seat: Seat): Promise<SeatView> {
   }));
   return {
     serverTime: new Date().toISOString(),
-    bed: { spaceId: seat.spaceId, label: seat.label },
+    bed,
     windowDays: r.window.days,
     display: r.display,
     kinds: r.kinds,
@@ -126,7 +132,7 @@ async function seatTechnician(db: Db, id: number) {
 }
 
 /** 这位技师在座位屏上能下的项目（JF21、JF24） */
-export async function seatItems(deps: Deps, seat: Seat, technicianId: number): Promise<SeatItemsView> {
+export async function seatItems(deps: Deps, seat: { spaceId: number }, technicianId: number): Promise<SeatItemsView> {
   const { sql } = deps;
   const t = await seatTechnician(sql, technicianId);
   if (!t) throw notFound('这位技师现在不在照片墙上，请回到照片墙重新选');
@@ -424,6 +430,36 @@ export async function cancelSeatOrder(deps: Deps, id: number, raw: unknown, ctx:
   if (released) await releaseQueued(deps, { visitId: Number(peek.visitId), actor: ctx.actor });
 }
 
+// ───────────────────────── 后台预览 ─────────────────────────
+
+/**
+ * 后台「对客屏 → 预览座位屏」（#733）：座位屏只有绑了床位的终端号打得开，店员要看客人看到的样子走这里。
+ * 与座位屏同一份照片墙；照片照第 5 批的地址（店员登录就能取）；项目按店里排在最前的一张休息大厅床位算（没有床位的不列项目）。
+ * 只读：不能刷手牌、不能下单、不能呼叫服务顾问
+ */
+async function previewBed(db: Db): Promise<SeatView['bed']> {
+  const rows = await db<{ id: number; code: string; businessType: string }[]>`
+    SELECT sp.id, coalesce(sp.bed_no, sp.code) AS code, sp.business_type
+    FROM spaces sp JOIN floors f ON f.id = sp.floor_id
+    WHERE sp.store_id = ${currentStoreId()} AND sp.active AND sp.deleted_at IS NULL
+    ORDER BY f.sort_order, f.code, coalesce(sp.bed_no, sp.code)`;
+  const bed = rows.find((r) => isLobbyBusinessType(r.businessType));
+  return bed ? { spaceId: Number(bed.id), label: bed.code } : { spaceId: 0, label: '' };
+}
+
+export async function seatPreview(deps: Deps): Promise<SeatView> {
+  return buildSeatView(deps, await previewBed(deps.sql), (urls) => [...urls]);
+}
+
+export async function seatPreviewItems(deps: Deps, technicianId: number): Promise<SeatItemsView> {
+  const bed = await previewBed(deps.sql);
+  if (!bed.spaceId) {
+    if (!(await seatTechnician(deps.sql, technicianId))) throw notFound('这位技师现在不在照片墙上，请回到照片墙重新选');
+    return { technicianId, items: [], roomOnly: 0 };
+  }
+  return seatItems(deps, bed, technicianId);
+}
+
 // ───────────────────────── 路由 ─────────────────────────
 
 export function registerSeatScreenRoutes(app: FastifyInstance, deps: Deps) {
@@ -465,6 +501,11 @@ export function registerSeatScreenRoutes(app: FastifyInstance, deps: Deps) {
     reply.header('content-type', img.mime).header('cache-control', 'private, max-age=31536000, immutable');
     return reply.send(data);
   });
+
+  // 后台预览：与第 5 批的榜、技师照片同一组只读权限（维护名册、钟房派钟、上钟轮播任一项）
+  const read = guardAny('technician.manage', 'technician.dispatch', 'technician.board');
+  app.get('/api/seat-screen/preview', { preHandler: read }, async () => seatPreview(deps));
+  app.get('/api/seat-screen/preview/techs/:id/items', { preHandler: read }, async (req) => seatPreviewItems(deps, parse(idParam, req.params).id));
 
   // 钟房：最近的座位屏单、2 分钟内撤销
   const dispatch = guard('technician.dispatch');

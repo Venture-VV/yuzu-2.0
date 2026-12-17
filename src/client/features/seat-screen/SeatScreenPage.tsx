@@ -6,6 +6,7 @@
 //   照片墙：一行 5 张 3:4 大照片卡，名次、空闲 / 服务中、新人标；今天休息的灰显、不能下单（JF25）；
 //   点照片：居中大卡，左边照片（多张可切）、右边资料 → 选项目 → 刷手牌 → 确认 → 完成（20 秒回照片墙）。整屏 60 秒没人碰回首页、清掉没完成的选择。
 // 下单带操作编号：没收到结果的只能原样重提或按编号查回（seatOps.ts），列在照片墙上方。
+// 后台预览（/seat-screen/preview，#733）：同一个页面、同一份照片墙，店员登录就能看；只读到选项目为止，不刷手牌、不下单、不呼叫。
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
@@ -70,7 +71,7 @@ interface Flow {
   unsure: LocalOp | null;
 }
 
-export function SeatScreenPage() {
+export function SeatScreenPage({ preview = false }: { preview?: boolean }) {
   const navigate = useNavigate();
   const staffId = useSession().staff.id;
   const [view, setView] = useState<SeatView | null>(null);
@@ -81,23 +82,24 @@ export function SeatScreenPage() {
   const [flow, setFlow] = useState<Flow | null>(null);
   const [banner, setBanner] = useState<{ tone: 'ok' | 'error' | 'warning'; text: string } | null>(null);
   const [calling, setCalling] = useState(false);
-  const pending = seatOps.useOps().filter((o) => o.staffId === staffId);
+  const ops = seatOps.useOps();
+  const pending = preview ? [] : ops.filter((o) => o.staffId === staffId);
 
   const load = useCallback(
     async (isLive: () => boolean = () => true) => {
       try {
-        const v = await api.get<SeatView>('/api/room-terminal/seat');
+        const v = await api.get<SeatView>(preview ? '/api/seat-screen/preview' : '/api/room-terminal/seat');
         if (!isLive()) return;
         setView(v);
         setLoadError(null);
       } catch (e) {
         if (!isLive()) return;
         // 没绑床位、绑的是技师房：回包房终端页（那里选床位绑定）
-        if (e instanceof ApiError && (e.code === 'TERMINAL_NOT_BOUND' || e.code === 'NOT_SEAT_SCREEN')) navigate('/room-terminal', { replace: true });
+        if (!preview && e instanceof ApiError && (e.code === 'TERMINAL_NOT_BOUND' || e.code === 'NOT_SEAT_SCREEN')) navigate('/room-terminal', { replace: true });
         else setLoadError(errorMessage(e));
       }
     },
-    [navigate],
+    [navigate, preview],
   );
   useLivePoll(load, [load], { intervalMs: SEAT_POLL_MS });
 
@@ -152,7 +154,7 @@ export function SeatScreenPage() {
     if (!flow) return;
     update({ step: 'items', message: null });
     try {
-      const items = await api.get<SeatItemsView>(`/api/room-terminal/seat/techs/${flow.tech.id}/items`);
+      const items = await api.get<SeatItemsView>(preview ? `/api/seat-screen/preview/techs/${flow.tech.id}/items` : `/api/room-terminal/seat/techs/${flow.tech.id}/items`);
       update({ items });
     } catch (e) {
       update({ message: { tone: 'error', text: errorMessage(e) } });
@@ -263,14 +265,26 @@ export function SeatScreenPage() {
     <div className="flex min-h-dvh flex-col bg-paper-2 text-ink select-none" data-testid="seat-screen">
       <header className="flex items-center gap-4 px-10 pt-7 pb-3">
         <p className="text-[22px] font-semibold tracking-tight">柚子 · 技师</p>
-        <span className="rounded-full bg-card px-4 py-1.5 text-[17px] font-semibold text-ink-2 shadow-[0_1px_2px_rgb(28_35_31/0.08)]" data-testid="seat-bed">
-          座位 {view.bed.label}
-        </span>
+        {preview ? (
+          <span className="rounded-full bg-lake-soft px-4 py-1.5 text-[17px] font-semibold text-lake" data-testid="seat-preview">
+            预览{view.bed.label ? ` · 项目按座位 ${view.bed.label}` : ''} · 不能下单
+          </span>
+        ) : (
+          <span className="rounded-full bg-card px-4 py-1.5 text-[17px] font-semibold text-ink-2 shadow-[0_1px_2px_rgb(28_35_31/0.08)]" data-testid="seat-bed">
+            座位 {view.bed.label}
+          </span>
+        )}
         <div className="ml-auto flex items-center gap-3">
           {loadError && <span className="text-[14px] text-ember-deep">网络不稳，显示的是刚才的状态</span>}
-          <Button size="lg" variant="primary" icon={<BellRing className="size-5" />} loading={calling} onClick={() => void callAdvisor()} data-testid="seat-call">
-            {CALL_BUTTON_LABEL}
-          </Button>
+          {preview ? (
+            <Button size="lg" variant="secondary" icon={<ChevronLeft className="size-5" />} onClick={() => navigate('/admin/screens')} data-testid="seat-preview-back">
+              回后台
+            </Button>
+          ) : (
+            <Button size="lg" variant="primary" icon={<BellRing className="size-5" />} loading={calling} onClick={() => void callAdvisor()} data-testid="seat-call">
+              {CALL_BUTTON_LABEL}
+            </Button>
+          )}
         </div>
       </header>
 
@@ -367,11 +381,13 @@ export function SeatScreenPage() {
               <FlowBody
                 flow={flow}
                 onItems={() => void toItems()}
-                onPickItem={(item) => update({ item, step: 'swipe', message: null })}
+                onPickItem={(item) =>
+                  preview ? update({ item, message: { tone: 'warning', text: `预览到这里为止：客人选了「${item.name}」以后刷手牌、确认就下单了` } }) : update({ item, step: 'swipe', message: null })
+                }
                 onBack={(step) => update({ step, message: null })}
                 onSubmit={() => void submit()}
                 onDone={resetHome}
-                onCall={() => void callAdvisor()}
+                onCall={preview ? undefined : () => void callAdvisor()}
                 calling={calling}
               />
             </div>
@@ -446,16 +462,19 @@ function FlowBody({
   onBack: (step: Step) => void;
   onSubmit: () => void;
   onDone: () => void;
-  onCall: () => void;
+  /** 预览里没有（不呼叫服务顾问） */
+  onCall?: () => void;
   calling: boolean;
 }) {
   const t = flow.tech;
   const message = flow.message && (
     <div className={cn('mt-4 rounded-2xl px-4 py-3 text-[16px] leading-relaxed', flow.message.tone === 'error' ? 'bg-clay-soft text-clay' : 'bg-ember-soft text-ember-deep')} role="alert">
       <p>{flow.message.text}</p>
-      <Button className="mt-2" variant="secondary" size="md" icon={<BellRing className="size-4" />} loading={calling} onClick={onCall}>
-        {CALL_BUTTON_LABEL}
-      </Button>
+      {onCall && (
+        <Button className="mt-2" variant="secondary" size="md" icon={<BellRing className="size-4" />} loading={calling} onClick={onCall}>
+          {CALL_BUTTON_LABEL}
+        </Button>
+      )}
     </div>
   );
 

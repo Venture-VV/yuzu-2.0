@@ -1,11 +1,11 @@
 // 后台「对客屏 → 技师榜单」（技师板块第 5 批，店主 2026-12-16，docs/TECH_1216.md 第 6、7 节；JF11–JF14、JF18、JF22）：
 // 统计周期、新人天数与置顶、人气值三样的权重、综合榜算不算加钟、上榜条件、每榜几位、对客显示什么；对客照片（缺照片、没开对客展示的名单）。
-// 改口径要「修改门店规则」（店主、店总），维护名册的只能看、去补照片。「预览座位屏」等第 6 批的座位屏做好再露出来，这里先列出现在榜上的人。
+// 改口径要「修改门店规则」（店主、店总），维护名册的只能看、去补照片。「现在的榜」右上角「预览座位屏」打开客人看到的照片墙（/seat-screen/preview，#733，只读）。
 
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
-import { ImagePlus, Pin, X } from 'lucide-react';
+import { ImagePlus, MonitorPlay, Pin, X } from 'lucide-react';
 import {
   CUSTOMER_BOARD_LABELS,
   CUSTOMER_BOARDS,
@@ -263,14 +263,32 @@ function RulesCard({ view }: { view: TechnicianRankingAdmin }) {
   );
 }
 
-/** 现在榜上的人（与对客屏同一个接口）；座位屏的真样子等第 6 批 */
+/** 现在榜上的人（与对客屏同一个接口）；「预览座位屏」看客人看到的照片墙（只读，不能下单） */
 function PreviewCard({ view }: { view: TechnicianRankingAdmin }) {
   const ranking = useTechRanking();
   const r = ranking.data;
   const byId = new Map((r?.techs ?? []).map((t) => [t.id, t]));
   return (
     <Card className="p-5" data-testid="ranking-preview">
-      <SectionTitle aside={<span className="text-[12px] text-ink-4">按保存过的口径；改了先保存</span>}>现在的榜</SectionTitle>
+      <SectionTitle
+        aside={
+          <span className="flex items-center gap-3">
+            <span className="text-[12px] text-ink-4">按保存过的口径；改了先保存</span>
+            {r && (
+              <Link
+                to="/seat-screen/preview"
+                className="inline-flex h-9 items-center gap-1.5 rounded-md border border-line-strong bg-card px-3 text-[13px] font-bold text-ink-2 hover:border-ink-3"
+                data-testid="ranking-seat-preview"
+              >
+                <MonitorPlay className="size-4" />
+                预览座位屏
+              </Link>
+            )}
+          </span>
+        }
+      >
+        现在的榜
+      </SectionTitle>
       {!r ? (
         <Skeleton className="mt-3 h-32" />
       ) : (
