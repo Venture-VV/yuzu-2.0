@@ -51,6 +51,7 @@ const open = (space: string, g: { tagCode: string }, at: Date) => openUsage(deps
 const join = (u: { id: number }, g: { tagCode: string }, at: Date) => usageGuestOp(deps, u.id, 'join', { clientKey: randomUUID(), tagCode: g.tagCode }, { actor: owner, at });
 const leave = (u: { id: number }, g: { id: number }, at: Date) => usageGuestOp(deps, u.id, 'leave', { clientKey: randomUUID(), visitId: g.id }, { actor: owner, at });
 const payer = (u: { id: number }, g: { id: number }, at: Date) => usageGuestOp(deps, u.id, 'payer', { clientKey: randomUUID(), visitId: g.id }, { actor: owner, at });
+const payerLeave = (u: { id: number }, g: { id: number }, at: Date) => usageGuestOp(deps, u.id, 'payer_leave', { clientKey: randomUUID(), visitId: g.id }, { actor: owner, at });
 const end = (u: { id: number }, at: Date) => endUsage(deps, u.id, { clientKey: randomUUID() }, { actor: owner, at });
 const settle = async (ids: number[], at: Date) => {
   const p = await previewCheckout(deps, ids, at);
@@ -229,6 +230,40 @@ test('按人免：每位那份记在自己手牌上（5e-3b-2，JG44）', async 
     expect(both.checkout.status).toBe('completed');
     expect(both.due).toBe(2 * 16800 + 3890 + 1900);
     expect(await extraOf(y.id)).toEqual([]);
+    await checks();
+  });
+
+  await step('请客的人先走：付费人结到现在、改由房里另一位付，房间接着计时', async () => {
+    const a = await enterAt(clock(9), '12小时浴票');
+    const b = await enterAt(clock(9), null);
+    const c = await enterAt(clock(9), null);
+    const d = await enterAt(clock(9), null);
+    const u = await open('E401', a, clock(14));
+    await join(u, b, clock(14));
+    await join(u, c, clock(14));
+    await join(u, d, clock(14));
+    // d 没门票、14:30 先移出：那一段挂付费人（a 先走时结掉）
+    await leave(u, d, clock(14, 30));
+    expect(await code(settle([a.id], clock(15, 10)))).toBe('USAGE_UNCHARGED');
+    // 不能改由自己、不能改由不在房里的
+    expect(await code(payerLeave(u, a, clock(15, 10)))).toBe('GUEST_IS_PAYER');
+    expect(await code(payerLeave(u, d, clock(15, 10)))).toBe('GUEST_NOT_IN');
+    const r = await payerLeave(u, b, clock(15, 10));
+    expect(r.status).toBe('open');
+    expect(r.people?.find((p) => p.visitId === b.id)?.payer).toBe(true);
+    // a 自己那段 1 小时 10 分（宽限 10 分钟内，按 1 小时 19，随 a 的票折 0）+ d 那段 30 分钟（起开 19，照价）
+    expect(await roomLines(a.id)).toEqual([
+      { name: `电竞房 E401 房费（${a.tagCode} 按人）`, amount: 1900, final: 0 },
+      { name: `电竞房 E401 房费（${d.tagCode} 按人）`, amount: 1900, final: null },
+    ]);
+    // a 现在能结账（他那几段已经挂上）
+    expect((await settle([a.id], clock(15, 20))).checkout.status).toBe('completed');
+    // b、c 接着玩到 16:00：两段都挂新付费人 b（c 那段整段跟 b，不切开）
+    await end(u, clock(16));
+    expect((await roomLines(b.id)).map((l) => [l.name, l.amount])).toEqual([
+      [`电竞房 E401 房费（${b.tagCode} 按人）`, 1900 + 1990],
+      [`电竞房 E401 房费（${c.tagCode} 按人）`, 1900 + 1990],
+    ]);
     await checks();
   });
 });
