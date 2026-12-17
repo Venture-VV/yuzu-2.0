@@ -164,8 +164,10 @@ export const leaveRangeText = (l: { fromDate: string; toDate: string }) => (l.fr
 
 export interface RosterTechnician extends Technician {
   groupName: string | null;
-  /** 技师照片的地址（技师榜单，docs/TECH_RANKING.md）；没有为 null */
+  /** 技师照片的地址（技师榜单，docs/TECH_RANKING.md）；没有为 null。是第 1 张（封面） */
   photoUrl: string | null;
+  /** 三张照片的地址（技师板块第 5 批：第 1 张封面、第 2 张工作照、第 3 张生活照；空的为 null） */
+  photoUrls: (string | null)[];
   /** 照片的版本号：换、去掉照片时原样带回，对不上（别人刚改过）就拒绝 */
   photoVersion: number;
   /** 今天排的班（没排、排休为 null） */

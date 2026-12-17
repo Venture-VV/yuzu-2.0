@@ -476,6 +476,9 @@ const tech = (id: number, techNo: string, name: string, extra: Partial<BoardTech
   weightKg: null,
   star: null,
   listed: true,
+  intro: '',
+  skillTags: [],
+  customerVisible: false,
   state: 'off',
   position: null,
   kindPositions: {},
@@ -598,6 +601,7 @@ const CLOCK_BOARD: ClockroomBoard = {
 const ROSTER: RosterTechnician[] = BOARD_TECHS.map(({ state: _s, position: _p, busy: _b, waiting: _w, todayClocks: _t, rejectStreak: _r, approvedLeave, ...t }) => ({
   ...t,
   photoUrl: null,
+  photoUrls: [null, null, null],
   photoVersion: 0,
   leaveToday: approvedLeave,
   phoneMasked: '',

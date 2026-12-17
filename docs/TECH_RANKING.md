@@ -4,6 +4,8 @@
 
 默认做法与待确认的口径记在 `docs/PENDING_DECISIONS.md`「技师榜单」TR1 起；迁移号 `250` 起（`docs/ROADMAP.md` 第 7 节）。
 
+> **2026-12-16 起由技师板块第 5 批取代**（`docs/TECH_1216.md` 第 6–8 节，JF11–JF14、JF18、JF22、JF25）：技师管理里的「技师榜单」页签移走（`RankingTab.tsx` 删掉，只有「技师上钟轮播」的进技师管理改去上钟轮播）；`GET /api/technician-ranking` 改成对客屏读的三张榜（新人 / 人气 / 综合，近 7 个整营业日）与全部技师，另有 `GET /api/technician-ranking/techs/:id`；口径在后台「对客屏 → 技师榜单」（设置 `technician_ranking`）。名册照片扩到 3 张（迁移 `708`）。下面是第一版的记录，留档。TR1、TR3、TR8 以 JF18、JF11、JF13 为准。
+
 ## 1. 分三批
 
 | 批次   | 范围           | 交付                                                                                                                                                                                                                                    | 自测                                                                                                                              |

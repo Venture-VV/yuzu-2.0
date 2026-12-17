@@ -10,6 +10,7 @@ import { ImagePlus, Trash2, UserRound } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { PriceTier } from '@shared/catalog';
 import type { TechnicianAdminView } from '@shared/technician-admin';
+import { MAX_SKILL_TAG, MAX_SKILL_TAGS, MAX_TECH_INTRO, TECH_PHOTO_SLOT_LABELS, TECH_PHOTO_SLOTS, type TechPhotoSlot } from '@shared/technician-ranking';
 import {
   gradeCantDo,
   isTechGrade,
@@ -36,7 +37,7 @@ import { useTechAdminRefresh } from './queries';
 import { SkillPicker } from './SkillPicker';
 
 /** photoUrl：门店「技师管理 → 名册」带着（技师榜单的照片，docs/TECH_RANKING.md）；后台的名册不带，不显示照片 */
-export type EditableTechnician = Technician & { lineCount?: number; photoUrl?: string | null; photoVersion?: number; phoneMasked?: string };
+export type EditableTechnician = Technician & { lineCount?: number; photoUrl?: string | null; photoUrls?: (string | null)[]; photoVersion?: number; phoneMasked?: string };
 
 export function TechnicianDialog({
   target,
@@ -82,6 +83,10 @@ export function TechnicianDialog({
   const [height, setHeight] = useState('');
   const [weight, setWeight] = useState('');
   const [star, setStar] = useState('');
+  // 对客资料（技师板块第 5 批）：一句话简介、擅长标签（逗号或空格隔开）、对客展示（JF22）
+  const [intro, setIntro] = useState('');
+  const [tags, setTags] = useState('');
+  const [visible, setVisible] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [last, setLast] = useState<typeof target>(null);
@@ -105,6 +110,9 @@ export function TechnicianDialog({
     setHeight(existing?.heightCm ? String(existing.heightCm) : '');
     setWeight(existing?.weightKg ? String(existing.weightKg) : '');
     setStar(existing?.star ? String(existing.star) : '');
+    setIntro(existing?.intro ?? '');
+    setTags((existing?.skillTags ?? []).join('、'));
+    setVisible(existing?.customerVisible ?? false);
     setError(null);
   }
   // 勾上的里面，这个等级派不到的有几个（等级改了以后提醒一句）
@@ -115,6 +123,14 @@ export function TechnicianDialog({
   const extraOptions = [...new Set([...kinds, ...extraKinds])].filter((k) => k !== kind);
   const extraPicked = extraKinds.filter((k) => k !== kind);
   const num = (v: string) => (v.trim() ? Number(v.trim()) : null);
+  const tagList = [
+    ...new Set(
+      tags
+        .split(/[,，、\s]+/)
+        .map((x) => x.trim())
+        .filter(Boolean),
+    ),
+  ];
   const between = (v: string, lo: number, hi: number) => !v.trim() || (/^\d+$/.test(v.trim()) && Number(v) >= lo && Number(v) <= hi);
   const problem =
     isNew && !TECH_NO_PATTERN.test(techNo.trim())
@@ -135,7 +151,11 @@ export function TechnicianDialog({
                     ? '先选主工种（类型），再选兼做工种'
                     : extraPicked.length > MAX_EXTRA_KINDS
                       ? `兼做工种最多 ${MAX_EXTRA_KINDS} 个`
-                      : null;
+                      : tagList.length > MAX_SKILL_TAGS
+                        ? `擅长标签最多 ${MAX_SKILL_TAGS} 个`
+                        : tagList.some((x) => x.length > MAX_SKILL_TAG)
+                          ? `擅长标签每个最多 ${MAX_SKILL_TAG} 字`
+                          : null;
 
   const save = async () => {
     setSaving(true);
@@ -158,6 +178,9 @@ export function TechnicianDialog({
       heightCm: num(height),
       weightKg: num(weight),
       star: num(star),
+      intro: intro.trim(),
+      skillTags: tagList,
+      customerVisible: visible,
     };
     try {
       const next = isNew
@@ -216,7 +239,7 @@ export function TechnicianDialog({
             <Input id="t-name" value={name} maxLength={MAX_TECH_NAME} onChange={(e) => setName(e.target.value)} data-testid="technician-name" />
           </Field>
         </div>
-        {existing && existing.photoUrl !== undefined && <PhotoField key={existing.id} techId={existing.id} initial={existing.photoUrl} version={existing.photoVersion ?? 0} />}
+        {existing && existing.photoUrl !== undefined && <PhotoField key={existing.id} techId={existing.id} initial={existing.photoUrls ?? [existing.photoUrl]} version={existing.photoVersion ?? 0} />}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="花名" htmlFor="t-nickname" hint="选填；钟房里跟在名字后面，叫号时念花名">
             <Input id="t-nickname" value={nickname} maxLength={MAX_TECH_NAME} onChange={(e) => setNickname(e.target.value)} placeholder="例如：小雅" data-testid="technician-nickname" />
@@ -323,6 +346,27 @@ export function TechnicianDialog({
             <Input id="t-star" value={star} inputMode="numeric" maxLength={2} onChange={(e) => setStar(e.target.value)} className="num" placeholder={`1–${MAX_TECH_STAR}`} />
           </Field>
         </div>
+        <fieldset className="grid grid-cols-1 gap-4 rounded-md border border-line p-4" data-testid="technician-facing">
+          <legend className="px-1 text-[13px] font-bold text-ink-2">对客资料（对客屏的技师榜单、座位屏）</legend>
+          <Field label="对客展示" hint="本人签字同意后再打开（默认关）；没开或没照片的不上对客屏，员工侧照常显示">
+            <Segmented
+              ariaLabel="对客展示"
+              value={visible ? 'on' : 'off'}
+              onChange={(v) => setVisible(v === 'on')}
+              className="w-full"
+              options={[
+                { value: 'off', label: '不展示' },
+                { value: 'on', label: '本人已同意，展示' },
+              ]}
+            />
+          </Field>
+          <Field label="一句话简介" htmlFor="t-intro" hint={`选填，最多 ${MAX_TECH_INTRO} 字`}>
+            <Input id="t-intro" value={intro} maxLength={MAX_TECH_INTRO} onChange={(e) => setIntro(e.target.value)} placeholder="例如：手法细腻，力度可调" data-testid="technician-intro" />
+          </Field>
+          <Field label="擅长标签" htmlFor="t-tags" hint={`用顿号或空格隔开，最多 ${MAX_SKILL_TAGS} 个、每个最多 ${MAX_SKILL_TAG} 字`}>
+            <Input id="t-tags" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="例如：肩颈、足底、经络" data-testid="technician-tags" />
+          </Field>
+        </fieldset>
         <Field label="备注" htmlFor="t-note">
           <Input id="t-note" value={note} maxLength={100} onChange={(e) => setNote(e.target.value)} placeholder="例如：擅长足疗，周二休" />
         </Field>
@@ -346,17 +390,18 @@ export function TechnicianDialog({
   );
 }
 
-/** 照片（技师榜单，TR5）：选了就上传（浏览器先压缩），不跟着「保存」走；去掉也是马上生效 */
-function PhotoField({ techId, initial, version: initialVersion }: { techId: number; initial: string | null; version: number }) {
+/** 照片（技师榜单 TR5；技师板块第 5 批起最多 3 张，第 1 张是封面）：选了就上传（浏览器先压缩），不跟着「保存」走；去掉也是马上生效。
+ *  三张共用一个版本号：换哪一张都带着它，别人刚改过（哪一张都算）就被拒绝 */
+function PhotoField({ techId, initial, version: initialVersion }: { techId: number; initial: (string | null)[]; version: number }) {
   const toast = useToast();
   const refresh = useTechAdminRefresh();
-  const [url, setUrl] = useState(initial);
+  const [urls, setUrls] = useState<(string | null)[]>(TECH_PHOTO_SLOTS.map((n) => initial[n - 1] ?? null));
   // 照片的版本号：带着它提交，别人刚改过就被拒绝（没收到结果的原样重提，服务端原样返回）
   const [version, setVersion] = useState(initialVersion);
-  const [busy, setBusy] = useState(false);
-  // 结果待确认：发出去没收到结果（超时、断网、服务器出错）时留着原请求（含当时的版本号），只能原样重提或放弃
-  const [pending, setPending] = useState<Record<string, unknown> | null>(null);
-  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState<TechPhotoSlot | null>(null);
+  // 结果待确认：发出去没收到结果（超时、断网、服务器出错）时留着原请求（含当时的版本号与第几张），只能原样重提或放弃
+  const [pending, setPending] = useState<(Record<string, unknown> & { slot: TechPhotoSlot }) | null>(null);
+  const inputs = useRef<Partial<Record<TechPhotoSlot, HTMLInputElement | null>>>({});
   /** 放弃或被拒绝以后：按名册读回现在的照片与版本号 */
   const reload = async () => {
     refresh();
@@ -364,22 +409,22 @@ function PhotoField({ techId, initial, version: initialVersion }: { techId: numb
       const v = await api.get<TechnicianAdminView>('/api/technician-admin');
       const t = v.technicians.find((x) => x.id === techId);
       if (t) {
-        setUrl(t.photoUrl);
+        setUrls(TECH_PHOTO_SLOTS.map((n) => t.photoUrls?.[n - 1] ?? (n === 1 ? t.photoUrl : null)));
         setVersion(t.photoVersion);
       }
     } catch {
       /* 读不回来就照旧显示，下次打开编辑框再读 */
     }
   };
-  const send = async (payload: Record<string, unknown>, retry: boolean) => {
-    setBusy(true);
+  const send = async (payload: Record<string, unknown> & { slot: TechPhotoSlot }, retry: boolean) => {
+    setBusy(payload.slot);
     try {
-      const r = await api.put<{ photoUrl: string | null; photoVersion: number }>(`/api/admin/technicians/${techId}/photo`, payload, { timeoutMs: 30_000 });
+      const r = await api.put<{ photoUrl: string | null; photoVersion: number; photoUrls: (string | null)[] }>(`/api/admin/technicians/${techId}/photo`, payload, { timeoutMs: 30_000 });
       setPending(null);
-      setUrl(r.photoUrl);
+      setUrls(TECH_PHOTO_SLOTS.map((n) => r.photoUrls[n - 1] ?? null));
       setVersion(r.photoVersion);
       refresh();
-      toast({ tone: 'success', title: r.photoUrl ? '照片已更新' : '照片已去掉' });
+      toast({ tone: 'success', title: r.photoUrl ? `${TECH_PHOTO_SLOT_LABELS[payload.slot]}已更新` : `${TECH_PHOTO_SLOT_LABELS[payload.slot]}已去掉` });
     } catch (e) {
       const err = retry ? e : notSentAsRejection(e);
       if (isRejected(err)) {
@@ -392,55 +437,90 @@ function PhotoField({ techId, initial, version: initialVersion }: { techId: numb
         toast({ tone: 'info', title: '照片结果待确认', body: '可能已经存上了。请点「原样重提」核对（不会重复改），或「放弃」后看现在的照片' });
       }
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
-  const put = (body: Record<string, unknown>) => send({ ...body, version }, false);
-  const pick = async (file: File | undefined) => {
+  const put = (slot: TechPhotoSlot, body: Record<string, unknown>) => send({ ...body, slot, version }, false);
+  const pick = async (slot: TechPhotoSlot, file: File | undefined) => {
     if (!file) return;
     try {
-      await put(await imagePayload(file));
+      await put(slot, await imagePayload(file));
     } catch (e) {
       toast({ tone: 'error', title: '照片读不了', body: errorMessage(e) });
     }
   };
+  const tid = (slot: TechPhotoSlot, name: string) => `technician-photo${name}${slot === 1 ? '' : `-${slot}`}`;
   return (
-    <Field label="照片" hint="技师榜单上显示；选了马上生效，不用再点保存">
-      <div className="flex items-center gap-3" data-testid="technician-photo">
-        <div className="flex h-24 w-[72px] shrink-0 items-center justify-center overflow-hidden rounded-md bg-paper-3 text-ink-4">
-          {url ? <img src={url} alt="技师照片" className="size-full object-cover" /> : <UserRound className="size-9" strokeWidth={1.25} aria-label="没有照片" />}
-        </div>
-        <input
-          ref={input}
-          type="file"
-          accept="image/jpeg,image/png,image/webp"
-          className="hidden"
-          onChange={(e) => {
-            void pick(e.target.files?.[0]);
-            e.target.value = '';
-          }}
-          data-testid="technician-photo-input"
-        />
-        <Button variant="secondary" icon={<ImagePlus className="size-4" />} loading={busy} disabled={!!pending} onClick={() => input.current?.click()} data-testid="technician-photo-pick">
-          {url ? '换一张' : '上传照片'}
-        </Button>
-        {url && (
-          <Button variant="ghost" icon={<Trash2 className="size-4" />} disabled={busy || !!pending} onClick={() => void put({ remove: true })} data-testid="technician-photo-remove">
-            去掉
-          </Button>
-        )}
+    <Field label="照片" hint="最多 3 张：3:4 竖拍半身、米白背景、工服；第 1 张是封面。选了马上生效，不用再点保存">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3" data-testid="technician-photo">
+        {TECH_PHOTO_SLOTS.map((slot) => {
+          const url = urls[slot - 1];
+          return (
+            <div key={slot} className="flex items-center gap-3 sm:flex-col sm:items-start" data-testid={tid(slot, '-slot')}>
+              <div className="flex aspect-[3/4] w-[72px] shrink-0 items-center justify-center overflow-hidden rounded-md bg-paper-3 text-ink-4">
+                {url ? (
+                  <img src={url} alt={`技师照片：${TECH_PHOTO_SLOT_LABELS[slot]}`} className="size-full object-cover" />
+                ) : (
+                  <UserRound className="size-9" strokeWidth={1.25} aria-label={`没有${TECH_PHOTO_SLOT_LABELS[slot]}`} />
+                )}
+              </div>
+              <div className="flex min-w-0 flex-col gap-1.5">
+                <span className="text-[12.5px] font-semibold text-ink-3">{TECH_PHOTO_SLOT_LABELS[slot]}</span>
+                <input
+                  ref={(el) => {
+                    inputs.current[slot] = el;
+                  }}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  onChange={(e) => {
+                    void pick(slot, e.target.files?.[0]);
+                    e.target.value = '';
+                  }}
+                  data-testid={tid(slot, '-input')}
+                />
+                <div className="flex flex-wrap gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon={<ImagePlus className="size-4" />}
+                    loading={busy === slot}
+                    disabled={!!pending || (busy !== null && busy !== slot)}
+                    onClick={() => inputs.current[slot]?.click()}
+                    data-testid={tid(slot, '-pick')}
+                  >
+                    {url ? '换一张' : '上传'}
+                  </Button>
+                  {url && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      icon={<Trash2 className="size-4" />}
+                      disabled={busy !== null || !!pending}
+                      onClick={() => void put(slot, { remove: true })}
+                      aria-label={`去掉${TECH_PHOTO_SLOT_LABELS[slot]}`}
+                      data-testid={tid(slot, '-remove')}
+                    >
+                      去掉
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })}
       </div>
       {pending && (
         <Notice tone="warning" title="照片的结果待确认" className="mt-2" data-testid="technician-photo-pending">
-          <p>刚才那次没收到结果，可能已经存上了。原样重提会核对，不会重复改，也不会覆盖别人之后的修改。</p>
+          <p>刚才那次（{TECH_PHOTO_SLOT_LABELS[pending.slot]}）没收到结果，可能已经存上了。原样重提会核对，不会重复改，也不会覆盖别人之后的修改。</p>
           <div className="mt-2 flex flex-wrap gap-2">
-            <Button size="sm" variant="primary" loading={busy} onClick={() => void send(pending, true)} data-testid="technician-photo-retry">
+            <Button size="sm" variant="primary" loading={busy !== null} onClick={() => void send(pending, true)} data-testid="technician-photo-retry">
               原样重提
             </Button>
             <Button
               size="sm"
               variant="ghost"
-              disabled={busy}
+              disabled={busy !== null}
               onClick={() => {
                 setPending(null);
                 void reload();

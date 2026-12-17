@@ -163,7 +163,7 @@ function RulesCard() {
         )}
         {row(
           '技师榜单刷新间隔',
-          '技师管理里的「技师榜单」多久从钟房取一次状态；服务中的剩余时间每秒倒计时，不靠它。',
+          '对客屏的技师榜单多久取一次空闲、在忙（名次一天之内不变）；口径在「后台 → 对客屏」。',
           <Select
             aria-label="技师榜单刷新间隔"
             value={String(draft.rankingRefreshSeconds)}

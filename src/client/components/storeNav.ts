@@ -204,8 +204,9 @@ const STORE_NAV: StoreNavDomain[] = [
       // 由保健部钟房录入；店主指定放在上钟轮播（今「候钟大屏」）与技师管理之间（不照「新页面加在组末尾」）。页面照旧（12.13 第 5 条，docs/TECH_1213.md 第 6 节），
       // 地址换成 /crm/tech-bookings：打开时侧栏停在技师组，不再落到前台组、不收成前台的一列图标
       { to: '/crm/tech-bookings', label: '技师预约', icon: CalendarClock, perm: 'booking.technician', when: (s) => s.technicians },
-      // 技师管理（8.1.16 块 E，docs/TECHNICIANS_V8115.md）：技师名册、组别、班次与排班、休假；钟房的岗位能看、能替技师申请休假
-      { to: '/crm/technicians', label: '技师管理', icon: IdCard, perm: ['technician.manage', 'technician.dispatch', 'technician.board'], when: (s) => s.technicians },
+      // 技师管理（8.1.16 块 E，docs/TECHNICIANS_V8115.md）：技师名册、组别、班次与排班、休假；钟房的岗位能看、能替技师申请休假。
+      // 技师板块第 5 批（JF18）：「技师榜单」页签移走，只有「技师上钟轮播」的不再进这一页（看上钟轮播；对客的榜单在后台「对客屏」与座位屏）
+      { to: '/crm/technicians', label: '技师管理', icon: IdCard, perm: ['technician.manage', 'technician.dispatch'], when: (s) => s.technicians },
       // 包房终端（店主 2026-12-09，docs/ROOM_TERMINAL.md 第 6 节）：技师房平板的后台——在线、申请、呼叫、暂停、绑定。
       // 平时从「技师管理」页头进（技师组再多一项，1280 × 720 上主导航要滚动，DEVICES.md）；这里只给进不了技师管理的留一个入口
       // （只管前台接待、客房的岗位来响应呼叫，BT8；打扫不算——后勤都带打扫权限，不多出门店入口）。登记在这里，地址的准入（与 GET /api/room-terminals 同一组权限）与所在的组（技师）照旧
