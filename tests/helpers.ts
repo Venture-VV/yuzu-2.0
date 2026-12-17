@@ -776,6 +776,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '1009_usage_guests.sql',
   '1010_usage_guests_validate.sql',
   '1011_room_stay_price.sql',
+  '1012_usage_guest_charges.sql',
+  '1013_usage_guest_charges_validate.sql',
   '1014_usage_fee_department.sql',
 ];
 
