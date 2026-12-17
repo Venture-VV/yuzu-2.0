@@ -223,7 +223,7 @@ export function RoomPriceImportDialog({ onClose, onSaved }: { onClose: () => voi
                 {p.restoredRooms.length > 0 && <p>恢复原来那一间：{p.restoredRooms.join('、')}</p>}
               </Block>
             )}
-            {(p.changedCells.length > 0 || p.movedRooms.length > 0 || p.renamedRooms.length > 0) && (
+            {(p.changedCells.length > 0 || p.movedRooms.length > 0 || p.renamedRooms.length > 0 || p.filledCapacity.length > 0) && (
               <Block title="改了哪些格子" testId="rpt-import-changed">
                 {p.changedCells.map((c, k) => (
                   <p key={k}>
@@ -240,6 +240,9 @@ export function RoomPriceImportDialog({ onClose, onSaved }: { onClose: () => voi
                     {m.code} 显示名：{m.before || '（空）'} → {m.after}
                   </p>
                 ))}
+                {p.filledCapacity.length > 0 && (
+                  <p data-testid="rpt-import-filled-capacity">补人数（原来空着，已设了的不改）：{p.filledCapacity.map((c) => `${c.code} ${c.capacity} 人间`).join('、')}</p>
+                )}
               </Block>
             )}
             {(p.disabledGroups.length > 0 || p.disabledRows.length > 0 || p.disabledRooms.length > 0) && (

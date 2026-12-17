@@ -317,6 +317,8 @@ export interface RoomPriceImportPreview {
   restoredRooms: string[];
   movedRooms: { code: string; group: string; name: string; from: { group: string; name: string } }[];
   renamedRooms: { code: string; before: string; after: string }[];
+  /** 台账里已有、几人间空着的房，照表里这一行的可入住人数补上（店主 2026-12-18，RF37）；已经设了人数的不改、不列 */
+  filledCapacity: { code: string; group: string; name: string; capacity: number }[];
   disabledRooms: { code: string; group: string; name: string }[];
   disabledRows: { group: string; name: string }[];
   disabledGroups: string[];
