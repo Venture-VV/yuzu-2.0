@@ -136,7 +136,8 @@ beforeAll(async () => {
   await sql`ALTER TABLE space_usages ADD COLUMN price jsonb`;
   // 5e-3b（迁移 1009）：结账先看这几位在按人按小时使用单里的那一段，另建最小的空表
   await sql`CREATE TABLE space_usage_guests (id bigint, usage_id bigint, visit_id bigint, payer boolean, joined_at timestamptz, left_at timestamptz, left_by bigint, left_kind text)`;
-  await sql`CREATE TABLE spaces (id bigint, business_type text)`;
+  // 5e-3b-2（迁移 1012）：结账先看带门票的同伴（报房号），空间多建房号一列
+  await sql`CREATE TABLE spaces (id bigint, business_type text, code text)`;
   // 转单过来的「随门票结」顺着转单记录找回最初那一行（2026-12-11，WQ21；转单记录 025 才有）：写入期间临时建最小的空表，迁移前删掉
   await sql`CREATE TABLE bill_line_moves (from_visit_id bigint, from_line_id bigint, to_visit_id bigint, to_line_id bigint)`;
   // 手牌押金（8.2.1，530 才有）：结账核对押金，写入期间临时建最小的空表，迁移前删掉

@@ -1,9 +1,9 @@
 // 房间价格表 5e-3b（店主 2026-12-16 JG8，docs/ROOM_PRICE_TABLE.md 第 4.5 节、第 8 节第 6 条）：电竞房、拼豆房按人按小时，接上数据库走一遍。
 //   · 开关关着：照旧一间一张手牌，不能加人（USAGE_NOT_PERSON）；
 //   · 开关打开、价格表按人按小时（起开 19 / 1 小时，之后每小时 19.9）：开单的那位是第一段、付费人；加人各记一段；
-//     3 位玩 2 小时收 116.7，一段一行挂付费人的账单（第 4.5 节算例）；
+//     3 位玩 2 小时收 116.7，一段一行（第 4.5 节算例）；5e-3b-2（JG44）起每位那份挂自己的手牌（这里接待时都带默认票种；没门票挂付费人、随票结见 usage-person-pass）；
 //   · 后到的从登记起算、先走的从移出起停；付费人不能移出；同一张手牌同时只在一台；
-//   · 换付费人以后：原来那位去结账自动移出、不拦，这一单照开着；新付费人结账要先结束；房费挂新付费人；
+//   · 换付费人以后：原来那位（带门票）结账要先移出、把自己那份挂上；新付费人结账要先结束；
 //   · 撤单不收、几段都停掉；自检照常通过。全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
@@ -118,7 +118,7 @@ test('电竞、拼豆按人按小时（5e-3b）', async ({ step }) => {
     await ctx.sql`UPDATE settings SET value = jsonb_set(value, '{newRoomFee,since}', to_jsonb((now() - interval '1 minute')::text)) WHERE key = 'room_center_rules'`;
   });
 
-  await step('3 位玩 2 小时：每人 19 + 19.9，一段一行挂付费人，共 116.7', async () => {
+  await step('3 位玩 2 小时：每人 19 + 19.9，一段一行挂各自手牌，共 116.7', async () => {
     const [a, b, c] = [await enter(), await enter(), await enter()];
     const u = (await open('E301', a.tagCode)).body as UsageDetail;
     expect(u.people?.map((p) => [p.tagCode, p.payer])).toEqual([[a.tagCode, true]]);
@@ -133,8 +133,7 @@ test('电竞、拼豆按人按小时（5e-3b）', async ({ step }) => {
     expect(((await api(ctx.app, ctx.clerk, 'GET', `/api/usages/${u.id}`)).body as UsageDetail).price?.amount).toBe(11670);
     const done = await end(u.id);
     expect(done.fee?.amount).toBe(11670);
-    expect((await feeLines(a.billId)).map((l) => [l.name, l.amount])).toEqual([['电竞房 E301 房费（按人 3 位）', 11670]]);
-    expect(await feeLines(b.billId)).toEqual([]);
+    for (const g of [a, b, c]) expect((await feeLines(g.billId)).map((l) => [l.name, l.amount])).toEqual([[`电竞房 E301 房费（${g.tagCode} 按人）`, 3890]]);
     for (const g of [a, b, c]) expect((await pay(g.visitId)).status).toBe(200);
     await selfCheck();
   });
@@ -156,18 +155,24 @@ test('电竞、拼豆按人按小时（5e-3b）', async ({ step }) => {
       await tx`ALTER TABLE space_usages ENABLE TRIGGER USER`;
     });
     const done = await end(u.id);
-    expect((await feeLines(a.billId)).map((l) => l.amount)).toEqual([1900 + 3890 + 5880]);
+    expect((await feeLines(a.billId)).map((l) => l.amount)).toEqual([5880]);
+    expect((await feeLines(b.billId)).map((l) => l.amount)).toEqual([1900]);
+    expect((await feeLines(c.billId)).map((l) => l.amount)).toEqual([3890]);
     expect(done.fee?.amount).toBe(1900 + 3890 + 5880);
     for (const g of [a, b, c]) expect((await pay(g.visitId)).status).toBe(200);
   });
 
-  await step('换付费人：原来那位结账自动移出、这一单照开着；新付费人结账要先结束，房费挂新付费人', async () => {
+  await step('换付费人：原来那位结账要先移出挂上自己那份、这一单照开着；新付费人结账要先结束', async () => {
     const [a, b] = [await enter(), await enter()];
     const u = (await open('E301', a.tagCode)).body as UsageDetail;
     await join(u.id, b.tagCode);
     await age(u.id, 30);
     expect(errCode(await payer(u.id, a.visitId))).toBe('GUEST_IS_PAYER');
     expect((await payer(u.id, b.visitId)).status).toBe(200);
+    const own = await pay(a.visitId);
+    expect([own.status, errCode(own)]).toEqual([409, 'USAGE_GUEST_UNCHARGED']);
+    expect((await leave(u.id, a.visitId)).status).toBe(200);
+    expect((await feeLines(a.billId)).map((l) => l.amount)).toEqual([1900]);
     expect((await pay(a.visitId)).status).toBe(200);
     const now = (await api(ctx.app, ctx.clerk, 'GET', `/api/usages/${u.id}`)).body as UsageDetail;
     expect(now.status).toBe('open');
@@ -175,7 +180,7 @@ test('电竞、拼豆按人按小时（5e-3b）', async ({ step }) => {
     const blocked = await pay(b.visitId);
     expect([blocked.status, errCode(blocked)]).toEqual([409, 'USAGE_UNCHARGED']);
     await end(u.id);
-    expect((await feeLines(b.billId)).map((l) => l.amount)).toEqual([3800]);
+    expect((await feeLines(b.billId)).map((l) => l.amount)).toEqual([1900]);
     expect((await pay(b.visitId)).status).toBe(200);
   });
 
