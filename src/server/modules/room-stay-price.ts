@@ -60,12 +60,19 @@ export function hotelStayOffers(plan: RoomPricePlanFull): { stay: HotelStayChoic
  * 钟点入住到 at 这一刻还要补挂多少（照快照算的应收 − 已经挂过的，含作废过的：作废是前台有意的更正，不再补）。
  * 补的记成下一段（block），金额就是差额；应收只增不减，没差额返回空
  */
-export async function clockStayDues(db: Db, stay: { id: number; checkedInAt: string | Date; price: HotelPriceSnapshot }, at: Date): Promise<RoomDue[] | string> {
+export async function clockStayDues(
+  db: Db,
+  stay: { id: number; checkedInAt: string | Date; price: HotelPriceSnapshot },
+  at: Date,
+  afterNoon: (overnightPrice: number) => number,
+): Promise<RoomDue[] | string> {
   const q = roomPriceQuote(stay.price.plan, { mode: 'hotel', stay: 'clock', checkInMs: new Date(stay.checkedInAt).getTime() }, at.getTime(), await feeClock(db));
   if (typeof q === 'string') return q;
+  // 转成过夜以后过了次日 12:00：照全天房接着算（12–18 半天、18 点以后再一晚、之后每晚，FJ44；Codex #788），由调用方按客房退房规则给
+  const total = q.amount + (q.restFromMs !== null && at.getTime() > q.restFromMs ? afterNoon(stay.price.plan.overnightPrice!) : 0);
   const [c] = await db<{ amount: number; lastBlock: number | null }[]>`
     SELECT coalesce(sum(amount), 0)::int AS amount, max(block_no) AS last_block FROM room_stay_charges WHERE stay_id = ${stay.id}`;
-  const diff = q.amount - Number(c?.amount ?? 0);
+  const diff = total - Number(c?.amount ?? 0);
   if (diff <= 0) return [];
   return [{ kind: 'block', nightDate: null, blockNo: Number(c?.lastBlock ?? 0) + 1, amount: diff }];
 }

@@ -12,7 +12,9 @@ import { rechargeOutcome, type MemberGradeInfo, type MembershipRules } from '../
 import type { RoomCenterRules } from '../src/shared/room-center-rules';
 import type { RoomQuote, StayDetail } from '../src/shared/rooms';
 import { frontdeskChecks } from '../src/server/modules/frontdesk/checks';
-import { runNightAudit } from '../src/server/modules/rooms';
+import { previewStayCheckout, runNightAudit } from '../src/server/modules/rooms';
+import type { BenefitCatalog } from '../src/shared/benefits';
+import type { CheckoutPreview } from '../src/shared/checkout';
 import { api, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -98,7 +100,7 @@ beforeAll(async () => {
   typeId = t.body.types.find((x: { name: string }) => x.name === '合成大床房').id;
   const mp = await api(ctx.app, ctx.owner, 'PUT', `/api/admin/rooms/types/${typeId}`, { name: '合成大床房', kind: 'daily', price: 30000, memberPrices: [{ grade: 3, price: 26000 }] });
   expect(mp.status, JSON.stringify(mp.body)).toBe(200);
-  for (const roomNo of ['K601', 'K602', 'K603', 'K604']) {
+  for (const roomNo of ['K601', 'K602', 'K603', 'K604', 'K605']) {
     const rm = await api(ctx.app, ctx.owner, 'POST', '/api/admin/rooms/rooms', { roomNo, floor: '6', roomTypeId: typeId });
     expect(rm.status, JSON.stringify(rm.body)).toBe(200);
     room[roomNo] = rm.body.rooms.find((x: { roomNo: string }) => x.roomNo === roomNo).id;
@@ -170,6 +172,41 @@ test('客房按价格表（5e-3c）', async ({ step }) => {
     await closeStay(id);
     expect((await roomLines(g.billId)).reduce((n, l) => n + l.amount, 0)).toBe(69900);
     expect(await pay(g.visitId)).toBeGreaterThanOrEqual(69900);
+  });
+
+  await step('钟点转过夜以后过了次日 12:00：照全天房接着算（13:00 加半天、19:00 再一晚；Codex #788）', async () => {
+    const g = await enter();
+    const r = await checkin('K604', g.tagCode, 49900, 'clock');
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const id = (r.body as StayDetail).id;
+    const [s] = await ctx.sql<{ businessDate: string }[]>`SELECT business_date::text AS business_date FROM room_stays WHERE id = ${id}`;
+    const day = (offset: number, hhmm: string) => {
+      const d = new Date(`${s!.businessDate}T${hhmm}:00+08:00`);
+      d.setUTCDate(d.getUTCDate() + offset);
+      return d;
+    };
+    await ctx.sql.begin(async (tx) => {
+      await tx`ALTER TABLE room_stays DISABLE TRIGGER USER`;
+      await tx`UPDATE room_stays SET checked_in_at = ${day(0, '20:00')} WHERE id = ${id}`;
+      await tx`ALTER TABLE room_stays ENABLE TRIGGER USER`;
+    });
+    const deps = { sql: ctx.sql, config: ctx.config };
+    // 次日 08:00：过夜 699（已挂 499，补 200）；13:00：再加半天 349.50；19:00：再一晚 699
+    expect((await previewStayCheckout(deps, id, day(1, '08:00'))).dueAmount).toBe(69900 - 49900);
+    expect((await previewStayCheckout(deps, id, day(1, '13:00'))).dueAmount).toBe(69900 + 34950 - 49900);
+    expect((await previewStayCheckout(deps, id, day(1, '19:00'))).dueAmount).toBe(69900 * 2 - 49900);
+  });
+
+  await step('发布了客房折扣权益：按价格表入住的会员结账也不打会员折扣（JG7；Codex #788）', async () => {
+    const catalog = (await api(ctx.app, ctx.owner, 'GET', '/api/benefits')).body as BenefitCatalog;
+    const qy = catalog.items.find((b) => b.code === 'QY-011')!;
+    expect((await api(ctx.app, ctx.owner, 'POST', `/api/benefits/${qy.id}/status`, { expectedVersion: qy.version, status: 'published' })).status).toBe(200);
+    const g = await enter(await member('合成三级会员四', 30000));
+    const r = await checkin('K605', g.tagCode, 69900, 'night');
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    await closeStay((r.body as StayDetail).id);
+    const p = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/checkout-preview?ids=${g.visitId}`)).body as CheckoutPreview;
+    expect((p.memberDiscounts ?? []).filter((d) => d.code === 'QY-011')).toEqual([]);
   });
 
   await step('打开以前入住的照会员价收完；自检', async () => {

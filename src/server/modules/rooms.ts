@@ -596,7 +596,14 @@ async function chargedOf(db: Db, stayId: number) {
 async function duesNow(db: Db, deps: Deps, stay: LockedStay, at: Date): Promise<RoomDue[]> {
   // 5e-3c：按价格表的钟点入住照快照补差额（过夜照全天房，与原来一样）
   if (stay.price?.stay === 'clock') {
-    const dues = await clockStayDues(db, { id: stay.id, checkedInAt: stay.checkedInAt, price: stay.price }, at);
+    const [rules, clock] = [await loadRoomRules(db), await roomClock(db, deps)];
+    // 次日 12:00 以后照全天房（过夜价）：入住那一晚已经在钟点转过夜里算了，只补以后的半天与每晚
+    const afterNoon = (overnight: number) =>
+      roomDues({ ...stay, kind: 'daily', rate: overnight, blockMinutes: null }, { nights: new Set([stay.businessDate]), halfDays: new Set(), blocks: new Set() }, at, rules, clock).reduce(
+        (n, d) => n + d.amount,
+        0,
+      );
+    const dues = await clockStayDues(db, { id: stay.id, checkedInAt: stay.checkedInAt, price: stay.price }, at, afterNoon);
     if (typeof dues === 'string') throw conflict('ROOM_PRICE_PLAN', `入住单 ${stay.stayNo}：${dues}`);
     return dues;
   }
