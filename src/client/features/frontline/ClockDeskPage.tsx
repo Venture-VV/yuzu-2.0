@@ -1390,7 +1390,9 @@ export function ClockDeskPage() {
                             ? '↑ ↓ 选一个钟，回车或 F5 重叫（准备中的回车是确认到岗）；按 Tab 换页签'
                             : tab === 'log'
                               ? '敲工号、名字或字筛钟房日志；Esc 清掉'
-                              : '这个页签暂未开放；按 Tab 回到技师牌'
+                              : tab === 'roll'
+                                ? '敲工号、名字筛两栏；↑ ↓ 选人，← → 改，Shift + ← → 换栏，回车两次确认'
+                                : '叫号记录只看不改；按 Tab 换页签'
               }
               aria-label={kit.ask ? kit.ask.title : '找技师'}
               autoComplete="off"
