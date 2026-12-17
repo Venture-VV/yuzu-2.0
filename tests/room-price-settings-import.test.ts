@@ -139,6 +139,29 @@ test('单间设置批量导入（5d-5）', async ({ step }) => {
     expect(p2.blocked.map((b) => b.reason).join()).toMatch(/Z999 不在第一张表的房号里/);
   });
 
+  await step('一次上传：第一张表新建 F304、第二张表同时给它楼层、区域、几人间、不参加自动排房；同一个事务里建好就设好', async () => {
+    const { main, settings } = await exportGrids();
+    const col = main[1]!.indexOf('房号');
+    const main2 = main.map((r, i) => (i > 1 && r[col] ? r.map((v, c) => (c === col ? `${v}、F304` : v)) : r));
+    const settings2 = [...settings, ['F304', '', '', '3', '合成九楼', '合成A区', '', '', '', '是']];
+    const x = xlsxOf(main2, settings2);
+    const p = (await preview(x)).body;
+    expect(p.ok, JSON.stringify(p.blocked)).toBe(true);
+    expect(p.newRooms.map((r) => r.code)).toEqual(['F304']);
+    // 新建的房单独一组：比的是第一张表建好以后的样子（这一行的人数；楼层照这一行第一间 F301，前面已经改到合成九楼，所以楼层不算改）
+    expect(p.roomSettings!.filter((c) => c.fresh).map((c) => [c.code, c.field, c.before, c.after])).toEqual([
+      ['F304', '几人间', '4', '3'],
+      ['F304', '区域', '不分区域', '合成A区'],
+      ['F304', '不参加自动排房', '否', '是'],
+    ]);
+    expect(p.roomSettings!.some((c) => !c.fresh)).toBe(false);
+    const r = await apply(x, p);
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    const s4 = await space('F304');
+    expect(s4).toMatchObject({ capacity: 3, floorId: floor9, zoneId: zoneA });
+    expect(await excluded()).toContain(Number(s4.id));
+  });
+
   await step('文件里没有第二张表：单间设置一律不动', async () => {
     const { main } = await exportGrids();
     const before = await space('F301');

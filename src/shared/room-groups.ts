@@ -344,4 +344,6 @@ export interface RoomSettingChange {
   field: '显示名' | '几人间' | '楼层' | '区域' | '点单开关' | '不参加自动排房';
   before: string;
   after: string;
+  /** 这次第一张表新建、恢复的房：比的是建好以后的样子 */
+  fresh?: true;
 }

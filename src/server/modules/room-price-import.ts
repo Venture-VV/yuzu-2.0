@@ -42,7 +42,7 @@ import { parse } from '../lib/validate';
 import { buildWorkbook, type WbCell } from '../lib/xlsx';
 import { erpOpAbandoned } from './erp-ops';
 import { lockSettings } from '../lib/rule-settings';
-import { planRoomSettings, readRoomSettings, roomSettingsSheet, touchesAutoExcluded, writeRoomSettings, type MainRoom, type SettingsPlan } from './room-price-settings';
+import { planRoomSettings, readRoomSettings, roomSettingsSheet, touchesAutoExcluded, writeRoomSettings, type FreshRoom, type MainRoom, type SettingsPlan } from './room-price-settings';
 import { loadRoomPriceTable, recordRoomPriceChange, writePlanCols } from './room-price-table';
 import { busySpaceIds } from './room-types';
 import { lockLedger } from './spaces';
@@ -211,12 +211,16 @@ async function computePreview(deps: Deps, db: Db, f: { fileName: string; csv?: s
         for (const c of r.rooms) main.set(c, room);
         for (const n of r.namedRooms) if (codes[n.name]) main.set(codes[n.name]!, room);
       }
-    settingsPlan = await planRoomSettings(db, settings, {
-      table: state.table,
-      main,
-      renamed: new Map(d.renamedRooms.map((x) => [x.code, x.after])),
-      fresh: new Set(d.newRooms.map((x) => x.code)),
-    });
+    // 这次新建、恢复的房：建好以后的样子（与下面导入时 INSERT / 恢复的写法一致），第二张表的设置同一个事务里接着写
+    const fresh = new Map<string, FreshRoom>();
+    const renamed = new Map(d.renamedRooms.map((x) => [x.code, x.after]));
+    for (const nr of d.newRooms) {
+      const row = parsed.groups.find((g) => g.name === nr.group)?.rows.find((r) => r.name === nr.name);
+      const sp = state.spaces.get(nr.code);
+      fresh.set(nr.code, { spaceId: sp ? Number(sp.id) : null, displayName: nr.displayName ?? nr.code, capacity: row?.capacity ?? 1, floorId: placeOf(nr.group, nr.name) ?? f.floorId });
+      if (!sp && nr.displayName) renamed.set(nr.code, nr.displayName);
+    }
+    settingsPlan = await planRoomSettings(db, settings, { table: state.table, main, renamed, fresh });
     blocked.push(...settingsPlan.blocked);
   }
   const preview: Omit<RoomPriceImportPreview, 'digest'> = {

@@ -70,6 +70,15 @@ export interface MainRoom {
   capacity: number | null;
 }
 
+/** 这次第一张表新建、恢复的房：建好以后是什么样（恢复的有原来那一行的编号，新建的建好以后按房号找） */
+export interface FreshRoom {
+  spaceId: number | null;
+  displayName: string;
+  capacity: number;
+  /** 新建放哪一层；第一张表还要选楼层的为 null（那时整份已经拦下） */
+  floorId: number | null;
+}
+
 interface SpaceNow {
   id: number;
   code: string;
@@ -84,6 +93,7 @@ interface SpaceNow {
 
 /** 写一间房：照单间设置对话框的几格；excluded 为 null 不改 */
 export interface SettingsWrite {
+  /** 这次新建的房为 0：写的时候按房号找刚建好的那一间 */
   spaceId: number;
   code: string;
   displayName: string;
@@ -107,12 +117,12 @@ const outletText = (o: OrderSwitch[] | null) => (o === null ? '跟这一行' : o
 
 /**
  * 算第二张表要改什么（只读；导入在锁里用同一个函数重算）。
- * main：第一张表导入以后每个房号在哪一行；renamed：第一张表这次要改的显示名；fresh：这次新建、恢复的房
+ * main：第一张表导入以后每个房号在哪一行；renamed：第一张表这次给的显示名（改名的、新建带中文名的）；fresh：这次新建、恢复的房（建好以后的样子）
  */
 export async function planRoomSettings(
   db: Db,
   sheet: SettingsSheet,
-  ctx: { table: RoomPriceTableView; main: Map<string, MainRoom>; renamed: Map<string, string>; fresh: Set<string> },
+  ctx: { table: RoomPriceTableView; main: Map<string, MainRoom>; renamed: Map<string, string>; fresh: Map<string, FreshRoom> },
 ): Promise<SettingsPlan> {
   const plan: SettingsPlan = { changes: [], blocked: [], warns: [], writes: [] };
   const store = currentStoreId();
@@ -131,6 +141,14 @@ export async function planRoomSettings(
       : []
     ).map((s) => [s.code, s]),
   );
+  const restoredIds = [...ctx.fresh.values()].flatMap((x) => (x.spaceId === null ? [] : [x.spaceId]));
+  const restored = new Map(
+    (restoredIds.length
+      ? await db<SpaceNow[]>`
+          SELECT id, code, active, display_name, capacity, floor_id, zone_id, order_outlets, business_type FROM spaces WHERE store_id = ${store} AND id IN ${db(restoredIds)}`
+      : []
+    ).map((x) => [Number(x.id), x]),
+  );
   const excludedNow = new Set((await loadRoomCenterRules(db)).autoExcluded);
   const rowOutlets = new Map([...ctx.table.groups.flatMap((g) => g.rows), ...ctx.table.ungrouped].map((r) => [r.categoryId, r.more.orderOutlets]));
   const seen = new Map<string, number>();
@@ -147,9 +165,18 @@ export async function planRoomSettings(
       block(`${code} 不在第一张表的房号里：房间只在第一张表建、停，这一张只改已有房间的设置`);
       continue;
     }
-    const s = spaces.get(code);
-    if (!s || !s.active || ctx.fresh.has(code)) {
-      plan.warns.push({ row, level: 'warn', message: `「${ROOM_SETTINGS_SHEET}」第 ${row} 行 ${code} 是这次新建或恢复的房，单间设置这次先不改，导入以后再导一次或在价格表上点房号改` });
+    // 这次新建、恢复的房：照建好、恢复以后的样子比（同一个事务里建好就写）
+    const fresh = ctx.fresh.get(code);
+    let s: SpaceNow | undefined;
+    if (fresh) {
+      const was = fresh.spaceId === null ? undefined : restored.get(fresh.spaceId);
+      if (was) s = { ...was, active: true };
+      else if (fresh.floorId !== null)
+        s = { id: 0, code, active: true, displayName: fresh.displayName, capacity: fresh.capacity, floorId: fresh.floorId, zoneId: null, orderOutlets: null, businessType: '' };
+      else continue; // 第一张表还要选楼层：整份已经拦下
+    } else s = spaces.get(code);
+    if (!s?.active) {
+      block(`${code} 在台账里不在用，请先在第一张表把它写进某一行`);
       continue;
     }
     // 显示名：空着 = 用房号；第一张表也改了这间的显示名、两边不一样的要先改表
@@ -216,10 +243,10 @@ export async function planRoomSettings(
       block(`不参加自动排房要写「是」「否」或空着，现在是「${ex}」`);
       continue;
     }
-    const excludedBefore = excludedNow.has(Number(s.id));
+    const excludedBefore = s.id !== 0 && excludedNow.has(Number(s.id));
     const excluded = ex === '' ? null : ex === YES;
     const add = (field: RoomSettingChange['field'], before: string, after: string) => {
-      if (before !== after) plan.changes.push({ code, row, field, before, after });
+      if (before !== after) plan.changes.push({ code, row, field, before, after, ...(fresh ? { fresh: true as const } : {}) });
     };
     // 第一张表改了显示名的，那一处已经列在「改了哪些格子」里，这里不重复
     if (mainName === undefined) add('显示名', s.displayName, name);
@@ -237,8 +264,11 @@ export async function planRoomSettings(
     if (spaceChanged || (excluded !== null && excluded !== excludedBefore))
       plan.writes.push({ spaceId: Number(s.id), code, displayName: mainName === undefined ? name : mainName || code, capacity, floorId, zoneId, orderOutlets, spaceChanged, excluded });
   }
-  const excludedAfter = new Set(excludedNow);
-  for (const w of plan.writes) if (w.excluded !== null) w.excluded ? excludedAfter.add(w.spaceId) : excludedAfter.delete(w.spaceId);
+  const excludedAfter = new Set<number | string>(excludedNow);
+  for (const w of plan.writes) {
+    if (w.excluded === true) excludedAfter.add(w.spaceId || `new:${w.code}`);
+    else if (w.excluded === false) excludedAfter.delete(w.spaceId);
+  }
   if (excludedAfter.size > MAX_AUTO_EXCLUDED && excludedAfter.size > excludedNow.size)
     plan.blocked.push({ code: '', row: 0, reason: `「${ROOM_SETTINGS_SHEET}」：不参加自动排房的房间最多 ${MAX_AUTO_EXCLUDED} 间，这样写有 ${excludedAfter.size} 间` });
   return plan;
@@ -250,6 +280,13 @@ export const touchesAutoExcluded = (sheet: SettingsSheet | null) => !!sheet?.row
 /** 照算好的写（导入的事务里、空间行与规则锁都已锁住、刚重算过） */
 export async function writeRoomSettings(tx: Tx, plan: SettingsPlan, ctx: OpContext, note: string): Promise<void> {
   const at = ctx.at ?? new Date();
+  // 这次新建的房：第一张表刚在同一个事务里建好，按房号找那一间
+  for (const w of plan.writes.filter((x) => x.spaceId === 0)) {
+    const [row] = await tx<{ id: number }[]>`
+      SELECT id FROM spaces WHERE store_id = ${currentStoreId()} AND code = ${w.code} AND active AND deleted_at IS NULL ORDER BY id DESC LIMIT 1`;
+    if (!row) throw new Error(`单间设置：刚建的 ${w.code} 没找到`);
+    w.spaceId = Number(row.id);
+  }
   for (const w of plan.writes.filter((x) => x.spaceChanged))
     await tx`
       UPDATE spaces SET display_name = ${w.displayName}, capacity = ${w.capacity}, floor_id = ${w.floorId}, zone_id = ${w.zoneId},
@@ -259,7 +296,10 @@ export async function writeRoomSettings(tx: Tx, plan: SettingsPlan, ctx: OpConte
   if (flips.length) {
     const before = await loadStoredRoomCenterRules(tx);
     const set = new Set(before.autoExcluded);
-    for (const w of flips) w.excluded ? set.add(w.spaceId) : set.delete(w.spaceId);
+    for (const w of flips) {
+      if (w.excluded) set.add(w.spaceId);
+      else set.delete(w.spaceId);
+    }
     const next = [...set].sort((a, b) => a - b);
     if (JSON.stringify(next) !== JSON.stringify([...before.autoExcluded].sort((a, b) => a - b))) {
       const after = normalizeRoomCenterRules({ ...before, autoExcluded: next });
