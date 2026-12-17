@@ -145,10 +145,24 @@ export interface CouponLine {
 
 export type CouponEvaluation = { usable: true; amount: number; lineIds: number[]; base: number } | { usable: false; reason: string; base: number };
 
+/**
+ * 限「客房」的券碰到按价格表收的房费（5e-1，部门是营业额项，不再是「客房」）怎么算——待店主定（问题 C，主线协调会话在问）：
+ *   · false（现在，做法 a）：照部门走，限「客房」的券只抵部门是「客房」的房费；
+ *   · true（做法 b，推荐）：限「客房」的券照旧抵全部房费（按价格表收的也算），新券另选各房间类型的部门。
+ * 只改这一处（couponCategoryMatches 用它）
+ */
+export const ROOM_COUPON_COVERS_PRICED_ROOMS = false;
+
+/** 限部门的券认不认这一行：部门对上；房费另见 ROOM_COUPON_COVERS_PRICED_ROOMS。券的部门判断只在这里 */
+export function couponCategoryMatches(categories: readonly string[], l: Pick<CouponLine, 'category' | 'roomGroup'>): boolean {
+  if (categories.includes(l.category)) return true;
+  return ROOM_COUPON_COVERS_PRICED_ROOMS && !!l.roomGroup && categories.includes('客房');
+}
+
 const inScope = (t: CouponTerms, l: CouponLine) =>
   // 点钟券（8.1.40）：只认客人点名的技师项目
   (!t.designatedOnly || l.callType === 'designated') &&
-  (t.scope === 'all' || (t.scope === 'categories' ? t.scopeCategories.includes(l.category) : l.itemId !== null && t.scopeItems.includes(l.itemId)));
+  (t.scope === 'all' || (t.scope === 'categories' ? couponCategoryMatches(t.scopeCategories, l) : l.itemId !== null && t.scopeItems.includes(l.itemId)));
 
 /**
  * 这张券在这些明细上能抵多少（不找零）：

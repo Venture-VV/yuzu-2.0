@@ -259,3 +259,16 @@ export function feeSourceOf(categoryId: number | null, prices: ReadonlyMap<numbe
   const plan = plans.get(categoryId);
   return plan ? { kind: 'legacy', plan } : null;
 }
+
+/**
+ * 按价格表收的房费会记成哪几个部门（营业额项，没填用房间类型名，JG21）：券、赠送选「适用的部门」时列出来（5e-1）。只读。
+ * 券、赠送全公司一套，这里不按店过滤（各店的房间类型都列）
+ */
+export async function roomFeeDepartments(db: Db): Promise<string[]> {
+  const rows = await db<{ department: string }[]>`
+    SELECT DISTINCT left(coalesce(nullif(btrim(p.revenue_item), ''), g.name, c.name), 12) AS department
+    FROM room_category_fee_plans p JOIN room_categories c ON c.id = p.category_id LEFT JOIN room_groups g ON g.id = c.group_id AND g.deleted_at IS NULL
+    WHERE p.price_mode IS NOT NULL AND p.price_mode <> 'free' AND c.deleted_at IS NULL
+    ORDER BY 1`;
+  return rows.map((r) => r.department.trim());
+}
