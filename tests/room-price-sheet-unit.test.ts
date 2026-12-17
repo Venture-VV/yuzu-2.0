@@ -1,22 +1,31 @@
 // 店主 2026-12-15 第 2 批 2f（FJ25）：《房间与房价》的读法（@shared/room-price-sheet），不接数据库。
-//   · 表头认法：有「房型」「房间号」、没有房型台账的「房间备注」；别名照认；
+//   · 表头认法：有「房型」「房间号」、没有房型台账的「房间备注」；别名照认；房型台账、《房间列表》（第 4 批起不收）认出来写明改导这一张；
 //   · 一行一个房型：房间号区间展开、几人间补给没写的那几间、收费四列照新写法、种类板块写错的是那一行的问题；
 //   · 导出的两格（房间号、几人间）再读回来是同样的房号与几人间。
 
 import { describe, expect, it } from 'vitest';
 import { isRoomPriceHeader, parseDepartment, parseRoomKind, parseRoomPriceSheet, parseRoomSource, roomCellsOf } from '../src/shared/room-price-sheet';
-import { spaceImportKindOf } from '../src/shared/space-import';
+import { retiredImportOf, spaceImportKindOf } from '../src/shared/space-import';
 
 const HEADER = ['房型', '大类', '板块', '种类', '房间号', '几人间', '收费方式', '收费标准', '套餐', '能挂开瓶费', '备注'];
 const rowsOf = (lines: string[][]) => lines.map((cells, i) => ({ row: i + 2, cells }));
 
 describe('《房间与房价》的表头', () => {
-  it('有房型、房间号的是这张；房型台账、《房间列表》照旧认', () => {
+  it('有房型、房间号的是这张；房型台账、《房间列表》第 4 批（FJ25）起不收、认出来写明改导这一张', () => {
     expect(isRoomPriceHeader(HEADER)).toBe(true);
     expect(isRoomPriceHeader(['房型名称', '房号', '收费方式'])).toBe(true);
     expect(spaceImportKindOf(HEADER)).toBe('prices');
-    expect(spaceImportKindOf(['房型', '总数', '区域', '房间备注', '房间号'])).toBe('ledger');
-    expect(spaceImportKindOf(['房号', '房间类型', '消费分区', '可容纳人数'])).toBe('rooms');
+    expect(retiredImportOf(HEADER)).toBeNull();
+    // 拦的缺陷：去掉八列房型台账、《房间列表》以后，它们只报「认不出是哪一张表」，门店不知道改导哪一张
+    for (const [header, name] of [
+      [['房型', '总数', '区域', '房间备注', '房间号'], '房型台账'],
+      [['房型名称', '间数', '区域', '房间明细'], '房型台账'],
+      [['房型', '总数'], '房型台账'],
+      [['房号', '房间类型', '消费分区', '可容纳人数'], '房间列表'],
+    ] as const) {
+      expect(spaceImportKindOf(header), name).toBeNull();
+      expect(retiredImportOf(header), name).toMatchObject({ name, use: '房间与房价' });
+    }
     expect(isRoomPriceHeader(['房型', '总数'])).toBe(false);
   });
   it('种类、板块、几人间的写法', () => {

@@ -11,7 +11,7 @@ const HEADER = ['台位类型', '消费分区', '台位号', '收费方式', '�
 const rowsOf = (lines: string[][]) => lines.map((cells, i) => ({ row: i + 2, cells }));
 
 describe('《台位与价格》的表头', () => {
-  it('有台位类型、台位号的是这张；别的几张照旧认；《娱乐设备》认出来是不再收的', () => {
+  it('有台位类型、台位号的是这张；《房间与房价》照旧认；《娱乐设备》认出来是不再收的', () => {
     expect(isTablePriceHeader(HEADER)).toBe(true);
     expect(isTablePriceHeader(['台位种类', '分区', '台号', '计费方式'])).toBe(true);
     expect(spaceImportKindOf(HEADER)).toBe('tablePrices');
@@ -23,8 +23,8 @@ describe('《台位与价格》的表头', () => {
       expect(spaceImportKindOf(head)).toBeNull();
       expect(retiredImportOf(head)).toMatchObject({ name: '娱乐设备', use: '台位与价格' });
     }
-    // 《台位与价格》、房间那几张不是不再收的
-    for (const head of [HEADER, ['房型', '大类', '房间号'], ['房号', '房间类型', '消费分区', '可容纳人数']]) expect(retiredImportOf(head)).toBeNull();
+    // 《台位与价格》《房间与房价》不是不再收的（《房间列表》、房型台账 4b 起不收，在 room-price-sheet-unit.test.ts）
+    for (const head of [HEADER, ['房型', '大类', '房间号']]) expect(retiredImportOf(head)).toBeNull();
     expect(spaceImportKindOf(['房型', '大类', '房间号'])).toBe('prices');
     expect(isTablePriceHeader(['台位类型', '消费分区'])).toBe(false);
   });

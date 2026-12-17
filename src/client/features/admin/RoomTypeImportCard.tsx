@@ -1,5 +1,5 @@
-// 空间台账的新导入模版「房型台账」（店主 2026-12-07，docs/SPACES.md 第 13 节）：一行一个房型，房间备注里逐行写几人房与房号。
-// 下载模版 → 选文件 → 预览（每个房型的间数、区域 / 板块、房号清单、新 / 旧标记，逐行的问题）→ 选写入方式 → 写入；按新模版导出现有房型。
+// 「房间 → 导入导出」：《房间与房价》（一行一个房型，店主 2026-12-15 FJ25，第 2 批 2f）与《台位与价格》（2g）。原来「房型台账」那一套的做法照旧
+// （店主 2026-12-07，docs/SPACES.md 第 13 节）：导出 → 改好 → 选文件 → 预览（每个房型的间数、种类 / 大类 / 板块、房号清单、新 / 旧标记，逐行的问题）→ 选写入方式 → 写入。
 //   · 覆盖房型：一样的不动、有变化的更新、没有的新建，写明「更新 N / 新建 M / 未变 K」；
 //   · 以新表为准（表里没有的删掉；原名「只用导入的房型」「更替所有房型」）：二次确认「将删除现有全部 N 个房型 / M 个房间，替换为导入的 X 个房型」，
 //     下面写明表里没有、会删掉的几个房型几间；有人用着的房间拦下、列出房型。2026-12-12 店主：原来只是停用、还留在停用列表里，改成直接删掉
@@ -10,20 +10,18 @@
 // 2026-12-08 店主（第二次）：预览里有问题时「写入」也一直显示，按钮旁写明为什么不能点；有问题的行在自己下面列出问题、不给勾创建；
 //   「覆盖房型」可以勾「跳过有问题的行」先写其余的（服务端 skipInvalid；表头缺列这类整份的问题、「以新表为准」照旧要整份没有问题）。
 // 写入带操作编号：先存本机再发，结果不明时在页面上方查回、按原内容重新提交或作废（与空间清单导入同一套）。
-// 2026-12-13 店主：一个入口认几张表（TZ3–TZ13，docs/SPACES.md 第 14 节）——「下载模版」是《房间列表导入模板》；
-//   预览按表头认出是哪一张：《房间列表》与八列房型台账走下面这一套（《房间列表》多一块，客房那几间导入以后建客房房间），
-//   《台位与价格》见 SpaceImportOthers.tsx。
-// 2026-12-15 店主（FJ25，第 4 批 4a）：《娱乐设备》不收了——选了它的，预览时写明改导《台位与价格》、给个导出的按钮。
+// 2026-12-13 店主：一个入口认几张表（TZ3–TZ13，docs/SPACES.md 第 14 节）：预览按表头认出是哪一张，《房间与房价》走下面这一套
+//   （客房那一类的行导入以后对上客房房型、建客房房间），《台位与价格》见 SpaceImportOthers.tsx。
+// 2026-12-15 店主（FJ25，第 4 批）：旧模版不收了——《娱乐设备》（4a）、《房间列表》与八列的房型台账（4b）：选了的，预览时写明改导哪一张、
+//   给个导出它的按钮；「下载模版」「导出现有房型」去掉。
 // 2026-12-13 店主（第三次，TZ16）：《桌台列表》不在这里导——「餐饮 → 桌台」的「批量导入」本来就有；选了它的，预览时写明去那里导、给个链接。
-// 2026-12-13 店主（第二次，TZ15）：《房间列表》多的那一块原来问「楼层与区域」，店主说「这里手动分区对应的应该指的是前端这里的区域」——
-//   改成每个房型放进房态页哪个页签（大类：SPA区、按摩区、足浴区……），认出来的照认、认不出来的先单独一个页签，都可以改（SpaceImportTabs.tsx）。
 
 import { useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CircleCheck, Download, FileSearch, FileUp } from 'lucide-react';
 import { ADMIN_SECTIONS } from '@shared/admin';
-import { SPACE_TEMPLATE_FILES, type HotelImportResult, type RoomTabOption, type SpaceImportPreview, type SpaceImportResult, type SpaceTabGroup } from '@shared/space-import';
+import type { HotelImportResult, SpaceImportPreview, SpaceImportResult } from '@shared/space-import';
 import {
   ROOM_TYPE_MODE_HINTS,
   ROOM_TYPE_MODE_LABELS,
@@ -44,7 +42,6 @@ import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, ConfirmCheck, Notice, SectionTitle, Segmented, Skeleton } from '../../components/ui';
 import { useInvalidateSpaces } from '../spaces/queries';
 import { DeviceListPreview } from './SpaceImportOthers';
-import { SpaceImportTabs, missingTabs, tabChoicesOf, type TabPicks } from './SpaceImportTabs';
 import { ROOM_PRICE_FILE } from '@shared/room-price-sheet';
 import { TABLE_PRICE_FILE } from '@shared/table-price-sheet';
 import { ROOM_SOURCE_LABELS } from '@shared/room-center';
@@ -64,19 +61,14 @@ function RoomTypeRowView({ row, issues, confirmed, onConfirm }: { row: RoomTypeP
         {row.isNew ? <Badge tone="pine">新</Badge> : <Badge>旧</Badge>}
         <Badge tone={CHANGE_TONE[row.change]}>{CHANGE_LABEL[row.change]}</Badge>
         <span className="num">{row.total} 间</span>
-        {row.price ? (
+        {row.price && (
           // 《房间与房价》（2f）：种类、大类、板块（空着的不改）
           <span className="text-ink-2" data-testid={`room-type-row-kind-${row.name}`}>
             {row.price.source ? ROOM_SOURCE_LABELS[row.price.source] : '种类不改'}
             {row.price.group !== undefined && ` · 大类 ${row.price.group || '（自己一个）'}`}
             {row.price.department && ` · ${DEPARTMENT_NAMES[row.price.department]}`}
           </span>
-        ) : (
-          <span className="text-ink-2">
-            区域 {row.area || '—'} · 板块 {row.module}
-          </span>
         )}
-        {row.feeRef && <span className="text-ink-2">收费 {row.feeRef}</span>}
         {row.feeText && (
           <span className="text-ink" data-testid={`room-type-row-fee-${row.name}`}>
             房费 {row.feeText}
@@ -84,13 +76,7 @@ function RoomTypeRowView({ row, issues, confirmed, onConfirm }: { row: RoomTypeP
         )}
         {row.changes.length > 0 && <span className="text-[12px] text-ink-3">改：{row.changes.join('、')}</span>}
       </div>
-      {(row.feeNote || row.otherNote) && (
-        <p className="whitespace-pre-line text-[12.5px] text-ink-3">
-          {row.feeNote}
-          {row.feeNote && row.otherNote ? '\n' : ''}
-          {row.otherNote}
-        </p>
-      )}
+      {row.otherNote && <p className="whitespace-pre-line text-[12.5px] text-ink-3">{row.otherNote}</p>}
       <div className="space-y-1">
         {row.groups.map((g, i) => (
           <div key={i} className="flex flex-wrap items-center gap-1.5 text-[12.5px]">
@@ -139,21 +125,15 @@ export function RoomTypeImportCard() {
   const history = useQuery({ queryKey: importsKey, queryFn: () => api.get<RoomTypeImportRecord[]>('/api/admin/spaces/room-types/imports') });
   const [file, setFile] = useState<LoadedTable | null>(null);
   const [preview, setPreview] = useState<RoomTypePreview | null>(null);
-  /** 《房间列表》每个房型放进哪个页签、房态页现在的页签与提醒（八列房型台账没有） */
-  const [tabs, setTabs] = useState<SpaceTabGroup[]>([]);
-  const [tabOptions, setTabOptions] = useState<RoomTabOption[]>([]);
+  /** 《房间与房价》预览的提醒 */
   const [notices, setNotices] = useState<string[]>([]);
-  const [picks, setPicks] = useState<TabPicks>({});
-  const [isList, setIsList] = useState(false);
-  /** 选的是《房间与房价》（2f） */
-  const [isPrices, setIsPrices] = useState(false);
   /** 《台位与价格》的预览 */
   const [other, setOther] = useState<Extract<SpaceImportPreview, { kind: 'tablePrices' }> | null>(null);
   /** 选的是《桌台列表》：不在这里导，写明去「餐饮 → 桌台」（TZ16） */
   const [tablesElsewhere, setTablesElsewhere] = useState<string | null>(null);
-  /** 选的是不再收的《娱乐设备》（FJ25）：写明改导《台位与价格》 */
-  const [retired, setRetired] = useState<string | null>(null);
-  /** 上一次《房间列表》导入里客房那一步（建的客房房间、没建成的原因） */
+  /** 选的是不再收的旧模版（FJ25）：写明改导哪一张（《房间与房价》或《台位与价格》），给个导出它的按钮 */
+  const [retired, setRetired] = useState<{ message: string; rooms: boolean } | null>(null);
+  /** 上一次《房间与房价》导入里客房那一步（建的客房房间、没建成的原因） */
   const [hotel, setHotel] = useState<HotelImportResult | null>(null);
   const [mode, setMode] = useState<RoomTypeMode>('overlay');
   const [confirmNew, setConfirmNew] = useState<Set<string>>(new Set());
@@ -168,12 +148,7 @@ export function RoomTypeImportCard() {
     selection.current += 1;
     setFile(null);
     setPreview(null);
-    setTabs([]);
-    setTabOptions([]);
     setNotices([]);
-    setPicks({});
-    setIsList(false);
-    setIsPrices(false);
     setOther(null);
     setTablesElsewhere(null);
     setRetired(null);
@@ -216,20 +191,15 @@ export function RoomTypeImportCard() {
         } else {
           setOther(null);
           setPreview(result.rooms);
-          setIsList(result.kind === 'rooms');
-          setIsPrices(result.kind === 'prices');
-          setTabs(result.kind === 'rooms' ? result.tabs : []);
-          setTabOptions(result.kind === 'rooms' ? result.tabOptions : []);
-          setNotices(result.kind === 'rooms' || result.kind === 'prices' ? result.notices : []);
+          setNotices(result.notices);
         }
-        setPicks({});
         setConfirmNew(new Set());
         setSkipInvalid(false);
       }
     } catch (e) {
       if (selection.current !== ticket) return;
       if (e instanceof ApiError && e.code === 'IMPORT_KIND_TABLES') setTablesElsewhere(e.message);
-      else if (e instanceof ApiError && e.code === 'IMPORT_KIND_RETIRED') setRetired(e.message);
+      else if (e instanceof ApiError && e.code === 'IMPORT_KIND_RETIRED') setRetired({ message: e.message, rooms: e.details?.use === '房间与房价' });
       else setError(errorMessage(e));
     } finally {
       setBusy(null);
@@ -251,14 +221,11 @@ export function RoomTypeImportCard() {
       return next;
     });
   const kept = validRows.filter((r) => !r.isNew || confirmNew.has(r.name));
-  /** 这个房型这次写不写（页签只给要写的那几个选） */
-  const written = (type: string) => kept.some((r) => r.name === type);
-  const tabsMissing = missingTabs(tabs, picks, tabOptions, written);
   const replace = preview?.replace;
   const blocked = mode === 'replace' && !!replace?.blockers.length;
   const hasIssues = !!preview && preview.issues.length > 0;
   const issuesBlock = hasIssues && (fileIssues.length > 0 || mode === 'replace' || !skipInvalid);
-  const canApply = !!preview && !issuesBlock && kept.length > 0 && pending.length === 0 && !blocked && tabsMissing.length === 0;
+  const canApply = !!preview && !issuesBlock && kept.length > 0 && pending.length === 0 && !blocked;
   /** 写入按钮为什么不能点：写在按钮旁边（原来有问题时整块写入不显示，勾了新房型找不到保存，店主 2026-12-08） */
   const whyNot = !preview
     ? ''
@@ -272,13 +239,11 @@ export function RoomTypeImportCard() {
             ? newRows.length > 0
               ? '还没勾选要创建的新房型：至少勾一个才能写入'
               : '没有能写入的行'
-            : tabsMissing.length > 0
-              ? `新建页签的名字没填：${tabsMissing.map((g) => g.type).join('、')}`
-              : pending.length > 0
-                ? '上一次导入结果待确认：先在页面上方处理'
-                : blocked
-                  ? '有人用着的房间不能删，先处理再导入'
-                  : '';
+            : pending.length > 0
+              ? '上一次导入结果待确认：先在页面上方处理'
+              : blocked
+                ? '有人用着的房间不能删，先处理再导入'
+                : '';
 
   const apply = async () => {
     if (!file || !preview) return;
@@ -299,13 +264,11 @@ export function RoomTypeImportCard() {
           confirmNew: [...confirmNew],
           skipInvalid: mode === 'overlay' && hasIssues && skipInvalid,
           replaceCount: mode === 'replace' ? { types: preview.replace.types, rooms: preview.replace.rooms } : null,
-          // 《房间列表》每个房型放进房态页哪个页签（八列房型台账没有这一项，不带）
-          ...(isList ? { tabs: tabChoicesOf(tabs, picks, tabOptions, written) } : {}),
           clientKey,
           // 提交时的门店：切了店再重提的服务端拒绝（STORE_MISMATCH），不写进另一家店
           storeId: session.store.id,
         },
-        summary: `${isPrices ? '房间与房价' : isList ? '房间列表' : '房型台账'} · ${ROOM_TYPE_MODE_LABELS[mode]} · ${file.fileName} · ${kept.length} 个房型`,
+        summary: `房间与房价 · ${ROOM_TYPE_MODE_LABELS[mode]} · ${file.fileName} · ${kept.length} 个房型`,
         staffName: session.staff.displayName,
       });
       await Promise.all([invalidateSpaces(), qc.invalidateQueries({ queryKey: importsKey }), qc.invalidateQueries({ queryKey: ['room-center'] })]);
@@ -348,19 +311,9 @@ export function RoomTypeImportCard() {
               导出《台位与价格》
             </Button>
           </a>
-          <a href="/api/admin/spaces/room-types/template" download={SPACE_TEMPLATE_FILES.rooms} data-testid="room-type-template">
-            <Button size="sm" variant="ghost" icon={<Download className="size-4" />}>
-              下载模版
-            </Button>
-          </a>
-          <a href="/api/admin/spaces/room-types/export" download data-testid="room-type-export">
-            <Button size="sm" variant="ghost" icon={<Download className="size-4" />}>
-              导出现有房型
-            </Button>
-          </a>
         </div>
         <p className="text-[12.5px] text-ink-3">
-          按表头认：《房间与房价》一行一个房型（房型、大类、板块、种类、房间号、几人间、收费四列、备注），《台位与价格》一种台位在一个消费分区一行（台位号、收费方式、收费标准、收费项目、开台费），导出那一份改好再导回来，没改的不动（新台位照写的台位号建）；《房间列表》（「下载模版」就是这张）建房间，「导出现有房型」那份也认；红色表头必填，灰色选填。《娱乐设备》不收了，台位改导《台位与价格》。桌台在
+          按表头认：《房间与房价》一行一个房型（房型、大类、板块、种类、房间号、几人间、收费四列、备注），《台位与价格》一种台位在一个消费分区一行（台位号、收费方式、收费标准、收费项目、开台费），导出那一份改好再导回来，没改的不动；新房间、新台位照写的号建（房间的楼层按房号认，名称、区域在空间台账里改）。《房间列表》、八列的房型台账、《娱乐设备》不收了。桌台在
           <Link className="mx-1 text-pine underline" to={`${ADMIN_SECTIONS.dining.path}/tables`} data-testid="space-import-tables-link">
             餐饮 → 桌台
           </Link>
@@ -401,11 +354,17 @@ export function RoomTypeImportCard() {
         {retired && (
           <Notice
             tone="info"
-            title={retired}
+            title={retired.message}
             action={
-              <a href="/api/admin/table-prices/sheet" download={TABLE_PRICE_FILE} className="font-semibold text-pine underline" data-testid="space-import-retired-go">
-                导出《台位与价格》
-              </a>
+              retired.rooms ? (
+                <a href="/api/admin/room-categories/price-sheet" download={ROOM_PRICE_FILE} className="font-semibold text-pine underline" data-testid="space-import-retired-go">
+                  导出《房间与房价》
+                </a>
+              ) : (
+                <a href="/api/admin/table-prices/sheet" download={TABLE_PRICE_FILE} className="font-semibold text-pine underline" data-testid="space-import-retired-go">
+                  导出《台位与价格》
+                </a>
+              )
             }
             data-testid="space-import-retired"
           />
@@ -536,8 +495,6 @@ export function RoomTypeImportCard() {
                   </div>
                 </div>
               )}
-
-              <SpaceImportTabs groups={tabs} options={tabOptions} picks={picks} onChange={setPicks} written={written} disabled={busy !== null} />
 
               {mode === 'overlay' ? (
                 <p className="text-[13px]" data-testid="room-type-overlay-summary">

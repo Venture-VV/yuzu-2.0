@@ -189,14 +189,15 @@ test.describe('空间台账（店主 2026-12-14 瘦身后）', () => {
 
   test('导入：没有旧模版了；写入时结果不明（响应丢了）→ 页面上方查回、按原内容重新提交，只写一次', async ({ page }) => {
     const s = String(Date.now()).slice(-5);
-    const name = `E2E台账${s.slice(-3)}`;
+    // 房型名带「按摩」：新房间的业态照房型名推（第 4 批起房间只从《房间与房价》导，FJ25）
+    const name = `E2E按摩${s.slice(-3)}`;
     const code = `Q3${s}`;
     await login(page, 'linlan');
     try {
       await page.goto('/admin/rooms/import');
       await expect(page.getByTestId('room-type-import')).toBeVisible();
       await expect(page.getByTestId('space-import-legacy')).toHaveCount(0);
-      const csv = ['房型,总数,收费参考,费用备注,区域,CRM模块,房间备注', `${name},1间,99/H,,SPA,房态中心,"单人间：${code}（1间）"`].join('\r\n');
+      const csv = ['房型,房间号,几人间', `${name},${code},单人间`].join('\r\n');
       await page.getByTestId('room-type-file').setInputFiles({ name: `e2e-spaces-${s}.csv`, mimeType: 'text/csv', buffer: Buffer.from(`﻿${csv}`, 'utf8') });
       await page.getByTestId('room-type-preview').click();
       await page.getByTestId(`room-type-confirm-${name}`).getByText('该房型系统中不存在，是否确定创建？').click();

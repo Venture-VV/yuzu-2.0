@@ -1,4 +1,4 @@
-// 空间台账「删除」（店主 2026-12-12，docs/CRM_ROOM_FLOW.md 第 46 节）：停用的空间、停用的房型多选删除；房型台账导入「以新表为准」直接删。
+// 空间台账「删除」（店主 2026-12-12，docs/CRM_ROOM_FLOW.md 第 46 节）：停用的空间、停用的房型多选删除；《房间与房价》导入「以新表为准」直接删。
 // 拦这几样：在用的被删掉、刚被改过的（版本号对不上）被删掉、挂着客房房间或里面有人用着的被删掉、原样重提报错、
 // 删掉的还出现在台账与房型后台里、删掉的房型占着名字挡住新房型、删掉的房间导入同号时另建一间（编码撞号）。
 // 房间号、房型名是合成的。
@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { test } from './steps';
 import type { RoomCategoriesAdmin } from '../src/shared/room-center';
 import type { RoomTypeImportRecord, RoomTypePreview } from '../src/shared/room-types';
+import type { SpaceImportPreview } from '../src/shared/space-import';
 import type { SpaceLedger } from '../src/shared/spaces';
 import { api, setup, type TestContext } from './helpers';
 
@@ -47,8 +48,13 @@ const categoryRow = async (id: number) =>
   (await ctx.sql<{ version: number; active: boolean; deleted: boolean }[]>`SELECT version, active, deleted_at IS NOT NULL AS deleted FROM room_categories WHERE id = ${id}`)[0]!;
 const deleteCategories = (categories: { id: number; version: number }[]) => api<RoomCategoriesAdmin>(ctx.app, ctx.owner, 'POST', '/api/admin/room-categories/delete', { categories });
 
-const TPL_CSV = (rows: string[]) => ['房型,总数,收费参考,费用备注,区域,CRM模块,房间备注,其他备注', ...rows].join('\r\n');
-const preview = (csv: string) => api<RoomTypePreview>(ctx.app, ctx.owner, 'POST', '/api/admin/spaces/room-types/preview', { fileName: 'del.csv', csv });
+/** 《房间与房价》（第 4 批 FJ25 起房型与房间只从它导） */
+const TPL_CSV = (rows: string[]) => ['房型,种类,房间号,几人间', ...rows].join('\r\n');
+const preview = async (csv: string) => {
+  const r = await api<SpaceImportPreview>(ctx.app, ctx.owner, 'POST', '/api/admin/spaces/import/preview', { fileName: 'del.csv', csv });
+  expect(r.status, JSON.stringify(r.body)).toBe(200);
+  return { body: (r.body as Extract<SpaceImportPreview, { kind: 'prices' }>).rooms as RoomTypePreview };
+};
 const write = (csv: string, body: Record<string, unknown> = {}) =>
   api<{ import: RoomTypeImportRecord; replayed: boolean }>(ctx.app, ctx.owner, 'POST', '/api/admin/spaces/room-types/imports', {
     fileName: 'del.csv',
@@ -119,10 +125,10 @@ test('停用的空间多选删除', async ({ step }) => {
     const ok = await deleteSpaces(await pick('D311'));
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
   });
-  await step('删掉的房间：房型台账导入写到同一个房号时按原来那间恢复（不另建、删除标记清掉）', async () => {
+  await step('删掉的房间：导入写到同一个房号时按原来那间恢复（不另建、删除标记清掉）', async () => {
     expect((await rowOf('D302')).deleted).toBe(true);
     const before = (await rowOf('D302')).id;
-    const csv = TPL_CSV(['删测恢复房,1间,99/H,,SPA,房态中心,"单人间：D302（1间）",']);
+    const csv = TPL_CSV(['删测恢复房,技师服务,D302,单人间']);
     const p = (await preview(csv)).body;
     expect(p.rows[0]!.rooms[0]).toMatchObject({ code: 'D302', state: 'inactive' });
     const w = await write(csv, { confirmNew: ['删测恢复房'] });
@@ -162,7 +168,7 @@ describe('停用的房型多选删除', () => {
     expect(put.status).toBe(404);
 
     // 导入写到这个名字：算新房型（删掉的不恢复）
-    const p = (await preview(TPL_CSV(['删测房型甲,1间,99/H,,SPA,房态中心,"单人间：D321（1间）",']))).body;
+    const p = (await preview(TPL_CSV(['删测房型甲,技师服务,D321,单人间']))).body;
     expect(p.rows[0]).toMatchObject({ name: '删测房型甲', isNew: true });
 
     // 同名的新房型照样能建
@@ -172,12 +178,12 @@ describe('停用的房型多选删除', () => {
   });
 });
 
-describe('房型台账导入「以新表为准」', () => {
+describe('《房间与房价》导入「以新表为准」', () => {
   it('文件里没有的房型与房间直接删掉（店主 2026-12-12）：房型后台、台账、停用列表都不再列', async () => {
     await category('删测房型丙', true);
     const [cat] = await ctx.sql<{ id: number }[]>`SELECT id FROM room_categories WHERE name = '删测房型丙'`;
     await ctx.sql`UPDATE spaces SET room_category_id = ${cat!.id}, active = true WHERE code = 'D303'`;
-    const csv = TPL_CSV(['删测恢复房,1间,99/H,,SPA,房态中心,"单人间：D302（1间）",']);
+    const csv = TPL_CSV(['删测恢复房,技师服务,D302,单人间']);
     const p = (await preview(csv)).body;
     expect(p.replace.removeTypes).toContain('删测房型丙');
     expect(p.replace.blockers).toEqual([]);
