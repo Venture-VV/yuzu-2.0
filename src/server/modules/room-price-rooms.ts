@@ -10,7 +10,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { ORDER_SWITCHES, type OrderSwitch } from '@shared/room-orders';
 import { expandRoomList } from '@shared/room-types';
-import { MAX_ROOM_DISPLAY_NAME, type RoomCellPlan } from '@shared/room-groups';
+import { MAX_ROOM_DISPLAY_NAME, priceRowOfSpace, type RoomCellPlan } from '@shared/room-groups';
 import { MAX_BUSINESS_TYPE, SPACE_CODE_RE } from '@shared/spaces';
 import { guardAny } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
@@ -53,7 +53,7 @@ const CellApplyInput = CellInput.extend({
 /** 一个房型（这一行）现在有哪几间：按房号直接指定的，加上按业态归进来的（照房态页的归法） */
 async function rowRoomIds(db: Db, categoryId: number): Promise<Set<number>> {
   const admin = await roomCategoriesAdmin(db);
-  return new Set(admin.spaces.filter((s) => s.categoryId === categoryId).map((s) => s.spaceId));
+  return new Set(admin.spaces.filter((s) => priceRowOfSpace(s) === categoryId).map((s) => s.spaceId));
 }
 
 interface CellState {
@@ -88,7 +88,10 @@ async function planCell(deps: Deps, db: Db, categoryId: number, input: z.infer<t
   const otherOwner = new Map<number, string>();
   const admin = await roomCategoriesAdmin(db);
   const catName = new Map(admin.categories.map((c) => [c.id, c.name]));
-  for (const s of admin.spaces) if (s.categoryId !== null && s.categoryId !== categoryId) otherOwner.set(s.spaceId, catName.get(s.categoryId) ?? '');
+  for (const s of admin.spaces) {
+    const row = priceRowOfSpace(s);
+    if (row !== null && row !== categoryId) otherOwner.set(s.spaceId, catName.get(row) ?? '');
+  }
   for (const code of codes) {
     const s = spaces.get(code);
     if (!s) plan.create.push(code);

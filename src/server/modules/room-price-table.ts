@@ -14,6 +14,7 @@ import type { RoomSource } from '@shared/room-center';
 import { fullPricePlan, MAX_PLAN_HOURS, ROOM_PRICE_MODES, roomPricePlanProblem, samePricePlan, type RoomPricePlan, type RoomPricePlanFull } from '@shared/room-price-plan';
 import {
   boardTabOf,
+  priceRowOfSpace,
   DEFAULT_PRICE_MORE,
   defaultProductCategory,
   MAX_BATCH_ROWS,
@@ -148,7 +149,7 @@ export async function loadRoomPriceTable(deps: Deps): Promise<RoomPriceTableView
   const plans = new Map((await db<PlanCols[]>`SELECT ${selectPlanCols(db)} FROM room_category_fee_plans WHERE store_id = ${currentStoreId()}`).map((p) => [Number(p.categoryId), p]));
   const admin = await roomCategoriesAdmin(db);
   const legacy = new Map(admin.feePlans.map((p) => [p.categoryId, p]));
-  const spaces = admin.spaces.filter((s) => s.categoryId !== null);
+  const spaces = admin.spaces.map((s) => ({ ...s, categoryId: priceRowOfSpace(s) })).filter((s) => s.categoryId !== null);
   const ids = spaces.map((s) => s.spaceId);
   const busy = await busySpaceIds(db, deps, ids);
   const detail = new Map(

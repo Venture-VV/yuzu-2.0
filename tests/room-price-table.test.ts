@@ -307,3 +307,52 @@ describe('房号格子与单间设置（5d-2）', () => {
     expect([stale.status, code(stale)]).toEqual([409, 'SPACE_STALE']);
   });
 });
+
+describe('台位行（娱乐区的台球、斯诺克）', () => {
+  it('台位房态页不归房型，价格表上照直接指定的归到这一行；再改房号照旧对得上', async () => {
+    await ctx.sql`
+      INSERT INTO settings (key, value) VALUES ('usage_rules', ${ctx.sql.json({ businessTypes: ['台球'], leisureTypes: ['台球'] })})
+      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+    const [f] = await ctx.sql<{ id: number }[]>`INSERT INTO floors (code, name) VALUES ('L5', '合成五楼') RETURNING id`;
+    const g = await api<{ id: number }>(ctx.app, ctx.owner, 'POST', '/api/admin/room-price-table/groups', {
+      name: '娱乐区',
+      ...head,
+      department: 'leisure',
+      dispatchTechnician: false,
+      businessType: '台球',
+    });
+    const row = (
+      await api<{ id: number }>(ctx.app, ctx.owner, 'POST', '/api/admin/room-price-table/rows', {
+        groupId: g.body.id,
+        name: '台球',
+        capacity: 1,
+        remark: '',
+        plan: { mode: 'hourly', startPrice: 2900, startHours: 1, hourPrice: 2900 },
+      })
+    ).body.id;
+    const cell = async (rooms: string) => {
+      const p = (await api<RoomCellPlan>(ctx.app, ctx.owner, 'POST', `/api/admin/room-price-table/rows/${row}/rooms/preview`, { rooms, floorId: Number(f!.id) })).body;
+      return {
+        p,
+        r: await api<{ table: RoomPriceTableView }>(ctx.app, ctx.owner, 'PUT', `/api/admin/room-price-table/rows/${row}/rooms`, {
+          rooms,
+          floorId: Number(f!.id),
+          version: p.version,
+          expect: { create: p.create, restore: p.restore, move: p.move.map((m) => m.code), disable: p.disable },
+        }),
+      };
+    };
+    const first = await cell('TQ01、TQ02');
+    expect(first.r.status, JSON.stringify(first.r.body)).toBe(200);
+    const mine = first.r.body.table.groups.flatMap((x) => x.rows).find((x) => x.categoryId === row)!;
+    expect(mine.rooms.map((x) => x.code)).toEqual(['TQ01', 'TQ02']);
+    // 房态页上照旧不当房间：后台房型接口里这两间不归房型
+    const admin = (await api<RoomCategoriesAdmin>(ctx.app, ctx.owner, 'GET', '/api/admin/room-categories')).body;
+    expect(admin.spaces.filter((s) => ['TQ01', 'TQ02'].includes(s.code)).map((s) => [s.table, s.categoryId])).toEqual([
+      [true, null],
+      [true, null],
+    ]);
+    const again = (await api<RoomCellPlan>(ctx.app, ctx.owner, 'POST', `/api/admin/room-price-table/rows/${row}/rooms/preview`, { rooms: 'TQ01、TQ02、TQ03' })).body;
+    expect([again.keep, again.move, again.create]).toEqual([['TQ01', 'TQ02'], [], ['TQ03']]);
+  });
+});

@@ -172,6 +172,12 @@ export function defaultGroupHead(name: string, modes: readonly RoomPriceMode[] =
 }
 
 /** 房态上实际放的页签：没写的用组名 */
+/**
+ * 价格表上这间房归哪一行：照房态页的归法（按房号直接指定的在先，其次按业态）；台位（休闲娱乐页开台的）房态页不归房型，
+ * 价格表上按直接指定的归（娱乐区那一组的台球、斯诺克……，JG2）。都没有为 null
+ */
+export const priceRowOfSpace = (s: { categoryId: number | null; roomCategoryId: number | null; table: boolean }): number | null => s.categoryId ?? (s.table ? s.roomCategoryId : null);
+
 export const boardTabOf = (g: Pick<RoomGroupHead, 'name' | 'boardTab'>): string => g.boardTab || g.name;
 
 // ───────────────────────── 核对 ─────────────────────────
