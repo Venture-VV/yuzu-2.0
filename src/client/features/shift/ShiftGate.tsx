@@ -75,9 +75,18 @@ export function CrossDayShiftNotice({ className, slim }: { className?: string; s
     <div className={cn('rounded-md border border-yuzu-deep/25 bg-yuzu-tint text-[13px] text-ink', className)} data-testid="shift-cross-day" data-slim>
       <div className="flex min-h-9 items-center gap-2 pr-1 pl-3">
         <ClipboardCheck aria-hidden className="size-4 shrink-0 text-yuzu-deep" />
-        <button type="button" className="min-w-0 flex-1 truncate py-1.5 text-left font-semibold" aria-expanded={open} onClick={() => setOpen(!open)} data-testid="shift-cross-day-toggle">
-          {title}
-          <span className="ml-2 text-[12px] font-normal text-ink-3">{open ? '收起' : '详情'}</span>
+        {/* 窄屏（手机 360 宽）只截标题，「详情 / 收起」始终整个露在外面：以前截在同一段字里，被截掉、还算超出屏幕（#530） */}
+        <button
+          type="button"
+          className="flex min-w-0 flex-1 items-center gap-2 py-1.5 text-left font-semibold"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+          data-testid="shift-cross-day-toggle"
+        >
+          <span className="min-w-0 truncate">{title}</span>
+          <span className="shrink-0 text-[12px] font-normal text-ink-3" data-testid="shift-cross-day-more">
+            {open ? '收起' : '详情'}
+          </span>
         </button>
         <button
           type="button"

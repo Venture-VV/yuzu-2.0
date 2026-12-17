@@ -760,8 +760,19 @@ test.describe('前端线 · 收银台（新版）', () => {
     const cross = page.getByTestId('shift-cross-day');
     await expect(cross).toHaveAttribute('data-slim', 'true');
     await expect(cross).toContainText('这个班次从 1 月 1 日开到现在，请先交班');
+    // 窄到手机宽（360）：只截标题，「详情」整个看得见、在这一行里，不超出屏幕（#530：以前跟标题截在一起，被截掉、算超出屏幕）
+    const size = page.viewportSize()!;
+    await page.setViewportSize({ width: 360, height: 800 });
+    const more = page.getByTestId('shift-cross-day-more');
+    await expect(more).toHaveText('详情');
+    await expect(more).toBeInViewport({ ratio: 1 });
+    const [m, row] = await Promise.all([more.boundingBox(), page.getByTestId('shift-cross-day-toggle').boundingBox()]);
+    expect(m!.x + m!.width, '「详情」在这一行里').toBeLessThanOrEqual(row!.x + row!.width + 0.5);
+    expect(m!.x + m!.width, '「详情」不超出屏幕').toBeLessThanOrEqual(360);
+    await page.setViewportSize(size);
     await page.getByTestId('shift-cross-day-toggle').click();
     await expect(page.getByTestId('shift-cross-day-detail')).toContainText('E2E-跨日');
+    await expect(page.getByTestId('shift-cross-day-more')).toHaveText('收起');
     await page.getByTestId('shift-cross-day-close').click();
     await expect(cross).toHaveCount(0);
 
