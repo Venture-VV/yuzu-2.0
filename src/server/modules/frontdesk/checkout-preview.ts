@@ -340,7 +340,8 @@ export async function previewCheckout(
         return t ? [{ visitId: v.visitId, typeId: t.typeId, name: t.name, amount: t.amount }] : [];
       }),
     );
-    const storeCoupons = await memberCouponOptions(tx, memberIds, couponBase, date, couponMomentOf(date, at, deps.config.timezone));
+    // 5e-4a（JG52 待确认）：这次有一步「退房并结账」的，认客房房费的券带提醒（补的那笔不进券的抵扣）
+    const storeCoupons = await memberCouponOptions(tx, memberIds, couponBase, date, couponMomentOf(date, at, deps.config.timezone), oneStep.length > 0);
     // 次卡（v0.7.28）：与券同一套明细（已挂的明细 + 此刻的门票）
     const countCards = await countCardOptions(tx, memberIds, couponBase, date);
     // 会员折扣（v0.7.25）：按会员本人账单上的明细加上此刻的门票算，省得最多的在前（没选券、优惠时第一项要带上）

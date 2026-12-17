@@ -212,7 +212,13 @@ export function CashierDeskNotices({
                   noRoomRight
                 ),
               }))}
-            />
+            >
+              {rooms.some((r) => oneStep(r)) && (p.storeCoupons ?? []).some((c) => c.stayHint) && (
+                <p className="mt-1 text-[13px] font-semibold text-ember-deep" data-testid="checkout-room-coupon-hint">
+                  {(p.storeCoupons ?? []).find((c) => c.stayHint)!.stayHint}
+                </p>
+              )}
+            </NoticeList>
           )}
           {priced.length > 0 && (
             <NoticeList
