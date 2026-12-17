@@ -17,6 +17,7 @@ import { loadTechnicians } from './technicians';
 import { scheduleOn, type DaySchedule } from './technician-day';
 import { clockroomBoard, lockQueue, logEvent, offStatus, statusMap, writeStatus, type Status } from './clockroom';
 import { locateSignIn, locateSignOut } from './locations';
+import { whiteboardJudge } from './clockroom-board-extra';
 
 /** 手上还没结束的钟（在钟上的优先）：技师编号 → 钟单 */
 async function busyMap(db: Db) {
@@ -68,12 +69,13 @@ async function rollShifts(db: Db, today: string, mode: RollMode) {
 
 /** 今天的点到记录（新的在前）：按操作编号把钟房日志归成一次一次 */
 export async function rollRecords(db: Db, today: string): Promise<RollRecord[]> {
-  const rows = await db<{ roll: string; createdAt: string; staffName: string; techNo: string | null; name: string | null; detail: Record<string, unknown> }[]>`
-    SELECT e.detail->>'roll' AS roll, e.created_at, st.display_name AS staff_name, t.tech_no, t.name, e.detail
+  const rows = await db<{ roll: string; createdAt: string; staffName: string; technicianId: number | null; techNo: string | null; name: string | null; detail: Record<string, unknown> }[]>`
+    SELECT e.detail->>'roll' AS roll, e.created_at, st.display_name AS staff_name, e.technician_id, t.tech_no, t.name, e.detail
     FROM technician_events e JOIN staff st ON st.id = e.staff_id LEFT JOIN technicians t ON t.id = e.technician_id
     WHERE e.business_date = ${today} AND e.detail ? 'roll' AND coalesce(t.store_id, 1) = ${currentStoreId()}
     ORDER BY e.id`;
   const byRoll = new Map<string, RollRecord>();
+  const offLines = new Map<string, { technicianId: number; label: string }[]>();
   for (const r of rows) {
     const d = r.detail;
     const rec = byRoll.get(r.roll) ?? {
@@ -86,8 +88,17 @@ export async function rollRecords(db: Db, today: string): Promise<RollRecord[]> 
     };
     rec.lines.push({ techNo: r.techNo ?? '', name: r.name ?? '', mark: d.mark as RollMark, result: d.result as RollResult });
     byRoll.set(r.roll, rec);
+    // 下了牌的、留下加班的才看白板（在钟上的「下钟后下牌」不算）
+    if (rec.mode === 'off' && r.technicianId && (d.result === 'signed_out' || d.result === 'overtime')) {
+      offLines.set(r.roll, [...(offLines.get(r.roll) ?? []), { technicianId: r.technicianId, label: `${r.techNo ?? ''} 号 ${r.name ?? ''}`.trim() }]);
+    }
   }
-  return [...byRoll.values()].reverse();
+  const recs = [...byRoll.values()].reverse();
+  if (recs.some((r) => r.mode === 'off')) {
+    const white = await whiteboardJudge(db, today);
+    for (const rec of recs) if (rec.mode === 'off') rec.whiteboard = (offLines.get(rec.id) ?? []).filter((x) => white(x.technicianId, Date.parse(rec.at))).map((x) => x.label);
+  }
+  return recs;
 }
 
 export async function shiftRollView(deps: Deps, mode: RollMode): Promise<ShiftRollView> {

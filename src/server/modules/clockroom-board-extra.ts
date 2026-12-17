@@ -3,7 +3,7 @@
 // 只读、不加表、不取锁；不引钟房模块（钟房引它）。
 
 import type { AwaitingOrder, BoardRound, BoardTechnician, KindShortage, PendingLine } from '@shared/clockroom';
-import { boardTimesOf, lateMinutesOf, shortageByKind, type TechLookup, type TechLookupClock, type TechLookupDay } from '@shared/clockroom-board';
+import { boardTimesOf, lateMinutesOf, shortageByKind, WHITEBOARD_HOURS, type TechLookup, type TechLookupClock, type TechLookupDay } from '@shared/clockroom-board';
 import { minuteOfDay } from '@shared/business-date';
 import { shiftDate } from '@shared/labels';
 import { maskPhone } from '@shared/mask';
@@ -41,6 +41,22 @@ async function boardEvents(db: Db, from: string, to: string, technicianId: numbe
       AND t.store_id = ${currentStoreId()} ${technicianId === null ? db`` : db`AND e.technician_id = ${technicianId}`}
     ORDER BY e.created_at, e.id`;
   return rows.map((r) => ({ technicianId: r.technicianId, kind: r.kind, at: new Date(r.createdAt).getTime(), date: r.businessDate }));
+}
+
+/**
+ * 某天任一时刻谁在打白板（整班下班的记录用，docs/TECH_1216.md 第 3.5 节「进日报」）：到那一刻一轮没上、在牌上满几小时（JF6）。
+ * 按钟房日志与钟单当场算，不另存；返回判断函数，一天的几次整班下班共用一次查询
+ */
+export async function whiteboardJudge(db: Db, day: string, hours = WHITEBOARD_HOURS) {
+  const events = await boardEvents(db, day, day, null);
+  const started = await db<{ technicianId: number; startedAt: Date }[]>`
+    SELECT s.technician_id, s.started_at FROM technician_sessions s JOIN visits v ON v.id = s.visit_id
+    WHERE s.business_date = ${day} AND v.store_id = ${currentStoreId()} AND s.started_at IS NOT NULL AND ${counted(db)}`;
+  return (technicianId: number, at: number) => {
+    if (started.some((s) => s.technicianId === technicianId && new Date(s.startedAt).getTime() <= at)) return false;
+    const mine = events.filter((e) => e.technicianId === technicianId && e.at <= at);
+    return (boardTimesOf(mine, at).get(technicianId)?.onBoardMinutes ?? 0) >= hours * 60;
+  };
 }
 
 /** 房态先开房候排、还没派技师的客人（登记单开着、客人在店），候得久的在前 */

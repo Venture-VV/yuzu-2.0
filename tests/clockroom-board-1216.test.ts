@@ -168,3 +168,43 @@ test('只有「项目安排」或「泡池」的看板不带第 1 批加的客�
     }
   });
 });
+
+test('点到：整班下班的记录写出那一刻打白板的人（第 3.5 节「进日报」）', async ({ step }) => {
+  type Roll = { mode: string; lines: { techNo: string; result: string }[]; whiteboard?: string[] };
+  const today = ((await api(ctx.app, ctx.clerk, 'GET', '/api/clockroom')).body as { businessDate: string }).businessDate;
+  for (const no of ['31', '32']) {
+    const r = await api(ctx.app, ctx.owner, 'POST', '/api/admin/technicians', { techNo: no, name: `技师${no}`, gender: 'female', grade: 'professional', skills: ['足疗'], kind: '足浴' });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    tech[no] = r.body.technicians.find((t: { techNo: string }) => t.techNo === no).id;
+  }
+  const s = await api(ctx.app, ctx.owner, 'POST', '/api/technician-admin/shifts', { name: '中班', startMinute: 720, endMinute: 1260 });
+  expect(s.status, JSON.stringify(s.body)).toBe(200);
+  const shiftId = (s.body.shifts as { id: number; name: string }[]).find((x) => x.name === '中班')!.id;
+  const plan = await api(ctx.app, ctx.owner, 'PUT', `/api/technician-admin/schedule?from=${today}&days=1`, { cells: ['31', '32'].map((no) => ({ technicianId: tech[no], date: today, shiftId })) });
+  expect(plan.status, JSON.stringify(plan.body)).toBe(200);
+  const roll = (mode: 'on' | 'off', mark: string) =>
+    api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/shift-${mode}`, { clientKey: randomUUID(), shiftId, marks: ['31', '32'].map((no) => ({ technicianId: tech[no], mark })) });
+
+  await step('整班上班的记录不写白板', async () => {
+    const on = await roll('on', 'on');
+    expect(on.status, JSON.stringify(on.body)).toBe(200);
+    expect((on.body as Roll).whiteboard).toBeUndefined();
+  });
+  await step('31 号上牌满 4 小时一轮没做，整班下班时记成白板；32 号刚上牌不算', async () => {
+    // 合成数据：钟房日志只追加，给 31 号补一条 4 小时前的上牌（营业日不变），在牌上就从那时算起
+    await ctx.sql`
+      INSERT INTO technician_events (technician_id, kind, detail, business_date, staff_id, created_at)
+      SELECT technician_id, 'sign_in', '{}'::jsonb, business_date, staff_id, created_at - interval '4 hours'
+      FROM technician_events WHERE technician_id = ${tech['31']!} AND kind = 'sign_in' AND business_date = ${today} LIMIT 1`;
+    const off = await roll('off', 'off');
+    expect(off.status, JSON.stringify(off.body)).toBe(200);
+    expect((off.body as Roll).lines.map((l) => [l.techNo, l.result])).toEqual([
+      ['31', 'signed_out'],
+      ['32', 'signed_out'],
+    ]);
+    expect((off.body as Roll).whiteboard).toEqual(['31 号 技师31']);
+    // 点到页签再取一次（下了牌，看板上已经不是白板了，记录照那一刻算）
+    const view = (await api(ctx.app, ctx.clerk, 'GET', '/api/clockroom/shift-roll?mode=off')).body as { rolls: Roll[] };
+    expect(view.rolls.find((x) => x.mode === 'off')!.whiteboard).toEqual(['31 号 技师31']);
+  });
+});
