@@ -192,9 +192,12 @@ export async function applyRoomCell(deps: Deps, categoryId: number, raw: unknown
     }
     const idOf = (code: string) => Number(s.spaces.get(code)!.id);
     const restoreIds = p.restore.map(idOf);
-    if (restoreIds.length) await tx`UPDATE spaces SET active = true, room_category_id = ${categoryId}, version = version + 1, updated_at = now() WHERE id IN ${tx(restoreIds)}`;
+    // 恢复、移过来的照组头的业态（JG16：业态跟着房间类型走；组头没设的照旧）
+    const bt = s.businessType;
+    if (restoreIds.length)
+      await tx`UPDATE spaces SET active = true, room_category_id = ${categoryId}, business_type = ${bt || tx`business_type`}, version = version + 1, updated_at = now() WHERE id IN ${tx(restoreIds)}`;
     const moveIds = p.move.map((m) => idOf(m.code));
-    if (moveIds.length) await tx`UPDATE spaces SET room_category_id = ${categoryId}, version = version + 1, updated_at = now() WHERE id IN ${tx(moveIds)}`;
+    if (moveIds.length) await tx`UPDATE spaces SET room_category_id = ${categoryId}, business_type = ${bt || tx`business_type`}, version = version + 1, updated_at = now() WHERE id IN ${tx(moveIds)}`;
     const disableIds = p.disable.map(idOf);
     if (disableIds.length) await tx`UPDATE spaces SET active = false, version = version + 1, updated_at = now() WHERE id IN ${tx(disableIds)}`;
     await tx`UPDATE room_categories SET version = version + 1, updated_by = ${ctx.actor.id}, updated_at = now() WHERE id = ${categoryId}`;

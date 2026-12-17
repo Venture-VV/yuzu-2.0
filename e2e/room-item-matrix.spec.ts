@@ -77,9 +77,9 @@ test('项目与房间：设首选、不能做，保存；单个项目单独设�
     await expect(card.getByTestId('rim-save')).toBeDisabled();
     await cellA.selectOption('preferred');
     await cellB.selectOption('no');
-    await expect(card.getByTestId('rim-save')).toContainText('2 个房型');
+    await expect(card.getByTestId('rim-save')).toContainText('2 列');
     await card.getByTestId('rim-save').click();
-    await expect(page.getByText('项目与房间已保存（2 个房型）')).toBeVisible();
+    await expect(page.getByText('项目与房间已保存（2 列）')).toBeVisible();
     await expect(card.getByTestId('rim-save')).toBeDisabled();
     const saved = await call<RoomCategoriesAdmin>(page, 'get', '/api/admin/room-categories');
     expect(saved.itemPreferred[String(a.id)]).toContain(cat);

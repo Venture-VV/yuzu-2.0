@@ -9,7 +9,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { feePlanText, OPEN_ASKS, type RoomFeePlan } from '@shared/room-fees';
 import { ORDER_SWITCHES, type OrderSwitch } from '@shared/room-orders';
-import { DEPARTMENT_NAMES, type RoomDepartment } from '@shared/room-center-rules';
+import { DEPARTMENT_NAMES, normalizeRoomCenterRules, ROOM_CENTER_RULES_KEY, type RoomDepartment } from '@shared/room-center-rules';
 import type { RoomSource } from '@shared/room-center';
 import { fullPricePlan, MAX_PLAN_HOURS, ROOM_PRICE_MODES, roomPricePlanProblem, samePricePlan, type RoomPricePlan, type RoomPricePlanFull } from '@shared/room-price-plan';
 import {
@@ -49,9 +49,11 @@ import { currentStoreId } from '../lib/store-context';
 import { setTxTimeouts } from '../lib/tx';
 import { parse } from '../lib/validate';
 import { roomCategoriesAdmin } from './room-center';
-import { loadRoomCenterRules } from './room-center-fees';
+import { loadRoomCenterRules, loadStoredRoomCenterRules } from './room-center-fees';
+import { saveRuleSetting } from '../lib/rule-settings';
 import { busySpaceIds } from './room-types';
 import { lockCategories } from './table-types';
+import { lockLedger } from './spaces';
 
 // ───────────────────────── 读 ─────────────────────────
 
@@ -419,6 +421,28 @@ async function syncMembers(tx: Db, groupId: number, g: RoomGroupHead, by: OpCont
       AND (group_name IS DISTINCT FROM ${boardTabOf(g)} OR crm_module IS DISTINCT FROM ${g.department ? DEPARTMENT_NAMES[g.department] : ''})`;
 }
 
+/**
+ * 业态跟着房间类型走（JG16，第 7 节）：组头设了业态的，组里房型的在用房间都改成这个业态（钟房、预约、休闲娱乐、团购都按空间的业态认房）。
+ * 调用方已取台账咨询锁、房型咨询锁；这里按 id 升序锁住这些空间，有人在用的整笔拒绝（开着的单按业态结账，不中途换）
+ */
+async function syncGroupBusinessType(tx: Db, deps: Deps, groupId: number, businessType: string): Promise<number> {
+  if (!businessType) return 0;
+  const rows = await tx<{ id: number; code: string }[]>`
+    SELECT s.id, s.code FROM spaces s JOIN room_categories c ON c.id = s.room_category_id
+    WHERE c.group_id = ${groupId} AND c.deleted_at IS NULL AND s.active AND s.business_type IS DISTINCT FROM ${businessType}
+    ORDER BY s.id FOR UPDATE OF s`;
+  if (!rows.length) return 0;
+  const busy = await busySpaceIds(
+    tx,
+    deps,
+    rows.map((r) => Number(r.id)),
+  );
+  const inUse = rows.filter((r) => busy.has(Number(r.id))).map((r) => r.code);
+  if (inUse.length) throw conflict('ROOM_GROUP_IN_USE', `${inUse.join('、')} 有人在用，业态先不改：等这几间空了再改（开着的单照原来的业态结账）`, { rooms: inUse });
+  await tx`UPDATE spaces SET business_type = ${businessType}, version = version + 1, updated_at = now() WHERE id IN ${tx(rows.map((r) => Number(r.id)))}`;
+  return rows.length;
+}
+
 const dupName = (e: unknown) => (e as { code?: string })?.code === '23505';
 
 // ───────────────────────── 写：组头 ─────────────────────────
@@ -432,6 +456,8 @@ export async function saveRoomGroup(deps: Deps, id: number | null, raw: unknown,
   try {
     return await deps.sql.begin(async (tx) => {
       await setTxTimeouts(tx);
+      // 业态要带到组里的房间（JG16）：照「台账咨询锁 → 房型咨询锁 → 空间」的顺序
+      await lockLedger(tx);
       await lockCategories(tx);
       const at = ctx.at ?? new Date();
       if (id === null) {
@@ -458,6 +484,7 @@ export async function saveRoomGroup(deps: Deps, id: number | null, raw: unknown,
                sort_order = ${sortOrder ?? Number(cur.sortOrder)}, version = version + 1, updated_by = ${ctx.actor.id}, updated_at = ${at}
         WHERE id = ${id}`;
       await syncMembers(tx, id, head, ctx);
+      if (head.businessType !== cur.businessType) await syncGroupBusinessType(tx, deps, id, head.businessType);
       if (d.fields.length) {
         await recordRoomPriceChange(tx, { groupId: id, categoryId: null, action: 'edit', ...d }, ctx);
         await writeAudit(tx, {
@@ -812,6 +839,33 @@ export async function revertRoomPriceChange(deps: Deps, changeId: number, ctx: O
 
 const samePlanValue = (a: unknown, b: unknown) => (a && b ? samePricePlan(a as RoomPricePlan, b as RoomPricePlan) : !a && !b);
 
+/**
+ * 新加的房型跟着它那一列（JG9，第 5 节）：照组里第一行的「能做 / 首选的项目分类」抄一份（存在房态规则里，按房型编号）。
+ * 另起一个事务、取规则设置的锁（与「项目与房间」保存同一把），不跟建行的锁叠在一起；抄不成只记日志，这一行照旧建好（没设 = 不限）
+ */
+export async function followGroupItems(deps: Deps, categoryId: number, ctx: OpContext): Promise<void> {
+  const [sib] = await deps.sql<{ id: number }[]>`
+    SELECT s.id FROM room_categories c JOIN room_categories s ON s.group_id = c.group_id AND s.id <> c.id AND s.deleted_at IS NULL AND s.active
+    WHERE c.id = ${categoryId} AND c.store_id = ${currentStoreId()} ORDER BY s.sort_order, s.id LIMIT 1`;
+  if (!sib) return;
+  const from = String(sib.id);
+  const to = String(categoryId);
+  await saveRuleSetting(
+    deps.sql,
+    ROOM_CENTER_RULES_KEY,
+    loadStoredRoomCenterRules,
+    (before) => {
+      const allowed = { ...before.itemCategories };
+      const preferred = { ...before.itemPreferred };
+      if (allowed[from] === undefined && preferred[from] === undefined) return before;
+      if (allowed[from] !== undefined) allowed[to] = [...allowed[from]!];
+      if (preferred[from] !== undefined) preferred[to] = [...preferred[from]!];
+      return normalizeRoomCenterRules({ ...before, itemCategories: allowed, itemPreferred: preferred });
+    },
+    ctx,
+  );
+}
+
 // ───────────────────────── 路由 ─────────────────────────
 
 const idParam = z.object({ id: z.coerce.number().int().positive() });
@@ -834,6 +888,11 @@ export function registerRoomPriceTableRoutes(app: FastifyInstance, deps: Deps): 
   });
   app.post('/api/admin/room-price-table/rows', { preHandler: admin }, async (req) => {
     const id = await createRoomPriceRow(deps, req.body, ctxOf(req));
+    try {
+      await followGroupItems(deps, id, ctxOf(req));
+    } catch (e) {
+      req.log.warn({ err: e, categoryId: id }, '新加的房型没抄到组里的「项目与房间」：这一行先不限，到「项目与房间」里再设');
+    }
     return { id, table: await loadRoomPriceTable(deps) };
   });
   app.put('/api/admin/room-price-table/rows/:id', { preHandler: admin }, async (req) => {

@@ -189,135 +189,146 @@ export function RoomBillingRulesCard() {
           {q.data?.newRoomFee.enabled && q.data.newRoomFee.since
             ? `${formatDateTime(q.data.newRoomFee.since)} 打开。在这之前开的房照原来的规矩结算，退房以后再开的房按新规矩。`
             : '打开的那一刻起开的房按新规矩；已经开着的房照原来的规矩结算，不中途变价。关掉以后新开的房回到下面原来的规矩，关掉以前按新规矩开的房照新规矩收完。'}
-          收费方案在「房间 → 房型与房价」。
+          收费在「房间 → 价格表」。
         </p>
       </div>
-      <p className="text-[13px] text-ink-2">两个时限默认都是 15 分钟；填 0 是不开（不让撤房 / 下钟马上计房费）。</p>
       <div className="grid gap-4 sm:grid-cols-3">
         <MinutesField
           id="rc-rule-revokeMinutes"
           label="撤房免费时限"
-          hint="开房后多少分钟内可以撤房，不收费（FT-09）"
+          hint="开房后多少分钟内可以撤房，不收费；填 0 不让撤房（默认 15）"
           value={draft.revokeMinutes}
           onChange={(v) => setDraft({ ...draft, revokeMinutes: v })}
           testId="rc-rule-revokeMinutes"
         />
-        <MinutesField
-          id="rc-rule-freeAfterClockOffMinutes"
-          label="下钟后免房费"
-          hint="技师下钟后多少分钟内不收房间费用（FT-10）"
-          value={draft.freeAfterClockOffMinutes}
-          onChange={(v) => setDraft({ ...draft, freeAfterClockOffMinutes: v })}
-          testId="rc-rule-freeAfterClockOffMinutes"
-        />
-        <MinutesField
-          id="rc-rule-auto-dirty"
-          label="下钟后自动转待清"
-          hint="房里客人的钟都做完了，过这么久自动按退房收尾、转待清；过夜的客人不动；填 0 不自动（默认 20，待确认）"
-          value={draft.autoDirtyMinutes}
-          onChange={(v) => setDraft({ ...draft, autoDirtyMinutes: v })}
-          testId="rc-rule-auto-dirty"
-        />
       </div>
 
       <OvernightRules draft={draft.price} onChange={(price) => setDraft({ ...draft, price })} />
-      <RoomPriceRules draft={draft.price} onChange={(price) => setDraft({ ...draft, price })} />
-
-      <div className="space-y-2 border-t border-line pt-4" data-testid="rc-rule-fees">
-        <div className="flex flex-wrap items-center gap-2">
-          <h3 className="flex-1 text-[14px] font-bold text-ink">房间按时间计费（FT-17）</h3>
-          <Select
-            fullWidth={false}
-            className="w-40"
-            value=""
-            aria-label="给哪种业态加计费规则"
-            disabled={freeTypes.length === 0}
-            onChange={(e) =>
-              e.target.value && setDraft({ ...draft, roomFees: [...draft.roomFees, { businessType: e.target.value, enabled: true, feeItemId: null, minMinutes: '60', stepMinutes: 30, cap: '' }] })
-            }
-            data-testid="rc-rule-fee-add"
-          >
-            <option value="">{freeTypes.length ? '＋ 加一种业态' : '业态都设过了'}</option>
-            {freeTypes.map((t) => (
-              <option key={t} value={t}>
-                {t}
-              </option>
-            ))}
-          </Select>
-        </div>
-        <p className="text-[12.5px] text-ink-3">
-          计费从最后一位技师下钟、过了上面的免费时长开始，到退房为止；不足起步按起步，之后每个计费单位收一次（不足一个单位按一个单位）；价格是所选项目的每小时价。退房时记在先登记的那位客人的手牌上。没设的业态不收房费。开着上面「按导入的房间价格结房费」时，价目表里有这类房间价格的按价目表结，这里的规则不用。
-        </p>
-        {draft.roomFees.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-line-strong px-3 py-3 text-center text-[13px] text-ink-3">还没有设房间计费（默认不收房费）</p>
-        ) : (
-          draft.roomFees.map((f, i) => {
-            const item = items.find((it) => it.id === f.feeItemId);
-            return (
-              <div
-                key={f.businessType}
-                className="grid items-end gap-2 rounded-lg border border-line p-3 sm:grid-cols-[110px_minmax(0,1fr)_90px_100px_110px_auto]"
-                data-testid={`rc-rule-fee-${f.businessType}`}
-              >
-                <label className="flex items-center gap-2 text-[14px] font-bold">
-                  <input
-                    type="checkbox"
-                    className="size-4 accent-pine"
-                    checked={f.enabled}
-                    onChange={(e) => setFee(i, { enabled: e.target.checked })}
-                    aria-label={`${f.businessType}按时间计费`}
-                    data-testid="rc-rule-fee-enabled"
-                  />
-                  {f.businessType}
-                </label>
-                <Field label="计费项目（每小时价）">
-                  <Select value={f.feeItemId ?? ''} onChange={(e) => setFee(i, { feeItemId: e.target.value ? Number(e.target.value) : null })} data-testid="rc-rule-fee-item">
-                    <option value="">选一个项目</option>
-                    {items.map((it) => (
-                      <option key={it.id} value={it.id}>
-                        {it.catalogCode ? `${it.catalogCode} ` : ''}
-                        {it.name} · {formatYuan(it.price)}/小时
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-                <Field label="起步（分钟）">
-                  <Input inputMode="numeric" className="num" value={f.minMinutes} onChange={(e) => setFee(i, { minMinutes: digits(e.target.value) })} data-testid="rc-rule-fee-min" />
-                </Field>
-                <Field label="计费单位">
-                  <Select value={f.stepMinutes} onChange={(e) => setFee(i, { stepMinutes: Number(e.target.value) })} data-testid="rc-rule-fee-step">
-                    {ROOM_FEE_STEP_OPTIONS.map((m) => (
-                      <option key={m} value={m}>
-                        {m} 分钟
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-                <Field label="封顶（元）" hint={item ? undefined : '空 = 不封顶'}>
-                  <MoneyInput value={f.cap} onChange={(e) => setFee(i, { cap: e.target.value })} placeholder="不封顶" data-testid="rc-rule-fee-cap" />
-                </Field>
-                <Button
-                  variant="ghost"
-                  icon={<Trash2 className="size-4" />}
-                  aria-label={`删掉${f.businessType}的计费规则`}
-                  onClick={() => setDraft({ ...draft, roomFees: draft.roomFees.filter((_, k) => k !== i) })}
-                />
-              </div>
-            );
-          })
-        )}
-        {types.length === 0 && (
-          <Notice tone="info" icon={<Plus className="size-4" />} title="还没有「技师服务的房间」类的房型">
-            先在「房型与房价」里建房型，再给业态设计费。
-          </Notice>
-        )}
-      </div>
 
       <div className="border-t border-line pt-4">
-        <Field label="零售与杂项能挂的分类（FT-17）" htmlFor="rc-rule-goods" hint="价目里这几个分类的项目能在房间里挂（香烟、扑克、清洁费……），多个用顿号分开">
+        <Field label="零售与杂项能挂的分类" htmlFor="rc-rule-goods" hint="价目里这几个分类的项目能在房间里挂（香烟、扑克、清洁费……），多个用顿号分开">
           <Input id="rc-rule-goods" value={draft.goods} onChange={(e) => setDraft({ ...draft, goods: e.target.value })} data-testid="rc-rule-goods" />
         </Field>
       </div>
+
+      {/* 店主 2026-12-16 JG12（5d-4）：规则页只留跟价钱无关的。原来的房费设置结账照旧按它收，门店打开「新房费计价」、5e 接上价格表以后才清，先收在这里 */}
+      <details className="group rounded-lg border border-line" data-testid="rc-rule-legacy-fees">
+        <summary className="tap relative cursor-pointer list-none px-3 py-2.5 text-[13.5px] font-semibold text-ink-2" data-testid="rc-rule-legacy-fees-toggle">
+          原来的房费设置（结账照旧按这里；以后在价格表里配）
+        </summary>
+        <div className="space-y-4 border-t border-line px-3 py-3">
+          <div className="grid gap-4 sm:grid-cols-3">
+            <MinutesField
+              id="rc-rule-freeAfterClockOffMinutes"
+              label="下钟后免房费"
+              hint="技师下钟后多少分钟内不收房间费用；填 0 下钟马上计（默认 15）"
+              value={draft.freeAfterClockOffMinutes}
+              onChange={(v) => setDraft({ ...draft, freeAfterClockOffMinutes: v })}
+              testId="rc-rule-freeAfterClockOffMinutes"
+            />
+            <MinutesField
+              id="rc-rule-auto-dirty"
+              label="下钟后自动转待清"
+              hint="房里客人的钟都做完了，过这么久自动按退房收尾、转待清；过夜的客人不动；填 0 不自动（默认 20）"
+              value={draft.autoDirtyMinutes}
+              onChange={(v) => setDraft({ ...draft, autoDirtyMinutes: v })}
+              testId="rc-rule-auto-dirty"
+            />
+          </div>
+
+          <RoomPriceRules draft={draft.price} onChange={(price) => setDraft({ ...draft, price })} />
+
+          <div className="space-y-2 border-t border-line pt-4" data-testid="rc-rule-fees">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="flex-1 text-[14px] font-bold text-ink">房间按时间计费</h3>
+              <Select
+                fullWidth={false}
+                className="w-40"
+                value=""
+                aria-label="给哪种业态加计费规则"
+                disabled={freeTypes.length === 0}
+                onChange={(e) =>
+                  e.target.value && setDraft({ ...draft, roomFees: [...draft.roomFees, { businessType: e.target.value, enabled: true, feeItemId: null, minMinutes: '60', stepMinutes: 30, cap: '' }] })
+                }
+                data-testid="rc-rule-fee-add"
+              >
+                <option value="">{freeTypes.length ? '＋ 加一种业态' : '业态都设过了'}</option>
+                {freeTypes.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <p className="text-[12.5px] text-ink-3">
+              计费从最后一位技师下钟、过了上面的免费时长开始，到退房为止；不足起步按起步，之后每个计费单位收一次（不足一个单位按一个单位）；价格是所选项目的每小时价。退房时记在先登记的那位客人的手牌上。没设的业态不收房费。开着上面「按导入的房间价格结房费」时，价目表里有这类房间价格的按价目表结，这里的规则不用。
+            </p>
+            {draft.roomFees.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-line-strong px-3 py-3 text-center text-[13px] text-ink-3">还没有设房间计费（默认不收房费）</p>
+            ) : (
+              draft.roomFees.map((f, i) => {
+                const item = items.find((it) => it.id === f.feeItemId);
+                return (
+                  <div
+                    key={f.businessType}
+                    className="grid items-end gap-2 rounded-lg border border-line p-3 sm:grid-cols-[110px_minmax(0,1fr)_90px_100px_110px_auto]"
+                    data-testid={`rc-rule-fee-${f.businessType}`}
+                  >
+                    <label className="flex items-center gap-2 text-[14px] font-bold">
+                      <input
+                        type="checkbox"
+                        className="size-4 accent-pine"
+                        checked={f.enabled}
+                        onChange={(e) => setFee(i, { enabled: e.target.checked })}
+                        aria-label={`${f.businessType}按时间计费`}
+                        data-testid="rc-rule-fee-enabled"
+                      />
+                      {f.businessType}
+                    </label>
+                    <Field label="计费项目（每小时价）">
+                      <Select value={f.feeItemId ?? ''} onChange={(e) => setFee(i, { feeItemId: e.target.value ? Number(e.target.value) : null })} data-testid="rc-rule-fee-item">
+                        <option value="">选一个项目</option>
+                        {items.map((it) => (
+                          <option key={it.id} value={it.id}>
+                            {it.catalogCode ? `${it.catalogCode} ` : ''}
+                            {it.name} · {formatYuan(it.price)}/小时
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                    <Field label="起步（分钟）">
+                      <Input inputMode="numeric" className="num" value={f.minMinutes} onChange={(e) => setFee(i, { minMinutes: digits(e.target.value) })} data-testid="rc-rule-fee-min" />
+                    </Field>
+                    <Field label="计费单位">
+                      <Select value={f.stepMinutes} onChange={(e) => setFee(i, { stepMinutes: Number(e.target.value) })} data-testid="rc-rule-fee-step">
+                        {ROOM_FEE_STEP_OPTIONS.map((m) => (
+                          <option key={m} value={m}>
+                            {m} 分钟
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                    <Field label="封顶（元）" hint={item ? undefined : '空 = 不封顶'}>
+                      <MoneyInput value={f.cap} onChange={(e) => setFee(i, { cap: e.target.value })} placeholder="不封顶" data-testid="rc-rule-fee-cap" />
+                    </Field>
+                    <Button
+                      variant="ghost"
+                      icon={<Trash2 className="size-4" />}
+                      aria-label={`删掉${f.businessType}的计费规则`}
+                      onClick={() => setDraft({ ...draft, roomFees: draft.roomFees.filter((_, k) => k !== i) })}
+                    />
+                  </div>
+                );
+              })
+            )}
+            {types.length === 0 && (
+              <Notice tone="info" icon={<Plus className="size-4" />} title="还没有「技师服务的房间」类的房型">
+                先在「价格表」里建房型，再给业态设计费。
+              </Notice>
+            )}
+          </div>
+        </div>
+      </details>
       {error && <Notice tone="error" title={error} data-testid="rc-rules-error" />}
     </Card>
   );
@@ -325,7 +336,7 @@ export function RoomBillingRulesCard() {
 
 /** 虫洞位的业态那一格的说明：种类是虫洞的房型管的业态不用写在这里（2d，FJ21） */
 const wormholeHint = (kindTypes: readonly string[]) =>
-  kindTypes.length ? `多个用顿号分开；种类是虫洞的房型管的「${kindTypes.join('」「')}」不用写在这里，也算虫洞位` : '多个用顿号分开；也可以在「房型与房价」里把房型的种类选成虫洞';
+  kindTypes.length ? `多个用顿号分开；种类是虫洞的房型管的「${kindTypes.join('」「')}」不用写在这里，也算虫洞位` : '多个用顿号分开；也可以在价格表下面「原来的配置」的房型树里把房型的种类选成虫洞';
 
 /** 「排房与清扫」：开单派钟、排房、清扫与虫洞 */
 export function RoomArrangeRulesCard() {
@@ -362,7 +373,7 @@ export function RoomArrangeRulesCard() {
         <MinutesField
           id="rc-rule-swapTechMinutes"
           label="换技师时限"
-          hint="上钟后多少分钟内可以在房态中心换技师（FT-06）；0 是不让换"
+          hint="上钟后多少分钟内可以在房态中心换技师；0 是不让换"
           value={draft.swapTechMinutes}
           onChange={(v) => setDraft({ ...draft, swapTechMinutes: v })}
           testId="rc-rule-swapTechMinutes"
@@ -383,19 +394,19 @@ export function RoomArrangeRulesCard() {
           技师到房核对手牌：房态中心开房、补排技师、加项目派出的钟，技师到客人跟前自己填对手牌号才开始计时，填错的拦下并提醒前台（店主定的固定环节，默认开）
         </ConfirmCheck>
         <ConfirmCheck checked={draft.capacityCheck} onChange={(v) => setDraft({ ...draft, capacityCheck: v })}>
-          按房间核定人数拦：登记、同房加人、换房超过这间房的人数时拒绝（「已达房间人数上限」）；没填人数的房间不拦（默认开，待确认）
+          按房间核定人数拦：登记、同房加人、换房超过这间房的人数时拒绝（「已达房间人数上限」）；没填人数的房间不拦（默认开）
         </ConfirmCheck>
         <ConfirmCheck checked={draft.designatedIdleOnly} onChange={(v) => setDraft({ ...draft, designatedIdleOnly: v })}>
-          点钟（指定技师）只能选当班、空闲的技师：在钟上、派了没到、暂离、没上牌的拒绝，请重新选；默认按轮钟排（默认开，待确认）
+          点钟（指定技师）只能选当班、空闲的技师：在钟上、派了没到、暂离、没上牌的拒绝，请重新选；默认按轮钟排（默认开）
         </ConfirmCheck>
-        <p className="text-[12.5px] text-ink-3">哪间房不参加自动排房，在「房型与房价」树上点那间房设。</p>
+        <p className="text-[12.5px] text-ink-3">哪间房不参加自动排房，在「价格表」上点那间房的房号设。</p>
       </div>
 
       <VipQueueRules draft={draft.queue} onChange={(queue) => setDraft({ ...draft, queue })} />
       <InspectRules draft={draft.queue} onChange={(queue) => setDraft({ ...draft, queue })} />
 
       <div className="space-y-2 border-t border-line pt-4" data-testid="rc-rule-wormhole">
-        <h3 className="text-[14px] font-bold text-ink">虫洞（FT-18）</h3>
+        <h3 className="text-[14px] font-bold text-ink">虫洞</h3>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="虫洞位的业态" htmlFor="rc-rule-wormhole-types" hint={wormholeHint(q.data?.wormhole.kindTypes ?? [])}>
             <Input id="rc-rule-wormhole-types" value={draft.wormholeTypes} onChange={(e) => setDraft({ ...draft, wormholeTypes: e.target.value })} data-testid="rc-rule-wormhole-types" />
