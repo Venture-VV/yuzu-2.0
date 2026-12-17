@@ -167,12 +167,13 @@ export function TechLookupPanel({ t, board }: { t: BoardTechnician; board: Clock
         {d && d.clocks.length > 0 && (
           <ul className="mt-1 grid gap-0.5 text-[12.5px]" data-testid="lookup-clocks">
             {d.clocks.map((c) => (
-              <li key={c.sessionNo} className="flex gap-2">
+              <li key={c.sessionNo} className="flex min-w-0 gap-2">
                 <span className="num shrink-0 text-ink-3">
                   {c.startedAt ? formatTime(c.startedAt) : formatTime(c.createdAt)}
                   {c.endedAt ? `–${formatTime(c.endedAt)}` : ''}
                 </span>
-                <span className="min-w-0 truncate">
+                {/* 项目名长的换行（不截断）：右栏 405 宽时一行放不下，截断的话后半截超出屏幕右边 */}
+                <span className="min-w-0 break-words">
                   {c.room ? `${c.room} · ` : ''}
                   {c.itemName} × {c.clocks} · <span className={cn(c.callType === 'rotation' ? 'text-ink-2' : 'font-semibold text-lake')}>{CALL_TYPE_LABELS[c.callType]}</span>
                   <span className="text-ink-3"> · {STATUS_TEXT[c.status]}</span>

@@ -17,6 +17,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import type { BoardSession, BoardTechnician, ClockEvent, ClockroomBoard } from '../src/shared/clockroom';
+import type { TechLookup } from '../src/shared/clockroom-board';
 import type { BoardTag, VisitDetail } from '../src/shared/frontdesk';
 import type { TechLeave } from '../src/shared/technician-admin';
 import { expectFits } from './fits';
@@ -838,6 +839,35 @@ test.describe('前端线 · 钟房（新版）· 三台目标设备', () => {
   });
 });
 
+/** 假的技师查询：今天下了一钟，项目名很长、房间名也长 */
+function fakeLookup(technicianId: number): TechLookup {
+  const now = FAKE_NOW();
+  return {
+    technicianId,
+    businessDate: new Date(now).toISOString().slice(0, 10),
+    shift: null,
+    restToday: false,
+    signedInAt: iso(now - 4 * 3600_000),
+    lateMinutes: null,
+    clocks: [
+      {
+        sessionNo: 'E2E-L1',
+        callType: 'designated',
+        itemName: 'E2E 名字特别长的全身推拿加精油开背套餐',
+        clocks: 2,
+        minutes: 120,
+        room: 'A201 贵宾房',
+        status: 'done',
+        createdAt: iso(now - 3 * 3600_000),
+        startedAt: iso(now - 3 * 3600_000),
+        endedAt: iso(now - 3600_000),
+      },
+    ],
+    days: Array.from({ length: 7 }, (_, i) => ({ date: new Date(now - (6 - i) * 86_400_000).toISOString().slice(0, 10), rounds: i, rest: false, leave: false, signedInAt: null, lateMinutes: null })),
+    profile: { hiredOn: null, star: null, phoneMasked: null },
+  };
+}
+
 async function checkSize(browser: Browser, viewport: { width: number; height: number }) {
   const ctx = await browser.newContext({ baseURL: BASE, viewport, locale: 'zh-CN' });
   const page = await ctx.newPage();
@@ -845,9 +875,14 @@ async function checkSize(browser: Browser, viewport: { width: number; height: nu
     await login(page, 'linlan');
     const was = await techOn(page);
     try {
+      // 技师板块第 1 批：看板默认选中第一位，右栏是技师查询；假的查询结果带一钟项目名很长的（CI 曾在 1440 宽溢出右栏）
+      await fakeBoard(page);
+      await page.route('**/api/clockroom/technicians/*/lookup', (route) => route.fulfill({ json: fakeLookup(Number(route.request().url().split('/').at(-2))) }));
       await page.goto(NEW_URL);
       await expect(page.getByTestId('clock-desk')).toBeVisible();
       await expect(page.getByTestId('clock-input')).toBeVisible();
+      await expectFits(page);
+      if (viewport.width >= 1280) await expect(page.getByTestId('lookup-clocks')).toContainText('已下钟');
       await expectFits(page);
     } finally {
       await techRestore(page, was);
