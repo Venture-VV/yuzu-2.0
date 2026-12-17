@@ -366,6 +366,7 @@ export function CashierDeskPage() {
     if (depositReturns === null) return;
     const stayBody = stays.body;
     const roomCheckouts = (p.rooms ?? []).flatMap((r) => (r.due != null ? [{ stayId: r.stayId, expectedDue: r.due }] : []));
+    const usageCheckouts = (p.usages ?? []).flatMap((u) => (u.priced && u.due != null ? [{ usageId: u.usageId, expectedFee: u.due }] : []));
     const stayLines = stays.lines.flatMap((l) => (l.amount && l.amount > 0 ? [{ tagCode: l.tagCode, amount: l.amount }] : []));
     const depositsAtPay = p.deposits;
     // CX61：储值那几笔先请客人输消费密码（掩码）；密码只随这一次发出，不存进待确认记录
@@ -387,11 +388,13 @@ export function CashierDeskPage() {
         ...(stayBody.length ? { stays: stayBody } : {}),
         // 5e-4a（JG45）：还住着客房的结账时一起退房，带上看到的要补房费（服务端按此刻重算、对不上拒绝）
         ...(roomCheckouts.length ? { roomCheckouts } : {}),
+        // 5e-4a：按价格表开的轰趴房结账时一起结束，带上看到的房费（服务端按此刻重算、对不上拒绝）
+        ...(usageCheckouts.length ? { usageCheckouts } : {}),
         ...depositReturns,
         ...backfillBody(backfill),
       },
       tagCodes,
-      summary: `${roomCheckouts.length ? `退房 ${roomCheckouts.length} 间并` : ''}结账 ${tagCodes.length} 张（${pay.methods.join(' + ') || '免收'}）${stayLines.length ? `，替 ${stayLines.map((l) => l.tagCode).join('、')} 先付 ${formatYuan(stayLines.reduce((n, l) => n + l.amount, 0))}` : ''}${backfillSummary(backfill)}`,
+      summary: `${roomCheckouts.length ? `退房 ${roomCheckouts.length} 间并` : ''}${usageCheckouts.length ? `结束 ${usageCheckouts.map((u) => (p.usages ?? []).find((x) => x.usageId === u.usageId)?.spaceCode ?? '').join('、')} 并` : ''}结账 ${tagCodes.length} 张（${pay.methods.join(' + ') || '免收'}）${stayLines.length ? `，替 ${stayLines.map((l) => l.tagCode).join('、')} 先付 ${formatYuan(stayLines.reduce((n, l) => n + l.amount, 0))}` : ''}${backfillSummary(backfill)}`,
       amount: pay.due!,
       visitIds,
       transient: withPins(pins),

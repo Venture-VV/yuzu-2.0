@@ -1199,7 +1199,8 @@ export function checkoutBlock(o: {
       .join('、')}）：切到那张手牌，敲 /改票种 选上`;
   // 5e-4a（JG45）：门店打开「新房费计价」、没押金、有客房权限的结账时一起退房（要补的房费已算进应收）；别的照旧先退房
   if ((o.p?.rooms ?? []).some((r) => r.due == null || !o.roomOk)) return '还住着客房：先在明细上面的提醒里点「退房」，退完再结账';
-  if ((o.p?.usages ?? []).some((u) => u.priced)) return '有计费的房间还没结束使用：先在明细上面的提醒里点「结束使用并挂房费」';
+  // 5e-4a：按价格表开的轰趴房（门店打开「新房费计价」、有客房权限）结账时一起结束，房费已算进应收；别的照旧先结束
+  if ((o.p?.usages ?? []).some((u) => u.priced && (u.due == null || !o.roomOk))) return '有计费的房间还没结束使用：先在明细上面的提醒里点「结束使用并挂房费」';
   // 团队套餐（店主 2026-12-11 TD8、TD10）：主手牌不在这次里、套餐内的打过折或登了团购券，结账核对给了原因
   const deal = (o.p?.groupDeals ?? []).flatMap((g) => g.blockers)[0];
   if (deal) return deal;

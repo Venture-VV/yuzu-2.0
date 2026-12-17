@@ -998,11 +998,18 @@ export interface UsageCheckoutRequest {
  * 门店开关关着的拒绝（先「结束使用」）
  */
 export async function planUsageCheckoutsTx(tx: Tx, a: { visitIds: number[]; requests: readonly UsageCheckoutRequest[]; at: Date }): Promise<CashierUsageDue[]> {
-  if (a.requests.length === 0) return [];
-  if (!(await loadRoomCenterRules(tx)).newRoomFee.enabled) {
-    throw unprocessable('USAGE_CHECKOUT_OFF', '收银台「结束并结账」要门店打开「新房费计价」以后才能用；请先「结束使用」把房费挂上，再结账');
-  }
+  const on = (await loadRoomCenterRules(tx)).newRoomFee.enabled;
+  if (a.requests.length === 0 && !on) return [];
+  if (!on) throw unprocessable('USAGE_CHECKOUT_OFF', '收银台「结束并结账」要门店打开「新房费计价」以后才能用；请先「结束使用」把房费挂上，再结账');
   const dues = new Map((await cashierUsageDues(tx, a.visitIds, a.at)).map((d) => [d.usageId, d]));
+  // 核对里已经算进应收、这次却没带上的（升级前的页面）：照旧拒，提示先结束使用（不然应收对不上报的是「金额变了」）
+  const asked = new Set(a.requests.map((r) => r.usageId));
+  const left = [...dues.values()].filter((d) => !asked.has(d.usageId));
+  if (left.length) {
+    throw conflict('USAGE_UNCHARGED', `${left.map((d) => d.spaceCode).join('、')} 还在使用：这类房间按时长收房费，请先「结束使用」把房费挂到手牌账单上，再结账`, {
+      usageIds: left.map((d) => d.usageId),
+    });
+  }
   const plans: CashierUsageDue[] = [];
   for (const r of a.requests) {
     const d = dues.get(r.usageId);

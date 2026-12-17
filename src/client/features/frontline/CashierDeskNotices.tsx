@@ -87,6 +87,8 @@ export function CashierDeskNotices({
   const deals = (p.groupDeals ?? []).map((g) => (leaving ? { ...g, blockers: [] } : g)).filter((g) => g.note || g.blockers.length > 0);
   // 5e-4a（JG45）：能在收银台一步「退房并结账」的（门店打开了「新房费计价」、没押金、有客房权限）
   const oneStep = (r: (typeof rooms)[number]) => roomOk && r.due != null;
+  // 5e-4a：能在收银台一步「结束并结账」的（按价格表开的轰趴房、门店打开了「新房费计价」、有客房权限）
+  const usageOneStep = (u: (typeof priced)[number]) => roomOk && !u.guest && u.due != null;
   const noRoomRight = <span className="text-[12px] text-ink-3">请有客房权限的同事处理</span>;
   const done = () => {
     setStayId(null);
@@ -215,15 +217,25 @@ export function CashierDeskNotices({
           {priced.length > 0 && (
             <NoticeList
               testId="checkout-usages"
-              tone="warning"
-              title="有客人还在用按时长收费的房间：先结束使用（按人计时的同伴先移出），房费挂到手牌账单上再一起结账"
+              tone={priced.every((u) => usageOneStep(u)) ? 'info' : 'warning'}
+              title={
+                priced.every((u) => usageOneStep(u))
+                  ? '有客人还在用按价格表收费的房间：结账时一起结束，房费已算进应收（与「结束使用」同一个算法）'
+                  : '有客人还在用按时长收费的房间：先结束使用（按人计时的同伴先移出），房费挂到手牌账单上再一起结账'
+              }
               items={priced.map((u) => ({
                 key: u.usageId,
                 text: (
                   <>
                     <Code>{u.tagCode}</Code> · <Code>{u.spaceCode}</Code> {u.spaceName}
                     {u.minutes !== undefined ? `，已用 ${minutesText(u.minutes)}` : ''}
-                    {u.estimate != null ? `，房费约 ${formatYuan(u.estimate)}` : ''}
+                    {usageOneStep(u) ? (
+                      <span data-testid={`checkout-usage-due-${u.spaceCode}`}>，结束收房费 {formatYuan(u.due!)}</span>
+                    ) : u.estimate != null ? (
+                      `，房费约 ${formatYuan(u.estimate)}`
+                    ) : (
+                      ''
+                    )}
                   </>
                 ),
                 // 5e-3b-2（JG44）：带门票的同伴那一段记在他自己手牌上——在房态这间房回车「移出」挂上，不结束整间
@@ -233,7 +245,7 @@ export function CashierDeskNotices({
                   </span>
                 ) : roomOk ? (
                   <Button size="sm" variant="secondary" icon={<LogOut className="size-3.5" />} onClick={() => setUsageId(u.usageId)} data-testid={`checkout-usage-end-${u.spaceCode}`}>
-                    结束使用并挂房费
+                    {usageOneStep(u) ? '先单独结束' : '结束使用并挂房费'}
                   </Button>
                 ) : (
                   noRoomRight
