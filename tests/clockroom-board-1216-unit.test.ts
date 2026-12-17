@@ -122,6 +122,20 @@ describe('准备中的倒计时（JF4、JF5）', () => {
     expect(prepLook(s({}), rules, T0 + 6 * MIN, limits)).toMatchObject({ stage: 'arrive', tone: 'ok', left: 4 * MIN });
     expect(prepLook(s({}), rules, T0 + 11 * MIN, limits)?.tone).toBe('over');
   });
+
+  it('起算点、截止照服务端给的（技师板块收尾）：重叫过、接着前一钟派的从 arriveFrom 起算；手机端照服务端记下的接单、起钟截止', () => {
+    const limits = { acceptMinutes: 5, startMinutes: 10, arriveMinutes: 10 };
+    // 派钟后 8 分钟前一钟才下钟：从那一刻起算，派钟后 12 分钟还剩 6 分钟（以前照派钟算已经超时 2 分钟）
+    const behind = s({ arriveFrom: new Date(T0 + 8 * MIN).toISOString() });
+    expect(prepLook(behind, rules, T0 + 12 * MIN, limits)).toMatchObject({ stage: 'arrive', tone: 'ok', left: 6 * MIN });
+    expect(prepLook(behind, rules, T0 + 19 * MIN, limits)?.tone).toBe('over');
+    expect(prepLook(behind, rules, T0 + 12 * MIN, limits)?.progress).toBeCloseTo(0.4);
+    // 派单时记下的接单截止（后台后来改了时限也照派单时的）
+    const pending = s({ mobileDispatchStatus: 'pending', mobileAcceptDeadline: new Date(T0 + 8 * MIN).toISOString() });
+    expect(prepLook(pending, rules, T0 + 6 * MIN, limits)).toMatchObject({ stage: 'accept', tone: 'ok', left: 2 * MIN });
+    const accepted = s({ mobileDispatchStatus: 'accepted', mobileAcceptedAt: new Date(T0).toISOString(), mobileStartDeadline: new Date(T0 + 15 * MIN).toISOString() });
+    expect(prepLook(accepted, rules, T0 + 12 * MIN, limits)).toMatchObject({ stage: 'start', tone: 'ok', left: 3 * MIN });
+  });
 });
 
 describe('缺技师（JF2）', () => {

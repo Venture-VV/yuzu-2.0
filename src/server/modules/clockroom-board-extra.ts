@@ -98,7 +98,7 @@ async function awaitingOrders(db: Db): Promise<AwaitingOrder[]> {
 export async function boardExtras(
   db: Db,
   a: { today: string; at: Date; technicians: BoardTechnician[]; pending: Pick<PendingLine, 'itemId' | 'postedAt'>[]; tierByGrade: boolean; kinds: readonly string[]; callLateMinutes: number },
-): Promise<{ technicians: BoardTechnician[]; awaiting: AwaitingOrder[]; shortage: KindShortage[]; alerts: ClockroomAlerts; arriveMinutes: number }> {
+): Promise<{ technicians: BoardTechnician[]; awaiting: AwaitingOrder[]; shortage: KindShortage[]; alerts: ClockroomAlerts; arriveMinutes: number; arriveFromLatest: boolean }> {
   const rounds = await todayRounds(db, a.today);
   const times = boardTimesOf(await boardEvents(db, a.today, a.today, null), a.at.getTime());
   const awaiting = await awaitingOrders(db);
@@ -111,8 +111,10 @@ export async function boardExtras(
   const alerts = await boardAlerts(db);
   // 没开手机端的叫号到房时限：照服务端起钟超时（clockroom-mobile-timeout.ts，JF5）——开了「开房派单占屏接钟」的用起钟时限，没开的照叫号超时
   const mobile = await loadTechMobileSettings(db);
-  const arriveMinutes = mobile.enabled && mobile.dispatchAcceptEnabled ? alerts.startMinutes : a.callLateMinutes;
-  return { technicians, awaiting, shortage: shortageByKind(technicians, orders, items, a.tierByGrade, a.kinds), alerts, arriveMinutes };
+  // 起算点也跟着这个开关：开了的照起钟超时（派钟、重叫、前一钟下钟里最晚的），没开的照叫号超时统计（派钟）
+  const arriveFromLatest = mobile.enabled && mobile.dispatchAcceptEnabled;
+  const arriveMinutes = arriveFromLatest ? alerts.startMinutes : a.callLateMinutes;
+  return { technicians, awaiting, shortage: shortageByKind(technicians, orders, items, a.tierByGrade, a.kinds), alerts, arriveMinutes, arriveFromLatest };
 }
 
 /**
