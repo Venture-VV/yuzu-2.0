@@ -216,7 +216,7 @@ export function CashierDeskNotices({
             <NoticeList
               testId="checkout-usages"
               tone="warning"
-              title="有客人还在用按时长收费的房间：先结束使用，房费挂到手牌账单上再一起结账"
+              title="有客人还在用按时长收费的房间：先结束使用（按人计时的同伴先移出），房费挂到手牌账单上再一起结账"
               items={priced.map((u) => ({
                 key: u.usageId,
                 text: (
@@ -226,7 +226,12 @@ export function CashierDeskNotices({
                     {u.estimate != null ? `，房费约 ${formatYuan(u.estimate)}` : ''}
                   </>
                 ),
-                action: roomOk ? (
+                // 5e-3b-2（JG44）：带门票的同伴那一段记在他自己手牌上——在房态这间房回车「移出」挂上，不结束整间
+                action: u.guest ? (
+                  <span className="text-[12px] text-ink-3" data-testid={`checkout-usage-guest-${u.spaceCode}`}>
+                    到房态这间房回车「移出 {u.tagCode}」
+                  </span>
+                ) : roomOk ? (
                   <Button size="sm" variant="secondary" icon={<LogOut className="size-3.5" />} onClick={() => setUsageId(u.usageId)} data-testid={`checkout-usage-end-${u.spaceCode}`}>
                     结束使用并挂房费
                   </Button>
