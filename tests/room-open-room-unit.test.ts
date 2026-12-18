@@ -35,7 +35,7 @@ test('右栏「开房」、选中回车只开房的是哪几间（opensRoomOnly�
     expect(opensRoomOnly(card('service', '足浴', { openOnly: true, status: 'booked' }))).toBe(true);
   });
   await step('在用、待清、待查、维修的没有（在用的同房加人照旧按 F8）', () => {
-    for (const status of ['in_use', 'dirty', 'inspect', 'maintenance'] as const) expect(opensRoomOnly(card('service', '足浴', { openOnly: true, status })), status).toBe(false);
+    for (const status of ['in_use', 'dirty', 'inspect', 'maintenance', 'blocked'] as const) expect(opensRoomOnly(card('service', '足浴', { openOnly: true, status })), status).toBe(false);
   });
   await step('服务端没说能只开房的（按摩后计时、「新房费计价」关着、升级前的服务端没有这一项）、不是房间的没有', () => {
     expect(opensRoomOnly(card('service', '按摩', { openOnly: false }))).toBe(false);
