@@ -12,7 +12,7 @@ import type { FaceChallenge, FaceConsentState } from '../../../../src/shared/oa-
 import { call, isApiError, isOffline, messageOf } from '../../utils/api';
 import { canAutoSubmitFace, consentView, faceSummary } from '../../utils/face';
 import type { ConsentView, FaceSummary } from '../../utils/face';
-import type { Canvas2dNode, EnrollGuideState } from '../../utils/face-capture';
+import type { EnrollGuideState } from '../../utils/face-capture';
 import { deviceSummary, ensureCameraPermission, FACE_RETAKE_CODES, runEnrollCapture, submitChallengeFrames } from '../../utils/face-capture';
 import { shortTime } from '../../utils/format';
 import { requireMe, toLogin } from '../../utils/guard';
@@ -175,23 +175,6 @@ Page({
     });
   },
 
-  /** 取离屏 <canvas id="face-canvas" type="2d"> 节点（VK 模式下把当前帧编码为 JPEG） */
-  getOffscreenCanvas(): Promise<Canvas2dNode | null> {
-    return new Promise((resolve) => {
-      try {
-        wx.createSelectorQuery()
-          .select('#face-canvas')
-          .fields({ node: true, size: true })
-          .exec((res) => {
-            const node = res && res[0] ? (res[0].node as Canvas2dNode | null) : null;
-            resolve(node || null);
-          });
-      } catch {
-        resolve(null);
-      }
-    });
-  },
-
   onCameraReady() {
     cameraReadyFlag = true;
     if (cameraReadyResolve) {
@@ -325,7 +308,6 @@ Page({
         onEncoding: () => {
           if (alive()) this.setData({ phase: 'checking', checkingText: '正在压缩画面并核对，请稍等…' });
         },
-        getCanvas: () => this.getOffscreenCanvas(),
       });
       if (!canAutoSubmitFace(this.data.consent, alive())) return;
       this.setData({ phase: 'checking', checkingText: '正在核对人脸并自动提交审核，请稍等…' });

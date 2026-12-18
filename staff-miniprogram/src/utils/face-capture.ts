@@ -1,8 +1,9 @@
 // 人脸 2.0 采集引擎（方案 B · 端云协同）：
 //   · 主引擎（runEnrollVk）：微信原生 VisionKit（wx.createVKSession face mode=2）+ camera.onCameraFrame 实时检测人脸居中、
-//     距离与左右偏航角，转头到位瞬间自动抓取当前 RGBA 帧并通过离屏 <canvas type="2d"> 压成长边 640 JPEG（零快门卡顿、无 EXIF 旋转坑）；
+//     距离与左右偏航角，转头到位瞬间自动抓取当前 RGBA 帧，并通过纯 TS 标准 Baseline JPEG 编码器（jpeg.ts）在内存直出
+//     长边 640 JPEG（彻底规避 iOS 离屏 <canvas type="2d"> + wx.canvasToTempFilePath 不回调卡死、零快门卡顿、无 EXIF 坑）；
 //   · 自动降级引擎（runEnrollTimer）：老版本微信 / 不支持 VK / 开发者工具 / 2.5 秒无 VK 回调时无缝切换，
-//     采用「先拍后压」（先按脚本连续拍完原图、单帧异常自动补拍 1 次，全部拍完后再统一压缩转 base64），彻底消除拍摄期间的压缩阻塞；
+//     采用「先拍后压」（先按脚本连续拍完原图、单帧异常自动补拍 1 次，全部拍完后再统一压缩转 base64），所有原生回调均带超时兜底；
 //   · 刷脸打卡（runScript / grabFrame）：保留兼容（pages/punch/index.ts 共用），并修复本地错误被 messageOf 吞掉的问题；
 //   · 交帧接口（submitChallengeFrames）：独立 30 秒超时 + 弱网按同一 challengeId 幂等重试一次，附带脱敏设备与采集模式摘要。
 
@@ -10,6 +11,7 @@ import type { FaceChallengeFrame, FaceChallengeResult, LivenessAction } from '..
 import { apiError, call, isOffline } from './api';
 import type { VkAnchorRaw, VkGuideDirection } from './face-vk';
 import { parseVkAnchor, VkEnrollTracker } from './face-vk';
+import { encodeRgbaToJpeg, uint8ToBase64 } from './jpeg';
 import type { VoiceKey } from './speech';
 
 /** 照抄 oa-face.ts 的 LIVENESS_ACTION_PROMPTS */
@@ -126,15 +128,49 @@ function unlinkQuiet(paths: readonly string[]): void {
   }
 }
 
-function takePhoto(camera: WechatMiniprogram.CameraContext): Promise<string> {
-  return new Promise((resolve, reject) => {
-    camera.takePhoto({
-      quality: 'normal',
-      selfieMirror: false,
-      success: (r) => resolve(r.tempImagePath),
-      fail: (e) => reject(apiError('CAMERA_CAPTURE', `拍照失败，请检查相机是否被占用或重试（${e.errMsg || 'camera'}）`, 0)),
-    });
+const NATIVE_OP_TIMEOUT_MS = 8000;
+
+function withTimeout<T>(task: (done: (v: T) => void, fail: (e: unknown) => void) => void, code: string, timeoutMsg: string, ms = NATIVE_OP_TIMEOUT_MS): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(apiError(code, timeoutMsg, 0));
+    }, ms);
+    const done = (v: T) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(v);
+    };
+    const fail = (e: unknown) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(e);
+    };
+    try {
+      task(done, fail);
+    } catch (e) {
+      fail(e);
+    }
   });
+}
+
+function takePhoto(camera: WechatMiniprogram.CameraContext): Promise<string> {
+  return withTimeout(
+    (resolve, reject) => {
+      camera.takePhoto({
+        quality: 'normal',
+        selfieMirror: false,
+        success: (r) => resolve(r.tempImagePath),
+        fail: (e) => reject(apiError('CAMERA_CAPTURE', `拍照失败，请检查相机是否被占用或重试（${e.errMsg || 'camera'}）`, 0)),
+      });
+    },
+    'CAMERA_CAPTURE',
+    '相机拍照响应超时，请关闭占用相机的其他应用后重试',
+  );
 }
 
 /** 拍照带 1 次快速补拍：部分安卓机连拍偶发失败时自动重试，不让整次白录 */
@@ -154,24 +190,32 @@ async function takePhotoSafe(camera: WechatMiniprogram.CameraContext, alive: () 
 }
 
 function imageInfo(src: string): Promise<{ width: number; height: number }> {
-  return new Promise((resolve, reject) =>
-    wx.getImageInfo({
-      src,
-      success: (r) => resolve({ width: r.width, height: r.height }),
-      fail: (e) => reject(apiError('CAMERA_CAPTURE', `读取照片信息失败，请重试（${e.errMsg || 'image'}）`, 0)),
-    }),
+  return withTimeout(
+    (resolve, reject) => {
+      wx.getImageInfo({
+        src,
+        success: (r) => resolve({ width: r.width, height: r.height }),
+        fail: (e) => reject(apiError('CAMERA_CAPTURE', `读取照片信息失败，请重试（${e.errMsg || 'image'}）`, 0)),
+      });
+    },
+    'CAMERA_CAPTURE',
+    '读取照片信息超时，请重试',
   );
 }
 
 function compress(src: string, width: number, quality: number): Promise<string> {
-  return new Promise((resolve, reject) =>
-    wx.compressImage({
-      src,
-      quality,
-      compressedWidth: width,
-      success: (r) => resolve(r.tempFilePath),
-      fail: (e) => reject(apiError('CAMERA_CAPTURE', `压缩照片失败，请重试（${e.errMsg || 'compress'}）`, 0)),
-    }),
+  return withTimeout(
+    (resolve, reject) => {
+      wx.compressImage({
+        src,
+        quality,
+        compressedWidth: width,
+        success: (r) => resolve(r.tempFilePath),
+        fail: (e) => reject(apiError('CAMERA_CAPTURE', `压缩照片失败，请重试（${e.errMsg || 'compress'}）`, 0)),
+      });
+    },
+    'CAMERA_CAPTURE',
+    '压缩照片超时，请重试',
   );
 }
 
@@ -233,26 +277,11 @@ export interface EnrollCaptureCallbacks {
   onGuide: (g: EnrollGuideState) => void;
   onVoice: (key: VoiceKey) => void;
   onEncoding: () => void;
-  /** 返回页面里的离屏 <canvas id="face-canvas" type="2d"> 节点（VK 编码用） */
-  getCanvas: () => Promise<Canvas2dNode | null>;
 }
 
 export interface EnrollCaptureResult {
   frames: FaceChallengeFrame[];
   mode: 'vk' | 'timer';
-}
-
-interface Canvas2dContextLike {
-  clearRect(x: number, y: number, w: number, h: number): void;
-  putImageData(imgData: unknown, x: number, y: number): void;
-  createImageData?(w: number, h: number): { data: Uint8ClampedArray; width: number; height: number };
-}
-
-export interface Canvas2dNode {
-  width: number;
-  height: number;
-  getContext(type: '2d'): Canvas2dContextLike | null;
-  createImageData?(data: Uint8ClampedArray, width: number, height: number): unknown;
 }
 
 interface CameraFramePayload {
@@ -269,7 +298,7 @@ interface VkSessionLike {
   detectFace(opts: { frameBuffer: ArrayBuffer; width: number; height: number; scoreThreshold: number; sourceType: number; modelMode: number }): void;
 }
 
-/** 把 RGBA 像素缩放（最近邻，长边压到 640）成新 RGBA 缓冲，供离屏 canvas 导出 JPEG */
+/** 把 RGBA 像素缩放（最近邻，长边压到 640）成新 RGBA 缓冲，供纯内存 JPEG 编码 */
 export function downscaleRgba(src: Uint8ClampedArray, width: number, height: number, maxLong = 640): { width: number; height: number; data: Uint8ClampedArray } {
   const long = Math.max(width, height);
   if (long <= maxLong) return { width, height, data: src };
@@ -292,68 +321,24 @@ export function downscaleRgba(src: Uint8ClampedArray, width: number, height: num
   return { width: dw, height: dh, data: dst };
 }
 
-function canvasToJpeg(canvas: Canvas2dNode, width: number, height: number, quality: number): Promise<string> {
-  return new Promise((resolve, reject) => {
-    wx.canvasToTempFilePath({
-      canvas: canvas as never,
-      x: 0,
-      y: 0,
-      width,
-      height,
-      destWidth: width,
-      destHeight: height,
-      fileType: 'jpg',
-      quality,
-      success: (r) => resolve(r.tempFilePath),
-      fail: (e) => reject(apiError('CANVAS_ENCODE', `画面编码失败（${e.errMsg || 'canvas'}）`, 0)),
-    });
-  });
-}
-
-async function encodeRgbaToBase64(canvas: Canvas2dNode, rgba: Uint8ClampedArray, width: number, height: number): Promise<string> {
+/** 纯内存把 RGBA 帧缩放并编码为标准 Baseline JPEG Base64（不经 Canvas / 临时文件，彻底避开 iOS canvasToTempFilePath 卡死） */
+export function encodeRgbaToBase64(rgba: Uint8ClampedArray, width: number, height: number): string {
   const scaled = downscaleRgba(rgba, width, height, 640);
-  canvas.width = scaled.width;
-  canvas.height = scaled.height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw apiError('CANVAS_ENCODE', '画布上下文不可用', 0);
-  let imgData: unknown;
-  if (typeof canvas.createImageData === 'function') {
-    imgData = canvas.createImageData(scaled.data, scaled.width, scaled.height);
-  } else if (typeof ctx.createImageData === 'function') {
-    const d = ctx.createImageData(scaled.width, scaled.height);
-    d.data.set(scaled.data);
-    imgData = d;
-  } else {
-    throw apiError('CANVAS_ENCODE', '当前微信版本不支持离屏画布写入像素', 0);
+  for (const q of [80, 62, 46]) {
+    const jpeg = encodeRgbaToJpeg(scaled.data, scaled.width, scaled.height, q);
+    if (jpeg.byteLength <= LIVENESS_CAPTURE.maxFrameBytes) return uint8ToBase64(jpeg);
   }
-  ctx.clearRect(0, 0, scaled.width, scaled.height);
-  ctx.putImageData(imgData, 0, 0);
-  const fs = wx.getFileSystemManager();
-  const temps: string[] = [];
-  try {
-    for (const q of [0.82, 0.65, 0.48]) {
-      const path = await canvasToJpeg(canvas, scaled.width, scaled.height, q);
-      temps.push(path);
-      const data = fs.readFileSync(path, 'base64') as string;
-      if (base64Bytes(data) <= LIVENESS_CAPTURE.maxFrameBytes) return data;
-    }
-    throw apiError('PHOTO_TOO_LARGE', '照片体积过大，请换光线均匀的地方重试', 0);
-  } finally {
-    unlinkQuiet(temps);
-  }
+  throw apiError('PHOTO_TOO_LARGE', '照片体积过大，请换光线均匀的地方重试', 0);
 }
 
 /**
  * VisionKit 实时跟拍：
  *   · 尝试启动 wx.createVKSession（face mode=2）+ camera.onCameraFrame；
- *   · 若启动失败、2.5 秒无检测回调或离屏画布不可用，返回 null 由外层无缝降级到增强定时采集。
+ *   · 若启动失败或 2.5 秒无检测回调，返回 null 由外层无缝降级到增强定时采集；
+ *   · 拍完后立即关闭镜头、切到核对阶段，再分帧让出事件循环做纯内存 JPEG 编码。
  */
 async function runEnrollVk(camera: WechatMiniprogram.CameraContext, actions: readonly LivenessAction[], cb: EnrollCaptureCallbacks): Promise<FaceChallengeFrame[] | null> {
   if (!canTryVisionKit()) return null;
-  const canvas = await cb.getCanvas();
-  if (!canvas) return null;
-  const ctx = canvas.getContext('2d');
-  if (!ctx || (typeof canvas.createImageData !== 'function' && typeof ctx.createImageData !== 'function')) return null;
 
   const anyWx = wx as unknown as {
     createVKSession(opts: { track: { face: { mode: number } }; version: string }): VkSessionLike;
@@ -390,6 +375,7 @@ async function runEnrollVk(camera: WechatMiniprogram.CameraContext, actions: rea
     let settled = false;
     let inFlight = false;
     let lastFeedAt = 0;
+    let lastAnchorAt = 0;
     let gotAnyAnchor = false;
     let latestFrame: CameraFramePayload | null = null;
     const finish = (v: 'done' | 'fallback' | { error: string }) => {
@@ -406,16 +392,23 @@ async function runEnrollVk(camera: WechatMiniprogram.CameraContext, actions: rea
     }, 2500);
 
     const aliveTimer = setInterval(() => {
-      if (!cb.alive()) finish({ error: '拍摄已中断' });
+      if (!cb.alive()) {
+        finish({ error: '拍摄已中断' });
+        return;
+      }
+      if (gotAnyAnchor && lastAnchorAt > 0 && Date.now() - lastAnchorAt > 8000) {
+        finish({ error: '摄像头实时画面中断，请重新录入' });
+      }
     }, 200);
 
     const handleAnchors = (anchors: VkAnchorRaw[]) => {
       if (settled || !cb.alive()) return;
       gotAnyAnchor = true;
+      lastAnchorAt = Date.now();
       inFlight = false;
       const frame = latestFrame;
       if (!frame) return;
-      const sample = parseVkAnchor(anchors, frame.width, frame.height, Date.now());
+      const sample = parseVkAnchor(anchors, frame.width, frame.height, lastAnchorAt);
       const out = tracker.step(sample);
       cb.onGuide({
         mode: 'vk',
@@ -470,6 +463,8 @@ async function runEnrollVk(camera: WechatMiniprogram.CameraContext, actions: rea
         listener = camera.onCameraFrame((frame) => {
           if (settled || !cb.alive()) return;
           const now = Date.now();
+          // 防止单帧 detectFace 偶发丢回调导致 inFlight 永久锁死
+          if (inFlight && now - lastFeedAt > 1200) inFlight = false;
           if (inFlight || now - lastFeedAt < 120) return;
           inFlight = true;
           lastFeedAt = now;
@@ -499,21 +494,17 @@ async function runEnrollVk(camera: WechatMiniprogram.CameraContext, actions: rea
   if (vkOutcome !== 'done') throw apiError('VK_CAPTURE', vkOutcome.error, 0);
   if (!cb.alive()) throw apiError('CAPTURE_ABORTED', '拍摄已中断', 0);
 
-  try {
-    const frames: FaceChallengeFrame[] = [];
-    for (let i = 0; i < captured.length; i++) {
-      if (!cb.alive()) throw apiError('CAPTURE_ABORTED', '拍摄已中断', 0);
-      const item = captured[i]!;
-      const data = await encodeRgbaToBase64(canvas, item.rgba, item.width, item.height);
-      if (i === 0) cb.onEncoding();
-      frames.push({ step: item.step, data });
-    }
-    return frames;
-  } catch (e) {
-    // 若第 1 帧离屏画布导出即不兼容，此时镜头仍挂载着，可安全回落定时拍照
-    if ((e as { code?: string })?.code === 'CANVAS_ENCODE') return null;
-    throw e;
+  // 立刻切到核对阶段并卸载摄像头，再分帧让出主线程做纯内存 JPEG 编码
+  cb.onEncoding();
+  const frames: FaceChallengeFrame[] = [];
+  for (let i = 0; i < captured.length; i++) {
+    await wait(0);
+    if (!cb.alive()) throw apiError('CAPTURE_ABORTED', '拍摄已中断', 0);
+    const item = captured[i]!;
+    const data = encodeRgbaToBase64(item.rgba, item.width, item.height);
+    frames.push({ step: item.step, data });
   }
+  return frames;
 }
 
 /**
