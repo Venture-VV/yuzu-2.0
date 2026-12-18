@@ -108,6 +108,8 @@ export type AuditAction =
   | 'store_switched'
   | 'plan_saved'
   | 'item_saved'
+  // 不收服务费的项目在服务费卡片里集中设（2026-12-18，FJ56，service-fee-exempt.ts）
+  | 'item_no_service_fee'
   // 消费项目的删除、恢复（店主 2026-12-11，与菜品管理同一个删除标记）
   | 'item_deleted'
   | 'item_restored'
