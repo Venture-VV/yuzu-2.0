@@ -18,6 +18,7 @@ import {
   priceRowOfSpace,
   DEFAULT_PRICE_MORE,
   defaultProductCategory,
+  groupBusinessTypeProblem,
   MAX_BATCH_ROWS,
   MAX_BOARD_TAB,
   MAX_REVENUE_ITEM,
@@ -55,6 +56,7 @@ import { saveRuleSetting } from '../lib/rule-settings';
 import { busySpaceIds } from './room-types';
 import { lockCategories } from './table-types';
 import { lockLedger } from './spaces';
+import { loadUsageRules } from './usages';
 
 // ───────────────────────── 读 ─────────────────────────
 
@@ -201,7 +203,10 @@ export async function loadRoomPriceTable(deps: Deps, db: Db = deps.sql): Promise
       : []
     ).map((d) => [Number(d.id), d]),
   );
-  const excluded = new Set((await loadRoomCenterRules(db)).autoExcluded);
+  const centerRules = await loadRoomCenterRules(db);
+  const excluded = new Set(centerRules.autoExcluded);
+  // 第 69 节：组头的业态让这一组开不了房时，价格表上提示怎么改（与房态同一套认法）
+  const usageTypes = (await loadUsageRules(db)).businessTypes;
   const roomsOf = new Map<number, RoomPriceRowView['rooms']>();
   for (const s of spaces) {
     const list = roomsOf.get(s.categoryId!) ?? [];
@@ -258,6 +263,7 @@ export async function loadRoomPriceTable(deps: Deps, db: Db = deps.sql): Promise
           g.name,
           members.flatMap((r) => (r.plan ? [r.plan.mode] : [])),
         ),
+        businessTypeProblem: groupBusinessTypeProblem(g.businessType, usageTypes, centerRules.wormhole.businessTypes),
         sortOrder: Number(g.sortOrder),
         version: Number(g.version),
         rows: members,
