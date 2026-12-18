@@ -394,7 +394,8 @@ function massageBillLines(plan: RoomPricePlan, billable: readonly { startMs: num
     }
     return capped;
   };
-  // JG53：只有当天这一刀（当天 0 点以后开始、没再过 0 点）的，没到过夜价不切、连着算；别的照旧每晚 12:00 切开
+  // JG53：只有当天这一刀（当天 0 点以后开始、没再过 0 点）的，没到过夜价不切、连着算；别的照旧每晚 12:00 切开。
+  // 「当天」是门店时区的自然日（0 点切，跟过 0 点、过夜价一个口径），不是营业日切换点（R43）
   const sameDay = cuts.length === 1 && cuts[0] === zonedTime(calendarDateOf(first, tz), OVERNIGHT_UNTIL_HOUR, 0, tz).getTime();
   for (const noon of cuts) if (piece(noon, true, !sameDay) || !sameDay) from = noon;
   if (last > from) piece(last, false, true);
@@ -465,7 +466,8 @@ function hourlyQuote(plan: RoomPricePlan, startMs: number, endMs: number, clock:
     }
     return capped;
   };
-  // JG53（店主 2026-12-18，#812）：当天 0 点以后开的、没再过 0 点的（只有当天这一刀），没到过夜价不切、连着按小时；别的照旧每晚 12:00 切开
+  // JG53（店主 2026-12-18，#812）：当天 0 点以后开的、没再过 0 点的（只有当天这一刀），没到过夜价不切、连着按小时；别的照旧每晚 12:00 切开。
+  // 「当天」是门店时区的自然日（0 点切），不是营业日切换点（R43）
   const sameDay = noons.length === 1 && noons[0] === zonedTime(calendarDateOf(startMs, tz), OVERNIGHT_UNTIL_HOUR, 0, tz).getTime();
   for (const noon of noons) {
     // 还没到这一晚的 12:00：这一晚到现在为止最多收过夜价
