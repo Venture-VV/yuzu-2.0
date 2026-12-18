@@ -179,7 +179,7 @@ export const isPartyHost = (r: Pick<RoomCard, 'spaceId' | 'kind' | 'businessType
 export const partyOpen = (r: Pick<RoomCard, 'spaceId' | 'kind' | 'businessType' | 'usage' | 'usageOpen'> & { wormhole?: unknown }) => isPartyHost(r) && (!!r.usage || r.usageOpen);
 /** 轰趴房还没开单计时的那一句（与服务端 PARTY_NOT_OPEN 同一句） */
 export const partyNotOpen = (r: Pick<RoomCard, 'code' | 'name'>) => partyNotOpenText(roomName(r));
-/** 轰趴房上照旧不用的康美键：换房（只在技师房之间换，服务端 MOVE_NOT_SERVICE）、补单（服务端拒绝，到发卡台补录） */
+/** 轰趴房上照旧不用的康美键：换房（只在技师房、休息大厅的床位之间换，服务端 MOVE_NOT_SERVICE）、补单（服务端拒绝，到发卡台补录） */
 const PARTY_OFF_KEYS: ReadonlySet<string> = new Set(['F7', 'bd']);
 /** 这间不安排技师、这个键是康美养生那一套（客房另有 hotelBlocks）；轰趴房只不列换房、补单 */
 export const noHostBlocks = (r: RoomCard, key: string) => r.kind !== 'hotel' && TECH_ONLY_KEYS.has(key) && (isPartyHost(r) ? PARTY_OFF_KEYS.has(key) : !isServiceRoom(r));
@@ -201,7 +201,7 @@ export const canMoveIntoOccupiedRoom = (r: { guests: readonly unknown[]; merged:
 /** 这间空着、能开（空闲或已预订；待清、待查、维修的先收拾，与房态卡片开单一样拦） */
 export const openable = (r: Pick<RoomCard, 'status'>) => r.status === 'free' || r.status === 'booked';
 /**
- * 空着、能只开房的房（店主 2026-12-18「能跟客房一样做一个开房按钮吗」，docs/CRM_ROOM_FLOW.md 第 68 节）：右栏主按钮「开房」、选中回车都是只开房——
+ * 空着、能只开房的房（店主 2026-12-18「能跟客房一样做一个开房按钮吗」，docs/CRM_ROOM_FLOW.md 第 69 节）：右栏主按钮「开房」、选中回车都是只开房——
  * 刷手牌开上、不做项目，接着问开始计费还是暂不计费；要做项目刷客人的手牌安排，或按 F8 选「做项目」。
  * openOnly 是服务端算的（技师服务房、价格表按小时或只卖套餐、「新房费计价」开着），与 F8 那一问同一条
  */
@@ -481,7 +481,7 @@ export const stateHintOf = (r: RoomCard): string =>
       : HOTEL_KEYS_HINT
     : (r.status === 'free' || r.status === 'booked') && !isServiceRoom(r)
       ? // 店主 2026-12-15 需求 3：虫洞位、电竞机位、娱乐室不安排技师，不写康美养生那一套；2026-12-16 第 59 节：虫洞、电竞房跟台位一样开，轰趴房先开房
-        // 店主 2026-12-18（第 68 节）：剩下的是业态不在技师服务类、也不是开单即占用、休息大厅的房（价格表导入时业态写成了房间类型名，如「足浴包房」），开不了房，说去哪改
+        // 店主 2026-12-18（第 69 节）：剩下的是业态不在技师服务类、也不是开单即占用、休息大厅的房（价格表导入时业态写成了房间类型名，如「足浴包房」），开不了房，说去哪改
         `${opensLikeTable(r) ? '刷手牌或回车开台，' : isPartyHost(r) ? '回车开房（登记开房的手牌），开了再给客人安排康美项目，' : r.kind === 'party' ? '回车开单计时，' : `开不了房：业态「${r.businessType}」不是技师服务类、也不在开单即占用里，请店长在后台「房间 → 价格表」改这一组的业态；`}F10 标待清，F11 维修`
       : r.status === 'free' || r.status === 'booked'
         ? `${opensRoomOnly(r) ? '回车开房（不做项目），' : ''}刷手牌安排项目，F8 ${r.kind === 'hall' ? '安排休息' : '指定这间'}，F10 标待清，F11 维修`
@@ -519,7 +519,7 @@ export function projectRoomActions(sel: RoomCard, roomActions: boolean, canArran
       on: sel.status === 'in_use' && (!!sel.usage || !!sel.hotel?.stay || !!sel.wormhole?.stay || (isServiceRoom(sel) && openSessionsOf(sel).length === 0)),
       why: '房里的项目都下钟了才能退房；没上钟、不做了的点那一单下面的「退项目」',
     },
-    { key: 'F7', name: '换房', on: sel.status === 'in_use' && isServiceRoom(sel), why: '有客人的技师房才能换房' },
+    { key: 'F7', name: '换房', on: sel.status === 'in_use' && isServiceRoom(sel), why: '有客人的技师房或休息大厅床位才能换房' },
     isPartyHost(sel)
       ? { key: 'F8', name: '安排康美项目', on: partyOpen(sel) && canArrange, why: '轰趴房开单计时（登记开房的手牌）以后才能安排；要「钟房派钟」或「项目安排」权限' }
       : sel.kind === 'hall'

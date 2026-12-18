@@ -888,7 +888,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     if (ops.openRoomHere(sel)) return ops.openRoom(sel);
     no(`${roomName(sel)}空着`, canHost(sel) ? '刷手牌开始安排，会优先排到这间' : !isServiceRoom(sel) ? noHostText(sel) : undefined);
   };
-  /** 回车动作对应的右栏主按钮（iPad / 触屏无回车键）：清洁/查房/恢复使用、按人按小时加人移出、整间候排排技师、能只开房的空房开房（第 68 节） */
+  /** 回车动作对应的右栏主按钮（iPad / 触屏无回车键）：清洁/查房/恢复使用、按人按小时加人移出、整间候排排技师、能只开房的空房开房（第 69 节） */
   const mainName = (r: Room): string | null => {
     if (r.status === 'dirty' || r.status === 'inspect' || r.status === 'maintenance') return keeps(r) ? { dirty: '清洁完成', inspect: '查房完成', maintenance: '恢复使用' }[r.status] : null;
     if (r.status === 'in_use' && r.usage?.people && can('room.operate')) return '加人 / 移出';

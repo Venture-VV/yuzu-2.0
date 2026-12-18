@@ -18,7 +18,7 @@ import { assertNoBookingClash, remainingMinutes } from './room-center-conflicts'
 import { assertRoomVersion, bumpRoomVersion, logRoomEvent } from './room-center-core';
 import { carryFeeRunTx, chargeRoomEndFeeTx, loadRoomCenterRules, quoteRoomFee } from './room-center-fees';
 import { endIdleFeeRunsTx, runningFeeRun } from './room-fee-runs-core';
-import { assertMoveRoomType, assertOpenable, assertRoomCapacity, HOTEL_ELSEWHERE, openRooms, roomOf, runRoomOp } from './room-center-ops';
+import { assertLobbyBedEmpty, assertMovable, assertMoveRoomType, assertOpenable, assertRoomCapacity, movedOutDirty, openRooms, roomOf, runRoomOp } from './room-center-ops';
 import { assertItemsFitRoom, takeHeldRoom } from './room-waits';
 import { refuseAsStatusOnly } from './room-center-cards';
 
@@ -43,9 +43,8 @@ export async function moveGuest(deps: Deps, spaceId: number, raw: unknown, ctx: 
     const to = roomOf(opened, input.toSpaceId);
     dest.label = to.label;
     assertRoomVersion(from.version, input.expectedVersion, from.label);
-    if (from.kind !== 'service' || to.kind !== 'service') {
-      throw unprocessable('MOVE_NOT_SERVICE', from.kind === 'hotel' || to.kind === 'hotel' ? HOTEL_ELSEWHERE : '只有技师服务的房间之间可以单独换一位客人（休息大厅的床位、派对房不行）');
-    }
+    // 技师服务的房间、休息大厅的床位之间（床位店主 2026-12-18 放开，docs/CRM_ROOM_FLOW.md 第 68 节）
+    assertMovable(from, to, await loadRoomCenterRules(tx), true);
     const guest = from.room.guests.find((g) => Number(g.visit.id) === input.visitId);
     if (!guest) throw conflict('GUEST_NOT_IN_ROOM', `这位客人已经不在 ${from.label}，请刷新后再换`);
     // 并房的房间先拆并再单独换（并房只是显示上连在一起，单独换一位时谁接替主房说不清）
@@ -54,6 +53,7 @@ export async function moveGuest(deps: Deps, spaceId: number, raw: unknown, ctx: 
     const toCategoryId = await assertMoveRoomType(tx, { label: from.label, space: from.room.space }, { label: to.label, space: to.room.space }, at);
     // 去的房间：空房，或还有位置的在用房间（同房加人一样的核对：维修、待清的不行）
     assertOpenable(to, true, deps.config.timezone);
+    assertLobbyBedEmpty(to);
     // 在计费的房里最后一位换走（JG50，店主 2026-12-17：按摩类一间一份房费）：换去的房没在计费的，计费单整张跟过去接着算（下面 carryFeeRunTx；
     // 那间之后不再另开，一间只许一张在计）；换去的房正在计费的，原来那间的房费在换房这一刻收尾、结到现在挂他，他过去以后算在那一张里
     const left = from.room.guests.filter((g) => g !== guest);
@@ -119,8 +119,8 @@ export async function moveGuest(deps: Deps, spaceId: number, raw: unknown, ctx: 
         staffId: ctx.actor.id,
       });
     }
-    // 原房间：这一位走了以后没人了、而且这间房里有人上过钟的，转待清（都还没上钟的不算用过，与整间换房一样）
-    if (!left.length && from.room.guests.some((g) => g.sessions.some((s) => s.status !== 'waiting'))) {
+    // 原房间：这一位走了以后没人了、而且这间房里有人上过钟的，转待清（都还没上钟的不算用过，与整间换房一样；休息大厅的床位照退房，movedOutDirty）
+    if (!left.length && movedOutDirty(from.room)) {
       await tx`UPDATE space_room_states SET dirty_at = ${at}, dirty_note = ${`换房换到 ${to.label}`.slice(0, 100)} WHERE space_id = ${spaceId}`;
     }
     await bumpRoomVersion(tx, [spaceId, input.toSpaceId], ctx.actor.id, at);
