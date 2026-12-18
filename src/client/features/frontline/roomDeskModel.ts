@@ -206,6 +206,35 @@ export const openable = (r: Pick<RoomCard, 'status'>) => r.status === 'free' || 
  * openOnly 是服务端算的（技师服务房、价格表按小时或只卖套餐、「新房费计价」开着），与 F8 那一问同一条
  */
 export const opensRoomOnly = (r: Pick<RoomCard, 'spaceId' | 'status' | 'openOnly'>) => r.spaceId !== null && !!r.openOnly && openable(r);
+/**
+ * 空着、开单计时开的房（店主 2026-12-18「康美养生的棋牌房、休闲娱乐的轰趴房都要像客房那样有单独的开房按钮」，docs/CRM_ROOM_FLOW.md 第 71 节）：
+ * 开单即占用的房（棋牌房、娱乐室、轰趴房），不算跟台位一样开的电竞房、虫洞。右栏主按钮「开房」与选中回车同一个开单计时（刷手牌、人数、备注）
+ */
+export const opensUsageRoom = (r: Pick<RoomCard, 'spaceId' | 'kind' | 'businessType' | 'department' | 'status'> & { wormhole?: unknown }) =>
+  r.spaceId !== null && r.kind === 'party' && !opensLikeTable(r) && openable(r);
+/**
+ * 开着的轰趴房开房以后的两件事（第 71 节「轰趴房开房后能选技师项目，同时也能下单餐饮」）：右栏「操作」里这两项能做的，提到上面做成两个大按钮。
+ * 键名与「操作」里的一样（F8 安排康美项目、dd 点单）；用不了的留在「操作」里，照旧写为什么
+ */
+const PARTY_LEAD_KEYS = ['F8', 'dd'] as const;
+export function partyLeadActs<A extends { key: string; on: boolean }>(r: Parameters<typeof partyOpen>[0], acts: readonly A[]): { lead: A[]; rest: A[] } {
+  if (!partyOpen(r)) return { lead: [], rest: [...acts] };
+  const lead = PARTY_LEAD_KEYS.flatMap((k) => acts.filter((a) => a.key === k && a.on));
+  return { lead, rest: acts.filter((a) => !lead.includes(a)) };
+}
+/**
+ * 业态像开房计时的房（棋牌、麻将、轰趴、派对、娱乐、K 歌、桌游、拼豆）：开不了房多半是这个业态还没加进「开单即占用」。
+ * 价格表导入新建的房间类型业态先写房间类型名（JG30），「棋牌房」「轰趴房」不在默认的开单即占用里（派对房、宠物轰趴房、娱乐室）
+ */
+const USAGE_LIKE_TYPE = /棋牌|麻将|轰趴|派对|娱乐|KTV|K歌|桌游|拼豆/i;
+/**
+ * 空着、业态门店认不出的房（不是技师服务类、不在开单即占用里，也不是休息大厅、虫洞）开不了房，说去哪改（第 69 节；第 71 节把像开房计时的另说）。
+ * 像开房计时的：去「房间 → 规则」的开单即占用里加上这个业态；别的：去「房间 → 价格表」改这一组的业态
+ */
+export const cannotOpenText = (businessType: string): string =>
+  USAGE_LIKE_TYPE.test(businessType)
+    ? `开不了房：业态「${businessType}」还没加进开单即占用，请店长在后台「房间 → 规则 → 派对房等：开单即占用」里加上「${businessType}」`
+    : `开不了房：业态「${businessType}」不是技师服务类、也不在开单即占用里，请店长在后台「房间 → 价格表」改这一组的业态`;
 /** 这张手牌在这一页开着的那一间（使用单的开单手牌、虫洞位上的客人）；没有为 null */
 export const tagOpenAt = <R extends Pick<RoomCard, 'usage' | 'wormhole'>>(rooms: readonly R[], tag: string): R | null =>
   rooms.find((r) => r.usage?.tagCode === tag || r.wormhole?.stay?.tagCode === tag) ?? null;
@@ -482,7 +511,8 @@ export const stateHintOf = (r: RoomCard): string =>
     : (r.status === 'free' || r.status === 'booked') && !isServiceRoom(r)
       ? // 店主 2026-12-15 需求 3：虫洞位、电竞机位、娱乐室不安排技师，不写康美养生那一套；2026-12-16 第 59 节：虫洞、电竞房跟台位一样开，轰趴房先开房
         // 店主 2026-12-18（第 69 节）：剩下的是业态不在技师服务类、也不是开单即占用、休息大厅的房（价格表导入时业态写成了房间类型名，如「足浴包房」），开不了房，说去哪改
-        `${opensLikeTable(r) ? '刷手牌或回车开台，' : isPartyHost(r) ? '回车开房（登记开房的手牌），开了再给客人安排康美项目，' : r.kind === 'party' ? '回车开单计时，' : `开不了房：业态「${r.businessType}」不是技师服务类、也不在开单即占用里，请店长在后台「房间 → 价格表」改这一组的业态；`}F10 标待清，F11 维修`
+        // 店主 2026-12-18（第 71 节）：开单计时的房也说「开房」（右栏有「开房」按钮）；业态像开房计时的（棋牌房、轰趴房）说去「开单即占用」里加
+        `${opensLikeTable(r) ? '刷手牌或回车开台，' : isPartyHost(r) ? '回车开房（登记开房的手牌），开了再给客人安排康美项目、点单，' : r.kind === 'party' ? '回车开房（开单计时），' : `${cannotOpenText(r.businessType)}；`}F10 标待清，F11 维修`
       : r.status === 'free' || r.status === 'booked'
         ? `${opensRoomOnly(r) ? '回车开房（不做项目），' : ''}刷手牌安排项目，F8 ${r.kind === 'hall' ? '安排休息' : '指定这间'}，F10 标待清，F11 维修`
         : r.status === 'dirty'

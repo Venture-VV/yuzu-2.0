@@ -27,7 +27,7 @@ import { useRoomHistory } from './roomQueries';
 import { RoomCard } from './RoomCard';
 import { bookingFits, type ResumeAt } from './roomDeskMerge';
 import { capacityText } from './roomDeskCrm';
-import { DIRTY_LATE_MINUTES, awaitingOf, minutesSince, orderVoidTitle, overdueOf, roomName, sessionText, sessionsOf, techLabel, type DeskKey, type GuestSession } from './roomDeskModel';
+import { DIRTY_LATE_MINUTES, awaitingOf, minutesSince, orderVoidTitle, overdueOf, partyLeadActs, roomName, sessionText, sessionsOf, techLabel, type DeskKey, type GuestSession } from './roomDeskModel';
 import { kindOf, kindPositionOf, queueKindsOf } from './clockDeskModel';
 
 const box = 'rounded-[14px] border border-line bg-card px-4 py-3';
@@ -248,6 +248,8 @@ export function RoomDetailBox({
   children?: ReactNode;
 }) {
   const overdue = overdueOf(room, now);
+  // 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 71 节）：开着的轰趴房「能选技师项目，同时也能下单餐饮」——这两项能做的提到「操作」上面做成两个大按钮
+  const { lead, rest } = partyLeadActs(room, acts);
   const dirtyMin = room.dirtySince ? minutesSince(room.dirtySince, now) : 0;
   const mLate = room.maintenance ? minutesSince(room.maintenance.expectedAt, now) : 0;
   const mOver = !!room.maintenance && new Date(room.maintenance.expectedAt).getTime() < now;
@@ -437,7 +439,24 @@ export function RoomDetailBox({
           <Kbd className="shrink-0">Enter</Kbd>
         </Button>
       )}
-      <RoomActs acts={acts} roomKey={room.key} />
+      {lead.length > 0 && (
+        <div className={cn('mt-2.5 grid gap-1.5', lead.length > 1 && 'grid-cols-2')} data-testid="room-lead">
+          {lead.map((a, i) => (
+            <Button
+              key={a.key}
+              variant={i === 0 && !primary ? 'primary' : 'secondary'}
+              size="lg"
+              className="h-12 w-full min-w-0 gap-2 px-3"
+              onClick={() => runAct(a)}
+              data-testid={`room-lead-${a.key}`}
+            >
+              <span className="min-w-0 truncate">{a.name}</span>
+              <Kbd className="shrink-0">{a.key}</Kbd>
+            </Button>
+          ))}
+        </div>
+      )}
+      <RoomActs acts={rest} roomKey={room.key} />
       {children}
     </div>
   );
@@ -447,6 +466,8 @@ export function RoomDetailBox({
 export const actButton =
   'tap relative flex h-11 min-w-0 touch-manipulation items-center justify-between gap-1.5 rounded-lg border border-line bg-paper-2 px-2.5 text-left text-[13px] leading-tight font-semibold select-none [-webkit-touch-callout:none] nokeys:justify-center nokeys:text-center';
 export const actGrid = 'grid grid-cols-2 gap-1.5 nokeys:grid-cols-3';
+/** 点一个操作：有自己的动作的做它，没有的等于按它的键（RoomDeskPage 的键盘处理接着做） */
+const runAct = (a: { key: string; run?: () => void }) => (a.run ? a.run() : window.dispatchEvent(new KeyboardEvent('keydown', { key: a.key, bubbles: true })));
 
 /**
  * 店主 2026-12-15「这些盒子都挤到了」：原来 20 多个药丸按钮（32 高、能用的和用不了的混在一起）挤成一团。
@@ -463,14 +484,13 @@ function RoomActs({ acts, roomKey }: { acts: { key: string; name: string; on: bo
   }, [roomKey]);
   const ready = acts.filter((a) => a.on);
   const off = acts.filter((a) => !a.on);
-  const run = (a: (typeof acts)[number]) => (a.run ? a.run() : window.dispatchEvent(new KeyboardEvent('keydown', { key: a.key, bubbles: true })));
   return (
     <div className="mt-3 border-t border-line pt-2.5" data-testid="room-acts">
       <p className="mb-1.5 text-[12px] font-semibold text-ink-3">操作</p>
       {ready.length > 0 ? (
         <div className={actGrid}>
           {ready.map((a) => (
-            <button key={a.key} type="button" onClick={() => run(a)} className={cn(actButton, 'text-ink-2 hover:border-line-strong')} data-testid={`room-act-${a.key}`}>
+            <button key={a.key} type="button" onClick={() => runAct(a)} className={cn(actButton, 'text-ink-2 hover:border-line-strong')} data-testid={`room-act-${a.key}`}>
               <span className="min-w-0">{a.name}</span>
               <Kbd className="shrink-0">{a.key}</Kbd>
             </button>

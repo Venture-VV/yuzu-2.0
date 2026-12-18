@@ -882,10 +882,11 @@ test.describe('前端线 · 房态（新版）· 8.3.23 换到原地址之前补
       await expect(page.getByTestId(`room-${PARTY}`)).toBeVisible();
       const ask = page.getByTestId('room-ask');
       const recent = page.getByTestId('room-recent');
-      // R-6：空闲的派对房回车开单：手牌 → 几位 → 备注
+      // R-6：空闲的派对房开单：手牌 → 几位 → 备注。店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 71 节）：跟客房一样右栏有「开房」按钮，点它与回车同一个
       await typeEnter(page, PARTY);
       await expect(page.getByTestId('room-detail').locator('h2')).toContainText(PARTY);
-      await page.keyboard.press('Enter');
+      await expect(page.getByTestId('room-primary')).toContainText('开房');
+      await page.getByTestId('room-primary').click();
       await expect(ask).toContainText(`开单 · ${PARTY}`);
       await typeEnter(page, tag);
       await expect(ask).toContainText('几位');
@@ -896,6 +897,11 @@ test.describe('前端线 · 房态（新版）· 8.3.23 换到原地址之前补
       const usage = page.getByTestId('room-detail-usage');
       await expect(usage).toContainText('2 人');
       await expect(usage).toContainText('备注：E2E生日会');
+      // 第 71 节：开着的轰趴房「安排康美项目」「点单」提到「操作」上面做成两个大按钮，「操作」里不再重复；开着的不再有「开房」
+      await expect(page.getByTestId('room-lead-F8')).toContainText('安排康美项目');
+      await expect(page.getByTestId('room-lead-dd')).toContainText('点单');
+      await expect(page.getByTestId('room-acts').getByTestId('room-act-dd')).toHaveCount(0);
+      await expect(page.getByTestId('room-primary')).toHaveCount(0);
 
       // R-1：dd 点水吧（店主 2026-12-15 起弹出点选窗口，roomCartPicker.tsx）：电脑上照旧能敲名字跟数量回车加；点格子加一份、± 改数量；
       // 写这一样的备注、整单备注，点「下单」
