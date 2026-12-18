@@ -394,7 +394,8 @@ export function CashierDeskReceipt({
   codeOf: (id: number) => string;
   lineDiscount: number;
   paying: boolean;
-  activeReduce: StagedReduce | null;
+  /** 整单减免；整单免掉（SY5，收款时授权）也写在这一行，title 是「整单免掉」 */
+  activeReduce: (Pick<StagedReduce, 'amount' | 'reason'> & { title?: string }) | null;
   autoDiscount: MemberDiscountOption | null;
   countCard: CountCardPick;
   perkCoupon: CheckoutCouponOption | null;
@@ -609,7 +610,9 @@ export function CashierDeskReceipt({
                 )}
                 {!paying && activeReduce && (
                   <div className="flex justify-between gap-2">
-                    <dt className="text-ink-3">整单减免 · {activeReduce.reason}</dt>
+                    <dt className="text-ink-3">
+                      {activeReduce.title ?? '整单减免'} · {activeReduce.reason}
+                    </dt>
                     <dd>
                       <Money cents={-activeReduce.amount} signed />
                     </dd>

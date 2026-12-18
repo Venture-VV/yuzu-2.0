@@ -1,9 +1,10 @@
 // 价目表的导入模板与「按模板导出」：整份、各张表都照店主 2026-12-13 给的《价目表 1119》的版式（TZ1，docs/PRICE_CATALOG.md 第 15 节）——
 // 门店价格、娱乐价格第 1 行门店名；娱乐四列；房间价格没有标题行、表头「房型 总数 收费参考 （空） 备注 （空）」；零点菜品 3c 起不在里面；
-// 按摩及助浴十二列；分类只在组首行写。模板就是这几张表的表头、数据留空；导出多一列「项目编码（系统生成）」，
+// 按摩及助浴原十二列后加支持房型；分类只在组首行写。模板就是这几张表的表头、数据留空；导出多一列「项目编码（系统生成）」，
 // 把页面上改过的价目按同一个格式写回去：导出的文件原样再导入，条目不丢、不重复（tests/price-catalog-sheets.test.ts 逐项核对）。
 // 写法与 parse.ts 的读法一一对应：「39/2h」「加钟/19.9」「399/2H起开」「超时199/H」「999封顶」「6小时：999」「S301-S339」……
 
+import { massageTypeLabel } from '@shared/massage-rooms';
 import { PRICE_SHEETS, PRICE_SHEET_NAMES, STORED_VALUE_SHEET_NAME, type PriceCatalogEntry, type PriceSheet, type PriceVariant } from '@shared/price-catalog';
 import type { WbCell, WbSheet } from '../../lib/xlsx';
 import { STORE_LINKED_KIND_LABELS, type StoreLinkedRow } from '@shared/price-store-linked';
@@ -186,7 +187,7 @@ const roomRows = (entries: PriceCatalogEntry[]) => live(entries, 'room').flatMap
 // ───────────────────────── 按摩及助浴价格 ─────────────────────────
 
 /** 《价目表 1119》十二列：核心定位、思路系统不存（导入不读），导出空着 */
-const MASSAGE_HEAD = ['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人群', '服务操作内容', '项目亮点', '核心定位', '思路'];
+const MASSAGE_HEAD = ['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人群', '服务操作内容', '项目亮点', '核心定位', '思路', '支持房型'];
 const VENUE_TEXT = { room: '房间', lobby: '大堂', bath: '浴区' } as const;
 
 function massageRows(entries: PriceCatalogEntry[]): Cell[][] {
@@ -218,6 +219,7 @@ function massageRows(entries: PriceCatalogEntry[]): Cell[][] {
       e.highlight,
       '',
       '',
+      e.massageRoomTypes?.map(massageTypeLabel).join('、') ?? '',
       code(e),
     ];
   });
@@ -257,7 +259,7 @@ export function priceSheet(sheet: PriceSheet, entries: PriceCatalogEntry[], stor
   if (sheet === 'room') {
     return { name, widths: [12, 8, 26, 20, 40, 30, 12], rows: [head(withCode(ROOM_SHEET_HEAD)), ...roomRows(entries).map((r) => row(cut(r)))] };
   }
-  return { name, widths: [10, 6, 22, 10, 8, 8, 8, 30, 30, 30, 16, 20, 12], rows: [head(withCode(MASSAGE_HEAD)), ...massageRows(entries).map((r) => row(cut(r)))] };
+  return { name, widths: [10, 6, 22, 10, 8, 8, 8, 30, 30, 30, 16, 20, 30, 12], rows: [head(withCode(MASSAGE_HEAD)), ...massageRows(entries).map((r) => row(cut(r)))] };
 }
 
 /** 整份（几张表 + 储值政策那一句），与《价目表 1119》同一个格式；template 见 priceSheet */

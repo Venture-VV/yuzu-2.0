@@ -357,9 +357,9 @@ export function queueEventText(d: Record<string, unknown>, s: (k: string) => str
 export function registerQueueRoutes(
   app: FastifyInstance,
   deps: Deps,
-  h: { post: preHandlerAsyncHookHandler; board: (req: { actor: Actor }) => Promise<unknown>; space: (req: { params: unknown }) => Promise<number> },
+  h: { post: preHandlerAsyncHookHandler; roomAction: preHandlerAsyncHookHandler[]; board: (req: { actor: Actor }) => Promise<unknown>; space: (req: { params: unknown }) => Promise<number> },
 ) {
-  app.post('/api/room-center/rooms/:id/queue-item', { preHandler: h.post }, async (req) => {
+  app.post('/api/room-center/rooms/:id/queue-item', { preHandler: h.roomAction }, async (req) => {
     await queueRoomItem(deps, await h.space(req), req.body, ctxOf(req));
     return h.board(req);
   });

@@ -3,6 +3,7 @@
 // 表里的写法照门店的原表认：「399/2H起开」「超时199/H」「999封顶过夜」「加钟/19.9」「7：30--10：00」「80min / 80分钟 / 80'」……
 // 合并单元格（门票、餐票、菜品分类、按摩板块）先把左上角的值填满整个合并区域再逐行读。
 
+import { parseMassageTypes } from '@shared/massage-rooms';
 import {
   PRICE_DISH_MOVED_HINT,
   PRICE_DISH_SHEET_NAME,
@@ -762,13 +763,24 @@ function massageSheet(g: Grid, ctx: Ctx): PriceCatalogEntry[] {
     if (seen.has(key)) ctx.error(S, r, '项目名称', `名称重复：「${name}」在「${section}」第 ${seen.get(key)} 行已经有了`);
     seen.set(key, r);
     const base = blank(S, 'massage', name, r, out.length + 1);
+    const venue = at(g, r, col('类型'));
+    const specified = at(g, r, col('支持房型'));
+    const legacy = venue
+      .split(/[、,，;；/／|+]+/)
+      .filter((w) => !['房间', '大堂', '大厅', '浴区'].includes(w.trim()))
+      .join('、');
+    const { types, problem } = parseMassageTypes(section, specified || legacy);
+    if (problem) ctx.error(S, r, specified ? '支持房型' : '类型', problem);
+    const venues = venuesOf(venue);
+    if (types && !venues.includes('room')) venues.unshift('room');
     out.push({
       ...base,
       ...(p1 !== null && p2 !== null ? { priceMode: 'dual' as const, priceCents: p1, price2Cents: p2 } : p1 !== null ? { priceMode: 'single' as const, priceCents: p1, price2Cents: null } : {}),
       section,
       code,
       durationMinutes: minutes,
-      venues: venuesOf(at(g, r, col('类型'))),
+      venues,
+      ...(types && !problem ? { massageRoomTypes: types } : {}),
       gender,
       unit: '次',
       // 不预先截断：超过长度上限的由最后的共享校验报出是哪一行（不悄悄丢掉后半段）

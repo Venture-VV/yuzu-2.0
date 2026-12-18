@@ -561,6 +561,11 @@ interface SessionRow {
   tagCheckedAt?: string | null;
 }
 
+// 房间发起的动作需要在钟单锁内再次核对，不能把动作带到客人刚换去的另一间房。
+export function assertSessionRoom(s: { spaceId: number | null }, expectedSpaceId?: number) {
+  if (expectedSpaceId !== undefined && Number(s.spaceId) !== expectedSpaceId) throw conflict('SESSION_NOT_IN_ROOM', '这张钟单不在所选房间，可能已经换房，请刷新后再操作');
+}
+
 export const lockSession = async (tx: Tx, id: number) =>
   (
     await tx<SessionRow[]>`
@@ -631,13 +636,14 @@ export async function closeStale(tx: Tx, deps: Deps, technicianId: number, actor
   }
 }
 
-export async function startSession(deps: Deps, id: number, ctx: OpContext) {
+export async function startSession(deps: Deps, id: number, ctx: OpContext, expectedSpaceId?: number) {
   await deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
     const at = ctx.at ?? new Date();
     await lockQueue(tx);
     const s = await lockSession(tx, id);
     if (!s) throw notFound('钟单不存在');
+    assertSessionRoom(s, expectedSpaceId);
     await startLocked(tx, deps, s, ctx.actor, at);
   });
   return clockroomBoard(deps.sql, deps);
@@ -704,13 +710,14 @@ export async function finishLocked(tx: Tx, deps: Deps, s: SessionRow, actor: Act
   return gone;
 }
 
-export async function finishSession(deps: Deps, id: number, ctx: OpContext) {
+export async function finishSession(deps: Deps, id: number, ctx: OpContext, expectedSpaceId?: number) {
   const visitId = await deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
     const at = ctx.at ?? new Date();
     await lockQueue(tx);
     const s = await lockSession(tx, id);
     if (!s) throw notFound('钟单不存在');
+    assertSessionRoom(s, expectedSpaceId);
     if (s.status !== 'serving') throw conflict('SESSION_NOT_SERVING', `钟单 ${s.sessionNo} 不在上钟中，请刷新`);
     await finishLocked(tx, deps, s, ctx.actor, at);
     return s.visitId;

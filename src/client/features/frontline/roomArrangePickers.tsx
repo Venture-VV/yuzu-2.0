@@ -114,9 +114,13 @@ export function RoomPickerDialog({
   const [miss, setMiss] = useState<string | null>(null);
   /** 点了有人在用的多人间：先问一次要不要同房加人 */
   const [asking, setAsking] = useState<RoomPick | null>(null);
+  const [alternative, setAlternative] = useState<RoomPick | null>(null);
   // 选房弹窗关了（选好了、返回、外面关的）：没确认的那一问不留到下一次
   useEffect(() => {
-    if (!open) setAsking(null);
+    if (!open) {
+      setAsking(null);
+      setAlternative(null);
+    }
   }, [open]);
   const facets = useMemo(() => roomFacets(picks, categories), [picks, categories]);
   const shown = filterRoomPicks(picks, q, f);
@@ -124,9 +128,17 @@ export function RoomPickerDialog({
     setQ('');
     setMiss(null);
     setAsking(null);
+    setAlternative(null);
     onPick(p, byAuto);
   };
   const autoPick = auto?.pick ?? null;
+  const pickAutomatic = () => {
+    if (autoPick) {
+      if (auto?.confirm) setAlternative(autoPick);
+      else finish(autoPick, true);
+    }
+  };
+  const stillAvailable = autoPick && autoPick.room.key === alternative?.room.key && autoPick.room.capacity === alternative.room.capacity;
   const choose = (p: RoomPick) => {
     if (!p.ok) return;
     if (p.join) return setAsking(p);
@@ -147,14 +159,7 @@ export function RoomPickerDialog({
             <div className="mb-3 space-y-2 rounded-lg bg-paper-2 px-3 py-2">
               {autoTypes && <AutoRoomTypes box={autoTypes} testId="arrange-room-auto-types" />}
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                <Button
-                  size="sm"
-                  variant="primary"
-                  icon={<WandSparkles className="size-4" aria-hidden />}
-                  disabled={!autoPick}
-                  onClick={() => autoPick && finish(autoPick, true)}
-                  data-testid="arrange-room-auto"
-                >
+                <Button size="sm" variant="primary" icon={<WandSparkles className="size-4" aria-hidden />} disabled={!autoPick} onClick={pickAutomatic} data-testid="arrange-room-auto">
                   自动排房
                 </Button>
                 <span className={cn('min-w-0 flex-1 text-[12.5px]', autoPick ? 'text-ink-2' : 'font-medium text-clay')} data-testid="arrange-room-auto-text">
@@ -180,7 +185,7 @@ export function RoomPickerDialog({
               if (e.key !== 'Enter' || composing(e)) return;
               e.preventDefault();
               // 不敲字直接回车 = 自动排房（推荐的那间在眼前这一类里时）
-              if (!q.trim() && autoPick && filterRoomPicks(picks, q, f).some((p) => p.room.key === autoPick.room.key)) return finish(autoPick, true);
+              if (!q.trim() && autoPick && filterRoomPicks(picks, q, f).some((p) => p.room.key === autoPick.room.key)) return pickAutomatic();
               const r = roomByText(picks, q, f);
               if (r.pick) choose(r.pick);
               else setMiss(r.why);
@@ -269,6 +274,23 @@ export function RoomPickerDialog({
             </ul>
           )}
         </div>
+      </Dialog>
+      <Dialog
+        open={open && !!alternative}
+        title="是否安排到备选房？"
+        onClose={() => setAlternative(null)}
+        footer={
+          <>
+            <Button onClick={() => setAlternative(null)} data-testid="arrange-alt-cancel">
+              暂不安排
+            </Button>
+            <Button variant="primary" disabled={!stillAvailable} onClick={() => stillAvailable && autoPick && finish(autoPick, true)} data-testid="arrange-alt-ok">
+              确认安排
+            </Button>
+          </>
+        }
+      >
+        <p className="text-[14px] text-ink">{stillAvailable && alternative ? `${auto?.reason}。确认把${who}安排到 ${roomName(alternative.room)}？` : '房态已变化，请返回重新选房。'}</p>
       </Dialog>
       <Dialog
         open={open && asking !== null}

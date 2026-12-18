@@ -17,6 +17,7 @@
  * （新版共用的 deskCard.ts，光标在不在输入框里都认），按芯片号查到手牌填进光标所在的那一位（placeSwipe），再查出客人；
  * 手牌框里敲（或慢的读卡器打）进芯片号回车，也按芯片号查。
  */
+import { oneSeat } from './roomRandom';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router';
@@ -48,6 +49,7 @@ import { ArrangeColumn } from './RoomArrangeColumn';
 import { bindNightSlips } from './NightSlip';
 import {
   autoArrange,
+  autoSeats,
   autoTypeChoices,
   ARRANGE_BATCH_URL,
   arrangePreset,
@@ -69,7 +71,7 @@ import {
 } from './roomArrangeModel';
 import { AutoRoomTypes, ItemPickerDialog, RoomPickerDialog, type AutoTypesBox } from './roomArrangePickers';
 import { OpErrorNotice } from './roomDeskConflicts';
-import { canDo, dispatchable, byTechNo, fitsItem, itemsForRoom, roomItemsFor, roomName, techLabel } from './roomDeskModel';
+import { heldFor, canDo, dispatchable, byTechNo, fitsItem, itemsForRoom, roomItemsFor, roomName, techLabel } from './roomDeskModel';
 import { foundPosted, useClockroom, useRefreshRoomCenter, useRoomCenter } from './roomQueries';
 
 let rowSeq = 0;
@@ -106,7 +108,7 @@ export function RoomArrangePage() {
   /** 自动排房排进哪几类房（店主 2026-12-12）：null 是没动过、每一位按自己的项目；底部与选房弹窗同一份 */
   const [autoTypes, setAutoTypes] = useState<AutoTypes>(null);
   /** 正在给哪一位选房间 / 项目（弹窗） */
-  const [picking, setPicking] = useState<{ id: string; what: 'room' | 'item' } | null>(null);
+  const [picking, setPicking] = useState<{ id: string; what: 'room' | 'item'; seed?: number } | null>(null);
   /** 这一次提交的是哪几行（行的 id 与手牌）：出单成功只清这几行；过夜拍了留夜确认单的，出单成功以后挂到那一位的登记单上 */
   const sent = useRef<{ id: string; tag: string; visitId: number; spaceId: number | null; photos: ImageRef[] }[]>([]);
   /** 留夜确认单还在上传的那几列（行的 id）：传完才出单 */
@@ -233,6 +235,7 @@ export function RoomArrangePage() {
     excluded,
     waits: board?.waits ?? [],
     include,
+    seed: include ? picking?.seed : undefined,
     scope: (item: ServiceItem | null) => autoTypeScope(autoTypes, item, typeChoices, board?.rooms ?? []),
   });
   /** 勾选框：打勾的是勾过的，没动过的是 items 这几个项目对得上的房型 */
@@ -254,6 +257,7 @@ export function RoomArrangePage() {
     roomKey: room.key,
     join,
     autoRoom,
+    soloConfirmed: undefined,
     ...(!asksOvernight(room.kind, room.businessType) ? { overnight: false } : {}),
   });
   // 从康美养生带过来的手牌、房间（店主 2026-12-15：康美部在康美养生刷手牌、点空房「开房」）：放进第一位、查出客人，然后把参数从地址里拿掉
@@ -313,7 +317,7 @@ export function RoomArrangePage() {
       title:
         placed === 0 && confirm.length === 0
           ? `${misses.length} 位都没排上（一单都还没出）`
-          : `自动排好 ${placed} 位${confirm.length ? `，${confirm.length} 位首选房已满、等你确认` : ''}${misses.length ? `，${misses.length} 位没排上` : ''}：看一眼不合适的点房间换（还没出单）`,
+          : `自动排好 ${placed} 位${confirm.length ? `，${confirm.length} 位有备选房，等你确认` : ''}${misses.length ? `，${misses.length} 位没排上` : ''}：看一眼不合适的点房间换（还没出单）`,
       lines: [...[...byRoom.values()].map((x) => `第 ${x.who.join('、')} 位 → ${roomName(x.room)}（${x.reason}）`), ...misses.map((m) => `第 ${m.row} 位：${m.text}`)],
       confirm,
     });
@@ -321,14 +325,40 @@ export function RoomArrangePage() {
   /** 首选房满了推的能做的那几间：前台确认了才填上（FJ35）；不确认的照旧空着，可以排队等首选房 */
   const confirmAuto = () => {
     const list = autoNote?.confirm ?? [];
+    const current = env();
+    if (
+      list.some(({ rowId, room }) => {
+        const row = rows.find((x) => x.id === rowId);
+        if (!row || row.roomKey !== null) return true;
+        const choice = current.rooms.find((x) => x.key === room.key);
+        const held = choice && heldFor(board?.waits, choice);
+        const others = rows.filter((x) => x.roomKey === room.key).length + list.filter((x) => x.room.key === room.key).length;
+        return (
+          (row.itemId !== null && !itemById(row.itemId)?.active) ||
+          !choice ||
+          choice.capacity !== room.capacity ||
+          others > autoSeats(choice) ||
+          (held && held.visitId !== row.guest?.visitId) ||
+          (choice.spaceId !== null && excluded.has(choice.spaceId)) ||
+          !roomPicks(current, itemById(row.itemId), []).some((p) => p.room.key === room.key && p.ok && !p.join)
+        );
+      })
+    )
+      return setAutoNote({ tone: 'warning', title: '房间或本批安排有变化，请重新排房', lines: [] });
     setRows((rs) =>
       rs.map((r) => {
         const got = list.find((x) => x.rowId === r.id);
-        return got && r.roomKey === null ? { ...r, ...roomPatch(got.room, false, true) } : r;
+        return got && r.roomKey === null
+          ? {
+              ...r,
+              ...roomPatch(got.room, false, true),
+              soloConfirmed: rows.some((x) => x.roomKey === got.room.key) || list.some((x) => x !== got && x.room.key === got.room.key) ? undefined : got.room.capacity,
+            }
+          : r;
       }),
     );
     setAutoNote((n) =>
-      n ? { ...n, tone: 'success', title: `首选房已满的 ${list.length} 位已确认排进去：看一眼不合适的点房间换（还没出单）`, lines: [...n.lines, ...list.map((x) => x.line)], confirm: [] } : n,
+      n ? { ...n, tone: 'success', title: `已确认 ${list.length} 位的备选房：看一眼不合适的点房间换（还没出单）`, lines: [...n.lines, ...list.map((x) => x.line)], confirm: [] } : n,
     );
   };
   /** 选房弹窗里的「自动排房」：与整批排的同一个结果，只填这一位 */
@@ -336,7 +366,11 @@ export function RoomArrangePage() {
     const { seats, misses } = autoArrange(rows, env(), autoOpts(row.id));
     const got = seats.get(row.id);
     const pick = got ? (picks.find((p) => p.room.key === got.room.key && p.ok && !p.join) ?? null) : null;
-    if (pick && got) return { pick, reason: got.reason };
+    if (pick && got) {
+      const alone = !oneSeat(got.room) && !rows.some((x) => x !== row && x.roomKey === got.room.key);
+      if (alone && !got.confirm) return { pick, reason: '同伴还没选房，这次只给一位填房号，请确认或返回整批自动排房', confirm: true };
+      return { pick, reason: got.reason, confirm: got.confirm };
+    }
     return { pick: null, reason: misses.find((m) => m.row === rows.indexOf(row) + 1)?.text ?? '没有能自动排的空房：手动选一间' };
   };
   const review = () => {
@@ -487,7 +521,7 @@ export function RoomArrangePage() {
       canCopy={rows.length < ROOM_BATCH_MAX}
       onTag={(tag) => patch(r.id, { tag, guest: null, lookupError: null, booking: null, callType: 'designated' })}
       onLookup={() => void lookup(r)}
-      onRoom={() => setPicking({ id: r.id, what: 'room' })}
+      onRoom={() => setPicking({ id: r.id, what: 'room', seed: Math.random() })}
       onClearRoom={() => patch(r.id, { roomKey: null, join: false, autoRoom: false })}
       onItem={() => setPicking({ id: r.id, what: 'item' })}
       onClearItem={() => patch(r.id, { itemId: null, tier: null, booking: null, callType: 'designated' })}
@@ -609,6 +643,9 @@ export function RoomArrangePage() {
               </ul>
               <Button size="sm" onClick={confirmAuto} data-testid="arrange-auto-confirm-ok">
                 确认排进去
+              </Button>
+              <Button size="sm" onClick={() => setAutoNote(null)} data-testid="arrange-auto-cancel">
+                暂不安排
               </Button>
             </div>
           )}
@@ -789,7 +826,10 @@ export function RoomArrangePage() {
         auto={active && picking?.what === 'room' ? autoFor(active, activePicks) : null}
         autoTypes={active && picking?.what === 'room' ? typesBox([itemOf(active)]) : null}
         onPick={({ room, join }, byAuto) => {
-          if (active) patch(active.id, roomPatch(room, join, byAuto && !join));
+          if (active) {
+            const solo = byAuto && !oneSeat(room) && !rows.some((x) => x !== active && x.roomKey === room.key);
+            patch(active.id, { ...roomPatch(room, join, byAuto && !join), soloConfirmed: solo ? room.capacity : undefined });
+          }
           setPicking(null);
         }}
         onClose={() => setPicking(null)}

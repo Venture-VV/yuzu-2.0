@@ -870,6 +870,11 @@ function ImportCard({ initial, onImported }: { initial: PriceSheet | null; onImp
           ? '选《汤崎宝安全品类价目表》（几张工作表在一个 Excel 里）→ 预览逐行核对 → 没有问题再导入。导入先存成草稿（替换原来的草稿），不影响正在用的价格；核对条数后再切换生效。零点菜品不在这里导：菜在「餐饮 → 菜品管理」上传《菜品SKU》表。'
           : `选「${PRICE_SHEET_NAMES[target]}」表格（门店单独的一张，或在这里下载的模板 / 导出的文件）→ 预览逐行核对 → 导入。草稿里只换这一张表，别的表照现在的草稿（没有草稿就照生效中的）原样带过来；核对后再切换生效。`}
       </p>
+      {(target === 'massage' || target === 'all') && (
+        <p className="mt-2 text-[13px] text-ink-2">
+          按摩及助浴的「支持房型」选填。可填 SPA房、按摩房、踩背房、头疗房、足浴房或投影足浴房，多种用顿号分开。留空先读「类型」里的具体房型，再按板块匹配。大堂按摩通用，客房除外，轰趴房须先开房。
+        </p>
+      )}
       <label className="mt-3 flex cursor-pointer flex-wrap items-center gap-3 rounded-md border border-dashed border-line-strong px-4 py-3 text-[13px] hover:border-ink-3">
         <FileUp className="size-5 text-ink-3" />
         <span className="min-w-0 font-semibold break-all">{file ? file.fileName : '选择 Excel 文件（.xlsx）'}</span>

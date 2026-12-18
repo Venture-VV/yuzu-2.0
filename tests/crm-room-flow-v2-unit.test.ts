@@ -341,15 +341,14 @@ describe('店主 2026-12-10 后台改细分房型', () => {
   });
 });
 
-describe('店主 2026-12-18 每一单下面的「退项目」（第 65 节）', () => {
-  it('没上钟的写原因可以不写，上了钟的写要写原因；别人挂的、超时限的写要值班经理；少一项权限的写两项权限', () => {
-    expect(orderVoidTitle('waiting', true)).toContain('还没上钟');
-    expect(orderVoidTitle('waiting', true)).toContain('原因可以不写');
-    expect(orderVoidTitle('waiting', true)).toContain('别人挂的账要值班经理及以上退');
-    expect(orderVoidTitle('serving', true)).toContain('写原因');
-    expect(orderVoidTitle('serving', true)).not.toContain('原因可以不写');
-    expect(orderVoidTitle('serving', true)).toContain('上钟超过更正时限');
-    expect(orderVoidTitle('waiting', false)).toBe('退项目要「钟房派钟」和「前台挂账」两项权限');
-    expect(orderVoidTitle('serving', false)).toBe('退项目要「钟房派钟」和「前台挂账」两项权限');
+describe('店主 2026-12-18 每一单下面的「退项目」（第 67 节，RF126）', () => {
+  it('没上钟的写原因可以不写，上了钟的写要写原因；两种都写要哪两项权限、别人挂的要值班经理', () => {
+    expect(orderVoidTitle('waiting')).toContain('还没上钟');
+    expect(orderVoidTitle('waiting')).toContain('原因可以不写');
+    expect(orderVoidTitle('waiting')).toContain('别人挂的账要值班经理及以上退');
+    expect(orderVoidTitle('serving')).toContain('写原因');
+    expect(orderVoidTitle('serving')).not.toContain('原因可以不写');
+    expect(orderVoidTitle('serving')).toContain('上钟超过更正时限');
+    for (const st of ['waiting', 'serving'] as const) expect(orderVoidTitle(st)).toContain('要「钟房派钟」和「前台挂账」');
   });
 });

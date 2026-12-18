@@ -330,11 +330,13 @@ export async function swapTechnician(deps: Deps, spaceId: number, raw: unknown, 
   const today = await businessDate(deps.sql, deps, now);
   const room = (await loadRoomFacts(deps.sql, today, [spaceId])).get(spaceId);
   if (!room) throw notFound('房间不存在，请刷新后重试');
-  const s = room.guests.flatMap((g) => g.sessions).find((it) => Number(it.id) === input.sessionId);
-  if (!s) throw conflict('SESSION_NOT_IN_ROOM', `这张钟单不在 ${roomLabel(room.space)}（可能刚换了房或已经退房），请刷新`);
-  // 原样重提（结果待确认）时钟单已经转出去了：交给转钟按编号查回第一次的结果，不在这里拦
-  const [replay] = await deps.sql<{ id: number }[]>`SELECT 1 AS id FROM idempotency_keys WHERE key = ${input.clientKey}`;
+  // 已转出的原钟单不再出现在看板上。原房原操作交给 transferSession 校验请求摘要并查回结果。
+  const [replay] = await deps.sql`
+    SELECT 1 FROM idempotency_keys k JOIN technician_sessions s ON s.visit_id=k.ref_id
+    WHERE k.key=${input.clientKey} AND k.op_type='bill_post' AND s.id=${input.sessionId} AND s.space_id=${spaceId}`;
   if (!replay) {
+    const s = room.guests.flatMap((g) => g.sessions).find((it) => Number(it.id) === input.sessionId);
+    if (!s) throw conflict('SESSION_NOT_IN_ROOM', `这张钟单不在 ${roomLabel(room.space)}（可能刚换了房或已经退房），请刷新`);
     if (rules.swapTechMinutes <= 0) throw unprocessable('SWAP_OFF', '后台没有开换技师（时限是 0 分钟）：请到钟房处理');
     if (s.status === 'done') throw conflict('SESSION_CLOSED', `钟单 ${s.sessionNo} 已经下钟，不能换技师`);
     if (s.status === 'serving' && s.startedAt && now.getTime() - new Date(s.startedAt).getTime() > rules.swapTechMinutes * 60_000) {
@@ -352,6 +354,7 @@ export async function swapTechnician(deps: Deps, spaceId: number, raw: unknown, 
       ...(input.skipReason ? { skipReason: input.skipReason } : {}),
     },
     ctx,
+    { spaceId, minutes: rules.swapTechMinutes },
   );
 }
 

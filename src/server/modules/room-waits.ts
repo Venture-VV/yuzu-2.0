@@ -48,7 +48,18 @@ const roomsOf = (r: { roomCategoryIds: number[] | null; roomSpaceIds: number[] |
   roomSpaceIds: (r.roomSpaceIds ?? []).map(Number),
 });
 /** 项目进房要看的几样（可用房型、房间，分类，要不要技师） */
-const fitOf = (r: { roomCategoryIds: number[] | null; roomSpaceIds: number[] | null; category: string; technicianRequired: boolean }): ItemFit => ({
+type FitRow = {
+  roomCategoryIds: number[] | null;
+  roomSpaceIds: number[] | null;
+  category: string;
+  technicianRequired: boolean;
+  catalogCategoryCode: string | null;
+  catalogCategoryName: string | null;
+  massageRoomTypes: string[] | null;
+};
+const fitOf = (r: FitRow): ItemFit => ({
+  catalogCategory: r.catalogCategoryCode ? { code: r.catalogCategoryCode, name: r.catalogCategoryName ?? '' } : null,
+  massageRoomTypes: r.massageRoomTypes,
   ...roomsOf(r),
   category: r.category,
   technicianRequired: r.technicianRequired,
@@ -86,9 +97,10 @@ function slotOf(
   column: (id: number | null) => number | null,
   spaceId: number,
   categoryId: number | null,
+  businessType: string,
 ): RoomSlot {
   const col = column(categoryId);
-  return { spaceId, categoryId, itemCategories: itemCategoriesOf(rules, col), preferredCategories: itemPreferredOf(rules, col) };
+  return { spaceId, categoryId, businessType, itemCategories: itemCategoriesOf(rules, col), preferredCategories: itemPreferredOf(rules, col) };
 }
 
 /** 房态卡片上这间房能做、首选的项目（与登记核对、自动排房同一个口径）：返回按房型编号取的函数。只读 */
@@ -139,10 +151,10 @@ export async function takeHeldRoom(tx: Tx, a: { spaceId: number; label: string; 
 export async function assertItemsFitRoom(tx: Tx, a: { spaceId: number; businessType: string; roomCategoryId: number | null; label: string; itemIds: readonly number[] }) {
   const ids = [...new Set(a.itemIds)];
   if (!ids.length) return;
-  const items = await tx<{ name: string; category: string; technicianRequired: boolean; roomCategoryIds: number[] | null; roomSpaceIds: number[] | null }[]>`
-    SELECT name, category, technician_required, room_category_ids, room_space_ids FROM service_items WHERE id IN ${tx(ids)} ORDER BY id`;
+  const items = await tx<(FitRow & { name: string })[]>`
+    SELECT name, category, technician_required, room_category_ids, room_space_ids, catalog_category_code, catalog_category_name, massage_room_types FROM service_items WHERE id IN ${tx(ids)} ORDER BY id`;
   const [cats, rules] = await Promise.all([activeCategories(tx), loadRoomCenterRules(tx)]);
-  const slot = slotOf(rules, itemColumnResolver(cats), a.spaceId, categoryResolver(cats)(a));
+  const slot = slotOf(rules, itemColumnResolver(cats), a.spaceId, categoryResolver(cats)(a), a.businessType);
   const bad = items.find((i) => !itemFitsRoom(fitOf(i), slot));
   if (bad) throw unprocessable('ROOM_NOT_FOR_ITEM', itemNotFitText({ ...fitOf(bad), name: bad.name }, a.label));
 }
@@ -155,11 +167,11 @@ export async function itemIdsFittingSpace(db: Db, spaceId: number, itemIds: read
   if (!ids.length) return new Set();
   const [sp] = await db<{ businessType: string; roomCategoryId: number | null }[]>`SELECT business_type, room_category_id FROM spaces WHERE id = ${spaceId}`;
   if (!sp) return new Set();
-  const items = await db<{ id: number; name: string; category: string; technicianRequired: boolean; roomCategoryIds: number[] | null; roomSpaceIds: number[] | null }[]>`
-    SELECT id, name, category, technician_required, room_category_ids, room_space_ids FROM service_items WHERE id IN ${db(ids)}`;
+  const items = await db<(FitRow & { id: number; name: string })[]>`
+    SELECT id, name, category, technician_required, room_category_ids, room_space_ids, catalog_category_code, catalog_category_name, massage_room_types FROM service_items WHERE id IN ${db(ids)}`;
   const [cats, rules] = await Promise.all([activeCategories(db), loadRoomCenterRules(db)]);
   const categoryId = categoryResolver(cats)({ businessType: sp.businessType, roomCategoryId: sp.roomCategoryId === null ? null : Number(sp.roomCategoryId) });
-  const slot = slotOf(rules, itemColumnResolver(cats), spaceId, categoryId);
+  const slot = slotOf(rules, itemColumnResolver(cats), spaceId, categoryId, sp.businessType);
   return new Set(items.filter((i) => itemFitsRoom(fitOf(i), slot)).map((i) => Number(i.id)));
 }
 
@@ -306,10 +318,8 @@ export async function settleRoomWaits(deps: Pick<Deps, 'sql' | 'config'>, at = n
   await db`
     UPDATE room_waits w SET status = 'left', ended_at = ${at}
     FROM visits v WHERE v.id = w.visit_id AND w.store_id = ${store} AND w.status IN ('waiting', 'held') AND v.status <> 'open'`;
-  const waits = await db<
-    { id: number; status: 'waiting' | 'held'; heldSpaceId: number | null; roomCategoryIds: number[] | null; roomSpaceIds: number[] | null; category: string; technicianRequired: boolean }[]
-  >`
-    SELECT w.id, w.status, w.held_space_id, i.room_category_ids, i.room_space_ids, i.category, i.technician_required
+  const waits = await db<(FitRow & { id: number; status: 'waiting' | 'held'; heldSpaceId: number | null })[]>`
+    SELECT w.id, w.status, w.held_space_id, i.room_category_ids, i.room_space_ids, i.category, i.technician_required, i.catalog_category_code, i.catalog_category_name, i.massage_room_types
     FROM room_waits w JOIN service_items i ON i.id = w.item_id
     WHERE w.store_id = ${store} AND w.status IN ('waiting', 'held') ORDER BY w.id`;
   if (waits.length === 0) return 0;
@@ -355,7 +365,7 @@ export async function settleRoomWaits(deps: Pick<Deps, 'sql' | 'config'>, at = n
   const hold = () => {
     const slots: RoomSlot[] = [...facts.values()]
       .filter((f) => !kept.has(Number(f.space.id)) && !excluded.has(Number(f.space.id)) && freeForWait(f, usage.businessTypes, rules.wormhole.businessTypes))
-      .map((f) => ({ ...slotOf(rules, column, Number(f.space.id), categoryOf(f.space)), capacity: f.space.capacity === null ? null : Number(f.space.capacity) }))
+      .map((f) => ({ ...slotOf(rules, column, Number(f.space.id), categoryOf(f.space), f.space.businessType), capacity: f.space.capacity === null ? null : Number(f.space.capacity) }))
       .filter((r) => r.categoryId === null || !byHour.has(r.categoryId));
     const plan = planHolds(
       waits.filter((w) => w.status === 'waiting').map((w) => ({ id: Number(w.id), rooms: fitOf(w) })),
