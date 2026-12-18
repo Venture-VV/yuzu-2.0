@@ -253,14 +253,16 @@ describe('导入框里改格子（店主 2026-12-18：上传有问题在流程�
     const csv = csvOf(full);
     const p = (await preview(csv, { codes })).body;
     expect(p.ok, JSON.stringify(p.blocked)).toBe(true);
-    const { digest, fixRows, fixColumns, ...old } = p;
-    expect([fixRows, fixColumns.length]).toEqual([[], 9]);
+    // 以前的预览没有框里改的这几项（fixRows、fixColumns，JG55 的 settingsFixRows）：去掉以后照以前的算法算
+    const { digest, fixRows, fixColumns, settingsFixRows, ...old } = p;
+    expect([fixRows, fixColumns.length, settingsFixRows]).toEqual([[], 9, []]);
     const legacyDigest = createHash('sha256')
       .update(JSON.stringify({ ...old, fileName: undefined, codes, floorId: null }))
       .digest('hex');
     expect(digest).toBe(legacyDigest);
-    // 新页面不改格子时带 fixes: {}：同一个摘要
+    // 新页面不改格子时带 fixes: {}、单间设置的 settingsFixes: {}、settingsSkip: []（JG55）：同一个摘要
     expect((await preview(csv, { codes, fixes: {}, floorId: null })).body.digest).toBe(legacyDigest);
+    expect((await preview(csv, { codes, fixes: {}, floorId: null, settingsFixes: {}, settingsSkip: [] })).body.digest).toBe(legacyDigest);
 
     // 旧页面存在本机的原请求：没有 fixes
     const key = randomUUID();
@@ -273,6 +275,8 @@ describe('导入框里改格子（店主 2026-12-18：上传有问题在流程�
     // 同一笔由新页面带着空的 fixes 重提也认
     const newer = await apply(csv, p, { codes, fixes: {} }, key);
     expect([newer.status, newer.body.replayed]).toEqual([200, true]);
+    const newest = await apply(csv, p, { codes, fixes: {}, settingsFixes: {}, settingsSkip: [] }, key);
+    expect([newest.status, newest.body.replayed]).toEqual([200, true]);
   });
 
   it('导入：带同一份改动才认（摘要含改动）；改动记录与审计记下框里改的；同一编号换了改动明确拒绝', async () => {
