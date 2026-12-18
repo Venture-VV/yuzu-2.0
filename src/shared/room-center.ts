@@ -24,7 +24,7 @@ import type { RoomFeePlanView } from './room-fees';
 
 /**
  * 店主 2026-12-14：待清后面加「待查」（待清 → 待查 → 空闲，docs/CRM_ROOM_FLOW.md 第 50 节）；
- * 店主 2026-12-18：维修后面加「占用」（第 69 节）。数组的先后就是房态页上分类的先后
+ * 店主 2026-12-18：维修后面加「占用」（第 70 节）。数组的先后就是房态页上分类的先后
  */
 export const ROOM_STATUSES = ['free', 'in_use', 'dirty', 'inspect', 'maintenance', 'blocked', 'booked'] as const;
 export type RoomStatus = (typeof ROOM_STATUSES)[number];
@@ -32,7 +32,7 @@ export const ROOM_STATUS_LABELS: Record<RoomStatus, string> = { free: '空闲', 
 
 /**
  * 几样同时成立时显示哪一个：在用 > 维修 > 占用 > 待清 > 待查 > 已预订 > 空闲。
- * 店主 2026-12-18（第 69 节）：维修的房间不参与自动派房、手动派照常，所以维修的房间里可以有客人——有客人时照在用显示
+ * 店主 2026-12-18（第 70 节）：维修的房间不参与自动派房、手动派照常，所以维修的房间里可以有客人——有客人时照在用显示
  * （卡片上另标「维修中」），客人走了回到维修，点「恢复使用」才结束维修。
  * 占用（店主 2026-12-18）：空闲、已预订的房间才能占，占着的不能开，所以不会同时在用、待清；真有（两台终端同时操作）照前面那样显示。
  * 用着的房间不算待清（退房、下钟以后才是）；待清的房间今天有预订照样先显示待清——清洁完成之前不能开。
@@ -326,13 +326,13 @@ export interface RoomMaintenance {
   at: string;
   byName: string;
   /**
-   * 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 69 节）：维修的房间能手动派进客人，客人走了以后照旧维修，
+   * 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 70 节）：维修的房间能手动派进客人，客人走了以后照旧维修，
    * 这时还没清洁（dirty）、还没查房（inspect）的写在这里——清洁完成、查房完成以前手动也派不进去；都收拾好了为 null。升级前的服务端没有这一项
    */
   pending?: 'dirty' | 'inspect' | null;
 }
 
-/** 占用（店主 2026-12-18，docs/CRM_ROOM_FLOW.md 第 69 节）：谁、什么时候、为什么占的 */
+/** 占用（店主 2026-12-18，docs/CRM_ROOM_FLOW.md 第 70 节）：谁、什么时候、为什么占的 */
 export interface RoomBlock {
   reason: string;
   at: string;

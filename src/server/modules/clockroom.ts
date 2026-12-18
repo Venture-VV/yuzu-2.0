@@ -226,7 +226,7 @@ export async function lockServiceSpace(tx: Tx, spaceId: number): Promise<Service
     throw unprocessable('SPACE_NOT_SERVICE', `${name} 是「${sp.businessType}」，不是技师服务的房间（${TECHNICIAN_BUSINESS_TYPES.join('、')}），请换一间`);
   }
   if (!sp.sellable) throw conflict('SPACE_NOT_SELLABLE', `房间 ${name} 在空间台账里不可售，请换一间`);
-  // 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 69 节）：占用的房间不能派钟、不能换进来（设占用时锁空间一行，与这里的共享锁排队）；
+  // 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 70 节）：占用的房间不能派钟、不能换进来（设占用时锁空间一行，与这里的共享锁排队）；
   // 维修的房间只是不参与自动派房，钟房手动选它照常派
   await assertSpaceNotBlocked(tx, sp.id, `房间 ${name}`);
   return { id: sp.id, code: sp.code, displayName: sp.displayName };

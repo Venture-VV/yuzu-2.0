@@ -242,7 +242,7 @@ export function roomsByGuestName(rooms: readonly RoomCard[], tok: string): RoomC
 
 /**
  * 改房态能选的几样（店主 2026-12-14 加了待查：清洁完成 → 待查，查房完成 → 空闲，查房没过标回待清；
- * 店主 2026-12-18 加了占用：block 占用 / 改占用原因，unblock 取消占用，docs/CRM_ROOM_FLOW.md 第 69 节）
+ * 店主 2026-12-18 加了占用：block 占用 / 改占用原因，unblock 取消占用，docs/CRM_ROOM_FLOW.md 第 70 节）
  */
 export type StateTarget = 'cleaned' | 'inspected' | 'restore' | 'dirty' | 'maintenance' | 'block' | 'unblock';
 

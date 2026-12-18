@@ -847,7 +847,7 @@ export function useRoomOps(c: RoomOpsCtx) {
     const openItems = [...openSessionsOf({ ...r, guests: movers }).map((x) => x.s.itemId), ...movers.flatMap((g) => (g.pending ? [g.pending.itemId] : []))].map(itemOf);
     const ours = new Set(movers.map((g) => g.visitId));
     const fits = (x: Room) => openItems.every((i) => fitsItem(i, x)) && !(heldFor(c.board?.waits, x) && !ours.has(heldFor(c.board?.waits, x)!.visitId));
-    // 店主 2026-12-18（第 69 节）：换房是手动选的，维修的房间（收拾好了的）照常能换进去；占用的不列
+    // 店主 2026-12-18（第 70 节）：换房是手动选的，维修的房间（收拾好了的）照常能换进去；占用的不列
     const room = (x: Room) =>
       x.status === 'free' ||
       x.status === 'booked' ||
@@ -1171,7 +1171,7 @@ export function useRoomOps(c: RoomOpsCtx) {
   };
 
   /**
-   * 占用（店主 2026-12-18，docs/CRM_ROOM_FLOW.md 第 69 节）：空闲、已预订的房间才能占，必须写原因；占着的再占一次是改原因。
+   * 占用（店主 2026-12-18，docs/CRM_ROOM_FLOW.md 第 70 节）：空闲、已预订的房间才能占，必须写原因；占着的再占一次是改原因。
    * 占用的房间不参与自动派房，不能安排项目、开房、计费；要用先取消占用（unblock）
    */
   const block = async (r: Room) => {
@@ -1212,7 +1212,7 @@ export function useRoomOps(c: RoomOpsCtx) {
    */
   const changeState = async (r: Room, mark: (r: Room, a: 'cleaned' | 'inspected' | 'dirty' | 'restore', note?: string) => Promise<void>, menu = false) => {
     if (r.hotel) return r.hotel.stay ? no(`${roomName(r)}有客人在住`, '退房以后自动转待打扫') : c.hotelState(r, undefined, menu ? 'menu' : 'ask');
-    // 店主 2026-12-18（第 69 节）：维修的房间里手动派进了客人，改房态先问结束维修还是退房转待清
+    // 店主 2026-12-18（第 70 节）：维修的房间里手动派进了客人，改房态先问结束维修还是退房转待清
     if (r.status === 'in_use' && r.maintenance && isServiceRoom(r) && !r.usage) {
       if (!canKeepRooms(c.can, r)) return checkout(r, 'state');
       const v = await kit.askFor({
@@ -1323,7 +1323,7 @@ export function useRoomOps(c: RoomOpsCtx) {
   const restBed = async (r: Room) => {
     if (r.spaceId === null) return;
     if (r.status === 'blocked') return no(`${roomName(r)}${blockedText(r)}`);
-    // 店主 2026-12-18（第 69 节）：维修的床位只是不参与自动派房，手动安排照常
+    // 店主 2026-12-18（第 70 节）：维修的床位只是不参与自动派房，手动安排照常
     if (!canHostByHand(r)) return no(`${roomName(r)}现在${ROOM_STATUS_LABELS[r.status]}`, '空着的床位才能安排休息');
     const raw = await askTag(kit, { title: `安排休息 · ${roomName(r)}`, prompt: '刷手牌或输牌号：客人在这张床位上休息，要做项目再按 F3 加', placeholder: '手牌号' });
     if (!raw?.trim()) return;
@@ -1392,7 +1392,7 @@ export function useRoomOps(c: RoomOpsCtx) {
     // 轰趴房（店主 2026-12-16，docs/CRM_ROOM_FLOW.md 第 59 节）：开单计时以后 F8 给房里的客人安排康美项目，不按核定人数拦
     if (isPartyHost(r)) return partyOpen(r) ? c.startJoin(r) : no(partyNotOpen(r), '空着的先回车开单计时');
     if (!isServiceRoom(r)) return no(`${roomName(r)}不是技师房`, '包房、客房不能同房加人');
-    // 店主 2026-12-18（第 69 节）：维修的房间 F8 指定这间照常能派（维修期间客人走了还没清洁、查房的先收拾）
+    // 店主 2026-12-18（第 70 节）：维修的房间 F8 指定这间照常能派（维修期间客人走了还没清洁、查房的先收拾）
     if (r.status === 'dirty' || r.status === 'inspect' || (r.status === 'maintenance' && !canHostByHand(r)))
       return no(`${roomName(r)}现在${ROOM_STATUS_LABELS[r.status]}${r.maintenance?.pending ? `，维修期间客人走了还没${r.maintenance.pending === 'dirty' ? '清洁' : '查房'}` : ''}`);
     if (r.kind === 'hall') return no('休息大厅的床位不能同房加人', '一个床位一位客人；空床位按 F8 安排休息');

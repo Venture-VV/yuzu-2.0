@@ -1,4 +1,4 @@
-// 康美房态的「占用」（店主 2026-12-18，docs/CRM_ROOM_FLOW.md 第 69 节、docs/PENDING_DECISIONS.md RF128–RF132；迁移 1020）：
+// 康美房态的「占用」（店主 2026-12-18，docs/CRM_ROOM_FLOW.md 第 70 节、docs/PENDING_DECISIONS.md RF129–RF133；迁移 1020）：
 //   · 改房态多一样「占用」：空闲、已预订的房间才能占，必须写原因（2–100 字）；已经占着的再提交一次是改原因；
 //   · 占用的房间不参与自动派房、排队等房留房，不能登记（安排项目）、只开房、开单、换进来、派钟、计费、安排休息、虫洞入住——
 //     各处的拦法在 room-center-ops.ts 的 assertOpenable、room-state.ts 的 assertSpaceNotBlocked、room-center-hall.ts；

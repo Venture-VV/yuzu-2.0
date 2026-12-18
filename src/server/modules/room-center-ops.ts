@@ -111,13 +111,13 @@ export function roomOf(o: Opened, spaceId: number): { room: RoomFacts; st: RoomS
 
 export const HOTEL_ELSEWHERE = '客房的入住、退房与房态在客房的入住单、「改房态」里办（房态中心的客房卡片会打开它们）';
 
-/** 占用的房间被拦时的说法（店主 2026-12-18，docs/CRM_ROOM_FLOW.md 第 69 节） */
+/** 占用的房间被拦时的说法（店主 2026-12-18，docs/CRM_ROOM_FLOW.md 第 70 节） */
 export const blockedText = (label: string, reason: string | null) => `${label} 占用中${reason ? `（${reason}）` : ''}：不能安排项目、开房、计费，取消占用以后才能用，请换一间`;
 
 /**
  * 能不能开这间房（登记、开单、换进来）：占用、待清、待查的不行；有人用着的不行（同房加人除外）。
- * 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 69 节）：维修的房间不参与自动派房（autoRoom 的拒绝），手动派照常；
- * 占用的房间什么都不能开，取消占用以后才能用。派对房的开单照旧拦维修（openRoomUsage、usages.ts，待确认 RF132）。
+ * 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 70 节）：维修的房间不参与自动派房（autoRoom 的拒绝），手动派照常；
+ * 占用的房间什么都不能开，取消占用以后才能用。派对房的开单照旧拦维修（openRoomUsage、usages.ts，待确认 RF133）。
  * 有人用着的（CRM 房态 P02 需求 6 重房检查）写出冲突的单号、客人、时段，details.conflicts 给页面「查看冲突订单」
  */
 export function assertOpenable(x: { room: RoomFacts; st: RoomStatusFacts; label: string }, join: boolean, timeZone: string, opts: { autoRoom?: boolean } = {}) {
@@ -653,7 +653,7 @@ export async function assignTechnician(deps: Deps, spaceId: number, raw: unknown
       SELECT id, session_id, pending_item_id, pending_tier, pending_quantity FROM room_registrations WHERE id = ${input.registrationId} AND status = 'open' FOR UPDATE`;
     if (!reg) throw conflict('GUEST_NOT_IN_ROOM', `这位客人已经退房了，请刷新`);
     if (reg.sessionId !== null || reg.pendingItemId === null) throw conflict('ALREADY_ASSIGNED', `手牌 ${guest.visit.tagCode} 已经排了技师，请刷新`);
-    // 店主 2026-12-18（第 69 节）：维修的房间手动派进来的客人照常补排技师；占用的房间不会有客人（两台终端同时操作的也拦）
+    // 店主 2026-12-18（第 70 节）：维修的房间手动派进来的客人照常补排技师；占用的房间不会有客人（两台终端同时操作的也拦）
     if (x.room.state?.blockedAt) throw conflict('ROOM_BLOCKED', blockedText(x.label, x.room.state.blockedReason));
     const posted = await postChargesTx(
       tx,
@@ -848,7 +848,7 @@ export async function openRoomUsage(deps: Deps, spaceId: number, raw: unknown, c
     const x = roomOf(await openRooms(tx, await businessDate(tx, deps, at), [spaceId]), spaceId);
     if (x.kind === 'hotel') throw unprocessable('ROOM_NOT_USAGE', HOTEL_ELSEWHERE);
     assertOpenable(x, false, deps.config.timezone);
-    // 开单（派对房、台位）照旧拦维修（第 69 节，待确认 RF132）：与平面图、派对房看板的开单（usages.ts）同一条
+    // 开单（派对房、台位）照旧拦维修（第 70 节，待确认 RF133）：与平面图、派对房看板的开单（usages.ts）同一条
     if (x.room.state?.maintenance) throw conflict('ROOM_MAINTENANCE', `${x.label} 在维修（${x.room.state.maintenanceReason ?? ''}），恢复以后才能开单，请换一间`);
     const usageId = await openUsageTx(tx, deps, payload, key, ctx, { guardBookings: true });
     await bumpRoomVersion(tx, [spaceId], ctx.actor.id, at);
@@ -1349,7 +1349,7 @@ export async function spaceBusy(tx: Tx, spaceId: number): Promise<boolean> {
 
 /**
  * 维修：要原因与预计完成时间。有人用着的房间不能设（先退房、下钟、结束使用）。已经在维修的再提交一次是改原因与预计完成时间。
- * 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 69 节）：维修只拦自动派房，手动派照常，所以设了以后手动派进来的客人不拦（派对房的开单照旧拦）。
+ * 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 70 节）：维修只拦自动派房，手动派照常，所以设了以后手动派进来的客人不拦（派对房的开单照旧拦）。
  */
 export async function setMaintenance(deps: Deps, spaceId: number, raw: unknown, ctx: OpContext): Promise<void> {
   const input = parse(MaintenanceInput, raw);
@@ -1359,7 +1359,7 @@ export async function setMaintenance(deps: Deps, spaceId: number, raw: unknown, 
     if (until.getTime() <= at.getTime()) throw unprocessable('MAINTENANCE_PAST', '预计完成时间要比现在晚');
     if (until.getTime() > at.getTime() + MAX_MAINTENANCE_DAYS * 86_400_000) throw unprocessable('MAINTENANCE_FAR', `预计完成时间最远到 ${MAX_MAINTENANCE_DAYS} 天以后`);
     if (x.st.inUse || (await spaceBusy(tx, spaceId))) throw conflict('ROOM_IN_USE', `${x.label} 正在用，不能设成维修：先退房（或下钟、结束使用）`);
-    // 店主 2026-12-18（第 69 节）：占用与维修不叠在一起，占着的先取消占用
+    // 店主 2026-12-18（第 70 节）：占用与维修不叠在一起，占着的先取消占用
     if (x.room.state?.blockedAt) throw conflict('ROOM_BLOCKED', `${x.label} 占用中：先取消占用，再设维修`);
     const update = x.room.state?.maintenance ?? false;
     await tx`
@@ -1423,7 +1423,7 @@ export async function markCleaned(deps: Deps, spaceId: number, raw: unknown, ctx
 
 /**
  * 查房完成（店主 2026-12-14）：待查 → 空闲（今天有预订的回到已预订）；查房的指派记「已完成」（点的人）。
- * 店主 2026-12-18（第 69 节）：维修期间客人走了、清洁完成了的房间照旧显示维修，也能查房完成（还在维修）
+ * 店主 2026-12-18（第 70 节）：维修期间客人走了、清洁完成了的房间照旧显示维修，也能查房完成（还在维修）
  */
 export async function markInspected(deps: Deps, spaceId: number, raw: unknown, ctx: OpContext): Promise<void> {
   const input = parse(VersionInput, raw);

@@ -1,4 +1,4 @@
--- 康美房态加「占用」（店主 2026-12-18，设计见 docs/CRM_ROOM_FLOW.md 第 69 节、docs/PENDING_DECISIONS.md RF128–RF132）：
+-- 康美房态加「占用」（店主 2026-12-18，设计见 docs/CRM_ROOM_FLOW.md 第 70 节、docs/PENDING_DECISIONS.md RF129–RF133）：
 --   改房态多一样「占用」：空闲、已预订的房间才能占，必须写原因；占用的房间不参与自动派房、排队等房留房，
 --   不能登记、安排项目、只开房、开单、换进来、派钟、计费，要用先「取消占用」。
 --   ① space_room_states.blocked_at / blocked_reason / blocked_by：占用的时刻、原因、经办人（三列同时有值或同时为空）；

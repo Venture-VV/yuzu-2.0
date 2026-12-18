@@ -226,7 +226,7 @@ export const maintenancePending = (r: Pick<RoomCard, 'status' | 'maintenance'>) 
 /** 维修、还能手动派进去的（不在维修、维修期间还没收拾好的都不算） */
 export const byHandOnly = (r: RoomCard) => isServiceRoom(r) && r.status === 'maintenance' && !maintenancePending(r);
 /**
- * 能手动派进去的（店主 2026-12-18，docs/CRM_ROOM_FLOW.md 第 69 节）：空着的（canHost），加上维修的——维修只是不参与自动派房，
+ * 能手动派进去的（店主 2026-12-18，docs/CRM_ROOM_FLOW.md 第 70 节）：空着的（canHost），加上维修的——维修只是不参与自动派房，
  * 手动选、敲房号、F8 指定照常派；维修期间客人走了还没清洁、查房的不行。占用的不行（取消占用以后才能用）
  */
 export const canHostByHand = (r: RoomCard) => canHost(r) || byHandOnly(r);

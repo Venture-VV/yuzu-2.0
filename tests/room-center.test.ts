@@ -1,6 +1,6 @@
 // 8.1.15 · 房态中心（《浴族系统需求汇总》房态中心 1–4，docs/ROOM_CENTER_V8115.md）：
 // 房型与各状态的数量（没归类的只在「全部」里，店主 2026-12-10 起不出「其他」页签）、五种状态的口径与先后、卡片式登记（挂账 + 派钟 + 占房一步做完，缺一样都不生效）、
-// 续钟、换房（钟单与计时不变）、退房 → 待清 → 清洁完成、客人结账离店自动腾房、维修（原因 + 预计完成时间；第 69 节起只拦自动派房与使用单）、
+// 续钟、换房（钟单与计时不变）、退房 → 待清 → 清洁完成、客人结账离店自动腾房、维修（原因 + 预计完成时间；第 70 节起只拦自动派房与使用单）、
 // 并房、派对房从房态中心开单、客房沿用房态看板、房间历史、权限、操作编号重提、给餐饮的 currentGuestOfSpace 与「只填房号」找客人；
 // 8.1.16：换房、退房、并房、维修、改房态带操作编号（迁移 193）——原样重提只做一次、查回、确认作废以后原请求再到被拒、没有原业务权限的不能作废。
 // 全部是合成数据。
@@ -163,7 +163,7 @@ test('房型与数量', async ({ step }) => {
     // 店主 2026-12-14：待查在待清之后、已预订之前（清洁完成了、查房员还没看）
     expect(roomStatusOf({ ...f, booked: true, inspect: true })).toBe('inspect');
     expect(roomStatusOf({ ...f, dirty: true, inspect: true })).toBe('dirty');
-    // 店主 2026-12-18（第 69 节）：维修的房间能手动派进客人，有客人时照在用显示（以前维修排第一）；占用在维修之后、待清之前
+    // 店主 2026-12-18（第 70 节）：维修的房间能手动派进客人，有客人时照在用显示（以前维修排第一）；占用在维修之后、待清之前
     expect(roomStatusOf({ maintenance: true, inUse: true, dirty: true, booked: true })).toBe('in_use');
     expect(roomStatusOf({ maintenance: true, inUse: false, dirty: true, booked: true })).toBe('maintenance');
     expect(roomStatusOf({ ...f, blocked: true, dirty: true, booked: true })).toBe('blocked');
@@ -566,7 +566,7 @@ test('维修、标待清', async ({ step }) => {
     expect((await category('SPA 房')).counts.maintenance).toBe(1);
     const g = await enter();
     const n = await counts();
-    // 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 69 节）：自动排房排进维修的房间被拦；手动登记、钟房直接派钟照常（以前一律拦）
+    // 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 70 节）：自动排房排进维修的房间被拦；手动登记、钟房直接派钟照常（以前一律拦）
     const auto = await register('S306', { tagCode: g.tagCode, technicianId: tech['06'], autoRoom: true });
     expect([auto.status, auto.body.error.code]).toEqual([409, 'ROOM_MAINTENANCE']);
     expect(auto.body.error.message).toContain('不参与自动派房');

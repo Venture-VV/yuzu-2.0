@@ -282,7 +282,7 @@ test('右键改房态能改成什么（照旧版房态的右键菜单 stateTarge
     expect(keys({ status: 'in_use' })).toEqual([]);
     expect(keys({ kind: 'hotel', status: 'free' })).toEqual([]);
   });
-  await checkStep('店主 2026-12-18（第 69 节）占用：取消占用、改占用原因；维修的房间手动派进了客人只能恢复使用；维修期间客人走了先清洁、查房（还在维修）', () => {
+  await checkStep('店主 2026-12-18（第 70 节）占用：取消占用、改占用原因；维修的房间手动派进了客人只能恢复使用；维修期间客人走了先清洁、查房（还在维修）', () => {
     expect(keys({ status: 'blocked' })).toEqual(['unblock', 'block']);
     const fixing = { reason: '合成：空调漏水', expectedAt: '2026-12-18T12:00:00.000Z', at: '2026-12-18T09:00:00.000Z', byName: '合成后勤' };
     expect(keys({ status: 'in_use', maintenance: fixing })).toEqual(['restore']);

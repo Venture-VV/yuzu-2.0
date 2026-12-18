@@ -138,7 +138,7 @@ describe('需求 1、5「项目安排」选房、选项目', () => {
   const env = { rooms, now: T0, capacityCheck: true, defaultMinutes: 60 };
 
   test('房型可用性、分类和项目价格', async ({ step }) => {
-    await step('用不了的列出来、写原因：有人用的写手牌，待清、预约撞上时段的各写一句；维修的手动照常能选（店主 2026-12-18，第 69 节）', () => {
+    await step('用不了的列出来、写原因：有人用的写手牌，待清、预约撞上时段的各写一句；维修的手动照常能选（店主 2026-12-18，第 70 节）', () => {
       const picks = roomPicks(env, foot, []);
       const why = Object.fromEntries(picks.map((p) => [p.room.code, p.why]));
       expect(why).toMatchObject({
@@ -152,7 +152,7 @@ describe('需求 1、5「项目安排」选房、选项目', () => {
       // 预约在这一单做完以后才开始：不算撞上
       expect(roomPicks({ ...env, now: T0 - 120 * MIN }, foot, []).find((p) => p.room.code === 'S501')!.ok).toBe(true);
     });
-    await step('店主 2026-12-18（第 69 节）：占用的不能选（写占用原因）；维修期间客人走了还没清洁、查房的先收拾', () => {
+    await step('店主 2026-12-18（第 70 节）：占用的不能选（写占用原因）；维修期间客人走了还没清洁、查房的先收拾', () => {
       const fixing = { reason: '空调坏了', expectedAt: '', at: '', byName: '' };
       const more = [
         room('S404', { status: 'blocked', blocked: { reason: '留给老板的朋友', at: '', byName: '' } } as Partial<Room>),

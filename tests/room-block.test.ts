@@ -1,8 +1,8 @@
-// 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 69 节，docs/PENDING_DECISIONS.md RF128–RF132；迁移 1020）：
+// 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 70 节，docs/PENDING_DECISIONS.md RF129–RF133；迁移 1020）：
 //   · 改房态加「占用」：空闲、已预订的房间才能占，必须写原因；占用的房间不参与自动派房、排队等房不留，不能登记（安排项目）、
 //     换进来、钟房派钟、开单（派对房）、计费；要用先「取消占用」，回到占用以前的样子；再占一次是改原因；
 //   · 维修的房间不参与自动派房（自动排房的那一行被拒），手动派照常（登记、钟房直接派钟、换进来）；派进来的客人照在用显示，
-//     维修标记留着，客人走了先清洁、查房（还在维修），只有「恢复使用」结束维修；派对房的开单照旧拦维修（待确认 RF132）。
+//     维修标记留着，客人走了先清洁、查房（还在维修），只有「恢复使用」结束维修；派对房的开单照旧拦维修（待确认 RF133）。
 // 全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
@@ -301,7 +301,7 @@ test('维修的房间不参与自动派房，手动派照常', async ({ step }) 
     expect((await room('S801')).status).toBe('dirty');
   });
 
-  await step('派对房的开单照旧拦维修（待确认 RF132）', async () => {
+  await step('派对房的开单照旧拦维修（待确认 RF133）', async () => {
     expect((await act('P801', 'maintenance', { reason: '合成：音响坏了', expectedAt: soon() })).status).toBe(200);
     const g = await enter();
     const open = await api(ctx.app, ctx.clerk, 'POST', on('P801', 'usage'), { clientKey: randomUUID(), tagCode: g.tagCode, guests: 4, note: '' });

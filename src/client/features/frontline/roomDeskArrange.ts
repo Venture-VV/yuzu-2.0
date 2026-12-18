@@ -355,7 +355,7 @@ export function useArrange(c: ArrangeCtx) {
       if (!(await askJoin(p, cur))) return;
       return setOrder((o) => (o ? { ...o, roomKey: typed.key, join: true, back: null, autoRoom: false } : o));
     }
-    // 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 69 节）：维修的房间不参与自动派房，敲房号手动派照常；占用的取消占用以后才能用
+    // 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 70 节）：维修的房间不参与自动派房，敲房号手动派照常；占用的取消占用以后才能用
     if (!canHostByHand(typed))
       return no(
         `${roomName(typed)}现在是「${ROOM_STATUS_LABELS[typed.status]}」，不能安排`,

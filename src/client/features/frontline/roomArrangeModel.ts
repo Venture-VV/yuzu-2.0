@@ -270,7 +270,7 @@ export function roomPicks(env: Pick<ArrangeEnv, 'rooms' | 'now' | 'capacityCheck
 function roomBlock(r: RoomCard, item: ServiceItem | null, mates: number, env: Pick<ArrangeEnv, 'now' | 'capacityCheck' | 'defaultMinutes'>, o: RoomPickOpts): string | null {
   const coming = Math.max(1, o.coming ?? 1);
   if (item && !fitsItem(item, r)) return `「${item.name}」不在这间做`;
-  // 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 69 节）：维修的手动照常能选（维修期间客人走了还没收拾的先收拾）；占用的取消占用以后才能用
+  // 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 70 节）：维修的手动照常能选（维修期间客人走了还没收拾的先收拾）；占用的取消占用以后才能用
   if (r.status === 'blocked') return blockedText(r);
   if (maintenancePending(r) === 'dirty') return '维修中，上一位客人走了还没清洁：清洁完成后才能用';
   if (maintenancePending(r) === 'inspect') return '维修中，还没查房：查房完成后才能用';

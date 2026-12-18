@@ -310,7 +310,7 @@ export function statusOfFacts(f: RoomFacts): RoomStatusFacts {
   };
 }
 
-/** 卡片上的维修（不在维修为 null）：维修期间客人走了、还没清洁或查房的写 pending（店主 2026-12-18，第 69 节） */
+/** 卡片上的维修（不在维修为 null）：维修期间客人走了、还没清洁或查房的写 pending（店主 2026-12-18，第 70 节） */
 export function maintenanceView(f: RoomFacts, st: RoomStatusFacts): RoomMaintenance | null {
   const s = f.state;
   if (!s?.maintenance) return null;

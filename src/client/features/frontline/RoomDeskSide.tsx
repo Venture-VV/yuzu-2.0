@@ -286,7 +286,7 @@ export function RoomDetailBox({
         {room.maintenance && (
           <li className={cn(mOver && 'font-semibold text-clay')}>
             维修：{room.maintenance.reason} · 预计 {formatTime(room.maintenance.expectedAt)} 修好{mOver ? `（已经过了 ${mLate} 分钟）` : ''} · {room.maintenance.byName} 报的
-            {/* 店主 2026-12-18（第 69 节）：维修只拦自动派房 */}
+            {/* 店主 2026-12-18（第 70 节）：维修只拦自动派房 */}
             <span className="font-normal text-ink-3"> · 不参与自动派房，手动派照常</span>
           </li>
         )}

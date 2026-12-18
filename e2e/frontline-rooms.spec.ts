@@ -1143,7 +1143,7 @@ test.describe('前端线 · 房态（新版）· 8.3.23 第二批', () => {
       await expect(ask).toContainText('E2E空调不凉');
       await typeEnter(page, 'E2E配件换好了');
       await expect(status).toHaveText('空闲');
-      // 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 69 节）：ft 改房态第 3 项「占用…」（1 待清、2 维修不变），必须写原因；
+      // 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 70 节）：ft 改房态第 3 项「占用…」（1 待清、2 维修不变），必须写原因；
       // 卡片与详情写原因；回车是取消占用，先确认一次
       await typeEnter(page, 'ft');
       await expect(ask).toContainText('占用…');

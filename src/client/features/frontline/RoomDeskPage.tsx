@@ -342,7 +342,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
       // into：休闲娱乐页给开着的轰趴房里的客人安排康美项目（店主 2026-12-16），与 F8 同房加人一样房间就是那一间、不换房
       setOrder(newOrder(g, into ?? joinRoom, true));
       setJoinRoom(null);
-    } else setOrder(newOrder(g, order?.roomKey ?? (sel && canHostByHand(sel) ? sel.key : null))); // 点了一间空房（维修的也算，手动选的，第 69 节）再刷手牌：默认就是这间（需求 5）
+    } else setOrder(newOrder(g, order?.roomKey ?? (sel && canHostByHand(sel) ? sel.key : null))); // 点了一间空房（维修的也算，手动选的，第 70 节）再刷手牌：默认就是这间（需求 5）
     void clock.refetch();
     return true;
   };
@@ -608,7 +608,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         setJoinRoom(r.key);
         return no(`给 ${roomName(r)} 的客人安排康美项目`, '刷客人的手牌或输牌号，再输项目首字母');
       }
-      // 空着的就是指定这间安排；店主 2026-12-18（第 69 节）：维修的不参与自动派房，手动指定照常派
+      // 空着的就是指定这间安排；店主 2026-12-18（第 70 节）：维修的不参与自动派房，手动指定照常派
       if (canHostByHand(r)) return (setJoinRoom(r.key), no(`给 ${roomName(r)} 安排项目${r.status === 'maintenance' ? '（维修中，手动派）' : ''}`, '刷手牌或输牌号，再输项目首字母'));
       // CRM 房态 P01 需求 3：按核定人数拦（后台能关，服务端登记时同样拦）
       const left = seatsLeft(r);
@@ -865,7 +865,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     if (sel.status === 'dirty') return roomState(sel, 'cleaned');
     if (sel.status === 'inspect') return roomState(sel, 'inspected');
     if (sel.status === 'maintenance') return roomState(sel, 'restore');
-    if (sel.status === 'blocked') return ops.unblock(sel); // 店主 2026-12-18（第 69 节）：占用的回车是取消占用（先确认一次）
+    if (sel.status === 'blocked') return ops.unblock(sel); // 店主 2026-12-18（第 70 节）：占用的回车是取消占用（先确认一次）
     if (sel.status === 'in_use') {
       // 整间都在候排：回车就是排技师；有别的客人在做项目时回车打开客人的操作（候排的那位在里面「排技师」）
       const aw = awaitingOf(sel);

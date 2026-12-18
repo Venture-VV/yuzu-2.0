@@ -1,5 +1,5 @@
 // 康美部的账户（FT-13）换房被拦时的说法（店主 2026-12-16，docs/CRM_ROOM_FLOW.md 第 60 节；Codex 审查 P1），不要数据库：
-// 房里客人与钟单号（ROOM_IN_USE）、预约的单号与客人（ROOM_BOOKED）、维修原因（ROOM_MAINTENANCE）、占用原因（ROOM_BLOCKED，第 69 节）、项目名称（ROOM_NOT_FOR_ITEM）不写，details 不带；
+// 房里客人与钟单号（ROOM_IN_USE）、预约的单号与客人（ROOM_BOOKED）、维修原因（ROOM_MAINTENANCE）、占用原因（ROOM_BLOCKED，第 70 节）、项目名称（ROOM_NOT_FOR_ITEM）不写，details 不带；
 // 别的拦法原样（手牌号、房号、房型康美部本来看得到）；钟房、前厅的账户原样。连库的那一半在 tests/kangmei-room-dispatch.test.ts「换房」。
 import { describe, expect, it } from 'vitest';
 import type { Actor } from '../src/server/lib/context';
