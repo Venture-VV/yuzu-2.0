@@ -34,6 +34,7 @@ import { opsMemorySummary, recordResponse } from './ops/probe-metrics';
 import { probeReport } from './ops/probe-report';
 import { registerCatalogRoutes } from './modules/catalog';
 import { registerCatalogOfficialRoutes } from './modules/catalog-official';
+import { registerServiceFeeExemptRoutes } from './modules/service-fee-exempt';
 import { registerFrontdeskRoutes } from './modules/frontdesk/routes';
 import { registerCashierRequestRoutes } from './modules/frontdesk/index';
 import { registerDiningV8230Routes } from './modules/dining-v8230';
@@ -543,6 +544,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerOaAttachmentRoutes(app, deps);
   registerCatalogRoutes(app, deps);
   registerCatalogOfficialRoutes(app, deps);
+  registerServiceFeeExemptRoutes(app, deps);
   registerSettingsRoutes(app, deps);
   registerStoreRoutes(app, deps);
   registerWecomRoutes(app, deps);

@@ -76,6 +76,7 @@ const ACTION_LABELS: Record<string, { label: string; tone: 'neutral' | 'pine' | 
   canteen_menu_import: { label: '导入饭堂菜单', tone: 'ember' },
   plan_saved: { label: '保存套餐', tone: 'neutral' },
   item_saved: { label: '保存项目', tone: 'neutral' },
+  item_no_service_fee: { label: '改不收服务费', tone: 'neutral' },
   item_deleted: { label: '删除项目', tone: 'clay' },
   item_restored: { label: '恢复项目', tone: 'neutral' },
   export: { label: '导出', tone: 'neutral' },
