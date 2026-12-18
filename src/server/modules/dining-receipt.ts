@@ -111,7 +111,7 @@ export async function diningReceipt(db: Db, q: { session?: number; visit?: numbe
       note: r.note ?? '',
       parts: r.parts ?? [],
       kitchenStatus: r.kitchenStatus,
-      // 水吧做好了是「待取餐」，客人取走才算已上（水吧功能变更需求第 2 条）
+      // 水吧、果吧做好了是「待取餐」，客人取走才算已上（水吧功能变更需求第 2 条）
       state: receiptLineState(r.status, r.kitchenStatus, servedTrackedFor(slot.outlet, rules.trackServed)),
     };
     const g = groups.get(key);

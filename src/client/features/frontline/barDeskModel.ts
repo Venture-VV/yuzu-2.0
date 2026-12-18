@@ -287,7 +287,7 @@ export const undoReached = (c: Pick<UndoCup, 'to'>, now: { status: KitchenStatus
  * （没开「出餐即算上菜」）能撤——开着时已取是做好时自动记的，旧版也不给撤。group 是这一单自己那一步的几杯（默认一起撤），all 是能撤的每一杯
  */
 export function undoPlanOf(t: BarTicket, trackServedRule: boolean): { group: UndoCup[]; all: UndoCup[] } | { reason: string } {
-  // 水吧的已取是客人取走时按的（水吧功能变更需求第 2 条），不管后台「出餐即算上菜」都能撤回
+  // 水吧、果吧的已取是客人取走（送到）时按的（水吧功能变更需求第 2 条），不管后台「出餐即算上菜」都能撤回
   const trackServed = servedTrackedFor(t.outlet, trackServedRule);
   if (t.state === 'gone') return { reason: '已经撤了' };
   if (t.state === 'served' && !trackServed) return { reason: '后台开着「出餐即算上菜」：已取是做好时自动记的，不在这里撤' };

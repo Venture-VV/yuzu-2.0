@@ -13,7 +13,7 @@
  *   6 A 取餐号照柚子 A012；7 B 这一页 Tab 换水吧 / 果吧（果吧不发取餐号、不打杯贴）。
  * 水吧功能变更需求（2026-12-17，预览）：
  *   一 顶层「取餐叫号」页签删了，叫号屏和 F2 叫号收进「待取餐」页（念一声「请 A004 号取餐」，不弹窗、不自动重复）；
- *   二 水吧做好了进「待取餐」，按空格（已取餐）才进「已取」，不跟后台「出餐即算上菜」（服务端 kitchenAction 同改）；
+ *   二 水吧、果吧做好了进「待取餐」，按空格（已取餐）才进「已取」，不跟后台「出餐即算上菜」（服务端 kitchenAction 同改）；
  *   三 制作中、待取餐拆成两页，点页签或 ← → 切换；四 「已取」一单一行横条显示（barDeskViews ServedRow）。
  * 点饮（刷手牌 / 输桌号开始）照新版点单页，见 barDeskOrder.ts；撤饮品见 barDeskVoid.ts。
  * 换到原地址前照旧版补的（餐饮第 1 步，docs/FRONTLINE_MERGE.md 第 3 节、docs/FRONTLINE_BAR.md 第 7 节）：F4 撤回一步（含撤回已取）、
@@ -1022,7 +1022,7 @@ function BarDesk() {
     const acts: BarAct[] = [];
     if (t.state === 'done' && t.outlet === 'water') acts.push({ key: 'F2', name: calls[t.key] ? `再叫号（叫过 ${calls[t.key]} 次）` : '叫号', run: () => callNo(t) });
     if (t.state !== 'gone') acts.push({ key: 'Del', name: '撤单', run: () => void voidTicket(t), off: voidBlockedText(t.outlet, voidOutletsOf(can)) ?? false });
-    // F4 撤回一步：在做、做好了的要「厨房出品」；已取的（后台要划菜时，水吧一直算）谁都能撤回
+    // F4 撤回一步：在做、做好了的要「厨房出品」；已取的（后台要划菜时，水吧果吧一直算）谁都能撤回
     if (t.state === 'cooking' || t.state === 'done' || (t.state === 'served' && servedTrackedFor(t.outlet, trackServed)))
       acts.push(undoAct(t, t.state !== 'served' && !canCook ? '撤回开始做、做好了要「厨房出品」权限' : false));
     if (t.state === 'queued' && 'action' in plan && plan.action === 'start') acts.push(finishAct(t, canCook ? false : NEED_KITCHEN));

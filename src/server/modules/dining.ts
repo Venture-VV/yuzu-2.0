@@ -728,7 +728,7 @@ export async function kitchenAction(
     if (!k) throw notFound('出品单不存在');
     if (k.status === 'cancelled') throw conflict('DISH_CANCELLED', '这道菜已经退了，请刷新');
     const rules = await loadDiningRules(tx);
-    // 水吧做好了进「待取餐」，客人取走再记已取，不跟「出餐即算上菜」（水吧功能变更需求第 2 条）
+    // 水吧、果吧做好了进「待取餐」，客人取走再记已取，不跟「出餐即算上菜」（水吧功能变更需求第 2 条）
     const trackServed = servedTrackedFor(resolveItemOutlet(k, diningOutletsOf(rules)), rules.trackServed);
     const stale = () => conflict('DISH_CHANGED', '这道菜的状态刚刚变了，请刷新');
     if (opts.from && opts.from !== k.status) throw stale();
@@ -747,7 +747,7 @@ export async function kitchenAction(
     } else if (action === 'done') {
       if (k.status !== 'queued' && k.status !== 'cooking') throw stale();
       await tx`UPDATE kitchen_items SET status = 'done', done_at = ${at}, done_by = ${ctx.actor.id} WHERE id = ${id}`;
-      // 规则「出餐即算上菜」：不用服务员再点上菜（包房套餐里单独等叫着的随之起菜，2026-12-12 RS4）；水吧不算（见上）
+      // 规则「出餐即算上菜」：不用服务员再点上菜（包房套餐里单独等叫着的随之起菜，2026-12-12 RS4）；水吧、果吧不算（见上）
       if (!trackServed) {
         await tx`UPDATE kitchen_items SET status = 'served', served_at = ${at}, served_by = ${ctx.actor.id} WHERE id = ${id}`;
         await releaseHeldParts(tx, id, at, ctx.actor.id);

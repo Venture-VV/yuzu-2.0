@@ -853,10 +853,11 @@ export const RECEIPT_STATE_LABELS: Record<ReceiptLineState, string> = {
 };
 
 /**
- * 这一处做好了还要不要再记一下「已上 / 已取」（水吧功能变更需求第 2 条）：水吧做好了先进「待取餐」，客人取走再按空格记已取，
- * 不跟后台「出餐即算上菜」走；别的出品口照后台的规则（trackServed）
+ * 这一处做好了还要不要再记一下「已上 / 已取」（水吧功能变更需求第 2 条，店主 2026-12-17 定果吧同水吧）：
+ * 水吧、果吧做好了先进「待取餐」，客人取走（果吧送到）再按空格记已取，不跟后台「出餐即算上菜」走；
+ * 别的出品口照后台的规则（trackServed）
  */
-export const servedTrackedFor = (outlet: DiningOutlet | null | undefined, trackServed: boolean): boolean => trackServed || outlet === 'water';
+export const servedTrackedFor = (outlet: DiningOutlet | null | undefined, trackServed: boolean): boolean => trackServed || outlet === 'water' || outlet === 'fruit';
 
 /**
  * 一道菜算哪一样（CF9）：明细作废了或出品单退了 → 已退；没有出品单（不进厨房）→ 已上；
