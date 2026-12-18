@@ -235,7 +235,7 @@ test('价目表录入 第一批：数据模型与导入', async ({ step }) => {
     const book = readXlsx(res.rawPayload);
     expect(book.sheets.map((s) => s.name)).toEqual(['门店价格', '娱乐价格', '房间价格', '按摩及助浴价格', '储值政策']);
     const line = (i: number, r: number) => [...(book.sheets[i]!.rows.get(r)?.values() ?? [])].map((c) => c.value).filter((v) => v !== '');
-    expect(line(3, 1)).toEqual(['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人群', '服务操作内容', '项目亮点', '核心定位', '思路']);
+    expect(line(3, 1)).toEqual(['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人群', '服务操作内容', '项目亮点', '核心定位', '思路', '支持房型']);
     // 店主 2026-12-13（TZ1）：照《价目表 1119》——娱乐四列、房间价格六列（第四、六列表头空着），模板里没有项目编码一列
     expect(line(1, 2)).toEqual(['类型', '数量', '价格', '备注']);
     expect(line(2, 1)).toEqual(['房型', '总数', '收费参考', '备注']);

@@ -111,6 +111,7 @@ import {
   isPartyHost,
   isServiceRoom,
   KEEP_ROOMS_WHY,
+  projectRoomActions,
   openSessionsOf,
   opensLikeTable,
   partyOpen,
@@ -162,9 +163,10 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   const arranger = !dispatcher && can('room.arrange') && can('frontdesk.operate') && session.technicians;
   /** 退房、换房、撤房、有客人的房间转待清（走退房）：钟房派钟，或「房间调度」（店主 2026-12-16 给康美部，docs/CRM_ROOM_FLOW.md 第 60、61 节） */
   const turnover = dispatcher || can('room.dispatch');
+  const roomActions = dispatcher || can('room.session');
   /** 改房态、维修、派清房员 / 查房员：客房打扫、维修，或房间调度（第 61 节；客房照旧只认前一样） */
   const keeps = (r: Pick<Room, 'hotel'>) => canKeepRooms(can, r);
-  const clockOn = (dispatcher || arranger) && session.technicians;
+  const clockOn = (roomActions || arranger) && session.technicians;
   const clock = useQuery({ queryKey: clockroomKey, queryFn: () => api.get<ClockroomBoard>('/api/clockroom'), enabled: clockOn });
   // 20 秒取一次（QM13）：收银台、钟房派的没有房间的钟要列出来；房间里的钟跟着房态看板走
   useLivePoll(
@@ -522,7 +524,16 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   };
 
   /** F5 上钟 / 下钟（roomDeskClock.ts） */
-  const toggleClock = clockToggle({ kit, say, no, bad: (title, body) => toast({ tone: 'error', title, body }), fail, refresh: () => refresh(), refetchClock: () => void clock.refetch() });
+  const toggleClock = clockToggle({
+    roomScoped: !dispatcher && roomActions,
+    kit,
+    say,
+    no,
+    bad: (title, body) => toast({ tone: 'error', title, body }),
+    fail,
+    refresh,
+    refetchClock: () => void clock.refetch(),
+  });
   /**
    * 房态动作（柚子现成的）：清洁完成、标待清、恢复使用。标待清、恢复使用照旧版先问一句选填的说明（R-8；恢复使用回车两下 = 不写说明、确认）；
    * note 给了就不问（右键改房态照旧版写「右键设置房态」）。客房走客房自己的改房态（R-19：已打扫、待打扫，改错了能撤回一次）。
@@ -1124,24 +1135,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   const awaitLate = rooms.filter((r) => awaitingOf(r).some((g) => !!board && awaitIsLate(g, now, board)));
   const acts = sel
     ? [
-        { key: 'F2', name: '加钟', on: openSessionsOf(sel).some((x) => x.s.status === 'serving'), why: '只有在钟上的能加钟' },
-        { key: 'F3', name: '加项目', on: sel.guests.some((g) => g.registrationId !== null), why: '房里没有登记的客人' },
-        { key: 'F4', name: '换技师', on: openSessionsOf(sel).some((x) => ops.swapLeft(x.s) > 0), why: '没有能换技师的项目（超过时限的不能换）' },
-        { key: 'hx', name: '换项目', on: openSessionsOf(sel).length > 0, why: '房里没有待上钟、在钟上的项目', run: () => void runCommand('hx') },
-        { key: 'F5', name: '上钟 / 下钟', on: openSessionsOf(sel).length > 0 && dispatcher, why: '房里没有待上钟、在钟上的项目' },
-        {
-          key: 'F6',
-          name: sel.usage ? '结束计费' : sel.wormhole ? '离开' : '退房',
-          on: sel.status === 'in_use' && (!!sel.usage || !!sel.hotel?.stay || !!sel.wormhole?.stay || (isServiceRoom(sel) && openSessionsOf(sel).length === 0)),
-          why: '房里的项目都下钟了才能退房',
-        },
-        { key: 'F7', name: '换房', on: sel.status === 'in_use' && isServiceRoom(sel), why: '有客人的技师房才能换房' },
-        isPartyHost(sel)
-          ? { key: 'F8', name: '安排康美项目', on: partyOpen(sel) && (dispatcher || arranger), why: '轰趴房开单计时（登记开房的手牌）以后才能安排；要「钟房派钟」或「项目安排」权限' }
-          : sel.kind === 'hall'
-            ? { key: 'F8', name: '安排休息', on: isServiceRoom(sel) && (sel.status === 'free' || sel.status === 'booked'), why: '空着的大厅床位才能安排休息' }
-            : { key: 'F8', name: '同房加人', on: isServiceRoom(sel) && (sel.status === 'in_use' || sel.status === 'free' || sel.status === 'booked'), why: '有位置的技师房才能加人' },
-        { key: 'F9', name: '排候排的技师', on: awaitingOf(sel).length > 0, why: '这间没有候排的客人' },
+        ...projectRoomActions(sel, roomActions, dispatcher || arranger, () => void runCommand('hx')),
         sel.status === 'in_use'
           ? { key: 'F10', name: '转待清', on: isServiceRoom(sel) && !sel.usage && openSessionsOf(sel).length === 0 && turnover, why: '钟做完才能转待清（走退房）；要「钟房派钟」或「房间调度」' }
           : {
@@ -1407,14 +1401,20 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
                         ? { label: '开房', run: () => void openByTag(), disabled: !!kit.ask, testId: 'room-open-tag' }
                         : undefined
                 }
-                showMoney={showMoney}
+                showMoney={showMoney || can('room.session')}
                 canBook={can('booking.manage')}
                 onOvernight={canNight ? (g) => void toggleNight(sel, g) : undefined}
                 overnightBusy={moves.busy || moves.locked}
                 onNightSlip={canSlip ? (g, photo) => addSlip(sel, g, photo) : undefined}
                 orderActs={
-                  dispatcher && !board?.statusOnly
-                    ? { move: (x) => void ops.move(sel, x.g), swap: (x) => void ops.swapTech(sel, x), change: (x) => void ops.changeItem(sel, x), swapLeft: (x) => ops.swapLeft(x.s) }
+                  roomActions
+                    ? {
+                        move: (x) => void ops.move(sel, x.g),
+                        swap: (x) => void ops.swapTech(sel, x),
+                        change: (x) => void ops.changeItem(sel, x),
+                        extend: (x) => void ops.extend(sel, x),
+                        voidItem: (x) => void ops.voidItem(sel, x),
+                      }
                     : undefined
                 }
               >

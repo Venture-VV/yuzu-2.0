@@ -111,3 +111,13 @@ export const OLD_DISH_SHEET: WbSheet = priceSheet(
   ],
   ['A1:H1', 'B3:B4', 'A5:H5', 'A9:H9', 'A12:H12'],
 );
+
+/** 康美房型，兼容旧表与新列。 */
+const cols = ['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人群', '服务操作内容', '项目亮点'];
+export const massageWorkbook = (data: string[][], legacy = false) =>
+  buildWorkbook([
+    priceSheet('按摩及助浴价格', [
+      legacy ? cols : [...cols, '支持房型'],
+      ...data.map(([section, venue, types], i) => [section!, i + 1, '合成康美' + i, venue!, '60min', 198, '', '', '', '', types ?? '']),
+    ]),
+  ]);

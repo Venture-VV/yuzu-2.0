@@ -283,7 +283,12 @@ export function usePayRows(opts: {
   const terminal = usePayTerminalStatus(opts.open && !opts.backfill);
   const manualScanBlocked = !opts.backfill && terminal.data?.manualAllowed === false;
   const [rows, setRows] = useState<PayRow[]>([]);
-  useResetOnOpen(opts.open, () => setRows([]));
+  /** 正在请值班经理授权的那一笔（优惠 / 免单、公司承担）；收银台在结账区按回车也能打开（店主 2026-12-17 SY5，整单免掉在收款时授权） */
+  const [authorizing, setAuthorizing] = useState<number | null>(null);
+  useResetOnOpen(opts.open, () => {
+    setRows([]);
+    setAuthorizing(null);
+  });
   // 储值那几笔记的是加上那一刻的会员快照；结账核对重取以后（例如收款途中「去充值」充完值）换成最新的余额与额度，
   // 不然补齐的上限、余额不足的提示和发给服务端的本金 / 赠金构成都还按充值前的算，重提一直被拒（收银台排查 2026-12-05）
   useEffect(() => setRows((list) => refreshRowMembers(list, opts.members)), [opts.members]);
@@ -500,6 +505,8 @@ export function usePayRows(opts: {
     remove,
     dropRefunded,
     setGrant,
+    authorizing,
+    setAuthorizing,
     payments,
   };
 }
@@ -542,8 +549,8 @@ export function PaymentsSection({
     enabled: can('frontdesk.onAccount'),
     staleTime: 60_000,
   });
-  /** 正在请值班经理授权优惠的那一笔 */
-  const [authorizing, setAuthorizing] = useState<number | null>(null);
+  /** 正在请值班经理授权优惠的那一笔（状态在 usePayRows 里，收银台结账区按回车也能打开） */
+  const { authorizing, setAuthorizing } = pay;
   const authRow = pay.rows.find((r) => r.id === authorizing) ?? null;
   const authCents = authRow ? pay.rowCents[pay.rows.indexOf(authRow)] : null;
   const auth = authRow && authCents ? authorize(authCents, authRow.method === 'company' ? '公司承担' : authRow.reason.trim()) : null;

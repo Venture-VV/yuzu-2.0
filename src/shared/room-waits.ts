@@ -3,6 +3,7 @@
 //   · 没有能做的空房时客人排队；房间空出来时按排队先后留给项目对得上、排最前的那位（一间房只留给一位、一位只留一间）。
 // 服务端登记时的核对、每分钟的扫描、房态中心的推荐与提醒用同一个算法（这里），不各写一份。
 
+import { massageFits, massageSection, massageScopeLabel } from './massage-rooms';
 import type { PriceTier } from './catalog';
 
 /** 项目能在哪些房间做（收银项目上的两列） */
@@ -13,6 +14,8 @@ export interface ItemRooms {
 
 /** 判断项目进不进得了一间房要看的：可用房型、房间，加上项目的分类、要不要技师（店主 2026-12-15 需求 4：房型能做哪几类） */
 export interface ItemFit extends ItemRooms {
+  catalogCategory?: { code: string; name: string } | null;
+  massageRoomTypes?: readonly string[] | null;
   category: string;
   technicianRequired: boolean;
 }
@@ -22,6 +25,7 @@ export interface ItemFit extends ItemRooms {
  * （房态中心规则里设的；没设、不限的为 null）
  */
 export interface RoomSlot {
+  businessType?: string;
   spaceId: number;
   categoryId: number | null;
   itemCategories: readonly string[] | null;
@@ -41,8 +45,14 @@ export const roomTypeAllows = (list: readonly string[] | null, i: Pick<ItemFit, 
  * 这个项目能不能在这间房做。项目自己配了可用房型、房间的照项目的：房间单独勾了、或房间所在的房型勾了（1206-05）；
  * 没配的照房型能做的项目分类（需求 4）；两样都没设不限（升级前一样）。服务端登记、加项目、换项目、派钟、排队留房与页面的选项都用它
  */
-export const itemFitsRoom = (i: ItemFit, r: RoomSlot) =>
-  itemRoomLimited(i) ? i.roomSpaceIds.includes(r.spaceId) || (r.categoryId !== null && i.roomCategoryIds.includes(r.categoryId)) : roomTypeAllows(r.itemCategories, i);
+export const itemFitsRoom = (i: ItemFit, r: RoomSlot) => {
+  const fit = r.businessType === undefined ? null : massageFits(i, r.businessType);
+  if (fit === false) return false;
+  // 大堂局部项目通用。其他价目项目还须遵守后台给单项设的白名单，不能勾选不合适的房间扩大范围。
+  if (fit && massageSection(i) === '大堂按摩') return true;
+  if (itemRoomLimited(i)) return i.roomSpaceIds.includes(r.spaceId) || (r.categoryId !== null && i.roomCategoryIds.includes(r.categoryId));
+  return roomTypeAllows(r.itemCategories, i);
+};
 
 /** 一间房对一个项目：首选 / 能做 / 不能做（「房间 → 项目与房间」那张表的一格；店主 2026-12-15 FJ24、FJ35） */
 export type RoomFitLevel = 'preferred' | 'ok' | 'no';
@@ -56,9 +66,11 @@ export const ROOM_FIT_LABELS: Record<RoomFitLevel, string> = { preferred: '首�
 
 /** 不能做时说的那一句（服务端拒绝、页面提示同一句） */
 export const itemNotFitText = (i: ItemFit & { name: string }, roomLabel: string) =>
-  itemRoomLimited(i)
-    ? `「${i.name}」只在配好的房型、房间里做，${roomLabel} 不在里面：请换一间（项目的可用房间在后台「房间 → 项目与房间」里配）`
-    : `「${i.name}」是「${i.category.trim() || '没分类'}」的项目，${roomLabel} 不做这一类：请换一间能做的（房型能做哪几类在后台「房间 → 项目与房间」里配）`;
+  massageSection(i)
+    ? `「${i.name}」不能在${roomLabel}做，价目表支持${massageScopeLabel(massageSection(i)!, i.massageRoomTypes)}，请核对项目与房间设置`
+    : itemRoomLimited(i)
+      ? `「${i.name}」只在配好的房型、房间里做，${roomLabel} 不在里面：请换一间（项目的可用房间在后台「房间 → 项目与房间」里配）`
+      : `「${i.name}」是「${i.category.trim() || '没分类'}」的项目，${roomLabel} 不做这一类：请换一间能做的（房型能做哪几类在后台「房间 → 项目与房间」里配）`;
 
 /**
  * 「按店主说的填好」（需求 4，店主 2026-12-15）：按房型的名称与业态、照店里现有的项目分类给一份建议，后台核对后保存（待确认 RF82）——

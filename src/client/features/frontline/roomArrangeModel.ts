@@ -8,6 +8,7 @@
  * 店主 2026-12-12（第 43 节）：点一下「自动排房」，按人数与空闲房间排（autoArrange）：一起来的几位尽量排进一间放得下的、最小的空房。
  * 店主 2026-12-12（第 45 节）：自动排房按项目排房型——前面一排房型勾选（没动过时按项目自动勾：头疗项目勾头疗房），只排进勾的那几类。
  */
+import { massageSection } from '@shared/massage-rooms';
 import { itemCategoryKey, itemCategoryTabs, matchesItemSearch, type PriceTier } from '@shared/catalog';
 import type { BoardTechnician } from '@shared/clockroom';
 import { normalizeTagCode } from '@shared/frontdesk';
@@ -17,6 +18,7 @@ import type { RoomWaitView } from '@shared/room-waits';
 import { bookingCallType } from '@shared/tech-bookings';
 import { gradeTier, type CallType, type TechnicianRules } from '@shared/technicians';
 import type { ServiceItem } from '@shared/types';
+import { oneSeat, shuffledRooms, singleFallback } from './roomRandom';
 import { bookingClash, notIdleText } from './roomDeskCrm';
 import { canHost, cantServe, fitsItem, heldFor, isDual, isServiceRoom, prefersItem, priceFor, roomItemsFor, roomName, rotationQueue, techLabel, tierAsked } from './roomDeskModel';
 import { formatTime } from '../../lib/utils';
@@ -67,6 +69,8 @@ export interface ArrangeRow {
   join: boolean;
   /** 房间是「自动排房」排的（店主 2026-12-12）：出单带 autoRoom，排房记录里写「自动排房」；手选、复制的为 false */
   autoRoom: boolean;
+  /** 单独使用备选房时确认过的核定人数。同行客人移走、房间容量改变后不能误用原先的同房安排。 */
+  soloConfirmed?: number | null;
   /** 第二份文档需求 8：过夜，默认不过夜 */
   overnight: boolean;
   /** 留夜确认单（店主 2026-12-11，选填）：过夜时拍的，已传成附件、还没挂；出单成功以后挂到这一位的登记单上 */
@@ -343,6 +347,7 @@ export interface AutoSeat {
 
 /** 选房弹窗里自动排房推荐的那一间（开单、项目安排）：pick 为空时 reason 写为什么排不上 */
 export interface RoomAuto {
+  confirm?: boolean;
   pick: RoomPick | null;
   reason: string;
 }
@@ -352,6 +357,7 @@ export interface RoomAuto {
  * scope：这一位能排进哪几类房（店主 2026-12-12 勾的房型，autoTypeScope），不给或给 null 是不限房型
  */
 export interface AutoOpts {
+  seed?: number;
   excluded: ReadonlySet<number>;
   waits?: readonly RoomWaitView[];
   include?: string;
@@ -409,6 +415,7 @@ export function itemRoomTypes(item: ServiceItem | null, choices: readonly Pick<A
   // 店主 2026-12-15（FJ35）：后台「房间 → 项目与房间」设了首选的，就是首选的那几类
   const preferred = preferredRoomTypes(item, keys, rooms);
   if (preferred.size > 0) return preferred;
+  if (massageSection(item)) return new Set(rooms.filter((r) => keys.has(r.categoryKey) && fitsItem(item, r)).map((r) => r.categoryKey));
   if (item.roomCategoryIds.length > 0 || item.roomSpaceIds.length > 0) {
     const byType = item.roomCategoryIds.map((id) => `c${id}`);
     const byRoom = rooms.filter((r) => r.spaceId !== null && item.roomSpaceIds.includes(r.spaceId)).map((r) => r.categoryKey);
@@ -467,7 +474,6 @@ export function autoTypeScope(picked: AutoTypes, item: ServiceItem | null, choic
  * 后台关了「按核定人数拦」也照这个排：自动排的不超员，要多进人手动选
  */
 export const autoSeats = (r: Pick<RoomCard, 'capacity' | 'businessType'>) => (isLobbyBusinessType(r.businessType) ? 1 : r.capacity && r.capacity > 0 ? r.capacity : 1);
-const codeOrder = (a: RoomCard, b: RoomCard) => a.code.localeCompare(b.code, 'zh-Hans-CN', { numeric: true });
 const capName = (r: RoomCard) => (isLobbyBusinessType(r.businessType) ? '休息大厅床位' : r.capacity && r.capacity > 0 ? `${r.capacity} 人间` : '没填核定人数，按一位排');
 
 /**
@@ -477,7 +483,7 @@ const capName = (r: RoomCard) => (isLobbyBusinessType(r.businessType) ? '休息�
  * 1. 排队等房等到的，留给他的那间先给他；
  * 2. 这一批已经排了人、还有空位的房间先坐满（一起来的客人排在一起）；
  * 3. 剩下的几位按人数挑空房：一间放得下剩下所有人的，挑核定人数最小的那间（不占大房）；放不下的先挑能放最多的，其余再排；
- *    一样大的先挑填了核定人数的，再按房号。一间房先给能去的房间少的几位（项目只在几间做的），再按第几位。
+ *    一样大的先挑填了核定人数的，同等条件随机。一间房先给能去的房间少的几位（项目只在几间做的），再按第几位。
  * 排不上的写原因（第几位、为什么）。只算不改：页面拿结果去填
  */
 export function autoArrange(
@@ -485,6 +491,7 @@ export function autoArrange(
   env: Pick<ArrangeEnv, 'items' | 'rooms' | 'now' | 'capacityCheck' | 'defaultMinutes'>,
   o: AutoOpts,
 ): { seats: Map<string, AutoSeat>; misses: RowProblem[]; targets: number } {
+  const rooms = shuffledRooms(env.rooms, o.seed ?? Math.random());
   const no = (r: ArrangeRow) => rows.indexOf(r) + 1;
   const filled = (r: ArrangeRow) => !!r.tag.trim() || r.guest !== null || r.itemId !== null;
   const targets = rows.filter((r) => r.roomKey === null && (filled(r) || r.id === o.include));
@@ -505,32 +512,62 @@ export function autoArrange(
   const scopes = new Map<string, { scope: TypeScope | null; wider: boolean }>();
   const batch = new Set(targets.flatMap((t) => (t.guest ? [t.guest.visitId] : [])));
   for (const t of targets) {
-    const list = roomPicks(env, itemOf(t), [], {
+    const item = itemOf(t);
+    if (t.itemId !== null && !item?.active) {
+      misses.push({ row: no(t), text: '项目已停用或不存在，请重新选项目' });
+      continue;
+    }
+    const list = roomPicks(env, item, [], {
       held: (r) => {
         const h = heldFor(o.waits, r);
         return h && !batch.has(h.visitId) ? `留给了排队等房的手牌 ${h.tagCode}` : null;
       },
     }).filter((p) => p.ok && !p.join && !(p.room.spaceId !== null && o.excluded.has(p.room.spaceId)));
-    const scope = o.scope?.(itemOf(t)) ?? null;
+    const scope = o.scope?.(item) ?? null;
     const inScope = scope ? list.filter((p) => scope.keys.has(p.room.categoryKey)) : list;
     all.set(t.id, new Set(inScope.map((p) => p.room.key)));
     first.set(t.id, new Set(inScope.filter((p) => !scope?.prefer || scope.prefer.has(p.room.categoryKey)).map((p) => p.room.key)));
     scopes.set(t.id, { scope, wider: inScope.length < list.length });
   }
+  // 全部未填房号时先找能一起进、人数刚好的房间。项目限制与手勾范围始终有效，首选在同容量内优先。
+  const exact =
+    count.size === 0 && !misses.length && targets.length > 0
+      ? rooms.filter(
+          (r) =>
+            (targets.length === 1 ? oneSeat(r) : autoSeats(r) === targets.length) &&
+            targets.every((t) => {
+              const scope = scopes.get(t.id)?.scope;
+              // 手动勾选时，未对接价格表的项目仍优先排进名称对上的房型。
+              const item = itemOf(t);
+              const eligible = targets.length > 1 && scope?.prefer && !scope.confirm && !(item && massageSection(item)) ? first : all;
+              return eligible.get(t.id)!.has(r.key);
+            }),
+        )
+      : [];
+  if (exact.length && !(targets.length === 1 && !first.get(targets[0]!.id)!.size)) {
+    const priority = (r: RoomCard) => targets.filter((t) => first.get(t.id)!.has(r.key)).length;
+    const best = Math.max(...exact.map(priority));
+    const common = new Set(exact.filter((r) => priority(r) === best).map((r) => r.key));
+    for (const t of targets) first.set(t.id, common);
+  }
   let usable = first;
   const can = (t: ArrangeRow, r: RoomCard) => usable.get(t.id)!.has(r.key);
   const put = (t: ArrangeRow, r: RoomCard, reason: string) => {
-    seats.set(t.id, { room: r, reason, confirm: !!scopes.get(t.id)?.scope?.confirm && !!scopes.get(t.id)!.scope!.prefer && !scopes.get(t.id)!.scope!.prefer!.has(r.categoryKey) });
+    const scope = scopes.get(t.id)?.scope;
+    const confirm = !!scope?.confirm && !!scope.prefer && !scope.prefer.has(r.categoryKey);
+    if (confirm && !reason.includes('首选房')) reason += ` · 非首选房（首选为${scope.preferNames}），请确认`;
+    seats.set(t.id, { room: r, reason, confirm });
     count.set(r.key, (count.get(r.key) ?? 0) + 1);
   };
   /** 已经在这间的是第几位（手选的、先排上的） */
   const inRoom = (r: RoomCard) => rows.filter((x) => x.roomKey === r.key || seats.get(x.id)?.room.key === r.key).map(no);
-  const rest = () => targets.filter((t) => !seats.has(t.id));
+  const rest = () => targets.filter((t) => all.has(t.id) && !seats.has(t.id));
   /** second：第二轮（和项目对得上的那几类排满了，排进勾的别的类），理由后面写一句 */
   const place = (second: boolean) => {
     const tail = (t: ArrangeRow) => {
       if (!second) return '';
-      const s = scopes.get(t.id)!.scope!;
+      const s = scopes.get(t.id)!.scope;
+      if (!s?.prefer) return '';
       // FJ35：后台设的首选房型满了，推能做的一间（前台确认才排进去）
       return s.confirm ? ` · 首选房（${s.preferNames}）已满，这间能做：确认了才排进去，不确认就排队等首选房` : ` · ${s.preferNames}没有空位了，排进勾的别的房型`;
     };
@@ -538,12 +575,12 @@ export function autoArrange(
     for (const t of rest()) {
       const visit = t.guest?.visitId;
       if (visit === undefined) continue;
-      const r = env.rooms.find((x) => heldFor(o.waits, x)?.visitId === visit && can(t, x) && left(x) > 0);
+      const r = rooms.find((x) => heldFor(o.waits, x)?.visitId === visit && can(t, x) && left(x) > 0);
       if (r) put(t, r, `留给这位客人（排队等到的）${tail(t)}`);
     }
     // 2. 这一批已经排了人、还有空位的房间
     for (const t of rest()) {
-      const r = env.rooms.filter((x) => count.has(x.key) && can(t, x) && left(x) > 0).sort((a, b) => left(a) - left(b) || codeOrder(a, b))[0];
+      const r = rooms.filter((x) => count.has(x.key) && can(t, x) && left(x) > 0).sort((a, b) => left(a) - left(b))[0];
       if (r) put(t, r, `和第 ${inRoom(r).join('、')} 位同房 · ${capName(r)}${tail(t)}`);
     }
     // 3. 剩下的按人数挑空房；一间房先给能去的房间少的几位（项目只在几间做的），免得被哪儿都能做的占了位置
@@ -551,13 +588,13 @@ export function autoArrange(
     const queue = () => rest().sort((a, b) => options(a) - options(b) || no(a) - no(b));
     for (let todo = queue(); todo.length > 0; todo = queue()) {
       let best: { r: RoomCard; who: ArrangeRow[]; fit: number } | null = null;
-      for (const r of env.rooms) {
+      for (const r of rooms) {
         if (count.has(r.key)) continue;
         const fit = todo.filter((t) => can(t, r));
         const who = fit.slice(0, autoSeats(r));
         if (who.length === 0) continue;
-        // 放得下的人多的先；一样多的核定人数小的先（不占大房）；再先填了核定人数的；再按房号
-        const cmp = best ? best.who.length - who.length || autoSeats(r) - autoSeats(best.r) || Number(!!best.r.capacity) - Number(!!r.capacity) || codeOrder(r, best.r) : -1;
+        // 放得下的人多的先；一样多的核定人数小的先（不占大房）；再先填了核定人数的；同级按本次抽签顺序
+        const cmp = best ? best.who.length - who.length || autoSeats(r) - autoSeats(best.r) || Number(!!best.r.capacity) - Number(!!r.capacity) : -1;
         if (cmp < 0) best = { r, who, fit: fit.length };
       }
       if (!best) break;
@@ -599,6 +636,13 @@ export function autoArrange(
               : '没有空着的技师房、床位（不加入自动排房的、留给排队等房的不算）',
     });
   }
+  // 包括多人拆房后单独一位的情况。先看到备选和原因，确认前不填房号。
+  for (const seat of seats.values()) {
+    if (count.get(seat.room.key) === 1 && !oneSeat(seat.room)) {
+      seat.confirm = true;
+      seat.reason = singleFallback(seat.room) + ' · ' + seat.reason;
+    }
+  }
   return { seats, misses, targets: targets.length };
 }
 
@@ -638,6 +682,9 @@ export function planArrange(rows: readonly ArrangeRow[], env: ArrangeEnv): { pla
     }
     if (!inUse && earlier === 0 && !canHost(room))
       return say(row, `${roomName(room)} 现在不是空房（${room.status === 'dirty' ? '待清' : room.status === 'inspect' ? '待查' : room.status === 'maintenance' ? '维修' : '有人在用'}），请换一间`);
+    if (r.autoRoom && !oneSeat(room) && r.soloConfirmed !== room.capacity && !rows.some((x) => x !== r && x.roomKey === room.key)) {
+      return say(row, `${roomName(room)} 现在只有一位，请清掉房号重新自动排房，或手动选房确认`);
+    }
     if (earlier > 0 && isLobbyBusinessType(room.businessType)) return say(row, `${roomName(room)} 是休息大厅的床位，一个床位一位客人`);
     const here = inUse ? room.guests.length : 0;
     if (env.capacityCheck && room.capacity && room.capacity > 0 && here + earlier + 1 > room.capacity) {

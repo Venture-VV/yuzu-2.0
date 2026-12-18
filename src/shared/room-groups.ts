@@ -6,6 +6,7 @@ import type { RoomSource } from './room-center';
 import type { OrderSwitch } from './room-orders';
 import type { RoomDepartment } from './room-center-rules';
 import { ROOM_PRICE_MODE_LABELS, type RoomPriceMode, type RoomPricePlan, type RoomPricePlanFull } from './room-price-plan';
+import type { RoomPriceTableColumn } from './room-price-table';
 
 /** 房间类型名最多 12 字（与房态页签一样）；房型名最多 24 字（同组重名补「· 单人 / 双人」，5b 的上限） */
 export const MAX_ROOM_GROUP_NAME = 12;
@@ -317,6 +318,8 @@ export interface RoomPriceImportPreview {
   restoredRooms: string[];
   movedRooms: { code: string; group: string; name: string; from: { group: string; name: string } }[];
   renamedRooms: { code: string; before: string; after: string }[];
+  /** 台账里已有、几人间空着的房，照表里这一行的可入住人数补上（店主 2026-12-18，RF37）；已经设了人数的不改、不列 */
+  filledCapacity: { code: string; group: string; name: string; capacity: number }[];
   disabledRooms: { code: string; group: string; name: string }[];
   disabledRows: { group: string; name: string }[];
   disabledGroups: string[];
@@ -327,6 +330,13 @@ export interface RoomPriceImportPreview {
   needFloor: boolean;
   /** 第二张表「单间设置」改了哪些（旧 → 新，5d-5，JG51）；文件里没有这一张为 null（单间设置一律不动） */
   roomSettings: RoomSettingChange[] | null;
+  /**
+   * 有问题的行（与在导入框里改过的行）：框里直接改、重新预览，不用回 Excel（店主 2026-12-18：「上传如果有问题要流程里解决，而不是跳出流程」）。
+   * cells 是套上框里改的以后这一行的样子；fixed 是这一行框里改过的列
+   */
+  fixRows: { row: number; cells: Partial<Record<RoomPriceTableColumn, string>>; fixed: RoomPriceTableColumn[] }[];
+  /** 框里能改的列（店里那九列，文件里有「板块」「怎么收」的再加上） */
+  fixColumns: RoomPriceTableColumn[];
   ok: boolean;
 }
 

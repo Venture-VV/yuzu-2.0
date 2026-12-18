@@ -193,4 +193,18 @@ test('单间设置批量导入（5d-5）', async ({ step }) => {
     expect((await apply(xlsxOf(main, cap), p2, randomUUID(), sm)).status).toBe(201);
     expect((await space('F302')).capacity).toBe(5);
   });
+
+  await step('补人数（RF37，#426）遇上第二张表：第二张表写到的房照第二张表写，补人数里不列；第二张表没写的照第一张表这一行补', async () => {
+    await ctx.sql`UPDATE spaces SET capacity = NULL WHERE code IN ('F302', 'F303')`;
+    const { main, settings } = await exportGrids();
+    // F302 在第二张表里写 3；F303 那一行不要（单间设置不动），人数照第一张表这一行（4 人）补
+    const s2 = edit(settings, 'F302', { 几人间: '3' }).filter((r) => r[0] !== 'F303');
+    const x = xlsxOf(main, s2);
+    const p = (await preview(x)).body;
+    expect(p.ok, JSON.stringify(p.blocked)).toBe(true);
+    expect(p.filledCapacity.map((c) => [c.code, c.capacity])).toEqual([['F303', 4]]);
+    expect(p.roomSettings!.filter((c) => c.field === '几人间').map((c) => [c.code, c.before, c.after])).toEqual([['F302', '', '3']]);
+    expect((await apply(x, p)).status).toBe(201);
+    expect([(await space('F302')).capacity, (await space('F303')).capacity]).toEqual([3, 4]);
+  });
 });

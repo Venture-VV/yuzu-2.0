@@ -33,6 +33,7 @@ import { useSession } from '../../lib/session';
 import { formatDateTime, uuid } from '../../lib/utils';
 import { LoadFailed } from '../../components/LoadFailed';
 import { Dialog } from '../../components/Overlay';
+import { massageScopeLabel, massageTypeLabel, parseMassageTypes } from '@shared/massage-rooms';
 import { Badge, Button, Field, Input, MoneyInput, Notice, Segmented, Select, Skeleton, Textarea } from '../../components/ui';
 
 /** 表单里的值都是输入框的字符串：金额按元、时长按分钟、时段按「7:30」 */
@@ -57,6 +58,7 @@ interface Form {
   windowStart: string;
   windowEnd: string;
   venues: PriceVenue[];
+  supportedRooms: string;
   gender: PriceGender | '';
   variants: { label: string; price: string }[];
   orderable: boolean;
@@ -90,6 +92,7 @@ function formOf(e: PriceCatalogEntry): Form {
     windowStart: hm(e.windowStart),
     windowEnd: hm(e.windowEnd),
     venues: e.venues,
+    supportedRooms: e.massageRoomTypes?.map(massageTypeLabel).join('、') ?? '',
     gender: e.gender ?? '',
     variants: e.variants.map((v) => ({ label: v.label, price: money(v.priceCents) })),
     orderable: e.orderable,
@@ -161,6 +164,8 @@ function entryOf(base: PriceCatalogEntry, f: Form): { entry: PriceCatalogEntry; 
   const isRate = f.priceMode === 'rate';
   const ratePct = isRate && f.ratePercent.trim() ? Number(f.ratePercent.trim().replace(/%$/, '')) : null;
   if (ratePct !== null && !Number.isFinite(ratePct)) problems.push('比例看不懂：照「10」填，表示 10%');
+  const scope = parseMassageTypes(f.section, f.supportedRooms);
+  if (f.sheet === 'massage' && scope.problem) problems.push(scope.problem);
   const entry: PriceCatalogEntry = {
     ...base,
     sheet: f.sheet,
@@ -183,6 +188,7 @@ function entryOf(base: PriceCatalogEntry, f: Form): { entry: PriceCatalogEntry; 
     windowStart: time(f.windowStart, '开始时刻'),
     windowEnd: time(f.windowEnd, '结束时刻'),
     venues: f.venues,
+    ...(f.sheet === 'massage' && (scope.types || base.massageRoomTypes) ? { massageRoomTypes: scope.types } : {}),
     gender: f.gender || null,
     variants: base.variants.map((v, i) => ({ ...v, priceCents: cents(f.variants[i]?.price ?? '', `分档「${v.label}」`) })),
     orderable: f.orderable,
@@ -442,6 +448,9 @@ export function PriceEntryDialog({
                 ))}
               </div>
             </div>
+            <Field label="支持房型" htmlFor="pe-supported-rooms" hint={`留空按板块匹配 · ${massageScopeLabel(form.section)}`}>
+              <Input id="pe-supported-rooms" placeholder="多个房型用顿号分开" value={form.supportedRooms} onChange={(e) => set('supportedRooms', e.target.value)} />
+            </Field>
             <Field label="适用性别" htmlFor="pe-gender">
               <Select id="pe-gender" value={form.gender} onChange={(e) => set('gender', e.target.value as PriceGender | '')}>
                 <option value="">不限</option>

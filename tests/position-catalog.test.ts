@@ -176,6 +176,10 @@ test('岗位职权数据（P04）', async ({ step }) => {
         'gmo',
         'kangmei.lead',
         'kangmei.staff',
+        // 1019：康美部在房内查看明细和操作钟单
+        'gmo',
+        'kangmei.lead',
+        'kangmei.staff',
       ].map((k) => ['suggestions', k]),
     );
     // 968：差评公示管理默认收敛为总经办、大客户部负责人与员工（店主/超级管理员全权不列在 position_suggestions）
@@ -187,7 +191,7 @@ test('岗位职权数据（P04）', async ({ step }) => {
     ).toEqual(['gmo', 'vip.lead', 'vip.staff']);
     // 979：「项目安排」「看平面图」只给这三个岗位（别的部门有钟房派钟 + 前台操作的本来就能用项目安排，不靠它）
     // 762：「房间调度：退房、换房」也只给这三个岗位（有钟房派钟的岗位本来就能退房、换房）
-    for (const perm of ['room.arrange', 'room.map', 'room.dispatch']) {
+    for (const perm of ['room.arrange', 'room.map', 'room.dispatch', 'room.session']) {
       expect(
         rows
           .filter((r) => r.permission === perm)
@@ -299,9 +303,16 @@ test('分部门岗位职权配置（P05）', async ({ step }) => {
     const m = book.sheets[0]!;
     const line = (r: number) => [...(m.rows.get(r)?.values() ?? [])].map((c) => c.value ?? '');
     expect(line(1).slice(0, 3)).toEqual(['分组', '权限', '权限编号']);
-    const recharge = [...m.rows.keys()].map(line).find((l) => l[2] === 'recharge.create')!;
-    const col = line(2).findIndex((v, i) => i > 2 && line(1)[i] === '前厅部' && v === '员工');
-    expect(col).toBeGreaterThan(2);
-    expect(recharge[col]).toBe('✔');
+    // Excel 会跳过空白格，表头、岗位和勾选项按同一列号核对。
+    const flag = (permission: string, dept: string, role: string) => {
+      const cell = [...m.rows.values()].find((row) => row.get(2)?.value === permission)!;
+      const column = [...m.rows.get(1)!].find(([n, c]) => c.value === dept && m.rows.get(2)!.get(n)?.value === role);
+      expect(column).toBeDefined();
+      return cell.get(column![0])?.value;
+    };
+    expect(flag('recharge.create', '前厅部', '员工')).toBe('✔');
+    expect(flag('room.session', '康美部', '员工')).toBe('✔');
+    expect(flag('room.session', '康美部', '负责人')).toBe('✔');
+    expect(flag('room.session', '前厅部', '员工')).not.toBe('✔');
   });
 });

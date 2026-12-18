@@ -131,6 +131,17 @@ export function feeActionsOf(r: Pick<RoomCard, 'fee'>, turnover: boolean, run: (
 /** 开始计费、撤销计费要哪样权限（页面上灰着时写的） */
 export const FEE_WHY = '要「钟房派钟」或「房间调度」权限';
 
+/**
+ * 店主 2026-12-18（`docs/CRM_ROOM_FLOW.md` 第 67 节，RF126）：详情里每一单下面「退项目」鼠标移上去的说法。规则照回车菜单里的退项目
+ * （`roomDeskOps.ts` 的 voidItem、服务端 `clockroom.ts` 的退钟）：没上钟的原因可以不写，上了钟的要写；要「钟房派钟」和「前台挂账」
+ * （RF125 退项目保留原权限，少了的点了说明）；别人挂的账、上钟超过本人更正时限的要值班经理及以上（「超时退技师」），由服务端拦
+ */
+export function orderVoidTitle(status: 'waiting' | 'serving'): string {
+  return status === 'waiting'
+    ? '还没上钟、不做了：从手牌上去掉、不收费，原因可以不写，技师回排位；要「钟房派钟」和「前台挂账」，别人挂的账要值班经理及以上退'
+    : '已经上钟：写原因，从手牌上去掉、不收费；要「钟房派钟」和「前台挂账」，别人挂的账、上钟超过更正时限的要值班经理及以上退';
+}
+
 /** 派了钟多久还没到房算超时（分钟）：跟钟房统一（店主 2026-11-28 给钟房定的 5 分钟；需求方 2026-11-30 同意按默认做） */
 export const LATE_ARRIVE_MINUTES = 5;
 /** 待清多久标红（分钟）：demo 的数，柚子后台没有这一项（RM-10 备注：可以补进柚子） */
@@ -207,9 +218,10 @@ export const HOTEL_KEYS_HINT = '客房能办：回车入住，F6 退房，F10 �
 /** 能安排项目、而且现在空着的（已预订的也能排，照柚子现在的规矩） */
 export const canHost = (r: RoomCard) => isServiceRoom(r) && (r.status === 'free' || r.status === 'booked');
 
-type FitRoom = Pick<RoomCard, 'spaceId' | 'categoryKey' | 'itemCategories'> & Partial<Pick<RoomCard, 'preferredCategories'>>;
+type FitRoom = Pick<RoomCard, 'spaceId' | 'categoryKey' | 'itemCategories'> & Partial<Pick<RoomCard, 'preferredCategories' | 'businessType'>>;
 const slotOf = (r: FitRoom & { spaceId: number }) => ({
   spaceId: r.spaceId,
+  businessType: r.businessType,
   categoryId: categoryIdOfKey(r.categoryKey),
   itemCategories: r.itemCategories ?? null,
   preferredCategories: r.preferredCategories ?? [],
@@ -479,3 +491,27 @@ export const stateHintOf = (r: RoomCard): string =>
                         ? '结束计费按 F6，开错了输 cf 撤单'
                         : '有客人在用'
                 : '回车打开客人的操作；钟都做完了按 F10 马上转待清';
+
+/** 房内操作的功能键与点击入口共用，时限在点击时核对。 */
+export function projectRoomActions(sel: RoomCard, roomActions: boolean, canArrange: boolean, change: () => void) {
+  return [
+    { key: 'F2', name: '加钟', on: sel.status === 'in_use' && roomActions, why: '请先开房并确认房内项目操作权限' },
+    { key: 'F3', name: '加项目', on: roomActions && sel.guests.some((g) => g.registrationId !== null), why: '房里没有登记的客人' },
+    { key: 'F4', name: '换技师', on: sel.status === 'in_use' && roomActions, why: '请先开房并确认房内项目操作权限' },
+    { key: 'hx', name: '换项目', on: sel.status === 'in_use' && roomActions, why: '房里没有待上钟、在钟上的项目或没有房内项目权限', run: change },
+    { key: 'F5', name: '上钟 / 下钟', on: sel.status === 'in_use' && roomActions, why: '房里没有待上钟、在钟上的项目' },
+    {
+      key: 'F6',
+      name: sel.usage ? '结束计费' : sel.wormhole ? '离开' : '退房',
+      on: sel.status === 'in_use' && (!!sel.usage || !!sel.hotel?.stay || !!sel.wormhole?.stay || (isServiceRoom(sel) && openSessionsOf(sel).length === 0)),
+      why: '房里的项目都下钟了才能退房；没上钟、不做了的点那一单下面的「退项目」',
+    },
+    { key: 'F7', name: '换房', on: sel.status === 'in_use' && isServiceRoom(sel), why: '有客人的技师房才能换房' },
+    isPartyHost(sel)
+      ? { key: 'F8', name: '安排康美项目', on: partyOpen(sel) && canArrange, why: '轰趴房开单计时（登记开房的手牌）以后才能安排；要「钟房派钟」或「项目安排」权限' }
+      : sel.kind === 'hall'
+        ? { key: 'F8', name: '安排休息', on: isServiceRoom(sel) && (sel.status === 'free' || sel.status === 'booked'), why: '空着的大厅床位才能安排休息' }
+        : { key: 'F8', name: '同房加人', on: isServiceRoom(sel) && (sel.status === 'in_use' || sel.status === 'free' || sel.status === 'booked'), why: '有位置的技师房才能加人' },
+    { key: 'F9', name: '排候排的技师', on: awaitingOf(sel).length > 0, why: '这间没有候排的客人' },
+  ];
+}

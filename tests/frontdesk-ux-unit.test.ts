@@ -147,9 +147,10 @@ test('07 F4 减免：基数、服务费、抹零加到屏上的应收（cashierD
   });
   await step('敲金额时下面那一行：没敲、没看懂、减多了、减了以后各有一句', () => {
     const o = { now, reducible: 50_900, preview: (amount: number) => (amount === 20_500 ? after : { ...now }), parse: (t: string) => (/^\d+$/.test(t) ? Number(t) * 100 : null) };
-    expect(reduceLiveText('', o)).toBe('敲金额，这里先算出减免后的应收');
+    expect(reduceLiveText('', o)).toBe('敲金额，这里先算出减免后的应收；整单免掉敲「免单」');
     expect(reduceLiveText('abc', o)).toBe('金额没看懂：只输数字，例如 50');
-    expect(reduceLiveText('509', o)).toBe('减免不能比能减的 ¥509.00 还多');
+    // SY5：敲的不比能减的少，回车问要不要整单免掉（原来只拦下，整单免掉要到收款时从更多方式加）
+    expect(reduceLiveText('509', o)).toBe('不比能减的 ¥509.00 少：回车问要不要整单免掉');
     expect(reduceLiveText('205', o)).toBe('减 ¥205.00 以后：基数 ¥304.00 + 服务费 ¥30.40 − 抹零 ¥0.40 = 减免后应收 ¥334.00（比现在少收 ¥225.00）');
     expect(reduceLiveText('1', o)).toContain('（和现在一样）');
   });

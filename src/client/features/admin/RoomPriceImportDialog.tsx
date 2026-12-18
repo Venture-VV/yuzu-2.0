@@ -1,11 +1,17 @@
 // 价格表右上角的「导入」（店主 2026-12-16，docs/ROOM_PRICE_TABLE.md 第 6 节，JG10、JG13、JG14、JG24、JG27；5d-3）：
 // 选店里这张表 → 预览四块（新建、改了哪些格子、停用哪些、要先改表的）→ 中文房号的建议编号确认了才用（JG14）→ 确认导入（以表为准）。
-// 有一处要先改表、或有人在用的房要停用 / 换行，整份不写。导入带操作编号：没收到结果的记在本机，在「导入导出」页签上方查回、原样重提或作废。
+// 有一处要先改、或有人在用的房要停用 / 换行，整份不写。导入带操作编号：没收到结果的记在本机。
+// 店主 2026-12-18「上传如果有问题要流程里解决，而不是跳出流程」：
+//   · 有问题的行在框里「在这里改」直接改格子、重新预览（文件不动，改的格子随预览、导入一起发，摘要与审计都带上）；
+//   · 上一次没收到结果的就在框里查回、按原内容重新提交或作废（原来要去收起来的「导入导出」页签），没收到结果也不关框；
+//   · 「确认导入」灰着时在按钮旁边写还差什么；改完表再选同一个文件也会重新读。
 import { useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { RoomPriceImportPreview, RoomPriceTableView, RoomSkuPlan } from '@shared/room-groups';
+import { MAX_ROOM_PRICE_FIX_CELL, type RoomPriceTableColumn, type RoomPriceTableFixes } from '@shared/room-price-table';
 import { api, ApiError, errorMessage, UncertainError } from '../../lib/api';
 import { ErpPendingStoreError, sendErpOp, useErpPending } from '../../lib/erpPending';
+import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { loadTableFile, type LoadedTable } from '../../lib/import-file';
 import { useSession } from '../../lib/session';
 import { uuid } from '../../lib/utils';
@@ -15,6 +21,36 @@ import { Button, ConfirmCheck, Field, Input, Notice, Select } from '../../compon
 import { useSpaceLedger } from '../spaces/queries';
 
 const SKU_HOW: Record<RoomSkuPlan['how'], string> = { keep: '沿用', link: '沿用', new: '新发', none: '不进商品库' };
+
+/** 预览、导入都发的改动：去掉没改任何一格的行 */
+const sentFixes = (f: RoomPriceTableFixes): RoomPriceTableFixes => Object.fromEntries(Object.entries(f).filter(([, cols]) => Object.keys(cols).length > 0));
+
+/** 「确认导入」为什么点不了：写在按钮旁边（skills/yuzu-write-path 第 5 节第 4 条；店主 2026-12-18 截图：点了没反应） */
+function blockedReason(
+  p: RoomPriceImportPreview | null,
+  s: { hasFile: boolean; busy: boolean; pending: boolean; needsRepreview: boolean; checked: boolean; floorId: number | null; codes: Record<string, string> },
+): string | null {
+  if (s.pending) return '上一次导入还没收到结果：先在上面查回、按原内容重新提交或作废';
+  if (s.busy) return null;
+  if (!s.hasFile) return '先选店里的价格表';
+  if (!p) return '这份表没读出来：看上面的提示';
+  if (s.needsRepreview) return '改了格子、编号或楼层：点「重新预览」';
+  if (!p.ok) {
+    const n = p.issues.filter((i) => i.level === 'error').length + p.blocked.length;
+    const hints: string[] = [];
+    // 改好了的行也留在「在这里改」里（看得见改了什么），还有问题的才提示
+    const rowHasProblem = (row: number) => p.issues.some((i) => i.level === 'error' && i.row === row) || p.blocked.some((b) => b.row === row);
+    if (p.fixRows.some((r) => rowHasProblem(r.row))) hints.push('有问题的格子在「在这里改」里改');
+    if (p.namedRooms.some((x) => !s.codes[x.name]?.trim())) hints.push('中文房号填上编号');
+    if (p.needFloor && s.floorId === null) hints.push('选新建的房放在哪一层');
+    // 不落在哪一行上的（表头缺列、表里只有表头）改格子解决不了
+    if (p.issues.some((i) => i.level === 'error' && !p.fixRows.some((r) => r.row === i.row))) hints.push('表头或整份的问题要改表后重新选文件');
+    if (p.blocked.some((b) => b.reason.includes('有人在用'))) hints.push('有人在用的房要等空出来再导');
+    return `还有 ${n} 处要处理（见上面红字）${hints.length ? `：${hints.join('；')}` : ''}，处理完点「重新预览」`;
+  }
+  if (!s.checked) return '核对过后，勾上「上面都核对过了」';
+  return null;
+}
 
 function Block({ title, tone = 'ink', children, testId }: { title: string; tone?: 'ink' | 'clay' | 'yuzu'; children: ReactNode; testId: string }) {
   return (
@@ -36,13 +72,19 @@ export function RoomPriceImportDialog({ onClose, onSaved }: { onClose: () => voi
   const [codes, setCodes] = useState<Record<string, string>>({});
   const [floorId, setFloorId] = useState<number | null>(null);
   const [checked, setChecked] = useState(false);
-  /** 上一次预览带的编号与楼层：改了就要重新预览（摘要跟着变） */
+  /** 在框里改的格子：文件行号 → 列 → 值（店主 2026-12-18，有问题在流程里解决） */
+  const [fixes, setFixes] = useState<RoomPriceTableFixes>({});
+  /** 上一次预览带的编号、楼层与改的格子：改了就要重新预览（摘要跟着变） */
   const [previewedWith, setPreviewedWith] = useState('');
   const [busy, setBusy] = useState<'read' | 'preview' | 'apply' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const ticket = useRef(0);
+  /** 框的最上面：没收到结果、导入被拒时滚回这里，看得见要处理什么（不只靠一闪而过的提示，UI_CRAFT 第 5 节） */
+  const top = useRef<HTMLDivElement>(null);
+  const toTop = () => requestAnimationFrame(() => top.current?.scrollIntoView({ block: 'start' }));
 
-  const run = async (next: { codes: Record<string, string>; floorId: number | null }, f = file) => {
+  type Inputs = { codes: Record<string, string>; floorId: number | null; fixes: RoomPriceTableFixes };
+  const run = async (next: Inputs, f = file) => {
     if (!f) return;
     setBusy('preview');
     setError(null);
@@ -60,9 +102,11 @@ export function RoomPriceImportDialog({ onClose, onSaved }: { onClose: () => voi
     }
   };
   const choose = async (f: File | undefined) => {
+    setFile(null);
     setPreview(null);
     setCodes({});
     setFloorId(null);
+    setFixes({});
     setError(null);
     if (!f) return;
     const t = ++ticket.current;
@@ -72,20 +116,38 @@ export function RoomPriceImportDialog({ onClose, onSaved }: { onClose: () => voi
       if (ticket.current !== t) return;
       setFile(loaded);
       setBusy(null);
-      await run({ codes: {}, floorId: null }, loaded);
+      await run({ codes: {}, floorId: null, fixes: {} }, loaded);
     } catch (e) {
       if (ticket.current === t) setError(errorMessage(e));
       setBusy(null);
     }
   };
-  // 中文房号的编号与楼层改了：要重新预览（摘要跟着变）
+  // 中文房号的编号、楼层、框里改的格子变了：要重新预览（摘要跟着变）
   const sentCodes = preview ? Object.fromEntries(preview.namedRooms.map((n) => [n.name, codes[n.name] ?? ''])) : {};
   const named = preview?.namedRooms ?? [];
-  const needsRepreview = !!preview && JSON.stringify({ codes: sentCodes, floorId }) !== previewedWith;
+  const inputs: Inputs = { codes: sentCodes, floorId, fixes: sentFixes(fixes) };
+  const needsRepreview = !!preview && JSON.stringify(inputs) !== previewedWith;
+  const setCell = (row: number, col: RoomPriceTableColumn, value: string) => setFixes((f) => ({ ...f, [row]: { ...f[row], [col]: value } }));
+  const resetRow = (row: number) =>
+    setFixes((f) => {
+      const next = { ...f };
+      delete next[row];
+      return next;
+    });
+
+  // 没收到结果的那一笔在框里查回了（或按原内容重提成了）：价格表已经变了，按现在的再预览一遍
+  const found = () => {
+    void qc.invalidateQueries({ queryKey: ['admin', 'room-price-table'] });
+    void qc.invalidateQueries({ queryKey: ['room-center'] });
+    if (file && preview) void run(inputs);
+  };
 
   const apply = async () => {
     if (!file || !preview) return;
-    if (pending.length) return setError('上一次导入结果待确认：先在「导入导出」页签上方查回、原样重提或作废');
+    if (pending.length) {
+      toTop();
+      return setError('上一次导入还没收到结果：先在上面查回、按原内容重新提交或作废');
+    }
     const clientKey = uuid();
     setBusy('apply');
     setError(null);
@@ -94,20 +156,29 @@ export function RoomPriceImportDialog({ onClose, onSaved }: { onClose: () => voi
         key: clientKey,
         type: 'space_import',
         url: '/api/admin/room-price-table/import',
-        body: { fileName: file.fileName, csv: file.csv, xlsxBase64: file.xlsxBase64, codes: sentCodes, floorId, digest: preview.digest, clientKey, storeId: session.store.id },
+        body: { fileName: file.fileName, csv: file.csv, xlsxBase64: file.xlsxBase64, ...inputs, digest: preview.digest, clientKey, storeId: session.store.id },
         summary: `房间价格表 · 以表为准 · ${file.fileName}`,
         staffName: session.staff.displayName,
+        // 与预览同一个时限：大店一份几百间，别因为等得久就成了「结果待确认」
+        timeoutMs: 60_000,
       });
       onSaved(r.table);
       await qc.invalidateQueries({ queryKey: ['room-center'] });
       toast({ tone: 'success', title: r.replayed ? '这份之前已经导入过了' : `已按《${file.fileName}》导入` });
       onClose();
     } catch (e) {
-      if (e instanceof UncertainError) {
-        toast({ tone: 'info', title: '导入结果待确认', body: '已记在本机：请在「导入导出」页签上方查回、按原内容重新提交或作废，不要改了文件再导入。' });
-        onClose();
-      } else if (e instanceof ErpPendingStoreError) setError(e.message);
-      else setError(e instanceof ApiError ? e.message : errorMessage(e));
+      // 没收到结果：记在本机，框不关，上面就出「查回 / 按原内容重新提交 / 作废」（原来关框、叫人去收起来的「导入导出」页签找）
+      if (e instanceof UncertainError) toTop();
+      else if (e instanceof ErpPendingStoreError) setError(e.message);
+      else if (e instanceof ApiError && (e.code === 'IMPORT_CHANGED' || e.code === 'IMPORT_INVALID')) {
+        // 预览以后变了、或锁里重算有要处理的：照现在的再预览一遍，问题直接列在框里改
+        await run(inputs);
+        setError(e.message);
+        toTop();
+      } else {
+        setError(e instanceof ApiError ? e.message : errorMessage(e));
+        toTop();
+      }
     } finally {
       setBusy(null);
     }
@@ -119,20 +190,30 @@ export function RoomPriceImportDialog({ onClose, onSaved }: { onClose: () => voi
   const floors = (ledger.data?.floors ?? []).filter((f) => f.active);
   const canApply = !!p && p.ok && !needsRepreview && checked && pending.length === 0 && busy === null;
   const changedRows = new Set(p?.changedCells.map((c) => `${c.group}/${c.name}`) ?? []).size;
+  const reason = blockedReason(p, { hasFile: !!file, busy: busy !== null, pending: pending.length > 0, needsRepreview, checked, floorId, codes: sentCodes });
   return (
     <Dialog
       open
       onClose={busy === 'apply' ? () => {} : onClose}
       width="max-w-3xl"
       title="导入价格表"
-      description="用店里这张表的格式，以表为准：表里有、系统没有的新建；都有的照表改；系统有、表里没有的停用并标删除。有一处要先改表，整份不写。"
+      description="用店里这张表的格式，以表为准：表里有、系统没有的新建；都有的照表改；系统有、表里没有的停用并标删除。有问题的格子在框里改好再导，有一处没处理整份不写。"
       footer={
         <>
+          {reason && (
+            <p
+              className={`basis-full self-center text-[12.5px] sm:basis-0 sm:flex-1 ${pending.length > 0 || (p && !p.ok) ? 'text-clay' : 'text-ink-3'}`}
+              role="status"
+              data-testid="rpt-import-blocked-reason"
+            >
+              {reason}
+            </p>
+          )}
           <Button variant="ghost" onClick={onClose} disabled={busy === 'apply'}>
             取消
           </Button>
           {needsRepreview ? (
-            <Button variant="primary" size="lg" loading={busy === 'preview'} onClick={() => void run({ codes: sentCodes, floorId })} data-testid="rpt-import-repreview">
+            <Button variant="primary" size="lg" loading={busy === 'preview'} onClick={() => void run(inputs)} data-testid="rpt-import-repreview">
               重新预览
             </Button>
           ) : (
@@ -143,15 +224,25 @@ export function RoomPriceImportDialog({ onClose, onSaved }: { onClose: () => voi
         </>
       }
     >
-      <div className="space-y-4" data-testid="rpt-import-dialog">
-        {pending.length > 0 && <Notice tone="warning" title="上一次导入结果待确认：先在「导入导出」页签上方处理，再导新的一份" />}
+      <div ref={top} className="scroll-mt-4 space-y-4" data-testid="rpt-import-dialog">
+        {pending.length > 0 && (
+          <div className="space-y-2" data-testid="rpt-import-pending">
+            <p className="text-[13px] font-semibold text-ink">上一次导入还没收到结果：在这里查回、按原内容重新提交或作废，处理完再导这一份（查回已经导好的不用再导）</p>
+            <ErpPendingPanel types={['space_import']} onFound={found} />
+          </div>
+        )}
         {error && <Notice tone="error">{error}</Notice>}
-        <Field label="店里的价格表" htmlFor="rpt-import-file" hint="Excel（.xlsx）或 CSV；价格表右上角「导出」的那一份改好再导回来最稳">
+        <Field label="店里的价格表" htmlFor="rpt-import-file" hint="Excel（.xlsx）或 CSV。有问题的格子在下面直接改；改了表再选一次文件（同一个也行）就重新读">
           <input
             id="rpt-import-file"
             type="file"
             accept=".csv,.xlsx,text/csv"
-            onChange={(e) => void choose(e.target.files?.[0])}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              // 清空：改完表再选同一个文件，浏览器也当成新选的、重新读（原来选同一个没反应）
+              e.target.value = '';
+              void choose(f);
+            }}
             disabled={busy !== null}
             className="block w-full text-[13px] text-ink-2"
             data-testid="rpt-import-file"
@@ -165,7 +256,7 @@ export function RoomPriceImportDialog({ onClose, onSaved }: { onClose: () => voi
               {p.restoredRooms.length ? `；恢复 ${p.restoredRooms.length} 间` : ''}
             </p>
             {(errors.length > 0 || p.blocked.length > 0) && (
-              <Block title={`要先改表（${errors.length + p.blocked.length} 处）：整份不写`} tone="clay" testId="rpt-import-blocked">
+              <Block title={`要先处理（${errors.length + p.blocked.length} 处）：整份不写`} tone="clay" testId="rpt-import-blocked">
                 {errors.map((i, k) => (
                   <p key={`e${k}`}>
                     第 {i.row} 行：{i.message}
@@ -174,6 +265,56 @@ export function RoomPriceImportDialog({ onClose, onSaved }: { onClose: () => voi
                 {p.blocked.map((b, k) => (
                   <p key={`b${k}`}>{b.row ? `第 ${b.row} 行：${b.reason}` : b.reason}</p>
                 ))}
+              </Block>
+            )}
+            {p.fixRows.length > 0 && (
+              <Block title={`在这里改（${p.fixRows.length} 行）：改好点「重新预览」，文件不用动`} tone="clay" testId="rpt-import-fix">
+                <div className="space-y-3">
+                  {p.fixRows.map((r) => {
+                    const msgs = [...errors.filter((i) => i.row === r.row).map((i) => i.message), ...p.blocked.filter((b) => b.row === r.row).map((b) => b.reason)];
+                    const mine = fixes[r.row] ?? {};
+                    return (
+                      <fieldset key={r.row} className="rounded-lg border border-line bg-card p-3" data-testid={`rpt-fix-row-${r.row}`}>
+                        <legend className="px-1 text-[13px] font-semibold text-ink">
+                          第 {r.row} 行{r.cells['房间名称'] ? ` · ${r.cells['房间名称']}` : ''}
+                        </legend>
+                        {msgs.length > 0 ? (
+                          msgs.map((m, k) => (
+                            <p key={k} className="text-[12.5px] text-clay">
+                              {m}
+                            </p>
+                          ))
+                        ) : (
+                          <p className="text-[12.5px] text-pine">这一行没问题了</p>
+                        )}
+                        <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                          {p.fixColumns.map((c) => {
+                            const id = `rpt-fix-${r.row}-${c}`;
+                            return (
+                              <Field key={c} label={c} htmlFor={id}>
+                                <Input
+                                  id={id}
+                                  value={mine[c] ?? r.cells[c] ?? ''}
+                                  maxLength={MAX_ROOM_PRICE_FIX_CELL}
+                                  // 店里的表房间类型是纵向合并格：只有一组的第一行有字，空着就跟上一行同一类
+                                  placeholder={c === '房间类型' ? '空着＝跟上一行同一类' : undefined}
+                                  onChange={(e) => setCell(r.row, c, e.target.value)}
+                                  className={mine[c] !== undefined ? 'bg-yuzu-soft' : undefined}
+                                  data-testid={id}
+                                />
+                              </Field>
+                            );
+                          })}
+                        </div>
+                        {Object.keys(mine).length > 0 && (
+                          <Button size="sm" variant="ghost" className="mt-2" onClick={() => resetRow(r.row)} data-testid={`rpt-fix-reset-${r.row}`}>
+                            这一行照文件
+                          </Button>
+                        )}
+                      </fieldset>
+                    );
+                  })}
+                </div>
               </Block>
             )}
             {warns.length > 0 && (
@@ -223,7 +364,7 @@ export function RoomPriceImportDialog({ onClose, onSaved }: { onClose: () => voi
                 {p.restoredRooms.length > 0 && <p>恢复原来那一间：{p.restoredRooms.join('、')}</p>}
               </Block>
             )}
-            {(p.changedCells.length > 0 || p.movedRooms.length > 0 || p.renamedRooms.length > 0) && (
+            {(p.changedCells.length > 0 || p.movedRooms.length > 0 || p.renamedRooms.length > 0 || p.filledCapacity.length > 0) && (
               <Block title="改了哪些格子" testId="rpt-import-changed">
                 {p.changedCells.map((c, k) => (
                   <p key={k}>
@@ -240,6 +381,9 @@ export function RoomPriceImportDialog({ onClose, onSaved }: { onClose: () => voi
                     {m.code} 显示名：{m.before || '（空）'} → {m.after}
                   </p>
                 ))}
+                {p.filledCapacity.length > 0 && (
+                  <p data-testid="rpt-import-filled-capacity">补人数（原来空着，已设了的不改）：{p.filledCapacity.map((c) => `${c.code} ${c.capacity} 人间`).join('、')}</p>
+                )}
               </Block>
             )}
             {p.roomSettings !== null && (

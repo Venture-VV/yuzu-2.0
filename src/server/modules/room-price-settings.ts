@@ -255,7 +255,7 @@ export async function planRoomSettings(
     };
     // 第一张表改了显示名的，那一处已经列在「改了哪些格子」里，这里不重复
     if (mainName === undefined) add('显示名', s.displayName, name);
-    add('几人间', String(s.capacity), String(capacity));
+    add('几人间', s.capacity === null ? '' : String(s.capacity), String(capacity)); // 台账里空着的（RF37 补人数之前的老房）照「（空）」写，不写成 null
     add('楼层', floorName.get(Number(s.floorId)) ?? '', floorName.get(floorId) ?? '');
     add('区域', s.zoneId === null ? NO_ZONE : (zoneName.get(Number(s.zoneId)) ?? ''), zoneId === null ? NO_ZONE : (zoneName.get(zoneId) ?? ''));
     add('点单开关', outletText(s.orderOutlets), outletText(orderOutlets));

@@ -22,7 +22,7 @@ import { AppError, conflict, notFound, unprocessable } from '../lib/errors';
 import { NO_REASON, optionalReason, parse, positiveCents } from '../lib/validate';
 import { currentStoreId } from '../lib/store-context';
 import { assertBillUnlocked, assertOpen, businessDate, hashRequest, loadBills, lockVisits, runIdempotent } from './frontdesk';
-import { clockroomBoard, loadClockroomRules, lockQueue, logEvent, offStatus, signOutIfDone, statusMap, writeStatus, type SessionLine } from './clockroom';
+import { assertSessionRoom, clockroomBoard, loadClockroomRules, lockQueue, logEvent, offStatus, signOutIfDone, statusMap, writeStatus, type SessionLine } from './clockroom';
 import { locateSessionEnd, locateSignOut } from './locations';
 import { assertItemsFitSpace } from './room-waits';
 import { writeAudit } from '../lib/audit';
@@ -107,11 +107,11 @@ export const ChangeItemInput = z.object({
   expectedTotal: positiveCents('本次合计'),
 });
 
-export async function changeSessionItem(deps: Deps, sessionId: number, raw: unknown, ctx: OpContext) {
+export async function changeSessionItem(deps: Deps, sessionId: number, raw: unknown, ctx: OpContext, expectedSpaceId?: number) {
   const parsed = parse(ChangeItemInput, raw);
   const input = { ...parsed, reason: parsed.reason || NO_REASON };
   const { clientKey: key, ...payload } = parsed;
-  const requestHash = hashRequest({ op: 'session_change', sessionId, ...payload });
+  const requestHash = hashRequest({ op: 'session_change', sessionId, ...(expectedSpaceId !== undefined ? { spaceId: expectedSpaceId } : {}), ...payload });
   const [peek] = await deps.sql<{ visitId: number }[]>`SELECT visit_id FROM technician_sessions WHERE id = ${sessionId} AND store_id = ${currentStoreId()}`;
   if (!peek) throw notFound('钟单不存在');
   const { PostInput, postChargesTx } = await loadBills();
@@ -144,6 +144,7 @@ export async function changeSessionItem(deps: Deps, sessionId: number, raw: unkn
     >`
       SELECT id, session_no, technician_id, item_id, call_type, status, started_at, queue_key_before, space_id, booking_id, tag_check, tag_checked_at
       FROM technician_sessions WHERE id = ${sessionId} FOR UPDATE`;
+    assertSessionRoom(old!, expectedSpaceId);
     if (old!.status !== 'waiting' && old!.status !== 'serving') throw conflict('SESSION_CLOSED', `钟单 ${old!.sessionNo} 已结束，不能再换项目`);
     if (lines.length === 0) throw conflict('SESSION_NO_LINES', `钟单 ${old!.sessionNo} 没有有效的挂账，不能换项目（请刷新）`);
     const rules = await loadClockroomRules(tx);
