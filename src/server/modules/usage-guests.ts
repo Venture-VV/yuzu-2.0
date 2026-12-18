@@ -21,6 +21,7 @@ import { currentStoreId } from '../lib/store-context';
 import { idParam, parse } from '../lib/validate';
 import { assertVisitWritable, businessDate, hashRequest, runIdempotent, saveKey } from './frontdesk/index';
 import { leaveUsages, locateUsage } from './locations';
+import { leisureExclusiveTypesOf } from './play-pass-data';
 import { getUsage, loadUsageRules } from './usages';
 import { bandsOf, chargeBandsTx, lockBandBills } from './usage-guest-charges';
 
@@ -159,12 +160,16 @@ export async function usageGuestOp(deps: Deps, usageId: number, op: GuestOp, raw
       if (u.capacity !== null && Number(u.capacity) > 0 && guests.length >= Number(u.capacity)) {
         throw conflict('ROOM_FULL', `${u.spaceCode} 核定 ${u.capacity} 人，已经登记了 ${guests.length} 位：请换一间`);
       }
-      // 一张手牌同时只在一台休闲娱乐里（8.3.47 休1；自己开的、加进别人那一台的都算）
-      const leisure = (await loadUsageRules(tx)).leisureTypes ?? [];
+      // 一张手牌同时只在一台休闲娱乐里（8.3.47 休1；台位与按人按小时房型互通，自己开的、加进别人那一台的都算；付费人先走后不再占原房）
+      const leisure = await leisureExclusiveTypesOf(tx, (await loadUsageRules(tx)).leisureTypes ?? []);
       const [busy] = await tx<{ spaceCode: string }[]>`
         SELECT sp.code AS space_code FROM space_usages x JOIN spaces sp ON sp.id = x.space_id
-        WHERE x.status = 'open' AND x.id <> ${usageId} AND sp.business_type IN ${tx(leisure.length ? leisure : [''])}
-          AND (x.visit_id = ${visitId} OR EXISTS (SELECT 1 FROM space_usage_guests g WHERE g.usage_id = x.id AND g.visit_id = ${visitId} AND g.left_at IS NULL))
+        WHERE x.status = 'open' AND x.id <> ${usageId}
+          AND (${leisure.length ? tx`sp.business_type IN ${tx(leisure)} OR` : tx``} (x.price->'plan'->>'mode') = 'person')
+          AND (
+            EXISTS (SELECT 1 FROM space_usage_guests g WHERE g.usage_id = x.id AND g.visit_id = ${visitId} AND g.left_at IS NULL)
+            OR (x.visit_id = ${visitId} AND NOT EXISTS (SELECT 1 FROM space_usage_guests g WHERE g.usage_id = x.id))
+          )
         LIMIT 1`;
       if (busy) throw conflict('TAG_USAGE_OPEN', `这张手牌已经在用一台了（${busy.spaceCode}），先移出或结束那一台`);
       await addGuestTx(tx, { usageId, visitId, payer: false, at, staffId: ctx.actor.id });

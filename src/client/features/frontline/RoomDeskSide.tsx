@@ -378,7 +378,7 @@ export function RoomDetailBox({
                 <span className="mt-1.5 flex flex-wrap gap-1.5" role="group" aria-label={`手牌 ${g.tagCode} ${s.itemName}的操作`}>
                   <OrderAct
                     label="换房"
-                    title={room.guests.length > 1 ? '只换这一位，钟和计时不变' : '整间一起换，钟和计时不变'}
+                    title={room.guests.length > 1 ? '只换这一位，钟和计时不变' : '换到空房或有位置的房间，钟和计时不变'}
                     onClick={() => orderActs.move({ g, s })}
                     testId={`room-detail-move-${s.id}`}
                   />

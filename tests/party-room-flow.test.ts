@@ -8,7 +8,20 @@
 import { expect } from 'vitest';
 import { test } from './steps';
 import { hostsTechnicians, isPartyHostType, notHostText, partyHostsItems, partyNotOpenText, takesSessions, type RoomCard } from '../src/shared/room-center';
-import { isPartyHost, isServiceRoom, noHostBlocks, noHostText, openable, opensLikeTable, partyOpen, tagOpenAt, TECH_ONLY_KEYS } from '../src/client/features/frontline/roomDeskModel';
+import {
+  canMoveIntoOccupiedRoom,
+  enterEndsUsageDirectly,
+  isPartyHost,
+  isServiceRoom,
+  noHostBlocks,
+  noHostText,
+  openable,
+  opensLikeTable,
+  partyOpen,
+  stateHintOf,
+  tagOpenAt,
+  TECH_ONLY_KEYS,
+} from '../src/client/features/frontline/roomDeskModel';
 import { leisureChoices, leisureTagRoute, wormholeGenderOf } from '../src/client/features/frontline/roomDeskTableLike';
 import { roomOrderTarget } from '../src/client/features/frontline/roomOutlets';
 
@@ -106,6 +119,26 @@ test('跟台位一样开的（opensLikeTable）', async ({ step }) => {
     expect(tagOpenAt([e, w], 'A001')).toBe(e);
     expect(tagOpenAt([e, w], 'A002')).toBe(w);
     expect(tagOpenAt([e, w], 'A003')).toBeNull();
+  });
+  await step('开着的电竞房按回车：非按人按小时直接结束（RF110）；按人按小时进加人/移出/换付费人（JG8/JG43）', () => {
+    const plain = card('party', '电竞房', { key: 'E01', usageTag: 'A001' });
+    const person = {
+      ...plain,
+      usage: { ...plain.usage!, people: [{ visitId: 900, tagCode: 'A001', payer: true, joinedAt: '2026-12-18T10:00:00Z', leftAt: null }] },
+    } as unknown as RoomCard;
+    expect(enterEndsUsageDirectly(plain)).toBe(true);
+    expect(stateHintOf(plain)).toContain('回车或按 F6 结束');
+    expect(enterEndsUsageDirectly(person)).toBe(false);
+    expect(stateHintOf(person)).toContain('回车加人、移出或换付费人');
+  });
+  await step('最后一位换到还有位置的在用房间（JG50）：非并房单人房允许，并房单人房与多人整间换不允许', () => {
+    const single = { guests: [{ visitId: 1 }], merged: [] };
+    const singleMerged = { guests: [{ visitId: 1 }], merged: ['M01', 'M02'] };
+    const multi = { guests: [{ visitId: 1 }, { visitId: 2 }], merged: [] };
+    expect(canMoveIntoOccupiedRoom(single, false)).toBe(true);
+    expect(canMoveIntoOccupiedRoom(singleMerged, false)).toBe(false);
+    expect(canMoveIntoOccupiedRoom(multi, false)).toBe(false);
+    expect(canMoveIntoOccupiedRoom(multi, true)).toBe(true);
   });
 });
 
