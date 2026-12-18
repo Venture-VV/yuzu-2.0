@@ -782,6 +782,7 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '1015_visit_kids.sql',
   '1016_visit_kids_validate.sql',
   '1017_massage_room_types.sql',
+  '1018_pickup_calls.sql',
   '1019_kangmei_room_sessions.sql',
 ];
 

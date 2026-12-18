@@ -361,6 +361,8 @@ export interface KitchenItem {
   deliverRoom: string;
   /** 8.3.46（吧台接口清单第 1 项）：这一单的取餐号（有水吧饮品的手牌客人的单才有；桌台的、果吧的、老的为空），一单的几杯同一个号 */
   pickupNo?: number | null;
+  /** 水吧功能变更需求（2026-12-17）：这张取餐号在吧台叫过几次号（pickup_calls 的行数；没有取餐号的为 0），一单的几杯同一个数 */
+  pickupCalls?: number;
   /** 8.3.46（后厨接口清单第 11 项）：退菜时间（没退的为空）；屏上「刚退的（别做了）」按它留 10 分钟 */
   cancelledAt?: string | null;
   /** 套餐在别的档口做的子项单（8.1.17 BW7）：主档口看得到各自做到哪了；不是套餐、老的出品单没有 */
@@ -851,6 +853,13 @@ export const RECEIPT_STATE_LABELS: Record<ReceiptLineState, string> = {
   done: '已出餐',
   voided: '已退',
 };
+
+/**
+ * 这一处做好了还要不要再记一下「已上 / 已取」（水吧功能变更需求第 2 条，店主 2026-12-17 定果吧同水吧）：
+ * 水吧、果吧做好了先进「待取餐」，客人取走（果吧送到）再按空格记已取，不跟后台「出餐即算上菜」走；
+ * 别的出品口照后台的规则（trackServed）
+ */
+export const servedTrackedFor = (outlet: DiningOutlet | null | undefined, trackServed: boolean): boolean => trackServed || outlet === 'water' || outlet === 'fruit';
 
 /**
  * 一道菜算哪一样（CF9）：明细作废了或出品单退了 → 已退；没有出品单（不进厨房）→ 已上；
