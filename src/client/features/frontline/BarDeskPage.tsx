@@ -12,7 +12,8 @@
  *   5 A 等多久标红照柚子一个数（后台「下单多少分钟还没出餐标红」，默认 15）；
  *   6 A 取餐号照柚子 A012；7 B 这一页 Tab 换水吧 / 果吧（果吧不发取餐号、不打杯贴）。
  * 水吧功能变更需求（2026-12-17，预览）：
- *   一 顶层「取餐叫号」页签删了，叫号屏和 F2 叫号收进「待取餐」页（念一声「请 A004 号取餐」，不弹窗、不自动重复）；
+ *   一 顶层「取餐叫号」页签删了，叫号屏和 F2 叫号收进「待取餐」页（念一声「请 A004 号取餐」，不弹窗、不自动重复；
+ *      叫了几次存在服务端 POST /api/dining/pickups/:orderNo/call，带操作编号，见 pickupCallOps.ts）；
  *   二 水吧、果吧做好了进「待取餐」，按空格（已取餐）才进「已取」，不跟后台「出餐即算上菜」（服务端 kitchenAction 同改）；
  *   三 制作中、待取餐拆成两页，点页签或 ← → 切换；四 「已取」一单一行横条显示（barDeskViews ServedRow）。
  * 点饮（刷手牌 / 输桌号开始）照新版点单页，见 barDeskOrder.ts；撤饮品见 barDeskVoid.ts。
@@ -98,6 +99,7 @@ import { lineOfCup, useBarVoid, type VoidReq, type VoidWho } from './barDeskVoid
 import { CartPanel, MenuGrid, PartCard, PickPanel, ServedList, ServedRow, SheetView, sheetRows, StationChips, TicketCard, TicketGrid, type BarAct } from './barDeskViews';
 import { autoFocusOn } from '../../lib/keysMode';
 import { useSpeech } from '../../lib/speech';
+import { sendPickupCall } from './pickupCallOps';
 
 const SOON = '暂未开放';
 
@@ -189,9 +191,8 @@ function BarDesk() {
     const v = search.get('view');
     return v && (BAR_TABS as readonly string[]).includes(v) ? (v as BarTab) : 'make';
   });
-  /** 取餐叫号：这台电脑念一声「请 A004 号取餐」，每单叫了几次只记在这一页（刷新从 0 起） */
+  /** 取餐叫号：这台电脑念一声「请 A004 号取餐」，每单叫了几次存在服务端（pickup_calls，店主 2026-12-17） */
   const speech = useSpeech();
-  const [calls, setCalls] = useState<Record<string, number>>({});
   const [selKey, setSelKey] = useState<string | null>(null);
   const [text, setTextState] = useState('');
   const [recent, setRecent] = useState<BarRecent[]>([]);
@@ -610,24 +611,42 @@ function BarDesk() {
     return true;
   };
 
-  // ───────────── F2 取餐叫号（水吧功能变更需求第 1 条：叫号收进待取餐） ─────────────
+  // ───────────── F2 取餐叫号（水吧功能变更需求第 1 条：叫号收进待取餐；店主 2026-12-17：叫号次数存下来） ─────────────
   /** A004 念成「A 零零四」：数字一个一个念，不念成「四」 */
   const spoken = (label: string) => label.replace(/\d/g, (d) => '零一二三四五六七八九'[Number(d)]!);
-  /** 叫号只在这台电脑念一声、记一次；不弹窗、不自动重复（做好了不自动叫，免得和叫号屏重复提醒） */
-  const callNo = (c: BarCard | null) => {
+  /** 这张取餐号叫过几次（服务端 pickup_calls 的行数，随看板来） */
+  const callsOf = (c: BarCard) => (c.kind === 'ticket' ? Math.max(0, ...c.items.map((k) => k.pickupCalls ?? 0)) : 0);
+  /** 正在记的那几单：同一单上一次还没回来不再发（服务端按操作编号兜底，这里只是不连发） */
+  const calling = useRef(new Set<string>());
+  /**
+   * 叫号：这台电脑马上念一声，同时记一次（带操作编号，结果待确认照催菜：没收到结果原样重提一次，还不确定留在本机，下次叫这一单原样重提）。
+   * 不弹窗、不自动重复（做好了不自动叫，免得和叫号屏重复提醒）
+   */
+  const callNo = async (c: BarCard | null) => {
     if (c?.kind === 'part') return info('套餐里的一样不叫号', '随套餐上');
-    if (c?.outlet === 'fruit') return info('果吧的单不发取餐号，不用叫号');
+    if (c?.outlet === 'fruit') return info('果吧的单不发取餐号，不用叫号', '做好了送到客人那里，送到了按空格');
     if (!c || c.state !== 'done') return info('做好了（待取餐）才能叫号', '在「待取餐」页选中一单再按 F2');
+    if (!noOf(c)) return info(`${labelOf(c)} 没有取餐号，不用叫号`, '桌台的单做好了直接送过去');
     const label = labelOf(c);
-    const n = (calls[c.key] ?? 0) + 1;
-    setCalls((m) => ({ ...m, [c.key]: n }));
     if (speech.supported) speech.speak(`请 ${spoken(label)} 号取餐`, 1);
-    say({
-      tone: speech.supported ? 'ok' : 'wait',
-      title: `叫号 ${label}${n > 1 ? `（第 ${n} 次）` : ''}`,
-      sub: speech.supported ? `念了一声「请 ${label} 号取餐」；客人取走按空格（已取餐）${speech.blocked ? '。没出声的先点一下页面再按' : ''}` : '这台浏览器不能朗读，只记了一次；请直接喊一声',
-    });
     setSelKey(c.key);
+    const voice = speech.supported ? `念了一声「请 ${label} 号取餐」${speech.blocked ? '（没出声的先点一下页面再按）' : ''}` : '这台浏览器不能朗读，请直接喊一声';
+    if (calling.current.has(c.key)) return say({ tone: 'wait', title: `叫号 ${label}`, sub: `${voice}；上一次叫号还在记，这一次不另记` });
+    calling.current.add(c.key);
+    try {
+      const r = await sendPickupCall(c.orderNo, session.staff.id);
+      say({ tone: 'ok', title: `叫号 ${label}（第 ${r.calls} 次）`, sub: `${voice}；客人取走按空格（已取餐）` });
+    } catch (e) {
+      const uncertain = e instanceof UncertainError;
+      say({
+        tone: uncertain ? 'wait' : 'err',
+        title: `叫号 ${label}：${uncertain ? '次数没确认记上' : '次数没记上'}`,
+        sub: `${voice}；${uncertain ? '下次再叫这一单会原样重提这一次，不会多记' : errorMessage(e)}`,
+      });
+    } finally {
+      calling.current.delete(c.key);
+      void boardQ.refetch();
+    }
   };
 
   /** F7：选中的这一单在右栏「没打出来」里的，补打到标签机（同右栏「补打」）；别的重打这一单（现成的打印页，同右栏「打这一单杯贴」） */
@@ -745,7 +764,7 @@ function BarDesk() {
     if (k === 'F3') return turnStation();
     if (k === 'F4') return void steps.undo(sel);
     if (k === 'F5') return void advance(sel, 'done');
-    if (k === 'F2') return callNo(sel);
+    if (k === 'F2') return void callNo(sel);
     if (k === 'F7') return printLabels(sel);
     if (k === 'F6') return info(`临时项目${SOON}`, '先感应手牌开始点饮');
     info(`${k} 在这一页没有用`, keyHelp());
@@ -1020,7 +1039,7 @@ function BarDesk() {
     const t = c;
     const plan = advancePlan(t);
     const acts: BarAct[] = [];
-    if (t.state === 'done' && t.outlet === 'water') acts.push({ key: 'F2', name: calls[t.key] ? `再叫号（叫过 ${calls[t.key]} 次）` : '叫号', run: () => callNo(t) });
+    if (t.state === 'done' && t.outlet === 'water') acts.push({ key: 'F2', name: callsOf(t) ? `再叫号（叫过 ${callsOf(t)} 次）` : '叫号', run: () => void callNo(t) });
     if (t.state !== 'gone') acts.push({ key: 'Del', name: '撤单', run: () => void voidTicket(t), off: voidBlockedText(t.outlet, voidOutletsOf(can)) ?? false });
     // F4 撤回一步：在做、做好了的要「厨房出品」；已取的（后台要划菜时，水吧果吧一直算）谁都能撤回
     if (t.state === 'cooking' || t.state === 'done' || (t.state === 'served' && servedTrackedFor(t.outlet, trackServed)))

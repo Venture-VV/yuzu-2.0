@@ -155,7 +155,7 @@ export function PickupCallBoard({ board, speech }: { board: PickupBoard | undefi
           </span>
         )}
       </div>
-      <p className={cn('num flex flex-wrap font-bold', full ? 'gap-x-10 gap-y-4 text-[96px] leading-none' : 'mt-1 gap-x-4 text-[30px] leading-tight')} data-testid="bar-pickups-ready">
+      <p className={cn('num flex flex-wrap font-bold', full ? 'gap-x-10 gap-y-4 text-[104px] leading-none' : 'mt-1 gap-x-4 text-[30px] leading-tight')} data-testid="bar-pickups-ready">
         {ready.length ? ready.map((n) => <span key={n}>{pickupLabel(n)}</span>) : <span className={cn('font-normal text-paper/70', full ? 'text-[36px]' : 'text-[14px]')}>没有</span>}
       </p>
       <p className={cn(full ? 'text-[32px]' : 'mt-1.5 text-[12.5px]')} data-testid="bar-pickups-making">

@@ -306,6 +306,7 @@ const Dash = () => <span className="text-ink-4">—</span>;
 export function ServedRow({ t, label, sel, station, onPick, acts }: { t: BarTicket; label: string; sel: boolean; station: boolean; onPick: () => void; acts: BarAct[] }) {
   const notes = [...new Set(t.items.map((k) => k.note).filter(Boolean))];
   const cancelled = t.items.filter((k) => k.status === 'cancelled').length;
+  const calls = Math.max(0, ...t.items.map((k) => k.pickupCalls ?? 0));
   return (
     <div
       role="button"
@@ -359,6 +360,7 @@ export function ServedRow({ t, label, sel, station, onPick, acts }: { t: BarTick
       <span className="num text-ink-2">{formatTime(t.createdAt)}</span>
       <span className="num font-semibold text-moss" data-testid="bar-served-at">
         {t.servedAt ? formatTime(t.servedAt) : <Dash />}
+        {calls > 0 && <span className="block text-[12px] font-normal text-ink-3">叫号 {calls} 次</span>}
       </span>
       <span className="flex justify-end">{acts.length > 0 ? <ActRow acts={acts} where="row" small /> : <Dash />}</span>
     </div>

@@ -116,14 +116,15 @@ test('吧台 F4 撤回一步', async ({ step }) => {
     const p3 = undoPlanOf(one([cup({ orderNo: 'U4', status: 'done', servedQty: 1 })]), true);
     expect('group' in p3 && p3.group[0]).toMatchObject({ from: 'done', to: 'done', servedQty: 1 });
   });
-  await step('已取：要划菜（trackServed）时撤回到做好了；开着「出餐即算上菜」时果吧不撤、写原因，水吧照样撤（水吧功能变更需求第 2 条）', () => {
+  await step('已取：要划菜（trackServed）时撤回到做好了；开着「出餐即算上菜」时水吧、果吧照样撤（水吧功能变更需求第 2 条，店主 2026-12-17 定果吧同水吧）', () => {
     const t = one([cup({ orderNo: 'U5', status: 'served', servedAt: minsAgo(1) })]);
     const p = undoPlanOf(t, true);
     expect('group' in p && p.group[0]).toMatchObject({ from: 'served', to: 'done' });
     const w = undoPlanOf(t, false);
     expect('group' in w && w.group[0]).toMatchObject({ from: 'served', to: 'done' });
     const f = one([cup({ orderNo: 'U5F', outlet: 'fruit', status: 'served', servedAt: minsAgo(1) })]);
-    expect(undoPlanOf(f, false)).toEqual({ reason: expect.stringContaining('出餐即算上菜') });
+    const pf = undoPlanOf(f, false);
+    expect('group' in pf && pf.group[0]).toMatchObject({ from: 'served', to: 'done' });
   });
   await step('待制作（等叫的也是）、已撤的写原因', () => {
     expect(undoPlanOf(one([cup({ orderNo: 'U6' })]), true)).toEqual({ reason: '还没开始做，没有可以撤回的' });
