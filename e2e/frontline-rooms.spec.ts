@@ -1931,6 +1931,69 @@ test.describe('前端线 · 房态（新版）· CRM 房态流程优化 P01（�
     }
   });
 
+  test('康美部新账号能在房内核对上钟、立即加钟、下钟，打开换技师和加换项目，未授予派钟或补单', async ({ page: owner, browser }, testInfo) => {
+    test.skip(testInfo.project.name !== '门店电脑', '新建岗位账号并操作钟单，只在门店电脑跑一次');
+    test.setTimeout(120_000);
+    const ids = await preparePair(owner);
+    const username = 'km' + randomUUID().replaceAll('-', '').slice(0, 10);
+    const created = await send<{ temporaryPassword: string }>(owner, 'post', '/api/staff', { username, displayName: '合成康美员工', position: 'kangmei.staff' });
+    const temp = created.temporaryPassword;
+    const itemId = await ensureItem(owner, ITEM);
+    const techs = (await getJson<{ technicians: { id: number; techNo: string }[] }>(owner, '/api/clockroom')).technicians;
+    const tagCode = await checkin(owner, '合成客人');
+    const spaceId = ids[0]!;
+    const row = { tagCode, spaceId, itemId, technicianId: techs.find((t) => t.techNo === TECH.techNo)!.id, callType: 'designated', expectedTotal: ITEM.price };
+    await send(owner, 'post', '/api/room-center/arrange-batch', { clientKey: randomUUID(), sellerNo: 'linlan', start: 'later', rows: [row] });
+    const ctx = await browser.newContext({ baseURL: BASE, locale: 'zh-CN', viewport: { width: 1500, height: 960 } });
+    const page = await ctx.newPage();
+    try {
+      expect((await page.request.post('/api/auth/login', { data: { username, password: temp } })).ok()).toBe(true);
+      expect((await page.request.post('/api/auth/change-password', { data: { currentPassword: temp, newPassword: temp + '9' } })).ok()).toBe(true);
+      const me = await getJson<{ permissions: string[] }>(page, '/api/auth/me');
+      expect(me.permissions).toContain('room.session');
+      for (const perm of ['technician.dispatch', 'frontdesk.backfill']) expect(me.permissions).not.toContain(perm);
+      await page.goto(NEW_URL);
+      await passPortal(page);
+      if (!page.url().includes(NEW_URL)) await page.goto(NEW_URL);
+      await expect(page.getByTestId('room-' + PAIR[0])).toBeVisible({ timeout: 30000 });
+      await typeEnter(page, PAIR[0]);
+      const g = async () => (await cardBySpace(page, spaceId)).guests.find((g) => g.tagCode === tagCode)!;
+      const s = (await g()).sessions[0]!;
+      const ask = page.getByTestId('room-ask');
+      const recent = page.getByTestId('room-recent');
+      await expect(page.getByTestId('room-detail')).toContainText(ITEM.name);
+      await page.getByTestId('room-detail-extend-' + s.id).click();
+      await expect(page.getByText(/还没上钟，暂时不能加钟/).first()).toBeVisible();
+      await page.keyboard.press('F5');
+      await expect(ask).toContainText('到房核对');
+      await typeEnter(page, tagCode);
+      await expect(recent).toContainText('到房核对通过，开始计时');
+      await page.getByTestId('room-detail-extend-' + s.id).click();
+      await expect(ask).toContainText('只能加');
+      await page.keyboard.press('Enter');
+      await expect(ask).toContainText('过不过夜');
+      await page.keyboard.press('Enter');
+      await expect(recent).toContainText('加钟');
+      expect((await g()).amount).toBe(ITEM.price * 2);
+      await page.getByTestId('room-detail-swap-' + s.id).click();
+      await expect(ask).toContainText('换技师');
+      await page.keyboard.press('Escape');
+      await page.getByTestId('room-detail-change-' + s.id).click();
+      await expect(ask).toContainText('换项目');
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('F3');
+      await expect(ask).toContainText('加项目');
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('F5');
+      await expect(page.getByTestId('room-detail')).toContainText('已下钟');
+      expect((await g()).sessions[0]!.status).toBe('done');
+    } finally {
+      await ctx.close();
+      await clearRoom(owner, spaceId);
+      await releaseGuest(owner, tagCode);
+    }
+  });
+
   test('留夜确认单（店主 2026-12-11）：这一单选了过夜拍照，派钟以后挂到这位客人；详情里补传；项目安排的一列选了过夜拍照，出单以后挂上', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== '门店电脑', '会登记、派钟、传照片，只在门店电脑尺寸跑一次');
     const ids = await preparePair(page);

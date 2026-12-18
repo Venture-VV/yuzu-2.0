@@ -531,7 +531,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     no,
     bad: (title, body) => toast({ tone: 'error', title, body }),
     fail,
-    refresh: () => refresh(),
+    refresh,
     refetchClock: () => void clock.refetch(),
   });
   /**

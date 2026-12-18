@@ -223,8 +223,8 @@ export function RoomDetailBox({
   /** 店主 2026-12-11：过夜的客人补传留夜确认单（传好的那张挂到这位客人的登记单上）；没有权限的不给，只看 */
   onNightSlip?: (g: RoomGuestView, photo: ImageRef) => Promise<void>;
   /**
-   * 第二份文档需求 6（店主 2026-12-09）：每一单（还没做完的钟）下面直接有「换房、换技师、换项目」，不用先记 F7、F4、回车菜单；
-   * 走的还是原来那三个动作（换房查重房与预约、换技师有时限、换项目重算价格与时长，都留操作记录）。没有派钟权限的不给
+   * 第二份文档需求 6（店主 2026-12-09）：每一单（还没做完的钟）下面直接有「换房、加钟、换技师、换项目」，不用先记 F7、F4、回车菜单；
+   * 房内项目操作按 RF125 单独授权，换房仍要房间调度或钟房派钟。
    */
   orderActs?: { move: (x: GuestSession) => void; swap: (x: GuestSession) => void; change: (x: GuestSession) => void; extend: (x: GuestSession) => void };
   acts: { key: string; name: string; on: boolean; why?: string; run?: () => void }[];
