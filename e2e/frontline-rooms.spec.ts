@@ -17,7 +17,7 @@
 //   ⑦ 8.3.23 第二批（第 2.10 节 R-8 起）：只读的每个尺寸都跑——「去处理」：本机放 11 类待确认记录（假的编号，只查回不提交），带横幅的参数进来，
 //      右栏列出这一笔、地址上的参数去掉，选中那间房的详情里已经列着的不重复列，进来时已经没有这一笔的提示一句；地址上的 ?status= ?tab=party 照旧版认、
 //      点掉写回地址；房间历史带日期、「看全部」；有预订的房间详情里有「去预约看板」（库里此刻有才查）。
-//      改数据的只在门店电脑跑：右键改房态（选了马上生效、说明写「右键设置房态」）、ft 清洁完成、F10 标待清写说明、F11 维修后回车恢复使用写说明，
+//      改数据的只在门店电脑跑：右键改房态（选了马上生效、说明写「右键设置房态」）、ft 清洁完成、F10 标待清写说明、F11 维修后回车恢复使用写说明、ft 占用后回车取消占用，
 //      房间历史里有这两句说明；专用派对房今天订一场看「去预约看板」（走完取消）；「去处理」里确认作废（会在库里记一条作废的编号）。完整流程里到房核对异常的房号点了选中那间（被状态筛选挡住的放开）。
 //   ⑧ 8.3.23 第三批（第 2.10 节 R-17 起）：只读的每个尺寸都跑——?view=map 是平面图、写回地址、pm 与「房间卡片 / 平面图」来回换（卡片视图整页一个输入框）；
 //      房号倒序记在这台设备上（刷新还是倒序，点回恢复）；地址上的 ?booking= 对不上的提示并从地址上去掉；
@@ -129,6 +129,7 @@ async function clearRoom(page: Page, spaceId: number) {
   r = await cardBySpace(page, spaceId);
   if (r.status === 'dirty') await send(page, 'post', `/api/room-center/rooms/${spaceId}/cleaned`, { clientKey: randomUUID(), expectedVersion: r.version });
   if (r.status === 'maintenance') await send(page, 'post', `/api/room-center/rooms/${spaceId}/restore`, { clientKey: randomUUID(), expectedVersion: r.version, note: '' });
+  if (r.status === 'blocked') await send(page, 'post', `/api/room-center/rooms/${spaceId}/unblock`, { clientKey: randomUUID(), expectedVersion: r.version, note: '' });
   await passInspect(page, spaceId);
 }
 
@@ -1147,6 +1148,20 @@ test.describe('前端线 · 房态（新版）· 8.3.23 第二批', () => {
       await expect(ask).toContainText(`恢复使用 · ${ROOM}`);
       await expect(ask).toContainText('E2E空调不凉');
       await typeEnter(page, 'E2E配件换好了');
+      await expect(status).toHaveText('空闲');
+      // 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 70 节）：ft 改房态第 3 项「占用…」（1 待清、2 维修不变），必须写原因；
+      // 卡片与详情写原因；回车是取消占用，先确认一次
+      await typeEnter(page, 'ft');
+      await expect(ask).toContainText('占用…');
+      await page.keyboard.press('3');
+      await expect(ask).toContainText(`占用 · ${ROOM}`);
+      await typeEnter(page, 'E2E留给老板的朋友');
+      await expect(status).toHaveText('占用');
+      await expect(card.getByTestId('rc-blocked')).toContainText('E2E留给老板的朋友');
+      await expect(page.getByTestId('room-detail-blocked')).toContainText('E2E留给老板的朋友');
+      await page.keyboard.press('Enter');
+      await expect(ask).toContainText(`取消占用 · ${ROOM}`);
+      await page.keyboard.press('Enter');
       await expect(status).toHaveText('空闲');
       // 房间历史里有这两句说明
       await typeEnter(page, 'ls');

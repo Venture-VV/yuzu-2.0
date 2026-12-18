@@ -20,7 +20,24 @@ import { gradeTier, type CallType, type TechnicianRules } from '@shared/technici
 import type { ServiceItem } from '@shared/types';
 import { oneSeat, shuffledRooms, singleFallback } from './roomRandom';
 import { bookingClash, notIdleText } from './roomDeskCrm';
-import { canHost, cantServe, fitsItem, heldFor, isDual, isServiceRoom, prefersItem, priceFor, roomItemsFor, roomName, rotationQueue, techLabel, tierAsked } from './roomDeskModel';
+import {
+  blockedText,
+  canHost,
+  canHostByHand,
+  cantServe,
+  fitsItem,
+  heldFor,
+  isDual,
+  isServiceRoom,
+  maintenancePending,
+  prefersItem,
+  priceFor,
+  roomItemsFor,
+  roomName,
+  rotationQueue,
+  techLabel,
+  tierAsked,
+} from './roomDeskModel';
 import { formatTime } from '../../lib/utils';
 
 /** 项目安排页的地址 */
@@ -232,8 +249,8 @@ export const isMultiRoom = (r: RoomCard) => r.kind === 'service' && r.spaceId !=
 
 /**
  * 选房列表：康美养生的技师房、床位都列出来（看得到房态），能选的是空着的、或这一批别的列排了还有位置的（同房）、
- * 或有人在用但还没满的多人间（同房加人，选的时候再确认一次）；
- * 不能选的写原因——有人用着的写「该房间已被手牌 … 占用」，预约撞上这一单时段的写几点的预约，维修、待清、这一批已满、项目不在这间做。
+ * 或有人在用但还没满的多人间（同房加人，选的时候再确认一次）；店主 2026-12-18 起维修的也能手动选（不参与自动派房，autoArrange 另外去掉）；
+ * 不能选的写原因——有人用着的写「该房间已被手牌 … 占用」，预约撞上这一单时段的写几点的预约，占用、待清、这一批已满、项目不在这间做。
  * 与「一次性出单」时的核对、服务端的核对同一个口径（选的时候先拦，出单时再核一遍）
  */
 export function roomPicks(env: Pick<ArrangeEnv, 'rooms' | 'now' | 'capacityCheck' | 'defaultMinutes'>, item: ServiceItem | null, others: readonly (string | null)[], o: RoomPickOpts = {}): RoomPick[] {
@@ -253,7 +270,10 @@ export function roomPicks(env: Pick<ArrangeEnv, 'rooms' | 'now' | 'capacityCheck
 function roomBlock(r: RoomCard, item: ServiceItem | null, mates: number, env: Pick<ArrangeEnv, 'now' | 'capacityCheck' | 'defaultMinutes'>, o: RoomPickOpts): string | null {
   const coming = Math.max(1, o.coming ?? 1);
   if (item && !fitsItem(item, r)) return `「${item.name}」不在这间做`;
-  if (r.status === 'maintenance') return `维修中${r.maintenance?.reason ? `：${r.maintenance.reason}` : ''}`;
+  // 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 70 节）：维修的手动照常能选（维修期间客人走了还没收拾的先收拾）；占用的取消占用以后才能用
+  if (r.status === 'blocked') return blockedText(r);
+  if (maintenancePending(r) === 'dirty') return '维修中，上一位客人走了还没清洁：清洁完成后才能用';
+  if (maintenancePending(r) === 'inspect') return '维修中，还没查房：查房完成后才能用';
   if (r.status === 'dirty') return '待清：打扫完成后才能用';
   if (r.status === 'inspect') return '待查：查房完成后才能用';
   if (r.status === 'in_use') {
@@ -261,7 +281,7 @@ function roomBlock(r: RoomCard, item: ServiceItem | null, mates: number, env: Pi
     const busy = tags.length ? `该房间已被手牌 ${tags.join('、')} 占用` : '有人在用';
     // 多人间还没满的能接着安排（同房加人）；满了、不是多人间的照旧写谁占着
     if (!isMultiRoom(r) || (env.capacityCheck && r.guests.length + mates + coming > r.capacity!)) return busy;
-  } else if (!canHost(r)) return '现在不能安排';
+  } else if (!canHostByHand(r)) return '现在不能安排';
   if (mates > 0 && isLobbyBusinessType(r.businessType)) return '休息大厅的床位一位客人，这一批已经排了';
   if (r.status !== 'in_use' && env.capacityCheck && r.capacity && r.capacity > 0 && mates + coming > r.capacity) {
     return mates > 0 ? `已满：核定 ${r.capacity} 人，这一批已经排了 ${mates} 位` : `放不下 ${coming} 位：核定 ${r.capacity} 人`;
@@ -522,7 +542,8 @@ export function autoArrange(
         const h = heldFor(o.waits, r);
         return h && !batch.has(h.visitId) ? `留给了排队等房的手牌 ${h.tagCode}` : null;
       },
-    }).filter((p) => p.ok && !p.join && !(p.room.spaceId !== null && o.excluded.has(p.room.spaceId)));
+      // 店主 2026-12-18：维修的房间不参与自动派房（手动点选照常）
+    }).filter((p) => p.ok && !p.join && p.room.status !== 'maintenance' && !(p.room.spaceId !== null && o.excluded.has(p.room.spaceId)));
     const scope = o.scope?.(item) ?? null;
     const inScope = scope ? list.filter((p) => scope.keys.has(p.room.categoryKey)) : list;
     all.set(t.id, new Set(inScope.map((p) => p.room.key)));
@@ -680,8 +701,11 @@ export function planArrange(rows: readonly ArrangeRow[], env: ArrangeEnv): { pla
         isMultiRoom(room) ? `${roomName(room)} 现在有人在用${tags ? `（手牌 ${tags}）` : ''}：要同房加人，重新点选这间房确认；不然请换一间` : `${roomName(room)} 现在不是空房（有人在用），请换一间`,
       );
     }
-    if (!inUse && earlier === 0 && !canHost(room))
-      return say(row, `${roomName(room)} 现在不是空房（${room.status === 'dirty' ? '待清' : room.status === 'inspect' ? '待查' : room.status === 'maintenance' ? '维修' : '有人在用'}），请换一间`);
+    if (!inUse && earlier === 0 && !canHostByHand(room)) {
+      if (room.status === 'blocked') return say(row, `${roomName(room)} ${blockedText(room)}，请换一间`);
+      const st = room.status === 'dirty' || maintenancePending(room) === 'dirty' ? '待清' : room.status === 'inspect' || maintenancePending(room) === 'inspect' ? '待查' : '有人在用';
+      return say(row, `${roomName(room)} 现在不是空房（${st}），请换一间`);
+    }
     if (r.autoRoom && !oneSeat(room) && r.soloConfirmed !== room.capacity && !rows.some((x) => x !== r && x.roomKey === room.key)) {
       return say(row, `${roomName(room)} 现在只有一位，请清掉房号重新自动排房，或手动选房确认`);
     }
