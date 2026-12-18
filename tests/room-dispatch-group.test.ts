@@ -8,7 +8,7 @@ import { afterAll, beforeAll, expect } from 'vitest';
 import { test } from './steps';
 import { spaceKind, type FloorMapData } from '../src/shared/floormap';
 import { takesSessions } from '../src/shared/room-center';
-import type { RoomCellPlan, RoomPriceTableView } from '../src/shared/room-groups';
+import type { RoomCellPlan, RoomPriceImportPreview, RoomPriceTableView } from '../src/shared/room-groups';
 import type { TerminalBindOptions } from '../src/shared/room-terminal';
 import type { SpaceLedger } from '../src/shared/spaces';
 import { spaceChecks } from '../src/server/modules/spaces';
@@ -27,6 +27,9 @@ const plan = { mode: 'massage', freeMinutes: 30, hourPrice: 8800 } as const;
 const more = { openAsk: 'ask', freeForService: true, corkage: false, capacityBlock: false, orderOutlets: null, revenueItem: '' } as const;
 const head = { department: 'kangmei', boardTab: '', productCategoryCode: '' } as const;
 const code = (r: { body: unknown }) => (r.body as { error?: { code: string } }).error?.code;
+const HEADER = ['房间类型', '房间名称', '可入住人数', '房间数量', '起开价', '超时每小时/其他时段', '过夜/封顶', '备注', '房号'];
+const MASSAGE = '按摩期间免费；按摩结束免费30分钟';
+const csvOf = (rows: string[][]) => [['房间价格表'], HEADER, ...rows].map((r) => r.join(',')).join('\n');
 
 const table = async () => (await api<RoomPriceTableView>(ctx.app, ctx.owner, 'GET', '/api/admin/room-price-table')).body;
 const ledger = async () => (await api(ctx.app, ctx.owner, 'GET', '/api/admin/spaces')).body as SpaceLedger;
@@ -196,6 +199,17 @@ test('改成「不派」：房里有派不了钟的钟单整笔拒绝，结账�
   await step('这一行换到不派的棋牌房组：一样拒绝，行还在原来的组', async () => {
     const r = await moveRow('泰式房 · 单人', '棋牌房');
     expect([r.status, code(r)]).toEqual([409, 'ROOM_GROUP_HAS_SESSIONS']);
+    expect((await table()).groups.find((g) => g.name === '泰式房')!.rows.map((x) => x.name)).toEqual(['泰式房 · 单人']);
+  });
+  await step('导入（以表为准）把这一行挪到不派的棋牌房组：有人在用的房不能换组，整份拒绝、什么都不改', async () => {
+    const csv = csvOf([
+      ['棋牌房', '泰式房 · 单人', '1', '2', MASSAGE, '88', '499', '', 'T601、T602'],
+      ['', '棋牌房 · 单人', '1', '1', MASSAGE, '88', '499', '', 'Q601'],
+    ]);
+    const p = await api<RoomPriceImportPreview>(ctx.app, ctx.owner, 'POST', '/api/admin/room-price-table/import/preview', { fileName: '房间价格.csv', csv });
+    expect(p.status, JSON.stringify(p.body)).toBe(200);
+    const r = await api(ctx.app, ctx.owner, 'POST', '/api/admin/room-price-table/import', { fileName: '房间价格.csv', csv, digest: p.body.digest, clientKey: randomUUID() });
+    expect([r.status, code(r)], JSON.stringify(r.body)).toEqual([422, 'IMPORT_INVALID']);
     expect((await table()).groups.find((g) => g.name === '泰式房')!.rows.map((x) => x.name)).toEqual(['泰式房 · 单人']);
   });
   await step('结账以后改成不派照常；钟房列表没有了 T601、T602，派进去拒绝；自检不报', async () => {

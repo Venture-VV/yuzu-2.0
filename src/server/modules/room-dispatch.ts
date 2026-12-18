@@ -3,8 +3,10 @@
 // 一起算（@shared/room-center 的 takesSessions）。只加不减：组头选「不派」的，业态是那 6 种的照旧能派。
 // 这间归哪个房型照房态中心的归法：直接指定的（在用）在先，其次按业态归的第一个在用房型（room-center.ts 的 categoryOf、usage-price.ts 同一条）；
 // 房型不在组里、组停用或删了的不算。
-// 锁：派钟先给这一间加共享锁再另起一句读组头（lockServiceSpace）；组头改成「不派」、一行换到不派的组，先照 id 升序给这些房加排他锁再看钟单
-// （assertSessionsKept）。两边在空间一行上排队，不会派进一间刚改成不派的房、又漏看那张钟单。
+// 价格表的写入（改组头、改一行、导入）可能让房不再算派技师：写之前取一次「现在算派技师的房」（groupDispatchIds），写完再取一次，
+// 少了的房里还有派不了钟的钟单整笔拒绝（assertSessionsKept）。
+// 锁：派钟先给这一间加共享锁再另起一句读组头（lockServiceSpace）；价格表写完以后照 id 升序给少了的那几间加排他锁再看钟单。
+// 两边在空间一行上排队，不会派进一间刚改成不派的房、又漏看那张钟单。
 import { takesSessions } from '@shared/room-center';
 import type { Db } from '../db';
 import { conflict } from '../lib/errors';
@@ -27,22 +29,22 @@ export async function groupDispatchOf(db: Db, spaceId: number): Promise<boolean>
   return r?.dispatch ?? false;
 }
 
-/** 现在归这一组（groupId）或这一行（categoryId）的在用房间 id */
-export async function spacesOf(db: Db, of: { groupId: number } | { categoryId: number }): Promise<number[]> {
+/** 现在算组头派技师的在用房间（本店）：价格表写入之前取一次，写完交给 assertSessionsKept */
+export async function groupDispatchIds(db: Db): Promise<Set<number>> {
   const rows = await db<{ id: number }[]>`
-    SELECT sp.id FROM spaces sp
-    WHERE sp.store_id = ${currentStoreId()} AND sp.active AND sp.deleted_at IS NULL
-      AND ${'groupId' in of ? db`(SELECT c.group_id FROM room_categories c WHERE c.id = ${categoryOfSql(db)}) = ${of.groupId}` : db`${categoryOfSql(db)} = ${of.categoryId}`}
-    ORDER BY sp.id`;
-  return rows.map((r) => Number(r.id));
+    SELECT sp.id FROM spaces sp WHERE sp.store_id = ${currentStoreId()} AND sp.active AND sp.deleted_at IS NULL AND ${groupDispatchSql(db)}`;
+  return new Set(rows.map((r) => Number(r.id)));
 }
 
 /**
- * 这几间不再算组头派技师（组头改成「不派」、一行换到不派的组）：房里还有没结束的钟单（客人在店）、又不是别的派得了钟的
+ * 价格表写完以后：写之前算组头派技师（before）、现在不算的房里还有没结束的钟单（客人在店）、又不是别的派得了钟的
  * （技师服务类业态、休息大厅床位、开着使用单的轰趴房）的整笔拒绝——与空间台账改业态（spaces.ts SPACE_HAS_SESSIONS）、每日自检同一条。
- * 调用方已取台账咨询锁、房型咨询锁；这里照 id 升序锁住这些空间
+ * 调用方已取房型咨询锁、锁了价格表那几行；这里照 id 升序锁住少了的那几间再看
  */
-export async function assertSessionsKept(tx: Db, spaceIds: number[]): Promise<void> {
+export async function assertSessionsKept(tx: Db, before: ReadonlySet<number>): Promise<void> {
+  if (!before.size) return;
+  const after = await groupDispatchIds(tx);
+  const spaceIds = [...before].filter((id) => !after.has(id)).sort((a, b) => a - b);
   if (!spaceIds.length) return;
   await tx`SELECT id FROM spaces WHERE id IN ${tx(spaceIds)} ORDER BY id FOR UPDATE`;
   const rows = await tx<{ ref: string; businessType: string; partyOpen: boolean }[]>`
@@ -58,7 +60,7 @@ export async function assertSessionsKept(tx: Db, spaceIds: number[]): Promise<vo
       `${stranded.length} 张没结束的钟单在这些房里（如 ${stranded
         .slice(0, 3)
         .map((r) => r.ref)
-        .join('、')}），改成不派技师以后这些房派不了钟：等下钟后再改，或在钟房把钟单换到别的房间`,
+        .join('、')}），这样改以后这些房不再算派技师、派不了钟：等下钟后再改，或在钟房把钟单换到别的房间`,
       { sessions: stranded.map((r) => r.ref) },
     );
   }
