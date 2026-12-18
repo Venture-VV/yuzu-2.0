@@ -138,19 +138,33 @@ describe('需求 1、5「项目安排」选房、选项目', () => {
   const env = { rooms, now: T0, capacityCheck: true, defaultMinutes: 60 };
 
   test('房型可用性、分类和项目价格', async ({ step }) => {
-    await step('用不了的列出来、写原因：有人用的写手牌，维修、待清、预约撞上时段的各写一句', () => {
+    await step('用不了的列出来、写原因：有人用的写手牌，待清、预约撞上时段的各写一句；维修的手动照常能选（店主 2026-12-18，第 69 节）', () => {
       const picks = roomPicks(env, foot, []);
       const why = Object.fromEntries(picks.map((p) => [p.room.code, p.why]));
       expect(why).toMatchObject({
         S401: null,
         S402: '该房间已被手牌 F088、F089 占用',
-        S403: '维修中：空调坏了',
+        S403: null,
         S501: expect.stringContaining('已预订') as string,
         S502: '待清：打扫完成后才能用',
       });
       expect(why.S501).toContain('YY-7');
       // 预约在这一单做完以后才开始：不算撞上
       expect(roomPicks({ ...env, now: T0 - 120 * MIN }, foot, []).find((p) => p.room.code === 'S501')!.ok).toBe(true);
+    });
+    await step('店主 2026-12-18（第 69 节）：占用的不能选（写占用原因）；维修期间客人走了还没清洁、查房的先收拾', () => {
+      const fixing = { reason: '空调坏了', expectedAt: '', at: '', byName: '' };
+      const more = [
+        room('S404', { status: 'blocked', blocked: { reason: '留给老板的朋友', at: '', byName: '' } } as Partial<Room>),
+        room('S405', { status: 'maintenance', maintenance: { ...fixing, pending: 'dirty' } } as Partial<Room>),
+        room('S406', { status: 'maintenance', maintenance: { ...fixing, pending: 'inspect' } } as Partial<Room>),
+      ];
+      const why = Object.fromEntries(roomPicks({ ...env, rooms: [...rooms, ...more] }, foot, []).map((p) => [p.room.code, p.why]));
+      expect(why.S404).toContain('占用中');
+      expect(why.S404).toContain('留给老板的朋友');
+      expect(why.S405).toContain('还没清洁');
+      expect(why.S406).toContain('还没查房');
+      expect(why.S403).toBeNull();
     });
     await step('敲房号：完全一样的回车直接选，用不了的说原因；包含就列出来（房号一样的排前）；敲了字不看分类', () => {
       const picks = roomPicks(env, foot, []);
@@ -167,11 +181,11 @@ describe('需求 1、5「项目安排」选房、选项目', () => {
         { key: 'vip', name: '贵宾房' },
       ]);
       expect(f.types).toEqual([
-        { key: 'spa', name: 'SPA', ok: 1, total: 3 },
+        { key: 'spa', name: 'SPA', ok: 2, total: 3 },
         { key: 'foot', name: '足浴房', ok: 0, total: 2 },
       ]);
       expect(f.floors.map((x) => [x.key, x.ok, x.total])).toEqual([
-        ['4 楼', 1, 3],
+        ['4 楼', 2, 3],
         ['5 楼', 0, 2],
       ]);
       expect(filterRoomPicks(picks, '', { type: 'foot', floor: null }).map((p) => p.room.code)).toEqual(['S501', 'S502']);

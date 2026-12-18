@@ -138,6 +138,24 @@ function CardBody({ room, now, awaitAlert }: { room: Room; now: number; awaitAle
             {late ? `已过预计时间（${formatDateTime(m.expectedAt)}）` : `预计 ${formatDateTime(m.expectedAt)} 完成`}
           </p>
         )}
+        {/* 店主 2026-12-18（第 69 节）：维修期间手动派进来的客人走了，还没清洁、查房 */}
+        {m?.pending && (
+          <p className="text-[12.5px] font-semibold text-room-dirty-ink" data-testid="rc-maint-pending">
+            {m.pending === 'dirty' ? '客人走了，还没清洁' : '清洁好了，还没查房'}
+          </p>
+        )}
+      </>
+    );
+  }
+  // 店主 2026-12-18（第 69 节）：占用——写原因与谁占的；取消占用以后才能用
+  if (room.status === 'blocked') {
+    const b = room.blocked;
+    return (
+      <>
+        <p className="line-clamp-2 text-[13px] font-semibold text-ink-2" data-testid="rc-blocked">
+          {b?.reason || '占用中'}
+        </p>
+        <p className="truncate text-[12.5px] text-ink-3">{b ? `${b.byName ? `${b.byName} ` : ''}${formatDateTime(b.at)} 占用` : '取消占用以后才能用'}</p>
       </>
     );
   }
@@ -160,6 +178,12 @@ function CardBody({ room, now, awaitAlert }: { room: Room; now: number; awaitAle
           {room.guests.some((g) => g.vip) && (
             <span className="shrink-0 rounded bg-ember-soft px-1.5 text-[12px] font-bold text-ember" data-testid="rc-vip">
               VIP
+            </span>
+          )}
+          {/* 店主 2026-12-18（第 69 节）：维修的房间手动派进了客人，照在用显示、标一下还在维修 */}
+          {room.maintenance && (
+            <span className="shrink-0 rounded bg-room-maintenance-soft px-1.5 text-[12px] font-semibold text-room-maintenance-ink" data-testid="rc-in-maint" title={room.maintenance.reason}>
+              维修中
             </span>
           )}
           {/* 括单（福田店 FT-07）：技师自己带来的客人 */}

@@ -345,6 +345,14 @@ describe('康美部在康美养生退房、换房（店主 2026-12-16，docs/CRM
     expect(message(booked)).not.toMatch(/YY-KM-762|合成预约客/);
     expect(details(booked)).toBeUndefined();
     expect(message(await clerkMove('S711'))).toContain('YY-KM-762');
+    // 占用（店主 2026-12-18，docs/CRM_ROOM_FLOW.md 第 69 节）：已预订的能占；换不进去，康美部的说法里没有占用原因
+    const held = await api(ctx.app, ctx.owner, 'POST', on('S711', 'block'), { clientKey: randomUUID(), expectedVersion: (await room('S711')).version, reason: '合成：留给老板的朋友' });
+    expect(held.status, JSON.stringify(held.body)).toBe(200);
+    const blocked = await kmAct('S712', 'move', { toSpaceId: spaceId.S711, note: '' });
+    expect([blocked.status, code(blocked)]).toEqual([409, 'ROOM_BLOCKED']);
+    expect(message(blocked)).not.toContain('老板的朋友');
+    expect(message(await clerkMove('S711'))).toContain('老板的朋友');
+    expect((await api(ctx.app, ctx.owner, 'POST', on('S711', 'unblock'), { clientKey: randomUUID(), expectedVersion: (await room('S711')).version })).status).toBe(200);
     const fix = await api(ctx.app, ctx.owner, 'POST', on('S711', 'maintenance'), {
       clientKey: randomUUID(),
       expectedVersion: (await room('S711')).version,
@@ -352,10 +360,11 @@ describe('康美部在康美养生退房、换房（店主 2026-12-16，docs/CRM
       expectedAt: new Date(Date.now() + 3 * 3600_000).toISOString(),
     });
     expect(fix.status, JSON.stringify(fix.body)).toBe(200);
+    // 第 69 节：维修只拦自动派房，换房是手动选的，维修不拦；这间还有预约，照旧被预约拦，说法里也没有维修原因
     const broken = await kmAct('S712', 'move', { toSpaceId: spaceId.S711, note: '' });
-    expect([broken.status, code(broken)]).toEqual([409, 'ROOM_MAINTENANCE']);
+    expect([broken.status, code(broken)]).toEqual([409, 'ROOM_BOOKED']);
     expect(message(broken)).not.toContain('空调漏水');
-    expect(message(await clerkMove('S711'))).toContain('空调漏水');
+    expect(message(await clerkMove('S711'))).toContain('YY-KM-762');
     expect((await room('S712')).guests.map((g) => g.tagCode)).toEqual([c.tagCode]);
 
     // 后台给这位去掉「房间调度」（个人微调，下一次请求就生效）：都拒绝，房间不动

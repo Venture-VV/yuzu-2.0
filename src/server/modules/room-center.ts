@@ -75,7 +75,8 @@ import { queuedClocksOf, queueEventText, registerQueueRoutes } from './room-cent
 import { registerRoomSessionRoutes, roomSessionGuard, roomSessionCard } from './room-session-actions';
 import { itemSlotsOf, loadWaitViews, registerRoomWaitRoutes, settleQuietly } from './room-waits';
 import { registerAmendRoutes } from './room-center-amend';
-import { autoDirtyLastEnd, guestName, loadRoomFacts, roomLabel, statusOfFacts, type GuestFact, type SessionFact } from './room-center-core';
+import { blockEventText, blockOf, registerBlockRoutes } from './room-block';
+import { autoDirtyLastEnd, guestName, loadRoomFacts, maintenanceView, roomLabel, statusOfFacts, type GuestFact, type SessionFact } from './room-center-core';
 import {
   assignTechnician,
   checkoutRoom,
@@ -704,9 +705,8 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
       usagePriced: usageOf.get(id)?.priced ?? false,
       partyTiers: usageOf.get(id)?.partyTiers ?? null,
       hotel: null,
-      maintenance: f.state?.maintenance
-        ? { reason: f.state.maintenanceReason ?? '', expectedAt: f.state.maintenanceUntil!, at: f.state.maintenanceAt!, byName: f.state.maintenanceByName ?? '' }
-        : null,
+      maintenance: maintenanceView(f, st),
+      blocked: blockOf(f.state),
       dirtySince: st.dirtySince,
       dirtyNote: st.status === 'dirty' ? (f.state?.dirtyNote ?? '') : '',
       dirtyOvernight: st.status === 'dirty' && dirtyOvernight.has(id),
@@ -997,6 +997,9 @@ export function eventText(kind: RoomEventKind, d: Record<string, unknown>, tz: s
       return parts([d.update ? '改维修信息' : '', s('reason'), typeof d.expectedAt === 'string' ? `预计 ${monthDayTime(new Date(d.expectedAt), tz)} 完成` : '']);
     case 'restore':
       return parts([`维修结束${s('reason') ? `（${s('reason')}）` : ''}`, s('note')]);
+    case 'block':
+    case 'unblock': // 店主 2026-12-18：占用、取消占用（room-block.ts）
+      return blockEventText(kind, d, (iso) => monthDayTime(new Date(iso), tz));
     // 福田店整改（2026-11-26）
     case 'revoke':
       return parts([`手牌 ${s('tag')} 撤房，不收费`, n('voided') > 0 ? `作废 ${formatYuan(n('voided'))}` : '', `原因：${s('reason')}`]);
@@ -1316,6 +1319,7 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
   registerCreditRoutes(app, deps, { board, space });
   registerCleanRoutes(app, deps, { board, space });
   registerRoomFeeRoutes(app, deps, { board, space }); // 第 3 批 3b：开始计费、撤销计费
+  registerBlockRoutes(app, deps, { housekeep, board, space }); // 店主 2026-12-18：占用、取消占用
   // 8.3.57 FL4（房4 / 房5）安排记录、改已做完的安排
   registerAmendRoutes(app, deps);
   app.post('/api/room-center/rooms/:id/goods', { preHandler: guard('frontdesk.operate') }, async (req) => {

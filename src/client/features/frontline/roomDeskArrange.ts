@@ -51,7 +51,10 @@ import {
   askTier,
   byTechNo,
   canDo,
+  blockedText,
   canHost,
+  canHostByHand,
+  maintenancePending,
   HOTEL_NO_ITEMS,
   cantServe,
   dispatchable,
@@ -352,10 +355,17 @@ export function useArrange(c: ArrangeCtx) {
       if (!(await askJoin(p, cur))) return;
       return setOrder((o) => (o ? { ...o, roomKey: typed.key, join: true, back: null, autoRoom: false } : o));
     }
-    if (!canHost(typed))
+    // 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 69 节）：维修的房间不参与自动派房，敲房号手动派照常；占用的取消占用以后才能用
+    if (!canHostByHand(typed))
       return no(
         `${roomName(typed)}现在是「${ROOM_STATUS_LABELS[typed.status]}」，不能安排`,
-        typed.status === 'dirty' ? '先清洁完成再用' : typed.status === 'inspect' ? '查房员点「查房完成」以后再用' : '换一间空着的技师房或床位',
+        typed.status === 'dirty' || maintenancePending(typed) === 'dirty'
+          ? '先清洁完成再用'
+          : typed.status === 'inspect' || maintenancePending(typed) === 'inspect'
+            ? '查房员点「查房完成」以后再用'
+            : typed.status === 'blocked'
+              ? blockedText(typed)
+              : '换一间空着的技师房或床位',
       );
     if (typed.booking && bookingClash(typed, nowMs, minutes)) {
       return no(

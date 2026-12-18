@@ -219,8 +219,19 @@ export const hotelBlocks = (r: Pick<RoomCard, 'kind'>, key: string) => r.kind ==
 export const HOTEL_NO_ITEMS = '客房暂时不能安排项目';
 export const HOTEL_KEYS_HINT = '客房能办：回车入住，F6 退房，F10 标待清，F11 维修，dd 点单';
 
-/** 能安排项目、而且现在空着的（已预订的也能排，照柚子现在的规矩） */
+/** 能安排项目、而且现在空着的（已预订的也能排，照柚子现在的规矩）。自动派房只挑这些（占用、维修的不挑） */
 export const canHost = (r: RoomCard) => isServiceRoom(r) && (r.status === 'free' || r.status === 'booked');
+/** 维修期间客人走了、还没清洁或查房（店主 2026-12-18）：要先清洁完成、查房完成；没有为 null */
+export const maintenancePending = (r: Pick<RoomCard, 'status' | 'maintenance'>) => (r.status === 'maintenance' ? (r.maintenance?.pending ?? null) : null);
+/** 维修、还能手动派进去的（不在维修、维修期间还没收拾好的都不算） */
+export const byHandOnly = (r: RoomCard) => isServiceRoom(r) && r.status === 'maintenance' && !maintenancePending(r);
+/**
+ * 能手动派进去的（店主 2026-12-18，docs/CRM_ROOM_FLOW.md 第 69 节）：空着的（canHost），加上维修的——维修只是不参与自动派房，
+ * 手动选、敲房号、F8 指定照常派；维修期间客人走了还没清洁、查房的不行。占用的不行（取消占用以后才能用）
+ */
+export const canHostByHand = (r: RoomCard) => canHost(r) || byHandOnly(r);
+/** 占用的房间为什么不能用（店主 2026-12-18） */
+export const blockedText = (r: Pick<RoomCard, 'blocked'>) => `占用中${r.blocked?.reason ? `（${r.blocked.reason}）` : ''}：取消占用以后才能用`;
 
 type FitRoom = Pick<RoomCard, 'spaceId' | 'categoryKey' | 'itemCategories'> & Partial<Pick<RoomCard, 'preferredCategories' | 'businessType'>>;
 const slotOf = (r: FitRoom & { spaceId: number }) => ({
@@ -483,20 +494,24 @@ export const stateHintOf = (r: RoomCard): string =>
           : r.status === 'inspect'
             ? '回车查房完成，F10 标回待清，F11 报修'
             : r.status === 'maintenance'
-              ? '回车恢复使用，F11 改维修信息'
-              : !isServiceRoom(r)
-                ? r.wormhole?.stay
-                  ? '再刷这张手牌、回车或按 F6 离开'
-                  : r.usage?.people
-                    ? '回车加人、移出或换付费人；结束计费按 F6，开错了输 cf 撤单'
-                    : r.usage && opensLikeTable(r)
-                      ? '再刷开台的手牌、回车或按 F6 结束；开错了输 cf 撤单'
-                      : partyOpen(r)
-                        ? 'F8 或刷客人的手牌安排康美项目，dd 点单，F6 结束计费，开错了输 cf 撤单'
-                        : r.usage
-                          ? '结束计费按 F6，开错了输 cf 撤单'
-                          : '有客人在用'
-                : '回车打开客人的操作；钟都做完了按 F10 马上转待清';
+              ? maintenancePending(r)
+                ? `维修期间客人走了还没${maintenancePending(r) === 'dirty' ? '清洁' : '查房'}：ft 改房态里先${maintenancePending(r) === 'dirty' ? '清洁完成' : '查房完成'}；回车恢复使用`
+                : `回车恢复使用，F11 改维修信息；不参与自动派房，${r.kind === 'hall' ? 'F8 安排休息' : 'F8 指定这间、敲房号'}照常能派`
+              : r.status === 'blocked'
+                ? '占用中：回车取消占用（取消以后才能用），ft 改占用原因'
+                : !isServiceRoom(r)
+                  ? r.wormhole?.stay
+                    ? '再刷这张手牌、回车或按 F6 离开'
+                    : r.usage?.people
+                      ? '回车加人、移出或换付费人；结束计费按 F6，开错了输 cf 撤单'
+                      : r.usage && opensLikeTable(r)
+                        ? '再刷开台的手牌、回车或按 F6 结束；开错了输 cf 撤单'
+                        : partyOpen(r)
+                          ? 'F8 或刷客人的手牌安排康美项目，dd 点单，F6 结束计费，开错了输 cf 撤单'
+                          : r.usage
+                            ? '结束计费按 F6，开错了输 cf 撤单'
+                            : '有客人在用'
+                  : '回车打开客人的操作；钟都做完了按 F10 马上转待清';
 
 /** 房内操作的功能键与点击入口共用，时限在点击时核对。 */
 export function projectRoomActions(sel: RoomCard, roomActions: boolean, canArrange: boolean, change: () => void) {
@@ -516,8 +531,8 @@ export function projectRoomActions(sel: RoomCard, roomActions: boolean, canArran
     isPartyHost(sel)
       ? { key: 'F8', name: '安排康美项目', on: partyOpen(sel) && canArrange, why: '轰趴房开单计时（登记开房的手牌）以后才能安排；要「钟房派钟」或「项目安排」权限' }
       : sel.kind === 'hall'
-        ? { key: 'F8', name: '安排休息', on: isServiceRoom(sel) && (sel.status === 'free' || sel.status === 'booked'), why: '空着的大厅床位才能安排休息' }
-        : { key: 'F8', name: '同房加人', on: isServiceRoom(sel) && (sel.status === 'in_use' || sel.status === 'free' || sel.status === 'booked'), why: '有位置的技师房才能加人' },
+        ? { key: 'F8', name: '安排休息', on: canHostByHand(sel), why: '空着的大厅床位才能安排休息（维修的照常能安排，占用的先取消占用）' }
+        : { key: 'F8', name: '同房加人', on: isServiceRoom(sel) && (sel.status === 'in_use' || canHostByHand(sel)), why: '有位置的技师房才能加人（维修的照常能派，占用的先取消占用）' },
     { key: 'F9', name: '排候排的技师', on: awaitingOf(sel).length > 0, why: '这间没有候排的客人' },
   ];
 }

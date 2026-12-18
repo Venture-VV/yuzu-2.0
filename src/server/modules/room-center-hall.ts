@@ -444,10 +444,10 @@ export async function openWormholeStays(db: Db, spaceIds?: number[]): Promise<Ma
 }
 
 /**
- * 虫洞位的状态（FT-18）：维修 > 有人（在用）> 清洁时段里或手动标了待清（待清）> 空闲。与技师房间不同，用过不自动转待清，按清洁时段排打扫
+ * 虫洞位的状态（FT-18）：维修 > 占用（店主 2026-12-18）> 有人（在用）> 清洁时段里或手动标了待清（待清）> 空闲。与技师房间不同，用过不自动转待清，按清洁时段排打扫
  */
 export function wormholeStatus(base: RoomCard['status'], stay: WormholeStayRow | undefined, manualDirty: boolean, rules: RoomCenterRules, at: Date, timeZone: string): RoomCard['status'] {
-  if (base === 'maintenance') return 'maintenance';
+  if (base === 'maintenance' || base === 'blocked') return base;
   if (stay) return 'in_use';
   if (manualDirty || inCleanWindow(rules.wormhole.cleanWindows, at, timeZone)) return 'dirty';
   return base === 'booked' ? 'booked' : 'free';
@@ -477,6 +477,7 @@ export async function openWormhole(deps: Deps, spaceId: number, raw: unknown, ct
     if (!isWormholeType(rules, x.room.space.businessType)) throw unprocessable('NOT_WORMHOLE', `${x.label} 不是虫洞位`);
     if (!x.room.space.active || !x.room.space.sellable) throw conflict('SPACE_INACTIVE', `${x.label} 在空间台账里停用或不可售，请换一个`);
     if (x.room.state?.maintenance) throw conflict('ROOM_MAINTENANCE', `${x.label} 在维修，请换一个`);
+    if (x.room.state?.blockedAt) throw conflict('ROOM_BLOCKED', `${x.label} 占用中，取消占用以后才能用，请换一个`);
     if ((await openWormholeStays(tx, [spaceId])).has(spaceId)) throw conflict('ROOM_IN_USE', `${x.label} 有人在用，请换一个`);
     if (x.st.dirty || inCleanWindow(rules.wormhole.cleanWindows, at, deps.config.timezone)) throw conflict('ROOM_DIRTY', `${x.label} 待清（清洁时段或标了待清），打扫好以后再用`);
     const [guest] = await tx<{ id: number; checkedInAt: string }[]>`

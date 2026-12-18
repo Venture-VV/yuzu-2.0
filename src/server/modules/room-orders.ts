@@ -128,8 +128,7 @@ async function switchesOf(db: Db, ref: RoomRef): Promise<OrderSwitch[]> {
 /** 这间房现在的客人（点单挂在他的手牌上）：空间按 currentGuestOfSpace（开着的使用单、先登记的、最早的钟）；客房取在住的那一张入住单；没人为 null */
 async function guestOf(db: Db, ref: RoomRef): Promise<{ visitId: number; tagCode: string } | null> {
   if ('spaceId' in ref) {
-    const [st] = await db<{ maintenance: boolean }[]>`SELECT maintenance FROM space_room_states WHERE space_id = ${ref.spaceId}`;
-    if (st?.maintenance) return null;
+    // 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 69 节）：维修的房间能手动派进客人，房里有人照常点单（以前维修的房一律当没人）；占用的房间不会有人
     const g = await currentGuestOfSpace(db, ref.spaceId);
     return g ? { visitId: g.visitId, tagCode: g.tagNo } : null;
   }

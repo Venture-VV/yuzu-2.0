@@ -12,6 +12,7 @@ import { matchesQuery, normalizeQuery } from '@shared/pinyin-initials';
 import {
   AMEND_KIND_LABELS,
   FEE_REVOKE_MINUTES,
+  MAX_BLOCK_REASON,
   OTHER_CATEGORY_KEY,
   ROOM_STATUS_LABELS,
   asksOvernight,
@@ -43,8 +44,10 @@ import {
   askTag,
   askTier,
   awaitingOf,
+  blockedText,
   byTechNo,
   canDo,
+  canHostByHand,
   canKeepRooms,
   canMoveIntoOccupiedRoom,
   cantServe,
@@ -844,7 +847,12 @@ export function useRoomOps(c: RoomOpsCtx) {
     const openItems = [...openSessionsOf({ ...r, guests: movers }).map((x) => x.s.itemId), ...movers.flatMap((g) => (g.pending ? [g.pending.itemId] : []))].map(itemOf);
     const ours = new Set(movers.map((g) => g.visitId));
     const fits = (x: Room) => openItems.every((i) => fitsItem(i, x)) && !(heldFor(c.board?.waits, x) && !ours.has(heldFor(c.board?.waits, x)!.visitId));
-    const room = (x: Room) => x.status === 'free' || x.status === 'booked' || (canJoinOccupied && x.status === 'in_use' && !isLobbyBed(x) && x.merged.length <= 1 && !x.usage && !x.hotel);
+    // 店主 2026-12-18（第 69 节）：换房是手动选的，维修的房间（收拾好了的）照常能换进去；占用的不列
+    const room = (x: Room) =>
+      x.status === 'free' ||
+      x.status === 'booked' ||
+      (x.status === 'maintenance' && !x.maintenance?.pending) ||
+      (canJoinOccupied && x.status === 'in_use' && !isLobbyBed(x) && x.merged.length <= 1 && !x.usage && !x.hotel);
     const seats = (x: Room) => fitsParty(x, movers.length, check);
     const left = leftMinutes(
       openSessionsOf({ ...r, guests: movers }).map((x) => x.s),
@@ -1134,6 +1142,7 @@ export function useRoomOps(c: RoomOpsCtx) {
   const maintenance = async (r: Room) => {
     if (r.status === 'in_use') return no(`${roomName(r)}有客人在用，退房以后再设维修`);
     if (r.hotel) return c.hotelState(r, 'maintenance');
+    if (r.status === 'blocked') return no(`${roomName(r)}${blockedText(r)}`, '占用与维修不叠在一起：先取消占用，再设维修');
     if (!canKeepRooms(c.can, r)) return no(`维修${KEEP_ROOMS_WHY}`);
     const reason = await kit.askFor({
       title: `${r.status === 'maintenance' ? '改维修信息' : '维修'} · ${roomName(r)}`,
@@ -1161,6 +1170,41 @@ export function useRoomOps(c: RoomOpsCtx) {
     if (ok) say(`${roomName(r)}设为维修：${reason.trim()}`, `预计 ${formatDateTime(expectedAt)} 修好；过了还没恢复会标红。修好以后选中它回车恢复使用`, r.key);
   };
 
+  /**
+   * 占用（店主 2026-12-18，docs/CRM_ROOM_FLOW.md 第 69 节）：空闲、已预订的房间才能占，必须写原因；占着的再占一次是改原因。
+   * 占用的房间不参与自动派房，不能安排项目、开房、计费；要用先取消占用（unblock）
+   */
+  const block = async (r: Room) => {
+    if (r.hotel) return no(`${roomName(r)}是客房`, '客房的房态在客房自己的改房态里改，不占用');
+    const again = r.status === 'blocked';
+    if (!again && !(r.status === 'free' || r.status === 'booked')) return no(`${roomName(r)}现在${ROOM_STATUS_LABELS[r.status]}`, '空闲、已预订的房间才能占用');
+    if (!canKeepRooms(c.can, r)) return no(`占用${KEEP_ROOMS_WHY}`);
+    const reason = await kit.askFor({
+      title: `${again ? '改占用原因' : '占用'} · ${roomName(r)}`,
+      prompt: `为什么占？必填，至少 2 个字，最多 ${MAX_BLOCK_REASON} 字。占用以后不参与自动派房，不能安排项目、开房、计费，取消占用才能用`,
+      placeholder: '占用原因，例如 留给老板的朋友',
+      ...(again && r.blocked?.reason ? { initial: r.blocked.reason } : {}),
+    });
+    if (!reasonOk(reason)) return;
+    if (reason.trim().length > MAX_BLOCK_REASON) return no(`原因最多 ${MAX_BLOCK_REASON} 个字，写短一点`);
+    const ok = await c.stateAct.run('block', { reason: reason.trim(), expectedVersion: r.version }, `${again ? '改占用原因' : '占用'} ${r.code}：${reason.trim()}`);
+    if (ok) say(`${roomName(r)}${again ? '改了占用原因' : '占用了'}：${reason.trim()}`, '不参与自动派房，不能安排项目、开房、计费；要用时选中它回车「取消占用」', r.key);
+  };
+  /** 取消占用：回车或改房态里选；问一句确认（不小心按了回车不会马上放开） */
+  const unblock = async (r: Room) => {
+    if (r.status !== 'blocked') return no(`${roomName(r)}没有占用`);
+    if (!canKeepRooms(c.can, r)) return no(`取消占用${KEEP_ROOMS_WHY}`);
+    const v = await kit.askFor({
+      title: `取消占用 · ${roomName(r)}`,
+      prompt: `${r.blocked?.reason ? `占用原因：${r.blocked.reason}${r.blocked.byName ? `（${r.blocked.byName}）` : ''}。` : ''}取消以后这间房照常能排、也参与自动派房`,
+      confirmDigit: true,
+      options: [{ label: '取消占用', sub: r.booking ? '回到已预订' : '回到空闲', value: 'unblock' }],
+    });
+    if (v !== 'unblock') return;
+    const ok = await c.stateAct.run('unblock', { expectedVersion: r.version }, `取消占用 ${r.code}`);
+    if (ok) say(`${roomName(r)}取消占用了`, '照常能排，也参与自动派房', r.key);
+  };
+
   /** 改房态（输 ft）：按现在的状态列能改成什么（照柚子的右键菜单） */
   /**
    * 改房态（输 ft，或在房间卡片上点右键）：能改成什么、要什么权限照柚子旧版房态的右键菜单（stateTargets，R-11）。
@@ -1168,6 +1212,21 @@ export function useRoomOps(c: RoomOpsCtx) {
    */
   const changeState = async (r: Room, mark: (r: Room, a: 'cleaned' | 'inspected' | 'dirty' | 'restore', note?: string) => Promise<void>, menu = false) => {
     if (r.hotel) return r.hotel.stay ? no(`${roomName(r)}有客人在住`, '退房以后自动转待打扫') : c.hotelState(r, undefined, menu ? 'menu' : 'ask');
+    // 店主 2026-12-18（第 69 节）：维修的房间里手动派进了客人，改房态先问结束维修还是退房转待清
+    if (r.status === 'in_use' && r.maintenance && isServiceRoom(r) && !r.usage) {
+      if (!canKeepRooms(c.can, r)) return checkout(r, 'state');
+      const v = await kit.askFor({
+        title: `改房态 · ${roomName(r)}`,
+        prompt: `有客人在用，维修还没结束（${r.maintenance.reason}）`,
+        options: [
+          { label: '恢复使用（结束维修）', sub: '房里的客人不动', value: 'restore' },
+          { label: '退房转待清', sub: '钟都做完了才能退；客人走了以后照旧维修', value: 'checkout' },
+        ],
+      });
+      if (v === 'restore') return mark(r, 'restore', menu ? '右键设置房态' : undefined);
+      if (v === 'checkout') return checkout(r, 'state');
+      return;
+    }
     // 店主 2026-12-11 追加第 1 条：有客人的技师房，钟都做完了随时能转待清（走退房，按规则结房费），不用等自动转待清
     if (r.status === 'in_use' && isServiceRoom(r) && !r.usage) return checkout(r, 'state');
     const targets = stateTargets(r, c.board?.inspectStep !== false);
@@ -1179,6 +1238,8 @@ export function useRoomOps(c: RoomOpsCtx) {
       options: targets.map((t) => ({ label: t.label, value: t.key })),
     });
     if (v === 'maintenance') return maintenance(r);
+    if (v === 'block') return block(r);
+    if (v === 'unblock') return unblock(r);
     if (v === 'cleaned' || v === 'inspected' || v === 'dirty' || v === 'restore') return mark(r, v, menu ? '右键设置房态' : undefined);
   };
 
@@ -1261,7 +1322,9 @@ export function useRoomOps(c: RoomOpsCtx) {
    */
   const restBed = async (r: Room) => {
     if (r.spaceId === null) return;
-    if (!(r.status === 'free' || r.status === 'booked')) return no(`${roomName(r)}现在${ROOM_STATUS_LABELS[r.status]}`, '空着的床位才能安排休息');
+    if (r.status === 'blocked') return no(`${roomName(r)}${blockedText(r)}`);
+    // 店主 2026-12-18（第 69 节）：维修的床位只是不参与自动派房，手动安排照常
+    if (!canHostByHand(r)) return no(`${roomName(r)}现在${ROOM_STATUS_LABELS[r.status]}`, '空着的床位才能安排休息');
     const raw = await askTag(kit, { title: `安排休息 · ${roomName(r)}`, prompt: '刷手牌或输牌号：客人在这张床位上休息，要做项目再按 F3 加', placeholder: '手牌号' });
     if (!raw?.trim()) return;
     const tagCode = normalizeTagCode(raw);
@@ -1324,11 +1387,14 @@ export function useRoomOps(c: RoomOpsCtx) {
 
   /** F8 同房加人：在用的技师房再登记一位（休息大厅不行，照柚子）；空闲的就是指定这间安排。休息大厅的空床位 F8 是安排休息（8.3.57 FL5） */
   const join = (r: Room) => {
-    if (r.kind === 'hall' && isServiceRoom(r) && (r.status === 'free' || r.status === 'booked')) return void restBed(r);
+    if (r.status === 'blocked') return no(`${roomName(r)}${blockedText(r)}`, '选中它回车取消占用');
+    if (r.kind === 'hall' && canHostByHand(r)) return void restBed(r);
     // 轰趴房（店主 2026-12-16，docs/CRM_ROOM_FLOW.md 第 59 节）：开单计时以后 F8 给房里的客人安排康美项目，不按核定人数拦
     if (isPartyHost(r)) return partyOpen(r) ? c.startJoin(r) : no(partyNotOpen(r), '空着的先回车开单计时');
     if (!isServiceRoom(r)) return no(`${roomName(r)}不是技师房`, '包房、客房不能同房加人');
-    if (r.status === 'dirty' || r.status === 'inspect' || r.status === 'maintenance') return no(`${roomName(r)}现在${ROOM_STATUS_LABELS[r.status]}`);
+    // 店主 2026-12-18（第 69 节）：维修的房间 F8 指定这间照常能派（维修期间客人走了还没清洁、查房的先收拾）
+    if (r.status === 'dirty' || r.status === 'inspect' || (r.status === 'maintenance' && !canHostByHand(r)))
+      return no(`${roomName(r)}现在${ROOM_STATUS_LABELS[r.status]}${r.maintenance?.pending ? `，维修期间客人走了还没${r.maintenance.pending === 'dirty' ? '清洁' : '查房'}` : ''}`);
     if (r.kind === 'hall') return no('休息大厅的床位不能同房加人', '一个床位一位客人；空床位按 F8 安排休息');
     // 5e-2b：按小时 / 只卖套餐的包房（「新房费计价」开着）先问做项目还是只开房
     if (r.openOnly) return void pickOpen(r);
@@ -1350,6 +1416,8 @@ export function useRoomOps(c: RoomOpsCtx) {
     stayFee,
     revokeFee,
     maintenance,
+    block,
+    unblock,
     changeState,
     guestMenu,
     join,
