@@ -4,9 +4,10 @@
 //   · 导出再导回差异为空；表里拿掉的行、房停用并标删除。
 // 全部是合成数据（店主的《房间价格_优化版1》不进仓库）。
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { RoomPriceImportPreview, RoomPriceTableView } from '../src/shared/room-groups';
+import { hashRequest } from '../src/server/lib/idempotency';
 import { api, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -244,6 +245,34 @@ describe('导入框里改格子（店主 2026-12-18：上传有问题在流程�
     const sku = await preview(csvOf(broken), { codes, fixes: { '4': { SKU编码: 'FX0001' } } });
     // SKU 编码只读（JG27）：框里不给改，硬塞进来的输入校验就拒绝
     expect(sku.status).toBe(400);
+  });
+
+  // Codex 审查 #826 的 P1：部署前提交、没收到结果的导入（请求里没有 fixes），部署后按原内容重新提交要拿回原来那一次。
+  // 没改格子时摘要、请求散列钉死成加「框里改」以前的算法（照 d0bb0644 以前的 room-price-import.ts 写在这里）
+  it('部署前没收到结果的导入：不带改动的请求，摘要与请求散列跟加这一项以前一样，原样重提拿回原结果', async () => {
+    const csv = csvOf(full);
+    const p = (await preview(csv, { codes })).body;
+    expect(p.ok, JSON.stringify(p.blocked)).toBe(true);
+    const { digest, fixRows, fixColumns, ...old } = p;
+    expect([fixRows, fixColumns.length]).toEqual([[], 9]);
+    const legacyDigest = createHash('sha256')
+      .update(JSON.stringify({ ...old, fileName: undefined, codes, floorId: null }))
+      .digest('hex');
+    expect(digest).toBe(legacyDigest);
+    // 新页面不改格子时带 fixes: {}：同一个摘要
+    expect((await preview(csv, { codes, fixes: {}, floorId: null })).body.digest).toBe(legacyDigest);
+
+    // 旧页面存在本机的原请求：没有 fixes
+    const key = randomUUID();
+    const first = await apply(csv, p, { codes }, key);
+    expect(first.status, JSON.stringify(first.body)).toBe(201);
+    const [op] = await ctx.sql<{ requestHash: string }[]>`SELECT request_hash FROM idempotency_keys WHERE key = ${key}`;
+    expect(op!.requestHash).toBe(hashRequest({ fileName: '房间价格.csv', csv, codes, floorId: null, digest }));
+    const again = await apply(csv, p, { codes }, key);
+    expect([again.status, again.body.replayed]).toEqual([200, true]);
+    // 同一笔由新页面带着空的 fixes 重提也认
+    const newer = await apply(csv, p, { codes, fixes: {} }, key);
+    expect([newer.status, newer.body.replayed]).toEqual([200, true]);
   });
 
   it('导入：带同一份改动才认（摘要含改动）；改动记录与审计记下框里改的；同一编号换了改动明确拒绝', async () => {

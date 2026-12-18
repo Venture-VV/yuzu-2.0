@@ -176,6 +176,16 @@ function readTable(f: { csv?: string; xlsxBase64?: string; fixes: RoomPriceTable
   return { parsed: parseRoomPriceTable(fixed.header, fixed.rows, sheet.headerRow), sha256: sheet.sha256, header: fixed.header, rows: fixed.rows };
 }
 
+/**
+ * 框里改的格子去掉没改任何一格的行；一格没改为 null。
+ * 一格没改时请求散列、预览摘要都跟加「框里改」以前一模一样（不带 fixes 这一项）：部署前提交、没收到结果的导入，
+ * 部署后按原内容重新提交照样认、拿回原来那一次（Codex 审查 #826 的 P1）
+ */
+function fixesOf(x: RoomPriceTableFixes): RoomPriceTableFixes | null {
+  const rows = Object.entries(x).filter(([, cols]) => Object.keys(cols).length > 0);
+  return rows.length ? Object.fromEntries(rows) : null;
+}
+
 /** 框里要给改的行：有 error 的、要先改表里写了行号的、框里改过的（改好了也留着，看得见改了什么）；表头那一行的问题（缺列、只有表头）改格子解决不了，不列 */
 function fixRowsOf(
   t: { parsed: RoomPriceTableParse; header: string[]; rows: { row: number; cells: string[] }[] },
@@ -204,7 +214,8 @@ async function computePreview(
   f: { fileName: string; csv?: string; xlsxBase64?: string; codes: Record<string, string>; floorId: number | null; fixes: RoomPriceTableFixes },
   canRules: boolean,
 ) {
-  const sheet = readTable(f);
+  const fixes = fixesOf(f.fixes);
+  const sheet = readTable({ ...f, fixes: fixes ?? {} });
   const { parsed, sha256 } = sheet;
   const codes = confirmedCodes(f.codes);
   const state = await loadState(deps, db, parsed);
@@ -316,11 +327,12 @@ async function computePreview(
     skus,
     needFloor,
     roomSettings: settingsPlan?.changes ?? null,
-    ...fixRowsOf(sheet, blocked, f.fixes),
+    ...fixRowsOf(sheet, blocked, fixes ?? {}),
     ok: parsed.ok && blocked.length === 0,
   };
   const digest = createHash('sha256')
-    .update(JSON.stringify({ ...preview, fileName: undefined, codes, floorId: f.floorId, fixes: f.fixes }))
+    // fixRows、fixColumns 由文件与改动算出来（文件的 sha256、改动都已在摘要里），不另算；没改格子时与加这一项以前同一个摘要
+    .update(JSON.stringify({ ...preview, fileName: undefined, fixRows: undefined, fixColumns: undefined, codes, floorId: f.floorId, ...(fixes ? { fixes } : {}) }))
     .digest('hex');
   return { preview: { ...preview, digest }, parsed, codes, state, placeOf, settingsPlan };
 }
@@ -334,7 +346,7 @@ export async function previewRoomPriceImport(deps: Deps, raw: unknown, canRules:
 export async function applyRoomPriceImport(deps: Deps, raw: unknown, ctx: OpContext): Promise<{ import: RoomTypeImportRecord; replayed: boolean }> {
   const f = parse(ApplyInput, raw);
   if (f.storeId !== undefined && f.storeId !== currentStoreId()) throw conflict('STORE_MISMATCH', '这次导入是在另一家门店提交的：请切回原来的门店再查回或重提');
-  const requestHash = hashRequest({ ...f, clientKey: undefined });
+  const requestHash = hashRequest({ ...f, clientKey: undefined, fixes: fixesOf(f.fixes) ?? undefined });
   const id = await deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
     await lockOpKey(tx, f.clientKey);
@@ -579,7 +591,7 @@ export async function applyRoomPriceImport(deps: Deps, raw: unknown, ctx: OpCont
         codes,
         ...(p.filledCapacity.length ? { filledCapacity: Object.fromEntries(p.filledCapacity.map((c) => [c.code, c.capacity])) } : {}),
         // 导入框里改过的格子：文件里没有，审计里留一份，照着能还原这次实际导的表
-        ...(p.fixRows.some((r) => r.fixed.length) ? { fixes: f.fixes } : {}),
+        ...(fixesOf(f.fixes) ? { fixes: fixesOf(f.fixes) } : {}),
       },
       ip: ctx.ip,
     });
