@@ -55,6 +55,7 @@ import {
 } from '@shared/room-center';
 import { dutyOfStatus, type RoomCreditView } from '@shared/room-center-1211';
 import type { RoomBoardStatus } from '@shared/rooms';
+import { itemsColumnSource } from '@shared/room-waits';
 import { MAX_BUSINESS_TYPE, ROOM_BUSINESS_TYPE, SPACE_BATCH_PREFIX_RE, SPACE_BUSINESS_TYPES } from '@shared/spaces';
 import { durationText } from '@shared/usages';
 import { isUniqueViolation, type Db, type Tx } from '../db';
@@ -269,8 +270,8 @@ async function saveRoomItemMatrix(deps: Deps, raw: unknown, ctx: OpContext): Pro
         const c = byId.get(t.categoryId);
         if (!c) throw notFound('有房型已经删了，请刷新');
         const key = String(t.categoryId);
-        if ((t.categories !== null || t.preferred.length > 0) && c.source !== 'service' && c.source !== 'hall') {
-          throw unprocessable('ROOM_CATEGORY_NO_ITEMS', `「${c.name}」不是技师服务的房间、休息大厅，不设能做的项目`);
+        if ((t.categories !== null || t.preferred.length > 0) && !itemsColumnSource(c.source)) {
+          throw unprocessable('ROOM_CATEGORY_NO_ITEMS', `「${c.name}」不是技师服务的房间、休息大厅、开单即占用的房，不设能做的项目`);
         }
         const off = t.categories === null ? [] : t.preferred.filter((p) => !t.categories!.includes(p));
         if (off.length) throw unprocessable('PREFERRED_NOT_ALLOWED', `「${c.name}」首选的「${off.join('、')}」要先能做`);
@@ -299,7 +300,7 @@ async function saveRoomItemCategories(deps: Deps, categoryId: number, raw: unkno
     async (before, tx) => {
       const [c] = await tx<{ source: RoomSource }[]>`SELECT source FROM room_categories WHERE id = ${categoryId} AND store_id = ${currentStoreId()} AND deleted_at IS NULL`;
       if (!c) throw notFound('房型不存在，请刷新');
-      if (categories !== null && c.source !== 'service' && c.source !== 'hall') throw unprocessable('ROOM_CATEGORY_NO_ITEMS', '只有技师服务的房间、休息大厅能设能做的项目');
+      if (categories !== null && !itemsColumnSource(c.source)) throw unprocessable('ROOM_CATEGORY_NO_ITEMS', '只有技师服务的房间、休息大厅、开单即占用的房能设能做的项目');
       const next = { ...before.itemCategories };
       if (categories === null) delete next[String(categoryId)];
       else next[String(categoryId)] = categories;
