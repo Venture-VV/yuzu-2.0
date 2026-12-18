@@ -480,3 +480,27 @@ export const stateHintOf = (r: RoomCard): string =>
                         ? '结束计费按 F6，开错了输 cf 撤单'
                         : '有客人在用'
                 : '回车打开客人的操作；钟都做完了按 F10 马上转待清';
+
+/** 房内操作的功能键与点击入口共用，时限在点击时核对。 */
+export function projectRoomActions(sel: RoomCard, roomActions: boolean, canArrange: boolean, change: () => void) {
+  return [
+    { key: 'F2', name: '加钟', on: sel.status === 'in_use' && roomActions, why: '请先开房并确认房内项目操作权限' },
+    { key: 'F3', name: '加项目', on: roomActions && sel.guests.some((g) => g.registrationId !== null), why: '房里没有登记的客人' },
+    { key: 'F4', name: '换技师', on: sel.status === 'in_use' && roomActions, why: '请先开房并确认房内项目操作权限' },
+    { key: 'hx', name: '换项目', on: sel.status === 'in_use' && roomActions, why: '房里没有待上钟、在钟上的项目或没有房内项目权限', run: change },
+    { key: 'F5', name: '上钟 / 下钟', on: sel.status === 'in_use' && roomActions, why: '房里没有待上钟、在钟上的项目' },
+    {
+      key: 'F6',
+      name: sel.usage ? '结束计费' : sel.wormhole ? '离开' : '退房',
+      on: sel.status === 'in_use' && (!!sel.usage || !!sel.hotel?.stay || !!sel.wormhole?.stay || (isServiceRoom(sel) && openSessionsOf(sel).length === 0)),
+      why: '房里的项目都下钟了才能退房',
+    },
+    { key: 'F7', name: '换房', on: sel.status === 'in_use' && isServiceRoom(sel), why: '有客人的技师房才能换房' },
+    isPartyHost(sel)
+      ? { key: 'F8', name: '安排康美项目', on: partyOpen(sel) && canArrange, why: '轰趴房开单计时（登记开房的手牌）以后才能安排；要「钟房派钟」或「项目安排」权限' }
+      : sel.kind === 'hall'
+        ? { key: 'F8', name: '安排休息', on: isServiceRoom(sel) && (sel.status === 'free' || sel.status === 'booked'), why: '空着的大厅床位才能安排休息' }
+        : { key: 'F8', name: '同房加人', on: isServiceRoom(sel) && (sel.status === 'in_use' || sel.status === 'free' || sel.status === 'booked'), why: '有位置的技师房才能加人' },
+    { key: 'F9', name: '排候排的技师', on: awaitingOf(sel).length > 0, why: '这间没有候排的客人' },
+  ];
+}

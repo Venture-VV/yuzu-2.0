@@ -10,6 +10,7 @@ import type { useAsk } from './deskKit';
 import { askTag, awaitingOf, openSessionsOf, roomName } from './roomDeskModel';
 
 export interface ClockToggleCtx {
+  roomScoped?: boolean;
   kit: ReturnType<typeof useAsk>;
   say: (title: string, body: string | undefined, roomKey: string | null) => void;
   no: (title: string, body?: string) => void;
@@ -44,6 +45,7 @@ export function clockToggle(c: ClockToggleCtx) {
       one = hit;
     }
     const { s } = one;
+    const endpoint = c.roomScoped ? `/api/room-center/rooms/${r.spaceId}/sessions/${s.id}` : `/api/clockroom/sessions/${s.id}`;
     if (s.status === 'waiting' && s.needsTagCheck) {
       // 滴客人的手牌也行（认刷卡）：等于技师敲了这个牌号，照样由柚子核对
       const tag = await askTag(kit, {
@@ -53,7 +55,7 @@ export function clockToggle(c: ClockToggleCtx) {
       });
       if (!tag?.trim()) return;
       try {
-        await api.post(`/api/clockroom/sessions/${s.id}/arrive`, { tagCode: tag.trim() });
+        await api.post(`${endpoint}/arrive`, { tagCode: tag.trim() });
         refresh();
         c.refetchClock();
         return say(`${s.techNo} 号到房核对通过，开始计时`, `${roomName(r)} · ${s.itemName} · ${s.minutes} 分钟`, r.key);
@@ -75,7 +77,7 @@ export function clockToggle(c: ClockToggleCtx) {
       if (ok !== 'go') return;
     }
     try {
-      await api.post(`/api/clockroom/sessions/${s.id}/${start ? 'start' : 'finish'}`);
+      await api.post(`${endpoint}/${start ? 'start' : 'finish'}`);
       refresh();
       c.refetchClock();
       say(

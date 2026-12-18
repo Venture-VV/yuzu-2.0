@@ -429,10 +429,12 @@ export const PERMISSIONS = {
    * 同日店主「关于房间的行为都要拥有这些操作权限」（第 61 节）：再加撤房、并房、拆并，与技师房、床位的改房态（标待清、清洁完成、查房完成、维修、恢复）、
    * 设清房员 / 查房员与指派（同「客房打扫、维修」在这些房间上能做的；客房的房态照旧要「客房打扫、维修」）。
    * 同日店主「计费也给康美部」（第 64 节）：再加开始计费、撤销计费（撤销超过 15 分钟照旧要值班经理），康美部的卡片上跟着给房费。
-   * 上钟下钟、加钟、换技师、退项目、提醒、提成人照旧要「钟房派钟」（RF119）。
+   * 房内项目操作另设 room.session（RF125）。退项目、提醒、提成人照旧要「钟房派钟」。
    * 旧岗位默认店主、店总与带「康美部」职责的；新岗位进康美部负责人、员工与总经办（迁移 762）
    */
   'room.dispatch': { roles: ['owner', 'store_manager'], duties: ['kangmei'] },
+  /** 迁移 1019，按房间授权操作钟单，不授予通用钟房权限。 */
+  'room.session': { roles: ['owner', 'store_manager'], duties: ['kangmei'] },
   /** 实时位置（v0.7.17，待确认：前台岗位）：平面图上的在场人员、区域人数、轨迹；只显示手牌号与技师，不显示会员姓名、手机号 */
   'location.view': { roles: ['owner', 'store_manager', 'duty_manager', 'clerk'] },
   /** 上报位置（v0.7.17，待确认：店主、店总）：后台模拟刷卡；RQ-001 的设备桥用只有这项权限的账号登录上报 */
@@ -798,6 +800,7 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   'room.housekeep': '客房打扫、维修（房态）',
   'room.arrange': '项目安排：几位客人一张表一次出单（给没有「钟房派钟」的岗位用，如康美部；还要有「前台操作」）',
   'room.map': '看平面图（康美养生、休闲娱乐的房间平面图，只看）',
+  'room.session': '房内项目操作：查看完整房内明细，加钟、换技师、加项目、换项目、上钟、下钟。不含退项目和补单',
   'room.dispatch': '房间调度：康美养生的退房、换房、撤房、并房、开始与撤销计费、改房态、派清房查房（给没有「钟房派钟」的岗位用，如康美部；看不到客人的账，免房费在前厅收银台办）',
   'location.view': '看实时位置（平面图上的在场人员与轨迹）',
   'location.report': '上报位置（模拟刷卡、设备桥）',
@@ -895,6 +898,7 @@ export const PERMISSION_GROUPS: { title: string; items: Permission[] }[] = [
       'room.arrange',
       'room.map',
       'room.dispatch',
+      'room.session',
       'booking.manage',
       'booking.technician',
       'platform.redeem',

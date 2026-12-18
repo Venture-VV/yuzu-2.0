@@ -72,6 +72,7 @@ import { loadOpenReminders, registerReminderRoutes } from './room-reminders';
 import { businessDate, FRONTDESK_OP_PERMISSIONS, setTxTimeouts } from './frontdesk/common';
 import { memberGradeBadges } from './membership';
 import { queuedClocksOf, queueEventText, registerQueueRoutes } from './room-center-queue';
+import { registerRoomSessionRoutes, roomSessionGuard, roomSessionCard } from './room-session-actions';
 import { itemSlotsOf, loadWaitViews, registerRoomWaitRoutes, settleQuietly } from './room-waits';
 import { registerAmendRoutes } from './room-center-amend';
 import { autoDirtyLastEnd, guestName, loadRoomFacts, roomLabel, statusOfFacts, type GuestFact, type SessionFact } from './room-center-core';
@@ -544,7 +545,8 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
   const itemSlot = await itemSlotsOf(db, rules);
   const hotelOn = (await loadRoomRules(db)).enabled;
   const hotel = hotelOn ? await roomsBoard(deps) : null;
-  const showGuests = seesGuests(actor);
+  const roomActions = can(actor, 'room.session');
+  const showGuests = seesGuests(actor) || roomActions;
   const memberIds = [...facts.values()].flatMap((f) => f.guests.flatMap((g) => (g.visit.memberId === null ? [] : [Number(g.visit.memberId)])));
   const grades = showGuests ? await memberGradeBadges(db, memberIds, today) : new Map();
 
@@ -835,7 +837,11 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
   }));
   const fullRead = ROOM_CENTER_READ.some((p) => can(actor, p));
   const statusOnly = isRoomStatusOnly(actor);
-  const shown = (list: RoomCard[]) => (statusOnly ? list.map((r) => statusOnlyCard(r, billsRooms)) : fullRead ? list : list.map(orderOnlyCard));
+  const shown = (list: RoomCard[]) =>
+    list.map((r) => {
+      if (roomActions && roomSessionCard(r)) return billsRooms || !statusOnly ? r : { ...r, fee: null };
+      return statusOnly ? statusOnlyCard(r, billsRooms) : fullRead ? r : orderOnlyCard(r);
+    });
   return {
     serverTime: at.toISOString(),
     businessDate: today,
@@ -1258,7 +1264,7 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
   // 看：看得到客房、钟房、派对房其中一样的岗位
   const read = guardAny(...ROOM_CENTER_READ);
   // 看板（回测整改 P07）：能在水吧、果吧下单的（康美部）也能取，好在「在用」的房间上点单——但只给精简的卡片（orderOnlyCard），房间历史等照旧要上面那几样
-  const boardRead = guardAny(...ROOM_CENTER_READ, 'dining.orderWater', 'dining.orderFruit');
+  const boardRead = guardAny(...ROOM_CENTER_READ, 'room.session', 'dining.orderWater', 'dining.orderFruit');
   // 登记、续钟要挂账、派钟：与钟房派钟同一组权限；换房、退房、撤房、并房是调度；改房态（待清、清洁完成、维修、恢复）是打扫与维修；
   // 派对房开单沿用「客房入住、退房」（与平面图、派对房看板上的开单一样）
   const post = guard('technician.dispatch', 'frontdesk.operate');
@@ -1267,6 +1273,7 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
   // 退房、换房（店主 2026-12-16，docs/CRM_ROOM_FLOW.md 第 60 节）、撤房、并房、拆并（同日「关于房间的行为都要拥有这些操作权限」，第 61 节）：
   // 有钟房派钟的照旧；没有的（康美部）靠「房间调度」（room.dispatch）
   const turnover = guardAny('technician.dispatch', 'room.dispatch');
+  const roomAction = roomSessionGuard(deps);
   // 改房态（待清、清洁完成、查房完成、维修、恢复）：客房打扫、维修，或房间调度（康美部，第 61 节；客房不在这里改）
   const housekeep = guardAny('room.housekeep', 'room.dispatch');
   const board = (req: { actor: Actor }) => roomCenterBoard(deps, req.actor);
@@ -1276,6 +1283,7 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
     return id;
   };
 
+  registerRoomSessionRoutes(app, deps, roomAction, board);
   app.get('/api/room-center', { preHandler: boardRead }, async (req) => board(req));
   // 康美部的账户（FT-13）只看房态与手牌号：房间历史、结账预览、手牌上的客人（都带项目、技师、金额）一律不给
   const notStatusOnly = async (req: { actor: Actor }) => {
@@ -1296,12 +1304,12 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
     return isRoomStatusOnly(req.actor) || !can(req.actor, 'technician.dispatch') ? arrangeOnlyGuest(g) : g;
   });
   // 福田店批次 4：同一工位加项目（FT-14）、零售与杂项（FT-17）、虫洞下单与离开（FT-18）
-  app.post('/api/room-center/rooms/:id/add-item', { preHandler: post }, async (req) => {
+  app.post('/api/room-center/rooms/:id/add-item', { preHandler: roomAction }, async (req) => {
     await addRoomItem(deps, await space(req), req.body, ctxOf(req));
     return board(req);
   });
   // 8.3.57 FL3（房2）排队的钟：排进去、退掉、现在就派
-  registerQueueRoutes(app, deps, { post, board, space });
+  registerQueueRoutes(app, deps, { post, roomAction, board, space });
   registerRoomWaitRoutes(app, deps, { post, board });
   // 房态功能优化（店主 2026-12-11）：客人提醒（需求 2）、提成人 / 扩钟人（需求 3）、待清指排（需求 7）；记录查询（需求 9）在 app.ts 里挂（room-records.ts 引这个文件的 eventText）
   registerReminderRoutes(app, deps, { board, space });
@@ -1358,7 +1366,7 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
     await handleTagAlert(deps, parse(idParam, req.params).id, req.body, ctxOf(req));
     return board(req);
   });
-  app.post('/api/room-center/rooms/:id/extend', { preHandler: post }, async (req) => {
+  app.post('/api/room-center/rooms/:id/extend', { preHandler: roomAction }, async (req) => {
     await extendRoom(deps, await space(req), req.body, ctxOf(req));
     return board(req);
   });
@@ -1418,7 +1426,7 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
     await revokeRoom(deps, await space(req), req.body, ctxOf(req));
     return board(req);
   });
-  app.post('/api/room-center/rooms/:id/swap-tech', { preHandler: post }, async (req) => {
+  app.post('/api/room-center/rooms/:id/swap-tech', { preHandler: roomAction }, async (req) => {
     await swapTechnician(deps, await space(req), req.body, ctxOf(req));
     return board(req);
   });

@@ -187,7 +187,7 @@ test('岗位职权数据（P04）', async ({ step }) => {
     ).toEqual(['gmo', 'vip.lead', 'vip.staff']);
     // 979：「项目安排」「看平面图」只给这三个岗位（别的部门有钟房派钟 + 前台操作的本来就能用项目安排，不靠它）
     // 762：「房间调度：退房、换房」也只给这三个岗位（有钟房派钟的岗位本来就能退房、换房）
-    for (const perm of ['room.arrange', 'room.map', 'room.dispatch']) {
+    for (const perm of ['room.arrange', 'room.map', 'room.dispatch', 'room.session']) {
       expect(
         rows
           .filter((r) => r.permission === perm)
