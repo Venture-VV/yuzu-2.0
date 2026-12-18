@@ -371,8 +371,8 @@ export function cashierDeskCommands({
         ...(md ? [{ label: `会员折扣 · ${md.name}`, sub: `省 ${formatYuan(md.amount)}，收款时自动带上${md.memberName ? `（${md.memberName}）` : ''}`, value: 'md' }] : []),
         ...list.map((c) => ({
           label: `券 · ${c.templateName}${c.gift ? '（签赠）' : ''}`,
-          // 签赠券写上来历（渠道、谁发的、谁授权、事由），同旧版权益里那一行
-          sub: `${c.usable ? `能抵 ${formatYuan(c.amount)} · ${c.validTo} 到期${c.memberName ? ` · ${c.memberName}` : ''}` : `现在不能用：${c.reason ?? '不符合使用条件'}`}${c.gift ? ` · ${giftOriginText(c.gift)}` : ''}`,
+          // 签赠券写上来历（渠道、谁发的、谁授权、事由），同旧版权益里那一行；认客房房费的券在一步退房时写「先到前台退房」（stayHint，同收款明细）
+          sub: `${c.usable ? `能抵 ${formatYuan(c.amount)} · ${c.validTo} 到期${c.memberName ? ` · ${c.memberName}` : ''}` : `现在不能用：${c.reason ?? '不符合使用条件'}`}${c.gift ? ` · ${giftOriginText(c.gift)}` : ''}${c.stayHint ? ` · ${c.stayHint}` : ''}`,
           value: `c:${c.code}`,
         })),
         ...cards.map((c) => ({
