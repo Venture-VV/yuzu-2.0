@@ -608,7 +608,6 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         setJoinRoom(r.key);
         return no(`给 ${roomName(r)} 的客人安排康美项目`, '刷客人的手牌或输牌号，再输项目首字母');
       }
-      // 空着的就是指定这间安排；店主 2026-12-18（第 70 节）：维修的不参与自动派房，手动指定照常派
       if (canHostByHand(r)) return (setJoinRoom(r.key), no(`给 ${roomName(r)} 安排项目${r.status === 'maintenance' ? '（维修中，手动派）' : ''}`, '刷手牌或输牌号，再输项目首字母'));
       // CRM 房态 P01 需求 3：按核定人数拦（后台能关，服务端登记时同样拦）
       const left = seatsLeft(r);
@@ -885,15 +884,16 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     if (sel.hotel) return hotel.checkIn(sel, forBooking);
     if (opensLikeTable(sel)) return leisure.openHere(sel);
     if (sel.kind === 'party' && sel.spaceId !== null) return hotel.openUsage(sel);
+    if (ops.openRoomHere(sel)) return ops.openRoom(sel);
     no(`${roomName(sel)}空着`, canHost(sel) ? '刷手牌开始安排，会优先排到这间' : !isServiceRoom(sel) ? noHostText(sel) : undefined);
   };
-  /** 回车动作对应的右栏主按钮（iPad / 触屏无回车键）：清洁/查房/恢复使用、按人按小时加人移出、整间候排排技师 */
+  /** 回车动作对应的右栏主按钮（iPad / 触屏无回车键）：清洁/查房/恢复使用、按人按小时加人移出、整间候排排技师、能只开房的空房开房（第 69 节） */
   const mainName = (r: Room): string | null => {
     const main = { dirty: '清洁完成', inspect: '查房完成', maintenance: '恢复使用', blocked: '取消占用' } as Partial<Record<Room['status'], string>>;
     if (main[r.status]) return keeps(r) ? main[r.status]! : null;
     if (r.status === 'in_use' && r.usage?.people && can('room.operate')) return '加人 / 移出';
     const aw = r.status === 'in_use' ? awaitingOf(r) : [];
-    return aw.length && aw.length === r.guests.length && dispatcher ? '排技师' : null;
+    return aw.length && aw.length === r.guests.length && dispatcher ? '排技师' : ops.openRoomHere(r) ? keyed('开房（回车）', '开房') : null;
   };
   const enter = async () => {
     if (kit.ask) return kit.enter();

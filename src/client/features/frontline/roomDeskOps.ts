@@ -64,6 +64,7 @@ import {
   KEEP_ROOMS_WHY,
   minutesSince,
   openSessionsOf,
+  opensRoomOnly,
   partyNotOpen,
   partyOpen,
   priceFor,
@@ -1421,6 +1422,9 @@ export function useRoomOps(c: RoomOpsCtx) {
     changeState,
     guestMenu,
     join,
+    /** 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 69 节）：能只开房的空房、有开房权限的，右栏主按钮「开房」、选中回车都是只开房（跟客房入住一样） */
+    openRoomHere: (r: Room) => canTurnover && opensRoomOnly(r),
+    openRoom: (r: Room) => openOnly(r, false),
     revokeLeft,
     canRevoke,
     records,

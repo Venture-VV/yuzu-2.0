@@ -29,9 +29,10 @@ import { parsePriceCatalog, PriceFileError } from './parse';
 import { priceSheet, priceSheets } from './sheet-io';
 import { activePriceCatalog, entriesOf, priceCatalogOverview, priceCatalogSet, rowOf } from './read';
 import { backfillStoreLinkedCodes, storeLinkedRows } from './store-linked';
+import { alignPriceItemCategories } from './materialize';
 import type { Db, Tx } from '../../db';
 // 商品库（modules/product-library）读门票、餐段连同它们的门店编码用 storeLinkedRows
-export { activePriceCatalog, backfillPriceItemCodes, backfillStoreLinkedCodes, storeLinkedRows };
+export { activePriceCatalog, alignPriceItemCategories, backfillPriceItemCodes, backfillStoreLinkedCodes, storeLinkedRows };
 
 const FileFields = z.object({
   fileName: z.string().trim().min(1, '缺少文件名').max(120, '文件名太长'),
