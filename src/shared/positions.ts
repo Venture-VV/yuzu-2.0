@@ -485,8 +485,10 @@ const BASE_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>, readonly P
     'technician.voidLate',
     'technician.phone',
     'costcard.ent',
+    // 店主 2026-12-18（RF135「只给娱乐部」，docs/CRM_ROOM_FLOW.md 第 71 节）：娱乐部自己开轰趴房、棋牌房这些开单即占用的房（迁移 1024）
+    'room.operate',
   ],
-  'ent.staff': [...AREA_OP, 'room.housekeep', 'technician.dispatch', 'technician.announce', 'technician.board', 'costcard.ent'],
+  'ent.staff': [...AREA_OP, 'room.housekeep', 'room.operate', 'technician.dispatch', 'technician.announce', 'technician.board', 'costcard.ent'],
   'dining.lead': [
     ...BASE_OWN,
     ...LEAD_COMMON,

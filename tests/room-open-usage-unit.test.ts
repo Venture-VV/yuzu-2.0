@@ -6,11 +6,13 @@
 //   · 轰趴房默认能点餐饮（defaultOrderSwitches），房型、单间设过的照设的；
 //   · 空着的房说一句能做什么：开单计时的说「回车开房」；业态像棋牌、轰趴却没加进开单即占用的，说去「房间 → 规则」加（cannotOpenText）。
 // 服务端开单计时、轰趴房开了才能登记项目、点单挂开房的手牌照旧，见 tests/party-room-items.test.ts。
+//   · 谁能开（RF135，店主 2026-12-18「只给娱乐部」）：娱乐部负责人、员工的默认岗位有「客房入住、退房」，康美部没有（已有库见迁移 1024，tests/upgrade-ent-room-operate.test.ts）。
 
 import { expect } from 'vitest';
 import { test } from './steps';
 import type { RoomCard } from '../src/shared/room-center';
 import { defaultOrderSwitches, effectiveOrderSwitches } from '../src/shared/room-orders';
+import { POSITION_DEFAULTS } from '../src/shared/positions';
 import { cannotOpenText, opensUsageRoom, partyLeadActs, projectRoomActions, stateHintOf } from '../src/client/features/frontline/roomDeskModel';
 
 type Opts = { status?: RoomCard['status']; spaceId?: number | null; department?: RoomCard['department']; wormhole?: boolean; open?: boolean; statusOnly?: boolean };
@@ -117,5 +119,12 @@ test('空着的房说一句能做什么（stateHintOf、cannotOpenText）', asyn
   await step('别的认不出的照旧说去「房间 → 价格表」改业态（第 69 节）', () => {
     expect(cannotOpenText('足浴包房')).toBe('开不了房：业态「足浴包房」不是技师服务类、也不在开单即占用里，请店长在后台「房间 → 价格表」改这一组的业态');
     expect(cannotOpenText('泰式房')).toContain('「房间 → 价格表」改这一组的业态');
+  });
+});
+
+test('谁能开开单即占用的房（RF135，店主 2026-12-18「只给娱乐部」）', async ({ step }) => {
+  await step('娱乐部负责人、员工默认有「客房入住、退房」，休闲娱乐的轰趴房自己开；康美部照旧没有（棋牌房由店长、前厅开）', () => {
+    for (const key of ['ent.lead', 'ent.staff'] as const) expect(POSITION_DEFAULTS[key], key).toContain('room.operate');
+    for (const key of ['kangmei.lead', 'kangmei.staff'] as const) expect(POSITION_DEFAULTS[key], key).not.toContain('room.operate');
   });
 });

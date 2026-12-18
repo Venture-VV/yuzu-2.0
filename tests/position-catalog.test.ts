@@ -180,6 +180,9 @@ test('岗位职权数据（P04）', async ({ step }) => {
         'gmo',
         'kangmei.lead',
         'kangmei.staff',
+        // 1024（店主 2026-12-18 RF135）：娱乐部开开单即占用的房，「客房入住、退房」给娱乐部负责人与员工
+        'ent.lead',
+        'ent.staff',
       ].map((k) => ['suggestions', k]),
     );
     // 968：差评公示管理默认收敛为总经办、大客户部负责人与员工（店主/超级管理员全权不列在 position_suggestions）
