@@ -179,7 +179,7 @@ export const isPartyHost = (r: Pick<RoomCard, 'spaceId' | 'kind' | 'businessType
 export const partyOpen = (r: Pick<RoomCard, 'spaceId' | 'kind' | 'businessType' | 'usage' | 'usageOpen'> & { wormhole?: unknown }) => isPartyHost(r) && (!!r.usage || r.usageOpen);
 /** 轰趴房还没开单计时的那一句（与服务端 PARTY_NOT_OPEN 同一句） */
 export const partyNotOpen = (r: Pick<RoomCard, 'code' | 'name'>) => partyNotOpenText(roomName(r));
-/** 轰趴房上照旧不用的康美键：换房（只在技师房之间换，服务端 MOVE_NOT_SERVICE）、补单（服务端拒绝，到发卡台补录） */
+/** 轰趴房上照旧不用的康美键：换房（只在技师房、休息大厅的床位之间换，服务端 MOVE_NOT_SERVICE）、补单（服务端拒绝，到发卡台补录） */
 const PARTY_OFF_KEYS: ReadonlySet<string> = new Set(['F7', 'bd']);
 /** 这间不安排技师、这个键是康美养生那一套（客房另有 hotelBlocks）；轰趴房只不列换房、补单 */
 export const noHostBlocks = (r: RoomCard, key: string) => r.kind !== 'hotel' && TECH_ONLY_KEYS.has(key) && (isPartyHost(r) ? PARTY_OFF_KEYS.has(key) : !isServiceRoom(r));
@@ -512,7 +512,7 @@ export function projectRoomActions(sel: RoomCard, roomActions: boolean, canArran
       on: sel.status === 'in_use' && (!!sel.usage || !!sel.hotel?.stay || !!sel.wormhole?.stay || (isServiceRoom(sel) && openSessionsOf(sel).length === 0)),
       why: '房里的项目都下钟了才能退房；没上钟、不做了的点那一单下面的「退项目」',
     },
-    { key: 'F7', name: '换房', on: sel.status === 'in_use' && isServiceRoom(sel), why: '有客人的技师房才能换房' },
+    { key: 'F7', name: '换房', on: sel.status === 'in_use' && isServiceRoom(sel), why: '有客人的技师房或休息大厅床位才能换房' },
     isPartyHost(sel)
       ? { key: 'F8', name: '安排康美项目', on: partyOpen(sel) && canArrange, why: '轰趴房开单计时（登记开房的手牌）以后才能安排；要「钟房派钟」或「项目安排」权限' }
       : sel.kind === 'hall'
