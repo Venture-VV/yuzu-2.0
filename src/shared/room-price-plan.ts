@@ -353,6 +353,7 @@ function massageQuote(plan: RoomPricePlan, t: Extract<RoomPriceTimeline, { mode:
 /**
  * 计费的几段按小时收、过 0 点封顶：门店时区里某天 0:00–12:00 有计费的，这一晚从上一刀（上一晚的 12:00，没有就是开始计费）
  * 收到这天 12:00，最多收过夜价（0 点前的也算在里面）；最后一晚 12:00 以后接着按小时。每一刀里的分钟合起来按整点算（整点后不加收）。
+ * 12:00 这一刀只在这一晚收了过夜价时才切（JG53，店主 2026-12-18，#812）：按小时没超过过夜价的不切，跟后面的时间连着取整。
  */
 function massageBillLines(plan: RoomPricePlan, billable: readonly { startMs: number; endMs: number }[], clock: PlanClock): PlanLine[] {
   const segs = billable.filter((s) => s.endMs > s.startMs);
@@ -372,27 +373,29 @@ function massageBillLines(plan: RoomPricePlan, billable: readonly { startMs: num
   }
   const lines: PlanLine[] = [];
   let from = first;
-  const piece = (to: number, night: boolean) => {
+  /** 从上一刀算到 to：这一晚（night）按小时超过过夜价的写过夜、返回 true；别的只在 commit（最后一段）时照按小时写 */
+  const piece = (to: number, night: boolean, commit: boolean): boolean => {
     const ms = segs.reduce((sum, s) => sum + Math.max(0, Math.min(s.endMs, to) - Math.max(s.startMs, from)), 0);
     const minutes = Math.floor(ms / MINUTE_MS);
     const h = billedHours(minutes, grace);
     const hourly = h * hour;
+    const capped = night && hourly > plan.overnightPrice!;
+    if (!capped && !commit) return false;
     // 一刀里实际计费的头尾（中间又上钟停过的照样从头写到尾）
     const a = Math.max(from, segs.find((s) => s.endMs > from)!.startMs);
     const b = Math.min(to, [...segs].reverse().find((s) => s.startMs < to)!.endMs);
-    if (night && hourly > plan.overnightPrice!) {
+    if (capped) {
       lines.push(line('night', `${span(a, b, tz)} 过夜 ${yuan(plan.overnightPrice!)}（按小时 ${yuan(hourly)}）`, plan.overnightPrice!, 1, a, b));
     } else if (h > 0) {
       lines.push(line('hourly', `${span(a, b, tz)} ${h} 小时 ${yuan(hourly)}`, hourly, h, a, b));
     } else if (minutes > 0) {
       lines.push(line('hourly', `${span(a, b, tz)} ${minutes} 分钟，整点后 ${grace} 分钟内不加收`, 0, 0, a, b));
     }
+    return capped;
   };
-  for (const noon of cuts) {
-    piece(noon, true);
-    from = noon;
-  }
-  if (last > from) piece(last, false);
+  // 收了过夜价的这一晚才在 12:00 切开；没超过的不切，连着算进后面（JG53）
+  for (const noon of cuts) if (piece(noon, true, false)) from = noon;
+  if (last > from) piece(last, false, true);
   return lines;
 }
 
@@ -435,6 +438,7 @@ function hourlyQuote(plan: RoomPricePlan, startMs: number, endMs: number, clock:
   if (!isSet(plan.overnightPrice)) return quoteOf(hourlyLines(plan, minutesBetween(startMs, endMs), true));
   // 写了纯数字过夜价的（JG26、JG28 第 1 条，待确认）：照按摩后计时的过 0 点（第 4.1 节第 5 条）——门店时区里某天 0:00–12:00 有计费的，
   // 这一晚从上一刀（上一晚的 12:00，没有就是开房）收到这天 12:00，最多收过夜价（0 点前的、起开都算在里面）；最后一晚 12:00 以后接着按小时、不再起开
+  // 12:00 这一刀只在这一晚收了过夜价时才切，没超过的连着按小时（JG53）
   const tz = clock.timeZone;
   const noons: number[] = [];
   for (let d = calendarDateOf(startMs, tz); ; d = plusDays(d, 1)) {
@@ -446,27 +450,27 @@ function hourlyQuote(plan: RoomPricePlan, startMs: number, endMs: number, clock:
   if (!noons.length) return quoteOf(hourlyLines(plan, minutesBetween(startMs, endMs), true));
   const lines: PlanLine[] = [];
   let from = startMs;
-  const piece = (to: number, night: boolean) => {
+  /** 从上一刀算到 to：这一晚（night）按小时（含起开）超过过夜价的写过夜、返回 true；别的只在 commit（最后一段）时照按小时写 */
+  const piece = (to: number, night: boolean, commit: boolean): boolean => {
     const part = hourlyLines(plan, minutesBetween(from, to), from === startMs);
     const sum = part.reduce((s, l) => s + l.amount, 0);
-    if (night && sum > plan.overnightPrice!) {
+    const capped = night && sum > plan.overnightPrice!;
+    if (capped) {
       lines.push(line('night', `${span(from, to, tz)} 过夜 ${yuan(plan.overnightPrice!)}（按小时 ${yuan(sum)}）`, plan.overnightPrice!, 1, from, to));
-    } else {
+    } else if (commit) {
       // 头一条写上这一刀从几点到几点
       for (const [i, l] of part.entries()) lines.push({ ...l, text: i === 0 ? `${span(from, to, tz)} ${l.text}` : l.text, fromMs: from, toMs: to });
     }
+    return capped;
   };
+  // 收了过夜价的这一晚才在 12:00 切开；没超过的不切，连着算进后面、起开照旧只收一次（JG53，店主 2026-12-18，#812）
   for (const noon of noons) {
-    if (noon >= endMs) {
-      // 还没到这一晚的 12:00：这一晚到现在为止最多收过夜价
-      piece(endMs, true);
-      from = endMs;
-      break;
-    }
-    piece(noon, true);
-    from = noon;
+    // 还没到这一晚的 12:00：这一晚到现在为止最多收过夜价
+    const to = Math.min(noon, endMs);
+    if (piece(to, true, false)) from = to;
+    if (noon >= endMs) break;
   }
-  if (endMs > from) piece(endMs, false);
+  if (endMs > from) piece(endMs, false, true);
   return quoteOf(lines, { untilMs: noons.find((n) => n >= endMs) ?? null });
 }
 
