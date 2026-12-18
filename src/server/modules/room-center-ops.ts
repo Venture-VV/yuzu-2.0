@@ -1040,20 +1040,25 @@ export async function checkoutRoom(deps: Deps, spaceId: number, raw: unknown, ct
     const x = roomOf(await openRooms(tx, today, [spaceId]), spaceId);
     assertRoomVersion(x.version, input.expectedVersion, x.label);
     if (x.kind === 'hotel') throw unprocessable('ROOM_NOT_SERVICE', HOTEL_ELSEWHERE);
-    // 来访（id 升序）→ 账单（记房费的那一张）→ 登记单（id 升序）：与撤房、收银台结账同一个顺序（店主 2026-12-11 追加第 2 条起退房要记房费，先锁来访与账单）
+    // 来访（id 升序）→ 账单（id 升序）→ 登记单（id 升序）：与撤房、收银台结账同一个顺序（店主 2026-12-11 追加第 2 条起退房要记房费，先锁来访与账单）。
+    // 房里几位的账单都锁上：房费记给谁要等登记单锁住以后才定（#435），定下来的那位的账单已经在锁里，不在登记单之后再锁账单
     const visits = await lockVisits(
       tx,
       x.room.guests.filter((g) => g.registration).map((g) => Number(g.visit.id)),
     );
-    // 房费（店主 2026-12-11 追加第 2、3 条，改了福田店 2026-11-26「只在收银台收」）：房间结束就按规则结——有房费的要经办人看过金额，
-    // 记进先登记的那位客人的消费（收银台结账时不再收）；超过规定时间的提示超了多少。没带、对不上的不许直接退
-    const rules = await loadRoomCenterRules(tx);
-    const fee = x.kind === 'service' ? await quoteRoomFee(tx, x.room, at, rules) : null;
-    const payer = fee && fee.amount > 0 ? visits.get(fee.visitId) : undefined;
-    if (payer) await tx`SELECT id FROM bills WHERE id = ${payer.billId} FOR UPDATE`;
+    const billIds = [...new Set([...visits.values()].map((v) => Number(v.billId)))].sort((a, b) => a - b);
+    if (billIds.length) await tx`SELECT id FROM bills WHERE id IN ${tx(billIds)} ORDER BY id FOR UPDATE`;
     // 登记单按 id 升序锁（与结账时结束登记单同一个顺序）；锁住以后以它为准
     const regs = await tx<{ id: number }[]>`SELECT id FROM room_registrations WHERE space_id = ${spaceId} AND status = 'open' ORDER BY id FOR UPDATE`;
-    const guests = checkoutGuests(x.room).filter((g) => regs.some((r) => Number(r.id) === g.registrationId));
+    const open = new Set(regs.map((r) => Number(r.id)));
+    const guests = checkoutGuests(x.room).filter((g) => open.has(g.registrationId));
+    // 房费（店主 2026-12-11 追加第 2、3 条，改了福田店 2026-11-26「只在收银台收」）：房间结束就按规则结——有房费的要经办人看过金额，
+    // 记进先登记的那位客人的消费（收银台结账时不再收）；超过规定时间的提示超了多少。没带、对不上的不许直接退。
+    // 登记单锁住以后只按还开着的那几张算（#435）：先登记的那位刚好在收银台结账走了（收银台不锁房态行，房间是锁之前读的），
+    // 这一段他已经收过的扣掉、补差记给留下的人里先登记的那位——原来按锁之前的房间定付款人，记给已经走了的那位，等于这次补差没记
+    const rules = await loadRoomCenterRules(tx);
+    const stillOpen = { ...x.room, guests: x.room.guests.filter((g) => !g.registration || open.has(Number(g.registration.id))) };
+    const fee = x.kind === 'service' ? await quoteRoomFee(tx, stillOpen, at, rules) : null;
     if (guests.length === 0) {
       throw conflict(
         'NO_REGISTRATION',
