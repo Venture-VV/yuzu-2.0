@@ -172,7 +172,7 @@ async function computePreview(deps: Deps, db: Db, f: { fileName: string; csv?: s
   const restored = d.newRooms.filter((r) => state.spaces.has(r.code)).map((r) => r.code);
   const fresh = d.newRooms.filter((r) => !state.spaces.has(r.code));
   // 补人数（店主 2026-12-18，RF37，#426）：台账里已有、几人间空着的房照表里这一行的「可入住人数」补上；已经设了的不改，这一行没写人数的不补
-  const filledCapacity: RoomPriceImportPreview['filledCapacity'] = [];
+  let filledCapacity: RoomPriceImportPreview['filledCapacity'] = [];
   const filled = new Set<string>();
   for (const g of parsed.groups)
     for (const r of g.rows) {
@@ -239,6 +239,9 @@ async function computePreview(deps: Deps, db: Db, f: { fileName: string; csv?: s
     }
     settingsPlan = await planRoomSettings(db, settings, { table: state.table, main, renamed, fresh, canRules });
     blocked.push(...settingsPlan.blocked);
+    // 第二张表写到的房，几人间照第二张表写（空着 = 跟这一行），补人数里不再列，免得一间房两处说法
+    const bySheet = new Set(settingsPlan.writes.map((w) => w.code));
+    filledCapacity = filledCapacity.filter((c) => !bySheet.has(c.code));
   }
   const preview: Omit<RoomPriceImportPreview, 'digest'> = {
     fileName: f.fileName,
