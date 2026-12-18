@@ -289,6 +289,8 @@ export function IssueDeskPage() {
   const countFor = (s: Sex) => typedCount(s);
   // 敲满三位、或者以字母开头（A8001、V12 这种带字母的牌号）就当牌号
   const codeMode = buf[focus].length >= 3 || /^[A-Za-z]/.test(buf[focus]);
+  /** 这一格写的是手动进单的张数（敲牌号、点牌进单以后页面自己写的人数）：再敲字母是下一张牌号（#820） */
+  const shownManualCount = (s: Sex) => manual[s].length > 0 && buf[s] === String(manual[s].length);
   // 只跟着两格的人数重算（敲牌号、读卡器打进来的字不改人数，不用每个字都重新分一遍牌）
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const plan = useMemo(() => planTags(tags, areas, countFor, pref, manual), [tags, areas, countFor('male'), countFor('female'), pref, manual]);
@@ -992,8 +994,10 @@ export function IssueDeskPage() {
       if (/^[0-9]$/.test(e.key)) {
         e.preventDefault();
         type(e.key);
-      } else if (/^[a-zA-Z]$/.test(e.key) && (codeMode || buf[focus] === '')) {
+      } else if (/^[a-zA-Z]$/.test(e.key) && (codeMode || buf[focus] === '' || shownManualCount(focus))) {
         e.preventDefault();
+        // 格子里是进单以后写的人数：先清掉再收，字母开头的当成新的牌号（原来字母被丢、数字接在人数后面，#820）；进单的牌不动，人数照张数算
+        if (!codeMode) setBuf((b) => ({ ...b, [focus]: '' }));
         type(e.key.toUpperCase());
       } else if (e.key === 'Backspace') {
         e.preventDefault();
