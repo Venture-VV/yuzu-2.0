@@ -223,7 +223,7 @@ async function clearCatalogCategory(tx: Tx, itemId: number) {
   // 收银项目上的分类是本店（编号 1）价目表写的：第二家店取消对接不动它（同 materializeCatalog）
   if (currentStoreId() !== DEFAULT_STORE_ID) return;
   await tx`
-    UPDATE service_items SET catalog_key = NULL, catalog_category_code = NULL, catalog_category_name = NULL, catalog_group = NULL, catalog_sort = NULL, catalog_code = NULL, updated_at = clock_timestamp()
+    UPDATE service_items SET catalog_key = NULL, massage_room_types=NULL, catalog_category_code = NULL, catalog_category_name = NULL, catalog_group = NULL, catalog_sort = NULL, catalog_code = NULL, updated_at = clock_timestamp()
     WHERE id = ${itemId} AND NOT catalog_managed`;
 }
 

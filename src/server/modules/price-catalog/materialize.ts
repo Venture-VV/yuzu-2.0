@@ -110,7 +110,7 @@ export async function materializeCatalog(tx: Tx, entries: PriceCatalogEntry[], o
     if (itemId !== undefined) {
       // 已对接：补分类；价目表新建的还跟着改名称、时长、停用
       await tx`
-        UPDATE service_items SET catalog_key = ${key}, catalog_category_code = ${c.code}, catalog_category_name = ${c.name}, catalog_group = ${c.group}, catalog_sort = ${c.sort},
+        UPDATE service_items SET catalog_key = ${key}, massage_room_types = ${e.massageRoomTypes ?? null}::text[], catalog_category_code = ${c.code}, catalog_category_name = ${c.name}, catalog_group = ${c.group}, catalog_sort = ${c.sort},
           catalog_code = ${e.code || null}, updated_at = clock_timestamp()
         WHERE id = ${itemId}`;
       await tx`
@@ -129,7 +129,7 @@ export async function materializeCatalog(tx: Tx, entries: PriceCatalogEntry[], o
     if (id === null && same?.length === 1 && !usedItems.has(same[0]!) && entriesByName.get(nameKey(e.name)) === 1) {
       id = same[0]!;
       await tx`
-        UPDATE service_items SET catalog_key = ${key}, catalog_category_code = ${c.code}, catalog_category_name = ${c.name}, catalog_group = ${c.group}, catalog_sort = ${c.sort},
+        UPDATE service_items SET catalog_key = ${key}, massage_room_types = ${e.massageRoomTypes ?? null}::text[], catalog_category_code = ${c.code}, catalog_category_name = ${c.name}, catalog_group = ${c.group}, catalog_sort = ${c.sort},
           catalog_code = ${e.code || null}, updated_at = clock_timestamp()
         WHERE id = ${id}`;
       await fit(id, e);
@@ -146,6 +146,7 @@ export async function materializeCatalog(tx: Tx, entries: PriceCatalogEntry[], o
           gender: genderOf(e),
           technician_required: e.sheet === 'massage',
           catalog_key: key,
+          massage_room_types: e.massageRoomTypes ?? null,
           catalog_managed: true,
           catalog_category_code: c.code,
           catalog_category_name: c.name,

@@ -44,6 +44,7 @@ import { ARRANGE_BATCH_URL, autoTypeChoices, autoTypeScope, isMultiRoom, joinTex
 import { bindNightSlips } from './NightSlip';
 import type { useAsk } from './deskKit';
 import { START_AGO_CHOICES, startModeOf, startProblem, startText, startedAtOf } from './roomDeskMerge';
+import { oneSeat, singleFallback } from './roomRandom';
 import { bookingClash, capacityText, fitsParty, nextStep, notIdleText, ORDER_STEP_LABELS, prevStep, rankReason, rankRooms, stepNow, type OrderStep } from './roomDeskCrm';
 import {
   askNote,
@@ -101,6 +102,7 @@ export type Order = {
   autoRoom: boolean;
   /** 自动排房排进哪几类房（店主 2026-12-12，选房弹窗里勾的）：null 是没动过、按项目勾；换了项目回到按项目 */
   autoTypes: AutoTypes;
+  roomSeed?: number;
   /** 店主 2026-12-16：关联的技师预约（一键套用或 ?booking= 带入；派钟时透传 bookingId 核销到店并按规则记扩钟） */
   booking: RoomGuestBooking | null;
 };
@@ -125,6 +127,7 @@ export const newOrder = (guest: RoomGuestLookup, roomKey: string | null = null, 
   vip: false,
   autoRoom: false,
   autoTypes: null,
+  roomSeed: Math.random(),
   booking: null,
 });
 
@@ -278,31 +281,24 @@ export function useArrange(c: ArrangeCtx) {
     const excluded = new Set(c.board?.autoExcluded ?? []);
     const usable = (r: Room) =>
       canHost(r) && r.department !== 'leisure' && !(r.spaceId !== null && excluded.has(r.spaceId)) && !bookingClash(r, nowMs, minutes) && fitsItem(it, r) && (!heldFor(waits, r) || mine(r));
-    const how = { check: capacityCheck, held: mine, prefer: sel?.key ?? null };
     // 店主 2026-12-12：只在勾的房型里挑（没动过勾选的按项目对得上的房型；对不上不限）
     const choices = autoTypeChoices(rooms, c.board?.categories ?? [], excluded);
     const scope = autoTypeScope(cur.autoTypes, it, choices, rooms);
     const typed = (r: Room) => !scope || scope.keys.has(r.categoryKey);
     // 勾了几类、项目只对得上其中一部分：对得上的那几类先推荐（留给这位的照旧排第一），再是勾的别的类
     const firstly = (r: Room) => !scope?.prefer || scope.prefer.has(r.categoryKey) || mine(r);
+    const how = { check: capacityCheck, held: mine, prefer: sel?.key ?? null, preferred: firstly, seed: cur.roomSeed };
     return {
       it,
       minutes,
       nowMs,
       how,
       scope,
-      list: [
-        ...rankRooms(
-          rooms.filter((r) => usable(r) && typed(r) && firstly(r)),
-          party,
-          how,
-        ),
-        ...rankRooms(
-          rooms.filter((r) => usable(r) && typed(r) && !firstly(r)),
-          party,
-          how,
-        ),
-      ],
+      list: rankRooms(
+        rooms.filter((r) => usable(r) && typed(r)),
+        party,
+        how,
+      ),
       any: rooms.some((r) => usable(r) && typed(r)),
       /** 勾的房型以外、放得下的空房：勾的那几类没有时列给人选（不先填、不记自动排房） */
       others: scope
@@ -325,13 +321,17 @@ export function useArrange(c: ArrangeCtx) {
     // 勾的房型（没动过按项目勾的）里没有：列别的房型的空房给人选，不先填、不算自动排房（店主 2026-12-12）
     const best = list[0] ?? null;
     const shown = best ? list : others;
+    const fallback = best && !oneSeat(best) ? singleFallback(best) : null;
     const v = await kit.askFor({
       title: best ? `选房间 · 自动排房${it ? ` · ${it.name}` : ''}${scope ? ` · ${scope.names}` : ''}` : `选房间 · ${scope?.names ?? ''}没有${any ? '还没满的' : ''}空房`,
-      prompt: best
-        ? `推荐 ${roomName(best)}（${rankReason(best, party, how)}），已填好，回车确认；换一间敲序号或房号`
-        : '下面是别的房型的空房：敲序号或房号选；要改自动排房的房型，点「房间」那一行的「点选」重新勾',
+      prompt:
+        fallback && best
+          ? `${fallback}，是否安排到 ${roomName(best)}？确认使用请选房号，返回可换房或等候`
+          : best
+            ? `推荐 ${roomName(best)}（${rankReason(best, party, how)}），已填好，回车确认；换一间敲序号或房号`
+            : '下面是别的房型的空房：敲序号或房号选；要改自动排房的房型，点「房间」那一行的「点选」重新勾',
       confirmDigit: true,
-      ...(best ? { initial: best.code } : {}),
+      ...(best && !fallback ? { initial: best.code } : {}),
       options: shown.slice(0, 9).map((r, i) => ({
         label: roomName(r),
         sub: [best && i === 0 ? `推荐：${rankReason(r, party, how)}` : '', r.businessType, capacityText(r) ?? '', ROOM_STATUS_LABELS[r.status]].filter(Boolean).join(' · '),
@@ -481,7 +481,11 @@ export function useArrange(c: ArrangeCtx) {
     const { it, how, scope, list, any, anyAll } = autoRooms(cur);
     const picks = roomChoices(cur);
     const best = list.map((r) => picks.find((p) => p.room.key === r.key)).find((p) => p?.ok && !p.join);
-    if (best) return { pick: best, reason: rankReason(best.room, party, how) };
+    if (best) {
+      const why = rankReason(best.room, party, how);
+      const fallback = !oneSeat(best.room) ? singleFallback(best.room) : scope?.confirm && !how.preferred(best.room) ? '不是首选房，请确认' : null;
+      return { pick: best, confirm: !!fallback, reason: fallback ? fallback + ' · ' + why : why };
+    }
     if (any) return { pick: null, reason: `暂无符合条件的空闲房：${scope ? `勾的房型（${scope.names}）里` : ''}空着的都已到核定人数；换一类房型，或等房里的客人退房` };
     if (scope && anyAll) return { pick: null, reason: `勾的房型（${scope.names}）没有${it ? `能做「${it.name}」的` : ''}空房：多勾几类再自动排房，或点下面别的房间` };
     return { pick: null, reason: it ? `没有能做「${it.name}」的空房：关了这个框按回车可以排队等房` : '现在没有空着的技师房、床位' };

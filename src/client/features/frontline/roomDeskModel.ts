@@ -207,9 +207,10 @@ export const HOTEL_KEYS_HINT = '客房能办：回车入住，F6 退房，F10 �
 /** 能安排项目、而且现在空着的（已预订的也能排，照柚子现在的规矩） */
 export const canHost = (r: RoomCard) => isServiceRoom(r) && (r.status === 'free' || r.status === 'booked');
 
-type FitRoom = Pick<RoomCard, 'spaceId' | 'categoryKey' | 'itemCategories'> & Partial<Pick<RoomCard, 'preferredCategories'>>;
+type FitRoom = Pick<RoomCard, 'spaceId' | 'categoryKey' | 'itemCategories'> & Partial<Pick<RoomCard, 'preferredCategories' | 'businessType'>>;
 const slotOf = (r: FitRoom & { spaceId: number }) => ({
   spaceId: r.spaceId,
+  businessType: r.businessType,
   categoryId: categoryIdOfKey(r.categoryKey),
   itemCategories: r.itemCategories ?? null,
   preferredCategories: r.preferredCategories ?? [],

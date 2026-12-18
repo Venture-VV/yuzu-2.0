@@ -779,6 +779,7 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '1012_usage_guest_charges.sql',
   '1013_usage_guest_charges_validate.sql',
   '1014_usage_fee_department.sql',
+  '1017_massage_room_types.sql',
 ];
 
 /** 从 first（含）起到最后一个迁移：升级用例从某个版本的库升级时应该应用的迁移 */

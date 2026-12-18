@@ -85,6 +85,7 @@ const EntryFields = z.object({
   windowStart: int,
   windowEnd: int,
   includesMeal: z.boolean().nullable().default(null),
+  massageRoomTypes: z.array(z.string().max(12)).min(1).max(6).nullable().optional(),
   venues: z
     .array(z.enum(['room', 'lobby', 'bath']))
     .max(3)
@@ -129,6 +130,7 @@ type Fields = z.infer<typeof EntryFields>;
 /** 只取条目的字段（输入里另带的原因、版本号、表、种类不混进来，比较「改没改」才准） */
 const fieldsOf = (f: Fields): Omit<PriceCatalogEntry, 'sheet' | 'kind' | 'active' | 'sourceRow' | 'sortOrder' | 'id' | 'version'> => {
   const picked = Object.fromEntries(Object.keys(EntryFields.shape).map((k) => [k, f[k as keyof Fields]])) as Fields;
+  if (picked.massageRoomTypes === undefined) delete picked.massageRoomTypes;
   return { ...picked, variants: f.variants.map((v) => ({ ...v, unit: v.unit ?? '' })) };
 };
 
