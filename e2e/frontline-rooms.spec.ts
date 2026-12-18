@@ -1865,7 +1865,7 @@ test.describe('前端线 · 房态（新版）· CRM 房态流程优化 P01（�
     }
   });
 
-  test('详情里每一单下面有换房、换技师、换项目（第二份文档需求 6）：换房直接只换这一位、钟不变；换技师、换项目打开原来的那一步；动作栏有 hx 换项目；过夜开关（需求 8）', async ({ page }, testInfo) => {
+  test('详情里每一单下面的换房、换技师、换项目（需求 6）与退项目（店主 12-18）；动作栏 hx；过夜开关（需求 8）', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== '门店电脑', '会登记、派钟、换房，只在门店电脑尺寸跑一次');
     const ids = await preparePair(page);
     const itemId = await ensureItem(page, ITEM);
@@ -1924,6 +1924,18 @@ test.describe('前端线 · 房态（新版）· CRM 房态流程优化 P01（�
       await expect(page.getByText(/已超过换技师时限，不能更换/).first()).toBeVisible();
       await expect(page.getByText(/门店规定上钟后 15 分钟内可换/).first()).toBeVisible();
       await page.unroute('**/api/room-center');
+      // 店主 2026-12-18（第 67 节，RF126）：派了没上钟、不做了的，那一单下面直接「退项目」（原来要回车选客人再选），没上钟的原因可以不写、回车就退。
+      // 上面换技师那一步回放的是假的看板，这里重开页面，按真的看板（甲那一单还没上钟）来退
+      await page.goto(NEW_URL);
+      await expect(page.getByTestId(`room-${PAIR[0]}`)).toBeVisible();
+      await typeEnter(page, PAIR[0]);
+      await page.getByTestId(`room-detail-void-${sa.id}`).click();
+      await expect(ask).toContainText(`退项目 · 手牌 ${a}`);
+      await expect(ask).toContainText('还没上钟');
+      await page.keyboard.press('Enter');
+      await expect(page.getByTestId('room-recent')).toContainText(`退了手牌 ${a} 的${ITEM.name}`);
+      await expect(page.getByTestId(`room-detail-void-${sa.id}`)).toHaveCount(0);
+      expect((await cardBySpace(page, ids[0]!)).guests.flatMap((g) => g.sessions.map((x) => x.id))).not.toContain(sa.id);
     } finally {
       for (const id of ids) await clearRoom(page, id);
       await releaseGuest(page, a);

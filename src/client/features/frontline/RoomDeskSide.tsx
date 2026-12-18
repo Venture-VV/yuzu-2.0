@@ -27,7 +27,7 @@ import { useRoomHistory } from './roomQueries';
 import { RoomCard } from './RoomCard';
 import { bookingFits, type ResumeAt } from './roomDeskMerge';
 import { capacityText } from './roomDeskCrm';
-import { DIRTY_LATE_MINUTES, awaitingOf, minutesSince, overdueOf, roomName, sessionText, sessionsOf, techLabel, type DeskKey, type GuestSession } from './roomDeskModel';
+import { DIRTY_LATE_MINUTES, awaitingOf, minutesSince, orderVoidTitle, overdueOf, roomName, sessionText, sessionsOf, techLabel, type DeskKey, type GuestSession } from './roomDeskModel';
 import { kindOf, kindPositionOf, queueKindsOf } from './clockDeskModel';
 
 const box = 'rounded-[14px] border border-line bg-card px-4 py-3';
@@ -225,8 +225,17 @@ export function RoomDetailBox({
   /**
    * 第二份文档需求 6（店主 2026-12-09）：每一单（还没做完的钟）下面直接有「换房、加钟、换技师、换项目」，不用先记 F7、F4、回车菜单；
    * 房内项目操作按 RF125 单独授权，换房仍要房间调度或钟房派钟。
+   * 店主 2026-12-18（`docs/CRM_ROOM_FLOW.md` 第 67 节，RF126）：派了没上钟的退房被拦、回车菜单里的「退项目」找不到，每一单下面再加「退项目」，
+   * 走回车菜单里同一个退项目（没上钟的取消派钟、原因可以不写；上了钟的写原因）。退项目照旧要「钟房派钟」和「前台挂账」（RF125 保留原权限），
+   * 少了的照样列出来，点了说明要哪两项；别人挂的、超过更正时限的由服务端拦（说法见 orderVoidTitle）
    */
-  orderActs?: { move: (x: GuestSession) => void; swap: (x: GuestSession) => void; change: (x: GuestSession) => void; extend: (x: GuestSession) => void };
+  orderActs?: {
+    move: (x: GuestSession) => void;
+    swap: (x: GuestSession) => void;
+    change: (x: GuestSession) => void;
+    extend: (x: GuestSession) => void;
+    voidItem: (x: GuestSession) => void;
+  };
   acts: { key: string; name: string; on: boolean; why?: string; run?: () => void }[];
   /**
    * 进化线 S2 第 2 条（待确认的默认做法，`docs/PENDING_DECISIONS.md`「进化线 S2」）：空闲客房的主操作做成一个大按钮，
@@ -376,6 +385,7 @@ export function RoomDetailBox({
                   <OrderAct label="加钟" title="给这位客人的原项目加钟" onClick={() => orderActs.extend({ g, s })} testId={`room-detail-extend-${s.id}`} />
                   <OrderAct label="换技师" title="查看能否换技师，换后回到已派" onClick={() => orderActs.swap({ g, s })} testId={`room-detail-swap-${s.id}`} />
                   <OrderAct label="换项目" title="换成别的项目，按新项目重算价格与时长" onClick={() => orderActs.change({ g, s })} testId={`room-detail-change-${s.id}`} />
+                  <OrderAct label="退项目" title={orderVoidTitle(s.status)} onClick={() => orderActs.voidItem({ g, s })} testId={`room-detail-void-${s.id}`} />
                 </span>
               )}
             </li>

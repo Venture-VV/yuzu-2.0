@@ -1408,7 +1408,13 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
                 onNightSlip={canSlip ? (g, photo) => addSlip(sel, g, photo) : undefined}
                 orderActs={
                   roomActions
-                    ? { move: (x) => void ops.move(sel, x.g), swap: (x) => void ops.swapTech(sel, x), change: (x) => void ops.changeItem(sel, x), extend: (x) => void ops.extend(sel, x) }
+                    ? {
+                        move: (x) => void ops.move(sel, x.g),
+                        swap: (x) => void ops.swapTech(sel, x),
+                        change: (x) => void ops.changeItem(sel, x),
+                        extend: (x) => void ops.extend(sel, x),
+                        voidItem: (x) => void ops.voidItem(sel, x),
+                      }
                     : undefined
                 }
               >
