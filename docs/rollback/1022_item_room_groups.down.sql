@@ -4,3 +4,4 @@
 ALTER TABLE service_items DROP CONSTRAINT IF EXISTS service_items_room_group_id_fkey;
 ALTER TABLE service_items DROP COLUMN IF EXISTS room_group_id;
 DROP TABLE IF EXISTS item_room_groups;
+DELETE FROM schema_migrations WHERE version = '1022_item_room_groups.sql';
