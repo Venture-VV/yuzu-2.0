@@ -784,6 +784,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '1017_massage_room_types.sql',
   '1018_pickup_calls.sql',
   '1019_kangmei_room_sessions.sql',
+  '1022_item_room_groups.sql',
+  '1023_item_room_groups_validate.sql',
 ];
 
 /** 从 first（含）起到最后一个迁移：升级用例从某个版本的库升级时应该应用的迁移 */
