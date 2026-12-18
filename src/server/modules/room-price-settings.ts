@@ -11,9 +11,23 @@
 //     不参加自动排房照 room-center-futian.ts saveAutoExcluded：房态规则（settings）里那份清单加上、去掉这几间。
 // 锁（docs/LOCKING.md「房间价格表」）：表里有不参加自动排房的，导入先取规则锁（lockSettings）再取台账锁——与休闲娱乐一键建同一个方向；
 //   空间行由导入按 id 升序锁住，这里只在锁里重读、写。
+// 店主 2026-12-18（JG55，截图：L101 这些床位表里有、系统读不出来；楼层应该跟区域配好）：
+//   · 房号照价格表的口径认：休息大厅设了床位号的按床位号（coalesce(bed_no, code)，与价格表、导出同一个），只认本店；
+//   · 楼层空着、只写了区域的，区域全店只有一个同名的就照它那一层（区域属于一层）；几层都有同名的要写楼层；
+//   · 这一张的问题带 sheet: 'settings'，行号是这一张的，不挂到第一张表同号的行上；有问题的行在导入框里改格子或选「这一行不导」。
 import { ORDER_SWITCHES, ORDER_SWITCH_LABELS, effectiveOrderSwitches, type OrderSwitch } from '@shared/room-orders';
 import { MAX_AUTO_EXCLUDED, normalizeRoomCenterRules, ROOM_CENTER_RULES_KEY } from '@shared/room-center-rules';
-import { MAX_ROOM_DISPLAY_NAME, NO_ZONE, ROOM_SETTINGS_COLUMNS, ROOM_SETTINGS_SHEET, type RoomPriceTableView, type RoomSettingChange } from '@shared/room-groups';
+import {
+  MAX_ROOM_DISPLAY_NAME,
+  NO_ZONE,
+  ROOM_SETTINGS_COLUMNS,
+  ROOM_SETTINGS_FIXABLE,
+  ROOM_SETTINGS_SHEET,
+  type RoomPriceTableView,
+  type RoomSettingChange,
+  type RoomSettingsFixColumn,
+  type RoomSettingsFixes,
+} from '@shared/room-groups';
 import type { Db, Tx } from '../db';
 import { writeAudit } from '../lib/audit';
 import type { OpContext } from '../lib/context';
@@ -30,16 +44,31 @@ export interface SettingsRow {
   cells: Record<Col, string>;
 }
 export interface SettingsSheet {
+  /** 要导的行（选了「这一行不导」的不在里面） */
   rows: SettingsRow[];
+  /** 文件里写了房号的每一行（套上框里改的）：skipped 为选了不导，fixed 为框里改过的列 */
+  all: (SettingsRow & { skipped: boolean; fixed: RoomSettingsFixColumn[] })[];
 }
+
+/** 导入框里对第二张表的处理（JG55）：改的格子、不导的行（都是这一张的行号） */
+export interface SettingsFix {
+  fixes: RoomSettingsFixes;
+  skip: readonly number[];
+}
+const NO_FIX: SettingsFix = { fixes: {}, skip: [] };
 
 const YES = '是';
 const NO = '否';
 const yesNo = (v: boolean) => (v ? YES : NO);
 
-/** 读第二张表；文件里没有这一张（或是 CSV）为 null */
-export function readRoomSettings(f: { csv?: string; xlsxBase64?: string }): SettingsSheet | null {
-  if (f.csv !== undefined || !f.xlsxBase64) return null;
+/** 读第二张表，套上导入框里改的格子、去掉选了不导的行；文件里没有这一张（或是 CSV）为 null */
+export function readRoomSettings(f: { csv?: string; xlsxBase64?: string }, fix: SettingsFix = NO_FIX): SettingsSheet | null {
+  const wanted = [...Object.keys(fix.fixes).map(Number), ...fix.skip];
+  const gone = () => unprocessable('IMPORT_FIX_ROW', `框里改的「${ROOM_SETTINGS_SHEET}」第 ${[...new Set(wanted)].join('、')} 行不在这份表里：请重新选文件`);
+  if (f.csv !== undefined || !f.xlsxBase64) {
+    if (wanted.length) throw gone();
+    return null;
+  }
   let has = false;
   const isHeader = (cells: string[]) => cells.includes('房号') && cells.includes('显示名');
   const sheet = readSheet(f, {
@@ -50,17 +79,94 @@ export function readRoomSettings(f: { csv?: string; xlsxBase64?: string }): Sett
       has = book.sheets.some((ws) => ws.name.trim() === ROOM_SETTINGS_SHEET);
     },
   });
-  if (!has) return null;
+  if (!has) {
+    if (wanted.length) throw gone();
+    return null;
+  }
   if (!isHeader(sheet.header)) throw unprocessable('IMPORT_KIND', `「${ROOM_SETTINGS_SHEET}」那一张认不出表头：要有「房号」「显示名」。请用价格表「导出」的那一份改好再导回来`);
   const at = new Map(sheet.header.map((h, i) => [h, i]));
-  const rows: SettingsRow[] = [];
+  const skip = new Set(fix.skip);
+  const all: SettingsSheet['all'] = [];
   for (const r of sheet.rows) {
     const cells = Object.fromEntries(ROOM_SETTINGS_COLUMNS.map((c) => [c, at.has(c) ? (r.cells[at.get(c)!] ?? '').normalize('NFKC').trim() : ''])) as Record<Col, string>;
     if (!cells['房号']) continue;
     cells['房号'] = cells['房号'].toUpperCase();
-    rows.push({ row: r.row, cells });
+    // 框里改的格子套上去（文件本身不动；表里没有这一列的也照改的算）
+    const mine = fix.fixes[String(r.row)] ?? {};
+    const fixed = ROOM_SETTINGS_FIXABLE.filter((c) => mine[c] !== undefined);
+    for (const c of fixed) cells[c] = mine[c]!.normalize('NFKC').trim();
+    all.push({ row: r.row, cells, skipped: skip.has(r.row), fixed });
   }
-  return { rows };
+  if (wanted.some((n) => !all.some((x) => x.row === n))) throw gone();
+  return { rows: all.filter((x) => !x.skipped).map(({ row, cells }) => ({ row, cells })), all };
+}
+
+/** 空间台账里在用的楼层、区域（第二张表按名字认） */
+export interface Places {
+  floors: { id: number; code: string; name: string }[];
+  zones: { id: number; floorId: number; name: string }[];
+}
+export async function loadPlaces(db: Db): Promise<Places> {
+  const store = currentStoreId();
+  const floors = await db<Places['floors']>`SELECT id, code, name FROM floors WHERE store_id = ${store} AND active ORDER BY sort_order, code`;
+  const zones = await db<Places['zones']>`
+    SELECT z.id, z.floor_id, z.name FROM zones z JOIN floors f ON f.id = z.floor_id WHERE f.store_id = ${store} AND z.active ORDER BY z.id`;
+  return { floors: floors.map((f) => ({ ...f, id: Number(f.id) })), zones: zones.map((z) => ({ ...z, id: Number(z.id), floorId: Number(z.floorId) })) };
+}
+
+interface Place {
+  floorId: number | null;
+  zoneId: number | null;
+}
+
+/**
+ * 一行写的楼层、区域 → 放在哪：楼层空着 = 不改；区域空着 = 不改（改了楼层的清成不分区域）；写「不分区域」= 清掉。
+ * 楼层空着、只写了区域：先在现在这一层找，这一层没有的，全店只有一个同名区域就照它那一层（JG55：区域属于一层）
+ */
+function placeOfRow(cells: Record<Col, string>, places: Places, now: Place): { place: Place } | { error: string } {
+  const floorName = (id: number | null) => places.floors.find((f) => f.id === id)?.name;
+  const zonesOn = (id: number | null) =>
+    places.zones
+      .filter((x) => x.floorId === id)
+      .map((x) => x.name)
+      .join('、') || '无';
+  let floorId = now.floorId;
+  if (cells['楼层']) {
+    const v = cells['楼层'];
+    const f = places.floors.find((x) => x.name.trim() === v) ?? places.floors.find((x) => x.code.trim().toUpperCase() === v.toUpperCase());
+    if (!f) return { error: `楼层「${v}」不在空间台账里（在用的有：${places.floors.map((x) => x.name).join('、') || '无'}），请先在空间台账建好或改成已有的名字` };
+    floorId = f.id;
+  }
+  const z = cells['区域'];
+  if (z === NO_ZONE) return { place: { floorId, zoneId: null } };
+  if (!z) return { place: { floorId, zoneId: floorId !== now.floorId ? null : now.zoneId } };
+  const here = places.zones.find((x) => x.floorId === floorId && x.name.trim() === z);
+  if (here) return { place: { floorId, zoneId: here.id } };
+  if (!cells['楼层']) {
+    // 停用的楼层上的区域不拿来推楼层
+    const same = places.zones.filter((x) => x.name.trim() === z && places.floors.some((f) => f.id === x.floorId));
+    if (same.length === 1) return { place: { floorId: same[0]!.floorId, zoneId: same[0]!.id } };
+    if (same.length > 1) return { error: `区域「${z}」在 ${same.map((x) => floorName(x.floorId)).join('、')} 都有：请在「楼层」写上是哪一层` };
+  }
+  if (floorId === null) return { error: `区域「${z}」空间台账里没有（在用的区域有：${[...new Set(places.zones.map((x) => x.name))].join('、') || '无'}；不要区域写「${NO_ZONE}」）` };
+  return { error: `区域「${z}」不在 ${floorName(floorId) ?? '这一层'} 里（空间台账里这一层在用的有：${zonesOn(floorId)}；不要区域写「${NO_ZONE}」）` };
+}
+
+/**
+ * 第二张表给的楼层（新建的房放哪一层用，JG55）：写了楼层的照楼层，只写了区域的照区域那一层；认不出的不给（那一行另有问题拦下）。
+ * 一个房号写了两行的取第一行（第二行整份拦下）
+ */
+export function settingsFloors(sheet: SettingsSheet | null, places: Places | null): Map<string, number> {
+  const out = new Map<string, number>();
+  if (!sheet || !places) return out;
+  const seen = new Set<string>();
+  for (const { cells } of sheet.rows) {
+    if (seen.has(cells['房号'])) continue;
+    seen.add(cells['房号']);
+    const r = placeOfRow(cells, places, { floorId: null, zoneId: null });
+    if ('place' in r && r.place.floorId !== null) out.set(cells['房号'], r.place.floorId);
+  }
+  return out;
 }
 
 /** 第一张表导入以后这间房在哪一行、主表给它的显示名 */
@@ -108,7 +214,8 @@ export interface SettingsWrite {
 
 export interface SettingsPlan {
   changes: RoomSettingChange[];
-  blocked: { code: string; row: number; reason: string }[];
+  /** 都是这一张的问题（sheet: 'settings'，row 是这一张的行号） */
+  blocked: { code: string; row: number; reason: string; sheet: 'settings' }[];
   warns: { row: number; level: 'warn'; message: string }[];
   writes: SettingsWrite[];
 }
@@ -122,22 +229,20 @@ const outletText = (o: OrderSwitch[] | null) => (o === null ? '跟这一行' : o
 export async function planRoomSettings(
   db: Db,
   sheet: SettingsSheet,
-  ctx: { table: RoomPriceTableView; main: Map<string, MainRoom>; renamed: Map<string, string>; fresh: Map<string, FreshRoom>; canRules: boolean },
+  ctx: { table: RoomPriceTableView; main: Map<string, MainRoom>; renamed: Map<string, string>; fresh: Map<string, FreshRoom>; canRules: boolean; places: Places },
 ): Promise<SettingsPlan> {
   const plan: SettingsPlan = { changes: [], blocked: [], warns: [], writes: [] };
   const store = currentStoreId();
-  const floors = await db<{ id: number; code: string; name: string }[]>`SELECT id, code, name FROM floors WHERE store_id = ${store} AND active ORDER BY sort_order, code`;
-  const zones = await db<{ id: number; floorId: number; name: string }[]>`
-    SELECT z.id, z.floor_id, z.name FROM zones z JOIN floors f ON f.id = z.floor_id WHERE f.store_id = ${store} AND z.active ORDER BY z.id`;
-  const floorName = new Map(floors.map((f) => [Number(f.id), f.name]));
-  const zoneName = new Map(zones.map((z) => [Number(z.id), z.name]));
-  const floorOf = (v: string) => floors.find((f) => f.name.trim() === v) ?? floors.find((f) => f.code.trim().toUpperCase() === v.toUpperCase());
+  const { places } = ctx;
+  const floorName = new Map(places.floors.map((f) => [f.id, f.name]));
+  const zoneName = new Map(places.zones.map((z) => [z.id, z.name]));
   const codes = [...new Set(sheet.rows.map((r) => r.cells['房号']))];
+  // 房号照价格表的口径：设了床位号的按床位号（JG55：原来按空间编码找，L101 这些床位导出再导回说「不在用」）
   const spaces = new Map(
     (codes.length
       ? await db<SpaceNow[]>`
-          SELECT id, code, active, display_name, capacity, floor_id, zone_id, order_outlets, business_type
-          FROM spaces WHERE store_id = ${store} AND deleted_at IS NULL AND code IN ${db(codes)}`
+          SELECT id, coalesce(bed_no, code) AS code, active, display_name, capacity, floor_id, zone_id, order_outlets, business_type
+          FROM spaces WHERE store_id = ${store} AND deleted_at IS NULL AND coalesce(bed_no, code) IN ${db(codes)}`
       : []
     ).map((s) => [s.code, s]),
   );
@@ -145,7 +250,8 @@ export async function planRoomSettings(
   const restored = new Map(
     (restoredIds.length
       ? await db<SpaceNow[]>`
-          SELECT id, code, active, display_name, capacity, floor_id, zone_id, order_outlets, business_type FROM spaces WHERE store_id = ${store} AND id IN ${db(restoredIds)}`
+          SELECT id, coalesce(bed_no, code) AS code, active, display_name, capacity, floor_id, zone_id, order_outlets, business_type
+          FROM spaces WHERE store_id = ${store} AND id IN ${db(restoredIds)}`
       : []
     ).map((x) => [Number(x.id), x]),
   );
@@ -154,7 +260,7 @@ export async function planRoomSettings(
   const seen = new Map<string, number>();
   for (const { row, cells } of sheet.rows) {
     const code = cells['房号'];
-    const block = (reason: string) => plan.blocked.push({ code, row, reason: `「${ROOM_SETTINGS_SHEET}」第 ${row} 行：${reason}` });
+    const block = (reason: string) => plan.blocked.push({ code, row, sheet: 'settings', reason: `「${ROOM_SETTINGS_SHEET}」第 ${row} 行：${reason}` });
     if (seen.has(code)) {
       block(`${code} 在第 ${seen.get(code)} 行也写了，一间房只写一行`);
       continue;
@@ -198,33 +304,14 @@ export async function planRoomSettings(
       block(`几人间要写 1–99 的整数（空着 = 跟这一行），现在是「${cells['几人间']}」`);
       continue;
     }
-    // 楼层、区域：空着不改；改了楼层、区域空着的清成不分区域
-    let floorId = Number(s.floorId);
-    if (cells['楼层']) {
-      const f = floorOf(cells['楼层']);
-      if (!f) {
-        block(`楼层「${cells['楼层']}」不在空间台账里（在用的有：${floors.map((x) => x.name).join('、') || '无'}），请先在空间台账建好或改成已有的名字`);
-        continue;
-      }
-      floorId = Number(f.id);
+    // 楼层、区域：空着不改；改了楼层、区域空着的清成不分区域；只写了区域的照区域那一层（JG55）
+    const placed = placeOfRow(cells, places, { floorId: Number(s.floorId), zoneId: s.zoneId === null ? null : Number(s.zoneId) });
+    if ('error' in placed) {
+      block(placed.error);
+      continue;
     }
-    let zoneId: number | null = s.zoneId === null ? null : Number(s.zoneId);
-    if (cells['区域'] === NO_ZONE) zoneId = null;
-    else if (cells['区域']) {
-      const z = zones.find((x) => Number(x.floorId) === floorId && x.name.trim() === cells['区域']);
-      if (!z) {
-        block(
-          `区域「${cells['区域']}」不在 ${floorName.get(floorId) ?? '这一层'} 里（空间台账里这一层在用的有：${
-            zones
-              .filter((x) => Number(x.floorId) === floorId)
-              .map((x) => x.name)
-              .join('、') || '无'
-          }；不要区域写「${NO_ZONE}」）`,
-        );
-        continue;
-      }
-      zoneId = Number(z.id);
-    } else if (floorId !== Number(s.floorId)) zoneId = null;
+    const floorId = placed.place.floorId!;
+    const zoneId = placed.place.zoneId;
     // 点单：三格都空 = 跟这一行；填了一部分的，空的照这一行现在的值
     const switches = { restaurant: cells['餐饮'], water: cells['水吧'], fruit: cells['果吧'] } as Record<OrderSwitch, string>;
     const badSwitch = ORDER_SWITCHES.find((o) => switches[o] !== '' && switches[o] !== YES && switches[o] !== NO);
@@ -275,7 +362,7 @@ export async function planRoomSettings(
     else if (w.excluded === false) excludedAfter.delete(w.spaceId);
   }
   if (excludedAfter.size > MAX_AUTO_EXCLUDED && excludedAfter.size > excludedNow.size)
-    plan.blocked.push({ code: '', row: 0, reason: `「${ROOM_SETTINGS_SHEET}」：不参加自动排房的房间最多 ${MAX_AUTO_EXCLUDED} 间，这样写有 ${excludedAfter.size} 间` });
+    plan.blocked.push({ code: '', row: 0, sheet: 'settings', reason: `「${ROOM_SETTINGS_SHEET}」：不参加自动排房的房间最多 ${MAX_AUTO_EXCLUDED} 间，这样写有 ${excludedAfter.size} 间` });
   return plan;
 }
 

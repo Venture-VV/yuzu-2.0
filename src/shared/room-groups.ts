@@ -323,8 +323,11 @@ export interface RoomPriceImportPreview {
   disabledRooms: { code: string; group: string; name: string }[];
   disabledRows: { group: string; name: string }[];
   disabledGroups: string[];
-  /** 要先改表 / 有人在用：有一条整份不写 */
-  blocked: { code: string; row: number; reason: string }[];
+  /**
+   * 要先改表 / 有人在用：有一条整份不写。sheet 为 settings 的出自第二张表「单间设置」，row 是那一张的行号
+   * （不挂到第一张表同号的行上：店主 2026-12-18 截图，单间设置第 3 行的区域问题挂到了第一张表第 3 行下面，JG55）
+   */
+  blocked: { code: string; row: number; reason: string; sheet?: 'settings' }[];
   skus: RoomSkuPlan[];
   /** 有新建的房、这一行又没有别的房可以照着放：要选新建的房放哪一层 */
   needFloor: boolean;
@@ -337,6 +340,11 @@ export interface RoomPriceImportPreview {
   fixRows: { row: number; cells: Partial<Record<RoomPriceTableColumn, string>>; fixed: RoomPriceTableColumn[] }[];
   /** 框里能改的列（店里那九列，文件里有「板块」「怎么收」的再加上） */
   fixColumns: RoomPriceTableColumn[];
+  /**
+   * 第二张表「单间设置」有问题的行（与框里改过、选了不导的行）：同样在框里改、重新预览（JG55）。
+   * cells 是套上框里改的以后这一行的样子；fixed 是框里改过的列；skipped 为这一行选了「不导」（这间房的单间设置照系统里的不动）
+   */
+  settingsFixRows: { row: number; code: string; cells: Record<RoomSettingsFixColumn, string>; fixed: RoomSettingsFixColumn[]; skipped: boolean }[];
   ok: boolean;
 }
 
@@ -345,6 +353,14 @@ export const ROOM_SETTINGS_SHEET = '单间设置';
 export const ROOM_SETTINGS_COLUMNS = ['房号', '属于哪一行', '显示名', '几人间', '楼层', '区域', '餐饮', '水吧', '果吧', '不参加自动排房'] as const;
 /** 区域写这个＝清掉区域 */
 export const NO_ZONE = '不分区域';
+/**
+ * 单间设置在导入框里能改的列（JG55）：房号认的是哪一间、「属于哪一行」只读参考，都不给改；
+ * 房号写错、第一张表里没有的，在框里选「这一行不导」
+ */
+export const ROOM_SETTINGS_FIXABLE = ['显示名', '几人间', '楼层', '区域', '餐饮', '水吧', '果吧', '不参加自动排房'] as const satisfies readonly (typeof ROOM_SETTINGS_COLUMNS)[number][];
+export type RoomSettingsFixColumn = (typeof ROOM_SETTINGS_FIXABLE)[number];
+/** 单间设置框里改的格子：第二张表行号 → 列 → 改成的值 */
+export type RoomSettingsFixes = Record<string, Partial<Record<RoomSettingsFixColumn, string>>>;
 
 /** 单间设置的一格改动 */
 export interface RoomSettingChange {

@@ -298,7 +298,54 @@ test('价格表导入：第二张「单间设置」改了的在预览里列出�
       await page.keyboard.press('Escape');
       await expect(dlg).toHaveCount(0);
     }
+
+    // JG55（店主 2026-12-18）：单间设置的问题单列、在框里改——区域从台账里选（楼层跟着那一层），第一张表里没有的房选「这一行不导」
+    // 演示库里不一定有区域：这里建一个（做完停用）
+    const zoneName = `E2E区${s}`;
+    const ledger = await call<SpaceLedger>(page, 'post', '/api/admin/spaces/zones', { name: zoneName, nameEn: '', note: '', sortOrder: 0, floorId: floor.id });
+    const zone = ledger.zones.find((z) => z.name === zoneName)!;
+    const zoneFloor = floor;
+    const zoneCol = settings[0]!.indexOf('区域');
+    const myRow = settings.findIndex((r) => r[0] === roomCode) + 1;
+    const ghostRow = settings.length + 1;
+    const bad = buildWorkbook([
+      { name: '房间价格表', widths: [], rows: grid('房间价格表').map((r) => ({ cells: r })) },
+      {
+        name: '单间设置',
+        widths: [],
+        rows: [
+          ...settings.map((r) => ({ cells: r[0] === roomCode ? r.map((v, c) => (c === zoneCol ? `E2E没有的区${s}` : v)) : r })),
+          { cells: settings[0]!.map((h) => (h === '房号' ? `Z${s}9` : h === '几人间' ? '2' : '')) },
+        ],
+      },
+    ]);
+    await page.goto('/admin/rooms/types');
+    await page.getByTestId('room-price-table-card').getByTestId('rpt-import').click();
+    const dlg = page.getByTestId('rpt-import-dialog');
+    await dlg.getByTestId('rpt-import-file').setInputFiles({ name: '房间价格.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: bad });
+    const sfix = dlg.getByTestId('rpt-import-settings-fix');
+    await expect(sfix).toBeVisible({ timeout: 20_000 });
+    const mine = sfix.getByTestId(`rpt-sfix-row-${myRow}`);
+    await expect(mine).toContainText(`区域「E2E没有的区${s}」`);
+    await expect(sfix.getByTestId(`rpt-sfix-row-${ghostRow}`)).toContainText('不在第一张表的房号里');
+    // 不挂到第一张表同号的行上：第一张表本身没问题，「在这里改」那一块不出现（原来挂着第二张表的这两行）
+    await expect(dlg.getByTestId('rpt-import-fix')).toHaveCount(0);
+    await expect(page.getByTestId('rpt-import-blocked-reason')).toContainText('「单间设置」的问题在「单间设置 · 在这里改」里改');
+    // 区域从台账里选：楼层跟着写成那一层
+    await mine.getByTestId(`rpt-sfix-${myRow}-区域`).selectOption(`${zoneFloor.name}\u0001${zone.name}`);
+    await expect(mine.getByTestId(`rpt-sfix-${myRow}-楼层`)).toHaveValue(zoneFloor.name);
+    await sfix.getByTestId(`rpt-sfix-skip-${ghostRow}`).click();
+    await expect(sfix.getByTestId(`rpt-sfix-row-${ghostRow}`)).toContainText('这一行不导');
+    await page.getByTestId('rpt-import-repreview').click();
+    await expect(mine).toContainText('这一行没问题了', { timeout: 20_000 });
+    await expect(sfix.getByTestId(`rpt-sfix-row-${ghostRow}`)).toContainText('这一行不导');
+    await expect(page.getByTestId('rpt-import-blocked-reason')).not.toContainText('单间设置');
+    await page.keyboard.press('Escape');
+    await expect(dlg).toHaveCount(0);
   } finally {
+    // 收拾：停用这一节建的区域
+    const z = (await call<SpaceLedger>(page, 'get', '/api/admin/spaces')).zones.find((x) => x.name === `E2E区${s}`);
+    if (z) await call(page, 'put', `/api/admin/spaces/zones/${z.id}`, { name: z.name, nameEn: z.nameEn, note: z.note, sortOrder: z.sortOrder, active: false, version: z.version });
     // 收拾：停用这间与这一行，删掉房间类型（只预览没导，库里照旧）
     const t = await call<RoomPriceTableView>(page, 'get', '/api/admin/room-price-table');
     const r = t.groups.flatMap((g) => g.rows).find((x) => x.name === row);

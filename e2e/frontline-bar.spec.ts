@@ -799,14 +799,16 @@ test.describe('前端线 · 吧台（新版）· 照旧版补的', () => {
       await expect(part).toContainText(`套餐「${SET_HOT.name}」里的`);
       await expect(part).toContainText(DRINK.name);
       // 空格开始做 → 空格做好了（随套餐上、不叫号）→ F4 撤回到制作中
-      await part.click();
+      // 选中点卡片左上角（「套餐」那几个字）：卡片和旁边的饮品套餐卡同一排、被撑高时，正中间会落在卡片底下的「空格」键上，
+      // 一点就开始做了，再按空格变成做好了（列车 run 50292098987 的轨迹：点卡片后先发 start、按空格再发 done）
+      await part.click({ position: { x: 16, y: 14 } });
       await page.getByTestId('bar-input').focus();
       await stepTo(page, ' ', drinkPart.id, 'cooking', partStatus);
       await expect(part).toContainText('制作中');
       await stepTo(page, ' ', drinkPart.id, 'done', partStatus);
       await page.getByTestId('bar-tab-ready').click();
       await expect(page.getByTestId('bar-list-ready').getByTestId(`bar-part-${drinkPart.id}`)).toContainText('随套餐上');
-      await part.click();
+      await part.click({ position: { x: 16, y: 14 } });
       await page.getByTestId('bar-input').focus();
       await stepTo(page, 'F4', drinkPart.id, 'cooking', partStatus);
       // 子项单不打杯贴、不单独撤
