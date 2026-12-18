@@ -1629,6 +1629,8 @@ test.describe('前端线 · 房态（新版）· CRM 房态流程优化 P01（�
       const ask = page.getByTestId('room-ask');
       // 以前这里说「没有同类的空房或有位置的房间可以换」：床位一张都不列
       await typeEnter(page, BEDS[0]);
+      // 等右边详情换成这张床位再按 F7（敲完房号马上按，页面还没选中会说「先选中一间房」）
+      await expect(page.getByTestId('room-detail').locator('h2')).toContainText(BEDS[0]);
       await page.keyboard.press('F7');
       await expect(ask).toContainText('换位置 · ');
       await expect(ask).toContainText('换去哪张床位');
