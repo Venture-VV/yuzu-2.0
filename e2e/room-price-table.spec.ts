@@ -4,6 +4,7 @@
 // 试算 3 小时 15 分收 ¥364；改一行再从改动记录改回去。做完把这一行停用、删掉房间类型。
 // 5d-5：导出的第二张「单间设置」改了再导回，预览列出改了哪些（只预览，1920、1280）。
 // 账号：店主 linlan，密码 yuzu2026（仅独立演示库）。
+import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import type { RoomPriceTableView } from '../src/shared/room-groups';
 import type { SpaceLedger } from '../src/shared/spaces';
@@ -158,6 +159,75 @@ test('价格表导入：只预览（以表为准会停用演示库里的房，�
   await expect(dlg.getByTestId('rpt-import-disabled')).toBeVisible();
   // 编号是建议填上的，要重新预览才算确认
   await expect(page.getByTestId('rpt-import-repreview')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dlg).toHaveCount(0);
+});
+
+// 店主 2026-12-18「上传如果有问题要流程里解决，而不是跳出流程」：有问题的格子在框里改、重新预览；上一次没收到结果的在框里作废；
+// 「确认导入」灰着时按钮旁边写还差什么；选过的文件框清空（改完表再选同一个文件也重新读）。只预览不导（理由同上）
+test('价格表导入：有问题的格子在框里改；上一次没收到结果的在框里处理；按钮旁写还差什么', async ({ page }, info) => {
+  test.skip(info.project.name !== '门店电脑', '只读的预览（作废的是一笔从没发出去的编号），门店电脑尺寸跑一次');
+  await login(page);
+  // 一笔没收到结果的价格表导入（编号从没发到服务器）
+  const stale = randomUUID();
+  await page.evaluate(
+    (key) =>
+      localStorage.setItem(
+        'yuzu.erpPending.v1',
+        JSON.stringify([
+          {
+            key,
+            type: 'space_import',
+            url: '/api/admin/room-price-table/import',
+            body: {},
+            summary: '房间价格表 · 以表为准 · 旧的一份.csv',
+            staffName: 'E2E',
+            createdAt: new Date().toISOString(),
+            uncertain: true,
+          },
+        ]),
+      ),
+    stale,
+  );
+  await page.goto('/admin/rooms/types');
+  await page.getByTestId('room-price-table-card').getByTestId('rpt-import').click();
+  const dlg = page.getByTestId('rpt-import-dialog');
+  const reason = page.getByTestId('rpt-import-blocked-reason');
+  await expect(dlg.getByTestId('rpt-import-pending')).toContainText('旧的一份.csv');
+  await expect(reason).toContainText('上一次导入还没收到结果');
+
+  const header = '房间类型,房间名称,可入住人数,房间数量,起开价,超时每小时/其他时段,过夜/封顶,备注,房号';
+  const bad = ['房间价格表', header, '斯诺克,斯诺克,1,1,19/1小时,59.9,,,'].join('\n');
+  const file = dlg.getByTestId('rpt-import-file');
+  await file.setInputFiles({ name: '房间价格.csv', mimeType: 'text/csv', buffer: Buffer.from(bad, 'utf8') });
+  await expect(file).toHaveValue('');
+  const row = dlg.getByTestId('rpt-fix-row-3');
+  await expect(row).toContainText('房号没填');
+
+  // 在框里作废那一笔，提示换成这一份还差什么
+  await dlg.getByTestId('erp-pending-abandon').click();
+  await dlg.getByTestId('erp-pending-abandon-confirm').click();
+  await expect(dlg.getByTestId('rpt-import-pending')).toHaveCount(0);
+  await expect(reason).toContainText('在「在这里改」里改');
+
+  // 框里填上房号 → 重新预览 → 这一行没问题了（不点确认导入：以表为准会停用演示库里的房）
+  await row.getByTestId('rpt-fix-3-房号').fill('SNK01');
+  await expect(reason).toContainText('重新预览');
+  await page.getByTestId('rpt-import-repreview').click();
+  await expect(row).toContainText('这一行没问题了');
+  await expect(row.getByTestId('rpt-fix-3-房号')).toHaveValue('SNK01');
+  await expect(dlg.getByTestId('rpt-import-blocked')).not.toContainText('房号没填');
+  await expect(reason).not.toContainText('在「在这里改」里改');
+
+  // 「这一行照文件」：回到文件里的样子，要重新预览
+  await row.getByTestId('rpt-fix-reset-3').click();
+  await expect(page.getByTestId('rpt-import-repreview')).toBeVisible();
+
+  // 改好的表再选一次：重新读，框里改的清掉
+  const good = ['房间价格表', header, '斯诺克,斯诺克,1,1,19/1小时,59.9,,,SNK01'].join('\n');
+  await file.setInputFiles({ name: '房间价格.csv', mimeType: 'text/csv', buffer: Buffer.from(good, 'utf8') });
+  await expect(dlg.getByTestId('rpt-import-summary')).toBeVisible({ timeout: 20_000 });
+  await expect(dlg.getByTestId('rpt-fix-row-3')).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(dlg).toHaveCount(0);
 });

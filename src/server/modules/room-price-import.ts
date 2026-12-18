@@ -16,11 +16,20 @@ import { z } from 'zod';
 import { DEPARTMENT_NAMES } from '@shared/room-center-rules';
 import { fullPricePlan, type RoomPriceMode } from '@shared/room-price-plan';
 import {
+  applyRoomPriceTableFixes,
   diffRoomPriceTable,
   exportRoomPriceTable,
   isRoomPriceTableHeader,
+  MAX_ROOM_PRICE_FIX_CELL,
+  MAX_ROOM_PRICE_TABLE_ROWS,
   parseRoomPriceTable,
   ROOM_PRICE_TABLE_COLUMNS,
+  ROOM_PRICE_TABLE_FIX_BASE,
+  ROOM_PRICE_TABLE_FIXABLE,
+  roomPriceTableHeaderKey,
+  roomPriceTableRowCells,
+  type RoomPriceTableColumn,
+  type RoomPriceTableFixes,
   type RoomPriceTableParse,
   type RoomPriceTableRow,
   type RoomPriceTableSnapshot,
@@ -57,6 +66,17 @@ const FileFields = {
   codes: z.record(z.string().max(40), z.string().max(8)).default({}),
   /** 新建的房放哪一层（这一行没有别的房可以照着放时要选） */
   floorId: z.number().int().positive().nullable().default(null),
+  /** 导入框里改的格子（店主 2026-12-18：有问题在流程里解决）：文件行号 → 列 → 改成的值；文件本身不动，读表时套上去 */
+  fixes: z
+    .record(
+      z.string().regex(/^\d{1,6}$/, '改的行号不对，请重新选文件'),
+      z.partialRecord(
+        z.enum(ROOM_PRICE_TABLE_FIXABLE as [RoomPriceTableColumn, ...RoomPriceTableColumn[]], '改的列不认识，请重新选文件'),
+        z.string().max(MAX_ROOM_PRICE_FIX_CELL, `一格最多 ${MAX_ROOM_PRICE_FIX_CELL} 个字`),
+      ),
+    )
+    .refine((f) => Object.keys(f).length <= MAX_ROOM_PRICE_TABLE_ROWS, { message: `一次最多改 ${MAX_ROOM_PRICE_TABLE_ROWS} 行` })
+    .default({}),
 };
 const PreviewInput = z.object(FileFields).refine((f) => !!f.csv !== !!f.xlsxBase64, { message: '请选择一个 Excel 或 CSV 文件', path: ['xlsxBase64'] });
 const ApplyInput = z
@@ -142,18 +162,50 @@ async function loadState(deps: Deps, db: Db, parsed: RoomPriceTableParse): Promi
   return { table, snapshot: { groups: groups.filter((g) => g.name || g.rows.length), inUse }, categoryOf, skuOf, spaces: new Map(spaceRows.map((s) => [s.code, s])), entries };
 }
 
-function readTable(f: { csv?: string; xlsxBase64?: string }): { parsed: RoomPriceTableParse; sha256: string } {
+function readTable(f: { csv?: string; xlsxBase64?: string; fixes: RoomPriceTableFixes }): {
+  parsed: RoomPriceTableParse;
+  sha256: string;
+  header: string[];
+  rows: { row: number; cells: string[] }[];
+} {
   const sheet = readSheet(f, { findHeader: (cells) => isRoomPriceTableHeader(cells), headerScan: 10, anySheet: true });
   if (!isRoomPriceTableHeader(sheet.header)) throw unprocessable('IMPORT_KIND', '认不出是店里的《房间价格表》：表头要有「房间类型」「房间名称」「房号」。请用价格表右上角「导出」的那一份改好再导回来');
-  return { parsed: parseRoomPriceTable(sheet.header, sheet.rows, sheet.headerRow), sha256: sheet.sha256 };
+  // 导入框里改的格子套上去再读（文件本身不动，摘要 sha256 照文件算）
+  const fixed = applyRoomPriceTableFixes(sheet.header, sheet.rows, f.fixes);
+  if (fixed.badRows.length) throw unprocessable('IMPORT_FIX_ROW', `框里改的第 ${fixed.badRows.join('、')} 行不在这份表里：请重新选文件`);
+  return { parsed: parseRoomPriceTable(fixed.header, fixed.rows, sheet.headerRow), sha256: sheet.sha256, header: fixed.header, rows: fixed.rows };
+}
+
+/** 框里要给改的行：有 error 的、要先改表里写了行号的、框里改过的（改好了也留着，看得见改了什么）；表头那一行的问题（缺列、只有表头）改格子解决不了，不列 */
+function fixRowsOf(
+  t: { parsed: RoomPriceTableParse; header: string[]; rows: { row: number; cells: string[] }[] },
+  blocked: readonly { row: number }[],
+  fixes: RoomPriceTableFixes,
+): Pick<RoomPriceImportPreview, 'fixRows' | 'fixColumns'> {
+  const present = new Set(t.header.map(roomPriceTableHeaderKey));
+  const fixColumns = ROOM_PRICE_TABLE_FIXABLE.filter((c) => (ROOM_PRICE_TABLE_FIX_BASE as readonly string[]).includes(c) || present.has(c));
+  const want = new Set<number>([...t.parsed.issues.filter((i) => i.level === 'error').map((i) => i.row), ...blocked.map((b) => b.row), ...Object.keys(fixes).map(Number)]);
+  const fixRows = t.rows
+    .filter((r) => r.row > t.parsed.headerRow && want.has(r.row))
+    .map((r) => {
+      const cells = roomPriceTableRowCells(t.header, r.cells);
+      return { row: r.row, cells: Object.fromEntries(fixColumns.map((c) => [c, cells[c] ?? ''])), fixed: fixColumns.filter((c) => fixes[String(r.row)]?.[c] !== undefined) };
+    });
+  return { fixRows, fixColumns };
 }
 
 const confirmedCodes = (codes: Record<string, string>) => Object.fromEntries(Object.entries(codes).map(([k, v]) => [k, v.normalize('NFKC').trim().toUpperCase()]));
 
 /** 算预览（只读）；apply 在锁里用同一个函数重算 */
 /** canRules：导入的人能不能改房态规则（settings.manage）：改不了的，第二张表改「不参加自动排房」要先改表（与房态规则、单间设置对话框同一道门） */
-async function computePreview(deps: Deps, db: Db, f: { fileName: string; csv?: string; xlsxBase64?: string; codes: Record<string, string>; floorId: number | null }, canRules: boolean) {
-  const { parsed, sha256 } = readTable(f);
+async function computePreview(
+  deps: Deps,
+  db: Db,
+  f: { fileName: string; csv?: string; xlsxBase64?: string; codes: Record<string, string>; floorId: number | null; fixes: RoomPriceTableFixes },
+  canRules: boolean,
+) {
+  const sheet = readTable(f);
+  const { parsed, sha256 } = sheet;
   const codes = confirmedCodes(f.codes);
   const state = await loadState(deps, db, parsed);
   const d = diffRoomPriceTable(state.snapshot, parsed, codes);
@@ -264,10 +316,11 @@ async function computePreview(deps: Deps, db: Db, f: { fileName: string; csv?: s
     skus,
     needFloor,
     roomSettings: settingsPlan?.changes ?? null,
+    ...fixRowsOf(sheet, blocked, f.fixes),
     ok: parsed.ok && blocked.length === 0,
   };
   const digest = createHash('sha256')
-    .update(JSON.stringify({ ...preview, fileName: undefined, codes, floorId: f.floorId }))
+    .update(JSON.stringify({ ...preview, fileName: undefined, codes, floorId: f.floorId, fixes: f.fixes }))
     .digest('hex');
   return { preview: { ...preview, digest }, parsed, codes, state, placeOf, settingsPlan };
 }
@@ -316,7 +369,8 @@ export async function applyRoomPriceImport(deps: Deps, raw: unknown, ctx: OpCont
       );
     }
     if (p.digest !== f.digest) throw conflict('IMPORT_CHANGED', '预览以后价格表或房间变了（可能有人同时在改、有房开了），这次没有导入；请重新预览再确认');
-    const note = `导入《${f.fileName}》`.slice(0, 200);
+    const fixedCells = p.fixRows.reduce((n, r) => n + r.fixed.length, 0);
+    const note = `导入《${f.fileName}》${fixedCells ? `（导入框里改了 ${fixedCells} 格）` : ''}`.slice(0, 200);
     const at = ctx.at ?? new Date();
     const actor = ctx.actor.id;
 
@@ -524,6 +578,8 @@ export async function applyRoomPriceImport(deps: Deps, raw: unknown, ctx: OpCont
         sha256: p.sha256,
         codes,
         ...(p.filledCapacity.length ? { filledCapacity: Object.fromEntries(p.filledCapacity.map((c) => [c.code, c.capacity])) } : {}),
+        // 导入框里改过的格子：文件里没有，审计里留一份，照着能还原这次实际导的表
+        ...(p.fixRows.some((r) => r.fixed.length) ? { fixes: f.fixes } : {}),
       },
       ip: ctx.ip,
     });
