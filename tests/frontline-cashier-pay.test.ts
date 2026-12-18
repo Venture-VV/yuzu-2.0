@@ -15,7 +15,8 @@ import { askTakesText, deskFieldLabel, deskHint } from '../src/client/features/f
 import { accountAsk, askOnAccount, matchAccount } from '../src/client/features/frontline/cashierDeskOnAccount';
 import { depositOffsetsOf, depositReturnLines, reviewChecksOf } from '../src/client/features/frontline/cashierDeskPreSettle';
 import { confirmWaive, isWaiveWord, leaveForPerk, PERK_CMDS, payFixOf } from '../src/client/features/frontline/cashierDeskPerks';
-import { seedPresets, WAIVE_REASON_MAX, waiveRowReason } from '../src/client/features/frontline/cashierDeskPay';
+import { seedPresets, seedPresetsFor, WAIVE_REASON_MAX, waiveRowReason } from '../src/client/features/frontline/cashierDeskPay';
+import { keptCents, type HeldStore } from '../src/client/features/frontline/cashierDeskHeld';
 import type { StagedCoupon } from '../src/client/features/frontline/cashierDeskModel';
 import type { TagDeposit } from '../src/shared/tag-deposit';
 
@@ -149,18 +150,26 @@ test('优惠、团购券、券只留一个入口（SY5，cashierDeskPerks.ts）'
     const say = (t: { title: string }) => void said.push(t.title);
     let left = 0;
     const leave = (ok: boolean) => () => (left++, ok);
-    expect(leaveForPerk({ paying: false, locked: false, rows: [], leavePay: leave(true), say }, '减免')).toBe(true);
+    const idle = { scanWaiting: false, uncertain: false };
+    expect(leaveForPerk({ paying: false, locked: false, ...idle, rows: [], leavePay: leave(true), say }, '减免')).toBe(true);
     expect(left).toBe(0);
-    expect(leaveForPerk({ paying: true, locked: true, rows: [], leavePay: leave(true), say }, '减免')).toBe(false);
+    expect(leaveForPerk({ paying: true, locked: true, ...idle, rows: [], leavePay: leave(true), say }, '减免')).toBe(false);
     expect(left).toBe(0);
     expect(said.pop()).toBe('先查回，不要再改优惠');
-    expect(leaveForPerk({ paying: true, locked: false, rows: [], leavePay: leave(false), say }, '减免')).toBe(false);
+    expect(leaveForPerk({ paying: true, locked: false, ...idle, rows: [], leavePay: leave(false), say }, '减免')).toBe(false);
     expect(said).toEqual([]);
-    expect(leaveForPerk({ paying: true, locked: false, rows: [], leavePay: leave(true), say }, '减免')).toBe(true);
+    expect(leaveForPerk({ paying: true, locked: false, ...idle, rows: [], leavePay: leave(true), say }, '减免')).toBe(true);
     expect(said.pop()).toBe('先退回账单办「减免」');
     const cash = { id: 1, method: 'cash', amount: '10.00', hkd: false } as unknown as PayRow;
-    expect(leaveForPerk({ paying: true, locked: false, rows: [cash], leavePay: leave(true), say }, '团购券')).toBe(true);
+    expect(leaveForPerk({ paying: true, locked: false, ...idle, rows: [cash], leavePay: leave(true), say }, '团购券')).toBe(true);
     expect(said).toEqual([]);
+    // 扫码那一笔还没出结果（在收、等密码、超时不确定）：同 Esc，不离开收款（Codex #811 P1）
+    const before = left;
+    expect(leaveForPerk({ paying: true, locked: false, scanWaiting: true, uncertain: false, rows: [], leavePay: leave(true), say }, '减免')).toBe(false);
+    expect(said.pop()).toBe('正在等支付结果');
+    expect(leaveForPerk({ paying: true, locked: false, scanWaiting: true, uncertain: true, rows: [], leavePay: leave(true), say }, '团购券')).toBe(false);
+    expect(said.pop()).toBe('这一笔结果还不确定');
+    expect(left).toBe(before);
   });
   await checkStep('F4 敲的字：免单、全免、整单免掉算整单免掉；别的照金额', () => {
     for (const t of ['免单', ' 全免 ', '整单免掉', '整单免']) expect(isWaiveWord(t)).toBe(true);
@@ -187,6 +196,30 @@ test('优惠、团购券、券只留一个入口（SY5，cashierDeskPerks.ts）'
     expect(waiveRowReason('x'.repeat(WAIVE_REASON_MAX)).length).toBeLessThanOrEqual(64);
     // 团购券已经抵满：不再带一笔 ¥0 的免单
     expect(seedPresets({}, 3_000, { reason: '客诉补偿' }, null, [coupon]).map(([m]) => m)).toEqual(['coupon']);
+    // 登记了 ¥20 现金留着（收款时带回来）：免的是扣掉它以后的 ¥50，押金不再抵（Codex #811 P1：原来免 ¥70 再带回 ¥20，多出 ¥20 结不了）
+    const keptRows = seedPresetsFor({ deposits: [dep] }, 10_000, {
+      reduce: null,
+      waive: { reason: '客诉补偿' },
+      kept: 2_000,
+      perkCoupon: null,
+      coupons: [coupon],
+      autoDiscount: null,
+      countCard: null,
+    });
+    expect(keptRows.map(([m, a]) => [m, a])).toEqual([
+      ['coupon', 3_000],
+      ['discount', 5_000],
+    ]);
+    // 留着的几笔：没在收款时是留着没带回的；收款中加上收款区里亲手登记的（押金抵扣、扫码到账的不算）
+    const cash = { id: 1, method: 'cash', amount: '20.00', hkd: false } as unknown as PayRow;
+    const byDeposit = { id: 2, method: 'cash', amount: '50.00', hkd: false, deposit: 'D1' } as unknown as PayRow;
+    const store: HeldStore = [{ v1: { rows: [cash], at: 0 } }, () => undefined];
+    expect(keptCents(store, 'v1', false, [])).toBe(2_000);
+    expect(keptCents(store, 'v2', false, [cash])).toBe(0);
+    expect(keptCents(store, 'v2', true, [cash, byDeposit])).toBe(2_000);
+    expect(keptCents(store, 'v1', true, [cash])).toBe(4_000);
+    // 留着的比剩下的还多：不带 ¥0 的免单
+    expect(seedPresets({}, 10_000, { reason: '客诉补偿', kept: 12_000 }, null, []).map(([m]) => m)).toEqual([]);
     // 整单减免（服务端记着的）照旧带编号、不用再授权
     const reduce = { key: 'v1', amount: 2_000, reason: '老客', adjustmentId: 9, approverName: '店长' };
     expect(seedPresets({}, 10_000, reduce, null, [])[0]![2]).toEqual({ reason: '老客', adjustmentId: 9 });

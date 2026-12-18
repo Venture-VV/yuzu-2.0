@@ -89,6 +89,8 @@ export function useStagedDue(o: {
   visitIds: number[];
   countCard: { amount: number; payments: readonly unknown[] } | null;
   perks: Perks;
+  /** 亲手登记、要跟着这次收款的钱（cashierDeskHeld 的 keptCents）：整单免掉扣掉它 */
+  kept: number;
 }) {
   const { p, due, countCard } = o;
   const reduce = reduceOf(p?.billAdjustments, o.visitIds, o.teamKey);
@@ -99,8 +101,8 @@ export function useStagedDue(o: {
   // 登记在账单上的团购券（8.3.34 I19，服务端记着）：通用代金券抵会员折扣、券、次卡抵完剩下的（Codex #169，与结账同一个算法）
   const activeCoupons = useMemo(() => stagedHolds(p, due, (perkCoupon?.amount ?? 0) + (countCard?.amount ?? 0) + (autoDiscount?.amount ?? 0)), [p, due, perkCoupon, countCard, autoDiscount]);
   const held = activeCoupons.reduce((a, c) => a + c.amount, 0);
-  // 整单免掉：团购券抵掉的以外全免（收款时带的那一笔同样算，seedPresets）
-  const waiveNow = activeWaive && due !== null ? { amount: Math.max(0, due - held) } : null;
+  // 整单免掉：团购券抵掉的、亲手登记留着的以外全免（收款时带的那一笔同样算，seedPresets）
+  const waiveNow = activeWaive && due !== null ? { amount: Math.max(0, due - held - o.kept) } : null;
   // 应收不扣押金（需求方 2026-12-01：收押金不等于结清）；押金在小票上另写「结账时抵」，收款时照旧自动抵
   const offsets = ((activeReduce ?? waiveNow)?.amount ?? 0) + (perkCoupon?.amount ?? 0) + (countCard?.amount ?? 0) + (autoDiscount?.amount ?? 0) + held;
   // 自动抹零（门店需求 1205-18）：按收款开始时会带上的优惠算，与结账同一个算法；收款中照登记的几笔算（usePayRows 的 roundOff）
@@ -116,11 +118,30 @@ export function useStagedDue(o: {
  * 返回能不能接着办
  */
 export function leaveForPerk(
-  o: { paying: boolean; locked: boolean; rows: Parameters<typeof heldRowsOf>[0]; leavePay: () => boolean; say: (t: { tone: 'info' | 'error'; title: string; body: string }) => void },
+  o: {
+    paying: boolean;
+    locked: boolean;
+    /** 扫码在收、在等客人输密码、结果还不确定（useCashierDeskScan 的 scanWaiting；uncertain 是超时以后不确定） */
+    scanWaiting: boolean;
+    uncertain: boolean;
+    rows: Parameters<typeof heldRowsOf>[0];
+    leavePay: () => boolean;
+    say: (t: { tone: 'info' | 'error'; title: string; body: string }) => void;
+  },
   name: string,
 ): boolean {
   if (!o.paying) return true;
   if (o.locked) return (o.say({ tone: 'error', title: '先查回，不要再改优惠', body: '这一单结账结果待确认：在结账区查回，或在「结果待确认」里重提、确认作废' }), false); // CX47
+  // 扫码那一笔还没出结果：同 Esc（payEscOf），不离开收款（Codex #811 P1：原来按 F4 就走了，到账以后再按 F12 这一笔丢了）
+  if (o.scanWaiting)
+    return (
+      o.say({
+        tone: 'info',
+        title: o.uncertain ? '这一笔结果还不确定' : '正在等支付结果',
+        body: o.uncertain ? `先点「查回」，查不到点「撤销这次扫码」，再办「${name}」` : `出结果以后再办「${name}」；客人不付了点「撤销这次扫码」`,
+      }),
+      false
+    );
   const kept = heldRowsOf(o.rows).length > 0;
   if (!o.leavePay()) return false;
   if (!kept) o.say({ tone: 'info', title: `先退回账单办「${name}」`, body: '收款时不再加优惠、团购券和券；办好了按 F12 重新收款，自动带上' });

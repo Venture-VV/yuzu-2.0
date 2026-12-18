@@ -2268,7 +2268,7 @@ test.describe('前端线 · 收银台（新版）· 收款方式与 ⌥ 键（�
     }
   });
 
-  test('收银台结账流程 SY5：收款中按 F4 先退回账单；敲「免单」记成整单免掉，收款时带成一笔优惠 / 免单，回车请值班经理当场授权，再回车核对、结清', async ({ page }) => {
+  test('收银台结账流程 SY5：收款中按 F4 先退回账单、登记的现金留着；敲「免单」记成整单免掉（扣掉留着的），收款时带成一笔优惠 / 免单，回车请值班经理当场授权，再回车核对、结清', async ({ page }) => {
     await login(page, 'xiaozhou');
     const prep = await preparePayKeys(page);
     try {
@@ -2277,16 +2277,23 @@ test.describe('前端线 · 收银台（新版）· 收款方式与 ⌥ 键（�
       await openTag(page, prep.tag);
       await expect(dueKey(page)).not.toHaveText('¥0.00');
       const ask = page.getByTestId('ask-panel');
+      const { totalAmount } = await getJson<{ totalAmount: number }>(page, `/api/frontdesk/checkout-preview?ids=${prep.visitId()}`);
+      const waived = formatYuan(totalAmount - 50);
 
-      // 收款中按 F4：先退回账单再问（收款时不再新加优惠、团购券、券）
+      // 收款中先现金收 ¥0.50，再按 F4：先退回账单再问（收款时不再新加优惠、团购券、券），登记的现金留着
       await page.keyboard.press('F12');
       await expect(page.getByTestId('pay-dock')).toBeVisible();
+      await page.keyboard.press('Alt+Digit2');
+      await expect(pickedPay(page)).toContainText('人民币现金');
+      await page.keyboard.type('0.5', { delay: HAND_DELAY });
+      await page.keyboard.press('Enter');
+      await expect(page.getByTestId('pay-got')).toContainText('现金 ¥0.50');
       await page.keyboard.press('F4');
       await expect(page.getByTestId('pay-dock')).toHaveCount(0);
-      await expect(page.getByText('先退回账单办「减免」').first()).toBeVisible();
+      await expect(page.getByText('登记的 现金 ¥0.50 留着').first()).toBeVisible();
       await expect(ask).toContainText('整单免掉敲「免单」');
 
-      // 敲「免单」：下面写清收款时授权；选原因以后账单上记一行整单免掉，应收写 ¥0
+      // 敲「免单」：下面写清收款时授权；选原因以后账单上记一行整单免掉，免的是扣掉留着的 ¥0.50 以后的（Codex #811 P1），应收写 ¥0.50
       await page.keyboard.type('免单', { delay: HAND_DELAY });
       await expect(page.getByTestId('ask-live')).toContainText('整单免掉：收款时带成一笔「优惠 / 免单」');
       await page.keyboard.press('Enter');
@@ -2294,11 +2301,13 @@ test.describe('前端线 · 收银台（新版）· 收款方式与 ⌥ 键（�
       await ask.getByRole('button', { name: /客诉补偿/ }).click();
       await expect(page.getByText('整单免掉记下了，还没授权').first()).toBeVisible();
       await expect(page.getByTestId('bill-waive')).toContainText('整单免掉 · 客诉补偿');
-      await expect(dueKey(page)).toHaveText('¥0.00');
+      await expect(page.getByTestId('bill-waive')).toContainText(waived);
+      await expect(dueKey(page)).toHaveText('¥0.50');
 
-      // F12：带上一笔优惠 / 免单，还差 ¥0；回车先请授权（不出核对清单）
+      // F12：带上一笔优惠 / 免单、带回留着的现金 ¥0.50，还差 ¥0；回车先请授权（不出核对清单）
       await page.keyboard.press('F12');
       await expect(page.getByTestId('pay-got')).toContainText('优惠 / 免单');
+      await expect(page.getByTestId('pay-got')).toContainText('现金 ¥0.50');
       await page.keyboard.press('Enter');
       const auth = page.getByRole('dialog', { name: /^当场授权/ });
       await expect(auth).toBeVisible();
@@ -2312,6 +2321,7 @@ test.describe('前端线 · 收银台（新版）· 收款方式与 ⌥ 键（�
       // 授权好了：回车出核对清单，再回车结清
       await page.keyboard.press('Enter');
       await expect(page.getByTestId('settle-summary')).toContainText('优惠 / 免单');
+      await expect(page.getByTestId('settle-summary')).toContainText(waived);
       await settleNow(page);
       await expect(page.getByTestId('checkout-done')).toContainText('已结清', { timeout: 30_000 });
       const v = await getJson<{ status: string }>(page, `/api/frontdesk/visits/${prep.visitId()}`);

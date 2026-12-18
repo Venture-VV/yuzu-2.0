@@ -72,7 +72,7 @@ import { AWAY_PAY_OFF, awayPayRows, useAwayPayPlan, useCashierDeskAway } from '.
 import { useCashierDeskResume } from './cashierDeskResume';
 import { CashierDeskAwayRecords } from './CashierDeskAwayList';
 import { deskSearchHandlers } from './cashierDeskSearch';
-import { payEscOf, usePayHeld } from './cashierDeskHeld';
+import { keptCents, payEscOf, useHeldStore, usePayHeld } from './cashierDeskHeld';
 import { autoFocusField } from '../../lib/keysMode';
 import { usePayEntry, usePayMore, walletShortNote } from './cashierDeskPayNote';
 
@@ -216,11 +216,9 @@ export function CashierDeskPage() {
   const countCard = useMemo(() => countCardOf(p, activeUses), [p, activeUses]);
   // 权益里选中的那张券（会员的、扫的券码）收款时变成一笔「券抵扣」，F4 整单免掉收款时变成一笔要授权的优惠 / 免单（一单一张、和整单减免二选一，SY5，cashierDeskPerks.ts）
   const perks = usePerks({ teamKey, visitIds, p });
+  const heldStore = useHeldStore(); // 登记过的收款按组留着（usePayHeld）；整单免掉要先扣掉它们
   // 现金类的押金结账时自动抵（储值扣的押金退回原卡，不抵）
   const depositOffset = (p?.deposits ?? []).filter((d) => d.method !== 'wallet').reduce((a, d) => a + d.amount, 0);
-  const { activeReduce, activeWaive, waiveShown, perkCoupon, autoDiscount, activeCoupons, offsets, staged, dueShown } = useStagedDue({ p, due, teamKey, visitIds, countCard, perks });
-  /** 押金比应收还多：多出来的结账时当面退给客人 */
-  const depositSurplus = dueShown === null ? 0 : Math.max(0, depositOffset - dueShown);
   const nowRow = (id: number) => (skipIds.length > 0 ? allPreview.data : p)?.visits.find((x) => x.visitId === id);
   const nowAmount = (id: number): number | null => cardDueOrNull(nowRow(id)); // 一张一个数（cashierDeskGoLabel.ts）
   // CX12：买单不离场的几张此刻的全额，和离场的一起收
@@ -305,6 +303,10 @@ export function CashierDeskPage() {
     waived: waivedOf(p?.deposits), // CX95：团员结账时已抹的零头
     ...(awayPlan ? awayPayRows(awayPlan) : leavePayRows(leavePlan)),
   });
+  const kept = keptCents(heldStore, teamKey, paying, pay.rows);
+  const { activeReduce, activeWaive, waiveShown, perkCoupon, autoDiscount, activeCoupons, offsets, staged, dueShown } = useStagedDue({ p, due, teamKey, visitIds, countCard, perks, kept });
+  /** 押金比应收还多：多出来的结账时当面退给客人 */
+  const depositSurplus = dueShown === null ? 0 : Math.max(0, depositOffset - dueShown);
 
   const leavePay = deskLeavePay({ paying, pay, toast, setPaying, keep: (rows) => held.keep(rows) }); // CX53：收了扫码的钱不能丢下离开；登记的钱留着（cashierDeskHeld.tsx）
   // 不能直接收款的几种情况：写清为什么、先去做什么（cashierDeskActions.ts）
@@ -526,7 +528,7 @@ export function CashierDeskPage() {
     if (id === 'printonly' || (id === 'print' && !open)) return printPrebill(v);
     if (id === 'print' || id === 'lock') return void billLock.lock(payMates, id === 'print');
     if (id === 'unlock') return void billLock.unlock(payMates);
-    if (PERK_CMDS.has(id) && !leaveForPerk({ paying, locked: op.locked, rows: pay.rows, leavePay, say: toast }, c.name)) return; // SY5：收款中先退回账单再办
+    if (PERK_CMDS.has(id) && !leaveForPerk({ paying, locked: op.locked, scanWaiting, uncertain: !!scan.uncertain, rows: pay.rows, leavePay, say: toast }, c.name)) return; // SY5：收款中先退回账单再办
     if (id === 'discount') return void cmdDiscount();
     if (id === 'comp') return lineCmd('free');
     if (id === 'price') return lineCmd('price');
@@ -747,8 +749,8 @@ export function CashierDeskPage() {
     setPayText('');
   };
   const seedP = leavePlan || awayPlan ? undefined : seedPreviewOf(preview, payIds);
-  useSeedPresets(paying, seedP, due, { reduce: activeReduce, waive: activeWaive, perkCoupon, coupons: activeCoupons, autoDiscount, countCard }, pay, perks.checking);
-  const held = usePayHeld({ teamKey, paying, ready: !!(leavePlan || awayPlan) || (!!seedP && due !== null && !perks.checking), pay, toast }); // 登记过的收款跟着这张单，排在自动带的几笔后面带回来
+  useSeedPresets(paying, seedP, due, { reduce: activeReduce, waive: activeWaive, kept, perkCoupon, coupons: activeCoupons, autoDiscount, countCard }, pay, perks.checking);
+  const held = usePayHeld({ teamKey, paying, ready: !!(leavePlan || awayPlan) || (!!seedP && due !== null && !perks.checking), pay, toast, store: heldStore }); // 登记过的收款跟着这张单，排在自动带的几笔后面带回来
   useSettleAuto(openReview, { autoSubmit, paying, remaining: pay.remaining, ready: ready && !op.busy }); // 这一笔收完正好收齐：先出结清汇总（CX41）
   // 收款中应收变了：不再「收齐就结清」，已登记的几笔留着、展开给收银员核对（2026-12-04 收银需求 09，cashierDeskActions.ts）
   const dueChange = usePayDueGuard({

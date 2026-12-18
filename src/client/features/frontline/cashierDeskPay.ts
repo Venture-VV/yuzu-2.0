@@ -90,7 +90,7 @@ export function walletLeftOf(members: readonly PayMember[] | null | undefined, r
 export function seedPresets(
   p: Pick<CheckoutPreview, 'otaPrepaid'> & { deposits?: TagDeposit[] },
   due: number,
-  reduce: StagedReduce | { reason: string } | null,
+  reduce: StagedReduce | { reason: string; kept?: number } | null,
   perkCoupon: CheckoutCouponOption | null,
   coupons: readonly StagedCoupon[],
   credited = 0,
@@ -105,7 +105,12 @@ export function seedPresets(
   // 登记在账单上的团购券（8.3.34 I19）先带上、按服务端算好的抵扣整笔带（不截断，金额对不上结账会拒）；整单调整的基数已经扣掉了它们
   for (const c of coupons) if (c.amount > 0) take('coupon', c.amount, { platform: c.platform, code: c.code, dealName: c.dealName, holdId: c.holdId });
   if (reduce && 'adjustmentId' in reduce) take('discount', reduce.amount, { reason: reduce.reason, adjustmentId: reduce.adjustmentId });
-  else if (reduce && left > 0) take('discount', left, { reason: waiveRowReason(reduce.reason) });
+  else if (reduce && left > 0) {
+    // 整单免掉：亲手登记、留着的几笔（kept）随后带回来，免的是扣掉它们以后剩下的；免完了别的（预付、押金）不再带
+    const own = Math.min(left, reduce.kept ?? 0);
+    if (left > own) take('discount', left - own, { reason: waiveRowReason(reduce.reason) });
+    left -= own;
+  }
   if (perkCoupon && !reduce) take('store_coupon', perkCoupon.amount, { coupon: perkCoupon });
   for (const h of p.otaPrepaid ?? []) {
     const amount = Math.min(h.amountCents, left);
@@ -148,13 +153,15 @@ export function seedPresetsFor(
     reduce: StagedReduce | null;
     /** F4 整单免掉（SY5）：有整单减免时不算 */
     waive?: { reason: string } | null;
+    /** 亲手登记、要跟着这次收款的钱（cashierDeskHeld 的 keptCents）：整单免掉扣掉它 */
+    kept?: number;
     perkCoupon: CheckoutCouponOption | null;
     coupons: readonly StagedCoupon[];
     autoDiscount: { amount: number } | null;
     countCard: { amount: number; payments: readonly unknown[] } | null;
   },
 ): [CheckoutMethod, number, Partial<PayRow>][] {
-  return seedPresets(p, due, s.reduce ?? s.waive ?? null, s.perkCoupon, s.coupons, creditedOf(s.autoDiscount, s.countCard), {
+  return seedPresets(p, due, s.reduce ?? (s.waive ? { ...s.waive, kept: s.kept ?? 0 } : null), s.perkCoupon, s.coupons, creditedOf(s.autoDiscount, s.countCard), {
     plan: p.roundOff,
     pays: creditedPays(s.autoDiscount, s.countCard),
     fee: p.serviceFee,
