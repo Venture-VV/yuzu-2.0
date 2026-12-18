@@ -440,7 +440,8 @@ export function RoomDetailBox({
         </Button>
       )}
       {lead.length > 0 && (
-        <div className={cn('mt-2.5 grid gap-1.5', lead.length > 1 && 'grid-cols-2')} data-testid="room-lead">
+        // 两个一行；右栏窄（手机）放不下整个字时一个一行，不截字
+        <div className="mt-2.5 grid grid-cols-[repeat(auto-fit,minmax(10rem,1fr))] gap-1.5" data-testid="room-lead">
           {lead.map((a, i) => (
             <Button
               key={a.key}
