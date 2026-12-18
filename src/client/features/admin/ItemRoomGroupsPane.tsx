@@ -8,7 +8,7 @@ import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, Plus, Search } from 'lucide-react';
 import { MAX_ITEM_ROOM_GROUP_ASSIGN, MAX_ITEM_ROOM_GROUP_NAME, MAX_ITEM_ROOM_GROUPS, type ItemRoomGroup, type ItemRoomGroupItem, type ItemRoomGroupsAdmin } from '@shared/item-room-groups';
-import { api, errorMessage } from '../../lib/api';
+import { api, errorMessage, isRejected } from '../../lib/api';
 import { composing } from '../../lib/keymap';
 import { useCan } from '../../lib/session';
 import { cn } from '../../lib/utils';
@@ -34,6 +34,19 @@ function useRefreshAfterSave() {
   };
 }
 
+/**
+ * 没改成时说什么：服务端明确拒绝的照原因说；超时、断网、服务器出错可能已经改好了，先重新读一遍再看。
+ * 这几处原样再点一次不会改两遍（改名带原名、删掉的再删无事、排序与归类照最终样子写、同名的加不进第二个）。
+ */
+function useFailureText() {
+  const qc = useQueryClient();
+  return (e: unknown) => {
+    if (isRejected(e)) return errorMessage(e);
+    void qc.invalidateQueries({ queryKey: itemRoomGroupsKey });
+    return `结果待确认：${errorMessage(e)}。已重新读取，请看一眼现在的样子，没改上再重做`;
+  };
+}
+
 const groupLabel = (groups: readonly ItemRoomGroup[], item: ItemRoomGroupItem) => (item.groupId === null ? null : (groups.find((g) => g.id === item.groupId)?.name ?? null));
 
 export function ItemRoomGroupsPane() {
@@ -52,6 +65,7 @@ export function ItemRoomGroupsPane() {
 
 function GroupsCard({ data, editable }: { data: ItemRoomGroupsAdmin; editable: boolean }) {
   const refresh = useRefreshAfterSave();
+  const failure = useFailureText();
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -66,7 +80,7 @@ function GroupsCard({ data, editable }: { data: ItemRoomGroupsAdmin; editable: b
       refresh(await call());
       return true;
     } catch (e) {
-      setError(errorMessage(e));
+      setError(failure(e));
       return false;
     } finally {
       setBusy(null);
@@ -171,6 +185,7 @@ function GroupsCard({ data, editable }: { data: ItemRoomGroupsAdmin; editable: b
 
 function GroupDialog({ target, onClose }: { target: ItemRoomGroup | null; onClose: () => void }) {
   const refresh = useRefreshAfterSave();
+  const failure = useFailureText();
   const [name, setName] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState<'save' | 'delete' | null>(null);
@@ -193,7 +208,7 @@ function GroupDialog({ target, onClose }: { target: ItemRoomGroup | null; onClos
       refresh(what === 'save' ? await api.put<ItemRoomGroupsAdmin>(`${URL}/${target.id}`, { name: n, from: target.name }) : await api.post<ItemRoomGroupsAdmin>(`${URL}/${target.id}/delete`, {}));
       onClose();
     } catch (e) {
-      setError(errorMessage(e));
+      setError(failure(e));
     } finally {
       setBusy(null);
     }
@@ -250,6 +265,7 @@ const matches = (i: ItemRoomGroupItem, groupName: string | null, key: string) =>
 
 function ItemsCard({ data, editable }: { data: ItemRoomGroupsAdmin; editable: boolean }) {
   const refresh = useRefreshAfterSave();
+  const failure = useFailureText();
   const { groups, items } = data;
   const [filter, setFilter] = useState<Filter>('all');
   const [search, setSearch] = useState('');
@@ -274,7 +290,7 @@ function ItemsCard({ data, editable }: { data: ItemRoomGroupsAdmin; editable: bo
       refresh(await api.put<ItemRoomGroupsAdmin>(`${URL}/items`, { itemIds, groupId: value === NONE ? null : Number(value) }));
       if (tag === 'bulk') setPicked([]);
     } catch (e) {
-      setError(errorMessage(e));
+      setError(failure(e));
     } finally {
       setBusy(null);
     }

@@ -1,6 +1,6 @@
 // 「价目与套餐 → 按摩项目分类」（店主 2026-12-18，docs/ITEM_ROOM_GROUPS.md）浏览器验收：
 // 自己建一个编造分类的要技师项目，加一个项目分类、把项目归进去，「房间 → 项目与房间」里这一行列出来、点开看得到这个项目；
-// 改名以后那张表跟着改名；把项目改回「不归类」，删掉项目分类。做完项目停用。
+// 改名以后那张表跟着改名；把项目改回「不归类」（这一步模拟回复丢了：页面说「结果待确认」并重新读回），删掉项目分类。做完项目停用。
 // 账号：店主 linlan，密码 yuzu2026（仅独立演示库）。
 import { expect, test, type Page } from '@playwright/test';
 import type { Catalog } from '../src/shared/types';
@@ -73,8 +73,19 @@ test('按摩项目分类：加分类、项目归进去、项目与房间跟着�
     await expect(page.getByTestId('item-group-delete')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await page.getByTestId('item-groups-search').fill(name);
+    // 改回不归类时回复丢了（服务端已经改好）：页面说「结果待确认」，重新读回来看得到已经改好
+    await page.route(
+      '**/api/admin/item-room-groups/items',
+      async (route) => {
+        await route.fetch();
+        await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: { code: 'INTERNAL', message: '模拟：回复丢了' } }) });
+      },
+      { times: 1 },
+    );
     await page.getByTestId(`item-groups-select-${name}`).selectOption({ label: `不归类（照「${cat}」）` });
+    await expect(page.getByTestId('item-groups-error')).toContainText('结果待确认');
     await expect(page.getByTestId(`item-group-${renamed}`)).toContainText('还没有项目');
+    await expect(page.getByTestId(`item-groups-row-${name}`)).toContainText('没归类');
     await page.getByTestId(`item-group-edit-${renamed}`).click();
     await page.getByTestId('item-group-delete').click();
     await page.getByTestId('item-group-delete-confirm').click();
