@@ -866,7 +866,7 @@ export function CashierDeskCheckout({
                           </button>
                         ))}
                       </div>
-                      {/* SY2：底部这一排没有的（团购券、券抵扣、优惠 / 免单、公司承担、其他）都在这里，原来在中栏另一排按钮上 */}
+                      {/* SY2：底部这一排没有的（公司承担、其他）在这里，原来在中栏另一排按钮上；优惠 / 免单、团购券、券只走 F4、F11、权益（SY5） */}
                       {onMore && (
                         <button
                           type="button"

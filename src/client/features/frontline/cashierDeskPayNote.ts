@@ -70,10 +70,11 @@ export function usePayMore(o: {
     if (!ok) return;
     const { pay } = o;
     const alive = scope();
-    const opts = morePayOptions({ ready: o.due !== null, hasDiscount: pay.hasDiscount, hasStoreCoupon: pay.hasStoreCoupon, hasCountCard: pay.hasCountCard, storeCoupons: true });
+    const opts = morePayOptions({ ready: o.due !== null });
+    // SY5：优惠 / 免单、团购券、券只留一个入口，不在这里加；按了那几个命令会先退回账单（cashierDeskPerks.ts）
     const m = await o.askFor({
       title: '更多方式',
-      prompt: '选一种加一笔，金额默认还差的；到中间收款明细里填券码、原因或授权',
+      prompt: '选一种加一笔，金额默认还差的，到中间收款明细里写原因、授权。优惠、免单按 F4，团购券按 F11，会员的券和券码在「权益」',
       options: opts.map((x) => ({ value: x.method, label: x.label, sub: x.off ?? x.sub })),
     });
     const picked = opts.find((x) => x.method === m);
@@ -82,7 +83,7 @@ export function usePayMore(o: {
     if (picked.off) return o.note({ tone: 'error', title: `「${picked.label}」现在加不了`, body: picked.off });
     pay.addRow(picked.method);
     o.setShowRows(true);
-    o.note({ tone: 'info', title: `加了一笔「${picked.label}」`, body: '在中间收款明细里填好这一笔，回车结清；不要了在那里删掉' });
+    o.note({ tone: 'info', title: `加了一笔「${picked.label}」`, body: '在中间收款明细里填好这一笔；要授权的收齐了按回车请值班经理授权，不要了在那里删掉' });
     requestAnimationFrame(() => autoFocusField(document.querySelector<HTMLInputElement>('[data-testid="pay-extra"] ul > li:last-child input')));
   };
   /** ⌥0：能用就打开；外出收预付、团员结账只说一句 */
