@@ -74,6 +74,8 @@ export interface RoomPriceRoomView {
   zoneId: number | null;
   version: number;
   autoExcluded: boolean;
+  /** 「客房」业态还没有客房房间（入住单挂在客房房间上）：前台还不能入住，在「原来的配置」房型树里那个房型下「建客房房间」 */
+  noHotelRoom: boolean;
 }
 
 /** 改房号格子要做什么（先预览、再确认）：新建、恢复（停用或删了的同一房号）、从别的行移过来、停用；有一条 blocked 整格不写 */
@@ -86,6 +88,8 @@ export interface RoomCellPlan {
   disable: string[];
   keep: string[];
   blocked: { code: string; reason: string }[];
+  /** 提醒（不挡保存）：改好以后这一行还有哪几间客房没有客房房间、前台还不能入住，怎么建 */
+  notes: string[];
   /** 预览时这一行的版本号（确认时带回） */
   version: number;
 }

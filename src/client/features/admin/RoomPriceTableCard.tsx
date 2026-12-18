@@ -80,12 +80,13 @@ export function RoomPriceTableCard() {
               onClick={() => setOpen({ kind: 'space', row: r, room })}
               className={cn(
                 'relative rounded-md border px-1.5 py-0.5 text-[12.5px] tabular-nums hover:border-pine hover:bg-pine-tint',
-                room.inUse ? 'border-pine/40 bg-pine-tint text-pine' : 'border-line bg-card text-ink-2',
+                room.inUse ? 'border-pine/40 bg-pine-tint text-pine' : room.noHotelRoom ? 'border-dashed border-clay/50 bg-card text-clay' : 'border-line bg-card text-ink-2',
               )}
-              title={`${room.displayName ? `${room.displayName} · ` : ''}${room.inUse ? '有人在用' : '空闲'}；点开单间设置`}
+              title={`${room.displayName ? `${room.displayName} · ` : ''}${room.inUse ? '有人在用' : room.noHotelRoom ? '还没有客房房间，前台还不能入住（在下面「原来的配置」房型树里建）' : '空闲'}；点开单间设置`}
               data-testid={`rpt-room-${room.code}`}
             >
               {room.displayName ? `${room.displayName}（${room.code}）` : room.code}
+              {room.noHotelRoom && <span className="sr-only">（还没有客房房间，前台还不能入住）</span>}
               {differs(r, room) && <span aria-label="跟这一行不一样" className="absolute -top-1 -right-1 size-2 rounded-full bg-yuzu" />}
             </button>
           ))}
