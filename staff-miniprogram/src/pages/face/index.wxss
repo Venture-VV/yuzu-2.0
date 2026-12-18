@@ -64,14 +64,6 @@
 .anchor {
   height: 2rpx;
 }
-.offscreen-canvas {
-  position: fixed;
-  left: -9999px;
-  top: -9999px;
-  width: 480px;
-  height: 640px;
-  pointer-events: none;
-}
 .result-card {
   padding: 28rpx 32rpx;
   border-radius: var(--radius-card);

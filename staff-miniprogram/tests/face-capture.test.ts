@@ -11,13 +11,16 @@ import {
   captureScript,
   compressedWidthOf,
   downscaleRgba,
+  encodeRgbaToBase64,
   FACE_FRAMES_TIMEOUT_MS,
   LIVENESS_ACTION_PROMPTS,
   LIVENESS_CAPTURE,
+  runEnrollCapture,
   scriptPhrases,
   submitChallengeFrames,
 } from '../src/utils/face-capture';
 import { parseVkAnchor, VK_GUIDE, VkEnrollTracker } from '../src/utils/face-vk';
+import { encodeRgbaToJpeg, uint8ToBase64 } from '../src/utils/jpeg';
 import { VOICE_ASSETS, voiceAssetFor } from '../src/utils/speech';
 import { installFakeWx } from './fake-wx';
 
@@ -88,6 +91,137 @@ describe('人脸拍摄与脚本常量', () => {
     expect(base64Bytes('YWJj')).toBe(3);
     expect(base64Bytes('YWI=')).toBe(2);
     expect(base64Bytes('YQ==')).toBe(1);
+  });
+
+  it('纯 TS Baseline JPEG 编码：不碰 Canvas / 临时文件，生成合法 JFIF 且支持非 16 倍数宽高', () => {
+    for (const [w, h] of [
+      [17, 13],
+      [480, 640],
+    ] as const) {
+      const rgba = new Uint8ClampedArray(w * h * 4);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const p = (y * w + x) * 4;
+          rgba[p] = (x * 5) & 255;
+          rgba[p + 1] = (y * 3) & 255;
+          rgba[p + 2] = ((x + y) * 2) & 255;
+          rgba[p + 3] = 255;
+        }
+      }
+      const bytes = encodeRgbaToJpeg(rgba, w, h, 80);
+      // SOI + APP0 (JFIF) + EOI
+      expect(bytes[0]).toBe(0xff);
+      expect(bytes[1]).toBe(0xd8);
+      expect(bytes[2]).toBe(0xff);
+      expect(bytes[3]).toBe(0xe0);
+      expect(String.fromCharCode(bytes[6]!, bytes[7]!, bytes[8]!, bytes[9]!, bytes[10]!)).toBe('JFIF\0');
+      expect(bytes[bytes.length - 2]).toBe(0xff);
+      expect(bytes[bytes.length - 1]).toBe(0xd9);
+      expect(bytes.byteLength).toBeLessThan(LIVENESS_CAPTURE.maxFrameBytes);
+
+      const b64 = encodeRgbaToBase64(rgba, w, h);
+      expect(base64Bytes(b64)).toBe(bytes.byteLength);
+      expect(uint8ToBase64(bytes)).toBe(b64);
+    }
+  });
+});
+
+describe('VisionKit 端到端采集与纯内存编码（不依赖离屏 Canvas）', () => {
+  it('4 步拍完后立刻触发 onEncoding 并输出合法 JPEG 帧，全程不调用 canvasToTempFilePath', async () => {
+    installFakeWx();
+    const wxObj = (globalThis as unknown as { wx: Record<string, unknown> }).wx;
+    let canvasExportCalls = 0;
+    wxObj.getDeviceInfo = () => ({ platform: 'ios', brand: 'iPhone', model: 'iPhone 16', system: 'iOS 18' });
+    wxObj.canIUse = () => true;
+    wxObj.canvasToTempFilePath = () => {
+      canvasExportCalls += 1;
+    };
+
+    // 模拟 4 步 VisionKit 实时跟拍所需的锚点序列
+    let onAnchors: ((anchors: unknown[]) => void) | null = null;
+    let fakeNow = 10000;
+    const origNow = Date.now;
+    Date.now = () => fakeNow;
+
+    const seq: Array<{ dt: number; yaw: number }> = [
+      { dt: 0, yaw: 0 },
+      { dt: 400, yaw: 0 }, // start #1
+      { dt: 200, yaw: 0 }, // start #2 -> action 0
+      { dt: 200, yaw: 22 }, // action 0 #1
+      { dt: 200, yaw: 23 }, // action 0 #2
+      { dt: 200, yaw: 22 }, // action 0 #3 -> action 1
+      { dt: 200, yaw: -22 }, // action 1 #1
+      { dt: 200, yaw: -23 }, // action 1 #2
+      { dt: 200, yaw: -22 }, // action 1 #3 -> end
+      { dt: 200, yaw: 0 },
+      { dt: 300, yaw: 0 }, // end -> done
+    ];
+    let stepIdx = 0;
+    let frameCb: ((frame: { width: number; height: number; data: ArrayBuffer }) => void) | null = null;
+    let feedTimer: ReturnType<typeof setInterval> | null = null;
+
+    wxObj.createVKSession = () => ({
+      on: (ev: string, cb: (anchors: unknown[]) => void) => {
+        if (ev === 'updateAnchors') onAnchors = cb;
+      },
+      start: (cb: (errno: unknown) => void) => cb(0),
+      stop: () => {
+        if (feedTimer) clearInterval(feedTimer);
+      },
+      destroy: () => {
+        if (feedTimer) clearInterval(feedTimer);
+      },
+      detectFace: () => {
+        const cur = seq[stepIdx++];
+        if (!cur || !onAnchors) return;
+        fakeNow += cur.dt;
+        onAnchors([{ origin: { x: 0.28, y: 0.24 }, size: { width: 0.44, height: 0.48 }, angle: { yaw: cur.yaw, pitch: 0 } }]);
+      },
+    });
+
+    const sampleRgba = new Uint8ClampedArray(64 * 80 * 4).fill(180);
+    const fakeCamera = {
+      onCameraFrame: (cb: (frame: { width: number; height: number; data: ArrayBuffer }) => void) => {
+        frameCb = cb;
+        return {
+          start: () => {
+            feedTimer = setInterval(() => {
+              fakeNow += 150;
+              if (frameCb) frameCb({ width: 64, height: 80, data: sampleRgba.buffer });
+            }, 5);
+          },
+          stop: () => {
+            if (feedTimer) clearInterval(feedTimer);
+          },
+        };
+      },
+    } as unknown as WechatMiniprogram.CameraContext;
+
+    let encodingCalled = false;
+    try {
+      const res = await runEnrollCapture(fakeCamera, ['left', 'right'], {
+        alive: () => true,
+        onGuide: () => {},
+        onVoice: () => {},
+        onEncoding: () => {
+          encodingCalled = true;
+        },
+      });
+      expect(res.mode).toBe('vk');
+      expect(encodingCalled).toBe(true);
+      expect(canvasExportCalls).toBe(0);
+      expect(res.frames.length).toBe(9);
+      for (const f of res.frames) {
+        const raw = Buffer.from(f.data, 'base64');
+        expect(raw[0]).toBe(0xff);
+        expect(raw[1]).toBe(0xd8);
+        expect(raw[raw.length - 2]).toBe(0xff);
+        expect(raw[raw.length - 1]).toBe(0xd9);
+      }
+    } finally {
+      if (feedTimer) clearInterval(feedTimer);
+      Date.now = origNow;
+    }
   });
 });
 
@@ -175,11 +309,18 @@ describe('交帧接口（submitChallengeFrames）', () => {
     clearToken();
     saveToken('tok-face'.padEnd(40, 'x'), 9);
     fake.reply({ status: 0, fail: true }, { status: 200, data: { id: 'ch-1', faceResult: 'pass', liveness: 'pass', blocked: false, message: '录好了' } });
-    const res = await submitChallengeFrames('ch-1', [{ step: 'start', data: 'abc' }, { step: 'end', data: 'def' }], {
-      captureMode: 'vk',
-      device: 'staffmp iPhone',
-      retryDelayMs: 0,
-    });
+    const res = await submitChallengeFrames(
+      'ch-1',
+      [
+        { step: 'start', data: 'abc' },
+        { step: 'end', data: 'def' },
+      ],
+      {
+        captureMode: 'vk',
+        device: 'staffmp iPhone',
+        retryDelayMs: 0,
+      },
+    );
     expect(res).toMatchObject({ id: 'ch-1', blocked: false });
     expect(fake.sent).toHaveLength(2);
     expect(fake.sent[0]!.timeout).toBe(FACE_FRAMES_TIMEOUT_MS);

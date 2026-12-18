@@ -40,9 +40,6 @@
 
     <!-- 同意了：录入 -->
     <block wx:else>
-      <!-- 离屏画布：保持在 camera 与 checking 阶段不卸载，供 VisionKit 编码抓拍帧 -->
-      <canvas id="face-canvas" type="2d" class="offscreen-canvas"></canvas>
-
       <!-- 醒目结果卡片：明确提示录入成功或录入失败 -->
       <view wx:if="{{resultKind === 'success'}}" class="result-card success section" aria-live="polite">
         <view class="result-title">✓ {{resultTitle}}</view>
