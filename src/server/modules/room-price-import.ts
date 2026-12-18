@@ -50,7 +50,7 @@ import {
 import { MAX_BUSINESS_TYPE } from '@shared/spaces';
 import { can } from '@shared/permissions';
 import type { RoomTypeImportRecord } from '@shared/room-types';
-import type { Db } from '../db';
+import { isUniqueViolation, type Db } from '../db';
 import { guardAny } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
 import { ctxOf, type Deps, type OpContext } from '../lib/context';
@@ -203,6 +203,44 @@ async function loadState(deps: Deps, db: Db, parsed: RoomPriceTableParse): Promi
   return { table, snapshot: { groups: groups.filter((g) => g.name || g.rows.length), inUse }, categoryOf, skuOf, spaces: new Map(spaceRows.map((s) => [s.code, s])), entries };
 }
 
+/**
+ * 停用着、没删的旧房型里，和表里某一行同名的（不分大小写、去掉两头空格，与房型名唯一索引 room_categories_name_uq 同一个口径）。
+ * 价格表只列在用的房型，这些看不见，名字却还占着（迁移 987 的唯一索引只放过删了的）：从前「只用导入的房型」导入停用的、
+ * 房态里手动停用的都会这样。表里同名的那一行新建（或改成这个名字）时撞上唯一索引，导入回 500、页面一直「结果待确认」，
+ * 原样重提还是 500（店主 2026-12-18 截图：价格表根本传不上去）。以表为准：导入时把它们标删除、腾出名字（与表里没有的行同一个处理），
+ * 预览里列出来。
+ */
+async function dormantCategories(db: Db, parsed: RoomPriceTableParse): Promise<{ id: number; name: string; row: number }[]> {
+  const rows = parsed.groups.flatMap((g) => g.rows);
+  if (!rows.length) return [];
+  // 同名的取表里第一行（行号给预览，看得见是哪一行要用这个名字）
+  const hits = await db<{ id: number; name: string; i: number }[]>`
+    SELECT c.id, c.name, min(t.i)::int AS i
+    FROM room_categories c JOIN unnest(${rows.map((r) => r.name)}::text[]) WITH ORDINALITY AS t (n, i) ON lower(btrim(t.n)) = lower(btrim(c.name))
+    WHERE c.store_id = ${currentStoreId()} AND c.deleted_at IS NULL AND NOT c.active
+    GROUP BY c.id, c.name ORDER BY c.id`;
+  return hits.map((h) => ({ id: Number(h.id), name: h.name, row: rows[h.i - 1]?.row ?? 0 }));
+}
+
+const UNIQUE_LABELS: Record<string, string> = { room_categories_name_uq: '房型名', room_groups_name_uq: '房间类型', spaces_code_uq: '房号', spaces_bed_no_uq: '床位号' };
+
+/**
+ * 导入事务里撞上的数据库保护（兜底）：事务已经回滚、什么都没改，回明确的「没导入」和原因，不回 500。
+ * 原来回 500，页面只能当「结果待确认」，查回查不到、原样重提还是 500，一直卡在框上面（店主 2026-12-18）；
+ * 预览已经把能想到的都列成「要先处理」，走到这里的是没想到的，说清楚撞的是什么，照现在的再预览一遍
+ */
+function importDbError(e: unknown): unknown {
+  const pg = e as { code?: string; constraint_name?: string; detail?: string; message?: string } | null;
+  if (isUniqueViolation(e)) {
+    const label = UNIQUE_LABELS[pg?.constraint_name ?? ''];
+    const value = /\)=\((?:\d+, )?(.+)\) already exists/.exec(pg?.detail ?? '')?.[1];
+    const what = label ? `${label}${value ? `「${value}」` : ''}和系统里已有的重了` : (pg?.message ?? '有名字或编号和系统里已有的重了');
+    return unprocessable('IMPORT_INVALID', `这次没有导入，什么都没改：${what}。请照现在的预览改好再导`);
+  }
+  if (pg?.code === 'P0001') return unprocessable('IMPORT_INVALID', `这次没有导入，什么都没改：${pg.message ?? '数据库拒绝了这次写入'}`);
+  return e;
+}
+
 function readTable(f: { csv?: string; xlsxBase64?: string; fixes: RoomPriceTableFixes }): {
   parsed: RoomPriceTableParse;
   sha256: string;
@@ -312,6 +350,21 @@ async function computePreview(
   // 新建的房：停用或删了的同一房号按原来那间恢复（迁移 987）；真新建的照这一行原来的房放，没有就要选楼层
   const restored = d.newRooms.filter((r) => state.spaces.has(r.code)).map((r) => r.code);
   const fresh = d.newRooms.filter((r) => !state.spaces.has(r.code));
+  const rowNo = (group: string, name: string) => parsed.groups.find((g) => g.name === group)?.rows.find((r) => r.name === name)?.row ?? 0;
+  // 真新建的房号是某张床位的空间编码（床位设了床位号，价格表按床位号认，按编码找不到它）：照写会撞上空间编码唯一索引，导入回 500。
+  // 要先改：要的是这张床位就写床位号，新建的房换一个房号（与《房间与房价》导入同一个处理）
+  if (fresh.length)
+    for (const b of await db<{ code: string; bedNo: string }[]>`
+      SELECT code, bed_no FROM spaces WHERE store_id = ${currentStoreId()} AND bed_no IS NOT NULL AND code IN ${db(fresh.map((r) => r.code))} ORDER BY code`) {
+      const r = fresh.find((x) => x.code === b.code)!;
+      blocked.push({
+        code: b.code,
+        row: rowNo(r.group, r.name),
+        reason: `房号 ${b.code} 是床位「${b.bedNo}」的空间编码（这张床位按床位号 ${b.bedNo} 认）：要的是这张床位就写 ${b.bedNo}，新建的房换一个房号`,
+      });
+    }
+  // 停用着、没删的同名旧房型：导入时标删除，名字给表里这一行（不然撞上房型名唯一索引，导入回 500）
+  const dormant = await dormantCategories(db, parsed);
   // 补人数（店主 2026-12-18，RF37，#426）：台账里已有、几人间空着的房照表里这一行的「可入住人数」补上；已经设了的不改，这一行没写人数的不补
   let filledCapacity: RoomPriceImportPreview['filledCapacity'] = [];
   const filled = new Set<string>();
@@ -408,6 +461,8 @@ async function computePreview(
     disabledRooms: d.disabledRooms,
     disabledRows: d.disabledRows,
     disabledGroups: d.disabledGroups.filter((g) => g !== ''),
+    // 没有时不带这一项：摘要与加这一项以前一样（部署前没收到结果的导入，部署后按原内容重新提交照样认）
+    ...(dormant.length ? { dormantRows: dormant.map((x) => ({ name: x.name, row: x.row })) } : {}),
     blocked,
     skus,
     needFloor,
@@ -437,7 +492,7 @@ async function computePreview(
       }),
     )
     .digest('hex');
-  return { preview: { ...preview, digest }, parsed, codes, state, newFloor, settingsPlan };
+  return { preview: { ...preview, digest }, parsed, codes, state, newFloor, settingsPlan, dormant };
 }
 
 export async function previewRoomPriceImport(deps: Deps, raw: unknown, canRules: boolean): Promise<RoomPriceImportPreview> {
@@ -452,7 +507,8 @@ export async function applyRoomPriceImport(deps: Deps, raw: unknown, ctx: OpCont
   // 没在框里改、没选不导的：散列跟加这几项以前一模一样（部署前没收到结果的导入照样认）
   const sFix = settingsFixOf(f);
   const requestHash = hashRequest({ ...f, clientKey: undefined, fixes: fixesOf(f.fixes) ?? undefined, settingsFixes: sFix?.settingsFixes, settingsSkip: sFix?.settingsSkip });
-  const id = await deps.sql.begin(async (tx) => {
+  // 写库撞上的数据库保护（重名、重号、触发器）：事务已回滚，回明确的「没导入」和原因（importDbError），不回 500
+  const write = deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
     await lockOpKey(tx, f.clientKey);
     const [seenOp] = await tx<{ opType: string; requestHash: string; refId: number }[]>`SELECT op_type, request_hash, ref_id FROM idempotency_keys WHERE key = ${f.clientKey}`;
@@ -473,7 +529,7 @@ export async function applyRoomPriceImport(deps: Deps, raw: unknown, ctx: OpCont
     const spaceIds = [...first.state.spaces.values()].map((s) => Number(s.id)).sort((a, b) => a - b);
     if (spaceIds.length) await tx`SELECT id FROM spaces WHERE id IN ${tx(spaceIds)} ORDER BY id FOR UPDATE`;
     // 锁住以后重算（有没有人在用、房在哪一行都以这时为准）
-    const { preview: p, parsed, codes, state, newFloor, settingsPlan } = await computePreview(deps, tx, f, canRules);
+    const { preview: p, parsed, codes, state, newFloor, settingsPlan, dormant } = await computePreview(deps, tx, f, canRules);
     const errors = p.issues.filter((i) => i.level === 'error');
     if (errors.length || p.blocked.length) {
       throw unprocessable(
@@ -492,6 +548,11 @@ export async function applyRoomPriceImport(deps: Deps, raw: unknown, ctx: OpCont
     const note = `导入《${f.fileName}》${inBox ? `（导入框里${inBox}）` : ''}`.slice(0, 200);
     const at = ctx.at ?? new Date();
     const actor = ctx.actor.id;
+
+    // ⓪ 表里没有的房间类型先停用并标删除，再建新的：只差大小写的（系统里「Spa房」、表里「SPA房」）腾出名字，不撞房间类型唯一索引
+    const goneGroups = state.table.groups.filter((g) => !parsed.groups.some((x) => x.name === g.name)).map((g) => g.id);
+    if (goneGroups.length)
+      await tx`UPDATE room_groups SET active = false, deleted_at = ${at}, deleted_by = ${actor}, version = version + 1, updated_by = ${actor}, updated_at = ${at} WHERE id IN ${tx(goneGroups)}`;
 
     // ① 房间类型：新建的照名字给默认组头；表里写了板块的照写的改
     const groupId = new Map(state.table.groups.map((g) => [g.name, g.id]));
@@ -565,14 +626,26 @@ export async function applyRoomPriceImport(deps: Deps, raw: unknown, ctx: OpCont
       for (const cid of goneRows)
         await recordRoomPriceChange(tx, { groupId: null, categoryId: cid, action: 'delete', fields: ['房间名称'], before: { 房间名称: '' }, after: { 房间名称: null }, note }, ctx);
     }
-    const goneGroups = state.table.groups.filter((g) => !parsed.groups.some((x) => x.name === g.name)).map((g) => g.id);
-    if (goneGroups.length)
-      await tx`UPDATE room_groups SET active = false, deleted_at = ${at}, deleted_by = ${actor}, version = version + 1, updated_by = ${actor}, updated_at = ${at} WHERE id IN ${tx(goneGroups)}`;
+    // 停用着、没删的同名旧房型（价格表看不见）：标删除，名字给表里那一行（迁移 987：删了的不再恢复，名字可以给新房型用）
+    if (dormant.length) {
+      await tx`
+        UPDATE room_categories SET deleted_at = ${at}, deleted_by = ${actor}, version = version + 1, updated_by = ${actor}, updated_at = ${at}
+        WHERE id IN ${tx(dormant.map((x) => x.id))} AND NOT active AND deleted_at IS NULL`;
+      for (const x of dormant)
+        await recordRoomPriceChange(tx, { groupId: null, categoryId: x.id, action: 'delete', fields: ['房间名称'], before: { 房间名称: x.name }, after: { 房间名称: null }, note }, ctx);
+    }
 
     // ③ 行：对上的照表改，新的新建；收法、更多设置写进收费方案
     const allRows = [...state.table.groups.flatMap((g) => g.rows), ...state.table.ungrouped];
     const [maxSort] = await tx<{ n: number }[]>`SELECT coalesce(max(sort_order), 0)::int AS n FROM room_categories WHERE store_id = ${currentStoreId()}`;
     let catSort = maxSort!.n;
+    // 改名的行（按 SKU 编码对上、表里换了名字）先换成各自的临时名：表里两行对调名字、新行用了别的行原来的名字，
+    // 逐行改时不撞房型名唯一索引；下面照表写回正式的名字（同一个事务，改动记录照原名记）
+    const renaming = [...rowCategory].filter(([r, cid]) => {
+      const old = allRows.find((x) => x.categoryId === cid);
+      return !!old && old.name !== r.name;
+    });
+    for (const [, cid] of renaming) await tx`UPDATE room_categories SET name = ${`\u2063${cid}`} WHERE id = ${cid}`;
     for (const g of parsed.groups) {
       const gid = groupId.get(g.name)!;
       const head = heads.get(gid)!;
@@ -705,6 +778,9 @@ export async function applyRoomPriceImport(deps: Deps, raw: unknown, ctx: OpCont
       ip: ctx.ip,
     });
     return { id: importId, replayed: false };
+  });
+  const id = await write.catch((e: unknown) => {
+    throw importDbError(e);
   });
   const [rec] = await deps.sql<RoomTypeImportRecord[]>`
     SELECT i.id, i.mode, i.file_name, i.type_count, i.created_types, i.updated_types, i.unchanged_types, i.removed_types, i.created_rooms, i.updated_rooms,

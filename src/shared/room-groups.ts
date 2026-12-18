@@ -324,6 +324,11 @@ export interface RoomPriceImportPreview {
   disabledRows: { group: string; name: string }[];
   disabledGroups: string[];
   /**
+   * 停用着、没删的旧房型和表里某一行同名（价格表不列它们，名字却还占着）：导入时标删除，名字给表里那一行（row 是用这个名字的那一行）。
+   * 没有时不带这一项（摘要照旧）。原来导入撞上房型名唯一索引回 500，页面一直「结果待确认」（店主 2026-12-18）
+   */
+  dormantRows?: { name: string; row: number }[];
+  /**
    * 要先改表 / 有人在用：有一条整份不写。sheet 为 settings 的出自第二张表「单间设置」，row 是那一张的行号
    * （不挂到第一张表同号的行上：店主 2026-12-18 截图，单间设置第 3 行的区域问题挂到了第一张表第 3 行下面，JG55）
    */

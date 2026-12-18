@@ -587,6 +587,16 @@ export function RoomPriceImportDialog({ onClose, onSaved }: { onClose: () => voi
                 {p.disabledRooms.length > 0 && <p>房间：{p.disabledRooms.map((r) => r.code).join('、')}</p>}
               </Block>
             )}
+            {p.dormantRows && p.dormantRows.length > 0 && (
+              // 价格表不列停用着的旧房型，名字却还占着：标删除、名字给表里这一行（原来导入撞名回 500、一直「结果待确认」，店主 2026-12-18）
+              <Block title="停用着的同名旧房型：标删除，名字给表里这一行" testId="rpt-import-dormant">
+                {p.dormantRows.map((x) => (
+                  <p key={x.name}>
+                    {x.name}（第 {x.row} 行用这个名字）
+                  </p>
+                ))}
+              </Block>
+            )}
             {p.skus.length > 0 && (
               <Block title="商品库编码" testId="rpt-import-skus">
                 {p.skus.map((s) => (
