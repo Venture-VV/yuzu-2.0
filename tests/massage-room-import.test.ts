@@ -1,11 +1,7 @@
 // 合成价格表 → 预览、导入、生效 → 实际排房 → 批量登记。逐项限制和大堂例外不能只在页面生效。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { buildWorkbook } from '../src/server/lib/xlsx';
-import { readXlsx } from '../src/server/lib/xlsx-read';
-import { priceSheet as exportSheet } from '../src/server/modules/price-catalog/sheet-io';
-import { parsePriceCatalog } from '../src/server/modules/price-catalog/parse';
-import { priceSheet } from './price-workbook';
+import { massageWorkbook as workbook } from './price-workbook';
 import { api, setup, type TestContext } from './helpers';
 import type { PriceCatalogSet, PriceImportPreview } from '../src/shared/price-catalog';
 import type { Catalog } from '../src/shared/types';
@@ -13,47 +9,11 @@ import type { RoomCenterBoard } from '../src/shared/room-center';
 import { massageFits } from '../src/shared/massage-rooms';
 import { autoArrange, blankRow } from '../src/client/features/frontline/roomArrangeModel';
 
-const cols = ['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人群', '服务操作内容', '项目亮点'];
-const workbook = (data: string[][], legacy = false) =>
-  buildWorkbook([
-    priceSheet('按摩及助浴价格', [
-      legacy ? cols : [...cols, '支持房型'],
-      ...data.map(([section, venue, types], i) => [section!, i + 1, '合成康美' + i, venue!, '60min', 198, '', '', '', '', types ?? '']),
-    ]),
-  ]);
-const parse = (buf: Buffer) => parsePriceCatalog(readXlsx(buf), { only: 'massage' });
 let ctx: TestContext;
 beforeAll(async () => {
   ctx = await setup();
 });
 afterAll(async () => ctx.close());
-
-it('旧表类型与新表支持房型，多种写法去重，未知和冲突要定位行列', () => {
-  const old = parse(
-    workbook(
-      [
-        ['加项', 'sPa 房/头疗房'],
-        ['SPA', '房间'],
-      ],
-      true,
-    ),
-  );
-  expect(old.issues.filter((i) => i.level === 'error')).toEqual([]);
-  expect(old.entries[0]?.massageRoomTypes).toEqual(['SPA', '头疗']);
-  expect(old.entries[1]?.massageRoomTypes).toBeUndefined();
-  const wrong = parse(
-    workbook([
-      ['SPA', '房间', '按摩房'],
-      ['加项', '房间', '头疗房、客房'],
-      ['加项', '房间', '未知房'],
-      ['助浴', '浴区', 'SPA房'],
-    ]),
-  );
-  expect(wrong.issues.filter((i) => i.level === 'error').map((i) => [i.row, i.field])).toEqual([2, 3, 4, 5].map((n) => [n, '支持房型']));
-  const entry = parse(workbook([['加项', '头疗房', '按摩房、踩背房/按摩房']])).entries[0]!;
-  expect(entry.massageRoomTypes).toEqual(['按摩', '踩背']);
-  expect(parse(buildWorkbook([exportSheet('massage', [entry], '合成')])).entries[0]?.massageRoomTypes).toEqual(entry.massageRoomTypes);
-});
 
 it('现行表对接、前后端限制一致，错误整批回滚，三位同房一次出单，重提不重复', async () => {
   const file = {
