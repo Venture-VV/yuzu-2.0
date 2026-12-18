@@ -1889,6 +1889,8 @@ test.describe('前端线 · 房态（新版）· CRM 房态流程优化 P01（�
       await expect(page.getByTestId(`room-detail-overnight-${a}-yes`)).toHaveAttribute('aria-checked', 'true');
       expect((await cardBySpace(page, ids[0]!)).guests.find((g) => g.tagCode === a)!.overnight).toBe(true);
       const ask = page.getByTestId('room-ask');
+      await page.getByTestId(`room-detail-extend-${sa.id}`).click();
+      await expect(page.getByText(/还没上钟，暂时不能加钟/).first()).toBeVisible();
       // 换技师、换项目：打开的就是原来 F4、回车菜单里的那一步，带着这一单（不用再选哪一位）
       await page.getByTestId(`room-detail-swap-${sa.id}`).click();
       await expect(ask).toContainText(`换技师 · 手牌 ${a}`);
@@ -1909,6 +1911,19 @@ test.describe('前端线 · 房态（新版）· CRM 房态流程优化 P01（�
       expect(from.guests.map((g) => g.tagCode)).toEqual([a]);
       expect(to.guests.map((g) => g.tagCode)).toEqual([b]);
       expect(to.guests[0]!.sessions.map((x) => [x.id, x.techNo])).toEqual([[sb.id, TECH2.techNo]]);
+      // 回放超时的卡片，按钮仍能点击，明确指出门店时限。实际写入的时限由集成测试覆盖。
+      const snapshot = await boardOf(page);
+      const old = snapshot.rooms.find((r) => r.spaceId === ids[0])!.guests[0]!.sessions[0]!;
+      Object.assign(old, { status: 'serving', startedAt: new Date(Date.parse(snapshot.serverTime) - 16 * 60000).toISOString() });
+      Object.assign(snapshot.limits, { swapTechMinutes: 15 });
+      await page.route('**/api/room-center', (route) => route.fulfill({ json: snapshot }));
+      await page.goto(NEW_URL);
+      await expect(page.getByTestId(`room-${PAIR[0]}`)).toBeVisible();
+      await typeEnter(page, PAIR[0]);
+      await page.getByTestId(`room-detail-swap-${sa.id}`).click();
+      await expect(page.getByText(/已超过换技师时限，不能更换/).first()).toBeVisible();
+      await expect(page.getByText(/门店规定上钟后 15 分钟内可换/).first()).toBeVisible();
+      await page.unroute('**/api/room-center');
     } finally {
       for (const id of ids) await clearRoom(page, id);
       await releaseGuest(page, a);

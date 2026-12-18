@@ -489,7 +489,7 @@ describe('需求 12「项目安排」一次出单', () => {
 });
 
 describe('康美部用「项目安排」与平面图（店主 2026-12-15，docs/CRM_ROOM_FLOW.md 第 55 节，RF85–RF89）', () => {
-  it('康美部员工：查手牌、钟房、平面图只给精简的；能一次出单（挂账、派钟照常）；康美养生照旧只看房态；后台去掉两项以后都拒绝', async () => {
+  it('康美部员工：查手牌、钟房、平面图只给精简的；能一次出单（挂账、派钟照常）；康美养生房内看明细；后台撤权以后拒绝', async () => {
     const username = 'km_arrange';
     const made = await api(ctx.app, ctx.owner, 'POST', '/api/staff', { username, displayName: '合成康美部员工', position: 'kangmei.staff', password: PASSWORD });
     expect(made.status, JSON.stringify(made.body)).toBe(201);
@@ -511,7 +511,7 @@ describe('康美部用「项目安排」与平面图（店主 2026-12-15，docs/
     expect([kmClock.sessions, kmClock.pending, kmClock.calls, kmClock.announcer]).toEqual([[], [], [], null]);
     expect(kmClock.technicians.every((t) => t.note === '')).toBe(true);
 
-    // 一次出单：挂账、派钟与钟房出的一样；回来的看板照旧只看房态
+    // 一次出单：挂账、派钟与钟房出的一样；房内明细单独授权，历史和结账仍受限
     const idle = full.technicians.filter((t) => t.state === 'on' && !t.busy && !t.suspendedAt).sort((x, y) => x.position! - y.position!)[0]!;
     const before = await lineCount();
     const r = await api(ctx.app, km, 'POST', '/api/room-center/arrange-batch', {
@@ -553,6 +553,11 @@ describe('康美部用「项目安排」与平面图（店主 2026-12-15，docs/
     await ctx.sql`UPDATE staff SET permission_adjust = ${ctx.sql.json({ add: [], remove: ['room.arrange', 'room.map'] })} WHERE username = ${username}`;
     const h = await enter();
     expect((await api(ctx.app, km, 'GET', `/api/room-center/guest?tag=${h.tagCode}`)).status).toBe(403);
+    // 加项目、换技师仍需精简技师列表。再撤掉房内操作才不可读取。
+    const minimal = await api(ctx.app, km, 'GET', '/api/clockroom');
+    expect(minimal.status).toBe(200);
+    expect(minimal.body.sessions).toEqual([]);
+    await ctx.sql`UPDATE staff SET permission_adjust = ${ctx.sql.json({ add: [], remove: ['room.arrange', 'room.map', 'room.session'] })} WHERE username = ${username}`;
     expect((await api(ctx.app, km, 'GET', '/api/clockroom')).status).toBe(403);
     expect((await api(ctx.app, km, 'GET', `/api/room-center/seller?no=${username}`)).status).toBe(403);
     expect((await api(ctx.app, km, 'GET', '/api/floormap')).status).toBe(403);
