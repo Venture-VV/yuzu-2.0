@@ -223,6 +223,8 @@ test.describe('前端线 · 吧台（新版）', () => {
     await login(page, 'linlan');
     await page.goto(NEW_URL);
     await expect(page.getByTestId('bar-desk')).toBeVisible();
+    await expect(page.getByTestId('bar-side')).toBeVisible();
+    await expect(page.getByTestId('bar-input')).toBeFocused();
     // 水吧功能变更需求第 3 条：制作中、待取餐各是一页，点页签切换，不再并排
     await expect(page.getByTestId('bar-col-make')).toBeVisible();
     await expect(page.getByTestId('bar-col-ready')).toHaveCount(0);
@@ -233,8 +235,6 @@ test.describe('前端线 · 吧台（新版）', () => {
     await expect(page.getByTestId('bar-pickups')).toBeVisible();
     await page.getByTestId('bar-tab-make').click();
     await expect(page.getByTestId('bar-col-make')).toBeVisible();
-    await expect(page.getByTestId('bar-side')).toBeVisible();
-    await expect(page.getByTestId('bar-input')).toBeFocused();
     await expect(page.locator('input:visible')).toHaveCount(1);
     await expect(page.getByTestId('bar-keys')).toContainText('下一步');
     await expect(page.getByTestId('bar-keys')).toContainText('打杯贴');
@@ -390,9 +390,10 @@ test.describe('前端线 · 吧台（新版）', () => {
       await expect(page.getByTestId('bar-recent')).toContainText(`${no} 已取餐`);
       await expect.poll(async () => (await cupsOf(page, g!.visitId)).filter((k) => k.name === DRINK.name && k.status === 'served').length).toBe(1);
       await page.unroute(kitchenBoard);
-      // Tab 换果吧：果吧单不发取餐号
+      // Tab 换果吧：果吧单不发取餐号（前面在待取餐页取完了水吧那一单，切回「制作中」看果吧单）
       await page.keyboard.press('Tab');
       await expect(page.getByTestId('bar-title')).toContainText('制作屏 · 果吧');
+      await page.getByTestId('bar-tab-make').click();
       await expect(page.getByTestId('bar-list-make')).toContainText('果吧单');
       await expect(page.getByTestId('bar-list-make')).toContainText(FRUIT.name);
       await page.keyboard.press('Tab');
@@ -447,9 +448,9 @@ test.describe('前端线 · 吧台（新版）· 别的岗位', () => {
       });
       await k.page.goto(NEW_URL);
       await expect(k.page.getByTestId('bar-who')).toContainText('不能点饮');
+      await expect(k.page.getByTestId('bar-input')).toBeFocused();
       await k.page.getByTestId('bar-tab-ready').click();
       await expect(k.page.getByTestId(`bar-ticket-${noDone}`)).toBeVisible();
-      await expect(k.page.getByTestId('bar-input')).toBeFocused();
       // 敲牌号回车：有做好待取的照样叫号核对，没有「给他点饮」
       await typeEnter(k.page, g!.code);
       await expect(k.page.getByTestId('bar-ask')).toContainText('叫号核对');
