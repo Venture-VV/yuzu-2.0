@@ -156,7 +156,7 @@ export function GroupDialog({ group, onClose, onSaved }: { group: RoomGroupView 
               ]}
             />
           </Field>
-          <Field label="业态" htmlFor="rpt-group-biz" hint="这一组的房一样，空间台账按它认房">
+          <Field label="业态" htmlFor="rpt-group-biz" hint="这一组的房一样，房态按它认房：能开房、做项目的写 SPA、按摩、踩背、头疗、足浴、投影足浴里的一个（足浴包房写「足浴」）">
             <Input id="rpt-group-biz" value={d.businessType} maxLength={8} onChange={(e) => set({ businessType: e.target.value })} data-testid="rpt-group-biz" />
           </Field>
           <Field label="房态上放在哪个页签" htmlFor="rpt-group-tab" hint="空着 = 用房间类型的名字；几类写同一个就放进同一个页签">

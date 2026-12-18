@@ -202,6 +202,12 @@ export function RoomPriceTableCard() {
               </Button>
             </div>
           </div>
+          {/* 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 68 节）：业态让这一组的房开不了房（导入时写成了房间类型名，如「足浴包房」），在这儿说怎么改 */}
+          {g.businessTypeProblem && (
+            <Notice tone="warning" data-testid={`rpt-group-biz-problem-${g.name}`}>
+              {g.businessTypeProblem}（点「改组头」改；房间有人在用时等空了再改）
+            </Notice>
+          )}
           {table(g.rows, g.name)}
         </section>
       ))}

@@ -2,11 +2,12 @@
 // 后台价格表一组 = 一个房间类型（组头，迁移 1000 的 room_groups），一行 = 一个房型（room_categories + 收费方案）。
 // 这里是页面与服务端共用的形状、默认值与核对；不动钱：新收法这一批只存、只试算，接计费是 5e 的事。
 import type { OpenAsk } from './room-fees';
-import type { RoomSource } from './room-center';
+import { isLobbyBusinessType, roomKindOf, type RoomSource } from './room-center';
 import type { OrderSwitch } from './room-orders';
 import type { RoomDepartment } from './room-center-rules';
 import { ROOM_PRICE_MODE_LABELS, type RoomPriceMode, type RoomPricePlan, type RoomPricePlanFull } from './room-price-plan';
 import type { RoomPriceTableColumn } from './room-price-table';
+import { TECHNICIAN_BUSINESS_TYPES } from './spaces';
 
 /** 房间类型名最多 12 字（与房态页签一样）；房型名最多 24 字（同组重名补「· 单人 / 双人」，5b 的上限） */
 export const MAX_ROOM_GROUP_NAME = 12;
@@ -40,6 +41,8 @@ export interface RoomGroupView extends RoomGroupHead {
   version: number;
   /** 空着时照默认算出来的类目（页面上灰字显示）；不收钱的（休息大厅）为空：不进商品库 */
   defaultProductCategoryCode: string;
+  /** 业态让这一组的房在门店里开不了房时怎么改（groupBusinessTypeProblem，第 68 节）；没问题为 null。升级前的服务端没有这一项 */
+  businessTypeProblem?: string | null;
   rows: RoomPriceRowView[];
 }
 
@@ -180,6 +183,22 @@ export function defaultGroupHead(name: string, modes: readonly RoomPriceMode[] =
 export const priceRowOfSpace = (s: { categoryId: number | null; roomCategoryId: number | null; table: boolean }): number | null => s.categoryId ?? (s.table ? s.roomCategoryId : null);
 
 export const boardTabOf = (g: Pick<RoomGroupHead, 'name' | 'boardTab'>): string => g.boardTab || g.name;
+
+/**
+ * 组头的业态让这一组的房在门店里开不了房（店主 2026-12-18 截图：「足浴包房」业态的 F305 在康美养生提示「不安排技师、不做康美项目」，
+ * 没有开房、只开房；docs/CRM_ROOM_FLOW.md 第 68 节）。导入新的房间类型时业态先写房间类型名（JG30），「足浴包房」「泰式房」这样的写法
+ * 不是技师服务类，也不在开单即占用、休息大厅、虫洞位里，房态按大厅一类开、什么都开不了。返回一句怎么改；能开的、没设业态的返回 null。
+ * usageTypes 是「房间 → 规则」开单即占用的业态，wormholeTypes 是虫洞位的业态（与房态 roomKindOf、hostsTechnicians 同一套认法）
+ */
+export function groupBusinessTypeProblem(businessType: string, usageTypes: readonly string[], wormholeTypes: readonly string[]): string | null {
+  const t = businessType.trim();
+  if (!t || wormholeTypes.includes(t) || roomKindOf(t, usageTypes) !== 'hall' || isLobbyBusinessType(t)) return null;
+  const upper = t.toUpperCase();
+  const hit = TECHNICIAN_BUSINESS_TYPES.filter((x) => upper.includes(x.toUpperCase())).sort((a, b) => b.length - a.length)[0];
+  return hit
+    ? `业态「${t}」不是技师服务类：这一组的房在门店里开不了房、做不了项目。要能开房、做${hit}项目，业态改成「${hit}」`
+    : `业态「${t}」不是技师服务类、也不在开单即占用里：这一组的房在门店里开不了房。技师服务的房写 ${TECHNICIAN_BUSINESS_TYPES.join('、')} 里的一个；开房计时的（棋牌、娱乐）在「房间 → 规则」的开单即占用里加上「${t}」`;
+}
 
 // ───────────────────────── 核对 ─────────────────────────
 
