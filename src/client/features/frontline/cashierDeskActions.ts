@@ -1249,6 +1249,8 @@ export function checkoutBlock(o: {
   needsTicket: boolean;
   backfillBlocked: boolean;
   canCheckout: boolean;
+  /** 5e-4a（JG45）：有客房操作的权限（收银台一步「退房并结账」要它）；不带按没有算 */
+  roomOk?: boolean;
   /** CX79：勾了主手牌、团里还没勾的在店团员（主手牌要最后结） */
   unticked?: readonly string[];
 }): string | null {
@@ -1259,8 +1261,10 @@ export function checkoutBlock(o: {
       .filter((x) => x.needsTicket)
       .map((x) => x.tagCode)
       .join('、')}）：切到那张手牌，敲 /改票种 选上`;
-  if ((o.p?.rooms ?? []).length > 0) return '还住着客房：先在明细上面的提醒里点「退房」，退完再结账';
-  if ((o.p?.usages ?? []).some((u) => u.priced)) return '有计费的房间还没结束使用：先在明细上面的提醒里点「结束使用并挂房费」';
+  // 5e-4a（JG45）：门店打开「新房费计价」、没押金、有客房权限的结账时一起退房（要补的房费已算进应收）；别的照旧先退房
+  if ((o.p?.rooms ?? []).some((r) => r.due == null || !o.roomOk)) return '还住着客房：先在明细上面的提醒里点「退房」，退完再结账';
+  // 5e-4a：按价格表开的轰趴房（门店打开「新房费计价」、有客房权限）结账时一起结束，房费已算进应收；别的照旧先结束
+  if ((o.p?.usages ?? []).some((u) => u.priced && (u.due == null || !o.roomOk))) return '有计费的房间还没结束使用：先在明细上面的提醒里点「结束使用并挂房费」';
   // 团队套餐（店主 2026-12-11 TD8、TD10）：主手牌不在这次里、套餐内的打过折或登了团购券，结账核对给了原因
   const deal = (o.p?.groupDeals ?? []).flatMap((g) => g.blockers)[0];
   if (deal) return deal;
@@ -1305,4 +1309,21 @@ export function useSeedPresets(
     for (const [method, amount, patch] of seedPresetsFor(p, due, s)) pay.addPreset(method, amount, patch);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paying, p, due, s.reduce, s.waive, s.coupons, s.perkCoupon, pay.rows.length, wait]);
+}
+
+/**
+ * 5e-4a：结账请求里一步「退房并结账」（JG45）、「结束并结账」的部分——核对给了 due 的客房、轰趴房各带上看到的金额（服务端按此刻重算、对不上拒绝），
+ * 与待确认记录里的说明前缀
+ */
+export function oneStepCheckouts(p: CheckoutPreview): {
+  body: { roomCheckouts?: { stayId: number; expectedDue: number }[]; usageCheckouts?: { usageId: number; expectedFee: number }[] };
+  summary: string;
+} {
+  const roomCheckouts = (p.rooms ?? []).flatMap((r) => (r.due != null ? [{ stayId: r.stayId, expectedDue: r.due }] : []));
+  const usages = (p.usages ?? []).filter((u) => u.priced && u.due != null);
+  const usageCheckouts = usages.map((u) => ({ usageId: u.usageId, expectedFee: u.due! }));
+  return {
+    body: { ...(roomCheckouts.length ? { roomCheckouts } : {}), ...(usageCheckouts.length ? { usageCheckouts } : {}) },
+    summary: `${roomCheckouts.length ? `退房 ${roomCheckouts.length} 间并` : ''}${usages.length ? `结束 ${usages.map((u) => u.spaceCode).join('、')} 并` : ''}`,
+  };
 }

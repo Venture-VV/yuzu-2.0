@@ -130,13 +130,15 @@ beforeAll(async () => {
   // 结账时不管畅玩券规则开没开都读「随门票结」的自动折扣（2026-12-11）：多建 tier、rule 两列，
   // 连带按开台记录认娱乐项目：开台表上面已经建了，再加开台时间一列，另建计费明细与空间两张最小的空表（052、032 才有），迁移前删掉
   await sql`CREATE TABLE bill_line_discounts (id bigint, line_id bigint, bill_id bigint, list_amount bigint, final_amount bigint, rate smallint, reason text, staff_id bigint, approved_by bigint, status text, created_at timestamptz, revoked_at timestamptz, tier text, rule text)`;
-  await sql`CREATE TABLE space_usage_charges (line_id bigint, usage_id bigint)`;
+  // 5e-3b-2（迁移 1012）：按人按小时一段一条的按这一位登记的时刻算，多建 guest_id 一列
+  await sql`CREATE TABLE space_usage_charges (line_id bigint, usage_id bigint, guest_id bigint)`;
   await sql`ALTER TABLE space_usages ADD COLUMN opened_at timestamptz`;
   // 房间价格表 5e-3a（迁移 1008）：结账核对使用单时看有没有价格表快照，多建一列
   await sql`ALTER TABLE space_usages ADD COLUMN price jsonb`;
   // 5e-3b（迁移 1009）：结账先看这几位在按人按小时使用单里的那一段，另建最小的空表
   await sql`CREATE TABLE space_usage_guests (id bigint, usage_id bigint, visit_id bigint, payer boolean, joined_at timestamptz, left_at timestamptz, left_by bigint, left_kind text)`;
-  await sql`CREATE TABLE spaces (id bigint, business_type text)`;
+  // 5e-3b-2（迁移 1012）：结账先看带门票的同伴（报房号），空间多建房号一列
+  await sql`CREATE TABLE spaces (id bigint, business_type text, code text)`;
   // 转单过来的「随门票结」顺着转单记录找回最初那一行（2026-12-11，WQ21；转单记录 025 才有）：写入期间临时建最小的空表，迁移前删掉
   await sql`CREATE TABLE bill_line_moves (from_visit_id bigint, from_line_id bigint, to_visit_id bigint, to_line_id bigint)`;
   // 手牌押金（8.2.1，530 才有）：结账核对押金，写入期间临时建最小的空表，迁移前删掉

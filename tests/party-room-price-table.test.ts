@@ -15,6 +15,9 @@ import type { UsageBoard, UsageDetail } from '../src/shared/usages';
 import type { Deps, OpContext } from '../src/server/lib/context';
 import { frontdeskChecks } from '../src/server/modules/frontdesk/checks';
 import { endUsage } from '../src/server/modules/usages';
+import { lineSkuCodeSql, lineSkuRefSql } from '../src/server/modules/product-sku-codes';
+import { syncProductLibrary } from '../src/server/modules/product-library/sync';
+import type { ExecutiveReport } from '../src/shared/reports';
 import { api, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -195,6 +198,54 @@ test('轰趴房按价格表（5e-3a）', async ({ step }) => {
     const done = await endAfter(u, 120);
     expect(done.fee?.amount).toBe(99900);
     await setPrice(PACKAGE);
+  });
+
+  await step('结账（5e-4b，JG21、JG27）：按快照开的单，房费明细带房型编码、记价格表的营业额项，经营总览「按商品类目」归 FX；打开以前开的一分不变', async () => {
+    await syncProductLibrary(ctx.sql);
+    const [sku] = await ctx.sql<{ skuCode: string }[]>`SELECT sku_code FROM product_skus WHERE source_kind = 'room_category' AND source_key = ${String(categoryId)}`;
+    expect(sku?.skuCode).toMatch(/^FX\d+/);
+    // 价格表那一行填了营业额项（JG21）：开单那一刻记进快照
+    await ctx.sql`UPDATE room_category_fee_plans SET revenue_item = '轰趴营业' WHERE category_id = ${categoryId}`;
+    const g = await enter();
+    const u = (await open(g.tagCode, { tierHours: 4 })).body as UsageDetail;
+    // 往前挪开单时刻、此刻结束（房费明细挂在结账以前，报表按结账那一刻的明细对编码）
+    await ageUsage(u.id, 180);
+    await endUsage(deps, u.id, { clientKey: randomUUID() }, { actor: actor() });
+    // 开单以后再改营业额项：这一单照开单那一刻的快照
+    await ctx.sql`UPDATE room_category_fee_plans SET revenue_item = '后来改的' WHERE category_id = ${categoryId}`;
+    const ref = lineSkuRefSql(ctx.sql, 'l');
+    const lines = await ctx.sql<{ kind: string | null; key: string | null; code: string | null }[]>`
+      SELECT ${ref.kind} AS kind, ${ref.key} AS key, ${lineSkuCodeSql(ctx.sql, 'l')} AS code
+      FROM bill_lines l WHERE l.bill_id = ${g.billId} AND l.status = 'active' AND l.ticket_type_id IS NULL`;
+    expect(lines).toEqual([{ kind: 'room_category', key: String(categoryId), code: sku!.skuCode }]);
+    // 打开以前开的那一单（第二步，价目表那几档）一起结：部门照旧记业态、对不上编码（SK13）
+    const [old] = await ctx.sql<{ visitId: number }[]>`SELECT visit_id FROM space_usages WHERE id = ${before.id}`;
+    const ref0 = await ctx.sql<{ kind: string | null }[]>`
+      SELECT ${ref.kind} AS kind FROM bill_lines l JOIN space_usage_charges uc ON uc.line_id = l.id WHERE uc.usage_id = ${before.id}`;
+    expect(ref0).toEqual([{ kind: null }]);
+    const checkout = async (visitId: number) => {
+      const p = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/checkout-preview?ids=${visitId}`)).body as { totalAmount: number };
+      const pay = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkouts', {
+        clientKey: randomUUID(),
+        visitIds: [visitId],
+        expectedTotal: p.totalAmount,
+        payments: [{ method: 'cash', amount: p.totalAmount }],
+      });
+      expect(pay.status, JSON.stringify(pay.body)).toBe(200);
+      return Number(pay.body.id);
+    };
+    const itemsOf = (checkoutId: number) =>
+      ctx.sql<{ category: string; name: string; amount: number }[]>`
+        SELECT category, name, amount::int AS amount FROM checkout_items WHERE checkout_id = ${checkoutId} AND category <> '门票' ORDER BY category`;
+    const priced = await checkout(g.visitId);
+    expect(await itemsOf(priced)).toEqual([{ category: '轰趴营业', name: '房费', amount: 99900 }]);
+    const legacy = await checkout(Number(old!.visitId));
+    expect(await itemsOf(legacy)).toEqual([{ category: '轰趴房', name: '房费', amount: 259900 }]);
+    const [ck] = await ctx.sql<{ day: string }[]>`SELECT business_date::text AS day FROM checkouts WHERE id = ${priced}`;
+    const r = (await api<ExecutiveReport>(ctx.app, ctx.owner, 'GET', `/api/reports/executive?from=${ck!.day}&to=${ck!.day}`)).body;
+    expect(r.items.find((i) => i.category === '轰趴营业' && i.name === '房费')).toMatchObject({ skuCodes: [sku!.skuCode], skuRoot: 'FX', amount: 99900 });
+    expect(r.items.find((i) => i.category === '轰趴房' && i.name === '房费')).toMatchObject({ skuCodes: [], skuRoot: null, amount: 259900 });
+    await ctx.sql`UPDATE room_category_fee_plans SET revenue_item = '' WHERE category_id = ${categoryId}`;
   });
 
   await step('预约到店没问档：照预约时长取盖得住的最短一档', async () => {

@@ -1209,6 +1209,11 @@ function StoreCouponPicker({
         <span className="font-semibold text-pine">
           抵 <Money cents={c.amount} />
         </span>
+        {c.stayHint && (
+          <span className="font-semibold text-ember-deep" data-testid="store-coupon-stay-hint">
+            {c.stayHint}
+          </span>
+        )}
         <span className="flex-1" />
         <Button size="sm" variant="ghost" disabled={locked} onClick={() => onPick(null)}>
           换一张
@@ -1239,6 +1244,11 @@ function StoreCouponPicker({
                   {o.memberName ? ` · ${o.memberName}` : ''} · 到 {o.validTo}
                   {o.gift ? ` · 授权 ${o.gift.authorizerName} · ${o.gift.channel}${o.gift.reason ? ` · ${o.gift.reason}` : ''}` : ''}
                 </span>
+                {o.stayHint && (
+                  <span className="text-[12px] font-semibold text-ember-deep" data-testid={`store-coupon-stay-hint-${o.code}`}>
+                    {o.stayHint}
+                  </span>
+                )}
                 {o.usable ? (
                   <span className="font-semibold text-pine">
                     抵 <Money cents={o.amount} />
