@@ -109,7 +109,7 @@ test('自动排房：已经排的、用不了的', async ({ step }) => {
     expect(got.seats.get('r3')!.reason).toBe('和第 1、2 位同房 · 3 人间');
     expect(got.targets).toBe(3);
   });
-  await step('有人在用（多人间也不自动同房加人）、维修、待清、预约撞上、后台「不加入自动排房」的都跳过', () => {
+  await step('有人在用（多人间也不自动同房加人）、维修（手动照常派，店主 2026-12-18）、占用、待清、预约撞上、后台「不加入自动排房」的都跳过', () => {
     const rows = [row(1)];
     const busy = room('F201', 4, { status: 'in_use', guests: [{ tagCode: 'B8186' }] as RoomCard['guests'] });
     const fix = room('F202', 1, { status: 'maintenance' });
@@ -119,11 +119,12 @@ test('自动排房：已经排的、用不了的', async ({ step }) => {
       booking: { bookingNo: 'YD1', startsAt: new Date(T0 + 30 * MIN).toISOString(), endsAt: new Date(T0 + 90 * MIN).toISOString() } as RoomCard['booking'],
     });
     const off = room('F205', 1);
+    const held = room('F207', 1, { status: 'blocked', blocked: { reason: '合成：留给老板的朋友', at: '', byName: '' } });
     const ok = room('F206', 2);
-    const got = autoArrange(rows, env([busy, fix, dirty, booked, off, ok]), { excluded: new Set([off.spaceId!]) });
+    const got = autoArrange(rows, env([busy, fix, dirty, booked, off, held, ok]), { excluded: new Set([off.spaceId!]) });
     expect(got.seats.get('r1')!.room.code).toBe('F206');
     // 都用不了：写为什么
-    const none = autoArrange(rows, env([busy, fix, off]), { excluded: new Set([off.spaceId!]) });
+    const none = autoArrange(rows, env([busy, fix, held, off]), { excluded: new Set([off.spaceId!]) });
     expect(none.seats.size).toBe(0);
     expect(none.misses).toEqual([{ row: 1, text: '没有能做「足疗」的空房（不加入自动排房的、留给排队等房的不算）' }]);
   });

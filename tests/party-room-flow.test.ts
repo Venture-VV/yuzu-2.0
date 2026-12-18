@@ -108,10 +108,10 @@ test('跟台位一样开的（opensLikeTable）', async ({ step }) => {
     expect(opensLikeTable(card('party', '电竞房', { department: 'kangmei' }))).toBe(false);
     expect(opensLikeTable(card('service', 'SPA'))).toBe(false);
   });
-  await step('空闲、已预订的能开；待清、待查、维修、在用的不能', () => {
+  await step('空闲、已预订的能开；待清、待查、维修、占用、在用的不能', () => {
     expect(openable({ status: 'free' })).toBe(true);
     expect(openable({ status: 'booked' })).toBe(true);
-    for (const s of ['dirty', 'inspect', 'maintenance', 'in_use'] as const) expect(openable({ status: s }), s).toBe(false);
+    for (const s of ['dirty', 'inspect', 'maintenance', 'blocked', 'in_use'] as const) expect(openable({ status: s }), s).toBe(false);
   });
   await step('这张手牌开着哪一间：使用单的开单手牌、虫洞位上的客人', () => {
     const e = card('party', '电竞房', { key: 'E01', usageTag: 'A001' });
