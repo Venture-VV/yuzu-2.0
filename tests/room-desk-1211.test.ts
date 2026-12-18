@@ -7,7 +7,7 @@
 // 全部是合成数据；时间用改库里的时刻模拟。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { test } from './steps';
 import type { VisitDetail } from '../src/shared/frontdesk';
 import type { RoomCenterBoard, RoomCheckoutPreview } from '../src/shared/room-center';
@@ -326,7 +326,86 @@ test('追加第 2、3 条：按导入的房间价格结房费（足浴房）', a
     expect((await act('F512', 'cleaned')).status).toBe(200);
     await ctx.sql`UPDATE price_catalog_sets SET status = 'retired', retired_at = now() WHERE id = ${set!.id}`;
   });
+
+  // #435：收银台结账不锁房态行。先登记的那位在收银台结账（拿着他的来访、还没提交），前台同时给这间房退房：退房锁了房态行、读到的房间里他还在，
+  // 等他的来访；收银台提交以后退房再往下走。原来按锁之前读的房间定付款人（已经走了的那位），房费记成 0，留下的那位这一段的补差没记。
+  // 现实里两边只差几百毫秒，只有恰好跨过计费的整点才差一段；这里把退房的钟拨快 1 小时（只拨 Date），让「退房那一刻」比收银台结账晚一段超时价
+  await step('同房加人：先登记的那位正在收银台结账、前台同时退房：锁住以后按还开着的登记单算，补差记给留下的那位（#435）', async () => {
+    const [set] = await ctx.sql<{ id: number }[]>`
+      INSERT INTO price_catalog_sets (status, title, created_by, activated_by, activated_at) VALUES ('active', '合成价目表四', ${ctx.ownerId}, ${ctx.ownerId}, now()) RETURNING id`;
+    await ctx.sql`
+      INSERT INTO price_catalog_entries (set_id, sheet, kind, name, price_mode, price_cents, duration_minutes, extra_price_cents, extra_minutes, cap_cents, room_numbers, sort_order)
+      VALUES (${set!.id}, 'room', 'room_type', '足浴房', 'single', 39900, 120, 19900, 60, 99900, ${ctx.sql.array(['F512'])}, 1)`;
+    const roomLines = async (visitId: number) => (await visit(visitId)).lines.filter((l) => l.status === 'active' && l.name.includes('房费'));
+    await ctx.sql.begin(async (tx) => {
+      await tx`ALTER TABLE room_registrations DISABLE TRIGGER USER`;
+      await tx`
+        UPDATE room_registrations SET opened_at = opened_at - interval '3 days', closed_at = closed_at - interval '3 days'
+        WHERE space_id = ${spaceId.F512!} AND status = 'closed'`;
+      await tx`ALTER TABLE room_registrations ENABLE TRIGGER USER`;
+    });
+    const [a, b] = await enter(2);
+    expect((await register('F512', { tagCode: a!.tagCode, technicianId: tech['02'] })).status).toBe(200);
+    expect((await register('F512', { tagCode: b!.tagCode, technicianId: tech['03'], join: true })).status).toBe(200);
+    await finishAll('F512');
+    await ctx.sql.begin(async (tx) => {
+      await tx`ALTER TABLE room_registrations DISABLE TRIGGER USER`;
+      await tx`UPDATE room_registrations SET opened_at = opened_at - interval '185 minutes' WHERE space_id = ${spaceId.F512!} AND status = 'open'`;
+      await tx`ALTER TABLE room_registrations ENABLE TRIGGER USER`;
+    });
+    const p = await preview('F512');
+    expect(p.roomFee).toMatchObject({ mode: 'catalog', amount: 59800, tagCode: a!.tagCode });
+    const version = (await room('F512')).version;
+    const bBill = p.guests.find((g) => g.visitId === b!.visitId)!.billAmount;
+    // ① A 在收银台结账：卡在锁 A 的账单那一步（已经锁着 A 的来访）
+    const cp = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/checkout-preview?ids=${a!.visitId}`)).body;
+    const [aVisit] = await ctx.sql<{ billId: number }[]>`SELECT bill_id FROM visits WHERE id = ${a!.visitId}`;
+    const conn = await ctx.sql.reserve();
+    await conn.unsafe('BEGIN');
+    await conn.unsafe('SELECT id FROM bills WHERE id = $1 FOR UPDATE', [aVisit!.billId]);
+    let paying: ReturnType<typeof api> | undefined;
+    let leaving: ReturnType<typeof api> | undefined;
+    try {
+      paying = api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkouts', {
+        clientKey: randomUUID(),
+        visitIds: [a!.visitId],
+        expectedTotal: cp.totalAmount,
+        payments: [{ method: 'cash', amount: cp.totalAmount }],
+      });
+      await waitForLockWaiters(1);
+      // ② 前台退房（钟拨快 1 小时）：锁了房态行、读到 A 还在，等 A 的来访。B 那一段要补 ¥797 − ¥598 = ¥199，经办人看到的就是它
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 60 * 60_000 });
+      leaving = api(ctx.app, ctx.clerk, 'POST', on('F512', 'checkout'), { clientKey: randomUUID(), expectedVersion: version, seenUnpaid: bBill, inHouse: true, seenRoomFee: 19900 });
+      await waitForLockWaiters(2);
+    } finally {
+      vi.useRealTimers();
+      // ③ 放开：收银台先提交（A 收 ¥598、登记单结束），退房接着锁来访、账单、登记单
+      await conn.unsafe('ROLLBACK');
+      conn.release();
+    }
+    const [paid, left] = await Promise.all([paying!, leaving!]);
+    expect(paid.status, JSON.stringify(paid.body)).toBe(200);
+    expect(left.status, JSON.stringify(left.body)).toBe(200);
+    expect((await roomLines(a!.visitId)).map((l) => l.amount)).toEqual([59800]);
+    const bLines = await roomLines(b!.visitId);
+    expect(bLines.map((l) => l.amount)).toEqual([19900]);
+    expect(bLines[0]!.name).toContain('补差');
+    expect((await room('F512')).status).toBe('dirty');
+    expect((await act('F512', 'cleaned')).status).toBe(200);
+    await ctx.sql`UPDATE price_catalog_sets SET status = 'retired', retired_at = now() WHERE id = ${set!.id}`;
+  });
 });
+
+/** 等到有 n 个会话在等锁（同 tests/cashier-leave-by-ticks.test.ts） */
+async function waitForLockWaiters(n: number) {
+  for (let i = 0; i < 100; i++) {
+    const [row] = await ctx.sql<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+    if (row!.n >= n) return;
+    await new Promise((r) => setTimeout(r, 30));
+  }
+  throw new Error(`等待 ${n} 个锁等待者超时`);
+}
 
 describe('需求 2 客人提醒', () => {
   it('设提醒（时间、内容、房间、手牌）；过去的拒绝；到点推送给钟房与服务员、记待处理；完成以后不能再处理；记录里查得到', async () => {
