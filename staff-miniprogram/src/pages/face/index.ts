@@ -10,7 +10,7 @@ import type { StaffMpMe } from '../../../../src/shared/staffmp';
 import type { FaceEnrollSaved, MyFace } from '../../../../src/shared/oa';
 import type { FaceChallenge, FaceConsentState } from '../../../../src/shared/oa-face';
 import { call, isApiError, isOffline, messageOf } from '../../utils/api';
-import { consentView, faceSummary } from '../../utils/face';
+import { canAutoSubmitFace, consentView, faceSummary } from '../../utils/face';
 import type { ConsentView, FaceSummary } from '../../utils/face';
 import type { Canvas2dNode, EnrollGuideState } from '../../utils/face-capture';
 import { deviceSummary, ensureCameraPermission, FACE_RETAKE_CODES, runEnrollCapture, submitChallengeFrames } from '../../utils/face-capture';
@@ -124,6 +124,7 @@ Page({
 
   async consent(kind: 'agree' | 'decline' | 'revoke') {
     if (!this.data.consent || this.data.busy) return;
+    if (kind !== 'agree') this.stopShooting();
     this.setData({ busy: true, actionError: '' });
     try {
       const c = await call<FaceConsentState>('POST', '/oa/face/consent', { kind, version: this.data.consent.version });
@@ -145,6 +146,7 @@ Page({
   },
 
   onDecline() {
+    if (this.data.busy) return;
     wx.showModal({
       title: '不用人脸？',
       content: '不同意的，要人脸的考勤组打卡改成定位 + 自拍一张，由人事核对，不影响考勤与工资。以后想用可以回来同意。',
@@ -157,6 +159,11 @@ Page({
   },
 
   onRevoke() {
+    if (this.data.busy) {
+      wx.showToast({ title: '正在提交中，请稍后再试', icon: 'none' });
+      return;
+    }
+    if (this.data.phase !== 'idle') this.stopShooting();
     wx.showModal({
       title: '撤回同意？',
       content: '撤回以后马上停用你的人脸录入，删掉人脸特征与录入照片；要人脸的考勤组打卡改成定位 + 自拍。以后想用要重新同意、重新录。',
@@ -251,7 +258,7 @@ Page({
 
   /** 开始录入：核对权限 → 挂载并等摄像头就绪 → 领挑战（服务端同步预热） → 实时/降级采集 → 交帧核验 → 自动提交审核 */
   async onStart() {
-    if (starting || this.data.phase !== 'idle' || this.data.busy || !me || !this.data.consent) return;
+    if (starting || this.data.phase !== 'idle' || this.data.busy || !me || !canAutoSubmitFace(this.data.consent, true)) return;
     if (loadPending(me.staff.id, 'face_enroll')) {
       this.showPending();
       return this.setData({ actionError: '上一次提交还没确定：先点「再提交一次」，拿到结果再说' });
@@ -272,6 +279,7 @@ Page({
       });
       return;
     }
+    if (!me || this.data.phase !== 'idle' || this.data.busy || !canAutoSubmitFace(this.data.consent, true)) return;
 
     const mine = ++shooting;
     const alive = () => mine === shooting;
@@ -304,7 +312,7 @@ Page({
       await prepareSpeech();
       // 并行等待摄像头就绪与服务端创建挑战（服务端在创建挑战时会立刻预热人脸模型）
       const [challenge] = await Promise.all([call<FaceChallenge>('POST', '/oa/face/challenge', { purpose: 'enroll' }), this.waitForCameraReady(alive)]);
-      if (!alive()) return;
+      if (!canAutoSubmitFace(this.data.consent, alive())) return;
       const camera = wx.createCameraContext();
       const captured = await runEnrollCapture(camera, challenge.actions, {
         alive,
@@ -319,21 +327,21 @@ Page({
         },
         getCanvas: () => this.getOffscreenCanvas(),
       });
-      if (!alive()) return;
+      if (!canAutoSubmitFace(this.data.consent, alive())) return;
       this.setData({ phase: 'checking', checkingText: '正在核对人脸并自动提交审核，请稍等…' });
       const result = await submitChallengeFrames(challenge.id, captured.frames, {
         captureMode: captured.mode,
         device: deviceSummary(),
       });
-      if (!alive()) return;
+      if (!canAutoSubmitFace(this.data.consent, alive())) return;
       if (result.blocked) {
         this.showFailResult(result.message || '未通过活体或照片质量核验，请调整光线与角度后重新录入');
         return;
       }
       // 核验通过：自动直接提交人事审核（不让员工再手动点一次，防漏交）
-      await this.autoSubmitEnroll(challenge.id, result.faceResult === 'pending' ? '人脸核对服务暂时不可用，已自动提交照片由人事审核。' : undefined);
+      await this.autoSubmitEnroll(challenge.id, alive, result.faceResult === 'pending' ? '人脸核对服务暂时不可用，已自动提交照片由人事审核。' : undefined);
     } catch (e) {
-      if (!alive()) return;
+      if (!canAutoSubmitFace(this.data.consent, alive())) return;
       if (isApiError(e) && e.status === 401) return toLogin();
       this.showFailResult(`没拍完：${messageOf(e)}`);
     } finally {
@@ -342,15 +350,17 @@ Page({
   },
 
   /** 核验通过后自动提交审核（走 sendPending 操作编号与防重作废机制） */
-  async autoSubmitEnroll(captureId: string, successNote?: string) {
-    if (!me || !this.data.consent) return;
+  async autoSubmitEnroll(captureId: string, alive: () => boolean, successNote?: string) {
+    if (!me || !canAutoSubmitFace(this.data.consent, alive())) return;
+    const consent = this.data.consent;
+    if (!consent) return;
     const clientKey = uuid();
     const op: PendingOp = {
       staffId: me.staff.id,
       kind: 'face_enroll',
       key: clientKey,
       path: '/oa/face/enroll',
-      body: { clientKey, captureId, consentVersion: this.data.consent.version },
+      body: { clientKey, captureId, consentVersion: consent.version },
       at: Date.now(),
       label: '人脸录入',
     };

@@ -29,6 +29,11 @@ export function consentView(c: FaceConsentState): ConsentView {
   return { mode, paragraphs: c.text.split('\n').filter((l) => l.trim()), version: c.version, stale };
 }
 
+/** 仅当本次采集未被中止（如撤回同意、切后台）且当前仍处于已同意状态时，才允许自动提交人脸录入 */
+export function canAutoSubmitFace(consent: ConsentView | null, alive: boolean): boolean {
+  return alive && !!consent && consent.mode === 'agreed';
+}
+
 export interface FaceSummary {
   /** 现在：已通过 / 待审核 / 被退回 / 还没录 */
   statusText: string;
