@@ -925,4 +925,5 @@
   - `tests/room-open-usage-unit.test.ts`（秒级）：哪几间有「开房」（在用、待清、电竞房、虫洞、技师房、客房、大厅一类都没有）；开着的轰趴房提哪两项、用不了的留在「操作」里、康美部只看房态也认得开着、没开的和棋牌房不提；轰趴房默认开餐饮、设过的照设的、棋牌房照旧；空着时那一句与开不了房怎么说。
   - `tests/room-open-room-unit.test.ts`：娱乐室空着那一句改成「回车开房（开单计时）」。
   - `e2e/frontline-rooms.spec.ts`（门店电脑）：派对房这一条改成点右栏「开房」开单；开了以后上面有「安排康美项目」「点单」两个按钮，「操作」里没有点单、也没有「开房」了。
+  - `tests/ent-room-operate.test.ts`（连库）：按岗位建的娱乐部员工账号开派对房成功、房间在用；康美部员工账号 403、房间照旧空着。
   - `tests/upgrade-ent-room-operate.test.ts`（连库）：迁移 1024 升级、回滚、再升级，只给娱乐部两个岗位加、康美部不加，日志只记加上的，回滚只撤 1024 加的；`tests/position-catalog.test.ts` 新库的配置日志多两条；`tests/room-open-usage-unit.test.ts` 核对默认岗位。
