@@ -11,10 +11,24 @@
 // 涉及的收银项目（id 升序 FOR UPDATE）→ 规则设置的锁（lockSettings，改名、删除要改各店规则时）→ 各店的房态中心规则那一行。
 // 与菜品、技师那几处「先锁项目行、再取规则锁」同一个方向；排房只读，不加锁。配置写入不带操作编号：
 // 改名带页面看到的原名（对不上拒绝，已经是新名字的照样回成功），归类、排序、删除重提结果一样。
+//
+// 只列价目表的，其余停用（店主 2026-12-18，XF7）：本店（编号 1）有生效的全品类价目表时，这一页与「项目与房间」只列对接了
+// 「按摩及助浴价格」里在用一项的技师项目（收银项目的名称、分类、停用本来就只跟编号 1 的价目表走，materialize.ts）。
+// 其余在用的技师项目单列，「停用这几个」与价目核对（price-audit）同一做法：取本店价目表的门店锁 → 这几个收银项目 id 升序
+// FOR NO KEY UPDATE → 在锁里重算是不是在价目表里、是不是「开单即占用」在用的 → 停用（不删）、记审计。重提时已停用的跳过。
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { listsMention, MAX_ITEM_ROOM_GROUP_ASSIGN, MAX_ITEM_ROOM_GROUP_NAME, MAX_ITEM_ROOM_GROUPS, renameInCategoryLists, type ItemRoomGroupsAdmin } from '@shared/item-room-groups';
+import {
+  listsMention,
+  MAX_ITEM_ROOM_GROUP_ASSIGN,
+  MAX_ITEM_ROOM_GROUP_NAME,
+  MAX_ITEM_ROOM_GROUPS,
+  renameInCategoryLists,
+  type ItemRoomGroupItem,
+  type ItemRoomGroupsAdmin,
+} from '@shared/item-room-groups';
+import { priceNameKey, type PriceCatalogEntry } from '@shared/price-catalog';
 import { ROOM_CENTER_RULES_KEY } from '@shared/room-center-rules';
 import type { Db, Tx } from '../db';
 import { guard, guardAny } from '../auth/guard';
@@ -22,7 +36,9 @@ import { writeAudit } from '../lib/audit';
 import { ctxOf, type Deps, type OpContext } from '../lib/context';
 import { conflict, notFound, unprocessable } from '../lib/errors';
 import { lockSettings } from '../lib/rule-settings';
+import { DEFAULT_STORE_ID, runInStore } from '../lib/store-context';
 import { idParam, parse } from '../lib/validate';
+import { entriesOf, lockStoreCatalog, usageItemIds } from './price-catalog';
 
 /** 项目分类的保存（加、改名、排序、删除、归类）串行：全公司一把 */
 const lockGroups = (tx: Tx) => tx`SELECT pg_advisory_xact_lock(hashtext('item_room_groups'))`;
@@ -42,36 +58,97 @@ const AssignInput = z.object({
   /** null = 不归项目分类，照原来的分类排房 */
   groupId: z.number().int().positive().nullable(),
 });
+/** 停用不在价目表里的：页面列出来、店主确认过的那几个 */
+const StopOutsideInput = z.object({
+  itemIds: z
+    .array(z.number().int().positive())
+    .min(1, '请选择要停用的项目')
+    .max(MAX_ITEM_ROOM_GROUP_ASSIGN, `一次最多停用 ${MAX_ITEM_ROOM_GROUP_ASSIGN} 个项目`)
+    .transform((ids) => [...new Set(ids)]),
+});
+
+/** 本店（编号 1）生效中的全品类价目表与「按摩及助浴价格」里在用的项：哪个收银项目对接了哪一项 */
+interface PriceList {
+  id: number;
+  title: string;
+  byItem: Map<number, PriceCatalogEntry>;
+}
+
+/**
+ * 价目表里的技师项目（XF7）：收银项目全公司一份，名称、分类、停用只跟编号 1 的价目表走（materialize.ts），所以按编号 1 认；
+ * 没有生效的价目表为 null（演示库、刚装好的：照旧列全部）
+ */
+async function priceListOf(db: Db): Promise<PriceList | null> {
+  const [set] = await db<{ id: number; title: string }[]>`SELECT id::int AS id, title FROM price_catalog_sets WHERE store_id = ${DEFAULT_STORE_ID} AND status = 'active'`;
+  if (!set) return null;
+  const entries = new Map((await entriesOf(db, set.id)).filter((e) => e.sheet === 'massage' && e.active).map((e) => [priceNameKey(e), e]));
+  const links = await db<{ entryKey: string; itemId: number }[]>`SELECT entry_key, item_id::int AS item_id FROM price_catalog_links WHERE store_id = ${DEFAULT_STORE_ID}`;
+  const byItem = new Map<number, PriceCatalogEntry>();
+  for (const l of links) {
+    const e = entries.get(l.entryKey);
+    if (e) byItem.set(l.itemId, e);
+  }
+  return { id: set.id, title: set.title, byItem };
+}
 
 /**
  * 「项目与房间」那张表的行、房型能勾的项目分类（需求 4）：按摩项目分类（按设的先后，没有项目的也列）在前；
  * 还没归到项目分类的在用、要技师的项目按原来的分类接在后面（按项目排在最前的那一个排），与项目分类同名的并成一行
  */
 export async function itemCategoryOptions(db: Db): Promise<string[]> {
+  // 有生效的价目表时只看价目表里的项目（XF7）：不在价目表里的项目不出行（它们在「按摩项目分类」页单列、停用）
+  const list = await priceListOf(db);
+  const only = list ? db`AND id = ANY(${[...list.byItem.keys()]}::bigint[])` : db``;
   const rows = await db<{ category: string }[]>`
     SELECT name AS category FROM (
       SELECT name, 0 AS tier, sort_order::bigint AS ord FROM item_room_groups
       UNION ALL
       SELECT btrim(category), 1, min(coalesce(catalog_sort, sort_order))::bigint FROM service_items
-      WHERE active AND technician_required AND room_group_id IS NULL AND btrim(category) <> '' GROUP BY 1
+      WHERE active AND technician_required AND room_group_id IS NULL AND btrim(category) <> '' ${only} GROUP BY 1
     ) x
     GROUP BY name ORDER BY min(tier), min(ord), name`;
   return rows.map((r) => r.category);
 }
 
-/** 后台那一页：项目分类（按先后）与在用、要技师、没删的项目 */
+/**
+ * 后台那一页：项目分类（按先后）与在用、要技师、没删的项目。有生效的价目表时 items 只列价目表里的（板块、名称照价目表），
+ * 其余放进 outside（XF7）
+ */
 export async function itemRoomGroupsAdmin(db: Db): Promise<ItemRoomGroupsAdmin> {
   const groups = await db<{ id: number; name: string; sortOrder: number; items: number }[]>`
     SELECT g.id::int AS id, g.name, g.sort_order,
       (SELECT count(*)::int FROM service_items i WHERE i.room_group_id = g.id AND i.active AND i.technician_required AND i.dish_deleted_at IS NULL) AS items
     FROM item_room_groups g ORDER BY g.sort_order, g.id`;
-  const items = await db<{ id: number; name: string; category: string; groupId: number | null; section: string | null }[]>`
+  const rows = await db<{ id: number; name: string; category: string; groupId: number | null; section: string | null }[]>`
     SELECT i.id::int AS id, i.name, btrim(i.category) AS category, i.room_group_id::int AS group_id,
       CASE WHEN i.catalog_category_code LIKE 'massage.%' THEN i.catalog_category_name END AS section
     FROM service_items i
     WHERE i.active AND i.technician_required AND i.dish_deleted_at IS NULL
     ORDER BY coalesce(i.catalog_sort, i.sort_order), i.sort_order, i.id`;
-  return { groups, items };
+  const list = await priceListOf(db);
+  if (!list) return { groups, items: rows.map((r) => ({ ...r, entryName: null })), priceList: null, outside: [] };
+  const items: ItemRoomGroupItem[] = [];
+  const out: (typeof rows)[number][] = [];
+  for (const r of rows) {
+    const e = list.byItem.get(r.id);
+    if (e) items.push({ ...r, section: e.section || r.section, entryName: e.name });
+    else out.push(r);
+  }
+  const kept = await usageItemIds(db);
+  const sold = out.length
+    ? new Map(
+        (
+          await db<{ itemId: number; at: Date }[]>`
+            SELECT item_id::int AS item_id, max(posted_at) AS at FROM bill_lines WHERE item_id = ANY(${out.map((r) => r.id)}::bigint[]) GROUP BY item_id`
+        ).map((x) => [x.itemId, new Date(x.at).toISOString()]),
+      )
+    : new Map<number, string>();
+  return {
+    groups,
+    items,
+    priceList: { id: list.id, title: list.title },
+    outside: out.map((r) => ({ id: r.id, name: r.name, category: r.category, groupId: r.groupId, lastSoldAt: sold.get(r.id) ?? null, kept: kept.has(r.id) })),
+  };
 }
 
 type StoredRules = { storeId: number | null; value: unknown };
@@ -294,6 +371,46 @@ async function assignItems(deps: Deps, raw: unknown, ctx: OpContext) {
   });
 }
 
+/**
+ * 停用不在价目表里的技师项目（XF7「只列价目表的，其余停用」）：与价目核对 --apply、价目表切换生效同一个顺序——本店价目表的门店锁 →
+ * 这几个收银项目 id 升序 FOR NO KEY UPDATE → 锁里重算。已经停用的跳过（重提结果一样）；这会儿已在价目表里、不要技师了、
+ * 被「开单即占用」规则当房费用着的拒绝（页面刷新后再选）。不删：已开的单、改价记录、券、次卡照旧指着它们
+ */
+async function stopOutside(deps: Deps, raw: unknown, ctx: OpContext): Promise<void> {
+  const { itemIds } = parse(StopOutsideInput, raw);
+  const ids = [...itemIds].sort((a, b) => a - b);
+  await runInStore(DEFAULT_STORE_ID, () =>
+    deps.sql.begin(async (tx) => {
+      await lockStoreCatalog(tx);
+      const rows = await tx<{ id: number; name: string; active: boolean; technicianRequired: boolean }[]>`
+        SELECT id::int AS id, name, active, technician_required FROM service_items WHERE id IN ${tx(ids)} AND dish_deleted_at IS NULL ORDER BY id FOR NO KEY UPDATE`;
+      if (rows.length !== ids.length) throw notFound('有项目已经删了，请刷新');
+      const list = await priceListOf(tx);
+      if (!list) throw conflict('PRICE_LIST_NOT_ACTIVE', '全品类价目表还没有生效，认不出哪些不在价目表里；先在「全品类价目表」切换生效');
+      const live = rows.filter((r) => r.active);
+      const inList = live.filter((r) => list.byItem.has(r.id) || !r.technicianRequired);
+      if (inList.length) throw conflict('ITEM_OUTSIDE_CHANGED', `${namesText(inList)}已经在价目表里或不要技师了，请刷新后再选`);
+      const kept = await usageItemIds(tx);
+      const held = live.filter((r) => kept.has(r.id));
+      if (held.length) throw unprocessable('ITEM_OUTSIDE_KEPT', `${namesText(held)}在「开单即占用」规则里当房费、开台费用着，不停用`);
+      if (!live.length) return;
+      await tx`UPDATE service_items SET active = false, updated_at = clock_timestamp() WHERE id IN ${tx(live.map((r) => r.id))}`;
+      await writeAudit(tx, {
+        staffId: ctx.actor.id,
+        action: 'price_catalog',
+        targetType: 'price_catalog_set',
+        targetId: String(list.id),
+        detail: {
+          action: 'outside_stop',
+          label: `按摩项目分类：停用 ${live.length} 个不在价目表里的技师项目（${namesText(live)}）`,
+          items: live.map((r) => ({ itemId: r.id, name: r.name })),
+        },
+        ip: ctx.ip,
+      });
+    }),
+  );
+}
+
 export function registerItemRoomGroupRoutes(app: FastifyInstance, deps: Deps) {
   // 读：价目与套餐、房间那两页都看；改：系统设置（与「项目与房间」那张表同一个权限，改的都是排房）
   const read = { preHandler: guardAny('settings.manage', 'catalog.manage') };
@@ -313,6 +430,11 @@ export function registerItemRoomGroupRoutes(app: FastifyInstance, deps: Deps) {
   });
   app.put('/api/admin/item-room-groups/:id', write, async (req) => {
     await renameGroup(deps, parse(idParam, req.params).id, req.body, ctxOf(req));
+    return itemRoomGroupsAdmin(deps.sql);
+  });
+  // 停用收银项目：与「消费项目」里停用同一个权限
+  app.post('/api/admin/item-room-groups/stop-outside', { preHandler: guard('catalog.manage') }, async (req) => {
+    await stopOutside(deps, req.body, ctxOf(req));
     return itemRoomGroupsAdmin(deps.sql);
   });
   app.post('/api/admin/item-room-groups/:id/delete', write, async (req) => {

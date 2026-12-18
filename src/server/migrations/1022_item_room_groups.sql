@@ -20,12 +20,18 @@ COMMENT ON COLUMN service_items.room_group_id IS '这个项目归哪个按摩项
 ALTER TABLE service_items ADD CONSTRAINT service_items_room_group_id_fkey FOREIGN KEY (room_group_id) REFERENCES item_room_groups (id) NOT VALID;
 
 -- 按现在在用、要技师的项目的分类建好项目分类（顺序与「项目与房间」现在的行一样：按项目排在最前的那一个排；最多 40 个，与一个房型最多勾 40 类一致）。
+-- 本店（编号 1）有生效的全品类价目表时只按价目表「按摩及助浴价格」里的项目建（店主 2026-12-18「只列价目表的，其余停用」，XF7）：
+-- 对接了价目表、分类编码是按摩板块的那些；不在价目表里的（技师项目正式表另建的等）不建行，照原来的分类排房，在「按摩项目分类」页单列、停用。
 INSERT INTO item_room_groups (name, sort_order)
 SELECT s.name, (row_number() OVER (ORDER BY s.first, s.name))::int
 FROM (
   SELECT btrim(category) AS name, min(coalesce(catalog_sort, sort_order)) AS first
-  FROM service_items
+  FROM service_items i
   WHERE active AND technician_required AND btrim(category) <> '' AND char_length(btrim(category)) <= 20
+    AND (
+      NOT EXISTS (SELECT 1 FROM price_catalog_sets WHERE store_id = 1 AND status = 'active')
+      OR (i.catalog_category_code LIKE 'massage.%' AND EXISTS (SELECT 1 FROM price_catalog_links l WHERE l.store_id = 1 AND l.item_id = i.id))
+    )
   GROUP BY 1
   ORDER BY 2, 1
   LIMIT 40

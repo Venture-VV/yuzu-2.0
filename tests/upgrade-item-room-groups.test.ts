@@ -1,7 +1,8 @@
 // 迁移 1022（按摩项目分类，店主 2026-12-18，docs/ITEM_ROOM_GROUPS.md）升级：
 //   · 按在用、要技师的项目现在的分类建好项目分类，先后与「项目与房间」原来的行一样（按项目排在最前的那一个排）；
 //   · 要技师的项目（停用的也算）照分类归进去，排房按的名字与升级前一样；不要技师的、空分类、超过 20 个字的不建；
-//   · 项目原有的列一样不改，只填新加的 room_group_id。
+//   · 项目原有的列一样不改，只填新加的 room_group_id；
+//   · 本店有生效的全品类价目表时只按价目表「按摩及助浴价格」里的项目建（XF7）：不在价目表里的不建行，同名的照样归进去。
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createSql, type Sql } from '../src/server/db';
@@ -66,5 +67,36 @@ describe('迁移 1022 · 按摩项目分类', () => {
     expect(fk!.validated).toBe(true);
     const [idx] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_indexes WHERE indexname = 'service_items_room_group_id_idx'`;
     expect(idx!.n).toBe(1);
+  });
+
+  it('有生效的价目表：只按对接了按摩板块的项目建项目分类；不在价目表里的不建行，分类同名的照样归进去', async () => {
+    await schemaBefore(sql, '1022_item_room_groups.sql');
+    const [staff] = await sql<{ id: number }[]>`INSERT INTO staff (username, display_name, role, password_hash) VALUES ('u_owner', '合成店主', 'owner', 'x') RETURNING id`;
+    const [set] = await sql<{ id: number }[]>`
+      INSERT INTO price_catalog_sets (store_id, status, title, created_by, activated_by, activated_at) VALUES (1, 'active', '合成价目表', ${staff!.id}, ${staff!.id}, now()) RETURNING id`;
+    expect(set).toBeDefined();
+    const add = async (name: string, category: string, sort: number, linked: boolean) => {
+      const [row] = await sql<{ id: number }[]>`
+        INSERT INTO service_items (name, category, price, technician_required, active, sort_order, catalog_category_code, catalog_category_name)
+        VALUES (${name}, ${category}, 19800, true, true, ${sort}, ${linked ? 'massage.01' : null}, ${linked ? category : null}) RETURNING id`;
+      if (linked) await sql`INSERT INTO price_catalog_links (store_id, entry_key, item_id, created_by) VALUES (1, ${`massage|${category}||${name}`}, ${row!.id}, ${staff!.id})`;
+      return row!.id;
+    };
+    const listed = await add('合成古法', '合成康疗', 10, true);
+    const official = await add('合成瑞典式SPA', '合成SPA身体', 1, false);
+    const sameName = await add('合成正式表康疗', '合成康疗', 2, false);
+
+    expect(await migrate(sql)).toEqual(migrationsFrom('1022_item_room_groups.sql'));
+
+    const names = (await sql<{ name: string }[]>`SELECT name FROM item_room_groups ORDER BY sort_order, id`).map((g) => g.name);
+    expect(names).toContain('合成康疗');
+    expect(names).not.toContain('合成SPA身体');
+    const after = new Map(
+      (await sql<{ id: number; roomGroupId: number | null }[]>`SELECT id::int AS id, room_group_id::int AS room_group_id FROM service_items WHERE id IN ${sql([listed, official, sameName])}`).map(
+        (r) => [r.id, r.roomGroupId],
+      ),
+    );
+    const [kang] = await sql<{ id: number }[]>`SELECT id::int AS id FROM item_room_groups WHERE name = '合成康疗'`;
+    expect([after.get(Number(listed)), after.get(Number(sameName)), after.get(Number(official))]).toEqual([kang!.id, kang!.id, null]);
   });
 });

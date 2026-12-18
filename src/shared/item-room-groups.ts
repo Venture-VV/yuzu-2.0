@@ -2,6 +2,8 @@
 // 设计见 docs/ITEM_ROOM_GROUPS.md，迁移 1022）。项目分类就是「房间 → 项目与房间」那张表的行，只管排房；
 // 收银项目原来的分类（提成、券的适用分类、部门营业额、数字快捷键按它算）不动。
 // 后台「价目与套餐 → 按摩项目分类」新增、改名、排先后、删除空的，把要技师的项目归到哪一类；没归的项目照原来的分类排房。
+// 店主 2026-12-18（XF7）「只列价目表的，其余停用」：这一页和「项目与房间」只列全品类价目表（按摩及助浴价格）里的项目；
+// 不在价目表里的在用技师项目（技师项目正式表另建的、门店原有没对接的）单列出来，一键停用（不删）。
 
 import { MAX_ITEM_CATEGORY_LENGTH, MAX_ROOM_ITEM_CATEGORIES } from './room-center-rules';
 
@@ -20,7 +22,7 @@ export interface ItemRoomGroup {
   items: number;
 }
 
-/** 后台列的一个项目：在用、要技师、没删的 */
+/** 后台列的一个项目：在用、要技师、没删的（有生效的价目表时只列价目表里的） */
 export interface ItemRoomGroupItem {
   id: number;
   name: string;
@@ -30,11 +32,28 @@ export interface ItemRoomGroupItem {
   groupId: number | null;
   /** 价目表的板块（按摩及助浴的项目才有），方便对着价目表归 */
   section: string | null;
+  /** 价目表里这一项的名称（门店原有、后来对接上的项目名称可能和价目表不一样）；没对接的为 null */
+  entryName: string | null;
+}
+
+/** 不在价目表里的在用技师项目（XF7：停用） */
+export interface ItemRoomGroupOutsideItem {
+  id: number;
+  name: string;
+  category: string;
+  groupId: number | null;
+  /** 最近一次开单；没开过为 null */
+  lastSoldAt: string | null;
+  /** 「开单即占用」规则当房费、开台费在用，不停用（与价目核对同一条） */
+  kept: boolean;
 }
 
 export interface ItemRoomGroupsAdmin {
   groups: ItemRoomGroup[];
   items: ItemRoomGroupItem[];
+  /** 本店（编号 1）生效中的全品类价目表；null = 还没有，items 列全部在用技师项目、outside 为空 */
+  priceList: { id: number; title: string } | null;
+  outside: ItemRoomGroupOutsideItem[];
 }
 
 /** 一份「能做 / 首选的项目分类」（房态中心规则里按房型存的）把 from 改名为 to，to 为 null 时去掉；去重，顺序照旧 */

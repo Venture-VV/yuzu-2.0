@@ -7,11 +7,19 @@
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, Plus, Search } from 'lucide-react';
-import { MAX_ITEM_ROOM_GROUP_ASSIGN, MAX_ITEM_ROOM_GROUP_NAME, MAX_ITEM_ROOM_GROUPS, type ItemRoomGroup, type ItemRoomGroupItem, type ItemRoomGroupsAdmin } from '@shared/item-room-groups';
+import {
+  MAX_ITEM_ROOM_GROUP_ASSIGN,
+  MAX_ITEM_ROOM_GROUP_NAME,
+  MAX_ITEM_ROOM_GROUPS,
+  type ItemRoomGroup,
+  type ItemRoomGroupItem,
+  type ItemRoomGroupOutsideItem,
+  type ItemRoomGroupsAdmin,
+} from '@shared/item-room-groups';
 import { api, errorMessage, isRejected } from '../../lib/api';
 import { composing } from '../../lib/keymap';
 import { useCan } from '../../lib/session';
-import { cn } from '../../lib/utils';
+import { cn, formatDate } from '../../lib/utils';
 import { LoadFailed } from '../../components/LoadFailed';
 import { Dialog } from '../../components/Overlay';
 import { Badge, Button, Card, Field, IconButton, Input, Notice, SectionTitle, Select, Skeleton } from '../../components/ui';
@@ -47,18 +55,22 @@ function useFailureText() {
   };
 }
 
+/** 项目分类与项目（这一页和「项目与房间」共用：有生效的价目表时只列价目表里的项目） */
+export const useItemRoomGroups = () => useQuery({ queryKey: itemRoomGroupsKey, queryFn: () => api.get<ItemRoomGroupsAdmin>(URL) });
+
 const groupLabel = (groups: readonly ItemRoomGroup[], item: ItemRoomGroupItem) => (item.groupId === null ? null : (groups.find((g) => g.id === item.groupId)?.name ?? null));
 
 export function ItemRoomGroupsPane() {
   const can = useCan();
   const editable = can('settings.manage');
-  const q = useQuery({ queryKey: itemRoomGroupsKey, queryFn: () => api.get<ItemRoomGroupsAdmin>(URL) });
+  const q = useItemRoomGroups();
   if (q.isError) return <LoadFailed title="按摩项目分类没取回来" onRetry={() => void q.refetch()} retrying={q.isFetching} testId="item-groups-failed" />;
   if (!q.data) return <Skeleton className="h-64" />;
   return (
     <div className="space-y-4" data-testid="item-groups">
       <GroupsCard data={q.data} editable={editable} />
       <ItemsCard data={q.data} editable={editable} />
+      {q.data.priceList && q.data.outside.length > 0 && <OutsideCard data={q.data} />}
     </div>
   );
 }
@@ -261,7 +273,7 @@ function GroupDialog({ target, onClose }: { target: ItemRoomGroup | null; onClos
 }
 
 const matches = (i: ItemRoomGroupItem, groupName: string | null, key: string) =>
-  !key || [i.name, i.category, i.section ?? '', groupName ?? ''].some((t) => t.toLowerCase().replace(/\s+/g, '').includes(key));
+  !key || [i.name, i.category, i.section ?? '', i.entryName ?? '', groupName ?? ''].some((t) => t.toLowerCase().replace(/\s+/g, '').includes(key));
 
 function ItemsCard({ data, editable }: { data: ItemRoomGroupsAdmin; editable: boolean }) {
   const refresh = useRefreshAfterSave();
@@ -328,7 +340,8 @@ function ItemsCard({ data, editable }: { data: ItemRoomGroupsAdmin; editable: bo
         项目归哪一类
       </SectionTitle>
       <p className="mt-1 text-[12.5px] text-ink-3">
-        在用、要技师的项目都列在这里。选了马上生效，只管以后新安排的，已经在做的不动；「不归类」的照「消费项目」里的分类排房。项目还配了单独的房型、房间的，照项目自己配的（在「项目与房间」里点开那一类看）。
+        {data.priceList ? `只列全品类价目表「${data.priceList.title}」里（按摩及助浴价格）在用、要技师的项目。` : '全品类价目表还没有生效，先列出全部在用、要技师的项目。'}
+        选了马上生效，只管以后新安排的，已经在做的不动；「不归类」的照「消费项目」里的分类排房。项目还配了单独的房型、房间的，照项目自己配的（在「项目与房间」里点开那一类看）。
       </p>
       {error && <Notice tone="error" className="mt-3" title={error} data-testid="item-groups-error" />}
       {editable && pickedShown.length > 0 && (
@@ -352,7 +365,9 @@ function ItemsCard({ data, editable }: { data: ItemRoomGroupsAdmin; editable: bo
         </div>
       )}
       {items.length === 0 ? (
-        <p className="mt-4 rounded-lg border border-dashed border-line-strong px-4 py-6 text-center text-[13px] text-ink-3">还没有在用、要技师的项目：先在「消费项目」或「全品类价目表」里建好项目。</p>
+        <p className="mt-4 rounded-lg border border-dashed border-line-strong px-4 py-6 text-center text-[13px] text-ink-3">
+          {data.priceList ? '价目表里还没有在用、要技师的项目：先在「全品类价目表」的「按摩及助浴价格」里加好，再切换生效。' : '还没有在用、要技师的项目：先在「全品类价目表」里建好项目。'}
+        </p>
       ) : shown.length === 0 ? (
         <div className="mt-4 rounded-lg border border-dashed border-line-strong px-4 py-6 text-center text-[13px] text-ink-3">
           没有对得上的项目。
@@ -389,6 +404,7 @@ function ItemsCard({ data, editable }: { data: ItemRoomGroupsAdmin; editable: bo
                     <span className="text-[12px] text-ink-3">
                       原来的分类：{i.category || '没分类'}
                       {i.section && i.section !== i.category ? ` · 价目表板块：${i.section}` : ''}
+                      {i.entryName && i.entryName !== i.name ? ` · 价目表名称：${i.entryName}` : ''}
                     </span>
                   </span>
                   <span className="ml-auto flex shrink-0 items-center gap-2">
@@ -419,6 +435,103 @@ function ItemsCard({ data, editable }: { data: ItemRoomGroupsAdmin; editable: bo
             })}
           </ul>
         </div>
+      )}
+    </Card>
+  );
+}
+
+/**
+ * 不在价目表里的技师项目（店主 2026-12-18「只列价目表的，其余停用」，XF7）：列出来，确认后一起停用（不删）。
+ * 「开单即占用」规则当房费、开台费用着的不停。停用要「管理消费项目」权限，与「消费项目」里停用一样
+ */
+function OutsideCard({ data }: { data: ItemRoomGroupsAdmin }) {
+  const can = useCan();
+  const stoppable = can('catalog.manage');
+  const refresh = useRefreshAfterSave();
+  const failure = useFailureText();
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const { outside, groups } = data;
+  const toStop = outside.filter((i) => !i.kept).slice(0, MAX_ITEM_ROOM_GROUP_ASSIGN);
+  const stop = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      refresh(await api.post<ItemRoomGroupsAdmin>(`${URL}/stop-outside`, { itemIds: toStop.map((i) => i.id) }));
+      setConfirm(false);
+    } catch (e) {
+      setConfirm(false);
+      setError(failure(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const groupOf = (i: ItemRoomGroupOutsideItem) => (i.groupId === null ? null : (groups.find((g) => g.id === i.groupId)?.name ?? null));
+
+  return (
+    <Card className="p-5" data-testid="item-groups-outside">
+      <SectionTitle>不在价目表里的技师项目（{outside.length} 个）</SectionTitle>
+      <p className="mt-1 text-[12.5px] text-ink-3">
+        全品类价目表「{data.priceList?.title}」的「按摩及助浴价格」里没有这些项目，多半是「技师项目正式表」另外建的，或门店原有、没对接价目表的。上面和「项目与房间」都不列它们，但前台现在还能开。
+        停用以后前台不能再开；已开的单、历史、券和次卡照旧。要接着卖的，先在「全品类价目表」里加上或对接，再切换生效。
+      </p>
+      {error && <Notice tone="error" className="mt-3" title={error} data-testid="item-groups-outside-error" />}
+      <ul className="mt-3 divide-y divide-line/70 rounded-lg border border-line" aria-label="不在价目表里的技师项目">
+        {outside.map((i) => (
+          <li key={i.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2" data-testid={`item-groups-outside-${i.name}`}>
+            <span className="flex min-w-0 flex-1 basis-56 flex-col">
+              <span className="text-[14px] font-semibold [overflow-wrap:anywhere]">{i.name}</span>
+              <span className="text-[12px] text-ink-3">
+                原来的分类：{i.category || '没分类'}
+                {groupOf(i) ? ` · 归在「${groupOf(i)}」` : ''} · {i.lastSoldAt ? `最近开单 ${formatDate(i.lastSoldAt)}` : '没开过单'}
+              </span>
+            </span>
+            {i.kept && <Badge tone="neutral">当房费、开台费用着，不停用</Badge>}
+          </li>
+        ))}
+      </ul>
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        {stoppable ? (
+          toStop.length > 0 && (
+            <Button variant="danger" onClick={() => setConfirm(true)} disabled={busy} data-testid="item-groups-outside-stop">
+              停用这 {toStop.length} 个
+            </Button>
+          )
+        ) : (
+          <span className="text-[12.5px] text-ink-3">停用要「管理消费项目」权限。</span>
+        )}
+        {outside.length - outside.filter((i) => i.kept).length > MAX_ITEM_ROOM_GROUP_ASSIGN && (
+          <span className="text-[12.5px] text-ink-3">一次最多停用 {MAX_ITEM_ROOM_GROUP_ASSIGN} 个，停完再点一次。</span>
+        )}
+      </div>
+      {confirm && (
+        <Dialog
+          open
+          onClose={busy ? () => {} : () => setConfirm(false)}
+          title={`停用 ${toStop.length} 个不在价目表里的项目？`}
+          footer={
+            <>
+              <Button variant="ghost" onClick={() => setConfirm(false)} disabled={busy}>
+                取消
+              </Button>
+              <Button variant="danger" loading={busy} onClick={() => void stop()} data-testid="item-groups-outside-confirm">
+                确认停用
+              </Button>
+            </>
+          }
+        >
+          <div className="space-y-3">
+            <p className="text-[13px]">停用以后前台、房态、钟房都不能再开这些项目；已开的单、历史、券和次卡照旧，不删。以后要卖可以在「消费项目」里重新启用。</p>
+            <ul className="max-h-60 overflow-y-auto rounded-lg border border-line px-3 py-2 text-[13px]">
+              {toStop.map((i) => (
+                <li key={i.id} className="py-0.5 [overflow-wrap:anywhere]">
+                  {i.name}（{i.category || '没分类'}）
+                </li>
+              ))}
+            </ul>
+          </div>
+        </Dialog>
       )}
     </Card>
   );
