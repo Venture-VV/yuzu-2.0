@@ -159,6 +159,37 @@ test.describe('前端线 · 发卡台（新版）', () => {
     await expect(page.getByTestId('frontline-nav-frontdesk')).toHaveCount(0);
   });
 
+  test('同一格连着敲两张带字母的牌号：进了一张以后格子写着人数，再敲字母当下一张牌号，开头字母不丢（#820）；Esc 清空，没有发牌', async ({ page }) => {
+    await login(page, 'linlan');
+    // 从空牌的 3/8 处挑两张（别的用例挑最前面、1/4、中间附近、2/3），只进接待单、不发牌
+    const free = uniqueByDigits((await boardOf(page)).tags)
+      .filter((t) => t.zone === 'male' && t.kind === 'normal' && t.active && !t.locked && t.serviceStatus === 'normal' && !t.visit && /^[A-Za-z]/.test(t.code))
+      .map((t) => t.code)
+      .sort();
+    const at = Math.floor((free.length * 3) / 8);
+    const [first, second] = [free[at], free[at + 1]];
+    test.skip(!first || !second, '库里没有两张空闲、带字母的男宾普通柜');
+    await openDesk(page);
+
+    await page.keyboard.type(first!, { delay: 40 });
+    await expect(page.getByTestId('issue-hint')).toContainText(`回车找这张手牌：${first}`);
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId(`order-tag-${first}`)).toBeVisible();
+    await expect(page.getByTestId('count-male')).toContainText('1');
+
+    // 不换格接着敲：原来字母被丢、数字接在「1」后面
+    await page.keyboard.type(second!, { delay: 40 });
+    await expect(page.getByTestId('issue-hint')).toContainText(`回车找这张手牌：${second}`);
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId(`order-tag-${second}`)).toBeVisible();
+    expect((await orderCodes(page)).sort()).toEqual([first!, second!].sort());
+    await expect(page.getByTestId('count-male')).toContainText('2');
+
+    await page.keyboard.press('Escape');
+    await expect(page.getByText('已清空这一单，没有发牌')).toBeVisible();
+    await expect(page.getByTestId('issue-order')).toContainText('接待单是空的');
+  });
+
   test('不用先点鼠标，直接敲人数：页面自动分牌；Tab 到女宾再敲；Esc 清空这一单，没有发牌', async ({ page }) => {
     await login(page, 'linlan');
     const before = (await boardOf(page)).stats.inStore;
@@ -534,7 +565,7 @@ test.describe('前端线 · 发卡台（新版）· 发牌', () => {
       await expect(toggle).toHaveText('＋ 儿童');
       await expect(page.getByTestId('kids-pop')).toHaveCount(0);
 
-      // 敲两张牌号进接待单：爸爸的在男宾格，Tab 到女宾格再敲妈妈的（男宾格进了一张牌以后写着人数「1」，接着敲的字会跟在后面）
+      // 敲两张牌号进接待单：爸爸的在男宾格，Tab 到女宾格再敲妈妈的（妈妈的是女宾牌，换到女宾格敲）
       for (const code of [dad!, mom!]) {
         if (code === mom) await page.keyboard.press('Tab');
         await page.keyboard.type(code, { delay: 40 });
