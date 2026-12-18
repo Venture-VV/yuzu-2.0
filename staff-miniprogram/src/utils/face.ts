@@ -48,6 +48,6 @@ export function faceSummary(f: MyFace): FaceSummary {
   if (f.status === 'rejected' && latest && latest.reviewNote) note = `退回原因：${latest.reviewNote}`;
   else if (f.status === 'approved' && waiting) note = '新交的一份在等审核；通过以前打卡照旧用已经通过的那一份。';
   const statusText = f.status === 'none' ? '还没录' : (FACE_STATUS_LABELS[f.status] ?? f.status);
-  const intro = `光线充足、不戴帽子口罩，按语音和字幕提示正对镜头、慢慢向左、向右转头，大约 8 秒。${f.status === 'approved' ? '再录一份新的，通过以后替换现在的。' : ''}`;
+  const intro = `光线充足、不戴帽子口罩，按语音和画面提示正对镜头、慢慢向左、向右转头，核对通过后会自动提交人事审核。${f.status === 'approved' ? '再录一份新的，通过以后替换现在的。' : ''}`;
   return { statusText, status: f.status, note, canSubmit: !waiting, intro };
 }
