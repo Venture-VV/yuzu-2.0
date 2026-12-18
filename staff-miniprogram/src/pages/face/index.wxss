@@ -183,7 +183,7 @@
 }
 .decline,
 .revoke {
-  margin-top: 32rpx;
+  margin-top: 24rpx;
   text-align: center;
   color: var(--ink-2);
 }
