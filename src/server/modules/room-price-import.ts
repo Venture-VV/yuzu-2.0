@@ -27,6 +27,7 @@ import {
 } from '@shared/room-price-table';
 import { boardTabOf, defaultGroupHead, DEFAULT_PRICE_MORE, ROOM_PRICE_TABLE_FILE, sourceOfMode, type RoomPriceImportPreview, type RoomSkuPlan, type RoomPriceTableView } from '@shared/room-groups';
 import { MAX_BUSINESS_TYPE } from '@shared/spaces';
+import { can } from '@shared/permissions';
 import type { RoomTypeImportRecord } from '@shared/room-types';
 import type { Db } from '../db';
 import { guardAny } from '../auth/guard';
@@ -41,6 +42,8 @@ import { setTxTimeouts } from '../lib/tx';
 import { parse } from '../lib/validate';
 import { buildWorkbook, type WbCell } from '../lib/xlsx';
 import { erpOpAbandoned } from './erp-ops';
+import { lockSettings } from '../lib/rule-settings';
+import { planRoomSettings, readRoomSettings, roomSettingsSheet, touchesAutoExcluded, writeRoomSettings, type FreshRoom, type MainRoom, type SettingsPlan } from './room-price-settings';
 import { loadRoomPriceTable, recordRoomPriceChange, writePlanCols } from './room-price-table';
 import { busySpaceIds } from './room-types';
 import { lockLedger } from './spaces';
@@ -148,7 +151,8 @@ function readTable(f: { csv?: string; xlsxBase64?: string }): { parsed: RoomPric
 const confirmedCodes = (codes: Record<string, string>) => Object.fromEntries(Object.entries(codes).map(([k, v]) => [k, v.normalize('NFKC').trim().toUpperCase()]));
 
 /** 算预览（只读）；apply 在锁里用同一个函数重算 */
-async function computePreview(deps: Deps, db: Db, f: { fileName: string; csv?: string; xlsxBase64?: string; codes: Record<string, string>; floorId: number | null }) {
+/** canRules：导入的人能不能改房态规则（settings.manage）：改不了的，第二张表改「不参加自动排房」要先改表（与房态规则、单间设置对话框同一道门） */
+async function computePreview(deps: Deps, db: Db, f: { fileName: string; csv?: string; xlsxBase64?: string; codes: Record<string, string>; floorId: number | null }, canRules: boolean) {
   const { parsed, sha256 } = readTable(f);
   const codes = confirmedCodes(f.codes);
   const state = await loadState(deps, db, parsed);
@@ -213,10 +217,33 @@ async function computePreview(deps: Deps, db: Db, f: { fileName: string; csv?: s
         skus.push(e ? { group: g.name, name: r.name, row: r.row, how: 'link', code: e.code, from: e.name } : { group: g.name, name: r.name, row: r.row, how: 'new', code: null });
       }
     }
+  // 第二张表「单间设置」（5d-5，JG51）：没有这一张为 null，单间设置一律不动
+  const settings = readRoomSettings(f);
+  let settingsPlan: SettingsPlan | null = null;
+  if (settings) {
+    const main = new Map<string, MainRoom>();
+    for (const g of parsed.groups)
+      for (const r of g.rows) {
+        const room: MainRoom = { categoryId: state.categoryOf.get(key(g.name, r.name)) ?? null, capacity: r.capacity };
+        for (const c of r.rooms) main.set(c, room);
+        for (const n of r.namedRooms) if (codes[n.name]) main.set(codes[n.name]!, room);
+      }
+    // 这次新建、恢复的房：建好以后的样子（与下面导入时 INSERT / 恢复的写法一致），第二张表的设置同一个事务里接着写
+    const fresh = new Map<string, FreshRoom>();
+    const renamed = new Map(d.renamedRooms.map((x) => [x.code, x.after]));
+    for (const nr of d.newRooms) {
+      const row = parsed.groups.find((g) => g.name === nr.group)?.rows.find((r) => r.name === nr.name);
+      const sp = state.spaces.get(nr.code);
+      fresh.set(nr.code, { spaceId: sp ? Number(sp.id) : null, displayName: nr.displayName ?? nr.code, capacity: row?.capacity ?? 1, floorId: placeOf(nr.group, nr.name) ?? f.floorId });
+      if (!sp && nr.displayName) renamed.set(nr.code, nr.displayName);
+    }
+    settingsPlan = await planRoomSettings(db, settings, { table: state.table, main, renamed, fresh, canRules });
+    blocked.push(...settingsPlan.blocked);
+  }
   const preview: Omit<RoomPriceImportPreview, 'digest'> = {
     fileName: f.fileName,
     sha256,
-    issues: parsed.issues,
+    issues: [...parsed.issues, ...(settingsPlan?.warns ?? [])],
     skipped: parsed.skipped,
     namedRooms: parsed.groups.flatMap((g) => g.rows.flatMap((r) => r.namedRooms.map((n) => ({ row: r.row, name: n.name, suggested: n.suggested })))),
     newGroups: d.newGroups,
@@ -233,17 +260,18 @@ async function computePreview(deps: Deps, db: Db, f: { fileName: string; csv?: s
     blocked,
     skus,
     needFloor,
+    roomSettings: settingsPlan?.changes ?? null,
     ok: parsed.ok && blocked.length === 0,
   };
   const digest = createHash('sha256')
     .update(JSON.stringify({ ...preview, fileName: undefined, codes, floorId: f.floorId }))
     .digest('hex');
-  return { preview: { ...preview, digest }, parsed, codes, state, placeOf };
+  return { preview: { ...preview, digest }, parsed, codes, state, placeOf, settingsPlan };
 }
 
-export async function previewRoomPriceImport(deps: Deps, raw: unknown): Promise<RoomPriceImportPreview> {
+export async function previewRoomPriceImport(deps: Deps, raw: unknown, canRules: boolean): Promise<RoomPriceImportPreview> {
   const f = parse(PreviewInput, raw);
-  return (await computePreview(deps, deps.sql, f)).preview;
+  return (await computePreview(deps, deps.sql, f, canRules)).preview;
 }
 
 /** 导入（以表为准） */
@@ -260,16 +288,19 @@ export async function applyRoomPriceImport(deps: Deps, raw: unknown, ctx: OpCont
       return { id: Number(seenOp.refId), replayed: true };
     }
     await assertNotFenced(tx, f.clientKey, 'space_import', erpOpAbandoned);
+    // 第二张表写了「不参加自动排房」的要改房态规则：规则锁排在台账锁前面（与休闲娱乐一键建同一个方向，docs/LOCKING.md）
+    if (touchesAutoExcluded(readRoomSettings(f))) await lockSettings(tx);
     await lockLedger(tx);
     await lockCategories(tx);
     await tx`SELECT id FROM room_groups WHERE store_id = ${currentStoreId()} ORDER BY id FOR UPDATE`;
     await tx`SELECT id FROM room_categories WHERE store_id = ${currentStoreId()} AND deleted_at IS NULL ORDER BY id FOR UPDATE`;
     await tx`SELECT category_id FROM room_category_fee_plans WHERE store_id = ${currentStoreId()} ORDER BY category_id FOR UPDATE`;
-    const first = await computePreview(deps, tx, f);
+    const canRules = can(ctx.actor, 'settings.manage');
+    const first = await computePreview(deps, tx, f, canRules);
     const spaceIds = [...first.state.spaces.values()].map((s) => Number(s.id)).sort((a, b) => a - b);
     if (spaceIds.length) await tx`SELECT id FROM spaces WHERE id IN ${tx(spaceIds)} ORDER BY id FOR UPDATE`;
     // 锁住以后重算（有没有人在用、房在哪一行都以这时为准）
-    const { preview: p, parsed, codes, state, placeOf } = await computePreview(deps, tx, f);
+    const { preview: p, parsed, codes, state, placeOf, settingsPlan } = await computePreview(deps, tx, f, canRules);
     const errors = p.issues.filter((i) => i.level === 'error');
     if (errors.length || p.blocked.length) {
       throw unprocessable(
@@ -464,6 +495,8 @@ export async function applyRoomPriceImport(deps: Deps, raw: unknown, ctx: OpCont
     // 补人数（RF37）：只补锁里重算时还空着的（摘要对得上才走到这里），已经设了的不碰
     for (const fc of p.filledCapacity)
       await tx`UPDATE spaces SET capacity = ${fc.capacity}, version = version + 1, updated_at = ${at} WHERE id = ${state.spaces.get(fc.code)!.id} AND capacity IS NULL`;
+    // ④-2 第二张表「单间设置」（5d-5）：锁里重算的那一份
+    if (settingsPlan) await writeRoomSettings(tx, settingsPlan, { ...ctx, at }, note);
 
     // ⑤ 导入记录（只追加）、操作编号、审计
     const rowsCount = parsed.groups.reduce((n, g) => n + g.rows.length, 0);
@@ -532,7 +565,7 @@ export async function exportRoomPriceTableXlsx(deps: Deps): Promise<Buffer> {
     ...x.rows.map((r) => ({ cells: r.map((v, i): WbCell => ({ v, style: i === sku ? 'note' : 'body' })) })),
   ];
   const merges = [`A1:${last}1`, ...x.groupSpans.filter((s) => s.to > s.from).map((s) => `A${s.from + 3}:A${s.to + 3}`)];
-  return buildWorkbook([{ name: '房间价格表', widths: [12, 18, 10, 9, 26, 16, 14, 24, 30, 10, 10, 10], rows, merges, freezeRows: 2, active: true }]);
+  return buildWorkbook([{ name: '房间价格表', widths: [12, 18, 10, 9, 26, 16, 14, 24, 30, 10, 10, 10], rows, merges, freezeRows: 2, active: true }, await roomSettingsSheet(deps.sql, table)]);
 }
 
 export function registerRoomPriceImportRoutes(app: FastifyInstance, deps: Deps): void {
@@ -544,7 +577,7 @@ export function registerRoomPriceImportRoutes(app: FastifyInstance, deps: Deps):
     reply.header('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(ROOM_PRICE_TABLE_FILE)}`);
     return exportRoomPriceTableXlsx(deps);
   });
-  app.post('/api/admin/room-price-table/import/preview', { preHandler: admin, bodyLimit }, async (req) => previewRoomPriceImport(deps, req.body));
+  app.post('/api/admin/room-price-table/import/preview', { preHandler: admin, bodyLimit }, async (req) => previewRoomPriceImport(deps, req.body, can(req.actor, 'settings.manage')));
   app.post('/api/admin/room-price-table/import', { preHandler: admin, bodyLimit }, async (req, reply) => {
     const r = await applyRoomPriceImport(deps, req.body, ctxOf(req));
     reply.code(r.replayed ? 200 : 201);

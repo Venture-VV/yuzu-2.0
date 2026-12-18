@@ -245,6 +245,29 @@ export function RoomPriceImportDialog({ onClose, onSaved }: { onClose: () => voi
                 )}
               </Block>
             )}
+            {p.roomSettings !== null && (
+              <Block title={`单间设置改了哪些（第二张表，${new Set(p.roomSettings.filter((c) => !c.fresh).map((c) => c.code)).size} 间）`} testId="rpt-import-settings">
+                {!p.roomSettings.some((c) => !c.fresh) && <p className="text-ink-3">已有的房，单间设置跟系统里一样，不改。</p>}
+                {p.roomSettings
+                  .filter((c) => !c.fresh)
+                  .map((c, k) => (
+                    <p key={k}>
+                      {c.code} · {c.field}：<span className="text-ink-3 line-through">{c.before || '（空）'}</span> → {c.after || '（空）'}
+                    </p>
+                  ))}
+              </Block>
+            )}
+            {p.roomSettings?.some((c) => c.fresh) && (
+              <Block title="新建的房：按第二张表设置" testId="rpt-import-settings-new">
+                {p.roomSettings
+                  .filter((c) => c.fresh)
+                  .map((c, k) => (
+                    <p key={k}>
+                      {c.code} · {c.field}：<span className="text-ink-3 line-through">{c.before || '（空）'}</span> → {c.after || '（空）'}
+                    </p>
+                  ))}
+              </Block>
+            )}
             {(p.disabledGroups.length > 0 || p.disabledRows.length > 0 || p.disabledRooms.length > 0) && (
               <Block title="停用并标删除（表里没有）" tone="clay" testId="rpt-import-disabled">
                 {p.disabledGroups.length > 0 && <p>房间类型：{p.disabledGroups.join('、')}</p>}

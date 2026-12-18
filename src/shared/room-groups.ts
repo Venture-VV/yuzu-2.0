@@ -327,5 +327,25 @@ export interface RoomPriceImportPreview {
   skus: RoomSkuPlan[];
   /** 有新建的房、这一行又没有别的房可以照着放：要选新建的房放哪一层 */
   needFloor: boolean;
+  /** 第二张表「单间设置」改了哪些（旧 → 新，5d-5，JG51）；文件里没有这一张为 null（单间设置一律不动） */
+  roomSettings: RoomSettingChange[] | null;
   ok: boolean;
+}
+
+/** 价格表导出、导入的第二张表「单间设置」（5d-5，JG51）：一间房一行 */
+export const ROOM_SETTINGS_SHEET = '单间设置';
+export const ROOM_SETTINGS_COLUMNS = ['房号', '属于哪一行', '显示名', '几人间', '楼层', '区域', '餐饮', '水吧', '果吧', '不参加自动排房'] as const;
+/** 区域写这个＝清掉区域 */
+export const NO_ZONE = '不分区域';
+
+/** 单间设置的一格改动 */
+export interface RoomSettingChange {
+  code: string;
+  /** 第二张表的第几行 */
+  row: number;
+  field: '显示名' | '几人间' | '楼层' | '区域' | '点单开关' | '不参加自动排房';
+  before: string;
+  after: string;
+  /** 这次第一张表新建、恢复的房：比的是建好以后的样子 */
+  fresh?: true;
 }
