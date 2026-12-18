@@ -48,7 +48,7 @@ import { reviewChecksOf, useDepositAnswer } from './cashierDeskPreSettle';
 import { CMDS, countCardOf, LOCKED_CMDS, giftMemberOf, itemDirect, lookupInfoOf, payMethodsOf, TICKET_GUARD, TICKET_LINE, type Ask, type Mate, type MidTab, type PayStep } from './cashierDeskModel';
 import { CashierDeskReceipt, CashierDeskTeam, useRiskOf } from './CashierDeskSide';
 import { chooseAll, choiceOf, payRoute, remainingAfter, ticksOf, useAnchoredTeam, useMateChoices, useMateTicks, useNextGate, useScannedTags, type MateChoice } from './cashierDeskTeam';
-import { cardDueOrNull } from './cashierDeskGoLabel';
+import { nowAmountOf } from './cashierDeskGoLabel';
 import { checkoutInvoice, doneSplitOf, stayQuoteKey, useStays, type DoneSplit } from './cashierDeskStay';
 import { notifyOverPaid, payByNote, rechargeNeedOf, serviceFeeView, walletLeftOf, walletPick } from './cashierDeskPay';
 import { leaveForPerk, PERK_CMDS, payFixOf, usePerks, useStagedDue } from './cashierDeskPerks';
@@ -219,8 +219,8 @@ export function CashierDeskPage() {
   const heldStore = useHeldStore(); // 登记过的收款按组留着（usePayHeld）；整单免掉要先扣掉它们
   // 现金类的押金结账时自动抵（储值扣的押金退回原卡，不抵）
   const depositOffset = (p?.deposits ?? []).filter((d) => d.method !== 'wallet').reduce((a, d) => a + d.amount, 0);
-  const nowRow = (id: number) => (skipIds.length > 0 ? allPreview.data : p)?.visits.find((x) => x.visitId === id);
-  const nowAmount = (id: number): number | null => cardDueOrNull(nowRow(id)); // 一张一个数（cashierDeskGoLabel.ts）
+  const nowPreview = skipIds.length > 0 ? allPreview : preview;
+  const nowAmount = (id: number) => nowAmountOf(nowPreview, id, mates.find((m) => m.visitId === id)?.amountCents); // 一张一个数；核对在取时 null（#482，cashierDeskGoLabel.ts）
   // CX12：买单不离场的几张此刻的全额，和离场的一起收
   const stays = useStays(stayIds, codeOf, open && !result);
   // 代付离场（店主 2026-12-16）：只勾由别人代付的按 F12 不付钱先走；付钱的离场时被代付的没跟上要拦（cashierDeskPayByLeave.tsx）
