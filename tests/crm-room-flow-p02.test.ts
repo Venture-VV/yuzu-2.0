@@ -540,12 +540,12 @@ describe('康美部用「项目安排」与平面图（店主 2026-12-15，docs/
     // 预约的单号与客人和时段、维修原因，也不带 details.conflicts（只剩第几位）；钟房的照旧全写
     const message = (r: { body: unknown }) => (r.body as { error: { message: string } }).error.message;
     const errDetails = (r: { body: unknown }) => (r.body as { error: { details?: Record<string, unknown> } }).error.details;
-    const one = (cookie: string, tagCode: string, code: string) =>
+    const one = (cookie: string, tagCode: string, code: string, extra: Record<string, unknown> = {}) =>
       api(ctx.app, cookie, 'POST', '/api/room-center/arrange-batch', {
         clientKey: randomUUID(),
         sellerNo: '',
         start: 'now',
-        rows: [{ tagCode, spaceId: spaceId[code], itemId: foot, tier: 'standard', technicianId: idle.id, callType: 'designated', expectedTotal: 19800 }],
+        rows: [{ tagCode, spaceId: spaceId[code], itemId: foot, tier: 'standard', technicianId: idle.id, callType: 'designated', expectedTotal: 19800, ...extra }],
       });
     const k = await enter();
     const sessionNo = (await room('S403')).guests[0]!.sessions[0]!.sessionNo;
@@ -585,13 +585,26 @@ describe('康美部用「项目安排」与平面图（店主 2026-12-15，docs/
     });
     expect(broken.status, JSON.stringify(broken.body)).toBe(200);
     try {
-      const fixing = await one(km, k.tagCode, 'S402');
+      // 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 70 节）：维修的房间只是不参与自动派房（手动指定照常派，见 tests/room-block.test.ts），被拦的是自动排的那一行
+      const fixing = await one(km, k.tagCode, 'S402', { autoRoom: true });
       expect([fixing.status, fixing.body.error.code]).toEqual([409, 'ROOM_MAINTENANCE']);
       expect(message(fixing)).toMatch(/^第 1 位：.*S402.*在维修/);
       expect(message(fixing)).not.toContain('空调漏水');
-      expect(message(await one(ctx.clerk, k.tagCode, 'S402'))).toContain('空调漏水');
+      expect(message(await one(ctx.clerk, k.tagCode, 'S402', { autoRoom: true }))).toContain('空调漏水');
     } finally {
       expect((await api(ctx.app, ctx.owner, 'POST', on('S402', 'restore'), { clientKey: randomUUID(), expectedVersion: (await room('S402')).version })).status).toBe(200);
+    }
+    // 占用（第 70 节）：手动、自动都拦，康美部的说法里没有占用原因
+    const held = await api(ctx.app, ctx.owner, 'POST', on('S402', 'block'), { clientKey: randomUUID(), expectedVersion: (await room('S402')).version, reason: '合成：留给老板的朋友' });
+    expect(held.status, JSON.stringify(held.body)).toBe(200);
+    try {
+      const blocked = await one(km, k.tagCode, 'S402');
+      expect([blocked.status, blocked.body.error.code]).toEqual([409, 'ROOM_BLOCKED']);
+      expect(message(blocked)).toMatch(/^第 1 位：.*S402.*占用中/);
+      expect(message(blocked)).not.toContain('老板的朋友');
+      expect(message(await one(ctx.clerk, k.tagCode, 'S402'))).toContain('老板的朋友');
+    } finally {
+      expect((await api(ctx.app, ctx.owner, 'POST', on('S402', 'unblock'), { clientKey: randomUUID(), expectedVersion: (await room('S402')).version })).status).toBe(200);
     }
     expect(await lineCount()).toBe(before + 1);
 
