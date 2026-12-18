@@ -23,11 +23,11 @@
 | 收银台               | 牌头、同组的区块头上标「带男童 1（1 米以下免票，不收费）」。不算钱，只让收银员看得见                                                                                                                                     |
 | 经营总览             | 「到店时段」的人数与客单价不算儿童（ET5）；男宾 / 女宾 / 儿童那一块下面另写「另有 1 米以下儿童 3 位（男童 2 · 女童 1），免票不发牌，不算在到店人数里」，按那张牌的接待时间分小时。敲错改掉的不算，孩子先走的照样算到过店 |
 
-原来的「儿童」格（1205-02：拿同性别家长那边最后几张牌标儿童）去掉了（ET8）。1 米以上的孩子照大人发牌、收全价，要标「儿童」用「按类型」；收银台对标了「儿童」类型的牌照旧提醒核实（前台体验 04）。
+原来的「儿童」格（1205-02：拿同性别家长那边最后几张牌标儿童）去掉了（ET8，店主 2026-12-18「去掉儿童格」）。1 米以上的孩子照大人发牌、收全价，要标「儿童」用「按类型」；收银台对标了「儿童」类型的牌照旧提醒核实（前台体验 04）。
 
 ## 3. 数据与接口
 
-- **迁移 `1014_visit_kids.sql`**：新表 `visit_kids`，一张牌上男童、女童人数的一次增减（`boys`、`girls`，正加负减），`kind` 是 `checkin`（接待发牌时）/ `add`（在店里加）/ `mistake`（敲错了改）/ `left`（孩子先走了）；只追加（`yuzu_forbid_mutation`）。现在几位 = 这张牌所有行相加。「操作编号」「确认作废」的业务类型在当时的约束上追加 `visit_kids`，约束先 `NOT VALID`；`1015_visit_kids_validate.sql` 不开事务再 VALIDATE（连同到门店的外键）。不改已有数据。
+- **迁移 `1015_visit_kids.sql`**：新表 `visit_kids`，一张牌上男童、女童人数的一次增减（`boys`、`girls`，正加负减），`kind` 是 `checkin`（接待发牌时）/ `add`（在店里加）/ `mistake`（敲错了改）/ `left`（孩子先走了）；只追加（`yuzu_forbid_mutation`）。现在几位 = 这张牌所有行相加。「操作编号」「确认作废」的业务类型在当时的约束上追加 `visit_kids`，约束先 `NOT VALID`；`1016_visit_kids_validate.sql` 不开事务再 VALIDATE（连同到门店的外键）。不改已有数据。
 - **接待发牌** `POST /api/frontdesk/checkins`：每位客人可带 `boys`、`girls`（0–9）。不带时不进请求摘要，升级前留下的待确认请求重提照样对得上。和发牌同一个事务，发牌不成这里也不生效；审计 `frontdesk_checkin` 的 `detail.kids` 记了记在哪几张牌上。
 - **在店里改** `POST /api/frontdesk/visits/:id/kids`（「发牌、挂账」权限）：`{ clientKey, boys, girls, expectBoys, expectGirls, reason }`。
   - 锁顺序：操作编号 → 这次来访一行 `FOR UPDATE` → 追加一行 → 记编号、审计（`visit_kids`）；
@@ -48,7 +48,7 @@
 
 ## 6. 回滚
 
-先 `docs/rollback/1015_visit_kids_validate.down.sql`，再 `docs/rollback/1014_visit_kids.down.sql`。已经登记过儿童，或有这一类的操作编号、确认作废记录时中止。代码回到上一版时，发牌请求里多出的 `boys`、`girls` 会被旧版拒绝，页面要一起回滚。
+先 `docs/rollback/1016_visit_kids_validate.down.sql`，再 `docs/rollback/1015_visit_kids.down.sql`。已经登记过儿童，或有这一类的操作编号、确认作废记录时中止。代码回到上一版时，发牌请求里多出的 `boys`、`girls` 会被旧版拒绝，页面要一起回滚。
 
 ## 7. 测试
 

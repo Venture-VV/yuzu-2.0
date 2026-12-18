@@ -1,4 +1,4 @@
--- 回滚 1014_visit_kids.sql：删掉 visit_kids，把 visit_kids 从「操作编号」「确认作废」的类型约束里去掉。
+-- 回滚 1015_visit_kids.sql：删掉 visit_kids，把 visit_kids 从「操作编号」「确认作废」的类型约束里去掉。
 -- 已经登记过儿童（visit_kids 有行）或这一类的操作编号、确认作废记录时中止：先确认能删再手动处理。
 DO $$
 DECLARE
@@ -19,4 +19,4 @@ BEGIN
   END LOOP;
 END $$;
 DROP TABLE visit_kids;
-DELETE FROM schema_migrations WHERE version = '1014_visit_kids.sql';
+DELETE FROM schema_migrations WHERE version = '1015_visit_kids.sql';

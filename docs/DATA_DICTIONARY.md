@@ -7,7 +7,7 @@
 「只追加」的表（账本、流水、审批动作、归档表）有触发器拒绝改删，改错走冲正或作废登记。
 列表里「键」：`PK` 主键；「引用」是外键指向的表。
 
-共 600 张表、7246 列。
+共 600 张表、7247 列。
 
 ## 目录
 
@@ -7029,12 +7029,13 @@ v0.7.28 ②（主线）：派对房等「开单即占用」的计费（设计见
 
 | 列 | 类型 | 键 | 可空 | 默认 | 引用 | 说明 |
 | --- | --- | --- | --- | --- | --- | --- |
-| usage_id | bigint | PK |  |  | space_usages |  |
-| kind | text | PK |  |  |  | 房费 fee / 开台费 open_fee / 加钟 extra（8.2.20：基础价含起步时长、起步以后按加钟价另记） |
-| line_id | bigint |  |  |  | bill_lines |  |
+| usage_id | bigint |  |  |  | space_usages |  |
+| kind | text |  |  |  |  | 房费 fee / 开台费 open_fee / 加钟 extra（8.2.20：基础价含起步时长、起步以后按加钟价另记） |
+| line_id | bigint | PK |  |  | bill_lines |  |
 | minutes | integer |  |  |  |  | 实际用了多久、按多久计费（开台费这两项记 0） |
 | charged_minutes | integer |  |  |  |  |  |
 | created_at | timestamp with time zone |  |  | now() |  |  |
+| guest_id | bigint |  | 是 |  | space_usage_guests | 按人按小时（5e-3b-2，JG44）：这条房费是哪张手牌的哪一段（space_usage_guests）；带门票的记在他自己的手牌账单上，没门票的挂付费人。别的使用单为空（一张使用单一种一条） |
 
 ### space_usage_guests
 

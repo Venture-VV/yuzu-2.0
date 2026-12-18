@@ -1,8 +1,8 @@
 -- 发卡台登记 1 米以下儿童（店主 2026-12-17，docs/KIDS_REGISTRATION.md，docs/PENDING_DECISIONS.md ET 各行）：免票、不发手牌，只登记人数，分男童、女童。
 -- 孩子不是一次来访：人数记在带孩子的那位大人的来访上，跟着这张牌结账离店；门票、账单、钱包、交班都不动。
 --   ① 新表 visit_kids：一张牌上男童、女童人数的一次增减（只追加）；接待发牌时一起记，在店里改也是追加一行，现在几位＝这张牌所有行相加；
---   ② 「操作编号」与「确认作废」的业务类型在当时的约束上追加 visit_kids（在店里改人数；写法同 1009），约束先 NOT VALID，1015 再校验（连同新表到门店的外键）。
--- 风险已知：只新建一张表、放宽两条 CHECK，不改已有数据。回滚：先 docs/rollback/1015_visit_kids_validate.down.sql，再 docs/rollback/1014_visit_kids.down.sql。
+--   ② 「操作编号」与「确认作废」的业务类型在当时的约束上追加 visit_kids（在店里改人数；写法同 1009），约束先 NOT VALID，1016 再校验（连同新表到门店的外键）。
+-- 风险已知：只新建一张表、放宽两条 CHECK，不改已有数据。回滚：先 docs/rollback/1016_visit_kids_validate.down.sql，再 docs/rollback/1015_visit_kids.down.sql。
 CREATE TABLE visit_kids (
   id bigserial PRIMARY KEY,
   store_id bigint NOT NULL DEFAULT yuzu_store(),

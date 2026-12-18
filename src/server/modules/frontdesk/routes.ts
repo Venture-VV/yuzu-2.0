@@ -441,7 +441,8 @@ export function registerFrontdeskRoutes(app: FastifyInstance, deps: Deps) {
       VisitIds.extend({ at: z.iso.datetime({ offset: true, message: '实际时间格式不正确' }).optional(), massageGift: z.enum(['on', 'off']).optional() }),
       req.query,
     );
-    return previewCheckout(deps, ids, at ? checkBackfillAt(new Date(at), req.actor) : undefined, undefined, { massageGift: massageGift !== 'off' });
+    // 5e-4a（JG45）：补录的不算「退房并结账」（补录不能同时退房）
+    return previewCheckout(deps, ids, at ? checkBackfillAt(new Date(at), req.actor) : undefined, undefined, { massageGift: massageGift !== 'off', roomCheckout: !at });
   });
 
   app.post('/api/frontdesk/checkouts', { preHandler: guard('frontdesk.checkout') }, async (req) => checkout(deps, req.body as CheckoutInputData, ctxOf(req)));
@@ -460,11 +461,14 @@ export function registerFrontdeskRoutes(app: FastifyInstance, deps: Deps) {
     );
     if (input.visitIds.length > 0 === input.tableSessionIds.length > 0) throw badRequest('请选择要结账的手牌或桌台');
     const at = new Date();
+    let stayCheckout = false;
     let billIds: number[];
     let memberIds: number[];
     let lines;
     if (input.visitIds.length) {
-      const pre = await previewCheckout(deps, input.visitIds, at, undefined, { massageGift: input.massageGift });
+      // 5e-4a（JG52 待确认）：这次能一步「退房并结账」的，认客房房费的券带提醒
+      const pre = await previewCheckout(deps, input.visitIds, at, undefined, { massageGift: input.massageGift, roomCheckout: true });
+      stayCheckout = (pre.rooms ?? []).some((r) => r.due != null);
       billIds = pre.visits.map((v) => v.billId);
       memberIds = pre.members.map((m) => m.id);
       lines = withTicketLines(
@@ -479,7 +483,7 @@ export function registerFrontdeskRoutes(app: FastifyInstance, deps: Deps) {
       lines = await couponLines(sql, billIds);
     }
     const date = await businessDate(sql, deps, at);
-    const option = await couponByCode(sql, input.code, memberIds, lines, date, couponMomentOf(date, at, deps.config.timezone));
+    const option = await couponByCode(sql, input.code, memberIds, lines, date, couponMomentOf(date, at, deps.config.timezone), stayCheckout);
     return option ? { found: true, option } : { found: false };
   });
 

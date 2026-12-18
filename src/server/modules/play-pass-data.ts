@@ -156,8 +156,10 @@ export async function loadPlayActivity(db: Db, cfg: PlayPassConfig, visitIds: nu
     FROM z
     CROSS JOIN LATERAL (SELECT l0.posted_at FROM src s JOIN bill_lines l0 ON l0.id = s.from_id WHERE s.line_id = z.line_id ORDER BY s.depth DESC LIMIT 1) o
     LEFT JOIN LATERAL (
-      SELECT su.opened_at, sp.business_type
+      -- 按人按小时（5e-3b-2，迁移 1012）：一段一条的按这一位登记的时刻算（后加进来的不按开台算到前一张票上，Codex #796）
+      SELECT coalesce(g.joined_at, su.opened_at) AS opened_at, sp.business_type
       FROM src s JOIN space_usage_charges uc ON uc.line_id = s.from_id JOIN space_usages su ON su.id = uc.usage_id JOIN spaces sp ON sp.id = su.space_id
+        LEFT JOIN space_usage_guests g ON g.id = uc.guest_id
       WHERE s.line_id = z.line_id ORDER BY s.depth LIMIT 1
     ) u ON true
     ORDER BY o.posted_at, z.line_id`;
