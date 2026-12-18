@@ -454,6 +454,7 @@ CX52（多扫了自动原路退回）、CX54（没入账的扫码钱只能回原
 ### 14.4 一张牌一个数（CX87）与押金、预付的叫法（CX88）
 
 - `cardDueOf(x) = amount − lineDiscount`：左栏（`nowAmount`）、中栏区块头（`BlockHead` 的 `amount`，从 `MateStream.nowAmount` 来）、小票每张抬头都用它。
+- 结账核对还在取（刚打开一组、勾选变了）时，左栏和中栏区块头这张的金额放一道微光占位（`AmountPending`），不先写不含门票的账单数、核对回来再跳（#482）；核对没在取（出错、停了）才退回账单数。在 `cashierDeskGoLabel.ts` 的 `nowAmountOf`，浏览器用例 `e2e/frontline-cashier-switch.spec.ts` 一帧一帧地看。
 - 中栏整栏可滚（抬头、明细、底下的本人应付加起来比栏高时），不再撑出栏外、把本人应付切掉。
 
 ### 14.5 用例

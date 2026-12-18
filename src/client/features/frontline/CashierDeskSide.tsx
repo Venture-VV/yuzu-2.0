@@ -25,6 +25,7 @@ import { depositWord, prepaidNote } from './cashierDeskPrepay';
 import { cardDueOf } from './cashierDeskGoLabel';
 import { dueWithStays, type StayLine } from './cashierDeskStay';
 import { MATE_CHOICE_LABELS } from './cashierDeskTeam';
+import { AmountPending } from './CashierDeskMates';
 import type { CashierDeskAway } from './cashierDeskAway';
 import { AwaySideList, AwaySideToggle } from './CashierDeskAwayList';
 import { leaveTicketText, type TeamLeavePlan } from '@shared/group-reception';
@@ -179,6 +180,7 @@ export function CashierDeskTeam({
               const on = payIds.includes(m.visitId);
               const stay = stayIds.includes(m.visitId);
               const current = m.visitId === v.id;
+              const amount = nowAmount(m.visitId); // 核对还在取时 null：先放占位（#482）
               return (
                 <li key={m.visitId} className={cn('flex items-stretch rounded-[10px] border', current ? 'border-pine bg-pine-tint' : 'border-line bg-paper-2', !on && !stay && 'opacity-60')}>
                   <label
@@ -219,7 +221,9 @@ export function CashierDeskTeam({
                       )}
                     </span>
                     <span className="shrink-0 text-right">
-                      <Money cents={nowAmount(m.visitId) ?? m.amountCents} className={cn('text-[14px] font-semibold', !on && !stay && 'line-through')} />
+                      <span data-testid={`team-amount-${m.tagCode}`}>
+                        {amount === null ? <AmountPending /> : <Money cents={amount} className={cn('text-[14px] font-semibold', !on && !stay && 'line-through')} />}
+                      </span>
                       {/* CX10：每张写它的那一种（结账离场的勾着，不另写） */}
                       {/* CX79：已办团员离场的不能手勾，跟主手牌（或团里最后在店的几位）一起结 */}
                       {m.teamLeft && !m.merged ? (
