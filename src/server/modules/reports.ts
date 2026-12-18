@@ -261,6 +261,21 @@ export async function executiveReport(db: Db, from: string, to: string, c: Clock
            coalesce(nullif(guest_category, ''), ${baseCategory}) AS category, count(*)::int AS count
     FROM visits WHERE business_date BETWEEN ${from} AND ${to} AND status <> 'cancelled' AND ${storeIn(db, 'store_id')}
     GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`;
+  // 1 米以下儿童（店主 2026-12-17）：不算在到店人数里，单列；按那张牌的接待时间分小时。
+  // 敲错改的（mistake）冲掉，孩子先走（left）减的那部分不冲（到过店）
+  const arrivalKids = await db<NonNullable<ExecutiveReport['arrivalKids']>>`
+    WITH k AS (
+      SELECT k.visit_id,
+             sum(CASE WHEN k.kind = 'left' THEN greatest(k.boys, 0) ELSE k.boys END) AS boys,
+             sum(CASE WHEN k.kind = 'left' THEN greatest(k.girls, 0) ELSE k.girls END) AS girls
+      FROM visit_kids k JOIN visits v ON v.id = k.visit_id
+      WHERE v.business_date BETWEEN ${from} AND ${to} AND v.status <> 'cancelled' AND ${storeIn(db, 'v.store_id')}
+      GROUP BY k.visit_id
+    )
+    SELECT extract(hour FROM v.checked_in_at AT TIME ZONE ${c.tz})::int AS hour,
+           sum(greatest(k.boys, 0))::int AS boys, sum(greatest(k.girls, 0))::int AS girls
+    FROM k JOIN visits v ON v.id = k.visit_id
+    GROUP BY 1 HAVING sum(greatest(k.boys, 0)) + sum(greatest(k.girls, 0)) > 0 ORDER BY 1`;
   return {
     from,
     to,
@@ -281,6 +296,7 @@ export async function executiveReport(db: Db, from: string, to: string, c: Clock
     productRoots: await productRootsOf(db),
     arrivals,
     arrivalMix,
+    arrivalKids,
   };
 }
 
