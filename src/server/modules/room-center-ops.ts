@@ -849,6 +849,38 @@ export async function openRoomUsage(deps: Deps, spaceId: number, raw: unknown, c
 
 // ───────────────────────── 换房 ─────────────────────────
 
+/**
+ * 换房换得了的房间：技师服务的房间，与休息大厅的床位（店主 2026-12-18「这里应该可以换房，或者说换位置」，docs/CRM_ROOM_FLOW.md 第 68 节）。
+ * 派对房、虫洞位、电竞机位、客房不在这里换（派对房等结束使用后在新房间开单，客房在入住单里换）。整间换、只换一位同一个口径
+ */
+export function assertMovable(from: { kind: RoomSource; room: RoomFacts }, to: { kind: RoomSource; room: RoomFacts }, rules: RoomCenterRules, one: boolean) {
+  const ok = (x: { kind: RoomSource; room: RoomFacts }) =>
+    x.kind === 'service' || (x.kind === 'hall' && isLobbyBusinessType(x.room.space.businessType) && !isWormholeType(rules, x.room.space.businessType));
+  if (ok(from) && ok(to)) return;
+  throw unprocessable(
+    'MOVE_NOT_SERVICE',
+    from.kind === 'hotel' || to.kind === 'hotel'
+      ? HOTEL_ELSEWHERE
+      : one
+        ? '只有技师服务的房间、休息大厅的床位之间可以单独换一位客人（派对房、虫洞位不行）'
+        : '只有技师服务的房间、休息大厅的床位之间可以这样换房（派对房等请结束使用后在新房间开单）',
+  );
+}
+
+/** 休息大厅的床位一人一床（与登记的 LOBBY_NO_JOIN 一样）：只换一位时换去的床位上已经有客人的拒绝 */
+export function assertLobbyBedEmpty(to: { room: RoomFacts; label: string }) {
+  if (isLobbyBusinessType(to.room.space.businessType) && to.room.guests.length > 0) {
+    throw conflict('LOBBY_NO_JOIN', `${to.label} 是休息大厅的床位，一人一床，已经有客人（手牌 ${tagsOf(to.room.guests).join('、')}）：请换一张空床位`);
+  }
+}
+
+/**
+ * 换走以后原来那间转不转待清（整间换、最后一位换走同一个口径）：技师服务的房间有人上过钟就算用过（FT6），都还没上钟的不算；
+ * 休息大厅的床位照退房——休息的客人（FL5）离开床位才转待清，只做项目的下钟即空、不转待清（FT-12）
+ */
+export const movedOutDirty = (room: RoomFacts) =>
+  isLobbyBusinessType(room.space.businessType) ? room.guests.some((g) => g.registration?.kind === 'rest') : room.guests.some((g) => g.sessions.some((s) => s.status !== 'waiting'));
+
 export const MoveInput = z.object({
   clientKey,
   toSpaceId: z.number('请选择换到哪间房').int().positive('请选择换到哪间房'),
@@ -859,7 +891,7 @@ export const MoveInput = z.object({
 /**
  * 换房：这间房里的客人整间换到另一间空房。单与计时都不动——钟单还是那一张（只改它记的房间，与钟房的「换房间」同一个函数），
  * 明细、金额、开始时间不变；登记单改到新房间；两间房各记一条事件（从哪间到哪间）。原来的房间有人上过钟就转待清。
- * 并房的关系跟着走（新房间接替原来那间）。
+ * 并房的关系跟着走（新房间接替原来那间）。休息大厅的床位之间也能换（换位置，店主 2026-12-18）：换去空床位，原来的床位照退房转不转待清（movedOutDirty）。
  */
 export async function moveRoom(deps: Deps, spaceId: number, raw: unknown, ctx: OpContext): Promise<void> {
   const { clientKey: key, ...input } = parse(MoveInput, raw);
@@ -871,9 +903,8 @@ export async function moveRoom(deps: Deps, spaceId: number, raw: unknown, ctx: O
     const to = roomOf(opened, input.toSpaceId);
     dest.label = to.label;
     assertRoomVersion(from.version, input.expectedVersion, from.label);
-    if (from.kind !== 'service' || to.kind !== 'service') {
-      throw unprocessable('MOVE_NOT_SERVICE', from.kind === 'hotel' || to.kind === 'hotel' ? HOTEL_ELSEWHERE : '只有技师服务的房间之间可以这样换房（派对房等请结束使用后在新房间开单）');
-    }
+    const rules = await loadRoomCenterRules(tx);
+    assertMovable(from, to, rules, false);
     if (from.room.guests.length === 0) throw conflict('ROOM_NOT_IN_USE', `${from.label} 现在没有客人，不用换房，请刷新`);
     // 福田店 FT-11：只能换到同类型（同一个房态中心房型；没归房型的按业态）的房间；新房费计价打开以后同一个房间类型里也能换（5e-2c）
     const toCategoryId = await assertMoveRoomType(tx, { label: from.label, space: from.room.space }, { label: to.label, space: to.room.space }, at);
@@ -892,7 +923,7 @@ export async function moveRoom(deps: Deps, spaceId: number, raw: unknown, ctx: O
     assertRoomCapacity(
       to,
       from.room.guests.map((g) => Number(g.visit.id)),
-      await loadRoomCenterRules(tx),
+      rules,
     );
     // 1206-05：还没做完的项目（在钟上、派了没上、候排的）都要能在换去的房间做；换去的房间留给了排队的别的客人的不能换（留给的就是这几位客人的，这一位的排队结束）
     const itemIds = from.room.guests.flatMap((g) => [
@@ -913,9 +944,8 @@ export async function moveRoom(deps: Deps, spaceId: number, raw: unknown, ctx: O
     if (regIds.length) await tx`UPDATE room_registrations SET space_id = ${input.toSpaceId} WHERE id IN ${tx(regIds)} AND status = 'open'`;
     // 第 3 批 3b：在计费的跟着换过去、接一段（FJ36；登记单之后锁计费单，与退房同一个顺序）
     await carryFeeRunTx(tx, { fromSpaceId: spaceId, to: { spaceId: input.toSpaceId, room: to.room.space.code, label: to.label, categoryId: toCategoryId }, at, staffId: ctx.actor.id });
-    // 原来的房间：有人上过钟（在钟上，或已经做完）就算用过，转待清；都还没上钟的不算
-    const used = from.room.guests.some((g) => g.sessions.some((s) => s.status !== 'waiting'));
-    if (used) await tx`UPDATE space_room_states SET dirty_at = ${at}, dirty_note = ${`换房换到 ${to.label}`.slice(0, 100)} WHERE space_id = ${spaceId}`;
+    // 原来的房间：有人上过钟（在钟上，或已经做完）就算用过，转待清；都还没上钟的不算。休息大厅的床位照退房（movedOutDirty）
+    if (movedOutDirty(from.room)) await tx`UPDATE space_room_states SET dirty_at = ${at}, dirty_note = ${`换房换到 ${to.label}`.slice(0, 100)} WHERE space_id = ${spaceId}`;
     // 并房跟着走：原来并入别人的，新房间接着并入；并入原来这间的，改成并入新房间
     const main = opened.versions.get(spaceId)!.mergedInto;
     await tx`UPDATE space_room_states SET merged_into = NULL WHERE space_id IN ${tx([spaceId, input.toSpaceId])} OR merged_into = ${input.toSpaceId}`;

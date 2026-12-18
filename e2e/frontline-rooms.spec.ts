@@ -1607,6 +1607,47 @@ test.describe('前端线 · 房态（新版）· CRM 房态流程优化 P01（�
     }
   });
 
+  /** 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 68 节）：休息大厅的床位换位置用的两张专用床位 */
+  const BEDS = ['Q385', 'Q386'] as const;
+  test('休息大厅的床位 F7 换位置（店主 2026-12-18 第 68 节）：问的是「换位置」、列同类的空床位；换过去以后原来那张照离开床位转待清', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== '门店电脑', '会安排休息、换床位，只在门店电脑尺寸跑一次');
+    await login(page, 'linlan');
+    let ledger = await getJson<SpaceLedger>(page, '/api/admin/spaces');
+    const missing = BEDS.filter((c) => !ledger.spaces.some((x) => x.code === c));
+    if (missing.length) {
+      const csv = ['楼层,区域字母,编码,业态,容量(人),建议显示名,面积,编码图原始标注,备注', ...missing.map((c) => `L3,Q,${c},休息大厅,1,E2E 换位置床位 ${c},,E2E ${c},E2E`)].join('\r\n');
+      await send(page, 'post', '/api/admin/spaces/imports', { kind: 'spaces', fileName: 'e2e-lobby-bed-move.csv', csv, encoding: 'UTF-8', clientKey: randomUUID() });
+      ledger = await getJson<SpaceLedger>(page, '/api/admin/spaces');
+    }
+    const ids = BEDS.map((c) => ledger.spaces.find((x) => x.code === c)!.id);
+    for (const id of ids) await clearRoom(page, id);
+    const a = await checkin(page, 'E2E 床位换位置');
+    try {
+      await send(page, 'post', `/api/room-center/rooms/${ids[0]}/rest`, { clientKey: randomUUID(), tagCode: a });
+      await page.goto(NEW_URL);
+      await expect(page.getByTestId(`room-${BEDS[0]}`)).toBeVisible();
+      const ask = page.getByTestId('room-ask');
+      // 以前这里说「没有同类的空房或有位置的房间可以换」：床位一张都不列
+      await typeEnter(page, BEDS[0]);
+      // 等右边详情换成这张床位再按 F7（敲完房号马上按，页面还没选中会说「先选中一间房」）
+      await expect(page.getByTestId('room-detail').locator('h2')).toContainText(BEDS[0]);
+      await page.keyboard.press('F7');
+      await expect(ask).toContainText('换位置 · ');
+      await expect(ask).toContainText('换去哪张床位');
+      await typeEnter(page, BEDS[1]);
+      await expect(ask).toContainText('为什么换');
+      await page.keyboard.press('Enter');
+      await expect(page.getByTestId('room-recent')).toContainText('换到');
+      const [from, to] = [await cardBySpace(page, ids[0]!), await cardBySpace(page, ids[1]!)];
+      expect(to.guests.map((g) => g.tagCode)).toEqual([a]);
+      expect(from.status).toBe('dirty');
+      await expect(page.locator('[role="dialog"]')).toHaveCount(0);
+    } finally {
+      for (const id of ids) await clearRoom(page, id);
+      await releaseGuest(page, a);
+    }
+  });
+
   test('项目安排（需求 12，第二份文档 P03 改成一列一位）：敲字、按分类两种选法；满了的房间在选房里置灰写原因；第 3 位没选项目先在页面上标出、一单不出；删掉那一位一次出单，确认框写出点钟与轮钟派给谁', async ({
     page,
   }, testInfo) => {
