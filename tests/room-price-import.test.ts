@@ -97,6 +97,47 @@ describe('价格表导入（以表为准）', () => {
     expect([back.newGroups, back.newRows, back.changedCells, back.newRooms, back.movedRooms, back.disabledRooms, back.disabledRows]).toEqual([[], [], [], [], [], [], []]);
   });
 
+  it('补人数（店主 2026-12-18，RF37）：台账里几人间空着的房照这一行补上，已经设了的不改；预览以后有人设了人数的拒绝', async () => {
+    await ctx.sql`UPDATE spaces SET capacity = NULL WHERE code IN ('M303', 'F301')`;
+    await ctx.sql`UPDATE spaces SET capacity = 3 WHERE code = 'F302'`;
+    const csv = csvOf(ROWS);
+    const p = (await preview(csv, { codes })).body;
+    expect(p.ok, JSON.stringify(p.blocked)).toBe(true);
+    expect(p.filledCapacity).toEqual([
+      { code: 'M303', group: '按摩房', name: '双人按摩房', capacity: 2 },
+      { code: 'F301', group: '足浴包房', name: '四人足浴包房', capacity: 4 },
+    ]);
+    expect([p.changedCells, p.newRooms, p.movedRooms, p.disabledRooms]).toEqual([[], [], [], []]);
+    // 预览以后有人在后台把 F301 设成了 2 人间：锁里重算对不上，整份不写，F301 照后台设的
+    await ctx.sql`UPDATE spaces SET capacity = 2 WHERE code = 'F301'`;
+    const stale = await apply(csv, p, { codes });
+    expect([stale.status, code(stale)]).toEqual([409, 'IMPORT_CHANGED']);
+    const [m303] = await ctx.sql<{ capacity: number | null }[]>`SELECT capacity FROM spaces WHERE code = 'M303'`;
+    expect(m303!.capacity).toBeNull();
+
+    await ctx.sql`UPDATE spaces SET capacity = NULL WHERE code = 'F301'`;
+    const p2 = (await preview(csv, { codes })).body;
+    const before = await ctx.sql<{ code: string; version: number }[]>`SELECT code, version FROM spaces WHERE code IN ('M303', 'F301', 'F302') ORDER BY code`;
+    const r = await apply(csv, p2, { codes });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    const after = await ctx.sql<{ code: string; capacity: number | null; version: number }[]>`
+      SELECT code, capacity, version FROM spaces WHERE code IN ('M303', 'F301', 'F302') ORDER BY code`;
+    expect(after.map((x) => [x.code, x.capacity === null ? null : Number(x.capacity)])).toEqual([
+      ['F301', 4],
+      ['F302', 3],
+      ['M303', 2],
+    ]);
+    // 补上的升版本（页面上拿着旧版本号的改人数照旧被拦），没动的不升
+    const ver = Object.fromEntries(before.map((x) => [x.code, Number(x.version)]));
+    expect(after.map((x) => Number(x.version) - ver[x.code]!)).toEqual([1, 0, 1]);
+    const [audit] = await ctx.sql<{ detail: { summary: string; filledCapacity?: Record<string, number> } }[]>`
+      SELECT detail FROM audit_logs WHERE action = 'room_price_table' AND target_type = 'room_type_import' ORDER BY id DESC LIMIT 1`;
+    expect(audit!.detail.summary).toMatch(/补人数 2 间/);
+    expect(audit!.detail.filledCapacity).toEqual({ M303: 2, F301: 4 });
+    // 补过以后再导：没有要补的
+    expect((await preview(csv, { codes })).body.filledCapacity).toEqual([]);
+  });
+
   it('以表为准：表里拿掉的行与房停用并标删除；有人在用的房要停用，整份不写并列出房号', async () => {
     // M303 有人在用
     await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'P', from: 1, to: 2, width: 3, zone: 'female' });

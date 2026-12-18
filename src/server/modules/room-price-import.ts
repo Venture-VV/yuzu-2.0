@@ -80,6 +80,8 @@ interface SpaceRow {
   zoneId: number | null;
   businessType: string;
   displayName: string;
+  /** 几人间（台账 `spaces.capacity`）：空着的导入时照这一行补上（RF37） */
+  capacity: number | null;
 }
 
 interface State {
@@ -130,7 +132,7 @@ async function loadState(deps: Deps, db: Db, parsed: RoomPriceTableParse): Promi
     .concat(table.ungrouped)
     .flatMap((r) => r.rooms.filter((x) => x.inUse).map((x) => x.code));
   const codes = [...new Set(parsed.groups.flatMap((g) => g.rows.flatMap((r) => r.rooms)).concat(rows.flatMap(({ r }) => r.rooms.map((x) => x.code))))];
-  const spaceRows = codes.length ? await db<SpaceRow[]>`SELECT id, code, active, floor_id, zone_id, business_type, display_name FROM spaces WHERE code IN ${db(codes)}` : [];
+  const spaceRows = codes.length ? await db<SpaceRow[]>`SELECT id, code, active, floor_id, zone_id, business_type, display_name, capacity FROM spaces WHERE code IN ${db(codes)}` : [];
   const entries = new Map<string, { code: string; name: string }>();
   for (const e of await db<{ itemCode: string; name: string }[]>`
     SELECT e.item_code, e.name FROM price_catalog_entries e JOIN price_catalog_sets s ON s.id = e.set_id
@@ -169,6 +171,19 @@ async function computePreview(deps: Deps, db: Db, f: { fileName: string; csv?: s
   // 新建的房：停用或删了的同一房号按原来那间恢复（迁移 987）；真新建的照这一行原来的房放，没有就要选楼层
   const restored = d.newRooms.filter((r) => state.spaces.has(r.code)).map((r) => r.code);
   const fresh = d.newRooms.filter((r) => !state.spaces.has(r.code));
+  // 补人数（店主 2026-12-18，RF37，#426）：台账里已有、几人间空着的房照表里这一行的「可入住人数」补上；已经设了的不改，这一行没写人数的不补
+  let filledCapacity: RoomPriceImportPreview['filledCapacity'] = [];
+  const filled = new Set<string>();
+  for (const g of parsed.groups)
+    for (const r of g.rows) {
+      if (r.capacity === null) continue;
+      for (const c of [...r.rooms, ...r.namedRooms.flatMap((n) => (codes[n.name] ? [codes[n.name]!] : []))]) {
+        const s = state.spaces.get(c);
+        if (!s || s.capacity !== null || filled.has(c)) continue;
+        filled.add(c);
+        filledCapacity.push({ code: c, group: g.name, name: r.name, capacity: r.capacity });
+      }
+    }
   const placeOf = (group: string, name: string): number | null => {
     const id = state.categoryOf.get(key(group, name));
     const row = id === undefined ? undefined : [...state.table.groups.flatMap((g) => g.rows), ...state.table.ungrouped].find((x) => x.categoryId === id);
@@ -224,6 +239,9 @@ async function computePreview(deps: Deps, db: Db, f: { fileName: string; csv?: s
     }
     settingsPlan = await planRoomSettings(db, settings, { table: state.table, main, renamed, fresh, canRules });
     blocked.push(...settingsPlan.blocked);
+    // 第二张表写到的房，几人间照第二张表写（空着 = 跟这一行），补人数里不再列，免得一间房两处说法
+    const bySheet = new Set(settingsPlan.writes.map((w) => w.code));
+    filledCapacity = filledCapacity.filter((c) => !bySheet.has(c.code));
   }
   const preview: Omit<RoomPriceImportPreview, 'digest'> = {
     fileName: f.fileName,
@@ -238,6 +256,7 @@ async function computePreview(deps: Deps, db: Db, f: { fileName: string; csv?: s
     restoredRooms: restored,
     movedRooms: d.movedRooms,
     renamedRooms: d.renamedRooms,
+    filledCapacity,
     disabledRooms: d.disabledRooms,
     disabledRows: d.disabledRows,
     disabledGroups: d.disabledGroups.filter((g) => g !== ''),
@@ -476,6 +495,9 @@ export async function applyRoomPriceImport(deps: Deps, raw: unknown, ctx: OpCont
       if (s?.active) await tx`UPDATE spaces SET room_category_id = ${rowCategory.get(at0.r)!} WHERE id = ${s.id} AND room_category_id IS DISTINCT FROM ${rowCategory.get(at0.r)!}`;
     }
     for (const rn of p.renamedRooms) await tx`UPDATE spaces SET display_name = ${rn.after || rn.code}, version = version + 1, updated_at = ${at} WHERE code = ${rn.code}`;
+    // 补人数（RF37）：只补锁里重算时还空着的（摘要对得上才走到这里），已经设了的不碰
+    for (const fc of p.filledCapacity)
+      await tx`UPDATE spaces SET capacity = ${fc.capacity}, version = version + 1, updated_at = ${at} WHERE id = ${state.spaces.get(fc.code)!.id} AND capacity IS NULL`;
     // ④-2 第二张表「单间设置」（5d-5）：锁里重算的那一份
     if (settingsPlan) await writeRoomSettings(tx, settingsPlan, { ...ctx, at }, note);
 
@@ -486,7 +508,7 @@ export async function applyRoomPriceImport(deps: Deps, raw: unknown, ctx: OpCont
                                      created_rooms, updated_rooms, removed_rooms, skipped_types, client_key, request_hash, created_by)
       VALUES ('replace', ${f.fileName}, ${p.sha256}, ${rowsCount}, ${p.newRows.length}, ${new Set(p.changedCells.map((c) => key(c.group, c.name))).size},
               ${Math.max(0, rowsCount - p.newRows.length - new Set(p.changedCells.map((c) => key(c.group, c.name))).size)}, ${goneRows.length},
-              ${p.newRooms.length + p.restoredRooms.length}, ${p.movedRooms.length + p.renamedRooms.length}, ${p.disabledRooms.length},
+              ${p.newRooms.length + p.restoredRooms.length}, ${p.movedRooms.length + p.renamedRooms.length + p.filledCapacity.length}, ${p.disabledRooms.length},
               ${p.skipped.map((s) => `第 ${s.row} 行「${s.name}」（${s.reason}）`.slice(0, 80))}, ${f.clientKey}, ${requestHash}, ${actor})
       RETURNING id`;
     const importId = Number(imp!.id);
@@ -497,10 +519,11 @@ export async function applyRoomPriceImport(deps: Deps, raw: unknown, ctx: OpCont
       targetType: 'room_type_import',
       targetId: importId,
       detail: {
-        summary: `以表为准导入《${f.fileName}》：新建 ${p.newGroups.length} 个房间类型 / ${p.newRows.length} 行 / ${p.newRooms.length} 间，改 ${p.changedCells.length} 格，停用 ${goneRows.length} 行 / ${p.disabledRooms.length} 间`,
+        summary: `以表为准导入《${f.fileName}》：新建 ${p.newGroups.length} 个房间类型 / ${p.newRows.length} 行 / ${p.newRooms.length} 间，改 ${p.changedCells.length} 格，${p.filledCapacity.length ? `补人数 ${p.filledCapacity.length} 间，` : ''}停用 ${goneRows.length} 行 / ${p.disabledRooms.length} 间`,
         fileName: f.fileName,
         sha256: p.sha256,
         codes,
+        ...(p.filledCapacity.length ? { filledCapacity: Object.fromEntries(p.filledCapacity.map((c) => [c.code, c.capacity])) } : {}),
       },
       ip: ctx.ip,
     });
