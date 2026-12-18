@@ -1,16 +1,17 @@
 // 店主 2026-12-16「康美部的员工也需要开启退房、换房等操作权限」（docs/CRM_ROOM_FLOW.md 第 60 节，PENDING_DECISIONS RF111 起）
 // 与同日「关于房间的行为都要拥有这些操作权限」（第 61 节，RF117 起）的服务端用例。
-// 康美部员工没有「钟房派钟」，靠新权限「房间调度」（room.dispatch）在康美养生退房、换房、撤房、并房、改房态；看板与预览照 FT-13 只看房态与手牌号：
+// 康美部员工没有「钟房派钟」，靠新权限「房间调度」（room.dispatch）在康美养生退房、换房、撤房、并房、改房态；RF125 允许查看房内明细，退房预览仍按 FT-13 限制：
 //   · 退房预览：只有房费与还有几个项目没做完；客人的账、技师、项目、按摩合计与过夜标准都不给；
 //   · 退房：不核对账单合计，账没结的记成客人带手牌在店（登记单上记的没结金额是真的账）；房费照看过的金额记进手牌；免房费拒绝（前厅在收银台办）；
 //     项目没做完拒绝，报错里不写技师；
-//   · 换房：整间、只换一位照常；回来的看板照旧只看房态；
+//   · 换房：整间、只换一位照常；房内项目操作单独授权；
 //   · 撤房：限时内整间撤掉、项目作废不收费；有钟下过的拒绝，说法里不写技师与钟单号；并房、拆并照常；
 //   · 改房态：标待清、清洁完成、查房完成、维修、恢复，设清房员并指派；
 //   · 结果待确认：调度、改房态两类都能查回自己那一笔；
 //   · 后台给这位去掉「房间调度」以后退房、预览、换房、撤房、并房、改房态、派清房员、查回都拒绝；钟房岗位的预览照旧看全。
 // 全部是合成数据。
 
+import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { RoomCenterBoard, RoomCheckoutPreview } from '../src/shared/room-center';
@@ -59,7 +60,7 @@ const register = (code: string, tagCode: string, technicianId: number, join = fa
     technicianId,
     ...(join ? { join: true } : {}),
   });
-/** 康美部员工自己看板上的这间房（只看房态的卡片） */
+/** 康美部员工自己看板上的这间房 */
 const kmRoom = async (code: string) => ((await api(ctx.app, km, 'GET', '/api/room-center')).body as RoomCenterBoard).rooms.find((r) => r.code === code)!;
 /** 康美部员工做的房间动作：版本号取自己看板上的（页面就是这样带的；只看房态的卡片以前版本号是 0，页面退房、换房一律「状态刚刚变了」） */
 const kmAct = async (code: string, action: string, body: Record<string, unknown> = {}, clientKey = randomUUID()) =>
@@ -118,6 +119,81 @@ beforeAll(async () => {
 afterAll(async () => ctx.close());
 
 describe('康美部在康美养生退房、换房（店主 2026-12-16，docs/CRM_ROOM_FLOW.md 第 60 节）', () => {
+  it('康美员工开房后可操作六项，原价加钟、时限、错房、重复提交、退项目和补单分别核对', async () => {
+    const a = await enter();
+    await rules({ swapTechMinutes: 15, tagCheck: false });
+    expect((await register('S711', a.tagCode, tech['01']!)).status).toBe(200);
+    const details = async () => (await kmRoom('S711')).guests.find((g) => g.visitId === a.visitId)!;
+    // 模拟升级前已在用的账号，迁移后同一个会话重取权限，不靠重建账号。
+    await ctx.sql`DELETE FROM position_suggestions WHERE permission='room.session' AND position_key='kangmei.staff'`;
+    expect((await details()).sessions).toEqual([]);
+    await ctx.sql.unsafe(await readFile(new URL('../src/server/migrations/1019_kangmei_room_sessions.sql', import.meta.url), 'utf8'));
+    const orig = (await details()).sessions[0]!;
+    expect(orig).toMatchObject({ status: 'serving', techNo: '01', itemId: massage, unitPrice: 98000, amount: 98000 });
+    const post = (id: number, action: string, body: Record<string, unknown> = {}, room = 'S711') => api(ctx.app, km, 'POST', on(room, `sessions/${id}/${action}`), body);
+    expect(code(await post(orig.id, 'finish', {}, 'S712'))).toBe('SESSION_NOT_IN_ROOM');
+    expect((await api(ctx.app, km, 'POST', `/api/clockroom/sessions/${orig.id}/void`, { reason: '权限测试' })).status).toBe(403);
+    expect((await kmAct('S711', 'backfill')).status).toBe(403);
+    const extend = { sessionId: orig.id, quantity: 1, expectedTotal: 98000 };
+    const key = randomUUID();
+    for (let i = 0; i < 2; i++) {
+      const add = await kmAct('S711', 'extend', extend, key);
+      expect(add.status, JSON.stringify(add.body.error)).toBe(200);
+    }
+    expect((await details()).sessions[0]).toMatchObject({ clocks: 2, amount: 196000 });
+    const swap = { sessionId: orig.id, technicianId: tech['02'], callType: 'designated', reason: '顾客要求' };
+    await rules({ swapTechMinutes: 0 });
+    expect(code(await kmAct('S711', 'swap-tech', swap))).toBe('SWAP_OFF');
+    await rules({ swapTechMinutes: 15 });
+    await ctx.sql`UPDATE technician_sessions SET started_at=now()-interval '16 minutes' WHERE id=${orig.id}`;
+    const late = await kmAct('S711', 'swap-tech', swap);
+    expect(code(late)).toBe('SWAP_TOO_LATE');
+    expect(late.body.error.message).toContain('15 分钟');
+    expect((await details()).sessions[0]!.techNo).toBe('01');
+    await ctx.sql`UPDATE technician_sessions SET started_at=now()-interval '2 minutes' WHERE id=${orig.id}`;
+    const swapKey = randomUUID();
+    const swapped = await kmAct('S711', 'swap-tech', swap, swapKey);
+    expect(swapped.status, JSON.stringify(swapped.body.error)).toBe(200);
+    expect(code(await kmAct('S712', 'swap-tech', swap, swapKey))).toBe('SESSION_NOT_IN_ROOM');
+    const again = await kmAct('S711', 'swap-tech', swap, swapKey);
+    expect(again.status, JSON.stringify(again.body.error)).toBe(200);
+    expect((await details()).sessions.filter((s) => s.techNo === '02')).toHaveLength(1);
+    const second = (await details()).sessions.find((s) => s.techNo === '02')!;
+    expect(second).toMatchObject({ status: 'waiting', amount: 196000 });
+    expect(code(await kmAct('S711', 'extend', { ...extend, sessionId: second.id }))).toBe('SESSION_NOT_SERVING');
+    const started = await post(second.id, 'start');
+    expect(started.status, JSON.stringify(started.body.error)).toBe(200);
+    expect(started.body).not.toHaveProperty('technicians');
+    expect((await post(second.id, 'finish')).status).toBe(200);
+    const extra = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '合成局部加项', category: '大堂局部', durationMinutes: 30, technicianRequired: true, price: 10800 });
+    const extraId = extra.body.items.find((i: { name: string }) => i.name === '合成局部加项').id;
+    const add = await kmAct('S711', 'add-item', {
+      visitId: a.visitId,
+      itemId: massage,
+      tier: 'standard',
+      quantity: 1,
+      technicianId: tech['03'],
+      callType: 'designated',
+      start: 'later',
+      expectedTotal: 98000,
+    });
+    expect(add.status, JSON.stringify(add.body.error)).toBe(200);
+    const third = (await details()).sessions.find((s) => s.techNo === '03')!;
+    const change = { clientKey: randomUUID(), itemId: extraId, quantity: 1, tier: 'standard', expectedTotal: 10800 };
+    const changed = await post(third.id, 'change', change);
+    expect(changed.status, JSON.stringify(changed.body.error)).toBe(200);
+    expect((await details()).sessions.find((s) => s.id === third.id)?.itemId).toBe(extraId);
+    expect((await post(third.id, 'start')).status).toBe(200);
+    expect((await post(third.id, 'finish')).status).toBe(200);
+    await ctx.sql`UPDATE staff SET permission_adjust = ${ctx.sql.json({ add: [], remove: ['room.session'] })} WHERE username = ${USERNAME}`;
+    expect((await details()).sessions).toEqual([]);
+    for (const action of ['swap-tech', 'extend', 'add-item', 'queue-item']) expect((await kmAct('S711', action)).status).toBe(403);
+    for (const action of ['start', 'finish', 'arrive', 'change']) expect((await post(third.id, action)).status).toBe(403);
+    await ctx.sql`UPDATE staff SET permission_adjust = ${ctx.sql.json({ add: [], remove: [] })} WHERE username = ${USERNAME}`;
+    expect((await kmAct('S711', 'checkout', { seenUnpaid: 0, inHouse: true, seenRoomFee: null })).status).toBe(200);
+    await clean('S711');
+  });
+
   it('退房：预览只有房费与没做完几个；没做完拒绝且不写技师；做完记房费退房，账没结的带手牌在店；免房费拒绝；能查回自己那一笔', async () => {
     // 今日过夜标准设得很低：钟房岗位的预览里「到了，可以免」，康美部的预览里一样不给
     await rules({ overnightStandard: 100 });

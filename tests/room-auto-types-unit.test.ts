@@ -64,6 +64,7 @@ const env = (rooms: RoomCard[]) => ({ items: [HEAD, FOOT, TCM], rooms, now: T0, 
 const choicesOf = (rooms: RoomCard[]) => autoTypeChoices(rooms, CATS, new Set());
 /** 与页面一样：勾选（null 是没动过）→ 每一位的房型范围 */
 const opts = (picked: AutoTypes, rooms: RoomCard[] = ROOMS): AutoOpts => ({
+  seed: 0.25,
   excluded: new Set(),
   scope: (item) => autoTypeScope(picked, item, choicesOf(rooms), rooms),
 });
@@ -117,7 +118,7 @@ test('自动排房按项目、按勾的房型排', async ({ step }) => {
     const got = autoArrange(rows, env(ROOMS), opts(null));
     expect(codes(rows, got)).toEqual(['S310', 'F201']);
     expect(got.misses).toEqual([]);
-    expect(codes([row(1, HEAD)], autoArrange([row(1, HEAD)], env(ROOMS), { excluded: new Set() }))).toEqual(['S301']);
+    expect(codes([row(1, HEAD)], autoArrange([row(1, HEAD)], env(ROOMS), { excluded: new Set(), seed: 0.25 }))).toEqual(['S301']);
   });
   await step('项目对不上房型的（中医）不限房型', () => {
     const rows = [row(1, TCM)];

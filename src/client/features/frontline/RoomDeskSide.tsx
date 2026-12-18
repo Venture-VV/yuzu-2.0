@@ -185,12 +185,11 @@ export function OrderBox({
 }
 
 /** 选中这间房的详情：房名、状态、一句说明、房里每一个钟、一排动作按钮（写着键，用不了的是灰的） */
-/** 一单下面的小按钮（换房、换技师、换项目）：用不了的照样列出来、置灰，鼠标移上去写原因 */
-function OrderAct({ label, title, off = false, onClick, testId }: { label: string; title: string; off?: boolean; onClick: () => void; testId: string }) {
+/** 按钟单操作，时限和状态在点击后解释，触屏也能看到原因。 */
+function OrderAct({ label, title, onClick, testId }: { label: string; title: string; onClick: () => void; testId: string }) {
   return (
     <button
       type="button"
-      disabled={off}
       title={title}
       onClick={onClick}
       className="tap relative h-7 rounded-md border border-line bg-card px-2.5 text-[12.5px] font-semibold text-ink-2 transition-colors hover:border-pine hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
@@ -224,10 +223,10 @@ export function RoomDetailBox({
   /** 店主 2026-12-11：过夜的客人补传留夜确认单（传好的那张挂到这位客人的登记单上）；没有权限的不给，只看 */
   onNightSlip?: (g: RoomGuestView, photo: ImageRef) => Promise<void>;
   /**
-   * 第二份文档需求 6（店主 2026-12-09）：每一单（还没做完的钟）下面直接有「换房、换技师、换项目」，不用先记 F7、F4、回车菜单；
-   * 走的还是原来那三个动作（换房查重房与预约、换技师有时限、换项目重算价格与时长，都留操作记录）。没有派钟权限的不给
+   * 第二份文档需求 6（店主 2026-12-09）：每一单（还没做完的钟）下面直接有「换房、加钟、换技师、换项目」，不用先记 F7、F4、回车菜单；
+   * 房内项目操作按 RF125 单独授权，换房仍要房间调度或钟房派钟。
    */
-  orderActs?: { move: (x: GuestSession) => void; swap: (x: GuestSession) => void; change: (x: GuestSession) => void; swapLeft: (x: GuestSession) => number };
+  orderActs?: { move: (x: GuestSession) => void; swap: (x: GuestSession) => void; change: (x: GuestSession) => void; extend: (x: GuestSession) => void };
   acts: { key: string; name: string; on: boolean; why?: string; run?: () => void }[];
   /**
    * 进化线 S2 第 2 条（待确认的默认做法，`docs/PENDING_DECISIONS.md`「进化线 S2」）：空闲客房的主操作做成一个大按钮，
@@ -374,13 +373,8 @@ export function RoomDetailBox({
                     onClick={() => orderActs.move({ g, s })}
                     testId={`room-detail-move-${s.id}`}
                   />
-                  <OrderAct
-                    label="换技师"
-                    title={orderActs.swapLeft({ g, s }) > 0 ? '轮钟或点一位；金额不变，回到「已派」' : '超过换技师的时限了：先退这个项目再重新安排'}
-                    off={orderActs.swapLeft({ g, s }) <= 0}
-                    onClick={() => orderActs.swap({ g, s })}
-                    testId={`room-detail-swap-${s.id}`}
-                  />
+                  <OrderAct label="加钟" title="给这位客人的原项目加钟" onClick={() => orderActs.extend({ g, s })} testId={`room-detail-extend-${s.id}`} />
+                  <OrderAct label="换技师" title="查看能否换技师，换后回到已派" onClick={() => orderActs.swap({ g, s })} testId={`room-detail-swap-${s.id}`} />
                   <OrderAct label="换项目" title="换成别的项目，按新项目重算价格与时长" onClick={() => orderActs.change({ g, s })} testId={`room-detail-change-${s.id}`} />
                 </span>
               )}

@@ -2,6 +2,7 @@
 // 《汤崎宝安全品类价目表 1119》六张表录成一份价目表数据集。价格以分存整数；三种价格形态——双价（专业价 / 资深价）、
 // 单价、无价格（待定价或免费，空值不存 0、页面不显示「0 元」）；服务费按比例存。时长一律分钟。
 
+import { massageScopeLabel, scopeProblem } from './massage-rooms';
 import type { LeisureSyncResult } from './leisure';
 
 /**
@@ -119,6 +120,8 @@ export interface PriceCatalogEntry {
   windowEnd: number | null;
   includesMeal: boolean | null;
   venues: PriceVenue[];
+  /** 逐项支持的技师房业态，未填时使用板块默认规则。 */
+  massageRoomTypes?: string[] | null;
   gender: PriceGender | null;
   audience: string;
   content: string;
@@ -284,6 +287,7 @@ export function entryFacts(e: PriceCatalogEntry, yuan: (cents: number) => string
   if (e.unitsCount !== null) facts.push(e.sheet === 'entertainment' ? `${e.unitsCount} 台` : `${e.unitsCount} 间`);
   if (e.roomNumbers.length) facts.push(e.roomNumbers.length > 4 ? `${e.roomNumbers[0]}–${e.roomNumbers[e.roomNumbers.length - 1]}（${e.roomNumbers.length} 个）` : e.roomNumbers.join('、'));
   if (e.venues.length) facts.push(e.venues.map((v) => PRICE_VENUE_LABELS[v]).join(' / '));
+  if (e.sheet === 'massage' && !['助浴', '护理'].includes(e.section)) facts.push(`${e.massageRoomTypes ? '支持房型' : '按板块'} · ${massageScopeLabel(e.section, e.massageRoomTypes)}`);
   if (e.gender) facts.push(`适用 ${PRICE_GENDER_LABELS[e.gender]}`);
   return facts;
 }
@@ -444,6 +448,9 @@ export function priceEntryProblems(e: PriceCatalogEntry): string[] {
   len(e.highlight, 400, '项目亮点');
   if (KIND_SHEET[e.kind] !== e.sheet) out.push(`「${PRICE_KIND_LABELS[e.kind]}」不属于${PRICE_SHEET_NAMES[e.sheet]}`);
   if (priceKindMoved(e.kind)) out.push(PRICE_MOVED_HINT);
+  const roomProblem = scopeProblem(e.section, e.massageRoomTypes);
+  if (e.massageRoomTypes && e.sheet !== 'massage') out.push('仅按摩及助浴可以指定支持房型');
+  if (roomProblem) out.push(roomProblem);
   if (e.sheet === 'massage' && !(MASSAGE_SECTIONS as readonly string[]).includes(e.section)) out.push(`板块不存在：要是 ${MASSAGE_SECTIONS.join('、')} 之一`);
   if ((e.kind === 'service_fee') !== (e.priceMode === 'rate')) out.push(e.kind === 'service_fee' ? '服务费按比例填' : '只有服务费按比例填');
   if (e.priceMode === 'rate' && (e.rateBp === null || !Number.isInteger(e.rateBp) || e.rateBp < 1 || e.rateBp > 10000)) out.push('比例要在 0.01% 到 100% 之间');
@@ -554,6 +561,7 @@ export function priceChangeLines(before: PriceCatalogEntry | null, after: PriceC
     时段: windowText(e.windowStart, e.windowEnd),
     [e.sheet === 'entertainment' ? '台位' : '间数']: e.unitsCount === null ? '' : String(e.unitsCount),
     房号: e.roomNumbers.join(' '),
+    支持房型: e.sheet === 'massage' ? massageScopeLabel(e.section, e.massageRoomTypes) : '',
     适用房型: e.venues.map((v) => PRICE_VENUE_LABELS[v]).join(' / '),
     适用性别: e.gender ? PRICE_GENDER_LABELS[e.gender] : '',
     能否下单: e.orderable ? '可下单' : '不可下单',

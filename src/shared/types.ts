@@ -205,6 +205,8 @@ export interface ServiceItem {
   noServiceFee?: boolean;
   /** 可用房型（1206-05，room_categories.id）：与 roomSpaceIds 都空 = 不限房 */
   roomCategoryIds: number[];
+  /** 按摩价目表明确指定的房型。 */
+  massageRoomTypes?: string[] | null;
   /** 可用房间（1206-05，spaces.id）：单独勾的房间、床位 */
   roomSpaceIds: number[];
   note: string;
