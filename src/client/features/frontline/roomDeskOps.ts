@@ -65,6 +65,7 @@ import {
   minutesSince,
   openSessionsOf,
   opensRoomOnly,
+  opensUsageRoom,
   partyNotOpen,
   partyOpen,
   priceFor,
@@ -1425,6 +1426,11 @@ export function useRoomOps(c: RoomOpsCtx) {
     /** 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 69 节）：能只开房的空房、有开房权限的，右栏主按钮「开房」、选中回车都是只开房（跟客房入住一样） */
     openRoomHere: (r: Room) => canTurnover && opensRoomOnly(r),
     openRoom: (r: Room) => openOnly(r, false),
+    /**
+     * 右栏主按钮写「开房」的空房：能只开房的（第 69 节），与开单计时的棋牌房、娱乐室、轰趴房（店主 2026-12-18「都要像客房那样有单独的开房按钮」，第 71 节）。
+     * 开单计时要「客房入住、退房」（与客房「入住」按钮、服务端开单同一项）；点了与选中回车同一个（RoomDeskPage 的 mainAct）
+     */
+    opensHere: (r: Room) => (canTurnover && opensRoomOnly(r)) || (c.can('room.operate') && opensUsageRoom(r)),
     revokeLeft,
     canRevoke,
     records,
