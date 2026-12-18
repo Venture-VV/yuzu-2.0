@@ -515,9 +515,14 @@ export function RoomCellDialog({ row, onClose, onSaved }: { row: RoomPriceRowVie
             ))}
             {plan.create.length > 0 && <p>新建：{list(plan.create)}</p>}
             {plan.restore.length > 0 && <p>恢复原来那间：{list(plan.restore)}</p>}
-            {plan.move.length > 0 && <p>从别的行移过来：{plan.move.map((m) => `${m.code}（原「${m.from}」）`).join('、')}</p>}
+            {plan.move.length > 0 && <p>从别的行移过来：{plan.move.map((m) => `${m.code}（${m.from ? `原「${m.from}」` : '原来没归到哪一行'}）`).join('、')}</p>}
             {plan.disable.length > 0 && <p className="text-clay">停用：{list(plan.disable)}</p>}
             {nothing && <p className="text-ink-3">跟现在一样，不用改。</p>}
+            {plan.notes.map((n, i) => (
+              <p key={`note-${i}`} className="text-ink-2" data-testid="rpt-cell-note">
+                {n}
+              </p>
+            ))}
           </div>
         )}
       </fieldset>
