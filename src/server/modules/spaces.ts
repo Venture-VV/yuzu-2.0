@@ -615,8 +615,14 @@ async function updateSpace(deps: Deps, id: number, raw: unknown, ctx: OpContext)
         throw conflict('SPACE_HAS_USAGE', `空间 ${cur.code} 有开着的使用单 ${usage.usageNo}，不能${s.active ? `改成「${s.businessType}」` : '停用'}；先在平面图上结束使用`);
       }
     }
+    await tx`
+      UPDATE spaces SET floor_id = ${s.floorId}, zone_id = ${s.zoneId}, business_type = ${s.businessType}, capacity = ${s.capacity},
+             area_centi_m2 = ${s.areaCentiM2}, display_name = ${s.displayName}, name_en = ${s.nameEn}, sellable = ${s.sellable},
+             source_label = ${s.sourceLabel}, note = ${s.note}, active = ${s.active}, version = version + 1, updated_at = now()
+      WHERE id = ${id}`;
     // 钟单：停用、改成派不了钟的业态（takesSessions，#680：技师服务类、休息大厅床位；轰趴房改业态上面已经要先结束使用单；
-    // 价格表组头选了「派」技师的房改什么业态都派得了，JG57）时，房间里不能有没结束的钟单
+    // 价格表组头选了「派」技师的房也派得了，JG57）时，房间里不能有没结束的钟单。
+    // 组头派不派照改完的这一行算（同一个事务里、已锁住这一间）：没直接指定房型的房按业态归房型，改了业态可能就换了组；拒绝时整笔回滚
     if ((!s.active && cur.active) || (s.businessType !== cur.businessType && !takesSessions(s.businessType, false, await groupDispatchOf(tx, id)))) {
       const open = await openSessionsIn(tx, id);
       if (open.n > 0) {
@@ -626,11 +632,6 @@ async function updateSpace(deps: Deps, id: number, raw: unknown, ctx: OpContext)
         );
       }
     }
-    await tx`
-      UPDATE spaces SET floor_id = ${s.floorId}, zone_id = ${s.zoneId}, business_type = ${s.businessType}, capacity = ${s.capacity},
-             area_centi_m2 = ${s.areaCentiM2}, display_name = ${s.displayName}, name_en = ${s.nameEn}, sellable = ${s.sellable},
-             source_label = ${s.sourceLabel}, note = ${s.note}, active = ${s.active}, version = version + 1, updated_at = now()
-      WHERE id = ${id}`;
     const changes = [
       cur.displayName !== s.displayName ? `显示名「${cur.displayName}」→「${s.displayName}」` : '',
       cur.businessType !== s.businessType ? `业态 ${cur.businessType} → ${s.businessType}` : '',

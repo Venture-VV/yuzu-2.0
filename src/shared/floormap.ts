@@ -140,9 +140,11 @@ export interface FloorMapData {
 
 export function spaceKind(businessType: string, usageTypes: readonly string[] = [], groupDispatch = false): FloorMapKind {
   if (businessType === ROOM_BUSINESS_TYPE) return 'room';
+  if (isTechnicianBusinessType(businessType)) return 'technician';
+  // 开单即占用的业态（棋牌、轰趴……）组头选了「派」也照使用单显示：开单、结束使用、取消照旧在这里，派进来的钟单照钟单算服务中（与开着的轰趴房一样）
+  if (usageTypes.includes(businessType)) return 'usage';
   // 价格表组头选了「派」技师的房（JG57）与技师服务类业态一样按钟单算空闲、服务中
-  if (isTechnicianBusinessType(businessType) || groupDispatch) return 'technician';
-  return usageTypes.includes(businessType) ? 'usage' : 'other';
+  return groupDispatch ? 'technician' : 'other';
 }
 
 export interface SpaceStatus {

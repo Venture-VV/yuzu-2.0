@@ -124,13 +124,13 @@ beforeAll(async () => {
   const item = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '足疗', category: '足疗', durationMinutes: 90, technicianRequired: true, price: 19800 });
   expect(item.status, JSON.stringify(item.body)).toBe(200);
   foot = item.body.items.find((i: { name: string }) => i.name === '足疗').id;
-  for (const no of ['01', '02']) {
+  for (const no of ['01', '02', '03']) {
     const r = await api(ctx.app, ctx.owner, 'POST', '/api/admin/technicians', { techNo: no, name: `技师${no}`, gender: 'female', grade: 'professional' });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     tech[no] = r.body.technicians.find((t: { techNo: string }) => t.techNo === no).id;
   }
   expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/rules', { enabled: true })).status).toBe(200);
-  for (const no of ['01', '02']) expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/technicians/${tech[no]}/state`, { action: 'sign_in' })).status).toBe(200);
+  for (const no of ['01', '02', '03']) expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/technicians/${tech[no]}/state`, { action: 'sign_in' })).status).toBe(200);
 });
 afterAll(async () => ctx?.close());
 
@@ -143,6 +143,9 @@ test('共用的判断（takesSessions、平面图 spaceKind）', async ({ step }
     expect(spaceKind('泰式', [], true)).toBe('technician');
     expect(spaceKind('泰式', [])).toBe('other');
     expect(spaceKind('客房', [], true)).toBe('room');
+    // 开单即占用的业态（棋牌、轰趴）组头选了「派」照旧按使用单显示，开单、结束使用、取消不丢（#854 审查）
+    expect(spaceKind('棋牌', ['棋牌'], true)).toBe('usage');
+    expect(spaceKind('棋牌', ['棋牌'], false)).toBe('usage');
   });
 });
 
@@ -247,5 +250,40 @@ test('包房终端：组头派技师的房能绑，不派的不能', async ({ st
     expect(code(await api(ctx.app, rt, 'POST', '/api/room-terminal/bind', { deviceKey: key, spaceId: (await space('T602')).id }))).toBe('NOT_TECHNICIAN_ROOM');
     const ok = await api(ctx.app, rt, 'POST', '/api/room-terminal/bind', { deviceKey: key, spaceId: (await space('Q601')).id });
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+  });
+});
+
+test('空间台账改业态：按业态归房型的房，照改完的业态核对派不派技师（#854 审查）', async ({ step }) => {
+  // 这时棋牌房组头选了「派」。台账里新建的 Q609 没直接指定房型，按业态「棋牌」归到棋牌房这一行
+  await step('Q609 按业态归到棋牌房、能派钟，派进去一张', async () => {
+    await ctx.sql`UPDATE room_categories SET business_types = ARRAY['棋牌'] WHERE id = ${rowId['棋牌房']!}`;
+    const c = await api(ctx.app, ctx.owner, 'POST', '/api/admin/spaces', { code: 'Q609', floorId, businessType: '棋牌', displayName: 'Q609' });
+    expect(c.status, JSON.stringify(c.body)).toBe(200);
+    const [row] = await ctx.sql<{ roomCategoryId: number | null }[]>`SELECT room_category_id FROM spaces WHERE code = 'Q609'`;
+    expect(row!.roomCategoryId).toBeNull();
+    expect(await clockSpaces()).toContain('Q609');
+    const v = await enter();
+    const r = await dispatch({ visitId: v, technicianId: tech['03'], spaceId: (await space('Q609')).id });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+  });
+  await step('改成「茶室」（不归哪个房型、也不是那 6 种）：改完就派不了钟，房里有钟单整笔拒绝，业态不变；自检不报', async () => {
+    const s = await space('Q609');
+    const r = await api(ctx.app, ctx.owner, 'PUT', `/api/admin/spaces/${s.id}`, {
+      floorId: s.floorId,
+      zoneId: s.zoneId,
+      businessType: '茶室',
+      capacity: s.capacity,
+      areaCentiM2: s.areaCentiM2,
+      displayName: s.displayName,
+      nameEn: s.nameEn,
+      sellable: s.sellable,
+      sourceLabel: s.sourceLabel,
+      note: s.note,
+      active: s.active,
+      version: s.version,
+    });
+    expect([r.status, code(r)], JSON.stringify(r.body)).toEqual([409, 'SPACE_HAS_SESSIONS']);
+    expect((await space('Q609')).businessType).toBe('棋牌');
+    await allChecksOk();
   });
 });
