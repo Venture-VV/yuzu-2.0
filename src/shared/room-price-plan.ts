@@ -353,7 +353,8 @@ function massageQuote(plan: RoomPricePlan, t: Extract<RoomPriceTimeline, { mode:
 /**
  * 计费的几段按小时收、过 0 点封顶：门店时区里某天 0:00–12:00 有计费的，这一晚从上一刀（上一晚的 12:00，没有就是开始计费）
  * 收到这天 12:00，最多收过夜价（0 点前的也算在里面）；最后一晚 12:00 以后接着按小时。每一刀里的分钟合起来按整点算（整点后不加收）。
- * 12:00 这一刀只在这一晚收了过夜价时才切（JG53，店主 2026-12-18，#812）：按小时没超过过夜价的不切，跟后面的时间连着取整。
+ * 当天 0 点以后才开始计费、到次日 0 点也没再过的（只有当天这一刀）：这一晚按小时没到过夜价就不在 12:00 切开，连着取整
+ *（JG53，店主 2026-12-18，#812）；过了 0 点的照上面切。
  */
 function massageBillLines(plan: RoomPricePlan, billable: readonly { startMs: number; endMs: number }[], clock: PlanClock): PlanLine[] {
   const segs = billable.filter((s) => s.endMs > s.startMs);
@@ -373,7 +374,7 @@ function massageBillLines(plan: RoomPricePlan, billable: readonly { startMs: num
   }
   const lines: PlanLine[] = [];
   let from = first;
-  /** 从上一刀算到 to：这一晚（night）按小时超过过夜价的写过夜、返回 true；别的只在 commit（最后一段）时照按小时写 */
+  /** 从上一刀算到 to：这一晚（night）按小时超过过夜价的写过夜、返回 true；别的只在 commit 时照按小时写 */
   const piece = (to: number, night: boolean, commit: boolean): boolean => {
     const ms = segs.reduce((sum, s) => sum + Math.max(0, Math.min(s.endMs, to) - Math.max(s.startMs, from)), 0);
     const minutes = Math.floor(ms / MINUTE_MS);
@@ -393,8 +394,9 @@ function massageBillLines(plan: RoomPricePlan, billable: readonly { startMs: num
     }
     return capped;
   };
-  // 收了过夜价的这一晚才在 12:00 切开；没超过的不切，连着算进后面（JG53）
-  for (const noon of cuts) if (piece(noon, true, false)) from = noon;
+  // JG53：只有当天这一刀（当天 0 点以后开始、没再过 0 点）的，没到过夜价不切、连着算；别的照旧每晚 12:00 切开
+  const sameDay = cuts.length === 1 && cuts[0] === zonedTime(calendarDateOf(first, tz), OVERNIGHT_UNTIL_HOUR, 0, tz).getTime();
+  for (const noon of cuts) if (piece(noon, true, !sameDay) || !sameDay) from = noon;
   if (last > from) piece(last, false, true);
   return lines;
 }
@@ -438,7 +440,7 @@ function hourlyQuote(plan: RoomPricePlan, startMs: number, endMs: number, clock:
   if (!isSet(plan.overnightPrice)) return quoteOf(hourlyLines(plan, minutesBetween(startMs, endMs), true));
   // 写了纯数字过夜价的（JG26、JG28 第 1 条，待确认）：照按摩后计时的过 0 点（第 4.1 节第 5 条）——门店时区里某天 0:00–12:00 有计费的，
   // 这一晚从上一刀（上一晚的 12:00，没有就是开房）收到这天 12:00，最多收过夜价（0 点前的、起开都算在里面）；最后一晚 12:00 以后接着按小时、不再起开
-  // 12:00 这一刀只在这一晚收了过夜价时才切，没超过的连着按小时（JG53）
+  // 当天 0 点以后开、没再过 0 点的，没到过夜价不在 12:00 切开（JG53）
   const tz = clock.timeZone;
   const noons: number[] = [];
   for (let d = calendarDateOf(startMs, tz); ; d = plusDays(d, 1)) {
@@ -450,7 +452,7 @@ function hourlyQuote(plan: RoomPricePlan, startMs: number, endMs: number, clock:
   if (!noons.length) return quoteOf(hourlyLines(plan, minutesBetween(startMs, endMs), true));
   const lines: PlanLine[] = [];
   let from = startMs;
-  /** 从上一刀算到 to：这一晚（night）按小时（含起开）超过过夜价的写过夜、返回 true；别的只在 commit（最后一段）时照按小时写 */
+  /** 从上一刀算到 to：这一晚（night）按小时（含起开）超过过夜价的写过夜、返回 true；别的只在 commit 时照按小时写 */
   const piece = (to: number, night: boolean, commit: boolean): boolean => {
     const part = hourlyLines(plan, minutesBetween(from, to), from === startMs);
     const sum = part.reduce((s, l) => s + l.amount, 0);
@@ -463,11 +465,12 @@ function hourlyQuote(plan: RoomPricePlan, startMs: number, endMs: number, clock:
     }
     return capped;
   };
-  // 收了过夜价的这一晚才在 12:00 切开；没超过的不切，连着算进后面、起开照旧只收一次（JG53，店主 2026-12-18，#812）
+  // JG53（店主 2026-12-18，#812）：当天 0 点以后开的、没再过 0 点的（只有当天这一刀），没到过夜价不切、连着按小时；别的照旧每晚 12:00 切开
+  const sameDay = noons.length === 1 && noons[0] === zonedTime(calendarDateOf(startMs, tz), OVERNIGHT_UNTIL_HOUR, 0, tz).getTime();
   for (const noon of noons) {
     // 还没到这一晚的 12:00：这一晚到现在为止最多收过夜价
     const to = Math.min(noon, endMs);
-    if (piece(to, true, false)) from = to;
+    if (piece(to, true, !sameDay) || !sameDay) from = to;
     if (noon >= endMs) break;
   }
   if (endMs > from) piece(endMs, false, true);
