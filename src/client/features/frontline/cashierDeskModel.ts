@@ -395,25 +395,17 @@ export function payRowName(r: { method: CheckoutMethod; hkd: boolean; deposit?: 
 }
 
 /**
- * 底部收款方式那一排没有的（SY2）：「⌥0 更多方式」里选，加一笔以后到中栏收款明细里填券码、原因、授权。
- * 和中栏原来那排加方式按钮的规矩一样：应收还没取到不能加；券抵扣与优惠 / 免单二选一、用了次卡都不能再加；券抵扣要有能用的券来源
+ * 底部收款方式那一排没有的（SY2）：「⌥0 更多方式」里选，加一笔以后到中栏收款明细里填原因、授权。应收还没取到不能加。
+ * 优惠 / 免单、团购券、券只留一个入口（店主 2026-12-17，SY5「照推荐只留一个入口」）：F4 减免（整单免掉也在 F4）、F11 团购券、
+ * 「权益」里的会员券和敲的券码，收款时不再从这里加（cashierDeskPerks.ts）
  */
-export const MORE_PAY_METHODS = ['coupon', 'store_coupon', 'discount', 'company', 'other'] as const satisfies readonly CheckoutMethod[];
-export function morePayOptions(s: { ready: boolean; hasDiscount: boolean; hasStoreCoupon: boolean; hasCountCard: boolean; storeCoupons: boolean }) {
+export const MORE_PAY_METHODS = ['company', 'other'] as const satisfies readonly CheckoutMethod[];
+export function morePayOptions(s: { ready: boolean }) {
   const sub: Record<(typeof MORE_PAY_METHODS)[number], string> = {
-    coupon: '手工登记一张团购券；平时用 F11 先登记在账单上',
-    store_coupon: '本店的券、会员的券',
-    discount: '值班经理当场授权，写原因',
     company: '公司内部承担，值班经理当场授权',
     other: '别的收款方式，要写备注',
   };
-  const off = (m: (typeof MORE_PAY_METHODS)[number]): string | null => {
-    if (!s.ready) return '应收还没取到，稍等';
-    if (m === 'store_coupon' && !s.storeCoupons) return '这里不能用券';
-    if ((m === 'discount' || m === 'store_coupon') && (s.hasDiscount || s.hasStoreCoupon || s.hasCountCard)) return '这一单已经用了优惠、券或次卡，只能用一种';
-    return null;
-  };
-  return MORE_PAY_METHODS.map((m) => ({ method: m, label: CHECKOUT_METHOD_LABELS[m], sub: sub[m], off: off(m) }));
+  return MORE_PAY_METHODS.map((m) => ({ method: m, label: CHECKOUT_METHOD_LABELS[m], sub: sub[m], off: s.ready ? null : '应收还没取到，稍等' }));
 }
 
 /**

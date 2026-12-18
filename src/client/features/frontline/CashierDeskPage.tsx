@@ -42,7 +42,7 @@ import { curLineOf, type LineOp } from './CashierLineOps';
 import { cashierDeskCommands, deskBlockOf, deskLeavePay, seedPreviewOf, useCashierDeskPayKeys, useCashierDeskScan, usePayDueGuard, useSeedPresets } from './cashierDeskActions';
 import { CashierDeskBill } from './CashierDeskBill';
 import { CashierDeskCheckout, CashierDeskCommandBar } from './CashierDeskFooter';
-import type { DeskField } from './cashierDeskPayField';
+import { askTakesText, type DeskField } from './cashierDeskPayField';
 import { useOnAccountPay } from './cashierDeskOnAccount';
 import { reviewChecksOf, useDepositAnswer } from './cashierDeskPreSettle';
 import { CMDS, countCardOf, LOCKED_CMDS, giftMemberOf, itemDirect, lookupInfoOf, payMethodsOf, TICKET_GUARD, TICKET_LINE, type Ask, type Mate, type MidTab, type PayStep } from './cashierDeskModel';
@@ -50,11 +50,12 @@ import { CashierDeskReceipt, CashierDeskTeam, useRiskOf } from './CashierDeskSid
 import { chooseAll, choiceOf, payRoute, remainingAfter, ticksOf, useAnchoredTeam, useMateChoices, useMateTicks, useNextGate, useScannedTags, type MateChoice } from './cashierDeskTeam';
 import { cardDueOrNull } from './cashierDeskGoLabel';
 import { checkoutInvoice, doneSplitOf, stayQuoteKey, useStays, type DoneSplit } from './cashierDeskStay';
-import { notifyOverPaid, payByNote, rechargeNeedOf, serviceFeeView, stagedCharges, walletLeftOf, walletPick } from './cashierDeskPay';
+import { notifyOverPaid, payByNote, rechargeNeedOf, serviceFeeView, walletLeftOf, walletPick } from './cashierDeskPay';
+import { leaveForPerk, PERK_CMDS, payFixOf, usePerks, useStagedDue } from './cashierDeskPerks';
 import { CashierDeskWalletDialogs, TopUpButton, useStalePayRefresh, type NewCard } from './cashierDeskWallet';
 import { useBillLock } from './cashierDeskBillLock';
-import { reduceOf, useBillAdjust } from './cashierDeskAdjust';
-import { stagedHolds, useGroupBuy } from './cashierDeskGroupBuy';
+import { useBillAdjust } from './cashierDeskAdjust';
+import { useGroupBuy } from './cashierDeskGroupBuy';
 import { addPlan, leavePayRows, leaveStayBlock, useLeaveView, useLeftTeamGroups, useTeamLeave } from './cashierDeskTeamLeave';
 import { confirmMerge, useBackfillGuard } from './cashierDeskBackfill';
 import { useCmdSearch, useQuickbar } from './cashierDeskQuickbar';
@@ -126,8 +127,6 @@ export function CashierDeskPage() {
   const qc = useQueryClient();
   const terminal = usePayTerminalStatus();
   const scanOn = !!terminal.data && terminal.data.enabled && terminal.data.mode !== 'off' && terminal.data.mode !== 'live';
-  /** 权益里选中的那张会员券：收款时变成一笔「券抵扣」（柚子的规矩：一单一张，和整单减免二选一，用了券就不打会员折扣） */
-  const [perk, setPerk] = useState<null | { key: string; code: string }>(null);
   const remarkTags = useReasons('remarkTags');
   const navigate = useNavigate();
   /** 次卡：权益里选的每张卡这次抵几次（柚子的规矩：用了次卡就不打会员折扣、不能再用券和整单减免） */
@@ -215,20 +214,11 @@ export function CashierDeskPage() {
   const visitIds = p ? p.visits.map((x) => x.visitId) : payIds;
   const activeUses = useMemo(() => (cardUses.key === teamKey ? cardUses.uses : {}), [cardUses, teamKey]);
   const countCard = useMemo(() => countCardOf(p, activeUses), [p, activeUses]);
-  const reduce = reduceOf(p?.billAdjustments, visitIds, teamKey);
-  const activeReduce = reduce && reduce.key === teamKey && due !== null && reduce.amount < due ? reduce : null;
+  // 权益里选中的那张券（会员的、扫的券码）收款时变成一笔「券抵扣」，F4 整单免掉收款时变成一笔要授权的优惠 / 免单（一单一张、和整单减免二选一，SY5，cashierDeskPerks.ts）
+  const perks = usePerks({ teamKey, visitIds, p });
   // 现金类的押金结账时自动抵（储值扣的押金退回原卡，不抵）
   const depositOffset = (p?.deposits ?? []).filter((d) => d.method !== 'wallet').reduce((a, d) => a + d.amount, 0);
-  const perkCoupon = (perk && perk.key === teamKey ? p?.storeCoupons?.find((c) => c.code === perk.code && c.usable) : null) ?? null;
-  // 会员折扣：没用减免、没用券时收款会自动带上，所以收款前的应收里先减掉，免得客人看到的数比实际收的多
-  const autoDiscount = !activeReduce && !perkCoupon && !countCard ? (p?.memberDiscounts?.[0] ?? null) : null;
-  // 登记在账单上的团购券（8.3.34 I19，服务端记着）：通用代金券抵会员折扣、券、次卡抵完剩下的（Codex #169，与结账同一个算法）
-  const activeCoupons = useMemo(() => stagedHolds(p, due, (perkCoupon?.amount ?? 0) + (countCard?.amount ?? 0) + (autoDiscount?.amount ?? 0)), [p, due, perkCoupon, countCard, autoDiscount]);
-  // 应收不扣押金（需求方 2026-12-01：收押金不等于结清）；押金在小票上另写「结账时抵」，收款时照旧自动抵
-  const offsets = (activeReduce?.amount ?? 0) + (perkCoupon?.amount ?? 0) + (countCard?.amount ?? 0) + (autoDiscount?.amount ?? 0) + activeCoupons.reduce((a, c) => a + c.amount, 0);
-  // 自动抹零（门店需求 1205-18）：按收款开始时会带上的优惠算，与结账同一个算法；收款中照登记的几笔算（usePayRows 的 roundOff）
-  const staged = stagedCharges(p, due, { autoDiscount, countCard, reduce: activeReduce, perkCoupon, coupons: activeCoupons });
-  const dueShown = due === null ? null : Math.max(0, due + staged.serviceFee - offsets - staged.roundOff);
+  const { activeReduce, activeWaive, waiveShown, perkCoupon, autoDiscount, activeCoupons, offsets, staged, dueShown } = useStagedDue({ p, due, teamKey, visitIds, countCard, perks });
   /** 押金比应收还多：多出来的结账时当面退给客人 */
   const depositSurplus = dueShown === null ? 0 : Math.max(0, depositOffset - dueShown);
   const nowRow = (id: number) => (skipIds.length > 0 ? allPreview.data : p)?.visits.find((x) => x.visitId === id);
@@ -429,7 +419,7 @@ export function CashierDeskPage() {
     setPicks({ key: '', map: {} });
     setUnstartedOk('');
     setExtra({ key: '', tags: [] });
-    setPerk(null);
+    perks.clear();
     setCardUses({ key: '', uses: {} });
     setGiftOffFor('');
     select(next);
@@ -534,6 +524,7 @@ export function CashierDeskPage() {
     if (id === 'printonly' || (id === 'print' && !open)) return printPrebill(v);
     if (id === 'print' || id === 'lock') return void billLock.lock(payMates, id === 'print');
     if (id === 'unlock') return void billLock.unlock(payMates);
+    if (PERK_CMDS.has(id) && !leaveForPerk({ paying, locked: op.locked, rows: pay.rows, leavePay, say: toast }, c.name)) return; // SY5：收款中先退回账单再办
     if (id === 'discount') return void cmdDiscount();
     if (id === 'comp') return lineCmd('free');
     if (id === 'price') return lineCmd('price');
@@ -708,7 +699,8 @@ export function CashierDeskPage() {
     if (pay.remaining === null) return setPayNote({ tone: 'info', title: '应收还没取到', body: '稍等一下再按回车' }); // 原来照 ¥0 记一笔、问「挂账 ¥0.00」
     // 2026-12-04 收银需求 08：应收 ¥0（全赠送、全退）不用再选方式、不加一笔 ¥0 的现金（原来加了以后「请填写金额」结不了），回车直接结
     // 收齐了：先出结清汇总，停一下再按回车才结清（CX41）
-    if (payRemain <= 0 && (pay.rows.length > 0 || (payDue === 0 && pay.remaining === 0))) return settle.reviewing ? void (settle.ripe && submit()) : openReview();
+    if (payRemain <= 0 && (pay.rows.length > 0 || (payDue === 0 && pay.remaining === 0)))
+      return payFixOf(pay, setPayNote, () => setShowRows(true)) ? undefined : settle.reviewing ? void (settle.ripe && submit()) : openReview(); // SY5：没授权的就地请授权
     if (payHold(payText)) return;
     if (payText.trim() && (payTyped === null || payTyped <= 0)) return toast({ tone: 'error', title: '金额没看懂', body: '只输数字，例如 100 或 99.5' });
     const m = payMethod.id;
@@ -753,8 +745,8 @@ export function CashierDeskPage() {
     setPayText('');
   };
   const seedP = leavePlan || awayPlan ? undefined : seedPreviewOf(preview, payIds);
-  useSeedPresets(paying, seedP, due, { reduce: activeReduce, perkCoupon, coupons: activeCoupons, autoDiscount, countCard }, pay);
-  const held = usePayHeld({ teamKey, paying, ready: !!(leavePlan || awayPlan) || (!!seedP && due !== null), pay, toast }); // 登记过的收款跟着这张单，排在自动带的几笔后面带回来
+  useSeedPresets(paying, seedP, due, { reduce: activeReduce, waive: activeWaive, perkCoupon, coupons: activeCoupons, autoDiscount, countCard }, pay, perks.checking);
+  const held = usePayHeld({ teamKey, paying, ready: !!(leavePlan || awayPlan) || (!!seedP && due !== null && !perks.checking), pay, toast }); // 登记过的收款跟着这张单，排在自动带的几笔后面带回来
   useSettleAuto(openReview, { autoSubmit, paying, remaining: pay.remaining, ready: ready && !op.busy }); // 这一笔收完正好收齐：先出结清汇总（CX41）
   // 收款中应收变了：不再「收齐就结清」，已登记的几笔留着、展开给收银员核对（2026-12-04 收银需求 09，cashierDeskActions.ts）
   const dueChange = usePayDueGuard({
@@ -778,7 +770,7 @@ export function CashierDeskPage() {
     setDropArmed(false);
     setExtra({ key: '', tags: [] });
     setPicks({ key: '', map: {} });
-    setPerk(null);
+    perks.clear();
     setCardUses({ key: '', uses: {} });
     setGiftOffFor('');
     setLineId(null);
@@ -883,8 +875,13 @@ export function CashierDeskPage() {
         if (e.key === 'Escape') askDone(null);
         else if (e.key === 'Enter') askEnter();
         else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && ask.options?.length) setAskCur((c) => (c + (e.key === 'ArrowDown' ? 1 : ask.options!.length - 1)) % ask.options!.length);
-        else if (/^[1-9]$/.test(e.key) && ask.options?.[Number(e.key) - 1]) {
+        else if (/^[1-9]$/.test(e.key) && ask.options?.[Number(e.key) - 1] && !(askTakesText(ask) && askText)) {
+          // 能敲字的那一句（权益扫券码……）数字照框里一样先进框（cashierDeskSearch）：原来焦点不在框里时扫，开头那个数字当成选项吞掉，框里少一位（SY5）
           const value = ask.options[Number(e.key) - 1]!.value;
+          if (askTakesText(ask)) {
+            inputRef.current?.focus();
+            setAskText(e.key);
+          }
           pick.schedule(() => askDone(value));
         } else if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
           inputRef.current?.focus();
@@ -1138,7 +1135,7 @@ export function CashierDeskPage() {
     refundOp,
     moveOp,
     setCardUses,
-    setPerk,
+    perks,
     setReduce: adjust.setReduce,
     setExtra: (x: { key: string; tags: Mate[] }) => {
       setExtra(x);
@@ -1329,7 +1326,8 @@ export function CashierDeskPage() {
           countCard={countCard}
           setCardUses={setCardUses}
           perkCoupon={perkCoupon}
-          setPerk={setPerk}
+          perks={perks}
+          waiveShown={waiveShown}
           activeCoupons={activeCoupons}
           removeCoupon={(c) => void groupBuy.remove(c)}
           heldDeposits={heldDeposits}
@@ -1356,7 +1354,7 @@ export function CashierDeskPage() {
           codeOf={codeOf}
           lineDiscount={lineDiscount}
           paying={paying}
-          activeReduce={activeReduce}
+          activeReduce={activeReduce ?? waiveShown}
           autoDiscount={autoDiscount}
           countCard={countCard}
           perkCoupon={perkCoupon}

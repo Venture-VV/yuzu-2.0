@@ -61,6 +61,7 @@ import { PaymentsSection, type usePayRows } from '../frontdesk/payments';
 import { PendingPanel, type useFrontdeskOp } from '../frontdesk/pending';
 import { CashierMemberActs } from './cashierDeskMember';
 import { teamLeftPrepay } from './cashierDeskTeam';
+import type { usePerks } from './cashierDeskPerks';
 import { stayText, type useBoard, type useCheckout, type useCheckoutPreview, type useCheckouts, type useRefreshFrontdesk, type useVisit } from '../frontdesk/queries';
 
 /** 中：照 demo——页签「消费明细 / 操作记录 / 历史账单」一直在；明细行能选、能就地做单项操作；收款时这一栏上面多出收款要确认的几块 */
@@ -129,7 +130,8 @@ export function CashierDeskBill({
   countCard,
   setCardUses,
   perkCoupon,
-  setPerk,
+  perks,
+  waiveShown,
   activeCoupons,
   removeCoupon,
   heldDeposits,
@@ -215,7 +217,10 @@ export function CashierDeskBill({
   countCard: CountCardPick;
   setCardUses: (x: { key: string; uses: Record<number, number> }) => void;
   perkCoupon: CheckoutCouponOption | null;
-  setPerk: (x: null | { key: string; code: string }) => void;
+  /** 权益里的券、整单免掉（SY5）：撤销券、撤销整单免掉，扫的券码用不上时写原因 */
+  perks: Pick<ReturnType<typeof usePerks>, 'setPerk' | 'setWaive' | 'typedNote' | 'typedCode'>;
+  /** F4 整单免掉（只记在页面上，收款时授权）；没有为 null */
+  waiveShown: { amount: number; reason: string } | null;
   activeCoupons: StagedCoupon[];
   /** 撤掉登记在账单上的团购券（8.3.34，写原因） */
   removeCoupon: (c: StagedCoupon) => void;
@@ -840,7 +845,16 @@ export function CashierDeskBill({
             )}
             {v.lines.length === 0 && <p className="px-5 py-8 text-center text-[13px] text-ink-3">这张手牌还没有挂消费，只有门票。敲 /bd（补单）加项目。</p>}
             {mateStream.after}
-            {(activeReduce || Object.keys(payByMap).length > 0 || activeCoupons.length > 0 || heldDeposits.length > 0 || refundedDeposits.length > 0 || perkCoupon || autoDiscount || countCard) && (
+            {(activeReduce ||
+              waiveShown ||
+              perks.typedNote ||
+              Object.keys(payByMap).length > 0 ||
+              activeCoupons.length > 0 ||
+              heldDeposits.length > 0 ||
+              refundedDeposits.length > 0 ||
+              perkCoupon ||
+              autoDiscount ||
+              countCard) && (
               <div className="border-t border-line bg-paper-2 px-5 py-2.5" data-testid="bill-adjust">
                 {/* 收银改版第一批：押金、预付是开着的这张的，几张一起时写清是哪张（原来写「整单」，看着像整单的或下一张的） */}
                 <div className="text-[12px] font-semibold text-ink-3">
@@ -853,6 +867,18 @@ export function CashierDeskBill({
                     </span>
                     <Money cents={-activeReduce.amount} signed className="font-semibold" />
                     <Button variant="secondary" size="sm" onClick={() => setReduce(null)} disabled={paying}>
+                      撤销
+                    </Button>
+                  </div>
+                )}
+                {/* SY5：F4 整单免掉只记在页面上，收款时带成一笔优惠 / 免单、在结账区按回车请值班经理授权 */}
+                {waiveShown && (
+                  <div className="mt-1 flex items-center gap-3 text-[13.5px]" data-testid="bill-waive">
+                    <span className="min-w-0 flex-1 truncate">
+                      <span className="font-semibold">整单免掉</span> · {waiveShown.reason} <span className="text-[12px] text-ink-3">收款时带上，值班经理当场授权</span>
+                    </span>
+                    <Money cents={-waiveShown.amount} signed className="font-semibold" />
+                    <Button variant="secondary" size="sm" onClick={() => perks.setWaive(null)} disabled={paying}>
                       撤销
                     </Button>
                   </div>
@@ -884,7 +910,18 @@ export function CashierDeskBill({
                       <span className="text-[12px] text-ink-3">{perkCoupon.gift ? `签赠 · ${giftOriginText(perkCoupon.gift)} · ` : ''}用了券就不打会员折扣</span>
                     </span>
                     <Money cents={-perkCoupon.amount} signed className="font-semibold" />
-                    <Button variant="secondary" size="sm" disabled={paying} onClick={() => setPerk(null)}>
+                    <Button variant="secondary" size="sm" disabled={paying} onClick={() => perks.setPerk(null)}>
+                      撤销
+                    </Button>
+                  </div>
+                )}
+                {/* 权益里扫的券码现在用不上（账单变了、过期……）：写原因，撤销了再扫 */}
+                {!perkCoupon && perks.typedNote && (
+                  <div className="mt-1 flex items-center gap-3 text-[13.5px]" data-testid="bill-coupon-note">
+                    <span className="min-w-0 flex-1 truncate">
+                      <span className="font-semibold">券</span> · 尾号 {perks.typedCode?.slice(-4)} <span className="text-[12px] font-semibold text-clay">{perks.typedNote}</span>
+                    </span>
+                    <Button variant="secondary" size="sm" disabled={paying} onClick={() => perks.setPerk(null)}>
                       撤销
                     </Button>
                   </div>

@@ -14,6 +14,10 @@ import { CMDS, cmdHit, LOCKED_CMDS, morePayOptions, payAltKey, payChannelShift, 
 import { askTakesText, deskFieldLabel, deskHint } from '../src/client/features/frontline/cashierDeskPayField';
 import { accountAsk, askOnAccount, matchAccount } from '../src/client/features/frontline/cashierDeskOnAccount';
 import { depositOffsetsOf, depositReturnLines, reviewChecksOf } from '../src/client/features/frontline/cashierDeskPreSettle';
+import { confirmWaive, isWaiveWord, leaveForPerk, PERK_CMDS, payFixOf } from '../src/client/features/frontline/cashierDeskPerks';
+import { seedPresets, WAIVE_REASON_MAX, waiveRowReason } from '../src/client/features/frontline/cashierDeskPay';
+import type { StagedCoupon } from '../src/client/features/frontline/cashierDeskModel';
+import type { TagDeposit } from '../src/shared/tag-deposit';
 
 const ids = (scan: Parameters<typeof payMethodsOf>[0]) => payMethodsOf(scan).list.map((m) => m.id);
 
@@ -125,21 +129,95 @@ test('结账区一笔怎么叫（payRowName，SY3）与更多方式（morePayOpt
     expect(payRowName({ method: 'cash', hkd: true, via: '港元' })).toEqual({ name: '港元', books: null });
     expect(payRowName({ method: 'wechat', hkd: false, deposit: 'D1' }).name).toBe('押金抵扣（微信）');
   });
-  await checkStep('更多方式：应收没取到都加不了；券抵扣、优惠和次卡只能用一种', () => {
-    const base = { ready: true, hasDiscount: false, hasStoreCoupon: false, hasCountCard: false, storeCoupons: true };
-    expect(morePayOptions(base).map((o) => [o.method, o.off])).toEqual([
-      ['coupon', null],
-      ['store_coupon', null],
-      ['discount', null],
+  await checkStep('更多方式只剩公司承担、其他（SY5：优惠 / 免单、团购券、券只走 F4、F11、权益）；应收没取到都加不了', () => {
+    expect(morePayOptions({ ready: true }).map((o) => [o.method, o.off])).toEqual([
       ['company', null],
       ['other', null],
     ]);
-    expect(morePayOptions({ ...base, ready: false }).every((o) => o.off === '应收还没取到，稍等')).toBe(true);
-    const used = morePayOptions({ ...base, hasCountCard: true });
-    expect(used.find((o) => o.method === 'discount')!.off).toBe('这一单已经用了优惠、券或次卡，只能用一种');
-    expect(used.find((o) => o.method === 'store_coupon')!.off).toBe('这一单已经用了优惠、券或次卡，只能用一种');
-    expect(used.find((o) => o.method === 'coupon')!.off).toBeNull();
-    expect(morePayOptions({ ...base, storeCoupons: false }).find((o) => o.method === 'store_coupon')!.off).toBe('这里不能用券');
+    expect(morePayOptions({ ready: false }).every((o) => o.off === '应收还没取到，稍等')).toBe(true);
+  });
+});
+
+test('优惠、团购券、券只留一个入口（SY5，cashierDeskPerks.ts）', async ({ step: checkStep }) => {
+  await checkStep('收款中先退回账单再办的是 F3 打折、F4 减免、抹零、F11 团购券、权益；赠送、改价、退项照旧只提示', () => {
+    expect([...PERK_CMDS].sort()).toEqual(['benefit', 'coupon', 'discount', 'reduce', 'round']);
+    for (const id of PERK_CMDS) expect(CMDS.some((c) => c.id === id)).toBe(true);
+    for (const id of ['comp', 'price', 'void']) expect(PERK_CMDS.has(id)).toBe(false);
+  });
+  await checkStep('退回账单：没在收款直接办；收了扫码的钱走不了；结果待确认不走；没有留着的钱写一句、有留着的由留着那边写', () => {
+    const said: string[] = [];
+    const say = (t: { title: string }) => void said.push(t.title);
+    let left = 0;
+    const leave = (ok: boolean) => () => (left++, ok);
+    expect(leaveForPerk({ paying: false, locked: false, rows: [], leavePay: leave(true), say }, '减免')).toBe(true);
+    expect(left).toBe(0);
+    expect(leaveForPerk({ paying: true, locked: true, rows: [], leavePay: leave(true), say }, '减免')).toBe(false);
+    expect(left).toBe(0);
+    expect(said.pop()).toBe('先查回，不要再改优惠');
+    expect(leaveForPerk({ paying: true, locked: false, rows: [], leavePay: leave(false), say }, '减免')).toBe(false);
+    expect(said).toEqual([]);
+    expect(leaveForPerk({ paying: true, locked: false, rows: [], leavePay: leave(true), say }, '减免')).toBe(true);
+    expect(said.pop()).toBe('先退回账单办「减免」');
+    const cash = { id: 1, method: 'cash', amount: '10.00', hkd: false } as unknown as PayRow;
+    expect(leaveForPerk({ paying: true, locked: false, rows: [cash], leavePay: leave(true), say }, '团购券')).toBe(true);
+    expect(said).toEqual([]);
+  });
+  await checkStep('F4 敲的字：免单、全免、整单免掉算整单免掉；别的照金额', () => {
+    for (const t of ['免单', ' 全免 ', '整单免掉', '整单免']) expect(isWaiveWord(t)).toBe(true);
+    for (const t of ['50', '免', '免单50', '']) expect(isWaiveWord(t)).toBe(false);
+  });
+  await checkStep('敲的金额不比能减的少：再问一次，默认（第一项）是敲错了不免；选「整单免掉」才算', async () => {
+    const asked: { prompt: string; options: { value: string }[] }[] = [];
+    const answer = (v: string | null) => async (a: { prompt: string; options: { value: string }[] }) => (asked.push(a), v);
+    expect(await confirmWaive(answer('all'), 60_000, 50_900)).toBe(true);
+    expect(asked[0]!.prompt).toBe('减 ¥600.00 不比能减的 ¥509.00 少：要整单免掉吗？');
+    expect(asked[0]!.options.map((o) => o.value)).toEqual(['no', 'all']);
+    expect(await confirmWaive(answer('no'), 60_000, 50_900)).toBe(false);
+    expect(await confirmWaive(answer(null), 60_000, 50_900)).toBe(false);
+  });
+  await checkStep('收款开始带上整单免掉：一笔优惠 / 免单，团购券抵掉的以外全免，原因写「整单免掉 · 」，没有整单调整编号（收款时授权），押金不再抵', () => {
+    const dep = { id: 1, depositNo: 'D1', method: 'cash', amount: 5_000 } as unknown as TagDeposit;
+    const coupon = { holdId: 7, platform: 'meituan', code: 'MT1', dealName: '双人', amount: 3_000 } as unknown as StagedCoupon;
+    const rows = seedPresets({ deposits: [dep] }, 10_000, { reason: '客诉补偿' }, null, [coupon]);
+    expect(rows.map(([m, a]) => [m, a])).toEqual([
+      ['coupon', 3_000],
+      ['discount', 7_000],
+    ]);
+    expect(rows[1]![2]).toEqual({ reason: '整单免掉 · 客诉补偿' });
+    expect(waiveRowReason('x'.repeat(WAIVE_REASON_MAX)).length).toBeLessThanOrEqual(64);
+    // 团购券已经抵满：不再带一笔 ¥0 的免单
+    expect(seedPresets({}, 3_000, { reason: '客诉补偿' }, null, [coupon]).map(([m]) => m)).toEqual(['coupon']);
+    // 整单减免（服务端记着的）照旧带编号、不用再授权
+    const reduce = { key: 'v1', amount: 2_000, reason: '老客', adjustmentId: 9, approverName: '店长' };
+    expect(seedPresets({}, 10_000, reduce, null, [])[0]![2]).toEqual({ reason: '老客', adjustmentId: 9 });
+  });
+  await checkStep('收齐了回车：优惠 / 免单、公司承担只差授权的直接打开授权框；别的没填好写清是哪一笔、展开中栏；都填好了照常出核对清单', () => {
+    const notes: string[] = [];
+    let shown = 0;
+    let auth: number | null = null;
+    const pay = (method: string, problem: string | null) => ({
+      rows: [
+        { id: 1, method: 'cash' },
+        { id: 2, method },
+      ] as unknown as PayRow[],
+      problems: [null, problem],
+      rowCents: [1_000, 9_000],
+      setAuthorizing: (id: number | null) => void (auth = id),
+    });
+    const note = (n: { title: string }) => void notes.push(n.title);
+    expect(payFixOf(pay('discount', null), note, () => shown++)).toBe(false);
+    expect(payFixOf(pay('discount', '请值班经理、店总或店主当场授权'), note, () => shown++)).toBe(true);
+    expect(auth).toBe(2);
+    expect(notes.pop()).toBe('「优惠 / 免单」¥90.00 请值班经理当场授权');
+    expect(shown).toBe(0);
+    auth = null;
+    expect(payFixOf(pay('company', '手牌、金额或原因改了，请按当前内容重新授权'), note, () => shown++)).toBe(true);
+    expect(auth).toBe(2);
+    auth = null;
+    expect(payFixOf(pay('other', '「其他」收款请在备注里写明收的是什么'), note, () => shown++)).toBe(true);
+    expect(auth).toBeNull();
+    expect(shown).toBe(1);
+    expect(notes.pop()).toBe('「其他」这一笔还没填好');
   });
 });
 
