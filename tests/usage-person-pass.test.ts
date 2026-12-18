@@ -38,6 +38,9 @@ const SPACES_CSV = [
   'L2,E,E401,电竞房,5,合成电竞房一,,合成 E401,',
   'L2,E,E402,电竞房,5,合成电竞房二,,合成 E402,',
   'L2,E,E403,电竞房,5,合成电竞房三,,合成 E403,',
+  'L2,E,E501,拼豆房,4,合成拼豆房一,,合成 E501,',
+  'L2,E,E502,拼豆房,4,合成拼豆房二,,合成 E502,',
+  'L2,E,E601,网吧,1,合成网吧一号,,合成 E601,',
 ].join('\r\n');
 
 /** 门店时区里某一天 0 点起第几小时几分 */
@@ -100,7 +103,8 @@ beforeAll(async () => {
   for (const s of (await api(ctx.app, ctx.owner, 'GET', '/api/admin/spaces')).body.spaces as { id: number; code: string }[]) sid[s.code] = s.id;
   expect((await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'P', from: 1, to: 40, width: 3, zone: 'male' })).status).toBe(200);
   const cur = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/usage-rules')).body as UsageRules;
-  expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/usage-rules', { ...cur, businessTypes: ['电竞房'], pricing: {}, leisureTypes: ['电竞房'] })).status).toBe(200);
+  // 拼豆房只放进 businessTypes，不放进台位 leisureTypes（避免与房型冲突、留在休闲娱乐房间页）；网吧作为台位留在 leisureTypes
+  expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/usage-rules', { ...cur, businessTypes: ['电竞房', '拼豆房', '网吧'], pricing: {}, leisureTypes: ['电竞房', '网吧'] })).status).toBe(200);
   // 价目表只导「娱乐价格」里的畅玩卷 99（券价只在这一行管，WQ11）
   const sheet = priceSheet('娱乐价格', [['合成门店'], ['类型', '数量', '价格', '备注'], ['畅玩卷', '', '99', '']]);
   const xlsxBase64 = buildWorkbook([sheet]).toString('base64');
@@ -142,6 +146,16 @@ beforeAll(async () => {
     INSERT INTO room_category_fee_plans (category_id, updated_by, price_mode, start_price, start_hours, plan_hour_price)
     VALUES (${c!.id}, ${owner.id}, 'person', 1900, 1, 1990)`;
   await ctx.sql`UPDATE spaces SET room_category_id = ${c!.id} WHERE code LIKE 'E40%'`;
+  // 拼豆房按正规房型配置（归入 room_categories 且设 price_mode='person'，不在 usage_rules.leisureTypes 里）
+  const [pg] = await ctx.sql<
+    { id: number }[]
+  >`INSERT INTO room_groups (name, department, business_type, created_by, updated_by) VALUES ('拼豆房', 'leisure', '拼豆房', ${owner.id}, ${owner.id}) RETURNING id`;
+  const [pc] = await ctx.sql<{ id: number }[]>`
+    INSERT INTO room_categories (name, source, business_types, sort_order, group_id, created_by, updated_by) VALUES ('合成拼豆房', 'party', ARRAY['拼豆房'], 91, ${pg!.id}, ${owner.id}, ${owner.id}) RETURNING id`;
+  await ctx.sql`
+    INSERT INTO room_category_fee_plans (category_id, updated_by, price_mode, start_price, start_hours, plan_hour_price)
+    VALUES (${pc!.id}, ${owner.id}, 'person', 1900, 1, 1990)`;
+  await ctx.sql`UPDATE spaces SET room_category_id = ${pc!.id} WHERE code LIKE 'E50%'`;
   const rules = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/room-center-rules')).body as Record<string, unknown>;
   expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/room-center-rules', { ...rules, newRoomFee: { enabled: true } })).status).toBe(200);
   await ctx.sql`UPDATE settings SET value = jsonb_set(value, '{newRoomFee,since}', to_jsonb(${new Date(clock(0).getTime() - 86_400_000).toISOString()}::text)) WHERE key = 'room_center_rules'`;
@@ -262,6 +276,79 @@ test('按人免：每位那份记在自己手牌上（5e-3b-2，JG44）', async 
       [`电竞房 E401 房费（${c.tagCode} 按人）`, 1900 + 1990],
       [`电竞房 E401 房费（${d.tagCode} 按人）`, 1900],
     ]);
+    await checks();
+  });
+
+  await step('正规配置的拼豆房（在房型里、不在台位 leisureTypes）：留在房态房间页、进入畅玩券且按人随票折 0，并与台位互通防同时开两台', async () => {
+    // 试图把已在房型里的「拼豆房」塞进台位 leisureTypes 照旧报 TABLE_TYPE_IN_CATEGORY（RF30 不破）
+    const curRules = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/usage-rules')).body as UsageRules;
+    const conflictRes = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/usage-rules', {
+      ...curRules,
+      leisureTypes: [...(curRules.leisureTypes ?? []), '拼豆房'],
+    });
+    expect(conflictRes.status).toBe(409);
+    expect(conflictRes.body.error.code).toBe('TABLE_TYPE_IN_CATEGORY');
+
+    // 房态看板仍把 E501/E502 列在房间里（没被当台位移除）
+    const boardRes = await api(ctx.app, ctx.owner, 'GET', '/api/room-center');
+    expect(boardRes.status).toBe(200);
+    const board = boardRes.body as { rooms: { code: string }[]; tables: { code: string }[] };
+    expect(board.rooms.some((r) => r.code === 'E501')).toBe(true);
+    expect(board.tables.some((r) => r.code === 'E501')).toBe(false);
+
+    // 畅玩券规则页把「拼豆房」列进可勾的休闲娱乐业态
+    const pv = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/play-pass')).body as { leisureTypes: string[]; active: boolean };
+    expect(pv.active).toBe(true);
+    expect(pv.leisureTypes).toContain('拼豆房');
+
+    // 配新生乐园门票项目，验证按人按小时房间里的开单人与同伴均拦录新生乐园门票（WQ10）
+    const parkItem = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '合成新生乐园门票', category: '娱乐', price: 5000 });
+    expect(parkItem.status).toBe(200);
+    const parkId = Number((parkItem.body.items as { id: number; name: string }[]).find((i) => i.name === '合成新生乐园门票')!.id);
+    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/play-pass', { enabled: true, freeTypes: null, passItemId: null, parkItemId: parkId, autoSwap: true })).status).toBe(200);
+
+    const g1 = await enterAt(clock(9), '6小时浴票+畅玩券');
+    const g2 = await enterAt(clock(9), '12小时浴票');
+    const g3 = await enterAt(clock(9), '6小时浴票+畅玩券');
+    const u1 = await open('E501', g1, clock(10));
+    await join(u1, g2, clock(10));
+    const u2 = await open('E502', g3, clock(10));
+
+    // 开单人与同伴均不能再开第二台（含拼豆房与网吧台位）、不能加进另一间拼豆房、不能录新生乐园门票
+    expect(await code(open('E601', g1, clock(10, 5)))).toBe('TAG_USAGE_OPEN');
+    expect(await code(open('E601', g2, clock(10, 5)))).toBe('TAG_USAGE_OPEN');
+    expect(await code(join(u2, g1, clock(10, 5)))).toBe('TAG_USAGE_OPEN');
+    expect(await code(join(u2, g2, clock(10, 5)))).toBe('TAG_USAGE_OPEN');
+    const parkBlocked = await api(ctx.app, ctx.owner, 'POST', '/api/leisure/park-tickets', { clientKey: randomUUID(), tagCode: g2.tagCode });
+    expect(parkBlocked.status).toBe(409);
+    expect(parkBlocked.body.error.code).toBe('TAG_USAGE_OPEN');
+
+    // 同伴 g2 移出：房费挂在 g2 自己手牌上并按畅玩券随票折 0，移出后可开台或加人
+    await leave(u1, g2, clock(12));
+    const pbLines = (visitId: number) =>
+      ctx.sql<{ name: string; amount: number; final: number | null }[]>`
+        SELECT l.name, l.amount::int, d.final_amount::int AS final
+        FROM bill_lines l JOIN visits v ON v.bill_id = l.bill_id
+        LEFT JOIN bill_line_discounts d ON d.line_id = l.id AND d.status = 'active'
+        WHERE v.id = ${visitId} AND l.status = 'active' AND l.name LIKE '拼豆房%' ORDER BY l.id`;
+    expect(await pbLines(g2.id)).toEqual([{ name: `拼豆房 E501 房费（${g2.tagCode} 按人）`, amount: 3890, final: 0 }]);
+
+    // 付费人 g1 先走（改由新加进来的 g4 付）：g1 自己那段随票折 0，且 g1 不再占 E501（可开网吧 E601）
+    const g4 = await enterAt(clock(9), '6小时浴票+畅玩券');
+    await join(u1, g4, clock(11));
+    await payerLeave(u1, g4, clock(12));
+    expect(await pbLines(g1.id)).toEqual([{ name: `拼豆房 E501 房费（${g1.tagCode} 按人）`, amount: 3890, final: 0 }]);
+    const nb = await open('E601', g1, clock(12, 10));
+    await end(nb, clock(12, 30));
+
+    // 结束 E501 与 E502：g4 与 g3 各自折 0，结账走畅玩券口径
+    await end(u1, clock(13));
+    await end(u2, clock(12));
+    expect(await pbLines(g4.id)).toEqual([{ name: `拼豆房 E501 房费（${g4.tagCode} 按人）`, amount: 3890, final: 0 }]);
+    expect((await settle([g1.id], clock(14))).due).toBe(16800);
+    expect((await settle([g2.id], clock(16))).due).toBe(16800 + 3890);
+    expect((await settle([g3.id], clock(14))).due).toBe(16800);
+    expect((await settle([g4.id], clock(14))).due).toBe(16800);
     await checks();
   });
 });

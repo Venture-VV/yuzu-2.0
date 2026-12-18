@@ -46,6 +46,7 @@ import {
   byTechNo,
   canDo,
   canKeepRooms,
+  canMoveIntoOccupiedRoom,
   cantServe,
   dispatchable,
   dualTierOf,
@@ -65,6 +66,7 @@ import {
   REPAIR_CHOICES,
   roomName,
   rotationQueue,
+  sessionsOf,
   techLabel,
   tierAsked,
   tierLabel,
@@ -831,13 +833,15 @@ export function useRoomOps(c: RoomOpsCtx) {
       }
     }
     const movers = one ? [one] : r.guests;
+    // JG50（店主 2026-12-17）：单人房（非并房）也允许换到同房型还有位置的在用房间，选了在用房后走 move-guest（含正在计费时的房费确认）
+    const canJoinOccupied = canMoveIntoOccupiedRoom(r, !!one);
     const check = c.board?.capacityCheck !== false;
     const same = (x: Room) => (x.moveKey ?? x.categoryKey) === (r.moveKey ?? r.categoryKey) && (x.categoryKey !== OTHER_CATEGORY_KEY || x.businessType === r.businessType);
     // 1206-05：客人还没做完的项目（含候排的）都要能在那间做；留给了排队等房的别的客人的不列（服务端同样核对）
     const openItems = [...openSessionsOf({ ...r, guests: movers }).map((x) => x.s.itemId), ...movers.flatMap((g) => (g.pending ? [g.pending.itemId] : []))].map(itemOf);
     const ours = new Set(movers.map((g) => g.visitId));
     const fits = (x: Room) => openItems.every((i) => fitsItem(i, x)) && !(heldFor(c.board?.waits, x) && !ours.has(heldFor(c.board?.waits, x)!.visitId));
-    const room = (x: Room) => x.status === 'free' || x.status === 'booked' || (!!one && x.status === 'in_use' && x.merged.length <= 1 && !x.usage && !x.hotel);
+    const room = (x: Room) => x.status === 'free' || x.status === 'booked' || (canJoinOccupied && x.status === 'in_use' && x.merged.length <= 1 && !x.usage && !x.hotel);
     const seats = (x: Room) => fitsParty(x, movers.length, check);
     const left = leftMinutes(
       openSessionsOf({ ...r, guests: movers }).map((x) => x.s),
@@ -848,8 +852,8 @@ export function useRoomOps(c: RoomOpsCtx) {
     const targets = c.rooms.filter((x) => x.kind === 'service' && x.spaceId !== r.spaceId && room(x) && same(x) && fits(x) && seats(x) && free(x));
     if (!targets.length)
       return no(
-        `没有同类的${one ? '空房或有位置的房间' : '空房'}可以换`,
-        `只能换到同一类的房（同一房型；新房费计价打开以后同一个房间类型）${one ? '' : '的空房'}；放不下${movers.length > 1 ? `这 ${movers.length} 位` : ''}的（按核定人数）、项目做不了的、预约和剩下的时段撞上的不列`,
+        `没有同类的${canJoinOccupied ? '空房或有位置的房间' : '空房'}可以换`,
+        `只能换到同一类的房（同一房型；新房费计价打开以后同一个房间类型）${canJoinOccupied ? '' : '的空房'}；放不下${movers.length > 1 ? `这 ${movers.length} 位` : ''}的（按核定人数）、项目做不了的、预约和剩下的时段撞上的不列`,
       );
     const v = await kit.askFor({
       title: `换房 · ${one ? `手牌 ${one.tagCode} · ` : ''}${roomName(r)}`,
@@ -859,11 +863,12 @@ export function useRoomOps(c: RoomOpsCtx) {
     });
     if (!v) return;
     const to = targets.find((x) => x.key === v) ?? targets.find((x) => x.code.toUpperCase() === v.trim().toUpperCase());
-    if (!to) return no(`「${v}」不能去`, one ? '只能换到同一房型的空房或还有位置的房间' : '只能换到同一房型的空房');
+    if (!to) return no(`「${v}」不能去`, canJoinOccupied ? '只能换到同一房型的空房或还有位置的房间' : '只能换到同一房型的空房');
     // 选填的说明（照旧版换房框，R-8）
     const note = await askNote(kit, `换房 · ${roomName(r)} → ${roomName(to)}`, '为什么换，例如 空调不凉、客人要安静的');
     if (note === null) return;
-    if (one) {
+    const mover = one ?? (to.status === 'in_use' && r.guests.length === 1 ? (who ?? r.guests[0]!) : null);
+    if (mover) {
       // JG50（店主 2026-12-17）：按摩类一间一份房费——最后一位换到正在计费的房，原来那间的房费结到现在挂他，先给前台看金额
       let seenRoomFee: number | null = null;
       if (r.guests.length === 1 && r.fee?.status === 'running' && to.fee?.status === 'running') {
@@ -886,11 +891,14 @@ export function useRoomOps(c: RoomOpsCtx) {
       }
       const ok = await c.dispatchAct.run(
         'move-guest',
-        { visitId: one.visitId, toSpaceId: to.spaceId, expectedVersion: r.version, note, seenRoomFee },
-        `换房（只换一位）手牌 ${one.tagCode}：${r.code} → ${to.code}${note ? `（${note}）` : ''}`,
+        { visitId: mover.visitId, toSpaceId: to.spaceId, expectedVersion: r.version, note, seenRoomFee },
+        `换房（只换一位）手牌 ${mover.tagCode}：${r.code} → ${to.code}${note ? `（${note}）` : ''}`,
         to.spaceId!,
       );
-      if (ok) say(`手牌 ${one.tagCode} 从${roomName(r)}换到${roomName(to)}`, `钟和计时不变；${roomName(r)}其余 ${r.guests.length - 1} 位照常`, to.key);
+      if (ok) {
+        const leftNote = r.guests.length > 1 ? `${roomName(r)}其余 ${r.guests.length - 1} 位照常` : `${roomName(r)}${sessionsOf(r).some((x) => x.s.status !== 'waiting') ? '转待清' : '回到空闲'}`;
+        say(`手牌 ${mover.tagCode} 从${roomName(r)}换到${roomName(to)}`, `钟和计时不变；${leftNote}`, to.key);
+      }
       return;
     }
     const ok = await c.dispatchAct.run('move', { toSpaceId: to.spaceId, expectedVersion: r.version, note }, `换房 ${r.code} → ${to.code}${note ? `（${note}）` : ''}`, to.spaceId!);

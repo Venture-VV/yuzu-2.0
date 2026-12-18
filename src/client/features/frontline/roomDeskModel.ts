@@ -194,6 +194,10 @@ export const noHostText = (r: RoomCard) =>
 export const isEsportsType = (businessType: string): boolean => /电竞/.test(businessType) && !isPartyHostType(businessType);
 export const opensLikeTable = (r: Pick<RoomCard, 'spaceId' | 'kind' | 'businessType' | 'department'> & { wormhole?: unknown }) =>
   r.spaceId !== null && (!!r.wormhole || (r.kind === 'party' && r.department === 'leisure' && isEsportsType(r.businessType)));
+/** 开着的使用单按回车是不是直接结束（RF110 虫洞/非按人电竞房）；按人按小时（usage.people，JG8/JG43）回车进加人/移出/换付费人 */
+export const enterEndsUsageDirectly = (r: Pick<RoomCard, 'spaceId' | 'kind' | 'businessType' | 'department' | 'usage'> & { wormhole?: unknown }) => !!r.usage && opensLikeTable(r) && !r.usage.people;
+/** 换房时能否选同房型还有位置的在用房间：单换一位，或非并房的最后一位（JG50，选了在用房后走 move-guest） */
+export const canMoveIntoOccupiedRoom = (r: { guests: readonly unknown[]; merged: readonly unknown[] }, singleGuest: boolean) => singleGuest || (r.guests.length === 1 && r.merged.length <= 1);
 /** 这间空着、能开（空闲或已预订；待清、待查、维修的先收拾，与房态卡片开单一样拦） */
 export const openable = (r: Pick<RoomCard, 'status'>) => r.status === 'free' || r.status === 'booked';
 /** 这张手牌在这一页开着的那一间（使用单的开单手牌、虫洞位上的客人）；没有为 null */
@@ -483,13 +487,15 @@ export const stateHintOf = (r: RoomCard): string =>
               : !isServiceRoom(r)
                 ? r.wormhole?.stay
                   ? '再刷这张手牌、回车或按 F6 离开'
-                  : r.usage && opensLikeTable(r)
-                    ? '再刷开台的手牌、回车或按 F6 结束；开错了输 cf 撤单'
-                    : partyOpen(r)
-                      ? 'F8 或刷客人的手牌安排康美项目，dd 点单，F6 结束计费，开错了输 cf 撤单'
-                      : r.usage
-                        ? '结束计费按 F6，开错了输 cf 撤单'
-                        : '有客人在用'
+                  : r.usage?.people
+                    ? '回车加人、移出或换付费人；结束计费按 F6，开错了输 cf 撤单'
+                    : r.usage && opensLikeTable(r)
+                      ? '再刷开台的手牌、回车或按 F6 结束；开错了输 cf 撤单'
+                      : partyOpen(r)
+                        ? 'F8 或刷客人的手牌安排康美项目，dd 点单，F6 结束计费，开错了输 cf 撤单'
+                        : r.usage
+                          ? '结束计费按 F6，开错了输 cf 撤单'
+                          : '有客人在用'
                 : '回车打开客人的操作；钟都做完了按 F10 马上转待清';
 
 /** 房内操作的功能键与点击入口共用，时限在点击时核对。 */

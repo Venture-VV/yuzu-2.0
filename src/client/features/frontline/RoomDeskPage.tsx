@@ -102,6 +102,7 @@ import {
   awaitingOf,
   canHost,
   canKeepRooms,
+  enterEndsUsageDirectly,
   feeActionsOf,
   HOTEL_NO_ITEMS,
   hotelBlocks,
@@ -869,10 +870,10 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
       // 整间都在候排：回车就是排技师；有别的客人在做项目时回车打开客人的操作（候排的那位在里面「排技师」）
       const aw = awaitingOf(sel);
       if (aw.length && aw.length === sel.guests.length) return ops.assign(sel, aw[0]!);
-      // 店主 2026-12-16（第 59 节）：虫洞、电竞房跟台位一样，开着的回车就是结束；开着的轰趴房说能做什么
+      // 店主 2026-12-16（第 59 节）：虫洞、电竞房跟台位一样开着回车结束；按人按小时（usage.people，JG8/JG43）回车进加人/移出/换付费人，结束按 F6
       if (sel.wormhole?.stay) return leisure.leave(sel);
-      if (sel.usage && opensLikeTable(sel)) return hotel.endUsage(sel);
-      if (partyOpen(sel))
+      if (enterEndsUsageDirectly(sel)) return hotel.endUsage(sel);
+      if (partyOpen(sel) && !sel.usage?.people)
         return no(
           `${roomName(sel)}开着${sel.usage ? `（开房的手牌 ${sel.usage.tagCode}）` : ''}`,
           keyed('给房里的客人安排康美项目：按 F8 或刷他的手牌；点单输 dd；结束按 F6', '安排康美项目点「安排康美项目」；点单点「点单」；结束点「结束计费」'),
@@ -886,12 +887,10 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     if (sel.kind === 'party' && sel.spaceId !== null) return hotel.openUsage(sel);
     no(`${roomName(sel)}空着`, canHost(sel) ? '刷手牌开始安排，会优先排到这间' : !isServiceRoom(sel) ? noHostText(sel) : undefined);
   };
-  /**
-   * 回车做的那件事写成右栏的大按钮（iPad 没有回车键，店主 2026-12-15「iPad 不需要使用快捷键」；电脑上用手点也一样）：
-   * 待清的清洁完成、待查的查房完成、维修的恢复使用、整间候排的排技师。别的回车（打开客人的操作）在「操作」里都有按钮，不另放
-   */
+  /** 回车动作对应的右栏主按钮（iPad / 触屏无回车键）：清洁/查房/恢复使用、按人按小时加人移出、整间候排排技师 */
   const mainName = (r: Room): string | null => {
     if (r.status === 'dirty' || r.status === 'inspect' || r.status === 'maintenance') return keeps(r) ? { dirty: '清洁完成', inspect: '查房完成', maintenance: '恢复使用' }[r.status] : null;
+    if (r.status === 'in_use' && r.usage?.people && can('room.operate')) return '加人 / 移出';
     const aw = r.status === 'in_use' ? awaitingOf(r) : [];
     return aw.length && aw.length === r.guests.length && dispatcher ? '排技师' : null;
   };
