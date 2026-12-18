@@ -27,7 +27,7 @@ import { useRoomHistory } from './roomQueries';
 import { RoomCard } from './RoomCard';
 import { bookingFits, type ResumeAt } from './roomDeskMerge';
 import { capacityText } from './roomDeskCrm';
-import { DIRTY_LATE_MINUTES, awaitingOf, minutesSince, overdueOf, roomName, sessionText, sessionsOf, techLabel, type DeskKey, type GuestSession } from './roomDeskModel';
+import { DIRTY_LATE_MINUTES, awaitingOf, minutesSince, orderVoidTitle, overdueOf, roomName, sessionText, sessionsOf, techLabel, type DeskKey, type GuestSession } from './roomDeskModel';
 import { kindOf, kindPositionOf, queueKindsOf } from './clockDeskModel';
 
 const box = 'rounded-[14px] border border-line bg-card px-4 py-3';
@@ -185,7 +185,7 @@ export function OrderBox({
 }
 
 /** 选中这间房的详情：房名、状态、一句说明、房里每一个钟、一排动作按钮（写着键，用不了的是灰的） */
-/** 一单下面的小按钮（换房、换技师、换项目）：用不了的照样列出来、置灰，鼠标移上去写原因 */
+/** 一单下面的小按钮（换房、换技师、换项目、退项目）：用不了的照样列出来、置灰，鼠标移上去写原因 */
 function OrderAct({ label, title, off = false, onClick, testId }: { label: string; title: string; off?: boolean; onClick: () => void; testId: string }) {
   return (
     <button
@@ -225,9 +225,19 @@ export function RoomDetailBox({
   onNightSlip?: (g: RoomGuestView, photo: ImageRef) => Promise<void>;
   /**
    * 第二份文档需求 6（店主 2026-12-09）：每一单（还没做完的钟）下面直接有「换房、换技师、换项目」，不用先记 F7、F4、回车菜单；
-   * 走的还是原来那三个动作（换房查重房与预约、换技师有时限、换项目重算价格与时长，都留操作记录）。没有派钟权限的不给
+   * 走的还是原来那三个动作（换房查重房与预约、换技师有时限、换项目重算价格与时长，都留操作记录）。没有派钟权限的不给。
+   * 店主 2026-12-18（`docs/CRM_ROOM_FLOW.md` 第 65 节）：派了没上钟的退房被拦、回车菜单里的「退项目」找不到，每一单下面再加「退项目」，
+   * 走回车菜单里同一个退项目（没上钟的取消派钟、原因可以不写；上了钟的写原因；别人挂的、超时限的照旧要值班经理及以上）。
+   * 退项目还要「前台挂账」：没有的照样列出来、置灰写原因（canVoid，说法见 orderVoidTitle）
    */
-  orderActs?: { move: (x: GuestSession) => void; swap: (x: GuestSession) => void; change: (x: GuestSession) => void; swapLeft: (x: GuestSession) => number };
+  orderActs?: {
+    move: (x: GuestSession) => void;
+    swap: (x: GuestSession) => void;
+    change: (x: GuestSession) => void;
+    swapLeft: (x: GuestSession) => number;
+    voidItem: (x: GuestSession) => void;
+    canVoid: boolean;
+  };
   acts: { key: string; name: string; on: boolean; why?: string; run?: () => void }[];
   /**
    * 进化线 S2 第 2 条（待确认的默认做法，`docs/PENDING_DECISIONS.md`「进化线 S2」）：空闲客房的主操作做成一个大按钮，
@@ -382,6 +392,13 @@ export function RoomDetailBox({
                     testId={`room-detail-swap-${s.id}`}
                   />
                   <OrderAct label="换项目" title="换成别的项目，按新项目重算价格与时长" onClick={() => orderActs.change({ g, s })} testId={`room-detail-change-${s.id}`} />
+                  <OrderAct
+                    label="退项目"
+                    title={orderVoidTitle(s.status, orderActs.canVoid)}
+                    off={!orderActs.canVoid}
+                    onClick={() => orderActs.voidItem({ g, s })}
+                    testId={`room-detail-void-${s.id}`}
+                  />
                 </span>
               )}
             </li>

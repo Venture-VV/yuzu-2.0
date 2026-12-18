@@ -918,8 +918,8 @@ export function useRoomOps(c: RoomOpsCtx) {
         blind
           ? '请技师下钟，或请钟房取消没上的钟，下了钟再退房'
           : via
-            ? '下了钟马上就能转待清（不用等自动转待清）；还没上钟的不做了：回车选客人「退项目」'
-            : '在钟上的先下钟（F5）；还没上钟的不做了：回车选客人「退项目」；开错了房整间撤房输 cf',
+            ? '下了钟马上就能转待清（不用等自动转待清）；还没上钟的不做了：点右边那一单下面的「退项目」'
+            : '在钟上的先下钟（F5）；还没上钟的不做了：点右边那一单下面的「退项目」；开错了房整间撤房输 cf',
       );
     }
     const fee = p.roomFee && p.roomFee.amount > 0 ? p.roomFee : null;
@@ -1303,6 +1303,19 @@ export function useRoomOps(c: RoomOpsCtx) {
     c.startJoin(r);
   };
 
+  /**
+   * 详情里每一单下面的按钮（第二份文档需求 6；店主 2026-12-18 加「退项目」，docs/CRM_ROOM_FLOW.md 第 65 节）：走与 F7、F4、回车菜单同一组动作，带着这一单。
+   * 退项目还要「前台挂账」（needBill），没有的按钮置灰写原因
+   */
+  const orderActsOf = (r: Room) => ({
+    move: (x: GuestSession) => void move(r, x.g),
+    swap: (x: GuestSession) => void swapTech(r, x),
+    change: (x: GuestSession) => void changeItem(r, x),
+    swapLeft: (x: GuestSession) => swapLeft(x.s),
+    voidItem: (x: GuestSession) => void voidItem(r, x),
+    canVoid: c.can('frontdesk.operate'),
+  });
+
   return {
     extend,
     assign,
@@ -1324,6 +1337,7 @@ export function useRoomOps(c: RoomOpsCtx) {
     revokeLeft,
     canRevoke,
     swapLeft,
+    orderActsOf,
     records,
   };
 }

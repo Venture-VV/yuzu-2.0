@@ -1133,7 +1133,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
           key: 'F6',
           name: sel.usage ? '结束计费' : sel.wormhole ? '离开' : '退房',
           on: sel.status === 'in_use' && (!!sel.usage || !!sel.hotel?.stay || !!sel.wormhole?.stay || (isServiceRoom(sel) && openSessionsOf(sel).length === 0)),
-          why: '房里的项目都下钟了才能退房',
+          why: '房里的项目都下钟了才能退房；没上钟、不做了的点那一单下面的「退项目」',
         },
         { key: 'F7', name: '换房', on: sel.status === 'in_use' && isServiceRoom(sel), why: '有客人的技师房才能换房' },
         isPartyHost(sel)
@@ -1412,11 +1412,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
                 onOvernight={canNight ? (g) => void toggleNight(sel, g) : undefined}
                 overnightBusy={moves.busy || moves.locked}
                 onNightSlip={canSlip ? (g, photo) => addSlip(sel, g, photo) : undefined}
-                orderActs={
-                  dispatcher && !board?.statusOnly
-                    ? { move: (x) => void ops.move(sel, x.g), swap: (x) => void ops.swapTech(sel, x), change: (x) => void ops.changeItem(sel, x), swapLeft: (x) => ops.swapLeft(x.s) }
-                    : undefined
-                }
+                orderActs={dispatcher && !board?.statusOnly ? ops.orderActsOf(sel) : undefined}
               >
                 <PendingPanel op={state.op} onResolved={() => state.resolved()} />
                 {[hotel.ops.open, hotel.ops.end, hotel.ops.cancel, hotel.ops.people].map((o, i) => (
