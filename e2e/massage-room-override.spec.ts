@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { buildWorkbook, type WbSheet } from '../src/server/lib/xlsx';
 import type { BoardTag } from '../src/shared/frontdesk';
+import type { RoomCategoriesAdmin } from '../src/shared/room-center';
 import type { SpaceLedger } from '../src/shared/spaces';
 import { afterPasswordChange, passPortal } from './portal';
 
@@ -73,6 +74,12 @@ test.describe('全品类价目表支持房型导入与康美部特殊跨房型�
     const preview = root.getByTestId('price-catalog-preview-result');
     await expect(preview).toContainText('没有问题：6 项');
     await expect(preview.getByTestId('price-catalog-issues')).toContainText('70');
+    // 新表有存疑分类（如新板块与同板块房型拆分）：未确认前禁止导入，确认后才放行
+    await expect(root.getByTestId('price-room-sync-warning')).toBeVisible();
+    await expect(root.getByTestId('price-catalog-apply')).toBeDisabled();
+    await root.getByTestId('price-room-sync-confirm-all').click();
+    await expect(root.getByTestId('price-room-sync-confirmed')).toBeVisible();
+    await expect(root.getByTestId('price-catalog-apply')).toBeEnabled();
     await root.getByTestId('price-catalog-apply').click();
     await expect(root.getByTestId('price-catalog-done')).toContainText('已导入草稿');
     await root.getByRole('radio', { name: '按摩及助浴' }).click();
@@ -83,6 +90,14 @@ test.describe('全品类价目表支持房型导入与康美部特殊跨房型�
 
     const overview = await getJson<{ active: { id: number } | null; draft: { id: number } | null }>(page, '/api/admin/price-catalog');
     const hadActive = !!overview.active;
+    const beforeRoomsAdmin = await getJson<RoomCategoriesAdmin>(page, '/api/admin/room-categories');
+    const savedMatrixBackup = beforeRoomsAdmin.categories
+      .filter((c) => c.active && (c.source === 'service' || c.source === 'hall'))
+      .map((c) => ({
+        categoryId: c.id,
+        categories: beforeRoomsAdmin.itemCategories[String(c.id)] ?? null,
+        preferred: beforeRoomsAdmin.itemPreferred[String(c.id)] ?? [],
+      }));
     expect(overview.draft?.id).toBeTruthy();
     await send(page, 'post', '/api/admin/price-catalog/activate', {
       draftId: overview.draft!.id,
@@ -231,6 +246,9 @@ test.describe('全品类价目表支持房型导入与康美部特殊跨房型�
         if (afterOv.active && afterOv.previous) {
           await page.request.post('/api/admin/price-catalog/rollback', { data: { activeId: afterOv.active.id, reason: 'E2E 用完恢复原价目表', opKey: randomUUID() } });
         }
+      }
+      if (savedMatrixBackup.length > 0) {
+        await page.request.put('/api/admin/room-item-matrix', { data: { types: savedMatrixBackup } });
       }
     }
   });

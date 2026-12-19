@@ -31,9 +31,17 @@
 ## 重新编译打包
 
 ```bash
-bash android-room-terminal/build-apk.sh prod      # 主包：柚子包房终端 v2.1.0 (com.yuzu.roomterminal)
-bash android-room-terminal/build-call-apk.sh      # 配套独立包：一键呼叫服务 v1.0.0 (com.yuzu.roomcall)
+bash android-room-terminal/build-apk.sh prod                   # 主包：柚子包房终端 v2.1.0 (com.yuzu.roomterminal)
+bash android-room-terminal/build-call-apk.sh                   # 配套独立包：一键呼叫服务 v1.0.0 (com.yuzu.roomcall)
+bash android-room-terminal/build-guest-massage-apks.sh prod    # 对客双 APK：包房按摩 (com.yuzu.roommassage) + 休息按摩 (com.yuzu.loungemassage)
 ```
+
+### 对客按摩双 APK（`com.yuzu.roommassage` / `com.yuzu.loungemassage` · Shell v1.0.0）
+
+- **包房按摩 APK**：`com.yuzu.roommassage` · 应用名 **「包房按摩」** · 默认正式服地址 `https://sys.yuzusystem.xyz/guest-massage/room`（演示服 `https://demo.yuzusystem.xyz/guest-massage/room`）；
+- **休息按摩 APK**：`com.yuzu.loungemassage` · 应用名 **「休息按摩」** · 默认正式服地址 `https://sys.yuzusystem.xyz/guest-massage/lounge`（演示服 `https://demo.yuzusystem.xyz/guest-massage/lounge`）；
+- 两只 APK 均内置 GeckoView 128 ESR（`arm64-v8a`）与 USB HID 读卡器桥接，**不抢占系统 HOME 默认桌面、不内置呼叫服务员功能、各自独立 `androidx-startup` authorities**，可与「柚子包房终端」及「一键呼叫服务」同机并存，共享同一把发布签名密钥；
+- 下单流程严格执行二次确认：下单按钮默认置灰锁定（下方提示先呼叫服务员确认）→ 员工刷固定权限卡解锁 → 客人刷手牌下单（方式 C：休息按摩直连挂账派钟并 0.5 秒推康美；包房按摩 0.5 秒实时推康美「项目安排」一键排房）。
 
 > - 现场安装顺序：先覆盖安装主包 `yuzu-room-terminal-prod-v2.1.0-android11-1080p-arm64.apk`（保留原有登录与房间绑定），再安装 `yuzu-room-call-v1.0.0-android11.apk`，最后在爱尼桌面后台将底栏功能按钮绑定到「一键呼叫服务」（`com.yuzu.roomcall`）。
 

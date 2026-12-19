@@ -55,10 +55,13 @@ export const roomTypeAllows = (list: readonly string[] | null, i: Pick<ItemFit, 
 export const itemFitsRoom = (i: ItemFit, r: RoomSlot) => {
   const fit = r.businessType === undefined ? null : massageFits(i, r.businessType);
   if (fit === false) return false;
-  // 大堂项目（大堂按摩或支持房型含「大堂」）所有非客房房间通用。其他价目项目还须遵守后台给单项设的白名单，不能勾选不合适的房间扩大范围。
-  if (fit && isLobbyMassageItem(i)) return true;
+  // 单项「单独设」（在「房间 → 项目与房间」里给单个项目明确勾选房型/房间）：保存时已同步回写 massage_room_types，这里按单项白名单核对
   if (itemRoomLimited(i)) return i.roomSpaceIds.includes(r.spaceId) || (r.categoryId !== null && i.roomCategoryIds.includes(r.categoryId));
-  return roomTypeAllows(r.itemCategories, i);
+  // 若「房间 → 项目与房间」面板对该房型有明确设置（r.itemCategories !== null），以面板最新勾选为准（导入与手改均与 massage_room_types 双向同步）
+  if (r.itemCategories !== null) return roomTypeAllows(r.itemCategories, i);
+  // 面板未设（不限）：大堂项目所有非客房房间通用
+  if (fit && isLobbyMassageItem(i)) return true;
+  return true;
 };
 
 /** 一间房对一个项目：首选 / 能做 / 不能做（「房间 → 项目与房间」那张表的一格；店主 2026-12-15 FJ24、FJ35） */
@@ -73,10 +76,10 @@ export const ROOM_FIT_LABELS: Record<RoomFitLevel, string> = { preferred: '首�
 
 /** 不能做时说的那一句（服务端拒绝、页面提示同一句） */
 export const itemNotFitText = (i: ItemFit & { name: string }, roomLabel: string) =>
-  massageSection(i)
-    ? `「${i.name}」不能在${roomLabel}做，价目表支持${massageScopeLabel(massageSection(i)!, i.massageRoomTypes)}，请核对项目与房间设置`
-    : itemRoomLimited(i)
-      ? `「${i.name}」只在配好的房型、房间里做，${roomLabel} 不在里面：请换一间（项目的可用房间在后台「房间 → 项目与房间」里配）`
+  itemRoomLimited(i)
+    ? `「${i.name}」只在配好的房型、房间里做，${roomLabel} 不在里面：请换一间（项目的可用房间在后台「房间 → 项目与房间」里配）`
+    : massageSection(i)
+      ? `「${i.name}」不能在${roomLabel}做，价目表支持${massageScopeLabel(massageSection(i)!, i.massageRoomTypes)}，请核对项目与房间设置`
       : `「${i.name}」是「${roomGroupOf(i) || '没分类'}」的项目，${roomLabel} 不做这一类：请换一间能做的（房型能做哪几类在后台「房间 → 项目与房间」里配）`;
 
 /**
@@ -95,7 +98,7 @@ export function suggestedItemCategories(room: { name: string; businessTypes: rea
     ...(/足/.test(text) ? pick(/足/) : []),
     ...(/SPA|水疗/i.test(text) ? pick(/SPA|面护|面部/i) : []),
     ...(/头疗/.test(text) ? pick(/头疗/) : []),
-    ...(/按摩|推拿|踩背|康疗|康养|中医/.test(text) ? pick(/康疗|康养|中医|推拿|踩背/) : []),
+    ...(/按摩|推拿|踩背|康美|康疗|康养|中医/.test(text) ? pick(/康美|康疗|康养|中医|推拿|踩背/) : []),
   ].filter((c) => !/助浴|护理/.test(c) || /面/.test(c));
   return own.length ? [...new Set([...lobby, ...own, ...pick(/加项/)])] : null;
 }

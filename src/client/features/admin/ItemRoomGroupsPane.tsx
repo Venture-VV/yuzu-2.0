@@ -39,6 +39,8 @@ function useRefreshAfterSave() {
     void qc.invalidateQueries({ queryKey: ['admin', 'room-categories'] });
     void qc.invalidateQueries({ queryKey: ['catalog'] });
     void qc.invalidateQueries({ queryKey: ['room-center'] });
+    void qc.invalidateQueries({ queryKey: ['admin', 'price-catalog'] });
+    void qc.invalidateQueries({ queryKey: ['price-catalog'] });
   };
 }
 

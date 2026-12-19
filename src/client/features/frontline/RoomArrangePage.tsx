@@ -28,6 +28,7 @@ import { normalizeTagCode, TAG_CODE_PATTERN } from '@shared/frontdesk';
 import { CARD_UID_PATTERN, normalizeCardUid } from '@shared/frontdesk-risk';
 import { asksOvernight, MAX_SELLER_NO, NIGHT_SLIP, ROOM_BATCH_MAX, type RoomCard, type RoomCenterBoard, type RoomGuestBooking, type RoomGuestLookup } from '@shared/room-center';
 import { bookingCallType } from '@shared/tech-bookings';
+import type { GuestMassageDeskOrder } from '@shared/guest-massage';
 import type { ImageRef } from '@shared/requests';
 import type { ServiceItem } from '@shared/types';
 import { CALL_TYPE_LABELS } from '@shared/technicians';
@@ -46,6 +47,7 @@ import { PendingPanel, pendingFor, useFrontdeskOp, useFrontdeskPending } from '.
 import { lookupCard } from '../frontdesk/TagCardInput';
 import { SWIPE_TEXT, useDeskCardSwipe, type CardMessage } from './deskCard';
 import { ArrangeColumn } from './RoomArrangeColumn';
+import { GuestMassageAlerts, canViewGuestMassageOrders } from './GuestMassageAlerts';
 import { bindNightSlips } from './NightSlip';
 import {
   autoArrange,
@@ -114,6 +116,8 @@ export function RoomArrangePage() {
   const [picking, setPicking] = useState<{ id: string; what: 'room' | 'item'; seed?: number } | null>(null);
   /** 这一次提交的是哪几行（行的 id 与手牌）：出单成功只清这几行；过夜拍了留夜确认单的，出单成功以后挂到那一位的登记单上 */
   const sent = useRef<{ id: string; tag: string; visitId: number; spaceId: number | null; photos: ImageRef[] }[]>([]);
+  /** 从「包房按摩」APK 实时新单带入安排的行映射：rowId → guest_massage_orders.id */
+  const linkedOrders = useRef<Map<string, number>>(new Map());
   /** 留夜确认单还在上传的那几列（行的 id）：传完才出单 */
   const [slipBusy, setSlipBusy] = useState<ReadonlySet<string>>(new Set());
   /** 出单成功了、留夜确认单没挂上的（手牌与原因）：单照样出了，去房间详情里补传 */
@@ -452,6 +456,13 @@ export function RoomArrangePage() {
     void qc.invalidateQueries({ queryKey: ['tech-bookings'] });
     const out = sent.current;
     sent.current = [];
+    for (const o of out) {
+      const gmOrderId = linkedOrders.current.get(o.id);
+      if (gmOrderId !== undefined) {
+        linkedOrders.current.delete(o.id);
+        void api.post(`/api/guest-massage/orders/${gmOrderId}/arranged`, { spaceId: o.spaceId }).catch(() => undefined);
+      }
+    }
     setSlipErr([]);
     void bindSlips(out, board);
     setRows((list) => {
@@ -699,6 +710,31 @@ export function RoomArrangePage() {
       )}
     </>
   );
+  const rawGmOrderId = params.get('massageOrder');
+  const autoFillOrderId = rawGmOrderId && /^\d+$/.test(rawGmOrderId) ? Number(rawGmOrderId) : null;
+  const fillFromGuestMassage = (order: GuestMassageDeskOrder) => {
+    setDone(null);
+    const already = rows.find((r) => linkedOrders.current.get(r.id) === order.id || (r.tag.trim() === order.tagCode && r.itemId === order.itemId));
+    if (already) {
+      toast({ tone: 'info', title: `手牌 ${order.tagCode} 的包房按摩单已在当前安排列表中` });
+      return;
+    }
+    const empty = rows.find((r) => !r.tag.trim() && r.itemId === null && r.roomKey === null);
+    if (empty) {
+      linkedOrders.current.set(empty.id, order.id);
+      patch(empty.id, { tag: order.tagCode, guest: null, lookupError: null, itemId: order.itemId, tier: null, techId: order.techId, techText: '', callType: 'designated', booking: null });
+      void lookup({ ...empty, tag: order.tagCode });
+    } else if (rows.length < ROOM_BATCH_MAX) {
+      const row: ArrangeRow = { ...nextRow(), tag: order.tagCode, itemId: order.itemId, techId: order.techId, callType: 'designated' };
+      linkedOrders.current.set(row.id, order.id);
+      setRows((list) => [...list, row]);
+      void lookup(row);
+    } else {
+      toast({ tone: 'error', title: `最多同时安排 ${ROOM_BATCH_MAX} 位客人，请先出单后再填入` });
+      return;
+    }
+    toast({ tone: 'success', title: `已带入包房按摩单：手牌 ${order.tagCode} · ${order.itemName} · ${order.techNo} 号 ${order.techName}` });
+  };
   const intro = `几位客人一起来：一${unit}一位，刷手牌（填进光标所在的那一${unit}）、选房间、项目、技师，填完一次出单。技师默认轮排：没人空的先开房候排，钟房补排。`;
   return (
     <div
@@ -712,6 +748,18 @@ export function RoomArrangePage() {
         review();
       }}
     >
+      {canViewGuestMassageOrders(can) && (
+        <GuestMassageAlerts
+          surface="arrange"
+          onFillArrange={fillFromGuestMassage}
+          autoFillOrderId={autoFillOrderId}
+          onAutoFilled={() => {
+            const next = new URLSearchParams(params);
+            next.delete('massageOrder');
+            setParams(next, { replace: true });
+          }}
+        />
+      )}
       {/* 上：标题、这一批的开始时间（与标题同一行、标签在左）；电脑多一行键盘说明 */}
       <header className="shrink-0 px-4 pt-4 pb-3">
         <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
