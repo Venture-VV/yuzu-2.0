@@ -57,7 +57,8 @@ test('空着的房说一句能做什么（stateHintOf）', async ({ step }) => {
     expect(hint.endsWith('F10 标待清，F11 维修')).toBe(true);
   });
   await step('开房计时的、休息大厅床位照旧', () => {
-    expect(stateHintOf(card('party', '娱乐室'))).toBe('回车开单计时，F10 标待清，F11 维修');
+    // 第 71 节：开单计时的房右栏也有「开房」按钮，这一句跟着说「回车开房」
+    expect(stateHintOf(card('party', '娱乐室'))).toBe('回车开房（开单计时），F10 标待清，F11 维修');
     expect(stateHintOf(card('hall', '休息大厅'))).toBe('刷手牌安排项目，F8 安排休息，F10 标待清，F11 维修');
   });
 });

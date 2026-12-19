@@ -34,6 +34,7 @@ import { opsMemorySummary, recordResponse } from './ops/probe-metrics';
 import { probeReport } from './ops/probe-report';
 import { registerCatalogRoutes } from './modules/catalog';
 import { registerCatalogOfficialRoutes } from './modules/catalog-official';
+import { registerServiceFeeExemptRoutes } from './modules/service-fee-exempt';
 import { registerFrontdeskRoutes } from './modules/frontdesk/routes';
 import { registerCashierRequestRoutes } from './modules/frontdesk/index';
 import { registerDiningV8230Routes } from './modules/dining-v8230';
@@ -179,6 +180,7 @@ import { registerOaAttachmentRoutes } from './modules/oa/attachments';
 import { registerTechnicianRoutes } from './modules/technicians';
 import { registerTechnicianAdminRoutes } from './modules/technician-admin';
 import { registerTechnicianPerformanceRoutes } from './modules/technician-performance';
+import { registerKangmeiSalesRoutes } from './modules/kangmei-sales';
 import { registerShiftEndRoutes } from './modules/technician-shift-end';
 import { registerTechnicianRankingRoutes } from './modules/technician-ranking';
 import { registerClockroomRoutes } from './modules/clockroom-routes';
@@ -543,6 +545,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerOaAttachmentRoutes(app, deps);
   registerCatalogRoutes(app, deps);
   registerCatalogOfficialRoutes(app, deps);
+  registerServiceFeeExemptRoutes(app, deps);
   registerSettingsRoutes(app, deps);
   registerStoreRoutes(app, deps);
   registerWecomRoutes(app, deps);
@@ -746,6 +749,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerTechnicianAdminRoutes(app, deps);
   // 技师提成绩效（12.13 第 3 条，docs/TECH_1213.md 第 4 节）：按岗位、按提成板块看提成与上钟数，导出
   registerTechnicianPerformanceRoutes(app, deps);
+  registerKangmeiSalesRoutes(app, deps);
   // 班次结束自动下牌（12.13 第 6 条）：技师管理里的开关
   registerShiftEndRoutes(app, deps);
   // 技师榜单（docs/TECH_RANKING.md）：名册 + 钟房状态的只读榜单、技师照片

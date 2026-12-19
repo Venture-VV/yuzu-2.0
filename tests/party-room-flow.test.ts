@@ -72,7 +72,7 @@ test('哪间算轰趴房（isPartyHostType、partyHostsItems）', async ({ step 
 
 test('房间页上轰趴房的键（noHostBlocks）：开房以后康美那一套能用，只不换房、不补单', async ({ step }) => {
   const party = card('party', '轰趴房', { usageTag: 'A001' });
-  await step('轰趴房：加钟、加项目、换技师、换项目、上下钟、F8、候排、提醒、提成人都不拦；换房（F7）、补单（bd）照旧拦', () => {
+  await step('轰趴房：加钟、加项目、换技师、换项目、上下钟、F8、候排、提醒都不拦；换房（F7）、补单（bd）照旧拦', () => {
     expect(isServiceRoom(party)).toBe(false);
     expect(isPartyHost(party)).toBe(true);
     for (const k of TECH_ONLY_KEYS) expect(noHostBlocks(party, k), k).toBe(k === 'F7' || k === 'bd');

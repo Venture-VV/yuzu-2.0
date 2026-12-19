@@ -85,6 +85,17 @@ describe('轰趴房能做哪些项目', () => {
   it('不要技师的项目不管', () => {
     expect(itemFitsRoom({ ...kangliao, technicianRequired: false, catalogCategory: null }, room('轰趴房', []))).toBe(true);
   });
+
+  it('助浴、护理照旧只在浴区：表上勾了、项目自己配了这间也不进，说法照价目表', () => {
+    const bath = priced('助浴', '助浴');
+    const care = priced('护理', '护理');
+    const r = room('轰趴房', ['助浴', '护理', '康疗']);
+    expect(itemFitsRoom(bath, r)).toBe(false);
+    expect(itemFitsRoom(care, r)).toBe(false);
+    expect(itemFitsRoom({ ...bath, roomSpaceIds: [9] }, r)).toBe(false);
+    expect(itemNotFitText({ ...bath, name: '搓澡' }, 'P01', r)).toContain('价目表支持');
+    expect(itemFitsRoom(kangliao, r)).toBe(true);
+  });
 });
 
 describe('普通房照旧：价目表先管，表只收窄', () => {

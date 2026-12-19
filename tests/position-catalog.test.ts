@@ -180,8 +180,21 @@ test('岗位职权数据（P04）', async ({ step }) => {
         'gmo',
         'kangmei.lead',
         'kangmei.staff',
+        // 1024（店主 2026-12-18 RF135）：娱乐部开开单即占用的房，「客房入住、退房」给娱乐部负责人与员工
+        'ent.lead',
+        'ent.staff',
+        // 1026（店主 2026-12-19）：康美部员工出单统计与导出（kangmeiSales.read），只给总经办与康美部负责人，绝不给普通员工
+        'gmo',
+        'kangmei.lead',
       ].map((k) => ['suggestions', k]),
     );
+    // 1026：康美部员工出单统计与导出仅给总经办与康美部负责人，绝不给普通员工
+    expect(
+      rows
+        .filter((r) => r.permission === 'kangmeiSales.read')
+        .map((r) => r.positionKey)
+        .sort(),
+    ).toEqual(['gmo', 'kangmei.lead']);
     // 968：差评公示管理默认收敛为总经办、大客户部负责人与员工（店主/超级管理员全权不列在 position_suggestions）
     expect(
       rows

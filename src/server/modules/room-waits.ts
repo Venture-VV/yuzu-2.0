@@ -17,9 +17,23 @@ import type { FastifyInstance, preHandlerAsyncHookHandler } from 'fastify';
 import { z } from 'zod';
 import { PRICE_TIERS, type PriceTier } from '@shared/catalog';
 import type { FrontdeskOpLookup } from '@shared/frontdesk';
+import { isBathMassageSection, massageScopeLabel, massageSection } from '@shared/massage-rooms';
 import { hostsTechnicians, roomKindOf } from '@shared/room-center';
 import { itemCategoriesOf, itemPreferredOf, newRoomFeeApplies } from '@shared/room-center-rules';
-import { itemFitsRoom, itemNotFitText, planHolds, type ItemFit, type ItemRoomOptions, type ItemRooms, type RoomSlot, type RoomWaitView } from '@shared/room-waits';
+import {
+  itemFitsRoom,
+  itemNotFitText,
+  itemRoomLimited,
+  partyRoomByTable,
+  planHolds,
+  roomGroupOf,
+  type ItemFit,
+  type ItemRoomOptions,
+  type ItemRooms,
+  type RoomSlot,
+  type RoomWaitView,
+} from '@shared/room-waits';
+import { ROOM_BUSINESS_TYPE } from '@shared/spaces';
 import type { Db, Sql, Tx } from '../db';
 import { guard } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
@@ -150,13 +164,24 @@ export async function takeHeldRoom(tx: Tx, a: { spaceId: number; label: string; 
   await tx`UPDATE room_waits SET status = 'done', ended_at = ${a.at}, ended_by = ${a.actorId} WHERE id = ${held.id}`;
 }
 
+/** 特殊情况跨房型安排留痕（康美部手动二次确认后放行，客房与浴区项目除外） */
+export interface RoomFitOverrideRecord {
+  itemName: string;
+  expectedScope: string;
+  actualBusinessType: string;
+}
+
 /**
  * 这几个项目都能在这间房做（登记、加项目、换项目、补单、换房、钟房派钟都调）：项目配了可用房型 / 房间、这间不在里面的，
- * 或项目没配、这间房的房型不做这一类的（店主 2026-12-15 需求 4）拒绝（ROOM_NOT_FOR_ITEM）。只读，不加锁
+ * 或项目没配、这间房的房型不做这一类的（店主 2026-12-15 需求 4）拒绝（ROOM_NOT_FOR_ITEM）。
+ * 康美部在特殊情况下手动确认（overrideRoomFit=true）时允许放行非客房房间，但客房与浴区项目绝不放行。只读，不加锁
  */
-export async function assertItemsFitRoom(tx: Tx, a: { spaceId: number; businessType: string; roomCategoryId: number | null; label: string; itemIds: readonly number[] }) {
+export async function assertItemsFitRoom(
+  tx: Tx,
+  a: { spaceId: number; businessType: string; roomCategoryId: number | null; label: string; itemIds: readonly number[]; overrideRoomFit?: boolean },
+): Promise<RoomFitOverrideRecord | null> {
   const ids = [...new Set(a.itemIds)];
-  if (!ids.length) return;
+  if (!ids.length) return null;
   const items = await tx<(FitRow & { name: string })[]>`
     SELECT i.name, i.category, i.technician_required, i.room_category_ids, i.room_space_ids, i.catalog_category_code, i.catalog_category_name, i.massage_room_types,
       g.name AS room_group
@@ -164,7 +189,16 @@ export async function assertItemsFitRoom(tx: Tx, a: { spaceId: number; businessT
   const [cats, rules] = await Promise.all([activeCategories(tx), loadRoomCenterRules(tx)]);
   const slot = slotOf(rules, itemColumnResolver(cats), a.spaceId, categoryResolver(cats)(a), a.businessType);
   const bad = items.find((i) => !itemFitsRoom(fitOf(i), slot));
-  if (bad) throw unprocessable('ROOM_NOT_FOR_ITEM', itemNotFitText({ ...fitOf(bad), name: bad.name }, a.label, slot));
+  if (!bad) return null;
+  const fit = fitOf(bad);
+  const section = massageSection(fit);
+  if (!a.overrideRoomFit || a.businessType === ROOM_BUSINESS_TYPE || (section && isBathMassageSection(section))) {
+    throw unprocessable('ROOM_NOT_FOR_ITEM', itemNotFitText({ ...fit, name: bad.name }, a.label, slot));
+  }
+  // 轰趴房那一列设过的照表（RF136）：说的是表上的类，不说价目表的支持房型
+  const scope = partyRoomByTable(slot) ? null : section;
+  const expectedScope = scope ? massageScopeLabel(scope, bad.massageRoomTypes) : itemRoomLimited(fit) ? '项目限定房型' : `支持「${roomGroupOf(fit) || '未分类'}」的房型`;
+  return { itemName: bad.name, expectedScope, actualBusinessType: a.businessType };
 }
 
 /**
@@ -213,12 +247,23 @@ export async function assertSessionFitsSpace(tx: Tx, sessionId: number, spaceId:
  * 登记进一间房以前（房态行已锁）：项目能不能在这间房做、这间房是不是留给了别人；登记的是留给自己的房间、或排队时要做的项目的，这一位的排队结束。
  * 在 registerRoom 里、挂账（锁来访）以前调
  */
-export async function claimRoomForItem(tx: Tx, a: { spaceId: number; businessType: string; roomCategoryId: number | null; label: string; itemId: number; visitId: number; at: Date; actorId: number }) {
-  await assertItemsFitRoom(tx, { spaceId: a.spaceId, businessType: a.businessType, roomCategoryId: a.roomCategoryId, label: a.label, itemIds: [a.itemId] });
+export async function claimRoomForItem(
+  tx: Tx,
+  a: { spaceId: number; businessType: string; roomCategoryId: number | null; label: string; itemId: number; visitId: number; at: Date; actorId: number; overrideRoomFit?: boolean },
+): Promise<RoomFitOverrideRecord | null> {
+  const override = await assertItemsFitRoom(tx, {
+    spaceId: a.spaceId,
+    businessType: a.businessType,
+    roomCategoryId: a.roomCategoryId,
+    label: a.label,
+    itemIds: [a.itemId],
+    overrideRoomFit: a.overrideRoomFit,
+  });
   await takeHeldRoom(tx, { spaceId: a.spaceId, label: a.label, visitIds: [a.visitId], at: a.at, actorId: a.actorId });
   await tx`
     UPDATE room_waits SET status = 'done', ended_at = ${a.at}, ended_by = ${a.actorId}
     WHERE visit_id = ${a.visitId} AND status IN ('waiting', 'held') AND item_id = ${a.itemId}`;
+  return override;
 }
 
 /** 排队：没有能做这个项目的空房时（前台在房态中心点「排队」）。返回排队编号；排进去以后马上按排队先后留一次房 */

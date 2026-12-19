@@ -17,7 +17,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Download, FileUp, History, Plus, Undo2 } from 'lucide-react';
 import {
   PRICE_CHANGE_LABELS,
-  MASSAGE_SECTIONS,
+  MASSAGE_ALL_SECTIONS,
   PRICE_KIND_LABELS,
   PRICE_SHEET_NAMES,
   PRICE_SHEETS,
@@ -270,7 +270,7 @@ function EntryList({ setId, entries, initialSheet }: { setId: number; entries: P
   const [section, setSection] = useState('');
   const [q, setQ] = useState('');
   const [only, setOnly] = useState<Only>('active');
-  const sections: readonly string[] = sheet === 'massage' ? MASSAGE_SECTIONS : [];
+  const sections: readonly string[] = sheet === 'massage' ? MASSAGE_ALL_SECTIONS : [];
   const rows = useMemo(
     () =>
       entries.filter(
@@ -872,7 +872,8 @@ function ImportCard({ initial, onImported }: { initial: PriceSheet | null; onImp
       </p>
       {(target === 'massage' || target === 'all') && (
         <p className="mt-2 text-[13px] text-ink-2">
-          按摩及助浴的「支持房型」选填。可填 SPA房、按摩房、踩背房、头疗房、足浴房或投影足浴房，多种用顿号分开。留空先读「类型」里的具体房型，再按板块匹配。大堂按摩通用，客房除外，轰趴房须先开房。
+          按摩及助浴的「支持房型」选填。可填
+          SPA房、按摩房、踩背房、头疗房、足浴房、投影足浴房、中医房或大堂，多种用空格、顿号或斜杠分开。留空先读「类型」里的具体房型，再按板块匹配。大堂项目所有非客房房间都支持，客房除外，轰趴房须先开房。
         </p>
       )}
       <label className="mt-3 flex cursor-pointer flex-wrap items-center gap-3 rounded-md border border-dashed border-line-strong px-4 py-3 text-[13px] hover:border-ink-3">

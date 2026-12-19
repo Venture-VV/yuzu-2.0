@@ -94,7 +94,7 @@ import { useFeeRevokeGrant } from './roomDeskFeeGrant';
 import { LooseClocksBar, useLooseClocks } from './roomDeskLoose';
 import { roomOrderTarget, useRoomOrderOutlets } from './roomOutlets';
 import { useCartPicker } from './roomCartPicker';
-import { RoomCallAlerts } from './RoomCallAlerts';
+import { RoomCallAlerts, canViewRoomCalls } from './RoomCallAlerts';
 import { RoomRecordsDialog, type RecordsRoom } from './RoomRecordsPanel';
 import {
   askNote,
@@ -271,6 +271,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     kit,
     board,
     arrangeOnly: arranger,
+    canOverrideRoomFit: can('room.arrange'),
     rooms,
     sel,
     techs,
@@ -440,12 +441,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         label: roomName(r),
         sub: ROOM_STATUS_LABELS[r.status],
         run: () => {
-          if (order && canHostByHand(r)) setOrder({ ...order, roomKey: r.key });
-          else if (order)
-            no(
-              `${roomName(r)}现在是「${ROOM_STATUS_LABELS[r.status]}」，不能安排`,
-              r.status === 'dirty' ? '先清洁完成再用' : r.status === 'inspect' ? '查房员点「查房完成」以后再用' : '换一间空着的技师房或床位',
-            );
+          if (order) void arrange.selectRoom(r);
           setSelKey(r.key);
           f.reveal(r, false);
         },
@@ -658,7 +654,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     setSelKey(r.key);
     f.reveal(r, false);
   };
-  // 房态优化 2026-12-11：提醒、提成人 / 扩钟人、消费明细、打消费单、指派查房（roomDesk1211.tsx；2026-12-14 改成派给查房员）
+  // 房态优化 2026-12-11：提醒、消费明细、打消费单、指派查房（roomDesk1211.tsx；2026-12-14 改成派给查房员；提成人 / 扩钟人已于 2026-12-19 下线）
   const d12 = useDesk1211({ kit, board, rooms, moves, state, can, now, say, no, fail, refresh, openRoom: (key) => openRoom(rooms.find((r) => r.key === key)) });
   const openAlertRoom = (spaceId: number | null) => openRoom(spaceId === null ? null : rooms.find((r) => r.spaceId === spaceId && r.kind !== 'hotel'));
   /**
@@ -851,7 +847,6 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     if (cmd === 'hx') return sel.status === 'in_use' ? ops.changeItem(sel) : no(`${roomName(sel)}现在${ROOM_STATUS_LABELS[sel.status]}`, stateHint(sel));
     if (cmd === 'ft') return ops.changeState(sel, roomState);
     if (cmd === 'tx') return d12.remind(sel);
-    if (cmd === 'tc') return d12.credit(sel);
     if (cmd === 'xf') return d12.openBill(sel);
     if (cmd === 'dy') return d12.print(sel);
     if (cmd === 'qs') return d12.clean(sel);
@@ -885,15 +880,15 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     if (opensLikeTable(sel)) return leisure.openHere(sel);
     if (sel.kind === 'party' && sel.spaceId !== null) return hotel.openUsage(sel);
     if (ops.openRoomHere(sel)) return ops.openRoom(sel);
-    no(`${roomName(sel)}空着`, canHost(sel) ? '刷手牌开始安排，会优先排到这间' : !isServiceRoom(sel) ? noHostText(sel) : undefined);
+    no(`${roomName(sel)}空着`, canHost(sel) ? '刷手牌开始安排，会优先排到这间' : !isServiceRoom(sel) ? stateHint(sel) : undefined);
   };
-  /** 回车动作对应的右栏主按钮（iPad / 触屏无回车键）：清洁/查房/恢复使用、按人按小时加人移出、整间候排排技师、能只开房的空房开房（第 69 节） */
+  /** 回车动作对应的右栏主按钮（iPad / 触屏无回车键）：清洁/查房/恢复使用、按人按小时加人移出、整间候排排技师、能只开房的空房与开单计时的空房（棋牌房、轰趴房）开房（第 69、71 节） */
   const mainName = (r: Room): string | null => {
     const main = { dirty: '清洁完成', inspect: '查房完成', maintenance: '恢复使用', blocked: '取消占用' } as Partial<Record<Room['status'], string>>;
     if (main[r.status]) return keeps(r) ? main[r.status]! : null;
     if (r.status === 'in_use' && r.usage?.people && can('room.operate')) return '加人 / 移出';
     const aw = r.status === 'in_use' ? awaitingOf(r) : [];
-    return aw.length && aw.length === r.guests.length && dispatcher ? '排技师' : ops.openRoomHere(r) ? keyed('开房（回车）', '开房') : null;
+    return aw.length && aw.length === r.guests.length && dispatcher ? '排技师' : ops.opensHere(r) ? keyed('开房（回车）', '开房') : null;
   };
   const enter = async () => {
     if (kit.ask) return kit.enter();
@@ -1135,7 +1130,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   const awaitLate = rooms.filter((r) => awaitingOf(r).some((g) => !!board && awaitIsLate(g, now, board)));
   const acts = sel
     ? [
-        ...projectRoomActions(sel, roomActions, dispatcher || arranger, () => void runCommand('hx')),
+        ...projectRoomActions(sel, roomActions, dispatcher || arranger, ops),
         sel.status === 'in_use'
           ? { key: 'F10', name: '转待清', on: isServiceRoom(sel) && !sel.usage && openSessionsOf(sel).length === 0 && turnover, why: '钟做完才能转待清（走退房）；要「钟房派钟」或「房间调度」' }
           : {
@@ -1179,7 +1174,6 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
           why: '房里有客人才能设；要「钟房派钟」权限',
           run: () => void runCommand('tx'),
         },
-        { key: 'tc', name: '提成人 / 扩钟人', on: sel.guests.some((g) => g.registrationId !== null) && dispatcher, why: '房态登记的客人才有；要「钟房派钟」权限', run: () => void runCommand('tc') },
         { key: 'xf', name: '消费明细', on: sel.guests.length > 0 && can('frontdesk.read'), why: '房里有客人才有；要「前台查看」权限', run: () => void runCommand('xf') },
         { key: 'dy', name: '打消费单', on: sel.guests.length > 0 && can('frontdesk.read'), why: '房里有客人才有；要「前台查看」权限', run: () => void runCommand('dy') },
         {
@@ -1213,8 +1207,8 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-paper" data-testid="room-desk">
-      {/* 12.13 第 2 条：包房呼叫服务顾问，右上角弹窗、只能人工关（康美养生；休闲娱乐的房间没有包房终端） */}
-      {dept !== 'leisure' && (can('technician.dispatch') || can('technician.manage') || can('frontdesk.operate') || can('room.operate')) && <RoomCallAlerts />}
+      {/* 12.13 第 2 条 / 12.18 方案 B2：包房一键呼叫服务，仅康美养生页右上角弹窗并响提示音、只能人工关 */}
+      {dept !== 'leisure' && canViewRoomCalls(can) && <RoomCallAlerts />}
       <header className="flex shrink-0 flex-wrap items-center gap-x-6 gap-y-1 border-b border-line bg-paper-2 px-6 py-2.5">
         {/* 第二份文档需求 3：房态中心改名「康美养生」；休闲娱乐的房间另是一页（侧栏「休闲娱乐」，页头可换到台位） */}
         <h1 className="text-[16px] font-bold" data-testid="room-desk-title">

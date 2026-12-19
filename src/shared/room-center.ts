@@ -19,7 +19,7 @@ import type { OrderSwitch, RoomOrderSummary } from './room-orders';
 import type { BookingKind, BookingSource, BookingStatus } from './bookings';
 import type { TechBookingStage, TechBookingType } from './tech-bookings';
 import type { RoomDepartment } from './room-center-rules';
-import type { RoomCleanTaskView, RoomCreditView, RoomReminderView } from './room-center-1211';
+import type { RoomCleanTaskView, RoomReminderView } from './room-center-1211';
 import type { RoomFeePlanView } from './room-fees';
 
 /**
@@ -292,8 +292,6 @@ export interface RoomGuestView {
   /** 房态优化需求 6：开单时加入了 VIP 队列（候排补排技师时排在普通单前面）；vipLevel 是当时的会员等级（散客 0） */
   vip?: boolean;
   vipLevel?: number;
-  /** 房态优化需求 3：这一单现在的提成人、扩钟人（只看房态的账号看不到，为空） */
-  credits?: RoomCreditView[];
 }
 
 /** 排队的钟的派法：同一位技师接着做 / 到时候交给钟房按当时的轮钟派 */
@@ -576,7 +574,7 @@ export const ROOM_EVENT_KINDS = [
   // 8.3.57（迁移 830）：排队的钟（FL3，房2）、改已做完的安排（FL4，房5）
   'queue',
   'amend',
-  // 房态功能优化（店主 2026-12-11，迁移 985）：设提醒、提醒处理完 / 取消、提成人 / 扩钟人、指派清扫
+  // 房态功能优化（店主 2026-12-11，迁移 985）：设提醒、提醒处理完 / 取消、提成人 / 扩钟人（2026-12-19 下线写入，保留类型用于展示历史记录）、指派清扫
   'remind',
   'remind_end',
   'credit',
@@ -852,10 +850,11 @@ export const hostsTechnicians = (kind: RoomSource, businessType: string, wormhol
 export const isPartyHostType = (businessType: string): boolean => /轰趴|派对/.test(businessType);
 /**
  * 钟单能记在哪种空间（派钟、换房间时核对，空间台账停用与改业态时拦，每日自检照这一条核对，#680）：技师服务类业态、
- * 休息大厅的床位（福田店 FT-16：大厅开单选床位）、开着使用单的轰趴房（第 59 节）。partyOpen 是这间有没有开着的使用单
+ * 休息大厅的床位（福田店 FT-16：大厅开单选床位）、开着使用单的轰趴房（第 59 节）。partyOpen 是这间有没有开着的使用单。
+ * groupDispatch：价格表的房间类型组头「开房派不派技师」选了「派」（店主 2026-12-18，JG57；服务端 room-dispatch.ts 查）——只加不减
  */
-export const takesSessions = (businessType: string, partyOpen: boolean): boolean =>
-  isTechnicianBusinessType(businessType) || isLobbyBusinessType(businessType) || (partyOpen && isPartyHostType(businessType));
+export const takesSessions = (businessType: string, partyOpen: boolean, groupDispatch = false): boolean =>
+  groupDispatch || isTechnicianBusinessType(businessType) || isLobbyBusinessType(businessType) || (partyOpen && isPartyHostType(businessType));
 /**
  * 能给房里的客人登记康美项目的轰趴房：开单即占用（kind party）、业态是轰趴房、不是虫洞位。
  * 要先开单计时（房费照使用单收），登记只是给在场的客人派技师——下钟就不占这间（同休息大厅），整间什么时候空看使用单（RF106）

@@ -486,6 +486,13 @@ export const PERMISSIONS = {
   'report.technicians': { roles: ['owner', 'store_manager', 'duty_manager'], duties: ['payable', 'cost'] },
   /** 技师提成：按提成规则算出的每位技师提成与明细导出（v0.7.1，待确认：默认店主与店总） */
   'report.commission': { roles: ['owner', 'store_manager'], duties: ['payable', 'cost'] },
+  /**
+   * 康美部员工出单统计与导出（店主 2026-12-19）：按开单员归集康美部员工出单项目数、金额与多场景提成，支持查看明细与导出。
+   * 仅部门负责人及以上管理层可见：旧岗位默认店主、店总（不挂 kangmei 职责，防普通员工看到）；新岗位默认进康美部负责人（kangmei.lead）与总经办（迁移 1026）
+   */
+  'kangmeiSales.read': { roles: ['owner', 'store_manager'] },
+  /** 康美部员工出单提成规则配置（店主 2026-12-19）：编辑与发布按门店版本化的多场景提成规则；默认仅店主 */
+  'kangmeiSales.config': { roles: ['owner'] },
   /** 营销成本测算（8.0.4，HY14）：券、赠金、会员折扣、服务类权益的实核成本；有财务职责的账号一律没有（见 FINANCE_EXCLUDED） */
   'marketing.cost': { roles: ['owner', 'store_manager'] },
   // ── 前台风控（8.1.15《浴族系统需求汇总》块 A，docs/FRONTDESK_RISK_V8115.md，FK1 待确认：值班经理及以上）──
@@ -824,6 +831,8 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   'report.members': '看会员总览（储值、新增、活跃、等级）',
   'report.technicians': '看技师业绩（钟数、点钟 / 轮钟、金额）',
   'report.commission': '看技师提成与导出提成明细',
+  'kangmeiSales.read': '康美出单统计：看康美部员工出单项目数、金额、提成明细并导出（仅部门负责人及以上）',
+  'kangmeiSales.config': '康美出单提成规则：配置与发布指定项目、价格区间、出单量阶梯及组合提成比例',
   'marketing.cost': '营销成本测算（券、赠金、会员折扣的实核成本；有财务职责的账号不生效）',
   'studio.edit': 'UI 工作台：改版面草稿、传素材、预览',
   'studio.publish': 'UI 工作台：发布、回滚版面（平板马上换成新样子）',
@@ -1004,7 +1013,7 @@ export const PERMISSION_GROUPS: { title: string; items: Permission[] }[] = [
   },
   { title: '业财法审批', items: ['gf.roles'] },
   { title: '当场授权', items: ['auth.overLimit', 'auth.vipOverride', 'auth.discount', 'auth.memberRefund', 'auth.memberPhone', 'auth.companyCharge'] },
-  { title: '数据看板', items: ['report.executive', 'report.members', 'report.technicians', 'report.commission', 'marketing.cost'] },
+  { title: '数据看板', items: ['report.executive', 'report.members', 'report.technicians', 'report.commission', 'kangmeiSales.read', 'kangmeiSales.config', 'marketing.cost'] },
   { title: '管理后台', items: ['staff.manage', 'staff.dept', 'positions.manage', 'catalog.manage', 'dining.settings', 'emenu.manage', 'technician.manage', 'settings.manage', 'audit.read'] },
   { title: 'UI 工作台', items: ['studio.edit', 'studio.publish'] },
   { title: '前台风控', items: ['frontdesk.blacklist', 'auth.checkinRisk'] },

@@ -44,8 +44,11 @@ export const PRICE_MOVED_CATEGORY_CODES: readonly string[] = ['store.ticket', 's
 export const PRICE_EXPECTED_COUNTS: Record<PriceSheet, number> = { store: 0, entertainment: 8, room: 12, massage: 67 };
 export const PRICE_EXPECTED_TOTAL = 87;
 
-/** 按摩及助浴的 9 个板块与项数（原始编号 1–76，编号 43 空缺，护理自 74 起） */
+/** 按摩及助浴的原有 9 个板块与项数（保持 massage.01–09 与商品库 AM-01–09 编码稳定） */
 export const MASSAGE_SECTIONS = ['康疗', 'SPA', '中医', '面护', '头疗房', '大堂按摩', '加项', '助浴', '护理'] as const;
+/** 按摩及助浴全部可用板块（兼容旧表 9 板块与新版细分的康养、头疗、足疗、采耳、小项） */
+export const MASSAGE_ALL_SECTIONS = ['康养', '康疗', 'SPA', '中医', '面护', '头疗', '头疗房', '足疗', '采耳', '大堂按摩', '小项', '加项', '助浴', '护理'] as const;
+export const isMassageSection = (section: string): boolean => (MASSAGE_ALL_SECTIONS as readonly string[]).includes(section);
 export const MASSAGE_SECTION_COUNTS: Record<(typeof MASSAGE_SECTIONS)[number], number> = {
   康疗: 4,
   SPA: 5,
@@ -451,7 +454,7 @@ export function priceEntryProblems(e: PriceCatalogEntry): string[] {
   const roomProblem = scopeProblem(e.section, e.massageRoomTypes);
   if (e.massageRoomTypes && e.sheet !== 'massage') out.push('仅按摩及助浴可以指定支持房型');
   if (roomProblem) out.push(roomProblem);
-  if (e.sheet === 'massage' && !(MASSAGE_SECTIONS as readonly string[]).includes(e.section)) out.push(`板块不存在：要是 ${MASSAGE_SECTIONS.join('、')} 之一`);
+  if (e.sheet === 'massage' && !isMassageSection(e.section)) out.push(`板块不存在：要是 ${MASSAGE_ALL_SECTIONS.join('、')} 之一`);
   if ((e.kind === 'service_fee') !== (e.priceMode === 'rate')) out.push(e.kind === 'service_fee' ? '服务费按比例填' : '只有服务费按比例填');
   if (e.priceMode === 'rate' && (e.rateBp === null || !Number.isInteger(e.rateBp) || e.rateBp < 1 || e.rateBp > 10000)) out.push('比例要在 0.01% 到 100% 之间');
   if (e.priceMode === 'dual' && (e.priceCents === null || e.price2Cents === null)) out.push('双价要填专业价和资深价');
@@ -629,8 +632,17 @@ export function priceCategoryOf(e: Pick<PriceCatalogEntry, 'sheet' | 'kind' | 's
       return { code: `room.${shortHash(e.name)}`, name: e.name, group: PRICE_SHEET_NAMES.room, sort: sheetSort + 1 + sortHint };
     case 'massage': {
       const i = MASSAGE_SECTIONS.indexOf(e.section as (typeof MASSAGE_SECTIONS)[number]);
-      const n = i < 0 ? 99 : i + 1;
-      return { code: `massage.${String(n).padStart(2, '0')}`, name: e.section || '其他', group: PRICE_SHEET_NAMES.massage, sort: sheetSort + n };
+      if (i >= 0) return { code: `massage.${String(i + 1).padStart(2, '0')}`, name: e.section, group: PRICE_SHEET_NAMES.massage, sort: sheetSort + i + 1 };
+      const extra: Partial<Record<string, [string, number]>> = {
+        康养: ['massage.11', 1],
+        头疗: ['massage.12', 5],
+        足疗: ['massage.13', 6],
+        采耳: ['massage.14', 7],
+        小项: ['massage.15', 8],
+      };
+      const hit = extra[e.section];
+      if (hit) return { code: hit[0], name: e.section, group: PRICE_SHEET_NAMES.massage, sort: sheetSort + hit[1] };
+      return { code: 'massage.99', name: e.section || '其他', group: PRICE_SHEET_NAMES.massage, sort: sheetSort + 99 };
     }
   }
 }

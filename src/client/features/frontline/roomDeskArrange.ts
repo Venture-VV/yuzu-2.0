@@ -40,7 +40,21 @@ import { formatTime } from '../../lib/utils';
 import { stayLabel } from '../../components/GuestStay';
 import { ROOM_WAIT_URL, useFrontdeskOp } from '../frontdesk/pending';
 import { foundPosted, roomUrl } from './roomQueries';
-import { ARRANGE_BATCH_URL, autoTypeChoices, autoTypeScope, isMultiRoom, joinText, roomPicks, shownTypes, soloArrangeBody, type AutoTypes, type RoomAuto, type RoomPick } from './roomArrangeModel';
+import {
+  ARRANGE_BATCH_URL,
+  autoTypeChoices,
+  autoTypeScope,
+  isMultiRoom,
+  joinText,
+  overrideRoomFitText,
+  overrideRoomPicks,
+  roomPicks,
+  shownTypes,
+  soloArrangeBody,
+  type AutoTypes,
+  type RoomAuto,
+  type RoomPick,
+} from './roomArrangeModel';
 import { bindNightSlips } from './NightSlip';
 import type { useAsk } from './deskKit';
 import { START_AGO_CHOICES, startModeOf, startProblem, startText, startedAtOf } from './roomDeskMerge';
@@ -103,6 +117,8 @@ export type Order = {
   vip: boolean;
   /** 房态优化需求 10：房间是自动排房推荐、照推荐用的（记进排房记录；之后照样能换房） */
   autoRoom: boolean;
+  /** 特殊情况：康美部员工手动二次确认的跨房型安排（自动排房禁用） */
+  overrideRoomFit: boolean;
   /** 自动排房排进哪几类房（店主 2026-12-12，选房弹窗里勾的）：null 是没动过、按项目勾；换了项目回到按项目 */
   autoTypes: AutoTypes;
   roomSeed?: number;
@@ -129,6 +145,7 @@ export const newOrder = (guest: RoomGuestLookup, roomKey: string | null = null, 
   back: null,
   vip: false,
   autoRoom: false,
+  overrideRoomFit: false,
   autoTypes: null,
   roomSeed: Math.random(),
   booking: null,
@@ -139,6 +156,8 @@ export interface ArrangeCtx {
   board: RoomCenterBoard | undefined;
   /** 没有钟房派钟、靠「项目安排」出单的账户（康美部，店主 2026-12-16）：这一单照项目安排一位出 */
   arrangeOnly?: boolean;
+  /** 具备康美部「项目安排」权限：特殊情况手动跨房型需二次确认（客房除外，自动排房禁用） */
+  canOverrideRoomFit?: boolean;
   rooms: Room[];
   sel: Room | null;
   techs: BoardTechnician[];
@@ -350,10 +369,11 @@ export function useArrange(c: ArrangeCtx) {
     if (!isServiceRoom(typed)) return no(noHostText(typed), '换一间空着的技师房或床位');
     // 店主 2026-12-12：有人在用、还没满的多人间能接着安排，先再确认一次（同房加人）
     if (typed.status === 'in_use' && isMultiRoom(typed)) {
-      const p = roomChoices(cur).find((x) => x.room.key === typed.key);
+      const p = roomChoices(cur).find((x) => x.room.key === typed.key) ?? overrideChoices(cur).find((x) => x.room.key === typed.key);
       if (!p?.join) return no(`${roomName(typed)}：${p?.why ?? '现在不能安排'}`, '换一间，或等房里的客人退房');
+      if (p.overrideFit && !(await askOverrideFit(it!, typed, cur))) return;
       if (!(await askJoin(p, cur))) return;
-      return setOrder((o) => (o ? { ...o, roomKey: typed.key, join: true, back: null, autoRoom: false } : o));
+      return setOrder((o) => (o ? { ...o, roomKey: typed.key, join: true, back: null, autoRoom: false, overrideRoomFit: !!p.overrideFit } : o));
     }
     // 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 70 节）：维修的房间不参与自动派房，敲房号手动派照常；占用的取消占用以后才能用
     if (!canHostByHand(typed))
@@ -373,11 +393,13 @@ export function useArrange(c: ArrangeCtx) {
         '是预约的客人到了，先在「预约」里点到店；不是的请换一间',
       );
     }
-    if (it && !fitsItem(it, typed)) return no(notFitText(it, typed), '换一间列出来的');
+    const needsOverride = !!it && !fitsItem(it, typed);
+    if (needsOverride && !c.canOverrideRoomFit) return no(notFitText(it!, typed), '换一间列出来的');
     const h = heldFor(waits, typed);
     if (h && h.visitId !== cur.guest.visitId) return no(`${roomName(typed)} 留给了排队等房的手牌 ${h.tagCode}`, '先给这位客人安排，或在页面上方「排队等房」里取消');
     if (!fitsParty(typed, party, capacityCheck)) return no(`已达房间人数上限：${roomName(typed)}核定 ${typed.capacity} 人`, '换一间');
-    setOrder((o) => (o ? { ...o, roomKey: typed.key, back: null, autoRoom: typed.key === best?.key } : o));
+    if (needsOverride && !(await askOverrideFit(it!, typed, cur))) return;
+    setOrder((o) => (o ? { ...o, roomKey: typed.key, back: null, autoRoom: !needsOverride && typed.key === best?.key, overrideRoomFit: needsOverride } : o));
   };
 
   /** 敲了（对上了）一个项目：双价的先问专业价 / 资深价（照柚子登记框），还没定房间的接着问房间 */
@@ -403,6 +425,7 @@ export function useArrange(c: ArrangeCtx) {
       call: 'rotation',
       skipReason: null,
       awaitTech: false,
+      overrideRoomFit: false,
       back: null,
       autoTypes: i.id === cur.itemId ? cur.autoTypes : null,
       booking: keepBooking,
@@ -449,6 +472,7 @@ export function useArrange(c: ArrangeCtx) {
       call,
       skipReason: null,
       awaitTech: false,
+      overrideRoomFit: false,
       roomKey,
       note: cur.note || bk.note,
       back: null,
@@ -486,6 +510,26 @@ export function useArrange(c: ArrangeCtx) {
       },
     });
   };
+  const overrideChoices = (cur: Order): RoomPick[] => {
+    if (!c.canOverrideRoomFit) return [];
+    const it = items.find((i) => i.id === cur.itemId) ?? null;
+    const waits = c.board?.waits;
+    return overrideRoomPicks({ rooms, now: serverNowMs(), capacityCheck, defaultMinutes: c.clock?.rules.defaultMinutes ?? 60 }, it, [], {
+      coming: party,
+      held: (r) => {
+        const h = heldFor(waits, r);
+        return h && h.visitId !== cur.guest.visitId ? `留给了排队等房的手牌 ${h.tagCode}` : null;
+      },
+    });
+  };
+  /** 康美部手敲不支持的非客房房号时，弹出二次确认提醒 */
+  const askOverrideFit = async (it: ServiceItem, target: Room, cur: Order) =>
+    (await kit.askFor({
+      title: `特殊情况跨房型安排 · ${roomName(target)}`,
+      prompt: `${overrideRoomFitText(it, target)} 回车确认把手牌 ${cur.guest.tagCode} 硬性安排到 ${roomName(target)}；Esc 返回换房`,
+      confirmDigit: true,
+      options: [{ label: '确认硬性安排', sub: `${target.businessType} · 非支持房型（已提醒，客房除外）`, value: 'override' }],
+    })) === 'override';
   /** 选房弹窗里的「自动排房」（店主 2026-12-12）：与回车、F8 推荐的是同一间；排不上的写为什么 */
   const autoChoice = (cur: Order): RoomAuto => {
     const { it, how, scope, list, any, anyAll } = autoRooms(cur);
@@ -536,10 +580,25 @@ export function useArrange(c: ArrangeCtx) {
     setPicking(null);
     window.setTimeout(() => c.focusInput?.(), 0);
   };
+  /** 康美养生底部输入框直接敲房号回车：支持房型直接填；康美部敲了非支持非客房房号需二次确认提醒；客房与无权账号拦截 */
+  const selectRoom = async (target: Room) => {
+    if (!order) return;
+    if (target.kind === 'hotel') return no(`${roomName(target)}是客房，${HOTEL_NO_ITEMS}`, '换一间空着的技师房或床位');
+    if (!canHostByHand(target)) {
+      return no(
+        `${roomName(target)}现在是「${ROOM_STATUS_LABELS[target.status]}」，不能安排`,
+        target.status === 'dirty' ? '先清洁完成再用' : target.status === 'inspect' ? '查房员点「查房完成」以后再用' : '换一间空着的技师房或床位',
+      );
+    }
+    const needsOverride = !!item && !fitsItem(item, target);
+    if (needsOverride && !c.canOverrideRoomFit) return no(notFitText(item!, target), '换一间支持的房型');
+    if (needsOverride && !(await askOverrideFit(item!, target, order))) return;
+    setOrder((o) => (o ? { ...o, roomKey: target.key, autoRoom: false, overrideRoomFit: needsOverride } : o));
+  };
   /** 弹窗里选好了房间：有人在用的（同房加人）在弹窗里已经再确认过；点「自动排房」的记自动排房（排房记录里写） */
   const chooseRoom = (p: RoomPick, byAuto: boolean) => {
     endPick();
-    setOrder((o) => (o ? { ...o, roomKey: p.room.key, join: p.join, back: null, autoRoom: byAuto && !p.join } : o));
+    setOrder((o) => (o ? { ...o, roomKey: p.room.key, join: p.join, back: null, autoRoom: byAuto && !p.join, overrideRoomFit: !!p.overrideFit && !byAuto } : o));
   };
   const chooseItem = (i: ServiceItem, tier: PriceTier | null) => {
     endPick();
@@ -758,6 +817,7 @@ export function useArrange(c: ArrangeCtx) {
               overnight: askNight && order.overnight,
               join: order.join,
               autoRoom: order.autoRoom,
+              overrideRoomFit: order.overrideRoomFit && !order.autoRoom,
               sellerNo: order.seller?.no ?? '',
               note: order.note,
               start: start === 'now' ? 'now' : 'later',
@@ -790,6 +850,7 @@ export function useArrange(c: ArrangeCtx) {
               expectedTotal: Math.max(1, price.unit!),
               ...(order.vip ? { vip: true } : {}),
               ...(order.autoRoom && !order.join ? { autoRoom: true } : {}),
+              ...(order.overrideRoomFit && !order.autoRoom ? { overrideRoomFit: true } : {}),
               ...(!waiting && order.booking ? { bookingId: order.booking.id } : {}),
             },
             tagCodes: [order.guest.tagCode],
@@ -935,7 +996,7 @@ export function useArrange(c: ArrangeCtx) {
                     ? ` · 轰趴房${room.usage ? `（开房的手牌 ${room.usage.tagCode}）` : ''}`
                     : ` · 同房加人${room.guests.length ? `（已有手牌 ${room.guests.map((g) => g.tagCode).join('、')}）` : ''}`
                   : ''
-              }`
+              }${order.overrideRoomFit ? ' · 特殊跨房型（已确认）' : ''}`
             : keyed('还没定：回车自动排房，或敲房号', '还没定：点「点选」，或点左边的房间'),
           ok: !!room,
           pick: () => openPick('room'),
@@ -1007,6 +1068,8 @@ export function useArrange(c: ArrangeCtx) {
           title: `手牌 ${order.guest.tagCode}`,
           close: endPick,
           rooms: () => roomChoices(order),
+          overrideRooms: () => overrideChoices(order),
+          overrideMessage: (p: RoomPick) => (item ? overrideRoomFitText(item, p.room) : `${roomName(p.room)} 不在支持房型内，请再次确认。`),
           categories: c.board?.categories ?? [],
           roomKey: order.roomKey,
           auto: () => autoChoice(order),
@@ -1028,6 +1091,7 @@ export function useArrange(c: ArrangeCtx) {
     at: at ? ORDER_STEP_LABELS[at] : null,
     mainText: order?.back ? `回车保留「${ORDER_STEP_LABELS[order.back]}」，往下走` : mainText,
     pickItem,
+    selectRoom,
     chooseTech,
     pickTech,
     applyBooking,

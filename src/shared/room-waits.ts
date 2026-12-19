@@ -3,7 +3,7 @@
 //   · 没有能做的空房时客人排队；房间空出来时按排队先后留给项目对得上、排最前的那位（一间房只留给一位、一位只留一间）。
 // 服务端登记时的核对、每分钟的扫描、房态中心的推荐与提醒用同一个算法（这里），不各写一份。
 
-import { massageFits, massageSection, massageScopeLabel } from './massage-rooms';
+import { isBathMassageSection, isLobbyMassageItem, massageFits, massageSection, massageScopeLabel } from './massage-rooms';
 import { isPartyHostType } from './room-center';
 import { TECHNICIAN_BUSINESS_TYPES } from './spaces';
 import type { PriceTier } from './catalog';
@@ -71,7 +71,8 @@ export function itemColumnKind(source: string, businessTypes: readonly string[])
 
 /**
  * 轰趴房（业态带「轰趴」「派对」，开了房才能安排项目，第 59 节）能做哪些项目照「项目与房间」里它那一列（店主 2026-12-18：「轰趴房要能做很多其他项目」，RF136）：
- * 这一列设过的，表上写什么就是什么——价目表的支持房型（RF124：轰趴房只进大堂按摩）不再管它，大堂按摩也照表；没设过的照原来的（RF124）
+ * 这一列设过的，表上写什么就是什么——价目表的支持房型（RF124：轰趴房只进大堂项目）不再管它，大堂项目也照表；没设过的照原来的（RF124）。
+ * 助浴、护理这类浴区项目照旧只在浴区做，表上设了也不进轰趴房（与康美部手动确认也不放行浴区项目同一条）
  */
 export const partyRoomByTable = (r: Pick<RoomSlot, 'businessType' | 'itemCategories'>) => r.businessType !== undefined && isPartyHostType(r.businessType) && r.itemCategories !== null;
 
@@ -81,10 +82,13 @@ export const partyRoomByTable = (r: Pick<RoomSlot, 'businessType' | 'itemCategor
  * 轰趴房那一列设过的不看价目表的支持房型（partyRoomByTable）
  */
 export const itemFitsRoom = (i: ItemFit, r: RoomSlot) => {
-  const fit = r.businessType === undefined || partyRoomByTable(r) ? null : massageFits(i, r.businessType);
+  const byTable = partyRoomByTable(r);
+  const section = massageSection(i);
+  if (byTable && section && isBathMassageSection(section)) return false;
+  const fit = r.businessType === undefined || byTable ? null : massageFits(i, r.businessType);
   if (fit === false) return false;
-  // 大堂局部项目通用。其他价目项目还须遵守后台给单项设的白名单，不能勾选不合适的房间扩大范围。
-  if (fit && massageSection(i) === '大堂按摩') return true;
+  // 大堂项目（大堂按摩或支持房型含「大堂」）所有非客房房间通用。其他价目项目还须遵守后台给单项设的白名单，不能勾选不合适的房间扩大范围。
+  if (fit && isLobbyMassageItem(i)) return true;
   if (itemRoomLimited(i)) return i.roomSpaceIds.includes(r.spaceId) || (r.categoryId !== null && i.roomCategoryIds.includes(r.categoryId));
   return roomTypeAllows(r.itemCategories, i);
 };
@@ -101,7 +105,7 @@ export const ROOM_FIT_LABELS: Record<RoomFitLevel, string> = { preferred: '首�
 
 /** 不能做时说的那一句（服务端拒绝、页面提示同一句） */
 export const itemNotFitText = (i: ItemFit & { name: string }, roomLabel: string, r?: Pick<RoomSlot, 'businessType' | 'itemCategories'>) =>
-  massageSection(i) && !(r && partyRoomByTable(r))
+  massageSection(i) && (!(r && partyRoomByTable(r)) || isBathMassageSection(massageSection(i)!))
     ? `「${i.name}」不能在${roomLabel}做，价目表支持${massageScopeLabel(massageSection(i)!, i.massageRoomTypes)}，请核对项目与房间设置`
     : itemRoomLimited(i)
       ? `「${i.name}」只在配好的房型、房间里做，${roomLabel} 不在里面：请换一间（项目的可用房间在后台「房间 → 项目与房间」里配）`

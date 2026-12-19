@@ -171,6 +171,8 @@ export const PERMISSION_COLUMN: Record<Permission, PermissionColumn> = {
   'technician.phone': 'dept',
   // 技师提成绩效（12.13 第 3 条）：保健部负责人（高级管理员）与总经办，随部门负责人那一列
   'technician.performance': 'dept',
+  // 康美部员工出单统计（店主 2026-12-19）：康美部负责人与总经办，绝不给普通员工
+  'kangmeiSales.read': 'dept',
   'dining.order': 'entry',
   'dining.ledger': 'dept',
   'dining.kitchen': 'entry',
@@ -275,6 +277,7 @@ export const PERMISSION_COLUMN: Record<Permission, PermissionColumn> = {
   'approval.rules': 'account',
   // 基础数据 / 价格配置
   'settings.manage': 'base',
+  'kangmeiSales.config': 'base',
   'catalog.manage': 'base',
   'member.rules': 'base',
   'coupon.manage': 'base',
@@ -485,8 +488,10 @@ const BASE_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>, readonly P
     'technician.voidLate',
     'technician.phone',
     'costcard.ent',
+    // 店主 2026-12-18（RF135「只给娱乐部」，docs/CRM_ROOM_FLOW.md 第 71 节）：娱乐部自己开轰趴房、棋牌房这些开单即占用的房（迁移 1024）
+    'room.operate',
   ],
-  'ent.staff': [...AREA_OP, 'room.housekeep', 'technician.dispatch', 'technician.announce', 'technician.board', 'costcard.ent'],
+  'ent.staff': [...AREA_OP, 'room.housekeep', 'room.operate', 'technician.dispatch', 'technician.announce', 'technician.board', 'costcard.ent'],
   'dining.lead': [
     ...BASE_OWN,
     ...LEAD_COMMON,
@@ -546,6 +551,8 @@ const BASE_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>, readonly P
     // 店主 2026-12-16：康美部在康美养生退房、换房（迁移 762）；看不到客人的账，免房费由前厅在收银台办
     'room.dispatch',
     'room.session',
+    // 店主 2026-12-19：康美部员工出单统计与导出（仅部门负责人及以上，迁移 1026）
+    'kangmeiSales.read',
   ],
   'kangmei.staff': [
     ...BASE_OWN,

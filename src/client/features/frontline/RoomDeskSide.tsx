@@ -13,7 +13,7 @@ import type { BoardTechnician } from '@shared/clockroom';
 import type { ImageRef } from '@shared/requests';
 import { ROOM_STATUS_LABELS, asksOvernight, elapsedText, type RoomCard as Room, type RoomCenterBoard, type RoomGuestView, type RoomTagAlert } from '@shared/room-center';
 import { CALL_TYPE_LABELS } from '@shared/technicians';
-import { CLEAN_MODE_LABELS, CREDIT_KIND_LABELS, creditText, vipText } from '@shared/room-center-1211';
+import { CLEAN_MODE_LABELS, vipText } from '@shared/room-center-1211';
 import { cn, formatDateTime, formatTime } from '../../lib/utils';
 import { keyed } from '../../lib/keysMode';
 import { Money } from '../../components/Money';
@@ -27,7 +27,7 @@ import { useRoomHistory } from './roomQueries';
 import { RoomCard } from './RoomCard';
 import { bookingFits, type ResumeAt } from './roomDeskMerge';
 import { capacityText } from './roomDeskCrm';
-import { DIRTY_LATE_MINUTES, awaitingOf, minutesSince, orderVoidTitle, overdueOf, roomName, sessionText, sessionsOf, techLabel, type DeskKey, type GuestSession } from './roomDeskModel';
+import { DIRTY_LATE_MINUTES, awaitingOf, minutesSince, orderVoidTitle, overdueOf, partyLeadActs, roomName, sessionText, sessionsOf, techLabel, type DeskKey, type GuestSession } from './roomDeskModel';
 import { kindOf, kindPositionOf, queueKindsOf } from './clockDeskModel';
 
 const box = 'rounded-[14px] border border-line bg-card px-4 py-3';
@@ -236,7 +236,7 @@ export function RoomDetailBox({
     extend: (x: GuestSession) => void;
     voidItem: (x: GuestSession) => void;
   };
-  acts: { key: string; name: string; on: boolean; why?: string; run?: () => void }[];
+  acts: { key: string; name: string; on: boolean; why?: string; run?: () => void; noKbd?: boolean }[];
   /**
    * 进化线 S2 第 2 条（待确认的默认做法，`docs/PENDING_DECISIONS.md`「进化线 S2」）：空闲客房的主操作做成一个大按钮，
    * D3 Pro 用手点的人不用先知道「选中后按回车」。点它和回车走同一个函数（mainAct），不另写入住
@@ -248,6 +248,8 @@ export function RoomDetailBox({
   children?: ReactNode;
 }) {
   const overdue = overdueOf(room, now);
+  // 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 71 节）：开着的轰趴房「能选技师项目，同时也能下单餐饮」——这两项能做的提到「操作」上面做成两个大按钮
+  const { lead, rest } = partyLeadActs(room, acts);
   const dirtyMin = room.dirtySince ? minutesSince(room.dirtySince, now) : 0;
   const mLate = room.maintenance ? minutesSince(room.maintenance.expectedAt, now) : 0;
   const mOver = !!room.maintenance && new Date(room.maintenance.expectedAt).getTime() < now;
@@ -338,12 +340,6 @@ export function RoomDetailBox({
                 </span>
               )}
             </span>
-            {/* 房态优化需求 3：提成人、扩钟人（输 tc 填、改，改的留痕） */}
-            {!!g.credits?.length && (
-              <span className="mt-0.5 block text-[12.5px]" data-testid={`room-detail-credits-${g.tagCode}`}>
-                {g.credits.map((c) => `${CREDIT_KIND_LABELS[c.kind]} ${creditText(c)}${c.changes ? `（改过 ${c.changes} 次）` : ''}`).join(' · ')}
-              </span>
-            )}
             <GuestNoteStrip visitId={g.visitId} className="mt-1" />
             {g.overnight && g.registrationId !== null && (
               <NightSlipLine photos={g.overnightPhotos} onAdd={onNightSlip ? (photo) => onNightSlip(g, photo) : undefined} testId={`room-detail-slip-${g.tagCode}`} />
@@ -389,7 +385,7 @@ export function RoomDetailBox({
                     onClick={() => orderActs.move({ g, s })}
                     testId={`room-detail-move-${s.id}`}
                   />
-                  <OrderAct label="加钟" title="给这位客人的原项目加钟" onClick={() => orderActs.extend({ g, s })} testId={`room-detail-extend-${s.id}`} />
+                  {s.status === 'serving' && <OrderAct label="加钟" title="给这位客人的原项目加钟" onClick={() => orderActs.extend({ g, s })} testId={`room-detail-extend-${s.id}`} />}
                   <OrderAct label="换技师" title="查看能否换技师，换后回到已派" onClick={() => orderActs.swap({ g, s })} testId={`room-detail-swap-${s.id}`} />
                   <OrderAct label="换项目" title="换成别的项目，按新项目重算价格与时长" onClick={() => orderActs.change({ g, s })} testId={`room-detail-change-${s.id}`} />
                   <OrderAct label="退项目" title={orderVoidTitle(s.status)} onClick={() => orderActs.voidItem({ g, s })} testId={`room-detail-void-${s.id}`} />
@@ -444,7 +440,25 @@ export function RoomDetailBox({
           <Kbd className="shrink-0">Enter</Kbd>
         </Button>
       )}
-      <RoomActs acts={acts} roomKey={room.key} />
+      {lead.length > 0 && (
+        // 两个一行；右栏窄（手机）放不下整个字时一个一行，不截字
+        <div className="mt-2.5 grid grid-cols-[repeat(auto-fit,minmax(10rem,1fr))] gap-1.5" data-testid="room-lead">
+          {lead.map((a, i) => (
+            <Button
+              key={a.key}
+              variant={i === 0 && !primary ? 'primary' : 'secondary'}
+              size="lg"
+              className="h-12 w-full min-w-0 gap-2 px-3"
+              onClick={() => runAct(a)}
+              data-testid={`room-lead-${a.key}`}
+            >
+              <span className="min-w-0 truncate">{a.name}</span>
+              {!a.noKbd && <Kbd className="shrink-0">{a.key}</Kbd>}
+            </Button>
+          ))}
+        </div>
+      )}
+      <RoomActs acts={rest} roomKey={room.key} />
       {children}
     </div>
   );
@@ -454,13 +468,15 @@ export function RoomDetailBox({
 export const actButton =
   'tap relative flex h-11 min-w-0 touch-manipulation items-center justify-between gap-1.5 rounded-lg border border-line bg-paper-2 px-2.5 text-left text-[13px] leading-tight font-semibold select-none [-webkit-touch-callout:none] nokeys:justify-center nokeys:text-center';
 export const actGrid = 'grid grid-cols-2 gap-1.5 nokeys:grid-cols-3';
+/** 点一个操作：有自己的动作的做它，没有的等于按它的键（RoomDeskPage 的键盘处理接着做） */
+const runAct = (a: { key: string; run?: () => void }) => (a.run ? a.run() : window.dispatchEvent(new KeyboardEvent('keydown', { key: a.key, bubbles: true })));
 
 /**
  * 店主 2026-12-15「这些盒子都挤到了」：原来 20 多个药丸按钮（32 高、能用的和用不了的混在一起）挤成一团。
  * 现在只列「现在能做的」，一样大的格子；用不了的收进「现在不能做的 N 项」，点开再看，点一个在下面写为什么
  * （iPad 没有悬停，原来写在悬停提示里的原因看不到）
  */
-function RoomActs({ acts, roomKey }: { acts: { key: string; name: string; on: boolean; why?: string; run?: () => void }[]; roomKey: string }) {
+function RoomActs({ acts, roomKey }: { acts: { key: string; name: string; on: boolean; why?: string; run?: () => void; noKbd?: boolean }[]; roomKey: string }) {
   const [offOpen, setOffOpen] = useState(false);
   const [why, setWhy] = useState<string | null>(null);
   // 换了一间房：收起「不能做的」、清掉原因
@@ -470,16 +486,15 @@ function RoomActs({ acts, roomKey }: { acts: { key: string; name: string; on: bo
   }, [roomKey]);
   const ready = acts.filter((a) => a.on);
   const off = acts.filter((a) => !a.on);
-  const run = (a: (typeof acts)[number]) => (a.run ? a.run() : window.dispatchEvent(new KeyboardEvent('keydown', { key: a.key, bubbles: true })));
   return (
     <div className="mt-3 border-t border-line pt-2.5" data-testid="room-acts">
       <p className="mb-1.5 text-[12px] font-semibold text-ink-3">操作</p>
       {ready.length > 0 ? (
         <div className={actGrid}>
           {ready.map((a) => (
-            <button key={a.key} type="button" onClick={() => run(a)} className={cn(actButton, 'text-ink-2 hover:border-line-strong')} data-testid={`room-act-${a.key}`}>
+            <button key={a.key} type="button" onClick={() => runAct(a)} className={cn(actButton, 'text-ink-2 hover:border-line-strong')} data-testid={`room-act-${a.key}`}>
               <span className="min-w-0">{a.name}</span>
-              <Kbd className="shrink-0">{a.key}</Kbd>
+              {!a.noKbd && <Kbd className="shrink-0">{a.key}</Kbd>}
             </button>
           ))}
         </div>
@@ -513,7 +528,7 @@ function RoomActs({ acts, roomKey }: { acts: { key: string; name: string; on: bo
                   data-testid={`room-act-${a.key}`}
                 >
                   <span className="min-w-0">{a.name}</span>
-                  <Kbd className="shrink-0">{a.key}</Kbd>
+                  {!a.noKbd && <Kbd className="shrink-0">{a.key}</Kbd>}
                 </button>
               ))}
             </div>
