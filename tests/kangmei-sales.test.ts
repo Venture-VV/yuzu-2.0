@@ -223,16 +223,11 @@ describe('康美部员工出单统计与多场景提成（集成）', () => {
     });
     expect(reg1.status, JSON.stringify(reg1.body)).toBe(200);
 
-    // 房态详情里写入技师侧「提成人 = kmstaff」，证明绝不影响康美员工出单归属（仍归 kmlead）
+    // 历史表 room_credit_marks 里存在技师侧「提成人 = kmstaff」记录，证明绝不影响康美员工出单归属（仍归 kmlead）
     const [regRow] = await ctx.sql<{ id: number }[]>`SELECT id FROM room_registrations WHERE visit_id = ${g1.visitId} ORDER BY id DESC LIMIT 1`;
-    const credit = await api(ctx.app, ctx.owner, 'POST', `/api/room-center/rooms/${space1}/credits`, {
-      clientKey: randomUUID(),
-      registrationId: Number(regRow!.id),
-      kind: 'commission',
-      personNo: 'kmstaff',
-      note: '',
-    });
-    expect(credit.status, JSON.stringify(credit.body)).toBe(200);
+    await ctx.sql`
+      INSERT INTO room_credit_marks (client_key, registration_id, session_id, kind, person_no, person_name, created_by)
+      VALUES (${randomUUID()}, ${Number(regRow!.id)}, NULL, 'commission', 'kmstaff', '康美专员', ${ctx.ownerId})`;
 
     // 房内加项目 1：不传 sellerNo → 默认继承首单开单员 kmlead（成为 kmlead 的第 2 单，触发 L1 分段 +1%，4% + 1% = 5%）
     const addInherit = await api(ctx.app, ctx.owner, 'POST', `/api/room-center/rooms/${space1}/add-item`, {
