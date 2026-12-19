@@ -106,7 +106,7 @@ export interface EinvoiceRules {
   enabled: boolean;
   /** 结账小票印通联开票码（客人自助） */
   printQr: boolean;
-  /** 前台登记抬头以后马上交通联开（不用财务点） */
+  /** 前台登记抬头以后自动交通联开（记「等交」，一分钟以内由每分钟任务交；不用财务点） */
   autoIssue: boolean;
   /** 结账单、协议单位回款开的内容 */
   service: EinvoiceItem;

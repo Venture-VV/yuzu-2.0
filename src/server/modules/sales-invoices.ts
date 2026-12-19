@@ -284,7 +284,7 @@ export async function requestInvoice(deps: Deps, raw: unknown, ctx: OpContext): 
   return afterCreate(deps, r, ctx.actor.id, ctx.ip);
 }
 
-/** 新申请：开了通联「前台自动交」的马上交通联开（TL28），回交了以后的样子；原样重提的不再交 */
+/** 新申请：开了通联「前台自动交」的记「等交」、由每分钟任务交通联开（TL28，申请这一步不等通联），回记了以后的样子；原样重提的不再记 */
 async function afterCreate(deps: Deps, r: { request: SalesInvoice; replayed: boolean }, staffId: number | null, ip?: string) {
   if (r.replayed) return r;
   await autoSubmitAfterRequest(deps, r.request.id, staffId, ip);

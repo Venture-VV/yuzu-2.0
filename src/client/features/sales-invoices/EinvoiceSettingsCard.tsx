@@ -62,7 +62,7 @@ export function EinvoiceSettingsCard() {
       </div>
       {v.active ? (
         <p className="text-[13px] text-ink-2">
-          {v.rules.autoIssue ? '前台登记抬头以后马上交通联开' : '前台登记以后，财务点「交给通联开」'}
+          {v.rules.autoIssue ? '前台登记抬头以后一分钟以内交通联开' : '前台登记以后，财务点「交给通联开」'}
           {v.rules.printQr ? '；结账小票印通联开票码，客人微信扫码自己开（发票进微信卡包）' : '；结账小票不印通联的码'}。开好、冲好由柚子每分钟去通联查回，PDF 存进柚子。 服务类按「
           {v.rules.service.goodsName}」{rateText(v.rules.service.ratePermyriad)}，会员充值按「{v.rules.recharge.goodsName}」{rateText(v.rules.recharge.ratePermyriad)}
           {v.rules.recharge.policyCode !== null ? `（${EINVOICE_POLICY_LABELS[v.rules.recharge.policyCode] ?? `政策 ${v.rules.recharge.policyCode}`}）` : ''}。
@@ -201,7 +201,7 @@ function EinvoiceSettingsDialog({ open, rules, onClose }: { open: boolean; rules
         <div className="space-y-2">
           {check('enabled', '交通联开票', '打开以后，下面两项才起作用')}
           {check('printQr', '结账小票印通联开票码', '客人微信扫码、自己填抬头开，发票进微信卡包')}
-          {check('autoIssue', '前台登记以后马上交通联开', '关着时由财务在这里点「交给通联开」')}
+          {check('autoIssue', '前台登记以后自动交通联开', '关着时由财务在这里点「交给通联开」')}
         </div>
         <section className="space-y-2">
           <p className="text-[13px] font-bold">结账单、协议单位回款开什么</p>
