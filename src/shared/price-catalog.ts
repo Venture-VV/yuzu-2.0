@@ -4,6 +4,7 @@
 
 import { massageScopeLabel, scopeProblem } from './massage-rooms';
 import type { LeisureSyncResult } from './leisure';
+import type { PriceImportRoomSyncPreview, PriceRoomSyncResult } from './price-room-sync';
 
 /**
  * 价目表管的几张表（储值政策本次不录入，只记下那一句）。
@@ -181,6 +182,8 @@ export interface PriceImportPreview {
   sheet?: PriceSheet;
   /** 「只追加」导入（店主 2026-12-11）：对着哪一份追加、新加几项、原来已有（不动）的是哪几项；「以新表为准」时没有 */
   append?: { base: string | null; added: number; existing: string[] };
+  /** 按摩及助浴导入时的「按摩项目分类」匹配与「房间 → 项目与房间」同步预览 */
+  roomSync?: PriceImportRoomSyncPreview;
 }
 
 /**
@@ -233,6 +236,7 @@ export interface PriceCatalogOverview {
  */
 export interface PriceActivateResult extends PriceCatalogOverview {
   leisure: LeisureSyncResult | null;
+  roomSync?: PriceRoomSyncResult | null;
 }
 
 /** 条数对照（导入预览、数据集都用）：停用的不算 */

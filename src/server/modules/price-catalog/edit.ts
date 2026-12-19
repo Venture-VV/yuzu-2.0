@@ -40,6 +40,7 @@ import {
   type PriceSheet,
 } from '@shared/price-catalog';
 import type { LeisureSyncResult } from '@shared/leisure';
+import type { PriceRoomSyncResult } from '@shared/price-room-sync';
 import type { Tx } from '../../db';
 import { guard } from '../../auth/guard';
 import { writeAudit } from '../../lib/audit';
@@ -52,6 +53,7 @@ import { parse } from '../../lib/validate';
 import { assignItemCodes, registerRenamedItemCode, usedItemCodes } from './item-codes';
 import { syncLeisureTables } from '../leisure';
 import { lockStoreCatalog, syncLinkedPrices } from './links';
+import { clearDraftRoomSyncPlan, syncPriceCatalogRooms } from './room-sync';
 import { ENTRY_COLUMNS, entriesOf, entryOf, PRICE_LIVE_ENTRY, priceCatalogOverview, rowOf } from './read';
 
 const KINDS = ['ticket', 'night_ticket', 'meal_ticket', 'service_fee', 'play_pass', 'entertainment', 'room_type', 'party_room', 'dining_room', 'massage'] as const satisfies readonly PriceKind[];
@@ -487,7 +489,18 @@ export function registerPriceCatalogEditRoutes(app: FastifyInstance, deps: Deps)
     return e;
   });
   // 修改用 POST（页面走「结果待确认」的 sendErpOp，只发 POST）
-  app.post('/api/admin/price-catalog/entries/:id', { preHandler: manage }, async (req) => updatePriceEntry(deps, parse(Id, req.params).id, req.body, ctxOf(req)));
+  app.post('/api/admin/price-catalog/entries/:id', { preHandler: manage }, async (req) => {
+    const ctx = ctxOf(req);
+    const updated = await updatePriceEntry(deps, parse(Id, req.params).id, req.body, ctx);
+    if (updated.sheet === 'massage' && updated.id !== undefined) {
+      const [active] = await deps.sql<{ id: number }[]>`SELECT id::int AS id FROM price_catalog_sets WHERE store_id = ${currentStoreId()} AND status = 'active'`;
+      if (active) {
+        const [mine] = await deps.sql<{ id: number }[]>`SELECT id FROM price_catalog_entries WHERE id = ${updated.id} AND set_id = ${active.id}`;
+        if (mine) await syncPriceCatalogRooms(deps, ctx, { setId: active.id, onlyEntryKeys: [priceNameKey(updated)] });
+      }
+    }
+    return updated;
+  });
   app.post('/api/admin/price-catalog/entries/:id/active', { preHandler: manage }, async (req) => setPriceEntryActive(deps, parse(Id, req.params).id, req.body, ctxOf(req)));
   app.get('/api/admin/price-catalog/sets/:id/changes', { preHandler: manage }, async (req) => {
     const q = parse(z.object({ entryId: z.coerce.number().int().positive().optional(), priceOnly: z.enum(['1', '0']).optional() }), req.query);
@@ -508,8 +521,39 @@ export function registerPriceCatalogEditRoutes(app: FastifyInstance, deps: Deps)
       req.log.error({ err: e }, 'price catalog activate: leisure pricing failed');
       leisure = { types: [], created: [], blocked: [], skippedAll: `台位计费没跟着价目表改（${why(e)}）：请到休闲娱乐的台位里核对` };
     }
-    return { ...overview, leisure };
+    let roomSync: PriceRoomSyncResult | null = null;
+    if (overview.active) {
+      try {
+        roomSync = await syncPriceCatalogRooms(deps, ctx, { setId: overview.active.id, useSavedDraftPlan: true });
+      } catch (e) {
+        req.log.error({ err: e }, 'price catalog activate: room sync failed');
+        roomSync = {
+          createdGroups: [],
+          assignedItems: 0,
+          syncedColumns: [],
+          preservedPreferred: 0,
+          exceptionItems: [],
+          skippedAll: `按摩项目分类与「房间 → 项目与房间」未自动同步（${why(e)}）：请到对应页面核对`,
+        };
+      }
+    }
+    return { ...overview, leisure, roomSync };
   });
-  app.post('/api/admin/price-catalog/rollback', { preHandler: manage }, async (req) => rollbackPriceCatalog(deps, req.body, ctxOf(req)));
-  app.post('/api/admin/price-catalog/discard', { preHandler: manage }, async (req) => discardPriceDraft(deps, req.body, ctxOf(req)));
+  app.post('/api/admin/price-catalog/rollback', { preHandler: manage }, async (req) => {
+    const ctx = ctxOf(req);
+    const overview = await rollbackPriceCatalog(deps, req.body, ctx);
+    if (overview.active) {
+      try {
+        await syncPriceCatalogRooms(deps, ctx, { setId: overview.active.id, useSavedDraftPlan: false });
+      } catch (e) {
+        req.log.error({ err: e }, 'price catalog rollback: room sync failed');
+      }
+    }
+    return overview;
+  });
+  app.post('/api/admin/price-catalog/discard', { preHandler: manage }, async (req) => {
+    const overview = await discardPriceDraft(deps, req.body, ctxOf(req));
+    await clearDraftRoomSyncPlan(deps.sql);
+    return overview;
+  });
 }

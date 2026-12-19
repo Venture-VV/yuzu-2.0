@@ -9,6 +9,7 @@
 import type { FastifyInstance } from 'fastify';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { MAX_ITEM_ROOM_GROUP_NAME, MAX_ITEM_ROOM_GROUPS } from '@shared/item-room-groups';
 import { PRICE_IMPORT_MODES, PRICE_SHEET_NAMES, PRICE_SHEETS, priceCounts, splitAppend, type PriceCatalogEntry, type PriceCatalogSet, type PriceImportPreview } from '@shared/price-catalog';
 import { guard, guardAny } from '../../auth/guard';
 import { writeAudit } from '../../lib/audit';
@@ -30,12 +31,13 @@ import { priceSheet, priceSheets } from './sheet-io';
 import { activePriceCatalog, entriesOf, priceCatalogOverview, priceCatalogSet, rowOf } from './read';
 import { backfillStoreLinkedCodes, storeLinkedRows } from './store-linked';
 import { alignPriceItemCategories } from './materialize';
+import { buildImportRoomSyncPreview, clearDraftRoomSyncPlan, saveDraftRoomSyncPlan, syncGroupAssignToMassageTypes, syncItemRoomsToMassageTypes, syncMatrixToMassageItems } from './room-sync';
 import type { Db, Tx } from '../../db';
 import { usageItemIds } from './audit';
 // 商品库（modules/product-library）读门票、餐段连同它们的门店编码用 storeLinkedRows
 export { activePriceCatalog, alignPriceItemCategories, backfillPriceItemCodes, backfillStoreLinkedCodes, storeLinkedRows };
-// 按摩项目分类（modules/item-room-groups，XF7）认价目表里的项目、停用不在价目表里的：读条目、门店锁、「开单即占用」在用的项目
-export { entriesOf, lockStoreCatalog, usageItemIds };
+// 按摩项目分类（modules/item-room-groups，XF7）认价目表里的项目、停用不在价目表里的：读条目、门店锁、「开单即占用」在用的项目；双向同步支持房型
+export { entriesOf, lockStoreCatalog, syncGroupAssignToMassageTypes, syncItemRoomsToMassageTypes, syncMatrixToMassageItems, usageItemIds };
 
 const FileFields = z.object({
   fileName: z.string().trim().min(1, '缺少文件名').max(120, '文件名太长'),
@@ -51,6 +53,12 @@ const ImportInput = FileFields.extend({
   title: z.string().trim().max(60, '名称最多 60 个字').optional(),
   /** 操作编号：结果不确定（断网、超时）原样重提时返回第一次的结果，不再替换草稿 */
   opKey: z.uuid('缺少操作编号'),
+  /** 预览阶段人工确认的「按摩项目分类」分配（entryKey → 分类名）；不带则生效时按自动建议归类 */
+  roomGroupAssignments: z
+    .record(z.string().min(1).max(200), z.string('请填写项目分类名称').trim().min(1, '请填写项目分类名称').max(MAX_ITEM_ROOM_GROUP_NAME, `项目分类名称最多 ${MAX_ITEM_ROOM_GROUP_NAME} 个字`))
+    .optional(),
+  /** 有存疑分类时是否已由操作人确认（页面显式传 true；明确传 false 且存在存疑时拒绝） */
+  roomSyncConfirmed: z.boolean().optional(),
 });
 
 // ───────────────────────── 读文件 ─────────────────────────
@@ -108,13 +116,17 @@ async function baseSet(db: Db | Tx, draft?: { id: number; title: string; notes: 
 export async function previewPriceCatalog(deps: Deps, raw: unknown): Promise<PriceImportPreview & { digest: string }> {
   const f = parse(FileFields, raw);
   const p = previewOf(f);
-  if (f.mode !== 'append') return p;
+  if (f.mode !== 'append') {
+    const roomSync = await buildImportRoomSyncPreview(deps.sql, p.entries);
+    return roomSync ? { ...p, roomSync } : p;
+  }
   const [draft] = await deps.sql<{ id: number; title: string; notes: Record<string, string> | null }[]>`
     SELECT id, title, notes FROM price_catalog_sets WHERE store_id = ${currentStoreId()} AND status = 'draft'`;
   const base = await baseSet(deps.sql, draft);
   const baseEntries = base ? await entriesOf(deps.sql, Number(base.id)) : [];
   const { added, existing } = splitAppend(baseEntries, p.entries);
-  return { ...p, append: { base: base?.title ?? null, added: added.length, existing: existing.map((e) => e.name) } };
+  const roomSync = await buildImportRoomSyncPreview(deps.sql, added);
+  return { ...p, append: { base: base?.title ?? null, added: added.length, existing: existing.map((e) => e.name) }, ...(roomSync ? { roomSync } : {}) };
 }
 
 export async function importPriceCatalog(deps: Deps, raw: unknown, ctx: OpContext): Promise<PriceCatalogSet> {
@@ -122,6 +134,24 @@ export async function importPriceCatalog(deps: Deps, raw: unknown, ctx: OpContex
   const p = previewOf(f);
   if (p.digest !== f.previewDigest) throw unprocessable('IMPORT_STALE', '这份文件与预览时的不一样，请重新预览、核对后再导入');
   if (p.errorCount > 0) throw unprocessable('IMPORT_INVALID', `有 ${p.errorCount} 处问题，整份没有导入；请按预览里写的工作表、行号改好再导`);
+  if (f.roomSyncConfirmed === false || f.roomGroupAssignments) {
+    const checkEntries = f.mode === 'append' ? p.entries : p.entries;
+    const previewSync = await buildImportRoomSyncPreview(deps.sql, checkEntries);
+    if (f.roomSyncConfirmed === false && (previewSync?.ambiguousCount ?? 0) > 0) {
+      throw unprocessable('ROOM_GROUP_UNCONFIRMED', `还有 ${previewSync!.ambiguousCount} 项存疑的按摩项目分类未确认，请在预览核对确认后再导入`);
+    }
+    if (f.roomGroupAssignments && previewSync) {
+      const merged = new Set([
+        ...previewSync.existingGroups,
+        ...Object.values(f.roomGroupAssignments)
+          .map((v) => v.trim())
+          .filter(Boolean),
+      ]);
+      if (merged.size > MAX_ITEM_ROOM_GROUPS) {
+        throw unprocessable('ITEM_GROUP_LIMIT', `按摩项目分类总数不能超过 ${MAX_ITEM_ROOM_GROUPS} 个，请合并部分分类后再导入`);
+      }
+    }
+  }
   const id = await deps.sql.begin(async (tx) => {
     // 同一个操作编号排队；已经做过的返回第一次的那份草稿（草稿后来被替换或放弃的拒绝，不再替换别人新导的）
     await lockOpKey(tx, f.opKey);
@@ -214,6 +244,11 @@ export async function importPriceCatalog(deps: Deps, raw: unknown, ctx: OpContex
     });
     return setId;
   });
+  if (f.roomGroupAssignments && Object.keys(f.roomGroupAssignments).length > 0) {
+    await saveDraftRoomSyncPlan(deps.sql, id, f.roomGroupAssignments, ctx.actor.id);
+  } else if (!f.sheet || f.sheet === 'massage') {
+    await clearDraftRoomSyncPlan(deps.sql);
+  }
   return priceCatalogSet(deps.sql, id);
 }
 

@@ -68,6 +68,7 @@ import { monthDayTime, readBookings } from './bookings';
 import { openCleanTasks, registerCleanRoutes } from './room-clean';
 import { findGuestPendingBookings } from './room-center-bookings';
 import { itemCategoryOptions } from './item-room-groups';
+import { syncMatrixToMassageItems } from './price-catalog';
 import { loadOpenReminders, registerReminderRoutes } from './room-reminders';
 import { businessDate, FRONTDESK_OP_PERMISSIONS, setTxTimeouts } from './frontdesk/common';
 import { memberGradeBadges } from './membership';
@@ -282,6 +283,7 @@ async function saveRoomItemMatrix(deps: Deps, raw: unknown, ctx: OpContext): Pro
     },
     ctx,
   );
+  await syncMatrixToMassageItems(deps, ctx);
   return roomCategoriesAdmin(deps.sql);
 }
 
@@ -306,6 +308,7 @@ async function saveRoomItemCategories(deps: Deps, categoryId: number, raw: unkno
     },
     ctx,
   );
+  await syncMatrixToMassageItems(deps, ctx);
   return roomCategoriesAdmin(deps.sql);
 }
 
