@@ -181,8 +181,9 @@ test('项目与房间：轰趴房也进表，没设照价目表，改一格照�
     await card.getByTestId(`rim-col-any-${party}`).click();
     await expect(card.getByTestId(`rim-col-price-${party}`)).toHaveText('照价目表');
     await card.getByTestId('rim-save').click();
-    await expect(page.getByText('项目与房间已保存（1 列）')).toBeVisible();
-    expect((await call<RoomCategoriesAdmin>(page, 'get', '/api/admin/room-categories')).itemCategories[String(partyId)]).toBeUndefined();
+    // 上一次保存的「已保存（1 列）」提示可能还在，不按提示认：存完按钮变回不能点，库里这一列回到没设
+    await expect(card.getByTestId('rim-save')).toBeDisabled();
+    await expect.poll(async () => (await call<RoomCategoriesAdmin>(page, 'get', '/api/admin/room-categories')).itemCategories[String(partyId)]).toBeUndefined();
   } finally {
     await call(page, 'put', '/api/admin/room-item-matrix', { types: [{ categoryId: partyId, categories: null, preferred: [] }] });
     const cur = (await call<Catalog>(page, 'get', '/api/catalog?all=1')).items.find((i) => i.id === itemId)!;
