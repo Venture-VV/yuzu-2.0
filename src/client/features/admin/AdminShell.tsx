@@ -244,7 +244,7 @@ export function AdminPage({
   description?: ReactNode;
   actions?: ReactNode;
   children: ReactNode;
-  wide?: boolean;
+  wide?: boolean | 'xl';
   tabs?: readonly SubTab[];
 }) {
   const sections = useAdminSections();
@@ -259,7 +259,7 @@ export function AdminPage({
     </div>
   );
   return (
-    <div className={cn('mx-auto px-4 py-5 md:px-7 md:py-6', wide ? 'max-w-[1280px]' : 'max-w-[1080px]')}>
+    <div className={cn('mx-auto px-4 py-5 md:px-7 md:py-6', wide === 'xl' ? 'max-w-[1440px]' : wide ? 'max-w-[1280px]' : 'max-w-[1080px]')}>
       {tabs ? (
         <SubTabPage tabs={tabs} base={ADMIN_SECTIONS[section].path} label={`${ADMIN_SECTIONS[section].label}的页签`} header={header}>
           {children}

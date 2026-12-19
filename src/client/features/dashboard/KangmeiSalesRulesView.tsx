@@ -1,11 +1,12 @@
 // 康美部员工出单提成规则配置与在线试算视图（店主 2026-12-19 确认方案）：
 //   · 支持四种计算场景（按指定项目 / 按项目价格 / 按出单量阶梯 / 组合规则），默认挂账原价、分段算（超额累进）、按项目数计；
 //   · 右侧内置单笔实时试算拆解 + 基于当前时段真实出单的预算回测对比（POST /api/kangmei/sales/simulate）；
-//   · 权限：仅店主 / kangmeiSales.config / settings.manage 可保存发布新版本，部门负责人（kangmei.lead）只读查看与试算。
+//   · 权限：仅店主 / kangmeiSales.config / settings.manage 可保存发布新版本，部门负责人（kangmei.lead）只读查看与试算；
+//   · 响应式布局：基于 @container 自适应分栏，③ 按项目价格区间 与 ④ 按出单量阶梯加成 在宽屏下并排呈现（对齐预览图 ②）。
 
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeft, Plus, Sparkles, Trash2 } from 'lucide-react';
 import {
   DEFAULT_KANGMEI_RULES,
   evaluateSingleOrder,
@@ -231,30 +232,33 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
   const targetColumns: DataColumn<TargetRow>[] = [
     {
       key: 'kind',
-      header: '维度',
+      header: '匹配维度',
+      className: 'whitespace-nowrap',
       cell: (r) => <Badge tone={r.kind === 'item' ? 'pine' : 'lake'}>{r.kind === 'item' ? '指定项目' : '项目分类'}</Badge>,
     },
     {
       key: 'name',
       header: '项目 / 分类名称',
       cell: (r) => (
-        <div>
+        <div className="min-w-[140px]">
           <span className="font-semibold text-ink">{r.name}</span>
           {r.sub && <span className="ml-1.5 text-[12px] text-ink-3">({r.sub})</span>}
         </div>
       ),
     },
-    { key: 'ref', header: '参考价', numeric: true, cell: (r) => <span className="num text-[12.5px] text-ink-2">{r.refPrice}</span> },
+    { key: 'ref', header: '参考价', numeric: true, className: 'whitespace-nowrap', cell: (r) => <span className="num text-[12.5px] text-ink-2">{r.refPrice}</span> },
     {
       key: 'rate',
       header: '提成比例 (%)',
       numeric: true,
+      className: 'whitespace-nowrap',
       cell: (r) => (
         <Input
           type="number"
           step="0.1"
           min="0"
           max="100"
+          fullWidth={false}
           disabled={!editable}
           value={bpToInput(r.rateBp)}
           onChange={(e) => {
@@ -267,15 +271,16 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
               patch({ categoryRules: next });
             }
           }}
-          className="ml-auto h-8 w-24 text-right font-bold text-pine"
+          className="ml-auto h-8! w-22 px-2.5 text-right font-bold text-pine"
           aria-label={`${r.name}提成比例`}
         />
       ),
     },
     {
       key: 'vol',
-      header: '计入阶梯',
+      header: '参与冲量',
       align: 'center',
+      className: 'whitespace-nowrap',
       cell: (r) => (
         <input
           type="checkbox"
@@ -299,6 +304,7 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
             key: 'del',
             header: '操作',
             align: 'center' as const,
+            className: 'whitespace-nowrap',
             cell: (r: TargetRow) => (
               <Button
                 variant="ghost"
@@ -320,26 +326,30 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
   const priceColumns: DataColumn<KangmeiPriceTier & { idx: number }>[] = [
     {
       key: 'min',
-      header: '单价下限（元，含）',
+      header: '下限(元,含)',
+      className: 'whitespace-nowrap',
       cell: (t) => (
         <Input
           type="number"
           min="0"
+          fullWidth={false}
           disabled={!editable}
           value={centsToInput(t.minCents)}
           onChange={(e) => patch({ priceTiers: rules.priceTiers.map((x, i) => (i === t.idx ? { ...x, minCents: yuanToCents(e.target.value) } : x)) })}
-          className="h-8 w-28"
+          className="h-8! w-22 px-2.5 text-[13px]"
           aria-label={`第${t.idx + 1}档价格下限`}
         />
       ),
     },
     {
       key: 'max',
-      header: '单价上限（元，不含；空=不封顶）',
+      header: '上限(空=不封顶)',
+      className: 'whitespace-nowrap',
       cell: (t) => (
         <Input
           type="number"
           min="0"
+          fullWidth={false}
           disabled={!editable}
           placeholder="不封顶"
           value={t.maxCents === null ? '' : centsToInput(t.maxCents)}
@@ -348,25 +358,27 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
               priceTiers: rules.priceTiers.map((x, i) => (i === t.idx ? { ...x, maxCents: e.target.value.trim() === '' ? null : yuanToCents(e.target.value) } : x)),
             })
           }
-          className="h-8 w-28"
+          className="h-8! w-22 px-2.5 text-[13px]"
           aria-label={`第${t.idx + 1}档价格上限`}
         />
       ),
     },
     {
       key: 'rate',
-      header: '基础提成率 (%)',
+      header: '基础率(%)',
       numeric: true,
+      className: 'whitespace-nowrap',
       cell: (t) => (
         <Input
           type="number"
           step="0.1"
           min="0"
           max="100"
+          fullWidth={false}
           disabled={!editable}
           value={bpToInput(t.rateBp)}
           onChange={(e) => patch({ priceTiers: rules.priceTiers.map((x, i) => (i === t.idx ? { ...x, rateBp: pctToBp(e.target.value) } : x)) })}
-          className="ml-auto h-8 w-24 text-right font-bold text-pine"
+          className="ml-auto h-8! w-20 px-2.5 text-right text-[13px] font-bold text-pine"
           aria-label={`第${t.idx + 1}档价格提成率`}
         />
       ),
@@ -377,8 +389,9 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
             key: 'del',
             header: '',
             align: 'center' as const,
+            className: 'w-10 whitespace-nowrap',
             cell: (t: KangmeiPriceTier & { idx: number }) => (
-              <Button variant="ghost" size="sm" onClick={() => patch({ priceTiers: rules.priceTiers.filter((_, i) => i !== t.idx) })}>
+              <Button variant="ghost" size="sm" className="px-2" onClick={() => patch({ priceTiers: rules.priceTiers.filter((_, i) => i !== t.idx) })}>
                 删
               </Button>
             ),
@@ -390,26 +403,30 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
   const volumeColumns: DataColumn<KangmeiVolumeTier & { idx: number }>[] = [
     {
       key: 'min',
-      header: '起（单）',
+      header: '起(单)',
+      className: 'pr-1.5! whitespace-nowrap',
       cell: (t) => (
         <Input
           type="number"
           min="1"
+          fullWidth={false}
           disabled={!editable}
           value={String(t.minCount)}
           onChange={(e) => patch({ volumeTiers: rules.volumeTiers.map((x, i) => (i === t.idx ? { ...x, minCount: Math.max(1, Number(e.target.value) || 1) } : x)) })}
-          className="h-8 w-20"
+          className="h-8! w-14 px-2 text-[13px]"
           aria-label={`第${t.idx + 1}阶起始单数`}
         />
       ),
     },
     {
       key: 'max',
-      header: '止（空=无上限）',
+      header: '止(单)',
+      className: 'pr-1.5! whitespace-nowrap',
       cell: (t) => (
         <Input
           type="number"
           min="1"
+          fullWidth={false}
           disabled={!editable}
           placeholder="以上"
           value={t.maxCount === null ? '' : String(t.maxCount)}
@@ -418,39 +435,43 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
               volumeTiers: rules.volumeTiers.map((x, i) => (i === t.idx ? { ...x, maxCount: e.target.value.trim() === '' ? null : Math.max(1, Number(e.target.value) || 1) } : x)),
             })
           }
-          className="h-8 w-20"
+          className="h-8! w-14 px-2 text-[13px]"
           aria-label={`第${t.idx + 1}阶结束单数`}
         />
       ),
     },
     {
       key: 'label',
-      header: '档位名称',
+      header: '档位',
+      className: 'pr-1.5! whitespace-nowrap',
       cell: (t) => (
         <Input
+          fullWidth={false}
           disabled={!editable}
           value={t.label}
           maxLength={20}
           onChange={(e) => patch({ volumeTiers: rules.volumeTiers.map((x, i) => (i === t.idx ? { ...x, label: e.target.value } : x)) })}
-          className="h-8 w-28"
+          className="h-8! w-18 px-2 text-[13px]"
           aria-label={`第${t.idx + 1}阶名称`}
         />
       ),
     },
     {
       key: 'rate',
-      header: rules.mode === 'volume' ? '提成率 (%)' : '加成/比例 (%)',
+      header: rules.mode === 'volume' ? '比例(%)' : '加成(%)',
       numeric: true,
+      className: 'pr-1.5! whitespace-nowrap',
       cell: (t) => (
         <Input
           type="number"
           step="0.1"
           min="0"
           max="100"
+          fullWidth={false}
           disabled={!editable}
           value={bpToInput(t.rateBp)}
           onChange={(e) => patch({ volumeTiers: rules.volumeTiers.map((x, i) => (i === t.idx ? { ...x, rateBp: pctToBp(e.target.value) } : x)) })}
-          className="ml-auto h-8 w-24 text-right font-bold text-pine"
+          className="ml-auto h-8! w-16 px-2 text-right text-[13px] font-bold text-pine"
           aria-label={`第${t.idx + 1}阶比例`}
         />
       ),
@@ -461,8 +482,9 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
             key: 'del',
             header: '',
             align: 'center' as const,
+            className: 'w-9 whitespace-nowrap',
             cell: (t: KangmeiVolumeTier & { idx: number }) => (
-              <Button variant="ghost" size="sm" onClick={() => patch({ volumeTiers: rules.volumeTiers.filter((_, i) => i !== t.idx) })}>
+              <Button variant="ghost" size="sm" className="px-1.5" onClick={() => patch({ volumeTiers: rules.volumeTiers.filter((_, i) => i !== t.idx) })}>
                 删
               </Button>
             ),
@@ -475,28 +497,37 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
   if (q.isError || !settings) return <LoadFailed title="康美提成规则没取回来" onRetry={() => void q.refetch()} retrying={q.isFetching} />;
 
   const simDelta = simMut.data && baselineSummary ? simMut.data.totals.totalCommission - baselineSummary.totals.totalCommission : null;
+  const simRateDeltaBp = simMut.data && baselineSummary ? simMut.data.totals.avgRateBp - baselineSummary.totals.avgRateBp : null;
+  const showPrice = rules.mode === 'price' || rules.mode === 'combined';
+  const showVolume = rules.mode === 'volume' || rules.mode === 'combined';
+  const nextVersionLabel = settings.current.id ? `v${settings.current.id + 1}` : 'v1';
 
   return (
-    <div className="space-y-4" data-testid="kangmei-rules-view">
+    <div className="@container space-y-4" data-testid="kangmei-rules-view">
+      {/* 顶部标题与发布操作 */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
           <Button variant="secondary" size="sm" icon={<ArrowLeft className="size-4" />} onClick={onBack} data-testid="kangmei-rules-back">
             返回出单统计
           </Button>
-          <div>
-            <h2 className="text-[17px] font-bold text-ink">康美出单提成规则配置 {!editable && <Badge className="ml-2">只读查看（仅店主可改）</Badge>}</h2>
-            <p className="text-[12.5px] text-ink-3">按门店版本化只追加保存；新版本仅对之后结账的新单生效，历史已结账与反结账仍按原版本核算。</p>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-[17px] font-bold text-ink">康美出单提成规则配置</h2>
+              {settings.current.id && <Badge tone="pine">当前 v{settings.current.id} 生效中</Badge>}
+              {!editable && <Badge tone="yuzu">只读查看（仅店主可改）</Badge>}
+            </div>
+            <p className="mt-0.5 text-[12.5px] text-ink-3">规则按门店版本化保存（只追加不覆盖历史），保存后仅对之后结账的新单生效，历史已结账单与反结账严格按原版本核算。</p>
           </div>
         </div>
         {editable && (
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             {dirty && (
-              <Button variant="secondary" onClick={() => setDraft(null)}>
-                放弃修改
+              <Button variant="secondary" size="sm" onClick={() => setDraft(null)}>
+                放弃草稿
               </Button>
             )}
-            <Button variant="primary" loading={saveMut.isPending} disabled={!dirty || !!problem || !!activePending} onClick={() => saveMut.mutate()} data-testid="kangmei-rules-save">
-              保存并发布新版本
+            <Button variant="primary" size="sm" loading={saveMut.isPending} disabled={!dirty || !!problem || !!activePending} onClick={() => saveMut.mutate()} data-testid="kangmei-rules-save">
+              保存并发布新版本（{nextVersionLabel}）
             </Button>
           </div>
         )}
@@ -517,12 +548,13 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
 
       {problem && <Notice tone="error">{problem}</Notice>}
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr_380px]">
-        <div className="space-y-4">
-          {/* ① 场景模式与口径开关 */}
-          <Card className="p-5">
-            <SectionTitle aside={<span className="text-[12px] text-ink-3">当前：{KANGMEI_RULE_MODE_LABELS[rules.mode]}</span>}>① 选择计算场景模式</SectionTitle>
-            <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+      {/* 主体两栏布局（左侧配置区 + 右侧实时试算与版本历史） */}
+      <div className="grid grid-cols-1 gap-4 @[1060px]:grid-cols-[minmax(0,1fr)_350px] @[1260px]:grid-cols-[minmax(0,1fr)_380px]">
+        <div className="min-w-0 space-y-4">
+          {/* ① 选择计算场景模式 */}
+          <Card className="min-w-0 p-4 @[700px]:p-5">
+            <SectionTitle aside={<span className="text-[12px] text-ink-3">可单选某一种玩法，或启用「组合模式」按优先级自动叠加</span>}>① 选择计算场景模式</SectionTitle>
+            <div className="mt-3 grid grid-cols-1 gap-2.5 @[500px]:grid-cols-2 @[760px]:grid-cols-4">
               {MODE_CARDS.map((m) => (
                 <button
                   key={m.key}
@@ -530,23 +562,25 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
                   disabled={!editable}
                   onClick={() => patch({ mode: m.key })}
                   className={cn(
-                    'flex flex-col gap-1 rounded-xl border p-3 text-left transition-colors',
+                    'flex min-w-0 flex-col gap-1.5 rounded-xl border p-3 text-left transition-colors',
                     rules.mode === m.key ? 'border-pine bg-pine-tint shadow-[0_0_0_1px_var(--color-pine)]' : 'border-line bg-paper hover:border-line-strong',
                   )}
                   data-testid={`kangmei-mode-${m.key}`}
                 >
-                  <div className="flex items-center justify-between text-[13px] font-bold text-ink">
-                    <span>{m.title}</span>
-                    <span className={cn('size-3.5 rounded-full border-2', rules.mode === m.key ? 'border-pine bg-pine shadow-[inset_0_0_0_2.5px_var(--color-card)]' : 'border-line-strong')} />
+                  <div className="flex items-center justify-between gap-1.5 text-[13px] font-bold text-ink">
+                    <span className="truncate">{m.title}</span>
+                    <span className={cn('size-3.5 shrink-0 rounded-full border-2', rules.mode === m.key ? 'border-pine bg-pine shadow-[inset_0_0_0_2.5px_var(--color-card)]' : 'border-line-strong')} />
                   </div>
                   <p className="text-[12px] leading-snug text-ink-3">{m.desc}</p>
                 </button>
               ))}
             </div>
 
-            <div className="mt-4 grid grid-cols-1 gap-3 border-t border-dashed border-line pt-4 md:grid-cols-3">
+            <div className="mt-4 grid grid-cols-1 gap-3 border-t border-dashed border-line pt-4 @[680px]:grid-cols-3">
               <Field label="计提金额基数">
                 <Segmented
+                  size="sm"
+                  className="w-full"
                   ariaLabel="计提金额基数"
                   value={rules.baseKind}
                   onChange={(v: KangmeiBaseKind) => editable && patch({ baseKind: v })}
@@ -558,6 +592,8 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
               </Field>
               <Field label="出单量阶梯算法">
                 <Segmented
+                  size="sm"
+                  className="w-full"
                   ariaLabel="出单量阶梯算法"
                   value={rules.volumeCalc}
                   onChange={(v: KangmeiVolumeCalc) => editable && patch({ volumeCalc: v })}
@@ -569,6 +605,8 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
               </Field>
               <Field label="房内加项目 / 加钟归属">
                 <Segmented
+                  size="sm"
+                  className="w-full"
                   ariaLabel="房内加项目加钟归属"
                   value={rules.roomAddSellerMode}
                   onChange={(v: KangmeiRoomAddMode) => editable && patch({ roomAddSellerMode: v })}
@@ -580,22 +618,45 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
               </Field>
             </div>
 
-            <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-4">
+            <div className="mt-3.5 grid grid-cols-1 gap-3 @[500px]:grid-cols-2 @[760px]:grid-cols-4">
               <Field label="默认兜底比例 (%)">
-                <Input type="number" step="0.1" min="0" max="100" disabled={!editable} value={bpToInput(rules.defaultRateBp)} onChange={(e) => patch({ defaultRateBp: pctToBp(e.target.value) })} />
+                <Input
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  max="100"
+                  className="h-9! text-[13px]"
+                  disabled={!editable}
+                  value={bpToInput(rules.defaultRateBp)}
+                  onChange={(e) => patch({ defaultRateBp: pctToBp(e.target.value) })}
+                />
               </Field>
               <Field label="单笔最高封顶比例 (%)">
-                <Input type="number" step="0.1" min="0" max="100" disabled={!editable} value={bpToInput(rules.maxRateBp)} onChange={(e) => patch({ maxRateBp: pctToBp(e.target.value) })} />
+                <Input
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  max="100"
+                  className="h-9! text-[13px]"
+                  disabled={!editable}
+                  value={bpToInput(rules.maxRateBp)}
+                  onChange={(e) => patch({ maxRateBp: pctToBp(e.target.value) })}
+                />
               </Field>
               <Field label="阶梯累计周期">
-                <Select disabled={!editable} value={rules.volumePeriod} onChange={(e) => patch({ volumePeriod: e.target.value as KangmeiVolumePeriod })}>
+                <Select disabled={!editable} className="h-9! text-[13px]" value={rules.volumePeriod} onChange={(e) => patch({ volumePeriod: e.target.value as KangmeiVolumePeriod })}>
                   <option value="month">按自然月累计</option>
                   <option value="day">按自然日累计</option>
                   <option value="range">按查询时段累计</option>
                 </Select>
               </Field>
               <Field label="组合叠加方式">
-                <Select disabled={!editable || rules.mode !== 'combined'} value={rules.volumeCombine} onChange={(e) => patch({ volumeCombine: e.target.value as KangmeiVolumeCombine })}>
+                <Select
+                  disabled={!editable || rules.mode !== 'combined'}
+                  className="h-9! text-[13px]"
+                  value={rules.volumeCombine}
+                  onChange={(e) => patch({ volumeCombine: e.target.value as KangmeiVolumeCombine })}
+                >
                   <option value="add">在基础率上额外叠加</option>
                   <option value="override">达标后覆盖基础率</option>
                   <option value="max">与基础率两者取高</option>
@@ -604,18 +665,18 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
             </div>
           </Card>
 
-          {/* ② 指定项目 / 分类规则 */}
+          {/* ② 指定项目 / 分类定向提成 */}
           {(rules.mode === 'item' || rules.mode === 'combined') && (
-            <Card className="p-5">
+            <Card className="min-w-0 p-4 @[700px]:p-5">
               <SectionTitle aside={<Badge tone="pine">优先级 1（最高）</Badge>}>② 指定项目 / 分类定向提成</SectionTitle>
               {editable && (
-                <div className="mt-3 flex flex-wrap items-end gap-2">
-                  <Select value={addKind} onChange={(e) => setAddKind(e.target.value as 'item' | 'category')} className="w-32" aria-label="添加维度">
+                <div className="mt-3 grid grid-cols-1 gap-2 @[560px]:grid-cols-[120px_minmax(0,1fr)_104px_auto]">
+                  <Select value={addKind} onChange={(e) => setAddKind(e.target.value as 'item' | 'category')} className="h-9! text-[13px]" aria-label="添加维度">
                     <option value="item">指定项目</option>
                     <option value="category">项目分类</option>
                   </Select>
                   {addKind === 'item' ? (
-                    <Select value={addItemId} onChange={(e) => setAddItemId(e.target.value)} className="min-w-[200px] flex-1" aria-label="选择康美项目">
+                    <Select value={addItemId} onChange={(e) => setAddItemId(e.target.value)} className="h-9! text-[13px]" aria-label="选择康美项目">
                       <option value="">请选择康美项目…</option>
                       {settings.items.map((it) => (
                         <option key={it.id} value={it.id}>
@@ -624,7 +685,7 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
                       ))}
                     </Select>
                   ) : (
-                    <Select value={addCategory} onChange={(e) => setAddCategory(e.target.value)} className="min-w-[200px] flex-1" aria-label="选择项目分类">
+                    <Select value={addCategory} onChange={(e) => setAddCategory(e.target.value)} className="h-9! text-[13px]" aria-label="选择项目分类">
                       <option value="">请选择项目分类…</option>
                       {settings.categories.map((cat) => (
                         <option key={cat} value={cat}>
@@ -633,8 +694,18 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
                       ))}
                     </Select>
                   )}
-                  <Input type="number" step="0.1" min="0" max="100" value={addRate} onChange={(e) => setAddRate(e.target.value)} placeholder="比例%" className="w-24" aria-label="新增提成比例" />
-                  <Button variant="secondary" icon={<Plus className="size-4" />} onClick={addTarget} data-testid="kangmei-add-target">
+                  <Input
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    max="100"
+                    value={addRate}
+                    onChange={(e) => setAddRate(e.target.value)}
+                    placeholder="比例%"
+                    className="h-9! text-[13px]"
+                    aria-label="新增提成比例"
+                  />
+                  <Button variant="secondary" size="sm" className="h-9!" icon={<Plus className="size-4" />} onClick={addTarget} data-testid="kangmei-add-target">
                     添加
                   </Button>
                 </div>
@@ -650,104 +721,117 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
             </Card>
           )}
 
-          {/* ③ 项目价格区间 */}
-          {(rules.mode === 'price' || rules.mode === 'combined') && (
-            <Card className="p-5">
-              <SectionTitle
-                aside={
-                  editable ? (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      icon={<Plus className="size-4" />}
-                      onClick={() => {
-                        const last = rules.priceTiers.at(-1);
-                        const nextMin = last?.maxCents ?? (last ? last.minCents + 50_000 : 0);
-                        patch({ priceTiers: [...rules.priceTiers, { minCents: nextMin, maxCents: null, rateBp: 600 }] });
-                      }}
-                    >
-                      加一档
-                    </Button>
-                  ) : (
-                    <Badge tone="lake">优先级 2</Badge>
-                  )
-                }
-              >
-                ③ 按项目价格区间
-              </SectionTitle>
-              <p className="mt-1 text-[12px] text-ink-3">未命中上方指定项目/分类的订单，按单品挂账单价自动落入对应价格档。</p>
-              <DataTable
-                className="mt-2.5"
-                variant="plain"
-                columns={priceColumns}
-                rows={rules.priceTiers.map((t, idx) => ({ ...t, idx }))}
-                rowKey={(t) => `pt-${t.idx}`}
-                empty="请至少配置一个价格区间"
-              />
-            </Card>
-          )}
+          {/* ③ 项目价格区间 & ④ 出单量阶梯加成（组合模式下并排双列，与预览图 ② 一致） */}
+          {(showPrice || showVolume) && (
+            <div className={cn('grid grid-cols-1 gap-4', showPrice && showVolume && '@[780px]:grid-cols-2')}>
+              {showPrice && (
+                <Card className="min-w-0 p-4 @[700px]:p-5">
+                  <SectionTitle
+                    aside={
+                      <div className="flex items-center gap-2">
+                        <Badge tone="lake">优先级 2</Badge>
+                        {editable && (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            icon={<Plus className="size-3.5" />}
+                            onClick={() => {
+                              const last = rules.priceTiers.at(-1);
+                              const nextMin = last?.maxCents ?? (last ? last.minCents + 50_000 : 0);
+                              patch({ priceTiers: [...rules.priceTiers, { minCents: nextMin, maxCents: null, rateBp: 600 }] });
+                            }}
+                          >
+                            加一档
+                          </Button>
+                        )}
+                      </div>
+                    }
+                  >
+                    ③ 按项目价格区间
+                  </SectionTitle>
+                  <p className="mt-1 text-[12px] text-ink-3">未命中上方「指定项目/分类」的订单，按单品挂账单价落入对应价格档。</p>
+                  <DataTable
+                    className="mt-2.5"
+                    variant="plain"
+                    columns={priceColumns}
+                    rows={rules.priceTiers.map((t, idx) => ({ ...t, idx }))}
+                    rowKey={(t) => `pt-${t.idx}`}
+                    empty="请至少配置一个价格区间"
+                  />
+                </Card>
+              )}
 
-          {/* ④ 出单量阶梯 */}
-          {(rules.mode === 'volume' || rules.mode === 'combined') && (
-            <Card className="p-5">
-              <SectionTitle
-                aside={
-                  <div className="flex items-center gap-2">
-                    <div className="flex items-center gap-1.5 text-[12px] text-ink-3">
-                      <span>合格单门槛(元)</span>
+              {showVolume && (
+                <Card className="min-w-0 p-4 @[700px]:p-5">
+                  <SectionTitle
+                    aside={
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge tone="yuzu">叠加生效</Badge>
+                        {editable && (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            icon={<Plus className="size-3.5" />}
+                            onClick={() => {
+                              const last = rules.volumeTiers.at(-1);
+                              const nextMin = last ? (last.maxCount ?? last.minCount) + 1 : 1;
+                              patch({
+                                volumeTiers: [...rules.volumeTiers, { minCount: nextMin, maxCount: null, rateBp: (last?.rateBp ?? 0) + 100, label: `L${rules.volumeTiers.length}` }],
+                              });
+                            }}
+                          >
+                            加一阶
+                          </Button>
+                        )}
+                      </div>
+                    }
+                  >
+                    ④ 按出单量阶梯加成
+                  </SectionTitle>
+                  <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[12px] text-ink-3">
+                    <span>{rules.volumeCalc === 'progressive' ? '分段算（超额累进）· 按有效项目数计（不按钟）' : '达标全提 · 按有效项目数计（不按钟）'}</span>
+                    <label className="inline-flex items-center gap-1.5 font-semibold text-ink-2">
+                      <span>合格门槛(元)</span>
                       <Input
                         type="number"
                         min="0"
+                        fullWidth={false}
                         disabled={!editable}
                         value={centsToInput(rules.volumeMinUnitPrice)}
                         onChange={(e) => patch({ volumeMinUnitPrice: yuanToCents(e.target.value) })}
-                        className="h-8 w-20"
+                        className="h-7! w-18 px-2 text-right text-[12.5px]"
                         aria-label="合格单最低单价"
                       />
-                    </div>
-                    {editable && (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        icon={<Plus className="size-4" />}
-                        onClick={() => {
-                          const last = rules.volumeTiers.at(-1);
-                          const nextMin = last ? (last.maxCount ?? last.minCount) + 1 : 1;
-                          patch({
-                            volumeTiers: [...rules.volumeTiers, { minCount: nextMin, maxCount: null, rateBp: (last?.rateBp ?? 0) + 100, label: `L${rules.volumeTiers.length}` }],
-                          });
-                        }}
-                      >
-                        加一阶
-                      </Button>
-                    )}
+                    </label>
                   </div>
-                }
-              >
-                ④ 按出单项目数阶梯（不按钟数）
-              </SectionTitle>
-              <p className="mt-1 text-[12px] text-ink-3">
-                {rules.volumeCalc === 'progressive' ? '当前为「分段算」：只有超出前档上限的订单按高档算，成本平缓可控。' : '当前为「达标全提」：周期内总有效出单数达标后，该周期全部合格单按高档重算。'}
-              </p>
-              <DataTable
-                className="mt-2.5"
-                variant="plain"
-                columns={volumeColumns}
-                rows={rules.volumeTiers.map((t, idx) => ({ ...t, idx }))}
-                rowKey={(t) => `vt-${t.idx}`}
-                empty="请至少配置一个阶梯档位"
-              />
-            </Card>
+                  <DataTable
+                    className="mt-2.5"
+                    variant="plain"
+                    columns={volumeColumns}
+                    rows={rules.volumeTiers.map((t, idx) => ({ ...t, idx }))}
+                    rowKey={(t) => `vt-${t.idx}`}
+                    empty="请至少配置一个阶梯档位"
+                  />
+                </Card>
+              )}
+            </div>
           )}
         </div>
 
         {/* 右侧：单笔实时试算 + 历史数据回测 + 版本历史 */}
-        <div className="space-y-4">
-          <Card className="p-5">
-            <SectionTitle aside={<Badge tone="pine">零误差公式</Badge>}>单笔规则实时试算</SectionTitle>
+        <div className="min-w-0 space-y-4">
+          <Card className="min-w-0 p-4 @[700px]:p-5">
+            <SectionTitle aside={<Badge tone={problem ? 'clay' : 'pine'}>{problem ? '规则有待修正' : '自动验证无冲突'}</Badge>}>
+              <span className="inline-flex items-center gap-1.5">
+                <Sparkles className="size-4 text-yuzu-deep" aria-hidden />
+                单笔规则实时试算
+              </span>
+            </SectionTitle>
+
             <div className="mt-3 space-y-2.5 rounded-xl border border-line bg-paper p-3">
               <Field label="试算项目">
                 <Select
+                  className="h-9! text-[13px]"
                   value={simItemId}
                   onChange={(e) => {
                     setSimItemId(e.target.value);
@@ -765,79 +849,87 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
               </Field>
               <div className="grid grid-cols-2 gap-2">
                 <Field label="单价（元）">
-                  <Input type="number" min="0" value={simPriceYuan} onChange={(e) => setSimPriceYuan(e.target.value)} />
+                  <Input type="number" min="0" className="h-9! text-[13px]" value={simPriceYuan} onChange={(e) => setSimPriceYuan(e.target.value)} />
                 </Field>
                 <Field label="周期累计第几单">
-                  <Input type="number" min="1" value={simRank} onChange={(e) => setSimRank(e.target.value)} />
+                  <Input type="number" min="1" className="h-9! text-[13px]" value={simRank} onChange={(e) => setSimRank(e.target.value)} />
                 </Field>
               </div>
             </div>
 
-            <div className="mt-3 rounded-xl bg-pine p-4 text-paper">
-              <p className="text-[12px] text-paper/75">命中规则拆解</p>
-              <div className="mt-2 flex justify-between text-[12.5px]">
-                <span>基础提成（{formatRateBp(simResult.baseRateBp)}）</span>
-                <span className="num font-semibold">{formatYuan(simResult.baseCommission)}</span>
+            {/* 深松绿试算结果卡片（与预览图 ② 一致，浅深主题均保深松绿底 + 柚黄数字） */}
+            <div data-surface="rail" className="mt-3 rounded-xl bg-rail p-4 text-paper">
+              <p className="text-[12px] font-semibold text-paper/70">命中规则链路拆解</p>
+              <div className="mt-2.5 flex items-center justify-between gap-2 text-[12.5px]">
+                <span className="text-paper/90">1. 基础提成（{formatRateBp(simResult.baseRateBp)}）</span>
+                <span className="num font-semibold text-paper">{formatYuan(simResult.baseCommission)}</span>
               </div>
-              <div className="mt-1 flex justify-between text-[12.5px]">
-                <span>阶梯加成（+{formatRateBp(simResult.bonusRateBp)}）</span>
-                <span className="num font-semibold">{formatYuan(simResult.bonusCommission)}</span>
+              <div className="mt-1.5 flex items-center justify-between gap-2 text-[12.5px]">
+                <span className="text-paper/90">
+                  2. {simResult.tierLabel ? `${simResult.tierLabel} 阶梯加成` : '出单量阶梯加成'}（+{formatRateBp(simResult.bonusRateBp)}）
+                </span>
+                <span className="num font-semibold text-paper">{formatYuan(simResult.bonusCommission)}</span>
               </div>
-              <div className="mt-3 flex items-baseline justify-between border-t border-white/15 pt-2.5">
+              <div className="mt-3 flex items-end justify-between gap-2 border-t border-white/15 pt-3">
                 <div>
-                  <div className="text-[12px] text-paper/80">单笔最终提成</div>
-                  <div className="text-[12px] text-yuzu">合计 {formatRateBp(simResult.effectiveRateBp)}</div>
+                  <div className="text-[12px] text-paper/75">单笔最终应发提成</div>
+                  <div className="num mt-0.5 text-[12px] font-semibold text-yuzu">
+                    合计比例 {formatRateBp(simResult.effectiveRateBp)}（上限锁 {formatRateBp(rules.maxRateBp)}）
+                  </div>
                 </div>
-                <div className="num text-[24px] font-bold text-yuzu">{formatYuan(simResult.totalCommission)}</div>
+                <div className="num text-[24px] leading-none font-bold text-yuzu">{formatYuan(simResult.totalCommission)}</div>
               </div>
             </div>
 
-            <div className="mt-3 rounded-xl border border-yuzu/50 bg-yuzu-tint p-3.5">
+            {/* 历史数据回测对比卡片 */}
+            <div className="mt-3 rounded-xl border border-yuzu/55 bg-yuzu-tint p-3.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[12.5px] font-bold text-yuzu-deep">
-                  历史真实出单回测（{from} ~ {to}）
+                <span className="min-w-0 truncate text-[12.5px] font-bold text-yuzu-deep" title={`历史真实出单回测（${from} ~ ${to}）`}>
+                  历史回测（{from.slice(5)} ~ {to.slice(5)}）
                 </span>
                 <Button variant="secondary" size="sm" loading={simMut.isPending} disabled={!!problem} onClick={() => simMut.mutate()} data-testid="kangmei-rules-simulate">
                   跑一次回测
                 </Button>
               </div>
               {simMut.data ? (
-                <div className="mt-2 space-y-1 text-[12.5px]">
+                <div className="mt-2.5 space-y-1.5 text-[12.5px]">
                   {baselineSummary && (
-                    <div className="flex justify-between">
-                      <span className="text-ink-2">当前生效规则应发</span>
-                      <span className="num font-semibold">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-ink-2">原生生效规则应发总额</span>
+                      <span className="num font-semibold text-ink">
                         <Money cents={baselineSummary.totals.totalCommission} /> ({formatRateBp(baselineSummary.totals.avgRateBp)})
                       </span>
                     </div>
                   )}
-                  <div className="flex justify-between">
-                    <span className="text-ink-2">当前草稿预计应发</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-ink-2">当前草稿预计总额</span>
                     <span className="num font-bold text-pine">
                       <Money cents={simMut.data.totals.totalCommission} /> ({formatRateBp(simMut.data.totals.avgRateBp)})
                     </span>
                   </div>
                   {simDelta !== null && (
-                    <div className="flex justify-between border-t border-yuzu/40 pt-1">
-                      <span className="text-ink-2">预计提成变动</span>
+                    <div className="flex items-center justify-between gap-2 border-t border-yuzu/45 pt-1.5">
+                      <span className="text-ink-2">预计人力激励变动</span>
                       <span className={cn('num font-bold', simDelta > 0 ? 'text-ember-deep' : simDelta < 0 ? 'text-pine' : 'text-ink-3')}>
                         {simDelta >= 0 ? '+' : ''}
                         {formatYuan(simDelta)}
+                        {simRateDeltaBp !== null && ` (${simRateDeltaBp >= 0 ? '+' : ''}${(simRateDeltaBp / 100).toFixed(2)}pp)`}
                       </span>
                     </div>
                   )}
                 </div>
               ) : (
-                <p className="mt-1.5 text-[12px] text-ink-3">点击「跑一次回测」，在不发布规则的情况下用当前时段真实出单测算提成支出变化。</p>
+                <p className="mt-1.5 text-[12px] leading-relaxed text-ink-3">点击「跑一次回测」，在不发布规则的情况下用当前时段真实出单测算提成支出变化。</p>
               )}
             </div>
           </Card>
 
-          <Card className="p-5">
-            <SectionTitle aside={<span className="text-[12px] text-ink-3">共 {settings.history.length} 版</span>}>版本历史（只追加）</SectionTitle>
+          {/* 规则版本历史 */}
+          <Card className="min-w-0 p-4 @[700px]:p-5">
+            <SectionTitle aside={<span className="text-[12px] text-ink-3">共 {settings.history.length} 版</span>}>规则版本历史（只追加留痕）</SectionTitle>
             {editable && (
-              <Field label="本次发布说明（选填，写入审计）" className="mt-3">
-                <Input value={note} maxLength={100} onChange={(e) => setNote(e.target.value)} placeholder="例如：启用冬季高阶面护定向提成与分段阶梯" />
+              <Field label="本次发布变更说明（选填，写入审计）" className="mt-3">
+                <Input className="h-9! text-[13px]" value={note} maxLength={100} onChange={(e) => setNote(e.target.value)} placeholder="例如：启用高阶面护定向提成与分段阶梯" />
               </Field>
             )}
             <div className="mt-3 divide-y divide-line">
@@ -848,7 +940,9 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
                   <div key={v.id ?? idx} className="flex items-center justify-between gap-2 py-2.5">
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 text-[13px] font-bold text-ink">
-                        v{v.id} · {KANGMEI_RULE_MODE_LABELS[v.rules.mode]}
+                        <span className="truncate">
+                          v{v.id} · {KANGMEI_RULE_MODE_LABELS[v.rules.mode]}
+                        </span>
                         {idx === 0 && <Badge tone="pine">生效中</Badge>}
                       </div>
                       <p className="truncate text-[12px] text-ink-3">
