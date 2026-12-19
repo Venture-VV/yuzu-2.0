@@ -203,6 +203,8 @@ public final class GeckoEngineHolder {
             String expectedServerUrl,
             int requestId,
             String clientKey,
+            String target,
+            String note,
             QuickCallListener listener) {
         GeckoSession session;
         WebExtension.Port port;
@@ -226,7 +228,8 @@ public final class GeckoEngineHolder {
             msg.put("type", "quick_call");
             msg.put("requestId", requestId);
             msg.put("clientKey", clientKey != null ? clientKey : "");
-            msg.put("note", "");
+            msg.put("target", target != null ? target : PendingQuickCallStore.TARGET_SERVICE);
+            msg.put("note", note != null ? note : "");
             port.postMessage(msg);
             return true;
         } catch (Throwable ignored) {

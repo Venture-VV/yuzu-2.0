@@ -24,7 +24,7 @@
    - 支持 Android 11 官方 `HOME` 默认主屏幕开机直进与 `SYSTEM_ALERT_WINDOW` 豁免拉起。
 5. **「一键呼叫服务」独立包名底栏按钮（方案 B2，v2.1.0 + `com.yuzu.roomcall` v1.0.0 新增）**：
    - 配套独立包名轻外壳 `android-room-terminal/quick-call-apk/`（`com.yuzu.roomcall`，应用名 **「一键呼叫服务」**），专门适配爱尼（ainetv）等限制「每个底栏功能按钮只能绑定独立包名 APK」的电视桌面：底栏「按摩安排」继续绑定 `com.yuzu.roomterminal`，底栏 **「一键呼叫服务」** 绑定 `com.yuzu.roomcall`；
-   - 点击底栏「一键呼叫服务」后，通过同发布密钥 `signature` 权限（`com.yuzu.roomterminal.permission.QUICK_CALL`）无动画唤起主包内部隐藏的透明底部浮层 `QuickCallOverlayActivity`（无桌面图标、独立任务栈），直接复用本机已登录与已绑房间的 Cookie 发起呼叫，**绝不进入包房终端页面、不占用大屏空间**，仅在屏幕底部弹出紧凑轻提示 **「已呼叫服务」**（2.2 秒自动消失）；房间在「按摩安排」换房后自动同步新房号，零串房风险。
+   - 点击底栏「一键呼叫服务」后，通过同发布密钥 `signature` 权限（`com.yuzu.roomterminal.permission.QUICK_CALL`）无动画唤起主包内部隐藏的透明底部浮层 `QuickCallOverlayActivity`（无桌面图标、独立任务栈），发送前通过 `PendingQuickCallStore` 同步落盘并读回操作编号与原请求（存不了就不发；超时、断网、5xx 或回包异常时保留原编号，下次点击原样重提核对不重复建单），直接复用本机已登录与已绑房间的 Cookie 发起呼叫，**绝不进入包房终端页面、不占用大屏空间**，仅在屏幕底部弹出紧凑轻提示 **「已呼叫服务」**（2.2 秒自动消失）；房间在「按摩安排」换房后自动同步新房号，零串房风险。
 6. **隐蔽管理员外壳设置与诊断**：
    - 在屏幕**左上角区域 2.5 秒内连续轻点 5 下**（或按菜单键）呼出设置弹窗，查看外壳版本、内置内核、云端同步版本、物理分辨率与 USB 设备清单，支持一键热同步、切服、调字号缩放与中文试音。
 

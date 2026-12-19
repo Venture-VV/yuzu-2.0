@@ -249,11 +249,24 @@
     } catch (_e) {}
   }
 
-  function performQuickCall(requestId, clientKey, note) {
+  function performQuickCall(requestId, clientKey, target, note) {
+    var reqKey = String(clientKey || '').trim();
+    var reqTarget = target ? String(target) : 'service';
+    if (!reqKey || reqTarget !== 'service') {
+      postQuickCallResult({
+        requestId: requestId,
+        ok: false,
+        alreadyOpen: false,
+        status: 400,
+        code: 'INVALID_REQUEST',
+        message: '缺少有效的呼叫操作编号'
+      });
+      return;
+    }
     var reqUrl = window.location.origin + '/api/room-terminal/calls';
     var reqBody = JSON.stringify({
-      clientKey: String(clientKey || ''),
-      target: 'service',
+      clientKey: reqKey,
+      target: reqTarget,
       note: String(note || '')
     });
     // 优先使用 Firefox content script 的 content.fetch：严格继承页面同源上下文，确保附带 SameSite=Strict HttpOnly Cookie 与同源 Origin
@@ -281,9 +294,21 @@
             var errCode = errObj && errObj.code ? String(errObj.code) : '';
             var errMsg = errObj && errObj.message ? String(errObj.message) : '';
             var alreadyOpen = res.status === 409 && errCode === 'CALL_OPEN';
+            var validSuccess = !!(res.ok && data && typeof data === 'object' && !Array.isArray(data) && !errObj && typeof data.serverTime === 'string');
+            if (res.ok && !validSuccess) {
+              postQuickCallResult({
+                requestId: requestId,
+                ok: false,
+                alreadyOpen: false,
+                status: 0,
+                code: 'INVALID_RESPONSE',
+                message: '门店系统返回异常，结果待确认'
+              });
+              return;
+            }
             postQuickCallResult({
               requestId: requestId,
-              ok: res.ok || alreadyOpen,
+              ok: validSuccess || alreadyOpen,
               alreadyOpen: alreadyOpen,
               status: res.status,
               code: errCode,
@@ -349,7 +374,7 @@
         } else if (msg.type === 'check_mount') {
           sendMountStatus(true);
         } else if (msg.type === 'quick_call') {
-          performQuickCall(msg.requestId || 0, msg.clientKey || '', msg.note || '');
+          performQuickCall(msg.requestId || 0, msg.clientKey || '', msg.target || 'service', msg.note || '');
         }
       });
       nativePort.onDisconnect.addListener(function () {

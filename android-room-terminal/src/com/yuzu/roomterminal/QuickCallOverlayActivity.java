@@ -29,8 +29,6 @@ import org.mozilla.geckoview.GeckoView;
 import org.mozilla.geckoview.WebExtension;
 import org.mozilla.geckoview.WebRequestError;
 
-import java.util.UUID;
-
 /**
  * 「一键呼叫服务」后台承载浮层（方案 B2 · Shell v2.1.0）
  *
@@ -38,6 +36,8 @@ import java.util.UUID;
  *   通过 signature 级权限 com.yuzu.roomterminal.permission.QUICK_CALL 唤起；
  * - 独立任务栈（singleInstance + 独立 taskAffinity）+ 透明底部窄条窗口（WRAP_CONTENT + Gravity.BOTTOM），
  *   绝不拉起「按摩安排」包房终端页面、不占用大屏空间；
+ * - 发送前通过 PendingQuickCallStore 将操作编号（clientKey）与原请求同步落盘并读回核对，存不了就不发；
+ *   超时、断网、5xx 或回包异常时保留原编号，下次点击原样重提核对，不重复建单；
  * - 直接复用本机已登录的终端账号与房号绑定 Cookie（yuzu_sid + yuzu_room_terminal）调用 POST /api/room-terminal/calls，
  *   呼叫成功后在屏幕底部弹出轻提示「已呼叫服务」并在 2.2 秒后自动消失。
  */
@@ -54,6 +54,7 @@ public class QuickCallOverlayActivity extends Activity {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private TerminalConfig config;
+    private PendingQuickCallStore pendingStore;
     private float screenDensity = 1.0f;
 
     private LinearLayout pillContainer;
@@ -67,7 +68,7 @@ public class QuickCallOverlayActivity extends Activity {
     private boolean lastOutcomeSuccess = false;
     private int activeWarmRequestId = -1;
     private int activeColdRequestId = -1;
-    private String currentClientKey = "";
+    private PendingQuickCallStore.PendingQuickCall activePending = null;
     private boolean coldCallPosted = false;
 
     private GeckoView coldGeckoView;
@@ -76,20 +77,20 @@ public class QuickCallOverlayActivity extends Activity {
     private final Runnable autoDismissTask = this::finishSilently;
 
     private final Runnable warmFallbackTask = () -> {
-        if (!inFlight || activeWarmRequestId < 0 || isFinishing()) {
+        if (!inFlight || activeWarmRequestId < 0 || activePending == null || isFinishing()) {
             return;
         }
         int staleId = activeWarmRequestId;
         activeWarmRequestId = -1;
         GeckoEngineHolder.cancelQuickCallListener(staleId);
-        startColdFallback(currentClientKey);
+        startColdFallback(activePending);
     };
 
     private final Runnable coldTimeoutTask = () -> {
-        if (!inFlight || isFinishing()) {
+        if (!inFlight || activePending == null || isFinishing()) {
             return;
         }
-        completeCall(false, false, 0, "TIMEOUT", "连接超时，请稍后重试");
+        completeCall(activePending.clientKey, false, false, 0, "TIMEOUT", "连接超时，结果待确认");
     };
 
     @Override
@@ -98,6 +99,7 @@ public class QuickCallOverlayActivity extends Activity {
         overridePendingTransition(0, 0);
 
         config = new TerminalConfig(this);
+        pendingStore = new PendingQuickCallStore(this);
         DisplayMetrics dm = getResources().getDisplayMetrics();
         screenDensity = dm.density > 0f ? dm.density : 1.0f;
 
@@ -113,7 +115,10 @@ public class QuickCallOverlayActivity extends Activity {
         if (inFlight) {
             return;
         }
-        if (lastOutcomeSuccess && (SystemClock.uptimeMillis() - sLastSuccessAtMs) < SUCCESS_COOLDOWN_MS) {
+        String serverUrl = config.getServerUrl();
+        if (pendingStore.load(serverUrl) == null
+                && lastOutcomeSuccess
+                && (SystemClock.uptimeMillis() - sLastSuccessAtMs) < SUCCESS_COOLDOWN_MS) {
             showSuccessPill();
             scheduleDismiss(DISMISS_SUCCESS_MS);
             return;
@@ -211,8 +216,11 @@ public class QuickCallOverlayActivity extends Activity {
         mainHandler.removeCallbacks(warmFallbackTask);
         mainHandler.removeCallbacks(coldTimeoutTask);
 
+        String serverUrl = config.getServerUrl();
         long now = SystemClock.uptimeMillis();
-        if (sLastSuccessAtMs > 0L && (now - sLastSuccessAtMs) < SUCCESS_COOLDOWN_MS) {
+        if (pendingStore.load(serverUrl) == null
+                && sLastSuccessAtMs > 0L
+                && (now - sLastSuccessAtMs) < SUCCESS_COOLDOWN_MS) {
             inFlight = false;
             lastOutcomeSuccess = true;
             showSuccessPill();
@@ -220,42 +228,57 @@ public class QuickCallOverlayActivity extends Activity {
             return;
         }
 
+        // 「结果待确认」：发送前必须先落盘并读回原编号与原请求；已有未确认记录时严格原样复用，存不了就不发
+        PendingQuickCallStore.PendingQuickCall pending = pendingStore.prepareOrReuse(serverUrl);
+        if (pending == null) {
+            inFlight = false;
+            lastOutcomeSuccess = false;
+            activePending = null;
+            showErrorPill("本机无法保存操作编号，未发起呼叫");
+            scheduleDismiss(DISMISS_ERROR_MS);
+            return;
+        }
+
         inFlight = true;
         lastOutcomeSuccess = false;
         coldCallPosted = false;
-        currentClientKey = UUID.randomUUID().toString();
-        showCallingPill();
+        activePending = pending;
+        showCallingPill(pending.reused);
 
         final int reqId = GeckoEngineHolder.nextRequestId();
+        final String reqClientKey = pending.clientKey;
         activeWarmRequestId = reqId;
         boolean dispatchedWarm = GeckoEngineHolder.dispatchQuickCallViaMain(
-                config.getServerUrl(),
+                pending.serverUrl,
                 reqId,
-                currentClientKey,
+                pending.clientKey,
+                pending.target,
+                pending.note,
                 (ok, alreadyOpen, status, code, message) -> {
                     if (isFinishing() || activeWarmRequestId != reqId) {
                         return;
                     }
                     activeWarmRequestId = -1;
                     mainHandler.removeCallbacks(warmFallbackTask);
-                    completeCall(ok, alreadyOpen, status, code, message);
+                    completeCall(reqClientKey, ok, alreadyOpen, status, code, message);
                 });
 
         if (dispatchedWarm) {
             mainHandler.postDelayed(warmFallbackTask, WARM_FALLBACK_TIMEOUT_MS);
         } else {
             activeWarmRequestId = -1;
-            startColdFallback(currentClientKey);
+            startColdFallback(pending);
         }
     }
 
-    private void startColdFallback(String clientKey) {
-        if (!inFlight || isFinishing()) {
+    private void startColdFallback(PendingQuickCallStore.PendingQuickCall pending) {
+        if (!inFlight || pending == null || isFinishing()) {
             return;
         }
         cleanupColdSession();
 
         final int reqId = GeckoEngineHolder.nextRequestId();
+        final String reqClientKey = pending.clientKey;
         activeColdRequestId = reqId;
         coldCallPosted = false;
         mainHandler.removeCallbacks(coldTimeoutTask);
@@ -291,7 +314,7 @@ public class QuickCallOverlayActivity extends Activity {
                     if ("about:blank".equalsIgnoreCase(uri)
                             || uri.startsWith("blob:")
                             || uri.startsWith("resource://")
-                            || GeckoEngineHolder.isSameOrigin(uri, config.getServerUrl())) {
+                            || GeckoEngineHolder.isSameOrigin(uri, pending.serverUrl)) {
                         return GeckoResult.allow();
                     }
                     return GeckoResult.deny();
@@ -301,7 +324,7 @@ public class QuickCallOverlayActivity extends Activity {
                 public GeckoResult<String> onLoadError(GeckoSession s, String uri, WebRequestError error) {
                     mainHandler.post(() -> {
                         if (inFlight && activeColdRequestId == reqId) {
-                            completeCall(false, false, 0, "LOAD_ERROR", "网络异常，呼叫失败");
+                            completeCall(reqClientKey, false, false, 0, "LOAD_ERROR", "网络异常，结果待确认");
                         }
                     });
                     return GeckoResult.fromValue(null);
@@ -319,22 +342,27 @@ public class QuickCallOverlayActivity extends Activity {
                     if (isFinishing() || coldSession != session || activeColdRequestId != reqId) {
                         return;
                     }
-                    bindColdBridgeAndLoad(ext, session, reqId, clientKey);
+                    bindColdBridgeAndLoad(ext, session, reqId, pending);
                 }
 
                 @Override
                 public void onError(Throwable error) {
                     if (inFlight && activeColdRequestId == reqId) {
-                        completeCall(false, false, 0, "BRIDGE_ERROR", "呼叫组件启动失败，请重试");
+                        completeCall(reqClientKey, false, false, 0, "BRIDGE_ERROR", "呼叫组件启动失败，请重试");
                     }
                 }
             });
         } catch (Throwable err) {
-            completeCall(false, false, 0, "ENGINE_ERROR", "呼叫服务暂不可用，请重试");
+            completeCall(reqClientKey, false, false, 0, "ENGINE_ERROR", "呼叫服务暂不可用，请重试");
         }
     }
 
-    private void bindColdBridgeAndLoad(WebExtension ext, GeckoSession session, int reqId, String clientKey) {
+    private void bindColdBridgeAndLoad(
+            WebExtension ext,
+            GeckoSession session,
+            int reqId,
+            PendingQuickCallStore.PendingQuickCall pending) {
+        final String reqClientKey = pending.clientKey;
         session.getWebExtensionController().setMessageDelegate(ext, new WebExtension.MessageDelegate() {
             @Override
             public void onConnect(WebExtension.Port port) {
@@ -353,17 +381,19 @@ public class QuickCallOverlayActivity extends Activity {
                                     JSONObject req = new JSONObject();
                                     req.put("type", "quick_call");
                                     req.put("requestId", reqId);
-                                    req.put("clientKey", clientKey);
-                                    req.put("note", "");
+                                    req.put("clientKey", pending.clientKey);
+                                    req.put("target", pending.target);
+                                    req.put("note", pending.note);
                                     p.postMessage(req);
                                 } catch (Throwable ignored) {
-                                    completeCall(false, false, 0, "PORT_ERROR", "呼叫发送失败，请重试");
+                                    completeCall(reqClientKey, false, false, 0, "PORT_ERROR", "呼叫发送失败，请重试");
                                 }
                             }
                         } else if ("quick_call_result".equals(type)) {
                             int respId = obj.optInt("requestId", -1);
                             if (respId == reqId && inFlight && activeColdRequestId == reqId) {
                                 completeCall(
+                                        reqClientKey,
                                         obj.optBoolean("ok", false),
                                         obj.optBoolean("alreadyOpen", false),
                                         obj.optInt("status", 0),
@@ -383,10 +413,16 @@ public class QuickCallOverlayActivity extends Activity {
             }
         }, GeckoEngineHolder.NATIVE_APP_NAME);
 
-        session.loadUri(config.getServerUrl());
+        session.loadUri(pending.serverUrl);
     }
 
-    private void completeCall(boolean ok, boolean alreadyOpen, int status, String code, String message) {
+    private void completeCall(
+            String clientKey,
+            boolean ok,
+            boolean alreadyOpen,
+            int status,
+            String code,
+            String message) {
         mainHandler.post(() -> {
             if (isFinishing()) {
                 return;
@@ -399,7 +435,13 @@ public class QuickCallOverlayActivity extends Activity {
             }
             activeColdRequestId = -1;
             inFlight = false;
+            activePending = null;
             cleanupColdSession();
+
+            // 仅在服务端明确终态（已生效或该编号明确作废）时清除持久化记录；超时/断网/5xx/回包异常一律保留以便下次原样核对
+            if (PendingQuickCallStore.shouldClearPending(ok, status, code)) {
+                pendingStore.clearIfMatches(clientKey);
+            }
 
             if (ok) {
                 sLastSuccessAtMs = SystemClock.uptimeMillis();
@@ -408,13 +450,14 @@ public class QuickCallOverlayActivity extends Activity {
                 scheduleDismiss(DISMISS_SUCCESS_MS);
             } else {
                 lastOutcomeSuccess = false;
-                showErrorPill(friendlyErrorText(status, code, message));
+                boolean uncertain = PendingQuickCallStore.isUncertainFailure(false, status);
+                showErrorPill(friendlyErrorText(status, code, message, uncertain));
                 scheduleDismiss(DISMISS_ERROR_MS);
             }
         });
     }
 
-    private static String friendlyErrorText(int status, String code, String rawMessage) {
+    private static String friendlyErrorText(int status, String code, String rawMessage, boolean uncertain) {
         if (status == 401 || "UNAUTHORIZED".equals(code)) {
             return "请先在「按摩安排」登录终端号";
         }
@@ -424,11 +467,11 @@ public class QuickCallOverlayActivity extends Activity {
         if (status == 403) {
             return "请在「按摩安排」用包房终端号登录";
         }
-        if (status >= 500) {
-            return "系统暂时繁忙，请稍后重试";
+        if (status == 409 && "IDEMPOTENCY_CONFLICT".equals(code)) {
+            return "上次呼叫属旧房间，已重置请再点一次";
         }
-        if (status == 0) {
-            return "暂时连不上门店系统，请稍后重试";
+        if (uncertain) {
+            return "结果待确认，再点一次原样核对";
         }
         if (rawMessage != null && !rawMessage.trim().isEmpty()) {
             String trimmed = rawMessage.trim();
@@ -437,13 +480,13 @@ public class QuickCallOverlayActivity extends Activity {
         return "呼叫失败，请稍后重试";
     }
 
-    private void showCallingPill() {
+    private void showCallingPill(boolean retryingPending) {
         pillBackground.setColor(Color.parseColor("#EB1C231F"));
         pillBackground.setStroke(dp(1), Color.parseColor("#44F2C230"));
         badgeBackground.setColor(Color.parseColor("#F2C230"));
         badgeView.setTextColor(Color.parseColor("#1C231F"));
         badgeView.setText("•");
-        messageView.setText("正在呼叫服务…");
+        messageView.setText(retryingPending ? "正在核对上次呼叫…" : "正在呼叫服务…");
     }
 
     private void showSuccessPill() {
