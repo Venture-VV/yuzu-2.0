@@ -99,6 +99,35 @@ export interface PayPosStatus {
  */
 export const POS_VOID_AFTER_MS = 100_000;
 
+/** 通联每天对账（docs/ALLINPAY.md 第 9 节）：本店记的没收成、通联那边对不上的一笔 */
+export interface PayReconcileMismatch {
+  id: number;
+  outTradeNo: string;
+  provider: PayTxProvider;
+  amountCents: number;
+  /** 本店记的状态 */
+  ours: string;
+  /** 通联查回的状态 */
+  theirs: string;
+  note: string;
+}
+
+/** 通联每天对账一个营业日的结果 */
+export interface PayReconcileDay {
+  date: string;
+  /** 对完的时刻 */
+  at: string;
+  /** 本店记到账的，按收款方式：笔数、金额（分）、已退（分），对通联结算单用 */
+  paid: { provider: PayTxProvider; count: number; cents: number; refundCents: number }[];
+  /** 去通联查了几笔（本店记没收成、还在支付中的） */
+  checked: number;
+  /** 查了 3 次通联都没回话（断网、超时、回包验不过）的笔数 */
+  unreachable: number;
+  mismatchCount: number;
+  /** 最多 50 笔 */
+  mismatches: PayReconcileMismatch[];
+}
+
 export interface PayTerminalStatus {
   mode: IntegrationMode;
   /** 现在有能用的实现（模拟的，或配好了通联的）；只配了还没接的（「已配置，等联调」）是 false。平台验券的状态不带这一项 */

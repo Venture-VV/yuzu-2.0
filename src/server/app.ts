@@ -77,6 +77,7 @@ import { registerReconLinkRoutes } from './modules/inventory/recon-links';
 import { registerSupplierPortalRoutes } from './modules/inventory/supplier-portal';
 import { registerPayTerminalRoutes } from './modules/pay-terminal';
 import { registerPayPosRoutes } from './modules/pay-pos';
+import { registerPayReconcileRoutes } from './modules/pay-reconcile';
 import { registerPlatformVerifyRoutes } from './modules/platform-verify';
 import { registerOtaRoutes } from './modules/ota';
 import { registerIntegrationsAdminRoutes } from './modules/integrations-admin';
@@ -580,6 +581,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerSupplierPortalRoutes(app, deps);
   registerPayTerminalRoutes(app, deps);
   registerPayPosRoutes(app, deps);
+  registerPayReconcileRoutes(app, deps);
   registerPlatformVerifyRoutes(app, deps);
   registerOtaRoutes(app, deps);
   registerIntegrationsAdminRoutes(app, deps);

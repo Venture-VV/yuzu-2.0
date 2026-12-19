@@ -235,8 +235,9 @@ function resultOf(r: MisReply, e: { orderNo: string; amountCents: number }, sour
     const actual: Record<string, string> = paid && Number(paid) !== e.amountCents ? { actualCents: String(Number(paid)) } : {};
     return { status: 'paid', providerTradeNo: ref.slice(0, 64), paidAt: misTime(d.DATE, d.TIME, now) ?? new Date(now), detail: { ...detailOf(d), ...actual }, info: { ...info, ...actual } };
   }
-  // 查回来不是成功的：分不出「没刷成」和「没有这笔」，当不知道
-  if (source === 'query' || REJ_UNSURE.has(rej)) throw new Error(`POS 没有确定的结果（${rej || '没有返回码'}）：${(d.REJCODE_CN ?? '').trim().slice(0, 80)}`);
+  if (REJ_UNSURE.has(rej)) throw new Error(`POS 没有确定的结果（${rej || '没有返回码'}）：${(d.REJCODE_CN ?? '').trim().slice(0, 80)}`);
+  // 查回来不是成功的：分不出「没刷成」和「还在刷、没有这笔」，回「不知道」（不改这一笔的状态）；和扫码查到「没有这笔」一样，调用本身算回了话
+  if (source === 'query') return { status: 'unknown', error: `POS 查不到刷成的这一笔（${rej || '没有返回码'}）：${(d.REJCODE_CN ?? '').trim().slice(0, 80)}`, info };
   return { status: 'failed', error: `POS 上没刷成：${(d.REJCODE_CN ?? '').trim() || `返回码 ${rej}`}`.slice(0, 160), info };
 }
 

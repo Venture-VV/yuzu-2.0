@@ -132,12 +132,17 @@ describe('对着仿云MIS', () => {
     await expect(a.pay({ cashId: 'C01', orderNo: order(8), amountCents: 100 })).rejects.toThrow(/没有回应/);
   });
 
-  it('查单：刷成了的回成功；查不到、没刷成的都当不知道（文档没给返回码表）；带原交易日期', async () => {
+  it('查单：刷成了的回成功；查不到、没刷成的都回不知道（文档没给返回码表，不改状态）；带原交易日期', async () => {
     fake.payScript.push('hang');
     await expect(a.pay({ cashId: 'C02', orderNo: order(9), amountCents: 500 })).rejects.toThrow();
     const q = await a.query({ cashId: 'C02', orderNo: order(9), amountCents: 500, createdAt: new Date() });
     expect(q).toMatchObject({ status: 'paid' });
-    await expect(a.query({ cashId: 'C02', orderNo: order(99), amountCents: 500, createdAt: new Date() })).rejects.toThrow(/没有确定的结果/);
+    // 查不到刷成的：回「不知道」（不改状态），调用本身算回了话
+    expect(await a.query({ cashId: 'C02', orderNo: order(99), amountCents: 500, createdAt: new Date() })).toMatchObject({
+      status: 'unknown',
+      error: expect.stringMatching(/查不到刷成的这一笔（25）/),
+      info: { rejCode: '25' },
+    });
     fake.queryScript.push({ rsp: 'E0030' });
     await expect(a.query({ cashId: 'C02', orderNo: order(9), amountCents: 500, createdAt: new Date() })).rejects.toThrow(/E0030/);
     expect(fake.violations).toEqual([]);

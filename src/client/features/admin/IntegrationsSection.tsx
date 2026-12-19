@@ -1,6 +1,7 @@
 // 后台「对外接口」（8.0.21，docs/INTEGRATIONS_V8021.md 第 1 节）：
 //   · 每一样现在是哪种模式（没配置 / 模拟 / 已配置、等联调）——只由运行环境决定，页面上改不了；正式接口要的环境变量只显示配没配；
 //   · 门店开关：启用扫码收款、启用平台验券、平台验券每天自动对账的时间（默认都开、06:10）；
+//   · 通联每天对账的结果（docs/ALLINPAY.md 第 9 节）；
 //   · 最近的对外调用（打码后的摘要），可以只看失败的、按业务对象查。
 
 import { useEffect, useState } from 'react';
@@ -13,6 +14,7 @@ import { LoadFailed } from '../../components/LoadFailed';
 import { Badge, Button, Card, Field, Input, Select, Skeleton } from '../../components/ui';
 import { AdminPage } from './AdminShell';
 import { AiRulesCard } from '../ai/AiRulesCard';
+import { PayReconcileCard } from './PayReconcileCard';
 
 interface KindInfo {
   kind: string;
@@ -151,6 +153,8 @@ export function IntegrationsSection() {
             </div>
           )}
         </Card>
+
+        <PayReconcileCard />
 
         <AiRulesCard />
 

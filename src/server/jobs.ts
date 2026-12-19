@@ -27,6 +27,7 @@ import { runDailySensitiveNotice } from './modules/daily-sensitive-notice';
 import { WECOM_MAX_ATTEMPTS } from '@shared/wecom';
 import { sweepPaying, sweepRefunds } from './modules/pay-terminal';
 import { sweepPos } from './modules/pay-pos';
+import { runPayReconcile } from './modules/pay-reconcile';
 import { runVoucherReconcile, sweepVerifying } from './modules/platform-verify';
 import { runAiSummaries } from './modules/ai';
 import { sweepOvertimeReminders } from './modules/frontdesk/overtime';
@@ -390,6 +391,11 @@ export async function runMinuteJobs(deps: { sql: Sql; config: AppConfig }, log: 
       if (r.status === 'failed') log.error(`AI 经营小结（${r.date}${r.storeId === null ? ' 全公司' : ''}）没生成出来，隔 5 分钟再试`);
       else log.info(`AI 经营小结（${r.date}${r.storeId === null ? ' 全公司' : ''}）：${r.status === 'done' ? '已生成' : '没配模型服务，只记了数字'}`);
     }
+  });
+  // 通联每天对账（docs/ALLINPAY.md 第 9 节）：过了 06:20 把最近 3 个营业日本店记没收成、还在支付中的正式交易去通联逐笔查，每分钟最多 20 笔（只读不改账；没配通联时什么都不做）
+  await step('通联对账', '通联对账失败，下一分钟重试', async () => {
+    const r = await runPayReconcile({ sql, config }, now);
+    if (r.checked > 0 || r.closed.length) log.info(`通联对账：查了 ${r.checked} 笔${r.closed.length ? `，对完 ${r.closed.join('、')}` : ''}`);
   });
   // 平台验券（8.0.21）：每天过了设定的时间（默认 06:10），按平台拉前一个营业日的核销明细对账（没配置时什么都不做）
   await step('平台验券对账', '平台验券对账失败，下一分钟重试', async () => {
