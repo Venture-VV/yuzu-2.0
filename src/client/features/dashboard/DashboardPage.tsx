@@ -117,14 +117,17 @@ export function DashboardPage() {
   return (
     <AdminPage
       section="dashboard"
+      wide={current.key === 'kangmei-sales' ? 'xl' : undefined}
       description={
         current.key === 'today'
           ? `营业日 ${session.today} · 每分钟刷新`
-          : current.key === 'revenue'
-            ? '只读：任选时段的营业收入、每天的明细与日结情况、收款与部门构成；与经营总览同一口径'
-            : current.key === 'ask'
-              ? '只读：AI 用看板上的报表取数回答，答案注明用了哪张报表、哪个日期范围；发给模型的只有汇总数'
-              : '口径与日结一致：按营业日，反结账冲回'
+          : current.key === 'kangmei-sales'
+            ? '按开单员归集康美项目出单与提成 · 仅统计康美部 · 独立岗位权限（仅部门负责人及以上可见）'
+            : current.key === 'revenue'
+              ? '只读：任选时段的营业收入、每天的明细与日结情况、收款与部门构成；与经营总览同一口径'
+              : current.key === 'ask'
+                ? '只读：AI 用看板上的报表取数回答，答案注明用了哪张报表、哪个日期范围；发给模型的只有汇总数'
+                : '口径与日结一致：按营业日，反结账冲回'
       }
       actions={
         <>

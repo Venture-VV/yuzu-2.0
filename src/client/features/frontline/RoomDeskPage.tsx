@@ -33,7 +33,7 @@ import { ROOM_STATUS_LABELS, type RoomCard as Room, type RoomCenterBoard, type R
 import { normalizeTagCode } from '@shared/frontdesk';
 import { toHalfWidth } from '@shared/halfwidth';
 import { MAX_ROOM_TIMELINE_DAYS } from '@shared/rooms';
-import { api, errorMessage, isRejected } from '../../lib/api';
+import { api, errorMessage } from '../../lib/api';
 import { useCatalog } from '../../lib/queries';
 import { useLivePoll } from '../../lib/livePoll';
 import { useServerNow } from '../../lib/serverClock';
@@ -86,15 +86,14 @@ import { newOrder, useArrange } from './roomDeskArrange';
 import { OrderPickDialogs } from './roomArrangePickers';
 import { attachNightSlip, NightSlipDraft } from './NightSlip';
 import { seatsLeft } from './roomDeskCrm';
-import { WaitPendings, WaitsBar } from './RoomDeskWaits';
-import type { RoomWaitView } from '@shared/room-waits';
+import { ROOM_WAITS_PATH, useRoomWaitsBridge, WaitPendings, WaitsBar, WaitsEntryButton } from './RoomDeskWaits';
 import { hallOrder } from './roomDeskHall';
 import { RoomOrdersBox, useOrderVoid } from './roomDeskOrders';
 import { useFeeRevokeGrant } from './roomDeskFeeGrant';
 import { LooseClocksBar, useLooseClocks } from './roomDeskLoose';
 import { roomOrderTarget, useRoomOrderOutlets } from './roomOutlets';
 import { useCartPicker } from './roomCartPicker';
-import { RoomCallAlerts } from './RoomCallAlerts';
+import { RoomCallAlerts, canViewRoomCalls } from './RoomCallAlerts';
 import { RoomRecordsDialog, type RecordsRoom } from './RoomRecordsPanel';
 import {
   askNote,
@@ -196,7 +195,6 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   const [text, setText] = useState('');
   const [recent, setRecent] = useState<{ text: string; roomKey: string | null; at: number } | null>(null);
   const [alertBusy, setAlertBusy] = useState<number | null>(null);
-  const [waitBusy, setWaitBusy] = useState<number | null>(null);
   /** 留给排队等房客人的房间（1206-05）：房间卡片上写「留给 H012」 */
   const heldTags = useMemo(() => new Map((board?.waits ?? []).flatMap((w) => (w.heldSpaceId === null ? [] : [[w.heldSpaceId, w.tagCode] as const]))), [board?.waits]);
   const no = (title: string, body?: string) => toast({ tone: 'info', title, body });
@@ -360,46 +358,28 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     }
   };
 
-  /** 排队等房（1206-05）：留了房的点「安排」——带上客人、排队时的项目和留的这间房，接着按回车派钟（技师照旧轮钟或点名） */
-  const arrangeWait = async (w: RoomWaitView, r: Room) => {
-    if (order && order.guest.visitId !== w.visitId)
-      return no(`正在给手牌 ${order.guest.tagCode} 安排`, keyed('一次排一位：先回车派掉这一单，或 Esc 退回', '一次排一位：先派掉这一单，或点「上一步」退回'));
-    setWaitBusy(w.id);
-    try {
-      const g = await api.get<RoomGuestLookup>(`/api/room-center/guest?tag=${encodeURIComponent(w.tagCode)}`);
-      if (g.registeredIn) return no(`手牌 ${g.tagCode} 还在 ${g.registeredIn}`, '先给这位客人退房（或换到留的这间），再安排');
+  const canWaitOps = (dispatcher || arranger) && can('frontdesk.operate');
+  const waitsBridge = useRoomWaitsBridge({
+    board,
+    rooms,
+    params,
+    setParams,
+    now,
+    kit,
+    order,
+    setOrder,
+    focusInput: () => inputRef.current?.focus(),
+    refetchClock: () => void clock.refetch(),
+    onSelectRoom: (r) => {
       setSelKey(r.key);
-      setOrder({ ...newOrder(g, r.key), itemId: w.itemId, tier: w.tier });
-      if (!noKeys()) inputRef.current?.focus();
-      void clock.refetch();
-    } catch (e) {
-      fail('取不到这位客人', e);
-    } finally {
-      setWaitBusy(null);
-    }
-  };
-  /** 取消排队：留给这位客人的房间接着留给下一位 */
-  const cancelWait = async (w: RoomWaitView) => {
-    const v = await kit.askFor({
-      title: `取消手牌 ${w.tagCode} 的排队等房？`,
-      prompt: '回车取消；Esc 不取消',
-      confirmDigit: true,
-      options: [{ label: '取消排队', sub: w.heldSpaceId ? '留给这位客人的房间接着留给下一位' : w.itemName, value: 'yes' }],
-    });
-    if (v !== 'yes') return;
-    setWaitBusy(w.id);
-    try {
-      refresh(await api.post<RoomCenterBoard>(`/api/room-center/waits/${w.id}/cancel`, {}));
-      no(`手牌 ${w.tagCode} 不再排队等房`);
-    } catch (e) {
-      if (isRejected(e)) return fail('排队没取消成', e);
-      // 超时、断网、服务器出错：取消上没有不确定（取消是按这一行的，取消过的再点一次照样答取消了，不会出错）
-      refresh();
-      no(`手牌 ${w.tagCode} 的排队取消上没有还不确定（${errorMessage(e)}）`, '看页面上方「排队等房」里还有没有这一位；还在的再点一次「取消」');
-    } finally {
-      setWaitBusy(null);
-    }
-  };
+      f.reveal(r, true);
+    },
+    onOpenGuest: openGuest,
+    refresh,
+    no,
+    say,
+    fail,
+  });
 
   /** 休闲娱乐「房间」页刷到手牌（leisureTag，定义在下面，选中一间以后再做的那一段旁边）：输入框、刷卡都经它 */
   const leisureTagNow = useRef<(tag: string, g: RoomGuestLookup | null) => boolean>(() => false);
@@ -1207,8 +1187,8 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-paper" data-testid="room-desk">
-      {/* 12.13 第 2 条：包房呼叫服务顾问，右上角弹窗、只能人工关（康美养生；休闲娱乐的房间没有包房终端） */}
-      {dept !== 'leisure' && (can('technician.dispatch') || can('technician.manage') || can('frontdesk.operate') || can('room.operate')) && <RoomCallAlerts />}
+      {/* 12.13 第 2 条 / 12.18 方案 B2：包房一键呼叫服务，仅康美养生页右上角弹窗并响提示音、只能人工关 */}
+      {dept !== 'leisure' && canViewRoomCalls(can) && <RoomCallAlerts />}
       <header className="flex shrink-0 flex-wrap items-center gap-x-6 gap-y-1 border-b border-line bg-paper-2 px-6 py-2.5">
         {/* 第二份文档需求 3：房态中心改名「康美养生」；休闲娱乐的房间另是一页（侧栏「休闲娱乐」，页头可换到台位） */}
         <h1 className="text-[16px] font-bold" data-testid="room-desk-title">
@@ -1222,6 +1202,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         <Button size="sm" className="ml-auto" icon={<Search className="size-4" aria-hidden />} onClick={() => setRecords('all')} data-testid="room-records-open">
           记录查询
         </Button>
+        {dept === 'kangmei' && <WaitsEntryButton waits={board?.waits ?? []} onOpen={() => navigate(ROOM_WAITS_PATH)} />}
         {/* 店主 2026-12-14：先设今天的清房员、查房员（当天在班的康美部员工），待清的房只派给清房员、待查的只派给查房员；
             还没派的房、各人工作量、一键分配在点开的窗口里，状态小块选「待清」「待查」时下面一行也有，不在页面上常驻一行 */}
         {canKeepRooms(can) &&
@@ -1263,9 +1244,18 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
               />
               {d12.bars}
               {board && dept === 'kangmei' && (
-                <WaitsBar waits={board.waits} rooms={rooms} now={now} busyId={waitBusy} readOnly={board.statusOnly} onArrange={(w, r) => void arrangeWait(w, r)} onCancel={(w) => void cancelWait(w)} />
+                <WaitsBar
+                  waits={board.waits}
+                  rooms={rooms}
+                  now={now}
+                  busyId={waitsBridge.waitBusy}
+                  readOnly={!canWaitOps}
+                  onArrange={(w, r) => void waitsBridge.arrangeWait(w, r)}
+                  onCancel={(w) => void waitsBridge.cancelWait(w)}
+                  onOpenPage={() => navigate(ROOM_WAITS_PATH)}
+                />
               )}
-              {board && !board.statusOnly && <WaitPendings exceptVisitId={order?.guest.visitId ?? null} staffName={session.staff.displayName} onResolved={() => refresh()} />}
+              {board && canWaitOps && <WaitPendings exceptVisitId={order?.guest.visitId ?? null} staffName={session.staff.displayName} onResolved={() => refresh()} />}
               {dept === 'kangmei' && <LooseClocksBar loose={loose} now={now} />}
               <div className="min-h-0 flex-1 overflow-y-auto p-3" ref={gridRef} data-testid="room-grid">
                 {boardQ.isPending ? (
@@ -1327,8 +1317,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
                 {(
                   [
                     { k: 'F2', name: '选技师', run: () => void arrange.pickTech(), testId: 'room-order-f2' },
-                    // VIP 队列只在钟房开单时加：康美部（arranger）这一单照「项目安排」出，不列 F11
-                    ...(['F3 开单员', 'F4 档次', 'F5 过夜', 'F6 开始', 'F7 备注', 'F8 排房', ...(arranger ? [] : ['F11 VIP'])] as const).map((x) => ({
+                    ...(['F3 开单员', 'F4 档次', 'F5 过夜', 'F6 开始', 'F7 备注', 'F8 排房', 'F11 VIP'] as const).map((x) => ({
                       k: x.split(' ')[0]!,
                       name: x.split(' ')[1]!,
                       run: () => window.dispatchEvent(new KeyboardEvent('keydown', { key: x.split(' ')[0]!, bubbles: true })),
@@ -1400,6 +1389,8 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
                 onOvernight={canNight ? (g) => void toggleNight(sel, g) : undefined}
                 overnightBusy={moves.busy || moves.locked}
                 onNightSlip={canSlip ? (g, photo) => addSlip(sel, g, photo) : undefined}
+                onProtectAwait={canWaitOps ? (g) => void waitsBridge.protectAwait(sel, g) : undefined}
+                protectBusy={waitsBridge.protectBusy}
                 orderActs={
                   roomActions
                     ? {

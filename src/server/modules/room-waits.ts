@@ -20,7 +20,19 @@ import type { FrontdeskOpLookup } from '@shared/frontdesk';
 import { isBathMassageSection, massageScopeLabel, massageSection } from '@shared/massage-rooms';
 import { hostsTechnicians, roomKindOf } from '@shared/room-center';
 import { itemCategoriesOf, itemPreferredOf, newRoomFeeApplies } from '@shared/room-center-rules';
-import { itemFitsRoom, itemNotFitText, itemRoomLimited, planHolds, roomGroupOf, type ItemFit, type ItemRoomOptions, type ItemRooms, type RoomSlot, type RoomWaitView } from '@shared/room-waits';
+import {
+  itemFitsRoom,
+  itemNotFitText,
+  itemRoomLimited,
+  planHoldsWithPriority,
+  roomGroupOf,
+  type ItemFit,
+  type ItemRoomOptions,
+  type ItemRooms,
+  type RoomSlot,
+  type RoomWaitView,
+} from '@shared/room-waits';
+import { PRIORITY_PROTECT_MINUTES, waitedMinutesAt } from '@shared/vip-priority-queue';
 import { ROOM_BUSINESS_TYPE } from '@shared/spaces';
 import type { Db, Sql, Tx } from '../db';
 import { guard } from '../auth/guard';
@@ -37,12 +49,17 @@ import { loadRoomFacts, lockRoomStates, statusOfFacts, type RoomFacts } from './
 import { loadRoomCenterRules } from './room-center-fees';
 import { pricePlansByCategory } from './room-fee-plans';
 import { loadUsageRules } from './usages';
+import { loadVipQueueStates, protectAwaiting, recordWaitHoldCutInTx } from './vip-queue-state';
 
 export const WaitInput = z.object({
   clientKey: z.uuid('缺少有效的操作编号，请刷新页面后重试'),
   visitId: z.number('请先刷手牌').int().positive('请先刷手牌'),
   itemId: z.number('请选择项目').int().positive('请选择项目'),
   tier: z.enum(PRICE_TIERS, '档次不正确').nullable().default(null),
+  /** 指定目标房型（迁移 1027；排队等房二级页面必传；未满房时拒绝排队并提示空闲房号） */
+  targetCategoryId: z.number('请选择目标房型').int().positive('目标房型不正确').nullable().optional().default(null),
+  /** 康美养生 VIP 优先服务（迁移 1027）：是否加入优先服务队列 */
+  vip: z.boolean().optional().default(false),
 });
 
 const roomsOf = (r: { roomCategoryIds: number[] | null; roomSpaceIds: number[] | null }): ItemRooms => ({
@@ -258,17 +275,63 @@ export async function createWait(deps: Deps, raw: unknown, ctx: OpContext): Prom
     await setTxTimeouts(tx);
     // 先按编号取咨询锁、核对没被作废（与「确认作废」串行）：作废先登记的整笔不做；先排上的，作废那边只查回
     await assertNotFenced(tx, input.clientKey, 'room_wait', abandoned);
-    const [dup] = await tx<{ id: number; visitId: number; itemId: number }[]>`SELECT id, visit_id, item_id FROM room_waits WHERE client_key = ${input.clientKey}`;
+    const sameWait = (r: { visitId: number; itemId: number; targetCategoryId: number | null; vip: boolean }) =>
+      Number(r.visitId) === input.visitId && Number(r.itemId) === input.itemId && (r.targetCategoryId === null ? null : Number(r.targetCategoryId)) === input.targetCategoryId && r.vip === input.vip;
+    const [dup] = await tx<{ id: number; visitId: number; itemId: number; targetCategoryId: number | null; vip: boolean }[]>`
+      SELECT id, visit_id, item_id, target_category_id, vip FROM room_waits WHERE client_key = ${input.clientKey}`;
     if (dup) {
-      if (Number(dup.visitId) !== input.visitId || Number(dup.itemId) !== input.itemId) throw conflict('IDEMPOTENCY_MISMATCH', '这个操作编号已经用在另一次排队上，请刷新页面后重新排');
+      if (!sameWait(dup)) throw conflict('IDEMPOTENCY_MISMATCH', '这个操作编号已经用在另一次排队上，请刷新页面后重新排');
       return Number(dup.id);
     }
     const [v] = await tx<{ tagCode: string }[]>`
       SELECT h.code AS tag_code FROM visits v JOIN hand_tags h ON h.id = v.tag_id WHERE v.id = ${input.visitId} AND v.status = 'open' AND v.store_id = ${store}`;
     if (!v) throw conflict('VISIT_NOT_OPEN', '这位客人已经结账离店或不在本店，不能排队');
-    const [item] = await tx<{ name: string; active: boolean; technicianRequired: boolean }[]>`
-      SELECT name, active, technician_required FROM service_items WHERE id = ${input.itemId}`;
+    const [item] = await tx<(FitRow & { name: string; active: boolean })[]>`
+      SELECT i.name, i.active, i.technician_required, i.category, i.room_category_ids, i.room_space_ids,
+             i.catalog_category_code, i.catalog_category_name, i.massage_room_types, g.name AS room_group
+      FROM service_items i LEFT JOIN item_room_groups g ON g.id = i.room_group_id WHERE i.id = ${input.itemId}`;
     if (!item?.active || !item.technicianRequired) throw unprocessable('ITEM_NOT_FOR_ROOM', '只有在用、要技师的项目能排队等房');
+    if (input.vip || input.targetCategoryId !== null) {
+      const rules = await loadRoomCenterRules(tx);
+      if (input.vip && !rules.vipQueue.enabled) throw unprocessable('VIP_QUEUE_OFF', '后台没有开 VIP 队列（「房态中心规则」），请不要勾「加入 VIP 队列」');
+      if (input.targetCategoryId !== null) {
+        const today = await businessDate(tx, deps, at);
+        const [cats, usage, facts, heldRows] = await Promise.all([
+          activeCategories(tx),
+          loadUsageRules(tx),
+          loadRoomFacts(tx, today),
+          tx<{ heldSpaceId: number }[]>`SELECT held_space_id FROM room_waits WHERE store_id = ${store} AND status = 'held' AND held_space_id IS NOT NULL`,
+        ]);
+        const cat = cats.find((c) => Number(c.id) === input.targetCategoryId);
+        if (!cat || (cat.source !== 'service' && cat.source !== 'hall')) {
+          throw unprocessable('ROOM_NOT_SERVICE', '请选择康美养生的有效房型（技师服务房或休息大厅）');
+        }
+        const categoryOf = categoryResolver(cats);
+        const column = itemColumnResolver(cats);
+        const excluded = new Set(rules.autoExcluded);
+        const held = new Set(heldRows.map((r) => Number(r.heldSpaceId)));
+        const fit = fitOf(item);
+        const catRooms = [...facts.values()].filter(
+          (f) =>
+            categoryOf(f.space) === input.targetCategoryId &&
+            f.space.active &&
+            f.space.sellable &&
+            hostsTechnicians(roomKindOf(f.space.businessType, usage.businessTypes), f.space.businessType, rules.wormhole.businessTypes.includes(f.space.businessType)),
+        );
+        const fitting = catRooms.filter((f) => itemFitsRoom(fit, slotOf(rules, column, Number(f.space.id), input.targetCategoryId, f.space.businessType)));
+        if (fitting.length === 0) throw unprocessable('ROOM_NOT_FOR_ITEM', itemNotFitText({ ...fit, name: item.name }, `「${cat.name}」`));
+        const freeAvailable = fitting.filter((f) => !held.has(Number(f.space.id)) && !excluded.has(Number(f.space.id)) && freeForWait(f, usage.businessTypes, rules.wormhole.businessTypes));
+        if (freeAvailable.length > 0) {
+          const codes = freeAvailable.map((f) => f.space.code);
+          const preview = codes.length <= 4 ? codes.join('、') : `${codes.slice(0, 4).join('、')} 等 ${codes.length} 间`;
+          throw conflict('ROOM_CATEGORY_AVAILABLE', `还有空闲的「${cat.name}」（${preview}），不需要排队等房`, {
+            categoryId: input.targetCategoryId,
+            categoryName: cat.name,
+            rooms: freeAvailable.map((f) => ({ spaceId: Number(f.space.id), code: f.space.code })),
+          });
+        }
+      }
+    }
     const already = async () => {
       const [open] = await tx<{ itemName: string }[]>`
         SELECT i.name AS item_name FROM room_waits w JOIN service_items i ON i.id = w.item_id WHERE w.visit_id = ${input.visitId} AND w.status IN ('waiting', 'held')`;
@@ -277,12 +340,13 @@ export async function createWait(deps: Deps, raw: unknown, ctx: OpContext): Prom
     await already();
     // 同一位客人、同一个编号同时提交两次：唯一索引兜底，后到的不插入（等先到的提交以后再按上面两条答复）
     const [row] = await tx<{ id: number }[]>`
-      INSERT INTO room_waits (client_key, visit_id, item_id, tier, created_by, created_at)
-      VALUES (${input.clientKey}, ${input.visitId}, ${input.itemId}, ${input.tier}, ${ctx.actor.id}, ${at})
+      INSERT INTO room_waits (client_key, visit_id, item_id, tier, target_category_id, vip, created_by, created_at)
+      VALUES (${input.clientKey}, ${input.visitId}, ${input.itemId}, ${input.tier}, ${input.targetCategoryId}, ${input.vip}, ${ctx.actor.id}, ${at})
       ON CONFLICT DO NOTHING RETURNING id`;
     if (!row) {
-      const [again] = await tx<{ id: number; visitId: number; itemId: number }[]>`SELECT id, visit_id, item_id FROM room_waits WHERE client_key = ${input.clientKey}`;
-      if (again && Number(again.visitId) === input.visitId && Number(again.itemId) === input.itemId) return Number(again.id);
+      const [again] = await tx<{ id: number; visitId: number; itemId: number; targetCategoryId: number | null; vip: boolean }[]>`
+        SELECT id, visit_id, item_id, target_category_id, vip FROM room_waits WHERE client_key = ${input.clientKey}`;
+      if (again && sameWait(again)) return Number(again.id);
       if (again) throw conflict('IDEMPOTENCY_MISMATCH', '这个操作编号已经用在另一次排队上，请刷新页面后重新排');
       await already();
       throw conflict('WAIT_BUSY', '这位客人正在排队，请刷新后再看');
@@ -292,7 +356,7 @@ export async function createWait(deps: Deps, raw: unknown, ctx: OpContext): Prom
       action: 'room_wait',
       targetType: 'visit',
       targetId: input.visitId,
-      detail: { op: 'create', waitId: row.id, tagCode: v.tagCode, item: item.name, tier: input.tier },
+      detail: { op: 'create', waitId: row.id, tagCode: v.tagCode, item: item.name, tier: input.tier, targetCategoryId: input.targetCategoryId, vip: input.vip },
       ip: ctx.ip,
     });
     return Number(row.id);
@@ -332,6 +396,40 @@ export async function abandonWaitOp(deps: Deps, key: string, ctx: OpContext): Pr
   return 'existingOpType' in out ? lookupWaitOp(deps.sql, key) : { found: false, abandoned: true };
 }
 
+/** 排队等房手动加入「优先保护」（店主 2026-12-19 V1.0）：须客人主动反馈且系统核实等满 20 分钟；保留原排队时间 created_at 不变 */
+export async function protectWait(deps: Deps, id: number, ctx: OpContext): Promise<void> {
+  const at = ctx.at ?? new Date();
+  await deps.sql.begin(async (tx) => {
+    await setTxTimeouts(tx);
+    const [w] = await tx<{ status: string; visitId: number; tagCode: string; vip: boolean; priorityProtectedAt: Date | null; createdAt: Date }[]>`
+      SELECT w.status, w.visit_id, h.code AS tag_code, w.vip, w.priority_protected_at, w.created_at
+      FROM room_waits w JOIN visits v ON v.id = w.visit_id JOIN hand_tags h ON h.id = v.tag_id
+      WHERE w.id = ${id} AND w.store_id = ${currentStoreId()} FOR UPDATE OF w`;
+    if (!w) throw notFound('这条排队不在了，请刷新');
+    if (w.status !== 'waiting') {
+      throw conflict('WAIT_NOT_WAITING', w.status === 'held' ? `手牌 ${w.tagCode} 已经留好房间，直接安排进房即可` : '这条排队已经结束，请刷新');
+    }
+    if (w.vip || w.priorityProtectedAt !== null) return;
+    const waited = waitedMinutesAt(new Date(w.createdAt).toISOString(), at.getTime());
+    if (waited < PRIORITY_PROTECT_MINUTES) {
+      throw unprocessable('WAIT_TOO_SHORT', `手牌 ${w.tagCode} 当前已等候 ${waited} 分钟，须等满 ${PRIORITY_PROTECT_MINUTES} 分钟且客人主动反馈后才能加入优先保护`, {
+        waitedMinutes: waited,
+        requiredMinutes: PRIORITY_PROTECT_MINUTES,
+      });
+    }
+    await tx`UPDATE room_waits SET priority_protected_at = ${at}, priority_protected_by = ${ctx.actor.id} WHERE id = ${id}`;
+    await writeAudit(tx, {
+      staffId: ctx.actor.id,
+      action: 'room_wait',
+      targetType: 'visit',
+      targetId: Number(w.visitId),
+      detail: { op: 'priority_protect', waitId: id, tagCode: w.tagCode, waitedMinutes: waited },
+      ip: ctx.ip,
+    });
+  });
+  await settleQuietly(deps, at);
+}
+
 /** 取消排队（前台）：排着的、留了房的都能取消；已经结束的原样返回。留着的房间接着留给下一位 */
 export async function cancelWait(deps: Deps, id: number, ctx: OpContext): Promise<void> {
   const at = ctx.at ?? new Date();
@@ -356,14 +454,25 @@ export async function settleRoomWaits(deps: Pick<Deps, 'sql' | 'config'>, at = n
   await db`
     UPDATE room_waits w SET status = 'left', ended_at = ${at}
     FROM visits v WHERE v.id = w.visit_id AND w.store_id = ${store} AND w.status IN ('waiting', 'held') AND v.status <> 'open'`;
-  const waits = await db<(FitRow & { id: number; status: 'waiting' | 'held'; heldSpaceId: number | null })[]>`
-    SELECT w.id, w.status, w.held_space_id, i.room_category_ids, i.room_space_ids, i.category, i.technician_required, i.catalog_category_code, i.catalog_category_name, i.massage_room_types,
+  const waits = await db<
+    (FitRow & {
+      id: number;
+      status: 'waiting' | 'held';
+      heldSpaceId: number | null;
+      targetCategoryId: number | null;
+      vip: boolean;
+      priorityProtectedAt: Date | null;
+      createdAt: Date;
+    })[]
+  >`
+    SELECT w.id, w.status, w.held_space_id, w.target_category_id, w.vip, w.priority_protected_at, w.created_at,
+      i.room_category_ids, i.room_space_ids, i.category, i.technician_required, i.catalog_category_code, i.catalog_category_name, i.massage_room_types,
       g.name AS room_group
     FROM room_waits w JOIN service_items i ON i.id = w.item_id LEFT JOIN item_room_groups g ON g.id = i.room_group_id
     WHERE w.store_id = ${store} AND w.status IN ('waiting', 'held') ORDER BY w.id`;
   if (waits.length === 0) return 0;
   const today = await businessDate(db, deps as Deps, at);
-  const [facts, usage, cats, rules] = await Promise.all([loadRoomFacts(db, today), loadUsageRules(db), activeCategories(db), loadRoomCenterRules(db)]);
+  const [facts, usage, cats, rules, vipStates] = await Promise.all([loadRoomFacts(db, today), loadUsageRules(db), activeCategories(db), loadRoomCenterRules(db), loadVipQueueStates(db)]);
   // 房态优化需求 10：后台设了「不加入自动排房」的房间不自动留给排队的客人（前台手动给照样能用）
   const excluded = new Set(rules.autoExcluded);
   const categoryOf = categoryResolver(cats);
@@ -400,32 +509,56 @@ export async function settleRoomWaits(deps: Pick<Deps, 'sql' | 'config'>, at = n
       },
       (w) => `放回等房 ${w.id}`,
     );
-  // 空着的房间按排队先后留给等房的客人
+  // 空着的房间按 VIP 优先服务（2:1 实际插队 + 20 分钟手动优先保护）与排队先后留给等房的客人
   const hold = () => {
     const slots: RoomSlot[] = [...facts.values()]
       .filter((f) => !kept.has(Number(f.space.id)) && !excluded.has(Number(f.space.id)) && freeForWait(f, usage.businessTypes, rules.wormhole.businessTypes))
-      .map((f) => ({ ...slotOf(rules, column, Number(f.space.id), categoryOf(f.space), f.space.businessType), capacity: f.space.capacity === null ? null : Number(f.space.capacity) }))
-      .filter((r) => r.categoryId === null || !byHour.has(r.categoryId));
-    const plan = planHolds(
-      waits.filter((w) => w.status === 'waiting').map((w) => ({ id: Number(w.id), rooms: fitOf(w) })),
+      .map((f) => ({ ...slotOf(rules, column, Number(f.space.id), categoryOf(f.space), f.space.businessType), capacity: f.space.capacity === null ? null : Number(f.space.capacity) }));
+    const plan = planHoldsWithPriority(
+      waits
+        .filter((w) => w.status === 'waiting')
+        .map((w) => ({
+          id: Number(w.id),
+          rooms: fitOf(w),
+          targetCategoryId: w.targetCategoryId === null ? null : Number(w.targetCategoryId),
+          vip: w.vip,
+          priorityProtected: w.priorityProtectedAt !== null,
+          since: new Date(w.createdAt).toISOString(),
+        })),
       slots,
+      vipStates.waitCutIns,
+      rules.vipQueue.enabled,
+      byHour,
     );
     return eachIsolated(
       plan,
-      async ([waitId, spaceId]) => {
+      async ({ waitId, spaceId }) => {
         n += await db.begin(async (tx) => {
           await setTxTimeouts(tx);
           await lockRoomStates(tx, [spaceId]);
           const now = (await loadRoomFacts(tx, today, [spaceId])).get(spaceId);
           if (!now || !freeForWait(now, usage.businessTypes, rules.wormhole.businessTypes)) return 0;
-          const rows = await tx`
+          const [heldRow] = await tx<{ id: number; targetCategoryId: number | null; vip: boolean; priorityProtectedAt: Date | null; createdAt: Date }[]>`
             UPDATE room_waits SET status = 'held', held_space_id = ${spaceId}, held_at = ${at}
             WHERE id = ${waitId} AND status = 'waiting'
-              AND NOT EXISTS (SELECT 1 FROM room_waits o WHERE o.held_space_id = ${spaceId} AND o.status = 'held')`;
-          return rows.count;
+              AND NOT EXISTS (SELECT 1 FROM room_waits o WHERE o.held_space_id = ${spaceId} AND o.status = 'held')
+            RETURNING id, target_category_id, vip, priority_protected_at, created_at`;
+          if (!heldRow) return 0;
+          await recordWaitHoldCutInTx(tx, {
+            held: {
+              id: Number(heldRow.id),
+              targetCategoryId: heldRow.targetCategoryId === null ? null : Number(heldRow.targetCategoryId),
+              vip: heldRow.vip,
+              priorityProtectedAt: heldRow.priorityProtectedAt,
+              createdAt: heldRow.createdAt,
+            },
+            rules,
+            at,
+          });
+          return 1;
         });
       },
-      ([waitId, spaceId]) => `等房 ${waitId} 留房间 ${spaceId}`,
+      ({ waitId, spaceId }) => `等房 ${waitId} 留房间 ${spaceId}`,
     );
   };
   await eachIsolated(
@@ -456,12 +589,21 @@ export async function sweepRoomWaits(deps: Pick<Deps, 'sql' | 'config'>, at = ne
 
 /** 看板上排队等房的客人（还排着的、留了房的），按排队先后；showGuests 为 false 时不给客人称呼 */
 export async function loadWaitViews(db: Db, showGuests: boolean): Promise<RoomWaitView[]> {
-  const rows = await db<(Omit<RoomWaitView, 'position' | 'guest' | 'heldAt' | 'createdAt'> & { memberName: string | null; guestLabel: string | null; heldAt: Date | null; createdAt: Date })[]>`
-    SELECT w.id, w.visit_id, h.code AS tag_code, m.name AS member_name, v.guest_label, w.item_id, i.name AS item_name, w.tier, w.status, w.held_space_id, w.held_at, w.created_at
+  const rows = await db<
+    (Omit<RoomWaitView, 'position' | 'guest' | 'heldAt' | 'createdAt' | 'priorityProtected' | 'priorityProtectedAt'> & {
+      memberName: string | null;
+      guestLabel: string | null;
+      heldAt: Date | null;
+      createdAt: Date;
+      priorityProtectedAt: Date | null;
+    })[]
+  >`
+    SELECT w.id, w.visit_id, h.code AS tag_code, m.name AS member_name, v.guest_label, w.item_id, i.name AS item_name, w.tier, w.status, w.held_space_id, w.held_at, w.created_at,
+           w.target_category_id, rc.name AS target_category_name, w.vip, w.priority_protected_at
     FROM room_waits w JOIN visits v ON v.id = w.visit_id JOIN hand_tags h ON h.id = v.tag_id JOIN service_items i ON i.id = w.item_id
-    LEFT JOIN members m ON m.id = v.member_id
+    LEFT JOIN members m ON m.id = v.member_id LEFT JOIN room_categories rc ON rc.id = w.target_category_id
     WHERE w.store_id = ${currentStoreId()} AND w.status IN ('waiting', 'held') AND v.status = 'open' ORDER BY w.id`;
-  return rows.map(({ memberName, guestLabel, ...r }, i) => ({
+  return rows.map(({ memberName, guestLabel, priorityProtectedAt, ...r }, i) => ({
     ...r,
     id: Number(r.id),
     position: i + 1,
@@ -472,6 +614,11 @@ export async function loadWaitViews(db: Db, showGuests: boolean): Promise<RoomWa
     heldSpaceId: r.heldSpaceId === null ? null : Number(r.heldSpaceId),
     heldAt: r.heldAt ? new Date(r.heldAt).toISOString() : null,
     createdAt: new Date(r.createdAt).toISOString(),
+    targetCategoryId: r.targetCategoryId === null || r.targetCategoryId === undefined ? null : Number(r.targetCategoryId),
+    targetCategoryName: r.targetCategoryName ?? null,
+    vip: Boolean(r.vip),
+    priorityProtected: priorityProtectedAt !== null,
+    priorityProtectedAt: priorityProtectedAt ? new Date(priorityProtectedAt).toISOString() : null,
   }));
 }
 
@@ -502,19 +649,31 @@ export async function itemRoomOptions(db: Db): Promise<ItemRoomOptions> {
   return { groups };
 }
 
-/** 路由（房态中心 registerRoomCenterRoutes 里调）：排队、取消与登记同一组权限；可用房间的选项与改项目同一个权限 */
-export function registerRoomWaitRoutes(app: FastifyInstance, deps: Deps, h: { post: preHandlerAsyncHookHandler; board: (req: { actor: Actor }) => Promise<unknown> }) {
-  app.post('/api/room-center/waits', { preHandler: h.post }, async (req) => {
+/** 路由（房态中心 registerRoomCenterRoutes 里调）：排队、取消、优先保护给钟房派钟与康美部项目安排；可用房间选项与改项目同权限 */
+export function registerRoomWaitRoutes(
+  app: FastifyInstance,
+  deps: Deps,
+  h: { write: preHandlerAsyncHookHandler[]; board: (req: { actor: Actor }) => Promise<unknown>; space: (req: { params: unknown }) => Promise<number> },
+) {
+  app.post('/api/room-center/waits', { preHandler: h.write }, async (req) => {
     await createWait(deps, req.body, ctxOf(req));
     return h.board(req);
   });
-  app.post('/api/room-center/waits/:id/cancel', { preHandler: h.post }, async (req) => {
+  app.post('/api/room-center/waits/:id/cancel', { preHandler: h.write }, async (req) => {
     await cancelWait(deps, parse(idParam, req.params).id, ctxOf(req));
+    return h.board(req);
+  });
+  app.post('/api/room-center/waits/:id/protect', { preHandler: h.write }, async (req) => {
+    await protectWait(deps, parse(idParam, req.params).id, ctxOf(req));
+    return h.board(req);
+  });
+  app.post('/api/room-center/rooms/:id/await-protect', { preHandler: h.write }, async (req) => {
+    await protectAwaiting(deps, await h.space(req), req.body, ctxOf(req));
     return h.board(req);
   });
   // 「结果待确认」：按排队的编号只读查回、确认作废（与排队同一组权限）
   const OpKey = z.object({ key: z.uuid('操作编号格式不正确') });
-  app.get('/api/room-center/wait-ops/:key', { preHandler: h.post }, async (req) => lookupWaitOp(deps.sql, parse(OpKey, req.params).key));
-  app.post('/api/room-center/wait-ops/:key/abandon', { preHandler: h.post }, async (req) => abandonWaitOp(deps, parse(OpKey, req.params).key, ctxOf(req)));
+  app.get('/api/room-center/wait-ops/:key', { preHandler: h.write }, async (req) => lookupWaitOp(deps.sql, parse(OpKey, req.params).key));
+  app.post('/api/room-center/wait-ops/:key/abandon', { preHandler: h.write }, async (req) => abandonWaitOp(deps, parse(OpKey, req.params).key, ctxOf(req)));
   app.get('/api/items/room-options', { preHandler: guard('catalog.manage') }, async () => itemRoomOptions(deps.sql));
 }

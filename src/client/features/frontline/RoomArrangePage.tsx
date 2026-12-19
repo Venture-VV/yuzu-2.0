@@ -416,6 +416,8 @@ export function RoomArrangePage() {
           ...(p.sellerNo ? { sellerNo: p.sellerNo } : {}),
           // 店主 2026-12-16：关联的技师预约（出单时核销到店并写入钟单 booking_id）
           ...(p.bookingId ? { bookingId: p.bookingId } : {}),
+          // 店主 2026-12-19：康美养生 VIP 优先服务（迁移 1027）
+          ...(p.vip ? { vip: true } : {}),
           expectedTotal: p.unit,
         })),
       },
@@ -566,6 +568,8 @@ export function RoomArrangePage() {
       onSeller={(seller) => patch(r.id, { seller })}
       sellerFallback={sellerFallback}
       onNight={(overnight) => patch(r.id, { overnight })}
+      vipEnabled={board.vipQueue?.enabled !== false}
+      onVip={(vip) => patch(r.id, { vip })}
       canSlip={!board.statusOnly}
       onPhotos={(photos) => patch(r.id, { photos })}
       onSlipBusy={(busy) =>
