@@ -944,10 +944,11 @@
   - 这一列**设过的照表**：表上「首选 / 能做」的能登记，「不能做」的拒绝（`ROOM_NOT_FOR_ITEM`，说法写「不做这一类」，不说价目表）。价目表的支持房型（RF124）不再管轰趴房，大堂按摩也照表（RF138）。项目自己配了可用房型、房间的照旧照项目的。助浴、护理照旧只在浴区：表上勾了、项目自己配了也不进，说法照价目表；康美部手动跨房型也不能越过（与第 65 节同一条）；别的项目照第 65 节，康美部二次确认后能跨进轰趴房、记原支持房型。
   - **没设过照原来**（RF137）：照价目表的支持房型，只进大堂按摩（不在价目表里的技师项目不限）。上线不改轰趴房现在能做的。表上这一列写「照价目表」，格子照实写（一类里的项目都能进的写「能做」，别的「不能做」）；改一格保存以后照表。列头「改回照价目表」存回没设。
   - 登记、加项目、换项目、钟房派钟、补单都走同一个核对；页面上「安排康美项目」列的项目与提示（`notFitText`）同一句。轰趴房照旧不进自动排房、排队等房（第 59 节），所以「首选」在轰趴房只是显示。
-- **技师服务的房间、休息大厅不变**：表上写「能做」也越不过价目表的支持房型（比如按摩房写了 SPA 能做，SPA 项目照旧进不了），大堂按摩照旧通用、不看表。这次不改。
+- **技师服务的房间、休息大厅这次不改**：排房照旧先看价目表的支持房型、表再收窄；2026-12-19 起（#868，第 17.1 节）在表上改这两种房型的格子会回写价目表的支持房型，所以放宽也生效，大堂按摩设过的照表。
+- **轰趴房、按小时收的足浴包房那两种列不回写价目表**：#868 的双向同步只管技师服务的房间、休息大厅（`loadRoomMatrixColumns`）；这两种列存了只管排房（`room-center-item-matrix.ts` 的 `isSyncedSource`），价目表切换生效时也不替它们填。足浴包房那一列因此只能收窄：要放宽得在价目表里给项目的支持房型加上「足浴」。
 - 不动钱、不加迁移，房态中心规则里多存几列轰趴房、足浴包房的设置；改的都是以后新安排的，已经在做的不动。
 - **验证**：
-  - `tests/room-item-party-unit.test.ts`（秒级）：哪些房型进表、哪种；轰趴房没设照价目表、设过照表（大堂按摩也照表）、项目自己配的照项目，助浴、护理勾了也不进；普通房照旧越不过价目表；拒绝的说法。
+  - `tests/room-item-party-unit.test.ts`（秒级）：哪些房型进表、哪种；轰趴房没设照价目表、设过照表（大堂按摩也照表）、项目自己配的照项目，助浴、护理勾了也不进；普通房照旧先看价目表；拒绝的说法。
   - `tests/party-room-item-matrix.test.ts`（连库）：开着的派对房没设时大堂按摩能登记、价目表康疗拒绝；存了「康疗、SPA」以后康疗、SPA 能登记、大堂按摩拒绝；改回没设又照价目表；客房存不了；SPA 房写了康疗照旧进不了。去掉这次的改动这条用例变红（存不了、康疗登记不进）。
   - `tests/room-item-matrix.test.ts`：原来断言「派对房不设」，改成派对房能存、能改回，客房不设。
   - `e2e/room-item-matrix.spec.ts`：建一个轰趴类房型，表上有这一列、写「照价目表」；改一格保存照表；「改回照价目表」存回没设。
@@ -971,3 +972,20 @@
   - `tests/room-item-actions-gate-unit.test.ts`（秒级）：只开房、大厅只休息、全已下钟未退房、空房、候排中、轰趴刚开单、待上钟、上钟中、无权限 9 类场景的按钮开关与大按钮提升断言。
   - `tests/room-item-actions-gate.test.ts`（连库）：`mode = 'add'` 无进行中项目 409 `NO_ACTIVE_SESSION`、`mode = 'arrange'` 正常派钟并记「安排项目」历史、幂等重提、进行中项目 `mode = 'add'` 成功、全下钟再拦截、候排拦截 `AWAITING_TECH`。
   - `e2e/frontline-rooms.spec.ts`：待上钟行内不显示「加钟」（按 `F2` 仍提示先上钟），上钟后行内显示并加钟成功；全部下钟后顶部显示「安排项目」大按钮且按 `F3` 拦下提示改点「安排项目」。
+
+## 74. 店主 2026-12-19：康美部支持退项目/补单/切换过夜、移除前台权限并收紧房间默认点单开关（迁移 1033）
+
+店主 2026-12-19 对康美部权限与房间点单规则做出专项拍板，覆盖康美部员工（`kangmei.staff`）与负责人（`kangmei.lead`）并沉淀为系统默认配置：
+
+- **房内退项目、补单、切换过夜与留夜确认单（房间作用域隔离）**：
+  - **退项目**：新增房内作用域接口 `POST /api/room-center/rooms/:id/sessions/:sessionId/void`（走 `roomSessionGuard` 并经 `assertSessionRoom` 校验钟单归属当前房间，仅返回房态看板、不返回全店钟房数据）；通用 `/api/clockroom/sessions/:id/void` 仍拒 403；退项目时限与本人校验（`assertCanVoidSession`：未上钟本人随时可退，已上钟须写原因且在 `selfVoidMinutes` 内，超时或他人挂账仍由当班管理层处理）不变；排队钟 `queued/:id/{cancel,dispatch}` 同步按房内作用域放通。
+  - **补单**：`POST /api/room-center/rooms/:id/backfill` 经 `roomBackfillGuard` 允许 `room.session` 按房间作用域调用，`checkBackfillAt(..., roomSession=true)` 仅在房态补单路径认 `room.session`（不放开前台纸质补录与补单台），48 小时窗口、仅限技师房/休息床位、项目房型匹配、客人在店、幂等防重与审计留痕全部保留。
+  - **切换过夜与留夜确认单**：`POST /api/room-center/rooms/:id/overnight` 走 `roomAction`，`POST /api/room-center/rooms/:id/overnight-photo` 与附件读权 `OVERNIGHT_PHOTO_REF` 对 `room.session` 放通；前端详情卡 `canNight` 与 `canSlip` 同步放开。
+- **彻底移除前台权限（`frontdesk.read`/`frontdesk.operate`，负责人并移除 `frontdesk.correct`）与全链路解耦**：
+  - 康美部看不到发卡台/收银台/柜况，调用通用 `/api/frontdesk/*`（发牌、挂账、换牌、查全店账单/预结单/手牌池）均返回 403；
+  - 解耦导航与房态/项目安排核心链路：`storeNav.ts`（项目安排、包房终端）、`arrange-batch`、排队等房（`registerRoomWaitRoutes`）、安排休息（`rest`）、虫洞（`wormhole`/`wormhole-leave`）、零售杂项/开瓶费（`goods`）、查房态记录（`room-records.ts`）、包房终端列表（`GET /api/room-terminals`）、客人偏好条（`ANY_DESK`）、房态刷卡查牌（`GET /api/room-center/tags/by-card`）与房态挂账幂等查回/作废（`/api/room-center/bill-ops/:key`）；
+  - 房内消费明细（`xf`）与打消费单（`dy`）走严格校验「手牌当前正在本房间内」的房态作用域只读接口 `GET /api/room-center/rooms/:id/guests/:visitId/bill` 与 `/prebill`，前端在无前台权限时不拉取 `/api/frontdesk/board`、隐藏拆/转/调价写操作按钮。
+- **餐厅点单/退菜与房间默认点单开关**：
+  - 康美部员工与负责人新增 `dining.orderRestaurant`、`dining.voidRestaurant`，补齐房内餐厅点单与退菜，并修复客房卡片进 `goDining` 跳转点单页时漏带在住客房手牌的问题；
+  - `defaultOrderSwitches(businessType)` 调整为：**仅足浴房、客房、轰趴房**默认开放 `['restaurant', 'water', 'fruit']`，其余房型（按摩、SPA、头疗、大厅、棋牌、娱乐室、电竞等未显式覆盖 `order_outlets` 的）默认关闭 `[]`；
+  - 除 `/api/room-center/rooms/:id/orders` 外，`POST /api/dining/orders` 在带 `deliverRoom` 或 `toRoom` 且匹配到本店实际空间/客房时，亦同步核对该房间的 `effectiveOrderSwitches`，关闭的房型一律返回 `409 ROOM_ORDER_CLOSED`。

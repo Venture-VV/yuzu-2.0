@@ -181,6 +181,9 @@ export function RoomItemMatrixCard() {
       const next = await api.put<RoomCategoriesAdmin>('/api/admin/room-item-matrix', body);
       qc.setQueryData(KEY, next);
       void qc.invalidateQueries({ queryKey: ['room-center'] });
+      void qc.invalidateQueries({ queryKey: ['catalog'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'price-catalog'] });
+      void qc.invalidateQueries({ queryKey: ['price-catalog'] });
       setEdits((e) => Object.fromEntries(Object.entries(e).filter(([k, c]) => sent.get(k) !== c)));
       setHint(null);
       toast({ tone: 'success', title: `项目与房间已保存（${sent.size} 列）` });
@@ -208,8 +211,9 @@ export function RoomItemMatrixCard() {
         )}
       </div>
       <p className="text-[13px] text-ink-2">
-        每格选「首选 / 能做 / 不能做」。前台先选房间只列能做的项目；先选项目只列能做的房间，首选的排前面；自动排房先排首选的房型，首选都满了推一间能做的、前台确认才排进去。
-        没设过的房型写着「不限」，全都能做；轰趴房没设过的写着「照价目表」（只做大堂按摩），改一格以后照表，价目表的支持房型不再管它。只管以后新安排的，已经在做的不动。行是按摩项目分类：加分类、改名、排先后、调整项目归哪一类在「价目与套餐
+        每格选「首选 / 能做 / 不能做」，与「全品类价目表」及「价目与套餐 →
+        按摩项目分类」双向同步：价目表切换生效时自动按表格支持房型填好（保留原有「首选」），在这里手动调整保存后也立即同步回写生效中的支持房型。
+        前台先选房间只列能做的项目；先选项目只列能做的房间，首选的排前面；自动排房先排首选的房型。没设过的房型写着「不限」，全都能做。轰趴房没设过的写着「照价目表」（只做大堂按摩），改一格以后照表；轰趴房、按小时收的足浴包房这两种列只管排房，不回写价目表。只管以后新安排的，已经在做的不动。行是按摩项目分类：加分类、改名、排先后、调整项目归哪一类在「价目与套餐
         → 按摩项目分类」里。
         {!editable && '改要「系统设置」权限。'}
       </p>
@@ -358,6 +362,8 @@ function ItemRoomsDialog({ item, onClose }: { item: ServiceItem; onClose: () => 
       qc.setQueryData(qk.catalog(true), next);
       void qc.invalidateQueries({ queryKey: ['catalog'] });
       void qc.invalidateQueries({ queryKey: ['room-center'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'price-catalog'] });
+      void qc.invalidateQueries({ queryKey: ['price-catalog'] });
       toast({ tone: 'success', title: none ? `「${item.name}」改回跟分类` : `「${item.name}」能在哪些房间做已保存` });
       onClose();
     } catch (e) {

@@ -4,6 +4,7 @@
 
 import { massageScopeLabel, scopeProblem } from './massage-rooms';
 import type { LeisureSyncResult } from './leisure';
+import type { PriceImportRoomSyncPreview, PriceRoomSyncResult } from './price-room-sync';
 
 /**
  * 价目表管的几张表（储值政策本次不录入，只记下那一句）。
@@ -46,8 +47,8 @@ export const PRICE_EXPECTED_TOTAL = 87;
 
 /** 按摩及助浴的原有 9 个板块与项数（保持 massage.01–09 与商品库 AM-01–09 编码稳定） */
 export const MASSAGE_SECTIONS = ['康疗', 'SPA', '中医', '面护', '头疗房', '大堂按摩', '加项', '助浴', '护理'] as const;
-/** 按摩及助浴全部可用板块（兼容旧表 9 板块与新版细分的康养、头疗、足疗、采耳、小项） */
-export const MASSAGE_ALL_SECTIONS = ['康养', '康疗', 'SPA', '中医', '面护', '头疗', '头疗房', '足疗', '采耳', '大堂按摩', '小项', '加项', '助浴', '护理'] as const;
+/** 按摩及助浴全部可用板块（兼容旧表 9 板块与新版细分的康养、康美、头疗、足疗、采耳、小项） */
+export const MASSAGE_ALL_SECTIONS = ['康养', '康美', '康疗', 'SPA', '中医', '面护', '头疗', '头疗房', '足疗', '采耳', '大堂按摩', '小项', '加项', '助浴', '护理'] as const;
 export const isMassageSection = (section: string): boolean => (MASSAGE_ALL_SECTIONS as readonly string[]).includes(section);
 export const MASSAGE_SECTION_COUNTS: Record<(typeof MASSAGE_SECTIONS)[number], number> = {
   康疗: 4,
@@ -181,6 +182,8 @@ export interface PriceImportPreview {
   sheet?: PriceSheet;
   /** 「只追加」导入（店主 2026-12-11）：对着哪一份追加、新加几项、原来已有（不动）的是哪几项；「以新表为准」时没有 */
   append?: { base: string | null; added: number; existing: string[] };
+  /** 按摩及助浴导入时的「按摩项目分类」匹配与「房间 → 项目与房间」同步预览 */
+  roomSync?: PriceImportRoomSyncPreview;
 }
 
 /**
@@ -233,6 +236,7 @@ export interface PriceCatalogOverview {
  */
 export interface PriceActivateResult extends PriceCatalogOverview {
   leisure: LeisureSyncResult | null;
+  roomSync?: PriceRoomSyncResult | null;
 }
 
 /** 条数对照（导入预览、数据集都用）：停用的不算 */
@@ -639,6 +643,7 @@ export function priceCategoryOf(e: Pick<PriceCatalogEntry, 'sheet' | 'kind' | 's
         足疗: ['massage.13', 6],
         采耳: ['massage.14', 7],
         小项: ['massage.15', 8],
+        康美: ['massage.16', 1],
       };
       const hit = extra[e.section];
       if (hit) return { code: hit[0], name: e.section, group: PRICE_SHEET_NAMES.massage, sort: sheetSort + hit[1] };

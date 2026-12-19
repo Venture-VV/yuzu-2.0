@@ -76,6 +76,8 @@ import { registerSlowRoutes } from './modules/inventory/slow';
 import { registerReconLinkRoutes } from './modules/inventory/recon-links';
 import { registerSupplierPortalRoutes } from './modules/inventory/supplier-portal';
 import { registerPayTerminalRoutes } from './modules/pay-terminal';
+import { registerPayPosRoutes } from './modules/pay-pos';
+import { registerPayReconcileRoutes } from './modules/pay-reconcile';
 import { registerPlatformVerifyRoutes } from './modules/platform-verify';
 import { registerOtaRoutes } from './modules/ota';
 import { registerIntegrationsAdminRoutes } from './modules/integrations-admin';
@@ -214,6 +216,7 @@ import { registerPlayPassRoutes } from './modules/play-pass';
 import { registerPoolRoutes } from './modules/pool';
 import { registerRoomTerminalRoutes } from './modules/room-terminal';
 import { registerSeatScreenRoutes } from './modules/seat-screen';
+import { registerGuestMassageRoutes } from './modules/guest-massage';
 import { registerBookingRoutes } from './modules/bookings';
 import { registerTechBookingRoutes } from './modules/tech-bookings';
 import { registerTechMobileAdminRoutes, registerTechMobileRoutes } from './modules/tech-mobile';
@@ -578,6 +581,8 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerReconLinkRoutes(app, deps);
   registerSupplierPortalRoutes(app, deps);
   registerPayTerminalRoutes(app, deps);
+  registerPayPosRoutes(app, deps);
+  registerPayReconcileRoutes(app, deps);
   registerPlatformVerifyRoutes(app, deps);
   registerOtaRoutes(app, deps);
   registerIntegrationsAdminRoutes(app, deps);
@@ -690,6 +695,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerPoolRoutes(app, deps);
   registerRoomTerminalRoutes(app, deps);
   registerSeatScreenRoutes(app, deps);
+  registerGuestMassageRoutes(app, deps);
   registerBookingRoutes(app, deps);
   // 12.13 预约技师（docs/TECH_1213.md 第 6 节）：「预约技师」「技师预约查询」两个页签
   registerTechBookingRoutes(app, deps);

@@ -79,6 +79,7 @@ const rateBpSchema = z.number().int('比例最多两位小数').min(0, '比例�
 const nonNegCents = z.number().int('金额请填到分').min(0, '金额不能为负').max(100_000_000, '金额过大');
 
 export const KangmeiRulesSchema = z.object({
+  commissionEnabled: z.boolean().default(true),
   mode: z.enum(KANGMEI_RULE_MODES),
   baseKind: z.enum(KANGMEI_BASE_KINDS),
   volumeCalc: z.enum(KANGMEI_VOLUME_CALCS),
@@ -1025,9 +1026,28 @@ export function buildKangmeiExportCsv(
   tz: string,
 ): { csv: string; count: number; filename: string } {
   const { summary, linesBySeller } = report;
+  const commissionOff = !summary.activeRules.commissionEnabled;
   const pickedStaff = sellerKeys ? summary.staffRows.filter((r) => sellerKeys.includes(r.sellerKey)) : summary.staffRows;
 
   if (kind === 'summary') {
+    if (commissionOff) {
+      const rows: (string | number)[][] = [['岗位', '工号', '姓名', '有效出单数', '出单总额（元）', '均单价（元）', '待结出单数', '待结总额（元）']];
+      let totOrders = 0;
+      let totAmount = 0;
+      let totUnOrd = 0;
+      let totUnAmt = 0;
+      for (const r of pickedStaff) {
+        const avgUnit = r.orderCount > 0 ? Math.round(r.amount / r.orderCount) : 0;
+        rows.push([r.title, r.sellerNo, r.name, r.orderCount, yuanNum(r.amount), yuanNum(avgUnit), r.unsettled.orderCount, yuanNum(r.unsettled.amount)]);
+        totOrders += r.orderCount;
+        totAmount += r.amount;
+        totUnOrd += r.unsettled.orderCount;
+        totUnAmt += r.unsettled.amount;
+      }
+      const totAvgUnit = totOrders > 0 ? Math.round(totAmount / totOrders) : 0;
+      rows.push([`康美部合计（${summary.from} 至 ${summary.to}）`, '', `${pickedStaff.length} 人`, totOrders, yuanNum(totAmount), yuanNum(totAvgUnit), totUnOrd, yuanNum(totUnAmt)]);
+      return { csv: toCsv(rows), count: pickedStaff.length, filename: `康美出单汇总_仅统计_${summary.from}_${summary.to}.csv` };
+    }
     const rows: (string | number)[][] = [
       [
         '岗位',
@@ -1099,6 +1119,14 @@ export function buildKangmeiExportCsv(
   }
 
   if (kind === 'items') {
+    if (commissionOff) {
+      const rows: (string | number)[][] = [['项目分类', '项目名称', '有效出单数', '出单总额（元）', '均单价（元）', '在店待结单数']];
+      for (const it of summary.itemRows) {
+        const avgUnit = it.orderCount > 0 ? Math.round(it.amount / it.orderCount) : 0;
+        rows.push([it.category, it.itemName, it.orderCount, yuanNum(it.amount), yuanNum(avgUnit), it.unsettledCount]);
+      }
+      return { csv: toCsv(rows), count: summary.itemRows.length, filename: `康美出单项目统计_仅统计_${summary.from}_${summary.to}.csv` };
+    }
     const rows: (string | number)[][] = [['项目分类', '项目名称', '有效出单数', '出单总额（元）', '提成支出总额（元）', '综合提成率', '在店待结单数', '待结预计提成（元）']];
     for (const it of summary.itemRows) {
       rows.push([it.category, it.itemName, it.orderCount, yuanNum(it.amount), yuanNum(it.totalCommission), formatRateBp(it.avgRateBp), it.unsettledCount, yuanNum(it.unsettledCommission)]);
@@ -1113,6 +1141,29 @@ export function buildKangmeiExportCsv(
     if (targetKeys.has(k)) allLines.push(...list);
   }
   allLines.sort((a, b) => b.checkoutAt.localeCompare(a.checkoutAt) || b.lineId - a.lineId);
+
+  if (commissionOff) {
+    const rows: (string | number)[][] = [['营业日', '时间', '结账单号', '手牌号', '房号', '工号', '员工姓名', '项目名称', '项目分类', '单价（元）', '数量', '统计金额（元）', '归属来源', '状态']];
+    for (const l of allLines) {
+      rows.push([
+        l.businessDate,
+        fmtTime(l.checkoutAt),
+        l.checkoutNo ?? '',
+        l.tagCode,
+        l.roomLabel,
+        l.sellerNo,
+        l.sellerName,
+        l.itemName,
+        l.category,
+        yuanNum(l.unitPrice),
+        l.sign * l.quantity,
+        yuanNum(l.baseAmount),
+        KANGMEI_LINE_SOURCE_LABELS[l.source],
+        !l.settled ? '在店待结账' : l.sign === -1 ? '反结账冲回' : '已结账',
+      ]);
+    }
+    return { csv: toCsv(rows), count: allLines.length, filename: `康美出单核对明细_仅统计_${summary.from}_${summary.to}.csv` };
+  }
 
   const rows: (string | number)[][] = [
     ['营业日', '时间', '结账单号', '手牌号', '房号', '工号', '员工姓名', '项目名称', '项目分类', '单价（元）', '数量', '计提金额（元）', '归属来源', '提成比例', '提成金额（元）', '状态', '计算公式'],

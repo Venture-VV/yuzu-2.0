@@ -320,7 +320,7 @@ export async function terminalView(deps: Deps, actor: Actor, deviceHash: string 
 interface BindWindow {
   secondsLeft: number;
 }
-async function bindWindowOf(db: Db, req: FastifyRequest): Promise<BindWindow> {
+export async function bindWindowOf(db: Db, req: FastifyRequest): Promise<BindWindow> {
   const token = req.cookies[SESSION_COOKIE];
   if (!token) return { secondsLeft: 0 };
   const [row] = await db<{ secondsLeft: number }[]>`
@@ -350,7 +350,7 @@ async function deviceState(db: Db, actor: Actor, bindable: BindWindow): Promise<
  * 绑房间时的房型与房号：本店在用的技师服务房间（含价格表组头选了「派」技师的房，JG57），按房态中心的房型分（按房号直接指定的房型在先，没指定的按业态归第一个管它的在用房型，
  * 与房态中心 categoryOfRoom 一样）；没归到房型的按业态分。已经有终端的房间带上那台在不在线（换成这台要确认）
  */
-export async function bindOptions(db: Db, actor: Actor, bindable: BindWindow): Promise<TerminalBindOptions> {
+export async function bindOptions(db: Db, actor: Actor, bindable: BindWindow, opts?: { allowGuestRooms?: boolean }): Promise<TerminalBindOptions> {
   const store = currentStoreId();
   const rows = await db<
     (RoomRow & {
@@ -384,16 +384,19 @@ export async function bindOptions(db: Db, actor: Actor, bindable: BindWindow): P
   for (const r of rows) {
     // 座位屏（技师板块第 6 批，JF17）：休息大厅的床位也能绑，按排分（L1 排……，与房态中心一样），排在技师房后面
     const lobby = isLobbyBusinessType(r.businessType);
-    // 价格表组头选了「派」技师的房（JG57）与技师服务类业态一样能绑
-    if (!isTechnicianBusinessType(r.businessType) && !r.groupDispatch && !lobby) continue;
+    const guestRoom = Boolean(opts?.allowGuestRooms && r.businessType === '客房');
+    // 价格表组头选了「派」技师的房（JG57）与技师服务类业态一样能绑；对客按摩 APK 另外放行「客房」
+    if (!isTechnicianBusinessType(r.businessType) && !r.groupDispatch && !lobby && !guestRoom) continue;
     const row = lobby ? (lobbyRowOf(r.code) ?? '') : '';
-    const key = lobby ? `lobby:${row}` : r.categoryId !== null ? `c${Number(r.categoryId)}` : `t:${r.businessType}`;
+    const key = lobby ? `lobby:${row}` : guestRoom ? 'guest_room' : r.categoryId !== null ? `c${Number(r.categoryId)}` : `t:${r.businessType}`;
     const order: [number, number, number] = lobby
       ? [2, 0, 0]
-      : r.categoryId !== null
-        ? [0, Number(r.categorySort ?? 0), Number(r.categoryId)]
-        : [1, TECHNICIAN_BUSINESS_TYPES.indexOf(r.businessType as (typeof TECHNICIAN_BUSINESS_TYPES)[number]), 0];
-    const label = lobby ? `座位屏 · ${row ? `${row}排` : r.businessType}` : (r.categoryName ?? r.businessType);
+      : guestRoom
+        ? [3, 0, 0]
+        : r.categoryId !== null
+          ? [0, Number(r.categorySort ?? 0), Number(r.categoryId)]
+          : [1, TECHNICIAN_BUSINESS_TYPES.indexOf(r.businessType as (typeof TECHNICIAN_BUSINESS_TYPES)[number]), 0];
+    const label = lobby ? `座位屏 · ${row ? `${row}排` : r.businessType}` : guestRoom ? '客房' : (r.categoryName ?? r.businessType);
     const group = types.get(key) ?? { key, label, order, rooms: [] };
     group.rooms.push({ ...roomOfRow(r), taken: r.terminalId === null ? null : { online: r.online, lastSeenAt: r.lastSeenAt, legacy: r.legacy } });
     types.set(key, group);
@@ -424,7 +427,7 @@ const BindDeviceInput = z.object({
  *     （谁都可能碰到）换房间要重新登录；这个终端号还按旧做法绑着一间房的，先在后台解绑那一行。
  * 锁：终端号一行 → 空间一行 → 这间房、这台设备（Cookie 与这把钥匙）在用的绑定（按编号）；部分唯一索引兜底。返回这台设备的钥匙（路由写进 Cookie）
  */
-export async function bindDevice(deps: Deps, raw: unknown, ctx: OpContext, bindable: BindWindow, currentKey: string | null): Promise<string> {
+export async function bindDevice(deps: Deps, raw: unknown, ctx: OpContext, bindable: BindWindow, currentKey: string | null, opts?: { allowGuestRooms?: boolean }): Promise<string> {
   const input = parse(BindDeviceInput, raw);
   const hash = deviceHashOf(input.deviceKey)!;
   const current = deviceHashOf(currentKey ?? undefined);
@@ -462,7 +465,11 @@ export async function bindDevice(deps: Deps, raw: unknown, ctx: OpContext, binda
       if (!sp) throw notFound('房间不存在');
       // 座位屏（技师板块第 6 批，JF17）：休息大厅的床位也能绑
       // 价格表组头选了「派」技师的房（JG57）也能绑；锁住这一间以后再读组头
-      if (!sp.active || sp.deleted || !(isTechnicianBusinessType(sp.businessType) || isLobbyBusinessType(sp.businessType) || (await groupDispatchOf(tx, input.spaceId)))) {
+      if (
+        !sp.active ||
+        sp.deleted ||
+        !(isTechnicianBusinessType(sp.businessType) || isLobbyBusinessType(sp.businessType) || (opts?.allowGuestRooms && sp.businessType === '客房') || (await groupDispatchOf(tx, input.spaceId)))
+      ) {
         throw unprocessable('NOT_TECHNICIAN_ROOM', '只能绑在用的技师服务房间（按摩、足浴、SPA 等，或价格表里房间类型选了「派」技师的）或休息大厅的床位（座位屏）', {
           field: 'spaceId',
         });
@@ -1049,7 +1056,7 @@ export function registerRoomTerminalRoutes(app: FastifyInstance, deps: Deps) {
   const callers = guardAny('technician.dispatch', 'frontdesk.operate', 'room.operate', 'room.arrange', 'room.dispatch');
   const admin = (req: FastifyRequest) => adminView(deps, can(req.actor, 'technician.manage'));
 
-  app.get('/api/room-terminals', { preHandler: guardAny('technician.dispatch', 'technician.manage', 'frontdesk.operate', 'room.operate') }, async (req) => admin(req));
+  app.get('/api/room-terminals', { preHandler: guardAny('technician.dispatch', 'technician.manage', 'frontdesk.operate', 'room.operate', 'room.arrange', 'room.dispatch') }, async (req) => admin(req));
   // 康美养生页的呼叫弹窗（12.13 第 2 条）：带上次的 version 与 wait=1 时，名单没变就等（最多 20 秒），一有变化马上回
   app.get(
     '/api/room-terminals/calls/live',

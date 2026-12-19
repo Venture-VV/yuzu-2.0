@@ -40,6 +40,7 @@ import {
   type PriceSheet,
 } from '@shared/price-catalog';
 import type { LeisureSyncResult } from '@shared/leisure';
+import type { PriceRoomSyncResult } from '@shared/price-room-sync';
 import type { Tx } from '../../db';
 import { guard } from '../../auth/guard';
 import { writeAudit } from '../../lib/audit';
@@ -52,6 +53,7 @@ import { parse } from '../../lib/validate';
 import { assignItemCodes, registerRenamedItemCode, usedItemCodes } from './item-codes';
 import { syncLeisureTables } from '../leisure';
 import { lockStoreCatalog, syncLinkedPrices } from './links';
+import { clearDraftRoomSyncPlan, syncPriceCatalogRooms } from './room-sync';
 import { ENTRY_COLUMNS, entriesOf, entryOf, PRICE_LIVE_ENTRY, priceCatalogOverview, rowOf } from './read';
 
 const KINDS = ['ticket', 'night_ticket', 'meal_ticket', 'service_fee', 'play_pass', 'entertainment', 'room_type', 'party_room', 'dining_room', 'massage'] as const satisfies readonly PriceKind[];
@@ -486,8 +488,28 @@ export function registerPriceCatalogEditRoutes(app: FastifyInstance, deps: Deps)
     reply.code(201);
     return e;
   });
+  const OpKeyBody = z.object({ opKey: OpKey });
   // 修改用 POST（页面走「结果待确认」的 sendErpOp，只发 POST）
-  app.post('/api/admin/price-catalog/entries/:id', { preHandler: manage }, async (req) => updatePriceEntry(deps, parse(Id, req.params).id, req.body, ctxOf(req)));
+  app.post('/api/admin/price-catalog/entries/:id', { preHandler: manage }, async (req) => {
+    const ctx = ctxOf(req);
+    const updated = await updatePriceEntry(deps, parse(Id, req.params).id, req.body, ctx);
+    if (updated.sheet === 'massage' && updated.id !== undefined) {
+      const { opKey } = parse(OpKeyBody, req.body);
+      // 仅当本次确实修改了生效中按摩项目的板块或支持房型时才同步房间与分类，纯改价/改名/改备注不动人工单项房间限制
+      const [chg] = await deps.sql<{ setId: number; before: PriceCatalogEntry | null; after: PriceCatalogEntry }[]>`
+        SELECT c.set_id::int AS set_id, c.before, c.after
+        FROM price_catalog_changes c
+        JOIN price_catalog_sets s ON s.id = c.set_id
+        WHERE c.op_key = ${opKey} AND s.store_id = ${currentStoreId()} AND s.status = 'active'
+        LIMIT 1`;
+      const sameTypes = (a: readonly string[] | null | undefined, b: readonly string[] | null | undefined) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+      const scopeChanged = Boolean(chg?.before && (chg.before.section !== chg.after.section || !sameTypes(chg.before.massageRoomTypes, chg.after.massageRoomTypes)));
+      if (chg && scopeChanged) {
+        await syncPriceCatalogRooms(deps, ctx, { setId: chg.setId, onlyEntryKeys: [priceNameKey(updated)], opKey });
+      }
+    }
+    return updated;
+  });
   app.post('/api/admin/price-catalog/entries/:id/active', { preHandler: manage }, async (req) => setPriceEntryActive(deps, parse(Id, req.params).id, req.body, ctxOf(req)));
   app.get('/api/admin/price-catalog/sets/:id/changes', { preHandler: manage }, async (req) => {
     const q = parse(z.object({ entryId: z.coerce.number().int().positive().optional(), priceOnly: z.enum(['1', '0']).optional() }), req.query);
@@ -508,8 +530,46 @@ export function registerPriceCatalogEditRoutes(app: FastifyInstance, deps: Deps)
       req.log.error({ err: e }, 'price catalog activate: leisure pricing failed');
       leisure = { types: [], created: [], blocked: [], skippedAll: `台位计费没跟着价目表改（${why(e)}）：请到休闲娱乐的台位里核对` };
     }
-    return { ...overview, leisure };
+    const { opKey } = parse(OpKeyBody, req.body);
+    let roomSync: PriceRoomSyncResult | null = null;
+    const [setOp] = await deps.sql<{ toSetId: number | null }[]>`SELECT to_set_id::int AS to_set_id FROM price_catalog_set_ops WHERE op_key = ${opKey}`;
+    const syncSetId = setOp?.toSetId ?? overview.active?.id ?? null;
+    if (syncSetId !== null) {
+      try {
+        roomSync = await syncPriceCatalogRooms(deps, ctx, { setId: syncSetId, useSavedDraftPlan: true, opKey });
+      } catch (e) {
+        req.log.error({ err: e }, 'price catalog activate: room sync failed');
+        roomSync = {
+          createdGroups: [],
+          assignedItems: 0,
+          syncedColumns: [],
+          preservedPreferred: 0,
+          exceptionItems: [],
+          skippedAll: `按摩项目分类与「房间 → 项目与房间」未自动同步（${why(e)}）：请到对应页面核对`,
+        };
+      }
+    }
+    return { ...overview, leisure, roomSync };
   });
-  app.post('/api/admin/price-catalog/rollback', { preHandler: manage }, async (req) => rollbackPriceCatalog(deps, req.body, ctxOf(req)));
-  app.post('/api/admin/price-catalog/discard', { preHandler: manage }, async (req) => discardPriceDraft(deps, req.body, ctxOf(req)));
+  app.post('/api/admin/price-catalog/rollback', { preHandler: manage }, async (req) => {
+    const ctx = ctxOf(req);
+    const overview = await rollbackPriceCatalog(deps, req.body, ctx);
+    const { opKey } = parse(OpKeyBody, req.body);
+    const [setOp] = await deps.sql<{ toSetId: number | null }[]>`SELECT to_set_id::int AS to_set_id FROM price_catalog_set_ops WHERE op_key = ${opKey}`;
+    const syncSetId = setOp?.toSetId ?? overview.active?.id ?? null;
+    if (syncSetId !== null) {
+      try {
+        await syncPriceCatalogRooms(deps, ctx, { setId: syncSetId, useSavedDraftPlan: false, opKey });
+      } catch (e) {
+        req.log.error({ err: e }, 'price catalog rollback: room sync failed');
+      }
+    }
+    return overview;
+  });
+  app.post('/api/admin/price-catalog/discard', { preHandler: manage }, async (req) => {
+    const overview = await discardPriceDraft(deps, req.body, ctxOf(req));
+    const { draftId } = parse(DiscardInput, req.body);
+    await clearDraftRoomSyncPlan(deps.sql, draftId);
+    return overview;
+  });
 }

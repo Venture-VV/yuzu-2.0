@@ -302,7 +302,7 @@ function MoreFields({ more, onChange, mode }: { more: RoomPriceMore; onChange: (
       <ConfirmCheck checked={more.capacityBlock} onChange={(v) => set({ capacityBlock: v })}>
         超人数拦住（不勾只提醒）
       </ConfirmCheck>
-      <Field label="点单开关" hint={more.orderOutlets === null ? '现在照默认：水吧、果吧开，餐饮只足浴房开' : undefined}>
+      <Field label="点单开关" hint={more.orderOutlets === null ? '现在照默认：足浴房、客房、轰趴房开餐饮、水吧、果吧，其他房型默认关闭' : undefined}>
         <div className="flex flex-wrap items-center gap-2">
           {ORDER_SWITCHES.map((o) => (
             <ConfirmCheck key={o} checked={(more.orderOutlets ?? []).includes(o)} onChange={() => toggleOutlet(o)}>

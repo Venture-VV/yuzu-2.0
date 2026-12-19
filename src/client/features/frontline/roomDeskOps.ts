@@ -294,13 +294,6 @@ export function useRoomOps(c: RoomOpsCtx) {
     if (!roomActions) no('当前岗位没有房内项目操作权限，请联系管理员');
     return roomActions;
   };
-  const needBill = () => {
-    if (!c.can('technician.dispatch') || !c.can('frontdesk.operate')) {
-      no('这件事要「钟房派钟」和「前台挂账」两项权限');
-      return false;
-    }
-    return true;
-  };
 
   /**
    * F2 加钟：在钟上的项目再加，原技师接着做（RM-4 按 demo）；按摩房、足浴房、SPA 房问过不过夜。
@@ -380,7 +373,7 @@ export function useRoomOps(c: RoomOpsCtx) {
    * 点钟能点在钟上的（要等钟）。档次照候排时定的（双价项目只列做得了这一档的技师）
    */
   const assign = async (r: Room, g: RoomGuestView) => {
-    if (!needBill()) return;
+    if (!needRoomAction()) return;
     const pend = g.pending;
     if (!pend || g.registrationId === null) return no(`手牌 ${g.tagCode} 不是候排的客人`);
     const it = itemOf(pend.itemId);
@@ -810,10 +803,11 @@ export function useRoomOps(c: RoomOpsCtx) {
 
   /**
    * 退项目：没上钟的记取消派钟，上了钟的记退钟；挂账全部作废（不收费）。店主 2026-12-04 FL6（房12）：没上钟的不用写原因；
-   * 上了钟的要写，上钟后规定分钟内（前台更正时限，默认 15 分钟）可以直接退，超过的要「超时退技师」权限
+   * 上了钟的要写，上钟后规定分钟内（前台更正时限，默认 15 分钟）可以直接退，超过的要「超时退技师」权限。
+   * 店主 2026-12-19（迁移 1033）：康美部在房态页凭 room.session 走房内作用域接口退项目，不开放通用钟房接口
    */
   const voidItem = async (r: Room, only?: GuestSession) => {
-    if (!needBill()) return;
+    if (!needRoomAction()) return;
     const list = openSessionsOf(r);
     if (!list.length) return no(`${roomName(r)}没有可以退的项目`, '做完的走退房；改账走收银台');
     const x = only ?? (await pickSession(r, list, '退项目'));
@@ -827,9 +821,11 @@ export function useRoomOps(c: RoomOpsCtx) {
       ...(serving ? {} : { fallback: '' }),
     });
     if (reason === null || !(serving ? reasonOk(reason) : optReasonOk(reason))) return;
+    const roomScoped = !(c.can('technician.dispatch') && c.can('frontdesk.operate'));
     try {
-      await api.post(`/api/clockroom/sessions/${x.s.id}/void`, { reason: reason.trim() });
-      c.refresh();
+      const url = roomScoped ? `/api/room-center/rooms/${r.spaceId}/sessions/${x.s.id}/void` : `/api/clockroom/sessions/${x.s.id}/void`;
+      const res = await api.post<RoomCenterBoard | unknown>(url, { reason: reason.trim() });
+      c.refresh(roomScoped ? (res as RoomCenterBoard) : null);
       c.refetchClock();
       say(`退了手牌 ${x.g.tagCode} 的${x.s.itemName}`, `${formatYuan(x.s.amount)} 从手牌上去掉、不收费；${x.s.techNo} 号按店里的规则回排位`, r.key);
     } catch (e) {
@@ -1296,15 +1292,15 @@ export function useRoomOps(c: RoomOpsCtx) {
     const waiting = mine.filter((x) => x.s.status === 'waiting');
     const serving = mine.filter((x) => x.s.status === 'serving');
     const opts = [
-      { label: '排技师', sub: `候排 ${g.pending ? g.pending.itemName : ''}：轮钟，或选一位（点钟）`, value: 'assign', on: c.can('technician.dispatch') && !!g.pending && g.registrationId !== null },
+      { label: '排技师', sub: `候排 ${g.pending ? g.pending.itemName : ''}：轮钟，或选一位（点钟）`, value: 'assign', on: roomActions && !!g.pending && g.registrationId !== null },
       { label: '安排项目', sub: '给这位客人安排项目', value: 'arrange', on: roomActions && g.registrationId !== null && !g.pending && mine.length === 0 },
       { label: '加项目', sub: '另一个项目', value: 'add', on: roomActions && g.registrationId !== null && !g.pending && mine.length > 0 },
       { label: '加钟', sub: '客人正在做的项目再加，原技师接着做；做别的项目按加项目', value: 'extend', on: serving.length > 0 && roomActions },
       { label: waiting.length ? '上钟（到房核对）' : '下钟', sub: '一般技师自己上下钟，忘了的在这里补', value: 'clock', on: mine.length > 0 && roomActions },
       { label: '换技师', sub: limits?.swapTechMinutes ? `还没上钟的直接换；上钟 ${limits.swapTechMinutes} 分钟内能换` : '店里后台设的是不让换', value: 'swap', on: mine.length > 0 && roomActions },
       { label: '换项目', sub: '时限照钟房规则', value: 'change', on: mine.length > 0 && roomActions },
-      { label: '退项目', sub: '不收费；超时要「超时退技师」权限', value: 'void', on: mine.length > 0 && c.can('technician.dispatch') },
-      { label: '排队的钟', sub: g.queued.map((q) => q.itemName).join('、') + '：现在就派或退掉', value: 'queued', on: g.queued.length > 0 && c.can('technician.dispatch') },
+      { label: '退项目', sub: '不收费；超时要「超时退技师」权限', value: 'void', on: mine.length > 0 && roomActions },
+      { label: '排队的钟', sub: g.queued.map((q) => q.itemName).join('、') + '：现在就派或退掉', value: 'queued', on: g.queued.length > 0 && roomActions },
       { label: '换房', sub: '整间一起换', value: 'move', on: true },
       // 8.3.57 FL5（房11）：休息大厅的床位，项目都做完了的离开床位（退房），之后床位转待清
       { label: '离开床位', sub: '退房：床位转待清', value: 'leave', on: r.kind === 'hall' && mine.length === 0 && g.queued.length === 0 },

@@ -24,6 +24,7 @@ import { currentStoreId, DEFAULT_STORE_ID } from '../lib/store-context';
 import { dishPriceState, recordPriceChanges, recordStorePriceChange } from './dish-prices';
 import { assertDraftComplete } from './dish-drafts';
 import { assertNotPriceLinked } from './price-catalog/linked';
+import { syncItemRoomsToMassageTypes } from './price-catalog';
 import { MAX_STORE_PRICE_REASON } from '@shared/frontdesk-v8117';
 import { formatYuan } from '@shared/money';
 import { MAX_ITEM_ROOMS } from '@shared/room-waits';
@@ -308,6 +309,7 @@ export function registerCatalogRoutes(app: FastifyInstance, { sql }: Deps) {
       await tx`UPDATE service_items SET room_category_ids = ${rooms.roomCategoryIds}::bigint[], room_space_ids = ${rooms.roomSpaceIds}::bigint[], updated_at = now() WHERE id = ${id}`;
       await writeAudit(tx, { staffId: req.actor.id, action: 'item_saved', targetType: 'item', targetId: id, detail: { name: cur.name, ...rooms }, ip: req.ip });
     });
+    await syncItemRoomsToMassageTypes({ sql }, ctxOf(req), id);
     return loadCatalog(sql, true);
   });
 

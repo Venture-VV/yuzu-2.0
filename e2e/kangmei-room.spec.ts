@@ -64,11 +64,15 @@ async function ensureItem(page: Page, def: { name: string }): Promise<number> {
 async function prepare(owner: Page) {
   let ledger = await getJson<SpaceLedger>(owner, '/api/admin/spaces');
   if (!ledger.spaces.some((s) => s.code === ROOM)) {
-    const csv = ['楼层,区域字母,编码,业态,容量(人),建议显示名,面积,编码图原始标注,备注', `L3,Q,${ROOM},SPA,1,E2E 康美部开房,,E2E 康美部开房,E2E`].join('\r\n');
+    const csv = ['楼层,区域字母,编码,业态,容量(人),建议显示名,面积,编码图原始标注,备注', `L3,Q,${ROOM},足浴,1,E2E 康美部开房,,E2E 康美部开房,E2E`].join('\r\n');
     await send(owner, 'post', '/api/admin/spaces/imports', { kind: 'spaces', fileName: 'e2e-kangmei-room.csv', csv, encoding: 'UTF-8', clientKey: randomUUID() });
     ledger = await getJson<SpaceLedger>(owner, '/api/admin/spaces');
   }
   const spaceId = ledger.spaces.find((s) => s.code === ROOM)!.id;
+  // 2026-12-19 起仅足浴房、客房与轰趴房默认开放点单；若旧演示库里 Q398 已建为 SPA，显式打开其水吧开关以便重复执行
+  if (!(await cardOf(owner, spaceId)).orderOutlets.includes('water')) {
+    await send(owner, 'put', `/api/admin/room-categories/spaces/${spaceId}/order-outlets`, { outlets: ['restaurant', 'water', 'fruit'] });
+  }
   const itemId = await ensureItem(owner, ITEM);
   type AdminTech = { id: number; techNo: string; name: string; gender: string; grade: string; kind: string; active: boolean };
   const admin = await getJson<{ rules: { enabled: boolean }; technicians: AdminTech[] }>(owner, '/api/admin/technicians');
@@ -239,9 +243,10 @@ test.describe('康美部开房、在房间里点单（店主 2026-12-15）', () 
     const km = await kangmeiPage(owner, browser);
     const page = km.page;
     try {
-      // ① 侧栏：康美养生、项目安排在；餐饮、休闲娱乐不在；餐饮的地址照旧进得去
+      // ① 侧栏：康美养生、项目安排在；发卡台、餐饮、休闲娱乐不在；餐饮的地址照旧进得去
       await expect(navItem(page, '康美养生')).toHaveCount(1, { timeout: 30_000 });
       await expect(navItem(page, '项目安排')).toHaveCount(1);
+      await expect(navItem(page, '发卡台')).toHaveCount(0);
       await expect(navItem(page, '餐饮')).toHaveCount(0);
       await expect(navItem(page, '休闲娱乐')).toHaveCount(0);
       await page.goto('/crm/dining/order');

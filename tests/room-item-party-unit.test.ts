@@ -1,7 +1,7 @@
 // 「项目与房间」加上按小时收的足浴包房、轰趴房（店主 2026-12-18「轰趴房要能做很多其他项目」，RF136，docs/CRM_ROOM_FLOW.md 第 72 节）不要数据库的那部分：
 //   · 哪些房型进表：技师服务的房间、休息大厅照旧；开单即占用的里业态是技师服务类（足浴包房）的照普通房，带轰趴、派对的是轰趴房那一种；棋牌、客房不进；
 //   · 轰趴房那一列设过的照表（价目表的支持房型不再管，大堂按摩也照表），没设的照价目表（RF124：只做大堂按摩）；
-//   · 普通房照旧：价目表先管、表只收窄；拒绝时那一句照它实际卡在哪。
+//   · 普通房照旧：价目表先管、表只收窄（放宽由 #868 保存时回写价目表的支持房型）；拒绝时那一句照它实际卡在哪。
 
 import { describe, expect, it } from 'vitest';
 import { itemColumnKind, itemFitsRoom, itemNotFitText, itemsColumnSource, partyRoomByTable, type ItemFit, type RoomSlot } from '../src/shared/room-waits';
@@ -99,12 +99,13 @@ describe('轰趴房能做哪些项目', () => {
 });
 
 describe('普通房照旧：价目表先管，表只收窄', () => {
-  it('按摩房表上写 SPA 能做也进不了；大堂按摩照旧通用', () => {
+  it('按摩房表上写 SPA 能做、价目表没回写的进不了；大堂按摩没设照旧通用，设过照表（#868）', () => {
     const r = room('按摩', ['SPA', '康疗']);
     expect(partyRoomByTable(r)).toBe(false);
     expect(itemFitsRoom(spa, r)).toBe(false);
     expect(itemFitsRoom(kangliao, r)).toBe(true);
-    expect(itemFitsRoom(lobby, room('按摩', []))).toBe(true);
+    expect(itemFitsRoom(lobby, room('按摩', null))).toBe(true);
+    expect(itemFitsRoom(lobby, room('按摩', []))).toBe(false);
     expect(itemNotFitText({ ...spa, name: '精油 SPA' }, 'A101', r)).toContain('价目表支持');
   });
 
