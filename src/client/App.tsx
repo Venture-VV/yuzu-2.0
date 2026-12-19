@@ -72,6 +72,7 @@ const ComplaintsPrintPage = lazyPage(() => import('./features/print/ComplaintsPr
 const CsReviewsPrintPage = lazyPage(() => import('./features/print/CsReviewsPrintPage').then((m) => m.CsReviewsPrintPage));
 const RoomTerminalPage = lazyPage(() => import('./features/room-terminal/RoomTerminalPage').then((m) => m.RoomTerminalPage));
 const SeatScreenPage = lazyPage(() => import('./features/seat-screen/SeatScreenPage').then((m) => m.SeatScreenPage));
+const GuestMassagePage = lazyPage(() => import('./features/guest-massage/GuestMassagePage').then((m) => m.GuestMassagePage));
 const RoomTerminalAdminPage = lazyPage(() => import('./features/room-terminal/RoomTerminalAdminPage').then((m) => m.RoomTerminalAdminPage));
 const TechnicianAdminPage = lazyPage(() => import('./features/technicians/TechnicianAdminPage').then((m) => m.TechnicianAdminPage));
 const DiningPage = lazyPage(() => import('./features/dining/DiningPage').then((m) => m.DiningPage));
@@ -512,6 +513,16 @@ const router = createBrowserRouter([
     children: [
       { index: true, element: <SeatScreenPage /> },
       { path: 'preview', element: <SeatScreenPage preview /> },
+    ],
+  },
+  // 对客按摩双 APK（包房按摩 / 休息按摩，店主 2026-12-19，方式 C）：深咖黑金对客界面，员工固定权限卡解锁 + 客人刷手牌下单
+  {
+    path: '/guest-massage',
+    element: <AuthGate shell="bare" />,
+    children: [
+      { index: true, element: <Navigate to="/guest-massage/room" replace /> },
+      { path: 'room', element: <GuestMassagePage mode="room" /> },
+      { path: 'lounge', element: <GuestMassagePage mode="lounge" /> },
     ],
   },
   // UI 工作台的编辑器（8.1.1，docs/WORKBENCH_V811.md）：整屏的画布；后台「工作台」分区点进来

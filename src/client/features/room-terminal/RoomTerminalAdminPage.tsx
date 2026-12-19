@@ -20,6 +20,7 @@ import { LoadFailed } from '../../components/LoadFailed';
 import { ReasonDialog } from '../../components/ReasonDialog';
 import { DataTable } from '../../components/DataTable';
 import { Badge, Button, Card, Notice, SectionTitle, Skeleton } from '../../components/ui';
+import { GuestMassageAdminCard } from './GuestMassageAdminCard';
 
 const POLL_MS = 10_000;
 
@@ -333,6 +334,7 @@ export function RoomTerminalAdminPage() {
             </div>
           </div>
         )}
+        <GuestMassageAdminCard />
       </div>
 
       <ReasonDialog

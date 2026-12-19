@@ -221,6 +221,9 @@
     if (document.querySelector('[data-testid="rt-undo"]')) {
       return true;
     }
+    if (document.querySelector('[data-gm-busy="1"]')) {
+      return true;
+    }
     var badge = document.getElementById('rt-badge');
     if (badge && !badge.disabled && badge.value && badge.value.trim().length > 0) {
       return true;
