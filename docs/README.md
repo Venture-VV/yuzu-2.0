@@ -291,6 +291,7 @@
 
 ## 交接说明（发版当时的快照，不随代码更新；与专题文档不一致时以专题文档为准）
 
+- [`HANDOFF_ALLINPAY.md`](HANDOFF_ALLINPAY.md)：通联支付上线：交给本机 AI 的配置、联调与验收交接
 - [`HANDOFF_CONCIERGE_LINKS.md`](HANDOFF_CONCIERGE_LINKS.md)：管家服务同源联动交接（PR #99）
 - [`HANDOFF_CONCIERGE_MEMBER_CARE.md`](HANDOFF_CONCIERGE_MEMBER_CARE.md)：管家部会员情况与好评中心交接
 - [`HANDOFF_CUSTOMER_LOCAL.md`](HANDOFF_CUSTOMER_LOCAL.md)：客户部接入 Yuzu · 独立 PR 交接
