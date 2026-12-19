@@ -1951,7 +1951,9 @@ test.describe('前端线 · 房态（新版）· CRM 房态流程优化 P01（�
       await expect(page.getByTestId(`room-detail-overnight-${a}-yes`)).toHaveAttribute('aria-checked', 'true');
       expect((await cardBySpace(page, ids[0]!)).guests.find((g) => g.tagCode === a)!.overnight).toBe(true);
       const ask = page.getByTestId('room-ask');
-      await page.getByTestId(`room-detail-extend-${sa.id}`).click();
+      // 店主 2026-12-19（第 73 节）：待上钟时行内不显示「加钟」，按 F2 仍提示先上钟
+      await expect(page.getByTestId(`room-detail-extend-${sa.id}`)).toHaveCount(0);
+      await page.keyboard.press('F2');
       await expect(page.getByText(/还没上钟，暂时不能加钟/).first()).toBeVisible();
       // 换技师、换项目：打开的就是原来 F4、回车菜单里的那一步，带着这一单（不用再选哪一位）
       await page.getByTestId(`room-detail-swap-${sa.id}`).click();
@@ -2036,7 +2038,9 @@ test.describe('前端线 · 房态（新版）· CRM 房态流程优化 P01（�
       const ask = page.getByTestId('room-ask');
       const recent = page.getByTestId('room-recent');
       await expect(page.getByTestId('room-detail')).toContainText(ITEM.name);
-      await page.getByTestId('room-detail-extend-' + s.id).click();
+      // 店主 2026-12-19（第 73 节）：待上钟时行内不显示「加钟」，按 F2 仍提示先上钟；上钟后行内出现「加钟」
+      await expect(page.getByTestId('room-detail-extend-' + s.id)).toHaveCount(0);
+      await page.keyboard.press('F2');
       await expect(page.getByText(/还没上钟，暂时不能加钟/).first()).toBeVisible();
       await page.keyboard.press('F5');
       await expect(ask).toContainText('到房核对');
@@ -2061,6 +2065,10 @@ test.describe('前端线 · 房态（新版）· CRM 房态流程优化 P01（�
       await page.keyboard.press('F5');
       await expect(page.getByTestId('room-detail')).toContainText('已下钟');
       expect((await g()).sessions[0]!.status).toBe('done');
+      // 全部下钟未退房时无进行中项目：顶部出「安排项目」大按钮，按 F3 拦截提示改点「安排项目」
+      await expect(page.getByTestId('room-lead-arrange')).toContainText('安排项目');
+      await page.keyboard.press('F3');
+      await expect(page.getByText(/还没有进行中的项目，不能加项目/).first()).toBeVisible();
     } finally {
       await ctx.close();
       await clearRoom(owner, spaceId);

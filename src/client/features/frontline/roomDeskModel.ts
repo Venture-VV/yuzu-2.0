@@ -214,12 +214,21 @@ export const opensUsageRoom = (r: Pick<RoomCard, 'spaceId' | 'kind' | 'businessT
   r.spaceId !== null && r.kind === 'party' && !opensLikeTable(r) && openable(r);
 /**
  * 开着的轰趴房开房以后的两件事（第 71 节「轰趴房开房后能选技师项目，同时也能下单餐饮」）：右栏「操作」里这两项能做的，提到上面做成两个大按钮。
- * 键名与「操作」里的一样（F8 安排康美项目、dd 点单）；用不了的留在「操作」里，照旧写为什么
+ * 已开房但房里还没有进行中项目的技师房 / 休息床位（店主 2026-12-19，第 73 节）：跟轰趴一样把「安排项目」提到上面做成大按钮。
+ * 用不了的留在「操作」里，照旧写为什么
  */
 const PARTY_LEAD_KEYS = ['F8', 'dd'] as const;
-export function partyLeadActs<A extends { key: string; on: boolean }>(r: Parameters<typeof partyOpen>[0], acts: readonly A[]): { lead: A[]; rest: A[] } {
-  if (!partyOpen(r)) return { lead: [], rest: [...acts] };
-  const lead = PARTY_LEAD_KEYS.flatMap((k) => acts.filter((a) => a.key === k && a.on));
+const ARRANGE_LEAD_KEY = 'arrange' as const;
+export const needsArrangeInRoom = (r: Pick<RoomCard, 'spaceId' | 'kind' | 'businessType' | 'status' | 'guests'> & { wormhole?: unknown }) =>
+  r.status === 'in_use' &&
+  r.spaceId !== null &&
+  hostsTechnicians(r.kind, r.businessType, !!r.wormhole) &&
+  r.guests.every((g) => g.sessions.every((s) => s.status === 'done')) &&
+  r.guests.some((g) => g.registrationId !== null && !g.pending);
+export function partyLeadActs<A extends { key: string; on: boolean }>(r: Parameters<typeof partyOpen>[0] & Parameters<typeof needsArrangeInRoom>[0], acts: readonly A[]): { lead: A[]; rest: A[] } {
+  const keys: readonly string[] = partyOpen(r) ? PARTY_LEAD_KEYS : needsArrangeInRoom(r) ? [ARRANGE_LEAD_KEY] : [];
+  if (!keys.length) return { lead: [], rest: [...acts] };
+  const lead = keys.flatMap((k) => acts.filter((a) => a.key === k && a.on));
   return { lead, rest: acts.filter((a) => !lead.includes(a)) };
 }
 /**
@@ -550,18 +559,56 @@ export const stateHintOf = (r: RoomCard): string =>
                             : '有客人在用'
                   : '回车打开客人的操作；钟都做完了按 F10 马上转待清';
 
-/** 房内操作的功能键与点击入口共用，时限在点击时核对。 */
-export function projectRoomActions(sel: RoomCard, roomActions: boolean, canArrange: boolean, change: () => void) {
+/**
+ * 房内操作的功能键与点击入口共用（店主 2026-12-19，docs/CRM_ROOM_FLOW.md 第 73 节）：
+ * 加钟、加项目、换技师、换项目、上下钟均须基于房内已有进行中项目（加钟还须已上钟）；
+ * 已开房但尚无进行中项目的技师房 / 休息床位，跟轰趴一样出「安排项目」大按钮（partyLeadActs 提到上面）。
+ */
+export function projectRoomActions(
+  sel: RoomCard,
+  roomActions: boolean,
+  canArrange: boolean,
+  handlers: (() => void) | { changeItem: (r: RoomCard) => unknown; arrangeRoomItem?: (r: RoomCard) => unknown },
+  arrangeInRoom?: () => void,
+) {
+  const change = typeof handlers === 'function' ? handlers : () => void handlers.changeItem(sel);
+  const arrange = arrangeInRoom ?? (typeof handlers === 'function' || !handlers.arrangeRoomItem ? undefined : () => void handlers.arrangeRoomItem!(sel));
+  const open = openSessionsOf(sel);
+  const hasOpen = open.length > 0;
+  const hasServing = open.some((x) => x.s.status === 'serving');
+  const hasAddable = open.some((x) => x.g.registrationId !== null && !x.g.pending);
+  const permWhy = '要「房内项目操作」或「钟房派钟」权限';
   return [
-    { key: 'F2', name: '加钟', on: sel.status === 'in_use' && roomActions, why: '请先开房并确认房内项目操作权限' },
-    { key: 'F3', name: '加项目', on: roomActions && sel.guests.some((g) => g.registrationId !== null), why: '房里没有登记的客人' },
-    { key: 'F4', name: '换技师', on: sel.status === 'in_use' && roomActions, why: '请先开房并确认房内项目操作权限' },
-    { key: 'hx', name: '换项目', on: sel.status === 'in_use' && roomActions, why: '房里没有待上钟、在钟上的项目或没有房内项目权限', run: change },
-    { key: 'F5', name: '上钟 / 下钟', on: sel.status === 'in_use' && roomActions, why: '房里没有待上钟、在钟上的项目' },
+    ...(needsArrangeInRoom(sel) ? [{ key: 'arrange', name: '安排项目', on: roomActions, why: permWhy, run: arrange, noKbd: true }] : []),
+    {
+      key: 'F2',
+      name: '加钟',
+      on: roomActions && hasServing,
+      why: !roomActions ? permWhy : hasOpen ? '还没上钟，上钟开始服务后才能加钟' : '房里没有正在服务的项目，请先安排项目并上钟',
+    },
+    {
+      key: 'F3',
+      name: '加项目',
+      on: roomActions && hasAddable,
+      why: !roomActions
+        ? permWhy
+        : sel.status !== 'in_use'
+          ? '空房请先开房或刷手牌安排项目'
+          : !hasOpen
+            ? awaitingOf(sel).length > 0
+              ? '房里的客人还在候排，请先排技师'
+              : isPartyHost(sel)
+                ? '房里还没有进行中的项目，请先点「安排康美项目」'
+                : '房里还没有进行中的项目，请先点「安排项目」'
+            : '这间的钟不是在房态登记的，请按 F8 同房加人',
+    },
+    { key: 'F4', name: '换技师', on: roomActions && hasOpen, why: !roomActions ? permWhy : '房里没有待上钟、在钟上的项目' },
+    { key: 'hx', name: '换项目', on: roomActions && hasOpen, why: !roomActions ? permWhy : '房里没有待上钟、在钟上的项目', run: change },
+    { key: 'F5', name: '上钟 / 下钟', on: roomActions && hasOpen, why: !roomActions ? permWhy : '房里没有待上钟、在钟上的项目' },
     {
       key: 'F6',
       name: sel.usage ? '结束计费' : sel.wormhole ? '离开' : '退房',
-      on: sel.status === 'in_use' && (!!sel.usage || !!sel.hotel?.stay || !!sel.wormhole?.stay || (isServiceRoom(sel) && openSessionsOf(sel).length === 0)),
+      on: sel.status === 'in_use' && (!!sel.usage || !!sel.hotel?.stay || !!sel.wormhole?.stay || (isServiceRoom(sel) && !hasOpen)),
       why: '房里的项目都下钟了才能退房；没上钟、不做了的点那一单下面的「退项目」',
     },
     { key: 'F7', name: '换房', on: sel.status === 'in_use' && isServiceRoom(sel), why: '有客人的技师房或休息大厅床位才能换房' },

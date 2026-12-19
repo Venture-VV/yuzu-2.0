@@ -927,3 +927,23 @@
   - `e2e/frontline-rooms.spec.ts`（门店电脑）：派对房这一条改成点右栏「开房」开单；开了以后上面有「安排康美项目」「点单」两个按钮，「操作」里没有点单、也没有「开房」了。
   - `tests/ent-room-operate.test.ts`（连库）：按岗位建的娱乐部员工账号开派对房成功、房间在用；康美部员工账号 403、房间照旧空着。
   - `tests/upgrade-ent-room-operate.test.ts`（连库）：迁移 1024 升级、回滚、再升级，只给娱乐部两个岗位加、康美部不加，日志只记加上的，回滚只撤 1024 加的；`tests/position-catalog.test.ts` 新库的配置日志多两条；`tests/room-open-usage-unit.test.ts` 核对默认岗位。
+
+## 73. 店主 2026-12-19：加钟、加项目、换项目等均须基于房间已有项目；无项目房统一走「安排项目」（RF139–RF140）
+
+店主 2026-12-19 核对系统当前加钟、加项目、换项目规则后明确拍板：「加项目和换项目，加钟这些都应该是基于房间已有项目的情况下才有的执行动作」，并确认两点：① 前端按钮直接按房内实际项目状态收紧；② 只开房、休息大厅只休息、已全部下钟未退房等“已开房但房里尚无进行中项目”的场景，跟轰趴房一样统一走「安排项目」，不再复用「加项目」。
+
+- **右栏操作区与行内按钮收紧**（`roomDeskModel.ts` 的 `projectRoomActions`、`RoomDeskSide.tsx` 的 `RoomDetailBox`、`roomDeskOps.ts` 的 `guestMenu`）：
+  - **加钟（`F2`）**：仅当房内有**上钟中（`serving`）**项目且有房内项目操作权限时亮起；单条钟单行内操作栏与回车客人菜单只在 `serving` 时展示「加钟」（待上钟 `waiting` 不再展示；按 `F2` 快捷键仍明确提示需先上钟）。
+  - **加项目（`F3`）**：仅当房内有**进行中（`waiting` 或 `serving`）**项目且存在已登记非候排客人时亮起；空房、只开房无项目、大厅只休息无项目、原项目全已下钟未退房、轰趴刚开单、候排中均收进「现在不能做的 N 项」并说明原因，按 `F3` 快捷键也拦截引导改点「安排项目」或「排技师」。
+  - **换项目（`hx`）、换技师（`F4`）、上钟 / 下钟（`F5`）**：仅当房内有**进行中（`waiting` 或 `serving`）**项目且有房内项目操作权限时亮起。
+- **无进行中项目的已开房：跟轰趴一样出「安排项目」大按钮**（`roomDeskModel.ts` 的 `needsArrangeInRoom`、`partyLeadActs`、`roomDeskOps.ts` 的 `arrangeRoomItem`）：
+  - 在用的技师房或休息大厅床位，房内当前无进行中项目且存在非候排已登记客人时（只开房 `kind = room`、大厅只休息 `kind = rest`、原项目全部下钟 `done` 未退房），右栏「操作」上方跟轰趴房一样出现主色大按钮「安排项目」（`room-lead-arrange`，无权限时留在「操作」里写原因）；回车客人菜单中对无进行中项目的客人也显示「安排项目」而非「加项目」。
+  - 点击「安排项目」直接给已登记的客人选项目、选档次、选技师派钟，不问排队；只开房与大厅休息的操作提示文案同步改为「点「安排项目」」。
+- **后端语义校验与房间历史区分**（`room-center-hall.ts` 的 `addRoomItem`、`room-center.ts` 的 `eventText`）：
+  - `POST /api/room-center/rooms/:id/add-item` 增加可选字段 `mode`（`'add' | 'arrange'`，不带时兼容旧请求与幂等摘要）。
+  - `mode = 'add'`（加项目）强制校验该客人在该房已有 `waiting` 或 `serving` 钟单，否则拒绝 `409 NO_ACTIVE_SESSION`；`mode = 'arrange'`（安排项目）沿用同登记单补派钟逻辑，房间历史与审计记 `arrange: true`，历史文案写「手牌 X 安排项目 Y」。
+  - 没有数据库迁移；权限守卫（`roomSessionGuard`）、计费与提成逻辑不改。`RoomDeskPage.tsx` 行数维持 1499 行不变。
+- **验证**：
+  - `tests/room-item-actions-gate-unit.test.ts`（秒级）：只开房、大厅只休息、全已下钟未退房、空房、候排中、轰趴刚开单、待上钟、上钟中、无权限 9 类场景的按钮开关与大按钮提升断言。
+  - `tests/room-item-actions-gate.test.ts`（连库）：`mode = 'add'` 无进行中项目 409 `NO_ACTIVE_SESSION`、`mode = 'arrange'` 正常派钟并记「安排项目」历史、幂等重提、进行中项目 `mode = 'add'` 成功、全下钟再拦截、候排拦截 `AWAITING_TECH`。
+  - `e2e/frontline-rooms.spec.ts`：待上钟行内不显示「加钟」（按 `F2` 仍提示先上钟），上钟后行内显示并加钟成功；全部下钟后顶部显示「安排项目」大按钮且按 `F3` 拦下提示改点「安排项目」。
