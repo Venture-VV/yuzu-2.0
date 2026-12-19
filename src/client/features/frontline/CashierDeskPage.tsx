@@ -46,6 +46,7 @@ import { CashierDeskCheckout, CashierDeskCommandBar } from './CashierDeskFooter'
 import { askTakesText, type DeskField } from './cashierDeskPayField';
 import { useOnAccountPay } from './cashierDeskOnAccount';
 import { reviewChecksOf, useDepositAnswer } from './cashierDeskPreSettle';
+import { useCashierDeskPos } from './cashierDeskPos';
 import { CMDS, countCardOf, LOCKED_CMDS, giftMemberOf, itemDirect, lookupInfoOf, payMethodsOf, TICKET_GUARD, TICKET_LINE, type Ask, type Mate, type MidTab, type PayStep } from './cashierDeskModel';
 import { CashierDeskReceipt, CashierDeskTeam, useRiskOf } from './CashierDeskSide';
 import { chooseAll, choiceOf, payRoute, remainingAfter, ticksOf, useAnchoredTeam, useMateChoices, useMateTicks, useNextGate, useScannedTags, type MateChoice } from './cashierDeskTeam';
@@ -645,16 +646,10 @@ export function CashierDeskPage() {
   const settle = useSettleReview(paying && payRemain <= 0);
   // 扫码支付那一组（扫到付款码、到账、查回、撤销这次扫码、等客人输密码时每 3 秒查一次）在 cashierDeskActions.ts
   // AW3：外出收预付扫的码记在要锁的这几张上
-  const { scan, setScan, scanWaiting, scanCharge, scanLookup, scanCancel } = useCashierDeskScan({
-    qc,
-    toast,
-    pay,
-    payRemain,
-    autoSubmit,
-    setPayStep,
-    setPayText,
-    visitIds: awayPay.visitIds ?? visitIds,
-  });
+  const deskPay = { qc, toast, pay, payRemain, autoSubmit, setPayStep, setPayText };
+  const { scan, setScan, scanWaiting: scanBusy, scanCharge, scanLookup, scanCancel } = useCashierDeskScan({ ...deskPay, visitIds: awayPay.visitIds ?? visitIds });
+  const posPush = useCashierDeskPos({ ...deskPay, payStep, visitIds, on: !awayPlan && !leavePlan && !backfill.state.active }); // 推单到 POS 刷卡（docs/ALLINPAY.md 第 7 节）
+  const scanWaiting = scanBusy || posPush.waiting; // 扫码、推单还没结果时：不换方式、不退出收款
   // 收款中按 Esc：结清汇总 / 等扫码 / 离开收款；还有亲手登记的钱先问一句、不丢（前台体验 01，cashierDeskHeld.tsx）
   const payEsc = payEscOf({ op, settle, setShowRows, payStep, setPayStep, scanWaiting, scan, autoSubmit, setPayText, pay, payRemain, leavePay, setPaying, inputRef, askFor, toast });
   // 通道变成没开时退回能用的收款方式（换走了扫码支付的，第一次回车先确认：payHold）；收款时 ⌥数字 选第几种收款方式、不跳页（cashierDeskActions.ts）
@@ -675,6 +670,7 @@ export function CashierDeskPage() {
       if (payStep.kind === 'scan' && scan.uncertain) return void scanLookup();
       if (payStep.kind === 'scan' && scan.tx) return setScan((x) => ({ ...x, pollUntil: Date.now() + 60_000 }));
       if (payStep.kind === 'scan' && scanOn) return void scanCharge(code, payStep.amount);
+      if (posPush.onEnter(payStep, code)) return; // POS机：空着回车推单、等 POS、没结果的查回；输了参考号照旧往下记
       // 通道没开时不进「等待扫码」、也不把扫到的码记成一笔（需求方 2026-12-01「修」：原来记一笔微信 / 支付宝不扣钱，容易漏收）
       if (payStep.kind === 'scan') {
         setPayStep(null);
@@ -722,7 +718,7 @@ export function CashierDeskPage() {
       pay.addPreset('cash', amount, { hkd: true, tendered: centsToInput(payTyped) });
       autoSubmit.current = amount >= payRemain;
     } else if (m === 'scan' || m === 'pos1' || m === 'pos2') {
-      setPayStep({ kind: m === 'scan' ? 'scan' : 'pos', label: payMethod.label, amount: payThis, ...(m === 'scan' ? {} : { refRequired: true }) });
+      setPayStep({ kind: m === 'scan' ? 'scan' : 'pos', label: payMethod.label, amount: payThis, ...(m === 'scan' ? {} : { refRequired: true, push: m === 'pos1' && posPush.usable }) });
       setPayText('');
       if (m === 'scan') setScan({ busy: false, error: null, tx: null, uncertain: scanOn ? loadPending() : null, pollUntil: 0 });
       return;
@@ -1463,6 +1459,7 @@ export function CashierDeskPage() {
           scanOn={scanOn}
           scan={scan}
           scanWaiting={scanWaiting}
+          posPush={posPush}
           scanLookup={scanLookup}
           scanCancel={scanCancel}
           walletLeft={walletLeftOf(p?.members, pay.rows, pay.rowCents)}

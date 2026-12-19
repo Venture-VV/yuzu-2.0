@@ -33,7 +33,7 @@ import { PAYMENT_METHOD_LABELS } from '@shared/labels';
 import { formatYuan } from '@shared/money';
 import type { Db, Fragment, Sql, Tx } from '../db';
 import { guard, guardAny } from '../auth/guard';
-import { modeOf } from '../integrations/config';
+import { modeOf, SCAN_LIVE_KEYS } from '../integrations/config';
 import { maskTail, withCallLog } from '../integrations/calls';
 import { payTerminalAdapter, type PayResult, type PayTerminal, type RefundResult } from '../integrations/pay-terminal';
 import { writeAudit } from '../lib/audit';
@@ -81,6 +81,7 @@ export async function payTerminalStatus(deps: Deps): Promise<PayTerminalStatus> 
 //   · 只管有扫码收款可用的两处：结账（手牌、桌台）与充值；补录不管；押金这类没有扫码收款的照旧手工登记。
 //   · 「故障」是待确认的默认（docs/PENDING_DECISIONS.md CX74 的补充）：10 分钟内最近一次调支付方（收款、查单）抛了错（断网、超时、
 //     对方系统出错），或者有一笔扫码收款发出去超过 2 分钟还在支付中。客人余额不足、输错密码这类支付方明确回了「没付成」的不算故障。
+//     POS 刷卡（bank_card，通联云MIS）的调用与支付中不算：那是另一条通道，坏了不放开手工登记微信 / 支付宝。
 
 /** 多久以内的调用失败算「刚出故障」 */
 export const SCAN_FAULT_WINDOW_MINUTES = 10;
@@ -91,11 +92,12 @@ export const SCAN_STUCK_MINUTES = 2;
 async function scanChannelFault(db: Db): Promise<string | null> {
   const [last] = await db<{ ok: boolean; createdAt: Date }[]>`
     SELECT ok, created_at FROM integration_calls
-    WHERE kind = 'pay_terminal' AND action IN ('pay', 'query') AND created_at > now() - make_interval(mins => ${SCAN_FAULT_WINDOW_MINUTES})
+    WHERE kind = 'pay_terminal' AND provider IN ('wechat', 'alipay') AND action IN ('pay', 'query') AND created_at > now() - make_interval(mins => ${SCAN_FAULT_WINDOW_MINUTES})
     ORDER BY created_at DESC, id DESC LIMIT 1`;
   if (last && !last.ok) return `刚才调用支付方失败（${SCAN_FAULT_WINDOW_MINUTES} 分钟内最近一次）`;
   const [stuck] = await db<{ n: number }[]>`
-    SELECT count(*)::int AS n FROM pay_transactions WHERE status = 'paying' AND created_at < now() - make_interval(mins => ${SCAN_STUCK_MINUTES})`;
+    SELECT count(*)::int AS n FROM pay_transactions
+    WHERE status = 'paying' AND provider IN ('wechat', 'alipay') AND created_at < now() - make_interval(mins => ${SCAN_STUCK_MINUTES})`;
   if (stuck && stuck.n > 0) return `有 ${stuck.n} 笔扫码收款超过 ${SCAN_STUCK_MINUTES} 分钟没有结果`;
   return null;
 }
@@ -133,7 +135,9 @@ async function adapterOrThrow(deps: Deps): Promise<PayTerminal> {
   if (!a)
     throw conflict(
       'PAY_TERMINAL_OFF',
-      modeOf(deps.config.integrations, 'pay_terminal') === 'live' ? '扫码收款已配置，等联调以后才能用；现在请手选微信 / 支付宝并核实到账' : '没有配置扫码收款；请手选微信 / 支付宝并核实到账',
+      deps.config.integrations.liveConfigured.some((k) => (SCAN_LIVE_KEYS as readonly string[]).includes(k))
+        ? '扫码收款已配置，等联调以后才能用；现在请手选微信 / 支付宝并核实到账'
+        : '没有配置扫码收款；请手选微信 / 支付宝并核实到账',
     );
   if (!(await loadIntegrationSwitches(deps.sql)).payTerminal) throw conflict('PAY_TERMINAL_OFF', '门店关了扫码收款（后台「对外接口」）；请手选微信 / 支付宝并核实到账');
   return a;
@@ -161,6 +165,8 @@ async function views(db: Db, where: Fragment): Promise<PayTxView[]> {
       tableSessionIds: string[] | null;
       scopeTags: string[] | null;
       scopeTables: string[] | null;
+      posCashId: string | null;
+      posDetail: Record<string, string> | null;
     })[]
   >`
     SELECT t.id, t.out_trade_no, t.provider, t.purpose, t.amount_cents, t.status, t.provider_trade_no, t.paid_at, t.fail_reason, t.refund_cents,
@@ -171,7 +177,7 @@ async function views(db: Db, where: Fragment): Promise<PayTxView[]> {
                                 WHEN 'recharge' THEN (SELECT doc_no FROM recharges WHERE id = t.consumed_id)
                                 WHEN 'team_leave' THEN (SELECT visit_no FROM visits WHERE id = t.consumed_id)
                                 WHEN 'away_lock' THEN (SELECT visit_no FROM visits WHERE id = t.consumed_id) END AS consumed_no,
-           t.staff_id, s.display_name AS staff_name, t.created_at
+           t.staff_id, s.display_name AS staff_name, t.created_at, t.pos_cash_id, t.pos_detail
     FROM pay_transactions t JOIN staff s ON s.id = t.staff_id
     WHERE ${where}
     ORDER BY t.id DESC LIMIT 200`;
@@ -179,7 +185,7 @@ async function views(db: Db, where: Fragment): Promise<PayTxView[]> {
     db,
     rows.map((r) => Number(r.id)),
   );
-  return rows.map(({ consumedKind, consumedId, consumedNo, visitIds, tableSessionIds, scopeTags, scopeTables, ...r }) => ({
+  return rows.map(({ consumedKind, consumedId, consumedNo, visitIds, tableSessionIds, scopeTags, scopeTables, posCashId, posDetail, ...r }) => ({
     ...r,
     id: Number(r.id),
     staffId: Number(r.staffId),
@@ -189,6 +195,8 @@ async function views(db: Db, where: Fragment): Promise<PayTxView[]> {
     scope:
       visitIds || tableSessionIds ? { visitIds: (visitIds ?? []).map(Number), tagCodes: scopeTags ?? [], tableSessionIds: (tableSessionIds ?? []).map(Number), tableNames: scopeTables ?? [] } : null,
     refunds: refunds.filter((x) => x.txId === Number(r.id)),
+    // POS 刷卡的（docs/ALLINPAY.md 第 7 节）：这台 POS 叫什么、是不是还在等 POS 回结果由 pay-pos.ts 补上
+    pos: posCashId ? { cashId: posCashId, terminalName: null, waiting: false, cardTail: posDetail?.cardTail ?? null, traceNo: posDetail?.traceNo ?? null, issuer: posDetail?.issuer ?? null } : null,
   }));
 }
 
@@ -222,6 +230,8 @@ const NO_TAIL_CHARS = '0123456789ABCDEFGHJKLMNPQRSTUVWXYZ';
  * 而单号在支付方那边要全商户唯一——撞上了支付方会按旧的那一笔回答。加了尾巴就撞不上（docs/ALLINPAY.md 第 4.3 节）
  */
 const noTail = () => Array.from({ length: 6 }, () => NO_TAIL_CHARS[randomInt(NO_TAIL_CHARS.length)]).join('');
+/** 本店单号（扫码收款与 POS 推单共用）：YZP + 日期 + 8 位序号 + 6 位随机尾巴 */
+export const newOutTradeNo = (id: string) => `YZP${dateStamp(new Date())}${id.padStart(8, '0')}${noTail()}`;
 
 /** 记进对外调用记录的结果摘要 */
 const payLog = (r: PayResult) => ({ status: r.status, providerTradeNo: r.providerTradeNo ?? null, error: r.error ?? null, ...r.info });
@@ -360,7 +370,7 @@ export async function startPay(deps: Deps, raw: unknown, actor: Actor, ip?: stri
     const shiftId = await lockPaymentShift(tx, actor.id, seenShift);
     const [seq] = await tx<{ id: string }[]>`SELECT nextval('pay_transactions_id_seq')::text AS id`;
     const id = seq!.id;
-    const outTradeNo = `YZP${dateStamp(new Date())}${id.padStart(8, '0')}${noTail()}`;
+    const outTradeNo = newOutTradeNo(id);
     await tx`
       INSERT INTO pay_transactions (id, out_trade_no, provider, adapter, purpose, amount_cents, client_key, request_hash, staff_id, shift_id, visit_ids, table_session_ids)
       VALUES (${id}, ${outTradeNo}, ${input.provider}, ${a.mode}, ${input.purpose}, ${input.amountCents}, ${input.clientKey}, ${requestHash}, ${actor.id}, ${shiftId}, ${visitIds}, ${tableSessionIds})`;
@@ -392,13 +402,14 @@ export async function startPay(deps: Deps, raw: unknown, actor: Actor, ip?: stri
 
 /** 页面每 3 秒查一次：还在支付中的去支付方查（支付方要求查询间隔的，不到间隔只读本店的记录） */
 export async function refreshPay(deps: Deps, id: number): Promise<PayTxView> {
-  const [t] = await deps.sql<{ status: string; provider: PayProvider; outTradeNo: string; amountCents: number }[]>`
+  const [t] = await deps.sql<{ status: string; provider: PayProvider | 'bank_card'; outTradeNo: string; amountCents: number }[]>`
     SELECT status, provider, out_trade_no, amount_cents FROM pay_transactions WHERE id = ${id}`;
   if (!t) throw notFound('扫码收款记录不存在');
-  if (t.status === 'paying') {
+  // POS 刷卡的不在这里查（去云MIS 查走 pay-pos.ts）
+  if (t.status === 'paying' && t.provider !== 'bank_card') {
     const a = payTerminalAdapter(deps.config.integrations);
     const tooSoon = !!a?.minQueryIntervalMs && Date.now() - (lastProviderCall.get(id) ?? 0) < a.minQueryIntervalMs;
-    if (a && !tooSoon) await applyResult(deps.sql, id, await callQuery(deps, a, { id, provider: t.provider, outTradeNo: t.outTradeNo, amountCents: Number(t.amountCents) }));
+    if (a && !tooSoon) await applyResult(deps.sql, id, await callQuery(deps, a, { id, provider: t.provider as PayProvider, outTradeNo: t.outTradeNo, amountCents: Number(t.amountCents) }));
   } else lastProviderCall.delete(id);
   return payTxView(deps.sql, id);
 }
@@ -408,7 +419,7 @@ export async function sweepPaying(deps: Deps, now = new Date()): Promise<number>
   const a = payTerminalAdapter(deps.config.integrations);
   if (!a) return 0;
   const rows = await deps.sql<{ id: number; provider: PayProvider; outTradeNo: string; amountCents: number; createdAt: Date }[]>`
-    SELECT id, provider, out_trade_no, amount_cents, created_at FROM pay_transactions WHERE status = 'paying' ORDER BY id LIMIT 50`;
+    SELECT id, provider, out_trade_no, amount_cents, created_at FROM pay_transactions WHERE status = 'paying' AND provider IN ('wechat', 'alipay') ORDER BY id LIMIT 50`;
   // 支付方要求下单后更久才能撤的（通联 5 分钟），照长的那个
   const closeAfterMs = Math.max(PAYING_CLOSE_AFTER_MS, a.closeAfterMs ?? 0);
   let n = 0;
@@ -435,9 +446,10 @@ export async function sweepPaying(deps: Deps, now = new Date()): Promise<number>
  * 先去支付方查一次（已经付了的不撤，照到账处理），没付的去支付方撤单，撤成了记「已撤单」。撤不掉的照旧支付中，页面上继续等或查回。
  */
 export async function cancelPay(deps: Deps, id: number, actor: Actor): Promise<PayTxView> {
-  const [t] = await deps.sql<{ status: string; provider: PayProvider; outTradeNo: string; amountCents: number; staffId: number; createdAt: Date }[]>`
+  const [t] = await deps.sql<{ status: string; provider: PayProvider | 'bank_card'; outTradeNo: string; amountCents: number; staffId: number; createdAt: Date }[]>`
     SELECT status, provider, out_trade_no, amount_cents, staff_id, created_at FROM pay_transactions WHERE id = ${id}`;
   if (!t) throw notFound('扫码收款记录不存在');
+  if (t.provider === 'bank_card') throw conflict('POS_NO_CANCEL', 'POS 刷卡没有撤单：在 POS 上核实没刷成以后点「确认没收」');
   if (Number(t.staffId) !== actor.id && !can(actor, 'frontdesk.refund')) throw forbidden('不是你扫的这一笔，请值班经理处理');
   if (t.status !== 'paying') return payTxView(deps.sql, id);
   const a = payTerminalAdapter(deps.config.integrations);
@@ -729,7 +741,7 @@ export async function processRefunds(deps: Deps, ids: number[]): Promise<void> {
         amountCents: number;
         reason: string;
         outTradeNo: string;
-        provider: PayProvider;
+        provider: PayProvider | 'bank_card';
         totalCents: number;
         refundCents: number;
         providerTradeNo: string | null;
@@ -745,7 +757,9 @@ export async function processRefunds(deps: Deps, ids: number[]): Promise<void> {
     // 这一条把整笔都退掉、这笔交易上也没有别的退款
     const full = amountCents === totalCents && Number(r.refundCents) === amountCents;
     let result: RefundResult;
-    if (!a) result = { status: 'failed', error: '扫码收款现在没有配置，退不了：不要另给客人现金，请值班经理在商户后台退了以后登记「线下已退」' };
+    // POS 刷卡的不走接口退（TL15）：在 POS 上撤销 / 退货，再登记「线下已退」
+    if (r.provider === 'bank_card') result = { status: 'failed', error: 'POS 刷卡的钱要在 POS 上退（当天撤销、隔天退货）：退了以后点「线下已退」选银行卡登记，不要另给客人现金' };
+    else if (!a) result = { status: 'failed', error: '扫码收款现在没有配置，退不了：不要另给客人现金，请值班经理在商户后台退了以后登记「线下已退」' };
     else if (paidAt && (a.refundWaitMs?.({ paidAt, full }) ?? 0) > 0) continue;
     else {
       result = await withCallLog(
@@ -759,7 +773,18 @@ export async function processRefunds(deps: Deps, ids: number[]): Promise<void> {
           refId: id,
           request: { outTradeNo: r.outTradeNo, outRefundNo: r.outRefundNo, amountCents, ...(a.channel ? { via: a.channel } : {}) },
         },
-        () => a.refund({ provider: r.provider, outTradeNo: r.outTradeNo, providerTradeNo: r.providerTradeNo, outRefundNo: r.outRefundNo, amountCents, totalCents, reason: r.reason, paidAt, full }),
+        () =>
+          a.refund({
+            provider: r.provider as PayProvider,
+            outTradeNo: r.outTradeNo,
+            providerTradeNo: r.providerTradeNo,
+            outRefundNo: r.outRefundNo,
+            amountCents,
+            totalCents,
+            reason: r.reason,
+            paidAt,
+            full,
+          }),
         (x) => ({ status: x.status, providerRefundNo: x.providerRefundNo ?? null, error: x.error ?? null, ...x.info }),
       ).catch((): RefundResult => ({ status: 'pending' }));
     }

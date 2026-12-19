@@ -26,6 +26,7 @@ import { runWecomDailySensitive, runWecomWeekly } from './modules/wecom';
 import { runDailySensitiveNotice } from './modules/daily-sensitive-notice';
 import { WECOM_MAX_ATTEMPTS } from '@shared/wecom';
 import { sweepPaying, sweepRefunds } from './modules/pay-terminal';
+import { sweepPos } from './modules/pay-pos';
 import { runVoucherReconcile, sweepVerifying } from './modules/platform-verify';
 import { runAiSummaries } from './modules/ai';
 import { sweepOvertimeReminders } from './modules/frontdesk/overtime';
@@ -366,6 +367,11 @@ export async function runMinuteJobs(deps: { sql: Sql; config: AppConfig }, log: 
   await step('扫码收款的查询', '扫码收款的查询失败，下一分钟重试', async () => {
     const n = await sweepPaying({ sql, config }, now);
     if (n > 0) log.info(`扫码收款：${n} 笔支付中的出了结果`);
+  });
+  // POS 刷卡（通联云MIS，docs/ALLINPAY.md 第 7 节）：推出去 2 分钟还没结果的去云MIS 查；不自动作废（没配置时什么都不做）
+  await step('POS 推单的查询', 'POS 推单的查询失败，下一分钟重试', async () => {
+    const n = await sweepPos({ sql, config }, now);
+    if (n > 0) log.info(`POS 刷卡：${n} 笔支付中的出了结果`);
   });
   // 扫码收款的原路退款：停在「退款中」超过 1 分钟的再去支付方退一次（同一个退款编号）
   await step('扫码收款的原路退款重试', '扫码收款的原路退款重试失败，下一分钟再试', async () => {

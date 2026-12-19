@@ -562,6 +562,7 @@ function UnsettledPayDialog({ open, onClose, rows, canRefund, meId }: { open: bo
   const qc = useQueryClient();
   const toast = useToast();
   const [refunding, setRefunding] = useState<PayTxView | null>(null);
+  const [voiding, setVoiding] = useState<PayTxView | null>(null);
   const [offline, setOffline] = useState<number | null>(null);
   const [offlineMethod, setOfflineMethod] = useState<PayOfflineMethod | null>(null);
   const [drawer, setDrawer] = useState<number | null>(null);
@@ -593,7 +594,7 @@ function UnsettledPayDialog({ open, onClose, rows, canRefund, meId }: { open: bo
   };
   return (
     <>
-      <Dialog open={open && !refunding && offline === null} onClose={onClose} title="扫码收款待处理" width="max-w-2xl">
+      <Dialog open={open && !refunding && !voiding && offline === null} onClose={onClose} title="扫码收款待处理" width="max-w-2xl">
         <ul className="divide-y divide-line/70 rounded-lg border border-line text-[13px]" data-testid="unsettled-pay-list">
           {rows.map((t) => (
             <li key={t.id} className="space-y-1 px-3 py-2">
@@ -615,8 +616,18 @@ function UnsettledPayDialog({ open, onClose, rows, canRefund, meId }: { open: bo
                 </span>
                 <span className="flex-1" />
                 {t.status === 'paying' && (
-                  <Button size="sm" variant="ghost" onClick={() => void act(() => api.get(`/api/pay/terminal/${t.id}`), '已去支付方查过')}>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => void act(() => (t.provider === 'bank_card' ? api.post(`/api/pay/pos/${t.id}/query`, {}) : api.get(`/api/pay/terminal/${t.id}`)), '已去支付方查过')}
+                  >
                     查结果
+                  </Button>
+                )}
+                {/* POS 推单没结果的（docs/ALLINPAY.md 第 7 节）：在 POS 上核实没刷成以后确认没收 */}
+                {t.status === 'paying' && t.provider === 'bank_card' && (canRefund || t.staffId === meId) && (
+                  <Button size="sm" variant="secondary" onClick={() => setVoiding(t)} data-testid={`pay-pos-void-${t.id}`}>
+                    确认没收
                   </Button>
                 )}
                 {canRefundScan(t, meId, canRefund) && t.status === 'paid' && !t.consumed && t.refundCents < t.amountCents && (
@@ -665,7 +676,11 @@ function UnsettledPayDialog({ open, onClose, rows, canRefund, meId }: { open: bo
         open={!!refunding}
         onClose={() => setRefunding(null)}
         title={refunding ? `原路退回 ${formatYuan(refunding.amountCents - refunding.refundCents)}` : ''}
-        description="钱退回客人的微信 / 支付宝；退了以后这一笔不能再入账。"
+        description={
+          refunding?.provider === 'bank_card'
+            ? 'POS 刷卡的钱要在 POS 上退（当天撤销、隔天退货）：确认以后这一笔不能再入账、记成待线下退，在 POS 上退完点「线下已退」选银行卡登记。'
+            : '钱退回客人的微信 / 支付宝；退了以后这一笔不能再入账。'
+        }
         confirmLabel="原路退回"
         testId="pay-refund"
         onConfirm={(reason) => {
@@ -674,6 +689,18 @@ function UnsettledPayDialog({ open, onClose, rows, canRefund, meId }: { open: bo
             setKey(uuid());
             setRefunding(null);
           });
+        }}
+      />
+      <ReasonDialog
+        open={!!voiding}
+        onClose={() => setVoiding(null)}
+        title={voiding ? `确认 POS 上没收到 ${formatYuan(voiding.amountCents)}` : ''}
+        description="先在 POS 上看交易记录、问客人有没有扣款短信，确实没刷成再确认。确认之前会再去 POS 查一次，查到刷成了的照到账记。"
+        confirmLabel="确认没收"
+        testId="pay-pos-void"
+        onConfirm={(reason) => {
+          const t = voiding!;
+          void act(() => api.post(`/api/pay/pos/${t.id}/void`, { reason }), '已处理').then(() => setVoiding(null));
         }}
       />
       <ReasonDialog

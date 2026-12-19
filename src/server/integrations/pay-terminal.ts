@@ -10,6 +10,7 @@
 // 支付方单号：模拟的是 MOCK 加本店单号。
 
 import { createAllinpayTerminal } from './allinpay';
+import { createAllinpayMis, mockPosTerminal, type PosTerminalAdapter } from './allinpay-mis';
 import { modeOf, type IntegrationsConfig } from './config';
 
 export type PayProvider = 'wechat' | 'alipay';
@@ -116,6 +117,20 @@ export function payTerminalAdapter(cfg: IntegrationsConfig): PayTerminal | null 
   if (!a) {
     a = createAllinpayTerminal(cfg.allinpay);
     liveTerminals.set(cfg.allinpay, a);
+  }
+  return a;
+}
+
+const livePos = new WeakMap<object, PosTerminalAdapter>();
+
+/** 现在能用的推单到 POS（通联云MIS，docs/ALLINPAY.md 第 7 节）：模拟的，或配好了云MIS 的；没配是空 */
+export function posTerminalAdapter(cfg: IntegrationsConfig): PosTerminalAdapter | null {
+  if (cfg.mock) return mockPosTerminal;
+  if (!cfg.allinpayMis) return null;
+  let a = livePos.get(cfg.allinpayMis);
+  if (!a) {
+    a = createAllinpayMis(cfg.allinpayMis);
+    livePos.set(cfg.allinpayMis, a);
   }
   return a;
 }
