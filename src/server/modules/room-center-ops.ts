@@ -253,6 +253,20 @@ export async function sellerOf(db: Db, no: string, ctx: Pick<OpContext, 'actor'>
   return no.trim() ? findSeller(db, no) : { no: ctx.actor.username, name: ctx.actor.displayName };
 }
 
+/**
+ * 房内加项目 / 加钟独立指定出单员（店主 2026-12-19，迁移 1026）：填了工号就校验并写入 bill_line_sellers（只追加），
+ * 留空不写，康美出单统计查询时自动继承所属登记单首单开单员。与技师侧「提成人 / 扩钟人」（room_credit_marks）完全分离。
+ */
+export async function recordBillLineSellerTx(tx: Tx, a: { billLineId: number; sellerNo?: string; actorId: number; at: Date }): Promise<RoomSellerLookup | null> {
+  const key = a.sellerNo?.trim() ?? '';
+  if (!key) return null;
+  const seller = await findSeller(tx, key);
+  await tx`
+    INSERT INTO bill_line_sellers (bill_line_id, seller_no, seller_name, created_by, created_at)
+    VALUES (${a.billLineId}, ${seller.no}, ${seller.name}, ${a.actorId}, ${a.at})`;
+  return seller;
+}
+
 // ───────────────────────── 登记 ─────────────────────────
 
 export const RegisterInput = z
@@ -722,6 +736,8 @@ export const RoomExtendInput = z.object({
   expectedTotal: positiveCents('本次合计'),
   /** 续钟时改「客人是否过夜」（不带不改；PC25） */
   overnight: z.boolean().optional(),
+  /** 店主 2026-12-19：加钟时独立指定的出单员工号（选填，留空默认继承首单开单员）；不带时与升级前请求摘要一致 */
+  sellerNo: z.string('出单员的工号不正确').trim().max(MAX_SELLER_NO, `工号最多 ${MAX_SELLER_NO} 位`).optional(),
 });
 
 /** 续钟：就是钟房的加钟（按这张钟单的项目与档次加收、钟数与计划时长累加），多记一条房间事件 */
@@ -766,6 +782,7 @@ export async function extendRoom(deps: Deps, spaceId: number, raw: unknown, ctx:
     const posted = await postChargesTx(tx, deps, ext.visitId, parse(PostInput, { clientKey: key, lines: [line], expectedTotal: input.expectedTotal }), { key, requestHash, backfill: null }, ctx, {
       session: { extendId: input.sessionId },
     });
+    const customSeller = posted.lines[0] ? await recordBillLineSellerTx(tx, { billLineId: posted.lines[0].lineId, sellerNo: input.sellerNo, actorId: ctx.actor.id, at }) : null;
     if (input.overnight !== undefined && guest.registration) await tx`UPDATE room_registrations SET overnight = ${input.overnight} WHERE id = ${guest.registration.id}`;
     await bumpRoomVersion(tx, [spaceId], ctx.actor.id, at);
     const detail = {
@@ -778,6 +795,7 @@ export async function extendRoom(deps: Deps, spaceId: number, raw: unknown, ctx:
       ...(input.extendMode ? { extendMode: input.extendMode } : {}),
       amount: posted.total,
       sessionNo: s.sessionNo,
+      ...(customSeller ? { seller: `${customSeller.no} ${customSeller.name}` } : {}),
       ...(input.overnight !== undefined ? { overnight: input.overnight } : {}),
     };
     await logRoomEvent(tx, { spaceId, kind: 'extend', registrationId: guest.registration ? Number(guest.registration.id) : null, detail, staffId: ctx.actor.id, at });

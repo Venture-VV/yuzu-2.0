@@ -1,0 +1,416 @@
+// 康美部员工出单统计 · 个人出单明细抽屉与三类表格导出弹窗（店主 2026-12-19 确认方案）
+
+import { useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Download, X } from 'lucide-react';
+import { formatRateBp, KANGMEI_LINE_SOURCE_LABELS, type ComputedKangmeiLine, type KangmeiLineSource, type KangmeiStaffDetailResult, type KangmeiStaffSummaryRow } from '@shared/kangmei-sales';
+import { formatYuan } from '@shared/money';
+import { api } from '../../lib/api';
+import { cn, downloadUrl, formatDateTime } from '../../lib/utils';
+import { DataTable, type DataColumn } from '../../components/DataTable';
+import { LoadFailed } from '../../components/LoadFailed';
+import { Money } from '../../components/Money';
+import { Dialog, Sheet } from '../../components/Overlay';
+import { Badge, Button, IconButton, Skeleton } from '../../components/ui';
+
+export interface KangmeiQueryFilters {
+  from: string;
+  to: string;
+  category?: string;
+  itemIds?: string;
+  minPrice?: number;
+  maxPrice?: number;
+  source?: KangmeiLineSource;
+  simulateVersionId?: number;
+}
+
+export function buildKangmeiQueryParams(f: KangmeiQueryFilters, extra?: Record<string, string | undefined>): string {
+  const sp = new URLSearchParams({ from: f.from, to: f.to });
+  if (f.category) sp.set('category', f.category);
+  if (f.itemIds) sp.set('itemIds', f.itemIds);
+  if (f.minPrice !== undefined) sp.set('minPrice', String(f.minPrice));
+  if (f.maxPrice !== undefined) sp.set('maxPrice', String(f.maxPrice));
+  if (f.source) sp.set('source', f.source);
+  if (f.simulateVersionId !== undefined) sp.set('simulateVersionId', String(f.simulateVersionId));
+  if (extra) {
+    for (const [k, v] of Object.entries(extra)) if (v) sp.set(k, v);
+  }
+  return sp.toString();
+}
+
+type LineFilterKind = 'all' | 'designated' | 'price' | 'void' | 'unsettled';
+
+function sourceTone(source: KangmeiLineSource, settled: boolean, sign: 1 | -1): 'pine' | 'lake' | 'yuzu' | 'clay' | 'neutral' {
+  if (sign === -1) return 'clay';
+  if (!settled) return 'lake';
+  if (source === 'add_override' || source === 'extend_override') return 'yuzu';
+  if (source === 'arrange') return 'lake';
+  return 'pine';
+}
+
+export function KangmeiStaffDetailSheet({ staff, filters, onClose }: { staff: KangmeiStaffSummaryRow | null; filters: KangmeiQueryFilters; onClose: () => void }) {
+  const [tab, setTab] = useState<LineFilterKind>('all');
+  const qs = buildKangmeiQueryParams(filters);
+  const q = useQuery({
+    queryKey: ['kangmei-sales', 'staff-lines', staff?.sellerKey ?? '', qs],
+    queryFn: () => api.get<KangmeiStaffDetailResult>(`/api/kangmei/sales/staff/${encodeURIComponent(staff!.sellerKey)}/lines?${qs}`),
+    enabled: !!staff,
+  });
+
+  const lines = q.data?.lines ?? [];
+  const counts = useMemo(() => {
+    let designated = 0;
+    let price = 0;
+    let voided = 0;
+    let unsettled = 0;
+    for (const l of lines) {
+      if (!l.settled) unsettled += 1;
+      else if (l.sign === -1) voided += 1;
+      else if (l.baseMatch === 'item' || l.baseMatch === 'category') designated += 1;
+      else price += 1;
+    }
+    return { all: lines.length, designated, price, void: voided, unsettled };
+  }, [lines]);
+
+  const shown = useMemo(() => {
+    if (tab === 'all') return lines;
+    if (tab === 'unsettled') return lines.filter((l) => !l.settled);
+    if (tab === 'void') return lines.filter((l) => l.settled && l.sign === -1);
+    if (tab === 'designated') return lines.filter((l) => l.settled && l.sign === 1 && (l.baseMatch === 'item' || l.baseMatch === 'category'));
+    return lines.filter((l) => l.settled && l.sign === 1 && l.baseMatch !== 'item' && l.baseMatch !== 'category');
+  }, [lines, tab]);
+
+  const columns: DataColumn<ComputedKangmeiLine>[] = useMemo(
+    () => [
+      {
+        key: 'time',
+        header: '时间 / 房与手牌',
+        className: 'whitespace-nowrap',
+        cell: (l) => (
+          <div>
+            <div className="num text-[12.5px] font-semibold text-ink">{formatDateTime(l.checkoutAt)}</div>
+            <div className="text-[12px] text-ink-3">
+              {l.roomLabel ? `${l.roomLabel} · ` : ''}手牌 {l.tagCode}
+            </div>
+          </div>
+        ),
+      },
+      {
+        key: 'item',
+        header: '出单项目',
+        cell: (l) => (
+          <div>
+            <div className={cn('font-semibold', l.sign === -1 ? 'text-clay' : 'text-ink')}>
+              {l.itemName}
+              {l.sign === -1 ? '（反结账冲回）' : ''}
+            </div>
+            <div className="text-[12px] text-ink-3">{l.category}</div>
+          </div>
+        ),
+      },
+      {
+        key: 'amount',
+        header: '单价 / 金额',
+        numeric: true,
+        cell: (l) => (
+          <div>
+            <div className="num text-[12.5px]">
+              {formatYuan(l.unitPrice)} × {l.sign * l.quantity}
+            </div>
+            <div className="num text-[12px] text-ink-3">{formatYuan(l.baseAmount)}</div>
+          </div>
+        ),
+      },
+      {
+        key: 'source',
+        header: '归属来源',
+        className: 'whitespace-nowrap',
+        cell: (l) => (
+          <div className="flex flex-col items-start gap-1">
+            <Badge tone={sourceTone(l.source, l.settled, l.sign)}>{l.sign === -1 ? '反结账冲回' : KANGMEI_LINE_SOURCE_LABELS[l.source]}</Badge>
+            <span className={cn('text-[12px]', !l.settled ? 'text-lake' : 'text-ink-3')}>{!l.settled ? '在店待结账' : l.sign === -1 ? '已冲回' : '已结账'}</span>
+          </div>
+        ),
+      },
+      {
+        key: 'formula',
+        header: '命中规则与计算式',
+        cell: (l) => (
+          <div className={cn('rounded-md border px-2.5 py-1.5 text-[12px] leading-relaxed', l.sign === -1 ? 'border-clay/30 bg-clay-soft/40 text-clay' : 'border-line bg-paper text-ink-2')}>
+            {l.formula}
+          </div>
+        ),
+      },
+      {
+        key: 'commission',
+        header: '提成金额',
+        numeric: true,
+        cell: (l) => (
+          <div>
+            <Money cents={l.totalCommission} className={cn('font-bold', !l.settled ? 'text-lake' : l.sign === -1 ? 'text-clay' : 'text-pine')} />
+            <div className="num text-[12px] text-ink-3">{formatRateBp(l.effectiveRateBp)}</div>
+          </div>
+        ),
+      },
+    ],
+    [],
+  );
+
+  const info = q.data?.staff ?? staff;
+
+  return (
+    <Sheet open={!!staff} onClose={onClose} label={info ? `${info.name}个人出单明细` : '员工出单明细'} width="w-[min(960px,100vw)]">
+      {info && (
+        <>
+          <header className="flex items-start justify-between gap-4 border-b border-line bg-paper px-6 py-4">
+            <div className="min-w-0">
+              <h2 className="text-[17px] font-bold text-ink">
+                {info.name}（{info.sellerNo}）· 个人出单明细
+              </h2>
+              <p className="mt-0.5 text-[12.5px] text-ink-3">
+                {filters.from} 至 {filters.to} · {info.title}
+                {info.tierLabel ? ` · 命中阶梯 ${info.tierLabel}${info.tierRateBp > 0 ? `（+${formatRateBp(info.tierRateBp)}）` : ''}` : ''}
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<Download className="size-4" />}
+                onClick={() => downloadUrl(`/api/kangmei/sales/export.csv?${buildKangmeiQueryParams(filters, { kind: 'lines', sellers: info.sellerKey })}`)}
+                data-testid="kangmei-staff-export-lines"
+              >
+                导出该员工明细
+              </Button>
+              <IconButton label="关闭" onClick={onClose}>
+                <X className="size-[18px]" />
+              </IconButton>
+            </div>
+          </header>
+
+          <div className="grid grid-cols-2 gap-3 border-b border-pine-soft bg-pine-tint px-6 py-3.5 sm:grid-cols-4">
+            <div>
+              <p className="text-[12px] text-ink-3">有效出单项目数（已结账）</p>
+              <p className="num mt-0.5 text-[18px] font-bold text-ink">
+                {info.orderCount} 单 <span className="text-[12.5px] font-medium text-ink-3">（指定项 {info.designatedCount}）</span>
+              </p>
+            </div>
+            <div>
+              <p className="text-[12px] text-ink-3">出单项目总额</p>
+              <p className="mt-0.5 text-[18px] font-bold text-ink">
+                <Money cents={info.amount} />
+              </p>
+            </div>
+            <div>
+              <p className="text-[12px] text-ink-3">应发提成（正式发薪）</p>
+              <p className="mt-0.5 text-[18px] font-bold text-pine">
+                <Money cents={info.totalCommission} />
+              </p>
+            </div>
+            <div>
+              <p className="text-[12px] text-ink-3">在店待结账（预计）</p>
+              <p className="num mt-0.5 text-[18px] font-bold text-lake">
+                +{formatYuan(info.unsettled.totalCommission)} <span className="text-[12.5px] font-medium">（{info.unsettled.orderCount} 单）</span>
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-card px-6 py-2.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  ['all', `全部 ${counts.all}`],
+                  ['designated', `指定项 (${counts.designated})`],
+                  ['price', `价格档 (${counts.price})`],
+                  ['void', `反结账冲回 (${counts.void})`],
+                  ['unsettled', `在店待结 (${counts.unsettled})`],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setTab(key)}
+                  className={cn('tap relative rounded-full px-3 py-1 text-[12px] font-semibold transition-colors', tab === key ? 'bg-pine text-paper' : 'bg-paper-2 text-ink-2 hover:bg-paper-3')}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <span className="text-[12px] text-ink-3">按时间倒序 · 每一笔可追溯规则版本</span>
+          </div>
+
+          <div className="scroll-thin flex-1 overflow-y-auto bg-card p-5">
+            {q.isPending ? (
+              <Skeleton className="h-56" />
+            ) : q.isError ? (
+              <LoadFailed title="员工出单明细没取回来" onRetry={() => void q.refetch()} retrying={q.isFetching} />
+            ) : (
+              <DataTable
+                columns={columns}
+                rows={shown}
+                rowKey={(l, idx) => `${l.settled ? 's' : 'u'}-${l.checkoutId ?? 0}-${l.lineId}-${l.sign}-${idx}`}
+                rowClassName={(l) => (!l.settled ? 'bg-lake-soft/25' : l.sign === -1 ? 'bg-clay-soft/25' : undefined)}
+                empty="该筛选条件下暂无出单明细"
+                tableClassName="min-w-[780px]"
+                testId="kangmei-staff-lines-table"
+              />
+            )}
+          </div>
+
+          <footer className="flex items-center justify-between border-t border-line bg-paper px-6 py-3 text-[12.5px] text-ink-3">
+            <span>
+              显示 {shown.length} 条 · 已结账 {info.orderCount} 单，在店待结 {info.unsettled.orderCount} 单
+            </span>
+            <span className="font-bold text-ink">
+              正式口径小计：
+              <Money cents={info.totalCommission} className="text-pine" />
+            </span>
+          </footer>
+        </>
+      )}
+    </Sheet>
+  );
+}
+
+const EXPORT_KINDS = [
+  {
+    key: 'summary' as const,
+    title: '员工提成汇总表',
+    badge: '财务发薪推荐',
+    desc: '每人一行，含有效出单数、总额、命中阶梯、基础提成、阶梯加成、应发合计，末尾附合计行与待结预计列',
+    cols: ['岗位', '工号', '姓名', '有效出单数', '出单总额(元)', '指定项金额', '价格档金额', '命中阶梯', '基础提成(元)', '阶梯加成(元)', '应发提成合计', '待结出单数', '待结预计提成'],
+  },
+  {
+    key: 'lines' as const,
+    title: '逐笔出单核对明细表',
+    badge: null,
+    desc: '逐单导出营业日、结账单号、手牌、房号、项目、归属来源、规则版本与计算公式，供负责人核对留档',
+    cols: ['营业日', '时间', '结账单号', '手牌号', '房号', '工号', '员工姓名', '项目名称', '项目分类', '单价(元)', '数量', '计提金额', '归属来源', '提成比例', '提成金额', '状态', '计算公式'],
+  },
+  {
+    key: 'items' as const,
+    title: '项目维度出单分析表',
+    badge: null,
+    desc: '按项目汇总有效出单数、出单总额、提成支出总额与综合提成率，用于复盘项目结构与激励成本',
+    cols: ['项目分类', '项目名称', '有效出单数', '出单总额(元)', '提成支出总额', '综合提成率', '在店待结单数', '待结预计提成'],
+  },
+];
+
+export function KangmeiExportDialog({
+  open,
+  defaultKind,
+  filters,
+  pickedKeys,
+  totalStaffCount,
+  onClose,
+}: {
+  open: boolean;
+  defaultKind: 'summary' | 'lines' | 'items';
+  filters: KangmeiQueryFilters;
+  pickedKeys: readonly string[];
+  totalStaffCount: number;
+  onClose: () => void;
+}) {
+  const [kind, setKind] = useState<'summary' | 'lines' | 'items'>(defaultKind);
+  const [onlyPicked, setOnlyPicked] = useState(pickedKeys.length > 0);
+  const currentMeta = EXPORT_KINDS.find((k) => k.key === kind) ?? EXPORT_KINDS[0]!;
+  const effectivePicked = kind !== 'items' && onlyPicked && pickedKeys.length > 0;
+
+  const doExport = () => {
+    const qs = buildKangmeiQueryParams(filters, {
+      kind,
+      sellers: effectivePicked ? pickedKeys.join(',') : undefined,
+    });
+    downloadUrl(`/api/kangmei/sales/export.csv?${qs}`);
+    onClose();
+  };
+
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="导出康美出单数据表格"
+      description="导出为 UTF-8 BOM CSV 格式，Excel 直接打开不乱码，每次导出自动记入操作审计。"
+      width="max-w-xl"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            取消
+          </Button>
+          <Button variant="primary" icon={<Download className="size-4" />} onClick={doExport} data-testid="kangmei-export-confirm">
+            立即导出 CSV 表格
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <div className="space-y-2">
+          <p className="text-[13px] font-bold text-ink-2">1. 选择导出报表类型</p>
+          {EXPORT_KINDS.map((opt) => (
+            <button
+              key={opt.key}
+              type="button"
+              onClick={() => setKind(opt.key)}
+              className={cn(
+                'flex w-full items-start gap-3 rounded-xl border p-3 text-left transition-colors',
+                kind === opt.key ? 'border-pine bg-pine-tint' : 'border-line bg-paper hover:border-line-strong',
+              )}
+              data-testid={`kangmei-export-kind-${opt.key}`}
+            >
+              <span
+                className={cn('mt-0.5 size-4 shrink-0 rounded-full border-2', kind === opt.key ? 'border-pine bg-pine shadow-[inset_0_0_0_3px_var(--color-card)]' : 'border-line-strong bg-card')}
+              />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2 text-[13.5px] font-bold text-ink">
+                  {opt.title}
+                  {opt.badge && <Badge tone="pine">{opt.badge}</Badge>}
+                </div>
+                <p className="mt-0.5 text-[12px] text-ink-3">{opt.desc}</p>
+              </div>
+            </button>
+          ))}
+        </div>
+
+        {kind !== 'items' && (
+          <div className="space-y-2">
+            <p className="text-[13px] font-bold text-ink-2">2. 导出范围（仅康美部）</p>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={pickedKeys.length === 0}
+                onClick={() => setOnlyPicked(true)}
+                className={cn(
+                  'rounded-lg border px-3 py-2 text-left text-[12.5px] font-semibold',
+                  effectivePicked ? 'border-pine bg-pine-tint text-pine' : 'border-line bg-paper text-ink-2 disabled:opacity-50',
+                )}
+              >
+                仅勾选的 {pickedKeys.length} 位员工
+              </button>
+              <button
+                type="button"
+                onClick={() => setOnlyPicked(false)}
+                className={cn('rounded-lg border px-3 py-2 text-left text-[12.5px] font-semibold', !effectivePicked ? 'border-pine bg-pine-tint text-pine' : 'border-line bg-paper text-ink-2')}
+              >
+                当前全部 {totalStaffCount} 位员工
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="rounded-xl border border-line bg-paper p-3">
+          <p className="text-[12.5px] font-bold text-ink-2">导出列预览（{currentMeta.cols.length} 列 · 按项目数计，不含钟数列）</p>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {currentMeta.cols.map((col) => (
+              <span key={col} className="rounded-md border border-line bg-card px-2 py-0.5 text-[12px] text-ink-2">
+                {col}
+              </span>
+            ))}
+          </div>
+          <p className="mt-2 text-[12px] text-ink-3">
+            统计时段：{filters.from} 至 {filters.to} · 仅具备「康美出单统计」岗位权限的管理层可导出。
+          </p>
+        </div>
+      </div>
+    </Dialog>
+  );
+}

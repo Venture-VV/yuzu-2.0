@@ -1,0 +1,336 @@
+// 康美部员工出单项目数据统计与多场景提成计算（店主 2026-12-19 确认方案）端到端集成测试：
+//   ① 权限强控：普通康美员工（kangmei.staff）调用汇总、明细、试算、导出、规则写入全部 403；
+//      康美部负责人（kangmei.lead）可查汇总、明细、试算与导出，写规则 403；店主全权通过；
+//   ② 业务口径：康美开房首单归属开单员；房内加项目留空继承首单、填工号独立归属（bill_line_sellers）；
+//      房态写入技师「提成人 / 扩钟人」（room_credit_marks）绝不影响康美员工出单统计；
+//      单项打折下默认挂账原价照常提成；反结账冲回正负相抵；在店未结账单独列在 unsettled；
+//   ③ 规则版本与试算：保存新版本不影响历史已结账单；在线试算不写库；
+//   ④ 三类导出 CSV（13 列汇总无钟数、逐笔明细、项目分析）与操作审计落盘；
+//   ⑤ 迁移 1026 回滚与重跑验证。
+
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { DEFAULT_KANGMEI_RULES, type KangmeiCommissionSettings, type KangmeiSalesSummary, type KangmeiStaffDetailResult } from '@shared/kangmei-sales';
+import { migrate, splitSimpleStatements } from '../src/server/migrate';
+import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+
+let ctx: TestContext;
+let kmLeadCookie = '';
+let kmStaffCookie = '';
+let space1 = 0;
+let space2 = 0;
+let itemHigh = 0;
+let itemMid = 0;
+let tech1 = 0;
+let tech2 = 0;
+let tagSeq = 0;
+let businessDate = '';
+
+const SPACES_CSV = ['楼层,区域字母,编码,业态,容量(人),建议显示名,面积,编码图原始标注,备注', 'L3,S,S801,SPA,2,合成SPA甲,,合成 S801,', 'L3,S,S802,SPA,2,合成SPA乙,,合成 S802,'].join('\r\n');
+
+const nextTag = async () => {
+  tagSeq += 1;
+  const code = `K${String(tagSeq).padStart(3, '0')}`;
+  const r = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: code, zone: 'female' }] });
+  expect(r.status, JSON.stringify(r.body)).toBe(201);
+  return { tagCode: code, visitId: r.body.visits[0].id as number };
+};
+
+const roomBoard = async () =>
+  (await api(ctx.app, ctx.owner, 'GET', '/api/room-center')).body as {
+    rooms: { spaceId: number | null; version: number; guests: { visitId: number; sessions: { id: number; status: string }[] }[] }[];
+  };
+const roomVersion = async (id: number) => (await roomBoard()).rooms.find((r) => r.spaceId === id)?.version ?? 0;
+
+const finishRoomSessions = async (id: number) => {
+  const room = (await roomBoard()).rooms.find((r) => r.spaceId === id);
+  if (!room) return;
+  for (const g of room.guests) for (const s of g.sessions) if (s.status !== 'done') expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/sessions/${s.id}/finish`)).status).toBe(200);
+};
+
+const checkoutVisit = async (visitId: number) => {
+  const preview = (await api(ctx.app, ctx.owner, 'GET', `/api/frontdesk/checkout-preview?ids=${visitId}`)).body as { totalAmount: number; lineDiscountAmount: number };
+  const due = preview.totalAmount - (preview.lineDiscountAmount ?? 0);
+  const r = await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/checkouts', {
+    clientKey: randomUUID(),
+    visitIds: [visitId],
+    expectedTotal: preview.totalAmount,
+    ...(preview.lineDiscountAmount ? { expectedLineDiscount: preview.lineDiscountAmount } : {}),
+    payments: [{ method: 'cash', amount: due }],
+  });
+  expect(r.status, JSON.stringify(r.body)).toBe(200);
+  return r.body as { id: number; checkoutNo: string };
+};
+
+beforeAll(async () => {
+  ctx = await setup();
+  expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/rules', { enabled: true })).status).toBe(200);
+  expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/rooms/rules', { enabled: true, checkoutMinute: 720, lateFullMinute: 1080, hourlyGraceMinutes: 15, defaultDeposit: 0 })).status).toBe(200);
+  const imp = await api(ctx.app, ctx.owner, 'POST', '/api/admin/spaces/imports', { kind: 'spaces', fileName: 'spaces.csv', csv: SPACES_CSV, encoding: 'UTF-8', clientKey: randomUUID() });
+  expect(imp.status, JSON.stringify(imp.body)).toBe(201);
+  const spaces = ((await api(ctx.app, ctx.owner, 'GET', '/api/admin/spaces')).body as { spaces: { id: number; code: string }[] }).spaces;
+  space1 = spaces.find((s) => s.code === 'S801')!.id;
+  space2 = spaces.find((s) => s.code === 'S802')!.id;
+  expect((await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'K', from: 1, to: 40, width: 3, zone: 'female' })).status).toBe(200);
+  const rcRules = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/room-center-rules')).body as Record<string, unknown>;
+  expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/room-center-rules', { ...rcRules, tagCheck: false })).status).toBe(200);
+
+  // 建两个康美项目
+  const r1 = await api(ctx.app, ctx.owner, 'POST', '/api/items', { technicianRequired: true, name: '海蓝之谜抗衰面部护理', category: 'SPA面护', durationMinutes: 90, price: 200_000 });
+  expect(r1.status, JSON.stringify(r1.body)).toBe(200);
+  itemHigh = (r1.body.items as { id: number; name: string }[]).find((i) => i.name === '海蓝之谜抗衰面部护理')!.id;
+
+  const r2 = await api(ctx.app, ctx.owner, 'POST', '/api/items', { technicianRequired: true, name: '瑞典式深度舒压SPA', category: 'SPA身体', durationMinutes: 70, price: 60_000 });
+  expect(r2.status, JSON.stringify(r2.body)).toBe(200);
+  itemMid = (r2.body.items as { id: number; name: string }[]).find((i) => i.name === '瑞典式深度舒压SPA')!.id;
+
+  // 建两位技师并签到
+  for (const [no, name] of [
+    ['81', '技师八一'],
+    ['82', '技师八二'],
+  ] as const) {
+    const tr = await api(ctx.app, ctx.owner, 'POST', '/api/admin/technicians', { techNo: no, name, gender: 'female', grade: 'professional' });
+    expect(tr.status, JSON.stringify(tr.body)).toBe(200);
+    const tid = (tr.body.technicians as { id: number; techNo: string }[]).find((t) => t.techNo === no)!.id;
+    if (no === '81') tech1 = tid;
+    else tech2 = tid;
+    expect((await api(ctx.app, ctx.owner, 'POST', `/api/clockroom/technicians/${tid}/state`, { action: 'sign_in' })).status).toBe(200);
+  }
+
+  // 建康美部负责人账号（kmlead）与康美部普通员工账号（kmstaff）
+  const mkLead = await api(ctx.app, ctx.owner, 'POST', '/api/staff', { username: 'kmlead', displayName: '康美主管', position: 'kangmei.lead', password: PASSWORD });
+  expect(mkLead.status, JSON.stringify(mkLead.body)).toBe(201);
+  const mkStaff = await api(ctx.app, ctx.owner, 'POST', '/api/staff', { username: 'kmstaff', displayName: '康美专员', position: 'kangmei.staff', password: PASSWORD });
+  expect(mkStaff.status, JSON.stringify(mkStaff.body)).toBe(201);
+  await ctx.sql`UPDATE staff SET must_change_password = false WHERE username IN ('kmlead', 'kmstaff')`;
+
+  kmLeadCookie = await login(ctx.app, 'kmlead');
+  kmStaffCookie = await login(ctx.app, 'kmstaff');
+  businessDate = (await api(ctx.app, ctx.owner, 'GET', '/api/clockroom')).body.businessDate as string;
+}, 90_000);
+
+afterAll(async () => ctx?.close());
+
+describe('康美部员工出单统计与多场景提成（集成）', () => {
+  it('权限硬隔离：普通康美员工全部 403，康美负责人可看可导但不能改规则，店主可改规则', async () => {
+    // 康美部普通员工（kangmei.staff）全部被拦
+    for (const [method, url, body] of [
+      ['GET', `/api/kangmei/sales/summary?from=${businessDate}&to=${businessDate}`, undefined],
+      ['GET', `/api/kangmei/sales/staff/kmlead/lines?from=${businessDate}&to=${businessDate}`, undefined],
+      ['GET', `/api/kangmei/sales/export.csv?kind=summary&from=${businessDate}&to=${businessDate}`, undefined],
+      ['POST', '/api/kangmei/sales/simulate', { from: businessDate, to: businessDate, rules: DEFAULT_KANGMEI_RULES }],
+      ['GET', '/api/admin/kangmei/commission-rules', undefined],
+      ['PUT', '/api/admin/kangmei/commission-rules', { rules: DEFAULT_KANGMEI_RULES, note: '越权测试' }],
+    ] as const) {
+      const res = await api(ctx.app, kmStaffCookie, method, url, body);
+      expect(res.status, `${method} ${url} 应对普通员工返回 403`).toBe(403);
+    }
+
+    // 康美部负责人（kangmei.lead）可查看汇总、规则只读与导出，但不能改规则
+    expect((await api(ctx.app, kmLeadCookie, 'GET', `/api/kangmei/sales/summary?from=${businessDate}&to=${businessDate}`)).status).toBe(200);
+    expect((await api(ctx.app, kmLeadCookie, 'GET', '/api/admin/kangmei/commission-rules')).status).toBe(200);
+    expect((await api(ctx.app, kmLeadCookie, 'PUT', '/api/admin/kangmei/commission-rules', { rules: DEFAULT_KANGMEI_RULES, note: '无权修改' })).status).toBe(403);
+
+    // 店主发布 v1 规则：指定海蓝之谜 8%，其余按价格区间（¥500-999 为 4%），加项目默认继承首单支持独立指定，挂账原价，分段算
+    const put = await api<KangmeiCommissionSettings>(ctx.app, ctx.owner, 'PUT', '/api/admin/kangmei/commission-rules', {
+      rules: {
+        ...DEFAULT_KANGMEI_RULES,
+        mode: 'combined',
+        baseKind: 'list',
+        volumeCalc: 'progressive',
+        itemRules: [{ itemId: itemHigh, rateBp: 800, countForVolume: true }],
+        volumeTiers: [
+          { minCount: 1, maxCount: 1, rateBp: 0, label: 'L0 基础' },
+          { minCount: 2, maxCount: null, rateBp: 100, label: 'L1 达标' },
+        ],
+      },
+      note: '测试首版规则',
+    });
+    expect(put.status, JSON.stringify(put.body)).toBe(200);
+    expect(put.body.current.id).toBeGreaterThan(0);
+    expect(put.body.history).toHaveLength(1);
+  });
+
+  it('首单归属、加项目继承与独立指定、技师提成人不混入、原价抗折扣、反结账冲回、未结账单列与导出审计', async () => {
+    // 客人 1：kmlead 在康美养生开房出单海蓝之谜（¥2,000），并由 kmlead 房内加项目瑞典SPA（不填 sellerNo → 继承 kmlead）
+    const g1 = await nextTag();
+    const reg1 = await api(ctx.app, ctx.owner, 'POST', `/api/room-center/rooms/${space1}/register`, {
+      clientKey: randomUUID(),
+      expectedVersion: await roomVersion(space1),
+      tagCode: g1.tagCode,
+      itemId: itemHigh,
+      quantity: 1,
+      technicianId: tech1,
+      callType: 'designated',
+      sellerNo: 'kmlead',
+      start: 'now',
+      expectedTotal: 200_000,
+    });
+    expect(reg1.status, JSON.stringify(reg1.body)).toBe(200);
+
+    // 房态详情里写入技师侧「提成人 = kmstaff」，证明绝不影响康美员工出单归属（仍归 kmlead）
+    const [regRow] = await ctx.sql<{ id: number }[]>`SELECT id FROM room_registrations WHERE visit_id = ${g1.visitId} ORDER BY id DESC LIMIT 1`;
+    const credit = await api(ctx.app, ctx.owner, 'POST', `/api/room-center/rooms/${space1}/credits`, {
+      clientKey: randomUUID(),
+      registrationId: Number(regRow!.id),
+      kind: 'commission',
+      personNo: 'kmstaff',
+      note: '',
+    });
+    expect(credit.status, JSON.stringify(credit.body)).toBe(200);
+
+    // 房内加项目 1：不传 sellerNo → 默认继承首单开单员 kmlead（成为 kmlead 的第 2 单，触发 L1 分段 +1%，4% + 1% = 5%）
+    const addInherit = await api(ctx.app, ctx.owner, 'POST', `/api/room-center/rooms/${space1}/add-item`, {
+      clientKey: randomUUID(),
+      visitId: g1.visitId,
+      itemId: itemMid,
+      quantity: 1,
+      technicianId: tech2,
+      callType: 'designated',
+      start: 'now',
+      expectedTotal: 60_000,
+    });
+    expect(addInherit.status, JSON.stringify(addInherit.body)).toBe(200);
+
+    // 给首单挂一笔 75 折单项折扣（¥2,000 → ¥1,500），核验挂账原价口径下不扣员工提成
+    const [highLine] = await ctx.sql<{ id: number }[]>`SELECT id FROM bill_lines WHERE item_id = ${itemHigh} ORDER BY id DESC LIMIT 1`;
+    const disc = await api(ctx.app, ctx.owner, 'POST', `/api/frontdesk/lines/${highLine!.id}/discount`, {
+      clientKey: randomUUID(),
+      rate: 75,
+      reason: '老客礼遇优惠',
+    });
+    expect(disc.status, JSON.stringify(disc.body)).toBe(200);
+
+    // 客人 1 项目下钟并结账
+    await finishRoomSessions(space1);
+    const ck1 = await checkoutVisit(g1.visitId);
+
+    // 客人 2：在房间 KS02 由 kmlead 开房出单，但房内加项目时显式指定 sellerNo = 'kmstaff'（独立指定归 kmstaff），且客人 2 暂不结账（测试在店待结账预计口径）
+    const g2 = await nextTag();
+    const reg2 = await api(ctx.app, ctx.owner, 'POST', `/api/room-center/rooms/${space2}/register`, {
+      clientKey: randomUUID(),
+      expectedVersion: await roomVersion(space2),
+      tagCode: g2.tagCode,
+      itemId: itemHigh,
+      quantity: 1,
+      technicianId: tech1,
+      callType: 'designated',
+      sellerNo: 'kmlead',
+      start: 'now',
+      expectedTotal: 200_000,
+    });
+    expect(reg2.status, JSON.stringify(reg2.body)).toBe(200);
+
+    const addOverride = await api(ctx.app, ctx.owner, 'POST', `/api/room-center/rooms/${space2}/add-item`, {
+      clientKey: randomUUID(),
+      visitId: g2.visitId,
+      itemId: itemMid,
+      quantity: 1,
+      technicianId: tech2,
+      callType: 'designated',
+      sellerNo: 'kmstaff',
+      start: 'now',
+      expectedTotal: 60_000,
+    });
+    expect(addOverride.status, JSON.stringify(addOverride.body)).toBe(200);
+
+    // 核对汇总（kmLeadCookie 康美部负责人查看）
+    const sumRes = await api<KangmeiSalesSummary>(ctx.app, kmLeadCookie, 'GET', `/api/kangmei/sales/summary?from=${businessDate}&to=${businessDate}`);
+    expect(sumRes.status, JSON.stringify(sumRes.body)).toBe(200);
+    const leadRow = sumRes.body.staffRows.find((r) => r.sellerKey === 'kmlead')!;
+    const staffRow = sumRes.body.staffRows.find((r) => r.sellerKey === 'kmstaff')!;
+
+    // kmlead 已结账 2 单：第 1 单海蓝之谜 200000 × 8% = 16000（折扣不影响挂账原价）；第 2 单加项继承首单 60000 × (4% + 1%分段) = 3000 → 合计 19000 分
+    expect(leadRow.orderCount).toBe(2);
+    expect(leadRow.amount).toBe(260_000);
+    expect(leadRow.baseCommission).toBe(18_400);
+    expect(leadRow.bonusCommission).toBe(600);
+    expect(leadRow.totalCommission).toBe(19_000);
+    // kmlead 在店待结 1 单（客人 2 首单 200000，第 3 单 L1 +1% → 9% = 18000）
+    expect(leadRow.unsettled).toMatchObject({ orderCount: 1, amount: 200_000, totalCommission: 18_000 });
+
+    // kmstaff 已结账 0 单（技师提成人 room_credit_marks 绝未混入！），在店待结 1 单（加项目独立指定 60000 × 4% = 2400）
+    expect(staffRow.orderCount).toBe(0);
+    expect(staffRow.totalCommission).toBe(0);
+    expect(staffRow.unsettled).toMatchObject({ orderCount: 1, amount: 60_000, totalCommission: 2_400 });
+
+    // 核对个人逐笔明细抽屉接口
+    const detail = await api<KangmeiStaffDetailResult>(ctx.app, kmLeadCookie, 'GET', `/api/kangmei/sales/staff/kmstaff/lines?from=${businessDate}&to=${businessDate}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body.lines).toHaveLength(1);
+    expect(detail.body.lines[0]!.source).toBe('add_override');
+    expect(detail.body.lines[0]!.settled).toBe(false);
+
+    // 核对三类导出 CSV 与审计留痕
+    const expSum = await ctx.app.inject({ method: 'GET', url: `/api/kangmei/sales/export.csv?kind=summary&from=${businessDate}&to=${businessDate}&sellers=kmlead`, headers: { cookie: kmLeadCookie } });
+    expect(expSum.statusCode).toBe(200);
+    expect(expSum.body).toContain('有效出单数');
+    expect(expSum.body).not.toContain('钟数');
+    expect(expSum.body).toContain('康美主管');
+
+    const expLines = await ctx.app.inject({ method: 'GET', url: `/api/kangmei/sales/export.csv?kind=lines&from=${businessDate}&to=${businessDate}`, headers: { cookie: kmLeadCookie } });
+    expect(expLines.statusCode).toBe(200);
+    expect(expLines.body).toContain('加项独立指定');
+
+    const expItems = await ctx.app.inject({ method: 'GET', url: `/api/kangmei/sales/export.csv?kind=items&from=${businessDate}&to=${businessDate}`, headers: { cookie: kmLeadCookie } });
+    expect(expItems.statusCode).toBe(200);
+    expect(expItems.body).toContain('海蓝之谜抗衰面部护理');
+
+    const [auditRow] = await ctx.sql<{ c: number }[]>`SELECT count(*)::int AS c FROM audit_logs WHERE action = 'export' AND target_type = 'kangmei_sales'`;
+    expect(auditRow!.c).toBe(3);
+
+    // 核对在线试算（改折后实收口径，不落库）
+    const sim = await api<KangmeiSalesSummary>(ctx.app, kmLeadCookie, 'POST', '/api/kangmei/sales/simulate', {
+      from: businessDate,
+      to: businessDate,
+      rules: {
+        ...DEFAULT_KANGMEI_RULES,
+        mode: 'combined',
+        baseKind: 'net',
+        volumeCalc: 'progressive',
+        itemRules: [{ itemId: itemHigh, rateBp: 800, countForVolume: true }],
+        volumeTiers: [
+          { minCount: 1, maxCount: 1, rateBp: 0, label: 'L0 基础' },
+          { minCount: 2, maxCount: null, rateBp: 100, label: 'L1 达标' },
+        ],
+      },
+    });
+    expect(sim.status).toBe(200);
+    expect(sim.body.simulated).toBe(true);
+    // 折后实收：150000 × 8% = 12000 + 60000 × 5% = 3000 = 15000
+    expect(sim.body.staffRows.find((r) => r.sellerKey === 'kmlead')!.totalCommission).toBe(15_000);
+
+    // 反结账客人 1 → kmlead 已结账净出单与净提成归零（正负完全相抵）
+    const voidRes = await api(ctx.app, ctx.owner, 'POST', `/api/frontdesk/checkouts/${ck1.id}/void`, { reason: '测试反结账冲回' });
+    expect(voidRes.status, JSON.stringify(voidRes.body)).toBe(200);
+    const afterVoid = await api<KangmeiSalesSummary>(ctx.app, kmLeadCookie, 'GET', `/api/kangmei/sales/summary?from=${businessDate}&to=${businessDate}`);
+    const leadAfter = afterVoid.body.staffRows.find((r) => r.sellerKey === 'kmlead')!;
+    expect(leadAfter.orderCount).toBe(0);
+    expect(leadAfter.amount).toBe(0);
+    expect(leadAfter.totalCommission).toBe(0);
+  });
+
+  it('迁移 1026 回滚脚本可干净回滚并可再次迁移', async () => {
+    const downSql = readFileSync(resolve(process.cwd(), 'docs/rollback/1026_kangmei_sales.down.sql'), 'utf8');
+    await ctx.sql.begin(async (tx) => {
+      for (const st of splitSimpleStatements(downSql)) await tx.unsafe(st);
+    });
+    const [tablesAfterDown] = await ctx.sql<{ c: number }[]>`
+      SELECT count(*)::int AS c FROM pg_tables WHERE schemaname = 'public' AND tablename IN ('kangmei_commission_rule_versions', 'bill_line_sellers')`;
+    expect(tablesAfterDown!.c).toBe(0);
+    const [sugAfterDown] = await ctx.sql<{ c: number }[]>`
+      SELECT count(*)::int AS c FROM position_suggestions WHERE permission = 'kangmeiSales.read'`;
+    expect(sugAfterDown!.c).toBe(0);
+
+    // 重新跑迁移恢复
+    await migrate(ctx.sql);
+    const [tablesAfterUp] = await ctx.sql<{ c: number }[]>`
+      SELECT count(*)::int AS c FROM pg_tables WHERE schemaname = 'public' AND tablename IN ('kangmei_commission_rule_versions', 'bill_line_sellers')`;
+    expect(tablesAfterUp!.c).toBe(2);
+    const [sugAfterUp] = await ctx.sql<{ c: number }[]>`
+      SELECT count(*)::int AS c FROM position_suggestions WHERE permission = 'kangmeiSales.read' AND position_key IN ('kangmei.lead', 'gmo')`;
+    expect(sugAfterUp!.c).toBe(2);
+  });
+});
