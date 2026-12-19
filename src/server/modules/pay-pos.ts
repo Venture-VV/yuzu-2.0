@@ -29,6 +29,7 @@ import type { Actor, Deps } from '../lib/context';
 import { AppError, badRequest, conflict, forbidden, notFound } from '../lib/errors';
 import { assertNotFenced, fenceKey } from '../lib/fences';
 import { hashRequest } from '../lib/idempotency';
+import { eachIsolated } from '../lib/throttle';
 import { setTxTimeouts } from '../lib/tx';
 import { idParam, parse } from '../lib/validate';
 import { currentStoreId } from '../lib/store-context';
@@ -270,15 +271,19 @@ export async function sweepPos(deps: Deps, now = new Date()): Promise<number> {
       AND created_at < ${new Date(now.getTime() - POS_SWEEP_AFTER_MS)} AND created_at > ${new Date(now.getTime() - POS_SWEEP_WITHIN_MS)}
     ORDER BY id LIMIT 20`;
   let n = 0;
-  for (const row of rows) {
-    const id = Number(row.id);
-    if (inflight.has(id)) continue;
-    const r = await callPos(deps, a, 'query', { ...row, id, amountCents: Number(row.amountCents) });
-    if (r.status === 'paid' || r.status === 'failed') {
-      await applyPosResult(deps.sql, id, r);
-      n += 1;
-    }
-  }
+  // 逐笔互不依赖：一笔写不进去不耽误后面的，全部跑完再把错误抛给任务记日志
+  await eachIsolated(
+    rows.filter((row) => !inflight.has(Number(row.id))),
+    async (row) => {
+      const id = Number(row.id);
+      const r = await callPos(deps, a, 'query', { ...row, id, amountCents: Number(row.amountCents) });
+      if (r.status === 'paid' || r.status === 'failed') {
+        await applyPosResult(deps.sql, id, r);
+        n += 1;
+      }
+    },
+    (row) => `POS 推单 ${row.outTradeNo}`,
+  );
   return n;
 }
 

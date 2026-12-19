@@ -270,4 +270,26 @@ test('推单没刷成、没结果：记失败、查回、确认没收', async ({
     later(120_000);
     await api(ctx.app, ctx.clerk, 'POST', `/api/pay/pos/${lost.id}/void`, { reason: 'POS 上看了没有这笔' });
   });
+
+  await step('每分钟的任务：编号小的那一笔一直写不进去，后面那一笔照样记到账；下一分钟前面那一笔也补上', async () => {
+    mis.afterHang = 'paid';
+    mis.payScript.push('hang', 'hang');
+    const first = await pushed(970);
+    const second = await pushed(980, { cashId: 'C02' });
+    expect([first.status, second.status]).toEqual(['paying', 'paying']);
+    await ctx.sql.unsafe(`
+      CREATE FUNCTION test_pos_sweep_boom() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN IF NEW.id = ${Number(first.id)} THEN RAISE EXCEPTION '用例：这一笔写不进去'; END IF; RETURN NEW; END $$;
+      CREATE TRIGGER test_pos_sweep_boom BEFORE UPDATE ON pay_transactions FOR EACH ROW EXECUTE FUNCTION test_pos_sweep_boom();`);
+    try {
+      await expect(sweepPos(deps(), new Date(Date.now() + 3 * 60_000))).rejects.toThrow(/这一笔写不进去/);
+      expect(await view(first.id)).toMatchObject({ status: 'paying' });
+      expect(await view(second.id)).toMatchObject({ status: 'paid' });
+    } finally {
+      await ctx.sql.unsafe('DROP TRIGGER test_pos_sweep_boom ON pay_transactions; DROP FUNCTION test_pos_sweep_boom();');
+    }
+    expect(await sweepPos(deps(), new Date(Date.now() + 3 * 60_000))).toBe(1);
+    expect(await view(first.id)).toMatchObject({ status: 'paid' });
+    for (const t of [first, second]) await api(ctx.app, duty, 'POST', `/api/pay/terminal/${t.id}/refund`, { clientKey: randomUUID(), reason: '用例收尾' });
+  });
 });

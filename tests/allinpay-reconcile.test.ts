@@ -10,6 +10,7 @@ import { posSettled } from '../src/server/modules/pay-pos';
 import { runPayReconcile } from '../src/server/modules/pay-reconcile';
 import { startAllinpayFake, type AllinpayFake } from './allinpay-fake';
 import { startMisFake, type MisFake } from './allinpay-mis-fake';
+import { pinBusinessDayAwayFromNow } from './business-day-pin';
 import { api, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -30,9 +31,15 @@ const push = async (amountCents: number, cashId: string) => {
   await posSettled(r.body.id);
   return (await api(ctx.app, ctx.clerk, 'GET', `/api/pay/pos/${r.body.id}`)).body as { id: number; outTradeNo: string; status: string };
 };
-/** 第二天门店时区的某个钟点（营业日 6 点切换：第二天 6 点以后，「昨天」就是今天建的这些交易的营业日） */
+/**
+ * 第二天门店时区的时刻。营业日切换点挪到了离现在最远的整点（R40：跑的中途不碰切换）。
+ * 对账要过了 06:20，「昨天」又要是今天建的这些交易的营业日：从 06:00 与切换点里晚的那个往后数
+ */
 let today = '';
-const nextDayAt = (hour: number, minute: number) => new Date(businessDayStart(shiftDate(today, 1), ctx.config.timezone, hour).getTime() + minute * 60_000);
+let startHour = 6;
+const tomorrowAt = (hour: number, minute: number) => new Date(businessDayStart(shiftDate(today, 1), ctx.config.timezone, hour).getTime() + minute * 60_000);
+const beforeGate = () => tomorrowAt(6, 10);
+const afterGate = (minute: number) => tomorrowAt(Math.max(6, startHour), 30 + minute);
 const reconCalls = async () =>
   ctx.sql<{ refId: number; ok: boolean; result: Record<string, string | null> }[]>`
     SELECT ref_id, ok, result_summary AS result FROM integration_calls WHERE action = 'reconcile_query' ORDER BY id`;
@@ -41,8 +48,9 @@ beforeAll(async () => {
   scanFake = await startAllinpayFake();
   mis = await startMisFake();
   ctx = await setup({ integrations: { mock: false, liveConfigured: ['allinpay_scan', 'allinpay_pos'], allinpay: scanFake.config, allinpayMis: mis.config } });
+  startHour = await pinBusinessDayAwayFromNow(ctx);
   expect((await api(ctx.app, ctx.clerk, 'POST', '/api/shifts', { openingCash: 0 })).status).toBe(200);
-  today = businessDateOf(new Date(), ctx.config.timezone, 6);
+  today = businessDateOf(new Date(), ctx.config.timezone, startHour);
 }, 60_000);
 afterAll(async () => {
   vi.restoreAllMocks();
@@ -86,7 +94,7 @@ test('通联每天对账：逐笔查没收成的、列出对不上的、一天�
 
   await step('第二天 06:20 以前不动', async () => {
     const before = mis.calls.length;
-    expect(await runPayReconcile(deps(), nextDayAt(6, 10))).toEqual({ checked: 0, closed: [] });
+    expect(await runPayReconcile(deps(), beforeGate())).toEqual({ checked: 0, closed: [] });
     expect(mis.calls.length).toBe(before);
     expect(await reconCalls()).toEqual([]);
   });
@@ -95,7 +103,7 @@ test('通联每天对账：逐笔查没收成的、列出对不上的、一天�
     // 被拒那一笔：云MIS 前 3 次都不回话（排在本次第一个查的 POS 交易上）
     mis.queryScript.push({ rsp: 'E0030' });
     // 再往前两个营业日没有交易：直接记一行空的汇总
-    const r1 = await runPayReconcile(deps(), nextDayAt(6, 30));
+    const r1 = await runPayReconcile(deps(), afterGate(0));
     expect(r1).toEqual({ checked: 5, closed: [shiftDate(today, -2), shiftDate(today, -1)] });
     const calls = await reconCalls();
     expect(calls.map((c) => Number(c.refId)).sort((a, b) => a - b)).toEqual([tx.scanDeclined.id, tx.scanLost.id, tx.posDeclined.id, tx.posVoided.id, tx.posStuck.id]);
@@ -107,14 +115,14 @@ test('通联每天对账：逐笔查没收成的、列出对不上的、一天�
     expect(by(tx.posStuck.id)).toMatchObject({ ok: true, result: { ours: 'paying', theirs: 'unknown', note: expect.stringMatching(/还停在「支付中」/) } });
 
     mis.queryScript.push({ rsp: 'E0030' });
-    expect(await runPayReconcile(deps(), nextDayAt(6, 31))).toEqual({ checked: 1, closed: [] });
+    expect(await runPayReconcile(deps(), afterGate(1))).toEqual({ checked: 1, closed: [] });
     mis.queryScript.push({ rsp: 'E0030' });
-    expect(await runPayReconcile(deps(), nextDayAt(6, 32))).toEqual({ checked: 1, closed: [] });
+    expect(await runPayReconcile(deps(), afterGate(2))).toEqual({ checked: 1, closed: [] });
     expect((await reconCalls()).filter((c) => Number(c.refId) === tx.posDeclined.id).map((c) => c.ok)).toEqual([false, false, false]);
   });
 
   await step('都查过了：记一行汇总（到账按收款方式汇总、对不上的列出来）；只读不改账；之后不再查', async () => {
-    const r = await runPayReconcile(deps(), nextDayAt(6, 33));
+    const r = await runPayReconcile(deps(), afterGate(3));
     expect(r).toEqual({ checked: 0, closed: [today] });
     const days = await api(ctx.app, ctx.owner, 'GET', '/api/admin/integrations/pay-reconcile');
     expect(days.status).toBe(200);
@@ -133,7 +141,7 @@ test('通联每天对账：逐笔查没收成的、列出对不上的、一天�
     expect(rows.map((x) => x.status)).toEqual(['failed', 'failed', 'paying']);
     // 之后不再查、不再记
     const before = (await reconCalls()).length;
-    expect(await runPayReconcile(deps(), nextDayAt(7, 0))).toEqual({ checked: 0, closed: [] });
+    expect(await runPayReconcile(deps(), afterGate(30))).toEqual({ checked: 0, closed: [] });
     expect((await reconCalls()).length).toBe(before);
     // 收银员看不到对账
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/admin/integrations/pay-reconcile')).status).toBe(403);
