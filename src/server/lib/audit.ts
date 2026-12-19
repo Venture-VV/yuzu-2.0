@@ -568,6 +568,13 @@ export type AuditAction =
   // 座位屏（技师板块第 6 批，docs/TECH_1216.md 第 5 节）：刷手牌下单、钟房 2 分钟内撤销
   | 'seat_order_placed'
   | 'seat_order_cancelled'
+  // 对客按摩双 APK（包房按摩 / 休息按摩，2026-12-19）：员工固定权限卡管理、解锁、方式 C 下单与康美排房
+  | 'massage_unlock_card_saved'
+  | 'massage_unlock_card_revoked'
+  | 'guest_massage_unlocked'
+  | 'guest_massage_order_placed'
+  | 'guest_massage_order_arranged'
+  | 'guest_massage_order_cancelled'
   | 'room_center_move'
   | 'room_center_checkout'
   // CRM 房态 P02：下钟后自动转待清（每分钟的任务，经办人「系统」）、项目安排一次出单
