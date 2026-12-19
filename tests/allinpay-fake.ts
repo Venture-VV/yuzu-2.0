@@ -14,6 +14,10 @@
 //   · …9990 SYSTEMERR；
 //   · 其余直接到账。
 // 退款怎么走由用例排队（refundScript）：不排就成功。
+//
+// 小程序线的统一支付（W06 微信小程序支付，docs/MP_RECHARGE.md 第 10 节）也仿在这里：/unitorder/pay 验 paytype、acct、sub_appid、
+// notify_url，下单成功回 payinfo（trxstatus=0000 只是下单成功、还没付）；顾客付款用 payJs，通联发通知用 notifyBody 造一条签好名的表单。
+// 下单怎么走由用例排队（orderScript）：不排就成功。w11 打开时付款记成资金管控的预消费（VSP681），只能退款、不能撤销。
 import { createSign, createVerify, generateKeyPairSync, type KeyObject } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -37,6 +41,20 @@ export type RefundStep =
   /** 没受理（retcode FAIL），不留交易 */
   | 'reject';
 
+export type OrderStep =
+  /** 请求没到通联（连接断了，也没有这一单） */
+  | 'lost'
+  /** 下单成了，但回包发不回来 */
+  | 'lost-done'
+  /** 没受理（retcode FAIL），不留交易 */
+  | 'reject'
+  /** SYSTEMERR */
+  | 'systemerr'
+  /** 下单成了，回包签名是坏的 */
+  | 'badsign'
+  /** 下单成了，payinfo 是别的小程序的 */
+  | 'other-app';
+
 interface Trx {
   reqsn: string;
   trxid: string;
@@ -55,6 +73,10 @@ interface Trx {
   cancelled: boolean;
   /** 退款：处理中的在第几次查询时变成功 */
   settleOnQuery?: number;
+  /** 小程序支付（统一支付）：顾客的 openid、小程序 AppID、有效到几时 */
+  acct?: string;
+  subAppid?: string;
+  validUntil?: number;
 }
 
 const stamp = (ms: number) => new Date(ms + 8 * 3_600_000).toISOString().replaceAll(/[-:T]/g, '').slice(0, 14);
@@ -78,6 +100,17 @@ export interface AllinpayFake {
   seedPay(reqsn: string, amount: number, status: string, ageMs?: number): void;
   /** 查询「没有这笔」时用 retcode FAIL 回（默认用 trxstatus 1001） */
   notFoundAsFail: boolean;
+  /** 统一支付：下一次下单怎么走（先进先出；空了就成功） */
+  orderScript: OrderStep[];
+  /** 统一支付：付款记成资金管控的预消费（W11，VSP681）；默认普通微信支付（VSP501） */
+  w11: boolean;
+  /** 统一支付：顾客在手机上付了这一单（下单的那个 openid 付的；给了 payer 就是别人付的） */
+  payJs(reqsn: string, payer?: string): void;
+  /**
+   * 通联发来的交易结果通知（表单，用「通联」私钥签好名）：按这一笔现在的样子造；overrides 改字段后重新签名（签名是对的、内容改了），
+   * badSign 把签名弄坏
+   */
+  notifyBody(reqsn: string, overrides?: Fields, opts?: { badSign?: boolean }): string;
   close(): Promise<void>;
 }
 
@@ -94,7 +127,8 @@ export async function startAllinpayFake(opts: { timeouts?: AllinpayConfig['timeo
   const refundScript: RefundStep[] = [];
   let seq = 0;
   const nextTrxid = () => `1120${String(Date.now()).slice(-8)}${String((seq += 1)).padStart(8, '0')}`;
-  const fake = { notFoundAsFail: false };
+  const orderScript: OrderStep[] = [];
+  const fake = { notFoundAsFail: false, w11: false };
 
   const sign = (f: Fields, key: KeyObject = platform.privateKey): Fields => ({ ...f, sign: createSign('RSA-SHA1').update(allinpaySignContent(f), 'utf8').sign(key, 'base64') });
   const ok = (f: Fields) => sign({ retcode: 'SUCCESS', cusid, appid, randomstr: String(Math.random()).slice(2, 12), ...f });
@@ -110,7 +144,12 @@ export async function startAllinpayFake(opts: { timeouts?: AllinpayConfig['timeo
     initamt: String(t.amount),
     ...(t.fintime ? { fintime: stamp(t.fintime) } : {}),
     ...(t.errmsg ? { errmsg: t.errmsg } : {}),
+    ...(t.acct && t.status === '0000' ? { acct: t.acct } : {}),
   });
+  /** 统一支付：没付的到了有效期通联自己关掉 */
+  const expire = (t: Trx) => {
+    if (t.validUntil !== undefined && t.status === '2000' && now() > t.validUntil) Object.assign(t, { status: '3088', errmsg: '交易未支付' });
+  };
   const refundFields = (t: Trx): Fields => ({
     trxid: t.trxid,
     reqsn: t.reqsn,
@@ -164,10 +203,55 @@ export async function startAllinpayFake(opts: { timeouts?: AllinpayConfig['timeo
       return ok(payFields(t));
     }
 
+    if (path === '/apiweb/unitorder/pay') {
+      const step = orderScript.shift();
+      if (step === 'lost') return null;
+      if (step === 'reject') return rejected('商户未开通该产品');
+      if (step === 'systemerr') return { retcode: 'SYSTEMERR', retmsg: '系统繁忙' };
+      if (f.paytype !== 'W06' && f.paytype !== 'W11') return rejected('交易方式不对');
+      if (!/^\d+$/.test(f.trxamt ?? '') || !f.reqsn || f.reqsn.length > 50) return rejected('参数错误');
+      if (!f.acct || f.acct.length > 32) return rejected('小程序支付要上送 acct（openid）');
+      if (!/^wx[0-9a-f]{16}$/.test(f.sub_appid ?? '')) return rejected('小程序支付要上送 sub_appid');
+      if (!/^https?:\/\/[^?#]+$/.test(f.notify_url ?? '')) return rejected('notify_url 不能带参数');
+      if (Buffer.byteLength(f.body ?? '', 'utf8') > 100) return rejected('body 超过 100 个字节');
+      const minutes = f.validtime ? Number(f.validtime) : 5;
+      if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) return rejected('validtime 不对');
+      if (f.terminfo) violations.push('小程序支付带了 terminfo（统一支付的参数表里没有）');
+      if (trxs.has(f.reqsn)) return ok({ reqsn: f.reqsn, trxstatus: '3888', errmsg: '流水号重复' });
+      const t: Trx = {
+        reqsn: f.reqsn,
+        trxid: nextTrxid(),
+        kind: 'pay',
+        trxcode: 'VSP501',
+        amount: Number(f.trxamt),
+        status: '2000',
+        createdAt: now(),
+        queries: 0,
+        refunded: 0,
+        cancelled: false,
+        acct: f.acct,
+        subAppid: f.sub_appid,
+        validUntil: now() + minutes * 60_000,
+      };
+      trxs.set(t.reqsn, t);
+      if (step === 'lost-done') return 'hang';
+      const payinfo = JSON.stringify({
+        appId: step === 'other-app' ? 'wx00000000000000ff' : f.sub_appid,
+        timeStamp: String(Math.floor(now() / 1000)),
+        nonceStr: String(Math.random()).slice(2, 18),
+        package: `prepay_id=wx${t.trxid}`,
+        signType: 'RSA',
+        paySign: Buffer.from(`fake-sign-${t.reqsn}`).toString('base64'),
+      });
+      const r = ok({ trxid: t.trxid, chnltrxid: '', reqsn: t.reqsn, trxstatus: '0000', trxcode: 'VSP501', payinfo });
+      return step === 'badsign' ? { ...r, sign: 'AAAA' } : r;
+    }
+
     if (path === '/apiweb/tranx/query') {
       const t = trxs.get(f.reqsn ?? '');
       if (!t) return fake.notFoundAsFail ? rejected('交易不存在') : ok({ trxstatus: '1001', errmsg: '交易不存在' });
       t.queries += 1;
+      expire(t);
       if (t.kind === 'pay') {
         if (t.tail === '1111' && t.status === '2000' && t.queries >= 2) Object.assign(t, { status: '0000', fintime: now() });
         return ok(payFields(t));
@@ -179,6 +263,7 @@ export async function startAllinpayFake(opts: { timeouts?: AllinpayConfig['timeo
     if (path === '/apiweb/tranx/close') {
       const t = trxs.get(f.oldreqsn ?? '');
       if (!t || t.kind !== 'pay') return rejected('原交易不存在');
+      expire(t);
       if (now() - t.createdAt < 5 * 60_000) {
         violations.push(`关单太早：${f.oldreqsn} 下单才 ${Math.round((now() - t.createdAt) / 1000)} 秒`);
         return ok({ trxstatus: '3999', errmsg: '订单状态同步中' });
@@ -203,7 +288,7 @@ export async function startAllinpayFake(opts: { timeouts?: AllinpayConfig['timeo
         reqsn: f.reqsn,
         trxid: nextTrxid(),
         kind,
-        trxcode: kind === 'cancel' ? 'VSP502' : 'VSP503',
+        trxcode: kind === 'cancel' ? 'VSP502' : orig.trxcode === 'VSP681' ? 'VSP682' : 'VSP503',
         amount,
         status: '0000',
         createdAt: now(),
@@ -214,7 +299,10 @@ export async function startAllinpayFake(opts: { timeouts?: AllinpayConfig['timeo
       };
       const fail = (status: string, errmsg: string) => Object.assign(t, { status, errmsg, fintime: undefined });
       if (kind === 'cancel') {
-        if (amount !== orig.amount || orig.refunded > 0) fail('3999', '撤销金额必须等于原交易金额');
+        if (orig.trxcode === 'VSP681') {
+          violations.push(`撤销了资金管控的预消费（W11 只能退款）：${orig.reqsn}`);
+          fail('3999', '该交易不支持撤销');
+        } else if (amount !== orig.amount || orig.refunded > 0) fail('3999', '撤销金额必须等于原交易金额');
         else if (shDay(orig.fintime!) !== shDay(now())) {
           violations.push(`撤销了隔天的交易：${orig.reqsn}`);
           fail('3999', '只能撤销当天的交易');
@@ -291,6 +379,38 @@ export async function startAllinpayFake(opts: { timeouts?: AllinpayConfig['timeo
     violations,
     refundScript,
     trx: (reqsn: string) => trxs.get(reqsn),
+    orderScript,
+    payJs: (reqsn: string, payer?: string) => {
+      const t = trxs.get(reqsn);
+      if (!t || t.kind !== 'pay' || !t.acct) throw new Error(`仿通联没有这一单小程序支付：${reqsn}`);
+      expire(t);
+      if (t.status !== '2000') throw new Error(`这一单不能付了（${t.status}）：${reqsn}`);
+      Object.assign(t, { status: '0000', fintime: now(), trxcode: fake.w11 ? 'VSP681' : 'VSP501', ...(payer ? { acct: payer } : {}) });
+    },
+    notifyBody: (reqsn: string, overrides: Fields = {}, opts: { badSign?: boolean } = {}) => {
+      const t = trxs.get(reqsn);
+      if (!t) throw new Error(`仿通联没有这一笔：${reqsn}`);
+      const at = stamp(t.fintime ?? now());
+      const fields: Fields = {
+        appid,
+        cusid,
+        trxcode: t.trxcode,
+        trxid: t.trxid,
+        initamt: String(t.amount),
+        trxamt: String(t.amount),
+        trxdate: at.slice(0, 8),
+        paytime: at,
+        chnltrxid: `42000${t.trxid}`,
+        trxstatus: t.status,
+        cusorderid: t.reqsn,
+        acct: t.acct ?? '000000',
+        fee: '0',
+        signtype: 'RSA',
+        ...overrides,
+      };
+      const signed = sign(fields);
+      return new URLSearchParams(opts.badSign ? { ...signed, sign: sign({ ...fields, trxamt: '1' }).sign! } : signed).toString();
+    },
     seedPay: (reqsn: string, amount: number, status: string, ageMs = 0) => {
       trxs.set(reqsn, {
         reqsn,
