@@ -78,6 +78,7 @@
 - [`EMENU_STUDIO_1215.md`](EMENU_STUDIO_1215.md)：工作台优化：复制粘贴、文本框跟着字、顶对齐、添加版式（8.4.x）
 - [`EMENU_STUDIO_1216.md`](EMENU_STUDIO_1216.md)：工作台：只在某一页的文字、每份菜单的氛围大图、自定义版式（8.5.x）
 - [`EMENU_STUDIO_1217.md`](EMENU_STUDIO_1217.md)：工作台预览：任选菜单、门店的几点、全部能点（8.5.x）
+- [`EMENU_STUDIO_1219.md`](EMENU_STUDIO_1219.md)：工作台优化：选中框不压字、段间距、版式里新增图文与文案、复制粘贴（8.5.x）
 - [`ERP.md`](ERP.md)：ERP 独立工作区（含 SCM）
 - [`ERP_PURCHASING.md`](ERP_PURCHASING.md)：ERP 采购五项（v0.7.29）· 设计稿
 - [`ERP_ROUND2.md`](ERP_ROUND2.md)：供应链二次整改：草稿箱、部门表格导入、集采模板最终版
