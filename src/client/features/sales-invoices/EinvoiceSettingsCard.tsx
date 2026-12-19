@@ -7,7 +7,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ReceiptText } from 'lucide-react';
 import { formatAmount } from '@shared/money';
 import { EINVOICE_POLICY_LABELS, EINVOICE_RATES, type EinvoiceItem, type EinvoiceRules, type EinvoiceSettingsView } from '@shared/sales-invoices';
-import { api, errorMessage } from '../../lib/api';
+import { api, errorMessage, isRejected } from '../../lib/api';
 import { useCan } from '../../lib/session';
 import { useResetOnOpen } from '../../lib/useResetOnOpen';
 import { formatDateTime } from '../../lib/utils';
@@ -163,7 +163,8 @@ function EinvoiceSettingsDialog({ open, rules, onClose }: { open: boolean; rules
       toast({ tone: 'success', title: '通联开票设置已保存' });
       onClose();
     } catch (e) {
-      setError(errorMessage(e));
+      // 超时、断网、5xx：可能已经存上了。设置是整份覆盖，原样再点一次结果一样
+      setError(isRejected(e) ? errorMessage(e) : `结果待确认：${errorMessage(e)}。关掉看一眼卡片上的设置，没改上再点一次保存`);
     } finally {
       setBusy(false);
       await qc.invalidateQueries({ queryKey: ['sales-invoices'] });
