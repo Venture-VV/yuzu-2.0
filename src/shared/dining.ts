@@ -89,7 +89,7 @@ export type DiningOutletGroups = Record<GroupedOutlet, string[]>;
 export const DEFAULT_OUTLET_GROUPS: DiningOutletGroups = { restaurant: ['餐饮', '酒水'], water: ['手作饮料', '糖水', '调酒'] };
 /**
  * 小分类最多 8 个字（181 迁移的约束）；一处最多 30 个（2026-12-19 从 12 个放宽：一份菜单的分类超过 12 个就传不进去，
- * 待确认 SM44）。只数还有在售的菜用的分类，没有菜用的自动从名单里去掉（docs/DISH_SKU_MATRIX.md 第 4.2 节）
+ * SM44 技术支持部定）。只数还有在售的菜用的分类，没有菜用的自动从名单里去掉（docs/DISH_SKU_MATRIX.md 第 4.2 节）
  */
 export const MAX_DINING_GROUP_NAME = 8;
 export const MAX_DINING_GROUPS = 30;
