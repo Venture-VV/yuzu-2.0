@@ -55,7 +55,7 @@ export const GUEST_MASSAGE_CANCEL_REASON_MAX = 60;
 export const GUEST_MASSAGE_CANCEL_REASONS = ['客人改主意了', '暂满房改约其他时间', '项目或技师需调整', '非本人误刷'] as const;
 
 /** 未手工配置分类映射时的智能默认关键字（按系统项目分类名称匹配） */
-export const DEFAULT_ROOM_GROUP_KEYWORDS = ['SPA', 'spa', '康养', '康疗', '中医', '面护', '头疗'] as const;
+export const DEFAULT_ROOM_GROUP_KEYWORDS = ['SPA', 'spa', '康美', '康养', '康疗', '中医', '面护', '头疗'] as const;
 export const DEFAULT_LOUNGE_GROUP_KEYWORDS = ['足浴', '足疗', '足部', '采耳', '大堂按摩', '修脚'] as const;
 
 export interface GuestMassageConfig {

@@ -47,8 +47,8 @@ export const PRICE_EXPECTED_TOTAL = 87;
 
 /** 按摩及助浴的原有 9 个板块与项数（保持 massage.01–09 与商品库 AM-01–09 编码稳定） */
 export const MASSAGE_SECTIONS = ['康疗', 'SPA', '中医', '面护', '头疗房', '大堂按摩', '加项', '助浴', '护理'] as const;
-/** 按摩及助浴全部可用板块（兼容旧表 9 板块与新版细分的康养、头疗、足疗、采耳、小项） */
-export const MASSAGE_ALL_SECTIONS = ['康养', '康疗', 'SPA', '中医', '面护', '头疗', '头疗房', '足疗', '采耳', '大堂按摩', '小项', '加项', '助浴', '护理'] as const;
+/** 按摩及助浴全部可用板块（兼容旧表 9 板块与新版细分的康养、康美、头疗、足疗、采耳、小项） */
+export const MASSAGE_ALL_SECTIONS = ['康养', '康美', '康疗', 'SPA', '中医', '面护', '头疗', '头疗房', '足疗', '采耳', '大堂按摩', '小项', '加项', '助浴', '护理'] as const;
 export const isMassageSection = (section: string): boolean => (MASSAGE_ALL_SECTIONS as readonly string[]).includes(section);
 export const MASSAGE_SECTION_COUNTS: Record<(typeof MASSAGE_SECTIONS)[number], number> = {
   康疗: 4,
@@ -643,6 +643,7 @@ export function priceCategoryOf(e: Pick<PriceCatalogEntry, 'sheet' | 'kind' | 's
         足疗: ['massage.13', 6],
         采耳: ['massage.14', 7],
         小项: ['massage.15', 8],
+        康美: ['massage.16', 1],
       };
       const hit = extra[e.section];
       if (hit) return { code: hit[0], name: e.section, group: PRICE_SHEET_NAMES.massage, sort: sheetSort + hit[1] };

@@ -44,6 +44,7 @@ it('按店主新全品类价目表识别 9 大新板块、支持房型、大堂�
     [
       ['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人群', '服务操作内容', '项目亮点', '核心定位', '思路', '支持房型'],
       ['康养', 1, '古法中式', 'SPA 按摩 头疗房间', '60min', 380, '', '', '', '', '', '', 'SPA 按摩 头疗房间'],
+      ['康美', 2, '瑜伽泰式', 'SPA 按摩 头疗房间', '60min', 380, '', '', '', '', '', '', 'SPA 按摩 头疗房间'],
       ['SPA', 4, '瑞典舒压全身按摩', 'SPA 按摩 头疗房间', '70min', 680, 780, '', '', '', '', '', 'SPA 按摩 头疗房间'],
       [null, 10, '头疗入静.SPA归心套餐', '头疗房间', '120', 1280, 1480, '', '', '', '', '', '头疗房间'],
       [null, 11, '法尔曼清透亮白身体护理', 'SPA 按摩 头疗房间', '100.00', '1,300.00', 1400, '', '', '', '', '', 'SPA 按摩 头疗房间'],
@@ -59,15 +60,17 @@ it('按店主新全品类价目表识别 9 大新板块、支持房型、大堂�
       ['助浴', 51, '经络搓背', '浴区', '45min', 300, '男/女', '', '', '', '', '', '浴区'],
       [null, 70, '', '', '', '', '', '', '', '', '', '', ''],
     ],
-    ['A3:A5', 'A9:A10', 'A11:A12', 'A13:A14'],
+    ['A4:A6', 'A10:A11', 'A12:A13', 'A14:A15'],
   );
   const parsed = parse(buildWorkbook([sheet]));
   expect(parsed.issues.filter((i) => i.level === 'error')).toEqual([]);
-  expect(parsed.issues.some((i) => i.level === 'warning' && i.row === 16 && i.message.includes('70'))).toBe(true);
-  expect(parsed.entries).toHaveLength(14);
+  expect(parsed.issues.some((i) => i.level === 'warning' && i.row === 17 && i.message.includes('70'))).toBe(true);
+  expect(parsed.entries).toHaveLength(15);
 
   const byName = (name: string) => parsed.entries.find((e) => e.name === name)!;
   expect(byName('古法中式').massageRoomTypes).toEqual(['SPA', '按摩', '头疗']);
+  expect(byName('瑜伽泰式')).toMatchObject({ section: '康美', massageRoomTypes: ['SPA', '按摩', '头疗'] });
+  expect(massageScopeLabel('康美', null)).toBe('SPA房、按摩房、头疗房');
   expect(byName('瑞典舒压全身按摩').massageRoomTypes).toEqual(['SPA', '按摩', '头疗']);
   expect(byName('头疗入静.SPA归心套餐').massageRoomTypes).toEqual(['头疗']);
   expect(byName('法尔曼清透亮白身体护理')).toMatchObject({ durationMinutes: 100, priceCents: 130000, price2Cents: 140000, massageRoomTypes: ['SPA', '按摩', '头疗'] });
