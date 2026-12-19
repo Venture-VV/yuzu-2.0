@@ -14,6 +14,7 @@ import type { ImageRef } from '@shared/requests';
 import { ROOM_STATUS_LABELS, asksOvernight, elapsedText, type RoomCard as Room, type RoomCenterBoard, type RoomGuestView, type RoomTagAlert } from '@shared/room-center';
 import { CALL_TYPE_LABELS } from '@shared/technicians';
 import { CLEAN_MODE_LABELS, vipText } from '@shared/room-center-1211';
+import { canJoinPriorityProtection, PRIORITY_PROTECT_MINUTES, waitedMinutesAt } from '@shared/vip-priority-queue';
 import { cn, formatDateTime, formatTime } from '../../lib/utils';
 import { keyed } from '../../lib/keysMode';
 import { Money } from '../../components/Money';
@@ -210,6 +211,8 @@ export function RoomDetailBox({
   onOvernight,
   overnightBusy = false,
   onNightSlip,
+  onProtectAwait,
+  protectBusy = false,
   orderActs,
   primary,
   children,
@@ -222,6 +225,9 @@ export function RoomDetailBox({
   overnightBusy?: boolean;
   /** 店主 2026-12-11：过夜的客人补传留夜确认单（传好的那张挂到这位客人的登记单上）；没有权限的不给，只看 */
   onNightSlip?: (g: RoomGuestView, photo: ImageRef) => Promise<void>;
+  /** 安排项目候排满 20 分钟后，由员工手动点「加入优先保护」（店主 2026-12-19 V1.0） */
+  onProtectAwait?: (g: RoomGuestView) => void;
+  protectBusy?: boolean;
   /**
    * 第二份文档需求 6（店主 2026-12-09）：每一单（还没做完的钟）下面直接有「换房、加钟、换技师、换项目」，不用先记 F7、F4、回车菜单；
    * 房内项目操作按 RF125 单独授权，换房仍要房间调度或钟房派钟。
@@ -346,17 +352,43 @@ export function RoomDetailBox({
             )}
           </li>
         ))}
-        {awaitingOf(room).map((g) => (
-          <li key={`await-${g.visitId}`} className="rounded-md bg-paper-2 px-2 py-1.5" data-testid="room-detail-await">
-            <span className="font-semibold text-ink">
-              手牌 {g.tagCode} · {g.pending!.itemName}
-              {g.pending!.quantity > 1 ? ` × ${g.pending!.quantity}` : ''}
-            </span>
-            <span className={cn('block', minutesSince(g.since, now) >= 30 && 'font-semibold text-clay')}>
-              候排：已等 {minutesSince(g.since, now)} 分钟，{keyed('有空闲技师按 F9 或回车排技师', '有空闲技师点「排技师」')}
-            </span>
-          </li>
-        ))}
+        {awaitingOf(room).map((g) => {
+          const waited = waitedMinutesAt(g.since, now);
+          const canProtect = !!onProtectAwait && canJoinPriorityProtection({ vip: g.vip, priorityProtected: g.priorityProtected, since: g.since }, now);
+          const needMore = Math.max(0, PRIORITY_PROTECT_MINUTES - waited);
+          return (
+            <li key={`await-${g.visitId}`} className="rounded-md bg-paper-2 px-2 py-1.5" data-testid="room-detail-await">
+              <span className="flex flex-wrap items-center gap-1.5 font-semibold text-ink">
+                <span>
+                  手牌 {g.tagCode} · {g.pending!.itemName}
+                  {g.pending!.quantity > 1 ? ` × ${g.pending!.quantity}` : ''}
+                </span>
+                {g.vip && <Badge tone="ember">VIP</Badge>}
+                {g.priorityProtected && (
+                  <Badge tone="yuzu" data-testid={`room-detail-protected-${g.tagCode}`}>
+                    优先保护
+                  </Badge>
+                )}
+              </span>
+              <span className={cn('block', waited >= 30 && 'font-semibold text-clay')}>
+                候排：已等 {waited} 分钟，{keyed('有空闲技师按 F9 或回车排技师', '有空闲技师点「排技师」')}
+              </span>
+              {!g.vip && !g.priorityProtected && onProtectAwait && (
+                <span className="mt-1 flex items-center gap-2">
+                  {canProtect ? (
+                    <Button size="sm" variant="secondary" disabled={protectBusy} onClick={() => onProtectAwait(g)} data-testid={`room-detail-await-protect-${g.tagCode}`}>
+                      加入优先保护
+                    </Button>
+                  ) : (
+                    <span className="num text-[12px] text-ink-3" data-testid={`room-detail-await-protect-locked-${g.tagCode}`}>
+                      优先保护：未满 {PRIORITY_PROTECT_MINUTES} 分钟（还差 {needMore} 分）
+                    </span>
+                  )}
+                </span>
+              )}
+            </li>
+          );
+        })}
         {sessionsOf(room).map(({ g, s }) => {
           const st = sessionText(s, now, dispatchedAt(s.id));
           return (

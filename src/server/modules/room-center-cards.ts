@@ -75,6 +75,8 @@ export function statusOnlyCard(r: RoomCard, fee = false): RoomCard {
       queued: [],
       vip: false,
       vipLevel: 0,
+      priorityProtected: false,
+      priorityProtectedAt: null,
     })),
     guestText: tags.length ? tags.map((t) => `手牌 ${t}`).join('、') : r.wormhole?.stay ? `手牌 ${r.wormhole.stay.tagCode}` : null,
     // 房内点单的单数与金额照给（店主 2026-11-26：康美部能看到）

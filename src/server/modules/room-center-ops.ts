@@ -75,6 +75,7 @@ import { endIdleFeeRunsTx } from './room-fee-runs-core';
 import { roomOvernightOf, waiveRoomFeeLineTx } from './room-overnight';
 import { assertDesignatedIdle, assertNoBookingClash, conflictText, guestConflicts, remainingMinutes } from './room-center-conflicts';
 import { assertItemsFitRoom, claimRoomForItem, takeHeldRoom, type RoomFitOverrideRecord } from './room-waits';
+import { recordAwaitAssignCutInTx } from './vip-queue-state';
 import { refuseAsStatusOnly } from './room-center-cards';
 import { memberGradeBadges } from './membership';
 import { plannedEndMs } from '@shared/clockroom';
@@ -693,8 +694,19 @@ export async function assignTechnician(deps: Deps, spaceId: number, raw: unknown
     const visitId = Number(guest.visit.id);
     // 先锁来访、再锁登记单：与结账（锁来访 → 关登记单）同一顺序，同时结账与补排不会互相等死
     assertOpen((await lockVisits(tx, [visitId])).get(visitId)!);
-    const [reg] = await tx<{ id: number; sessionId: number | null; pendingItemId: number | null; pendingTier: (typeof PRICE_TIERS)[number] | null; pendingQuantity: number | null }[]>`
-      SELECT id, session_id, pending_item_id, pending_tier, pending_quantity FROM room_registrations WHERE id = ${input.registrationId} AND status = 'open' FOR UPDATE`;
+    const [reg] = await tx<
+      {
+        id: number;
+        sessionId: number | null;
+        pendingItemId: number | null;
+        pendingTier: (typeof PRICE_TIERS)[number] | null;
+        pendingQuantity: number | null;
+        vip: boolean;
+        priorityProtectedAt: Date | null;
+        openedAt: Date;
+      }[]
+    >`
+      SELECT id, session_id, pending_item_id, pending_tier, pending_quantity, vip, priority_protected_at, opened_at FROM room_registrations WHERE id = ${input.registrationId} AND status = 'open' FOR UPDATE`;
     if (!reg) throw conflict('GUEST_NOT_IN_ROOM', `这位客人已经退房了，请刷新`);
     if (reg.sessionId !== null || reg.pendingItemId === null) throw conflict('ALREADY_ASSIGNED', `手牌 ${guest.visit.tagCode} 已经排了技师，请刷新`);
     // 店主 2026-12-18（第 70 节）：维修的房间手动派进来的客人照常补排技师；占用的房间不会有客人（两台终端同时操作的也拦）
@@ -729,6 +741,7 @@ export async function assignTechnician(deps: Deps, spaceId: number, raw: unknown
     // CRM 房态 P02 需求 9：补排技师时点钟也只派给当班、空闲的
     if (input.callType === 'designated' && rules.designatedIdleOnly) await assertDesignatedIdle(tx, { technicianId: input.technicianId, sessionId: Number(sess.id), today });
     await tx`UPDATE room_registrations SET session_id = ${sess.id} WHERE id = ${reg.id}`;
+    await recordAwaitAssignCutInTx(tx, { assigned: { id: Number(reg.id), vip: reg.vip, priorityProtectedAt: reg.priorityProtectedAt, openedAt: reg.openedAt }, rules, at });
     await bumpRoomVersion(tx, [spaceId], ctx.actor.id, at);
     const detail = {
       room: x.label,

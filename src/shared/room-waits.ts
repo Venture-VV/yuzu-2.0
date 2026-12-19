@@ -5,6 +5,7 @@
 
 import { isLobbyMassageItem, massageFits, massageSection, massageScopeLabel } from './massage-rooms';
 import type { PriceTier } from './catalog';
+import { nextCutInCount, predictPriorityOrder, waitBucketKey } from './vip-priority-queue';
 
 /** 项目能在哪些房间做（收银项目上的两列） */
 export interface ItemRooms {
@@ -132,7 +133,20 @@ export const MAX_ITEM_ROOMS = 200;
 export interface WaitSlot {
   id: number;
   rooms: ItemFit;
+  /** 指定目标房型（迁移 1027）；空 = 兼容未指定房型的旧排队，按项目能做的全部房型挑 */
+  targetCategoryId?: number | null;
+  /** 是否加入 VIP 优先服务队列 */
+  vip?: boolean;
+  /** 是否已手动加入优先保护 */
+  priorityProtected?: boolean;
+  /** 原登记时刻（ISO 字符串；优先队列排序用） */
+  since?: string;
 }
+
+const fitsWaitSlot = (w: WaitSlot, r: RoomSlot): boolean => {
+  if (w.targetCategoryId !== null && w.targetCategoryId !== undefined && r.categoryId !== w.targetCategoryId) return false;
+  return itemFitsRoom(w.rooms, r);
+};
 
 /**
  * 空出来的房间按排队先后留（每分钟的扫描、清洁完成与下钟之后各算一次）：排在前面的先挑，挑空房里排在前面的第一间首选的房型（FJ35），
@@ -146,10 +160,87 @@ export function planHolds(waits: readonly WaitSlot[], free: readonly RoomSlot[])
   const snug = (list: RoomSlot[]) => list.reduce<RoomSlot | undefined>((best, r) => (!best || cap(r) < cap(best) ? r : best), undefined);
   for (const w of waits) {
     const open = free.filter((r) => !taken.has(r.spaceId));
-    const room = snug(open.filter((r) => roomFitLevel(w.rooms, r) === 'preferred')) ?? snug(open.filter((r) => itemFitsRoom(w.rooms, r)));
+    const room = snug(open.filter((r) => fitsWaitSlot(w, r) && roomFitLevel(w.rooms, r) === 'preferred')) ?? snug(open.filter((r) => fitsWaitSlot(w, r)));
     if (!room) continue;
     taken.add(room.spaceId);
     out.push([w.id, room.spaceId]);
+  }
+  return out;
+}
+
+export interface PlannedPriorityHold {
+  waitId: number;
+  spaceId: number;
+  bucketKey: string;
+}
+
+/**
+ * 带 VIP 优先服务（2:1 实际插队 + 20 分钟手动优先保护）的自动留房计划（店主 2026-12-19 V1.0）：
+ * 按目标房型分桶（cat:<categoryId> / any），每个桶内严格执行 predictPriorityOrder + 2:1 实际插队计数；
+ * 优先满足指定了目标房型的桶（按桶内最早登记先后），再满足未指定房型的旧排队。
+ */
+export function planHoldsWithPriority(
+  waits: readonly WaitSlot[],
+  free: readonly RoomSlot[],
+  cutIns: Readonly<Record<string, number>> = {},
+  vipEnabled = true,
+  skipUnboundCategories?: ReadonlySet<number>,
+): PlannedPriorityHold[] {
+  const taken = new Set<number>();
+  const out: PlannedPriorityHold[] = [];
+  const cap = (r: RoomSlot) => (r.capacity && r.capacity > 0 ? r.capacity : Number.MAX_SAFE_INTEGER);
+  const snug = (list: RoomSlot[]) => list.reduce<RoomSlot | undefined>((best, r) => (!best || cap(r) < cap(best) ? r : best), undefined);
+
+  const byBucket = new Map<string, WaitSlot[]>();
+  for (const w of waits) {
+    const key = waitBucketKey(w.targetCategoryId);
+    const list = byBucket.get(key) ?? [];
+    list.push(w);
+    byBucket.set(key, list);
+  }
+
+  // 指定了目标房型的桶先挑（按桶内最早一条的 id 升序），未指定房型的 'any' 排最后
+  const bucketKeys = [...byBucket.keys()].sort((a, b) => {
+    if (a === 'any' && b !== 'any') return 1;
+    if (b === 'any' && a !== 'any') return -1;
+    const minA = Math.min(...byBucket.get(a)!.map((x) => x.id));
+    const minB = Math.min(...byBucket.get(b)!.map((x) => x.id));
+    return minA - minB;
+  });
+
+  for (const bucketKey of bucketKeys) {
+    let remaining = [...byBucket.get(bucketKey)!];
+    let used = cutIns[bucketKey] ?? 0;
+    while (remaining.length > 0) {
+      const ordered = predictPriorityOrder(
+        remaining.map((w) => ({
+          id: w.id,
+          vip: Boolean(w.vip),
+          priorityProtected: Boolean(w.priorityProtected),
+          since: w.since ?? new Date(w.id * 1000).toISOString(),
+          slot: w,
+        })),
+        used,
+        vipEnabled,
+      );
+      const open = free.filter((r) => !taken.has(r.spaceId) && (bucketKey !== 'any' || !skipUnboundCategories || r.categoryId === null || !skipUnboundCategories.has(r.categoryId)));
+      if (!open.length) break;
+      let matched: { entry: (typeof ordered)[number]['entry']; room: RoomSlot } | null = null;
+      for (const step of ordered) {
+        const w = step.entry.slot;
+        const room = snug(open.filter((r) => fitsWaitSlot(w, r) && roomFitLevel(w.rooms, r) === 'preferred')) ?? snug(open.filter((r) => fitsWaitSlot(w, r)));
+        if (room) {
+          matched = { entry: step.entry, room };
+          break;
+        }
+      }
+      if (!matched) break;
+      taken.add(matched.room.spaceId);
+      out.push({ waitId: matched.entry.slot.id, spaceId: matched.room.spaceId, bucketKey });
+      const others = ordered.map((s) => s.entry).filter((e) => e.id !== matched.entry.id);
+      used = nextCutInCount(matched.entry, others, used, vipEnabled).nextUsed;
+      remaining = remaining.filter((w) => w.id !== matched.entry.slot.id);
+    }
   }
   return out;
 }
@@ -173,6 +264,14 @@ export interface RoomWaitView {
   heldSpaceId: number | null;
   heldAt: string | null;
   createdAt: string;
+  /** 排队指定的目标房型（迁移 1027）；空 = 未指定特定房型 */
+  targetCategoryId?: number | null;
+  targetCategoryName?: string | null;
+  /** 是否加入 VIP 优先服务队列（迁移 1027） */
+  vip?: boolean;
+  /** 是否由员工核实等满 20 分钟后手动纳入「优先保护」（迁移 1027） */
+  priorityProtected?: boolean;
+  priorityProtectedAt?: string | null;
 }
 
 /** 排队等房那一行的写法：「H012 · 足疗 60 分钟 · 等了 12 分钟」 */
