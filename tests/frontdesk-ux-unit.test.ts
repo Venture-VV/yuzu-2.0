@@ -17,6 +17,7 @@ import type { PayRow } from '../src/client/features/frontdesk/payments';
 import { heldRowsOf, heldText, heldTotal } from '../src/client/features/frontline/cashierDeskHeld';
 import { isKid, kidTicketNote } from '../src/client/features/frontline/cashierDeskKid';
 import { compApproversText, dueSplitText, reduceAuthLines, reduceLiveText, reducePreviewOf, type DueSplit } from '../src/client/features/frontline/cashierDeskReduce';
+import { groupBuyDueOf, stagedHolds } from '../src/client/features/frontline/cashierDeskGroupBuy';
 import { collectSplitOf, doneSplitOf, skipCodesOf } from '../src/client/features/frontline/cashierDeskStay';
 import { settledOf, staleAfterSettle } from '../src/client/features/frontline/cashierDeskTeam';
 import { complaintsPrintUrl, narrowText } from '../src/client/features/frontline/complaintDeskModel';
@@ -178,6 +179,39 @@ test('07 F4 减免：基数、服务费、抹零加到屏上的应收（cashierD
     expect(reducePreviewOf(undefined, 50_900, 1_000, null)).toBeNull();
     expect(reducePreviewOf({} as CheckoutPreview, null, 1_000, null)).toBeNull();
     expect(reducePreviewOf({} as CheckoutPreview, 50_900, 0, null)).toBeNull();
+  });
+  await step('一步退房 / 一步结束挂的房费与团队套餐成交价不计入通用团购券抵扣上限（JG52、TD10）', () => {
+    const hold = {
+      id: 1,
+      visitId: 11,
+      tagCode: 'C911',
+      platform: 'meituan' as const,
+      code: 'GB911001',
+      dealName: '通用2000',
+      faceCents: 200_000,
+      coverTicket: false,
+      lineIds: [] as number[],
+      verificationId: null,
+      amount: 16_800,
+      coveredCents: null,
+      coverText: '通用代金券',
+      problem: null,
+    };
+    const partyPreview = {
+      visits: [{ visitId: 11, usageFees: [{ usageId: 1, usageNo: 'SY-1', spaceCode: 'P01', amount: 159_900 }] }],
+      groupBuys: [hold],
+    } as unknown as CheckoutPreview;
+    expect(groupBuyDueOf(partyPreview, 176_700)).toBe(16_800);
+    expect(stagedHolds(partyPreview, 176_700, 0)[0]?.amount).toBe(16_800);
+    expect(stagedHolds(partyPreview, 176_700, 5_000)[0]?.amount).toBe(11_800);
+    expect(reducePreviewOf(partyPreview, 176_700, 1_000, null)?.offsets).toBe(16_800);
+
+    const stayPreview = {
+      visits: [{ visitId: 12, stayFees: [{ stayId: 2, stayNo: 'KF-2', roomNo: 'K01', amount: 9_900 }], deal: { price: 20_000, covered: [], coveredTotal: 0, shortfall: 5_000 } }],
+      groupBuys: [{ ...hold, id: 2, visitId: 12, faceCents: 100_000, amount: 41_700 }],
+    } as unknown as CheckoutPreview;
+    expect(groupBuyDueOf(stayPreview, 76_600)).toBe(41_700);
+    expect(stagedHolds(stayPreview, 76_600, 0)[0]?.amount).toBe(41_700);
   });
 });
 

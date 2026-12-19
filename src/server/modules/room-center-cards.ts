@@ -22,6 +22,8 @@ export function orderOnlyCard(r: RoomCard): RoomCard {
     usagePriced: false,
     hotel: null,
     maintenance: null,
+    // 占用（店主 2026-12-18）：状态照给，谁占的、为什么占不给（与维修原因一样）
+    blocked: null,
     dirtySince: null,
     dirtyNote: '',
     dirtyOvernight: false,
@@ -73,7 +75,6 @@ export function statusOnlyCard(r: RoomCard, fee = false): RoomCard {
       queued: [],
       vip: false,
       vipLevel: 0,
-      credits: [],
     })),
     guestText: tags.length ? tags.map((t) => `手牌 ${t}`).join('、') : r.wormhole?.stay ? `手牌 ${r.wormhole.stay.tagCode}` : null,
     // 房内点单的单数与金额照给（店主 2026-11-26：康美部能看到）
@@ -134,7 +135,8 @@ export function statusOnlyCheckoutPreview(p: RoomCheckoutPreview): RoomCheckoutP
 const STATUS_ONLY_REFUSALS: Record<string, (label: string) => string> = {
   ROOM_IN_USE: (label) => `${label} 现在有客人，整间换房只能换到空房：请换一间；只换一位客人用「只换一位」`,
   ROOM_BOOKED: (label) => `${label} 这个时段已有预约，不能换过去：请换一间；是预约的客人到了，请前厅在「预约」里点到店`,
-  ROOM_MAINTENANCE: (label) => `${label} 在维修，恢复以后才能用，请换一间`,
+  ROOM_MAINTENANCE: (label) => `${label} 在维修，不参与自动派房：要用请手动选这间，或换一间`,
+  ROOM_BLOCKED: (label) => `${label} 占用中：取消占用以后才能用，请换一间`,
   ROOM_NOT_FOR_ITEM: (label) => `${label} 做不了房里客人的项目（项目配的可用房型、房间不含这间），请换一间`,
 };
 
@@ -145,7 +147,8 @@ const STATUS_ONLY_REFUSALS: Record<string, (label: string) => string> = {
 const STATUS_ONLY_OPEN_REFUSALS: Record<string, (label: string) => string> = {
   ROOM_IN_USE: (label) => `${label} 现在有客人，请换一间；同一间房再加一位客人，点开这间房用「同房加人」`,
   ROOM_BOOKED: (label) => `${label} 这个时段已有预约，不能再排：是预约的客人到了，请前厅在「预约」里点到店；不是的请换一间`,
-  ROOM_MAINTENANCE: (label) => `${label} 在维修，恢复以后才能用，请换一间`,
+  ROOM_MAINTENANCE: (label) => `${label} 在维修，不参与自动派房：要用请手动选这间，或换一间`,
+  ROOM_BLOCKED: (label) => `${label} 占用中：取消占用以后才能用，请换一间`,
 };
 
 export function statusOnlyRefusal(e: unknown, label: string, texts: Record<string, (label: string) => string> = STATUS_ONLY_REFUSALS): unknown {

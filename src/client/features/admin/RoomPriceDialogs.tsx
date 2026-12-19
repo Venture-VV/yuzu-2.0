@@ -145,7 +145,7 @@ export function GroupDialog({ group, onClose, onSaved }: { group: RoomGroupView 
               ]}
             />
           </Field>
-          <Field label="开房派不派技师">
+          <Field label="开房派不派技师" hint="选「派」，钟房能把钟派进这一组的房；业态是 SPA、按摩、踩背、头疗、足浴、投影足浴的不选也能派">
             <Segmented<'yes' | 'no'>
               ariaLabel="开房派不派技师"
               value={d.dispatchTechnician ? 'yes' : 'no'}
@@ -156,7 +156,7 @@ export function GroupDialog({ group, onClose, onSaved }: { group: RoomGroupView 
               ]}
             />
           </Field>
-          <Field label="业态" htmlFor="rpt-group-biz" hint="这一组的房一样，空间台账按它认房">
+          <Field label="业态" htmlFor="rpt-group-biz" hint="这一组的房一样，房态按它认房：能开房、做项目的写 SPA、按摩、踩背、头疗、足浴、投影足浴里的一个（足浴包房写「足浴」）">
             <Input id="rpt-group-biz" value={d.businessType} maxLength={8} onChange={(e) => set({ businessType: e.target.value })} data-testid="rpt-group-biz" />
           </Field>
           <Field label="房态上放在哪个页签" htmlFor="rpt-group-tab" hint="空着 = 用房间类型的名字；几类写同一个就放进同一个页签">
@@ -515,9 +515,14 @@ export function RoomCellDialog({ row, onClose, onSaved }: { row: RoomPriceRowVie
             ))}
             {plan.create.length > 0 && <p>新建：{list(plan.create)}</p>}
             {plan.restore.length > 0 && <p>恢复原来那间：{list(plan.restore)}</p>}
-            {plan.move.length > 0 && <p>从别的行移过来：{plan.move.map((m) => `${m.code}（原「${m.from}」）`).join('、')}</p>}
+            {plan.move.length > 0 && <p>从别的行移过来：{plan.move.map((m) => `${m.code}（${m.from ? `原「${m.from}」` : '原来没归到哪一行'}）`).join('、')}</p>}
             {plan.disable.length > 0 && <p className="text-clay">停用：{list(plan.disable)}</p>}
             {nothing && <p className="text-ink-3">跟现在一样，不用改。</p>}
+            {plan.notes.map((n, i) => (
+              <p key={`note-${i}`} className="text-ink-2" data-testid="rpt-cell-note">
+                {n}
+              </p>
+            ))}
           </div>
         )}
       </fieldset>

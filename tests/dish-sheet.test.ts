@@ -482,3 +482,75 @@ test('菜品 SKU 表：重名的已删除菜在上传里就地处理（LS18）',
     expect(p.body.issues).toEqual([expect.objectContaining({ name: '足浴套餐', field: 'name', message: expect.stringMatching(/别的收银项目/) })]);
   });
 });
+
+// #698（#694 留下的）：表里给现有的菜改名，原来不核对就写进去，会和别的菜、已删除的菜、别的收银项目同名；
+// 菜品管理里改名是拦的（DISH_NAME_TAKEN）。现在预览就列成能在弹窗里改名的问题；两道互换名字、只改大小写照常
+test('菜品 SKU 表：表里给现有的菜改名也不能和价目里别的同名（#698）', async ({ step }) => {
+  const { syncProductLibrary } = await import('../src/server/modules/product-library/sync');
+  const make = async (name: string) => {
+    const r = await api(ctx.app, ctx.owner, 'POST', '/api/dining/dishes', {
+      clientKey: randomUUID(),
+      name,
+      category: '餐饮',
+      slot: 'restaurant:餐饮',
+      stationId: station['热菜档'],
+      prices: { standard: 2600 },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    return (await dishOf(name))!;
+  };
+  for (const name of ['红烧茄子', '干煸豆角', 'cola 冰饮']) await make(name);
+  // 已删除的一道、下架的一道（下架的不在导出的表里）、一样不是菜的收银项目
+  const gone = await make('鱼香茄子');
+  expect((await api(ctx.app, ctx.owner, 'POST', `/api/dining/dishes/${gone.id}/delete`, { clientKey: randomUUID(), rev: gone.rev })).status).toBe(200);
+  const off = await make('地三鲜');
+  expect((await api(ctx.app, ctx.owner, 'POST', `/api/dining/dishes/${off.id}/active`, { clientKey: randomUUID(), active: false, rev: off.rev })).status).toBe(200);
+  await ctx.sql`INSERT INTO service_items (name, category, price, active) VALUES ('肩颈放松', '大堂按摩', 9800, true)`;
+  await syncProductLibrary(ctx.sql);
+  /** 导出的表，把叫 from 的那一行改名成 to（编码照旧，就是给那一道改名） */
+  const renamed = async (pairs: [string, string][]) => {
+    const { header, rows } = await exported();
+    const records = rows.map((r) => asRecord(header, r));
+    // 先都找到再改，互换名字时不会把刚改过的那一行又找回来
+    const hits = pairs.map(([from, to]) => [records.find((x) => x['菜品名称'] === from)!, from, to] as const);
+    for (const [r, from, to] of hits) {
+      expect(r['SKU编码'], from).toBeTruthy();
+      r['菜品名称'] = to;
+    }
+    return preview(sheetFile(header, records));
+  };
+
+  await step('改成已删除的菜、下架了不在表里的菜、别的收银项目的名字：预览就报（能在弹窗里改名），不生效、不出同名', async () => {
+    for (const [to, why] of [
+      ['鱼香茄子', /已删除的菜里有一道同名的/],
+      ['地三鲜', /已经有一道「地三鲜」（下架了，不在表里）/],
+      ['肩颈放松', /别的收银项目/],
+    ] as const) {
+      const p = await renamed([['红烧茄子', to]]);
+      expect(p.status, JSON.stringify(p.body)).toBe(200);
+      expect(p.body.issues, to).toEqual([expect.objectContaining({ name: to, field: 'name', message: expect.stringMatching(/^「红烧茄子」改名成/) })]);
+      expect(p.body.issues[0]!.message, to).toMatch(why);
+      expect((await apply(p.body)).status, to).not.toBe(200);
+    }
+    const [same] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM service_items WHERE name IN ('鱼香茄子', '地三鲜', '肩颈放松', '红烧茄子')`;
+    expect(same!.n).toBe(4);
+    expect(await dishOf('红烧茄子')).toBeTruthy();
+  });
+
+  await step('两道互换名字、只改大小写：不算撞，照常生效', async () => {
+    const eggplant = (await dishOf('红烧茄子'))!.id;
+    const beans = (await dishOf('干煸豆角'))!.id;
+    const p = await renamed([
+      ['红烧茄子', '干煸豆角'],
+      ['干煸豆角', '红烧茄子'],
+      ['cola 冰饮', 'Cola 冰饮'],
+    ]);
+    expect(p.status, JSON.stringify(p.body)).toBe(200);
+    expect(p.body.issues).toEqual([]);
+    const r = await apply(p.body);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect((await dishOf('干煸豆角'))!.id).toBe(eggplant);
+    expect((await dishOf('红烧茄子'))!.id).toBe(beans);
+    expect(await dishOf('Cola 冰饮')).toBeTruthy();
+  });
+});

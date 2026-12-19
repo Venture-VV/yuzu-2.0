@@ -34,11 +34,23 @@ import {
   type RoomPriceTableRow,
   type RoomPriceTableSnapshot,
 } from '@shared/room-price-table';
-import { boardTabOf, defaultGroupHead, DEFAULT_PRICE_MORE, ROOM_PRICE_TABLE_FILE, sourceOfMode, type RoomPriceImportPreview, type RoomSkuPlan, type RoomPriceTableView } from '@shared/room-groups';
+import {
+  boardTabOf,
+  defaultGroupHead,
+  DEFAULT_PRICE_MORE,
+  ROOM_PRICE_TABLE_FILE,
+  ROOM_SETTINGS_FIXABLE,
+  sourceOfMode,
+  type RoomPriceImportPreview,
+  type RoomSettingsFixColumn,
+  type RoomSettingsFixes,
+  type RoomSkuPlan,
+  type RoomPriceTableView,
+} from '@shared/room-groups';
 import { MAX_BUSINESS_TYPE } from '@shared/spaces';
 import { can } from '@shared/permissions';
 import type { RoomTypeImportRecord } from '@shared/room-types';
-import type { Db } from '../db';
+import { isUniqueViolation, type Db } from '../db';
 import { guardAny } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
 import { ctxOf, type Deps, type OpContext } from '../lib/context';
@@ -52,10 +64,24 @@ import { parse } from '../lib/validate';
 import { buildWorkbook, type WbCell } from '../lib/xlsx';
 import { erpOpAbandoned } from './erp-ops';
 import { lockSettings } from '../lib/rule-settings';
-import { planRoomSettings, readRoomSettings, roomSettingsSheet, touchesAutoExcluded, writeRoomSettings, type FreshRoom, type MainRoom, type SettingsPlan } from './room-price-settings';
+import {
+  loadPlaces,
+  planRoomSettings,
+  readRoomSettings,
+  roomSettingsSheet,
+  settingsFloors,
+  touchesAutoExcluded,
+  writeRoomSettings,
+  type FreshRoom,
+  type MainRoom,
+  type SettingsFix,
+  type SettingsPlan,
+  type SettingsSheet,
+} from './room-price-settings';
 import { loadRoomPriceTable, recordRoomPriceChange, writePlanCols } from './room-price-table';
 import { busySpaceIds } from './room-types';
 import { lockLedger } from './spaces';
+import { assertSessionsKept, groupDispatchIds } from './room-dispatch';
 import { lockCategories } from './table-types';
 
 const FileFields = {
@@ -77,6 +103,16 @@ const FileFields = {
     )
     .refine((f) => Object.keys(f).length <= MAX_ROOM_PRICE_TABLE_ROWS, { message: `一次最多改 ${MAX_ROOM_PRICE_TABLE_ROWS} 行` })
     .default({}),
+  /** 第二张表「单间设置」在导入框里改的格子（JG55）：这一张的行号 → 列 → 改成的值 */
+  settingsFixes: z
+    .record(
+      z.string().regex(/^\d{1,6}$/, '改的行号不对，请重新选文件'),
+      z.partialRecord(z.enum(ROOM_SETTINGS_FIXABLE, '改的列不认识，请重新选文件'), z.string().max(MAX_ROOM_PRICE_FIX_CELL, `一格最多 ${MAX_ROOM_PRICE_FIX_CELL} 个字`)),
+    )
+    .refine((f) => Object.keys(f).length <= MAX_ROOM_PRICE_TABLE_ROWS, { message: `一次最多改 ${MAX_ROOM_PRICE_TABLE_ROWS} 行` })
+    .default({}),
+  /** 第二张表在导入框里选了「这一行不导」的行号（JG55）：这间房的单间设置照系统里的不动 */
+  settingsSkip: z.array(z.number().int().positive().max(999_999)).max(MAX_ROOM_PRICE_TABLE_ROWS, `一次最多 ${MAX_ROOM_PRICE_TABLE_ROWS} 行不导`).default([]),
 };
 const PreviewInput = z.object(FileFields).refine((f) => !!f.csv !== !!f.xlsxBase64, { message: '请选择一个 Excel 或 CSV 文件', path: ['xlsxBase64'] });
 const ApplyInput = z
@@ -152,7 +188,13 @@ async function loadState(deps: Deps, db: Db, parsed: RoomPriceTableParse): Promi
     .concat(table.ungrouped)
     .flatMap((r) => r.rooms.filter((x) => x.inUse).map((x) => x.code));
   const codes = [...new Set(parsed.groups.flatMap((g) => g.rows.flatMap((r) => r.rooms)).concat(rows.flatMap(({ r }) => r.rooms.map((x) => x.code))))];
-  const spaceRows = codes.length ? await db<SpaceRow[]>`SELECT id, code, active, floor_id, zone_id, business_type, display_name, capacity FROM spaces WHERE code IN ${db(codes)}` : [];
+  // 房号照价格表的口径（休息大厅设了床位号的按床位号），只认本店的（JG55：原来按空间编码、不分店找，床位停用、改名找不到那一间，
+  // 别的店同一个编码的空间会被当成这家的「恢复」）；停用、删了的也取（同一房号按原来那间恢复，迁移 987）
+  const spaceRows = codes.length
+    ? await db<SpaceRow[]>`
+        SELECT id, coalesce(bed_no, code) AS code, active, floor_id, zone_id, business_type, display_name, capacity
+        FROM spaces WHERE store_id = ${currentStoreId()} AND coalesce(bed_no, code) IN ${db(codes)}`
+    : [];
   const entries = new Map<string, { code: string; name: string }>();
   for (const e of await db<{ itemCode: string; name: string }[]>`
     SELECT e.item_code, e.name FROM price_catalog_entries e JOIN price_catalog_sets s ON s.id = e.set_id
@@ -160,6 +202,44 @@ async function loadState(deps: Deps, db: Db, parsed: RoomPriceTableParse): Promi
     ORDER BY e.id`)
     if (!entries.has(norm(e.name))) entries.set(norm(e.name), { code: e.itemCode, name: e.name });
   return { table, snapshot: { groups: groups.filter((g) => g.name || g.rows.length), inUse }, categoryOf, skuOf, spaces: new Map(spaceRows.map((s) => [s.code, s])), entries };
+}
+
+/**
+ * 停用着、没删的旧房型里，和表里某一行同名的（不分大小写、去掉两头空格，与房型名唯一索引 room_categories_name_uq 同一个口径）。
+ * 价格表只列在用的房型，这些看不见，名字却还占着（迁移 987 的唯一索引只放过删了的）：从前「只用导入的房型」导入停用的、
+ * 房态里手动停用的都会这样。表里同名的那一行新建（或改成这个名字）时撞上唯一索引，导入回 500、页面一直「结果待确认」，
+ * 原样重提还是 500（店主 2026-12-18 截图：价格表根本传不上去）。以表为准：导入时把它们标删除、腾出名字（与表里没有的行同一个处理），
+ * 预览里列出来。
+ */
+async function dormantCategories(db: Db, parsed: RoomPriceTableParse): Promise<{ id: number; name: string; row: number }[]> {
+  const rows = parsed.groups.flatMap((g) => g.rows);
+  if (!rows.length) return [];
+  // 同名的取表里第一行（行号给预览，看得见是哪一行要用这个名字）
+  const hits = await db<{ id: number; name: string; i: number }[]>`
+    SELECT c.id, c.name, min(t.i)::int AS i
+    FROM room_categories c JOIN unnest(${rows.map((r) => r.name)}::text[]) WITH ORDINALITY AS t (n, i) ON lower(btrim(t.n)) = lower(btrim(c.name))
+    WHERE c.store_id = ${currentStoreId()} AND c.deleted_at IS NULL AND NOT c.active
+    GROUP BY c.id, c.name ORDER BY c.id`;
+  return hits.map((h) => ({ id: Number(h.id), name: h.name, row: rows[h.i - 1]?.row ?? 0 }));
+}
+
+const UNIQUE_LABELS: Record<string, string> = { room_categories_name_uq: '房型名', room_groups_name_uq: '房间类型', spaces_code_uq: '房号', spaces_bed_no_uq: '床位号' };
+
+/**
+ * 导入事务里撞上的数据库保护（兜底）：事务已经回滚、什么都没改，回明确的「没导入」和原因，不回 500。
+ * 原来回 500，页面只能当「结果待确认」，查回查不到、原样重提还是 500，一直卡在框上面（店主 2026-12-18）；
+ * 预览已经把能想到的都列成「要先处理」，走到这里的是没想到的，说清楚撞的是什么，照现在的再预览一遍
+ */
+function importDbError(e: unknown): unknown {
+  const pg = e as { code?: string; constraint_name?: string; detail?: string; message?: string } | null;
+  if (isUniqueViolation(e)) {
+    const label = UNIQUE_LABELS[pg?.constraint_name ?? ''];
+    const value = /\)=\((?:\d+, )?(.+)\) already exists/.exec(pg?.detail ?? '')?.[1];
+    const what = label ? `${label}${value ? `「${value}」` : ''}和系统里已有的重了` : (pg?.message ?? '有名字或编号和系统里已有的重了');
+    return unprocessable('IMPORT_INVALID', `这次没有导入，什么都没改：${what}。请照现在的预览改好再导`);
+  }
+  if (pg?.code === 'P0001') return unprocessable('IMPORT_INVALID', `这次没有导入，什么都没改：${pg.message ?? '数据库拒绝了这次写入'}`);
+  return e;
 }
 
 function readTable(f: { csv?: string; xlsxBase64?: string; fixes: RoomPriceTableFixes }): {
@@ -184,6 +264,30 @@ function readTable(f: { csv?: string; xlsxBase64?: string; fixes: RoomPriceTable
 function fixesOf(x: RoomPriceTableFixes): RoomPriceTableFixes | null {
   const rows = Object.entries(x).filter(([, cols]) => Object.keys(cols).length > 0);
   return rows.length ? Object.fromEntries(rows) : null;
+}
+
+/** 第二张表在框里改的、不导的（JG55）：同上，一样没有时为 null，散列、摘要都不带 */
+function settingsFixOf(f: { settingsFixes: RoomSettingsFixes; settingsSkip: number[] }): { settingsFixes?: RoomSettingsFixes; settingsSkip?: number[] } | null {
+  const rows = Object.entries(f.settingsFixes).filter(([, cols]) => Object.keys(cols).length > 0);
+  const skip = [...new Set(f.settingsSkip)].sort((a, b) => a - b);
+  if (!rows.length && !skip.length) return null;
+  return { ...(rows.length ? { settingsFixes: Object.fromEntries(rows) } : {}), ...(skip.length ? { settingsSkip: skip } : {}) };
+}
+const settingsFix = (x: ReturnType<typeof settingsFixOf>): SettingsFix => ({ fixes: x?.settingsFixes ?? {}, skip: x?.settingsSkip ?? [] });
+
+/** 第二张表要在框里改的行：有问题的、框里改过的、选了不导的 */
+function settingsFixRowsOf(sheet: SettingsSheet | null, plan: SettingsPlan | null): RoomPriceImportPreview['settingsFixRows'] {
+  if (!sheet) return [];
+  const bad = new Set((plan?.blocked ?? []).map((b) => b.row));
+  return sheet.all
+    .filter((r) => bad.has(r.row) || r.fixed.length > 0 || r.skipped)
+    .map((r) => ({
+      row: r.row,
+      code: r.cells['房号'],
+      cells: Object.fromEntries(ROOM_SETTINGS_FIXABLE.map((c) => [c, r.cells[c]])) as Record<RoomSettingsFixColumn, string>,
+      fixed: r.fixed,
+      skipped: r.skipped,
+    }));
 }
 
 /** 框里要给改的行：有 error 的、要先改表里写了行号的、框里改过的（改好了也留着，看得见改了什么）；表头那一行的问题（缺列、只有表头）改格子解决不了，不列 */
@@ -211,16 +315,29 @@ const confirmedCodes = (codes: Record<string, string>) => Object.fromEntries(Obj
 async function computePreview(
   deps: Deps,
   db: Db,
-  f: { fileName: string; csv?: string; xlsxBase64?: string; codes: Record<string, string>; floorId: number | null; fixes: RoomPriceTableFixes },
+  f: {
+    fileName: string;
+    csv?: string;
+    xlsxBase64?: string;
+    codes: Record<string, string>;
+    floorId: number | null;
+    fixes: RoomPriceTableFixes;
+    settingsFixes: RoomSettingsFixes;
+    settingsSkip: number[];
+  },
   canRules: boolean,
 ) {
   const fixes = fixesOf(f.fixes);
+  const sFix = settingsFixOf(f);
   const sheet = readTable({ ...f, fixes: fixes ?? {} });
+  // 第二张表「单间设置」（5d-5，JG51）：没有这一张为 null，单间设置一律不动；框里改的、不导的套上去（JG55）
+  const settings = readRoomSettings(f, settingsFix(sFix));
+  const places = settings ? await loadPlaces(db) : null;
   const { parsed, sha256 } = sheet;
   const codes = confirmedCodes(f.codes);
   const state = await loadState(deps, db, parsed);
   const d = diffRoomPriceTable(state.snapshot, parsed, codes);
-  const blocked = [...d.blocked];
+  const blocked: RoomPriceImportPreview['blocked'] = [...d.blocked];
   // 全店房型不重名（不同组也不行）：表里两组写了同一个名字的要先改表
   const seen = new Map<string, RoomPriceTableRow>();
   for (const g of parsed.groups)
@@ -234,6 +351,21 @@ async function computePreview(
   // 新建的房：停用或删了的同一房号按原来那间恢复（迁移 987）；真新建的照这一行原来的房放，没有就要选楼层
   const restored = d.newRooms.filter((r) => state.spaces.has(r.code)).map((r) => r.code);
   const fresh = d.newRooms.filter((r) => !state.spaces.has(r.code));
+  const rowNo = (group: string, name: string) => parsed.groups.find((g) => g.name === group)?.rows.find((r) => r.name === name)?.row ?? 0;
+  // 真新建的房号是某张床位的空间编码（床位设了床位号，价格表按床位号认，按编码找不到它）：照写会撞上空间编码唯一索引，导入回 500。
+  // 要先改：要的是这张床位就写床位号，新建的房换一个房号（与《房间与房价》导入同一个处理）
+  if (fresh.length)
+    for (const b of await db<{ code: string; bedNo: string }[]>`
+      SELECT code, bed_no FROM spaces WHERE store_id = ${currentStoreId()} AND bed_no IS NOT NULL AND code IN ${db(fresh.map((r) => r.code))} ORDER BY code`) {
+      const r = fresh.find((x) => x.code === b.code)!;
+      blocked.push({
+        code: b.code,
+        row: rowNo(r.group, r.name),
+        reason: `房号 ${b.code} 是床位「${b.bedNo}」的空间编码（这张床位按床位号 ${b.bedNo} 认）：要的是这张床位就写 ${b.bedNo}，新建的房换一个房号`,
+      });
+    }
+  // 停用着、没删的同名旧房型：导入时标删除，名字给表里这一行（不然撞上房型名唯一索引，导入回 500）
+  const dormant = await dormantCategories(db, parsed);
   // 补人数（店主 2026-12-18，RF37，#426）：台账里已有、几人间空着的房照表里这一行的「可入住人数」补上；已经设了的不改，这一行没写人数的不补
   let filledCapacity: RoomPriceImportPreview['filledCapacity'] = [];
   const filled = new Set<string>();
@@ -260,8 +392,26 @@ async function computePreview(
     activeTaken.map((c) => Number(state.spaces.get(c)!.id)),
   );
   for (const c of activeTaken) if (busyTaken.has(Number(state.spaces.get(c)!.id))) blocked.push({ code: c, row: 0, reason: `${c} 有人在用，不能换到表里那一行` });
-  const needFloor = fresh.some((r) => placeOf(r.group, r.name) === null) && f.floorId === null;
-  if (needFloor) blocked.push({ code: fresh.map((r) => r.code).join('、'), row: 0, reason: '有新建的房，这一行还没有别的房可以照着放：请选新建的房放在哪一层' });
+  // 挂着客房房间的客房（价格表 2026-12-18 起列出客房）：以表为准要停用的先在「房间 → 客房」处理——只停空间，客房房间还在、还能入住
+  // （与空间台账停用同一条 SPACE_HAS_ROOM）。原来价格表看不见客房，以表为准从不停它们
+  const goneId = new Map(d.disabledRooms.map((r) => [Number(state.spaces.get(r.code)!.id), r.code] as const));
+  if (goneId.size)
+    for (const r of await db<{ spaceId: number; roomNo: string }[]>`
+      SELECT space_id, room_no FROM rooms WHERE active AND space_id IN ${db([...goneId.keys()])} ORDER BY room_no`) {
+      const code = goneId.get(Number(r.spaceId))!;
+      blocked.push({ code, row: 0, reason: `${code} 挂着客房房间「${r.roomNo}」，表里没有它、以表为准要停用：先在后台「房间 → 客房」里取消挂接或停用这间客房房间，或把它写回表里` });
+    }
+  // 新建的房放哪一层：照这一行已有的房 → 框里选的楼层 → 第二张表写的楼层（只写了区域的照区域那一层，JG55）；都没有才要选
+  const sheetFloor = settingsFloors(settings, places);
+  const newFloor = (r: { group: string; name: string; code: string }): number | null => placeOf(r.group, r.name) ?? f.floorId ?? sheetFloor.get(r.code) ?? null;
+  const floorless = fresh.filter((r) => newFloor(r) === null);
+  const needFloor = floorless.length > 0;
+  if (needFloor)
+    blocked.push({
+      code: floorless.map((r) => r.code).join('、'),
+      row: 0,
+      reason: `有新建的房（${floorless.map((r) => r.code).join('、')}），这一行还没有别的房可以照着放、「单间设置」里也没写楼层或区域：请选新建的房放在哪一层`,
+    });
   // 商品库编码怎么来（第 6.3 节）
   const skus: RoomSkuPlan[] = [];
   const oldByKey = new Map<string, number>(state.categoryOf);
@@ -280,10 +430,8 @@ async function computePreview(
         skus.push(e ? { group: g.name, name: r.name, row: r.row, how: 'link', code: e.code, from: e.name } : { group: g.name, name: r.name, row: r.row, how: 'new', code: null });
       }
     }
-  // 第二张表「单间设置」（5d-5，JG51）：没有这一张为 null，单间设置一律不动
-  const settings = readRoomSettings(f);
   let settingsPlan: SettingsPlan | null = null;
-  if (settings) {
+  if (settings && places) {
     const main = new Map<string, MainRoom>();
     for (const g of parsed.groups)
       for (const r of g.rows) {
@@ -297,10 +445,10 @@ async function computePreview(
     for (const nr of d.newRooms) {
       const row = parsed.groups.find((g) => g.name === nr.group)?.rows.find((r) => r.name === nr.name);
       const sp = state.spaces.get(nr.code);
-      fresh.set(nr.code, { spaceId: sp ? Number(sp.id) : null, displayName: nr.displayName ?? nr.code, capacity: row?.capacity ?? 1, floorId: placeOf(nr.group, nr.name) ?? f.floorId });
+      fresh.set(nr.code, { spaceId: sp ? Number(sp.id) : null, displayName: nr.displayName ?? nr.code, capacity: row?.capacity ?? 1, floorId: newFloor(nr) });
       if (!sp && nr.displayName) renamed.set(nr.code, nr.displayName);
     }
-    settingsPlan = await planRoomSettings(db, settings, { table: state.table, main, renamed, fresh, canRules });
+    settingsPlan = await planRoomSettings(db, settings, { table: state.table, main, renamed, fresh, canRules, places });
     blocked.push(...settingsPlan.blocked);
     // 第二张表写到的房，几人间照第二张表写（空着 = 跟这一行），补人数里不再列，免得一间房两处说法
     const bySheet = new Set(settingsPlan.writes.map((w) => w.code));
@@ -323,18 +471,38 @@ async function computePreview(
     disabledRooms: d.disabledRooms,
     disabledRows: d.disabledRows,
     disabledGroups: d.disabledGroups.filter((g) => g !== ''),
+    // 没有时不带这一项：摘要与加这一项以前一样（部署前没收到结果的导入，部署后按原内容重新提交照样认）
+    ...(dormant.length ? { dormantRows: dormant.map((x) => ({ name: x.name, row: x.row })) } : {}),
     blocked,
     skus,
     needFloor,
     roomSettings: settingsPlan?.changes ?? null,
-    ...fixRowsOf(sheet, blocked, fixes ?? {}),
+    // 第二张表的问题不挂到第一张表同号的行上（JG55）
+    ...fixRowsOf(
+      sheet,
+      blocked.filter((b) => !b.sheet),
+      fixes ?? {},
+    ),
+    settingsFixRows: settingsFixRowsOf(settings, settingsPlan),
     ok: parsed.ok && blocked.length === 0,
   };
   const digest = createHash('sha256')
-    // fixRows、fixColumns 由文件与改动算出来（文件的 sha256、改动都已在摘要里），不另算；没改格子时与加这一项以前同一个摘要
-    .update(JSON.stringify({ ...preview, fileName: undefined, fixRows: undefined, fixColumns: undefined, codes, floorId: f.floorId, ...(fixes ? { fixes } : {}) }))
+    // fixRows、fixColumns、settingsFixRows 由文件与改动算出来（文件的 sha256、改动都已在摘要里），不另算；没改格子时与加这一项以前同一个摘要
+    .update(
+      JSON.stringify({
+        ...preview,
+        fileName: undefined,
+        fixRows: undefined,
+        fixColumns: undefined,
+        settingsFixRows: undefined,
+        codes,
+        floorId: f.floorId,
+        ...(fixes ? { fixes } : {}),
+        ...sFix,
+      }),
+    )
     .digest('hex');
-  return { preview: { ...preview, digest }, parsed, codes, state, placeOf, settingsPlan };
+  return { preview: { ...preview, digest }, parsed, codes, state, newFloor, settingsPlan, dormant };
 }
 
 export async function previewRoomPriceImport(deps: Deps, raw: unknown, canRules: boolean): Promise<RoomPriceImportPreview> {
@@ -346,8 +514,11 @@ export async function previewRoomPriceImport(deps: Deps, raw: unknown, canRules:
 export async function applyRoomPriceImport(deps: Deps, raw: unknown, ctx: OpContext): Promise<{ import: RoomTypeImportRecord; replayed: boolean }> {
   const f = parse(ApplyInput, raw);
   if (f.storeId !== undefined && f.storeId !== currentStoreId()) throw conflict('STORE_MISMATCH', '这次导入是在另一家门店提交的：请切回原来的门店再查回或重提');
-  const requestHash = hashRequest({ ...f, clientKey: undefined, fixes: fixesOf(f.fixes) ?? undefined });
-  const id = await deps.sql.begin(async (tx) => {
+  // 没在框里改、没选不导的：散列跟加这几项以前一模一样（部署前没收到结果的导入照样认）
+  const sFix = settingsFixOf(f);
+  const requestHash = hashRequest({ ...f, clientKey: undefined, fixes: fixesOf(f.fixes) ?? undefined, settingsFixes: sFix?.settingsFixes, settingsSkip: sFix?.settingsSkip });
+  // 写库撞上的数据库保护（重名、重号、触发器）：事务已回滚，回明确的「没导入」和原因（importDbError），不回 500
+  const write = deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
     await lockOpKey(tx, f.clientKey);
     const [seenOp] = await tx<{ opType: string; requestHash: string; refId: number }[]>`SELECT op_type, request_hash, ref_id FROM idempotency_keys WHERE key = ${f.clientKey}`;
@@ -357,7 +528,7 @@ export async function applyRoomPriceImport(deps: Deps, raw: unknown, ctx: OpCont
     }
     await assertNotFenced(tx, f.clientKey, 'space_import', erpOpAbandoned);
     // 第二张表写了「不参加自动排房」的要改房态规则：规则锁排在台账锁前面（与休闲娱乐一键建同一个方向，docs/LOCKING.md）
-    if (touchesAutoExcluded(readRoomSettings(f))) await lockSettings(tx);
+    if (touchesAutoExcluded(readRoomSettings(f, settingsFix(sFix)))) await lockSettings(tx);
     await lockLedger(tx);
     await lockCategories(tx);
     await tx`SELECT id FROM room_groups WHERE store_id = ${currentStoreId()} ORDER BY id FOR UPDATE`;
@@ -368,7 +539,7 @@ export async function applyRoomPriceImport(deps: Deps, raw: unknown, ctx: OpCont
     const spaceIds = [...first.state.spaces.values()].map((s) => Number(s.id)).sort((a, b) => a - b);
     if (spaceIds.length) await tx`SELECT id FROM spaces WHERE id IN ${tx(spaceIds)} ORDER BY id FOR UPDATE`;
     // 锁住以后重算（有没有人在用、房在哪一行都以这时为准）
-    const { preview: p, parsed, codes, state, placeOf, settingsPlan } = await computePreview(deps, tx, f, canRules);
+    const { preview: p, parsed, codes, state, newFloor, settingsPlan, dormant } = await computePreview(deps, tx, f, canRules);
     const errors = p.issues.filter((i) => i.level === 'error');
     if (errors.length || p.blocked.length) {
       throw unprocessable(
@@ -381,10 +552,20 @@ export async function applyRoomPriceImport(deps: Deps, raw: unknown, ctx: OpCont
       );
     }
     if (p.digest !== f.digest) throw conflict('IMPORT_CHANGED', '预览以后价格表或房间变了（可能有人同时在改、有房开了），这次没有导入；请重新预览再确认');
-    const fixedCells = p.fixRows.reduce((n, r) => n + r.fixed.length, 0);
-    const note = `导入《${f.fileName}》${fixedCells ? `（导入框里改了 ${fixedCells} 格）` : ''}`.slice(0, 200);
+    const fixedCells = p.fixRows.reduce((n, r) => n + r.fixed.length, 0) + p.settingsFixRows.reduce((n, r) => n + (r.skipped ? 0 : r.fixed.length), 0);
+    const skippedRows = p.settingsFixRows.filter((r) => r.skipped).length;
+    const inBox = [fixedCells ? `改了 ${fixedCells} 格` : '', skippedRows ? `单间设置 ${skippedRows} 行不导` : ''].filter(Boolean).join('、');
+    const note = `导入《${f.fileName}》${inBox ? `（导入框里${inBox}）` : ''}`.slice(0, 200);
     const at = ctx.at ?? new Date();
     const actor = ctx.actor.id;
+
+    // 组头派技师（JG57）：导入可能删组、把行挪到别的组、新组按名字给默认的派不派；写完再看，不再算派技师的房里还有派不了钟的钟单整笔拒绝
+    const dispatching = await groupDispatchIds(tx);
+
+    // ⓪ 表里没有的房间类型先停用并标删除，再建新的：只差大小写的（系统里「Spa房」、表里「SPA房」）腾出名字，不撞房间类型唯一索引
+    const goneGroups = state.table.groups.filter((g) => !parsed.groups.some((x) => x.name === g.name)).map((g) => g.id);
+    if (goneGroups.length)
+      await tx`UPDATE room_groups SET active = false, deleted_at = ${at}, deleted_by = ${actor}, version = version + 1, updated_by = ${actor}, updated_at = ${at} WHERE id IN ${tx(goneGroups)}`;
 
     // ① 房间类型：新建的照名字给默认组头；表里写了板块的照写的改
     const groupId = new Map(state.table.groups.map((g) => [g.name, g.id]));
@@ -458,14 +639,26 @@ export async function applyRoomPriceImport(deps: Deps, raw: unknown, ctx: OpCont
       for (const cid of goneRows)
         await recordRoomPriceChange(tx, { groupId: null, categoryId: cid, action: 'delete', fields: ['房间名称'], before: { 房间名称: '' }, after: { 房间名称: null }, note }, ctx);
     }
-    const goneGroups = state.table.groups.filter((g) => !parsed.groups.some((x) => x.name === g.name)).map((g) => g.id);
-    if (goneGroups.length)
-      await tx`UPDATE room_groups SET active = false, deleted_at = ${at}, deleted_by = ${actor}, version = version + 1, updated_by = ${actor}, updated_at = ${at} WHERE id IN ${tx(goneGroups)}`;
+    // 停用着、没删的同名旧房型（价格表看不见）：标删除，名字给表里那一行（迁移 987：删了的不再恢复，名字可以给新房型用）
+    if (dormant.length) {
+      await tx`
+        UPDATE room_categories SET deleted_at = ${at}, deleted_by = ${actor}, version = version + 1, updated_by = ${actor}, updated_at = ${at}
+        WHERE id IN ${tx(dormant.map((x) => x.id))} AND NOT active AND deleted_at IS NULL`;
+      for (const x of dormant)
+        await recordRoomPriceChange(tx, { groupId: null, categoryId: x.id, action: 'delete', fields: ['房间名称'], before: { 房间名称: x.name }, after: { 房间名称: null }, note }, ctx);
+    }
 
     // ③ 行：对上的照表改，新的新建；收法、更多设置写进收费方案
     const allRows = [...state.table.groups.flatMap((g) => g.rows), ...state.table.ungrouped];
     const [maxSort] = await tx<{ n: number }[]>`SELECT coalesce(max(sort_order), 0)::int AS n FROM room_categories WHERE store_id = ${currentStoreId()}`;
     let catSort = maxSort!.n;
+    // 改名的行（按 SKU 编码对上、表里换了名字）先换成各自的临时名：表里两行对调名字、新行用了别的行原来的名字，
+    // 逐行改时不撞房型名唯一索引；下面照表写回正式的名字（同一个事务，改动记录照原名记）
+    const renaming = [...rowCategory].filter(([r, cid]) => {
+      const old = allRows.find((x) => x.categoryId === cid);
+      return !!old && old.name !== r.name;
+    });
+    for (const [, cid] of renaming) await tx`UPDATE room_categories SET name = ${`\u2063${cid}`} WHERE id = ${cid}`;
     for (const g of parsed.groups) {
       const gid = groupId.get(g.name)!;
       const head = heads.get(gid)!;
@@ -541,7 +734,7 @@ export async function applyRoomPriceImport(deps: Deps, raw: unknown, ctx: OpCont
       const at0 = rowOfRoom.get(nr.code)!;
       const cid = rowCategory.get(at0.r)!;
       const head = heads.get(groupId.get(at0.group)!)!;
-      const floorId = placeOf(at0.group, at0.r.name) ?? f.floorId!;
+      const floorId = newFloor({ group: at0.group, name: at0.r.name, code: nr.code })!;
       await tx`
         INSERT INTO spaces (code, floor_id, business_type, capacity, display_name, room_category_id, sellable, verify_status, verified_by, verified_at, note, created_by)
         VALUES (${nr.code}, ${floorId}, ${head.businessType || [...at0.group].slice(0, MAX_BUSINESS_TYPE).join('')}, ${at0.r.capacity ?? 1}, ${at0.displayName ?? nr.code}, ${cid},
@@ -560,12 +753,14 @@ export async function applyRoomPriceImport(deps: Deps, raw: unknown, ctx: OpCont
       const s = state.spaces.get(code);
       if (s?.active) await tx`UPDATE spaces SET room_category_id = ${rowCategory.get(at0.r)!} WHERE id = ${s.id} AND room_category_id IS DISTINCT FROM ${rowCategory.get(at0.r)!}`;
     }
-    for (const rn of p.renamedRooms) await tx`UPDATE spaces SET display_name = ${rn.after || rn.code}, version = version + 1, updated_at = ${at} WHERE code = ${rn.code}`;
+    // 按这一间的编号改（JG55：原来按房号、不分店改，设了床位号的床位改不到，别的店同一个编码的会跟着改）
+    for (const rn of p.renamedRooms) await tx`UPDATE spaces SET display_name = ${rn.after || rn.code}, version = version + 1, updated_at = ${at} WHERE id = ${state.spaces.get(rn.code)!.id}`;
     // 补人数（RF37）：只补锁里重算时还空着的（摘要对得上才走到这里），已经设了的不碰
     for (const fc of p.filledCapacity)
       await tx`UPDATE spaces SET capacity = ${fc.capacity}, version = version + 1, updated_at = ${at} WHERE id = ${state.spaces.get(fc.code)!.id} AND capacity IS NULL`;
     // ④-2 第二张表「单间设置」（5d-5）：锁里重算的那一份
     if (settingsPlan) await writeRoomSettings(tx, settingsPlan, { ...ctx, at }, note);
+    await assertSessionsKept(tx, dispatching);
 
     // ⑤ 导入记录（只追加）、操作编号、审计
     const rowsCount = parsed.groups.reduce((n, g) => n + g.rows.length, 0);
@@ -592,10 +787,14 @@ export async function applyRoomPriceImport(deps: Deps, raw: unknown, ctx: OpCont
         ...(p.filledCapacity.length ? { filledCapacity: Object.fromEntries(p.filledCapacity.map((c) => [c.code, c.capacity])) } : {}),
         // 导入框里改过的格子：文件里没有，审计里留一份，照着能还原这次实际导的表
         ...(fixesOf(f.fixes) ? { fixes: fixesOf(f.fixes) } : {}),
+        ...sFix,
       },
       ip: ctx.ip,
     });
     return { id: importId, replayed: false };
+  });
+  const id = await write.catch((e: unknown) => {
+    throw importDbError(e);
   });
   const [rec] = await deps.sql<RoomTypeImportRecord[]>`
     SELECT i.id, i.mode, i.file_name, i.type_count, i.created_types, i.updated_types, i.unchanged_types, i.removed_types, i.created_rooms, i.updated_rooms,

@@ -1,8 +1,9 @@
-// 人脸录入（方案 B · VisionKit 实时跟拍 + 自动降级 + 本地语音 + 核验通过自动提交并明确提示成败）：
+// 人脸录入（稳定增强版 · 「先拍后压」+ 本地语音 + 核验通过自动提交并明确提示成败）：
 //   · 同意书：门店系统给的《人脸信息处理说明》（GET oa/face/consent，带版本号），默认不勾、自己勾选才能录；
 //     也可以「不同意，打卡用自拍」（POST oa/face/consent kind=decline）；同意以后能「撤回同意」（revoke）。
-//   · 动态录入：提前校验相机权限 → 等摄像头 bindinitdone 与曝光稳定 → 优先 VisionKit 实时人脸/转头跟拍（不支持的机型无缝降级到
-//     「先拍后压」增强定时采集）→ 本地内置 6 句标准普通话语音 + 居中人脸圆框与左右箭头引导 → 30 秒超时与弱网幂等查回交帧；
+//   · 动态录入：提前校验相机权限 → 等摄像头 bindinitdone 与曝光稳定 → 纯原生 <camera> + takePhoto「先拍后压」采集
+//     （拍摄期绝不压缩读盘、单帧偶发失败自动补拍 1 次、拍完立即切核对阶段再逐帧压缩）→ 本地内置 6 句标准普通话语音 +
+//     居中人脸圆框与左右箭头引导 → 30 秒超时与弱网幂等查回交帧；
 //   · 自动直接提交：服务端核验通过后自动调用 POST /oa/face/enroll（走 sendPending 操作编号与作废保护），
 //     成功播报成功语音并展示醒目成功卡片，失败播报失败语音并展示具体原因卡片与重试/排查指引。
 
@@ -12,7 +13,7 @@ import type { FaceChallenge, FaceConsentState } from '../../../../src/shared/oa-
 import { call, isApiError, isOffline, messageOf } from '../../utils/api';
 import { canAutoSubmitFace, consentView, faceSummary } from '../../utils/face';
 import type { ConsentView, FaceSummary } from '../../utils/face';
-import type { Canvas2dNode, EnrollGuideState } from '../../utils/face-capture';
+import type { EnrollGuideState } from '../../utils/face-capture';
 import { deviceSummary, ensureCameraPermission, FACE_RETAKE_CODES, runEnrollCapture, submitChallengeFrames } from '../../utils/face-capture';
 import { shortTime } from '../../utils/format';
 import { requireMe, toLogin } from '../../utils/guard';
@@ -46,7 +47,6 @@ Page({
     phase: 'idle' as 'idle' | 'camera' | 'checking',
     checkingText: '正在核对并自动提交审核，请稍等…',
     /** 实时引导状态 */
-    guideMode: '' as '' | 'vk' | 'timer',
     guideStep: 1,
     guideTotal: 4,
     guideDir: 'front' as 'front' | 'left' | 'right',
@@ -175,23 +175,6 @@ Page({
     });
   },
 
-  /** 取离屏 <canvas id="face-canvas" type="2d"> 节点（VK 模式下把当前帧编码为 JPEG） */
-  getOffscreenCanvas(): Promise<Canvas2dNode | null> {
-    return new Promise((resolve) => {
-      try {
-        wx.createSelectorQuery()
-          .select('#face-canvas')
-          .fields({ node: true, size: true })
-          .exec((res) => {
-            const node = res && res[0] ? (res[0].node as Canvas2dNode | null) : null;
-            resolve(node || null);
-          });
-      } catch {
-        resolve(null);
-      }
-    });
-  },
-
   onCameraReady() {
     cameraReadyFlag = true;
     if (cameraReadyResolve) {
@@ -221,7 +204,6 @@ Page({
 
   applyGuide(g: EnrollGuideState) {
     this.setData({
-      guideMode: g.mode,
       guideStep: g.stepIndex + 1,
       guideTotal: g.totalSteps,
       guideDir: g.direction,
@@ -256,7 +238,7 @@ Page({
     });
   },
 
-  /** 开始录入：核对权限 → 挂载并等摄像头就绪 → 领挑战（服务端同步预热） → 实时/降级采集 → 交帧核验 → 自动提交审核 */
+  /** 开始录入：核对权限 → 挂载并等摄像头就绪 → 领挑战（服务端同步预热） → 「先拍后压」采集 → 交帧核验 → 自动提交审核 */
   async onStart() {
     if (starting || this.data.phase !== 'idle' || this.data.busy || !me || !canAutoSubmitFace(this.data.consent, true)) return;
     if (loadPending(me.staff.id, 'face_enroll')) {
@@ -287,7 +269,6 @@ Page({
     this.setData({
       phase: 'camera',
       checkingText: '正在核对并自动提交审核，请稍等…',
-      guideMode: '',
       guideStep: 1,
       guideTotal: 4,
       guideDir: 'front',
@@ -322,13 +303,12 @@ Page({
         onVoice: (key) => {
           if (alive()) speak(key);
         },
-        onEncoding: () => {
-          if (alive()) this.setData({ phase: 'checking', checkingText: '正在压缩画面并核对，请稍等…' });
+        onEncoding: (text) => {
+          if (alive()) this.setData({ phase: 'checking', checkingText: text || '正在压缩照片，请稍等…' });
         },
-        getCanvas: () => this.getOffscreenCanvas(),
       });
       if (!canAutoSubmitFace(this.data.consent, alive())) return;
-      this.setData({ phase: 'checking', checkingText: '正在核对人脸并自动提交审核，请稍等…' });
+      this.setData({ phase: 'checking', checkingText: '正在上传门店系统核对，请稍等…' });
       const result = await submitChallengeFrames(challenge.id, captured.frames, {
         captureMode: captured.mode,
         device: deviceSummary(),

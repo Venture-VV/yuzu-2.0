@@ -17,6 +17,7 @@ import { defaultTier, tierPrice } from '@shared/catalog';
 import { DEFAULT_PLAY_PASS_RULES, type PlayPassRules } from '@shared/play-pass';
 import type { PickPlayPass } from '@shared/ticket-pick';
 import type { Db, Tx } from '../db';
+import { currentStoreId } from '../lib/store-context';
 import { settingRow } from '../lib/store-settings';
 import { loadPricedItems } from './pricing';
 
@@ -59,16 +60,46 @@ export async function defaultPassItemId(db: Db): Promise<number | null> {
   return row ? Number(row.id) : null;
 }
 
+/** 本店价格表里设为「按人按小时」的在用房型对应的业态（电竞房、拼豆房等归在房型里、不进台位 leisureTypes，仍参与畅玩券与「同时只开一台」，JG42/JG44） */
+export async function personRoomTypesOf(db: Db): Promise<string[]> {
+  const store = currentStoreId();
+  const rows = await db<{ businessType: string }[]>`
+    SELECT DISTINCT t.business_type
+    FROM room_category_fee_plans p
+    JOIN room_categories c ON c.id = p.category_id AND c.store_id = ${store} AND c.active AND c.deleted_at IS NULL
+    LEFT JOIN room_groups g ON g.id = c.group_id AND g.store_id = ${store} AND g.deleted_at IS NULL
+    CROSS JOIN LATERAL (
+      SELECT unnest(c.business_types) AS business_type
+      UNION
+      SELECT s.business_type FROM spaces s WHERE s.store_id = ${store} AND s.active AND s.room_category_id = c.id
+      UNION
+      SELECT g.business_type WHERE g.business_type IS NOT NULL AND btrim(g.business_type) <> ''
+    ) t
+    WHERE p.store_id = ${store} AND p.price_mode = 'person' AND btrim(t.business_type) <> ''
+    ORDER BY 1`;
+  return rows.map((r) => r.businessType);
+}
+
+/** 休闲娱乐畅玩券与「一张手牌同时只开一台」覆盖的业态：台位（usage_rules.leisureTypes）∪ 价格表「按人按小时」房型业态 */
+export async function leisureExclusiveTypesOf(db: Db, tableTypes: readonly string[]): Promise<string[]> {
+  const personTypes = await personRoomTypesOf(db);
+  return [...new Set([...tableTypes, ...personTypes])];
+}
+
 /**
- * 读规则与认出来的项目。规则关着时结账、挂账都用不上项目，不去读（也免得碰价目表的列）；
+ * 读规则与认出来的项目。规则关着时结账、挂账都用不上项目，不去读（也免得碰价目表、价格表的列，兼容早期迁移升级测试）；
  * 后台设置页、统计、重提回读要看关着时认出来的是哪一项，传 withItems
  */
 export async function loadPlayPass(db: Db, opts: { withItems?: boolean } = {}): Promise<PlayPassConfig> {
   const rules = await loadPlayPassRules(db);
   const usage = await settingRow<{ leisureTypes?: string[] }>(db, 'usage_rules');
-  const leisureTypes = usage?.value.leisureTypes ?? [];
+  const tableTypes = usage?.value.leisureTypes ?? [];
+  if (!rules.enabled && !opts.withItems) {
+    const freeTypes = rules.freeTypes === null ? tableTypes : rules.freeTypes.filter((t) => tableTypes.includes(t));
+    return { rules, passItem: null, parkItem: null, leisureTypes: tableTypes, freeTypes, active: false };
+  }
+  const leisureTypes = await leisureExclusiveTypesOf(db, tableTypes);
   const freeTypes = rules.freeTypes === null ? leisureTypes : rules.freeTypes.filter((t) => leisureTypes.includes(t));
-  if (!rules.enabled && !opts.withItems) return { rules, passItem: null, parkItem: null, leisureTypes, freeTypes, active: false };
   const passId = rules.passItemId ?? (await defaultPassItemId(db));
   const ids = [passId, rules.parkItemId].filter((id): id is number => id !== null);
   const items = await loadPricedItems(db, ids);

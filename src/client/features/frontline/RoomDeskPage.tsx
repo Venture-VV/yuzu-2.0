@@ -101,7 +101,9 @@ import {
   askTag,
   awaitingOf,
   canHost,
+  canHostByHand,
   canKeepRooms,
+  enterEndsUsageDirectly,
   feeActionsOf,
   HOTEL_NO_ITEMS,
   hotelBlocks,
@@ -295,7 +297,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     boardReady: !!board,
     onHotelBooking: (bk) => (f.goHotel(), no(`预约 ${bk.bookingNo} 到店`, '选中一间空闲的客房回车入住（同房型的空房已标出）')),
     onTechBooking: (bk, guest) =>
-      openTechBookingInDesk({ bk, guest, rooms, sel, canHost, setSelKey, no, apply: (b, g, rk) => arrange.applyBooking(b, newOrder(g, rk)), refetchClock: () => void clock.refetch() }),
+      openTechBookingInDesk({ bk, guest, rooms, sel, canHost: canHostByHand, setSelKey, no, apply: (b, g, rk) => arrange.applyBooking(b, newOrder(g, rk)), refetchClock: () => void clock.refetch() }),
     onError: fail,
     onToast: (tone, title, body) => toast({ tone, title, body }),
   });
@@ -340,7 +342,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
       // into：休闲娱乐页给开着的轰趴房里的客人安排康美项目（店主 2026-12-16），与 F8 同房加人一样房间就是那一间、不换房
       setOrder(newOrder(g, into ?? joinRoom, true));
       setJoinRoom(null);
-    } else setOrder(newOrder(g, order?.roomKey ?? (sel && canHost(sel) ? sel.key : null))); // 点了一间空房再刷手牌：默认就是这间（需求 5）
+    } else setOrder(newOrder(g, order?.roomKey ?? (sel && canHostByHand(sel) ? sel.key : null))); // 点了一间空房（维修的也算，手动选的，第 70 节）再刷手牌：默认就是这间（需求 5）
     void clock.refetch();
     return true;
   };
@@ -438,7 +440,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         label: roomName(r),
         sub: ROOM_STATUS_LABELS[r.status],
         run: () => {
-          if (order && canHost(r)) setOrder({ ...order, roomKey: r.key });
+          if (order && canHostByHand(r)) setOrder({ ...order, roomKey: r.key });
           else if (order)
             no(
               `${roomName(r)}现在是「${ROOM_STATUS_LABELS[r.status]}」，不能安排`,
@@ -606,10 +608,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         setJoinRoom(r.key);
         return no(`给 ${roomName(r)} 的客人安排康美项目`, '刷客人的手牌或输牌号，再输项目首字母');
       }
-      if (r.status === 'free' || r.status === 'booked') {
-        setJoinRoom(r.key);
-        return no(`给 ${roomName(r)} 安排项目`, '刷手牌或输牌号，再输项目首字母');
-      }
+      if (canHostByHand(r)) return (setJoinRoom(r.key), no(`给 ${roomName(r)} 安排项目${r.status === 'maintenance' ? '（维修中，手动派）' : ''}`, '刷手牌或输牌号，再输项目首字母'));
       // CRM 房态 P01 需求 3：按核定人数拦（后台能关，服务端登记时同样拦）
       const left = seatsLeft(r);
       if (left === 0 && board?.capacityCheck !== false) return no(`已达房间人数上限：${roomName(r)}核定 ${r.capacity} 人`, '换一间，或等房里的客人退房');
@@ -659,7 +658,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     setSelKey(r.key);
     f.reveal(r, false);
   };
-  // 房态优化 2026-12-11：提醒、提成人 / 扩钟人、消费明细、打消费单、指派查房（roomDesk1211.tsx；2026-12-14 改成派给查房员）
+  // 房态优化 2026-12-11：提醒、消费明细、打消费单、指派查房（roomDesk1211.tsx；2026-12-14 改成派给查房员；提成人 / 扩钟人已于 2026-12-19 下线）
   const d12 = useDesk1211({ kit, board, rooms, moves, state, can, now, say, no, fail, refresh, openRoom: (key) => openRoom(rooms.find((r) => r.key === key)) });
   const openAlertRoom = (spaceId: number | null) => openRoom(spaceId === null ? null : rooms.find((r) => r.spaceId === spaceId && r.kind !== 'hotel'));
   /**
@@ -833,7 +832,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     if (cmd === 'fx') return can('settings.manage') || can('catalog.manage') ? void navigate('/admin/spaces/room-categories') : no('房型页签在后台配', '要「系统设置」权限：请楼面主管或店长来改');
     if (cmd === 'dt') {
       if (!dispatcher || !can('frontdesk.operate') || !session.technicians) return no('大厅开单要「钟房派钟」和「前台操作」权限');
-      return hallOrder({ kit, board, clock: clock.data, itemsFor, seller: seller.data ?? null, bill: guestOp, say, no, refresh }, sel && sel.kind === 'hall' && canHost(sel) ? sel : null);
+      return hallOrder({ kit, board, clock: clock.data, itemsFor, seller: seller.data ?? null, bill: guestOp, say, no, refresh }, sel && sel.kind === 'hall' && canHostByHand(sel) ? sel : null);
     }
     if (cmd === 'wf') return dispatcher && session.technicians ? loose.command() : no('没有房间的钟要「钟房派钟」权限');
     if (!sel) return no('先选中一间房', '方向键选，或敲房号回车');
@@ -852,7 +851,6 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     if (cmd === 'hx') return sel.status === 'in_use' ? ops.changeItem(sel) : no(`${roomName(sel)}现在${ROOM_STATUS_LABELS[sel.status]}`, stateHint(sel));
     if (cmd === 'ft') return ops.changeState(sel, roomState);
     if (cmd === 'tx') return d12.remind(sel);
-    if (cmd === 'tc') return d12.credit(sel);
     if (cmd === 'xf') return d12.openBill(sel);
     if (cmd === 'dy') return d12.print(sel);
     if (cmd === 'qs') return d12.clean(sel);
@@ -865,14 +863,15 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     if (sel.status === 'dirty') return roomState(sel, 'cleaned');
     if (sel.status === 'inspect') return roomState(sel, 'inspected');
     if (sel.status === 'maintenance') return roomState(sel, 'restore');
+    if (sel.status === 'blocked') return ops.unblock(sel); // 店主 2026-12-18（第 70 节）：占用的回车是取消占用（先确认一次）
     if (sel.status === 'in_use') {
       // 整间都在候排：回车就是排技师；有别的客人在做项目时回车打开客人的操作（候排的那位在里面「排技师」）
       const aw = awaitingOf(sel);
       if (aw.length && aw.length === sel.guests.length) return ops.assign(sel, aw[0]!);
-      // 店主 2026-12-16（第 59 节）：虫洞、电竞房跟台位一样，开着的回车就是结束；开着的轰趴房说能做什么
+      // 店主 2026-12-16（第 59 节）：虫洞、电竞房跟台位一样开着回车结束；按人按小时（usage.people，JG8/JG43）回车进加人/移出/换付费人，结束按 F6
       if (sel.wormhole?.stay) return leisure.leave(sel);
-      if (sel.usage && opensLikeTable(sel)) return hotel.endUsage(sel);
-      if (partyOpen(sel))
+      if (enterEndsUsageDirectly(sel)) return hotel.endUsage(sel);
+      if (partyOpen(sel) && !sel.usage?.people)
         return no(
           `${roomName(sel)}开着${sel.usage ? `（开房的手牌 ${sel.usage.tagCode}）` : ''}`,
           keyed('给房里的客人安排康美项目：按 F8 或刷他的手牌；点单输 dd；结束按 F6', '安排康美项目点「安排康美项目」；点单点「点单」；结束点「结束计费」'),
@@ -884,16 +883,16 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     if (sel.hotel) return hotel.checkIn(sel, forBooking);
     if (opensLikeTable(sel)) return leisure.openHere(sel);
     if (sel.kind === 'party' && sel.spaceId !== null) return hotel.openUsage(sel);
-    no(`${roomName(sel)}空着`, canHost(sel) ? '刷手牌开始安排，会优先排到这间' : !isServiceRoom(sel) ? noHostText(sel) : undefined);
+    if (ops.openRoomHere(sel)) return ops.openRoom(sel);
+    no(`${roomName(sel)}空着`, canHost(sel) ? '刷手牌开始安排，会优先排到这间' : !isServiceRoom(sel) ? stateHint(sel) : undefined);
   };
-  /**
-   * 回车做的那件事写成右栏的大按钮（iPad 没有回车键，店主 2026-12-15「iPad 不需要使用快捷键」；电脑上用手点也一样）：
-   * 待清的清洁完成、待查的查房完成、维修的恢复使用、整间候排的排技师。别的回车（打开客人的操作）在「操作」里都有按钮，不另放
-   */
+  /** 回车动作对应的右栏主按钮（iPad / 触屏无回车键）：清洁/查房/恢复使用、按人按小时加人移出、整间候排排技师、能只开房的空房与开单计时的空房（棋牌房、轰趴房）开房（第 69、71 节） */
   const mainName = (r: Room): string | null => {
-    if (r.status === 'dirty' || r.status === 'inspect' || r.status === 'maintenance') return keeps(r) ? { dirty: '清洁完成', inspect: '查房完成', maintenance: '恢复使用' }[r.status] : null;
+    const main = { dirty: '清洁完成', inspect: '查房完成', maintenance: '恢复使用', blocked: '取消占用' } as Partial<Record<Room['status'], string>>;
+    if (main[r.status]) return keeps(r) ? main[r.status]! : null;
+    if (r.status === 'in_use' && r.usage?.people && can('room.operate')) return '加人 / 移出';
     const aw = r.status === 'in_use' ? awaitingOf(r) : [];
-    return aw.length && aw.length === r.guests.length && dispatcher ? '排技师' : null;
+    return aw.length && aw.length === r.guests.length && dispatcher ? '排技师' : ops.opensHere(r) ? keyed('开房（回车）', '开房') : null;
   };
   const enter = async () => {
     if (kit.ask) return kit.enter();
@@ -1135,7 +1134,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   const awaitLate = rooms.filter((r) => awaitingOf(r).some((g) => !!board && awaitIsLate(g, now, board)));
   const acts = sel
     ? [
-        ...projectRoomActions(sel, roomActions, dispatcher || arranger, () => void runCommand('hx')),
+        ...projectRoomActions(sel, roomActions, dispatcher || arranger, ops),
         sel.status === 'in_use'
           ? { key: 'F10', name: '转待清', on: isServiceRoom(sel) && !sel.usage && openSessionsOf(sel).length === 0 && turnover, why: '钟做完才能转待清（走退房）；要「钟房派钟」或「房间调度」' }
           : {
@@ -1147,8 +1146,8 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         {
           key: 'F11',
           name: sel.status === 'maintenance' && !sel.hotel ? '改维修信息' : '维修',
-          on: sel.status !== 'in_use' && keeps(sel) && !(sel.hotel && sel.status === 'maintenance'),
-          why: `有客人在用的不能设维修（维修中的客房先恢复）；${KEEP_ROOMS_WHY}`,
+          on: sel.status !== 'in_use' && sel.status !== 'blocked' && keeps(sel) && !(sel.hotel && sel.status === 'maintenance'),
+          why: `有客人在用、占用中的不能设维修（维修中的客房先恢复，占用的先取消占用）；${KEEP_ROOMS_WHY}`,
         },
         sel.usage
           ? { key: 'cf', name: '撤单', on: can('room.operate'), why: '要「客房入住、退房」权限', run: () => void runCommand('cf') }
@@ -1179,7 +1178,6 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
           why: '房里有客人才能设；要「钟房派钟」权限',
           run: () => void runCommand('tx'),
         },
-        { key: 'tc', name: '提成人 / 扩钟人', on: sel.guests.some((g) => g.registrationId !== null) && dispatcher, why: '房态登记的客人才有；要「钟房派钟」权限', run: () => void runCommand('tc') },
         { key: 'xf', name: '消费明细', on: sel.guests.length > 0 && can('frontdesk.read'), why: '房里有客人才有；要「前台查看」权限', run: () => void runCommand('xf') },
         { key: 'dy', name: '打消费单', on: sel.guests.length > 0 && can('frontdesk.read'), why: '房里有客人才有；要「前台查看」权限', run: () => void runCommand('dy') },
         {
@@ -1206,7 +1204,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         },
         { key: 'cx', name: '房态记录', on: true, why: '', run: () => void runCommand('cx') },
         ...(sel.kind === 'hall' && isServiceRoom(sel)
-          ? [{ key: 'dt', name: '大厅开单', on: canHost(sel) && dispatcher && can('frontdesk.operate'), why: '空着的大厅床位才能开单', run: () => void runCommand('dt') }]
+          ? [{ key: 'dt', name: '大厅开单', on: canHostByHand(sel) && dispatcher && can('frontdesk.operate'), why: '空着的大厅床位才能开单', run: () => void runCommand('dt') }]
           : []),
       ].filter((a) => !hotelBlocks(sel, a.key) && !noHostBlocks(sel, a.key))
     : [];
@@ -1397,7 +1395,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
                       }
                     : mainName(sel)
                       ? { label: mainName(sel)!, run: () => void mainAct(), disabled: !!kit.ask || op.locked, testId: 'room-primary' }
-                      : arranger && canHost(sel) && !sel.hotel && !order
+                      : arranger && canHostByHand(sel) && !sel.hotel && !order
                         ? { label: '开房', run: () => void openByTag(), disabled: !!kit.ask, testId: 'room-open-tag' }
                         : undefined
                 }

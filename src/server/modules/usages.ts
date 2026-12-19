@@ -63,13 +63,13 @@ import { assertVisitWritable } from './frontdesk/index';
 import { loadPricedItems } from './pricing';
 import { loadRoomCenterRules } from './room-center-fees';
 import { catalogPartyRoomPrices } from './room-price';
-import { loadPlayPass, zeroForPlayPass } from './play-pass-data';
+import { leisureExclusiveTypesOf, loadPlayPass, zeroForPlayPass } from './play-pass-data';
 import { leaveUsages, locateUsage } from './locations';
 import { ctxOf } from '../lib/context';
 import { saveRuleSetting } from '../lib/rule-settings';
 import { settingRow } from '../lib/store-settings';
 import { currentStoreId } from '../lib/store-context';
-import { assertSpaceNotInMaintenance, closeRegistrationsOfVisits } from './room-state';
+import { assertSpaceNotBlocked, assertSpaceNotInMaintenance, closeRegistrationsOfVisits } from './room-state';
 import { assertNewTableTypes } from './table-types';
 
 // ───────────────────────── 规则 ─────────────────────────
@@ -425,6 +425,8 @@ export async function openUsageTx(
   if (!space.active || !space.sellable) throw conflict('SPACE_INACTIVE', `${space.code} 在空间台账里停用或不可售，不能开单，请换一间`);
   // 房态中心（8.1.15）：维修中的房间不能开单（设维修时也锁这一行，两边排队）
   await assertSpaceNotInMaintenance(tx, space.id, space.code);
+  // 店主 2026-12-18：占用的房间不能开单、计费，取消占用以后才能用
+  await assertSpaceNotBlocked(tx, space.id, space.code);
   // 房间价格表 5e-3a（FJ10）：门店打开「新房费计价」以后、价格表那一行只卖套餐的轰趴房，开单选一档、记下这一刻的收法快照（只读价格表，不加锁）。
   // 预约到店没问档的照预约时长取盖得住的最短一档（待确认的默认做法）
   const party = (await partyPlansOf(tx, [space.id], at)).get(Number(space.id)) ?? null;
@@ -446,14 +448,18 @@ export async function openUsageTx(
     SELECT u.usage_no, h.code AS tag_code FROM space_usages u JOIN visits v ON v.id = u.visit_id JOIN hand_tags h ON h.id = v.tag_id
     WHERE u.space_id = ${space.id} AND u.status = 'open'`;
   if (busy) throw conflict('USAGE_TAKEN', `${space.code} 正在使用（${busy.usageNo}，手牌 ${busy.tagCode}），先结束这张再开单`);
-  // 8.3.47（休1，店主按原型定）：一张手牌在「休闲娱乐」的业态（后台选的 leisureTypes，一键建时自动加上）里同时只开一台；
-  // 5e-3b 起加进别人那一台（按人按小时）的也算；别的业态（派对房等）照旧不管，没选休闲娱乐业态的门店也照旧——派对房里的客人能不能同时开一台桌球待店主确认（docs/PENDING_DECISIONS.md）
-  const leisure = rules.leisureTypes ?? [];
-  if (leisure.includes(space.businessType)) {
+  // 8.3.47（休1，店主按原型定）：一张手牌在「休闲娱乐」业态（台位 leisureTypes 与按人按小时房型互通）里同时只开一台；
+  // 5e-3b 起加进别人那一台（按人按小时）的也算，付费人先走后不再占原房；别的业态（派对房等）照旧不管
+  const leisure = await leisureExclusiveTypesOf(tx, rules.leisureTypes ?? []);
+  if (leisure.includes(space.businessType) || party?.plan.mode === 'person') {
     const [mine] = await tx<{ usageNo: string; spaceCode: string }[]>`
       SELECT u.usage_no, sp.code AS space_code FROM space_usages u JOIN spaces sp ON sp.id = u.space_id
-      WHERE u.status = 'open' AND sp.business_type IN ${tx(leisure)}
-        AND (u.visit_id = ${visit!.id} OR EXISTS (SELECT 1 FROM space_usage_guests g WHERE g.usage_id = u.id AND g.visit_id = ${visit!.id} AND g.left_at IS NULL))
+      WHERE u.status = 'open'
+        AND (${leisure.length ? tx`sp.business_type IN ${tx(leisure)} OR` : tx``} (u.price->'plan'->>'mode') = 'person')
+        AND (
+          EXISTS (SELECT 1 FROM space_usage_guests g WHERE g.usage_id = u.id AND g.visit_id = ${visit!.id} AND g.left_at IS NULL)
+          OR (u.visit_id = ${visit!.id} AND NOT EXISTS (SELECT 1 FROM space_usage_guests g WHERE g.usage_id = u.id))
+        )
       ORDER BY u.id LIMIT 1`;
     if (mine) {
       throw conflict('TAG_USAGE_OPEN', `手牌 ${input.tagCode} 已经在用一台了（${mine.spaceCode}，${mine.usageNo}），先结束那一台`, { spaceCode: mine.spaceCode, usageNo: mine.usageNo });

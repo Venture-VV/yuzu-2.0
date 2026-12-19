@@ -1,23 +1,22 @@
-// 人脸 2.0 采集、VisionKit 实时引导状态机、本地内置语音包与交帧超时查回测试
+// 人脸 2.0 采集（「先拍后压」纯原生 takePhoto）、本地内置语音包与交帧超时查回测试
 
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { LIVENESS_ACTION_PROMPTS as MAIN_PROMPTS, LIVENESS_CAPTURE as MAIN_CAPTURE } from '../../src/shared/oa-face';
 import { clearToken, saveToken } from '../src/utils/api';
 import {
   base64Bytes,
   captureScript,
   compressedWidthOf,
-  downscaleRgba,
   FACE_FRAMES_TIMEOUT_MS,
   LIVENESS_ACTION_PROMPTS,
   LIVENESS_CAPTURE,
+  runEnrollCapture,
   scriptPhrases,
   submitChallengeFrames,
 } from '../src/utils/face-capture';
-import { parseVkAnchor, VK_GUIDE, VkEnrollTracker } from '../src/utils/face-vk';
 import { VOICE_ASSETS, voiceAssetFor } from '../src/utils/speech';
 import { installFakeWx } from './fake-wx';
 
@@ -72,16 +71,11 @@ describe('人脸拍摄与脚本常量', () => {
     expect(appJson.plugins?.WechatSI).toBeUndefined();
   });
 
-  it('长边压到 640，本来就小的不放大；RGBA 缩放同样保长边 640', () => {
+  it('长边压到 640，本来就小的不放大', () => {
     expect(compressedWidthOf(1080, 1440)).toBe(480);
     expect(compressedWidthOf(1920, 1080)).toBe(640);
     expect(compressedWidthOf(480, 640)).toBe(480);
     expect(compressedWidthOf(320, 240)).toBe(320);
-    const small = new Uint8ClampedArray(320 * 240 * 4);
-    expect(downscaleRgba(small, 320, 240, 640)).toEqual({ width: 320, height: 240, data: small });
-    const big = new Uint8ClampedArray(1280 * 960 * 4).fill(128);
-    const scaled = downscaleRgba(big, 1280, 960, 640);
-    expect([scaled.width, scaled.height, scaled.data.length]).toEqual([640, 480, 640 * 480 * 4]);
   });
 
   it('base64 的字节数', () => {
@@ -91,81 +85,126 @@ describe('人脸拍摄与脚本常量', () => {
   });
 });
 
-describe('VisionKit 实时人脸引导（face-vk.ts）', () => {
-  const centeredBox = { x: 0.28, y: 0.24, w: 0.44, h: 0.48 };
+describe('纯原生 takePhoto「先拍后压」录入采集（零 VisionKit / 零离屏 Canvas）', () => {
+  it('按 4 步脚本先拍完 8 张原图再逐帧压缩，支持单帧自动补拍、实时进度、清理临时文件且绝不调用 VisionKit', async () => {
+    vi.useFakeTimers();
+    try {
+      installFakeWx();
+      const wxObj = (globalThis as unknown as { wx: Record<string, unknown> }).wx;
+      let vkCalls = 0;
+      wxObj.createVKSession = () => {
+        vkCalls += 1;
+        return {};
+      };
 
-  it('parseVkAnchor：兼容归一化与像素坐标、对象与数组欧拉角，并过滤远景背景小脸', () => {
-    const norm = parseVkAnchor(
-      [
-        { origin: { x: 0.3, y: 0.2 }, size: { width: 0.4, height: 0.5 }, angle: { yaw: 18, pitch: -4, roll: 1 } },
-        // 远景小脸（宽 0.1 < 0.4 * 0.75）：不算多人
-        { origin: { x: 0.05, y: 0.1 }, size: { width: 0.1, height: 0.12 }, angle: { yaw: 0, pitch: 0 } },
-      ],
-      480,
-      640,
-      1000,
-    );
-    expect(norm).toMatchObject({ faceCount: 1, yaw: 18, pitch: -4, box: { x: 0.3, y: 0.2, w: 0.4, h: 0.5 } });
+      const timeline: string[] = [];
+      const unlinked: string[] = [];
+      let shotSeq = 0;
+      let failedOnce = false;
 
-    const px = parseVkAnchor(
-      [
-        { origin: { x: 120, y: 160 }, size: { width: 240, height: 320 }, angle: [5, -22, 0] },
-        // 近景并排另一人（宽 200 >= 240 * 0.75）：算多人
-        { origin: { x: 20, y: 160 }, size: { width: 200, height: 260 }, angle: [0, 0, 0] },
-      ],
-      480,
-      640,
-      2000,
-    );
-    expect(px.faceCount).toBe(2);
-    expect(px.yaw).toBe(-22);
-    expect(px.pitch).toBe(5);
-    expect(px.box!.w).toBeCloseTo(0.5, 4);
+      wxObj.getImageInfo = (opts: { src: string; success?: (r: { width: number; height: number }) => void }) => {
+        timeline.push(`info:${opts.src}`);
+        opts.success?.({ width: 1080, height: 1440 });
+      };
+      wxObj.compressImage = (opts: { src: string; quality: number; compressedWidth: number; success?: (r: { tempFilePath: string }) => void }) => {
+        expect(opts.compressedWidth).toBe(480);
+        timeline.push(`compress:${opts.src}`);
+        opts.success?.({ tempFilePath: `${opts.src}.cmp.jpg` });
+      };
+      wxObj.getFileSystemManager = () => ({
+        readFileSync: (path: string) => {
+          timeline.push(`read:${path}`);
+          return 'YWJj';
+        },
+        unlinkSync: (path: string) => {
+          unlinked.push(path);
+        },
+      });
+
+      const fakeCamera = {
+        takePhoto: (opts: { selfieMirror?: boolean; success?: (r: { tempImagePath: string }) => void; fail?: (e: { errMsg: string }) => void }) => {
+          expect(opts.selfieMirror).toBe(false);
+          // 模拟第 3 帧偶发拍照失败，验证自动补拍 1 次不中断整次录入
+          if (shotSeq === 2 && !failedOnce) {
+            failedOnce = true;
+            timeline.push('shot-fail-retry');
+            opts.fail?.({ errMsg: 'takePhoto:fail busy' });
+            return;
+          }
+          shotSeq += 1;
+          const p = `/tmp/raw_${shotSeq}.jpg`;
+          timeline.push(`shot:${p}`);
+          opts.success?.({ tempImagePath: p });
+        },
+      } as unknown as WechatMiniprogram.CameraContext;
+
+      const voices: string[] = [];
+      const guides: Array<{ stepIndex: number; direction: string }> = [];
+      const encodingTexts: string[] = [];
+
+      const task = runEnrollCapture(fakeCamera, ['left', 'right'], {
+        alive: () => true,
+        onGuide: (g) => guides.push({ stepIndex: g.stepIndex, direction: g.direction }),
+        onVoice: (k) => voices.push(k),
+        onEncoding: (t) => {
+          if (t) encodingTexts.push(t);
+        },
+      });
+      await vi.runAllTimersAsync();
+      const res = await task;
+
+      expect(vkCalls).toBe(0);
+      expect(res.mode).toBe('timer');
+      expect(res.frames.map((f) => f.step)).toEqual(['start', 0, 0, 0, 1, 1, 1, 'end']);
+      expect(voices).toEqual(['front', 'left', 'right', 'back']);
+      expect(guides).toEqual([
+        { stepIndex: 0, direction: 'front' },
+        { stepIndex: 1, direction: 'left' },
+        { stepIndex: 2, direction: 'right' },
+        { stepIndex: 3, direction: 'front' },
+      ]);
+      expect(encodingTexts[0]).toBe('正在压缩照片（1/8）…');
+      expect(encodingTexts[encodingTexts.length - 1]).toBe('正在压缩照片（8/8）…');
+      // 严格「先拍后压」：最后一次 takePhoto 必须早于第一次 compressImage
+      const lastShotIdx = timeline.lastIndexOf('shot:/tmp/raw_8.jpg');
+      const firstCompressIdx = timeline.indexOf('compress:/tmp/raw_1.jpg');
+      expect(lastShotIdx).toBeGreaterThan(0);
+      expect(firstCompressIdx).toBeGreaterThan(lastShotIdx);
+      expect(timeline).toContain('shot-fail-retry');
+      // 所有原始照片与压缩临时文件都被清理
+      for (let i = 1; i <= 8; i += 1) {
+        expect(unlinked).toContain(`/tmp/raw_${i}.jpg`);
+        expect(unlinked).toContain(`/tmp/raw_${i}.jpg.cmp.jpg`);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it('VkEnrollTracker：完整 4 步实时跟拍（正脸稳住 → 转头 1 → 反方向转头 2 → 回正完成）', () => {
-    const tracker = new VkEnrollTracker(['left', 'right']);
-    expect(tracker.initialView()).toMatchObject({ stepIndex: 0, totalSteps: 4, direction: 'front', voice: 'front' });
+  it('原生拍照回调彻底卡死时 8 秒超时兜底，不永久死锁在拍摄页', async () => {
+    vi.useFakeTimers();
+    try {
+      installFakeWx();
+      const hangingCamera = {
+        takePhoto: () => {
+          // 刻意不回调 success / fail，模拟原生接口无响应
+        },
+      } as unknown as WechatMiniprogram.CameraContext;
 
-    // 距离太远提示靠近
-    expect(tracker.step({ nowMs: 100, faceCount: 1, box: { x: 0.4, y: 0.4, w: 0.12, h: 0.15 }, yaw: 0, pitch: 0 }).hint).toContain('靠近');
-    // 正脸稳住到 frontHoldMs 以上，抓满 2 帧 start 后切到第 2 步
-    expect(tracker.step({ nowMs: 200, faceCount: 1, box: centeredBox, yaw: 1, pitch: 0 }).capture).toBeNull();
-    const s1 = tracker.step({ nowMs: 600, faceCount: 1, box: centeredBox, yaw: 1, pitch: 0 });
-    expect(s1.capture).toBe('start');
-    const s2 = tracker.step({ nowMs: 800, faceCount: 1, box: centeredBox, yaw: 0, pitch: 0 });
-    expect(s2).toMatchObject({ capture: 'start', stepIndex: 1, direction: 'left', voice: 'left' });
-
-    // 动作 0：角度太大提示回正
-    expect(tracker.step({ nowMs: 1000, faceCount: 1, box: centeredBox, yaw: 50, pitch: 0 }).hint).toContain('太大');
-    // 动作 0：转到 22° 连续抓 3 帧切到动作 1
-    expect(tracker.step({ nowMs: 1200, faceCount: 1, box: centeredBox, yaw: 22, pitch: 0 }).capture).toBe(0);
-    expect(tracker.step({ nowMs: 1400, faceCount: 1, box: centeredBox, yaw: 24, pitch: 0 }).capture).toBe(0);
-    const a0Done = tracker.step({ nowMs: 1600, faceCount: 1, box: centeredBox, yaw: 23, pitch: 0 });
-    expect(a0Done).toMatchObject({ capture: 0, stepIndex: 2, direction: 'right', voice: 'right' });
-
-    // 动作 1：若仍朝动作 0 同侧转，提示换另一侧
-    const sameSide = tracker.step({ nowMs: 1800, faceCount: 1, box: centeredBox, yaw: 22, pitch: 0 });
-    expect(sameSide.capture).toBeNull();
-    expect(sameSide.hint).toContain('另一侧');
-    // 动作 1：反向转到 -21° 连续抓 3 帧切到回正
-    expect(tracker.step({ nowMs: 2000, faceCount: 1, box: centeredBox, yaw: -21, pitch: 0 }).capture).toBe(1);
-    expect(tracker.step({ nowMs: 2200, faceCount: 1, box: centeredBox, yaw: -23, pitch: 0 }).capture).toBe(1);
-    const a1Done = tracker.step({ nowMs: 2400, faceCount: 1, box: centeredBox, yaw: -22, pitch: 0 });
-    expect(a1Done).toMatchObject({ capture: 1, stepIndex: 3, direction: 'front', voice: 'back' });
-
-    // 阶段 4：回正稳住 endHoldMs 后抓 end 并结束
-    expect(tracker.step({ nowMs: 2600, faceCount: 1, box: centeredBox, yaw: 2, pitch: 0 }).done).toBe(false);
-    const fin = tracker.step({ nowMs: 2900, faceCount: 1, box: centeredBox, yaw: 1, pitch: 0 });
-    expect(fin).toMatchObject({ capture: 'end', done: true, progress: 100 });
-  });
-
-  it('VkEnrollTracker：单步超时返回清晰中文错误', () => {
-    const tracker = new VkEnrollTracker(['left', 'right']);
-    tracker.initialView();
-    tracker.step({ nowMs: 0, faceCount: 0 });
-    const out = tracker.step({ nowMs: VK_GUIDE.stageTimeoutMs + 50, faceCount: 0 });
-    expect(out.error).toContain('光线充足');
+      const task = runEnrollCapture(hangingCamera, ['left', 'right'], {
+        alive: () => true,
+        onGuide: () => {},
+        onVoice: () => {},
+        onEncoding: () => {},
+      });
+      const caught = task.catch((e: unknown) => e);
+      await vi.runAllTimersAsync();
+      const err = (await caught) as { code?: string; message?: string };
+      expect(err.code).toBe('CAMERA_CAPTURE');
+      expect(err.message).toContain('超时');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -175,16 +214,23 @@ describe('交帧接口（submitChallengeFrames）', () => {
     clearToken();
     saveToken('tok-face'.padEnd(40, 'x'), 9);
     fake.reply({ status: 0, fail: true }, { status: 200, data: { id: 'ch-1', faceResult: 'pass', liveness: 'pass', blocked: false, message: '录好了' } });
-    const res = await submitChallengeFrames('ch-1', [{ step: 'start', data: 'abc' }, { step: 'end', data: 'def' }], {
-      captureMode: 'vk',
-      device: 'staffmp iPhone',
-      retryDelayMs: 0,
-    });
+    const res = await submitChallengeFrames(
+      'ch-1',
+      [
+        { step: 'start', data: 'abc' },
+        { step: 'end', data: 'def' },
+      ],
+      {
+        captureMode: 'timer',
+        device: 'staffmp iPhone',
+        retryDelayMs: 0,
+      },
+    );
     expect(res).toMatchObject({ id: 'ch-1', blocked: false });
     expect(fake.sent).toHaveLength(2);
     expect(fake.sent[0]!.timeout).toBe(FACE_FRAMES_TIMEOUT_MS);
     expect(fake.sent[0]!.url).toContain('/oa/face/challenge/ch-1/frames');
     expect(fake.sent[1]!.url).toContain('/oa/face/challenge/ch-1/frames');
-    expect(fake.sent[0]!.data).toMatchObject({ captureMode: 'vk', device: 'staffmp iPhone' });
+    expect(fake.sent[0]!.data).toMatchObject({ captureMode: 'timer', device: 'staffmp iPhone' });
   });
 });
