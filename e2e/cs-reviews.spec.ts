@@ -93,8 +93,7 @@ test.describe('WCP 应用工作台：差评公示', () => {
     await expect(panel).toContainText(content);
     await expect(panel).toContainText('前厅部');
     await expect(panel).toContainText('出品部');
-    await expect(panel.getByRole('button', { name: '查看图片 1' })).toBeVisible();
-    await expect(panel.getByRole('button', { name: '查看图片 2' })).toHaveCount(0);
+    await expect(panel.locator('img[alt^="差评图片 "]')).toHaveCount(1);
 
     // 按顺序走：待评查只能改成已核实
     const options = await page.locator('#cs-status-next option').allTextContents();
@@ -129,6 +128,7 @@ test.describe('WCP 应用工作台：差评公示', () => {
 
     await page.getByTestId('cs-review-submit').click();
     await expect(panel.getByText('已核实').first()).toBeVisible();
+    await expect(panel.locator('img[alt^="评查图片 "]')).toHaveCount(1);
     await expect(page.getByTestId('cs-timeline')).toContainText('查了监控，已确认多部门责任人并附现场截图');
     await expect(page.getByTestId('cs-activity')).toContainText(content.slice(0, 12));
 
