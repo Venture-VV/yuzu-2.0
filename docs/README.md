@@ -35,6 +35,7 @@
 - [`ACADEMY_PACKS.md`](ACADEMY_PACKS.md)：汤崎学堂 · 内置课件清单与核对单
 - [`ACCOUNT_UNIFY.md`](ACCOUNT_UNIFY.md)：柚子饭堂搬进 WCP：唯一账号、过渡期登录与原账号删除（方案）
 - [`AI_V8022.md`](AI_V8022.md)：8.0.22 设计 · AI 辅助（MD-D）
+- [`ALLINPAY.md`](ALLINPAY.md)：通联支付接入（扫码枪直连、POS 刷卡、小程序支付）
 - [`APPROVALS.md`](APPROVALS.md)：审批中心（v0.7.30）
 - [`APPROVAL_V4.md`](APPROVAL_V4.md)：业财法审批流（V4.0，P01–P07）
 - [`BACKEND_REVIEW_V8148.md`](BACKEND_REVIEW_V8148.md)：后端评估与加固（8.1.48）
@@ -290,6 +291,7 @@
 
 ## 交接说明（发版当时的快照，不随代码更新；与专题文档不一致时以专题文档为准）
 
+- [`HANDOFF_ALLINPAY.md`](HANDOFF_ALLINPAY.md)：通联支付上线：交给本机 AI 的配置、联调与验收交接
 - [`HANDOFF_CONCIERGE_LINKS.md`](HANDOFF_CONCIERGE_LINKS.md)：管家服务同源联动交接（PR #99）
 - [`HANDOFF_CONCIERGE_MEMBER_CARE.md`](HANDOFF_CONCIERGE_MEMBER_CARE.md)：管家部会员情况与好评中心交接
 - [`HANDOFF_CUSTOMER_LOCAL.md`](HANDOFF_CUSTOMER_LOCAL.md)：客户部接入 Yuzu · 独立 PR 交接
