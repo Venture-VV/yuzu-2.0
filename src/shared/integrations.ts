@@ -71,11 +71,18 @@ export interface PayTxView {
 
 export interface PayTerminalStatus {
   mode: IntegrationMode;
+  /** 现在有能用的实现（模拟的，或配好了通联的）；只配了还没接的（「已配置，等联调」）是 false。平台验券的状态不带这一项 */
+  usable?: boolean;
   enabled: boolean;
   /** 收银台改版 CX74：通道能用时此刻的故障（调用失败、支付中卡住）；没有是 null */
   fault?: string | null;
   /** 收银台改版 CX74：此刻能不能手工登记微信 / 支付宝（结账、充值；通道正常且后台开关开着时不能） */
   manualAllowed?: boolean;
+}
+
+/** 扫码收款现在能不能用（按钮显不显示）：门店开着，并且有能用的实现 */
+export function scanPayUsable(s: PayTerminalStatus | undefined | null): boolean {
+  return !!s && s.enabled && (s.usable ?? s.mode === 'mock');
 }
 
 /** 收银台改版 CX55：收银员能退自己扫的扫码收款的时限（还要在扫码时的那个班次里）；其余要「原路退回」权限（值班经理以上） */

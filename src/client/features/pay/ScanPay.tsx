@@ -16,6 +16,7 @@ import {
   PAY_REFUND_STATUS_LABELS,
   PAY_TX_STATUS_LABELS,
   SCAN_SELF_REFUND_MINUTES,
+  scanPayUsable,
   type PayOfflineMethod,
   type PayProvider,
   type PayPurpose,
@@ -121,7 +122,7 @@ export function ScanPayButton({
 }) {
   const status = usePayTerminalStatus();
   const [open, setOpen] = useState(false);
-  if (!status.data || status.data.mode === 'off' || status.data.mode === 'live' || !status.data.enabled) return null;
+  if (!scanPayUsable(status.data)) return null;
   const over = maxCents !== undefined && maxCents !== null && !!amountCents && amountCents > maxCents;
   return (
     <>

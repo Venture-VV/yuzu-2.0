@@ -2,12 +2,14 @@
 //   · mock（模拟）：INTEGRATIONS_MOCK=true，只许在 APP_ENV 是 development / test、实例不是 prod / shadow / test；
 //     和任何正式密钥同时出现时拒绝启动（免得以为在测模拟、其实连着真的商户）。
 //   · live（正式）：那一样的环境变量都在才算配置好。8.0.21 只有接口与模拟实现（CW22），正式实现等联调——
-//     配好了也只显示「已配置，等联调」，不会去调。
+//     配好了也只显示「已配置，等联调」，不会去调。写好了正式实现的：AI 辅助、通联收银宝的付款码收款（docs/ALLINPAY.md，
+//     店主 2026-12-19 TL1；配了就会去调，所以它的变量写错、实例与环境对不上时启动就报错）。
 //   · off：都没有。
 // 密钥只放运行环境（.env / 云端环境变量），不进库、不进仓库、不进聊天与飞书；这里只看「有没有」，不读出来存。
 
 import type { InstanceKind } from '@shared/instance';
 import type { AppEnv } from '../config.ts';
+import { ALLINPAY_REQUIRED_ENV, loadAllinpayConfig, type AllinpayConfig } from './allinpay.ts';
 
 export const INTEGRATION_KINDS = ['pay_terminal', 'platform_voucher', 'einvoice', 'bank_direct', 'ota', 'ai'] as const;
 export type IntegrationKind = (typeof INTEGRATION_KINDS)[number];
@@ -17,6 +19,8 @@ export type IntegrationMode = 'off' | 'mock' | 'live';
 export const LIVE_ENV: Record<string, { kind: IntegrationKind; label: string; vars: string[] }> = {
   wechat_micro: { kind: 'pay_terminal', label: '微信付款码支付', vars: ['WXPAY_MICRO_MCH_ID', 'WXPAY_MICRO_APP_ID', 'WXPAY_MICRO_API_KEY'] },
   alipay_f2f: { kind: 'pay_terminal', label: '支付宝当面付', vars: ['ALIPAY_APP_ID', 'ALIPAY_PRIVATE_KEY_PATH', 'ALIPAY_PUBLIC_KEY_PATH'] },
+  // 通联收银宝「统一被扫」（docs/ALLINPAY.md 第 4 节）：微信、支付宝的付款码都走它；选填的变量见 allinpay.ts
+  allinpay_scan: { kind: 'pay_terminal', label: '通联收银宝 · 付款码收款（微信、支付宝）', vars: [...ALLINPAY_REQUIRED_ENV] },
   meituan: { kind: 'platform_voucher', label: '美团团购', vars: ['MEITUAN_APP_KEY', 'MEITUAN_APP_SECRET', 'MEITUAN_SESSION'] },
   douyin: { kind: 'platform_voucher', label: '抖音来客', vars: ['DOUYIN_CLIENT_KEY', 'DOUYIN_CLIENT_SECRET', 'DOUYIN_ACCOUNT_ID'] },
   // AI 辅助（8.0.22，docs/AI_V8022.md 第 4 节）：只认专门给柚子配的密钥（YUZU_AI_PROVIDER、YUZU_AI_BASE_URL、YUZU_AI_MODEL 选填）；
@@ -42,6 +46,8 @@ export interface IntegrationsConfig {
   aiService?: AiService;
   /** 配好了正式环境变量的那几样（LIVE_ENV 的键） */
   liveConfigured: string[];
+  /** 通联收银宝的配置（liveConfigured 里有 allinpay_scan 时才有）；密钥是内存里的对象，不往外给 */
+  allinpay?: AllinpayConfig | null;
 }
 
 export function loadIntegrationsConfig(env: NodeJS.ProcessEnv, appEnv: AppEnv, instance: InstanceKind): IntegrationsConfig {
@@ -56,7 +62,9 @@ export function loadIntegrationsConfig(env: NodeJS.ProcessEnv, appEnv: AppEnv, i
     const anyLive = Object.values(LIVE_ENV).some((v) => v.vars.some((name) => (env[name] ?? '').trim() !== ''));
     if (anyLive) throw new Error('INTEGRATIONS_MOCK=true 不能和正式接口的密钥同时配置：要测模拟就把正式的变量去掉');
   }
-  return { mock, aiService, liveConfigured };
+  // 通联：配了一部分、写错、实例与环境对不上的在这里报出来（不等到第一笔真钱）
+  const allinpay = loadAllinpayConfig(env, instance);
+  return { mock, aiService, liveConfigured, allinpay };
 }
 
 /** 某一类现在是什么模式：模拟优先；正式的要那一类下面至少一样配好了 */

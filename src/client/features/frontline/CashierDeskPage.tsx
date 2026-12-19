@@ -17,6 +17,7 @@ import { DeskPending } from './DeskPending';
 import { useQueryClient } from '@tanstack/react-query';
 import { matchTags, normalizeTagCode, uniqueTagMatch, ZONE_LABELS, type BoardTag, type VisitDetail } from '@shared/frontdesk';
 import { isPosRef, type CheckoutDetail } from '@shared/checkout';
+import { scanPayUsable } from '@shared/integrations';
 import type { ServiceItem } from '@shared/types';
 import { discountGrantFits } from '@shared/grants';
 import { centsToInput, formatYuan, parseYuan } from '@shared/money';
@@ -126,7 +127,7 @@ export function CashierDeskPage() {
   /** 扫码支付（接柚子现成的扫码收款接口）：通道开着才真去扣款；正在扣、等客人输密码、结果不确定各一种状态 */
   const qc = useQueryClient();
   const terminal = usePayTerminalStatus();
-  const scanOn = !!terminal.data && terminal.data.enabled && terminal.data.mode !== 'off' && terminal.data.mode !== 'live';
+  const scanOn = scanPayUsable(terminal.data);
   const remarkTags = useReasons('remarkTags');
   const navigate = useNavigate();
   /** 次卡：权益里选的每张卡这次抵几次（柚子的规矩：用了次卡就不打会员折扣、不能再用券和整单减免） */

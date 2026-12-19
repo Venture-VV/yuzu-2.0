@@ -107,7 +107,8 @@ export function IntegrationsSection() {
             </ul>
           )}
           <p className="mt-2 text-[12.5px] text-ink-3">
-            8.0.21 只有接口与模拟实现：正式的等店主拿到商户号、平台应用后联调（「已配置，等联调」时照旧手选、手输）。模拟只在开发、测试实例里能开（INTEGRATIONS_MOCK=true）。
+            写着「已配置」的配了环境变量就直接用（AI
+            辅助、通联的扫码收款）；写着「已配置，等联调」的只有接口与模拟实现，正式的等店主拿到商户号、平台应用后联调，这期间照旧手选、手输。模拟只在开发、测试实例里能开（INTEGRATIONS_MOCK=true）。
           </p>
         </Card>
 
