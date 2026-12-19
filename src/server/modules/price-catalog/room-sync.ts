@@ -2,9 +2,10 @@
 //
 // 锁顺序（严格遵守 docs/LOCKING.md，绝不嵌套反锁）：
 //   · 预览（buildImportRoomSyncPreview）：纯只读，不加锁；
-//   · 保存 / 清理草稿分类确认（saveDraftRoomSyncPlan / clearDraftRoomSyncPlan）：独立小事务，只取 lockSettings；
+//   · 保存 / 清理草稿分类确认（updateDraftRoomSyncPlan / clearDraftRoomSyncPlan）：独立小事务，只取 lockSettings；
 //   · 价目表生效 / 回滚 / 单条编辑正向同步（syncPriceCatalogRooms）：在价目表主事务提交后另起事务，
 //     按 item-room-groups.ts 的标准顺序：lockGroups → item_room_groups → service_items（id 升序 FOR UPDATE）→ lockSettings → settings/store_settings；
+//     通过 settings 里的操作完成表（price_catalog_room_sync_ops_<storeId>）保证同 opKey 原样重提 100% 幂等，且保留已确认草稿方案以防半途失败重提丢失。
 //   · 房间面板 / 单项单独设 / 改归类反向同步（syncMatrixToMassageItems / syncItemRoomsToMassageTypes / syncGroupAssignToMassageTypes）：
 //     在原事务提交后另起事务，按 price-catalog 的标准顺序：lockStoreCatalog → price_catalog_sets（FOR SHARE）→ price_catalog_entries（id 升序 FOR UPDATE）→ service_items（id 升序 FOR NO KEY UPDATE）。
 
@@ -34,12 +35,20 @@ import { entriesOf } from './read';
 
 const lockGroups = (tx: Tx) => tx`SELECT pg_advisory_xact_lock(hashtext('item_room_groups'))`;
 const draftPlanKey = () => `price_catalog_draft_room_sync_${currentStoreId()}`;
+const syncOpsKey = () => `price_catalog_room_sync_ops_${currentStoreId()}`;
+const MAX_SYNC_OPS = 50;
 const normName = (s: string) => s.replace(/\s+/g, '').toLowerCase();
 const sameTypes = (a: readonly string[] | null | undefined, b: readonly string[] | null | undefined) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 interface DraftRoomSyncPlan {
   setId: number;
   assignments: Record<string, string>;
+}
+
+interface RecordedRoomSyncOp {
+  opKey: string;
+  setId: number;
+  result: PriceRoomSyncResult;
 }
 
 /** 读取当前门店「房间 → 项目与房间」面板的全部列（与 RoomItemMatrixCard 保持同一分组口径） */
@@ -147,16 +156,42 @@ export async function buildImportRoomSyncPreview(db: Db, entries: readonly Price
   });
 }
 
-/** 保存草稿阶段人工确认过的「按摩项目分类」分配方案（独立事务，只取设置锁） */
-export async function saveDraftRoomSyncPlan(sql: Sql, setId: number, assignments: Record<string, string>, staffId: number): Promise<void> {
-  const clean: Record<string, string> = {};
-  for (const [k, v] of Object.entries(assignments)) {
-    const n = normalizeGroupName(v);
-    if (n) clean[k] = n;
-  }
+/**
+ * 保存 / 沿用 / 合并草稿阶段人工确认过的「按摩项目分类」分配方案（独立事务，只取设置锁）：
+ *   - 单表导入非按摩表或追加导入替换草稿编号时，将旧草稿保留下来的按摩条目确认结果结转到新草稿编号并合并新确认项；
+ *   - 整本替换或替换按摩表时，以本次确认结果为准（为空则清掉旧草稿暂存）。
+ */
+export async function updateDraftRoomSyncPlan(
+  sql: Sql,
+  opts: {
+    setId: number;
+    replacedDraftId: number | null;
+    carryExisting: boolean;
+    validEntryKeys: readonly string[];
+    assignments?: Record<string, string>;
+    staffId: number;
+  },
+): Promise<void> {
+  const valid = new Set(opts.validEntryKeys);
   await sql.begin(async (tx) => {
     await lockSettings(tx);
-    await upsertSetting(tx, draftPlanKey(), { setId, assignments: clean } satisfies DraftRoomSyncPlan, staffId);
+    const prev = await settingRow<DraftRoomSyncPlan>(tx, draftPlanKey());
+    const merged: Record<string, string> = {};
+    if (opts.carryExisting && opts.replacedDraftId !== null && prev?.value?.setId === opts.replacedDraftId) {
+      for (const [k, v] of Object.entries(prev.value.assignments ?? {})) {
+        const n = normalizeGroupName(v);
+        if (n && valid.has(k)) merged[k] = n;
+      }
+    }
+    for (const [k, v] of Object.entries(opts.assignments ?? {})) {
+      const n = normalizeGroupName(v);
+      if (n && valid.has(k)) merged[k] = n;
+    }
+    if (Object.keys(merged).length > 0) {
+      await upsertSetting(tx, draftPlanKey(), { setId: opts.setId, assignments: merged } satisfies DraftRoomSyncPlan, opts.staffId);
+    } else {
+      await tx`DELETE FROM settings WHERE key = ${draftPlanKey()}`;
+    }
   });
 }
 
@@ -176,17 +211,35 @@ export async function clearDraftRoomSyncPlan(sql: Sql, setId?: number): Promise<
  *   1. 本店（编号 1）：自动创建缺失的「按摩项目分类」，将生效中按摩项目归入确认的分类（若同分类混有窄房型例外项，记单项可用房型）；
  *   2. 当前门店：将「房间 → 项目与房间」面板各列按表格支持房型同步为「能做 / 不能做」，保留原有「首选」。
  */
-export async function syncPriceCatalogRooms(deps: Deps, ctx: OpContext, opts: { setId: number; useSavedDraftPlan?: boolean; onlyEntryKeys?: readonly string[] }): Promise<PriceRoomSyncResult | null> {
+export async function syncPriceCatalogRooms(
+  deps: Deps,
+  ctx: OpContext,
+  opts: { setId: number; useSavedDraftPlan?: boolean; onlyEntryKeys?: readonly string[]; opKey?: string },
+): Promise<PriceRoomSyncResult | null> {
   const storeId = currentStoreId();
-  const entries = (await entriesOf(deps.sql, opts.setId)).filter((e) => e.sheet === 'massage' && e.active);
-  if (entries.length === 0) return null;
-
-  const savedPlanRow = opts.useSavedDraftPlan ? await settingRow<DraftRoomSyncPlan>(deps.sql, draftPlanKey()) : undefined;
-  const savedAssignments = savedPlanRow?.value?.setId === opts.setId ? savedPlanRow.value.assignments : {};
   const onlyKeys = opts.onlyEntryKeys ? new Set(opts.onlyEntryKeys) : null;
 
   return deps.sql.begin(async (tx) => {
     await lockGroups(tx);
+
+    // 同一 opKey 原样重提直接返回首次结果，绝不重跑自动匹配覆盖已确认分类或后续人工改过的面板
+    const opsRow = opts.opKey ? await settingRow<RecordedRoomSyncOp[]>(tx, syncOpsKey()) : undefined;
+    const recorded = Array.isArray(opsRow?.value) ? opsRow.value : [];
+    if (opts.opKey) {
+      const hit = recorded.find((r) => r.opKey === opts.opKey);
+      if (hit) return hit.result;
+    }
+
+    // 仅同步当前仍处于生效中的这一版价目表，防止晚到重提误写新版本
+    const [activeSet] = await tx<{ id: number }[]>`
+      SELECT id::int AS id FROM price_catalog_sets WHERE id = ${opts.setId} AND store_id = ${storeId} AND status = 'active'`;
+    if (!activeSet) return null;
+
+    const entries = (await entriesOf(tx, opts.setId)).filter((e) => e.sheet === 'massage' && e.active);
+    if (entries.length === 0) return null;
+
+    const savedPlanRow = opts.useSavedDraftPlan ? await settingRow<DraftRoomSyncPlan>(tx, draftPlanKey()) : undefined;
+    const savedAssignments = savedPlanRow?.value?.setId === opts.setId ? savedPlanRow.value.assignments : {};
 
     const groupRows = await tx<{ id: number; name: string; sortOrder: number }[]>`SELECT id::int AS id, name, sort_order FROM item_room_groups ORDER BY sort_order, id`;
     const groupByName = new Map(groupRows.map((g) => [g.name, g.id]));
@@ -277,6 +330,8 @@ export async function syncPriceCatalogRooms(deps: Deps, ctx: OpContext, opts: { 
       const groupId = groupByName.get(groupName) ?? null;
       for (const t of perItemCols) {
         if (!t.linked) continue;
+        // 单条编辑（onlyKeys）仅更新本次明确改过房型范围的条目，不动同组其他项目的人工单项房间限制
+        if (onlyKeys && !onlyKeys.has(t.key)) continue;
         const isException = !isBathMassageSection(t.entry.section) && unionColKeys.size > 0 && t.matchedCols.length < unionColKeys.size;
         const roomCategoryIds = isException ? [...new Set(t.matchedCols.flatMap((c) => c.categoryIds))].sort((a, b) => a - b) : [];
         if (isException) exceptionItems.push(t.entry.name);
@@ -340,12 +395,15 @@ export async function syncPriceCatalogRooms(deps: Deps, ctx: OpContext, opts: { 
       syncedColumns.push(col.name);
     }
 
+    const result: PriceRoomSyncResult = { createdGroups, assignedItems, syncedColumns, preservedPreferred, exceptionItems };
     if (syncedColumns.length > 0) {
       const nextRules = normalizeRoomCenterRules({ ...beforeRules, itemCategories: nextAllowed, itemPreferred: nextPreferred });
       await upsertSetting(tx, ROOM_CENTER_RULES_KEY, nextRules, ctx.actor.id);
     }
-    if (opts.useSavedDraftPlan) {
-      await tx`DELETE FROM settings WHERE key = ${draftPlanKey()}`;
+    if (opts.opKey) {
+      // 记下本次 opKey 对应的同步结果（不删草稿暂存：按 setId 隔离，既防中断重试丢失，也保后续重提 100% 幂等）
+      const nextOps = [...recorded.filter((r) => r.opKey !== opts.opKey), { opKey: opts.opKey, setId: opts.setId, result }].slice(-MAX_SYNC_OPS);
+      await upsertSetting(tx, syncOpsKey(), nextOps, ctx.actor.id);
     }
 
     await writeAudit(tx, {
@@ -365,17 +423,56 @@ export async function syncPriceCatalogRooms(deps: Deps, ctx: OpContext, opts: { 
       ip: ctx.ip,
     });
 
-    return { createdGroups, assignedItems, syncedColumns, preservedPreferred, exceptionItems };
+    return result;
   });
+}
+
+/**
+ * 算出本次保存「房间 → 项目与房间」中实际发生「能做 ↔ 不能做」变化的分组，以及从「未设/不限」首次设为受限的房型编号：
+ *   - 原来已设且现在已设：取两者对称差（新增或取消允许的分组）；
+ *   - 原来未设（不限）且现在已设：仅把未列入现在允许列表的已有分组算作收窄变动，不借初始化全选把其余项目误扩宽；
+ *   - 改回不限（null）或只改「首选」：不扩宽价目表支持房型，返回空。
+ */
+export function diffTouchedMatrixGroups(
+  submitted: readonly { categoryId: number; categories: readonly string[] | null }[],
+  beforeAllowed: Readonly<Record<string, readonly string[]>>,
+  knownGroups: readonly string[],
+): { touchedGroups: string[]; newlyConfiguredCategoryIds: number[] } {
+  const touched = new Set<string>();
+  const newlyConfigured: number[] = [];
+  for (const item of submitted) {
+    const prev = beforeAllowed[String(item.categoryId)];
+    const next = item.categories;
+    if (next === null) continue;
+    if (prev === undefined) {
+      newlyConfigured.push(item.categoryId);
+      const nextSet = new Set(next);
+      for (const g of knownGroups) if (!nextSet.has(g)) touched.add(g);
+    } else {
+      const prevSet = new Set(prev);
+      const nextSet = new Set(next);
+      for (const g of prevSet) if (!nextSet.has(g)) touched.add(g);
+      for (const g of nextSet) if (!prevSet.has(g)) touched.add(g);
+    }
+  }
+  return { touchedGroups: [...touched], newlyConfiguredCategoryIds: newlyConfigured };
 }
 
 /**
  * 反向同步（一）：在「房间 → 项目与房间」保存后，将改动后的支持房型同步回写到生效中的全品类价目表与收银项目，
  * 确保前台放宽 / 收窄立即一致生效，且价目表展示与面板同步。
  */
-export async function syncMatrixToMassageItems(deps: Deps, ctx: OpContext, touchedGroups?: readonly string[]): Promise<number> {
+export async function syncMatrixToMassageItems(
+  deps: Deps,
+  ctx: OpContext,
+  opts?: { touchedGroups?: readonly string[]; onlyItemIds?: readonly number[]; newlyConfiguredCategoryIds?: readonly number[] },
+): Promise<number> {
   if (currentStoreId() !== DEFAULT_STORE_ID) return 0;
-  const touched = touchedGroups ? new Set(touchedGroups) : null;
+  const touched = opts?.touchedGroups ? new Set(opts.touchedGroups) : null;
+  const onlyItems = opts?.onlyItemIds ? new Set(opts.onlyItemIds) : null;
+  const newlyConfiguredCats = opts?.newlyConfiguredCategoryIds ? new Set(opts.newlyConfiguredCategoryIds) : null;
+  if (touched && touched.size === 0) return 0;
+  if (onlyItems && onlyItems.size === 0) return 0;
   return deps.sql.begin(async (tx) => {
     await lockStoreCatalog(tx);
     const [active] = await tx<{ id: number }[]>`SELECT id::int AS id FROM price_catalog_sets WHERE store_id = ${DEFAULT_STORE_ID} AND status = 'active' FOR SHARE`;
@@ -412,13 +509,24 @@ export async function syncMatrixToMassageItems(deps: Deps, ctx: OpContext, touch
 
     const updates: { itemId: number; entryId: number; nextTypes: string[] }[] = [];
     for (const r of rows) {
+      if (onlyItems && !onlyItems.has(r.itemId)) continue;
       const e = entryByKey.get(r.entryKey);
       if (!e || e.id === undefined || isBathMassageSection(e.section)) continue;
       // 单项「单独设」过的项目不随整行覆盖
       if ((r.roomCategoryIds?.length ?? 0) > 0 || (r.roomSpaceIds?.length ?? 0) > 0) continue;
       const gName = roomGroupOf({ category: r.category, roomGroup: r.roomGroup });
       if (touched && !touched.has(gName)) continue;
-      const allowedCols = columns.filter((col) => col.currentAllowed === null || col.currentAllowed.includes(gName));
+      // 未配置列（currentAllowed === null）沿用项目现有价目支持范围，绝不把未设的大厅/其他房型误扩宽成新授权；
+      // 本次刚从「未设/不限」首次设为受限的列同理：只做收窄，不借初始化全选把未改动项目扩宽到该房型；
+      // 若计算前后的匹配列集合完全一致，则跳过回写，保留条目原有的精确支持房型（避免同列多业态带入未改动的标签）
+      const beforeCols = columns.filter((col) => columnMatchesMassageScope(col, e));
+      const allowedCols = columns.filter((col) => {
+        if (col.currentAllowed === null) return columnMatchesMassageScope(col, e);
+        if (!col.currentAllowed.includes(gName)) return false;
+        if (newlyConfiguredCats && col.categoryIds.some((id) => newlyConfiguredCats.has(id))) return columnMatchesMassageScope(col, e);
+        return true;
+      });
+      if (beforeCols.length === allowedCols.length && beforeCols.every((c, idx) => allowedCols[idx]?.key === c.key)) continue;
       const nextTypes = deriveMassageRoomTypesFromColumns(allowedCols);
       if (!nextTypes) continue;
       if (sameTypes(r.itemTypes, nextTypes) && sameTypes(e.massageRoomTypes, nextTypes)) continue;
@@ -512,10 +620,12 @@ export async function syncItemRoomsToMassageTypes(deps: Pick<Deps, 'sql'>, ctx: 
       }
       nextTypes = deriveMassageRoomTypesFromColumns(pickedCols);
     } else {
-      // 改回跟分类：照项目当前所属分类在房间面板的列回写
+      // 改回跟分类：已配置列按所属分类在面板的勾选，未配置列（null）沿用现有范围，不把未设列误扩宽为大堂/全房型
       const columns = await loadRoomMatrixColumns(tx);
       const gName = roomGroupOf({ category: row.category, roomGroup: row.roomGroup });
-      const allowedCols = columns.filter((col) => col.currentAllowed === null || col.currentAllowed.includes(gName));
+      const beforeCols = columns.filter((col) => columnMatchesMassageScope(col, entry));
+      const allowedCols = columns.filter((col) => (col.currentAllowed === null ? columnMatchesMassageScope(col, entry) : col.currentAllowed.includes(gName)));
+      if (beforeCols.length === allowedCols.length && beforeCols.every((c, idx) => allowedCols[idx]?.key === c.key)) return;
       nextTypes = deriveMassageRoomTypesFromColumns(allowedCols);
     }
     if (!nextTypes || (sameTypes(row.itemTypes, nextTypes) && sameTypes(entry.massageRoomTypes, nextTypes))) return;
@@ -537,10 +647,5 @@ export async function syncGroupAssignToMassageTypes(deps: Deps, ctx: OpContext, 
   const cols = await loadRoomMatrixColumns(deps.sql);
   // 只有当门店已在房间面板配过规则时，归类才按面板同步支持房型，避免未配面板的新店误扩宽
   if (!cols.some((c) => c.currentAllowed !== null)) return;
-  const rows = await deps.sql<{ category: string; roomGroup: string | null }[]>`
-    SELECT i.category, g.name AS room_group
-    FROM service_items i LEFT JOIN item_room_groups g ON g.id = i.room_group_id
-    WHERE i.id IN ${deps.sql([...itemIds])}`;
-  const groups = [...new Set(rows.map((r) => roomGroupOf(r)).filter(Boolean))];
-  if (groups.length > 0) await syncMatrixToMassageItems(deps, ctx, groups);
+  await syncMatrixToMassageItems(deps, ctx, { onlyItemIds: itemIds });
 }

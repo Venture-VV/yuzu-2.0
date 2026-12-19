@@ -68,7 +68,7 @@ import { monthDayTime, readBookings } from './bookings';
 import { openCleanTasks, registerCleanRoutes } from './room-clean';
 import { findGuestPendingBookings } from './room-center-bookings';
 import { itemCategoryOptions } from './item-room-groups';
-import { syncMatrixToMassageItems } from './price-catalog';
+import { diffTouchedMatrixGroups, syncMatrixToMassageItems } from './price-catalog';
 import { loadOpenReminders, registerReminderRoutes } from './room-reminders';
 import { businessDate, FRONTDESK_OP_PERMISSIONS, setTxTimeouts } from './frontdesk/common';
 import { memberGradeBadges } from './membership';
@@ -254,6 +254,7 @@ const ItemMatrixInput = z.object({
 
 async function saveRoomItemMatrix(deps: Deps, raw: unknown, ctx: OpContext): Promise<RoomCategoriesAdmin> {
   const { types } = parse(ItemMatrixInput, raw);
+  let diff: { touchedGroups: string[]; newlyConfiguredCategoryIds: number[] } = { touchedGroups: [], newlyConfiguredCategoryIds: [] };
   await saveRuleSetting(
     deps.sql,
     ROOM_CENTER_RULES_KEY,
@@ -279,11 +280,14 @@ async function saveRoomItemMatrix(deps: Deps, raw: unknown, ctx: OpContext): Pro
         if (t.preferred.length === 0) delete preferred[key];
         else preferred[key] = t.preferred;
       }
+      const needKnown = types.some((t) => t.categories !== null && before.itemCategories[String(t.categoryId)] === undefined);
+      const knownGroups = needKnown ? await itemCategoryOptions(tx) : [];
+      diff = diffTouchedMatrixGroups(types, before.itemCategories, knownGroups);
       return normalizeRoomCenterRules({ ...before, itemCategories: allowed, itemPreferred: preferred });
     },
     ctx,
   );
-  await syncMatrixToMassageItems(deps, ctx);
+  if (diff.touchedGroups.length > 0) await syncMatrixToMassageItems(deps, ctx, diff);
   return roomCategoriesAdmin(deps.sql);
 }
 
@@ -293,6 +297,7 @@ async function saveRoomItemMatrix(deps: Deps, raw: unknown, ctx: OpContext): Pro
  */
 async function saveRoomItemCategories(deps: Deps, categoryId: number, raw: unknown, ctx: OpContext): Promise<RoomCategoriesAdmin> {
   const { categories } = parse(ItemCategoriesInput, raw);
+  let diff: { touchedGroups: string[]; newlyConfiguredCategoryIds: number[] } = { touchedGroups: [], newlyConfiguredCategoryIds: [] };
   await saveRuleSetting(
     deps.sql,
     ROOM_CENTER_RULES_KEY,
@@ -304,11 +309,13 @@ async function saveRoomItemCategories(deps: Deps, categoryId: number, raw: unkno
       const next = { ...before.itemCategories };
       if (categories === null) delete next[String(categoryId)];
       else next[String(categoryId)] = categories;
+      const knownGroups = categories !== null && before.itemCategories[String(categoryId)] === undefined ? await itemCategoryOptions(tx) : [];
+      diff = diffTouchedMatrixGroups([{ categoryId, categories }], before.itemCategories, knownGroups);
       return normalizeRoomCenterRules({ ...before, itemCategories: next });
     },
     ctx,
   );
-  await syncMatrixToMassageItems(deps, ctx);
+  if (diff.touchedGroups.length > 0) await syncMatrixToMassageItems(deps, ctx, diff);
   return roomCategoriesAdmin(deps.sql);
 }
 

@@ -193,3 +193,302 @@ it('导入存疑拦截 → 人工确认分类并生效同步「按摩项目分�
   expect(catalogAfterSingle.find((i) => i.id === headSpa.id)!.massageRoomTypes).toContain('按摩');
   expect((await arrange('S003', massageRoom.spaceId!, headSpa.id)).status).toBe(200);
 });
+
+it('Codex P1 回归：生效重提幂等保确认归类、换表/追加结转草稿确认、纯改价保留单项限制、未设列不误扩宽存量项目', async () => {
+  const url = '/api/admin/price-catalog';
+  const cats = (await api<RoomCategoriesAdmin>(ctx.app, ctx.owner, 'GET', '/api/admin/room-categories')).body.categories;
+  const spaCat = cats.find((c) => c.businessTypes.includes('SPA'))!;
+  const footCat = cats.find((c) => c.businessTypes.includes('足浴'))!;
+  const massageCat = cats.find((c) => c.businessTypes.includes('按摩'))!;
+  const hallCat = cats.find((c) => c.source === 'hall')!;
+  const rooms = (await api<RoomCenterBoard>(ctx.app, ctx.owner, 'GET', '/api/room-center')).body.rooms;
+  const spaRoom = rooms.find((r) => r.code === 'S601')!;
+
+  // ── P1 #1 & P1 #2：草稿确认「中医板块 → 康疗」，接着导房间表替换草稿 ID、再追加一项按摩，最后生效并同 opKey 重提 ──
+  const massageSheet1 = priceSheet('Sheet1', [
+    ['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人群', '服务操作内容', '项目亮点', '核心定位', '思路', '支持房型'],
+    ['中医', 1, '回放回归中医', '按摩房间', '60min', 380, '', '', '', '', '', '', '按摩房间'],
+    ['SPA', 2, '回放回归SPA1', 'SPA房间', '70min', 680, 780, '', '', '', '', '', 'SPA房间'],
+    ['SPA', 3, '回放回归SPA2', 'SPA房间', '70min', 720, 820, '', '', '', '', '', 'SPA房间'],
+    ['足疗', 4, '回放回归足浴', '足浴房间', '60min', 500, 580, '', '', '', '', '', '足浴房间'],
+  ]);
+  const m1File = { fileName: '回归按摩1.xlsx', sheet: 'massage', xlsxBase64: buildWorkbook([massageSheet1]).toString('base64') };
+  const p1 = await api<PriceImportPreview & { digest: string }>(ctx.app, ctx.owner, 'POST', `${url}/import/preview`, m1File);
+  expect(p1.status, JSON.stringify(p1.body)).toBe(200);
+  expect(p1.body.errorCount, JSON.stringify(p1.body.issues)).toBe(0);
+  const kyItem = p1.body.roomSync!.items.find((i) => i.name === '回放回归中医')!;
+  // 故意把自动建议「中医」手工改选成已有分类「康疗」
+  expect(kyItem.suggestedGroup).toBe('中医');
+  const assign1 = Object.fromEntries(p1.body.roomSync!.items.map((i) => [i.entryKey, i.name === '回放回归中医' ? '康疗' : i.suggestedGroup]));
+  const d1 = await api<PriceCatalogSet>(ctx.app, ctx.owner, 'POST', `${url}/import`, {
+    ...m1File,
+    previewDigest: p1.body.digest,
+    opKey: randomUUID(),
+    roomGroupAssignments: assign1,
+    roomSyncConfirmed: true,
+  });
+  expect(d1.status, JSON.stringify(d1.body)).toBe(201);
+
+  // P1 #2a：再单表导入「房间价格」，产生替换草稿 d2（d2.id !== d1.id），确认的按摩分类必须结转到 d2
+  const roomSheet = priceSheet('房间价格', [
+    ['房型', '总数', '收费参考', null, '备注'],
+    ['spa房', '35间', '399/2H起开', '超时199/H\n999封顶过夜', 'S301-S339'],
+  ]);
+  const roomFile = { fileName: '回归房间.xlsx', sheet: 'room', xlsxBase64: buildWorkbook([roomSheet]).toString('base64') };
+  const pRoom = await api<PriceImportPreview & { digest: string }>(ctx.app, ctx.owner, 'POST', `${url}/import/preview`, roomFile);
+  expect(pRoom.status, JSON.stringify(pRoom.body)).toBe(200);
+  const d2 = await api<PriceCatalogSet>(ctx.app, ctx.owner, 'POST', `${url}/import`, {
+    ...roomFile,
+    previewDigest: pRoom.body.digest,
+    opKey: randomUUID(),
+  });
+  expect(d2.status, JSON.stringify(d2.body)).toBe(201);
+  expect(d2.body.id).not.toBe(d1.body.id);
+
+  // P1 #2b：再以追加模式导入一项新按摩项目，产生草稿 d3（必须保留 d1 确认的「回放回归中医 → 康疗」并合并新确认项）
+  const appendSheet = priceSheet('Sheet1', [
+    ['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人群', '服务操作内容', '项目亮点', '核心定位', '思路', '支持房型'],
+    ['中医', 9, '追加回归中医', 'SPA房间', '60min', 480, '', '', '', '', '', '', 'SPA房间'],
+  ]);
+  const appendFile = { fileName: '追加按摩.xlsx', sheet: 'massage', mode: 'append', xlsxBase64: buildWorkbook([appendSheet]).toString('base64') };
+  const pAppend = await api<PriceImportPreview & { digest: string }>(ctx.app, ctx.owner, 'POST', `${url}/import/preview`, appendFile);
+  expect(pAppend.status, JSON.stringify(pAppend.body)).toBe(200);
+  expect(pAppend.body.errorCount, JSON.stringify(pAppend.body.issues)).toBe(0);
+  const appendItem = pAppend.body.roomSync!.items.find((i) => i.name === '追加回归中医')!;
+  const d3 = await api<PriceCatalogSet>(ctx.app, ctx.owner, 'POST', `${url}/import`, {
+    ...appendFile,
+    previewDigest: pAppend.body.digest,
+    opKey: randomUUID(),
+    roomGroupAssignments: { [appendItem.entryKey]: '面护' },
+    roomSyncConfirmed: true,
+  });
+  expect(d3.status, JSON.stringify(d3.body)).toBe(201);
+  expect(d3.body.id).not.toBe(d2.body.id);
+
+  // 生效 d3
+  const actOpKey = randomUUID();
+  const act1 = await api<PriceActivateResult>(ctx.app, ctx.owner, 'POST', `${url}/activate`, {
+    draftId: d3.body.id,
+    countReason: '验证草稿结转与生效重提幂等',
+    opKey: actOpKey,
+  });
+  expect(act1.status, JSON.stringify(act1.body)).toBe(200);
+  expect(act1.body.roomSync?.createdGroups).not.toContain('中医');
+
+  const groupNameOf = async (itemName: string) => {
+    const g = (await api<ItemRoomGroupsAdmin>(ctx.app, ctx.owner, 'GET', '/api/admin/item-room-groups')).body;
+    const it = g.items.find((i) => i.name === itemName)!;
+    return g.groups.find((x) => x.id === it.groupId)?.name ?? null;
+  };
+  expect(await groupNameOf('回放回归中医')).toBe('康疗');
+  expect(await groupNameOf('追加回归中医')).toBe('面护');
+
+  // 生效后再手动把 SPA 放宽到按摩房
+  const matBeforeReplay = (await api<RoomCategoriesAdmin>(ctx.app, ctx.owner, 'GET', '/api/admin/room-categories')).body;
+  const massageWithSpa = [...new Set([...(matBeforeReplay.itemCategories[String(massageCat.id)] ?? []), 'SPA'])];
+  expect(
+    (
+      await api(ctx.app, ctx.owner, 'PUT', '/api/admin/room-item-matrix', {
+        types: [{ categoryId: massageCat.id, categories: massageWithSpa, preferred: [] }],
+      })
+    ).status,
+  ).toBe(200);
+
+  // P1 #1：用完全相同的 opKey 重提 /activate，必须 100% 幂等——既不把「回放回归中医」改回「中医」，也不抹掉后续面板修改
+  const actReplay = await api<PriceActivateResult>(ctx.app, ctx.owner, 'POST', `${url}/activate`, {
+    draftId: d3.body.id,
+    countReason: '验证草稿结转与生效重提幂等',
+    opKey: actOpKey,
+  });
+  expect(actReplay.status, JSON.stringify(actReplay.body)).toBe(200);
+  expect(actReplay.body.roomSync).toEqual(act1.body.roomSync);
+  expect(await groupNameOf('回放回归中医')).toBe('康疗');
+  const matAfterReplay = (await api<RoomCategoriesAdmin>(ctx.app, ctx.owner, 'GET', '/api/admin/room-categories')).body;
+  expect(matAfterReplay.itemCategories[String(massageCat.id)]).toContain('SPA');
+
+  // 把 SPA 恢复为仅 SPA 房，方便后续校验 P1 #3 与 P1 #4
+  expect(
+    (
+      await api(ctx.app, ctx.owner, 'PUT', '/api/admin/room-item-matrix', {
+        types: [{ categoryId: massageCat.id, categories: massageWithSpa.filter((g) => g !== 'SPA'), preferred: [] }],
+      })
+    ).status,
+  ).toBe(200);
+
+  // ── P1 #3：给同组两个 SPA 项目分别单独设房间/房型，纯改价绝不清空自己或同组兄弟的单独房间限制 ──
+  const catalogNow = (await api<Catalog>(ctx.app, ctx.owner, 'GET', '/api/catalog')).body.items;
+  const spa1Item = catalogNow.find((i) => i.name === '回放回归SPA1')!;
+  const spa2Item = catalogNow.find((i) => i.name === '回放回归SPA2')!;
+  expect((await api(ctx.app, ctx.owner, 'PUT', `/api/items/${spa1Item.id}/rooms`, { roomCategoryIds: [], roomSpaceIds: [spaRoom.spaceId!] })).status).toBe(200);
+  expect((await api(ctx.app, ctx.owner, 'PUT', `/api/items/${spa2Item.id}/rooms`, { roomCategoryIds: [massageCat.id], roomSpaceIds: [] })).status).toBe(200);
+
+  const activeSetNow = (await api<PriceCatalogSet>(ctx.app, ctx.owner, 'GET', `${url}/sets/${act1.body.active!.id}`)).body;
+  const spa1Entry = activeSetNow.entries.find((e) => e.name === '回放回归SPA1')!;
+  const priceOnlyEdit = await api(ctx.app, ctx.owner, 'POST', `${url}/entries/${spa1Entry.id}`, {
+    section: spa1Entry.section,
+    category: spa1Entry.category,
+    code: spa1Entry.code,
+    name: spa1Entry.name,
+    priceMode: spa1Entry.priceMode,
+    priceCents: 69900,
+    price2Cents: spa1Entry.price2Cents,
+    rateBp: spa1Entry.rateBp,
+    unit: spa1Entry.unit,
+    durationMinutes: spa1Entry.durationMinutes,
+    extraPriceCents: spa1Entry.extraPriceCents,
+    extraMinutes: spa1Entry.extraMinutes,
+    capCents: spa1Entry.capCents,
+    unitsCount: spa1Entry.unitsCount,
+    roomNumbers: spa1Entry.roomNumbers,
+    windowStart: spa1Entry.windowStart,
+    windowEnd: spa1Entry.windowEnd,
+    includesMeal: spa1Entry.includesMeal,
+    massageRoomTypes: spa1Entry.massageRoomTypes,
+    venues: spa1Entry.venues,
+    gender: spa1Entry.gender,
+    audience: spa1Entry.audience,
+    content: spa1Entry.content,
+    highlight: spa1Entry.highlight,
+    note: spa1Entry.note,
+    variants: spa1Entry.variants,
+    orderable: spa1Entry.orderable,
+    version: spa1Entry.version,
+    reason: '纯改价回归',
+    opKey: randomUUID(),
+  });
+  expect(priceOnlyEdit.status, JSON.stringify(priceOnlyEdit.body)).toBe(200);
+
+  const catalogAfterPriceEdit = (await api<Catalog>(ctx.app, ctx.owner, 'GET', '/api/catalog')).body.items;
+  expect(catalogAfterPriceEdit.find((i) => i.id === spa1Item.id)!.roomSpaceIds).toEqual([spaRoom.spaceId!]);
+  expect(catalogAfterPriceEdit.find((i) => i.id === spa2Item.id)!.roomCategoryIds).toEqual([massageCat.id]);
+
+  // 明确改 spa1 的支持房型为 ['SPA', '按摩'] 时，触发 onlyEntryKeys 同步，但同组兄弟 spa2 的单独设置仍必须保留
+  const spa1EntryV2 = (await api<PriceCatalogSet>(ctx.app, ctx.owner, 'GET', `${url}/sets/${act1.body.active!.id}`)).body.entries.find((e) => e.name === '回放回归SPA1')!;
+  const scopeEdit = await api(ctx.app, ctx.owner, 'POST', `${url}/entries/${spa1EntryV2.id}`, {
+    section: spa1EntryV2.section,
+    category: spa1EntryV2.category,
+    code: spa1EntryV2.code,
+    name: spa1EntryV2.name,
+    priceMode: spa1EntryV2.priceMode,
+    priceCents: spa1EntryV2.priceCents,
+    price2Cents: spa1EntryV2.price2Cents,
+    rateBp: spa1EntryV2.rateBp,
+    unit: spa1EntryV2.unit,
+    durationMinutes: spa1EntryV2.durationMinutes,
+    extraPriceCents: spa1EntryV2.extraPriceCents,
+    extraMinutes: spa1EntryV2.extraMinutes,
+    capCents: spa1EntryV2.capCents,
+    unitsCount: spa1EntryV2.unitsCount,
+    roomNumbers: spa1EntryV2.roomNumbers,
+    windowStart: spa1EntryV2.windowStart,
+    windowEnd: spa1EntryV2.windowEnd,
+    includesMeal: spa1EntryV2.includesMeal,
+    massageRoomTypes: ['SPA', '按摩'],
+    venues: spa1EntryV2.venues,
+    gender: spa1EntryV2.gender,
+    audience: spa1EntryV2.audience,
+    content: spa1EntryV2.content,
+    highlight: spa1EntryV2.highlight,
+    note: spa1EntryV2.note,
+    variants: spa1EntryV2.variants,
+    orderable: spa1EntryV2.orderable,
+    version: spa1EntryV2.version,
+    reason: '明确放宽为SPA和按摩',
+    opKey: randomUUID(),
+  });
+  expect(scopeEdit.status, JSON.stringify(scopeEdit.body)).toBe(200);
+  const catalogAfterScopeEdit = (await api<Catalog>(ctx.app, ctx.owner, 'GET', '/api/catalog')).body.items;
+  expect(catalogAfterScopeEdit.find((i) => i.id === spa2Item.id)!.roomCategoryIds).toEqual([massageCat.id]);
+
+  // 再把 spa1 改回仅 ['SPA']，为 P1 #4 验证准备好干净基线
+  const spa1EntryV3 = (await api<PriceCatalogSet>(ctx.app, ctx.owner, 'GET', `${url}/sets/${act1.body.active!.id}`)).body.entries.find((e) => e.name === '回放回归SPA1')!;
+  const restoreScopeEdit = await api(ctx.app, ctx.owner, 'POST', `${url}/entries/${spa1EntryV3.id}`, {
+    section: spa1EntryV3.section,
+    category: spa1EntryV3.category,
+    code: spa1EntryV3.code,
+    name: spa1EntryV3.name,
+    priceMode: spa1EntryV3.priceMode,
+    priceCents: spa1EntryV3.priceCents,
+    price2Cents: spa1EntryV3.price2Cents,
+    rateBp: spa1EntryV3.rateBp,
+    unit: spa1EntryV3.unit,
+    durationMinutes: spa1EntryV3.durationMinutes,
+    extraPriceCents: spa1EntryV3.extraPriceCents,
+    extraMinutes: spa1EntryV3.extraMinutes,
+    capCents: spa1EntryV3.capCents,
+    unitsCount: spa1EntryV3.unitsCount,
+    roomNumbers: spa1EntryV3.roomNumbers,
+    windowStart: spa1EntryV3.windowStart,
+    windowEnd: spa1EntryV3.windowEnd,
+    includesMeal: spa1EntryV3.includesMeal,
+    massageRoomTypes: ['SPA'],
+    venues: spa1EntryV3.venues,
+    gender: spa1EntryV3.gender,
+    audience: spa1EntryV3.audience,
+    content: spa1EntryV3.content,
+    highlight: spa1EntryV3.highlight,
+    note: spa1EntryV3.note,
+    variants: spa1EntryV3.variants,
+    orderable: spa1EntryV3.orderable,
+    version: spa1EntryV3.version,
+    reason: '改回仅SPA',
+    opKey: randomUUID(),
+  });
+  expect(restoreScopeEdit.status, JSON.stringify(restoreScopeEdit.body)).toBe(200);
+  // 再次确认同组兄弟 spa2 仍保留单独设置
+  const catalogAfterRestore = (await api<Catalog>(ctx.app, ctx.owner, 'GET', '/api/catalog')).body.items;
+  expect(catalogAfterRestore.find((i) => i.id === spa2Item.id)!.roomCategoryIds).toEqual([massageCat.id]);
+
+  // ── P1 #4：模拟升级后各列仍未配置（null），只保存足浴房一列，绝不能把未改动的仅 SPA 项目扩宽成 ['大堂', 'SPA', '按摩'] ──
+  // 先将所有列重置为「不限（null）」，再把 spa1 与 spa2 改回跟分类（保持 spa1 原本的 ['SPA'] 范围）
+  expect(
+    (
+      await api(ctx.app, ctx.owner, 'PUT', '/api/admin/room-item-matrix', {
+        types: [
+          { categoryId: spaCat.id, categories: null, preferred: [] },
+          { categoryId: massageCat.id, categories: null, preferred: [] },
+          { categoryId: hallCat.id, categories: null, preferred: [] },
+          { categoryId: footCat.id, categories: null, preferred: [] },
+        ],
+      })
+    ).status,
+  ).toBe(200);
+  expect((await api(ctx.app, ctx.owner, 'PUT', `/api/items/${spa1Item.id}/rooms`, { roomCategoryIds: [], roomSpaceIds: [] })).status).toBe(200);
+  expect((await api(ctx.app, ctx.owner, 'PUT', `/api/items/${spa2Item.id}/rooms`, { roomCategoryIds: [], roomSpaceIds: [] })).status).toBe(200);
+  // 确认重置后 spa1 仍保持精确的 ['SPA']
+  const spa1BeforeFootSave = (await api<Catalog>(ctx.app, ctx.owner, 'GET', '/api/catalog')).body.items.find((i) => i.id === spa1Item.id)!;
+  expect(spa1BeforeFootSave.massageRoomTypes).toEqual(['SPA']);
+
+  // 只保存足浴房一列为 ['足浴包房']（其余 SPA/按摩/大厅 列均仍为 null 未配置）
+  expect(
+    (
+      await api(ctx.app, ctx.owner, 'PUT', '/api/admin/room-item-matrix', {
+        types: [{ categoryId: footCat.id, categories: ['足浴包房'], preferred: [] }],
+      })
+    ).status,
+  ).toBe(200);
+
+  // 未动过的仅 SPA 项目在收银项目与生效价目表上都必须维持 ['SPA']，绝不能出现 '大堂' 或 '按摩'
+  const spa1AfterFootSave = (await api<Catalog>(ctx.app, ctx.owner, 'GET', '/api/catalog')).body.items.find((i) => i.id === spa1Item.id)!;
+  expect(spa1AfterFootSave.massageRoomTypes).toEqual(['SPA']);
+  const spa1EntryAfterFootSave = (await api<PriceCatalogSet>(ctx.app, ctx.owner, 'GET', `${url}/sets/${act1.body.active!.id}`)).body.entries.find((e) => e.name === '回放回归SPA1')!;
+  expect(spa1EntryAfterFootSave.massageRoomTypes).toEqual(['SPA']);
+
+  // 再测未配置列在页面上单格点「不能做」（首次从未设转受限时顺带列出其余分组）同样不能误扩宽 SPA 到足浴房
+  expect(
+    (
+      await api(ctx.app, ctx.owner, 'PUT', '/api/admin/room-item-matrix', {
+        types: [{ categoryId: footCat.id, categories: null, preferred: [] }],
+      })
+    ).status,
+  ).toBe(200);
+  expect(
+    (
+      await api(ctx.app, ctx.owner, 'PUT', '/api/admin/room-item-matrix', {
+        types: [{ categoryId: footCat.id, categories: ['SPA', '足浴包房', '大堂按摩'], preferred: [] }],
+      })
+    ).status,
+  ).toBe(200);
+  const spa1AfterFirstLimit = (await api<Catalog>(ctx.app, ctx.owner, 'GET', '/api/catalog')).body.items.find((i) => i.id === spa1Item.id)!;
+  expect(spa1AfterFirstLimit.massageRoomTypes).toEqual(['SPA']);
+});

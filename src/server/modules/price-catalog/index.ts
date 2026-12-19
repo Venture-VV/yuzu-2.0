@@ -10,7 +10,17 @@ import type { FastifyInstance } from 'fastify';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { MAX_ITEM_ROOM_GROUP_NAME, MAX_ITEM_ROOM_GROUPS } from '@shared/item-room-groups';
-import { PRICE_IMPORT_MODES, PRICE_SHEET_NAMES, PRICE_SHEETS, priceCounts, splitAppend, type PriceCatalogEntry, type PriceCatalogSet, type PriceImportPreview } from '@shared/price-catalog';
+import {
+  PRICE_IMPORT_MODES,
+  PRICE_SHEET_NAMES,
+  PRICE_SHEETS,
+  priceCounts,
+  priceNameKey,
+  splitAppend,
+  type PriceCatalogEntry,
+  type PriceCatalogSet,
+  type PriceImportPreview,
+} from '@shared/price-catalog';
 import { guard, guardAny } from '../../auth/guard';
 import { writeAudit } from '../../lib/audit';
 import { ctxOf, type Deps, type OpContext } from '../../lib/context';
@@ -31,13 +41,13 @@ import { priceSheet, priceSheets } from './sheet-io';
 import { activePriceCatalog, entriesOf, priceCatalogOverview, priceCatalogSet, rowOf } from './read';
 import { backfillStoreLinkedCodes, storeLinkedRows } from './store-linked';
 import { alignPriceItemCategories } from './materialize';
-import { buildImportRoomSyncPreview, clearDraftRoomSyncPlan, saveDraftRoomSyncPlan, syncGroupAssignToMassageTypes, syncItemRoomsToMassageTypes, syncMatrixToMassageItems } from './room-sync';
+import { buildImportRoomSyncPreview, diffTouchedMatrixGroups, syncGroupAssignToMassageTypes, syncItemRoomsToMassageTypes, syncMatrixToMassageItems, updateDraftRoomSyncPlan } from './room-sync';
 import type { Db, Tx } from '../../db';
 import { usageItemIds } from './audit';
 // 商品库（modules/product-library）读门票、餐段连同它们的门店编码用 storeLinkedRows
 export { activePriceCatalog, alignPriceItemCategories, backfillPriceItemCodes, backfillStoreLinkedCodes, storeLinkedRows };
 // 按摩项目分类（modules/item-room-groups，XF7）认价目表里的项目、停用不在价目表里的：读条目、门店锁、「开单即占用」在用的项目；双向同步支持房型
-export { entriesOf, lockStoreCatalog, syncGroupAssignToMassageTypes, syncItemRoomsToMassageTypes, syncMatrixToMassageItems, usageItemIds };
+export { diffTouchedMatrixGroups, entriesOf, lockStoreCatalog, syncGroupAssignToMassageTypes, syncItemRoomsToMassageTypes, syncMatrixToMassageItems, usageItemIds };
 
 const FileFields = z.object({
   fileName: z.string().trim().min(1, '缺少文件名').max(120, '文件名太长'),
@@ -135,7 +145,14 @@ export async function importPriceCatalog(deps: Deps, raw: unknown, ctx: OpContex
   if (p.digest !== f.previewDigest) throw unprocessable('IMPORT_STALE', '这份文件与预览时的不一样，请重新预览、核对后再导入');
   if (p.errorCount > 0) throw unprocessable('IMPORT_INVALID', `有 ${p.errorCount} 处问题，整份没有导入；请按预览里写的工作表、行号改好再导`);
   if (f.roomSyncConfirmed === false || f.roomGroupAssignments) {
-    const checkEntries = f.mode === 'append' ? p.entries : p.entries;
+    let checkEntries = p.entries;
+    if (f.mode === 'append') {
+      const [draft] = await deps.sql<{ id: number; title: string; notes: Record<string, string> | null }[]>`
+        SELECT id, title, notes FROM price_catalog_sets WHERE store_id = ${currentStoreId()} AND status = 'draft'`;
+      const base = await baseSet(deps.sql, draft);
+      const baseEntries = base ? await entriesOf(deps.sql, Number(base.id)) : [];
+      checkEntries = splitAppend(baseEntries, p.entries).added;
+    }
     const previewSync = await buildImportRoomSyncPreview(deps.sql, checkEntries);
     if (f.roomSyncConfirmed === false && (previewSync?.ambiguousCount ?? 0) > 0) {
       throw unprocessable('ROOM_GROUP_UNCONFIRMED', `还有 ${previewSync!.ambiguousCount} 项存疑的按摩项目分类未确认，请在预览核对确认后再导入`);
@@ -152,7 +169,7 @@ export async function importPriceCatalog(deps: Deps, raw: unknown, ctx: OpContex
       }
     }
   }
-  const id = await deps.sql.begin(async (tx) => {
+  const imported = await deps.sql.begin(async (tx) => {
     // 同一个操作编号排队；已经做过的返回第一次的那份草稿（草稿后来被替换或放弃的拒绝，不再替换别人新导的）
     await lockOpKey(tx, f.opKey);
     const [done] = await tx<{ setId: number | null; fileSha256: string; storeId: number }[]>`
@@ -160,7 +177,7 @@ export async function importPriceCatalog(deps: Deps, raw: unknown, ctx: OpContex
     if (done) {
       if (Number(done.storeId) !== currentStoreId() || done.fileSha256 !== p.sha256) throw conflict('IMPORT_OP_REUSED', '这个操作编号已经用过了，请刷新页面后重新导入');
       if (done.setId === null) throw conflict('IMPORT_DONE', '这次导入之前已经成功了，但那份草稿后来被替换或放弃；刷新页面看现在的草稿');
-      return Number(done.setId);
+      return { setId: Number(done.setId), replayed: true, replacedDraftId: null as number | null, activeMassageKeys: [] as string[] };
     }
     // 页面上「确认作废」过的编号：原请求晚到也不导
     await assertNotFenced(tx, f.opKey, 'price_import', erpOpAbandoned);
@@ -242,14 +259,25 @@ export async function importPriceCatalog(deps: Deps, raw: unknown, ctx: OpContex
       },
       ip: ctx.ip,
     });
-    return setId;
+    return {
+      setId,
+      replayed: false,
+      replacedDraftId: old ? Number(old.id) : null,
+      activeMassageKeys: rows.filter((e) => e.sheet === 'massage' && e.active).map((e) => priceNameKey(e)),
+    };
   });
-  if (f.roomGroupAssignments && Object.keys(f.roomGroupAssignments).length > 0) {
-    await saveDraftRoomSyncPlan(deps.sql, id, f.roomGroupAssignments, ctx.actor.id);
-  } else if (!f.sheet || f.sheet === 'massage') {
-    await clearDraftRoomSyncPlan(deps.sql);
+  if (!imported.replayed) {
+    const carryExisting = f.mode === 'append' || Boolean(f.sheet && f.sheet !== 'massage');
+    await updateDraftRoomSyncPlan(deps.sql, {
+      setId: imported.setId,
+      replacedDraftId: imported.replacedDraftId,
+      carryExisting,
+      validEntryKeys: imported.activeMassageKeys,
+      assignments: f.roomGroupAssignments,
+      staffId: ctx.actor.id,
+    });
   }
-  return priceCatalogSet(deps.sql, id);
+  return priceCatalogSet(deps.sql, imported.setId);
 }
 
 // ───────────────────────── 导入模板 ─────────────────────────
