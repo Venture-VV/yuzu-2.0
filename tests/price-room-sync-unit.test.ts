@@ -1,4 +1,4 @@
-// 重点观察：全品类价目表导入分类存疑识别、矩阵预览保留首选、房间面板与价目表双向同步规则；到期 2027-02-19；来源 本机需求
+// 重点观察：全品类价目表导入分类存疑识别、矩阵预览保留首选、房间面板与价目表双向同步规则；到期 2027-02-19；来源 PR #868
 import { describe, expect, it } from 'vitest';
 import { buildMatrixPreview, columnMatchesMassageScope, deriveMassageRoomTypesFromColumns, planMassageGroupMatch, type PriceRoomMatrixColumn } from '../src/shared/price-room-sync';
 import { itemFitsRoom, type ItemFit, type RoomSlot } from '../src/shared/room-waits';

@@ -1,5 +1,5 @@
 // 重点观察：全品类价目表导入分类存疑确认、切换生效自动同步「按摩项目分类」与「房间 → 项目与房间」（保留首选），
-// 以及在房间面板手动放宽后实时双向同步回写价目表与前台排房；到期 2027-02-19；来源 本机需求
+// 以及在房间面板手动放宽后实时双向同步回写价目表与前台排房；到期 2027-02-19；来源 PR #868
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { buildWorkbook, type WbSheet } from '../src/server/lib/xlsx';
