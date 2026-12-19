@@ -98,7 +98,7 @@ export function suggestedItemCategories(room: { name: string; businessTypes: rea
     ...(/足/.test(text) ? pick(/足/) : []),
     ...(/SPA|水疗/i.test(text) ? pick(/SPA|面护|面部/i) : []),
     ...(/头疗/.test(text) ? pick(/头疗/) : []),
-    ...(/按摩|推拿|踩背|康疗|康养|中医/.test(text) ? pick(/康疗|康养|中医|推拿|踩背/) : []),
+    ...(/按摩|推拿|踩背|康美|康疗|康养|中医/.test(text) ? pick(/康美|康疗|康养|中医|推拿|踩背/) : []),
   ].filter((c) => !/助浴|护理/.test(c) || /面/.test(c));
   return own.length ? [...new Set([...lobby, ...own, ...pick(/加项/)])] : null;
 }

@@ -82,8 +82,9 @@ export interface MatchableMassageEntry {
 }
 
 const SECTION_SYNONYMS: Record<string, readonly string[]> = {
-  康养: ['康疗'],
-  康疗: ['康养'],
+  康美: ['康疗', '康养'],
+  康养: ['康疗', '康美'],
+  康疗: ['康美', '康养'],
   头疗: ['头疗房', 'SPA头疗'],
   头疗房: ['头疗', 'SPA头疗'],
   足疗: ['足浴包房', '足浴', '大堂按摩'],
@@ -197,8 +198,8 @@ export function planMassageGroupMatch(args: {
       continue;
     }
     const sorted = [...counts.entries()].sort((a, b) => b[1] - a[1]);
-    // 只有明显多数（且 > 1，如 SPA 8 项常规 vs 1 项头疗）才算主流，小板块对半拆的都标存疑
-    dominantScope.set(sec, sorted[0]![1] > sorted[1]![1] && sorted[0]![1] >= 4 ? sorted[0]![0] : null);
+    // 只有明显多数（至少 2 倍且 ≥ 4，如 SPA 8 项常规 vs 1 项头疗）才算主流；近对半拆分（如采耳 4 项大堂 vs 3 项足浴房）两边均按房型拆并标存疑
+    dominantScope.set(sec, sorted[0]![1] >= sorted[1]![1] * 2 && sorted[0]![1] >= 4 ? sorted[0]![0] : null);
   }
 
   const items: PriceImportGroupMatchItem[] = args.entries.map((e) => {

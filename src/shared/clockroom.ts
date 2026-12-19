@@ -821,6 +821,7 @@ const TANGQI_CATEGORIES: Record<string, string> = {
   中医师: 'spa',
   足疗采耳: 'spa',
   康养: 'care',
+  康美: 'care',
   足部疗愈: 'care',
   伊索足浴: 'care',
   助浴: 'bath',

@@ -269,12 +269,13 @@ const WATER_BAR_WORDS = /水吧|手作|糖水|调酒|鸡尾酒|饮品|饮料|奶
 const MASSAGE_BY_NAME = new Map<string, string>([
   ...MASSAGE_SECTIONS.map((name, i) => [name, childCategoryCode('AM', i + 1)] as const),
   ['康养', 'AM-01'],
+  ['康美', 'AM-01'],
   ['头疗', 'AM-05'],
   ['足疗', 'AM-06'],
   ['采耳', 'AM-06'],
   ['小项', 'AM-07'],
 ]);
-const EXTRA_MASSAGE_CODE_MAP: Record<string, string> = { '11': 'AM-01', '12': 'AM-05', '13': 'AM-06', '14': 'AM-06', '15': 'AM-07' };
+const EXTRA_MASSAGE_CODE_MAP: Record<string, string> = { '11': 'AM-01', '12': 'AM-05', '13': 'AM-06', '14': 'AM-06', '15': 'AM-07', '16': 'AM-01' };
 
 const PRICE_SHEET_PREFIX: Record<string, string> = { store: 'MD', entertainment: 'YL', room: 'FX', dish: 'CP', massage: 'AM' };
 const COUPON_CATEGORY: Record<string, string> = { cash: 'YH-01', discount: 'YH-02', exchange: 'YH-03', bogo: 'YH-05' };

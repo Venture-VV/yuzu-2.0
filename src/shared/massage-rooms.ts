@@ -12,6 +12,7 @@ export const isLobbyMassageScope = (section: string, types?: readonly string[] |
 const defaults = new Map<string, readonly string[]>([
   ['康疗', ['按摩', '踩背']],
   ['康养', ['SPA', '按摩', '头疗']],
+  ['康美', ['SPA', '按摩', '头疗']],
   ['中医', ['按摩', '踩背', '中医']],
   ['SPA', ['SPA']],
   ['面护', ['SPA']],
