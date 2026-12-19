@@ -271,6 +271,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     kit,
     board,
     arrangeOnly: arranger,
+    canOverrideRoomFit: can('room.arrange'),
     rooms,
     sel,
     techs,
@@ -440,12 +441,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         label: roomName(r),
         sub: ROOM_STATUS_LABELS[r.status],
         run: () => {
-          if (order && canHostByHand(r)) setOrder({ ...order, roomKey: r.key });
-          else if (order)
-            no(
-              `${roomName(r)}现在是「${ROOM_STATUS_LABELS[r.status]}」，不能安排`,
-              r.status === 'dirty' ? '先清洁完成再用' : r.status === 'inspect' ? '查房员点「查房完成」以后再用' : '换一间空着的技师房或床位',
-            );
+          if (order) void arrange.selectRoom(r);
           setSelKey(r.key);
           f.reveal(r, false);
         },

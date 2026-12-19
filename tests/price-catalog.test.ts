@@ -141,7 +141,7 @@ test('价目表录入 第一批：数据模型与导入', async ({ step }) => {
         ['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人群', '服务操作内容', '项目亮点'],
         ['康疗', 1, '古法中式', '房间', '一个半小时', 499, 599],
         [null, 2, '古法中式', '房间', '80min', 499, 599],
-        ['足疗', 3, '足部', '房间', '60min', 300, null],
+        ['美容美发', 3, '足部', '房间', '60min', 300, null],
         ['SPA', 5, '瑞典舒压', '房间', '70min', null, null],
       ]),
       娱乐价格: sheet('不是娱乐', [['x']]),
@@ -153,7 +153,7 @@ test('价目表录入 第一批：数据模型与导入', async ({ step }) => {
       expect.arrayContaining([
         "按摩及助浴价格|2|时长|时长格式不支持：「一个半小时」（写 60min、60分钟、60'，在 1 到 2880 分钟之间）",
         expect.stringMatching(/^按摩及助浴价格\|3\|项目名称\|名称重复：「古法中式」在「康疗」第 2 行已经有了/),
-        expect.stringMatching(/^按摩及助浴价格\|4\|板块分类\|板块「足疗」不存在/),
+        expect.stringMatching(/^按摩及助浴价格\|4\|板块分类\|板块「美容美发」不存在/),
         '按摩及助浴价格|5|专业价|价格为空',
         '娱乐价格||工作表|少了「娱乐价格」这张表',
       ]),
@@ -303,7 +303,7 @@ test('价目表录入 第三批：编辑与校验', async ({ step }) => {
     expect(priceEntryProblems({ ...massage, priceMode: 'single', price2Cents: 59900 })).toContain('单价只填一个价');
     expect(priceEntryProblems({ ...massage, priceCents: 0 })).toContain('专业价要大于 0、不超过 100 万元');
     expect(priceEntryProblems({ ...massage, priceMode: 'none' })).toContain('待定价不填价格（空着，不写 0）');
-    expect(priceEntryProblems({ ...massage, section: '足疗' })[0]).toMatch(/^板块不存在/);
+    expect(priceEntryProblems({ ...massage, section: '美容美发' })[0]).toMatch(/^板块不存在/);
     expect(priceEntryProblems({ ...massage, priceMode: 'rate', priceCents: null, price2Cents: null, rateBp: 1000 })).toContain('只有服务费按比例填');
     // 待定价：价格空着就行（3c 以前「待定价的菜不能下单」「餐段认得」两条随零点菜品一起不在价目表里）
     expect(priceEntryProblems({ ...find(p, '畅玩卷'), priceMode: 'none', priceCents: null })).toEqual([]);
@@ -370,7 +370,7 @@ test('价目表录入 第三批：编辑与校验', async ({ step }) => {
     expect(dup.body.error.code).toBe('PRICE_NAME_DUPLICATE');
     // 服务费不能新增；板块不存在挡下
     expect((await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/sets/${draft.id}/entries`, { opKey: randomUUID(), ...base, kind: 'service_fee', name: '服务费2' })).status).toBe(422);
-    expect((await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/sets/${draft.id}/entries`, { opKey: randomUUID(), ...base, section: '足疗', name: '足底' })).body.error.code).toBe(
+    expect((await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/sets/${draft.id}/entries`, { opKey: randomUUID(), ...base, section: '美容美发', name: '足底' })).body.error.code).toBe(
       'PRICE_INVALID',
     );
     const created = await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/sets/${draft.id}/entries`, { opKey: randomUUID(), ...base, name: '肩颈放松', reason: '新项目' });

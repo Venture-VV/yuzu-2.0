@@ -55,6 +55,8 @@ import {
   arrangePreset,
   autoTypeScope,
   blankRow,
+  overrideRoomFitText,
+  overrideRoomPicks,
   placeSwipe,
   planArrange,
   roomPicks,
@@ -86,6 +88,7 @@ export function RoomArrangePage() {
   const session = useSession();
   const can = useCan();
   const canManualCall = can('technician.dispatch');
+  const canOverrideRoomFit = can('room.arrange');
   const qc = useQueryClient();
   const navigate = useNavigate();
   const boardQ = useRoomCenter();
@@ -225,6 +228,7 @@ export function RoomArrangePage() {
     defaultMinutes: clock?.rules.defaultMinutes ?? 60,
     now: serverNowMs(),
     pendingVisit: (visitId: number) => !!pendingFor(allPending, 'bill_post', visitId),
+    canOverrideRoomFit,
   });
   const excluded = new Set(board?.autoExcluded ?? []);
   /** 能勾的房型（康美养生有技师房、床位的那几类） */
@@ -252,11 +256,12 @@ export function RoomArrangePage() {
       setAutoNote(null);
     },
   });
-  /** 房间定下来时：这间不记过夜的，过夜放开 */
-  const roomPatch = (room: RoomCard, join: boolean, autoRoom: boolean): Partial<ArrangeRow> => ({
+  /** 房间定下来时：这间不记过夜的，过夜放开；自动排房绝不带跨房型标记 */
+  const roomPatch = (room: RoomCard, join: boolean, autoRoom: boolean, overrideRoomFit = false): Partial<ArrangeRow> => ({
     roomKey: room.key,
     join,
     autoRoom,
+    overrideRoomFit: overrideRoomFit && !autoRoom,
     soloConfirmed: undefined,
     ...(!asksOvernight(room.kind, room.businessType) ? { overnight: false } : {}),
   });
@@ -405,6 +410,8 @@ export function RoomArrangePage() {
           ...(p.join ? { join: true } : {}),
           // 店主 2026-12-12：房间是「自动排房」排的，记进排房记录
           ...(p.autoRoom ? { autoRoom: true } : {}),
+          // 特殊情况：康美部员工手动二次确认后的跨房型安排（自动排房禁用）
+          ...(p.overrideRoomFit && !p.autoRoom ? { overrideRoomFit: true } : {}),
           // 店主 2026-12-14：这一位自己填了开单员的才带；没带的服务端照上面的 sellerNo
           ...(p.sellerNo ? { sellerNo: p.sellerNo } : {}),
           // 店主 2026-12-16：关联的技师预约（出单时核销到店并写入钟单 booking_id）
@@ -497,6 +504,14 @@ export function RoomArrangePage() {
           rows.filter((x) => x.id !== active.id).map((x) => x.roomKey),
         )
       : [];
+  const activeOverridePicks =
+    canOverrideRoomFit && active && picking?.what === 'room'
+      ? overrideRoomPicks(
+          env(),
+          itemOf(active),
+          rows.filter((x) => x.id !== active.id).map((x) => x.roomKey),
+        )
+      : [];
   /** 填了手牌、项目或房间的几位（没填的空列、空卡不算） */
   const filled = rows.filter((r) => r.tag.trim() || r.itemId !== null || r.roomKey !== null).length;
   /**
@@ -522,9 +537,9 @@ export function RoomArrangePage() {
       onTag={(tag) => patch(r.id, { tag, guest: null, lookupError: null, booking: null, callType: 'designated' })}
       onLookup={() => void lookup(r)}
       onRoom={() => setPicking({ id: r.id, what: 'room', seed: Math.random() })}
-      onClearRoom={() => patch(r.id, { roomKey: null, join: false, autoRoom: false })}
+      onClearRoom={() => patch(r.id, { roomKey: null, join: false, autoRoom: false, overrideRoomFit: false })}
       onItem={() => setPicking({ id: r.id, what: 'item' })}
-      onClearItem={() => patch(r.id, { itemId: null, tier: null, booking: null, callType: 'designated' })}
+      onClearItem={() => patch(r.id, { itemId: null, tier: null, booking: null, callType: 'designated', overrideRoomFit: false })}
       onTier={(tier) => patch(r.id, { tier })}
       onTech={(techId) => {
         const bk = r.booking ?? null;
@@ -566,7 +581,11 @@ export function RoomArrangePage() {
         setRows((list) =>
           list.length >= ROOM_BATCH_MAX
             ? list
-            : list.flatMap((x) => (x.id === r.id ? [x, { ...nextRow(), itemId: x.itemId, tier: x.tier, roomKey: x.roomKey, join: x.join, overnight: x.overnight, seller: x.seller }] : [x])),
+            : list.flatMap((x) =>
+                x.id === r.id
+                  ? [x, { ...nextRow(), itemId: x.itemId, tier: x.tier, roomKey: x.roomKey, join: x.join, overrideRoomFit: x.overrideRoomFit, overnight: x.overnight, seller: x.seller }]
+                  : [x],
+              ),
         )
       }
       onDelete={() => setRows((list) => (list.length > 1 ? list.filter((x) => x.id !== r.id) : [nextRow()]))}
@@ -795,6 +814,7 @@ export function RoomArrangePage() {
                   <Badge tone="yuzu">轮排 · 先开房候排</Badge>
                 )}
                 <span>{roomName(p.room)}</span>
+                {p.overrideRoomFit && <Badge tone="yuzu">特殊跨房型</Badge>}
                 {p.join && <Badge tone="yuzu">同房加人</Badge>}
                 {p.overnight && <Badge tone="lake">过夜</Badge>}
                 <span className="text-ink-3" data-testid={`arrange-review-seller-${p.row}`}>
@@ -821,14 +841,19 @@ export function RoomArrangePage() {
         title={`第 ${activeN} 位 · 选房间`}
         who={`第 ${activeN} 位${active?.guest ? `（手牌 ${active.guest.tagCode}）` : ''}`}
         picks={activePicks}
+        overridePicks={activeOverridePicks}
+        overrideMessage={(p) => {
+          const it = active ? itemOf(active) : null;
+          return it ? overrideRoomFitText(it, p.room) : `${roomName(p.room)} 不在支持房型内，请再次确认。`;
+        }}
         categories={board.categories}
         value={active?.roomKey ?? null}
         auto={active && picking?.what === 'room' ? autoFor(active, activePicks) : null}
         autoTypes={active && picking?.what === 'room' ? typesBox([itemOf(active)]) : null}
-        onPick={({ room, join }, byAuto) => {
+        onPick={({ room, join, overrideFit }, byAuto) => {
           if (active) {
             const solo = byAuto && !oneSeat(room) && !rows.some((x) => x !== active && x.roomKey === room.key);
-            patch(active.id, { ...roomPatch(room, join, byAuto && !join), soloConfirmed: solo ? room.capacity : undefined });
+            patch(active.id, { ...roomPatch(room, join, byAuto && !join, !!overrideFit && !byAuto), soloConfirmed: solo ? room.capacity : undefined });
           }
           setPicking(null);
         }}
@@ -847,6 +872,7 @@ export function RoomArrangePage() {
             patch(active.id, {
               itemId: item.id,
               tier,
+              overrideRoomFit: false,
               ...(active.itemId !== item.id && active.techId !== null && !canDo(item, clock.techRules, null)(techs.find((t) => t.id === active.techId)!) ? { techId: null } : {}),
             });
           setPicking(null);

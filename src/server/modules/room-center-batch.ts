@@ -46,6 +46,8 @@ const BatchRow = z.object({
   join: z.boolean().optional(),
   /** 店主 2026-12-12：房间是页面上「自动排房」排的，记进排房记录（与单间登记的 autoRoom 一样）；不带时与以前的请求一样（摘要不变） */
   autoRoom: z.boolean().optional(),
+  /** 特殊情况：康美部员工手动二次确认后硬性安排到不支持房型（客房除外，自动排房禁用）。不带时与以前的请求一样（摘要不变） */
+  overrideRoomFit: z.boolean().optional(),
   /** 店主 2026-12-14：这一位自己的开单员工号，空着照这一批最下面的那一个（batch.sellerNo）；不带时与以前的请求一样（摘要不变） */
   sellerNo: z.string('开单员的工号不正确').trim().max(MAX_SELLER_NO, `工号最多 ${MAX_SELLER_NO} 位`).optional(),
   note: z.string().trim().max(MAX_ROOM_NOTE, `备注最多 ${MAX_ROOM_NOTE} 字`).default(''),
@@ -182,7 +184,20 @@ export async function registerBatch(deps: Deps, raw: unknown, ctx: OpContext): P
         i,
         () =>
           r.input.awaitTech
-            ? registerAwaiting(tx, { input: p.input, key: r.key, requestHash: r.requestHash, x: p.x, spaceId: p.spaceId, visitId: p.visitId, seller: p.seller, at, today, ctx, rules: p.rules })
+            ? registerAwaiting(tx, {
+                input: p.input,
+                key: r.key,
+                requestHash: r.requestHash,
+                x: p.x,
+                spaceId: p.spaceId,
+                visitId: p.visitId,
+                seller: p.seller,
+                at,
+                today,
+                ctx,
+                rules: p.rules,
+                roomFitOverride: p.roomFitOverride,
+              })
             : finishRegister(tx, deps, p, { key: r.key, requestHash: r.requestHash, at, today, ctx, lockedBookings }),
         openRefusalFor(ctx.actor, p.x.label),
       );
@@ -200,6 +215,7 @@ export async function registerBatch(deps: Deps, raw: unknown, ctx: OpContext): P
         seller: sellerText(p),
         itemId: p.input.itemId,
         ...(p.input.awaitTech ? { awaitTech: true } : { technicianId: p.input.technicianId }),
+        ...(p.roomFitOverride ? { roomFitOverride: p.roomFitOverride } : {}),
         callType: p.input.callType,
       })),
     };

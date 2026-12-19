@@ -827,7 +827,9 @@ const TANGQI_CATEGORIES: Record<string, string> = {
   SPA: 'spa',
   面护: 'spa',
   头疗房: 'spa',
+  采耳: 'spa',
   康疗: 'care',
+  足疗: 'care',
 };
 const TANGQI_CARE_ITEMS = ['腿部经络疏通', '精致修脚'];
 

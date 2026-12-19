@@ -3,7 +3,7 @@
 //   · 没有能做的空房时客人排队；房间空出来时按排队先后留给项目对得上、排最前的那位（一间房只留给一位、一位只留一间）。
 // 服务端登记时的核对、每分钟的扫描、房态中心的推荐与提醒用同一个算法（这里），不各写一份。
 
-import { massageFits, massageSection, massageScopeLabel } from './massage-rooms';
+import { isLobbyMassageItem, massageFits, massageSection, massageScopeLabel } from './massage-rooms';
 import type { PriceTier } from './catalog';
 
 /** 项目能在哪些房间做（收银项目上的两列） */
@@ -54,8 +54,8 @@ export const roomTypeAllows = (list: readonly string[] | null, i: Pick<ItemFit, 
 export const itemFitsRoom = (i: ItemFit, r: RoomSlot) => {
   const fit = r.businessType === undefined ? null : massageFits(i, r.businessType);
   if (fit === false) return false;
-  // 大堂局部项目通用。其他价目项目还须遵守后台给单项设的白名单，不能勾选不合适的房间扩大范围。
-  if (fit && massageSection(i) === '大堂按摩') return true;
+  // 大堂项目（大堂按摩或支持房型含「大堂」）所有非客房房间通用。其他价目项目还须遵守后台给单项设的白名单，不能勾选不合适的房间扩大范围。
+  if (fit && isLobbyMassageItem(i)) return true;
   if (itemRoomLimited(i)) return i.roomSpaceIds.includes(r.spaceId) || (r.categoryId !== null && i.roomCategoryIds.includes(r.categoryId));
   return roomTypeAllows(r.itemCategories, i);
 };

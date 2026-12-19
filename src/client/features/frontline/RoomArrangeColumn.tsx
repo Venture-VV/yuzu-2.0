@@ -212,6 +212,11 @@ export function ArrangeColumn(p: ArrangeColumnProps) {
                       {capacityText(room) ? ` · ${capacityText(room)}` : ''}
                       {r.join ? ' · 同房加人' : ''}
                     </span>
+                    {r.overrideRoomFit && (
+                      <span className="block truncate text-[12px] font-medium text-yuzu-deep" data-testid={`arrange-room-override-badge-${n}`}>
+                        特殊跨房型（已确认）
+                      </span>
+                    )}
                   </span>
                 ) : (
                   '敲房号或按分类选'
