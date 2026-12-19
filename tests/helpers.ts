@@ -794,6 +794,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '1026_kangmei_sales.sql',
   '1027_room_wait_vip_priority.sql',
   '1028_room_wait_vip_priority_validate.sql',
+  '1029_guest_massage_apk.sql',
+  '1030_guest_massage_apk_validate.sql',
   '1031_pay_tx_pos.sql',
   '1032_pay_tx_pos_validate.sql',
 ];

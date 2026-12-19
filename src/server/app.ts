@@ -216,6 +216,7 @@ import { registerPlayPassRoutes } from './modules/play-pass';
 import { registerPoolRoutes } from './modules/pool';
 import { registerRoomTerminalRoutes } from './modules/room-terminal';
 import { registerSeatScreenRoutes } from './modules/seat-screen';
+import { registerGuestMassageRoutes } from './modules/guest-massage';
 import { registerBookingRoutes } from './modules/bookings';
 import { registerTechBookingRoutes } from './modules/tech-bookings';
 import { registerTechMobileAdminRoutes, registerTechMobileRoutes } from './modules/tech-mobile';
@@ -694,6 +695,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerPoolRoutes(app, deps);
   registerRoomTerminalRoutes(app, deps);
   registerSeatScreenRoutes(app, deps);
+  registerGuestMassageRoutes(app, deps);
   registerBookingRoutes(app, deps);
   // 12.13 预约技师（docs/TECH_1213.md 第 6 节）：「预约技师」「技师预约查询」两个页签
   registerTechBookingRoutes(app, deps);

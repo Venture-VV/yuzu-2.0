@@ -35,7 +35,6 @@ import {
   roomKindOf,
   type RoomCard,
   type RoomCategoriesAdmin,
-  type RoomSource,
   type RoomCategory,
   type RoomCategoryView,
   type RoomCenterBoard,
@@ -68,6 +67,7 @@ import { monthDayTime, readBookings } from './bookings';
 import { openCleanTasks, registerCleanRoutes } from './room-clean';
 import { findGuestPendingBookings } from './room-center-bookings';
 import { itemCategoryOptions } from './item-room-groups';
+import { saveRoomItemCategoriesRules, saveRoomItemMatrixRules } from './room-center-item-matrix';
 import { loadOpenReminders, registerReminderRoutes } from './room-reminders';
 import { businessDate, FRONTDESK_OP_PERMISSIONS, setTxTimeouts } from './frontdesk/common';
 import { memberGradeBadges } from './membership';
@@ -113,23 +113,8 @@ import { addRoomItem, leaveWormhole, openWormhole, openWormholeStays, postRoomGo
 import { attachOvernightPhoto, backfillRoom, overnightPhotos, registerRoomCenterRulesRoutes, revokeRoom, swapTechnician } from './room-center-futian';
 import { restOnBed } from './room-center-rest';
 import { registerBatch } from './room-center-batch';
-import { loadRoomCenterRules, loadStoredRoomCenterRules } from './room-center-fees';
-import {
-  autoDirtyDue,
-  categoryDepartmentOf,
-  DEPARTMENT_NAMES,
-  departmentOfModule,
-  isWormholeType,
-  MAX_ITEM_CATEGORY_LENGTH,
-  MAX_ROOM_ITEM_CATEGORIES,
-  MAX_ROOM_ITEM_CATEGORY_ROOMS,
-  normalizeRoomCenterRules,
-  ROOM_CENTER_RULES_KEY,
-  ROOM_DEPARTMENTS,
-  roomDepartmentOf,
-  type RoomDepartment,
-} from '@shared/room-center-rules';
-import { saveRuleSetting } from '../lib/rule-settings';
+import { loadRoomCenterRules } from './room-center-fees';
+import { autoDirtyDue, categoryDepartmentOf, DEPARTMENT_NAMES, departmentOfModule, isWormholeType, ROOM_DEPARTMENTS, roomDepartmentOf, type RoomDepartment } from '@shared/room-center-rules';
 import { EXTEND_MODE_LABELS, plannedEndIso, type ExtendMode } from '@shared/clockroom';
 
 // ───────────────────────── 房型（后台） ─────────────────────────
@@ -227,87 +212,6 @@ export async function roomCategoriesAdmin(db: Db): Promise<RoomCategoriesAdmin> 
     feePlans: await loadFeePlans(db),
     hotel,
   };
-}
-
-const categoryList = () =>
-  z
-    .array(z.string().trim().min(1, '分类不能为空').max(MAX_ITEM_CATEGORY_LENGTH, `分类最长 ${MAX_ITEM_CATEGORY_LENGTH} 个字`))
-    .max(MAX_ROOM_ITEM_CATEGORIES, `一个房型最多勾 ${MAX_ROOM_ITEM_CATEGORIES} 类`)
-    .transform((list) => [...new Set(list)]);
-
-const ItemCategoriesInput = z.object({
-  /** 这个房型能做的项目分类；null = 不限（恢复升级前的样子），空 = 一样都不做 */
-  categories: categoryList().nullable(),
-});
-
-/**
- * 「房间 → 项目与房间」那张表（店主 2026-12-15 FJ24、FJ35）：一次存几个房型（一列一个）——能做的分类（null = 不限）与首选的分类。
- * 只改送来的房型，别的房型照旧；首选的一定要能做
- */
-const ItemMatrixInput = z.object({
-  types: z
-    .array(z.object({ categoryId: z.number().int().positive(), categories: categoryList().nullable(), preferred: categoryList() }))
-    .min(1, '没有要保存的房型')
-    .max(MAX_ROOM_ITEM_CATEGORY_ROOMS, `一次最多存 ${MAX_ROOM_ITEM_CATEGORY_ROOMS} 个房型`)
-    .refine((list) => new Set(list.map((t) => t.categoryId)).size === list.length, '同一个房型只能写一次'),
-});
-
-async function saveRoomItemMatrix(deps: Deps, raw: unknown, ctx: OpContext): Promise<RoomCategoriesAdmin> {
-  const { types } = parse(ItemMatrixInput, raw);
-  await saveRuleSetting(
-    deps.sql,
-    ROOM_CENTER_RULES_KEY,
-    loadStoredRoomCenterRules,
-    async (before, tx) => {
-      const ids = types.map((t) => t.categoryId);
-      const found = await tx<{ id: number; name: string; source: RoomSource }[]>`
-        SELECT id, name, source FROM room_categories WHERE id IN ${tx(ids)} AND store_id = ${currentStoreId()} AND deleted_at IS NULL`;
-      const byId = new Map(found.map((c) => [Number(c.id), c]));
-      const allowed = { ...before.itemCategories };
-      const preferred = { ...before.itemPreferred };
-      for (const t of types) {
-        const c = byId.get(t.categoryId);
-        if (!c) throw notFound('有房型已经删了，请刷新');
-        const key = String(t.categoryId);
-        if ((t.categories !== null || t.preferred.length > 0) && c.source !== 'service' && c.source !== 'hall') {
-          throw unprocessable('ROOM_CATEGORY_NO_ITEMS', `「${c.name}」不是技师服务的房间、休息大厅，不设能做的项目`);
-        }
-        const off = t.categories === null ? [] : t.preferred.filter((p) => !t.categories!.includes(p));
-        if (off.length) throw unprocessable('PREFERRED_NOT_ALLOWED', `「${c.name}」首选的「${off.join('、')}」要先能做`);
-        if (t.categories === null) delete allowed[key];
-        else allowed[key] = t.categories;
-        if (t.preferred.length === 0) delete preferred[key];
-        else preferred[key] = t.preferred;
-      }
-      return normalizeRoomCenterRules({ ...before, itemCategories: allowed, itemPreferred: preferred });
-    },
-    ctx,
-  );
-  return roomCategoriesAdmin(deps.sql);
-}
-
-/**
- * 店主 2026-12-15 需求 4：房型能做哪几类康美项目（存在房态中心规则里，按房型编号）。只管以后新登记、加的项目，已经在做的不动；
- * 项目自己配了可用房型、房间的照项目的
- */
-async function saveRoomItemCategories(deps: Deps, categoryId: number, raw: unknown, ctx: OpContext): Promise<RoomCategoriesAdmin> {
-  const { categories } = parse(ItemCategoriesInput, raw);
-  await saveRuleSetting(
-    deps.sql,
-    ROOM_CENTER_RULES_KEY,
-    loadStoredRoomCenterRules,
-    async (before, tx) => {
-      const [c] = await tx<{ source: RoomSource }[]>`SELECT source FROM room_categories WHERE id = ${categoryId} AND store_id = ${currentStoreId()} AND deleted_at IS NULL`;
-      if (!c) throw notFound('房型不存在，请刷新');
-      if (categories !== null && c.source !== 'service' && c.source !== 'hall') throw unprocessable('ROOM_CATEGORY_NO_ITEMS', '只有技师服务的房间、休息大厅能设能做的项目');
-      const next = { ...before.itemCategories };
-      if (categories === null) delete next[String(categoryId)];
-      else next[String(categoryId)] = categories;
-      return normalizeRoomCenterRules({ ...before, itemCategories: next });
-    },
-    ctx,
-  );
-  return roomCategoriesAdmin(deps.sql);
 }
 
 const OrderSwitchInput = z.object({
@@ -1469,8 +1373,14 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
   app.put('/api/admin/room-categories/:id', { preHandler: admin }, async (req) => saveCategory(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
   app.post('/api/admin/room-categories/defaults', { preHandler: admin }, async (req) => createDefaultCategories(deps, ctxOf(req)));
   // 房间点单能力开关（8.2.37 第六项）：按房型批量设、单间覆盖；与房型的其他设置分开存，不动房型的版本号
-  app.put('/api/admin/room-categories/:id/item-categories', { preHandler: guard('settings.manage') }, async (req) => saveRoomItemCategories(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
-  app.put('/api/admin/room-item-matrix', { preHandler: guard('settings.manage') }, async (req) => saveRoomItemMatrix(deps, req.body, ctxOf(req)));
+  app.put('/api/admin/room-categories/:id/item-categories', { preHandler: guard('settings.manage') }, async (req) => {
+    await saveRoomItemCategoriesRules(deps, parse(idParam, req.params).id, req.body, ctxOf(req));
+    return roomCategoriesAdmin(sql);
+  });
+  app.put('/api/admin/room-item-matrix', { preHandler: guard('settings.manage') }, async (req) => {
+    await saveRoomItemMatrixRules(deps, req.body, ctxOf(req));
+    return roomCategoriesAdmin(sql);
+  });
   // 房型的收费方案（第 2 批）：跟房型同一道门，管价目的也能改
   app.put('/api/admin/room-categories/:id/fee-plan', { preHandler: admin }, async (req) => {
     await saveFeePlan(deps, parse(idParam, req.params).id, req.body, ctxOf(req));

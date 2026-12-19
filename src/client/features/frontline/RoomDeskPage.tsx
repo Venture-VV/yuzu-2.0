@@ -94,6 +94,7 @@ import { LooseClocksBar, useLooseClocks } from './roomDeskLoose';
 import { roomOrderTarget, useRoomOrderOutlets } from './roomOutlets';
 import { useCartPicker } from './roomCartPicker';
 import { RoomCallAlerts, canViewRoomCalls } from './RoomCallAlerts';
+import { GuestMassageAlerts, canViewGuestMassageOrders } from './GuestMassageAlerts';
 import { RoomRecordsDialog, type RecordsRoom } from './RoomRecordsPanel';
 import {
   askNote,
@@ -1189,6 +1190,8 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     <div className="flex h-full min-h-0 flex-col bg-paper" data-testid="room-desk">
       {/* 12.13 第 2 条 / 12.18 方案 B2：包房一键呼叫服务，仅康美养生页右上角弹窗并响提示音、只能人工关 */}
       {dept !== 'leisure' && canViewRoomCalls(can) && <RoomCallAlerts />}
+      {/* 12.19 方式 C：对客按摩双 APK 实时新单（0.5 秒推送 + 提示音 + 立即刷新房态） */}
+      {dept !== 'leisure' && canViewGuestMassageOrders(can) && <GuestMassageAlerts surface="desk" onOrderArrived={() => void boardQ.refetch()} />}
       <header className="flex shrink-0 flex-wrap items-center gap-x-6 gap-y-1 border-b border-line bg-paper-2 px-6 py-2.5">
         {/* 第二份文档需求 3：房态中心改名「康美养生」；休闲娱乐的房间另是一页（侧栏「休闲娱乐」，页头可换到台位） */}
         <h1 className="text-[16px] font-bold" data-testid="room-desk-title">
