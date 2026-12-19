@@ -25,7 +25,7 @@ describe('签名', () => {
   it('待签名串：除 sign 以外的非空字段按字段名排序，k=v 用 & 连（文档 3.2 的例子）；签了能验，改一个字就验不过', () => {
     const fields = { version: '11', trxid: '112094120001088317', signtype: 'RSA', randomstr: '82712208', cusid: '990581007426001', appid: '00000051', remark: '', sign: 'x' };
     expect(allinpaySignContent(fields)).toBe('appid=00000051&cusid=990581007426001&randomstr=82712208&signtype=RSA&trxid=112094120001088317&version=11');
-    const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 1024 });
+    const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
     const sign = allinpaySign(fields, privateKey);
     expect(allinpayVerify({ ...fields, sign }, publicKey)).toBe(true);
     expect(allinpayVerify({ ...fields, sign, trxid: '112094120001088318' }, publicKey)).toBe(false);
@@ -50,7 +50,7 @@ describe('读环境变量（TL8）', () => {
   let base: Record<string, string>;
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), 'yuzu-allinpay-'));
-    const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 1024 });
+    const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
     // 私钥用通联商户后台给的那种一行 base64（PKCS#8），公钥用 PEM：两种都要读得了
     writeFileSync(join(dir, 'private.txt'), privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64'));
     writeFileSync(join(dir, 'public.pem'), publicKey.export({ format: 'pem', type: 'spki' }));
@@ -204,10 +204,10 @@ describe('对着仿通联', () => {
       const ok = await pay();
       await expect(a.query({ provider: 'wechat', outTradeNo: ok.outTradeNo, amountCents: 6900 })).rejects.toThrow(/金额.*不一样/);
       // 另一把公钥验不过正常的回包
-      const other = createAllinpayTerminal({ ...fake.config, publicKey: generateKeyPairSync('rsa', { modulusLength: 1024 }).publicKey });
+      const other = createAllinpayTerminal({ ...fake.config, publicKey: generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey });
       await expect(other.query({ provider: 'wechat', outTradeNo: ok.outTradeNo, amountCents: 6800 })).rejects.toThrow(/签名不对/);
       // 我们的私钥不对：通联不受理（查询没受理是「不知道」，抛错）
-      const wrongKey = createAllinpayTerminal({ ...fake.config, privateKey: generateKeyPairSync('rsa', { modulusLength: 1024 }).privateKey });
+      const wrongKey = createAllinpayTerminal({ ...fake.config, privateKey: generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey });
       await expect(wrongKey.query({ provider: 'wechat', outTradeNo: ok.outTradeNo, amountCents: 6800 })).rejects.toThrow(/签名错误/);
       expect(await wrongKey.pay({ provider: 'wechat', outTradeNo: no('YZP'), amountCents: 100, authCode: code(), subject: '浴场消费' })).toMatchObject({ status: 'failed', fault: true });
     });

@@ -34,7 +34,7 @@ BEGIN
   IF TG_OP = 'DELETE' THEN RAISE EXCEPTION '扫码收款记录不能删除' USING ERRCODE = 'P0001'; END IF;
   IF (NEW.out_trade_no, NEW.provider, NEW.adapter, NEW.purpose, NEW.amount_cents, NEW.client_key, NEW.request_hash, NEW.staff_id, NEW.shift_id, NEW.created_at, NEW.visit_ids, NEW.table_session_ids, NEW.pos_desk_no)
        IS DISTINCT FROM (OLD.out_trade_no, OLD.provider, OLD.adapter, OLD.purpose, OLD.amount_cents, OLD.client_key, OLD.request_hash, OLD.staff_id, OLD.shift_id, OLD.created_at, OLD.visit_ids, OLD.table_session_ids, OLD.pos_desk_no) THEN
-    RAISE EXCEPTION '扫码收款的单号、方式、金额、经办人、为哪张手牌收的、推到哪台 POS 不能改' USING ERRCODE = 'P0001';
+    RAISE EXCEPTION '扫码收款的单号、方式、金额、经办人、推到哪台 POS、为哪张手牌收的不能改' USING ERRCODE = 'P0001';
   END IF;
   -- 状态只往前走：paying → paid / failed / closed；之后不再变
   IF NEW.status IS DISTINCT FROM OLD.status AND OLD.status <> 'paying' THEN

@@ -115,8 +115,8 @@ export interface AllinpayFake {
 }
 
 export async function startAllinpayFake(opts: { timeouts?: AllinpayConfig['timeouts'] } = {}): Promise<AllinpayFake> {
-  const merchant = generateKeyPairSync('rsa', { modulusLength: 1024 });
-  const platform = generateKeyPairSync('rsa', { modulusLength: 1024 });
+  const merchant = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const platform = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const cusid = '990440148166000';
   const appid = '00000051';
   let offset = 0;
