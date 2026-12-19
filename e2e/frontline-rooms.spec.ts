@@ -1621,8 +1621,6 @@ test.describe('前端线 · 房态（新版）· CRM 房态流程优化 P01（�
       await expect(page.getByTestId(`room-${PAIR[0]}`).getByTestId('rc-occupancy')).toHaveText('1/2');
       await expect(page.locator('[role="dialog"]')).toHaveCount(0);
     } finally {
-      const rules = await getJson<RoomCenterRules>(page, '/api/admin/room-center-rules');
-      if (!rules.autoExcluded.includes(otherId)) await send(page, 'put', '/api/admin/room-center-rules', { ...rules, autoExcluded: [...rules.autoExcluded, otherId] });
       for (const id of ids) await clearRoom(page, id);
       await releaseGuest(page, a);
       await releaseGuest(page, b);
@@ -1815,8 +1813,6 @@ test.describe('前端线 · 房态（新版）· CRM 房态流程优化 P01（�
       expect((await cardBySpace(page, ids[1]!)).guests.map((g) => g.tagCode).sort()).toEqual([a, b].sort());
       await expect(page.locator('[role="dialog"]')).toHaveCount(0);
     } finally {
-      const rules = await getJson<RoomCenterRules>(page, '/api/admin/room-center-rules');
-      if (!rules.autoExcluded.includes(otherId)) await send(page, 'put', '/api/admin/room-center-rules', { ...rules, autoExcluded: [...rules.autoExcluded, otherId] });
       for (const id of ids) await clearRoom(page, id);
       await releaseGuest(page, a);
       await releaseGuest(page, b);
@@ -2006,8 +2002,6 @@ test.describe('前端线 · 房态（新版）· CRM 房态流程优化 P01（�
       await expect(page.getByTestId(`room-detail-void-${sa.id}`)).toHaveCount(0);
       expect((await cardBySpace(page, ids[0]!)).guests.flatMap((g) => g.sessions.map((x) => x.id))).not.toContain(sa.id);
     } finally {
-      const rules = await getJson<RoomCenterRules>(page, '/api/admin/room-center-rules');
-      if (!rules.autoExcluded.includes(otherId)) await send(page, 'put', '/api/admin/room-center-rules', { ...rules, autoExcluded: [...rules.autoExcluded, otherId] });
       for (const id of ids) await clearRoom(page, id);
       await releaseGuest(page, a);
       await releaseGuest(page, b);
@@ -2137,8 +2131,6 @@ test.describe('前端线 · 房态（新版）· CRM 房态流程优化 P01（�
       await expect.poll(() => photosOf(ids[1]!, b)).toBe(1);
       await expect(page.getByTestId('arrange-slip-error')).toHaveCount(0);
     } finally {
-      const rules = await getJson<RoomCenterRules>(page, '/api/admin/room-center-rules');
-      if (!rules.autoExcluded.includes(otherId)) await send(page, 'put', '/api/admin/room-center-rules', { ...rules, autoExcluded: [...rules.autoExcluded, otherId] });
       for (const id of ids) await clearRoom(page, id);
       await releaseGuest(page, a);
       await releaseGuest(page, b);
