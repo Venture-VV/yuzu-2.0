@@ -5,7 +5,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
-  MASSAGE_SECTIONS,
+  MASSAGE_ALL_SECTIONS,
   PRICE_CHANGE_LABELS,
   PRICE_GENDER_LABELS,
   PRICE_KIND_LABELS,
@@ -106,7 +106,7 @@ function blankEntry(sheet: PriceSheet): PriceCatalogEntry {
   return {
     sheet,
     kind,
-    section: sheet === 'massage' ? MASSAGE_SECTIONS[0] : '',
+    section: sheet === 'massage' ? MASSAGE_ALL_SECTIONS[0] : '',
     category: '',
     code: '',
     name: '',
@@ -261,7 +261,7 @@ export function PriceEntryDialog({
     setBase(b);
     setForm({ ...formOf(b), name: form.name, reason: form.reason });
   };
-  const sections: readonly string[] = form.sheet === 'massage' ? MASSAGE_SECTIONS : [];
+  const sections: readonly string[] = form.sheet === 'massage' ? MASSAGE_ALL_SECTIONS : [];
   const extraLabel = form.sheet === 'entertainment' ? '加钟价' : '超时价';
   return (
     <Dialog
@@ -448,8 +448,8 @@ export function PriceEntryDialog({
                 ))}
               </div>
             </div>
-            <Field label="支持房型" htmlFor="pe-supported-rooms" hint={`留空按板块匹配 · ${massageScopeLabel(form.section)}`}>
-              <Input id="pe-supported-rooms" placeholder="多个房型用顿号分开" value={form.supportedRooms} onChange={(e) => set('supportedRooms', e.target.value)} />
+            <Field label="支持房型" htmlFor="pe-supported-rooms" hint={`留空按板块匹配 · ${massageScopeLabel(form.section)}（填「大堂」表示所有非客房房间都支持）`}>
+              <Input id="pe-supported-rooms" placeholder="如 SPA、按摩、头疗房 或 大堂/足浴房" value={form.supportedRooms} onChange={(e) => set('supportedRooms', e.target.value)} />
             </Field>
             <Field label="适用性别" htmlFor="pe-gender">
               <Select id="pe-gender" value={form.gender} onChange={(e) => set('gender', e.target.value as PriceGender | '')}>

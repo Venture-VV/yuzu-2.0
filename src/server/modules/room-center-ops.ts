@@ -74,7 +74,7 @@ import { carryFeeRunTx, chargeRoomEndFeeTx, loadRoomCenterRules, quoteRoomFee } 
 import { endIdleFeeRunsTx } from './room-fee-runs-core';
 import { roomOvernightOf, waiveRoomFeeLineTx } from './room-overnight';
 import { assertDesignatedIdle, assertNoBookingClash, conflictText, guestConflicts, remainingMinutes } from './room-center-conflicts';
-import { assertItemsFitRoom, claimRoomForItem, takeHeldRoom } from './room-waits';
+import { assertItemsFitRoom, claimRoomForItem, takeHeldRoom, type RoomFitOverrideRecord } from './room-waits';
 import { refuseAsStatusOnly } from './room-center-cards';
 import { memberGradeBadges } from './membership';
 import { plannedEndMs } from '@shared/clockroom';
@@ -290,6 +290,8 @@ export const RegisterInput = z
     vip: z.boolean().optional(),
     /** 房态优化需求 10：房间是系统推荐（自动排房）的，记进排房记录。不带时与以前的请求一样 */
     autoRoom: z.boolean().optional(),
+    /** 特殊情况：康美部员工手动二次确认后硬性安排到不支持房型（客房除外，自动排房禁用）。不带时与以前的请求一样（摘要不变） */
+    overrideRoomFit: z.boolean().optional(),
     expectedTotal: positiveCents('本次合计'),
   })
   .refine((v) => v.start !== 'at' || !!v.startedAt, '已经开始了的，请填写几点开始的')
@@ -342,7 +344,22 @@ export async function registerRoom(deps: Deps, spaceId: number, raw: unknown, ct
     const lockedBookings = await lockBookingsForRoomTx(tx, [input.bookingId]);
     const opened = await openRooms(tx, today, [spaceId]);
     const plan = await prepareRegister(tx, deps, { spaceId, input, opened, at, ctx });
-    if (input.awaitTech) return registerAwaiting(tx, { input, key, requestHash, x: plan.x, spaceId, visitId: plan.visitId, seller: plan.seller, at, today, ctx, rules: plan.rules });
+    if (input.awaitTech) {
+      return registerAwaiting(tx, {
+        input,
+        key,
+        requestHash,
+        x: plan.x,
+        spaceId,
+        visitId: plan.visitId,
+        seller: plan.seller,
+        at,
+        today,
+        ctx,
+        rules: plan.rules,
+        roomFitOverride: plan.roomFitOverride,
+      });
+    }
     return finishRegister(tx, deps, plan, { key, requestHash, at, today, ctx, lockedBookings });
   });
 }
@@ -358,6 +375,8 @@ export interface RegisterPlan {
   startedAt: Date | null;
   /** 进的是有人的房间：同房加人，或开着的轰趴房（店主 2026-12-16）——钟房同时派进来的别的客人不算撞房 */
   together: boolean;
+  /** 特殊情况跨房型安排记录（确认放行后写入房间事件与审计） */
+  roomFitOverride: RoomFitOverrideRecord | null;
 }
 
 /**
@@ -407,8 +426,15 @@ export async function prepareRegister(
   await assertNotRegistered(tx, visitId, input.tagCode, ctx.actor.id, at);
   // 轰趴房这类开房计时房的人位只提醒不拦（店主 2026-12-15 FJ34），给房里的客人安排项目也不按核定人数拦
   if (!party) assertRoomCapacity(x, [...(a.batchBefore ?? []), visitId], rules);
+  // 特殊情况跨房型安排：自动排房严禁跨房型；仅康美部员工/具备「项目安排」权限的账号手动二次确认后才允许
+  if (input.overrideRoomFit && input.autoRoom) {
+    throw unprocessable('AUTO_ROOM_NO_OVERRIDE', '自动排房不能跨房型安排：如需特殊情况安排，请手动选房并二次确认');
+  }
+  if (input.overrideRoomFit && !can(ctx.actor, 'room.arrange')) {
+    throw forbidden('仅康美部员工或具备「项目安排」权限的账号可在特殊情况下跨房型安排');
+  }
   // 1206-05：项目的可用房型、房间；房间留给了排队的别人不能用；登记进留给自己的房间（或排队时要做的项目）这一位的排队结束
-  await claimRoomForItem(tx, {
+  const roomFitOverride = await claimRoomForItem(tx, {
     spaceId,
     businessType: x.room.space.businessType,
     roomCategoryId: x.room.space.roomCategoryId,
@@ -417,6 +443,7 @@ export async function prepareRegister(
     visitId,
     at,
     actorId: ctx.actor.id,
+    overrideRoomFit: input.overrideRoomFit,
   });
   // 开始时间（补记的）：不用查库的几条先核对
   const startedAt = input.start === 'at' ? new Date(input.startedAt!) : null;
@@ -427,7 +454,7 @@ export async function prepareRegister(
     }
     if (startedAt.getTime() < new Date(guest.checkedInAt).getTime()) throw unprocessable('START_BEFORE_CHECKIN', '开始时间比这位客人入场还早，请核对');
   }
-  return { input, spaceId, x, rules, seller, visitId, startedAt, together: input.join || party };
+  return { input, spaceId, x, rules, seller, visitId, startedAt, together: input.join || party, roomFitOverride };
 }
 
 /**
@@ -458,7 +485,7 @@ export async function finishRegister(
   plan: RegisterPlan,
   a: { key: string; requestHash: string; at: Date; today: string; ctx: OpContext; lockedBookings?: Map<number, LockedRoomBooking> },
 ): Promise<number> {
-  const { input, spaceId, x, rules, seller, visitId, startedAt, together } = plan;
+  const { input, spaceId, x, rules, seller, visitId, startedAt, together, roomFitOverride } = plan;
   const { key, requestHash, at, today, ctx } = a;
   const canDispatch = can(ctx.actor, 'technician.dispatch');
   const booking =
@@ -554,6 +581,7 @@ export async function finishRegister(
     ...(input.overnight ? { overnight: true } : {}),
     ...(booking ? { bookingNo: booking.bookingNo } : {}),
     ...(input.bracket ? { bracket: true } : {}),
+    ...(roomFitOverride ? { roomFitOverride } : {}),
     ...registerFlags(vip, input.autoRoom),
   };
   await logRoomEvent(tx, { spaceId, kind: 'register', registrationId: Number(reg!.id), detail, staffId: ctx.actor.id, at });
@@ -582,9 +610,10 @@ export async function registerAwaiting(
     today: string;
     ctx: OpContext;
     rules: RoomCenterRules;
+    roomFitOverride?: RoomFitOverrideRecord | null;
   },
 ): Promise<number> {
-  const { input, key, requestHash, x, spaceId, visitId, seller, at, today, ctx } = a;
+  const { input, key, requestHash, x, spaceId, visitId, seller, at, today, ctx, roomFitOverride } = a;
   const [item] = await tx<{ name: string; active: boolean; technicianRequired: boolean }[]>`
     SELECT name, active, technician_required FROM service_items WHERE id = ${input.itemId}`;
   if (!item || !item.active) throw unprocessable('ITEM_INACTIVE', '项目已停用或不存在，请重新选择');
@@ -613,6 +642,7 @@ export async function registerAwaiting(
     ...(input.note ? { note: input.note } : {}),
     ...(input.join ? { join: true } : {}),
     ...(input.overnight ? { overnight: true } : {}),
+    ...(roomFitOverride ? { roomFitOverride } : {}),
     ...registerFlags(vip, input.autoRoom),
   };
   await logRoomEvent(tx, { spaceId, kind: 'register', registrationId: Number(reg!.id), detail, staffId: ctx.actor.id, at });

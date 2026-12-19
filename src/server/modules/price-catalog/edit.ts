@@ -85,7 +85,7 @@ const EntryFields = z.object({
   windowStart: int,
   windowEnd: int,
   includesMeal: z.boolean().nullable().default(null),
-  massageRoomTypes: z.array(z.string().max(12)).min(1).max(6).nullable().optional(),
+  massageRoomTypes: z.array(z.string().max(12)).min(1).max(10).nullable().optional(),
   venues: z
     .array(z.enum(['room', 'lobby', 'bath']))
     .max(3)

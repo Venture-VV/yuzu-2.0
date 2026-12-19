@@ -3,13 +3,14 @@
 // 表里的写法照门店的原表认：「399/2H起开」「超时199/H」「999封顶过夜」「加钟/19.9」「7：30--10：00」「80min / 80分钟 / 80'」……
 // 合并单元格（门票、餐票、菜品分类、按摩板块）先把左上角的值填满整个合并区域再逐行读。
 
-import { parseMassageTypes } from '@shared/massage-rooms';
+import { LOBBY_ROOM_TYPE, parseMassageTypes } from '@shared/massage-rooms';
 import {
   PRICE_DISH_MOVED_HINT,
   PRICE_DISH_SHEET_NAME,
   priceEntryProblems,
   priceNameKey,
-  MASSAGE_SECTIONS,
+  MASSAGE_ALL_SECTIONS,
+  isMassageSection,
   PRICE_MOVED_HINT,
   PRICE_ROOM_NUMBERS_MAX,
   PRICE_SHEET_NAMES,
@@ -733,12 +734,13 @@ function massageSheet(g: Grid, ctx: Ctx): PriceCatalogEntry[] {
     const sec = oneLine(at(g, r, col('板块分类')));
     if (sec) section = sec;
     if (!name) {
-      // 名称空着、编号 / 时长 / 价格却还写着：报错，不当空行跳过
-      if (['编号', '时长', '专业价', '资深价'].some((c) => at(g, r, col(c)))) ctx.error(S, r, '项目名称', '项目名称为空（这一行还写着编号、时长或价格）');
+      // 名称空着、时长 / 价格却还写着：报错；只有尾部残余编号而没有项目名和价格的跳过并提醒
+      if (['时长', '专业价', '资深价'].some((c) => at(g, r, col(c)))) ctx.error(S, r, '项目名称', '项目名称为空（这一行还写着时长或价格）');
+      else if (at(g, r, col('编号'))) ctx.warn(S, r, '项目名称', `第 ${r} 行只有编号「${at(g, r, col('编号'))}」、没有项目名称与价格，已跳过`);
       continue;
     }
     const code = oneLine(at(g, r, col('编号')));
-    if (!(MASSAGE_SECTIONS as readonly string[]).includes(section)) ctx.error(S, r, '板块分类', `板块「${section || '（空）'}」不存在（${MASSAGE_SECTIONS.join('、')}）`);
+    if (!isMassageSection(section)) ctx.error(S, r, '板块分类', `板块「${section || '（空）'}」不存在（${MASSAGE_ALL_SECTIONS.join('、')}）`);
     const durText = at(g, r, col('时长'));
     const minutes = durText ? minutesOf(durText) : null;
     if (durText && minutes === null) ctx.error(S, r, '时长', `时长格式不支持：「${oneLine(durText)}」（写 60min、60分钟、60'，在 1 到 2880 分钟之间）`);
@@ -767,12 +769,13 @@ function massageSheet(g: Grid, ctx: Ctx): PriceCatalogEntry[] {
     const specified = at(g, r, col('支持房型'));
     const legacy = venue
       .split(/[、,，;；/／|+]+/)
-      .filter((w) => !['房间', '大堂', '大厅', '浴区'].includes(w.trim()))
+      .filter((w) => !['房间', '浴区'].includes(w.trim()))
       .join('、');
     const { types, problem } = parseMassageTypes(section, specified || legacy);
     if (problem) ctx.error(S, r, specified ? '支持房型' : '类型', problem);
-    const venues = venuesOf(venue);
-    if (types && !venues.includes('room')) venues.unshift('room');
+    const venues = venuesOf(`${venue} ${specified}`);
+    if (types?.includes(LOBBY_ROOM_TYPE) && !venues.includes('lobby')) venues.push('lobby');
+    if (types?.some((t) => t !== LOBBY_ROOM_TYPE) && !venues.includes('room')) venues.unshift('room');
     out.push({
       ...base,
       ...(p1 !== null && p2 !== null ? { priceMode: 'dual' as const, priceCents: p1, price2Cents: p2 } : p1 !== null ? { priceMode: 'single' as const, priceCents: p1, price2Cents: null } : {}),

@@ -10,7 +10,7 @@
  * 店主 2026-12-12（第 45 节）：「自动排房」前面一排房型勾选（AutoRoomTypes，「项目安排」底部也用）：头疗项目勾头疗房，只排进勾的那几类；没动过按项目自动勾。
  */
 import { useEffect, useMemo, useState } from 'react';
-import { Users, WandSparkles, X } from 'lucide-react';
+import { AlertTriangle, Users, WandSparkles, X } from 'lucide-react';
 import { itemCategoryTabs, type PriceTier } from '@shared/catalog';
 import { formatYuan } from '@shared/money';
 import type { TechnicianRules } from '@shared/technicians';
@@ -87,6 +87,8 @@ export function RoomPickerDialog({
   title,
   who,
   picks,
+  overridePicks,
+  overrideMessage,
   categories,
   value,
   auto,
@@ -99,13 +101,16 @@ export function RoomPickerDialog({
   /** 二次确认里写的「把谁安排进这间」：第几位、手牌几号 */
   who: string;
   picks: RoomPick[];
+  /** 特殊情况：康美部手动可选的其他非客房房型（不含客房，默认隐藏，点选必须二次确认） */
+  overridePicks?: RoomPick[];
+  overrideMessage?: (pick: RoomPick) => string;
   categories: readonly { key: string; name: string }[];
   value: string | null;
   /** 自动排房（店主 2026-12-12）：不给就不显示那个按钮 */
   auto?: RoomAuto | null;
   /** 自动排房前面的房型勾选（店主 2026-12-12）：不给就不显示 */
   autoTypes?: AutoTypesBox | null;
-  /** 选好了：同房加人（pick.join）的是再确认过的；byAuto：点的是「自动排房」（或不敲字回车） */
+  /** 选好了：同房加人（pick.join）或跨房型（pick.overrideFit）的是再确认过的；byAuto：点的是「自动排房」（或不敲字回车） */
   onPick: (pick: RoomPick, byAuto: boolean) => void;
   onClose: () => void;
 }) {
@@ -114,20 +119,29 @@ export function RoomPickerDialog({
   const [miss, setMiss] = useState<string | null>(null);
   /** 点了有人在用的多人间：先问一次要不要同房加人 */
   const [asking, setAsking] = useState<RoomPick | null>(null);
+  /** 特殊情况跨房型安排：默认隐藏，主动开启后才列其他非客房房型；选中后弹出二次确认 */
+  const [showOverride, setShowOverride] = useState(false);
+  const [askingOverride, setAskingOverride] = useState<RoomPick | null>(null);
   const [alternative, setAlternative] = useState<RoomPick | null>(null);
-  // 选房弹窗关了（选好了、返回、外面关的）：没确认的那一问不留到下一次
+  // 选房弹窗关了（选好了、返回、外面关的）：没确认的那一问与特殊模式不留到下一次
   useEffect(() => {
     if (!open) {
       setAsking(null);
+      setAskingOverride(null);
+      setShowOverride(false);
       setAlternative(null);
     }
   }, [open]);
-  const facets = useMemo(() => roomFacets(picks, categories), [picks, categories]);
-  const shown = filterRoomPicks(picks, q, f);
+  const extras = overridePicks ?? [];
+  const activePicks = useMemo(() => (showOverride && extras.length > 0 ? [...picks, ...extras] : picks), [picks, extras, showOverride]);
+  const facets = useMemo(() => roomFacets(activePicks, categories), [activePicks, categories]);
+  const shown = filterRoomPicks(activePicks, q, f);
   const finish = (p: RoomPick, byAuto = false) => {
     setQ('');
     setMiss(null);
     setAsking(null);
+    setAskingOverride(null);
+    setShowOverride(false);
     setAlternative(null);
     onPick(p, byAuto);
   };
@@ -141,6 +155,7 @@ export function RoomPickerDialog({
   const stillAvailable = autoPick && autoPick.room.key === alternative?.room.key && autoPick.room.capacity === alternative.room.capacity;
   const choose = (p: RoomPick) => {
     if (!p.ok) return;
+    if (p.overrideFit) return setAskingOverride(p);
     if (p.join) return setAsking(p);
     finish(p);
   };
@@ -184,11 +199,18 @@ export function RoomPickerDialog({
             onKeyDown={(e) => {
               if (e.key !== 'Enter' || composing(e)) return;
               e.preventDefault();
-              // 不敲字直接回车 = 自动排房（推荐的那间在眼前这一类里时）
+              // 不敲字直接回车 = 自动排房（推荐的那间在眼前支持房型列表里时；自动排房绝不跨房型）
               if (!q.trim() && autoPick && filterRoomPicks(picks, q, f).some((p) => p.room.key === autoPick.room.key)) return pickAutomatic();
-              const r = roomByText(picks, q, f);
-              if (r.pick) choose(r.pick);
-              else setMiss(r.why);
+              const r = roomByText(activePicks, q, f);
+              if (r.pick) return choose(r.pick);
+              // 康美部手动敲了非支持房型的完整房号：弹出二次确认提醒
+              const k = q.replace(/\s+/g, '').toLowerCase();
+              const exactExtra = k && extras.length > 0 ? extras.find((p) => p.room.code.replace(/\s+/g, '').toLowerCase() === k) : undefined;
+              if (exactExtra) {
+                if (exactExtra.ok) return choose(exactExtra);
+                return setMiss(`${roomName(exactExtra.room)}：${exactExtra.why}`);
+              }
+              setMiss(r.why);
             }}
             placeholder={auto ? '敲房号或房间名回车选；不敲字回车 = 自动排房' : '敲房号或房间名，回车选'}
             aria-label="搜房间"
@@ -222,6 +244,23 @@ export function RoomPickerDialog({
                   onPick={(k) => setF({ ...f, floor: k })}
                   testId="arrange-room-floors"
                 />
+              )}
+              {extras.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <Button
+                    size="sm"
+                    variant={showOverride ? 'secondary' : 'quiet'}
+                    icon={<AlertTriangle className="size-3.5 text-yuzu-deep" aria-hidden />}
+                    onClick={() => {
+                      setShowOverride((v) => !v);
+                      setF(NO_ROOM_FILTER);
+                    }}
+                    data-testid="arrange-room-override-toggle"
+                  >
+                    {showOverride ? '只显示支持房型' : `特殊情况：显示其他非客房房型（${extras.length} 间）`}
+                  </Button>
+                  {showOverride && <span className="text-[12px] font-medium text-yuzu-deep">已展示非支持房型（不含客房），手选需二次确认；自动排房不会跨房型</span>}
+                </div>
               )}
             </div>
           )}
@@ -257,6 +296,12 @@ export function RoomPickerDialog({
                       {capacityText(p.room) ? ` · ${capacityText(p.room)}` : ''}
                       {p.mates > 0 && !p.join ? ` · 这一批已排 ${p.mates} 位` : ''}
                     </span>
+                    {p.overrideFit && (
+                      <span className="flex items-start gap-1 text-[12px] font-medium text-yuzu-deep" data-testid={`arrange-room-override-tag-${p.room.code}`}>
+                        <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                        <span>非支持房型 · 需二次确认</span>
+                      </span>
+                    )}
                     {p.join && (
                       <span className="flex items-start gap-1 text-[12px] font-medium text-yuzu-deep" data-testid={`arrange-room-join-${p.room.code}`}>
                         <Users className="mt-0.5 size-3.5 shrink-0" aria-hidden />
@@ -291,6 +336,34 @@ export function RoomPickerDialog({
         }
       >
         <p className="text-[14px] text-ink">{stillAvailable && alternative ? `${auto?.reason}。确认把${who}安排到 ${roomName(alternative.room)}？` : '房态已变化，请返回重新选房。'}</p>
+      </Dialog>
+      <Dialog
+        open={open && askingOverride !== null}
+        onClose={() => setAskingOverride(null)}
+        title={askingOverride ? `特殊情况跨房型安排 · ${roomName(askingOverride.room)}` : '特殊情况跨房型安排'}
+        description="该房间不在价目表支持房型内，自动排房不会使用；请再次确认是否特殊情况硬性安排（客房始终禁止）"
+        footer={
+          <>
+            <Button onClick={() => setAskingOverride(null)} data-testid="arrange-room-override-cancel">
+              返回换房
+            </Button>
+            <Button variant="primary" onClick={() => askingOverride && finish(askingOverride, false)} data-autofocus data-testid="arrange-room-override-confirm">
+              确认硬性安排
+            </Button>
+          </>
+        }
+      >
+        {askingOverride && (
+          <div className="space-y-2 text-[14px] text-ink" data-testid="arrange-room-override-ask">
+            <p className="rounded-lg border border-yuzu bg-yuzu-soft/50 px-3 py-2 font-medium text-yuzu-deep">
+              {overrideMessage ? overrideMessage(askingOverride) : `${roomName(askingOverride.room)}（${askingOverride.room.businessType}）不在该项目支持房型内，请再次确认。`}
+            </p>
+            <p>
+              确认把{who}硬性安排到 <span className="num font-semibold">{roomName(askingOverride.room)}</span>
+              {askingOverride.join ? `（同房加人 · ${joinText(askingOverride)}）` : ''}？
+            </p>
+          </div>
+        )}
       </Dialog>
       <Dialog
         open={open && asking !== null}
@@ -542,6 +615,8 @@ export interface OrderPick {
   title: string;
   close: () => void;
   rooms: () => RoomPick[];
+  overrideRooms?: () => RoomPick[];
+  overrideMessage?: (p: RoomPick) => string;
   categories: readonly { key: string; name: string }[];
   roomKey: string | null;
   /** 自动排房推荐的那一间（与 F8、回车自动排房同一个口径） */
@@ -566,6 +641,8 @@ export function OrderPickDialogs({ pick }: { pick: OrderPick }) {
         title={`${pick.title} · 选房间`}
         who={pick.title}
         picks={pick.what === 'room' ? pick.rooms() : []}
+        overridePicks={pick.what === 'room' ? pick.overrideRooms?.() : []}
+        overrideMessage={pick.overrideMessage}
         categories={pick.categories}
         value={pick.roomKey}
         auto={pick.what === 'room' ? pick.auto() : null}
