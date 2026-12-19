@@ -61,7 +61,7 @@ const newKey = () => uuid();
 
 export function useDesk1211(c: Desk1211Ctx) {
   const { kit, no, say } = c;
-  const [bill, setBill] = useState<{ visitId: number; title: string } | null>(null);
+  const [bill, setBill] = useState<{ visitId: number; roomKey: string; title: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   // 打开的是哪一套的名单窗口（清房员 / 查房员）
   const [roster, setRoster] = useState<CleanDuty | null>(null);
@@ -140,22 +140,23 @@ export function useDesk1211(c: Desk1211Ctx) {
     }
   };
 
-  /** xf 消费明细 */
+  /** xf 消费明细（前台查看，或康美房态作用域查看房内客人消费明细） */
   const openBill = async (r: Room) => {
-    if (!c.can('frontdesk.read')) return no('看消费明细要「前台查看」权限');
+    if (!c.can('frontdesk.read') && !c.can('room.session') && !c.can('room.dispatch')) return no('看消费明细要「前台查看」或房态权限');
     if (!r.guests.length) return no(`${roomName(r)}没有客人`, '消费明细看的是房里客人的手牌账单');
     const g = await pickGuest(r, r.guests, '消费明细');
     if (!g) return;
-    setBill({ visitId: g.visitId, title: `消费明细 · 手牌 ${g.tagCode} · ${roomName(r)}` });
+    setBill({ visitId: g.visitId, roomKey: r.key, title: `消费明细 · 手牌 ${g.tagCode} · ${roomName(r)}` });
   };
 
-  /** dy 打消费单（补打也是这个）：这一张手牌的预结单 */
+  /** dy 打消费单（补打也是这个）：这一张手牌的预结单；无前台查看权限时带 room 参数走房内作用域接口 */
   const print = async (r: Room) => {
-    if (!c.can('frontdesk.read')) return no('打消费单要「前台查看」权限');
+    if (!c.can('frontdesk.read') && !c.can('room.session') && !c.can('room.dispatch')) return no('打消费单要「前台查看」或房态权限');
     if (!r.guests.length) return no(`${roomName(r)}没有客人`);
     const g = await pickGuest(r, r.guests, '打消费单');
     if (!g) return;
-    if (!window.open(`/print/prebill/${g.visitId}?auto=1`, '_blank', 'popup,width=420,height=760')) return no('打印窗口被浏览器拦下了', '允许这个网站弹出窗口后再输一次 dy');
+    const url = c.can('frontdesk.read') ? `/print/prebill/${g.visitId}?auto=1` : `/print/prebill/${g.visitId}?auto=1&room=${encodeURIComponent(r.key)}`;
+    if (!window.open(url, '_blank', 'popup,width=420,height=760')) return no('打印窗口被浏览器拦下了', '允许这个网站弹出窗口后再输一次 dy');
     no(`正在打手牌 ${g.tagCode} 的消费单`, '项目、数量、单价、金额、技师都在单子上');
   };
 
@@ -255,7 +256,7 @@ export function useDesk1211(c: Desk1211Ctx) {
   const bars = <>{reminders.length > 0 && <RemindersBar list={reminders} now={c.now} busy={busy} canEnd={c.can('technician.dispatch')} onOpen={c.openRoom} onEnd={endReminder} />}</>;
   const dialog = (
     <>
-      {bill && <RoomBillDialog visitId={bill.visitId} title={bill.title} onClose={() => setBill(null)} onChanged={() => c.refresh()} />}
+      {bill && <RoomBillDialog visitId={bill.visitId} roomKey={bill.roomKey} title={bill.title} onClose={() => setBill(null)} onChanged={() => c.refresh()} />}
       {roster && (
         <InspectorsDialog
           key={roster}

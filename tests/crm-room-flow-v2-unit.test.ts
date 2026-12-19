@@ -366,6 +366,9 @@ describe('店主 2026-12-18 每一单下面的「退项目」（第 67 节，RF1
     expect(orderVoidTitle('serving')).toContain('写原因');
     expect(orderVoidTitle('serving')).not.toContain('原因可以不写');
     expect(orderVoidTitle('serving')).toContain('上钟超过更正时限');
-    for (const st of ['waiting', 'serving'] as const) expect(orderVoidTitle(st)).toContain('要「钟房派钟」和「前台挂账」');
+    for (const st of ['waiting', 'serving'] as const) {
+      expect(orderVoidTitle(st)).toContain('房内项目操作');
+      expect(orderVoidTitle(st)).toContain('「钟房派钟」和「前台挂账」');
+    }
   });
 });

@@ -44,7 +44,6 @@ import { serverNowMs } from '../../lib/serverClock';
 import { useCan, useSession } from '../../lib/session';
 import { cn } from '../../lib/utils';
 import { PendingPanel, pendingFor, useFrontdeskOp, useFrontdeskPending } from '../frontdesk/pending';
-import { lookupCard } from '../frontdesk/TagCardInput';
 import { SWIPE_TEXT, useDeskCardSwipe, type CardMessage } from './deskCard';
 import { ArrangeColumn } from './RoomArrangeColumn';
 import { GuestMassageAlerts, canViewGuestMassageOrders } from './GuestMassageAlerts';
@@ -76,7 +75,7 @@ import {
 import { AutoRoomTypes, ItemPickerDialog, RoomPickerDialog, type AutoTypesBox } from './roomArrangePickers';
 import { OpErrorNotice } from './roomDeskConflicts';
 import { heldFor, canDo, dispatchable, byTechNo, fitsItem, itemsForRoom, roomItemsFor, roomName, techLabel } from './roomDeskModel';
-import { foundPosted, useClockroom, useRefreshRoomCenter, useRoomCenter } from './roomQueries';
+import { foundPosted, lookupRoomCard, useClockroom, useRefreshRoomCenter, useRoomCenter } from './roomQueries';
 
 let rowSeq = 0;
 const nextRow = () => blankRow(`r${++rowSeq}`);
@@ -151,7 +150,7 @@ export function RoomArrangePage() {
       let code = tag;
       const uid = normalizeCardUid(tag);
       if (!TAG_CODE_PATTERN.test(normalizeTagCode(tag)) && CARD_UID_PATTERN.test(uid)) {
-        const found = await lookupCard(uid);
+        const found = await lookupRoomCard(uid);
         if (!found.found) return settle({ guest: null, lookupError: SWIPE_TEXT.unbound });
         code = found.tag.code;
       }
@@ -175,6 +174,7 @@ export function RoomArrangePage() {
   useDeskCardSwipe<Map<string, SwipeSaved>>({
     // 房态、钟房、项目取回来以后才收（还没取到时读卡器打的字照常进框）
     active: !!board && !!clock && !!catalog.data,
+    lookup: lookupRoomCard,
     paused: picking || confirm ? SWIPE_PAUSED : null,
     // 窗口里也收（选房、选项目的搜索框不留卡号），开着窗口时不读（paused、onTag 里的 dialogOpen）；只排除自己收读卡的框
     accept: (t) => !(t instanceof Element) || !t.closest('[data-tag-input], [data-no-swipe]'),

@@ -775,6 +775,8 @@ export type FrontdeskOpLookup =
   | { found: true; type: 'meal_entered'; visitId: number }
   /** 房态点单（回测整改 P07，`/api/room-center/order-ops`）：生效了、记在哪次来访上 */
   | { found: true; type: 'room_order'; visitId: number }
+  /** 房态与项目安排挂账（`/api/room-center/bill-ops`，迁移 1033）：生效了、记在哪次来访上，不暴露整张前台账单 */
+  | { found: true; type: 'room_bill'; visitId: number }
   /** 排队等房（1206-05，`/api/room-center/wait-ops`）：排上了、是哪次来访（排着、留了房还是已经结束看房态中心看板） */
   | { found: true; type: 'room_wait'; visitId: number };
 

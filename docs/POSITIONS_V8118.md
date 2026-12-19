@@ -97,3 +97,18 @@
 - 页面准入只管门店外壳里的页面（`@shared/store-sections` 的 `SECTION_PAGE_BLOCKED`），接口照旧按权限；看全部的（店主、店总、总裁、总经办、技术支持部）、老账号与自建部门不受限。
 
 **正式服在职人员。** 升级到带 `699` 的版本后，各岗位的建议权限照上面自动改，按岗位的员工下一次请求就按新的。谁是库管，由人事或总裁在后台「员工账号」里把他的部门改成财务部、岗位选「库管」；后台「岗位权限」按岗位另加的与个人微调迁移不动，升级后在后台核对。
+
+
+## 7. 康美部权限专项调整（店主 2026-12-19，迁移 1033）
+
+店主 2026-12-19 明确调整康美部（含负责人 `kangmei.lead` 与员工 `kangmei.staff`）的权限与房间点单规则，并沉淀为系统默认配置（代码默认模板 + 迁移 `1033_kangmei_perms_room_orders.sql` 同步存量岗位建议权限）：
+
+- **移除前台与挂账权限**：
+  - `kangmei.staff` 默认权限移除 `frontdesk.read`、`frontdesk.operate`；
+  - `kangmei.lead` 同步移除 `frontdesk.read`、`frontdesk.operate` 并一并移除 `frontdesk.correct`（完全不碰前台纠错）；
+  - 康美部不再看到「前台 → 发卡台 / 收银台 / 柜况」，通用 `/api/frontdesk/*` 独立发牌、挂账、换牌、查全店账单接口全部返回 403。
+- **房态作用域内安全放通退项目、补单、切换过夜及房内附属动作**：
+  - 沿用 `room.session` + `roomSessionGuard` 房间作用域隔离（不授予 `technician.dispatch` 或 `frontdesk.backfill`），放通房内退项目（`POST /api/room-center/rooms/:id/sessions/:sessionId/void`，仍严守本人/上钟更正时限及原因规则）、房态补单（`POST /api/room-center/rooms/:id/backfill`，仍严守 48 小时窗口、技师房校验与幂等审计）、切换过夜（`POST /api/room-center/rooms/:id/overnight`）与补传/查看留夜确认单（`POST /api/room-center/rooms/:id/overnight-photo`）；
+  - 康美养生房态页与项目安排页的既有业务动作与房内附属操作（项目安排、排队等房、安排休息/虫洞、房内挂零售/杂项/开瓶费、查房态记录、包房终端、刷手牌芯片查牌号、房态挂账幂等查回/作废、以及严格限定在当前房内客人的消费明细与打消费单接口 `/api/room-center/rooms/:id/guests/:visitId/{bill,prebill}`）均已完成与 `frontdesk.read`/`frontdesk.operate` 的解耦。
+- **新增餐厅点单与退菜权限（保持侧栏部门隔离）**：
+  - `kangmei.staff` 与 `kangmei.lead` 均新增 `dining.orderRestaurant`、`dining.voidRestaurant`（同时旧职责 `duties: ['kangmei']` 保持同步），在无 `frontdesk.operate` 下点单与按出品口退菜链路全通；侧栏仍由 `store-sections.ts` 隔离，不误暴露餐饮大模块。

@@ -10,12 +10,14 @@
 import type { FastifyInstance, preHandlerAsyncHookHandler } from 'fastify';
 import { z } from 'zod';
 import { PRICE_TIERS, type PriceTier } from '@shared/catalog';
+import { can } from '@shared/permissions';
 import { MAX_SELLER_NO, QUEUE_MODE_LABELS, QUEUE_MODES, type QueueMode, type RoomQueuedClock } from '@shared/room-center';
 import { technicianText } from '@shared/technicians';
 import type { Db, Sql, Tx } from '../db';
+import { guardAny } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
 import { ctxOf, type Actor, type Deps, type OpContext } from '../lib/context';
-import { conflict, notFound, unprocessable } from '../lib/errors';
+import { conflict, forbidden, notFound, unprocessable } from '../lib/errors';
 import { currentStoreId, forEachStore } from '../lib/store-context';
 import { setTxTimeouts } from '../lib/tx';
 import { idParam, NO_REASON, optionalReason, parse, positiveCents } from '../lib/validate';
@@ -24,6 +26,7 @@ import { assertCanVoidSession } from './clockroom-change';
 import { assertBillUnlocked, assertOpen, businessDate, hashRequest, loadBills, loadFrontdeskRules, lockVisits, runIdempotent, saveKey } from './frontdesk';
 import { bumpRoomVersion, logRoomEvent } from './room-center-core';
 import { HOTEL_ELSEWHERE, openRooms, recordBillLineSellerTx, roomOf } from './room-center-ops';
+import { assertRoomSessionSpace } from './room-session-actions';
 import { assertItemsFitSpace } from './room-waits';
 
 const clientKey = z.uuid('缺少有效的操作编号，请刷新页面后重试');
@@ -367,8 +370,20 @@ export function registerQueueRoutes(
     await queueRoomItem(deps, await h.space(req), req.body, ctxOf(req));
     return h.board(req);
   });
+  const queuedActionGuard: preHandlerAsyncHookHandler[] = [
+    guardAny('technician.dispatch', 'room.session'),
+    async (req) => {
+      if (can(req.actor, 'technician.dispatch') && can(req.actor, 'frontdesk.operate')) return;
+      if (!can(req.actor, 'room.session')) throw forbidden();
+      const { id } = parse(idParam, req.params);
+      const [row] = await deps.sql<{ spaceId: number | null }[]>`SELECT space_id FROM queued_clocks WHERE id = ${id} AND store_id = ${currentStoreId()}`;
+      if (!row) throw notFound('这个排队的钟不存在，请刷新');
+      if (row.spaceId === null) throw forbidden('请在技师房、休息床位或已开的轰趴房里操作排队项目');
+      await assertRoomSessionSpace(deps, Number(row.spaceId));
+    },
+  ];
   for (const action of ['cancel', 'dispatch'] as const) {
-    app.post(`/api/room-center/queued/:id/${action}`, { preHandler: h.post }, async (req) => {
+    app.post(`/api/room-center/queued/:id/${action}`, { preHandler: queuedActionGuard }, async (req) => {
       await actOnQueued(deps, parse(idParam, req.params).id, action, req.body, ctxOf(req));
       return h.board(req);
     });
