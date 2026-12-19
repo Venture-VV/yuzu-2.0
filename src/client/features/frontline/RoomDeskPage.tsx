@@ -1135,7 +1135,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   const awaitLate = rooms.filter((r) => awaitingOf(r).some((g) => !!board && awaitIsLate(g, now, board)));
   const acts = sel
     ? [
-        ...projectRoomActions(sel, roomActions, dispatcher || arranger, () => void runCommand('hx')),
+        ...projectRoomActions(sel, roomActions, dispatcher || arranger, ops),
         sel.status === 'in_use'
           ? { key: 'F10', name: '转待清', on: isServiceRoom(sel) && !sel.usage && openSessionsOf(sel).length === 0 && turnover, why: '钟做完才能转待清（走退房）；要「钟房派钟」或「房间调度」' }
           : {

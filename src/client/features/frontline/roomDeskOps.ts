@@ -428,19 +428,41 @@ export function useRoomOps(c: RoomOpsCtx) {
   };
 
   /**
-   * F3 加项目：另一个项目。「马上安排上钟」是另一位技师同时做（各一张钟单）；
-   * 「等现在的项目做完再做」（8.3.57 FL3，房2）现在就挂到手牌，前一个下钟时才派、才叫号（queueItem）
+   * 房内安排项目（mode = arrange，只开房 / 大厅只休息 / 原项目全已下钟未退房）与 F3 加项目（mode = add，须房内已有进行中项目）共用底层派钟。
+   * 加项目支持「马上安排上钟」（另一位技师同时做）与「等现在的项目做完再做」（8.3.57 FL3 排队的钟）；
+   * 安排项目直接给房内尚无进行中项目的已登记客人选项目、选技师派钟（店主 2026-12-19，docs/CRM_ROOM_FLOW.md 第 73 节）。
    */
-  const addItem = async (r: Room, guest?: RoomGuestView) => {
+  const postRoomItem = async (r: Room, mode: 'add' | 'arrange', guest?: RoomGuestView) => {
     if (!needRoomAction()) return;
-    const regs = r.guests.filter((g) => g.registrationId !== null);
-    if (!regs.length) return no(`${roomName(r)}没有登记的客人`, r.status === 'in_use' ? '这间的钟不是在房态登记的：按 F8 同房加人、刷这位客人的手牌登记要加的项目' : '空房请刷手牌开始安排');
-    const g = guest ?? (await pickGuest(r, regs, '加项目'));
+    const label = mode === 'arrange' ? '安排项目' : '加项目';
+    const open = openSessionsOf(r);
+    if (mode === 'add' && !open.length) {
+      return no(
+        `${roomName(r)}还没有进行中的项目，不能加项目`,
+        awaitingOf(r).length ? '房里的客人还在候排，请先排技师' : isPartyHost(r) ? '请点「安排康美项目」给客人安排项目' : '请点「安排项目」给房里的客人安排项目',
+      );
+    }
+    const regs = r.guests.filter((g) => g.registrationId !== null && !g.pending);
+    if (!regs.length) {
+      return no(
+        `${roomName(r)}没有可以${label}的客人`,
+        awaitingOf(r).length ? '房里的客人还在候排，请先排技师' : r.status === 'in_use' ? '这间的钟不是在房态登记的：按 F8 同房加人、刷这位客人的手牌登记项目' : '空房请刷手牌开始安排',
+      );
+    }
+    const eligible = mode === 'add' ? regs.filter((g) => open.some((x) => x.g.visitId === g.visitId)) : regs.filter((g) => !open.some((x) => x.g.visitId === g.visitId));
+    if (!guest && !eligible.length) {
+      return no(
+        mode === 'add' ? `${roomName(r)}没有进行中项目的登记客人` : `${roomName(r)}的客人已有进行中的项目`,
+        mode === 'add' ? '这间的钟不是在房态登记的：按 F8 同房加人、刷这位客人的手牌登记要加的项目' : '请按 F3「加项目」',
+      );
+    }
+    const g = guest ?? (await pickGuest(r, eligible, label));
     if (!g) return;
-    const it = await askItem(`加项目 · 手牌 ${g.tagCode} · ${roomName(r)}`, null, undefined, r);
+    const running = open.filter((x) => x.g.visitId === g.visitId);
+    if (mode === 'add' && !running.length) return no(`手牌 ${g.tagCode} 还没有进行中的项目，不能加项目`, '请点「安排项目」给这位客人安排项目');
+    const it = await askItem(`${label} · 手牌 ${g.tagCode} · ${roomName(r)}`, null, undefined, r);
     if (!it) return;
-    const running = openSessionsOf(r).filter((x) => x.g.visitId === g.visitId);
-    if (running.length) {
+    if (mode === 'add' && running.length) {
       const when = await kit.askFor({
         title: `手牌 ${g.tagCode} 还在做${running.map((x) => x.s.itemName).join('、')}`,
         prompt: `新加的${it.name}什么时候做？`,
@@ -453,11 +475,11 @@ export function useRoomOps(c: RoomOpsCtx) {
       if (when !== 'now') return;
     }
     // 双价项目专业价 / 资深价二选一、别的多档项目价格不跟技师等级时选一档（照旧版加项目框，R-9）
-    const picked = tierAsked(it, rules) ? await askTier(kit, it, `加项目 · ${it.name}`) : null;
+    const picked = tierAsked(it, rules) ? await askTier(kit, it, `${label} · ${it.name}`) : null;
     if (tierAsked(it, rules) && !picked) return;
     const dualTier = dualTierOf(it, picked);
     const busyIds = new Set(running.map((x) => x.s.technicianId));
-    const pick = await askTech(`加项目 · ${it.name} · 选技师`, it, dualTier, null, false);
+    const pick = await askTech(`${label} · ${it.name} · 选技师`, it, dualTier, null, false);
     if (!pick) return;
     if (busyIds.has(pick.tech.id)) return no(`${pick.tech.techNo} 号正在给这位客人做，马上做要换一位技师`);
     const p = priceFor(it, pick.tech, rules, picked);
@@ -475,17 +497,24 @@ export function useRoomOps(c: RoomOpsCtx) {
         skipReason: pick.skipReason,
         start: 'later',
         expectedTotal: p.unit,
+        mode,
       },
       tagCodes: [g.tagCode],
-      summary: `加项目 ${roomName(r)}：${it.name}（${techLabel(pick.tech)} · ${CALL_TYPE_LABELS[pick.call]}）`,
+      summary: `${label} ${roomName(r)}：${it.name}（${techLabel(pick.tech)} · ${CALL_TYPE_LABELS[pick.call]}）`,
       amount: p.unit,
       visitIds: [g.visitId],
     }));
     if (!done) return;
     c.refresh(done === true ? null : done);
     c.refetchClock();
-    say(`给手牌 ${g.tagCode} 加了${it.name}`, `${formatYuan(p.unit)} 挂到手牌；已通知 ${techLabel(pick.tech)} 到房，${c.board?.tagCheck ? '到房核对手牌后开始计时' : '到房后上钟'}`, r.key);
+    say(
+      mode === 'arrange' ? `给手牌 ${g.tagCode} 安排了${it.name}` : `给手牌 ${g.tagCode} 加了${it.name}`,
+      `${formatYuan(p.unit)} 挂到手牌；已通知 ${techLabel(pick.tech)} 到房，${c.board?.tagCheck ? '到房核对手牌后开始计时' : '到房后上钟'}`,
+      r.key,
+    );
   };
+  const addItem = (r: Room, guest?: RoomGuestView) => postRoomItem(r, 'add', guest);
+  const arrangeRoomItem = (r: Room, guest?: RoomGuestView) => postRoomItem(r, 'arrange', guest);
 
   /** 排队的钟（8.3.57 FL3，房2）：同一位技师接着做（派给前一个钟最后做的那位，记点钟），或到时候交给钟房按轮钟派 */
   const queueItem = async (r: Room, g: RoomGuestView, it: ServiceItem, running: GuestSession[]) => {
@@ -720,7 +749,7 @@ export function useRoomOps(c: RoomOpsCtx) {
   const changeItem = async (r: Room, only?: GuestSession) => {
     if (!needRoomAction()) return;
     const list = openSessionsOf(r);
-    if (!list.length) return no(`${roomName(r)}没有可以换项目的`);
+    if (!list.length) return no(`${roomName(r)}没有可以换项目的`, '只有待上钟或上钟中的项目才能换项目，请先安排项目');
     const x = only ?? (await pickSession(r, list, '换项目'));
     if (!x) return;
     const it = await askItem(`换项目 · 手牌 ${x.g.tagCode} · ${x.s.itemName}`, null, x.s.itemId, r);
@@ -1254,10 +1283,11 @@ export function useRoomOps(c: RoomOpsCtx) {
     const serving = mine.filter((x) => x.s.status === 'serving');
     const opts = [
       { label: '排技师', sub: `候排 ${g.pending ? g.pending.itemName : ''}：轮钟，或选一位（点钟）`, value: 'assign', on: c.can('technician.dispatch') && !!g.pending && g.registrationId !== null },
-      { label: '加项目', sub: '另一个项目', value: 'add', on: g.registrationId !== null },
-      { label: '加钟', sub: '客人正在做的项目再加，原技师接着做；做别的项目按加项目', value: 'extend', on: mine.length > 0 },
+      { label: '安排项目', sub: '给这位客人安排项目', value: 'arrange', on: roomActions && g.registrationId !== null && !g.pending && mine.length === 0 },
+      { label: '加项目', sub: '另一个项目', value: 'add', on: roomActions && g.registrationId !== null && !g.pending && mine.length > 0 },
+      { label: '加钟', sub: '客人正在做的项目再加，原技师接着做；做别的项目按加项目', value: 'extend', on: serving.length > 0 && roomActions },
       { label: waiting.length ? '上钟（到房核对）' : '下钟', sub: '一般技师自己上下钟，忘了的在这里补', value: 'clock', on: mine.length > 0 && roomActions },
-      { label: '换技师', sub: limits?.swapTechMinutes ? `还没上钟的直接换；上钟 ${limits.swapTechMinutes} 分钟内能换` : '店里后台设的是不让换', value: 'swap', on: mine.length > 0 },
+      { label: '换技师', sub: limits?.swapTechMinutes ? `还没上钟的直接换；上钟 ${limits.swapTechMinutes} 分钟内能换` : '店里后台设的是不让换', value: 'swap', on: mine.length > 0 && roomActions },
       { label: '换项目', sub: '时限照钟房规则', value: 'change', on: mine.length > 0 && roomActions },
       { label: '退项目', sub: '不收费；超时要「超时退技师」权限', value: 'void', on: mine.length > 0 && c.can('technician.dispatch') },
       { label: '排队的钟', sub: g.queued.map((q) => q.itemName).join('、') + '：现在就派或退掉', value: 'queued', on: g.queued.length > 0 && c.can('technician.dispatch') },
@@ -1293,9 +1323,10 @@ export function useRoomOps(c: RoomOpsCtx) {
     });
     const one = async (list: GuestSession[], title: string) => (list.length === 1 ? list[0]! : await pickSession(r, list, title));
     if (v === 'assign') return assign(r, g);
+    if (v === 'arrange') return arrangeRoomItem(r, g);
     if (v === 'add') return addItem(r, g);
     if (v === 'extend') {
-      const x = await one(serving.length ? serving : mine, '加钟');
+      const x = await one(serving, '加钟');
       if (x) await extend(r, x);
       return;
     }
@@ -1327,7 +1358,7 @@ export function useRoomOps(c: RoomOpsCtx) {
     if (r.status === 'blocked') return no(`${roomName(r)}${blockedText(r)}`);
     // 店主 2026-12-18（第 70 节）：维修的床位只是不参与自动派房，手动安排照常
     if (!canHostByHand(r)) return no(`${roomName(r)}现在${ROOM_STATUS_LABELS[r.status]}`, '空着的床位才能安排休息');
-    const raw = await askTag(kit, { title: `安排休息 · ${roomName(r)}`, prompt: '刷手牌或输牌号：客人在这张床位上休息，要做项目再按 F3 加', placeholder: '手牌号' });
+    const raw = await askTag(kit, { title: `安排休息 · ${roomName(r)}`, prompt: '刷手牌或输牌号：客人在这张床位上休息，要做项目再点「安排项目」', placeholder: '手牌号' });
     if (!raw?.trim()) return;
     const tagCode = normalizeTagCode(raw);
     let guest: RoomGuestLookup;
@@ -1346,7 +1377,7 @@ export function useRoomOps(c: RoomOpsCtx) {
     }));
     if (!done) return;
     c.refresh(done === true ? null : done);
-    say(`手牌 ${tagCode} 在 ${roomName(r)} 休息`, '床位算在用；要做项目按 F3 加，离开床位按 F6，之后床位转待清', r.key);
+    say(`手牌 ${tagCode} 在 ${roomName(r)} 休息`, '床位算在用；要做项目点「安排项目」，离开床位按 F6，之后床位转待清', r.key);
   };
 
   /**
@@ -1358,7 +1389,7 @@ export function useRoomOps(c: RoomOpsCtx) {
     if (!canTurnover) return no(`只开房${FEE_WHY}`);
     const raw = await askTag(kit, {
       title: `${joinRoom ? '同房加人 · 只开房' : '只开房'} · ${roomName(r)}`,
-      prompt: '刷手牌或输牌号：客人只用房、不做项目（要做项目以后按 F3 加）',
+      prompt: '刷手牌或输牌号：客人只用房、不做项目（要做项目以后点「安排项目」）',
       placeholder: '手牌号',
     });
     if (!raw?.trim()) return;
@@ -1408,6 +1439,7 @@ export function useRoomOps(c: RoomOpsCtx) {
     assign,
     assignNext,
     addItem,
+    arrangeRoomItem,
     swapTech,
     changeItem,
     voidItem,
