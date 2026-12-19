@@ -12,7 +12,7 @@ import type { FastifyInstance } from 'fastify';
 import { PRICE_TIERS } from '@shared/catalog';
 import { normalizeTagCode, TAG_CODE_PATTERN } from '@shared/frontdesk';
 import { can } from '@shared/permissions';
-import { BED_NO_RE, bedLabel, isLobbyBusinessType, normalizeBedNo, type HallBedSaved, type HallZonesAdmin, type RoomCard } from '@shared/room-center';
+import { BED_NO_RE, bedLabel, isLobbyBusinessType, MAX_SELLER_NO, normalizeBedNo, type HallBedSaved, type HallZonesAdmin, type RoomCard } from '@shared/room-center';
 import { inCleanWindow, isWormholeType, type RoomCenterRules } from '@shared/room-center-rules';
 import { CORKAGE_CATEGORY } from '@shared/room-fees';
 import { CALL_TYPES } from '@shared/technicians';
@@ -28,7 +28,7 @@ import { businessDate, hashRequest, runIdempotent, saveKey } from './frontdesk/c
 import { assertRoomVersion, bumpRoomVersion, logRoomEvent } from './room-center-core';
 import { assertRoomCallTypeAllowed, lockBookingsForRoomTx, prepareRoomBookingTx } from './room-center-bookings';
 import { loadRoomCenterRules } from './room-center-fees';
-import { HOTEL_ELSEWHERE, openRooms, roomCategoryOf, roomOf, runRoomOp } from './room-center-ops';
+import { HOTEL_ELSEWHERE, openRooms, recordBillLineSellerTx, roomCategoryOf, roomOf, runRoomOp } from './room-center-ops';
 import { feePlansByCategory } from './room-fee-plans';
 import { assertNotFenced, lockOpKey } from '../lib/fences';
 import { setTxTimeouts } from '../lib/tx';
@@ -52,6 +52,8 @@ export const AddItemInput = z.object({
   bookingId: z.number('预约编号不正确').int().positive().optional(),
   start: z.enum(['now', 'later']).default('now'),
   expectedTotal: positiveCents('本次合计'),
+  /** 店主 2026-12-19：房内加项目时独立指定的出单员工号（选填，留空默认继承首单开单员）；不带时与升级前请求摘要一致 */
+  sellerNo: z.string('出单员的工号不正确').trim().max(MAX_SELLER_NO, `工号最多 ${MAX_SELLER_NO} 位`).optional(),
   /**
    * 店主 2026-12-19（docs/CRM_ROOM_FLOW.md 第 73 节）：区分「加项目」（add，须房内该客人已有进行中项目）与
    * 房内无进行中项目时的「安排项目」（arrange，如只开房、大厅只休息、原项目已全下钟未退房）。不带时照旧兼容
@@ -65,9 +67,15 @@ export const AddItemInput = z.object({
  */
 export async function addRoomItem(deps: Deps, spaceId: number, raw: unknown, ctx: OpContext): Promise<void> {
   const input = parse(AddItemInput, raw);
-  const { clientKey: key, mode, ...payload } = input;
-  // 不带 mode 时沿用旧摘要，避免升级过渡期在途请求重提误判冲突
-  const requestHash = hashRequest({ op: 'room_add_item', spaceId, ...payload, ...(mode !== undefined ? { mode } : {}) });
+  const { clientKey: key, mode, sellerNo, ...payload } = input;
+  // 不带 mode / sellerNo 时沿用旧摘要，避免升级过渡期在途请求重提误判冲突
+  const requestHash = hashRequest({
+    op: 'room_add_item',
+    spaceId,
+    ...payload,
+    ...(mode !== undefined ? { mode } : {}),
+    ...(sellerNo !== undefined ? { sellerNo } : {}),
+  });
   await runIdempotent(deps, { key, opType: 'bill_post', requestHash }, async (tx) => {
     const at = ctx.at ?? new Date();
     const today = await businessDate(tx, deps, at);
@@ -132,6 +140,7 @@ export async function addRoomItem(deps: Deps, spaceId: number, raw: unknown, ctx
       const [filled] = await tx<{ id: number }[]>`UPDATE room_registrations SET session_id = ${Number(s.id)} WHERE id = ${Number(reg.id)} AND session_id IS NULL RETURNING id`;
       if (!filled) throw conflict('REGISTRATION_CHANGED', `手牌 ${guest.visit.tagCode} 的登记刚刚变了，请刷新后重试`);
     }
+    const customSeller = await recordBillLineSellerTx(tx, { billLineId: line.lineId, sellerNo: input.sellerNo, actorId: ctx.actor.id, at });
     await bumpRoomVersion(tx, [spaceId], ctx.actor.id, at);
     const detail = {
       room: x.label,
@@ -140,6 +149,7 @@ export async function addRoomItem(deps: Deps, spaceId: number, raw: unknown, ctx
       technician: `${s.techNo} 号 ${s.techName}`,
       amount: posted.total,
       sessionNo: s.sessionNo,
+      ...(customSeller ? { seller: `${customSeller.no} ${customSeller.name}` } : {}),
       ...(booking ? { bookingNo: booking.bookingNo } : {}),
       ...(mode === 'arrange' ? { arrange: true } : {}),
     };

@@ -19,6 +19,7 @@ import { OverviewTab } from './OverviewTab';
 import { RevenuePage } from '../erp/RevenuePage';
 import { RoomsTab } from './RoomsTab';
 import { TechniciansTab } from './TechniciansTab';
+import { KangmeiSalesTab } from './KangmeiSalesTab';
 import { useReportScope } from '../../lib/reportScope';
 import { AskTab } from '../ai/AskTab';
 import { useAiStatus } from '../ai/queries';
@@ -37,6 +38,8 @@ const TABS = [
   // 会员体系 v2（v0.7.23）：各档阶人数、到期提醒名单、补充期、今天的状态变化与每天的自动任务（客户经理、店总、店主）
   { key: 'membership', label: '会员体系', perm: 'member.retention' },
   { key: 'technicians', label: '技师业绩', perm: 'report.technicians' },
+  // 康美部员工出单统计与多场景提成（店主 2026-12-19）：仅部门负责人及以上岗位可见（kangmeiSales.read）
+  { key: 'kangmei-sales', label: '康美出单统计', perm: 'kangmeiSales.read' },
   { key: 'rooms', label: '客房', perm: 'report.executive' },
   // 营销成本测算（8.0.4 需求表 10、11）：店主、店总；有财务职责的账号没有这项权限（与财务隔离）
   { key: 'marketing', label: '营销成本', perm: 'marketing.cost' },
@@ -156,6 +159,8 @@ export function DashboardPage() {
           <MembershipTab />
         ) : current.key === 'technicians' ? (
           <TechniciansTab />
+        ) : current.key === 'kangmei-sales' ? (
+          <KangmeiSalesTab />
         ) : current.key === 'rooms' ? (
           <RoomsTab />
         ) : current.key === 'marketing' ? (

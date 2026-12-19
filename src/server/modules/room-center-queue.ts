@@ -10,7 +10,7 @@
 import type { FastifyInstance, preHandlerAsyncHookHandler } from 'fastify';
 import { z } from 'zod';
 import { PRICE_TIERS, type PriceTier } from '@shared/catalog';
-import { QUEUE_MODE_LABELS, QUEUE_MODES, type QueueMode, type RoomQueuedClock } from '@shared/room-center';
+import { MAX_SELLER_NO, QUEUE_MODE_LABELS, QUEUE_MODES, type QueueMode, type RoomQueuedClock } from '@shared/room-center';
 import { technicianText } from '@shared/technicians';
 import type { Db, Sql, Tx } from '../db';
 import { writeAudit } from '../lib/audit';
@@ -23,7 +23,7 @@ import { attachSessions, checkTechnicianForLine } from './clockroom';
 import { assertCanVoidSession } from './clockroom-change';
 import { assertBillUnlocked, assertOpen, businessDate, hashRequest, loadBills, loadFrontdeskRules, lockVisits, runIdempotent, saveKey } from './frontdesk';
 import { bumpRoomVersion, logRoomEvent } from './room-center-core';
-import { HOTEL_ELSEWHERE, openRooms, roomOf } from './room-center-ops';
+import { HOTEL_ELSEWHERE, openRooms, recordBillLineSellerTx, roomOf } from './room-center-ops';
 import { assertItemsFitSpace } from './room-waits';
 
 const clientKey = z.uuid('缺少有效的操作编号，请刷新页面后重试');
@@ -38,6 +38,8 @@ export const QueueItemInput = z.object({
   quantity: z.number().int().min(1).max(9).default(1),
   mode: z.enum(QUEUE_MODES, '请选择同一位技师接着做，还是到时候按轮钟派'),
   expectedTotal: positiveCents('本次合计'),
+  /** 店主 2026-12-19：房内排队加项目时独立指定的出单员工号（选填，留空默认继承首单开单员） */
+  sellerNo: z.string('出单员的工号不正确').trim().max(MAX_SELLER_NO, `工号最多 ${MAX_SELLER_NO} 位`).optional(),
 });
 
 /** 同一位技师接着做的记点钟（与「加钟照旧记点钟」一样，T222；待确认）；按轮钟的交给钟房时由钟房选上钟方式 */
@@ -94,6 +96,7 @@ export async function queueRoomItem(deps: Deps, spaceId: number, raw: unknown, c
       INSERT INTO queued_clocks (visit_id, line_id, space_id, after_session_id, mode, technician_id, call_type, created_by, created_at)
       VALUES (${input.visitId}, ${line.lineId}, ${regSpace}, ${input.afterSessionId}, ${input.mode}, ${technicianId},
               ${input.mode === 'same' ? SAME_CALL_TYPE : 'rotation'}, ${ctx.actor.id}, ${at})`;
+    const customSeller = await recordBillLineSellerTx(tx, { billLineId: line.lineId, sellerNo: input.sellerNo, actorId: ctx.actor.id, at });
     await bumpRoomVersion(tx, [spaceId], ctx.actor.id, at);
     const detail = {
       action: 'queued',
@@ -103,6 +106,7 @@ export async function queueRoomItem(deps: Deps, spaceId: number, raw: unknown, c
       mode: input.mode,
       after: after.sessionNo,
       technician: technicianId !== null ? `${after.techNo} 号 ${after.techName}` : '',
+      ...(customSeller ? { seller: `${customSeller.no} ${customSeller.name}` } : {}),
       amount: posted.total,
     };
     await logRoomEvent(tx, { spaceId, kind: 'queue', registrationId: Number(guest.registration!.id), detail, staffId: ctx.actor.id, at });
