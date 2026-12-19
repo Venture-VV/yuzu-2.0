@@ -103,6 +103,8 @@ export interface KangmeiVolumeTier {
 }
 
 export interface KangmeiCommissionRules {
+  /** 提成计算总开关：false 时仅统计康美部出单数量与金额，不计算也不展示提成（原有配置规则完整保留，随时可恢复开启） */
+  commissionEnabled: boolean;
   mode: KangmeiRuleMode;
   baseKind: KangmeiBaseKind;
   volumeCalc: KangmeiVolumeCalc;
@@ -147,6 +149,7 @@ export interface KangmeiCommissionSettings {
 
 /** 默认规则（待店主在后台确认或调整；已按店主 2026-12-19 拍板设好默认：挂账原价、分段算、按项目数、加项继承可另指定） */
 export const DEFAULT_KANGMEI_RULES: KangmeiCommissionRules = {
+  commissionEnabled: true,
   mode: 'combined',
   baseKind: 'list',
   volumeCalc: 'progressive',
@@ -175,6 +178,7 @@ export const DEFAULT_KANGMEI_RULES: KangmeiCommissionRules = {
 /** 补齐缺省字段，兼容旧版本 JSON */
 export function normalizeKangmeiRules(raw: Partial<KangmeiCommissionRules> | null | undefined): KangmeiCommissionRules {
   return {
+    commissionEnabled: raw?.commissionEnabled !== false,
     mode: raw?.mode ?? DEFAULT_KANGMEI_RULES.mode,
     baseKind: raw?.baseKind ?? DEFAULT_KANGMEI_RULES.baseKind,
     volumeCalc: raw?.volumeCalc ?? DEFAULT_KANGMEI_RULES.volumeCalc,
@@ -229,7 +233,7 @@ export function validateKangmeiRules(rules: KangmeiCommissionRules): string | nu
   }
 
   if (rules.mode === 'price' || rules.mode === 'combined') {
-    if (rules.priceTiers.length === 0) return '请至少设置一个项目价格区间';
+    if (rules.commissionEnabled && rules.priceTiers.length === 0) return '请至少设置一个项目价格区间';
     const sorted = [...rules.priceTiers].sort((a, b) => a.minCents - b.minCents);
     for (let i = 0; i < sorted.length; i++) {
       const t = sorted[i]!;
@@ -247,7 +251,7 @@ export function validateKangmeiRules(rules: KangmeiCommissionRules): string | nu
   }
 
   if (rules.mode === 'volume' || rules.mode === 'combined') {
-    if (rules.volumeTiers.length === 0) return '请至少设置一个出单量阶梯档位';
+    if (rules.commissionEnabled && rules.volumeTiers.length === 0) return '请至少设置一个出单量阶梯档位';
     const sorted = [...rules.volumeTiers].sort((a, b) => a.minCount - b.minCount);
     for (let i = 0; i < sorted.length; i++) {
       const t = sorted[i]!;
@@ -664,11 +668,28 @@ export function evaluateSingleOrder(
   },
 ): KangmeiOrderEval {
   const baseAmount = rules.baseKind === 'net' ? input.netAmount : input.listAmount;
+  const countForVolume = isOrderCountableForVolume(rules, { itemId: input.itemId, category: input.category, unitPrice: input.unitPrice });
+
+  // 提成总开关关闭：保留出单数量与金额统计，不计算提成（原有配置规则不受影响）
+  if (!rules.commissionEnabled) {
+    return {
+      baseAmount,
+      baseMatch: 'default',
+      baseRateBp: 0,
+      bonusRateBp: 0,
+      effectiveRateBp: 0,
+      tierLabel: null,
+      baseCommission: 0,
+      bonusCommission: 0,
+      totalCommission: 0,
+      countForVolume,
+      formula: '提成计算已暂停（仅统计出单数量与金额）',
+    };
+  }
+
   const itemRule = input.itemId !== null ? rules.itemRules.find((x) => x.itemId === input.itemId) : undefined;
   const catRule = input.category ? rules.categoryRules.find((x) => x.category === input.category) : undefined;
   const priceTier = matchPriceTier(rules.priceTiers, input.unitPrice);
-
-  const countForVolume = isOrderCountableForVolume(rules, { itemId: input.itemId, category: input.category, unitPrice: input.unitPrice });
 
   let baseMatch: BaseMatchKind = 'default';
   let baseRateBp = rules.defaultRateBp;
@@ -807,6 +828,9 @@ export function computeKangmeiSales(params: {
   priorCounts?: ReadonlyMap<string, number>;
 }): { summary: KangmeiSalesSummary; linesBySeller: Map<string, ComputedKangmeiLine[]> } {
   const { from, to, roster, settledLines, unsettledLines, activeRules, ruleVersionId, simulated = false, overrideRules = null, priorCounts } = params;
+  const displayRules = overrideRules ?? activeRules;
+  // 若当前生效方案（或试算方案）处于「暂不计算提成」纯统计模式，则整张看板按纯统计口径核算（全量出单数与金额照常统计，提成归零）
+  const commissionOff = !displayRules.commissionEnabled;
 
   const rosterMap = new Map<string, KangmeiStaffProfile>();
   for (const s of roster) rosterMap.set(s.sellerKey, s);
@@ -883,7 +907,23 @@ export function computeKangmeiSales(params: {
     let effectiveRank: number | null;
     let formulaText: string;
 
-    if (l.sign === -1 && !isPaired && l.reversalOf) {
+    if (commissionOff) {
+      effectiveRank = null;
+      ev = evaluateSingleOrder(
+        { ...rules, commissionEnabled: false },
+        {
+          itemId: l.itemId,
+          itemName: l.itemName,
+          category: l.category,
+          unitPrice: l.unitPrice,
+          listAmount: l.listAmount,
+          netAmount: l.netAmount,
+          volumeRank: null,
+          versionLabel,
+        },
+      );
+      formulaText = l.sign === -1 ? '提成计算已暂停（反结账冲回，仅扣减出单数与金额）' : ev.formula;
+    } else if (l.sign === -1 && !isPaired && l.reversalOf) {
       // 跨窗反结账：严格按原正向单在原周期实际算得的计提结果原额冲回，避免跨月/跨期少扣阶梯加成
       ev = l.reversalOf;
       effectiveRank = l.reversalOf.orderRank ?? rawRank;
@@ -1003,7 +1043,7 @@ export function computeKangmeiSales(params: {
       baseCommission: ev.baseCommission,
       bonusCommission: ev.bonusCommission,
       totalCommission: ev.totalCommission,
-      formula: `${ev.formula}（在店待结账预计）`,
+      formula: commissionOff ? '在店待结账（仅统计出单数量与金额）' : `${ev.formula}（在店待结账预计）`,
     };
     computedUnsettled.push(row);
     const list = linesBySeller.get(u.sellerKey) ?? [];
@@ -1123,7 +1163,6 @@ export function computeKangmeiSales(params: {
     itemMap.set(ik, ir);
   }
 
-  const displayRules = overrideRules ?? activeRules;
   const targetBucket = periodBucket(to, displayRules.volumePeriod);
   let tieredStaffCount = 0;
   let totalOrderCount = 0;
@@ -1139,7 +1178,7 @@ export function computeKangmeiSales(params: {
   for (const s of staffMap.values()) {
     s.avgRateBp = s.amount > 0 ? Math.round((s.totalCommission * 10_000) / s.amount) : 0;
     const curBucketCount = bucketTotals.get(`${s.sellerKey}::${targetBucket}`) ?? s.orderCount;
-    if (displayRules.mode === 'volume' || displayRules.mode === 'combined') {
+    if (!commissionOff && (displayRules.mode === 'volume' || displayRules.mode === 'combined')) {
       const vt = matchVolumeTier(displayRules.volumeTiers, Math.max(0, curBucketCount));
       s.tierLabel = vt?.label ?? (displayRules.volumeTiers[0]?.label || 'L0 基础');
       s.tierRateBp = vt?.rateBp ?? 0;
