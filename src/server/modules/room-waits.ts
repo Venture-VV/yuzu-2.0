@@ -24,6 +24,7 @@ import {
   itemFitsRoom,
   itemNotFitText,
   itemRoomLimited,
+  partyRoomByTable,
   planHoldsWithPriority,
   roomGroupOf,
   type ItemFit,
@@ -99,16 +100,19 @@ const activeCategories = (db: Db) =>
  */
 function itemColumnResolver(rows: readonly CategoryRow[]): (categoryId: number | null) => number | null {
   const first = new Map<number, number>();
+  // 组里没有技师服务的房间、休息大厅的（按小时收的足浴包房、轰趴房，店主 2026-12-18 RF136）：读组里第一个开单即占用的房型（与后台那一列一样）
+  const firstParty = new Map<number, number>();
   const groupOf = new Map<number, number | null>();
   for (const r of rows) {
     const g = r.groupId === null ? null : Number(r.groupId);
     groupOf.set(Number(r.id), g);
     if (g !== null && (r.source === 'service' || r.source === 'hall') && !first.has(g)) first.set(g, Number(r.id));
+    if (g !== null && r.source === 'party' && !firstParty.has(g)) firstParty.set(g, Number(r.id));
   }
   return (id) => {
     if (id === null) return null;
     const g = groupOf.get(id);
-    return g === null || g === undefined ? id : (first.get(g) ?? id);
+    return g === null || g === undefined ? id : (first.get(g) ?? firstParty.get(g) ?? id);
   };
 }
 
@@ -194,9 +198,11 @@ export async function assertItemsFitRoom(
   const fit = fitOf(bad);
   const section = massageSection(fit);
   if (!a.overrideRoomFit || a.businessType === ROOM_BUSINESS_TYPE || (section && isBathMassageSection(section))) {
-    throw unprocessable('ROOM_NOT_FOR_ITEM', itemNotFitText({ ...fit, name: bad.name }, a.label));
+    throw unprocessable('ROOM_NOT_FOR_ITEM', itemNotFitText({ ...fit, name: bad.name }, a.label, slot));
   }
-  const expectedScope = section ? massageScopeLabel(section, bad.massageRoomTypes) : itemRoomLimited(fit) ? '项目限定房型' : `支持「${roomGroupOf(fit) || '未分类'}」的房型`;
+  // 轰趴房那一列设过的照表（RF136）：说的是表上的类，不说价目表的支持房型
+  const scope = partyRoomByTable(slot) ? null : section;
+  const expectedScope = scope ? massageScopeLabel(scope, bad.massageRoomTypes) : itemRoomLimited(fit) ? '项目限定房型' : `支持「${roomGroupOf(fit) || '未分类'}」的房型`;
   return { itemName: bad.name, expectedScope, actualBusinessType: a.businessType };
 }
 
