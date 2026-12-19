@@ -35,7 +35,8 @@ export interface AllinpayTermInfo {
   deviceip?: string;
 }
 
-export interface AllinpayConfig {
+/** 一套通联商户参数（门店收银一套、小程序一套，TL20）：接口地址、商户号、应用 ID、两把密钥 */
+export interface AllinpayCredentials {
   env: AllinpayEnv;
   /** 接口地址（到 /apiweb 为止）。读环境变量时只会是通联的两个地址之一；用例里指到本机的仿通联服务 */
   apiBase: string;
@@ -45,19 +46,29 @@ export interface AllinpayConfig {
   orgid: string | null;
   privateKey: KeyObject;
   publicKey: KeyObject;
-  terminfo: AllinpayTermInfo;
   /** 门店号（通联侧的 4 位分店号，没有就不带） */
   subbranch: string | null;
+}
+
+export interface AllinpayConfig extends AllinpayCredentials {
+  terminfo: AllinpayTermInfo;
   /** 每一类调用等多久（毫秒）；不写用下面的默认。用例里调小 */
   timeouts?: Partial<Record<'pay' | 'query' | 'refund', number>>;
   /** 现在几点（毫秒）；不写用系统的钟。只给用例换钟用（5 分钟、当天这些规矩要能在用例里走到） */
   now?: () => number;
 }
 
+/** 一套通联参数必填的那几样（前缀：门店收银 ALLINPAY_，小程序 MP_ALLINPAY_） */
+export const allinpayCredentialEnv = (prefix: string) => ['ENV', 'CUSID', 'APPID', 'PRIVATE_KEY_PATH', 'PUBLIC_KEY_PATH'].map((n) => `${prefix}${n}`);
+/** 一套通联参数选填的那几样 */
+export const allinpayCredentialOptionalEnv = (prefix: string) => ['ORGID', 'SUBBRANCH'].map((n) => `${prefix}${n}`);
+
 /** 都配了才算配置好的那几样（config.ts 的 LIVE_ENV 用同一份） */
-export const ALLINPAY_REQUIRED_ENV = ['ALLINPAY_ENV', 'ALLINPAY_CUSID', 'ALLINPAY_APPID', 'ALLINPAY_PRIVATE_KEY_PATH', 'ALLINPAY_PUBLIC_KEY_PATH', 'ALLINPAY_TERMNO'] as const;
+export const ALLINPAY_REQUIRED_ENV = [...allinpayCredentialEnv('ALLINPAY_'), 'ALLINPAY_TERMNO'];
+/** 终端信息里选填的 */
+const ALLINPAY_TERMINAL_OPTIONAL_ENV = ['ALLINPAY_DEVICE_TYPE', 'ALLINPAY_TERMSN', 'ALLINPAY_LONGITUDE', 'ALLINPAY_LATITUDE', 'ALLINPAY_DEVICE_IP'];
 /** 选填的 */
-export const ALLINPAY_OPTIONAL_ENV = ['ALLINPAY_ORGID', 'ALLINPAY_SUBBRANCH', 'ALLINPAY_DEVICE_TYPE', 'ALLINPAY_TERMSN', 'ALLINPAY_LONGITUDE', 'ALLINPAY_LATITUDE', 'ALLINPAY_DEVICE_IP'] as const;
+export const ALLINPAY_OPTIONAL_ENV = [...allinpayCredentialOptionalEnv('ALLINPAY_'), ...ALLINPAY_TERMINAL_OPTIONAL_ENV];
 
 /** 下单后多久才能关单：文档说最短 5 分钟，留半分钟余量（本店记下单的时刻比通联收到的早一点） */
 export const ALLINPAY_CLOSE_AFTER_MS = 5.5 * 60_000;
@@ -103,35 +114,63 @@ function keyFromFile(path: string, kind: 'private' | 'public', label: string): K
 }
 
 /**
- * 读通联的环境变量。必填的一样都没配返回 null（没接通联）；只配了一部分、写错的启动时就报出来——
- * 免得以为配好了，其实扫码收款没有打开，或者第一笔真钱才发现签名不对。
+ * 读一套通联参数（前缀 ALLINPAY_ 是门店收银的，MP_ALLINPAY_ 是小程序的，两套分开配，TL20）。
+ * 必填的一样都没配返回 null（没接通联）；只配了一部分、写错的启动时就报出来——
+ * 免得以为配好了，其实没有打开，或者第一笔真钱才发现签名不对。
  * 实例与环境对不上的也拒绝（TL8）：正式服不能连测试环境，不作数的实例不能连正式环境。
+ * extraRequired / extraOptional 是这一套另外要的变量（门店收银的终端号、终端位置），一起算「配齐没有」。
  */
-export function loadAllinpayConfig(env: NodeJS.ProcessEnv, instance: InstanceKind): AllinpayConfig | null {
+export function loadAllinpayCredentials(
+  env: NodeJS.ProcessEnv,
+  instance: InstanceKind,
+  prefix: string,
+  extraRequired: readonly string[] = [],
+  extraOptional: readonly string[] = [],
+): AllinpayCredentials | null {
   const get = (name: string) => (env[name] ?? '').trim();
-  const missing = ALLINPAY_REQUIRED_ENV.filter((name) => !get(name));
-  if (missing.length === ALLINPAY_REQUIRED_ENV.length) {
-    const stray = ALLINPAY_OPTIONAL_ENV.filter((name) => get(name));
-    if (stray.length) throw new Error(`配了 ${stray.join('、')}，但通联必填的环境变量一样都没配（${ALLINPAY_REQUIRED_ENV.join('、')}）`);
+  const v = (name: string) => get(`${prefix}${name}`);
+  const required = [...allinpayCredentialEnv(prefix), ...extraRequired];
+  const missing = required.filter((name) => !get(name));
+  if (missing.length === required.length) {
+    const stray = [...allinpayCredentialOptionalEnv(prefix), ...extraOptional].filter((name) => get(name));
+    if (stray.length) throw new Error(`配了 ${stray.join('、')}，但通联必填的环境变量一样都没配（${required.join('、')}）`);
     return null;
   }
   if (missing.length) throw new Error(`通联的环境变量没配齐，还缺 ${missing.join('、')}（要么配齐，要么全部去掉）`);
 
-  const which = get('ALLINPAY_ENV');
-  if (which !== 'prod' && which !== 'test') throw new Error('ALLINPAY_ENV 只能是 prod（通联正式环境）或 test（通联测试环境）');
-  if (which === 'test' && instance === 'prod') throw new Error('正式服不能连通联测试环境（ALLINPAY_ENV=test）：测试环境里的假钱会记成真收款');
+  const which = v('ENV');
+  if (which !== 'prod' && which !== 'test') throw new Error(`${prefix}ENV 只能是 prod（通联正式环境）或 test（通联测试环境）`);
+  if (which === 'test' && instance === 'prod') throw new Error(`正式服不能连通联测试环境（${prefix}ENV=test）：测试环境里的假钱会记成真收款`);
   if (which === 'prod' && instance !== 'prod' && instance !== 'trial') {
-    throw new Error(`ALLINPAY_ENV=prod（通联正式环境，真钱）只能用在正式服或试用实例；现在的实例是 ${instance}，请改用 ALLINPAY_ENV=test，或先设好 YUZU_INSTANCE`);
+    throw new Error(`${prefix}ENV=prod（通联正式环境，真钱）只能用在正式服或试用实例；现在的实例是 ${instance}，请改用 ${prefix}ENV=test，或先设好 YUZU_INSTANCE`);
   }
 
-  const cusid = get('ALLINPAY_CUSID');
-  if (!/^[0-9A-Za-z]{1,15}$/.test(cusid)) throw new Error('ALLINPAY_CUSID（商户号）最多 15 位字母数字');
-  const appid = get('ALLINPAY_APPID');
-  if (!/^[0-9A-Za-z]{1,8}$/.test(appid)) throw new Error('ALLINPAY_APPID（应用 ID）最多 8 位字母数字');
-  const orgid = get('ALLINPAY_ORGID') || null;
-  if (orgid && !/^[0-9A-Za-z]{1,15}$/.test(orgid)) throw new Error('ALLINPAY_ORGID（集团 / 代理商商户号）最多 15 位字母数字');
-  const subbranch = get('ALLINPAY_SUBBRANCH') || null;
-  if (subbranch && !/^[0-9A-Za-z]{1,4}$/.test(subbranch)) throw new Error('ALLINPAY_SUBBRANCH（通联的门店号）最多 4 位字母数字');
+  const cusid = v('CUSID');
+  if (!/^[0-9A-Za-z]{1,15}$/.test(cusid)) throw new Error(`${prefix}CUSID（商户号）最多 15 位字母数字`);
+  const appid = v('APPID');
+  if (!/^[0-9A-Za-z]{1,8}$/.test(appid)) throw new Error(`${prefix}APPID（应用 ID）最多 8 位字母数字`);
+  const orgid = v('ORGID') || null;
+  if (orgid && !/^[0-9A-Za-z]{1,15}$/.test(orgid)) throw new Error(`${prefix}ORGID（集团 / 代理商商户号）最多 15 位字母数字`);
+  const subbranch = v('SUBBRANCH') || null;
+  if (subbranch && !/^[0-9A-Za-z]{1,4}$/.test(subbranch)) throw new Error(`${prefix}SUBBRANCH（通联的门店号）最多 4 位字母数字`);
+
+  return {
+    env: which,
+    apiBase: ALLINPAY_API_BASE[which],
+    cusid,
+    appid,
+    orgid,
+    privateKey: keyFromFile(v('PRIVATE_KEY_PATH'), 'private', `${prefix}PRIVATE_KEY_PATH`),
+    publicKey: keyFromFile(v('PUBLIC_KEY_PATH'), 'public', `${prefix}PUBLIC_KEY_PATH`),
+    subbranch,
+  };
+}
+
+/** 读门店收银（扫码枪）那一套通联参数：一套商户参数 + 终端号与终端位置（每笔被扫都要带，附录 5.9） */
+export function loadAllinpayConfig(env: NodeJS.ProcessEnv, instance: InstanceKind): AllinpayConfig | null {
+  const cred = loadAllinpayCredentials(env, instance, 'ALLINPAY_', ['ALLINPAY_TERMNO'], ALLINPAY_TERMINAL_OPTIONAL_ENV);
+  if (!cred) return null;
+  const get = (name: string) => (env[name] ?? '').trim();
 
   const termno = get('ALLINPAY_TERMNO');
   if (!/^\d{8}$/.test(termno)) throw new Error('ALLINPAY_TERMNO（终端号）要是 8 位数字，并且已经向通联报备');
@@ -151,17 +190,7 @@ export function loadAllinpayConfig(env: NodeJS.ProcessEnv, instance: InstanceKin
   const terminfo: AllinpayTermInfo = { termno, devicetype, ...(termsn ? { termsn } : {}), ...(longitude ? { longitude, latitude } : {}), ...(deviceip ? { deviceip } : {}) };
   if (JSON.stringify(terminfo).length > 200) throw new Error('通联的终端信息太长（最多 200 个字符）：终端序列号、经纬度、IP 不用都配');
 
-  return {
-    env: which,
-    apiBase: ALLINPAY_API_BASE[which],
-    cusid,
-    appid,
-    orgid,
-    privateKey: keyFromFile(get('ALLINPAY_PRIVATE_KEY_PATH'), 'private', 'ALLINPAY_PRIVATE_KEY_PATH'),
-    publicKey: keyFromFile(get('ALLINPAY_PUBLIC_KEY_PATH'), 'public', 'ALLINPAY_PUBLIC_KEY_PATH'),
-    terminfo,
-    subbranch,
-  };
+  return { ...cred, terminfo };
 }
 
 // ───────────────────────── 签名、验签 ─────────────────────────
@@ -288,7 +317,7 @@ export type AllinpayCall = (path: string, fields: Record<string, string>, timeou
  * 小程序线的「统一支付」也用这一个（docs/ALLINPAY.md 第 8 节），不另写一套签名与验签。
  * 连不上、超时、HTTP 不是 2xx、回包签名不对都抛错——调用方一律当「不知道」，不当成没成。
  */
-export function allinpayCaller(cfg: Pick<AllinpayConfig, 'apiBase' | 'cusid' | 'appid' | 'orgid' | 'privateKey' | 'publicKey'>): AllinpayCall {
+export function allinpayCaller(cfg: Pick<AllinpayCredentials, 'apiBase' | 'cusid' | 'appid' | 'orgid' | 'privateKey' | 'publicKey'>): AllinpayCall {
   return async (path, fields, timeoutMs) => {
     const params: Record<string, string> = {
       ...(cfg.orgid ? { orgid: cfg.orgid } : {}),
