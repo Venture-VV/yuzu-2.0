@@ -1,6 +1,6 @@
 // 店主 2026-12-15（docs/CRM_ROOM_FLOW.md 第 57 节，RF95–RF99）：康美部账号（店主在 iPad 上碰到「没有找到手牌」，原因是权限、不是设备）——
 //   ① 侧栏只有康美养生、项目安排（餐饮、休闲娱乐不显示），餐饮的地址照旧进得去；
-//   ② 店主 2026-12-16（第 58 节）：康美养生里就地开这一单，不跳项目安排——选中空房敲手牌，这一单就在右边打开、房间是这间（没有 VIP 队列）；
+//   ② 店主 2026-12-16（第 58 节）& 2026-12-19（VIP 优先服务）：康美养生里就地开这一单，不跳项目安排——选中空房敲手牌，这一单就在右边打开、房间是这间（支持加入 VIP 队列）；
 //      Esc 退掉；再点这间房的「开房」问手牌，项目 → #工号点钟 → 回车出单（照项目安排一位出），开单员记这个康美部账号；
 //   ③ 有客人的房间点「点单」：到点单页，桌号默认这间房；点水吧的饮品下单，记成这间房的点单，回到康美养生，卡片的点单数加一；
 //   ④ 店主 2026-12-16（第 60 节）：钟做完了，康美部在康美养生点「退房」——预览只写手牌与房费（没有账上多少），确认以后房间转待清；
@@ -247,7 +247,7 @@ test.describe('康美部开房、在房间里点单（店主 2026-12-15）', () 
       await page.goto('/crm/dining/order');
       await expect(page.getByTestId('order-desk')).toBeVisible({ timeout: 30_000 });
 
-      // ② 侧栏点康美养生，选中空房敲手牌：这一单就在这一页打开（店主 2026-12-16：不跳项目安排），房间是这间；没有 VIP 队列
+      // ② 侧栏点康美养生，选中空房敲手牌：这一单就在这一页打开（店主 2026-12-16：不跳项目安排；2026-12-19 开放 VIP 优先服务），房间是这间
       await clickNav(page, '康美养生');
       await expect(page).toHaveURL(/\/crm\/room-center/);
       await page.getByTestId(`room-${ROOM}`).click();
@@ -256,8 +256,8 @@ test.describe('康美部开房、在房间里点单（店主 2026-12-15）', () 
       await expect(order).toContainText(tag, { timeout: 30_000 });
       await expect(page).toHaveURL(/\/crm\/room-center/);
       await expect(page.getByTestId('room-order-房间')).toContainText(ROOM);
-      await expect(page.getByTestId('room-order-VIP')).toHaveCount(0);
-      await expect(page.getByTestId('room-order-acts')).not.toContainText('VIP');
+      await expect(page.getByTestId('room-order-VIP')).toBeVisible();
+      await expect(page.getByTestId('room-order-acts')).toContainText('VIP');
       // Esc 退掉（还没定项目）；再点这间房的「开房」：问手牌（iPad 上不用刷卡器也能开），这一单照样就地打开
       await page.keyboard.press('Escape');
       await expect(order).toHaveCount(0);

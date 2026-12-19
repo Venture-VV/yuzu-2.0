@@ -27,7 +27,8 @@ import {
   isFeeRegistration,
 } from '@shared/room-center';
 import { normalizeTagCode } from '@shared/frontdesk';
-import { awaitOrder, roomFeeText } from '@shared/room-center-1211';
+import { roomFeeText } from '@shared/room-center-1211';
+import { predictPriorityOrder } from '@shared/vip-priority-queue';
 import { OVERNIGHT_WAIVE_LABEL, overnightText } from '@shared/room-overnight';
 import type { Permission } from '@shared/permissions';
 import { CALL_TYPE_LABELS, TECH_TIER_LABELS, type CallType } from '@shared/technicians';
@@ -409,21 +410,34 @@ export function useRoomOps(c: RoomOpsCtx) {
       r.key,
     );
   };
-  /** F9：给候排最久、现在有空闲技师的那间补排（需求方 2026-11-30：等候名单没有之前，F9 先管候排） */
+  /** F9：按《康美养生 VIP 优先服务方案 V1.0》（2:1 实际插队 + 20 分钟手动优先保护）给排最前且有空闲技师的候排补排 */
   const assignNext = async () => {
-    // 房态优化需求 6：VIP 队列里的先排（同是 VIP 的按会员等级、再按登记先后，后台可关），其余按登记先后
     const vq = c.board?.vipQueue ?? { enabled: true, byGrade: true };
-    const all = awaitOrder(
-      c.rooms.flatMap((r) => awaitingOf(r).map((g) => ({ r, g, vip: !!g.vip, vipLevel: g.vipLevel ?? 0, since: g.since }))),
-      vq,
+    const ordered = predictPriorityOrder(
+      c.rooms.flatMap((r) =>
+        awaitingOf(r).map((g) => ({
+          id: g.registrationId ?? g.visitId,
+          r,
+          g,
+          vip: !!g.vip,
+          priorityProtected: !!g.priorityProtected,
+          since: g.since,
+        })),
+      ),
+      c.board?.awaitCutInCount ?? 0,
+      vq.enabled,
     );
+    const all = ordered.map((s) => s.entry);
     if (!all.length) return no('没有候排的客人', '没有空闲技师时，登记回车会问要不要先开房候排');
     const ready = all.find(({ g }) => {
       const it = itemOf(g.pending!.itemId);
       return !!it && rotationQueue(c.techs, it, rules, isDual(it) ? (g.pending!.tier ?? 'professional') : null).length > 0;
     });
     if (!ready)
-      return no(`候排的 ${all.length} 位还排不上`, all.map(({ r, g }) => `${roomName(r)} 手牌 ${g.tagCode}${g.vip ? '（VIP）' : ''} ${g.pending!.itemName}`).join('；') + '：现在没有空闲、会做的技师');
+      return no(
+        `候排的 ${all.length} 位还排不上`,
+        all.map(({ r, g }) => `${roomName(r)} 手牌 ${g.tagCode}${g.vip ? '（VIP）' : g.priorityProtected ? '（优先保护）' : ''} ${g.pending!.itemName}`).join('；') + '：现在没有空闲、会做的技师',
+      );
     await assign(ready.r, ready.g);
   };
 

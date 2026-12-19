@@ -88,6 +88,8 @@ export interface ArrangeRow {
   autoRoom: boolean;
   /** 特殊情况：康美部员工手动选了项目不支持的非客房房型并完成二次确认（自动排房禁用） */
   overrideRoomFit?: boolean;
+  /** 康美养生 VIP 优先服务（迁移 1027）：候排加入优先服务队列 */
+  vip?: boolean;
   /** 单独使用备选房时确认过的核定人数。同行客人移走、房间容量改变后不能误用原先的同房安排。 */
   soloConfirmed?: number | null;
   /** 第二份文档需求 8：过夜，默认不过夜 */
@@ -184,6 +186,8 @@ export interface PlannedRow {
   autoRoom: boolean;
   /** 特殊情况跨房型安排（手动二次确认，自动排房禁用） */
   overrideRoomFit?: boolean;
+  /** 康美养生 VIP 优先服务（迁移 1027）：候排加入优先服务队列 */
+  vip?: boolean;
   /** 提交时带的档次；价格跟技师等级时不带 */
   sendTier: PriceTier | undefined;
   /** 这一位的价钱；候排的是按默认档估的，补排技师时按技师定价挂账 */
@@ -810,6 +814,7 @@ export function planArrange(rows: readonly ArrangeRow[], env: ArrangeEnv): { pla
       join: d.join,
       autoRoom: d.r.autoRoom && !d.join,
       ...(!fitsItem(d.item, d.room) && d.r.overrideRoomFit && !d.r.autoRoom ? { overrideRoomFit: true } : {}),
+      ...(d.r.vip ? { vip: true } : {}),
       sendTier: price.sendTier,
       unit,
       overnight: d.r.overnight && !isLobbyBusinessType(d.room.businessType),
@@ -860,6 +865,8 @@ export interface SoloArrange {
   join: boolean;
   autoRoom: boolean;
   overrideRoomFit?: boolean;
+  /** 康美养生 VIP 优先服务（迁移 1027）：候排加入优先服务队列 */
+  vip?: boolean;
   /** 开单员的工号；空着记登录账号 */
   sellerNo: string;
   note: string;
@@ -893,6 +900,7 @@ export function soloArrangeBody(clientKey: string, o: SoloArrange) {
         ...(o.join ? { join: true } : {}),
         ...(o.autoRoom && !o.join ? { autoRoom: true } : {}),
         ...(o.overrideRoomFit && !o.autoRoom ? { overrideRoomFit: true } : {}),
+        ...(o.vip ? { vip: true } : {}),
         note: o.note,
         expectedTotal: Math.max(1, o.expectedTotal),
       },

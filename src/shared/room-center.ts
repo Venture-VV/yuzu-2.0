@@ -292,6 +292,9 @@ export interface RoomGuestView {
   /** 房态优化需求 6：开单时加入了 VIP 队列（候排补排技师时排在普通单前面）；vipLevel 是当时的会员等级（散客 0） */
   vip?: boolean;
   vipLevel?: number;
+  /** 店主 2026-12-19（迁移 1027）：普通候排客人等满 20 分钟后由员工手动加入优先保护，保留原登记时间与 VIP 同等优先 */
+  priorityProtected?: boolean;
+  priorityProtectedAt?: string | null;
 }
 
 /** 排队的钟的派法：同一位技师接着做 / 到时候交给钟房按当时的轮钟派 */
@@ -509,6 +512,10 @@ export interface RoomCenterBoard {
   reminders?: RoomReminderView[];
   /** 房态优化需求 6：VIP 队列的规则（后台「房态中心规则」） */
   vipQueue?: { enabled: boolean; byGrade: boolean; alertMinutes: number };
+  /** 店主 2026-12-19（迁移 1027）：安排项目候排 2:1 实际插队名额已用数（0–2） */
+  awaitCutInCount?: number;
+  /** 店主 2026-12-19（迁移 1027）：排队等房按目标房型桶（cat:<id> / any）的 2:1 实际插队名额已用数 */
+  waitCutIns?: Record<string, number>;
   /** 房态优化需求 10：不加入自动排房的房间（空间编号） */
   autoExcluded?: number[];
 }
