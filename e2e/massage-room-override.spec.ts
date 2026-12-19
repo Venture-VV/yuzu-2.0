@@ -1,4 +1,4 @@
-// 重点观察：全品类价目表按新表导入支持房型、平常只显示支持房型、大堂项目所有非客房房间支持、康美部手动跨房型须二次确认且客房禁止；到期 2027-02-19；来源 本机需求
+// 重点观察：全品类价目表按新表导入支持房型、平常只显示支持房型、大堂项目所有非客房房间支持、康美部手动跨房型须二次确认且客房禁止；到期 2027-02-19；来源 PR #867
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { buildWorkbook, type WbSheet } from '../src/server/lib/xlsx';

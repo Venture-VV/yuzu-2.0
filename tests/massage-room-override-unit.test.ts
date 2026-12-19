@@ -1,4 +1,4 @@
-// 重点观察：正常只显支持房型、大堂项目全非客房通用、自动排房不跨、康美部手动跨房型需二次确认且排除客房；到期 2027-02-19；来源 本机需求
+// 重点观察：正常只显支持房型、大堂项目全非客房通用、自动排房不跨、康美部手动跨房型需二次确认且排除客房；到期 2027-02-19；来源 PR #867
 import { describe, expect, it } from 'vitest';
 import type { RoomCard, RoomGuestLookup } from '../src/shared/room-center';
 import type { ServiceItem } from '../src/shared/types';
