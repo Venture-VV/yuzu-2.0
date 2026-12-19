@@ -46,7 +46,7 @@ export const ROOM_KEYS: DeskKey[] = [
   { key: 'F12', name: '按状态筛', st: 'ok' },
 ];
 /** 两个字母的命令（F 键用完了，照 demo；也认汉字） */
-export type RoomCommand = 'jl' | 'pm' | 'dd' | 'cf' | 'ft' | 'ch' | 'fx' | 'zx' | 'bd' | 'ls' | 'dt' | 'dj' | 'cd' | 'wf' | 'hx' | 'tx' | 'tc' | 'xf' | 'dy' | 'qs' | 'cx' | 'jf' | 'cj' | 'kp';
+export type RoomCommand = 'jl' | 'pm' | 'dd' | 'cf' | 'ft' | 'ch' | 'fx' | 'zx' | 'bd' | 'ls' | 'dt' | 'dj' | 'cd' | 'wf' | 'hx' | 'tx' | 'xf' | 'dy' | 'qs' | 'cx' | 'jf' | 'cj' | 'kp';
 export const ROOM_COMMANDS: Record<string, RoomCommand> = {
   jl: 'jl',
   记录: 'jl',
@@ -88,14 +88,10 @@ export const ROOM_COMMANDS: Record<string, RoomCommand> = {
   wf: 'wf',
   没房间: 'wf',
   无房: 'wf',
-  // 房态优化 2026-12-11（roomDesk1211.tsx）：客人提醒、提成人 / 扩钟人、消费明细、打消费单、清扫指派（2026-12-14 起派给查房员）
+  // 房态优化 2026-12-11（roomDesk1211.tsx）：客人提醒、消费明细、打消费单、清扫指派（2026-12-14 起派给查房员；提成人 / 扩钟人已于 2026-12-19 下线）
   tx: 'tx',
   提醒: 'tx',
   叫醒: 'tx',
-  tc: 'tc',
-  提成: 'tc',
-  提成人: 'tc',
-  扩钟人: 'tc',
   xf: 'xf',
   消费: 'xf',
   消费明细: 'xf',
@@ -167,9 +163,9 @@ export const KEEP_ROOMS_WHY = '要「客房打扫、维修」或「房间调度�
 export const isLobbyBed = (r: Pick<RoomCard, 'kind' | 'businessType'> & { wormhole?: unknown }) => r.kind === 'hall' && isLobbyBusinessType(r.businessType) && !r.wormhole;
 /**
  * 不安排技师的位置（虫洞位、大厅电竞这类机位、娱乐室、派对房；店主 2026-12-15 需求 3「这里的开单流程就不应该显示康美养生那一套」）：
- * 加钟、加项目、换技师、换项目、上下钟、换房、同房加人 / 安排休息、排候排、提醒、提成人、补单这些不列，按了只说一句（docs/CRM_ROOM_FLOW.md 第 53 节）
+ * 加钟、加项目、换技师、换项目、上下钟、换房、同房加人 / 安排休息、排候排、提醒、补单这些不列，按了只说一句（docs/CRM_ROOM_FLOW.md 第 53 节）
  */
-export const TECH_ONLY_KEYS: ReadonlySet<string> = new Set(['F2', 'F3', 'F4', 'hx', 'F5', 'F7', 'F8', 'F9', 'tx', 'tc', 'bd']);
+export const TECH_ONLY_KEYS: ReadonlySet<string> = new Set(['F2', 'F3', 'F4', 'hx', 'F5', 'F7', 'F8', 'F9', 'tx', 'bd']);
 /**
  * 轰趴房（店主 2026-12-16「关于休闲娱乐板块只允许轰趴房可以安排康美养生的项目」，docs/CRM_ROOM_FLOW.md 第 59 节）：
  * 开单计时以后能给房里的客人安排康美项目（与服务端 partyHostsItems 同一条）；不参加自动排房、排队等房、项目安排
@@ -255,7 +251,7 @@ export const zoneBedsOf = <R extends Pick<RoomCard, 'kind' | 'businessType'>>(in
 /**
  * 客房暂时不安排项目（店主 2026-12-12「暂时我们客房是不允许安排项目的」，docs/CRM_ROOM_FLOW.md 第 40 节）：
  * 选中客房时只列、只认这几个键——退房（F6）、标待清（F10）、维修（F11）、改 / 撤回房态、消费明细、打消费单、点单、点单记录、撤点单、零售杂项、客房详情、房态记录；
- * 加钟、加项目、换技师、换项目、上下钟、换房、同房加人、候排、提成人、补单、撤房这些不列，按了也只说一句（服务端本来就不让往客房排项目）
+ * 加钟、加项目、换技师、换项目、上下钟、换房、同房加人、候排、补单、撤房这些不列，按了也只说一句（服务端本来就不让往客房排项目）
  */
 export const HOTEL_ACTION_KEYS: ReadonlySet<string> = new Set(['F6', 'F10', 'F11', 'ft', 'ch', 'xf', 'dy', 'dd', 'dj', 'cd', 'zx', 'ls', 'cx']);
 /** 这间是客房、这个键在客房上不用 */
