@@ -1,12 +1,12 @@
 // 康美部员工出单提成规则配置与在线试算视图（店主 2026-12-19 确认方案）：
+//   · 支持手动总开关（开启提成计算 / 暂时关闭提成仅统计出单），关闭时保留全部规则配置随时恢复；
 //   · 支持四种计算场景（按指定项目 / 按项目价格 / 按出单量阶梯 / 组合规则），默认挂账原价、分段算（超额累进）、按项目数计；
 //   · 右侧内置单笔实时试算拆解 + 基于当前时段真实出单的预算回测对比（POST /api/kangmei/sales/simulate）；
-//   · 权限：仅店主 / kangmeiSales.config / settings.manage 可保存发布新版本，部门负责人（kangmei.lead）只读查看与试算；
-//   · 响应式布局：基于 @container 自适应分栏，③ 按项目价格区间 与 ④ 按出单量阶梯加成 在宽屏下并排呈现（对齐预览图 ②）。
+//   · 权限：仅店主 / kangmeiSales.config / settings.manage 可保存发布新版本，部门负责人（kangmei.lead）只读查看与试算。
 
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowLeft, PauseCircle, Plus, Sparkles, Trash2 } from 'lucide-react';
 import {
   DEFAULT_KANGMEI_RULES,
   evaluateSingleOrder,
@@ -21,7 +21,6 @@ import {
   type KangmeiPriceTier,
   type KangmeiRoomAddMode,
   type KangmeiRuleMode,
-  type KangmeiRuleOpLookup,
   type KangmeiSalesSummary,
   type KangmeiVolumeCalc,
   type KangmeiVolumeCombine,
@@ -30,7 +29,7 @@ import {
 } from '@shared/kangmei-sales';
 import { formatYuan } from '@shared/money';
 import { api, errorMessage, UncertainError } from '../../lib/api';
-import { createLocalOps, type LocalOp } from '../../lib/localOps';
+import type { LocalOp } from '../../lib/localOps';
 import { useCan, useSession } from '../../lib/session';
 import { cn, formatDateTime, uuid } from '../../lib/utils';
 import { DataTable, type DataColumn } from '../../components/DataTable';
@@ -38,21 +37,7 @@ import { LoadFailed } from '../../components/LoadFailed';
 import { Money } from '../../components/Money';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Notice, SectionTitle, Segmented, Select, Skeleton } from '../../components/ui';
-
-const RULES_URL = '/api/admin/kangmei/commission-rules';
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function isValidRuleSaveOp(op: Pick<LocalOp, 'key' | 'method' | 'url' | 'body'>): boolean {
-  if (op.method !== 'PUT' || op.url !== RULES_URL || !UUID_RE.test(op.key)) return false;
-  if (!op.body || typeof op.body !== 'object') return false;
-  const b = op.body as Record<string, unknown>;
-  if (b.clientKey !== op.key) return false;
-  if (b.expectedVersionId !== undefined && b.expectedVersionId !== null && typeof b.expectedVersionId !== 'number') return false;
-  if (!b.rules || typeof b.rules !== 'object') return false;
-  return typeof b.note === 'string';
-}
-
-const ruleOps = createLocalOps('yuzu.kangmeiRulesOps.v1', { accept: isValidRuleSaveOp });
+import { KANGMEI_RULES_URL, kangmeiRuleOps, recoverOrRetryKangmeiRuleOp } from './kangmeiRuleOps';
 
 const MODE_CARDS: { key: KangmeiRuleMode; title: string; desc: string }[] = [
   { key: 'item', title: '按指定项目', desc: '圈定爆品或指定分类独立设比例，其余走默认比例' },
@@ -82,13 +67,13 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
   const editable = can('kangmeiSales.config') || can('settings.manage');
   const qc = useQueryClient();
   const toast = useToast();
-  const allPendingOps = ruleOps.useOps();
+  const allPendingOps = kangmeiRuleOps.useOps();
   const myPendingOps = useMemo(() => allPendingOps.filter((op) => op.staffId === session.staff.id), [allPendingOps, session.staff.id]);
   const activePending = myPendingOps[0] ?? null;
 
   const q = useQuery({
     queryKey: ['admin', 'kangmei-commission-rules'],
-    queryFn: () => api.get<KangmeiCommissionSettings>(RULES_URL),
+    queryFn: () => api.get<KangmeiCommissionSettings>(KANGMEI_RULES_URL),
   });
 
   const [draft, setDraft] = useState<KangmeiCommissionRules | null>(null);
@@ -105,6 +90,7 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
 
   const settings = q.data;
   const rules = draft ?? settings?.current.rules ?? DEFAULT_KANGMEI_RULES;
+  const commissionEnabled = rules.commissionEnabled !== false;
   const dirty = !!draft && !!settings && JSON.stringify(draft) !== JSON.stringify(settings.current.rules);
   const problem = validateKangmeiRules(rules);
 
@@ -115,23 +101,30 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
     void qc.invalidateQueries({ queryKey: ['kangmei-sales'] });
     setDraft(null);
     setNote('');
-    toast({ tone: 'success', title, body: `新版本 v${saved.current.id ?? ''} 已生效，历史已结账单不受影响。` });
+    toast({
+      tone: 'success',
+      title,
+      body:
+        saved.current.rules.commissionEnabled === false
+          ? `版本 v${saved.current.id ?? ''} 已生效：当前仅统计出单数量与金额，暂不计算提成。`
+          : `新版本 v${saved.current.id ?? ''} 已生效，历史已结账单不受影响。`,
+    });
   };
 
   const saveMut = useMutation({
     mutationFn: async () => {
       const key = uuid();
       const expectedVersionId = settings?.current.id ?? null;
-      return ruleOps.send<KangmeiCommissionSettings>({
+      return kangmeiRuleOps.send<KangmeiCommissionSettings>({
         key,
         method: 'PUT',
-        url: RULES_URL,
+        url: KANGMEI_RULES_URL,
         body: { clientKey: key, expectedVersionId, rules, note },
-        summary: `发布康美提成规则（${KANGMEI_RULE_MODE_LABELS[rules.mode]}）`,
+        summary: rules.commissionEnabled ? `发布康美提成规则（${KANGMEI_RULE_MODE_LABELS[rules.mode]}）` : '暂时关闭康美提成计算（仅统计出单）',
         staffId: session.staff.id,
       });
     },
-    onSuccess: (saved) => applySaved(saved, '康美出单提成规则已发布'),
+    onSuccess: (saved) => applySaved(saved, saved.current.rules.commissionEnabled ? '康美出单提成规则已发布' : '已发布：暂不计算提成（纯统计模式）'),
     onError: (e) => {
       if (e instanceof UncertainError) {
         toast({ tone: 'info', title: '结果待确认', body: '网络超时或回包中断，原提交已保存在本机。请点击页面上方「查回 / 原样重提」核对是否已生效，勿重复新建。' });
@@ -143,18 +136,7 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
   });
 
   const retryPendingMut = useMutation({
-    mutationFn: async (op: LocalOp) => {
-      // 先按操作编号向服务端查回，若已落库直接确认并刷新，避免重复提交
-      const lookup = await api.get<KangmeiRuleOpLookup>(`${RULES_URL}/ops/${encodeURIComponent(op.key)}`);
-      if (lookup.found) {
-        ruleOps.settle(op.key);
-        const latest = await api.get<KangmeiCommissionSettings>(RULES_URL);
-        return { latest, recovered: true, versionId: lookup.version?.id ?? latest.current.id };
-      }
-      // 未查到：原样重提（携带同一个 clientKey 与 expectedVersionId；若期间已被他人改过，服务端会 409 拒绝并清理本条）
-      const latest = await ruleOps.send<KangmeiCommissionSettings>(op);
-      return { latest, recovered: false, versionId: latest.current.id };
-    },
+    mutationFn: (op: LocalOp) => recoverOrRetryKangmeiRuleOp(op),
     onSuccess: ({ latest, recovered, versionId }) => {
       applySaved(latest, recovered ? `已查回确认：上次提交（v${versionId ?? ''}）已生效` : '原样重提成功，新规则已发布');
     },
@@ -513,10 +495,14 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-[17px] font-bold text-ink">康美出单提成规则配置</h2>
-              {settings.current.id && <Badge tone="pine">当前 v{settings.current.id} 生效中</Badge>}
-              {!editable && <Badge tone="yuzu">只读查看（仅店主可改）</Badge>}
+              {settings.current.rules.commissionEnabled === false ? (
+                <Badge tone="yuzu">当前已暂停提成（纯统计）</Badge>
+              ) : settings.current.id ? (
+                <Badge tone="pine">当前 v{settings.current.id} 生效中</Badge>
+              ) : null}
+              {!editable && <Badge tone="neutral">只读查看（仅店主可改）</Badge>}
             </div>
-            <p className="mt-0.5 text-[12.5px] text-ink-3">规则按门店版本化保存（只追加不覆盖历史），保存后仅对之后结账的新单生效，历史已结账单与反结账严格按原版本核算。</p>
+            <p className="mt-0.5 text-[12.5px] text-ink-3">规则按门店版本化保存（只追加不覆盖历史）；支持先手动关闭提成仅统计出单，方案敲定后随时恢复开启。</p>
           </div>
         </div>
         {editable && (
@@ -548,12 +534,45 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
 
       {problem && <Notice tone="error">{problem}</Notice>}
 
+      {/* 提成计算总开关卡片：公司尚未确定方案时可先手动关闭，只统计出单、不计算提成 */}
+      <Card className={cn('p-4', !commissionEnabled && 'border-yuzu/70 bg-yuzu-tint/45')}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-[14px] font-bold text-ink">提成计算总开关</h3>
+              <Badge tone={commissionEnabled ? 'pine' : 'yuzu'}>{commissionEnabled ? '已开启 · 按规则计提' : '已暂停 · 仅统计出单'}</Badge>
+            </div>
+            <p className="mt-1 text-[12.5px] text-ink-3">
+              {commissionEnabled
+                ? '正常计算并展示康美部员工出单提成；若公司尚未确定提成方案，可随时切至右侧「暂时关闭」只统计出单数与金额。'
+                : '当前草稿已设为「纯统计模式」：发布后主看板、个人明细与导出仅统计出单数量与金额、不计算提成；下方已填规则完整保留，随时可恢复开启。'}
+            </p>
+          </div>
+          <div className="shrink-0" data-testid="kangmei-rules-commission-toggle">
+            <Segmented
+              size="sm"
+              ariaLabel="提成计算总开关"
+              value={commissionEnabled ? 'on' : 'off'}
+              onChange={(v: 'on' | 'off') => editable && patch({ commissionEnabled: v === 'on' })}
+              options={[
+                { value: 'on', label: '开启提成计算', disabled: !editable },
+                { value: 'off', label: '暂时关闭（仅统计）', disabled: !editable },
+              ]}
+            />
+          </div>
+        </div>
+      </Card>
+
       {/* 主体两栏布局（左侧配置区 + 右侧实时试算与版本历史） */}
       <div className="grid grid-cols-1 gap-4 @[1060px]:grid-cols-[minmax(0,1fr)_350px] @[1260px]:grid-cols-[minmax(0,1fr)_380px]">
-        <div className="min-w-0 space-y-4">
+        <div className={cn('min-w-0 space-y-4', !commissionEnabled && 'opacity-85')}>
           {/* ① 选择计算场景模式 */}
           <Card className="min-w-0 p-4 @[700px]:p-5">
-            <SectionTitle aside={<span className="text-[12px] text-ink-3">可单选某一种玩法，或启用「组合模式」按优先级自动叠加</span>}>① 选择计算场景模式</SectionTitle>
+            <SectionTitle
+              aside={!commissionEnabled ? <Badge tone="yuzu">暂不生效 · 规则已保留</Badge> : <span className="text-[12px] text-ink-3">可单选某一种玩法，或启用「组合模式」按优先级自动叠加</span>}
+            >
+              ① 选择计算场景模式
+            </SectionTitle>
             <div className="mt-3 grid grid-cols-1 gap-2.5 @[500px]:grid-cols-2 @[760px]:grid-cols-4">
               {MODE_CARDS.map((m) => (
                 <button
@@ -577,7 +596,7 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
             </div>
 
             <div className="mt-4 grid grid-cols-1 gap-3 border-t border-dashed border-line pt-4 @[680px]:grid-cols-3">
-              <Field label="计提金额基数">
+              <Field label="计提 / 统计金额基数">
                 <Segmented
                   size="sm"
                   className="w-full"
@@ -721,7 +740,7 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
             </Card>
           )}
 
-          {/* ③ 项目价格区间 & ④ 出单量阶梯加成（组合模式下并排双列，与预览图 ② 一致） */}
+          {/* ③ 项目价格区间 & ④ 出单量阶梯加成 */}
           {(showPrice || showVolume) && (
             <div className={cn('grid grid-cols-1 gap-4', showPrice && showVolume && '@[780px]:grid-cols-2')}>
               {showPrice && (
@@ -821,7 +840,7 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
         {/* 右侧：单笔实时试算 + 历史数据回测 + 版本历史 */}
         <div className="min-w-0 space-y-4">
           <Card className="min-w-0 p-4 @[700px]:p-5">
-            <SectionTitle aside={<Badge tone={problem ? 'clay' : 'pine'}>{problem ? '规则有待修正' : '自动验证无冲突'}</Badge>}>
+            <SectionTitle aside={<Badge tone={problem ? 'clay' : commissionEnabled ? 'pine' : 'yuzu'}>{problem ? '规则有待修正' : commissionEnabled ? '自动验证无冲突' : '纯统计模式'}</Badge>}>
               <span className="inline-flex items-center gap-1.5">
                 <Sparkles className="size-4 text-yuzu-deep" aria-hidden />
                 单笔规则实时试算
@@ -857,28 +876,49 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
               </div>
             </div>
 
-            {/* 深松绿试算结果卡片（与预览图 ② 一致，浅深主题均保深松绿底 + 柚黄数字） */}
+            {/* 深松绿试算结果卡片 */}
             <div data-surface="rail" className="mt-3 rounded-xl bg-rail p-4 text-paper">
-              <p className="text-[12px] font-semibold text-paper/70">命中规则链路拆解</p>
-              <div className="mt-2.5 flex items-center justify-between gap-2 text-[12.5px]">
-                <span className="text-paper/90">1. 基础提成（{formatRateBp(simResult.baseRateBp)}）</span>
-                <span className="num font-semibold text-paper">{formatYuan(simResult.baseCommission)}</span>
-              </div>
-              <div className="mt-1.5 flex items-center justify-between gap-2 text-[12.5px]">
-                <span className="text-paper/90">
-                  2. {simResult.tierLabel ? `${simResult.tierLabel} 阶梯加成` : '出单量阶梯加成'}（+{formatRateBp(simResult.bonusRateBp)}）
-                </span>
-                <span className="num font-semibold text-paper">{formatYuan(simResult.bonusCommission)}</span>
-              </div>
-              <div className="mt-3 flex items-end justify-between gap-2 border-t border-white/15 pt-3">
-                <div>
-                  <div className="text-[12px] text-paper/75">单笔最终应发提成</div>
-                  <div className="num mt-0.5 text-[12px] font-semibold text-yuzu">
-                    合计比例 {formatRateBp(simResult.effectiveRateBp)}（上限锁 {formatRateBp(rules.maxRateBp)}）
+              {!commissionEnabled ? (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-yuzu">
+                    <PauseCircle className="size-4 shrink-0" aria-hidden />
+                    提成计算总开关已关闭
                   </div>
+                  <p className="text-[12px] leading-relaxed text-paper/80">当前草稿仅统计出单数量与金额，单笔应发提成均为 ¥0.00。</p>
+                  {editable && (
+                    <button
+                      type="button"
+                      onClick={() => patch({ commissionEnabled: true })}
+                      className="tap relative mt-1 inline-flex h-7 items-center rounded-md bg-white/12 px-2.5 text-[12px] font-semibold text-paper transition-colors hover:bg-white/20"
+                    >
+                      临时切回开启以便试算 →
+                    </button>
+                  )}
                 </div>
-                <div className="num text-[24px] leading-none font-bold text-yuzu">{formatYuan(simResult.totalCommission)}</div>
-              </div>
+              ) : (
+                <>
+                  <p className="text-[12px] font-semibold text-paper/70">命中规则链路拆解</p>
+                  <div className="mt-2.5 flex items-center justify-between gap-2 text-[12.5px]">
+                    <span className="text-paper/90">1. 基础提成（{formatRateBp(simResult.baseRateBp)}）</span>
+                    <span className="num font-semibold text-paper">{formatYuan(simResult.baseCommission)}</span>
+                  </div>
+                  <div className="mt-1.5 flex items-center justify-between gap-2 text-[12.5px]">
+                    <span className="text-paper/90">
+                      2. {simResult.tierLabel ? `${simResult.tierLabel} 阶梯加成` : '出单量阶梯加成'}（+{formatRateBp(simResult.bonusRateBp)}）
+                    </span>
+                    <span className="num font-semibold text-paper">{formatYuan(simResult.bonusCommission)}</span>
+                  </div>
+                  <div className="mt-3 flex items-end justify-between gap-2 border-t border-white/15 pt-3">
+                    <div>
+                      <div className="text-[12px] text-paper/75">单笔最终应发提成</div>
+                      <div className="num mt-0.5 text-[12px] font-semibold text-yuzu">
+                        合计比例 {formatRateBp(simResult.effectiveRateBp)}（上限锁 {formatRateBp(rules.maxRateBp)}）
+                      </div>
+                    </div>
+                    <div className="num text-[24px] leading-none font-bold text-yuzu">{formatYuan(simResult.totalCommission)}</div>
+                  </div>
+                </>
+              )}
             </div>
 
             {/* 历史数据回测对比卡片 */}
@@ -929,7 +969,7 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
             <SectionTitle aside={<span className="text-[12px] text-ink-3">共 {settings.history.length} 版</span>}>规则版本历史（只追加留痕）</SectionTitle>
             {editable && (
               <Field label="本次发布变更说明（选填，写入审计）" className="mt-3">
-                <Input className="h-9! text-[13px]" value={note} maxLength={100} onChange={(e) => setNote(e.target.value)} placeholder="例如：启用高阶面护定向提成与分段阶梯" />
+                <Input className="h-9! text-[13px]" value={note} maxLength={100} onChange={(e) => setNote(e.target.value)} placeholder="例如：暂关提成仅统计出单 / 启用面护定向提成" />
               </Field>
             )}
             <div className="mt-3 divide-y divide-line">
@@ -939,11 +979,11 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
                 settings.history.map((v, idx) => (
                   <div key={v.id ?? idx} className="flex items-center justify-between gap-2 py-2.5">
                     <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 text-[13px] font-bold text-ink">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[13px] font-bold text-ink">
                         <span className="truncate">
-                          v{v.id} · {KANGMEI_RULE_MODE_LABELS[v.rules.mode]}
+                          v{v.id} · {v.rules.commissionEnabled === false ? '仅统计（关提成）' : KANGMEI_RULE_MODE_LABELS[v.rules.mode]}
                         </span>
-                        {idx === 0 && <Badge tone="pine">生效中</Badge>}
+                        {idx === 0 && <Badge tone={v.rules.commissionEnabled === false ? 'yuzu' : 'pine'}>生效中</Badge>}
                       </div>
                       <p className="truncate text-[12px] text-ink-3">
                         {v.effectiveAt ? formatDateTime(v.effectiveAt) : '—'} · {v.createdByName || '系统'}
