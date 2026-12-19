@@ -68,7 +68,7 @@ export function useRoomExtras(c: ExtrasCtx) {
 
   /** 零售 / 杂项（输 zx）：香烟、清洁费这类直接挂到房里客人的手牌；能挂哪些分类后台设；手动金额要「手动输入消费金额」权限（照柚子） */
   const goods = async (r: Room) => {
-    if (!c.can('frontdesk.operate')) return no('零售 / 杂项要「前台挂账」权限');
+    if (!c.can('frontdesk.operate') && !c.can('room.session') && !c.can('room.dispatch')) return no('零售 / 杂项要「前台挂账」「房内项目操作」或「房间调度」权限');
     if (r.status !== 'in_use' || !r.guests.length) return no(`${roomName(r)}里没有客人`, '零售 / 杂项挂在房里客人的手牌上');
     const cats = c.board?.goodsCategories ?? [];
     const pool = c.catalogItems.filter((i) => i.active && !i.technicianRequired && cats.includes(i.category));
@@ -112,7 +112,7 @@ export function useRoomExtras(c: ExtrasCtx) {
    * 服务端核对房型）。计费中的房先问付费人那张（排在第一位）；开瓶费勾了「不收服务费」的，结账不算服务费
    */
   const corkage = async (r: Room) => {
-    if (!c.can('frontdesk.operate')) return no('开瓶费要「前台挂账」权限');
+    if (!c.can('frontdesk.operate') && !c.can('room.session') && !c.can('room.dispatch')) return no('开瓶费要「前台挂账」「房内项目操作」或「房间调度」权限');
     if (!r.corkage) return no(`${roomName(r)}的房型不能挂开瓶费`, '店主在后台「房间 → 房型与房价」的收费里勾「能挂开瓶费」');
     if (r.status !== 'in_use' || !r.guests.length) return no(`${roomName(r)}里没有客人`, '开瓶费挂在房里客人的手牌上');
     const pool = c.catalogItems.filter((i) => i.active && !i.technicianRequired && i.category === CORKAGE_CATEGORY);
@@ -149,7 +149,7 @@ export function useRoomExtras(c: ExtrasCtx) {
     if (!target.visitId) return no(`${roomName(r)}里没有客人，没法点单`);
     const outlets: (RoomOrderOutlet | 'restaurant')[] = [
       ...c.outletsAllowed.filter((o) => r.orderOutlets.includes(o)),
-      ...(r.orderOutlets.includes('restaurant') && c.can('dining.order') ? (['restaurant'] as const) : []),
+      ...(r.orderOutlets.includes('restaurant') && c.can('dining.order') && c.can('dining.orderRestaurant') ? (['restaurant'] as const) : []),
     ];
     if (!outlets.length) return no(r.orderOutlets.length ? '你的岗位不能在这间房点单' : `${roomName(r)}没有开点单`, r.orderOutlets.length ? undefined : '店里后台「房态中心房型」可以开');
     if (c.orderPage) return c.goDining(r, true);
@@ -206,7 +206,9 @@ export function useRoomExtras(c: ExtrasCtx) {
    * 要「按实际时间补录纸质单」权限（照柚子 RoomFutianDialogs）
    */
   const backfill = async (r: Room) => {
-    if (!c.can('frontdesk.backfill') || !c.can('technician.dispatch') || !c.can('frontdesk.operate')) return no('补单要「按实际时间补录纸质单」权限', '还要钟房派钟、前台挂账');
+    if (!c.can('room.session') && (!c.can('frontdesk.backfill') || !c.can('technician.dispatch') || !c.can('frontdesk.operate'))) {
+      return no('补单要「房内项目操作」，或同时有「按实际时间补录纸质单」「钟房派钟」「前台挂账」权限');
+    }
     if (!c.seller) return no('出单员的工号没核对上', '稍等一下再试');
     const rules = c.clock?.techRules;
     const tagRaw = await askTag(kit, { title: `补单 · ${roomName(r)}`, prompt: '补的是哪张手牌？（客人要还在店）', placeholder: '手牌号', fallback: r.guests[0]?.tagCode });
