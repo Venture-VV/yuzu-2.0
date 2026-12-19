@@ -39,6 +39,7 @@ ALTER TABLE invoice_requests DROP CONSTRAINT IF EXISTS invoice_requests_provider
 ALTER TABLE invoice_requests DROP CONSTRAINT IF EXISTS invoice_requests_reverse_requested_by_fkey;
 ALTER TABLE invoice_requests
   DROP COLUMN IF EXISTS provider_order_no,
+  DROP COLUMN IF EXISTS provider_request,
   DROP COLUMN IF EXISTS provider_status,
   DROP COLUMN IF EXISTS provider_error,
   DROP COLUMN IF EXISTS provider_next_check_at,

@@ -1,6 +1,6 @@
 -- 通联全电发票（API 方式，店主 2026-12-19「我们也要求开通发票服务，我们采用使用api的方式」、选「印码自助＋前台代开」TL28；
 -- docs/ALLINPAY.md 第 13 节，docs/FINANCE_V8021.md 第 3 节）：
---   · 开票申请 invoice_requests 加「交给通联开」那几列：通联那边的单号（cusorderid，全商户唯一，带随机尾巴）、通联最近一次回的状态、
+--   · 开票申请 invoice_requests 加「交给通联开」那几列：通联那边的单号（cusorderid，全商户唯一，带随机尾巴）、交出去的开票内容（重交照这份原样交）、通联最近一次回的状态、
 --     开失败 / 冲红失败的原因、下次去通联查的时刻、冲红（作废已开的）的原因与经办人——通联开票是异步的：交出去先回「已受理」，
 --     开好、冲红好都要再去查，每分钟任务照「下次去查的时刻」查回；
 --   · requested_via 在当时的约束上加 allinpay_qr：客人扫结账小票上的通联开票码自己开的（抬头是客人在通联页面填的，经办人记系统账号）；
@@ -13,6 +13,7 @@
 
 ALTER TABLE invoice_requests
   ADD COLUMN provider_order_no text,
+  ADD COLUMN provider_request jsonb,
   ADD COLUMN provider_status text,
   ADD COLUMN provider_error text,
   ADD COLUMN provider_next_check_at timestamptz,
@@ -24,7 +25,8 @@ ALTER TABLE invoice_requests ADD CONSTRAINT invoice_requests_reverse_requested_b
 ALTER TABLE invoice_requests ADD CONSTRAINT invoice_requests_provider_chk CHECK (
   (provider_order_no IS NULL OR provider_order_no ~ '^[0-9A-Z]{8,30}$')
   AND (provider_status IS NULL OR provider_status ~ '^[A-Za-z_]{1,40}$')
-  AND (provider_error IS NULL OR char_length(provider_error) BETWEEN 1 AND 200)) NOT VALID;
+  AND (provider_error IS NULL OR char_length(provider_error) BETWEEN 1 AND 200)
+  AND (provider_request IS NULL OR (jsonb_typeof(provider_request) = 'object' AND octet_length(provider_request::text) <= 8000))) NOT VALID;
 -- 冲红只对已开的发票：申请了冲红，原因、经办人、时刻一起有；通联冲红好了记「已作废」时这三列留着（看得出是冲红的）
 ALTER TABLE invoice_requests ADD CONSTRAINT invoice_requests_reverse_chk CHECK (
   (reverse_requested_at IS NULL) = (reverse_reason IS NULL)
@@ -44,6 +46,7 @@ END $$;
 
 COMMENT ON COLUMN invoice_requests.requested_via IS '谁申请的：staff 前台、财务在系统里申请 / qr 客人扫柚子自己的开票码申请（8.3.35 I20）/ allinpay_qr 客人扫结账小票上的通联开票码、在通联页面自己开的（TL28，requested_by 记系统账号）';
 COMMENT ON COLUMN invoice_requests.provider_order_no IS '交给通联开时的单号（cusorderid，YZI + 日期 + 序号 + 随机尾巴，全商户唯一）；开失败重交换一个新号。客人扫通联码开的是那个码的单号（YZQ 开头）';
+COMMENT ON COLUMN invoice_requests.provider_request IS '交给通联开的那一次的开票内容（金额（分）、商品行、抬头、票种、备注；不含单号），真交出去时记下；查不到原样重交时照这份交，不按后来改过的设置重算。等交的是空';
 COMMENT ON COLUMN invoice_requests.provider_status IS '通联最近一次回的状态：ISSUE_ACCEPTED 已受理、ISSUED 已开、REVERSE_ACCEPTED 冲红已受理、REVERSED 已冲红、ISSUE_FAILED / REVERSE_FAILED 失败、none 通联没有这张；queued 等交（结账不满 15 秒）、submitted 交了还不知道通联收没收到';
 COMMENT ON COLUMN invoice_requests.provider_error IS '通联开票失败、冲红失败的原因（通联回的，最多 200 字），财务据此改了重交、驳回或手工开';
 COMMENT ON COLUMN invoice_requests.provider_next_check_at IS '每分钟任务下次去通联查这张的时刻（交了没结果、等开好、等冲红好）；不用再查的是空';
@@ -56,7 +59,7 @@ CREATE OR REPLACE FUNCTION yuzu_invoice_request_guard() RETURNS trigger LANGUAGE
 DECLARE
   handling constant text[] := ARRAY['status', 'invoice_no', 'invoice_date', 'file_id', 'issued_via', 'provider_ref', 'reject_reason',
                                     'void_reason', 'version', 'handled_by', 'handled_at', 'voided_by', 'voided_at',
-                                    'provider_order_no', 'provider_status', 'provider_error', 'provider_next_check_at',
+                                    'provider_order_no', 'provider_request', 'provider_status', 'provider_error', 'provider_next_check_at',
                                     'reverse_reason', 'reverse_requested_by', 'reverse_requested_at'];
 BEGIN
   IF TG_OP = 'DELETE' THEN

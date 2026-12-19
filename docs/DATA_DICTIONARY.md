@@ -7,7 +7,7 @@
 「只追加」的表（账本、流水、审批动作、归档表）有触发器拒绝改删，改错走冲正或作废登记。
 列表里「键」：`PK` 主键；「引用」是外键指向的表。
 
-共 609 张表、7367 列。
+共 609 张表、7368 列。
 
 ## 目录
 
@@ -3862,6 +3862,7 @@ v0.7.15 · 飞书需求 RQ-004 第二段（docs/FLOORPLAN.md）：底图转换�
 | entity_id | bigint |  |  | yuzu_entity() | legal_entities |  |
 | requested_via | text |  |  | 'staff'::text |  | 谁申请的：staff 前台、财务在系统里申请 / qr 客人扫柚子自己的开票码申请（8.3.35 I20）/ allinpay_qr 客人扫结账小票上的通联开票码、在通联页面自己开的（TL28，requested_by 记系统账号） |
 | provider_order_no | text |  | 是 |  |  | 交给通联开时的单号（cusorderid，YZI + 日期 + 序号 + 随机尾巴，全商户唯一）；开失败重交换一个新号。客人扫通联码开的是那个码的单号（YZQ 开头） |
+| provider_request | jsonb |  | 是 |  |  | 交给通联开的那一次的开票内容（金额（分）、商品行、抬头、票种、备注；不含单号），真交出去时记下；查不到原样重交时照这份交，不按后来改过的设置重算。等交的是空 |
 | provider_status | text |  | 是 |  |  | 通联最近一次回的状态：ISSUE_ACCEPTED 已受理、ISSUED 已开、REVERSE_ACCEPTED 冲红已受理、REVERSED 已冲红、ISSUE_FAILED / REVERSE_FAILED 失败、none 通联没有这张；queued 等交（结账不满 15 秒）、submitted 交了还不知道通联收没收到 |
 | provider_error | text |  | 是 |  |  | 通联开票失败、冲红失败的原因（通联回的，最多 200 字），财务据此改了重交、驳回或手工开 |
 | provider_next_check_at | timestamp with time zone |  | 是 |  |  | 每分钟任务下次去通联查这张的时刻（交了没结果、等开好、等冲红好）；不用再查的是空 |

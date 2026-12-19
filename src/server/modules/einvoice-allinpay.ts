@@ -187,6 +187,17 @@ interface Payload {
   special: boolean;
 }
 
+/** 交给通联开的内容（不含单号）：真交出去时记进 provider_request，查不到原样重交时照这份交，不按后来改过的设置重算 */
+type IssueContent = Omit<Parameters<AllinpayInvoiceApi['issue']>[0], 'orderNo'>;
+
+const contentOf = (rules: EinvoiceRules, p: Payload): IssueContent => ({
+  amountCents: p.amountCents,
+  lines: linesFor(rules, p.sourceType, p.amountCents),
+  title: { type: p.titleType === 'company' ? 'ORGANIZATION' : 'INDIVIDUAL', name: p.title, taxNo: p.taxNo, email: p.email, phone: p.phone },
+  special: p.special,
+  remark: rules.remark,
+});
+
 const payloadOf = (r: SubmitRow): Payload => ({
   requestNo: r.requestNo,
   amountCents: Number(r.amountCents),
@@ -243,9 +254,12 @@ export async function submitToAllinpay(
     const at = await sourceCreatedAt(tx, r.sourceType, Number(r.sourceId));
     const sendAt = Math.max(at ? at.getTime() + EINVOICE_SOURCE_FRESH_MS : 0, by.defer ? now.getTime() : 0);
     const queued = !!by.defer || sendAt > now.getTime();
+    // 新的一次交：上一次（开失败的）通联申请单号清掉，查回只按这一次的单号查；真交出去的这就记下交的内容
+    const content = queued ? null : contentOf(active.rules, payloadOf(r));
     await tx`
       UPDATE invoice_requests
-      SET issued_via = 'sending', provider_order_no = ${orderNo}, provider_status = ${queued ? 'queued' : 'submitted'}, provider_error = NULL,
+      SET issued_via = 'sending', provider_order_no = ${orderNo}, provider_ref = NULL, provider_request = ${content ? tx.json(content as never) : null},
+          provider_status = ${queued ? 'queued' : 'submitted'}, provider_error = NULL,
           provider_next_check_at = ${queued ? new Date(sendAt) : new Date(now.getTime() + CHECK_AFTER_SUBMIT_MS)},
           handled_by = ${staffId}, handled_at = ${now}, version = version + 1
       WHERE id = ${id}`;
@@ -257,25 +271,25 @@ export async function submitToAllinpay(
       detail: { op: 'allinpay_submit', requestNo: r.requestNo, orderNo, queued },
       ip: by.ip,
     });
-    return { queued, orderNo, staffId, payload: payloadOf(r) };
+    return { orderNo, staffId, requestNo: r.requestNo, content };
   });
-  if (plan.queued) return 'queued';
-  return sendIssue(deps, active, id, plan.orderNo, plan.payload, plan.staffId, now);
+  if (!plan.content) return 'queued';
+  return sendIssue(deps, active.api, id, plan.orderNo, plan.requestNo, plan.content, plan.staffId, now);
 }
 
 /** 把一张「交了」的申请发给通联（事务外）；结果按单号写回，中间被人改过的不写 */
 async function sendIssue(
   deps: Deps,
-  active: { api: AllinpayInvoiceApi; rules: EinvoiceRules },
+  api: AllinpayInvoiceApi,
   id: number,
   orderNo: string,
-  p: Payload,
+  requestNo: string,
+  content: IssueContent,
   staffId: number | null,
   now: Date,
   /** 不知道结果时记成什么：第一次交是 submitted；5 分钟查不到原样再交的那一次是 resent（只再交这一次，之后只查） */
   unknownStatus: 'submitted' | 'resent' = 'submitted',
 ): Promise<'sent' | 'refused' | 'unknown'> {
-  const { api, rules } = active;
   const stillOurs = (db: Db) => db`id = ${id} AND status = 'requested' AND issued_via = 'sending' AND provider_order_no = ${orderNo}`;
   try {
     const { applyId } = await withCallLog(
@@ -288,17 +302,9 @@ async function sendIssue(
         refType: 'invoice_request',
         refId: id,
         staffId,
-        request: { requestNo: p.requestNo, orderNo, amountCents: p.amountCents, special: p.special, titleType: p.titleType },
+        request: { requestNo, orderNo, amountCents: content.amountCents, special: content.special, titleType: content.title.type === 'ORGANIZATION' ? 'company' : 'personal' },
       },
-      () =>
-        api.issue({
-          orderNo,
-          amountCents: p.amountCents,
-          lines: linesFor(rules, p.sourceType, p.amountCents),
-          title: { type: p.titleType === 'company' ? 'ORGANIZATION' : 'INDIVIDUAL', name: p.title, taxNo: p.taxNo, email: p.email, phone: p.phone },
-          special: p.special,
-          remark: rules.remark,
-        }),
+      () => api.issue({ orderNo, ...content }),
       (r) => ({ applyId: r.applyId }),
     );
     await deps.sql`
@@ -501,10 +507,13 @@ async function checkSending(deps: Deps, api: AllinpayInvoiceApi, r: DueRow, now:
           WHERE id = ${r.id}`;
         return null;
       }
-      await tx`UPDATE invoice_requests SET provider_status = 'submitted', provider_next_check_at = ${new Date(now.getTime() + CHECK_AFTER_SUBMIT_MS)} WHERE id = ${r.id}`;
-      return payloadOf(cur);
+      const content = contentOf(active.rules, payloadOf(cur));
+      await tx`
+        UPDATE invoice_requests SET provider_status = 'submitted', provider_request = ${tx.json(content as never)}, provider_next_check_at = ${new Date(now.getTime() + CHECK_AFTER_SUBMIT_MS)}
+        WHERE id = ${r.id}`;
+      return { requestNo: cur.requestNo, content };
     });
-    if (p) await sendIssue(deps, active, r.id, orderNo, p, null, now);
+    if (p) await sendIssue(deps, active.api, r.id, orderNo, p.requestNo, p.content, null, now);
     return;
   }
   const s = await api.status(r.providerRef ? { applyId: r.providerRef } : { orderNo });
@@ -538,12 +547,13 @@ async function checkSending(deps: Deps, api: AllinpayInvoiceApi, r: DueRow, now:
       return;
     }
     if (r.providerStatus === 'submitted' && elapsed >= EINVOICE_RESEND_AFTER_MS) {
-      // 当时的请求没到通联：按原单号原样再交一次（通联按单号只开一张；只再交这一次，之后记 resent 只查不交）
+      // 当时的请求没到通联：按原单号、照当时记下的内容原样再交一次（通联按单号只开一张；设置后来改了也不重算；只再交这一次，之后记 resent 只查不交）
       const active = await einvoiceActive(deps, deps.sql);
-      const [cur] = await deps.sql<SubmitRow[]>`SELECT ${SUBMIT_COLUMNS(deps.sql)} FROM invoice_requests WHERE ${stillOurs(deps.sql)}`;
-      if (active && cur) {
+      const [cur] = await deps.sql<{ requestNo: string; providerRequest: IssueContent | null }[]>`
+        SELECT request_no, provider_request FROM invoice_requests WHERE ${stillOurs(deps.sql)}`;
+      if (active && cur?.providerRequest) {
         await deps.sql`UPDATE invoice_requests SET provider_next_check_at = ${new Date(now.getTime() + CHECK_AFTER_SUBMIT_MS)} WHERE ${stillOurs(deps.sql)}`;
-        await sendIssue(deps, active, r.id, orderNo, payloadOf(cur), null, now, 'resent');
+        await sendIssue(deps, active.api, r.id, orderNo, cur.requestNo, cur.providerRequest, null, now, 'resent');
         return;
       }
     }
@@ -658,6 +668,9 @@ async function sweepRequests(deps: Deps, api: AllinpayInvoiceApi, now: Date): Pr
 // ───────────────────────── 小票上的码（印码自助） ─────────────────────────
 
 /** 下次去查一个码：越久查得越少（打出去 1 小时内大约 10 分钟一次，最多一天一次，TL33） */
+/** 码在通联那边还没开出发票、也没在开的状态（满 31 天的码查到这几种才不再查） */
+const QR_NOTHING_ISSUED = new Set(['scan', 'none', 'ISSUE_FAILED']);
+
 export function qrNextCheck(createdAt: Date, now: Date): Date {
   const age = Math.max(0, now.getTime() - createdAt.getTime());
   return new Date(now.getTime() + Math.min(DAY, Math.max(10 * MIN, Math.round(age / 6))));
@@ -815,10 +828,6 @@ async function attachQr(deps: Deps, qr: QrRow, d: InvoiceDetail, now: Date): Pro
 }
 
 async function checkQr(deps: Deps, api: AllinpayInvoiceApi, qr: QrRow, now: Date): Promise<void> {
-  if (qr.state === 'open' && now.getTime() - new Date(qr.createdAt).getTime() > EINVOICE_QR_EXPIRE_MS) {
-    await deps.sql`UPDATE einvoice_qr_codes SET state = 'expired', next_check_at = NULL, updated_at = now() WHERE id = ${qr.id} AND state = 'open'`;
-    return;
-  }
   const s = await api.status({ applyId: qr.applyId });
   if (s.status === 'ISSUED' || s.status === 'REVERSED') {
     const d = await api.detail({ applyId: qr.applyId });
@@ -840,6 +849,13 @@ async function checkQr(deps: Deps, api: AllinpayInvoiceApi, qr: QrRow, now: Date
   if (qr.state === 'issued') {
     // 重复开票的还挂着：过一会儿再看（财务冲红了前台那张以后记进来）
     await deps.sql`UPDATE einvoice_qr_codes SET next_check_at = ${new Date(now.getTime() + 30 * MIN)}, checked_at = now() WHERE id = ${qr.id}`;
+    return;
+  }
+  // 满 31 天：先查过这一次、通联那边没开也没在开的才不再查（快到期时客人刚开的、过期那几天门店系统停着的，都在上面记进来）
+  if (QR_NOTHING_ISSUED.has(s.status) && now.getTime() - new Date(qr.createdAt).getTime() > EINVOICE_QR_EXPIRE_MS) {
+    await deps.sql`
+      UPDATE einvoice_qr_codes SET state = 'expired', provider_status = ${s.status}, next_check_at = NULL, checked_at = now(), updated_at = now()
+      WHERE id = ${qr.id} AND state = 'open'`;
     return;
   }
   const next = s.status === 'ISSUE_ACCEPTED' ? new Date(now.getTime() + MIN) : qrNextCheck(new Date(qr.createdAt), now);

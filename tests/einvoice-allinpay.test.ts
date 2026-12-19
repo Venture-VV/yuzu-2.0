@@ -14,6 +14,7 @@ import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
 const H = 3_600_000;
 const MIN = 60_000;
+const DAY = 24 * H;
 let ctx: TestContext;
 let fake: AllinpayInvoiceFake;
 let clerk: Actor;
@@ -197,6 +198,36 @@ test('通联全电发票', async ({ step }) => {
     expect(v.allinpay.error).toContain('纳税人识别号');
   });
 
+  await step('开失败以后重交：上一次的通联申请单号清掉，查回只按这一次的单号查（Codex #881 P1）', async () => {
+    fresh();
+    const done = await pay();
+    fake.issueScript.push('fail-later');
+    const req = await ask(done.id, 1_100);
+    await sweepAt(20_000);
+    fake.settle();
+    await sweepAt(MIN + 1_000);
+    const failed = await view(req.id);
+    expect(failed).toMatchObject({ status: 'requested', issuedVia: null, allinpay: { status: 'ISSUE_FAILED' } });
+    const [old] = await ctx.sql<{ providerRef: string | null }[]>`SELECT provider_ref FROM invoice_requests WHERE id = ${req.id}`;
+    expect(old!.providerRef).toBeTruthy();
+    // 重交：通联受理了，回包却没回来
+    fake.issueScript.push('lost-done');
+    const again = await api(ctx.app, payer, 'POST', `/api/erp/sales-invoices/${req.id}/provider`, { version: failed.version });
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    const newNo = again.body.allinpay.orderNo as string;
+    const [cleared] = await ctx.sql<{ providerRef: string | null }[]>`SELECT provider_ref FROM invoice_requests WHERE id = ${req.id}`;
+    expect(cleared!.providerRef).toBeNull();
+    await sweepAt(20_000);
+    expect(issueCalls(newNo)).toHaveLength(1);
+    // 按新单号查到「已受理」，不会拿上一次的开失败把这次也放掉
+    await sweepAt(90_000);
+    expect(await view(req.id)).toMatchObject({ status: 'requested', issuedVia: 'sending', allinpay: { orderNo: newNo, status: 'ISSUE_ACCEPTED' } });
+    fake.settle(fake.invoice(newNo)!.applyId);
+    await sweepAt(MIN + 1_000);
+    expect(await view(req.id)).toMatchObject({ status: 'issued', allinpay: { orderNo: newNo } });
+    expect(fake.all().filter((i) => i.kind === 'issue' && i.status === 'ISSUED' && i.orderNo === newNo)).toHaveLength(1);
+  });
+
   await step('交了不知道结果（回包没回来）：按单号查回，只开一张', async () => {
     fresh();
     const done = await pay();
@@ -249,6 +280,31 @@ test('通联全电发票', async ({ step }) => {
     expect(gave.allinpay.error).toContain('30 分钟');
     expect((await api(ctx.app, payer, 'GET', '/api/erp/sales-invoices?status=failed')).body.rows.map((r: { id: number }) => r.id)).toContain(rb.id);
     fake.issueScript.length = 0;
+  });
+
+  await step('原样重交：查不到再交的那一次照当时交的内容，中途改了开票设置也不变（Codex #881 P1）', async () => {
+    fresh();
+    const before = (await api(ctx.app, payer, 'GET', '/api/erp/einvoice/settings')).body.rules;
+    const done = await pay();
+    fake.issueScript.push('lost', 'ok');
+    const req = await ask(done.id, 2_200);
+    await sweepAt(20_000);
+    expect(issueCalls(req.allinpay!.orderNo)).toHaveLength(1);
+    // 会计中途改了开票内容
+    const changed = await api(ctx.app, ctx.owner, 'PUT', '/api/erp/einvoice/settings', { service: { ...serviceItem, goodsName: '沐浴服务' }, remark: '改过的备注' });
+    expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+    await sweepAt(EINVOICE_RESEND_AFTER_MS);
+    const calls = issueCalls(req.allinpay!.orderNo);
+    expect(calls).toHaveLength(2);
+    const business = (f: Record<string, string>) => ({ amt: f.amt, prodcode: f.prodcode, title: f.title, fapiaobilltype: f.fapiaobilltype, remark: f.remark });
+    expect(business(calls[1]!.fields)).toEqual(business(calls[0]!.fields));
+    expect(calls[1]!.fields.prodcode).not.toContain('沐浴服务');
+    // 下一张按新设置交
+    const other = await pay();
+    const r2 = await ask(other.id, 1_200);
+    await sweepAt(20_000);
+    expect(issueCalls(r2.allinpay!.orderNo)[0]!.fields.prodcode).toContain('沐浴服务');
+    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/erp/einvoice/settings', { service: before.service, remark: before.remark })).status).toBe(200);
   });
 
   await step('等交的时候结账单反结账：不交，写原因', async () => {
@@ -348,6 +404,26 @@ test('通联全电发票', async ({ step }) => {
     const p3 = (await api(ctx.app, ctx.clerk, 'GET', `/api/print/checkouts/${done.id}`)).body;
     expect(p3.invoiceQr).toBeNull();
     expect(fake.violations).toEqual([]);
+  });
+
+  await step('码快到期时客人开了：满 31 天先查最后一次再停，开好的照样记进来；没开的才记过期（Codex #881 P1）', async () => {
+    fresh();
+    const a = await pay();
+    const b = await pay();
+    for (const c of [a, b]) expect((await api(ctx.app, ctx.clerk, 'GET', `/api/print/checkouts/${c.id}`)).body.invoiceQr).toMatchObject({ provider: 'allinpay' });
+    const codes = fake.calls.filter((c) => c.path === '/tlinvoice/generateInvoiceQR').map((c) => fake.invoice(c.fields.cusorderid!)!);
+    expect(codes).toHaveLength(2);
+    // 30 天以后：查得越来越少，下一次在一天以后（过了 31 天）
+    await sweepAt(30 * DAY);
+    fake.customerScan(codes[0]!.applyId, { type: 'INDIVIDUAL', name: '王先生', email: 'wang@example.com' });
+    await sweepAt(1.5 * DAY);
+    const rows = await ctx.sql<{ providerRef: string; state: string; invoiceRequestId: number | null }[]>`
+      SELECT provider_ref, state, invoice_request_id FROM einvoice_qr_codes WHERE provider_ref IN ${ctx.sql(codes.map((c) => c.applyId))}`;
+    const of = (applyId: string) => rows.find((r) => r.providerRef === applyId)!;
+    expect(of(codes[0]!.applyId)).toMatchObject({ state: 'issued' });
+    expect(of(codes[0]!.applyId).invoiceRequestId).not.toBeNull();
+    expect(of(codes[1]!.applyId)).toMatchObject({ state: 'expired', invoiceRequestId: null });
+    expect(fake.calls.some((c) => c.path === '/tlinvoice/getRecordStatus' && c.fields.applyid === codes[1]!.applyId)).toBe(true);
   });
 
   await step('客人扫了码、前台又登记：前台登记不等通联；交之前先查码，客人开好了的那张前台登记自动驳回，不开第二张', async () => {
