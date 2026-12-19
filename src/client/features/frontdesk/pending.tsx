@@ -271,16 +271,28 @@ export function roomWaitRequest(op: {
   url: unknown;
   body: unknown;
   visitId: unknown;
-}): { url: string; body: { clientKey: string; visitId: number; itemId: number; tier: PriceTier | null } } | null {
+}): { url: string; body: { clientKey: string; visitId: number; itemId: number; tier: PriceTier | null; targetCategoryId?: number | null; vip?: boolean } } | null {
   const b = op.body;
   if (op.url !== ROOM_WAIT_URL || typeof op.key !== 'string' || !UUID_RE.test(op.key) || !b || typeof b !== 'object' || Array.isArray(b)) return null;
   const r = b as Record<string, unknown>;
-  if (Object.keys(r).some((k) => !['clientKey', 'visitId', 'itemId', 'tier'].includes(k))) return null;
+  if (Object.keys(r).some((k) => !['clientKey', 'visitId', 'itemId', 'tier', 'targetCategoryId', 'vip'].includes(k))) return null;
   const isId = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
   if (r.clientKey !== op.key || !isId(r.visitId) || r.visitId !== op.visitId || !isId(r.itemId)) return null;
   const tier = r.tier ?? null;
   if (tier !== null && !(PRICE_TIERS as readonly unknown[]).includes(tier)) return null;
-  return { url: ROOM_WAIT_URL, body: { clientKey: op.key, visitId: r.visitId, itemId: r.itemId, tier: tier as PriceTier | null } };
+  if ('targetCategoryId' in r && r.targetCategoryId !== null && r.targetCategoryId !== undefined && !isId(r.targetCategoryId)) return null;
+  if ('vip' in r && r.vip !== undefined && typeof r.vip !== 'boolean') return null;
+  return {
+    url: ROOM_WAIT_URL,
+    body: {
+      clientKey: op.key,
+      visitId: r.visitId,
+      itemId: r.itemId,
+      tier: tier as PriceTier | null,
+      ...('targetCategoryId' in r && r.targetCategoryId !== undefined ? { targetCategoryId: r.targetCategoryId as number | null } : {}),
+      ...('vip' in r && r.vip !== undefined ? { vip: r.vip as boolean } : {}),
+    },
+  };
 }
 
 /** 真正发出去的请求：排队等房按固定的样子重新拼（对不上的不发），其余照记录 */

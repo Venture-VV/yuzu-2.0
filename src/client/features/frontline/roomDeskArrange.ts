@@ -245,10 +245,9 @@ export function useArrange(c: ArrangeCtx) {
   const clearWaitError = waitOp.clearError;
   useEffect(() => clearWaitError(), [visitNow, clearWaitError]);
   const waitPendingHint = (tag: string) => no(`手牌 ${tag} 上一笔排队等房结果待确认`, '先在下面查回结果、按原内容重新提交或确认作废，再接着安排（原来那一笔可能已经排上了）');
-  /** 没有能做这个项目的空房：问要不要排队等房（1206-05）；排进去以后房间空出来按排队先后留给这位客人，页面上方提醒 */
+  /** 没有能做这个项目的空房：问要不要排队等房（1206-05 + 迁移 1027）；排进去以后房间空出来按 VIP 2:1 与排队先后留给这位客人，页面上方提醒 */
   const offerWait = async (cur: Order, it: ServiceItem | null) => {
     if (!it) return no('现在没有空着的技师房、床位', '先等房间清出来，或先选项目再排队等房');
-    if (solo) return no(`没有能做「${it.name}」的空房`, '先等房间清出来；排队等房请钟房或前台排');
     if (waitOp.pending) return waitPendingHint(cur.guest.tagCode);
     const waits = c.board?.waits ?? [];
     const mine = waits.find((w) => w.visitId === cur.guest.visitId);
@@ -257,14 +256,14 @@ export function useArrange(c: ArrangeCtx) {
       title: `没有能做「${it.name}」的空房`,
       prompt: `回车排队等房（现在排第 ${waits.length + 1} 位）；Esc 不排`,
       confirmDigit: true,
-      options: [{ label: '排队等房', sub: '房间空出来按排队先后留给这位客人，页面上方提醒你去安排；技师照旧到时候派', value: 'wait' }],
+      options: [{ label: '排队等房', sub: '房间空出来按优先规则自动留给这位客人，页面上方提醒你去安排；技师照旧到时候派', value: 'wait' }],
     });
     if (v !== 'wait') return;
     const board = await waitOp.submit((key) => ({
       url: ROOM_WAIT_URL,
-      body: { clientKey: key, visitId: cur.guest.visitId, itemId: it.id, tier: cur.tier },
+      body: { clientKey: key, visitId: cur.guest.visitId, itemId: it.id, tier: cur.tier, ...(cur.vip ? { vip: true } : {}) },
       tagCodes: [cur.guest.tagCode],
-      summary: `排队等房 · ${it.name}`,
+      summary: `排队等房 · ${it.name}${cur.vip ? '（VIP）' : ''}`,
       amount: null,
     }));
     // 没排上（明确拒绝）、结果待确认的都在下单框里（waitOp 的状态与待确认面板），这里不再说
@@ -689,13 +688,9 @@ export function useArrange(c: ArrangeCtx) {
   /** F11 加入 / 退出 VIP 队列（房态优化需求 6）：后台关了 VIP 队列的不给勾 */
   const turnVip = () => {
     if (!order) return;
-    if (solo) return no('VIP 队列在钟房开单时加', '这一单照「项目安排」出');
     if (c.board?.vipQueue && !c.board.vipQueue.enabled) return no('店里没开 VIP 队列', '后台「房态中心规则」里开');
     setOrder({ ...order, vip: !order.vip });
-    no(
-      order.vip ? '退出 VIP 队列' : '加入 VIP 队列',
-      order.vip ? '按普通客人排' : `没技师先开房候排时排在普通客人前面${c.board?.vipQueue?.byGrade ? '，同是 VIP 按会员等级高的先' : ''}；也能点钟（F2 敲工号）`,
-    );
+    no(order.vip ? '退出 VIP 队列' : '加入 VIP 队列', order.vip ? '按普通客人排' : '进入优先服务队列：开房候排与排队等房按 2:1 规则优先安排（与优先保护客人按原登记时间排序）');
   };
   /** F6 开始时间（8.3.23，照柚子旧版登记框）：稍后上钟 / 现在开始 / 已经开始了（几分钟前）；到房核对开着、候排的一律稍后上钟 */
   const pickStart = async () => {
@@ -818,6 +813,7 @@ export function useArrange(c: ArrangeCtx) {
               join: order.join,
               autoRoom: order.autoRoom,
               overrideRoomFit: order.overrideRoomFit && !order.autoRoom,
+              ...(order.vip ? { vip: true } : {}),
               sellerNo: order.seller?.no ?? '',
               note: order.note,
               start: start === 'now' ? 'now' : 'later',
@@ -946,7 +942,7 @@ export function useArrange(c: ArrangeCtx) {
       return void pickRoom(order);
     }
     if (key === 'F11') return turnVip();
-    no('正在安排项目', `F2 选技师 / 改点钟，F3 开单员（选填），F4 档次，F5 过夜，F6 开始时间，F7 备注，F8 自动排房，${solo ? '' : 'F11 VIP 队列，'}Enter 确认，Esc 上一步`);
+    no('正在安排项目', 'F2 选技师 / 改点钟，F3 开单员（选填），F4 档次，F5 过夜，F6 开始时间，F7 备注，F8 自动排房，F11 VIP 队列，Enter 确认，Esc 上一步');
   };
 
   const need = missing ? ORDER_STEP_LABELS[missing] : null;
@@ -1002,7 +998,7 @@ export function useArrange(c: ArrangeCtx) {
           pick: () => openPick('room'),
         },
         // 房态优化需求 6：VIP 队列，默认不加；店主 2026-12-12 改成滑动开关（点一下或 F11 切换）
-        ...(c.board?.vipQueue?.enabled !== false && !solo
+        ...(c.board?.vipQueue?.enabled !== false
           ? [
               {
                 k: 'VIP',

@@ -49,6 +49,7 @@ const IssueDeskPage = lazyPage(() => import('./features/frontline/IssueDeskPage'
 // 前端线第二波（docs/FRONTLINE.md 第 8 节）：钟房、房态整页换新（8.3.23 换到原地址，旧版删了）
 const ClockDeskPage = lazyPage(() => import('./features/frontline/ClockDeskPage').then((m) => m.ClockDeskPage));
 const RoomDeskPage = lazyPage(() => import('./features/frontline/RoomDeskPage').then((m) => m.RoomDeskPage));
+const RoomWaitsPage = lazyPage(() => import('./features/frontline/RoomWaitsPage').then((m) => m.RoomWaitsPage));
 const RoomArrangePage = lazyPage(() => import('./features/frontline/RoomArrangePage').then((m) => m.RoomArrangePage));
 const RoomRecordsPage = lazyPage(() => import('./features/frontline/RoomRecordsPage').then((m) => m.RoomRecordsPage));
 // 前端线第三波第 1 组：休闲娱乐、沽清整页换新，先放 /crm/new/*
@@ -671,6 +672,8 @@ const router = createBrowserRouter([
       // 前端线第二波：钟房、房态的新版（两页一起换；8.3.23 换到原地址、旧版删了，QM9、QM10）
       ...replacedRoutes('clockroom', <ClockDeskPage />),
       ...replacedRoutes('rooms', <RoomDeskPage />),
+      // 康美养生二级页面：排队等房（店主 2026-12-19，迁移 1027；不另建侧栏模块，从「康美养生」页头进入）
+      { path: 'room-center/waits', element: <RoomWaitsPage /> },
       // CRM 房态流程优化 P04 需求 12「项目安排」：几位客人一张表、一次出单（与房态中心同级，docs/CRM_ROOM_FLOW.md 第 10 节）
       { path: 'room-arrange', element: <RoomArrangePage /> },
       // 房态优化需求 9（店主 2026-12-11）：排房、下单、提醒、清扫记录的查询与导出（从房态页 jl 进来）

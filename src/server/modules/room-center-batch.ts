@@ -48,6 +48,8 @@ const BatchRow = z.object({
   autoRoom: z.boolean().optional(),
   /** 特殊情况：康美部员工手动二次确认后硬性安排到不支持房型（客房除外，自动排房禁用）。不带时与以前的请求一样（摘要不变） */
   overrideRoomFit: z.boolean().optional(),
+  /** 康美养生 VIP 优先服务（迁移 1027）：候排加入 VIP 队列。不带时与以前的请求一样（摘要不变） */
+  vip: z.boolean().optional(),
   /** 店主 2026-12-14：这一位自己的开单员工号，空着照这一批最下面的那一个（batch.sellerNo）；不带时与以前的请求一样（摘要不变） */
   sellerNo: z.string('开单员的工号不正确').trim().max(MAX_SELLER_NO, `工号最多 ${MAX_SELLER_NO} 位`).optional(),
   note: z.string().trim().max(MAX_ROOM_NOTE, `备注最多 ${MAX_ROOM_NOTE} 字`).default(''),
