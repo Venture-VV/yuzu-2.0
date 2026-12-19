@@ -9,7 +9,7 @@ import type { TechnicianRules } from '../src/shared/technicians';
 import type { ServiceItem } from '../src/shared/types';
 import { blankRow, filterRoomPicks, itemByText, itemGroups, NO_ROOM_FILTER, planArrange, roomByText, roomFacets, roomPicks, type ArrangeEnv } from '../src/client/features/frontline/roomArrangeModel';
 import { capacityText, doneTechNos, lastEndedAt, occupancyText, showsHeadcount, techStatusOf } from '../src/client/features/frontline/roomDeskCrm';
-import { hotelBlocks, orderVoidTitle } from '../src/client/features/frontline/roomDeskModel';
+import { hotelBlocks, orderVoidTitle, ROOM_COMMANDS, TECH_ONLY_KEYS } from '../src/client/features/frontline/roomDeskModel';
 import { ALL_TABS, filtersFromUrl, groupTabs, resolveTab, tabElsewhere, tabKeys } from '../src/client/features/frontline/roomDeskMerge';
 import { categoryDepartmentOf, DEFAULT_ROOM_CENTER_RULES, departmentOfModule, roomDepartmentOf } from '../src/shared/room-center-rules';
 
@@ -74,8 +74,11 @@ describe('客房暂时不安排项目（店主 2026-12-12）', () => {
     const hotel = { kind: 'hotel' } as Room;
     const spa = { kind: 'service' } as Room;
     for (const key of ['F6', 'F10', 'F11', 'ft', 'ch', 'xf', 'dy', 'dd', 'dj', 'cd', 'zx', 'ls', 'cx']) expect(hotelBlocks(hotel, key), key).toBe(false);
-    for (const key of ['F2', 'F3', 'F4', 'hx', 'F5', 'F7', 'F8', 'F9', 'tx', 'tc', 'qs', 'bd', 'cf', 'dt']) expect(hotelBlocks(hotel, key), key).toBe(true);
+    for (const key of ['F2', 'F3', 'F4', 'hx', 'F5', 'F7', 'F8', 'F9', 'tx', 'qs', 'bd', 'cf', 'dt']) expect(hotelBlocks(hotel, key), key).toBe(true);
     for (const key of ['F2', 'F3', 'F8', 'bd']) expect(hotelBlocks(spa, key)).toBe(false);
+    // 提成人 / 扩钟人已于 2026-12-19 下线，不再注册命令或技师键
+    for (const cmd of ['tc', '提成', '提成人', '扩钟人']) expect(ROOM_COMMANDS[cmd]).toBeUndefined();
+    expect(TECH_ONLY_KEYS.has('tc')).toBe(false);
   });
 });
 

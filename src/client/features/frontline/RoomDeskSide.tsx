@@ -13,7 +13,7 @@ import type { BoardTechnician } from '@shared/clockroom';
 import type { ImageRef } from '@shared/requests';
 import { ROOM_STATUS_LABELS, asksOvernight, elapsedText, type RoomCard as Room, type RoomCenterBoard, type RoomGuestView, type RoomTagAlert } from '@shared/room-center';
 import { CALL_TYPE_LABELS } from '@shared/technicians';
-import { CLEAN_MODE_LABELS, CREDIT_KIND_LABELS, creditText, vipText } from '@shared/room-center-1211';
+import { CLEAN_MODE_LABELS, vipText } from '@shared/room-center-1211';
 import { cn, formatDateTime, formatTime } from '../../lib/utils';
 import { keyed } from '../../lib/keysMode';
 import { Money } from '../../components/Money';
@@ -340,12 +340,6 @@ export function RoomDetailBox({
                 </span>
               )}
             </span>
-            {/* 房态优化需求 3：提成人、扩钟人（输 tc 填、改，改的留痕） */}
-            {!!g.credits?.length && (
-              <span className="mt-0.5 block text-[12.5px]" data-testid={`room-detail-credits-${g.tagCode}`}>
-                {g.credits.map((c) => `${CREDIT_KIND_LABELS[c.kind]} ${creditText(c)}${c.changes ? `（改过 ${c.changes} 次）` : ''}`).join(' · ')}
-              </span>
-            )}
             <GuestNoteStrip visitId={g.visitId} className="mt-1" />
             {g.overnight && g.registrationId !== null && (
               <NightSlipLine photos={g.overnightPhotos} onAdd={onNightSlip ? (photo) => onNightSlip(g, photo) : undefined} testId={`room-detail-slip-${g.tagCode}`} />

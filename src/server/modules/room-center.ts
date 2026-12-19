@@ -53,7 +53,7 @@ import {
   type RoomStartMode,
   type RoomStatus,
 } from '@shared/room-center';
-import { dutyOfStatus, type RoomCreditView } from '@shared/room-center-1211';
+import { dutyOfStatus } from '@shared/room-center-1211';
 import type { RoomBoardStatus } from '@shared/rooms';
 import { MAX_BUSINESS_TYPE, ROOM_BUSINESS_TYPE, SPACE_BATCH_PREFIX_RE, SPACE_BUSINESS_TYPES } from '@shared/spaces';
 import { durationText } from '@shared/usages';
@@ -68,7 +68,6 @@ import { monthDayTime, readBookings } from './bookings';
 import { openCleanTasks, registerCleanRoutes } from './room-clean';
 import { findGuestPendingBookings } from './room-center-bookings';
 import { itemCategoryOptions } from './item-room-groups';
-import { loadCredits, registerCreditRoutes } from './room-credits';
 import { loadOpenReminders, registerReminderRoutes } from './room-reminders';
 import { businessDate, FRONTDESK_OP_PERMISSIONS, setTxTimeouts } from './frontdesk/common';
 import { memberGradeBadges } from './membership';
@@ -553,8 +552,7 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
   // 过夜的留夜确认单照片（FT-03）：挂在登记单上的附件
   const regIds = [...facts.values()].flatMap((f) => f.guests.flatMap((g) => (g.registration ? [Number(g.registration.id)] : [])));
   const photos = await overnightPhotos(db, regIds);
-  // 房态功能优化（店主 2026-12-11）：提成人 / 扩钟人（需求 3）、待清房上谁在扫（需求 7）
-  const credits = showGuests ? await loadCredits(db, regIds) : new Map<number, RoomCreditView[]>();
+  // 房态功能优化（店主 2026-12-11）：待清房上谁在扫（需求 7）
   const cleanTasks = await openCleanTasks(db);
   // 排队的钟（8.3.57 FL3，房2）
   const queuedOf = await queuedClocksOf(
@@ -617,7 +615,6 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
       queued: queuedOf.get(Number(g.visit.id)) ?? [],
       vip: g.registration?.vip ?? false,
       vipLevel: g.registration?.vip ? Number(g.registration.vipLevel) : 0,
-      credits: g.registration ? (credits.get(Number(g.registration.id)) ?? []) : [],
     };
   };
 
@@ -1307,9 +1304,8 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
   // 8.3.57 FL3（房2）排队的钟：排进去、退掉、现在就派
   registerQueueRoutes(app, deps, { post, roomAction, board, space });
   registerRoomWaitRoutes(app, deps, { post, board });
-  // 房态功能优化（店主 2026-12-11）：客人提醒（需求 2）、提成人 / 扩钟人（需求 3）、待清指排（需求 7）；记录查询（需求 9）在 app.ts 里挂（room-records.ts 引这个文件的 eventText）
+  // 房态功能优化（店主 2026-12-11）：客人提醒（需求 2）、待清指排（需求 7）；提成人 / 扩钟人（需求 3）已于 2026-12-19 下线；记录查询（需求 9）在 app.ts 里挂（room-records.ts 引这个文件的 eventText）
   registerReminderRoutes(app, deps, { board, space });
-  registerCreditRoutes(app, deps, { board, space });
   registerCleanRoutes(app, deps, { board, space });
   registerRoomFeeRoutes(app, deps, { board, space }); // 第 3 批 3b：开始计费、撤销计费
   registerBlockRoutes(app, deps, { housekeep, board, space }); // 店主 2026-12-18：占用、取消占用

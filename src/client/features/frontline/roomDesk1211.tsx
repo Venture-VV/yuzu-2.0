@@ -1,7 +1,6 @@
 /**
  * 房态页 2026-12-11 房态优化加的几样（docs/CRM_ROOM_FLOW.md 第 32–36 节），照这一页的做法：输两个字母、右下就地问一句、不弹窗——
  *   tx 提醒（需求 2）：给房里一位客人设叫醒等提醒，几点、写什么；到点推送给服务员 / 钟房，上面一条「客人提醒」里点完成或取消；
- *   tc 提成人 / 扩钟人（需求 3）：这一单记给谁，改的要写原因、留痕；
  *   xf 消费明细（需求 4、5）：查这张手牌的每一项，赠送 / 打折 / 改价 / 退项 / 拆项 / 转项（RoomDeskBill.tsx）；dy 打消费单（补打）；
  *   qs 指派（需求 7；店主 2026-12-14 改成派给查房员，第 49 节；同一天第二次分成清房员、查房员两套，第 50 节）：
  *      待清的房间派给今天的一位清房员、待查的派给今天的一位查房员（选人时看得到每位今天清 / 查了几间、几床）；
@@ -14,10 +13,8 @@ import { useState } from 'react';
 import { BellRing, Brush } from 'lucide-react';
 import type { RoomCard as Room, RoomCenterBoard, RoomGuestView } from '@shared/room-center';
 import {
-  CREDIT_KIND_LABELS,
   DEFAULT_REMINDER_CONTENT,
   MAX_REMINDER_CONTENT,
-  creditText,
   CLEAN_DUTY_DONE,
   CLEAN_DUTY_STAFF,
   CLEAN_DUTY_STATUS,
@@ -27,7 +24,6 @@ import {
   inspectorLoadText,
   type CleanDuty,
   type InspectorBoard,
-  type CreditKind,
   type RoomReminderView,
 } from '@shared/room-center-1211';
 import type { Permission } from '@shared/permissions';
@@ -48,7 +44,7 @@ export interface Desk1211Ctx {
   kit: Kit;
   board: RoomCenterBoard | undefined;
   rooms: Room[];
-  /** 选中这间房的调度动作（提醒、提成人）与房态动作（指派查房） */
+  /** 选中这间房的调度动作（提醒）与房态动作（指派查房） */
   moves: RoomAct;
   state: RoomAct;
   can: (p: Permission) => boolean;
@@ -142,60 +138,6 @@ export function useDesk1211(c: Desk1211Ctx) {
     } finally {
       setBusy(null);
     }
-  };
-
-  /** tc 提成人 / 扩钟人 */
-  const credit = async (r: Room) => {
-    if (!c.can('technician.dispatch')) return no('填提成人、扩钟人要「钟房派钟」权限');
-    const regs = r.guests.filter((g) => g.registrationId !== null);
-    if (!regs.length) return no(`${roomName(r)}没有登记的客人`, '提成人、扩钟人记在房态登记的单子上；补单时也能填');
-    const g = await pickGuest(r, regs, '提成人 / 扩钟人');
-    if (!g) return;
-    const cur = (k: CreditKind) => g.credits?.find((x) => x.kind === k && (k === 'commission' || x.sessionId !== null));
-    const kind = (await kit.askFor({
-      title: `提成人 / 扩钟人 · 手牌 ${g.tagCode}`,
-      prompt: '记哪一样（记给谁拿提成，跟着这一单走，改了留痕）',
-      options: (['commission', 'extend'] as const).map((k) => ({ label: CREDIT_KIND_LABELS[k], sub: cur(k) ? `现在：${creditText(cur(k)!)}` : '还没填', value: k })),
-    })) as CreditKind | null;
-    if (kind !== 'commission' && kind !== 'extend') return;
-    let sessionId: number | null = null;
-    if (kind === 'extend') {
-      const ss = g.sessions.filter((s) => s.clocks > 1 || s.status !== 'waiting');
-      const list = ss.length ? ss : g.sessions;
-      if (!list.length) return no(`手牌 ${g.tagCode} 还没有钟`, '扩钟人记在某一钟上：派了钟再填');
-      const v =
-        list.length === 1
-          ? String(list[0]!.id)
-          : await kit.askFor({
-              title: `扩钟人 · 手牌 ${g.tagCode}`,
-              prompt: '记在哪一钟上',
-              options: list.map((s) => ({ label: `${s.itemName}`, sub: `${s.techNo} 号 ${s.techName}${s.clocks > 1 ? ` · ${s.clocks} 钟` : ''}`, value: String(s.id) })),
-            });
-      if (!v) return;
-      sessionId = Number(v);
-    }
-    const before = g.credits?.find((x) => x.kind === kind && (kind === 'commission' || x.sessionId === sessionId));
-    const no2 = await kit.askFor({
-      title: `${CREDIT_KIND_LABELS[kind]} · 手牌 ${g.tagCode}`,
-      prompt: `${before ? `现在是 ${creditText(before)}；` : ''}敲工号（技师号也行）回车；${before ? '敲 0 清掉' : ''}`,
-      placeholder: '工号',
-    });
-    if (no2 === null) return;
-    const personNo = no2.trim() === '0' ? '' : no2.trim().replace(/^[#＃]/, '');
-    if (!personNo && !before) return no('没填工号', '不记的话按 Esc');
-    let note = '';
-    if (before) {
-      const v = await kit.askFor({ title: `改${CREDIT_KIND_LABELS[kind]} · 手牌 ${g.tagCode}`, prompt: '为什么改？（至少 2 个字，记进操作记录）', placeholder: '原因' });
-      if (v === null) return;
-      if (v.trim().length < 2) return no('改的要写原因，至少 2 个字');
-      note = v.trim();
-    }
-    const ok = await c.moves.run(
-      'credits',
-      { registrationId: g.registrationId, kind, sessionId, personNo, note },
-      `${CREDIT_KIND_LABELS[kind]} ${r.code} 手牌 ${g.tagCode}：${personNo || '清掉'}${note ? `（${note}）` : ''}`,
-    );
-    if (ok) say(`${CREDIT_KIND_LABELS[kind]}${personNo ? `记为 ${personNo}` : '清掉了'}`, `手牌 ${g.tagCode} · ${roomName(r)}${before ? '；原来的留在记录里' : ''}`, r.key);
   };
 
   /** xf 消费明细 */
@@ -338,7 +280,6 @@ export function useDesk1211(c: Desk1211Ctx) {
   );
   return {
     remind,
-    credit,
     openBill,
     print,
     clean,

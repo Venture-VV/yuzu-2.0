@@ -50,7 +50,6 @@ const guest = (o: Partial<RoomGuestView> = {}): RoomGuestView => ({
   queued: [],
   vip: false,
   vipLevel: 0,
-  credits: [],
   ...o,
 });
 
