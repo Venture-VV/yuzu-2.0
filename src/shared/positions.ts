@@ -533,22 +533,22 @@ const BASE_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>, readonly P
     ...BASE_OWN,
     ...LEAD_COMMON,
     'member.read',
-    'frontdesk.read',
-    'frontdesk.operate',
+    // 店主 2026-12-19：康美部（含负责人与员工）不再拥有前台查看、挂账与前台纠错权限；放开餐厅点单/退菜（默认仅足浴房、客房、轰趴房可点）
     'dining.order',
     'dining.ledger',
+    'dining.orderRestaurant',
     'dining.orderWater',
     'dining.orderFruit',
+    'dining.voidRestaurant',
     'dining.voidWater',
     'dining.voidFruit',
     'benefit.use',
-    'frontdesk.correct',
     'coupon.issue',
     'costcard.kangmei',
-    // 店主 2026-12-15：康美部用「项目安排」一次出单、看平面图（迁移 979）；房内明细与六项操作用 room.session（迁移 1019）
+    // 店主 2026-12-15：康美部用「项目安排」一次出单、看平面图（迁移 979）；房内操作与退项目/补单/切换过夜用 room.session（迁移 1019、1033）
     'room.arrange',
     'room.map',
-    // 店主 2026-12-16：康美部在康美养生退房、换房（迁移 762）；看不到客人的账，免房费由前厅在收银台办
+    // 店主 2026-12-16：康美部在康美养生退房、换房（迁移 762）；免房费由前厅在收银台办
     'room.dispatch',
     'room.session',
     // 店主 2026-12-19：康美部员工出单统计与导出（仅部门负责人及以上，迁移 1026）
@@ -557,11 +557,11 @@ const BASE_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>, readonly P
   'kangmei.staff': [
     ...BASE_OWN,
     'member.read',
-    'frontdesk.read',
-    'frontdesk.operate',
     'dining.order',
+    'dining.orderRestaurant',
     'dining.orderWater',
     'dining.orderFruit',
+    'dining.voidRestaurant',
     'dining.voidWater',
     'dining.voidFruit',
     'benefit.use',

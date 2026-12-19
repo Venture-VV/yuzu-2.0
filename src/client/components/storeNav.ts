@@ -159,7 +159,7 @@ const STORE_NAV: StoreNavDomain[] = [
         label: '项目安排',
         icon: ListChecks,
         perm: ['technician.dispatch', 'room.arrange'],
-        when: (s) => s.technicians && s.permissions.includes('frontdesk.operate'),
+        when: (s) => s.technicians && (s.permissions.includes('room.arrange') || (s.permissions.includes('technician.dispatch') && s.permissions.includes('frontdesk.operate'))),
         // 项目安排只排康美养生的房间：跟着康美养生按部门分
         section: 'kangmei',
       },
@@ -214,7 +214,7 @@ const STORE_NAV: StoreNavDomain[] = [
         to: '/crm/room-terminals',
         label: '包房终端',
         icon: TabletSmartphone,
-        perm: ['technician.dispatch', 'technician.manage', 'frontdesk.operate', 'room.operate'],
+        perm: ['technician.dispatch', 'technician.manage', 'frontdesk.operate', 'room.operate', 'room.arrange', 'room.dispatch'],
         when: (s) => s.technicians && !canEnter('/crm/technicians', s.permissions),
       },
     ],

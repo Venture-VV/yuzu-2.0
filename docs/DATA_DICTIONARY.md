@@ -7,7 +7,7 @@
 「只追加」的表（账本、流水、审批动作、归档表）有触发器拒绝改删，改错走冲正或作废登记。
 列表里「键」：`PK` 主键；「引用」是外键指向的表。
 
-共 608 张表、7340 列。
+共 608 张表、7342 列。
 
 ## 目录
 
@@ -5062,7 +5062,7 @@ Batch 2.4d：旧系统（EBC）会员余额期初导入（店主 2026-10-27 #5 #
 | --- | --- | --- | --- | --- | --- | --- |
 | id | bigint | PK |  | nextval('pay_transactions_id_seq'::regclass) |  |  |
 | out_trade_no | text |  |  |  |  |  |
-| provider | text |  |  |  |  |  |
+| provider | text |  |  |  |  | 收款方式：wechat 微信、alipay 支付宝（扫付款码，TL1）；bank_card 银行卡（推到通联 POS 刷卡，TL2） |
 | adapter | text |  |  |  |  |  |
 | purpose | text |  |  |  |  |  |
 | amount_cents | bigint |  |  |  |  | 单位：分 |
@@ -5081,6 +5081,8 @@ Batch 2.4d：旧系统（EBC）会员余额期初导入（店主 2026-10-27 #5 #
 | updated_at | timestamp with time zone |  |  | now() |  |  |
 | visit_ids | bigint[] |  | 是 |  |  | 扫码时为哪几张手牌（来访 id）收的（CX54）：入账时结账要含其中一张，否则要值班经理授权；空 = 不限（8.4.44 以前的、充值的） |
 | table_session_ids | bigint[] |  | 是 |  |  | 扫码时为哪几桌（开台 id）收的（CX54）：入账时桌台结账要含其中一桌，否则要值班经理授权；空 = 不限 |
+| pos_desk_no | text |  | 是 |  |  | POS 刷卡推到了哪台 POS（通联云MIS 的款台号，docs/ALLINPAY.md 第 7 节）；只有 bank_card 有，记下以后不能改 |
+| pos_detail | jsonb |  | 是 |  |  | POS 刷成以后回来的凭证信息：卡号后四位、凭证号、批次号、终端号、云MIS 流水号、发卡行（不存完整卡号）；只在到账那一下写 |
 
 ### pay_tx_events
 
@@ -6172,7 +6174,7 @@ ERP 供应链优化需求 11：价目表项目编码登记——门店的一项�
 | updated_by | bigint |  | 是 |  | staff |  |
 | updated_at | timestamp with time zone |  |  | now() |  |  |
 | hotel_room_type_id | bigint |  | 是 |  | room_types | 客房这一类的房型挂的客房房型（room_types）：「新房费计价」打开以前，这个房型下的客房按它收、建房时挂它（692 起，第 2 批 2e） |
-| order_outlets | text[] |  | 是 |  |  | 房态点单开关（迁移 774）：这个房型开放哪几样点单（restaurant 餐饮、water 水吧、fruit 果吧）；空为默认（水吧果吧开，餐饮只足浴房开） |
+| order_outlets | text[] |  | 是 |  |  | 房态点单开关（迁移 774、1033）：这个房型开放哪几样点单（restaurant 餐饮、water 水吧、fruit 果吧）；空为默认（仅足浴房、客房、轰趴房开餐饮、水吧、果吧，其余房型默认关闭） |
 | code_prefix | text |  | 是 |  |  | 房间编号开头字母（1–4 个大写字母）：后台「批量建房间」默认的编码前缀；空 = 按业态的默认（大厅类 BED，其余 R） |
 | fee_ref | text |  |  | ''::text |  | 收费参考（房型台账导入，原文，如「399/2H起开」；只展示，不参与计费） |
 | fee_note | text |  |  | ''::text |  | 费用备注（房型台账导入，保留换行）；价格表的「备注」也写在这里 |

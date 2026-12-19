@@ -44,7 +44,6 @@ import { serverNowMs } from '../../lib/serverClock';
 import { useCan, useSession } from '../../lib/session';
 import { cn } from '../../lib/utils';
 import { PendingPanel, pendingFor, useFrontdeskOp, useFrontdeskPending } from '../frontdesk/pending';
-import { lookupCard } from '../frontdesk/TagCardInput';
 import { SWIPE_TEXT, useDeskCardSwipe, type CardMessage } from './deskCard';
 import { ArrangeColumn } from './RoomArrangeColumn';
 import { GuestMassageAlerts, canViewGuestMassageOrders } from './GuestMassageAlerts';
@@ -52,7 +51,7 @@ import { bindNightSlips } from './NightSlip';
 import {
   autoArrange,
   autoSeats,
-  autoTypeChoices,
+  autoTypePanel,
   ARRANGE_BATCH_URL,
   arrangePreset,
   autoTypeScope,
@@ -76,7 +75,7 @@ import {
 import { AutoRoomTypes, ItemPickerDialog, RoomPickerDialog, type AutoTypesBox } from './roomArrangePickers';
 import { OpErrorNotice } from './roomDeskConflicts';
 import { heldFor, canDo, dispatchable, byTechNo, fitsItem, itemsForRoom, roomItemsFor, roomName, techLabel } from './roomDeskModel';
-import { foundPosted, useClockroom, useRefreshRoomCenter, useRoomCenter } from './roomQueries';
+import { foundPosted, lookupRoomCard, useClockroom, useRefreshRoomCenter, useRoomCenter } from './roomQueries';
 
 let rowSeq = 0;
 const nextRow = () => blankRow(`r${++rowSeq}`);
@@ -151,7 +150,7 @@ export function RoomArrangePage() {
       let code = tag;
       const uid = normalizeCardUid(tag);
       if (!TAG_CODE_PATTERN.test(normalizeTagCode(tag)) && CARD_UID_PATTERN.test(uid)) {
-        const found = await lookupCard(uid);
+        const found = await lookupRoomCard(uid);
         if (!found.found) return settle({ guest: null, lookupError: SWIPE_TEXT.unbound });
         code = found.tag.code;
       }
@@ -175,6 +174,7 @@ export function RoomArrangePage() {
   useDeskCardSwipe<Map<string, SwipeSaved>>({
     // 房态、钟房、项目取回来以后才收（还没取到时读卡器打的字照常进框）
     active: !!board && !!clock && !!catalog.data,
+    lookup: lookupRoomCard,
     paused: picking || confirm ? SWIPE_PAUSED : null,
     // 窗口里也收（选房、选项目的搜索框不留卡号），开着窗口时不读（paused、onTag 里的 dialogOpen）；只排除自己收读卡的框
     accept: (t) => !(t instanceof Element) || !t.closest('[data-tag-input], [data-no-swipe]'),
@@ -235,8 +235,9 @@ export function RoomArrangePage() {
     canOverrideRoomFit,
   });
   const excluded = new Set(board?.autoExcluded ?? []);
-  /** 能勾的房型（康美养生有技师房、床位的那几类） */
-  const typeChoices = autoTypeChoices(board?.rooms ?? [], board?.categories ?? [], excluded);
+  /** 能勾的房型（按康美养生面板大类及旗下房型分组，剔除全员不参加自动排房的整组） */
+  const typePanel = autoTypePanel(board?.rooms ?? [], board?.categories ?? [], excluded);
+  const typeChoices = typePanel.choices;
   const itemById = (id: number | null) => catalog.data?.items.find((x) => x.id === id) ?? null;
   /** 自动排房要另外看的：后台「不加入自动排房」的房间、排队等房留出来的房、勾的房型（没动过按每一位的项目） */
   const autoOpts = (include?: string) => ({
@@ -249,6 +250,8 @@ export function RoomArrangePage() {
   /** 勾选框：打勾的是勾过的，没动过的是 items 这几个项目对得上的房型 */
   const typesBox = (items: readonly (ServiceItem | null)[]): AutoTypesBox => ({
     choices: typeChoices,
+    groups: typePanel.groups,
+    excludedGroups: typePanel.excludedGroups,
     checked: shownTypes(autoTypes, items, typeChoices, board?.rooms ?? []),
     byItem: autoTypes === null,
     onChange: (next) => {

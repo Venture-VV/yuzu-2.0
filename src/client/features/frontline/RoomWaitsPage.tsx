@@ -59,7 +59,7 @@ export function RoomWaitsPage() {
   }, [refetchBoard]);
 
   const canEnter = canSeeRooms(session, can) || can('room.arrange') || can('room.dispatch');
-  const canOp = (can('technician.dispatch') || can('room.arrange')) && can('frontdesk.operate');
+  const canOp = can('room.arrange') || (can('technician.dispatch') && can('frontdesk.operate'));
   const vipEnabled = board?.vipQueue?.enabled !== false;
 
   const rooms = board?.rooms ?? EMPTY_ROOMS;

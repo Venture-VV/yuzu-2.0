@@ -44,7 +44,7 @@ import { LoadFailed } from '../../components/LoadFailed';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Kbd, Notice, Skeleton } from '../../components/ui';
 import { PendingPanel, useFrontdeskOp } from '../frontdesk/pending';
-import { clockroomKey, foundPosted, useRefreshRoomCenter, useRoomAction, useRoomCenter } from './roomQueries';
+import { clockroomKey, foundPosted, lookupRoomCard, useRefreshRoomCenter, useRoomAction, useRoomCenter } from './roomQueries';
 import { TodayBookings } from './TodayBookings';
 import { AskPanel, useAsk } from './deskKit';
 import { defaultSwipeTarget, useDeskCardSwipe, type CardMessage, type DeskCardHit } from './deskCard';
@@ -162,7 +162,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
    * 点空房的「开房」，就在这一页开这一单（与钟房同一套步骤，出单照「项目安排」一位出，roomDeskArrange.ts 的 arrangeOnly）；「项目安排」只管几位一起来的。
    * 这一页的卡片照旧只看房态与手牌号（FT-13）
    */
-  const arranger = !dispatcher && can('room.arrange') && can('frontdesk.operate') && session.technicians;
+  const arranger = !dispatcher && can('room.arrange') && session.technicians;
   /** 退房、换房、撤房、有客人的房间转待清（走退房）：钟房派钟，或「房间调度」（店主 2026-12-16 给康美部，docs/CRM_ROOM_FLOW.md 第 60、61 节） */
   const turnover = dispatcher || can('room.dispatch');
   const roomActions = dispatcher || can('room.session');
@@ -183,11 +183,11 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   const now = useServerNow(board?.serverTime, 20_000);
   /** 房间卡片那一片用的「现在」：取到 10 秒，敲字重画页面时不变（useServerNow 每次重画都是新的毫秒数），RoomGrid 才不跟着重画 */
   const gridNow = Math.floor(now / 10_000) * 10_000;
-  // 出单员默认是自己（照 demo）；柚子登记要核对出单员的工号
+  // 出单员默认是自己（照 demo）；柚子登记与补单要核对出单员的工号
   const seller = useQuery({
     queryKey: ['room-center', 'seller', session.staff.username],
     queryFn: () => api.get<RoomSellerLookup>(`/api/room-center/seller?no=${encodeURIComponent(session.staff.username)}`),
-    enabled: (dispatcher || arranger) && can('frontdesk.operate'),
+    enabled: (dispatcher && can('frontdesk.operate')) || arranger || can('room.session'),
     retry: false,
     staleTime: 60_000,
   });
@@ -247,11 +247,11 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
       );
     }
   };
-  /**
-   * 第二份文档需求 8：详情里直接切换一位客人过夜 / 不过夜；
-   * 与登记同一组岗位（钟房派钟 + 前台操作），服务端同样核对
-   */
-  const canNight = dispatcher && can('frontdesk.operate');
+  /** 详情里直接切换过夜、补传留夜确认单、查房内消费/打单、房内零售杂项、房态补单的权限判断 */
+  const canNight = (dispatcher && can('frontdesk.operate')) || can('room.session');
+  const canRoomBill = can('frontdesk.read') || can('room.session') || can('room.dispatch');
+  const canRoomGoods = can('frontdesk.operate') || can('room.session') || can('room.dispatch');
+  const canRoomBackfill = can('room.session') || (can('frontdesk.backfill') && dispatcher && can('frontdesk.operate'));
   /** 第二份文档需求 8：详情里切换过夜（带操作编号，与换技师、换房同一类 space_dispatch：超时进「结果待确认」，详情里那块照常处理） */
   const toggleNight = async (r: Room, g: RoomGuestView) => {
     if (r.spaceId === null || moves.busy || moves.locked) return;
@@ -259,8 +259,8 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     const ok = await moves.run('overnight', { visitId: g.visitId, overnight: !g.overnight }, `过夜（${r.code}）手牌 ${g.tagCode}：改为${to}`);
     if (ok) say(`手牌 ${g.tagCode} 改为${to}`, g.overnight ? '钟都做完以后照后台设的分钟数自动转待清' : '过夜的客人钟做完不自动转待清，第二天前台退房', r.key);
   };
-  /** 店主 2026-12-11：详情里给过夜的客人补传留夜确认单（钟房、前台、客房保洁都能传；康美部只看房态的不给，服务端同样核对） */
-  const canSlip = !board?.statusOnly && (dispatcher || can('frontdesk.operate') || can('room.housekeep'));
+  /** 详情里给过夜的客人补传留夜确认单（钟房、前台、客房保洁与康美 room.session 都能传，服务端同样核对） */
+  const canSlip = can('room.session') || (!board?.statusOnly && (dispatcher || can('frontdesk.operate') || can('room.housekeep')));
   const addSlip = async (r: Room, g: RoomGuestView, photo: { id: number }) => {
     if (r.spaceId === null || g.registrationId === null) return;
     refresh(await attachNightSlip(r.spaceId, g.registrationId, photo.id));
@@ -359,7 +359,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     }
   };
 
-  const canWaitOps = (dispatcher || arranger) && can('frontdesk.operate');
+  const canWaitOps = (dispatcher && can('frontdesk.operate')) || arranger;
   const waitsBridge = useRoomWaitsBridge({
     board,
     rooms,
@@ -475,7 +475,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         toast({
           tone: 'error',
           title: `手牌 ${normalizeTagCode(tok)} 不在哪间房里；这里按手牌开单要有「钟房派钟」`,
-          body: can('room.arrange') && can('frontdesk.operate') ? '要给客人安排项目、出单，点左边「项目安排」刷手牌' : '请钟房或前台开单',
+          body: can('room.arrange') ? '要给客人安排项目、出单，点左边「项目安排」刷手牌' : '请钟房或前台开单',
         });
         return false;
       }
@@ -682,7 +682,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     board,
     dispatcher,
     arranger,
-    frontdesk: can('frontdesk.operate'),
+    frontdesk: can('frontdesk.operate') || can('room.dispatch') || can('room.arrange') || can('room.session'),
     bill: guestOp,
     moves,
     hotel,
@@ -782,7 +782,10 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     // 开着使用单的（轰趴房，店主 2026-12-16 第 59 节）：开房的手牌排第一（与服务端 currentGuestOfSpace 同一个先后），房里登记了康美项目的客人也列出来
     const who = [
       ...(r.usage ? [{ visitId: r.usage.visitId, tagCode: r.usage.tagCode, sub: '开房的手牌' }] : []),
-      ...r.guests.filter((x) => x.visitId !== r.usage?.visitId).map((x) => ({ visitId: x.visitId, tagCode: x.tagCode, sub: showMoney ? `账上 ${formatYuan(x.billAmount)}` : x.guest })),
+      ...(r.hotel?.stay ? [{ visitId: r.hotel.stay.visitId, tagCode: r.hotel.stay.tagCode, sub: '在住客房' }] : []),
+      ...r.guests
+        .filter((x) => x.visitId !== r.usage?.visitId && x.visitId !== r.hotel?.stay?.visitId)
+        .map((x) => ({ visitId: x.visitId, tagCode: x.tagCode, sub: showMoney ? `账上 ${formatYuan(x.billAmount)}` : x.guest })),
     ];
     const picked =
       who.length <= 1
@@ -949,6 +952,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   };
   useDeskCardSwipe<{ text: string; askText: string }>({
     active: !!board,
+    lookup: lookupRoomCard,
     recognizer: { firstGapMs: 220, enterGapMs: 220 },
     paused: kit.ask && !tagAskOf(kit.ask) && tagOptionsOf(kit.ask, '') === undefined ? swipePaused(kit.ask.title) : op.busy ? '正在派钟，刷卡没有读；等一下再刷' : null,
     opKey: kit.ask ? `ask:${kit.ask.title}:${kit.ask.prompt}` : order ? `order:${order.guest.visitId}` : 'idle',
@@ -1155,8 +1159,8 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
           why: '房里有客人才能设；要「钟房派钟」权限',
           run: () => void runCommand('tx'),
         },
-        { key: 'xf', name: '消费明细', on: sel.guests.length > 0 && can('frontdesk.read'), why: '房里有客人才有；要「前台查看」权限', run: () => void runCommand('xf') },
-        { key: 'dy', name: '打消费单', on: sel.guests.length > 0 && can('frontdesk.read'), why: '房里有客人才有；要「前台查看」权限', run: () => void runCommand('dy') },
+        { key: 'xf', name: '消费明细', on: sel.guests.length > 0 && canRoomBill, why: '房里有客人才有；要「前台查看」或房态权限', run: () => void runCommand('xf') },
+        { key: 'dy', name: '打消费单', on: sel.guests.length > 0 && canRoomBill, why: '房里有客人才有；要「前台查看」或房态权限', run: () => void runCommand('dy') },
         {
           key: 'qs',
           name: `${sel.cleanTask ? '改派' : '指派'}${sel.status === 'inspect' ? '查房员' : '清房员'}`,
@@ -1167,11 +1171,9 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         { key: 'dd', name: '点单', on: sel.status === 'in_use' && sel.orderOutlets.length > 0, why: '有客人、开了点单的房间才能点', run: () => void runCommand('dd') },
         { key: 'dj', name: showOrders ? '收起点单记录' : '点单记录', on: sel.status === 'in_use', why: '有客人的房间才有点单记录', run: () => void runCommand('dj') },
         { key: 'cd', name: '撤点单', on: sel.status === 'in_use' && !!sel.orders, why: '房里现在的客人还没点过单', run: () => void runCommand('cd') },
-        { key: 'zx', name: '零售 / 杂项', on: sel.status === 'in_use' && sel.guests.length > 0 && can('frontdesk.operate'), why: '房里有客人才能挂', run: () => void runCommand('zx') },
-        ...(sel.corkage
-          ? [{ key: 'kp', name: '开瓶费', on: sel.status === 'in_use' && sel.guests.length > 0 && can('frontdesk.operate'), why: '房里有客人才能挂', run: () => void runCommand('kp') }]
-          : []),
-        { key: 'bd', name: '补单', on: isServiceRoom(sel) && can('frontdesk.backfill'), why: '技师房、有「按实际时间补录纸质单」权限才能补', run: () => void runCommand('bd') },
+        { key: 'zx', name: '零售 / 杂项', on: sel.status === 'in_use' && sel.guests.length > 0 && canRoomGoods, why: '房里有客人才能挂', run: () => void runCommand('zx') },
+        ...(sel.corkage ? [{ key: 'kp', name: '开瓶费', on: sel.status === 'in_use' && sel.guests.length > 0 && canRoomGoods, why: '房里有客人才能挂', run: () => void runCommand('kp') }] : []),
+        { key: 'bd', name: '补单', on: isServiceRoom(sel) && canRoomBackfill, why: '技师房、有「房内项目操作」或「按实际时间补录纸质单」权限才能补', run: () => void runCommand('bd') },
         {
           key: 'ls',
           name: showHist ? (sel.hotel ? '收起客房详情' : '收起历史') : sel.hotel ? '客房详情' : '房间历史',
