@@ -43,7 +43,7 @@ import { settingRow } from '../lib/store-settings';
 import { eachIsolated } from '../lib/throttle';
 import { nextDocNo, setTxTimeouts } from '../lib/tx';
 import { parse } from '../lib/validate';
-import { preparePdfForTx, savePreparedPdfTx } from './inventory/files';
+import { preparePdfForTx, savePreparedPdfTx } from './inventory/index';
 import { assertStillInvoiceable, checkoutInvoiceable, getSalesInvoice } from './sales-invoices';
 import { systemStaffId } from './system-staff';
 
@@ -924,7 +924,7 @@ export function registerEinvoiceRoutes(app: FastifyInstance, deps: Deps) {
   const { sql } = deps;
   app.get('/api/erp/einvoice/settings', { preHandler: guard('invoice.issue') }, async () => einvoiceSettingsView(deps, sql));
   app.put('/api/erp/einvoice/settings', { preHandler: guard('settings.manage') }, async (req) => {
-    await saveRuleSetting(sql, 'einvoice_rules', loadEinvoiceRules, (before) => parse(RulesInput, { ...before, ...(req.body as object) }), ctxOf(req));
+    await saveRuleSetting(sql, 'einvoice_rules', loadEinvoiceRules, (before) => parse(RulesInput, { ...before, ...(req.body && typeof req.body === 'object' ? req.body : {}) }), ctxOf(req));
     return einvoiceSettingsView(deps, sql);
   });
   // 联调用：问通联这个商户号开通数电发票没有（2.5.2）
