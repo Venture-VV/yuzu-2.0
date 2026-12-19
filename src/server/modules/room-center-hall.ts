@@ -52,16 +52,22 @@ export const AddItemInput = z.object({
   bookingId: z.number('预约编号不正确').int().positive().optional(),
   start: z.enum(['now', 'later']).default('now'),
   expectedTotal: positiveCents('本次合计'),
+  /**
+   * 店主 2026-12-19（docs/CRM_ROOM_FLOW.md 第 73 节）：区分「加项目」（add，须房内该客人已有进行中项目）与
+   * 房内无进行中项目时的「安排项目」（arrange，如只开房、大厅只休息、原项目已全下钟未退房）。不带时照旧兼容
+   */
+  mode: z.enum(['add', 'arrange']).optional(),
 });
 
 /**
- * 同一工位加项目（FT-14）：这间房里已经登记的这位客人再做一个项目——另一位技师、另一张钟单，与原来的钟同时进行，各自计费、各自算业绩。
- * 挂账、派钟与登记同一条路（postChargesTx），钟单记在这间房里；不另开登记单（这位客人的登记单还是那一张，退房时一起看）
+ * 同一工位加项目（FT-14）与已开房无进行中项目时的「安排项目」（店主 2026-12-19）：这间房里已经登记的这位客人再做一个项目——
+ * 另建一张钟单，各自计费、各自算业绩。挂账、派钟与登记同一条路（postChargesTx），钟单记在这间房里；不另开登记单（退房时一起看）
  */
 export async function addRoomItem(deps: Deps, spaceId: number, raw: unknown, ctx: OpContext): Promise<void> {
   const input = parse(AddItemInput, raw);
-  const { clientKey: key, ...payload } = input;
-  const requestHash = hashRequest({ op: 'room_add_item', spaceId, ...payload });
+  const { clientKey: key, mode, ...payload } = input;
+  // 不带 mode 时沿用旧摘要，避免升级过渡期在途请求重提误判冲突
+  const requestHash = hashRequest({ op: 'room_add_item', spaceId, ...payload, ...(mode !== undefined ? { mode } : {}) });
   await runIdempotent(deps, { key, opType: 'bill_post', requestHash }, async (tx) => {
     const at = ctx.at ?? new Date();
     const today = await businessDate(tx, deps, at);
@@ -71,10 +77,12 @@ export async function addRoomItem(deps: Deps, spaceId: number, raw: unknown, ctx
     const guest = x.room.guests.find((g) => Number(g.visit.id) === input.visitId && g.registration !== null);
     if (!guest) throw conflict('GUEST_NOT_IN_ROOM', `这位客人没有登记在 ${x.label}（可能刚退房或换了房），请刷新`);
     // 候排（8.2.37 5.1，还没排技师）：先补排技师，再加项目——否则加出来的钟挂不到这次登记上。
-    // 休息的登记（8.3.57 FL5，房11）就地加项目：加出来的钟补到这张登记单上（只能从空补一次）
+    // 休息的登记（8.3.57 FL5，房11）与只开房（5e-2b）可就地安排项目：加出来的钟补到这张登记单上（只能从空补一次）
     const reg = guest.registration!;
-    // 5e-2b：只开房（room）的客人也能就地加项目，加出来的钟补到这张登记单上
     if (reg.sessionId === null && reg.kind !== 'rest' && reg.kind !== 'room') throw conflict('AWAITING_TECH', `手牌 ${guest.visit.tagCode} 还在候排，请先补排技师再加项目`);
+    if (mode === 'add' && !guest.sessions.some((s) => s.status === 'waiting' || s.status === 'serving')) {
+      throw conflict('NO_ACTIVE_SESSION', `手牌 ${guest.visit.tagCode} 在 ${x.label} 还没有进行中的项目，不能加项目：请点「安排项目」`);
+    }
     const canDispatch = can(ctx.actor, 'technician.dispatch');
     const booking =
       input.bookingId !== undefined
@@ -133,6 +141,7 @@ export async function addRoomItem(deps: Deps, spaceId: number, raw: unknown, ctx
       amount: posted.total,
       sessionNo: s.sessionNo,
       ...(booking ? { bookingNo: booking.bookingNo } : {}),
+      ...(mode === 'arrange' ? { arrange: true } : {}),
     };
     await logRoomEvent(tx, { spaceId, kind: 'add_item', registrationId: Number(reg.id), detail, staffId: ctx.actor.id, at });
     await writeAudit(tx, { staffId: ctx.actor.id, action: 'room_center_add_item', targetType: 'space', targetId: spaceId, detail, ip: ctx.ip, businessDate: today });

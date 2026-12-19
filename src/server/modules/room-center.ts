@@ -1012,7 +1012,7 @@ export function eventText(kind: RoomEventKind, d: Record<string, unknown>, tz: s
     case 'room_fee':
       return feeEventText(d) ?? parts([`手牌 ${s('tag')} 房费 ${formatYuan(n('amount'))}`, `下钟后 ${n('freeMinutes')} 分钟内不计，计 ${n('chargedMinutes')} 分钟${d.capped ? '（封顶）' : ''}`]);
     case 'add_item':
-      return parts([`手牌 ${s('tag')} 加项目 ${s('item')}`, s('technician'), formatYuan(n('amount')), s('bookingNo') ? `按预约 ${s('bookingNo')}` : '']);
+      return parts([`手牌 ${s('tag')} ${d.arrange ? '安排项目' : '加项目'} ${s('item')}`, s('technician'), formatYuan(n('amount')), s('bookingNo') ? `按预约 ${s('bookingNo')}` : '']);
     case 'goods':
       return parts([`手牌 ${s('tag')} ${Array.isArray(d.items) ? (d.items as string[]).join('、') : ''}`, formatYuan(n('amount'))]);
     case 'wormhole_in':

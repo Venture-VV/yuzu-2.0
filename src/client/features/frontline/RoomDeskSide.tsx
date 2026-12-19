@@ -236,7 +236,7 @@ export function RoomDetailBox({
     extend: (x: GuestSession) => void;
     voidItem: (x: GuestSession) => void;
   };
-  acts: { key: string; name: string; on: boolean; why?: string; run?: () => void }[];
+  acts: { key: string; name: string; on: boolean; why?: string; run?: () => void; noKbd?: boolean }[];
   /**
    * 进化线 S2 第 2 条（待确认的默认做法，`docs/PENDING_DECISIONS.md`「进化线 S2」）：空闲客房的主操作做成一个大按钮，
    * D3 Pro 用手点的人不用先知道「选中后按回车」。点它和回车走同一个函数（mainAct），不另写入住
@@ -391,7 +391,7 @@ export function RoomDetailBox({
                     onClick={() => orderActs.move({ g, s })}
                     testId={`room-detail-move-${s.id}`}
                   />
-                  <OrderAct label="加钟" title="给这位客人的原项目加钟" onClick={() => orderActs.extend({ g, s })} testId={`room-detail-extend-${s.id}`} />
+                  {s.status === 'serving' && <OrderAct label="加钟" title="给这位客人的原项目加钟" onClick={() => orderActs.extend({ g, s })} testId={`room-detail-extend-${s.id}`} />}
                   <OrderAct label="换技师" title="查看能否换技师，换后回到已派" onClick={() => orderActs.swap({ g, s })} testId={`room-detail-swap-${s.id}`} />
                   <OrderAct label="换项目" title="换成别的项目，按新项目重算价格与时长" onClick={() => orderActs.change({ g, s })} testId={`room-detail-change-${s.id}`} />
                   <OrderAct label="退项目" title={orderVoidTitle(s.status)} onClick={() => orderActs.voidItem({ g, s })} testId={`room-detail-void-${s.id}`} />
@@ -459,7 +459,7 @@ export function RoomDetailBox({
               data-testid={`room-lead-${a.key}`}
             >
               <span className="min-w-0 truncate">{a.name}</span>
-              <Kbd className="shrink-0">{a.key}</Kbd>
+              {!a.noKbd && <Kbd className="shrink-0">{a.key}</Kbd>}
             </Button>
           ))}
         </div>
@@ -482,7 +482,7 @@ const runAct = (a: { key: string; run?: () => void }) => (a.run ? a.run() : wind
  * 现在只列「现在能做的」，一样大的格子；用不了的收进「现在不能做的 N 项」，点开再看，点一个在下面写为什么
  * （iPad 没有悬停，原来写在悬停提示里的原因看不到）
  */
-function RoomActs({ acts, roomKey }: { acts: { key: string; name: string; on: boolean; why?: string; run?: () => void }[]; roomKey: string }) {
+function RoomActs({ acts, roomKey }: { acts: { key: string; name: string; on: boolean; why?: string; run?: () => void; noKbd?: boolean }[]; roomKey: string }) {
   const [offOpen, setOffOpen] = useState(false);
   const [why, setWhy] = useState<string | null>(null);
   // 换了一间房：收起「不能做的」、清掉原因
@@ -500,7 +500,7 @@ function RoomActs({ acts, roomKey }: { acts: { key: string; name: string; on: bo
           {ready.map((a) => (
             <button key={a.key} type="button" onClick={() => runAct(a)} className={cn(actButton, 'text-ink-2 hover:border-line-strong')} data-testid={`room-act-${a.key}`}>
               <span className="min-w-0">{a.name}</span>
-              <Kbd className="shrink-0">{a.key}</Kbd>
+              {!a.noKbd && <Kbd className="shrink-0">{a.key}</Kbd>}
             </button>
           ))}
         </div>
@@ -534,7 +534,7 @@ function RoomActs({ acts, roomKey }: { acts: { key: string; name: string; on: bo
                   data-testid={`room-act-${a.key}`}
                 >
                   <span className="min-w-0">{a.name}</span>
-                  <Kbd className="shrink-0">{a.key}</Kbd>
+                  {!a.noKbd && <Kbd className="shrink-0">{a.key}</Kbd>}
                 </button>
               ))}
             </div>
