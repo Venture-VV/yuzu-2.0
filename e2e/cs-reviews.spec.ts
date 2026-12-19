@@ -14,6 +14,7 @@ const TINY_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0
 /** 核对缩略图角标删除钮确实是绝对定位、尺寸可见，且中心点没有被父容器 overflow-hidden 裁掉 */
 async function expectCornerRemoveClickable(btn: Locator) {
   await expect(btn).toBeVisible();
+  await btn.scrollIntoViewIfNeeded();
   const check = await btn.evaluate((el) => {
     const style = getComputedStyle(el);
     const r = el.getBoundingClientRect();
