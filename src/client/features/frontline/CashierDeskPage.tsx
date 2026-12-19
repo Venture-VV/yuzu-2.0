@@ -47,6 +47,7 @@ import { askTakesText, type DeskField } from './cashierDeskPayField';
 import { useOnAccountPay } from './cashierDeskOnAccount';
 import { reviewChecksOf, useDepositAnswer } from './cashierDeskPreSettle';
 import { useCashierDeskPos } from './cashierDeskPos';
+import { stayShortCents } from './cashierDeskPosModel';
 import { CMDS, countCardOf, LOCKED_CMDS, giftMemberOf, itemDirect, lookupInfoOf, payMethodsOf, TICKET_GUARD, TICKET_LINE, type Ask, type Mate, type MidTab, type PayStep } from './cashierDeskModel';
 import { CashierDeskReceipt, CashierDeskTeam, useRiskOf } from './CashierDeskSide';
 import { chooseAll, choiceOf, payRoute, remainingAfter, ticksOf, useAnchoredTeam, useMateChoices, useMateTicks, useNextGate, useScannedTags, type MateChoice } from './cashierDeskTeam';
@@ -648,7 +649,8 @@ export function CashierDeskPage() {
   // AW3：外出收预付扫的码记在要锁的这几张上
   const deskPay = { qc, toast, pay, payRemain, autoSubmit, setPayStep, setPayText };
   const { scan, setScan, scanWaiting: scanBusy, scanCharge, scanLookup, scanCancel } = useCashierDeskScan({ ...deskPay, visitIds: awayPay.visitIds ?? visitIds });
-  const posPush = useCashierDeskPos({ ...deskPay, payStep, visitIds, on: !awayPlan && !leavePlan && !backfill.state.active }); // 推单到 POS 刷卡（docs/ALLINPAY.md 第 7 节）
+  // 推单到 POS 刷卡（docs/ALLINPAY.md 第 7 节）：推单刷的卡不能替买单不离场的先付，金额先留出他们还没收到的那份
+  const posPush = useCashierDeskPos({ ...deskPay, payStep, visitIds, stayShort: stayShortCents(stays.total, pay.rows, pay.rowCents), on: !awayPlan && !leavePlan && !backfill.state.active });
   const scanWaiting = scanBusy || posPush.waiting; // 扫码、推单还没结果时：不换方式、不退出收款
   // 收款中按 Esc：结清汇总 / 等扫码 / 离开收款；还有亲手登记的钱先问一句、不丢（前台体验 01，cashierDeskHeld.tsx）
   const payEsc = payEscOf({ op, settle, setShowRows, payStep, setPayStep, scanWaiting, scan, autoSubmit, setPayText, pay, payRemain, leavePay, setPaying, inputRef, askFor, toast });

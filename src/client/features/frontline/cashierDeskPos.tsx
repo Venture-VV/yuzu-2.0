@@ -15,9 +15,10 @@ import { uuid } from '../../lib/utils';
 import type { useToast } from '../../components/Toast';
 import { Button } from '../../components/ui';
 import { ReasonDialog } from '../../components/ReasonDialog';
-import { payKeys } from '../pay/ScanPay';
+import { payKeys, useOpenPayTxs } from '../pay/ScanPay';
 import type { usePayRows } from '../frontdesk/payments';
 import type { PayStep } from './cashierDeskModel';
+import { posPushCap, reusablePosTxs } from './cashierDeskPosModel';
 
 const DEVICE_KEY = 'yuzu.cashier.posCashId';
 const PENDING_KEY = 'yuzu.cashier.posPending';
@@ -61,6 +62,7 @@ export function useCashierDeskPos({
   setPayText,
   payStep,
   visitIds,
+  stayShort,
   on,
 }: {
   qc: QueryClient;
@@ -73,6 +75,8 @@ export function useCashierDeskPos({
   payStep: PayStep | null;
   /** 这次结的手牌（来访）：推单时记下，没入账的钱只回这几张（同扫码收款 CX54） */
   visitIds: readonly number[];
+  /** 买单不离场的手牌还差多少没有能替他们先付的钱（推单刷的卡不能替他们先付，推单金额先留出这一份；cashierDeskPosModel.ts） */
+  stayShort: number;
   /** 普通结账（不是外出收预付、团员离场、补录）才推 */
   on: boolean;
 }) {
@@ -82,6 +86,11 @@ export function useCashierDeskPos({
   const usable = on && !!status.data?.usable;
   const terminal = usable ? (status.data!.terminals.find((t) => t.cashId === device) ?? null) : null;
   const stepOn = payStep?.kind === 'pos' && !!payStep.push;
+  const cap = posPushCap(payRemain, stayShort);
+  // 刷新过页面：这几张手牌已经在 POS 上刷成、还没入账的，推单这一步列出来能直接接上（不用退了重刷）
+  const openTxs = useOpenPayTxs(on && stepOn);
+  const attached = pay.rows.flatMap((r) => (r.payTx ? [r.payTx.id] : []));
+  const reusable = on && stepOn ? reusablePosTxs(openTxs.data ?? [], { visitIds, payRemain, attached }) : [];
 
   // 进了推单这一步：本机还记着没结果的一笔（刷新过页面）就先接着查它
   useEffect(() => {
@@ -104,8 +113,10 @@ export function useCashierDeskPos({
     writeLocal(PENDING_KEY, null);
     setPos({ ...IDLE, error: `没收到钱：${tx.failReason ?? 'POS 上没刷成'}。可以再推一次，或换一种方式` });
   };
-  const push = async (amountCents: number) => {
+  const push = async (want: number) => {
     if (!terminal || pos.busy || pos.tx || pos.uncertain) return;
+    const amountCents = Math.min(want, cap);
+    if (amountCents <= 0) return setPos({ ...IDLE, error: stayBlocked(stayShort) });
     const pending: PendingPos = { key: uuid(), cashId: terminal.cashId, amountCents, at: new Date().toISOString() };
     if (!writeLocal(PENDING_KEY, pending)) return setPos({ ...IDLE, error: '这台机器存不了操作编号（浏览器存储被关了），不能推单；在 POS 上输金额刷卡，再输小票参考号' });
     setPayText('');
@@ -188,13 +199,21 @@ export function useCashierDeskPos({
     if (code || !terminal) return false;
     return (void push(step.amount), true);
   };
+  /** 接上已经刷成、还没入账的那一笔（服务端入账时照样核对是这几张手牌的、没用过） */
+  const attach = (tx: PayTxView) => {
+    if (pos.busy || pos.tx || pos.uncertain) return;
+    paid(tx);
+  };
   const choose = (cashId: string | null) => {
     writeLocal(DEVICE_KEY, cashId);
     setDevice(cashId);
   };
-  return { usable, terminals: status.data?.terminals ?? [], terminal, choose, pos, waiting, onEnter, lookup, abandon, voidTx };
+  return { usable, terminals: status.data?.terminals ?? [], terminal, choose, pos, waiting, onEnter, lookup, abandon, voidTx, cap, stayShort, reusable, attach };
 }
 export type CashierDeskPos = ReturnType<typeof useCashierDeskPos>;
+
+const stayBlocked = (short: number) =>
+  `这次有买单不离场的手牌，还差 ${formatYuan(short)} 要用现金、微信、支付宝收（POS 推单刷的卡不能替他们先付）：先收他们那份，或在 POS 上直接刷、在下面输小票参考号登记`;
 
 /** 等待卡里推单那一段：选 POS、推出去以后等、没结果时查回 / 确认没收 / 作废 */
 export function PosPushPanel({ p, step, typed }: { p: CashierDeskPos; step: PayStep; typed: boolean }) {
@@ -265,10 +284,27 @@ export function PosPushPanel({ p, step, typed }: { p: CashierDeskPos; step: PayS
     );
   return (
     <>
+      {p.reusable.length > 0 && (
+        <div className="mt-1.5 rounded-lg border border-line p-2 text-[12.5px]" data-testid="pos-reusable">
+          <p className="text-ink-2">这几张手牌已经在 POS 上刷成、还没入账的（刷新过页面）：接上就记进这次结账，不用退了重刷</p>
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {p.reusable.map((t) => (
+              <Button key={t.id} size="sm" variant="secondary" onClick={() => p.attach(t)} data-testid={`pos-reuse-${t.id}`}>
+                接上 {formatYuan(t.amountCents)}
+                {t.pos?.cardTail ? `（卡尾号 ${t.pos.cardTail}）` : ''}
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
       {terminal ? (
         <p className="mt-1.5 text-[12.5px] text-ink-2" data-testid="pos-push-hint">
-          {typed ? '回车记下输的参考号（手工登记）' : `回车把 ${formatYuan(step.amount)} 推到「${terminal.name}」，客人在 POS 上刷卡，刷成了自动记下`}；POS 连不上时照旧在 POS
-          上输金额刷卡，在下面输小票参考号再回车。
+          {typed
+            ? '回车记下输的参考号（手工登记）'
+            : p.cap <= 0
+              ? stayBlocked(p.stayShort)
+              : `回车把 ${formatYuan(Math.min(step.amount, p.cap))} 推到「${terminal.name}」，客人在 POS 上刷卡，刷成了自动记下${p.cap < step.amount && p.stayShort > 0 ? `（买单不离场的 ${formatYuan(p.stayShort)} 不能用推单刷的卡付，另外收）` : ''}`}
+          ；POS 连不上时照旧在 POS 上输金额刷卡，在下面输小票参考号再回车。
           <button type="button" className="ml-1 font-semibold underline-offset-2 hover:underline" onClick={() => p.choose(null)} data-testid="pos-device-reset">
             换一台
           </button>

@@ -257,7 +257,14 @@ export function createAllinpayMpClient(cfg: AllinpayMpConfig, opts: { timeoutMs?
       const ost = orig.trxstatus ?? '';
       if (ost === '1001') throw refused('ORDER_NOT_EXIST', '通联没有原来那笔收款', 404);
       assertOurs(cfg, orig, rq.outTradeNo);
-      if (ost !== '0000') throw refused('ORDER_NOT_PAID', `通联那边原来那笔不是已付（${ost.slice(0, 8) || '处理中'}），退不了`);
+      if (ost !== '0000') {
+        // 原来那笔不是已付：可能是上一次当天整笔撤销其实成了、回包没收到（通联把原交易记成 3050 已撤销）。
+        // 先按这个退款编号查回，退到了的照通联的结果，不能记成没能退（有人另行处理就是退两次）
+        const prior = await lookupRefund(rq.outRefundNo, rq.refundCents);
+        if (prior?.status === 'CLOSED') throw refused('ALLINPAY_REFUND_FAILED', '通联那边这个退款单号已经是一笔没退成的退款');
+        if (prior) return prior;
+        throw refused('ORDER_NOT_PAID', `通联那边原来那笔不是已付（${ost.slice(0, 8) || '处理中'}），退不了`);
+      }
       if (!MP_PAY_TRXCODES.has(orig.trxcode ?? '') || !orig.trxid) throw unknown('ALLINPAY_MISMATCH', '通联查到的原交易不是小程序支付的收款');
       if (rq.transactionId && orig.trxid !== rq.transactionId) throw unknown('ALLINPAY_MISMATCH', '通联查到的原交易流水号和门店记的不一样');
       if (cents(orig.trxamt) !== rq.totalCents) throw unknown('ALLINPAY_MISMATCH', '通联查到的原交易金额和门店记的不一样');

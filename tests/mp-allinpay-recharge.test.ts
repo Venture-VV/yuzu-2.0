@@ -489,6 +489,20 @@ describe('原路退回走通联', () => {
     expect(fake.calls.filter((c) => c.path === '/tranx/cancel' && c.fields.reqsn === o!.outRefundNo)[0]!.fields).toMatchObject({ trxamt: String(yuan(300)), oldtrxid: fake.trx(no)!.trxid });
   });
 
+  it.skipIf(nearMidnight)('当天整笔撤销发出去没回应：再试时原来那笔已是「已撤销」（3050），按退款单号查回记退到，只撤一次', async () => {
+    const { memberId, no } = await paidOrder('演示·通联撤销没回应', yuan(300));
+    await refundOnline(memberId);
+    fake.refundScript.push('lost-done');
+    await refunds();
+    const [o] = await refundRows(memberId);
+    expect(o).toMatchObject({ status: 'new', failCode: 'ALLINPAY_UNREACHABLE' });
+    expect(fake.trx(no)!.cancelled).toBe(true);
+    fake.advance(3 * MIN);
+    await refunds();
+    expect((await refundRows(memberId))[0]).toMatchObject({ status: 'success', outRefundNo: o!.outRefundNo, amount: yuan(300) });
+    expect(fake.calls.filter((c) => (c.path === '/tranx/cancel' || c.path === '/tranx/refund') && c.fields.reqsn?.startsWith(o!.outRefundNo))).toHaveLength(1);
+  });
+
   it('资金管控（W11）：当天整笔也不撤销，满 5 分钟走退款', async () => {
     fake.w11 = true;
     const { memberId } = await paidOrder('演示·通联W11退款', yuan(300));

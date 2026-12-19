@@ -153,6 +153,19 @@ async function reconcileAllinpay(deps: Deps, pay: PayRuntime, billDate: string, 
     issues.push({ kind, outTradeNo: o.orderNo, transactionId: o.transactionId, wxAmount: theirs, storeAmount: o.amount, note });
   for (const o of ours) {
     const t = await pay.client.queryOrder(o.orderNo);
+    if (t?.tradeState === 'REVOKED') {
+      // 当天整笔撤销（原路退回）以后，通联查原来那笔报「已撤销」：门店有退到了的整笔原路退回单就是对上的（那笔退款在下面按退款单号核对）
+      const [ro] = await deps.sql<{ status: string }[]>`
+        SELECT status FROM mp_refund_orders WHERE recharge_order_id = ${o.id} AND amount = ${o.amount}
+        ORDER BY (status = 'success') DESC, id DESC LIMIT 1`;
+      if (ro?.status === 'success') {
+        count++;
+        amount += o.amount;
+        continue;
+      }
+      issue('NOT_IN_BILL', o, null, ro ? `通联那边这一单已经整笔撤销（退回顾客）了，门店的原路退回单还没记退到（${ro.status}）` : '门店记了已付，通联那边这一单已经整笔撤销了，门店没有对应的原路退回单');
+      continue;
+    }
     if (t?.tradeState !== 'SUCCESS') {
       issue('NOT_IN_BILL', o, null, `门店记了已付，通联查这一单是 ${t ? t.tradeState : '没有这一单'}`);
       continue;

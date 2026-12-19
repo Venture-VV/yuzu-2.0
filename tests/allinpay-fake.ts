@@ -134,11 +134,12 @@ export async function startAllinpayFake(opts: { timeouts?: AllinpayConfig['timeo
   const ok = (f: Fields) => sign({ retcode: 'SUCCESS', cusid, appid, randomstr: String(Math.random()).slice(2, 12), ...f });
   const rejected = (retmsg: string): Fields => ({ retcode: 'FAIL', retmsg });
 
+  // 整笔撤销了的原交易，通联查单报 3050（交易已撤销），不再是 0000
   const payFields = (t: Trx): Fields => ({
     trxid: t.trxid,
     chnltrxid: `42000${t.trxid}`,
     reqsn: t.reqsn,
-    trxstatus: t.status,
+    trxstatus: t.cancelled ? '3050' : t.status,
     trxcode: t.trxcode,
     trxamt: String(t.amount),
     initamt: String(t.amount),
