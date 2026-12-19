@@ -75,6 +75,7 @@ import { memberGradeBadges } from './membership';
 import { queuedClocksOf, queueEventText, registerQueueRoutes } from './room-center-queue';
 import { registerRoomSessionRoutes, roomSessionGuard, roomSessionCard } from './room-session-actions';
 import { itemSlotsOf, loadWaitViews, registerRoomWaitRoutes, settleQuietly } from './room-waits';
+import { loadVipQueueStates } from './vip-queue-state';
 import { registerAmendRoutes } from './room-center-amend';
 import { blockEventText, blockOf, registerBlockRoutes } from './room-block';
 import { autoDirtyLastEnd, guestName, loadRoomFacts, maintenanceView, roomLabel, statusOfFacts, type GuestFact, type SessionFact } from './room-center-core';
@@ -616,6 +617,8 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
       queued: queuedOf.get(Number(g.visit.id)) ?? [],
       vip: g.registration?.vip ?? false,
       vipLevel: g.registration?.vip ? Number(g.registration.vipLevel) : 0,
+      priorityProtected: Boolean(g.registration?.priorityProtectedAt),
+      priorityProtectedAt: g.registration?.priorityProtectedAt ? new Date(g.registration.priorityProtectedAt).toISOString() : null,
     };
   };
 
@@ -827,12 +830,14 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
     hint: c.source === 'hotel' ? hotelHint : null,
   }));
   const fullRead = ROOM_CENTER_READ.some((p) => can(actor, p));
+  const canReadWaits = fullRead || can(actor, 'room.arrange') || can(actor, 'room.dispatch');
   const statusOnly = isRoomStatusOnly(actor);
   const shown = (list: RoomCard[]) =>
     list.map((r) => {
       if (roomActions && roomSessionCard(r)) return billsRooms || !statusOnly ? r : { ...r, fee: null };
       return statusOnly ? statusOnlyCard(r, billsRooms) : fullRead ? r : orderOnlyCard(r);
     });
+  const vipStates = canReadWaits ? await loadVipQueueStates(db) : { awaitCutInCount: 0, waitCutIns: {} };
   return {
     serverTime: at.toISOString(),
     businessDate: today,
@@ -853,11 +858,13 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
     autoDirtyMinutes: rules.autoDirtyMinutes,
     designatedIdleOnly: rules.designatedIdleOnly,
     tagAlerts: fullRead && !statusOnly ? await openTagAlerts(db) : [],
-    // 1206-05 排队等房：只看房态的岗位看得到哪间留给了谁（手牌号），看不到客人称呼
-    waits: fullRead ? await loadWaitViews(db, !statusOnly && showGuests) : [],
-    // 房态功能优化（店主 2026-12-11）需求 2、6、10
+    // 1206-05 & 迁移 1027 排队等房：康美部项目安排 / 调度与全量可读岗位可见；只管打扫的岗位不给客人称呼
+    waits: canReadWaits ? await loadWaitViews(db, (!statusOnly || can(actor, 'room.arrange')) && showGuests) : [],
+    // 房态功能优化（店主 2026-12-11）需求 2、6、10 + 康美养生 VIP 优先服务（迁移 1027）
     reminders: fullRead && !statusOnly ? await loadOpenReminders(db) : [],
     vipQueue: rules.vipQueue,
+    awaitCutInCount: vipStates.awaitCutInCount,
+    waitCutIns: vipStates.waitCutIns,
     autoExcluded: rules.autoExcluded,
   };
 }
@@ -1258,7 +1265,7 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
   // 看：看得到客房、钟房、派对房其中一样的岗位
   const read = guardAny(...ROOM_CENTER_READ);
   // 看板（回测整改 P07）：能在水吧、果吧下单的（康美部）也能取，好在「在用」的房间上点单——但只给精简的卡片（orderOnlyCard），房间历史等照旧要上面那几样
-  const boardRead = guardAny(...ROOM_CENTER_READ, 'room.session', 'dining.orderWater', 'dining.orderFruit');
+  const boardRead = guardAny(...ROOM_CENTER_READ, 'room.arrange', 'room.dispatch', 'room.session', 'dining.orderWater', 'dining.orderFruit');
   // 登记、续钟要挂账、派钟：与钟房派钟同一组权限；换房、退房、撤房、并房是调度；改房态（待清、清洁完成、维修、恢复）是打扫与维修；
   // 派对房开单沿用「客房入住、退房」（与平面图、派对房看板上的开单一样）
   const post = guard('technician.dispatch', 'frontdesk.operate');
@@ -1304,7 +1311,7 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
   });
   // 8.3.57 FL3（房2）排队的钟：排进去、退掉、现在就派
   registerQueueRoutes(app, deps, { post, roomAction, board, space });
-  registerRoomWaitRoutes(app, deps, { post, board });
+  registerRoomWaitRoutes(app, deps, { write: [guard('frontdesk.operate'), arranger], board, space });
   // 房态功能优化（店主 2026-12-11）：客人提醒（需求 2）、待清指排（需求 7）；提成人 / 扩钟人（需求 3）已于 2026-12-19 下线；记录查询（需求 9）在 app.ts 里挂（room-records.ts 引这个文件的 eventText）
   registerReminderRoutes(app, deps, { board, space });
   registerCleanRoutes(app, deps, { board, space });
