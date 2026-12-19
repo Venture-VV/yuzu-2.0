@@ -497,6 +497,78 @@ describe('康美部员工出单统计与多场景提成（集成）', () => {
     }
   });
 
+  it('手动关闭提成开关（纯统计模式）：汇总/明细/导出仅统计出单数与金额，不计提成；仍可试算并一键恢复开启', async () => {
+    const beforeSettings = await api<KangmeiCommissionSettings>(ctx.app, ctx.owner, 'GET', '/api/admin/kangmei/commission-rules');
+    expect(beforeSettings.status).toBe(200);
+    const prevRules = beforeSettings.body.current.rules;
+
+    // 店主关闭提成计算（保留原有规则配置）
+    const offRes = await api<KangmeiCommissionSettings>(ctx.app, ctx.owner, 'PUT', '/api/admin/kangmei/commission-rules', {
+      clientKey: randomUUID(),
+      expectedVersionId: beforeSettings.body.current.id,
+      rules: { ...prevRules, commissionEnabled: false },
+      note: '暂定方案前先关闭提成仅统计出单',
+    });
+    expect(offRes.status, JSON.stringify(offRes.body)).toBe(200);
+    expect(offRes.body.current.rules.commissionEnabled).toBe(false);
+
+    // 汇总接口：2026-11-01 已结账单出单数与总额照常统计，提成与阶梯全部归零；当日在店未结账也只计金额不计提成
+    const sumOff = await api<KangmeiSalesSummary>(ctx.app, kmLeadCookie, 'GET', `/api/kangmei/sales/summary?from=2026-11-01&to=2026-11-01`);
+    expect(sumOff.status).toBe(200);
+    expect(sumOff.body.activeRules.commissionEnabled).toBe(false);
+    expect(sumOff.body.totals.orderCount).toBe(1);
+    expect(sumOff.body.totals.amount).toBe(200_000);
+    expect(sumOff.body.totals.totalCommission).toBe(0);
+    expect(sumOff.body.totals.tieredStaffCount).toBe(0);
+    for (const s of sumOff.body.staffRows) {
+      expect(s.totalCommission).toBe(0);
+      expect(s.tierLabel).toBeNull();
+    }
+    const sumTodayOff = await api<KangmeiSalesSummary>(ctx.app, kmLeadCookie, 'GET', `/api/kangmei/sales/summary?from=${businessDate}&to=${businessDate}`);
+    expect(sumTodayOff.status).toBe(200);
+    expect(sumTodayOff.body.totals.unsettledOrderCount).toBe(4);
+    expect(sumTodayOff.body.totals.unsettledAmount).toBe(520_000);
+    expect(sumTodayOff.body.totals.unsettledCommission).toBe(0);
+
+    // 三类 CSV 导出自动切换为纯统计列（不含提成列）
+    for (const [kind, mustHave, mustNotHave] of [
+      ['summary', '均单价（元）', '应发提成合计'],
+      ['lines', '统计金额（元）', '提成金额'],
+      ['items', '均单价（元）', '提成支出总额'],
+    ] as const) {
+      const csvRes = await ctx.app.inject({
+        method: 'GET',
+        url: `/api/kangmei/sales/export.csv?from=2026-11-01&to=2026-11-01&kind=${kind}`,
+        headers: { cookie: kmLeadCookie },
+      });
+      expect(csvRes.statusCode).toBe(200);
+      const header = csvRes.body.split('\n')[0]!;
+      expect(header).toContain(mustHave);
+      expect(header).not.toContain(mustNotHave);
+    }
+
+    // 即使在关闭状态下，仍可在规则沙箱用 commissionEnabled=true 试算测成本
+    const simOn = await api<KangmeiSalesSummary>(ctx.app, kmLeadCookie, 'POST', '/api/kangmei/sales/simulate', {
+      from: '2026-11-01',
+      to: '2026-11-01',
+      rules: { ...prevRules, commissionEnabled: true },
+    });
+    expect(simOn.status).toBe(200);
+    expect(simOn.body.activeRules.commissionEnabled).toBe(true);
+    expect(simOn.body.totals.totalCommission).toBeGreaterThan(0);
+
+    // 重新开启提成：原规则配置完整保留并恢复计算
+    const onRes = await api<KangmeiCommissionSettings>(ctx.app, ctx.owner, 'PUT', '/api/admin/kangmei/commission-rules', {
+      clientKey: randomUUID(),
+      expectedVersionId: offRes.body.current.id,
+      rules: { ...offRes.body.current.rules, commissionEnabled: true },
+      note: '方案敲定，恢复开启提成计算',
+    });
+    expect(onRes.status).toBe(200);
+    expect(onRes.body.current.rules.commissionEnabled).toBe(true);
+    expect(onRes.body.current.rules.itemRules).toEqual(prevRules.itemRules);
+  });
+
   it('迁移 1026 回滚脚本可干净回滚并可再次迁移', async () => {
     const downSql = readFileSync(resolve(process.cwd(), 'docs/rollback/1026_kangmei_sales.down.sql'), 'utf8');
     await ctx.sql.begin(async (tx) => {

@@ -15,6 +15,7 @@ import {
   evaluateSingleOrder,
   formatRateBp,
   isOrderCountableForVolume,
+  normalizeKangmeiRules,
   validateKangmeiRules,
   type KangmeiCommissionRules,
   type KangmeiStaffProfile,
@@ -334,5 +335,73 @@ describe('多场景提成规则引擎', () => {
     expect(km01.baseCommission).toBe(21 * 6_000 - 6_000);
     expect(km01.bonusCommission).toBe(-800);
     expect(km01.totalCommission).toBe(21 * 6_000 - 6_800);
+  });
+
+  it('提成计算总开关关闭（commissionEnabled=false）：仅统计出单数与金额，全量提成归零且不要求阶梯必填', () => {
+    // 兼容旧版 JSON：缺省为 true，显式 false 保留
+    expect(normalizeKangmeiRules({ mode: 'combined' }).commissionEnabled).toBe(true);
+    expect(normalizeKangmeiRules({ mode: 'combined', commissionEnabled: false }).commissionEnabled).toBe(false);
+
+    // 关闭提成时允许不配价格档/出单量阶梯直接保存
+    const offRules: KangmeiCommissionRules = {
+      ...DEFAULT_KANGMEI_RULES,
+      commissionEnabled: false,
+      priceTiers: [],
+      volumeTiers: [],
+    };
+    expect(validateKangmeiRules(offRules)).toBeNull();
+
+    // 单笔试算返回 0 提成、保留基数金额
+    const ev = evaluateSingleOrder(offRules, {
+      itemId: 101,
+      itemName: '海蓝之谜抗衰面部护理',
+      category: 'SPA面护',
+      unitPrice: 200_000,
+      listAmount: 200_000,
+      netAmount: 180_000,
+      volumeRank: 65,
+    });
+    expect(ev.baseAmount).toBe(200_000);
+    expect(ev.baseRateBp).toBe(0);
+    expect(ev.bonusRateBp).toBe(0);
+    expect(ev.effectiveRateBp).toBe(0);
+    expect(ev.totalCommission).toBe(0);
+    expect(ev.tierLabel).toBeNull();
+
+    // 整张看板处于纯统计模式时：历史已结账、跨期冲回、在店待结全部只计出单数与金额，不计提成
+    const origEval = evaluateSingleOrder(DEFAULT_KANGMEI_RULES, {
+      itemId: 101,
+      itemName: '海蓝之谜抗衰面部护理',
+      category: 'SPA面护',
+      unitPrice: 200_000,
+      listAmount: 200_000,
+      netAmount: 200_000,
+      volumeRank: 25,
+    });
+    const res = computeKangmeiSales({
+      from: '2026-12-01',
+      to: '2026-12-19',
+      roster: ROSTER,
+      settledLines: [
+        makeLine({ checkoutId: 1, lineId: 1, unitPrice: 200_000, listAmount: 200_000, netAmount: 200_000, rules: DEFAULT_KANGMEI_RULES }),
+        makeLine({ checkoutId: 2, lineId: 2, sign: -1, unitPrice: 60_000, listAmount: 60_000, netAmount: 60_000, rules: DEFAULT_KANGMEI_RULES, reversalOf: { ...origEval, orderRank: 25 } }),
+      ],
+      unsettledLines: [makeLine({ settled: false, checkoutId: null, lineId: 3, unitPrice: 100_000, listAmount: 100_000, netAmount: 100_000, rules: offRules })],
+      activeRules: offRules,
+      ruleVersionId: 2,
+    });
+    const km01 = res.summary.staffRows.find((r) => r.sellerKey === 'km01')!;
+    expect(res.summary.activeRules.commissionEnabled).toBe(false);
+    expect(res.summary.totals.orderCount).toBe(0);
+    expect(res.summary.totals.amount).toBe(140_000);
+    expect(res.summary.totals.totalCommission).toBe(0);
+    expect(res.summary.totals.tieredStaffCount).toBe(0);
+    expect(res.summary.totals.unsettledOrderCount).toBe(1);
+    expect(res.summary.totals.unsettledAmount).toBe(100_000);
+    expect(res.summary.totals.unsettledCommission).toBe(0);
+    expect(km01.tierLabel).toBeNull();
+    expect(km01.totalCommission).toBe(0);
+    expect(km01.unsettled.amount).toBe(100_000);
+    expect(km01.unsettled.totalCommission).toBe(0);
   });
 });
