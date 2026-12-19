@@ -186,8 +186,19 @@ test('岗位职权数据（P04）', async ({ step }) => {
         // 1026（店主 2026-12-19）：康美部员工出单统计与导出（kangmeiSales.read），只给总经办与康美部负责人，绝不给普通员工
         'gmo',
         'kangmei.lead',
+        // 1033（店主 2026-12-19）：康美部去除前台与挂账权限、放开餐厅点单/退菜（负责人同步去掉前台更正）
+        'kangmei.lead',
+        'kangmei.staff',
       ].map((k) => ['suggestions', k]),
     );
+    // 1033：康美部两个岗位默认去掉前台权限、加上餐厅点单/退菜
+    for (const key of ['kangmei.lead', 'kangmei.staff']) {
+      const perms = rows.filter((r) => r.positionKey === key).map((r) => r.permission);
+      expect(perms, key).toEqual(expect.arrayContaining(['dining.orderRestaurant', 'dining.voidRestaurant']));
+      expect(perms, key).not.toContain('frontdesk.read');
+      expect(perms, key).not.toContain('frontdesk.operate');
+      expect(perms, key).not.toContain('frontdesk.correct');
+    }
     // 1026：康美部员工出单统计与导出仅给总经办与康美部负责人，绝不给普通员工
     expect(
       rows

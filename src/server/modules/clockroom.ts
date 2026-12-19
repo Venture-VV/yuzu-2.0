@@ -776,8 +776,8 @@ export const VoidSessionInput = z.object({
   reason: optionalReason(180),
 });
 
-/** 退钟（上了钟、客人不满意换人）/ 取消派钟（还没上钟）：作废这张钟单的全部明细，技师按规则回到原位 */
-export async function voidSession(deps: Deps, id: number, raw: unknown, ctx: OpContext) {
+/** 退钟（上了钟、客人不满意换人）/ 取消派钟（还没上钟）：作废这张钟单的全部明细，技师按规则回到原位；传 expectedSpaceId 时须属于该房间 */
+export async function voidSession(deps: Deps, id: number, raw: unknown, ctx: OpContext, expectedSpaceId?: number) {
   const { reason: written } = parse(VoidSessionInput, raw);
   const [peek] = await deps.sql<{ visitId: number }[]>`SELECT visit_id FROM technician_sessions WHERE id = ${id}`;
   if (!peek) throw notFound('钟单不存在');
@@ -790,7 +790,8 @@ export async function voidSession(deps: Deps, id: number, raw: unknown, ctx: OpC
     // 8.3.27 结账锁单：退钟要作废明细，锁着的先解锁
     assertBillUnlocked(visit);
     await tx`SELECT id FROM bills WHERE id = ${visit.billId} FOR UPDATE`;
-    const [cur] = await tx<{ status: string; sessionNo: string }[]>`SELECT status, session_no FROM technician_sessions WHERE id = ${id}`;
+    const [cur] = await tx<{ status: string; sessionNo: string; spaceId: number | null }[]>`SELECT status, session_no, space_id FROM technician_sessions WHERE id = ${id}`;
+    assertSessionRoom(cur!, expectedSpaceId);
     if (cur!.status !== 'waiting' && cur!.status !== 'serving') throw conflict('SESSION_CLOSED', `钟单 ${cur!.sessionNo} 已结束，不能再退钟`);
     if (cur!.status === 'serving' && !written) throw unprocessable('REASON_REQUIRED', '已经上钟的退钟请写原因（至少 2 个字）');
     const reason = written || NO_REASON;

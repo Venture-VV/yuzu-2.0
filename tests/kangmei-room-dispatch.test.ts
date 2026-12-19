@@ -133,7 +133,8 @@ describe('康美部在康美养生退房、换房（店主 2026-12-16，docs/CRM
     const post = (id: number, action: string, body: Record<string, unknown> = {}, room = 'S711') => api(ctx.app, km, 'POST', on(room, `sessions/${id}/${action}`), body);
     expect(code(await post(orig.id, 'finish', {}, 'S712'))).toBe('SESSION_NOT_IN_ROOM');
     expect((await api(ctx.app, km, 'POST', `/api/clockroom/sessions/${orig.id}/void`, { reason: '权限测试' })).status).toBe(403);
-    expect((await kmAct('S711', 'backfill')).status).toBe(403);
+    // 2026-12-19 迁移 1033：康美部凭 room.session 可在房态补单（空请求体应进入参数校验 400 而非 403）
+    expect((await kmAct('S711', 'backfill')).status).toBe(400);
     const extend = { sessionId: orig.id, quantity: 1, expectedTotal: 98000 };
     const key = randomUUID();
     for (let i = 0; i < 2; i++) {
@@ -187,8 +188,8 @@ describe('康美部在康美养生退房、换房（店主 2026-12-16，docs/CRM
     expect((await post(third.id, 'finish')).status).toBe(200);
     await ctx.sql`UPDATE staff SET permission_adjust = ${ctx.sql.json({ add: [], remove: ['room.session'] })} WHERE username = ${USERNAME}`;
     expect((await details()).sessions).toEqual([]);
-    for (const action of ['swap-tech', 'extend', 'add-item', 'queue-item']) expect((await kmAct('S711', action)).status).toBe(403);
-    for (const action of ['start', 'finish', 'arrive', 'change']) expect((await post(third.id, action)).status).toBe(403);
+    for (const action of ['swap-tech', 'extend', 'add-item', 'queue-item', 'backfill', 'overnight']) expect((await kmAct('S711', action)).status).toBe(403);
+    for (const action of ['start', 'finish', 'arrive', 'change', 'void']) expect((await post(third.id, action)).status).toBe(403);
     await ctx.sql`UPDATE staff SET permission_adjust = ${ctx.sql.json({ add: [], remove: [] })} WHERE username = ${USERNAME}`;
     expect((await kmAct('S711', 'checkout', { seenUnpaid: 0, inHouse: true, seenRoomFee: null })).status).toBe(200);
     await clean('S711');
@@ -367,22 +368,27 @@ describe('康美部在康美养生退房、换房（店主 2026-12-16，docs/CRM
     expect(message(await clerkMove('S711'))).toContain('YY-KM-762');
     expect((await room('S712')).guests.map((g) => g.tagCode)).toEqual([c.tagCode]);
 
-    // 后台给这位去掉「房间调度」（个人微调，下一次请求就生效）：都拒绝，房间不动
+    // 后台给这位去掉「房间调度」（个人微调，下一次请求就生效）：退房/换房/撤房/并房/改房态与 space_state 查回都拒绝，房间不动
     await ctx.sql`UPDATE staff SET permission_adjust = ${ctx.sql.json({ add: [], remove: ['room.dispatch'] })} WHERE username = ${USERNAME}`;
-    expect((await api(ctx.app, km, 'GET', on('S712', 'checkout-preview'))).status).toBe(403);
-    expect((await kmAct('S712', 'move', { toSpaceId: spaceId.S711, note: '' })).status).toBe(403);
-    expect((await kmAct('S712', 'checkout', { seenUnpaid: 0, inHouse: true })).status).toBe(403);
-    expect((await api(ctx.app, km, 'GET', `/api/room-center/ops/${randomUUID()}?type=space_dispatch`)).status).toBe(403);
-    // 第 61 节加的几样一样拒绝：撤房、并房、拆并、改房态、派清房员、按改房态那一类查回
-    expect((await kmAct('S712', 'revoke', { reason: '合成：开错了' })).status).toBe(403);
-    expect((await kmAct('S712', 'merge', { withSpaceId: spaceId.F711 })).status).toBe(403);
-    expect((await kmAct('S712', 'unmerge')).status).toBe(403);
-    expect((await kmAct('S711', 'restore', { note: '' })).status).toBe(403);
-    expect((await api(ctx.app, km, 'GET', '/api/room-center/inspectors?duty=clean')).status).toBe(403);
-    expect((await api(ctx.app, km, 'GET', `/api/room-center/ops/${randomUUID()}?type=space_state`)).status).toBe(403);
-    expect((await room('S712')).guests.map((g) => g.tagCode)).toEqual([c.tagCode]);
-    expect((await room('S711')).status).toBe('maintenance');
-    await ctx.sql`UPDATE staff SET permission_adjust = ${ctx.sql.json({ add: [], remove: [] })} WHERE username = ${USERNAME}`;
+    try {
+      expect((await api(ctx.app, km, 'GET', on('S712', 'checkout-preview'))).status).toBe(403);
+      expect((await kmAct('S712', 'move', { toSpaceId: spaceId.S711, note: '' })).status).toBe(403);
+      expect((await kmAct('S712', 'checkout', { seenUnpaid: 0, inHouse: true })).status).toBe(403);
+      // 第 61 节加的几样一样拒绝：撤房、并房、拆并、改房态、派清房员、按改房态那一类查回
+      expect((await kmAct('S712', 'revoke', { reason: '合成：开错了' })).status).toBe(403);
+      expect((await kmAct('S712', 'merge', { withSpaceId: spaceId.F711 })).status).toBe(403);
+      expect((await kmAct('S712', 'unmerge')).status).toBe(403);
+      expect((await kmAct('S711', 'restore', { note: '' })).status).toBe(403);
+      expect((await api(ctx.app, km, 'GET', '/api/room-center/inspectors?duty=clean')).status).toBe(403);
+      expect((await api(ctx.app, km, 'GET', `/api/room-center/ops/${randomUUID()}?type=space_state`)).status).toBe(403);
+      // 再同时去掉「房内项目操作」（迁移 1033 开放的切换过夜使用 space_dispatch）：space_dispatch 查回也拒绝
+      await ctx.sql`UPDATE staff SET permission_adjust = ${ctx.sql.json({ add: [], remove: ['room.dispatch', 'room.session'] })} WHERE username = ${USERNAME}`;
+      expect((await api(ctx.app, km, 'GET', `/api/room-center/ops/${randomUUID()}?type=space_dispatch`)).status).toBe(403);
+      expect((await room('S712')).guests.map((g) => g.tagCode)).toEqual([c.tagCode]);
+      expect((await room('S711')).status).toBe('maintenance');
+    } finally {
+      await ctx.sql`UPDATE staff SET permission_adjust = ${ctx.sql.json({ add: [], remove: [] })} WHERE username = ${USERNAME}`;
+    }
 
     // 收尾：钟房退房
     await finishAll('S712');
