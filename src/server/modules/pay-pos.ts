@@ -132,7 +132,7 @@ async function applyPosResult(db: Sql, id: number, r: PosResult): Promise<void> 
 
 async function posRow(deps: Deps, id: number): Promise<(PosRow & { status: string; provider: string; staffId: number }) | null> {
   const [t] = await deps.sql<{ id: number; outTradeNo: string; amountCents: number; cashId: string | null; createdAt: Date; status: string; provider: string; staffId: number }[]>`
-    SELECT id, out_trade_no, amount_cents, pos_cash_id AS cash_id, created_at, status, provider, staff_id FROM pay_transactions WHERE id = ${id}`;
+    SELECT id, out_trade_no, amount_cents, pos_desk_no AS cash_id, created_at, status, provider, staff_id FROM pay_transactions WHERE id = ${id}`;
   if (!t) return null;
   if (t.provider !== 'bank_card' || !t.cashId) throw badRequest('这一笔不是推到 POS 刷卡的');
   return { ...t, id: Number(t.id), amountCents: Number(t.amountCents), staffId: Number(t.staffId), cashId: t.cashId };
@@ -208,13 +208,13 @@ export async function startPosPay(deps: Deps, raw: unknown, actor: Actor, ip?: s
         if (n!.n !== tableSessionIds.length) throw conflict('TABLE_CLOSED', '要收款的桌台有的已经结过账，请刷新后重新推');
       }
       const shiftId = await lockPaymentShift(tx, actor.id, seenShift);
-      const [busy] = await tx<{ id: number }[]>`SELECT id FROM pay_transactions WHERE pos_cash_id = ${input.cashId} AND status = 'paying' LIMIT 1`;
+      const [busy] = await tx<{ id: number }[]>`SELECT id FROM pay_transactions WHERE pos_desk_no = ${input.cashId} AND status = 'paying' LIMIT 1`;
       if (busy) throw posBusy(term.name);
       const [seq] = await tx<{ id: string }[]>`SELECT nextval('pay_transactions_id_seq')::text AS id`;
       const id = seq!.id;
       const outTradeNo = newOutTradeNo(id);
       await tx`
-        INSERT INTO pay_transactions (id, out_trade_no, provider, adapter, purpose, amount_cents, client_key, request_hash, staff_id, shift_id, visit_ids, table_session_ids, pos_cash_id)
+        INSERT INTO pay_transactions (id, out_trade_no, provider, adapter, purpose, amount_cents, client_key, request_hash, staff_id, shift_id, visit_ids, table_session_ids, pos_desk_no)
         VALUES (${id}, ${outTradeNo}, 'bank_card', ${a.mode}, ${input.purpose}, ${input.amountCents}, ${input.clientKey}, ${requestHash}, ${actor.id}, ${shiftId}, ${visitIds}, ${tableSessionIds}, ${input.cashId})`;
       await writeAudit(tx, {
         staffId: actor.id,
@@ -265,7 +265,7 @@ export async function sweepPos(deps: Deps, now = new Date()): Promise<number> {
   const a = posTerminalAdapter(deps.config.integrations);
   if (!a) return 0;
   const rows = await deps.sql<{ id: number; outTradeNo: string; amountCents: number; cashId: string; createdAt: Date }[]>`
-    SELECT id, out_trade_no, amount_cents, pos_cash_id AS cash_id, created_at FROM pay_transactions
+    SELECT id, out_trade_no, amount_cents, pos_desk_no AS cash_id, created_at FROM pay_transactions
     WHERE status = 'paying' AND provider = 'bank_card'
       AND created_at < ${new Date(now.getTime() - POS_SWEEP_AFTER_MS)} AND created_at > ${new Date(now.getTime() - POS_SWEEP_WITHIN_MS)}
     ORDER BY id LIMIT 20`;

@@ -38,6 +38,6 @@ BEGIN
   END IF;
   RETURN NEW;
 END $$;
-ALTER TABLE pay_transactions DROP CONSTRAINT IF EXISTS pay_transactions_pos_check, DROP COLUMN IF EXISTS pos_detail, DROP COLUMN IF EXISTS pos_cash_id;
+ALTER TABLE pay_transactions DROP CONSTRAINT IF EXISTS pay_transactions_pos_check, DROP COLUMN IF EXISTS pos_detail, DROP COLUMN IF EXISTS pos_desk_no;
 COMMENT ON COLUMN pay_transactions.provider IS NULL;
 DELETE FROM schema_migrations WHERE version = '1031_pay_tx_pos.sql';

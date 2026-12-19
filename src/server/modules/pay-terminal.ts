@@ -165,7 +165,7 @@ async function views(db: Db, where: Fragment): Promise<PayTxView[]> {
       tableSessionIds: string[] | null;
       scopeTags: string[] | null;
       scopeTables: string[] | null;
-      posCashId: string | null;
+      posDeskNo: string | null;
       posDetail: Record<string, string> | null;
     })[]
   >`
@@ -177,7 +177,7 @@ async function views(db: Db, where: Fragment): Promise<PayTxView[]> {
                                 WHEN 'recharge' THEN (SELECT doc_no FROM recharges WHERE id = t.consumed_id)
                                 WHEN 'team_leave' THEN (SELECT visit_no FROM visits WHERE id = t.consumed_id)
                                 WHEN 'away_lock' THEN (SELECT visit_no FROM visits WHERE id = t.consumed_id) END AS consumed_no,
-           t.staff_id, s.display_name AS staff_name, t.created_at, t.pos_cash_id, t.pos_detail
+           t.staff_id, s.display_name AS staff_name, t.created_at, t.pos_desk_no, t.pos_detail
     FROM pay_transactions t JOIN staff s ON s.id = t.staff_id
     WHERE ${where}
     ORDER BY t.id DESC LIMIT 200`;
@@ -185,7 +185,7 @@ async function views(db: Db, where: Fragment): Promise<PayTxView[]> {
     db,
     rows.map((r) => Number(r.id)),
   );
-  return rows.map(({ consumedKind, consumedId, consumedNo, visitIds, tableSessionIds, scopeTags, scopeTables, posCashId, posDetail, ...r }) => ({
+  return rows.map(({ consumedKind, consumedId, consumedNo, visitIds, tableSessionIds, scopeTags, scopeTables, posDeskNo, posDetail, ...r }) => ({
     ...r,
     id: Number(r.id),
     staffId: Number(r.staffId),
@@ -196,7 +196,7 @@ async function views(db: Db, where: Fragment): Promise<PayTxView[]> {
       visitIds || tableSessionIds ? { visitIds: (visitIds ?? []).map(Number), tagCodes: scopeTags ?? [], tableSessionIds: (tableSessionIds ?? []).map(Number), tableNames: scopeTables ?? [] } : null,
     refunds: refunds.filter((x) => x.txId === Number(r.id)),
     // POS 刷卡的（docs/ALLINPAY.md 第 7 节）：这台 POS 叫什么、是不是还在等 POS 回结果由 pay-pos.ts 补上
-    pos: posCashId ? { cashId: posCashId, terminalName: null, waiting: false, cardTail: posDetail?.cardTail ?? null, traceNo: posDetail?.traceNo ?? null, issuer: posDetail?.issuer ?? null } : null,
+    pos: posDeskNo ? { cashId: posDeskNo, terminalName: null, waiting: false, cardTail: posDetail?.cardTail ?? null, traceNo: posDetail?.traceNo ?? null, issuer: posDetail?.issuer ?? null } : null,
   }));
 }
 
