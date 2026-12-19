@@ -743,8 +743,10 @@ export async function placeGuestMassageOrder(deps: Deps, bound: BoundSpace, raw:
   const pricedItem = (await loadPricedItems(deps.sql, [input.itemId])).get(input.itemId);
   if (!pricedItem) throw unprocessable('ITEM_UNAVAILABLE', '该项目尚未配置价目，请联系服务员');
 
-  if (input.mode === 'lounge') {
-    // ── 方式 A：休息按摩 → 直连挂账派钟 + 记 seat_orders + 记 guest_massage_orders + 0.5 秒推康美 ──
+  const canDirectDispatch = input.mode === 'lounge' && (isLobbyBusinessType(bound.businessType) || isTechnicianBusinessType(bound.businessType) || (await groupDispatchOf(deps.sql, bound.spaceId)));
+
+  if (canDirectDispatch) {
+    // ── 方式 A：休息按摩（休息大厅床位 / 可派钟空间）→ 直连挂账派钟 + 记 seat_orders + 记 guest_massage_orders + 0.5 秒推康美 ──
     const { clientKey: key, unlockToken: _tok, ...hashPayload } = input;
     const requestHash = hashRequest({ op: 'guest_massage_lounge', spaceId: bound.spaceId, ...hashPayload });
     const { PostInput, postChargesTx } = await loadBills();
@@ -872,7 +874,7 @@ export async function placeGuestMassageOrder(deps: Deps, bound: BoundSpace, raw:
           item_category, duration_minutes, amount_cents, unlocked_by, unlock_card_id, client_key, created_by, created_at
         )
         VALUES (
-          ${store}, 'room', 'arrange_queue', 'pending', ${bound.id}, ${bound.spaceId}, ${visit.id}, ${hit.tagId}, ${tech.id}, ${input.itemId},
+          ${store}, ${input.mode}, 'arrange_queue', 'pending', ${bound.id}, ${bound.spaceId}, ${visit.id}, ${hit.tagId}, ${tech.id}, ${input.itemId},
           ${itemMeta.groupName}, ${itemMeta.durationMinutes}, ${priced.unitPrice}, ${unlock.staffId}, ${unlock.cardId}, ${input.clientKey}, ${ctx.actor.id}, ${at}
         )
         RETURNING id::int AS id`;
@@ -885,7 +887,7 @@ export async function placeGuestMassageOrder(deps: Deps, bound: BoundSpace, raw:
         targetId: visit.id,
         detail: {
           orderId: orderRow!.id,
-          mode: 'room',
+          mode: input.mode,
           fulfillment: 'arrange_queue',
           space: bound.label,
           tag: hit.tagCode,

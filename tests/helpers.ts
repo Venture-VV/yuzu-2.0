@@ -792,6 +792,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '1026_kangmei_sales.sql',
   '1027_room_wait_vip_priority.sql',
   '1028_room_wait_vip_priority_validate.sql',
+  '1029_guest_massage_apk.sql',
+  '1030_guest_massage_apk_validate.sql',
 ];
 
 /** 从 first（含）起到最后一个迁移：升级用例从某个版本的库升级时应该应用的迁移 */

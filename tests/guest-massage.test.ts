@@ -18,6 +18,7 @@ import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 let ctx: TestContext;
 let termPrimary = '';
 let termCoBound = '';
+let termLoungeBed = '';
 let kangmeiCookie = '';
 let waiterId = 0;
 let spaItemId = 0;
@@ -116,6 +117,19 @@ beforeAll(async () => {
   expect(bind2.statusCode, bind2.body).toBe(200);
   const c2 = bind2.cookies.find((c) => c.name === 'yuzu_gm_space')!;
   termCoBound = `${baseSession2}; ${c2.name}=${c2.value}`;
+
+  // 第三只 APK 绑定休息大厅床位 L105（测试方式 C 休息按摩直连挂账派钟）
+  const baseSession3 = await login(ctx.app, 'rt_gm01');
+  const key3 = randomBytes(32).toString('base64url');
+  const bind3 = await ctx.app.inject({
+    method: 'POST',
+    url: '/api/room-terminal/guest-massage/bind',
+    headers: { cookie: baseSession3 },
+    payload: { deviceKey: key3, spaceId: spaceId.L105, replace: false, coBind: true },
+  });
+  expect(bind3.statusCode, bind3.body).toBe(200);
+  const c3 = bind3.cookies.find((c) => c.name === 'yuzu_room_terminal')!;
+  termLoungeBed = `${baseSession3}; ${c3.name}=${c3.value}`;
 });
 
 afterAll(async () => ctx?.close());
@@ -161,8 +175,8 @@ test('对客按摩双 APK 全链路：权限卡绑定、同房共绑、解锁下
     expect(admin.cards[0]!.label).toBe('康美解锁卡1号');
 
     // 已绑为按摩权限卡的芯片不能再绑成技师工牌
-    const techBind = await api(ctx.app, ctx.owner, 'POST', `/api/pool/technicians/${techIdleId}/card`, { uid: CARD_UID });
-    expect(techBind.status).toBe(409);
+    const techBind = await api(ctx.app, ctx.owner, 'PUT', `/api/technicians/${techIdleId}/card`, { uid: CARD_UID });
+    expect(techBind.status, JSON.stringify(techBind.body)).toBe(409);
     expect(techBind.body.error.code).toBe('CARD_IS_AUTH');
   });
 
@@ -222,7 +236,7 @@ test('对客按摩双 APK 全链路：权限卡绑定、同房共绑、解锁下
     expect(hit).toMatchObject({ tagCode: guest.tagCode, itemName: '暖晶安睡疗愈SPA', techNo: '38', status: 'pending', unlockedByName: '服务顾问陈' });
 
     // 包房按摩在康美排房出单前不扣账
-    const linesBefore = await ctx.sql`SELECT id FROM bill_lines l JOIN visits v ON v.bill_id = l.bill_id WHERE v.id = ${guest.visitId} AND l.status = 'active'`;
+    const linesBefore = await ctx.sql`SELECT l.id FROM bill_lines l JOIN visits v ON v.bill_id = l.bill_id WHERE v.id = ${guest.visitId} AND l.status = 'active'`;
     expect(linesBefore).toHaveLength(0);
 
     // 同一解锁凭证不可复用下第二单
@@ -259,14 +273,14 @@ test('对客按摩双 APK 全链路：权限卡绑定、同房共绑、解锁下
     expect(afterArr?.arrangedSpaceLabel).toContain('S301');
   });
 
-  await step('方式 C · 休息按摩：员工解锁 + 客人刷手牌 → 直连挂账派钟并实时推送康美，原样重提不重复扣账', async () => {
+  await step('方式 C · 休息按摩（休息大厅床位 L105）：员工解锁 + 客人刷手牌 → 直连挂账派钟并实时推送康美，原样重提不重复扣账', async () => {
     const guest = await enterGuest();
-    const ul = await api(ctx.app, termCoBound, 'POST', '/api/room-terminal/guest-massage/unlock', { cardUid: CARD_UID });
+    const ul = await api(ctx.app, termLoungeBed, 'POST', '/api/room-terminal/guest-massage/unlock', { cardUid: CARD_UID });
     expect(ul.status, JSON.stringify(ul.body)).toBe(200);
     const unlock = ul.body as GuestMassageUnlockView;
 
     const clientKey = randomUUID();
-    const placed = await api(ctx.app, termCoBound, 'POST', '/api/room-terminal/guest-massage/orders', {
+    const placed = await api(ctx.app, termLoungeBed, 'POST', '/api/room-terminal/guest-massage/orders', {
       clientKey,
       mode: 'lounge',
       unlockToken: unlock.unlockToken,
@@ -289,7 +303,7 @@ test('对客按摩双 APK 全链路：权限卡绑定、同房共绑、解锁下
     expect(lines[0]!.sessionId).toBeTruthy();
 
     // 原样重提不重复记账
-    const retry = await api(ctx.app, termCoBound, 'POST', '/api/room-terminal/guest-massage/orders', {
+    const retry = await api(ctx.app, termLoungeBed, 'POST', '/api/room-terminal/guest-massage/orders', {
       clientKey,
       mode: 'lounge',
       unlockToken: unlock.unlockToken,
