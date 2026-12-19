@@ -19,7 +19,7 @@ import type { OrderSwitch, RoomOrderSummary } from './room-orders';
 import type { BookingKind, BookingSource, BookingStatus } from './bookings';
 import type { TechBookingStage, TechBookingType } from './tech-bookings';
 import type { RoomDepartment } from './room-center-rules';
-import type { RoomCleanTaskView, RoomCreditView, RoomReminderView } from './room-center-1211';
+import type { RoomCleanTaskView, RoomReminderView } from './room-center-1211';
 import type { RoomFeePlanView } from './room-fees';
 
 /**
@@ -292,8 +292,6 @@ export interface RoomGuestView {
   /** 房态优化需求 6：开单时加入了 VIP 队列（候排补排技师时排在普通单前面）；vipLevel 是当时的会员等级（散客 0） */
   vip?: boolean;
   vipLevel?: number;
-  /** 房态优化需求 3：这一单现在的提成人、扩钟人（只看房态的账号看不到，为空） */
-  credits?: RoomCreditView[];
 }
 
 /** 排队的钟的派法：同一位技师接着做 / 到时候交给钟房按当时的轮钟派 */
@@ -576,7 +574,7 @@ export const ROOM_EVENT_KINDS = [
   // 8.3.57（迁移 830）：排队的钟（FL3，房2）、改已做完的安排（FL4，房5）
   'queue',
   'amend',
-  // 房态功能优化（店主 2026-12-11，迁移 985）：设提醒、提醒处理完 / 取消、提成人 / 扩钟人、指派清扫
+  // 房态功能优化（店主 2026-12-11，迁移 985）：设提醒、提醒处理完 / 取消、提成人 / 扩钟人（2026-12-19 下线写入，保留类型用于展示历史记录）、指派清扫
   'remind',
   'remind_end',
   'credit',

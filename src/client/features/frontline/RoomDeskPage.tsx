@@ -658,7 +658,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     setSelKey(r.key);
     f.reveal(r, false);
   };
-  // 房态优化 2026-12-11：提醒、提成人 / 扩钟人、消费明细、打消费单、指派查房（roomDesk1211.tsx；2026-12-14 改成派给查房员）
+  // 房态优化 2026-12-11：提醒、消费明细、打消费单、指派查房（roomDesk1211.tsx；2026-12-14 改成派给查房员；提成人 / 扩钟人已于 2026-12-19 下线）
   const d12 = useDesk1211({ kit, board, rooms, moves, state, can, now, say, no, fail, refresh, openRoom: (key) => openRoom(rooms.find((r) => r.key === key)) });
   const openAlertRoom = (spaceId: number | null) => openRoom(spaceId === null ? null : rooms.find((r) => r.spaceId === spaceId && r.kind !== 'hotel'));
   /**
@@ -851,7 +851,6 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     if (cmd === 'hx') return sel.status === 'in_use' ? ops.changeItem(sel) : no(`${roomName(sel)}现在${ROOM_STATUS_LABELS[sel.status]}`, stateHint(sel));
     if (cmd === 'ft') return ops.changeState(sel, roomState);
     if (cmd === 'tx') return d12.remind(sel);
-    if (cmd === 'tc') return d12.credit(sel);
     if (cmd === 'xf') return d12.openBill(sel);
     if (cmd === 'dy') return d12.print(sel);
     if (cmd === 'qs') return d12.clean(sel);
@@ -1179,7 +1178,6 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
           why: '房里有客人才能设；要「钟房派钟」权限',
           run: () => void runCommand('tx'),
         },
-        { key: 'tc', name: '提成人 / 扩钟人', on: sel.guests.some((g) => g.registrationId !== null) && dispatcher, why: '房态登记的客人才有；要「钟房派钟」权限', run: () => void runCommand('tc') },
         { key: 'xf', name: '消费明细', on: sel.guests.length > 0 && can('frontdesk.read'), why: '房里有客人才有；要「前台查看」权限', run: () => void runCommand('xf') },
         { key: 'dy', name: '打消费单', on: sel.guests.length > 0 && can('frontdesk.read'), why: '房里有客人才有；要「前台查看」权限', run: () => void runCommand('dy') },
         {
