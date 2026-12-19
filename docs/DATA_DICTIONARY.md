@@ -7,7 +7,7 @@
 「只追加」的表（账本、流水、审批动作、归档表）有触发器拒绝改删，改错走冲正或作废登记。
 列表里「键」：`PK` 主键；「引用」是外键指向的表。
 
-共 604 张表、7278 列。
+共 604 张表、7280 列。
 
 ## 目录
 
@@ -3836,6 +3836,8 @@ v0.7.15 · 飞书需求 RQ-004 第二段（docs/FLOORPLAN.md）：底图转换�
 | rules | jsonb |  |  |  |  | 结构化规则 JSON（mode、baseKind、volumeCalc、itemRules、categoryRules、priceTiers、volumeTiers 等；金额单位分、比例单位万分比） |
 | effective_at | timestamp with time zone |  |  | now() |  | 生效时刻（应用时钟）：结账单按结账时刻取当时生效版本，改规则不影响已结账历史 |
 | note | text |  |  | ''::text |  | 本次规则修改说明（最多 100 字） |
+| client_key | uuid |  | 是 |  |  | 发布规则的操作编号（幂等键）：断网或响应丢失后原样重提可查回原版本，不重复生成版本 |
+| request_hash | text |  |  | ''::text |  | 原请求内容 SHA-256 摘要：同一操作编号重提时核对内容一致 |
 | created_by | bigint |  | 是 |  | staff | 发布该版本的员工（staff.id） |
 | created_at | timestamp with time zone |  |  | now() |  |  |
 

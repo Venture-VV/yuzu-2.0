@@ -13,9 +13,11 @@ import { z } from 'zod';
 import { DEFAULT_STORE_TIMEZONE } from '@shared/business-date';
 import type { PriceTier, TierPrice } from '@shared/catalog';
 import {
+  allocateCheckoutLevelDiscounts,
   computeKangmeiSales,
   DEFAULT_KANGMEI_RULES,
   formatRateBp,
+  isOrderCountableForVolume,
   KANGMEI_BASE_KINDS,
   KANGMEI_LINE_SOURCE_LABELS,
   KANGMEI_LINE_SOURCES,
@@ -32,11 +34,16 @@ import {
   normalizeKangmeiRules,
   unsettledBusinessDate,
   validateKangmeiRules,
+  type CheckoutDiscountPayment,
+  type CheckoutGroupBuyOffset,
+  type CheckoutLineForAlloc,
   type ComputedKangmeiLine,
   type KangmeiCommissionRules,
   type KangmeiCommissionSettings,
   type KangmeiLineSource,
+  type KangmeiOrderEval,
   type KangmeiRuleCatalogItem,
+  type KangmeiRuleOpLookup,
   type KangmeiRuleVersion,
   type KangmeiSalesSummary,
   type KangmeiStaffDetailResult,
@@ -49,7 +56,9 @@ import { guard, guardAny } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
 import type { Deps } from '../lib/context';
 import { csvReply, toCsv } from '../lib/csv';
-import { badRequest, notFound, unprocessable } from '../lib/errors';
+import { badRequest, conflict, notFound, unprocessable } from '../lib/errors';
+import { lockOpKey } from '../lib/fences';
+import { hashRequest } from '../lib/idempotency';
 import { lockSettings } from '../lib/rule-settings';
 import { currentStoreId, DEFAULT_STORE_ID, storeIn } from '../lib/store-context';
 import { parse } from '../lib/validate';
@@ -105,8 +114,14 @@ export const KangmeiRulesSchema = z.object({
 });
 
 const SaveRulesInput = z.object({
+  clientKey: z.uuid('缺少有效的操作编号，请刷新页面后重试'),
+  expectedVersionId: z.number().int().positive().nullable().optional(),
   rules: KangmeiRulesSchema,
   note: z.string().trim().max(100, '说明最多 100 字').default(''),
+});
+
+const OpKeyParams = z.object({
+  key: z.uuid('操作编号格式不正确'),
 });
 
 const SimulateInput = z.object({
@@ -274,6 +289,8 @@ interface DbOrderRow {
   checkoutNo: string | null;
   checkoutAt: Date | string;
   businessDate: string;
+  /** 正向结账原本所在的营业日（反结账 -1 行用它定位原周期，精准还原原单提成） */
+  origBusinessDate: string;
   lineId: number;
   tagCode: string;
   roomLabel: string;
@@ -299,19 +316,107 @@ interface DbOrderRow {
   isBatchArrange: boolean;
 }
 
+/** 为已结账明细叠加分摊结账单级优惠（整单 discount、会员折扣 member_discount、门店券 store_coupon），更新 row.netAmount */
+async function applyCheckoutDiscounts(db: Db, rows: DbOrderRow[]): Promise<void> {
+  const checkoutAtById = new Map<number, Date>();
+  for (const r of rows) {
+    if (r.checkoutId !== null) {
+      const id = Number(r.checkoutId);
+      if (!checkoutAtById.has(id)) checkoutAtById.set(id, new Date(r.checkoutAt));
+    }
+  }
+  const checkoutIds = [...checkoutAtById.keys()];
+  if (checkoutIds.length === 0) return;
+
+  const payRows = await db<{ checkoutId: number; method: 'discount' | 'member_discount' | 'store_coupon'; amount: number; couponLines: number[] | null }[]>`
+    SELECT checkout_id, method, amount, coupon_lines
+    FROM checkout_payments
+    WHERE checkout_id IN ${db(checkoutIds)}
+      AND method IN ('discount', 'member_discount', 'store_coupon')
+      AND amount > 0
+    ORDER BY checkout_id, id`;
+  if (payRows.length === 0) return;
+
+  const paymentsByCheckout = new Map<number, CheckoutDiscountPayment[]>();
+  for (const p of payRows) {
+    const cid = Number(p.checkoutId);
+    const list = paymentsByCheckout.get(cid) ?? [];
+    list.push({
+      method: p.method,
+      amount: Number(p.amount),
+      lineIds: Array.isArray(p.couponLines) ? p.couponLines.map(Number) : null,
+    });
+    paymentsByCheckout.set(cid, list);
+  }
+  const affectedIds = [...paymentsByCheckout.keys()];
+
+  const allLines = await db<{ checkoutId: number; lineId: number; listAmount: number; afterLineDiscount: number }[]>`
+    SELECT k.id AS checkout_id, l.id AS line_id, l.amount AS list_amount,
+           greatest(0, l.amount - coalesce((
+             SELECT d.list_amount - d.final_amount FROM bill_line_discounts d
+             WHERE d.line_id = l.id AND d.created_at <= k.created_at AND (d.revoked_at IS NULL OR d.revoked_at > k.created_at)
+             ORDER BY d.id DESC LIMIT 1
+           ), 0))::int AS after_line_discount
+    FROM checkouts k
+    JOIN checkout_bills cb ON cb.checkout_id = k.id
+    JOIN bill_lines l ON l.bill_id = cb.bill_id AND l.posted_at <= k.created_at AND (l.voided_at IS NULL OR l.voided_at > k.created_at)
+    WHERE k.id IN ${db(affectedIds)}
+    ORDER BY k.id, l.id`;
+
+  const linesByCheckout = new Map<number, CheckoutLineForAlloc[]>();
+  for (const l of allLines) {
+    const cid = Number(l.checkoutId);
+    const list = linesByCheckout.get(cid) ?? [];
+    list.push({ lineId: Number(l.lineId), listAmount: Number(l.listAmount), afterLineDiscount: Number(l.afterLineDiscount) });
+    linesByCheckout.set(cid, list);
+  }
+
+  const gbRows = await db<{ checkoutId: number; amount: number; boundLineIds: number[] | null }[]>`
+    SELECT gb.checkout_id, gb.amount, gb.bound_line_ids
+    FROM group_buy_coupons gb
+    JOIN checkouts k ON k.id = gb.checkout_id
+    WHERE gb.checkout_id IN ${db(affectedIds)}
+      AND gb.bound_line_ids IS NOT NULL
+      AND gb.registered_at <= k.created_at
+      AND (gb.voided_at IS NULL OR gb.voided_at > k.created_at)
+    ORDER BY gb.checkout_id, gb.id`;
+  const gbByCheckout = new Map<number, CheckoutGroupBuyOffset[]>();
+  for (const g of gbRows) {
+    if (!Array.isArray(g.boundLineIds) || g.boundLineIds.length === 0) continue;
+    const cid = Number(g.checkoutId);
+    const list = gbByCheckout.get(cid) ?? [];
+    list.push({ amount: Number(g.amount), lineIds: g.boundLineIds.map(Number) });
+    gbByCheckout.set(cid, list);
+  }
+
+  const netByCheckoutLine = new Map<string, number>();
+  for (const cid of affectedIds) {
+    const alloc = allocateCheckoutLevelDiscounts(linesByCheckout.get(cid) ?? [], paymentsByCheckout.get(cid) ?? [], gbByCheckout.get(cid) ?? []);
+    for (const [lineId, net] of alloc.entries()) netByCheckoutLine.set(`${cid}:${lineId}`, net);
+  }
+
+  for (const r of rows) {
+    if (r.checkoutId === null) continue;
+    const key = `${Number(r.checkoutId)}:${Number(r.lineId)}`;
+    const net = netByCheckoutLine.get(key);
+    if (net !== undefined) r.netAmount = net;
+  }
+}
+
 /** 查询区间内已结账（+1）与反结账冲回（-1）的康美项目出单明细（绝不触碰技师侧 room_credit_marks） */
 async function loadSettledOrderRows(db: Db, from: string, to: string): Promise<DbOrderRow[]> {
-  return db<DbOrderRow[]>`
+  const rows = await db<DbOrderRow[]>`
     WITH k AS (
-      SELECT id, checkout_no, created_at, business_date, 1 AS sign, store_id
+      SELECT id, checkout_no, created_at, business_date, business_date AS orig_business_date, 1 AS sign, store_id
       FROM checkouts
       WHERE business_date BETWEEN ${from} AND ${to} AND ${storeIn(db, 'store_id')}
       UNION ALL
-      SELECT id, checkout_no, created_at, void_business_date, -1 AS sign, store_id
+      SELECT id, checkout_no, created_at, void_business_date AS business_date, business_date AS orig_business_date, -1 AS sign, store_id
       FROM checkouts
       WHERE void_business_date BETWEEN ${from} AND ${to} AND ${storeIn(db, 'store_id')}
     )
-    SELECT k.sign, k.id AS checkout_id, k.checkout_no, k.created_at AS checkout_at, k.business_date::text AS business_date,
+    SELECT k.sign, k.id AS checkout_id, k.checkout_no, k.created_at AS checkout_at,
+           k.business_date::text AS business_date, k.orig_business_date::text AS orig_business_date,
            l.id AS line_id, h.code AS tag_code, coalesce(sp.bed_no, sp.code, '') AS room_label,
            l.item_id, l.name AS item_name, i.category, l.tier, l.unit_price, l.quantity,
            l.amount AS list_amount,
@@ -340,20 +445,23 @@ async function loadSettledOrderRows(db: Db, from: string, to: string): Promise<D
           (l.session_id IS NOT NULL AND rr.session_id = l.session_id)
           OR rr.opened_at <= l.posted_at + interval '5 seconds'
         )
-      ORDER BY (l.session_id IS NOT NULL AND rr.session_id = l.session_id) DESC, rr.opened_at DESC, rr.id DESC
+      ORDER BY coalesce(l.session_id IS NOT NULL AND rr.session_id = l.session_id, false) DESC, rr.opened_at DESC, rr.id DESC
       LIMIT 1
     ) r ON true
     LEFT JOIN spaces sp ON sp.id = r.space_id
     LEFT JOIN staff poster ON poster.id = l.posted_by
     WHERE (l.source = 'therapist' OR coalesce(i.technician_required, false))
       AND (bls.id IS NOT NULL OR r.id IS NOT NULL)
-    ORDER BY k.created_at, k.id, l.id`;
+    ORDER BY k.business_date, k.created_at, k.id, l.id`;
+  await applyCheckoutDiscounts(db, rows);
+  return rows;
 }
 
 /** 查询本店在店未结账的有效康美项目出单明细（绝不触碰已结账单与技师提成人表） */
 async function loadUnsettledOrderRows(db: Db): Promise<DbOrderRow[]> {
   return db<DbOrderRow[]>`
-    SELECT 1 AS sign, NULL::bigint AS checkout_id, NULL::text AS checkout_no, l.posted_at AS checkout_at, ''::text AS business_date,
+    SELECT 1 AS sign, NULL::bigint AS checkout_id, NULL::text AS checkout_no, l.posted_at AS checkout_at,
+           ''::text AS business_date, ''::text AS orig_business_date,
            l.id AS line_id, h.code AS tag_code, coalesce(sp.bed_no, sp.code, '') AS room_label,
            l.item_id, l.name AS item_name, i.category, l.tier, l.unit_price, l.quantity,
            l.amount AS list_amount,
@@ -380,7 +488,7 @@ async function loadUnsettledOrderRows(db: Db): Promise<DbOrderRow[]> {
           (l.session_id IS NOT NULL AND rr.session_id = l.session_id)
           OR rr.opened_at <= l.posted_at + interval '5 seconds'
         )
-      ORDER BY (l.session_id IS NOT NULL AND rr.session_id = l.session_id) DESC, rr.opened_at DESC, rr.id DESC
+      ORDER BY coalesce(l.session_id IS NOT NULL AND rr.session_id = l.session_id, false) DESC, rr.opened_at DESC, rr.id DESC
       LIMIT 1
     ) r ON true
     LEFT JOIN spaces sp ON sp.id = r.space_id
@@ -624,6 +732,156 @@ function applyDisplayFilters(full: { summary: KangmeiSalesSummary; linesBySeller
   };
 }
 
+/** 纯日期字符串前一天（YYYY-MM-DD → YYYY-MM-DD） */
+function prevDayStr(ymd: string): string {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y!, m! - 1, d! - 1));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+}
+
+/** 某营业日所在自然月的最后一天（YYYY-MM-DD） */
+function monthEndStr(ymd: string): string {
+  const [y, m] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y!, m!, 0));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+}
+
+/** 将 DB 行转为引擎输入行 */
+function toRawSettledLines(
+  rows: readonly DbOrderRow[],
+  versions: readonly RuleVersionRow[],
+  overrideRules: KangmeiCommissionRules | null,
+  aliasToKey: ReadonlyMap<string, string>,
+  rosterByKey: ReadonlyMap<string, KangmeiStaffProfile>,
+  reversals?: ReadonlyMap<string, KangmeiOrderEval>,
+): RawKangmeiOrderLine[] {
+  const out: RawKangmeiOrderLine[] = [];
+  for (const row of rows) {
+    const picked = overrideRules ? { rules: overrideRules, versionId: null } : rulesAt(versions, new Date(row.checkoutAt));
+    const resolved = resolveRowSeller(row, picked.rules, aliasToKey, rosterByKey);
+    if (!resolved) continue;
+    const checkoutId = row.checkoutId === null ? null : Number(row.checkoutId);
+    const lineId = Number(row.lineId);
+    const clKey = `${checkoutId ?? 0}:${lineId}`;
+    out.push({
+      sign: row.sign,
+      settled: true,
+      checkoutId,
+      checkoutNo: row.checkoutNo,
+      checkoutAt: new Date(row.checkoutAt).toISOString(),
+      businessDate: row.businessDate,
+      lineId,
+      tagCode: row.tagCode,
+      roomLabel: row.roomLabel,
+      sellerKey: resolved.sellerKey,
+      sellerNo: resolved.sellerNo,
+      sellerName: resolved.sellerName,
+      source: resolved.source,
+      itemId: row.itemId === null ? null : Number(row.itemId),
+      itemName: row.itemName,
+      category: row.category || '未分类',
+      tier: row.tier,
+      unitPrice: Number(row.unitPrice),
+      quantity: Number(row.quantity),
+      listAmount: Number(row.listAmount),
+      netAmount: Number(row.netAmount),
+      postedAt: new Date(row.postedAt).toISOString(),
+      ruleVersionId: picked.versionId,
+      rules: picked.rules,
+      ...(row.sign === -1 && reversals?.has(clKey) ? { reversalOf: reversals.get(clKey) } : {}),
+    });
+  }
+  return out;
+}
+
+/**
+ * 为跨窗反结账冲回行恢复原正向结账单在原周期实际算得的提成与序号（防止跨月/跨期反结账按冲回当期空桶少扣阶梯加成）。
+ * 仅在当前窗口存在未配对 -1 行时触发，常态下零额外查询。
+ */
+async function resolveCrossWindowReversals(params: {
+  db: Db;
+  from: string;
+  settledDb: readonly DbOrderRow[];
+  versions: readonly RuleVersionRow[];
+  activeRules: KangmeiCommissionRules;
+  activeVersionId: number | null;
+  simulated: boolean;
+  overrideRules: KangmeiCommissionRules | null;
+  roster: readonly KangmeiStaffProfile[];
+  aliasToKey: ReadonlyMap<string, string>;
+  rosterByKey: ReadonlyMap<string, KangmeiStaffProfile>;
+}): Promise<Map<string, KangmeiOrderEval>> {
+  const { db, from, settledDb, versions, activeRules, activeVersionId, simulated, overrideRules, roster, aliasToKey, rosterByKey } = params;
+  const netByKey = new Map<string, number>();
+  for (const r of settledDb) {
+    const k = `${r.checkoutId ?? 0}:${r.lineId}`;
+    netByKey.set(k, (netByKey.get(k) ?? 0) + r.sign);
+  }
+  const unpairedVoids = settledDb.filter((r) => r.sign === -1 && (netByKey.get(`${r.checkoutId ?? 0}:${r.lineId}`) ?? 0) < 0);
+  if (unpairedVoids.length === 0) return new Map();
+
+  // 按原结账单的周期聚合成最少查询区间（截止到本次查询窗前一天，确保反映原单在本次冲回之前的真实计提）
+  const priorLimit = prevDayStr(from);
+  const periods = new Map<string, { pFrom: string; pTo: string; keys: Set<string> }>();
+  for (const v of unpairedVoids) {
+    const picked = overrideRules ? { rules: overrideRules } : rulesAt(versions, new Date(v.checkoutAt));
+    const origDate = v.origBusinessDate || v.businessDate;
+    let pFrom = origDate;
+    let pTo = origDate;
+    if (picked.rules.volumePeriod === 'month') {
+      pFrom = `${origDate.slice(0, 8)}01`;
+      const mEnd = monthEndStr(origDate);
+      pTo = mEnd < priorLimit ? mEnd : priorLimit;
+    }
+    if (pTo < pFrom) pTo = pFrom;
+    const pk = `${pFrom}..${pTo}`;
+    const entry = periods.get(pk) ?? { pFrom, pTo, keys: new Set<string>() };
+    entry.keys.add(`${v.checkoutId ?? 0}:${v.lineId}`);
+    periods.set(pk, entry);
+  }
+
+  const out = new Map<string, KangmeiOrderEval>();
+  for (const { pFrom, pTo, keys } of periods.values()) {
+    const origRows = await loadSettledOrderRows(db, pFrom, pTo);
+    const rawOrig = toRawSettledLines(origRows, versions, overrideRules, aliasToKey, rosterByKey);
+    const origComputed = computeKangmeiSales({
+      from: pFrom,
+      to: pTo,
+      roster,
+      settledLines: rawOrig,
+      unsettledLines: [],
+      activeRules,
+      ruleVersionId: activeVersionId,
+      simulated,
+      overrideRules,
+    });
+    for (const lines of origComputed.linesBySeller.values()) {
+      for (const l of lines) {
+        if (l.sign !== 1 || !l.settled) continue;
+        const k = `${l.checkoutId ?? 0}:${l.lineId}`;
+        if (!keys.has(k)) continue;
+        const rawMatch = rawOrig.find((x) => x.sign === 1 && `${x.checkoutId ?? 0}:${x.lineId}` === k);
+        const ruleUsed = overrideRules ?? rawMatch?.rules ?? activeRules;
+        out.set(k, {
+          baseAmount: l.baseAmount,
+          baseMatch: l.baseMatch,
+          baseRateBp: l.baseRateBp,
+          bonusRateBp: l.bonusRateBp,
+          effectiveRateBp: l.effectiveRateBp,
+          tierLabel: l.tierLabel,
+          baseCommission: l.baseCommission,
+          bonusCommission: l.bonusCommission,
+          totalCommission: l.totalCommission,
+          countForVolume: isOrderCountableForVolume(ruleUsed, { itemId: l.itemId, category: l.category, unitPrice: l.unitPrice }),
+          formula: l.formula,
+          orderRank: l.orderRank,
+        });
+      }
+    }
+  }
+  return out;
+}
+
 /** 构造康美出单统计全量结果（单次只读快照） */
 export async function computeKangmeiSalesReport(
   db: Db,
@@ -661,63 +919,47 @@ export async function computeKangmeiSalesReport(
     simulated = true;
   }
 
-  // 若按自然月累计且查询起始日不是月初 1 号，预先算好本月 1 号到 from 前一天已累计的净有效出单数，保证分段阶梯衔接不归零
+  // 若按自然月累计且查询起始日不是月初 1 号，预先算好本月 1 号到 from 前一天已累计的净有效出单数（严格复用 isOrderCountableForVolume，保证 countForVolume 排除项与正文完全一致）
   const effectiveForPeriod = overrideRules ?? activeRules;
   const priorCounts = new Map<string, number>();
   if (effectiveForPeriod.volumePeriod === 'month' && from.slice(8, 10) !== '01') {
     const monthStart = `${from.slice(0, 8)}01`;
-    const prevDate = new Date(`${from}T00:00:00Z`);
-    prevDate.setUTCDate(prevDate.getUTCDate() - 1);
-    const priorTo = prevDate.toISOString().slice(0, 10);
+    const priorTo = prevDayStr(from);
     if (priorTo >= monthStart) {
       const priorRows = await loadSettledOrderRows(db, monthStart, priorTo);
       for (const row of priorRows) {
         const picked = overrideRules ? { rules: overrideRules } : rulesAt(versions, new Date(row.checkoutAt));
         const resolved = resolveRowSeller(row, picked.rules, aliasToKey, rosterByKey);
         if (!resolved) continue;
-        if (Number(row.unitPrice) < picked.rules.volumeMinUnitPrice) continue;
+        const countable = isOrderCountableForVolume(picked.rules, {
+          itemId: row.itemId === null ? null : Number(row.itemId),
+          category: row.category || '未分类',
+          unitPrice: Number(row.unitPrice),
+        });
+        if (!countable) continue;
         const composite = `${resolved.sellerKey}::${row.businessDate.slice(0, 7)}`;
         priorCounts.set(composite, (priorCounts.get(composite) ?? 0) + row.sign);
       }
-      for (const [k, v] of priorCounts.entries()) if (v < 0) priorCounts.set(k, 0);
     }
   }
 
-  const settledLines: RawKangmeiOrderLine[] = [];
+  const reversals = await resolveCrossWindowReversals({
+    db,
+    from,
+    settledDb,
+    versions,
+    activeRules,
+    activeVersionId,
+    simulated,
+    overrideRules,
+    roster,
+    aliasToKey,
+    rosterByKey,
+  });
+
+  const settledLines = toRawSettledLines(settledDb, versions, overrideRules, aliasToKey, rosterByKey, reversals);
   const settledNetByLine = new Map<number, number>();
-  for (const row of settledDb) {
-    const picked = overrideRules ? { rules: overrideRules, versionId: null } : rulesAt(versions, new Date(row.checkoutAt));
-    const resolved = resolveRowSeller(row, picked.rules, aliasToKey, rosterByKey);
-    if (!resolved) continue;
-    const lineId = Number(row.lineId);
-    settledNetByLine.set(lineId, (settledNetByLine.get(lineId) ?? 0) + row.sign);
-    settledLines.push({
-      sign: row.sign,
-      settled: true,
-      checkoutId: row.checkoutId === null ? null : Number(row.checkoutId),
-      checkoutNo: row.checkoutNo,
-      checkoutAt: new Date(row.checkoutAt).toISOString(),
-      businessDate: row.businessDate,
-      lineId,
-      tagCode: row.tagCode,
-      roomLabel: row.roomLabel,
-      sellerKey: resolved.sellerKey,
-      sellerNo: resolved.sellerNo,
-      sellerName: resolved.sellerName,
-      source: resolved.source,
-      itemId: row.itemId === null ? null : Number(row.itemId),
-      itemName: row.itemName,
-      category: row.category || '未分类',
-      tier: row.tier,
-      unitPrice: Number(row.unitPrice),
-      quantity: Number(row.quantity),
-      listAmount: Number(row.listAmount),
-      netAmount: Number(row.netAmount),
-      postedAt: new Date(row.postedAt).toISOString(),
-      ruleVersionId: picked.versionId,
-      rules: picked.rules,
-    });
-  }
+  for (const l of settledLines) settledNetByLine.set(l.lineId, (settledNetByLine.get(l.lineId) ?? 0) + l.sign);
 
   const unsettledLines: RawKangmeiOrderLine[] = [];
   for (const row of unsettledDb) {
@@ -980,8 +1222,29 @@ export function registerKangmeiSalesRoutes(app: FastifyInstance, deps: Deps) {
     readSnapshot(sql, (tx) => kangmeiCommissionSettings(tx)),
   );
 
+  app.get('/api/admin/kangmei/commission-rules/ops/:key', { preHandler: configGuard }, async (req): Promise<KangmeiRuleOpLookup> => {
+    const { key } = parse(OpKeyParams, req.params);
+    const storeId = currentStoreId();
+    const [row] = await sql<RuleVersionRow[]>`
+      SELECT v.id, v.store_id::int AS store_id, v.rules, v.effective_at, v.note, s.display_name AS created_by_name
+      FROM kangmei_commission_rule_versions v
+      LEFT JOIN staff s ON s.id = v.created_by
+      WHERE v.client_key = ${key} AND v.store_id = ${storeId}`;
+    if (!row) return { found: false, version: null };
+    return {
+      found: true,
+      version: {
+        id: Number(row.id),
+        rules: normalizeKangmeiRules(row.rules),
+        effectiveAt: new Date(row.effectiveAt).toISOString(),
+        note: row.note,
+        createdByName: row.createdByName,
+      },
+    };
+  });
+
   app.put('/api/admin/kangmei/commission-rules', { preHandler: configGuard }, async (req) => {
-    const { rules, note } = parse(SaveRulesInput, req.body);
+    const { clientKey, expectedVersionId, rules, note } = parse(SaveRulesInput, req.body);
     const problem = validateKangmeiRules(rules);
     if (problem) throw unprocessable('INVALID_KANGMEI_RULES', problem);
     const itemIds = [...new Set(rules.itemRules.map((x) => x.itemId))];
@@ -989,23 +1252,40 @@ export function registerKangmeiSalesRoutes(app: FastifyInstance, deps: Deps) {
       const found = await sql<{ id: number }[]>`SELECT id FROM service_items WHERE id IN ${sql(itemIds)}`;
       if (found.length !== itemIds.length) throw badRequest('有指定的项目不存在，请刷新后重试');
     }
-    await sql.begin(async (tx) => {
+    const storeId = currentStoreId();
+    const reqHash = hashRequest({ storeId, expectedVersionId: expectedVersionId ?? null, rules, note });
+    return sql.begin(async (tx) => {
+      await lockOpKey(tx, clientKey);
+      const [existing] = await tx<{ id: number; storeId: number; requestHash: string }[]>`
+        SELECT id, store_id::int AS store_id, request_hash
+        FROM kangmei_commission_rule_versions
+        WHERE client_key = ${clientKey}`;
+      if (existing) {
+        if (existing.storeId !== storeId || existing.requestHash !== reqHash) {
+          throw conflict('IDEMPOTENCY_CONFLICT', '同一个操作编号已用于另一份提成规则，请刷新页面核对后再重新发布');
+        }
+        return kangmeiCommissionSettings(tx);
+      }
       await lockSettings(tx);
-      const before = (await kangmeiCommissionSettings(tx)).current.rules;
+      const cur = await kangmeiCommissionSettings(tx);
+      if (expectedVersionId !== undefined && cur.current.id !== expectedVersionId) {
+        throw conflict('KANGMEI_RULES_CONFLICT', '提成规则刚被其他管理员更新并发布，请刷新核对最新规则后再修改');
+      }
+      const before = cur.current.rules;
       const effectiveAt = new Date();
       const [row] = await tx<{ id: number }[]>`
-        INSERT INTO kangmei_commission_rule_versions (rules, note, created_by, effective_at, store_id)
-        VALUES (${tx.json(rules as never)}, ${note}, ${req.actor.id}, ${effectiveAt}, ${currentStoreId()})
+        INSERT INTO kangmei_commission_rule_versions (rules, note, created_by, effective_at, store_id, client_key, request_hash)
+        VALUES (${tx.json(rules as never)}, ${note}, ${req.actor.id}, ${effectiveAt}, ${storeId}, ${clientKey}, ${reqHash})
         RETURNING id`;
       await writeAudit(tx, {
         staffId: req.actor.id,
         action: 'settings_updated',
         targetType: 'settings',
         targetId: row!.id,
-        detail: { key: 'kangmei_commission_rules', before, after: rules, note },
+        detail: { key: 'kangmei_commission_rules', before, after: rules, note, clientKey },
         ip: req.ip,
       });
+      return kangmeiCommissionSettings(tx);
     });
-    return readSnapshot(sql, (tx) => kangmeiCommissionSettings(tx));
   });
 }

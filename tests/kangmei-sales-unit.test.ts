@@ -9,10 +9,12 @@ import { describe, expect, it } from 'vitest';
 import { ALL_PERMISSIONS, can } from '@shared/permissions';
 import { positionDefaults } from '@shared/positions';
 import {
+  allocateCheckoutLevelDiscounts,
   computeKangmeiSales,
   DEFAULT_KANGMEI_RULES,
   evaluateSingleOrder,
   formatRateBp,
+  isOrderCountableForVolume,
   validateKangmeiRules,
   type KangmeiCommissionRules,
   type KangmeiStaffProfile,
@@ -236,5 +238,101 @@ describe('多场景提成规则引擎', () => {
     ).toContain('重复');
     expect(formatRateBp(650)).toBe('6.5%');
     expect(formatRateBp(1000)).toBe('10%');
+  });
+
+  it('结账单级优惠分摊（整单免单 / 整单折扣 / 会员折扣）与折后实收口径一致', () => {
+    // 1. 整单免单：¥1,000 项目全额优惠后净额归零
+    const fullWaiver = allocateCheckoutLevelDiscounts([{ lineId: 1, listAmount: 100_000, afterLineDiscount: 100_000 }], [{ method: 'discount', amount: 100_000, lineIds: null }]);
+    expect(fullWaiver.get(1)).toBe(0);
+
+    // 2. 多行比例分摊 + 会员折扣按 coupon_lines 限定 + 最大余数无尾差丢失
+    const multi = allocateCheckoutLevelDiscounts(
+      [
+        { lineId: 10, listAmount: 200_000, afterLineDiscount: 200_000 },
+        { lineId: 11, listAmount: 100_000, afterLineDiscount: 100_000 },
+      ],
+      [
+        { method: 'member_discount', amount: 20_000, lineIds: [10] },
+        { method: 'discount', amount: 28_000, lineIds: null },
+      ],
+    );
+    // 扣会员折扣后：line 10 = 180_000，line 11 = 100_000，合计 280_000；整单 28_000 按 18:10 分摊 → 18_000 与 10_000
+    expect(multi.get(10)).toBe(162_000);
+    expect(multi.get(11)).toBe(90_000);
+
+    // 3. isOrderCountableForVolume 同时校验单价门槛与项目/分类 countForVolume
+    const exclRules: KangmeiCommissionRules = {
+      ...DEFAULT_KANGMEI_RULES,
+      volumeMinUnitPrice: 30_000,
+      itemRules: [{ itemId: 101, rateBp: 800, countForVolume: false }],
+      categoryRules: [{ category: '特价体验', rateBp: 200, countForVolume: false }],
+    };
+    expect(isOrderCountableForVolume(exclRules, { itemId: 101, category: 'SPA面护', unitPrice: 200_000 })).toBe(false);
+    expect(isOrderCountableForVolume(exclRules, { itemId: 202, category: '特价体验', unitPrice: 50_000 })).toBe(false);
+    expect(isOrderCountableForVolume(exclRules, { itemId: 202, category: 'SPA身体', unitPrice: 20_000 })).toBe(false);
+    expect(isOrderCountableForVolume(exclRules, { itemId: 202, category: 'SPA身体', unitPrice: 60_000 })).toBe(true);
+  });
+
+  it('跨期反结账冲回：按原单快照原额冲回阶梯加成并带符号扣减当期桶计数', () => {
+    const rules = DEFAULT_KANGMEI_RULES; // 1-20 单 +0%，21-50 单 +0.8%；¥1,000 价格档 6%
+    // 模拟 12 月第 21 单（原赚 ¥68 = 6800 分，含基础 6000 + 阶梯 800）在 1 月 1 日反结账冲回
+    const origEval = evaluateSingleOrder(rules, {
+      itemId: 10,
+      itemName: '深度抗衰SPA',
+      category: 'SPA面护',
+      unitPrice: 100_000,
+      listAmount: 100_000,
+      netAmount: 100_000,
+      volumeRank: 21,
+      versionLabel: 'v1',
+    });
+    expect(origEval.totalCommission).toBe(6_800);
+
+    // 1 月发生 1 笔跨月冲回 + 21 笔新单（净有效单数 = 20 单，不应提前进 21 单档位；第 22 笔新单净第 21 单才进档）
+    const janLines: RawKangmeiOrderLine[] = [
+      makeLine({
+        sign: -1,
+        checkoutId: 900,
+        lineId: 900,
+        businessDate: '2027-01-01',
+        unitPrice: 100_000,
+        listAmount: 100_000,
+        netAmount: 100_000,
+        rules,
+        reversalOf: { ...origEval, orderRank: 21 },
+      }),
+      ...Array.from({ length: 21 }, (_, idx) =>
+        makeLine({
+          sign: 1,
+          checkoutId: 1000 + idx,
+          lineId: 1000 + idx,
+          businessDate: `2027-01-${String(idx + 2).padStart(2, '0')}`,
+          unitPrice: 100_000,
+          listAmount: 100_000,
+          netAmount: 100_000,
+          rules,
+        }),
+      ),
+    ];
+    const res = computeKangmeiSales({
+      from: '2027-01-01',
+      to: '2027-01-31',
+      roster: ROSTER,
+      settledLines: janLines,
+      unsettledLines: [],
+      activeRules: rules,
+      ruleVersionId: 1,
+    });
+    const km01 = res.summary.staffRows.find((r) => r.sellerKey === 'km01')!;
+    const revLine = res.linesBySeller.get('km01')!.find((l) => l.sign === -1)!;
+    // 冲回行严格原额扣除 -6800 分（基础 -6000，阶梯 -800），绝非仅扣 -6000 分
+    expect(revLine.baseCommission).toBe(-6_000);
+    expect(revLine.bonusCommission).toBe(-800);
+    expect(revLine.totalCommission).toBe(-6_800);
+    // 21 笔新单 - 1 笔冲回 = 净 20 单，21 笔新单全部落在 L0（基础 6000 × 21 = 126000，加成 0）
+    expect(km01.orderCount).toBe(20);
+    expect(km01.baseCommission).toBe(21 * 6_000 - 6_000);
+    expect(km01.bonusCommission).toBe(-800);
+    expect(km01.totalCommission).toBe(21 * 6_000 - 6_800);
   });
 });

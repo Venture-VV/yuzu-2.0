@@ -302,13 +302,54 @@ export interface RawKangmeiOrderLine {
   quantity: number;
   /** 挂账原价行金额（分） */
   listAmount: number;
-  /** 折后净额（分，扣除 bill_line_discounts） */
+  /** 折后净额（分，扣除单项打折与结账单级整单优惠/会员折扣/门店券分摊） */
   netAmount: number;
   /** 实际挂账时刻（用于待结账归入营业日） */
   postedAt: string;
   /** 按结账时刻匹配到的规则版本（正式口径；试算模式下由试算规则覆盖） */
   ruleVersionId: number | null;
   rules: KangmeiCommissionRules;
+  /** 跨窗反结账冲回时，原正向结账单在原周期实际算得的计提快照（精确原额冲回，不受冲回当期阶梯归零影响） */
+  reversalOf?: KangmeiOrderEval | null;
+}
+
+export interface KangmeiOrderEval {
+  baseAmount: number;
+  baseMatch: BaseMatchKind;
+  baseRateBp: number;
+  bonusRateBp: number;
+  effectiveRateBp: number;
+  tierLabel: string | null;
+  baseCommission: number;
+  bonusCommission: number;
+  totalCommission: number;
+  countForVolume: boolean;
+  formula: string;
+  orderRank?: number | null;
+}
+
+export interface CheckoutLineForAlloc {
+  lineId: number;
+  listAmount: number;
+  /** 已扣 bill_line_discounts 后的单行净额（分） */
+  afterLineDiscount: number;
+}
+
+export interface CheckoutDiscountPayment {
+  method: 'discount' | 'member_discount' | 'store_coupon';
+  amount: number;
+  /** 适用的明细 ID（member_discount / store_coupon 带 coupon_lines；discount 为空代表整单） */
+  lineIds: readonly number[] | null;
+}
+
+export interface CheckoutGroupBuyOffset {
+  amount: number;
+  lineIds: readonly number[];
+}
+
+export interface KangmeiRuleOpLookup {
+  found: boolean;
+  version: KangmeiRuleVersion | null;
 }
 
 export type BaseMatchKind = 'item' | 'category' | 'price' | 'volume' | 'default';
@@ -492,6 +533,122 @@ export function nextVolumeGap(tiers: readonly KangmeiVolumeTier[], count: number
 }
 
 /** 单笔计算纯函数（供后端计算与前端「单笔规则实时试算」共用，保证零偏差） */
+/** 判断一条明细是否计入出单量阶梯（单价门槛 + 指定项目/分类 countForVolume；周期前序种子与正文计算共用同一口径） */
+export function isOrderCountableForVolume(rules: KangmeiCommissionRules, input: { itemId: number | null; category: string; unitPrice: number }): boolean {
+  if (input.unitPrice < rules.volumeMinUnitPrice) return false;
+  const itemRule = input.itemId !== null ? rules.itemRules.find((x) => x.itemId === input.itemId) : undefined;
+  if (itemRule) return itemRule.countForVolume;
+  const catRule = input.category ? rules.categoryRules.find((x) => x.category === input.category) : undefined;
+  if (catRule) return catRule.countForVolume;
+  return true;
+}
+
+/** 整数按权重比例分摊（最大余数法，尾差按余数降序、权重降序、明细号升序落定；单行不超过 cap） */
+function distributeInteger(targets: readonly { lineId: number; weight: number; cap: number }[], total: number): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const t of targets) out.set(t.lineId, 0);
+  const maxCap = targets.reduce((s, t) => s + Math.max(0, t.cap), 0);
+  let remaining = Math.min(Math.max(0, Math.trunc(total)), maxCap);
+  if (remaining <= 0) return out;
+
+  // 多轮按剩余容量权重分配，避免某行触及 cap 后导致总额少分
+  while (remaining > 0) {
+    const active = targets.map((t) => ({ lineId: t.lineId, weight: Math.max(0, t.weight), room: Math.max(0, t.cap - (out.get(t.lineId) ?? 0)) })).filter((t) => t.room > 0);
+    if (active.length === 0) break;
+    const sumW = active.reduce((s, t) => s + t.weight, 0);
+    const useRoom = sumW <= 0;
+    const denom = useRoom ? active.reduce((s, t) => s + t.room, 0) : sumW;
+    if (denom <= 0) break;
+
+    const parts = active.map((t) => {
+      const w = useRoom ? t.room : t.weight;
+      const num = w * remaining;
+      const floor = Math.floor(num / denom);
+      const frac = num % denom;
+      const take = Math.min(t.room, floor);
+      return { ...t, w, take, frac, capped: floor >= t.room };
+    });
+
+    let given = 0;
+    for (const p of parts) {
+      if (p.take > 0) {
+        out.set(p.lineId, (out.get(p.lineId) ?? 0) + p.take);
+        given += p.take;
+      }
+    }
+    remaining -= given;
+    if (remaining <= 0) break;
+
+    const uncapped = parts.filter((p) => !p.capped && p.room - p.take > 0);
+    if (uncapped.length === 0) continue;
+    uncapped.sort((a, b) => b.frac - a.frac || b.w - a.w || a.lineId - b.lineId);
+    let distributed = 0;
+    for (const p of uncapped) {
+      if (remaining <= 0) break;
+      out.set(p.lineId, (out.get(p.lineId) ?? 0) + 1);
+      remaining -= 1;
+      distributed += 1;
+    }
+    if (given === 0 && distributed === 0) break;
+  }
+  return out;
+}
+
+/**
+ * 将结账单级优惠（会员折扣 member_discount、门店券 store_coupon、整单优惠/免单 discount）精确分摊到结账单内各明细行，
+ * 返回每行扣除全部优惠后的折后实收净额（分）。与数据库函数 yuzu_snapshot_checkout_items 口径一致。
+ */
+export function allocateCheckoutLevelDiscounts(
+  lines: readonly CheckoutLineForAlloc[],
+  payments: readonly CheckoutDiscountPayment[],
+  groupBuys: readonly CheckoutGroupBuyOffset[] = [],
+): Map<number, number> {
+  const rem = new Map<number, number>();
+  for (const l of lines) rem.set(l.lineId, Math.max(0, Math.trunc(l.afterLineDiscount)));
+  if (lines.length === 0 || payments.length === 0) return rem;
+
+  // 1. 团购券抵扣额仅用于整单优惠的分摊基数扣减（团购券本身是客人已付核销，不属于门店优惠）
+  const gcByLine = new Map<number, number>();
+  for (const gb of groupBuys) {
+    if (gb.amount <= 0 || gb.lineIds.length === 0) continue;
+    const set = new Set(gb.lineIds);
+    const eligible = lines.filter((l) => set.has(l.lineId));
+    const alloc = distributeInteger(
+      eligible.map((l) => ({ lineId: l.lineId, weight: rem.get(l.lineId) ?? 0, cap: Math.max(0, (rem.get(l.lineId) ?? 0) - (gcByLine.get(l.lineId) ?? 0)) })),
+      gb.amount,
+    );
+    for (const [id, v] of alloc.entries()) gcByLine.set(id, (gcByLine.get(id) ?? 0) + v);
+  }
+
+  // 2. 会员折扣（member_discount）与门店券（store_coupon）：按各自适用的 coupon_lines 分摊
+  for (const p of payments) {
+    if (p.method !== 'member_discount' && p.method !== 'store_coupon') continue;
+    if (p.amount <= 0) continue;
+    const eligible = p.lineIds && p.lineIds.length > 0 ? lines.filter((l) => p.lineIds!.includes(l.lineId)) : lines;
+    const alloc = distributeInteger(
+      eligible.map((l) => ({ lineId: l.lineId, weight: l.listAmount, cap: rem.get(l.lineId) ?? 0 })),
+      p.amount,
+    );
+    for (const [id, v] of alloc.entries()) rem.set(id, Math.max(0, (rem.get(id) ?? 0) - v));
+  }
+
+  // 3. 整单优惠 / 免单（discount）：按扣除单项折扣、会员折扣/门店券与团购券后的基数分摊
+  const wholeDisc = payments.filter((p) => p.method === 'discount' && p.amount > 0).reduce((s, p) => s + p.amount, 0);
+  if (wholeDisc > 0) {
+    const netWeights = lines.map((l) => ({
+      lineId: l.lineId,
+      weight: Math.max(0, (rem.get(l.lineId) ?? 0) - (gcByLine.get(l.lineId) ?? 0)),
+      cap: rem.get(l.lineId) ?? 0,
+    }));
+    const useFallback = netWeights.every((x) => x.weight <= 0);
+    const targets = useFallback ? lines.map((l) => ({ lineId: l.lineId, weight: rem.get(l.lineId) ?? 0, cap: rem.get(l.lineId) ?? 0 })) : netWeights;
+    const alloc = distributeInteger(targets, wholeDisc);
+    for (const [id, v] of alloc.entries()) rem.set(id, Math.max(0, (rem.get(id) ?? 0) - v));
+  }
+
+  return rem;
+}
+
 export function evaluateSingleOrder(
   rules: KangmeiCommissionRules,
   input: {
@@ -505,27 +662,13 @@ export function evaluateSingleOrder(
     volumeRank: number | null;
     versionLabel?: string;
   },
-): {
-  baseAmount: number;
-  baseMatch: BaseMatchKind;
-  baseRateBp: number;
-  bonusRateBp: number;
-  effectiveRateBp: number;
-  tierLabel: string | null;
-  baseCommission: number;
-  bonusCommission: number;
-  totalCommission: number;
-  countForVolume: boolean;
-  formula: string;
-} {
+): KangmeiOrderEval {
   const baseAmount = rules.baseKind === 'net' ? input.netAmount : input.listAmount;
   const itemRule = input.itemId !== null ? rules.itemRules.find((x) => x.itemId === input.itemId) : undefined;
   const catRule = input.category ? rules.categoryRules.find((x) => x.category === input.category) : undefined;
   const priceTier = matchPriceTier(rules.priceTiers, input.unitPrice);
 
-  let countForVolume = input.unitPrice >= rules.volumeMinUnitPrice;
-  if (itemRule) countForVolume = countForVolume && itemRule.countForVolume;
-  else if (catRule) countForVolume = countForVolume && catRule.countForVolume;
+  const countForVolume = isOrderCountableForVolume(rules, { itemId: input.itemId, category: input.category, unitPrice: input.unitPrice });
 
   let baseMatch: BaseMatchKind = 'default';
   let baseRateBp = rules.defaultRateBp;
@@ -697,28 +840,21 @@ export function computeKangmeiSales(params: {
     const bucketKey = periodBucket(l.businessDate, rules.volumePeriod);
     const composite = seedPrior(l.sellerKey, bucketKey);
 
-    const probe = evaluateSingleOrder(rules, {
-      itemId: l.itemId,
-      itemName: l.itemName,
-      category: l.category,
-      unitPrice: l.unitPrice,
-      listAmount: l.listAmount,
-      netAmount: l.netAmount,
-      volumeRank: null,
-    });
+    const countable = l.sign === -1 && !isPaired && l.reversalOf ? l.reversalOf.countForVolume : isOrderCountableForVolume(rules, { itemId: l.itemId, category: l.category, unitPrice: l.unitPrice });
 
-    if (l.sign === 1 && !isPaired && probe.countForVolume) {
-      const next = (bucketTotals.get(composite) ?? 0) + 1;
-      bucketTotals.set(composite, next);
-      lineRank.set(i, next);
-    } else if (isPaired && probe.countForVolume) {
+    if (l.sign === 1 && !isPaired && countable) {
+      const nextSigned = (bucketTotals.get(composite) ?? 0) + 1;
+      bucketTotals.set(composite, nextSigned);
+      lineRank.set(i, Math.max(1, nextSigned));
+    } else if (isPaired && countable) {
       // 同窗冲回配对：正负两行用同一参考序号（当前已累计值或 1）确保正负提成完全抵消，且不增加净单数
       const cur = Math.max(1, bucketTotals.get(composite) ?? 1);
       lineRank.set(i, cur);
-    } else if (l.sign === -1 && probe.countForVolume) {
-      // 跨窗反结账冲回：取当前累计参考档位冲回
-      const cur = Math.max(1, bucketTotals.get(composite) ?? 1);
-      lineRank.set(i, cur);
+    } else if (l.sign === -1 && countable) {
+      // 跨窗反结账冲回：优先还原原单计提快照，同时在当前周期桶做带符号 -1 扣减，避免后续新单虚高进档
+      const prev = bucketTotals.get(composite) ?? 0;
+      lineRank.set(i, l.reversalOf?.orderRank ?? Math.max(1, prev));
+      bucketTotals.set(composite, prev - 1);
     } else {
       lineRank.set(i, null);
     }
@@ -734,24 +870,38 @@ export function computeKangmeiSales(params: {
     if (!rosterMap.has(l.sellerKey)) continue;
     if (l.sign === -1) voidCount += 1;
     const rules = overrideRules ?? l.rules;
+    const clKey = `${l.checkoutId ?? 0}:${l.lineId}`;
+    const isPaired = (netByCheckoutLine.get(clKey) ?? 0) === 0;
     const bucketKey = periodBucket(l.businessDate, rules.volumePeriod);
     const composite = `${l.sellerKey}::${bucketKey}`;
-    const totalInBucket = bucketTotals.get(composite) ?? 0;
+    const totalInBucket = Math.max(0, bucketTotals.get(composite) ?? 0);
     const rawRank = lineRank.get(i) ?? null;
-    const effectiveRank = rawRank === null ? null : rules.volumeCalc === 'jump' ? Math.max(rawRank, totalInBucket) : rawRank;
     const vId = overrideRules ? null : l.ruleVersionId;
     const versionLabel = simulated ? '试算' : vId !== null ? `v${vId}` : '默认';
 
-    const ev = evaluateSingleOrder(rules, {
-      itemId: l.itemId,
-      itemName: l.itemName,
-      category: l.category,
-      unitPrice: l.unitPrice,
-      listAmount: l.listAmount,
-      netAmount: l.netAmount,
-      volumeRank: effectiveRank,
-      versionLabel,
-    });
+    let ev: KangmeiOrderEval;
+    let effectiveRank: number | null;
+    let formulaText: string;
+
+    if (l.sign === -1 && !isPaired && l.reversalOf) {
+      // 跨窗反结账：严格按原正向单在原周期实际算得的计提结果原额冲回，避免跨月/跨期少扣阶梯加成
+      ev = l.reversalOf;
+      effectiveRank = l.reversalOf.orderRank ?? rawRank;
+      formulaText = `${ev.formula}（跨期反结账原额冲回）`;
+    } else {
+      effectiveRank = rawRank === null ? null : rules.volumeCalc === 'jump' ? Math.max(rawRank, totalInBucket) : rawRank;
+      ev = evaluateSingleOrder(rules, {
+        itemId: l.itemId,
+        itemName: l.itemName,
+        category: l.category,
+        unitPrice: l.unitPrice,
+        listAmount: l.listAmount,
+        netAmount: l.netAmount,
+        volumeRank: effectiveRank,
+        versionLabel,
+      });
+      formulaText = l.sign === -1 ? `${ev.formula}（反结账冲回）` : ev.formula;
+    }
 
     const row: ComputedKangmeiLine = {
       sign: l.sign,
@@ -786,7 +936,7 @@ export function computeKangmeiSales(params: {
       baseCommission: l.sign * ev.baseCommission,
       bonusCommission: l.sign * ev.bonusCommission,
       totalCommission: l.sign * ev.totalCommission,
-      formula: l.sign === -1 ? `${ev.formula}（反结账冲回）` : ev.formula,
+      formula: formulaText,
     };
     computedSettled.push(row);
     const list = linesBySeller.get(l.sellerKey) ?? [];
@@ -802,19 +952,12 @@ export function computeKangmeiSales(params: {
     const rules = overrideRules ?? activeRules;
     const bucketKey = periodBucket(u.businessDate, rules.volumePeriod);
     const composite = `${u.sellerKey}::${bucketKey}`;
-    const probe = evaluateSingleOrder(rules, {
-      itemId: u.itemId,
-      itemName: u.itemName,
-      category: u.category,
-      unitPrice: u.unitPrice,
-      listAmount: u.listAmount,
-      netAmount: u.netAmount,
-      volumeRank: null,
-    });
+    const countable = isOrderCountableForVolume(rules, { itemId: u.itemId, category: u.category, unitPrice: u.unitPrice });
     let rank: number | null = null;
-    if (probe.countForVolume) {
-      rank = (unsettledBucketRunning.get(composite) ?? 0) + 1;
-      unsettledBucketRunning.set(composite, rank);
+    if (countable) {
+      const nextSigned = (unsettledBucketRunning.get(composite) ?? 0) + 1;
+      unsettledBucketRunning.set(composite, nextSigned);
+      rank = Math.max(1, nextSigned);
     }
     const versionLabel = simulated ? '试算' : ruleVersionId !== null ? `v${ruleVersionId}` : '默认';
     const ev = evaluateSingleOrder(rules, {

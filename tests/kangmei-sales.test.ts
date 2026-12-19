@@ -11,8 +11,8 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { DEFAULT_KANGMEI_RULES, type KangmeiCommissionSettings, type KangmeiSalesSummary, type KangmeiStaffDetailResult } from '@shared/kangmei-sales';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_KANGMEI_RULES, type KangmeiCommissionSettings, type KangmeiRuleOpLookup, type KangmeiSalesSummary, type KangmeiStaffDetailResult } from '@shared/kangmei-sales';
 import { migrate, splitSimpleStatements } from '../src/server/migrate';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
@@ -21,6 +21,8 @@ let kmLeadCookie = '';
 let kmStaffCookie = '';
 let space1 = 0;
 let space2 = 0;
+let space3 = 0;
+let space4 = 0;
 let itemHigh = 0;
 let itemMid = 0;
 let tech1 = 0;
@@ -28,7 +30,13 @@ let tech2 = 0;
 let tagSeq = 0;
 let businessDate = '';
 
-const SPACES_CSV = ['楼层,区域字母,编码,业态,容量(人),建议显示名,面积,编码图原始标注,备注', 'L3,S,S801,SPA,2,合成SPA甲,,合成 S801,', 'L3,S,S802,SPA,2,合成SPA乙,,合成 S802,'].join('\r\n');
+const SPACES_CSV = [
+  '楼层,区域字母,编码,业态,容量(人),建议显示名,面积,编码图原始标注,备注',
+  'L3,S,S801,SPA,2,合成SPA甲,,合成 S801,',
+  'L3,S,S802,SPA,2,合成SPA乙,,合成 S802,',
+  'L3,S,S803,SPA,2,合成SPA丙,,合成 S803,',
+  'L3,S,S804,SPA,2,合成SPA丁,,合成 S804,',
+].join('\r\n');
 
 const nextTag = async () => {
   tagSeq += 1;
@@ -73,6 +81,8 @@ beforeAll(async () => {
   const spaces = ((await api(ctx.app, ctx.owner, 'GET', '/api/admin/spaces')).body as { spaces: { id: number; code: string }[] }).spaces;
   space1 = spaces.find((s) => s.code === 'S801')!.id;
   space2 = spaces.find((s) => s.code === 'S802')!.id;
+  space3 = spaces.find((s) => s.code === 'S803')!.id;
+  space4 = spaces.find((s) => s.code === 'S804')!.id;
   expect((await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'K', from: 1, to: 40, width: 3, zone: 'female' })).status).toBe(200);
   const rcRules = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/room-center-rules')).body as Record<string, unknown>;
   expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/room-center-rules', { ...rcRules, tagCheck: false })).status).toBe(200);
@@ -122,7 +132,7 @@ describe('康美部员工出单统计与多场景提成（集成）', () => {
       ['GET', `/api/kangmei/sales/export.csv?kind=summary&from=${businessDate}&to=${businessDate}`, undefined],
       ['POST', '/api/kangmei/sales/simulate', { from: businessDate, to: businessDate, rules: DEFAULT_KANGMEI_RULES }],
       ['GET', '/api/admin/kangmei/commission-rules', undefined],
-      ['PUT', '/api/admin/kangmei/commission-rules', { rules: DEFAULT_KANGMEI_RULES, note: '越权测试' }],
+      ['PUT', '/api/admin/kangmei/commission-rules', { clientKey: randomUUID(), rules: DEFAULT_KANGMEI_RULES, note: '越权测试' }],
     ] as const) {
       const res = await api(ctx.app, kmStaffCookie, method, url, body);
       expect(res.status, `${method} ${url} 应对普通员工返回 403`).toBe(403);
@@ -131,26 +141,69 @@ describe('康美部员工出单统计与多场景提成（集成）', () => {
     // 康美部负责人（kangmei.lead）可查看汇总、规则只读与导出，但不能改规则
     expect((await api(ctx.app, kmLeadCookie, 'GET', `/api/kangmei/sales/summary?from=${businessDate}&to=${businessDate}`)).status).toBe(200);
     expect((await api(ctx.app, kmLeadCookie, 'GET', '/api/admin/kangmei/commission-rules')).status).toBe(200);
-    expect((await api(ctx.app, kmLeadCookie, 'PUT', '/api/admin/kangmei/commission-rules', { rules: DEFAULT_KANGMEI_RULES, note: '无权修改' })).status).toBe(403);
+    expect((await api(ctx.app, kmLeadCookie, 'PUT', '/api/admin/kangmei/commission-rules', { clientKey: randomUUID(), rules: DEFAULT_KANGMEI_RULES, note: '无权修改' })).status).toBe(403);
 
-    // 店主发布 v1 规则：指定海蓝之谜 8%，其余按价格区间（¥500-999 为 4%），加项目默认继承首单支持独立指定，挂账原价，分段算
+    // 店主发布 v1 规则（带 clientKey 幂等键 + expectedVersionId 乐观并发校验）：指定海蓝之谜 8%，其余按价格区间（¥500-999 为 4%），加项目默认继承首单支持独立指定，挂账原价，分段算
+    const v1Key = randomUUID();
+    const v1Rules = {
+      ...DEFAULT_KANGMEI_RULES,
+      mode: 'combined' as const,
+      baseKind: 'list' as const,
+      volumeCalc: 'progressive' as const,
+      itemRules: [{ itemId: itemHigh, rateBp: 800, countForVolume: true }],
+      volumeTiers: [
+        { minCount: 1, maxCount: 1, rateBp: 0, label: 'L0 基础' },
+        { minCount: 2, maxCount: null, rateBp: 100, label: 'L1 达标' },
+      ],
+    };
     const put = await api<KangmeiCommissionSettings>(ctx.app, ctx.owner, 'PUT', '/api/admin/kangmei/commission-rules', {
-      rules: {
-        ...DEFAULT_KANGMEI_RULES,
-        mode: 'combined',
-        baseKind: 'list',
-        volumeCalc: 'progressive',
-        itemRules: [{ itemId: itemHigh, rateBp: 800, countForVolume: true }],
-        volumeTiers: [
-          { minCount: 1, maxCount: 1, rateBp: 0, label: 'L0 基础' },
-          { minCount: 2, maxCount: null, rateBp: 100, label: 'L1 达标' },
-        ],
-      },
+      clientKey: v1Key,
+      expectedVersionId: null,
+      rules: v1Rules,
       note: '测试首版规则',
     });
     expect(put.status, JSON.stringify(put.body)).toBe(200);
     expect(put.body.current.id).toBeGreaterThan(0);
     expect(put.body.history).toHaveLength(1);
+
+    // 同一 clientKey + 相同内容重提：幂等返回，不新增重复版本
+    const replay = await api<KangmeiCommissionSettings>(ctx.app, ctx.owner, 'PUT', '/api/admin/kangmei/commission-rules', {
+      clientKey: v1Key,
+      expectedVersionId: null,
+      rules: v1Rules,
+      note: '测试首版规则',
+    });
+    expect(replay.status, JSON.stringify(replay.body)).toBe(200);
+    expect(replay.body.history).toHaveLength(1);
+    expect(replay.body.current.id).toBe(put.body.current.id);
+
+    // 同一 clientKey + 不同内容重提：拒绝 409 IDEMPOTENCY_CONFLICT
+    const mismatch = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/kangmei/commission-rules', {
+      clientKey: v1Key,
+      expectedVersionId: null,
+      rules: { ...v1Rules, defaultRateBp: 500 },
+      note: '篡改内容',
+    });
+    expect(mismatch.status).toBe(409);
+
+    // 过期的 expectedVersionId（并发已被更新）：拒绝 409 KANGMEI_RULES_CONFLICT
+    const stale = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/kangmei/commission-rules', {
+      clientKey: randomUUID(),
+      expectedVersionId: null,
+      rules: { ...v1Rules, defaultRateBp: 500 },
+      note: '基于旧版本保存',
+    });
+    expect(stale.status).toBe(409);
+
+    // 按操作编号查回结果待确认
+    const lookupHit = await api<KangmeiRuleOpLookup>(ctx.app, ctx.owner, 'GET', `/api/admin/kangmei/commission-rules/ops/${v1Key}`);
+    expect(lookupHit.status).toBe(200);
+    expect(lookupHit.body.found).toBe(true);
+    expect(lookupHit.body.version?.id).toBe(put.body.current.id);
+
+    const lookupMiss = await api<KangmeiRuleOpLookup>(ctx.app, ctx.owner, 'GET', `/api/admin/kangmei/commission-rules/ops/${randomUUID()}`);
+    expect(lookupMiss.status).toBe(200);
+    expect(lookupMiss.body.found).toBe(false);
   });
 
   it('首单归属、加项目继承与独立指定、技师提成人不混入、原价抗折扣、反结账冲回、未结账单列与导出审计', async () => {
@@ -310,6 +363,143 @@ describe('康美部员工出单统计与多场景提成（集成）', () => {
     expect(leadAfter.orderCount).toBe(0);
     expect(leadAfter.amount).toBe(0);
     expect(leadAfter.totalCommission).toBe(0);
+  });
+
+  it('回归核验：先休息登记（session_id=NULL）不抢归属、整单优惠扣净额、跨日种子遵循 countForVolume、跨月反结账原额冲回', async () => {
+    const day1 = '2026-11-01';
+    const day2 = '2026-11-02';
+    const nextMonthDay1 = '2026-12-01';
+
+    // 先把上一个用例在店待结客人（space2）的钟单下钟，释放技师 81
+    await finishRoomSessions(space2);
+
+    try {
+      // 1. 设为 2026-11-01：客人 3 同一次来访先有一条已结束的大厅休息登记（session_id IS NULL，操作人 clerk 非康美部），再由 kmlead 登记海蓝之谜
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-01T08:00:00Z') });
+      expect((await api(ctx.app, ctx.owner, 'POST', `/api/clockroom/technicians/${tech1}/state`, { action: 'sign_in' })).status).toBe(200);
+      const g3 = await nextTag();
+      await ctx.sql`
+        INSERT INTO room_registrations (space_id, visit_id, session_id, kind, status, close_kind, seller_no, seller_name, opened_by, opened_at, closed_by, closed_at, open_key)
+        VALUES (${space3}, ${g3.visitId}, NULL, 'rest', 'closed', 'checkout', 'clerk', '前台测试', ${ctx.ownerId}, now() - interval '10 minutes', ${ctx.ownerId}, now() - interval '5 minutes', ${randomUUID()})`;
+
+      const reg3 = await api(ctx.app, ctx.owner, 'POST', `/api/room-center/rooms/${space3}/register`, {
+        clientKey: randomUUID(),
+        expectedVersion: await roomVersion(space3),
+        tagCode: g3.tagCode,
+        itemId: itemHigh,
+        quantity: 1,
+        technicianId: tech1,
+        callType: 'designated',
+        sellerNo: 'kmlead',
+        start: 'now',
+        expectedTotal: 200_000,
+      });
+      expect(reg3.status, JSON.stringify(reg3.body)).toBe(200);
+      await finishRoomSessions(space3);
+
+      // 使用真实结账接口 + 整单优惠（¥1,000）结账客人 3
+      const prev3 = (await api(ctx.app, ctx.owner, 'GET', `/api/frontdesk/checkout-preview?ids=${g3.visitId}`)).body as { totalAmount: number };
+      const grant = await api(ctx.app, ctx.owner, 'POST', '/api/auth/authorize', {
+        purpose: 'checkout_discount',
+        scope: { visitIds: [g3.visitId], amount: 100_000, reason: '测试整单优惠' },
+        mode: 'password',
+        username: 'owner',
+        password: PASSWORD,
+      });
+      expect(grant.status, JSON.stringify(grant.body)).toBe(200);
+      const ck3Res = await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/checkouts', {
+        clientKey: randomUUID(),
+        visitIds: [g3.visitId],
+        expectedTotal: prev3.totalAmount,
+        payments: [
+          { method: 'discount', amount: 100_000, grantId: grant.body.grantId },
+          { method: 'cash', amount: prev3.totalAmount - 100_000 },
+        ],
+      });
+      expect(ck3Res.status, JSON.stringify(ck3Res.body)).toBe(200);
+
+      // 核验归属严格命中 kmlead（绝不被 session_id IS NULL 的 rest 记录截胡），原价口径 ¥2,000 × 8% = 16,000 分
+      const sum3 = await api<KangmeiSalesSummary>(ctx.app, kmLeadCookie, 'GET', `/api/kangmei/sales/summary?from=${day1}&to=${day1}`);
+      expect(sum3.status, JSON.stringify(sum3.body)).toBe(200);
+      const lead3 = sum3.body.staffRows.find((r) => r.sellerKey === 'kmlead')!;
+      expect(lead3.orderCount).toBe(1);
+      expect(lead3.amount).toBe(200_000);
+
+      // 核验折后实收口径下，整单优惠 ¥1,000 被准确分摊扣减
+      const expectedNet = Math.round(200_000 * ((prev3.totalAmount - 100_000) / prev3.totalAmount));
+      const simNet3 = await api<KangmeiSalesSummary>(ctx.app, kmLeadCookie, 'POST', '/api/kangmei/sales/simulate', {
+        from: day1,
+        to: day1,
+        rules: {
+          ...DEFAULT_KANGMEI_RULES,
+          mode: 'combined',
+          baseKind: 'net',
+          itemRules: [{ itemId: itemHigh, rateBp: 800, countForVolume: true }],
+        },
+      });
+      expect(simNet3.status).toBe(200);
+      const netLead3 = simNet3.body.staffRows.find((r) => r.sellerKey === 'kmlead')!;
+      expect(netLead3.amount).toBeLessThan(200_000);
+      expect(Math.abs(netLead3.amount - expectedNet)).toBeLessThanOrEqual(1);
+      expect(netLead3.totalCommission).toBe(Math.round((netLead3.amount * 800) / 10_000));
+
+      // 2. 推进到 2026-11-02：客人 4 在 S804 结账一笔 itemMid（¥600）
+      vi.setSystemTime(new Date('2026-11-02T08:00:00Z'));
+      expect((await api(ctx.app, ctx.owner, 'POST', `/api/clockroom/technicians/${tech1}/state`, { action: 'sign_in' })).status).toBe(200);
+      const g4 = await nextTag();
+      const reg4 = await api(ctx.app, ctx.owner, 'POST', `/api/room-center/rooms/${space4}/register`, {
+        clientKey: randomUUID(),
+        expectedVersion: await roomVersion(space4),
+        tagCode: g4.tagCode,
+        itemId: itemMid,
+        quantity: 1,
+        technicianId: tech1,
+        callType: 'designated',
+        sellerNo: 'kmlead',
+        start: 'now',
+        expectedTotal: 60_000,
+      });
+      expect(reg4.status, JSON.stringify(reg4.body)).toBe(200);
+      await finishRoomSessions(space4);
+      const ck4 = await checkoutVisit(g4.visitId);
+
+      // 配置 itemHigh 为 countForVolume: false、L1 从第 2 单起 +1%：查 11-02 单日，月初前序种子必须跳过 11-01 的 itemHigh，故 11-02 的 itemMid 仍为 L0（bonus = 0）
+      const exclRule = {
+        ...DEFAULT_KANGMEI_RULES,
+        mode: 'combined' as const,
+        baseKind: 'list' as const,
+        volumePeriod: 'month' as const,
+        volumeCalc: 'progressive' as const,
+        itemRules: [{ itemId: itemHigh, rateBp: 800, countForVolume: false }],
+        volumeTiers: [
+          { minCount: 1, maxCount: 1, rateBp: 0, label: 'L0 基础' },
+          { minCount: 2, maxCount: null, rateBp: 100, label: 'L1 达标' },
+        ],
+      };
+      const simDay2Only = await api<KangmeiSalesSummary>(ctx.app, kmLeadCookie, 'POST', '/api/kangmei/sales/simulate', { from: day2, to: day2, rules: exclRule });
+      expect(simDay2Only.status).toBe(200);
+      expect(simDay2Only.body.staffRows.find((r) => r.sellerKey === 'kmlead')!.bonusCommission).toBe(0);
+
+      // 3. 推进到 2026-12-01（跨月）：反结账 ck4（在 itemHigh 计入阶梯的规则下，ck4 在 11 月是第 2 单命中 L1 +1%，原赚 60,000 × 5% = 3,000 分）
+      vi.setSystemTime(new Date('2026-12-01T08:00:00Z'));
+      const voidCk4 = await api(ctx.app, ctx.owner, 'POST', `/api/frontdesk/checkouts/${ck4.id}/void`, { reason: '跨月反结账测试' });
+      expect(voidCk4.status, JSON.stringify(voidCk4.body)).toBe(200);
+
+      const incRule = {
+        ...exclRule,
+        itemRules: [{ itemId: itemHigh, rateBp: 800, countForVolume: true }],
+      };
+      const simDec = await api<KangmeiSalesSummary>(ctx.app, kmLeadCookie, 'POST', '/api/kangmei/sales/simulate', { from: nextMonthDay1, to: nextMonthDay1, rules: incRule });
+      expect(simDec.status, JSON.stringify(simDec.body)).toBe(200);
+      const decLead = simDec.body.staffRows.find((r) => r.sellerKey === 'kmlead')!;
+      // 必须原额冲回 11 月第 2 单的 -3,000 分（基础 -2,400 + 阶梯 -600），绝不因 12 月桶为空仅扣 -2,400 分
+      expect(decLead.orderCount).toBe(-1);
+      expect(decLead.baseCommission).toBe(-2_400);
+      expect(decLead.bonusCommission).toBe(-600);
+      expect(decLead.totalCommission).toBe(-3_000);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('迁移 1026 回滚脚本可干净回滚并可再次迁移', async () => {

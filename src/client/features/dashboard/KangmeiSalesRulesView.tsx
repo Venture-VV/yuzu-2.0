@@ -20,6 +20,7 @@ import {
   type KangmeiPriceTier,
   type KangmeiRoomAddMode,
   type KangmeiRuleMode,
+  type KangmeiRuleOpLookup,
   type KangmeiSalesSummary,
   type KangmeiVolumeCalc,
   type KangmeiVolumeCombine,
@@ -27,14 +28,30 @@ import {
   type KangmeiVolumeTier,
 } from '@shared/kangmei-sales';
 import { formatYuan } from '@shared/money';
-import { api, errorMessage } from '../../lib/api';
-import { useCan } from '../../lib/session';
-import { cn, formatDateTime } from '../../lib/utils';
+import { api, errorMessage, UncertainError } from '../../lib/api';
+import { createLocalOps, type LocalOp } from '../../lib/localOps';
+import { useCan, useSession } from '../../lib/session';
+import { cn, formatDateTime, uuid } from '../../lib/utils';
 import { DataTable, type DataColumn } from '../../components/DataTable';
 import { LoadFailed } from '../../components/LoadFailed';
 import { Money } from '../../components/Money';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Notice, SectionTitle, Segmented, Select, Skeleton } from '../../components/ui';
+
+const RULES_URL = '/api/admin/kangmei/commission-rules';
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isValidRuleSaveOp(op: Pick<LocalOp, 'key' | 'method' | 'url' | 'body'>): boolean {
+  if (op.method !== 'PUT' || op.url !== RULES_URL || !UUID_RE.test(op.key)) return false;
+  if (!op.body || typeof op.body !== 'object') return false;
+  const b = op.body as Record<string, unknown>;
+  if (b.clientKey !== op.key) return false;
+  if (b.expectedVersionId !== undefined && b.expectedVersionId !== null && typeof b.expectedVersionId !== 'number') return false;
+  if (!b.rules || typeof b.rules !== 'object') return false;
+  return typeof b.note === 'string';
+}
+
+const ruleOps = createLocalOps('yuzu.kangmeiRulesOps.v1', { accept: isValidRuleSaveOp });
 
 const MODE_CARDS: { key: KangmeiRuleMode; title: string; desc: string }[] = [
   { key: 'item', title: '按指定项目', desc: '圈定爆品或指定分类独立设比例，其余走默认比例' },
@@ -60,13 +77,17 @@ type TargetRow =
 
 export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { from: string; to: string; baselineSummary?: KangmeiSalesSummary; onBack: () => void }) {
   const can = useCan();
+  const session = useSession();
   const editable = can('kangmeiSales.config') || can('settings.manage');
   const qc = useQueryClient();
   const toast = useToast();
+  const allPendingOps = ruleOps.useOps();
+  const myPendingOps = useMemo(() => allPendingOps.filter((op) => op.staffId === session.staff.id), [allPendingOps, session.staff.id]);
+  const activePending = myPendingOps[0] ?? null;
 
   const q = useQuery({
     queryKey: ['admin', 'kangmei-commission-rules'],
-    queryFn: () => api.get<KangmeiCommissionSettings>('/api/admin/kangmei/commission-rules'),
+    queryFn: () => api.get<KangmeiCommissionSettings>(RULES_URL),
   });
 
   const [draft, setDraft] = useState<KangmeiCommissionRules | null>(null);
@@ -88,16 +109,62 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
 
   const patch = (next: Partial<KangmeiCommissionRules>) => setDraft({ ...rules, ...next });
 
+  const applySaved = (saved: KangmeiCommissionSettings, title: string) => {
+    qc.setQueryData(['admin', 'kangmei-commission-rules'], saved);
+    void qc.invalidateQueries({ queryKey: ['kangmei-sales'] });
+    setDraft(null);
+    setNote('');
+    toast({ tone: 'success', title, body: `新版本 v${saved.current.id ?? ''} 已生效，历史已结账单不受影响。` });
+  };
+
   const saveMut = useMutation({
-    mutationFn: () => api.put<KangmeiCommissionSettings>('/api/admin/kangmei/commission-rules', { rules, note }),
-    onSuccess: (saved) => {
-      qc.setQueryData(['admin', 'kangmei-commission-rules'], saved);
-      void qc.invalidateQueries({ queryKey: ['kangmei-sales'] });
-      setDraft(null);
-      setNote('');
-      toast({ tone: 'success', title: '康美出单提成规则已发布', body: `新版本 v${saved.current.id ?? ''} 已生效，历史已结账单不受影响。` });
+    mutationFn: async () => {
+      const key = uuid();
+      const expectedVersionId = settings?.current.id ?? null;
+      return ruleOps.send<KangmeiCommissionSettings>({
+        key,
+        method: 'PUT',
+        url: RULES_URL,
+        body: { clientKey: key, expectedVersionId, rules, note },
+        summary: `发布康美提成规则（${KANGMEI_RULE_MODE_LABELS[rules.mode]}）`,
+        staffId: session.staff.id,
+      });
     },
-    onError: (e) => toast({ tone: 'error', title: '保存规则失败', body: errorMessage(e) }),
+    onSuccess: (saved) => applySaved(saved, '康美出单提成规则已发布'),
+    onError: (e) => {
+      if (e instanceof UncertainError) {
+        toast({ tone: 'info', title: '结果待确认', body: '网络超时或回包中断，原提交已保存在本机。请点击页面上方「查回 / 原样重提」核对是否已生效，勿重复新建。' });
+      } else {
+        void qc.invalidateQueries({ queryKey: ['admin', 'kangmei-commission-rules'] });
+        toast({ tone: 'error', title: '保存规则失败', body: errorMessage(e) });
+      }
+    },
+  });
+
+  const retryPendingMut = useMutation({
+    mutationFn: async (op: LocalOp) => {
+      // 先按操作编号向服务端查回，若已落库直接确认并刷新，避免重复提交
+      const lookup = await api.get<KangmeiRuleOpLookup>(`${RULES_URL}/ops/${encodeURIComponent(op.key)}`);
+      if (lookup.found) {
+        ruleOps.settle(op.key);
+        const latest = await api.get<KangmeiCommissionSettings>(RULES_URL);
+        return { latest, recovered: true, versionId: lookup.version?.id ?? latest.current.id };
+      }
+      // 未查到：原样重提（携带同一个 clientKey 与 expectedVersionId；若期间已被他人改过，服务端会 409 拒绝并清理本条）
+      const latest = await ruleOps.send<KangmeiCommissionSettings>(op);
+      return { latest, recovered: false, versionId: latest.current.id };
+    },
+    onSuccess: ({ latest, recovered, versionId }) => {
+      applySaved(latest, recovered ? `已查回确认：上次提交（v${versionId ?? ''}）已生效` : '原样重提成功，新规则已发布');
+    },
+    onError: (e) => {
+      if (e instanceof UncertainError) {
+        toast({ tone: 'info', title: '仍未收到服务端响应', body: '网络仍不稳定，原提交继续保留在本机，请稍后再点「查回 / 原样重提」。' });
+      } else {
+        void qc.invalidateQueries({ queryKey: ['admin', 'kangmei-commission-rules'] });
+        toast({ tone: 'error', title: '原样重提被拒绝', body: errorMessage(e) });
+      }
+    },
   });
 
   const simMut = useMutation({
@@ -428,12 +495,25 @@ export function KangmeiSalesRulesView({ from, to, baselineSummary, onBack }: { f
                 放弃修改
               </Button>
             )}
-            <Button variant="primary" loading={saveMut.isPending} disabled={!dirty || !!problem} onClick={() => saveMut.mutate()} data-testid="kangmei-rules-save">
+            <Button variant="primary" loading={saveMut.isPending} disabled={!dirty || !!problem || !!activePending} onClick={() => saveMut.mutate()} data-testid="kangmei-rules-save">
               保存并发布新版本
             </Button>
           </div>
         )}
       </div>
+
+      {activePending && (
+        <Notice tone="warning" data-testid="kangmei-rules-pending">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              <strong>结果待确认：</strong>上次发布（{formatDateTime(activePending.createdAt)}）未收到服务端回包，原操作编号已保存在本机。请先查回或原样重提，确认后再改新规则。
+            </span>
+            <Button size="sm" variant="primary" loading={retryPendingMut.isPending} onClick={() => retryPendingMut.mutate(activePending)} data-testid="kangmei-rules-retry-pending">
+              查回 / 原样重提
+            </Button>
+          </div>
+        </Notice>
+      )}
 
       {problem && <Notice tone="error">{problem}</Notice>}
 
