@@ -30,6 +30,9 @@ const LIVE_READY: Partial<Record<IntegrationKind, (aiService: AiService) => stri
     aiService === 'claude'
       ? `配了 YUZU_AI_API_KEY 就直接调 Claude（YUZU_AI_PROVIDER=claude；默认 ${AI_DEFAULT_MODEL}，YUZU_AI_MODEL 可换；正式服在大陆连不上，要经代理 YUZU_AI_BASE_URL）。开关在下面「AI 辅助」`
       : `配了 YUZU_AI_API_KEY（DeepSeek 开放平台的 API key）就直接调 DeepSeek（默认 ${DEEPSEEK_DEFAULT_MODEL}，YUZU_AI_MODEL 可换 deepseek-flash；地址默认 ${DEEPSEEK_DEFAULT_BASE_URL}）。开关在下面「AI 辅助」`,
+  // 通联全电发票（docs/ALLINPAY.md 第 13 节，TL28、TL34）
+  einvoice: () =>
+    '正式通道是通联全电发票：门店收银那套通联参数配齐、再把 ALLINPAY_EINVOICE 写成 on 就接（商户号要先开通数电发票）。开票内容、税率、印码和前台自动交的开关在「财务 → 开票」上方的「通联全电发票」卡片，税率没填不交通联',
 };
 /** 扫码收款正式走哪家（docs/ALLINPAY.md，店主 2026-12-19 TL1） */
 const PAY_TERMINAL_NOTE =

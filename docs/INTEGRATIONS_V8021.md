@@ -99,6 +99,10 @@ B 扫 C：收银员扫客人的付款码，到账自动记收款（CW7）。
 - `EInvoice`：`issue(申请) → {状态, 发票号码, PDF}`、`query`、`red(作废)`。开票申请（`docs/FINANCE_V8021.md` 第 3 节）「交给服务商开」时调用，事务外；模拟实现直接返回一个假号码与一页 PDF（写明「模拟」）。
 - `BankDirect`：`pay(批次)`、`query`。批量付款（同上第 5 节）有直连时多一个「直接付款」按钮，没有就只能导出文件。模拟实现按批次逐笔返回成功。
 - 两样的正式实现同样等账号（数电票服务商、银行银企直连开通）联调时做。
+- 电子发票的正式实现（店主 2026-12-19 TL28）：
+  - 接通联全电发票，`src/server/integrations/allinpay-invoice.ts`、`src/server/modules/einvoice-allinpay.ts`，`docs/ALLINPAY.md` 第 13 节。
+  - 通联开票是异步的，不走上面同步的 `EInvoice` 适配器：交上去只回「已受理」，开好、冲好由每分钟任务查回。
+  - 运行环境配了门店收银那套 `ALLINPAY_*` 再写 `ALLINPAY_EINVOICE=on` 才接，后台「对外接口」里是「通联全电发票」一行；没接时照旧是模拟或没配置。
 
 ## 6. 环境变量（只放运行环境）
 
