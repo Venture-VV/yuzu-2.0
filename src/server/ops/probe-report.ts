@@ -11,7 +11,7 @@ import { readSnapshot, type Sql, type Tx } from '../db';
 import type { AuditAction } from '../lib/audit';
 import { aiMaskText, memberTextGuard } from '../modules/ai';
 import type { OpsMemorySummary } from './probe-metrics';
-import { flipFlops, otherNote, similarNameGroups, topWords, workaroundHits, type ConfigChange } from './probe-words';
+import { flipFlops, isSortSave, otherNote, similarNameGroups, topWords, workaroundHits, type ConfigChange } from './probe-words';
 
 export const PROBE_STATEMENT_TIMEOUT = '20s';
 
@@ -193,6 +193,8 @@ export function configChangesOf(row: { action: string; targetType: string | null
       if (keys.length) return keys.map((k) => ({ action: row.action, target: `设置 ${k}`, at: row.at }));
     }
   }
+  // 排序类保存（整份顺序存一次）单列成「… 排序」，并标 sort：flipFlops 把连着点的几次并成一次
+  if (isSortSave(d)) return [{ action: row.action, target: `${row.targetType ?? row.action} 排序`, at: row.at, sort: true }];
   const target = row.targetType || row.targetId ? `${row.targetType ?? ''}${row.targetId ? ` #${row.targetId}` : ''}` : row.action;
   return [{ action: row.action, target, at: row.at }];
 }
