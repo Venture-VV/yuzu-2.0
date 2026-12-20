@@ -13,6 +13,7 @@ import type { Db } from '../db';
 import { guardAny } from '../auth/guard';
 import type { Deps } from '../lib/context';
 import { loadUsageRules, partyRoomViews, usagePricingViews } from './usages';
+import { payerVisitSql } from './usage-payer';
 import { outlineRev } from './floorplans';
 import { groupDispatchSql } from './room-dispatch';
 import { currentStoreId } from '../lib/store-context';
@@ -38,9 +39,10 @@ export async function floorMapData(db: Db): Promise<FloorMapData> {
     WHERE s.space_id IS NOT NULL AND s.status IN ('waiting', 'serving') AND v.status = 'open' AND v.store_id = ${currentStoreId()}
     ORDER BY s.space_id, (s.status = 'serving') DESC, coalesce(s.started_at, s.created_at), s.id`;
   const usages = await db<(Omit<FloorMapUsage, 'openedAt' | 'pricing' | 'catalog'> & { openedAt: string; businessType: string; priceTable: boolean })[]>`
+    -- 手牌写主手牌（店主 2026-12-20：开房计时房能换，房费挂他；没换过是开单那位）
     SELECT u.id, u.usage_no, u.space_id, u.visit_id, h.code AS tag_code, u.guests, u.note, u.opened_at, st.display_name AS opened_by_name,
            sp.business_type, u.price IS NOT NULL AS price_table
-    FROM space_usages u JOIN visits v ON v.id = u.visit_id JOIN hand_tags h ON h.id = v.tag_id JOIN staff st ON st.id = u.opened_by
+    FROM space_usages u JOIN visits v ON v.id = coalesce(${payerVisitSql(db)}, u.visit_id) JOIN hand_tags h ON h.id = v.tag_id JOIN staff st ON st.id = u.opened_by
     JOIN spaces sp ON sp.id = u.space_id
     WHERE u.status = 'open' AND u.store_id = ${currentStoreId()}
     ORDER BY u.space_id`;

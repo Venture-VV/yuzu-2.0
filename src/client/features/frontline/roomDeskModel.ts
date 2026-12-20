@@ -25,6 +25,7 @@ import {
   type RoomSessionView,
 } from '@shared/room-center';
 import { spaceLabel } from '@shared/spaces';
+import { usageOthers, usagePrimary } from '@shared/usages';
 import { canServe, gradeLabel, gradeTier, tierFor, tierLabelsOf, type TechnicianRules } from '@shared/technicians';
 import type { ServiceItem } from '@shared/types';
 import { SWIPE_SLOW_GAP_MS } from './deskCard';
@@ -240,9 +241,25 @@ export const cannotOpenText = (businessType: string): string =>
   USAGE_LIKE_TYPE.test(businessType)
     ? `开不了房：业态「${businessType}」还没加进开单即占用，请店长在后台「房间 → 规则 → 派对房等：开单即占用」里加上「${businessType}」`
     : `开不了房：业态「${businessType}」不是技师服务类、也不在开单即占用里，请店长在后台「房间 → 价格表」改这一组的业态`;
-/** 这张手牌在这一页开着的那一间（使用单的开单手牌、虫洞位上的客人）；没有为 null */
+/** 这张手牌在这一页开着的那一间（使用单的主手牌——没换过是开单的那位，店主 2026-12-20；虫洞位上的客人）；没有为 null */
 export const tagOpenAt = <R extends Pick<RoomCard, 'usage' | 'wormhole'>>(rooms: readonly R[], tag: string): R | null =>
-  rooms.find((r) => r.usage?.tagCode === tag || r.wormhole?.stay?.tagCode === tag) ?? null;
+  rooms.find((r) => (r.usage && usagePrimary(r.usage).tagCode === tag) || r.wormhole?.stay?.tagCode === tag) ?? null;
+/**
+ * 房里能挂账的客人（点餐、零售、开瓶费问挂到谁）：开着使用单的房主手牌排第一、再是房里登记着的客人（店主 2026-12-20：棋牌房、轰趴房费用挂主手牌，
+ * 别的客人登记了也能自己点），在住客房，然后是做项目的客人；同一位只列一次
+ */
+export function roomChargeTargets(r: Pick<RoomCard, 'usage' | 'guests' | 'hotel'>, subOf: (g: RoomGuestView) => string): { visitId: number; tagCode: string; sub: string }[] {
+  const out: { visitId: number; tagCode: string; sub: string }[] = [];
+  const add = (visitId: number, tagCode: string, sub: string) => void (out.some((x) => x.visitId === visitId) || out.push({ visitId, tagCode, sub }));
+  if (r.usage) {
+    const p = usagePrimary(r.usage);
+    add(p.visitId, p.tagCode, r.usage.perPerson ? '付费人' : '主手牌（房费挂这张）');
+    for (const g of usageOthers(r.usage)) add(g.visitId, g.tagCode, '登记在房里');
+  }
+  if (r.hotel?.stay) add(r.hotel.stay.visitId, r.hotel.stay.tagCode, '在住客房');
+  for (const g of r.guests) add(g.visitId, g.tagCode, subOf(g));
+  return out;
+}
 /**
  * 休息大厅分区（第几排）那一行数的床位（店主 2026-12-11「只显示在康美养生里的休息大厅模块」，docs/CRM_ROOM_FLOW.md 第 31 节）：
  * 只在选了一个房型页签（allTabs = 「全部」页签时没有）、里面有休息大厅床位时有；没有床位的页签不出分区那一行、不按分区筛

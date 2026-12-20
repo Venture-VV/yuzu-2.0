@@ -14,6 +14,7 @@ import type { ImageRef } from '@shared/requests';
 import { ROOM_STATUS_LABELS, asksOvernight, elapsedText, type RoomCard as Room, type RoomCenterBoard, type RoomGuestView, type RoomTagAlert } from '@shared/room-center';
 import { CALL_TYPE_LABELS } from '@shared/technicians';
 import { CLEAN_MODE_LABELS, vipText } from '@shared/room-center-1211';
+import { usageGuestText, usageOthers } from '@shared/usages';
 import { canJoinPriorityProtection, PRIORITY_PROTECT_MINUTES, waitedMinutesAt } from '@shared/vip-priority-queue';
 import { cn, formatDateTime, formatTime } from '../../lib/utils';
 import { keyed } from '../../lib/keysMode';
@@ -338,10 +339,17 @@ export function RoomDetailBox({
         )}
         {room.usage && (
           <li data-testid="room-detail-usage">
-            开单计时：手牌 {room.usage.tagCode} · {room.usage.guests} 人 · {formatTime(room.usage.openedAt)} 开单，已用 {elapsedText(room.usage.openedAt, now)} · {room.usage.usageNo}
+            开单计时：{usageGuestText(room.usage)} · {formatTime(room.usage.openedAt)} 开单，已用 {elapsedText(room.usage.openedAt, now)} · {room.usage.usageNo}
             {room.usage.note ? ` · 备注：${room.usage.note}` : ''}
           </li>
         )}
+        {/* 棋牌房、轰趴房房里登记着的客人（店主 2026-12-20）：不挂房费，能换成主手牌、在房里点单 */}
+        {room.usage &&
+          usageOthers(room.usage).map((g) => (
+            <li key={`usage-guest-${g.visitId}`} data-testid={`room-detail-usage-guest-${g.tagCode}`}>
+              登记在房里：手牌 {g.tagCode} · {formatTime(g.joinedAt)} 登记 · 不挂房费
+            </li>
+          ))}
         {room.hotel && room.status === 'in_use' && <li>入住：{room.guestText ?? ''}</li>}
         {room.guests.map((g) => (
           <li key={`guest-${g.visitId}`} data-testid={`room-detail-guest-${g.tagCode}`}>

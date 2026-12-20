@@ -11,12 +11,13 @@ import { formatYuan, parseYuan } from '@shared/money';
 import { matchesQuery, normalizeQuery } from '@shared/pinyin-initials';
 import type { Permission } from '@shared/permissions';
 import { BACKFILL_WINDOW_HOURS as MAX_BACKFILL_HOURS, SLIP_NO_PATTERN } from '@shared/backfill';
-import type { RoomCard as Room, RoomCenterBoard, RoomGuestLookup, RoomGuestView, RoomSellerLookup } from '@shared/room-center';
+import type { RoomCard as Room, RoomCenterBoard, RoomGuestLookup, RoomSellerLookup } from '@shared/room-center';
 import { ROOM_ORDER_OUTLET_LABELS, type RoomOrderOutlet } from '@shared/room-orders';
 import { CALL_TYPE_LABELS, type CallType } from '@shared/technicians';
 import type { ServiceItem } from '@shared/types';
 import { normalizeTagCode } from '@shared/frontdesk';
 import { CORKAGE_CATEGORY } from '@shared/room-fees';
+import { usagePrimary } from '@shared/usages';
 import { shiftDate } from '@shared/labels';
 import { api } from '../../lib/api';
 import { serverNowMs } from '../../lib/serverClock';
@@ -27,7 +28,24 @@ import { roomOrderTarget } from './roomOutlets';
 import type { useAsk } from './deskKit';
 import { cartText, orderLinesOf } from './roomDeskMerge';
 import type { CartPickReq, CartPickResult } from './roomCartPicker';
-import { askNote, askTag, askTier, byTechNo, canDo, cantServe, dispatchable, dualTierOf, itemsForRoom, notFitText, priceFor, roomName, techLabel, tierAsked, tierLabel } from './roomDeskModel';
+import {
+  askNote,
+  askTag,
+  askTier,
+  byTechNo,
+  canDo,
+  cantServe,
+  dispatchable,
+  dualTierOf,
+  itemsForRoom,
+  notFitText,
+  priceFor,
+  roomChargeTargets,
+  roomName,
+  techLabel,
+  tierAsked,
+  tierLabel,
+} from './roomDeskModel';
 
 export interface ExtrasCtx {
   kit: ReturnType<typeof useAsk>;
@@ -56,20 +74,23 @@ export function useRoomExtras(c: ExtrasCtx) {
   const { kit, no } = c;
 
   /** 几位客人时先问挂到哪位的手牌上 */
-  const pickGuest = async (r: Room, title: string): Promise<RoomGuestView | null> => {
-    if (r.guests.length <= 1) return r.guests[0] ?? null;
+  /** 挂到哪位：开着使用单的房（棋牌房、轰趴房）主手牌排第一、再是房里登记着的客人（店主 2026-12-20），然后是做项目的客人 */
+  const pickGuest = async (r: Room, title: string): Promise<{ visitId: number; tagCode: string } | null> => {
+    const who = roomChargeTargets(r, (g) => `${g.guest} · 账上 ${formatYuan(g.billAmount)}`);
+    if (who.length <= 1) return who[0] ?? null;
     const v = await kit.askFor({
       title: `${title} · ${roomName(r)}`,
       prompt: '挂到哪位客人的手牌上？',
-      options: r.guests.map((g) => ({ label: `手牌 ${g.tagCode}`, sub: `${g.guest} · 账上 ${formatYuan(g.billAmount)}`, value: String(g.visitId) })),
+      options: who.map((g) => ({ label: `手牌 ${g.tagCode}`, sub: g.sub, value: String(g.visitId) })),
     });
-    return r.guests.find((g) => String(g.visitId) === v) ?? null;
+    return who.find((g) => String(g.visitId) === v) ?? null;
   };
+  const noGuests = (r: Room) => r.status !== 'in_use' || (!r.guests.length && !r.usage);
 
   /** 零售 / 杂项（输 zx）：香烟、清洁费这类直接挂到房里客人的手牌；能挂哪些分类后台设；手动金额要「手动输入消费金额」权限（照柚子） */
   const goods = async (r: Room) => {
     if (!c.can('frontdesk.operate') && !c.can('room.session') && !c.can('room.dispatch')) return no('零售 / 杂项要「前台挂账」「房内项目操作」或「房间调度」权限');
-    if (r.status !== 'in_use' || !r.guests.length) return no(`${roomName(r)}里没有客人`, '零售 / 杂项挂在房里客人的手牌上');
+    if (noGuests(r)) return no(`${roomName(r)}里没有客人`, '零售 / 杂项挂在房里客人的手牌上');
     const cats = c.board?.goodsCategories ?? [];
     const pool = c.catalogItems.filter((i) => i.active && !i.technicianRequired && cats.includes(i.category));
     if (!pool.length && !c.can('consume.customAmount')) return no('后台还没设能挂的零售分类', '在后台「房态中心规则」里设');
@@ -109,20 +130,21 @@ export function useRoomExtras(c: ExtrasCtx) {
 
   /**
    * 开瓶费（输 kp，3d-3，FJ26）：房型「能挂开瓶费」的房（轰趴房），从「开瓶费」分类里选酒种与支数，挂到手牌（走零售 / 杂项同一个接口，
-   * 服务端核对房型）。计费中的房先问付费人那张（排在第一位）；开瓶费勾了「不收服务费」的，结账不算服务费
+   * 服务端核对房型）。计费中的房先问付费人那张（排在第一位），轰趴房先问主手牌（店主 2026-12-20）；开瓶费勾了「不收服务费」的，结账不算服务费
    */
   const corkage = async (r: Room) => {
     if (!c.can('frontdesk.operate') && !c.can('room.session') && !c.can('room.dispatch')) return no('开瓶费要「前台挂账」「房内项目操作」或「房间调度」权限');
     if (!r.corkage) return no(`${roomName(r)}的房型不能挂开瓶费`, '店主在后台「房间 → 房型与房价」的收费里勾「能挂开瓶费」');
-    if (r.status !== 'in_use' || !r.guests.length) return no(`${roomName(r)}里没有客人`, '开瓶费挂在房里客人的手牌上');
+    if (noGuests(r)) return no(`${roomName(r)}里没有客人`, '开瓶费挂在房里客人的手牌上');
     const pool = c.catalogItems.filter((i) => i.active && !i.technicianRequired && i.category === CORKAGE_CATEGORY);
     if (!pool.length) return no('后台还没建开瓶费', `在「价目与套餐 → 消费项目」建分类为「${CORKAGE_CATEGORY}」的项目（白酒、洋酒、红酒），勾「不收服务费」`);
-    const payer = r.fee?.payerVisitId ?? null;
+    // 计费中的技师服务房付费人排第一；开着使用单的房主手牌本来就排第一（roomChargeTargets）
+    const payer = r.fee?.payerVisitId ?? (r.usage ? usagePrimary(r.usage).visitId : null);
     const ordered = payer === null ? r : { ...r, guests: [...r.guests].sort((a, b) => Number(b.visitId === payer) - Number(a.visitId === payer)) };
     const g = await pickGuest(ordered, '开瓶费');
     if (!g) return;
     const cart = await c.pickCart({
-      title: `开瓶费 · ${roomName(r)} · 手牌 ${g.tagCode}${g.visitId === payer ? '（房费付费人）' : ''}`,
+      title: `开瓶费 · ${roomName(r)} · 手牌 ${g.tagCode}${g.visitId === payer ? (r.usage ? '（主手牌）' : '（房费付费人）') : ''}`,
       pool: pool.map((i) => ({ id: i.id, name: i.name, price: i.price, group: i.category })),
       confirm: '挂到手牌',
     });

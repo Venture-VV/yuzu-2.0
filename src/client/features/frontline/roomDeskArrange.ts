@@ -33,6 +33,7 @@ import { bookingCallType, TECH_BOOKING_TYPE_LABELS } from '@shared/tech-bookings
 import { CALL_TYPE_LABELS, type CallType } from '@shared/technicians';
 import type { ImageRef } from '@shared/requests';
 import type { ServiceItem } from '@shared/types';
+import { usagePrimary } from '@shared/usages';
 import { api } from '../../lib/api';
 import { keyed } from '../../lib/keysMode';
 import { serverNowMs } from '../../lib/serverClock';
@@ -991,7 +992,7 @@ export function useArrange(c: ArrangeCtx) {
             ? `${roomName(room)}${
                 order.join
                   ? isPartyHost(room)
-                    ? ` · 轰趴房${room.usage ? `（开房的手牌 ${room.usage.tagCode}）` : ''}`
+                    ? ` · 轰趴房${room.usage ? `（主手牌 ${usagePrimary(room.usage).tagCode}）` : ''}`
                     : ` · 同房加人${room.guests.length ? `（已有手牌 ${room.guests.map((g) => g.tagCode).join('、')}）` : ''}`
                   : ''
               }${order.overrideRoomFit ? ' · 特殊跨房型（已确认）' : ''}`

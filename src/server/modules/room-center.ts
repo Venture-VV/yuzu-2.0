@@ -55,7 +55,7 @@ import {
 import { dutyOfStatus } from '@shared/room-center-1211';
 import type { RoomBoardStatus } from '@shared/rooms';
 import { MAX_BUSINESS_TYPE, ROOM_BUSINESS_TYPE, SPACE_BATCH_PREFIX_RE, SPACE_BUSINESS_TYPES } from '@shared/spaces';
-import { durationText } from '@shared/usages';
+import { durationText, usageGuestText } from '@shared/usages';
 import { isUniqueViolation, type Db, type Tx } from '../db';
 import { guard, guardAny } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
@@ -626,7 +626,8 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
         : null,
       merged: (groupOf.get(id) ?? []).map((m) => ({ spaceId: m, code: facts.get(m)!.space.code })),
       // 轰趴房（店主 2026-12-16）开着使用单、里面又有客人在做康美项目的：客人、时长、金额照使用单写，技师照常写在下一行
-      guestText: usage ? `手牌 ${usage.tagCode} · ${usage.guests} 人` : guests.length ? guests.map((g) => g.guest).join('、') : stay ? `手牌 ${stay.tagCode}` : null,
+      // 开房计时房加过人的写主手牌与另登记几位（店主 2026-12-20，usageGuestText）
+      guestText: usage ? usageGuestText(usage) : guests.length ? guests.map((g) => g.guest).join('、') : stay ? `手牌 ${stay.tagCode}` : null,
       hallZone: (() => {
         const row = kind === 'hall' ? rowOf(sp.businessType, sp.code) : null;
         return row ? { id: row, name: lobbyRowName(row) } : null;

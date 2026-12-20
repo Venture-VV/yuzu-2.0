@@ -899,7 +899,8 @@ test.describe('前端线 · 房态（新版）· 8.3.23 换到原地址之前补
       await expect(page.getByTestId('room-lead-F8')).toContainText('安排康美项目');
       await expect(page.getByTestId('room-lead-dd')).toContainText('点单');
       await expect(page.getByTestId('room-acts').getByTestId('room-act-dd')).toHaveCount(0);
-      await expect(page.getByTestId('room-primary')).toHaveCount(0);
+      // 开着的不再有「开房」；店主 2026-12-20（第 75 节）起右栏主按钮是「登记客人 / 主手牌」（与回车同一个：登记客人、换主手牌、移出）
+      await expect(page.getByTestId('room-primary')).toContainText('登记客人 / 主手牌');
 
       // R-1：dd 点水吧（店主 2026-12-15 起弹出点选窗口，roomCartPicker.tsx）：电脑上照旧能敲名字跟数量回车加；点格子加一份、± 改数量；
       // 写这一样的备注、整单备注，点「下单」

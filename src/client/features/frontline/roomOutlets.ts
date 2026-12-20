@@ -4,6 +4,7 @@
  */
 import type { RoomCard } from '@shared/room-center';
 import { ROOM_ORDER_OUTLETS, type RoomOrderOutlet } from '@shared/room-orders';
+import { usagePrimary } from '@shared/usages';
 import { useCan } from '../../lib/session';
 
 const ORDER_PERMS = { water: 'dining.orderWater', fruit: 'dining.orderFruit' } as const satisfies Record<RoomOrderOutlet, string>;
@@ -21,6 +22,7 @@ export function useRoomOrderOutlets(): PanelOutlet[] {
 /** 卡片的 key（s12 / r3）与房里现在那位客人的来访（点单挂在他账上，待确认记录按它找） */
 export const roomOrderTarget = (room: RoomCard) => ({
   key: room.key,
-  visitId: room.usage?.visitId ?? room.guests[0]?.visitId ?? room.hotel?.stay?.visitId ?? null,
-  tagCode: room.usage?.tagCode ?? room.guests[0]?.tagCode ?? room.hotel?.stay?.tagCode ?? '',
+  // 开着使用单的认主手牌（店主 2026-12-20，与服务端 currentGuestOfSpace 一样）
+  visitId: (room.usage ? usagePrimary(room.usage).visitId : null) ?? room.guests[0]?.visitId ?? room.hotel?.stay?.visitId ?? null,
+  tagCode: (room.usage ? usagePrimary(room.usage).tagCode : null) ?? room.guests[0]?.tagCode ?? room.hotel?.stay?.tagCode ?? '',
 });

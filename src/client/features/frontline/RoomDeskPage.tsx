@@ -118,6 +118,7 @@ import {
   opensLikeTable,
   partyOpen,
   roomCardProblem,
+  roomChargeTargets,
   ROOM_COMMANDS,
   ROOM_KEYS,
   roomItemsFor,
@@ -779,14 +780,8 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
    * 「桌号」就是这间房，水吧、果吧照房态点单记进这间房（orderDeskRoom.ts），下完回这一页
    */
   const goDining = async (r: Room, asRoom = false) => {
-    // 开着使用单的（轰趴房，店主 2026-12-16 第 59 节）：开房的手牌排第一（与服务端 currentGuestOfSpace 同一个先后），房里登记了康美项目的客人也列出来
-    const who = [
-      ...(r.usage ? [{ visitId: r.usage.visitId, tagCode: r.usage.tagCode, sub: '开房的手牌' }] : []),
-      ...(r.hotel?.stay ? [{ visitId: r.hotel.stay.visitId, tagCode: r.hotel.stay.tagCode, sub: '在住客房' }] : []),
-      ...r.guests
-        .filter((x) => x.visitId !== r.usage?.visitId && x.visitId !== r.hotel?.stay?.visitId)
-        .map((x) => ({ visitId: x.visitId, tagCode: x.tagCode, sub: showMoney ? `账上 ${formatYuan(x.billAmount)}` : x.guest })),
-    ];
+    // 开着使用单的（轰趴房、棋牌房）：主手牌排第一（与服务端 currentGuestOfSpace 同一个先后），再是房里登记着的、做康美项目的客人（店主 2026-12-20）
+    const who = roomChargeTargets(r, (x) => (showMoney ? `账上 ${formatYuan(x.billAmount)}` : x.guest));
     const picked =
       who.length <= 1
         ? String(who[0]?.visitId ?? '')
@@ -848,14 +843,11 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
       // 整间都在候排：回车就是排技师；有别的客人在做项目时回车打开客人的操作（候排的那位在里面「排技师」）
       const aw = awaitingOf(sel);
       if (aw.length && aw.length === sel.guests.length) return ops.assign(sel, aw[0]!);
-      // 店主 2026-12-16（第 59 节）：虫洞、电竞房跟台位一样开着回车结束；按人按小时（usage.people，JG8/JG43）回车进加人/移出/换付费人，结束按 F6
+      // 店主 2026-12-16（第 59 节）：虫洞、电竞房跟台位一样开着回车结束；按人按小时（JG8/JG43）回车进加人/移出/换付费人，
+      // 棋牌房、轰趴房（店主 2026-12-20，第 75 节）回车进加人/移出/换主手牌，结束按 F6
       if (sel.wormhole?.stay) return leisure.leave(sel);
       if (enterEndsUsageDirectly(sel)) return hotel.endUsage(sel);
-      if (partyOpen(sel) && !sel.usage?.people)
-        return no(
-          `${roomName(sel)}开着${sel.usage ? `（开房的手牌 ${sel.usage.tagCode}）` : ''}`,
-          keyed('给房里的客人安排康美项目：按 F8 或刷他的手牌；点单输 dd；结束按 F6', '安排康美项目点「安排康美项目」；点单点「点单」；结束点「结束计费」'),
-        );
+      if (partyOpen(sel)) return hotel.usageEnter(sel, keyed('康美项目按 F8 或刷他的手牌（挂他自己的手牌）；点单输 dd；结束按 F6', '康美项目点「安排康美项目」；点单点「点单」；结束点「结束计费」'));
       if (sel.usage) return hotel.usageEnter(sel, keyed('结束按 F6；开错了输 cf 撤单', '结束点「结束计费」；开错了点「撤单」'));
       if (sel.hotel) return no(`${roomName(sel)}有客人在住`, keyed('退房按 F6；续住、押金、换房新版不做', '退房点「退房」；续住、押金、换房新版不做'));
       return ops.guestMenu(sel);
@@ -866,11 +858,11 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     if (ops.openRoomHere(sel)) return ops.openRoom(sel);
     no(`${roomName(sel)}空着`, canHost(sel) ? '刷手牌开始安排，会优先排到这间' : !isServiceRoom(sel) ? stateHint(sel) : undefined);
   };
-  /** 回车动作对应的右栏主按钮（iPad / 触屏无回车键）：清洁/查房/恢复使用、按人按小时加人移出、整间候排排技师、能只开房的空房与开单计时的空房（棋牌房、轰趴房）开房（第 69、71 节） */
+  /** 回车动作对应的右栏主按钮（iPad / 触屏无回车键）：清洁/查房/恢复使用、按人按小时加人移出、棋牌房轰趴房登记客人换主手牌、整间候排排技师、能只开房的空房与开单计时的空房（棋牌房、轰趴房）开房（第 69、71 节） */
   const mainName = (r: Room): string | null => {
     const main = { dirty: '清洁完成', inspect: '查房完成', maintenance: '恢复使用', blocked: '取消占用' } as Partial<Record<Room['status'], string>>;
     if (main[r.status]) return keeps(r) ? main[r.status]! : null;
-    if (r.status === 'in_use' && r.usage?.people && can('room.operate')) return '加人 / 移出';
+    if (r.status === 'in_use' && r.usage && !opensLikeTable(r) && can('room.operate')) return (r.usage.perPerson ?? !!r.usage.people) ? '加人 / 移出' : '登记客人 / 主手牌';
     const aw = r.status === 'in_use' ? awaitingOf(r) : [];
     return aw.length && aw.length === r.guests.length && dispatcher ? '排技师' : ops.opensHere(r) ? keyed('开房（回车）', '开房') : null;
   };
