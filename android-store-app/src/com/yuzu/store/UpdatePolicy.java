@@ -3,7 +3,7 @@ package com.yuzu.store;
 import java.util.Locale;
 
 /**
- * 外壳自动更新的判断（ShellUpdater 用；不依赖 Android 类，test/UpdatePolicyCheck.java 在普通 JVM 上测）：
+ * 外壳自动更新的判断（ShellUpdater 用；不依赖 Android 类，test/GateCheck.java 在普通 JVM 上测）：
  * 更新说明（/apps/android/latest.json）能不能用、同一个新版装失败几次后停手。
  */
 final class UpdatePolicy {
