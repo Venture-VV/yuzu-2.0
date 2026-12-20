@@ -80,7 +80,14 @@ export function registerRoomSessionRoutes(app: FastifyInstance, deps: Deps, preH
         await settleQuietly(deps);
       } else if (action === 'void') {
         await voidSession(deps, sessionId, req.body, ctx, id);
-      } else await changeSessionItem(deps, sessionId, req.body, ctx, id);
+      } else {
+        const parsedMove = z.object({ toSpaceId: z.number().int().positive().optional() }).safeParse(req.body ?? {});
+        const toSpaceId = parsedMove.success ? parsedMove.data.toSpaceId : undefined;
+        if (toSpaceId !== undefined && toSpaceId !== id && !(can(req.actor, 'technician.dispatch') && can(req.actor, 'frontdesk.operate'))) {
+          await assertRoomSessionSpace(deps, toSpaceId);
+        }
+        await changeSessionItem(deps, sessionId, req.body, ctx, id);
+      }
       // 不返回全店钟房看板。和加钟、换技师一样按操作岗位取房态。
       return board(req);
     });
