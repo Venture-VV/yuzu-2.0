@@ -8,7 +8,7 @@
         <view class="badge tone-{{msgTone}}">{{msgLabel}}</view>
       </view>
       <view class="t-caption meta num">发生日期 {{occurredOn}} · {{statusText}} · {{createdByName}} {{createdTime}} 登记</view>
-      <view wx:if="{{replyDueText && needsReply}}" class="notice warn due-box num">请于 {{replyDueText}} 前回复整改措施</view>
+      <view wx:if="{{replyDueText && (myNeedsReply || needsReply)}}" class="notice warn due-box num">请于 {{replyDueText}} 前回复整改措施</view>
 
       <view class="block-label">差评内容</view>
       <view class="t-body content" user-select="{{true}}">{{content}}</view>
@@ -33,22 +33,25 @@
     </view>
 
     <view class="section">
-      <view class="section-head"><view class="section-title">涉及部门与负责人回执</view></view>
+      <view class="section-head"><view class="section-title">涉及部门独立查看与整改留痕</view></view>
       <view class="card list">
-        <view wx:for="{{heads}}" wx:key="deptKey" class="row">
+        <view wx:for="{{heads}}" wx:key="deptKey" class="row head-track-row">
           <view class="row-main">
             <view class="row-title">{{item.deptName}} · {{item.headName}}</view>
+            <view class="track-badges">
+              <view class="badge {{!item.hasHead ? 'tone-neutral' : item.readDone ? 'tone-success' : 'tone-warn'}} num">{{item.readText}}</view>
+              <view class="badge badge-gap {{!item.hasHead ? 'tone-neutral' : item.replyDone ? 'tone-info' : 'tone-warn'}} num">{{item.replyText}}</view>
+            </view>
           </view>
-          <view class="badge {{item.readDone ? 'tone-success' : 'tone-warn'}} num">{{item.readText}}</view>
         </view>
       </view>
     </view>
 
-    <view wx:if="{{canReply}}" class="section">
+    <view wx:if="{{canReply}}" id="cs-reply-section" class="section">
       <view class="section-head"><view class="section-title">部门负责人整改回复</view></view>
       <view class="card card-pad">
-        <view class="notice {{needsReply ? 'warn' : 'info'}}">
-          {{needsReply ? '你是涉及部门负责人，请填写整改措施并提交；提交后消息状态将自动更新为「已回复 · 待复核」并标已读关联通知。' : '已回复整改（当前待复核），如有新进展可继续补充回复。'}}
+        <view class="notice {{myNeedsReply ? 'warn' : 'info'}}">
+          {{myNeedsReply ? '你是涉及部门负责人，请填写本部门整改措施并提交；多部门差评每方须独立查看留痕并各自回复整改。' : '你分管的部门已提交整改回复，如有新进展可继续补充回复。'}}
         </view>
 
         <view wx:if="{{pendingText}}" class="notice warn pending-box">
@@ -58,7 +61,7 @@
 
         <view class="field">
           <view class="field-label">整改措施与落实情况（必填）</view>
-          <textarea class="input area" value="{{replyNote}}" maxlength="1000" auto-height placeholder="写明整改动作、责任分工、培训或复盘结果" placeholder-class="input-placeholder" bindinput="onReplyInput" aria-label="整改措施" />
+          <textarea class="input area" value="{{replyNote}}" focus="{{replyFocus}}" maxlength="1000" auto-height placeholder="写明整改动作、责任分工、培训或复盘结果" placeholder-class="input-placeholder" bindinput="onReplyInput" aria-label="整改措施" />
         </view>
 
         <view class="field">
@@ -103,6 +106,7 @@
           <view wx:if="{{item.images.length}}" class="photo-grid ev-photos">
             <image wx:for="{{item.images}}" wx:for-item="img" wx:key="id" class="photo" src="{{img.thumb}}" mode="aspectFill" data-ev="{{item.id}}" data-url="{{img.full}}" bindtap="onPreviewEvent" />
           </view>
+          <view wx:if="{{item.toText}}" class="t-caption muted ev-cc">{{item.toText}}</view>
           <view wx:if="{{item.ccText}}" class="t-caption muted ev-cc">{{item.ccText}}</view>
         </view>
       </view>

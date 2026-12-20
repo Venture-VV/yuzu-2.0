@@ -86,8 +86,8 @@
           </view>
           <view wx:if="{{item.ccSummary}}" class="t-caption muted item-cc">{{item.ccSummary}}</view>
         </view>
-        <button wx:if="{{nextCursor}}" class="btn secondary block more-btn" loading="{{loadingMore}}" disabled="{{loadingMore}}" bindtap="onLoadMore">加载更多</button>
       </view>
+      <button wx:if="{{nextCursor}}" class="btn secondary block more-btn" loading="{{loadingMore}}" disabled="{{loadingMore}}" bindtap="onLoadMore">加载更多</button>
     </view>
 
     <view wx:else>

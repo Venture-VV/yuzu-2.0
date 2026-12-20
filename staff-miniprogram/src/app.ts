@@ -5,6 +5,7 @@
 //   · 进不去（没绑过、主动退出过、账号停用）：页面去登录页（每个 Tab 页显示时看 needLogin）。
 
 import { isApiError } from './utils/api';
+import { startCsAlertLoop, stopCsAlertLoop, syncCsAlerts } from './utils/cs-alert';
 import { currentMe, hasSession, info, refreshMe, signedOut, wechatLogin } from './utils/session';
 import { checkMiniProgramUpdate } from './utils/version';
 
@@ -48,10 +49,12 @@ App<StaffApp>({
       info(true).catch(() => undefined);
     }
     this.startSyncLoop();
+    if (hasSession()) startCsAlertLoop(true);
   },
 
   onHide() {
     this.stopSyncLoop();
+    stopCsAlertLoop();
   },
 
   startSyncLoop() {
@@ -69,8 +72,12 @@ App<StaffApp>({
   syncOnce() {
     if (this.globalData.booting) return;
     checkMiniProgramUpdate(false);
-    if (hasSession()) refreshMe().catch(() => undefined);
-    else info(true).catch(() => undefined);
+    if (hasSession()) {
+      refreshMe().catch(() => undefined);
+      void syncCsAlerts(false);
+    } else {
+      info(true).catch(() => undefined);
+    }
   },
 
   async boot() {
@@ -87,6 +94,7 @@ App<StaffApp>({
       if (isApiError(e) && (e.status === 401 || e.status === 403)) this.globalData.needLogin = true;
     } finally {
       this.globalData.booting = null;
+      if (hasSession()) startCsAlertLoop(true);
       this.afterBoot();
     }
   },

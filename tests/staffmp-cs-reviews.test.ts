@@ -107,14 +107,18 @@ describe('员工小程序 · 差评公示白名单、实时同步与整改回执
     expect(created.status, JSON.stringify(created.body)).toBe(200);
     const id = created.body.id;
 
-    // 两位涉及部门负责人立即在员工小程序看到待回复与未读通知，全店列表、统计、关注榜、动态均可直达
-    for (const tok of [frontLogin.body.token, kitchenLogin.body.token]) {
-      const me = await s<CsMe>('GET', '/api/staffmp/cs-reviews/me', tok);
-      expect(me.status).toBe(200);
-      expect(me.body.enabled).toBe(true);
-      expect(me.body.pendingReplyCount).toBeGreaterThanOrEqual(1);
-      expect(me.body.unreadNoticeCount).toBeGreaterThanOrEqual(1);
-    }
+    // 两位涉及部门负责人立即在员工小程序看到待回复、未读通知与跨页强制提醒队列（各自带本部门名称与服务端权威时钟）
+    const frontMe0 = await s<CsMe>('GET', '/api/staffmp/cs-reviews/me', frontLogin.body.token);
+    const kitchenMe0 = await s<CsMe>('GET', '/api/staffmp/cs-reviews/me', kitchenLogin.body.token);
+    expect(frontMe0.status).toBe(200);
+    expect(kitchenMe0.status).toBe(200);
+    expect(frontMe0.body.enabled).toBe(true);
+    expect(frontMe0.body.pendingReplyCount).toBeGreaterThanOrEqual(1);
+    expect(frontMe0.body.unreadNoticeCount).toBeGreaterThanOrEqual(1);
+    expect(frontMe0.body.pendingAlerts.some((a) => a.reviewId === id && a.myDeptNames === '前厅部')).toBe(true);
+    expect(kitchenMe0.body.pendingAlerts.some((a) => a.reviewId === id && a.myDeptNames === '出品部')).toBe(true);
+    expect(frontMe0.body.serverNow).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+
     const list = await s<CsReviewPage>('GET', '/api/staffmp/cs-reviews?status=open', staffLogin.body.token);
     expect(list.status).toBe(200);
     expect(list.body.items.some((r) => r.id === id && r.departments.length === 2)).toBe(true);
@@ -123,16 +127,19 @@ describe('员工小程序 · 差评公示白名单、实时同步与整改回执
     expect((await s('GET', '/api/staffmp/cs-reviews/ranking?range=month', staffLogin.body.token)).status).toBe(200);
     expect((await s('GET', '/api/staffmp/cs-reviews/activity', staffLogin.body.token)).status).toBe(200);
 
-    // 出品负责人先打开差评详情并记已读
+    // 出品负责人先在弹窗勾选「我已知晓」并记留痕：只清出品的弹窗，前厅的强制弹窗必须依然存在
     const detailBefore = await s<CsReviewDetail>('GET', `/api/staffmp/cs-reviews/${id}`, kitchenLogin.body.token);
     expect(detailBefore.status).toBe(200);
     expect(detailBefore.body.canReply).toBe(true);
-    expect(detailBefore.body.needsReply).toBe(true);
-    const seen = await s<{ marked: number }>('POST', `/api/staffmp/cs-reviews/${id}/seen`, kitchenLogin.body.token, {});
+    expect(detailBefore.body.myNeedsReply).toBe(true);
+    const kitchenAlert = kitchenMe0.body.pendingAlerts.find((a) => a.reviewId === id)!;
+    const seen = await s<{ marked: number }>('POST', `/api/staffmp/cs-reviews/${id}/seen`, kitchenLogin.body.token, { sendId: kitchenAlert.sendId, action: 'ack' });
     expect(seen.status).toBe(200);
     expect(seen.body.marked).toBeGreaterThanOrEqual(1);
+    const frontMeStillPending = await s<CsMe>('GET', '/api/staffmp/cs-reviews/me', frontLogin.body.token);
+    expect(frontMeStillPending.body.pendingAlerts.some((a) => a.reviewId === id)).toBe(true);
 
-    // 上传整改现场照片 + 负责人回复整改（同操作编号重提幂等）
+    // 前厅负责人上传整改图并提交回复：前厅自己消待办，但出品部仍待整改（多部门互不过滤）
     const img = await s<{ id: number }>('POST', '/api/staffmp/oa/attachments', frontLogin.body.token, {
       clientKey: randomUUID(),
       fileName: 'fix.png',
@@ -144,7 +151,8 @@ describe('员工小程序 · 差评公示白名单、实时同步与整改回执
     const replyPayload = { clientKey: replyKey, note: '前厅已增加高峰引导岗并联动出品保温出餐', planDate: today, imageIds: [img.body.id] };
     const replied = await s<CsReviewDetail>('POST', `/api/staffmp/cs-reviews/${id}/reply`, frontLogin.body.token, replyPayload);
     expect(replied.status, JSON.stringify(replied.body)).toBe(200);
-    expect(replied.body.needsReply).toBe(false);
+    expect(replied.body.myNeedsReply).toBe(false);
+    expect(replied.body.needsReply).toBe(true);
     expect(replied.body.replyToCheck).toBe(true);
     const replyEvent = replied.body.events.find((e) => e.kind === 'reply');
     expect(replyEvent?.note).toContain('增加高峰引导岗');
@@ -155,12 +163,32 @@ describe('员工小程序 · 差评公示白名单、实时同步与整改回执
     expect(replay.status).toBe(200);
     expect(replay.body.events.filter((e) => e.kind === 'reply')).toHaveLength(1);
 
-    // 回复后该负责人的待回复数归零，且关联的站内通知已自动标为已读
-    const meAfter = await s<CsMe>('GET', '/api/staffmp/cs-reviews/me', frontLogin.body.token);
-    expect(meAfter.body.pendingReplyCount).toBe(0);
-    expect(meAfter.body.unreadNoticeCount).toBe(0);
+    // 前厅负责人的待回复数、强制提醒与未读通知归零；服务端筛选 mine=1&onlyPendingReply=1 精准区分前厅与出品
+    const frontAfter = await s<CsMe>('GET', '/api/staffmp/cs-reviews/me', frontLogin.body.token);
+    expect(frontAfter.body.pendingReplyCount).toBe(0);
+    expect(frontAfter.body.pendingAlerts.some((a) => a.reviewId === id)).toBe(false);
+    expect(frontAfter.body.unreadNoticeCount).toBe(0);
+    const kitchenStillNeed = await s<CsMe>('GET', '/api/staffmp/cs-reviews/me', kitchenLogin.body.token);
+    expect(kitchenStillNeed.body.pendingReplyCount).toBeGreaterThanOrEqual(1);
+    const kitchenPendingList = await s<CsReviewPage>('GET', '/api/staffmp/cs-reviews?mine=1&onlyPendingReply=1', kitchenLogin.body.token);
+    expect(kitchenPendingList.body.items.some((r) => r.id === id)).toBe(true);
+    const frontPendingList = await s<CsReviewPage>('GET', '/api/staffmp/cs-reviews?mine=1&onlyPendingReply=1', frontLogin.body.token);
+    expect(frontPendingList.body.items.some((r) => r.id === id)).toBe(false);
 
-    // 普通非负责人员工不能代回复
+    // 出品负责人随后也提交整改回复：两个部门全部独立留痕与整改，needsReply 才转 false
+    const kitchenReplied = await s<CsReviewDetail>('POST', `/api/staffmp/cs-reviews/${id}/reply`, kitchenLogin.body.token, {
+      clientKey: randomUUID(),
+      note: '出品部已复检出餐温度并调整保温台参数',
+      planDate: today,
+      imageIds: [],
+    });
+    expect(kitchenReplied.status, JSON.stringify(kitchenReplied.body)).toBe(200);
+    expect(kitchenReplied.body.needsReply).toBe(false);
+    expect(kitchenReplied.body.deptTracks.every((t) => t.readAt !== null && t.repliedAt !== null)).toBe(true);
+    const kitchenAfter = await s<CsMe>('GET', '/api/staffmp/cs-reviews/me', kitchenLogin.body.token);
+    expect(kitchenAfter.body.pendingReplyCount).toBe(0);
+
+    // 普通非负责人员工不能代回复，返回专属业务码 NOT_DEPT_HEAD
     const forbiddenReply = await s('POST', `/api/staffmp/cs-reviews/${id}/reply`, staffLogin.body.token, {
       clientKey: randomUUID(),
       note: '普通员工尝试回复',
@@ -168,6 +196,7 @@ describe('员工小程序 · 差评公示白名单、实时同步与整改回执
       imageIds: [],
     });
     expect(forbiddenReply.status).toBe(403);
+    expect(forbiddenReply.body.error?.code).toBe('NOT_DEPT_HEAD');
   });
 
   it('应用总开关关闭后 /api/staffmp/me 隐藏 csReviewsHub 且员工端接口回 503 CS_REVIEWS_CLOSED，开启后恢复', async () => {

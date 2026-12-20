@@ -247,6 +247,8 @@ const ACTION_LABELS: Record<string, { label: string; tone: 'neutral' | 'pine' | 
   cs_review_update: { label: '差评评查 · 评查', tone: 'lake' },
   cs_review_forward: { label: '差评评查 · 转发抄送', tone: 'lake' },
   cs_review_reply: { label: '差评评查 · 部门回复', tone: 'lake' },
+  cs_review_seen: { label: '差评评查 · 查看留痕', tone: 'pine' },
+  cs_reviews_settings_saved: { label: '差评公示 · 应用开关', tone: 'yuzu' },
   room_center_add_item: { label: '房态中心 · 加项目', tone: 'lake' },
   // 房态功能优化（店主 2026-12-11）
   room_reminder: { label: '房态中心 · 客人提醒', tone: 'lake' },

@@ -79,15 +79,23 @@ export function CcCell({ row }: { row: CsReviewRow }) {
 /** 这一行要不要标红（KF9）：没闭环超过 48 小时，或过了转发时限还没回复 */
 export const isRed = (r: CsReviewRow) => r.overdue || r.replyOverdue;
 
-/** 部门回复的状态（公示栏一列） */
+/** 部门回复的状态（公示栏一列；多部门场景展示部分回复进度，全员回复后才显示已回复待复核） */
 export function ReplyCell({ row }: { row: CsReviewRow }) {
+  const headed = row.deptTracks.filter((t) => t.hasHead);
+  const repliedN = headed.filter((t) => !!t.repliedAt).length;
   if (row.replyOverdue)
     return (
       <Badge tone="clay" icon={<AlertTriangle className="size-3" aria-hidden />}>
         超时未回复
       </Badge>
     );
-  if (row.replyToCheck) return <Badge tone="lake">已回复 · 待复核</Badge>;
+  if (!row.needsReply && row.replyToCheck) return <Badge tone="lake">已回复 · 待复核</Badge>;
+  if (row.needsReply && headed.length > 1 && repliedN > 0)
+    return (
+      <Badge tone="yuzu">
+        部分已回复（{repliedN}/{headed.length}）
+      </Badge>
+    );
   if (row.needsReply) return <Badge tone="ember">待回复整改</Badge>;
   if (row.lastReplyAt) return <Badge tone="moss">已回复</Badge>;
   return <span className="text-ink-4">—</span>;
@@ -643,10 +651,14 @@ export function useCsDetail(id: number | null) {
   const [ready, setReady] = useState<number | null>(null);
   const seen = useRef<number | null>(null);
   useEffect(() => {
-    if (id === null || seen.current === id) return;
+    if (id === null) {
+      seen.current = null;
+      return;
+    }
+    if (seen.current === id) return;
     seen.current = id;
     void api
-      .post<{ marked: number }>(`/api/cs-reviews/${id}/seen`, {})
+      .post<{ marked: number }>(`/api/cs-reviews/${id}/seen`, { action: 'view' })
       .then(
         (r) => r.marked > 0 && void refresh(),
         () => undefined,
@@ -753,12 +765,23 @@ export function CsDetailBody({ detail }: { detail: CsReviewDetail }) {
         <dd className="[overflow-wrap:anywhere]">{detail.ownerName || '—'}</dd>
         <dt className="text-ink-3">部门负责人</dt>
         <dd className="flex flex-col gap-1 [overflow-wrap:anywhere]">
-          {heads.map((h) => (
-            <span key={h.deptKey}>
-              {heads.length > 1 && <strong className="mr-1 font-semibold">{h.deptName}：</strong>}
-              {h.head ? csHeadNote(h.head) : '没有负责人（请人事在组织架构里指定）'}
-            </span>
-          ))}
+          {heads.map((h) => {
+            const track = detail.deptTracks.find((t) => t.deptKey === h.deptKey);
+            return (
+              <span key={h.deptKey} className="inline-flex flex-wrap items-center gap-1.5">
+                <span>
+                  {heads.length > 1 && <strong className="mr-1 font-semibold">{h.deptName}：</strong>}
+                  {h.head ? csHeadNote(h.head) : '没有负责人（请人事在组织架构里指定）'}
+                </span>
+                {track?.hasHead && (
+                  <>
+                    <Badge tone={track.readAt ? 'moss' : 'ember'}>{track.readAt ? '已查看留痕' : '未查看'}</Badge>
+                    <Badge tone={track.repliedAt ? 'lake' : 'yuzu'}>{track.repliedAt ? '已整改回复' : '待整改'}</Badge>
+                  </>
+                )}
+              </span>
+            );
+          })}
         </dd>
         {detail.replyDueAt && (
           <>

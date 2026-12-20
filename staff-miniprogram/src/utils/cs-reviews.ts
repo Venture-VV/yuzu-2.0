@@ -1,10 +1,12 @@
-// 差评公示（员工小程序 1.19.0，docs/CS_REVIEWS.md）：
+// 差评公示（员工小程序，docs/CS_REVIEWS.md）：
 //   · 走员工小程序端口白名单直通 /api/staffmp/cs-reviews/*；
-//   · 部门负责人整改回复走「结果待确认」（pending.ts 的 cs_review_reply），带 UUID 幂等操作编号。
+//   · 部门负责人整改回复走「结果待确认」（pending.ts 的 cs_review_reply），带 UUID 幂等操作编号；
+//   · 附件短时展示地址在客户端缓存 7 分钟（服务端有效期 10 分钟），避免 20 秒轮询反复重签引起图片闪烁或限流。
 
 import type {
   CsActivity,
   CsDepartment,
+  CsDeptTrack,
   CsImage,
   CsMe,
   CsRankRange,
@@ -12,6 +14,7 @@ import type {
   CsReviewDetail,
   CsReviewPage,
   CsReviewRow,
+  CsSeenAction,
   CsStats,
   CsStatus,
 } from '../../../src/shared/cs-reviews';
@@ -60,14 +63,44 @@ export function csDeptNames(row: Pick<CsReviewRow, 'deptName' | 'departments'>):
   return row.deptName;
 }
 
-/** 一条差评的消息与整改状态徽章（让部门负责人一眼看出是否待回复或已回执） */
-export function csMessageStatus(row: Pick<CsReviewRow, 'status' | 'needsReply' | 'replyOverdue' | 'replyToCheck' | 'overdue'>): CsMessageStatus {
+/** 一条差评的消息与整改状态徽章（多部门下准确区分「待你整改」「部分已回复」「全部已回复待复核」） */
+export function csMessageStatus(
+  row: Pick<CsReviewRow, 'status' | 'needsReply' | 'replyOverdue' | 'replyToCheck' | 'overdue'> & { myNeedsReply?: boolean },
+): CsMessageStatus {
   if (row.status === 'closed') return { label: '已闭环', tone: 'success' };
   if (row.replyOverdue) return { label: '超时未回复', tone: 'danger' };
-  if (row.replyToCheck) return { label: '已回复 · 待复核', tone: 'info' };
+  if (row.myNeedsReply) return { label: '待你整改回复', tone: 'warn' };
+  if (!row.needsReply && row.replyToCheck) return { label: '已回复 · 待复核', tone: 'info' };
+  if (row.needsReply && row.replyToCheck) return { label: '部分已回复 · 待整改', tone: 'warn' };
   if (row.needsReply) return { label: '待整改回复', tone: 'warn' };
   if (row.overdue) return { label: '超 48 小时未闭环', tone: 'danger' };
   return { label: CS_STATUS_TEXT[row.status] || row.status, tone: 'neutral' };
+}
+
+/** 多部门独立查看与整改留痕摘要（用于公示列表卡片） */
+export function csDeptTrackSummary(row: Pick<CsReviewRow, 'deptTracks' | 'headCcs' | 'headCc'>): string {
+  const tracks: readonly CsDeptTrack[] = row.deptTracks && row.deptTracks.length ? row.deptTracks : [];
+  if (tracks.length > 1) {
+    const headed = tracks.filter((t) => t.hasHead);
+    if (!headed.length) return '涉及部门均暂无负责人';
+    const readN = headed.filter((t) => !!t.readAt).length;
+    const replyN = headed.filter((t) => !!t.repliedAt).length;
+    return `多部门留痕 · 查看 ${readN}/${headed.length} · 整改 ${replyN}/${headed.length}`;
+  }
+  if (tracks.length === 1) {
+    const t = tracks[0]!;
+    if (!t.hasHead) return '部门暂无负责人';
+    return `负责人 ${t.headName} · ${t.readAt ? '已查看' : '未查看'} · ${t.repliedAt ? '已整改' : '待整改'}`;
+  }
+  const ccs = row.headCcs && row.headCcs.length ? row.headCcs : [];
+  if (ccs.length) {
+    const readN = ccs.filter((c) => !!c.readAt).length;
+    return `负责人抄送 ${readN}/${ccs.length} 已读`;
+  }
+  if (row.headCc) {
+    return row.headCc.hasHead ? `抄送 ${row.headCc.name} · ${row.headCc.readAt ? '已读' : '未读'}` : '部门暂无负责人';
+  }
+  return '';
 }
 
 /** 构造部门负责人整改回复的幂等写操作（走 pending.ts 结果待确认） */
@@ -91,7 +124,7 @@ export function buildCsReplyOp(staffId: number, reviewId: number, note: string, 
   };
 }
 
-/** 查询当前员工在差评公示的身份、待回复数、未读通知数与开关状态 */
+/** 查询当前员工在差评公示的身份、待回复数、未读通知数、未确认强制提醒与开关状态 */
 export function loadCsMe(): Promise<CsMe> {
   return call<CsMe>('GET', '/cs-reviews/me');
 }
@@ -114,6 +147,9 @@ export function loadCsActivity(limit = 30): Promise<CsActivity[]> {
 
 export interface CsListQuery {
   dept?: string;
+  depts?: readonly string[];
+  mine?: boolean;
+  onlyPendingReply?: boolean;
   status?: string;
   q?: string;
   before?: string;
@@ -123,13 +159,16 @@ export interface CsListQuery {
 export function loadCsList(query: CsListQuery = {}): Promise<CsReviewPage> {
   const pairs: string[] = [`limit=${query.limit || 50}`];
   if (query.dept) pairs.push(`dept=${encodeURIComponent(query.dept)}`);
+  else if (query.depts && query.depts.length) pairs.push(`depts=${encodeURIComponent(query.depts.join(','))}`);
+  if (query.mine) pairs.push('mine=1');
+  if (query.onlyPendingReply) pairs.push('onlyPendingReply=1');
   if (query.status) pairs.push(`status=${encodeURIComponent(query.status)}`);
   if (query.q && query.q.trim()) pairs.push(`q=${encodeURIComponent(query.q.trim())}`);
   if (query.before) pairs.push(`before=${encodeURIComponent(query.before)}`);
   return call<CsReviewPage>('GET', `/cs-reviews?${pairs.join('&')}`);
 }
 
-/** 按「我的部门 / 全店」与「仅看待整改回复」筛选（支持同一负责人分管多个部门） */
+/** 按「我的部门 / 全店」与「仅看待整改回复」本地辅助筛选（服务端已支持 mine/depts/onlyPendingReply，此函数供兼容与单测） */
 export function filterCsRows(
   rows: readonly CsReviewRow[],
   opts: { mineDepts?: readonly string[]; onlyMine?: boolean; onlyPendingReply?: boolean },
@@ -143,7 +182,7 @@ export function filterCsRows(
     });
   }
   if (opts.onlyPendingReply) {
-    out = out.filter((r) => r.needsReply && r.status !== 'closed');
+    out = out.filter((r) => r.status !== 'closed' && (typeof r.myNeedsReply === 'boolean' ? r.myNeedsReply : r.needsReply));
   }
   return out;
 }
@@ -152,8 +191,11 @@ export function loadCsDetail(id: number): Promise<CsReviewDetail> {
   return call<CsReviewDetail>('GET', `/cs-reviews/${id}`);
 }
 
-export function markCsSeen(id: number): Promise<{ marked: number }> {
-  return call<{ marked: number }>('POST', `/cs-reviews/${id}/seen`, {});
+export function markCsSeen(id: number, opts: { sendId?: number; action?: CsSeenAction } = {}): Promise<{ marked: number }> {
+  const body: { sendId?: number; action?: CsSeenAction } = {};
+  if (opts.sendId) body.sendId = opts.sendId;
+  if (opts.action) body.action = opts.action;
+  return call<{ marked: number }>('POST', `/cs-reviews/${id}/seen`, body);
 }
 
 export interface CsSignedImage {
@@ -162,14 +204,31 @@ export interface CsSignedImage {
   full: string;
 }
 
+/** 签名展示地址本地内存缓存（7 分钟，短于服务端 10 分钟票据 TTL，账号切换或退出时自动清空） */
+const MEDIA_CACHE_TTL_MS = 7 * 60 * 1000;
+const mediaCache = new Map<string, { value: CsSignedImage; expiresAt: number }>();
+
+export function clearCsMediaCache(): void {
+  mediaCache.clear();
+}
+
 /** 把差评/评查/整改附件换成本次会话的短时展示地址（<image> 不能带 Authorization 头） */
 export async function signCsImages(list: readonly CsImage[]): Promise<CsSignedImage[]> {
   const out: CsSignedImage[] = [];
+  const now = Date.now();
   for (const img of list) {
+    const cacheKey = `${img.id}:${img.thumbUrl ? '1' : '0'}`;
+    const hit = mediaCache.get(cacheKey);
+    if (hit && hit.expiresAt > now) {
+      out.push(hit.value);
+      continue;
+    }
     try {
       const thumbLink = await call<StaffMpMediaLink>('POST', '/media', { kind: img.thumbUrl ? 'thumb' : 'attachment', id: img.id });
       const fullLink = img.thumbUrl ? await call<StaffMpMediaLink>('POST', '/media', { kind: 'attachment', id: img.id }) : thumbLink;
-      out.push({ id: img.id, thumb: absoluteUrl(thumbLink.url), full: absoluteUrl(fullLink.url) });
+      const signed: CsSignedImage = { id: img.id, thumb: absoluteUrl(thumbLink.url), full: absoluteUrl(fullLink.url) };
+      mediaCache.set(cacheKey, { value: signed, expiresAt: Date.now() + MEDIA_CACHE_TTL_MS });
+      out.push(signed);
     } catch {
       // 单张图片签地址失败不挡整页显示
     }
