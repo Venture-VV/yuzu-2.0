@@ -104,10 +104,10 @@ test('外出记录（AW11）', async ({ step }) => {
     const ends: AwayHistoryEnd[] = ['return', 'checkout', 'expired', 'open', 'closed'];
     for (const e of ends) expect(AWAY_HISTORY_END_LABELS[e]).toBeTruthy();
   });
-  await step('命令栏有「外出记录」，归在「手牌」那一组、紧跟「外出清单」', () => {
-    expect(CMDS.find((c) => c.id === 'awayRecords')?.name).toBe('外出记录');
-    const ids = CMD_GROUPS.find((g) => g.title === '手牌')!.ids;
-    expect(ids.indexOf('awayRecords')).toBe(ids.indexOf('awayList') + 1);
+  await step('「外出记录」XD8 并进「外出清单」（店主 2026-12-20）：敲旧名字找到外出清单，归在「手牌」那一组', () => {
+    expect(CMDS.some((c) => c.id === 'awayRecords')).toBe(false);
+    expect(CMDS.find((c) => c.id === 'awayList')?.alias).toContain('外出记录');
+    expect(CMD_GROUPS.find((g) => g.title === '手牌')!.ids).toContain('awayList');
   });
 });
 
