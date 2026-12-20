@@ -8,10 +8,12 @@ import type { SettlementSummary } from '@shared/types';
 import { api, errorMessage } from '../../lib/api';
 import { useSession } from '../../lib/session';
 import { ANOMALY_LABELS, receivedByMethod } from '../settlement/summary';
-import { PrintedAt, PrintFrame, Row, SignLine, SlipHeader, stamp, yuan } from './PrintFrame';
+import { PrintedAt, PrintFrame, Row, SignLine, stamp, yuan } from './PrintFrame';
+import { TouchillA4Head } from './TouchillSlip';
 
-// A4 日结单（R1.3）：营业口径（应收、优惠 / 免单、净营业额、实收）、实收合计、会员储值、余额核对、核对结论、异常与提醒、
-// 按员工与签字栏。数字与「日结」页同一个接口；营业日还没结束时，打出来的是截至此刻的数。
+// A4 营业日结单（汤崎极简高定风）：4 枚高定 KPI 总览卡、自动核对结论置顶、瑞士双栏三线表与三方签核栏。
+
+const EXACT = '[print-color-adjust:exact] [-webkit-print-color-adjust:exact]';
 
 export function SettlementPrintPage() {
   const date = useParams().date ?? '';
@@ -32,17 +34,16 @@ export function SettlementPrintPage() {
 function Section({ title, children, wide, testId }: { title: string; children: ReactNode; wide?: boolean; testId?: string }) {
   return (
     <section className={wide ? 'col-span-2 break-inside-avoid' : 'break-inside-avoid'} data-testid={testId}>
-      <h2 className="mb-1 border-b border-black pb-0.5 text-[13px] font-bold">{title}</h2>
+      <h2 className="mb-1.5 border-b-[1.5px] border-black pb-1 text-[12.5px] font-extrabold tracking-[0.04em]">{title}</h2>
       {children}
     </section>
   );
 }
 
-// 单元格左右留出间距，金额列与文字列不挤在一起
-const th = 'border-b border-black px-1 py-0.5 text-left font-bold first:pl-0 last:pr-0';
-const thNum = 'border-b border-black px-1 py-0.5 text-right font-bold first:pl-0 last:pr-0';
-const td = 'px-1 py-0.5 align-top first:pl-0 last:pr-0';
-const tdNum = 'num px-1 py-0.5 text-right align-top first:pl-0 last:pr-0';
+const th = 'border-b border-black px-1 py-1 text-left text-[11px] font-bold first:pl-0 last:pr-0';
+const thNum = 'border-b border-black px-1 py-1 text-right text-[11px] font-bold first:pl-0 last:pr-0';
+const td = 'border-b border-dotted border-black/40 px-1 py-1 align-top first:pl-0 last:pr-0';
+const tdNum = 'num border-b border-dotted border-black/40 px-1 py-1 text-right align-top first:pl-0 last:pr-0';
 
 function SettlementSheet({ s }: { s: SettlementSummary }) {
   const session = useSession();
@@ -62,17 +63,47 @@ function SettlementSheet({ s }: { s: SettlementSummary }) {
 
   return (
     <div data-testid="print-settlement">
-      <SlipHeader title="日结单" />
-      <p className="text-center">
-        营业日 {s.businessDate}（{d.weekday}）· 每天 {String(session.rules.businessDayStartHour).padStart(2, '0')}:00 切换
-      </p>
-      <p className="mt-1 text-center font-bold" data-testid="print-settlement-status">
-        {status}
-      </p>
-      {s.closed?.note && <p className="text-center">日结备注：{s.closed.note}</p>}
-      <p className="mt-1 mb-3 text-center font-bold" data-testid="print-settlement-checks">
-        {failed.length ? `✗ ${failed.length} 项核对不一致，见下方「核对」` : `✓ ${s.checks.length} 项核对全部一致`}
-      </p>
+      <TouchillA4Head
+        title="日结单"
+        pill={s.closed ? '已确认日结' : '营业日结单'}
+        subtitle={
+          <>
+            <span>
+              营业日 {s.businessDate}（{d.weekday}）· 每天 {String(session.rules.businessDayStartHour).padStart(2, '0')}:00 切换
+            </span>
+            <span className="mt-0.5 block font-bold text-black" data-testid="print-settlement-status">
+              {status}
+            </span>
+            {s.closed?.note && <span className="block">日结备注：{s.closed.note}</span>}
+          </>
+        }
+        rightMeta={<span className="font-mono">营业日 {s.businessDate}</span>}
+      />
+
+      {/* 顶部 4 枚高定 KPI 总览卡 */}
+      <div className="mb-3 grid grid-cols-4 gap-2.5">
+        <div className="rounded-[6px] border-[1.5px] border-black px-2.5 py-2">
+          <p className="text-[10px] font-bold tracking-[0.08em] text-black/70">净营业额</p>
+          <p className="num mt-0.5 text-[18px] leading-tight font-extrabold">{yuan(biz.netRevenue)}</p>
+          <p className="mt-0.5 text-[10px] text-black/70">结账 {b.checkouts.count} 张</p>
+        </div>
+        <div className="rounded-[6px] border border-black px-2.5 py-2">
+          <p className="text-[10px] font-bold tracking-[0.08em] text-black/70">实收合计</p>
+          <p className="num mt-0.5 text-[18px] leading-tight font-extrabold">{yuan(received.total)}</p>
+          <p className="mt-0.5 text-[10px] text-black/70">充值 + 结账 − 退款</p>
+        </div>
+        <div className="rounded-[6px] border border-black px-2.5 py-2">
+          <p className="text-[10px] font-bold tracking-[0.08em] text-black/70">会员充值实收</p>
+          <p className="num mt-0.5 text-[18px] leading-tight font-extrabold">{yuan(s.recharge.paid)}</p>
+          <p className="mt-0.5 text-[10px] text-black/70">
+            {s.recharge.count} 笔 · 赠金 {yuan(s.recharge.bonus)}
+          </p>
+        </div>
+        <div className={`rounded-[6px] px-2.5 py-2 ${failed.length ? `bg-black text-white ${EXACT}` : 'border-[1.5px] border-black'}`} data-testid="print-settlement-checks">
+          <p className={`text-[10px] font-bold tracking-[0.08em] ${failed.length ? 'text-white/80' : 'text-black/70'}`}>自动核对结论</p>
+          <p className="mt-1 text-[12px] leading-snug font-extrabold">{failed.length ? `✗ ${failed.length} 项核对不一致，见下方「核对」` : `✓ ${s.checks.length} 项核对全部一致`}</p>
+        </div>
+      </div>
 
       <div className="grid grid-cols-2 gap-x-[8mm] gap-y-4">
         <Section title="营业口径 · 前台结账" testId="print-settlement-business">
@@ -101,7 +132,7 @@ function SettlementSheet({ s }: { s: SettlementSummary }) {
         </Section>
 
         <Section title="实收合计 · 充值 + 结账" testId="print-settlement-received">
-          <table className="w-full">
+          <table className="w-full border-collapse">
             <thead>
               <tr>
                 <th className={th}>方式</th>
@@ -122,35 +153,34 @@ function SettlementSheet({ s }: { s: SettlementSummary }) {
                 </tr>
               ))}
               <tr className="font-bold">
-                <td className={`${td} border-t border-black`}>合计</td>
-                <td className={`${tdNum} border-t border-black`} />
-                <td className={`${tdNum} border-t border-black`} />
-                <td className={`${tdNum} border-t border-black`} />
-                <td className={`${tdNum} border-t border-black`}>{yuan(received.total)}</td>
+                <td className="border-t-[1.5px] border-black px-1 py-1 first:pl-0">合计</td>
+                <td className="border-t-[1.5px] border-black px-1 py-1" />
+                <td className="border-t-[1.5px] border-black px-1 py-1" />
+                <td className="border-t-[1.5px] border-black px-1 py-1" />
+                <td className="num border-t-[1.5px] border-black px-1 py-1 text-right last:pr-0">{yuan(received.total)}</td>
               </tr>
             </tbody>
           </table>
-          <p className="mt-1 text-[11px]">按收款方式核对抽屉现金与各收款账户（已减去当天的退款单）；会员储值、团购券、优惠 / 免单、券抵扣不计入。</p>
+          <p className="mt-1.5 text-[10.5px] text-black/75">按收款方式核对抽屉现金与各收款账户（已减去当天的退款单）；会员储值、团购券、优惠 / 免单、券抵扣不计入。</p>
         </Section>
 
-        {/* 押金：客房押金与会员卡押金（8.1.15）各一段 */}
         {(
           [
             ['print-settlement-deposits', '客房、手牌押金 · 负债，不算营业额', '当天结束时押着的押金', s.deposits],
             ['print-settlement-card-deposits', '会员卡押金 · 负债，不算营业额', '当天结束时押着的押金', s.cardDeposits],
           ] as const
         ).map(
-          ([testId, title, heldLabel, d]) =>
-            d &&
-            (d.received.length > 0 || d.refunded.length > 0 || d.held !== 0) && (
+          ([testId, title, heldLabel, dep]) =>
+            dep &&
+            (dep.received.length > 0 || dep.refunded.length > 0 || dep.held !== 0) && (
               <Section key={testId} title={title} testId={testId}>
-                {d.received.map((m) => (
+                {dep.received.map((m) => (
                   <Row key={`r-${m.method}`} left={`收 ${PAYMENT_METHOD_LABELS[m.method]} · ${m.count} 笔`} right={yuan(m.amount)} />
                 ))}
-                {d.refunded.map((m) => (
+                {dep.refunded.map((m) => (
                   <Row key={`f-${m.method}`} left={`退 ${PAYMENT_METHOD_LABELS[m.method]} · ${m.count} 笔`} right={yuan(-m.amount)} />
                 ))}
-                <Row left={heldLabel} right={yuan(d.held)} strong />
+                <Row left={heldLabel} right={yuan(dep.held)} strong />
               </Section>
             ),
         )}
@@ -196,7 +226,7 @@ function SettlementSheet({ s }: { s: SettlementSummary }) {
         </Section>
 
         <Section title="余额核对">
-          <table className="w-full">
+          <table className="w-full border-collapse">
             <thead>
               <tr>
                 <th className={th}>会员储值</th>
@@ -233,9 +263,9 @@ function SettlementSheet({ s }: { s: SettlementSummary }) {
 
         <Section title={`异常与提醒 · ${s.anomalies.length} 条`} wide testId="print-settlement-anomalies">
           {s.anomalies.length === 0 ? (
-            <p>没有异常记录</p>
+            <p className="text-[11px] text-black/75">没有异常记录</p>
           ) : (
-            <table className="w-full table-fixed">
+            <table className="w-full table-fixed border-collapse">
               <thead>
                 <tr>
                   <th className={`${th} w-[13mm]`}>时间</th>
@@ -265,9 +295,9 @@ function SettlementSheet({ s }: { s: SettlementSummary }) {
 
         <Section title="按员工（会员储值）" wide>
           {s.byStaff.length === 0 ? (
-            <p>无业务</p>
+            <p className="text-[11px] text-black/75">无业务</p>
           ) : (
-            <table className="w-full">
+            <table className="w-full border-collapse">
               <thead>
                 <tr>
                   <th className={th}>员工</th>
@@ -295,7 +325,7 @@ function SettlementSheet({ s }: { s: SettlementSummary }) {
         </Section>
       </div>
 
-      <div className="mt-6 grid grid-cols-3 gap-x-[8mm] break-inside-avoid">
+      <div className="mt-6 grid grid-cols-3 gap-x-[8mm] border-t border-black pt-2 break-inside-avoid">
         <SignLine label="日结人" name={s.closed?.closedByName} />
         <SignLine label="值班经理" />
         <SignLine label="店主" />

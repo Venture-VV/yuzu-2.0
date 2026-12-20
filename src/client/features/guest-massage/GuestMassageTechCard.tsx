@@ -3,6 +3,7 @@
 //   · 无照片技师自动渲染黑金工号占位卡，确保所有钟房在岗/上钟/即将上班（≤ 10 分钟）技师全部清晰呈现；
 //   · 同步展示该技师对应的系统实时项目价（按后台专业/资深等级规则）。
 
+import { memo } from 'react';
 import { Check, ChevronRight, Clock3 } from 'lucide-react';
 import type { GuestMassageTech } from '@shared/guest-massage';
 import { formatYuan } from '@shared/money';
@@ -84,14 +85,15 @@ export function TechPhotoFallback({ tech, compact = false }: { tech: Pick<GuestM
   );
 }
 
-export function TechPhotoCard({
+export const TechPhotoCard = memo(function TechPhotoCard({
   tech,
   rank,
   now,
   priceCents,
   tierLabel,
   selected = false,
-  onClick,
+  className = '',
+  onPick,
 }: {
   tech: GuestMassageTech;
   rank: number;
@@ -99,26 +101,31 @@ export function TechPhotoCard({
   priceCents?: number;
   tierLabel?: string;
   selected?: boolean;
-  onClick: () => void;
+  className?: string;
+  onPick: (techId: number) => void;
 }) {
   const st = techStatusMeta(tech, now);
   return (
     <button
       type="button"
-      onClick={onClick}
+      onClick={() => onPick(tech.id)}
       data-testid={`gm-tech-${tech.id}`}
-      className={`tap relative flex min-h-0 flex-col overflow-hidden rounded-xl border bg-gm-card text-left transition 2xl:rounded-2xl ${
+      className={`tap gm-card-gpu relative flex min-h-0 flex-col overflow-hidden rounded-xl border bg-gm-card text-left transition-colors 2xl:rounded-2xl ${
         selected ? 'border-gm-gold-mid ring-1 ring-gm-gold-mid/60' : 'border-gm-gold/12 hover:border-gm-gold/45'
-      }`}
+      } ${className}`}
     >
       <div className="relative flex-1 min-h-0 w-full overflow-hidden bg-gm-bg">
-        {tech.photos[0] ? <img src={tech.photos[0]} alt={tech.name} className="size-full object-cover object-top" /> : <TechPhotoFallback tech={tech} />}
+        {tech.photos[0] ? (
+          <img src={tech.photos[0]} alt={tech.name} loading="lazy" decoding="async" draggable={false} className="size-full object-cover object-top" />
+        ) : (
+          <TechPhotoFallback tech={tech} />
+        )}
 
-        <span className="absolute top-2 left-2 flex size-6 items-center justify-center rounded-full bg-gm-deep/80 text-[12px] font-medium text-gm-ink tabular-nums 2xl:top-3 2xl:left-3 2xl:size-8 2xl:text-[13px]">
+        <span className="absolute top-2 left-2 flex size-6 items-center justify-center rounded-full bg-gm-deep/85 text-[12px] font-medium text-gm-ink tabular-nums 2xl:top-3 2xl:left-3 2xl:size-8 2xl:text-[13px]">
           {String(rank).padStart(2, '0')}
         </span>
 
-        <span className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-full bg-gm-deep/80 px-2 py-0.5 text-[12px] text-gm-ink 2xl:top-3 2xl:right-3 2xl:gap-1.5 2xl:px-3 2xl:py-1">
+        <span className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-full bg-gm-deep/85 px-2 py-0.5 text-[12px] text-gm-ink 2xl:top-3 2xl:right-3 2xl:gap-1.5 2xl:px-3 2xl:py-1">
           <span className={`size-1.5 rounded-full 2xl:size-2 ${st.dot}`} />
           {st.label}
         </span>
@@ -130,8 +137,8 @@ export function TechPhotoCard({
         {st.countdown && (
           <span
             data-testid={`gm-tech-countdown-${tech.id}`}
-            className={`absolute right-2 bottom-2 left-2 inline-flex items-center justify-center gap-1 rounded-full border px-2 py-0.5 text-[12px] font-medium backdrop-blur-sm 2xl:right-3 2xl:bottom-3 2xl:left-3 2xl:px-3 2xl:py-1 ${
-              tech.status === 'upcoming' ? 'border-gm-gold/45 bg-gm-deep/88 text-gm-gold-hi' : 'border-gm-warn/40 bg-gm-deep/88 text-gm-gold-pale'
+            className={`absolute right-2 bottom-2 left-2 inline-flex items-center justify-center gap-1 rounded-full border px-2 py-0.5 text-[12px] font-medium 2xl:right-3 2xl:bottom-3 2xl:left-3 2xl:px-3 2xl:py-1 ${
+              tech.status === 'upcoming' ? 'border-gm-gold/45 bg-gm-deep/92 text-gm-gold-hi' : 'border-gm-warn/40 bg-gm-deep/92 text-gm-gold-pale'
             }`}
           >
             <Clock3 className="size-3 shrink-0 2xl:size-3.5" aria-hidden />
@@ -169,4 +176,4 @@ export function TechPhotoCard({
       </div>
     </button>
   );
-}
+});

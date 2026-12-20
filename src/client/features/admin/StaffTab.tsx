@@ -682,14 +682,14 @@ function StaffDialog({
               </Select>
             </Field>
             {dept && dept !== 'company' && dept !== 'gmo' && (
-              <Field label="岗位">
+              <Field label="岗位" hint={<span data-testid="staff-position-hint">前台店员、收银员选「前厅部」→「员工」；级别见下方卡片</span>}>
                 <Segmented
                   value={position ?? ''}
                   onChange={(v) => requestSwitch(dept, v as PositionKey)}
                   className="w-full"
                   options={positionsOfDepartment(dept)
                     .filter((k) => manageAll || k.endsWith('.staff'))
-                    .map((k) => ({ value: k, label: k.endsWith('.lead') ? '负责人（高级管理员）' : k.endsWith('.staff') ? '员工（管理员）' : `${positionLabel(k)}（管理员）` }))}
+                    .map((k) => ({ value: k, label: k.endsWith('.lead') ? '负责人' : k.endsWith('.staff') ? '员工' : positionLabel(k) }))}
                 />
               </Field>
             )}

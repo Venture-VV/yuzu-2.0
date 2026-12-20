@@ -446,10 +446,12 @@ test.describe('前端线 · 收银台（新版）', () => {
     await expect(matches).toContainText('加入本单');
     await page.keyboard.press('Escape');
     await expect(matches).toHaveCount(0);
-    // 改了叫法的命令敲旧拼音照样找得到（CX59 G4）：ycsp 移除手牌 → 移出同行，hbjz 合并结账 → 全组离场
+    // 改了叫法的命令敲旧拼音照样找得到（CX59 G4）：ycsp 移除手牌 → 移出同行；
+    // XD8（店主 2026-12-20）并掉的敲旧名字到并进去的那条：jdd 仅打单 → 打单，wcjl 外出记录 → 外出清单
     for (const [word, name] of [
       ['ycsp', '移出同行'],
-      ['hbjz', '全组离场'],
+      ['jdd', '打单'],
+      ['wcjl', '外出清单'],
     ] as const) {
       await page.keyboard.press('/');
       await page.keyboard.type(word, { delay: HAND_DELAY });
@@ -461,9 +463,12 @@ test.describe('前端线 · 收银台（新版）', () => {
     await page.getByTestId('cmd-more').click();
     const more = page.getByTestId('cmd-more-list');
     await expect(more).toContainText('单独结账');
-    await expect(more).toContainText('全部不管');
+    await expect(more).toContainText('外出清单');
     await expect(more).toContainText('历史账单');
     for (const gone of ['审批中心', '附加费', '操作日志']) await expect(more).not.toContainText(gone);
+    // XD8 并掉的不再单列：全组离场、全部不管留在左栏和 Ctrl+A；仅打单、锁单并进 F9 打单；撤下备注并进备注；外出记录并进外出清单
+    for (const id of ['together', 'none', 'printonly', 'lock', 'unnote', 'awayRecords']) await expect(more.getByTestId(`cmd-all-${id}`)).toHaveCount(0);
+    await expect(more.getByTestId('cmd-all-print')).toContainText('打单');
     await page.getByTestId('cmd-more').click();
     await expect(more).toHaveCount(0);
   });
@@ -1303,7 +1308,7 @@ test.describe('前端线 · 收银台（新版）· 备注、转项（8.3.21 补
   test.skip(({ viewport }) => (viewport?.width ?? 0) < 1280, '会发牌、记备注、转项的流程只在门店电脑尺寸执行一次');
   test.setTimeout(120_000);
 
-  test('「/」敲 bz 记备注选「客诉」标签、「/」敲 cxbz 撤下（折起来写「已撤下 1 条」）；「/」敲 zx 选「一次转几项」打开转项框，勾两项转到另一张牌', async ({ page }) => {
+  test('「/」敲 bz 记备注选「客诉」标签、「/」敲 cxbz 到备注选「撤下一条」（折起来写「已撤下 1 条」）；「/」敲 zx 选「一次转几项」打开转项框，勾两项转到另一张牌', async ({ page }) => {
     await login(page, 'linlan');
     const visitIds: number[] = [];
     try {
@@ -1356,11 +1361,13 @@ test.describe('前端线 · 收银台（新版）· 备注、转项（8.3.21 补
       expect(mine?.tag).toBe('客诉');
       await expect(page.getByTestId(`bill-remark-${mine!.id}`)).toContainText('客诉');
 
-      // 撤下备注：选那一条 → 选原因；撤下的照旧留着，折起来
+      // 撤下备注（XD8 并进「备注」）：敲旧拼音 cxbz 到备注 → 牌上有能撤的，先问写还是撤 → 撤下一条 → 选那一条 → 选原因；撤下的照旧留着，折起来
       await page.keyboard.press('/');
       await page.keyboard.type('cxbz', { delay: HAND_DELAY });
-      await expect(page.getByTestId('cmd-matches')).toContainText('撤下备注');
+      await expect(page.getByTestId('cmd-matches')).toContainText('备注');
       await page.keyboard.press('Enter');
+      await expect(ask).toContainText('写一条新的，还是撤下一条');
+      await ask.getByRole('button', { name: /撤下一条/ }).click();
       await expect(ask).toContainText('撤下哪一条');
       await ask.getByRole('button', { name: /E2E 嫌水温低/ }).click();
       await expect(ask).toContainText('原因是');
@@ -1408,6 +1415,93 @@ test.describe('前端线 · 收银台（新版）· 备注、转项（8.3.21 补
         if (left?.status !== 'open') continue;
         for (const l of left.lines.filter((x) => x.status === 'active')) await page.request.post(`/api/frontdesk/lines/${l.id}/void`, { data: { reason: 'E2E：前端线转项收尾' } });
         await page.request.post(`/api/frontdesk/visits/${id}/cancel`, { data: { reason: 'E2E：前端线转项收尾' } });
+      }
+    }
+  });
+
+  // XD8（店主 2026-12-20「把用不到的指令去掉」）：打单并锁单、仅打单、锁单并成「打单」，F9 先问一句，回车照旧是打单并锁账
+  test('F9 打单先问一句：选「只打不锁」开预打单、账不锁；选「只锁不打」锁上账、不开窗口；都锁着再按 F9 不问、直接重打；「/」敲 js 写原因解锁', async ({ page, context }) => {
+    await login(page, 'linlan');
+    let visitId: number | null = null;
+    try {
+      // 准备（接口）：一张空牌（从十六分之九处挑，和别的用例挑的都不撞）发一位散客，挂一笔
+      const free = (await boardTags(page))
+        .filter((t) => t.zone === 'male' && t.kind === 'normal' && t.active && !t.locked && t.serviceStatus === 'normal' && !t.visit)
+        .map((t) => t.code)
+        .sort();
+      const code = free[Math.floor((free.length * 9) / 16)];
+      expect(code, '有一张空闲的男宾普通柜').toBeTruthy();
+      const types = await getJson<{ id: number; isDefault: boolean; active: boolean }[]>(page, '/api/frontdesk/ticket-types');
+      const ticket = types.find((t) => t.isDefault && t.active);
+      const r = await postJson<{ visits: { id: number }[] }>(page, '/api/frontdesk/checkins', {
+        clientKey: randomUUID(),
+        guests: [{ tagCode: code!, zone: 'male', guestLabel: 'E2E 打单锁账', ...(ticket ? { ticketTypeId: ticket.id } : {}) }],
+      });
+      visitId = r.visits[0]!.id;
+      await postJson(page, `/api/frontdesk/visits/${visitId}/charges`, { clientKey: randomUUID(), customLines: [{ name: 'E2E 打单一', amount: 1000 }], expectedTotal: 1000 });
+      const lockOf = async () => (await getJson<{ billLock: { lockedAt: string } | null }>(page, `/api/frontdesk/visits/${visitId}`)).billLock;
+
+      await openDesk(page);
+      await openTag(page, code!);
+      const ask = page.getByTestId('ask-panel');
+
+      // F9：先问，三项写着打单并锁账（回车）、只打不锁、只锁不打
+      await page.keyboard.press('F9');
+      await expect(ask).toContainText(`打 ${code} 的预打单给客人核对`);
+      for (const label of ['打单并锁账', '只打不锁', '只锁不打']) await expect(ask).toContainText(label);
+      // 只打不锁：开预打单窗口，账不锁
+      const pop = context.waitForEvent('page');
+      await ask.getByRole('button', { name: /只打不锁/ }).click();
+      const printed = await pop;
+      await printed.waitForURL(/\/print\/prebill\//);
+      expect(new URL(printed.url()).pathname).toBe(`/print/prebill/${visitId}`);
+      await printed.close();
+      await expect(ask).toHaveCount(0);
+      await expect(page.getByTestId('bill-lock-strip')).toHaveCount(0);
+      expect(await lockOf()).toBeNull();
+
+      // 只锁不打：锁上，抬头出锁单条；不开窗口
+      let popped = false;
+      const onPage = () => {
+        popped = true;
+      };
+      context.on('page', onPage);
+      await page.keyboard.press('F9');
+      await expect(ask).toContainText('只锁不打');
+      await ask.getByRole('button', { name: /只锁不打/ }).click();
+      await expect(page.getByTestId('bill-lock-strip')).toContainText('已锁单');
+      expect(await lockOf()).not.toBeNull();
+      context.off('page', onPage);
+      expect(popped, '只锁不打不开打印窗口').toBe(false);
+
+      // 都锁着了再按 F9：不问，直接再打一张
+      const again = context.waitForEvent('page');
+      await page.keyboard.press('F9');
+      const reprint = await again;
+      await reprint.waitForURL(/\/print\/prebill\//);
+      await reprint.close();
+      await expect(ask).toHaveCount(0);
+
+      // 「/」敲 js 解锁：写原因回车，锁单条没了
+      await page.keyboard.press('/');
+      await page.keyboard.type('js', { delay: HAND_DELAY });
+      await expect(page.getByTestId('cmd-matches')).toContainText('解锁');
+      await page.keyboard.press('Enter');
+      await expect(ask).toContainText('为什么');
+      await page.keyboard.type('E2E 客人要加项', { delay: HAND_DELAY });
+      await page.keyboard.press('Enter');
+      await expect(page.getByTestId('bill-lock-strip')).toHaveCount(0);
+      expect(await lockOf()).toBeNull();
+    } finally {
+      // 收尾：还锁着的先解开，再退明细、撤销来访（不结账、不碰钱箱）
+      if (visitId) {
+        const res = await page.request.get(`/api/frontdesk/visits/${visitId}`);
+        const left = res.ok() ? ((await res.json()) as { status: string; billLock: unknown; lines: { id: number; status: string }[] }) : null;
+        if (left?.status === 'open') {
+          if (left.billLock) await page.request.post('/api/frontdesk/visits/bill-unlock', { data: { clientKey: randomUUID(), visitIds: [visitId], reason: 'E2E：打单锁账收尾' } });
+          for (const l of left.lines.filter((x) => x.status === 'active')) await page.request.post(`/api/frontdesk/lines/${l.id}/void`, { data: { reason: 'E2E：打单锁账收尾' } });
+          await page.request.post(`/api/frontdesk/visits/${visitId}/cancel`, { data: { reason: 'E2E：打单锁账收尾' } });
+        }
       }
     }
   });
@@ -1828,6 +1922,8 @@ test.describe('前端线 · 收银台（新版）· 收款方式与 ⌥ 键（�
       await expect(page.getByTestId('pay-dock')).toBeVisible();
       await page.keyboard.press('Alt+Digit7');
       await expect(pickedPay(page)).toContainText('挂账');
+      // 等应收取回来再回车：取到之前收款按钮写「挂账 收 ¥0.00」，这时回车只提示「应收还没取到 稍等一下再按回车」、不往下走（#713 verify 碰到过一次）
+      await expect(page.getByTestId('pay-go')).toContainText(/挂账 收 ¥[1-9]/);
       await page.keyboard.press('Enter');
       // SY 第二批：已经有协议单位的，结账区先问挂到哪个；要当场新建的选「新建协议单位」，照旧在中栏那一笔旁边新建
       const unitAsk = page.getByTestId('checkout-area').getByTestId('ask-panel');
@@ -2629,7 +2725,7 @@ test.describe('前端线 · 收银台（新版）· 三台目标设备', () => {
             await expect(p.getByTestId('fkey-bar')).toBeHidden();
             await p.getByTestId('cmd-narrow').click();
             const all = p.getByTestId('cmd-more-list');
-            for (const name of ['会员', '结账', '全组离场', '历史账单']) await expect(all).toContainText(name);
+            for (const name of ['会员', '结账', '解锁', '历史账单']) await expect(all).toContainText(name);
             await p.getByTestId('cmd-narrow').click();
             await expect(all).toHaveCount(0);
           } else await expect(p.getByTestId('cmd-narrow')).toBeHidden();

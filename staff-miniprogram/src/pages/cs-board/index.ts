@@ -1,19 +1,20 @@
-// 差评公示（员工小程序 1.19.0，docs/CS_REVIEWS.md）：
+// 差评公示（员工小程序，docs/CS_REVIEWS.md）：
 //   · 全店在职员工可看公示栏、改进关注榜 TOP 3 与实时动态；
-//   · 涉及部门负责人顶部优先展示「待整改回复」紧急提示条，点击直达筛选与回复；
-//   · 页面显示期间每 15 秒静默同步一次，系统版本更新（watchBuild）时立即重拉。
+//   · 涉及部门负责人顶部优先展示「待整改回复」紧急提示条，点击直达服务端筛选与回复（超过 50 条不截断）；
+//   · 页面显示期间采用零漂移绝对锚点每 15 秒静默同步一次，系统版本更新（watchBuild）或强制弹窗确认后立即同步。
 
 import type { CsActivity, CsMe, CsRankRange, CsRanking, CsReviewRow, CsStats } from '../../../../src/shared/cs-reviews';
 import { isApiError, isOffline, messageOf } from '../../utils/api';
-import type { CsMsgTone } from '../../utils/cs-reviews';
+import { applyCsMeSnapshot, clearCsAlertsOnClosed, computeAlignedDelay, csServerNowMs, monoNow, syncCsAlerts, watchCsAlert } from '../../utils/cs-alert';
+import type { CsListQuery, CsMsgTone } from '../../utils/cs-reviews';
 import {
   CS_CLOSED_MESSAGE,
   CS_EVENT_TEXT,
   CS_RANK_LABELS,
   CS_STATUS_TEXT,
   csDeptNames,
+  csDeptTrackSummary,
   csMessageStatus,
-  filterCsRows,
   isCsClosedError,
   loadCsActivity,
   loadCsList,
@@ -64,21 +65,17 @@ interface ActivityRowView {
 const POLL_MS = 15000;
 
 let pollTimer: number | null = null;
+let pollRunning = false;
+let pollAnchorMono = 0;
 let unwatchBuild: (() => void) | null = null;
+let unwatchAlert: (() => void) | null = null;
+let lastAlertSig = '';
 let seq = 0;
 let rawRows: CsReviewRow[] = [];
 let csMe: CsMe | null = null;
 
-function mapReview(r: CsReviewRow): ReviewCardView {
+function mapReview(r: CsReviewRow, now: Date): ReviewCardView {
   const msg = csMessageStatus(r);
-  const ccs = r.headCcs && r.headCcs.length ? r.headCcs : [];
-  let ccSummary = '';
-  if (ccs.length) {
-    const readN = ccs.filter((c) => !!c.readAt).length;
-    ccSummary = `负责人抄送 ${readN}/${ccs.length} 已读`;
-  } else if (r.headCc) {
-    ccSummary = r.headCc.hasHead ? `抄送 ${r.headCc.name} · ${r.headCc.readAt ? '已读' : '未读'}` : '部门暂无负责人';
-  }
   return {
     id: r.id,
     occurredOn: r.occurredOn,
@@ -89,12 +86,12 @@ function mapReview(r: CsReviewRow): ReviewCardView {
     msgLabel: msg.label,
     msgTone: msg.tone,
     overdue: r.overdue || r.replyOverdue,
-    ccSummary,
-    createdTime: shortTime(r.createdAt),
+    ccSummary: csDeptTrackSummary(r),
+    createdTime: shortTime(r.createdAt, now),
   };
 }
 
-function mapActivity(a: CsActivity): ActivityRowView {
+function mapActivity(a: CsActivity, now: Date): ActivityRowView {
   const first = a.reviews && a.reviews.length ? a.reviews[0] : null;
   const suffix = a.reviews.length > 1 ? ` 等 ${a.reviews.length} 条` : '';
   const summary = first ? `${first.deptName} · ${first.content.slice(0, 32)}${first.content.length > 32 ? '…' : ''}${suffix}` : '';
@@ -102,7 +99,7 @@ function mapActivity(a: CsActivity): ActivityRowView {
     id: a.id,
     kindText: CS_EVENT_TEXT[a.kind] || a.kind,
     staffName: a.staffName,
-    time: shortTime(a.createdAt),
+    time: shortTime(a.createdAt, now),
     note: a.note,
     summary,
     reviewId: first ? first.id : 0,
@@ -147,6 +144,18 @@ Page({
     unwatchBuild = watchBuild(() => {
       this.refresh(true);
     });
+    unwatchAlert = watchCsAlert((s) => {
+      const sig = `${s.enabled}:${s.pendingReplyCount}:${s.total}`;
+      if (sig === lastAlertSig) return;
+      lastAlertSig = sig;
+      if (this.data.state !== 'ready') return;
+      if (!s.enabled && csMe && !csMe.canManage) {
+        this.setData({ state: 'error', closed: true, error: CS_CLOSED_MESSAGE });
+        return;
+      }
+      this.setData({ pendingReplyCount: s.pendingReplyCount, unreadNoticeCount: s.unreadNoticeCount });
+      this.reloadList();
+    });
   },
 
   async onShow() {
@@ -164,15 +173,30 @@ Page({
     this.stopPoll();
     if (unwatchBuild) unwatchBuild();
     unwatchBuild = null;
+    if (unwatchAlert) unwatchAlert();
+    unwatchAlert = null;
   },
 
   startPoll() {
-    if (pollTimer !== null) return;
-    pollTimer = setInterval(() => this.refresh(true), POLL_MS) as unknown as number;
+    if (pollRunning) return;
+    pollRunning = true;
+    pollAnchorMono = monoNow();
+    const schedule = () => {
+      const { delayMs } = computeAlignedDelay(pollAnchorMono, monoNow(), POLL_MS);
+      pollTimer = setTimeout(() => {
+        pollTimer = null;
+        if (!pollRunning) return;
+        this.refresh(true);
+        if (pollRunning) schedule();
+      }, delayMs) as unknown as number;
+    };
+    schedule();
   },
 
   stopPoll() {
-    if (pollTimer !== null) clearInterval(pollTimer);
+    pollRunning = false;
+    pollAnchorMono = 0;
+    if (pollTimer !== null) clearTimeout(pollTimer);
     pollTimer = null;
   },
 
@@ -184,16 +208,6 @@ Page({
     return keys;
   },
 
-  applyFilter() {
-    const mineKeys = this.mineDeptKeys();
-    const filtered = filterCsRows(rawRows, {
-      mineDepts: mineKeys,
-      onlyMine: this.data.scope === 'mine' && !this.data.deptFilter,
-      onlyPendingReply: this.data.statusFilter === 'pendingReply',
-    });
-    this.setData({ items: filtered.map(mapReview) });
-  },
-
   serverStatusParam(): string {
     const sf = this.data.statusFilter;
     if (sf === 'pendingReply' || sf === 'open') return 'open';
@@ -201,26 +215,52 @@ Page({
     return 'all';
   },
 
+  buildListQuery(before?: string): CsListQuery {
+    const query: CsListQuery = {
+      status: this.serverStatusParam(),
+      limit: 50,
+    };
+    if (this.data.deptFilter) {
+      query.dept = this.data.deptFilter;
+    } else if (this.data.scope === 'mine') {
+      query.mine = true;
+    }
+    if (this.data.statusFilter === 'pendingReply') {
+      query.onlyPendingReply = true;
+    }
+    if (before) query.before = before;
+    return query;
+  },
+
+  renderRows() {
+    const now = new Date(csServerNowMs());
+    this.setData({ items: rawRows.map((r) => mapReview(r, now)) });
+  },
+
   async refresh(silent = false) {
     const mine = ++seq;
+    const t0 = Date.now();
     try {
       const m = await loadCsMe();
       if (mine !== seq) return;
       csMe = m;
+      applyCsMeSnapshot(m, Math.round((t0 + Date.now()) / 2));
+      lastAlertSig = `${m.enabled}:${m.pendingReplyCount}:${(m.pendingAlerts || []).length}`;
       if (!m.enabled && !m.canManage) {
+        clearCsAlertsOnClosed();
         this.setData({ state: 'error', closed: true, error: CS_CLOSED_MESSAGE });
         return;
       }
       const mineKeys = this.mineDeptKeys();
-      const singleDept = this.data.deptFilter || (this.data.scope === 'mine' && mineKeys.length === 1 ? mineKeys[0]! : '');
       const [stats, ranking, page, act] = await Promise.all([
         loadCsStats(),
         loadCsRanking(this.data.rankRange),
-        loadCsList({ dept: singleDept || undefined, status: this.serverStatusParam(), limit: 50 }),
+        loadCsList(this.buildListQuery()),
         loadCsActivity(30),
       ]);
       if (mine !== seq) return;
       rawRows = page.items;
+      const now = new Date(csServerNowMs());
       const rankTop = (ranking.byDept || []).slice(0, 3).map((d, idx) => ({ rank: idx + 1, deptKey: d.deptKey, deptName: d.deptName, n: d.n }));
       this.setData({
         state: 'ready',
@@ -232,15 +272,16 @@ Page({
         stats,
         rankTop,
         rankTotal: ranking.total,
-        activities: act.map(mapActivity),
+        activities: act.map((a) => mapActivity(a, now)),
         nextCursor: page.nextCursor,
-        updatedTime: shortTime(new Date().toISOString()),
+        updatedTime: shortTime(now.toISOString(), now),
       });
-      this.applyFilter();
+      this.renderRows();
     } catch (e) {
       if (mine !== seq) return;
       if (isApiError(e) && e.status === 401) return toLogin();
       if (isCsClosedError(e)) {
+        clearCsAlertsOnClosed();
         this.setData({ state: 'error', closed: true, error: CS_CLOSED_MESSAGE });
         return;
       }
@@ -252,16 +293,19 @@ Page({
 
   async reloadList() {
     const mine = ++seq;
-    const mineKeys = this.mineDeptKeys();
-    const singleDept = this.data.deptFilter || (this.data.scope === 'mine' && mineKeys.length === 1 ? mineKeys[0]! : '');
     try {
-      const page = await loadCsList({ dept: singleDept || undefined, status: this.serverStatusParam(), limit: 50 });
+      const page = await loadCsList(this.buildListQuery());
       if (mine !== seq) return;
       rawRows = page.items;
       this.setData({ nextCursor: page.nextCursor });
-      this.applyFilter();
+      this.renderRows();
     } catch (e) {
       if (isApiError(e) && e.status === 401) return toLogin();
+      if (isCsClosedError(e)) {
+        clearCsAlertsOnClosed();
+        this.setData({ state: 'error', closed: true, error: CS_CLOSED_MESSAGE });
+        return;
+      }
       wx.showToast({ title: messageOf(e), icon: 'none' });
     }
   },
@@ -270,12 +314,10 @@ Page({
     if (!this.data.nextCursor || this.data.loadingMore) return;
     this.setData({ loadingMore: true });
     try {
-      const mineKeys = this.mineDeptKeys();
-      const singleDept = this.data.deptFilter || (this.data.scope === 'mine' && mineKeys.length === 1 ? mineKeys[0]! : '');
-      const page = await loadCsList({ dept: singleDept || undefined, status: this.serverStatusParam(), before: this.data.nextCursor, limit: 50 });
+      const page = await loadCsList(this.buildListQuery(this.data.nextCursor));
       rawRows = rawRows.concat(page.items);
       this.setData({ nextCursor: page.nextCursor });
-      this.applyFilter();
+      this.renderRows();
     } catch (e) {
       wx.showToast({ title: messageOf(e), icon: 'none' });
     } finally {
@@ -289,7 +331,7 @@ Page({
   },
 
   async onPullDownRefresh() {
-    await this.refresh(false);
+    await Promise.all([this.refresh(false), syncCsAlerts(true)]);
     wx.stopPullDownRefresh();
   },
 

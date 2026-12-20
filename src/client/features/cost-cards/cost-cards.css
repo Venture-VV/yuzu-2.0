@@ -2477,31 +2477,92 @@
 }
 .cc-app .print-doc {
   font-family: -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  color: black;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+.cc-app .print-doc .ph {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 12pt;
+  border-bottom: 1.5pt solid black;
+  padding-bottom: 8pt;
+  margin-bottom: 8pt;
+}
+.cc-app .print-doc .pk {
+  font-size: 8.5pt;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  margin-bottom: 2pt;
 }
 .cc-app .print-doc h1 {
-  font-size: 19pt;
-  margin-bottom: 4pt;
+  font-size: 18pt;
+  font-weight: 800;
+  margin: 0;
+}
+.cc-app .print-doc .ppill {
+  background: black;
+  color: white;
+  font-size: 9pt;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 3pt 9pt;
+  border-radius: 4pt;
+  white-space: nowrap;
 }
 .cc-app .print-doc .pm {
-  font-size: 9.5pt;
-  color: #555;
-  margin-bottom: 14pt;
+  font-size: 9pt;
+  opacity: 0.78;
+  margin-bottom: 10pt;
+}
+.cc-app .print-doc .phero {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  border: 1.2pt solid black;
+  border-radius: 5pt;
+  padding: 8pt 12pt;
+  margin-bottom: 10pt;
+}
+.cc-app .print-doc .phero-k {
+  font-size: 8pt;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+.cc-app .print-doc .phero-v {
+  font-size: 20pt;
+  font-weight: 800;
+  line-height: 1.15;
+  margin-top: 2pt;
+}
+.cc-app .print-doc .phero-r {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: 9pt;
+  gap: 2pt;
 }
 .cc-app .print-doc table {
   width: 100%;
   border-collapse: collapse;
-  margin-top: 10pt;
+  margin-top: 8pt;
+  border-top: 1.2pt solid black;
+  border-bottom: 1.2pt solid black;
 }
 .cc-app .print-doc th,
 .cc-app .print-doc td {
-  border: 1px solid #999;
-  padding: 5pt 8pt;
-  font-size: 10pt;
+  border-bottom: 0.6pt dotted black;
+  padding: 5pt 6pt;
+  font-size: 9.5pt;
   text-align: left;
 }
 .cc-app .print-doc th {
-  background: #f0f0f0;
+  border-bottom: 1pt solid black;
   font-weight: 700;
+}
+.cc-app .print-doc tbody tr:last-child td {
+  border-bottom: none;
 }
 .cc-app .print-doc td.r,
 .cc-app .print-doc th.r {
@@ -2511,15 +2572,23 @@
   display: flex;
   justify-content: flex-end;
   gap: 16pt;
-  margin-top: 12pt;
+  margin-top: 10pt;
   font-size: 12pt;
-  font-weight: 700;
+  font-weight: 800;
+}
+.cc-app .print-doc .psig {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12pt;
+  margin-top: 18pt;
+  font-size: 9.5pt;
+  font-weight: 600;
 }
 .cc-app .print-doc .pf {
-  margin-top: 22pt;
+  margin-top: 14pt;
   font-size: 8.5pt;
-  color: #777;
-  border-top: 1px solid #ccc;
+  opacity: 0.72;
+  border-top: 0.8pt solid black;
   padding-top: 6pt;
 }
 /* ---------- 手机端底部合计条 ---------- */

@@ -62,7 +62,7 @@ export function CsBoardPage() {
 
   const rows = list.data?.pages.flatMap((p) => p.items) ?? [];
   const headOfShown = !!me.data?.headOf.includes(dept);
-  const waiting = shownView === 'mine' && headOfShown ? rows.filter((r) => r.needsReply) : [];
+  const waiting = shownView === 'mine' && headOfShown ? rows.filter((r) => r.myNeedsReply) : [];
   const late = waiting.filter((r) => r.replyOverdue);
 
   return (

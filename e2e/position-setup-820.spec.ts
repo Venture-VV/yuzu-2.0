@@ -89,11 +89,11 @@ test.describe('回测整改 设立岗位：选岗位联动建议权限', () => {
     await dialog.getByRole('checkbox', { name: '查看历史营业日' }).click();
     await expect(dialog.getByTestId('staff-adjust-toggle')).toHaveText('收起');
     // 换成负责人：先问
-    await dialog.getByRole('radio', { name: '负责人（高级管理员）' }).click();
+    await dialog.getByRole('radio', { name: '负责人', exact: true }).click();
     await expect(dialog.getByText('是否放弃当前修改？')).toBeVisible();
     await dialog.getByRole('button', { name: '继续改' }).click();
     await expect(dialog.getByTestId('staff-position-template')).toContainText('康美部员工');
-    await dialog.getByRole('radio', { name: '负责人（高级管理员）' }).click();
+    await dialog.getByRole('radio', { name: '负责人', exact: true }).click();
     await dialog.getByTestId('staff-switch-discard').click();
     await expect(dialog.getByTestId('staff-position-template')).toContainText('康美部负责人');
     await expect(dialog.getByText('是否放弃当前修改？')).toHaveCount(0);

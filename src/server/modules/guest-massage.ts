@@ -452,9 +452,9 @@ async function lockValidUnlock(tx: Db, bound: BoundSpaceInfo, unlockToken: strin
     FROM guest_massage_unlocks u JOIN staff s ON s.id = u.staff_id
     WHERE u.token_hash = ${hash} AND u.terminal_id = ${bound.id} AND u.store_id = ${store}
     FOR UPDATE OF u`;
-  if (!u || u.revokedAt) throw conflict('UNLOCK_REQUIRED', '下单功能未解锁或已重新锁定：请先呼叫服务员刷固定权限卡解锁');
-  if (u.usedAt) throw conflict('UNLOCK_EXPIRED', '本次权限卡解锁已使用：如需继续操作请服务员重新刷权限卡');
-  if (new Date(u.expiresAt).getTime() <= at.getTime()) throw conflict('UNLOCK_EXPIRED', '权限卡解锁已超时失效：请服务员重新刷权限卡解锁');
+  if (!u || u.revokedAt) throw conflict('UNLOCK_REQUIRED', '请先呼叫服务员刷卡解锁后再下单');
+  if (u.usedAt) throw conflict('UNLOCK_EXPIRED', '本次权限卡解锁已使用，请呼叫服务员再次刷卡解锁');
+  if (new Date(u.expiresAt).getTime() <= at.getTime()) throw conflict('UNLOCK_EXPIRED', '权限卡解锁已超时，请呼叫服务员再次刷卡解锁');
   return { id: u.id, cardId: u.cardId, staffId: u.staffId, staffName: u.staffName };
 }
 
@@ -464,7 +464,7 @@ async function assertUnlockAliveReadonly(db: Db, bound: BoundSpaceInfo, unlockTo
     SELECT expires_at, used_at, revoked_at FROM guest_massage_unlocks
     WHERE token_hash = ${sha256Hex(unlockToken)} AND terminal_id = ${bound.id} AND store_id = ${store}`;
   if (!u || u.revokedAt || u.usedAt || new Date(u.expiresAt).getTime() <= Date.now()) {
-    throw conflict('UNLOCK_EXPIRED', '权限卡解锁已失效，请服务员重新刷固定权限卡解锁');
+    throw conflict('UNLOCK_EXPIRED', '权限卡解锁已超时，请呼叫服务员再次刷卡解锁');
   }
 }
 

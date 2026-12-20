@@ -613,12 +613,10 @@ export const SCENARIOS: Scenario[] = [
         if (!front) c.find('不好懂', `添加员工的「部门」里没有前台、前厅（只有：${opts.slice(1).join('、')}）`);
         await dept.selectOption({ label: front ?? opts[1] });
         const posNames = (await d.getByRole('radio').or(d.getByRole('button')).allInnerTexts()).join(' ');
-        if (!/前台店员|收银/.test(posNames))
-          c.find(
-            '不好懂',
-            '添加员工选完部门，岗位只有「负责人（高级管理员）」「员工（管理员）」两种：没有文档与演示账号里的「前台店员」，给收银员选「员工（管理员）」看着像给了管理权限，配置人员不敢选',
-          );
-        await d.getByText('员工（管理员）').click();
+        // 岗位旁的提示写了前台店员选哪个，也算找得到（F5）
+        const hint = (await d.getByTestId('staff-position-hint').allInnerTexts()).join(' ');
+        if (!/前台店员|收银/.test(`${posNames} ${hint}`)) c.find('不好懂', `添加员工选完部门，岗位里与旁边都没写「前台店员」怎么选（岗位：${posNames}）`);
+        await d.getByRole('radio', { name: '员工', exact: true }).click();
       });
       await c.step('保存', async () => {
         const d = p.getByRole('dialog');

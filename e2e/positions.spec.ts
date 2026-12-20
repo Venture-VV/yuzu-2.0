@@ -28,7 +28,10 @@ test.describe('8.1.18 组织架构与岗位', () => {
     await dialog.getByLabel('手机号', { exact: true }).fill(username);
     await dialog.getByLabel('姓名').fill('外联小新');
     await dialog.getByTestId('staff-org-dept').selectOption('outreach');
-    await dialog.getByRole('radio', { name: '员工（管理员）' }).click();
+    // F5（S2 #11 / E17 C05）：岗位只写「负责人」「员工」，不带「（管理员）」；旁边提示前台店员怎么选
+    await expect(dialog.getByRole('radio', { name: /管理员/ })).toHaveCount(0);
+    await expect(dialog.getByTestId('staff-position-hint')).toHaveText('前台店员、收银员选「前厅部」→「员工」；级别见下方卡片');
+    await dialog.getByRole('radio', { name: '员工', exact: true }).click();
     const template = dialog.getByTestId('staff-position-template');
     await expect(template).toContainText('外联部员工');
     await expect(template).toContainText('管理员');

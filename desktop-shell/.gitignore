@@ -1,0 +1,5 @@
+node_modules/
+dist/
+release/
+# build.mjs 每次从主线拷过来（usb-print-relay.ps1、应用图标）
+build-res/

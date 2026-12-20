@@ -12,7 +12,7 @@ import { cn, formatTime } from '../../lib/utils';
 import { Money } from '../../components/Money';
 import { Kbd } from '../../components/ui';
 import { STATUS_META, StatusChip } from './roomStatus';
-import { bookedSoon, closedFormula, closeKindText, extraSteps, formulaAt, noFeeText, stationTypeText, type DeskStatus, type Space } from './leisureDeskModel';
+import { bookedSoon, closedFormula, closeKindText, extraSteps, formulaAt, noFeeText, pricePlanSay, stationTypeText, type DeskStatus, type Space } from './leisureDeskModel';
 
 /** 矮屏（1280×720 这种）把「选中的这一台」收紧：使用单号、算式、长句藏起来，给「今天结束的」留地方（照 demo） */
 const TALL_ONLY = '[@media(max-height:820px)]:hidden';
@@ -38,7 +38,8 @@ export function SpaceCard({ space: s, room, now, selected, just, onPick }: { spa
   const st = statusOf(s, room);
   const u = s.usage;
   const minutes = u ? usageMinutes(u, now) : 0;
-  const p = u?.pricing ?? s.pricing;
+  // JG59：照价格表开的台照快照（服务端算好的应收），不看规则页的计费
+  const p = u?.price ? null : (u?.pricing ?? s.pricing);
   const soon = !u && bookedSoon(room, now);
   const people = u ? (u.guests > 0 ? `${u.guests} 位` : null) : s.capacity && s.capacity > 0 ? `${s.capacity} 人` : null;
   return (
@@ -90,7 +91,11 @@ export function SpaceCard({ space: s, room, now, selected, just, onPick }: { spa
       )}
       {/* 底行：左边现在结多少 / 可开台，右下角是状态（放不下时状态换到下一行，照样靠右） */}
       <span className="mt-auto flex flex-wrap items-end gap-x-2 gap-y-1 pt-1">
-        {u && p ? (
+        {u?.price && u.price.amount !== null && u.price.mode !== 'free' ? (
+          <span className="text-[12.5px] whitespace-nowrap text-ink-2" data-testid="leisure-card-price">
+            现在结 <Money cents={u.price.amount} className="text-[18px] font-bold text-ink" />
+          </span>
+        ) : u && p ? (
           <span className="text-[12.5px] whitespace-nowrap text-ink-2">
             现在结 <Money cents={usageEstimate(minutes, p)} className="text-[18px] font-bold text-ink" />
           </span>
@@ -160,7 +165,7 @@ export function DetailBox({
 }) {
   const st = statusOf(s, room);
   const u = s.usage;
-  const p = u?.pricing ?? s.pricing;
+  const p = u?.price ? null : (u?.pricing ?? s.pricing);
   const minutes = u ? usageMinutes(u, now) : 0;
   return (
     <div className={box} data-testid="leisure-detail">
@@ -180,7 +185,20 @@ export function DetailBox({
               {formatTime(u.openedAt)} · 已用 {minutes} 分钟 · {u.guests} 人 · {u.openedByName}开的
             </Row>
             {u.note && <Row k="备注">{u.note}</Row>}
-            {p ? (
+            {u.price ? (
+              <Row k={u.price.mode === 'free' ? '收费' : '现在结'}>
+                {u.price.mode === 'free' ? (
+                  '价格表写的是不收，结束不挂房费'
+                ) : (
+                  <>
+                    {u.price.amount === null ? '—' : <Money cents={u.price.amount} size="key" />}
+                    <span className={cn('block text-ink-3', TALL_ONLY)} data-testid="leisure-detail-formula">
+                      照价格表：{u.price.text ?? '算不了，请值班经理核对价格表'}
+                    </span>
+                  </>
+                )}
+              </Row>
+            ) : p ? (
               <Row k="现在结">
                 <Money cents={usageEstimate(minutes, p)} size="key" />
                 {p.extraPrice != null && !p.packages?.length && (extraSteps(minutes, p) > 0 ? `（含加钟 ${extraSteps(minutes, p)} 次）` : '（基础）')}
@@ -200,7 +218,7 @@ export function DetailBox({
           </>
         ) : (
           <>
-            <Row k="价格">{p ? pricingText(p, formatYuan) : noFeeText(s, canSetup)}</Row>
+            <Row k="价格">{s.pricePlan ? pricePlanSay(s.pricePlan) : p ? pricingText(p, formatYuan) : noFeeText(s, canSetup)}</Row>
             {/* 店主 2026-12-15：台位不在房态页上，收拾、报修就在这一页按键 */}
             {st === 'dirty' && <Row k="房态">待清：上一位用完还没收拾（能开台；收拾完{keyed('按 F9', '点')}「清洁完成」）</Row>}
             {st === 'inspect' && <Row k="房态">待查：收拾好了，查房员还没看（能开台；看过{keyed('按 F9', '点')}「查房完成」）</Row>}

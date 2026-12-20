@@ -27,6 +27,7 @@ page {
   --info-soft: #E1E8EE;
   --warn: #8A5A12;
   --warn-soft: #F5E7CC;
+  --mask: rgba(28, 26, 23, 0.56);
 
   --fs-caption: 24rpx;
   --fs-body: 28rpx;

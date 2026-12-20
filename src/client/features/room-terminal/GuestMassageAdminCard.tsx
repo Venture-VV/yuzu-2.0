@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { CreditCard, KeyRound, Save, Trash2 } from 'lucide-react';
-import { GUEST_MASSAGE_UNLOCK_TTL_MAX, GUEST_MASSAGE_UNLOCK_TTL_MIN, type GuestMassageAdminView, type GuestMassageConfig } from '@shared/guest-massage';
+import { GUEST_MASSAGE_UNLOCK_TTL_MAX, GUEST_MASSAGE_UNLOCK_TTL_MIN, isRoomOnlyMassageGroup, type GuestMassageAdminView, type GuestMassageConfig } from '@shared/guest-massage';
 import { api, errorMessage, isRejected } from '../../lib/api';
 import { useCardReader } from '../frontdesk/TagCardInput';
 import { formatDateTime } from '../../lib/utils';
@@ -197,7 +197,7 @@ export function GuestMassageAdminCard() {
         <div className="text-[14px] font-semibold">系统项目分类归属（留空则按默认规则自动匹配）</div>
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <div>
-            <p className="mb-2 text-[13px] font-medium text-ink-2">包房按摩 APK（默认匹配：SPA / 康养 / 中医 / 面护 / 头疗）</p>
+            <p className="mb-2 text-[13px] font-medium text-ink-2">包房按摩 APK（默认匹配：SPA / 康养 / 中医（对客显示「中式理疗」） / 面护 / 头疗 / 足浴包房）</p>
             <div className="flex flex-wrap gap-2">
               {data.allGroups.map((g) => {
                 const on = draft.roomGroups.includes(g);
@@ -210,16 +210,18 @@ export function GuestMassageAdminCard() {
             </div>
           </div>
           <div>
-            <p className="mb-2 text-[13px] font-medium text-ink-2">休息按摩 APK（默认匹配：足浴 / 采耳）</p>
+            <p className="mb-2 text-[13px] font-medium text-ink-2">休息按摩 APK（对应休息沙发，默认匹配：足浴 / 采耳；足浴包房等包房分类已统一归属包房按摩）</p>
             <div className="flex flex-wrap gap-2">
-              {data.allGroups.map((g) => {
-                const on = draft.loungeGroups.includes(g);
-                return (
-                  <Button key={`lounge-${g}`} size="sm" variant={on ? 'primary' : 'secondary'} disabled={!data.canEditConfig || busy} onClick={() => toggleGroup('loungeGroups', g)}>
-                    {g}
-                  </Button>
-                );
-              })}
+              {data.allGroups
+                .filter((g) => !isRoomOnlyMassageGroup(g))
+                .map((g) => {
+                  const on = draft.loungeGroups.includes(g);
+                  return (
+                    <Button key={`lounge-${g}`} size="sm" variant={on ? 'primary' : 'secondary'} disabled={!data.canEditConfig || busy} onClick={() => toggleGroup('loungeGroups', g)}>
+                      {g}
+                    </Button>
+                  );
+                })}
             </div>
           </div>
         </div>

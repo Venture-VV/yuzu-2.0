@@ -1,7 +1,6 @@
 import { useEffect, type CSSProperties, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { Printer } from 'lucide-react';
-import { INSTANCE_LABELS } from '@shared/instance';
 import { LABEL_PADDING_MM, labelPaperText, type LabelPaper } from '@shared/label-paper';
 import { formatYuan } from '@shared/money';
 import { useSession } from '../../lib/session';
@@ -118,22 +117,6 @@ export function PrintFrame({
         </div>
       )}
     </div>
-  );
-}
-
-/** 小票抬头：店名、单据名；不是正式服时醒目标出实例（测试、影子、演示打出来的单不能当真） */
-export function SlipHeader({ title }: { title: string }) {
-  const session = useSession();
-  return (
-    <header className="mb-1.5 text-center">
-      <p className="text-[16px] leading-tight font-bold">{session.storeName}</p>
-      <p className="mt-0.5 text-[14px] font-bold tracking-[0.3em]">{title}</p>
-      {session.instance !== 'prod' && (
-        <p className="mt-1 border-2 border-black py-0.5 text-[13px] font-bold" data-testid="print-instance">
-          {INSTANCE_LABELS[session.instance] ?? INSTANCE_LABELS.unset}
-        </p>
-      )}
-    </header>
   );
 }
 

@@ -11,6 +11,8 @@ import type { StaffMpMe } from '../../../../src/shared/staffmp';
 import type { CsMe } from '../../../../src/shared/cs-reviews';
 import { call, isApiError } from '../../utils/api';
 import { canteenStatus, isMealCode, loadMealKey, loadMenus, patrolCodeOf, patrolDay, refreshMealKey } from '../../utils/canteen';
+import { applyCsMeSnapshot, clearCsAlertsOnClosed, computeAlignedDelay, monoNow, watchCsAlert } from '../../utils/cs-alert';
+import { isCsClosedError } from '../../utils/cs-reviews';
 import { dayLabel, greeting, initialOf, shortTime, storeClock } from '../../utils/format';
 import { openLogin, optionalMe, toLogin } from '../../utils/guard';
 import { loadPending } from '../../utils/pending';
@@ -51,13 +53,16 @@ interface Snapshot {
 const SNAP_KEY = 'wcp_today:';
 /** 页面开着时多久重新取一次（打卡窗口、开饭时间、差评整改待办与通知实时同步） */
 const REFRESH_MS = 60000;
+const TICK_MS = 30000;
 
 let me: StaffMpMe | null = null;
 let snap: Snapshot | null = null;
 let ticker: number | null = null;
+let tickAnchorMono = 0;
 let unwatchMe: (() => void) | null = null;
 let unwatchBuild: (() => void) | null = null;
-let lastFetch = 0;
+let unwatchCsAlert: (() => void) | null = null;
+let lastFetchMono = 0;
 let seq = 0;
 /** 首页每藏起来一次加一：onShow 等「我是谁」回来时核对还是不是同一次显示 */
 let visible = 0;
@@ -124,6 +129,15 @@ Page({
     unwatchBuild = watchBuild(() => {
       if (me && this.data.ready) this.refresh();
     });
+    unwatchCsAlert = watchCsAlert((s) => {
+      if (!me || !snap || snap.staffId !== me.staff.id || !this.data.ready) return;
+      const nextCount = s.enabled ? s.pendingReplyCount : 0;
+      if ((snap.todo.csPendingReply ?? 0) !== nextCount) {
+        snap = { ...snap, todo: { ...snap.todo, csPendingReply: nextCount } };
+        saveSnap(me.staff.id, snap);
+        this.render(snap, this.data.stale);
+      }
+    });
   },
 
   async onShow() {
@@ -154,12 +168,23 @@ Page({
     // 先画上次的（不标「之前的信息」：取不到时才标，免得每次切回来闪一下）
     if (snap) this.render(snap, this.data.stale);
     this.refresh();
-    if (ticker === null) {
-      ticker = setInterval(() => {
-        if (Date.now() - lastFetch > REFRESH_MS) this.refresh();
+    this.startTicker();
+  },
+
+  startTicker() {
+    if (ticker !== null) return;
+    tickAnchorMono = monoNow();
+    const schedule = () => {
+      const { delayMs } = computeAlignedDelay(tickAnchorMono, monoNow(), TICK_MS);
+      ticker = setTimeout(() => {
+        ticker = null;
+        if (!me) return;
+        if (monoNow() - lastFetchMono >= REFRESH_MS) this.refresh();
         else if (snap) this.render(snap, this.data.stale);
-      }, 30000) as unknown as number;
-    }
+        if (me) schedule();
+      }, delayMs) as unknown as number;
+    };
+    schedule();
   },
 
   onHide() {
@@ -173,10 +198,12 @@ Page({
     unwatchMe = null;
     if (unwatchBuild) unwatchBuild();
     unwatchBuild = null;
+    if (unwatchCsAlert) unwatchCsAlert();
+    unwatchCsAlert = null;
   },
 
   stop() {
-    if (ticker !== null) clearInterval(ticker);
+    if (ticker !== null) clearTimeout(ticker);
     ticker = null;
     // 离开时还在取的不再画（回来再取）
     seq += 1;
@@ -234,7 +261,8 @@ Page({
     if (!me) return;
     const m = me;
     const mine = ++seq;
-    lastFetch = Date.now();
+    lastFetchMono = monoNow();
+    const csReqStart = Date.now();
     const has = (k: string) => m.entries.indexOf(k as never) >= 0;
     const today = storeClock().date;
     const skip = Promise.reject(new Error('skip'));
@@ -306,6 +334,18 @@ Page({
     const pending = loadPending(m.staff.id, 'punch');
     const punchV = pick<PunchToday | null>(has('punch'), punch, (p) => p.punch, null);
     const sum = pick<ApprovalSummary>(has('approvals'), summary, (p) => ({ todo: p.todo.approvalsTodo, ccUnread: p.todo.ccUnread }), { todo: 0, ccUnread: 0 });
+    let csPendingReply = 0;
+    if (has('csReviewsHub')) {
+      if (csMe.ok) {
+        applyCsMeSnapshot(csMe.v, Math.round((csReqStart + Date.now()) / 2));
+        csPendingReply = csMe.v.enabled || csMe.v.canManage ? csMe.v.pendingReplyCount : 0;
+      } else if (isCsClosedError(csMe.e)) {
+        clearCsAlertsOnClosed();
+        csPendingReply = 0;
+      } else {
+        csPendingReply = prev ? (prev.todo.csPendingReply ?? 0) : 0;
+      }
+    }
     const todo: TodoInput = {
       pendingPunchAt: pending ? shortTime(new Date(pending.at).toISOString()) : null,
       approvalsTodo: sum.todo,
@@ -315,7 +355,7 @@ Page({
       rejected: !has('approvals') ? [] : rejectedPage.ok ? rejectedTodo(rejectedPage.v.items, seenRejected(m.staff.id)) : prev ? (prev.todo.rejected ?? []).filter((x) => seenRejected(m.staff.id).indexOf(x.id) < 0) : [],
       dueSoon: !has('academy') ? [] : academyHome.ok ? dueSoon(academyHome.v.required, today) : prev ? (prev.todo.dueSoon ?? []) : [],
       mailboxUnread: !has('canteenMailbox') ? 0 : mailbox.ok ? mailbox.v.unread : prev ? (prev.todo.mailboxUnread ?? 0) : 0,
-      csPendingReply: !has('csReviewsHub') ? 0 : csMe.ok ? csMe.v.pendingReplyCount : prev ? (prev.todo.csPendingReply ?? 0) : 0,
+      csPendingReply,
     };
     const next: Snapshot = {
       staffId: m.staff.id,

@@ -8,7 +8,7 @@
 //   · 两个 APK 均不内置「呼叫服务员」按钮，未解锁前下单/加钟按钮灰态锁定并保留底部文字提醒。
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ChevronLeft, ChevronRight, Home, LayoutGrid, PlusCircle, RefreshCw, TriangleAlert, UserRound } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Home, LayoutGrid, PlusCircle, RefreshCw, TriangleAlert, UserRound } from 'lucide-react';
 import type { ExtendMode } from '@shared/clockroom';
 import { createWedgeRecognizer } from '@shared/devices';
 import { normalizeCardUid } from '@shared/frontdesk-risk';
@@ -38,9 +38,7 @@ import { GuestMassageConfirmView, GuestMassageProjectDetailView, GuestMassageSub
 import { GuestMassageExtendPanel } from './GuestMassageExtendPanel';
 import { TechPhotoCard } from './GuestMassageTechCard';
 import { guestMassageExtendOp, guestMassageOpLabel, guestMassageOps, guestMassageOrderOp } from './guestMassageOps';
-
-const TECHS_PER_PAGE_BY_PROJECT = 4;
-const SERVICES_PER_PAGE_BY_TECH = 4;
+import { useDragScroll } from './useDragScroll';
 
 type Screen =
   | { kind: 'by_project' }
@@ -54,21 +52,19 @@ type Screen =
 declare global {
   interface Window {
     onYuzuUsbCardRead?: (uid: string, detail?: { deviceName?: string; source?: string }) => void;
-    onYuzuUsbStatus?: (st: { connected: boolean; deviceName: string }) => void;
   }
 }
 
-function useViewportSize() {
-  const [size, setSize] = useState(() => ({
-    tall: typeof window !== 'undefined' ? window.innerHeight >= 800 : true,
-    wide: typeof window !== 'undefined' ? window.innerWidth >= 1536 : true,
-  }));
-  useEffect(() => {
-    const update = () => setSize({ tall: window.innerHeight >= 800, wide: window.innerWidth >= 1536 });
-    window.addEventListener('resize', update);
-    return () => window.removeEventListener('resize', update);
-  }, []);
-  return size;
+/** 独立顶栏时钟组件：每秒刷新日期与时刻，避免触发下方项目/技师滑动列表重渲染 */
+function GuestMassageClock({ serverTime }: { serverTime: string | undefined }) {
+  const now = useServerNow(serverTime, 1000);
+  return (
+    <>
+      <span>{formatDate(now)}</span>
+      <span className="h-3.5 w-px bg-gm-gold/20 2xl:h-4" />
+      <span className="text-[20px] font-medium tracking-wider text-gm-ink tabular-nums 2xl:text-[28px]">{formatTime(now)}</span>
+    </>
+  );
 }
 
 function itemPriceRange(it: GuestMassageItem): string {
@@ -89,25 +85,25 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
   const { staff } = useSession();
   const staffId = staff.id;
   const meta = GUEST_MASSAGE_MODE_META[mode];
-  const vp = useViewportSize();
-  const projectsPerPage = vp.tall ? 7 : 5;
-  const techsPerPageByTech = vp.wide ? 6 : 4;
 
   const [view, setView] = useState<GuestMassageView | null>(null);
   const [needBind, setNeedBind] = useState(() => new URLSearchParams(window.location.search).has('bind'));
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadSeq, setReloadSeq] = useState(0);
 
-  // 筛选与分页状态（已取消按项目时长筛选，仅保留项目分类）
+  // 筛选状态（仅保留项目分类；取消手动翻页，全部改为丝滑上下/左右滑动浏览）
   const [groupFilter, setGroupFilter] = useState<string | null>(null);
   const [idleOnly, setIdleOnly] = useState(false);
   const [selectedItemId, setSelectedItemId] = useState<number | null>(null);
   const [selectedTechId, setSelectedTechId] = useState<number | null>(null);
-  const [projPage, setProjPage] = useState(0);
-  const [techPage, setTechPage] = useState(0);
-  const [byTechPage, setByTechPage] = useState(0);
-  const [byTechItemPage, setByTechItemPage] = useState(0);
   const [screen, setScreen] = useState<Screen>({ kind: 'by_project' });
+
+  // 丝滑滑动容器引用（触摸交由浏览器原生合成器，鼠标与红外触摸框带拖拽惯性且防误触）
+  const catScroll = useDragScroll('x');
+  const projectListScroll = useDragScroll('y');
+  const projectTechScroll = useDragScroll('x');
+  const byTechListScroll = useDragScroll('x');
+  const byTechItemScroll = useDragScroll('y');
 
   // 提前预约时间选项（上钟中 / 即将上班技师）
   const [scheduleSlotKey, setScheduleSlotKey] = useState<ScheduleOptionItem['key']>('auto');
@@ -122,7 +118,6 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
   const [unlock, setUnlock] = useState<GuestMassageUnlockView | null>(null);
   const [cardBusy, setCardBusy] = useState(false);
   const [cardMessage, setCardMessage] = useState<{ tone: 'error' | 'warning' | 'info'; text: string } | null>(null);
-  const [usbStatus, setUsbStatus] = useState<{ connected: boolean; deviceName: string }>({ connected: true, deviceName: '' });
 
   // 结果待确认队列
   const allPending = guestMassageOps.useOps();
@@ -130,7 +125,8 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
   const [retryingKey, setRetryingKey] = useState<string | null>(null);
   const [pendingMsg, setPendingMsg] = useState<string | null>(null);
 
-  const now = useServerNow(view?.serverTime, 1000);
+  // 解锁倒计时中按秒刷新，平时浏览滑动按 15 秒低频同步（避免每秒全页重渲染造成卡顿）
+  const now = useServerNow(view?.serverTime, unlock ? 1000 : 15_000);
 
   // ── 实时钟房长轮询（≤ 0.5 秒自动推送，无需手动刷新） ──
   const refreshSnapshot = useCallback(async () => {
@@ -211,7 +207,7 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
   useEffect(() => {
     if (unlock && unlockLeftSec <= 0) {
       setUnlock(null);
-      setCardMessage({ tone: 'warning', text: '权限卡解锁已超时，功能已重新锁定；请服务员重新刷固定权限卡解锁。' });
+      setCardMessage({ tone: 'warning', text: '权限卡解锁已超时，请呼叫服务员再次刷卡解锁' });
     }
   }, [unlock, unlockLeftSec]);
 
@@ -225,13 +221,15 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
     setScreen({ kind: 'by_project' });
     setGroupFilter(null);
     setIdleOnly(false);
-    setProjPage(0);
-    setTechPage(0);
+    projectListScroll.resetScroll();
+    projectTechScroll.resetScroll();
+    byTechListScroll.resetScroll();
+    byTechItemScroll.resetScroll();
     setScheduleSlotKey('auto');
     setLookupSessions([]);
     setLookupTagHint(null);
     setCardMessage(null);
-  }, []);
+  }, [projectListScroll, projectTechScroll, byTechListScroll, byTechItemScroll]);
 
   const touchedAt = useRef(Date.now());
   useEffect(() => {
@@ -340,11 +338,27 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
 
   const activeScheduleOption = scheduleOptions.find((o) => o.key === scheduleSlotKey) ?? scheduleOptions[0] ?? null;
 
-  const openSelection = (itemId: number, techId: number) => {
+  const openSelection = useCallback((itemId: number, techId: number) => {
     setCardMessage(null);
     setScheduleSlotKey('auto');
     setScreen({ kind: 'confirm', itemId, techId });
-  };
+  }, []);
+
+  const handlePickProjectTech = useCallback(
+    (techId: number) => {
+      if (!currentItem) return;
+      openSelection(currentItem.id, techId);
+    },
+    [currentItem, openSelection],
+  );
+
+  const handleSelectByTech = useCallback(
+    (techId: number) => {
+      setSelectedTechId(techId);
+      byTechItemScroll.resetScroll();
+    },
+    [byTechItemScroll],
+  );
 
   const openExtendPanel = () => {
     setCardMessage(null);
@@ -374,7 +388,7 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
         } catch (e) {
           setCardMessage({
             tone: 'error',
-            text: isRejected(e) ? errorMessage(e) : '权限卡校验未收到结果，请重新刷员工固定权限卡',
+            text: isRejected(e) ? errorMessage(e) : '权限卡核验超时，请呼叫服务员再次刷卡解锁',
           });
         } finally {
           setCardBusy(false);
@@ -517,10 +531,8 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
     window.onYuzuUsbCardRead = (uid) => {
       void swipeRef.current(uid);
     };
-    window.onYuzuUsbStatus = (st) => setUsbStatus(st);
     return () => {
       if (window.onYuzuUsbCardRead) delete window.onYuzuUsbCardRead;
-      if (window.onYuzuUsbStatus) delete window.onYuzuUsbStatus;
     };
   }, []);
 
@@ -589,23 +601,16 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
     );
   }
 
-  const projTotalPages = Math.max(1, Math.ceil(filteredItems.length / projectsPerPage));
-  const safeProjPage = Math.min(projPage, projTotalPages - 1);
-  const visibleProjects = filteredItems.slice(safeProjPage * projectsPerPage, (safeProjPage + 1) * projectsPerPage);
-
-  const techTotalPages = Math.max(1, Math.ceil(projectTechs.length / TECHS_PER_PAGE_BY_PROJECT));
-  const safeTechPage = Math.min(techPage, techTotalPages - 1);
-  const visibleProjectTechs = projectTechs.slice(safeTechPage * TECHS_PER_PAGE_BY_PROJECT, (safeTechPage + 1) * TECHS_PER_PAGE_BY_PROJECT);
-
-  const byTechTotalPages = Math.max(1, Math.ceil(allSelectableTechs.length / techsPerPageByTech));
-  const safeByTechPage = Math.min(byTechPage, byTechTotalPages - 1);
-  const visibleByTechs = allSelectableTechs.slice(safeByTechPage * techsPerPageByTech, (safeByTechPage + 1) * techsPerPageByTech);
-
-  const byTechItemTotalPages = Math.max(1, Math.ceil(currentByTechItems.length / SERVICES_PER_PAGE_BY_TECH));
-  const safeByTechItemPage = Math.min(byTechItemPage, byTechItemTotalPages - 1);
-  const visibleByTechItems = currentByTechItems.slice(safeByTechItemPage * SERVICES_PER_PAGE_BY_TECH, (safeByTechItemPage + 1) * SERVICES_PER_PAGE_BY_TECH);
-
   const servingCount = view?.activeSessions.filter((s) => s.status === 'serving').length ?? 0;
+
+  // 技师卡片横向滑动宽度：不超过一屏时均分铺满，超出时露出下一张卡片边缘提示可左右滑动
+  const projectTechCardWidth = projectTechs.length > 4 ? 'w-[calc((100%-36px)/4.25)] shrink-0 2xl:w-[calc((100%-48px)/4.25)]' : 'w-[calc((100%-36px)/4)] shrink-0 2xl:w-[calc((100%-48px)/4)]';
+  const byTechCardWidth =
+    allSelectableTechs.length > 6
+      ? 'w-[calc((100%-36px)/4.25)] shrink-0 2xl:w-[calc((100%-80px)/6.3)]'
+      : allSelectableTechs.length > 4
+        ? 'w-[calc((100%-36px)/4.25)] shrink-0 2xl:w-[calc((100%-80px)/6)]'
+        : 'w-[calc((100%-36px)/4)] shrink-0 2xl:w-[calc((100%-80px)/6)]';
 
   return (
     <div
@@ -629,9 +634,7 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
             <span className="size-1.5 animate-pulse rounded-full bg-gm-ok 2xl:size-2" />
             钟房实时同步
           </span>
-          <span>{formatDate(now)}</span>
-          <span className="h-3.5 w-px bg-gm-gold/20 2xl:h-4" />
-          <span className="text-[20px] font-medium tracking-wider text-gm-ink tabular-nums 2xl:text-[28px]">{formatTime(now)}</span>
+          <GuestMassageClock serverTime={view?.serverTime} />
         </div>
       </header>
 
@@ -784,23 +787,23 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
             </div>
           </div>
 
-          {/* 精简一行「项目分类」筛选条（已取消按项目时长筛选） */}
+          {/* 放大 1.5 倍的「项目分类」筛选条（支持分类较多时左右丝滑滑动） */}
           {(screen.kind === 'by_project' || screen.kind === 'by_tech') && (
             <div
-              className="mb-2.5 flex h-[38px] shrink-0 items-center justify-between gap-3 rounded-xl border border-gm-gold/12 bg-gm-card px-3.5 2xl:mb-4 2xl:h-[48px] 2xl:px-4"
+              className="mb-2.5 flex h-[54px] shrink-0 items-center justify-between gap-3 rounded-xl border border-gm-gold/12 bg-gm-card px-3.5 2xl:mb-4 2xl:h-[68px] 2xl:px-5"
               data-testid="gm-filter-strip"
             >
-              <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto">
-                <span className="mr-1 shrink-0 text-[12px] text-gm-muted 2xl:text-[13px]">项目分类</span>
+              <div ref={catScroll.ref} className="gm-scroll-x relative flex min-w-0 flex-1 items-center gap-2.5 py-1 2xl:gap-3">
+                <span className="mr-1 shrink-0 text-[14px] text-gm-muted 2xl:text-[16px]">项目分类</span>
                 <button
                   type="button"
                   onClick={() => {
                     setGroupFilter(null);
-                    setProjPage(0);
-                    setByTechItemPage(0);
+                    projectListScroll.resetScroll();
+                    byTechItemScroll.resetScroll();
                   }}
                   data-testid="gm-cat-all"
-                  className={`tap relative shrink-0 rounded-full px-3.5 py-0.5 text-[12px] transition 2xl:px-4 2xl:py-1 2xl:text-[14px] ${
+                  className={`tap relative inline-flex h-[36px] shrink-0 items-center justify-center rounded-full px-[21px] text-[18px] leading-none transition 2xl:h-[46px] 2xl:px-6 2xl:text-[21px] ${
                     groupFilter === null
                       ? 'bg-gradient-to-br from-gm-gold-hi to-gm-gold-lo font-semibold text-gm-ink-dark'
                       : 'border border-gm-gold/14 bg-gm-card-hi text-gm-ink-3 hover:border-gm-gold/40'
@@ -814,11 +817,11 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
                     type="button"
                     onClick={() => {
                       setGroupFilter(g);
-                      setProjPage(0);
-                      setByTechItemPage(0);
+                      projectListScroll.resetScroll();
+                      byTechItemScroll.resetScroll();
                     }}
                     data-testid={`gm-cat-${g}`}
-                    className={`tap relative shrink-0 rounded-full px-3.5 py-0.5 text-[12px] transition 2xl:px-4 2xl:py-1 2xl:text-[14px] ${
+                    className={`tap relative inline-flex h-[36px] shrink-0 items-center justify-center rounded-full px-[21px] text-[18px] leading-none transition 2xl:h-[46px] 2xl:px-6 2xl:text-[21px] ${
                       groupFilter === g
                         ? 'bg-gradient-to-br from-gm-gold-hi to-gm-gold-lo font-semibold text-gm-ink-dark'
                         : 'border border-gm-gold/14 bg-gm-card-hi text-gm-ink-3 hover:border-gm-gold/40'
@@ -828,21 +831,21 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
                   </button>
                 ))}
               </div>
-              <span className="hidden shrink-0 text-[12px] text-gm-muted lg:inline 2xl:text-[13px]">在岗/即将上班技师 {view.techs.length} 位 · 价格与单双钟规则实时同步系统</span>
+              <span className="hidden shrink-0 text-[12px] text-gm-muted 2xl:inline 2xl:text-[13px]">在岗/即将上班技师 {view.techs.length} 位 · 价格与单双钟规则实时同步系统</span>
             </div>
           )}
 
-          {/* 按项目选 */}
+          {/* 按项目选：左侧项目上下丝滑滑动，右侧技师左右丝滑滑动 */}
           {screen.kind === 'by_project' && (
             <div className="grid flex-1 min-h-0 grid-cols-[290px_minmax(0,1fr)] gap-4 2xl:grid-cols-[410px_minmax(0,1fr)] 2xl:gap-6">
               <div className="flex min-h-0 flex-col gap-2 2xl:gap-2.5">
-                {visibleProjects.length === 0 ? (
+                {filteredItems.length === 0 ? (
                   <div className="flex flex-1 flex-col items-center justify-center rounded-2xl border border-gm-gold/12 bg-gm-card p-6 text-center text-[14px] text-gm-muted 2xl:text-[15px]">
                     当前项目分类下暂无可用项目，请切换分类。
                   </div>
                 ) : (
-                  <div className="flex flex-1 min-h-0 flex-col gap-2 2xl:gap-2.5">
-                    {visibleProjects.map((it) => {
+                  <div ref={projectListScroll.ref} data-testid="gm-project-list" className="gm-scroll-y relative flex flex-1 min-h-0 flex-col gap-2 pr-0.5 2xl:gap-2.5">
+                    {filteredItems.map((it) => {
                       const active = it.id === currentItem?.id;
                       return (
                         <button
@@ -850,10 +853,10 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
                           type="button"
                           onClick={() => {
                             setSelectedItemId(it.id);
-                            setTechPage(0);
+                            projectTechScroll.resetScroll();
                           }}
                           data-testid={`gm-item-${it.id}`}
-                          className={`tap relative flex max-h-[86px] min-h-[58px] flex-1 items-center justify-between gap-2.5 rounded-xl border px-3.5 text-left transition 2xl:rounded-2xl 2xl:px-4 ${
+                          className={`tap gm-card-gpu relative flex h-[74px] shrink-0 items-center justify-between gap-2.5 rounded-xl border px-3.5 text-left transition-colors 2xl:h-[96px] 2xl:rounded-2xl 2xl:px-4 ${
                             active ? 'border-gm-gold-mid bg-gradient-to-r from-gm-gold-mid/16 to-gm-card' : 'border-gm-gold/10 bg-gm-card hover:border-gm-gold/30'
                           }`}
                         >
@@ -877,29 +880,7 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
 
                 <div className="flex shrink-0 items-center justify-between pt-1 text-[12px] text-gm-muted 2xl:pt-2 2xl:text-[13px]">
                   <span>共 {filteredItems.length} 项</span>
-                  {projTotalPages > 1 && (
-                    <div className="flex items-center gap-1.5 2xl:gap-2">
-                      <button
-                        type="button"
-                        disabled={safeProjPage <= 0}
-                        onClick={() => setProjPage((p) => Math.max(0, p - 1))}
-                        className="tap relative rounded-full border border-gm-gold/16 bg-gm-card px-2.5 py-0.5 text-[12px] text-gm-ink-2 disabled:opacity-35 2xl:px-3 2xl:py-1 2xl:text-[13px]"
-                      >
-                        上一页
-                      </button>
-                      <span className="tabular-nums">
-                        {safeProjPage + 1} / {projTotalPages}
-                      </span>
-                      <button
-                        type="button"
-                        disabled={safeProjPage >= projTotalPages - 1}
-                        onClick={() => setProjPage((p) => Math.min(projTotalPages - 1, p + 1))}
-                        className="tap relative rounded-full border border-gm-gold/16 bg-gm-card px-2.5 py-0.5 text-[12px] text-gm-ink-2 disabled:opacity-35 2xl:px-3 2xl:py-1 2xl:text-[13px]"
-                      >
-                        下一页
-                      </button>
-                    </div>
-                  )}
+                  {filteredItems.length > 5 && <span>上下滑动查看更多</span>}
                 </div>
               </div>
 
@@ -920,7 +901,7 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
                       </div>
                       <h2 className="mt-1 truncate font-serif text-[24px] font-medium text-gm-ink 2xl:mt-2 2xl:text-[36px]">{currentItem.name}</h2>
                       <p className="mt-1 truncate text-[12px] text-gm-ink-3 2xl:mt-2 2xl:text-[15px]">
-                        {itemExtendSummary(currentItem) || (mode === 'room' ? '包房专享疗愈体验，下单后实时传达至康美安排专属包房。' : '员工权限卡解锁后刷手牌直连系统安排技师。')}
+                        {itemExtendSummary(currentItem) || (mode === 'room' ? '包房专享疗愈体验，请呼叫服务员解锁后刷手牌下单。' : '休息区专享体验，请呼叫服务员解锁后刷手牌下单。')}
                       </p>
                     </div>
                     <div className="flex shrink-0 flex-col items-end justify-center gap-1 2xl:gap-2">
@@ -943,11 +924,12 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
                     <span className="hidden text-[12px] text-gm-muted xl:inline 2xl:text-[13px]">上钟中与即将上班（10分钟内）技师支持点击提前预约</span>
                   </div>
                   <div className="flex items-center gap-3 2xl:gap-5">
+                    {projectTechs.length > 4 && <span className="text-[12px] text-gm-muted 2xl:text-[13px]">左右滑动查看更多</span>}
                     <button
                       type="button"
                       onClick={() => {
                         setIdleOnly((v) => !v);
-                        setTechPage(0);
+                        projectTechScroll.resetScroll();
                       }}
                       data-testid="gm-idle-toggle"
                       className="tap relative inline-flex items-center gap-2 bg-transparent text-[13px] text-gm-ink-3 2xl:gap-2.5 2xl:text-[15px]"
@@ -961,59 +943,37 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
                         <span className="size-3.5 rounded-full bg-gm-ink 2xl:size-5" />
                       </span>
                     </button>
-                    <div className="flex items-center gap-1.5 text-[12px] text-gm-ink-3 2xl:gap-2.5 2xl:text-[14px]">
-                      <button
-                        type="button"
-                        disabled={safeTechPage <= 0}
-                        onClick={() => setTechPage((p) => Math.max(0, p - 1))}
-                        className="tap relative inline-flex items-center gap-0.5 rounded-full border border-gm-gold/16 bg-gm-card px-2.5 py-0.5 text-gm-ink-2 disabled:opacity-35 2xl:gap-1 2xl:px-3.5 2xl:py-1.5"
-                      >
-                        <ChevronLeft className="size-3.5 2xl:size-4" aria-hidden />
-                        上一页
-                      </button>
-                      <span className="tabular-nums">
-                        {safeTechPage + 1} / {techTotalPages}
-                      </span>
-                      <button
-                        type="button"
-                        disabled={safeTechPage >= techTotalPages - 1}
-                        onClick={() => setTechPage((p) => Math.min(techTotalPages - 1, p + 1))}
-                        className="tap relative inline-flex items-center gap-0.5 rounded-full border border-gm-gold/16 bg-gm-card px-2.5 py-0.5 text-gm-ink-2 disabled:opacity-35 2xl:gap-1 2xl:px-3.5 2xl:py-1.5"
-                      >
-                        下一页
-                        <ChevronRight className="size-3.5 2xl:size-4" aria-hidden />
-                      </button>
-                    </div>
                   </div>
                 </div>
 
-                <div className="mt-1.5 grid flex-1 min-h-0 grid-cols-4 gap-3 2xl:mt-2 2xl:gap-4">
-                  {visibleProjectTechs.length === 0 ? (
-                    <div className="col-span-4 flex flex-col items-center justify-center gap-1.5 rounded-2xl border border-gm-gold/12 bg-gm-card text-[14px] text-gm-muted 2xl:text-[16px]">
-                      <span>{idleOnly ? '当前暂无空闲技师，可关闭「仅看空闲」查看上钟中及即将上班技师并提前预约。' : '系统钟房当前暂无可做该项目的在岗或即将上班技师。'}</span>
-                    </div>
-                  ) : (
-                    visibleProjectTechs.map((t, idx) => {
+                {projectTechs.length === 0 ? (
+                  <div className="mt-1.5 flex flex-1 min-h-0 flex-col items-center justify-center gap-1.5 rounded-2xl border border-gm-gold/12 bg-gm-card text-[14px] text-gm-muted 2xl:mt-2 2xl:text-[16px]">
+                    <span>{idleOnly ? '当前暂无空闲技师，可关闭「仅看空闲」查看上钟中及即将上班技师并提前预约。' : '系统钟房当前暂无可做该项目的在岗或即将上班技师。'}</span>
+                  </div>
+                ) : (
+                  <div ref={projectTechScroll.ref} data-testid="gm-tech-list" className="gm-scroll-x relative mt-1.5 flex flex-1 min-h-0 items-stretch gap-3 pb-0.5 2xl:mt-2 2xl:gap-4">
+                    {projectTechs.map((t, idx) => {
                       const q = currentItem?.priceByTech[t.id];
                       return (
                         <TechPhotoCard
                           key={t.id}
                           tech={t}
-                          rank={safeTechPage * TECHS_PER_PAGE_BY_PROJECT + idx + 1}
-                          now={now}
+                          rank={idx + 1}
+                          now={t.status === 'idle' ? 0 : now}
                           priceCents={q?.priceCents}
                           tierLabel={q?.tierLabel}
-                          onClick={() => currentItem && openSelection(currentItem.id, t.id)}
+                          className={projectTechCardWidth}
+                          onPick={handlePickProjectTech}
                         />
                       );
-                    })
-                  )}
-                </div>
+                    })}
+                  </div>
+                )}
               </div>
             </div>
           )}
 
-          {/* 按技师选 */}
+          {/* 按技师选：上方技师左右丝滑滑动，下方项目上下丝滑滑动 */}
           {screen.kind === 'by_tech' && (
             <div className="flex flex-1 min-h-0 flex-col gap-2.5 2xl:gap-4">
               <div className="flex shrink-0 items-center justify-between">
@@ -1021,12 +981,13 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
                   <h2 className="text-[16px] font-medium text-gm-ink 2xl:text-[22px]">选择技师</h2>
                   <span className="text-[13px] text-gm-muted 2xl:text-[16px]">{allSelectableTechs.length} 位</span>
                 </div>
-                <div className="flex items-center gap-3 text-[12px] text-gm-ink-3 2xl:text-[14px]">
+                <div className="flex items-center gap-3 text-[12px] text-gm-ink-3 2xl:gap-5 2xl:text-[14px]">
+                  {allSelectableTechs.length > 4 && <span className="text-gm-muted">左右滑动查看更多</span>}
                   <button
                     type="button"
                     onClick={() => {
                       setIdleOnly((v) => !v);
-                      setByTechPage(0);
+                      byTechListScroll.resetScroll();
                     }}
                     className="tap relative inline-flex items-center gap-2 bg-transparent text-gm-ink-3"
                   >
@@ -1039,49 +1000,28 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
                       <span className="size-3.5 rounded-full bg-gm-ink 2xl:size-4" />
                     </span>
                   </button>
-                  <button
-                    type="button"
-                    disabled={safeByTechPage <= 0}
-                    onClick={() => setByTechPage((p) => Math.max(0, p - 1))}
-                    className="tap relative rounded-full border border-gm-gold/16 bg-gm-card px-3 py-1 text-gm-ink-2 disabled:opacity-35"
-                  >
-                    ‹ 上一页
-                  </button>
-                  <span className="tabular-nums">
-                    {safeByTechPage + 1} / {byTechTotalPages}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={safeByTechPage >= byTechTotalPages - 1}
-                    onClick={() => setByTechPage((p) => Math.min(byTechTotalPages - 1, p + 1))}
-                    className="tap relative rounded-full border border-gm-gold/16 bg-gm-card px-3 py-1 text-gm-ink-2 disabled:opacity-35"
-                  >
-                    下一页 ›
-                  </button>
                 </div>
               </div>
 
-              <div className={`grid flex-1 min-h-0 gap-3 2xl:gap-4 ${vp.wide ? 'grid-cols-6' : 'grid-cols-4'}`}>
-                {visibleByTechs.length === 0 ? (
-                  <div className="col-span-full flex items-center justify-center rounded-2xl border border-gm-gold/12 bg-gm-card text-[14px] text-gm-muted 2xl:text-[16px]">
-                    当前暂无符合条件的在岗或即将上班技师。
-                  </div>
-                ) : (
-                  visibleByTechs.map((t, idx) => (
+              {allSelectableTechs.length === 0 ? (
+                <div className="flex flex-1 min-h-0 items-center justify-center rounded-2xl border border-gm-gold/12 bg-gm-card text-[14px] text-gm-muted 2xl:text-[16px]">
+                  当前暂无符合条件的在岗或即将上班技师。
+                </div>
+              ) : (
+                <div ref={byTechListScroll.ref} data-testid="gm-by-tech-list" className="gm-scroll-x relative flex flex-1 min-h-0 items-stretch gap-3 pb-0.5 2xl:gap-4">
+                  {allSelectableTechs.map((t, idx) => (
                     <TechPhotoCard
                       key={t.id}
                       tech={t}
-                      rank={safeByTechPage * techsPerPageByTech + idx + 1}
-                      now={now}
+                      rank={idx + 1}
+                      now={t.status === 'idle' ? 0 : now}
                       selected={t.id === currentByTech?.id}
-                      onClick={() => {
-                        setSelectedTechId(t.id);
-                        setByTechItemPage(0);
-                      }}
+                      className={byTechCardWidth}
+                      onPick={handleSelectByTech}
                     />
-                  ))
-                )}
-              </div>
+                  ))}
+                </div>
+              )}
 
               {currentByTech && (
                 <div className="shrink-0">
@@ -1098,39 +1038,21 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
                         技师资料 ›
                       </button>
                     </div>
-                    {byTechItemTotalPages > 1 && (
-                      <div className="flex items-center gap-2 text-[12px] text-gm-ink-3 2xl:text-[14px]">
-                        <button
-                          type="button"
-                          disabled={safeByTechItemPage <= 0}
-                          onClick={() => setByTechItemPage((p) => Math.max(0, p - 1))}
-                          className="tap relative rounded-full border border-gm-gold/16 bg-gm-card px-2.5 py-0.5 text-gm-ink-2 disabled:opacity-35 2xl:px-3 2xl:py-1"
-                        >
-                          ‹ 上一页
-                        </button>
-                        <span className="tabular-nums">
-                          {safeByTechItemPage + 1} / {byTechItemTotalPages}
-                        </span>
-                        <button
-                          type="button"
-                          disabled={safeByTechItemPage >= byTechItemTotalPages - 1}
-                          onClick={() => setByTechItemPage((p) => Math.min(byTechItemTotalPages - 1, p + 1))}
-                          className="tap relative rounded-full border border-gm-gold/16 bg-gm-card px-2.5 py-0.5 text-gm-ink-2 disabled:opacity-35 2xl:px-3 2xl:py-1"
-                        >
-                          下一页 ›
-                        </button>
-                      </div>
-                    )}
+                    {currentByTechItems.length > 2 && <span className="text-[12px] text-gm-muted 2xl:text-[13px]">上下滑动查看更多</span>}
                   </div>
-                  <div className="grid grid-cols-4 gap-3 2xl:gap-4">
-                    {visibleByTechItems.map((it) => {
+                  <div
+                    ref={byTechItemScroll.ref}
+                    data-testid="gm-by-tech-item-list"
+                    className="gm-scroll-y relative grid h-[112px] grid-cols-2 content-start gap-2.5 pr-0.5 2xl:h-[160px] 2xl:grid-cols-4 2xl:gap-4"
+                  >
+                    {currentByTechItems.map((it) => {
                       const q = it.priceByTech[currentByTech.id];
                       return (
                         <button
                           key={it.id}
                           type="button"
                           onClick={() => openSelection(it.id, currentByTech.id)}
-                          className="tap relative flex h-[78px] items-end justify-between rounded-xl border border-gm-gold/14 bg-gradient-to-br from-gm-card-hi to-gm-card-lo p-3 text-left transition hover:border-gm-gold-mid 2xl:h-[112px] 2xl:rounded-2xl 2xl:p-4"
+                          className="tap gm-card-gpu relative flex h-[78px] items-end justify-between rounded-xl border border-gm-gold/14 bg-gradient-to-br from-gm-card-hi to-gm-card-lo p-3 text-left transition-colors hover:border-gm-gold-mid 2xl:h-[112px] 2xl:rounded-2xl 2xl:p-4"
                         >
                           <div className="min-w-0 flex-1 pr-2">
                             <div className="truncate text-[14px] font-medium text-gm-ink 2xl:text-[18px]">{it.name}</div>
@@ -1190,7 +1112,6 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
               unlockLeftSec={unlockLeftSec}
               cardBusy={cardBusy}
               cardMessage={cardMessage}
-              usbConnected={usbStatus.connected}
               lookupTagHint={lookupTagHint}
               onSelectSession={(id) => {
                 setSelectedSessionId(id);
@@ -1216,7 +1137,6 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
               unlockLeftSec={unlockLeftSec}
               cardBusy={cardBusy}
               cardMessage={cardMessage}
-              usbConnected={usbStatus.connected}
               scheduleOptions={scheduleOptions}
               activeScheduleOption={activeScheduleOption}
               onPickSchedule={setScheduleSlotKey}

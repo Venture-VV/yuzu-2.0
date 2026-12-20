@@ -4,7 +4,7 @@
 // ③ 转项转哪几行（moveSetOf）：选中的这一行 + 它没退的加料；
 // ④ 撤下备注（removableRemarks）：没撤下的、自己写的或有「前台更正」；
 // ⑤ 备注的操作编号（remarkKeyFor）：原样再记沿用上次的编号，内容变了换新的；
-// ⑥ 「撤下备注」在命令里，不占 F 键。秒级，不连数据库。
+// ⑥ 「撤下备注」并进「备注」（XD8，店主 2026-12-20），不占 F 键。秒级，不连数据库。
 
 import { describe, expect, it } from 'vitest';
 import { test } from './steps';
@@ -100,7 +100,9 @@ test('remarkKeyFor：备注的操作编号', async ({ step }) => {
 });
 
 describe('补的命令不改 demo 的 F 键位（第二批）', () => {
-  it('撤下备注在命令里，没有 F 键', () => {
-    expect(CMDS.find((c) => c.id === 'unnote')).toMatchObject({ name: '撤下备注', key: '' });
+  it('撤下备注并进「备注」（XD8）：敲旧名字找到备注，没有 F 键', () => {
+    expect(CMDS.some((c) => c.id === 'unnote')).toBe(false);
+    expect(CMDS.find((c) => c.id === 'note')).toMatchObject({ name: '备注', key: '' });
+    expect(CMDS.find((c) => c.id === 'note')?.alias).toContain('撤下备注');
   });
 });
