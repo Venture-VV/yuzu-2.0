@@ -36,6 +36,17 @@
 .list {
   overflow: hidden;
 }
+.head-track-row {
+  align-items: flex-start;
+}
+.track-badges {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: 10rpx;
+}
+.badge-gap {
+  margin-left: 12rpx;
+}
 .badge {
   display: inline-flex;
   align-items: center;

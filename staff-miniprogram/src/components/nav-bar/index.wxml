@@ -25,3 +25,77 @@
     </view>
   </view>
 </view>
+
+<view
+  wx:if="{{csAlertShow && csAlert}}"
+  class="cs-alert-mask {{largeText ? 'large-text' : ''}}"
+  catchtap="onCsAlertNoop"
+  catchtouchmove="onCsAlertNoop"
+  aria-role="dialog"
+  aria-modal="true"
+>
+  <view class="cs-alert-card" catchtap="onCsAlertNoop">
+    <view class="cs-alert-top">
+      <view class="cs-alert-pill">强制差评提醒</view>
+      <view wx:if="{{csAlertTotal > 1}}" class="cs-alert-count num">待确认 {{csAlertTotal}} 条</view>
+    </view>
+
+    <view class="cs-alert-title">提醒{{csAlert.myDeptNames}}有一条差评</view>
+    <view class="cs-alert-meta num">
+      <text>发生日期 {{csAlert.occurredOn}}</text>
+      <text wx:if="{{csAlert.deptNames !== csAlert.myDeptNames}}"> · 联动部门：{{csAlert.deptNames}}</text>
+    </view>
+
+    <view class="cs-alert-excerpt-box">
+      <view class="cs-alert-excerpt-label">差评精简内容</view>
+      <view class="cs-alert-excerpt">{{csAlert.excerpt}}</view>
+    </view>
+
+    <view class="cs-alert-hint">请勾选下方任一选项并确认留痕，方可继续操作小程序</view>
+
+    <view class="cs-alert-options">
+      <view
+        class="cs-alert-opt {{csAlertChoice === 'ack' ? 'on' : ''}}"
+        data-choice="ack"
+        bindtap="onCsAlertPick"
+        aria-role="radio"
+        aria-checked="{{csAlertChoice === 'ack'}}"
+      >
+        <view class="cs-alert-check {{csAlertChoice === 'ack' ? 'on' : ''}}">
+          <text wx:if="{{csAlertChoice === 'ack'}}" class="cs-alert-tick">✓</text>
+        </view>
+        <view class="cs-alert-opt-main">
+          <view class="cs-alert-opt-title">我已知晓</view>
+          <view class="cs-alert-opt-sub">登记查看留痕，稍后在差评公示中回复整改</view>
+        </view>
+      </view>
+
+      <view
+        class="cs-alert-opt cs-alert-opt-gap {{csAlertChoice === 'rectify' ? 'on' : ''}}"
+        data-choice="rectify"
+        bindtap="onCsAlertPick"
+        aria-role="radio"
+        aria-checked="{{csAlertChoice === 'rectify'}}"
+      >
+        <view class="cs-alert-check {{csAlertChoice === 'rectify' ? 'on' : ''}}">
+          <text wx:if="{{csAlertChoice === 'rectify'}}" class="cs-alert-tick">✓</text>
+        </view>
+        <view class="cs-alert-opt-main">
+          <view class="cs-alert-opt-title">立即整改</view>
+          <view class="cs-alert-opt-sub">登记查看留痕并立即跳转至该差评填写整改回复</view>
+        </view>
+      </view>
+    </view>
+
+    <view wx:if="{{csAlertError}}" class="cs-alert-err">{{csAlertError}}</view>
+
+    <button
+      class="cs-alert-btn {{csAlertChoice && !csAlertBusy ? 'ready' : 'disabled'}}"
+      disabled="{{!csAlertChoice || csAlertBusy}}"
+      loading="{{csAlertBusy}}"
+      bindtap="onCsAlertConfirm"
+    >
+      {{csAlertBusy ? '正在记录查看留痕…' : (csAlertChoice === 'rectify' ? '确认留痕并立即整改' : '确认留痕并继续')}}
+    </button>
+  </view>
+</view>

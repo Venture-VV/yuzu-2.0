@@ -112,3 +112,25 @@ test('CsImageUploader 图片删除入口不被 IconButton 的 relative 覆盖裁
     expect(partsSource).toContain('-remove-');
   });
 });
+
+test('跨页强制差评提醒覆盖全小程序所有页面与审计留痕登记', async ({ step }) => {
+  await step('员工小程序全部注册页面均挂载 <nav-bar>，弹窗文案与「我已知晓」「立即整改」强制选项齐全', () => {
+    const appJson = JSON.parse(readFileSync(resolve(import.meta.dirname, '../staff-miniprogram/src/app.json'), 'utf8')) as { pages: string[] };
+    for (const p of appJson.pages) {
+      const wxml = readFileSync(resolve(import.meta.dirname, `../staff-miniprogram/src/${p}.wxml`), 'utf8');
+      expect(wxml, `${p} 缺少 <nav-bar>`).toContain('<nav-bar');
+    }
+    const navWxml = readFileSync(resolve(import.meta.dirname, '../staff-miniprogram/src/components/nav-bar/index.wxml'), 'utf8');
+    expect(navWxml).toContain('提醒{{csAlert.myDeptNames}}有一条差评');
+    expect(navWxml).toContain('我已知晓');
+    expect(navWxml).toContain('立即整改');
+    expect(navWxml).toContain('catchtap="onCsAlertNoop"');
+    expect(navWxml).toContain('catchtouchmove="onCsAlertNoop"');
+  });
+  await step('审计动作与审计页文案已登记 cs_review_seen 查看留痕', () => {
+    const auditSrc = readFileSync(resolve(import.meta.dirname, '../src/server/lib/audit.ts'), 'utf8');
+    const auditTabSrc = readFileSync(resolve(import.meta.dirname, '../src/client/features/admin/AuditTab.tsx'), 'utf8');
+    expect(auditSrc).toContain("'cs_review_seen'");
+    expect(auditTabSrc).toContain('cs_review_seen:');
+  });
+});
