@@ -105,7 +105,10 @@ function createMainWindow(): void {
     show: false,
     webPreferences: { preload: join(DIST, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },
   });
-  mainWin.once('ready-to-show', () => mainWin?.show());
+  mainWin.once('ready-to-show', () => {
+    if (!cfg.fullscreen) mainWin?.maximize();
+    mainWin?.show();
+  });
   mainWin.on('closed', () => {
     mainWin = null;
     setupWin?.close();
