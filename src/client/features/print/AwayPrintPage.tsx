@@ -4,11 +4,11 @@ import { awayDepositMethodsText, awayUntilText, type AwayList, type AwayListItem
 import { TAG_DEPOSIT_METHOD_LABELS } from '@shared/tag-deposit';
 import { api, errorMessage } from '../../lib/api';
 import { useSession } from '../../lib/session';
-import { PrintedAt, PrintFrame, Row, Rule, SignLine, SlipHeader, stamp, yuan } from './PrintFrame';
+import { PrintedAt, PrintFrame, Row, stamp, yuan } from './PrintFrame';
+import { TouchillBrandHead, TouchillCallout, TouchillHero, TouchillMetaList, TouchillSectionTitle, TouchillSignRow, TouchillStripeBanner } from './TouchillSlip';
 
-// 锁牌外出的手牌保管条（收银台改版 CX35，店主 2026-12-07「手牌放在前台；加保管位置并打印」；docs/CASHIER_REVAMP.md 第 11 节）：
-// 锁完在收银台打一张 80mm，牌号、客人、锁的时刻、锁多久、预付、手牌放在哪；几个人一起外出的（CX32）打在一张上。
-// 只读：数据是外出清单（GET /api/frontdesk/away-locks，本店此刻锁着的），这几张已经解锁的就打不出来。
+// 锁牌外出的手牌保管条（80mm 汤崎极简高定风）：
+// 右上角黑底「存放格位」胶囊 + 超大手牌与返店时限主角，前台 1 秒找牌。
 
 export function AwayPrintPage() {
   const params = useParams();
@@ -35,26 +35,69 @@ function AwaySlip({ rows }: { rows: AwayListItem[] }) {
   const tz = useSession().timezone;
   const first = rows[0]!;
   const prepaid = rows.reduce((n, r) => n + (r.deposit?.amount ?? 0), 0);
+  const keepLocation = first.keepAt || '前台';
+  const untilLabel = awayUntilText(first.lockUntil, (iso) => stamp(iso, tz).slice(11));
+
   return (
     <div data-testid="print-away">
-      <SlipHeader title="手牌保管条" />
-      <p className="text-center font-bold">（外出，手牌放在前台）</p>
-      <Row left="锁牌时间" right={stamp(first.lockedAt, tz)} />
-      <Row left="锁多久" right={awayUntilText(first.lockUntil, (iso) => stamp(iso, tz).slice(11))} />
-      <Row left="手牌放在" right={first.keepAt || '前台'} strong />
-      <Rule />
-      <div className="space-y-0.5">
+      <TouchillStripeBanner left="外出寄存 · 手牌放在前台" right="CUSTODY" />
+      <TouchillBrandHead pill={first.keepAt ? `存放 · ${first.keepAt}` : '手牌保管条'} />
+
+      <TouchillHero
+        leftKicker="寄存手牌 · TAG"
+        leftMain={rows.length === 1 ? first.tagCode : `${first.tagCode} 等 ${rows.length} 张`}
+        leftSub={`手牌放在：${keepLocation}`}
+        rightKicker="返店时限"
+        rightMain={untilLabel}
+        rightSub={`锁牌 ${stamp(first.lockedAt, tz).slice(11)}`}
+      />
+
+      <TouchillMetaList
+        rows={[
+          {
+            left: (
+              <>
+                锁牌时间 <b className="num">{stamp(first.lockedAt, tz)}</b>
+              </>
+            ),
+            right: (
+              <>
+                经办 <b>{first.lockedByName}</b>
+              </>
+            ),
+          },
+        ]}
+      />
+
+      <TouchillSectionTitle left="寄存手牌明细" right={rows.length > 1 ? `共 ${rows.length} 张` : undefined} />
+      <div className="divide-y divide-dotted divide-black border-b border-black">
         {rows.map((r) => (
-          <Row key={r.lockId} left={`${r.tagCode} · ${r.guest}`} right={r.deposit ? `预付 ${yuan(r.deposit.amount)}（${awayDepositMethodsText(r.deposit, TAG_DEPOSIT_METHOD_LABELS)}）` : '没收预付'} />
+          <div key={r.lockId} className="py-1.5">
+            <Row
+              left={
+                <span>
+                  <b>{r.tagCode}</b> · {r.guest}
+                </span>
+              }
+              right={r.deposit ? `预付 ${yuan(r.deposit.amount)}` : '没收预付'}
+              strong
+            />
+            {r.deposit && <p className="text-[10.5px]">预付方式：{awayDepositMethodsText(r.deposit, TAG_DEPOSIT_METHOD_LABELS)}</p>}
+          </div>
         ))}
-        {rows.length > 1 && <Row left={`${rows.length} 张一起外出，预付合计`} right={yuan(prepaid)} strong />}
       </div>
-      <Rule />
-      <Row left="经办" right={first.lockedByName} />
-      <Rule double />
-      <p className="mt-1">客人回来凭此条到收银台取回手牌、解锁。外出期间门票照常从入场计费；锁着的手牌不能消费、挂账。</p>
-      {first.lockUntil && <p className="mt-1 font-bold">限时外出到点不自动解锁，请按时回来。</p>}
-      <SignLine label="客人签字" />
+      {rows.length > 1 && (
+        <div className="mt-1">
+          <Row left={`${rows.length} 张一起外出，预付合计`} right={yuan(prepaid)} strong />
+        </div>
+      )}
+
+      <TouchillCallout title="取牌须知 · RETURN">
+        <p>客人回来凭此条到收银台取回手牌、解锁。外出期间门票照常从入场计费；锁着的手牌不能消费、挂账。</p>
+        {first.lockUntil && <p className="mt-0.5 font-bold">限时外出到点不自动解锁，请按时回来。</p>}
+      </TouchillCallout>
+
+      <TouchillSignRow label="客人签字" />
       <PrintedAt />
     </div>
   );

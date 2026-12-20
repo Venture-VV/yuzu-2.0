@@ -513,13 +513,29 @@ export function DetailBox({
 
 // ───────────────────────── 打印（样稿的 print-doc） ─────────────────────────
 
-/** 成本卡的打印纸样 */
+/** 成本卡的打印纸样（汤崎极简高定风 A4：双线页眉 + 黑底标准成本主角 + 瑞士三线表 + 审核签核栏） */
 export function CardPrint({ card, fmt }: { card: CostCard; fmt: CcFmt }) {
   return (
     <div className="print-doc">
-      <h1>成本卡</h1>
+      <div className="ph">
+        <div>
+          <div className="pk">TOUCHILL · STANDARD COST CARD</div>
+          <h1>{card.name}</h1>
+        </div>
+        <span className="ppill">{COST_BOARD_LABELS[card.board]} · 成本卡</span>
+      </div>
       <div className="pm">
         品名：{card.name} ｜ 板块：{COST_BOARD_LABELS[card.board]} ｜ 经办人：{card.createdBy} ｜ 建单：{fmt.full(card.createdAt)} ｜ 共 {card.lines.length} 项
+      </div>
+      <div className="phero">
+        <div>
+          <div className="phero-k">每份标准原料成本 · STANDARD COST</div>
+          <div className="phero-v">{yuan(card.totalCents)}</div>
+        </div>
+        <div className="phero-r">
+          <span>原料明细共 {card.lines.length} 项</span>
+          <span>业务日 {card.businessDate}</span>
+        </div>
       </div>
       <table>
         <thead>
@@ -534,7 +550,7 @@ export function CardPrint({ card, fmt }: { card: CostCard; fmt: CcFmt }) {
         <tbody>
           {card.lines.map((l, i) => (
             <tr key={i}>
-              <td>{i + 1}</td>
+              <td>{String(i + 1).padStart(2, '0')}</td>
               <td>{l.name}</td>
               <td className="r">{lineQty(l)}</td>
               <td className="r">
@@ -548,6 +564,11 @@ export function CardPrint({ card, fmt }: { card: CostCard; fmt: CcFmt }) {
       <div className="pt">
         <span>成本合计</span>
         <span>{yuan(card.totalCents)}</span>
+      </div>
+      <div className="psig">
+        <span>研发 / 建单：{card.createdBy}</span>
+        <span>厨政 / 部门核对：__________</span>
+        <span>财务复核：__________</span>
       </div>
       <div className="pf">本表由「成本卡系统」生成 · 价格由供应链统一维护，改价后自动重算</div>
     </div>

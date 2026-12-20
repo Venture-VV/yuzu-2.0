@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'" />
+    <title>柚子门店 · 设置</title>
+    <link rel="stylesheet" href="shell.css" />
+  </head>
+  <body>
+    <main>
+      <h1>柚子门店 · 设置 <span id="version" class="hint"></span></h1>
+
+      <section>
+        <h2>门店系统</h2>
+        <div id="current" class="hint"></div>
+        <label for="server">地址</label>
+        <div class="inline">
+          <input id="server" type="text" placeholder="https://门店域名" autocomplete="off" spellcheck="false" />
+          <button id="probe" type="button">核对</button>
+        </div>
+        <p class="hint">核对会读门店系统的版本与实例（正式服、测试服……），确认是这套才记下；以后每次打开都再核对，对不上就拦住。</p>
+        <div id="probeResult" class="box" hidden></div>
+        <div class="actions" id="confirmRow" hidden>
+          <button id="confirm" class="primary" type="button">确认是这套，打开</button>
+        </div>
+      </section>
+
+      <form id="form">
+        <section>
+          <h2>读卡器（本机设备服务）</h2>
+          <div id="bridgeStatus" class="box"></div>
+          <div class="row">
+            <div>
+              <label for="terminal">终端名</label>
+              <input id="terminal" name="terminal" type="text" spellcheck="false" />
+              <p class="err" data-err="terminal"></p>
+            </div>
+            <div>
+              <label for="readerKey">读卡器设备键</label>
+              <input id="readerKey" name="readerKey" type="text" spellcheck="false" />
+              <p class="hint">与后台「设备」登记的一致</p>
+              <p class="err" data-err="readerKey"></p>
+            </div>
+            <div>
+              <label for="serialPath">串口</label>
+              <select id="serialPath" name="serialPath"></select>
+              <p class="err" data-err="serialPath"></p>
+            </div>
+            <div>
+              <label for="baud">波特率</label>
+              <select id="baud" name="baud"></select>
+              <p class="err" data-err="baud"></p>
+            </div>
+            <div>
+              <label for="cardFormat">读卡格式</label>
+              <select id="cardFormat" name="cardFormat">
+                <option value="auto">自动（文本或十六进制）</option>
+                <option value="text">文本（读卡器发数字字母）</option>
+                <option value="hex">十六进制（读卡器发原始字节）</option>
+              </select>
+              <p class="err" data-err="cardFormat"></p>
+            </div>
+            <div>
+              <label for="bridgePort">本机设备服务端口</label>
+              <input id="bridgePort" name="bridgePort" type="text" inputmode="numeric" />
+              <p class="hint">默认 17890，与页面「设备」里的桥地址一致</p>
+              <p class="err" data-err="bridgePort"></p>
+            </div>
+          </div>
+          <p class="hint">键盘模式的读卡器、扫码枪不用这里，直接打进页面。</p>
+        </section>
+
+        <section>
+          <h2>USB 打印中转（服务器直连）</h2>
+          <label for="relayMap">端口 = 打印机名</label>
+          <textarea id="relayMap" name="relayMap" spellcheck="false" placeholder="9101=EPSON TM-T83III Receipt;9102=Deli GE231"></textarea>
+          <p class="hint">几台用分号隔开；不填 = 不开中转。后台登记时接法选「经打印服务器」，IP 填这台电脑的固定 IP，端口填这里的。</p>
+          <p class="err" data-err="relayMap"></p>
+          <button id="printers" type="button">列出这台电脑的打印机</button>
+          <div id="printerChips" class="chips"></div>
+          <label for="relayAllow">只收这些服务器 IP</label>
+          <input id="relayAllow" name="relayAllow" type="text" spellcheck="false" placeholder="100.x.y.z,192.168.1.20" />
+          <p class="hint">逗号隔开；不填 = 谁连都收（建议填）</p>
+          <p class="err" data-err="relayAllow"></p>
+          <pre id="relayLog" hidden></pre>
+        </section>
+
+        <section>
+          <h2>这台电脑</h2>
+          <label class="check"><input id="autostart" name="autostart" type="checkbox" /> 开机登录后自动打开柚子门店</label>
+          <label class="check"><input id="autoUpdate" name="autoUpdate" type="checkbox" /> 自动更新外壳（下好后等电脑 10 分钟没人动时静默安装）</label>
+          <label class="check"><input id="fullscreen" name="fullscreen" type="checkbox" /> 全屏打开（F11 切换）</label>
+          <div id="updateStatus" class="box"></div>
+          <div class="inline top-gap">
+            <button id="checkUpdate" type="button">现在检查更新</button>
+            <button id="installUpdate" type="button" hidden>现在安装新版</button>
+          </div>
+        </section>
+
+        <div class="actions">
+          <span id="saved" class="hint" role="status"></span>
+          <button id="close" type="button">关闭</button>
+          <button class="primary" type="submit">保存</button>
+        </div>
+      </form>
+    </main>
+    <script src="setup.js"></script>
+  </body>
+</html>
