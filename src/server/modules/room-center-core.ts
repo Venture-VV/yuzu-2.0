@@ -236,8 +236,14 @@ export async function loadRoomFacts(db: Db, today: string, spaceIds?: number[]):
     const party = isPartyHostType(sp.businessType);
     const guests: GuestFact[] = mine.flatMap((r) => {
       const visit = visits.get(Number(r.visitId));
-      // 候排的（8.2.37，还没排技师）：这次登记里还没有钟单，床位照样占着
-      const mineSessions = r.sessionId === null ? [] : sessions.filter((s) => Number(s.visitId) === Number(r.visitId) && Number(s.id) >= Number(r.sessionId));
+      // 这次登记里的钟单：编号不小于登记单记的那张；候排的（8.2.37，还没排技师）登记单还没有钟单，床位照样占着。
+      // 另外这位客人还没结束、就在这间房的钟单也算（换项目转候排只把换的那张摘下来，同一位客人另一张还在上钟的照样在房里，
+      // 补排技师以后登记单记的是新钟单、编号更大，也不能把它丢了：Codex 审查 #4992261473）
+      const mineSessions = sessions.filter(
+        (s) =>
+          Number(s.visitId) === Number(r.visitId) &&
+          ((r.sessionId !== null && Number(s.id) >= Number(r.sessionId)) || ((s.status === 'waiting' || s.status === 'serving') && s.spaceId !== null && Number(s.spaceId) === Number(r.spaceId))),
+      );
       // 休息的登记（8.3.57 FL5，房11）：客人在床位上休息，钟都下了也还占着床位，离开床位（退房）或结账离店才空出来
       if ((lobby || party) && r.kind !== 'rest' && r.sessionId !== null && !mineSessions.some((s) => s.status !== 'done')) return [];
       return visit ? [{ registration: r, visit, sessions: mineSessions }] : [];

@@ -5,7 +5,18 @@ import { defaults, defaultTerminal, normalizeConfig, relayAllowError, relayMapEr
 import { checkInstance, describePing, instanceLabel, parsePing } from '../desktop-shell/src/core/instance';
 import { allowPermission, allowPermissionCheck, classifyUrl, userAgentWith } from '../desktop-shell/src/core/policy';
 import { decodeCommand, listPrintersCommand, psQuote, relayCommand } from '../desktop-shell/src/core/relay-command';
-import { IDLE_BEFORE_INSTALL_S, shouldInstall, updateFeedUrl } from '../desktop-shell/src/core/update-timing';
+import {
+  IDLE_BEFORE_INSTALL_S,
+  installBlocker,
+  needsDraftProbe,
+  PAGE_DRAFT_PROBE,
+  pageBlocker,
+  readyToAskPages,
+  shouldInstall,
+  updateFeedUrl,
+  updateMode,
+  updaterRequestAllowed,
+} from '../desktop-shell/src/core/update-timing';
 
 const SERVER = 'https://store.example';
 
@@ -155,18 +166,141 @@ describe('打印中转的 PowerShell 命令', () => {
 
 describe('外壳自动更新的时机', () => {
   const ready = { downloaded: '1.0.1', autoUpdate: true, installing: false, idleSeconds: IDLE_BEFORE_INSTALL_S };
+  const clean = { ...ready, pageBlocker: null };
 
-  it('下好了、开着自动更新、电脑 10 分钟没人动才装；正在用、关了自动更新、已经在装都不装', () => {
-    expect(shouldInstall(ready)).toBe(true);
-    expect(shouldInstall({ ...ready, idleSeconds: IDLE_BEFORE_INSTALL_S - 1 })).toBe(false);
-    expect(shouldInstall({ ...ready, downloaded: null })).toBe(false);
-    expect(shouldInstall({ ...ready, autoUpdate: false })).toBe(false);
-    expect(shouldInstall({ ...ready, installing: true })).toBe(false);
+  it('下好了、开着自动更新、电脑 10 分钟没人动、页面确认没有没提交的内容才装；正在用、关了自动更新、已经在装都不装', () => {
+    expect(shouldInstall(clean)).toBe(true);
+    expect(shouldInstall({ ...clean, idleSeconds: IDLE_BEFORE_INSTALL_S - 1 })).toBe(false);
+    expect(shouldInstall({ ...clean, downloaded: null })).toBe(false);
+    expect(shouldInstall({ ...clean, autoUpdate: false })).toBe(false);
+    expect(shouldInstall({ ...clean, installing: true })).toBe(false);
+    expect(readyToAskPages(ready)).toBe(true);
+    expect(readyToAskPages({ ...ready, idleSeconds: 0 })).toBe(false);
     expect(IDLE_BEFORE_INSTALL_S).toBe(600);
+  });
+
+  it('电脑空闲 10 分钟但页面上有没提交的内容或读不到页面状态：不装（PR #903 审查 P1）', () => {
+    expect(shouldInstall({ ...ready, pageBlocker: '页面上有留着内容的输入框' })).toBe(false);
+    expect(shouldInstall({ ...ready, pageBlocker: '读不到页面状态' })).toBe(false);
   });
 
   it('更新源是门店系统的 /apps/windows/', () => {
     expect(updateFeedUrl(SERVER)).toBe(`${SERVER}/apps/windows/`);
     expect(updateFeedUrl(`${SERVER}/`)).toBe(`${SERVER}/apps/windows/`);
+  });
+});
+
+describe('外壳自动更新只认 https 门店系统（安装包没签名，PR #903 审查安全 P1）', () => {
+  it('https 门店系统：自动查、下、装，更新目录同源', () => {
+    expect(updateMode(SERVER)).toEqual({ kind: 'auto', feedUrl: `${SERVER}/apps/windows/` });
+    expect(updateMode('HTTPS://Store.Example:8443')).toEqual({ kind: 'auto', feedUrl: 'https://store.example:8443/apps/windows/' });
+  });
+
+  it('http:// 局域网地址、没设、写错：整个关掉，并说明到下载页手动装', () => {
+    const lan = updateMode('http://192.168.1.10:3000');
+    expect(lan.kind).toBe('off');
+    expect(lan.kind === 'off' && lan.reason).toContain('下载页手动下载安装');
+    expect(updateMode('http://store.example').kind).toBe('off');
+    expect(updateMode('').kind).toBe('off');
+    expect(updateMode('不是地址').kind).toBe('off');
+    expect(updateMode('ftp://store.example').kind).toBe('off');
+  });
+
+  it('更新器的请求（含跳转与 latest.yml 里写的安装包地址）只放门店系统同一个 https 源', () => {
+    expect(updaterRequestAllowed(`${SERVER}/apps/windows/latest.yml`, SERVER)).toBe(true);
+    expect(updaterRequestAllowed(`${SERVER}/apps/windows/yuzu-store-setup-1.0.1.exe`, SERVER)).toBe(true);
+    expect(updaterRequestAllowed('https://STORE.example:443/apps/windows/x.exe', SERVER)).toBe(true);
+    expect(updaterRequestAllowed('http://store.example/apps/windows/latest.yml', SERVER)).toBe(false);
+    expect(updaterRequestAllowed('https://evil.example/apps/windows/x.exe', SERVER)).toBe(false);
+    expect(updaterRequestAllowed('https://store.example:8443/apps/windows/x.exe', SERVER)).toBe(false);
+    expect(updaterRequestAllowed('http://192.168.1.10:3000/apps/windows/latest.yml', 'http://192.168.1.10:3000')).toBe(false);
+    expect(updaterRequestAllowed(`${SERVER}/apps/windows/latest.yml`, '')).toBe(false);
+  });
+});
+
+describe('自动安装前问页面有没有没提交的内容', () => {
+  const quiet = { dialogOpen: false, editingField: false, filledFields: 0, held: false };
+  const store = (result: unknown) => ({ url: `${SERVER}/frontdesk`, result });
+
+  it('门店页面要问；外壳自己的页面与别的地址不问', () => {
+    expect(needsDraftProbe(`${SERVER}/frontdesk`, SERVER)).toBe(true);
+    expect(needsDraftProbe('file:///C:/app/dist/notice.html?kind=offline', SERVER)).toBe(false);
+    expect(needsDraftProbe('https://evil.example/', SERVER)).toBe(false);
+    expect(needsDraftProbe(`${SERVER}/`, '')).toBe(false);
+  });
+
+  it('照页面空闲刷新的几条：打开的窗口、光标在输入框、留着内容的输入框、[data-hold-refresh] 都拦着', () => {
+    expect(pageBlocker(store(quiet), SERVER)).toBeNull();
+    expect(pageBlocker(store({ ...quiet, dialogOpen: true }), SERVER)).toContain('打开的窗口');
+    expect(pageBlocker(store({ ...quiet, editingField: true }), SERVER)).toContain('输入框');
+    expect(pageBlocker(store({ ...quiet, filledFields: 1 }), SERVER)).toContain('留着内容');
+    expect(pageBlocker(store({ ...quiet, held: true }), SERVER)).toContain('先别刷新');
+  });
+
+  it('读不到（出错、超时、回的不对）按拦着算', () => {
+    expect(pageBlocker(store(undefined), SERVER)).toBe('读不到页面状态');
+    expect(pageBlocker(store(null), SERVER)).toBe('读不到页面状态');
+    expect(pageBlocker(store({ ...quiet, filledFields: -1 }), SERVER)).toBe('读不到页面状态');
+    expect(pageBlocker(store({ dialogOpen: 'no' }), SERVER)).toBe('读不到页面状态');
+  });
+
+  it('外壳的离线 / 拦截页可以装；设置窗口开着、别的地址的窗口不装；任一窗口拦着就不装', () => {
+    expect(pageBlocker({ url: 'file:///C:/Users/a/AppData/Local/Programs/yuzu/resources/app.asar/dist/notice.html?kind=offline&message=x' }, SERVER)).toBeNull();
+    expect(pageBlocker({ url: 'about:blank' }, SERVER)).toBeNull();
+    expect(pageBlocker({ url: 'file:///C:/app/dist/setup.html' }, SERVER)).toBe('设置窗口开着');
+    expect(pageBlocker({ url: 'https://evil.example/' }, SERVER)).not.toBeNull();
+    expect(installBlocker([store(quiet), { url: 'file:///C:/app/dist/notice.html' }], SERVER)).toBeNull();
+    expect(installBlocker([store(quiet), store({ ...quiet, filledFields: 2 })], SERVER)).toContain('留着内容');
+    expect(installBlocker([], SERVER)).toBeNull();
+  });
+
+  it('页面里跑的探针只读 DOM：留着内容的文本框、多行框算，日期、下拉、勾选、空框不算', () => {
+    class El {
+      disabled = false;
+      readOnly = false;
+      isContentEditable = false;
+      textContent = '';
+    }
+    class HTMLElement extends El {}
+    class HTMLInputElement extends HTMLElement {
+      constructor(
+        public type: string,
+        public value: string,
+      ) {
+        super();
+      }
+    }
+    class HTMLTextAreaElement extends HTMLElement {
+      constructor(public value: string) {
+        super();
+      }
+    }
+    class HTMLSelectElement extends HTMLElement {}
+    const run = (fields: El[], opts: { active?: El | null; dialog?: boolean; hold?: boolean } = {}) => {
+      const document = {
+        activeElement: opts.active ?? null,
+        querySelectorAll: () => fields,
+        querySelector: (sel: string) => (sel.includes('data-hold-refresh') ? (opts.hold ? {} : null) : opts.dialog ? {} : null),
+      };
+      return new Function('document', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement', `return ${PAGE_DRAFT_PROBE};`)(
+        document,
+        HTMLElement,
+        HTMLInputElement,
+        HTMLTextAreaElement,
+        HTMLSelectElement,
+      ) as unknown;
+    };
+    const defaultsOnly = [new HTMLInputElement('date', '2026-12-20'), new HTMLInputElement('checkbox', 'on'), new HTMLInputElement('text', '  '), new HTMLTextAreaElement('')];
+    expect(run(defaultsOnly)).toEqual({ dialogOpen: false, editingField: false, filledFields: 0, held: false });
+    expect(pageBlocker(store(run(defaultsOnly)), SERVER)).toBeNull();
+    const readOnly = new HTMLInputElement('text', '只读');
+    readOnly.readOnly = true;
+    expect(run([...defaultsOnly, readOnly])).toMatchObject({ filledFields: 0 });
+    const draft = [new HTMLInputElement('number', '35'), new HTMLTextAreaElement('备注')];
+    expect(run(draft)).toMatchObject({ filledFields: 2 });
+    expect(pageBlocker(store(run(draft)), SERVER)).toContain('留着内容');
+    expect(run([], { active: new HTMLInputElement('search', '') })).toMatchObject({ editingField: true });
+    expect(run([], { active: new HTMLInputElement('button', '') })).toMatchObject({ editingField: false });
+    expect(run([], { dialog: true, hold: true })).toMatchObject({ dialogOpen: true, held: true });
   });
 });

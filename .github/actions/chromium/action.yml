@@ -52,6 +52,14 @@ runs:
             # 软件源偶尔连不上（8.3.6 实测：Azure 镜像取 5–8 MB 的字体包失败，退到 security.ubuntu.com 又卡住）：
             # 每个文件重试 5 次、30 秒没响应就重连；整次没装上隔 30、60 秒再来，一共三次
             printf 'Acquire::Retries "5";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' | sudo tee /etc/apt/apt.conf.d/80-ci-retries > /dev/null
+            # 运行机镜像自带的微软软件源（packages.microsoft.com）2026-12-20 起回 403、「no longer signed」，apt-get update 整个退出 100，
+            # 重试也一样（#923 员工食堂一项）。要装的字体与系统库都在 Ubuntu 自己的源里，先把指向微软源的文件挪开，只在这台一次性运行机上
+            for f in /etc/apt/sources.list.d/*; do
+              if [ -f "$f" ] && grep -qs 'packages.microsoft.com' "$f"; then
+                echo "挪开微软软件源 $f（apt-get update 用不着它）"
+                sudo mv "$f" "$RUNNER_TEMP/" || exit 1
+              fi
+            done
             ok=
             for wait in 0 30 60; do
               [ "$wait" = 0 ] || { echo "软件源没装上，${wait} 秒后再试"; sleep "$wait"; }

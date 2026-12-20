@@ -31,8 +31,16 @@ import { loadVipQueueStates } from './vip-queue-state';
 
 const MAX_OPEN_SPACES = 20;
 
-const seesGuests = (actor: Actor) => can(actor, 'technician.dispatch') || can(actor, 'frontdesk.read') || can(actor, 'room.operate') || can(actor, 'room.session') || can(actor, 'room.arrange');
-const seesGrades = (actor: Actor) => can(actor, 'technician.dispatch') || can(actor, 'frontdesk.read') || can(actor, 'room.operate') || can(actor, 'room.session');
+/**
+ * 康美部只看房态的账户（FT-13，isRoomStatusOnly）没有「房内项目」（room.session）时，打印与房态看板（statusOnlyCard）一样裁：
+ * 只留房间、手牌、开房时刻；项目、钟单号、技师、备注、出单员、客人姓名、会员档阶、候排的项目、过夜与 VIP 标记都不给（Codex P1 #4992755623：
+ * 只留「项目安排」的康美账号在看板上已经看不到这些，打印接口还照给）
+ */
+const printStatusOnly = (actor: Actor) => isRoomStatusOnly(actor) && !can(actor, 'room.session');
+// 排队等房凭条照看板的排队列表（room-center.ts 的 waits）：康美部有「项目安排」的照给客人称呼
+const seesWaitGuests = (actor: Actor) => can(actor, 'technician.dispatch') || can(actor, 'frontdesk.read') || can(actor, 'room.operate') || can(actor, 'room.session') || can(actor, 'room.arrange');
+const seesGuests = (actor: Actor) => !printStatusOnly(actor) && seesWaitGuests(actor);
+const seesGrades = (actor: Actor) => !printStatusOnly(actor) && (can(actor, 'technician.dispatch') || can(actor, 'frontdesk.read') || can(actor, 'room.operate') || can(actor, 'room.session'));
 const seesAmounts = (actor: Actor) => (!isRoomStatusOnly(actor) || can(actor, 'room.session')) && (can(actor, 'frontdesk.read') || can(actor, 'technician.dispatch') || can(actor, 'room.session'));
 
 const pad4 = (n: number) => String(n).padStart(4, '0');
@@ -80,6 +88,7 @@ export async function roomOpenForPrint(db: Db, deps: Deps, spaceIds: number[], a
   const showGuests = seesGuests(actor);
   const showGrades = seesGrades(actor);
   const showAmounts = seesAmounts(actor);
+  const statusOnly = printStatusOnly(actor);
 
   const existing = spaceIds.map((id) => facts.get(id)).filter((f): f is NonNullable<typeof f> => !!f);
   if (existing.length === 0) throw notFound('未找到要打印的房间，可能已被移除或不在本店');
@@ -102,17 +111,19 @@ export async function roomOpenForPrint(db: Db, deps: Deps, spaceIds: number[], a
         tagCode: g.visit.tagCode,
         guestName: displayGuest,
         memberGradeLabel: badge?.label ?? null,
-        sellerNo: reg?.sellerNo ?? '',
-        sellerName: reg?.sellerName ?? '',
-        note: reg?.note ?? '',
-        overnight: reg?.overnight ?? false,
-        kind: reg?.kind ?? 'normal',
-        vip: reg?.vip ?? false,
-        priorityProtected: reg?.priorityProtectedAt !== null && reg?.priorityProtectedAt !== undefined,
+        sellerNo: statusOnly ? '' : (reg?.sellerNo ?? ''),
+        sellerName: statusOnly ? '' : (reg?.sellerName ?? ''),
+        note: statusOnly ? '' : (reg?.note ?? ''),
+        overnight: statusOnly ? false : (reg?.overnight ?? false),
+        kind: statusOnly ? 'normal' : (reg?.kind ?? 'normal'),
+        vip: statusOnly ? false : (reg?.vip ?? false),
+        priorityProtected: !statusOnly && reg?.priorityProtectedAt !== null && reg?.priorityProtectedAt !== undefined,
         since: reg?.openedAt ?? g.sessions[0]?.createdAt ?? at.toISOString(),
         pending:
-          reg && reg.sessionId === null && reg.pendingItemId !== null && reg.pendingItemName ? { itemName: reg.pendingItemName, tier: reg.pendingTier, quantity: reg.pendingQuantity ?? 1 } : null,
-        sessions: g.sessions.map((s) => ({
+          !statusOnly && reg && reg.sessionId === null && reg.pendingItemId !== null && reg.pendingItemName
+            ? { itemName: reg.pendingItemName, tier: reg.pendingTier, quantity: reg.pendingQuantity ?? 1 }
+            : null,
+        sessions: (statusOnly ? [] : g.sessions).map((s) => ({
           id: Number(s.id),
           sessionNo: s.sessionNo,
           itemName: s.itemName,
@@ -161,7 +172,7 @@ export async function roomWaitForPrint(db: Db, deps: Deps, waitId: number, actor
   const [nowRow] = await db<{ now: string }[]>`SELECT now() AS now`;
   const at = new Date(nowRow!.now);
   const today = await businessDate(db, deps, at);
-  const showGuests = seesGuests(actor);
+  const showGuests = seesWaitGuests(actor);
   const showGrades = seesGrades(actor);
 
   const [metaRow] = await db<{ id: number; createdByName: string; memberId: number | null }[]>`
@@ -249,6 +260,7 @@ export async function roomUsageForPrint(db: Db, deps: Deps, spaceId: number, act
   const today = await businessDate(db, deps, at);
   const showGuests = seesGuests(actor);
   const showGrades = seesGrades(actor);
+  const statusOnly = printStatusOnly(actor);
 
   const facts = await loadRoomFacts(db, today, [spaceId]);
   const f = facts.get(spaceId);
@@ -315,8 +327,8 @@ export async function roomUsageForPrint(db: Db, deps: Deps, spaceId: number, act
       plannedEnd,
       overtimeHint,
       statusText: `计时中 · 已用 ${mins} 分钟`,
-      note: u.note,
-      operatorName: openUsage.openedByName,
+      note: statusOnly ? '' : u.note,
+      operatorName: statusOnly ? '康美接待台' : openUsage.openedByName,
       serverTime: at.toISOString(),
     };
   }
@@ -352,11 +364,13 @@ export async function roomUsageForPrint(db: Db, deps: Deps, spaceId: number, act
     plannedEnd: feeCard?.until ?? null,
     overtimeHint: feeCard?.text || '如需房内加做康美项目或点单，直接报房号办理',
     statusText: feeCard?.status === 'running' ? '计费中' : '已开房 · 暂未计费',
-    note: f.guests
-      .map((g) => g.registration?.note)
-      .filter(Boolean)
-      .join('；'),
-    operatorName: [reg?.sellerNo, reg?.sellerName].filter(Boolean).join(' ').trim() || '康美接待台',
+    note: statusOnly
+      ? ''
+      : f.guests
+          .map((g) => g.registration?.note)
+          .filter(Boolean)
+          .join('；'),
+    operatorName: (statusOnly ? '' : [reg?.sellerNo, reg?.sellerName].filter(Boolean).join(' ').trim()) || '康美接待台',
     serverTime: at.toISOString(),
   };
 }
@@ -379,7 +393,10 @@ export async function roomOvernightForPrint(db: Db, deps: Deps, spaceId: number,
   const cat = await roomCategoryOf(db, f.space);
   const badge = showGrades && guest.visit.memberId !== null ? (await memberGradeBadges(db, [Number(guest.visit.memberId)], today)).get(Number(guest.visit.memberId)) : undefined;
   const gName = showGuests ? guestName(guest.visit) : null;
-  const items = [...guest.sessions.map((s) => `${s.itemName}${s.clocks > 1 ? ` ×${s.clocks}` : ''}`), ...(guest.registration.pendingItemName ? [`${guest.registration.pendingItemName}（候排）`] : [])];
+  const statusOnly = printStatusOnly(actor);
+  const items = statusOnly
+    ? []
+    : [...guest.sessions.map((s) => `${s.itemName}${s.clocks > 1 ? ` ×${s.clocks}` : ''}`), ...(guest.registration.pendingItemName ? [`${guest.registration.pendingItemName}（候排）`] : [])];
 
   return {
     docNo: kmDocNo(today, Number(guest.registration.id)),
@@ -395,7 +412,7 @@ export async function roomOvernightForPrint(db: Db, deps: Deps, spaceId: number,
     openedAt: guest.registration.openedAt,
     businessDate: today,
     itemSummary: items.length ? items.join('、') : '过夜留宿',
-    sellerText: [guest.registration.sellerNo, guest.registration.sellerName].filter(Boolean).join(' ').trim() || '康美接待台',
+    sellerText: (statusOnly ? '' : [guest.registration.sellerNo, guest.registration.sellerName].filter(Boolean).join(' ').trim()) || '康美接待台',
     serverTime: at.toISOString(),
   };
 }
