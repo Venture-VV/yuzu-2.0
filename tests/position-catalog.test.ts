@@ -189,8 +189,16 @@ test('岗位职权数据（P04）', async ({ step }) => {
         // 1033（店主 2026-12-19）：康美部去除前台与挂账权限、放开餐厅点单/退菜（负责人同步去掉前台更正）
         'kangmei.lead',
         'kangmei.staff',
+        'kitchen.staff',
       ].map((k) => ['suggestions', k]),
     );
+    // 1038：柚子饭堂改菜单、导入一周菜单与开饭时间仅保留给出品部负责人，从普通出品部员工收回
+    expect(
+      rows
+        .filter((r) => r.permission === 'canteen.menu')
+        .map((r) => r.positionKey)
+        .sort(),
+    ).toEqual(['gmo', 'kitchen.lead']);
     // 1033：康美部两个岗位默认去掉前台权限、加上餐厅点单/退菜
     for (const key of ['kangmei.lead', 'kangmei.staff']) {
       const perms = rows.filter((r) => r.positionKey === key).map((r) => r.permission);

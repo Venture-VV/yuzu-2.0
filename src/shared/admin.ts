@@ -117,9 +117,9 @@ export const ADMIN_SECTIONS = {
   apps: {
     path: '/admin/apps',
     label: '应用工作台',
-    perms: ['canteen.manage', 'canteen.mailbox', 'patrol.read', 'patrol.manage', 'techMobile.manage', 'techMobile.deviceApprove', 'csReview.manage'],
+    perms: ['canteen.manage', 'canteen.menu', 'canteen.mailbox', 'patrol.read', 'patrol.manage', 'techMobile.manage', 'techMobile.deviceApprove', 'csReview.manage'],
   },
-  canteen: { path: '/admin/canteen', label: '柚子饭堂', perms: ['canteen.manage', 'canteen.mailbox'] },
+  canteen: { path: '/admin/canteen', label: '柚子饭堂', perms: ['canteen.manage', 'canteen.menu', 'canteen.mailbox'] },
   patrol: { path: '/admin/patrol', label: '安保巡场', perms: ['patrol.read', 'patrol.manage'] },
   techMobile: { path: '/admin/tech-mobile', label: '技师手机端', perms: ['techMobile.manage', 'techMobile.deviceApprove'] },
   csReviews: { path: '/admin/cs-reviews', label: '差评公示', perms: ['csReview.manage'] },

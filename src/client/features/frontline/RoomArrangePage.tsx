@@ -228,7 +228,7 @@ export function RoomArrangePage() {
     techs,
     rules: clock?.techRules,
     capacityCheck: board?.capacityCheck ?? true,
-    designatedIdleOnly: board?.designatedIdleOnly ?? true,
+    designatedIdleOnly: board?.designatedIdleOnly ?? false,
     defaultMinutes: clock?.rules.defaultMinutes ?? 60,
     now: serverNowMs(),
     pendingVisit: (visitId: number) => !!pendingFor(allPending, 'bill_post', visitId),

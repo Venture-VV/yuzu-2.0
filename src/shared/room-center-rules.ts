@@ -142,7 +142,7 @@ export const DEFAULT_ROOM_CENTER_RULES: RoomCenterRules = {
   awaitTechAlertMinutes: 30,
   capacityCheck: true,
   autoDirtyMinutes: 20,
-  designatedIdleOnly: true,
+  designatedIdleOnly: false,
   leisure: { categoryIds: [], businessTypes: [...DEFAULT_LEISURE_BUSINESS_TYPES], rev: 2 },
   vipQueue: { enabled: true, byGrade: true, alertMinutes: 10 },
   autoExcluded: [],

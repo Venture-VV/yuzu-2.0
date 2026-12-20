@@ -572,8 +572,9 @@ const BASE_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>, readonly P
     'room.session',
   ],
   // 店主 2026-12-16：「查看库存」「看成本」「核库」（都看得到总仓）收回，只看本部门的小仓；核库照 12-12（ES39）由采购做
+  // 店主 2026-12-20：改菜单、导入一周菜单与调整开饭时间（canteen.menu）仅给出品部负责人，普通员工收回
   'kitchen.lead': [...BASE_OWN, ...LEAD_COMMON, ...DEPT_STOCK, 'dining.kitchen', 'canteen.menu', 'canteen.checkin', 'costcard.dining'],
-  'kitchen.staff': [...BASE_OWN, 'dining.kitchen', 'deptStock.operate', 'canteen.menu', 'canteen.checkin', 'costcard.dining'],
+  'kitchen.staff': [...BASE_OWN, 'dining.kitchen', 'deptStock.operate', 'canteen.checkin', 'costcard.dining'],
   'wellness.lead': [
     ...BASE_OWN,
     ...LEAD_COMMON,
