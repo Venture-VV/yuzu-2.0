@@ -79,8 +79,10 @@ import {
   type SettingsSheet,
 } from './room-price-settings';
 import { loadRoomPriceTable, recordRoomPriceChange, writePlanCols } from './room-price-table';
+import { registerRoomListImportRoutes } from './room-list-import';
 import { busySpaceIds } from './room-types';
 import { lockLedger } from './spaces';
+import { assertSessionsKept, groupDispatchIds } from './room-dispatch';
 import { lockCategories } from './table-types';
 
 const FileFields = {
@@ -391,6 +393,15 @@ async function computePreview(
     activeTaken.map((c) => Number(state.spaces.get(c)!.id)),
   );
   for (const c of activeTaken) if (busyTaken.has(Number(state.spaces.get(c)!.id))) blocked.push({ code: c, row: 0, reason: `${c} 有人在用，不能换到表里那一行` });
+  // 挂着客房房间的客房（价格表 2026-12-18 起列出客房）：以表为准要停用的先在「房间 → 客房」处理——只停空间，客房房间还在、还能入住
+  // （与空间台账停用同一条 SPACE_HAS_ROOM）。原来价格表看不见客房，以表为准从不停它们
+  const goneId = new Map(d.disabledRooms.map((r) => [Number(state.spaces.get(r.code)!.id), r.code] as const));
+  if (goneId.size)
+    for (const r of await db<{ spaceId: number; roomNo: string }[]>`
+      SELECT space_id, room_no FROM rooms WHERE active AND space_id IN ${db([...goneId.keys()])} ORDER BY room_no`) {
+      const code = goneId.get(Number(r.spaceId))!;
+      blocked.push({ code, row: 0, reason: `${code} 挂着客房房间「${r.roomNo}」，表里没有它、以表为准要停用：先在后台「房间 → 客房」里取消挂接或停用这间客房房间，或把它写回表里` });
+    }
   // 新建的房放哪一层：照这一行已有的房 → 框里选的楼层 → 第二张表写的楼层（只写了区域的照区域那一层，JG55）；都没有才要选
   const sheetFloor = settingsFloors(settings, places);
   const newFloor = (r: { group: string; name: string; code: string }): number | null => placeOf(r.group, r.name) ?? f.floorId ?? sheetFloor.get(r.code) ?? null;
@@ -548,6 +559,9 @@ export async function applyRoomPriceImport(deps: Deps, raw: unknown, ctx: OpCont
     const note = `导入《${f.fileName}》${inBox ? `（导入框里${inBox}）` : ''}`.slice(0, 200);
     const at = ctx.at ?? new Date();
     const actor = ctx.actor.id;
+
+    // 组头派技师（JG57）：导入可能删组、把行挪到别的组、新组按名字给默认的派不派；写完再看，不再算派技师的房里还有派不了钟的钟单整笔拒绝
+    const dispatching = await groupDispatchIds(tx);
 
     // ⓪ 表里没有的房间类型先停用并标删除，再建新的：只差大小写的（系统里「Spa房」、表里「SPA房」）腾出名字，不撞房间类型唯一索引
     const goneGroups = state.table.groups.filter((g) => !parsed.groups.some((x) => x.name === g.name)).map((g) => g.id);
@@ -747,6 +761,7 @@ export async function applyRoomPriceImport(deps: Deps, raw: unknown, ctx: OpCont
       await tx`UPDATE spaces SET capacity = ${fc.capacity}, version = version + 1, updated_at = ${at} WHERE id = ${state.spaces.get(fc.code)!.id} AND capacity IS NULL`;
     // ④-2 第二张表「单间设置」（5d-5）：锁里重算的那一份
     if (settingsPlan) await writeRoomSettings(tx, settingsPlan, { ...ctx, at }, note);
+    await assertSessionsKept(tx, dispatching);
 
     // ⑤ 导入记录（只追加）、操作编号、审计
     const rowsCount = parsed.groups.reduce((n, g) => n + g.rows.length, 0);
@@ -839,4 +854,5 @@ export function registerRoomPriceImportRoutes(app: FastifyInstance, deps: Deps):
     reply.code(r.replayed ? 200 : 201);
     return { ...r, table: await loadRoomPriceTable(deps) };
   });
+  registerRoomListImportRoutes(app, deps);
 }

@@ -17,7 +17,7 @@
 //   ⑦ 8.3.23 第二批（第 2.10 节 R-8 起）：只读的每个尺寸都跑——「去处理」：本机放 11 类待确认记录（假的编号，只查回不提交），带横幅的参数进来，
 //      右栏列出这一笔、地址上的参数去掉，选中那间房的详情里已经列着的不重复列，进来时已经没有这一笔的提示一句；地址上的 ?status= ?tab=party 照旧版认、
 //      点掉写回地址；房间历史带日期、「看全部」；有预订的房间详情里有「去预约看板」（库里此刻有才查）。
-//      改数据的只在门店电脑跑：右键改房态（选了马上生效、说明写「右键设置房态」）、ft 清洁完成、F10 标待清写说明、F11 维修后回车恢复使用写说明，
+//      改数据的只在门店电脑跑：右键改房态（选了马上生效、说明写「右键设置房态」）、ft 清洁完成、F10 标待清写说明、F11 维修后回车恢复使用写说明、ft 占用后回车取消占用，
 //      房间历史里有这两句说明；专用派对房今天订一场看「去预约看板」（走完取消）；「去处理」里确认作废（会在库里记一条作废的编号）。完整流程里到房核对异常的房号点了选中那间（被状态筛选挡住的放开）。
 //   ⑧ 8.3.23 第三批（第 2.10 节 R-17 起）：只读的每个尺寸都跑——?view=map 是平面图、写回地址、pm 与「房间卡片 / 平面图」来回换（卡片视图整页一个输入框）；
 //      房号倒序记在这台设备上（刷新还是倒序，点回恢复）；地址上的 ?booking= 对不上的提示并从地址上去掉；
@@ -28,7 +28,7 @@
 //      走完作废房费、撤销入住与来访、房间打扫好，客房功能原来关着的关回去。
 //   ⑨ 没有房间的钟（QM13，第 2.11 节，只在门店电脑跑）：接口派一个不选房间的钟 → 房间卡片上方列出来 → 点「上钟」不选房间开始计时 →
 //      输 wf（库里还有别的没房间的钟时先敲手牌号选这一个）→ 选房间、敲房号 → 钟出现在那间房里 → F5 下钟、待清、回车清洁完成；走完撤销来访。
-//   ⑩ 补单不填手工单号（8.3.43，只在门店电脑跑）：选中技师房输 bd → 手牌、项目、技师、点钟、0 分钟前 → 手工单号、提成人与扩钟人空着回车 → 补上，
+//   ⑩ 补单不填手工单号（8.3.43，只在门店电脑跑）：选中技师房输 bd → 手牌、项目、技师、点钟、0 分钟前 → 手工单号空着回车 → 补上，
 //      房间历史写「单号 BD-月日-时分（没填手工单号）」；走完作废这一笔、撤销来访。
 // 依赖演示数据（seed-demo、seed-frontdesk-demo：店主 linlan，密码 yuzu2026；仅独立演示库）。
 // 专用的空间（三层 Q381）、项目、技师（R96）、客房（E8322）留在库里下次沿用；这间房结束时收拾成空闲，可重复执行。
@@ -129,6 +129,7 @@ async function clearRoom(page: Page, spaceId: number) {
   r = await cardBySpace(page, spaceId);
   if (r.status === 'dirty') await send(page, 'post', `/api/room-center/rooms/${spaceId}/cleaned`, { clientKey: randomUUID(), expectedVersion: r.version });
   if (r.status === 'maintenance') await send(page, 'post', `/api/room-center/rooms/${spaceId}/restore`, { clientKey: randomUUID(), expectedVersion: r.version, note: '' });
+  if (r.status === 'blocked') await send(page, 'post', `/api/room-center/rooms/${spaceId}/unblock`, { clientKey: randomUUID(), expectedVersion: r.version, note: '' });
   await passInspect(page, spaceId);
 }
 
@@ -441,7 +442,7 @@ test.describe('前端线 · 房态（新版）· 没有房间的钟（QM13）', 
 });
 
 test.describe('前端线 · 房态（新版）· 补单不填手工单号（8.3.43）', () => {
-  test('选中技师房输 bd：手牌 → 项目 → 技师 → 点钟 → 0 分钟前 → 手工单号空着回车 → 提成人、扩钟人空着回车 → 备注空着回车，补上；房间历史写「没填手工单号」', async ({ page }, testInfo) => {
+  test('选中技师房输 bd：手牌 → 项目 → 技师 → 点钟 → 0 分钟前 → 手工单号空着回车 → 备注空着回车，补上；房间历史写「没填手工单号」', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== '门店电脑', '会挂账，只在门店电脑尺寸跑一次');
     await login(page, 'linlan');
     const spaceId = await ensureRoom(page);
@@ -469,9 +470,6 @@ test.describe('前端线 · 房态（新版）· 补单不填手工单号（8.3.
       await typeEnter(page, '0');
       await expect(ask).toContainText('手工单号');
       await expect(ask).toContainText('没有纸质单直接回车');
-      await page.keyboard.press('Enter');
-      // 房态优化需求 3（店主 2026-12-11）：补单多问一句提成人、扩钟人（选填），空着回车
-      await expect(ask).toContainText('提成人 / 扩钟人');
       await page.keyboard.press('Enter');
       await expect(ask).toContainText('备注');
       await page.keyboard.press('Enter');
@@ -882,10 +880,11 @@ test.describe('前端线 · 房态（新版）· 8.3.23 换到原地址之前补
       await expect(page.getByTestId(`room-${PARTY}`)).toBeVisible();
       const ask = page.getByTestId('room-ask');
       const recent = page.getByTestId('room-recent');
-      // R-6：空闲的派对房回车开单：手牌 → 几位 → 备注
+      // R-6：空闲的派对房开单：手牌 → 几位 → 备注。店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 71 节）：跟客房一样右栏有「开房」按钮，点它与回车同一个
       await typeEnter(page, PARTY);
       await expect(page.getByTestId('room-detail').locator('h2')).toContainText(PARTY);
-      await page.keyboard.press('Enter');
+      await expect(page.getByTestId('room-primary')).toContainText('开房');
+      await page.getByTestId('room-primary').click();
       await expect(ask).toContainText(`开单 · ${PARTY}`);
       await typeEnter(page, tag);
       await expect(ask).toContainText('几位');
@@ -896,6 +895,11 @@ test.describe('前端线 · 房态（新版）· 8.3.23 换到原地址之前补
       const usage = page.getByTestId('room-detail-usage');
       await expect(usage).toContainText('2 人');
       await expect(usage).toContainText('备注：E2E生日会');
+      // 第 71 节：开着的轰趴房「安排康美项目」「点单」提到「操作」上面做成两个大按钮，「操作」里不再重复；开着的不再有「开房」
+      await expect(page.getByTestId('room-lead-F8')).toContainText('安排康美项目');
+      await expect(page.getByTestId('room-lead-dd')).toContainText('点单');
+      await expect(page.getByTestId('room-acts').getByTestId('room-act-dd')).toHaveCount(0);
+      await expect(page.getByTestId('room-primary')).toHaveCount(0);
 
       // R-1：dd 点水吧（店主 2026-12-15 起弹出点选窗口，roomCartPicker.tsx）：电脑上照旧能敲名字跟数量回车加；点格子加一份、± 改数量；
       // 写这一样的备注、整单备注，点「下单」
@@ -1141,6 +1145,20 @@ test.describe('前端线 · 房态（新版）· 8.3.23 第二批', () => {
       await expect(ask).toContainText(`恢复使用 · ${ROOM}`);
       await expect(ask).toContainText('E2E空调不凉');
       await typeEnter(page, 'E2E配件换好了');
+      await expect(status).toHaveText('空闲');
+      // 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 70 节）：ft 改房态第 3 项「占用…」（1 待清、2 维修不变），必须写原因；
+      // 卡片与详情写原因；回车是取消占用，先确认一次
+      await typeEnter(page, 'ft');
+      await expect(ask).toContainText('占用…');
+      await page.keyboard.press('3');
+      await expect(ask).toContainText(`占用 · ${ROOM}`);
+      await typeEnter(page, 'E2E留给老板的朋友');
+      await expect(status).toHaveText('占用');
+      await expect(card.getByTestId('rc-blocked')).toContainText('E2E留给老板的朋友');
+      await expect(page.getByTestId('room-detail-blocked')).toContainText('E2E留给老板的朋友');
+      await page.keyboard.press('Enter');
+      await expect(ask).toContainText(`取消占用 · ${ROOM}`);
+      await page.keyboard.press('Enter');
       await expect(status).toHaveText('空闲');
       // 房间历史里有这两句说明
       await typeEnter(page, 'ls');
@@ -1485,7 +1503,7 @@ test.describe('前端线 · 房态（新版）· CRM 房态流程优化 P01（�
    * 别的用例的自动排房都不会排进它
    */
   const OTHER_ROOM = 'Q384';
-  async function ensureOtherType(page: Page): Promise<void> {
+  async function ensureOtherType(page: Page): Promise<number> {
     let ledger = await getJson<SpaceLedger>(page, '/api/admin/spaces');
     if (!ledger.spaces.some((x) => x.code === OTHER_ROOM)) {
       const csv = ['楼层,区域字母,编码,业态,容量(人),建议显示名,面积,编码图原始标注,备注', `L3,Q,${OTHER_ROOM},足浴,1,E2E 前端线足浴 ${OTHER_ROOM},,E2E ${OTHER_ROOM},E2E`].join('\r\n');
@@ -1493,8 +1511,10 @@ test.describe('前端线 · 房态（新版）· CRM 房态流程优化 P01（�
       ledger = await getJson<SpaceLedger>(page, '/api/admin/spaces');
     }
     const id = ledger.spaces.find((x) => x.code === OTHER_ROOM)!.id;
+    // 本用例需要另一类房型参与自动排房以验证手动改勾；结束后在 finally 放回不参加自动排房，避免影响同文件其他用例
     const rules = await getJson<RoomCenterRules>(page, '/api/admin/room-center-rules');
-    if (!rules.autoExcluded.includes(id)) await send(page, 'put', '/api/admin/room-center-rules', { ...rules, autoExcluded: [...rules.autoExcluded, id] });
+    if (rules.autoExcluded.includes(id)) await send(page, 'put', '/api/admin/room-center-rules', { ...rules, autoExcluded: rules.autoExcluded.filter((x) => x !== id) });
+    return id;
   }
 
   /** 两间双人房、两位技师（上牌）、按核定人数拦打开；房间收拾成空闲。返回两间房的空间编号 */
@@ -1803,7 +1823,7 @@ test.describe('前端线 · 房态（新版）· CRM 房态流程优化 P01（�
   test('自动排房：项目安排点「自动排房」两位排进同一间双人间；选房弹窗里的「自动排房」跟同一批的同房；出单记「自动排房」；开单单人仅有双人间要再次确认', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== '门店电脑', '会登记、派钟，只在门店电脑尺寸跑一次');
     const ids = await preparePair(page);
-    await ensureOtherType(page);
+    const otherId = await ensureOtherType(page);
     const itemId = await ensureItem(page, AUTO_ITEM);
     await send(page, 'put', `/api/items/${itemId}`, { ...AUTO_ITEM, active: true, roomSpaceIds: ids });
     const [a, b] = [await checkin(page, 'E2E 自动排房 甲'), await checkin(page, 'E2E 自动排房 乙')];
@@ -1900,6 +1920,8 @@ test.describe('前端线 · 房态（新版）· CRM 房态流程优化 P01（�
       await expect(page.locator('[role="dialog"]')).toHaveCount(0);
       await expect(page.getByTestId('room-order-房间')).toContainText(alt);
     } finally {
+      const rules = await getJson<RoomCenterRules>(page, '/api/admin/room-center-rules');
+      if (!rules.autoExcluded.includes(otherId)) await send(page, 'put', '/api/admin/room-center-rules', { ...rules, autoExcluded: [...rules.autoExcluded, otherId] });
       for (const id of ids) await clearRoom(page, id);
       await releaseGuest(page, a);
       await releaseGuest(page, b);
@@ -1930,7 +1952,9 @@ test.describe('前端线 · 房态（新版）· CRM 房态流程优化 P01（�
       await expect(page.getByTestId(`room-detail-overnight-${a}-yes`)).toHaveAttribute('aria-checked', 'true');
       expect((await cardBySpace(page, ids[0]!)).guests.find((g) => g.tagCode === a)!.overnight).toBe(true);
       const ask = page.getByTestId('room-ask');
-      await page.getByTestId(`room-detail-extend-${sa.id}`).click();
+      // 店主 2026-12-19（第 73 节）：待上钟时行内不显示「加钟」，按 F2 仍提示先上钟
+      await expect(page.getByTestId(`room-detail-extend-${sa.id}`)).toHaveCount(0);
+      await page.keyboard.press('F2');
       await expect(page.getByText(/还没上钟，暂时不能加钟/).first()).toBeVisible();
       // 换技师、换项目：打开的就是原来 F4、回车菜单里的那一步，带着这一单（不用再选哪一位）
       await page.getByTestId(`room-detail-swap-${sa.id}`).click();
@@ -2015,7 +2039,9 @@ test.describe('前端线 · 房态（新版）· CRM 房态流程优化 P01（�
       const ask = page.getByTestId('room-ask');
       const recent = page.getByTestId('room-recent');
       await expect(page.getByTestId('room-detail')).toContainText(ITEM.name);
-      await page.getByTestId('room-detail-extend-' + s.id).click();
+      // 店主 2026-12-19（第 73 节）：待上钟时行内不显示「加钟」，按 F2 仍提示先上钟；上钟后行内出现「加钟」
+      await expect(page.getByTestId('room-detail-extend-' + s.id)).toHaveCount(0);
+      await page.keyboard.press('F2');
       await expect(page.getByText(/还没上钟，暂时不能加钟/).first()).toBeVisible();
       await page.keyboard.press('F5');
       await expect(ask).toContainText('到房核对');
@@ -2040,6 +2066,10 @@ test.describe('前端线 · 房态（新版）· CRM 房态流程优化 P01（�
       await page.keyboard.press('F5');
       await expect(page.getByTestId('room-detail')).toContainText('已下钟');
       expect((await g()).sessions[0]!.status).toBe('done');
+      // 全部下钟未退房时无进行中项目：顶部出「安排项目」大按钮，按 F3 拦截提示改点「安排项目」
+      await expect(page.getByTestId('room-lead-arrange')).toContainText('安排项目');
+      await page.keyboard.press('F3');
+      await expect(page.getByText(/还没有进行中的项目，不能加项目/).first()).toBeVisible();
     } finally {
       await ctx.close();
       await clearRoom(owner, spaceId);

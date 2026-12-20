@@ -271,16 +271,28 @@ export function roomWaitRequest(op: {
   url: unknown;
   body: unknown;
   visitId: unknown;
-}): { url: string; body: { clientKey: string; visitId: number; itemId: number; tier: PriceTier | null } } | null {
+}): { url: string; body: { clientKey: string; visitId: number; itemId: number; tier: PriceTier | null; targetCategoryId?: number | null; vip?: boolean } } | null {
   const b = op.body;
   if (op.url !== ROOM_WAIT_URL || typeof op.key !== 'string' || !UUID_RE.test(op.key) || !b || typeof b !== 'object' || Array.isArray(b)) return null;
   const r = b as Record<string, unknown>;
-  if (Object.keys(r).some((k) => !['clientKey', 'visitId', 'itemId', 'tier'].includes(k))) return null;
+  if (Object.keys(r).some((k) => !['clientKey', 'visitId', 'itemId', 'tier', 'targetCategoryId', 'vip'].includes(k))) return null;
   const isId = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
   if (r.clientKey !== op.key || !isId(r.visitId) || r.visitId !== op.visitId || !isId(r.itemId)) return null;
   const tier = r.tier ?? null;
   if (tier !== null && !(PRICE_TIERS as readonly unknown[]).includes(tier)) return null;
-  return { url: ROOM_WAIT_URL, body: { clientKey: op.key, visitId: r.visitId, itemId: r.itemId, tier: tier as PriceTier | null } };
+  if ('targetCategoryId' in r && r.targetCategoryId !== null && r.targetCategoryId !== undefined && !isId(r.targetCategoryId)) return null;
+  if ('vip' in r && r.vip !== undefined && typeof r.vip !== 'boolean') return null;
+  return {
+    url: ROOM_WAIT_URL,
+    body: {
+      clientKey: op.key,
+      visitId: r.visitId,
+      itemId: r.itemId,
+      tier: tier as PriceTier | null,
+      ...('targetCategoryId' in r && r.targetCategoryId !== undefined ? { targetCategoryId: r.targetCategoryId as number | null } : {}),
+      ...('vip' in r && r.vip !== undefined ? { vip: r.vip as boolean } : {}),
+    },
+  };
 }
 
 /** 真正发出去的请求：排队等房按固定的样子重新拼（对不上的不发），其余照记录 */
@@ -496,6 +508,8 @@ type ReconcileOutcome =
  */
 export function opsPath(op: { key: string; type: FrontdeskPendingOp['type']; url: string; body?: unknown }): string {
   if (op.type === 'bill_post' && op.url === '/api/dining/orders') return `/api/dining/ops/${op.key}`;
+  // 房态与项目安排挂账（迁移 1033）：走房态中心自己的查回、作废，不依赖前台查看/挂账权限
+  if (op.type === 'bill_post' && op.url.startsWith('/api/room-center/')) return `/api/room-center/bill-ops/${op.key}`;
   // 8.2.8 餐厅入口登记进餐：按「在餐厅下单」的权限查回、作废（平板没有前台权限）
   if (op.type === 'meal_entry') return `/api/dining/meal-entry-ops/${op.key}`;
   // 房态点单（回测整改 P08）：按这一单的出品口走房态点单自己的查回、作废（要那个出品口的下单权限，碰不到别的挂账、另一个出品口的点单）

@@ -17,6 +17,7 @@ import { DeskPending } from './DeskPending';
 import { useQueryClient } from '@tanstack/react-query';
 import { matchTags, normalizeTagCode, uniqueTagMatch, ZONE_LABELS, type BoardTag, type VisitDetail } from '@shared/frontdesk';
 import { isPosRef, type CheckoutDetail } from '@shared/checkout';
+import { scanPayUsable } from '@shared/integrations';
 import type { ServiceItem } from '@shared/types';
 import { discountGrantFits } from '@shared/grants';
 import { centsToInput, formatYuan, parseYuan } from '@shared/money';
@@ -45,6 +46,8 @@ import { CashierDeskCheckout, CashierDeskCommandBar } from './CashierDeskFooter'
 import { askTakesText, type DeskField } from './cashierDeskPayField';
 import { useOnAccountPay } from './cashierDeskOnAccount';
 import { reviewChecksOf, useDepositAnswer } from './cashierDeskPreSettle';
+import { useCashierDeskPos } from './cashierDeskPos';
+import { stayShortCents } from './cashierDeskPosModel';
 import { CMDS, countCardOf, LOCKED_CMDS, giftMemberOf, itemDirect, lookupInfoOf, payMethodsOf, TICKET_GUARD, TICKET_LINE, type Ask, type Mate, type MidTab, type PayStep } from './cashierDeskModel';
 import { CashierDeskReceipt, CashierDeskTeam, useRiskOf } from './CashierDeskSide';
 import { chooseAll, choiceOf, payRoute, remainingAfter, ticksOf, useAnchoredTeam, useMateChoices, useMateTicks, useNextGate, useScannedTags, type MateChoice } from './cashierDeskTeam';
@@ -102,7 +105,8 @@ export function CashierDeskPage() {
   const [recordsId, setRecordsId] = useState<number | null>(null);
   const [paying, setPaying] = useState(false);
   const [result, setResult] = useState<CheckoutDetail | null>(null);
-  const [supplement, setSupplement] = useState<null | 'add' | 'buy'>(null);
+  /** 账单区换成下单台（出单）或补单台（不出单）；店主 2026-12-20 两个入口分开 */
+  const [supplement, setSupplement] = useState<null | 'order' | 'supplement'>(null);
   /** 找客人（姓名、手机尾号）、发放签赠：柚子原来的两个对话框 */
   const [finding, setFinding] = useState(false);
   const [giftDlg, setGiftDlg] = useState(false);
@@ -126,7 +130,7 @@ export function CashierDeskPage() {
   /** 扫码支付（接柚子现成的扫码收款接口）：通道开着才真去扣款；正在扣、等客人输密码、结果不确定各一种状态 */
   const qc = useQueryClient();
   const terminal = usePayTerminalStatus();
-  const scanOn = !!terminal.data && terminal.data.enabled && terminal.data.mode !== 'off' && terminal.data.mode !== 'live';
+  const scanOn = scanPayUsable(terminal.data);
   const remarkTags = useReasons('remarkTags');
   const navigate = useNavigate();
   /** 次卡：权益里选的每张卡这次抵几次（柚子的规矩：用了次卡就不打会员折扣、不能再用券和整单减免） */
@@ -441,8 +445,9 @@ export function CashierDeskPage() {
   }
   const { cmdMatches, setCmdCur, cmdPick } = useCmdSearch(cmd); // 「/」敲命令（cashierDeskQuickbar.ts）
   /**
-   * 命令栏直接加项目（照 demo，需求方 2026-11-30 定：和补单台、买角两种都留）：打开手牌后敲的是纯字母或汉字就当项目搜，带数字的照旧当牌号。
-   * 只有不用选技师、只有一个价格档的项目能直接加；别的进补单台。和柚子收银台补单一样只记账、不出厨房单。
+   * 命令栏直接加项目（照 demo，需求方 2026-11-30 定）：打开手牌后敲的是纯字母或汉字就当项目搜，带数字的照旧当牌号。
+   * 只有不用选技师、只有一个价格档的项目能直接加；别的进补单台。算「补单」：只记账、不出厨房单（店主 2026-12-20 收银台分下单、补单两个入口，
+   * 直接敲的照原来的补单，提示里写明；要后厨现做的用「下单」）。
    */
   const [itemQ, setItemQ] = useState('');
   const [itemCur, setItemCur] = useState(0);
@@ -465,10 +470,10 @@ export function CashierDeskPage() {
     setItemCur(0);
     if (i.gender && i.gender !== v.zone) return toast({ tone: 'error', title: `「${i.name}」仅限${ZONE_LABELS[i.gender].title}` });
     if (!itemDirect(i)) {
-      toast({ tone: 'info', title: `「${i.name}」要选${i.technicianRequired ? '技师' : '规格'}`, body: '在补单台里选' });
+      toast({ tone: 'info', title: `「${i.name}」要选${i.technicianRequired ? '技师' : '规格'}`, body: '在补单台里选（只记账、不出单）；要后厨现做、进钟房的请用「下单」' });
       if (!leavePay()) return;
       goTab('lines');
-      return setSupplement('add');
+      return setSupplement('supplement');
     }
     // 补录纸质单开着：按纸质单上的时间挂（同补单台）；单号、时间没填好先不挂
     if (backfill.state.active && !backfill.request) return toast({ tone: 'error', title: `补录信息没填好：${backfill.problem ?? ''}`, body: '在顶上的补录条里填好再加' });
@@ -476,12 +481,12 @@ export function CashierDeskPage() {
       url: `/api/frontdesk/visits/${v.id}/charges`,
       body: { clientKey: key, lines: [{ itemId: i.id, quantity: 1, tier: i.prices[0]?.tier }], customLines: [], expectedTotal: i.price, noKitchen: true, ...backfillBody(backfill) },
       tagCodes: [v.tag.code],
-      summary: `${i.name} ×1${backfillSummary(backfill)}`,
+      summary: `补单：${i.name} ×1${backfillSummary(backfill)}`,
       amount: i.price,
     }));
     if (done) {
       refreshTeam([v.id]);
-      toast({ tone: 'success', title: `${i.name} 加到 ${v.tag.code}`, body: formatYuan(i.price) });
+      toast({ tone: 'success', title: `补单：${i.name} 加到 ${v.tag.code}`, body: `${formatYuan(i.price)} · 只记账，不出单` });
     }
   };
   const { barEdit, setBarEdit, pinned, savePinned, barCmds, moreCmds, movePinned } = useQuickbar(); // F10 布局（cashierDeskQuickbar.ts）
@@ -516,9 +521,9 @@ export function CashierDeskPage() {
     if (id === 'records') return setRecordsId(0);
     if (id === 'find') return setFinding(true);
     if (id === 'trial' || id === 'checks' || id === 'keys') return setTool(id); // keys：快捷键表（CX59 G5）
-    // 补录纸质单（同旧版收银台工具栏的开关）：开着时补单、加项目、结账按纸质单上的时间登记
+    // 断网补录（原「补录纸质单」，同旧版收银台工具栏的开关）：开着时补单、加项目、结账按纸质单上的时间登记
     if (id === 'backfill') {
-      if (!can('frontdesk.backfill')) return toast({ tone: 'error', title: '这个账号不能补录纸质单', body: '要值班经理及以上' });
+      if (!can('frontdesk.backfill')) return toast({ tone: 'error', title: '这个账号不能用「断网补录」', body: '要值班经理及以上' });
       return backfill.setState({ active: !backfill.state.active, slipNo: '', at: '' });
     }
     if (id === 'gift' && !can('gift.issue')) return toast({ tone: 'error', title: '这个账号没有发放签赠的权限' });
@@ -545,10 +550,10 @@ export function CashierDeskPage() {
     if (id === 'single') return mates.find((m) => m.visitId === v.id)?.master ? void teamLeave.start(v, onlyThis) : onlyThis();
     if (id === 'leave') return void (ticks.leave ? payKey() : teamLeave.start(v, onlyThis));
     if (id === 'together' || id === 'none') return checkAll(id === 'together');
-    if (id === 'add' || id === 'buy') {
+    if (id === 'add' || id === 'order') {
       if (!leavePay()) return;
       goTab('lines');
-      return setSupplement(id);
+      return setSupplement(id === 'order' ? 'order' : 'supplement');
     }
     if (id === 'remove') return void cmdRemove(v);
     if (id === 'round') return cmdRound();
@@ -644,16 +649,11 @@ export function CashierDeskPage() {
   const settle = useSettleReview(paying && payRemain <= 0);
   // 扫码支付那一组（扫到付款码、到账、查回、撤销这次扫码、等客人输密码时每 3 秒查一次）在 cashierDeskActions.ts
   // AW3：外出收预付扫的码记在要锁的这几张上
-  const { scan, setScan, scanWaiting, scanCharge, scanLookup, scanCancel } = useCashierDeskScan({
-    qc,
-    toast,
-    pay,
-    payRemain,
-    autoSubmit,
-    setPayStep,
-    setPayText,
-    visitIds: awayPay.visitIds ?? visitIds,
-  });
+  const deskPay = { qc, toast, pay, payRemain, autoSubmit, setPayStep, setPayText };
+  const { scan, setScan, scanWaiting: scanBusy, scanCharge, scanLookup, scanCancel } = useCashierDeskScan({ ...deskPay, visitIds: awayPay.visitIds ?? visitIds });
+  // 推单到 POS 刷卡（docs/ALLINPAY.md 第 7 节）：推单刷的卡不能替买单不离场的先付，金额先留出他们还没收到的那份
+  const posPush = useCashierDeskPos({ ...deskPay, payStep, visitIds, stayShort: stayShortCents(stays.total, pay.rows, pay.rowCents), on: !awayPlan && !leavePlan && !backfill.state.active });
+  const scanWaiting = scanBusy || posPush.waiting; // 扫码、推单还没结果时：不换方式、不退出收款
   // 收款中按 Esc：结清汇总 / 等扫码 / 离开收款；还有亲手登记的钱先问一句、不丢（前台体验 01，cashierDeskHeld.tsx）
   const payEsc = payEscOf({ op, settle, setShowRows, payStep, setPayStep, scanWaiting, scan, autoSubmit, setPayText, pay, payRemain, leavePay, setPaying, inputRef, askFor, toast });
   // 通道变成没开时退回能用的收款方式（换走了扫码支付的，第一次回车先确认：payHold）；收款时 ⌥数字 选第几种收款方式、不跳页（cashierDeskActions.ts）
@@ -674,6 +674,7 @@ export function CashierDeskPage() {
       if (payStep.kind === 'scan' && scan.uncertain) return void scanLookup();
       if (payStep.kind === 'scan' && scan.tx) return setScan((x) => ({ ...x, pollUntil: Date.now() + 60_000 }));
       if (payStep.kind === 'scan' && scanOn) return void scanCharge(code, payStep.amount);
+      if (posPush.onEnter(payStep, code)) return; // POS机：空着回车推单、等 POS、没结果的查回；输了参考号照旧往下记
       // 通道没开时不进「等待扫码」、也不把扫到的码记成一笔（需求方 2026-12-01「修」：原来记一笔微信 / 支付宝不扣钱，容易漏收）
       if (payStep.kind === 'scan') {
         setPayStep(null);
@@ -721,7 +722,7 @@ export function CashierDeskPage() {
       pay.addPreset('cash', amount, { hkd: true, tendered: centsToInput(payTyped) });
       autoSubmit.current = amount >= payRemain;
     } else if (m === 'scan' || m === 'pos1' || m === 'pos2') {
-      setPayStep({ kind: m === 'scan' ? 'scan' : 'pos', label: payMethod.label, amount: payThis, ...(m === 'scan' ? {} : { refRequired: true }) });
+      setPayStep({ kind: m === 'scan' ? 'scan' : 'pos', label: payMethod.label, amount: payThis, ...(m === 'scan' ? {} : { refRequired: true, push: m === 'pos1' && posPush.usable }) });
       setPayText('');
       if (m === 'scan') setScan({ busy: false, error: null, tx: null, uncertain: scanOn ? loadPending() : null, pollUntil: 0 });
       return;
@@ -849,15 +850,15 @@ export function CashierDeskPage() {
       if (composing(e)) return; // 输入法正在选字：回车是选字，不是开牌、收款（CX43）
       // 对话框、补单台、问一句开着时 F1–F12 也拦住：不刷新页面（F5）、不穿透到收银台（CX42）
       const fKey = /^F([1-9]|1[0-2])$/.test(e.key);
-      if (fKey && (ask || document.querySelector('[role="dialog"], [data-testid="supplement-desk"]'))) {
+      if (fKey && (ask || document.querySelector('[role="dialog"], [data-add-desk]'))) {
         e.preventDefault();
         return toast({ tone: 'info', title: ask ? '先回答上面这一句' : '先关掉对话框', body: '回车确定、Esc 取消，再按 F 键' });
       }
       if (document.querySelector('[role="dialog"]')) return;
       if (e.key !== 'Escape' && dropArmed) setDropArmed(false);
-      const desk = document.querySelector('[data-testid="supplement-desk"]');
+      const desk = document.querySelector('[data-add-desk]');
       if (desk) {
-        // 补单台开着：键都归它。只有焦点不在补单台里时，Esc 由页面来关（照 demo「Esc 一层层退」；原来这时按 Esc 没反应）
+        // 下单台、补单台开着：键都归它。只有焦点不在补单台里时，Esc 由页面来关（照 demo「Esc 一层层退」；原来这时按 Esc 没反应）
         if (e.key === 'Escape' && !(e.target instanceof Node && desk.contains(e.target))) {
           e.preventDefault();
           setSupplement(null);
@@ -1462,6 +1463,7 @@ export function CashierDeskPage() {
           scanOn={scanOn}
           scan={scan}
           scanWaiting={scanWaiting}
+          posPush={posPush}
           scanLookup={scanLookup}
           scanCancel={scanCancel}
           walletLeft={walletLeftOf(p?.members, pay.rows, pay.rowCents)}

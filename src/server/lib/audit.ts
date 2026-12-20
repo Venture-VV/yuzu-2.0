@@ -108,6 +108,8 @@ export type AuditAction =
   | 'store_switched'
   | 'plan_saved'
   | 'item_saved'
+  // 不收服务费的项目在服务费卡片里集中设（2026-12-18，FJ56，service-fee-exempt.ts）
+  | 'item_no_service_fee'
   // 消费项目的删除、恢复（店主 2026-12-11，与菜品管理同一个删除标记）
   | 'item_deleted'
   | 'item_restored'
@@ -248,6 +250,10 @@ export type AuditAction =
   // 菜单配置第 2 批：分区（增改、停用、自助开关、排序、删除）
   | 'dining_zone_saved'
   | 'dining_zone_deleted'
+  // 按摩项目分类（店主 2026-12-18，docs/ITEM_ROOM_GROUPS.md）：新加、改名、排先后、删除，项目归哪一类
+  | 'item_room_group_saved'
+  | 'item_room_group_deleted'
+  | 'item_room_group_assigned'
   // 菜单配置第 3a 批：分类在各分区能不能点
   | 'dining_category_rules_saved'
   | 'table_open'
@@ -562,6 +568,14 @@ export type AuditAction =
   // 座位屏（技师板块第 6 批，docs/TECH_1216.md 第 5 节）：刷手牌下单、钟房 2 分钟内撤销
   | 'seat_order_placed'
   | 'seat_order_cancelled'
+  // 对客按摩双 APK（包房按摩 / 休息按摩，2026-12-19）：员工固定权限卡管理、解锁、方式 C 下单与康美排房
+  | 'massage_unlock_card_saved'
+  | 'massage_unlock_card_revoked'
+  | 'guest_massage_unlocked'
+  | 'guest_massage_order_placed'
+  | 'guest_massage_extended'
+  | 'guest_massage_order_arranged'
+  | 'guest_massage_order_cancelled'
   | 'room_center_move'
   | 'room_center_checkout'
   // CRM 房态 P02：下钟后自动转待清（每分钟的任务，经办人「系统」）、项目安排一次出单

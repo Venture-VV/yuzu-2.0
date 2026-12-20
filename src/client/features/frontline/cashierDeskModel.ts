@@ -10,6 +10,7 @@ import type { VisitRemark } from '@shared/frontdesk-remarks';
 import type { GiftMemberOption } from '@shared/gifts';
 import { overstayOf } from '@shared/frontdesk-risk';
 import { awayDueMinutes } from '@shared/away-lock';
+import type { Permission } from '@shared/permissions';
 import type { ServiceItem } from '@shared/types';
 import { pinyinInitials } from '@shared/pinyin-initials';
 import { stayMinutes } from '../frontdesk/queries';
@@ -19,7 +20,8 @@ import { stayMinutes } from '../frontdesk/queries';
  * 还没接上的（促销、附加费、审批中心、操作日志）藏起来了。F2 原来空着留给促销（CX59 G1），外出改版（店主 2026-12-13 AW5）起是「外出」，促销上线时另找键。
  * alias：改名以前的叫法（CX59 G4 统一成 同行 / 加入本单 / 移出同行 / 全组离场 / 全部不管），「/」敲旧名字或旧拼音首字母照样找得到。
  */
-export type Cmd = { id: string; name: string; key: string; alias?: readonly string[] };
+/** need：要这个权限才列出来（没有的账号「/」敲不到、全部功能和快捷栏里也没有） */
+export type Cmd = { id: string; name: string; key: string; alias?: readonly string[]; need?: Permission };
 export const CMDS: readonly Cmd[] = [
   { id: 'member', name: '会员', key: 'F1' },
   // 外出改版（AW5–AW7）：F2 锁勾上的一张或几张外出、收预付走收款区；锁着的按 F2 就是回来解锁（cashierDeskAway.ts）。「几人一起外出」并进来了（AW6）
@@ -50,9 +52,12 @@ export const CMDS: readonly Cmd[] = [
   { id: 'checks', name: '自检', key: '' },
   { id: 'risk', name: '风险手牌', key: '' },
   { id: 'find', name: '找客人', key: '' },
-  { id: 'add', name: '补单', key: '' },
-  { id: 'buy', name: '买角', key: '' },
-  { id: 'backfill', name: '补录纸质单', key: '' },
+  // 店主 2026-12-20 整理命令表：「补录纸质单」名字和「补单」太像、平时用不到，挪出「加东西」，改叫「断网补录」；只有能补录的账号看得到，旧叫法照样敲得到
+  { id: 'backfill', name: '断网补录', key: '', alias: ['补录纸质单', '补录', '纸质单'], need: 'frontdesk.backfill' },
+  // 店主 2026-12-20：收银台分两个入口（取代 12-16 的「一律只记账」）——「下单」照常出单：菜进出品口、按摩进钟房；
+  // 「补单」不出单：只记账，菜记成已上、选了技师的按摩记成已做完。原「买角」的叫法敲到下单（买角原来就出单）
+  { id: 'order', name: '下单', key: '', alias: ['买角', '出单', '现做'] },
+  { id: 'add', name: '补单', key: '', alias: ['加项目'] },
   { id: 'merge', name: '加入本单', key: '', alias: ['并单'] },
   { id: 'remove', name: '移出同行', key: '', alias: ['移除手牌'] },
   { id: 'note', name: '备注', key: '' },
@@ -348,7 +353,8 @@ export type StagedReduce = { key: string; amount: number; reason: string; adjust
  * refRequired：交易号 / 参考号必填。第三方支付 1205-16（店主 2026-12-05）起必填；收银台改版 CX73（店主 2026-12-07）起 POS 机的参考号、
  * 手工登记的微信 / 支付宝的单号也必填（每天导出对账）。method：这一步记成哪种收款（POS 机、第三方支付记银行卡；微信、支付宝照原样）
  */
-export type PayStep = { kind: 'scan' | 'pos'; label: string; amount: number; refRequired?: boolean; method?: 'bank_card' | 'wechat' | 'alipay' };
+/** push：「POS机」这一步能推单到通联 POS（cashierDeskPos.tsx，docs/ALLINPAY.md 第 7 节）：空着回车推金额，输了参考号照旧手工登记 */
+export type PayStep = { kind: 'scan' | 'pos'; label: string; amount: number; refRequired?: boolean; method?: 'bank_card' | 'wechat' | 'alipay'; push?: boolean };
 
 /**
  * 收款时要收银员看一眼的那一句（店主 2026-12-17，SY1 / SY2：照注意力就地写）：写在结账区按钮正上方，不弹到屏幕顶上。
@@ -389,7 +395,7 @@ export const rowLabel = (r: { method: CheckoutMethod; hkd: boolean; deposit?: st
  */
 export function payRowName(r: { method: CheckoutMethod; hkd: boolean; deposit?: string; via?: string; payTx?: unknown }): { name: string; books: string | null } {
   if (r.deposit || (r.method === 'cash' && r.hkd)) return { name: rowLabel(r), books: null };
-  if (r.payTx) return { name: `扫码 · ${CHECKOUT_METHOD_LABELS[r.method]}`, books: null };
+  if (r.payTx) return { name: r.method === 'bank_card' ? 'POS 刷卡' : `扫码 · ${CHECKOUT_METHOD_LABELS[r.method]}`, books: null };
   const name = r.via ?? CHECKOUT_METHOD_LABELS[r.method];
   return { name, books: r.method === 'bank_card' && name !== CHECKOUT_METHOD_LABELS.bank_card ? `记${CHECKOUT_METHOD_LABELS.bank_card}` : null };
 }
@@ -503,3 +509,6 @@ export function lineOpBlock(kind: 'free' | 'rate' | 'price' | 'void' | 'restore'
   if (o.canDiscount) return null;
   return kind === 'waive' ? '这个账号没有结账权限，不能免房费：请值班经理处理' : '这个账号没有结账权限，不能赠送、打折、改价：请值班经理处理';
 }
+
+/** 这个账号能用的命令（命令表里带 need 的要有那个权限） */
+export const cmdsFor = (can: (p: Permission) => boolean): readonly Cmd[] => CMDS.filter((c) => !c.need || can(c.need));

@@ -53,7 +53,6 @@ import { endIdleFeeRunsTx, runningFeeRun } from './room-fee-runs-core';
 import { unpricedServiceRooms } from './room-price';
 import { findSeller, HOTEL_ELSEWHERE, openRooms, roomOf, runRoomOp } from './room-center-ops';
 import { assertItemsFitRoom } from './room-waits';
-import { findCreditPerson, insertCreditMark } from './room-credits';
 import { loadPricedItems } from './pricing';
 import { bindAttachments, registerAttachmentRef } from './oa/attachments';
 
@@ -198,10 +197,10 @@ async function saveAutoExcluded(deps: Deps, spaceId: number, raw: unknown, ctx: 
   );
 }
 
-/** 不加入自动排房的房间（需求 10）：只留本店还在的空间（停用、别的店的不存） */
+/** 不加入自动排房的房间（需求 10）：只留本店还在用的空间（停用、别的店的不存） */
 async function activeSpaceIds(tx: Tx, ids: number[]): Promise<number[]> {
   if (!ids.length) return [];
-  const rows = await tx<{ id: number }[]>`SELECT id FROM spaces WHERE id IN ${tx(ids)} AND store_id = ${currentStoreId()} ORDER BY id`;
+  const rows = await tx<{ id: number }[]>`SELECT id FROM spaces WHERE id IN ${tx(ids)} AND store_id = ${currentStoreId()} AND active ORDER BY id`;
   return rows.map((r) => Number(r.id));
 }
 
@@ -384,9 +383,6 @@ export const BackfillRoomInput = z
     startedAt: z.iso.datetime({ offset: true, message: '请填写实际开始时间' }),
     note: z.string().trim().max(MAX_ROOM_NOTE).default(''),
     expectedTotal: positiveCents('本次合计'),
-    /** 提成人、扩钟人的工号（房态优化需求 3，选填）：补单时一起记，之后在房间历史里能改 */
-    commissionNo: z.string().trim().max(MAX_SELLER_NO).default(''),
-    extendNo: z.string().trim().max(MAX_SELLER_NO).default(''),
   })
   .strict();
 
@@ -399,7 +395,7 @@ export async function backfillRoom(deps: Deps, spaceId: number, raw: unknown, ct
   const input = parse(BackfillRoomInput, raw);
   const { clientKey: key, ...payload } = input;
   const requestHash = hashRequest({ op: 'room_backfill', spaceId, ...payload });
-  const actual = checkBackfillAt(new Date(input.startedAt), ctx.actor);
+  const actual = checkBackfillAt(new Date(input.startedAt), ctx.actor, ctx.at ?? new Date(), false, true);
   // 没填手工单号：记 BD-月日-时分（按实际开始时间、门店时区；同一请求重提得到同一个号）。
   // 8.3.43 以前记「补单」两个汉字，补单表的单号只许字母、数字、短横线，一保存就被数据库拒（docs/FRONTLINE_ROOMS_API.md 第 2 节）
   const slipAuto = !input.slipNo;
@@ -446,14 +442,6 @@ export async function backfillRoom(deps: Deps, spaceId: number, raw: unknown, ct
               'closed', ${s.endedAt}, ${ctx.actor.id}, 'backfill', 0)
       RETURNING id`;
     // 补录记录（backfill_entries）由 postChargesTx 带着 backfill 记一条；8.3.43 以前这里又记一条，日结的「补录」数、清单里一次补单算两次
-    // 房态优化需求 3：提成人记在这张补单上，扩钟人记在这一钟上（工号对不上整笔不做）
-    const credits = [
-      ...(input.commissionNo ? [{ kind: 'commission' as const, sessionId: null, person: await findCreditPerson(tx, input.commissionNo) }] : []),
-      ...(input.extendNo ? [{ kind: 'extend' as const, sessionId: Number(s.id), person: await findCreditPerson(tx, input.extendNo) }] : []),
-    ];
-    for (const c of credits) {
-      await insertCreditMark(tx, { registrationId: Number(reg!.id), sessionId: c.sessionId, kind: c.kind, person: c.person, note: '补单时填', replacesId: null, staffId: ctx.actor.id, at });
-    }
     await bumpRoomVersion(tx, [spaceId], ctx.actor.id, at);
     const detail = {
       room: x.label,
@@ -467,7 +455,6 @@ export async function backfillRoom(deps: Deps, spaceId: number, raw: unknown, ct
       slipNo: backfill.slipNo,
       ...(slipAuto ? { slipAuto: true } : {}),
       ...(input.note ? { note: input.note } : {}),
-      ...Object.fromEntries(credits.map((c) => [c.kind === 'commission' ? 'commission' : 'extender', `${c.person.no} ${c.person.name}`])),
     };
     await logRoomEvent(tx, { spaceId, kind: 'backfill', registrationId: Number(reg!.id), detail, staffId: ctx.actor.id, at });
     await writeAudit(tx, { staffId: ctx.actor.id, action: 'room_center_backfill', targetType: 'space', targetId: spaceId, detail, ip: ctx.ip, businessDate: today });
@@ -484,10 +471,10 @@ export const OvernightPhotoInput = z.object({
   attachmentId: z.number('请先上传照片').int().positive(),
 });
 
-// 挂上以后谁能看：能看房态中心客人的（不是只看房态的康美部账户）
+// 挂上以后谁能看：能看房态中心客人的，以及有房内项目操作（room.session）的康美部（支持切换过夜与补传留夜确认单，迁移 1033）
 registerAttachmentRef(
   OVERNIGHT_PHOTO_REF,
-  async (_db, actor) => !isRoomStatusOnly(actor) && (['technician.dispatch', 'frontdesk.read', 'room.operate', 'room.housekeep'] as const).some((p) => can(actor, p)),
+  async (_db, actor) => can(actor, 'room.session') || (!isRoomStatusOnly(actor) && (['technician.dispatch', 'frontdesk.read', 'room.operate', 'room.housekeep'] as const).some((p) => can(actor, p))),
 );
 
 /** 这几张登记单上的留夜确认单照片 */
