@@ -25,6 +25,8 @@
 //  11. 浏览器用例里换账号不直接调退出接口，用 e2e/session.ts 的 logoutByApi（先离开页面再退出）：页面还开着就退出的话，晚到的请求吃到 401、
 //      跳到 /login 记下「登录后回到原页」，接着 goto('/login') 等于刷新，下一个账号登录后被送回上一个账号的页面
 //      （main 4d3ecc1 的 approvals、#894 全量 CI 的 warehouses；VERIFICATION 第 6 节 2026-12-20）。
+//  12. 仓库里的 .sh（品牌资料除外）不写紧挨非 ASCII 字符的 $变量名（「$KEYSTORE。」「$VERSION_NAME（」），写成 ${变量名}：macOS 自带的
+//      bash 3.2 把多字节字符的字节当成变量名的一部分，set -u 下报 unbound variable（2026-12-20 本机打门店安卓包；VERIFICATION 第 6 节）。
 // 第 1 条顺带就是类型检查（CI 里不再单独跑一遍 npm run typecheck）：编译器没跑完——被信号终止（内存不够被系统杀掉）、
 // 退出码不是 0 却一条诊断也没有——算检查没做完，照样不过，不当成「没查出问题」。
 // 小程序线的目录与文件（scripts/check-line-scope.mjs 的 classify 认作小程序线自己的）不查，由小程序线决定什么时候接上。
@@ -399,6 +401,27 @@ function techGrades() {
   return m ? [...m[1].matchAll(/'([a-z_]+)'/g)].map((x) => x[1]) : [];
 }
 
+/**
+ * 12. shell 脚本里 $变量名 后面直接跟非 ASCII 字符（「$KEYSTORE。」「$VERSION_NAME（」）：macOS 自带的 bash 3.2 把多字节字符的字节
+ * 当成变量名的一部分，set -u 下报 unbound variable、脚本中途退出（2026-12-20 本机打门店安卓包；VERIFICATION 第 6 节）。写成 ${变量名}。
+ * 注释行、前面带反斜杠的 \$ 不算。返回 [{ line, text }]
+ */
+export function bareShellVarBeforeNonAscii(code) {
+  const found = [];
+  code.split('\n').forEach((text, i) => {
+    if (/^\s*#/.test(text)) return;
+    for (const m of text.matchAll(/(?<!\\)\$([A-Za-z_][A-Za-z0-9_]*)(?=[^\x00-\x7F])/g)) found.push({ line: i + 1, text: `$${m[1]}${text.slice(m.index + m[0].length).charAt(0)} 写成 \${${m[1]}}` });
+  });
+  return found;
+}
+
+/** 仓库里跟踪的 .sh（品牌资料不参与构建与测试，不查） */
+function shellFiles() {
+  return execFileSync('git', ['ls-files', '-z', '--', '*.sh'], { cwd: ROOT, encoding: 'utf8' })
+    .split('\0')
+    .filter((rel) => rel && !rel.startsWith('brand/'));
+}
+
 function sourceFiles(dir, out = []) {
   for (const name of readdirSync(dir)) {
     const path = join(dir, name);
@@ -471,6 +494,15 @@ function main() {
     problems.push(
       `门店的日期、钟点没按门店时区算 ${storeTime.length} 处（docs/CONVENTIONS.md 第 7 节；饭堂终端按本机时钟报扫码时间、饭卡码一个都刷不上，docs/VERIFICATION.md 第 6 节 2026-12-15）：\n  ${storeTime.join('\n  ')}`,
     );
+  const shellVars = [];
+  for (const rel of shellFiles()) {
+    if (isMpLine(rel)) continue;
+    for (const f of bareShellVarBeforeNonAscii(readFileSync(join(ROOT, rel), 'utf8'))) shellVars.push(`${rel}:${f.line}  ${f.text}`);
+  }
+  if (shellVars.length)
+    problems.push(
+      `shell 脚本里 $变量名 紧挨着中文等非 ASCII 字符 ${shellVars.length} 处（写成 \${变量名}；macOS 的 bash 3.2 把多字节字符当成变量名的一部分，set -u 下报 unbound variable，docs/VERIFICATION.md 第 6 节 2026-12-20）：\n  ${shellVars.join('\n  ')}`,
+    );
   if (terms.length) problems.push(`名词没统一 ${terms.length} 处（docs/CONVENTIONS.md「名词」）：\n  ${terms.join('\n  ')}`);
 
   if (problems.length) {
@@ -478,7 +510,7 @@ function main() {
     process.exit(1);
   }
   console.log(
-    '✓ 代码整洁检查通过：没有没用到的导入与变量、没有不等结果的查询、类型导入写法统一、名词统一、点按热区带定位、会滚动的内容区带定位、用例换账号先离开页面、浅色字的按钮写明底色、没有自带边框的原生下拉、用例里的技师等级都还在、锁里按操作编号查到的都核对了内容、门店的日期钟点都按门店时区（小程序线的目录不查）',
+    '✓ 代码整洁检查通过：没有没用到的导入与变量、没有不等结果的查询、类型导入写法统一、名词统一、点按热区带定位、会滚动的内容区带定位、用例换账号先离开页面、浅色字的按钮写明底色、没有自带边框的原生下拉、用例里的技师等级都还在、锁里按操作编号查到的都核对了内容、门店的日期钟点都按门店时区、shell 脚本的变量名不紧挨中文（小程序线的目录不查）',
   );
 }
 
