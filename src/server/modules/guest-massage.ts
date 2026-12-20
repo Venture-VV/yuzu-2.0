@@ -650,9 +650,8 @@ export async function placeGuestMassageOrder(deps: Deps, bound: BoundSpaceInfo, 
   const input = parse(PlaceOrderInput, raw);
   const store = currentStoreId();
   const atOuter = ctx.at ?? new Date();
-  const requestedSchedule = parseScheduledAt(input.scheduledAt, atOuter);
 
-  // 原样重提优先查回
+  // 原样重提优先查回（必须在预约时间窗校验之前，避免响应丢失超过 5 分钟后重试误报 422 INVALID_SCHEDULED_AT 并丢掉待确认记录）
   const replay = await findOrderByKey(deps.sql, bound.id, input.clientKey);
   if (replay) {
     if (replay.orderKind !== 'new' || replay.mode !== input.mode || replay.techId !== input.technicianId || replay.itemId !== input.itemId || Number(replay.amountCents) !== input.expectedTotal) {
@@ -660,6 +659,8 @@ export async function placeGuestMassageOrder(deps: Deps, bound: BoundSpaceInfo, 
     }
     return toGuestOrder(replay);
   }
+
+  const requestedSchedule = parseScheduledAt(input.scheduledAt, atOuter);
 
   const [itemMeta] = await deps.sql<{ id: number; name: string; groupName: string; durationMinutes: number | null; active: boolean; technicianRequired: boolean; priceMode: string }[]>`
     SELECT i.id::int AS id, i.name, coalesce(g.name, nullif(btrim(i.category), ''), '其他') AS group_name,

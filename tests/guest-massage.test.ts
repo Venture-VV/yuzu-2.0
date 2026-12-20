@@ -10,7 +10,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect } from 'vitest';
 import { test } from './steps';
-import { businessDateOf, DEFAULT_STORE_TIMEZONE, minuteOfDay } from '../src/shared/business-date';
+import { businessDateOf, minuteOfDay } from '../src/shared/business-date';
 import type {
   GuestMassageActiveSession,
   GuestMassageAdminView,
@@ -364,10 +364,10 @@ test('对客按摩双 APK 全链路：权限卡绑定、同房共绑、解锁下
     const afterSignOut = (await liveSignOut).body as GuestMassageCatalogLivePayload;
     expect(afterSignOut.view.techs.some((t) => t.id === techNoPhotoId)).toBe(false);
 
-    // 下一班次 10 分钟内预告：给 82 号排 6 分钟后开班、给 91 号排 35 分钟后开班 → 仅 82 号显示为即将上班
+    // 下一班次 10 分钟内预告：给 82 号排 6 分钟后开班、给 91 号排 35 分钟后开班 → 仅 82 号显示为即将上班（使用门店配置时区）
     const nowAt = new Date();
-    const todayIso = businessDateOf(nowAt, DEFAULT_STORE_TIMEZONE, 6);
-    const nowMin = minuteOfDay(nowAt, DEFAULT_STORE_TIMEZONE);
+    const todayIso = businessDateOf(nowAt, ctx.config.timezone, 6);
+    const nowMin = minuteOfDay(nowAt, ctx.config.timezone);
     const soonStart = (nowMin + 6) % 1440;
     const soonEnd = (soonStart + 240) % 1440;
     const farStart = (nowMin + 35) % 1440;
@@ -381,8 +381,8 @@ test('对客按摩双 APK 全链路：权限卡绑定、同房共绑、解锁下
     expect(farShiftRes.status, JSON.stringify(farShiftRes.body)).toBe(200);
     const farShiftId = farShiftRes.body.shifts.find((s: { name: string }) => s.name === '稍后班次').id as number;
 
-    const soonDate = businessDateOf(new Date(nowAt.getTime() + 6 * 60_000), DEFAULT_STORE_TIMEZONE, 6);
-    const farDate = businessDateOf(new Date(nowAt.getTime() + 35 * 60_000), DEFAULT_STORE_TIMEZONE, 6);
+    const soonDate = businessDateOf(new Date(nowAt.getTime() + 6 * 60_000), ctx.config.timezone, 6);
+    const farDate = businessDateOf(new Date(nowAt.getTime() + 35 * 60_000), ctx.config.timezone, 6);
     const planRes = await api(ctx.app, ctx.owner, 'PUT', `/api/technician-admin/schedule?from=${todayIso}&days=7`, {
       cells: [
         { technicianId: techOffId, date: soonDate, shiftId: soonShiftId, rest: false },
@@ -472,8 +472,9 @@ test('对客按摩双 APK 全链路：权限卡绑定、同房共绑、解锁下
     const bookGuest = await enterGuest();
     const ul1 = (await api(ctx.app, termPrimary, 'POST', '/api/room-terminal/guest-massage/unlock', { cardUid: CARD_UID })).body as GuestMassageUnlockView;
     const schedAt = new Date(Date.now() + 100 * 60_000).toISOString();
+    const preBookKey = randomUUID();
     const preBooked = await api(ctx.app, termPrimary, 'POST', '/api/room-terminal/guest-massage/orders', {
-      clientKey: randomUUID(),
+      clientKey: preBookKey,
       mode: 'room',
       unlockToken: ul1.unlockToken,
       cardUid: bookGuest.uid,
@@ -485,6 +486,21 @@ test('对客按摩双 APK 全链路：权限卡绑定、同房共绑、解锁下
     expect(preBooked.status, JSON.stringify(preBooked.body)).toBe(200);
     expect((preBooked.body as GuestMassageOrderView).status).toBe('pending');
     expect((preBooked.body as GuestMassageOrderView).scheduledAt).toBeTruthy();
+
+    // 重点观察：预约单响应丢失并超过 scheduledAt 5 分钟后原样重提仍查回原单，不误报 422 INVALID_SCHEDULED_AT；到期 2027-03-20；来源 PR #889 补修
+    const expiredSchedAt = new Date(Date.now() - 6 * 60_000).toISOString();
+    const retryExpired = await api(ctx.app, termPrimary, 'POST', '/api/room-terminal/guest-massage/orders', {
+      clientKey: preBookKey,
+      mode: 'room',
+      unlockToken: ul1.unlockToken,
+      cardUid: bookGuest.uid,
+      technicianId: techIdleId,
+      itemId: spaItemId,
+      expectedTotal: 88000,
+      scheduledAt: expiredSchedAt,
+    });
+    expect(retryExpired.status, JSON.stringify(retryExpired.body)).toBe(200);
+    expect((retryExpired.body as GuestMassageOrderView).id).toBe((preBooked.body as GuestMassageOrderView).id);
 
     // 即将上班（82 号）在休息按摩下单 → 自动走康美安排队列（pending）而非报未上牌失败
     const ul2 = (await api(ctx.app, termLoungeBed, 'POST', '/api/room-terminal/guest-massage/unlock', { cardUid: CARD_UID })).body as GuestMassageUnlockView;
