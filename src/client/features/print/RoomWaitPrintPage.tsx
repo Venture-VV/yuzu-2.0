@@ -49,6 +49,8 @@ export function RoomWaitPrintPage() {
         (held ? (
           <article data-testid="room-wait-held-slip">
             <TouchillDarkBanner title="排房到号 · 请领位" code="ROOM HELD" />
+            {/* 页眉带实例标记：非正式服打出来要认得出（Codex P1 #4992755617） */}
+            <TouchillBrandHead pill="排房到号" pillVariant="outline" />
             <TouchillHero
               compact
               leftKicker="已自动锁定房间 · HELD ROOM"

@@ -1,5 +1,6 @@
 // 康美部 80mm 票据打印只读接口集成测试（2026-12-20）：
 //   1. GET /api/print/rooms/open：单间与批量跨房开房单，涵盖正常派钟、候排待派、过夜、备注，以及 FT-13 康美权限隐藏消费金额、无权岗位 403；
+//      只留「项目安排」的康美账号打开房单、留夜确认单与看板一样裁（不给项目、技师、备注、出单员）；
 //   2. GET /api/print/rooms/wait/:id：排队等房凭条（含 VIP 2:1 实时排位计算）与空房留房后的排房到号领位单（heldRoom 信息）；
 //   3. GET /api/print/rooms/usage/:id：派对/轰趴房使用单开房单（主账手牌、计费说明、备注）；
 //   4. GET /api/print/rooms/overnight/:spaceId/:visitId：80mm 留夜确认单（未过夜客人返回 404，过夜客人返回完整房号/手牌/项目/日期）。
@@ -151,6 +152,33 @@ describe('康美部 80mm 票据打印接口', () => {
 
     const nightNo = await api(ctx.app, kangmeiToken, 'GET', `/api/print/rooms/overnight/${spaceId.S502}/${g2.visitId}`);
     expect(nightNo.status).toBe(404);
+
+    // 5. 只留「项目安排」、没有「房内项目」（room.session）的康美账号（FT-13，Codex P1 #4992755623）：看板已经按 statusOnlyCard 裁掉，
+    //    打印接口也一样——只给房间、手牌与开房时刻，项目、钟单号、技师、备注、出单员、候排项目与过夜标记都不给
+    const arrangeOnly = await createStaff('km_arrange_print', 'kangmei.staff');
+    await ctx.sql`UPDATE staff SET permission_adjust = ${ctx.sql.json({ add: [], remove: ['room.session'] })} WHERE username = 'km_arrange_print'`;
+    const aBoard = await board(arrangeOnly);
+    expect(aBoard.statusOnly).toBe(true);
+    expect(JSON.stringify(aBoard.rooms.find((r) => r.code === 'S501'))).not.toContain('合成古法SPA');
+    const aOpen = await api<RoomOpenPrintData>(ctx.app, arrangeOnly, 'GET', `/api/print/rooms/open?spaces=${spaceId.S501},${spaceId.S502}`);
+    expect(aOpen.status, JSON.stringify(aOpen.body)).toBe(200);
+    expect(aOpen.body.rooms.map((r) => r.code).sort()).toEqual(['S501', 'S502']);
+    const a501 = aOpen.body.rooms.find((r) => r.code === 'S501')!;
+    const a502 = aOpen.body.rooms.find((r) => r.code === 'S502')!;
+    expect(a501.guests[0]!.tagCode).toBe(g1.tagCode);
+    expect(a502.guests[0]!.tagCode).toBe(g2.tagCode);
+    expect(a501.guests[0]!.sessions).toEqual([]);
+    expect(a502.guests[0]!.pending).toBeNull();
+    expect([a501.guests[0]!.note, a501.guests[0]!.sellerNo, a501.guests[0]!.sellerName, a501.guests[0]!.overnight, a502.guests[0]!.vip]).toEqual(['', '', '', false, false]);
+    expect([a501.totalAmount, a501.sellerText]).toEqual([null, '康美接待台']);
+    const openText = JSON.stringify(aOpen.body);
+    for (const secret of ['合成古法SPA', '合成技师91', '偏轻力道', 'clerk', '"techNo"', '"sessionNo"']) expect(openText, secret).not.toContain(secret);
+
+    const aNight = await api<RoomOvernightPrintData>(ctx.app, arrangeOnly, 'GET', `/api/print/rooms/overnight/${spaceId.S501}/${g1.visitId}`);
+    expect(aNight.status, JSON.stringify(aNight.body)).toBe(200);
+    expect([aNight.body.roomCode, aNight.body.tagCode, aNight.body.itemSummary, aNight.body.sellerText, aNight.body.guestName]).toEqual(['S501', g1.tagCode, '过夜留宿', '康美接待台', null]);
+    const nightText = JSON.stringify(aNight.body);
+    for (const secret of ['合成古法SPA', 'clerk']) expect(nightText, secret).not.toContain(secret);
   });
 
   test('排队等房凭条（含 VIP 2:1 排位）与空房留房后的排房到号领位单', async () => {

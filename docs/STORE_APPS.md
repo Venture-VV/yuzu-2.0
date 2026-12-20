@@ -101,7 +101,7 @@ Electron 外壳「柚子门店」（代码在 `desktop-shell/`，PR #903）。
 - **本机桥与串口读卡**：外壳自己在 `ws://127.0.0.1:17890` 开桥，协议与安卓相同（协议 v1，串口报文按第 7 节）；页面原来连桥的代码不用改。
 - **打印**：带主线的 USB 打印中转（`src/client/public/tools/usb-print-relay.ps1`，[`HARDWARE.md`](HARDWARE.md) 第 11 节，AP11），门店系统按 9101 等端口把单据打到这台电脑的 USB 打印机。页面打印照浏览器原来的做法。
 - **摄像头**：只给门店系统那个地址。
-- **自动更新**：electron-updater 看 `<门店系统>/apps/windows/`（`latest.yml`），后台下好，电脑空闲 10 分钟后静默装、装完重新打开。
+- **自动更新**：只认 https 的门店系统（4.5）。electron-updater 看 `<门店系统>/apps/windows/`（`latest.yml`），后台下好，电脑空闲 10 分钟、页面没有没提交的内容时静默装、装完重新打开。
 - **没有代码签名**（店主 2026-12-20 定先不买证书，AP16）：第一次运行时 SmartScreen 提示「Windows 已保护你的电脑」，点「更多信息」→「仍要运行」；以后的自动更新不再提示。
 
 ### 4.1 窗口与实例核对
@@ -131,13 +131,15 @@ Electron 外壳「柚子门店」（代码在 `desktop-shell/`，PR #903）。
 
 ### 4.5 自动更新
 
+- **只认 https**（PR #903 审查安全 P1）：安装包没签名（AP16），门店系统是 `http://`（门店局域网）时同网段的人能换掉 `latest.yml` 和安装包、让外壳静默装上别人的程序。所以门店系统不是 `https://` 时整个自动更新关掉：不查、不下、不装，退出外壳时也不装，设置页的更新状态写明原因，新版到门店系统下载页（6.3）手动下载安装。更新器发出的每个请求（含跳转、`latest.yml` 里写的安装包地址）只放门店系统同一个 https 源，别的一律拦下。
 - electron-updater 每 30 分钟查一次门店系统 `/apps/windows/latest.yml`（地址跟着设置里的门店系统走），后台下载并核 sha512。
-- 下好以后，设置里开着自动更新、且电脑 10 分钟没人动时静默安装并重开；退出外壳时也会装上。不用人点。
+- 下好以后，设置里开着自动更新、电脑 10 分钟没人动，且每个窗口都确认没有没提交的内容时静默安装并重开；退出外壳时也会装上。不用人点。
+- 装前问门店页面（只读 DOM，照第 5 节的几条）：有打开的窗口、光标在输入框里、留着内容的文本框或多行框、`[data-hold-refresh]` 就先不装，1 分钟后再看；读不到（出错、5 秒没回）也不装。设置窗口开着不装，离线页、拦截页可以装。设置页「立即安装」是人点的，不问。判断在 `desktop-shell/src/core/update-timing.ts`。
 - 外壳只从它连的那套实例更新（第 6 节）；那里不放新包就不会更新，回退门店系统版本不影响已装的外壳。
 
 ### 4.6 打包与验证
 
-- 开发：`npm --prefix desktop-shell ci`，`npm --prefix desktop-shell start`。类型检查：根 `npm run typecheck` 覆盖不依赖 electron 的 `desktop-shell/src/core`，`npm run typecheck:shell` 覆盖整个外壳（要先装外壳依赖，CI 不装）。用例：`tests/desktop-shell.test.ts`、`tests/local-bridge.test.ts`。
+- 开发：`npm --prefix desktop-shell ci`，`npm --prefix desktop-shell start`。类型检查：根 `npm run typecheck` 覆盖不依赖 electron 的 `desktop-shell/src/core`，`npm run typecheck:shell` 覆盖整个外壳（要先装外壳依赖，CI 不装）。用例：`tests/desktop-shell.test.ts`、`tests/desktop-shell-relay.test.ts`、`tests/local-bridge.test.ts`。
 - 正式包（店主 2026-12-20 定在 Windows 上打，AP17）：`npm --prefix desktop-shell run dist`（Mac 上可打，但 exe 与快捷方式是 Electron 默认图标）或在 Windows 上 `npm --prefix desktop-shell run dist:win-host`（写进柚子图标）。产物 `release/yuzu-store-setup-<版本>.exe`、`.blockmap`、`latest.yml` 按第 6 节放进 `app-downloads/windows/`，先放安装包、最后换清单。
 - 要 Windows 实机核对（PR #903 在容器里没测）：安装与 SmartScreen、自动更新的下载与空闲安装、串口读卡（RC300 串口模式）、USB 打印中转与防火墙、摄像头隐私设置、开机自启、全屏。
 
