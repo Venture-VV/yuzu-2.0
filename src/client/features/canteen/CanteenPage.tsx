@@ -21,7 +21,8 @@ import { TerminalsTab } from './TerminalsTab';
 
 type Tab = 'today' | 'roster' | 'menus' | 'records' | 'mailbox' | 'terminals' | 'settings';
 
-export const useOverview = () => useQuery({ queryKey: ['canteen', 'overview'], queryFn: () => api.get<CanteenOverview>('/api/erp/canteen/overview'), refetchInterval: 60_000 });
+export const useOverview = (enabled = true) =>
+  useQuery({ queryKey: ['canteen', 'overview'], queryFn: () => api.get<CanteenOverview>('/api/erp/canteen/overview'), refetchInterval: 60_000, enabled });
 
 export function CanteenPage() {
   return (
@@ -53,12 +54,7 @@ function CanteenTabs({ showAll, showMenu = true, showMailbox = true }: { showAll
   // 应用工作台（8.2.42）的「设置」直接打开设置页签：?tab=settings；也认 ?tab=terminals 等别的页签
   const [search] = useSearchParams();
   const asked = search.get('tab');
-  const overview = useQuery({
-    queryKey: ['canteen', 'overview'],
-    queryFn: () => api.get<CanteenOverview>('/api/erp/canteen/overview'),
-    refetchInterval: 60_000,
-    enabled: showAll,
-  });
+  const overview = useOverview(showAll);
   const unread = overview.data?.feedbackUnread ?? 0;
   const options: { value: Tab; label: string }[] = showAll
     ? [
