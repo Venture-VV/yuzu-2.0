@@ -243,14 +243,14 @@ test('系统更新了：空闲两分钟自动刷新，有没提交的内容时�
 
   // 搜索框里敲了字、还留着：等多久都不刷
   await page.getByLabel('搜索会员').fill('还没提交的字');
-  await page.getByRole('heading', { name: '会员工作台' }).click();
+  await page.getByLabel('搜索会员').blur();
   await page.clock.fastForward('03:00');
   await page.clock.fastForward('00:20');
   expect(await marker()).toBe(1);
 
   // 清空以后、没人碰满两分钟：自己刷新
   await page.getByLabel('搜索会员').fill('');
-  await page.getByRole('heading', { name: '会员工作台' }).click();
+  await page.getByLabel('搜索会员').blur();
   await page.clock.fastForward('03:00');
   await page.clock.fastForward('00:20');
   await expect.poll(marker, { timeout: 15_000 }).toBe(0);
@@ -260,7 +260,7 @@ test('系统更新了：空闲两分钟自动刷新，有没提交的内容时�
   await page.evaluate(() => ((window as unknown as { __beforeReload: number }).__beforeReload = 2));
   await page.clock.fastForward('01:10');
   await expect(banner(page, 'updated')).toBeVisible({ timeout: 15_000 });
-  await page.getByRole('heading', { name: '会员工作台' }).click();
+  await page.getByLabel('搜索会员').blur();
   await page.clock.fastForward('03:00');
   await page.clock.fastForward('00:20');
   expect(await marker()).toBe(2);

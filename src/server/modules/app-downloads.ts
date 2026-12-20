@@ -188,7 +188,7 @@ function androidCard(a: AndroidRelease | null, origin: string | null): string {
     <a class="btn" href="${esc(a.url)}" download>下载安卓安装包</a>
     <dl class="meta">
       <div><dt>版本</dt><dd>${esc(a.versionName)}${a.versionCode !== null ? `（${a.versionCode}）` : ''}</dd></div>
-      <div><dt>大小</dt><dd>${esc(formatSize(a.size))} · ${esc(a.abi)}</dd></div>
+      <div><dt>大小</dt><dd>${esc(formatSize(a.size))} · <span class="nw">${esc(a.abi)}</span></dd></div>
       ${a.sha256 ? `<div class="wide"><dt>SHA-256</dt><dd class="mono">${esc(a.sha256)}</dd></div>` : ''}
     </dl>
   </div>
@@ -310,6 +310,7 @@ export function downloadPage(input: DownloadPageInput): string {
   dt { font-size: 12px; color: var(--ink3); }
   dd { margin: 0; font-variant-numeric: tabular-nums; }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; word-break: break-all; }
+  .nw { white-space: nowrap; }
   .qr-box { margin: 0; text-align: center; flex: none; }
   .qr { width: 148px; height: 148px; display: block; }
   figcaption { font-size: 12px; color: var(--ink3); margin-top: 4px; }
