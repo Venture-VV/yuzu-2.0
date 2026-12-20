@@ -5,15 +5,11 @@ import { PAYMENT_METHOD_LABELS } from '@shared/labels';
 import { formatHkd } from '@shared/cashier-v8230';
 import { api, errorMessage } from '../../lib/api';
 import { useSession } from '../../lib/session';
-import { PrintedAt, PrintFrame, Row, Rule, SignLine, SlipHeader, stamp, yuan } from './PrintFrame';
+import { PrintedAt, PrintFrame, Row, stamp, yuan } from './PrintFrame';
+import { TouchillBrandHead, TouchillCallout, TouchillMetaList, TouchillSectionTitle, TouchillSignRow, TouchillStripeBanner } from './TouchillSlip';
 
-// 80mm 交班表：备用金、各收款方式、应有现金、实点现金与长短款、反结账提醒、交接签字。
-// 当班中的班次打出来是「预览」，没有实点现金与长短款。
+// 80mm 交班表（汤崎极简高定风）：顶部钱箱实点核对摘要卡 + 分节细线对账 + 并排双签省纸。
 
-/**
- * 资金轨 R1.2 起，反结账退给客人的现金扣减反结账人当班的应有现金，汇总里多了退款（refunds、cash.refund）；
- * 之前的版本与升级前交班的快照没有这两项，照旧只列反结账提醒。
- */
 type Summary = ShiftSummary & {
   refunds?: { count: number; total: number; byMethod: { method: string; amount: number }[] };
   cash: ShiftSummary['cash'] & { refund?: number };
@@ -41,8 +37,10 @@ function ShiftSlip({ s }: { s: ShiftRecord }) {
   if (s.blind) {
     return (
       <div data-testid="print-shift-blind">
-        <SlipHeader title="交班表（预览）" />
-        <p className="text-center font-bold">店里开了交班盲点：先在交班页提交实点，再打印交班表</p>
+        <TouchillBrandHead pill="交班表（预览）" pillVariant="outline" />
+        <TouchillCallout title="交班盲点已开启">
+          <p className="font-bold">店里开了交班盲点：先在交班页提交实点，再打印交班表</p>
+        </TouchillCallout>
       </div>
     );
   }
@@ -52,42 +50,108 @@ function ShiftSlip({ s }: { s: ShiftRecord }) {
 function ShiftSlipBody({ s, tz }: { s: ShiftRecord; tz: string }) {
   const sum = s.summary as Summary;
   const closed = s.status === 'closed';
+  const expectedCash = s.expectedCash ?? sum.cash.expected;
   const diff = closed && s.countedCash !== null && s.expectedCash !== null ? s.countedCash - s.expectedCash : null;
+
   return (
     <div data-testid="print-shift">
-      <SlipHeader title={closed ? '交班表' : '交班表（预览）'} />
-      {!closed && <p className="mb-1 text-center font-bold">当班中，尚未交班</p>}
-      <Row left="班次" right={s.shiftNo} />
-      {s.drawerName ? (
-        <>
-          <Row left="钱箱" right={s.drawerName} />
-          <p className="text-[11px]" data-testid="print-shift-members">
-            当班：{s.members.map((m) => `${m.staffName} ${stamp(m.joinedAt, tz).slice(-5)}${m.leftAt ? `–${stamp(m.leftAt, tz).slice(-5)}` : ' 起'}`).join('、')}
-          </p>
-        </>
-      ) : (
-        <Row left="交班人" right={s.staffName} />
+      {!closed && <TouchillStripeBanner left="当班中，尚未交班（预览）" right="PREVIEW" />}
+      <TouchillBrandHead pill={closed ? '交班表' : '交班表（预览）'} pillVariant={closed ? 'dark' : 'outline'} />
+
+      {closed && s.countedCash !== null && (
+        <div className="mb-2 border-b border-black pb-2">
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <p className="text-[10px] font-bold tracking-[0.08em]">应有现金</p>
+              <p className="num text-[17px] font-extrabold">{yuan(expectedCash)}</p>
+            </div>
+            <div className="text-right">
+              <p className="text-[10px] font-bold tracking-[0.08em]">实点现金</p>
+              <p className="num text-[17px] font-extrabold">{yuan(s.countedCash)}</p>
+            </div>
+          </div>
+          <div className="mt-1.5 flex items-center justify-between border-t border-dotted border-black pt-1 text-[12px] font-extrabold">
+            <span>钱箱核对结论</span>
+            <span className="num">{diff === 0 ? '账实相符' : diff! > 0 ? `长款 +${yuan(diff!)}` : `短款 −${yuan(-diff!)}`}</span>
+          </div>
+        </div>
       )}
-      <Row left="营业日" right={s.businessDate} />
-      <Row left="开班" right={stamp(s.startedAt, tz)} />
-      <Row left="交班" right={s.endedAt ? stamp(s.endedAt, tz) : '—'} />
-      <Rule />
-      <Row left="备用金" right={yuan(s.openingCash)} strong />
-      <p className="mt-1.5 font-bold">前台结账 {sum.checkouts.count} 张</p>
-      {sum.checkoutByMethod.length === 0 && <p>无</p>}
-      {sum.checkoutByMethod.map((m) => (
-        <Row key={m.method} left={`${methodLabel(m.method)} · ${m.count} 笔`} right={yuan(m.amount)} />
-      ))}
-      <Row left="结账合计" right={yuan(sum.checkouts.total)} strong />
-      {sum.coupons.length > 0 && <p className="text-[11px]">团购：{sum.coupons.map((c) => `${COUPON_PLATFORM_LABELS[c.platform]} ${c.count} 张 ${yuan(c.amount)}`).join('、')}</p>}
-      <p className="mt-1.5 font-bold">会员充值 {sum.recharges.count} 笔</p>
-      {sum.recharges.byMethod.length === 0 && <p>无</p>}
-      {sum.recharges.byMethod.map((m) => (
-        <Row key={m.method} left={`${PAYMENT_METHOD_LABELS[m.method] ?? m.method} · ${m.count} 笔`} right={yuan(m.amount)} />
-      ))}
-      <Row left="充值实收" right={yuan(sum.recharges.paid)} strong />
-      <Row left="赠送赠金（不是收款）" right={yuan(sum.recharges.bonus)} />
-      {/* 押金：客房押金与会员卡押金（8.1.15）各一段 */}
+
+      <TouchillMetaList
+        rows={[
+          {
+            left: (
+              <>
+                班次 <b className="font-mono">{s.shiftNo}</b>
+              </>
+            ),
+            right: (
+              <>
+                营业日 <b className="num">{s.businessDate}</b>
+              </>
+            ),
+          },
+          s.drawerName
+            ? {
+                left: (
+                  <>
+                    钱箱 <b>{s.drawerName}</b>
+                  </>
+                ),
+              }
+            : {
+                left: (
+                  <>
+                    交班人 <b>{s.staffName}</b>
+                  </>
+                ),
+              },
+          {
+            left: (
+              <>
+                开班 <b className="num">{stamp(s.startedAt, tz)}</b>
+              </>
+            ),
+          },
+          {
+            left: (
+              <>
+                交班 <b className="num">{s.endedAt ? stamp(s.endedAt, tz) : '—'}</b>
+              </>
+            ),
+          },
+        ]}
+      />
+      {s.drawerName && (
+        <p className="border-b border-dotted border-black py-1 text-[10.5px]" data-testid="print-shift-members">
+          当班：{s.members.map((m) => `${m.staffName} ${stamp(m.joinedAt, tz).slice(-5)}${m.leftAt ? `–${stamp(m.leftAt, tz).slice(-5)}` : ' 起'}`).join('、')}
+        </p>
+      )}
+
+      <div className="mt-2">
+        <Row left="备用金" right={yuan(s.openingCash)} strong />
+      </div>
+
+      <TouchillSectionTitle left={`前台结账 ${sum.checkouts.count} 张`} right={yuan(sum.checkouts.total)} />
+      {sum.checkoutByMethod.length === 0 && <p className="text-[11px]">无</p>}
+      <div className="space-y-0.5 text-[11px]">
+        {sum.checkoutByMethod.map((m) => (
+          <Row key={m.method} left={`${methodLabel(m.method)} · ${m.count} 笔`} right={yuan(m.amount)} />
+        ))}
+        <Row left="结账合计" right={yuan(sum.checkouts.total)} strong />
+      </div>
+      {sum.coupons.length > 0 && <p className="mt-0.5 text-[10.5px]">团购：{sum.coupons.map((c) => `${COUPON_PLATFORM_LABELS[c.platform]} ${c.count} 张 ${yuan(c.amount)}`).join('、')}</p>}
+
+      <TouchillSectionTitle left={`会员充值 ${sum.recharges.count} 笔`} right={yuan(sum.recharges.paid)} />
+      {sum.recharges.byMethod.length === 0 && <p className="text-[11px]">无</p>}
+      <div className="space-y-0.5 text-[11px]">
+        {sum.recharges.byMethod.map((m) => (
+          <Row key={m.method} left={`${PAYMENT_METHOD_LABELS[m.method] ?? m.method} · ${m.count} 笔`} right={yuan(m.amount)} />
+        ))}
+        <Row left="充值实收" right={yuan(sum.recharges.paid)} strong />
+        <Row left="赠送赠金（不是收款）" right={yuan(sum.recharges.bonus)} />
+      </div>
+
       {(
         [
           ['print-shift-deposits', '客房、手牌押金（不算营业额）', sum.deposits],
@@ -97,78 +161,92 @@ function ShiftSlipBody({ s, tz }: { s: ShiftRecord; tz: string }) {
         ([testId, title, d]) =>
           d && (
             <div key={testId} data-testid={testId}>
-              <p className="mt-1.5 font-bold">{title}</p>
-              {d.received.map((m) => (
-                <Row key={`r-${m.method}`} left={`收 ${PAYMENT_METHOD_LABELS[m.method] ?? m.method} · ${m.count} 笔`} right={yuan(m.amount)} />
-              ))}
-              {d.refunded.map((m) => (
-                <Row key={`f-${m.method}`} left={`退 ${PAYMENT_METHOD_LABELS[m.method] ?? m.method} · ${m.count} 笔`} right={yuan(m.amount)} />
-              ))}
+              <TouchillSectionTitle left={title} />
+              <div className="space-y-0.5 text-[11px]">
+                {d.received.map((m) => (
+                  <Row key={`r-${m.method}`} left={`收 ${PAYMENT_METHOD_LABELS[m.method] ?? m.method} · ${m.count} 笔`} right={yuan(m.amount)} />
+                ))}
+                {d.refunded.map((m) => (
+                  <Row key={`f-${m.method}`} left={`退 ${PAYMENT_METHOD_LABELS[m.method] ?? m.method} · ${m.count} 笔`} right={yuan(m.amount)} />
+                ))}
+              </div>
             </div>
           ),
       )}
+
       {sum.countCards && (
         <div data-testid="print-shift-count-cards">
-          <p className="mt-1.5 font-bold">次卡（收款，不算营业额）</p>
-          {sum.countCards.sales.byMethod.map((m) => (
-            <Row key={`s-${m.method}`} left={`卖 ${PAYMENT_METHOD_LABELS[m.method] ?? m.method} · ${m.count} 笔`} right={yuan(m.amount)} />
-          ))}
-          {sum.countCards.refunds.byMethod.map((m) => (
-            <Row key={`r-${m.method}`} left={`退 ${PAYMENT_METHOD_LABELS[m.method] ?? m.method} · ${m.count} 笔`} right={yuan(m.amount)} />
-          ))}
+          <TouchillSectionTitle left="次卡（收款，不算营业额）" />
+          <div className="space-y-0.5 text-[11px]">
+            {sum.countCards.sales.byMethod.map((m) => (
+              <Row key={`s-${m.method}`} left={`卖 ${PAYMENT_METHOD_LABELS[m.method] ?? m.method} · ${m.count} 笔`} right={yuan(m.amount)} />
+            ))}
+            {sum.countCards.refunds.byMethod.map((m) => (
+              <Row key={`r-${m.method}`} left={`退 ${PAYMENT_METHOD_LABELS[m.method] ?? m.method} · ${m.count} 笔`} right={yuan(m.amount)} />
+            ))}
+          </div>
         </div>
       )}
-      <p className="text-[11px]">
+
+      <p className="mt-1.5 text-[10.5px]">
         会员工作台储值消费 {sum.walletConsumes.count} 笔 {yuan(sum.walletConsumes.total)}（不是现金）
       </p>
+
       {sum.byOperator && sum.byOperator.length > 0 && (
         <div data-testid="print-shift-operators">
-          <p className="mt-1.5 font-bold">各人经办（结账 / 充值）</p>
-          {sum.byOperator.map((o) => (
-            <Row key={o.staffId} left={`${o.staffName} · ${o.checkouts.count} 张 / ${o.recharges.count} 笔`} right={yuan(o.checkouts.total + o.recharges.paid)} />
-          ))}
+          <TouchillSectionTitle left="各人经办（结账 / 充值）" />
+          <div className="space-y-0.5 text-[11px]">
+            {sum.byOperator.map((o) => (
+              <Row key={o.staffId} left={`${o.staffName} · ${o.checkouts.count} 张 / ${o.recharges.count} 笔`} right={yuan(o.checkouts.total + o.recharges.paid)} />
+            ))}
+          </div>
         </div>
       )}
-      <Rule />
-      <p className="font-bold">现金</p>
-      <Row left="备用金" right={yuan(sum.cash.opening)} />
-      <Row left="+ 结账现金" right={yuan(sum.cash.checkout)} />
-      <Row left="+ 充值现金" right={yuan(sum.cash.recharge)} />
-      {!!sum.cash.refund && <Row left="− 反结账退现金" right={yuan(sum.cash.refund)} />}
-      {!!sum.cash.deposit && <Row left={sum.cash.deposit > 0 ? '+ 押金现金（收 − 退）' : '− 押金现金（退 − 收）'} right={yuan(Math.abs(sum.cash.deposit))} />}
-      {!!sum.cash.refundSlip && <Row left="− 退款单退现金" right={yuan(sum.cash.refundSlip)} />}
-      {!!sum.cash.memberRefund && <Row left="− 储值退回的现金" right={yuan(sum.cash.memberRefund)} />}
-      {!!sum.cash.scanRefund && <Row left="− 扫码线下退的现金" right={yuan(sum.cash.scanRefund)} />}
-      {!!sum.cash.countCard && <Row left={sum.cash.countCard > 0 ? '+ 次卡现金（卖 − 退）' : '− 次卡现金（退 − 卖）'} right={yuan(Math.abs(sum.cash.countCard))} />}
-      {!!sum.cash.cardDeposit && <Row left={sum.cash.cardDeposit > 0 ? '+ 会员卡押金现金（收 − 退）' : '− 会员卡押金现金（退 − 收）'} right={yuan(Math.abs(sum.cash.cardDeposit))} />}
-      {!!sum.cash.hkd && <Row left="− 收港元折的人民币（港元另点）" right={yuan(sum.cash.hkd)} />}
-      <Row left="= 应有现金" right={yuan(s.expectedCash ?? sum.cash.expected)} strong />
-      {closed && s.countedCash !== null && (
-        <>
-          <Row left="实点现金" right={yuan(s.countedCash)} strong />
-          <div data-testid="print-shift-diff">
-            <Row left={diff === 0 ? '长短款' : diff! > 0 ? '长款' : '短款'} right={diff === 0 ? '无' : yuan(Math.abs(diff!))} big />
-          </div>
-          {s.expectedHkd !== null && (
-            <div data-testid="print-shift-hkd">
-              <Row left={`港元应有（${sum.hkd?.count ?? 0} 笔）`} right={formatHkd(s.expectedHkd)} />
-              <Row left="港元实点" right={formatHkd(s.countedHkd ?? 0)} strong />
-              {(s.countedHkd ?? 0) !== s.expectedHkd && <Row left={(s.countedHkd ?? 0) > s.expectedHkd ? '港元长款' : '港元短款'} right={formatHkd(Math.abs((s.countedHkd ?? 0) - s.expectedHkd))} />}
-            </div>
+
+      <div className="mt-2 border-t-[1.5px] border-black pt-1.5">
+        <TouchillSectionTitle left="现金明细核对" />
+        <div className="space-y-0.5 text-[11px]">
+          <Row left="备用金" right={yuan(sum.cash.opening)} />
+          <Row left="+ 结账现金" right={yuan(sum.cash.checkout)} />
+          <Row left="+ 充值现金" right={yuan(sum.cash.recharge)} />
+          {!!sum.cash.refund && <Row left="− 反结账退现金" right={yuan(sum.cash.refund)} />}
+          {!!sum.cash.deposit && <Row left={sum.cash.deposit > 0 ? '+ 押金现金（收 − 退）' : '− 押金现金（退 − 收）'} right={yuan(Math.abs(sum.cash.deposit))} />}
+          {!!sum.cash.refundSlip && <Row left="− 退款单退现金" right={yuan(sum.cash.refundSlip)} />}
+          {!!sum.cash.memberRefund && <Row left="− 储值退回的现金" right={yuan(sum.cash.memberRefund)} />}
+          {!!sum.cash.scanRefund && <Row left="− 扫码线下退的现金" right={yuan(sum.cash.scanRefund)} />}
+          {!!sum.cash.countCard && <Row left={sum.cash.countCard > 0 ? '+ 次卡现金（卖 − 退）' : '− 次卡现金（退 − 卖）'} right={yuan(Math.abs(sum.cash.countCard))} />}
+          {!!sum.cash.cardDeposit && <Row left={sum.cash.cardDeposit > 0 ? '+ 会员卡押金现金（收 − 退）' : '− 会员卡押金现金（退 − 收）'} right={yuan(Math.abs(sum.cash.cardDeposit))} />}
+          {!!sum.cash.hkd && <Row left="− 收港元折的人民币（港元另点）" right={yuan(sum.cash.hkd)} />}
+        </div>
+        <div className="mt-1 space-y-0.5 border-t border-black pt-1">
+          <Row left="= 应有现金" right={yuan(expectedCash)} strong />
+          {closed && s.countedCash !== null && (
+            <>
+              <Row left="实点现金" right={yuan(s.countedCash)} strong />
+              <div data-testid="print-shift-diff">
+                <Row left={diff === 0 ? '长短款' : diff! > 0 ? '长款' : '短款'} right={diff === 0 ? '无' : yuan(Math.abs(diff!))} big />
+              </div>
+              {s.expectedHkd !== null && (
+                <div className="mt-1 border-t border-dotted border-black pt-1 text-[11px]" data-testid="print-shift-hkd">
+                  <Row left={`港元应有（${sum.hkd?.count ?? 0} 笔）`} right={formatHkd(s.expectedHkd)} />
+                  <Row left="港元实点" right={formatHkd(s.countedHkd ?? 0)} strong />
+                  {(s.countedHkd ?? 0) !== s.expectedHkd && (
+                    <Row left={(s.countedHkd ?? 0) > s.expectedHkd ? '港元长款' : '港元短款'} right={formatHkd(Math.abs((s.countedHkd ?? 0) - s.expectedHkd))} />
+                  )}
+                </div>
+              )}
+              {(s.expectedCash ?? 0) < 0 && (
+                <p className="mt-1 text-[10.5px]" data-testid="print-shift-cross-drawer">
+                  应有现金为负：反结账退的现金比本班收的多 {yuan(-(s.expectedCash ?? 0))}，这部分从别的钱箱或保险柜拿出，记成长款，与出钱那个钱箱的短款相抵。
+                </p>
+              )}
+            </>
           )}
-          {(s.expectedCash ?? 0) < 0 && (
-            <p className="text-[11px]" data-testid="print-shift-cross-drawer">
-              应有现金为负：反结账退的现金比本班收的多 {yuan(-(s.expectedCash ?? 0))}，这部分从别的钱箱或保险柜拿出，记成长款，与出钱那个钱箱的短款相抵。
-            </p>
-          )}
-        </>
-      )}
+        </div>
+      </div>
+
       {sum.voids.length > 0 && (
-        <>
-          <Rule />
-          <p className="font-bold">
-            本班次反结账 {sum.voids.length} 张{sum.refunds ? ` · 退款 ${yuan(sum.refunds.total)}` : '（提醒）'}
-          </p>
+        <TouchillCallout title={`本班次反结账 ${sum.voids.length} 张${sum.refunds ? ` · 退款 ${yuan(sum.refunds.total)}` : '（提醒）'}`}>
           {sum.voids.map((v) => (
             <p key={v.checkoutNo} className="break-all">
               {v.checkoutNo} {yuan(v.amount)} · {v.reason}
@@ -176,52 +254,57 @@ function ShiftSlipBody({ s, tz }: { s: ShiftRecord; tz: string }) {
             </p>
           ))}
           {sum.refunds ? (
-            <p className="text-[11px]" data-testid="print-shift-refunds">
+            <p className="mt-1 text-[10.5px]" data-testid="print-shift-refunds">
               退款按原收款方式：{sum.refunds.byMethod.map((m) => `${methodLabel(m.method)} ${yuan(m.amount)}`).join('、')}
               。现金从本班钱箱退，已从应有现金里扣掉；扫码、银行卡、团购在商户后台原路退回。原单是别人收的款时仍算在原收款人的班次，同一钱箱合并核对时相抵；反结账时选了别人的钱箱的，退款记在那个班次。
             </p>
           ) : (
-            <p className="text-[11px]">原单收过的现金不计入应有现金，请核对是否已退还或已重新收取。</p>
+            <p className="mt-1 text-[10.5px]">原单收过的现金不计入应有现金，请核对是否已退还或已重新收取。</p>
           )}
-        </>
+        </TouchillCallout>
       )}
+
       {sum.refundSlips && (
         <div data-testid="print-shift-refund-slips">
-          <Rule />
-          <p className="font-bold">
-            退款单 {sum.refundSlips.count} 张 · {yuan(sum.refundSlips.total)}
-          </p>
-          {sum.refundSlips.list.map((r) => (
-            <p key={r.refundNo} className="break-all">
-              {r.refundNo}（原单 {r.checkoutNo}）{yuan(r.amount)} · {r.reason}
-              {r.operatorName ? ` · ${r.operatorName}从本班钱箱退` : ''}
-              {r.refs
-                .filter((x) => x.method !== 'cash')
-                .map((x) => ` · ${PAYMENT_METHOD_LABELS[x.method] ?? x.method} ${x.ref}`)
-                .join('')}
-            </p>
-          ))}
-          <p className="text-[11px]">现金从本班钱箱退，已从应有现金里扣掉；扫码、银行卡在商户后台原路退回。</p>
+          <TouchillCallout title={`退款单 ${sum.refundSlips.count} 张 · ${yuan(sum.refundSlips.total)}`}>
+            {sum.refundSlips.list.map((r) => (
+              <p key={r.refundNo} className="break-all">
+                {r.refundNo}（原单 {r.checkoutNo}）{yuan(r.amount)} · {r.reason}
+                {r.operatorName ? ` · ${r.operatorName}从本班钱箱退` : ''}
+                {r.refs
+                  .filter((x) => x.method !== 'cash')
+                  .map((x) => ` · ${PAYMENT_METHOD_LABELS[x.method] ?? x.method} ${x.ref}`)
+                  .join('')}
+              </p>
+            ))}
+            <p className="mt-0.5 text-[10.5px]">现金从本班钱箱退，已从应有现金里扣掉；扫码、银行卡在商户后台原路退回。</p>
+          </TouchillCallout>
         </div>
       )}
+
       {sum.memberRefunds && (
         <div data-testid="print-shift-member-refunds">
-          <Rule />
-          <p className="font-bold">
-            储值退回 {sum.memberRefunds.count} 张 · {yuan(sum.memberRefunds.total)}
-          </p>
-          {sum.memberRefunds.list.map((r) => (
-            <p key={r.refundNo} className="break-all">
-              {r.refundNo} {r.memberName} {yuan(r.amount)} · {r.reason}
-              {r.operatorName ? ` · ${r.operatorName}从本班钱箱退` : ''}
-            </p>
-          ))}
+          <TouchillCallout title={`储值退回 ${sum.memberRefunds.count} 张 · ${yuan(sum.memberRefunds.total)}`}>
+            {sum.memberRefunds.list.map((r) => (
+              <p key={r.refundNo} className="break-all">
+                {r.refundNo} {r.memberName} {yuan(r.amount)} · {r.reason}
+                {r.operatorName ? ` · ${r.operatorName}从本班钱箱退` : ''}
+              </p>
+            ))}
+          </TouchillCallout>
         </div>
       )}
-      {s.note && <p className="mt-1 break-all">备注：{s.note}</p>}
-      <Rule />
-      <SignLine label="交班人签字" />
-      <SignLine label="接班人签字" name={s.handedToName} />
+
+      {s.note && (
+        <TouchillCallout title="交班备注 · NOTE">
+          <p className="break-all">{s.note}</p>
+        </TouchillCallout>
+      )}
+
+      <div className="mt-2 grid grid-cols-2 gap-3 border-t border-black pt-1">
+        <TouchillSignRow label="交班人签字" />
+        <TouchillSignRow label="接班人签字" name={s.handedToName} />
+      </div>
       <PrintedAt />
     </div>
   );

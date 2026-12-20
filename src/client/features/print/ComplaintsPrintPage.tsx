@@ -5,9 +5,10 @@ import { api, errorMessage } from '../../lib/api';
 import { useSession } from '../../lib/session';
 import { filterRows, narrowText } from '../frontline/complaintDeskModel';
 import { PrintedAt, PrintFrame, stamp } from './PrintFrame';
+import { TouchillA4Head, TouchillChip } from './TouchillSlip';
 
-// 客诉台账（8.2.3，docs/V8223_FRONTDESK.md 第 3 条）的 A4 打印页：与台账页同一个接口、同样的筛选（营业日、状态；门店按当前门店或「合并看」）。
-// 前台体验 10（店主 2026-12-15）：地址带 tag（标签）、q（台账输入框里搜的字）时只打筛出来的，和台账上列着的一样；不带照旧打全部标签。
+// 客诉台账（A4 汤崎极简高定风）：双线页眉、筛选摘要、左竖线客诉原话块与闭环微标。
+const EXACT = '[print-color-adjust:exact] [-webkit-print-color-adjust:exact]';
 
 export function ComplaintsPrintPage() {
   const { from = '', to = '', status: raw = 'all' } = useParams();
@@ -28,26 +29,47 @@ export function ComplaintsPrintPage() {
     <PrintFrame title={`客诉台账 ${from} 至 ${to}`} ready={!!q.data} error={q.error ? errorMessage(q.error) : null} paper="a4">
       {q.data && (
         <div data-testid="print-complaints" className="text-[12px]">
-          <h1 className="text-center text-[16px] font-bold">客诉台账</h1>
-          <p className="mt-1 text-center">
-            营业日 {from} 至 {to} · {COMPLAINT_STATUS_LABELS[status]}
-            {narrow ? ` · ${narrow}` : ''} · 共 {rows.length} 条{q.data.truncated ? '（只列了最近 500 条）' : ''}
-          </p>
-          <ol className="mt-3 border-t border-black">
+          <TouchillA4Head
+            title="客诉台账"
+            pill="客诉台账"
+            subtitle={
+              <>
+                营业日 {from} 至 {to} · {COMPLAINT_STATUS_LABELS[status]}
+                {narrow ? ` · ${narrow}` : ''} · 共 {rows.length} 条{q.data.truncated ? '（只列了最近 500 条）' : ''}
+              </>
+            }
+            rightMeta={<span className="num font-semibold">共 {rows.length} 条</span>}
+          />
+
+          <ol className="divide-y divide-black border-y-[1.5px] border-black">
             {rows.map((r, i) => (
-              <li key={r.remarkId} className="break-inside-avoid border-b border-black py-1.5">
-                <p className="font-bold">
-                  {i + 1}. {r.businessDate} · {r.storeName} · 手牌 {r.tagCode} · {r.guest} · 【{r.tag}】{r.removed ? '（已撤下）' : ''}
-                </p>
-                <p className="break-words">{r.note}</p>
-                <p>
+              <li key={r.remarkId} className="break-inside-avoid py-2.5">
+                <div className="flex flex-wrap items-center gap-1.5 font-bold">
+                  <span className={`inline-flex h-5 min-w-5 items-center justify-center rounded-[4px] bg-black px-1 font-mono text-[10.5px] text-white ${EXACT}`}>
+                    {String(i + 1).padStart(2, '0')}
+                  </span>
+                  <span className="num">{r.businessDate}</span>
+                  <span>
+                    · {r.storeName} · 手牌 {r.tagCode} · {r.guest} ·
+                  </span>
+                  <TouchillChip variant="outline">【{r.tag}】</TouchillChip>
+                  {r.removed && <TouchillChip variant="outline">已撤下</TouchillChip>}
+                  <span className="ml-auto">
+                    <TouchillChip variant={r.resolved ? 'outline' : 'dark'} className="mr-0">
+                      {r.resolved ? '已处理' : '没处理'}
+                    </TouchillChip>
+                  </span>
+                </div>
+                <div className="my-1.5 border-l-[3px] border-black py-0.5 pl-2.5 break-words">{r.note}</div>
+                <p className="text-[11px] text-black/75">
                   记录 {r.createdByName} {stamp(r.createdAt, session.timezone)}
                   {r.resolved ? ` · 已处理：${r.resolved.byName} ${stamp(r.resolved.at, session.timezone)}，${r.resolved.note}` : ' · 没处理'}
                 </p>
               </li>
             ))}
           </ol>
-          {rows.length === 0 && <p className="mt-3 text-center">{narrow ? `这段时间没有对上${narrow}的记录` : '这段时间没有客诉类备注'}</p>}
+
+          {rows.length === 0 && <p className="mt-4 text-center text-black/70">{narrow ? `这段时间没有对上${narrow}的记录` : '这段时间没有客诉类备注'}</p>}
           <PrintedAt />
         </div>
       )}

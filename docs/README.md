@@ -186,6 +186,7 @@
 - [`ROOMS.md`](ROOMS.md)：S7 客房（v0.7.4）
 - [`ROOM_BILLING_1215.md`](ROOM_BILLING_1215.md)：房间开房计费与后台归一（店主 2026-12-15）
 - [`ROOM_CENTER_V8115.md`](ROOM_CENTER_V8115.md)：8.1.15 / 8.1.16 · 房态中心（《浴族系统需求汇总》房态中心 1–4）
+- [`ROOM_CONFIG_1218.md`](ROOM_CONFIG_1218.md)：房间配置只在价格表一处：前台看「开法」，不再看业态（店主 2026-12-18）
 - [`ROOM_FL_V8357.md`](ROOM_FL_V8357.md)：8.3.57 一线几条按需求方（店主 2026-12-04 FL2–FL6）
 - [`ROOM_PRICE_TABLE.md`](ROOM_PRICE_TABLE.md)：房间价格表：后台一张表、照店里的表导入、前台跟着改（店主 2026-12-16）
 - [`ROOM_TERMINAL.md`](ROOM_TERMINAL.md)：包房技师终端（第 1 批）
@@ -194,6 +195,7 @@
 - [`SPACES.md`](SPACES.md)：空间台账（RQ-004 第一段，v0.7.14）
 - [`STAFF_MP.md`](STAFF_MP.md)：员工小程序 · 汤崎 WCP（店主 2026-11-27 立项）
 - [`STOCK_CYCLES.md`](STOCK_CYCLES.md)：台面日耗品、称重与盘点 / 对账提醒（v0.7.13，Batch 4 收尾）
+- [`STORE_APPS.md`](STORE_APPS.md)：门店应用：PWA、安卓「柚子门店」、Windows 外壳
 - [`STUDIO_DEVICE.md`](STUDIO_DEVICE.md)：工作台：11 寸目标设备、文字入口、后台菜单同步（8.4.x）
 - [`STUDIO_FREE_EDIT.md`](STUDIO_FREE_EDIT.md)：工作台元素自由编辑（8.4.x）
 - [`STUDIO_IMAGES.md`](STUDIO_IMAGES.md)：工作台：导入图片嵌进版面、英文页面不留中文（8.4.x）

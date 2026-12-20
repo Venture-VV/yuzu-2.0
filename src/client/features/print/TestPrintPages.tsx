@@ -6,7 +6,8 @@ import { TouchillLabel } from './TouchillLabel';
 import { INSTANCE_LABELS } from '@shared/instance';
 import { labelPaperText, labelTextScale } from '@shared/label-paper';
 import { useSession } from '../../lib/session';
-import { LabelBox, PrintedAt, PrintFrame, Row, Rule, SlipHeader, stamp } from './PrintFrame';
+import { LabelBox, PrintedAt, PrintFrame, Row, Rule, stamp } from './PrintFrame';
+import { TouchillBrandHead } from './TouchillSlip';
 import { useLocalPrint } from './localPrint';
 
 export function TestReceiptPrintPage() {
@@ -14,7 +15,7 @@ export function TestReceiptPrintPage() {
   return (
     <PrintFrame title="测试小票" ready error={null}>
       <div data-testid="print-test-receipt">
-        <SlipHeader title="打印测试" />
+        <TouchillBrandHead pill="打印测试" />
         <Rule />
         <Row left="门店" right={session.storeName} />
         <Row left="实例" right={INSTANCE_LABELS[session.instance] ?? INSTANCE_LABELS.unset} />
