@@ -1,54 +1,49 @@
-// 对客按摩双 APK（包房按摩 / 休息按摩，店主 2026-12-19，方式 C）：
+// 对客按摩双 APK（包房按摩 / 休息按摩，店主 2026-12-19 方式 C + 2026-12-20 实时钟房同步与二次确认加钟）：
 //   · 独立路由组 /api/room-terminal/guest-massage/*（复用包房终端设备 Cookie 作用域 /api/room-terminal，与现有座位屏 /api/room-terminal/seat 互不干扰）；
-//   · 同房间多 APK 共存：支持包房按摩（com.yuzu.roommassage）与休息按摩（com.yuzu.loungemassage）在同台客房电视上共享同一间房的终端绑定（yuzu_gm_space Cookie），
-//     互不踢下线，后台解绑该房后两包同时失效；且支持绑定「客房」业态；
-//   · 项目目录实时读取系统按摩项目分类（item_room_groups）与时长（service_items.duration_minutes），不写死清单；
+//   · 同房间多 APK 共存：支持包房按摩（com.yuzu.roommassage）与休息按摩（com.yuzu.loungemassage）共享同一间房的终端绑定（yuzu_gm_space Cookie）；
+//   · 实时钟房同步：GET /api/room-terminal/guest-massage/live 长轮询，≤ 0.5 秒自动推送全量在岗/上钟中/即将上班（≤ 10 分钟）挂牌技师、下班移除与改价；
 //   · 下单前强制由员工刷固定权限卡（massage_unlock_cards）解锁，签发一次性短时凭证（guest_massage_unlocks）；
-//   · 方式 C 履约：
-//       - 休息按摩（mode = 'lounge'）：直连挂账派钟（复用 postChargesTx + seat_orders），同时记 guest_massage_orders 并 0.5 秒唤醒康美；
-//       - 包房按摩（mode = 'room'）：暂不扣账，记 guest_massage_orders（status = 'pending'）并 0.5 秒实时推送至康美「项目安排」一键带入排房出单；
-//   · 加锁顺序（docs/LOCKING.md「对客按摩 APK」）：
-//       - 权限卡绑卡：lockCardBindings → 员工 FOR SHARE → 查手牌/技师工牌/旧权限卡/解锁卡互斥 → 插入；
-//       - 休息按摩下单：runIdempotent(bill_post) → 来访 → 账单 → 技师队列 → guest_massage_unlocks(FOR UPDATE) → 挂账派钟 → 插 seat_orders & guest_massage_orders；
-//       - 包房按摩下单：来访(FOR SHARE) → guest_massage_unlocks(FOR UPDATE) → 插 guest_massage_orders；
-//       - 康美知晓/已排房/取消：guest_massage_orders(FOR UPDATE) → 更新状态。
+//   · 方式 C + 预约与加钟：
+//       - 首次下单仅整项下单（quantity = 1）；支持正在上钟与即将上班（≤ 10 分钟）技师提前下单预约（可选 scheduledAt）；
+//       - 休息按摩直连床位空闲/排下一钟挂账派钟（postChargesTx + seat_orders），远期预约或即将上班技师 0.5 秒推送康美「项目安排」；
+//       - 包房按摩暂不扣账，0.5 秒实时推送至康美「项目安排」一键带入排房出单；
+//       - 二次确认加钟（POST /api/room-terminal/guest-massage/extend）：必须再次由服务员刷权限卡解锁 + 客人刷手牌，严格按后台 singleClockMaxMinutes（默认 70 分钟）
+//         与 clock_kind 区分加单钟/加双钟动态算价，实时挂账顺延钟单时长，并 0.5 秒双向推送康美与全店对客屏。
 
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { defaultTier } from '@shared/catalog';
+import { defaultTier, type ClockKind } from '@shared/catalog';
+import { EXTEND_MODES, itemClockCategory, plannedEndIso, quoteExtension, type ExtendMode } from '@shared/clockroom';
 import { CARD_UID_PATTERN, normalizeCardUid } from '@shared/frontdesk-risk';
 import {
-  DEFAULT_GUEST_MASSAGE_CONFIG,
-  durationOptionsOf,
-  groupsForMode,
   GUEST_MASSAGE_CANCEL_REASON_MAX,
+  GUEST_MASSAGE_CATALOG_LIVE_WAIT_SECONDS,
   GUEST_MASSAGE_CONFIG_KEY,
   GUEST_MASSAGE_LIVE_WAIT_SECONDS,
   GUEST_MASSAGE_MODES,
   GUEST_MASSAGE_UNLOCK_TTL_MAX,
   GUEST_MASSAGE_UNLOCK_TTL_MIN,
   normalizeGuestMassageConfig,
+  type GuestMassageActiveSession,
   type GuestMassageAdminView,
+  type GuestMassageCatalogLivePayload,
   type GuestMassageConfig,
   type GuestMassageDeskOrder,
-  type GuestMassageItem,
   type GuestMassageLivePayload,
   type GuestMassageMode,
+  type GuestMassageOrderKind,
   type GuestMassageOrderView,
   type GuestMassageTagCheck,
-  type GuestMassageTech,
   type GuestMassageUnlockView,
-  type GuestMassageView,
   type MassageUnlockCardRow,
 } from '@shared/guest-massage';
 import { ROLE_LABELS } from '@shared/labels';
 import { can } from '@shared/permissions';
+import { isLobbyBusinessType } from '@shared/room-center';
 import { DEVICE_KEY_PATTERN, maskTag, ROOM_TERMINAL_DEVICE_COOKIE } from '@shared/room-terminal';
 import { isTechnicianBusinessType, spaceLabel } from '@shared/spaces';
-import { isLobbyBusinessType } from '@shared/room-center';
-import type { CustomerTech } from '@shared/technician-ranking';
-import { canServe, TECH_TIER_LABELS, tierFor } from '@shared/technicians';
+import { canServe, tierFor } from '@shared/technicians';
 import { isUniqueViolation, type Db } from '../db';
 import { guard, guardAny } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
@@ -57,18 +52,35 @@ import { ctxOf, type Actor, type Deps, type OpContext } from '../lib/context';
 import { conflict, notFound, unprocessable } from '../lib/errors';
 import { saveRuleSetting } from '../lib/rule-settings';
 import { currentStoreId, DEFAULT_STORE_ID } from '../lib/store-context';
-import { settingRow } from '../lib/store-settings';
 import { idParam, parse, positiveCents } from '../lib/validate';
 import { assertBillUnlocked, assertOpen, businessDate, hashRequest, loadBills, lockVisits, runIdempotent, setTxTimeouts } from './frontdesk';
 import { readBlobBuffer } from './blobs';
-import { busySessionOf, lockQueue, offStatus, statusMap } from './clockroom';
-import { GUEST_MASSAGE_LIVE_RECHECK_MS, waitForGuestMassageChange, wakeGuestMassageWatchers } from './guest-massage-live';
+import { busySessionOf, loadClockroomRules, lockQueue, offStatus, statusMap } from './clockroom';
+import { extensionLine } from './clockroom-extend';
+import {
+  findUpcomingShiftWindow,
+  guestMassageCatalogStamp,
+  guestMassageView,
+  loadExtendableSessions,
+  loadGuestMassageConfig,
+  type BoundSpaceInfo,
+  type UpcomingShiftHit,
+} from './guest-massage-catalog';
+import {
+  GUEST_MASSAGE_CATALOG_RECHECK_MS,
+  GUEST_MASSAGE_LIVE_RECHECK_MS,
+  waitForGuestMassageCatalogChange,
+  waitForGuestMassageChange,
+  wakeGuestMassageCatalogWatchers,
+  wakeGuestMassageWatchers,
+} from './guest-massage-live';
 import { itemCategoryOptions } from './item-room-groups';
 import { loadPricedItems, priceLine } from './pricing';
 import { groupDispatchOf } from './room-dispatch';
 import { bindDevice, bindOptions, bindWindowOf, deviceOf, requireBound, type Bound } from './room-terminal';
-import { customerRanking } from './technician-ranking';
 import { loadTechnicianRules, loadTechnicians } from './technicians';
+
+export { guestMassageView, loadGuestMassageConfig };
 
 /** 同房双 APK 共绑 Cookie（不踢掉另一只 APK 或包房终端），只发给 /api/room-terminal 路径 */
 export const GUEST_MASSAGE_COBIND_COOKIE = 'yuzu_gm_space';
@@ -76,12 +88,11 @@ const COBIND_COOKIE_DAYS = 365;
 const COBIND_PATTERN = /^(\d+):([0-9a-f]{32})$/;
 const UNLOCK_TOKEN_PATTERN = /^[0-9a-f]{64}$/;
 const GUEST_ROOM_TYPE = '客房';
+const MAX_SCHEDULE_AHEAD_MS = 12 * 60 * 60_000;
+const MAX_SCHEDULE_PAST_MS = 5 * 60_000;
 
 const sha256Hex = (s: string) => createHash('sha256').update(s).digest('hex');
 const maskCardUid = (uid: string) => (uid.length <= 4 ? uid : `••••${uid.slice(-4)}`);
-const photoUrl = (photoId: number) => `/api/room-terminal/guest-massage/photos/${photoId}`;
-const proxyPhotos = (urls: readonly string[]) => urls.flatMap((u) => (/\/(\d+)$/.exec(u) ? [photoUrl(Number(/\/(\d+)$/.exec(u)![1]))] : []));
-const techStatusOf = (s: CustomerTech['status']): GuestMassageTech['status'] => (s === 'rest' ? 'off' : s);
 
 const staffInStore = (db: Db, store: number) => db`(EXISTS (SELECT 1 FROM staff_stores x WHERE x.staff_id = s.id AND x.store_id = ${store})
   OR (NOT EXISTS (SELECT 1 FROM staff_stores x WHERE x.staff_id = s.id) AND ${store}::bigint = ${DEFAULT_STORE_ID}::bigint))`;
@@ -91,14 +102,8 @@ const ModeSchema = z.enum(GUEST_MASSAGE_MODES, '按摩模式不正确');
 
 // ───────────────────────── 终端绑定与同房共存 ─────────────────────────
 
-interface BoundSpace extends Bound {
-  code: string;
-  label: string;
-  businessType: string;
-}
-
 /** 读这台对客按摩 APK 绑定的空间：优先标准终端 Cookie，其次同房共绑 Cookie（yuzu_gm_space） */
-async function resolveBoundSpace(db: Db, req: FastifyRequest): Promise<BoundSpace> {
+async function resolveBoundSpace(db: Db, req: FastifyRequest): Promise<BoundSpaceInfo> {
   const actor = req.actor;
   const store = currentStoreId();
   let bound: Bound | null = null;
@@ -156,7 +161,6 @@ async function bindGuestMassageDevice(deps: Deps, req: FastifyRequest, reply: Fa
       maxAge: COBIND_COOKIE_DAYS * 86_400,
     });
 
-  // 同终端号在这间房已经有一台按设备绑定的终端且开启 coBind：直接共绑，不踢掉已有 APK / 包房终端
   if (input.coBind && !input.replace && actor.role === 'room_terminal' && bindable.secondsLeft > 0) {
     const [existing] = await deps.sql<{ id: number; spaceId: number; deviceHash: string | null }[]>`
       SELECT id, space_id, device_hash FROM room_terminals
@@ -185,12 +189,7 @@ async function bindGuestMassageDevice(deps: Deps, req: FastifyRequest, reply: Fa
   return { mode: 'primary' };
 }
 
-// ───────────────────────── 配置读写 ─────────────────────────
-
-export async function loadGuestMassageConfig(db: Db): Promise<GuestMassageConfig> {
-  const row = await settingRow<unknown>(db, GUEST_MASSAGE_CONFIG_KEY);
-  return row ? normalizeGuestMassageConfig(row.value) : { ...DEFAULT_GUEST_MASSAGE_CONFIG };
-}
+// ───────────────────────── 配置写入 ─────────────────────────
 
 const ConfigInput = z.object({
   roomGroups: z.array(z.string().trim().min(1).max(20)).max(40).default([]),
@@ -201,128 +200,15 @@ const ConfigInput = z.object({
 
 export async function saveGuestMassageConfig(deps: Deps, raw: unknown, ctx: OpContext): Promise<GuestMassageConfig> {
   const input = parse(ConfigInput, raw);
-  return saveRuleSetting(
+  const saved = await saveRuleSetting(
     deps.sql,
     GUEST_MASSAGE_CONFIG_KEY,
     (tx) => loadGuestMassageConfig(tx),
     () => normalizeGuestMassageConfig(input),
     ctx,
   );
-}
-
-// ───────────────────────── 对客目录（系统项目分类 + 时长 + 技师） ─────────────────────────
-
-/** 构造包房按摩 / 休息按摩对客整页数据 */
-export async function guestMassageView(deps: Deps, bound: BoundSpace, mode: GuestMassageMode): Promise<GuestMassageView> {
-  const { sql } = deps;
-  const [config, allGroupOptions, ranking, rules] = await Promise.all([loadGuestMassageConfig(sql), itemCategoryOptions(sql), customerRanking(sql, deps), loadTechnicianRules(sql)]);
-
-  const activeGroups = groupsForMode(allGroupOptions, mode, config);
-  const groupSet = new Set(activeGroups);
-
-  // 取在用、需技师、固定价项目，并带上系统项目分类（优先 item_room_groups.name，否则 service_items.category）
-  const rawItems = await sql<{ id: number; name: string; category: string; groupName: string; durationMinutes: number | null }[]>`
-    SELECT i.id::int AS id, i.name, btrim(i.category) AS category,
-           coalesce(g.name, nullif(btrim(i.category), ''), '其他') AS group_name,
-           i.duration_minutes
-    FROM service_items i
-    LEFT JOIN item_room_groups g ON g.id = i.room_group_id
-    WHERE i.active AND i.technician_required AND i.dish_deleted_at IS NULL AND i.price_mode = 'fixed'
-    ORDER BY coalesce(g.sort_order, 9999), coalesce(i.catalog_sort, i.sort_order), i.sort_order, i.id`;
-
-  const modeItems = rawItems.filter((it) => groupSet.has(it.groupName));
-  const ids = modeItems.map((it) => it.id);
-  const pricedMap = await loadPricedItems(sql, ids);
-
-  // 技师列表：沿用对客榜单口径（在职、挂牌、未停牌、有照片、开对客展示）；推荐标取新人榜置顶或人气榜前三
-  const recommended = new Set<number>([...ranking.boards.newcomer.filter((e) => e.pinned).map((e) => e.techId), ...ranking.boards.popular.slice(0, 3).map((e) => e.techId)]);
-  const visibleTechs = ranking.techs.filter((t) => t.photos.length > 0);
-  const techDetails = await loadTechnicians(
-    sql,
-    visibleTechs.map((t) => t.id),
-  );
-
-  // 为每个项目匹配可做技师及按技师等级实时算价
-  const techItemsMap = new Map<number, number[]>();
-  const items: GuestMassageItem[] = [];
-  for (const row of modeItems) {
-    const pricedItem = pricedMap.get(row.id);
-    if (!pricedItem) continue;
-    const base = defaultTier(pricedItem.prices);
-    if (!base) continue;
-
-    const priceByTech: Record<number, { priceCents: number; tierLabel: string }> = {};
-    const techIds: number[] = [];
-    let minPrice = Infinity;
-
-    for (const ct of visibleTechs) {
-      const full = techDetails.get(ct.id);
-      if (!full || canServe(full, pricedItem, rules.tierByGrade)) continue;
-      const tier = tierFor(full, pricedItem, base, rules.tierByGrade);
-      try {
-        const q = priceLine(pricedItem, tier, 1, '');
-        priceByTech[ct.id] = { priceCents: q.unitPrice, tierLabel: pricedItem.prices.length > 1 ? `${TECH_TIER_LABELS[tier]}价` : '' };
-        if (q.unitPrice < minPrice) minPrice = q.unitPrice;
-        techIds.push(ct.id);
-        const list = techItemsMap.get(ct.id) ?? [];
-        list.push(row.id);
-        techItemsMap.set(ct.id, list);
-      } catch {
-        continue;
-      }
-    }
-
-    if (!Number.isFinite(minPrice)) {
-      try {
-        minPrice = priceLine(pricedItem, base, 1, '').unitPrice;
-      } catch {
-        continue;
-      }
-    }
-
-    items.push({
-      id: row.id,
-      name: pricedItem.name,
-      groupName: row.groupName,
-      category: pricedItem.category || row.category || '其他',
-      durationMinutes: row.durationMinutes,
-      minPriceCents: minPrice,
-      priceByTech,
-      techIds,
-    });
-  }
-
-  // 只保留当前有项目的分类顺序（若全空则保留 activeGroups 供提示）
-  const presentGroups = activeGroups.filter((g) => items.some((it) => it.groupName === g));
-  const groups = presentGroups.length > 0 ? presentGroups : activeGroups;
-
-  const techs: GuestMassageTech[] = visibleTechs.map((t) => ({
-    id: t.id,
-    techNo: t.techNo,
-    name: t.name,
-    kind: t.kind,
-    gradeLabel: t.gradeLabel,
-    star: t.star,
-    photos: proxyPhotos(t.photos),
-    intro: t.intro,
-    specialties: t.skillTags,
-    status: techStatusOf(t.status),
-    freeInMinutes: t.freeInMinutes,
-    hiredDays: t.hiredDays,
-    isRecommended: recommended.has(t.id),
-    itemIds: techItemsMap.get(t.id) ?? [],
-  }));
-
-  return {
-    serverTime: new Date().toISOString(),
-    mode,
-    space: { id: bound.spaceId, code: bound.code, label: bound.label, businessType: bound.businessType },
-    config,
-    groups,
-    durations: durationOptionsOf(items),
-    items,
-    techs,
-  };
+  wakeGuestMassageCatalogWatchers();
+  return saved;
 }
 
 // ───────────────────────── 员工固定权限卡管理（后台） ─────────────────────────
@@ -479,7 +365,7 @@ export async function revokeMassageUnlockCard(deps: Deps, id: number, ctx: OpCon
 const UnlockInput = z.object({ cardUid: CardUidInput });
 const LockInput = z.object({ unlockToken: z.string().regex(UNLOCK_TOKEN_PATTERN, '解锁凭证格式不正确') });
 
-export async function unlockGuestMassage(deps: Deps, bound: BoundSpace, raw: unknown, ctx: OpContext): Promise<GuestMassageUnlockView> {
+export async function unlockGuestMassage(deps: Deps, bound: BoundSpaceInfo, raw: unknown, ctx: OpContext): Promise<GuestMassageUnlockView> {
   const { cardUid } = parse(UnlockInput, raw);
   const store = currentStoreId();
   const cfg = await loadGuestMassageConfig(deps.sql);
@@ -498,7 +384,6 @@ export async function unlockGuestMassage(deps: Deps, bound: BoundSpace, raw: unk
 
     const at = ctx.at ?? new Date();
     const expiresAt = new Date(at.getTime() + cfg.unlockTtlSeconds * 1000);
-    // 同一台终端签发新解锁时，把旧未用解锁作废
     await tx`
       UPDATE guest_massage_unlocks SET revoked_at = ${at}
       WHERE terminal_id = ${bound.id} AND store_id = ${store} AND used_at IS NULL AND revoked_at IS NULL`;
@@ -526,7 +411,7 @@ export async function unlockGuestMassage(deps: Deps, bound: BoundSpace, raw: unk
   return out;
 }
 
-export async function revokeGuestMassageUnlock(deps: Deps, bound: BoundSpace, raw: unknown): Promise<void> {
+export async function revokeGuestMassageUnlock(deps: Deps, bound: BoundSpaceInfo, raw: unknown): Promise<void> {
   const { unlockToken } = parse(LockInput, raw);
   const hash = sha256Hex(unlockToken);
   const store = currentStoreId();
@@ -558,7 +443,7 @@ async function resolveGuestTag(db: Db, uid: string): Promise<TagHit> {
   return { tagId: tag.id, tagCode: tag.code, visitId: visit.id };
 }
 
-async function lockValidUnlock(tx: Db, bound: BoundSpace, unlockToken: string, at: Date): Promise<{ id: number; cardId: number; staffId: number; staffName: string }> {
+async function lockValidUnlock(tx: Db, bound: BoundSpaceInfo, unlockToken: string, at: Date): Promise<{ id: number; cardId: number; staffId: number; staffName: string }> {
   const hash = sha256Hex(unlockToken);
   const store = currentStoreId();
   const [u] = await tx<{ id: number; cardId: number; staffId: number; staffName: string; expiresAt: Date; usedAt: Date | null; revokedAt: Date | null }[]>`
@@ -568,28 +453,42 @@ async function lockValidUnlock(tx: Db, bound: BoundSpace, unlockToken: string, a
     WHERE u.token_hash = ${hash} AND u.terminal_id = ${bound.id} AND u.store_id = ${store}
     FOR UPDATE OF u`;
   if (!u || u.revokedAt) throw conflict('UNLOCK_REQUIRED', '下单功能未解锁或已重新锁定：请先呼叫服务员刷固定权限卡解锁');
-  if (u.usedAt) throw conflict('UNLOCK_EXPIRED', '本次权限卡解锁已使用：如需继续下单请员工重新刷权限卡');
-  if (new Date(u.expiresAt).getTime() <= at.getTime()) throw conflict('UNLOCK_EXPIRED', '权限卡解锁已超时失效：请员工重新刷权限卡解锁');
+  if (u.usedAt) throw conflict('UNLOCK_EXPIRED', '本次权限卡解锁已使用：如需继续操作请服务员重新刷权限卡');
+  if (new Date(u.expiresAt).getTime() <= at.getTime()) throw conflict('UNLOCK_EXPIRED', '权限卡解锁已超时失效：请服务员重新刷权限卡解锁');
   return { id: u.id, cardId: u.cardId, staffId: u.staffId, staffName: u.staffName };
 }
 
-export async function checkGuestMassageTag(deps: Deps, bound: BoundSpace, raw: unknown): Promise<GuestMassageTagCheck> {
-  const input = parse(z.object({ cardUid: CardUidInput, unlockToken: z.string().regex(UNLOCK_TOKEN_PATTERN, '缺少有效的员工权限卡解锁凭证') }), raw);
+async function assertUnlockAliveReadonly(db: Db, bound: BoundSpaceInfo, unlockToken: string): Promise<void> {
   const store = currentStoreId();
-  const [u] = await deps.sql<{ expiresAt: Date; usedAt: Date | null; revokedAt: Date | null }[]>`
+  const [u] = await db<{ expiresAt: Date; usedAt: Date | null; revokedAt: Date | null }[]>`
     SELECT expires_at, used_at, revoked_at FROM guest_massage_unlocks
-    WHERE token_hash = ${sha256Hex(input.unlockToken)} AND terminal_id = ${bound.id} AND store_id = ${store}`;
+    WHERE token_hash = ${sha256Hex(unlockToken)} AND terminal_id = ${bound.id} AND store_id = ${store}`;
   if (!u || u.revokedAt || u.usedAt || new Date(u.expiresAt).getTime() <= Date.now()) {
-    throw conflict('UNLOCK_EXPIRED', '权限卡解锁已失效，请员工重新刷固定权限卡解锁');
+    throw conflict('UNLOCK_EXPIRED', '权限卡解锁已失效，请服务员重新刷固定权限卡解锁');
   }
+}
+
+export async function checkGuestMassageTag(deps: Deps, bound: BoundSpaceInfo, raw: unknown): Promise<GuestMassageTagCheck> {
+  const input = parse(z.object({ cardUid: CardUidInput, unlockToken: z.string().regex(UNLOCK_TOKEN_PATTERN, '缺少有效的员工权限卡解锁凭证') }), raw);
+  await assertUnlockAliveReadonly(deps.sql, bound, input.unlockToken);
   const hit = await resolveGuestTag(deps.sql, input.cardUid);
   return { tagHint: maskTag(hit.tagCode) };
 }
 
-// ───────────────────────── 订单读视图与方式 C 下单 ─────────────────────────
+/** 二次确认加钟查手牌名下在钟钟单（不消费解锁凭证，供客人选定加单钟 / 加双钟后再刷卡提交） */
+export async function lookupGuestTagSessions(deps: Deps, bound: BoundSpaceInfo, raw: unknown): Promise<{ tagHint: string; sessions: GuestMassageActiveSession[] }> {
+  const input = parse(z.object({ cardUid: CardUidInput, unlockToken: z.string().regex(UNLOCK_TOKEN_PATTERN, '缺少有效的员工权限卡解锁凭证') }), raw);
+  await assertUnlockAliveReadonly(deps.sql, bound, input.unlockToken);
+  const hit = await resolveGuestTag(deps.sql, input.cardUid);
+  const sessions = await loadExtendableSessions(deps.sql, { visitId: hit.visitId });
+  return { tagHint: maskTag(hit.tagCode), sessions };
+}
+
+// ───────────────────────── 订单读视图 ─────────────────────────
 
 const orderSelectSql = (db: Db) => db`
-  SELECT o.id::int AS id, o.client_key, o.mode, o.fulfillment, o.status,
+  SELECT o.id::int AS id, o.client_key, o.mode, o.order_kind, o.extend_mode, o.scheduled_at, o.target_session_id::int AS target_session_id,
+         o.fulfillment, o.status,
          o.source_space_id::int AS source_space_id,
          coalesce(sp.bed_no, sp.code) AS source_code, sp.display_name AS source_display_name, sp.business_type AS source_business_type,
          o.visit_id::int AS visit_id, h.code AS tag_code,
@@ -618,6 +517,10 @@ interface OrderDbRow {
   id: number;
   clientKey: string;
   mode: GuestMassageMode;
+  orderKind: GuestMassageOrderKind;
+  extendMode: ExtendMode | null;
+  scheduledAt: Date | null;
+  targetSessionId: number | null;
   fulfillment: 'arrange_queue' | 'dispatched';
   status: 'pending' | 'dispatched' | 'arranged' | 'cancelled';
   sourceSpaceId: number;
@@ -652,6 +555,10 @@ const toDeskOrder = (r: OrderDbRow): GuestMassageDeskOrder => ({
   id: r.id,
   clientKey: r.clientKey,
   mode: r.mode,
+  orderKind: r.orderKind,
+  extendMode: r.extendMode,
+  scheduledAt: r.scheduledAt ? new Date(r.scheduledAt).toISOString() : null,
+  targetSessionId: r.targetSessionId,
   fulfillment: r.fulfillment,
   status: r.status,
   sourceSpaceId: r.sourceSpaceId,
@@ -692,14 +599,25 @@ async function findOrderByKey(db: Db, terminalId: number, key: string): Promise<
   return r ?? null;
 }
 
+/** 校验在墙挂牌技师：在职、未离职、未停牌、已挂牌（不再因无照片或未勾对客展示拦下） */
 async function loadWallTech(db: Db, techId: number) {
   const t = (await loadTechnicians(db, [techId])).get(techId);
   if (!t || !t.active || t.leftOn || t.suspendedAt || !t.listed) return null;
-  const [p] = await db<{ customerVisible: boolean; hasPhoto: boolean }[]>`
-    SELECT customer_visible, (photo_id IS NOT NULL OR photo2_id IS NOT NULL OR photo3_id IS NOT NULL) AS has_photo
-    FROM technicians WHERE id = ${techId} AND store_id = ${currentStoreId()}`;
-  return p?.customerVisible && p.hasPhoto ? t : null;
+  return t;
 }
+
+async function servingPlannedEndOf(db: Db, techId: number, at: Date): Promise<Date | null> {
+  const [row] = await db<{ startedAt: Date | null; minutes: number; pausedSeconds: number; pausedAt: Date | null }[]>`
+    SELECT s.started_at, s.minutes::int AS minutes, s.paused_seconds::int AS paused_seconds, s.paused_at
+    FROM technician_sessions s JOIN visits v ON v.id = s.visit_id
+    WHERE s.technician_id = ${techId} AND s.status = 'serving' AND v.status = 'open' AND v.store_id = ${currentStoreId()}
+    ORDER BY s.id LIMIT 1`;
+  if (!row) return null;
+  const iso = plannedEndIso(row, at.getTime());
+  return iso ? new Date(iso) : null;
+}
+
+// ───────────────────────── 方式 C 首次整项下单（含上钟中/即将上班提前预约） ─────────────────────────
 
 const PlaceOrderInput = z.object({
   clientKey: z.uuid('缺少有效的操作编号，请返回重试'),
@@ -709,27 +627,40 @@ const PlaceOrderInput = z.object({
   technicianId: z.number().int().positive(),
   itemId: z.number().int().positive(),
   expectedTotal: positiveCents('参考标价'),
+  /** 可选预约时间（上钟中 / 即将上班技师提前下单或预约稍后时段） */
+  scheduledAt: z.iso.datetime({ offset: true, message: '预约时间格式不正确' }).nullish(),
 });
 
+function parseScheduledAt(raw: string | null | undefined, at: Date): Date | null {
+  if (!raw) return null;
+  const ts = Date.parse(raw);
+  if (!Number.isFinite(ts)) throw unprocessable('INVALID_SCHEDULED_AT', '预约时间格式不正确');
+  const nowMs = at.getTime();
+  if (ts < nowMs - MAX_SCHEDULE_PAST_MS) throw unprocessable('INVALID_SCHEDULED_AT', '预约时间已过，请重新选择预约时间');
+  if (ts > nowMs + MAX_SCHEDULE_AHEAD_MS) throw unprocessable('INVALID_SCHEDULED_AT', '预约时间需在当前时间 12 小时以内');
+  return new Date(ts);
+}
+
 /**
- * 方式 C 统一下单入口：
- *   · 休息按摩（mode = 'lounge'）：员工权限卡解锁 + 客人刷手牌 → 同事务挂账派点钟（seat_orders + guest_massage_orders），0.5 秒推送康美；
- *   · 包房按摩（mode = 'room'）：员工权限卡解锁 + 客人刷手牌 → 写待康美排房单（guest_massage_orders, pending），0.5 秒实时推送康美「项目安排」。
+ * 方式 C 统一下单入口（首次下单严格 1 份整项，支持空闲/上钟中/10 分钟内即将上班技师提前下单预约）：
+ *   · 休息按摩（mode = 'lounge'）且在可派钟床位、非即将上班且未选自定义远期时间：直连挂账派钟（忙碌技师排下一钟 queued=true）+ 0.5 秒推送康美；
+ *   · 包房按摩（mode = 'room'），或即将上班（未上牌）/ 选了远期预约时间：暂不扣账，写待康美排房单（含 scheduled_at）并 0.5 秒推送康美「项目安排」。
  */
-export async function placeGuestMassageOrder(deps: Deps, bound: BoundSpace, raw: unknown, ctx: OpContext): Promise<GuestMassageOrderView> {
+export async function placeGuestMassageOrder(deps: Deps, bound: BoundSpaceInfo, raw: unknown, ctx: OpContext): Promise<GuestMassageOrderView> {
   const input = parse(PlaceOrderInput, raw);
   const store = currentStoreId();
+  const atOuter = ctx.at ?? new Date();
+  const requestedSchedule = parseScheduledAt(input.scheduledAt, atOuter);
 
-  // 原样重提优先查回（即使第一次已消费解锁凭证或客人随后结账，结果待确认重提照样返回同一单）
+  // 原样重提优先查回
   const replay = await findOrderByKey(deps.sql, bound.id, input.clientKey);
   if (replay) {
-    if (replay.mode !== input.mode || replay.techId !== input.technicianId || replay.itemId !== input.itemId || Number(replay.amountCents) !== input.expectedTotal) {
+    if (replay.orderKind !== 'new' || replay.mode !== input.mode || replay.techId !== input.technicianId || replay.itemId !== input.itemId || Number(replay.amountCents) !== input.expectedTotal) {
       throw conflict('IDEMPOTENCY_CONFLICT', '这个操作编号已用于另一笔下单，请重新选择后再刷卡');
     }
     return toGuestOrder(replay);
   }
 
-  // 预读项目分类与时长（用于校验与快照）
   const [itemMeta] = await deps.sql<{ id: number; name: string; groupName: string; durationMinutes: number | null; active: boolean; technicianRequired: boolean; priceMode: string }[]>`
     SELECT i.id::int AS id, i.name, coalesce(g.name, nullif(btrim(i.category), ''), '其他') AS group_name,
            i.duration_minutes, i.active, i.technician_required, i.price_mode
@@ -743,10 +674,18 @@ export async function placeGuestMassageOrder(deps: Deps, bound: BoundSpace, raw:
   const pricedItem = (await loadPricedItems(deps.sql, [input.itemId])).get(input.itemId);
   if (!pricedItem) throw unprocessable('ITEM_UNAVAILABLE', '该项目尚未配置价目，请联系服务员');
 
-  const canDirectDispatch = input.mode === 'lounge' && (isLobbyBusinessType(bound.businessType) || isTechnicianBusinessType(bound.businessType) || (await groupDispatchOf(deps.sql, bound.spaceId)));
+  const canDirectSpace = input.mode === 'lounge' && (isLobbyBusinessType(bound.businessType) || isTechnicianBusinessType(bound.businessType) || (await groupDispatchOf(deps.sql, bound.spaceId)));
 
-  if (canDirectDispatch) {
-    // ── 方式 A：休息按摩（休息大厅床位 / 可派钟空间）→ 直连挂账派钟 + 记 seat_orders + 记 guest_massage_orders + 0.5 秒推康美 ──
+  // 预判是否走直连派钟：休息按摩可派钟床位，且技师当前已在牌上、客人未指定远期预约时间
+  let useDirectDispatch = false;
+  if (canDirectSpace && !requestedSchedule) {
+    const todayPre = await businessDate(deps.sql, deps, atOuter);
+    const stPre = ((await statusMap(deps.sql, todayPre)).get(input.technicianId) ?? offStatus).state;
+    useDirectDispatch = stPre !== 'off' && stPre !== 'leave';
+  }
+
+  if (useDirectDispatch) {
+    // ── 方式 A：休息按摩（在岗空闲 / 在钟排下一钟）→ 直连挂账派钟 + seat_orders + guest_massage_orders + 0.5 秒推康美 ──
     const { clientKey: key, unlockToken: _tok, ...hashPayload } = input;
     const requestHash = hashRequest({ op: 'guest_massage_lounge', spaceId: bound.spaceId, ...hashPayload });
     const { PostInput, postChargesTx } = await loadBills();
@@ -754,7 +693,6 @@ export async function placeGuestMassageOrder(deps: Deps, bound: BoundSpace, raw:
     await runIdempotent(deps, { key, opType: 'bill_post', requestHash }, async (tx) => {
       const at = ctx.at ?? new Date();
       const hit = await resolveGuestTag(tx, input.cardUid);
-      // 严格锁序：来访 → 账单 → 技师队列 → guest_massage_unlocks
       const visit = (await lockVisits(tx, [hit.visitId])).get(hit.visitId)!;
       assertOpen(visit);
       if (Number(visit.tagId) !== hit.tagId) throw conflict('SEAT_TAG_NOT_IN_STORE', '这张手牌刚刚换了客人，请联系服务员');
@@ -767,11 +705,12 @@ export async function placeGuestMassageOrder(deps: Deps, bound: BoundSpace, raw:
       if (!tech) throw conflict('SEAT_TECH_UNAVAILABLE', '这位技师暂不可下单，请换选其他技师');
       if (canServe(tech, pricedItem, rules.tierByGrade)) throw conflict('SEAT_TECH_UNAVAILABLE', '这位技师暂不做该项目，请重新选择');
       const today = await businessDate(tx, deps, at);
-      const st = ((await statusMap(tx, today)).get(tech.id) ?? offStatus).state;
-      if (st === 'off' || st === 'leave') throw conflict('SEAT_TECH_OFF', `${tech.techNo} 号技师今天休息，请换选其他技师`);
-      if (st === 'rest' || (await busySessionOf(tx, tech.id)) !== null) {
-        throw conflict('GUEST_MASSAGE_TECH_BUSY', `${tech.techNo} 号技师当前正在上钟或暂离，请点击「查看空闲技师」另选`);
+      const stInfo = (await statusMap(tx, today)).get(tech.id) ?? offStatus;
+      if (stInfo.state === 'off' || stInfo.state === 'leave') {
+        throw conflict('SEAT_TECH_OFF', `${tech.techNo} 号技师当前已下班或休假，请刷新确认后再选`);
       }
+      const busy = stInfo.state === 'rest' || (await busySessionOf(tx, tech.id)) !== null;
+      const estReady = busy ? await servingPlannedEndOf(tx, tech.id, at) : null;
 
       const posted = await postChargesTx(
         tx,
@@ -792,16 +731,16 @@ export async function placeGuestMassageOrder(deps: Deps, bound: BoundSpace, raw:
 
       const [seatRow] = await tx<{ id: number }[]>`
         INSERT INTO seat_orders (store_id, terminal_id, space_id, visit_id, tag_id, technician_id, item_id, session_id, amount_cents, queued, client_key, created_by, created_at)
-        VALUES (${store}, ${bound.id}, ${bound.spaceId}, ${visit.id}, ${hit.tagId}, ${tech.id}, ${input.itemId}, ${line.sessionId}, ${posted.total}, false, ${key}, ${ctx.actor.id}, ${at})
+        VALUES (${store}, ${bound.id}, ${bound.spaceId}, ${visit.id}, ${hit.tagId}, ${tech.id}, ${input.itemId}, ${line.sessionId}, ${posted.total}, ${busy}, ${key}, ${ctx.actor.id}, ${at})
         RETURNING id::int AS id`;
 
       const [orderRow] = await tx<{ id: number }[]>`
         INSERT INTO guest_massage_orders (
-          store_id, mode, fulfillment, status, terminal_id, source_space_id, visit_id, tag_id, technician_id, item_id,
+          store_id, mode, order_kind, scheduled_at, fulfillment, status, terminal_id, source_space_id, visit_id, tag_id, technician_id, item_id,
           item_category, duration_minutes, amount_cents, unlocked_by, unlock_card_id, session_id, seat_order_id, client_key, created_by, created_at
         )
         VALUES (
-          ${store}, 'lounge', 'dispatched', 'dispatched', ${bound.id}, ${bound.spaceId}, ${visit.id}, ${hit.tagId}, ${tech.id}, ${input.itemId},
+          ${store}, 'lounge', 'new', ${estReady}, 'dispatched', 'dispatched', ${bound.id}, ${bound.spaceId}, ${visit.id}, ${hit.tagId}, ${tech.id}, ${input.itemId},
           ${itemMeta.groupName}, ${itemMeta.durationMinutes}, ${posted.total}, ${unlock.staffId}, ${unlock.cardId}, ${line.sessionId}, ${seatRow!.id}, ${key}, ${ctx.actor.id}, ${at}
         )
         RETURNING id::int AS id`;
@@ -816,6 +755,8 @@ export async function placeGuestMassageOrder(deps: Deps, bound: BoundSpace, raw:
           orderId: orderRow!.id,
           mode: 'lounge',
           fulfillment: 'dispatched',
+          queued: busy,
+          scheduledAt: estReady ? estReady.toISOString() : null,
           space: bound.label,
           tag: hit.tagCode,
           technician: `${tech.techNo} 号 ${tech.name}`,
@@ -831,18 +772,18 @@ export async function placeGuestMassageOrder(deps: Deps, bound: BoundSpace, raw:
     });
 
     wakeGuestMassageWatchers();
+    wakeGuestMassageCatalogWatchers();
     const created = await findOrderByKey(deps.sql, bound.id, input.clientKey);
     if (!created) throw conflict('IDEMPOTENCY_CONFLICT', '该操作编号已被使用，请返回重新下单');
     return toGuestOrder(created);
   }
 
-  // ── 方式 B：包房按摩 → 暂不扣账，记待康美排房单并 0.5 秒实时推至康美「项目安排」 ──
+  // ── 方式 B：包房按摩，或休息按摩的「即将上班 / 指定预约时间」单 → 暂不扣账，0.5 秒推送康美「项目安排」 ──
   try {
     await deps.sql.begin(async (tx) => {
       await setTxTimeouts(tx);
       const at = ctx.at ?? new Date();
       const hit = await resolveGuestTag(tx, input.cardUid);
-      // 严格锁序：来访(FOR SHARE) → guest_massage_unlocks(FOR UPDATE)
       const [visit] = await tx<{ id: number; status: string; tagId: number }[]>`
         SELECT id::int AS id, status, tag_id::int AS tag_id FROM visits WHERE id = ${hit.visitId} FOR SHARE`;
       if (!visit || visit.status !== 'open' || visit.tagId !== hit.tagId) {
@@ -853,12 +794,22 @@ export async function placeGuestMassageOrder(deps: Deps, bound: BoundSpace, raw:
       const tech = await loadWallTech(tx, input.technicianId);
       if (!tech) throw conflict('SEAT_TECH_UNAVAILABLE', '这位技师暂不可下单，请换选其他技师');
       if (canServe(tech, pricedItem, rules.tierByGrade)) throw conflict('SEAT_TECH_UNAVAILABLE', '这位技师暂不做该项目，请重新选择');
+
       const today = await businessDate(tx, deps, at);
-      const st = ((await statusMap(tx, today)).get(tech.id) ?? offStatus).state;
-      if (st === 'off' || st === 'leave') throw conflict('SEAT_TECH_OFF', `${tech.techNo} 号技师今天休息，请换选其他技师`);
-      if (st === 'rest' || (await busySessionOf(tx, tech.id)) !== null) {
-        throw conflict('GUEST_MASSAGE_TECH_BUSY', `${tech.techNo} 号技师当前正在上钟或暂离，请点击「查看空闲技师」另选`);
+      const stInfo = (await statusMap(tx, today)).get(tech.id) ?? offStatus;
+      if (stInfo.state === 'leave') throw conflict('SEAT_TECH_OFF', `${tech.techNo} 号技师今天休假，请换选其他技师`);
+      if (stInfo.offAfter && stInfo.state !== 'off') {
+        throw conflict('SEAT_TECH_OFF', `${tech.techNo} 号技师已到下班（下钟后下牌），不再接新钟，请换选其他技师`);
       }
+
+      let upcomingHit: UpcomingShiftHit | null = null;
+      if (stInfo.state === 'off') {
+        upcomingHit = await findUpcomingShiftWindow(tx, deps, tech.id, at);
+        if (!upcomingHit) throw conflict('SEAT_TECH_OFF', `${tech.techNo} 号技师已下班或未上牌，请换选其他技师`);
+      }
+
+      const busy = stInfo.state === 'rest' || (await busySessionOf(tx, tech.id)) !== null;
+      const defaultSchedule = requestedSchedule ?? (upcomingHit ? upcomingHit.startAt : busy ? await servingPlannedEndOf(tx, tech.id, at) : null);
 
       const base = defaultTier(pricedItem.prices);
       if (!base) throw unprocessable('ITEM_UNAVAILABLE', '该项目尚未配置价目，请联系服务员');
@@ -870,11 +821,11 @@ export async function placeGuestMassageOrder(deps: Deps, bound: BoundSpace, raw:
 
       const [orderRow] = await tx<{ id: number }[]>`
         INSERT INTO guest_massage_orders (
-          store_id, mode, fulfillment, status, terminal_id, source_space_id, visit_id, tag_id, technician_id, item_id,
+          store_id, mode, order_kind, scheduled_at, fulfillment, status, terminal_id, source_space_id, visit_id, tag_id, technician_id, item_id,
           item_category, duration_minutes, amount_cents, unlocked_by, unlock_card_id, client_key, created_by, created_at
         )
         VALUES (
-          ${store}, ${input.mode}, 'arrange_queue', 'pending', ${bound.id}, ${bound.spaceId}, ${visit.id}, ${hit.tagId}, ${tech.id}, ${input.itemId},
+          ${store}, ${input.mode}, 'new', ${defaultSchedule}, 'arrange_queue', 'pending', ${bound.id}, ${bound.spaceId}, ${visit.id}, ${hit.tagId}, ${tech.id}, ${input.itemId},
           ${itemMeta.groupName}, ${itemMeta.durationMinutes}, ${priced.unitPrice}, ${unlock.staffId}, ${unlock.cardId}, ${input.clientKey}, ${ctx.actor.id}, ${at}
         )
         RETURNING id::int AS id`;
@@ -889,6 +840,8 @@ export async function placeGuestMassageOrder(deps: Deps, bound: BoundSpace, raw:
           orderId: orderRow!.id,
           mode: input.mode,
           fulfillment: 'arrange_queue',
+          scheduledAt: defaultSchedule ? defaultSchedule.toISOString() : null,
+          upcomingShift: upcomingHit?.shiftName ?? null,
           space: bound.label,
           tag: hit.tagCode,
           technician: `${tech.techNo} 号 ${tech.name}`,
@@ -903,7 +856,14 @@ export async function placeGuestMassageOrder(deps: Deps, bound: BoundSpace, raw:
   } catch (e) {
     if (isUniqueViolation(e, 'guest_massage_orders_client_key_uq')) {
       const again = await findOrderByKey(deps.sql, bound.id, input.clientKey);
-      if (again && again.mode === input.mode && again.techId === input.technicianId && again.itemId === input.itemId && Number(again.amountCents) === input.expectedTotal) {
+      if (
+        again &&
+        again.orderKind === 'new' &&
+        again.mode === input.mode &&
+        again.techId === input.technicianId &&
+        again.itemId === input.itemId &&
+        Number(again.amountCents) === input.expectedTotal
+      ) {
         return toGuestOrder(again);
       }
       throw conflict('IDEMPOTENCY_CONFLICT', '这个操作编号已用于另一笔下单，请重新选择后再刷卡');
@@ -914,6 +874,126 @@ export async function placeGuestMassageOrder(deps: Deps, bound: BoundSpace, raw:
   wakeGuestMassageWatchers();
   const created = await findOrderByKey(deps.sql, bound.id, input.clientKey);
   if (!created) throw conflict('IDEMPOTENCY_CONFLICT', '未能查回下单结果，请联系服务员');
+  return toGuestOrder(created);
+}
+
+// ───────────────────────── 二次确认加钟（单/双钟跟随后台规则，0.5 秒同步康美与全店 APK） ─────────────────────────
+
+const ExtendOrderInput = z.object({
+  clientKey: z.uuid('缺少有效的操作编号，请返回重试'),
+  mode: ModeSchema,
+  unlockToken: z.string('加钟前需先由服务员刷固定权限卡二次确认解锁').regex(UNLOCK_TOKEN_PATTERN, '权限卡解锁凭证无效，请服务员重新刷权限卡'),
+  cardUid: CardUidInput,
+  sessionId: z.number('请选择要加钟的钟单').int().positive('请选择要加钟的钟单'),
+  extendMode: z.enum(EXTEND_MODES, '请选择加单钟或加双钟'),
+  expectedTotal: positiveCents('加钟金额'),
+});
+
+export async function extendGuestMassageOrder(deps: Deps, bound: BoundSpaceInfo, raw: unknown, ctx: OpContext): Promise<GuestMassageOrderView> {
+  const input = parse(ExtendOrderInput, raw);
+  const store = currentStoreId();
+
+  // 原样重提优先查回
+  const replay = await findOrderByKey(deps.sql, bound.id, input.clientKey);
+  if (replay) {
+    if (replay.orderKind !== 'extend' || replay.targetSessionId !== input.sessionId || replay.extendMode !== input.extendMode || Number(replay.amountCents) !== input.expectedTotal) {
+      throw conflict('IDEMPOTENCY_CONFLICT', '这个操作编号已用于另一笔加钟，请重新选择后再刷卡');
+    }
+    return toGuestOrder(replay);
+  }
+
+  const { clientKey: key, unlockToken: _tok, ...hashPayload } = input;
+  const requestHash = hashRequest({ op: 'guest_massage_extend', spaceId: bound.spaceId, ...hashPayload });
+  const { PostInput, postChargesTx } = await loadBills();
+
+  await runIdempotent(deps, { key, opType: 'bill_post', requestHash }, async (tx) => {
+    const at = ctx.at ?? new Date();
+    const hit = await resolveGuestTag(tx, input.cardUid);
+    // 严格无环锁序：来访 → 账单 → 技师队列 → 钟单(FOR UPDATE) → guest_massage_unlocks(FOR UPDATE)（不碰 space_room_states）
+    const visit = (await lockVisits(tx, [hit.visitId])).get(hit.visitId)!;
+    assertOpen(visit);
+    if (Number(visit.tagId) !== hit.tagId) throw conflict('SEAT_TAG_NOT_IN_STORE', '这张手牌刚刚换了客人，请联系服务员');
+    assertBillUnlocked(visit);
+    await tx`SELECT id FROM bills WHERE id = ${visit.billId} FOR UPDATE`;
+    await lockQueue(tx);
+
+    const [sess] = await tx<{ id: number; sessionNo: string; visitId: number; techId: number; itemId: number; spaceId: number | null; status: string }[]>`
+      SELECT id::int AS id, session_no, visit_id::int AS visit_id, technician_id::int AS tech_id, item_id::int AS item_id, space_id::int AS space_id, status
+      FROM technician_sessions WHERE id = ${input.sessionId} AND store_id = ${store} FOR UPDATE`;
+    if (!sess) throw notFound('钟单不存在，请刷新后重试');
+    if (sess.visitId !== hit.visitId) throw conflict('SESSION_TAG_MISMATCH', '这张手牌与选中的钟单不是同一位客人，请核对客人手牌后再刷卡');
+    if (sess.status !== 'serving') throw conflict('SESSION_NOT_SERVING', '只有正在上钟中的钟单可以加钟（请先等技师上钟）');
+
+    const unlock = await lockValidUnlock(tx, bound, input.unlockToken, at);
+    const ext = await extensionLine(tx, sess.id, 1);
+
+    const [itemMeta] = await tx<{ name: string; groupName: string; durationMinutes: number | null; clockKind: ClockKind | null }[]>`
+      SELECT i.name, coalesce(g.name, nullif(btrim(i.category), ''), '其他') AS group_name, i.duration_minutes, i.clock_kind
+      FROM service_items i LEFT JOIN item_room_groups g ON g.id = i.room_group_id
+      WHERE i.id = ${ext.line.itemId}`;
+    const clockRules = await loadClockroomRules(tx);
+    const itemMinutes = itemMeta?.durationMinutes ?? clockRules.defaultMinutes;
+    const cat = itemClockCategory(itemMinutes, clockRules.singleClockMaxMinutes, itemMeta?.clockKind ?? null);
+    if (cat === 'single' && input.extendMode === 'double') {
+      throw unprocessable('EXTEND_MODE_SINGLE_ONLY', `「${itemMeta?.name ?? '该项目'}」为单钟项目，仅支持加单钟（原价、原时长）`);
+    }
+    const addMinutes = quoteExtension(itemMinutes, 100, input.extendMode, clockRules.singleClockMaxMinutes, itemMeta?.clockKind ?? null).minutes;
+
+    const posted = await postChargesTx(
+      tx,
+      deps,
+      visit.id,
+      parse(PostInput, {
+        clientKey: key,
+        lines: [{ ...ext.line, extendMode: input.extendMode }],
+        expectedTotal: input.expectedTotal,
+      }),
+      { key, requestHash, backfill: null },
+      ctx,
+      { session: { extendId: sess.id } },
+    );
+
+    const sourceSpaceId = sess.spaceId ?? bound.spaceId;
+    const [orderRow] = await tx<{ id: number }[]>`
+      INSERT INTO guest_massage_orders (
+        store_id, mode, order_kind, extend_mode, target_session_id, fulfillment, status, terminal_id, source_space_id, visit_id, tag_id, technician_id, item_id,
+        item_category, duration_minutes, amount_cents, unlocked_by, unlock_card_id, session_id, client_key, created_by, created_at
+      )
+      VALUES (
+        ${store}, ${input.mode}, 'extend', ${input.extendMode}, ${sess.id}, 'dispatched', 'dispatched', ${bound.id}, ${sourceSpaceId}, ${visit.id}, ${hit.tagId}, ${sess.techId}, ${sess.itemId},
+        ${itemMeta?.groupName ?? '加钟'}, ${addMinutes}, ${posted.total}, ${unlock.staffId}, ${unlock.cardId}, ${sess.id}, ${key}, ${ctx.actor.id}, ${at}
+      )
+      RETURNING id::int AS id`;
+
+    await tx`UPDATE guest_massage_unlocks SET used_at = ${at} WHERE id = ${unlock.id}`;
+    await writeAudit(tx, {
+      staffId: unlock.staffId,
+      action: 'guest_massage_extended',
+      targetType: 'visit',
+      targetId: visit.id,
+      detail: {
+        orderId: orderRow!.id,
+        mode: input.mode,
+        sessionId: sess.id,
+        sessionNo: sess.sessionNo,
+        extendMode: input.extendMode,
+        addMinutes,
+        space: bound.label,
+        tag: hit.tagCode,
+        item: itemMeta?.name ?? '',
+        amount: posted.total,
+        unlockedBy: unlock.staffName,
+      },
+      ip: ctx.ip,
+      businessDate: await businessDate(tx, deps, at),
+    });
+    return visit.id;
+  });
+
+  wakeGuestMassageWatchers();
+  wakeGuestMassageCatalogWatchers();
+  const created = await findOrderByKey(deps.sql, bound.id, input.clientKey);
+  if (!created) throw conflict('IDEMPOTENCY_CONFLICT', '未能查回加钟结果，请联系服务员');
   return toGuestOrder(created);
 }
 
@@ -929,7 +1009,7 @@ export async function liveGuestMassageOrders(db: Db): Promise<GuestMassageLivePa
     LIMIT 60`;
   const orders = rows.map(toDeskOrder);
   const version = createHash('sha256')
-    .update(JSON.stringify(orders.map((o) => [o.id, o.status, o.ackedAt, o.arrangedAt])))
+    .update(JSON.stringify(orders.map((o) => [o.id, o.orderKind, o.extendMode, o.scheduledAt, o.status, o.ackedAt, o.arrangedAt])))
     .digest('hex')
     .slice(0, 16);
   return { serverTime: new Date().toISOString(), version, orders };
@@ -1018,19 +1098,40 @@ export async function cancelPendingGuestMassageOrder(deps: Deps, id: number, raw
 // ───────────────────────── 路由登记 ─────────────────────────
 
 const LiveQuery = z.object({ since: z.string().max(64).optional(), wait: z.enum(['0', '1']).optional() });
+const CatalogLiveQuery = z.object({ mode: ModeSchema.default('room'), since: z.string().max(64).optional(), wait: z.enum(['0', '1']).optional() });
 
 export function registerGuestMassageRoutes(app: FastifyInstance, deps: Deps) {
   const { sql } = deps;
   const terminal = guard('technician.roomTerminal');
   const boundOfReq = (req: FastifyRequest) => resolveBoundSpace(sql, req);
 
-  // 终端侧：绑房（含客房 + 同房共绑）、目录、照片代理、员工权限卡解锁、客人刷手牌校验与方式 C 下单
+  // 终端侧：绑房（含客房 + 同房共绑）、快照目录、≤ 0.5 秒实时长轮询目录、照片代理、权限卡解锁、手牌校验、下单与二次确认加钟
   app.get('/api/room-terminal/guest-massage/rooms', { preHandler: terminal }, async (req) => bindOptions(sql, req.actor, await bindWindowOf(sql, req), { allowGuestRooms: true }));
   app.post('/api/room-terminal/guest-massage/bind', { preHandler: terminal }, async (req, reply) => bindGuestMassageDevice(deps, req, reply, req.body, ctxOf(req)));
 
-  app.get('/api/room-terminal/guest-massage', { preHandler: terminal }, async (req) => {
+  app.get('/api/room-terminal/guest-massage', { preHandler: terminal }, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
     const { mode } = parse(z.object({ mode: ModeSchema.default('room') }), req.query ?? {});
     return guestMassageView(deps, await boundOfReq(req), mode);
+  });
+
+  app.get('/api/room-terminal/guest-massage/live', { preHandler: terminal }, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
+    const bound = await boundOfReq(req);
+    const q = parse(CatalogLiveQuery, req.query ?? {});
+    const deadline = Date.now() + (q.wait === '1' ? GUEST_MASSAGE_CATALOG_LIVE_WAIT_SECONDS * 1000 : 0);
+    let gone = false;
+    reply.raw.once('close', () => (gone = true));
+    for (;;) {
+      const stamp = await guestMassageCatalogStamp(deps, bound, q.mode);
+      const left = deadline - Date.now();
+      if (stamp.version !== q.since || left <= 0 || gone) {
+        const view = await guestMassageView(deps, bound, q.mode);
+        return { version: stamp.version, view } satisfies GuestMassageCatalogLivePayload;
+      }
+      const boundaryWait = stamp.nextBoundaryMs !== null ? Math.max(50, stamp.nextBoundaryMs - Date.now()) : left;
+      await waitForGuestMassageCatalogChange(Math.min(GUEST_MASSAGE_CATALOG_RECHECK_MS, left, boundaryWait));
+    }
   });
 
   app.get('/api/room-terminal/guest-massage/photos/:id', { preHandler: terminal }, async (req, reply) => {
@@ -1040,7 +1141,7 @@ export function registerGuestMassageRoutes(app: FastifyInstance, deps: Deps) {
       SELECT p.mime, p.size_bytes, p.data, p.storage, o.key AS object_key
       FROM technician_photos p LEFT JOIN blob_objects o ON o.id = p.object_id
       WHERE p.id = ${id} AND p.store_id = ${currentStoreId()}
-        AND EXISTS (SELECT 1 FROM technicians t WHERE p.id IN (t.photo_id, t.photo2_id, t.photo3_id) AND t.store_id = ${currentStoreId()} AND t.active AND t.customer_visible)`;
+        AND EXISTS (SELECT 1 FROM technicians t WHERE p.id IN (t.photo_id, t.photo2_id, t.photo3_id) AND t.store_id = ${currentStoreId()} AND t.active AND t.listed)`;
     if (!img) throw notFound('照片不存在');
     const data = await readBlobBuffer(
       sql,
@@ -1058,7 +1159,9 @@ export function registerGuestMassageRoutes(app: FastifyInstance, deps: Deps) {
     return { ok: true };
   });
   app.post('/api/room-terminal/guest-massage/tag', { preHandler: terminal }, async (req) => checkGuestMassageTag(deps, await boundOfReq(req), req.body));
+  app.post('/api/room-terminal/guest-massage/tag-sessions', { preHandler: terminal }, async (req) => lookupGuestTagSessions(deps, await boundOfReq(req), req.body));
   app.post('/api/room-terminal/guest-massage/orders', { preHandler: terminal }, async (req) => placeGuestMassageOrder(deps, await boundOfReq(req), req.body, ctxOf(req)));
+  app.post('/api/room-terminal/guest-massage/extend', { preHandler: terminal }, async (req) => extendGuestMassageOrder(deps, await boundOfReq(req), req.body, ctxOf(req)));
   app.get('/api/room-terminal/guest-massage/orders/:key', { preHandler: terminal }, async (req) => {
     const b = await boundOfReq(req);
     const { key } = parse(z.object({ key: z.uuid('操作编号不正确') }), req.params);
@@ -1067,11 +1170,12 @@ export function registerGuestMassageRoutes(app: FastifyInstance, deps: Deps) {
     return toGuestOrder(found);
   });
 
-  // 康美「项目安排」&「康美养生」：0.5 秒长轮询实时新单、知晓、已排房、取消
+  // 康美「项目安排」&「康美养生」：0.5 秒长轮询实时新单、加钟变动、知晓、已排房、取消
   const deskReaders = guardAny('room.arrange', 'room.operate', 'technician.dispatch', 'frontdesk.operate');
   const deskHandlers = guardAny('room.arrange', 'room.operate', 'technician.dispatch');
 
   app.get('/api/guest-massage/orders/live', { preHandler: deskReaders }, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
     const q = parse(LiveQuery, req.query ?? {});
     const deadline = Date.now() + (q.wait === '1' ? GUEST_MASSAGE_LIVE_WAIT_SECONDS * 1000 : 0);
     let gone = false;

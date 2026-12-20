@@ -80,7 +80,7 @@ export function onAuthError(fn: Listener): () => void {
   };
 }
 
-type RequestOptions = { timeoutMs?: number; keepalive?: boolean };
+type RequestOptions = { timeoutMs?: number; keepalive?: boolean; cache?: RequestCache };
 
 /**
  * 发一个请求。服务器明确没处理的三种（系统忙、请求太频繁、系统正忙）原样自动重发：照 Retry-After，没有就 0.5、1、2 秒左右，
@@ -125,6 +125,7 @@ async function requestOnce<T>(method: 'GET' | 'POST' | 'PUT', url: string, body:
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: controller.signal,
       ...(options.keepalive ? { keepalive: true } : {}),
+      ...(options.cache ? { cache: options.cache } : {}),
     });
     // fetch 在收到响应头时就会完成。读完正文才算成功，半截的成功回包不能丢掉原操作编号。
     receivedAt = Date.now();
@@ -178,7 +179,7 @@ async function requestOnce<T>(method: 'GET' | 'POST' | 'PUT', url: string, body:
 
 export const api = {
   /** timeoutMs：长轮询（康美养生页的呼叫弹窗，服务端最多等 20 秒）要比默认的 15 秒长 */
-  get: <T>(url: string, options?: { timeoutMs?: number }) => request<T>('GET', url, undefined, options),
+  get: <T>(url: string, options?: { timeoutMs?: number; cache?: RequestCache }) => request<T>('GET', url, undefined, options),
   post: <T>(url: string, body?: unknown, options?: { timeoutMs?: number }) => request<T>('POST', url, body ?? {}, options),
   put: <T>(url: string, body: unknown, options?: { timeoutMs?: number; keepalive?: boolean }) => request<T>('PUT', url, body, options),
 };

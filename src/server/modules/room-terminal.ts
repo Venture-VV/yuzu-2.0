@@ -71,6 +71,7 @@ import { poolTechnician } from './pool';
 import { releaseQueued } from './room-center-queue';
 import { settleQuietly } from './room-waits';
 import { LIVE_RECHECK_MS, waitForCallChange, wakeCallWatchers } from './room-terminal-live';
+import { wakeGuestMassageCatalogWatchers } from './guest-massage-live';
 import { groupDispatchOf, groupDispatchSql } from './room-dispatch';
 
 const clientKey = z.uuid('缺少有效的操作编号，请刷新页面后重试');
@@ -625,6 +626,7 @@ export async function terminalPause(deps: Deps, t: Bound, sessionId: number, raw
       businessDate: await businessDate(tx, deps, at),
     });
   });
+  wakeGuestMassageCatalogWatchers();
 }
 
 /**
@@ -666,6 +668,7 @@ export async function resumeSession(deps: Deps, sessionId: number, raw: unknown,
       businessDate: await businessDate(tx, deps, at),
     });
   });
+  wakeGuestMassageCatalogWatchers();
 }
 
 const RequestInput = z.object({

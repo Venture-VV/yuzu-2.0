@@ -573,6 +573,7 @@ export type AuditAction =
   | 'massage_unlock_card_revoked'
   | 'guest_massage_unlocked'
   | 'guest_massage_order_placed'
+  | 'guest_massage_extended'
   | 'guest_massage_order_arranged'
   | 'guest_massage_order_cancelled'
   | 'room_center_move'

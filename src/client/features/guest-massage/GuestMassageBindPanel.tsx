@@ -8,7 +8,7 @@ import type { TerminalBindOptions, TerminalBindRoom } from '@shared/room-termina
 import { api, errorMessage, isRejected } from '../../lib/api';
 import { useServerNow } from '../../lib/serverClock';
 
-const relogin = () => void api.post('/api/auth/logout').finally(() => window.location.assign('/login'));
+const relogin = () => void api.post('/api/auth/logout').finally(() => window.location.assign(window.location.pathname));
 
 function randomDeviceKey(): string {
   const bytes = new Uint8Array(32);
@@ -66,11 +66,11 @@ export function GuestMassageBindPanel({ mode, currentLabel, onBound, onCancel }:
   };
 
   return (
-    <div className="flex min-h-dvh flex-col bg-gm-bg px-10 py-8 text-gm-ink" data-testid="gm-bind-panel">
-      <div className="mb-6 flex items-center justify-between border-b border-gm-gold/15 pb-5">
+    <div className="flex min-h-dvh flex-col bg-gm-bg px-5 py-5 text-gm-ink 2xl:px-10 2xl:py-8" data-testid="gm-bind-panel">
+      <div className="mb-4 flex items-center justify-between border-b border-gm-gold/15 pb-3 2xl:mb-6 2xl:pb-5">
         <div>
-          <p className="text-[13px] tracking-[0.18em] text-gm-muted uppercase">{meta.subtitle} · DEVICE BIND</p>
-          <h1 className="mt-1 text-[30px] font-medium text-gm-ink">
+          <p className="text-[12px] tracking-[0.18em] text-gm-muted uppercase 2xl:text-[13px]">{meta.subtitle} · DEVICE BIND</p>
+          <h1 className="mt-0.5 text-[22px] font-medium text-gm-ink 2xl:mt-1 2xl:text-[30px]">
             {meta.title} · 绑定房间 / 床位{currentLabel ? `（当前：${currentLabel}）` : ''}
           </h1>
         </div>

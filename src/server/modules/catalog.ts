@@ -29,6 +29,7 @@ import { MAX_STORE_PRICE_REASON } from '@shared/frontdesk-v8117';
 import { formatYuan } from '@shared/money';
 import { MAX_ITEM_ROOMS } from '@shared/room-waits';
 import { skuCodesOf } from './product-sku-codes';
+import { wakeGuestMassageCatalogWatchers } from './guest-massage-live';
 
 const PlanInput = z.object({
   name: z.string().trim().min(1, '请填写套餐名称').max(32, '名称最多 32 个字'),
@@ -156,6 +157,7 @@ export async function writeItem(tx: Tx, id: number | null, i: Omit<ItemData, 'ti
   await tx`
     INSERT INTO service_item_prices (item_id, tier, price)
     SELECT ${itemId}, unnest(${i.tiers.map((t) => t.tier)}::text[]), unnest(${i.tiers.map((t) => t.price)}::bigint[])`;
+  wakeGuestMassageCatalogWatchers();
   return itemId;
 }
 
@@ -355,6 +357,7 @@ export function registerCatalogRoutes(app: FastifyInstance, { sql }: Deps) {
         ip: req.ip,
       });
     });
+    wakeGuestMassageCatalogWatchers();
     return loadCatalog(sql, true);
   };
   app.post('/api/items/:id/delete', { preHandler: guard('catalog.manage') }, (req) => setDeleted(req, true));
@@ -427,6 +430,7 @@ export function registerCatalogRoutes(app: FastifyInstance, { sql }: Deps) {
         detail: { name: item.name, tier: input.tier, before, after: input.price, basePrice: Number(p.price), reason: input.reason, dish: recorded },
         ip: req.ip,
       });
+      wakeGuestMassageCatalogWatchers();
       return { ok: true, changed: true };
     });
   });
