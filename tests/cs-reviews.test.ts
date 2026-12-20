@@ -548,6 +548,59 @@ describe('多部门联动、多选责任人、评查导图与应用总开关（K
       expect(seen2.body.marked).toBe(1);
       expect((await detail(kitchenLead, r2.id)).myUnreadCc).toBe(false);
       expect((await detail(cs, r2.id)).headCcs.find((c) => c.deptKey === 'kitchen')?.readAt).not.toBeNull();
+
+      // 回归（Codex P1 #1）：单次批量转发超过 60 条（65 条）时，先确认前 60 条后剩余 5 条必须仍能进入 pendingAlerts 不饥饿
+      const bulkIds: number[] = [];
+      for (let i = 0; i < 65; i++) {
+        const [ins] = await ctx.sql<{ id: number }[]>`
+          INSERT INTO cs_reviews (store_id, client_key, occurred_on, dept_key, dept_name, content, created_by)
+          VALUES (1, ${randomUUID()}, ${today()}, 'front', '前厅部', ${`超60条批量转发压测 #${i}`}, ${csId})
+          RETURNING id`;
+        bulkIds.push(Number(ins!.id));
+        await ctx.sql`INSERT INTO cs_review_departments (review_id, dept_key, dept_name) VALUES (${ins!.id}, 'front', '前厅部')`;
+      }
+      const bulkFw = await api<{ sendId: number }>(ctx.app, cs, 'POST', '/api/cs-reviews/forward', {
+        clientKey: randomUUID(),
+        ids: bulkIds,
+        to: [],
+        note: '超60条批量转发压测',
+        dueHours: null,
+      });
+      expect(bulkFw.status, JSON.stringify(bulkFw.body)).toBe(200);
+      const firstBatch = (await api<CsMe>(ctx.app, frontLead, 'GET', '/api/cs-reviews/me')).body.pendingAlerts.filter((a) => a.sendId === bulkFw.body.sendId);
+      expect(firstBatch).toHaveLength(60);
+      for (const a of firstBatch) {
+        await api(ctx.app, frontLead, 'POST', `/api/cs-reviews/${a.reviewId}/seen`, { sendId: bulkFw.body.sendId, action: 'ack' });
+      }
+      const restBatch = (await api<CsMe>(ctx.app, frontLead, 'GET', '/api/cs-reviews/me')).body.pendingAlerts.filter((a) => a.sendId === bulkFw.body.sendId);
+      expect(restBatch).toHaveLength(5);
+      for (const a of restBatch) {
+        await api(ctx.app, frontLead, 'POST', `/api/cs-reviews/${a.reviewId}/seen`, { sendId: bulkFw.body.sendId, action: 'ack' });
+      }
+      expect((await api<CsMe>(ctx.app, frontLead, 'GET', '/api/cs-reviews/me')).body.pendingAlerts.some((a) => a.sendId === bulkFw.body.sendId)).toBe(false);
+
+      // 回归（Codex P1 #2）：回复通知使用独立 ref_type='cs_review_reply_event'，打开其他差评绝不误标该回复通知为已读
+      const replyTarget = await submit(cs, 'kitchen', '回复通知命名空间隔离测试');
+      const rep = await api<CsReviewDetail>(ctx.app, kitchenLead, 'POST', `/api/cs-reviews/${replyTarget.id}/reply`, {
+        clientKey: randomUUID(),
+        note: '厨房已完成整改',
+        planDate: null,
+        imageIds: [],
+      });
+      expect(rep.status).toBe(200);
+      const replyEvId = rep.body.events.find((e) => e.kind === 'reply')!.id;
+      const [evNotif] = await ctx.sql<{ id: number; refType: string; refId: number; readAt: Date | null }[]>`
+        SELECT id, ref_type, ref_id, read_at FROM oa_notifications
+        WHERE staff_id = ${csId} AND ref_type = 'cs_review_reply_event' AND ref_id = ${replyEvId}`;
+      expect(evNotif).toBeDefined();
+      expect(evNotif!.readAt).toBeNull();
+      // 打开另一条差评不会误消费 replyEvId 通知；打开 replyTarget 本身才会标已读
+      await api(ctx.app, cs, 'POST', `/api/cs-reviews/${r1.id}/seen`, { action: 'view' });
+      const [stillUnread] = await ctx.sql<{ readAt: Date | null }[]>`SELECT read_at FROM oa_notifications WHERE id = ${evNotif!.id}`;
+      expect(stillUnread!.readAt).toBeNull();
+      await api(ctx.app, cs, 'POST', `/api/cs-reviews/${replyTarget.id}/seen`, { action: 'view' });
+      const [nowRead] = await ctx.sql<{ readAt: Date | null }[]>`SELECT read_at FROM oa_notifications WHERE id = ${evNotif!.id}`;
+      expect(nowRead!.readAt).not.toBeNull();
     });
     await step('实时评查多选责任人与导入图片：同步抄送部门负责人并提醒所选责任人，图片按本店严格隔离', async () => {
       const { id } = await submit(cs, 'kitchen', '实时评查多选责任人测试：面条坨了');

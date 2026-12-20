@@ -238,6 +238,7 @@ export async function myUnreadReviewIds(db: Db, actorId: number, ids: readonly n
 
 /** 当前负责人尚未查看确认留痕的未闭环差评提醒队列（供跨页/当页强制弹窗，每方独立留痕互不过滤） */
 export async function pendingAlertsOf(db: Db, staffId: number): Promise<CsPendingAlert[]> {
+  const storeId = currentStoreId();
   const rows = await db<
     {
       reviewId: number;
@@ -259,11 +260,27 @@ export async function pendingAlertsOf(db: Db, staffId: number): Promise<CsPendin
     JOIN cs_review_sends sd ON sd.id = rc.send_id
     JOIN cs_review_send_items i ON i.send_id = sd.id
     JOIN cs_reviews r ON r.id = i.review_id
-    WHERE r.store_id = ${currentStoreId()} AND r.status <> 'closed'
+    WHERE r.store_id = ${storeId} AND r.status <> 'closed'
       AND rc.role = 'cc' AND rc.staff_id = ${staffId} AND rc.read_at IS NULL AND rc.dept_key IS NOT NULL
       AND EXISTS (SELECT 1 FROM cs_review_departments rd WHERE rd.review_id = r.id AND rd.dept_key = rc.dept_key)
+      AND NOT (
+        (SELECT count(*)::int FROM cs_review_send_items x WHERE x.send_id = sd.id) > 1
+        AND EXISTS (
+          SELECT 1 FROM audit_logs al
+          WHERE al.store_id = ${storeId}
+            AND al.action = 'cs_review_seen'
+            AND al.target_type = 'cs_review'
+            AND al.target_id = r.id::text
+            AND al.staff_id = ${staffId}
+            AND (
+              (jsonb_typeof(al.detail->'sendIds') = 'array' AND (al.detail->'sendIds') @> jsonb_build_array(sd.id))
+              OR (al.detail->>'sendId') = sd.id::text
+              OR al.created_at > sd.created_at
+            )
+        )
+      )
     ORDER BY sd.id DESC, r.id DESC
-    LIMIT 60`;
+    LIMIT 120`;
   if (!rows.length) return [];
   const batchIds = [...new Set(rows.filter((r) => r.itemCount > 1).map((r) => Number(r.reviewId)))];
   const audited = await reviewSeenAuditMap(db, batchIds, [staffId]);
@@ -300,6 +317,7 @@ export async function pendingAlertsOf(db: Db, staffId: number): Promise<CsPendin
       createdAt: iso(row.sendCreatedAt)!,
       kind: row.sendKind,
     });
+    if (alerts.length >= 60) break;
   }
   return alerts;
 }
@@ -381,9 +399,9 @@ export async function markReviewSeen(db: Db, actor: Actor, id: number, opts: { s
             AND (SELECT count(*) FROM cs_review_send_items x WHERE x.send_id = i.send_id) = 1
         ))
         ${completedBatchSendIds.length ? db`OR (ref_type = 'cs_review_send' AND ref_id IN ${db(completedBatchSendIds)})` : db``}
-        OR (ref_type = 'cs_review_reply' AND (
-          ref_id = ${id}
-          OR ref_id IN (SELECT e.id FROM cs_review_events e WHERE e.review_id = ${id} AND e.kind = 'reply')
+        OR (ref_type = 'cs_review_reply' AND ref_id = ${id})
+        OR (ref_type = 'cs_review_reply_event' AND ref_id IN (
+          SELECT e.id FROM cs_review_events e WHERE e.review_id = ${id} AND e.kind = 'reply'
         ))
       )`;
   return marked;

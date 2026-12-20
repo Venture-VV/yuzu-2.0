@@ -1124,7 +1124,7 @@ export async function replyReview(deps: Deps, actor: Actor, id: number, raw: unk
     // 回复即视为已处理：同步把本人名下的抄送记录与关联站内通知标为已读并记留痕（不影响其他涉及部门负责人）
     await markReviewSeen(tx, actor, id, { action: 'rectify', ip });
     const myDeptNames = myDepts.map((d) => d.name).join('、');
-    // 通知原登记人及最近评查/转发经办人（用事件编号 evId 作 ref，避免多部门先后回复互相覆盖未读通知）
+    // 通知原登记人及最近评查/转发经办人（用独立命名空间 cs_review_reply_event + 事件编号 evId，避免多部门先后回复互相覆盖或与旧 reviewId 通知串读）
     const handlers = await tx<{ staffId: number }[]>`
       SELECT DISTINCT staff_id FROM cs_review_events
       WHERE review_id = ${id} AND kind IN ('review', 'forward')`;
@@ -1134,7 +1134,7 @@ export async function replyReview(deps: Deps, actor: Actor, id: number, raw: unk
       title: `${clip(myDeptNames, 30)}回复了整改`,
       body: `${clip(b.note, 80)}${imageIds.length ? `（附整改图 ${imageIds.length} 张）` : ''}`,
       link: `/admin/cs-reviews/review?review=${id}`,
-      ref: { type: 'cs_review_reply', id: evId },
+      ref: { type: 'cs_review_reply_event', id: evId },
     });
     await writeAudit(tx, {
       staffId: actor.id,
