@@ -137,6 +137,7 @@ import { registerDeviceSheetRoutes } from './modules/device-sheet-import';
 import { registerOpeningRoutes } from './modules/opening';
 import { registerMemberHistoryRoutes } from './modules/member-history';
 import { registerPrintRoutes } from './modules/print';
+import { registerRoomPrintRoutes } from './modules/room-print';
 import { registerShiftRoutes } from './modules/shifts';
 import { registerDashboardRoutes } from './modules/dashboard';
 import { registerDashboardReportRoutes } from './modules/reports';
@@ -504,6 +505,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerMemberHistoryRoutes(app, deps);
   registerShiftRoutes(app, deps);
   registerPrintRoutes(app, deps);
+  registerRoomPrintRoutes(app, deps);
   registerDashboardRoutes(app, deps);
   registerDashboardReportRoutes(app, deps);
   registerLedgerRoutes(app, deps);
