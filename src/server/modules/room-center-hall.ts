@@ -30,6 +30,7 @@ import { assertRoomCallTypeAllowed, lockBookingsForRoomTx, prepareRoomBookingTx 
 import { loadRoomCenterRules } from './room-center-fees';
 import { HOTEL_ELSEWHERE, openRooms, recordBillLineSellerTx, roomCategoryOf, roomOf, runRoomOp } from './room-center-ops';
 import { feePlansByCategory } from './room-fee-plans';
+import { usageGuestTag } from './usage-payer';
 import { assertNotFenced, lockOpKey } from '../lib/fences';
 import { setTxTimeouts } from '../lib/tx';
 import { erpOpAbandoned } from './erp-ops';
@@ -201,7 +202,9 @@ export async function postRoomGoods(deps: Deps, spaceId: number, raw: unknown, c
     const x = roomOf(await openRooms(tx, today, [spaceId]), spaceId);
     if (x.kind === 'hotel') throw unprocessable('ROOM_NOT_SERVICE', HOTEL_ELSEWHERE);
     const guest = x.room.guests.find((g) => Number(g.visit.id) === input.visitId);
-    if (!guest) throw conflict('GUEST_NOT_IN_ROOM', `这位客人不在 ${x.label}（可能刚退房或换了房），请刷新`);
+    // 开着使用单的房（棋牌房、轰趴房，店主 2026-12-20）：主手牌与房里登记着的客人也能挂，房里没人做康美项目也一样
+    const usageTag = guest ? null : await usageGuestTag(tx, spaceId, input.visitId);
+    if (!guest && usageTag === null) throw conflict('GUEST_NOT_IN_ROOM', `这位客人不在 ${x.label}（可能刚退房或换了房），请刷新`);
     if (input.lines.length) {
       const items = await tx<{ id: number; name: string; category: string; active: boolean; technicianRequired: boolean }[]>`
         SELECT id, name, category, active, technician_required FROM service_items WHERE id IN ${tx(input.lines.map((l) => l.itemId))}`;
@@ -230,8 +233,8 @@ export async function postRoomGoods(deps: Deps, spaceId: number, raw: unknown, c
       ctx,
     );
     await bumpRoomVersion(tx, [spaceId], ctx.actor.id, at);
-    const detail = { room: x.label, tag: guest.visit.tagCode, items: posted.lines.map((l) => l.name), amount: posted.total };
-    await logRoomEvent(tx, { spaceId, kind: 'goods', registrationId: guest.registration ? Number(guest.registration.id) : null, detail, staffId: ctx.actor.id, at });
+    const detail = { room: x.label, tag: guest ? guest.visit.tagCode : usageTag, items: posted.lines.map((l) => l.name), amount: posted.total };
+    await logRoomEvent(tx, { spaceId, kind: 'goods', registrationId: guest?.registration ? Number(guest.registration.id) : null, detail, staffId: ctx.actor.id, at });
     await writeAudit(tx, { staffId: ctx.actor.id, action: 'room_center_goods', targetType: 'space', targetId: spaceId, detail, ip: ctx.ip, businessDate: today });
     return input.visitId;
   });

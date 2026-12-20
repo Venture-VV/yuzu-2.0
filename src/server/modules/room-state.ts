@@ -13,6 +13,7 @@ import type { Db, Tx } from '../db';
 import { conflict } from '../lib/errors';
 import { currentStoreId } from '../lib/store-context';
 import { endIdleFeeRunsTx } from './room-fee-runs-core';
+import { payerVisitSql } from './usage-payer';
 
 /** 这间房占用中（店主 2026-12-18）：拒绝（label 是提示里怎么称呼这间房，如「房间 S301 · 合成 SPA」） */
 export async function assertSpaceNotBlocked(db: Db, spaceId: number, label: string): Promise<void> {
@@ -73,7 +74,7 @@ export async function leftRegsDrop(db: Db | Tx, spaceId: number): Promise<boolea
 }
 
 /**
- * 这间房里现在的客人（餐饮「只填房号」点单按它找到手牌，8.1.16）：开着使用单的（派对房等）取开房的那一位；没有使用单、有登记单的
+ * 这间房里现在的客人（餐饮「只填房号」点单按它找到手牌，8.1.16）：开着使用单的（派对房等）取主手牌（店主 2026-12-20：能换，没换过是开房的那一位）；没有使用单、有登记单的
  * 取先登记的那一位；钟房直接派进来的，取还没结束的钟里最早那一张的客人；都没有（空房、待清、维修、大厅）为 null。
  * 使用单排第一（店主 2026-12-16，docs/CRM_ROOM_FLOW.md 第 59 节）：轰趴房先开房、再给房里的客人安排康美项目，点单照旧挂开房的手牌，
  * 不因为有人登记了项目改挂到他身上；别的房间不会同时有使用单和登记单，先后不变。轰趴房、休息大厅的床位上钟都下了的登记不算（leftRegSql）。
@@ -84,7 +85,7 @@ export async function currentGuestOfSpace(db: Db, spaceId: number): Promise<{ vi
   const [row] = await db<{ visitId: number; tagNo: string; memberId: number | null }[]>`
     SELECT g.visit_id, h.code AS tag_no, v.member_id
     FROM (
-      SELECT u.visit_id, 0 AS rank, u.id AS seq FROM space_usages u
+      SELECT ${payerVisitSql(db)} AS visit_id, 0 AS rank, u.id AS seq FROM space_usages u
       WHERE u.space_id = ${spaceId} AND u.status = 'open' AND u.store_id = ${currentStoreId()}
       UNION ALL
       SELECT r.visit_id, 1 AS rank, r.id AS seq FROM room_registrations r

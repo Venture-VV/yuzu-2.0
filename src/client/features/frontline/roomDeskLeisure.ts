@@ -6,6 +6,7 @@
  */
 import type { RoomCard as Room, RoomCenterBoard, RoomGuestLookup } from '@shared/room-center';
 import { toHalfWidth } from '@shared/halfwidth';
+import { usagePrimary } from '@shared/usages';
 import type { useAsk } from './deskKit';
 import type { useHotelOps } from './roomDeskHotel';
 import { opensLikeTable, partyOpen, roomName } from './roomDeskModel';
@@ -118,7 +119,13 @@ export function leisureDesk(c: LeisureCtx) {
         options: list.map((x) => ({
           label: roomName(x.room),
           sub:
-            x.act === 'items' ? `轰趴房开着${x.room.usage ? `（手牌 ${x.room.usage.tagCode}）` : ''}：安排康美项目` : x.room.status === 'booked' ? '已预订' : x.room.wormhole ? '虫洞 · 空闲' : '空闲',
+            x.act === 'items'
+              ? `轰趴房开着${x.room.usage ? `（主手牌 ${usagePrimary(x.room.usage).tagCode}）` : ''}：安排康美项目`
+              : x.room.status === 'booked'
+                ? '已预订'
+                : x.room.wormhole
+                  ? '虫洞 · 空闲'
+                  : '空闲',
           value: x.room.key,
         })),
         placeholder: '回车开第一间，或敲房号',

@@ -227,8 +227,15 @@ export interface UsageDetail {
   spaceCode: string;
   spaceName: string;
   businessType: string;
+  /** 开单的那位（使用人）；房费挂谁看 payerVisitId */
   visitId: number;
   tagCode: string;
+  /**
+   * 主手牌（店主 2026-12-20：棋牌房、轰趴房这类开房计时房只挂一位主手牌，房里别的客人登记了也不挂房费；按人按小时的是付费人）：
+   * 结束使用时房费挂这一位。没加过人的就是开单那位；升级前的服务端没有
+   */
+  payerVisitId?: number;
+  payerTagCode?: string;
   /** 使用人这次来访的状态（在店 / 已结账 / 已撤销） */
   visitStatus: 'open' | 'settled' | 'cancelled';
   guests: number;
@@ -264,9 +271,37 @@ export interface UsageDetail {
    * 有它的不看 catalog、pricing；升级前的服务端没有
    */
   price?: { tierHours: number | null; tiers: PartyTier[]; amount: number | null; text: string | null; round: string | null } | null;
-  /** 5e-3b（JG8）：按人按小时的房里登记的每张手牌一段（登记先后）；付费人那一位 payer；不是按人按小时的为空 */
+  /**
+   * 5e-3b（JG8）：按人按小时的房里登记的每张手牌一段（登记先后）；付费人那一位 payer。
+   * 店主 2026-12-20 起开房计时房（棋牌房、轰趴房……）加过人的也有：payer 是主手牌，别的只登记、不挂房费；没加过人的为空
+   */
   people?: UsageGuestView[] | null;
+  /** 按人按小时（每人一段、各算房费）；false 是开房计时房的主手牌（只挂主手牌）。升级前的服务端没有 */
+  perPerson?: boolean;
 }
+
+/** 现在房费挂谁（主手牌 / 付费人）：升级前的服务端没有 payer 那两项，取开单的那位 */
+export const usagePrimary = (u: Pick<UsageDetail, 'visitId' | 'tagCode' | 'payerVisitId' | 'payerTagCode'>): { visitId: number; tagCode: string } => ({
+  visitId: u.payerVisitId ?? u.visitId,
+  tagCode: u.payerTagCode ?? u.tagCode,
+});
+
+/** 开房计时房里还登记着、不是主手牌的客人（店主 2026-12-20）；按人按小时的、没加过人的为空 */
+export const usageOthers = (u: Pick<UsageDetail, 'people' | 'perPerson'>): UsageGuestView[] => (u.perPerson === false ? (u.people ?? []).filter((p) => p.leftAt === null && !p.payer) : []);
+
+/** 卡片上的「手牌 · 人数」：开房计时房加过人的写主手牌与另登记几位（店主 2026-12-20）；按人按小时、没加过人的照旧写开单的手牌 */
+export function usageGuestText(u: Pick<UsageDetail, 'visitId' | 'tagCode' | 'guests' | 'people' | 'perPerson' | 'payerVisitId' | 'payerTagCode'>): string {
+  if (u.perPerson !== false || !u.people?.length) return `手牌 ${u.tagCode} · ${u.guests} 人`;
+  const others = usageOthers(u).length;
+  return `主手牌 ${usagePrimary(u).tagCode}${others ? ` · 另登记 ${others} 位` : ''} · ${u.guests} 人`;
+}
+
+/**
+ * 开房计时房能不能在房里登记别的客人（店主 2026-12-20，docs/CRM_ROOM_FLOW.md 第 75 节）：开单即占用的房（棋牌房、轰趴房、派对房、娱乐室）能，
+ * 房费只挂主手牌；台位、按人按小时的房型（exclusive，play-pass-data 的 leisureExclusiveTypesOf）与电竞房（刷手牌开台，一台一张手牌）不走这一条。
+ * 电竞房与轰趴房的认法同 roomDeskModel 的 isEsportsType、@shared/room-center 的 isPartyHostType
+ */
+export const usageHostsGuests = (businessType: string, exclusive: readonly string[]): boolean => !exclusive.includes(businessType) && !(/电竞/.test(businessType) && !/轰趴|派对/.test(businessType));
 
 /** 按人按小时的使用单里一张手牌的一段（5e-3b）：从登记起算、移出停 */
 export interface UsageGuestView {

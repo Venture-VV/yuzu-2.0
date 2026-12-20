@@ -27,6 +27,7 @@ function CloseUsageDialog({
   space,
   mode,
   people,
+  perPerson = true,
   onClose,
   onDone,
 }: {
@@ -34,6 +35,8 @@ function CloseUsageDialog({
   space: UsageSpace;
   mode: 'end' | 'cancel';
   people?: UsageDetail['people'];
+  /** 按人按小时（每人一段）；false 是棋牌房、轰趴房的主手牌（店主 2026-12-20） */
+  perPerson?: boolean;
   onClose: () => void;
   onDone: (u: UsageDetail) => void;
 }) {
@@ -101,7 +104,7 @@ function CloseUsageDialog({
               <p data-testid="usage-close-fee">
                 {usage.price.tierHours === null ? '按人按小时，房里登记的每张手牌一段' : `开单选的 ${usage.price.tierHours} 小时档，超了自动升档、只升不降`}（
                 {usage.price.text ?? '算不了，请值班经理核对价格表'}）；用了多久按确认结束那一刻算。
-                {usage.price.tierHours === null ? '每位那份记在各自手牌上（手牌没门票的挂付费人）。' : '挂到付费人的手牌账单上。'}
+                {usage.price.tierHours === null ? '每位那份记在各自手牌上（手牌没门票的挂付费人）。' : `挂到主手牌 ${usage.tagCode} 的手牌账单上。`}
               </p>
             </Notice>
           ) : catalogFee && usage.catalog ? (
@@ -143,7 +146,8 @@ function CloseUsageDialog({
           </>
         )}
         {mode === 'end' && op.state.phase === 'error' && <Notice tone="error">{op.state.message}</Notice>}
-        {mode === 'end' && people && <PayerLeave usage={usage} people={people} onDone={finish} />}
+        {mode === 'end' && people && perPerson && <PayerLeave usage={usage} people={people} onDone={finish} />}
+        {mode === 'end' && people && !perPerson && <PrimaryMove usage={usage} people={people} onDone={onDone} />}
       </div>
     </Dialog>
   );
@@ -193,6 +197,57 @@ function PayerLeave({ usage, people, onDone }: { usage: FloorMapUsage; people: N
   );
 }
 
+/**
+ * 主手牌要先走、房里别的客人接着用（棋牌房、轰趴房，店主 2026-12-20，docs/CRM_ROOM_FLOW.md 第 75 节）：把主手牌换成房里登记着的另一位，
+ * 房间接着计时，结束计费时房费一次挂新主手牌；换完这位就能照常结账。带操作编号（usage_guest），断网时走「结果待确认」
+ */
+function PrimaryMove({ usage, people, onDone }: { usage: FloorMapUsage; people: NonNullable<UsageDetail['people']>; onDone: (u: UsageDetail) => void }) {
+  const session = useSession();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const op = useFrontdeskOp<UsageDetail>({
+    type: 'usage_guest',
+    visitId: null,
+    usageId: usage.id,
+    staffName: session.staff.displayName,
+    pick: (found) => (found.type === 'usage_guest' ? found.usage : null),
+  });
+  const primary = people.find((p) => p.payer && p.leftAt === null);
+  const others = people.filter((p) => !p.payer && p.leftAt === null);
+  if (!primary || others.length === 0) return null;
+  const moved = (u: UsageDetail) => {
+    void qc.invalidateQueries({ queryKey: roomsKey });
+    toast({ tone: 'success', title: `${u.spaceCode} 主手牌换成 ${u.payerTagCode ?? ''}`, body: `房间接着计时，结束计费时房费挂主手牌；手牌 ${primary.tagCode} 能照常结账了` });
+    onDone(u);
+  };
+  const submit = async (to: (typeof others)[number]) => {
+    const u = await op.submit((key) => ({
+      url: `/api/usages/${usage.id}/payer`,
+      body: { clientKey: key, visitId: to.visitId },
+      tagCodes: [primary.tagCode],
+      summary: `主手牌 ${primary.tagCode} 先走，换成 ${to.tagCode}`,
+      amount: null,
+    }));
+    if (u) moved(u);
+  };
+  return (
+    <div data-testid="usage-primary-move">
+      <PendingPanel op={op} onResolved={moved} />
+      <Notice tone="info" title={`主手牌 ${primary.tagCode} 先走、房里的客人接着用`}>
+        <p>把主手牌换成房里登记着的另一位：房间接着计时，房费结束计费时一次挂新主手牌，这位不用先结束、能照常结账。</p>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {others.map((o) => (
+            <Button key={o.visitId} size="sm" variant="secondary" disabled={op.locked} loading={op.busy} onClick={() => void submit(o)} data-testid={`usage-primary-move-${o.tagCode}`}>
+              主手牌换成 {o.tagCode}
+            </Button>
+          ))}
+        </div>
+      </Notice>
+      {op.state.phase === 'error' && <Notice tone="error">{op.state.message}</Notice>}
+    </div>
+  );
+}
+
 /** 由使用单直接结束 / 撤单（不经过平面图） */
 function CloseUsageFor({ usage: d, mode, onClose, onDone }: { usage: UsageDetail; mode: 'end' | 'cancel'; onClose: () => void; onDone: (u: UsageDetail) => void }) {
   const usage: FloorMapUsage = {
@@ -200,7 +255,8 @@ function CloseUsageFor({ usage: d, mode, onClose, onDone }: { usage: UsageDetail
     usageNo: d.usageNo,
     spaceId: d.spaceId,
     visitId: d.visitId,
-    tagCode: d.tagCode,
+    // 房费挂主手牌（店主 2026-12-20：能换；没换过是开单那位）
+    tagCode: d.payerTagCode ?? d.tagCode,
     guests: d.guests,
     note: d.note,
     openedAt: d.openedAt,
@@ -210,7 +266,7 @@ function CloseUsageFor({ usage: d, mode, onClose, onDone }: { usage: UsageDetail
     price: d.price ?? null,
   };
   const space = { id: d.spaceId, code: d.spaceCode, displayName: d.spaceName, businessType: d.businessType, capacity: null };
-  return <CloseUsageDialog usage={usage} space={space} mode={mode} people={d.people} onClose={onClose} onDone={onDone} />;
+  return <CloseUsageDialog usage={usage} space={space} mode={mode} people={d.people} perPerson={d.perPerson ?? true} onClose={onClose} onDone={onDone} />;
 }
 
 /** 按编号取使用单，再用同一个结束 / 撤单对话框：收银台结账前「结束使用并挂房费」（v0.7.28） */

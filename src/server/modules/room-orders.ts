@@ -121,7 +121,7 @@ async function guestOf(db: Db, ref: RoomRef): Promise<{ visitId: number; tagCode
   return stay ? { visitId: Number(stay.visitId), tagCode: stay.tagCode } : null;
 }
 
-/** 这间房里现在的几位客人（卡片上的单数与金额只算他们的）：空间是登记、钟、使用单上的全部在店来访（轰趴房、休息大厅的床位上钟都下了的登记不算，leftRegSql）；客房是在住的入住单 */
+/** 这间房里现在的几位客人（卡片上的单数与金额只算他们的）：空间是登记、钟、使用单上的全部在店来访（使用单开单那位与房里登记着的客人，店主 2026-12-20）（轰趴房、休息大厅的床位上钟都下了的登记不算，leftRegSql）；客房是在住的入住单 */
 export async function currentVisitIds(db: Db, ref: RoomRef): Promise<number[]> {
   const drop = 'spaceId' in ref && (await leftRegsDrop(db, ref.spaceId));
   const rows =
@@ -130,7 +130,10 @@ export async function currentVisitIds(db: Db, ref: RoomRef): Promise<number[]> {
           SELECT g.visit_id FROM (
             SELECT r.visit_id FROM room_registrations r WHERE r.space_id = ${ref.spaceId} AND r.status = 'open' ${drop ? db`AND NOT ${leftRegSql(db)}` : db``}
             UNION SELECT visit_id FROM technician_sessions WHERE space_id = ${ref.spaceId} AND status IN ('waiting', 'serving')
-            UNION SELECT visit_id FROM space_usages WHERE space_id = ${ref.spaceId} AND status = 'open'
+            UNION SELECT u.visit_id FROM space_usages u WHERE u.space_id = ${ref.spaceId} AND u.status = 'open'
+              AND NOT EXISTS (SELECT 1 FROM space_usage_guests x WHERE x.usage_id = u.id)
+            UNION SELECT g.visit_id FROM space_usage_guests g JOIN space_usages u ON u.id = g.usage_id
+              WHERE u.space_id = ${ref.spaceId} AND u.status = 'open' AND g.left_at IS NULL
           ) g JOIN visits v ON v.id = g.visit_id WHERE v.status = 'open'`
       : await db<{ visitId: number }[]>`
           SELECT s.visit_id FROM room_stays s JOIN visits v ON v.id = s.visit_id WHERE s.room_id = ${ref.roomId} AND s.status = 'open' AND v.status = 'open'`;

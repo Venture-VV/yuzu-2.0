@@ -12,7 +12,7 @@ import { formatYuan } from '@shared/money';
 import type { RoomCard as Room } from '@shared/room-center';
 import type { BookingDetail } from '@shared/bookings';
 import { HOUSEKEEPING_LABELS, HOUSEKEEPING_SOURCE_LABELS, MAX_HOUSEKEEPING_NOTE, type Housekeeping, type RoomQuote, type StayCheckoutPreview, type StayDetail } from '@shared/rooms';
-import { MAX_USAGE_GUESTS, MAX_USAGE_NOTE, type UsageDetail } from '@shared/usages';
+import { MAX_USAGE_GUESTS, MAX_USAGE_NOTE, usagePrimary, type UsageDetail } from '@shared/usages';
 import { normalizeTagCode } from '@shared/frontdesk';
 import { api, ApiError, UncertainError } from '../../lib/api';
 import { formatDateTime, formatTime } from '../../lib/utils';
@@ -179,44 +179,67 @@ export function useHotelOps(sel: Room | null, c: HotelCtx) {
   };
   /** 包房 F6：结束计费（再确认一次）；费用按柚子的规则算，挂到手牌。轰趴房里还有没做完的钟的，提醒一句（钟照做，做完房间才空） */
   /**
-   * 在计时的单回车：按人按小时的（电竞房、拼豆房，房间价格表 5e-3b）问加人、移出、换付费人；别的照旧提示结束、撤单怎么做
+   * 在计时的单回车：按人按小时的（电竞房、拼豆房，房间价格表 5e-3b）问加人、移出、换付费人；
+   * 棋牌房、轰趴房这类开房计时房（店主 2026-12-20，docs/CRM_ROOM_FLOW.md 第 75 节）问登记客人、移出、换主手牌——房费只挂主手牌，
+   * 别的客人登记了不挂房费；轰趴房里在做康美项目的客人也能直接设成主手牌。没有「客房入住、退房」权限的照旧只提示怎么做
    */
   const usageEnter = async (r: Room, hint: string) => {
     const u = r.usage;
     if (!u) return;
-    if (!u.people) return c.no(`${roomName(r)}在开单计时`, hint);
+    const perPerson = u.perPerson ?? !!u.people;
+    const primary = usagePrimary(u);
+    if (!perPerson && !c.canOperate) return c.no(`${roomName(r)}开着（主手牌 ${primary.tagCode}）`, hint);
     if (!guard()) return;
-    const here = u.people.filter((p) => p.leftAt === null);
-    const v = await c.kit.askFor({
-      title: `${roomName(r)} · 按人按小时 · ${here.length} 位`,
-      prompt: `付费人 ${here.find((p) => p.payer)?.tagCode ?? '—'}；房费每人一段，记在各自手牌上（手牌没门票的挂付费人）。${hint}`,
-      options: [
-        { label: '加人', sub: '刷手牌，从现在起算', value: 'join' },
-        ...here.filter((p) => !p.payer).map((p) => ({ label: `移出 ${p.tagCode}`, sub: '这一位从现在起停；带门票的那份挂到他的手牌', value: `leave:${p.visitId}` })),
-        ...here.filter((p) => !p.payer).map((p) => ({ label: `改由 ${p.tagCode} 付`, sub: '没门票的那几份挂到这张手牌', value: `payer:${p.visitId}` })),
-      ],
-    });
+    const here = u.people?.filter((p) => p.leftAt === null) ?? [{ visitId: u.visitId, tagCode: u.tagCode, payer: true }];
+    // 轰趴房里在做康美项目、还没登记进这间的客人（换主手牌时服务端补他一段）
+    const doing = isPartyHost(r) ? r.guests.filter((g) => !here.some((p) => p.visitId === g.visitId)) : [];
+    const v = await c.kit.askFor(
+      perPerson
+        ? {
+            title: `${roomName(r)} · 按人按小时 · ${here.length} 位`,
+            prompt: `付费人 ${here.find((p) => p.payer)?.tagCode ?? '—'}；房费每人一段，记在各自手牌上（手牌没门票的挂付费人）。${hint}`,
+            options: [
+              { label: '加人', sub: '刷手牌，从现在起算', value: 'join' },
+              ...here.filter((p) => !p.payer).map((p) => ({ label: `移出 ${p.tagCode}`, sub: '这一位从现在起停；带门票的那份挂到他的手牌', value: `leave:${p.visitId}` })),
+              ...here.filter((p) => !p.payer).map((p) => ({ label: `改由 ${p.tagCode} 付`, sub: '没门票的那几份挂到这张手牌', value: `payer:${p.visitId}` })),
+            ],
+          }
+        : {
+            title: `${roomName(r)} · 主手牌 ${primary.tagCode}${here.length > 1 ? ` · 另登记 ${here.length - 1} 位` : ''}`,
+            prompt: `房费只挂主手牌，房里别的客人登记了不挂房费${isPartyHost(r) ? '；康美项目挂做项目那位自己的手牌' : ''}。${hint}`,
+            options: [
+              { label: '登记客人', sub: '刷房里另一位客人的手牌：不挂房费，以后能换成主手牌、在房里点单', value: 'join' },
+              ...[...here.filter((p) => !p.payer), ...doing].map((p) => ({ label: `主手牌换成 ${p.tagCode}`, sub: '以后房费挂这张，结束计费时一次挂上', value: `payer:${p.visitId}` })),
+              ...here.filter((p) => !p.payer).map((p) => ({ label: `移出 ${p.tagCode}`, sub: '这一位不在这间了，不收费', value: `leave:${p.visitId}` })),
+            ],
+          },
+    );
     if (!v) return;
     let url = `/api/usages/${u.id}/guests`;
     let body: Record<string, unknown> = {};
     let summary = '';
     if (v === 'join') {
-      const tag = await askTag(`加人 · ${roomName(r)}`);
+      const tag = await askTag(`${perPerson ? '加人' : '登记客人'} · ${roomName(r)}`);
       if (!tag) return;
       body = { tagCode: tag };
-      summary = `加人（手牌 ${tag}）`;
+      summary = `${perPerson ? '加人' : '登记客人'}（手牌 ${tag}）`;
     } else {
       const [act, id] = v.split(':');
-      const who = here.find((p) => String(p.visitId) === id);
+      const who = [...here, ...doing].find((p) => String(p.visitId) === id);
       if (!who) return;
       url = act === 'leave' ? `/api/usages/${u.id}/guests/leave` : `/api/usages/${u.id}/payer`;
       body = { visitId: who.visitId };
-      summary = act === 'leave' ? `移出手牌 ${who.tagCode}` : `改由手牌 ${who.tagCode} 付`;
+      summary = act === 'leave' ? `移出手牌 ${who.tagCode}` : perPerson ? `改由手牌 ${who.tagCode} 付` : `主手牌换成 ${who.tagCode}`;
     }
     const done = await people.submit((key) => ({ url, body: { clientKey: key, ...body }, tagCodes: [`房 ${r.code}`], summary, amount: null }));
     if (!done) return;
     c.refresh();
-    c.say(`${roomName(r)}：${summary}`, `现在 ${(done.people ?? []).filter((p) => p.leftAt === null).length} 位；带门票的移出时那份挂他的手牌，其余结束计费时按人算`, r.key);
+    const n = (done.people ?? []).filter((p) => p.leftAt === null).length;
+    c.say(
+      `${roomName(r)}：${summary}`,
+      perPerson ? `现在 ${n} 位；带门票的移出时那份挂他的手牌，其余结束计费时按人算` : `主手牌 ${usagePrimary(done).tagCode}，房费结束计费时挂主手牌；房里登记着 ${n} 位`,
+      r.key,
+    );
   };
   const endUsage = async (r: Room) => {
     if (!guard()) return;
@@ -224,7 +247,7 @@ export function useHotelOps(sel: Room | null, c: HotelCtx) {
     const running = r.guests.flatMap((g) => g.sessions).filter((s) => s.status !== 'done').length;
     const v = await c.kit.askFor({
       title: `结束计费 · ${roomName(r)}`,
-      prompt: `手牌 ${r.usage.tagCode} · ${r.guestText ?? ''}：费用按店里的规则算，挂到手牌；房间转待清${running ? `。房里还有 ${running} 个钟没做完：钟照做，做完房间才空` : ''}`,
+      prompt: `${r.guestText ?? `手牌 ${usagePrimary(r.usage).tagCode}`}：费用按店里的规则算，挂到${r.usage.perPerson ? '手牌' : `主手牌 ${usagePrimary(r.usage).tagCode}`}；房间转待清${running ? `。房里还有 ${running} 个钟没做完：钟照做，做完房间才空` : ''}`,
       options: [{ label: '确认结束', value: 'ok' }],
     });
     if (v !== 'ok') return;
@@ -233,7 +256,7 @@ export function useHotelOps(sel: Room | null, c: HotelCtx) {
     c.refresh();
     c.say(
       `${roomName(r)}结束计费，转待清`,
-      `${u.fee ? `房费 ${formatYuan(u.fee.amount)}${u.fee.openFee > 0 ? `、开台费 ${formatYuan(u.fee.openFee)}` : ''} 挂到手牌 ${u.tagCode}；` : ''}账在手牌上，离店时在收银台结`,
+      `${u.fee ? `房费 ${formatYuan(u.fee.amount)}${u.fee.openFee > 0 ? `、开台费 ${formatYuan(u.fee.openFee)}` : ''} 挂到手牌 ${usagePrimary(u).tagCode}；` : ''}账在手牌上，离店时在收银台结`,
       r.key,
     );
   };

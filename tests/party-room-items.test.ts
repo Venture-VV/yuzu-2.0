@@ -10,7 +10,7 @@ import { test } from './steps';
 import type { RoomCenterBoard } from '../src/shared/room-center';
 import type { RoomCenterRules } from '../src/shared/room-center-rules';
 import type { SpaceLedger } from '../src/shared/spaces';
-import type { UsageRules } from '../src/shared/usages';
+import type { UsageDetail, UsageRules } from '../src/shared/usages';
 import { cashierRoomFees } from '../src/server/modules/room-center-fees';
 import { currentGuestOfSpace, leftRegsDrop, leftRegSql } from '../src/server/modules/room-state';
 import { createStaff } from '../src/server/modules/staff';
@@ -142,6 +142,23 @@ test('轰趴房：先开房，开了房才安排康美项目（店主 2026-12-16
     expect(kb.rooms.find((r) => r.code === 'S201')).toMatchObject({ usageOpen: false });
   });
   await step('点单挂开房的手牌（餐饮「只填房号」、房里点水吧果吧同一个口径）：有人登记了项目也不改挂', async () => {
+    expect(await currentGuestOfSpace(ctx.sql, spaceId.P201!)).toEqual({ visitId: opener.visitId, tagNo: opener.tagCode, memberId: null });
+  });
+  await step('店主 2026-12-20（第 75 节）：主手牌能换成在房里做康美项目的客人（补他一段），点单跟着挂新主手牌；不在房里的不行；换回开房的那位照旧', async () => {
+    const id = (await room('P201')).usage!.id;
+    const payer = (visitId: number) => api(ctx.app, ctx.clerk, 'POST', `/api/usages/${id}/payer`, { clientKey: randomUUID(), visitId });
+    const outsider = await enter();
+    expect((await payer(outsider.visitId)).body.error).toMatchObject({ code: 'GUEST_NOT_IN' });
+    const moved = await payer(b.visitId);
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    expect(moved.body).toMatchObject({ perPerson: false, payerVisitId: b.visitId, payerTagCode: b.tagCode });
+    expect((moved.body as UsageDetail).people?.map((p) => [p.tagCode, p.payer])).toEqual([
+      [opener.tagCode, false],
+      [b.tagCode, true],
+    ]);
+    expect(await currentGuestOfSpace(ctx.sql, spaceId.P201!)).toMatchObject({ visitId: b.visitId });
+    expect((await room('P201')).guestText).toBe(`主手牌 ${b.tagCode} · 另登记 1 位 · 4 人`);
+    expect((await payer(opener.visitId)).status).toBe(200);
     expect(await currentGuestOfSpace(ctx.sql, spaceId.P201!)).toEqual({ visitId: opener.visitId, tagNo: opener.tagCode, memberId: null });
   });
   await step('房费只按使用单收：这一类设了按时间的房费，下了钟过了免费时长，收银台照样不按登记另算（不重复收）', async () => {
