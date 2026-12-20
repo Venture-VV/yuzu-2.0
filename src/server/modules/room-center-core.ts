@@ -242,7 +242,7 @@ export async function loadRoomFacts(db: Db, today: string, spaceIds?: number[]):
       const mineSessions = sessions.filter(
         (s) =>
           Number(s.visitId) === Number(r.visitId) &&
-          ((r.sessionId !== null && Number(s.id) >= Number(r.sessionId)) || (s.status !== 'done' && s.spaceId !== null && Number(s.spaceId) === Number(r.spaceId))),
+          ((r.sessionId !== null && Number(s.id) >= Number(r.sessionId)) || ((s.status === 'waiting' || s.status === 'serving') && s.spaceId !== null && Number(s.spaceId) === Number(r.spaceId))),
       );
       // 休息的登记（8.3.57 FL5，房11）：客人在床位上休息，钟都下了也还占着床位，离开床位（退房）或结账离店才空出来
       if ((lobby || party) && r.kind !== 'rest' && r.sessionId !== null && !mineSessions.some((s) => s.status !== 'done')) return [];
