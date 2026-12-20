@@ -22,10 +22,16 @@ export function useCmdSearch(cmd: string) {
   return { cmdMatches, cmdCur, setCmdCur, cmdPick };
 }
 
-/** 这台电脑存的快捷栏：原来放在外面的「买角」（buy）换成「下单」（店主 2026-12-20），留在原来的位置；已经没有的命令、重复的去掉。存的不是一串命令名时返回 null（用默认的） */
+/**
+ * 改了 id 的命令（店主 2026-12-20）：买角（buy）换成「下单」；XD8 并掉的几条换成并进去的那条——
+ * 仅打单、锁单 → 打单，撤下备注 → 备注，外出记录 → 外出清单。全组离场、全部不管没有替代的命令，去掉
+ */
+const RENAMED_PINS: Readonly<Record<string, string>> = { buy: 'order', printonly: 'print', lock: 'print', unnote: 'note', awayRecords: 'awayList' };
+
+/** 这台电脑存的快捷栏：改了 id 的换成新的那条，留在原来的位置；已经没有的命令、重复的去掉。存的不是一串命令名时返回 null（用默认的） */
 export function savedPins(saved: unknown): string[] | null {
   if (!Array.isArray(saved) || !saved.every((x) => typeof x === 'string')) return null;
-  return saved.map((id) => (id === 'buy' ? 'order' : id)).filter((id, i, all) => CMDS.some((c) => c.id === id) && all.indexOf(id) === i);
+  return saved.map((id) => RENAMED_PINS[id] ?? id).filter((id, i, all) => CMDS.some((c) => c.id === id) && all.indexOf(id) === i);
 }
 
 export function useQuickbar() {

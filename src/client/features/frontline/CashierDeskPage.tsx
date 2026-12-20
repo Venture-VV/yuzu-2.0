@@ -530,8 +530,7 @@ export function CashierDeskPage() {
     if (away.run(id)) return; // 外出清单、取消超时提醒（cashierDeskAway.ts）
     if (!v) return toast({ tone: 'info', title: stale ? '正在取下一位的账，取到了再办' : '先敲牌号打开一张手牌' });
     if (id === 'undo') return goTab('trail');
-    if (id === 'printonly' || (id === 'print' && !open)) return printPrebill(v);
-    if (id === 'print' || id === 'lock') return void billLock.lock(payMates, id === 'print');
+    if (id === 'print') return void (open ? billLock.printCmd(payMates) : printPrebill(v)); // F9 打单：先问打单并锁账、只打不锁、只锁不打（XD8）
     if (id === 'unlock') return void billLock.unlock(payMates);
     if (PERK_CMDS.has(id) && !leaveForPerk({ paying, locked: op.locked, scanWaiting, uncertain: !!scan.uncertain, rows: pay.rows, leavePay, say: toast }, c.name)) return; // SY5：收款中先退回账单再办
     if (id === 'discount') return void cmdDiscount();
@@ -549,7 +548,6 @@ export function CashierDeskPage() {
     const onlyThis = () => setSkip({ key: teamKey, ids: mates.filter((m) => m.visitId !== v.id).map((m) => m.visitId) });
     if (id === 'single') return mates.find((m) => m.visitId === v.id)?.master ? void teamLeave.start(v, onlyThis) : onlyThis();
     if (id === 'leave') return void (ticks.leave ? payKey() : teamLeave.start(v, onlyThis));
-    if (id === 'together' || id === 'none') return checkAll(id === 'together');
     if (id === 'add' || id === 'order') {
       if (!leavePay()) return;
       goTab('lines');
@@ -558,7 +556,6 @@ export function CashierDeskPage() {
     if (id === 'remove') return void cmdRemove(v);
     if (id === 'round') return cmdRound();
     if (id === 'note') return void cmdNote(v);
-    if (id === 'unnote') return void cmdUnnote(v);
     if (id === 'ticket') return void cmdTicket(v);
     if (id === 'move') return void cmdMove(v);
     if (id === 'proxy') return void member.cmdProxy(v);
@@ -616,7 +613,7 @@ export function CashierDeskPage() {
     refresh([...new Set([...mates.map((m) => m.visitId), ...ids])]);
     void preview.refetch();
   };
-  // 结账锁单（8.3.27 I04）：F9 打单并锁单、仅打单、锁单、解锁；按这次勾了结的几张（cashierDeskBillLock.tsx）
+  // 结账锁单（8.3.27 I04）：F9 打单（问打单并锁账、只打不锁、只锁不打，XD8）、解锁；按这次勾了结的几张（cashierDeskBillLock.tsx）
   const billLock = useBillLock({ v, open, mates, staffName: session.staff.displayName, askFor, refreshTeam, canLock: can('frontdesk.checkout') });
   const adjust = useBillAdjust({ v, p, visitIds, base: p?.discountBase ?? due, active: activeReduce, askFor, refreshTeam });
   const groupBuy = useGroupBuy({ v, p, askFor, refreshTeam }); // F11 团购券登记、撤掉（8.3.34 I19）
@@ -1092,7 +1089,6 @@ export function CashierDeskPage() {
     cmdRefundDeposit,
     refundDeposit,
     cmdNote,
-    cmdUnnote,
     cmdTicket: changeTicketType,
     cmdMove,
     cmdMerge,

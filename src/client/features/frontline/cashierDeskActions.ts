@@ -614,8 +614,24 @@ export function cashierDeskCommands({
       toast({ tone: 'success', title: `押金 ${formatYuan(d.amount)} ${how}` });
     }
   };
-  /** 备注：记到这位客人或同组（接口同发卡台客人卡上的备注） */
+  /**
+   * 备注：记到这位客人或同组（接口同发卡台客人卡上的备注）。
+   * XD8（店主 2026-12-20）起「撤下备注」并进这一条：这张牌上有这个账号能撤的备注时先问写还是撤，回车是写一条
+   */
   const cmdNote = async (x: VisitDetail) => {
+    const removable = can('frontdesk.operate') || can('frontdesk.checkout') ? removableRemarks(x.remarks, session.staff.id, can('frontdesk.correct')).length : 0;
+    const what = removable
+      ? await askFor({
+          title: '备注',
+          prompt: `手牌 ${x.tag.code} 上有 ${removable} 条你能撤的备注：写一条新的，还是撤下一条？`,
+          options: [
+            { label: '写一条', sub: '记给这位客人或同组', value: 'write' },
+            { label: '撤下一条', sub: '记错了撤掉；撤下的照旧留着（划掉显示）', value: 'remove' },
+          ],
+        })
+      : 'write';
+    if (what === 'remove') return cmdUnnote(x);
+    if (what !== 'write') return;
     const scope = x.group
       ? await askFor({
           title: '备注',
@@ -920,7 +936,6 @@ export function cashierDeskCommands({
     cmdRefundDeposit,
     refundDeposit,
     cmdNote,
-    cmdUnnote,
     cmdTicket,
     cmdMove,
     cmdMerge,
