@@ -1,7 +1,7 @@
 // 对客按摩双 APK 子视图集合（提交完成页、项目详情页、技师资料页、确认安排与提前预约页）：
 // 从 GuestMassagePage 拆出，保持主文件简洁易读，同时全部文字 ≥ 12px、双分辨率（1067×600 / 1920×1080）完整适配。
 
-import { CalendarClock, Check, ChevronRight, Clock3, CreditCard, Info, Lock, Nfc } from 'lucide-react';
+import { CalendarClock, Check, ChevronRight, Clock3, Lock, Nfc } from 'lucide-react';
 import { EXTEND_MODE_LABELS } from '@shared/clockroom';
 import {
   GUEST_MASSAGE_MODE_META,
@@ -125,8 +125,8 @@ export function GuestMassageProjectDetailView({
         </div>
         <p className="mt-4 text-[14px] leading-relaxed text-gm-ink-3 2xl:mt-6 2xl:text-[16px]">
           {mode === 'room'
-            ? '首次下单按整项安排，经服务员权限卡二次确认解锁并刷手牌后 0.5 秒同步康美「项目安排」排房；服务中如需加钟，由服务员二次确认后按门店单双钟规则计价。'
-            : '首次下单按整项安排，经服务员权限卡二次确认解锁并刷手牌后直连系统安排技师；服务中如需加钟，由服务员二次确认后按门店单双钟规则计价。'}
+            ? '首次下单按整项安排，请呼叫服务员刷卡解锁后轻贴手牌提交，我们将尽快为您安排专属包房；服务中如需加钟，由服务员解锁后按门店单双钟规则计价。'
+            : '首次下单按整项安排，请呼叫服务员刷卡解锁后轻贴手牌下单；服务中如需加钟，由服务员解锁后按门店单双钟规则计价。'}
         </p>
         {item.defaultExtendOptions.length > 0 && (
           <div className="mt-4 rounded-xl border border-gm-gold/14 bg-gm-card-hi p-4 2xl:mt-6 2xl:rounded-2xl 2xl:p-5">
@@ -240,7 +240,6 @@ export function GuestMassageConfirmView({
   unlockLeftSec,
   cardBusy,
   cardMessage,
-  usbConnected,
   scheduleOptions,
   activeScheduleOption,
   onPickSchedule,
@@ -257,7 +256,6 @@ export function GuestMassageConfirmView({
   unlockLeftSec: number;
   cardBusy: boolean;
   cardMessage: { tone: 'error' | 'warning' | 'info'; text: string } | null;
-  usbConnected: boolean;
   scheduleOptions: ScheduleOptionItem[];
   activeScheduleOption: ScheduleOptionItem | null;
   onPickSchedule: (key: ScheduleOptionItem['key']) => void;
@@ -349,10 +347,7 @@ export function GuestMassageConfirmView({
           </div>
           <div className="flex items-center py-1.5 2xl:py-3">
             <span className="w-24 shrink-0 text-gm-muted 2xl:w-32">{mode === 'lounge' ? '服务床位' : '当前房号'}</span>
-            <span className="min-w-0 flex-1 truncate font-medium text-gm-ink">
-              {view.space.label}
-              {mode === 'room' ? '（提交后 0.5 秒推送康美排房）' : ''}
-            </span>
+            <span className="min-w-0 flex-1 truncate font-medium text-gm-ink">{view.space.label}</span>
           </div>
           {view.config.showPriceOnConfirm && quote && (
             <div className="flex items-center py-1.5 2xl:py-3">
@@ -403,7 +398,7 @@ export function GuestMassageConfirmView({
             <span className={`inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[12px] font-bold ${isUnlocked ? 'bg-gm-ok text-gm-ok-bg' : 'bg-gm-gold text-gm-ink-dark'}`}>
               {isUnlocked ? '✓' : '1'}
             </span>
-            <span className="truncate">{isUnlocked ? `权限卡已解锁 · ${unlock.staffName}（${unlockLeftSec}s）` : '呼叫服务员二次确认 · 刷权限卡解锁'}</span>
+            <span className="truncate">{isUnlocked ? `权限卡已解锁 · ${unlock.staffName}（${unlockLeftSec}s）` : '请呼叫服务员解锁下单'}</span>
           </div>
           <span className="text-gm-muted">→</span>
           <div
@@ -418,29 +413,6 @@ export function GuestMassageConfirmView({
           </div>
         </div>
 
-        {/* 刷卡感应引导框（纯提示，无呼叫服务员按钮） */}
-        <div
-          className={`mt-2 flex items-center gap-3 rounded-xl border px-3.5 py-2 2xl:mt-3 2xl:gap-4 2xl:rounded-2xl 2xl:px-5 2xl:py-4 ${
-            isUnlocked ? 'border-gm-gold bg-gradient-to-br from-gm-gold-hi/18 to-gm-card' : 'border-gm-gold-mid/45 bg-gradient-to-br from-gm-gold/10 to-gm-card'
-          }`}
-        >
-          <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-gm-gold/35 bg-gm-gold/12 text-gm-gold 2xl:size-12">
-            {isUnlocked ? <Nfc className="size-5 2xl:size-6" aria-hidden /> : <CreditCard className="size-5 2xl:size-6" aria-hidden />}
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="text-[13px] font-semibold text-gm-gold-pale 2xl:text-[18px]">
-              {cardBusy ? (isUnlocked ? '正在提交订单…' : '正在核验员工固定权限卡…') : isUnlocked ? '服务员已确认解锁 · 请客人轻贴手牌完成下单' : '请先呼叫服务员二次确认，并由服务员刷权限卡解锁'}
-            </div>
-            <div className="mt-0.5 text-[12px] text-gm-ink-3 2xl:mt-1 2xl:text-[14px]">
-              {isUnlocked
-                ? activeScheduleOption?.iso || mode === 'room'
-                  ? `刷入客人手牌后将 0.5 秒实时传达至康美「项目安排」（${tech.name} ${tech.techNo} 号${activeScheduleOption?.iso ? ` · 预计 ${formatTime(activeScheduleOption.iso)}` : ''}）。`
-                  : `刷入客人手牌后将自动核对在店状态并直连系统挂账派钟（${tech.name} ${tech.techNo} 号 → ${view.space.label}）。`
-                : `服务员核对项目后将固定权限卡贴近感应区即可解锁下单（${usbConnected ? 'USB 读卡器已就绪' : '请确认 USB 读卡器连接'}）。`}
-            </div>
-          </div>
-        </div>
-
         {cardMessage && (
           <div
             className={`mt-2 rounded-xl border px-3.5 py-2 text-[12px] 2xl:mt-3 2xl:px-4 2xl:py-2.5 2xl:text-[14px] ${
@@ -452,7 +424,7 @@ export function GuestMassageConfirmView({
           </div>
         )}
 
-        {/* 底部操作按钮：未解锁前为灰色禁用态 + 下方固定提醒话术 */}
+        {/* 底部操作按钮：未解锁前为灰色禁用态 */}
         <div className="mt-auto pt-2.5 2xl:pt-4">
           <div className="grid grid-cols-[140px_1fr] gap-3 2xl:grid-cols-[210px_1fr] 2xl:gap-4">
             <button
@@ -475,7 +447,7 @@ export function GuestMassageConfirmView({
                 className="flex h-[44px] cursor-not-allowed items-center justify-center gap-2 rounded-full border border-gm-gold/15 bg-gm-locked text-[14px] font-medium text-gm-locked-ink 2xl:h-[58px] 2xl:text-[18px]"
               >
                 <Lock className="size-4" aria-hidden />
-                {scheduleOptions.length > 0 ? '确认预约（待解锁）' : '确认下单（待解锁）'}
+                {cardBusy ? '正在核验权限卡…' : scheduleOptions.length > 0 ? '确认预约（待解锁）' : '确认下单（待解锁）'}
               </button>
             ) : (
               <button
@@ -488,11 +460,6 @@ export function GuestMassageConfirmView({
                 {cardBusy ? '正在提交…' : scheduleOptions.length > 0 ? '已解锁 · 请刷客人手牌确认预约' : '已解锁 · 请刷客人手牌下单'}
               </button>
             )}
-          </div>
-
-          <div className={`mt-1.5 flex items-center justify-center gap-1.5 text-[12px] 2xl:mt-2.5 2xl:text-[14px] ${isUnlocked ? 'text-gm-ok-ink' : 'text-gm-gold-mid'}`} data-testid="gm-order-tip">
-            {!isUnlocked && <Info className="size-3.5 shrink-0 text-gm-gold 2xl:size-4" aria-hidden />}
-            <span>{isUnlocked ? '✓ 服务员二次确认已完成，请客人将手牌贴近感应区即可完成下单' : '下单前需先呼叫服务员进行二次确认，由服务员刷权限卡解锁后再刷手牌下单'}</span>
           </div>
         </div>
       </div>

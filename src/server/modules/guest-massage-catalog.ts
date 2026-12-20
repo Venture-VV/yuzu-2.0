@@ -17,6 +17,7 @@ import {
   groupsForMode,
   GUEST_MASSAGE_CONFIG_KEY,
   GUEST_MASSAGE_UPCOMING_WINDOW_MINUTES,
+  guestDisplayGroupLabel,
   itemMatchesMode,
   normalizeGuestMassageConfig,
   type GuestMassageActiveSession,
@@ -451,15 +452,22 @@ export async function guestMassageView(deps: Deps, bound: BoundSpaceInfo, mode: 
     });
   }
 
-  // 分类排序：若采用系统原分类名则按 activeGroups 顺序，否则按项目出现顺序（休息按摩默认固定「足浴」「采耳」顺序）
+  // 将系统原始分类顺序映射为对客展示名顺序并去重（如包房按摩中「中医」展示为「中式理疗」）
+  const activeDisplayGroups: string[] = [];
+  for (const g of activeGroups) {
+    const label = guestDisplayGroupLabel(g, mode);
+    if (!activeDisplayGroups.includes(label)) activeDisplayGroups.push(label);
+  }
+
+  // 分类排序：休息按摩未手工指定时固定「足浴」「采耳」顺序；其余按系统分类原顺序保留有项目的展示分类
   const orderedGroups =
     mode === 'lounge' && config.loungeGroups.length === 0
       ? [...groupOrder].sort((a, b) => {
           const rank = (g: string) => (g === '足浴' ? 0 : g === '采耳' ? 1 : 2);
           return rank(a) - rank(b);
         })
-      : activeGroups.filter((g) => groupOrder.includes(g));
-  const groups = orderedGroups.length > 0 ? orderedGroups : activeGroups;
+      : activeDisplayGroups.filter((g) => groupOrder.includes(g));
+  const groups = orderedGroups.length > 0 ? orderedGroups : activeDisplayGroups;
 
   const techs: GuestMassageTech[] = wallCandidates.map((c) => {
     const p = profileById.get(c.bt.id);
@@ -585,7 +593,7 @@ export async function guestMassageCatalogStamp(deps: Deps, bound: BoundSpaceInfo
     .join(',');
 
   const version = createHash('sha256')
-    .update(`${mode}|${bound.spaceId}|${today}|${fpRows[0]?.fp ?? ''}|${upcomingKey}`)
+    .update(`v2|${mode}|${bound.spaceId}|${today}|${fpRows[0]?.fp ?? ''}|${upcomingKey}`)
     .digest('hex')
     .slice(0, 16);
 
