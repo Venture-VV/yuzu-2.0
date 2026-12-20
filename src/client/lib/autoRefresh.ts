@@ -7,7 +7,7 @@
 //   3. 没有打开的窗口（对话框、抽屉、确认框）；
 //   4. 光标不在能输入的框里；
 //   5. 没有正在发出去、还没回来的写请求（api.ts 的 pendingWrites）；
-//   6. 这一页里没有人敲过字、还留着内容的输入框（敲过以后清空、关掉或换了页面才算没有）——没提交的内容不丢；
+//   6. 页面上没有人敲过字、还留着内容的输入框（敲过以后清空、关掉或换了页面、输入框不在了才算没有）——没提交的内容不丢；
 //   7. 页面上没有 [data-hold-refresh]（个别页面自己要求先别刷）。
 // 「结果待确认」的操作在发出去以前已经存进本机（pendingOps 与各页自己的记录），刷新以后照旧查回，不受影响。
 
@@ -70,7 +70,6 @@ export function startAutoRefresh(): void {
   if (started || typeof window === 'undefined') return;
   started = true;
   let lastActivityAt = Date.now();
-  let path = location.pathname;
   /** 人敲过字的输入框（读卡器的键盘模式也算敲字：读完一般会清空） */
   const typed = new Set<Element>();
   const touch = () => {
@@ -97,11 +96,7 @@ export function startAutoRefresh(): void {
   const check = () => {
     const snap = connectionSnapshot();
     if (!snap.updated) return;
-    // 换了页面：上一页敲的字已经不在了
-    if (location.pathname !== path) {
-      path = location.pathname;
-      typed.clear();
-    }
+    // 换了页面不整个清掉（发现更新以前换的页面，这一页敲的字也在里面，PR #901 审查 P1）：上一页的输入框已经不在页面上，按 isConnected 去掉
     for (const el of typed) if (!el.isConnected || !hasContent(el)) typed.delete(el);
     const newEntry = snap.server?.client ?? null;
     const blocker = refreshBlocker({

@@ -234,16 +234,20 @@ test('系统更新了：空闲两分钟自动刷新，有没提交的内容时�
     const res = await route.fetch();
     await route.fulfill({ response: res, json: { ...(await res.json()), version: '9.9.9', client: '/assets/index-e2e-new.js' } });
   });
+  // 先整页打开钟房，再在页面里换到会员工作台（不整页加载）：自动刷新开始看的是钟房这一页
+  await page.goto('/crm/clockroom');
+  await expect(page.getByRole('heading', { name: '钟房' }).first()).toBeVisible({ timeout: 20_000 });
+  await clickNav(page, '会员');
+  await expect(page.getByRole('heading', { name: '会员工作台' })).toBeVisible({ timeout: 20_000 });
+  await page.evaluate(() => ((window as unknown as { __beforeReload: number }).__beforeReload = 1));
+  const marker = () => page.evaluate(() => (window as unknown as { __beforeReload?: number }).__beforeReload ?? 0);
+  // 搜索框里敲了字、还留着，而且是在发现更新以前、换了页面以后敲的（PR #901 审查 P1：发现更新时按换过页面把这一页的也清掉了）：等多久都不刷
+  await page.getByLabel('搜索会员').fill('还没提交的字');
+  await page.getByLabel('搜索会员').blur();
   // 页面开着时每 60 秒问一次服务器（lib/connection.ts），这一次就知道更新了
   await page.clock.fastForward('01:05');
   await expect(banner(page, 'updated')).toBeVisible({ timeout: 15_000 });
   await expect(banner(page, 'updated')).toContainText('空闲时会自动换成新版');
-  await page.evaluate(() => ((window as unknown as { __beforeReload: number }).__beforeReload = 1));
-  const marker = () => page.evaluate(() => (window as unknown as { __beforeReload?: number }).__beforeReload ?? 0);
-
-  // 搜索框里敲了字、还留着：等多久都不刷
-  await page.getByLabel('搜索会员').fill('还没提交的字');
-  await page.getByLabel('搜索会员').blur();
   await page.clock.fastForward('03:00');
   await page.clock.fastForward('00:20');
   expect(await marker()).toBe(1);
