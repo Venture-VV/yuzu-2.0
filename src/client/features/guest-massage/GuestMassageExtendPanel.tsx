@@ -5,7 +5,7 @@
 //       - 双钟项目（> 70 分钟或显式双钟）：支持「加单钟（原价一半、时长一半）」与「加双钟（原价、完整时长）」，价格与预计下钟时间实时联动变化；
 //   · 无「呼叫服务员」按钮，未解锁前「确认加钟（待解锁）」呈灰态禁用并在底部固定文字提醒。
 
-import { Clock3, CreditCard, Info, Lock, Nfc, PlusCircle } from 'lucide-react';
+import { Clock3, Lock, Nfc, PlusCircle } from 'lucide-react';
 import { EXTEND_MODE_LABELS, type ExtendMode } from '@shared/clockroom';
 import type { GuestMassageActiveSession, GuestMassageMode, GuestMassageUnlockView, GuestMassageView } from '@shared/guest-massage';
 import { formatYuan } from '@shared/money';
@@ -22,7 +22,6 @@ export function GuestMassageExtendPanel({
   unlockLeftSec,
   cardBusy,
   cardMessage,
-  usbConnected,
   lookupTagHint,
   onSelectSession,
   onSelectExtendMode,
@@ -39,7 +38,6 @@ export function GuestMassageExtendPanel({
   unlockLeftSec: number;
   cardBusy: boolean;
   cardMessage: { tone: 'error' | 'warning' | 'info'; text: string } | null;
-  usbConnected: boolean;
   lookupTagHint: string | null;
   onSelectSession: (sessionId: number) => void;
   onSelectExtendMode: (m: ExtendMode) => void;
@@ -81,8 +79,8 @@ export function GuestMassageExtendPanel({
               <p className="mt-3 text-[15px] font-medium text-gm-ink 2xl:text-[18px]">{view.space.label} 当前暂无正在上钟的钟单</p>
               <p className="mt-1.5 text-[12px] leading-relaxed text-gm-muted 2xl:text-[14px]">
                 {mode === 'room'
-                  ? '若您正在 SPA / 理疗包房进行中：请先呼叫服务员刷固定权限卡解锁，再由客人轻贴手牌，系统将自动调出您的在钟记录办理加钟。'
-                  : '技师上钟后，此处将 0.5 秒自动出现您的在钟钟单；也可由服务员刷权限卡解锁后刷客人手牌查询全店在钟记录。'}
+                  ? '若您正在理疗包房体验中，请呼叫服务员刷卡解锁后轻贴手牌，系统将自动查出您正在进行的项目办理加钟。'
+                  : '技师上钟后此处将自动显示您的进行中项目，也可请服务员刷卡解锁后轻贴手牌查询。'}
               </p>
             </div>
           ) : (
@@ -214,11 +212,11 @@ export function GuestMassageExtendPanel({
           </>
         ) : (
           <div className="rounded-xl border border-gm-gold/14 bg-gm-card-hi px-4 py-3 text-[13px] text-gm-ink-2 2xl:rounded-2xl 2xl:px-5 2xl:py-4 2xl:text-[15px]">
-            第一步请由服务员刷固定权限卡完成二次确认解锁；第二步请客人刷手牌自动查出您正在进行的钟单，选择「加单钟 / 加双钟」后再次轻贴手牌即完成加钟。
+            请先呼叫服务员解锁，再轻贴手牌自动查出您正在进行的项目，选定加钟方式后再次轻贴手牌即可完成加钟。
           </div>
         )}
 
-        {/* 两步二次确认进度条 */}
+        {/* 两步解锁进度条 */}
         <div className="mt-3 flex items-center gap-2 2xl:mt-5 2xl:gap-3">
           <div
             className={`flex flex-1 items-center gap-2 rounded-xl border px-3 py-2 text-[12px] 2xl:px-4 2xl:py-2.5 2xl:text-[14px] ${
@@ -228,7 +226,7 @@ export function GuestMassageExtendPanel({
             <span className={`inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[12px] font-bold ${isUnlocked ? 'bg-gm-ok text-gm-ok-bg' : 'bg-gm-gold text-gm-ink-dark'}`}>
               {isUnlocked ? '✓' : '1'}
             </span>
-            <span className="truncate">{isUnlocked ? `权限卡已解锁 · ${unlock.staffName}（${unlockLeftSec}s）` : '呼叫服务员二次确认 · 刷权限卡解锁'}</span>
+            <span className="truncate">{isUnlocked ? `权限卡已解锁 · ${unlock.staffName}（${unlockLeftSec}s）` : '请呼叫服务员解锁加钟'}</span>
           </div>
           <span className="text-gm-muted">→</span>
           <div
@@ -239,36 +237,7 @@ export function GuestMassageExtendPanel({
             <span className={`inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[12px] font-bold ${isUnlocked ? 'bg-gm-gold text-gm-ink-dark' : 'bg-gm-warm text-gm-muted'}`}>
               2
             </span>
-            <span className="truncate">{isUnlocked ? (canSubmitExtend ? '客人刷手牌确认加钟' : '客人刷手牌查询在钟钟单') : '客人刷手牌完成加钟（待解锁）'}</span>
-          </div>
-        </div>
-
-        {/* 刷卡感应引导框（无呼叫服务员按钮） */}
-        <div
-          className={`mt-2.5 flex items-center gap-3 rounded-xl border px-4 py-2.5 2xl:mt-3 2xl:gap-4 2xl:rounded-2xl 2xl:px-5 2xl:py-4 ${
-            isUnlocked ? 'border-gm-gold bg-gradient-to-br from-gm-gold-hi/18 to-gm-card' : 'border-gm-gold-mid/45 bg-gradient-to-br from-gm-gold/10 to-gm-card'
-          }`}
-        >
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-gm-gold/35 bg-gm-gold/12 text-gm-gold 2xl:size-12">
-            {isUnlocked ? <Nfc className="size-5 2xl:size-6" aria-hidden /> : <CreditCard className="size-5 2xl:size-6" aria-hidden />}
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="text-[14px] font-semibold text-gm-gold-pale 2xl:text-[18px]">
-              {cardBusy
-                ? isUnlocked
-                  ? '正在提交加钟…'
-                  : '正在核验员工固定权限卡…'
-                : isUnlocked
-                  ? canSubmitExtend
-                    ? `已解锁 · 请客人刷手牌确认「${EXTEND_MODE_LABELS[activeOpt.mode]} +${activeOpt.minutes} 分 · ${formatYuan(activeOpt.unitPrice)}」`
-                    : '已解锁 · 请客人轻贴手牌调出正在进行的钟单'
-                  : '加钟前需先呼叫服务员二次确认，并由服务员刷权限卡解锁'}
-            </div>
-            <div className="mt-0.5 text-[12px] text-gm-ink-3 2xl:mt-1 2xl:text-[14px]">
-              {isUnlocked
-                ? '确认加钟后立即记入手牌账单、顺延技师下钟倒计时，并 0.5 秒同步推送康美与钟房。'
-                : `服务员核对加钟时长与金额后将固定权限卡贴近感应区即可解锁（${usbConnected ? 'USB 读卡器已就绪' : '请确认 USB 读卡器连接'}）。`}
-            </div>
+            <span className="truncate">{isUnlocked ? (canSubmitExtend ? '请客人刷手牌确认加钟' : '请客人刷手牌查询在钟项目') : '客人刷手牌完成加钟（待解锁）'}</span>
           </div>
         </div>
 
@@ -287,7 +256,7 @@ export function GuestMassageExtendPanel({
           </div>
         )}
 
-        {/* 底部操作按钮：未解锁前为灰色禁用态 + 下方固定提醒话术 */}
+        {/* 底部操作按钮：未解锁前为灰色禁用态 */}
         <div className="mt-auto pt-3 2xl:pt-4">
           <div className="grid grid-cols-[150px_1fr] gap-3 2xl:grid-cols-[210px_1fr] 2xl:gap-4">
             <button
@@ -310,7 +279,7 @@ export function GuestMassageExtendPanel({
                 className="flex h-[44px] cursor-not-allowed items-center justify-center gap-2 rounded-full border border-gm-gold/15 bg-gm-locked text-[15px] font-medium text-gm-locked-ink 2xl:h-[58px] 2xl:text-[18px]"
               >
                 <Lock className="size-4" aria-hidden />
-                确认加钟（待解锁）
+                {cardBusy ? '正在核验权限卡…' : '确认加钟（待解锁）'}
               </button>
             ) : (
               <button
@@ -323,11 +292,6 @@ export function GuestMassageExtendPanel({
                 {cardBusy ? '正在提交加钟…' : canSubmitExtend ? '已解锁 · 请刷客人手牌确认加钟' : '已解锁 · 请刷客人手牌查询钟单'}
               </button>
             )}
-          </div>
-
-          <div className={`mt-2 flex items-center justify-center gap-1.5 text-[12px] 2xl:mt-2.5 2xl:text-[14px] ${isUnlocked ? 'text-gm-ok-ink' : 'text-gm-gold-mid'}`} data-testid="gm-extend-tip">
-            {!isUnlocked && <Info className="size-3.5 shrink-0 text-gm-gold 2xl:size-4" aria-hidden />}
-            <span>{isUnlocked ? '✓ 服务员二次确认已完成，请客人将手牌贴近感应区即可完成加钟' : '加钟前需先呼叫服务员进行二次确认，由服务员刷权限卡解锁后再刷手牌完成加钟'}</span>
           </div>
         </div>
       </div>

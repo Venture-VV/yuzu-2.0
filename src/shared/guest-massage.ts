@@ -61,9 +61,21 @@ export const GUEST_MASSAGE_CANCEL_REASON_MAX = 60;
 export const GUEST_MASSAGE_CANCEL_REASONS = ['客人改主意了', '暂满房改约其他时间', '项目或技师需调整', '非本人误刷'] as const;
 
 /** 未手工配置分类映射时的智能默认关键字（按系统项目分类名称匹配） */
-export const DEFAULT_ROOM_GROUP_KEYWORDS = ['SPA', 'spa', '康美', '康养', '康疗', '中医', '面护', '头疗', '足浴包房'] as const;
+export const DEFAULT_ROOM_GROUP_KEYWORDS = ['SPA', 'spa', '康美', '康养', '康疗', '中医', '中式理疗', '面护', '头疗', '足浴包房'] as const;
 export const DEFAULT_LOUNGE_GROUP_KEYWORDS = ['足浴', '足疗', '足部', '采耳', '大堂按摩', '修脚'] as const;
 const LOUNGE_STRICT_ITEM_RE = /足|脚|腿|修脚|采耳|耳道|耳烛|耳/;
+
+/** 仅限包房按摩 APK 展示的系统分类（如「足浴包房」等带「包房」字样的分类；休息按摩对应休息沙发，不展示包房按摩） */
+export function isRoomOnlyMassageGroup(groupName: string): boolean {
+  return groupName.trim().includes('包房');
+}
+
+/** 对客按摩 APK 项目分类展示名映射（包房按摩中将系统分类「中医」对客显示为「中式理疗」，不影响系统排房与价目口径） */
+export function guestDisplayGroupLabel(groupName: string, mode: GuestMassageMode): string {
+  const name = groupName.trim();
+  if (mode === 'room' && name === '中医') return '中式理疗';
+  return name;
+}
 
 export interface GuestMassageConfig {
   /** 包房按摩勾选的系统项目分类（空数组 = 按默认关键字自动匹配） */
@@ -100,21 +112,35 @@ export function normalizeGuestMassageConfig(raw: unknown): GuestMassageConfig {
   const r = raw as Record<string, unknown>;
   const ttlRaw = typeof r.unlockTtlSeconds === 'number' && Number.isFinite(r.unlockTtlSeconds) ? Math.round(r.unlockTtlSeconds) : GUEST_MASSAGE_UNLOCK_TTL_DEFAULT;
   const unlockTtlSeconds = Math.min(GUEST_MASSAGE_UNLOCK_TTL_MAX, Math.max(GUEST_MASSAGE_UNLOCK_TTL_MIN, ttlRaw));
+  const roomGroups = cleanGroupList(r.roomGroups);
+  const rawLoungeGroups = cleanGroupList(r.loungeGroups);
+  const loungeGroups: string[] = [];
+  const migratedRoomGroups: string[] = [];
+  for (const g of rawLoungeGroups) {
+    if (isRoomOnlyMassageGroup(g)) migratedRoomGroups.push(g);
+    else loungeGroups.push(g);
+  }
+  // 历史后台配置曾将「足浴包房」等包房分类勾在休息按摩下时，自动迁出并在包房按摩手工清单非空时迁入包房按摩
+  if (migratedRoomGroups.length > 0 && roomGroups.length > 0) {
+    for (const g of migratedRoomGroups) {
+      if (!roomGroups.includes(g) && roomGroups.length < 40) roomGroups.push(g);
+    }
+  }
   return {
-    roomGroups: cleanGroupList(r.roomGroups),
-    loungeGroups: cleanGroupList(r.loungeGroups),
+    roomGroups,
+    loungeGroups,
     unlockTtlSeconds,
     showPriceOnConfirm: typeof r.showPriceOnConfirm === 'boolean' ? r.showPriceOnConfirm : true,
   };
 }
 
-/** 某个系统项目分类名归属哪种 APK 模式（优先按后台勾选，未配置时按关键字默认识别；休息按摩默认排除带「包房」的分类） */
+/** 某个系统项目分类名归属哪种 APK 模式（休息按摩硬性排除带「包房」的分类；其余优先按后台勾选，未配置时按关键字默认识别） */
 export function groupMatchesMode(groupName: string, mode: GuestMassageMode, config: GuestMassageConfig): boolean {
-  const configured = mode === 'room' ? config.roomGroups : config.loungeGroups;
-  if (configured.length > 0) return configured.includes(groupName);
   const name = groupName.trim();
   if (!name) return false;
-  if (mode === 'lounge' && name.includes('包房')) return false;
+  if (mode === 'lounge' && isRoomOnlyMassageGroup(name)) return false;
+  const configured = mode === 'room' ? config.roomGroups : config.loungeGroups;
+  if (configured.length > 0) return configured.includes(name);
   const keywords = mode === 'room' ? DEFAULT_ROOM_GROUP_KEYWORDS : DEFAULT_LOUNGE_GROUP_KEYWORDS;
   return keywords.some((kw) => name.includes(kw));
 }
@@ -129,9 +155,10 @@ export function itemMatchesMode(item: { groupName: string; name: string }, mode:
   return LOUNGE_STRICT_ITEM_RE.test(item.name);
 }
 
-/** 休息按摩未手工指定时，把大堂通用分类内项目归为直观的「足浴 / 采耳」展示分类名 */
+/** 对客展示分类名：包房按摩中将「中医」展示为「中式理疗」；休息按摩未手工指定时归为直观的「足浴 / 采耳」 */
 export function displayGroupNameFor(item: { groupName: string; name: string }, mode: GuestMassageMode, config: GuestMassageConfig): string {
-  if (mode !== 'lounge' || config.loungeGroups.length > 0) return item.groupName;
+  if (mode === 'room') return guestDisplayGroupLabel(item.groupName, mode);
+  if (config.loungeGroups.length > 0) return item.groupName;
   if (item.groupName.includes('采耳') || item.groupName.includes('耳')) return '采耳';
   if (item.groupName.includes('足') || item.groupName.includes('修脚')) return '足浴';
   if (/采耳|耳道|耳烛|耳/.test(item.name)) return '采耳';
@@ -139,11 +166,11 @@ export function displayGroupNameFor(item: { groupName: string; name: string }, m
   return item.groupName;
 }
 
-/** 在给定系统项目分类清单中，筛选出当前模式展示的大类列表（保持系统原排序） */
+/** 在给定系统项目分类清单中，筛选出当前模式展示的大类列表（保持系统原排序；休息按摩兜底同样排除包房类） */
 export function groupsForMode(allGroups: readonly string[], mode: GuestMassageMode, config: GuestMassageConfig): string[] {
   const matched = allGroups.filter((g) => groupMatchesMode(g, mode, config));
   if (matched.length > 0) return matched;
-  return [...allGroups];
+  return mode === 'lounge' ? allGroups.filter((g) => !isRoomOnlyMassageGroup(g)) : [...allGroups];
 }
 
 export interface GuestMassageTechPriceQuote {

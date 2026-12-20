@@ -10,6 +10,8 @@ import {
   filterGuestMassageItems,
   groupMatchesMode,
   groupsForMode,
+  guestDisplayGroupLabel,
+  isRoomOnlyMassageGroup,
   itemMatchesMode,
   normalizeGuestMassageConfig,
 } from '../src/shared/guest-massage';
@@ -172,5 +174,34 @@ describe('对客按摩双 APK 共享规则（GM1–GM6）', () => {
     setTimeout(() => wakeGuestMassageCatalogWatchers(), 10);
     await p;
     expect(Date.now() - start).toBeLessThan(500);
+  });
+
+  it('历史配置将足浴包房误勾在休息按摩时自动迁移至包房按摩，且休息按摩硬性排除包房分类', () => {
+    expect(isRoomOnlyMassageGroup('足浴包房')).toBe(true);
+    expect(isRoomOnlyMassageGroup('大堂按摩')).toBe(false);
+
+    const migrated = normalizeGuestMassageConfig({
+      roomGroups: ['柔疗', 'SPA', '中医'],
+      loungeGroups: ['大堂按摩', '足浴包房'],
+    });
+    expect(migrated.loungeGroups).toEqual(['大堂按摩']);
+    expect(migrated.roomGroups).toEqual(['柔疗', 'SPA', '中医', '足浴包房']);
+
+    const all = ['大堂按摩', '足浴包房', '柔疗', 'SPA', '中医'];
+    expect(groupsForMode(all, 'lounge', migrated)).toEqual(['大堂按摩']);
+    expect(groupsForMode(all, 'room', migrated)).toEqual(['足浴包房', '柔疗', 'SPA', '中医']);
+
+    // 即便手动塞入未规范化的配置或全列表仅剩包房分类，休息按摩也不展示足浴包房
+    const forcedBad = { ...DEFAULT_GUEST_MASSAGE_CONFIG, loungeGroups: ['足浴包房'] };
+    expect(groupMatchesMode('足浴包房', 'lounge', forcedBad)).toBe(false);
+    expect(groupsForMode(['足浴包房'], 'lounge', DEFAULT_GUEST_MASSAGE_CONFIG)).toEqual([]);
+  });
+
+  it('包房按摩对客分类名称将「中医」映射为「中式理疗」并支持默认规则识别', () => {
+    expect(guestDisplayGroupLabel('中医', 'room')).toBe('中式理疗');
+    expect(guestDisplayGroupLabel('SPA', 'room')).toBe('SPA');
+    expect(guestDisplayGroupLabel('足浴包房', 'room')).toBe('足浴包房');
+    expect(displayGroupNameFor({ groupName: '中医', name: '十二经络疏通调理' }, 'room', DEFAULT_GUEST_MASSAGE_CONFIG)).toBe('中式理疗');
+    expect(groupMatchesMode('中式理疗', 'room', DEFAULT_GUEST_MASSAGE_CONFIG)).toBe(true);
   });
 });

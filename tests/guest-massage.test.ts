@@ -589,4 +589,32 @@ test('对客按摩双 APK 全链路：权限卡绑定、同房共绑、解锁下
     const [sessStill] = await ctx.sql<{ minutes: number }[]>`SELECT minutes::int AS minutes FROM technician_sessions WHERE id = ${servingSess.id}`;
     expect(sessStill!.minutes).toBe(135);
   });
+
+  await step('足浴包房迁移至包房按摩分类列表，包房按摩将「中医」对客展示为「中式理疗」', async () => {
+    expect((await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '伊索足浴（房间）', category: '足浴包房', durationMinutes: 60, technicianRequired: true, price: 50000 })).status).toBe(200);
+    expect((await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '古法经络艾灸', category: '中医', durationMinutes: 60, technicianRequired: true, price: 42000 })).status).toBe(200);
+
+    // 模拟历史后台配置曾将「足浴包房」勾在休息按摩下，保存后应自动迁出并迁入包房按摩
+    const cfgRes = await api(ctx.app, ctx.owner, 'PUT', '/api/guest-massage/admin/config', {
+      roomGroups: ['SPA', '中医'],
+      loungeGroups: ['大堂按摩', '足浴包房'],
+      unlockTtlSeconds: 60,
+      showPriceOnConfirm: true,
+    });
+    expect(cfgRes.status, JSON.stringify(cfgRes.body)).toBe(200);
+    const admin = cfgRes.body as GuestMassageAdminView;
+    expect(admin.config.loungeGroups).toEqual(['大堂按摩']);
+    expect(admin.config.roomGroups).toEqual(['SPA', '中医', '足浴包房']);
+
+    const roomAfter = (await api(ctx.app, termPrimary, 'GET', '/api/room-terminal/guest-massage?mode=room')).body as GuestMassageView;
+    expect(roomAfter.groups).toContain('足浴包房');
+    expect(roomAfter.groups).toContain('中式理疗');
+    expect(roomAfter.groups).not.toContain('中医');
+    expect(roomAfter.items.find((i) => i.name === '伊索足浴（房间）')?.groupName).toBe('足浴包房');
+    expect(roomAfter.items.find((i) => i.name === '古法经络艾灸')?.groupName).toBe('中式理疗');
+
+    const loungeAfter = (await api(ctx.app, termLoungeBed, 'GET', '/api/room-terminal/guest-massage?mode=lounge')).body as GuestMassageView;
+    expect(loungeAfter.groups).not.toContain('足浴包房');
+    expect(loungeAfter.items.some((i) => i.name === '伊索足浴（房间）')).toBe(false);
+  });
 });
