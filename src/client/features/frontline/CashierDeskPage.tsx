@@ -521,9 +521,9 @@ export function CashierDeskPage() {
     if (id === 'records') return setRecordsId(0);
     if (id === 'find') return setFinding(true);
     if (id === 'trial' || id === 'checks' || id === 'keys') return setTool(id); // keys：快捷键表（CX59 G5）
-    // 补录纸质单（同旧版收银台工具栏的开关）：开着时补单、加项目、结账按纸质单上的时间登记
+    // 断网补录（原「补录纸质单」，同旧版收银台工具栏的开关）：开着时补单、加项目、结账按纸质单上的时间登记
     if (id === 'backfill') {
-      if (!can('frontdesk.backfill')) return toast({ tone: 'error', title: '这个账号不能补录纸质单', body: '要值班经理及以上' });
+      if (!can('frontdesk.backfill')) return toast({ tone: 'error', title: '这个账号不能用「断网补录」', body: '要值班经理及以上' });
       return backfill.setState({ active: !backfill.state.active, slipNo: '', at: '' });
     }
     if (id === 'gift' && !can('gift.issue')) return toast({ tone: 'error', title: '这个账号没有发放签赠的权限' });

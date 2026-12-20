@@ -406,6 +406,35 @@ test.describe('前端线 · 收银台（新版）', () => {
     await expect(page.getByTestId('bill-tag')).toHaveCount(0);
   });
 
+  // 店主 2026-12-20：收银台分「下单」（出单）与「补单」（不出单）两个入口，一眼分得开、不误操作。只打开看，不挂账
+  test('/xd 打开下单台（徽标「出单」、按钮写出单），/bd 打开补单台（徽标「不出单」）；「加东西」只有这两条', async ({ page }) => {
+    await login(page, 'linlan');
+    const tag = await inStoreTag(page);
+    test.skip(!tag, '库里此刻没有在店的手牌（只读的用例不自己发牌）');
+    await openDesk(page);
+    await openTag(page, tag!.code);
+    for (const [word, desk, badge, button] of [
+      ['xd', 'cashier-order-desk', '出单', '出单并挂到'],
+      ['bd', 'supplement-desk', '不出单', '（不出单）'],
+    ] as const) {
+      await page.keyboard.press('/');
+      await page.keyboard.type(word, { delay: HAND_DELAY });
+      await page.keyboard.press('Enter');
+      const shown = page.getByTestId(desk);
+      await expect(shown).toBeVisible();
+      await expect(shown.getByTestId('add-items-mode-badge')).toHaveText(badge);
+      await expect(shown.getByTestId('add-items-submit')).toContainText(button);
+      await page.keyboard.press('Escape');
+      await expect(shown).toHaveCount(0);
+    }
+    await page.getByTestId('cmd-more').click();
+    const more = page.getByTestId('cmd-more-list');
+    await expect(more).toContainText('下单');
+    await expect(more).not.toContainText('买角');
+    await expect(more).not.toContainText('补录纸质单');
+    await page.getByTestId('cmd-more').click();
+  });
+
   test('「/」敲命令：/bd 对上补单、加入本单（旧叫法并单也认），Esc 收起；「更多」里是其余命令', async ({ page }) => {
     await login(page, 'linlan');
     await openDesk(page);
@@ -1483,7 +1512,7 @@ test.describe('前端线 · 收银台（新版）· 押金单号与已退押金�
     }
   });
 
-  test('「/」敲 blzzd 打开补录纸质单：没填好不能收款；命令栏直接加的一项按纸质单时间挂；收款时会员卡不能用，结账单记着纸质单号', async ({ page }) => {
+  test('「/」敲 dwbl 打开断网补录（原补录纸质单）：没填好不能收款；命令栏直接加的一项按纸质单时间挂；收款时会员卡不能用，结账单记着纸质单号', async ({ page }) => {
     // 扫码通道只在这一页固定成开着（同「现金结账」那一条）：默认扫码支付，↓ 是人民币现金、再 ↓ 是会员卡
     await page.route('**/api/pay/terminal/status', (route) => route.fulfill({ json: { mode: 'mock', enabled: true } }));
     await login(page, 'zhangjl');
@@ -1527,8 +1556,8 @@ test.describe('前端线 · 收银台（新版）· 押金单号与已退押金�
       await openDesk(page);
       await openTag(page, tag!);
       await page.keyboard.press('/');
-      await page.keyboard.type('blzzd', { delay: HAND_DELAY });
-      await expect(page.getByTestId('cmd-matches')).toContainText('补录纸质单');
+      await page.keyboard.type('dwbl', { delay: HAND_DELAY });
+      await expect(page.getByTestId('cmd-matches')).toContainText('断网补录');
       await page.keyboard.press('Enter');
       const bar = page.getByTestId('backfill-bar');
       await expect(bar).toContainText('请填写纸质单号');
