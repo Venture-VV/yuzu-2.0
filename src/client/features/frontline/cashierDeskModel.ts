@@ -18,7 +18,9 @@ import { stayMinutes } from '../frontdesk/queries';
 /**
  * 命令（照 demo 收银台的顺序与键位）：带 F 键的默认放在快捷栏上，其余在「更多」和「/」命令里。
  * 还没接上的（促销、附加费、审批中心、操作日志）藏起来了。F2 原来空着留给促销（CX59 G1），外出改版（店主 2026-12-13 AW5）起是「外出」，促销上线时另找键。
- * alias：改名以前的叫法（CX59 G4 统一成 同行 / 加入本单 / 移出同行 / 全组离场 / 全部不管），「/」敲旧名字或旧拼音首字母照样找得到。
+ * alias：改名以前的叫法（CX59 G4 统一成 同行 / 加入本单 / 移出同行），「/」敲旧名字或旧拼音首字母照样找得到。
+ * XD8（店主 2026-12-20「把用不到的指令去掉」）：重复的并成一条，原来那条的名字留作 alias——打单并锁单、仅打单、锁单并进「打单」，
+ * 撤下备注并进「备注」，外出记录并进「外出清单」；全组离场、全部不管左栏有按钮、Ctrl+A 也能切，不再占命令。
  */
 /** need：要这个权限才列出来（没有的账号「/」敲不到、全部功能和快捷栏里也没有） */
 export type Cmd = { id: string; name: string; key: string; alias?: readonly string[]; need?: Permission };
@@ -32,17 +34,14 @@ export const CMDS: readonly Cmd[] = [
   { id: 'price', name: '改价', key: 'F6' },
   { id: 'proxy', name: '代付', key: 'F7' },
   { id: 'prepay', name: '预付当前消费', key: 'F8' },
-  { id: 'print', name: '打单并锁单', key: 'F9' },
+  { id: 'print', name: '打单', key: 'F9', alias: ['打单并锁单', '仅打单', '锁单', '锁账', '预打单'] },
   { id: 'layout', name: '布局', key: 'F10' },
   { id: 'coupon', name: '团购券', key: 'F11' },
   { id: 'checkout', name: '结账', key: 'F12' },
   { id: 'single', name: '单独结账', key: '' },
-  { id: 'together', name: '全组离场', key: '', alias: ['合并结账', '全选'] },
-  { id: 'none', name: '全部不管', key: '', alias: ['全不选'] },
   // CX85：原名「本人买单（团队先离场）」藏在「更多」里找不到；CX89 店主 12-13 团员就是正常买单离场：改叫「团员结账」（只勾上开着的这张，按回车收），
   // 旧名字照样敲得到；主手牌（负责人）先走、登记预授权也是它
   { id: 'leave', name: '团员结账', key: '', alias: ['本人买单（团队先离场）', '团队先离场', '团员先走', '负责人先走', '预授权'] },
-  { id: 'printonly', name: '仅打单', key: '' },
   { id: 'void', name: '退项', key: 'Del' },
   { id: 'undo', name: '操作记录', key: '' }, // Ctrl+Z 去掉了（CX46）
   { id: 'keys', name: '快捷键表', key: '?' },
@@ -60,15 +59,13 @@ export const CMDS: readonly Cmd[] = [
   { id: 'add', name: '补单', key: '', alias: ['加项目'] },
   { id: 'merge', name: '加入本单', key: '', alias: ['并单'] },
   { id: 'remove', name: '移出同行', key: '', alias: ['移除手牌'] },
-  { id: 'note', name: '备注', key: '' },
-  { id: 'unnote', name: '撤下备注', key: '' },
+  { id: 'note', name: '备注', key: '', alias: ['撤下备注', '撤备注'] },
   { id: 'swap', name: '换手牌', key: '' },
   { id: 'move', name: '转项', key: '' },
   { id: 'ticket', name: '改票种', key: '' },
   { id: 'deposit', name: '押金', key: '' },
   // 收银台改版 ⑤b（CX31、CX37）：外出清单、取消本次超时提醒（cashierDeskAway.ts）；外出改版 AW8 起外出清单在左栏，AW11 加外出记录
-  { id: 'awayList', name: '外出清单', key: '' },
-  { id: 'awayRecords', name: '外出记录', key: '' },
+  { id: 'awayList', name: '外出清单', key: '', alias: ['外出记录'] },
   { id: 'overtime', name: '取消超时提醒', key: '' },
   { id: 'stay', name: '买单不离场', key: '⇧空格' },
   { id: 'benefit', name: '权益', key: '' },
@@ -78,7 +75,6 @@ export const CMDS: readonly Cmd[] = [
   { id: 'refund', name: '退预付 / 退押金', key: '' },
   { id: 'round', name: '抹零', key: '' },
   { id: 'handover', name: '交班', key: '' },
-  { id: 'lock', name: '锁单', key: '' },
   { id: 'unlock', name: '解锁', key: '' },
 ];
 
@@ -91,6 +87,14 @@ export function cmdHit(c: Cmd, raw: string, word: string): boolean {
 
 /** 这一单结账结果待确认时不能用的命令：都会再收（或退）客人的钱（CX47：先查回，不要再收钱） */
 export const LOCKED_CMDS: ReadonlySet<string> = new Set(['deposit', 'prepay', 'stay', 'refund', 'away', 'single', 'leave']);
+
+/** F9「打单」那一问（XD8 并成一条以后）：回车是第一项，同原来的 F9 打单并锁单 */
+export const PRINT_CHOICES: readonly AskOpt[] = [
+  { label: '打单并锁账', sub: '客人核对过，锁住以后不能再挂账、转单、退项、打折', value: 'both' },
+  { label: '只打不锁', sub: '打给客人看，账还能改', value: 'print' },
+  { label: '只锁不打', sub: '不打单，只把账锁住', value: 'lock' },
+];
+
 /**
  * 收款方式（照 demo 的顺序）：↑↓ 或 ⌥数字 换，回车收。扫码通道开着时只有前 7 种；
  * 没开时（需求方 2026-12-01「修」）「扫码支付」变灰不能选，后面加上微信、支付宝两种手动登记（照旧版：用收款机或扫码牌收，到账后登记）

@@ -1,6 +1,7 @@
 // 收银台「结账锁单」（8.3.27，店主 2026-12-03《发卡台与收银台优化 PRD》I04、D2；docs/CASHIER_V8326.md 第 6 节）：
 //   · F9 打单并锁单：打这次要结的几张手牌的预打单，同时把它们的账单锁住（客人核对过，锁着期间不能挂账、转单、作废、打折、改票种）；
-//     「仅打单」只打不锁；「锁单」「解锁」两条命令单独做；
+//     XD8（店主 2026-12-20）起「打单并锁单 / 仅打单 / 锁单」并成一条「打单」：F9 先问一句，回车照旧打单并锁账，也能选只打不锁、只锁不打；
+//     「解锁」照旧单独一条；
 //   · 解锁要写原因（D2）；8.3.31 后台打开「解开结账锁单要经理授权」以后，值班经理以下的先请经理当场授权；结账以后自动解开；
 //   · 锁、解锁都带操作编号，没收到结果的照前台的「结果待确认」处理（页面上的 DeskPending）。
 
@@ -15,9 +16,9 @@ import { prebillUrl, reservePrintWindow } from '../frontdesk/hotkeys';
 import { useFrontdeskOp } from '../frontdesk/pending';
 import { useBoard, useVisitsBatch } from '../frontdesk/queries';
 import { useCan, useReasons } from '../../lib/session';
-import type { Ask, Mate } from './cashierDeskModel';
+import { PRINT_CHOICES, type Ask, type Mate } from './cashierDeskModel';
 
-/** 锁单这一套：两个带操作编号的操作 + 打单并锁单、解锁两条命令 */
+/** 锁单这一套：两个带操作编号的操作 + 打单（F9）、解锁两条命令 */
 export function useBillLock(o: {
   v: VisitDetail | null;
   open: boolean;
@@ -75,7 +76,7 @@ export function useBillLock(o: {
     }
     if (!o.canLock) {
       win?.close();
-      return toast({ tone: 'error', title: '这个账号不能锁单', body: print ? '要有结账权限；只打单请用「仅打单」' : '要有结账权限' });
+      return toast({ tone: 'error', title: '这个账号不能锁单', body: print ? '要有结账权限；只打单请按 F9 选「只打不锁」' : '要有结账权限' });
     }
     const codes = todo.map((m) => m.tagCode);
     const done = await lockOp.submit((key) => ({
@@ -93,6 +94,34 @@ export function useBillLock(o: {
     printNow();
     o.refreshTeam(ids);
     toast({ tone: 'success', title: `已锁单 ${codes.join('、')}`, body: '锁着期间不能再挂账、转单、退项、打折；要改先解锁' });
+  };
+
+  /** 只打不锁：打这几张的预打单（同 F9 打单并锁单打的那几张），账还能改 */
+  const printOnly = (v: VisitDetail, mates: Mate[]) => {
+    const win = reservePrintWindow();
+    if (!win) return toast({ tone: 'error', title: '打印窗口被浏览器拦下了', body: '请在地址栏右侧允许本站弹出窗口，再按一次' });
+    win.location.href = prebillUrl(
+      v,
+      mates.map((m) => m.visitId),
+    );
+  };
+
+  /**
+   * F9「打单」（XD8）：先问一句，回车是打单并锁账（同原来的 F9），也能选只打不锁、只锁不打。
+   * 这几张都锁着了直接再打一张；这个账号不能锁账（要结账权限）的直接只打单。
+   * 问完按回车、按数字或点选项都是按键当下，浏览器照样放行打印窗口
+   */
+  const printCmd = async (mates: Mate[]) => {
+    const v = o.v;
+    if (!mates.length || !v) return toast({ tone: 'info', title: '这次一张手牌都没勾' });
+    if (mates.every((m) => locked(m.visitId))) return lock(mates, true);
+    if (!o.canLock) {
+      printOnly(v, mates);
+      return toast({ tone: 'info', title: '只打了单，没锁账', body: '这个账号不能锁账（要有结账权限）' });
+    }
+    const how = await o.askFor({ title: '打单', prompt: `打 ${mates.map((m) => m.tagCode).join('、')} 的预打单给客人核对`, options: [...PRINT_CHOICES] });
+    if (how === 'both' || how === 'lock') return lock(mates, how === 'both');
+    if (how === 'print') printOnly(v, mates);
   };
 
   /** 解锁这几张里锁着的（要写原因） */
@@ -148,7 +177,7 @@ export function useBillLock(o: {
   );
   return {
     locked,
-    lock,
+    printCmd,
     unlock,
     dialog,
     pending: [

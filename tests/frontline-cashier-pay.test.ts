@@ -307,7 +307,7 @@ test('结果待确认时锁住的命令（LOCKED_CMDS，收银台改版 CX47）'
         id,
       ).toBe(true);
     // 看操作记录、打单不碰钱：照常能用
-    for (const id of ['undo', 'printonly', 'history']) expect(LOCKED_CMDS.has(id), id).toBe(false);
+    for (const id of ['undo', 'print', 'history']) expect(LOCKED_CMDS.has(id), id).toBe(false); // 「仅打单」XD8 并进「打单」
   });
   await checkStep('操作记录不再挂 Ctrl+Z（CX46）', () => expect(CMDS.find((c) => c.id === 'undo')?.key).toBe(''));
 });
@@ -325,9 +325,9 @@ test('收银台界面（CX59）：藏起没接上的命令、统一叫法、旧�
     expect(hit('bd')).toEqual(expect.arrayContaining(['补单', '加入本单']));
     expect(hit('并单')).toEqual(['加入本单']);
     expect(hit('ycsp')).toEqual(['移出同行']);
-    expect(hit('hbjz')).toEqual(['全组离场']);
-    expect(hit('qbbg')).toEqual(['全部不管']);
-    expect(hit('qbx')).toEqual(['全部不管']);
+    // 全组离场、全部不管 XD8（店主 2026-12-20）起不占命令：左栏有按钮、Ctrl+A 切；敲了找不到
+    expect(hit('hbjz')).toEqual([]);
+    expect(hit('qbbg')).toEqual([]);
     expect(hit('f12')).toEqual(['结账']);
     expect(hit('?')).toEqual(['快捷键表']);
   });
