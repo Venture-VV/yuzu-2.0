@@ -57,6 +57,7 @@ import {
   type ImportInputData,
 } from './tags';
 import { registerIncidentRoutes } from './incidents';
+import { registerKidsRoutes } from './kids';
 import { registerRiskRoutes } from './risk';
 import { registerGuestRoutes } from './guest';
 import { registerRemarkRoutes } from './remarks';
@@ -65,6 +66,7 @@ import { registerTeamLeaveRoutes } from './team-leave';
 import { bindVisitMember, lookupCashierMembers, memberByProof, MemberLookupQuery } from './cashier-member';
 import { detachVisitMember } from './member-detach';
 import { setPayBy } from './pay-by';
+import { registerPayByLeaveRoutes } from './pay-by-leave';
 import { registerPayPinRoutes } from './pay-pin';
 import { registerAwayRoutes } from './away-batch';
 import { registerAwayHistoryRoutes } from './away-history';
@@ -416,7 +418,8 @@ export function registerFrontdeskRoutes(app: FastifyInstance, deps: Deps) {
       VisitIds.extend({ at: z.iso.datetime({ offset: true, message: '实际时间格式不正确' }).optional(), massageGift: z.enum(['on', 'off']).optional() }),
       req.query,
     );
-    return previewCheckout(deps, ids, at ? checkBackfillAt(new Date(at), req.actor) : undefined, undefined, { massageGift: massageGift !== 'off' });
+    // 5e-4a（JG45）：补录的不算「退房并结账」（补录不能同时退房）
+    return previewCheckout(deps, ids, at ? checkBackfillAt(new Date(at), req.actor) : undefined, undefined, { massageGift: massageGift !== 'off', roomCheckout: !at });
   });
 
   app.post('/api/frontdesk/checkouts', { preHandler: guard('frontdesk.checkout') }, async (req) => checkout(deps, req.body as CheckoutInputData, ctxOf(req)));
@@ -435,11 +438,14 @@ export function registerFrontdeskRoutes(app: FastifyInstance, deps: Deps) {
     );
     if (input.visitIds.length > 0 === input.tableSessionIds.length > 0) throw badRequest('请选择要结账的手牌或桌台');
     const at = new Date();
+    let stayCheckout = false;
     let billIds: number[];
     let memberIds: number[];
     let lines;
     if (input.visitIds.length) {
-      const pre = await previewCheckout(deps, input.visitIds, at, undefined, { massageGift: input.massageGift });
+      // 5e-4a（JG52 待确认）：这次能一步「退房并结账」的，认客房房费的券带提醒
+      const pre = await previewCheckout(deps, input.visitIds, at, undefined, { massageGift: input.massageGift, roomCheckout: true });
+      stayCheckout = (pre.rooms ?? []).some((r) => r.due != null);
       billIds = pre.visits.map((v) => v.billId);
       memberIds = pre.members.map((m) => m.id);
       lines = withTicketLines(
@@ -454,7 +460,7 @@ export function registerFrontdeskRoutes(app: FastifyInstance, deps: Deps) {
       lines = await couponLines(sql, billIds);
     }
     const date = await businessDate(sql, deps, at);
-    const option = await couponByCode(sql, input.code, memberIds, lines, date, couponMomentOf(date, at, deps.config.timezone));
+    const option = await couponByCode(sql, input.code, memberIds, lines, date, couponMomentOf(date, at, deps.config.timezone), stayCheckout);
     return option ? { found: true, option } : { found: false };
   });
 
@@ -612,12 +618,15 @@ export function registerFrontdeskRoutes(app: FastifyInstance, deps: Deps) {
   // ── 8.1.15：发牌前风控（黑名单、未结离店、重复到店、预约）与发牌后的异常处置 ──
   registerRiskRoutes(app, deps);
   registerIncidentRoutes(app, deps);
+  registerKidsRoutes(app, deps);
   // 8.1.44：前台备注（同组 / 单人，记经办人与时间）
   registerRemarkRoutes(app, deps);
   // 团队接待（8.3.38 I09）：管家套餐、团队预订、签字；按预订发牌走接待发牌（/api/frontdesk/checkins 带 groupBookingId）
   registerGroupRoutes(app, deps);
   // 团队成员先离场（8.3.39 I09）：分账、离场、收银台「团队待结」
   registerTeamLeaveRoutes(app, deps);
+  // 代付离场（店主 2026-12-16）：被代付的手牌不付钱先离场，账记到付钱的那张，手牌当场收回再发
+  registerPayByLeaveRoutes(app, deps);
   // 收银台改版 ⑤b：外出清单、几个人一起外出（CX31、CX32），取消本次超时提醒（CX37）
   registerAwayRoutes(app, deps);
   registerAwayHistoryRoutes(app, deps);

@@ -1,9 +1,23 @@
 // 工作台里与图片有关的两块（8.4.x 品牌部《电子菜单工作台需求汇总》4 第 1 条，docs/STUDIO_IMAGES.md 第 2 节）：
 // 右边选中图片时的「放在哪」（嵌在哪一页、在菜的上面还是下面、一键铺满整页），左边的素材库（传图、导入图片）。
+// 店主 2026-12-16 起文字、矩形、圆形也有「放在哪」（只在这一页 / 每一页都有、盖在菜上面 / 垫在菜下面，docs/EMENU_STUDIO_1216.md 第 2 节）。
 
 import { useRef, useState } from 'react';
 import { ImagePlus } from 'lucide-react';
-import { isUnderDishes, MENU_PAGES_BLOCK, placeAroundPages, unpinImage, type StudioAssetView, type StudioDoc, type StudioNode, type StudioSurfaceDef } from '@shared/studio';
+import {
+  isLayoutNode,
+  isUnderDishes,
+  MENU_PAGES_BLOCK,
+  PAGE_NODE_LABELS,
+  pinNode,
+  placeAroundPages,
+  type NodePin,
+  type PinnableNode,
+  type StudioAssetView,
+  type StudioDoc,
+  type StudioNode,
+  type StudioSurfaceDef,
+} from '@shared/studio';
 import { api, errorMessage } from '../../lib/api';
 import { useToast } from '../../components/Toast';
 import { Button } from '../../components/ui';
@@ -22,11 +36,121 @@ export interface ImageOps {
   pageLabel: (key: string) => string | null;
   /** 跳到那一页看 */
   goPage: (key: string) => void;
+  /** 画布上这一页用的那一种版式（2026-12-19，「版式」里是正在改的那一种）：图、字能改成跟着它 */
+  layout?: { key: string; label: string } | null;
+  /** 版式的编号 → 名字（已经删掉的给空） */
+  layoutLabel?: (pin: string) => string | null;
 }
 
 const segBtn = (on: boolean) => cn('tap relative h-7 flex-1 rounded-md border px-1.5 text-[12px]', on ? 'border-pine bg-pine-tint font-medium text-pine' : 'border-line text-ink-2 hover:border-ink-3');
 
-/** 嵌在哪一页、在菜的上面还是下面、一键铺满整页 */
+/**
+ * 嵌在哪一页、在菜的上面还是下面（平板菜单的菜单页、最外层的图片、文字、矩形、圆形）。
+ * testId：图片沿用 8.4.x 的「studio-image-*」，文字、矩形、圆形用「studio-place-*」
+ */
+export function PagePlacement({
+  node,
+  doc,
+  screen,
+  surface,
+  parent,
+  ops,
+  onChange,
+  testId,
+}: {
+  node: PinnableNode;
+  doc: StudioDoc;
+  screen: string;
+  surface: StudioSurfaceDef;
+  /** 在框里或自动排列里：不能嵌在某一页 */
+  parent: boolean;
+  ops: ImageOps;
+  onChange: (fn: (d: StudioDoc) => StudioDoc, coalesce?: string) => void;
+  testId: 'studio-image' | 'studio-place';
+}) {
+  if (surface.key !== 'emenu' || screen !== 'menu' || parent) return null;
+  const nodes = screenOf(doc, screen).nodes;
+  const hasPages = nodes.some((x) => x.type === 'block' && x.block === MENU_PAGES_BLOCK);
+  const under = isUnderDishes(nodes, node.id);
+  const what = PAGE_NODE_LABELS[node.type];
+  const setNodes = (fn: (list: readonly StudioNode[]) => readonly StudioNode[], key: string) =>
+    onChange((d) => {
+      const sc = screenOf(d, screen);
+      return { ...d, screens: { ...d.screens, [screen]: { ...sc, nodes: [...fn(sc.nodes)] } } };
+    }, `${node.id}.${key}`);
+  const pinTo = (to: NodePin) => setNodes((list) => list.map((x) => (x.id !== node.id ? x : pinNode(x, to))), 'page');
+  const pin = (key: string | null) => pinTo({ page: key });
+  const pinnedLabel = node.page ? ops.pageLabel(node.page) : null;
+  // 跟着一种版式的（2026-12-19，docs/EMENU_STUDIO_1219.md 第 5 节）
+  const onLayout = isLayoutNode(node) ? node.onLayout : null;
+  const layoutLabel = onLayout ? (ops.layoutLabel?.(onLayout) ?? null) : null;
+  return (
+    <>
+      <div className="rounded-md bg-paper-2 px-2 py-1.5 text-[12px] leading-snug text-ink-2" data-testid={`${testId}-page`} data-page={node.page ?? ''} data-layout={onLayout ?? ''}>
+        {onLayout ? (
+          layoutLabel ? (
+            <>用「{layoutLabel}」这种版式的每一页都有，在同一个位置，跟着那一页翻。</>
+          ) : (
+            <span className="text-clay">这个{what}跟着的那种版式已经删掉了，平板上哪一页都不显示：改成每一页都有，或者删掉。</span>
+          )
+        ) : node.page ? (
+          pinnedLabel ? (
+            <>
+              只在「{pinnedLabel}」这一页，跟着这一页翻。
+              {ops.page?.key !== node.page && (
+                <button type="button" className="ml-1 text-pine hover:underline" onClick={() => ops.goPage(node.page!)}>
+                  去那一页看
+                </button>
+              )}
+            </>
+          ) : (
+            <span className="text-clay">这个{what}嵌在后台已经没有的一页上，平板上哪一页都不显示：改成每一页都有，或者删掉。</span>
+          )
+        ) : (
+          '菜单的每一页都有，翻页时不动。'
+        )}
+      </div>
+      <div className="flex gap-1">
+        <button
+          type="button"
+          className={segBtn(!!node.page && node.page === ops.page?.key)}
+          disabled={!ops.page}
+          title={ops.page ? `只放在「${ops.page.label}」` : '画布上还没有菜单页'}
+          onClick={() => ops.page && pin(ops.page.key)}
+          data-testid={`${testId}-pin`}
+        >
+          只在这一页
+        </button>
+        {ops.layout && (
+          <button
+            type="button"
+            className={segBtn(onLayout === ops.layout.key)}
+            title={`用「${ops.layout.label}」这种版式的每一页都有`}
+            onClick={() => pinTo({ onLayout: ops.layout!.key })}
+            data-testid={`${testId}-pin-layout`}
+          >
+            这种版式
+          </button>
+        )}
+        <button type="button" className={segBtn(!node.page && !onLayout)} onClick={() => pin(null)} data-testid={`${testId}-unpin`}>
+          每一页都有
+        </button>
+      </div>
+      {hasPages && (
+        <div className="flex gap-1">
+          <button type="button" className={segBtn(!under)} onClick={() => setNodes((list) => placeAroundPages(list, node.id, false), 'layer')} data-testid={`${testId}-over`}>
+            盖在菜上面
+          </button>
+          <button type="button" className={segBtn(under)} onClick={() => setNodes((list) => placeAroundPages(list, node.id, true), 'layer')} data-testid={`${testId}-under`}>
+            垫在菜下面
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** 图片：嵌在哪一页、在菜的上面还是下面（PagePlacement），一键铺满整页 */
 export function ImagePlacement({
   node,
   doc,
@@ -47,68 +171,11 @@ export function ImagePlacement({
   onChange: (fn: (d: StudioDoc) => StudioDoc, coalesce?: string) => void;
   set: (patch: Partial<StudioNode>, key: string) => void;
 }) {
-  const menu = surface.key === 'emenu' && screen === 'menu' && !parent;
-  const nodes = screenOf(doc, screen).nodes;
-  const hasPages = nodes.some((x) => x.type === 'block' && x.block === MENU_PAGES_BLOCK);
-  const under = isUnderDishes(nodes, node.id);
-  const setNodes = (fn: (list: readonly StudioNode[]) => readonly StudioNode[], key: string) =>
-    onChange((d) => {
-      const sc = screenOf(d, screen);
-      return { ...d, screens: { ...d.screens, [screen]: { ...sc, nodes: [...fn(sc.nodes)] } } };
-    }, `${node.id}.${key}`);
-  const pin = (key: string | null) => setNodes((list) => list.map((x) => (x.id !== node.id ? x : key ? ({ ...x, page: key } as StudioNode) : unpinImage(x))), 'page');
-  const pinnedLabel = node.page ? ops.pageLabel(node.page) : null;
   const W = surface.size.w;
   const H = surface.size.h;
   return (
     <div className="space-y-1.5" data-testid="studio-image-placement">
-      {menu && (
-        <>
-          <div className="rounded-md bg-paper-2 px-2 py-1.5 text-[12px] leading-snug text-ink-2" data-testid="studio-image-page" data-page={node.page ?? ''}>
-            {node.page ? (
-              pinnedLabel ? (
-                <>
-                  只在「{pinnedLabel}」这一页，跟着这一页翻。
-                  {ops.page?.key !== node.page && (
-                    <button type="button" className="ml-1 text-pine hover:underline" onClick={() => ops.goPage(node.page!)}>
-                      去那一页看
-                    </button>
-                  )}
-                </>
-              ) : (
-                <span className="text-clay">嵌在后台已经没有的一页上，平板上哪一页都不显示：改成每一页都有，或者删掉。</span>
-              )
-            ) : (
-              '菜单的每一页都有，翻页时不动。'
-            )}
-          </div>
-          <div className="flex gap-1">
-            <button
-              type="button"
-              className={segBtn(!!node.page && node.page === ops.page?.key)}
-              disabled={!ops.page}
-              title={ops.page ? `只放在「${ops.page.label}」` : '画布上还没有菜单页'}
-              onClick={() => ops.page && pin(ops.page.key)}
-              data-testid="studio-image-pin"
-            >
-              只在这一页
-            </button>
-            <button type="button" className={segBtn(!node.page)} onClick={() => pin(null)} data-testid="studio-image-unpin">
-              每一页都有
-            </button>
-          </div>
-          {hasPages && (
-            <div className="flex gap-1">
-              <button type="button" className={segBtn(!under)} onClick={() => setNodes((list) => placeAroundPages(list, node.id, false), 'layer')} data-testid="studio-image-over">
-                盖在菜上面
-              </button>
-              <button type="button" className={segBtn(under)} onClick={() => setNodes((list) => placeAroundPages(list, node.id, true), 'layer')} data-testid="studio-image-under">
-                垫在菜下面
-              </button>
-            </div>
-          )}
-        </>
-      )}
+      <PagePlacement node={node} doc={doc} screen={screen} surface={surface} parent={parent} ops={ops} onChange={onChange} testId="studio-image" />
       {!parent && (
         <div className="flex items-center gap-2 text-[12.5px]">
           <span className="w-16 shrink-0 whitespace-nowrap text-ink-3">整页</span>

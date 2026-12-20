@@ -39,7 +39,9 @@ describe('后台的一级分组', () => {
       expect(ADMIN_GROUPS.find((g) => g.key === 'members')!.items).toEqual(['membership', 'coupons', 'gifts']);
       expect(ADMIN_SECTIONS.guide).toMatchObject({ path: '/admin/guide', label: '对客导览', perms: ADMIN_SECTIONS.spaces.perms });
       // 店主 2026-11-24（docs/BOARDS.md）：对客导览归 Design，对外接口归 ERP
-      expect(ADMIN_GROUPS.find((g) => g.key === 'venue')!.items).toEqual(['spaces', 'devices', 'mp']);
+      // 技师板块第 5 批（JF18，docs/TECH_1216.md 第 8 节）：对客屏（技师榜单的口径）放在空间台账后面
+      expect(ADMIN_GROUPS.find((g) => g.key === 'venue')!.items).toEqual(['spaces', 'screens', 'devices', 'mp']);
+      expect(ADMIN_SECTIONS.screens).toMatchObject({ path: '/admin/screens', label: '对客屏', perms: ['settings.manage', 'technician.manage'] });
       for (const path of ["path: 'membership/:tab?'", "path: 'benefits'", "path: 'members'", "path: 'guide'", "path: 'spaces/guide'", "path: 'vip-lockers'"]) expect(routes, path).toContain(path);
       // 三个页签各自还是原来的权限，顺序：规则 → 清单 → 渠道与标签
       const section = readFileSync(join(ADMIN_DIR, '..', 'membership', 'MembershipSection.tsx'), 'utf8');
@@ -68,6 +70,7 @@ describe('后台的一级分组', () => {
         'rooms',
         'bookings',
         'spaces',
+        'screens',
         'devices',
         'mp',
       ]);
@@ -135,8 +138,8 @@ describe('二级页签', () => {
     await step('每个页面里：写了的页签都有内容，有内容的页签都写了；页签的名字只用小写字母、数字、短横线', () => {
       for (const { f, text } of withPanes) {
         const panes = [...new Set([...text.matchAll(/<SubPane tab="([^"]+)"/g)].map((m) => m[1]!))].sort();
-        // 页签的定义只有 key 与 label 两项（别的带 key 的清单都不止这两项）
-        const tabs = [...new Set([...text.matchAll(/\{ key: '([^']+)', label: '[^']*' \}/g)].map((m) => m[1]!))].sort();
+        // 页签的定义只有 key 与 label 两项，不画在页签条上的多一个 hidden: true（店主 2026-12-16 房间 8 个页签收成 4 个，JG1；别的带 key 的清单都不止这几项）
+        const tabs = [...new Set([...text.matchAll(/\{ key: '([^']+)', label: '[^']*'(?:, hidden: true)? \}/g)].map((m) => m[1]!))].sort();
         expect(tabs, f).toEqual(panes);
         for (const k of tabs) expect(k, f).toMatch(/^[a-z0-9-]+$/);
         expect(tabs.length, f).toBeGreaterThanOrEqual(2);
@@ -150,7 +153,7 @@ describe('二级页签', () => {
       expect(routes).toContain(`path: 'admin/opening/:tab?'`);
     });
     await step('规则类的页签排在最前面（规则 → 清单 → 导入与工具）', () => {
-      const first = (f: string) => /\{ key: '([^']+)', label: '[^']*' \}/.exec(readFileSync(join(ADMIN_DIR, f), 'utf8'))![1];
+      const first = (f: string) => /\{ key: '([^']+)', label: '[^']*'(?:, hidden: true)? \}/.exec(readFileSync(join(ADMIN_DIR, f), 'utf8'))![1];
       expect(first('TechniciansSection.tsx')).toBe('rules');
       // 菜单配置第 1 批（店主 2026-12-10）：餐饮的「餐饮规则」「档口与出品」合成「餐饮设置」，照旧排第一
       expect(first('DiningSection.tsx')).toBe('settings');
@@ -159,7 +162,7 @@ describe('二级页签', () => {
       // 导入与工具排在最后
       // （价目与套餐 8.1.34 起没有导入页签：价目从「全品类价目表」导入，docs/PRICE_V8134.md）
       for (const f of ['DevicesSection.tsx', 'RoomsSection.tsx']) {
-        const keys = [...readFileSync(join(ADMIN_DIR, f), 'utf8').matchAll(/\{ key: '([^']+)', label: '[^']*' \}/g)].map((m) => m[1]);
+        const keys = [...readFileSync(join(ADMIN_DIR, f), 'utf8').matchAll(/\{ key: '([^']+)', label: '[^']*'(?:, hidden: true)? \}/g)].map((m) => m[1]);
         expect(keys.at(-1), f).toBe('import');
       }
     });

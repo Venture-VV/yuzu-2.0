@@ -43,8 +43,8 @@ export const REGISTRY = new Map([
   ['GEMINI.md', 'Gemini 的说明'],
   ['.gemini/settings.json', 'Gemini 的项目设置'],
 ]);
-/** 小程序线可以新加的迁移：NNN_mp_<用途>.sql（号先在 ROADMAP 第 7 节登记） */
-const MP_MIGRATION = /^src\/server\/migrations\/[0-9]{3}_mp_[a-z0-9_]+\.sql$/;
+/** 小程序线可以新加的迁移：<编号>_mp_<用途>.sql（号先在 ROADMAP 第 7 节登记） */
+const MP_MIGRATION = /^src\/server\/migrations\/(?:[0-9]{3}|[1-9][0-9]{3})_mp_[a-z0-9_]+\.sql$/;
 
 /** 是不是小程序线的 PR：分支 gemini/…、标题【小程序线】开头、带「小程序线」标签，有一样就算 */
 export function isMpLinePr({ branch = '', title = '', labels = [] } = {}) {
@@ -114,7 +114,12 @@ export const STAFF_LINE_TITLE = '【员工小程序线】';
 /** 员工小程序线自己的目录与文件 */
 const STAFF_FREE_DIRS = ['staff-miniprogram/', 'src/server/modules/staffmp/', 'src/client/features/staffmp/'];
 const STAFF_FREE_FILES = new Set(['src/shared/staffmp.ts', 'compose.staffmp.yaml']);
-const STAFF_FREE_PATTERNS = [/^tests\/staffmp-[^/]+\.test\.ts$/, /^docs\/STAFF_MP[^/]*\.md$/, /^docs\/HANDOFF_STAFFMP[^/]*\.md$/, /^docs\/rollback\/[0-9]{3}_staffmp_[a-z0-9_]+\.down\.sql$/];
+const STAFF_FREE_PATTERNS = [
+  /^tests\/staffmp-[^/]+\.test\.ts$/,
+  /^docs\/STAFF_MP[^/]*\.md$/,
+  /^docs\/HANDOFF_STAFFMP[^/]*\.md$/,
+  /^docs\/rollback\/(?:[0-9]{3}|[1-9][0-9]{3})_staffmp_[a-z0-9_]+\.down\.sql$/,
+];
 /** 员工小程序线的登记处：小程序线的那些（Gemini 自己的说明除外），加上开端口、后台页面、领域入口的导出、加锁登记、CI 里员工小程序的 job */
 export const STAFF_REGISTRY = new Map([
   ...[...REGISTRY].filter(([path]) => !path.startsWith('GEMINI') && !path.startsWith('.gemini/')),
@@ -130,7 +135,7 @@ export const STAFF_REGISTRY = new Map([
   ['.github/workflows/ci.yml', 'CI 里员工小程序的类型检查与单元测试'],
   ['knip.json', '员工小程序的目录不进死代码检查'],
 ]);
-const STAFF_MIGRATION = /^src\/server\/migrations\/[0-9]{3}_staffmp_[a-z0-9_]+\.sql$/;
+const STAFF_MIGRATION = /^src\/server\/migrations\/(?:[0-9]{3}|[1-9][0-9]{3})_staffmp_[a-z0-9_]+\.sql$/;
 
 /** 是不是员工小程序线的 PR：标题【员工小程序线】开头、带「员工小程序线」标签，有一样就算（分支照旧是 claude/*，不按分支认） */
 export function isStaffLinePr({ title = '', labels = [] } = {}) {

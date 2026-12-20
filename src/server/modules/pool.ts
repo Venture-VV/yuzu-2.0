@@ -74,6 +74,10 @@ export async function bindTechnicianCard(deps: Deps, id: number, raw: unknown, c
       // 8.3.29：员工当场授权的权限卡也不能当工牌
       const [auth] = await tx<{ displayName: string }[]>`SELECT display_name FROM staff WHERE auth_card_uid = ${uid}`;
       if (auth) throw conflict('CARD_IS_AUTH', `这张卡是${auth.displayName}的权限卡，不能当技师工牌`);
+      const [unlockCard] = await tx<{ displayName: string }[]>`
+        SELECT s.display_name FROM massage_unlock_cards c JOIN staff s ON s.id = c.staff_id
+        WHERE c.store_id = ${currentStoreId()} AND c.card_uid = ${uid} AND c.active`;
+      if (unlockCard) throw conflict('CARD_IS_AUTH', `这张卡是${unlockCard.displayName}的按摩下单权限卡，不能当技师工牌`);
     }
     try {
       await tx`UPDATE technicians SET card_uid = ${uid}, updated_at = now() WHERE id = ${id}`;
@@ -106,7 +110,10 @@ const poolItemWhere = (db: Db) => db`
 /** 只有「泡池」、没有「钟房派钟」的账号（男宾部、女宾部）：泡池以外的钟一律不给看、不给动 */
 export const poolOnly = (actor: Actor) => !can(actor, 'technician.dispatch') && can(actor, 'technician.pool');
 
-/** 只有「泡池」的看钟房看板：技师名册、状态与排位照给（泡池要挑技师、看谁空闲），钟单只给泡池的（不进房间的助浴项目）；待派、叫号、今天的钟数、技师的备注与停牌暂离的原因不给 */
+/**
+ * 只有「泡池」的看钟房看板：技师名册、状态与排位照给（泡池要挑技师、看谁空闲），钟单只给泡池的（不进房间的助浴项目）；待派、叫号、今天的钟数、技师的备注与停牌暂离的原因不给；
+ * 技师板块第 1 批加的也不给：候排的客人（手牌、房间、项目）、各工种缺技师、每人今天的轮次、上牌时刻与在牌上的分钟数（同 arrangeClockBoard）
+ */
 export async function poolClockBoard(db: Db, b: ClockroomBoard): Promise<ClockroomBoard> {
   const ids = new Set((await db<{ id: number }[]>`SELECT i.id FROM service_items i WHERE ${poolItemWhere(db)}`).map((r) => Number(r.id)));
   const sessions = b.sessions.filter((s) => s.space === null && ids.has(s.itemId));
@@ -123,8 +130,13 @@ export async function poolClockBoard(db: Db, b: ClockroomBoard): Promise<Clockro
       suspendedReason: t.suspendedReason === null ? null : '',
       away: t.away ? { ...t.away, reason: '' } : null,
       startOverdue: alertOf.get(t.id) ?? null,
+      rounds: undefined,
+      signedInAt: undefined,
+      onBoardMinutes: undefined,
     })),
     sessions,
+    awaiting: undefined,
+    shortage: undefined,
     ...(b.startOverdueAlerts ? { startOverdueAlerts: alerts } : {}),
     pending: [],
     today: { clocks: 0, designated: 0, rotation: 0, call: 0 },

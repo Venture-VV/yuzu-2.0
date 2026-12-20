@@ -54,16 +54,29 @@ import {
   LogoBlock,
   LogoRowBlock,
   PageWithImages,
-  skipPageImages,
+  skipPageNodes,
   StartCoverBlock,
   StartFooterBlock,
   StartPendingBlock,
-  StudioPreviewBand,
   StudioVersionMark,
   studioAssetUrl,
+  studioPreviewOf,
   useEmenuLayout,
 } from './studio';
-import { colorValue, EMENU_SURFACE, pageKeyOf, type StudioDoc, type StudioNode } from '@shared/studio';
+import { StudioPreviewBand } from './previewBar';
+import {
+  colorValue,
+  coverNodeFor,
+  EMENU_SURFACE,
+  pageKeyOf,
+  pagePinOf,
+  resolveStartCover,
+  studioPreviewMenuPath,
+  studioPreviewPath,
+  type StudioDoc,
+  type StudioNode,
+  type StudioPreviewView,
+} from '@shared/studio';
 import { StudioNodes, type StudioRenderCtx } from '../../studio-render/StudioNodes';
 import {
   cartKey,
@@ -171,9 +184,16 @@ export function EmenuPage() {
   const [deskMenu, setDeskMenu] = useState<number | null>(saved?.session.menuId ?? null);
   // 服务员在选桌页选的桌（第 E4 批，MU30）：菜单只显示这张桌的出餐位置卖的菜
   const [deskTable, setDeskTable] = useState<string | null>(saved?.session.menuId !== undefined ? saved.session.tableName : null);
+  // 工作台预览的条件（设计师 2026-12-17，链接上带的）：看哪份菜单、门店的几点、菜怎么显示（凭预览码另取），语言与字号
+  // 第二步起在预览页里也能换（顶上那一条，previewBar.tsx），换了写回地址栏
+  const studioPreview = useMemo(studioPreviewOf, []);
+  const [previewView, setPreviewView] = useState<StudioPreviewView | null>(studioPreview?.view ?? null);
+  const previewMenu = studioPreview && previewView ? studioPreviewMenuPath(studioPreview.code, previewView) : null;
+  const homeLang: Lang = previewView?.lang === 'en' ? 'en' : 'zh';
   const menuQ = useQuery({
-    queryKey: [...MENU_KEY, deskMenu, deskTable],
+    queryKey: previewMenu ? [...MENU_KEY, previewMenu] : [...MENU_KEY, deskMenu, deskTable],
     queryFn: () => {
+      if (previewMenu) return api.get<EmenuMenu>(previewMenu);
       const q = new URLSearchParams();
       if (deskMenu !== null) q.set('menu', String(deskMenu));
       if (deskMenu !== null && deskTable) q.set('table', deskTable);
@@ -183,6 +203,8 @@ export function EmenuPage() {
     refetchInterval: 15_000,
     staleTime: 5_000,
     placeholderData: keepPreviousData,
+    // 预览码过期、菜单删了：别连试三次，早点写出来
+    ...(previewMenu ? { retry: 1 } : {}),
   });
   const menu = menuQ.data ?? null;
   // 平板开台（第 E3 批起；第 E4 批删了旧起始页与开关）：平板打开是锁着的选桌页。工作台的预览（?studio=）照旧直接是欢迎页
@@ -213,7 +235,7 @@ export function EmenuPage() {
       return to;
     });
   }, []);
-  const [lang, setLangRaw] = useState<Lang>(saved?.lang === 'en' ? 'en' : 'zh');
+  const [lang, setLangRaw] = useState<Lang>(saved?.lang === 'en' ? 'en' : homeLang);
   const [toast, setToast] = useState<string | null>(null);
   const [flashId, setFlashId] = useState<number | null>(null);
   const [bump, setBump] = useState(0);
@@ -268,9 +290,28 @@ export function EmenuPage() {
     setCart([]);
     setRemark(EMPTY_REMARK);
     setOverlay(null);
-    // 下一位客人从中文开始（EN8）
-    setLangRaw('zh');
-  }, [setOverlay]);
+    // 下一位客人从中文开始（EN8）；工作台预览从选的语言开始
+    setLangRaw(homeLang);
+  }, [setOverlay, homeLang]);
+
+  // 预览页里换条件（设计师 2026-12-17 第二步）：写回地址栏，刷新不丢；换了语言从那个语言开始
+  const changePreview = useCallback(
+    (next: StudioPreviewView) => {
+      if (!studioPreview) return;
+      window.history.replaceState(window.history.state, '', studioPreviewPath(studioPreview.code, next));
+      if (next.lang !== previewView?.lang) setLangRaw(next.lang === 'en' ? 'en' : 'zh');
+      setPreviewView(next);
+    },
+    [studioPreview, previewView],
+  );
+  // 预览里画的菜单换了一份（选了别的、按时间自动换了一份）：回到欢迎页、清空没下单的菜，免得两份菜单的菜混在一起
+  const previewMenuId = studioPreview ? (menu?.menuId ?? null) : null;
+  const lastPreviewMenu = useRef(previewMenuId);
+  useEffect(() => {
+    if (previewMenuId === null) return;
+    if (lastPreviewMenu.current !== null && lastPreviewMenu.current !== previewMenuId) reset();
+    lastPreviewMenu.current = previewMenuId;
+  }, [previewMenuId, reset]);
 
   // 回到开头就是选桌页；交给客人的空桌（或断网点餐）才显示欢迎页
   useEffect(() => {
@@ -281,7 +322,7 @@ export function EmenuPage() {
 
   // 中英切换（8.0.13）：后台关掉以后只有中文
   const langOn = menu?.rules.langSwitch ?? false;
-  const shown: Lang = langOn ? lang : 'zh';
+  const shown: Lang = langOn ? lang : homeLang;
   const m = messages(shown);
   // 回调里用的「现在的语言」：结果待确认那几步弹的提示条按点的那一刻的语言排
   const shownRef = useRef(shown);
@@ -307,14 +348,14 @@ export function EmenuPage() {
       flip();
     }
   }, [motionOn]);
-  // 在起始页切到 EN 以后 1 分钟没人开始点：回到中文（EN8）
+  // 在起始页切到 EN 以后 1 分钟没人开始点：回到中文（EN8）；工作台预览回到选的语言
   useEffect(() => {
-    if (phase !== 'start' || lang !== 'en') return;
+    if (phase !== 'start' || lang === homeLang) return;
     const t = window.setInterval(() => {
-      if (Date.now() - lastTouch.current > 60_000) setLangRaw('zh');
+      if (Date.now() - lastTouch.current > 60_000) setLangRaw(homeLang);
     }, 5_000);
     return () => window.clearInterval(t);
-  }, [phase, lang]);
+  }, [phase, lang, homeLang]);
 
   // 没人动回到起始页（DC12）：清掉没下单的菜；「结果待确认」那一笔记在别处，不清
   const idleMinutes = menu?.rules.idleMinutes ?? 0;
@@ -838,7 +879,9 @@ export function EmenuPage() {
         <div style={{ ...box(0, 480, 1024), textAlign: 'center', fontSize: 13, color: 'var(--em-mute)' }} data-testid="emenu-loading">
           {/* 菜单还没取到：不知道这台平板上次是哪种语言，两种都写（8.1.6，QZ6）；
               页面刷新前客人切到了英文的（记在这台平板上）只写英文（8.4.x EE4：英文页面不留中文） */}
-          {menuQ.isError ? (
+          {menuQ.isError && layout.previewError ? (
+            <div data-testid="emenu-preview-gone">{layout.previewError}</div>
+          ) : menuQ.isError ? (
             <>
               {lang === 'en' ? <div className="em-en">{EN_M.cannotReach}</div> : ZH_M.cannotReach}
               {lang !== 'en' && <EnLine>{EN_M.cannotReach}</EnLine>}
@@ -1013,7 +1056,7 @@ export function EmenuPage() {
   // 抽屉里换内容（未下单 ⇄ 备注）：新的那一块不重新滑进来
   const swap = cameFrom.current === 'drawer' || cameFrom.current === 'remark';
   return (
-    <Stage testId="emenu" motion={menu.rules.motion} lang={shown} big={menu.rules.textSize !== 'design'} vars={layout.vars}>
+    <Stage testId="emenu" motion={menu.rules.motion} lang={shown} big={previewView?.size ? previewView.size === 'big' : menu.rules.textSize !== 'design'} vars={layout.vars}>
       <LangProvider value={shown}>
         {/* 卡片模板（8.1.2）：菜单页 11 种版式里每一块的位置照版面里设计师改过的 */}
         <EmenuTemplatesProvider templates={layout.doc.templates} dishStates={layout.doc.dishStates} pages={layout.doc.pages} layouts={layout.doc.layouts}>
@@ -1052,7 +1095,7 @@ export function EmenuPage() {
                   assetUrl: studioAssetUrl,
                   components: layout.doc.components,
                   // 嵌在某一页里的图（8.4.x 图片导入）画在那一页里面、跟着翻页，不在这一层
-                  skip: skipPageImages,
+                  skip: skipPageNodes,
                   blocks: {
                     'menu.pages': () =>
                       flat.length === 0 ? (
@@ -1066,7 +1109,12 @@ export function EmenuPage() {
                             onIndex={setIndex}
                             pageKey={(i) => `${flat[i]!.category.id}-${flat[i]!.pageNo}`}
                             renderPage={(i) => (
-                              <PageWithImages screenNodes={menuNodes} pageKey={pageKeyOf(flat[i]!.category.id, flat[i]!.pageNo)} lang={shown}>
+                              <PageWithImages
+                                screenNodes={menuNodes}
+                                pageKey={pageKeyOf(flat[i]!.category.id, flat[i]!.pageNo)}
+                                layoutPin={pagePinOf(layout.doc, pageKeyOf(flat[i]!.category.id, flat[i]!.pageNo), flat[i]!.page.layout)}
+                                lang={shown}
+                              >
                                 <MemoPage page={flat[i]!.page} ctx={pageCtx(flat[i]!)} />
                               </PageWithImages>
                             )}
@@ -1385,8 +1433,13 @@ export function EmenuPage() {
               </span>
             </SmallDialog>
           )}
-          {leaveLayer(inMenu ? 'menu' : 'start', inMenu ? 'var(--em-mute)' : menu.rules.coverUrl ? 'var(--em-bg)' : 'var(--em-ink)', phase === 'desk', true)}
-          <StudioPreviewBand preview={layout.preview} error={layout.previewError} />
+          {leaveLayer(
+            inMenu ? 'menu' : 'start',
+            inMenu ? 'var(--em-mute)' : resolveStartCover(layout.doc, menu.menuId, menu.rules.coverUrl, studioAssetUrl).url ? 'var(--em-bg)' : 'var(--em-ink)',
+            phase === 'desk',
+            true,
+          )}
+          <StudioPreviewBand preview={layout.preview} error={layout.previewError} view={previewView} menuId={menu.menuId ?? null} onChange={changePreview} />
           <QueueBar text={bar?.text ?? null} tone={bar?.tone ?? 'calm'} onClick={bar && 'open' in bar && bar.open ? () => setOverlay({ kind: 'pending' }) : undefined} />
           <Toast text={toast} />
         </EmenuTemplatesProvider>
@@ -1441,7 +1494,8 @@ function StartPage({
 }) {
   const lang = useLang();
   const m = useM();
-  const cover = menu.rules.coverUrl;
+  // 氛围大图（店主 2026-12-16）：服务员选的这份菜单在版面里设了自己的图就用它（与它的裁切），没设的用后台设置里那张
+  const { url: cover, own } = resolveStartCover(doc, menu.menuId, menu.rules.coverUrl, studioAssetUrl);
   // 压在氛围图上的字：有图时用浅色（图一般偏深），没图时照设计稿的深棕
   const tone = cover ? '#f4f3f2' : 'var(--em-ink)';
   const screen = doc.screens.start ?? { background: '$photo', nodes: [] };
@@ -1451,7 +1505,7 @@ function StartPage({
     assetUrl: studioAssetUrl,
     components: doc.components,
     blocks: {
-      'start.cover': (n) => <StartCoverBlock node={n} coverUrl={cover} still={asking} />,
+      'start.cover': (n) => <StartCoverBlock node={coverNodeFor(n, own)} coverUrl={cover} still={asking} />,
       'brand.logo': (n) => <LogoBlock node={n} tone={tone} />,
       'brand.logoRow': (n) => <LogoRowBlock node={n} tone={tone} />,
       'start.pending': (n) => <StartPendingBlock node={n} tone={tone} show={!asking && pending} />,

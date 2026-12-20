@@ -9,6 +9,7 @@
 import { CLOCK_KIND_LABELS, halfClockCents, PRICE_TIERS, type ClockKind, type PriceTier } from './catalog';
 import type { CallType, Technician, TechnicianBookingHint, TechnicianRules } from './technicians';
 import { spaceLabel } from './spaces';
+import type { ClockroomAlerts } from './clockroom-alerts';
 import { normalizeQuery } from './pinyin-initials';
 import { matchesTechnician, servesCategory, type AnnouncerClaim, type ClockCall, type LeaveType, type TechShift } from './technician-admin';
 
@@ -312,8 +313,12 @@ export function startOverdueAlertsOf(
 /** 钟房看板上的技师 */
 export interface BoardTechnician extends Technician {
   state: TechState;
-  /** 在岗技师在轮钟队列里的位置（1 起）；休息、未上牌为 null */
+  /** 在岗技师在主工种队列里的位置（1 起）；休息、未上牌为 null */
   position: number | null;
+  /** 技师板块第 4 批（JF1）：全店总排位（1 起）；不在岗为 null */
+  totalPosition: number | null;
+  /** 各工种的排位（主工种与兼做的，总队里会这个工种的人依次数）；不在岗为空 */
+  kindPositions: Record<string, number>;
   /** 在钟上（上钟中）或已派了钟（待上钟） */
   busy: { sessionId: number; status: 'waiting' | 'serving' } | null;
   /** 今天接下来的预约（8.1.38）：到了开始前锁定的时候 locked，派钟时当作已约 */
@@ -338,6 +343,42 @@ export interface BoardTechnician extends Technician {
   away: BoardAway | null;
   /** 手机端接单满 10 分钟仍未在对应包房终端起钟：非空时钟房自动把该技师标红 */
   startOverdue?: ClockStartOverdueAlert | null;
+  /** 今天的轮次（技师板块第 1 批，JF7）：上了钟的钟单一张一轮（加钟记在原钟单上、不另算），按上钟先后 */
+  rounds?: BoardRound[];
+  /** 今天第一次上牌的时刻；今天没上过牌为 null */
+  signedInAt?: string | null;
+  /** 到 serverTime 为止今天在牌上的分钟数（上牌、回来起算，暂离、下牌、休假、停牌不算）：算打白板用（JF6） */
+  onBoardMinutes?: number;
+}
+
+/** 一轮（技师板块第 1 批）：上钟方式与上钟时刻 */
+export interface BoardRound {
+  callType: CallType;
+  at: string;
+}
+
+/** 房态先开房候排、还没派技师的客人（技师板块第 1 批，缺技师按它与待派钟算） */
+export interface AwaitingOrder {
+  registrationId: number;
+  tagCode: string;
+  itemId: number;
+  itemName: string;
+  quantity: number;
+  room: string;
+  since: string;
+}
+
+/** 一个工种缺几位（技师板块第 1 批，JF2）：等着派的单（候排 + 待派钟）比空闲在牌上的人多 */
+export interface KindShortage {
+  kind: string;
+  /** 等着派的单 */
+  orders: number;
+  /** 这个工种在牌上、空闲、没被预约锁住的人 */
+  idle: number;
+  /** 缺几位：orders − idle，不够 0 记 0 */
+  short: number;
+  /** 等得最久的那一单从什么时候起等；没有单为 null */
+  since: string | null;
 }
 
 /** 暂离中的技师（8.3.44）：position 按后台「暂离回来排哪」算（保留原位就是原来的位置）；since 取今天最后一条暂离的钟房日志，查不到为 null */
@@ -385,6 +426,15 @@ export interface BoardSession {
   mobileDispatchStatus?: 'pending' | 'accepted' | 'expired' | null;
   mobileAcceptedAt?: string | null;
   mobileStartOverdueAt?: string | null;
+  /** 手机端派单时记下的接单截止、接单时记下的起钟截止（服务端的超时按这两个算；看板、候钟大屏也照它倒数） */
+  mobileAcceptDeadline?: string | null;
+  mobileStartDeadline?: string | null;
+  /**
+   * 没开手机端的「叫号 → 到房」从哪一刻起算（与服务端同一个起算点，看板、候钟大屏照它倒数）：
+   * 店里开了「开房派单占屏接钟」的 = 派钟、重叫、这位技师手上前一钟下钟里最晚的（服务端起钟超时，clockroom-mobile-timeout.ts）；
+   * 没开的 = 派钟（叫号超时统计，technician-timeouts.ts）。上钟了的为 null；老服务端没给的照派钟
+   */
+  arriveFrom?: string | null;
 }
 
 /**
@@ -452,6 +502,17 @@ export interface ClockroomBoard {
   announcer: AnnouncerClaim | null;
   /** 接单 10 分钟未在对应终端起钟的告警列表（钟房页右上角弹窗提醒） */
   startOverdueAlerts?: ClockStartOverdueAlert[];
+  /** 房态先开房候排的客人（技师板块第 1 批） */
+  awaiting?: AwaitingOrder[];
+  /** 各工种缺技师（技师板块第 1 批，JF2）：只列有单在等的工种 */
+  shortage?: KindShortage[];
+  /** 钟房提醒设置（第 3 批，后台「技师规则 → 钟房提醒」）：看板的倒计时、白板、即将上班、暂离标橙照这个算 */
+  alerts?: ClockroomAlerts;
+  /**
+   * 没开手机端的技师「叫号 → 到房」的时限（分钟，看板准备中的倒计时用）：与服务端算起钟超时同一个口径——
+   * 店里开了「开房派单占屏接钟」的照钟房提醒的起钟时限（JF5），没开的照技师规则的叫号超时
+   */
+  arriveMinutes?: number;
 }
 
 /**
@@ -760,13 +821,16 @@ const TANGQI_CATEGORIES: Record<string, string> = {
   中医师: 'spa',
   足疗采耳: 'spa',
   康养: 'care',
+  康美: 'care',
   足部疗愈: 'care',
   伊索足浴: 'care',
   助浴: 'bath',
   SPA: 'spa',
   面护: 'spa',
   头疗房: 'spa',
+  采耳: 'spa',
   康疗: 'care',
+  足疗: 'care',
 };
 const TANGQI_CARE_ITEMS = ['腿部经络疏通', '精致修脚'];
 

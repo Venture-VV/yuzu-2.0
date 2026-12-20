@@ -7,7 +7,7 @@
 
 import { useState } from 'react';
 import { Lock, Plus, RotateCcw } from 'lucide-react';
-import { EMENU_LAYOUT_INFO, EMENU_LAYOUTS, type EmenuLayout, type EmenuMenu } from '@shared/emenu';
+import { emenuLayoutInfo, EMENU_LAYOUTS, gridSpecLabel, type EmenuLayout, type EmenuMenu } from '@shared/emenu';
 import {
   DISH_STATE_DEFAULT,
   DISH_STATE_LABELS,
@@ -15,7 +15,9 @@ import {
   dishStateStyle,
   editSlot,
   effectiveOverride,
-  EMENU_ALL_TEMPLATES,
+  emenuTemplate,
+  gridLayoutsOf,
+  layoutName,
   EMENU_HEADER_LAYOUT,
   EMENU_HEADER_TEMPLATE,
   EMENU_SURFACE,
@@ -50,14 +52,15 @@ import { CATS_MIN_W, editHeaderGap, headerGaps, roundSpot } from './headerGaps';
 import { HeaderQuick, ownOverride, PartPanel, ScopeBar, SlotExtras } from './elementPanel';
 import { AlignHint, AlignPanel } from './alignPanel';
 import type { TplEditor } from './tplEditor';
+import { TplAddPanel } from './tplNodes';
 
 const roundSize = (z: { w: number; h: number }) => ({ w: round1(z.w), h: round1(z.h) });
 
 type TplLayout = EmenuLayout | typeof EMENU_HEADER_LAYOUT;
 const HEAD_LABEL = '顶栏';
 const HEAD_HINT = '平板每一屏最上面那一条：字标、分类、中英切换、搜索、订单、手牌。能挪、改大小，也能删（藏起来，可以恢复）；客人要用的删了，发布前检查会提醒。';
-const layoutLabel = (l: TplLayout) => (l === EMENU_HEADER_LAYOUT ? HEAD_LABEL : EMENU_LAYOUT_INFO[l].label);
-const layoutHint = (l: TplLayout) => (l === EMENU_HEADER_LAYOUT ? HEAD_HINT : EMENU_LAYOUT_INFO[l].hint);
+const layoutLabel = (l: TplLayout, doc?: Pick<StudioDoc, 'grids'>) => (l === EMENU_HEADER_LAYOUT ? HEAD_LABEL : layoutName(doc, l));
+const layoutHint = (l: TplLayout) => (l === EMENU_HEADER_LAYOUT ? HEAD_HINT : emenuLayoutInfo(l).hint);
 
 type Change = (fn: (d: StudioDoc) => StudioDoc, coalesce?: string) => void;
 
@@ -97,6 +100,7 @@ export function TemplatesPanel({
   onState,
   onChange,
   scope,
+  added,
 }: {
   doc: StudioDoc;
   menu: EmenuMenu | null;
@@ -114,15 +118,21 @@ export function TemplatesPanel({
   onChange: Change;
   /** 改到哪（8.4.x）：列表里的「改过」「藏起来了」按画布上这一页看到的 */
   scope?: EmenuScope;
+  /** 在版式上新增图片、文字、文案（店主 2026-12-19 第 4、5 条，tplNodes.tsx）；顶栏里没有 */
+  added?: Omit<Parameters<typeof TplAddPanel>[0], 'doc' | 'scope'>;
 }) {
   const changed = changedSlots(doc, layout, variant);
   const customs = customLayouts(doc);
+  const grids = gridLayoutsOf(doc);
   const curLabel = layout === EMENU_HEADER_LAYOUT ? HEAD_LABEL : variantLabel(doc, layout, variant);
   return (
     <div className="space-y-4" data-testid="studio-templates">
       <p className="text-[12px] leading-relaxed text-ink-3">
-        菜单页的 11 种版式：每一种里面照片、菜名价格、小标题放在哪、多大。默认只改画布上这一页，也可以改整种版式或把这一页「应用到同版式的所有页」；哪一页用哪种版式在后台「电子菜单」里排。
+        菜单页的 11
+        种版式与自定义的：每一种里面照片、菜名价格、小标题放在哪、多大。默认只改画布上这一页，也可以改整种版式或把这一页「应用到同版式的所有页」；哪一页用哪种版式在后台「电子菜单」里排。「+
+        添加版式」能新建几道菜、每道几张图自己定的一种。
       </p>
+      {added && scope && layout !== EMENU_HEADER_LAYOUT && <TplAddPanel doc={doc} scope={scope} {...added} />}
       <div>
         <PanelTitle>顶栏</PanelTitle>
         <button
@@ -165,7 +175,7 @@ export function TemplatesPanel({
                 }}
                 data-testid={`studio-layout-${l}`}
               >
-                <span className="min-w-0 flex-1 truncate">{EMENU_LAYOUT_INFO[l].label}</span>
+                <span className="min-w-0 flex-1 truncate">{emenuLayoutInfo(l).label}</span>
                 {n > 0 && <span className="shrink-0 rounded bg-yuzu-soft px-1 text-[12px] text-yuzu-deep">改过 {n} 块</span>}
                 <span className={cn('shrink-0 text-[12px]', used ? 'text-ink-3' : 'text-ink-3/50')} title="菜单里用这种版式的页数">
                   {used} 页
@@ -174,6 +184,38 @@ export function TemplatesPanel({
             );
           })}
         </div>
+        {grids.length > 0 && (
+          <div className="mt-2 space-y-0.5" data-testid="studio-layout-grids">
+            <div className="px-2 text-[12px] text-ink-3">自定义</div>
+            {grids.map((g) => {
+              const n = changedSlots(doc, g.key);
+              const used = pagesOfVariant(doc, menu, g.key, null).length;
+              return (
+                <button
+                  key={g.key}
+                  type="button"
+                  className={cn(
+                    'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px]',
+                    g.key === layout && !variant ? 'bg-pine-tint text-pine' : 'text-ink-2 hover:bg-paper-2',
+                  )}
+                  onClick={() => {
+                    onLayout(g.key);
+                    onSlot(null);
+                  }}
+                  title={gridSpecLabel(g.spec)}
+                  data-testid={`studio-layout-grid-${g.key}`}
+                >
+                  <span className="min-w-0 flex-1 truncate">{g.name}</span>
+                  <span className="shrink-0 text-[12px] text-ink-3">{g.spec.dishes} 道</span>
+                  {n > 0 && <span className="shrink-0 rounded bg-yuzu-soft px-1 text-[12px] text-yuzu-deep">改过 {n} 块</span>}
+                  <span className={cn('shrink-0 text-[12px]', used ? 'text-ink-3' : 'text-ink-3/50')} title="菜单里用这种版式的页数（在后台排页时选）">
+                    {used} 页
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
         {customs.length > 0 && (
           <div className="mt-2 space-y-0.5" data-testid="studio-layout-customs">
             <div className="px-2 text-[12px] text-ink-3">新增的</div>
@@ -190,7 +232,7 @@ export function TemplatesPanel({
                     onLayout(base, id);
                     onSlot(null);
                   }}
-                  title={`在「${EMENU_LAYOUT_INFO[base]?.label ?? base}」上改出来的`}
+                  title={`在「${layoutName(doc, base)}」上改出来的`}
                   data-testid={`studio-layout-custom-${id}`}
                 >
                   <span className="min-w-0 flex-1 truncate">{c.name}</span>
@@ -205,7 +247,7 @@ export function TemplatesPanel({
         )}
         {layout !== EMENU_HEADER_LAYOUT && (
           <div className="mt-2">
-            <LayoutFileBar doc={doc} layout={layout} variant={variant} onChange={onChange} />
+            <LayoutFileBar doc={doc} menu={menu} layout={layout} variant={variant} onChange={onChange} onLayout={(l) => onLayout(l)} />
           </div>
         )}
       </div>
@@ -230,11 +272,11 @@ export function TemplatesPanel({
           {layout === EMENU_HEADER_LAYOUT ? '顶栏里的各块' : '这种版式里的各块'}
         </PanelTitle>
         <p className="mb-1.5 text-[12px] text-ink-3">
-          {variant ? `新增的「${curLabel}」：在「${layoutLabel(layout)}」上改出来的另一种，改它不影响「${layoutLabel(layout)}」。` : ''}
+          {variant ? `新增的「${curLabel}」：在「${layoutLabel(layout, doc)}」上改出来的另一种，改它不影响「${layoutLabel(layout, doc)}」。` : ''}
           {layoutHint(layout)}
         </p>
         <div className="space-y-0.5">
-          {EMENU_ALL_TEMPLATES[layout]!.slots.map((def) => {
+          {emenuTemplate(layout)!.slots.map((def) => {
             const o = effectiveOverride(doc, scope ?? { layout }, def.key);
             return (
               <button
@@ -427,7 +469,7 @@ export function SlotPanel({
   const modeName = big ? '放大' : '原样';
   const isHead = layout === EMENU_HEADER_LAYOUT;
   const curLabel = isHead ? HEAD_LABEL : variantLabel(doc, layout, tpl.variant);
-  const def = tpl.slot ? EMENU_ALL_TEMPLATES[layout]!.slots.find((s) => s.key === tpl.slot) : undefined;
+  const def = tpl.slot ? emenuTemplate(layout)!.slots.find((s) => s.key === tpl.slot) : undefined;
   const scopeBar = <ScopeBar tpl={tpl} doc={doc} onChange={onChange} />;
   const gapsPanel = isHead && tpl.boxes && tpl.boxes.size > 1 ? <HeaderGapsPanel boxes={tpl.boxes} big={big} onChange={onChange} /> : null;
   const modeBar = (

@@ -76,12 +76,22 @@ const preview = async (ids: number[]) => {
 const checkoutOnly = async (ids: number[]) => {
   const p = await preview(ids);
   const due = p.totalAmount - (p.lineDiscountAmount ?? 0);
+  // 照收银台收款区（seedPresets）：押着的押金 / 预付按同样的方式、带押金编号先抵，剩下的收现金。
+  // 不抵的押金结账时整笔退，手工登记的微信、支付宝、银行卡要登记原路退的参考号（DL3）
+  const held = await ctx.sql<{ depositNo: string; method: string; amount: number }[]>`
+    SELECT deposit_no, method, amount::int AS amount FROM tag_deposits WHERE visit_id IN ${ctx.sql(ids)} AND status = 'held' AND method <> 'wallet' ORDER BY id`;
+  let left = due;
+  const offsets = held.flatMap((d) => {
+    const amount = Math.min(d.amount, left);
+    left -= amount;
+    return amount > 0 ? [{ method: d.method, amount, ref: `押金 ${d.depositNo} 抵扣`, depositNo: d.depositNo }] : [];
+  });
   return api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkouts', {
     clientKey: randomUUID(),
     visitIds: ids,
     expectedTotal: p.totalAmount,
     expectedLineDiscount: p.lineDiscountAmount,
-    payments: [{ method: 'cash', amount: due }],
+    payments: [...offsets, ...(left > 0 ? [{ method: 'cash', amount: left }] : [])],
   });
 };
 const deposits = (visitId: number) =>

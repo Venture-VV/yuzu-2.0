@@ -4,17 +4,15 @@
 //   · 升级前已经提交（待验收）、生效、冲销的急采当作已经审批过（仓库照旧验收）；草稿、退回、撤回的没有审批时间；
 //   · 生效以后急采的审批时间不能改；供应商都是「未签约」；「确认作废」能写集采导入、赠品登记两类；审批规则能写「急采」。
 
-import { readdir } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createSql, type Sql } from '../src/server/db';
 import { migrate } from '../src/server/migrate';
-import { schemaWhere, TEST_DB } from './helpers';
+import { ALL_MIGRATIONS, migrationNo, schemaWhere, TEST_DB } from './helpers';
 
-const MIGRATIONS = new URL('../src/server/migrations/', import.meta.url);
 const NEW = ['082_purchasing_flow.sql', '083_suppliers_contracts.sql', '084_receipt_attachments.sql', '085_gift_receipts.sql', '093_purchasing_ops.sql'];
 /** 8.0.1 以后的版本加的迁移：8.0.0 的库里也没有，升级时按文件名一起补上（8.0.7 起的 097… 有的用到 082–087 建的表） */
 const LATER_FIXED = ['086_expense_budgets.sql', '087_input_invoices.sql'];
-const isLater = (f: string) => LATER_FIXED.includes(f) || f >= '097_';
+const isLater = (f: string) => LATER_FIXED.includes(f) || migrationNo(f) >= 97;
 let sql: Sql;
 
 beforeAll(() => {
@@ -59,8 +57,8 @@ describe('8.0.0 → 8.0.1 · 采购组整改', () => {
     await sql`
       INSERT INTO settings (key, value) VALUES ('expense_rules', ${sql.json({ approvalThresholdCents: 200000, overdueDays: 7, arrivalOverdueDays: 12 } as never)})`;
 
-    const later = (await readdir(MIGRATIONS)).filter((x) => x.endsWith('.sql') && isLater(x));
-    expect(await migrate(sql)).toEqual([...NEW, ...later].sort());
+    // 按编号数值排（四位号 1000 起，不能 .sort()）：从迁移清单里取，顺序就是 migrate 执行的顺序
+    expect(await migrate(sql)).toEqual(ALL_MIGRATIONS.filter((x) => NEW.includes(x) || isLater(x)));
 
     const [r] = await sql<{ priority: string; sameTime: boolean; approvableOn: string | null; source: string; importId: number | null }[]>`
       SELECT priority, submitted_at = created_at AS same_time, approvable_on, source, import_id FROM purchase_requests WHERE id = ${req!.id}`;

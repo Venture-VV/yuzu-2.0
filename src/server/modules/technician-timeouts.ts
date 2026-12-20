@@ -19,6 +19,7 @@ import { businessDate } from './frontdesk';
 import { loadTechnicians } from './technicians';
 import { loadClockroomRules } from './clockroom';
 import { withReportScope } from './stores';
+import { START_OVERDUE_FIRST } from '@shared/clockroom-alerts';
 
 /** 算准备超时的界线（12.08 第 2 批）：泡池准备期派的钟按记下的准备截止（过了才算），其余照叫号到房的超时分钟 */
 const isLate = (calledAt: Date, until: Date, prepUntil: string | null, lateMinutes: number) =>
@@ -135,6 +136,8 @@ export async function timeoutReport(db: Db, from: string, to: string): Promise<T
       prepMaxMinutes: null,
       overrun: 0,
       overrunAvgMinutes: null,
+      acceptTimeout: 0,
+      startTimeout: 0,
       prep: [],
       over: [],
     };
@@ -160,9 +163,42 @@ export async function timeoutReport(db: Db, from: string, to: string): Promise<T
     }
     byTech.set(x.technicianId, x);
   }
+  // 接单超时、起钟超时（技师板块第 3 批）：按钟房日志里系统记的那一条数（营业日在区间里）；钟单取消、改派走了的也算
+  const alerts = await db<{ technicianId: number; accept: number; start: number }[]>`
+    SELECT e.technician_id,
+           count(*) FILTER (WHERE e.kind = 'to_end' AND e.detail->>'auto' = 'mobile_accept_timeout')::int AS accept,
+           count(*) FILTER (WHERE e.kind = 'call' AND e.detail->>'auto' IN ${db(START_OVERDUE_FIRST)})::int AS start
+    FROM technician_events e JOIN technicians t ON t.id = e.technician_id
+    WHERE e.business_date BETWEEN ${from} AND ${to} AND ${storeIn(db, 't.store_id')}
+      AND ((e.kind = 'to_end' AND e.detail->>'auto' = 'mobile_accept_timeout') OR (e.kind = 'call' AND e.detail->>'auto' IN ${db(START_OVERDUE_FIRST)}))
+    GROUP BY e.technician_id`;
+  for (const a of alerts) {
+    const id = Number(a.technicianId);
+    const t = techs.get(id);
+    const x = byTech.get(id) ?? {
+      technicianId: id,
+      techNo: t?.techNo ?? '',
+      techName: t?.name ?? '',
+      kind: t?.kind.trim() ?? '',
+      sessions: 0,
+      prepLate: 0,
+      prepAvgMinutes: null,
+      prepMaxMinutes: null,
+      overrun: 0,
+      overrunAvgMinutes: null,
+      acceptTimeout: 0,
+      startTimeout: 0,
+      prep: [],
+      over: [],
+    };
+    x.acceptTimeout = a.accept;
+    x.startTimeout = a.start;
+    byTech.set(id, x);
+  }
+  const late = (r: TimeoutTechRow) => r.prepLate + r.overrun + r.acceptTimeout + r.startTimeout;
   const list = [...byTech.values()]
     .map(({ prep, over, ...x }) => ({ ...x, prepAvgMinutes: avg(prep), prepMaxMinutes: prep.length ? Math.max(...prep) : null, overrunAvgMinutes: avg(over) }))
-    .sort((a, b) => b.prepLate + b.overrun - (a.prepLate + a.overrun) || b.prepLate - a.prepLate || a.techNo.localeCompare(b.techNo, 'zh-CN', { numeric: true }));
+    .sort((a, b) => late(b) - late(a) || b.prepLate - a.prepLate || a.techNo.localeCompare(b.techNo, 'zh-CN', { numeric: true }));
   return {
     from,
     to,
@@ -170,7 +206,13 @@ export async function timeoutReport(db: Db, from: string, to: string): Promise<T
     overrunMinutes: rules.overrunMinutes,
     rows: list,
     sessions: sessions.sort((a, b) => b.minutes - a.minutes).slice(0, 200),
-    totals: { sessions: list.reduce((n, r) => n + r.sessions, 0), prepLate: list.reduce((n, r) => n + r.prepLate, 0), overrun: list.reduce((n, r) => n + r.overrun, 0) },
+    totals: {
+      sessions: list.reduce((n, r) => n + r.sessions, 0),
+      prepLate: list.reduce((n, r) => n + r.prepLate, 0),
+      overrun: list.reduce((n, r) => n + r.overrun, 0),
+      acceptTimeout: list.reduce((n, r) => n + r.acceptTimeout, 0),
+      startTimeout: list.reduce((n, r) => n + r.startTimeout, 0),
+    },
   };
 }
 

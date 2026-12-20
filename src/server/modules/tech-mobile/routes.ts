@@ -26,6 +26,8 @@ import {
   submitDispute,
 } from './service';
 
+import { myCallIns, replyCallIn } from '../clockroom-alerts';
+
 const BodyRecord = z.record(z.string(), z.unknown());
 const parseBodyRecord = (raw: unknown): Record<string, unknown> => (raw === undefined || raw === null ? {} : parse(BodyRecord, raw));
 
@@ -110,6 +112,16 @@ export function registerTechMobileRoutes(app: FastifyInstance, deps: Deps) {
   app.post('/api/tech-mobile/dispatches/:id/accept', { preHandler: useGuard }, async (req) =>
     acceptMyDispatch(deps, req.actor, parse(idParam, req.params).id, req.body, deviceMetaFromHeaders(req), req.ip),
   );
+
+  // 叫来加班（技师板块第 3 批，JF8）：今天钟房叫我的；回复「马上到 / 来不了」（只认第一次）
+  app.get('/api/tech-mobile/call-ins', { preHandler: useGuard }, async (req) => {
+    const { tech } = await requireBoundTechnician(sql, req.actor, deviceMetaFromHeaders(req));
+    return myCallIns(deps, tech.id);
+  });
+  app.post('/api/tech-mobile/call-ins/:id/reply', { preHandler: useGuard }, async (req) => {
+    const { tech } = await requireBoundTechnician(sql, req.actor, deviceMetaFromHeaders(req));
+    return replyCallIn(deps, tech, parse(idParam, req.params).id, req.body, req.actor, req.ip);
+  });
 
   // 本人钟单（今日或指定营业日）
   app.get('/api/tech-mobile/sessions', { preHandler: useGuard }, async (req) => {

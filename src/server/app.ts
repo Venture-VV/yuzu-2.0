@@ -34,6 +34,7 @@ import { opsMemorySummary, recordResponse } from './ops/probe-metrics';
 import { probeReport } from './ops/probe-report';
 import { registerCatalogRoutes } from './modules/catalog';
 import { registerCatalogOfficialRoutes } from './modules/catalog-official';
+import { registerServiceFeeExemptRoutes } from './modules/service-fee-exempt';
 import { registerFrontdeskRoutes } from './modules/frontdesk/routes';
 import { registerCashierRequestRoutes } from './modules/frontdesk/index';
 import { registerDiningV8230Routes } from './modules/dining-v8230';
@@ -75,6 +76,8 @@ import { registerSlowRoutes } from './modules/inventory/slow';
 import { registerReconLinkRoutes } from './modules/inventory/recon-links';
 import { registerSupplierPortalRoutes } from './modules/inventory/supplier-portal';
 import { registerPayTerminalRoutes } from './modules/pay-terminal';
+import { registerPayPosRoutes } from './modules/pay-pos';
+import { registerPayReconcileRoutes } from './modules/pay-reconcile';
 import { registerPlatformVerifyRoutes } from './modules/platform-verify';
 import { registerOtaRoutes } from './modules/ota';
 import { registerIntegrationsAdminRoutes } from './modules/integrations-admin';
@@ -179,9 +182,11 @@ import { registerOaAttachmentRoutes } from './modules/oa/attachments';
 import { registerTechnicianRoutes } from './modules/technicians';
 import { registerTechnicianAdminRoutes } from './modules/technician-admin';
 import { registerTechnicianPerformanceRoutes } from './modules/technician-performance';
+import { registerKangmeiSalesRoutes } from './modules/kangmei-sales';
 import { registerShiftEndRoutes } from './modules/technician-shift-end';
 import { registerTechnicianRankingRoutes } from './modules/technician-ranking';
 import { registerClockroomRoutes } from './modules/clockroom-routes';
+import { registerClockroomAlertRoutes } from './modules/clockroom-alerts';
 import { registerDiningRoutes } from './modules/dining';
 import { registerTableRoutes } from './modules/tables';
 import { registerTableImportRoutes } from './modules/tables-import';
@@ -210,6 +215,8 @@ import { registerLeisureRoutes } from './modules/leisure';
 import { registerPlayPassRoutes } from './modules/play-pass';
 import { registerPoolRoutes } from './modules/pool';
 import { registerRoomTerminalRoutes } from './modules/room-terminal';
+import { registerSeatScreenRoutes } from './modules/seat-screen';
+import { registerGuestMassageRoutes } from './modules/guest-massage';
 import { registerBookingRoutes } from './modules/bookings';
 import { registerTechBookingRoutes } from './modules/tech-bookings';
 import { registerTechMobileAdminRoutes, registerTechMobileRoutes } from './modules/tech-mobile';
@@ -238,6 +245,7 @@ import { registerPatrolAdminRoutes } from './modules/patrol/routes';
 import { registerTablesV8115Routes } from './modules/tables-v8115';
 import { registerBuffetTableRoutes } from './modules/buffet-tables';
 import { registerDiningZoneRoutes } from './modules/dining-zones';
+import { registerItemRoomGroupRoutes } from './modules/item-room-groups';
 import { registerRoomCloseRoutes } from './modules/room-close';
 import { registerDishRoutes } from './modules/dishes';
 import { registerDishSheetRoutes } from './modules/dish-sheet';
@@ -248,6 +256,9 @@ import { registerDishCostRoutes } from './modules/dish-cost';
 import { registerRoomCenterRoutes } from './modules/room-center';
 import { registerRoomRecordRoutes } from './modules/room-records';
 import { registerRoomTreeRoutes } from './modules/room-tree';
+import { registerRoomPriceTableRoutes } from './modules/room-price-table';
+import { registerRoomPriceRoomRoutes } from './modules/room-price-rooms';
+import { registerRoomPriceImportRoutes } from './modules/room-price-import';
 import { registerHotelLinkRoutes } from './modules/room-hotel-link';
 import { registerRoomPriceSheetRoutes } from './modules/room-price-sheet';
 import { registerTablePriceRoutes } from './modules/table-price-sheet';
@@ -537,6 +548,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerOaAttachmentRoutes(app, deps);
   registerCatalogRoutes(app, deps);
   registerCatalogOfficialRoutes(app, deps);
+  registerServiceFeeExemptRoutes(app, deps);
   registerSettingsRoutes(app, deps);
   registerStoreRoutes(app, deps);
   registerWecomRoutes(app, deps);
@@ -569,6 +581,8 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerReconLinkRoutes(app, deps);
   registerSupplierPortalRoutes(app, deps);
   registerPayTerminalRoutes(app, deps);
+  registerPayPosRoutes(app, deps);
+  registerPayReconcileRoutes(app, deps);
   registerPlatformVerifyRoutes(app, deps);
   registerOtaRoutes(app, deps);
   registerIntegrationsAdminRoutes(app, deps);
@@ -642,6 +656,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerLockerRoutes(app, deps);
   registerTechnicianRoutes(app, deps);
   registerClockroomRoutes(app, deps);
+  registerClockroomAlertRoutes(app, deps);
   registerDiningRoutes(app, deps);
   registerTableRoutes(app, deps);
   registerTableImportRoutes(app, deps);
@@ -679,6 +694,8 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerPlayPassRoutes(app, deps);
   registerPoolRoutes(app, deps);
   registerRoomTerminalRoutes(app, deps);
+  registerSeatScreenRoutes(app, deps);
+  registerGuestMassageRoutes(app, deps);
   registerBookingRoutes(app, deps);
   // 12.13 预约技师（docs/TECH_1213.md 第 6 节）：「预约技师」「技师预约查询」两个页签
   registerTechBookingRoutes(app, deps);
@@ -714,6 +731,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerBuffetTableRoutes(app, deps);
   // 菜单配置第 2 批：分区列表与自助开关
   registerDiningZoneRoutes(app, deps);
+  registerItemRoomGroupRoutes(app, deps);
   registerRoomCloseRoutes(app, deps);
   // 菜品管理（8.1.15，docs/DISHES_V8115.md）：菜品表、新增 / 编辑、上下架、改价与改价记录、Excel 导出与导入
   registerDishCleanupRoutes(app, deps);
@@ -726,6 +744,9 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerRoomCenterRoutes(app, deps);
   registerRoomRecordRoutes(app, deps);
   registerRoomTreeRoutes(app, deps);
+  registerRoomPriceTableRoutes(app, deps);
+  registerRoomPriceRoomRoutes(app, deps);
+  registerRoomPriceImportRoutes(app, deps);
   registerHotelLinkRoutes(app, deps);
   registerRoomPriceSheetRoutes(app, deps);
   registerTablePriceRoutes(app, deps);
@@ -734,6 +755,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerTechnicianAdminRoutes(app, deps);
   // 技师提成绩效（12.13 第 3 条，docs/TECH_1213.md 第 4 节）：按岗位、按提成板块看提成与上钟数，导出
   registerTechnicianPerformanceRoutes(app, deps);
+  registerKangmeiSalesRoutes(app, deps);
   // 班次结束自动下牌（12.13 第 6 条）：技师管理里的开关
   registerShiftEndRoutes(app, deps);
   // 技师榜单（docs/TECH_RANKING.md）：名册 + 钟房状态的只读榜单、技师照片

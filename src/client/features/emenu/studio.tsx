@@ -8,7 +8,21 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { colorValue, defaultStudioDoc, DocSchema, EMENU_SURFACE, isPageImage, pageImagesOf, themeVars, upgradeStudioDoc, type StudioBlockNode, type StudioDoc, type StudioNode } from '@shared/studio';
+import {
+  colorValue,
+  defaultStudioDoc,
+  DocSchema,
+  EMENU_SURFACE,
+  isInPageNode,
+  pageNodesOf,
+  readStudioPreviewView,
+  themeVars,
+  upgradeStudioDoc,
+  type StudioBlockNode,
+  type StudioDoc,
+  type StudioNode,
+  type StudioPreviewView,
+} from '@shared/studio';
 import type { EmenuMenu } from '@shared/emenu';
 import { api } from '../../lib/api';
 import { blockScale, imageCrop, StudioNodes } from '../../studio-render/StudioNodes';
@@ -40,6 +54,20 @@ export interface EmenuLayout {
   /** 预览码打开的草稿：不能下单 */
   preview: { code: string; expiresAt: string } | null;
   previewError: string | null;
+}
+
+/**
+ * 工作台预览（/emenu?studio=<码>&menu=…&at=…）的码与条件（设计师 2026-12-17）：看哪份菜单、门店的几点、菜怎么显示、语言与字号。
+ * 不是预览为 null
+ */
+export function studioPreviewOf(): { code: string; view: StudioPreviewView } | null {
+  try {
+    const q = new URLSearchParams(window.location.search);
+    const code = q.get('studio')?.trim().toUpperCase();
+    return code ? { code, view: readStudioPreviewView(q) } : null;
+  } catch {
+    return null;
+  }
 }
 
 /** 平板现在用哪一份版面。canSwap：现在能不能换成新的一版（停在起始页、没有弹窗） */
@@ -235,46 +263,12 @@ export function StudioVersionMark({ version, tone }: { version: number | null; t
   );
 }
 
-/** 预览码打开的草稿：顶上一条提示（不能下单） */
-export function StudioPreviewBand({ preview, error }: { preview: EmenuLayout['preview']; error: string | null }): ReactNode {
-  const en = useLang() === 'en';
-  if (!preview && !error) return null;
-  const until = preview ? new Date(preview.expiresAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) : '';
-  // 切到英文时这一条也是英文（8.4.x EE4：预览里看到的就是平板上的样子，不留中文）
-  const text = error
-    ? en
-      ? 'This preview code is wrong or has expired (valid for 30 minutes) — make a new one in the studio'
-      : error
-    : en
-      ? `Studio preview (code ${preview!.code}) · draft, ordering is off · valid until ${until}`
-      : `工作台预览（码 ${preview!.code}）· 这是草稿，不能下单 · ${until} 前有效`;
-  return (
-    <div
-      style={{
-        ...box(0, 0, 1024, 22),
-        zIndex: 50,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 10,
-        background: error ? 'var(--em-error)' : 'var(--em-tan)',
-        color: 'var(--em-light)',
-        fontSize: 11,
-        pointerEvents: 'none',
-      }}
-      data-testid="emenu-studio-preview"
-    >
-      {text}
-    </div>
-  );
-}
+// ───────────────────────── 嵌在某一页里的图与字（8.4.x 图片导入，docs/STUDIO_IMAGES.md；文字、矩形、圆形 2026-12-16，docs/EMENU_STUDIO_1216.md 第 2 节） ─────────────────────────
 
-// ───────────────────────── 嵌在某一页里的图（8.4.x 图片导入，docs/STUDIO_IMAGES.md） ─────────────────────────
+/** 菜单页这一屏的装饰层里不画嵌在某一页里的、跟着一种版式的图与字：它们画在那一页里面（PageWithImages） */
+export const skipPageNodes = (n: StudioNode) => isInPageNode(n);
 
-/** 菜单页这一屏的装饰层里不画嵌在某一页里的图：它们画在那一页里面（PageWithImages） */
-export const skipPageImages = (n: StudioNode) => isPageImage(n);
-
-/** 这一页上的一层图（只在设计稿那一块里，翻页时两边不露出相邻的页）；不接点按，点下去落到菜上 */
+/** 这一页上的一层图与字（只在设计稿那一块里，翻页时两边不露出相邻的页）；不接点按，点下去落到菜上 */
 function PageImageLayer({ nodes, lang, editor }: { nodes: readonly StudioNode[]; lang: 'zh' | 'en'; editor?: boolean }) {
   if (nodes.length === 0) return null;
   return (
@@ -285,26 +279,29 @@ function PageImageLayer({ nodes, lang, editor }: { nodes: readonly StudioNode[];
 }
 
 /**
- * 一页菜单连同嵌在这一页里的图：图层里排在「菜单页」前面的垫在菜下面，后面的盖在菜上面（顶栏、翻页圆点、每页都有的装饰
+ * 一页菜单连同嵌在这一页里的图与字：图层里排在「菜单页」前面的垫在菜下面，后面的盖在菜上面（顶栏、翻页圆点、每页都有的装饰
  * 照旧在这一页外面、更上面）。没有嵌图的页只多一层不画东西的框。平板、工作台的画布、版式画布都用这一个
  */
 export function PageWithImages({
   screenNodes,
   pageKey,
+  layoutPin,
   lang,
   editor,
   children,
 }: {
   screenNodes: readonly StudioNode[];
   pageKey: string | null | undefined;
+  /** 这一页用的那一种版式（layoutPinOf，店主 2026-12-19）：跟着它的图与字也画在这一页里 */
+  layoutPin?: string | null;
   lang: 'zh' | 'en';
   editor?: boolean;
   children: ReactNode;
 }) {
-  const { under, over } = pageImagesOf(screenNodes, pageKey);
+  const { under, over } = pageNodesOf(screenNodes, pageKey, layoutPin);
   if (under.length === 0 && over.length === 0) return <>{children}</>;
   return (
-    <div style={{ position: 'relative', width: STAGE_W, height: STAGE_H }} data-page-images={pageKey ?? undefined}>
+    <div style={{ position: 'relative', width: STAGE_W, height: STAGE_H }} data-page-images={pageKey ?? layoutPin ?? undefined}>
       <PageImageLayer nodes={under} lang={lang} editor={editor} />
       {children}
       <PageImageLayer nodes={over} lang={lang} editor={editor} />

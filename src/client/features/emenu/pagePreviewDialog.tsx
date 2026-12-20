@@ -17,7 +17,7 @@ import { useTargetDevice, ZoomControls } from '../studio/toolbar';
 import { previewDishes } from './adminPreview';
 import { LangProvider } from './i18n';
 import { EmbeddedStage } from './stage';
-import { skipPageImages, studioAssetUrl, useEmenuLayout } from './studio';
+import { skipPageNodes, studioAssetUrl, useEmenuLayout } from './studio';
 
 /** 后台的分类 → 平板上的分类：停用的不画（正在看的这个除外），这个分类用手上的页（没保存的也算），一页都没排的不画 */
 function previewCategories(data: EmenuAdmin, category: EmenuCategoryAdmin, pages: EmenuPageAdmin[]): EmenuCategoryView[] {
@@ -148,7 +148,7 @@ export function PagePreviewDialog({
                             lang,
                             assetUrl: studioAssetUrl,
                             components: layout.doc.components,
-                            skip: skipPageImages,
+                            skip: skipPageNodes,
                             blocks: emenuEditorBlocks(menu, {
                               lang,
                               pageIndex: Math.max(flatIndex, 0),

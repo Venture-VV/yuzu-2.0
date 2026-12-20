@@ -1,11 +1,11 @@
 // 前端线第二波 · 钟房（新版，docs/FRONTLINE_CLOCKROOM.md）：8.3.23 起换到原地址 /crm/clockroom、旧版删了（店主 2026-12-03 QM9、QM10），
 //   /crm/new/clockroom 与 /crm/clockroom-old 跳回原地址。
-//   ① 原地址能打开：页签（待派钟列前台点了没派的；叫号记录、整班上班、整班下班技师 12.02 接上了）、整页唯一的输入框、demo 的 F 键；这一页不派新钟；
-//      页头没有「旧版」按钮；侧栏「新版」一栏不再列；F8 提示「暂未开放」（只读）；
+//   ① 原地址能打开：页签（待派钟列前台点了没派的；叫号记录、点到技师 12.02 接上了，12-16 起整班上班、整班下班并成「点到」）、整页唯一的输入框、demo 的 F 键；这一页不派新钟；
+//      页头没有「旧版」按钮；侧栏「新版」一栏不再列；F8 技师查询（技师板块第 1 批起，原来提示「暂未开放」）；
 //   ② 管人（会改技师状态，只在门店电脑跑）：专用技师（R97）敲工号回车就地列出能做的事 → 上牌 → F3 暂离选原因 → F3 回来 → F2 下牌；
 //   ③ 三台目标设备的四个尺寸下不横向溢出（在门店电脑这一组里另开窗口，只读）；
 //   ④ 8.3.23 换到原地址之前照旧版补的（docs/FRONTLINE_CLOCKROOM.md 第 2.10 节）：
-//      只读（每个尺寸都跑，看板与日志在页面里换成假数据，不写库）：页头今日统计、技师的性别等级与连续被退、「上钟中」倒计时与快到钟 / 超时标红、
+//      只读（每个尺寸都跑，看板与日志在页面里换成假数据，不写库）：看板点卡片只选中这位、不弹菜单（JF26）、页头今日统计、技师的性别等级与连续被退、「上钟中」倒计时与快到钟 / 超时标红、
 //      「待上钟」、「钟房日志」全天与筛选、上钟播报的提示和链接、「结果待确认」带回（?resume=）、预约不是已到店的技师预约（?booking=）；
 //      真的派一个钟（只在门店电脑跑）：专用技师（R96）、项目、在店客人，派钟不马上上钟 → 「待上钟」里 F5 重叫 → 上钟后「上钟中」倒计时在走 →
 //      预约到店带入派钟就地问（预约是假的：问到预约的技师先 Esc，再进来回车提交一次，服务端拒绝、不派不挂账）；钟下钟、项目作废、来访撤销、技师停用、项目停用。
@@ -17,6 +17,8 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import type { BoardSession, BoardTechnician, ClockEvent, ClockroomBoard } from '../src/shared/clockroom';
+import type { CallInList, CallInRow } from '../src/shared/clockroom-alerts';
+import type { TechLookup } from '../src/shared/clockroom-board';
 import type { BoardTag, VisitDetail } from '../src/shared/frontdesk';
 import type { TechLeave } from '../src/shared/technician-admin';
 import { expectFits } from './fits';
@@ -43,6 +45,12 @@ async function login(page: Page, username: string) {
   await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible({ timeout: 30_000 });
 }
 
+/** 技师板块第 1 批起钟房一打开是看板：要用技师牌（表格）的先点过去 */
+async function openTechs(page: Page) {
+  await page.getByTestId('clock-tab-techs').click();
+  await expect(page.getByTestId('clock-table')).toBeVisible();
+}
+
 /** 技师功能打开（返回原来的开关，结束时恢复） */
 async function techOn(page: Page): Promise<boolean> {
   const before = (await (await page.request.get('/api/admin/technicians')).json()) as { rules: { enabled: boolean } };
@@ -54,7 +62,7 @@ async function techRestore(page: Page, was: boolean) {
 }
 
 test.describe('前端线 · 钟房（新版）', () => {
-  test('原地址能打开：五个页签、一个输入框、demo 的 F 键；不派钟；没有「旧版」按钮、侧栏「新版」不再列、旧地址跳回来；F8 暂未开放', async ({ page, isMobile }) => {
+  test('原地址能打开：一打开是看板、技师牌等页签、一个输入框、demo 的 F 键；不派钟；没有「旧版」按钮、侧栏「新版」不再列、旧地址跳回来；F8 技师查询', async ({ page, isMobile }) => {
     await login(page, 'linlan');
     const was = await techOn(page);
     try {
@@ -62,9 +70,13 @@ test.describe('前端线 · 钟房（新版）', () => {
       const desk = page.getByTestId('clock-desk');
       await expect(desk).toBeVisible();
       const tabs = page.getByTestId('clock-tabs');
-      for (const t of ['技师牌', '待派钟', '叫号记录', '整班上班', '整班下班']) await expect(tabs).toContainText(t);
-      await expect(desk.locator('input')).toHaveCount(1);
-      await expect(page.getByTestId('clock-table')).toBeVisible();
+      for (const t of ['看板', '点到', '技师牌', '待派钟', '叫号记录']) await expect(tabs).toContainText(t);
+      // 技师板块第 1 批：一打开停在看板（提醒条五格、工种页签、准备 / 等待 / 服务三段）；输入框还是一个
+      await expect(page.getByTestId('clock-board')).toBeVisible();
+      for (const a of ['short', 'accept', 'late', 'white', 'upcoming']) await expect(page.getByTestId(`board-alert-${a}`)).toBeVisible();
+      for (const l of ['prep', 'wait', 'serve']) await expect(page.getByTestId(`board-lane-${l}`)).toBeVisible();
+      await expect(desk.locator('input:not([type="checkbox"])')).toHaveCount(1);
+      await openTechs(page);
       await expect(desk).not.toContainText('一次派多张');
       if (!isMobile) {
         const fkeys = page.getByTestId('clock-fkeys');
@@ -73,19 +85,25 @@ test.describe('前端线 · 钟房（新版）', () => {
       await expect(page.getByTestId('clock-old')).toHaveCount(0);
       await expect(page.getByTestId('frontline-nav-clockroom')).toHaveCount(0);
 
-      // 待派钟（需求方 2026-12-01）：列柚子现成的「前台点了没派的」；F8 写「暂未开放」
+      // 待派钟（需求方 2026-12-01）：列柚子现成的「前台点了没派的」；F8 技师查询（技师板块第 1 批，原来写「暂未开放」）
       await page.getByRole('tab', { name: /待派钟/ }).click();
       await expect(page.getByTestId('clock-pending')).toContainText('补派不另收费');
-      // 技师 12.02：叫号记录（今天叫号几次、超时几次）；整班上班、整班下班按班次点到（只看不点）
+      // 技师 12.02：叫号记录（今天叫号几次、超时几次）；技师板块第 1 批：整班上班、整班下班并成「点到」，左上班右下班同时摆出来（只看不点）
       await page.getByRole('tab', { name: /叫号记录/ }).click();
       await expect(page.getByTestId('clock-calls-sum')).toContainText('今天叫号');
-      await page.getByRole('tab', { name: '整班上班' }).click();
-      await expect(page.getByTestId('roll-shifts')).toBeAttached();
-      await page.getByRole('tab', { name: '整班下班' }).click();
-      await expect(page.getByTestId('roll-shifts')).toBeAttached();
+      await page.getByRole('tab', { name: '点到' }).click();
+      for (const side of ['on', 'off']) await expect(page.getByTestId(`roll-col-${side}`).getByTestId('roll-shifts')).toBeAttached();
+      await expect(page.getByTestId('roll-counts-on')).toContainText('应到');
+      await expect(page.getByTestId('roll-counts-off')).toContainText('白板');
+      // Shift + ← → 换栏：正在点的那一栏跟着换
+      await page.keyboard.press('Shift+ArrowRight');
+      await expect(page.getByTestId('roll-col-off')).toHaveAttribute('data-active', 'true');
+      await page.keyboard.press('Shift+ArrowLeft');
+      await expect(page.getByTestId('roll-col-on')).toHaveAttribute('data-active', 'true');
       await page.getByRole('tab', { name: /技师牌/ }).click();
       await page.keyboard.press('F8');
-      await expect(page.getByText('「今天的班」暂未开放')).toBeVisible();
+      await expect(page.getByTestId('clock-lookup').or(page.getByText('先选中一位技师'))).toBeVisible();
+      await expect(page.getByText('「今天的班」暂未开放')).toHaveCount(0);
       await expect(page.locator('[role="dialog"]')).toHaveCount(0);
       // 用鼠标点「qb 全部上牌」= 输 qb 回车（S2 流程测试 #10）：先说清上谁、跳过谁，再点一次或回车才上；这里只点一次、不上
       if (!isMobile) {
@@ -123,6 +141,7 @@ test.describe('前端线 · 钟房（新版）', () => {
     if (t.state === 'on') await page.request.post(`/api/clockroom/technicians/${t.id}/state`, { data: { action: 'sign_out' } });
     try {
       await page.goto(NEW_URL);
+      await openTechs(page);
       await expect(page.getByTestId('clock-desk')).toBeVisible();
       // 敲工号只是筛出这一位；回车一次就地列出他能做的事（再按一次回车会直接做第一项）
       await page.keyboard.type(TECH.techNo, { delay: 40 });
@@ -178,6 +197,7 @@ function fakeTech(id: number, techNo: string, p: Partial<BoardTechnician>): Boar
     suspendedReason: null,
     nickname: '',
     kind: '',
+    extraKinds: [],
     hiredOn: null,
     leftOn: null,
     groupId: null,
@@ -185,8 +205,12 @@ function fakeTech(id: number, techNo: string, p: Partial<BoardTechnician>): Boar
     weightKg: null,
     star: null,
     listed: true,
+    intro: '',
+    skillTags: [],
+    customerVisible: false,
     state: 'on',
     position: 90 + (id % 10),
+    kindPositions: { '': 90 + (id % 10) },
     busy: null,
     booking: null,
     waiting: 0,
@@ -200,6 +224,7 @@ function fakeTech(id: number, techNo: string, p: Partial<BoardTechnician>): Boar
     overtime: false,
     away: null,
     ...p,
+    totalPosition: p.totalPosition ?? (p.position === undefined ? 90 + (id % 10) : p.position),
   };
 }
 function fakeSession(id: number, t: BoardTechnician, p: Partial<BoardSession>): BoardSession {
@@ -275,6 +300,78 @@ async function fakeBoard(page: Page, extra: () => BoardTechnician[] = () => []) 
   return () => last;
 }
 
+test.describe('前端线 · 钟房（新版）· 技师板块第 1 批', () => {
+  test('只读：缺技师面板里今天排休的点「叫来加班」，带操作编号发出，回复写在那一行；没收到结果的关了面板再开也先处理（第 3 批的接口，假数据）', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== '门店电脑', '假数据、只读，门店电脑跑一次');
+    await login(page, 'linlan');
+    const was = await techOn(page);
+    try {
+      const rest = fakeTech(990201, 'X95', { kind: 'E2E 缺人工种', state: 'off', restToday: true });
+      // 看板：多一位今天排休的、这个工种缺 1 位等了 6 分钟
+      await page.route('**/api/clockroom', async (route) => {
+        const res = await route.fetch();
+        const b = (await res.json()) as ClockroomBoard;
+        b.technicians = [...b.technicians, rest];
+        b.shortage = [{ kind: 'E2E 缺人工种', orders: 1, idle: 0, short: 1, since: iso(FAKE_NOW() - 6 * 60_000) }];
+        await route.fulfill({ response: res, json: b });
+      });
+      const sent: { clientKey?: string }[] = [];
+      let rows: CallInRow[] = [];
+      let failNext = false;
+      await page.route('**/api/clockroom/call-ins', (route) => route.fulfill({ json: { businessDate: '2026-12-17', serverTime: iso(FAKE_NOW()), rows } satisfies CallInList }));
+      await page.route(`**/api/clockroom/technicians/${rest.id}/call-in`, async (route) => {
+        sent.push(route.request().postDataJSON() as { clientKey?: string });
+        if (failNext) return route.fulfill({ status: 502, json: { error: { code: 'BAD_GATEWAY', message: '网关出错' } } });
+        rows = [
+          {
+            id: 1,
+            technicianId: rest.id,
+            techNo: rest.techNo,
+            techName: rest.name,
+            note: '',
+            calledAt: iso(FAKE_NOW()),
+            calledBy: 'E2E',
+            answer: null,
+            answeredAt: null,
+            answerNote: '',
+            signedInAt: null,
+          },
+        ];
+        await route.fulfill({ json: { id: 1, pushed: true } });
+      });
+      await page.goto(NEW_URL);
+      await expect(page.getByTestId('board-alert-short')).toContainText('1');
+      await page.getByTestId('board-alert-short').click();
+      await expect(page.getByTestId(`board-fill-${rest.id}`)).toContainText('今天排休');
+      await page.getByTestId(`board-callin-${rest.id}`).click();
+      await expect(page.getByTestId(`board-callin-state-${rest.id}`)).toContainText('还没回');
+      await expect(page.getByTestId(`board-callin-${rest.id}`)).toHaveText('再叫一次');
+      expect(sent).toHaveLength(1);
+      expect(sent[0]!.clientKey).toMatch(/^[0-9a-f-]{36}$/);
+      // 技师回了「马上到」：下一次取回复写上
+      rows = [{ ...rows[0]!, answer: 'coming', answeredAt: iso(FAKE_NOW()) }];
+      await page.getByTestId('board-alert-short').click();
+      await page.getByTestId('board-alert-short').click();
+      await expect(page.getByTestId(`board-callin-state-${rest.id}`)).toContainText('马上到');
+      // 结果待确认（Codex P1，PR #735）：再叫一次没收到结果；关了面板再开，面板照存着的那一笔认，按钮锁住，不另起编号
+      failNext = true;
+      await page.getByTestId(`board-callin-${rest.id}`).click();
+      await expect(page.getByTestId('pending-check')).toBeVisible();
+      expect(sent).toHaveLength(2);
+      await page.getByTestId('board-alert-short').click();
+      await page.getByTestId('board-alert-short').click();
+      await expect(page.getByTestId(`board-fill-${rest.id}`)).toBeVisible();
+      await expect(page.getByTestId('pending-check')).toBeVisible();
+      await expect(page.getByTestId(`board-callin-${rest.id}`)).toBeDisabled();
+      expect(sent).toHaveLength(2);
+    } finally {
+      // 假的那一笔没真发到门店系统：只清本机记录，不去服务端作废
+      await page.evaluate(() => localStorage.removeItem('yuzu.frontdeskPending.v1'));
+      await techRestore(page, was);
+    }
+  });
+});
+
 test.describe('前端线 · 钟房（新版）· 8.3.23 照旧版补的', () => {
   test('只读：今日统计、性别等级与连续被退、上钟中倒计时与超时标红、待上钟、钟房日志、上钟播报提示、结果待确认带回、预约核对', async ({ page }) => {
     await login(page, 'linlan');
@@ -282,6 +379,15 @@ test.describe('前端线 · 钟房（新版）· 8.3.23 照旧版补的', () => 
     try {
       await fakeBoard(page);
       await page.goto(NEW_URL);
+      // 看板点卡片（JF26，店主 2026-12-17）：只选中这位，不弹菜单；操作在右栏那一排，叫了没到的写一句为什么有几样是灰的
+      const card = page.getByTestId('board-card-990002');
+      await card.click();
+      await expect(card).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByRole('menu')).toHaveCount(0);
+      await expect(page.getByTestId('clock-detail')).toContainText('X92 号');
+      await expect(page.getByTestId('clock-acts-busy')).toHaveText('叫了还没到房：下钟后才能暂离、休假、停牌、下牌');
+      await expect(page.getByTestId('clock-acts')).toContainText('重叫');
+      await openTechs(page);
       await expect(page.getByTestId('clock-desk')).toBeVisible();
       // 页头今日统计（同旧版的页头）
       await expect(page.getByTestId('clock-today')).toContainText('今日 7 钟（点钟 3 · 轮钟 4）');
@@ -396,6 +502,7 @@ test.describe('前端线 · 钟房（新版）· 8.3.23 照旧版补的', () => 
         const clock = await getJson<ClockroomBoard>(page, '/api/clockroom');
         const s = clock.sessions.find((x) => x.id === sessionId)!;
         await page.goto(NEW_URL);
+        await openTechs(page);
         await expect(page.getByTestId('clock-today')).toContainText(`今日 ${clock.today.clocks} 钟`);
         await expect(page.getByTestId(`tech-${techId}`)).toContainText('男');
         await expect(page.getByTestId(`tech-${techId}`)).toContainText('专业技师');
@@ -512,6 +619,7 @@ test.describe('前端线 · 钟房（新版）· 8.3.23 第二组', () => {
         });
       }
       await page.goto(NEW_URL);
+      await openTechs(page);
       await expect(page.getByTestId('clock-desk')).toBeVisible();
 
       // 工种可以多选、项目分类可以多选，与别的条件叠加（同旧版钟房）
@@ -591,6 +699,7 @@ test.describe('前端线 · 钟房（新版）· 8.3.23 第二组', () => {
 
       // 休几天：自填原因、选不自动上牌（发的就是旧版的休假单接口）；休 1 天的原因太短被拦、写够了记成「类型：原因」
       await page.goto(NEW_URL);
+      await openTechs(page);
       await expect(page.getByTestId('clock-desk')).toBeVisible();
       await pickTech(page, 'X94', 990004);
       await page.keyboard.press('F6');
@@ -645,6 +754,7 @@ test.describe('前端线 · 钟房（新版）· 8.3.23 第二组', () => {
       const t = await techOf();
       await send(page, 'post', `/api/clockroom/technicians/${t.id}/state`, { action: 'sign_in' });
       await page.goto(NEW_URL);
+      await openTechs(page);
       await expect(page.getByTestId('clock-desk')).toBeVisible();
       const recent = page.getByTestId('clock-recent');
       const ask = page.getByTestId('clock-ask');
@@ -821,6 +931,35 @@ test.describe('前端线 · 钟房（新版）· 三台目标设备', () => {
   });
 });
 
+/** 假的技师查询：今天下了一钟，项目名很长、房间名也长 */
+function fakeLookup(technicianId: number): TechLookup {
+  const now = FAKE_NOW();
+  return {
+    technicianId,
+    businessDate: new Date(now).toISOString().slice(0, 10),
+    shift: null,
+    restToday: false,
+    signedInAt: iso(now - 4 * 3600_000),
+    lateMinutes: null,
+    clocks: [
+      {
+        sessionNo: 'E2E-L1',
+        callType: 'designated',
+        itemName: 'E2E 名字特别长的全身推拿加精油开背套餐',
+        clocks: 2,
+        minutes: 120,
+        room: 'A201 贵宾房',
+        status: 'done',
+        createdAt: iso(now - 3 * 3600_000),
+        startedAt: iso(now - 3 * 3600_000),
+        endedAt: iso(now - 3600_000),
+      },
+    ],
+    days: Array.from({ length: 7 }, (_, i) => ({ date: new Date(now - (6 - i) * 86_400_000).toISOString().slice(0, 10), rounds: i, rest: false, leave: false, signedInAt: null, lateMinutes: null })),
+    profile: { hiredOn: null, star: null, phoneMasked: null },
+  };
+}
+
 async function checkSize(browser: Browser, viewport: { width: number; height: number }) {
   const ctx = await browser.newContext({ baseURL: BASE, viewport, locale: 'zh-CN' });
   const page = await ctx.newPage();
@@ -828,9 +967,14 @@ async function checkSize(browser: Browser, viewport: { width: number; height: nu
     await login(page, 'linlan');
     const was = await techOn(page);
     try {
+      // 技师板块第 1 批：看板默认选中第一位，右栏是技师查询；假的查询结果带一钟项目名很长的（CI 曾在 1440 宽溢出右栏）
+      await fakeBoard(page);
+      await page.route('**/api/clockroom/technicians/*/lookup', (route) => route.fulfill({ json: fakeLookup(Number(route.request().url().split('/').at(-2))) }));
       await page.goto(NEW_URL);
       await expect(page.getByTestId('clock-desk')).toBeVisible();
       await expect(page.getByTestId('clock-input')).toBeVisible();
+      await expectFits(page);
+      if (viewport.width >= 1280) await expect(page.getByTestId('lookup-clocks')).toContainText('已下钟');
       await expectFits(page);
     } finally {
       await techRestore(page, was);

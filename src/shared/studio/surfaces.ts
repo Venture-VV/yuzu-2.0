@@ -6,7 +6,7 @@
 // 平板没有发布过版面时就用它，升级以后客人看不出变化（GZ12，浏览器用例逐屏截图比对）。
 
 import type { EmenuTemplateDef } from './emenu-templates';
-import { EMENU_ALL_TEMPLATES } from './emenu-templates';
+import { emenuTemplate } from './emenu-templates';
 import { STUDIO_SCHEMA } from './core';
 import type { StudioBlockNode, StudioButtonNode, StudioDoc, StudioFrameNode, StudioLayout, StudioNode, StudioSurface, StudioTextNode } from './format';
 
@@ -125,8 +125,8 @@ export interface StudioSurfaceDef {
   fontVars: { zh: string; en: string };
   /** 主题色、字体的变量是不是全写在页面上（平板菜单的默认值在样式表里，只写改过的；手机界面的全写） */
   inlineAllVars: boolean;
-  /** 卡片模板（8.1.2，平板菜单的 11 种版式）：每种版式里有哪几块、各在哪 */
-  templates?: Readonly<Record<string, EmenuTemplateDef>>;
+  /** 卡片模板（8.1.2，平板菜单的 11 种版式与自定义版式）：一种版式里有哪几块、各在哪；认不出的版式给 undefined */
+  templates?: (layout: string) => EmenuTemplateDef | undefined;
   /** 图片一律直角（8.1.8，品牌部：平板菜单的图片不要圆角）：图片块的圆角不生效、工作台里不给改 */
   squareImages?: boolean;
   /**
@@ -345,8 +345,8 @@ export const EMENU_SURFACE: StudioSurfaceDef = {
   enOnly: true,
   fontVars: { zh: '--em-zh', en: '--em-en' },
   inlineAllVars: false,
-  // 菜单页 11 种版式的卡片模板，加上顶栏（8.1.6）
-  templates: EMENU_ALL_TEMPLATES,
+  // 菜单页 11 种版式的卡片模板，加上顶栏（8.1.6）与自定义版式（2026-12-16，照编号算）
+  templates: emenuTemplate,
 };
 
 /** 小程序能打开的页（与 miniprogram/src/app.json 的页对应；activity 是工作台里排的活动页） */

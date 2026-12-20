@@ -3,7 +3,7 @@
 
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileSpreadsheet, Pencil, Plus, Upload } from 'lucide-react';
+import { FileSpreadsheet, Plus, Upload } from 'lucide-react';
 import {
   DEFAULT_PRINTER_PORT,
   DEVICE_AREAS,
@@ -31,10 +31,13 @@ import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Button, Card, Field, Input, Notice, Select, Skeleton } from '../../components/ui';
-import { StatusBadge, useDeviceOverview } from '../devices/DevicesPage';
+import { DeviceRegister } from './DeviceRegister';
+import { LoadFailed } from '../../components/LoadFailed';
+import { emptyRegistry, registryOf } from '@shared/device-registry';
+import { ADMIN_SECTIONS } from '@shared/admin';
 import { AdminPage } from './AdminShell';
 import { DeviceSheetImportDialog } from './DeviceSheetImportDialog';
-import { SubPane } from '../../components/SubNav';
+import { SubPane, useGoSubTab } from '../../components/SubNav';
 
 const keys = { list: ['devices', 'admin'] as const, jobs: ['devices', 'jobs'] as const, events: ['devices', 'events'] as const, preview: ['devices', 'import'] as const };
 
@@ -48,7 +51,13 @@ const DEVICE_TABS = [
 export function DevicesSection() {
   const qc = useQueryClient();
   const list = useQuery({ queryKey: keys.list, queryFn: () => api.get<Device[]>('/api/devices') });
-  const overview = useDeviceOverview(false);
+  const go = useGoSubTab(DEVICE_TABS, ADMIN_SECTIONS.devices.path);
+  const [revision, setRevision] = useState(0);
+  const showList = () => {
+    void invalidate();
+    setRevision((v) => v + 1);
+    go('list');
+  };
   const [target, setTarget] = useState<{ mode: 'new' } | { mode: 'edit'; device: Device } | null>(null);
   const pendingNew = useErpPending(['device_create']).length > 0;
   const invalidate = () => qc.invalidateQueries({ queryKey: ['devices'] });
@@ -56,7 +65,7 @@ export function DevicesSection() {
     <AdminPage
       section="devices"
       wide
-      description="打印机、标签机、读卡器、扫码、终端与打印服务器的登记。网口设备填 IP 与端口，读卡与扫码挂到所在的终端；状态在门店主导航「设备」一屏看。"
+      description="每台设备有独立编号，可按部门或位置查找。打印机和终端等设备的连接状态可在主导航「设备」查看。"
       actions={
         <Button variant="primary" icon={<Plus className="size-4" />} disabled={pendingNew} onClick={() => setTarget({ mode: 'new' })} data-testid="device-new">
           登记设备
@@ -68,75 +77,23 @@ export function DevicesSection() {
       <ErpPendingPanel types={['device_create']} className="mb-4 space-y-2" onFound={() => void invalidate()} />
       <SubPane tab="import">
         <div className="space-y-3">
-          <SheetImportCard disabled={pendingNew} onDone={() => void invalidate()} />
+          <SheetImportCard disabled={pendingNew} onDone={showList} />
           <ImportCard onDone={() => void invalidate()} />
         </div>
       </SubPane>
       <SubPane tab="list">
-        <Card className="p-0">
-          {!list.data ? (
-            <Skeleton className="m-4 h-40" />
-          ) : list.data.length === 0 ? (
-            <p className="p-4 text-[13px] text-ink-3">还没有登记设备。可以先在「导入」里按表格或采购清单导入，再逐台填 IP 与所属终端。</p>
-          ) : (
-            <table className="w-full text-[13px]" data-testid="device-table">
-              <thead className="text-left text-ink-3">
-                <tr>
-                  <th className="px-4 py-2 font-semibold">编号 · 名称</th>
-                  <th className="px-2 py-2 font-semibold">种类 · 型号</th>
-                  <th className="px-2 py-2 font-semibold">区域</th>
-                  <th className="px-2 py-2 font-semibold">接法 · 地址</th>
-                  <th className="px-2 py-2 font-semibold">状态</th>
-                  <th className="px-4 py-2" />
-                </tr>
-              </thead>
-              <tbody>
-                {list.data.map((d) => (
-                  <tr key={d.id} className="border-t border-line" data-testid={`device-row-${d.code}`}>
-                    <td className="px-4 py-2">
-                      <span className="font-mono text-[12px] text-ink-3">{d.code}</span>
-                      <br />
-                      {d.name}
-                    </td>
-                    <td className="px-2 py-2">
-                      {DEVICE_KIND_LABELS[d.kind]}
-                      <br />
-                      <span className="text-ink-3">{[d.brand, d.model].filter(Boolean).join(' ') || '—'}</span>
-                    </td>
-                    <td className="px-2 py-2">{d.area}</td>
-                    <td className="px-2 py-2">
-                      {DEVICE_CONNECTION_LABELS[d.connection]}
-                      <br />
-                      <span className="text-ink-3">
-                        {NETWORK_CONNECTIONS.includes(d.connection)
-                          ? d.host
-                            ? `${d.host}:${d.port}`
-                            : '没填 IP'
-                          : d.connection === 'bridge'
-                            ? `${d.hostDeviceCode ?? '没指定终端'} · ${d.bridgeKey}`
-                            : (d.hostDeviceCode ?? '')}
-                      </span>
-                    </td>
-                    <td className="px-2 py-2">
-                      <StatusBadge device={d} />
-                      {d.enabled && d.statusCode && <p className="mt-0.5 text-[12px] text-ink-3">{DEVICE_ERROR_LABELS[d.statusCode]}</p>}
-                    </td>
-                    <td className="px-4 py-2 text-right">
-                      <Button size="sm" variant="ghost" icon={<Pencil className="size-4" />} onClick={() => setTarget({ mode: 'edit', device: d })} data-testid={`device-edit-${d.code}`}>
-                        修改
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </Card>
+        {list.isPending ? (
+          <Skeleton className="m-4 h-40" />
+        ) : list.isError && !list.data ? (
+          <LoadFailed title="设备登记表加载失败" onRetry={() => void list.refetch()} retrying={list.isFetching} />
+        ) : (
+          <DeviceRegister key={revision} devices={list.data ?? []} onEdit={(device) => setTarget({ mode: 'edit', device })} onChange={() => void invalidate()} />
+        )}
       </SubPane>
       <SubPane tab="jobs">
         <JobsAndEvents />
       </SubPane>
-      <DeviceDialog target={target} devices={list.data ?? overview.data?.devices ?? []} onClose={() => setTarget(null)} onSaved={() => void invalidate()} />
+      <DeviceDialog target={target} devices={list.data ?? []} onClose={() => setTarget(null)} onSaved={() => (target?.mode === 'new' ? showList() : void invalidate())} />
     </AdminPage>
   );
 }
@@ -149,7 +106,7 @@ function SheetImportCard({ disabled, onDone }: { disabled: boolean; onDone: () =
       <div className="min-w-0 flex-1">
         <p className="text-[14px] font-semibold">按表格导入</p>
         <p className="text-[12.5px] text-ink-3">
-          选门店的《电子设备统计表》（一个部门一张表）：只登记系统要连的设备，每台给编号；电视、电脑这些跳过，已经登记的不重复。
+          按《电子设备统计表》逐台编号。电脑、电视等也可登记，未到货的单独标记。导入后可逐台修改归属、位置或删除。
           {disabled && ' 上一次登记结果待确认，先在上方处理。'}
         </p>
       </div>
@@ -205,6 +162,7 @@ function ImportCard({ onDone }: { onDone: () => void }) {
 }
 
 interface Draft {
+  registry: ReturnType<typeof emptyRegistry>;
   code: string;
   name: string;
   kind: DeviceKind;
@@ -225,6 +183,7 @@ interface Draft {
 }
 
 const draftOf = (d: Device | null): Draft => ({
+  registry: d ? (registryOf(d) ?? emptyRegistry()) : emptyRegistry(),
   code: d?.code ?? '',
   name: d?.name ?? '',
   kind: d?.kind ?? 'printer',
@@ -260,12 +219,15 @@ function DeviceDialog({ target, devices, onClose, onSaved }: { target: { mode: '
     setError(null);
   }
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
+  const registry = draft.registry;
+  const setRegistry = (patch: Partial<Draft['registry']>) => set({ registry: { ...registry, ...patch } });
   const network = NETWORK_CONNECTIONS.includes(draft.connection);
   const hosts = useMemo(
-    () => devices.filter((d) => d.enabled && d.id !== editing?.id && (draft.connection === 'print_server' ? d.kind === 'print_server' : d.kind === 'terminal')),
+    () => devices.filter((d) => d.enabled && !d.options.registry?.only && d.id !== editing?.id && (draft.connection === 'print_server' ? d.kind === 'print_server' : d.kind === 'terminal')),
     [devices, editing, draft.connection],
   );
   const body = () => ({
+    registry,
     name: draft.name,
     kind: draft.kind,
     brand: draft.brand,
@@ -319,12 +281,13 @@ function DeviceDialog({ target, devices, onClose, onSaved }: { target: { mode: '
     if (!editing) return;
     setBusy(true);
     try {
-      await api.post<Device>(`/api/devices/${editing.id}/enabled`, { enabled: !editing.enabled, expectedVersion: editing.version });
+      await api.post<Device>(`/api/devices/${editing.id}/enabled`, { enabled: !editing.enabled, expectedVersion: editing.version, action: registry.pending ? 'arrive' : undefined });
       toast({ tone: 'success', title: editing.enabled ? `已停用「${editing.name}」` : `已启用「${editing.name}」` });
       onSaved();
       onClose();
     } catch (e) {
-      setError(errorMessage(e));
+      setError(e instanceof UncertainError ? '结果待确认，请刷新后核对设备状态。' : errorMessage(e));
+      onSaved();
     } finally {
       setBusy(false);
     }
@@ -335,12 +298,12 @@ function DeviceDialog({ target, devices, onClose, onSaved }: { target: { mode: '
       onClose={busy ? () => {} : onClose}
       width="max-w-2xl"
       title={editing ? `修改设备 ${editing.code}` : '登记设备'}
-      description="网口打印机、标签机、打印服务器填 IP 与端口；读卡器、扫码挂到所在的终端（经设备服务的再填设备键）。"
+      description={registry.only ? '仅登记设备资料，不参与联网或打印。' : '归属部门和实际使用部门可以不同。区域用于设备连接和分组。'}
       footer={
         <>
           {editing && (
             <Button variant={editing.enabled ? 'danger' : 'secondary'} disabled={busy} onClick={() => void toggle()} data-testid="device-toggle" className="mr-auto">
-              {editing.enabled ? '停用' : '启用'}
+              {registry.pending ? '确认到货' : editing.enabled ? '停用' : '启用'}
             </Button>
           )}
           <Button variant="ghost" disabled={busy} onClick={onClose}>
@@ -353,7 +316,15 @@ function DeviceDialog({ target, devices, onClose, onSaved }: { target: { mode: '
       }
     >
       <div className="grid gap-3 sm:grid-cols-2">
-        {!editing && (
+        {registry.source && (
+          <div className="rounded-md bg-paper-2 px-3 py-2 text-[13px] text-ink-2 sm:col-span-2" data-testid="device-source">
+            原表 · {registry.source.sheet} 第 {registry.source.row} 行{registry.source.sequence && `（序号 ${registry.source.sequence}）`}
+            {registry.source.unit > 0 && ` · 第 ${registry.source.unit} 台 / 共 ${registry.source.quantity} 台`}
+            {registry.source.model && ` · ${registry.source.brand} ${registry.source.model}`}
+            {registry.pending && ` · ${registry.pending}`}
+          </div>
+        )}
+        {!editing && !registry.only && (
           // 按型号填（店主 2026-12-10）：门店在用的爱普生 TM-T83III、得力 GE231 与采购清单里的打印机，填好种类、品牌、型号与纸宽 / 标签设置
           <Field label="按型号填（可选）" hint="选了帮你填种类、品牌、型号与纸宽 / 标签设置，填完照常能改" className="sm:col-span-2">
             <Select
@@ -392,14 +363,16 @@ function DeviceDialog({ target, devices, onClose, onSaved }: { target: { mode: '
         </Field>
         <Field label="种类" hint={editing ? '种类登记后不能改' : undefined}>
           <Select
-            value={draft.kind}
+            value={registry.only ? 'only' : draft.kind}
             disabled={!!editing}
             onChange={(e) => {
-              const kind = e.target.value as DeviceKind;
-              set({ kind, connection: DEVICE_KIND_CONNECTIONS[kind][0]! });
+              const only = e.target.value === 'only';
+              const kind = only ? 'terminal' : (e.target.value as DeviceKind);
+              set({ kind, registry: { ...registry, only }, connection: DEVICE_KIND_CONNECTIONS[kind][0]! });
             }}
             data-testid="device-kind"
           >
+            <option value="only">仅登记（电视、电脑等）</option>
             {DEVICE_KINDS.map((k) => (
               <option key={k} value={k}>
                 {DEVICE_KIND_LABELS[k]}
@@ -422,15 +395,36 @@ function DeviceDialog({ target, devices, onClose, onSaved }: { target: { mode: '
         <Field label="型号">
           <Input value={draft.model} onChange={(e) => set({ model: e.target.value })} />
         </Field>
-        <Field label="接法">
-          <Select value={draft.connection} onChange={(e) => set({ connection: e.target.value as DeviceConnection })} data-testid="device-connection">
-            {DEVICE_KIND_CONNECTIONS[draft.kind].map((c) => (
-              <option key={c} value={c}>
-                {DEVICE_CONNECTION_LABELS[c]}
-              </option>
-            ))}
-          </Select>
-        </Field>
+        {(
+          [
+            ['department', '归属部门'],
+            ['userDepartment', '使用部门'],
+            ['category', '设备类别'],
+            ['location', '存放位置'],
+            ['purpose', '用途'],
+          ] as const
+        ).map(([k, label]) => (
+          <Field key={k} label={label} htmlFor={`device-${k}`}>
+            <Input
+              id={`device-${k}`}
+              value={registry[k]}
+              onChange={(e) => setRegistry({ [k]: e.target.value })}
+              maxLength={k === 'location' || k === 'purpose' ? 200 : 40}
+              data-testid={`device-${k}`}
+            />
+          </Field>
+        ))}
+        {!registry.only && (
+          <Field label="接法">
+            <Select value={draft.connection} onChange={(e) => set({ connection: e.target.value as DeviceConnection })} data-testid="device-connection">
+              {DEVICE_KIND_CONNECTIONS[draft.kind].map((c) => (
+                <option key={c} value={c}>
+                  {DEVICE_CONNECTION_LABELS[c]}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
         {(draft.connection === 'bridge' || draft.connection === 'keyboard' || draft.connection === 'print_server') && (
           <Field label={draft.connection === 'print_server' ? '所在打印服务器' : '所在终端'}>
             <Select value={draft.hostDeviceCode} onChange={(e) => set({ hostDeviceCode: e.target.value })} data-testid="device-host-device">
@@ -503,13 +497,13 @@ function DeviceDialog({ target, devices, onClose, onSaved }: { target: { mode: '
             className="sm:col-span-2"
             hint={
               draft.kind === 'printer'
-                ? '汤崎样式适用于 80 毫米水吧、果吧制作单和顾客结账单。其他单据沿用通用样式。'
+                ? '汤崎样式适用于 80 毫米厨房单（总单、分单、退菜催单、补打单）、水吧与果吧制作单和顾客结账单；58 毫米及超长单据沿用通用文字版式。'
                 : '汤崎 C 款适用于 TSPL 40×30 或 50×70 毫米。已发布的饮品可扫码查看介绍。其他规格、超长内容沿用通用样式。'
             }
           >
             <Select value={draft.touchill ? 'touchill' : 'standard'} onChange={(event) => set({ touchill: event.target.value === 'touchill' })}>
               <option value="standard">通用</option>
-              <option value="touchill">{draft.kind === 'printer' ? '汤崎 · 制作单和结账单' : '汤崎 · C 款杯贴'}</option>
+              <option value="touchill">{draft.kind === 'printer' ? '汤崎 · 厨房单、制作单和结账单' : '汤崎 · C 款杯贴'}</option>
             </Select>
           </Field>
         )}

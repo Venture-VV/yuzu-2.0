@@ -468,6 +468,7 @@ const tech = (id: number, techNo: string, name: string, extra: Partial<BoardTech
   suspendedReason: null,
   nickname: '',
   kind: '足浴',
+  extraKinds: [],
   hiredOn: '2025-03-01',
   leftOn: null,
   groupId: null,
@@ -475,8 +476,12 @@ const tech = (id: number, techNo: string, name: string, extra: Partial<BoardTech
   weightKg: null,
   star: null,
   listed: true,
+  intro: '',
+  skillTags: [],
+  customerVisible: false,
   state: 'off',
   position: null,
+  kindPositions: {},
   busy: null,
   booking: null,
   waiting: 0,
@@ -490,6 +495,8 @@ const tech = (id: number, techNo: string, name: string, extra: Partial<BoardTech
   overtime: false,
   away: null,
   ...extra,
+  // 技师板块第 4 批：总排位没写的照主工种的号（这几位假技师互相不交错）
+  totalPosition: extra.totalPosition ?? extra.position ?? null,
 });
 const EARLY = { id: 990_401, name: '早班（含午休）', startMinute: 600, endMinute: 1080 };
 const LATE = { id: 990_402, name: '晚班', startMinute: 1080, endMinute: 120 };
@@ -594,6 +601,7 @@ const CLOCK_BOARD: ClockroomBoard = {
 const ROSTER: RosterTechnician[] = BOARD_TECHS.map(({ state: _s, position: _p, busy: _b, waiting: _w, todayClocks: _t, rejectStreak: _r, approvedLeave, ...t }) => ({
   ...t,
   photoUrl: null,
+  photoUrls: [null, null, null],
   photoVersion: 0,
   leaveToday: approvedLeave,
   phoneMasked: '',
@@ -1002,6 +1010,7 @@ const rcCounts = (list: RoomCard[]) => ({
   dirty: list.filter((r) => r.status === 'dirty').length,
   inspect: list.filter((r) => r.status === 'inspect').length,
   maintenance: list.filter((r) => r.status === 'maintenance').length,
+  blocked: list.filter((r) => r.status === 'blocked').length,
   booked: list.filter((r) => r.status === 'booked').length,
 });
 const RC_BOARD: RoomCenterBoard = {
@@ -1300,11 +1309,16 @@ const PAGES: Record<PageKey, (page: Page) => Promise<void>> = {
     await expectOnScreen(page, ['dishes-bulk-all', 'dishes-bulk-on', 'dishes-bulk-off', 'dishes-bulk-clear']);
     await page.getByTestId('dishes-bulk-clear').click();
   },
-  // 8.1.16 钟房（合成的技师）；8.3.23 起原地址是新版钟房（旧版删了，QM9、QM10）：技师牌、上钟中、待上钟三个页签与底部输入框。
+  // 8.1.16 钟房（合成的技师）；8.3.23 起原地址是新版钟房（旧版删了，QM9、QM10）：看板（12-16 起默认）、技师牌、上钟中、待上钟页签与底部输入框。
   // 回测整改 P03：上钟播报移到了单独的页面（这台是主播报终端），最后看那一页；8.3.55 起是新版大屏的「上钟播报」那块屏（旧版删了，QM15），按键在底部一排
   clockroom: async (page) => {
     await page.evaluate((id) => localStorage.setItem('yuzu.clock.announcer.client', id), ANNOUNCER_CLIENT);
     await page.goto('/crm/clockroom');
+    // 12-16 第 1 批起默认是「看板」页签：提醒条、工种页签与泳道卡片；技师牌表格在「技师牌」页签
+    await expect(page.getByTestId('clock-board')).toContainText('欧阳晓晓');
+    await expectFits(page);
+    await expectOnScreen(page, ['clock-tabs', 'board-alerts', 'board-kinds', 'clock-input']);
+    await page.getByTestId('clock-tab-techs').click();
     await expect(page.getByTestId('clock-table')).toContainText('欧阳晓晓');
     await expectFits(page);
     await expectOnScreen(page, ['clock-tabs', 'clock-table', 'clock-input']);

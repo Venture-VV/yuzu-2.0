@@ -26,6 +26,9 @@ import { runWecomDailySensitive, runWecomWeekly } from './modules/wecom';
 import { runDailySensitiveNotice } from './modules/daily-sensitive-notice';
 import { WECOM_MAX_ATTEMPTS } from '@shared/wecom';
 import { sweepPaying, sweepRefunds } from './modules/pay-terminal';
+import { sweepPos } from './modules/pay-pos';
+import { sweepEinvoice } from './modules/einvoice-allinpay';
+import { runPayReconcile } from './modules/pay-reconcile';
 import { runVoucherReconcile, sweepVerifying } from './modules/platform-verify';
 import { runAiSummaries } from './modules/ai';
 import { sweepOvertimeReminders } from './modules/frontdesk/overtime';
@@ -225,10 +228,11 @@ export async function runMinuteJobs(deps: { sql: Sql; config: AppConfig }, log: 
     const n = await sweepPrepOverdue({ sql, config }, now);
     if (n > 0) log.info(`泡池准备超时：处理 ${n} 张钟单`);
   });
-  // 技师手机端派单接钟超时（2026-12-15 需求 3）：5 分钟未接单自动倒牌；接单 10 分钟未在对应终端起钟标红告警并写钟房日志
+  // 技师派单超时（2026-12-15 需求 3；技师板块第 3 批）：接单超时轮钟单改派、点钟扩钟只提醒；起钟超时提醒并每隔几分钟再提醒（时限在后台「钟房提醒」）
   await step('技师手机端派单接钟超时', '技师手机端派单接钟超时扫检失败，下一分钟重试', async () => {
     const r = await sweepMobileDispatchTimeouts({ sql, config }, now);
-    if (r.expired || r.startOverdue) log.info(`技师手机端派单超时：自动倒牌 ${r.expired} 人、接单 10 分钟未起钟告警 ${r.startOverdue} 单`);
+    if (r.expired || r.reassigned || r.startOverdue || r.startRepeats)
+      log.info(`技师派单超时：接单超时改派 ${r.reassigned} 单、倒牌 ${r.expired} 人；起钟超时 ${r.startOverdue} 单、再提醒 ${r.startRepeats} 次`);
   });
   // 排队等房（1206-05）：空出来的房间按排队先后留给项目对得上的客人；客人离店的从队里拿掉；留着的房间不空了放回排队
   await step('排队等房', '排队等房没留完，下一分钟重试', async () => {
@@ -366,6 +370,16 @@ export async function runMinuteJobs(deps: { sql: Sql; config: AppConfig }, log: 
     const n = await sweepPaying({ sql, config }, now);
     if (n > 0) log.info(`扫码收款：${n} 笔支付中的出了结果`);
   });
+  // POS 刷卡（通联云MIS，docs/ALLINPAY.md 第 7 节）：推出去 2 分钟还没结果的去云MIS 查；不自动作废（没配置时什么都不做）
+  await step('POS 推单的查询', 'POS 推单的查询失败，下一分钟重试', async () => {
+    const n = await sweepPos({ sql, config }, now);
+    if (n > 0) log.info(`POS 刷卡：${n} 笔支付中的出了结果`);
+  });
+  // 通联全电发票（TL28，docs/ALLINPAY.md 第 13 节）：交了的、冲红中的、PDF 没下的去通联查，小票上的码按「越久查得越少」查（没接通联开票时什么都不做）
+  await step('通联开票的查询', '通联开票的查询失败，下一分钟重试', async () => {
+    const n = await sweepEinvoice({ sql, config }, now);
+    if (n > 0) log.info(`通联开票：查了 ${n} 张`);
+  });
   // 扫码收款的原路退款：停在「退款中」超过 1 分钟的再去支付方退一次（同一个退款编号）
   await step('扫码收款的原路退款重试', '扫码收款的原路退款重试失败，下一分钟再试', async () => {
     const n = await sweepRefunds({ sql, config }, now);
@@ -383,6 +397,11 @@ export async function runMinuteJobs(deps: { sql: Sql; config: AppConfig }, log: 
       if (r.status === 'failed') log.error(`AI 经营小结（${r.date}${r.storeId === null ? ' 全公司' : ''}）没生成出来，隔 5 分钟再试`);
       else log.info(`AI 经营小结（${r.date}${r.storeId === null ? ' 全公司' : ''}）：${r.status === 'done' ? '已生成' : '没配模型服务，只记了数字'}`);
     }
+  });
+  // 通联每天对账（docs/ALLINPAY.md 第 9 节）：过了 06:20 把最近 3 个营业日本店记没收成、还在支付中的正式交易去通联逐笔查，每分钟最多 20 笔（只读不改账；没配通联时什么都不做）
+  await step('通联对账', '通联对账失败，下一分钟重试', async () => {
+    const r = await runPayReconcile({ sql, config }, now);
+    if (r.checked > 0 || r.closed.length) log.info(`通联对账：查了 ${r.checked} 笔${r.closed.length ? `，对完 ${r.closed.join('、')}` : ''}`);
   });
   // 平台验券（8.0.21）：每天过了设定的时间（默认 06:10），按平台拉前一个营业日的核销明细对账（没配置时什么都不做）
   await step('平台验券对账', '平台验券对账失败，下一分钟重试', async () => {

@@ -1,5 +1,5 @@
 // 手牌详情里收银台改版 ⑦ 加的几项（只读，getVisit 调）：会员是谁、什么时候、怎么挂上的（CX66 撤下会员按它）、
-// 消费密码设没设、今天锁没锁（CX61），这张由哪张代付、替哪几张代付（CX49，两张都在店才算）。
+// 消费密码设没设、今天锁没锁（CX61），这张由哪张代付、替哪几张代付（CX49，两张都在店才算；已代付离场的标出来，店主 2026-12-16）。
 
 import type { VisitDetail } from '@shared/frontdesk';
 import type { MemberAttachVia } from '@shared/member-pin';
@@ -20,10 +20,10 @@ export async function visitMemberExtras(
   const paysFor =
     v.status === 'open'
       ? (
-          await db<{ visitId: number; tagCode: string }[]>`
-            SELECT f.id AS visit_id, h.code AS tag_code FROM visits f JOIN hand_tags h ON h.id = f.tag_id
+          await db<{ visitId: number; tagCode: string; left: boolean }[]>`
+            SELECT f.id AS visit_id, h.code AS tag_code, (f.team_left_at IS NOT NULL) AS left FROM visits f JOIN hand_tags h ON h.id = f.tag_id
             WHERE f.pay_by_visit_id = ${v.id} AND f.status = 'open' ORDER BY f.id`
-        ).map((r) => ({ visitId: Number(r.visitId), tagCode: r.tagCode }))
+        ).map((r) => ({ visitId: Number(r.visitId), tagCode: r.tagCode, ...(r.left ? { left: true } : {}) }))
       : [];
   const memberAttach =
     v.memberId === null

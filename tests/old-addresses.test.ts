@@ -124,7 +124,7 @@ test('页面地址的登记（底座；8.3.18 客诉台账、柜况，8.3.19 休
     for (const p of ['/crm/new/screens', '/guide/screen', '/crm/announcer-old', '/crm/guide/x', '/crm/clockroom']) expect(screenAt(p), p).toBeNull();
     // 三个原地址都在侧栏的导航表里：门店外壳照旧按入口的权限拦（上钟播报、上钟轮播、导览）
     expect(storePageOf('/crm/announcer')?.label).toBe('上钟播报');
-    expect(storePageOf('/crm/tech-board')?.label).toBe('上钟轮播');
+    expect(storePageOf('/crm/tech-board')?.label).toBe('候钟大屏');
     expect(storePageOf('/crm/guide')?.label).toBe('导览');
     expect(LEGACY_PATHS.screens).toBe(SCREEN_PATHS.call);
   });
@@ -175,8 +175,8 @@ test('餐饮页签的登记', async ({ step }) => {
       ['serve', ['dining.order']],
       ['kitchen', ['dining.kitchen', 'dining.order']],
       ['bar', ['dining.kitchen', 'dining.order']],
-      ['pickup', ['dining.kitchen', 'dining.order']],
-      // 店主 2026-12-05：后厨总览（只读，同取餐叫号），排在取餐叫号后面，不改落地的第一个页签
+      // 水吧功能变更需求第 1 条：「取餐叫号」页签删了，收进吧台「待取餐」（/crm/dining/pickup 跳过去）
+      // 店主 2026-12-05：后厨总览（只读），不改落地的第一个页签
       ['overview', ['dining.kitchen', 'dining.order']],
       // 8.3.20 换成新版：照新版的规矩点单也能看（需求方 12-01）
       ['limits', ['dining.kitchen', 'dining.order']],

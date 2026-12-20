@@ -203,13 +203,15 @@ test.describe('前端线 · 大屏（新版）', () => {
     await expect(hint).toContainText('没有对得上「zz?」');
     await page.keyboard.press('F6');
     await expect(hint).toContainText('暂未开放');
-    // 轮播：F2 在细调里
+    // 候钟大屏（技师第 2 批）：只有 F5 暂停滚动、F10 全屏投屏；不用输东西
     await page.keyboard.press('ArrowDown');
     await expect(page.getByTestId('screens-stage')).toHaveAttribute('data-screen', 'rest');
     await expect(page).toHaveURL(new RegExp(`${AT.rest}$`));
     await expect(page.getByTestId('screens-board-call')).toBeVisible();
     await page.keyboard.press('F2');
-    await expect(hint).toContainText('细调里：按 F9');
+    await expect(hint).toContainText('F2 在这块屏上没有用');
+    await typeEnter(page, '足疗');
+    await expect(hint).toContainText('候钟大屏不用输东西');
     // 导览：F9 待机照柚子；输对不上的楼层
     await page.keyboard.press('ArrowDown');
     await expect(page.getByTestId('screens-stage')).toHaveAttribute('data-screen', 'guide');
@@ -233,7 +235,7 @@ test.describe('前端线 · 大屏（新版）', () => {
     await page.goto('/crm/clockroom/announcer');
     await expect(page).toHaveURL(new RegExp(`${AT.call}$`));
     await expect(page.getByTestId('screens-stage')).toHaveAttribute('data-screen', 'call');
-    // 侧栏原入口：「上钟轮播」进休息区那块屏
+    // 侧栏原入口：「候钟大屏」（原上钟轮播）进候钟室那块屏
     await page.goto(AT.rest);
     await expect(page.getByTestId('screens-stage')).toHaveAttribute('data-screen', 'rest');
   });
@@ -250,7 +252,7 @@ test.describe('前端线 · 大屏（新版）', () => {
     await expect(page.getByTestId('ask-panel')).toHaveCount(0);
   });
 
-  test('主流程：叫了还没到 → 输技师号重叫 → 休息区大字 → 细调筛选 → 改每层秒数 → 全屏投屏', async ({ page }, testInfo) => {
+  test('主流程：叫了还没到 → 输技师号重叫 → 候钟大屏（大字、准备中倒计时、字幕、暂停、减少动态效果）→ 改每层秒数 → 全屏投屏', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== '门店电脑', '会派钟、重叫、改全店设置，只在门店电脑尺寸跑一次');
     test.setTimeout(120_000);
     await login(page, 'linlan');
@@ -311,15 +313,35 @@ test.describe('前端线 · 大屏（新版）', () => {
         await expect.poll(async () => (await clockOf(page)).announcer).toBeNull();
       }
 
-      // 休息区屏：顶上大字最新叫号，带手牌（需求方第 1 条 B）
+      // 候钟大屏：顶上大字最新叫号，带手牌（需求方第 1 条 B）；深色底
       await page.keyboard.press('ArrowDown');
       const big = page.getByTestId('screens-board-call');
       await expect(big).toContainText(`${TECH.techNo} 号`);
       await expect(big).toContainText(`手牌 ${tag}`);
       await expect(big).toContainText(ITEM.name);
-      await expect(page.getByTestId(`screens-board-row-${TECH.techNo}`)).toBeVisible();
-      // 排钟顺序每一行都看得到或能滚到（这一块竖着滚，同旧版）；全屏投屏时按行翻页，画出来的每一行都整行在屏里
-      await expectRowsReachable(page);
+      await expect(page.getByTestId('screens-board')).toHaveAttribute('data-surface', 'tv');
+      // 派了还没到房：在「未分工种」一列（这位没设工种）顶上，准备中、起钟倒计时（没开手机端：叫号 + 10 分钟，JF5）；
+      // 工种多、一屏放不下时每 15 秒换一组列，等它转到
+      // 第 4 批：两列以上时最左还有一列「总排位」，同一张卡在那里也有；这里看「未分工种」那一列（没设工种的，同钟房看板）
+      const card = page.locator('[data-testid="screens-lane"][data-kind="未分工种"]').getByTestId(`screens-lane-card-${TECH.techNo}`);
+      await expect(card).toBeVisible({ timeout: 50_000 });
+      await expect(card).toHaveAttribute('data-stage', 'start');
+      await expect(card).toHaveAttribute('data-tone', 'ok');
+      await expect(card.getByTestId('screens-lane-countdown')).toHaveText(/^\d+:\d\d$/);
+      await expect(page.getByTestId('screens-ticker')).toContainText(`新派单 ${TECH.techNo} 号`);
+      await expectLanesInside(page);
+      // F5 暂停：列表、字幕都停；再按继续
+      await page.keyboard.press('F5');
+      await expect(recent).toContainText('候钟大屏停住了');
+      await expect(page.getByTestId('screens-ticker')).toHaveAttribute('data-still', 'true');
+      await page.keyboard.press('F5');
+      await expect(recent).toContainText('候钟大屏接着滚动');
+      await expect(page.getByTestId('screens-ticker')).not.toHaveAttribute('data-still', 'true');
+      // 系统开了「减少动态效果」：字幕不走（列表放不下时改成每 10 秒翻一页，算法见 tests/waiting-screen.test.ts）
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await expect(page.getByTestId('screens-board')).toHaveAttribute('data-motion', 'reduced');
+      await expect(page.getByTestId('screens-ticker')).toHaveAttribute('data-still', 'true');
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
       // 浏览器进、退全屏是异步的：数 fullscreenchange，进一回、退一回才算退干净（data-full 是页面自己的，比浏览器先变）
       const fsState = () => page.evaluate(() => ({ changes: (window as unknown as { fsChanges: number }).fsChanges, inFull: document.fullscreenElement !== null }));
       await page.evaluate(() => {
@@ -329,7 +351,7 @@ test.describe('前端线 · 大屏（新版）', () => {
       });
       await page.keyboard.press('F10');
       await expect(page.getByTestId('screens-stage')).toHaveAttribute('data-full', 'true');
-      await expect.poll(() => rowsOutside(page)).toBe(0);
+      await expectLanesInside(page);
       await page.keyboard.press('Escape');
       await expect(page.getByTestId('screens-stage')).not.toHaveAttribute('data-full', 'true');
       await expect.poll(fsState).toEqual({ changes: 2, inFull: false });
@@ -340,18 +362,6 @@ test.describe('前端线 · 大屏（新版）', () => {
       await expect(page.getByTestId('screens-stage')).not.toHaveAttribute('data-full', 'true');
       await expect.poll(fsState).toEqual({ changes: 4, inFull: false });
       await expect(page.getByTestId('screens-input')).toBeFocused();
-      // 细调：输状态筛；Esc 先清筛选，再回到三块屏
-      await page.keyboard.press('F9');
-      await expect(page.getByTestId('screens-flow')).toContainText('细调轮播');
-      await typeEnter(page, '待上钟');
-      await expect(recent).toContainText('只看 状态 待中');
-      await expect(page.getByTestId('screens-key-Escape')).toContainText('清筛选');
-      await page.keyboard.press('Escape');
-      await expect(recent).toContainText('筛选清掉了');
-      await expect(page.getByTestId('screens-flow')).toContainText('细调轮播');
-      await page.keyboard.press('Escape');
-      await expect(page.getByTestId('screens-flow')).not.toContainText('细调轮播');
-
       // 导览：F8 就地问改每层秒数（需求方第 4 条 B，改全店那一份）
       await page.keyboard.press('ArrowDown');
       await expect(page.getByTestId('screens-stage')).toHaveAttribute('data-screen', 'guide');
@@ -460,33 +470,17 @@ test.describe('前端线 · 大屏（新版）· 三台目标设备', () => {
   });
 });
 
-/** 轮播排钟顺序里，没整行露在看板那一块里的行数（全屏投屏按行翻页时应该是 0） */
-async function rowsOutside(page: Page) {
-  return page.evaluate(() => {
-    const body = document.querySelector('[data-testid="screens-board-body"]');
-    if (!body) return 0;
-    const b = body.getBoundingClientRect();
-    return [...body.querySelectorAll('[data-testid^="screens-board-row-"]')].filter((r) => {
-      const x = r.getBoundingClientRect();
-      return x.top < b.top - 1 || x.bottom > b.bottom + 1;
+/** 候钟大屏的每一列都整列在这块屏里（列多了分组换，不横着挤出去、不竖着顶出去）；页面上至少有一列或写明没人在岗 */
+async function expectLanesInside(page: Page) {
+  await expect(page.locator('[data-testid="screens-lane"], [data-testid="screens-board-empty"]').first()).toBeVisible();
+  const outside = await page.evaluate(() => {
+    const board = document.querySelector('[data-testid="screens-board"]')!.getBoundingClientRect();
+    return [...document.querySelectorAll('[data-testid="screens-lane"]')].filter((el) => {
+      const x = el.getBoundingClientRect();
+      return x.left < board.left - 1 || x.right > board.right + 1 || x.top < board.top - 1 || x.bottom > board.bottom + 1;
     }).length;
   });
-}
-
-/** 不全屏时：排钟顺序最后一行滚得到、滚过去整行露出来（toBeVisible 对被裁掉的行也算看得到，所以量位置） */
-async function expectRowsReachable(page: Page) {
-  const rows = page.locator('[data-testid="screens-board-body"] [data-testid^="screens-board-row-"]');
-  const n = await rows.count();
-  if (!n) return;
-  await rows.nth(n - 1).scrollIntoViewIfNeeded();
-  const inside = await page.evaluate(() => {
-    const body = document.querySelector('[data-testid="screens-board-body"]')!;
-    const all = body.querySelectorAll('[data-testid^="screens-board-row-"]');
-    const b = body.getBoundingClientRect();
-    const x = all[all.length - 1]!.getBoundingClientRect();
-    return x.top >= b.top - 1 && x.bottom <= b.bottom + 1 && b.height >= x.height;
-  });
-  expect(inside, '排钟顺序最后一行滚过去整行看得到').toBe(true);
+  expect(outside, '候钟大屏每一列都在屏里').toBe(0);
 }
 
 async function checkSize(browser: Browser, viewport: { width: number; height: number }) {
@@ -500,7 +494,7 @@ async function checkSize(browser: Browser, viewport: { width: number; height: nu
       await page.getByTestId(`screens-tab-${s}`).click();
       await expect(page.getByTestId('screens-stage')).toHaveAttribute('data-screen', s);
       await expect(page.getByTestId('screens-input')).toBeVisible();
-      if (s === 'rest') await expectRowsReachable(page);
+      if (s === 'rest') await expectLanesInside(page);
       await expectFits(page);
     }
   } finally {

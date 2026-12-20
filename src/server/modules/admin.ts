@@ -72,6 +72,8 @@ import { DEFAULT_APPROVAL_RULES, DEFAULT_APPROVAL_THRESHOLD_CENTS, DEFAULT_URGEN
 import { DEFAULT_SETTINGS, loadSettings, SETTINGS_KEYS } from './settings';
 import { loadTechnicianRules } from './technicians';
 import { loadClockroomRules } from './clockroom';
+import { loadClockroomAlerts } from './clockroom-alerts';
+import { DEFAULT_CLOCKROOM_ALERTS, describeClockroomAlerts } from '@shared/clockroom-alerts';
 import { loadPurchaseRules } from './inventory/purchase-rules';
 import { DEFAULT_AUTO_REPLENISH, loadAutoReplenish } from './inventory/auto-replenish';
 import { loadStockUsageRules } from './stock-usage';
@@ -728,6 +730,20 @@ export async function ruleCatalog(db: Db): Promise<RuleEntry[]> {
     current: cr.singleClockMaxMinutes,
     dflt: crd.singleClockMaxMinutes,
     metaKey: 'clockroom_rules',
+  });
+  // 技师板块第 3 批：钟房提醒（接单、起钟时限，超时改派，白板、即将上班、暂离、播报）
+  const ca = await loadClockroomAlerts(db);
+  add({
+    key: 'clockroom_alerts',
+    group: 'technicians',
+    label: '钟房提醒',
+    value: describeClockroomAlerts(ca),
+    defaultValue: describeClockroomAlerts(DEFAULT_CLOCKROOM_ALERTS),
+    pending: true,
+    section: 'technicians',
+    current: ca,
+    dflt: DEFAULT_CLOCKROOM_ALERTS,
+    metaKey: 'clockroom_alerts',
   });
   const cs = await commissionSettings(db);
   const commissionText = (r: typeof cs.current.rules) =>
@@ -1510,6 +1526,9 @@ const CHANGE_ACTIONS = [
   'kitchen_pass_saved',
   'dining_zone_saved',
   'dining_zone_deleted',
+  'item_room_group_saved',
+  'item_room_group_deleted',
+  'item_room_group_assigned',
   'dining_category_rules_saved',
   'items_station_updated',
   'items_slot_updated',
@@ -1537,6 +1556,8 @@ const CHANGE_ACTIONS = [
   'dish_price_mode',
   // 店主 2026-12-15 房间第 2 批：房型的收费方案
   'room_fee_plan',
+  // 店主 2026-12-16 房间价格表 5d
+  'room_price_table',
 ];
 
 const SETTING_LABELS: Record<string, string> = {
@@ -1580,6 +1601,7 @@ function describeChange(action: string, detail: Record<string, unknown>): string
       if (detail.key === 'play_pass_rules') return '修改了畅玩券规则';
       if (detail.key === 'booking_rules') return '修改了预约规则';
       if (detail.key === 'guide_rules') return '修改了对客导览的设置';
+      if (detail.key === 'einvoice_rules') return '修改了通联开票设置（开票内容、税率、印码、自动交）';
       const after = (detail.after ?? {}) as Record<string, unknown>;
       const keys = Object.keys(after).map((x) => SETTING_LABELS[x] ?? x);
       return keys.length ? `修改了${keys.join('、')}` : '修改了经营规则';
@@ -1632,6 +1654,12 @@ function describeChange(action: string, detail: Record<string, unknown>): string
       return typeof detail.summary === 'string' ? detail.summary : '保存了分区';
     case 'dining_zone_deleted':
       return typeof detail.summary === 'string' ? detail.summary : '删除了分区';
+    case 'item_room_group_saved':
+      return typeof detail.summary === 'string' ? detail.summary : '保存了按摩项目分类';
+    case 'item_room_group_deleted':
+      return typeof detail.summary === 'string' ? detail.summary : '删除了按摩项目分类';
+    case 'item_room_group_assigned':
+      return typeof detail.summary === 'string' ? detail.summary : '调整了项目归哪个按摩项目分类';
     case 'dining_category_rules_saved':
       return typeof detail.summary === 'string' ? detail.summary : '保存了分类在哪能点';
     case 'items_station_updated':
@@ -1685,6 +1713,8 @@ function describeChange(action: string, detail: Record<string, unknown>): string
       return typeof detail.summary === 'string' ? detail.summary : `菜品${name ? `「${name}」` : ''}改了计价方式`;
     case 'room_fee_plan':
       return typeof detail.summary === 'string' ? detail.summary : `改了房型${name ? `「${name}」` : ''}的收费`;
+    case 'room_price_table':
+      return typeof detail.summary === 'string' ? detail.summary : '改了房间价格表';
     default:
       return action;
   }

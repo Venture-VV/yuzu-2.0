@@ -108,6 +108,8 @@ export type AuditAction =
   | 'store_switched'
   | 'plan_saved'
   | 'item_saved'
+  // 不收服务费的项目在服务费卡片里集中设（2026-12-18，FJ56，service-fee-exempt.ts）
+  | 'item_no_service_fee'
   // 消费项目的删除、恢复（店主 2026-12-11，与菜品管理同一个删除标记）
   | 'item_deleted'
   | 'item_restored'
@@ -153,6 +155,9 @@ export type AuditAction =
   | 'clock_assign'
   | 'clock_transfer'
   | 'clock_change'
+  // 技师板块第 3 批：叫来加班与技师的回复
+  | 'clock_call_in'
+  | 'clock_call_in_reply'
   | 'technician_targets_saved'
   // 技师 12.02：看技师完整手机号（每次记一条）
   | 'technician_phone_viewed'
@@ -192,6 +197,8 @@ export type AuditAction =
   | 'group_master_changed'
   // 8.3.39 团队成员先离场（挂主走 / 自付部分收了预付 / 主手牌收了全团预付）
   | 'frontdesk_team_leave'
+  // 代付离场（店主 2026-12-16）：被代付的手牌不付钱先离场，账记到付钱的那张
+  | 'frontdesk_pay_by_leave'
   // 收银台改版 CX23：团队负责人先离场的预授权（登记、做单、撤销，detail.op 写哪一样）；CX25 负责人回来另发的普通牌记在接待发牌的审计里
   | 'team_preauth'
   // 8.2.30 收银申请：提交、处理（批准 / 驳回 / 失效 / 撤回）
@@ -243,6 +250,10 @@ export type AuditAction =
   // 菜单配置第 2 批：分区（增改、停用、自助开关、排序、删除）
   | 'dining_zone_saved'
   | 'dining_zone_deleted'
+  // 按摩项目分类（店主 2026-12-18，docs/ITEM_ROOM_GROUPS.md）：新加、改名、排先后、删除，项目归哪一类
+  | 'item_room_group_saved'
+  | 'item_room_group_deleted'
+  | 'item_room_group_assigned'
   // 菜单配置第 3a 批：分类在各分区能不能点
   | 'dining_category_rules_saved'
   | 'table_open'
@@ -293,6 +304,8 @@ export type AuditAction =
   | 'usage_open'
   | 'usage_end'
   | 'usage_cancel'
+  // 房间价格表 5e-3b：按人按小时的使用单加人、移出、换付费人（detail.action 写哪一样）
+  | 'usage_guest'
   | 'booking_create'
   | 'booking_confirm'
   | 'booking_reschedule'
@@ -552,6 +565,17 @@ export type AuditAction =
   | 'room_terminal_request'
   | 'room_terminal_request_handled'
   | 'room_terminal_call'
+  // 座位屏（技师板块第 6 批，docs/TECH_1216.md 第 5 节）：刷手牌下单、钟房 2 分钟内撤销
+  | 'seat_order_placed'
+  | 'seat_order_cancelled'
+  // 对客按摩双 APK（包房按摩 / 休息按摩，2026-12-19）：员工固定权限卡管理、解锁、方式 C 下单与康美排房
+  | 'massage_unlock_card_saved'
+  | 'massage_unlock_card_revoked'
+  | 'guest_massage_unlocked'
+  | 'guest_massage_order_placed'
+  | 'guest_massage_extended'
+  | 'guest_massage_order_arranged'
+  | 'guest_massage_order_cancelled'
   | 'room_center_move'
   | 'room_center_checkout'
   // CRM 房态 P02：下钟后自动转待清（每分钟的任务，经办人「系统」）、项目安排一次出单
@@ -566,6 +590,8 @@ export type AuditAction =
   | 'room_fee_start'
   | 'room_fee_revoke'
   | 'room_fee_payer'
+  // 房间价格表 5e-2a（JG18）：按摩类房计费中又上钟，下钟后免费到点前台点「还在」
+  | 'room_fee_still_here'
   // 8.3.57 FL4（房5）：改已做完的安排
   | 'session_amend'
   | 'room_center_overnight_photo'
@@ -592,6 +618,8 @@ export type AuditAction =
   | 'room_category'
   // 店主 2026-12-15 房间第 2 批：房型的收费方案（detail.before / after，docs/ROOM_BILLING_1215.md 第 3.2 节）
   | 'room_fee_plan'
+  // 店主 2026-12-16 房间价格表 5d：价格表的组头、行、一起改、改回去（detail.summary；明细在 room_price_changes）
+  | 'room_price_table'
   // 8.1.15 技师管理（docs/TECHNICIANS_V8115.md）：组别、班次、排班与临时调班、休假单（detail.action：申请、批准、驳回、撤回、销假）、主播报终端的接管与放下
   | 'technician_group'
   | 'technician_shift'
@@ -631,6 +659,8 @@ export type AuditAction =
   // 8.1.44 前台备注（docs/V8144_CASHIER.md）：写一条、撤下一条
   | 'visit_remark'
   | 'visit_remark_removed'
+  // 1 米以下儿童（店主 2026-12-17，docs/KIDS_REGISTRATION.md）：在店里改记在这张牌上的男童、女童人数
+  | 'visit_kids'
   // 8.2.3 前台（docs/V8223_FRONTDESK.md）：改客人类别、改客人偏好、客诉标已处理
   | 'visit_category'
   | 'guest_preferences'

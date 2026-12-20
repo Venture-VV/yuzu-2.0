@@ -48,6 +48,7 @@ import {
 import { normalizeTagCode } from '@shared/frontdesk';
 import { MAX_IMAGE_BYTES } from '@shared/requests';
 import { hasCrops, type EmenuCrops } from '@shared/emenu-crops';
+import { tabletMealAt } from '@shared/emenu-menus';
 import type { Db, Sql, Tx } from '../../db';
 import { writeAudit } from '../../lib/audit';
 import { clockIn } from '../../lib/dates';
@@ -410,15 +411,17 @@ export async function emenuTables(db: Db): Promise<{ name: string; area: string 
 /**
  * 平板上的菜单：设置、分类与各页、每道菜的状态、桌台。每 15 秒取一次，价格、沽清、上下架、出餐时间、版面都跟得上。
  * 电子菜单第 E4 批起分类不再有自己的供应时段：菜现在能不能点看 SKU 表的出餐时间（规格 closed，MU30）。
- * studio：工作台的画布（不按出餐时间灰显、不按桌藏）
+ * studio：工作台的画布（不按出餐时间灰显、不按桌藏）。
+ * minute：工作台预览选的门店钟点（一天里第几分钟，门店时区，设计师 2026-12-17）——出餐时间、水吧果吧供应时间与「这一餐」按它算；
+ * 沽清、营业日照现在的。平板不给（/api/emenu/menu 不认这一项）
  */
-export async function emenuMenu(db: Db, deps: Deps, actor?: Actor, opts: { menuId?: number; table?: string; studio?: boolean } = {}): Promise<EmenuMenu> {
+export async function emenuMenu(db: Db, deps: Deps, actor?: Actor, opts: { menuId?: number; table?: string; studio?: boolean; minute?: number } = {}): Promise<EmenuMenu> {
   const now = new Date();
   const today = await businessDate(db, deps, now);
   const rules = await loadEmenuRules(db);
   const diningRules = await loadDiningRules(db);
   const diningOn = diningRules.enabled;
-  const minute = minuteOfDay(now, deps.config.timezone);
+  const minute = opts.minute ?? minuteOfDay(now, deps.config.timezone);
   // 水吧、果吧的供应时间（SM40）：此刻不在里面的那一处的菜按停售显示
   const barClosed = new Set(BAR_OUTLETS.filter((o) => diningRules.barHours[o] && !inWindow(diningRules.barHours[o]!, minute)));
   // 电子菜单第 E2 批（docs/EMENU_MENUS.md 第 6 节）：只看平板现在用的那一份菜单（E3 服务员每餐选菜单之前：排在最前、管现在这一段的）
@@ -492,9 +495,11 @@ export async function emenuMenu(db: Db, deps: Deps, actor?: Actor, opts: { menuI
     },
     categories,
     studio: await studioPublishedRef(db, 'emenu'),
+    // 每份菜单的氛围大图（2026-12-16）：欢迎页按这一项取版面里这份菜单的图
+    menuId: menuId > 0 ? menuId : null,
     tables: await emenuTables(db),
     // 第 E3 批（MU10）：平板上的「这一餐」（两段之间算下一段）；服务员选的菜单不管这一餐了，选桌页提示重新选
-    meal: (await tabletMeal(db, deps, now))?.key ?? null,
+    meal: (opts.minute === undefined ? await tabletMeal(db, deps, now) : tabletMealAt(diningRules.mealPeriods, opts.minute))?.key ?? null,
   };
 }
 

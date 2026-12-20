@@ -6,7 +6,6 @@
 //   · 已有手牌默认为普通柜，导入清单后按清单更新柜型。
 
 import { randomUUID } from 'node:crypto';
-import { readdir } from 'node:fs/promises';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/server/app';
@@ -14,10 +13,9 @@ import { hashPassword } from '../src/server/auth/password';
 import { loadConfig } from '../src/server/config';
 import { createSql, type Sql } from '../src/server/db';
 import { migrate } from '../src/server/migrate';
-import { api, login, PASSWORD, schemaBefore, skipPositionPrompt, TEST_DB } from './helpers';
+import { api, login, migrationsFrom, PASSWORD, schemaBefore, skipPositionPrompt, TEST_DB } from './helpers';
 
 const config = loadConfig({ databaseUrl: TEST_DB, env: 'test', logLevel: 'silent' });
-const MIGRATIONS = new URL('../src/server/migrations/', import.meta.url);
 
 /** 只执行到 007（S2 + Batch 2.1 的结构） */
 async function migrateThrough007(sql: Sql) {
@@ -25,7 +23,8 @@ async function migrateThrough007(sql: Sql) {
 }
 
 /** 008 及之后的全部迁移（都应在升级时依次执行） */
-const migrationsAfter007 = async () => (await readdir(MIGRATIONS)).filter((f) => f.endsWith('.sql') && f >= '008').sort();
+// 按编号数值排（四位号 1000 起，不能 .sort()）
+const migrationsAfter007 = async () => migrationsFrom('008_locker_pool.sql');
 
 async function seedStaff(sql: Sql) {
   const hash = await hashPassword(PASSWORD);

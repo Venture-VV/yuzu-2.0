@@ -4,6 +4,7 @@
 //     第 1 条 选第 1 道的菜名价格 Ctrl + C，选第 2 道的 Ctrl + V：第 2 道的宽变成第 1 道的；撤回；
 //     第 4 条「+ 添加版式」照现有的复制一份，列表里多一种、选中它；「导出版式文件」下载下来，再「上传版式文件」加进来，多出第二种；
 //   第 2 条 普通画布插入文字：字少框窄、字多框宽（宽高跟着字）。
+//   2026-12-16 自定义版式（docs/EMENU_STUDIO_1216.md 第 6 节）：「+ 添加版式」新建两道、每道两张图，列表里多一种、画布上有第 2 张图。
 // 会写工作台的草稿（用完放回内置的默认版面，不发布）。只在独立演示库。可重复执行。
 import { expect, test, type Page } from '@playwright/test';
 import { defaultStudioDoc, type StudioState } from '../src/shared/studio';
@@ -75,6 +76,8 @@ test.describe('2026-12-15 工作台：顶对齐、复制粘贴、添加版式、
       // 第 4 条：添加版式（照现有的复制一份）
       await page.getByTestId('studio-layout-add').click();
       await expect(page.getByTestId('studio-layout-add-dialog')).toBeVisible();
+      // 2026-12-16 起打开时是「新建」（自定义版式）：点「照现有的复制一份」
+      await page.getByTestId('studio-layout-copy').click();
       await page.getByTestId('studio-layout-name').fill('E2E 宽图');
       await page.getByTestId('studio-layout-add-confirm').click();
       const customs = page.locator('[data-testid^="studio-layout-custom-"]');
@@ -102,7 +105,9 @@ test.describe('2026-12-15 工作台：顶对齐、复制粘贴、添加版式、
       await page.getByTestId('studio-insert-text').click();
       const zh = page.getByTestId('studio-text-zh');
       await zh.fill('E2E短');
-      const node = (text: string) => page.locator('[data-testid="studio-canvas"] [data-studio-node]').filter({ has: page.locator('[data-studio-text]', { hasText: text }) });
+      // 只找这段文字自己：画布上有真实的菜单页时（CI 同一通道里先跑的用例留下的页），新插入的文字钉在这一页、画在页里，
+      // 外层的功能块（data-studio-block，例如整页的 menu.pages）也包着它，不能算进来
+      const node = (text: string) => page.locator('[data-testid="studio-canvas"] [data-studio-node]:not([data-studio-block])').filter({ has: page.locator('[data-studio-text]', { hasText: text }) });
       await expect(node('E2E短')).toBeVisible();
       const short = (await node('E2E短').boundingBox())!;
       await zh.fill('E2E 这是一段长一点的文字，框的宽要跟着长');
@@ -110,6 +115,21 @@ test.describe('2026-12-15 工作台：顶对齐、复制粘贴、添加版式、
       await zh.fill('E2E短');
       await expect.poll(async () => Math.abs((await node('E2E短').boundingBox())!.width - short.width)).toBeLessThan(2);
       await expect(page.getByTestId('studio-text-autosize')).toHaveValue('wh');
+
+      // 2026-12-16 自定义版式（docs/EMENU_STUDIO_1216.md 第 6 节）：新建两道、每道两张图；列表里多一种并选中，画布上有第 2 张图那一块
+      await page.getByTestId('studio-tab-templates').click();
+      await page.getByTestId('studio-layout-add').click();
+      await expect(page.getByTestId('studio-layout-new-form')).toBeVisible();
+      await page.getByTestId('studio-grid-dishes-2').click();
+      await page.getByTestId('studio-grid-photos-2').click();
+      await expect(page.getByTestId('studio-layout-name')).toHaveAttribute('placeholder', '两菜 · 一排 · 两图');
+      await page.getByTestId('studio-layout-add-confirm').click();
+      const grids = page.locator('[data-testid^="studio-layout-grid-"]');
+      await expect(grids).toHaveCount(1);
+      await expect(grids.first()).toContainText('两菜 · 一排 · 两图');
+      await expect(grids.first()).toHaveClass(/bg-pine-tint/);
+      await expect(page.getByTestId('studio-slot-item-b.detail')).toBeVisible();
+      await expect(canvas.locator('[data-studio-slot="b.detail"]').first()).toBeVisible();
     } finally {
       expect(await resetDraft(page)).toBe(true);
     }

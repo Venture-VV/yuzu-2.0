@@ -77,6 +77,34 @@
   /* 柚黄、橙色这类亮色块上的字：两套主题里都用深色 */
   --color-on-bright: #1c231f;
 
+  /* 对客按摩双 APK（包房按摩 / 休息按摩）深咖黑金主题（照汤崎 Figma 原型） */
+  --color-gm-deep: #16120f;
+  --color-gm-bg: #1b1713;
+  --color-gm-ink-dark: #1e1711;
+  --color-gm-card-lo: #201a16;
+  --color-gm-card: #241e1a;
+  --color-gm-card-hi: #2b231d;
+  --color-gm-warm: #35281f;
+  --color-gm-locked: #3a3633;
+  --color-gm-ink: #f5ede2;
+  --color-gm-ink-2: #dfd3c3;
+  --color-gm-ink-3: #c4b6a4;
+  --color-gm-muted: #9e8f7d;
+  --color-gm-locked-ink: #8e8780;
+  --color-gm-gold-pale: #f6e6c6;
+  --color-gm-gold-hi: #ecd3a2;
+  --color-gm-gold: #e5c993;
+  --color-gm-gold-mid: #d6b47b;
+  --color-gm-gold-lo: #cfa86b;
+  --color-gm-ok-bg: #11241a;
+  --color-gm-ok: #4ec991;
+  --color-gm-ok-ink: #a4e8c6;
+  --color-gm-warn: #e5a94c;
+  --color-gm-amber: #b97a4b;
+  --color-gm-slate: #6f8ca3;
+  --color-gm-danger: #c95c4c;
+  --color-gm-danger-ink: #f5c6be;
+
   --font-sans: 'Plus Jakarta Sans Variable', 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Source Han Sans SC', system-ui, sans-serif;
   --font-display: 'Instrument Serif', 'Songti SC', 'STSong', 'Noto Serif CJK SC', serif;
 
@@ -182,9 +210,19 @@
   --animate-fade: fade 0.2s ease-out both;
   --animate-slide-in: slide-in 0.34s var(--ease-out-soft) both;
   --animate-pop: pop 0.42s var(--ease-out-soft) both;
+  /* 收银台收齐了核对（CX41、SY1）：结清按钮先灰 0.6 秒，按钮底下一条从左到右走满，走满了回车才算 */
+  --animate-settle-fill: settle-fill 0.6s linear both;
   /* 房态图搜索定位时那一间闪几下（v0.7.16） */
   --animate-flash: flash 0.6s ease-in-out 4 both;
 
+  @keyframes settle-fill {
+    from {
+      transform: scaleX(0);
+    }
+    to {
+      transform: scaleX(1);
+    }
+  }
   @keyframes rise {
     from {
       opacity: 0;
@@ -304,6 +342,36 @@
   --shadow-card: 0 1px 0 rgb(0 0 0 / 0.2), 0 1px 3px rgb(0 0 0 / 0.3);
   --shadow-lift: 0 2px 4px rgb(0 0 0 / 0.25), 0 10px 24px -14px rgb(0 0 0 / 0.6);
   --shadow-pop: 0 2px 6px rgb(0 0 0 / 0.3), 0 24px 48px -20px rgb(0 0 0 / 0.7);
+}
+
+/*
+ * 候钟室电视（技师第 2 批，screenDeskWaiting.tsx 标了 data-surface="tv"）：两套主题里都用上面深色主题的这几样（候钟室暗，电视远看）。
+ * 值与上面一段相同，改深色主题时一起改。
+ */
+[data-surface='tv'] {
+  color-scheme: dark;
+  --color-paper: #131714;
+  --color-paper-2: #191e1a;
+  --color-paper-3: #212722;
+  --color-card: #1c211d;
+  --color-line: #2c332d;
+  --color-line-strong: #3d463f;
+  --color-ink: #eceee8;
+  --color-ink-2: #bcc1b9;
+  --color-ink-3: #939a91;
+  --color-ink-4: #687069;
+  --color-pine: #7cc4a0;
+  --color-pine-soft: #1f3329;
+  --color-yuzu: #f2c230;
+  --color-yuzu-deep: #e3b445;
+  --color-yuzu-soft: #3a3013;
+  --color-ember: #f08a4b;
+  --color-ember-deep: #f39a62;
+  --color-ember-soft: #3d2618;
+  --color-clay: #e88f79;
+  --color-clay-soft: #40221b;
+  --color-lake: #72c1c8;
+  --color-lake-soft: #1b3235;
 }
 
 /*
@@ -638,6 +706,25 @@
 tbody tr,
 [role='row'] {
   transition: background-color var(--dur-micro) ease;
+}
+
+/* 候钟大屏（技师第 2 批，screenDeskWaiting.tsx）：排队匀速向上滚（两份接起来，走一份的高度）、底部字幕从右往左走；
+   减少动态效果时下面那条把动画压没了，页面改成每 10 秒翻一页、字幕不走 */
+@keyframes waiting-roll {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(-50%);
+  }
+}
+@keyframes waiting-ticker {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-100%);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

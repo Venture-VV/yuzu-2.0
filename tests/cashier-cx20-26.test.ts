@@ -14,6 +14,7 @@ import type { VisitDetail } from '@shared/frontdesk';
 import type { GroupBookingDetail, GroupPackage, TeamSplit } from '@shared/group-reception';
 import type { SensitiveOpsReport } from '@shared/sensitive-ops';
 import type { TeamPreauth } from '@shared/team-preauth';
+import { refundsByOrigin } from '@shared/tag-deposit';
 import { sweepTeamOverage } from '../src/server/modules/frontdesk/team-leave';
 import { api, setup, type TestContext } from './helpers';
 
@@ -61,8 +62,30 @@ const preview = async (ids: number[]) => {
 };
 const checkoutOnly = async (ids: number[]) => {
   const p = await preview(ids);
-  return api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkouts', { clientKey: randomUUID(), visitIds: ids, expectedTotal: p.totalAmount, payments: [{ method: 'cash', amount: p.totalAmount }] });
+  const due = p.totalAmount - (p.lineDiscountAmount ?? 0);
+  // 照收银台收款区（seedPresets）：押着的押金 / 预付按同样的方式、带押金编号先抵，剩下的收现金；
+  // 抵完还多出来的、手工登记的微信、支付宝、银行卡收的，原路退回、登记参考号（DL3，页面结账前一笔一问）
+  const held = await ctx.sql<{ depositNo: string; method: string; amount: number; payTxId: number | null }[]>`
+    SELECT deposit_no, method, amount::int AS amount, pay_tx_id FROM tag_deposits WHERE visit_id IN ${ctx.sql(ids)} AND status = 'held' AND method <> 'wallet' ORDER BY id`;
+  let left = due;
+  const offsets = held.map((d) => {
+    const amount = Math.min(d.amount, left);
+    left -= amount;
+    return { d, amount };
+  });
+  return api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkouts', {
+    clientKey: randomUUID(),
+    visitIds: ids,
+    expectedTotal: p.totalAmount,
+    expectedLineDiscount: p.lineDiscountAmount,
+    payments: [
+      ...offsets.flatMap(({ d, amount }) => (amount > 0 ? [{ method: d.method, amount, ref: `押金 ${d.depositNo} 抵扣`, depositNo: d.depositNo }] : [])),
+      ...(left > 0 ? [{ method: 'cash', amount: left }] : []),
+    ],
+    ...withRefundRefs(offsets.flatMap(({ d, amount }) => (refundsByOrigin(d) && d.amount > amount ? [{ depositNo: d.depositNo, ref: `POS${d.depositNo.replace(/\D/g, '').slice(-8)}` }] : []))),
+  });
 };
+const withRefundRefs = (refs: { depositNo: string; ref: string }[]) => (refs.length ? { depositRefundRefs: refs } : {});
 const deposits = (visitId: number) =>
   ctx.sql<{ kind: string; amount: number; method: string; payerNote: string; status: string }[]>`
     SELECT kind, amount::int AS amount, method, payer_note, status FROM tag_deposits WHERE visit_id = ${visitId} ORDER BY id`;

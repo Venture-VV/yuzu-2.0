@@ -13,7 +13,7 @@ import type { DiningZonesAdmin } from '../src/shared/dining';
 import type { DishRow, DishesBoard } from '../src/shared/dishes';
 import type { EmenuAdmin, EmenuMenu } from '../src/shared/emenu';
 import type { EmenuMenuAdmin, EmenuMenuZone, MenuWork } from '../src/shared/emenu-menus';
-import type { StudioEmenuCatalog, StudioMenuList } from '../src/shared/studio';
+import { defaultStudioDoc, type StudioEmenuCatalog, type StudioMenuList } from '../src/shared/studio';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
@@ -212,6 +212,88 @@ test('几份菜单、复制、平板用哪一份', async ({ step }) => {
   });
 });
 
+test('工作台预览的条件（设计师 2026-12-17，docs/EMENU_STUDIO_1217.md）', async ({ step }) => {
+  const code = (await api<{ code: string }>(ctx.app, ctx.owner, 'POST', '/api/studio/emenu/preview-code', { doc: defaultStudioDoc('emenu') })).body.code;
+  const seen = async (query: string, who = ctx.owner) => {
+    const r = await api<EmenuMenu>(ctx.app, who, 'GET', `/api/studio/preview/${code}/menu${query}`);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    return r.body;
+  };
+  const specOf = (m: EmenuMenu, name: string) =>
+    m.categories
+      .flatMap((c) => c.pages.flatMap((p) => p.dishes))
+      .flatMap((d) => d?.specs ?? [])
+      .find((s) => s.itemId === item[name])!;
+  await step('下拉里带上各餐段与每份菜单管哪几餐', async () => {
+    const list = (await api<StudioMenuList>(ctx.app, ctx.owner, 'GET', '/api/studio/emenu/menus')).body;
+    expect(list.meals!.map((p) => [p.key, p.name, p.start, p.end])).toEqual([
+      ['breakfast', '早餐', 360, 630],
+      ['lunch', '午餐', 660, 870],
+      ['dinner', '晚餐', 1020, 1260],
+      ['supper', '夜宵', 1320, 120],
+    ]);
+    expect(list.menus.find((m) => m.name === '自助午餐')!.periods).toEqual(['lunch']);
+  });
+  await step('选哪份看哪份（停用的也行）；照这个时间：不在出餐时间的灰、写几点开卖', async () => {
+    const hall = await menuOf('大厅全天');
+    expect(hall.active).toBe(false);
+    const noon = await seen(`?menu=${hall.id}&at=12:00&dishes=live`);
+    expect(noon.menuId).toBe(hall.id);
+    expect(noon.meal).toBe('lunch');
+    expect(specOf(noon, '白粥')).toMatchObject({ state: 'closed', opensAt: 360 });
+    expect(specOf(noon, '小炒肉').state).toBe('ok');
+    const morning = await seen(`?menu=${hall.id}&at=08:00&dishes=live`);
+    expect(morning.meal).toBe('breakfast');
+    expect(specOf(morning, '白粥').state).toBe('ok');
+    expect(specOf(morning, '小炒肉')).toMatchObject({ state: 'closed', opensAt: 660 });
+  });
+  await step('全部能点：同一个时间每个规格都能点、不限量；不写 dishes 默认就是', async () => {
+    const hall = await menuOf('大厅全天');
+    for (const q of [`?menu=${hall.id}&at=08:00&dishes=all`, `?menu=${hall.id}&at=08:00`]) {
+      const all = await seen(q);
+      const specs = all.categories.flatMap((c) => c.pages.flatMap((p) => p.dishes)).flatMap((d) => d?.specs ?? []);
+      expect(specs.length).toBeGreaterThan(0);
+      expect(specs.every((s) => s.state === 'ok' && s.remaining === null && s.opensAt === undefined)).toBe(true);
+    }
+  });
+  await step('按时间自动：与选桌页同一个口径，两餐之间算下一餐', async () => {
+    const list = (await api<StudioMenuList>(ctx.app, ctx.owner, 'GET', '/api/studio/emenu/menus')).body;
+    const firstFor = (meal: string) => list.menus.find((m) => m.active && m.periods!.includes(meal as never))!.id;
+    expect((await seen('?at=12:00')).menuId).toBe(firstFor('lunch'));
+    expect((await seen('?at=08:00')).menuId).toBe(firstFor('breakfast'));
+    // 15:30 在午餐与晚餐之间：算晚餐（自助午餐只管中午，轮不到）
+    expect((await seen('?at=15:30')).menuId).toBe(firstFor('dinner'));
+    expect((await seen('?at=15:30')).menuId).toBe((await menuOf('大厅全天二')).id);
+    // 现在：不写时间也取得到
+    await seen('');
+  });
+  await step('预览页里换条件（第二步）：平板账号凭码取得到能选的菜单与餐段，与工作台弹窗里的一样', async () => {
+    const studio = (await api<StudioMenuList>(ctx.app, ctx.owner, 'GET', '/api/studio/emenu/menus')).body;
+    // 平板账号没有工作台的权限：工作台那个接口拿不到，所以凭码另给一个
+    expect((await api(ctx.app, pad, 'GET', '/api/studio/emenu/menus')).status).toBe(403);
+    const viaCode = await api<StudioMenuList>(ctx.app, pad, 'GET', `/api/studio/preview/${code}/menus`);
+    expect(viaCode.status, JSON.stringify(viaCode.body)).toBe(200);
+    expect(viaCode.body).toEqual(studio);
+    expect(viaCode.body.menus.some((m) => !m.active)).toBe(true);
+  });
+  await step('平板账号凭码也能看；码过期、菜单不是本店的、时间写错拒绝；平板的实时接口不认这些条件', async () => {
+    expect((await seen('?at=12:00', pad)).meal).toBe('lunch');
+    expect((await api(ctx.app, ctx.owner, 'GET', `/api/studio/preview/${code}/menu?menu=999999`)).status).toBe(404);
+    expect((await api(ctx.app, ctx.owner, 'GET', `/api/studio/preview/${code}/menu?at=25:00`)).status).toBe(400);
+    expect((await api(ctx.app, ctx.owner, 'GET', `/api/studio/preview/${code}/menu?dishes=some`)).status).toBe(400);
+    const live = (await api<EmenuMenu>(ctx.app, pad, 'GET', '/api/emenu/menu')).body;
+    const tried = await api<EmenuMenu>(ctx.app, pad, 'GET', `/api/emenu/menu?at=03:00&dishes=all`);
+    expect(tried.status).toBe(200);
+    expect([tried.body.menuId, tried.body.meal]).toEqual([live.menuId, live.meal]);
+    const mpCode = (await api<{ code: string }>(ctx.app, ctx.owner, 'POST', '/api/studio/mp/preview-code', { doc: defaultStudioDoc('mp') })).body.code;
+    expect((await api(ctx.app, ctx.owner, 'GET', `/api/studio/preview/${mpCode}/menu`)).status).toBe(404);
+    expect((await api(ctx.app, ctx.owner, 'GET', `/api/studio/preview/${mpCode}/menus`)).status).toBe(404);
+    await ctx.sql`UPDATE studio_preview_codes SET expires_at = now() - interval '1 minute' WHERE code = ${code}`;
+    expect((await api(ctx.app, ctx.owner, 'GET', `/api/studio/preview/${code}/menu`)).status).toBe(404);
+    expect((await api(ctx.app, pad, 'GET', `/api/studio/preview/${code}/menus`)).status).toBe(404);
+  });
+});
+
 describe('第二家店（#603 安全审查 P1：菜单按店分）', () => {
   it('别家店看不到、改不了本店的菜单与分类；还没建菜单的店，平板照旧用本店那一份（只读）', async () => {
     const entity = await api(ctx.app, ctx.owner, 'POST', '/api/admin/entities', { name: '菜单测试有限公司', taxNo: '91440300MA5XXXXXX7' });
@@ -221,6 +303,7 @@ describe('第二家店（#603 安全审查 P1：菜单按店分）', () => {
     const mine = await menuOf('自助午餐');
     const hq = await menus();
     const hqCat = (await catsOf(mine.id))[0]!;
+    const hqCode = (await api<{ code: string }>(ctx.app, ctx.owner, 'POST', '/api/studio/emenu/preview-code', { doc: defaultStudioDoc('emenu') })).body.code;
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/auth/store', { storeId: store.body.id })).status).toBe(200);
     try {
       const there = await menus();
@@ -238,6 +321,9 @@ describe('第二家店（#603 安全审查 P1：菜单按店分）', () => {
       expect((await api<StudioMenuList>(ctx.app, ctx.owner, 'GET', '/api/studio/emenu/menus')).body.menus).toEqual([]);
       expect((await api(ctx.app, ctx.owner, 'GET', `/api/studio/emenu/menu?menu=${mine.id}`)).status).toBe(404);
       expect((await api(ctx.app, ctx.owner, 'GET', `/api/studio/emenu/catalog?menu=${mine.id}`)).status).toBe(404);
+      // 工作台预览（2026-12-17）：本店的预览码在别家店取不到菜单
+      expect((await api(ctx.app, ctx.owner, 'GET', `/api/studio/preview/${hqCode}/menu`)).status).toBe(404);
+      expect((await api(ctx.app, ctx.owner, 'GET', `/api/studio/preview/${hqCode}/menus`)).status).toBe(404);
       // 平板：这家店还没建菜单，照旧用本店那一份
       expect(there.tabletMenuId).toBe(hq.tabletMenuId);
       // 这家店建了自己的菜单（同名也行）以后，平板用自己的

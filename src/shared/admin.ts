@@ -32,8 +32,8 @@ export const ADMIN_SECTIONS = {
   dashboard: {
     path: '/admin/dashboard',
     label: '数据看板',
-    // 8.0.18：ERP 的「营业数据」并进来（页签「营业数据」），带着原来的权限 erp.revenue
-    perms: ['ledger.readToday', 'report.executive', 'report.members', 'member.retention', 'report.technicians', 'marketing.cost', 'erp.revenue'],
+    // 8.0.18：ERP 的「营业数据」并进来（页签「营业数据」），带着原来的权限 erp.revenue；2026-12-19：新增「康美出单统计」（kangmeiSales.read）
+    perms: ['ledger.readToday', 'report.executive', 'report.members', 'member.retention', 'report.technicians', 'kangmeiSales.read', 'marketing.cost', 'erp.revenue'],
   },
   settings: { path: '/admin/settings', label: '规则总表', perms: ['settings.manage', 'audit.read'] },
   // 8.0.17（IA5）：原来叫「经营规则」，与「规则总表」分不清，改叫「门店基本规则」（路径不变）
@@ -79,6 +79,9 @@ export const ADMIN_SECTIONS = {
   spaces: { path: '/admin/spaces', label: '空间台账', perms: ['settings.manage', 'catalog.manage'] },
   // 对客导览（8.0.19）：原来是空间台账里的一个页签，是对客的内容（区域色块、设施图标、大屏轮播），单列出来；权限与空间台账相同
   guide: { path: '/admin/guide', label: '对客导览', perms: ['settings.manage', 'catalog.manage'] },
+  // 对客屏（技师板块第 5 批，店主 2026-12-16，docs/TECH_1216.md 第 7、8 节，JF18）：对客屏用的技师榜单口径、缺照片名单；
+  // 维护名册的看得到（补照片、开对客展示），改口径要「修改门店规则」。第 6 批的座位屏设置也放这里
+  screens: { path: '/admin/screens', label: '对客屏', perms: ['settings.manage', 'technician.manage'] },
   // 设备（RQ-001，v0.7.21，见 docs/HARDWARE.md）：设备登记、按采购清单导入、打印任务与设备事件；默认店主、店总
   devices: { path: '/admin/devices', label: '设备', perms: ['device.manage'] },
   // 对外接口（8.0.21，docs/INTEGRATIONS_V8021.md 第 1 节）：每一样的模式（只看运行环境）、门店开关、最近的对外调用
@@ -153,7 +156,7 @@ export const ADMIN_GROUPS: readonly { key: string; title: string; board: AdminBo
   { key: 'members', title: '会员与营销', board: 'crm', items: ['membership', 'coupons', 'gifts'] },
   // 店主 2026-12-14：「电子菜单」「标签与票据」从这里挪到 Design 的「品牌与设计」（地址、权限不变，docs/BOARDS.md 第 2 节）
   { key: 'business', title: '营业项目', board: 'crm', items: ['products', 'catalog', 'tags', 'technicians', 'dining', 'rooms', 'bookings'] },
-  { key: 'venue', title: '场地、设备与线上', board: 'crm', items: ['spaces', 'devices', 'mp'] },
+  { key: 'venue', title: '场地、设备与线上', board: 'crm', items: ['spaces', 'screens', 'devices', 'mp'] },
   { key: 'erpSystem', title: '主体、接口与审计', board: 'erp', items: ['stores', 'integrations', 'opening', 'audit'] },
   {
     key: 'staff',

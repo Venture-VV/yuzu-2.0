@@ -68,6 +68,8 @@ export interface SessionPostOptions {
      * 项目在选的时候已经对这间房核对过的不再核对：转钟（同一个项目换技师）、排队的钟到点派、候排补排技师
      */
     itemChecked?: boolean;
+    /** 座位屏刷手牌下的点钟（技师板块第 6 批）：钟房日志的「来源」记座位屏 */
+    via?: 'seat';
   };
   /** 按实际时间补录的纸质单：钟单直接记为已下钟，不动排位 */
   backfill?: boolean;

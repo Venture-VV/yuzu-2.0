@@ -5,7 +5,7 @@
 
 import { previewPayable } from '@shared/checkout-payable';
 import type { PrepayQuote } from '@shared/tag-deposit';
-import type { Tx } from '../../db';
+import type { Db, Tx } from '../../db';
 import type { Deps } from '../../lib/context';
 import { previewCheckout } from './checkout-preview';
 
@@ -13,9 +13,12 @@ import { previewCheckout } from './checkout-preview';
  * tx：锁牌外出不收钱时在锁住来访的那个事务里重算（不带就自己开一个只读的）。
  * also：这次一起结的另外几张手牌（收银需求 07，预付记在 visitId 这张上）：按这几张一起结账算一次「现在结要付多少」，减去这几张押着的
  * 全部押金 / 预付（Codex #306：会员折扣一张结账单只用一种、抹零与整单调整也按整单，不能每张各自算好再相加）
+ * 代付离场（店主 2026-12-16 定「算」）：已经代付离场、账记到这几张上的手牌，自动算进来——付钱的那张买单不离场、外出押的预付、
+ * F8 预付当前消费都按「自己的 + 代付离场的」收，结账时一起抵扣
  */
 export async function prepayQuote(deps: Deps, visitId: number, at = new Date(), tx?: Tx, also: readonly number[] = []): Promise<PrepayQuote> {
-  const ids = [visitId, ...new Set(also.filter((x) => x !== visitId))];
+  const left = await leftPayeesOf(tx ?? deps.sql, [visitId, ...also]);
+  const ids = [visitId, ...new Set([...also, ...left].filter((x) => x !== visitId))];
   const p = await previewCheckout(deps, ids, at, tx);
   const v = p.visits.find((x) => Number(x.visitId) === visitId) ?? p.visits[0]!;
   const held = (p.deposits ?? []).filter((d) => d.status === 'held').reduce((n, d) => n + d.amount, 0);
@@ -41,4 +44,14 @@ export async function prepayQuote(deps: Deps, visitId: number, at = new Date(), 
     currentDueCents: Math.max(0, pay.payable - held),
     nextJumpAt: v.ticket?.nextJumpAt ?? null,
   };
+}
+
+/** 已经代付离场、账记到这几张上的在店来访（付钱的那张在店才算；只读） */
+export async function leftPayeesOf(db: Db, payerIds: readonly number[]): Promise<number[]> {
+  if (payerIds.length === 0) return [];
+  const rows = await db<{ id: number }[]>`
+    SELECT f.id FROM visits f JOIN visits p ON p.id = f.pay_by_visit_id
+    WHERE f.pay_by_visit_id IN ${db([...new Set(payerIds)])} AND f.status = 'open' AND f.team_left_at IS NOT NULL AND p.status = 'open'
+    ORDER BY f.id`;
+  return rows.map((r) => Number(r.id));
 }

@@ -75,8 +75,10 @@ export interface Technician {
   suspendedReason: string | null;
   /** 花名（8.1.15）：没有为空，叫号、钟房里有花名的显示花名 */
   nickname: string;
-  /** 技师类型（8.1.15：足浴 / 按摩 / SPA……清单在技师管理里维护）；没设为空 */
+  /** 技师类型（8.1.15：足浴 / 按摩 / SPA……清单在技师管理里维护）；没设为空。这是主工种，提成照它（技师板块第 4 批） */
   kind: string;
+  /** 兼做工种（技师板块第 4 批，迁移 996，JF1）：主工种之外还会做的，可以多个、不含主工种；钟房排位里这几个工种的队里都有他 */
+  extraKinds: string[];
   /** 入职、离职日期（8.1.15，YYYY-MM-DD）；没填为 null */
   hiredOn: string | null;
   leftOn: string | null;
@@ -88,6 +90,10 @@ export interface Technician {
   star: number | null;
   /** 挂牌（1205-10，8.3.91）：未挂牌的不能上牌、排班、派钟（服务端核对）；新技师默认挂牌 */
   listed: boolean;
+  /** 对客资料（技师板块第 5 批，迁移 708）：一句话简介、擅长标签、对客展示开关（JF22，默认关） */
+  intro: string;
+  skillTags: string[];
+  customerVisible: boolean;
 }
 
 export interface TechnicianRules {
@@ -136,6 +142,50 @@ export function gradeTier(grade: PriceTier, tiers: readonly PriceTier[]): PriceT
 
 /** 未挂牌（1205-10）时说的一句；服务端拒绝上牌、排班、派钟时原样返回 */
 export const unlistedText = (t: Pick<Technician, 'techNo' | 'name'>) => `${t.techNo} 号 ${t.name} 未挂牌，不能上牌 / 排班 / 派钟；先在技师管理里设为挂牌`;
+
+/** 一位技师最多几个兼做工种（迁移 996 的 CHECK 同一个数） */
+export const MAX_EXTRA_KINDS = 8;
+
+/** 这位技师在哪几个工种的队里：主工种在前（没设主工种的是「未分工种」那一队，空字符串），再是兼做的 */
+export const kindsOfTech = (t: Pick<Technician, 'kind' | 'extraKinds'>): string[] => {
+  const main = t.kind.trim();
+  return [main, ...(t.extraKinds ?? []).filter((k) => k && k !== main)];
+};
+
+/** 排位（技师板块第 4 批，JF1）：总排位与在各工种队里排第几 */
+export interface QueueRank {
+  /** 总排位：全店一条总队里排第几 */
+  total: number;
+  /** 各工种的排位：总队里会这个工种（主或兼）的人依次数 */
+  byKind: Record<string, number>;
+}
+
+/**
+ * 按总队的先后（order：在岗的人按排位值排好）算每个人的总排位与各工种排位。
+ * 某工种的排位 = 总队里会这个工种的人依次数，所以兼做几个工种的人在几列里都有一个号；派走一次排到总队队尾，几列都到队尾
+ */
+export function rankQueue(order: readonly number[], kindsOf: (id: number) => readonly string[]): Map<number, QueueRank> {
+  const out = new Map<number, QueueRank>();
+  const seen = new Map<string, number>();
+  order.forEach((id, i) => {
+    const byKind: Record<string, number> = {};
+    for (const k of new Set(kindsOf(id))) {
+      const n = (seen.get(k) ?? 0) + 1;
+      seen.set(k, n);
+      byKind[k] = n;
+    }
+    out.set(id, { total: i + 1, byKind });
+  });
+  return out;
+}
+
+/** 手机端、看板上的一句：「足疗第 2 · 总第 5」；不分工种的店只写「第 5」 */
+export function queueRankText(kind: string, rank: QueueRank | null | undefined): string {
+  if (!rank) return '';
+  const own = rank.byKind[kind];
+  if (!kind || own === undefined) return `第 ${rank.total} 位`;
+  return `${kind}第 ${own} · 总第 ${rank.total}`;
+}
 
 /** 有没有限定能做的项目：整类、单项都没勾 = 全部需要技师的项目都能做 */
 export const skillsLimited = (t: Pick<Technician, 'skills' | 'skillItems'>) => t.skills.length > 0 || t.skillItems.length > 0;
@@ -209,7 +259,7 @@ export interface FrontdeskTechnicians {
   technicians: (Technician & {
     todayClocks: number;
     /** 今天的排位（8.1.37）：上牌状态、在钟上或派了没上、在轮钟队列里排第几（在岗才有） */
-    queue: { state: 'on' | 'rest' | 'off' | 'leave'; busy: boolean; position: number | null; booking?: TechnicianBookingHint | null };
+    queue: { state: 'on' | 'rest' | 'off' | 'leave'; busy: boolean; position: number | null; rank?: QueueRank | null; booking?: TechnicianBookingHint | null };
   })[];
 }
 

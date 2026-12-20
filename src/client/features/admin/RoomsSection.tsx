@@ -47,6 +47,7 @@ import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { useInvalidateSpaces } from '../spaces/queries';
 import { RoomCategoriesCard } from './RoomCategoriesCard';
 import { RoomPriceOverviewCard } from './RoomPriceOverviewCard';
+import { RoomPriceTableCard } from './RoomPriceTableCard';
 import { TablePricesCard } from './TablePricesCard';
 import { RoomItemMatrixCard } from './RoomItemMatrixCard';
 import { RoomArrangeRulesCard, RoomBillingRulesCard } from './RoomCenterRulesCard';
@@ -58,16 +59,26 @@ import { RoomTypeImportCard } from './RoomTypeImportCard';
  * 规则、客房、休息大厅、导入导出第一次点到才挂上（lazy）：每张卡各自取数，不点不取
  */
 const ROOM_TABS = [
-  { key: 'types', label: '房型与房价' },
+  // 店主 2026-12-16（JG1、JG2）：8 个页签收成 4 个——价格表、项目与房间、规则、渠道。客房、休息大厅、台位、导入导出并进价格表的组；
+  // 它们原来的配置结账照旧在用（门店打开「新房费计价」、5e 接上价格表以前），先不画在页签条上、地址照样认，价格表页下面「原来的配置」能点开
+  { key: 'types', label: '价格表' },
   { key: 'items', label: '项目与房间' },
   { key: 'rules', label: '规则' },
-  { key: 'hotel', label: '客房' },
-  { key: 'hall', label: '休息大厅' },
-  // 2g（FJ25、FJ49）：台位的台位号与收费，《台位与价格》导出在这里
-  { key: 'tables', label: '台位' },
   // 8.0.21 OTA 渠道：渠道、佣金、渠道房型 → 本店房型的对照
   { key: 'channels', label: '渠道' },
-  { key: 'import', label: '导入导出' },
+  { key: 'hotel', label: '客房', hidden: true },
+  { key: 'hall', label: '休息大厅', hidden: true },
+  // 2g（FJ25、FJ49）：台位的台位号与收费，《台位与价格》导出在这里
+  { key: 'tables', label: '台位', hidden: true },
+  { key: 'import', label: '导入导出', hidden: true },
+];
+
+/** 价格表页下面「原来的配置」：收进价格表以前的几页（结账照旧按它们） */
+const LEGACY_PAGES = [
+  { key: 'hotel', label: '客房', hint: '客房房型、房价与房间' },
+  { key: 'hall', label: '休息大厅', hint: '床位分区' },
+  { key: 'tables', label: '台位', hint: '台位号与台位价' },
+  { key: 'import', label: '导入导出', hint: '《房间与房价》《台位与价格》与导入记录、结果待确认' },
 ];
 
 /** 改版前的页签地址：原「房间」页签（客房的房间清单）去「客房」 */
@@ -78,9 +89,25 @@ export function RoomsSection() {
   if (tab && LEGACY_ROOM_TABS[tab]) return <Navigate to={`${ADMIN_SECTIONS.rooms.path}/${LEGACY_ROOM_TABS[tab]}`} replace />;
   return (
     <AdminPage section="rooms" wide description="所有房间、床位、台位在这里配：房型、房间、房价、开房与排房规则；楼层与区域在「空间台账」。" tabs={ROOM_TABS}>
-      <SubPane tab="types">
-        <RoomPriceOverviewCard />
-        <RoomCategoriesCard />
+      <SubPane tab="types" className="space-y-6">
+        <RoomPriceTableCard />
+        <RuleGroup title="原来的配置" hint="价格表接管以前的配置，结账照旧按这里；导入店里的价格表、门店打开「新房费计价」以后不再用" testId="room-legacy-types">
+          <nav aria-label="原来的配置" className="flex flex-wrap gap-2" data-testid="room-legacy-pages">
+            {LEGACY_PAGES.map((p) => (
+              <Link
+                key={p.key}
+                to={`${ADMIN_SECTIONS.rooms.path}/${p.key}`}
+                className="tap relative rounded-lg border border-line bg-card px-3 py-2 text-[13px] hover:border-pine"
+                data-testid={`room-legacy-${p.key}`}
+              >
+                <span className="font-semibold text-ink">{p.label}</span>
+                <span className="ml-2 text-ink-3">{p.hint}</span>
+              </Link>
+            ))}
+          </nav>
+          <RoomPriceOverviewCard />
+          <RoomCategoriesCard />
+        </RuleGroup>
       </SubPane>
       <SubPane tab="items" lazy>
         <RoomItemMatrixCard />
@@ -130,7 +157,7 @@ function RuleGroup({ title, hint, testId, children }: { title: string; hint: str
   );
 }
 
-/** 导入导出（原「空间台账 → 导入」）：《房间列表》《娱乐设备》、八列房型台账；导入的「结果待确认」在这里查回 */
+/** 导入导出（原「空间台账 → 导入」）：《房间与房价》《台位与价格》《房间列表》、八列房型台账；导入的「结果待确认」在这里查回 */
 function ImportPane() {
   const invalidate = useInvalidateSpaces();
   return (
@@ -317,7 +344,8 @@ function TypesCard() {
   const [editing, setEditing] = useState<RoomType | 'new' | null>(null);
   if (!admin.data) return <Skeleton className="h-40" />;
   const editable = can('catalog.manage');
-  const types = admin.data.types;
+  // 店主 2026-12-19：停用的房型不再显示，需要时新建
+  const types = admin.data.types.filter((t) => t.active);
   return (
     <Card className="p-5" data-testid="rooms-types">
       <SectionTitle
@@ -545,7 +573,9 @@ function RoomsCard() {
   const [editing, setEditing] = useState<Room | 'new' | null>(null);
   if (!admin.data) return <Skeleton className="h-40" />;
   const editable = can('catalog.manage');
-  const { rooms, types, spaces, spaceRequired } = admin.data;
+  const { types, spaces, spaceRequired } = admin.data;
+  // 店主 2026-12-19：停用的房间不再显示，需要时新建
+  const rooms = admin.data.rooms.filter((r) => r.active);
   const typeName = (id: number) => types.find((t) => t.id === id)?.name ?? '';
   const unlinked = rooms.filter((r) => r.active && r.spaceId === null).length;
   return (

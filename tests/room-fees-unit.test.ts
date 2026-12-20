@@ -6,7 +6,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RoomCategoriesAdmin, RoomCategory } from '../src/shared/room-center';
 import { defaultFeePlan, feeCellsOf, feePlanFits, feePlanProblem, feePlanRulesText, feePlanText, parseFeeCells, sameFeePlan, withFeeCells, type RoomFeePlan } from '../src/shared/room-fees';
-import { parseRoomTypeSheet } from '../src/shared/room-types';
 import { draftOf, feeCell, planOfDraft, priceRows, switchMode } from '../src/client/features/admin/roomFeePlanDraft';
 
 const base: RoomFeePlan = { ...defaultFeePlan('service'), mode: 'none' };
@@ -232,20 +231,5 @@ describe('房型台账的收费四列（第 2 批 2b）', () => {
     }
     expect(feeCellsOf(hourly(8800, [12, 69900]))).toEqual({ 收费方式: '按小时', 收费标准: '88/1H/2H起开', 套餐: '699/12H', 能挂开瓶费: '' });
     expect(feeCellsOf(packages([6, 99900], [12, 159900]))).toEqual({ 收费方式: '只卖套餐', 收费标准: '', 套餐: '999/6H、1599/12H', 能挂开瓶费: '是' });
-  });
-
-  it('房型台账：有「收费方式」列时「收费标准」是新写法；没有的旧文件照旧当收费参考', () => {
-    const room = '单人间：F301—F302（2间）';
-    const withFee = parseRoomTypeSheet(
-      ['房型', '总数', '收费参考', '区域', '房间备注', '收费方式', '收费标准', '套餐', '开瓶费'],
-      [{ row: 2, cells: ['双人足浴房', '2间', '旧的文字', '足浴', room, '按小时', '88/1H/2H起开', '699/12H', ''] }],
-    );
-    expect(withFee.issues).toEqual([]);
-    expect(withFee.rows[0]).toMatchObject({ feeRef: '旧的文字', fee: { mode: 'hourly', hourPrice: 8800, minHours: 2 } });
-    const old = parseRoomTypeSheet(['房型', '总数', '收费标准', '区域', '房间备注'], [{ row: 2, cells: ['双人足浴房', '2间', '88/1H/2H起开', '足浴', room] }]);
-    expect(old.issues).toEqual([]);
-    expect(old.rows[0]).toMatchObject({ feeRef: '88/1H/2H起开', fee: null });
-    const bad = parseRoomTypeSheet(['房型', '总数', '区域', '房间备注', '收费方式', '收费标准'], [{ row: 3, cells: ['棋牌房', '2间', '娱乐', room, '按小时', '68'] }]);
-    expect(bad.issues).toEqual([{ row: 3, message: '收费标准「68」看不懂，按小时写成 88/1H/2H起开（每小时 88、起开 2 小时）或 88/1H' }]);
   });
 });

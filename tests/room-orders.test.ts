@@ -9,6 +9,7 @@ import type { RoomCenterBoard } from '../src/shared/room-center';
 import type { SpaceLedger } from '../src/shared/spaces';
 import type { DiningMenu } from '../src/shared/dining';
 import { roomOrderCategoryOf, type RoomOrderHistory, type RoomOrderResult } from '../src/shared/room-orders';
+import { findGuestByRoom } from '../src/server/modules/dining-order-v8115';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, mapItems, PASSWORD, setup, type TestContext } from './helpers';
 
@@ -20,7 +21,7 @@ const item: Record<string, number> = {};
 const price: Record<string, number> = { 宫保鸡丁: 4800, 柠檬茶: 1800, 椰子水: 2200, 果盘: 3800, 西瓜汁: 2600 };
 const room: Record<string, number> = {};
 const station: Record<string, number> = {};
-/** 两人间的足浴房（几位客人同在一间）与派钟用的项目、技师 */
+/** 两人间的足浴房（几位客人同在一间）、休息大厅的床位（#691）与派钟用的项目、技师 */
 let foot = 0;
 const space: Record<string, number> = {};
 const tech: Record<string, number> = {};
@@ -86,13 +87,13 @@ beforeAll(async () => {
     room[roomNo] = rm.body.rooms.find((x: { roomNo: string }) => x.roomNo === roomNo).id;
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/rooms/${room[roomNo]}/housekeeping`, { status: 'clean' })).status).toBe(200);
   }
-  const csv = ['楼层,区域字母,编码,业态,容量(人),建议显示名,面积,编码图原始标注,备注', 'L3,F,F371,足浴,2,合成足浴三七一,,合成 F371,'].join('\r\n');
+  const csv = ['楼层,区域字母,编码,业态,容量(人),建议显示名,面积,编码图原始标注,备注', 'L3,F,F371,足浴,2,合成足浴三七一,,合成 F371,', 'L3,H,H371,休息大厅,1,合成床位三七一,,合成 H371,'].join('\r\n');
   const imp = await api(ctx.app, ctx.owner, 'POST', '/api/admin/spaces/imports', { kind: 'spaces', fileName: 'spaces.csv', csv, encoding: 'UTF-8', clientKey: randomUUID() });
   expect(imp.status, JSON.stringify(imp.body)).toBe(201);
   for (const s of ((await api(ctx.app, ctx.owner, 'GET', '/api/admin/spaces')).body as SpaceLedger).spaces) space[s.code] = s.id;
   const footRes = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '房点足疗', category: '足疗', durationMinutes: 90, technicianRequired: true, price: 19800 });
   foot = footRes.body.items.find((i: { name: string }) => i.name === '房点足疗').id;
-  for (const no of ['71', '72']) {
+  for (const no of ['71', '72', '73']) {
     const r = await api(ctx.app, ctx.owner, 'POST', '/api/admin/technicians', { techNo: no, name: `技师${no}`, gender: 'female', grade: 'professional' });
     tech[no] = r.body.technicians.find((t: { techNo: string }) => t.techNo === no).id;
   }
@@ -330,6 +331,74 @@ describe('房态点单（P07）', () => {
       expect((await order({})).status).toBe(200);
       expect(await billLines(a.visitId)).toEqual({ n: a0.n + 1, amount: a0.amount + price['柠檬茶']! });
       expect(await billLines(b.visitId)).toEqual({ n: b0.n + 1, amount: b0.amount + price['柠檬茶']! });
+    });
+    await step('休息大厅的床位（#691）：客人下了钟、登记单还开着也不算在床位上，点单不挂他、这次的单数不算他；接着在床位上休息的客人照挂', async () => {
+      const [a, b] = [await enter(), await enter()];
+      // 开房即上钟：这一步先关掉到房核对，登记完照原样改回
+      const rules = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/room-center-rules')).body as Record<string, unknown>;
+      expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/room-center-rules', { ...rules, tagCheck: false })).status).toBe(200);
+      const reg = await api(ctx.app, ctx.clerk, 'POST', `/api/room-center/rooms/${space['H371']}/register`, {
+        clientKey: randomUUID(),
+        tagCode: a.tagCode,
+        itemId: foot,
+        tier: 'standard',
+        quantity: 1,
+        callType: 'designated',
+        technicianId: tech['73'],
+        sellerNo: 'clerk',
+        note: '',
+        start: 'now',
+        expectedTotal: 19800,
+      });
+      expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/room-center-rules', rules)).status).toBe(200);
+      expect(reg.status, JSON.stringify(reg.body)).toBe(200);
+      const url = `/api/room-center/rooms/s${space['H371']}/orders`;
+      const order = (extra: Record<string, unknown> = {}) =>
+        api<RoomOrderResult & { error: { code: string } }>(ctx.app, km, 'POST', url, {
+          clientKey: randomUUID(),
+          outlet: 'water',
+          lines: [{ itemId: item['柠檬茶'], quantity: 1 }],
+          expectedTotal: price['柠檬茶'],
+          ...extra,
+        });
+      const current = async () => ((await api(ctx.app, km, 'GET', url)).body as RoomOrderHistory).current;
+      // 2026-12-19 迁移 1033：休息大厅默认关闭点单，需显式在单间打开后才测试床位客人切换归属
+      const closed = await order();
+      expect(closed.status).toBe(409);
+      expect(closed.body.error.code).toBe('ROOM_ORDER_CLOSED');
+      expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/room-categories/spaces/${space['H371']}/order-outlets`, { outlets: ['water'] })).status).toBe(200);
+      // 还在做钟：点单挂他，这次的单数算他
+      const a0 = await billLines(a.visitId);
+      const first = await order();
+      expect(first.status, JSON.stringify(first.body)).toBe(200);
+      const a1 = { n: a0.n + 1, amount: a0.amount + price['柠檬茶']! };
+      expect(await billLines(a.visitId)).toEqual(a1);
+      expect(await current()).toEqual({ count: 1, amount: price['柠檬茶'] });
+      expect(await findGuestByRoom(ctx.sql, 'H371')).toEqual({ visitId: a.visitId, tagCode: a.tagCode });
+      // 下钟：床位马上空出来（FT-12），他的登记单还开着（另登记、结账时才收尾）
+      for (const s of await ctx.sql<{ id: number }[]>`SELECT id FROM technician_sessions WHERE visit_id = ${a.visitId}`) {
+        expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/sessions/${s.id}/finish`)).status).toBe(200);
+      }
+      const [open] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM room_registrations WHERE visit_id = ${a.visitId} AND status = 'open'`;
+      expect(open!.n).toBe(1);
+      expect((await card('H371')).status).toBe('free');
+      // 不再挂他：不带客人、点名带他都按床位没人在用拒绝，他的账不动；这次的单数不算他；餐饮「只填房号」也找不到人
+      const gone = await order();
+      expect(gone.status).toBe(409);
+      expect(gone.body.error.code).toBe('ROOM_NOT_IN_USE');
+      expect((await order({ visitId: a.visitId })).body.error.code).toBe('ROOM_NOT_IN_USE');
+      expect(await billLines(a.visitId)).toEqual(a1);
+      expect(await current()).toEqual({ count: 0, amount: 0 });
+      expect(await findGuestByRoom(ctx.sql, 'H371')).toBeNull();
+      // 下一位在这张床位上休息（休息的登记，不派钟）：点单挂他，不挂前一位
+      const rest = await api(ctx.app, ctx.clerk, 'POST', `/api/room-center/rooms/${space['H371']}/rest`, { clientKey: randomUUID(), tagCode: b.tagCode });
+      expect(rest.status, JSON.stringify(rest.body)).toBe(200);
+      const b0 = await billLines(b.visitId);
+      expect((await order()).status).toBe(200);
+      expect(await billLines(b.visitId)).toEqual({ n: b0.n + 1, amount: b0.amount + price['柠檬茶']! });
+      expect(await billLines(a.visitId)).toEqual(a1);
+      expect(await current()).toEqual({ count: 1, amount: price['柠檬茶'] });
+      expect(await findGuestByRoom(ctx.sql, 'H371')).toEqual({ visitId: b.visitId, tagCode: b.tagCode });
     });
     await step('只有「在水吧下单」的账号：能下单，断网后也能查回、确认作废（Codex 审查 90a09c7）', async () => {
       const made = await api(ctx.app, ctx.owner, 'POST', '/api/staff', {

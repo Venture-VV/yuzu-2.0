@@ -1,5 +1,5 @@
-// 空间台账的新导入模版「房型台账」（店主 2026-12-07《CRM空间台账模版替换与导入需求说明》，docs/SPACES.md 第 13 节）。
-// 第一批：模版下载、解析与预览、按新模版导出。第二批：写入——
+// 房型与房间的导入写入（店主 2026-12-07 起的「房型台账」那一套，docs/SPACES.md 第 13 节）。第 4 批（店主 2026-12-15 FJ25）起
+// 八列的房型台账、《房间列表》不再收，文件只有《房间与房价》（room-price-sheet.ts 算计划，space-import.ts 认表）；写入照旧在这里——
 //   · 覆盖房型：文件里的房型一样的不动、有变化的更新（收费参考、费用备注、区域、板块、其他备注，房间的归属、几人房、容量）、没有的新建；
 //   · 以新表为准（原名「只用导入的房型」「更替所有房型」）：技师服务、开单即占用两类房型里文件没写的房型与房间都删掉（店主 2026-12-12，
 //     docs/CRM_ROOM_FLOW.md 第 46 节：从台账拿掉、不进停用列表，历史单据照旧；原来是停用，SL6），只留文件里的；
@@ -8,19 +8,13 @@
 //   · 系统里没有的房型要逐个（或全部）确认，没确认的不建、它的房间不动，不挡别的行；
 //   · 带操作编号（业务类型沿用 space_import），记一条导入记录（经办人、时间、方式、条数）。
 // 加锁：操作编号 → 空间台账的咨询锁 → 房型的咨询锁 → 要改的空间（id 升序，排他）；之后再核对占用（派钟、开单给空间一行加锁，排在这里后面）。
-// 解析在 @shared/room-types（页面与服务端共用）。
+// 房间号、几人间的读法在 @shared/room-types（页面与服务端共用）。
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
-  DEFAULT_ROOM_TYPE_MODULE,
-  ROOM_TYPE_COLUMNS,
   ROOM_TYPE_MODES,
   floorDigitOf,
-  formatRoomNote,
-  labelOfCapacity,
-  normalizeRoomTypeHeader,
-  parseRoomTypeSheet,
   type RoomTypeImportRecord,
   type RoomTypeMode,
   type RoomTypePreview,
@@ -30,18 +24,16 @@ import {
   type RoomTypeRow,
 } from '@shared/room-types';
 import { isLobbyBusinessType, looksNotLobby, roomKindOf, type RoomSource } from '@shared/room-center';
-import { defaultFeePlan, FEE_COLUMNS, feeCellsOf, feePlanProblem, feePlanText, sameFeePlan, withFeeCells, type RoomFeePlan } from '@shared/room-fees';
+import { defaultFeePlan, feePlanProblem, feePlanText, sameFeePlan, withFeeCells, type RoomFeePlan } from '@shared/room-fees';
+import { MAX_CATEGORY_GROUP } from '@shared/room-center';
 import { MAX_BUSINESS_TYPE, SPACE_BUSINESS_TYPES, TECHNICIAN_BUSINESS_TYPES } from '@shared/spaces';
 import type { Db } from '../db';
 import type { Actor, Deps } from '../lib/context';
 import { guardAny } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
-import { attachment } from '../lib/csv';
 import { conflict, unprocessable } from '../lib/errors';
 import { assertNotFenced, lockOpKey } from '../lib/fences';
 import { hashRequest } from '../lib/idempotency';
-import { buildXlsx } from '../lib/xlsx';
-import { readSheet } from '../lib/sheet-read';
 import { parse } from '../lib/validate';
 import { currentStoreId } from '../lib/store-context';
 import { setTxTimeouts } from '../lib/tx';
@@ -51,13 +43,9 @@ import { loadRoomFacts, statusOfFacts } from './room-center-core';
 import { lockCategories } from './table-types';
 import { feePlansByCategory, writeFeePlan } from './room-fee-plans';
 import { lockLedger } from './spaces';
-import { ZoneChoiceInput, type ZoneChoices } from './space-import-zones';
-import { TabChoiceInput, type TabChoices } from './space-import-tabs';
+import { ZoneChoiceInput } from './space-import-zones';
 import { loadUsageRules } from './usages';
 
-const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-const SHEET_NAME = '房间价格';
-const WIDTHS = [12, 8, 16, 22, 10, 12, 36, 20, 12, 18, 22, 10];
 /** 「以新表为准」管的两类房型（客房按入住单、大厅类按床位，不在这里删，SL6） */
 const REPLACE_SOURCES = ['service', 'party'];
 
@@ -68,7 +56,11 @@ const FileFields = {
 };
 const oneFile = (f: { csv?: string; xlsxBase64?: string }) => !!f.csv !== !!f.xlsxBase64;
 
-const PreviewInput = z.object(FileFields).refine(oneFile, { message: '请选择一个 Excel 或 CSV 文件', path: ['xlsxBase64'] });
+/** 《房间列表》每个房型放进房态页哪个页签（TZ15，第 4 批起不收）：照原样收，结果待确认的旧请求原样重提时摘要对得上 */
+const TabChoiceInput = z.object({
+  key: z.string().trim().min(1).max(60),
+  tab: z.string('页签名不正确').trim().max(MAX_CATEGORY_GROUP, `页签名最多 ${MAX_CATEGORY_GROUP} 个字`),
+});
 const ApplyInput = z
   .object({
     ...FileFields,
@@ -85,26 +77,15 @@ const ApplyInput = z
     clientKey: z.uuid('缺少有效的操作编号，请刷新页面后重试'),
     /** 页面提交时的门店（#332 room-type-import-wrong-store-on-retry）：切了店再重提的拒绝，不写进另一家店；升级前的页面不带 */
     storeId: z.number().int().positive().optional(),
-    /** 《房间列表》每组房间放哪个区域（店主 2026-12-13，TZ13）：已有的、新建、先不分；八列的房型台账不带。
-     *  同日（TZ15）起页面不再问「楼层与区域」、不带这一项（照旧收，结果待确认的旧请求原样重提照样认） */
+    /** 《房间列表》每组房间放哪个区域（店主 2026-12-13，TZ13）；同日（TZ15）起页面不再带，第 4 批起《房间列表》不收（FJ25）。
+     *  照旧收：结果待确认的旧请求原样重提，摘要对得上才查得回 */
     zones: z.array(ZoneChoiceInput).max(300).optional(),
-    /** 《房间列表》每个房型放进房态页哪个页签（大类，店主 2026-12-13，TZ15）：没带的照认出来的，认不出来的单独一个页签 */
+    /** 《房间列表》每个房型放进房态页哪个页签（大类，TZ15）：第 4 批起不收，照旧收的理由同上 */
     tabs: z.array(TabChoiceInput).max(300).optional(),
   })
   .refine(oneFile, { message: '请选择一个 Excel 或 CSV 文件', path: ['xlsxBase64'] })
   .refine((f) => f.mode !== 'replace' || !f.skipInvalid, { message: '「以新表为准」要整份文件没有问题，不能跳过有问题的行', path: ['skipInvalid'] })
   .refine((f) => f.mode !== 'replace' || f.replaceCount !== null, { message: '「以新表为准」要先二次确认', path: ['replaceCount'] });
-
-/** 表头：第一行有「房型」「房间备注」的（模版的标题行之类在前面也认）；Excel 不只看第一张 */
-const readRoomTypeSheet = (f: { csv?: string; xlsxBase64?: string }) =>
-  readSheet(f, {
-    findHeader: (cells) => {
-      const h = cells.map(normalizeRoomTypeHeader);
-      return h.includes('房型') && h.includes('房间备注');
-    },
-    headerScan: 10,
-    anySheet: true,
-  });
 
 interface Category {
   id: number;
@@ -159,21 +140,7 @@ export async function loadState(db: Db) {
 }
 export type State = Awaited<ReturnType<typeof loadState>>;
 
-/**
- * 新房间的业态（SL9）：房型名去掉「房」后是常用业态的用它（头疗房 → 头疗），否则区域是常用业态的用区域，都不是就用区域原文。
- * 店主 2026-12-15 需求 3：房型名带电竞、虫洞、娱乐这类字眼的不拿区域当休息大厅（「大厅电竞」区域写「休息大厅」以前会被当成休息床位、能安排技师），用房型名
- */
-function businessTypeFor(row: RoomTypeRow): string {
-  const known = new Set<string>([...SPACE_BUSINESS_TYPES, ...TECHNICIAN_BUSINESS_TYPES]);
-  const stem = row.name.replace(/[房间]$/, '').trim();
-  if (known.has(stem)) return stem;
-  const notLobby = looksNotLobby(row.name) && (isLobbyBusinessType(row.area) || !row.area);
-  if (notLobby) return [...(stem || row.name)].slice(0, MAX_BUSINESS_TYPE).join('');
-  if (known.has(row.area)) return row.area;
-  return [...row.area].slice(0, MAX_BUSINESS_TYPE).join('');
-}
-
-/** 新房间的业态（《房间列表》TZ7，《房间与房价》2f 也用）：这个房型已有房间的照它们，名字里含常用业态的用它（取最长的），否则名字去掉「房」 */
+/** 新房间的业态（原《房间列表》TZ7 起，《房间与房价》2f 用）：这个房型已有房间的照它们，名字里含常用业态的用它（取最长的），否则名字去掉「房」 */
 export function businessTypeOfList(row: RoomTypeRow, state: State): string {
   const cat = state.all.find((c) => c.name.toLowerCase() === row.name.toLowerCase());
   // 店主 2026-12-15 需求 3：房型名带电竞、虫洞、娱乐这类字眼的不照着休息大厅（以前导错成休息大厅的房间不再往下传）
@@ -204,15 +171,9 @@ export interface Plan {
   /** 以新表为准管的范围：在用的技师服务、开单即占用房型与归在里面的在用房间 */
   scopeTypes: Category[];
   scopeRooms: Room[];
-  /** 《房间列表》（space-import.ts，店主 2026-12-13）：有问题、没算进来的行——「跳过有问题的行」时只跳这几行 */
-  droppedLines?: Set<number>;
-  /** 《房间列表》：写房型与房间时照 keepFields（房型上的收费参考等五样不改） */
+  /** 写房型与房间时照 keepFields（房型上的收费参考等五样不改；《房间与房价》都是） */
   keepFields?: boolean;
-  /** 《房间列表》：房型与房间写好以后，同一个事务里建新区域、写楼层、区域、名称（要改的空间已经在 rooms[].changes 里、先锁好了） */
-  finish?: (tx: Db, actor: Actor, rows: Plan['rows'], ip?: string) => Promise<void>;
-  /** 《房间列表》：写了的行里客房那几间（房号 → 房间类型），导入提交以后建客房房间（TZ5） */
-  hotelOf?: (rows: Plan['rows']) => Map<string, string>;
-  /** 《房间列表》：每个房型放进房态页哪个页签（大类）、板块跟着哪一页（TZ15，space-import-tabs.ts），写房型时照它 */
+  /** 《房间与房价》写了大类的：每个房型的大类，写房型时照它 */
   groupOf?: (row: RoomTypeRow) => string;
   fieldsOf?: PlanOpts['fieldsOf'];
   /** 《房间与房价》（2f）：房型的种类（新房型照它建，已有的不一样时改）；不给的照旧按业态推、不改 */
@@ -222,14 +183,14 @@ export interface Plan {
   /** 《房间与房价》（2f）：写了的行里客房这一类的房型与房号，导入提交以后照 2e 的「移到」对上客房房型、建客房房间 */
   hotelPlace?: (rows: Plan['rows']) => { name: string; codes: string[] }[];
 }
-/** 算导入计划的：八列房型台账（plan）或《房间列表》（space-import.ts）；choices 是页面上选的区域、页签（预览时为 undefined） */
-export type RoomTypePlanner = (db: Db, f: { csv?: string; xlsxBase64?: string }, choices: { zones?: ZoneChoices; tabs?: TabChoices } | undefined) => Promise<Plan>;
+/** 算导入计划的：《房间与房价》（space-import.ts 认表，room-price-sheet.ts 算）；在锁里、操作编号查回以后调用 */
+export type RoomTypePlanner = (db: Db, f: { csv?: string; xlsxBase64?: string }) => Promise<Plan>;
 
-/** 《房间列表》来的行（店主 2026-12-13，space-import.ts）与房型台账文件的不同处；groupOf、fieldsOf 原来给价目表「房间价格」用（2026-12-13 起价目表不建房间，TZ2），这里现在没人传（《房间列表》的大类、板块在计划算好以后定，挂在 Plan 上） */
+/** 算计划时的几样做法（《房间与房价》room-price-sheet.ts 传；八列的房型台账、《房间列表》第 4 批起不收，FJ25） */
 export interface PlanOpts {
   /** 新房间放哪一层（楼层编码）；推不出为 null。默认按房号推（SL2） */
   floorOf?: (row: RoomTypeRow, code: string, state: State) => string | null;
-  /** 新房间的业态（默认 SL9） */
+  /** 新房间的业态（默认 businessTypeOfList：这个房型已有房间的、房型名里的常用业态） */
   businessTypeOf?: (row: RoomTypeRow, state: State) => string;
   /** 只管房间归哪个房型：房型上的收费参考等五样不比、不改；房间的几人房与容量只在这一组写了几人房时比、改 */
   keepFields?: boolean;
@@ -252,15 +213,10 @@ export const floorByDigit = (code: string, state: State): string | null => {
   return digit !== null && state.floors.has(`L${digit}`) ? `L${digit}` : null;
 };
 
-export async function plan(db: Db, f: { csv?: string; xlsxBase64?: string }): Promise<Plan> {
-  const sheet = readRoomTypeSheet(f);
-  return planRows(db, parseRoomTypeSheet(sheet.header, sheet.rows), sheet.sha256);
-}
-
-/** 按解析好的行算每个房型、每间房要怎么写（只读）：房型台账与《房间列表》导入共用 */
+/** 按解析好的行算每个房型、每间房要怎么写（只读）：《房间与房价》导入用 */
 export async function planRows(db: Db, parsed: { rows: RoomTypeRow[]; issues: RoomTypeIssue[] }, sha256: string, opts: PlanOpts = {}): Promise<Plan> {
   const floorOf = opts.floorOf ?? ((_row: RoomTypeRow, code: string, st: State) => floorByDigit(code, st));
-  const businessTypeOf = opts.businessTypeOf ?? businessTypeFor;
+  const businessTypeOf = opts.businessTypeOf ?? businessTypeOfList;
   const state = await loadState(db);
   const { all, categories, rooms } = state;
   const typeOf = opts.typeOf ? (r: Room) => opts.typeOf!(r, state) : state.typeOf;
@@ -311,7 +267,7 @@ export async function planRows(db: Db, parsed: { rows: RoomTypeRow[]; issues: Ro
       }),
     );
     const businessType = businessTypeOf(row, state);
-    // 收费四列（第 2 批 2b）：合到这个房型原来的收费方案上（没设过的按房间种类的初始值）；一样的不改。《房间列表》（keepFields）没有这几列
+    // 收费四列（第 2 批 2b）：合到这个房型原来的收费方案上（没设过的按房间种类的初始值）；一样的不改（keepFields 时要 withFee 才算）
     let feePlan: Plan['rows'][number]['feePlan'] = null;
     let feeText: string | null = null;
     if (row.fee && (!opts.keepFields || opts.withFee)) {
@@ -364,7 +320,10 @@ function replaceTargets(p: Plan, confirmed: (name: string) => boolean) {
   return { removeTypes, removeRooms };
 }
 
-/** 这几个空间里有人用着的（登记单、钟单、使用单、虫洞休息、排着的钟）：停用、删除之前核对（调用方已锁住这几个空间） */
+/**
+ * 这几个空间里有人用着的（登记单、钟单、使用单、虫洞休息、排着的钟、挂着的客房房间有人住）：停用、删除之前核对（调用方已锁住这几个空间）。
+ * 客房住着人看的是入住单（挂在客房房间上，不在房态的登记单里）：价格表 2026-12-18 起列出客房，停用、换行前一样要挡
+ */
 export async function busySpaceIds(db: Db, deps: Deps, ids: number[]): Promise<Set<number>> {
   if (ids.length === 0) return new Set();
   const [now] = await db<{ now: string }[]>`SELECT now() AS now`;
@@ -372,7 +331,8 @@ export async function busySpaceIds(db: Db, deps: Deps, ids: number[]): Promise<S
   const busy = new Set([...facts.values()].filter((f) => statusOfFacts(f).inUse).map((f) => Number(f.space.id)));
   for (const r of await db<{ spaceId: number }[]>`
     SELECT space_id FROM wormhole_stays WHERE status = 'open' AND space_id IN ${db(ids)}
-    UNION SELECT space_id FROM queued_clocks WHERE status = 'queued' AND space_id IN ${db(ids)}`)
+    UNION SELECT space_id FROM queued_clocks WHERE status = 'queued' AND space_id IN ${db(ids)}
+    UNION SELECT r.space_id FROM rooms r JOIN room_stays st ON st.room_id = r.id WHERE st.status = 'open' AND r.space_id IN ${db(ids)}`)
     busy.add(Number(r.spaceId));
   return busy;
 }
@@ -393,12 +353,7 @@ export async function busyRooms(db: Db, deps: Deps, rooms: Room[], state: State)
   return [...groups].map(([type, codes]) => ({ type, rooms: codes }));
 }
 
-export async function previewRoomTypes(deps: Deps, body: unknown): Promise<RoomTypePreview> {
-  const f = parse(PreviewInput, body);
-  return previewOfPlan(deps, await plan(deps.sql, f), f.fileName);
-}
-
-/** 预览（只读）：八列房型台账与《房间列表》共用 */
+/** 预览（只读）：《房间与房价》 */
 export async function previewOfPlan(deps: Deps, p: Plan, fileName: string): Promise<RoomTypePreview> {
   // 预览按「新房型都确认」算以新表为准会删掉哪些（页面上不确认的新房型另外提示）
   const { removeTypes, removeRooms } = replaceTargets(p, () => true);
@@ -449,12 +404,11 @@ export async function applyRoomTypeImport(
   deps: Deps,
   raw: unknown,
   actor: Actor,
-  ip?: string,
-  planner: RoomTypePlanner = (db, f) => plan(db, f),
+  ip: string | undefined,
+  planner: RoomTypePlanner,
 ): Promise<{
   import: RoomTypeImportRecord;
   replayed: boolean;
-  hotel: Map<string, string> | null;
   place: ReturnType<NonNullable<Plan['hotelPlace']>> | null;
   mode: RoomTypeMode;
   fileName: string;
@@ -477,17 +431,15 @@ export async function applyRoomTypeImport(
     if (seen) {
       if (seen.opType !== 'space_import' || (seen.requestHash !== requestHash && seen.requestHash !== with326Hash))
         throw conflict('IDEMPOTENCY_CONFLICT', '该操作编号已用于另一次导入，请刷新页面后重新选择文件');
-      return { id: Number(seen.refId), replayed: true, hotel: null, place: null };
+      return { id: Number(seen.refId), replayed: true, place: null };
     }
     await assertNotFenced(tx, f.clientKey, 'space_import', erpOpAbandoned);
     await lockLedger(tx);
     await lockCategories(tx);
-    const p = await planner(tx, f, { zones: f.zones, tabs: f.tabs });
-    // 跳过有问题的行（只限覆盖）：问题落在某一行的跳过那一行；不在任何一行上的（表头、空文件、行数超限）照旧整份拦。
-    // 《房间列表》一行一间：有问题的那几行解析时已经没算进来（droppedLines），跳过的就是这几行
-    const dropped = p.droppedLines ?? new Set<number>();
-    const badRows = new Set(p.issues.filter((i) => !dropped.has(i.row)).map((i) => i.row));
-    const fileIssues = p.issues.filter((i) => !dropped.has(i.row) && !p.rows.some((row) => row.row === i.row));
+    const p = await planner(tx, f);
+    // 跳过有问题的行（只限覆盖）：问题落在某一行的跳过那一行；不在任何一行上的（表头、空文件、行数超限）照旧整份拦
+    const badRows = new Set(p.issues.map((i) => i.row));
+    const fileIssues = p.issues.filter((i) => !p.rows.some((row) => row.row === i.row));
     const blocking = f.skipInvalid ? fileIssues : p.issues;
     if (blocking.length) {
       throw unprocessable(
@@ -504,7 +456,6 @@ export async function applyRoomTypeImport(
     const skipped = [
       ...valid.filter((row) => row.isNew && !confirmed(row.name)).map((row) => row.name),
       ...p.rows.filter((row) => badRows.has(row.row)).map((row) => `第 ${row.row} 行${row.name ? `「${row.name}」` : ''}（有问题，没写）`),
-      ...[...new Set(p.issues.filter((i) => dropped.has(i.row)).map((i) => i.row))].map((line) => `第 ${line} 行（有问题，没写）`),
     ];
     if (rows.length === 0) throw unprocessable('IMPORT_NOTHING_NEW', '没有要写的：新房型一个都没勾选创建，或者其余的行都有问题');
     const { removeTypes, removeRooms } = f.mode === 'replace' ? replaceTargets(p, confirmed) : { removeTypes: [], removeRooms: [] };
@@ -529,13 +480,12 @@ export async function applyRoomTypeImport(
     }
 
     const { counts } = await writeRoomTypeRows(tx, p, rows, actor, {
-      note: `房型台账导入「${f.fileName}」`,
+      note: `《房间与房价》导入「${f.fileName}」`,
       keepFields: p.keepFields,
       groupOf: p.groupOf,
       fieldsOf: p.fieldsOf,
       sourceOf: p.sourceOf,
     });
-    await p.finish?.(tx, actor, rows, ip);
     // 以新表为准：文件里没有的删掉（店主 2026-12-12，迁移 987：停用并记删除，台账、停用列表都不再列）
     for (const c of removeTypes)
       await tx`UPDATE room_categories SET active = false, deleted_at = now(), deleted_by = ${actor.id}, version = version + 1, updated_by = ${actor.id}, updated_at = now() WHERE id = ${c.id}`;
@@ -571,14 +521,14 @@ export async function applyRoomTypeImport(
       },
       ip,
     });
-    return { id: importId, replayed: false, hotel: p.hotelOf?.(rows) ?? null, place: p.hotelPlace?.(rows) ?? null };
+    return { id: importId, replayed: false, place: p.hotelPlace?.(rows) ?? null };
   });
-  return { import: await getImport(deps.sql, r.id), replayed: r.replayed, hotel: r.hotel, place: r.place ?? null, mode: f.mode, fileName: f.fileName };
+  return { import: await getImport(deps.sql, r.id), replayed: r.replayed, place: r.place ?? null, mode: f.mode, fileName: f.fileName };
 }
 
 /**
- * 写房型与房间（「覆盖房型」那一段；房型台账导入与价目表切换生效共用）。调用方已按 docs/LOCKING.md 第 5 节锁好台账、房型与要改的空间。
- * keepFields（价目表来的）：已有房型只重新启用、照 groupOf 改大类，不改收费参考等五样；已有房间改归哪个房型、重新启用，写了几人房的才改几人房与容量
+ * 写房型与房间（「覆盖房型」那一段，《房间与房价》导入用）。调用方已按 docs/LOCKING.md 第 5 节锁好台账、房型与要改的空间。
+ * keepFields（《房间与房价》都是）：已有房型只重新启用、照 groupOf 改大类，不改收费参考等五样；已有房间改归哪个房型、重新启用，写了几人房的才改几人房与容量
  */
 export async function writeRoomTypeRows(
   tx: Db,
@@ -662,34 +612,9 @@ export async function writeRoomTypeRows(
   return { counts, created, moved };
 }
 
-/** 按新模版导出：每个在用的房型一行，房间按几人房分行、连号压成区间；再导入不丢不重 */
-export async function roomTypeExport(db: Db): Promise<Buffer> {
-  const { categories, rooms, typeOf, feePlans } = await loadState(db);
-  const rows = categories.map((c) => {
-    const mine = rooms.filter((r) => r.active && typeOf(r)?.id === c.id);
-    const kinds = [...new Set(mine.map((r) => r.roomKind || labelOfCapacity(r.capacity)))];
-    const groups = kinds.map((label) => ({ label, rooms: mine.filter((r) => (r.roomKind || labelOfCapacity(r.capacity)) === label).map((r) => r.code) }));
-    const areas = [...new Set(mine.map((r) => r.businessType))];
-    const area = c.area || areas[0] || c.businessTypes[0] || '';
-    // 收费四列（第 2 批 2b）：没设收费的房型空着，导回来不动它
-    const plan = feePlans.get(Number(c.id));
-    const fee = plan ? feeCellsOf(plan) : null;
-    return [c.name, `${mine.length}间`, c.feeRef, c.feeNote, area, c.crmModule || DEFAULT_ROOM_TYPE_MODULE, formatRoomNote(groups), c.otherNote, ...FEE_COLUMNS.map((k) => fee?.[k] ?? '')];
-  });
-  return buildXlsx({ name: SHEET_NAME, columns: [...ROOM_TYPE_COLUMNS, ...FEE_COLUMNS].map((header, i) => ({ header, width: WIDTHS[i] })), rows });
-}
-
 export function registerRoomTypeRoutes(app: FastifyInstance, deps: Deps) {
   const admin = guardAny('settings.manage', 'catalog.manage');
-  const bodyLimit = 4 * 1024 * 1024;
-  // 模版下载（GET /api/admin/spaces/room-types/template）在 space-import.ts：店主 2026-12-13 起是《房间列表》（TZ3）
-  app.post('/api/admin/spaces/room-types/preview', { preHandler: admin, bodyLimit }, async (req) => previewRoomTypes(deps, req.body));
+  // 第 4 批（FJ25）起八列房型台账的预览（POST …/room-types/preview）、导出（GET …/room-types/export）去掉：导出《房间与房价》改了再导。
+  // POST /api/admin/spaces/room-types/imports 在 space-import.ts（《房间与房价》从这里写）
   app.get('/api/admin/spaces/room-types/imports', { preHandler: admin }, async () => listRoomTypeImports(deps.sql));
-  // POST /api/admin/spaces/room-types/imports 在 space-import.ts（八列房型台账与《房间列表》都从这里写，店主 2026-12-13）
-  app.get('/api/admin/spaces/room-types/export', { preHandler: admin }, async (req, reply) => {
-    const file = await roomTypeExport(deps.sql);
-    await writeAudit(deps.sql, { staffId: req.actor.id, action: 'export', targetType: 'room_types', ip: req.ip });
-    attachment(reply, '空间台账（房型）.xlsx', XLSX_TYPE);
-    return reply.send(file);
-  });
 }

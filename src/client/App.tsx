@@ -49,6 +49,7 @@ const IssueDeskPage = lazyPage(() => import('./features/frontline/IssueDeskPage'
 // 前端线第二波（docs/FRONTLINE.md 第 8 节）：钟房、房态整页换新（8.3.23 换到原地址，旧版删了）
 const ClockDeskPage = lazyPage(() => import('./features/frontline/ClockDeskPage').then((m) => m.ClockDeskPage));
 const RoomDeskPage = lazyPage(() => import('./features/frontline/RoomDeskPage').then((m) => m.RoomDeskPage));
+const RoomWaitsPage = lazyPage(() => import('./features/frontline/RoomWaitsPage').then((m) => m.RoomWaitsPage));
 const RoomArrangePage = lazyPage(() => import('./features/frontline/RoomArrangePage').then((m) => m.RoomArrangePage));
 const RoomRecordsPage = lazyPage(() => import('./features/frontline/RoomRecordsPage').then((m) => m.RoomRecordsPage));
 // 前端线第三波第 1 组：休闲娱乐、沽清整页换新，先放 /crm/new/*
@@ -70,6 +71,8 @@ const CashierRequestsPage = lazyPage(() => import('./features/frontdesk/CashierR
 const ComplaintsPrintPage = lazyPage(() => import('./features/print/ComplaintsPrintPage').then((m) => m.ComplaintsPrintPage));
 const CsReviewsPrintPage = lazyPage(() => import('./features/print/CsReviewsPrintPage').then((m) => m.CsReviewsPrintPage));
 const RoomTerminalPage = lazyPage(() => import('./features/room-terminal/RoomTerminalPage').then((m) => m.RoomTerminalPage));
+const SeatScreenPage = lazyPage(() => import('./features/seat-screen/SeatScreenPage').then((m) => m.SeatScreenPage));
+const GuestMassagePage = lazyPage(() => import('./features/guest-massage/GuestMassagePage').then((m) => m.GuestMassagePage));
 const RoomTerminalAdminPage = lazyPage(() => import('./features/room-terminal/RoomTerminalAdminPage').then((m) => m.RoomTerminalAdminPage));
 const TechnicianAdminPage = lazyPage(() => import('./features/technicians/TechnicianAdminPage').then((m) => m.TechnicianAdminPage));
 const DiningPage = lazyPage(() => import('./features/dining/DiningPage').then((m) => m.DiningPage));
@@ -502,6 +505,26 @@ const router = createBrowserRouter([
   { path: '/emenu', element: <AuthGate shell="bare" />, children: [{ index: true, element: <EmenuPage /> }] },
   // 包房技师终端（店主 2026-12-09，docs/ROOM_TERMINAL.md）：技师房里的平板整页，没有门店系统的导航
   { path: '/room-terminal', element: <AuthGate shell="bare" />, children: [{ index: true, element: <RoomTerminalPage /> }] },
+  // 座位屏（技师板块第 6 批，docs/TECH_1216.md 第 5 节）：绑在休息大厅床位上的终端，对客技师照片墙与刷手牌下单，固定浅色
+  // 后台「对客屏 → 预览座位屏」（#733）：店员登录就能看的同一个页面，只读到选项目为止
+  {
+    path: '/seat-screen',
+    element: <AuthGate shell="bare" />,
+    children: [
+      { index: true, element: <SeatScreenPage /> },
+      { path: 'preview', element: <SeatScreenPage preview /> },
+    ],
+  },
+  // 对客按摩双 APK（包房按摩 / 休息按摩，店主 2026-12-19，方式 C）：深咖黑金对客界面，员工固定权限卡解锁 + 客人刷手牌下单
+  {
+    path: '/guest-massage',
+    element: <AuthGate shell="bare" />,
+    children: [
+      { index: true, element: <Navigate to="/guest-massage/room" replace /> },
+      { path: 'room', element: <GuestMassagePage mode="room" /> },
+      { path: 'lounge', element: <GuestMassagePage mode="lounge" /> },
+    ],
+  },
   // UI 工作台的编辑器（8.1.1，docs/WORKBENCH_V811.md）：整屏的画布；后台「工作台」分区点进来
   { path: '/studio/:surface', element: <AuthGate shell="bare" />, children: [{ index: true, element: <StudioPage /> }] },
   // 手机界面（小程序、员工食堂）的预览（8.1.2）：按预览码画出当时的草稿，375 宽
@@ -660,6 +683,8 @@ const router = createBrowserRouter([
       // 前端线第二波：钟房、房态的新版（两页一起换；8.3.23 换到原地址、旧版删了，QM9、QM10）
       ...replacedRoutes('clockroom', <ClockDeskPage />),
       ...replacedRoutes('rooms', <RoomDeskPage />),
+      // 康美养生二级页面：排队等房（店主 2026-12-19，迁移 1027；不另建侧栏模块，从「康美养生」页头进入）
+      { path: 'room-center/waits', element: <RoomWaitsPage /> },
       // CRM 房态流程优化 P04 需求 12「项目安排」：几位客人一张表、一次出单（与房态中心同级，docs/CRM_ROOM_FLOW.md 第 10 节）
       { path: 'room-arrange', element: <RoomArrangePage /> },
       // 房态优化需求 9（店主 2026-12-11）：排房、下单、提醒、清扫记录的查询与导出（从房态页 jl 进来）

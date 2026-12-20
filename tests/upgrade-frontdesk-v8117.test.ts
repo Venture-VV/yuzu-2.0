@@ -4,12 +4,12 @@
 //   · 199 退菜按出品口的权限：后台岗位权限里加了「前台挂账」的补上三项退菜权限，去掉了的也去掉，没动的不动，再跑一次不变；
 //     异常多一种「超时提醒」，记级别；同一次来访每一级只能有一条；老的异常一行不改。
 
-import { readdir, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createSql, type Sql } from '../src/server/db';
 import { migrate } from '../src/server/migrate';
-import { TEST_DB } from './helpers';
+import { migrationsBefore, TEST_DB } from './helpers';
 import { resetPublicSchema } from './test-db';
 
 const MIGRATIONS = new URL('../src/server/migrations/', import.meta.url);
@@ -27,7 +27,7 @@ afterAll(async () => {
 async function schemaBefore198() {
   await resetPublicSchema(sql);
   await sql`CREATE TABLE schema_migrations (version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`;
-  for (const f of (await readdir(MIGRATIONS)).filter((x) => x.endsWith('.sql') && x < FIRST).sort()) {
+  for (const f of migrationsBefore(FIRST)) {
     await sql.unsafe(await readFile(new URL(f, MIGRATIONS), 'utf8'));
     await sql`INSERT INTO schema_migrations (version) VALUES (${f})`;
   }

@@ -140,6 +140,7 @@
     "visit_vs_bill_status",
     "open_visit_tags",
     "group_status",
+    "left_visit_settler",
     "checkout_vs_bills",
     "checkout_wallet",
     "checkout_coupons",

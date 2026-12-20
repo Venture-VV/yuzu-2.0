@@ -17,6 +17,7 @@
 
 import { z } from 'zod';
 import { SHADOWS, STUDIO_LIMITS, STUDIO_SCHEMA, walkNodes } from './core';
+import { EMENU_GRID_KEY_PATTERN } from '../emenu-grid';
 import { EMENU_LOGO_RATIO, EMENU_LOGO_RATIO_V1 } from './emenu-templates';
 
 // 不依赖 zod 的常数与小工具（格式版本、上限、投影、遍历、颜色）在 core.ts：员工食堂等只画版面的地方不用带上 zod；这里照旧都能取到
@@ -32,6 +33,11 @@ const Id = z.string().regex(/^[A-Za-z0-9_-]{1,40}$/, '节点编号只能是字�
 export const FocusSchema = z.object({ x: num(0, 100), y: num(0, 100) });
 /** 菜单页的一页：「分类编号-第几页」（从 0 起；单独改过的页 pages、嵌在一页里的图都用它） */
 export const PageKeySchema = z.string().regex(/^[0-9]{1,10}-[0-9]{1,3}$/, '页的编号不对');
+/**
+ * 跟着哪一种版式（店主 2026-12-19《工作台优化需求》第 4、5 条，docs/EMENU_STUDIO_1219.md 第 5 节）：11 种版式的名字、自定义版式的编号
+ * （grid_…）或新增版式的编号（u…）。写了的图、字只画在用这一种版式的页里（每一页同一个位置），跟着那一页左右翻
+ */
+export const LayoutPinSchema = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/, '版式的编号不对');
 
 const Base = {
   id: Id,
@@ -89,6 +95,10 @@ export const TextSchema = z.object({
   ...TextStyle,
   fill: ColorSchema.nullable().default(null),
   autoSize: z.enum(TEXT_AUTO_SIZES).optional(),
+  /** 只在菜单页的某一页（店主 2026-12-16，与图片的 page 一样，见 ImageSchema.page） */
+  page: PageKeySchema.optional(),
+  /** 只在用这一种版式的页（店主 2026-12-19，见 ImageSchema.onLayout） */
+  onLayout: LayoutPinSchema.optional(),
 });
 
 /** 点了做什么：只能是界面登记的动作（打开哪一页、拨打门店电话……），arg 按登记核对 */
@@ -122,8 +132,9 @@ export const FieldSchema = z.object({
   fill: ColorSchema.nullable().default(null),
 });
 
-export const RectSchema = z.object({ type: z.literal('rect'), ...Base, ...Box });
-export const EllipseSchema = z.object({ type: z.literal('ellipse'), ...Base, ...Box });
+/** 矩形、圆形也能只在菜单页的某一页（店主 2026-12-16：分隔线、底块跟着那一页的字走，与图片的 page 一样） */
+export const RectSchema = z.object({ type: z.literal('rect'), ...Base, ...Box, page: PageKeySchema.optional(), onLayout: LayoutPinSchema.optional() });
+export const EllipseSchema = z.object({ type: z.literal('ellipse'), ...Base, ...Box, page: PageKeySchema.optional(), onLayout: LayoutPinSchema.optional() });
 
 /** 图片：素材库里的图（素材的编号是图片内容的 SHA-256） */
 export const ImageSchema = z.object({
@@ -140,9 +151,16 @@ export const ImageSchema = z.object({
   /**
    * 嵌在菜单页的某一页里（8.4.x 图片导入，docs/STUDIO_IMAGES.md）：「分类编号-第几页」（与 pages 的编号一样）。
    * 只有平板菜单「菜单页」这一屏最外层的图片能写；写了的只画在那一页里、跟着那一页左右翻，没写的照旧每一页都有。
+   * 店主 2026-12-16 起文字、矩形、圆形也能写（PAGE_NODE_TYPES，docs/EMENU_STUDIO_1216.md 第 2 节）。
    * 退回旧版本时那边读到就忽略（每一页都画）
    */
   page: PageKeySchema.optional(),
+  /**
+   * 跟着一种版式（店主 2026-12-19《工作台优化需求》第 4、5 条「选定版式后还能新增图片、文字」，docs/EMENU_STUDIO_1219.md 第 5 节）：
+   * 「版式」里选着整种版式时加的图、字写这一项——用这一种版式的每一页都在同一个位置画它、跟着那一页翻；别的版式的页没有。
+   * 与 page 只写一个（只这一页写 page）。文字、矩形、圆形一样。退回旧版本时那边读到就忽略（每一页都画）
+   */
+  onLayout: LayoutPinSchema.optional(),
 });
 
 /** 功能块的属性：只能是简单的值，按界面登记的格式再核对 */
@@ -293,6 +311,12 @@ export const SlotOverrideSchema = z.object({
   fixedH: z.boolean().optional(),
   focus: FocusSchema.optional(),
   zoom: num(1, 4).optional(),
+  /**
+   * 段间距（店主 2026-12-19《工作台优化需求》第 2、3 条，docs/EMENU_STUDIO_1219.md 第 3、4 节）：在登记的间距上多（少）多少，
+   * 块里面的像素，两档一起（放大一档整块放大，间距跟着大）。菜名价格那一块是菜名、介绍、价格几段之间；竖排小标题是中文、英文两列之间。
+   * 没写是 0（照登记的）；退回旧版本时那边读到就忽略
+   */
+  pgap: num(-40, 200).optional(),
 });
 export type StudioSlotOverride = z.infer<typeof SlotOverrideSchema>;
 /** 卡片模板的块的编号、版式的名字 */
@@ -307,8 +331,16 @@ export const CustomLayoutId = z.string().regex(/^u[a-z0-9]{3,15}$/, '版式的�
  */
 export const CustomLayoutSchema = z.object({ name: z.string().trim().min(1).max(16), base: LayoutKey, slots: z.record(SlotKey, SlotOverrideSchema) });
 export type StudioCustomLayout = z.infer<typeof CustomLayoutSchema>;
-/** 一份版面里最多新增多少种版式 */
+/** 一份版面里最多新增多少种版式（照现有的复制、上传的，与新建的自定义版式各算各的） */
 export const STUDIO_MAX_LAYOUTS = 40;
+/** 自定义版式（2026-12-16）的编号：grid_几道_几张_排法_后缀（emenu-grid.ts） */
+export const GridLayoutKey = z.string().regex(new RegExp(EMENU_GRID_KEY_PATTERN), '自定义版式的编号不对');
+/**
+ * 自定义版式（店主 2026-12-16「在版式模块允许自定义创建版式，版式支持自定义添加菜品数量，一个菜品允许添加 1–2 张图片」，
+ * docs/EMENU_STUDIO_1216.md 第 6 节）：几道菜、每道几张图、怎么排写在编号里，各块默认在哪照编号算；这里只记设计师起的名字。
+ * 挪过、改过的样子与 11 种版式一样存在 templates[编号]；哪一页用它在后台排页时选（数据库里这一页的版式就是这个编号）
+ */
+export const GridLayoutSchema = z.object({ name: z.string().trim().min(1).max(16) });
 /**
  * 单独改过的一页（8.4.x，需求四）：编号是「分类编号-第几页」（从 0 起），记着改的时候是哪种版式——那一页后来换了版式就不再套用。
  * 只存与版式不一样的（slots 的格式与 templates 里一块的一样）。
@@ -318,6 +350,23 @@ export const PageOverrideSchema = z.object({ layout: LayoutKey, slots: z.record(
 export type StudioPageOverride = z.infer<typeof PageOverrideSchema>;
 /** 一份版面最多单独改多少页 */
 export const STUDIO_MAX_PAGES = 400;
+
+/**
+ * 每份菜单的氛围大图（店主 2026-12-16「氛围大图可以跟不同菜单在工作台里修改」，docs/EMENU_STUDIO_1216.md 第 3 节）：
+ * 起始页（欢迎页）那张大图按菜单换——菜单编号 → 素材库里的图与它的裁切（焦点、放大，与图片节点的一样）。
+ * 没写的菜单用后台「电子菜单 → 设置」里传的那张（默认），裁切照起始页「氛围大图」那一块上的。跟着版面存草稿、发布、回滚。
+ * 退回旧版本时那边读到就忽略（每份菜单都用默认那张）
+ */
+export const MenuCoverSchema = z.object({
+  asset: z.string().regex(/^[0-9a-f]{64}$/, '氛围大图要从素材库里选'),
+  focus: FocusSchema.optional(),
+  zoom: num(1, 4).optional(),
+});
+export type StudioMenuCover = z.infer<typeof MenuCoverSchema>;
+/** 菜单的编号（emenu_menus.id） */
+export const MenuIdKey = z.string().regex(/^[1-9][0-9]{0,9}$/, '菜单的编号不对');
+/** 一份版面最多给多少份菜单单独设氛围大图 */
+export const STUDIO_MAX_MENU_COVERS = 60;
 
 /** 菜的三种状态（8.1.2，变体）：售罄、当前时段不可售、已下架——菜单页上照片、文字的样子 */
 export const DISH_STATES = ['sold_out', 'closed', 'off'] as const;
@@ -351,6 +400,16 @@ export const DocSchema = z.object({
   layouts: z
     .record(CustomLayoutId, CustomLayoutSchema)
     .refine((o) => Object.keys(o).length <= STUDIO_MAX_LAYOUTS, `最多新增 ${STUDIO_MAX_LAYOUTS} 种版式`)
+    .optional(),
+  /** 自定义版式（店主 2026-12-16）：编号 → 名字；几道、几张、怎么排在编号里。只有平板菜单有 */
+  grids: z
+    .record(GridLayoutKey, GridLayoutSchema)
+    .refine((o) => Object.keys(o).length <= STUDIO_MAX_LAYOUTS, `最多新建 ${STUDIO_MAX_LAYOUTS} 种自定义版式`)
+    .optional(),
+  /** 每份菜单的氛围大图（店主 2026-12-16）：菜单编号 → 图与裁切；没写的菜单用后台设置里的那张。只有平板菜单有 */
+  menuCovers: z
+    .record(MenuIdKey, MenuCoverSchema)
+    .refine((o) => Object.keys(o).length <= STUDIO_MAX_MENU_COVERS, `最多给 ${STUDIO_MAX_MENU_COVERS} 份菜单单独设氛围大图`)
     .optional(),
   /** 组件（8.1.2）：编号 → 名字与样子；屏上的实例按编号找 */
   components: z.record(ComponentId, ComponentSchema).optional(),
@@ -444,5 +503,7 @@ export function docAssets(doc: StudioDoc): string[] {
   const out = new Set<string>();
   for (const s of Object.values(doc.screens)) walkNodes(s.nodes, (n) => n.type === 'image' && out.add(n.asset));
   for (const c of Object.values(doc.components ?? {})) walkNodes([c.node], (n) => n.type === 'image' && out.add(n.asset));
+  // 每份菜单的氛围大图（2026-12-16）
+  for (const c of Object.values(doc.menuCovers ?? {})) out.add(c.asset);
   return [...out];
 }

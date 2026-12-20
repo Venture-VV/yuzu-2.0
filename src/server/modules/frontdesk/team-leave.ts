@@ -454,27 +454,15 @@ export async function teamSplitOf(tx: Tx, deps: Deps, visitId: number, at: Date)
 
   // 这一张：明细（单项打折以后）、此刻的门票（门票打折以后）、房费，按买单方式分
   const { v, lines, masterAmount, selfAmount, selfFee } = await splitLinesOf(tx, deps, team, visitId, master, at);
-  if (v.needsTicket) blockers.push(`手牌 ${team.tagCode} 还没选票种，先补选票种`);
-
-  // 押着的押金、预付：现金类的押金（不是预付）要先当面退给客人，不跟着团结账
-  const held = await depositsOf(tx, [visitId], true);
-  const cashDeposit = held.find((d) => d.method !== 'wallet' && (d.kind ?? 'deposit') === 'deposit');
-  if (cashDeposit) blockers.push(`手牌 ${team.tagCode} 还押着押金 ${cashDeposit.depositNo}（${formatYuan(cashDeposit.amount)}），离场前先退给客人`);
+  // 离场前要先收尾的（没选票种、押着现金押金、钟单没下钟、客房、房间登记、使用单），与代付离场同一份
+  const chores = await leaveChoresOf(tx, { visitId, tagCode: team.tagCode, needsTicket: v.needsTicket }, at);
+  blockers.push(...chores.blockers);
+  // 代付离场（店主 2026-12-16）：由别人代付、或正替别人付的，团员离场前先撤销代付（团队的照团队的走，不与代付混着办）
+  blockers.push(...(await payByLinksOf(tx, visitId, team.tagCode)));
+  const held = chores.held;
   const prepaid = offsetOf(held, ['current_bill_prepay', 'group_master_prepay']);
   // CX95：之前团员结账时已抹掉的零头（记在押着的预付上）算它付过了
   const prepaidRoundOff = waivedOf(held);
-
-  // 还没收尾的：在钟的钟单、住着的客房、开着的使用单（与结账前一样，先收尾）
-  const [session] = await openSessionsOf(tx, [visitId]);
-  if (session) blockers.push(`手牌 ${team.tagCode} 还有钟单 ${session.sessionNo}（${session.techNo} 号 ${session.techName}）没下钟，先到钟房处理`);
-  const [room] = await tx<{ roomNo: string }[]>`SELECT r.room_no FROM room_stays s JOIN rooms r ON r.id = s.room_id WHERE s.visit_id = ${visitId} AND s.status = 'open' LIMIT 1`;
-  if (room) blockers.push(`手牌 ${team.tagCode} 还住着客房 ${room.roomNo}，先退房`);
-  // 房态中心还登记着的房间：房费按结账那一刻算，离场以后会接着涨（Codex 审查 0fc9eca），先在房态中心退房
-  const [reg] = await tx<{ code: string }[]>`
-    SELECT sp.code FROM room_registrations r JOIN spaces sp ON sp.id = r.space_id WHERE r.visit_id = ${visitId} AND r.status = 'open' ORDER BY r.id LIMIT 1`;
-  if (reg) blockers.push(`手牌 ${team.tagCode} 还登记在房间 ${reg.code}（房态中心），先在房态中心退房`);
-  const [usage] = await openUsagesOf(tx, [visitId], at);
-  if (usage) blockers.push(`手牌 ${team.tagCode} 还开着 ${usage.spaceName} 的使用单，先结束使用`);
 
   // 主手牌先走：全团此刻应收（在店的都算）与全团押着的现金类预付；CX23 定金按估的数（全团应收、套餐价 × 人数取大的）收
   let teamDue: number | null = null;
@@ -525,6 +513,42 @@ export async function teamSplitOf(tx: Tx, deps: Deps, visitId: number, at: Date)
     ...(master ? { noTicketTags, estimate } : {}),
     exposure,
   };
+}
+
+/**
+ * 先离场前要先收尾的（团员离场、代付离场共用，与结账前一样）：没选票种；押着的现金类押金（是押金不是预付：要当面退给客人，不跟着别人结）；
+ * 在钟的钟单、住着的客房、房态中心还登记着的房间（房费按结账那一刻算，离场以后会接着涨，Codex 审查 0fc9eca）、开着的使用单。
+ * 返回拦截与这张押着的押金、预付（调用方已锁住这张来访）
+ */
+export async function leaveChoresOf(tx: Tx, o: { visitId: number; tagCode: string; needsTicket: boolean }, at: Date) {
+  const blockers: string[] = [];
+  const { visitId, tagCode } = o;
+  if (o.needsTicket) blockers.push(`手牌 ${tagCode} 还没选票种，先补选票种`);
+  const held = await depositsOf(tx, [visitId], true);
+  const cashDeposit = held.find((d) => d.method !== 'wallet' && (d.kind ?? 'deposit') === 'deposit');
+  if (cashDeposit) blockers.push(`手牌 ${tagCode} 还押着押金 ${cashDeposit.depositNo}（${formatYuan(cashDeposit.amount)}），离场前先退给客人`);
+  const [session] = await openSessionsOf(tx, [visitId]);
+  if (session) blockers.push(`手牌 ${tagCode} 还有钟单 ${session.sessionNo}（${session.techNo} 号 ${session.techName}）没下钟，先到钟房处理`);
+  const [room] = await tx<{ roomNo: string }[]>`SELECT r.room_no FROM room_stays s JOIN rooms r ON r.id = s.room_id WHERE s.visit_id = ${visitId} AND s.status = 'open' LIMIT 1`;
+  if (room) blockers.push(`手牌 ${tagCode} 还住着客房 ${room.roomNo}，先退房`);
+  const [reg] = await tx<{ code: string }[]>`
+    SELECT sp.code FROM room_registrations r JOIN spaces sp ON sp.id = r.space_id WHERE r.visit_id = ${visitId} AND r.status = 'open' ORDER BY r.id LIMIT 1`;
+  if (reg) blockers.push(`手牌 ${tagCode} 还登记在房间 ${reg.code}（房态中心），先在房态中心退房`);
+  const [usage] = await openUsagesOf(tx, [visitId], at);
+  if (usage) blockers.push(usage.guest ? `手牌 ${tagCode} 还在 ${usage.spaceName} 按人计时，先在房态移出、把房费挂上` : `手牌 ${tagCode} 还开着 ${usage.spaceName} 的使用单，先结束使用`);
+  return { blockers, held };
+}
+
+/** 团员离场前核对代付（店主 2026-12-16 代付离场「团队不能」）：这张由别人代付、或正替在店的别人付的，先撤销代付 */
+async function payByLinksOf(tx: Tx, visitId: number, tagCode: string): Promise<string[]> {
+  const [r] = await tx<{ payerCode: string | null; payeeCode: string | null }[]>`
+    SELECT (SELECT h.code FROM visits p JOIN hand_tags h ON h.id = p.tag_id WHERE p.id = v.pay_by_visit_id AND p.status = 'open') AS payer_code,
+           (SELECT h.code FROM visits f JOIN hand_tags h ON h.id = f.tag_id WHERE f.pay_by_visit_id = v.id AND f.status = 'open' ORDER BY f.id LIMIT 1) AS payee_code
+    FROM visits v WHERE v.id = ${visitId}`;
+  const out: string[] = [];
+  if (r?.payerCode) out.push(`手牌 ${tagCode} 由 ${r.payerCode} 代付：团员离场前先在这张牌上按 F7 撤销代付`);
+  if (r?.payeeCode) out.push(`手牌 ${r.payeeCode} 由 ${tagCode} 代付：团员离场前先撤销代付，或让 ${r.payeeCode} 一起结`);
+  return out;
 }
 
 /** 一张牌的拦截写明是哪张（有的原句没写牌号） */
@@ -590,7 +614,7 @@ export async function teamLeavePlanOf(tx: Tx, deps: Deps, visitIds: readonly num
 const TAG_RELEASE_REASON = '团队成员先离场，手牌收回';
 const TAG_RELEASE_REASON_REOPENED = '反结账重结的团员结账，手牌收回';
 
-interface HeldTag {
+export interface HeldTag {
   id: number;
   storeId: number;
   code: string;
@@ -622,7 +646,10 @@ async function insertPlaceholder(tx: Tx, tag: HeldTag, staffId: number, at: Date
  * 离场时间、门票计到此刻、账单锁住（已锁着的照旧）；收回的记一条换牌记录。调用方已锁住这张手牌与来访。
  * CX97：反结账重结的（门票计到的时间已经有了）门票不动，离场时刻就记成它（来访保护函数 851 那一版只许这样写）；锁单、占位牌、换牌照此刻记
  */
-async function markLeft(tx: Tx, o: { visitId: number; tag: HeldTag; master: boolean; reopened: boolean; at: Date; actorId: number }): Promise<{ id: number; code: string } | null> {
+export async function markLeft(
+  tx: Tx,
+  o: { visitId: number; tag: HeldTag; master: boolean; reopened: boolean; at: Date; actorId: number; why?: { lock: string; release: string } },
+): Promise<{ id: number; code: string } | null> {
   const placeholder = o.master ? null : await insertPlaceholder(tx, o.tag, o.actorId, o.at);
   // 来访保护函数只在这个事务里（yuzu.team_leave = on）许写离场与门票计到的时间
   await tx`SELECT set_config('yuzu.team_leave', 'on', true)`;
@@ -630,7 +657,7 @@ async function markLeft(tx: Tx, o: { visitId: number; tag: HeldTag; master: bool
   await tx`
     UPDATE visits SET team_left_at = coalesce(ticket_end_at, ${o.at}), team_left_by = ${o.actorId}, ticket_end_at = coalesce(ticket_end_at, ${o.at}),
                       bill_locked_at = coalesce(bill_locked_at, ${o.at}), bill_locked_by = coalesce(bill_locked_by, ${o.actorId}),
-                      bill_lock_reason = CASE WHEN bill_locked_at IS NULL THEN '团队成员已离场' ELSE bill_lock_reason END,
+                      bill_lock_reason = CASE WHEN bill_locked_at IS NULL THEN ${o.why?.lock ?? '团队成员已离场'} ELSE bill_lock_reason END,
                       tag_id = ${placeholder?.id ?? o.tag.id}
     WHERE id = ${o.visitId}`;
   await tx`SELECT set_config('yuzu.team_leave', 'off', true)`;
@@ -638,7 +665,7 @@ async function markLeft(tx: Tx, o: { visitId: number; tag: HeldTag; master: bool
     // 换牌记录（同换牌）：操作记录里写「换牌 A012 → A012离」，按手牌核对来访时段（自检 ⑩、补录）也照它分段
     await tx`
       INSERT INTO visit_tag_changes (visit_id, from_tag_id, to_tag_id, reason, old_tag_locked, operator_id, created_at)
-      VALUES (${o.visitId}, ${o.tag.id}, ${placeholder.id}, ${o.reopened ? TAG_RELEASE_REASON_REOPENED : TAG_RELEASE_REASON}, false, ${o.actorId}, ${o.at})`;
+      VALUES (${o.visitId}, ${o.tag.id}, ${placeholder.id}, ${o.why?.release ?? (o.reopened ? TAG_RELEASE_REASON_REOPENED : TAG_RELEASE_REASON)}, false, ${o.actorId}, ${o.at})`;
   }
   return placeholder;
 }

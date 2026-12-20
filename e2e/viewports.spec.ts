@@ -94,6 +94,17 @@ test.describe('视口冒烟', () => {
     await expectFits(page);
   });
 
+  test('看板：康美出单统计主看板与规则配置自适应视口', async ({ page }) => {
+    await login(page, 'linlan');
+    await page.goto('/admin/dashboard/kangmei-sales');
+    await expect(page.getByTestId('kangmei-sales-board')).toBeVisible();
+    await expect(page.getByTestId('kangmei-kpi-grid')).toBeVisible();
+    await expectFits(page);
+    await page.getByTestId('kangmei-open-rules').click();
+    await expect(page.getByTestId('kangmei-rules-view')).toBeVisible();
+    await expectFits(page);
+  });
+
   test('管理后台：后台首页与规则总表（v0.6.0，手机上分区横排）', async ({ page }) => {
     await login(page, 'linlan');
     await page.goto('/admin');
@@ -112,7 +123,8 @@ test.describe('视口冒烟', () => {
     await expect(page.getByTestId('spaces-summary')).toBeVisible();
     await expect(page.getByTestId('room-categories')).toBeVisible();
     await expectFits(page);
-    await page.getByTestId('subnav-import').click();
+    // 店主 2026-12-16（JG1）：导入导出不画在页签条上，从价格表页下面「原来的配置」点开
+    await page.getByTestId('room-legacy-import').click();
     await expect(page.getByTestId('room-type-import')).toBeVisible();
     await expectFits(page);
     await page.goto('/admin/spaces');
@@ -167,6 +179,10 @@ test.describe('视口冒烟', () => {
     try {
       await page.goto('/crm/clockroom');
       await expect(page.getByTestId('clock-desk')).toBeVisible();
+      // 12-16 第 1 批起默认是「看板」页签（按工种分泳道），技师牌表格在「技师牌」页签
+      await expect(page.getByTestId('clock-board')).toBeVisible();
+      await expectFits(page);
+      await page.getByTestId('clock-tab-techs').click();
       await expect(page.getByTestId('clock-table')).toBeVisible();
       await expectFits(page);
       if (!isMobile) {
@@ -250,7 +266,8 @@ test.describe('视口冒烟', () => {
       // 店主 2026-12-15（FJ1）：客房规则在「房间 → 规则」，客房房型与房间在「房间 → 客房」
       await page.goto('/admin/rooms/rules');
       await expect(page.getByTestId('rooms-rules-card')).toBeVisible();
-      await page.getByTestId('subnav-hotel').click();
+      // 店主 2026-12-16（JG1）：客房不画在页签条上，地址照样能开
+      await page.goto('/admin/rooms/hotel');
       await expect(page.getByTestId('rooms-types')).toBeVisible();
       await expect(page.getByTestId('rooms-rooms')).toBeVisible();
       await expectFits(page);

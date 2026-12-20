@@ -76,6 +76,10 @@ export interface TimeoutTechRow {
   /** 下钟超时几次、超出计划平均几分钟（只算超时的那几次） */
   overrun: number;
   overrunAvgMinutes: number | null;
+  /** 接单超时几次（手机端派单到时限没接，技师板块第 3 批；含改派走的） */
+  acceptTimeout: number;
+  /** 起钟超时几次（手机端接单后、没开手机端的叫号后到时限没起钟；再提醒不重复算） */
+  startTimeout: number;
 }
 
 /** 超时的一张钟单（明细，最多列 200 张，按超出得多的在前） */
@@ -98,7 +102,7 @@ export interface TimeoutReport {
   /** 有超时的在前（准备超时 + 下钟超时多的在前），没超时的也列出来 */
   rows: TimeoutTechRow[];
   sessions: TimeoutSession[];
-  totals: { sessions: number; prepLate: number; overrun: number };
+  totals: { sessions: number; prepLate: number; overrun: number; acceptTimeout: number; startTimeout: number };
 }
 
 export const TIMEOUT_KIND_LABELS: Record<TimeoutSession['kind'], string> = { prep: '准备超时', overrun: '下钟超时' };

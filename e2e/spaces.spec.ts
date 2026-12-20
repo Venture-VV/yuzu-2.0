@@ -144,23 +144,26 @@ test.describe('空间台账（店主 2026-12-14 瘦身后）', () => {
       const edited = await spaceOf(page, spa);
       expect([edited.displayName, edited.capacity, edited.areaCentiM2, edited.sourceLabel, edited.zoneId]).toEqual([`E2E SPA 改 ${s}`, 3, 1250, `E2E 标注 ${s}`, zoneId]);
 
-      // 停用（树上）→ 收进「停用的空间」→ 点开改回在用
+      // 停用（树上）→ 默认隐藏不再显示「停用的空间」→ 通过 API 改回在用
       await page.getByTestId('room-tree-space-stop').click();
       await page.getByTestId('room-tree-space-stop-confirm').click();
       await expect(page.getByText(`${spa} 已停用`)).toBeVisible();
-      await page.getByTestId('spaces-inactive-toggle').click();
-      await page.getByTestId(`spaces-inactive-${spa}`).click();
-      const back = page.getByRole('dialog', { name: new RegExp(`空间 ${spa}`) });
-      await back.getByRole('radio', { name: '在用', exact: true }).click();
-      // 刚才改详情的同名提示可能还没消失。要等这次保存成功、对话框关闭，且看到新的提示。
+      await expect(page.getByTestId('spaces-inactive-toggle')).toHaveCount(0);
       expect((await spaceOf(page, spa)).active).toBe(false);
-      const saving = page.waitForResponse((res) => res.request().method() === 'PUT' && new URL(res.url()).pathname === `/api/admin/spaces/${edited.id}`);
-      await back.getByTestId('space-save').click();
-      expect((await saving).ok()).toBe(true);
-      await expect(back).toHaveCount(0);
-      await expect.poll(() => saved.evaluateAll((nodes, first) => nodes.some((node) => node !== first), firstNotice)).toBe(true);
-      await expect(saved.last()).toBeVisible();
+      const stopped = await spaceOf(page, spa);
+      await send(page, 'PUT', `/api/admin/spaces/${stopped.id}`, {
+        floorId: stopped.floorId,
+        zoneId: stopped.zoneId,
+        businessType: stopped.businessType,
+        displayName: stopped.displayName,
+        capacity: stopped.capacity,
+        areaCentiM2: stopped.areaCentiM2,
+        sourceLabel: stopped.sourceLabel,
+        active: true,
+        version: stopped.version,
+      });
       expect((await spaceOf(page, spa)).active).toBe(true);
+      expect(firstNotice).toBeTruthy();
 
       // 「客房」里新建房间：选空间，房号就是编码
       let admin = await getJson<RoomsAdmin>(page, '/api/admin/rooms');
@@ -189,14 +192,15 @@ test.describe('空间台账（店主 2026-12-14 瘦身后）', () => {
 
   test('导入：没有旧模版了；写入时结果不明（响应丢了）→ 页面上方查回、按原内容重新提交，只写一次', async ({ page }) => {
     const s = String(Date.now()).slice(-5);
-    const name = `E2E台账${s.slice(-3)}`;
+    // 房型名带「按摩」：新房间的业态照房型名推（第 4 批起房间只从《房间与房价》导，FJ25）
+    const name = `E2E按摩${s.slice(-3)}`;
     const code = `Q3${s}`;
     await login(page, 'linlan');
     try {
       await page.goto('/admin/rooms/import');
       await expect(page.getByTestId('room-type-import')).toBeVisible();
       await expect(page.getByTestId('space-import-legacy')).toHaveCount(0);
-      const csv = ['房型,总数,收费参考,费用备注,区域,CRM模块,房间备注', `${name},1间,99/H,,SPA,房态中心,"单人间：${code}（1间）"`].join('\r\n');
+      const csv = ['房型,房间号,几人间', `${name},${code},单人间`].join('\r\n');
       await page.getByTestId('room-type-file').setInputFiles({ name: `e2e-spaces-${s}.csv`, mimeType: 'text/csv', buffer: Buffer.from(`﻿${csv}`, 'utf8') });
       await page.getByTestId('room-type-preview').click();
       await page.getByTestId(`room-type-confirm-${name}`).getByText('该房型系统中不存在，是否确定创建？').click();

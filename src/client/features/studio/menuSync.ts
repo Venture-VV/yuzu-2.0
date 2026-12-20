@@ -4,7 +4,7 @@
 // 画布上按现在选的时段看得到几类几页、哪些分类还没排页、哪些菜缺图缺英文缺价格、哪些单独改过的页后台已经没有了（或换了版式）。
 
 import type { EmenuMenu } from '@shared/emenu';
-import { isPageImage, pageKeyOf, stalePageImages, unpinImage, type StudioDoc, type StudioEmenuCatalog } from '@shared/studio';
+import { isPageNode, pageKeyOf, stalePageNodes, unpinNode, type StudioDoc, type StudioEmenuCatalog } from '@shared/studio';
 
 /** 与 emenuBlocks 的 flatPages 同一个顺序（分类按排序、各分类的页按先后）；这里不引那个文件，免得把画布部件带进纯算术 */
 const flatPages = (menu: EmenuMenu | null) => (menu?.categories ?? []).flatMap((category) => category.pages.map((page, pageNo) => ({ category, page, pageNo })));
@@ -94,7 +94,7 @@ export function catalogPageNames(catalog: StudioEmenuCatalog): Map<string, strin
 
 /** 嵌在后台已经没有的页上的图（8.4.x 导入图片，docs/STUDIO_IMAGES.md）：平板上哪一页都不画 */
 export function stalePageImageIds(doc: StudioDoc, catalog: StudioEmenuCatalog): string[] {
-  return stalePageImages(doc.screens.menu?.nodes ?? [], new Set(catalogPageNames(catalog).keys())).map((n) => n.id);
+  return stalePageNodes(doc.screens.menu?.nodes ?? [], new Set(catalogPageNames(catalog).keys())).map((n) => n.id);
 }
 
 /** 这几张图改成每一页都有（del：删掉） */
@@ -102,6 +102,6 @@ export function fixPageImages(doc: StudioDoc, ids: readonly string[], del: boole
   const menu = doc.screens.menu;
   if (!menu || ids.length === 0) return doc;
   const set = new Set(ids);
-  const nodes = del ? menu.nodes.filter((n) => !set.has(n.id)) : menu.nodes.map((n) => (set.has(n.id) && isPageImage(n) ? unpinImage(n) : n));
+  const nodes = del ? menu.nodes.filter((n) => !set.has(n.id)) : menu.nodes.map((n) => (set.has(n.id) && isPageNode(n) ? unpinNode(n) : n));
   return { ...doc, screens: { ...doc.screens, menu: { ...menu, nodes } } };
 }

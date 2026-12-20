@@ -56,6 +56,7 @@ export const FRONTDESK_OPS = [
   'usage_open',
   'usage_end',
   'usage_cancel',
+  'usage_guest',
   'checkout_refund',
   'booking_create',
   'booking_change',
@@ -108,10 +109,14 @@ export const FRONTDESK_OPS = [
   // 收银台改版 ⑦（迁移 941）：撤下会员（CX66，收银台、发卡台）、设 / 撤代付（CX49，收银台）；ref_id 是那张手牌的来访
   'member_detach',
   'visit_pay_by',
+  // 代付离场（店主 2026-12-16，迁移 703，docs/CASHIER_REVAMP.md 第 20 节）：ref_id 是第一张离场的来访，在收银台处理
+  'visit_pay_by_leave',
   // 收银台改版 CX23（迁移 939）：团队负责人先离场的预授权登记、做单、撤销（ref_id 是这个团的主手牌来访），在收银台处理
   'team_preauth',
   // 收银台改版 CX37（迁移 937）：值班经理取消一张浴票的超时提醒（ref_id 是那次来访，编号也记在 visit_overtime_dismissals.client_key）
   'overtime_dismiss',
+  // 1 米以下儿童（店主 2026-12-17，迁移 1014，docs/KIDS_REGISTRATION.md）：在店里改记在这张牌上的男童、女童人数；对象是来访，在发卡台处理
+  'visit_kids',
 ] as const;
 export type FrontdeskOp = (typeof FRONTDESK_OPS)[number];
 
@@ -137,6 +142,7 @@ export const FRONTDESK_OP_PERMISSIONS: Record<FrontdeskOp, readonly Permission[]
   usage_open: ['room.operate'],
   usage_end: ['room.operate'],
   usage_cancel: ['room.operate'],
+  usage_guest: ['room.operate'],
   checkout_refund: ['frontdesk.refund'],
   booking_create: ['booking.manage'],
   booking_change: ['booking.manage'],
@@ -174,8 +180,10 @@ export const FRONTDESK_OP_PERMISSIONS: Record<FrontdeskOp, readonly Permission[]
   // 撤下会员两个台都能办（接口是「发牌、挂账」或「结账」任一项）：作废按收银台的那一项
   member_detach: ['frontdesk.checkout'],
   visit_pay_by: ['frontdesk.checkout'],
+  visit_pay_by_leave: ['frontdesk.checkout'],
   team_preauth: ['frontdesk.checkout'],
   overtime_dismiss: ['frontdesk.correct'],
+  visit_kids: ['frontdesk.operate'],
 };
 
 export const abandonedError = () => conflict('OP_ABANDONED', '这笔操作已在「结果待确认」时由员工作废，不会再生效；如仍需要，请重新填写一笔');

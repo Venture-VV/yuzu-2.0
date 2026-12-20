@@ -7,12 +7,12 @@
 import { useEffect, useState } from 'react';
 import { CircleCheck, RefreshCw, Sparkles, WifiOff } from 'lucide-react';
 import { probe, useConnection } from '../lib/connection';
-import { cn } from '../lib/utils';
+import { cn, formatTime } from '../lib/utils';
 
 const RECOVERED_SHOW_MS = 4_000;
 const COMPACT_PREFIXES = ['/emenu'];
 
-const hhmm = (at: number) => new Date(at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+const hhmm = (at: number) => formatTime(at);
 
 /** path：当前地址；openNetwork：在页面里（不重新加载）打开「网络与同步」——断网时整页重新加载会打不开 */
 export function NetworkBanner({ path, openNetwork }: { path: string; openNetwork: () => void }) {

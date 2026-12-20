@@ -47,6 +47,18 @@ export async function frontdeskChecks(db: Db): Promise<FrontdeskCheck[]> {
     LEFT JOIN (SELECT group_id, count(*) AS n FROM visits WHERE status = 'open' GROUP BY group_id) o ON o.group_id = g.id
     WHERE (g.status = 'open' AND coalesce(o.n, 0) = 0) OR (g.status = 'closed' AND coalesce(o.n, 0) > 0)`;
 
+  // ④b 先离场的手牌有人结（v8.5.47 独立验收 P1）：代付离场的被代付手牌，付钱的那张还在店；团员离场的，团的主手牌还在店
+  //    （主手牌先走的照样在店、只是也离场了）。付钱的那张、主手牌被撤销或单独结掉，先离场那几位的账就没人结了
+  const orphanLeft = await db<{ tagCode: string; visitNo: string }[]>`
+    SELECT h.code AS tag_code, v.visit_no FROM visits v JOIN hand_tags h ON h.id = v.tag_id
+    LEFT JOIN visits p ON p.id = v.pay_by_visit_id
+    LEFT JOIN visit_groups g ON g.id = v.group_id AND g.group_booking_id IS NOT NULL
+    LEFT JOIN visits m ON m.id = g.master_visit_id
+    WHERE v.status = 'open' AND v.team_left_at IS NOT NULL
+      AND ((v.pay_by_visit_id IS NOT NULL AND p.status <> 'open') OR (g.master_visit_id IS NOT NULL AND m.status <> 'open'))
+    ORDER BY h.code LIMIT 5`;
+  const [leftOpen] = await db<{ n: number }[]>`SELECT count(*)::int AS n FROM visits WHERE status = 'open' AND team_left_at IS NOT NULL`;
+
   // ⑤ 结账单：合计 = 所含账单合计 = 收款合计；每张已结账单恰好属于一张有效结账单且金额一致。
   //   餐厅第 3 批：自助桌清台结束的账单（开台种类 buffet、开台已结）不经收银，反过来不能出现在任何有效结账单里
   const checkoutDiff = await db<{ checkoutNo: string }[]>`
@@ -257,6 +269,14 @@ export async function frontdeskChecks(db: Db): Promise<FrontdeskCheck[]> {
       label: '同行组状态与在店客人一致',
       ok: groupIssues.length === 0,
       detail: groupIssues.length ? `同行组 ${groupIssues.map((g) => g.groupNo).join('、')} 状态与在店客人不符` : '未关闭的同行组都有在店客人',
+    },
+    {
+      key: 'left_visit_settler',
+      label: '先离场的手牌有人一起结',
+      ok: orphanLeft.length === 0,
+      detail: orphanLeft.length
+        ? `${orphanLeft.map((o) => `${o.tagCode}（${o.visitNo}）`).join('、')} 已经先离场，可付钱的那张（代付）或主手牌（团队）已经不在店，账没人结`
+        : `先离场还没结的 ${leftOpen!.n} 张，付钱的那张或主手牌都还在店`,
     },
     {
       key: 'checkout_vs_bills',

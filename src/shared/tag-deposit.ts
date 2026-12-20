@@ -56,6 +56,16 @@ export const TAG_DEPOSIT_REASONS = ['外出留牌', '去其他区域', '借用�
 export type TagDepositRefundKind = 'manual' | 'checkout' | 'cancel';
 export const TAG_DEPOSIT_REFUND_LABELS: Record<TagDepositRefundKind, string> = { manual: '退押金', checkout: '结账时退', cancel: '撤销来访时退' };
 
+/**
+ * DL3（店主 2026-12-16「银行卡也要原路退」「微信支付宝也一样」）：手工登记的微信、支付宝、银行卡收的押金 / 预付，
+ * 结账时多出的部分、单独退的整笔，都在 POS 机或商户后台原路退回，登记那次退款的参考号（账上本来就记成按原方式退，不进钱箱）。
+ * 扫码收款自动记的照旧自动原路退；现金当面退；储值退回原卡
+ */
+export const refundsByOrigin = (d: { method: string; byScan?: boolean | null; payTxId?: number | string | null }): boolean =>
+  (d.method === 'wechat' || d.method === 'alipay' || d.method === 'bank_card') && !d.byScan && !d.payTxId;
+/** 退款参考号的格式与收款参考号相同（`isPosRef`，4–32 位字母或数字） */
+export const DEPOSIT_REFUND_REF_REQUIRED = '手工登记的微信、支付宝、银行卡收的要原路退回：在 POS 机或商户后台退款，填退款小票上的参考号或退款单号（4–32 位字母或数字）';
+
 export interface TagDeposit {
   id: number;
   depositNo: string;
@@ -81,6 +91,8 @@ export interface TagDeposit {
   createdAt: string;
   status: 'held' | 'refunded';
   refundKind: TagDepositRefundKind | null;
+  /** DL3：手工登记的微信、支付宝、银行卡原路退回时登记的退款参考号；没有为空串，705 以前的服务端不带 */
+  refundRef?: string;
   refundedByName: string | null;
   refundedAt: string | null;
 }

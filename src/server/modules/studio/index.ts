@@ -10,12 +10,16 @@
 import { randomInt } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { MEAL_PERIOD_LABELS } from '@shared/dining-meals';
+import { minuteOfDay } from '@shared/emenu';
 import {
+  allOrderableMenu,
   changedScreens,
   checkStudioDoc,
   defaultStudioDoc,
   docAssets,
   DocSchema,
+  parseStudioClock,
   STUDIO_LIMITS,
   STUDIO_SURFACE_LABELS,
   STUDIO_SURFACES,
@@ -43,7 +47,7 @@ import { setTxTimeouts } from '../../lib/tx';
 import { parse } from '../../lib/validate';
 import { erpOpAbandoned } from '../erp-ops';
 import { emenuMenu, loadEmenuRules } from '../emenu/core';
-import { loadMenus, tabletMenuId } from '../emenu';
+import { loadMenus, previewMenuId, storeMealPeriods, tabletMenuId } from '../emenu';
 import { assetHeaders, parseStudioAsset } from './assets';
 import { registerStudioCollab } from './collab';
 import { bindStudioBlobConfig, readStudioAssetById, saveStudioAsset, studioPublishedRef } from './published';
@@ -53,6 +57,35 @@ export { studioPublishedRef };
 /** 预览码多久有效 */
 const PREVIEW_MINUTES = 30;
 const PREVIEW_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const PREVIEW_GONE = '预览码不对或已经过期（30 分钟有效）：在工作台里重新生成';
+const PreviewCodeParams = z.object({
+  code: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z2-9]{8}$/, '预览码不对'),
+});
+/** 预览页取菜单的条件（设计师 2026-12-17）：哪份菜单（不给按时间自动）、门店的几点（「HH:MM」，不给按现在）、菜怎么显示 */
+const PreviewMenuQuery = z.object({
+  menu: z.coerce.number().int().positive().optional(),
+  at: z
+    .string()
+    .optional()
+    .transform((v, c) => {
+      if (v === undefined || v === '') return null;
+      const minute = parseStudioClock(v);
+      if (minute === null) c.addIssue({ code: 'custom', message: '时间写成 07:30 这样' });
+      return minute;
+    }),
+  dishes: z.enum(['all', 'live']).default('all'),
+});
+
+/** 预览码是这家店的、平板菜单的、没过期的；不是的当不存在 */
+async function assertEmenuPreviewCode(tx: Tx, code: string): Promise<void> {
+  const [r] = await tx<{ surface: StudioSurface }[]>`
+    SELECT surface FROM studio_preview_codes WHERE code = ${code} AND store_id = ${currentStoreId()} AND expires_at > now()`;
+  if (!r || r.surface !== 'emenu') throw notFound(PREVIEW_GONE);
+}
 
 const SurfaceParam = z.object({ surface: z.enum(STUDIO_SURFACES, '没有这个界面') });
 
@@ -344,6 +377,12 @@ export function registerStudioRoutes(app: FastifyInstance, deps: Deps) {
   // 平板、维护电子菜单的人、设计师都要读已发布的版面与素材
   const reader = guardAny('studio.edit', 'emenu.view', 'emenu.manage');
   const surfaceOf = (params: unknown) => parse(SurfaceParam, params).surface;
+  // 这家店的菜单（停用的也列）、平板现在用的那一份、餐饮设置的各餐段（预览的「时间」，设计师 2026-12-17）
+  const studioMenuList = async (tx: Tx): Promise<StudioMenuList> => ({
+    menus: (await loadMenus(tx)).map((m) => ({ id: m.id, name: m.name, active: m.active, periods: m.periods })),
+    tabletMenuId: await tabletMenuId(tx, deps),
+    meals: (await storeMealPeriods(tx)).map((p) => ({ key: p.key, name: MEAL_PERIOD_LABELS[p.key], start: p.start, end: p.end })),
+  });
 
   app.get(
     '/api/studio',
@@ -453,20 +492,38 @@ export function registerStudioRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   app.get('/api/studio/preview/:code', { preHandler: reader }, async (req) => {
-    const { code } = parse(
-      z.object({
-        code: z
-          .string()
-          .trim()
-          .toUpperCase()
-          .regex(/^[A-Z2-9]{8}$/, '预览码不对'),
-      }),
-      req.params,
-    );
+    const { code } = parse(PreviewCodeParams, req.params);
     const [r] = await sql<{ surface: StudioSurface; doc: unknown; expiresAt: string }[]>`
       SELECT surface, doc, expires_at FROM studio_preview_codes WHERE code = ${code} AND expires_at > now()`;
-    if (!r) throw notFound('预览码不对或已经过期（30 分钟有效）：在工作台里重新生成');
+    if (!r) throw notFound(PREVIEW_GONE);
     return { surface: r.surface, doc: parseDoc(r.doc, r.surface), expiresAt: new Date(r.expiresAt).toISOString() };
+  });
+
+  // 预览页取菜单（设计师 2026-12-17，docs/EMENU_STUDIO_1217.md）：凭这家店没过期的平板菜单预览码，按链接上的条件画——
+  // 哪份菜单（停用的也行；不给按时间自动，口径同选桌页）、门店的几点（不给按现在）、all 全部能点 / live 照这个时间灰显。
+  // 平板的实时接口 /api/emenu/menu 不认这些条件：模拟的时间只活在 30 分钟的预览码里。只读，预览里照旧不能下单
+  app.get('/api/studio/preview/:code/menu', { preHandler: reader }, async (req) => {
+    const { code } = parse(PreviewCodeParams, req.params);
+    const q = parse(PreviewMenuQuery, req.query ?? {});
+    return readSnapshot(sql, async (tx) => {
+      await assertEmenuPreviewCode(tx, code);
+      if (q.menu !== undefined && !(await loadMenus(tx)).some((m) => m.id === q.menu)) throw notFound('菜单不存在，请在工作台重新选');
+      // 门店的钟点（门店时区，不看设备的钟）
+      const minute = q.at ?? minuteOfDay(new Date(), deps.config.timezone);
+      const menuId = q.menu ?? (await previewMenuId(tx, minute)) ?? 0;
+      const menu = await emenuMenu(tx, deps, req.actor, { menuId, minute });
+      return q.dishes === 'all' ? allOrderableMenu(menu) : menu;
+    });
+  });
+
+  // 预览页里切条件（第二步，设计师 2026-12-17）：凭同一个预览码取「菜单」「时间」能选什么，与工作台弹窗里的一样。
+  // 点餐平板的账号没有工作台的权限，扫码打开的预览也要能切，所以不用下面那个只给工作台的接口
+  app.get('/api/studio/preview/:code/menus', { preHandler: reader }, async (req): Promise<StudioMenuList> => {
+    const { code } = parse(PreviewCodeParams, req.params);
+    return readSnapshot(sql, async (tx) => {
+      await assertEmenuPreviewCode(tx, code);
+      return studioMenuList(tx);
+    });
   });
 
   // 编辑器里用真实的菜单画菜单页、顶栏（设计师看不到「打开平板点餐」的接口）：与平板读的是同一份。
@@ -480,15 +537,7 @@ export function registerStudioRoutes(app: FastifyInstance, deps: Deps) {
     });
   });
   // 画布顶上的「菜单」下拉：这家店的菜单与平板现在用的那一份（Studio 的人不一定有「维护电子菜单」，单独给一份只读的）
-  app.get(
-    '/api/studio/emenu/menus',
-    { preHandler: edit },
-    async (): Promise<StudioMenuList> =>
-      readSnapshot(sql, async (tx) => ({
-        menus: (await loadMenus(tx)).map((m) => ({ id: m.id, name: m.name, active: m.active })),
-        tabletMenuId: await tabletMenuId(tx, deps),
-      })),
-  );
+  app.get('/api/studio/emenu/menus', { preHandler: edit }, async (): Promise<StudioMenuList> => readSnapshot(sql, (tx) => studioMenuList(tx)));
 
   // 后台排了什么（8.4.x，docs/STUDIO_DEVICE.md）：每个启用的分类、各页的版式与几道菜，不分时段。只读
   app.get(

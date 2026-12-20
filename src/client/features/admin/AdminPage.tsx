@@ -57,6 +57,8 @@ const AttendanceSetupSection = lazyPage(() => import('../oa/AttendanceSetupSecti
 const OaApprovalAdminSection = lazyPage(() => import('../oa/ApprovalAdminSection').then((m) => m.ApprovalAdminSection));
 const PayrollSection = lazyPage(() => import('../oa/PayrollSection').then((m) => m.PayrollSection));
 const AnnouncementsSection = lazyPage(() => import('../oa/AnnouncementsSection').then((m) => m.AnnouncementsSection));
+// 对客屏（技师板块第 5 批，docs/TECH_1216.md 第 7 节）：技师榜单的口径
+const ScreensSection = lazyPage(() => import('./ScreensSection').then((m) => m.ScreensSection));
 const TechniciansSection = lazyPage(() => import('./TechniciansSection').then((m) => m.TechniciansSection));
 
 /** 旧地址跳到新地址，查询参数（?view=list 这类）带过去 */
@@ -100,6 +102,7 @@ export const adminRoutes: RouteObject[] = [
   { path: 'rooms/:tab?', element: <RoomsSection /> },
   { path: 'bookings', element: <BookingsSection /> },
   { path: 'spaces/:tab?', element: <SpacesSection /> },
+  { path: 'screens/:tab?', element: <ScreensSection /> },
   { path: 'devices/:tab?', element: <DevicesSection /> },
   { path: 'mp', element: <MpAdminSection /> },
   {

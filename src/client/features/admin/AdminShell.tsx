@@ -50,6 +50,7 @@ import {
   UtensilsCrossed,
   type LucideIcon,
   Store,
+  MonitorSmartphone,
 } from 'lucide-react';
 import { ADMIN_BOARDS, ADMIN_GROUPS, ADMIN_SECTION_MODULES, ADMIN_SECTIONS, adminSectionOfPath, boardOfSection, visibleAdminSections, type AdminSection } from '@shared/admin';
 import { ERP_MODULES } from '@shared/erp';
@@ -87,6 +88,7 @@ const ICONS: Record<AdminSection, LucideIcon> = {
   bookings: CalendarClock,
   spaces: Layers,
   guide: MapIcon,
+  screens: MonitorSmartphone,
   devices: Printer,
   integrations: PlugZap,
   mp: Smartphone,
@@ -242,7 +244,7 @@ export function AdminPage({
   description?: ReactNode;
   actions?: ReactNode;
   children: ReactNode;
-  wide?: boolean;
+  wide?: boolean | 'xl';
   tabs?: readonly SubTab[];
 }) {
   const sections = useAdminSections();
@@ -257,7 +259,7 @@ export function AdminPage({
     </div>
   );
   return (
-    <div className={cn('mx-auto px-4 py-5 md:px-7 md:py-6', wide ? 'max-w-[1280px]' : 'max-w-[1080px]')}>
+    <div className={cn('mx-auto px-4 py-5 md:px-7 md:py-6', wide === 'xl' ? 'max-w-[1440px]' : wide ? 'max-w-[1280px]' : 'max-w-[1080px]')}>
       {tabs ? (
         <SubTabPage tabs={tabs} base={ADMIN_SECTIONS[section].path} label={`${ADMIN_SECTIONS[section].label}的页签`} header={header}>
           {children}
@@ -298,7 +300,7 @@ export function AdminModuleGate({ section, children }: { section: AdminSection; 
  * 放在这里（后台各页本来就依赖的这一份）而不是单独一个文件：单独的文件会让首屏主包里每个页面的依赖清单都多一项。
  * 工作表名照 @shared/price-catalog 的 PRICE_SHEET_NAMES（不引那个模块，免得这几个页面都多拉一份价目表的代码）。
  */
-const PRICE_SHEET_LABELS = { room: '房间价格', massage: '按摩及助浴价格' } as const;
+const PRICE_SHEET_LABELS = { massage: '按摩及助浴价格' } as const;
 
 export function PriceSheetLink({ sheet, className }: { sheet: keyof typeof PRICE_SHEET_LABELS; className?: string }) {
   return (

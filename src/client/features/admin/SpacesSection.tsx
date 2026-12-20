@@ -6,6 +6,8 @@
 
 import { useMemo, useState } from 'react';
 import { Plus, Search } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import type { RoomPriceTableView } from '@shared/room-groups';
 import {
   FLOOR_CODE_RE,
   MAX_BUSINESS_TYPE,
@@ -31,35 +33,36 @@ import { Badge, Button, Card, Field, Input, Notice, SectionTitle, Segmented, Sel
 import { useInvalidateSpaces, useSpaceLedger } from '../spaces/queries';
 import { AdminPage } from './AdminShell';
 import { FloorplanCard } from './FloorplanCard';
+import { SpaceLedgerImportCard } from './SpaceLedgerImportCard';
 import { LocationsCard, useInvalidateLocations } from './LocationsCard';
 import { useActiveSubTab } from '../../components/SubNav';
 import { Navigate, useParams } from 'react-router';
 import { ADMIN_SECTIONS } from '@shared/admin';
 
-type Tab = 'zones' | 'plans' | 'locations';
-
 /**
- * 二级页签（8.0.17）：写进地址（/admin/spaces/plans）。店主 2026-12-15（FJ1）只留三个：楼层与区域（必须）、底图、实时位置。
- * 搬走的页签跳到「房间」里的新位置；不认识的（2026-12-11 删掉的「空间」页签等）回到第一个页签
+ * 二级页签（8.0.17）：写进地址（/admin/spaces/plans）。
+ * 2026-12-19 新增统一「导入」页签（房间列表、休闲娱乐、休息大厅床位，不涉及价格）。
  */
 const SPACE_TABS = [
   { key: 'zones', label: '楼层与区域' },
   { key: 'plans', label: '底图' },
   { key: 'locations', label: '实时位置' },
-];
+  { key: 'import', label: '导入' },
+] as const;
+
+type Tab = (typeof SPACE_TABS)[number]['key'];
 
 /** 搬到后台「房间」的页签：旧地址跳到新位置 */
 const MOVED_SPACE_TABS: Record<string, string> = {
   'room-categories': ADMIN_SECTIONS.rooms.path,
   'room-rules': `${ADMIN_SECTIONS.rooms.path}/rules`,
-  import: `${ADMIN_SECTIONS.rooms.path}/import`,
 };
 
 export function SpacesSection() {
   const { tab } = useParams();
   if (tab && MOVED_SPACE_TABS[tab]) return <Navigate to={MOVED_SPACE_TABS[tab]} replace />;
   return (
-    <AdminPage section="spaces" wide tabs={SPACE_TABS} description="店里的楼层、区域、底图与实时位置；房型、房间、房价在「房间」。">
+    <AdminPage section="spaces" wide tabs={SPACE_TABS} description="店里的楼层、区域、底图、实时位置与基础信息导入；房型与房价在「房间」。">
       <SpacesBody />
     </AdminPage>
   );
@@ -71,9 +74,18 @@ function SpacesBody() {
   const invalidateLocations = useInvalidateLocations();
   return (
     <div className="space-y-4">
-      {/* 模拟刷卡的「结果待确认」：关掉对话框、刷新后在这里查回、按原内容重新提交或作废（导入的在「房间 → 导入导出」） */}
       <ErpPendingPanel types={['location_report']} className="space-y-2" onFound={() => invalidateLocations()} />
-      {tab === 'locations' ? <LocationsCard /> : tab === 'plans' ? <FloorplanCard /> : !ledger.data ? <Skeleton className="h-64" /> : <FloorsZonesCard ledger={ledger.data} />}
+      {tab === 'import' ? (
+        <SpaceLedgerImportCard />
+      ) : tab === 'locations' ? (
+        <LocationsCard />
+      ) : tab === 'plans' ? (
+        <FloorplanCard />
+      ) : !ledger.data ? (
+        <Skeleton className="h-64" />
+      ) : (
+        <FloorsZonesCard ledger={ledger.data} />
+      )}
     </div>
   );
 }
@@ -119,6 +131,9 @@ export function SpaceDialog({ target, ledger, onClose }: { target: Space | 'new'
     setBaseVersion(target && target !== 'new' ? target.version : 0);
     setError(null);
   }
+  // 业态跟着房间类型走（JG16）：这一间归的房型在价格表的组里、组头设了业态的，这里不能改
+  const table = useQuery({ queryKey: ['admin', 'room-price-table'], queryFn: () => api.get<RoomPriceTableView>('/api/admin/room-price-table'), enabled: target !== null && target !== 'new' });
+  const groupOfSpace = target && target !== 'new' ? (table.data?.groups.find((g) => g.businessType && g.rows.some((r) => r.rooms.some((x) => x.spaceId === target.id))) ?? null) : null;
   // 挂着客房房间的提示看最新的台账
   const current = target && target !== 'new' ? (ledger.spaces.find((s) => s.id === target.id) ?? target) : null;
   if (!target || !draft) return null;
@@ -188,6 +203,8 @@ export function SpaceDialog({ target, ledger, onClose }: { target: Space | 'new'
       }
     >
       <div className="space-y-4">
+        {/* 店主 2026-12-16 JG16：房间只在价格表建（改房号），这里新建的空间不归房型 */}
+        {isNew && <Notice tone="info" title="房间（按摩房、包房、客房、台位……）在「房间 → 价格表」里改房号建；这里只建不归房型的空间（大厅、通道、库房……）" />}
         <div className="grid gap-4 sm:grid-cols-3">
           {isNew && (
             <Field label="编码" htmlFor="space-code" hint="大写字母开头，如 S301">
@@ -230,8 +247,16 @@ export function SpaceDialog({ target, ledger, onClose }: { target: Space | 'new'
           <Field label="显示名" htmlFor="space-name" hint="空着就用房号">
             <Input id="space-name" value={draft.displayName} maxLength={MAX_DISPLAY_NAME} onChange={(e) => set({ displayName: e.target.value })} data-testid="space-name" />
           </Field>
-          <Field label="业态" htmlFor="space-type" hint={`最多 ${MAX_BUSINESS_TYPE} 个字，可以写新的`}>
-            <Input id="space-type" value={draft.businessType} maxLength={MAX_BUSINESS_TYPE} list="space-types" onChange={(e) => set({ businessType: e.target.value })} data-testid="space-type" />
+          <Field label="业态" htmlFor="space-type" hint={groupOfSpace ? `跟房间类型「${groupOfSpace.name}」走，在价格表的组头改` : `最多 ${MAX_BUSINESS_TYPE} 个字，可以写新的`}>
+            <Input
+              id="space-type"
+              value={draft.businessType}
+              maxLength={MAX_BUSINESS_TYPE}
+              list="space-types"
+              disabled={!!groupOfSpace}
+              onChange={(e) => set({ businessType: e.target.value })}
+              data-testid="space-type"
+            />
             <datalist id="space-types">
               {ledger.businessTypes.map((t) => (
                 <option key={t} value={t} />

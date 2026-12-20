@@ -16,7 +16,7 @@ import { z } from 'zod';
 import { MEAL_PERIOD_KEYS } from '@shared/dining-meals';
 import { dishEnglishGaps, longNameIssues } from '@shared/dish-media-sheet';
 import { DISH_SHEET_ROOMS } from '@shared/dish-sheet';
-import { EMENU_LAYOUT_INFO, EMENU_MAX_PAGES, type EmenuLayout } from '@shared/emenu';
+import { emenuLayoutInfo, EMENU_MAX_PAGES, type EmenuLayout } from '@shared/emenu';
 import {
   EMENU_MENU_MAX_NAME,
   EMENU_MENU_MAX_NAME_EN,
@@ -312,7 +312,7 @@ async function appendPages(tx: Tx, categoryId: number, pages: ReturnType<typeof 
     const sortNo = next!.n + i;
     if (sortNo >= EMENU_MAX_PAGES) throw unprocessable('PAGE_LIMIT', `分类「${categoryName}」的页数超过 ${EMENU_MAX_PAGES} 页了，请先整理这个分类`);
     const [row] = await tx<{ id: number }[]>`
-      INSERT INTO emenu_pages (category_id, sort_no, layout, title) VALUES (${categoryId}, ${sortNo}, ${p.layout}, ${EMENU_LAYOUT_INFO[p.layout].titled && categoryName.length <= 8 ? categoryName : ''}) RETURNING id`;
+      INSERT INTO emenu_pages (category_id, sort_no, layout, title) VALUES (${categoryId}, ${sortNo}, ${p.layout}, ${emenuLayoutInfo(p.layout).titled && categoryName.length <= 8 ? categoryName : ''}) RETURNING id`;
     for (const [slot, dishId] of p.dishIds.entries()) if (dishId !== null) await tx`INSERT INTO emenu_page_dishes (page_id, slot_no, dish_id) VALUES (${row!.id}, ${slot}, ${dishId})`;
   }
   await tx`UPDATE emenu_categories SET version = version + 1, updated_by = ${staffId}, updated_at = now() WHERE id = ${categoryId}`;

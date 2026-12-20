@@ -69,6 +69,8 @@ export interface LeaveDone {
   masterTagCode: string | null;
   /** 转给主手牌的合计 */
   masterAmount: number;
+  /** 代付离场（店主 2026-12-16，cashierDeskPayByLeave.tsx）：masterTagCode 是付钱的那张，masterAmount 是记到它上面的 */
+  payBy?: true;
 }
 
 /** CX24：负责人已先走、挂主超过定金 + 预授权时的一句（没超为空） */

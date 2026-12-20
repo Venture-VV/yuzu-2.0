@@ -3,6 +3,7 @@
  * 店主 12-13 又说「按钮上的文字太多了」：按钮只写动作（2–6 个字），收多少写在上面的大字，谁走看左栏的勾和大字上面那行，不在按钮上再写一遍（CX83）。
  * 办不了是灰的，原因写在大字上面、旁边给「去办」按钮。只管算字，状态都在 CashierDeskPage 里。
  */
+import type { CheckoutPreview } from '@shared/checkout';
 import type { TeamLeavePlan } from '@shared/group-reception';
 import type { Mate } from './cashierDeskModel';
 
@@ -38,11 +39,14 @@ export function goLabelOf(o: {
   payIds: readonly number[];
   /** 买单不离场的几张牌号（CX11） */
   stayCodes: readonly string[];
+  /** 代付离场（店主 2026-12-16）：只勾了由别人代付的，不收钱先走 */
+  payBy?: boolean;
 }): GoLabel {
   if (!o.open) return { text: '结账', off: true, amount: false };
   const stayOnly = o.payIds.length === 0 && o.stayCodes.length > 0;
   if (o.payIds.length === 0 && !stayOnly) return { text: '先勾要走的人', off: true, amount: false };
   // CX89（店主 12-13「团队非主手牌的其他人可以正常买单离场」）：只勾了团员也叫「结账」，和普通买单一样；收的只是他自己付的
+  if (o.payBy) return { text: o.block ? '还不能走' : '代付离场', off: !!o.block, amount: true };
   if (o.block && !stayOnly) return { text: '还不能结', off: true, amount: true };
   if (stayOnly) return { text: '买单不离场', off: false, amount: true };
   return { text: wholeTeam(o.mates, o.payIds) ? '全团结账' : '结账', off: false, amount: true };
@@ -56,5 +60,12 @@ export function cardDueOf(x: { amount: number; lineDiscount?: number }): number 
   return x.amount - (x.lineDiscount ?? 0);
 }
 
-/** 同 cardDueOf；这张不在核对里（还在取、没勾）为 null */
-export const cardDueOrNull = (x: { amount: number; lineDiscount?: number } | null | undefined): number | null => (x ? cardDueOf(x) : null);
+/**
+ * 左栏、中栏区块头每张写的数（#482）：核对里有这张就是 cardDueOf；核对还在取（刚打开一组、勾选变了）为 null，页面先放占位，
+ * 不先写不含门票的账单数、取回来再跳；没在取（出错、停了）才退回账单数
+ */
+export function nowAmountOf(check: { data?: Pick<CheckoutPreview, 'visits'>; isFetching: boolean }, visitId: number, billAmount: number | undefined): number | null {
+  const row = check.data?.visits.find((x) => x.visitId === visitId);
+  if (row) return cardDueOf(row);
+  return check.isFetching ? null : (billAmount ?? null);
+}

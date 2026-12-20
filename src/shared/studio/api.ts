@@ -1,5 +1,6 @@
 // UI 工作台的接口返回（8.1.1，docs/WORKBENCH_V811.md 第 5、9 节）。
 
+import type { MealPeriodKey } from '../dining-meals';
 import type { StudioDoc, StudioSurface } from './format';
 
 /** 已发布的一版 */
@@ -128,8 +129,11 @@ export interface StudioPack {
  */
 /** 工作台画布顶上的「菜单」下拉（电子菜单第 E2 批，MU34）：这家店的菜单与平板现在用的那一份 */
 export interface StudioMenuList {
-  menus: { id: number; name: string; active: boolean }[];
+  /** periods：这份菜单管哪几餐（预览「按时间自动」时写会用哪份，2026-12-17）；旧服务端不带 */
+  menus: { id: number; name: string; active: boolean; periods?: MealPeriodKey[] }[];
   tabletMenuId: number | null;
+  /** 餐饮设置的各餐段（预览的「时间」列出来选，2026-12-17）：一天里第几分钟，门店时区；旧服务端不带 */
+  meals?: { key: MealPeriodKey; name: string; start: number; end: number }[];
 }
 
 export interface StudioEmenuCatalog {
