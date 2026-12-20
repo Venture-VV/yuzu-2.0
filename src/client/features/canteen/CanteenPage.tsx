@@ -21,8 +21,7 @@ import { TerminalsTab } from './TerminalsTab';
 
 type Tab = 'today' | 'roster' | 'menus' | 'records' | 'mailbox' | 'terminals' | 'settings';
 
-export const useOverview = (enabled = true) =>
-  useQuery({ queryKey: ['canteen', 'overview'], queryFn: () => api.get<CanteenOverview>('/api/erp/canteen/overview'), refetchInterval: 60_000, enabled });
+export const useOverview = (enabled = true) => useQuery({ queryKey: ['canteen', 'overview'], queryFn: () => api.get<CanteenOverview>('/api/erp/canteen/overview'), refetchInterval: 60_000, enabled });
 
 export function CanteenPage() {
   return (

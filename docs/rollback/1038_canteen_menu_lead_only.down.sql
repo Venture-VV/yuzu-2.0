@@ -10,3 +10,5 @@ SELECT key, 'canteen.menu'
 FROM position_catalog
 WHERE key = 'kitchen.staff'
 ON CONFLICT DO NOTHING;
+
+DELETE FROM schema_migrations WHERE version = '1038_canteen_menu_lead_only.sql';
