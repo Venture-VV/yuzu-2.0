@@ -245,7 +245,8 @@ test('需求 6 重房检查', async ({ step }) => {
 describe('需求 9 点钟只派当班、空闲的技师', () => {
   it('在钟上的点钟拒绝 TECHNICIAN_NOT_IDLE，整笔不做；后台关了「只派空闲的」照旧可以等钟', async () => {
     const [a, b] = [await enter(), await enter()];
-    expect((await board()).designatedIdleOnly).toBe(true);
+    expect((await board()).designatedIdleOnly).toBe(false);
+    await rules({ designatedIdleOnly: true });
     expect((await register('S401', { tagCode: a.tagCode, technicianId: tech['01'] })).status).toBe(200);
     const lines = await lineCount();
     const r = await register('S403', { tagCode: b.tagCode, technicianId: tech['01'] });
@@ -256,7 +257,6 @@ describe('需求 9 点钟只派当班、空闲的技师', () => {
     expect((await room('S403')).status).toBe('free');
     await rules({ designatedIdleOnly: false });
     expect((await register('S403', { tagCode: b.tagCode, technicianId: tech['01'] })).status).toBe(200);
-    await rules({ designatedIdleOnly: true });
     // 等钟的那一钟取消派钟，两间都收掉
     const waiting = (await room('S403')).guests[0]!.sessions[0]!;
     expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/sessions/${waiting.id}/void`, { reason: '合成：收掉' })).status).toBe(200);
@@ -476,10 +476,12 @@ describe('需求 12「项目安排」一次出单', () => {
       expect(gone.status).toBe(409);
       expect(gone.body.error.code).toBe('TAG_NOT_IN_STORE');
       expect(gone.body.error.message.startsWith('第 1 位：')).toBe(true);
+      await rules({ designatedIdleOnly: true });
       const busy = await batch([row(a.tagCode, 'S401', tech['01']!), row(b.tagCode, 'S403', tech['01']!)]);
       expect(busy.status).toBe(409);
       expect(busy.body.error.code).toBe('TECHNICIAN_NOT_IDLE');
       expect(busy.body.error.details.row).toBe(2);
+      await rules({ designatedIdleOnly: false });
       expect((await room('S401')).status).toBe('free');
       expect((await batch([])).status).toBe(400);
       const many = Array.from({ length: 13 }, (_, i) => row(`F0${40 + i}`, 'S404', tech['01']!));
