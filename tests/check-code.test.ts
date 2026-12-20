@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { test } from './steps';
 import {
   apiLogoutInSpec,
+  bareShellVarBeforeNonAscii,
   compilerIncomplete,
   compilerProblems,
   floatingQueries,
@@ -338,5 +339,23 @@ describe('门店的日期、钟点按门店时区与门店系统的钟（店主 
       expect(lines('src/server/lib/dates.ts', '// 不用 getHours()、toISOString().slice(0, 10)\n * 写死 +08:00 的 new Date(x + "+08:00") 不行')).toEqual([]);
       expect(lines('src/server/lib/dates.ts', 'const a = 1; // new Date().toISOString().slice(0, 10) 是 UTC 的日子')).toEqual([]);
     });
+  });
+});
+
+describe('shell 脚本里 $变量名 紧挨非 ASCII 字符（2026-12-20 macOS bash 3.2 打门店安卓包报 unbound variable）', () => {
+  it('「$KEYSTORE。」「$VERSION_NAME（」认出来；${KEYSTORE}、后面是空格或 ASCII 标点、注释行、\\$ 转义、$1 位置参数放过', () => {
+    const code = [
+      'echo "找不到发布密钥 $KEYSTORE。第一次出正式包才新建" >&2',
+      'echo "=== 柚子门店 APK $VERSION_NAME（$VERSION_CODE · $ABI）==="',
+      'echo "找不到发布密钥 ${KEYSTORE}。" >&2',
+      'echo "=== APK ${VERSION_NAME}（$VERSION_CODE · ${ABI}）==="',
+      '# 注释里写 $KEYSTORE。不展开',
+      'echo "价格 \\$PRICE元"',
+      'echo "第一个参数 $1（必填）"',
+      'echo "$ENV_MODE: unknown"',
+    ].join('\n');
+    const found = bareShellVarBeforeNonAscii(code) as { line: number; text: string }[];
+    expect(found.map((f) => f.line)).toEqual([1, 2, 2]);
+    expect(found.map((f) => f.text)).toEqual(['$KEYSTORE。 写成 ${KEYSTORE}', '$VERSION_NAME（ 写成 ${VERSION_NAME}', '$ABI） 写成 ${ABI}']);
   });
 });

@@ -36,7 +36,7 @@ case "$ENV_MODE" in
     WEBVIEW_DEBUG="true"
     ;;
   *)
-    echo "未知环境: $ENV_MODE（请传 prod 或 demo）" >&2
+    echo "未知环境: ${ENV_MODE}（请传 prod 或 demo）" >&2
     exit 1
     ;;
 esac
@@ -49,7 +49,7 @@ case "$TARGET_VARIANT" in
     VARIANTS=("$TARGET_VARIANT")
     ;;
   *)
-    echo "未知目标: $TARGET_VARIANT（请传 all、room 或 lounge）" >&2
+    echo "未知目标: ${TARGET_VARIANT}（请传 all、room 或 lounge）" >&2
     exit 1
     ;;
 esac

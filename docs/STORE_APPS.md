@@ -1,6 +1,6 @@
 # 门店应用：PWA、安卓「柚子门店」、Windows 外壳
 
-状态：**开发中**（店主 2026-12-20 定方案，决定见 [`PENDING_DECISIONS.md`](PENDING_DECISIONS.md)「门店应用」AP1–AP17）。这份文档的节号已被代码注释引用，只往后加，不改号。
+状态：**开发中**（店主 2026-12-20 定方案，决定见 [`PENDING_DECISIONS.md`](PENDING_DECISIONS.md)「门店应用」AP1–AP18）。这份文档的节号已被代码注释引用，只往后加，不改号。
 
 ## 1. 总览
 
@@ -34,7 +34,7 @@
 
 一个通用 APK，商米一体机、商米平板、普通安卓平板都装这一个（代码在 `android-store-app/`）。
 
-- 包名 `com.yuzu.store`；GeckoView 128 ESR（页面引擎自带，不依赖设备上的系统 WebView 版本）；`minSdk 24`（Android 7.0）、`targetSdk 34`；默认只打 `arm64-v8a`（`ABI=armeabi-v7a` 可另打 32 位包，3.8）。
+- 包名 `com.yuzu.store`；GeckoView 128 ESR（页面引擎自带，不依赖设备上的系统 WebView 版本）；`minSdk 24`（Android 7.0）、`targetSdk 34`；只打 `arm64-v8a`（店主 2026-12-20 定只出 64 位，3.8；`ABI=armeabi-v7a` 仍能另打 32 位包）。Android SDK 要装 `platforms/android-34`（`androidx.core` 1.13.1 用到 `android:attr/lStar`，只有 android-30 时打包报缺这个属性）与 build-tools 35.0.1。
 - 依赖按 `android-store-app/deps.lock` 下载并核对 SHA-256：GeckoView 与它的传递依赖、商米打印（Apache-2.0）、usb-serial-for-android（MIT）。
 
 ### 3.1 首次打开与认准实例
@@ -89,7 +89,8 @@
 
 ### 3.8 待确认与真机未测
 
-- 待确认（店主未定，按下面的默认做）：打印中继默认关（要用时在设置里打开并到后台登记）；只出 64 位包（`arm64-v8a`，老的 32 位商米机另打 `armeabi-v7a`）；全屏默认关（要隐藏状态栏和导航栏在设置里打开）。
+- 已定（店主 2026-12-20「店里没有老的 32 位商米机」，AP18）：只出 64 位包（`arm64-v8a`），不另打 `armeabi-v7a`。
+- 待确认（店主未定，按下面的默认做）：打印中继默认关（要用时在设置里打开并到后台登记）；全屏默认关（要隐藏状态栏和导航栏在设置里打开）。
 - 真机未测（开发容器没有安卓设备与模拟器），由本机角色在测试服真机上验后再放正式服：商米机身打印（静默打小票、打印中继）、RC300 串口读卡、摄像头扫码与拍照、自更新静默安装（Android 12 以上第二次起免点）、开机自启与更新后自启、实例对不上时的拦截界面。
 
 ## 4. Windows 外壳

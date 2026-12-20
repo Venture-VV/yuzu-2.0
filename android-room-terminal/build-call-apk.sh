@@ -97,7 +97,7 @@ KEY_DIR="$HOME/.android-dev-tools/keys"
 mkdir -p "$KEY_DIR"
 KEYSTORE="$KEY_DIR/yuzu-terminal-release.jks"
 if [ ! -f "$KEYSTORE" ]; then
-  echo "缺少与主包一致的发布签名密钥: $KEYSTORE（请先运行 build-apk.sh 或就位正式发布密钥）" >&2
+  echo "缺少与主包一致的发布签名密钥: ${KEYSTORE}（请先运行 build-apk.sh 或就位正式发布密钥）" >&2
   exit 1
 fi
 

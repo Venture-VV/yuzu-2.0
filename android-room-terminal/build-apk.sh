@@ -34,7 +34,7 @@ case "$ENV_MODE" in
     DEFAULT_OUT="$HOME/Downloads/yuzu-room-terminal-demo-v${VERSION_NAME}-android11-1080p-arm64.apk"
     ;;
   *)
-    echo "未知环境: $ENV_MODE（请传 prod 或 demo）" >&2
+    echo "未知环境: ${ENV_MODE}（请传 prod 或 demo）" >&2
     exit 1
     ;;
 esac

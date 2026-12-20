@@ -79,7 +79,7 @@ if [ -z "${YUZU_APK_KEY_PASS:-}" ]; then
 fi
 KEYSTORE="${YUZU_APK_KEYSTORE:-$HOME/.android-dev-tools/keys/yuzu-store-release.jks}"
 if [ ! -f "$KEYSTORE" ] && [ "${YUZU_APK_NEW_KEY:-}" != "1" ]; then
-  echo "找不到发布密钥 $KEYSTORE。第一次出正式包才新建（YUZU_APK_NEW_KEY=1）；装过的设备只认原来那把，换钥匙要卸载重装。" >&2
+  echo "找不到发布密钥 ${KEYSTORE}。第一次出正式包才新建（YUZU_APK_NEW_KEY=1）；装过的设备只认原来那把，换钥匙要卸载重装。" >&2
   exit 1
 fi
 
@@ -103,6 +103,8 @@ for v in 35.0.1 35.0.0 34.0.0; do
     break
   fi
 done
+# 要装 platforms/android-34：androidx.core:core:1.13.1 的资源引用 android:attr/lStar，只有 android-30 时 aapt2 报缺这个属性
+#（2026-12-20 本机首次出正式包实测）。下面仍按 34 → 33 → 30 的顺序找，找到的版本印在开头那行里
 ANDROID_JAR=""
 for p in android-34 android-33 android-30; do
   if [ -f "$ANDROID_SDK/platforms/$p/android.jar" ]; then
@@ -111,7 +113,7 @@ for p in android-34 android-33 android-30; do
   fi
 done
 if [ -z "$BUILD_TOOLS" ] || [ -z "$ANDROID_JAR" ]; then
-  echo "Android SDK 里缺 build-tools（35.0.1 或 34.0.0）或 platforms（android-34 / android-30）" >&2
+  echo "Android SDK 里缺 build-tools（35.0.1 或 34.0.0）或 platforms（要 android-34：androidx.core 1.13.1 用到 android:attr/lStar）" >&2
   exit 1
 fi
 export PATH="$BUILD_TOOLS:$PATH"
@@ -124,7 +126,7 @@ DEFAULT_URL="${YUZU_STORE_URL:-}"
 REMOTE_DEBUG="${REMOTE_DEBUG:-false}"
 COMMIT="$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
 
-echo "=== 柚子门店 APK $VERSION_NAME（$VERSION_CODE · $ABI · GeckoView $GECKOVIEW_VERSION · $(basename "$BUILD_TOOLS") · $(basename "$(dirname "$ANDROID_JAR")")）==="
+echo "=== 柚子门店 APK ${VERSION_NAME}（$VERSION_CODE · $ABI · GeckoView $GECKOVIEW_VERSION · $(basename "$BUILD_TOOLS") · $(basename "$(dirname "$ANDROID_JAR")")）==="
 
 echo "[0/8] 核对读卡报文、打印中继与设备服务（普通 JVM）..."
 run_checks >/dev/null
@@ -326,7 +328,7 @@ zipalign -f -p 4 "$BUILD_DIR/apk/unaligned.apk" "$BUILD_DIR/apk/aligned.apk"
 echo "[8/8] 签名（apksigner v1+v2+v3），写 latest.json..."
 if [ ! -f "$KEYSTORE" ]; then
   mkdir -p "$(dirname "$KEYSTORE")"
-  echo "  新建发布密钥 $KEYSTORE（备份好：丢了以后的版本就不能覆盖安装）"
+  echo "  新建发布密钥 ${KEYSTORE}（备份好：丢了以后的版本就不能覆盖安装）"
   keytool -genkeypair -keystore "$KEYSTORE" -alias yuzu_store -keyalg RSA -keysize 3072 -validity 10000 \
     -storepass:env YUZU_APK_KEY_PASS -keypass:env YUZU_APK_KEY_PASS \
     -dname "CN=Yuzu Store App, OU=Operations, O=Yuzu, C=CN" >/dev/null

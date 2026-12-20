@@ -5280,6 +5280,7 @@ BM1–BM5 将由下面的「菜单配置」取代（MC1、MC2、MC19）：第 4 
 | AP15 | 官网提供下载               | 店主问能否在官网提供下载：官网加「下载门店应用」，链到正式服 `https://sys.yuzusystem.xyz/download`（各平台可带锚点 `#android`、`#windows`、`#mac`、`#ios`），安装包本身仍在门店系统上。店主「请你专门再开一个官网做下载链接的会话」：由官网会话实现（PR #900，分支 `claude/store-apps-website`）        | 已定（店主 2026-12-20） |
 | AP16 | Windows 代码签名证书       | 店主 2026-12-20「证书先不买」：Windows 外壳先不签名，首次安装 SmartScreen 提示时点「更多信息 → 仍要运行」，以后的自动更新不再提示（`STORE_APPS.md` 4.7）；以后要买再定                                                                                                                                  | 已定（店主 2026-12-20） |
 | AP17 | Windows 正式包在哪打       | 店主 2026-12-20「用 windows打包」：本机角色在一台 Windows 电脑上 `npm --prefix desktop-shell run dist:win-host` 打正式包（写进柚子图标），不用 Mac 打的包（exe 与快捷方式是 Electron 默认图标）；用哪台由店主指定（`STORE_APPS.md` 4.6、4.7）                                                           | 已定（店主 2026-12-20） |
+| AP18 | 安卓出几位的包             | 店主 2026-12-20「店里没有老的 32 位商米机」：「柚子门店」安卓只出 64 位包（`arm64-v8a`），不另打 `armeabi-v7a`（`STORE_APPS.md` 3.8）；以后真有 32 位设备再用 `ABI=armeabi-v7a` 另打                                                                                                                    | 已定（店主 2026-12-20） |
 
 ## 房间配置只在价格表：前台看「开法」，不再看业态（店主 2026-12-18，主线会话，`docs/ROOM_CONFIG_1218.md`）
 
