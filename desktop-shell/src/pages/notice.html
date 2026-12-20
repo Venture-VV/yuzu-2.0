@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'" />
+    <title>柚子门店</title>
+    <link rel="stylesheet" href="shell.css" />
+  </head>
+  <body>
+    <main class="notice">
+      <h1 id="title">正在连接门店系统…</h1>
+      <p id="lead"></p>
+      <div id="detail" class="box" hidden></div>
+      <div class="actions">
+        <button id="retry" class="primary" type="button" hidden>再试一次</button>
+        <button id="setup" type="button">设置</button>
+      </div>
+    </main>
+    <script src="notice.js"></script>
+  </body>
+</html>
