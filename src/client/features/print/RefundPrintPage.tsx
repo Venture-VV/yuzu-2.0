@@ -4,9 +4,10 @@ import type { RefundDetail } from '@shared/checkout';
 import { PAYMENT_METHOD_LABELS } from '@shared/labels';
 import { api, errorMessage } from '../../lib/api';
 import { useSession } from '../../lib/session';
-import { PrintedAt, PrintFrame, Row, Rule, SignLine, SlipHeader, stamp, yuan } from './PrintFrame';
+import { PrintedAt, PrintFrame, Row, stamp, yuan } from './PrintFrame';
+import { TouchillBrandHead, TouchillCallout, TouchillCenterHero, TouchillDarkBanner, TouchillMetaList, TouchillSectionTitle, TouchillSignRow } from './TouchillSlip';
 
-// 80mm 退款凭条（v0.7.20，退款单）：原结账单、退的项目、退款方式与商户后台的退款单号、经办人与原因、客人签字栏。
+// 80mm 退款凭条（汤崎极简高定风）：同厨房退菜单的全宽圆角黑顶横幅 + 醒目退款总额 + 紧凑双签。
 
 export function RefundPrintPage() {
   const id = Number(useParams().id);
@@ -28,54 +29,107 @@ function RefundSlip({ d }: { d: RefundDetail }) {
   const tz = session.timezone;
   return (
     <div data-testid="print-refund">
-      <SlipHeader title="退款单" />
-      <Row left="单号" right={d.refundNo} />
-      <Row left="原结账单" right={d.checkoutNo} />
-      {(d.tagCodes.length > 0 || d.tableNames.length > 0) && <Row left={d.tableNames.length ? '桌台' : '手牌'} right={[...d.tagCodes, ...d.tableNames].join('、')} />}
-      <Row left="营业日" right={d.businessDate} />
-      <Row left="退款时间" right={stamp(d.createdAt, tz)} />
-      <Row left="经办" right={d.operatorName} />
+      <TouchillDarkBanner title="退 款 单" code="REFUND" />
+      <TouchillBrandHead pill={d.status === 'voided' ? '已作废' : '退款凭条'} pillVariant="outline" />
+
       {d.status === 'voided' && (
-        <div className="mt-1.5 border-2 border-black px-1.5 py-1 text-center" data-testid="print-refund-voided">
-          <p className="text-[14px] font-bold">已作废（本单不算）</p>
-          <p>
+        <div className="mb-2 border-2 border-black px-2 py-1.5 text-center" data-testid="print-refund-voided">
+          <p className="text-[14px] font-extrabold">已作废（本单不算）</p>
+          <p className="text-[11px]">
             {d.voidedByName} {d.voidedAt ? stamp(d.voidedAt, tz) : ''}
           </p>
-          <p className="break-all">原因：{d.voidReason}</p>
+          <p className="text-[11px] break-all">原因：{d.voidReason}</p>
         </div>
       )}
-      <Rule />
-      <p className="font-bold">退的项目</p>
-      <div className="space-y-0.5">
+
+      <TouchillCenterHero
+        kicker="退款合计 · TOTAL REFUND"
+        main={`−${yuan(d.amount)}`}
+        sub={
+          <span className="font-mono text-[10.5px]">
+            单号 {d.refundNo} · 原单 {d.checkoutNo}
+          </span>
+        }
+      />
+
+      <TouchillMetaList
+        rows={[
+          {
+            left: (
+              <>
+                原结账单 <b className="font-mono">{d.checkoutNo}</b>
+              </>
+            ),
+            right: (
+              <>
+                营业日 <b className="num">{d.businessDate}</b>
+              </>
+            ),
+          },
+          {
+            left: (
+              <>
+                退款时间 <b className="num">{stamp(d.createdAt, tz)}</b>
+              </>
+            ),
+            right: (
+              <>
+                经办 <b>{d.operatorName}</b>
+              </>
+            ),
+          },
+          ...(d.tagCodes.length > 0 || d.tableNames.length > 0
+            ? [
+                {
+                  left: (
+                    <>
+                      {d.tableNames.length ? '桌台' : '手牌'} <b>{[...d.tagCodes, ...d.tableNames].join('、')}</b>
+                    </>
+                  ),
+                },
+              ]
+            : []),
+        ]}
+      />
+
+      <TouchillSectionTitle left="退的项目" right={`${d.items.length} 项`} />
+      <div className="divide-y divide-dotted divide-black border-b border-black">
         {d.items.map((i) => (
-          <div key={`${i.category}-${i.name}`}>
-            <Row left={i.name} right={yuan(i.amount)} />
-            <p className="pl-3 text-[11px]">
+          <div key={`${i.category}-${i.name}`} className="py-1.5">
+            <Row left={i.name} right={yuan(i.amount)} strong />
+            <p className="text-[10.5px]">
               {i.category} · {i.quantity > 0 ? `退 ${i.quantity} 份` : '只退钱、不退份数'}
             </p>
           </div>
         ))}
       </div>
-      <Rule double />
-      <Row left="退款合计" right={yuan(d.amount)} big />
-      <p className="mt-1.5 font-bold">退款方式</p>
-      <div className="space-y-1">
+      <div className="mt-1.5">
+        <Row left="退款合计" right={yuan(d.amount)} big />
+      </div>
+
+      <TouchillSectionTitle left="退款方式" />
+      <div className="space-y-1 border-b border-black pb-2">
         {d.payments.map((p) => (
           <div key={p.method}>
-            <Row left={PAYMENT_METHOD_LABELS[p.method]} right={yuan(p.amount)} />
-            {p.ref && <p className="pl-3 text-[11px] break-all">{p.method === 'other' ? p.ref : `退款单号 ${p.ref}`}</p>}
+            <Row left={PAYMENT_METHOD_LABELS[p.method]} right={yuan(p.amount)} strong />
+            {p.ref && <p className="pl-2 text-[10.5px] break-all">{p.method === 'other' ? p.ref : `退款单号 ${p.ref}`}</p>}
             {p.method === 'cash' && d.shift && (
-              <p className="pl-3 text-[11px]">
+              <p className="pl-2 text-[10.5px]">
                 从 {d.shift.drawerName ?? `${d.shift.staffName} 的钱箱`}退（班次 {d.shift.shiftNo}）
               </p>
             )}
           </div>
         ))}
       </div>
-      <p className="mt-1 break-all">原因：{d.reason}</p>
-      <Rule />
-      <SignLine label="客人签字" />
-      <SignLine label="经办签字" name={d.operatorName} />
+
+      <TouchillCallout title="退款原因 · REASON">
+        <p className="break-all">{d.reason}</p>
+      </TouchillCallout>
+
+      <div className="mt-2 grid grid-cols-2 gap-3">
+        <TouchillSignRow label="客人签字" />
+        <TouchillSignRow label="经办签字" name={d.operatorName} />
+      </div>
       <PrintedAt />
     </div>
   );

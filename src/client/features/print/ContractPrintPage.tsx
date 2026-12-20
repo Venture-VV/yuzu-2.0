@@ -1,5 +1,5 @@
-// 合同打印页（8.0.21，docs/FINANCE_V8021.md 第 6 节，CW-E）：A4，按模板排好的正文与两张表；浏览器「打印 → 存为 PDF」就是 PDF。
-// 页眉写门店、合同编号与版本（起草中的写「草稿」）。导出以后照旧走法务审查、签署与用印。
+// 合同打印页（汤崎极简高定风 A4）：极细双线页眉（编号与版本徽章）、瑞士三线表、对称甲乙方签章栏。
+// 浏览器「打印 → 存为 PDF」即标准合同 PDF，导出后照旧走法务审查、签署与用印。
 
 import { useQuery } from '@tanstack/react-query';
 import { useParams } from 'react-router';
@@ -14,6 +14,8 @@ interface Doc {
   templateName: string | null;
   blocks: ({ kind: 'heading'; text: string } | { kind: 'para'; text: string } | { kind: 'table'; header: string[]; rows: string[][] })[];
 }
+
+const EXACT = '[print-color-adjust:exact] [-webkit-print-color-adjust:exact]';
 
 export function ContractPrintPage() {
   const id = Number(useParams().id);
@@ -44,28 +46,35 @@ export function ContractPrintPage() {
           <p className="text-ink-3">正在准备……</p>
         ) : (
           <>
-            <p className="mb-4 border-b border-black/60 pb-1 text-[9pt] text-black/70">{d.headerText}</p>
+            <header className="mb-6 border-b-2 border-black pb-2">
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-[9pt] font-semibold tracking-[0.04em] text-black/80">{d.headerText}</p>
+                {d.versionLabel && <span className={`shrink-0 rounded-[4px] border border-black px-2 py-0.5 text-[8.5pt] font-bold tracking-[0.08em] ${EXACT}`}>{d.versionLabel}</span>}
+              </div>
+              <div className="mt-1 border-t border-black/40" />
+            </header>
+
             {d.blocks.map((b, i) =>
               b.kind === 'heading' ? (
                 i === 0 ? (
-                  <h1 key={i} className="mb-5 text-center text-[18pt] font-bold">
+                  <h1 key={i} className="mb-6 text-center text-[18pt] font-extrabold tracking-[0.08em]">
                     {b.text}
                   </h1>
                 ) : (
-                  <h2 key={i} className="mb-1 mt-4 text-[13pt] font-bold">
+                  <h2 key={i} className="mt-5 mb-1.5 border-l-[3px] border-black pl-2.5 text-[12.5pt] font-bold">
                     {b.text}
                   </h2>
                 )
               ) : b.kind === 'para' ? (
-                <p key={i} className="mb-2 whitespace-pre-wrap text-justify indent-[2em]">
+                <p key={i} className="mb-2 indent-[2em] text-justify whitespace-pre-wrap">
                   {b.text}
                 </p>
               ) : (
-                <table key={i} className="mb-3 w-full border-collapse text-[10.5pt]">
+                <table key={i} className="mb-4 w-full border-collapse border-y-[1.5px] border-black text-[10.5pt]">
                   <thead>
-                    <tr>
+                    <tr className="border-b border-black">
                       {b.header.map((h) => (
-                        <th key={h} className="border border-black px-2 py-1 text-left font-bold">
+                        <th key={h} className="px-2.5 py-1.5 text-left font-bold">
                           {h}
                         </th>
                       ))}
@@ -73,9 +82,9 @@ export function ContractPrintPage() {
                   </thead>
                   <tbody>
                     {b.rows.map((r, j) => (
-                      <tr key={j}>
+                      <tr key={j} className="border-b border-black/25 last:border-b-0">
                         {r.map((c, k) => (
-                          <td key={k} className="border border-black px-2 py-1">
+                          <td key={k} className="px-2.5 py-1.5 align-top">
                             {c}
                           </td>
                         ))}
@@ -85,21 +94,18 @@ export function ContractPrintPage() {
                 </table>
               ),
             )}
-            <div className="mt-10 grid grid-cols-2 gap-8 text-[11pt]">
-              <p>
-                甲方（盖章）：
-                <br />
-                代表签字：
-                <br />
-                日期：
-              </p>
-              <p>
-                乙方（盖章）：
-                <br />
-                代表签字：
-                <br />
-                日期：
-              </p>
+
+            <div className="mt-12 grid grid-cols-2 gap-10 border-t-[1.5px] border-black pt-5 text-[11pt] break-inside-avoid">
+              <div className="space-y-3">
+                <p className="font-bold">甲方（盖章）：</p>
+                <p className="border-b border-black/60 pb-1">代表签字：</p>
+                <p className="border-b border-black/60 pb-1">签署日期：</p>
+              </div>
+              <div className="space-y-3">
+                <p className="font-bold">乙方（盖章）：</p>
+                <p className="border-b border-black/60 pb-1">代表签字：</p>
+                <p className="border-b border-black/60 pb-1">签署日期：</p>
+              </div>
             </div>
           </>
         )}
