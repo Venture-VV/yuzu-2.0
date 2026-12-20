@@ -10,6 +10,7 @@ import type { VisitRemark } from '@shared/frontdesk-remarks';
 import type { GiftMemberOption } from '@shared/gifts';
 import { overstayOf } from '@shared/frontdesk-risk';
 import { awayDueMinutes } from '@shared/away-lock';
+import type { Permission } from '@shared/permissions';
 import type { ServiceItem } from '@shared/types';
 import { pinyinInitials } from '@shared/pinyin-initials';
 import { stayMinutes } from '../frontdesk/queries';
@@ -19,7 +20,8 @@ import { stayMinutes } from '../frontdesk/queries';
  * 还没接上的（促销、附加费、审批中心、操作日志）藏起来了。F2 原来空着留给促销（CX59 G1），外出改版（店主 2026-12-13 AW5）起是「外出」，促销上线时另找键。
  * alias：改名以前的叫法（CX59 G4 统一成 同行 / 加入本单 / 移出同行 / 全组离场 / 全部不管），「/」敲旧名字或旧拼音首字母照样找得到。
  */
-export type Cmd = { id: string; name: string; key: string; alias?: readonly string[] };
+/** need：要这个权限才列出来（没有的账号「/」敲不到、全部功能和快捷栏里也没有） */
+export type Cmd = { id: string; name: string; key: string; alias?: readonly string[]; need?: Permission };
 export const CMDS: readonly Cmd[] = [
   { id: 'member', name: '会员', key: 'F1' },
   // 外出改版（AW5–AW7）：F2 锁勾上的一张或几张外出、收预付走收款区；锁着的按 F2 就是回来解锁（cashierDeskAway.ts）。「几人一起外出」并进来了（AW6）
@@ -50,9 +52,12 @@ export const CMDS: readonly Cmd[] = [
   { id: 'checks', name: '自检', key: '' },
   { id: 'risk', name: '风险手牌', key: '' },
   { id: 'find', name: '找客人', key: '' },
-  { id: 'add', name: '补单', key: '' },
-  { id: 'buy', name: '买角', key: '' },
-  { id: 'backfill', name: '补录纸质单', key: '' },
+  // 店主 2026-12-20 整理命令表：「补录纸质单」名字和「补单」太像、平时用不到，挪出「加东西」，改叫「断网补录」；只有能补录的账号看得到，旧叫法照样敲得到
+  { id: 'backfill', name: '断网补录', key: '', alias: ['补录纸质单', '补录', '纸质单'], need: 'frontdesk.backfill' },
+  // 店主 2026-12-20：收银台分两个入口（取代 12-16 的「一律只记账」）——「下单」照常出单：菜进出品口、按摩进钟房；
+  // 「补单」不出单：只记账，菜记成已上、选了技师的按摩记成已做完。原「买角」的叫法敲到下单（买角原来就出单）
+  { id: 'order', name: '下单', key: '', alias: ['买角', '出单', '现做'] },
+  { id: 'add', name: '补单', key: '', alias: ['加项目'] },
   { id: 'merge', name: '加入本单', key: '', alias: ['并单'] },
   { id: 'remove', name: '移出同行', key: '', alias: ['移除手牌'] },
   { id: 'note', name: '备注', key: '' },
@@ -504,3 +509,6 @@ export function lineOpBlock(kind: 'free' | 'rate' | 'price' | 'void' | 'restore'
   if (o.canDiscount) return null;
   return kind === 'waive' ? '这个账号没有结账权限，不能免房费：请值班经理处理' : '这个账号没有结账权限，不能赠送、打折、改价：请值班经理处理';
 }
+
+/** 这个账号能用的命令（命令表里带 need 的要有那个权限） */
+export const cmdsFor = (can: (p: Permission) => boolean): readonly Cmd[] => CMDS.filter((c) => !c.need || can(c.need));
