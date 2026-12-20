@@ -104,11 +104,11 @@ Windows `windows/latest.yml`（electron-builder 打包时生成，原样放）�
 
 ### 6.3 下载页 `/download`
 
-- 每套实例自己出（`src/server/modules/app-downloads.ts`），**不用登录**（AP14）、不查库、不读业务数据；`noindex`，只有内嵌样式、没有脚本。
+- 每套实例自己出（`src/server/modules/app-downloads.ts`），**不用登录**（AP14，店主 2026-12-20「好的，下载页公开吧」）、不查库、不读业务数据；`noindex`，只有内嵌样式、没有脚本。
 - 读同一个目录的清单：安卓给下载链接 `/apps/android/<file>`、版本、大小、SHA-256 和二维码（安卓设备扫码下载）；Windows 给 `/apps/windows/<path>`、版本、大小和 SmartScreen 的说明；Mac、iPhone / iPad 写 PWA 的安装步骤。按浏览器猜是哪种设备，把那一块排在最前。
 - 哪个平台的清单不在、坏了、指的文件不在，就写「暂未提供，请联系管理员」。清单里的文件名只认一层的普通文件名，要在目录里真有这个文件，不会指到目录外面。
 - 页头写这套是哪个实例；非正式服写明「测试服·不作数」等，并提示门店正式使用的设备到正式服下载。
-- 官网（`website/`）右上角、收尾和页脚的「下载门店应用」链到正式服 `https://sys.yuzusystem.xyz/download`（AP15）。正式服前面的 Caddy 若按路径限制公网能打开什么，放行 `/download` 与 `/apps/*`。
+- 官网的下载入口指向正式服 `https://sys.yuzusystem.xyz/download`（AP15，由官网会话实现，官网入口见 PR #900）。每个平台那一块有固定锚点：`#android`、`#windows`、`#mac`、`#ios`（iPhone 和 iPad 共用），官网可以直接链到对应的一块。正式服前面的 Caddy 若按路径限制公网能打开什么，放行 `/download` 与 `/apps/*`。
 
 ## 7. 串口读卡报文
 
