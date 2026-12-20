@@ -2,6 +2,8 @@
  * 收银台「全部功能」（店主 2026-12-13「改到小学生用着都不会出错、也不会找不到」，收银改版第一批 CX84，docs/CASHIER_REVAMP.md 第 14.2 节）：
  * 原来「更多 39」一排平铺、没有分类也没有说明，团员先走藏在里面叫「本人买单（团队先离场）」找不到。
  * 改成按要做的事分 8 组，每个写一句干什么；顶上敲字找（名字、说明、旧叫法、拼音首字母都认），回车做第一个。F 键照旧。
+ * XD8（店主 2026-12-20「把用不到的指令去掉」）：重复的并成一条——打单和锁账 4 条并成「打单」「解锁」，备注 2 条并成 1 条，
+ * 外出清单和外出记录并成 1 条，全组离场、全部不管只留左栏按钮和 Ctrl+A。
  */
 import { useEffect, useRef, useState } from 'react';
 import { normalizeQuery } from '@shared/pinyin-initials';
@@ -11,13 +13,13 @@ import { autoFocusField } from '../../lib/keysMode';
 
 /** 分组：每个命令只在一组里（tests/cashier-go-label-unit.test.ts 核对 CMDS 一个不漏、不重） */
 export const CMD_GROUPS: readonly { title: string; ids: readonly string[] }[] = [
-  { title: '客人要走', ids: ['checkout', 'leave', 'stay', 'proxy', 'single', 'together', 'none'] },
+  { title: '客人要走', ids: ['checkout', 'leave', 'stay', 'proxy', 'single'] },
   { title: '改账', ids: ['discount', 'reduce', 'comp', 'price', 'round', 'void', 'move', 'ticket'] },
   { title: '会员和券', ids: ['member', 'coupon', 'benefit', 'gift'] },
   { title: '加东西', ids: ['order', 'add'] },
-  { title: '手牌', ids: ['swap', 'merge', 'remove', 'away', 'awayList', 'awayRecords', 'overtime', 'note', 'unnote', 'care', 'complain'] },
+  { title: '手牌', ids: ['swap', 'merge', 'remove', 'away', 'awayList', 'overtime', 'note', 'care', 'complain'] },
   { title: '押金和预付', ids: ['deposit', 'prepay', 'refund'] },
-  { title: '打单和锁账', ids: ['print', 'printonly', 'lock', 'unlock'] },
+  { title: '打单和锁账', ids: ['print', 'unlock'] },
   { title: '查和其他', ids: ['history', 'records', 'undo', 'find', 'risk', 'trial', 'checks', 'backfill', 'handover', 'layout', 'keys'] },
 ];
 
@@ -28,8 +30,6 @@ export const CMD_HINTS: Readonly<Record<string, string>> = {
   stay: '现在付清，人还在店里玩',
   proxy: '这张牌的账让另一张牌付',
   single: '同一组里只结开着的这张',
-  together: '这一组在店的都勾上',
-  none: '一张都不勾',
   discount: '给选中的那一项或整单打折',
   reduce: '整单少收一点，要写原因',
   comp: '选中的那一项不要钱',
@@ -49,19 +49,15 @@ export const CMD_HINTS: Readonly<Record<string, string>> = {
   merge: '别组的牌加进这次一起结',
   remove: '这张牌从同行里分出去',
   away: '客人出去一下：勾上的牌押在前台、收预付，回来再按 F2',
-  awayList: '谁出去了、几点回来（左栏）',
-  awayRecords: '哪天谁出去了多久、收了多少预付，能导出',
+  awayList: '谁出去了、几点回来（左栏）；里面点「外出记录」看以前的、能导出',
   overtime: '这张牌这次不再提醒超时',
-  note: '给这张牌记一句',
-  unnote: '记错的备注撤掉',
+  note: '给这张牌记一句；记错的也在这里撤掉',
   care: '重要客人，提醒大家',
   complain: '记一条客人投诉',
   deposit: '先押一笔，走时退',
   prepay: '人还在，先收一部分钱，走时抵',
   refund: '退给客人；退预付要经理同意',
-  print: '打给客人核对，打完账锁住不能改',
-  printonly: '打给客人看，不锁账',
-  lock: '不打单，只把账锁住',
+  print: '打给客人核对：回车打完把账锁住，也能选只打不锁、只锁不打',
   unlock: '要改账先解锁',
   history: '以前结过的账单',
   records: '结过的单：查、退款',

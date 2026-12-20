@@ -465,14 +465,10 @@ export function useCashierDeskAway(o: {
     setParams(next, { replace: true });
   };
 
-  /** 命令栏里的三条（外出清单、外出记录、取消超时提醒）；不是这几条回 false */
+  /** 命令栏里的两条（外出清单、取消超时提醒）；不是这两条回 false。「外出记录」XD8 起并进外出清单：左栏清单里点「外出记录」 */
   const run = (id: string): boolean => {
     if (id === 'awayList') {
       toggleSide();
-      return true;
-    }
-    if (id === 'awayRecords') {
-      setRecordsOpen((x) => !x);
       return true;
     }
     if (id !== 'overtime') return false;
