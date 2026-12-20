@@ -7,7 +7,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { BellRing, Check, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
+import { BellRing, CalendarClock, Check, PlusCircle, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
+import { EXTEND_MODE_LABELS } from '@shared/clockroom';
 import {
   canHandleGuestMassageOrders,
   canViewGuestMassageOrders,
@@ -44,6 +45,7 @@ function useLiveGuestMassageOrders() {
           const q = since ? `?wait=1&since=${encodeURIComponent(since)}` : '?wait=0';
           const live = await api.get<GuestMassageLivePayload>(`/api/guest-massage/orders/live${q}`, {
             timeoutMs: (GUEST_MASSAGE_LIVE_WAIT_SECONDS + 15) * 1000,
+            cache: 'no-store',
           });
           if (!alive) return;
           since = live.version;
@@ -178,47 +180,66 @@ export function GuestMassageAlerts({
           </div>
 
           {[...visible].reverse().map((o) => {
-            const isRoomPending = o.mode === 'room' && o.status === 'pending';
+            const isPendingArrange = o.status === 'pending';
+            const isExtend = o.orderKind === 'extend';
+            const titleText = isExtend ? (o.mode === 'room' ? '包房按摩加钟' : '休息按摩加钟') : o.mode === 'room' ? '包房按摩新单' : '休息按摩新单';
             return (
               <div
                 key={o.id}
                 data-testid={`gm-alert-${o.id}`}
-                className={cn('flex animate-toast-in gap-3 rounded-lg border bg-card px-4 py-3 shadow-pop', isRoomPending ? 'border-clay/60' : 'border-lake/50')}
+                className={cn('flex animate-toast-in gap-3 rounded-lg border bg-card px-4 py-3 shadow-pop', isExtend ? 'border-yuzu/65' : isPendingArrange ? 'border-clay/60' : 'border-lake/50')}
               >
-                <BellRing className={cn('mt-0.5 size-[18px] shrink-0', isRoomPending ? 'text-clay' : 'text-lake')} aria-hidden />
+                {isExtend ? (
+                  <PlusCircle className="mt-0.5 size-[18px] shrink-0 text-yuzu-deep" aria-hidden />
+                ) : (
+                  <BellRing className={cn('mt-0.5 size-[18px] shrink-0', isPendingArrange ? 'text-clay' : 'text-lake')} aria-hidden />
+                )}
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[15px] font-bold text-ink">{o.mode === 'room' ? '包房按摩新单' : '休息按摩新单'}</span>
-                    <span className="rounded bg-paper-2 px-1.5 py-0.5 text-[12px] text-ink-2">{GUEST_MASSAGE_ORDER_STATUS_LABELS[o.status]}</span>
+                    <span className="text-[15px] font-bold text-ink">{titleText}</span>
+                    {isExtend && o.extendMode ? (
+                      <span className="rounded bg-yuzu-soft px-1.5 py-0.5 text-[12px] font-semibold text-yuzu-deep" data-testid={`gm-alert-extend-${o.id}`}>
+                        加钟变动 · {EXTEND_MODE_LABELS[o.extendMode]}
+                      </span>
+                    ) : (
+                      <span className="rounded bg-paper-2 px-1.5 py-0.5 text-[12px] text-ink-2">{GUEST_MASSAGE_ORDER_STATUS_LABELS[o.status]}</span>
+                    )}
+                    {o.scheduledAt && (
+                      <span className="inline-flex items-center gap-1 rounded bg-ember-soft px-1.5 py-0.5 text-[12px] font-medium text-ember" data-testid={`gm-alert-sched-${o.id}`}>
+                        <CalendarClock className="size-3" aria-hidden />
+                        预计 {formatTime(o.scheduledAt)}
+                      </span>
+                    )}
                   </div>
                   <p className="mt-1 text-[13.5px] font-medium text-ink">
                     {o.sourceSpaceLabel} · 手牌 {o.tagCode}（{o.guestName}）
                   </p>
                   <p className="mt-0.5 text-[13px] text-ink-2">
                     {o.itemName}
-                    {o.durationMinutes ? `（${o.durationMinutes}分）` : ''} · {o.techNo} 号 {o.techName} · {formatYuan(o.amountCents)}
+                    {o.durationMinutes ? (isExtend ? `（+${o.durationMinutes}分）` : `（${o.durationMinutes}分）`) : ''} · {o.techNo} 号 {o.techName} ·{' '}
+                    {isExtend ? `+${formatYuan(o.amountCents)}` : formatYuan(o.amountCents)}
                   </p>
                   <p className="mt-0.5 text-[12px] text-ink-3">
-                    {formatTime(o.createdAt)} · 解锁员：{o.unlockedByName}
+                    {formatTime(o.createdAt)} · 二次确认：{o.unlockedByName}
                   </p>
 
                   <div className="mt-2.5 flex flex-wrap gap-2">
-                    {isRoomPending && surface === 'arrange' && onFillArrange && (
+                    {isPendingArrange && surface === 'arrange' && onFillArrange && (
                       <Button size="sm" variant="primary" onClick={() => onFillArrange(o)} data-testid={`gm-alert-fill-${o.id}`}>
                         一键填入安排
                       </Button>
                     )}
-                    {isRoomPending && surface === 'desk' && (
+                    {isPendingArrange && surface === 'desk' && (
                       <Button size="sm" variant="primary" onClick={() => navigate(`/crm/room-arrange?massageOrder=${o.id}`)} data-testid={`gm-alert-goto-${o.id}`}>
                         去项目安排排房
                       </Button>
                     )}
-                    {isRoomPending && canHandle && (
+                    {isPendingArrange && canHandle && (
                       <Button size="sm" variant="dangerOutline" disabled={busyId === o.id} onClick={() => setCancelTarget(o)}>
                         取消
                       </Button>
                     )}
-                    {!isRoomPending && (
+                    {!isPendingArrange && (
                       <Button
                         size="sm"
                         variant="secondary"
@@ -232,7 +253,7 @@ export function GuestMassageAlerts({
                     )}
                   </div>
                 </div>
-                {!isRoomPending && (
+                {!isPendingArrange && (
                   <button type="button" aria-label="关闭" onClick={() => closeLocal(o.id)} className="tap relative -mt-1 -mr-1 self-start rounded p-1 text-ink-3 hover:bg-ink/5 hover:text-ink">
                     <X className="size-4" aria-hidden />
                   </button>

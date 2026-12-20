@@ -45,6 +45,7 @@ import { crossedIntoNext, shiftEndMark } from './clockroom-shift-end';
 import { armMobileDispatchTx } from './clockroom-mobile-timeout';
 import { groupDispatchOf, groupDispatchSql } from './room-dispatch';
 import { notifyClockEventTx } from './tech-mobile';
+import { wakeGuestMassageCatalogWatchers } from './guest-massage-live';
 
 export async function loadClockroomRules(db: Db): Promise<ClockroomRules> {
   const row = await settingRow<Partial<ClockroomRules>>(db, 'clockroom_rules');
@@ -152,6 +153,7 @@ export async function logEvent(
     VALUES (${e.technicianId}, ${e.sessionId ?? null}, ${e.kind}, ${tx.json((e.detail ?? {}) as never)}, ${e.businessDate}, ${e.staffId}, ${e.at})
     RETURNING id`;
   await notifyClockEventTx(tx, e);
+  wakeGuestMassageCatalogWatchers();
   return Number(row!.id);
 }
 

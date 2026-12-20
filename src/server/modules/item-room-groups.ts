@@ -34,6 +34,7 @@ import type { Db, Tx } from '../db';
 import { guard, guardAny } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
 import { ctxOf, type Deps, type OpContext } from '../lib/context';
+import { wakeGuestMassageCatalogWatchers } from './guest-massage-live';
 import { conflict, notFound, unprocessable } from '../lib/errors';
 import { lockSettings } from '../lib/rule-settings';
 import { DEFAULT_STORE_ID, runInStore } from '../lib/store-context';
@@ -419,27 +420,33 @@ export function registerItemRoomGroupRoutes(app: FastifyInstance, deps: Deps) {
   app.get('/api/admin/item-room-groups', read, async () => itemRoomGroupsAdmin(deps.sql));
   app.post('/api/admin/item-room-groups', write, async (req) => {
     await addGroup(deps, req.body, ctxOf(req));
+    wakeGuestMassageCatalogWatchers();
     return itemRoomGroupsAdmin(deps.sql);
   });
   app.put('/api/admin/item-room-groups/order', write, async (req) => {
     await reorderGroups(deps, req.body, ctxOf(req));
+    wakeGuestMassageCatalogWatchers();
     return itemRoomGroupsAdmin(deps.sql);
   });
   app.put('/api/admin/item-room-groups/items', write, async (req) => {
     await assignItems(deps, req.body, ctxOf(req));
+    wakeGuestMassageCatalogWatchers();
     return itemRoomGroupsAdmin(deps.sql);
   });
   app.put('/api/admin/item-room-groups/:id', write, async (req) => {
     await renameGroup(deps, parse(idParam, req.params).id, req.body, ctxOf(req));
+    wakeGuestMassageCatalogWatchers();
     return itemRoomGroupsAdmin(deps.sql);
   });
   // 停用收银项目：与「消费项目」里停用同一个权限
   app.post('/api/admin/item-room-groups/stop-outside', { preHandler: guard('catalog.manage') }, async (req) => {
     await stopOutside(deps, req.body, ctxOf(req));
+    wakeGuestMassageCatalogWatchers();
     return itemRoomGroupsAdmin(deps.sql);
   });
   app.post('/api/admin/item-room-groups/:id/delete', write, async (req) => {
     await deleteGroup(deps, parse(idParam, req.params).id, ctxOf(req));
+    wakeGuestMassageCatalogWatchers();
     return itemRoomGroupsAdmin(deps.sql);
   });
 }

@@ -219,6 +219,7 @@ const ACTION_LABELS: Record<string, { label: string; tone: 'neutral' | 'pine' | 
   massage_unlock_card_revoked: { label: '按摩权限卡 · 停用', tone: 'ember' },
   guest_massage_unlocked: { label: '对客按摩 · 权限卡解锁', tone: 'neutral' },
   guest_massage_order_placed: { label: '对客按摩 · 刷手牌下单', tone: 'neutral' },
+  guest_massage_extended: { label: '对客按摩 · 二次确认加钟', tone: 'yuzu' },
   guest_massage_order_arranged: { label: '对客按摩 · 康美已排房', tone: 'pine' },
   guest_massage_order_cancelled: { label: '对客按摩 · 取消待排房单', tone: 'ember' },
   room_terminal_unbind: { label: '包房终端 · 解绑', tone: 'neutral' },

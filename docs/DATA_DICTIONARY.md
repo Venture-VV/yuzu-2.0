@@ -7,7 +7,7 @@
 「只追加」的表（账本、流水、审批动作、归档表）有触发器拒绝改删，改错走冲正或作废登记。
 列表里「键」：`PK` 主键；「引用」是外键指向的表。
 
-共 609 张表、7368 列。
+共 609 张表、7372 列。
 
 ## 目录
 
@@ -3552,6 +3552,10 @@ v0.7.15 · 飞书需求 RQ-004 第二段（docs/FLOORPLAN.md）：底图转换�
 | client_key | uuid |  |  |  |  | 操作编号（幂等键）：原样重提返回同一单，休息按摩同时作为挂账明细 post_key |
 | created_by | bigint |  |  |  | staff |  |
 | created_at | timestamp with time zone |  |  | now() |  |  |
+| order_kind | text |  |  | 'new'::text |  | 单据类型（2026-12-20）：new 首次整项目下单 / extend 二次确认加钟 |
+| extend_mode | text |  | 是 |  |  | 加钟方式（2026-12-20）：single 加单钟 / double 加双钟（仅 order_kind = extend 时非空） |
+| scheduled_at | timestamp with time zone |  | 是 |  |  | 提前预约时刻（2026-12-20）：预约在钟或下一班次技师时的预计/约定开始时间 |
+| target_session_id | bigint |  | 是 |  | technician_sessions | 加钟关联的原钟单编号（technician_sessions.id，仅 order_kind = extend 时非空） |
 
 ### guest_massage_unlocks
 

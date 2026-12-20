@@ -31,6 +31,7 @@ import { recordStorePriceChange } from '../dish-prices';
 import { erpOpAbandoned } from '../erp-ops';
 import { materializeCatalog } from './materialize';
 import { entriesOf } from './read';
+import { wakeGuestMassageCatalogWatchers } from '../guest-massage-live';
 
 /**
  * 这家门店价目表的整份操作（导入草稿、切换生效、回滚、放弃草稿）先取门店级的咨询锁：不会随草稿被删掉而失效，
@@ -194,6 +195,7 @@ export async function syncLinkedPrices(tx: Tx, ctx: OpContext, opts: { keys?: st
   }
   const changed = out.filter((r) => r.changed);
   if (changed.length) {
+    wakeGuestMassageCatalogWatchers();
     await writeAudit(tx, {
       staffId: ctx.actor.id,
       action: 'price_catalog',

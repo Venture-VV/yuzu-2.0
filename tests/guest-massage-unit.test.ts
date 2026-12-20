@@ -5,15 +5,17 @@ import {
   canHandleGuestMassageOrders,
   canViewGuestMassageOrders,
   DEFAULT_GUEST_MASSAGE_CONFIG,
+  displayGroupNameFor,
   durationOptionsOf,
   filterGuestMassageItems,
   groupMatchesMode,
   groupsForMode,
+  itemMatchesMode,
   normalizeGuestMassageConfig,
 } from '../src/shared/guest-massage';
 import type { Permission } from '../src/shared/permissions';
 import { guestMassageOpLabel } from '../src/client/features/guest-massage/guestMassageOps';
-import { waitForGuestMassageChange, wakeGuestMassageWatchers } from '../src/server/modules/guest-massage-live';
+import { waitForGuestMassageCatalogChange, waitForGuestMassageChange, wakeGuestMassageCatalogWatchers, wakeGuestMassageWatchers } from '../src/server/modules/guest-massage-live';
 
 describe('对客按摩双 APK 共享规则（GM1–GM6）', () => {
   it('默认分类映射：包房按摩匹配 SPA / 康养 / 中医 / 面护 / 头疗，休息按摩匹配足浴 / 采耳', () => {
@@ -96,6 +98,78 @@ describe('对客按摩双 APK 共享规则（GM1–GM6）', () => {
     const start = Date.now();
     const p = waitForGuestMassageChange(5_000);
     setTimeout(() => wakeGuestMassageWatchers(), 15);
+    await p;
+    expect(Date.now() - start).toBeLessThan(500);
+  });
+
+  it('休息按摩默认聚焦足浴/采耳（排除足浴包房与大堂非足浴/采耳项目）', () => {
+    expect(groupMatchesMode('足浴包房', 'lounge', DEFAULT_GUEST_MASSAGE_CONFIG)).toBe(false);
+    expect(groupMatchesMode('足浴包房', 'room', DEFAULT_GUEST_MASSAGE_CONFIG)).toBe(true);
+    expect(itemMatchesMode({ groupName: '大堂按摩', name: '港式采耳' }, 'lounge', DEFAULT_GUEST_MASSAGE_CONFIG)).toBe(true);
+    expect(itemMatchesMode({ groupName: '大堂按摩', name: '精致足浴' }, 'lounge', DEFAULT_GUEST_MASSAGE_CONFIG)).toBe(true);
+    expect(itemMatchesMode({ groupName: '大堂按摩', name: '肩颈深度放松' }, 'lounge', DEFAULT_GUEST_MASSAGE_CONFIG)).toBe(false);
+    expect(displayGroupNameFor({ groupName: '大堂按摩', name: '港式采耳' }, 'lounge', DEFAULT_GUEST_MASSAGE_CONFIG)).toBe('采耳');
+    expect(displayGroupNameFor({ groupName: '大堂按摩', name: '精致足浴' }, 'lounge', DEFAULT_GUEST_MASSAGE_CONFIG)).toBe('足浴');
+  });
+
+  it('本机待确认记录同时校验预约下单与二次确认加钟结构', () => {
+    const key = '12345678-1234-4123-8123-1234567890ab';
+    const token = 'b'.repeat(64);
+    expect(
+      guestMassageOpLabel({
+        key,
+        method: 'POST',
+        url: '/api/room-terminal/guest-massage/orders',
+        body: {
+          clientKey: key,
+          mode: 'room',
+          unlockToken: token,
+          cardUid: '04A1B2C3',
+          technicianId: 1,
+          itemId: 2,
+          expectedTotal: 79900,
+          scheduledAt: '2026-12-20T15:30:00.000Z',
+        },
+      }),
+    ).toBe('包房按摩下单（¥799.00）');
+    expect(
+      guestMassageOpLabel({
+        key,
+        method: 'POST',
+        url: '/api/room-terminal/guest-massage/extend',
+        body: {
+          clientKey: key,
+          mode: 'room',
+          unlockToken: token,
+          cardUid: '04A1B2C3',
+          sessionId: 12,
+          extendMode: 'single',
+          expectedTotal: 44000,
+        },
+      }),
+    ).toBe('包房按摩加单钟（¥440.00）');
+    expect(
+      guestMassageOpLabel({
+        key,
+        method: 'POST',
+        url: '/api/room-terminal/guest-massage/extend',
+        body: {
+          clientKey: key,
+          mode: 'room',
+          unlockToken: token,
+          cardUid: '04A1B2C3',
+          sessionId: 12,
+          extendMode: 'triple',
+          expectedTotal: 44000,
+        },
+      }),
+    ).toBeNull();
+  });
+
+  it('钟房目录合并唤醒器在变更后 0.5 秒内唤醒对客屏长轮询', async () => {
+    const start = Date.now();
+    const p = waitForGuestMassageCatalogChange(5_000);
+    setTimeout(() => wakeGuestMassageCatalogWatchers(), 10);
     await p;
     expect(Date.now() - start).toBeLessThan(500);
   });
