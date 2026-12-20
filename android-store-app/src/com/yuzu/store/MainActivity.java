@@ -98,6 +98,7 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         config = new StoreConfig(this);
+        blocked = !config.mismatchInstance().isEmpty(); // 上次挡住了：重开也先挡着，等核对对上
         applyWindowFlags();
         root = new FrameLayout(this);
         root.setBackgroundColor(Color.parseColor("#F6F3EC"));
@@ -336,10 +337,11 @@ public final class MainActivity extends Activity {
             main.post(() -> {
                 if (isFinishing() || !origin.equals(config.serverOrigin()) || !expected.equals(config.expectedInstance())) return; // 核对期间改了地址
                 nextProbeAt = SystemClock.elapsedRealtime() + InstanceGate.nextProbeDelay(instance);
-                switch (InstanceGate.afterProbe(expected, instance)) {
+                switch (InstanceGate.afterProbe(expected, instance, blocked)) {
                     case OPEN:
                         if (blocked || stack.isEmpty()) {
                             blocked = false;
+                            config.clearMismatch();
                             hideOverlay();
                             openMain();
                         } else if (verifying) {
@@ -348,6 +350,10 @@ public final class MainActivity extends Activity {
                         break;
                     case BLOCK:
                         showWrongInstance(origin, expected, instance);
+                        break;
+                    case KEEP_BLOCKED:
+                        // 没读到：照旧挡着（显示上次读到的实例），1 分钟后再核对
+                        showWrongInstance(origin, expected, config.mismatchInstance());
                         break;
                     default:
                         showSetup(null);
@@ -369,6 +375,7 @@ public final class MainActivity extends Activity {
     /** 实例对不上：页面关掉（读卡、扫码不再进页面），只留设置入口 */
     private void showWrongInstance(String origin, String expected, String actual) {
         blocked = true;
+        if (actual != null && !actual.isEmpty()) config.setMismatch(actual);
         closeAll();
         LinearLayout box = panel();
         box.addView(title("门店系统换了实例，先别用"));

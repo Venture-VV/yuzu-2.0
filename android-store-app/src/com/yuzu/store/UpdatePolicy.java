@@ -36,6 +36,15 @@ final class UpdatePolicy {
         return null;
     }
 
+    /**
+     * 已下载、等着装的版本还留不留（Codex #902 P1）：刚读到的更新说明还在发这个版本、而且说明本身没问题才留；
+     * 说明退回了旧版、换了版本、包名或文件不对，都说明这一版被撤了或换了，下好的包丢掉、不装。
+     * offeredVersion：说明里的 versionCode；rejectWhy：versionReason / fileReason 的结果（null = 没问题）。
+     */
+    static boolean keepStaged(long stagedVersion, long offeredVersion, String rejectWhy) {
+        return stagedVersion > 0 && stagedVersion == offeredVersion && rejectWhy == null;
+    }
+
     /** 这个版本还能不能自动装（之前失败的次数没到上限） */
     static boolean mayAutoInstall(long version, long failedVersion, int failedCount) {
         return version != failedVersion || failedCount < MAX_AUTO_FAILURES;
