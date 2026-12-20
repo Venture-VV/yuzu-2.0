@@ -1,6 +1,6 @@
 // 店主 2026-12-15（docs/CRM_ROOM_FLOW.md 第 57 节，RF95–RF99）：康美部账号（店主在 iPad 上碰到「没有找到手牌」，原因是权限、不是设备）——
 //   ① 侧栏只有康美养生、项目安排（餐饮、休闲娱乐不显示），餐饮的地址照旧进得去；
-//   ② 店主 2026-12-16（第 58 节）：康美养生里就地开这一单，不跳项目安排——选中空房敲手牌，这一单就在右边打开、房间是这间（没有 VIP 队列）；
+//   ② 店主 2026-12-16（第 58 节）& 2026-12-19（VIP 优先服务）：康美养生里就地开这一单，不跳项目安排——选中空房敲手牌，这一单就在右边打开、房间是这间（支持加入 VIP 队列）；
 //      Esc 退掉；再点这间房的「开房」问手牌，项目 → #工号点钟 → 回车出单（照项目安排一位出），开单员记这个康美部账号；
 //   ③ 有客人的房间点「点单」：到点单页，桌号默认这间房；点水吧的饮品下单，记成这间房的点单，回到康美养生，卡片的点单数加一；
 //   ④ 店主 2026-12-16（第 60 节）：钟做完了，康美部在康美养生点「退房」——预览只写手牌与房费（没有账上多少），确认以后房间转待清；
@@ -64,11 +64,15 @@ async function ensureItem(page: Page, def: { name: string }): Promise<number> {
 async function prepare(owner: Page) {
   let ledger = await getJson<SpaceLedger>(owner, '/api/admin/spaces');
   if (!ledger.spaces.some((s) => s.code === ROOM)) {
-    const csv = ['楼层,区域字母,编码,业态,容量(人),建议显示名,面积,编码图原始标注,备注', `L3,Q,${ROOM},SPA,1,E2E 康美部开房,,E2E 康美部开房,E2E`].join('\r\n');
+    const csv = ['楼层,区域字母,编码,业态,容量(人),建议显示名,面积,编码图原始标注,备注', `L3,Q,${ROOM},足浴,1,E2E 康美部开房,,E2E 康美部开房,E2E`].join('\r\n');
     await send(owner, 'post', '/api/admin/spaces/imports', { kind: 'spaces', fileName: 'e2e-kangmei-room.csv', csv, encoding: 'UTF-8', clientKey: randomUUID() });
     ledger = await getJson<SpaceLedger>(owner, '/api/admin/spaces');
   }
   const spaceId = ledger.spaces.find((s) => s.code === ROOM)!.id;
+  // 2026-12-19 起仅足浴房、客房与轰趴房默认开放点单；若旧演示库里 Q398 已建为 SPA，显式打开其水吧开关以便重复执行
+  if (!(await cardOf(owner, spaceId)).orderOutlets.includes('water')) {
+    await send(owner, 'put', `/api/admin/room-categories/spaces/${spaceId}/order-outlets`, { outlets: ['restaurant', 'water', 'fruit'] });
+  }
   const itemId = await ensureItem(owner, ITEM);
   type AdminTech = { id: number; techNo: string; name: string; gender: string; grade: string; kind: string; active: boolean };
   const admin = await getJson<{ rules: { enabled: boolean }; technicians: AdminTech[] }>(owner, '/api/admin/technicians');
@@ -239,15 +243,16 @@ test.describe('康美部开房、在房间里点单（店主 2026-12-15）', () 
     const km = await kangmeiPage(owner, browser);
     const page = km.page;
     try {
-      // ① 侧栏：康美养生、项目安排在；餐饮、休闲娱乐不在；餐饮的地址照旧进得去
+      // ① 侧栏：康美养生、项目安排在；发卡台、餐饮、休闲娱乐不在；餐饮的地址照旧进得去
       await expect(navItem(page, '康美养生')).toHaveCount(1, { timeout: 30_000 });
       await expect(navItem(page, '项目安排')).toHaveCount(1);
+      await expect(navItem(page, '发卡台')).toHaveCount(0);
       await expect(navItem(page, '餐饮')).toHaveCount(0);
       await expect(navItem(page, '休闲娱乐')).toHaveCount(0);
       await page.goto('/crm/dining/order');
       await expect(page.getByTestId('order-desk')).toBeVisible({ timeout: 30_000 });
 
-      // ② 侧栏点康美养生，选中空房敲手牌：这一单就在这一页打开（店主 2026-12-16：不跳项目安排），房间是这间；没有 VIP 队列
+      // ② 侧栏点康美养生，选中空房敲手牌：这一单就在这一页打开（店主 2026-12-16：不跳项目安排；2026-12-19 开放 VIP 优先服务），房间是这间
       await clickNav(page, '康美养生');
       await expect(page).toHaveURL(/\/crm\/room-center/);
       await page.getByTestId(`room-${ROOM}`).click();
@@ -256,8 +261,8 @@ test.describe('康美部开房、在房间里点单（店主 2026-12-15）', () 
       await expect(order).toContainText(tag, { timeout: 30_000 });
       await expect(page).toHaveURL(/\/crm\/room-center/);
       await expect(page.getByTestId('room-order-房间')).toContainText(ROOM);
-      await expect(page.getByTestId('room-order-VIP')).toHaveCount(0);
-      await expect(page.getByTestId('room-order-acts')).not.toContainText('VIP');
+      await expect(page.getByTestId('room-order-VIP')).toBeVisible();
+      await expect(page.getByTestId('room-order-acts')).toContainText('VIP');
       // Esc 退掉（还没定项目）；再点这间房的「开房」：问手牌（iPad 上不用刷卡器也能开），这一单照样就地打开
       await page.keyboard.press('Escape');
       await expect(order).toHaveCount(0);

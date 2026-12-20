@@ -35,7 +35,7 @@ test('右栏「开房」、选中回车只开房的是哪几间（opensRoomOnly�
     expect(opensRoomOnly(card('service', '足浴', { openOnly: true, status: 'booked' }))).toBe(true);
   });
   await step('在用、待清、待查、维修的没有（在用的同房加人照旧按 F8）', () => {
-    for (const status of ['in_use', 'dirty', 'inspect', 'maintenance'] as const) expect(opensRoomOnly(card('service', '足浴', { openOnly: true, status })), status).toBe(false);
+    for (const status of ['in_use', 'dirty', 'inspect', 'maintenance', 'blocked'] as const) expect(opensRoomOnly(card('service', '足浴', { openOnly: true, status })), status).toBe(false);
   });
   await step('服务端没说能只开房的（按摩后计时、「新房费计价」关着、升级前的服务端没有这一项）、不是房间的没有', () => {
     expect(opensRoomOnly(card('service', '按摩', { openOnly: false }))).toBe(false);
@@ -57,7 +57,8 @@ test('空着的房说一句能做什么（stateHintOf）', async ({ step }) => {
     expect(hint.endsWith('F10 标待清，F11 维修')).toBe(true);
   });
   await step('开房计时的、休息大厅床位照旧', () => {
-    expect(stateHintOf(card('party', '娱乐室'))).toBe('回车开单计时，F10 标待清，F11 维修');
+    // 第 71 节：开单计时的房右栏也有「开房」按钮，这一句跟着说「回车开房」
+    expect(stateHintOf(card('party', '娱乐室'))).toBe('回车开房（开单计时），F10 标待清，F11 维修');
     expect(stateHintOf(card('hall', '休息大厅'))).toBe('刷手牌安排项目，F8 安排休息，F10 标待清，F11 维修');
   });
 });

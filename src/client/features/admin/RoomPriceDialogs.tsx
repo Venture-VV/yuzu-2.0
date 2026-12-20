@@ -145,7 +145,7 @@ export function GroupDialog({ group, onClose, onSaved }: { group: RoomGroupView 
               ]}
             />
           </Field>
-          <Field label="开房派不派技师">
+          <Field label="开房派不派技师" hint="选「派」，钟房能把钟派进这一组的房；业态是 SPA、按摩、踩背、头疗、足浴、投影足浴的不选也能派">
             <Segmented<'yes' | 'no'>
               ariaLabel="开房派不派技师"
               value={d.dispatchTechnician ? 'yes' : 'no'}
@@ -302,7 +302,7 @@ function MoreFields({ more, onChange, mode }: { more: RoomPriceMore; onChange: (
       <ConfirmCheck checked={more.capacityBlock} onChange={(v) => set({ capacityBlock: v })}>
         超人数拦住（不勾只提醒）
       </ConfirmCheck>
-      <Field label="点单开关" hint={more.orderOutlets === null ? '现在照默认：水吧、果吧开，餐饮只足浴房开' : undefined}>
+      <Field label="点单开关" hint={more.orderOutlets === null ? '现在照默认：足浴房、客房、轰趴房开餐饮、水吧、果吧，其他房型默认关闭' : undefined}>
         <div className="flex flex-wrap items-center gap-2">
           {ORDER_SWITCHES.map((o) => (
             <ConfirmCheck key={o} checked={(more.orderOutlets ?? []).includes(o)} onChange={() => toggleOutlet(o)}>
@@ -875,7 +875,7 @@ const localText = (ms: number, timeZone: string) => {
   return parts.replace(' ', 'T');
 };
 
-export function TryDialog({ rows, onClose }: { rows: RoomPriceRowView[]; onClose: () => void }) {
+export function TryDialog({ rows, newRoomFeeEnabled = false, onClose }: { rows: RoomPriceRowView[]; newRoomFeeEnabled?: boolean; onClose: () => void }) {
   const session = useSession();
   const timeZone = displayTimeZone();
   const clock = { timeZone, businessStartHour: session.rules.businessDayStartHour };
@@ -921,7 +921,7 @@ export function TryDialog({ rows, onClose }: { rows: RoomPriceRowView[]; onClose
       onClose={onClose}
       width="max-w-xl"
       title="试算"
-      description="照价格表现在的价算，只算不记。新收法这一批先只配，结账照旧。"
+      description={newRoomFeeEnabled ? '照价格表现在的价算，只算不记。已开启「新房费计价」，当前价格表直接生效计费。' : '照价格表现在的价算，只算不记。未开启「新房费计价」，门店打开后才按这里收。'}
       footer={
         <Button variant="primary" onClick={onClose}>
           关闭

@@ -69,7 +69,7 @@ import { ctxOf } from '../lib/context';
 import { saveRuleSetting } from '../lib/rule-settings';
 import { settingRow } from '../lib/store-settings';
 import { currentStoreId } from '../lib/store-context';
-import { assertSpaceNotInMaintenance, closeRegistrationsOfVisits } from './room-state';
+import { assertSpaceNotBlocked, assertSpaceNotInMaintenance, closeRegistrationsOfVisits } from './room-state';
 import { assertNewTableTypes } from './table-types';
 
 // ───────────────────────── 规则 ─────────────────────────
@@ -425,6 +425,8 @@ export async function openUsageTx(
   if (!space.active || !space.sellable) throw conflict('SPACE_INACTIVE', `${space.code} 在空间台账里停用或不可售，不能开单，请换一间`);
   // 房态中心（8.1.15）：维修中的房间不能开单（设维修时也锁这一行，两边排队）
   await assertSpaceNotInMaintenance(tx, space.id, space.code);
+  // 店主 2026-12-18：占用的房间不能开单、计费，取消占用以后才能用
+  await assertSpaceNotBlocked(tx, space.id, space.code);
   // 房间价格表 5e-3a（FJ10）：门店打开「新房费计价」以后、价格表那一行只卖套餐的轰趴房，开单选一档、记下这一刻的收法快照（只读价格表，不加锁）。
   // 预约到店没问档的照预约时长取盖得住的最短一档（待确认的默认做法）
   const party = (await partyPlansOf(tx, [space.id], at)).get(Number(space.id)) ?? null;

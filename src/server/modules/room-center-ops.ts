@@ -74,7 +74,8 @@ import { carryFeeRunTx, chargeRoomEndFeeTx, loadRoomCenterRules, quoteRoomFee } 
 import { endIdleFeeRunsTx } from './room-fee-runs-core';
 import { roomOvernightOf, waiveRoomFeeLineTx } from './room-overnight';
 import { assertDesignatedIdle, assertNoBookingClash, conflictText, guestConflicts, remainingMinutes } from './room-center-conflicts';
-import { assertItemsFitRoom, claimRoomForItem, takeHeldRoom } from './room-waits';
+import { assertItemsFitRoom, claimRoomForItem, takeHeldRoom, type RoomFitOverrideRecord } from './room-waits';
+import { recordAwaitAssignCutInTx } from './vip-queue-state';
 import { refuseAsStatusOnly } from './room-center-cards';
 import { memberGradeBadges } from './membership';
 import { plannedEndMs } from '@shared/clockroom';
@@ -111,14 +112,22 @@ export function roomOf(o: Opened, spaceId: number): { room: RoomFacts; st: RoomS
 
 export const HOTEL_ELSEWHERE = '客房的入住、退房与房态在客房的入住单、「改房态」里办（房态中心的客房卡片会打开它们）';
 
+/** 占用的房间被拦时的说法（店主 2026-12-18，docs/CRM_ROOM_FLOW.md 第 70 节） */
+export const blockedText = (label: string, reason: string | null) => `${label} 占用中${reason ? `（${reason}）` : ''}：不能安排项目、开房、计费，取消占用以后才能用，请换一间`;
+
 /**
- * 能不能开这间房（登记、开单、换进来）：维修、待清的不行；有人用着的不行（同房加人除外）。
+ * 能不能开这间房（登记、开单、换进来）：占用、待清、待查的不行；有人用着的不行（同房加人除外）。
+ * 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 70 节）：维修的房间不参与自动派房（autoRoom 的拒绝），手动派照常；
+ * 占用的房间什么都不能开，取消占用以后才能用。派对房的开单照旧拦维修（openRoomUsage、usages.ts，待确认 RF133）。
  * 有人用着的（CRM 房态 P02 需求 6 重房检查）写出冲突的单号、客人、时段，details.conflicts 给页面「查看冲突订单」
  */
-export function assertOpenable(x: { room: RoomFacts; st: RoomStatusFacts; label: string }, join: boolean, timeZone: string) {
+export function assertOpenable(x: { room: RoomFacts; st: RoomStatusFacts; label: string }, join: boolean, timeZone: string, opts: { autoRoom?: boolean } = {}) {
   const { room, st, label } = x;
   if (!room.space.active || !room.space.sellable) throw conflict('SPACE_INACTIVE', `${label} 在空间台账里停用或不可售，请换一间`);
-  if (room.state?.maintenance) throw conflict('ROOM_MAINTENANCE', `${label} 在维修（${room.state.maintenanceReason ?? ''}），恢复以后才能用，请换一间`);
+  if (room.state?.blockedAt) throw conflict('ROOM_BLOCKED', blockedText(label, room.state.blockedReason));
+  if (room.state?.maintenance && opts.autoRoom) {
+    throw conflict('ROOM_MAINTENANCE', `${label} 在维修（${room.state.maintenanceReason ?? ''}），不参与自动派房：要用请手动选这间，或换一间`);
+  }
   if (st.inUse) {
     if (join) return;
     const list = guestConflicts(x);
@@ -245,6 +254,20 @@ export async function sellerOf(db: Db, no: string, ctx: Pick<OpContext, 'actor'>
   return no.trim() ? findSeller(db, no) : { no: ctx.actor.username, name: ctx.actor.displayName };
 }
 
+/**
+ * 房内加项目 / 加钟独立指定出单员（店主 2026-12-19，迁移 1026）：填了工号就校验并写入 bill_line_sellers（只追加），
+ * 留空不写，康美出单统计查询时自动继承所属登记单首单开单员。与技师侧「提成人 / 扩钟人」（room_credit_marks）完全分离。
+ */
+export async function recordBillLineSellerTx(tx: Tx, a: { billLineId: number; sellerNo?: string; actorId: number; at: Date }): Promise<RoomSellerLookup | null> {
+  const key = a.sellerNo?.trim() ?? '';
+  if (!key) return null;
+  const seller = await findSeller(tx, key);
+  await tx`
+    INSERT INTO bill_line_sellers (bill_line_id, seller_no, seller_name, created_by, created_at)
+    VALUES (${a.billLineId}, ${seller.no}, ${seller.name}, ${a.actorId}, ${a.at})`;
+  return seller;
+}
+
 // ───────────────────────── 登记 ─────────────────────────
 
 export const RegisterInput = z
@@ -282,6 +305,8 @@ export const RegisterInput = z
     vip: z.boolean().optional(),
     /** 房态优化需求 10：房间是系统推荐（自动排房）的，记进排房记录。不带时与以前的请求一样 */
     autoRoom: z.boolean().optional(),
+    /** 特殊情况：康美部员工手动二次确认后硬性安排到不支持房型（客房除外，自动排房禁用）。不带时与以前的请求一样（摘要不变） */
+    overrideRoomFit: z.boolean().optional(),
     expectedTotal: positiveCents('本次合计'),
   })
   .refine((v) => v.start !== 'at' || !!v.startedAt, '已经开始了的，请填写几点开始的')
@@ -334,7 +359,22 @@ export async function registerRoom(deps: Deps, spaceId: number, raw: unknown, ct
     const lockedBookings = await lockBookingsForRoomTx(tx, [input.bookingId]);
     const opened = await openRooms(tx, today, [spaceId]);
     const plan = await prepareRegister(tx, deps, { spaceId, input, opened, at, ctx });
-    if (input.awaitTech) return registerAwaiting(tx, { input, key, requestHash, x: plan.x, spaceId, visitId: plan.visitId, seller: plan.seller, at, today, ctx, rules: plan.rules });
+    if (input.awaitTech) {
+      return registerAwaiting(tx, {
+        input,
+        key,
+        requestHash,
+        x: plan.x,
+        spaceId,
+        visitId: plan.visitId,
+        seller: plan.seller,
+        at,
+        today,
+        ctx,
+        rules: plan.rules,
+        roomFitOverride: plan.roomFitOverride,
+      });
+    }
     return finishRegister(tx, deps, plan, { key, requestHash, at, today, ctx, lockedBookings });
   });
 }
@@ -350,6 +390,8 @@ export interface RegisterPlan {
   startedAt: Date | null;
   /** 进的是有人的房间：同房加人，或开着的轰趴房（店主 2026-12-16）——钟房同时派进来的别的客人不算撞房 */
   together: boolean;
+  /** 特殊情况跨房型安排记录（确认放行后写入房间事件与审计） */
+  roomFitOverride: RoomFitOverrideRecord | null;
 }
 
 /**
@@ -375,7 +417,7 @@ export async function prepareRegister(
   if (party && !x.room.usageOpen) throw conflict('PARTY_NOT_OPEN', partyNotOpenText(x.label));
   if (input.join && isLobbyBusinessType(x.room.space.businessType)) throw unprocessable('LOBBY_NO_JOIN', `${x.label} 是休息大厅，不能同房加人：请另选一个位置登记`);
   if (input.overnight && !asksOvernight(x.kind, x.room.space.businessType)) throw unprocessable('OVERNIGHT_NOT_HERE', `${x.label} 不登记过夜（只有按摩房、足浴房、SPA 房问）`);
-  assertOpenable(x, input.join || party, deps.config.timezone);
+  assertOpenable(x, input.join || party, deps.config.timezone, { autoRoom: input.autoRoom });
   // 8.2.37 5.2：技师到房核对手牌开着时，计时从核对通过那一刻起——登记只能「稍后上钟」（技师到房核对后开始）
   if (rules.tagCheck && input.start !== 'later') {
     throw unprocessable('TAG_CHECK_REQUIRED', '技师到房与客人核对手牌后才开始计时：开始时间请选「稍后上钟」（后台「房态中心规则」里可以关掉到房核对）');
@@ -399,8 +441,15 @@ export async function prepareRegister(
   await assertNotRegistered(tx, visitId, input.tagCode, ctx.actor.id, at);
   // 轰趴房这类开房计时房的人位只提醒不拦（店主 2026-12-15 FJ34），给房里的客人安排项目也不按核定人数拦
   if (!party) assertRoomCapacity(x, [...(a.batchBefore ?? []), visitId], rules);
+  // 特殊情况跨房型安排：自动排房严禁跨房型；仅康美部员工/具备「项目安排」权限的账号手动二次确认后才允许
+  if (input.overrideRoomFit && input.autoRoom) {
+    throw unprocessable('AUTO_ROOM_NO_OVERRIDE', '自动排房不能跨房型安排：如需特殊情况安排，请手动选房并二次确认');
+  }
+  if (input.overrideRoomFit && !can(ctx.actor, 'room.arrange')) {
+    throw forbidden('仅康美部员工或具备「项目安排」权限的账号可在特殊情况下跨房型安排');
+  }
   // 1206-05：项目的可用房型、房间；房间留给了排队的别人不能用；登记进留给自己的房间（或排队时要做的项目）这一位的排队结束
-  await claimRoomForItem(tx, {
+  const roomFitOverride = await claimRoomForItem(tx, {
     spaceId,
     businessType: x.room.space.businessType,
     roomCategoryId: x.room.space.roomCategoryId,
@@ -409,6 +458,7 @@ export async function prepareRegister(
     visitId,
     at,
     actorId: ctx.actor.id,
+    overrideRoomFit: input.overrideRoomFit,
   });
   // 开始时间（补记的）：不用查库的几条先核对
   const startedAt = input.start === 'at' ? new Date(input.startedAt!) : null;
@@ -419,7 +469,7 @@ export async function prepareRegister(
     }
     if (startedAt.getTime() < new Date(guest.checkedInAt).getTime()) throw unprocessable('START_BEFORE_CHECKIN', '开始时间比这位客人入场还早，请核对');
   }
-  return { input, spaceId, x, rules, seller, visitId, startedAt, together: input.join || party };
+  return { input, spaceId, x, rules, seller, visitId, startedAt, together: input.join || party, roomFitOverride };
 }
 
 /**
@@ -450,7 +500,7 @@ export async function finishRegister(
   plan: RegisterPlan,
   a: { key: string; requestHash: string; at: Date; today: string; ctx: OpContext; lockedBookings?: Map<number, LockedRoomBooking> },
 ): Promise<number> {
-  const { input, spaceId, x, rules, seller, visitId, startedAt, together } = plan;
+  const { input, spaceId, x, rules, seller, visitId, startedAt, together, roomFitOverride } = plan;
   const { key, requestHash, at, today, ctx } = a;
   const canDispatch = can(ctx.actor, 'technician.dispatch');
   const booking =
@@ -546,6 +596,7 @@ export async function finishRegister(
     ...(input.overnight ? { overnight: true } : {}),
     ...(booking ? { bookingNo: booking.bookingNo } : {}),
     ...(input.bracket ? { bracket: true } : {}),
+    ...(roomFitOverride ? { roomFitOverride } : {}),
     ...registerFlags(vip, input.autoRoom),
   };
   await logRoomEvent(tx, { spaceId, kind: 'register', registrationId: Number(reg!.id), detail, staffId: ctx.actor.id, at });
@@ -574,9 +625,10 @@ export async function registerAwaiting(
     today: string;
     ctx: OpContext;
     rules: RoomCenterRules;
+    roomFitOverride?: RoomFitOverrideRecord | null;
   },
 ): Promise<number> {
-  const { input, key, requestHash, x, spaceId, visitId, seller, at, today, ctx } = a;
+  const { input, key, requestHash, x, spaceId, visitId, seller, at, today, ctx, roomFitOverride } = a;
   const [item] = await tx<{ name: string; active: boolean; technicianRequired: boolean }[]>`
     SELECT name, active, technician_required FROM service_items WHERE id = ${input.itemId}`;
   if (!item || !item.active) throw unprocessable('ITEM_INACTIVE', '项目已停用或不存在，请重新选择');
@@ -605,6 +657,7 @@ export async function registerAwaiting(
     ...(input.note ? { note: input.note } : {}),
     ...(input.join ? { join: true } : {}),
     ...(input.overnight ? { overnight: true } : {}),
+    ...(roomFitOverride ? { roomFitOverride } : {}),
     ...registerFlags(vip, input.autoRoom),
   };
   await logRoomEvent(tx, { spaceId, kind: 'register', registrationId: Number(reg!.id), detail, staffId: ctx.actor.id, at });
@@ -641,11 +694,23 @@ export async function assignTechnician(deps: Deps, spaceId: number, raw: unknown
     const visitId = Number(guest.visit.id);
     // 先锁来访、再锁登记单：与结账（锁来访 → 关登记单）同一顺序，同时结账与补排不会互相等死
     assertOpen((await lockVisits(tx, [visitId])).get(visitId)!);
-    const [reg] = await tx<{ id: number; sessionId: number | null; pendingItemId: number | null; pendingTier: (typeof PRICE_TIERS)[number] | null; pendingQuantity: number | null }[]>`
-      SELECT id, session_id, pending_item_id, pending_tier, pending_quantity FROM room_registrations WHERE id = ${input.registrationId} AND status = 'open' FOR UPDATE`;
+    const [reg] = await tx<
+      {
+        id: number;
+        sessionId: number | null;
+        pendingItemId: number | null;
+        pendingTier: (typeof PRICE_TIERS)[number] | null;
+        pendingQuantity: number | null;
+        vip: boolean;
+        priorityProtectedAt: Date | null;
+        openedAt: Date;
+      }[]
+    >`
+      SELECT id, session_id, pending_item_id, pending_tier, pending_quantity, vip, priority_protected_at, opened_at FROM room_registrations WHERE id = ${input.registrationId} AND status = 'open' FOR UPDATE`;
     if (!reg) throw conflict('GUEST_NOT_IN_ROOM', `这位客人已经退房了，请刷新`);
     if (reg.sessionId !== null || reg.pendingItemId === null) throw conflict('ALREADY_ASSIGNED', `手牌 ${guest.visit.tagCode} 已经排了技师，请刷新`);
-    if (x.room.state?.maintenance) throw conflict('ROOM_MAINTENANCE', `${x.label} 在维修，恢复以后再排技师`);
+    // 店主 2026-12-18（第 70 节）：维修的房间手动派进来的客人照常补排技师；占用的房间不会有客人（两台终端同时操作的也拦）
+    if (x.room.state?.blockedAt) throw conflict('ROOM_BLOCKED', blockedText(x.label, x.room.state.blockedReason));
     const posted = await postChargesTx(
       tx,
       deps,
@@ -676,6 +741,7 @@ export async function assignTechnician(deps: Deps, spaceId: number, raw: unknown
     // CRM 房态 P02 需求 9：补排技师时点钟也只派给当班、空闲的
     if (input.callType === 'designated' && rules.designatedIdleOnly) await assertDesignatedIdle(tx, { technicianId: input.technicianId, sessionId: Number(sess.id), today });
     await tx`UPDATE room_registrations SET session_id = ${sess.id} WHERE id = ${reg.id}`;
+    await recordAwaitAssignCutInTx(tx, { assigned: { id: Number(reg.id), vip: reg.vip, priorityProtectedAt: reg.priorityProtectedAt, openedAt: reg.openedAt }, rules, at });
     await bumpRoomVersion(tx, [spaceId], ctx.actor.id, at);
     const detail = {
       room: x.label,
@@ -713,6 +779,8 @@ export const RoomExtendInput = z.object({
   expectedTotal: positiveCents('本次合计'),
   /** 续钟时改「客人是否过夜」（不带不改；PC25） */
   overnight: z.boolean().optional(),
+  /** 店主 2026-12-19：加钟时独立指定的出单员工号（选填，留空默认继承首单开单员）；不带时与升级前请求摘要一致 */
+  sellerNo: z.string('出单员的工号不正确').trim().max(MAX_SELLER_NO, `工号最多 ${MAX_SELLER_NO} 位`).optional(),
 });
 
 /** 续钟：就是钟房的加钟（按这张钟单的项目与档次加收、钟数与计划时长累加），多记一条房间事件 */
@@ -757,6 +825,7 @@ export async function extendRoom(deps: Deps, spaceId: number, raw: unknown, ctx:
     const posted = await postChargesTx(tx, deps, ext.visitId, parse(PostInput, { clientKey: key, lines: [line], expectedTotal: input.expectedTotal }), { key, requestHash, backfill: null }, ctx, {
       session: { extendId: input.sessionId },
     });
+    const customSeller = posted.lines[0] ? await recordBillLineSellerTx(tx, { billLineId: posted.lines[0].lineId, sellerNo: input.sellerNo, actorId: ctx.actor.id, at }) : null;
     if (input.overnight !== undefined && guest.registration) await tx`UPDATE room_registrations SET overnight = ${input.overnight} WHERE id = ${guest.registration.id}`;
     await bumpRoomVersion(tx, [spaceId], ctx.actor.id, at);
     const detail = {
@@ -769,6 +838,7 @@ export async function extendRoom(deps: Deps, spaceId: number, raw: unknown, ctx:
       ...(input.extendMode ? { extendMode: input.extendMode } : {}),
       amount: posted.total,
       sessionNo: s.sessionNo,
+      ...(customSeller ? { seller: `${customSeller.no} ${customSeller.name}` } : {}),
       ...(input.overnight !== undefined ? { overnight: input.overnight } : {}),
     };
     await logRoomEvent(tx, { spaceId, kind: 'extend', registrationId: guest.registration ? Number(guest.registration.id) : null, detail, staffId: ctx.actor.id, at });
@@ -839,6 +909,8 @@ export async function openRoomUsage(deps: Deps, spaceId: number, raw: unknown, c
     const x = roomOf(await openRooms(tx, await businessDate(tx, deps, at), [spaceId]), spaceId);
     if (x.kind === 'hotel') throw unprocessable('ROOM_NOT_USAGE', HOTEL_ELSEWHERE);
     assertOpenable(x, false, deps.config.timezone);
+    // 开单（派对房、台位）照旧拦维修（第 70 节，待确认 RF133）：与平面图、派对房看板的开单（usages.ts）同一条
+    if (x.room.state?.maintenance) throw conflict('ROOM_MAINTENANCE', `${x.label} 在维修（${x.room.state.maintenanceReason ?? ''}），恢复以后才能开单，请换一间`);
     const usageId = await openUsageTx(tx, deps, payload, key, ctx, { guardBookings: true });
     await bumpRoomVersion(tx, [spaceId], ctx.actor.id, at);
     await saveKey(tx, key, 'usage_open', requestHash, usageId, ctx.actor.id);
@@ -1286,13 +1358,14 @@ export const MaintenanceInput = z.object({
   expectedVersion,
 });
 
-type StateChange = 'maintenance' | 'restore' | 'dirty' | 'cleaned' | 'inspected';
+/** 店主 2026-12-18（迁移 1020）：多两样「占用」「取消占用」（room-block.ts） */
+type StateChange = 'maintenance' | 'restore' | 'dirty' | 'cleaned' | 'inspected' | 'block' | 'unblock';
 
 /**
- * 改房态的五样共用的外壳：带操作编号（space_state）；锁房态行、核对版本号与房间种类（客房不在这里改），写完加版本号、记事件与审计。
+ * 改房态的几样共用的外壳：带操作编号（space_state）；锁房态行、核对版本号与房间种类（客房不在这里改），写完加版本号、记事件与审计。
  * request 是原请求（摘要按除操作编号以外的内容算：同一个编号换了内容拒绝）
  */
-async function changeState(
+export async function changeState(
   deps: Deps,
   spaceId: number,
   request: { clientKey: string; expectedVersion: number } & Record<string, unknown>,
@@ -1312,7 +1385,7 @@ async function changeState(
       await tx`UPDATE room_clean_tasks SET status = 'done', ended_by = ${ctx.actor.id}, ended_at = ${at}
         WHERE space_id = ${spaceId} AND status = 'assigned' AND kind = ${kind === 'cleaned' ? 'clean' : 'inspect'}`;
     }
-    if (kind !== 'restore') {
+    if (kind !== 'restore' && kind !== 'unblock') {
       await tx`UPDATE room_clean_tasks SET status = 'dropped', ended_by = ${ctx.actor.id}, ended_at = ${at} WHERE space_id = ${spaceId} AND status = 'assigned'`;
     }
     await bumpRoomVersion(tx, [spaceId], ctx.actor.id, at);
@@ -1323,8 +1396,21 @@ async function changeState(
 }
 
 /**
+ * 锁住空间一行（FOR NO KEY UPDATE）以后再看一眼这间房里有没有人（钟单、使用单、登记单；这以前排在前面的派钟、开单都已经提交）：
+ * 设维修、占用（room-block.ts）都在房态行之后这样核对。派钟（共享锁）、开单都先锁这一行再读「占用」（派对房的开单还读「维修」），两边排队
+ */
+export async function spaceBusy(tx: Tx, spaceId: number): Promise<boolean> {
+  await tx`SELECT id FROM spaces WHERE id = ${spaceId} FOR NO KEY UPDATE`;
+  const [busy] = await tx<{ n: number }[]>`
+    SELECT ((SELECT count(*) FROM technician_sessions s JOIN visits v ON v.id = s.visit_id WHERE s.space_id = ${spaceId} AND s.status IN ('waiting', 'serving') AND v.status = 'open')
+          + (SELECT count(*) FROM space_usages u WHERE u.space_id = ${spaceId} AND u.status = 'open')
+          + (SELECT count(*) FROM room_registrations r JOIN visits v ON v.id = r.visit_id WHERE r.space_id = ${spaceId} AND r.status = 'open' AND v.status = 'open'))::int AS n`;
+  return busy!.n > 0;
+}
+
+/**
  * 维修：要原因与预计完成时间。有人用着的房间不能设（先退房、下钟、结束使用）。已经在维修的再提交一次是改原因与预计完成时间。
- * 房态行之后锁空间一行（FOR NO KEY UPDATE）：派钟、换房间、开单都先锁这一行再读「维修」，两边排队，不会一边设了维修一边刚好派进去。
+ * 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 70 节）：维修只拦自动派房，手动派照常，所以设了以后手动派进来的客人不拦（派对房的开单照旧拦）。
  */
 export async function setMaintenance(deps: Deps, spaceId: number, raw: unknown, ctx: OpContext): Promise<void> {
   const input = parse(MaintenanceInput, raw);
@@ -1333,13 +1419,9 @@ export async function setMaintenance(deps: Deps, spaceId: number, raw: unknown, 
     const until = new Date(input.expectedAt);
     if (until.getTime() <= at.getTime()) throw unprocessable('MAINTENANCE_PAST', '预计完成时间要比现在晚');
     if (until.getTime() > at.getTime() + MAX_MAINTENANCE_DAYS * 86_400_000) throw unprocessable('MAINTENANCE_FAR', `预计完成时间最远到 ${MAX_MAINTENANCE_DAYS} 天以后`);
-    await tx`SELECT id FROM spaces WHERE id = ${spaceId} FOR NO KEY UPDATE`;
-    // 锁住空间一行以后再看一眼有没有人用（这以前排在前面的派钟、开单都已经提交）
-    const [busy] = await tx<{ n: number }[]>`
-      SELECT ((SELECT count(*) FROM technician_sessions s JOIN visits v ON v.id = s.visit_id WHERE s.space_id = ${spaceId} AND s.status IN ('waiting', 'serving') AND v.status = 'open')
-            + (SELECT count(*) FROM space_usages u WHERE u.space_id = ${spaceId} AND u.status = 'open')
-            + (SELECT count(*) FROM room_registrations r JOIN visits v ON v.id = r.visit_id WHERE r.space_id = ${spaceId} AND r.status = 'open' AND v.status = 'open'))::int AS n`;
-    if (x.st.inUse || busy!.n > 0) throw conflict('ROOM_IN_USE', `${x.label} 正在用，不能设成维修：先退房（或下钟、结束使用）`);
+    if (x.st.inUse || (await spaceBusy(tx, spaceId))) throw conflict('ROOM_IN_USE', `${x.label} 正在用，不能设成维修：先退房（或下钟、结束使用）`);
+    // 店主 2026-12-18（第 70 节）：占用与维修不叠在一起，占着的先取消占用
+    if (x.room.state?.blockedAt) throw conflict('ROOM_BLOCKED', `${x.label} 占用中：先取消占用，再设维修`);
     const update = x.room.state?.maintenance ?? false;
     await tx`
       UPDATE space_room_states SET maintenance = true, maintenance_reason = ${input.reason}, maintenance_until = ${until},
@@ -1400,11 +1482,14 @@ export async function markCleaned(deps: Deps, spaceId: number, raw: unknown, ctx
   });
 }
 
-/** 查房完成（店主 2026-12-14）：待查 → 空闲（今天有预订的回到已预订）；查房的指派记「已完成」（点的人） */
+/**
+ * 查房完成（店主 2026-12-14）：待查 → 空闲（今天有预订的回到已预订）；查房的指派记「已完成」（点的人）。
+ * 店主 2026-12-18（第 70 节）：维修期间客人走了、清洁完成了的房间照旧显示维修，也能查房完成（还在维修）
+ */
 export async function markInspected(deps: Deps, spaceId: number, raw: unknown, ctx: OpContext): Promise<void> {
   const input = parse(VersionInput, raw);
   await changeState(deps, spaceId, input, 'inspected', ctx, async (tx, x) => {
-    if (x.st.status !== 'inspect') throw conflict('ROOM_NOT_INSPECT', `${x.label} 不是待查，请刷新`);
+    if (x.st.inUse || !x.st.inspect) throw conflict('ROOM_NOT_INSPECT', `${x.label} 不是待查，请刷新`);
     await tx`UPDATE space_room_states SET inspect_at = NULL WHERE space_id = ${spaceId}`;
     return { since: x.st.inspectSince };
   });

@@ -8,7 +8,7 @@
  * 店主 2026-12-12（第 43 节）：点一下「自动排房」，按人数与空闲房间排（autoArrange）：一起来的几位尽量排进一间放得下的、最小的空房。
  * 店主 2026-12-12（第 45 节）：自动排房按项目排房型——前面一排房型勾选（没动过时按项目自动勾：头疗项目勾头疗房），只排进勾的那几类。
  */
-import { massageSection } from '@shared/massage-rooms';
+import { massageScopeLabel, massageSection } from '@shared/massage-rooms';
 import { itemCategoryKey, itemCategoryTabs, matchesItemSearch, type PriceTier } from '@shared/catalog';
 import type { BoardTechnician } from '@shared/clockroom';
 import { normalizeTagCode } from '@shared/frontdesk';
@@ -20,7 +20,25 @@ import { gradeTier, type CallType, type TechnicianRules } from '@shared/technici
 import type { ServiceItem } from '@shared/types';
 import { oneSeat, shuffledRooms, singleFallback } from './roomRandom';
 import { bookingClash, notIdleText } from './roomDeskCrm';
-import { canHost, cantServe, fitsItem, heldFor, isDual, isServiceRoom, prefersItem, priceFor, roomItemsFor, roomName, rotationQueue, techLabel, tierAsked } from './roomDeskModel';
+import { GROUP_TAB_PREFIX } from './roomDeskMerge';
+import {
+  blockedText,
+  canHost,
+  canHostByHand,
+  cantServe,
+  fitsItem,
+  heldFor,
+  isDual,
+  isServiceRoom,
+  maintenancePending,
+  prefersItem,
+  priceFor,
+  roomItemsFor,
+  roomName,
+  rotationQueue,
+  techLabel,
+  tierAsked,
+} from './roomDeskModel';
 import { formatTime } from '../../lib/utils';
 
 /** 项目安排页的地址 */
@@ -69,6 +87,10 @@ export interface ArrangeRow {
   join: boolean;
   /** 房间是「自动排房」排的（店主 2026-12-12）：出单带 autoRoom，排房记录里写「自动排房」；手选、复制的为 false */
   autoRoom: boolean;
+  /** 特殊情况：康美部员工手动选了项目不支持的非客房房型并完成二次确认（自动排房禁用） */
+  overrideRoomFit?: boolean;
+  /** 康美养生 VIP 优先服务（迁移 1027）：候排加入优先服务队列 */
+  vip?: boolean;
   /** 单独使用备选房时确认过的核定人数。同行客人移走、房间容量改变后不能误用原先的同房安排。 */
   soloConfirmed?: number | null;
   /** 第二份文档需求 8：过夜，默认不过夜 */
@@ -163,6 +185,10 @@ export interface PlannedRow {
   join: boolean;
   /** 房间是自动排房排的：提交带 autoRoom（记进排房记录） */
   autoRoom: boolean;
+  /** 特殊情况跨房型安排（手动二次确认，自动排房禁用） */
+  overrideRoomFit?: boolean;
+  /** 康美养生 VIP 优先服务（迁移 1027）：候排加入优先服务队列 */
+  vip?: boolean;
   /** 提交时带的档次；价格跟技师等级时不带 */
   sendTier: PriceTier | undefined;
   /** 这一位的价钱；候排的是按默认档估的，补排技师时按技师定价挂账 */
@@ -186,6 +212,8 @@ export interface ArrangeEnv {
   now: number;
   /** 这位客人有没有还没处理的「挂账结果待确认」 */
   pendingVisit: (visitId: number) => boolean;
+  /** 具备康美部「项目安排」权限：特殊情况下可手动二次确认跨房型安排（客房除外，自动排房禁止） */
+  canOverrideRoomFit?: boolean;
 }
 
 export type RowProblem = { row: number; text: string };
@@ -216,6 +244,8 @@ export interface RoomPick {
   join: boolean;
   /** 店主 2026-12-15（FJ35）：房型把这个项目设成了首选（先选项目时排前面，卡片上标「首选」） */
   preferred: boolean;
+  /** 特殊情况跨房型候选（不在项目支持房型内，不含客房；选定必须二次确认提醒） */
+  overrideFit?: boolean;
 }
 
 /** 选房时另外要看的（康美养生的开单用）：这一单还要进几位（一次安排几位的），房间留给了排队等房的别人写原因 */
@@ -232,8 +262,8 @@ export const isMultiRoom = (r: RoomCard) => r.kind === 'service' && r.spaceId !=
 
 /**
  * 选房列表：康美养生的技师房、床位都列出来（看得到房态），能选的是空着的、或这一批别的列排了还有位置的（同房）、
- * 或有人在用但还没满的多人间（同房加人，选的时候再确认一次）；
- * 不能选的写原因——有人用着的写「该房间已被手牌 … 占用」，预约撞上这一单时段的写几点的预约，维修、待清、这一批已满、项目不在这间做。
+ * 或有人在用但还没满的多人间（同房加人，选的时候再确认一次）；店主 2026-12-18 起维修的也能手动选（不参与自动派房，autoArrange 另外去掉）；
+ * 不能选的写原因——有人用着的写「该房间已被手牌 … 占用」，预约撞上这一单时段的写几点的预约，占用、待清、这一批已满、项目不在这间做。
  * 与「一次性出单」时的核对、服务端的核对同一个口径（选的时候先拦，出单时再核一遍）
  */
 export function roomPicks(env: Pick<ArrangeEnv, 'rooms' | 'now' | 'capacityCheck' | 'defaultMinutes'>, item: ServiceItem | null, others: readonly (string | null)[], o: RoomPickOpts = {}): RoomPick[] {
@@ -250,10 +280,40 @@ export function roomPicks(env: Pick<ArrangeEnv, 'rooms' | 'now' | 'capacityCheck
   return [...list.filter((p) => p.preferred), ...list.filter((p) => !p.preferred)];
 }
 
-function roomBlock(r: RoomCard, item: ServiceItem | null, mates: number, env: Pick<ArrangeEnv, 'now' | 'capacityCheck' | 'defaultMinutes'>, o: RoomPickOpts): string | null {
+/**
+ * 特殊情况（康美部手动硬性安排）：列出当前项目不支持、但可安排康美项目的其他非客房房间（客房/虫洞/电竞/棋牌等永远排除）。
+ * 正常选房与自动排房绝不调用此列表；仅在康美部员工主动开启特殊情况开关或手敲不支持房号时使用，且选定前必须二次确认。
+ */
+export function overrideRoomPicks(
+  env: Pick<ArrangeEnv, 'rooms' | 'now' | 'capacityCheck' | 'defaultMinutes'>,
+  item: ServiceItem | null,
+  others: readonly (string | null)[],
+  o: RoomPickOpts = {},
+): RoomPick[] {
+  if (!item) return [];
+  return env.rooms
+    .filter((r) => isServiceRoom(r) && r.department === 'kangmei' && r.kind !== 'hotel' && !fitsItem(item, r))
+    .map((room) => {
+      const mates = others.filter((k) => k === room.key).length;
+      const why = roomBlock(room, item, mates, env, o, true);
+      return { room, ok: why === null, why, mates, join: why === null && room.status === 'in_use', preferred: false, overrideFit: true };
+    });
+}
+
+/** 特殊情况安排到不支持房型时的提醒正文（选房二次确认与手敲房号二次确认共用） */
+export function overrideRoomFitText(item: ServiceItem, room: Pick<RoomCard, 'code' | 'name' | 'businessType'>): string {
+  const sec = massageSection(item);
+  const scope = sec ? massageScopeLabel(sec, item.massageRoomTypes) : '项目支持房型';
+  return `「${item.name}」价目表支持房型为「${scope}」，${roomName(room)}（${room.businessType}）不在支持房型内。特殊情况下硬性安排请再次确认。`;
+}
+
+function roomBlock(r: RoomCard, item: ServiceItem | null, mates: number, env: Pick<ArrangeEnv, 'now' | 'capacityCheck' | 'defaultMinutes'>, o: RoomPickOpts, ignoreItemFit = false): string | null {
   const coming = Math.max(1, o.coming ?? 1);
-  if (item && !fitsItem(item, r)) return `「${item.name}」不在这间做`;
-  if (r.status === 'maintenance') return `维修中${r.maintenance?.reason ? `：${r.maintenance.reason}` : ''}`;
+  if (!ignoreItemFit && item && !fitsItem(item, r)) return `「${item.name}」不在这间做`;
+  // 店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 70 节）：维修的手动照常能选（维修期间客人走了还没收拾的先收拾）；占用的取消占用以后才能用
+  if (r.status === 'blocked') return blockedText(r);
+  if (maintenancePending(r) === 'dirty') return '维修中，上一位客人走了还没清洁：清洁完成后才能用';
+  if (maintenancePending(r) === 'inspect') return '维修中，还没查房：查房完成后才能用';
   if (r.status === 'dirty') return '待清：打扫完成后才能用';
   if (r.status === 'inspect') return '待查：查房完成后才能用';
   if (r.status === 'in_use') {
@@ -261,7 +321,7 @@ function roomBlock(r: RoomCard, item: ServiceItem | null, mates: number, env: Pi
     const busy = tags.length ? `该房间已被手牌 ${tags.join('、')} 占用` : '有人在用';
     // 多人间还没满的能接着安排（同房加人）；满了、不是多人间的照旧写谁占着
     if (!isMultiRoom(r) || (env.capacityCheck && r.guests.length + mates + coming > r.capacity!)) return busy;
-  } else if (!canHost(r)) return '现在不能安排';
+  } else if (!canHostByHand(r)) return '现在不能安排';
   if (mates > 0 && isLobbyBusinessType(r.businessType)) return '休息大厅的床位一位客人，这一批已经排了';
   if (r.status !== 'in_use' && env.capacityCheck && r.capacity && r.capacity > 0 && mates + coming > r.capacity) {
     return mates > 0 ? `已满：核定 ${r.capacity} 人，这一批已经排了 ${mates} 位` : `放不下 ${coming} 位：核定 ${r.capacity} 人`;
@@ -288,23 +348,66 @@ export const NO_ROOM_FILTER: RoomFilter = { type: null, floor: null };
 
 const squash = (s: string) => s.replace(/\s+/g, '').toLowerCase();
 
-/** 选房的筛选：敲的房号、房间名（包含就算，房号完全一样的排最前）与分类；敲了字就不看分类（照点单的搜法） */
-export function filterRoomPicks(list: readonly RoomPick[], q: string, f: RoomFilter): RoomPick[] {
+/** 选房的筛选：敲的房号、房间名（包含就算，房号完全一样的排最前）与分类（支持面板大类 g:<大类名> 与旗下细分房型）；敲了字就不看分类（照点单的搜法） */
+export function filterRoomPicks(list: readonly RoomPick[], q: string, f: RoomFilter, categories: readonly { key: string; name: string; group?: string }[] = []): RoomPick[] {
   const k = squash(q);
-  if (!k) return list.filter((p) => (f.type === null || p.room.categoryKey === f.type) && (f.floor === null || p.room.floor === f.floor));
+  if (!k) {
+    const groupKeys = f.type && f.type.startsWith(GROUP_TAB_PREFIX) ? new Set(categories.filter((c) => (c.group || c.name) === f.type!.slice(GROUP_TAB_PREFIX.length)).map((c) => c.key)) : null;
+    return list.filter((p) => (f.type === null || (groupKeys ? groupKeys.has(p.room.categoryKey) : p.room.categoryKey === f.type)) && (f.floor === null || p.room.floor === f.floor));
+  }
   const out = list.filter((p) => squash(p.room.code).includes(k) || squash(p.room.name).includes(k));
   return [...out].sort((a, b) => Number(squash(b.room.code) === k) - Number(squash(a.room.code) === k));
 }
 
 /** 在选房框里敲房号回车：房号完全一样的那一间（能选选它，不能选说原因）；没有完全一样的取列表里第一间能选的 */
-export function roomByText(list: readonly RoomPick[], q: string, f: RoomFilter): { pick: RoomPick | null; why: string | null } {
+export function roomByText(
+  list: readonly RoomPick[],
+  q: string,
+  f: RoomFilter,
+  categories: readonly { key: string; name: string; group?: string }[] = [],
+): { pick: RoomPick | null; why: string | null } {
   const k = squash(q);
   const exact = k ? list.find((p) => squash(p.room.code) === k) : undefined;
   if (exact) return exact.ok ? { pick: exact, why: null } : { pick: null, why: `${roomName(exact.room)}：${exact.why}` };
   // 没敲全房号时先取空着的，有人在用的多人间（同房加人）排在后面
-  const shown = filterRoomPicks(list, q, f);
+  const shown = filterRoomPicks(list, q, f, categories);
   const first = shown.find((p) => p.ok && !p.join) ?? shown.find((p) => p.ok);
   return first ? { pick: first, why: null } : { pick: null, why: k ? `没有对得上「${q.trim()}」又能用的房间` : '这一类没有能用的房间' };
+}
+
+export interface RoomFacetItem {
+  key: string;
+  name: string;
+  ok: number;
+  total: number;
+}
+
+export interface RoomFacetGroup extends RoomFacetItem {
+  /** 2 个及以上子房型时列旗下细分房型（与康美养生面板大类/子页签一致）；单房型大类为空 */
+  members: RoomFacetItem[];
+}
+
+/** 选房的大类与旗下房型：照康美养生面板 groupTabs 的口径合并，先按大类选，多房型大类下再细选旗下房型 */
+export function roomFacetGroups(list: readonly RoomPick[], categories: readonly { key: string; name: string; group?: string }[]): RoomFacetGroup[] {
+  const groups = new Map<string, RoomFacetItem[]>();
+  for (const c of categories) {
+    const all = list.filter((p) => p.room.categoryKey === c.key);
+    if (all.length === 0) continue;
+    const item: RoomFacetItem = { key: c.key, name: c.name, ok: all.filter((p) => p.ok).length, total: all.length };
+    const g = c.group || c.name;
+    groups.set(g, [...(groups.get(g) ?? []), item]);
+  }
+  return [...groups].map(([name, members]) =>
+    members.length === 1
+      ? { ...members[0]!, members: [] }
+      : {
+          key: `${GROUP_TAB_PREFIX}${name}`,
+          name,
+          ok: members.reduce((s, m) => s + m.ok, 0),
+          total: members.reduce((s, m) => s + m.total, 0),
+          members,
+        },
+  );
 }
 
 /** 选房的分类按钮：房型照房态的先后（只列有房间的），区域照楼层（两层以上才列）；每一格写能选几间 / 共几间 */
@@ -399,6 +502,91 @@ export function autoTypeChoices(rooms: readonly RoomCard[], categories: readonly
     const free = all.filter((r) => canHost(r) && !(r.spaceId !== null && excluded.has(r.spaceId))).length;
     return [{ key: c.key, name: c.name, free, total: all.length }];
   });
+}
+
+export interface AutoTypeMember extends AutoTypeChoice {
+  /** 参与自动排房的总间数（不含后台设为「不参加自动排房」的） */
+  autoTotal: number;
+  /** 后台设为「不参加自动排房」的间数 */
+  excluded: number;
+}
+
+export interface AutoTypeGroup {
+  /** 单房型大类用子房型 key（c<id>）；多房型大类用 g:<大类名> */
+  key: string;
+  /** 单房型大类用子房型名；多房型大类用大类名（与康美养生面板一致） */
+  name: string;
+  /** 旗下参与自动排房（autoTotal > 0）的子房型列表 */
+  members: AutoTypeMember[];
+  free: number;
+  autoTotal: number;
+  total: number;
+  excluded: number;
+}
+
+export interface AutoTypeExcludedGroup {
+  name: string;
+  total: number;
+  freeRooms: number;
+}
+
+export interface AutoTypePanel {
+  /** 参与自动排房的面板大类（至少有 1 间房未设「不参加自动排房」） */
+  groups: AutoTypeGroup[];
+  /** 整组全部设为「不参加自动排房」的大类（不展示为误导性的「空 0」勾选项） */
+  excludedGroups: AutoTypeExcludedGroup[];
+  /** 全部参与自动排房的子房型（供 shownTypes / autoTypeScope 使用） */
+  choices: AutoTypeMember[];
+}
+
+/**
+ * 项目安排自动排房的房型分组（店主 2026-12-19）：以康美养生面板的大类（房间类型）及其旗下房型为准。
+ * 整组全部设为「不参加自动排房」的大类不再以「空 0」出现在排进勾选项中，归入 excludedGroups 仅作温和提示。
+ */
+export function autoTypePanel(rooms: readonly RoomCard[], categories: readonly { key: string; name: string; group?: string }[], excluded: ReadonlySet<number>): AutoTypePanel {
+  const mine = rooms.filter((r) => isServiceRoom(r) && r.department === 'kangmei');
+  const grouped = new Map<string, (AutoTypeMember & { freeAll: number })[]>();
+  for (const c of categories) {
+    const all = mine.filter((r) => r.categoryKey === c.key);
+    if (all.length === 0) continue;
+    const autoRooms = all.filter((r) => !(r.spaceId !== null && excluded.has(r.spaceId)));
+    const member: AutoTypeMember & { freeAll: number } = {
+      key: c.key,
+      name: c.name,
+      free: autoRooms.filter(canHost).length,
+      total: all.length,
+      autoTotal: autoRooms.length,
+      excluded: all.length - autoRooms.length,
+      freeAll: all.filter(canHost).length,
+    };
+    const g = c.group || c.name;
+    grouped.set(g, [...(grouped.get(g) ?? []), member]);
+  }
+  const groups: AutoTypeGroup[] = [];
+  const excludedGroups: AutoTypeExcludedGroup[] = [];
+  for (const [groupName, allMembers] of grouped) {
+    const active = allMembers.filter((m) => m.autoTotal > 0);
+    const displayName = allMembers.length === 1 ? allMembers[0]!.name : groupName;
+    if (active.length === 0) {
+      excludedGroups.push({
+        name: displayName,
+        total: allMembers.reduce((s, m) => s + m.total, 0),
+        freeRooms: allMembers.reduce((s, m) => s + m.freeAll, 0),
+      });
+      continue;
+    }
+    const single = allMembers.length === 1;
+    groups.push({
+      key: single ? active[0]!.key : `${GROUP_TAB_PREFIX}${groupName}`,
+      name: displayName,
+      members: active.map(({ freeAll: _, ...m }) => m),
+      free: active.reduce((s, m) => s + m.free, 0),
+      autoTotal: active.reduce((s, m) => s + m.autoTotal, 0),
+      total: allMembers.reduce((s, m) => s + m.total, 0),
+      excluded: allMembers.reduce((s, m) => s + m.excluded, 0),
+    });
+  }
+  return { groups, excludedGroups, choices: groups.flatMap((g) => g.members) };
 }
 
 /** 房型名去掉末尾的「房」「间」「室」再比（头疗房 → 头疗，SPA 房 → spa）；剩不到两个字的不拿来对 */
@@ -522,7 +710,8 @@ export function autoArrange(
         const h = heldFor(o.waits, r);
         return h && !batch.has(h.visitId) ? `留给了排队等房的手牌 ${h.tagCode}` : null;
       },
-    }).filter((p) => p.ok && !p.join && !(p.room.spaceId !== null && o.excluded.has(p.room.spaceId)));
+      // 店主 2026-12-18：维修的房间不参与自动派房（手动点选照常）
+    }).filter((p) => p.ok && !p.join && p.room.status !== 'maintenance' && !(p.room.spaceId !== null && o.excluded.has(p.room.spaceId)));
     const scope = o.scope?.(item) ?? null;
     const inScope = scope ? list.filter((p) => scope.keys.has(p.room.categoryKey)) : list;
     all.set(t.id, new Set(inScope.map((p) => p.room.key)));
@@ -670,7 +859,13 @@ export function planArrange(rows: readonly ArrangeRow[], env: ArrangeEnv): { pla
     if (!room) return say(row, '请选房间');
     const earlier = before.filter((x) => x.roomKey === room.key).length;
     if (!isServiceRoom(room) || room.department !== 'kangmei') return say(row, `${roomName(room)} 不是康美部的技师房，不能在这里安排`);
-    if (!fitsItem(item, room)) return say(row, `「${item.name}」不在 ${roomName(room)} 做，请换一间`);
+    const needsOverride = !fitsItem(item, room);
+    if (needsOverride) {
+      if (r.autoRoom) return say(row, '自动排房不能跨房型安排：请清掉房号重新自动排房，或手动选房并二次确认');
+      if (!env.canOverrideRoomFit || !r.overrideRoomFit) {
+        return say(row, `「${item.name}」不在 ${roomName(room)} 做，请换一间${env.canOverrideRoomFit ? '（特殊情况请重新选房并二次确认）' : ''}`);
+      }
+    }
     // 店主 2026-12-12：有人在用的多人间、还没满的能接着安排（同房加人）——选房时确认过的才算，选的时候还空着、现在有人了的要重新点选确认
     const inUse = room.status === 'in_use';
     if (inUse && (!r.join || !isMultiRoom(room))) {
@@ -680,8 +875,11 @@ export function planArrange(rows: readonly ArrangeRow[], env: ArrangeEnv): { pla
         isMultiRoom(room) ? `${roomName(room)} 现在有人在用${tags ? `（手牌 ${tags}）` : ''}：要同房加人，重新点选这间房确认；不然请换一间` : `${roomName(room)} 现在不是空房（有人在用），请换一间`,
       );
     }
-    if (!inUse && earlier === 0 && !canHost(room))
-      return say(row, `${roomName(room)} 现在不是空房（${room.status === 'dirty' ? '待清' : room.status === 'inspect' ? '待查' : room.status === 'maintenance' ? '维修' : '有人在用'}），请换一间`);
+    if (!inUse && earlier === 0 && !canHostByHand(room)) {
+      if (room.status === 'blocked') return say(row, `${roomName(room)} ${blockedText(room)}，请换一间`);
+      const st = room.status === 'dirty' || maintenancePending(room) === 'dirty' ? '待清' : room.status === 'inspect' || maintenancePending(room) === 'inspect' ? '待查' : '有人在用';
+      return say(row, `${roomName(room)} 现在不是空房（${st}），请换一间`);
+    }
     if (r.autoRoom && !oneSeat(room) && r.soloConfirmed !== room.capacity && !rows.some((x) => x !== r && x.roomKey === room.key)) {
       return say(row, `${roomName(room)} 现在只有一位，请清掉房号重新自动排房，或手动选房确认`);
     }
@@ -744,6 +942,8 @@ export function planArrange(rows: readonly ArrangeRow[], env: ArrangeEnv): { pla
       room: d.room,
       join: d.join,
       autoRoom: d.r.autoRoom && !d.join,
+      ...(!fitsItem(d.item, d.room) && d.r.overrideRoomFit && !d.r.autoRoom ? { overrideRoomFit: true } : {}),
+      ...(d.r.vip ? { vip: true } : {}),
       sendTier: price.sendTier,
       unit,
       overnight: d.r.overnight && !isLobbyBusinessType(d.room.businessType),
@@ -793,6 +993,9 @@ export interface SoloArrange {
   overnight: boolean;
   join: boolean;
   autoRoom: boolean;
+  overrideRoomFit?: boolean;
+  /** 康美养生 VIP 优先服务（迁移 1027）：候排加入优先服务队列 */
+  vip?: boolean;
   /** 开单员的工号；空着记登录账号 */
   sellerNo: string;
   note: string;
@@ -825,6 +1028,8 @@ export function soloArrangeBody(clientKey: string, o: SoloArrange) {
         overnight: o.overnight,
         ...(o.join ? { join: true } : {}),
         ...(o.autoRoom && !o.join ? { autoRoom: true } : {}),
+        ...(o.overrideRoomFit && !o.autoRoom ? { overrideRoomFit: true } : {}),
+        ...(o.vip ? { vip: true } : {}),
         note: o.note,
         expectedTotal: Math.max(1, o.expectedTotal),
       },

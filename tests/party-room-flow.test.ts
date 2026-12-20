@@ -72,7 +72,7 @@ test('哪间算轰趴房（isPartyHostType、partyHostsItems）', async ({ step 
 
 test('房间页上轰趴房的键（noHostBlocks）：开房以后康美那一套能用，只不换房、不补单', async ({ step }) => {
   const party = card('party', '轰趴房', { usageTag: 'A001' });
-  await step('轰趴房：加钟、加项目、换技师、换项目、上下钟、F8、候排、提醒、提成人都不拦；换房（F7）、补单（bd）照旧拦', () => {
+  await step('轰趴房：加钟、加项目、换技师、换项目、上下钟、F8、候排、提醒都不拦；换房（F7）、补单（bd）照旧拦', () => {
     expect(isServiceRoom(party)).toBe(false);
     expect(isPartyHost(party)).toBe(true);
     for (const k of TECH_ONLY_KEYS) expect(noHostBlocks(party, k), k).toBe(k === 'F7' || k === 'bd');
@@ -108,10 +108,10 @@ test('跟台位一样开的（opensLikeTable）', async ({ step }) => {
     expect(opensLikeTable(card('party', '电竞房', { department: 'kangmei' }))).toBe(false);
     expect(opensLikeTable(card('service', 'SPA'))).toBe(false);
   });
-  await step('空闲、已预订的能开；待清、待查、维修、在用的不能', () => {
+  await step('空闲、已预订的能开；待清、待查、维修、占用、在用的不能', () => {
     expect(openable({ status: 'free' })).toBe(true);
     expect(openable({ status: 'booked' })).toBe(true);
-    for (const s of ['dirty', 'inspect', 'maintenance', 'in_use'] as const) expect(openable({ status: s }), s).toBe(false);
+    for (const s of ['dirty', 'inspect', 'maintenance', 'blocked', 'in_use'] as const) expect(openable({ status: s }), s).toBe(false);
   });
   await step('这张手牌开着哪一间：使用单的开单手牌、虫洞位上的客人', () => {
     const e = card('party', '电竞房', { key: 'E01', usageTag: 'A001' });
