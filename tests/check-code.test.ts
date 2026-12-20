@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { test } from './steps';
 import {
+  apiLogoutInSpec,
   compilerIncomplete,
   compilerProblems,
   floatingQueries,
@@ -202,6 +203,22 @@ describe('会滚动的内容区带定位（2026-12-20 后台「房间」滚到�
     ].join('\n');
     const found = scrollAreaWithoutPosition(code) as { line: number }[];
     expect(found.map((f) => f.line)).toEqual([1, 4, 7]);
+  });
+});
+
+describe('用例换账号先离开页面（2026-12-20 #894 全量 CI：warehouses 的下一个账号被送回上一个账号的页面）', () => {
+  it("浏览器用例里直接写 '/api/auth/logout' 的行认出来（引号不论）；别的接口、只在注释里提到退出的放过", () => {
+    const code = [
+      `const logout = (page: Page) => page.request.post('/api/auth/logout');`,
+      `await logoutByApi(page);`,
+      `await api.post("/api/auth/logout");`,
+      `await page.request.post('/api/auth/login', { data });`,
+      `// 换账号前先退出（见 ./session）`,
+      'await page.request.post(`/api/auth/logout`);',
+      `await s('POST', '/api/staffmp/auth/logout', token, {});`,
+    ].join('\n');
+    const found = apiLogoutInSpec(code) as { line: number }[];
+    expect(found.map((f) => f.line)).toEqual([1, 3, 6]);
   });
 });
 
