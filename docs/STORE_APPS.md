@@ -1,6 +1,6 @@
 # 门店应用：PWA、安卓「柚子门店」、Windows 外壳
 
-状态：**开发中**（店主 2026-12-20 定方案，决定见 [`PENDING_DECISIONS.md`](PENDING_DECISIONS.md)「门店应用」AP1–AP15）。这份文档的节号已被代码注释引用，只往后加，不改号。
+状态：**开发中**（店主 2026-12-20 定方案，决定见 [`PENDING_DECISIONS.md`](PENDING_DECISIONS.md)「门店应用」AP1–AP17）。这份文档的节号已被代码注释引用，只往后加，不改号。
 
 ## 1. 总览
 
@@ -101,7 +101,7 @@ Electron 外壳「柚子门店」（代码在 `desktop-shell/`，PR #903）。
 - **打印**：带主线的 USB 打印中转（`src/client/public/tools/usb-print-relay.ps1`，[`HARDWARE.md`](HARDWARE.md) 第 11 节，AP11），门店系统按 9101 等端口把单据打到这台电脑的 USB 打印机。页面打印照浏览器原来的做法。
 - **摄像头**：只给门店系统那个地址。
 - **自动更新**：electron-updater 看 `<门店系统>/apps/windows/`（`latest.yml`），后台下好，电脑空闲 10 分钟后静默装、装完重新打开。
-- **没有代码签名**：第一次运行时 SmartScreen 提示「Windows 已保护你的电脑」，点「更多信息」→「仍要运行」；以后的自动更新不再提示。
+- **没有代码签名**（店主 2026-12-20 定先不买证书，AP16）：第一次运行时 SmartScreen 提示「Windows 已保护你的电脑」，点「更多信息」→「仍要运行」；以后的自动更新不再提示。
 
 ### 4.1 窗口与实例核对
 
@@ -137,14 +137,14 @@ Electron 外壳「柚子门店」（代码在 `desktop-shell/`，PR #903）。
 ### 4.6 打包与验证
 
 - 开发：`npm --prefix desktop-shell ci`，`npm --prefix desktop-shell start`。类型检查：根 `npm run typecheck` 覆盖不依赖 electron 的 `desktop-shell/src/core`，`npm run typecheck:shell` 覆盖整个外壳（要先装外壳依赖，CI 不装）。用例：`tests/desktop-shell.test.ts`、`tests/local-bridge.test.ts`。
-- 正式包：`npm --prefix desktop-shell run dist`（Mac 上可打，但 exe 与快捷方式是 Electron 默认图标）或在 Windows 上 `npm --prefix desktop-shell run dist:win-host`（写进柚子图标）。产物 `release/yuzu-store-setup-<版本>.exe`、`.blockmap`、`latest.yml` 按第 6 节放进 `app-downloads/windows/`，先放安装包、最后换清单。
+- 正式包（店主 2026-12-20 定在 Windows 上打，AP17）：`npm --prefix desktop-shell run dist`（Mac 上可打，但 exe 与快捷方式是 Electron 默认图标）或在 Windows 上 `npm --prefix desktop-shell run dist:win-host`（写进柚子图标）。产物 `release/yuzu-store-setup-<版本>.exe`、`.blockmap`、`latest.yml` 按第 6 节放进 `app-downloads/windows/`，先放安装包、最后换清单。
 - 要 Windows 实机核对（PR #903 在容器里没测）：安装与 SmartScreen、自动更新的下载与空闲安装、串口读卡（RC300 串口模式）、USB 打印中转与防火墙、摄像头隐私设置、开机自启、全屏。
 
-### 4.7 待确认
+### 4.7 店主定的与现场做法
 
-1. **代码签名证书**：现在不签名，首次安装 SmartScreen 会提示，要点「更多信息 → 仍要运行」；买不买证书由店主定。
-2. **在哪台机器上打正式包**：Mac 能打（安装包与自动更新都对，图标是默认的）；Windows 上才写进柚子图标。
-3. **打印中转端口的防火墙**：外壳按每用户装、不提权，打印中转的端口要 Windows 防火墙放行，每台电脑用管理员身份跑一次 `usb-print-relay.ps1 -Port 9101 -OpenFirewall`。
+1. **代码签名证书**：店主 2026-12-20 定先不买（「证书先不买」，AP16）。不签名，首次安装 SmartScreen 会提示，要点「更多信息 → 仍要运行」；以后的自动更新不再提示。以后要买再定。
+2. **在哪台机器上打正式包**：店主 2026-12-20 定在 Windows 上打（「用 windows打包」，AP17）：本机角色在一台 Windows 电脑上 `npm --prefix desktop-shell run dist:win-host`，写进柚子图标；用哪台由店主指定。Mac 也能打（安装包与自动更新都对），但图标是 Electron 默认的，不用作正式包。
+3. **打印中转端口的防火墙**：现场做法，与代码无关（店主 2026-12-20 确认），代码不用改。只有用 USB 打印中转的电脑要管：外壳按每用户装、不提权，防火墙开着的，每台用管理员身份跑一次 `usb-print-relay.ps1 -Port 9101 -OpenFirewall`（设置里填了允许来源的只放行这些地址）；门店把防火墙整个关掉的不用这一步，但这台电脑的端口都对店内网络敞开，由门店自己决定。
 
 ## 5. 发版后空闲自动刷新
 
