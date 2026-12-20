@@ -190,3 +190,104 @@ test('支持休息大厅床位（lobby）与休闲娱乐（leisure：虫洞/电�
     { code: 'DJ01', businessType: '电竞', displayName: '电竞 01', capacity: 1 },
   ]);
 });
+
+// 重点观察：leisure/lobby 导入复用现有空间且 targetCategoryId 为空时修改 business_type（action='update'）及恢复（action='restore'）仍须经过占用中与挂接客房守卫；到期 2027-03-20；来源 PR #887 补修
+test('leisure 覆盖导入修改 business_type 或恢复时，仍拦住挂接客房与占用中的空间', async ({ step }) => {
+  const [f3] = await ctx.sql<{ id: number }[]>`SELECT id FROM floors WHERE store_id = 1 AND code = 'L3' LIMIT 1`;
+  const [staff] = await ctx.sql<{ id: number }[]>`SELECT id FROM staff WHERE role = 'owner' ORDER BY id LIMIT 1`;
+  const [rt] = await ctx.sql<{ id: number }[]>`INSERT INTO room_types (name, kind, price) VALUES ('守卫测试客房', 'daily', 300) RETURNING id`;
+  const [w301] = await ctx.sql<{ id: number }[]>`
+    INSERT INTO spaces (code, floor_id, business_type, capacity, display_name, sellable, verify_status)
+    VALUES ('W301', ${f3!.id}, '客房', 2, 'W301', true, 'confirmed') RETURNING id`;
+  await ctx.sql`INSERT INTO rooms (room_no, floor, room_type_id, space_id) VALUES ('W301', '3', ${rt!.id}, ${w301!.id})`;
+
+  const [w302] = await ctx.sql<{ id: number }[]>`
+    INSERT INTO spaces (code, floor_id, business_type, capacity, display_name, active, sellable, verify_status)
+    VALUES ('W302', ${f3!.id}, '客房', 2, 'W302', false, true, 'confirmed') RETURNING id`;
+  await ctx.sql`INSERT INTO rooms (room_no, floor, room_type_id, space_id) VALUES ('W302', '3', ${rt!.id}, ${w302!.id})`;
+
+  const [cd02] = await ctx.sql<{ id: number }[]>`
+    INSERT INTO spaces (code, floor_id, business_type, capacity, display_name, sellable, verify_status)
+    VALUES ('CD02', ${f3!.id}, '虫洞', 1, '虫洞 02', true, 'confirmed') RETURNING id`;
+  await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'G', from: 1, to: 1, width: 3, zone: 'female' });
+  const chk = await api<{ visits: { id: number }[] }>(ctx.app, ctx.owner, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: 'G001', zone: 'female' }] });
+  expect(chk.status, JSON.stringify(chk.body)).toBe(201);
+  await ctx.sql`
+    INSERT INTO wormhole_stays (space_id, visit_id, gender, open_key, opened_at, opened_by)
+    VALUES (${cd02!.id}, ${chk.body.visits[0]!.id}, 'female', ${randomUUID()}, now(), ${staff!.id})`;
+
+  await step('活跃挂接客房空间经 leisure/overlay 改业态为虫洞（update）被拦', async () => {
+    const csv = ['填写须知', '房号,房间类型,消费分区,可容纳人数,房间名称,英文名,房间描述', 'W301,虫洞,三楼,2,W301,,改类型'].join('\r\n');
+    const prev = await api<RoomListImportPreview>(ctx.app, ctx.owner, 'POST', '/api/admin/room-price-table/room-list/preview', {
+      fileName: 'guard-hotel.csv',
+      csv,
+      mode: 'overlay',
+      scope: 'leisure',
+    });
+    expect(prev.status, JSON.stringify(prev.body)).toBe(200);
+    expect(prev.body.ok).toBe(false);
+    expect(prev.body.blocked.map((b) => b.reason).join('；')).toContain('挂着客房房间');
+    const imp = await api<{ error: { code: string } }>(ctx.app, ctx.owner, 'POST', '/api/admin/room-price-table/room-list/import', {
+      fileName: 'guard-hotel.csv',
+      csv,
+      mode: 'overlay',
+      scope: 'leisure',
+      digest: prev.body.digest,
+      clientKey: randomUUID(),
+    });
+    expect(imp.status).toBe(422);
+    expect(imp.body.error.code).toBe('IMPORT_INVALID');
+    const [after] = await ctx.sql<{ businessType: string }[]>`SELECT business_type FROM spaces WHERE id = ${w301!.id}`;
+    expect(after!.businessType).toBe('客房');
+  });
+
+  await step('停用但仍挂接活跃客房的空间经 leisure/overlay 恢复并改业态（restore）被拦', async () => {
+    const csv = ['填写须知', '房号,房间类型,消费分区,可容纳人数,房间名称,英文名,房间描述', 'W302,虫洞,三楼,2,W302,,恢复改类型'].join('\r\n');
+    const prev = await api<RoomListImportPreview>(ctx.app, ctx.owner, 'POST', '/api/admin/room-price-table/room-list/preview', {
+      fileName: 'guard-restore.csv',
+      csv,
+      mode: 'overlay',
+      scope: 'leisure',
+    });
+    expect(prev.status, JSON.stringify(prev.body)).toBe(200);
+    expect(prev.body.ok).toBe(false);
+    expect(prev.body.blocked.map((b) => b.reason).join('；')).toContain('挂着客房房间');
+    const imp = await api<{ error: { code: string } }>(ctx.app, ctx.owner, 'POST', '/api/admin/room-price-table/room-list/import', {
+      fileName: 'guard-restore.csv',
+      csv,
+      mode: 'overlay',
+      scope: 'leisure',
+      digest: prev.body.digest,
+      clientKey: randomUUID(),
+    });
+    expect(imp.status).toBe(422);
+    expect(imp.body.error.code).toBe('IMPORT_INVALID');
+    const [after] = await ctx.sql<{ active: boolean; businessType: string }[]>`SELECT active, business_type FROM spaces WHERE id = ${w302!.id}`;
+    expect(after).toMatchObject({ active: false, businessType: '客房' });
+  });
+
+  await step('占用中的非客房空间经 leisure/overlay 改业态（update）被拦', async () => {
+    const csv = ['填写须知', '房号,房间类型,消费分区,可容纳人数,房间名称,英文名,房间描述', 'CD02,电竞,三楼,1,电竞 02,,改类型'].join('\r\n');
+    const prev = await api<RoomListImportPreview>(ctx.app, ctx.owner, 'POST', '/api/admin/room-price-table/room-list/preview', {
+      fileName: 'guard-busy.csv',
+      csv,
+      mode: 'overlay',
+      scope: 'leisure',
+    });
+    expect(prev.status, JSON.stringify(prev.body)).toBe(200);
+    expect(prev.body.ok).toBe(false);
+    expect(prev.body.blocked.map((b) => b.reason).join('；')).toContain('有人在用');
+    const imp = await api<{ error: { code: string } }>(ctx.app, ctx.owner, 'POST', '/api/admin/room-price-table/room-list/import', {
+      fileName: 'guard-busy.csv',
+      csv,
+      mode: 'overlay',
+      scope: 'leisure',
+      digest: prev.body.digest,
+      clientKey: randomUUID(),
+    });
+    expect(imp.status).toBe(422);
+    expect(imp.body.error.code).toBe('IMPORT_INVALID');
+    const [after] = await ctx.sql<{ businessType: string }[]>`SELECT business_type FROM spaces WHERE id = ${cd02!.id}`;
+    expect(after!.businessType).toBe('虫洞');
+  });
+});
