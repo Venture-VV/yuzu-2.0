@@ -850,7 +850,8 @@ export async function setSessionSpace(deps: Deps, id: number, raw: unknown, ctx:
     // 要换到房态中心「换房」（客人、钟单一起挪，锁两间房的房态）
     const [reg] = await tx<{ spaceId: number; code: string; displayName: string }[]>`
       SELECT r.space_id, coalesce(sp.bed_no, sp.code) AS code, sp.display_name FROM technician_sessions s
-      JOIN room_registrations r ON r.visit_id = s.visit_id AND r.status = 'open' AND s.id >= r.session_id
+      JOIN room_registrations r ON r.visit_id = s.visit_id AND r.status = 'open'
+        AND (s.id >= r.session_id OR (s.space_id = r.space_id AND s.status IN ('waiting', 'serving')))
       JOIN spaces sp ON sp.id = r.space_id
       WHERE s.id = ${id}`;
     if (reg && Number(reg.spaceId) !== input.spaceId) {

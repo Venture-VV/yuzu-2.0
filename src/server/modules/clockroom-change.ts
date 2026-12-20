@@ -22,7 +22,7 @@ import type { Actor, Deps, OpContext } from '../lib/context';
 import { AppError, conflict, notFound, unprocessable } from '../lib/errors';
 import { NO_REASON, optionalReason, parse, positiveCents } from '../lib/validate';
 import { currentStoreId } from '../lib/store-context';
-import { assertBillUnlocked, assertOpen, businessDate, hashRequest, loadBills, lockVisits, runIdempotent } from './frontdesk';
+import { assertBillUnlocked, assertOpen, businessDate, hashRequest, loadBills, lockVisits, runIdempotent, saveKey } from './frontdesk';
 import { assertSessionRoom, clockroomBoard, loadClockroomRules, lockQueue, logEvent, offStatus, signOutIfDone, statusMap, writeStatus, type SessionLine } from './clockroom';
 import { locateSessionEnd, locateSignOut } from './locations';
 import { assertItemsFitRoom, assertItemsFitSpace, takeHeldRoom } from './room-waits';
@@ -254,18 +254,29 @@ export async function changeSessionItem(deps: Deps, sessionId: number, raw: unkn
         {
           id: number;
           spaceId: number;
+          sessionId: number | null;
+          pendingItemId: number | null;
           sellerNo: string;
           sellerName: string;
           note: string;
+          openedAt: Date;
+          kind: string;
           overnight: boolean;
           vip: boolean;
           vipLevel: number;
         }[]
       >`
-        SELECT id, space_id, seller_no, seller_name, note, overnight, vip, vip_level
+        SELECT id, space_id, session_id, pending_item_id, seller_no, seller_name, note, opened_at, kind, overnight, vip, vip_level
         FROM room_registrations WHERE visit_id = ${visit.id} AND status = 'open' ORDER BY id DESC LIMIT 1 FOR UPDATE`;
       if (!reg) throw conflict('ROOM_NOT_IN_USE', '没有找到该客人的开房登记单，请刷新后重试');
-      // 登记单的 session_id 不可改（触发器保护）：按只追加原则结束原登记单，另建一张待派候排登记单
+      // 登记单上已经候排着一个项目（还没补排技师）的，再转候排会把那一个顶掉：先补排或退掉那一个
+      if (reg.sessionId === null && reg.pendingItemId !== null) {
+        throw conflict('ROOM_ALREADY_AWAITING', '这位客人已经有一个候排的项目还没排技师，请先补排技师或退掉那一项，再转候排');
+      }
+      // 登记单的 session_id 不可改（触发器保护）：按只追加原则结束原登记单，另建一张待派候排登记单。
+      // 新登记单接着原来的开房时刻（opened_at 照原单）：房间计费段（roomSegmentOf）、开房时长、过夜都从客人原来开房那一刻算，
+      // 原单记成撤销（不在计费段里重复算，Codex 审查 #4992261471）。种类照原单（括单、普通……）。
+      // 同一位客人还有别的钟单在这间房里没结束的照样挂在客人名下（loadRoomFacts 按「在这间房、没结束」认，Codex 审查 #4992261473）
       await tx`
         UPDATE room_registrations
         SET status = 'closed', close_kind = 'revoked', closed_at = ${at}, closed_by = ${ctx.actor.id}
@@ -275,7 +286,7 @@ export async function changeSessionItem(deps: Deps, sessionId: number, raw: unkn
                                         opened_at, opened_by, open_key, kind, overnight, vip, vip_level,
                                         pending_item_id, pending_tier, pending_quantity)
         VALUES (${targetSpaceId ?? Number(reg.spaceId)}, ${visit.id}, NULL, ${reg.sellerNo}, ${reg.sellerName}, ${reg.note}, 'open',
-                ${at}, ${ctx.actor.id}, ${key}, 'normal', ${reg.overnight}, ${reg.vip}, ${reg.vipLevel},
+                ${reg.openedAt}, ${ctx.actor.id}, ${key}, ${reg.kind}, ${reg.overnight}, ${reg.vip}, ${reg.vipLevel},
                 ${input.itemId}, ${input.tier ?? null}, ${input.quantity})`;
       await tx`
         INSERT INTO technician_session_changes (session_id, new_session_id, kind, from_item_id, to_item_id, reason, created_by, created_at)
@@ -324,6 +335,9 @@ export async function changeSessionItem(deps: Deps, sessionId: number, raw: unkn
         ip: ctx.ip,
         businessDate: today,
       });
+      // 转候排不挂新项目（与开房候排 registerAwaiting 一样，补排技师时再挂账派钟），所以不经 postChargesTx；
+      // 操作编号照样在最后写（先与「确认作废」串行核对），原样重提查回原结果、同一编号换内容拒绝（Codex 审查 #4992261468）
+      await saveKey(tx, key, 'bill_post', requestHash, visit.id, ctx.actor.id);
       return visit.id;
     }
 

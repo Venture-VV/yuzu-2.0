@@ -320,7 +320,7 @@ export const RegisterInput = z
  */
 export const finishedLobbyRegSql = (db: Db | Tx) => db`
   ((r.session_id IS NOT NULL OR r.kind = 'rest')
-   AND NOT EXISTS (SELECT 1 FROM technician_sessions s WHERE s.visit_id = r.visit_id AND s.id >= coalesce(r.session_id, 0) AND s.status IN ('waiting', 'serving')))`;
+   AND NOT EXISTS (SELECT 1 FROM technician_sessions s WHERE s.visit_id = r.visit_id AND (s.id >= coalesce(r.session_id, 0) OR s.space_id = r.space_id) AND s.status IN ('waiting', 'serving')))`;
 
 /**
  * 这位客人已经登记在别的房间：一位客人同时只登记在一间房。

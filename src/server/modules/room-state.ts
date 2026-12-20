@@ -65,7 +65,7 @@ export async function closeRegistrationsOfVisits(tx: Tx, visitIds: number[], kin
  */
 export const leftRegSql = (db: Db | Tx) => db`
   (r.kind <> 'rest' AND r.session_id IS NOT NULL
-   AND NOT EXISTS (SELECT 1 FROM technician_sessions x WHERE x.visit_id = r.visit_id AND x.id >= r.session_id AND x.status IN ('waiting', 'serving')))`;
+   AND NOT EXISTS (SELECT 1 FROM technician_sessions x WHERE x.visit_id = r.visit_id AND (x.id >= r.session_id OR x.space_id = r.space_id) AND x.status IN ('waiting', 'serving')))`;
 
 /** 这一间里下了钟的登记算不算已经离开（用不用 leftRegSql）：轰趴房与休息大厅的床位，与 loadRoomFacts 同一条；别家店的按不算 */
 export async function leftRegsDrop(db: Db | Tx, spaceId: number): Promise<boolean> {
