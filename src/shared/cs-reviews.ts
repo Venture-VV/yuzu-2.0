@@ -125,6 +125,36 @@ export type CsSendKind = 'submit' | 'forward' | 'review';
 export const CS_SEND_KIND_LABELS: Record<CsSendKind, string> = { submit: '登记差评', forward: '转发抄送', review: '评查更新' };
 export type CsEventKind = 'submit' | 'review' | 'forward' | 'reply';
 export const CS_EVENT_KIND_LABELS: Record<CsEventKind, string> = { submit: '登记', review: '评查', forward: '转发', reply: '部门回复' };
+export type CsSeenAction = 'view' | 'ack' | 'rectify';
+
+/** 跨页 / 当页强制差评提醒条目（对应本人名下尚未确认留痕的差评抄送） */
+export interface CsPendingAlert {
+  reviewId: number;
+  sendId: number;
+  /** 涉及的全部部门名称（顿号拼接） */
+  deptNames: string;
+  /** 当前负责人分管且本次被抄送的部门名称（用于弹窗标题「提醒 XX 有一条差评」） */
+  myDeptNames: string;
+  /** 差评精简内容（用于强制弹窗摘要展示） */
+  excerpt: string;
+  occurredOn: string;
+  createdAt: string;
+  kind: CsSendKind;
+}
+
+/** 多部门独立查看与整改留痕（每方独立查看、独立回复，互不覆盖、互不过滤） */
+export interface CsDeptTrack {
+  deptKey: string;
+  deptName: string;
+  headId: number | null;
+  headName: string;
+  hasHead: boolean;
+  /** 该部门负责人最近一次有效查看/确认留痕时刻 */
+  readAt: string | null;
+  /** 该部门在最近一次转发（或登记）后是否已由该部门负责人回复整改 */
+  repliedAt: string | null;
+  repliedByName: string | null;
+}
 
 /**
  * 组织架构里的一个部门与它现在的负责人（KF5：指定的在职主管，没指定按本部门在职负责人里最早建的）。
@@ -154,7 +184,7 @@ export function csHeadNote(h: CsHead): string {
   return `${who} · ${how} · ${where}`;
 }
 
-/** 这位员工在差评这件事上是谁：所在部门、是哪几个部门的负责人、能不能管、当前待办数与开关状态 */
+/** 这位员工在差评这件事上是谁：所在部门、是哪几个部门的负责人、能不能管、当前待办数、未确认强制提醒与开关状态 */
 export interface CsMe {
   deptKey: string | null;
   deptName: string | null;
@@ -163,10 +193,14 @@ export interface CsMe {
   canManage: boolean;
   /** 应用总开关是否开启 */
   enabled: boolean;
-  /** 我负责的部门里还没回复整改的未闭环差评条数 */
+  /** 我负责的部门里还没回复整改的未闭环差评条数（多部门各自独立计数） */
   pendingReplyCount: number;
   /** 我名下还没读的差评站内通知条数 */
   unreadNoticeCount: number;
+  /** 我名下尚未查看确认留痕的未闭环差评提醒队列（跨页/当页强制提醒弹窗数据源） */
+  pendingAlerts: CsPendingAlert[];
+  /** 门店系统当前权威时刻 ISO（消除终端时钟误差） */
+  serverNow: string;
 }
 
 export interface CsImage {
@@ -205,11 +239,17 @@ export interface CsReviewRow {
   headCc: { name: string; hasHead: boolean; readAt: string | null } | null;
   /** 涉及的全部部门负责人最近一次抄送状态 */
   headCcs: CsHeadCc[];
+  /** 涉及的全部部门各自独立的查看与整改留痕（每方独立追踪，互不过滤） */
+  deptTracks: CsDeptTrack[];
   /** 最近一次转发选的反馈时限；没有为 null */
   replyDueAt: string | null;
   lastReplyAt: string | null;
-  /** 没闭环，部门还没回复（或最近一次转发以后还没回复） */
+  /** 没闭环且仍有涉及部门（有负责人）尚未回复（或最近一次转发后尚未回复） */
   needsReply: boolean;
+  /** 我分管的涉及部门中是否仍有未回复整改（多部门互不代消） */
+  myNeedsReply: boolean;
+  /** 我名下在这条差评上是否仍有未查看确认留痕的抄送/收件记录 */
+  myUnreadCc: boolean;
   /** needsReply 且过了反馈时限（KF9 标红） */
   replyOverdue: boolean;
   /** 部门回复了、客服部还没再评查过：待客服部复核 */

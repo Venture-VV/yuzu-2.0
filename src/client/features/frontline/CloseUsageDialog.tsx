@@ -21,6 +21,21 @@ import { roomsKey } from '../../lib/rooms';
 
 type UsageSpace = Pick<FloorMapSpace, 'id' | 'code' | 'displayName' | 'businessType' | 'capacity'>;
 
+type UsagePrice = NonNullable<FloorMapUsage['price']>;
+/** 价格表那一行的收法：升级前的服务端不带 mode，tierHours 为空的就是按人按小时（5e-3b） */
+const priceMode = (p: UsagePrice) => p.mode ?? (p.tierHours === null ? 'person' : 'package');
+/** 结束框里一句怎么收（JG59 起按小时的棋牌房、台位等也照价格表） */
+function priceHow(p: UsagePrice): string {
+  switch (priceMode(p)) {
+    case 'person':
+      return '按人按小时，房里登记的每张手牌一段';
+    case 'hourly':
+      return '按价格表按小时收：起开价管起开那几小时，之后按小时加收，到封顶按封顶';
+    default:
+      return `开单选的 ${p.tierHours ?? '—'} 小时档，超了自动升档、只升不降`;
+  }
+}
+
 /** 结束使用（正常结束）或撤单（开错了，写原因；挂过的费用另到前台作废） */
 function CloseUsageDialog({
   usage,
@@ -99,12 +114,15 @@ function CloseUsageDialog({
       <PendingPanel op={op} onResolved={finish} />
       <div className="space-y-3" data-testid="usage-close">
         {mode === 'end' ? (
-          usage.price ? (
+          usage.price && priceMode(usage.price) === 'free' ? (
+            <p className="text-[13.5px] text-ink-2" data-testid="usage-close-fee">
+              价格表写的是不收：结束不挂房费，房间变空闲。
+            </p>
+          ) : usage.price ? (
             <Notice tone="info" title={`结束时按价格表挂房费：到现在约 ${usage.price.amount === null ? '—' : formatYuan(usage.price.amount)}`}>
               <p data-testid="usage-close-fee">
-                {usage.price.tierHours === null ? '按人按小时，房里登记的每张手牌一段' : `开单选的 ${usage.price.tierHours} 小时档，超了自动升档、只升不降`}（
-                {usage.price.text ?? '算不了，请值班经理核对价格表'}）；用了多久按确认结束那一刻算。
-                {usage.price.tierHours === null ? '每位那份记在各自手牌上（手牌没门票的挂付费人）。' : `挂到主手牌 ${usage.tagCode} 的手牌账单上。`}
+                {priceHow(usage.price)}（{usage.price.text ?? '算不了，请值班经理核对价格表'}）；用了多久按确认结束那一刻算。
+                {priceMode(usage.price) === 'person' ? '每位那份记在各自手牌上（手牌没门票的挂付费人）。' : `挂到主手牌 ${usage.tagCode} 的手牌账单上。`}
               </p>
             </Notice>
           ) : catalogFee && usage.catalog ? (

@@ -3,6 +3,7 @@
 
 import type { PartyRoomPriceView } from './party-room-price';
 import type { FeePackage } from './room-fees';
+import type { RoomPriceMode } from './room-price-plan';
 
 /** 开单即占用的业态（后台可改，待确认） */
 export const DEFAULT_USAGE_BUSINESS_TYPES = ['派对房', '宠物轰趴房', '娱乐室'] as const;
@@ -270,7 +271,15 @@ export interface UsageDetail {
    * 房间价格表 5e-3a（FJ10）：「新房费计价」打开以后开的轰趴房按价格表收——开单选的档、能选的几档、按此刻（结束了的按结束那刻）算的应收与怎么算的。
    * 有它的不看 catalog、pricing；升级前的服务端没有
    */
-  price?: { tierHours: number | null; tiers: PartyTier[]; amount: number | null; text: string | null; round: string | null } | null;
+  price?: {
+    /** 价格表那一行的收法（JG59 起按小时、不收也记快照；升级前的服务端没有，没有时 tierHours 为空即按人按小时） */
+    mode?: RoomPriceMode;
+    tierHours: number | null;
+    tiers: PartyTier[];
+    amount: number | null;
+    text: string | null;
+    round: string | null;
+  } | null;
   /**
    * 5e-3b（JG8）：按人按小时的房里登记的每张手牌一段（登记先后）；付费人那一位 payer。
    * 店主 2026-12-20 起开房计时房（棋牌房、轰趴房……）加过人的也有：payer 是主手牌，别的只登记、不挂房费；没加过人的为空
@@ -312,6 +321,31 @@ export interface UsageGuestView {
   leftAt: string | null;
 }
 
+/** 价格表那一行的收法，给页面写（JG59）：「按小时」「按小时，起开 ¥188/2 小时，之后每小时 ¥88」 */
+export interface UsagePricePlanView {
+  mode: RoomPriceMode;
+  label: string;
+  text: string;
+}
+
+/** 规则页「派对房等」照价格表显示的一行（JG58）：价格表的一行（房型）与归它的房号 */
+export interface UsageRulePriceRow {
+  categoryId: number;
+  /** 房间类型（价格表的组）名 */
+  group: string;
+  /** 房型（价格表的行）名 */
+  name: string;
+  mode: RoomPriceMode;
+  /** 「按小时，起开 ¥188/2 小时，之后每小时 ¥88，封顶 ¥799/12 小时」 */
+  text: string;
+  rooms: string[];
+}
+
+/** 规则页「派对房等」照价格表显示（JG58）：每个业态在价格表里的几行；outside 是价格表里没有或那一行收法不适用的房号（照规则页的计费收） */
+export interface UsageRulePrices {
+  types: { businessType: string; rows: UsageRulePriceRow[]; outside: string[] }[];
+}
+
 /** 价格表「只卖套餐」的一档：几小时、多少钱（分） */
 export interface PartyTier {
   hours: number;
@@ -332,8 +366,10 @@ export interface UsageBoardSpace {
   pricing: UsageDetail['pricing'];
   /** 按价目表「轰趴房」那几档计费的（在 pricing 之前） */
   catalog?: PartyRoomPriceView | null;
-  /** 5e-3a：现在开单按价格表收的（开关打开着、价格表那一行只卖套餐）——开单要选的几档；不按价格表的为空 */
+  /** 5e-3a：现在开单按价格表收的、价格表那一行只卖套餐——开单要选的几档；不是只卖套餐的为空 */
   partyTiers?: PartyTier[] | null;
+  /** JG59：现在开单照价格表收（不看「新房费计价」开关）——那一行怎么收；有它的不看 pricing、catalog；不照价格表的为空 */
+  pricePlan?: UsagePricePlanView | null;
   /** 开着的使用单；空闲为 null */
   usage: UsageDetail | null;
 }

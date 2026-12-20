@@ -1,12 +1,15 @@
-// 差评详情与部门负责人整改回复（员工小程序 1.19.0，docs/CS_REVIEWS.md）：
-//   · 打开自动记已读（同步更新 cs_review_recipients 与 oa_notifications 已读状态）；
+// 差评详情与部门负责人整改回复（员工小程序，docs/CS_REVIEWS.md）：
+//   · 多部门场景逐部门独立展示「查看留痕」与「整改留痕」，任一方查看或回复绝不过滤或消解另一方提醒与待办；
+//   · 涉及部门负责人尚未通过强制弹窗确认本条差评时，优先由全局强制弹窗要求勾选「我已知晓」/「立即整改」后落库留痕，
+//     普通责任人/无弹窗角色打开详情或停留期间收到新转发均自动标已读并刷新状态；
 //   · 涉及任一部门的 WCP 负责人可在页内提交整改措施、预计完成日期与整改照片（最多 4 张），
-//     提交走「结果待确认」（pending.ts 的 cs_review_reply），成功后消息状态立即更新为「已回复 · 待复核」；
-//   · 页面开启期间每 20 秒静默同步一次，系统版本更新（watchBuild）时立即重拉。
+//     提交走「结果待确认」（pending.ts 的 cs_review_reply），成功后自动更新留痕与状态；
+//   · 页面开启期间采用零漂移绝对锚点每 20 秒静默同步一次，系统版本更新（watchBuild）时立即重拉。
 
 import type { CsEvent, CsReviewDetail } from '../../../../src/shared/cs-reviews';
 import type { StaffMpMe } from '../../../../src/shared/staffmp';
 import { isApiError, isOffline, messageOf } from '../../utils/api';
+import { clearCsAlertsOnClosed, computeAlignedDelay, csServerNowMs, monoNow, syncCsAlerts, watchCsAlert, watchCsRectifyFocus } from '../../utils/cs-alert';
 import type { CsMsgTone, CsSignedImage } from '../../utils/cs-reviews';
 import {
   CS_CLOSED_MESSAGE,
@@ -34,6 +37,9 @@ interface HeadRowView {
   headName: string;
   readText: string;
   readDone: boolean;
+  replyText: string;
+  replyDone: boolean;
+  hasHead: boolean;
 }
 
 interface EventRowView {
@@ -45,6 +51,7 @@ interface EventRowView {
   note: string;
   ownerName: string;
   planDate: string;
+  toText: string;
   ccText: string;
   images: CsSignedImage[];
 }
@@ -59,36 +66,74 @@ const POLL_MS = 20000;
 
 let me: StaffMpMe | null = null;
 let pollTimer: number | null = null;
+let pollRunning = false;
+let pollAnchorMono = 0;
 let unwatchBuild: (() => void) | null = null;
-let seenSent = false;
+let unwatchAlert: (() => void) | null = null;
+let unwatchFocus: (() => void) | null = null;
+let lastAlertCount = -1;
+let markingSeen = false;
 let seq = 0;
 
-function buildHeadRows(d: CsReviewDetail): HeadRowView[] {
+function buildHeadRows(d: CsReviewDetail, now: Date): HeadRowView[] {
+  if (d.deptTracks && d.deptTracks.length) {
+    return d.deptTracks.map((t) => {
+      const readDone = !!t.readAt;
+      const replyDone = !!t.repliedAt;
+      const readText = !t.hasHead ? '未设主管' : readDone ? `已查看 ${shortTime(t.readAt!, now)}` : '未查看';
+      const replyText = !t.hasHead ? '无需回复' : replyDone ? `已整改 ${shortTime(t.repliedAt!, now)}` : '待整改';
+      return {
+        deptKey: t.deptKey,
+        deptName: t.deptName,
+        headName: t.hasHead ? t.headName : '暂无负责人',
+        readText,
+        readDone,
+        replyText,
+        replyDone,
+        hasHead: t.hasHead,
+      };
+    });
+  }
   const ccs = d.headCcs || [];
   const list = d.heads && d.heads.length ? d.heads : [{ deptKey: d.deptKey, deptName: d.deptName, head: d.head }];
   return list.map((h) => {
     const cc = ccs.find((c) => c.deptKey === h.deptKey);
+    const hasHead = !!(h.head || (cc && cc.hasHead));
     const readDone = !!(cc && cc.readAt);
     const headName = h.head ? h.head.name : cc && cc.hasHead ? cc.name : '暂无负责人';
-    const readText = !h.head && !(cc && cc.hasHead) ? '未设主管' : readDone ? `已读 ${shortTime(cc!.readAt!)}` : '未读';
-    return { deptKey: h.deptKey, deptName: h.deptName, headName, readText, readDone };
+    const readText = !hasHead ? '未设主管' : readDone ? `已查看 ${shortTime(cc!.readAt!, now)}` : '未查看';
+    return {
+      deptKey: h.deptKey,
+      deptName: h.deptName,
+      headName,
+      readText,
+      readDone,
+      replyText: !hasHead ? '无需回复' : d.needsReply ? '待整改' : '已整改',
+      replyDone: !d.needsReply,
+      hasHead,
+    };
   });
 }
 
-function mapEventBase(e: CsEvent): EventRowView {
-  const ccNames = (e.recipients || [])
+function mapEventBase(e: CsEvent, now: Date): EventRowView {
+  const recipients = e.recipients || [];
+  const toNames = recipients
+    .filter((r) => r.role === 'to')
+    .map((r) => `${r.name}${r.staffId === null ? '' : r.readAt ? '（已看）' : '（未看）'}`);
+  const ccNames = recipients
     .filter((r) => r.role === 'cc')
-    .map((r) => `${r.name}${r.readAt ? '（已读）' : '（未读）'}`);
+    .map((r) => `${r.name}${r.staffId === null ? '' : r.readAt ? '（已看）' : '（未看）'}`);
   return {
     id: e.id,
     kindText: CS_EVENT_TEXT[e.kind] || e.kind,
     staffName: e.staffName,
-    time: shortTime(e.createdAt),
+    time: shortTime(e.createdAt, now),
     statusText: e.status ? CS_STATUS_TEXT[e.status] || e.status : '',
     note: e.note,
     ownerName: e.ownerName,
     planDate: e.planDate || '',
-    ccText: ccNames.length ? `抄送：${ccNames.join('、')}` : '',
+    toText: toNames.length ? `责任人/发给：${toNames.join('、')}` : '',
+    ccText: ccNames.length ? `抄送负责人：${ccNames.join('、')}` : '',
     images: [],
   };
 }
@@ -97,6 +142,8 @@ Page({
   data: {
     large: false,
     id: 0,
+    wantFocusReply: false,
+    replyFocus: false,
     state: 'loading',
     closed: false,
     error: '',
@@ -113,6 +160,7 @@ Page({
     ownerName: '',
     canReply: false,
     needsReply: false,
+    myNeedsReply: false,
     replyToCheck: false,
     replyDueText: '',
     heads: [] as HeadRowView[],
@@ -129,11 +177,27 @@ Page({
   },
 
   onLoad(q: Record<string, string | undefined>) {
-    seenSent = false;
+    markingSeen = false;
+    lastAlertCount = -1;
     if (unwatchBuild) unwatchBuild();
-    this.setData({ large: largeTextOn(), id: Number(q.id) || 0 });
+    if (unwatchAlert) unwatchAlert();
+    if (unwatchFocus) unwatchFocus();
+    this.setData({ large: largeTextOn(), id: Number(q.id) || 0, wantFocusReply: q.focus === 'reply', replyFocus: false });
     unwatchBuild = watchBuild(() => {
       if (this.data.id) this.load(true);
+    });
+    unwatchAlert = watchCsAlert((s) => {
+      if (lastAlertCount >= 0 && s.total < lastAlertCount && this.data.id && this.data.state === 'ready') {
+        this.load(true);
+      }
+      lastAlertCount = s.total;
+    });
+    unwatchFocus = watchCsRectifyFocus((reviewId) => {
+      if (reviewId === this.data.id) {
+        this.setData({ wantFocusReply: true });
+        this.load(true);
+        this.focusReplySection();
+      }
     });
   },
 
@@ -158,16 +222,43 @@ Page({
     this.stopPoll();
     if (unwatchBuild) unwatchBuild();
     unwatchBuild = null;
+    if (unwatchAlert) unwatchAlert();
+    unwatchAlert = null;
+    if (unwatchFocus) unwatchFocus();
+    unwatchFocus = null;
   },
 
   startPoll() {
-    if (pollTimer !== null) return;
-    pollTimer = setInterval(() => this.load(true), POLL_MS) as unknown as number;
+    if (pollRunning) return;
+    pollRunning = true;
+    pollAnchorMono = monoNow();
+    const schedule = () => {
+      const { delayMs } = computeAlignedDelay(pollAnchorMono, monoNow(), POLL_MS);
+      pollTimer = setTimeout(() => {
+        pollTimer = null;
+        if (!pollRunning) return;
+        this.load(true);
+        if (pollRunning) schedule();
+      }, delayMs) as unknown as number;
+    };
+    schedule();
   },
 
   stopPoll() {
-    if (pollTimer !== null) clearInterval(pollTimer);
+    pollRunning = false;
+    pollAnchorMono = 0;
+    if (pollTimer !== null) clearTimeout(pollTimer);
     pollTimer = null;
+  },
+
+  focusReplySection() {
+    if (!this.data.canReply) return;
+    this.setData({ replyFocus: true, wantFocusReply: false });
+    try {
+      wx.pageScrollTo({ selector: '#cs-reply-section', duration: 200 });
+    } catch {
+      // 忽略滚动异常
+    }
   },
 
   showPending() {
@@ -179,12 +270,14 @@ Page({
   },
 
   applyDetail(d: CsReviewDetail) {
+    const now = new Date(csServerNowMs());
     const msg = csMessageStatus(d);
     const prevByEv: Record<number, CsSignedImage[]> = {};
     for (const ev of this.data.events) {
       if (ev.images && ev.images.length) prevByEv[ev.id] = ev.images;
     }
-    const eventsDesc = (d.events || []).slice().reverse().map((e) => ({ ...mapEventBase(e), images: prevByEv[e.id] || [] }));
+    const eventsDesc = (d.events || []).slice().reverse().map((e) => ({ ...mapEventBase(e, now), images: prevByEv[e.id] || [] }));
+    const myNeedsReply = typeof d.myNeedsReply === 'boolean' ? d.myNeedsReply : d.needsReply;
     this.setData({
       state: 'ready',
       closed: false,
@@ -192,7 +285,7 @@ Page({
       deptNames: csDeptNames(d),
       occurredOn: d.occurredOn,
       createdByName: d.createdByName,
-      createdTime: shortTime(d.createdAt),
+      createdTime: shortTime(d.createdAt, now),
       statusText: CS_STATUS_TEXT[d.status] || d.status,
       msgLabel: msg.label,
       msgTone: msg.tone,
@@ -202,11 +295,15 @@ Page({
       ownerName: d.ownerName,
       canReply: d.canReply,
       needsReply: d.needsReply,
+      myNeedsReply,
       replyToCheck: d.replyToCheck,
-      replyDueText: d.replyDueAt ? shortTime(d.replyDueAt) : '',
-      heads: buildHeadRows(d),
+      replyDueText: d.replyDueAt ? shortTime(d.replyDueAt, now) : '',
+      heads: buildHeadRows(d, now),
       events: eventsDesc,
     });
+    if (this.data.wantFocusReply && d.canReply) {
+      this.focusReplySection();
+    }
   },
 
   async hydrateImages(d: CsReviewDetail, mine: number) {
@@ -221,6 +318,29 @@ Page({
     this.setData({ images: orig, events: nextEvents });
   },
 
+  async ensureSeenIfNoMandatoryPopup(d: CsReviewDetail, mine: number) {
+    if (!d.myUnreadCc || markingSeen) return;
+    markingSeen = true;
+    try {
+      // 若本人为涉及部门负责人且存在未确认强制弹窗，交给 <nav-bar> 强制弹窗由本人勾选「我已知晓」/「立即整改」后落库留痕，绝不静默跳过
+      const alertSnap = await syncCsAlerts(true);
+      if (mine !== seq) return;
+      if (alertSnap.queue.some((a) => a.reviewId === d.id)) return;
+      const r = await markCsSeen(d.id, { action: 'view' });
+      if (r.marked > 0 && mine === seq) {
+        const fresh = await loadCsDetail(d.id);
+        if (mine === seq) {
+          this.applyDetail(fresh);
+          this.hydrateImages(fresh, mine);
+        }
+      }
+    } catch {
+      // 自动标已读失败不阻塞详情展示
+    } finally {
+      markingSeen = false;
+    }
+  },
+
   async load(silent = false) {
     const mine = ++seq;
     try {
@@ -228,27 +348,12 @@ Page({
       if (mine !== seq) return;
       this.applyDetail(d);
       this.hydrateImages(d, mine);
-      if (!seenSent) {
-        seenSent = true;
-        markCsSeen(d.id)
-          .then((r) => {
-            if (r.marked > 0)
-              loadCsDetail(d.id).then(
-                (fresh) => {
-                  if (mine === seq) {
-                    this.applyDetail(fresh);
-                    this.hydrateImages(fresh, mine);
-                  }
-                },
-                () => undefined,
-              );
-          })
-          .catch(() => undefined);
-      }
+      if (d.myUnreadCc) void this.ensureSeenIfNoMandatoryPopup(d, mine);
     } catch (e) {
       if (mine !== seq) return;
       if (isApiError(e) && e.status === 401) return toLogin();
       if (isCsClosedError(e)) {
+        clearCsAlertsOnClosed();
         this.setData({ state: 'error', closed: true, error: CS_CLOSED_MESSAGE });
         return;
       }
@@ -264,7 +369,7 @@ Page({
   },
 
   async onPullDownRefresh() {
-    await this.load(false);
+    await Promise.all([this.load(false), syncCsAlerts(true)]);
     wx.stopPullDownRefresh();
   },
 
@@ -366,14 +471,15 @@ Page({
         buzz();
         this.applyDetail(r.data);
         this.hydrateImages(r.data, ++seq);
-        this.setData({ replyNote: '', planDate: '', replyPhotos: [], pendingText: '' });
+        this.setData({ replyNote: '', planDate: '', replyPhotos: [], pendingText: '', replyFocus: false });
+        void syncCsAlerts(true);
         wx.showToast({ title: '整改已回复，状态已更新', icon: 'success', duration: 1800 });
         return;
       }
       if (r.status === 'confirmed') {
-        this.setData({ replyNote: '', planDate: '', replyPhotos: [], pendingText: '' });
+        this.setData({ replyNote: '', planDate: '', replyPhotos: [], pendingText: '', replyFocus: false });
         wx.showToast({ title: '整改回复已同步', icon: 'success', duration: 1800 });
-        await this.load(false);
+        await Promise.all([this.load(false), syncCsAlerts(true)]);
         return;
       }
       if (r.status === 'rejected') {

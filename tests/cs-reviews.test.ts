@@ -428,20 +428,37 @@ describe('多部门联动、多选责任人、评查导图与应用总开关（K
       expect(d.headCcs.map((c) => c.deptKey)).toEqual(['kitchen', 'front']);
       expect(d.heads.map((h) => h.head?.id)).toEqual([kitchenLeadId, frontLeadId]);
 
-      // 两位负责人均收到提醒且都可回复
+      // 两位负责人均收到提醒、均进入强制提醒队列且都可回复
       expect((await notices(kitchenLeadId)).at(-1)?.title).toContain('出品部、前厅部');
       expect((await notices(frontLeadId)).at(-1)?.title).toContain('出品部、前厅部');
+      const kitchenMe0 = (await api<CsMe>(ctx.app, kitchenLead, 'GET', '/api/cs-reviews/me')).body;
+      const frontMe0 = (await api<CsMe>(ctx.app, frontLead, 'GET', '/api/cs-reviews/me')).body;
+      expect(kitchenMe0.pendingAlerts.some((a) => a.reviewId === id && a.myDeptNames === '出品部')).toBe(true);
+      expect(frontMe0.pendingAlerts.some((a) => a.reviewId === id && a.myDeptNames === '前厅部')).toBe(true);
+      expect(kitchenMe0.serverNow).toMatch(/^\d{4}-\d{2}-\d{2}T/);
       expect((await detail(kitchenLead, id)).canReply).toBe(true);
       expect((await detail(frontLead, id)).canReply).toBe(true);
       expect((await detail(kitchenStaff, id)).canReply).toBe(false);
 
-      // 按任一涉及部门均可筛选出来
+      // 按任一涉及部门均可筛选出来；服务端 mine=1&onlyPendingReply=1 精准返回待本人回复的记录
       const byKitchen = (await api<CsReviewPage>(ctx.app, kitchenStaff, 'GET', '/api/cs-reviews?dept=kitchen&status=all')).body;
       const byFront = (await api<CsReviewPage>(ctx.app, kitchenStaff, 'GET', '/api/cs-reviews?dept=front&status=all')).body;
       expect(byKitchen.items.some((x) => x.id === id)).toBe(true);
       expect(byFront.items.some((x) => x.id === id)).toBe(true);
+      const frontPending0 = (await api<CsReviewPage>(ctx.app, frontLead, 'GET', '/api/cs-reviews?mine=1&onlyPendingReply=1')).body;
+      expect(frontPending0.items.some((x) => x.id === id && x.myNeedsReply)).toBe(true);
 
-      // 前厅负责人带图回复整改：状态切为已回复待复核，通知同步标已读
+      // 非负责人尝试回复返回 NOT_DEPT_HEAD（不把普通业务 403 错判成通用门禁）
+      const nonHeadReply = await api(ctx.app, kitchenStaff, 'POST', `/api/cs-reviews/${id}/reply`, {
+        clientKey: randomUUID(),
+        note: '普通员工误操作',
+        planDate: null,
+        imageIds: [],
+      });
+      expect(nonHeadReply.status).toBe(403);
+      expect(code(nonHeadReply)).toBe('NOT_DEPT_HEAD');
+
+      // 前厅负责人带图回复整改：前厅自己留痕并消待办，但绝不过滤或消解出品部负责人的查看与整改待办！
       const replyImg = await uploadBy(frontLead, '整改图.png');
       const replied = await api<CsReviewDetail>(ctx.app, frontLead, 'POST', `/api/cs-reviews/${id}/reply`, {
         clientKey: randomUUID(),
@@ -450,11 +467,140 @@ describe('多部门联动、多选责任人、评查导图与应用总开关（K
         imageIds: [replyImg],
       });
       expect(replied.status, JSON.stringify(replied.body)).toBe(200);
-      expect(replied.body).toMatchObject({ needsReply: false, replyToCheck: true });
+      expect(replied.body).toMatchObject({ myNeedsReply: false, needsReply: true, replyToCheck: true });
       expect(replied.body.events.at(-1)?.images.map((i) => i.id)).toEqual([replyImg]);
       expect(replied.body.headCcs.find((c) => c.deptKey === 'front')?.readAt).not.toBeNull();
+      expect(replied.body.headCcs.find((c) => c.deptKey === 'kitchen')?.readAt).toBeNull();
+      expect(replied.body.deptTracks.find((t) => t.deptKey === 'front')?.repliedAt).not.toBeNull();
+      expect(replied.body.deptTracks.find((t) => t.deptKey === 'kitchen')?.repliedAt).toBeNull();
       const frontNotice = (await notices(frontLeadId)).find((n) => n.link === `/crm/cs-board?review=${id}`);
       expect(frontNotice?.readAt).not.toBeNull();
+
+      // 出品负责人仍必须独立查看并留痕、仍保有强制弹窗与待整改计数
+      const kitchenMeMid = (await api<CsMe>(ctx.app, kitchenLead, 'GET', '/api/cs-reviews/me')).body;
+      expect(kitchenMeMid.pendingAlerts.some((a) => a.reviewId === id)).toBe(true);
+      expect(kitchenMeMid.pendingReplyCount).toBeGreaterThanOrEqual(1);
+      const kitchenDetailMid = await detail(kitchenLead, id);
+      expect(kitchenDetailMid.myNeedsReply).toBe(true);
+      expect(kitchenDetailMid.myUnreadCc).toBe(true);
+      const frontPendingAfter = (await api<CsReviewPage>(ctx.app, frontLead, 'GET', '/api/cs-reviews?mine=1&onlyPendingReply=1')).body;
+      expect(frontPendingAfter.items.some((x) => x.id === id)).toBe(false);
+      const kitchenPendingMid = (await api<CsReviewPage>(ctx.app, kitchenLead, 'GET', '/api/cs-reviews?mine=1&onlyPendingReply=1')).body;
+      expect(kitchenPendingMid.items.some((x) => x.id === id)).toBe(true);
+
+      // 出品负责人先勾选「我已知晓」留痕（审计记录 cs_review_seen），弹窗解除但仍需回复整改
+      const kitchenAck = await api<{ marked: number }>(ctx.app, kitchenLead, 'POST', `/api/cs-reviews/${id}/seen`, { action: 'ack' });
+      expect(kitchenAck.status).toBe(200);
+      expect(kitchenAck.body.marked).toBe(1);
+      const kitchenMeAcked = (await api<CsMe>(ctx.app, kitchenLead, 'GET', '/api/cs-reviews/me')).body;
+      expect(kitchenMeAcked.pendingAlerts.some((a) => a.reviewId === id)).toBe(false);
+      expect(kitchenMeAcked.pendingReplyCount).toBeGreaterThanOrEqual(1);
+      const seenAudits = await ctx.sql<{ staffId: number; detail: { action?: string } }[]>`
+        SELECT staff_id, detail FROM audit_logs WHERE action = 'cs_review_seen' AND target_id = ${String(id)}`;
+      expect(seenAudits.some((a) => Number(a.staffId) === frontLeadId)).toBe(true);
+      expect(seenAudits.some((a) => Number(a.staffId) === kitchenLeadId && a.detail?.action === 'ack')).toBe(true);
+
+      // 出品负责人也提交整改回复后，全部涉及部门均完成留痕与回复，needsReply 才转 false；且两次回复均独立发通知给管理端不互相覆盖
+      const kitchenReplied = await api<CsReviewDetail>(ctx.app, kitchenLead, 'POST', `/api/cs-reviews/${id}/reply`, {
+        clientKey: randomUUID(),
+        note: '出品部已加装保温灯并复核出餐温度',
+        planDate: null,
+        imageIds: [],
+      });
+      expect(kitchenReplied.status, JSON.stringify(kitchenReplied.body)).toBe(200);
+      expect(kitchenReplied.body).toMatchObject({ myNeedsReply: false, needsReply: false, replyToCheck: true });
+      expect(kitchenReplied.body.deptTracks.every((t) => t.readAt !== null && t.repliedAt !== null)).toBe(true);
+      const csReplyNotices = (await notices(csId)).filter((n) => n.link === `/admin/cs-reviews/review?review=${id}`);
+      expect(csReplyNotices.length).toBeGreaterThanOrEqual(2);
+    });
+    await step('批量转发多条差评：逐条查看留痕互不串读，看完一条绝不误标同批其他差评为已读', async () => {
+      const r1 = await submit(cs, 'kitchen', '批量转发防串读测试 A：出菜偏咸');
+      const r2 = await submit(cs, 'kitchen', '批量转发防串读测试 B：餐具未擦干');
+      // 先消掉登记时的单条抄送，再由客服一次批量转发两条
+      await api(ctx.app, kitchenLead, 'POST', `/api/cs-reviews/${r1.id}/seen`, { action: 'ack' });
+      await api(ctx.app, kitchenLead, 'POST', `/api/cs-reviews/${r2.id}/seen`, { action: 'ack' });
+      const fw = await api<{ sendId: number }>(ctx.app, cs, 'POST', '/api/cs-reviews/forward', {
+        clientKey: randomUUID(),
+        ids: [r1.id, r2.id],
+        to: [],
+        note: '请逐条核查这两条出品差评',
+        dueHours: 24,
+      });
+      expect(fw.status, JSON.stringify(fw.body)).toBe(200);
+
+      // 两条均进入出品负责人强制提醒队列
+      const meBefore = (await api<CsMe>(ctx.app, kitchenLead, 'GET', '/api/cs-reviews/me')).body;
+      expect(meBefore.pendingAlerts.some((a) => a.reviewId === r1.id)).toBe(true);
+      expect(meBefore.pendingAlerts.some((a) => a.reviewId === r2.id)).toBe(true);
+
+      // 只确认第 1 条：第 1 条已读留痕，第 2 条仍未读、仍在强制提醒队列中
+      const seen1 = await api<{ marked: number }>(ctx.app, kitchenLead, 'POST', `/api/cs-reviews/${r1.id}/seen`, { sendId: fw.body.sendId, action: 'ack' });
+      expect(seen1.body.marked).toBe(1);
+      const meMid = (await api<CsMe>(ctx.app, kitchenLead, 'GET', '/api/cs-reviews/me')).body;
+      expect(meMid.pendingAlerts.some((a) => a.reviewId === r1.id)).toBe(false);
+      expect(meMid.pendingAlerts.some((a) => a.reviewId === r2.id)).toBe(true);
+      expect((await detail(kitchenLead, r1.id)).myUnreadCc).toBe(false);
+      expect((await detail(kitchenLead, r2.id)).myUnreadCc).toBe(true);
+      expect((await detail(cs, r2.id)).headCcs.find((c) => c.deptKey === 'kitchen')?.readAt).toBeNull();
+
+      // 再确认第 2 条：整批收口，两条均已读
+      const seen2 = await api<{ marked: number }>(ctx.app, kitchenLead, 'POST', `/api/cs-reviews/${r2.id}/seen`, { sendId: fw.body.sendId, action: 'ack' });
+      expect(seen2.body.marked).toBe(1);
+      expect((await detail(kitchenLead, r2.id)).myUnreadCc).toBe(false);
+      expect((await detail(cs, r2.id)).headCcs.find((c) => c.deptKey === 'kitchen')?.readAt).not.toBeNull();
+
+      // 回归（Codex P1 #1）：单次批量转发超过 60 条（65 条）时，先确认前 60 条后剩余 5 条必须仍能进入 pendingAlerts 不饥饿
+      const bulkIds: number[] = [];
+      for (let i = 0; i < 65; i++) {
+        const [ins] = await ctx.sql<{ id: number }[]>`
+          INSERT INTO cs_reviews (store_id, client_key, occurred_on, dept_key, dept_name, content, created_by)
+          VALUES (1, ${randomUUID()}, ${today()}, 'front', '前厅部', ${`超60条批量转发压测 #${i}`}, ${csId})
+          RETURNING id`;
+        bulkIds.push(Number(ins!.id));
+        await ctx.sql`INSERT INTO cs_review_departments (review_id, dept_key, dept_name) VALUES (${ins!.id}, 'front', '前厅部')`;
+      }
+      const bulkFw = await api<{ sendId: number }>(ctx.app, cs, 'POST', '/api/cs-reviews/forward', {
+        clientKey: randomUUID(),
+        ids: bulkIds,
+        to: [],
+        note: '超60条批量转发压测',
+        dueHours: null,
+      });
+      expect(bulkFw.status, JSON.stringify(bulkFw.body)).toBe(200);
+      const firstBatch = (await api<CsMe>(ctx.app, frontLead, 'GET', '/api/cs-reviews/me')).body.pendingAlerts.filter((a) => a.sendId === bulkFw.body.sendId);
+      expect(firstBatch).toHaveLength(60);
+      for (const a of firstBatch) {
+        await api(ctx.app, frontLead, 'POST', `/api/cs-reviews/${a.reviewId}/seen`, { sendId: bulkFw.body.sendId, action: 'ack' });
+      }
+      const restBatch = (await api<CsMe>(ctx.app, frontLead, 'GET', '/api/cs-reviews/me')).body.pendingAlerts.filter((a) => a.sendId === bulkFw.body.sendId);
+      expect(restBatch).toHaveLength(5);
+      for (const a of restBatch) {
+        await api(ctx.app, frontLead, 'POST', `/api/cs-reviews/${a.reviewId}/seen`, { sendId: bulkFw.body.sendId, action: 'ack' });
+      }
+      expect((await api<CsMe>(ctx.app, frontLead, 'GET', '/api/cs-reviews/me')).body.pendingAlerts.some((a) => a.sendId === bulkFw.body.sendId)).toBe(false);
+
+      // 回归（Codex P1 #2）：回复通知使用独立 ref_type='cs_review_reply_event'，打开其他差评绝不误标该回复通知为已读
+      const replyTarget = await submit(cs, 'kitchen', '回复通知命名空间隔离测试');
+      const rep = await api<CsReviewDetail>(ctx.app, kitchenLead, 'POST', `/api/cs-reviews/${replyTarget.id}/reply`, {
+        clientKey: randomUUID(),
+        note: '厨房已完成整改',
+        planDate: null,
+        imageIds: [],
+      });
+      expect(rep.status).toBe(200);
+      const replyEvId = rep.body.events.find((e) => e.kind === 'reply')!.id;
+      const [evNotif] = await ctx.sql<{ id: number; refType: string; refId: number; readAt: Date | null }[]>`
+        SELECT id, ref_type, ref_id, read_at FROM oa_notifications
+        WHERE staff_id = ${csId} AND ref_type = 'cs_review_reply_event' AND ref_id = ${replyEvId}`;
+      expect(evNotif).toBeDefined();
+      expect(evNotif!.readAt).toBeNull();
+      // 打开另一条差评不会误消费 replyEvId 通知；打开 replyTarget 本身才会标已读
+      await api(ctx.app, cs, 'POST', `/api/cs-reviews/${r1.id}/seen`, { action: 'view' });
+      const [stillUnread] = await ctx.sql<{ readAt: Date | null }[]>`SELECT read_at FROM oa_notifications WHERE id = ${evNotif!.id}`;
+      expect(stillUnread!.readAt).toBeNull();
+      await api(ctx.app, cs, 'POST', `/api/cs-reviews/${replyTarget.id}/seen`, { action: 'view' });
+      const [nowRead] = await ctx.sql<{ readAt: Date | null }[]>`SELECT read_at FROM oa_notifications WHERE id = ${evNotif!.id}`;
+      expect(nowRead!.readAt).not.toBeNull();
     });
     await step('实时评查多选责任人与导入图片：同步抄送部门负责人并提醒所选责任人，图片按本店严格隔离', async () => {
       const { id } = await submit(cs, 'kitchen', '实时评查多选责任人测试：面条坨了');
@@ -481,9 +627,14 @@ describe('多部门联动、多选责任人、评查导图与应用总开关（K
           .sort(),
       ).toEqual([kitchenStaffId, frontLeadId].sort());
       expect(ev.recipients.filter((r) => r.role === 'cc').map((r) => r.staffId)).toEqual([kitchenLeadId]);
-      // 部门负责人收到的通知含责任人信息，且所选责任人本人也收到通知
-      expect((await notices(kitchenLeadId)).at(-1)?.body).toContain('责任人：');
-      expect((await notices(kitchenStaffId)).at(-1)?.title).toContain('已核实');
+      // 部门负责人收到的通知提示「回复整改」，普通责任人收到的通知仅提示「查看详情」不误导其提交回复
+      const leadNotice = (await notices(kitchenLeadId)).at(-1);
+      const staffNotice = (await notices(kitchenStaffId)).at(-1);
+      expect(leadNotice?.body).toContain('责任人：');
+      expect(leadNotice?.body).toContain('回复整改');
+      expect(staffNotice?.title).toContain('已核实');
+      expect(staffNotice?.body).toContain('查看详情');
+      expect(staffNotice?.body).not.toContain('回复整改');
       // 评查图本店员工可读
       expect((await ctx.app.inject({ method: 'GET', url: `/api/oa/attachments/${reviewImg}`, headers: { cookie: kitchenStaff } })).statusCode).toBe(200);
 
@@ -511,12 +662,14 @@ describe('多部门联动、多选责任人、评查导图与应用总开关（K
       expect(off.body).toEqual({ enabled: false });
 
       try {
-        // 普通员工与非管理员部门负责人均被 503 拦截
+        // 普通员工与非管理员部门负责人均被 503 拦截，且站内通知列表中隐藏 cs_review 通知（避免死链与幽灵红点）
         for (const path of ['/api/cs-reviews/me', '/api/cs-reviews', '/api/cs-reviews/stats', '/api/cs-reviews/ranking', '/api/cs-reviews/activity']) {
           const blocked = await api(ctx.app, kitchenStaff, 'GET', path);
           expect(blocked.status, path).toBe(503);
           expect(code(blocked), path).toBe('CS_REVIEWS_CLOSED');
         }
+        const hiddenNotifs = (await api<{ items: { kind: string }[] }>(ctx.app, kitchenStaff, 'GET', '/api/oa/notifications?status=all')).body;
+        expect(hiddenNotifs.items.some((n) => n.kind === 'cs_review')).toBe(false);
         // 管理员仍可访问设置页与数据
         const mgrMe = await api<CsMe>(ctx.app, cs, 'GET', '/api/cs-reviews/me');
         expect(mgrMe.status).toBe(200);
@@ -526,8 +679,10 @@ describe('多部门联动、多选责任人、评查导图与应用总开关（K
         expect(on.status).toBe(200);
         expect(on.body).toEqual({ enabled: true });
       }
-      // 开启后普通员工恢复正常
+      // 开启后普通员工接口与历史差评通知均恢复正常
       expect((await api(ctx.app, kitchenStaff, 'GET', '/api/cs-reviews/me')).status).toBe(200);
+      const restoredNotifs = (await api<{ items: { kind: string }[] }>(ctx.app, kitchenStaff, 'GET', '/api/oa/notifications?status=all')).body;
+      expect(restoredNotifs.items.some((n) => n.kind === 'cs_review')).toBe(true);
       const audits = await ctx.sql<{ action: string }[]>`SELECT action FROM audit_logs WHERE action = 'cs_reviews_settings_saved'`;
       expect(audits.length).toBeGreaterThanOrEqual(2);
     });

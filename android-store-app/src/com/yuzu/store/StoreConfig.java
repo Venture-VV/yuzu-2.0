@@ -40,7 +40,20 @@ final class StoreConfig {
     }
 
     void setServer(String origin, String instance) {
-        p.edit().putString("server", origin).putString("instance", instance).apply();
+        p.edit().putString("server", origin).putString("instance", instance).remove("mismatch_instance").apply();
+    }
+
+    /** 上次核对时读到、和记下的对不上的实例；空 = 没挡着。重开外壳、断网都不清，读到对上的实例或人重新核对才清 */
+    String mismatchInstance() {
+        return p.getString("mismatch_instance", "");
+    }
+
+    void setMismatch(String actual) {
+        p.edit().putString("mismatch_instance", actual == null ? "" : actual).apply();
+    }
+
+    void clearMismatch() {
+        p.edit().remove("mismatch_instance").apply();
     }
 
     String terminalName() {

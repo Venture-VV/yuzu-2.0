@@ -3,6 +3,7 @@
 
 import type { NotificationPage, OaNotification } from '../../../../src/shared/oa';
 import { call, isApiError, isOffline, messageOf } from '../../utils/api';
+import { computeAlignedDelay, monoNow, syncCsAlerts } from '../../utils/cs-alert';
 import { shortTime } from '../../utils/format';
 import { requireMe, toLogin } from '../../utils/guard';
 import { pageOfLink } from '../../utils/links';
@@ -24,6 +25,8 @@ const rowOf = (n: OaNotification): Row => ({ id: n.id, title: n.title, body: n.b
 /** 下拉刷新与往下翻页撞在一起时只认最新的 */
 let seq = 0;
 let pollTimer: number | null = null;
+let pollRunning = false;
+let pollAnchorMono = 0;
 let unwatchBuild: (() => void) | null = null;
 
 Page({
@@ -48,9 +51,23 @@ Page({
     this.setData({ large: largeTextOn() });
     if (!(await requireMe())) return;
     this.load(false);
-    if (pollTimer === null) {
-      pollTimer = setInterval(() => this.load(true), 20000) as unknown as number;
-    }
+    this.startPoll();
+  },
+
+  startPoll() {
+    if (pollRunning) return;
+    pollRunning = true;
+    pollAnchorMono = monoNow();
+    const schedule = () => {
+      const { delayMs } = computeAlignedDelay(pollAnchorMono, monoNow(), 20000);
+      pollTimer = setTimeout(() => {
+        pollTimer = null;
+        if (!pollRunning) return;
+        this.load(true);
+        if (pollRunning) schedule();
+      }, delayMs) as unknown as number;
+    };
+    schedule();
   },
 
   onHide() {
@@ -64,7 +81,9 @@ Page({
   },
 
   stopPoll() {
-    if (pollTimer !== null) clearInterval(pollTimer);
+    pollRunning = false;
+    pollAnchorMono = 0;
+    if (pollTimer !== null) clearTimeout(pollTimer);
     pollTimer = null;
   },
 
@@ -105,7 +124,7 @@ Page({
   },
 
   async onPullDownRefresh() {
-    await this.load();
+    await Promise.all([this.load(), syncCsAlerts(true)]);
     wx.stopPullDownRefresh();
   },
 
