@@ -1230,7 +1230,9 @@ export function registerCsReviewRoutes(app: FastifyInstance, deps: Deps) {
     assertEmployee(req.actor);
     await assertEnabledForViewer(sql, req.actor);
     const b = parse(SeenInput, req.body && typeof req.body === 'object' ? req.body : undefined) ?? {};
-    return { marked: await markReviewSeen(sql, req.actor, parse(idParam, req.params).id, { ...b, ip: req.ip }) };
+    const id = parse(idParam, req.params).id;
+    const marked = await sql.begin((tx) => markReviewSeen(tx, req.actor, id, { ...b, ip: req.ip }));
+    return { marked };
   });
   app.post('/api/cs-reviews/:id/reply', { preHandler: viewer }, async (req) => replyReview(deps, req.actor, parse(idParam, req.params).id, req.body, req.ip));
 
