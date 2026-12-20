@@ -5,7 +5,7 @@ import { test } from './steps';
 import { opsMemorySummary, recordClientError, recordResponse, resetOpsMetrics } from '../src/server/ops/probe-metrics';
 import { probeRecord, pushProbeReport } from '../src/server/ops/probe-push';
 import { configChangesOf, formatProbeReport, switchesOffIn, type ProbeReport } from '../src/server/ops/probe-report';
-import { flipFlops, nameBase, otherNote, similarNameGroups, topWords, workaroundHits } from '../src/server/ops/probe-words';
+import { flipFlops, isSortSave, isVariantSuffix, nameBase, SORT_MERGE_MS, otherNote, similarNameGroups, topWords, workaroundHits } from '../src/server/ops/probe-words';
 
 const emptyReport = (): ProbeReport => ({
   generatedAt: '2026-12-13T02:00:00.000Z',
@@ -34,6 +34,24 @@ test('词表', async ({ step }) => {
     ]);
     // 一个字的底名不算（「A1」「A2」这类桌号是正常编号）
     expect(similarNameGroups(['A1', 'A2'])).toEqual([]);
+  });
+  await step('同名只差后缀：规格、颜色、尺寸后缀是不同款，不归一组（2026-12-20 去噪）', () => {
+    // 反例：只差规格、颜色、尺寸的不报
+    expect(similarNameGroups(['记号笔（红）', '记号笔（黑）', '记号笔(蓝色)'])).toEqual([]);
+    expect(similarNameGroups(['T恤 L', 'T恤 XL', 'T恤-M', 'T恤 2XL'])).toEqual([]);
+    expect(similarNameGroups(['可乐（330ml）', '可乐（500ml）', '可乐(1.5L)', '矿泉水（550ml×24瓶）', '矿泉水（380ml×24瓶）'])).toEqual([]);
+    expect(similarNameGroups(['拖鞋（大）', '拖鞋（小）', '浴袍（男）', '浴袍（女）', '毛巾（白/大）', '毛巾（白/小）'])).toEqual([]);
+    expect(similarNameGroups(['足疗（60分钟）', '足疗（90分钟）'])).toEqual([]);
+    // 正例：规格相同、再带复制痕迹的照样报；括号里不是规格的照样去掉
+    expect(similarNameGroups(['记号笔（红）', '记号笔（红）2', '记号笔（红）-副本'])).toEqual([['记号笔（红）', '记号笔（红）-副本', '记号笔（红）2']]);
+    expect(similarNameGroups(['可乐（330ml）', '可乐（330ml）（新）'])).toEqual([['可乐（330ml）', '可乐（330ml）（新）']]);
+    expect(similarNameGroups(['自助餐', '自助餐（周末）'])).toEqual([['自助餐', '自助餐（周末）']]);
+    expect(nameBase('T恤 L')).toBe('t恤 l');
+    expect(isVariantSuffix('红/L')).toBe(true);
+    expect(isVariantSuffix('500ml×24瓶')).toBe(true);
+    expect(isVariantSuffix('新')).toBe(false);
+    expect(isVariantSuffix('2')).toBe(false);
+    expect(isVariantSuffix('副本')).toBe(false);
   });
   await step('「其他」手填：认出手填的那段；不是「其他」返回 null', () => {
     expect(otherNote('其他：客人说不要了')).toBe('客人说不要了');
@@ -73,6 +91,28 @@ describe('来回修改', () => {
       ).toEqual(['设置 b', '设置 c']);
       expect(configChangesOf({ action: 'settings_updated', targetType: 'settings', targetId: null, detail: { key: 'room_rules' }, at: t })[0]!.target).toBe('设置 room_rules');
       expect(configChangesOf({ action: 'ticket_type_saved', targetType: 'ticket_type', targetId: '7', detail: {}, at: t })[0]!.target).toBe('ticket_type #7');
+    });
+    await step('排序类保存：连着点 ↑/↓ 挪 5 格只算一次；隔开超过合并间隔的才各算一次；普通保存不合并', () => {
+      const base = at(1).getTime();
+      const sec = (n: number) => new Date(base + n * 1000);
+      const audit = (n: number) => configChangesOf({ action: 'dining_zone_saved', targetType: 'dining_zone', targetId: null, detail: { summary: '分区排序：大厅、2 楼' }, at: sec(n) })[0]!;
+      expect(audit(0)).toEqual({ action: 'dining_zone_saved', target: 'dining_zone 排序', at: sec(0), sort: true });
+      // 一次挪 5 格：5 条审计，几秒一条 → 1 次，不报
+      const oneMove = [0, 3, 5, 8, 12].map(audit);
+      expect(flipFlops(oneMove, now)).toEqual([]);
+      // 三次分开的调整（中间隔得比合并间隔久），每次点好几下 → 3 次，照报
+      const gap = SORT_MERGE_MS / 1000 + 60;
+      const three = [0, 2, 4, gap, gap + 3, 2 * gap, 2 * gap + 5].map(audit);
+      expect(flipFlops(three, now)).toEqual([{ action: 'dining_zone_saved', target: 'dining_zone 排序', times: 3, last: sec(2 * gap + 5).toISOString() }]);
+      // 普通保存（带编号的分区改名）几秒内连存三次照样算三次：只合并排序类
+      const rename = [0, 2, 4].map((n) => configChangesOf({ action: 'dining_zone_saved', targetType: 'dining_zone', targetId: '3', detail: { summary: '分区改名' }, at: sec(n) })[0]!);
+      expect(flipFlops(rename, now)).toEqual([{ action: 'dining_zone_saved', target: 'dining_zone #3', times: 3, last: sec(4).toISOString() }]);
+      // 次序乱着给也一样
+      expect(flipFlops([...oneMove].reverse(), now)).toEqual([]);
+      expect(isSortSave({ summary: '项目分类排先后：甲、乙' })).toBe(true);
+      expect(isSortSave({ change: 'tab_order', summary: '调整房态页签的先后：甲、乙' })).toBe(true);
+      expect(isSortSave({ summary: '培训文件「甲」改了说明或排序' })).toBe(false);
+      expect(isSortSave(null)).toBe(false);
     });
     await step('关着的开关：enabled、xxxEnabled、erp_modules 里关的模块', () => {
       expect(
