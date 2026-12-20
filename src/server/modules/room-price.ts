@@ -28,14 +28,29 @@ interface LegacyRoomEntryRow {
   variants: PriceVariant[] | null;
 }
 
-/** 2026-12-19：全品类价目表已不再管「房间价格」，旧计费回退直接读取库里仍保留的生效中 sheet='room' 记录 */
+/**
+ * 2026-12-19：全品类价目表已不再管「房间价格」。
+ * 旧计费回退从本店最近一次生效过、且仍留有未删除 sheet='room' 记录的价目表（优先当前 active，否则回退最新 retired，绝不读 draft）读取；
+ * 这样门店后续导入/切换新价目表（含单条追加）时不会静默丢弃旧房费回退价与轰趴房档位。
+ */
 async function loadLegacyRoomEntries(db: Db): Promise<LegacyRoomEntryRow[]> {
   const rows = await db<LegacyRoomEntryRow[]>`
+    WITH legacy_set AS (
+      SELECT s.id
+      FROM price_catalog_sets s
+      WHERE s.store_id = ${currentStoreId()}
+        AND s.status IN ('active', 'retired')
+        AND EXISTS (
+          SELECT 1 FROM price_catalog_entries e
+          WHERE e.set_id = s.id AND e.sheet = 'room' AND e.deleted_at IS NULL
+        )
+      ORDER BY (s.status = 'active') DESC, s.activated_at DESC NULLS LAST, s.id DESC
+      LIMIT 1
+    )
     SELECT e.id, e.kind, e.name, e.price_cents, e.duration_minutes, e.extra_price_cents, e.extra_minutes, e.cap_cents, e.room_numbers, e.variants
     FROM price_catalog_entries e
-    JOIN price_catalog_sets s ON s.id = e.set_id
-    WHERE s.store_id = ${currentStoreId()} AND s.status = 'active'
-      AND e.sheet = 'room' AND e.active AND e.deleted_at IS NULL
+    JOIN legacy_set ls ON ls.id = e.set_id
+    WHERE e.sheet = 'room' AND e.active AND e.deleted_at IS NULL
     ORDER BY e.sort_order, e.id`;
   return rows.map((r) => ({
     ...r,

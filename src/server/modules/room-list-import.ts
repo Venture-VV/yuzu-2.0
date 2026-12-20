@@ -258,8 +258,12 @@ async function computeRoomListPreview(deps: Deps, db: Db, f: { fileName: string;
     }
   }
 
-  // 检查占用与客房关联
-  const checkBusyIds = [...planned.filter((p) => p.space && p.space.active && (p.action === 'move' || p.action === 'restore')).map((p) => p.space!.id), ...removed.map((r) => r.spaceId)];
+  // 检查占用与客房关联：targetCategoryId 为空时修改 business_type（action='update'）及恢复改业态也必须经过守卫
+  const changesBusinessType = (p: PlannedRow) => Boolean(p.space && p.space.active && f.scope !== 'room' && p.targetBusinessType && p.space.businessType !== p.targetBusinessType);
+  const checkBusyIds = [
+    ...planned.filter((p) => p.space && p.space.active && (p.action === 'move' || p.action === 'restore' || changesBusinessType(p))).map((p) => p.space!.id),
+    ...removed.map((r) => r.spaceId),
+  ];
   const busy = checkBusyIds.length ? await busySpaceIds(db, deps, checkBusyIds) : new Set<number>();
 
   const touchedSpaceIds = [...new Set([...planned.filter((p) => p.space).map((p) => p.space!.id), ...removed.map((r) => r.spaceId)])];
@@ -267,10 +271,11 @@ async function computeRoomListPreview(deps: Deps, db: Db, f: { fileName: string;
   const hotelBySpace = new Map(hotelRooms.map((r) => [Number(r.spaceId), r.roomNo]));
 
   for (const p of planned) {
-    if (p.space && p.action === 'move' && busy.has(p.space.id)) {
+    const btChanged = changesBusinessType(p);
+    if (p.space && (p.action === 'move' || btChanged) && busy.has(p.space.id)) {
       blocked.push({ code: p.src.code, row: p.src.row, reason: `${p.src.code} 有人在用，不能从「${p.homeRowName}」换到「${p.targetRowName}」` });
     }
-    if (p.space && p.action === 'move') {
+    if (p.space && (p.action === 'move' || p.action === 'restore' || btChanged)) {
       const roomNo = hotelBySpace.get(p.space.id);
       if (roomNo && p.targetBusinessType !== ROOM_BUSINESS_TYPE) {
         blocked.push({ code: p.src.code, row: p.src.row, reason: `${p.src.code} 挂着客房房间「${roomNo}」，不能移出客房类型` });
