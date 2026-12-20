@@ -422,7 +422,7 @@ export function RoomWaitsPage() {
           <Skeleton className="h-72 lg:col-span-7" />
         </div>
       ) : (
-        <main className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-y-auto p-3 sm:p-4 lg:grid-cols-12 lg:overflow-hidden lg:p-6">
+        <main className="relative grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-y-auto p-3 sm:p-4 lg:grid-cols-12 lg:overflow-hidden lg:p-6">
           {/* 左栏：新增排队等房 */}
           {canOp && (
             <section

@@ -262,7 +262,7 @@ export function RoomTerminalPage() {
           </ul>
         </aside>
 
-        <main className="flex min-h-0 flex-col overflow-y-auto overscroll-contain p-4 xl:p-6">
+        <main className="relative flex min-h-0 flex-col overflow-y-auto overscroll-contain p-4 xl:p-6">
           {notice && (
             <Notice tone={notice.tone} className="mb-4" data-testid="rt-notice">
               {notice.text}
