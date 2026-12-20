@@ -79,6 +79,7 @@ import {
   tierLabel,
   type GuestSession,
 } from './roomDeskModel';
+import { askChangeItemWait, findItemForAsk, pickRoomForChangeItem } from './roomDeskChangeRoom';
 
 type Kit = ReturnType<typeof useAsk>;
 
@@ -184,39 +185,11 @@ export function useRoomOps(c: RoomOpsCtx) {
     return v?.trim() ? findItem(title, v, zone, notId, room, opts) : null;
   };
   /** 敲的字对上哪个项目：对上几个再选；给了房间的这间不做的默认不列（换项目传 allowUnsupported 可选后重新安排支持的房间） */
-  const findItem = async (title: string, v: string, zone: 'male' | 'female' | 'child' | null, notId?: number, room?: Room, opts?: { allowUnsupported?: boolean }): Promise<ServiceItem | null> => {
+  const findItem = (title: string, v: string, zone: 'male' | 'female' | 'child' | null, notId?: number, room?: Room, opts?: { allowUnsupported?: boolean }): Promise<ServiceItem | null> => {
     const all = c.itemsFor(zone);
     const byKey = itemsByHotkey(v, all, c.categoryKeys);
     const found = byKey ? byKey.items : all.filter((i) => matchesQuery(normalizeQuery(v), [i.name, i.catalogCode ?? '']));
-    const hits = room && !opts?.allowUnsupported ? found.filter((i) => fitsItem(i, room)) : found;
-    if (!hits.length && room && found.length) {
-      no(byKey ? `${roomName(room)}不做「${byKey.name ?? v.trim()}」这一类` : notFitText(found[0]!, room), '换这间能做的项目（房型能做哪几类在后台「房间 → 房型与房价」里配）');
-      return null;
-    }
-    if (!hits.length) {
-      no(byKey ? `「${v.trim()}」没有对应的分类` : `没有找到项目「${v.trim()}」`, byKey ? '分类快捷键在后台「价目与套餐」里设' : '敲项目名或首字母；敲 /1、/2 按分类列');
-      return null;
-    }
-    let it = hits[0]!;
-    if (hits.length > 1) {
-      const k = await kit.askFor({
-        title,
-        prompt: byKey ? `${byKey.name}：${hits.length} 个${hits.length > 9 ? '（先列前 9 个，别的敲名字或首字母）' : ''}` : `「${v.trim()}」对上 ${hits.length} 个`,
-        options: hits.slice(0, 9).map((i) => ({
-          label: i.name,
-          sub: `${itemDurationText(i)} · ${formatYuan(i.price)}${room && !fitsItem(i, room) ? ' · 需换房' : ''}`,
-          value: String(i.id),
-        })),
-      });
-      const got = hits.find((i) => String(i.id) === k);
-      if (!got) return null;
-      it = got;
-    }
-    if (notId !== undefined && it.id === notId) {
-      no('就是现在这个项目');
-      return null;
-    }
-    return it;
+    return findItemForAsk({ all, title, v, room, notId, allowUnsupported: opts?.allowUnsupported, askFor: kit.askFor, no, byKey, found, itemDurationText, formatYuan, notFitText });
   };
   /**
    * 选技师（换技师、加项目）：第一项轮钟（轮到谁），下面列能派的。选了排第一以外的，问是客人点名（点钟）还是轮钟改派（写原因），照柚子。
@@ -767,47 +740,21 @@ export function useRoomOps(c: RoomOpsCtx) {
     if (!it) return;
     let toRoom: Room | null = null;
     if (!fitsItem(it, r)) {
-      const otherItems = [...x.g.sessions.filter((s) => s.status !== 'done' && s.id !== x.s.id).map((s) => s.itemId), ...(x.g.pending ? [x.g.pending.itemId] : [])].map(itemOf);
-      const needed = [it, ...otherItems];
-      const check = c.board?.capacityCheck !== false;
-      const canJoinOccupied = !isLobbyBed(r) && canMoveIntoOccupiedRoom(r, r.guests.length > 1);
-      const left = leftMinutes(
-        openSessionsOf({ ...r, guests: [x.g] }).map((s) => s.s),
-        c.now,
-        c.clock?.rules.defaultMinutes ?? 60,
-      );
-      const roomOk = (t: Room) =>
-        t.status === 'free' ||
-        t.status === 'booked' ||
-        (t.status === 'maintenance' && !t.maintenance?.pending) ||
-        (canJoinOccupied && t.status === 'in_use' && !isLobbyBed(t) && t.merged.length <= 1 && !t.usage && !t.hotel);
-      const targets = c.rooms.filter(
-        (t) =>
-          isServiceRoom(t) &&
-          t.spaceId !== r.spaceId &&
-          t.spaceId !== null &&
-          roomOk(t) &&
-          needed.every((n) => fitsItem(n, t)) &&
-          !(heldFor(c.board?.waits, t) && heldFor(c.board?.waits, t)!.visitId !== x.g.visitId) &&
-          fitsParty(t, 1, check) &&
-          !bookingClash(t, c.now, left),
-      );
-      if (!targets.length) {
-        return no(`${roomName(r)}不支持「${it.name}」，且当前没有支持的空闲房间`, '请先清理或空出支持该项目的房间，或改换当前房间支持的项目');
-      }
-      const pickedRoom = await kit.askFor({
-        title: `${roomName(r)} 不支持「${it.name}」· 请重新安排支持的房间`,
-        prompt: `换项目将同时把这位客人换到所选房间（${r.guests.length > 1 ? '原房其余客人照常保留' : '保留手牌与账单'}）`,
-        options: targets.slice(0, 9).map((t) => ({
-          label: roomName(t),
-          sub: [t.businessType, capacityText(t) ?? '', occupancyText(t) ?? '', ROOM_STATUS_LABELS[t.status]].filter(Boolean).join(' · '),
-          value: t.key,
-        })),
-        placeholder: '房号',
+      toRoom = await pickRoomForChangeItem({
+        askFor: kit.askFor,
+        no,
+        rooms: c.rooms,
+        from: r,
+        guest: x.g,
+        sessionId: x.s.id,
+        newItem: it,
+        itemOf,
+        waits: c.board?.waits,
+        capacityCheck: c.board?.capacityCheck !== false,
+        now: c.now,
+        defaultMinutes: c.clock?.rules.defaultMinutes ?? 60,
       });
-      if (!pickedRoom) return;
-      toRoom = targets.find((t) => t.key === pickedRoom) ?? targets.find((t) => t.code.toUpperCase() === pickedRoom.trim().toUpperCase()) ?? null;
-      if (!toRoom) return no(`「${pickedRoom}」不是支持「${it.name}」的可用房间`);
+      if (!toRoom) return;
     }
     const me = c.techs.find((t) => t.id === x.s.technicianId) ?? null;
     let tech = me;
@@ -819,14 +766,7 @@ export function useRoomOps(c: RoomOpsCtx) {
         tech = q[0];
         call = 'rotation';
       } else {
-        const waitChoice = await kit.askFor({
-          title: `换项目 · 暂无空闲会做「${it.name}」的技师`,
-          prompt: `${x.s.techNo} 号不做「${it.name}」，当前也没有空闲的合适技师。可先转为候排，等钟房有空闲技师再补排`,
-          options: [
-            { label: '先转候排（不终止操作）', sub: `保留房间${toRoom ? `（并换至 ${roomName(toRoom)}）` : ''}与手牌，进入候排队列`, value: 'wait' },
-            { label: '取消', sub: '保持原项目不动', value: 'cancel' },
-          ],
-        });
+        const waitChoice = await askChangeItemWait({ askFor: kit.askFor, itemName: it.name, techNo: x.s.techNo, toRoom });
         if (waitChoice !== 'wait') return;
         awaitTech = true;
         tech = null;
