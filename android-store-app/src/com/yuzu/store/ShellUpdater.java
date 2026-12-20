@@ -48,6 +48,8 @@ final class ShellUpdater {
     private final StoreConfig config;
     private volatile File ready;
     private volatile int readyVersion;
+    /** 最近一次读更新说明时它还在发 ready 这个版本。没读到（断网、说明被拿掉）时为 false，先不自动装，免得装上已撤回的版本 */
+    private volatile boolean readyOffered = false;
     private volatile String status = "还没检查";
     private volatile boolean busy = false;
     private volatile long lastCheck = 0;
@@ -97,6 +99,7 @@ final class ShellUpdater {
             try {
                 check(origin);
             } catch (Throwable e) {
+                readyOffered = false;
                 status = "检查更新失败：" + e.getMessage();
                 Log.w(TAG, "check", e);
             } finally {
@@ -111,6 +114,7 @@ final class ShellUpdater {
         try {
             latest = Engine.getJson(base + "latest.json");
         } catch (IOException e) {
+            readyOffered = false; // 没读到说明：撤没撤回不知道，下好的包先不自动装
             status = "门店系统上没有放安卓更新（" + e.getMessage() + "）";
             return;
         }
@@ -119,10 +123,15 @@ final class ShellUpdater {
         JSONObject apks = latest.optJSONObject("apks");
         JSONObject apk = apks == null ? null : apks.optJSONObject(BuildConfig.ABI);
         String why = UpdatePolicy.versionReason(context.getPackageName(), latest.optString("package"), version, installedVersion());
+        String fileWhy = why == null && apk != null ? UpdatePolicy.fileReason(apk.optString("file"), apk.optString("sha256")) : why;
+        if (ready != null && !UpdatePolicy.keepStaged(readyVersion, version, apk == null && why == null ? "没有本机的安装包" : fileWhy)) {
+            // 说明不再发下好的那一版（撤回、退回旧版、换了版本或说明有问题）：丢掉，不装（Codex #902 P1）
+            discardStaged();
+        } else if (ready == null && "latest".equals(why)) {
+            // 装好了（或说明退回了旧版）：之前留下的安装包不再用，腾出空间
+            discardStaged();
+        }
         if ("latest".equals(why)) {
-            // 装好了（或说明退回了旧版）：上次下载的安装包不再用，腾出空间
-            File[] old = new File(context.getFilesDir(), "update").listFiles();
-            if (old != null && ready == null && !busy) for (File f : old) f.delete();
             status = "已是最新（" + BuildConfig.VERSION_NAME + "，" + time() + " 检查）";
             return;
         }
@@ -142,6 +151,7 @@ final class ShellUpdater {
             return;
         }
         if (ready != null && readyVersion == version && ready.isFile()) {
+            readyOffered = true;
             status = "新版 " + versionName + " 已下载，等没人用时安装";
             return;
         }
@@ -171,7 +181,17 @@ final class ShellUpdater {
         }
         ready = apkFile;
         readyVersion = version;
+        readyOffered = true;
         status = "新版 " + versionName + " 已下载，等没人用时安装";
+    }
+
+    /** 丢掉下好、还没装的安装包（说明已不再发这一版），连同目录里剩下的文件 */
+    private void discardStaged() {
+        ready = null;
+        readyVersion = 0;
+        readyOffered = false;
+        File[] old = new File(context.getFilesDir(), "update").listFiles();
+        if (old != null) for (File f : old) f.delete();
     }
 
     private static String time() {
@@ -255,7 +275,7 @@ final class ShellUpdater {
     /** 每分钟 MainActivity 调一次：下载好了、开着自动更新、没人用（或外壳在后台）就装 */
     void maybeInstall(long idleMs, boolean foreground) {
         File apk = ready;
-        if (apk == null || !apk.isFile() || !config.autoUpdate() || busy) return;
+        if (apk == null || !apk.isFile() || !config.autoUpdate() || busy || !readyOffered) return;
         if (foreground && idleMs < IDLE_BEFORE_INSTALL_MS) return;
         if (!canInstall()) {
             status = "新版已下载，要先在设置里允许「柚子门店」安装应用";
