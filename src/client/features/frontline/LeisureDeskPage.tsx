@@ -50,6 +50,7 @@ import {
   matchSpace,
   noFeeText,
   noteAsk,
+  pricePlanSay,
   tableStateActs,
   USAGE_RULES_PLACE,
   usageNoteProblem,
@@ -433,7 +434,7 @@ export function LeisureDeskPage() {
     say(
       `${u.spaceCode} 开台了：手牌 ${u.tagCode}，从 ${formatTime(u.openedAt)} 开始计时`,
       [
-        t.pricing ? pricingText(t.pricing, formatYuan) : noFeeText(t, canSetup),
+        u.price ? (u.price.mode === 'free' ? '价格表写的是不收，结束不挂房费' : `照价格表：${u.price.text ?? ''}`) : t.pricing ? pricingText(t.pricing, formatYuan) : noFeeText(t, canSetup),
         note ? `备注 ${note}` : '',
         '再刷一次手牌结束',
         useReserved ? '占用了已预订的台（已记审计）' : '',
@@ -468,7 +469,7 @@ export function LeisureDeskPage() {
     return inFlow(u.tagCode, () => endUsage(s, u));
   };
   const endUsage = async (s: Space, u: NonNullable<Space['usage']>) => {
-    const a = endAsk(u, u.pricing ?? s.pricing ?? null, usageMinutes(u, serverNowMs()));
+    const a = endAsk(u, u.price ? null : (u.pricing ?? s.pricing ?? null), usageMinutes(u, serverNowMs()));
     const v = await kit.askFor({
       title: `结束计时 · ${s.code} · 手牌 ${u.tagCode}`,
       prompt: a.prompt,
@@ -890,7 +891,9 @@ export function LeisureDeskPage() {
           )}
           {spaces.length > 0 && (
             <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-4 py-1.5 text-[12.5px] text-ink-2" data-testid="leisure-info">
-              {spaces[0]!.pricing ? (
+              {spaces[0]!.pricePlan ? (
+                <span data-testid="leisure-price-plan">{`${current} ${pricePlanSay(spaces[0]!.pricePlan)}`}</span>
+              ) : spaces[0]!.pricing ? (
                 <span>{`${current} ${pricingText(spaces[0]!.pricing, formatYuan)}，不足一个按一个`}</span>
               ) : (
                 <span className="font-semibold text-ember-deep" data-testid="leisure-unpriced">
