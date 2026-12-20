@@ -43,10 +43,14 @@ import type { RoomOrderHistory } from '../src/shared/room-orders';
 import type { RoomBoard, RoomRules, RoomsAdmin, StayDetail } from '../src/shared/rooms';
 import type { SpaceLedger } from '../src/shared/spaces';
 import { solidPng } from '../src/server/modules/legacy/samples';
+import { pinBusinessDayAwayFromNow } from './business-day-pin';
 import { swipe } from './card-reader';
 import { ensureDish } from './dish-fixture';
 import { expectFits } from './fits';
 import { passPortal } from './portal';
+
+// 用例里先给技师上牌、再派钟：跑到一半碰上营业日切换就算「今天还没上牌」（#925），每条用例跑的时候把切换点挪开
+pinBusinessDayAwayFromNow();
 
 const PASSWORD = 'yuzu2026';
 const BASE = process.env.E2E_BASE_URL ?? 'http://localhost:8080';
