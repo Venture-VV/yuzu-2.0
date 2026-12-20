@@ -234,6 +234,27 @@ test.describe('8.0.17 后台的信息架构', () => {
     await expect(page.getByTestId('dish-media-tab')).toBeVisible();
   });
 
+  // 2026-12-20 技术支持：后台「房间」滚到底以后整页跟着滚，外壳被推上去、侧栏断在半中间、下面只剩底色。
+  // 价格表里读屏用的隐藏标题（sr-only，绝对定位）没有定位参照、以整页为准，画在内容区外面把整页撑高了一截（演示库约 270 像素）。
+  // 内容区 main 做定位参照以后，里面的东西都关在内容区里：整页不比一屏高，内容区滚到底整页也不动
+  test('整屏外壳只让内容区滚：房间页表格的隐藏标题不把整页撑高，内容区滚到底顶栏还在屏幕上', async ({ page }, info) => {
+    test.skip(info.project.name !== '门店电脑', '宽屏的侧栏，只跑一次');
+    await login(page, 'linlan');
+    await page.goto('/admin/rooms');
+    await expect(page.getByTestId('room-price-table')).toBeVisible();
+    await expect(page.getByTestId('room-categories')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)).toBeLessThanOrEqual(1);
+    const main = page.locator('main');
+    await main.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+    await expect.poll(() => main.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(1);
+    // 到底以后再往下滚：滚轮传到整页也没有可滚的
+    await main.hover();
+    await page.mouse.wheel(0, 1200);
+    expect(await page.evaluate(() => document.scrollingElement?.scrollTop ?? 0)).toBe(0);
+    await expect(page.locator('header[data-surface="rail"]')).toBeInViewport();
+    await expect(page.getByTestId('admin-nav-rooms')).toBeInViewport();
+  });
+
   test('窄屏（平板竖屏）：一级分区横排在顶上、二级页签在标题下面，都能横向滑，页面不横向滚动', async ({ page }, info) => {
     test.skip(info.project.name !== '平板竖屏', '窄屏的排法，只在平板竖屏这一组看');
     await login(page, 'linlan');

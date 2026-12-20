@@ -901,7 +901,7 @@ export function StudioPage() {
         {/* 画布 */}
         <main
           ref={area}
-          className={cn('flex min-w-0 flex-1 justify-center-safe overflow-auto p-6', phone ? 'items-start' : 'items-center-safe')}
+          className={cn('relative flex min-w-0 flex-1 justify-center-safe overflow-auto p-6', phone ? 'items-start' : 'items-center-safe')}
           onPointerDown={(e) => {
             if (e.target !== e.currentTarget) return;
             setSelection([]);

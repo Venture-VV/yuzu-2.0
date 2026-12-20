@@ -218,7 +218,7 @@ export function AdminShell() {
         </nav>
         {/* 换分区重新挂载、内容区淡入（8.0.16）。按分区那一段地址算（/admin/technicians），分区里换二级页签不重新挂载：
             别的页签里填到一半的东西还在（8.0.17） */}
-        <main className="scroll-thin min-h-0 min-w-0 flex-1 animate-page-in overflow-y-auto" key={location.pathname.split('/').slice(0, 3).join('/')}>
+        <main className="scroll-thin relative min-h-0 min-w-0 flex-1 animate-page-in overflow-y-auto" key={location.pathname.split('/').slice(0, 3).join('/')}>
           <ErrorBoundary resetKey={location.pathname}>
             <Outlet />
           </ErrorBoundary>
