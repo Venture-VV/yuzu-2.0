@@ -106,6 +106,45 @@ export function TouchillHero({
   );
 }
 
+/** 居中超大数字主角块（用于结账单实付、退款合计等） */
+export function TouchillCenterHero({ kicker, main, sub }: { kicker: string; main: ReactNode; sub?: ReactNode }) {
+  return (
+    <div className="border-b border-black py-3 text-center">
+      <p className="mb-1 text-[10px] font-bold tracking-[0.12em] uppercase">{kicker}</p>
+      <p className="num text-[32px] leading-[1.05] font-extrabold tracking-[-0.02em]">{main}</p>
+      {sub && <div className="mt-1.5 text-[11px] font-semibold">{sub}</div>}
+    </div>
+  );
+}
+
+/** A4 极简高定双线页眉（用于财务日结、客服差评/客诉台账、收银快捷键卡等） */
+export function TouchillA4Head({ title, pill, subtitle, rightMeta }: { title: string; pill: string; subtitle?: ReactNode; rightMeta?: ReactNode }) {
+  const session = useSession();
+  return (
+    <header className="mb-4">
+      <div className="flex items-end justify-between gap-4 border-b-2 border-black pb-2.5">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] font-extrabold tracking-[0.22em]">TOUCHILL</span>
+            <span className="text-[11px] font-semibold text-black/70">· {session.storeName}</span>
+          </div>
+          <h1 className="mt-1 text-[20px] leading-tight font-extrabold tracking-[0.04em]">{title}</h1>
+          {subtitle && <div className="mt-1 text-[11px] text-black/75">{subtitle}</div>}
+        </div>
+        <div className="shrink-0 text-right">
+          <span className={cn('inline-block rounded-[5px] bg-black px-3 py-1 text-[11px] font-bold tracking-[0.1em] text-white', EXACT)}>{pill}</span>
+          {rightMeta && <div className="mt-1.5 text-[11px] text-black/75">{rightMeta}</div>}
+        </div>
+      </div>
+      {session.instance !== 'prod' && (
+        <p className="mt-2 border-2 border-black py-0.5 text-center text-[12px] font-bold" data-testid="print-instance">
+          {INSTANCE_LABELS[session.instance] ?? INSTANCE_LABELS.unset}
+        </p>
+      )}
+    </header>
+  );
+}
+
 /** 微标签胶囊：黑底反白（点钟 / VIP 优先 / 赠 / 过夜）或白底细框（轮钟 / 候排待派） */
 export function TouchillChip({ children, variant = 'dark', className }: { children: ReactNode; variant?: 'dark' | 'outline'; className?: string }) {
   return (

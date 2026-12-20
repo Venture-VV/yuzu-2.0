@@ -1,8 +1,5 @@
-// 巡场二维码（A4，8.0.9，docs/PATROL_V809.md 第 4 节）：一页 6 张，每张印场所名称、位置说明与二维码，剪开贴到场所里。
-// 一页的高度要放得进 A4 去掉上下 12mm 页边距以后的 273mm（这里用 265mm，与员工食堂海报一样；Codex 审查 ae12728），
-// 只在页与页之间分页（最后一页后面再分页会多出一张白纸）。
-// 地址 /print/patrol-codes/all（全部启用的场所）或 /print/patrol-codes/3,5,8（选中的）。二维码里是「员工入口地址 + #patrol=场所码」：
-// 用柚子饭堂「工作台 → 巡场」扫，或者手机相机、微信直接扫都行。换过码的场所要重新打印。
+// 巡场二维码（A4，汤崎极简高定酒店标牌风，一页 6 张）：
+// 二维码载荷严格保持 patrolLink(portal, p.token) 不变，现场已张贴的既有巡场码无需更换、照常扫码；仅升级新打印的标牌版式。
 
 import { useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
@@ -10,6 +7,8 @@ import { patrolLink, type PatrolPointsAdmin } from '@shared/patrol';
 import { api, errorMessage } from '../../lib/api';
 import { QrCode } from '../../canteen-kit/QrCode';
 import { PrintFrame } from '../print/PrintFrame';
+
+const EXACT = '[print-color-adjust:exact] [-webkit-print-color-adjust:exact]';
 
 export function PatrolCodesPrintPage() {
   const { ids } = useParams();
@@ -39,12 +38,31 @@ export function PatrolCodesPrintPage() {
       {pages.map((page, i) => (
         <div key={i} className="grid h-[265mm] grid-cols-2 grid-rows-3 gap-[4mm] [&:not(:last-child)]:break-after-page" data-testid="patrol-codes-page">
           {page.map((p) => (
-            <div key={p.id} className="flex flex-col items-center justify-center rounded-[4mm] border-2 border-dashed border-[#999] p-[4mm] text-center" data-testid={`patrol-code-${p.name}`}>
-              <p className="text-[10px] font-semibold tracking-[0.25em] text-[#666]">安保巡场 · 扫码打卡</p>
-              <p className="mt-[1.5mm] text-[22px] leading-tight font-black">{p.name}</p>
-              {p.area && <p className="text-[12px] text-[#444]">{p.area}</p>}
-              <QrCode text={patrolLink(portal, p.token)} className="mt-[2mm] size-[48mm]" color="#000" eye="#000" label={`${p.name} 的巡场二维码`} />
-              <p className="mt-[1.5mm] text-[10px] text-[#666]">柚子饭堂「工作台 → 巡场」扫码，或手机相机直接扫</p>
+            <div
+              key={p.id}
+              className="relative flex flex-col items-center justify-between rounded-[3mm] border border-dashed border-black/45 p-[3.5mm] text-center"
+              data-testid={`patrol-code-${p.name}`}
+            >
+              {/* 四角裁切准星 */}
+              <span className="pointer-events-none absolute top-[1.5mm] left-[1.5mm] size-[2.5mm] border-t-2 border-l-2 border-black" aria-hidden />
+              <span className="pointer-events-none absolute top-[1.5mm] right-[1.5mm] size-[2.5mm] border-t-2 border-r-2 border-black" aria-hidden />
+              <span className="pointer-events-none absolute bottom-[1.5mm] left-[1.5mm] size-[2.5mm] border-b-2 border-l-2 border-black" aria-hidden />
+              <span className="pointer-events-none absolute right-[1.5mm] bottom-[1.5mm] size-[2.5mm] border-r-2 border-b-2 border-black" aria-hidden />
+
+              <div className="flex w-full items-center justify-between border-b border-black pb-[1.5mm]">
+                <span className="text-[10px] font-extrabold tracking-[0.2em]">TOUCHILL</span>
+                <span className={`rounded-[3px] bg-black px-1.5 py-0.5 text-[10px] font-bold tracking-[0.12em] text-white ${EXACT}`}>安保巡场</span>
+              </div>
+
+              <div className="my-auto flex flex-col items-center py-[1mm]">
+                <p className="text-[20px] leading-tight font-extrabold tracking-[0.02em]">{p.name}</p>
+                {p.area && <p className="mt-[0.5mm] text-[11px] font-semibold text-black/75">{p.area}</p>}
+                <div className="mt-[2mm] rounded-[2mm] border border-black p-[1.5mm]">
+                  <QrCode text={patrolLink(portal, p.token)} className="size-[43mm]" color="black" eye="black" label={`${p.name} 的巡场二维码`} />
+                </div>
+              </div>
+
+              <p className="w-full border-t border-dotted border-black/60 pt-[1mm] text-[10px] font-semibold text-black/75">汤崎 WCP「巡场」扫码，或手机相机直接扫</p>
             </div>
           ))}
         </div>
