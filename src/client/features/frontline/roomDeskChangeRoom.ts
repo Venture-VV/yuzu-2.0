@@ -1,6 +1,7 @@
-import { ROOM_STATUS_LABELS, type RoomCard, type RoomWait } from '@shared/room-center';
-import type { ServiceItem } from '@shared/catalog';
-import { bookingClash, canMoveIntoOccupiedRoom, capacityText, fitsItem, fitsParty, heldFor, isLobbyBed, isServiceRoom, leftMinutes, occupancyText, openSessionsOf, roomName } from './roomDeskModel';
+import { ROOM_STATUS_LABELS, type RoomCard, type RoomCenterBoard } from '@shared/room-center';
+import type { ServiceItem } from '@shared/types';
+import { bookingClash, capacityText, fitsParty, leftMinutes, occupancyText } from './roomDeskCrm';
+import { canMoveIntoOccupiedRoom, fitsItem, heldFor, isLobbyBed, isServiceRoom, openSessionsOf, roomName } from './roomDeskModel';
 
 export function supportedRoomsForChange(args: {
   rooms: readonly RoomCard[];
@@ -9,7 +10,7 @@ export function supportedRoomsForChange(args: {
   sessionId: number;
   newItem: ServiceItem;
   itemOf: (id: number) => ServiceItem | null;
-  waits: readonly RoomWait[] | undefined;
+  waits: RoomCenterBoard['waits'] | undefined;
   capacityCheck: boolean;
   now: number;
   defaultMinutes: number;
@@ -113,7 +114,7 @@ export async function pickRoomForChangeItem(args: {
   sessionId: number;
   newItem: ServiceItem;
   itemOf: (id: number) => ServiceItem | null;
-  waits: readonly RoomWait[] | undefined;
+  waits: RoomCenterBoard['waits'] | undefined;
   capacityCheck: boolean;
   now: number;
   defaultMinutes: number;
