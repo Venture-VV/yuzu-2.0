@@ -195,6 +195,90 @@ describe('康美部在康美养生退房、换房（店主 2026-12-16，docs/CRM
     await clean('S711');
   });
 
+  it('换项目不支持当前房型时：不带目标房拦截 422；带支持新项目的跨房型目标房时原子换房并换项目；非法目标房拒绝且不改状态', async () => {
+    const a = await enter();
+    // F711 为足浴房，S711 为 SPA 房；创建仅限 SPA 房做的项目
+    const spaItemRes = await api(ctx.app, ctx.owner, 'POST', '/api/items', {
+      name: '合成仅SPA项目',
+      category: 'SPA',
+      durationMinutes: 60,
+      technicianRequired: true,
+      price: 128000,
+    });
+    expect(spaItemRes.status).toBe(200);
+    const spaItemId = spaItemRes.body.items.find((i: { name: string }) => i.name === '合成仅SPA项目').id as number;
+    const f711Cat = (await room('F711')).categoryKey;
+    const s711Cat = (await room('S711')).categoryKey;
+    const spaCatId = Number(s711Cat.slice(1));
+    await ctx.sql`UPDATE service_items SET room_category_ids = ARRAY[${spaCatId}]::bigint[] WHERE id = ${spaItemId}`;
+    expect(f711Cat).not.toBe(s711Cat);
+
+    expect((await register('F711', a.tagCode, tech['01']!)).status).toBe(200);
+    const r0 = await room('F711');
+    const sess = r0.guests.find((g) => g.visitId === a.visitId)!.sessions[0]!;
+    const changeUrl = (spaceCode: string, sid: number) => `/api/room-center/rooms/${spaceId[spaceCode]}/sessions/${sid}/change`;
+
+    // 1. 不带 toSpaceId：F711 不支持「合成仅SPA项目」，拦截 422 ROOM_NOT_FOR_ITEM
+    const blocked = await api(ctx.app, km, 'POST', changeUrl('F711', sess.id), {
+      clientKey: randomUUID(),
+      itemId: spaItemId,
+      tier: 'standard',
+      quantity: 1,
+      expectedTotal: 128000,
+    });
+    expect(blocked.status).toBe(422);
+    expect(blocked.body.error.code).toBe('ROOM_NOT_FOR_ITEM');
+
+    // 2. 带上仍不支持的房间（F712 也是足浴房）：拦截 422 ROOM_NOT_FOR_ITEM 且原房原项目不动
+    const badRoom = await api(ctx.app, km, 'POST', changeUrl('F711', sess.id), {
+      clientKey: randomUUID(),
+      itemId: spaItemId,
+      tier: 'standard',
+      quantity: 1,
+      expectedTotal: 128000,
+      toSpaceId: spaceId.F712,
+    });
+    expect(badRoom.status).toBe(422);
+    expect(badRoom.body.error.code).toBe('ROOM_NOT_FOR_ITEM');
+    expect((await room('F711')).guests.some((g) => g.visitId === a.visitId)).toBe(true);
+
+    // 3. 带上支持新项目的跨房型目标房（S711 SPA 房）：同事务原子换房 + 换项目成功
+    const ok = await api(ctx.app, km, 'POST', changeUrl('F711', sess.id), {
+      clientKey: randomUUID(),
+      itemId: spaItemId,
+      tier: 'standard',
+      quantity: 1,
+      expectedTotal: 128000,
+      toSpaceId: spaceId.S711,
+      moveReason: '换项目为合成仅SPA项目，原房不支持',
+    });
+    expect(ok.status, JSON.stringify(ok.body.error)).toBe(200);
+    expect((await room('F711')).guests.some((g) => g.visitId === a.visitId)).toBe(false);
+    const movedGuest = (await room('S711')).guests.find((g) => g.visitId === a.visitId);
+    expect(movedGuest).toBeDefined();
+    expect(movedGuest!.sessions[0]!.itemId).toBe(spaItemId);
+    expect(movedGuest!.sessions[0]!.amount).toBe(128000);
+
+    // 4. 暂无空闲合适技师时，带 awaitTech=true 可将已选项目转为房内候排（不终止操作）
+    const waitRes = await api(ctx.app, km, 'POST', changeUrl('S711', sess.id), {
+      clientKey: randomUUID(),
+      itemId: spaItemId,
+      tier: 'standard',
+      quantity: 1,
+      expectedTotal: 128000,
+      awaitTech: true,
+    });
+    expect(waitRes.status, JSON.stringify(waitRes.body.error)).toBe(200);
+    const waitingGuest = (await room('S711')).guests.find((g) => g.visitId === a.visitId);
+    expect(waitingGuest).toBeDefined();
+    expect(waitingGuest!.pending?.itemId).toBe(spaItemId);
+
+    // 清理现场
+    expect((await kmAct('S711', 'revoke', { reason: '合成清理候排' })).status).toBe(200);
+    await clean('F711');
+    await clean('S711');
+  });
+
   it('退房：预览只有房费与没做完几个；没做完拒绝且不写技师；做完记房费退房，账没结的带手牌在店；免房费拒绝；能查回自己那一笔', async () => {
     // 今日过夜标准设得很低：钟房岗位的预览里「到了，可以免」，康美部的预览里一样不给
     await rules({ overnightStandard: 100 });

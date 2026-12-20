@@ -738,8 +738,8 @@ export function useArrange(c: ArrangeCtx) {
     setOrder((o) => (o ? { ...o, note: v } : o));
     no(v ? `备注：${v}` : '不写备注', '再按 F7 能改');
   };
-  /** 需求 9：点钟只选当班、空闲的（看板上的开关，默认开） */
-  const idleOnly = c.board?.designatedIdleOnly !== false;
+  /** 需求 9：点钟只选当班、空闲的（看板上的开关，默认关闭支持点在钟技师） */
+  const idleOnly = c.board?.designatedIdleOnly === true;
   /** F2 选技师：第一项是轮钟（默认），下面列能派的技师和此刻的状态；选了谁才算「指定技师」（点钟） */
   async function pickTech(): Promise<void> {
     if (!order) return;
