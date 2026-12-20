@@ -1922,6 +1922,8 @@ test.describe('前端线 · 收银台（新版）· 收款方式与 ⌥ 键（�
       await expect(page.getByTestId('pay-dock')).toBeVisible();
       await page.keyboard.press('Alt+Digit7');
       await expect(pickedPay(page)).toContainText('挂账');
+      // 等应收取回来再回车（挂了 ¥100，取到之前结账区写 ¥0.00）：没取到时回车只提示「应收还没取到 稍等一下再按回车」，不往下走（#713 verify 碰到过一次）
+      await expect(dueKey(page)).not.toHaveText('¥0.00');
       await page.keyboard.press('Enter');
       // SY 第二批：已经有协议单位的，结账区先问挂到哪个；要当场新建的选「新建协议单位」，照旧在中栏那一笔旁边新建
       const unitAsk = page.getByTestId('checkout-area').getByTestId('ask-panel');
