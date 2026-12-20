@@ -731,7 +731,7 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   'patrol.read': '安保巡场：看巡场清单、记录与导出',
   'patrol.manage': '安保巡场：场所与二维码、设置、作废记录',
   'csReview.manage': '差评公示：登记差评、评查、转发抄送、批量闭环、导出、抄送记录与应用设置',
-  'canteen.menu': '柚子饭堂：改菜单（员工小程序）',
+  'canteen.menu': '柚子饭堂：改菜单、导入一周菜单与调整开饭时间',
   'canteen.checkin': '柚子饭堂：核餐（扫饭卡码、手动登记、撤销）',
   'canteen.mailbox': '柚子饭堂：柚子信箱（看、回员工留言）',
   'techMobile.use': '技师手机端：本人钟单、收派钟提醒、预约接钟确认与发起换机',
