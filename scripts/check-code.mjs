@@ -22,6 +22,9 @@
 //  10. 会滚动的内容区（页面里的 <main>、外壳的 data-testid="app-content"，样式里有 overflow-auto / overflow-y-auto）自己做定位参照：同一串样式里带
 //      relative / absolute / sticky / fixed / @container（不带屏宽前缀）。没带的，里面没有定位参照的 sr-only 标题、隐藏输入框以整页为准，
 //      画到内容区外面把整页撑高：内容区滚到底整页跟着滚，外壳被推上去、屏幕下面只剩底色（2026-12-20 后台「房间」；VERIFICATION 第 6 节）。
+//  11. 浏览器用例里换账号不直接调退出接口，用 e2e/session.ts 的 logoutByApi（先离开页面再退出）：页面还开着就退出的话，晚到的请求吃到 401、
+//      跳到 /login 记下「登录后回到原页」，接着 goto('/login') 等于刷新，下一个账号登录后被送回上一个账号的页面
+//      （main 4d3ecc1 的 approvals、#894 全量 CI 的 warehouses；VERIFICATION 第 6 节 2026-12-20）。
 // 第 1 条顺带就是类型检查（CI 里不再单独跑一遍 npm run typecheck）：编译器没跑完——被信号终止（内存不够被系统杀掉）、
 // 退出码不是 0 却一条诊断也没有——算检查没做完，照样不过，不当成「没查出问题」。
 // 小程序线的目录与文件（scripts/check-line-scope.mjs 的 classify 认作小程序线自己的）不查，由小程序线决定什么时候接上。
@@ -309,6 +312,20 @@ export function scrollAreaWithoutPosition(code) {
 }
 
 /**
+ * 用例里直接调退出接口：浏览器用例（e2e、e2e-canteen）里出现 '/api/auth/logout' 的行，e2e/session.ts 自己除外。
+ * 页面还开着就用接口退出，页面晚到的请求吃到 401、跳到 /login 并记下「登录后回到原页」，接着 goto('/login') 等于刷新、那份记录还在，
+ * 下一个账号登录后被送回上一个账号的页面（main 4d3ecc1 的 approvals、#894 的 warehouses；VERIFICATION 第 6 节 2026-12-20）。
+ * 换账号用 e2e/session.ts 的 logoutByApi（先离开页面再退出）。返回 [{ line, text }]
+ */
+export function apiLogoutInSpec(code) {
+  const found = [];
+  code.split('\n').forEach((text, i) => {
+    if (/['"`]\/api\/auth\/logout['"`]/.test(text)) found.push({ line: i + 1, text: text.trim().slice(0, 80) });
+  });
+  return found;
+}
+
+/**
  * 浅色字、浅色描边的按钮没写底色：页面代码里每个 <button 的开标签（到同一层的 > 为止）里，所有引号里的样式合起来看，
  * 有 text-paper / border-paper / text-white / border-white（可带 /透明度）却没有一个 bg- 开头的（带 hover: 之类前缀的不算）。返回 [{ line, text }]
  */
@@ -399,6 +416,7 @@ function main() {
   const terms = [];
   const taps = [];
   const scrollAreas = [];
+  const logouts = [];
   const unfilled = [];
   const selects = [];
   const grades = techGrades();
@@ -423,6 +441,7 @@ function main() {
       for (const f of wrongTerms(code)) terms.push(`${rel}:${f.line}  ${f.text}`);
       if (rel.startsWith('src/client/') && rel.endsWith('.tsx')) for (const f of tapWithoutPosition(code)) taps.push(`${rel}:${f.line}  ${f.text}`);
       if (rel.startsWith('src/client/') && rel.endsWith('.tsx')) for (const f of scrollAreaWithoutPosition(code)) scrollAreas.push(`${rel}:${f.line}  ${f.text}`);
+      if (rel.startsWith('e2e') && rel !== 'e2e/session.ts') for (const f of apiLogoutInSpec(code)) logouts.push(`${rel}:${f.line}  ${f.text}`);
       if (rel.startsWith('src/client/') && rel.endsWith('.tsx')) for (const f of lightButtonWithoutFill(code)) unfilled.push(`${rel}:${f.line}  ${f.text}`);
       if (rel.startsWith('src/client/') && rel.endsWith('.tsx') && rel !== 'src/client/components/ui.tsx') for (const f of nativeSelectWithBorder(code)) selects.push(`${rel}:${f.line}  ${f.text}`);
       if (grades.length && (rel.startsWith('tests/') || rel.startsWith('e2e'))) for (const f of staleTechGrades(code, grades)) staleGrades.push(`${rel}:${f.line}  ${f.text}`);
@@ -436,6 +455,10 @@ function main() {
   if (scrollAreas.length)
     problems.push(
       `会滚动的内容区（<main>、app-content）没做定位参照 ${scrollAreas.length} 处（同一串样式里加 relative；不然里面的 sr-only 以整页为准、把整页撑高，滚到底外壳被推走，docs/VERIFICATION.md 第 6 节 2026-12-20）：\n  ${scrollAreas.join('\n  ')}`,
+    );
+  if (logouts.length)
+    problems.push(
+      `浏览器用例里直接调退出接口 ${logouts.length} 处（换账号用 e2e/session.ts 的 logoutByApi，先离开页面再退出；不然下一个账号登录后会被送回上一个账号的页面，docs/VERIFICATION.md 第 6 节 2026-12-20）：\n  ${logouts.join('\n  ')}`,
     );
   if (unfilled.length)
     problems.push(
@@ -455,7 +478,7 @@ function main() {
     process.exit(1);
   }
   console.log(
-    '✓ 代码整洁检查通过：没有没用到的导入与变量、没有不等结果的查询、类型导入写法统一、名词统一、点按热区带定位、会滚动的内容区带定位、浅色字的按钮写明底色、没有自带边框的原生下拉、用例里的技师等级都还在、锁里按操作编号查到的都核对了内容、门店的日期钟点都按门店时区（小程序线的目录不查）',
+    '✓ 代码整洁检查通过：没有没用到的导入与变量、没有不等结果的查询、类型导入写法统一、名词统一、点按热区带定位、会滚动的内容区带定位、用例换账号先离开页面、浅色字的按钮写明底色、没有自带边框的原生下拉、用例里的技师等级都还在、锁里按操作编号查到的都核对了内容、门店的日期钟点都按门店时区（小程序线的目录不查）',
   );
 }
 
