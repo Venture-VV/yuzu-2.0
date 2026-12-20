@@ -14,12 +14,18 @@ export function useCmdSearch(cmd: string) {
   return { cmdMatches, cmdCur, setCmdCur, cmdPick };
 }
 
+/** 这台电脑存的快捷栏：原来放在外面的「买角」（buy）换成「下单」（店主 2026-12-20），留在原来的位置；已经没有的命令、重复的去掉。存的不是一串命令名时返回 null（用默认的） */
+export function savedPins(saved: unknown): string[] | null {
+  if (!Array.isArray(saved) || !saved.every((x) => typeof x === 'string')) return null;
+  return saved.map((id) => (id === 'buy' ? 'order' : id)).filter((id, i, all) => CMDS.some((c) => c.id === id) && all.indexOf(id) === i);
+}
+
 export function useQuickbar() {
   const [barEdit, setBarEdit] = useState(false);
   const [pinned, setPinned] = useState<string[]>(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem('yuzu.cashier.quickbar') ?? 'null') as unknown;
-      if (Array.isArray(saved) && saved.every((x) => typeof x === 'string')) return (saved as string[]).filter((id) => CMDS.some((c) => c.id === id));
+      const saved = savedPins(JSON.parse(localStorage.getItem('yuzu.cashier.quickbar') ?? 'null'));
+      if (saved) return saved;
     } catch {
       /* 存的东西坏了就用默认的 */
     }

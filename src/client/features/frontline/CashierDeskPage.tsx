@@ -105,7 +105,8 @@ export function CashierDeskPage() {
   const [recordsId, setRecordsId] = useState<number | null>(null);
   const [paying, setPaying] = useState(false);
   const [result, setResult] = useState<CheckoutDetail | null>(null);
-  const [supplement, setSupplement] = useState(false);
+  /** 账单区换成下单台（出单）或补单台（不出单）；店主 2026-12-20 两个入口分开 */
+  const [supplement, setSupplement] = useState<null | 'order' | 'supplement'>(null);
   /** 找客人（姓名、手机尾号）、发放签赠：柚子原来的两个对话框 */
   const [finding, setFinding] = useState(false);
   const [giftDlg, setGiftDlg] = useState(false);
@@ -321,7 +322,7 @@ export function CashierDeskPage() {
     : paying && total !== null && pay.settled && pay.ok && !preview.isFetching && shiftReady.ready && !block && stays.ready; // CX52：多扫的也能结
   /** 开始收款前清掉上一笔的收款状态（结账、外出收预付共用） */
   const resetPay = () => {
-    setSupplement(false);
+    setSupplement(null);
     setLineOp(null);
     goTab('lines');
     setPayM(null);
@@ -444,8 +445,9 @@ export function CashierDeskPage() {
   }
   const { cmdMatches, setCmdCur, cmdPick } = useCmdSearch(cmd); // 「/」敲命令（cashierDeskQuickbar.ts）
   /**
-   * 命令栏直接加项目（照 demo，需求方 2026-11-30 定：和补单台都留；「买角」店主 2026-12-16 去掉）：打开手牌后敲的是纯字母或汉字就当项目搜，带数字的照旧当牌号。
-   * 只有不用选技师、只有一个价格档的项目能直接加；别的进补单台。和补单台一样只记账、不出厨房单（收银台一律只记账，店主 2026-12-16）。
+   * 命令栏直接加项目（照 demo，需求方 2026-11-30 定）：打开手牌后敲的是纯字母或汉字就当项目搜，带数字的照旧当牌号。
+   * 只有不用选技师、只有一个价格档的项目能直接加；别的进补单台。算「补单」：只记账、不出厨房单（店主 2026-12-20 收银台分下单、补单两个入口，
+   * 直接敲的照原来的补单，提示里写明；要后厨现做的用「下单」）。
    */
   const [itemQ, setItemQ] = useState('');
   const [itemCur, setItemCur] = useState(0);
@@ -468,10 +470,10 @@ export function CashierDeskPage() {
     setItemCur(0);
     if (i.gender && i.gender !== v.zone) return toast({ tone: 'error', title: `「${i.name}」仅限${ZONE_LABELS[i.gender].title}` });
     if (!itemDirect(i)) {
-      toast({ tone: 'info', title: `「${i.name}」要选${i.technicianRequired ? '技师' : '规格'}`, body: '在补单台里选' });
+      toast({ tone: 'info', title: `「${i.name}」要选${i.technicianRequired ? '技师' : '规格'}`, body: '在补单台里选（只记账、不出单）；要后厨现做、进钟房的请用「下单」' });
       if (!leavePay()) return;
       goTab('lines');
-      return setSupplement(true);
+      return setSupplement('supplement');
     }
     // 补录纸质单开着：按纸质单上的时间挂（同补单台）；单号、时间没填好先不挂
     if (backfill.state.active && !backfill.request) return toast({ tone: 'error', title: `补录信息没填好：${backfill.problem ?? ''}`, body: '在顶上的补录条里填好再加' });
@@ -479,12 +481,12 @@ export function CashierDeskPage() {
       url: `/api/frontdesk/visits/${v.id}/charges`,
       body: { clientKey: key, lines: [{ itemId: i.id, quantity: 1, tier: i.prices[0]?.tier }], customLines: [], expectedTotal: i.price, noKitchen: true, ...backfillBody(backfill) },
       tagCodes: [v.tag.code],
-      summary: `${i.name} ×1${backfillSummary(backfill)}`,
+      summary: `补单：${i.name} ×1${backfillSummary(backfill)}`,
       amount: i.price,
     }));
     if (done) {
       refreshTeam([v.id]);
-      toast({ tone: 'success', title: `${i.name} 加到 ${v.tag.code}`, body: formatYuan(i.price) });
+      toast({ tone: 'success', title: `补单：${i.name} 加到 ${v.tag.code}`, body: `${formatYuan(i.price)} · 只记账，不出单` });
     }
   };
   const { barEdit, setBarEdit, pinned, savePinned, barCmds, moreCmds, movePinned } = useQuickbar(); // F10 布局（cashierDeskQuickbar.ts）
@@ -495,7 +497,7 @@ export function CashierDeskPage() {
     if (ticketSel) return start === 'void' ? toast({ tone: 'info', title: TICKET_GUARD, body: '要免票或换票种：在门票这一行按 →（改票种）' }) : void cmdTicket(v); // 8.3.32：门票打折、赠送、改价走门票的那一问
     if (!can('frontdesk.operate') || !curLine) return toast({ tone: 'info', title: '这张手牌没有可以操作的项目' });
     goTab('lines');
-    setSupplement(false);
+    setSupplement(null);
     setLineOp({ id: curLine.id, start });
   };
   const runCmd = (id: string) => {
@@ -548,10 +550,10 @@ export function CashierDeskPage() {
     if (id === 'single') return mates.find((m) => m.visitId === v.id)?.master ? void teamLeave.start(v, onlyThis) : onlyThis();
     if (id === 'leave') return void (ticks.leave ? payKey() : teamLeave.start(v, onlyThis));
     if (id === 'together' || id === 'none') return checkAll(id === 'together');
-    if (id === 'add') {
+    if (id === 'add' || id === 'order') {
       if (!leavePay()) return;
       goTab('lines');
-      return setSupplement(true);
+      return setSupplement(id === 'order' ? 'order' : 'supplement');
     }
     if (id === 'remove') return void cmdRemove(v);
     if (id === 'round') return cmdRound();
@@ -781,7 +783,7 @@ export function CashierDeskPage() {
     setQ('');
     setItemQ('');
     setCmd('');
-    setSupplement(false);
+    setSupplement(null);
     select(null);
     toast({ tone: 'success', title: '放下了这一组，这次不买单', body: codes ? `滴过的手牌（${codes}）都清掉了，账照旧挂在手牌上；可以接着滴下一批` : undefined });
   };
@@ -835,7 +837,7 @@ export function CashierDeskPage() {
     setQ('');
     setCursor(0);
     setResult(null);
-    setSupplement(false);
+    setSupplement(null);
     if (t.visit) select(t.visit.id);
     inputRef.current?.blur();
   };
@@ -848,18 +850,18 @@ export function CashierDeskPage() {
       if (composing(e)) return; // 输入法正在选字：回车是选字，不是开牌、收款（CX43）
       // 对话框、补单台、问一句开着时 F1–F12 也拦住：不刷新页面（F5）、不穿透到收银台（CX42）
       const fKey = /^F([1-9]|1[0-2])$/.test(e.key);
-      if (fKey && (ask || document.querySelector('[role="dialog"], [data-testid="supplement-desk"]'))) {
+      if (fKey && (ask || document.querySelector('[role="dialog"], [data-add-desk]'))) {
         e.preventDefault();
         return toast({ tone: 'info', title: ask ? '先回答上面这一句' : '先关掉对话框', body: '回车确定、Esc 取消，再按 F 键' });
       }
       if (document.querySelector('[role="dialog"]')) return;
       if (e.key !== 'Escape' && dropArmed) setDropArmed(false);
-      const desk = document.querySelector('[data-testid="supplement-desk"]');
+      const desk = document.querySelector('[data-add-desk]');
       if (desk) {
-        // 补单台开着：键都归它。只有焦点不在补单台里时，Esc 由页面来关（照 demo「Esc 一层层退」；原来这时按 Esc 没反应）
+        // 下单台、补单台开着：键都归它。只有焦点不在补单台里时，Esc 由页面来关（照 demo「Esc 一层层退」；原来这时按 Esc 没反应）
         if (e.key === 'Escape' && !(e.target instanceof Node && desk.contains(e.target))) {
           e.preventDefault();
-          setSupplement(false);
+          setSupplement(null);
         }
         return;
       }
@@ -1174,7 +1176,7 @@ export function CashierDeskPage() {
   // 认刷卡（滴牌 = 敲这个牌号回车）：在 cashierDeskCard.ts
   useCashierDeskCard({
     desk: { ask, tags, v, open, result, histRows, mates, payIds, payByMap, codeOf, locked: op.locked, teamKey },
-    gate: { payStep, swapDlg, ticketDlg, toolDlg: finding || giftDlg || moveDlg || roomDlg || !!tool, recordsId, paying, lineOp: !!lineOp, supplement: supplement && !!open },
+    gate: { payStep, swapDlg, ticketDlg, toolDlg: finding || giftDlg || moveDlg || roomDlg || !!tool, recordsId, paying, lineOp: !!lineOp, supplement: !!supplement && !!open },
     snap: { q, cmd, itemQ, askText, payText, cursor, itemCur },
     set: { setQ, setCmd, setItemQ, setAskText, setPayText, setCursor, setItemCur },
     act: { askDone, askPick, toast, refresh, nextGuest, setLookup, setRiskOnly, goTab, inputRef, setLineId, select, addScanned, openTag },

@@ -177,9 +177,9 @@ export function CashierDeskBill({
   /** 操作记录里的撤销（8.3.30 I17）：我是谁、点了哪一条 */
   me: number;
   undo: (u: NonNullable<VisitHistoryEvent['undo']>, text: string) => void;
-  /** 补单台开着（8.2.33；店主 2026-12-16「买角」并进来以后只有这一个） */
-  supplement: boolean;
-  setSupplement: (open: boolean) => void;
+  /** 账单区换成下单台（出单）或补单台（不出单）：店主 2026-12-20 收银台两个入口分开；null 是看账单 */
+  supplement: null | 'order' | 'supplement';
+  setSupplement: (desk: null | 'order' | 'supplement') => void;
   paying: boolean;
   op: ReturnType<typeof useFrontdeskOp<CheckoutDetail>>;
   finish: (detail: CheckoutDetail) => void;
@@ -477,11 +477,16 @@ export function CashierDeskBill({
           <AddItemsDialog
             open
             visit={v}
-            onClose={() => setSupplement(false)}
+            mode={supplement}
+            onClose={() => setSupplement(null)}
             onDone={(x) => {
-              setSupplement(false);
+              setSupplement(null);
               refresh([x.id]);
-              toast({ tone: 'success', title: `已挂到 ${x.tag.code}` });
+              toast(
+                supplement === 'order'
+                  ? { tone: 'success', title: `下单：已挂到 ${x.tag.code}`, body: '照常出单：菜进厨房，按摩进钟房' }
+                  : { tone: 'success', title: `补单：已挂到 ${x.tag.code}`, body: '只记账，不出单' },
+              );
             }}
           />
         </div>
@@ -843,7 +848,9 @@ export function CashierDeskBill({
                 )}
               </div>
             )}
-            {v.lines.length === 0 && <p className="px-5 py-8 text-center text-[13px] text-ink-3">这张手牌还没有挂消费，只有门票。敲 /bd（补单）加项目。</p>}
+            {v.lines.length === 0 && (
+              <p className="px-5 py-8 text-center text-[13px] text-ink-3">这张手牌还没有挂消费，只有门票。要后厨现做、进钟房的敲 /xd（下单，出单）；已经吃完、做完的敲 /bd（补单，不出单）。</p>
+            )}
             {mateStream.after}
             {(activeReduce ||
               waiveShown ||
