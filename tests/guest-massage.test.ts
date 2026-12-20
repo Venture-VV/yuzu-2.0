@@ -374,16 +374,16 @@ test('对客按摩双 APK 全链路：权限卡绑定、同房共绑、解锁下
     const farEnd = (farStart + 240) % 1440;
 
     // 仅当 +6 分钟未跨过次日营业日分界（06:00）时在同一营业日排班校验
-    const soonShiftRes = await api(ctx.app, ctx.owner, 'POST', '/api/admin/technicians/shifts', { name: '即将接班', startMinute: soonStart, endMinute: soonEnd });
+    const soonShiftRes = await api(ctx.app, ctx.owner, 'POST', '/api/technician-admin/shifts', { name: '即将接班', startMinute: soonStart, endMinute: soonEnd });
     expect(soonShiftRes.status, JSON.stringify(soonShiftRes.body)).toBe(200);
     const soonShiftId = soonShiftRes.body.shifts.find((s: { name: string }) => s.name === '即将接班').id as number;
-    const farShiftRes = await api(ctx.app, ctx.owner, 'POST', '/api/admin/technicians/shifts', { name: '稍后班次', startMinute: farStart, endMinute: farEnd });
+    const farShiftRes = await api(ctx.app, ctx.owner, 'POST', '/api/technician-admin/shifts', { name: '稍后班次', startMinute: farStart, endMinute: farEnd });
     expect(farShiftRes.status, JSON.stringify(farShiftRes.body)).toBe(200);
     const farShiftId = farShiftRes.body.shifts.find((s: { name: string }) => s.name === '稍后班次').id as number;
 
     const soonDate = businessDateOf(new Date(nowAt.getTime() + 6 * 60_000), DEFAULT_STORE_TIMEZONE, 6);
     const farDate = businessDateOf(new Date(nowAt.getTime() + 35 * 60_000), DEFAULT_STORE_TIMEZONE, 6);
-    const planRes = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/schedule', {
+    const planRes = await api(ctx.app, ctx.owner, 'PUT', `/api/technician-admin/schedule?from=${todayIso}&days=7`, {
       cells: [
         { technicianId: techOffId, date: soonDate, shiftId: soonShiftId, rest: false },
         { technicianId: techNoPhotoId, date: farDate, shiftId: farShiftId, rest: false },
@@ -438,16 +438,18 @@ test('对客按摩双 APK 全链路：权限卡绑定、同房共绑、解锁下
     // 2) 给一位新客人派 38 号技师做 90 分钟双钟 SPA 并正式上钟（serving），验证 APK 实时显示下钟倒计时
     const spaGuest = await enterGuest();
     // 先把之前测试留在 38 号手上的待上钟单取消，再为 spaGuest 派 SPA 并上钟
-    const boardBefore = await api(ctx.app, ctx.clerk, 'GET', '/api/clockroom/board');
+    const boardBefore = await api(ctx.app, ctx.owner, 'GET', '/api/clockroom');
+    expect(boardBefore.status, JSON.stringify(boardBefore.body)).toBe(200);
     for (const s of boardBefore.body.sessions as { id: number; technicianId: number; status: string }[]) {
       if (s.technicianId === techIdleId && s.status === 'waiting') {
-        expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/sessions/${s.id}/cancel`, { reason: '测试重置' })).status).toBe(200);
+        expect((await api(ctx.app, ctx.owner, 'POST', `/api/clockroom/sessions/${s.id}/void`, { reason: '测试重置' })).status).toBe(200);
       }
     }
-    const disp = await api(ctx.app, ctx.clerk, 'POST', '/api/clockroom/dispatch', {
+    const disp = await api(ctx.app, ctx.owner, 'POST', '/api/clockroom/dispatch', {
       clientKey: randomUUID(),
       visitId: spaGuest.visitId,
       itemId: spaItemId,
+      quantity: 1,
       technicianId: techIdleId,
       callType: 'designated',
       spaceId: spaceId.S301,
