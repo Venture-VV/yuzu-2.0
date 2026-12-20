@@ -11,6 +11,7 @@ import {
   lightButtonWithoutFill,
   nativeSelectWithBorder,
   runNode,
+  scrollAreaWithoutPosition,
   staleTechGrades,
   storeTimeProblems,
   tapWithoutPosition,
@@ -180,6 +181,27 @@ describe('点按热区 .tap 带定位', () => {
     ].join('\n');
     const found = tapWithoutPosition(code) as { line: number }[];
     expect(found.map((f) => f.line)).toEqual([1, 6]);
+  });
+});
+
+describe('会滚动的内容区带定位（2026-12-20 后台「房间」滚到底外壳被推走、屏幕下面只剩底色）', () => {
+  it('<main>、app-content 样式里会滚却没有 relative / absolute / sticky / fixed / @container 的认出来；带了的、不滚的、别的 div、只在宽屏带定位的照规则分开', () => {
+    const code = [
+      `<main className="scroll-thin min-h-0 min-w-0 flex-1 overflow-y-auto">`,
+      `<main className="scroll-thin relative min-h-0 min-w-0 flex-1 overflow-y-auto">`,
+      `<main className="@container flex min-h-0 flex-1 overflow-y-auto p-4 lg:overflow-hidden">`,
+      `<div ref={content} className="scroll-thin flex min-h-0 flex-1 flex-col overflow-y-auto" data-testid="app-content">`,
+      `<div className="max-h-96 overflow-y-auto">`,
+      `<main className="min-h-dvh bg-paper px-5 py-10">`,
+      `<main`,
+      `  ref={area}`,
+      `  className={cn('flex lg:relative lg:overflow-auto p-6', phone && 'items-start')}`,
+      `>`,
+      `<main className={cn('relative flex overflow-auto p-6', phone ? 'items-start' : 'items-center')}>`,
+      `<div className="relative overflow-y-auto" data-testid="app-content">`,
+    ].join('\n');
+    const found = scrollAreaWithoutPosition(code) as { line: number }[];
+    expect(found.map((f) => f.line)).toEqual([1, 4, 7]);
   });
 });
 
