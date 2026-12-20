@@ -141,15 +141,13 @@ export function useHotelOps(sel: Room | null, c: HotelCtx) {
     }));
     if (!u) return;
     c.refresh();
+    // JG59：照价格表开的（服务端记了价格表的快照）写「照价格表算」，价格表写不收的写不收
+    const how = u.price ? (u.price.mode === 'free' ? '价格表写的是不收，结束不挂房费，' : '照价格表算，') : r.usagePriced ? '按店里的计费规则算，' : null;
     if (preset.table)
-      return c.say(
-        `${roomName(r)}开台计时，手牌 ${u.tagCode}`,
-        `${r.usagePriced ? '按店里的计费规则算，' : '这一类没设计费，结束时不收房费，'}结束再刷这张手牌或按 F6，开错了输 cf 撤单；账在手牌上，离店时在收银台结`,
-        r.key,
-      );
+      return c.say(`${roomName(r)}开台计时，手牌 ${u.tagCode}`, `${how ?? '这一类没设计费，结束时不收房费，'}结束再刷这张手牌或按 F6，开错了输 cf 撤单；账在手牌上，离店时在收银台结`, r.key);
     c.say(
       `${roomName(r)}开单计时，手牌 ${u.tagCode} · ${u.guests} 位`,
-      `${r.usagePriced ? '按店里的计费规则算，' : ''}结束按 F6，开错了输 cf 撤单；${isPartyHost(r) ? '房里的客人要做康美项目，选中这间按 F8 刷他的手牌；' : ''}账在手牌上，离店时在收银台结`,
+      `${how ?? ''}结束按 F6，开错了输 cf 撤单；${isPartyHost(r) ? '房里的客人要做康美项目，选中这间按 F8 刷他的手牌；' : ''}账在手牌上，离店时在收银台结`,
       r.key,
     );
   };

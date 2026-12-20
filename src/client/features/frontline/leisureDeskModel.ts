@@ -7,7 +7,19 @@ import { normalizeTagCode, TAG_CODE_PATTERN } from '@shared/frontdesk';
 import { CARD_UID_PATTERN, normalizeCardUid, type TagByCard, type TagCardFound } from '@shared/frontdesk-risk';
 import { formatYuan } from '@shared/money';
 import type { RoomCard } from '@shared/room-center';
-import { blockUsageFee, durationText, MAX_USAGE_NOTE, usageEstimate, usageFee, usageMinutes, usagePackageFee, usagePackagesText, type UsageBoardSpace, type UsageDetail } from '@shared/usages';
+import {
+  blockUsageFee,
+  durationText,
+  MAX_USAGE_NOTE,
+  usageEstimate,
+  usageFee,
+  usageMinutes,
+  usagePackageFee,
+  usagePackagesText,
+  type UsageBoardSpace,
+  type UsageDetail,
+  type UsagePricePlanView,
+} from '@shared/usages';
 
 export type Space = UsageBoardSpace;
 export type Pricing = NonNullable<UsageDetail['pricing']>;
@@ -148,6 +160,9 @@ export function noFeeText(s: { businessType: string; priced: boolean }, _canSetu
   return `${s.businessType}还没有设定计费，结束不收费；要按时长收，请店主在${USAGE_RULES_PLACE}设计费项目`;
 }
 
+/** 照价格表收的台（JG59，不看「新房费计价」开关）一句：「照价格表：按小时，起开 ¥19/1 小时，之后每小时 ¥59.9」；价格表写不收的写不收 */
+export const pricePlanSay = (v: UsagePricePlanView) => (v.mode === 'free' ? '价格表写的是不收，结束不挂房费' : `照价格表：${v.text}`);
+
 /** 撤单原因、备注像不像读卡器打进来的（牌号或芯片号：只有字母数字、没有别的字） */
 export const looksLikeScan = (raw: string) => {
   const t = raw.trim();
@@ -158,7 +173,7 @@ export const looksLikeScan = (raw: string) => {
 export function noteAsk(t: Space, tag: string, canSetup: boolean) {
   return {
     title: `开台 · ${t.code} · 手牌 ${tag}`,
-    prompt: `备注（选填，例如 生日会、等朋友），直接回车不写、开台${t.pricing ? '' : `\n${noFeeText(t, canSetup)}`}`,
+    prompt: `备注（选填，例如 生日会、等朋友），直接回车不写、开台${t.pricePlan ? `\n${pricePlanSay(t.pricePlan)}` : t.pricing ? '' : `\n${noFeeText(t, canSetup)}`}`,
     placeholder: '备注，回车开台',
     fallback: '',
   };
@@ -186,13 +201,23 @@ function noteLooksLikeScan(t: string): boolean {
   return uid.length >= 8 && CARD_UID_PATTERN.test(uid);
 }
 
-type EndUsage = Pick<UsageDetail, 'guests' | 'note' | 'tagCode' | 'businessType' | 'priced'>;
+type EndUsage = Pick<UsageDetail, 'guests' | 'note' | 'tagCode' | 'businessType' | 'priced' | 'price'>;
 /**
  * 结束计时那一问：几个人、收费项目、按现在结束怎么算（照旧版结束框）；没设计费的提醒场次费另到收银台挂；有备注的写上。
  * 返回那一句和「结束」那一项的字
  */
 export function endAsk(u: EndUsage, p: Pricing | null, minutes: number): { prompt: string; label: string; sub: string } {
   const note = u.note ? `；备注 ${u.note}` : '';
+  // JG59：照价格表开的台照开单那一刻的价格表算（服务端算好的，到取回那一刻），不看规则页的计费
+  if (u.price) {
+    if (u.price.mode === 'free') return { prompt: `${u.guests} 人 · ${durationText(minutes)}：价格表写的是不收，结束不挂房费${note}`, label: '结束（不收费）', sub: '价格表写的是不收' };
+    const amt = u.price.amount;
+    return {
+      prompt: `${u.guests} 人 · ${minutes} 分钟：照价格表 ${u.price.text ?? '算不了，请值班经理核对价格表'}，挂到手牌，最后在收银台一起结${note}`,
+      label: amt === null ? '结束，照价格表挂到手牌' : `结束，挂到手牌约 ${formatYuan(amt)}`,
+      sub: '按确认那一刻计时，照价格表算，挂一行房费',
+    };
+  }
   if (p) {
     const est = usageEstimate(minutes, p);
     return {

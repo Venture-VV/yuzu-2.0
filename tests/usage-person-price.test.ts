@@ -1,6 +1,7 @@
 // 房间价格表 5e-3b（店主 2026-12-16 JG8，docs/ROOM_PRICE_TABLE.md 第 4.5 节、第 8 节第 6 条）：电竞房、拼豆房按人按小时，接上数据库走一遍。
-//   · 开关关着：照旧一间一张手牌，不能加人（USAGE_NOT_PERSON）；
-//   · 开关打开、价格表按人按小时（起开 19 / 1 小时，之后每小时 19.9）：开单的那位是第一段、付费人；加人各记一段；
+//   · 店主 2026-12-20（JG59）：开单即占用的房收费完全照价格表，不看「新房费计价」开关——原来「开关关着照旧一间一张手牌」一步删掉，
+//     这一份从头到尾开关都关着；
+//   · 价格表按人按小时（起开 19 / 1 小时，之后每小时 19.9）：开单的那位是第一段、付费人；加人各记一段；
 //     3 位玩 2 小时收 116.7，一段一行（第 4.5 节算例）；5e-3b-2（JG44）起每位那份挂自己的手牌（这里接待时都带默认票种；没门票挂付费人、随票结见 usage-person-pass）；
 //   · 后到的从登记起算、先走的从移出起停；付费人不能移出；同一张手牌同时只在一台；
 //   · 换付费人以后：原来那位（带门票）结账要先移出、把自己那份挂上；新付费人结账要先结束；
@@ -9,7 +10,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect } from 'vitest';
 import { test } from './steps';
-import type { UsageDetail, UsageRules } from '../src/shared/usages';
+import type { UsageBoard, UsageDetail, UsageRules } from '../src/shared/usages';
 import type { RoomPricePlan } from '../src/shared/room-price-plan';
 import type { RoomCenterRules } from '../src/shared/room-center-rules';
 import type { Deps } from '../src/server/lib/context';
@@ -69,11 +70,6 @@ const pay = async (visitId: number) => {
     payments: p.totalAmount > 0 ? [{ method: 'cash', amount: p.totalAmount }] : [],
   });
 };
-const roomRules = async (patch: Record<string, unknown>) => {
-  const cur = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/room-center-rules')).body as RoomCenterRules;
-  const r = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/room-center-rules', { ...cur, ...patch });
-  expect(r.status, JSON.stringify(r.body)).toBe(200);
-};
 const selfCheck = async () => {
   for (const c of await frontdeskChecks(ctx.sql)) expect(c.ok, `${c.key}: ${c.detail}`).toBe(true);
 };
@@ -107,16 +103,19 @@ beforeAll(async () => {
 afterAll(async () => ctx?.close());
 
 test('电竞、拼豆按人按小时（5e-3b）', async ({ step }) => {
-  await step('开关关着：照旧一间一张手牌，不能加人', async () => {
+  await step('开关关着也照价格表（JG59）：看板写按人按小时，开单的那位是第一段、能加人', async () => {
+    const rules = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/room-center-rules')).body as RoomCenterRules;
+    expect(rules.newRoomFee.enabled).toBe(false);
+    const board = (await api(ctx.app, ctx.clerk, 'GET', '/api/usages/board')).body as UsageBoard;
+    expect(board.spaces.find((s) => s.code === 'E301')?.pricePlan).toMatchObject({ mode: 'person', label: '按人按小时' });
     const a = await enter();
     const b = await enter();
     const u = (await open('E301', a.tagCode)).body as UsageDetail;
-    expect(u.people ?? null).toBeNull();
+    expect(u.people?.map((p) => [p.tagCode, p.payer])).toEqual([[a.tagCode, true]]);
     const r = await join(u.id, b.tagCode);
-    expect([r.status, errCode(r)]).toEqual([422, 'USAGE_NOT_PERSON']);
-    await end(u.id);
-    await roomRules({ newRoomFee: { enabled: true } });
-    await ctx.sql`UPDATE settings SET value = jsonb_set(value, '{newRoomFee,since}', to_jsonb((now() - interval '1 minute')::text)) WHERE key = 'room_center_rules'`;
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const c = await api(ctx.app, ctx.clerk, 'POST', `/api/usages/${u.id}/cancel`, { clientKey: randomUUID(), reason: '合成：开错了' });
+    expect(c.status, JSON.stringify(c.body)).toBe(200);
   });
 
   await step('3 位玩 2 小时：每人 19 + 19.9，一段一行挂各自手牌，共 116.7', async () => {

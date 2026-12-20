@@ -1,5 +1,6 @@
 // 房间价格表 5e-4a（店主 2026-12-16，docs/ROOM_PRICE_TABLE.md 第 8 节「顺手一起改」）：轰趴房在收银台一步「结束并结账」，接上数据库走一遍。
-//   · 开关关着（打开以前开的、照价目表收的）：照旧「请先结束使用」——核对不带一步结束的金额，带了也拒，使用单还开着、账上一分不变；
+//   · 开关关着：照旧「请先结束使用」——核对不带一步结束的金额，带了也拒，使用单还开着、账上一分不变。
+//     店主 2026-12-20（JG59）起开关关着开的也照价格表收（开单选档），这一步改成按价格表开的单；一步「结束并结账」照旧要开关打开；
 //   · 开关打开、按价格表开的（选 4 小时档用了 5 小时，升到 12 小时档 1599）：核对里应收多算 1599（与「结束使用」同一个算法），结账入账同一个数，
 //     使用单结束、房费那一行挂在手牌账单上；与「先结束使用再结账」收的一样；
 //   · 看到的房费过时了（又升一档前后）照新的；还开着没带上的照旧拒；原样重提不多记；自检全过。全部是合成数据。
@@ -11,7 +12,7 @@ import type { RoomCenterRules } from '../src/shared/room-center-rules';
 import type { RoomPricePlan } from '../src/shared/room-price-plan';
 import type { UsageDetail } from '../src/shared/usages';
 import type { CheckoutPreview } from '../src/shared/checkout';
-import type { Deps, OpContext } from '../src/server/lib/context';
+import type { Deps } from '../src/server/lib/context';
 import { frontdeskChecks } from '../src/server/modules/frontdesk/checks';
 import { endUsage } from '../src/server/modules/usages';
 import { api, setup, type TestContext } from './helpers';
@@ -24,7 +25,7 @@ const sid: Record<string, number> = {};
 
 const ZONES_CSV = ['楼层,区域名(中文),区域名(英文),备注', 'L2,合成派对区,Sample Party,合成样例'].join('\r\n');
 const SPACES_CSV = ['楼层,区域字母,编码,业态,容量(人),建议显示名,面积,编码图原始标注,备注', 'L2,P,P301,轰趴房,20,合成轰趴房,,合成轰趴房 P301,'].join('\r\n');
-/** 价目表「轰趴房」一行（开关关着时照它收）：6 小时 2999、12 小时 2599（合成价） */
+/** 价目表「轰趴房」一行（价格表归不上、改动以前开的照它收；这份用例里用不上）：6 小时 2999、12 小时 2599（合成价） */
 const VARIANTS = [
   { label: '120平 6小时', minutes: 360, priceCents: 299900, unit: '', roomNumbers: ['P301'], seats: 20 },
   { label: '120平 12小时', minutes: 720, priceCents: 259900, unit: '', roomNumbers: ['P301'], seats: 20 },
@@ -49,8 +50,6 @@ const enter = async () => {
 };
 const open = (tagCode: string, extra: Record<string, unknown> = {}) => api(ctx.app, ctx.clerk, 'POST', '/api/usages', { clientKey: randomUUID(), spaceId: sid.P301, tagCode, guests: 8, ...extra });
 const actor = () => ({ id: ctx.clerkId, username: 'clerk', displayName: '店员', role: 'clerk' as const, duties: [], mustChangePassword: false });
-const endAfter = (u: UsageDetail, minutes: number, clientKey = randomUUID()) =>
-  endUsage(deps, u.id, { clientKey }, { actor: actor(), at: new Date(new Date(u.openedAt).getTime() + minutes * 60_000) } satisfies OpContext);
 const feeLines = (billId: number) =>
   ctx.sql<{ name: string; amount: number }[]>`
     SELECT l.name, l.amount FROM bill_lines l WHERE l.bill_id = ${billId} AND l.status = 'active' AND l.ticket_type_id IS NULL ORDER BY l.id`;
@@ -85,7 +84,7 @@ beforeAll(async () => {
   expect((await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'W', from: 1, to: 40, width: 3, zone: 'male' })).status).toBe(200);
   const u = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/usage-rules', { businessTypes: ['轰趴房'], pricing: {} });
   expect(u.status, JSON.stringify(u.body)).toBe(200);
-  // 价目表「轰趴房」一行（开关关着时照它收；房态中心规则「按导入的房间价格」默认开着，宽限 10 分钟）
+  // 价目表「轰趴房」一行（改动以前开的照它收；房态中心规则「按导入的房间价格」默认开着，宽限 10 分钟）
   const [set] = await ctx.sql<{ id: number }[]>`
     INSERT INTO price_catalog_sets (status, title, created_by, activated_by, activated_at) VALUES ('active', '合成价目表', ${ctx.ownerId}, ${ctx.ownerId}, now()) RETURNING id`;
   await ctx.sql`
@@ -119,19 +118,19 @@ const usageStatus = async (id: number) => {
 test('轰趴房在收银台结束并结账（5e-4a）', async ({ step }) => {
   let old = { visitId: 0, tagCode: '', billId: 0 };
   let oldUsage = 0;
-  await step('开关关着时开的（照价目表收）：照旧先结束使用，核对不带一步结束的金额，带了也拒，一分不变', async () => {
+  await step('开关关着、照价格表开的（JG59）：收银台照旧先结束使用，核对不带一步结束的金额，带了也拒，一分不变', async () => {
     old = await enter();
-    const r = await open(old.tagCode);
+    const r = await open(old.tagCode, { tierHours: 4 });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     oldUsage = (r.body as UsageDetail).id;
     await ageUsage(oldUsage, 5 * 60);
     const p = await preview(old.visitId);
-    expect(p.usages?.[0]).toMatchObject({ usageId: oldUsage, priced: true });
+    expect(p.usages?.[0]).toMatchObject({ usageId: oldUsage, priced: true, estimate: 159900 });
     expect(p.usages?.[0]?.due).toBeUndefined();
     expect(p.visits[0]!.usageFees).toBeUndefined();
     const plain = await pay(old.visitId, p.totalAmount);
     expect([plain.status, errCode(plain)]).toEqual([409, 'USAGE_UNCHARGED']);
-    const asked = await pay(old.visitId, p.totalAmount + 299900, { usageCheckouts: [{ usageId: oldUsage, expectedFee: 299900 }] });
+    const asked = await pay(old.visitId, p.totalAmount + 159900, { usageCheckouts: [{ usageId: oldUsage, expectedFee: 159900 }] });
     expect([asked.status, errCode(asked)]).toEqual([422, 'USAGE_CHECKOUT_OFF']);
     expect(await usageStatus(oldUsage)).toEqual(['open', null]);
     expect(await feeLines(old.billId)).toEqual([]);
@@ -141,9 +140,9 @@ test('轰趴房在收银台结束并结账（5e-4a）', async ({ step }) => {
   await step('开关打开、按价格表开的：选 4 小时档用了 5 小时，核对多算 1599（与结束使用同一个算法），结账入账同一个数、一起结束', async () => {
     await roomRules({ newRoomFee: { enabled: true } });
     await ctx.sql`UPDATE settings SET value = jsonb_set(value, '{newRoomFee,since}', to_jsonb((now() - interval '1 minute')::text)) WHERE key = 'room_center_rules'`;
-    // 开关关着时开的那间先在前台结束（照价目表收），腾出房间
-    const ended = await endAfter((await api(ctx.app, ctx.clerk, 'GET', `/api/usages/${oldUsage}`)).body as UsageDetail, 0);
-    expect(ended.fee?.amount).toBe(259900); // 价目表盖得住的最便宜一档（12 小时 2599，合成价）
+    // 开关关着时开的那间先在前台结束（照价格表收：用了 5 小时，4 小时档升到 12 小时档 1599），腾出房间
+    const ended = await endUsage(deps, oldUsage, { clientKey: randomUUID() }, { actor: actor() });
+    expect(ended.fee?.amount).toBe(159900);
     const g = await enter();
     const r = await open(g.tagCode, { tierHours: 4 });
     expect(r.status, JSON.stringify(r.body)).toBe(200);

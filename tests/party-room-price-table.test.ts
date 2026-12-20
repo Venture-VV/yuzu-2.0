@@ -1,9 +1,10 @@
 // 房间价格表 5e-3a（店主 2026-12-16，docs/ROOM_PRICE_TABLE.md 第 4.3 节、第 8 节第 5 条，FJ10）：轰趴房的价只在价格表，接上数据库走一遍。
-//   · 开关关着：照旧按价目表「轰趴房」那几档（结束时取盖得住的最便宜一档），开单不用选档；
-//   · 开关打开、价格表那一行只卖套餐：开单要选一档（不选、选没有的拒绝）；看板、房态卡片列出能选的几档；
+// 店主 2026-12-20（JG59）改成：开单即占用的房收费完全照价格表，不看「新房费计价」开关——原来「开关关着照价目表那几档」两步改成下面头两步。
+//   · 开关关着也照价格表：价格表那一行只卖套餐，开单要选一档（不选、选没有的拒绝）；看板、房态卡片列出能选的几档；
+//   · 改动以前开的（没记快照的）照旧按价目表收完，开着的单不中途变价；
 //   · 选 4 小时档用 3 小时收 4 小时档；用 5 小时自动升到 12 小时档；结账预览、使用单的估价与结束时挂的一样；
 //   · 开单以后店里改了价格表，这一单照开单那一刻的快照收；结账前要先结束（USAGE_UNCHARGED）；重提不重复挂；
-//   · 打开以前开的照旧按价目表收完；预约到店没问档照预约时长取盖得住的最短一档；自检照常通过。全部是合成数据。
+//   · 预约到店没问档照预约时长取盖得住的最短一档；自检照常通过。全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect } from 'vitest';
@@ -28,7 +29,7 @@ const sid: Record<string, number> = {};
 
 const ZONES_CSV = ['楼层,区域名(中文),区域名(英文),备注', 'L2,合成派对区,Sample Party,合成样例'].join('\r\n');
 const SPACES_CSV = ['楼层,区域字母,编码,业态,容量(人),建议显示名,面积,编码图原始标注,备注', 'L2,P,P301,轰趴房,20,合成轰趴房,,合成轰趴房 P301,'].join('\r\n');
-/** 价目表「轰趴房」一行（开关关着时照它收）：6 小时 2999、12 小时 2599（合成价） */
+/** 价目表「轰趴房」一行（价格表归不上、改动以前开的照它收）：6 小时 2999、12 小时 2599（合成价） */
 const VARIANTS = [
   { label: '120平 6小时', minutes: 360, priceCents: 299900, unit: '', roomNumbers: ['P301'], seats: 20 },
   { label: '120平 12小时', minutes: 720, priceCents: 259900, unit: '', roomNumbers: ['P301'], seats: 20 },
@@ -90,7 +91,7 @@ beforeAll(async () => {
   expect((await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'W', from: 1, to: 40, width: 3, zone: 'male' })).status).toBe(200);
   const u = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/usage-rules', { businessTypes: ['轰趴房'], pricing: {} });
   expect(u.status, JSON.stringify(u.body)).toBe(200);
-  // 价目表「轰趴房」一行（开关关着时照它收；房态中心规则「按导入的房间价格」默认开着，宽限 10 分钟）
+  // 价目表「轰趴房」一行（改动以前开的照它收；房态中心规则「按导入的房间价格」默认开着，宽限 10 分钟）
   const [set] = await ctx.sql<{ id: number }[]>`
     INSERT INTO price_catalog_sets (status, title, created_by, activated_by, activated_at) VALUES ('active', '合成价目表', ${ctx.ownerId}, ${ctx.ownerId}, now()) RETURNING id`;
   await ctx.sql`
@@ -108,35 +109,16 @@ beforeAll(async () => {
 afterAll(async () => ctx?.close());
 
 test('轰趴房按价格表（5e-3a）', async ({ step }) => {
-  await step('开关关着：照旧按价目表那几档，开单不用选档；看板不列档', async () => {
+  await step('开关关着也照价格表（JG59）：开单要选一档；看板、房态卡片列出能选的档', async () => {
+    const rules = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/room-center-rules')).body as RoomCenterRules;
+    expect(rules.newRoomFee.enabled).toBe(false);
     const board = (await api(ctx.app, ctx.clerk, 'GET', '/api/usages/board')).body as UsageBoard;
-    expect(board.spaces.find((s) => s.code === 'P301')!.partyTiers ?? null).toBeNull();
-    const g = await enter();
-    const r = await open(g.tagCode);
-    expect(r.status, JSON.stringify(r.body)).toBe(200);
-    const done = await endAfter(r.body as UsageDetail, 7 * 60);
-    expect(done.fee?.amount).toBe(259900);
-    expect((await feeLines(g.billId)).map((l) => l.amount)).toEqual([259900]);
-  });
-
-  let before: UsageDetail;
-  await step('开关打开以前开的：照旧按价目表收完', async () => {
-    const g = await enter();
-    const r = await open(g.tagCode);
-    expect(r.status).toBe(200);
-    before = r.body as UsageDetail;
-    await roomRules({ newRoomFee: { enabled: true } });
-    await ctx.sql`UPDATE settings SET value = jsonb_set(value, '{newRoomFee,since}', to_jsonb((now() - interval '1 minute')::text)) WHERE key = 'room_center_rules'`;
-    const done = await endAfter(before, 7 * 60);
-    expect([done.fee?.amount, done.price ?? null]).toEqual([259900, null]);
-  });
-
-  await step('开关打开：开单要选一档；看板、房态卡片列出能选的档', async () => {
-    const board = (await api(ctx.app, ctx.clerk, 'GET', '/api/usages/board')).body as UsageBoard;
-    expect(board.spaces.find((s) => s.code === 'P301')!.partyTiers).toEqual([
+    const p301 = board.spaces.find((s) => s.code === 'P301')!;
+    expect(p301.partyTiers).toEqual([
       { hours: 4, price: 99900 },
       { hours: 12, price: 159900 },
     ]);
+    expect([p301.pricePlan?.mode, p301.catalog ?? null, p301.pricing ?? null, p301.priced]).toEqual(['package', null, null, true]);
     const rc = (await api(ctx.app, ctx.clerk, 'GET', '/api/room-center')).body as RoomCenterBoard;
     expect(rc.rooms.find((r) => r.code === 'P301')?.partyTiers).toHaveLength(2);
     const g = await enter();
@@ -144,6 +126,23 @@ test('轰趴房按价格表（5e-3a）', async ({ step }) => {
     expect([none.status, errCode(none)]).toEqual([422, 'USAGE_TIER']);
     const bad = await open(g.tagCode, { tierHours: 6 });
     expect([bad.status, errCode(bad)]).toEqual([422, 'USAGE_TIER']);
+  });
+
+  let before: UsageDetail;
+  await step('改动以前开的（没记快照）：照旧按价目表那几档收完；打开开关也不中途变价', async () => {
+    // 合成「改动以前开的」：这间房暂时不归价格表任何一行时开单（不记快照），开完再归回去
+    await ctx.sql`UPDATE spaces SET room_category_id = NULL WHERE id = ${sid.P301!}`;
+    const g = await enter();
+    const r = await open(g.tagCode);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    before = r.body as UsageDetail;
+    expect(before.price ?? null).toBeNull();
+    await ctx.sql`UPDATE spaces SET room_category_id = ${categoryId} WHERE id = ${sid.P301!}`;
+    await roomRules({ newRoomFee: { enabled: true } });
+    await ctx.sql`UPDATE settings SET value = jsonb_set(value, '{newRoomFee,since}', to_jsonb((now() - interval '1 minute')::text)) WHERE key = 'room_center_rules'`;
+    const done = await endAfter(before, 7 * 60);
+    expect([done.fee?.amount, done.price ?? null]).toEqual([259900, null]);
+    expect((await feeLines(g.billId)).map((l) => l.amount)).toEqual([259900]);
   });
 
   await step('选 4 小时档用 3 小时：收 999；估价与结束时一样；重提不重复挂', async () => {
@@ -200,7 +199,7 @@ test('轰趴房按价格表（5e-3a）', async ({ step }) => {
     await setPrice(PACKAGE);
   });
 
-  await step('结账（5e-4b，JG21、JG27）：按快照开的单，房费明细带房型编码、记价格表的营业额项，经营总览「按商品类目」归 FX；打开以前开的一分不变', async () => {
+  await step('结账（5e-4b，JG21、JG27）：按快照开的单，房费明细带房型编码、记价格表的营业额项，经营总览「按商品类目」归 FX；改动以前开的一分不变', async () => {
     await syncProductLibrary(ctx.sql);
     const [sku] = await ctx.sql<{ skuCode: string }[]>`SELECT sku_code FROM product_skus WHERE source_kind = 'room_category' AND source_key = ${String(categoryId)}`;
     expect(sku?.skuCode).toMatch(/^FX\d+/);
@@ -218,7 +217,7 @@ test('轰趴房按价格表（5e-3a）', async ({ step }) => {
       SELECT ${ref.kind} AS kind, ${ref.key} AS key, ${lineSkuCodeSql(ctx.sql, 'l')} AS code
       FROM bill_lines l WHERE l.bill_id = ${g.billId} AND l.status = 'active' AND l.ticket_type_id IS NULL`;
     expect(lines).toEqual([{ kind: 'room_category', key: String(categoryId), code: sku!.skuCode }]);
-    // 打开以前开的那一单（第二步，价目表那几档）一起结：部门照旧记业态、对不上编码（SK13）
+    // 改动以前开的那一单（第二步，价目表那几档）一起结：部门照旧记业态、对不上编码（SK13）
     const [old] = await ctx.sql<{ visitId: number }[]>`SELECT visit_id FROM space_usages WHERE id = ${before.id}`;
     const ref0 = await ctx.sql<{ kind: string | null }[]>`
       SELECT ${ref.kind} AS kind FROM bill_lines l JOIN space_usage_charges uc ON uc.line_id = l.id WHERE uc.usage_id = ${before.id}`;
