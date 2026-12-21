@@ -102,6 +102,7 @@ const ContractPrintPage = lazyPage(() => import('./features/print/ContractPrintP
 const RefundPrintPage = lazyPage(() => import('./features/print/RefundPrintPage').then((m) => m.RefundPrintPage));
 const CupLabelsPrintPage = lazyPage(() => import('./features/print/CupLabelsPrintPage').then((m) => m.CupLabelsPrintPage));
 const PrebillPrintPage = lazyPage(() => import('./features/print/PrebillPrintPage').then((m) => m.PrebillPrintPage));
+const PrintWaitPage = lazyPage(() => import('./features/print/PrintWaitPage').then((m) => m.PrintWaitPage));
 const PrepayPrintPage = lazyPage(() => import('./features/print/PrepayPrintPage').then((m) => m.PrepayPrintPage));
 const AwayPrintPage = lazyPage(() => import('./features/print/AwayPrintPage').then((m) => m.AwayPrintPage));
 const CashierKeysPrintPage = lazyPage(() => import('./features/print/CashierKeysPrintPage').then((m) => m.CashierKeysPrintPage));
@@ -479,6 +480,8 @@ const router = createBrowserRouter([
       { path: 'cup-labels/:orderNo', element: <CupLabelsPrintPage /> },
       // 收银台「打单」（8.1.44）：几张手牌的预结单
       { path: 'prebill/:ids', element: <PrebillPrintPage /> },
+      // 打单并锁单先占住的打印窗口（店主 2026-12-21 现场：原来的空白窗口被 Windows 外壳拦下）：锁好账再跳到上面的预结单
+      { path: 'wait', element: <PrintWaitPage /> },
       // 收银台「预付当前消费」的确认单（8.3.28 I05）：明细、这笔预付、客人签字
       { path: 'prepay/:visitId/:depositId', element: <PrepayPrintPage /> },
       // 锁牌外出的手牌保管条（收银台改版 CX35）：几个人一起外出的打在一张上

@@ -18,15 +18,15 @@ export function prebillUrl(visit: VisitDetail, only?: number[]): string {
   return `/print/prebill/${ids.join(',')}?auto=1`;
 }
 
+/** 先占住的打印窗口开的那一页：门店系统同源的占位页（「正在锁单，锁好后自动打印…」），不读数据、不调打印 */
+export const PRINT_WAIT_PATH = '/print/wait';
+
 /**
- * 先占一个空白打印窗口（8.3.27 打单并锁单）：浏览器只在按键当下放行弹窗，所以先同步开一个空白的，
- * 等锁单成功了再让它去读账单、打印（锁单失败就关掉，不打）。被拦下返回 null
+ * 先占一个打印窗口（8.3.27 打单并锁单）：浏览器只在按键当下放行弹窗，所以先同步开一个占位页，
+ * 等锁单成功了再让它去读账单、打印（锁单失败就关掉，不打）。被拦下返回 null。
+ * 占位页是门店系统同源的一页，不开空白窗口（about:blank）：Windows 外壳「柚子门店」只放门店系统同源的新窗口，
+ * 空白窗口被拦下，收银台 F9 打单一律报「打印窗口被浏览器拦下了」（店主 2026-12-21 现场，v8.5.143）
  */
 export function reservePrintWindow(): Window | null {
-  const win = window.open('', '_blank', PRINT_POPUP);
-  if (win) {
-    win.document.title = '预结单';
-    win.document.body.textContent = '正在锁单，锁好后自动打印…';
-  }
-  return win;
+  return window.open(PRINT_WAIT_PATH, '_blank', PRINT_POPUP);
 }

@@ -8,7 +8,7 @@ import { startLocalBridge, type LocalBridge } from '../../src/server/devices/loc
 import { loadConfig, saveConfig } from './config';
 import { validateSettings, type ShellConfig } from './core/config';
 import { checkInstance, describePing, instanceLabel, isCountedInstance, parsePing, type PingInfo } from './core/instance';
-import { allowPermission, allowPermissionCheck, classifyUrl, originOf, userAgentWith } from './core/policy';
+import { allowPermission, allowPermissionCheck, classifyPopup, classifyUrl, originOf, userAgentWith } from './core/policy';
 import { PrintRelaySupervisor } from './relay';
 import { SerialReaders } from './serial';
 import { ShellUpdater } from './updater';
@@ -137,7 +137,7 @@ function createMainWindow(): void {
 
 function guardContents(wc: WebContents): void {
   wc.setWindowOpenHandler(({ url }) => {
-    const kind = classifyUrl(url, cfg.server);
+    const kind = classifyPopup(url, wc.getURL(), cfg.server);
     if (kind === 'inside') {
       return {
         action: 'allow',

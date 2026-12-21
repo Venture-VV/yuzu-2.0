@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { defaults, defaultTerminal, normalizeConfig, relayAllowError, relayMapError, validateSettings } from '../desktop-shell/src/core/config';
 import { checkInstance, describePing, instanceLabel, parsePing } from '../desktop-shell/src/core/instance';
-import { allowPermission, allowPermissionCheck, classifyUrl, userAgentWith } from '../desktop-shell/src/core/policy';
+import { allowPermission, allowPermissionCheck, classifyPopup, classifyUrl, userAgentWith } from '../desktop-shell/src/core/policy';
 import { decodeCommand, listPrintersCommand, psQuote, relayCommand } from '../desktop-shell/src/core/relay-command';
 import {
   IDLE_BEFORE_INSTALL_S,
@@ -123,6 +123,21 @@ describe('页面放行规则', () => {
     expect(classifyUrl('javascript:alert(1)', SERVER)).toBe('block');
     expect(classifyUrl('ms-settings:privacy', SERVER)).toBe('block');
     expect(classifyUrl(`${SERVER}/`, '')).toBe('external');
+  });
+
+  // 店主 2026-12-21 现场：收银台 F9 打单并锁单先占的空白打印窗口被外壳拦下，打不出预结单
+  it('新窗口：门店页面开的空白窗口在外壳里开；外壳自己的页面、别的网站开的空白窗口不放；带地址的同 classifyUrl', () => {
+    const desk = `${SERVER}/frontline/cashier`;
+    expect(classifyPopup('about:blank', desk, SERVER)).toBe('inside');
+    expect(classifyPopup('', desk, SERVER)).toBe('inside');
+    expect(classifyPopup('about:blank', 'file:///C:/Program%20Files/YuzuStore/resources/app/dist/setup.html', SERVER)).toBe('block');
+    expect(classifyPopup('about:blank', 'https://example.com/', SERVER)).toBe('block');
+    expect(classifyPopup('about:blank', 'about:blank', SERVER)).toBe('block');
+    expect(classifyPopup('about:blank', desk, '')).toBe('block');
+    expect(classifyPopup('about:srcdoc', desk, SERVER)).toBe('block');
+    expect(classifyPopup(`${SERVER}/print/wait`, desk, SERVER)).toBe('inside');
+    expect(classifyPopup('https://example.com/', desk, SERVER)).toBe('external');
+    expect(classifyPopup('javascript:alert(1)', desk, SERVER)).toBe('block');
   });
 
   it('权限只放门店系统源的摄像头；麦克风、定位、通知与别的网站一律拒', () => {
