@@ -256,3 +256,31 @@
 ### 7.6 还没做
 
 - **泰格联网锁的柜锁桥本身**：要厂家的联网协议才能写（GK1）；还要向厂家确认联网锁的「一卡一柜」打开了（GK2）。
+
+## 8. 万能卡手牌分类、全锁柜权限与独立实时操作日志（店主 2026-12-21）
+
+店主 2026-12-21 上传《前厅手牌需求》：在 CRM 设置手牌与前台中新增万能卡手牌分类并录入芯片号，万能卡权限可开启全部锁柜（衣物柜、VIP 柜、手机柜等），并单独划分其操作使用日志；当万能卡刷开锁柜时实现实时记录。
+
+### 8.1 数据隔离与芯片号互斥
+
+- **独立主档与独立只追加日志**（迁移 `1042`–`1043`）：万能卡存 `master_hand_tags`，与客人手牌 `hand_tags` 彻底隔离，绝不进入接待发牌、换牌、计费与在店柜数统计；其操作使用日志单独存 `master_tag_logs`（`yuzu_forbid_mutation()` 触发器保证只追加不可篡改），与普通手牌与前台操作审计分开查看和导出。
+- **芯片号全局互斥**：录入或更换万能卡芯片号时取门店级 `lockCardBindings` 咨询锁，与客人手牌（`hand_tags.card_uid`）、技师工牌（`technicians.card_uid`）、员工权限卡（`staff.auth_card_uid`）、对客按摩解锁卡（`massage_unlock_cards.card_uid`）及同店其他万能卡两两互斥。
+- **刷卡识别隔离**：`/api/frontdesk/tags/by-card` 查到万能卡芯片号时仍返回 `found: false` 并附带 `masterTag` 摘要，保证发牌、点单、泡池、座位屏不会误将万能卡当作客人手牌，同时前台柜况页可立即识别万能卡并进入全锁柜刷开确认。
+
+### 8.2 门店系统与柜锁桥接口
+
+| 接口 | 权限 / 鉴权 | 说明 |
+| --- | --- | --- |
+| `GET /api/frontdesk/master-tags` | `frontdesk.read` | 查看万能卡手牌列表（在用 / 停用 / 已删除历史）、使用次数与保管人选项 |
+| `POST /api/frontdesk/master-tags` | `frontdesk.tags` | 新增万能卡手牌（支持同时录入芯片号），记独立日志 `card_created` |
+| `PUT /api/frontdesk/master-tags/:id` | `frontdesk.tags` | 修改万能卡编号（未产生开柜记录前）、名称、保管人或启停状态 |
+| `PUT /api/frontdesk/master-tags/:id/card` | `frontdesk.tags` | 录入、更换或解绑芯片号，记独立日志 `card_uid_changed` |
+| `POST /api/frontdesk/master-tags/:id/delete` | `frontdesk.tags` | 软删除并清空芯片号、停用，历史日志照旧可查 |
+| `POST /api/frontdesk/master-tags/swipe-open` | `frontdesk.tags` 或 `frontdesk.operate` | 前台柜况页或后台用万能卡刷开任意锁柜（男宾 / 女宾普通柜、VIP 柜、手机柜、其他柜）；已接柜锁时在事务外调用控制器开锁，未接控制器时按单机锁现场刷开实时登记；写 `master_tag_logs` 并立即唤醒实时日志 |
+| `GET /api/frontdesk/master-tags/logs` | `frontdesk.read` | 独立操作日志游标分页查询（按卡、类别、日期、柜号筛选） |
+| `GET /api/frontdesk/master-tags/logs/live` | `frontdesk.read` | 长轮询实时流（新刷开或维护入库后 0.5 秒内唤醒返回，最长挂起 20 秒） |
+| `GET /api/frontdesk/master-tags/logs.csv` | `frontdesk.tags` | 导出万能卡独立操作日志 CSV |
+| `POST /api/lockers/master-tags/:id/card/write` | `frontdesk.tags` | 发卡器写入万能卡全锁柜权限（柜锁桥 `POST /card/write-master`，`{ code, uid }`），记独立日志 `card_sync` |
+| `GET /api/lockers/bridge/master-cards` | `Authorization: Bearer <LOCKER_BRIDGE_TOKEN>` | 供联网柜锁桥同步本店全部在用万能卡芯片号白名单 |
+| `POST /api/lockers/bridge/master-swipe` | `Authorization: Bearer <LOCKER_BRIDGE_TOKEN>` | 柜锁桥在柜前发生万能卡刷卡开锁时实时回调（支持 `eventKey` 幂等防重）；在用万能卡放行并实时记录，停用万能卡拒绝并记录失败日志，同时 0.5 秒内推送至后台独立日志页 |
+

@@ -78,6 +78,10 @@ export async function bindTechnicianCard(deps: Deps, id: number, raw: unknown, c
         SELECT s.display_name FROM massage_unlock_cards c JOIN staff s ON s.id = c.staff_id
         WHERE c.store_id = ${currentStoreId()} AND c.card_uid = ${uid} AND c.active`;
       if (unlockCard) throw conflict('CARD_IS_AUTH', `这张卡是${unlockCard.displayName}的按摩下单权限卡，不能当技师工牌`);
+      const [masterCard] = await tx<{ code: string; name: string }[]>`
+        SELECT code, name FROM master_hand_tags
+        WHERE store_id = ${currentStoreId()} AND card_uid = ${uid} AND deleted_at IS NULL`;
+      if (masterCard) throw conflict('CARD_IS_MASTER', `这张卡是万能卡 ${masterCard.code}${masterCard.name ? `（${masterCard.name}）` : ''} 的芯片，不能当技师工牌`);
     }
     try {
       await tx`UPDATE technicians SET card_uid = ${uid}, updated_at = now() WHERE id = ${id}`;

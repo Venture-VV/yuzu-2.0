@@ -476,6 +476,10 @@ export async function importHandTags(
     // 8.3.29：员工的权限卡也不导到手牌上（牌照常导）
     const authCards = await tx<{ authCardUid: string; displayName: string }[]>`SELECT auth_card_uid, display_name FROM staff WHERE auth_card_uid IS NOT NULL`;
     for (const a of authCards) uidOwner.set(a.authCardUid, `${a.displayName}的权限卡`);
+    // 2026-12-21：万能卡手牌的芯片号也不导到客人手牌上（牌照常导）
+    const masterCards = await tx<{ cardUid: string; code: string; name: string }[]>`
+      SELECT card_uid, code, name FROM master_hand_tags WHERE store_id = ${currentStoreId()} AND card_uid IS NOT NULL AND deleted_at IS NULL`;
+    for (const m of masterCards) uidOwner.set(m.cardUid, `万能卡 ${m.code}${m.name ? `（${m.name}）` : ''}`);
     const uidOf = (r: (typeof input.rows)[number]) => {
       if (!r.cardUid) return undefined;
       const owner = uidOwner.get(r.cardUid);
@@ -618,7 +622,15 @@ export async function tagByCard(db: Db, raw: unknown): Promise<TagByCard> {
     SELECT t.id, t.code, t.zone, t.kind, t.vip_level, t.locked, t.lock_reason, t.active, v.id AS visit_id, v.visit_no
     FROM hand_tags t LEFT JOIN visits v ON v.tag_id = t.id AND v.status = 'open'
     WHERE t.store_id = ${currentStoreId()} AND t.card_uid = ${uid}`;
-  if (!t) return { found: false, cardUid: uid };
+  if (!t) {
+    const [master] = await db<{ id: number; code: string; name: string; active: boolean }[]>`
+      SELECT id, code, name, active FROM master_hand_tags
+      WHERE store_id = ${currentStoreId()} AND card_uid = ${uid} AND deleted_at IS NULL`;
+    if (master) {
+      return { found: false, cardUid: uid, masterTag: { id: Number(master.id), code: master.code, name: master.name, active: master.active } };
+    }
+    return { found: false, cardUid: uid };
+  }
   const { visitId, visitNo, ...tag } = t;
   return {
     found: true,
@@ -665,6 +677,10 @@ export async function setTagCard(deps: Deps, id: number, raw: unknown, ctx: OpCo
           SELECT s.display_name FROM massage_unlock_cards c JOIN staff s ON s.id = c.staff_id
           WHERE c.store_id = ${currentStoreId()} AND c.card_uid = ${input.cardUid} AND c.active`;
         if (unlockCard) throw conflict('CARD_IS_AUTH', `这张卡是${unlockCard.displayName}的按摩下单权限卡，不能当手牌`);
+        const [masterCard] = await tx<{ code: string; name: string }[]>`
+          SELECT code, name FROM master_hand_tags
+          WHERE store_id = ${currentStoreId()} AND card_uid = ${input.cardUid} AND deleted_at IS NULL`;
+        if (masterCard) throw conflict('CARD_IS_MASTER', `这张卡是万能卡 ${masterCard.code}${masterCard.name ? `（${masterCard.name}）` : ''} 的芯片，不能当客人手牌`);
       }
       await tx`UPDATE hand_tags SET card_uid = ${input.cardUid}, updated_at = now() WHERE id = ${id}`;
       await writeAudit(tx, {

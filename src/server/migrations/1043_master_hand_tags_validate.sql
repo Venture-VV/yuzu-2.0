@@ -1,0 +1,25 @@
+-- yuzu:no-transaction
+-- 1042_master_hand_tags.sql 的外键与 CHECK 约束核验（不开事务）
+
+ALTER TABLE master_hand_tags VALIDATE CONSTRAINT master_hand_tags_store_id_fkey;
+ALTER TABLE master_hand_tags VALIDATE CONSTRAINT master_hand_tags_holder_staff_id_fkey;
+ALTER TABLE master_hand_tags VALIDATE CONSTRAINT master_hand_tags_deleted_by_fkey;
+ALTER TABLE master_hand_tags VALIDATE CONSTRAINT master_hand_tags_created_by_fkey;
+ALTER TABLE master_hand_tags VALIDATE CONSTRAINT master_hand_tags_updated_by_fkey;
+ALTER TABLE master_hand_tags VALIDATE CONSTRAINT master_hand_tags_code_chk;
+ALTER TABLE master_hand_tags VALIDATE CONSTRAINT master_hand_tags_name_chk;
+ALTER TABLE master_hand_tags VALIDATE CONSTRAINT master_hand_tags_card_uid_chk;
+ALTER TABLE master_hand_tags VALIDATE CONSTRAINT master_hand_tags_deleted_chk;
+
+ALTER TABLE master_tag_logs VALIDATE CONSTRAINT master_tag_logs_store_id_fkey;
+ALTER TABLE master_tag_logs VALIDATE CONSTRAINT master_tag_logs_master_tag_id_fkey;
+ALTER TABLE master_tag_logs VALIDATE CONSTRAINT master_tag_logs_locker_tag_id_fkey;
+ALTER TABLE master_tag_logs VALIDATE CONSTRAINT master_tag_logs_visit_id_fkey;
+ALTER TABLE master_tag_logs VALIDATE CONSTRAINT master_tag_logs_operator_id_fkey;
+ALTER TABLE master_tag_logs VALIDATE CONSTRAINT master_tag_logs_event_type_chk;
+ALTER TABLE master_tag_logs VALIDATE CONSTRAINT master_tag_logs_locker_kind_chk;
+ALTER TABLE master_tag_logs VALIDATE CONSTRAINT master_tag_logs_locker_code_chk;
+ALTER TABLE master_tag_logs VALIDATE CONSTRAINT master_tag_logs_locker_zone_chk;
+ALTER TABLE master_tag_logs VALIDATE CONSTRAINT master_tag_logs_source_chk;
+ALTER TABLE master_tag_logs VALIDATE CONSTRAINT master_tag_logs_result_chk;
+ALTER TABLE master_tag_logs VALIDATE CONSTRAINT master_tag_logs_reason_chk;

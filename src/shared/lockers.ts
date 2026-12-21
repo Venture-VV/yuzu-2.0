@@ -3,6 +3,7 @@
 // 手牌 = 柜子的钥匙（一牌一柜，柜号就是牌号，附录 A 的 747 个），所以柜况直接读手牌板，不另建柜子表。
 
 import { tagArea, TAG_KIND_LABELS, ZONE_LABELS, type BoardTag, type TagKind, type TagZone } from './frontdesk';
+import type { MasterTagBrief } from './master-tags';
 
 /** 一个柜子此刻的状态：按这个顺序判断（在用优先——锁定、维修中的柜子里也可能还有客人） */
 export const LOCKER_STATES = ['in_use', 'locked', 'repair', 'paused', 'inactive', 'free'] as const;
@@ -127,9 +128,10 @@ export interface LockerCardResult {
   message: string;
 }
 
-/** 读卡的回答：卡上的内容 + 这个芯片号绑的是哪张手牌（按 hand_tags.card_uid） */
+/** 读卡的回答：卡上的内容 + 这个芯片号绑的是哪张手牌（按 hand_tags.card_uid）或哪张万能卡 */
 export interface LockerCardReadView extends LockerCardRead {
   tag: { id: number; code: string } | null;
+  masterTag?: MasterTagBrief | null;
   /** 卡里写的柜号与芯片号绑的手牌对不上 */
   mismatch: boolean;
 }

@@ -23,7 +23,8 @@ import { Navigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CABINET_TIER_LABELS, cabinetTierOf, isPlaceholderTag, TAG_ZONES, ZONE_LABELS, type BoardTag, type FrontdeskBoard, type TagException, type TagZone } from '@shared/frontdesk';
 import { lockerState, LOCKER_STATE_LABELS } from '@shared/lockers';
-import { api, isRejected, notSentAsRejection } from '../../lib/api';
+import { MASTER_TAG_OPEN_REASONS, masterTagLabel, type MasterTagSwipeResult } from '@shared/master-tags';
+import { api, errorMessage, isRejected, notSentAsRejection } from '../../lib/api';
 import { useLivePoll } from '../../lib/livePoll';
 import { useServerNow } from '../../lib/serverClock';
 import { useCan, useSession } from '../../lib/session';
@@ -525,6 +526,58 @@ function LockerDesk() {
       goTo(t);
       setMsg({ tone: 'ok', text: `滴卡找到 ${t.code}：${zoneTitle(zoneKeyOf(t))}，${LOCKER_STATE_LABELS[lockerState(t)]}` });
       return true;
+    },
+    onMasterTag: async (hit) => {
+      if (!canLock && !canTags) return no('万能卡开柜需要前台操作或维护手牌池权限');
+      if (blocked() || busy) return;
+      if (!hit.masterTag.active) {
+        return no(`万能卡 ${masterTagLabel(hit.masterTag)} 已停用`, '已停用的万能卡不能开启锁柜，请在「万能卡」页签核对');
+      }
+      const targetCode = isPhone ? selPhone?.no : sel?.code;
+      if (!targetCode) {
+        return no(`已识别万能卡 ${masterTagLabel(hit.masterTag)}`, '先选中一个要开启的衣物柜、VIP 柜或手机柜，再刷万能卡即可开柜并实时记入独立日志');
+      }
+      const lockerKind = isPhone ? 'phone' : 'clothes';
+      const inUse = !isPhone && !!sel?.visit;
+      if (inUse) {
+        const yes = await kit.askFor({
+          title: `万能卡 ${hit.masterTag.code} 刷开在用的柜 ${targetCode}`,
+          prompt: '柜里有客人的东西，请确认客人本人在场或经值班授权后再刷开（全程实时写入万能卡独立日志）。',
+          options: [
+            { label: '确认刷开在用锁柜', sub: `万能卡 ${masterTagLabel(hit.masterTag)}`, value: 'yes' },
+            { label: '先不开', value: 'no' },
+          ],
+        });
+        if (yes !== 'yes') return say({ title: `取消万能卡开柜：${targetCode}`, code: targetCode, tone: 'warn' });
+      }
+      const reason = await ra.askReason({
+        title: `万能卡 ${hit.masterTag.code} 开启 ${targetCode}`,
+        pre: `权限：全部锁柜 · 芯片号 ${hit.cardUid}。`,
+        options: [...MASTER_TAG_OPEN_REASONS],
+      });
+      if (reason === null) return;
+      setBusy(true);
+      try {
+        const res = await api.post<MasterTagSwipeResult>('/api/frontdesk/master-tags/swipe-open', {
+          cardUid: hit.cardUid,
+          lockerCode: targetCode,
+          lockerKind,
+          source: 'reader',
+          reason,
+          eventKey: uuid(),
+        });
+        void qc.invalidateQueries({ queryKey: ['frontdesk', 'master-tags'] });
+        say({
+          title: res.opened ? `万能卡 ${hit.masterTag.code} 已开 ${targetCode}` : `万能卡开柜未成功：${targetCode}`,
+          body: `${res.message}（已实时记入万能卡独立日志）`,
+          code: isPhone ? null : targetCode,
+          tone: res.opened ? 'ok' : res.uncertain ? 'warn' : 'error',
+        });
+      } catch (e) {
+        say({ title: `万能卡开柜失败：${targetCode}`, body: errorMessage(e), code: isPhone ? null : targetCode, tone: 'error' });
+      } finally {
+        setBusy(false);
+      }
     },
     onMessage: onReader,
   });

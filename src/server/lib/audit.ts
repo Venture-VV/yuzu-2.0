@@ -229,6 +229,13 @@ export type AuditAction =
   | 'locker_select_released'
   | 'hand_tag_unlocked'
   | 'hand_tag_updated'
+  // 万能卡手牌分类与独立开柜日志（2026-12-21）
+  | 'master_tag_created'
+  | 'master_tag_updated'
+  | 'master_tag_card'
+  | 'master_tag_deleted'
+  | 'master_tag_locker_opened'
+  | 'master_tag_card_synced'
   | 'technician_saved'
   | 'commission_call_confirmed'
   // 8.1.35 福田迁移：技师名册导入

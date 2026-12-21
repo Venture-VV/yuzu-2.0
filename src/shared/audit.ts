@@ -38,6 +38,8 @@ export const SENSITIVE_AUDIT_ACTIONS = [
   // 第 3 批 3b（FJ41）：撤销计费（起开费作废）；3d-1（FJ32）：房费换付费人（已挂的房费转到另一张牌）
   'room_fee_revoke',
   'room_fee_payer',
+  // 万能卡刷开任意锁柜（2026-12-21）
+  'master_tag_locker_opened',
 ] as const;
 
 /** 一次最多看、导出多少条 */
