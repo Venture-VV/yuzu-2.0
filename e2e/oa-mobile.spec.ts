@@ -3,6 +3,7 @@
 //     「我的」页、子页面亮「工作台」、不横向滚动（8.2.47：网页上的个人首页——「今天」打卡卡片、宫格与搜索——删了）；
 //   · 电脑：WCP 顶栏的通知铃铛与头像菜单、左边一列有「我的」；「WCP 设置 → 组织架构 → 手机端入口」出二维码，只认 https。
 // 依赖演示数据（仅独立演示库）：店主 linlan、店员 xiaozhou。手机尺寸自己开上下文，只在门店电脑那一组跑一次。
+import { endedShift, openAttendance } from './oa-ended-shift';
 import { expect, test } from '@playwright/test';
 
 const PASSWORD = 'yuzu2026';
@@ -221,9 +222,7 @@ test.describe('员工办公 v1.1 第 1 批：手机框架与登录', () => {
     const emp = (await hired.json()) as { id: number };
     const me = (await (await page.request.get('/api/auth/me')).json()) as { store: { id: number } };
     const tdy = (await (await page.request.get('/api/oa/attendance/today')).json()) as { now: number; today: string };
-    const minute = ((tdy.now % 1440) + 1440) % 1440;
-    test.skip(minute < 31, '门店所在地零点半以前：今天还没有已经结束的时段');
-    const targetDay = tdy.today;
+    const { targetDay, startMinute, endMinute } = endedShift(tdy);
     const tomorrow = shiftDay(tdy.today, 1);
 
     const make = async (path: string, data: object) => {
@@ -231,14 +230,14 @@ test.describe('员工办公 v1.1 第 1 批：手机框架与登录', () => {
       expect(r.status(), await r.text()).toBe(201);
       return (await r.json()) as { shifts: { id: number; name: string }[]; groups: { id: number; name: string; version: number }[] };
     };
-    // 今天已经结束的短班次（半小时前开始、二十分钟前结束，打卡窗口为 0），结算必成旷工（missingIn + missingOut）
+    // 已结束的短班次（打卡窗口为 0），结算必成旷工（missingIn + missingOut）
     const zero = { inAdvanceMinutes: 0, lateGraceMinutes: 0, inAfterMinutes: 0, outBeforeMinutes: 0, outDelayMinutes: 0 };
-    await make('shifts', { name: `补${stamp}`, startMinute: minute - 30, endMinute: minute - 20, ...zero });
+    await make('shifts', { name: `补${stamp}`, startMinute, endMinute, ...zero });
     const setup = await make('groups', { name: `补组${stamp}`, gpsRequired: false, memberIds: [emp.id] });
     const group = setup.groups.find((g) => g.name === `补组${stamp}`)!;
     const shiftId = setup.shifts.find((s) => s.name === `补${stamp}`)!.id;
 
-    // 排今日与明日并发布，随后结算今日产生异常
+    // 排已结束的班次及明日班，发布后结算已结束的班次
     const sv = await page.request.post('/api/oa/attendance/schedule', {
       data: {
         clientKey: randomUUID(),
@@ -263,7 +262,7 @@ test.describe('员工办公 v1.1 第 1 批：手机框架与登录', () => {
     const mp = await empCtx.newPage();
     expect((await mp.request.post('/api/auth/login', { data: { username, password: PASSWORD } })).status()).toBe(200);
     expect((await mp.request.post('/api/auth/change-password', { data: { currentPassword: PASSWORD, newPassword: `Mobile3-${stamp}-2026` } })).status()).toBe(200);
-    await mp.goto('/oa/attendance');
+    await openAttendance(mp, targetDay);
     await expect(mp.getByTestId('my-attendance-summary')).toBeVisible({ timeout: 20_000 });
     expect(await mp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
@@ -284,7 +283,7 @@ test.describe('员工办公 v1.1 第 1 批：手机框架与登录', () => {
     expect(await mp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
     // 回「我的考勤」看到「补上班卡审批中」
-    await mp.goto('/oa/attendance');
+    await openAttendance(mp, targetDay);
     await expect(mp.getByTestId(`my-att-makeup-pending-${targetDay}-${shiftId}-in`)).toBeVisible();
 
     // 手机 360×800 发起请假审批（选事假，不依赖年假余额）
@@ -321,7 +320,7 @@ test.describe('员工办公 v1.1 第 1 批：手机框架与登录', () => {
     await mgrCtx.close();
 
     // 员工刷新「我的考勤」：补上班卡已生效（仅剩补下班卡）
-    await mp.goto('/oa/attendance');
+    await openAttendance(mp, targetDay);
     await expect(mp.getByTestId(`my-att-makeup-${targetDay}-${shiftId}-in`)).toHaveCount(0);
     await expect(mp.getByTestId(`my-att-makeup-pending-${targetDay}-${shiftId}-in`)).toHaveCount(0);
     await expect(mp.getByTestId(`my-att-makeup-${targetDay}-${shiftId}-out`)).toBeVisible();

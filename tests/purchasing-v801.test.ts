@@ -3,7 +3,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, vi, onTestFinished, it } from 'vitest';
 import { test } from './steps';
 import { shiftDate } from '../src/shared/labels';
 import { todayIn } from '../src/server/modules/inventory/common';
@@ -675,11 +675,17 @@ describe('供应商比价看板（07）', () => {
 
 describe('赠品入库台账（09）', () => {
   it('仓库、采购登记赠品（名称可以从物料里选）；只记台账、不进库存；作废写原因；导出 CSV；同一编号只记一次；只追加', async () => {
+    // 用例内的自然日必须与造数时一致。只固定 Date，真实网络、数据库和超时计时保持运行。
+    vi.useFakeTimers({ toFake: ['Date'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const giftDay = todayIn(ctx.config.timezone);
     const stockBefore = ((await api(ctx.app, boss, 'GET', '/api/inventory/materials?all=1')).body as { id: number; stockMilli: number }[]).find((x) => x.id === mat.id)!.stockMilli;
     const sups = (await api(ctx.app, boss, 'GET', '/api/inventory/suppliers?all=1')).body as { id: number; code: string }[];
     const s4 = sups.find((x) => x.code === 'S004')!;
     const key = randomUUID();
-    const body = { clientKey: key, receivedOn: today, materialId: mat.id, name: mat.name, qtyMilli: q(2), unit: '箱', supplierId: s4.id, note: '满 20 箱送 2 箱' };
+    const body = { clientKey: key, receivedOn: giftDay, materialId: mat.id, name: mat.name, qtyMilli: q(2), unit: '箱', supplierId: s4.id, note: '满 20 箱送 2 箱' };
     const made = await api(ctx.app, keeper, 'POST', '/api/inventory/gifts', body);
     expect(made.status, JSON.stringify(made.body)).toBe(201);
     expect(made.body.gift).toMatchObject({ name: mat.name, qtyMilli: q(2), unit: '箱', status: 'valid', supplier: { id: s4.id }, material: { id: mat.id } });
@@ -689,20 +695,20 @@ describe('赠品入库台账（09）', () => {
     expect(again.status).toBe(200);
     expect(again.body.gift.id).toBe(made.body.gift.id);
     // 采购也能登记；名称可以直接写；不进库存
-    const other = await api(ctx.app, buyer, 'POST', '/api/inventory/gifts', { clientKey: randomUUID(), receivedOn: today, name: '供应商送的围裙', qtyMilli: q(5), unit: '条' });
+    const other = await api(ctx.app, buyer, 'POST', '/api/inventory/gifts', { clientKey: randomUUID(), receivedOn: giftDay, name: '供应商送的围裙', qtyMilli: q(5), unit: '条' });
     expect(other.status).toBe(201);
     expect(((await api(ctx.app, boss, 'GET', '/api/inventory/materials?all=1')).body as { id: number; stockMilli: number }[]).find((x) => x.id === mat.id)!.stockMilli).toBe(stockBefore);
     // 没权限、日期在以后
     expect((await api(ctx.app, ctx.clerk, 'POST', '/api/inventory/gifts', { ...body, clientKey: randomUUID() })).status).toBe(403);
-    expect((await api(ctx.app, keeper, 'POST', '/api/inventory/gifts', { ...body, clientKey: randomUUID(), receivedOn: shiftDate(today, 1) })).body.error.code).toBe('DATE_IN_FUTURE');
+    expect((await api(ctx.app, keeper, 'POST', '/api/inventory/gifts', { ...body, clientKey: randomUUID(), receivedOn: shiftDate(giftDay, 1) })).body.error.code).toBe('DATE_IN_FUTURE');
     // 作废要写原因；作废以后列表里还在
     expect((await api(ctx.app, keeper, 'POST', `/api/inventory/gifts/${other.body.gift.id}/void`, { reason: '' })).status).toBe(400);
     const voided = await api(ctx.app, keeper, 'POST', `/api/inventory/gifts/${other.body.gift.id}/void`, { reason: '登记重复' });
     expect(voided.body).toMatchObject({ status: 'voided', voidReason: '登记重复' });
-    const list = (await api(ctx.app, keeper, 'GET', `/api/inventory/gifts?from=${today}&to=${today}`)).body as { id: number; status: string }[];
+    const list = (await api(ctx.app, keeper, 'GET', `/api/inventory/gifts?from=${giftDay}&to=${giftDay}`)).body as { id: number; status: string }[];
     expect(list.map((g) => g.id).sort()).toEqual([made.body.gift.id, other.body.gift.id].sort());
     // 导出
-    const csv = String((await api(ctx.app, keeper, 'GET', `/api/inventory/gifts/export?from=${today}&to=${today}`)).body);
+    const csv = String((await api(ctx.app, keeper, 'GET', `/api/inventory/gifts/export?from=${giftDay}&to=${giftDay}`)).body);
     expect(csv.split('\n')[0]).toContain('赠品名称');
     expect(csv).toContain('满 20 箱送 2 箱');
     expect(csv).toContain('已作废');
