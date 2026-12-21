@@ -102,7 +102,7 @@ test('万能卡手牌分类、芯片号全局互斥、全锁柜开锁与独立�
     expect(fromTag.body.error.code).toBe('CARD_IS_TAG');
 
     // 与技师工牌互斥
-    const [tech] = await ctx.sql<{ id: number }[]>`INSERT INTO technicians (tech_no, name) VALUES ('888', '测试技师') RETURNING id`;
+    const [tech] = await ctx.sql<{ id: number }[]>`INSERT INTO technicians (store_id, tech_no, name, gender, grade) VALUES (1, '888', '测试技师', 'female', 'standard') RETURNING id`;
     const toTech = await api(ctx.app, ctx.owner, 'PUT', `/api/technicians/${tech!.id}/card`, { uid: 'AA11BB22' });
     expect(toTech.status).toBe(409);
     expect(toTech.body.error.code).toBe('CARD_IS_MASTER');
@@ -129,7 +129,8 @@ test('万能卡手牌分类、芯片号全局互斥、全锁柜开锁与独立�
       clientKey: randomUUID(),
       guests: [{ tagCode: 'M01', zone: 'male' }],
     });
-    expect(checkinMaster.status).toBe(404);
+    expect(checkinMaster.status).toBe(422);
+    expect(checkinMaster.body.error.code).toBe('TAG_NOT_FOUND');
   });
 
   await step('④ 万能卡全锁柜权限（衣物柜、VIP 柜、手机柜、其他柜）与停用拒开实时记录', async () => {
