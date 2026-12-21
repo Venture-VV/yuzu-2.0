@@ -34,6 +34,12 @@ beforeAll(async () => {
   expect((await api(ctx.app, ctx.owner, 'PUT', '/api/settings', { maxRechargeCents: -1 })).status).toBeGreaterThanOrEqual(400);
   // 配置档案里的绕路写法与重复项
   await ctx.sql`INSERT INTO ticket_types (name, price_12h, price_24h, note) VALUES ('夜场票', 100, 100, '临时 按小时算'), ('夜场票2', 100, 100, ''), ('夜场票（周末）', 100, 100, ''), ('早场票 9元', 100, 100, ''), ('测试票 勿用', 0, 0, '')`;
+  // 去噪三：物料品名里的「手工」、「块/件」规格不报；「元/件」单价照报。电子菜单「保存版面」连存 4 次不算来回修改
+  await ctx.sql`INSERT INTO materials (code, name, inventory_unit, purchase_unit, purchase_factor_milli) VALUES
+    ('PB01', '手工皂', '块', '箱', 1000), ('PB02', '香皂 3块/件', '件', '箱', 1000), ('PB03', '抹布 2元/条', '条', '包', 1000)`;
+  for (let i = 0; i < 4; i++)
+    await ctx.sql`INSERT INTO audit_logs (staff_id, action, target_type, target_id, detail)
+      VALUES (${ctx.ownerId}, 'emenu_saved', 'emenu_category', '99', ${ctx.sql.json({ summary: `保存电子菜单「探针」的版面：${i + 1} 页` })})`;
   // 确认作废一笔
   await ctx.sql`INSERT INTO op_fences (key, op_type, staff_id) VALUES (${randomUUID()}, 'recharge', ${ctx.clerkId})`;
 });
@@ -66,6 +72,10 @@ test('探针汇总（只读）', async ({ step }) => {
         { table: '门票', name: '早场票 9元', words: ['名字带单价'] },
       ]),
     );
+    expect(r.config.workarounds).toContainEqual({ table: '物料', name: '抹布 2元/条', words: ['名字带单价'] });
+    expect(r.config.workarounds.map((w) => w.name)).not.toContain('手工皂');
+    expect(r.config.workarounds.map((w) => w.name)).not.toContain('香皂 3块/件');
+    expect(r.config.flipFlops.map((f) => f.target)).not.toContain('emenu_category #99');
     // 「夜场票（周末）」是带说明的另一种票，不算重名；「夜场票2」带复制痕迹，照报
     expect(r.config.duplicates).toContainEqual({ table: '门票', names: ['夜场票', '夜场票2'] });
     expect(r.config.duplicates.flatMap((d) => d.names)).not.toContain('早场票 9元');

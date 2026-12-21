@@ -11,7 +11,7 @@ import { readSnapshot, type Sql, type Tx } from '../db';
 import type { AuditAction } from '../lib/audit';
 import { aiMaskText, memberTextGuard } from '../modules/ai';
 import type { OpsMemorySummary } from './probe-metrics';
-import { flipFlops, isSortSave, otherNote, PRICE_WORD, priceInName, similarNameGroups, topWords, workaroundHits, type ConfigChange } from './probe-words';
+import { flipFlops, isLayoutSave, isSortSave, otherNote, PRICE_WORD, priceInName, similarNameGroups, topWords, workaroundHits, type ConfigChange } from './probe-words';
 
 export const PROBE_STATEMENT_TIMEOUT = '20s';
 
@@ -110,6 +110,8 @@ export const CONFIG_TABLES: Record<string, string> = {
 };
 /** 名字本来就写面额的（「充 500 送 50」「满 100 减 20 元」「生日券 10 元」）：不按「名字带单价」报 */
 const PRICE_NAME_OK = new Set(['recharge_plans', 'coupon_templates', 'benefits']);
+/** 名字是商品品名的（物料、菜品）：品名里的「手工」这类词不按绕路写法报（probe-words.ts 的 PRODUCT_NAME_OK_WORDS） */
+const PRODUCT_NAME_TABLES = new Set(['materials', 'kitchen_items']);
 const NAME_COLS = ['name', 'title', 'label'];
 const NOTE_COLS = ['note', 'notes', 'remark', 'remarks', 'description', 'memo', 'options'];
 
@@ -195,6 +197,8 @@ export function configChangesOf(row: { action: string; targetType: string | null
       if (keys.length) return keys.map((k) => ({ action: row.action, target: `设置 ${k}`, at: row.at }));
     }
   }
+  // 编辑过程里的整份保存（电子菜单「保存版面」）不算来回修改
+  if (isLayoutSave(d)) return [];
   // 排序类保存（整份顺序存一次）单列成「… 排序」，并标 sort：flipFlops 把连着点的几次并成一次
   if (isSortSave(d)) return [{ action: row.action, target: `${row.targetType ?? row.action} 排序`, at: row.at, sort: true }];
   const target = row.targetType || row.targetId ? `${row.targetType ?? ''}${row.targetId ? ` #${row.targetId}` : ''}` : row.action;
@@ -275,7 +279,9 @@ async function frictionAndConfig(tx: Tx, hours: number, notes: string[]) {
        FROM public.${ident(table)} t WHERE ${live} LIMIT 5000`,
     );
     for (const r of rows) {
-      const words = [...new Set([...workaroundHits(r.name), ...workaroundHits(r.notes), ...(!PRICE_NAME_OK.has(table) && priceInName(r.name) ? [PRICE_WORD] : [])])];
+      const words = [
+        ...new Set([...workaroundHits(r.name, { productName: PRODUCT_NAME_TABLES.has(table) }), ...workaroundHits(r.notes), ...(!PRICE_NAME_OK.has(table) && priceInName(r.name) ? [PRICE_WORD] : [])]),
+      ];
       if (words.length) workarounds.push({ table: label, name: cut(r.name ?? '', 40), words });
     }
     for (const g of similarNameGroups(rows.map((r) => r.name ?? ''))) duplicates.push({ table: label, names: g.slice(0, 6).map((n) => cut(n, 40)) });

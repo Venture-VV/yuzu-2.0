@@ -5,11 +5,16 @@
 export const WORKAROUND_WORDS = ['临时', '手动', '手工', '备用', '测试', '勿用', '别用', '不要用', '停用', '作废', '旧版', '暂用', '先用', '待定', '待删', '复制'] as const;
 /** 「按…算」「按…收」「按…计」这类把计价规则写进名字的 */
 const RULE_IN_NAME = /按.{1,8}?(算|收|计|结|扣|折)/u;
+/**
+ * 品名里本来就有的词（去噪三，2026-12-21 #441 感知记录）：物料、菜品的名字里「手工」是品名（手工皂、手工水饺），不是「手工改价」那种绕路。
+ * 只在调用方说是品名（productName）时去掉，且只去名字：备注里写「手工」照报。哪些表算品名由调用方定（probe-report.ts 的 PRODUCT_NAME_TABLES）。
+ */
+export const PRODUCT_NAME_OK_WORDS: readonly string[] = ['手工'];
 
-/** 名字或备注命中的绕路词（没有返回空数组）；「按…算」记成「按…算」一项 */
-export function workaroundHits(text: string | null | undefined): string[] {
+/** 名字或备注命中的绕路词（没有返回空数组）；「按…算」记成「按…算」一项。productName：这是物料、菜品的品名，品名词不报 */
+export function workaroundHits(text: string | null | undefined, opts: { productName?: boolean } = {}): string[] {
   if (!text) return [];
-  const hits: string[] = WORKAROUND_WORDS.filter((w) => text.includes(w));
+  const hits: string[] = WORKAROUND_WORDS.filter((w) => text.includes(w) && !(opts.productName && PRODUCT_NAME_OK_WORDS.includes(w)));
   const rule = RULE_IN_NAME.exec(text);
   if (rule) hits.push(`按…${rule[1]}`);
   return hits;
@@ -19,8 +24,10 @@ export function workaroundHits(text: string | null | undefined): string[] {
  * 名字里写着单价（「牛肉 38元」「门票¥10」「拖鞋（5块）」）：把价格塞进名字，改价得改名、和价格表对不上，记成绕路写法「名字带单价」。
  * 只看名字（备注里写「加收 10 元」是正常说明）；「10元代金券」「100元储值卡」这类面额不算；充值方案、券、权益的名字本来就写面额，
  * 由调用方跳过（probe-report.ts 的 PRICE_NAME_OK）。这类名字不进「同名只差后缀」（2026-12-21 去噪二：demo 成本项把单价写进名字，各是各的）。
+ * 「块」也是量词（去噪三，2026-12-21 #441 感知记录：物料「香皂 3块/件」被当成单价）：后面跟「/件」「每箱」「装」「一包」这类规格的不算；
+ * 「元」「块钱」照报（「5元/件」是单价）。
  */
-const PRICE_IN_NAME = /[¥￥]\s*\d|\d\s*(元|块钱?|rmb)(?![\p{Script=Han}]*(券|卡|码))/iu;
+const PRICE_IN_NAME = /[¥￥]\s*\d|\d\s*(元|块钱|rmb|块(?!\s*(?:[/每装]|一\s*[件包箱盒袋提板条盘份])))(?![\p{Script=Han}]*(券|卡|码))/iu;
 export const PRICE_WORD = '名字带单价';
 export function priceInName(name: string | null | undefined): boolean {
   return !!name && PRICE_IN_NAME.test(name.normalize('NFKC'));
@@ -99,6 +106,16 @@ export function isSortSave(detail: unknown): boolean {
   const d = detail as Record<string, unknown>;
   if (typeof d.change === 'string' && /order|sort/i.test(d.change)) return true;
   return typeof d.summary === 'string' && /(排序|排先后|先后|顺序)\s*[:：]/u.test(d.summary);
+}
+
+/**
+ * 编辑过程里的整份保存（去噪三，2026-12-21 #441 感知记录）：电子菜单工作台「保存版面」把一个分类的整份页面存一次，
+ * 排菜时一页页摆、一次次存，是编辑过程不是改主意。审计 summary 写「…的版面：…」的不进「来回修改」（configChangesOf 跳过）。
+ */
+export function isLayoutSave(detail: unknown): boolean {
+  if (!detail || typeof detail !== 'object') return false;
+  const summary = (detail as Record<string, unknown>).summary;
+  return typeof summary === 'string' && /的版面\s*[:：]/u.test(summary);
 }
 
 /**
