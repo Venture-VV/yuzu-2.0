@@ -41,6 +41,8 @@ export interface LeisureCtx {
   later: (r: Room, act: LeisureLater, p?: LaterPreset) => void;
   /** 给这位客人开康美那一单，房间就是 into（按最新的页面走） */
   openGuest: (g: RoomGuestLookup, into: string) => boolean;
+  /** 棋牌房、轰趴房开房用右栏的开房登记（店主 2026-12-21，第 76 节）：用了返回 true，刷到的手牌先登记上 */
+  openForm: (r: Room, tag?: string) => boolean;
 }
 
 export function leisureDesk(c: LeisureCtx) {
@@ -56,9 +58,9 @@ export function leisureDesk(c: LeisureCtx) {
     no,
     refresh: c.refresh,
   };
-  /** 开空着的这一间：虫洞下单，电竞房开台（不问人数），轰趴房、娱乐室等开单计时 */
-  const openHere = (r: Room, p: LaterPreset = {}) =>
-    r.wormhole ? openWormhole(worm, r, p) : opensLikeTable(r) ? c.hotel.openUsage(r, { tag: p.tag, table: true }) : c.hotel.openUsage(r, { tag: p.tag });
+  /** 开空着的这一间：虫洞下单，电竞房开台（不问人数），轰趴房、娱乐室等开房登记（第 76 节；按人按小时的照旧一句句问） */
+  const openHere = async (r: Room, p: LaterPreset = {}) =>
+    r.wormhole ? openWormhole(worm, r, p) : opensLikeTable(r) ? c.hotel.openUsage(r, { tag: p.tag, table: true }) : c.openForm(r, p.tag) ? undefined : c.hotel.openUsage(r, { tag: p.tag });
   /** 结束：虫洞离开，别的结束计时 */
   const leave = (r: Room) => (r.wormhole ? leaveWormhole(worm, r) : c.hotel.endUsage(r));
   /** 刷了手牌要给开着的轰趴房里的客人安排康美项目：要「钟房派钟」或「项目安排」（与这一页开单同一组）；房间就是那一间 */

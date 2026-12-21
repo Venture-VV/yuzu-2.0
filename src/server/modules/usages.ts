@@ -39,6 +39,7 @@ import {
   usageFee,
   blockUsageFee,
   usageLineName,
+  usageHostsGuests,
   type UsageBoard,
   type UsageBoardSpace,
   type UsageDetail,
@@ -380,22 +381,46 @@ export const listUsages = (db: Db, date: string, spaceId?: number) => readUsages
 
 const clientKey = z.uuid('缺少有效的操作编号，请刷新页面后重试');
 const TAG_REQUIRED = '请填写使用人的手牌号：使用人要先在前台接待、买门票，再开单';
+const OTHER_TAG = z
+  .string('牌号格式不正确（例如 A023、1088）')
+  .transform((v) => normalizeTagCode(v))
+  .pipe(z.string().min(1, '登记的手牌不能为空').regex(TAG_CODE_PATTERN, '牌号格式不正确（例如 A023、1088）'));
 
-export const OpenUsageInput = z.object({
-  clientKey,
-  spaceId: z.number('请选择房间').int().positive('请选择房间'),
-  /** 使用人：在店客人的手牌号（费用挂在他的手牌账单上） */
-  tagCode: z
-    .string(TAG_REQUIRED)
-    .transform((v) => normalizeTagCode(v))
-    .pipe(z.string().min(1, TAG_REQUIRED).regex(TAG_CODE_PATTERN, '牌号格式不正确（例如 A023、1088）')),
-  guests: z.number('请填写人数').int('人数必须是整数').min(1, '至少 1 人').max(MAX_USAGE_GUESTS, `最多 ${MAX_USAGE_GUESTS} 人`).default(1),
-  note: z.string().trim().max(MAX_USAGE_NOTE, `备注最多 ${MAX_USAGE_NOTE} 字`).default(''),
-  /** 8.1.37：这间房一小时内有预订、确认仍要现场开单（记进审计）；不带时与升级前的请求相同 */
-  useReserved: z.boolean().optional(),
-  /** 房间价格表 5e-3a（FJ10）：按价格表收的轰趴房开单选的档（几小时）；别的房不用带 */
-  tierHours: z.number('档不正确').int('档不正确').positive('档不正确').max(240, '档不正确').optional(),
-});
+export const OpenUsageInput = z
+  .object({
+    clientKey,
+    spaceId: z.number('请选择房间').int().positive('请选择房间'),
+    /** 使用人：在店客人的手牌号（费用挂在他的手牌账单上） */
+    tagCode: z
+      .string(TAG_REQUIRED)
+      .transform((v) => normalizeTagCode(v))
+      .pipe(z.string().min(1, TAG_REQUIRED).regex(TAG_CODE_PATTERN, '牌号格式不正确（例如 A023、1088）')),
+    guests: z.number('请填写人数').int('人数必须是整数').min(1, '至少 1 人').max(MAX_USAGE_GUESTS, `最多 ${MAX_USAGE_GUESTS} 人`).default(1),
+    note: z.string().trim().max(MAX_USAGE_NOTE, `备注最多 ${MAX_USAGE_NOTE} 字`).default(''),
+    /** 8.1.37：这间房一小时内有预订、确认仍要现场开单（记进审计）；不带时与升级前的请求相同 */
+    useReserved: z.boolean().optional(),
+    /** 房间价格表 5e-3a（FJ10）：按价格表收的轰趴房开单选的档（几小时）；别的房不用带 */
+    tierHours: z.number('档不正确').int('档不正确').positive('档不正确').max(240, '档不正确').optional(),
+    /**
+     * 店主 2026-12-21（docs/CRM_ROOM_FLOW.md 第 76 节）：棋牌房、轰趴房开房时一并登记的房里别的客人（按登记先后，不挂房费；主手牌是 tagCode）。
+     * 与开单同一个事务：要么都登记上，要么一张都不开。不带时与升级前的请求相同
+     */
+    otherTags: z
+      .array(OTHER_TAG)
+      .min(1, '一并登记的手牌不能是空的')
+      .max(MAX_USAGE_GUESTS - 1, `一次最多登记 ${MAX_USAGE_GUESTS} 张手牌`)
+      .optional(),
+  })
+  .superRefine((v, c) => {
+    if (!v.otherTags) return;
+    const seen = new Set<string>([v.tagCode]);
+    for (const t of v.otherTags) {
+      if (seen.has(t)) c.addIssue({ code: 'custom', path: ['otherTags'], message: `手牌 ${t} 登记了两次，请核对` });
+      seen.add(t);
+    }
+    // 待确认（第 76 节）：人数不少于登记的手牌数
+    if (v.guests < seen.size) c.addIssue({ code: 'custom', path: ['guests'], message: `登记了 ${seen.size} 张手牌，人数至少 ${seen.size}` });
+  });
 
 export async function openUsage(deps: Deps, raw: unknown, ctx: OpContext): Promise<UsageDetail> {
   const input = parse(OpenUsageInput, raw);
@@ -411,12 +436,12 @@ export async function openUsage(deps: Deps, raw: unknown, ctx: OpContext): Promi
 
 /**
  * 开单（调用方的事务里；前台开单经 openUsage 的幂等外壳，预约到店经 bookings.ts）：返回使用单编号。
- * 锁：来访（FOR NO KEY UPDATE）→ 空间一行 → 当前位置
+ * 锁：来访（FOR NO KEY UPDATE；带 otherTags 的连同一并登记的几位，id 升序）→ 空间一行 → 这一单的几段 → 当前位置
  */
 export async function openUsageTx(
   tx: Tx,
   deps: Deps,
-  input: { spaceId: number; tagCode: string; guests: number; note: string; useReserved?: boolean; tierHours?: number },
+  input: { spaceId: number; tagCode: string; guests: number; note: string; useReserved?: boolean; tierHours?: number; otherTags?: string[] },
   key: string,
   ctx: OpContext,
   options: { guardBookings?: boolean; bookedMinutes?: number } = {},
@@ -425,14 +450,28 @@ export async function openUsageTx(
   const rules = await loadUsageRules(tx);
   // ① 来访（FOR NO KEY UPDATE：开单不改来访，但要挡住同时结账、撤销；8.3.47 休1 起不再用共享锁——同一张手牌同时开两台的两笔在这里排队，
   //    后一笔锁住以后才查得到前一笔开的那一台。不挡外键检查，挂账、写明细照常）
-  const [peek] = await tx<{ id: number }[]>`
-    SELECT v.id FROM visits v JOIN hand_tags t ON t.id = v.tag_id WHERE t.code = ${input.tagCode} AND v.status = 'open' AND t.store_id = ${currentStoreId()}`;
-  if (!peek) throw conflict('TAG_NOT_IN_STORE', `手牌 ${input.tagCode} 没有在店客人，请核对牌号；使用人要先在前台接待、买门票，再开单`);
-  const [visit] = await tx<{ id: number; visitNo: string; billId: number; status: string }[]>`
-    SELECT id, visit_no, bill_id, status FROM visits WHERE id = ${peek.id} FOR NO KEY UPDATE`;
+  //    店主 2026-12-21（第 76 节）：棋牌房、轰趴房开房时一并登记的几位（otherTags）同一步按 id 升序一起锁，与加人（来访 → 使用单）同一个方向
+  const others = input.otherTags ?? [];
+  const tags = [input.tagCode, ...others];
+  const peeks = await tx<{ id: number; code: string }[]>`
+    SELECT v.id, t.code FROM visits v JOIN hand_tags t ON t.id = v.tag_id WHERE t.code IN ${tx(tags)} AND v.status = 'open' AND t.store_id = ${currentStoreId()}`;
+  const idOf = new Map(peeks.map((p) => [p.code, Number(p.id)]));
+  if (!idOf.has(input.tagCode)) throw conflict('TAG_NOT_IN_STORE', `手牌 ${input.tagCode} 没有在店客人，请核对牌号；使用人要先在前台接待、买门票，再开单`);
+  const missing = others.filter((t) => !idOf.has(t));
+  if (missing.length) throw conflict('TAG_NOT_IN_STORE', `手牌 ${missing.join('、')} 没有在店客人，请核对牌号；客人要先在前台接待、买门票，再登记进房`, { tagCodes: missing });
+  const lockedVisits = await tx<{ id: number; visitNo: string; billId: number; status: string }[]>`
+    SELECT id, visit_no, bill_id, status FROM visits WHERE id IN ${tx([...new Set(idOf.values())])} ORDER BY id FOR NO KEY UPDATE`;
+  const visitOf = new Map(lockedVisits.map((v) => [Number(v.id), v]));
+  const visit = visitOf.get(idOf.get(input.tagCode)!);
   if (visit!.status !== 'open') throw conflict('VISIT_CLOSED', `来访 ${visit!.visitNo} 已${visit!.status === 'settled' ? '结账离店' : '撤销'}，不能开单`);
-  // 8.2.7：锁牌外出的客人不能开单（来访已加共享锁，与锁牌串行）
+  // 8.2.7：锁牌外出的客人不能开单（来访已加锁，与锁牌串行）；一并登记的几位也一样（与加人同一个核对）
   await assertVisitWritable(tx, visit!.id, input.tagCode);
+  const otherIds = others.map((t) => idOf.get(t)!);
+  for (const [i, id] of otherIds.entries()) {
+    const v = visitOf.get(id)!;
+    if (v.status !== 'open') throw conflict('VISIT_CLOSED', `手牌 ${others[i]} 的来访 ${v.visitNo} 已${v.status === 'settled' ? '结账离店' : '撤销'}，不能登记进房`);
+    await assertVisitWritable(tx, id, others[i]);
+  }
   // ② 空间一行（与空间台账的停用、改业态串行；不挡外键检查）
   const [space] = await tx<{ id: number; code: string; displayName: string; businessType: string; active: boolean; sellable: boolean }[]>`
     SELECT id, code, display_name, business_type, active, sellable FROM spaces WHERE id = ${input.spaceId} AND store_id = ${currentStoreId()} FOR NO KEY UPDATE`;
@@ -472,6 +511,13 @@ export async function openUsageTx(
   // 8.3.47（休1，店主按原型定）：一张手牌在「休闲娱乐」业态（台位 leisureTypes 与按人按小时房型互通）里同时只开一台；
   // 5e-3b 起加进别人那一台（按人按小时）的也算，付费人先走后不再占原房；别的业态（派对房等）照旧不管
   const leisure = await leisureExclusiveTypesOf(tx, rules.leisureTypes ?? []);
+  // 第 76 节：开房时一并登记几位只给开房计时房（棋牌房、轰趴房……，与加人同一个口径）；按人按小时的各自从登记起计时，开单后再「加人」
+  if (others.length && party?.plan.mode === 'person') {
+    throw unprocessable('USAGE_OTHERS_PERSON', `${space.code} 按人按小时收：开单只登记开单的那位，别的客人开单后「加人」，各自从登记起计时`);
+  }
+  if (others.length && !usageHostsGuests(space.businessType, leisure)) {
+    throw unprocessable('USAGE_NOT_PERSON', `${space.code}（${space.businessType}）一台一张手牌：开单只登记使用人一位`);
+  }
   if (leisure.includes(space.businessType) || party?.plan.mode === 'person') {
     const [mine] = await tx<{ usageNo: string; spaceCode: string }[]>`
       SELECT u.usage_no, sp.code AS space_code FROM space_usages u JOIN spaces sp ON sp.id = u.space_id
@@ -511,8 +557,14 @@ export async function openUsageTx(
   const usageId = row!.id;
   // 5e-3b：按人按小时的房，开单的那位是第一段、默认付费人（JG8）
   if (party?.plan.mode === 'person') await addGuestTx(tx, { usageId, visitId: visit!.id, payer: true, at, staffId: ctx.actor.id });
-  // 实时位置：使用人在那间房
+  else if (otherIds.length) {
+    // 第 76 节：开房计时房一并登记的——主手牌一段（付费人），别的客人各一段（不挂房费），都从开单起；与第一次加人补上的那一段同一个样子
+    await addGuestTx(tx, { usageId, visitId: visit!.id, payer: true, at, staffId: ctx.actor.id });
+    for (const id of otherIds) await addGuestTx(tx, { usageId, visitId: id, payer: false, at, staffId: ctx.actor.id });
+  }
+  // 实时位置：使用人在那间房（一并登记的几位也在）
   await locateUsage(tx, visit!.id, space.id, usageId, { at, staffId: ctx.actor.id });
+  for (const id of otherIds) await locateUsage(tx, id, space.id, usageId, { at, staffId: ctx.actor.id });
   await writeAudit(tx, {
     staffId: ctx.actor.id,
     action: 'usage_open',
@@ -523,6 +575,7 @@ export async function openUsageTx(
       space: space.code,
       tagCode: input.tagCode,
       guests: input.guests,
+      ...(others.length ? { otherTags: others } : {}),
       ...(input.note ? { note: input.note } : {}),
       ...(reserved ? { usedReserved: reserved.bookingNo } : {}),
     },

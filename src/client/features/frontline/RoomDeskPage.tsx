@@ -78,6 +78,7 @@ import { GuestProfileBox } from './roomDeskGuest';
 import { parseDateRange, parseResume, resumeRoomOf, roomsByGuestName, tabElsewhere, type ResumeAt } from './roomDeskMerge';
 import { invalidateBookingQueries, openTechBookingInDesk, OrderBookingBanner, useRoomBookingParam } from './roomDeskBooking';
 import { useHotelOps } from './roomDeskHotel';
+import { useSidePanel } from './roomDeskSidePanel';
 import { useRoomOps } from './roomDeskOps';
 import { useDesk1211 } from './roomDesk1211';
 import { awaitIsLate, CLEAN_DUTY_STAFF } from '@shared/room-center-1211';
@@ -387,6 +388,8 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   const leisureTagNow = useRef<(tag: string, g: RoomGuestLookup | null) => boolean>(() => false);
   /** 能按手牌查客人（服务端 /api/room-center/guest：钟房派钟或项目安排） */
   const canLookup = dispatcher || can('room.arrange');
+  // 店主 2026-12-21（第 76 节）：棋牌房、轰趴房的开房登记、轰趴房安排康美项目先选人，右栏就地做（roomDeskSidePanel.tsx）
+  const side = useSidePanel({ sel, now, hotel, canLookup, canOperate: can('room.operate'), no, openGuest: (g, into) => openGuestNow.current(g, into) });
   /** 输入框里的一样东西：手牌、房号、技师、项目都查一遍；只对上一个直接用，对上不止一个就地问（需求方 2026-11-30 定） */
   const take = async (input: string): Promise<boolean> => {
     // 门店电脑的中文输入法开着全角时敲出来的「Ｆ３０３」「＃０１２」（店主 2026-12-15 真机）：房号、工号、项目都先按半角认（手牌本来就按半角认）
@@ -582,10 +585,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     refetchClock: () => void clock.refetch(),
     startJoin: (r) => {
       // 开着的轰趴房（店主 2026-12-16，第 59 节）：房间由使用单占着，不按核定人数拦；刷哪位客人的手牌就给他安排
-      if (isPartyHost(r)) {
-        setJoinRoom(r.key);
-        return no(`给 ${roomName(r)} 的客人安排康美项目`, '刷客人的手牌或输牌号，再输项目首字母');
-      }
+      if (isPartyHost(r)) return side.arrange(r); // 店主 2026-12-21（第 76 节）：右栏直接列出房里登记的客人，选一位
       if (canHostByHand(r)) return (setJoinRoom(r.key), no(`给 ${roomName(r)} 安排项目${r.status === 'maintenance' ? '（维修中，手动派）' : ''}`, '刷手牌或输牌号，再输项目首字母'));
       // CRM 房态 P01 需求 3：按核定人数拦（后台能关，服务端登记时同样拦）
       const left = seatsLeft(r);
@@ -667,7 +667,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
       cancel: () => hotel.cancelUsage(sel),
       table: () => leisure.openHere(sel, later),
       leave: () => leisure.leave(sel),
-      party: () => hotel.openUsage(sel, { tag: later.tag }),
+      party: () => leisure.openHere(sel, later),
       ...feeConfirmActs(ops, sel),
     };
     void run[later.act]();
@@ -697,6 +697,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
       setLater({ key: r.key, act, ...p });
     },
     openGuest: (g, into) => openGuestNow.current(g, into),
+    openForm: (r, tag) => side.fits(r) && (side.openForm(r, tag), true),
   });
   leisureTagNow.current = leisure.tag;
   /** 平面图（R-17，照旧版房态的「视图 → 平面图」）：客房的颜色按房态上的客房；图上点的动作在这一页就地做，在住客房的续住、押金、换房不做 */
@@ -854,7 +855,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     }
     if (sel.hotel) return hotel.checkIn(sel, forBooking);
     if (opensLikeTable(sel)) return leisure.openHere(sel);
-    if (sel.kind === 'party' && sel.spaceId !== null) return hotel.openUsage(sel);
+    if (sel.kind === 'party' && sel.spaceId !== null) return side.fits(sel) ? side.openForm(sel) : hotel.openUsage(sel);
     if (ops.openRoomHere(sel)) return ops.openRoom(sel);
     no(`${roomName(sel)}空着`, canHost(sel) ? '刷手牌开始安排，会优先排到这间' : !isServiceRoom(sel) ? stateHint(sel) : undefined);
   };
@@ -901,6 +902,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
       onReader({ tone: 'error', text });
       return false;
     };
+    if (side.on) return side.swipe(hit, onReader);
     if (kit.ask) {
       if (tagAskOf(kit.ask)) {
         onReader({ tone: 'ok', text: `刷到手牌 ${hit.code}` });
@@ -947,7 +949,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     lookup: lookupRoomCard,
     recognizer: { firstGapMs: 220, enterGapMs: 220 },
     paused: kit.ask && !tagAskOf(kit.ask) && tagOptionsOf(kit.ask, '') === undefined ? swipePaused(kit.ask.title) : op.busy ? '正在派钟，刷卡没有读；等一下再刷' : null,
-    opKey: kit.ask ? `ask:${kit.ask.title}:${kit.ask.prompt}` : order ? `order:${order.guest.visitId}` : 'idle',
+    opKey: kit.ask ? `ask:${kit.ask.title}:${kit.ask.prompt}` : order ? `order:${order.guest.visitId}` : (side.opKey ?? 'idle'),
     // 这一单的客人再滴、大厅开单前面几行用过的再滴：不再读
     isDuplicate: (c) => (kit.ask ? (tagAskOf(kit.ask)?.used.includes(c) ?? false) : order?.guest.tagCode === c),
     check: roomCardProblem,
@@ -1008,7 +1010,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
       if (document.querySelector('[role="dialog"]')) return;
       if (/^F([1-9]|1[0-2])$/.test(e.key)) {
         e.preventDefault();
-        if (kit.ask && e.key !== 'F12') return toast({ tone: 'info', title: keyed('先完成右下这一步，或按 Esc 返回', '先完成右边这一步，或点「返回」') });
+        if ((kit.ask || side.on) && e.key !== 'F12') return toast({ tone: 'info', title: keyed('先完成这一步，或按 Esc 返回', '先完成这一步，或点「返回」') });
         const k = ROOM_KEYS.find((x) => x.key === e.key);
         if (!k) return no('这个键在房态页没有用', ROOM_KEYS.map((x) => `${x.key} ${x.name}`).join('　'));
         if (e.key === 'F12') return f.turnStatus();
@@ -1044,6 +1046,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         return digitHold.defer(() => kit.done(opt.value));
       }
       if (kit.onWindowKey(e)) return;
+      if (side.on && !order) return side.key(e);
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (isTypingTarget(e.target) && e.target !== inputRef.current) return;
       if (e.key === 'Enter') {
@@ -1360,6 +1363,8 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
               {/* 店主 2026-12-12：项目、房间两行点开的选项目、选房弹窗 */}
               {arrange.pick && <OrderPickDialogs pick={arrange.pick} />}
             </OrderBox>
+          ) : side.node ? (
+            side.node
           ) : sel ? (
             <>
               <RoomDetailBox
@@ -1381,6 +1386,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
                         ? { label: '开房', run: () => void openByTag(), disabled: !!kit.ask, testId: 'room-open-tag' }
                         : undefined
                 }
+                roster={can('room.operate') ? { act: (a, w) => void hotel.rosterAct(sel, a, w), busy: !!kit.ask || hotel.ops.people.state.phase === 'busy' } : undefined}
                 showMoney={showMoney || can('room.session')}
                 canBook={can('booking.manage')}
                 canPrint={can('room.arrange') || can('room.dispatch') || can('room.session') || dispatcher || can('room.operate')}

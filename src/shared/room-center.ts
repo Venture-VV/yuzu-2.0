@@ -379,6 +379,11 @@ export interface RoomCard {
   usagePriced: boolean;
   /** 房间价格表 5e-3a（FJ10）：现在开单按价格表收的轰趴房，开单要先选一档；不按价格表的为空 */
   partyTiers?: { hours: number; price: number }[] | null;
+  /**
+   * 现在开单按价格表「按人按小时」收（5e-3b）：开单只登记开单的那位，别的客人开单后加人、各自计时；
+   * 其余开房计时房（棋牌房、轰趴房……）开房时能一并登记几位（店主 2026-12-21，docs/CRM_ROOM_FLOW.md 第 76 节）。升级前的服务端没有这一项
+   */
+  usagePerson?: boolean;
   /** 客房：房态看板上的那一间（入住、入住单、改房态的对话框直接用它） */
   hotel: RoomBoardRoom | null;
   /** 维修的原因、预计完成时间；店主 2026-12-18 起维修的房间能手动派进客人（照在用显示），这一项照旧带着 */

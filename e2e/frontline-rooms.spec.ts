@@ -884,25 +884,49 @@ test.describe('前端线 · 房态（新版）· 8.3.23 换到原地址之前补
       await expect(page.getByTestId(`room-${PARTY}`)).toBeVisible();
       const ask = page.getByTestId('room-ask');
       const recent = page.getByTestId('room-recent');
-      // R-6：空闲的派对房开单：手牌 → 几位 → 备注。店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 71 节）：跟客房一样右栏有「开房」按钮，点它与回车同一个
+      // R-6：空闲的派对房开房。店主 2026-12-18（docs/CRM_ROOM_FLOW.md 第 71 节）：跟客房一样右栏有「开房」按钮，点它与回车同一个；
+      // 12-21（第 76 节）起右栏变成「开房登记」：刷手牌 → 人数 → 主手牌（回车 = 第一位）→ 备注，没填齐「开房」灰着、写还差什么
       await typeEnter(page, PARTY);
       await expect(page.getByTestId('room-detail').locator('h2')).toContainText(PARTY);
       await expect(page.getByTestId('room-primary')).toContainText('开房');
       await page.getByTestId('room-primary').click();
-      await expect(ask).toContainText(`开单 · ${PARTY}`);
-      await typeEnter(page, tag);
-      await expect(ask).toContainText('几位');
-      await typeEnter(page, '2');
-      await expect(ask).toContainText('生日会');
-      await typeEnter(page, 'E2E生日会');
-      await expect(recent).toContainText(`手牌 ${tag} · 2 位`);
+      const reg = page.getByTestId('open-reg');
+      await expect(reg).toContainText('开房登记');
+      await expect(reg).toContainText(PARTY);
+      await expect(page.getByTestId('open-reg-go')).toBeDisabled();
+      await expect(page.getByTestId('open-reg-missing')).toContainText('还差：客人手牌、人数、主手牌');
+      await page.getByTestId('open-reg-tag').fill(tag);
+      await page.getByTestId('open-reg-tag').press('Enter');
+      await expect(page.getByTestId(`open-reg-row-${tag}`)).toBeVisible();
+      await page.getByTestId('open-reg-tag').press('Enter');
+      await expect(page.getByTestId('open-reg-guests')).toBeFocused();
+      await page.keyboard.type('2');
+      await page.keyboard.press('Enter');
+      await expect(page.getByTestId(`open-reg-primary-${tag}`)).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(page.getByTestId('open-reg-missing')).toContainText(`主手牌 ${tag} · 2 人`);
+      await page.getByTestId('open-reg-note').fill('E2E生日会');
+      await expect(page.getByTestId('open-reg-go')).toBeEnabled();
+      await page.getByTestId('open-reg-go').click();
+      await expect(recent).toContainText(`主手牌 ${tag} · 2 位`);
+      await expect(reg).toHaveCount(0);
       const usage = page.getByTestId('room-detail-usage');
       await expect(usage).toContainText('2 人');
       await expect(usage).toContainText('备注：E2E生日会');
+      // 房内登记名单：主手牌第一位、挂房费；能刷手牌加登记
+      await expect(page.getByTestId(`room-roster-${tag}`)).toContainText('主手牌');
+      await expect(page.getByTestId('room-roster-join')).toBeVisible();
       // 第 71 节：开着的轰趴房「安排康美项目」「点单」提到「操作」上面做成两个大按钮，「操作」里不再重复；开着的不再有「开房」
       await expect(page.getByTestId('room-lead-F8')).toContainText('安排康美项目');
       await expect(page.getByTestId('room-lead-dd')).toContainText('点单');
       await expect(page.getByTestId('room-acts').getByTestId('room-act-dd')).toHaveCount(0);
+      // 第 76 节：「安排康美项目」右栏直接列出房里登记的客人（主手牌第一行），按数字键或点一下选人，不用再刷卡；Esc 返回
+      await page.getByTestId('room-lead-F8').click();
+      const pick = page.getByTestId('arrange-pick');
+      await expect(pick).toContainText('房里登记的客人 1 位');
+      await expect(page.getByTestId(`arrange-pick-${tag}`)).toContainText('主手牌');
+      await page.keyboard.press('Escape');
+      await expect(pick).toHaveCount(0);
       // 开着的不再有「开房」；店主 2026-12-20（第 75 节）起右栏主按钮是「登记客人 / 主手牌」（与回车同一个：登记客人、换主手牌、移出）
       await expect(page.getByTestId('room-primary')).toContainText('登记客人 / 主手牌');
 
