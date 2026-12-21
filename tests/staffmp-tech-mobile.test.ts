@@ -6,6 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { ClockEvent, ClockroomBoard } from '../src/shared/clockroom';
 import type { StaffMpMe } from '../src/shared/staffmp';
 import {
   TECH_MOBILE_DEVICE_HEADER,
@@ -14,6 +15,8 @@ import {
   type TechMobileDashboard,
   type TechMobilePendingDispatch,
   type TechMobileRebindRow,
+  type TechMobileSessionFinishResult,
+  type TechMobileSessionStartResult,
 } from '../src/shared/tech-mobile';
 import { createStaff } from '../src/server/modules/staff';
 import { buildStaffMpApp } from '../src/server/modules/staffmp';
@@ -231,5 +234,96 @@ describe('员工小程序端口 · 技师手机端入口与白名单隔离', () 
     expect(sw.startOverdue).toBe(1);
     const board = (await api(ctx.app, ctx.clerk, 'GET', '/api/clockroom')).body as { startOverdueAlerts?: { sessionId: number }[] };
     expect(board.startOverdueAlerts?.some((a) => a.sessionId === sid)).toBe(true);
+
+    // 首页返回待上钟钟单，且待上钟时手牌号脱敏展示（防未到岗照抄起钟）
+    const dashBeforeStart = await mpReq<TechMobileDashboard>('GET', '/api/staffmp/tech-mobile/home', tLogin.body.token, undefined, { key: DEV_3 });
+    expect(dashBeforeStart.status).toBe(200);
+    const waitingCard = dashBeforeStart.body.activeSessions?.find((s) => s.id === sid);
+    expect(waitingCard).toBeTruthy();
+    expect(waitingCard!.tagCode).not.toBe('T001');
+
+    // 到岗核对手牌起钟：输错手牌拒起钟（409 TAG_MISMATCH）且不占用操作编号
+    const startKey = randomUUID();
+    const badStart = await mpReq('POST', `/api/staffmp/tech-mobile/sessions/${sid}/start`, tLogin.body.token, { clientKey: startKey, tagCode: 'T999' }, { key: DEV_3 });
+    expect(badStart.status, JSON.stringify(badStart.body)).toBe(409);
+    expect(badStart.body.error.code).toBe('TAG_MISMATCH');
+
+    // 输对客人手牌 T001 起钟成功，同一 clientKey 重提幂等返回 200
+    const okStart = await mpReq<TechMobileSessionStartResult>('POST', `/api/staffmp/tech-mobile/sessions/${sid}/start`, tLogin.body.token, { clientKey: startKey, tagCode: 'T001' }, { key: DEV_3 });
+    expect(okStart.status, JSON.stringify(okStart.body)).toBe(200);
+    expect(okStart.body).toMatchObject({ sessionId: sid, status: 'serving' });
+    const replayStart = await mpReq<TechMobileSessionStartResult>(
+      'POST',
+      `/api/staffmp/tech-mobile/sessions/${sid}/start`,
+      tLogin.body.token,
+      { clientKey: startKey, tagCode: 'T001' },
+      { key: DEV_3 },
+    );
+    expect(replayStart.status).toBe(200);
+
+    // 剩余 > 5 分钟下钟：未填原因被 422 EARLY_FINISH_REASON_REQUIRED 拒绝
+    const badFin = await mpReq('POST', `/api/staffmp/tech-mobile/sessions/${sid}/finish`, tLogin.body.token, { clientKey: randomUUID() }, { key: DEV_3 });
+    expect(badFin.status, JSON.stringify(badFin.body)).toBe(422);
+    expect(badFin.body.error.code).toBe('EARLY_FINISH_REASON_REQUIRED');
+
+    // 填写提前原因后下钟成功（带幂等重提），推送钟房提醒并记入钟房日志
+    const finKey = randomUUID();
+    const okFin = await mpReq<TechMobileSessionFinishResult>(
+      'POST',
+      `/api/staffmp/tech-mobile/sessions/${sid}/finish`,
+      tLogin.body.token,
+      { clientKey: finKey, reason: '客人身体不适提前结束' },
+      { key: DEV_3 },
+    );
+    expect(okFin.status, JSON.stringify(okFin.body)).toBe(200);
+    expect(okFin.body).toMatchObject({
+      sessionId: sid,
+      status: 'done',
+      earlyFinish: true,
+      earlyReason: '客人身体不适提前结束',
+      notifiedClockroom: true,
+    });
+    const replayFin = await mpReq<TechMobileSessionFinishResult>(
+      'POST',
+      `/api/staffmp/tech-mobile/sessions/${sid}/finish`,
+      tLogin.body.token,
+      { clientKey: finKey, reason: '客人身体不适提前结束' },
+      { key: DEV_3 },
+    );
+    expect(replayFin.status).toBe(200);
+    expect(replayFin.body.earlyFinish).toBe(true);
+
+    // 钟房看板弹窗 + 钟房日志 + OA 通知均已落库
+    const boardEarly = (await api(ctx.app, ctx.clerk, 'GET', '/api/clockroom')).body as ClockroomBoard;
+    expect(boardEarly.earlyFinishAlerts?.some((a) => a.sessionId === sid && a.reason === '客人身体不适提前结束' && a.source === 'mobile')).toBe(true);
+    const evs = (await api(ctx.app, ctx.clerk, 'GET', '/api/clockroom/events')).body as ClockEvent[];
+    expect(evs.some((e) => e.kind === 'finish' && e.text.includes('提前下钟') && e.text.includes('客人身体不适提前结束'))).toBe(true);
+    const notices = await ctx.sql<{ body: string }[]>`
+      SELECT body FROM oa_notifications WHERE ref_type = 'session_early_finish' AND ref_id = ${sid}`;
+    expect(notices.length).toBeGreaterThanOrEqual(1);
+    expect(notices[0]!.body).toContain('客人身体不适提前结束');
+
+    // 再派一单验证：距离结束 <= 5 分钟时手机端无需原因直接下钟
+    const ci2 = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: 'T002', zone: 'female' }] });
+    expect(ci2.status).toBe(201);
+    const v2 = (ci2.body.visits as { id: number }[])[0]!.id;
+    const d2 = await api(ctx.app, ctx.clerk, 'POST', '/api/clockroom/dispatch', {
+      clientKey: randomUUID(),
+      visitId: v2,
+      itemId,
+      quantity: 1,
+      technicianId: techId,
+      callType: 'designated',
+      expectedTotal: 26800,
+      startNow: false,
+    });
+    expect(d2.status, JSON.stringify(d2.body)).toBe(200);
+    const s2 = (d2.body.sessions as { id: number; visitId: number }[]).find((x) => x.visitId === v2)!;
+    expect((await mpReq('POST', `/api/staffmp/tech-mobile/sessions/${s2.id}/start`, tLogin.body.token, { clientKey: randomUUID(), tagCode: 'T002' }, { key: DEV_3 })).status).toBe(200);
+    // 60 分钟项目已进行 56 分钟（剩余 4 分钟 <= 5 分钟）
+    await ctx.sql`UPDATE technician_sessions SET started_at = now() - interval '56 minutes' WHERE id = ${s2.id}`;
+    const directFin = await mpReq<TechMobileSessionFinishResult>('POST', `/api/staffmp/tech-mobile/sessions/${s2.id}/finish`, tLogin.body.token, { clientKey: randomUUID() }, { key: DEV_3 });
+    expect(directFin.status, JSON.stringify(directFin.body)).toBe(200);
+    expect(directFin.body).toMatchObject({ sessionId: s2.id, status: 'done', earlyFinish: false, notifiedClockroom: false });
   });
 });

@@ -16,6 +16,7 @@ import type {
   TechMobileDisputeRow,
   TechMobilePendingDispatch,
   TechMobileReminderItem,
+  TechMobileSessionFinishResult,
   TechMobileSessionItem,
 } from '../../../../src/shared/tech-mobile';
 import { isApiError, isOffline, messageOf } from '../../utils/api';
@@ -40,10 +41,16 @@ import {
   buildConfirmBookingOp,
   buildDeclineBookingOp,
   buildDisputeOp,
+  buildFinishSessionOp,
+  buildStartSessionOp,
+  calcEarlyFinish,
   CALL_TYPE_LABELS,
   CONFIRM_STATUS_LABELS,
   DECLINE_REASON_CHIPS,
   DISPUTE_STATUS_LABELS,
+  EARLY_FINISH_REASON_CHIPS,
+  EARLY_FINISH_REASON_MIN,
+  EARLY_FINISH_THRESHOLD_MINUTES,
   formatDateTimeShort,
   formatDispatchCountdown,
   formatShortTime,
@@ -79,8 +86,12 @@ interface BookingCardView extends TechMobileBookingItem {
 interface SessionCardView extends TechMobileSessionItem {
   statusLabel: string;
   callTypeLabel: string;
+  roomText: string;
   startText: string;
   endText: string;
+  remainingMinutes: number;
+  remainingText: string;
+  earlyRequiresReason: boolean;
 }
 
 interface ReminderCardView extends TechMobileReminderItem {
@@ -127,13 +138,33 @@ function mapBooking(b: TechMobileBookingItem): BookingCardView {
   };
 }
 
-function mapSession(s: TechMobileSessionItem): SessionCardView {
+function mapSession(s: TechMobileSessionItem, nowMs = Date.now()): SessionCardView {
+  const roomText = s.roomCode ? (s.roomName && s.roomName !== s.roomCode ? `${s.roomCode} · ${s.roomName}` : s.roomCode) : '未指定房间';
+  let remainingMinutes = 0;
+  let remainingText = '';
+  let earlyRequiresReason = false;
+  if (s.status === 'serving') {
+    const chk = calcEarlyFinish(s, nowMs);
+    remainingMinutes = chk.remainingMinutes;
+    earlyRequiresReason = chk.requiresReason;
+    if (chk.remainingMs <= 0) {
+      remainingText = '已到项目结束时间，可直接下钟';
+    } else if (chk.requiresReason) {
+      remainingText = `距结束剩约 ${chk.remainingMinutes} 分钟（预计 ${formatShortTime(s.plannedEnd)}）`;
+    } else {
+      remainingText = `剩余约 ${chk.remainingMinutes} 分钟（${EARLY_FINISH_THRESHOLD_MINUTES} 分钟内可直接下钟）`;
+    }
+  }
   return {
     ...s,
     statusLabel: SESSION_STATUS_LABELS[s.status] || s.status,
     callTypeLabel: CALL_TYPE_LABELS[s.callType] || s.callType,
+    roomText,
     startText: formatShortTime(s.startedAt || s.createdAt),
     endText: s.endedAt ? formatShortTime(s.endedAt) : '',
+    remainingMinutes,
+    remainingText,
+    earlyRequiresReason,
   };
 }
 
@@ -163,7 +194,15 @@ const DISPATCH_POLL_MS = 5000;
 const DISPATCH_TICK_MS = 1000;
 const DISPATCH_VIBRATE_MS = 3000;
 
-const PAGE_PENDING_KINDS: readonly PendingKind[] = ['tech_device_bind', 'tech_dispatch_accept', 'tech_booking_confirm', 'tech_booking_decline', 'tech_dispute_submit'];
+const PAGE_PENDING_KINDS: readonly PendingKind[] = [
+  'tech_device_bind',
+  'tech_dispatch_accept',
+  'tech_session_start',
+  'tech_session_finish',
+  'tech_booking_confirm',
+  'tech_booking_decline',
+  'tech_dispute_submit',
+];
 
 function mapActiveDispatch(d: TechMobilePendingDispatch): ActiveDispatchView {
   const roomText = d.roomCode ? (d.roomName && d.roomName !== d.roomCode ? `${d.roomCode} · ${d.roomName}` : `${d.roomCode} 房`) : '待分配包房';
@@ -227,6 +266,7 @@ Page({
     boundAtText: '',
     pendingPreview: null as BookingCardView | null,
     latestReceipt: null as BookingCardView | null,
+    activeSessions: [] as SessionCardView[],
     recentReminders: [] as ReminderCardView[],
     todaySettledText: '¥0.00',
     todayPendingText: '¥0.00',
@@ -289,6 +329,23 @@ Page({
     disputeNote: '',
     disputeSubmitting: false,
     disputeError: '',
+
+    // 到岗核对手牌上钟弹层
+    startOpen: false,
+    startTarget: null as SessionCardView | null,
+    startTagCode: '',
+    startSubmitting: false,
+    startError: '',
+
+    // 结束服务下钟弹层（剩余 <= 5 分钟直接下钟；> 5 分钟须填原因推送钟房提醒）
+    finishOpen: false,
+    finishTarget: null as SessionCardView | null,
+    finishRemainingMin: 0,
+    finishRequiresReason: false,
+    finishReasonChips: [...EARLY_FINISH_REASON_CHIPS],
+    finishReason: '',
+    finishSubmitting: false,
+    finishError: '',
   },
 
   onLoad() {
@@ -474,7 +531,19 @@ Page({
   },
 
   async onResendPending(e: WechatMiniprogram.TouchEvent) {
-    if (!me || this.data.resendingKey || this.data.binding || this.data.actingBookingId || this.data.acceptingDispatchId || this.data.declineSubmitting || this.data.disputeSubmitting) return;
+    if (
+      !me ||
+      this.data.resendingKey ||
+      this.data.binding ||
+      this.data.actingBookingId ||
+      this.data.acceptingDispatchId ||
+      this.data.declineSubmitting ||
+      this.data.disputeSubmitting ||
+      this.data.startSubmitting ||
+      this.data.finishSubmitting
+    ) {
+      return;
+    }
     const ds = e.currentTarget.dataset as { kind?: PendingKind; key?: string };
     if (!ds.kind || !ds.key) return;
     const op = listPending(me.staff.id, ds.kind).find((x) => x.key === ds.key);
@@ -488,7 +557,7 @@ Page({
     }
   },
 
-  async dispatchPending(op: PendingOp, opts: { fromBanner?: boolean; formField?: 'declineError' | 'disputeError' } = {}) {
+  async dispatchPending(op: PendingOp, opts: { fromBanner?: boolean; formField?: 'declineError' | 'disputeError' | 'startError' | 'finishError' } = {}) {
     const r = await sendPending<unknown>(op);
     if (r.status === 'ok' || r.status === 'confirmed') {
       buzz();
@@ -499,7 +568,22 @@ Page({
         stopDispatchCountdown();
         stopDispatchVibration();
         this.setData({ activeDispatch: null, dispatchExpiredTip: '' });
-        wx.showToast({ title: '已接钟，请 10 分钟内到对应包房终端起钟', icon: 'none', duration: 2800 });
+        wx.showToast({ title: '已接钟，请 10 分钟内到对应终端或手机端核对手牌起钟', icon: 'none', duration: 2800 });
+        await this.refreshHome();
+        if (this.data.activeTab === 'work') await this.loadWorkData();
+      } else if (op.kind === 'tech_session_start') {
+        this.setData({ startOpen: false, startTarget: null, startTagCode: '', startError: '' });
+        wx.showToast({ title: '手牌核对通过，已起钟', icon: 'success' });
+        await this.refreshHome();
+        if (this.data.activeTab === 'work') await this.loadWorkData();
+      } else if (op.kind === 'tech_session_finish') {
+        const res = r.status === 'ok' ? (r.data as TechMobileSessionFinishResult | null) : null;
+        this.setData({ finishOpen: false, finishTarget: null, finishReason: '', finishError: '' });
+        wx.showToast({
+          title: res?.earlyFinish ? '已提前下钟并推送钟房提醒' : '已结束服务下钟',
+          icon: res?.earlyFinish ? 'none' : 'success',
+          duration: res?.earlyFinish ? 2800 : 2000,
+        });
         await this.refreshHome();
         if (this.data.activeTab === 'work') await this.loadWorkData();
       } else if (op.kind === 'tech_booking_confirm') {
@@ -525,6 +609,8 @@ Page({
     if (r.status === 'not_sent') {
       if (opts.formField === 'declineError') this.setData({ declineError: SAVE_FAILED });
       else if (opts.formField === 'disputeError') this.setData({ disputeError: SAVE_FAILED });
+      else if (opts.formField === 'startError') this.setData({ startError: SAVE_FAILED });
+      else if (opts.formField === 'finishError') this.setData({ finishError: SAVE_FAILED });
       else wx.showModal({ title: '未能发出', content: SAVE_FAILED, showCancel: false });
       return;
     }
@@ -532,6 +618,8 @@ Page({
       const tip = '这项操作上一笔还没收到结果：请先点页面顶部的「原样重提」';
       if (opts.formField === 'declineError') this.setData({ declineOpen: false, declineTarget: null });
       if (opts.formField === 'disputeError') this.setData({ disputeOpen: false });
+      if (opts.formField === 'startError') this.setData({ startOpen: false, startTarget: null });
+      if (opts.formField === 'finishError') this.setData({ finishOpen: false, finishTarget: null });
       wx.showToast({ title: tip, icon: 'none' });
       return;
     }
@@ -541,10 +629,22 @@ Page({
         this.setData({ declineError: msg });
       } else if (!opts.fromBanner && opts.formField === 'disputeError') {
         this.setData({ disputeError: msg });
+      } else if (!opts.fromBanner && opts.formField === 'startError') {
+        this.setData({ startError: msg });
+      } else if (!opts.fromBanner && opts.formField === 'finishError') {
+        const needReason = isApiError(r.error) && r.error.code === 'EARLY_FINISH_REASON_REQUIRED';
+        this.setData({ finishError: msg, ...(needReason ? { finishRequiresReason: true } : {}) });
       } else {
         wx.showModal({ title: '操作未成功', content: msg, showCancel: false });
       }
-      if (op.kind === 'tech_booking_confirm' || op.kind === 'tech_booking_decline' || op.kind === 'tech_device_bind' || op.kind === 'tech_dispatch_accept') {
+      if (
+        op.kind === 'tech_booking_confirm' ||
+        op.kind === 'tech_booking_decline' ||
+        op.kind === 'tech_device_bind' ||
+        op.kind === 'tech_dispatch_accept' ||
+        op.kind === 'tech_session_start' ||
+        op.kind === 'tech_session_finish'
+      ) {
         if (op.kind === 'tech_dispatch_accept') {
           stopDispatchCountdown();
           stopDispatchVibration();
@@ -561,6 +661,8 @@ Page({
     }
     if (op.kind === 'tech_booking_decline') this.setData({ declineOpen: false, declineTarget: null, declineError: '' });
     if (op.kind === 'tech_dispute_submit') this.setData({ disputeOpen: false, disputeError: '' });
+    if (op.kind === 'tech_session_start') this.setData({ startOpen: false, startTarget: null, startError: '' });
+    if (op.kind === 'tech_session_finish') this.setData({ finishOpen: false, finishTarget: null, finishError: '' });
     wx.showToast({ title: '没收到门店系统的回复：请在上方点「原样重提」', icon: 'none' });
   },
 
@@ -585,6 +687,8 @@ Page({
         { date: shiftIsoDate(today, -1), label: '昨天' },
         { date: shiftIsoDate(today, -2), label: '前天' },
       ];
+      this.syncServerClock(home.serverTime);
+      const nowMs = Date.now() + serverOffsetMs;
       this.setData({
         pageState: 'ready',
         errorText: '',
@@ -593,6 +697,7 @@ Page({
         boundAtText: formatDateTimeShort(home.device.active?.boundAt),
         pendingPreview: home.pendingBookingPreview ? mapBooking(home.pendingBookingPreview) : null,
         latestReceipt: home.latestReceipt ? mapBooking(home.latestReceipt) : null,
+        activeSessions: (home.activeSessions || []).map((s) => mapSession(s, nowMs)),
         recentReminders: home.recentReminders.map(mapReminder),
         todaySettledText: yuanText(home.todayStats.settledCommissionCents),
         todayPendingText: yuanText(home.todayStats.pendingCommissionCents),
@@ -694,7 +799,8 @@ Page({
         this.setData({ bookings: res.bookings.map(mapBooking) });
       } else {
         const res = await loadMySessions(this.data.sessionDate || undefined);
-        this.setData({ sessions: res.sessions.map(mapSession) });
+        const nowMs = Date.now() + serverOffsetMs;
+        this.setData({ sessions: res.sessions.map((s) => mapSession(s, nowMs)) });
       }
     } catch (e) {
       if (isApiError(e) && e.status === 401) return toLogin();
@@ -802,6 +908,120 @@ Page({
       await this.dispatchPending(buildDeclineBookingOp(me.staff.id, target, reason, note), { formField: 'declineError' });
     } finally {
       this.setData({ declineSubmitting: false });
+      this.showPending();
+    }
+  },
+
+  // ── 技师手机端到岗核对客人手牌起钟 / 结束服务下钟 ──
+
+  findSessionCard(id: number): SessionCardView | null {
+    return this.data.activeSessions.find((s) => s.id === id) || this.data.sessions.find((s) => s.id === id) || null;
+  },
+
+  onOpenStartSession(e: WechatMiniprogram.TouchEvent) {
+    if (!me) return;
+    const id = Number((e.currentTarget.dataset as { id: number }).id);
+    const target = this.findSessionCard(id);
+    if (!target || target.status !== 'waiting') return;
+    if (loadPending(me.staff.id, 'tech_session_start', target.id)) {
+      wx.showToast({ title: '这张钟单上一笔上钟还没收到结果：请先点顶部的「原样重提」', icon: 'none' });
+      return;
+    }
+    this.setData({
+      startOpen: true,
+      startTarget: target,
+      startTagCode: '',
+      startError: '',
+    });
+  },
+
+  onCloseStartSession() {
+    if (this.data.startSubmitting) return;
+    this.setData({ startOpen: false, startTarget: null, startTagCode: '', startError: '' });
+  },
+
+  onStartTagInput(e: WechatMiniprogram.Input) {
+    this.setData({ startTagCode: e.detail.value, startError: '' });
+  },
+
+  async onSubmitStartSession() {
+    const target = this.data.startTarget;
+    if (!me || !target || this.data.startSubmitting || this.data.resendingKey) return;
+    if (loadPending(me.staff.id, 'tech_session_start', target.id)) {
+      this.setData({ startError: '这张钟单上一笔上钟还没收到结果：请关闭弹层点顶部的「原样重提」' });
+      return;
+    }
+    const tag = this.data.startTagCode.trim();
+    if (!tag) {
+      this.setData({ startError: '请输入客人手牌号核对起钟' });
+      return;
+    }
+    this.setData({ startSubmitting: true, startError: '' });
+    try {
+      await this.dispatchPending(buildStartSessionOp(me.staff.id, target, tag), { formField: 'startError' });
+    } finally {
+      this.setData({ startSubmitting: false });
+      this.showPending();
+    }
+  },
+
+  onOpenFinishSession(e: WechatMiniprogram.TouchEvent) {
+    if (!me) return;
+    const id = Number((e.currentTarget.dataset as { id: number }).id);
+    const target = this.findSessionCard(id);
+    if (!target || target.status !== 'serving') return;
+    if (loadPending(me.staff.id, 'tech_session_finish', target.id)) {
+      wx.showToast({ title: '这张钟单上一笔下钟还没收到结果：请先点顶部的「原样重提」', icon: 'none' });
+      return;
+    }
+    const check = calcEarlyFinish(target, Date.now() + serverOffsetMs);
+    this.setData({
+      finishOpen: true,
+      finishTarget: target,
+      finishRemainingMin: check.remainingMinutes,
+      finishRequiresReason: check.requiresReason,
+      finishReason: '',
+      finishError: '',
+    });
+  },
+
+  onCloseFinishSession() {
+    if (this.data.finishSubmitting) return;
+    this.setData({ finishOpen: false, finishTarget: null, finishReason: '', finishError: '' });
+  },
+
+  onPickFinishChip(e: WechatMiniprogram.TouchEvent) {
+    const reason = String((e.currentTarget.dataset as { reason: string }).reason || '');
+    if (reason) this.setData({ finishReason: reason, finishError: '' });
+  },
+
+  onFinishReasonInput(e: WechatMiniprogram.Input) {
+    this.setData({ finishReason: e.detail.value, finishError: '' });
+  },
+
+  async onSubmitFinishSession() {
+    const target = this.data.finishTarget;
+    if (!me || !target || this.data.finishSubmitting || this.data.resendingKey) return;
+    if (loadPending(me.staff.id, 'tech_session_finish', target.id)) {
+      this.setData({ finishError: '这张钟单上一笔下钟还没收到结果：请关闭弹层点顶部的「原样重提」' });
+      return;
+    }
+    const check = calcEarlyFinish(target, Date.now() + serverOffsetMs);
+    const requiresReason = check.requiresReason || this.data.finishRequiresReason;
+    const reason = this.data.finishReason.trim();
+    if (requiresReason && reason.length < EARLY_FINISH_REASON_MIN) {
+      this.setData({
+        finishRemainingMin: check.remainingMinutes,
+        finishRequiresReason: true,
+        finishError: `距离项目结束还剩约 ${check.remainingMinutes} 分钟（超过 ${EARLY_FINISH_THRESHOLD_MINUTES} 分钟），请填写提前结束原因（至少 ${EARLY_FINISH_REASON_MIN} 个字）`,
+      });
+      return;
+    }
+    this.setData({ finishSubmitting: true, finishError: '' });
+    try {
+      await this.dispatchPending(buildFinishSessionOp(me.staff.id, target, requiresReason ? reason : ''), { formField: 'finishError' });
+    } finally {
+      this.setData({ finishSubmitting: false });
       this.showPending();
     }
   },

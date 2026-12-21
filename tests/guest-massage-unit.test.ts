@@ -1,6 +1,7 @@
 // 对客按摩双 APK（包房按摩 / 休息按摩）共享规则、结果待确认格式与实时唤醒纯单测（无需数据库）
 
 import { describe, expect, it } from 'vitest';
+import { EARLY_FINISH_THRESHOLD_MINUTES, earlyFinishCheckOf } from '../src/shared/clockroom';
 import {
   canHandleGuestMassageOrders,
   canViewGuestMassageOrders,
@@ -203,5 +204,43 @@ describe('对客按摩双 APK 共享规则（GM1–GM6）', () => {
     expect(guestDisplayGroupLabel('足浴包房', 'room')).toBe('足浴包房');
     expect(displayGroupNameFor({ groupName: '中医', name: '十二经络疏通调理' }, 'room', DEFAULT_GUEST_MASSAGE_CONFIG)).toBe('中式理疗');
     expect(groupMatchesMode('中式理疗', 'room', DEFAULT_GUEST_MASSAGE_CONFIG)).toBe(true);
+  });
+
+  it('提前下钟 5 分钟阈值纯函数（earlyFinishCheckOf）：含边界与暂停顺延校验', () => {
+    expect(EARLY_FINISH_THRESHOLD_MINUTES).toBe(5);
+    const startMs = Date.parse('2026-12-21T06:00:00.000Z');
+    const startedAt = new Date(startMs).toISOString();
+    // 60 分钟项目：计划 07:00 结束
+    // 06:54:59 → 剩 5 分 01 秒（> 5 分钟）→ 必填原因
+    expect(earlyFinishCheckOf({ startedAt, minutes: 60 }, startMs + 54 * 60_000 + 59_000)).toMatchObject({
+      remainingMinutes: 6,
+      requiresReason: true,
+    });
+    // 06:55:00 → 剩整 5 分钟（<= 5 分钟）→ 可直接下钟
+    expect(earlyFinishCheckOf({ startedAt, minutes: 60 }, startMs + 55 * 60_000)).toMatchObject({
+      remainingMinutes: 5,
+      requiresReason: false,
+    });
+    // 06:55:01 → 剩 4 分 59 秒 → 可直接下钟
+    expect(earlyFinishCheckOf({ startedAt, minutes: 60 }, startMs + 55 * 60_000 + 1_000)).toMatchObject({
+      remainingMinutes: 5,
+      requiresReason: false,
+    });
+    // 超时后（07:05:00）→ 剩 0 分钟，可直接下钟
+    expect(earlyFinishCheckOf({ startedAt, minutes: 60 }, startMs + 65 * 60_000)).toMatchObject({
+      remainingMs: 0,
+      remainingMinutes: 0,
+      requiresReason: false,
+    });
+    // 累计暂停 10 分钟 → 06:56:00 实际仍剩 14 分钟 → 必填原因
+    expect(earlyFinishCheckOf({ startedAt, minutes: 60, pausedSeconds: 600 }, startMs + 56 * 60_000)).toMatchObject({
+      remainingMinutes: 14,
+      requiresReason: true,
+    });
+    // 正在暂停中（06:50 起暂停到 06:58，共 8 分钟）→ 实际仍剩 10 分钟 → 必填原因
+    expect(earlyFinishCheckOf({ startedAt, minutes: 60, pausedAt: new Date(startMs + 50 * 60_000).toISOString() }, startMs + 58 * 60_000)).toMatchObject({
+      remainingMinutes: 10,
+      requiresReason: true,
+    });
   });
 });

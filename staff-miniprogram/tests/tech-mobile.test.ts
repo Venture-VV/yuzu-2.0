@@ -22,7 +22,10 @@ import {
   buildConfirmBookingOp,
   buildDeclineBookingOp,
   buildDisputeOp,
+  buildFinishSessionOp,
   buildRebindSubmitOp,
+  buildStartSessionOp,
+  calcEarlyFinish,
   formatDispatchCountdown,
   shiftIsoDate,
   summarizeCommissionRules,
@@ -147,6 +150,15 @@ describe('技师手机端纯函数展示辅助', () => {
     expect(formatDispatchCountdown(deadline, baseMs + 300000)).toEqual({ leftSeconds: 0, text: '00:00', expired: true });
     expect(formatDispatchCountdown(deadline, baseMs + 310000)).toEqual({ leftSeconds: 0, text: '00:00', expired: true });
   });
+
+  it('提前下钟 5 分钟阈值与暂停顺延纯函数（与主线 earlyFinishCheckOf 同口径）', () => {
+    const startMs = Date.parse('2026-12-21T06:00:00.000Z');
+    const startedAt = new Date(startMs).toISOString();
+    expect(calcEarlyFinish({ startedAt, minutes: 60 }, startMs + 54 * 60000 + 59000)).toMatchObject({ remainingMinutes: 6, requiresReason: true });
+    expect(calcEarlyFinish({ startedAt, minutes: 60 }, startMs + 55 * 60000)).toMatchObject({ remainingMinutes: 5, requiresReason: false });
+    expect(calcEarlyFinish({ startedAt, minutes: 60 }, startMs + 65 * 60000)).toMatchObject({ remainingMs: 0, remainingMinutes: 0, requiresReason: false });
+    expect(calcEarlyFinish({ startedAt, minutes: 60, pausedSeconds: 600 }, startMs + 56 * 60000)).toMatchObject({ remainingMinutes: 14, requiresReason: true });
+  });
 });
 
 describe('写操作「结果待确认」：提交前持久化与 5xx/断网/跨重启原样重提', () => {
@@ -245,5 +257,37 @@ describe('写操作「结果待确认」：提交前持久化与 5xx/断网/跨�
     fake.reply({ status: 409, data: { error: { code: 'DISPATCH_EXPIRED', message: '派单已超过 5 分钟未接单' } } });
     expect((await sendPending(lateOp)).status).toBe('rejected');
     expect(loadPending(12, 'tech_dispatch_accept', 802)).toBeNull();
+  });
+
+  it('手机端到岗核对手牌上钟与提前下钟：5xx 保留原编号原样重提，手牌不符 409 / 缺少原因 422 明确拒绝清除', async () => {
+    const devKey = ensureDeviceKey();
+    const startOp = buildStartSessionOp(12, { id: 901, sessionNo: 'ZD-901', itemName: '足部疗愈', roomCode: 'L105' }, 'A023', 'k-start-1');
+    fake.reply({ status: 502, data: { error: { code: 'INTERNAL', message: '门店系统暂不可用' } } });
+    expect((await sendPending(startOp)).status).toBe('unknown');
+    const savedStart = loadPending(12, 'tech_session_start', 901);
+    expect(savedStart?.key).toBe('k-start-1');
+    expect(savedStart?.headers?.[HEADER_DEVICE_KEY]).toBe(devKey);
+    expect(savedStart?.body).toMatchObject({ clientKey: 'k-start-1', tagCode: 'A023' });
+
+    // 原样重提成功 → 清除
+    fake.reply({ status: 200, data: { sessionId: 901, status: 'serving' } });
+    expect((await sendPending(savedStart!)).status).toBe('ok');
+    expect(loadPending(12, 'tech_session_start', 901)).toBeNull();
+
+    // 下钟缺少提前原因返回 422 EARLY_FINISH_REASON_REQUIRED → 明确拒绝并清除，允许补充原因后重提
+    const finNoReason = buildFinishSessionOp(12, { id: 901, sessionNo: 'ZD-901', itemName: '足部疗愈', roomCode: 'L105' }, '', 'k-fin-1');
+    fake.reply({ status: 422, data: { error: { code: 'EARLY_FINISH_REASON_REQUIRED', message: '请填写提前结束原因' } } });
+    expect((await sendPending(finNoReason)).status).toBe('rejected');
+    expect(loadPending(12, 'tech_session_finish', 901)).toBeNull();
+
+    // 带提前原因提交遇断网保留，原样重提成功后清除
+    const finWithReason = buildFinishSessionOp(12, { id: 901, sessionNo: 'ZD-901', itemName: '足部疗愈', roomCode: 'L105' }, '客人有急事需离开', 'k-fin-2');
+    fake.reply({ status: 0, fail: true });
+    expect((await sendPending(finWithReason)).status).toBe('unknown');
+    const savedFin = loadPending(12, 'tech_session_finish', 901);
+    expect(savedFin?.body).toMatchObject({ clientKey: 'k-fin-2', reason: '客人有急事需离开' });
+    fake.reply({ status: 200, data: { sessionId: 901, status: 'done', earlyFinish: true, notifiedClockroom: true } });
+    expect((await sendPending(savedFin!)).status).toBe('ok');
+    expect(loadPending(12, 'tech_session_finish', 901)).toBeNull();
   });
 });

@@ -46,6 +46,8 @@ export function arrangeClockBoard(b: ClockroomBoard): ClockroomBoard {
     sessions: [],
     awaiting: undefined,
     shortage: undefined,
+    startOverdueAlerts: undefined,
+    earlyFinishAlerts: undefined,
     pending: [],
     today: { clocks: 0, designated: 0, rotation: 0, call: 0 },
     calls: [],

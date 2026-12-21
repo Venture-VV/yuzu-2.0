@@ -11,10 +11,13 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect } from 'vitest';
 import { test } from './steps';
 import { businessDateOf, minuteOfDay } from '../src/shared/business-date';
+import type { ClockEvent, ClockroomBoard } from '../src/shared/clockroom';
 import type {
   GuestMassageActiveSession,
   GuestMassageAdminView,
   GuestMassageCatalogLivePayload,
+  GuestMassageClockFinishResult,
+  GuestMassageClockStartResult,
   GuestMassageLivePayload,
   GuestMassageOrderView,
   GuestMassageUnlockView,
@@ -616,5 +619,142 @@ test('对客按摩双 APK 全链路：权限卡绑定、同房共绑、解锁下
     const loungeAfter = (await api(ctx.app, termLoungeBed, 'GET', '/api/room-terminal/guest-massage?mode=lounge')).body as GuestMassageView;
     expect(loungeAfter.groups).not.toContain('足浴包房');
     expect(loungeAfter.items.some((i) => i.name === '伊索足浴（房间）')).toBe(false);
+  });
+
+  await step('双 APK 技师上钟/下钟：工号 + 刷手牌/手填牌号核对起钟，距结束 > 5 分钟下钟必填备注并推送钟房提醒与日志', async () => {
+    // 清理 38 号手上遗留的钟单，准备在休息床位 L105 走双 APK 上下钟完整链路
+    const curBoard = (await api(ctx.app, ctx.owner, 'GET', '/api/clockroom')).body as ClockroomBoard;
+    for (const s of curBoard.sessions) {
+      if (s.technicianId === techIdleId && s.status === 'serving') {
+        expect((await api(ctx.app, ctx.owner, 'POST', `/api/clockroom/sessions/${s.id}/finish`)).status).toBe(200);
+      } else if (s.technicianId === techIdleId && s.status === 'waiting') {
+        expect((await api(ctx.app, ctx.owner, 'POST', `/api/clockroom/sessions/${s.id}/void`, { reason: '测试重置' })).status).toBe(200);
+      }
+    }
+
+    // 场景 1：客人进店并在休息床位 L105 派 38 号做 45 分钟足浴（waiting）
+    const g1 = await enterGuest();
+    const d1 = await api(ctx.app, ctx.owner, 'POST', '/api/clockroom/dispatch', {
+      clientKey: randomUUID(),
+      visitId: g1.visitId,
+      itemId: footItemId,
+      quantity: 1,
+      technicianId: techIdleId,
+      callType: 'designated',
+      spaceId: spaceId.L105,
+      expectedTotal: 30000,
+      startNow: false,
+    });
+    expect(d1.status, JSON.stringify(d1.body)).toBe(200);
+    const s1 = (d1.body.sessions as { id: number; visitId: number; status: string }[]).find((x) => x.visitId === g1.visitId && x.status === 'waiting')!;
+    expect(s1).toBeTruthy();
+
+    // 错工号（82 号冒充 38 号）拒起钟
+    const wrongTech = await api(ctx.app, termLoungeBed, 'POST', `/api/room-terminal/guest-massage/sessions/${s1.id}/start`, {
+      techNo: '82',
+      cardUid: g1.uid,
+    });
+    expect(wrongTech.status).toBe(409);
+    expect(wrongTech.body.error.code).toBe('TECHNICIAN_MISMATCH');
+
+    // 错手牌号拒起钟并写入 room_tag_checks 异常
+    const wrongTag = await api(ctx.app, termLoungeBed, 'POST', `/api/room-terminal/guest-massage/sessions/${s1.id}/start`, {
+      techNo: '38',
+      tagCode: 'G999',
+    });
+    expect(wrongTag.status).toBe(409);
+    expect(wrongTag.body.error.code).toBe('TAG_MISMATCH');
+    const [missRow] = await ctx.sql<{ ok: boolean; enteredTag: string }[]>`
+      SELECT ok, entered_tag FROM room_tag_checks WHERE session_id = ${s1.id} ORDER BY id DESC LIMIT 1`;
+    expect(missRow).toEqual({ ok: false, enteredTag: 'G999' });
+
+    // 工号 38 + 刷客人手牌芯片 UID 核对起钟成功
+    const started1 = await api<GuestMassageClockStartResult>(ctx.app, termLoungeBed, 'POST', `/api/room-terminal/guest-massage/sessions/${s1.id}/start`, {
+      techNo: '38',
+      cardUid: g1.uid,
+    });
+    expect(started1.status, JSON.stringify(started1.body)).toBe(200);
+    expect(started1.body).toMatchObject({ sessionId: s1.id, status: 'serving', techNo: '38', byCardSwipe: true });
+
+    // 刚上钟（距离结束约 45 分钟 > 5 分钟）：不填备注被 422 拦截
+    const finNoReason = await api(ctx.app, termLoungeBed, 'POST', `/api/room-terminal/guest-massage/sessions/${s1.id}/finish`, {
+      techNo: '38',
+    });
+    expect(finNoReason.status, JSON.stringify(finNoReason.body)).toBe(422);
+    expect(finNoReason.body.error.code).toBe('EARLY_FINISH_REASON_REQUIRED');
+
+    // 错工号不能替别人下钟
+    const finWrongTech = await api(ctx.app, termLoungeBed, 'POST', `/api/room-terminal/guest-massage/sessions/${s1.id}/finish`, {
+      techNo: '82',
+      reason: '客人有急事离开',
+    });
+    expect(finWrongTech.status).toBe(409);
+    expect(finWrongTech.body.error.code).toBe('TECHNICIAN_MISMATCH');
+
+    // 填备注后提前下钟成功：推送钟房提醒（OA 通知 + 钟房看板 earlyFinishAlerts）并写入钟房日志
+    const finEarly = await api<GuestMassageClockFinishResult>(ctx.app, termLoungeBed, 'POST', `/api/room-terminal/guest-massage/sessions/${s1.id}/finish`, {
+      techNo: '38',
+      reason: '客人有急事需提前离开',
+    });
+    expect(finEarly.status, JSON.stringify(finEarly.body)).toBe(200);
+    expect(finEarly.body).toMatchObject({
+      sessionId: s1.id,
+      status: 'done',
+      earlyFinish: true,
+      earlyReason: '客人有急事需提前离开',
+      notifiedClockroom: true,
+    });
+    expect(finEarly.body.earlyRemainingMinutes).toBeGreaterThan(5);
+
+    // 校验钟房看板实时提醒 + 钟房日志 + OA 站内通知
+    const boardAfterEarly = (await api(ctx.app, ctx.clerk, 'GET', '/api/clockroom')).body as ClockroomBoard;
+    expect(boardAfterEarly.earlyFinishAlerts?.some((a) => a.sessionId === s1.id && a.reason === '客人有急事需提前离开' && a.source === 'guest_massage')).toBe(true);
+    const eventsAfterEarly = (await api(ctx.app, ctx.clerk, 'GET', '/api/clockroom/events')).body as ClockEvent[];
+    expect(eventsAfterEarly.some((e) => e.kind === 'finish' && e.text.includes('提前下钟') && e.text.includes('客人有急事需提前离开'))).toBe(true);
+    const earlyNotices = await ctx.sql<{ title: string; body: string }[]>`
+      SELECT title, body FROM oa_notifications WHERE ref_type = 'session_early_finish' AND ref_id = ${s1.id}`;
+    expect(earlyNotices.length).toBeGreaterThanOrEqual(1);
+    expect(earlyNotices[0]!.body).toContain('客人有急事需提前离开');
+
+    // 场景 2：手动输入客人手牌号起钟 + 距离结束 <= 5 分钟直接下钟（无需备注、不触发提前下钟告警）
+    const g2 = await enterGuest();
+    const d2 = await api(ctx.app, ctx.owner, 'POST', '/api/clockroom/dispatch', {
+      clientKey: randomUUID(),
+      visitId: g2.visitId,
+      itemId: footItemId,
+      quantity: 1,
+      technicianId: techIdleId,
+      callType: 'designated',
+      spaceId: spaceId.L105,
+      expectedTotal: 30000,
+      startNow: false,
+    });
+    expect(d2.status, JSON.stringify(d2.body)).toBe(200);
+    const s2 = (d2.body.sessions as { id: number; visitId: number; status: string }[]).find((x) => x.visitId === g2.visitId && x.status === 'waiting')!;
+
+    const started2 = await api<GuestMassageClockStartResult>(ctx.app, termLoungeBed, 'POST', `/api/room-terminal/guest-massage/sessions/${s2.id}/start`, {
+      techNo: '38',
+      tagCode: g2.tagCode,
+    });
+    expect(started2.status, JSON.stringify(started2.body)).toBe(200);
+    expect(started2.body).toMatchObject({ sessionId: s2.id, status: 'serving', byCardSwipe: false });
+
+    // 把上钟起点前移至 41 分钟前（45 分钟项目仅剩 4 分钟 <= 5 分钟）
+    await ctx.sql`UPDATE technician_sessions SET started_at = now() - interval '41 minutes' WHERE id = ${s2.id}`;
+
+    const finNormal = await api<GuestMassageClockFinishResult>(ctx.app, termLoungeBed, 'POST', `/api/room-terminal/guest-massage/sessions/${s2.id}/finish`, {
+      techNo: '38',
+    });
+    expect(finNormal.status, JSON.stringify(finNormal.body)).toBe(200);
+    expect(finNormal.body).toMatchObject({
+      sessionId: s2.id,
+      status: 'done',
+      earlyFinish: false,
+      earlyReason: null,
+      notifiedClockroom: false,
+    });
+    const normalNotices = await ctx.sql<{ id: number }[]>`
+      SELECT id FROM oa_notifications WHERE ref_type = 'session_early_finish' AND ref_id = ${s2.id}`;
+    expect(normalNotices).toHaveLength(0);
   });
 });

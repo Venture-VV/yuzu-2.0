@@ -26,6 +26,12 @@ export const DECLINE_REASON_CHIPS = ['身体不适，暂不能上钟', '与现�
 
 export const REBIND_REASON_CHIPS = ['更换新手机', '原手机损坏无法使用', '原手机遗失', '重装微信或清除缓存', '其他原因'] as const;
 
+/** 提前下钟阈值与原因规则（照抄主线 src/shared/clockroom.ts，小程序只能 import type 主线 src/shared） */
+export const EARLY_FINISH_THRESHOLD_MINUTES = 5;
+export const EARLY_FINISH_REASON_MIN = 2;
+export const EARLY_FINISH_REASON_MAX = 200;
+export const EARLY_FINISH_REASON_CHIPS = ['客人要求提前结束', '客人有急事需离开', '客人身体不适', '改换其他项目或技师'] as const;
+
 export const TECH_STATE_LABELS: Record<string, string> = {
   off: '未上牌',
   idle: '空闲待派',
@@ -160,6 +166,33 @@ export function summarizeCommissionRules(rules: CommissionRules): string[] {
   return lines;
 }
 
+/** 计算服务中钟单距离计划结束的剩余时间与是否需要填写提前结束原因（> 5 分钟必填；含暂停顺延，与主线 earlyFinishCheckOf 同口径） */
+export function calcEarlyFinish(
+  s: { startedAt?: string | null; minutes: number; pausedSeconds?: number; pausedAt?: string | null; plannedEnd?: string | null },
+  nowMs = Date.now(),
+): { remainingMs: number; remainingMinutes: number; requiresReason: boolean } {
+  let endMs: number | null = null;
+  if (s.startedAt) {
+    const startMs = Date.parse(s.startedAt);
+    if (isFinite(startMs)) {
+      const pausedSavedMs = (s.pausedSeconds ?? 0) * 1000;
+      const activePauseMs = s.pausedAt ? Math.max(0, nowMs - Date.parse(s.pausedAt)) : 0;
+      endMs = startMs + s.minutes * 60000 + pausedSavedMs + (isFinite(activePauseMs) ? activePauseMs : 0);
+    }
+  } else if (s.plannedEnd) {
+    const parsed = Date.parse(s.plannedEnd);
+    if (isFinite(parsed)) endMs = parsed;
+  }
+  if (endMs === null) return { remainingMs: 0, remainingMinutes: 0, requiresReason: false };
+  const remainingMs = Math.max(0, endMs - nowMs);
+  const remainingMinutes = Math.ceil(remainingMs / 60000);
+  return {
+    remainingMs,
+    remainingMinutes,
+    requiresReason: remainingMs > EARLY_FINISH_THRESHOLD_MINUTES * 60000,
+  };
+}
+
 /** 计算开房派单 5 分钟接钟剩余倒计时（MM:SS） */
 export function formatDispatchCountdown(deadlineIso: string, nowMs = Date.now()): { leftSeconds: number; text: string; expired: boolean } {
   const targetMs = Date.parse(deadlineIso);
@@ -278,6 +311,47 @@ export function buildAcceptDispatchOp(
     headers: deviceHeaders(),
     at: Date.now(),
     label: `立即接钟 ${room}${dispatch.itemName}（${dispatch.sessionNo}）`,
+  };
+}
+
+export function buildStartSessionOp(
+  staffId: number,
+  session: { id: number; sessionNo: string; itemName: string; roomCode: string | null },
+  tagCode: string,
+  clientKey = uuid(),
+): PendingOp {
+  const room = session.roomCode ? `${session.roomCode} · ` : '';
+  return {
+    staffId,
+    kind: 'tech_session_start',
+    ref: session.id,
+    key: clientKey,
+    path: `/tech-mobile/sessions/${session.id}/start`,
+    body: { clientKey, tagCode: tagCode.trim() },
+    headers: deviceHeaders(),
+    at: Date.now(),
+    label: `到岗上钟 ${room}${session.itemName}（${session.sessionNo}）`,
+  };
+}
+
+export function buildFinishSessionOp(
+  staffId: number,
+  session: { id: number; sessionNo: string; itemName: string; roomCode: string | null },
+  reason: string,
+  clientKey = uuid(),
+): PendingOp {
+  const room = session.roomCode ? `${session.roomCode} · ` : '';
+  const trimmed = reason.trim();
+  return {
+    staffId,
+    kind: 'tech_session_finish',
+    ref: session.id,
+    key: clientKey,
+    path: `/tech-mobile/sessions/${session.id}/finish`,
+    body: trimmed ? { clientKey, reason: trimmed } : { clientKey },
+    headers: deviceHeaders(),
+    at: Date.now(),
+    label: `结束下钟 ${room}${session.itemName}（${session.sessionNo}）`,
   };
 }
 

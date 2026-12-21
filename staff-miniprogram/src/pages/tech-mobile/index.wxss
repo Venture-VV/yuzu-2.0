@@ -358,6 +358,23 @@
   color: var(--ink);
   box-sizing: border-box;
 }
+.text-input {
+  width: 100%;
+  height: 88rpx;
+  padding: 0 24rpx;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background-color: var(--bg);
+  font-size: var(--fs-body-l);
+  color: var(--ink);
+  box-sizing: border-box;
+}
+.sheet-notice {
+  margin-top: 20rpx;
+}
+.active-session-card {
+  border-color: var(--line-strong);
+}
 .sheet-actions {
   margin-top: 32rpx;
 }

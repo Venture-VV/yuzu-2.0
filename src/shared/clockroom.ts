@@ -271,6 +271,50 @@ export interface ClockStartOverdueAlert {
   overdueAt: string;
 }
 
+/** 提前下钟（距离计划结束时间严格超过 5 分钟）规则与原因约束（双 APK 与技师手机端共用口径） */
+export const EARLY_FINISH_THRESHOLD_MINUTES = 5;
+export const EARLY_FINISH_REASON_MIN = 2;
+export const EARLY_FINISH_REASON_MAX = 200;
+export const EARLY_FINISH_REASONS = ['客人要求提前结束', '客人有急事需离开', '客人身体不适', '改换其他项目或技师'] as const;
+
+export type EarlyFinishSource = 'guest_massage' | 'mobile' | 'terminal' | 'clockroom';
+
+export const EARLY_FINISH_SOURCE_LABELS: Record<EarlyFinishSource, string> = {
+  guest_massage: '对客按摩终端',
+  mobile: '技师手机端',
+  terminal: '包房终端',
+  clockroom: '钟房',
+};
+
+export interface EarlyFinishCheck {
+  plannedEndMs: number | null;
+  /** 距离计划下钟还剩多少毫秒（<= 0 表示已到点或已超时） */
+  remainingMs: number;
+  /** 向上取整后的剩余分钟数（展示「剩余约 X 分钟」） */
+  remainingMinutes: number;
+  /** 距离项目结束时间严格超过 5 分钟：须填写原因/备注并推送钟房提醒、写入日志 */
+  requiresReason: boolean;
+}
+
+/** 技师提前下钟提醒（钟房页右上角弹窗与 OA 通知共用数据结构） */
+export interface ClockEarlyFinishAlert {
+  eventId: number;
+  sessionId: number;
+  sessionNo: string;
+  technicianId: number;
+  techNo: string;
+  techName: string;
+  itemName: string;
+  tagCode: string;
+  roomLabel: string | null;
+  remainingMinutes: number;
+  actualMinutes: number;
+  plannedMinutes: number;
+  reason: string;
+  source: EarlyFinishSource;
+  finishedAt: string;
+}
+
 /** 从钟房看板活跃钟单中提取「接单满 10 分钟仍未起钟」告警，同时给出按技师索引（用于技师牌标红） */
 export function startOverdueAlertsOf(
   sessions: readonly {
@@ -458,6 +502,24 @@ export function plannedEndIso(s: { startedAt: string | Date | null; minutes: num
   return ms === null ? null : new Date(ms).toISOString();
 }
 
+/**
+ * 核对当前时刻下钟是否属于「距离项目结束超过 5 分钟的提前下钟」（含暂停顺延）：
+ *   · 剩余 <= 5 分钟（含已到点/超时）：可直接下钟，不强制填写原因；
+ *   · 剩余 > 5 分钟：须填写原因/备注，推送钟房提醒并写入日志。
+ */
+export function earlyFinishCheckOf(s: { startedAt: string | Date | null; minutes: number; pausedSeconds?: number | null; pausedAt?: string | Date | null }, nowMs: number): EarlyFinishCheck {
+  const endMs = plannedEndMs(s, nowMs);
+  if (endMs === null) return { plannedEndMs: null, remainingMs: 0, remainingMinutes: 0, requiresReason: false };
+  const remainingMs = Math.max(0, endMs - nowMs);
+  const remainingMinutes = Math.ceil(remainingMs / 60_000);
+  return {
+    plannedEndMs: endMs,
+    remainingMs,
+    remainingMinutes,
+    requiresReason: remainingMs > EARLY_FINISH_THRESHOLD_MINUTES * 60_000,
+  };
+}
+
 /** 准备中的一句：「准备中 · 还剩 6 分钟」/「准备超时 3 分钟」；不是准备期的（或已上钟）为 null */
 export function prepText(s: Pick<BoardSession, 'status' | 'prepUntil'>, now: number): string | null {
   if (s.status !== 'waiting' || !s.prepUntil) return null;
@@ -502,6 +564,8 @@ export interface ClockroomBoard {
   announcer: AnnouncerClaim | null;
   /** 接单 10 分钟未在对应终端起钟的告警列表（钟房页右上角弹窗提醒） */
   startOverdueAlerts?: ClockStartOverdueAlert[];
+  /** 今日技师提前下钟（距离结束 > 5 分钟）告警列表（钟房页右上角弹窗提醒） */
+  earlyFinishAlerts?: ClockEarlyFinishAlert[];
   /** 房态先开房候排的客人（技师板块第 1 批） */
   awaiting?: AwaitingOrder[];
   /** 各工种缺技师（技师板块第 1 批，JF2）：只列有单在等的工种 */
