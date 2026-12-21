@@ -11,7 +11,7 @@ import type { DiningOutlet } from './dining';
 import { DISH_SHEET_ROOMS } from './dish-sheet';
 import { isRoomOrderOutlet } from './room-orders';
 
-/** 按店的设置项（有这一行 = 这家店已按表点单） */
+/** 按店的设置项：只存和默认不一样的菜；没有这一行 = 每道菜都照默认 */
 export const DISH_LOCATIONS_KEY = 'dish_locations';
 
 export interface DishLocation {
@@ -39,11 +39,11 @@ export function zoneAllowed(loc: DishLocation | undefined, zone: { id: number; n
 /** 房态点单（「其他包房」一列）能不能点 */
 export const roomsAllowed = (loc: DishLocation | undefined, outlet: DiningOutlet): boolean => loc?.rooms ?? isRoomOrderOutlet(outlet);
 
-/** 读存着的设置：认不出的条目跳过（当没写）；不是对象的当没换算 */
-export function parseDishLocations(value: unknown): Map<number, DishLocation> | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const dishes = (value as { dishes?: unknown }).dishes;
+/** 读存着的设置：认不出的条目跳过（当没写）；不是对象的当没存过（每道菜都照默认） */
+export function parseDishLocations(value: unknown): Map<number, DishLocation> {
   const out = new Map<number, DishLocation>();
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return out;
+  const dishes = (value as { dishes?: unknown }).dishes;
   if (!dishes || typeof dishes !== 'object' || Array.isArray(dishes)) return out;
   for (const [k, v] of Object.entries(dishes as Record<string, unknown>)) {
     if (!/^[1-9][0-9]*$/.test(k) || !v || typeof v !== 'object' || Array.isArray(v)) continue;

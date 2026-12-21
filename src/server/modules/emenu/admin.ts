@@ -331,7 +331,7 @@ export async function diningTabletAdmin(db: Db): Promise<DiningTabletAdmin> {
 // ───────────────────────── 分类与各页 ─────────────────────────
 
 // 电子菜单第 E4 批：分类不再有自己的供应时段（在哪几段供应、另外限定时间）——菜能不能点看 SKU 表的出餐时间。
-// 旧页面、旧脚本带来的 periods、window 不认（丢掉），存的时候清空
+// 旧页面、旧脚本带来的 periods、window 不认（丢掉）；分类表上原来的那三列迁移 1041 删掉了
 const CategoryFields = z.object({
   name: z.string('请填写分类名称').trim().min(1, '请填写分类名称').max(16, '分类名称最多 16 个字'),
   nameEn: z.string().trim().max(32, '英文名最多 32 个字').default(''),
@@ -383,7 +383,7 @@ export async function updateEmenuCategory(deps: Deps, id: number, raw: unknown, 
       await setTxTimeouts(tx);
       const cur = await lockCategory(tx, id, c.version);
       await tx`
-        UPDATE emenu_categories SET name = ${c.name}, name_en = ${c.nameEn}, periods = '{}', start_minute = NULL, end_minute = NULL,
+        UPDATE emenu_categories SET name = ${c.name}, name_en = ${c.nameEn},
                sort_order = ${c.sortOrder}, active = ${c.active}, version = version + 1, updated_by = ${ctx.actor.id}, updated_at = now()
         WHERE id = ${id}`;
       await writeAudit(tx, {

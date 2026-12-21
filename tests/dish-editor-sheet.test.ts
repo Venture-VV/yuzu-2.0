@@ -1,7 +1,7 @@
 // 菜品 SKU 表第 3 批 3b（docs/DISH_SKU_MATRIX.md 第 3 节「表里这几列在编辑框里是同样的几格」）：菜品管理的编辑框照表的几列写。
 //   · 分类：出品口跟着档口1 所属的那一处；档口1 没换的照这道菜原来的出品口（SM13）；名单里没有的新分类加进这一处的名单；果吧不分类；
 //   · 价目分类编辑框不显示：新菜按出品口给（餐饮 / 水吧 / 果吧）；
-//   · 出餐位置：写进每道菜自己的出餐位置（与上传菜品表同一份）；还没换算的门店先换算，别的菜按原来的规则写成明写的、导出的表不变；
+//   · 出餐位置：写进每道菜自己的出餐位置（与上传菜品表同一份）；只存和默认不一样的，别的菜导出的表不变；
 //     停用的位置上原来能点的照原样留着；一个都不勾的拒绝；
 //   · 菜品表（看板）带出每道菜那一行的出餐时间、出餐位置，档口带属于哪一处，分区带是不是自助。
 // 全部是合成数据。
@@ -158,13 +158,13 @@ test('编辑框的分类：出品口跟着档口1', async ({ step }) => {
 });
 
 test('编辑框的出餐位置', async ({ step }) => {
-  await step('第一次保存出餐位置：门店先换算，别的菜导出的表不变；这道菜照勾的写，改了什么记清', async () => {
-    expect(await loadDishLocations(ctx.sql)).toBeNull();
+  await step('第一次保存出餐位置：别的菜照默认、导出的表不变；这道菜照勾的写，改了什么记清', async () => {
+    expect((await loadDishLocations(ctx.sql)).size).toBe(0);
     const before = await exportedRows();
     const tea = await dishOf('柠檬茶');
     const r = await edit(tea, { locations: { zones: [await zoneId('2楼零点')], rooms: false } });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
-    expect(await loadDishLocations(ctx.sql)).not.toBeNull();
+    expect((await loadDishLocations(ctx.sql)).get(tea.id)).toEqual({ zones: [await zoneId('2楼零点')], rooms: false });
     const after = await exportedRows();
     for (const [name, row] of before) if (name !== '柠檬茶') expect(after.get(name), name).toEqual(row);
     const teaRow = after.get('柠檬茶')!;

@@ -1,6 +1,6 @@
 // 回测整改 P07（回测 3-1，docs/YUZU_REQ_V820.md 第 8 节）：房态中心「在用」的房间直接点水吧、果吧——
 // 下单挂到房里客人的手牌账单、出出品单（送到「房 H601」、口味备注与整单备注进出品单）、卡片上的单数与金额、原样重提不重复挂账、
-// 只能点这个出品口、配置限定分类、逐行按出品口核对权限、空房不能点、合计对不上整单拒绝、撤单（作废明细）留痕、点单记录。全部是合成数据。
+// 只能点这个出品口、菜品表「其他包房」没勾的不能点、逐行按出品口核对权限、空房不能点、合计对不上整单拒绝、撤单（作废明细）留痕、点单记录。全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect } from 'vitest';
@@ -8,7 +8,7 @@ import { test } from './steps';
 import type { RoomCenterBoard } from '../src/shared/room-center';
 import type { SpaceLedger } from '../src/shared/spaces';
 import type { DiningMenu } from '../src/shared/dining';
-import { roomOrderCategoryOf, type RoomOrderHistory, type RoomOrderResult } from '../src/shared/room-orders';
+import type { RoomOrderHistory, RoomOrderResult } from '../src/shared/room-orders';
 import { findGuestByRoom } from '../src/server/modules/dining-order-v8115';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, mapItems, PASSWORD, setup, type TestContext } from './helpers';
@@ -172,23 +172,25 @@ describe('房态点单（P07）', () => {
       expect(n!.n).toBe(0);
       expect((await api(ctx.app, km, 'POST', '/api/room-center/rooms/x1/orders', {})).status).toBe(404);
     });
-    await step('以前按出品口限定的分类（没换算过的库）：限定以后别的分类拒绝；改回全部。后台那一页第 3 批删掉了', async () => {
-      // 菜品 SKU 表第 3 批：「房态点单能点的分类」的后台与读接口删掉了（能在房间点什么看菜品表的「其他包房」那一列，SM4、SM27）；
-      // 没换算过的库还按以前设过的核对，所以直接写进 room_order_outlets，等同于以前在后台设过
+    await step('「其他包房」没勾的菜：房态点单的菜单里没有、点了整单拒绝；勾回来能点。「房态点单能点的分类」第 3 批删掉了', async () => {
+      // 菜品 SKU 表第 3 批：能在房间点什么只看菜品表的「其他包房」那一列（SM4、SM27），以前按出品口限定分类的后台与读接口删掉了
       for (const path of ['/api/admin/room-order-config', '/api/room-center/order-config']) expect((await api(ctx.app, ctx.owner, 'GET', path)).status).toBe(404);
       expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/room-order-config', { outlets: { water: { categories: null }, fruit: { categories: ['水果'] } } })).status).toBe(404);
-      await ctx.sql`INSERT INTO room_order_outlets (outlet, categories, updated_by) VALUES ('fruit', ${['水果']}, ${ctx.ownerId})`;
-      // 房态点单的菜单只给能点的分类：果吧只剩「水果」，水吧照旧全部
+      // 西瓜汁「其他包房」不勾（直接写进出餐位置，等同于在菜品管理里取消勾选）
+      const setRooms = (value: Record<string, unknown>) =>
+        ctx.sql`INSERT INTO settings (key, value) VALUES ('dish_locations', ${ctx.sql.json(value as never)}) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+      await setRooms({ v: 1, dishes: { [String(item['西瓜汁'])]: { rooms: false } } });
       const menu = (await api(ctx.app, km, 'GET', '/api/room-center/order-menu')).body as DiningMenu;
-      expect([...new Set(menu.dishes.filter((d) => d.outlet === 'fruit').map(roomOrderCategoryOf))]).toEqual(['水果']);
+      expect(menu.dishes.filter((d) => d.outlet === 'fruit').map((d) => d.name)).toEqual(['果盘']);
       expect(menu.dishes.some((d) => d.outlet === 'water')).toBe(true);
       expect(menu.dishes.some((d) => d.outlet !== 'water' && d.outlet !== 'fruit')).toBe(false);
       await checkIn('H603');
       const blocked = await place('H603', 'fruit', [{ name: '西瓜汁' }]);
       expect(blocked.status).toBe(403);
       expect(blocked.body.error.code).toBe('ROOM_ORDER_CATEGORY');
+      expect(blocked.body.error.message).toBe('「西瓜汁」在房间里不能点（菜品表里「其他包房」没勾），请删掉或到点单页点');
       expect((await place('H603', 'fruit', [{ name: '果盘' }])).status).toBe(200);
-      await ctx.sql`UPDATE room_order_outlets SET categories = NULL WHERE outlet = 'fruit'`;
+      await setRooms({ v: 1, dishes: {} });
       expect((await place('H603', 'fruit', [{ name: '西瓜汁' }])).status).toBe(200);
     });
     await step('撤单：康美部按行作废（要原因、留审计），记录里写谁退的；卡片上的单数与金额跟着变，退光的那一单不算', async () => {

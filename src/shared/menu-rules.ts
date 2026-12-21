@@ -1,29 +1,11 @@
-// 菜单配置第 3a 批（店主 2026-12-10 MC8、MC11、MC12，docs/MENU_CONFIG.md 第 3.5、3.8 节）：点单规则。
-//   · 点单分类（餐厅 · 餐饮、水吧 · 糖水、果吧……）在每个分区能不能点：收费分区「能 / 不能」，自助分区「免费 / 收钱，记手牌 / 不能点」；
-//     没设过的按默认，和升级前一样——收费分区都能点，自助分区餐厅的菜免费、水吧果吧不能点（升级前自助桌只点餐厅的菜）；
-//     关掉一个分区的自助开关（MC12）：「免费、收钱」按「能」，「不能点」按「不能」；
-//   · 按餐段卖（MC8）：每道菜勾「全天」或勾卖的几个餐段（早、午、晚、夜宵，时间读餐饮规则的餐段），两个餐段中间的空档不卖；
+// 菜单配置第 3a 批（店主 2026-12-10 MC8，docs/MENU_CONFIG.md 第 3.5 节）：按餐段卖。
+//   · 每道菜勾「全天」或勾卖的几个餐段（早、午、晚、夜宵，时间读餐饮规则的餐段），两个餐段中间的空档不卖；
 //     没勾过的照旧看原来的「售卖时段」（自定钟点，没设的全天）。
+//   · 原来这里还有「点单分类在各分区能不能点」（MC11、MC12），菜品 SKU 表第 2 批起换成每道菜自己的出餐位置（@shared/dish-locations），
+//     迁移 1041 删掉了。
 
-import type { DiningSlot } from './dining';
 import { MEAL_PERIOD_KEYS, MEAL_PERIOD_LABELS, type MealPeriod } from './dining-meals';
 import { inWindow, minutesOf, onSaleAt, windowText, windowsText, type DishWindow } from './dining-v8139';
-
-export const CATEGORY_ACCESS = ['on', 'charge', 'off'] as const;
-/** on = 能（自助分区里是免费）；charge = 收钱，记手牌（只在自助分区有意义，第 3b 批起能选）；off = 不能点 */
-export type CategoryAccess = (typeof CATEGORY_ACCESS)[number];
-export const isCategoryAccess = (v: unknown): v is CategoryAccess => typeof v === 'string' && (CATEGORY_ACCESS as readonly string[]).includes(v);
-
-/** 没设过的一格按默认（和升级前一样）：收费分区都能点；自助分区餐厅的菜免费、水吧果吧不能点 */
-export const defaultAccess = (slot: Pick<DiningSlot, 'outlet'>, buffet: boolean): CategoryAccess => (buffet && slot.outlet !== 'restaurant' ? 'off' : 'on');
-
-/** 一格实际怎么算：设过的照设的，没设过的按默认；收费分区里「收钱」按「能」（MC12） */
-export function effectiveAccess(stored: CategoryAccess | undefined, slot: Pick<DiningSlot, 'outlet'>, buffet: boolean): CategoryAccess {
-  const a = stored ?? defaultAccess(slot, buffet);
-  return !buffet && a === 'charge' ? 'on' : a;
-}
-
-export const accessLabel = (a: CategoryAccess, buffet: boolean): string => (buffet ? { on: '免费', charge: '收钱，记手牌', off: '不能点' }[a] : a === 'off' ? '不能' : '能');
 
 // ───────────── 按餐段卖（MC8） ─────────────
 

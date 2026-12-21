@@ -9,7 +9,6 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import type { DiningZonesAdmin } from '../src/shared/dining';
 import type { DishesBoard } from '../src/shared/dishes';
 import type { EmenuAdmin, EmenuMenu } from '../src/shared/emenu';
-import { convertDishLocationsAtStartup } from '../src/server/modules/dish-sheet';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
@@ -67,14 +66,6 @@ beforeAll(async () => {
   const pork = (await api<DishesBoard>(ctx.app, ctx.owner, 'GET', '/api/dining/dishes')).body.dishes.find((d) => d.name === '红烧肉')!;
   const fields = { name: pork.name, category: pork.category, slot: 'restaurant:餐饮', stationId: pork.stationId, imageId: null, methods: [], addons: [], combo: [] };
   expect((await api(ctx.app, ctx.owner, 'PUT', `/api/dining/dishes/${pork.id}`, { clientKey: randomUUID(), rev: pork.rev, ...fields, zoneIds: [await zoneId('大厅')] })).status).toBe(200);
-  // 已换算的门店（SM28「更新版本就换」）：每道菜勾的出餐位置
-  const errors: unknown[] = [];
-  await convertDishLocationsAtStartup(
-    ctx.sql,
-    () => {},
-    (_m, e) => errors.push(e),
-  );
-  expect(errors).toEqual([]);
   expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/emenu/rules', { rev: (await admin()).rulesRev, enabled: true })).status).toBe(200);
   for (const name of ['白粥', '小炒肉', '红烧肉']) {
     const r = await api<EmenuAdmin>(ctx.app, ctx.owner, 'POST', '/api/admin/emenu/dishes', { name, specs: [{ itemId: item[name] }] });

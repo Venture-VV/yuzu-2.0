@@ -45,14 +45,14 @@ const tickets = async (orderNo: string) =>
     .map((t) => `${t.kind}/${t.route}/${nameOfStation(t.stationId)}${t.changeKind ? `/${t.changeKind}` : ''}`)
     .sort();
 const sum = (lines: { itemId: number; quantity: number }[]) => lines.reduce((s, l) => s + PRICE[Object.keys(item).find((k) => item[k] === l.itemId)!]! * l.quantity, 0);
-/** 手牌客人下一单，返回单号与来访 */
+/** 手牌客人下一单，返回单号与来访；菜品 SKU 表第 2 批（SM17）起只刷手牌的餐厅的菜要选桌，这里送到客房（记在手牌上，与以前一样） */
 const order = async (lines: { itemId: number; quantity: number; note?: string }[]) => {
   tagNo += 1;
   const code = `P${String(tagNo).padStart(3, '0')}`;
   const v = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: code, zone: 'male' }] });
   expect(v.status, JSON.stringify(v.body)).toBe(201);
   const visitId = v.body.visits[0].id as number;
-  const r = await api(ctx.app, ctx.clerk, 'POST', '/api/dining/orders', { clientKey: randomUUID(), visitId, lines, expectedTotal: sum(lines) });
+  const r = await api(ctx.app, ctx.clerk, 'POST', '/api/dining/orders', { clientKey: randomUUID(), visitId, lines, expectedTotal: sum(lines), deliverRoom: 'W301' });
   expect(r.status, JSON.stringify(r.body)).toBe(200);
   const [k] = await ctx.sql<{ orderNo: string }[]>`SELECT order_no FROM kitchen_items WHERE visit_id = ${visitId} ORDER BY id DESC LIMIT 1`;
   return { orderNo: k!.orderNo, visitId };

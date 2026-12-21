@@ -67,8 +67,9 @@ const enter = async () => {
   expect(r.status, JSON.stringify(r.body)).toBe(201);
   return { id: r.body.visits[0].id as number, code };
 };
+// 菜品 SKU 表第 2 批（SM17）起只刷手牌的餐厅的菜要选桌：这里的手牌单都送到客房（记在手牌上，与以前一样）
 const orderTag = (visitId: number, lines: { itemId: number; quantity: number; note?: string }[], expectedTotal: number, key: string = randomUUID()) =>
-  api(ctx.app, ctx.clerk, 'POST', '/api/dining/orders', { clientKey: key, visitId, lines, expectedTotal });
+  api(ctx.app, ctx.clerk, 'POST', '/api/dining/orders', { clientKey: key, visitId, lines, expectedTotal, deliverRoom: 'W301' });
 const kitchen = async () => (await api(ctx.app, ctx.owner, 'GET', '/api/kitchen')).body.items as KitchenItem[];
 const base = (name: string, at: string, slot: string, price = 3800) => ({ name, category: '餐饮', slot, stationId: station[at], prices: { standard: price } });
 const audits = (action: string) => ctx.sql<{ summary: string; staffId: number }[]>`SELECT detail->>'summary' AS summary, staff_id FROM audit_logs WHERE action = ${action} ORDER BY id`;

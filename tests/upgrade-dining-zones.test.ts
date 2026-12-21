@@ -9,8 +9,9 @@ import { migrate } from '../src/server/migrate';
 import { schemaWhere, TEST_DB } from './helpers';
 
 const MINE = '924_dining_zones.sql';
-// 建在分区表上的后续迁移（第 3a 批，外键指向 dining_zones）：不能先于 924 执行，旧库里也不放，升级时跟在 924 后面一起补
-const AFTER_MINE = ['925_menu_category_rules.sql', '926_menu_category_rules_validate.sql'];
+// 建在分区表上的后续迁移（第 3a 批，外键指向 dining_zones）：不能先于 924 执行，旧库里也不放，升级时跟在 924 后面一起补；
+// 1041 删 925 建的表（SM45），同样不能先于 925
+const AFTER_MINE = ['925_menu_category_rules.sql', '926_menu_category_rules_validate.sql', '1041_dish_old_settings_drop.sql'];
 const oldSchema = (f: string) => f !== MINE && !AFTER_MINE.includes(f);
 let sql: Sql;
 

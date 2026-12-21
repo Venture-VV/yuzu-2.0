@@ -140,8 +140,6 @@ export interface PostOptions {
   outlets?: boolean;
   /** 手动金额（没选档口的）记在哪个部门（8.2.8：餐厅入口的餐费记在餐饮）；不带的照旧记在洗浴 */
   customSource?: 'dining';
-  /** 点单页下单（8.2.8）：登记了此刻这一餐的客人，餐厅出品口的菜自动折成 0（餐台自助） */
-  buffet?: boolean;
   /**
    * 收银台挂账接口（frontdesk/routes.ts）：认请求里的 `noKitchen`（8.2.33）、`techNone`（1206-01）。
    * 别的入口（点单页、房态、钟房、渠道……）共用这份请求格式，带了一律拒绝，
@@ -572,19 +570,6 @@ export async function postChargesTx(tx: Tx, deps: Deps, visitId: number, input: 
       // 规则里认出来的畅玩券必须就是这一项（价目表里有两个「畅玩」项目时只认那一个）
       if (passes.length && cfg.passItem?.id === passId) await zero(passes, MANUAL_PASS_REASON);
     }
-  }
-  // 餐台自助（8.2.8）：登记了此刻这一餐的客人，餐厅出品口的菜自动折成 0
-  if (options.buffet) {
-    const { applyBuffetZero } = await import('../dining-meals');
-    await applyBuffetZero(tx, deps, {
-      visitId: visit.id,
-      billId: visit.billId,
-      at,
-      date,
-      opKey: key,
-      staffId: ctx.actor.id,
-      lines: lines.flatMap((l) => (l.itemId !== null && l.source === 'dining' ? [{ lineId: lineIds.get(l)!, itemId: l.itemId, amount: l.amount }] : [])),
-    });
   }
   await saveKey(tx, key, meta.opType ?? 'bill_post', requestHash, visit.id, ctx.actor.id);
   await writeAudit(tx, {

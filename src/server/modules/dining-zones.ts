@@ -19,8 +19,7 @@ import { conflict, notFound, unprocessable } from '../lib/errors';
 import { idParam, parse } from '../lib/validate';
 import { currentStoreId } from '../lib/store-context';
 import { loadDiningRules } from './dining';
-import { dishesLimitedToZone } from './dish-zones';
-import { dropZoneFromLocations, sheetRulesOn } from './dish-locations';
+import { dropZoneFromLocations } from './dish-locations';
 
 /** 同一家店的分区保存（加、改、删、排序、保存桌台时补进列表）串行 */
 export const lockZones = (tx: Tx) => tx`SELECT pg_advisory_xact_lock(hashtext('dining_zones'), ${currentStoreId()}::int)`;
@@ -171,7 +170,7 @@ async function updateZone(deps: Deps, id: number, raw: unknown, ctx: OpContext) 
   });
 }
 
-/** 删掉一个分区：区里还有桌（停用的桌也算）、有菜限定在这里能点的不能删；配过的区域打印机一起去掉（传菜方案版本加 1） */
+/** 删掉一个分区：区里还有桌（停用的桌也算）的不能删；菜写了的这个出餐位置、配过的区域打印机一起去掉（传菜方案版本加 1） */
 async function deleteZone(deps: Deps, id: number, ctx: OpContext) {
   await deps.sql.begin(async (tx) => {
     await lockZones(tx);
@@ -181,24 +180,14 @@ async function deleteZone(deps: Deps, id: number, ctx: OpContext) {
     // 删掉的桌（迁移 680）不算：后台看不到它们，挡着删分区说不清
     const [n] = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM dining_tables WHERE store_id = ${store} AND area = ${cur.name} AND deleted_at IS NULL`;
     if (n!.n > 0) throw conflict('ZONE_HAS_TABLES', `分区「${cur.name}」里还有 ${n!.n} 张桌台（停用的也算），先把桌台挪到别的分区再删；不想用可以停用`);
-    // 2026-12-11：有菜限定在这个分区能点的不能删（删了那几道菜就哪都能点了），先在菜品管理里改。
-    // 菜品 SKU 表第 2 批（SM28）：按表点单的门店菜自己写了出餐位置，删掉这个位置只是少一处能点，不会变成哪都能点：照删、顺手去掉
-    const converted = await sheetRulesOn(tx);
-    const dishes = converted ? [] : await dishesLimitedToZone(tx, id);
-    if (dishes.length) {
-      const names = dishes
-        .slice(0, 5)
-        .map((d) => `「${d.name}」`)
-        .join('');
-      throw conflict('ZONE_HAS_DISHES', `${names}${dishes.length > 5 ? ` 等 ${dishes.length} 道菜` : ''}限定在分区「${cur.name}」能点，先在「菜品管理」里改掉再删；不想用可以停用`);
-    }
+    // 菜品 SKU 表第 2 批（SM28）：菜自己写了出餐位置，删掉这个位置只是少一处能点，不会变成哪都能点：照删、顺手去掉
     const printers = await tx<{ area: string }[]>`SELECT area FROM kitchen_area_printers WHERE store_id = ${store} AND area = ${cur.name}`;
     if (printers.length) {
       await tx`UPDATE kitchen_pass_settings SET version = version + 1, updated_by = ${ctx.actor.id}, updated_at = now() WHERE store_id = ${store}`;
       await tx`DELETE FROM kitchen_area_printers WHERE store_id = ${store} AND area = ${cur.name}`;
     }
     await tx`DELETE FROM dining_zones WHERE id = ${id}`;
-    if (converted) await dropZoneFromLocations(tx, id, ctx.actor.id);
+    await dropZoneFromLocations(tx, id, ctx.actor.id);
     await writeAudit(tx, {
       staffId: ctx.actor.id,
       action: 'dining_zone_deleted',

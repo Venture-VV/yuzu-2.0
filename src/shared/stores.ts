@@ -44,11 +44,8 @@ export const STORE_SCOPED_SETTING_KEYS = [
   'room_center_rules',
   // 8.1.41：轮班周期（班次按店分，轮班跟着按店；docs/V8141_ROTA.md）
   'technician_rotas',
-  // 菜品按菜限制能点的分区（2026-12-11，dish-zones.ts）：存的是这家店的分区编号，只读本店自己的那一份、不回落到全公司的
-  'dish_zone_limits',
-  // 菜品 SKU 表的「其他包房」一列（店主 2026-12-14 SM4、SM27，dish-sheet.ts）：哪些菜在房态中心的房间里能点；按店存、不回落
-  'dish_room_orders',
-  // 菜品 SKU 表第 2 批（店主 2026-12-15 SM28「更新版本就换」，dish-locations.ts）：每道菜自己的出餐位置；有这一行 = 这家店按表点单；按店存、不回落
+  // 菜品 SKU 表第 2 批（店主 2026-12-15 SM28「更新版本就换」，dish-locations.ts）：每道菜自己的出餐位置（只存和默认不一样的）；按店存、不回落。
+  // 原来的「能点的分区」dish_zone_limits、「其他包房」dish_room_orders 换算进了这一项，迁移 1041 删掉
   'dish_locations',
 ] as const;
 

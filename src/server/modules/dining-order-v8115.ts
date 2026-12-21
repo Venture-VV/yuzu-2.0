@@ -8,7 +8,7 @@
 import { z } from 'zod';
 import { DINING_OUTLET_LABELS, diningSlotOf, type DiningOutlet, type DiningRules } from '@shared/dining';
 import { loadDiningOutlets } from './dining-v8139';
-import { assertBarLocations, sheetRulesOn } from './dish-locations';
+import { assertBarLocations } from './dish-locations';
 import { MAX_DELIVER_ROOM, MAX_ORDER_NOTE, OUTLET_ORDER_PERMISSIONS, VOID_BLAMES } from '@shared/dining-v8115';
 import { ORDER_SWITCH_LABELS, type OrderSwitch } from '@shared/room-orders';
 import { ROOM_BUSINESS_TYPE } from '@shared/spaces';
@@ -89,17 +89,16 @@ export async function assertOrderOutlets(db: Db, actor: Actor, itemIds: number[]
 }
 
 /**
- * 「餐厅点单必须填桌号」（菜单配置第 3a 批，MC16）：点单页只刷手牌的单不能有餐厅的菜（水吧、果吧在吧台刷手牌点照常）。
- * 菜品 SKU 表第 2 批（SM17）：按表点单的门店常开（开关删掉），返回 'always'；桌台功能关着的店开不了台，不要求（待确认，SM17）
+ * 餐厅的菜要选桌（菜品 SKU 表第 2 批 SM17，常开；原来「餐厅点单必须填桌号」的开关删掉，迁移 1041 去掉存着的值）：
+ * 点单页只刷手牌的单不能有餐厅的菜。桌台功能关着的店开不了台，不要求（待确认，SM17）
  */
-async function requireTableOn(db: Db): Promise<false | 'setting' | 'always'> {
-  // 直接读设置（dining.ts 引用本文件，不反过来引用 loadDiningRules）；没设过的：必须填桌号为关、桌台为开（与 DEFAULT_DINING_RULES 一样）
+async function tablesOn(db: Db): Promise<boolean> {
+  // 直接读设置（dining.ts 引用本文件，不反过来引用 loadDiningRules）；没设过的桌台为开（与 DEFAULT_DINING_RULES 一样）
   const row = await settingRow<Partial<DiningRules>>(db, 'dining_rules');
-  if (await sheetRulesOn(db)) return row?.value?.tablesEnabled === false ? false : 'always';
-  return row?.value?.requireTable === true ? 'setting' : false;
+  return row?.value?.tablesEnabled !== false;
 }
 
-async function assertNoRestaurantDishes(db: Db, itemIds: number[], why: 'setting' | 'always') {
+async function assertNoRestaurantDishes(db: Db, itemIds: number[]) {
   const ids = [...new Set(itemIds)];
   if (ids.length === 0) return;
   const rows = await db<{ name: string; category: string; diningOutlet: string | null; diningGroup: string; stationName: string | null }[]>`
@@ -108,8 +107,7 @@ async function assertNoRestaurantDishes(db: Db, itemIds: number[], why: 'setting
   const slots = await loadDiningOutlets(db);
   const hits = rows.filter((r) => diningSlotOf({ outlet: r.diningOutlet, group: r.diningGroup, category: r.category, stationName: r.stationName }, slots).outlet === 'restaurant');
   if (hits.length === 0) return;
-  const suffix = why === 'setting' ? '（餐饮设置里开着「餐厅点单必须填桌号」）' : '';
-  throw unprocessable('TABLE_REQUIRED', `${hits.map((r) => `「${r.name}」`).join('')}是餐厅的菜，要选桌台再点${suffix}`, {
+  throw unprocessable('TABLE_REQUIRED', `${hits.map((r) => `「${r.name}」`).join('')}是餐厅的菜，要选桌台再点`, {
     items: hits.map((r) => r.name),
   });
 }
@@ -202,12 +200,11 @@ export async function prepareDiningOrder(db: Db, actor: Actor, raw: unknown): Pr
     if (body.toRoom || body.deliverRoom) {
       await assertRoomDiningSwitches(db, { deliverRoom: body.deliverRoom, toRoom: body.toRoom, visitId: body.visitId }, itemIds);
     }
-    // 菜单配置第 3a 批（MC16）：开着「餐厅点单必须填桌号」时，餐厅的菜要选桌台再点；送到客房、按房号点的不算（客人不在餐厅坐）。
-    // 菜品 SKU 表第 2 批：按表点单的门店常开（SM17），吧台刷手牌点的水吧、果吧按「水吧台」「果吧台」那一列核对（SM18）
-    if (!body.toRoom && !body.roomOnly && !body.deliverRoom) {
-      const why = await requireTableOn(db);
-      if (why) await assertNoRestaurantDishes(db, itemIds, why);
-      if (why === 'always') await assertBarLocations(db, itemIds);
+    // 菜品 SKU 表第 2 批：餐厅的菜要选桌台再点（SM17）；送到客房、按房号点的不算（客人不在餐厅坐）。
+    // 吧台刷手牌点的水吧、果吧按「水吧台」「果吧台」那一列核对（SM18）
+    if (!body.toRoom && !body.roomOnly && !body.deliverRoom && (await tablesOn(db))) {
+      await assertNoRestaurantDishes(db, itemIds);
+      await assertBarLocations(db, itemIds);
     }
   }
   if (!body.roomOnly) return {};

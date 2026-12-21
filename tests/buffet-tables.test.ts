@@ -153,7 +153,9 @@ test('开台与点菜', async ({ step }) => {
     const [z] = await openSessionOf(table.Z1!);
     const drink = await post(z!.id, [{ itemId: item['杨枝甘露']!, quantity: 1 }], 3800);
     expect(drink.status).toBe(422);
-    expect(code(drink)).toBe('BUFFET_DISH_NOT_RESTAURANT');
+    // 菜品 SKU 表第 2 批起按出餐位置核对：水吧的菜默认不在自助位置（SM4）
+    expect(code(drink)).toBe('DISH_NOT_IN_ZONE');
+    expect(drink.body.error.message).toBe('「杨枝甘露」不在自助里，自助桌不能点（要收钱的酒水、饮品请到吧台买）');
     const ok = await post(z!.id, [{ itemId: item['小炒肉']!, quantity: 2 }], 11600);
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     expect(await zeroed(ok.body.billId)).toEqual([{ name: '小炒肉', amount: 11600, final: 0, rule: 'buffet' }]);
@@ -216,7 +218,7 @@ test('平板只填桌号', async ({ step }) => {
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body.guest.ordered.map((l: { name: string }) => l.name)).toEqual(['小炒肉', '清蒸鱼']);
     expect(await openSessionOf(table.Z1!)).toHaveLength(1);
-    expect(code(await tabletOrder({ table: 'Z1', lines: [{ itemId: item['杨枝甘露']!, quantity: 1 }], total: 3800 }))).toBe('BUFFET_DISH_NOT_RESTAURANT');
+    expect(code(await tabletOrder({ table: 'Z1', lines: [{ itemId: item['杨枝甘露']!, quantity: 1 }], total: 3800 }))).toBe('DISH_NOT_IN_ZONE');
     expect(code(await tabletOrder({ table: 'P2', lines: [{ itemId: item['小炒肉']!, quantity: 1 }], total: 5800 }))).toBe('TAG_REQUIRED');
     expect(code(await tabletOrder({ table: 'Z3', lines: [{ itemId: item['小炒肉']!, quantity: 1 }], total: 5800 }))).toBe('TABLE_NOT_BUFFET');
     // 手牌与来访要么都带、要么都不带
@@ -233,10 +235,10 @@ test('平板只填桌号', async ({ step }) => {
       expectedTotal: 5800,
     });
     expect(half.status).toBe(400);
-    // 填了手牌的照旧记在客人身上
+    // 填了手牌的：自助位置的桌不收刷手牌的单（菜品 SKU 表第 2 批 SM4），要收钱的到吧台买
     const tagged = await tabletOrder({ table: 'Z1', tag: 'B001', lines: [{ itemId: item['杨枝甘露']!, quantity: 1 }], total: 3800 });
-    expect(tagged.status, JSON.stringify(tagged.body)).toBe(200);
-    expect(tagged.body.guest).toMatchObject({ visitId: visit.B001, tagCode: 'B001' });
+    expect(code(tagged)).toBe('BUFFET_TAG_ORDER');
+    expect(tagged.body.error.message).toContain('「Z1」在自助位置，手牌那一格不用填');
   });
   await step('结果待确认的作废：两类都登记上才答已作废，晚到的原请求（只填桌号）不生效', async () => {
     const key = randomUUID();

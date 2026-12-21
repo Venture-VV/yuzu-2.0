@@ -412,7 +412,6 @@ const ERRORS_EN: Record<string, string> = {
   TABLE_AMBIGUOUS: 'More than one table has this number — please pick one',
   TAG_REQUIRED: 'This table is not in the buffet area — please enter your wristband tag',
   TABLE_NOT_BUFFET: 'This table is on a paid bill — please enter your wristband tag or ask our staff',
-  BUFFET_DISH_NOT_RESTAURANT: 'Drinks and fruit are charged — please enter your wristband tag, or ask our staff',
   // 菜单配置第 3a 批：这张桌所在区域不能点的菜
   DISH_NOT_IN_ZONE: 'A dish cannot be ordered at this table — please remove it, or ask our staff',
   // 菜品 SKU 表第 2 批（SM4）：自助位置的桌不收刷手牌的单

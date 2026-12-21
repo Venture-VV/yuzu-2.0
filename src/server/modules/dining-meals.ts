@@ -2,7 +2,7 @@
 //
 //   · 入口刷手牌登记进餐：按此刻的餐段在这张手牌上记一行餐费（「午餐自助」，记在餐饮）；含餐还有余额的这一行同一笔里自动折成 0（「含餐」），
 //     裸票照价收；同一位客人同一营业日同一餐段只登记一次（那一行作废了的可以重新登记）；
-//   · 餐台点菜折零：登记了此刻这一餐的客人在点单页点的餐厅出品口的菜，同一笔里自动折成 0（「自助」）；水吧、果吧、桌台（餐包）照价收；
+//   · 餐台点菜折零（8.2.8）在菜品 SKU 表第 2 批（SM17）起不再做：餐厅的菜要选桌，自助只看桌所在的位置（勾了的免费），迁移 1041 起删掉了这段代码；
 //   · 自动折扣记在单项打折那张表（档 auto），结账时照单项打折一起记「单项折扣」。
 // 1205-00（店主 2026-12-05 新规则）：含的餐限票种设的那几段；票不含这一餐（或吃满了）的照票种单写的价、或这一段的价收；
 //   怎么收由 @shared/dining-meals 的 mealCharge 定，预览与登记同一个算法。
@@ -44,7 +44,6 @@ import { conflict, notFound, unprocessable } from '../lib/errors';
 import { parse } from '../lib/validate';
 import { currentStoreId } from '../lib/store-context';
 import { loadDiningOutlets } from './dining-v8139';
-import { sheetRulesOn } from './dish-locations';
 import { loadDiningRules } from './dining';
 import { findGuestByTag } from './dining-order-v8115';
 import {
@@ -199,34 +198,6 @@ export async function createMealEntry(deps: Deps, raw: unknown, ctx: OpContext):
     return visit.id;
   });
   return previewMealEntry(deps, g.tagCode, ctx.at ?? new Date());
-}
-
-/**
- * 餐台点菜折零（点单页下单，挂账的事务里、写完明细以后）：这位客人登记了此刻这一餐的，餐厅出品口的菜自动折成 0（「自助」）。
- * 水吧、果吧的照价收（水吧另有赠饮，见 applyWaterGift）；没登记的照价收。
- * 菜品 SKU 表第 2 批（SM17）：按表点单的门店不再折（自助只看桌所在的位置，在自助位置的桌上点、勾了的才免费；餐厅的菜要选桌才能点）。
- * 已经折过的照旧（结账时按已记的折扣算，不看此刻的规则）
- */
-export async function applyBuffetZero(
-  tx: Tx,
-  deps: Deps,
-  a: { visitId: number; billId: number; at: Date; date: string; opKey: string; staffId: number; lines: { lineId: number; itemId: number; amount: number }[] },
-) {
-  if (a.lines.length === 0) return;
-  if (await sheetRulesOn(tx)) return;
-  const p = await periodNow(tx, deps, a.at);
-  if (!p) return;
-  const { entered } = await entryState(tx, a.visitId, a.date, p.key);
-  if (!entered) return;
-  const slots = await loadDiningOutlets(tx);
-  const items = await tx<{ id: number; category: string; diningOutlet: string | null; diningGroup: string; stationName: string | null }[]>`
-    SELECT i.id, i.category, i.dining_outlet, i.dining_group, s.name AS station_name
-    FROM service_items i LEFT JOIN kitchen_stations s ON s.id = i.station_id WHERE i.id IN ${tx([...new Set(a.lines.map((l) => l.itemId))])}`;
-  const outletOf = new Map(items.map((i) => [Number(i.id), diningSlotOf({ outlet: i.diningOutlet, group: i.diningGroup, category: i.category, stationName: i.stationName }, slots).outlet]));
-  for (const l of a.lines) {
-    if (outletOf.get(l.itemId) !== 'restaurant') continue;
-    await insertAutoDiscount(tx, { lineId: l.lineId, billId: a.billId, amount: l.amount, rule: 'buffet', reason: '自助', staffId: a.staffId, opKey: a.opKey, date: a.date, at: a.at });
-  }
 }
 
 /**

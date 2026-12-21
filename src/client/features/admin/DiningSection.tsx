@@ -474,10 +474,10 @@ function RulesCard() {
               variant="ghost"
               disabled={busy}
               onClick={() => {
-                // 小分类、必须填桌号不跟着恢复（小分类由菜品表定）；只有「餐饮设置」的人恢复时，和钱有关的几项照旧（餐段带着餐费，也照旧）
+                // 小分类不跟着恢复（由菜品表定）；只有「餐饮设置」的人恢复时，和钱有关的几项照旧（餐段带着餐费，也照旧）
                 const kept = full ? {} : { ...Object.fromEntries(OWNER_ONLY_DINING_RULES.map((k) => [k, draft[k]])), mealPeriods: draft.mealPeriods };
                 // 水吧、果吧的供应时间是这家店的营业安排，也不跟着恢复（SM40）
-                setDraft({ ...DEFAULT_DINING_RULES, enabled: draft.enabled, outletGroups: draft.outletGroups, requireTable: draft.requireTable, barHours: draft.barHours, ...kept });
+                setDraft({ ...DEFAULT_DINING_RULES, enabled: draft.enabled, outletGroups: draft.outletGroups, barHours: draft.barHours, ...kept });
                 setFreeText(null);
               }}
             >

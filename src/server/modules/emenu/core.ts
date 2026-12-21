@@ -71,10 +71,10 @@ import { settingRow, type SettingSource } from '../../lib/store-settings';
 import { currentStoreId } from '../../lib/store-context';
 import { studioPublishedRef } from '../studio/published';
 import { activeBuffetAreas, sessionKindFor } from '../buffet-tables';
-import { assertDishLocations, itemsBlockedAt, sheetRulesOn } from '../dish-locations';
+import { assertDishLocations, itemsBlockedAt } from '../dish-locations';
 import { tabletMenuId } from './tablet-menu';
 import { orderMenuId, tabletMeal } from './tablet-tables';
-import { assertZoneCategories, tableZoneOf } from '../menu-rules';
+import { tableZoneOf } from '../menu-rules';
 import { assertNotParked, assertSessionOpen, assertTablesEnabled, lockSessions, lockTableForOpen, openSessionTx, postSessionLinesTx } from '../tables';
 import { assertTableUsable } from '../tables-v8115';
 import { derivedKey } from '../../lib/derived-key';
@@ -85,10 +85,9 @@ import { derivedKey } from '../../lib/derived-key';
 const storedInt = (v: unknown): unknown => (typeof v === 'string' && /^\d{1,9}$/.test(v.trim()) ? Number(v.trim()) : v);
 
 export async function loadEmenuRules(db: SettingSource): Promise<EmenuRules> {
-  const row = await settingRow<Partial<EmenuRules> & { periods?: unknown; offHours?: unknown; tableDesk?: unknown }>(db, 'emenu_rules');
-  // 电子菜单第 E4 批删掉的项（自己的早中晚、不在供应时段的分类、平板开台开关）：以前存下的读的时候丢掉
-  const { periods: _periods, offHours: _offHours, tableDesk: _tableDesk, ...stored } = row?.value ?? {};
-  const rules = { ...DEFAULT_EMENU_RULES, ...stored };
+  const row = await settingRow<Partial<EmenuRules>>(db, 'emenu_rules');
+  // 电子菜单第 E4 批删掉的项（自己的早中晚、不在供应时段的分类、平板开台开关）迁移 1041 已从存着的设置里去掉
+  const rules = { ...DEFAULT_EMENU_RULES, ...row?.value };
   // 店主 2026-12-15：库里氛围大图的编号存成了文字，「餐饮设置 → 平板点餐」与电子菜单的设置都存不了（报英文的 expected number）。
   // 读的时候照数字认；认不出的（不是正整数）当没有大图。没改的项不该拦住别的项保存
   const cover = storedInt(rules.coverImageId);
@@ -761,25 +760,16 @@ export async function placeEmenuOrder(deps: Deps, raw: unknown, device: Actor, s
       throw conflict('TABLE_TAG_CHANGED', `桌 ${tableName} 开台连的不是手牌 ${tagCode}（刚在选桌页换了手牌）：请服务员回选桌页重新点这张桌`);
     }
     const zone = await tableZoneOf(tx, tableName);
-    if (await sheetRulesOn(tx)) {
-      // 菜品 SKU 表第 2 批（SM28，docs/DISH_SKU_MATRIX.md 第 4.3 节）：按菜勾的出餐位置核对。自助位置的桌只填桌号点、勾了的免费；
-      // 刷手牌在自助桌上点会照价记到手牌上，与「勾了就免费」对不上，不收（要收钱的酒水、饮品到吧台刷手牌买，SM4）
-      if (zone?.buffet) {
-        throw unprocessable('BUFFET_TAG_ORDER', `「${tableName}」在自助位置，手牌那一格不用填：清空手牌再下单（要收钱的酒水、饮品请到吧台刷手牌买）`);
-      }
-      await assertDishLocations(
-        tx,
-        { area: zone?.area ?? '', buffet: false },
-        input.lines.map((l) => l.itemId),
-      );
-    } else if (zone && !zone.buffet) {
-      // 还没换算的门店（菜单配置第 3a 批 MC11）：填的桌在收费分区，按这个分区能点的分类核对（自助分区的桌刷手牌点照旧记手牌）
-      await assertZoneCategories(
-        tx,
-        { area: zone.area, buffet: false },
-        input.lines.map((l) => l.itemId),
-      );
+    // 菜品 SKU 表第 2 批（SM28，docs/DISH_SKU_MATRIX.md 第 4.3 节）：按菜勾的出餐位置核对。自助位置的桌只填桌号点、勾了的免费；
+    // 刷手牌在自助桌上点会照价记到手牌上，与「勾了就免费」对不上，不收（要收钱的酒水、饮品到吧台刷手牌买，SM4）
+    if (zone?.buffet) {
+      throw unprocessable('BUFFET_TAG_ORDER', `「${tableName}」在自助位置，手牌那一格不用填：清空手牌再下单（要收钱的酒水、饮品请到吧台刷手牌买）`);
     }
+    await assertDishLocations(
+      tx,
+      { area: zone?.area ?? '', buffet: false },
+      input.lines.map((l) => l.itemId),
+    );
     // 加料（8.1.17）不一定排在电子菜单上：按主菜配的加料核对（postChargesTx 里），这里只核对菜单上点的那几道
     await assertOnMenu(
       tx,

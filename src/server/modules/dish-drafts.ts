@@ -1,7 +1,7 @@
 // 菜品草稿（店主 2026-12-11：门店模板「不用填完也能导，识别到多少导多少，导成草稿」，shared/dishes.ts 的 DISH_DRAFT_FIELDS）：
-//   · 存在全公司的设置 dish_drafts：{ "菜的编号": ["价格", "出品档口", …] }（菜品是全公司的；与 dish_zone_limits 一样不加表，
+//   · 存在全公司的设置 dish_drafts：{ "菜的编号": ["价格", "出品档口", …] }（菜品是全公司的；不加表，
 //     924 以后的三位迁移号都已有人预留）；
-//   · 价格、出品档口两样看菜现在的样子算：改了价（不再是先记的 1 分）、这个小类设了默认档口，就不算缺了；
+//   · 价格看菜现在的样子算：改了价（不再是先记的 1 分）就不算缺了；
 //     小类、出品档口、分区在菜品编辑里保存一次就算补齐（页面上看得到这几样），导入时这一行写了那一项也算；
 //   · 还缺东西的不能上架（单道、批量、导入的「售卖状态」、后台价目都一样）。
 //
@@ -9,12 +9,10 @@
 // 后台价目上架时只读这一项（那一行项目已经 FOR UPDATE 锁住，草稿的标记只在「菜品维护」锁里删）。
 
 import { sortTiers, type TierPrice } from '@shared/catalog';
-import { diningSlotOf, slotKey, type DiningRules, type DiningSlot } from '@shared/dining';
 import { dishDraftHowTo, dishDraftText, isDishDraftField, isDraftPrice, type DishDraftField } from '@shared/dishes';
 import type { Db, Tx } from '../db';
 import { unprocessable } from '../lib/errors';
-import { settingRow, upsertSetting } from '../lib/store-settings';
-import { loadDiningOutlets } from './dining-v8139';
+import { upsertSetting } from '../lib/store-settings';
 import { pricesColumn } from './pricing';
 
 export const DISH_DRAFTS_KEY = 'dish_drafts';
@@ -67,39 +65,20 @@ export async function clearDishDraft(tx: Tx, id: number, fields: readonly DishDr
   if (left.length !== before.length) await writeDishDrafts(tx, new Map([[id, left]]), staffId);
 }
 
-/** 现在还缺的：价格改过了、小类设了默认档口的不算 */
-export function effectiveDraft(
-  stored: readonly DishDraftField[] | undefined,
-  dish: { prices: readonly { price: number }[]; slot: DiningSlot },
-  groupStations: Readonly<Record<string, number>> | undefined,
-): DishDraftField[] {
+/** 现在还缺的：价格改过了的不算（分组默认档口在第 3 批 3a 落到菜上，迁移 1041 起不再有） */
+export function effectiveDraft(stored: readonly DishDraftField[] | undefined, dish: { prices: readonly { price: number }[] }): DishDraftField[] {
   if (!stored || stored.length === 0) return [];
-  return stored.filter((f) => {
-    if (f === '价格') return isDraftPrice(dish.prices);
-    if (f === '出品档口') return groupStations?.[slotKey(dish.slot)] === undefined;
-    return true;
-  });
-}
-
-/**
- * 餐饮规则里还存着的分组默认档口（dining_rules.groupStations；不引 dining.ts，后台价目也用这里）。
- * 菜品 SKU 表第 3 批 3a（SM8）起分组默认档口删掉：后台不能再设，下单不再按它出，升级时落到菜上并清掉（dining-v8224.ts）；
- * 只剩价目表的零点菜品建菜、导入的草稿算不算配好档口还读它（只有没升级换算的旧数据才有），第 3c 批随零点菜品一起删
- */
-export async function groupStationsNow(db: Db): Promise<Record<string, number>> {
-  return (await settingRow<Partial<DiningRules> & { groupStations?: Record<string, number> }>(db, 'dining_rules'))?.value?.groupStations ?? {};
+  return stored.filter((f) => (f === '价格' ? isDraftPrice(dish.prices) : true));
 }
 
 /** 上架前（这道菜已锁住）：还缺东西的拒绝；不是草稿的什么都不查 */
 export async function assertDraftComplete(db: Db, id: number): Promise<void> {
   const stored = (await loadDishDrafts(db)).get(id);
   if (!stored) return;
-  const [row] = await db<{ name: string; category: string; diningOutlet: string | null; diningGroup: string; stationName: string | null; prices: TierPrice[] }[]>`
-    SELECT i.name, i.category, i.dining_outlet, i.dining_group, s.name AS station_name, ${pricesColumn(db, { base: true })} AS prices
-    FROM service_items i LEFT JOIN kitchen_stations s ON s.id = i.station_id WHERE i.id = ${id}`;
+  const [row] = await db<{ name: string; prices: TierPrice[] }[]>`
+    SELECT i.name, ${pricesColumn(db, { base: true })} AS prices FROM service_items i WHERE i.id = ${id}`;
   if (!row) return;
-  const { assigned: _assigned, ...slot } = diningSlotOf({ outlet: row.diningOutlet, group: row.diningGroup, category: row.category, stationName: row.stationName ?? '' }, await loadDiningOutlets(db));
-  const dish = { name: row.name, prices: sortTiers(row.prices), slot };
-  const left = effectiveDraft(stored, dish, await groupStationsNow(db));
+  const dish = { name: row.name, prices: sortTiers(row.prices) };
+  const left = effectiveDraft(stored, dish);
   if (left.length) throw unprocessable('DISH_DRAFT', `「${dish.name}」是导入的${dishDraftText(left)}，补齐以前不能上架：${dishDraftHowTo(left)}`, { draft: left });
 }
