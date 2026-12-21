@@ -273,12 +273,14 @@ async function lockAllCardBindings(tx: Tx) {
   for (const s of stores) await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`yuzu.card_bindings:${s.id}`}, 0))`;
 }
 
-/** 这个芯片号已经是哪家门店的手牌或技师工牌（不能再当权限卡），没有为 null */
+/** 这个芯片号已经是哪家门店的手牌、技师工牌或万能卡（不能再当权限卡），没有为 null */
 export async function cardTakenElsewhere(db: Db, uid: string): Promise<string | null> {
   const [tag] = await db<{ code: string }[]>`SELECT code FROM hand_tags WHERE card_uid = ${uid} LIMIT 1`;
   if (tag) return `手牌 ${tag.code} 的芯片`;
   const [tech] = await db<{ techNo: string; name: string }[]>`SELECT tech_no, name FROM technicians WHERE card_uid = ${uid} LIMIT 1`;
-  return tech ? `技师 ${tech.techNo} 号 ${tech.name} 的工牌` : null;
+  if (tech) return `技师 ${tech.techNo} 号 ${tech.name} 的工牌`;
+  const [master] = await db<{ code: string; name: string }[]>`SELECT code, name FROM master_hand_tags WHERE card_uid = ${uid} AND deleted_at IS NULL LIMIT 1`;
+  return master ? `万能卡 ${master.code}${master.name ? `（${master.name}）` : ''} 的芯片` : null;
 }
 
 const CardInput = VersionInput.extend({ cardUid: z.string('请刷卡或输入芯片号').trim().max(64, '芯片号太长').nullable() });

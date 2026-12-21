@@ -42,6 +42,7 @@ import { AppError, notFound } from '../lib/errors';
 import { currentStoreId, runInStore } from '../lib/store-context';
 import { withTx } from '../lib/tx';
 import { parse } from '../lib/validate';
+import { businessDate, wakeMasterTagLogWatchers } from './frontdesk/index';
 
 const idParam = z.object({ id: z.coerce.number().int().positive() });
 const DoorsInput = z.object({ codes: z.array(z.string().trim().min(1).max(16)).max(1000, '一次最多问 1000 个柜门') });
@@ -86,6 +87,12 @@ export function registerLockerRoutes(app: FastifyInstance, deps: Deps, controlle
     const [t] = await sql<{ id: number; code: string }[]>`
       SELECT id, code FROM hand_tags WHERE store_id = ${currentStoreId()} AND card_uid = ${uid} AND deleted_at IS NULL`;
     return t ? { id: Number(t.id), code: t.code } : null;
+  };
+  const masterByUid = async (uid: string | null) => {
+    if (!uid) return null;
+    const [m] = await sql<{ id: number; code: string; name: string; active: boolean }[]>`
+      SELECT id, code, name, active FROM master_hand_tags WHERE store_id = ${currentStoreId()} AND card_uid = ${uid} AND deleted_at IS NULL`;
+    return m ? { id: Number(m.id), code: m.code, name: m.name, active: m.active } : null;
   };
   /** 这几个芯片号绑的是本店哪张手牌、手牌此刻在不在店（有没有没结的来访单） */
   const holdersOf = async (uids: string[]): Promise<Map<string, LockerSelectHolder>> => {
@@ -157,7 +164,55 @@ export function registerLockerRoutes(app: FastifyInstance, deps: Deps, controlle
       throw new AppError(502, 'LOCKER_CONTROLLER_DOWN', '柜锁桥没有回应，读不了卡');
     }
     const tag = await tagByUid(card.uid);
-    return { ...card, tag, mismatch: !!(card.code && tag && card.code !== tag.code) };
+    const masterTag = tag ? null : await masterByUid(card.uid);
+    return { ...card, tag, ...(masterTag ? { masterTag } : {}), mismatch: !!(card.code && tag && card.code !== tag.code) };
+  });
+
+  app.post('/api/lockers/master-tags/:id/card/write', { preHandler: guard('frontdesk.tags') }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const { reason, uid } = parse(CardInput, req.body);
+    requireCard();
+    const store = currentStoreId();
+    const [master] = await sql<{ id: number; code: string; name: string; holderName: string | null }[]>`
+      SELECT m.id, m.code, m.name, s.display_name AS holder_name
+      FROM master_hand_tags m LEFT JOIN staff s ON s.id = m.holder_staff_id
+      WHERE m.id = ${id} AND m.store_id = ${store} AND m.deleted_at IS NULL`;
+    if (!master) throw notFound('没有这张万能卡');
+    const result = await controller.writeMasterCard(master.code, uid);
+    const ctx = ctxOf(req);
+    const logResult = result.ok ? 'ok' : result.uncertain ? 'uncertain' : 'failed';
+    const logSource = controller.info.driver === 'mock' ? 'mock' : 'web';
+    await sql.begin(async (tx) => {
+      const bDate = await businessDate(tx, deps, new Date());
+      await tx`
+        INSERT INTO master_tag_logs (
+          store_id, master_tag_id, master_code, master_name, card_uid, event_type,
+          source, result, reason, operator_id, holder_name, business_date, detail
+        ) VALUES (
+          ${store}, ${id}, ${master.code}, ${master.name}, ${uid}, 'card_sync',
+          ${logSource}, ${logResult}, ${reason}, ${ctx.actor.id}, ${master.holderName ?? ''}, ${bDate},
+          ${tx.json({ driver: controller.info.driver, bridgeUid: result.uid !== uid ? result.uid : null, message: result.message } as never)}
+        )`;
+      await writeAudit(tx, {
+        staffId: ctx.actor.id,
+        action: 'master_tag_card_synced',
+        targetType: 'master_hand_tag',
+        targetId: id,
+        detail: {
+          code: master.code,
+          uid,
+          bridgeUid: result.uid !== uid ? result.uid : undefined,
+          reason,
+          driver: controller.info.driver,
+          ok: result.ok,
+          uncertain: result.uncertain,
+          message: result.message,
+        },
+        ip: ctx.ip,
+      });
+    });
+    wakeMasterTagLogWatchers(store);
+    return { ...result, code: master.code };
   });
 
   app.post('/api/lockers/:id/card/write', { preHandler: guard('frontdesk.tags') }, async (req) => {

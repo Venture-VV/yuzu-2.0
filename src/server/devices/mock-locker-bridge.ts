@@ -67,6 +67,15 @@ export class MockLockerHardware {
     return { ok: true, uncertain: false, uid: this.card!.uid, message: `已写：衣物柜 ${code}（模拟）` };
   }
 
+  /** 将发卡器上的卡写入万能卡全锁柜权限（可开全部衣物柜、VIP 柜与手机柜） */
+  writeMaster(code: string, uid: string | null): LockerCardResult {
+    const wrong = this.check(uid);
+    if (wrong) return wrong;
+    this.card!.code = code;
+    this.card!.locks = [{ kind: 'other', no: 'ALL' }];
+    return { ok: true, uncertain: false, uid: this.card!.uid, message: `已写：万能卡 ${code} 全锁柜权限（模拟）` };
+  }
+
   clear(uid: string | null): LockerCardResult {
     const wrong = this.check(uid);
     if (wrong) return wrong;
@@ -156,6 +165,11 @@ export async function startMockLockerBridge(opts: { host?: string; port?: number
     const { code, uid } = parse(WriteBody, req.body ?? {});
     if (!code) return { ok: false, message: '没有手牌号' };
     return hardware.write(code, uid || null);
+  });
+  app.post('/card/write-master', async (req) => {
+    const { code, uid } = parse(WriteBody, req.body ?? {});
+    if (!code) return { ok: false, message: '没有万能卡编号' };
+    return hardware.writeMaster(code, uid || null);
   });
   app.post('/card/clear', async (req) => hardware.clear(parse(ClearBody, req.body ?? {}).uid || null));
   app.post('/select/list', async () => ({ lockers: hardware.selectList() }));

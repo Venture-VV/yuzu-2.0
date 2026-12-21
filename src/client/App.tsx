@@ -8,6 +8,7 @@ import {
   isSwitched,
   GROUP_TAB,
   LOCKER_TAB,
+  MASTER_TAB,
   MERGE_PAGES,
   oldAddressTarget,
   SCREEN_PATHS,
@@ -63,6 +64,7 @@ const TabletDeskPage = lazyPage(() => import('./features/frontline/TabletDeskPag
 // 前端线第三波第 5–6 组：柜况、泡池、大屏（上钟播报、上钟轮播、导览；8.3.55 换到旧版三页的原地址，旧版删了）、吧台整页换新，先放 /crm/new/*
 const LockerDeskPage = lazyPage(() => import('./features/frontline/LockerDeskPage').then((m) => m.LockerDeskPage));
 const GroupDeskPage = lazyPage(() => import('./features/frontline/GroupDeskPage').then((m) => m.GroupDeskPage));
+const MasterTagsDeskPage = lazyPage(() => import('./features/frontline/MasterTagsDeskPage').then((m) => m.MasterTagsDeskPage));
 const GroupBookingsPage = lazyPage(() => import('./features/frontdesk/GroupBookingsPage').then((m) => m.GroupBookingsPage));
 const PoolDeskPage = lazyPage(() => import('./features/frontline/PoolDeskPage').then((m) => m.PoolDeskPage));
 const ScreenDeskPage = lazyPage(() => import('./features/frontline/ScreenDeskPage').then((m) => m.ScreenDeskPage));
@@ -347,11 +349,11 @@ function KeepQueryNavigate({ to }: { to: string }) {
   return <Navigate to={{ pathname: to, search, hash }} replace />;
 }
 
-/** 发卡台（8.3.36 I10）：?tab=tags 是「柜况」页签（原来独立的柜况页），别的是发牌 */
+/** 发卡台（8.3.36 I10）：?tab=tags 是「柜况」页签，?tab=groups 是「团队」，?tab=master 是「万能卡」，别的是发牌 */
 function FrontdeskEntry() {
   const [params] = useSearchParams();
   const tab = params.get('tab');
-  return tab === LOCKER_TAB ? <LockerDeskPage /> : tab === GROUP_TAB ? <GroupDeskPage /> : <IssueDeskPage />;
+  return tab === LOCKER_TAB ? <LockerDeskPage /> : tab === GROUP_TAB ? <GroupDeskPage /> : tab === MASTER_TAB ? <MasterTagsDeskPage /> : <IssueDeskPage />;
 }
 
 /** 原柜况地址跳到发卡台的「柜况」页签：别的查询参数与 # 照带 */

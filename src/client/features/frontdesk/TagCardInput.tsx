@@ -15,6 +15,7 @@ import { CircleAlert, CircleCheck, Nfc } from 'lucide-react';
 import { createWedgeRecognizer, WEDGE_MAX_GAP_MS } from '@shared/devices';
 import { normalizeTagCode, TAG_CODE_PATTERN } from '@shared/frontdesk';
 import { CARD_UID_PATTERN, normalizeCardUid, resolveScan, type TagByCard, type TagCardFound } from '@shared/frontdesk-risk';
+import { masterTagLabel } from '@shared/master-tags';
 import { api, errorMessage } from '../../lib/api';
 import { useCan } from '../../lib/session';
 import { cn, isTypingTarget } from '../../lib/utils';
@@ -202,6 +203,9 @@ export function TagCardInput({
     }
     if (r.kind === 'unreadable') return say({ tone: 'error', text: '没读到卡（卡号不完整），请再刷一次，或手输牌号' });
     if (r.kind === 'failed') return say({ tone: 'error', text: `查不到这张卡（${errorMessage(r.error)}），请手输牌号` });
+    if (r.kind === 'master') {
+      return say({ tone: 'warn', text: `这是万能卡 ${masterTagLabel(r.masterTag)}，专用于开启全部锁柜，不能当客人手牌使用` });
+    }
     if (r.kind === 'unbound') {
       return say({
         tone: 'error',

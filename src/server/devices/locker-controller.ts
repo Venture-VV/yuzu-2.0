@@ -42,6 +42,8 @@ export interface LockerController {
   readCard(): Promise<LockerCardRead>;
   /** 把发卡器上的卡写成能开这个手牌号的柜；uid 给了而发卡器上是另一张卡的，不写。连不上时返回没写成、原因 */
   writeCard(code: string, uid: string | null): Promise<LockerCardResult>;
+  /** 把发卡器上的卡写成万能卡（可开全部锁柜）；uid 给了而发卡器上是另一张卡的，不写 */
+  writeMasterCard(code: string, uid: string | null): Promise<LockerCardResult>;
   /** 把发卡器上的卡清成空白；uid 同上 */
   clearCard(uid: string | null): Promise<LockerCardResult>;
   /** 自选柜（手机柜）此刻谁占着哪个；桥连不上时抛出 */
@@ -142,6 +144,9 @@ export function createLockerController(cfg: LockerConfig, fetchImpl: typeof fetc
       },
       async writeCard(code, uid) {
         return hw.write(code, uid);
+      },
+      async writeMasterCard(code, uid) {
+        return hw.writeMaster(code, uid);
       },
       async clearCard(uid) {
         return hw.clear(uid);
@@ -253,6 +258,13 @@ export function createLockerController(cfg: LockerConfig, fetchImpl: typeof fetc
           return settleCard(error, (c) => c.code === code && (!uid || c.uid === uid), `卡已写成 ${code}`, '写了');
         }
       },
+      async writeMasterCard(code, uid) {
+        try {
+          return cardResult(ackOf(await call<{ ok?: unknown }>('/card/write-master', uid ? { code, uid } : { code })), '已写万能卡');
+        } catch (error) {
+          return settleCard(error, (c) => c.code === code && (!uid || c.uid === uid), `卡已写成万能卡 ${code}`, '写了');
+        }
+      },
       async clearCard(uid) {
         try {
           return cardResult(ackOf(await call<{ ok?: unknown }>('/card/clear', uid ? { uid } : {})), '已清');
@@ -292,6 +304,9 @@ export function createLockerController(cfg: LockerConfig, fetchImpl: typeof fetc
       return { ok: false, uid: null, code: null, locks: [], message: none };
     },
     async writeCard() {
+      return { ok: false, uncertain: false, uid: null, message: none };
+    },
+    async writeMasterCard() {
       return { ok: false, uncertain: false, uid: null, message: none };
     },
     async clearCard() {

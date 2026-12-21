@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Eye, FileUp, Lock, Nfc, Plus, ShieldCheck, Trash2, Wrench } from 'lucide-react';
+import { Eye, FileUp, KeyRound, Lock, Nfc, Plus, ShieldCheck, Trash2, Wrench } from 'lucide-react';
 import { Link } from 'react-router';
+import { masterTagLabel, type MasterTagListView } from '@shared/master-tags';
 import {
   MAX_VIP_LEVEL,
   TAG_CODE_PATTERN,
@@ -47,6 +48,7 @@ import { CashierRulesCard } from './CashierRulesCard';
 import { BillingRulesCard } from './BillingRulesCard';
 import { MassageGiftCard } from './MassageGiftCard';
 import { GuestRulesCard } from './GuestRulesCard';
+import { MasterTagsTab } from './MasterTagsTab';
 
 type AdminTag = HandTag & { cabinetTier: CabinetTier | null; inUse: boolean; lockedByName: string | null; lockedAt: string | null; cardUid: string | null };
 
@@ -62,6 +64,7 @@ export function TagsTab() {
   const toast = useToast();
   const can = useCan();
   const tags = useQuery({ queryKey: ['frontdesk', 'tags'], queryFn: () => api.get<AdminTag[]>('/api/frontdesk/tags') });
+  const masterTags = useQuery({ queryKey: ['frontdesk', 'master-tags'], queryFn: () => api.get<MasterTagListView>('/api/frontdesk/master-tags') });
   const rules = useQuery({ queryKey: ['frontdesk', 'rules'], queryFn: () => api.get<FrontdeskRules>('/api/frontdesk/rules') });
   const [editing, setEditing] = useState<AdminTag | null>(null);
   const refresh = () => {
@@ -75,11 +78,12 @@ export function TagsTab() {
     // 8.2.3：客人类别、偏好字段、客诉标签、区域拥挤与高风险提示（docs/V8223_FRONTDESK.md）
     ...(can('settings.manage') ? [{ key: 'guest', label: '客人与提醒' }] : []),
     { key: 'pool', label: '手牌池' },
+    { key: 'master', label: '万能卡' },
     ...(can('frontdesk.blacklist') ? [{ key: 'blacklist', label: '黑名单' }] : []),
     { key: 'create', label: '批量添加与导入' },
   ];
   return (
-    <AdminPage section="tags" description="前台规则、手牌池（分区、VIP 柜、芯片号、暂停 / 维修、锁定与停用）、黑名单、按规则批量生成与柜号清单导入。" tabs={tabs}>
+    <AdminPage section="tags" description="前台规则、手牌池（分区、VIP 柜、芯片号、暂停 / 维修、锁定与停用）、万能卡分类与独立实时日志、黑名单、按规则批量生成与柜号清单导入。" tabs={tabs}>
       {can('settings.manage') && (
         <SubPane tab="rules" className="space-y-5">
           <RulesCard
@@ -126,6 +130,9 @@ export function TagsTab() {
           <BlacklistPane />
         </SubPane>
       )}
+      <SubPane tab="master">
+        <MasterTagsTab />
+      </SubPane>
       <SubPane tab="create" className="space-y-5">
         <ErpPendingPanel types={['hand_tag_generate']} className="space-y-2" onFound={refresh} />
         <GenerateCard onCreated={refresh} />
@@ -215,6 +222,53 @@ export function TagsTab() {
               );
             })
           )}
+          {/* 万能卡手牌分类摘要：与普通客人手牌区分展示，点击直接进入万能卡管理与独立操作日志 */}
+          <div className="mt-6 border-t border-line pt-5" data-testid="admin-zone-master">
+            <div className="mb-2 flex flex-wrap items-center gap-2 text-[13px] font-semibold text-ink-3">
+              <span className="inline-flex items-center gap-1 rounded-full bg-ember-soft px-2.5 py-0.5 text-[12.5px] font-bold text-ember">
+                <KeyRound className="size-3.5" />
+                万能卡手牌
+              </span>
+              <span>
+                在用 {masterTags.data?.tags.filter((t) => t.active).length ?? 0} 张 · 已录芯片 {masterTags.data?.tags.filter((t) => t.active && t.cardUid).length ?? 0} 张 · 权限：全部锁柜
+              </span>
+              <Link
+                to="/admin/tags/master"
+                className="tap relative ml-auto inline-flex items-center gap-1 rounded-full border border-line-strong bg-card px-3 py-1 text-[12.5px] font-semibold text-ink hover:border-pine"
+                data-testid="admin-zone-master-manage"
+              >
+                管理与录入芯片号 / 独立日志
+              </Link>
+            </div>
+            {masterTags.data?.tags.filter((t) => t.active).length ? (
+              <div className="flex flex-wrap gap-1.5">
+                {masterTags.data.tags
+                  .filter((t) => t.active)
+                  .map((m) => (
+                    <Link
+                      key={m.id}
+                      to="/admin/tags/master"
+                      title={`${masterTagLabel(m)} · 权限：全部锁柜${m.cardUid ? ` · 芯片号 ${m.cardUid}` : ' · 未录芯片号'}`}
+                      data-testid={`admin-master-tag-${m.code}`}
+                      className="num inline-flex h-8 items-center gap-1.5 rounded-md border border-ember/40 bg-ember-soft/60 px-2.5 text-[13px] font-bold text-ember hover:border-ember"
+                    >
+                      <KeyRound className="size-3" />
+                      {m.code}
+                      {m.name && <span className="font-semibold text-ink-2">{m.name}</span>}
+                      {m.cardUid && <Nfc className="size-3 opacity-80" aria-label="已录芯片号" />}
+                    </Link>
+                  ))}
+              </div>
+            ) : (
+              <p className="text-[12.5px] text-ink-3">
+                尚未新增万能卡手牌；前往
+                <Link to="/admin/tags/master" className="mx-1 font-semibold text-pine underline-offset-2 hover:underline">
+                  「万能卡」页签
+                </Link>
+                新增并录入芯片号，应急时可刷开全部锁柜并实时记录独立日志。
+              </p>
+            )}
+          </div>
         </Card>
       </SubPane>
 
