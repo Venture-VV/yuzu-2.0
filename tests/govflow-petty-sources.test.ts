@@ -88,9 +88,19 @@ beforeAll(async () => {
 afterAll(async () => ctx.close());
 
 it('别名必须由有权供应链负责人维护，先商城后 OA 按主体累计，取消释放，不泄露商城单价', async () => {
-  const link = { supplierCode: 'S004', alias };
+  const endpoint = '/api/gf/petty/aliases?supplierCode=S004';
+  const view = async () => (await api(ctx.app, p.cookies.gf_sc!, 'GET', endpoint)).body;
+  expect((await api(ctx.app, p.cookies.gf_clerk!, 'GET', endpoint)).status).toBe(403);
+  const checked = await view();
+  expect(checked).toMatchObject({ entityId, supplierName: canonical, supplierCode: 'S004', aliases: [] });
+  const link = { supplierCode: 'S004', alias, checked };
+  expect((await post('/api/gf/petty/aliases', { supplierCode: 'S004', alias }, p.cookies.gf_sc!)).status).toBe(400);
+  for (const overrides of [{ supplierName: '合成变更' }, { entityId: entityId + 1 }, { supplierId: checked.supplierId + 1 }]) {
+    expect((await post('/api/gf/petty/aliases', { ...link, checked: { ...checked, ...overrides } }, p.cookies.gf_sc!)).body.error.code).toBe('GF_ALIAS_CHANGED');
+  }
   expect((await post('/api/gf/petty/aliases', link, p.cookies.gf_clerk!)).status).toBe(403);
-  expect((await post('/api/gf/petty/aliases', link, p.cookies.gf_sc!)).status).toBe(200);
+  await Promise.all([link, { ...link, alias: alias + ' ' }].map(async (input) => expect((await post('/api/gf/petty/aliases', input, p.cookies.gf_sc!)).status).toBe(200)));
+  expect((await view()).aliases).toEqual([alias]);
   const d = await dept();
   const a = await mall(d);
   expect(a.status, JSON.stringify(a.body)).toBe(201);

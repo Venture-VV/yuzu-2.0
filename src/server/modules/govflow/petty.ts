@@ -630,15 +630,52 @@ export function registerPettyRoutes(app: FastifyInstance, deps: Deps) {
   registerDeliveryRoutes(app, deps, staffOnly);
 
   app.post('/api/gf/petty/preview', { preHandler: staffOnly }, async (req) => visiblePreview(sql, await assess(sql, req.actor, parse(PettyFields, req.body), todayIn(tz)), req.actor));
+  // 03。供应链负责人先按有效 ERP 编码核对经营主体和主档，前端不接受任意数字 ID。
+  const aliasCode = z.string().trim().min(1).max(80);
+  app.get('/api/gf/petty/aliases', { preHandler: staffOnly }, async (req) => {
+    const { supplierCode } = parse(z.object({ supplierCode: aliasCode.optional() }), req.query ?? {});
+    const entity = await storeEntity(sql);
+    const allowed = await hasRole(req.actor, ['supply_chain_head'], { entityId: entity, departmentId: null });
+    if (!supplierCode) return { allowed };
+    if (!allowed) throw forbidden('需要本主体供应链负责人核对别名');
+    const [row] = await sql<
+      { name: string; entityName: string; id: number; code: string }[]
+    >`SELECT s.name,e.name AS entity_name,s.id,s.code FROM suppliers s JOIN legal_entities e ON e.id=${entity} WHERE s.code=${supplierCode} AND s.active AND e.active`;
+    if (!row) throw notFound('查无有效供应商编码');
+    const names = await sql<{ name: string }[]>`SELECT name_key AS name FROM gf_petty_aliases WHERE entity_id=${entity} AND supplier_id=${row.id} ORDER BY name_key LIMIT 31`;
+    return {
+      supplierCode: row.code,
+      supplierName: row.name,
+      entityName: row.entityName,
+      entityId: entity,
+      supplierId: Number(row.id),
+      aliases: names.slice(0, 30).map((r) => r.name),
+      more: names.length > 30,
+    };
+  });
   app.post('/api/gf/petty/aliases', { preHandler: staffOnly }, async (req) => {
-    const v = parse(z.object({ supplierCode: z.string().trim().min(1).max(80), alias: z.string().trim().min(2).max(80) }), req.body);
+    const v = parse(
+      z.object({
+        supplierCode: aliasCode,
+        alias: z
+          .string()
+          .trim()
+          .min(2)
+          .max(80)
+          .refine((s) => normSupplier(s).length >= 2 && normSupplier(s).length <= 80, '请核对别名长度'),
+        checked: z.object({ supplierId: z.number().int().positive(), entityId: z.number().int().positive(), supplierName: z.string().min(1) }),
+      }),
+      req.body,
+    );
     return sql.begin(async (tx) => {
       await setTxTimeouts(tx);
       const entity = await storeEntity(tx, true);
       if (!(await rolesOf(tx, req.actor.id, undefined, { entityId: entity, departmentId: null })).includes('supply_chain_head')) throw forbidden('需要本主体供应链负责人核对别名');
       await lockNames(tx, entity, true);
-      const [row] = await tx<{ id: number }[]>`SELECT id FROM suppliers WHERE code=${v.supplierCode} AND active FOR SHARE`;
+      const [row] = await tx<{ id: number; name: string }[]>`SELECT id,name FROM suppliers WHERE code=${v.supplierCode} AND active FOR SHARE`;
       if (!row) throw notFound('查无有效供应商编码');
+      if (v.checked.supplierId !== Number(row.id) || v.checked.entityId !== entity || v.checked.supplierName !== row.name)
+        throw conflict('GF_ALIAS_CHANGED', '经营主体或供应商档案已经变化，请重新核对');
       const prev = await vendor(tx, entity, v.alias);
       if (prev.id !== null && prev.id !== Number(row.id)) throw conflict('GF_ALIAS_EXISTS', '该名称已对应其他供应商，不可覆盖');
       if (prev.id === null) {

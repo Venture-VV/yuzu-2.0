@@ -61,7 +61,7 @@ export function PettyPanel({ meta }: { meta: GfMeta }) {
           </Button>
         )}
       </div>
-      {meta.myRoles.includes('supply_chain_head') && <AliasForm />}
+      <AliasForm />
       <Card className="p-4 text-[13px] text-ink-2">
         单笔 {rulesYuan(rules.pettyBasicCents)}且 {rules.pettyBasicQty} 件以内基础审核（同日同供应商合并算），超出要写比价说明；部门备用金默认日 {rulesYuan(rules.deptDailyCents)}、月{' '}
         {rulesYuan(rules.deptMonthlyCents)}（核定过的按核定），紧急或超额由部门负责人、财总、CFO 依次审批；合同、工程、服务外包、预付款、固定资产不走零星采购。
@@ -122,29 +122,75 @@ export function PettyPanel({ meta }: { meta: GfMeta }) {
 function AliasForm() {
   const [supplierCode, setCode] = useState('');
   const [alias, setAlias] = useState('');
+  const endpoint = '/api/gf/petty/aliases';
+  const rights = useQuery({ queryKey: ['gf', 'petty', 'alias-rights'], queryFn: () => api.get<{ allowed: boolean }>(endpoint) });
+  const lookup = useMutation({
+    mutationFn: (code: string) =>
+      api.get<{ supplierCode: string; supplierName: string; entityName: string; entityId: number; supplierId: number; aliases: string[]; more: boolean }>(
+        endpoint + '?supplierCode=' + encodeURIComponent(code),
+      ),
+  });
+  const checked = lookup.data?.supplierCode === supplierCode.trim() ? lookup.data : undefined;
   const toast = useToast();
   const m = useMutation({
-    mutationFn: () => api.post('/api/gf/petty/aliases', { supplierCode, alias }),
+    mutationFn: () => api.post(endpoint, { supplierCode, alias, checked }),
     onSuccess: () => {
       toast({ title: '别名已关联到当前经营主体', tone: 'success' });
       setAlias('');
+      lookup.reset();
+      setCode('');
     },
   });
+  if (!rights.data?.allowed) return null;
   return (
     <details className="rounded-md bg-paper-2 p-3 text-[13px]">
       <summary className="cursor-pointer">核对供应商别名</summary>
       <p className="my-2 text-ink-2">使用已核实的 ERP 供应商编码。同一主体的所有门店将按该档案累计，已关联的名称不能覆盖。</p>
       <div className="flex flex-wrap items-end gap-2">
         <Field label="供应商编码" htmlFor="gf-alias-code">
-          <Input id="gf-alias-code" value={supplierCode} onChange={(e) => setCode(e.target.value)} />
+          <Input
+            id="gf-alias-code"
+            maxLength={80}
+            disabled={lookup.isPending || m.isPending}
+            value={supplierCode}
+            onChange={(e) => {
+              setCode(e.target.value);
+              lookup.reset();
+              m.reset();
+            }}
+          />
         </Field>
-        <Field label="供应商别名" htmlFor="gf-alias-value">
-          <Input id="gf-alias-value" value={alias} onChange={(e) => setAlias(e.target.value)} />
-        </Field>
-        <Button disabled={!supplierCode.trim() || alias.trim().length < 2} loading={m.isPending} onClick={() => m.mutate()}>
-          确认关联
+        <Button
+          variant="secondary"
+          disabled={!supplierCode.trim() || m.isPending}
+          loading={lookup.isPending}
+          onClick={() => {
+            m.reset();
+            lookup.mutate(supplierCode.trim());
+          }}
+        >
+          核对档案
         </Button>
       </div>
+      {lookup.isError && (
+        <p role="alert" className="mt-2 text-clay">
+          {errorMessage(lookup.error)}
+        </p>
+      )}
+      {checked && (
+        <div className="mt-3 space-y-2">
+          <p>
+            <strong>{checked.entityName}</strong> · {checked.supplierName}（{checked.supplierCode}）
+          </p>
+          <p className="break-words text-ink-2">{checked.aliases.length ? '已核别名' + (checked.more ? '（前 30 个）' : '') + '　' + checked.aliases.join('、') : '暂无已核别名'}</p>
+          <Field label="供应商别名" htmlFor="gf-alias-value">
+            <Input id="gf-alias-value" disabled={m.isPending} maxLength={80} value={alias} onChange={(e) => setAlias(e.target.value)} />
+          </Field>
+          <Button disabled={!supplierCode.trim() || alias.trim().length < 2} loading={m.isPending} onClick={() => m.mutate()}>
+            确认关联至{checked.supplierName}
+          </Button>
+        </div>
+      )}
       {m.isError && (
         <p role="alert" className="mt-2 text-clay">
           {errorMessage(m.error)}
