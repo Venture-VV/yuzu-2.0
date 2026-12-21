@@ -3,7 +3,7 @@
 //   - 找入口时给页面上的链接、页签打分排先后（只按界面上写着的字，不记路径）；
 //   - 一次跑的结果压成「签名」，两次跑逐项比（同一份描述连跑两次要一致到可比，藏掉一个入口要报出来）；
 //   - 结果和飞书「柚子问题登记（进化线）」的「问题」表比对：新问题、复测「信号消失 / 仍在」、重开。
-// 浏览器那一半在 e2e/flow-probe/agent.ts、agent-run.ts；这里不连浏览器、不要数据库，用例 tests/config-agent.test.ts（秒级）。
+// 浏览器那一半在 e2e/flow-probe/agent.ts、agent-run.ts（判定的防退化 agent.spec.ts，合成页面）；这里不连浏览器、不要数据库，用例 tests/config-agent.test.ts（秒级）。
 //
 //   node scripts/config-agent.mjs --compare <上次 report.json> <这次 report.json>   # 逐项比，不一样退出码 1
 //   node scripts/config-agent.mjs --push <report.json>                             # 写进飞书「问题」表（来源「AI 配置员」）
