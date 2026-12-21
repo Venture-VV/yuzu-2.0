@@ -65,7 +65,7 @@ import { currentStoreId } from '../lib/store-context';
 import { lockOpKey } from '../lib/fences';
 import { DeliverRoomField, findGuestByRoom, findGuestByTag, prepareDiningOrder } from './dining-order-v8115';
 import { comboPartsOf, withDishOptions } from './dish-options';
-import { loadDishZoneLimits, storeZones } from './dish-zones';
+import { storeZones } from './dish-zones';
 import { loadDishLocations, menuZoneIds, zonesWithKind } from './dish-locations';
 import { loadRoomSets } from './room-sets';
 import type { ComboPartPlan, KitchenFlags } from './dish-lines';
@@ -609,9 +609,8 @@ export async function diningMenu(db: Db, deps: Deps): Promise<DiningMenu> {
   const dishes = await withDishOptions(db, await kitchenDishes(db, today, { at: now, timeZone: deps.config.timezone }), today);
   // 餐饮菜单与包房套餐第 1 批（RS1、RS2，docs/DINING_ROOM_SETS.md 第 3.2 节）：分区就是楼层；限了分区的菜带上分区编号，点单页按楼层只列这一层的
   const zones = await storeZones(db);
-  // 菜品 SKU 表第 2 批（SM28）：按表点单的门店照菜勾的出餐位置算（写了的照写的、没写的照默认），与下单时的核对是同一份规则
-  const locations = await loadDishLocations(db);
-  const limits = locations ? menuZoneIds(dishes, await zonesWithKind(db), locations) : await loadDishZoneLimits(db, zones);
+  // 菜品 SKU 表第 2 批（SM28）：照菜勾的出餐位置算（写了的照写的、没写的照默认），与下单时的核对是同一份规则
+  const limits = menuZoneIds(dishes, await zonesWithKind(db), await loadDishLocations(db));
   // 第 2 批：包房套餐带人数范围（套餐才查）
   const sets = await loadRoomSets(
     db,
@@ -1067,7 +1066,7 @@ export function registerDiningRoutes(app: FastifyInstance, deps: Deps) {
           const priced = mealPriceChanges(was.mealPeriods, parsed.mealPeriods);
           if (priced.length) throw forbidden(`${priced.map((k) => MEAL_PERIOD_LABELS[k]).join('、')}的餐费、单独卖只有能「修改经营规则设置」的人能改（起止时间可以改）`);
         }
-        // 菜品 SKU 表第 3 批：小分类只由菜品表定（第 4.2 节），「餐厅点单必须填桌号」换成按表点单以后一直要（SM17），保存餐饮规则不动这两样
+        // 菜品 SKU 表第 3 批：小分类只由菜品表定（第 4.2 节），保存餐饮规则不动它（「餐厅点单必须填桌号」按表点单起常开，SM17，迁移 1041 去掉了存着的值）
         return { ...before, ...parsed };
       },
       ctxOf(req),
@@ -1195,7 +1194,7 @@ export function registerDiningRoutes(app: FastifyInstance, deps: Deps) {
       : order.toRoom;
     const { toRoom: _toRoom, ...rest } = req.body as Record<string, unknown>;
     // 点单页只能点进厨房的菜（其他项目、手动金额请到前台登记）
-    await postCharges(deps, visitId, { ...rest, customLines: [] } as never, ctxOf(req), { dining: { onlyKitchen: true }, buffet: true, ...(toRoom ? { toRoom } : {}) });
+    await postCharges(deps, visitId, { ...rest, customLines: [] } as never, ctxOf(req), { dining: { onlyKitchen: true }, ...(toRoom ? { toRoom } : {}) });
     return diningGuestOf(sql, body.visitId);
   });
 

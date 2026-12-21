@@ -250,8 +250,8 @@ export async function copyMenu(deps: Deps, id: number, raw: unknown, ctx: OpCont
   try {
     return await deps.sql.begin(async (tx) => {
       const cur = await lockMenu(tx, id, input.version);
-      const cats = await tx<{ id: number; name: string; nameEn: string; periods: string[]; startMinute: number | null; endMinute: number | null; sortOrder: number; active: boolean }[]>`
-        SELECT id, name, name_en, periods, start_minute, end_minute, sort_order, active FROM emenu_categories WHERE menu_id = ${id} ORDER BY id FOR UPDATE`;
+      const cats = await tx<{ id: number; name: string; nameEn: string; sortOrder: number; active: boolean }[]>`
+        SELECT id, name, name_en, sort_order, active FROM emenu_categories WHERE menu_id = ${id} ORDER BY id FOR UPDATE`;
       const [last] = await tx<{ n: number }[]>`SELECT coalesce(max(sort_order), 0)::int AS n FROM emenu_menus WHERE store_id = ${currentStoreId()}`;
       const [row] = await tx<{ id: number }[]>`
         INSERT INTO emenu_menus (name, name_en, zone_ids, rooms, all_zones, periods, sort_order, active, created_by, updated_by)
@@ -260,8 +260,8 @@ export async function copyMenu(deps: Deps, id: number, raw: unknown, ctx: OpCont
       const newId = Number(row!.id);
       for (const c of cats) {
         const [nc] = await tx<{ id: number }[]>`
-          INSERT INTO emenu_categories (menu_id, name, name_en, periods, start_minute, end_minute, sort_order, active, created_by, updated_by)
-          VALUES (${newId}, ${c.name}, ${c.nameEn}, ${c.periods}::text[], ${c.startMinute}, ${c.endMinute}, ${c.sortOrder}, ${c.active}, ${ctx.actor.id}, ${ctx.actor.id}) RETURNING id`;
+          INSERT INTO emenu_categories (menu_id, name, name_en, sort_order, active, created_by, updated_by)
+          VALUES (${newId}, ${c.name}, ${c.nameEn}, ${c.sortOrder}, ${c.active}, ${ctx.actor.id}, ${ctx.actor.id}) RETURNING id`;
         const pages = await tx<{ id: number }[]>`SELECT id FROM emenu_pages WHERE category_id = ${c.id} ORDER BY sort_no`;
         for (const p of pages) {
           const [np] = await tx<{ id: number }[]>`

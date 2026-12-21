@@ -33,9 +33,6 @@ export const effectiveOrderSwitches = (category: readonly OrderSwitch[] | null, 
 
 export const isRoomOrderOutlet = (v: unknown): v is RoomOrderOutlet => typeof v === 'string' && (ROOM_ORDER_OUTLETS as readonly string[]).includes(v);
 
-/** 一道菜在房态点单里归哪个分类：有点单小分类的（水吧：手作饮料、糖水、调酒）按小分类，没有的（果吧）按价目分类 */
-export const roomOrderCategoryOf = (d: { group: string; category: string }): string => d.group || d.category.trim() || '其他';
-
 /** 一次最多点几行；每行最多几份 */
 export const MAX_ROOM_ORDER_LINES = 30;
 export const MAX_ROOM_ORDER_QUANTITY = 99;
@@ -50,13 +47,6 @@ export const parseRoomKey = (key: string): { spaceId: number } | { roomId: numbe
   if (!Number.isSafeInteger(id)) return null;
   return m[1] === 's' ? { spaceId: id } : { roomId: id };
 };
-
-/** 门店的配置：每个出品口能点哪几个分类（null 为全部） */
-export interface RoomOrderConfig {
-  outlets: Record<RoomOrderOutlet, { categories: string[] | null }>;
-  updatedAt: string | null;
-  updatedBy: string | null;
-}
 
 /** 卡片上的：这次在用（房里现在的客人）点了几单、多少钱（退掉的不算） */
 export interface RoomOrderSummary {

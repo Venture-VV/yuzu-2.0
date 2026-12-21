@@ -70,11 +70,6 @@ export interface DiningRules {
   /** 水吧赠饮每几小时一杯（WG2，默认 2）：从上一杯免费的那一单下单起满这么多小时，再点的才能再免 */
   waterGiftHours: number;
   /**
-   * 餐厅点单必须填桌号（菜单配置第 3a 批，MC16，默认关、正式切换那天打开）：开着时点单页只刷手牌点不了餐厅的菜（要选桌台，好按分区核对能不能点）；
-   * 平板本来就要填桌号；水吧、果吧在吧台刷手牌照旧不用填
-   */
-  requireTable: boolean;
-  /**
    * 水吧、果吧的供应时间（店主 2026-12-15 SM40，docs/DISH_SKU_MATRIX.md 第 4.5 节）：各一段，null = 不限（照旧只看餐段）。
    * 设了的，这一处的菜只在勾的出餐时间与供应时间重叠的时候卖（@shared/menu-rules 的 barSaleWindows）；起止时间「餐饮设置」的人能改
    */
@@ -139,7 +134,6 @@ export const DEFAULT_DINING_RULES: DiningRules = {
   mealPeriods: DEFAULT_MEAL_PERIODS.map((p) => ({ ...p })),
   firstCupFree: true,
   waterGiftHours: 2,
-  requireTable: false,
   // SM42：默认不限，升级上来的店和以前一样；店里在餐饮设置填了才生效
   barHours: { water: null, fruit: null },
 };

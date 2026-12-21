@@ -3,7 +3,7 @@
 //     核对确认时的合计、口味备注与整单备注印在出品单上、扣沽清、出出品单），出品单的「送到哪」写「房 V08」；出品屏、自动打印照旧；
 //   · 操作编号按出品口单独成类 room_order_water / room_order_fruit（Codex 安全审查 e1c3203、404eb2f：不与挂账 bill_post 共用，水吧果吧也分开，
 //     只有一个出品口下单权限的人确认作废时碰不到别的挂账、另一个出品口的点单）；断网后的「结果待确认」在 /api/room-center/order-ops/:outlet/:key 查回、作废；同一编号原样重提返回第一次的那一单，不会重复挂账；
-//   · 只能点这一个出品口、这个出品口配置里允许的分类（room_order_outlets），逐行按出品口核对下单权限（与点单页同一个 assertOrderOutlets）；
+//   · 只能点这一个出品口、菜品表里「其他包房」勾了的菜（每道菜的出餐位置，SM4、SM27），逐行按出品口核对下单权限（与点单页同一个 assertOrderOutlets）；
 //   · 每一单另记 room_orders / room_order_lines（只追加）：哪间房、挂在哪位客人上、出品单号、经办人与时间；撤单就是作废那几行账单明细
 //     （/api/frontdesk/lines/:id/void，「退菜：水吧 / 果吧的菜」逐行核对、留审计），这里不另做一套。
 // 锁（docs/LOCKING.md「房态点单」）：操作编号 → 房间一行（客房或空间，共享键锁）→ 来访 → 账单 → 沽清 → 出品单（postChargesTx 原来的顺序）→ 最后写 room_orders；
@@ -25,8 +25,6 @@ import {
   ROOM_ORDER_OUTLETS,
   isRoomOrderOutlet,
   parseRoomKey,
-  roomOrderCategoryOf,
-  type RoomOrderConfig,
   type RoomOrderHistory,
   type RoomOrderOutlet,
   type RoomOrderResult,
@@ -142,42 +140,30 @@ export async function currentVisitIds(db: Db, ref: RoomRef): Promise<number[]> {
 
 // ───────────────────────── 配置 ─────────────────────────
 
-/** 还没换算的门店兜底用（菜品 SKU 表第 3 批删掉了维护页与读写接口，换成表里「其他包房」那一列，SM4） */
-export async function roomOrderConfig(db: Db): Promise<RoomOrderConfig> {
-  const rows = await db<{ outlet: string; categories: string[] | null; updatedAt: string; updatedBy: string | null }[]>`
-    SELECT o.outlet, o.categories, o.updated_at, s.display_name AS updated_by
-    FROM room_order_outlets o LEFT JOIN staff s ON s.id = o.updated_by WHERE o.store_id = ${currentStoreId()} ORDER BY o.updated_at DESC`;
-  const outlets = Object.fromEntries(ROOM_ORDER_OUTLETS.map((o) => [o, { categories: rows.find((r) => r.outlet === o)?.categories ?? null }])) as RoomOrderConfig['outlets'];
-  return { outlets, updatedAt: rows[0]?.updatedAt ?? null, updatedBy: rows[0]?.updatedBy ?? null };
-}
-
 /**
  * 房态点单面板的菜单（Codex 审查 4eef781）：只要水吧或果吧的下单权限就能读（平板、康美部不一定有点单页的菜单权限），
  * 只给这个账号能下单的出品口、门店配置里能点的分类；做法、加料、套餐内容与点单页同一份
  */
 async function roomOrderMenu(db: Db, deps: Deps, actor: Actor): Promise<DiningMenu> {
-  const [menu, config, locations] = await Promise.all([diningMenu(db, deps), roomOrderConfig(db), loadDishLocations(db)]);
+  const [menu, locations] = await Promise.all([diningMenu(db, deps), loadDishLocations(db)]);
   const dishes = menu.dishes.filter((d) => {
     if (!isRoomOrderOutlet(d.outlet) || !can(actor, ROOM_ORDER_PERMISSIONS[d.outlet])) return false;
-    // 菜品 SKU 表第 2 批（SM28）：按表点单的门店看菜品表「其他包房」那一列（SM4、SM27），不再看下面的分类
-    if (locations) return roomsAllowed(locations.get(d.id), d.outlet);
-    const allowed = config.outlets[d.outlet].categories;
-    return allowed === null || allowed.includes(roomOrderCategoryOf(d));
+    // 菜品 SKU 表第 2 批（SM28）：看菜品表「其他包房」那一列（SM4、SM27）
+    return roomsAllowed(locations.get(d.id), d.outlet);
   });
   return { ...menu, dishes };
 }
 
 // ───────────────────────── 下单 ─────────────────────────
 
-/** 逐行核对：都在这一个出品口、都在配置允许的分类里、都进厨房（不在这里的整单拒绝，写明哪几样） */
+/** 逐行核对：都在这一个出品口、「其他包房」都勾了、都进厨房（不在这里的整单拒绝，写明哪几样） */
 async function assertRoomOrderItems(db: Db, outlet: RoomOrderOutlet, itemIds: number[]) {
   const ids = [...new Set(itemIds)];
   const rows = await db<{ id: number; name: string; category: string; diningOutlet: string | null; diningGroup: string; stationName: string | null }[]>`
     SELECT i.id, i.name, i.category, i.dining_outlet, i.dining_group, s.name AS station_name
     FROM service_items i LEFT JOIN kitchen_stations s ON s.id = i.station_id WHERE i.id IN ${db(ids)}`;
   if (rows.length !== ids.length) throw unprocessable('ITEM_NOT_FOUND', '有菜已经停用或删除，请刷新后重新点');
-  const [{ outlets }, locations] = await Promise.all([roomOrderConfig(db), loadDishLocations(db)]);
-  const allowed = outlets[outlet].categories;
+  const locations = await loadDishLocations(db);
   const wrong: string[] = [];
   const blocked: string[] = [];
   const slots = await loadDiningOutlets(db);
@@ -188,18 +174,13 @@ async function assertRoomOrderItems(db: Db, outlet: RoomOrderOutlet, itemIds: nu
     }
     const slot = diningSlotOf({ outlet: r.diningOutlet, group: r.diningGroup, category: r.category, stationName: r.stationName }, slots);
     if (slot.outlet !== outlet) wrong.push(r.name);
-    else if (locations) {
-      if (!roomsAllowed(locations.get(Number(r.id)), slot.outlet)) blocked.push(r.name);
-    } else if (allowed !== null && !allowed.includes(roomOrderCategoryOf({ group: slot.group, category: r.category }))) blocked.push(r.name);
+    else if (!roomsAllowed(locations.get(Number(r.id)), slot.outlet)) blocked.push(r.name);
   }
   if (wrong.length) {
     throw unprocessable('ROOM_ORDER_OUTLET', `${wrong.map((n) => `「${n}」`).join('')}不是${ROOM_ORDER_OUTLET_LABELS[outlet]}的，请在对应的页签里点`);
   }
-  if (blocked.length && locations) {
-    throw new AppError(403, 'ROOM_ORDER_CATEGORY', `${blocked.map((n) => `「${n}」`).join('')}在房间里不能点（菜品表里「其他包房」没勾），请删掉或到点单页点`, { items: blocked });
-  }
   if (blocked.length) {
-    throw new AppError(403, 'ROOM_ORDER_CATEGORY', `${blocked.map((n) => `「${n}」`).join('')}不在房态点单能点的分类里（店长在「后台 → 房态点单」设置），请删掉或到点单页点`, { items: blocked });
+    throw new AppError(403, 'ROOM_ORDER_CATEGORY', `${blocked.map((n) => `「${n}」`).join('')}在房间里不能点（菜品表里「其他包房」没勾），请删掉或到点单页点`, { items: blocked });
   }
 }
 

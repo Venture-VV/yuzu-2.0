@@ -1,15 +1,14 @@
 // 菜品 SKU 表第 1 批（店主 2026-12-14《菜品SKU-模版》，docs/DISH_SKU_MATRIX.md 第 2–4、8 节，docs/PENDING_DECISIONS.md SM1–SM27）：
 // 菜品管理里导出、上传一张表，一道菜 = 一行（SKU 编码、菜名、分类、出餐时间、出餐位置、厨房档口、售价）。
 //
-//   · 导出：把现在散在各处的设置换算进表（第 8 节）——出餐时间看售卖餐段（只设了自定钟点的按重叠的餐段勾，列进「算不出来」）；
-//     出餐位置 = 这道菜限定的分区 ∩「分类在哪能点」里能点的，「其他包房」= 房态点单能点的（SM27：叫「其他包房」的分区合成这一列）；
+//   · 导出：出餐时间看售卖餐段（只设了自定钟点的按重叠的餐段勾，列进「算不出来」）；
+//     出餐位置、「其他包房」看每道菜自己的出餐位置（dish-locations.ts，SM27：叫「其他包房」的分区合成最后一列）；
 //     档口1 = 菜自己配的档口（第 3 批起没有分组默认档口，SM8），档口2、3 = 同时出单档口；售价 = 默认档的价（几档不一样的列进「算不出来」）。
 //     只导在售的菜：表就是在卖的菜单（下架的、导入的草稿不在表里）；
 //   · 上传：先核对、列变更清单（只读），有一处问题整份不生效；确认后一次生效（新增、修改、表里没有的停售、重新上架，SM21），
 //     留一份上传前的样子，能整份退回上一份（SM9）；
 //   · 第 2 批（SM28「更新版本就换」）：出餐位置（含「其他包房」）写进每道菜自己的出餐位置（dish-locations.ts），点单按它核对。
-//     应用启动时 ensureDishLocations 换算一次：按当时实际生效的「分类在哪能点」×「能点的分区」×「房态点单能点的分类」算出每道菜的位置，
-//     与默认不一样的才存（换算前后点单结果不变）；还没换算的门店第一次上传时先换算。
+//     老设置（「分类在哪能点」「能点的分区」「房态点单能点的分类」）在 v8.4.189 起的启动换算里换成了它，迁移 1041 删掉了老设置与换算。
 //   · 和「已删除的菜」重名（LS18，店主 2026-12-16「我不想跳出去处理」）：表里写了它的编码或菜名的就地恢复再按表改；
 //     升级 763 清理掉的菜（LS17）不占名字、编码当新菜；和别的收银项目重名的预览就报（生效时不会再被「价目里已经有了」拒绝）；
 //     表里给现有的菜改名也一样不能和别的菜、已删除的菜、别的收银项目重名（#698，同菜品管理里改名）。
@@ -70,8 +69,7 @@ import {
 import { DISH_DRAFT_PRICE, DISH_OUTLET_PERMISSIONS, DISH_PRICE_PERMISSION, DISH_PRICE_TIER, keptDishPrice, MAX_DISH_NAME } from '@shared/dishes';
 import { mergeWater, parseWaterChoices, waterTextOf, type WaterChoice, type WaterField } from '@shared/water-drinks';
 import { can } from '@shared/permissions';
-import { defaultRooms, defaultZoneAllowed, type DishLocation } from '@shared/dish-locations';
-import type { Db, Sql, Tx } from '../db';
+import type { Db, Tx } from '../db';
 import { guardAny } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
 import { ctxOf, type Actor, type Deps, type OpContext } from '../lib/context';
@@ -79,18 +77,16 @@ import { conflict, notFound, unprocessable } from '../lib/errors';
 import { hashRequest } from '../lib/idempotency';
 import { lockSettings } from '../lib/rule-settings';
 import { readSheet } from '../lib/sheet-read';
-import { currentStoreId, forEachStore } from '../lib/store-context';
+import { currentStoreId } from '../lib/store-context';
 import { settingRow, upsertSetting } from '../lib/store-settings';
-import { withTx } from '../lib/tx';
 import { parse } from '../lib/validate';
 import { buildWorkbook, colName, type WbCell, type WbSheet } from '../lib/xlsx';
-import { materializeGroupStations } from './dining-v8224';
 import { lockZones } from './dining-zones';
 import { writeDishDrafts } from './dish-drafts';
-import { loadDishLocations, saveDishLocations, writeDishLocations } from './dish-locations';
+import { writeDishLocations } from './dish-locations';
 import { writePrintStations } from './dish-print-stations';
 import { writeSalePeriods } from './dish-sale-fields';
-import { assertOutlet, changeDishPriceTx, createDishTx, lockDishLedger, lockItems, replaceDishMethodsTx, runDishOp, setDishActiveTx, type MethodSet } from './dishes';
+import { assertOutlet, changeDishPriceTx, createDishTx, lockItems, replaceDishMethodsTx, runDishOp, setDishActiveTx, type MethodSet } from './dishes';
 import { syncProductLibrary } from './product-library';
 import { loadSheetState, type DishNow, type SheetState } from './dish-sheet-state';
 
@@ -906,54 +902,6 @@ const ApplyInput = z.object({
 });
 
 /**
- * 换成按表点单（SM28「更新版本就换」）：这家店还没有每道菜自己的出餐位置的，按此刻实际生效的老规则算一遍
- * （loadSheetState 的推算，与导出的表一样），和默认不一样的才存；换算过的不再换。
- * 事务里；调用方已取「菜品维护」咨询锁（启动时）或菜品行（上传时），这里取门店的「分区」锁。返回这一次换算了没有
- */
-export async function ensureDishLocations(tx: Tx, staffId: number | null): Promise<boolean> {
-  await lockZones(tx);
-  if ((await loadDishLocations(tx)) !== null) return false;
-  const s = await loadSheetState(tx);
-  const locZones = s.allZones.filter((z) => z.id !== s.roomsZone?.id);
-  const map = new Map<number, DishLocation>();
-  for (const d of s.dishes) {
-    const def = locZones.filter((z) => defaultZoneAllowed(d.slot.outlet, z.buffet)).map((z) => z.id);
-    const loc: DishLocation = {};
-    if (def.length !== d.locZoneIds.length || def.some((z) => !d.locZoneIds.includes(z))) loc.zones = d.locZoneIds;
-    if (d.rooms !== defaultRooms(d.slot.outlet, s.roomsZone)) loc.rooms = d.rooms;
-    if (loc.zones !== undefined || loc.rooms !== undefined) map.set(d.id, loc);
-  }
-  await saveDishLocations(tx, map, staffId);
-  await writeAudit(tx, {
-    staffId,
-    action: 'dish_locations_converted',
-    targetType: 'dish',
-    detail: { summary: `换成按菜品表点单：${s.dishes.length} 道菜按原来的设置换算成出餐位置（${map.size} 道和默认不一样）`, dishes: s.dishes.length, explicit: map.size },
-  });
-  return true;
-}
-
-/**
- * 档口属于哪一处（菜品 SKU 表第 2 批 2b，SM1、SM28「更新版本就换」）：还空着的档口按此刻的推算写上（与导出的表一样：
- * 挂着的菜多数在哪一处，没有菜的看名字），以后在「餐饮设置 → 出品档口」里改。档口全公司一套，换一次就够。
- * 事务里；调用方已取「菜品维护」咨询锁（改档口属于哪一处也先取它，见 dining.ts），这里锁空着的档口行（id 升序）。返回写了几个
- */
-export async function fillStationOutlets(tx: Tx): Promise<number> {
-  const empty = await tx<{ id: number }[]>`SELECT id FROM kitchen_stations WHERE outlet IS NULL ORDER BY id FOR NO KEY UPDATE`;
-  if (empty.length === 0) return 0;
-  const s = await loadSheetState(tx);
-  const filled = s.stations.filter((x) => empty.some((e) => Number(e.id) === x.id));
-  for (const x of filled) await tx`UPDATE kitchen_stations SET outlet = ${x.outlet}, updated_at = now() WHERE id = ${x.id} AND outlet IS NULL`;
-  await writeAudit(tx, {
-    staffId: null,
-    action: 'kitchen_station_outlets_filled',
-    targetType: 'kitchen_station',
-    detail: { summary: `出品档口按挂着的菜写上属于哪一处：${filled.map((x) => `${x.name} ${DINING_OUTLET_LABELS[x.outlet]}`).join('、')}`.slice(0, 200), stations: filled.length },
-  });
-  return filled.length;
-}
-
-/**
  * 档口改成属于别的一处之前（SM1：菜跟着主档口走，出品口不再逐道设）：主档口是它、还在原来那一处的菜（含下架的）不让改，
  * 先在菜品表里换档口或分类。调用方已取「菜品维护」咨询锁与档口行
  */
@@ -970,43 +918,6 @@ export async function assertStationOutletFree(tx: Tx, stationId: number, to: Din
     'STATION_OUTLET_IN_USE',
     `「${name}」还挂着 ${other.length} 道不是${DINING_OUTLET_LABELS[to]}的菜（${names}${other.length > 3 ? '等' : ''}），先在菜品表里给它们换档口或分类，再改属于哪一处`,
   );
-}
-
-/**
- * 应用启动时（开端口之前）每家店换算一次；出错只记一行、不拦启动——没换算的门店照旧按老规则核对，下一次启动或第一次上传菜品表时再换
- */
-export async function convertDishLocationsAtStartup(sql: Sql, log: (msg: string) => void, onError: (msg: string, error: unknown) => void): Promise<void> {
-  try {
-    // 第 3 批 3a（SM8）：分组默认档口落到菜上（菜全公司一套，一次就够；落了以后出单只看菜自己配的档口）
-    const done = await withTx(sql, async (tx) => {
-      await lockDishLedger(tx);
-      return materializeGroupStations(tx);
-    });
-    if (done) log(`分组默认档口：${done.moved} 道菜改成原来实际出到的档口，${done.drafts} 道导入的草稿算配好了档口（出单前后一样）`);
-  } catch (error) {
-    onError('分组默认档口落到菜上失败（这次启动起出单只看菜自己配的档口，下次启动再落）', error);
-  }
-  try {
-    // 档口全公司一套：先在默认门店里把空着的档口写上属于哪一处（之后换算出餐位置、导出都照它）
-    const filled = await withTx(sql, async (tx) => {
-      await lockDishLedger(tx);
-      return fillStationOutlets(tx);
-    });
-    if (filled) log(`出品档口：${filled} 个档口按挂着的菜写上属于哪一处（餐厅 / 水吧 / 果吧）`);
-  } catch (error) {
-    onError('出品档口属于哪一处换算失败（照旧按挂着的菜推算，下次启动再写）', error);
-  }
-  try {
-    await forEachStore(sql, async (storeId) => {
-      const done = await withTx(sql, async (tx) => {
-        await lockDishLedger(tx);
-        return ensureDishLocations(tx, null);
-      });
-      if (done) log(`菜品出餐位置：门店 ${storeId} 换成按菜品表点单（按原来的设置换算，点单结果不变）`);
-    });
-  } catch (error) {
-    onError('菜品出餐位置换算失败（这家店照旧按原来的设置核对，下次启动再换）', error);
-  }
 }
 
 /** 在锁里重算、对摘要、写进去；返回改了几道 */
@@ -1116,7 +1027,7 @@ async function applyPlan(
       if (made) await tx`UPDATE service_items SET dish_sort = ${slotOrder(i.slot, nextOutlets) * 1000 + order.get(k)!} WHERE id = ${made.id}`;
     }
   }
-  // ③ 出餐位置（门店的「分区」锁）：写进每道菜自己的出餐位置（第 2 批，dish-locations.ts）；还没换算的门店先换算。
+  // ③ 出餐位置（门店的「分区」锁）：写进每道菜自己的出餐位置（第 2 批，dish-locations.ts）。
   //    停用分区上原来能点的照原样留着（表里只有在用的位置）
   const locChanges = new Map<number, { zones: number[]; rooms: boolean }>();
   for (const i of p.items) {
@@ -1127,7 +1038,6 @@ async function applyPlan(
     }
   }
   await lockZones(tx);
-  await ensureDishLocations(tx, ctx.actor.id);
   await writeDishLocations(tx, locChanges, ctx.actor.id);
   // 改过的菜都推进版本（只改了出餐时间、同时出单档口、出餐位置的也算）：上传以前打开的编辑框再保存会被拒，不会把旧值写回去（Codex #589 P1）
   const touchedIds = p.items.filter((i) => i.id !== null && i.kind).map((i) => i.id!);

@@ -2,7 +2,7 @@
 //   · 分类（group）：出品口跟着档口1 所属的那一处（SM1、SM13：档口1 没换的照这道菜原来的出品口）；名单里没有的新分类
 //     加进这一处的名单（与上传菜品表一样，第 4.2 节），加的时候没有在售的菜用的分类去掉；果吧不分类；
 //   · 出餐位置（locations）：勾了的在用的位置与「其他包房」，写进每道菜自己的出餐位置（与上传菜品表同一份，dish-locations.ts）；
-//     还没换算的门店先换算；停用的位置上原来能点的照原样留着（表里、编辑框里都只有在用的位置）。
+//     停用的位置上原来能点的照原样留着（表里、编辑框里都只有在用的位置）。
 // 加锁（docs/LOCKING.md「菜品管理」）：调用方已取「菜品维护」咨询锁与菜品行；加分类取规则锁，出餐位置取门店的「分区」锁（在规则锁之后）。
 
 import { z } from 'zod';
@@ -31,7 +31,6 @@ import { settingRow, upsertSetting } from '../lib/store-settings';
 import { lockZones } from './dining-zones';
 import { loadDiningOutlets } from './dining-v8139';
 import { loadDishLocations, writeDishLocations, zonesWithKind } from './dish-locations';
-import { ensureDishLocations } from './dish-sheet';
 
 interface FieldChange {
   label: string;
@@ -59,7 +58,7 @@ export interface StationOutletRow {
   id: number;
   name: string;
   active: boolean;
-  /** 档口属于哪一处；还没写的（没换算的库）按名字推 */
+  /** 档口属于哪一处；还没写的（迁移 895 以前建的档口）按名字推 */
   outlet: DiningOutlet;
 }
 
@@ -141,7 +140,6 @@ export const addDishGroup = (tx: Tx, slot: DiningSlot, staffId: number): Promise
 export async function writeSheetLocations(tx: Tx, id: number, next: { zones: number[]; rooms: boolean } | undefined, outletBefore: DiningOutlet | null, staffId: number): Promise<FieldChange[]> {
   if (next === undefined) return [];
   await lockZones(tx);
-  await ensureDishLocations(tx, staffId);
   const all = await zonesWithKind(tx);
   const roomsZone = all.find((z) => z.name === DISH_SHEET_ROOMS) ?? null;
   const shown = all.filter((z) => z.active && z.id !== roomsZone?.id);
@@ -149,7 +147,7 @@ export async function writeSheetLocations(tx: Tx, id: number, next: { zones: num
     if (!shown.some((z) => z.id === zid)) throw unprocessable('DISH_ZONE_UNKNOWN', '选的出餐位置有的已经停用或删掉了，请刷新后重选');
   }
   if (next.zones.length === 0 && !next.rooms) throw unprocessable('DISH_LOCATIONS_EMPTY', '出餐位置至少勾一个');
-  const loc = outletBefore === null ? undefined : (await loadDishLocations(tx))?.get(id);
+  const loc = outletBefore === null ? undefined : (await loadDishLocations(tx)).get(id);
   const locZones = all.filter((z) => z.id !== roomsZone?.id);
   const curZones = outletBefore === null ? [] : (loc?.zones ?? locZones.filter((z) => defaultZoneAllowed(outletBefore, z.buffet)).map((z) => z.id));
   const curRooms = outletBefore === null ? null : (loc?.rooms ?? defaultRooms(outletBefore, roomsZone));

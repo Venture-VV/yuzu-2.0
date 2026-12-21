@@ -1,24 +1,21 @@
 // 菜品 SKU 表：此刻的样子（从 dish-sheet.ts 拆出，治理基线单个源文件不超过 1500 行）。
-// 导出、上传核对、退回、换算出餐位置都先读它：档口、分区、菜品表上的菜（含下架的）与已删除、还能恢复的菜（LS18），
+// 导出、上传核对、退回都先读它：档口、分区、菜品表上的菜（含下架的）与已删除、还能恢复的菜（LS18），
 // 每道菜的出餐时间、出餐位置、档口、售价、做法按导出那张表的写法换算好。只读。
 
 import type { TierPrice } from '@shared/catalog';
-import { DINING_OUTLET_KEYS, diningOutletsOf, dishSlotOf, slotKey, stationOutletByName, type DiningOutlet, type DiningOutletDef, type DiningRules, type DiningSlot } from '@shared/dining';
+import { DINING_OUTLET_KEYS, diningOutletsOf, dishSlotOf, stationOutletByName, type DiningOutlet, type DiningOutletDef, type DiningRules, type DiningSlot } from '@shared/dining';
 import { MEAL_PERIOD_KEYS, type MealPeriod, type MealPeriodKey } from '@shared/dining-meals';
 import type { DishWindow } from '@shared/dining-v8139';
 import { DISH_SHEET_ROOMS, DISH_SHEET_STATIONS } from '@shared/dish-sheet';
 import { keptDishPrice, type DishMethodGroup, type DishMethodOption } from '@shared/dishes';
 import { defaultRooms, defaultZoneAllowed, type DishLocation } from '@shared/dish-locations';
-import { effectiveAccess, isCategoryAccess } from '@shared/menu-rules';
-import { isRoomOrderOutlet, roomOrderCategoryOf as roomOrderCategoryOfDish } from '@shared/room-orders';
 import type { Db } from '../db';
-import { currentStoreId, DEFAULT_STORE_ID } from '../lib/store-context';
+import { currentStoreId } from '../lib/store-context';
 import { loadDiningRules } from './dining';
 import { saleWindowsOf } from './dining-v8139';
 import { loadDishDrafts } from './dish-drafts';
-import { loadDishLocations, type DishLocations } from './dish-locations';
+import { loadDishLocations } from './dish-locations';
 import { printStationsOf } from './dish-print-stations';
-import { loadDishZoneLimits } from './dish-zones';
 import type { MethodSet } from './dishes';
 import { skuCodesOf } from './product-sku-codes';
 
@@ -81,28 +78,6 @@ export interface SheetState {
   purgedCodes: Set<string>;
   /** 不是菜的收银项目（项目、服务……）的名字（小写 → 原样）：新菜不能和它们同名（与菜品管理新建一样） */
   otherNames: Map<string, string>;
-  /** 存着的「其他包房」（店里传过表以后有） */
-  storedRooms: Map<number, boolean>;
-  limits: Map<number, number[]>;
-  /** 已按表点单的门店：每道菜自己的出餐位置；null = 还没换算（按老规则推算） */
-  locations: DishLocations | null;
-  /** 分区编号 → 点单分类 → 能不能点（设过的格子） */
-  cells: Map<number, Map<string, string>>;
-}
-
-export const DISH_ROOM_ORDERS_KEY = 'dish_room_orders';
-
-async function ownRooms(db: Db): Promise<Map<number, boolean>> {
-  const storeId = currentStoreId();
-  const [row] =
-    storeId === DEFAULT_STORE_ID
-      ? await db<{ value: unknown }[]>`SELECT value FROM settings WHERE key = ${DISH_ROOM_ORDERS_KEY}`
-      : await db<{ value: unknown }[]>`SELECT value FROM store_settings WHERE store_id = ${storeId} AND key = ${DISH_ROOM_ORDERS_KEY}`;
-  const out = new Map<number, boolean>();
-  const value = row?.value;
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return out;
-  for (const [k, v] of Object.entries(value as Record<string, unknown>)) if (/^[1-9][0-9]*$/.test(k) && typeof v === 'boolean') out.set(Number(k), v);
-  return out;
 }
 
 /** 一天里的哪几分钟（跨午夜的分两段） */
@@ -153,17 +128,13 @@ export async function loadSheetState(db: Db): Promise<SheetState> {
     WHERE NOT i.technician_required AND i.dish_purged_at IS NULL
     ORDER BY i.id`;
   const ids = rows.map((r) => Number(r.id));
-  const [stationRows, zoneRows, codes, co, windows, limits, storedRooms, drafts, cellRows, roomCfg, locations, methodRows, methodGroupRows, purgedRows, otherRows] = await Promise.all([
+  const [stationRows, zoneRows, codes, co, windows, drafts, locations, methodRows, methodGroupRows, purgedRows, otherRows] = await Promise.all([
     db<{ id: number; name: string; active: boolean; outlet: string | null }[]>`SELECT id, name, active, outlet FROM kitchen_stations ORDER BY sort_order, id`,
     db<ZoneNow[]>`SELECT id, name, active, buffet FROM dining_zones WHERE store_id = ${currentStoreId()} ORDER BY sort_order, id`,
     skuCodesOf(db, 'service_item'),
     printStationsOf(db, ids),
     saleWindowsOf(db, ids),
-    loadDishZoneLimits(db),
-    ownRooms(db),
     loadDishDrafts(db),
-    db<{ zoneId: number; slot: string; access: string }[]>`SELECT zone_id, slot, access FROM dining_category_rules WHERE store_id = ${currentStoreId()}`,
-    db<{ outlet: string; categories: string[] | null }[]>`SELECT outlet, categories FROM room_order_outlets WHERE store_id = ${currentStoreId()}`,
     loadDishLocations(db),
     db<{ itemId: number; name: string; groupName: string | null; price: number }[]>`
       SELECT item_id, name, group_name, price FROM dish_methods WHERE item_id = ANY(${ids}) ORDER BY item_id, sort_no, name`,
@@ -184,12 +155,6 @@ export async function loadSheetState(db: Db): Promise<SheetState> {
   const zones = allZones.filter((z) => z.active && z.id !== roomsZone?.id);
   const locZones = allZones.filter((z) => z.id !== roomsZone?.id);
   const activeIds = new Set(zones.map((z) => z.id));
-  const cells = new Map<number, Map<string, string>>();
-  for (const c of cellRows) {
-    const m = cells.get(Number(c.zoneId)) ?? new Map<string, string>();
-    m.set(c.slot, c.access);
-    cells.set(Number(c.zoneId), m);
-  }
   const mealPeriods: readonly MealPeriod[] = rules.mealPeriods ?? [];
   // 档口属于哪一处：先看菜（实际出到这个档口的菜多数在哪）
   const slotOfRow = (r: (typeof rows)[number]) => {
@@ -212,7 +177,6 @@ export async function loadSheetState(db: Db): Promise<SheetState> {
     active: s.active,
     outlet: s.outlet === 'restaurant' || s.outlet === 'water' || s.outlet === 'fruit' ? s.outlet : inferStationOutlet(s.name, counts.get(Number(s.id))),
   }));
-  const roomCats = (o: string) => roomCfg.find((c) => c.outlet === o)?.categories ?? null;
   const all: DishNow[] = rows.map((r) => {
     const id = Number(r.id);
     const slot = slotOfRow(r);
@@ -227,33 +191,10 @@ export async function loadSheetState(db: Db): Promise<SheetState> {
       if (meals.length === 0) meals = [...MEAL_PERIOD_KEYS];
       notes.push('原来按自定钟点卖，表里按重叠的餐段勾的；不改这几格，上传后照旧按自定钟点卖');
     } else meals = [...MEAL_PERIOD_KEYS];
-    // 出餐位置。已按表点单的门店：每道菜自己存的（没写的照默认）
-    let locZoneIds: number[];
-    let rooms: boolean;
-    if (locations) {
-      const loc: DishLocation | undefined = locations.get(id);
-      locZoneIds = loc?.zones ? locZones.filter((z) => loc.zones!.includes(z.id)).map((z) => z.id) : locZones.filter((z) => defaultZoneAllowed(slot.outlet, z.buffet)).map((z) => z.id);
-      rooms = loc?.rooms ?? defaultRooms(slot.outlet, roomsZone);
-    } else {
-      // 还没换算：限定的分区 ∩「分类在哪能点」里能点的（与 menu-rules.ts 下单核对同一个算法；自助位置「收钱，记手牌」没做，算不能点）
-      const limit = limits.get(id);
-      const allowedIn = (z: ZoneNow) => {
-        if (limit && !limit.includes(z.id)) return false;
-        const stored = cells.get(z.id)?.get(slotKey(slot));
-        const access = effectiveAccess(stored !== undefined && isCategoryAccess(stored) ? stored : undefined, slot, z.buffet);
-        if (z.buffet && access === 'charge' && z.active) notes.push(`「${z.name}」里设的是「收钱，记手牌」（还没做，现在点不了），表里没勾`);
-        return access === 'on';
-      };
-      locZoneIds = locZones.filter(allowedIn).map((z) => z.id);
-      // 其他包房：存过的照存的；没存过的按房态点单能点的分类（餐厅的菜房态点单点不了）；叫「其他包房」的分区能点也算（SM27）
-      const derived = isRoomOrderOutlet(slot.outlet) && (roomCats(slot.outlet) === null || roomCats(slot.outlet)!.includes(roomOrderCategoryOfDish({ group: slot.group, category: r.category })));
-      const fromZone = roomsZone ? allowedIn(roomsZone) : false;
-      const stored = storedRooms.get(id);
-      const roomBase = stored ?? derived;
-      if (roomsZone && stored === undefined && derived !== fromZone)
-        notes.push(`「${DISH_SHEET_ROOMS}」原来分区与房间不一样（${fromZone ? '分区里能点、房间里不能点' : '房间里能点、分区里不能点'}），表里按勾了算`);
-      rooms = roomBase || fromZone;
-    }
+    // 出餐位置：每道菜自己存的（没写的照默认）
+    const loc: DishLocation | undefined = locations.get(id);
+    const locZoneIds = loc?.zones ? locZones.filter((z) => loc.zones!.includes(z.id)).map((z) => z.id) : locZones.filter((z) => defaultZoneAllowed(slot.outlet, z.buffet)).map((z) => z.id);
+    const rooms = loc?.rooms ?? defaultRooms(slot.outlet, roomsZone);
     const zoneIds = locZoneIds.filter((z) => activeIds.has(z));
     // 3d（SM11）：一道菜一个售价；升级 918 以后只有一档
     const price = keptDishPrice(r.prices) ?? 0;
@@ -292,5 +233,5 @@ export async function loadSheetState(db: Db): Promise<SheetState> {
   });
   const dishes = all.filter((d) => !d.deleted);
   const deleted = all.filter((d) => d.deleted);
-  return { stations, zones, allZones, roomsZone, outlets, rules, dishes, deleted, purgedCodes, otherNames, storedRooms, limits, cells, locations };
+  return { stations, zones, allZones, roomsZone, outlets, rules, dishes, deleted, purgedCodes, otherNames };
 }

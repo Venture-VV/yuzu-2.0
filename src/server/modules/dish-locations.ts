@@ -1,8 +1,8 @@
 // 菜品 SKU 表第 2 批「规则换新」（店主 2026-12-15 SM28「更新版本就换」，docs/DISH_SKU_MATRIX.md 第 4.3、10 节；规则在 @shared/dish-locations）：
 // 一道菜此刻能不能点 = 这一单的出餐位置勾了 + 现在的时间勾了 + 在售、没沽清。这里管「位置」这一样：
-//   · 存在按店的设置 dish_locations（只读本店自己的、不回落到全公司的：分区编号是按店的）。有这一行 = 这家店已按表点单——
-//     应用启动时换算一次（dish-sheet.ts 的 ensureDishLocations：按当时「分类在哪能点」×「能点的分区」×「房态点单能点的分类」
-//     实际生效的结果写成每道菜自己的出餐位置，与导出的表一样，换算前后点单结果不变）；还没换算的门店照旧按老规则核对（menu-rules.ts）；
+//   · 存在按店的设置 dish_locations（只读本店自己的、不回落到全公司的：分区编号是按店的），只存和默认不一样的菜；
+//     没有这一行 = 每道菜都照默认（@shared/dish-locations 的 defaultZoneAllowed、defaultRooms）。
+//     老规则（「分类在哪能点」「能点的分区」「房态点单能点的分类」）在 v8.4.189 起的启动换算里换成了这一份，迁移 1041 删掉了老设置；
 //   · 核对的地方（服务端照同一份规则拦，绕过页面也一样）：
 //       桌台点单、平板只填桌号的单 → 按桌所在的位置（tables.ts）；平板刷手牌、填了桌号的单 → 同上，自助位置的桌不收刷手牌的单（SM4）；
 //       吧台刷手牌点水吧、果吧 → 按「水吧台」「果吧台」（SM18，dining-order-v8115.ts）；房态点单 → 按「其他包房」（room-orders.ts）；
@@ -21,18 +21,15 @@ import { loadDiningOutlets } from './dining-v8139';
 
 export type DishLocations = Map<number, DishLocation>;
 
-/** 这家店存的那一份；null = 还没换算（照旧按「分类在哪能点」） */
-export async function loadDishLocations(db: Db): Promise<DishLocations | null> {
+/** 这家店存的那一份（只有和默认不一样的菜）；没存过为空 */
+export async function loadDishLocations(db: Db): Promise<DishLocations> {
   const storeId = currentStoreId();
   const [row] =
     storeId === DEFAULT_STORE_ID
       ? await db<{ value: unknown }[]>`SELECT value FROM settings WHERE key = ${DISH_LOCATIONS_KEY}`
       : await db<{ value: unknown }[]>`SELECT value FROM store_settings WHERE store_id = ${storeId} AND key = ${DISH_LOCATIONS_KEY}`;
-  return row ? parseDishLocations(row.value) : null;
+  return row ? parseDishLocations(row.value) : new Map();
 }
-
-/** 已按表点单（换算过）的门店 */
-export const sheetRulesOn = async (db: Db): Promise<boolean> => (await loadDishLocations(db)) !== null;
 
 /** 整份写（调用方已取「分区」锁）；去掉已经删掉的分区 */
 export async function saveDishLocations(tx: Tx, map: ReadonlyMap<number, DishLocation>, staffId: number | null): Promise<void> {
@@ -43,12 +40,12 @@ export async function saveDishLocations(tx: Tx, map: ReadonlyMap<number, DishLoc
 }
 
 /**
- * 改几道菜（事务里；「菜品维护」锁、这几道菜、门店的「分区」锁都已取；已换算的门店）：给了的那一样照给的写，
+ * 改几道菜（事务里；「菜品维护」锁、这几道菜、门店的「分区」锁都已取）：给了的那一样照给的写，
  * null 的那一样回到默认，没给的不动
  */
 export async function writeDishLocations(tx: Tx, changes: ReadonlyMap<number, { zones?: readonly number[] | null; rooms?: boolean | null }>, staffId: number): Promise<void> {
   if (changes.size === 0) return;
-  const map = (await loadDishLocations(tx)) ?? new Map<number, DishLocation>();
+  const map = await loadDishLocations(tx);
   for (const [id, c] of changes) {
     const next: DishLocation = { ...map.get(id) };
     if (c.zones === null) delete next.zones;
@@ -64,7 +61,7 @@ export async function writeDishLocations(tx: Tx, changes: ReadonlyMap<number, { 
 /** 删分区（调用方已取「分区」锁）：写了这个位置的菜去掉它（剩下的位置照旧） */
 export async function dropZoneFromLocations(tx: Tx, zoneId: number, staffId: number): Promise<void> {
   const map = await loadDishLocations(tx);
-  if (!map || ![...map.values()].some((l) => l.zones?.includes(zoneId))) return;
+  if (![...map.values()].some((l) => l.zones?.includes(zoneId))) return;
   await saveDishLocations(tx, map, staffId);
 }
 
@@ -98,16 +95,11 @@ const quoted = (names: readonly string[]) => names.map((n) => `「${n}」`).join
 
 /**
  * 下单前核对：这几道菜在这张桌所在的出餐位置能不能点（只读、不加锁）。area 是桌的区域（分区名），buffet 为这一单按自助算
- * （桌台点单看开台时定的种类，MC12）。还没换算的门店照旧按「分类在哪能点」核对。
+ * （桌台点单看开台时定的种类，MC12）。
  * 没有位置的桌（区域空着、或不在分区名单里）：写了出餐位置的菜不能点，没写的照默认（与以前「限了分区的菜」一样）
  */
 export async function assertDishLocations(db: Db, at: { area: string; buffet: boolean }, itemIds: number[]): Promise<void> {
   const map = await loadDishLocations(db);
-  if (map === null) {
-    // 还没换算的门店照旧（menu-rules 经分区连到 dining.ts、收银挂账，在这里静态引用会和挂账绕成一圈：bills.ts 先求值时整单备注的模式还没定义）
-    const { assertZoneCategories } = await import('./menu-rules');
-    return assertZoneCategories(db, at, itemIds);
-  }
   const { zone, blocked } = await blockedAt(db, map, at, itemIds);
   if (blocked.length === 0) return;
   const names = blocked.map((b) => b.name);
@@ -133,22 +125,19 @@ async function blockedAt(db: Db, map: DishLocations, at: { area: string; buffet:
 }
 
 /**
- * 平板菜单按桌显示（电子菜单第 E4 批，MU30）：这几道菜里这个位置不卖的（下单时 assertDishLocations 会拒的）。
- * 还没换算的门店返回空（照旧不按位置藏）
+ * 平板菜单按桌显示（电子菜单第 E4 批，MU30）：这几道菜里这个位置不卖的（下单时 assertDishLocations 会拒的）
  */
 export async function itemsBlockedAt(db: Db, at: { area: string; buffet: boolean }, itemIds: number[]): Promise<Set<number>> {
-  const map = await loadDishLocations(db);
-  if (map === null || itemIds.length === 0) return new Set();
-  return new Set((await blockedAt(db, map, at, itemIds)).blocked.map((b) => b.id));
+  if (itemIds.length === 0) return new Set();
+  return new Set((await blockedAt(db, await loadDishLocations(db), at, itemIds)).blocked.map((b) => b.id));
 }
 
 /**
- * 吧台刷手牌、不选桌的单（SM18；已换算的门店）：水吧的菜按「水吧台」、果吧的菜按「果吧台」那一列核对；
+ * 吧台刷手牌、不选桌的单（SM18）：水吧的菜按「水吧台」、果吧的菜按「果吧台」那一列核对；
  * 店里没有这个位置的不核对。餐厅的菜由「要选桌」拦（SM17），送到客房的不看
  */
 export async function assertBarLocations(db: Db, itemIds: number[]): Promise<void> {
   const map = await loadDishLocations(db);
-  if (map === null) return;
   const items = await dishOutlets(db, itemIds);
   const zones = await zonesWithKind(db);
   const blocked: { name: string; where: string }[] = [];
