@@ -8,6 +8,8 @@
 //   /api/gf/files/:id                 下载补登的文件（看得到事项 / 特批的人）
 //   /api/gf/config…                   流程与阈值（8.2.15，config.ts）
 
+import { seesRequestPricesNow } from '../requester-prices';
+import { mayReadDelivery } from './petty-delivery';
 import { createHash } from 'node:crypto';
 import type { FastifyInstance, preHandlerAsyncHookHandler } from 'fastify';
 import { z } from 'zod';
@@ -48,13 +50,17 @@ import { imageSize } from '../../lib/image-size';
 import { blobOffloadMode, cleanupQuarantinedAfterCommit, placeBufferBlob, readBlobBuffer, registerBlobObject, withBlobGcSharedLock } from '../blobs';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
 import { hashRequest } from '../../lib/idempotency';
+import { currentStoreId } from '../../lib/store-context';
 import { nextDocNo, setTxTimeouts } from '../../lib/tx';
 import { idParam, parse } from '../../lib/validate';
 import { NOT_EMPLOYEE_ROLES } from '../oa/org';
 import { notify } from '../oa/notifications';
+import { openContractDue, registerSpecialControls } from './contract-tasks';
 import { registerGovflowExport } from './export';
 import {
   actFlow,
+  assertExecutionAuthority,
+  executionIssue,
   addCc,
   docOf,
   docScope,
@@ -75,8 +81,14 @@ import {
   type DocRow,
   type FlowRow,
 } from './engine';
+import { registerEvidenceRoutes } from './payment-evidence';
 import { registerGfConfigRoutes } from './config';
 import { loadGfRules } from './rules';
+import { registerProxyRoutes } from './proxies';
+import { registerControl, controlAccess, controlView } from './control';
+import { assertNotPaused, blockingHold } from './holds';
+import { CONTROL_STATES } from '@shared/govflow-control';
+import { lockOpKey } from '../../lib/fences';
 import { templateFor } from './types';
 
 const iso = (d: Date | string | null) => (d === null ? null : new Date(d).toISOString());
@@ -85,14 +97,22 @@ const uuid = z.uuid('缺少有效的操作编号，请刷新页面后重试');
 /** 看全部事项的：角色映射管理（店主）、内控、董事长 */
 async function seesAll(db: Db, actor: Actor): Promise<boolean> {
   if (can(actor, 'gf.roles')) return true;
-  const roles = await rolesOf(db, actor.id);
+  const roles = await rolesOf(db, actor.id, undefined, { entityId: null, departmentId: null });
   return roles.includes('internal_control') || roles.includes('chairman');
 }
 
 /** 能不能看这个事项：发起人、履约执行人、事项本人、审批链里能审或审过的、知会的、看全部的 */
-async function canView(db: Db, actor: Actor, doc: DocRow): Promise<boolean> {
+export async function canView(db: Db, actor: Actor, doc: DocRow): Promise<boolean> {
+  const sourceId = doc.docType === 'payment' ? Number(doc.payload.authorizationId) : doc.payload.paymentAuthorization ? doc.id : 0;
+  if (sourceId) {
+    const [scope] = await db`SELECT FROM gf_payment_authorities WHERE doc_id=${sourceId} AND store_id=${currentStoreId()}`;
+    if (!scope) return false;
+    const scoped = await rolesOf(db, actor.id, undefined, docScope(doc));
+    if (scoped.some((r) => ['cashier', 'finance_reviewer', 'finance_chief', 'cfo'].includes(r))) return true;
+  }
   if ([doc.createdBy, doc.performerId, doc.subjectStaffId].includes(actor.id)) return true;
-  if (await seesAll(db, actor)) return true;
+  if ((await seesAll(db, actor)) || (await controlAccess(db, doc, actor))) return true;
+  if (await mayReadDelivery(db, doc, actor.id)) return true;
   const [hit] = await db<{ n: number }[]>`
     SELECT (SELECT count(*) FROM gf_flow_actions a JOIN gf_flows f ON f.id = a.flow_id WHERE f.doc_id = ${doc.id} AND a.actor_id = ${actor.id})
          + (SELECT count(*) FROM gf_cc WHERE doc_id = ${doc.id} AND staff_id = ${actor.id})
@@ -311,9 +331,15 @@ async function cardsOf(db: Db, actor: Actor, rows: Record<string, unknown>[], ti
     const r = raw as unknown as ListRow;
     const flow = await latestFlow(db, doc.id);
     const st = await statusOf(db, doc, flow?.status ?? null, timeZone);
+    const state = await blockingHold(db, doc.id);
+    const contractDueOn = doc.payload.paymentAuthorization || doc.payload.authorizationId || doc.payload.specialId || doc.docType === 'contract' ? await openContractDue(db, doc) : null;
+    const paused = !!state && state.state !== 'cleared';
     let canAct = false;
     let currentLabel: string | null = null;
-    if (flow?.status === 'pending') {
+    if (paused) {
+      const minutes = Math.max(0, Math.floor((Date.now() - new Date(state.createdAt).getTime()) / 60000));
+      currentLabel = state.source ? '关联来源事项已暂停' : `第 ${state.level} 级 · ${CONTROL_STATES[state.state]} · ${minutes} 分钟${state.dueOn ? ' · 截止 ' + state.dueOn : ''}`;
+    } else if (flow?.status === 'pending') {
       currentLabel = `第 ${flow.currentLevel} 级 · ${nodeLabel(flow.nodes[flow.currentLevel - 1]!)}`;
       const waiting = await waitingSeats(db, doc, flow);
       canAct = waiting.some((w) => w.staffIds.includes(actor.id));
@@ -328,11 +354,13 @@ async function cardsOf(db: Db, actor: Actor, rows: Record<string, unknown>[], ti
       entityName: r.entityName,
       flags: doc.flags as GfFlag[],
       status: st.status,
-      overdue: st.overdue,
+      contractDueOn,
+      overdue: st.overdue || (!!contractDueOn && contractDueOn < todayIn(timeZone)),
       createdByName: r.createdByName,
       createdAt: iso(r.createdAt)!,
       currentLabel,
       canAct,
+      paused,
     });
   }
   return out;
@@ -342,9 +370,16 @@ const LIST_SELECT = (db: Db) => db`
   SELECT d.*, dp.name AS department_name, e.name AS entity_name, c.display_name AS created_by_name
   FROM gf_docs d LEFT JOIN departments dp ON dp.id = d.department_id LEFT JOIN legal_entities e ON e.id = d.entity_id JOIN staff c ON c.id = d.created_by`;
 
-async function listDocs(deps: Deps, actor: Actor, box: 'mine' | 'todo' | 'cc' | 'all'): Promise<GfDocCard[]> {
+async function listDocs(deps: Deps, actor: Actor, box: 'mine' | 'todo' | 'cc' | 'all' | 'holds'): Promise<GfDocCard[]> {
   const db = deps.sql;
   const tz = deps.config.timezone;
+  if (box === 'holds') {
+    const candidates = await db`${LIST_SELECT(db)} WHERE d.id IN (SELECT doc_id FROM (
+      SELECT DISTINCT ON(doc_id) doc_id,state FROM gf_control_events ORDER BY doc_id,id DESC) h WHERE state IN ('dispute','correction','review')) ORDER BY d.id`;
+    const visible = [];
+    for (const row of candidates) if (await canView(db, actor, docOf(row))) visible.push(row);
+    return cardsOf(db, actor, visible, tz);
+  }
   if (box === 'mine') return cardsOf(db, actor, await db`${LIST_SELECT(db)} WHERE d.created_by = ${actor.id} ORDER BY d.id DESC LIMIT 200`, tz);
   if (box === 'cc') {
     return cardsOf(db, actor, await db`${LIST_SELECT(db)} WHERE d.id IN (SELECT doc_id FROM gf_cc WHERE staff_id = ${actor.id}) ORDER BY d.id DESC LIMIT 200`, tz);
@@ -369,20 +404,32 @@ async function detail(deps: Deps, actor: Actor, id: number): Promise<GfDocDetail
   let nodes: GfNodeView[] = [];
   let actions: GfActionView[] = [];
   let mySeats: string[] = [];
+  const proxyNotes: string[] = [];
+  const control = await controlView(db, doc, flow, actor, names);
+  if (card?.paused && !control.paused) {
+    control.paused = true;
+    control.actions = [];
+  }
   if (flow) {
-    const acts = await db<{ id: number; level: number; action: GfActionView['action']; seat: string; actorId: number; comment: string; createdAt: Date }[]>`
-      SELECT id, level, action, seat, actor_id, comment, created_at FROM gf_flow_actions WHERE flow_id = ${flow.id} ORDER BY id`;
+    const acts = await db<
+      { id: number; level: number; action: GfActionView['action']; seat: string; actorId: number; comment: string; createdAt: Date; principalId: number | null; validUntil: string | null }[]
+    >`
+      SELECT a.id,a.level,a.action,a.seat,a.actor_id,a.comment,a.created_at,m.staff_id AS principal_id,p.valid_until::text AS valid_until
+      FROM gf_flow_actions a LEFT JOIN gf_role_proxies p ON p.id=a.proxy_id LEFT JOIN gf_role_members m ON m.id=p.member_id WHERE a.flow_id=${flow.id} ORDER BY a.id`;
     actions = acts.map((a) => ({
       id: Number(a.id),
       level: a.level,
       action: a.action,
       seat: seatLabel(a.seat),
-      actorName: names.get(Number(a.actorId)) ?? `#${a.actorId}`,
+      actorName: (names.get(Number(a.actorId)) ?? `#${a.actorId}`) + (a.principalId ? `（代理 ${names.get(Number(a.principalId))}，至 ${a.validUntil}）` : ''),
       comment: a.comment,
       createdAt: iso(a.createdAt)!,
     }));
     const ctx = await seatContext(db, doc, flow);
-    const waiting = flow.status === 'pending' ? await waitingSeats(db, doc, flow, ctx) : [];
+    const waiting = !control.paused && flow.status === 'pending' ? await waitingSeats(db, doc, flow, ctx) : [];
+    for (const proxy of ctx.proxies ?? [])
+      if (waiting.some((w) => w.seat === proxy.role && w.staffIds.includes(proxy.agentId)))
+        proxyNotes.push(`${seatLabel(proxy.role)} · ${names.get(proxy.agentId)} 代理 ${names.get(proxy.principalId)}，至 ${proxy.validUntil}`);
     nodes = flow.nodes.map((n, i) => {
       const level = i + 1;
       const levelActs = acts.filter((a) => a.level === level);
@@ -412,9 +459,21 @@ async function detail(deps: Deps, actor: Actor, id: number): Promise<GfDocDetail
   const specials = await listSpecials(db, db`s.doc_id = ${id}`, deps.config.timezone);
   const owner = doc.createdBy === actor.id;
   const approved = flow?.status === 'approved';
+  const authorizationIssue = approved && !doc.completedAt && !control.paused ? await executionIssue(db, doc, flow) : null;
   return {
     ...card!,
-    payload: payloadForView(doc),
+    authorizationIssue,
+    control,
+    proxyNotes,
+    policy: flow?.seatSnapshot?.policy,
+    payload:
+      doc.docType === 'petty_purchase'
+        ? {
+            ...payloadForView(doc),
+            ...(doc.payload.includesMall === true && !(await seesRequestPricesNow(db, actor)) ? { combinedCents: null, combinedQty: null, requestedGapCents: null, approvedGapCents: null } : {}),
+            canInvoice: owner || (await rolesOf(db, actor.id, undefined, docScope(doc))).some((r) => r === 'finance_chief' || r === 'finance_reviewer'),
+          }
+        : payloadForView(doc),
     departmentId: doc.departmentId,
     entityId: doc.entityId,
     performerId: doc.performerId,
@@ -432,16 +491,22 @@ async function detail(deps: Deps, actor: Actor, id: number): Promise<GfDocDetail
     specials,
     mySeats,
     // 与撤回接口一致：开始执行（付过款）的不能撤；付款的重新授权被驳回、原来批准过的可以撤回放掉占用
-    canWithdraw: owner && !doc.withdrawnAt && !doc.execStartedAt && !approved && (flow?.status !== 'rejected' || (await everApproved(db, doc.id))),
-    canSubmit: owner && !doc.withdrawnAt && (flow === null || flow.status === 'returned' || flow.status === 'cancelled'),
+    canWithdraw: !control.paused && owner && !doc.withdrawnAt && !doc.execStartedAt && !approved && (flow?.status !== 'rejected' || (await everApproved(db, doc.id))),
+    canSubmit: !control.paused && owner && !doc.withdrawnAt && (flow === null || flow.status === 'returned' || flow.status === 'cancelled'),
     canExecute:
+      !authorizationIssue &&
+      !control.paused &&
       approved &&
       !doc.archivedAt &&
+      !doc.payload.paymentAuthorization &&
+      (doc.docType !== 'payment' || !!doc.completedAt) &&
+      (doc.docType !== 'advance' || !!doc.completedAt) &&
       (hooksOf(doc.docType).executor === 'seal_keeper' ? (await rolesOf(db, actor.id, undefined, docScope(doc))).includes('seal_keeper') : owner || doc.performerId === actor.id),
   };
 }
 
 const ActInput = z.object({
+  flowId: z.number().int().positive().optional(),
   clientKey: uuid,
   action: z.enum(['approve', 'return', 'reject'], '请选同意、退回或驳回'),
   level: z.number().int().positive(),
@@ -455,6 +520,7 @@ const ExecInput = VersionInput.extend({ step: z.enum(['start', 'complete', 'arch
 /** 改事项一行（锁住、核对版本、版本 +1） */
 async function bump(tx: Tx, id: number, version: number) {
   const doc = await loadDoc(tx, id, true);
+  await assertNotPaused(tx, id);
   if (doc.version !== version) throw conflict('VERSION_CONFLICT', '这个事项刚被别人改过，请刷新后再操作');
   await tx`UPDATE gf_docs SET version = version + 1, updated_at = now() WHERE id = ${id}`;
   return doc;
@@ -539,6 +605,7 @@ const OkShotInput = z.object(
 );
 
 const SpecialInput = z.object({
+  contractRequired: z.boolean().optional(),
   clientKey: uuid,
   docId: z.number().int().positive().nullable().default(null),
   title: z.string().trim().min(1, '请写特批事项').max(100, '特批事项最多 100 个字'),
@@ -586,6 +653,7 @@ async function createSpecial(deps: Deps, raw: unknown, actor: Actor, ip?: string
     if (!okShot || !shot || !shotSha) throw badRequest('请上传微信里的 OK 截图', { field: 'okScreenshot' });
     return { okShot, shot, shotSha };
   };
+  if (input.payeeAccount) throw conflict('GF_REAUTH_REQUIRED', '付款请从紧急付款原业务号登记三岗授权，旧双人特批不能付款');
   const readyShot = needShot();
 
   const runTx = (db: Sql, storage: 'db' | 'external') =>
@@ -601,7 +669,9 @@ async function createSpecial(deps: Deps, raw: unknown, actor: Actor, ip?: string
       if (input.confirmerIds.includes(actor.id)) throw unprocessable('GF_SELF_CONFIRM', '登记人不能是确认人之一（两人确认要由别人给出）');
       if (input.docId !== null) {
         const doc = await loadDoc(tx, input.docId, true);
+        await assertNotPaused(tx, input.docId);
         if (doc.withdrawnAt) throw conflict('GF_WITHDRAWN', '关联的事项已撤回');
+        if (doc.docType === 'payment' || doc.payload.paymentAuthorization || doc.payload.serialSpecial) throw conflict('GF_REAUTH_REQUIRED', '请在紧急付款或零采原业务号上办理三岗授权');
         if (!(await canView(tx, actor, doc))) throw forbidden('你看不到要关联的事项');
         // 本人不得特批（业财法 V2.0 第 1 批）：事项的发起人、事项本人不能当确认人
         if (input.confirmerIds.some((id) => id === doc.createdBy || id === doc.subjectStaffId)) {
@@ -621,6 +691,7 @@ async function createSpecial(deps: Deps, raw: unknown, actor: Actor, ip?: string
         VALUES (${specialNo}, ${input.docId}, ${input.title}, ${input.amountCents}, ${input.reason}, ${input.confirmerIds}, ${confirmed}, ${dueOn}, ${actor.id}, ${input.clientKey}, ${requestHash}, ${input.payeeAccount})
         RETURNING id`;
       const id = Number(row!.id);
+      await registerSpecialControls(tx, id, deps.config.timezone, input);
       const objectId = storage === 'external' ? await registerBlobObject(tx, { domain: 'govflow', sha256: sha, sizeBytes: content.length }) : null;
       await tx`
         INSERT INTO gf_files (owner_type, owner_id, purpose, file_name, mime, size_bytes, sha256, content, uploaded_by, storage, object_id)
@@ -785,6 +856,9 @@ export function registerGovflowRoutes(app: FastifyInstance, deps: Deps) {
   setGfTimezone(deps.config.timezone);
   // 流程与阈值（8.2.15）：在这里挂，不另占 app.ts 一行
   registerGfConfigRoutes(app, deps);
+  registerProxyRoutes(app, deps, gfToday);
+  registerControl(app, deps, staffOnly, detail);
+  registerEvidenceRoutes(app, deps, staffOnly, validateGfFile);
 
   app.get('/api/gf/meta', { preHandler: staffOnly }, async (req): Promise<GfMeta> => {
     const entities = await sql<{ id: number; name: string }[]>`SELECT id, name FROM legal_entities ORDER BY id`;
@@ -794,6 +868,7 @@ export function registerGovflowRoutes(app: FastifyInstance, deps: Deps) {
       SELECT id, display_name AS name FROM staff WHERE active AND role NOT IN ${sql(NOT_EMPLOYEE_ROLES as unknown as string[])} ORDER BY display_name`;
     return {
       roles: GF_ROLES.map((role) => ({ role, label: GF_ROLE_LABELS[role] })),
+      canSeeAll: await seesAll(sql, req.actor),
       myRoles: await rolesOf(sql, req.actor.id),
       canManageRoles: can(req.actor, 'gf.roles'),
       entities: entities.map((e) => ({ id: Number(e.id), name: e.name })),
@@ -910,7 +985,7 @@ export function registerGovflowRoutes(app: FastifyInstance, deps: Deps) {
   app.get('/api/gf/roles/changes', { preHandler: manage }, async () => roleChanges(sql));
 
   app.get('/api/gf/docs', { preHandler: staffOnly }, async (req) => {
-    const { box } = parse(z.object({ box: z.enum(['mine', 'todo', 'cc', 'all']).default('mine') }), req.query ?? {});
+    const { box } = parse(z.object({ box: z.enum(['mine', 'todo', 'cc', 'all', 'holds']).default('mine') }), req.query ?? {});
     return listDocs(deps, req.actor, box);
   });
 
@@ -936,6 +1011,7 @@ export function registerGovflowRoutes(app: FastifyInstance, deps: Deps) {
     const input = parse(ActInput, req.body);
     await sql.begin(async (tx) => {
       await setTxTimeouts(tx);
+      await lockOpKey(tx, input.clientKey);
       const doc = await loadDoc(tx, id, true);
       const r = await actFlow(tx, doc, req.actor, input);
       if (!r.replayed) {
@@ -979,6 +1055,7 @@ export function registerGovflowRoutes(app: FastifyInstance, deps: Deps) {
       } else if (doc.createdBy !== req.actor.id && doc.performerId !== req.actor.id) throw forbidden('只有发起人或履约执行人能推进执行');
       const flow = await latestFlow(tx, id);
       if (flow?.status !== 'approved') throw conflict('GF_NOT_APPROVED', '审批通过以后才能执行');
+      if (step !== 'archive') await assertExecutionAuthority(tx, doc, flow);
       await hooksOf(doc.docType).beforeExecute?.(tx, doc, step, req.actor);
       if (step === 'archive') Object.assign(doc, await loadDoc(tx, id));
       if (step === 'start') {
@@ -992,6 +1069,7 @@ export function registerGovflowRoutes(app: FastifyInstance, deps: Deps) {
                    exec_started_at = coalesce(exec_started_at, now()), exec_started_by = coalesce(exec_started_by, ${req.actor.id}) WHERE id = ${id}`;
       } else {
         if (!doc.completedAt) throw conflict('GF_STEP', '完成以后才能归档');
+        if (await openContractDue(tx, doc)) throw conflict('GF_CONTRACT_OPEN', '还有后补合同未核实，不能归档');
         if (doc.backfillOpen) throw conflict('GF_STEP', '还有后补没完成，不能归档');
         await tx`UPDATE gf_docs SET archived_at = now(), archived_by = ${req.actor.id} WHERE id = ${id}`;
       }

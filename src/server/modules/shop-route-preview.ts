@@ -9,6 +9,7 @@ import { forbidden } from '../lib/errors';
 import { clockIn, todayIn } from '../lib/dates';
 import { parse } from '../lib/validate';
 import { loadPurchaseRules } from './inventory/purchase-rules';
+import { vendor, storeEntity, supplierTaken, buyerTaken, purchaseDeptId, loadGfRules } from './govflow/index';
 import { deptPettyToday } from './mall';
 import { pettyBalances, pettyOccupied } from './petty-uses';
 import { allowedStores } from './stores';
@@ -85,8 +86,11 @@ export async function routePreview(deps: Deps, actor: Actor, raw: unknown): Prom
     stockNode = { key: 'stock_check', label: '核库', role: '自主申请无编码，直进审核', status: 'skipped' };
     hints.push({
       code: 'unpriced_custom',
-      tone: 'info',
-      text: '待寻源，金额待定：自主申请提交后由采购归类寻源报价，同日累计与部门日额度在报价后由 ERP 核验。',
+      tone: q.paymentIntent === 'dept_petty' ? 'warning' : 'info',
+      text:
+        q.paymentIntent === 'dept_petty'
+          ? '自主申请暂无供应商报价，不能占用部门备用金。请选择已核价商品，或转正式采购。'
+          : '待寻源，金额待定：自主申请提交后由采购归类寻源报价，同日累计与部门日额度在报价后由 ERP 核验。',
     });
   } else {
     const lineSpecs = parsePreviewLines(q.lines);
@@ -176,6 +180,22 @@ export async function routePreview(deps: Deps, actor: Actor, raw: unknown): Prom
       }
     }
 
+    if (q.paymentIntent === 'dept_petty') {
+      const entity = await storeEntity(db, false, q.storeId);
+      const thresholds = await loadGfRules(db);
+      const pd = await purchaseDeptId(db);
+      let formal = pd !== null && Number(me.departmentId) === pd && (await buyerTaken(db, entity, pd, today)) + sumCents > thresholds.purchaseDeptDailyCents;
+      for (const [sid, cur] of bySupplier) {
+        const prior = await supplierTaken(db, entity, await vendor(db, entity, '', sid), today);
+        if (prior.amount + cur.cents > thresholds.pettySupplierDailyCents) formal = true;
+      }
+      if (formal || byMaterial > 0)
+        hints.push({
+          code: 'petty_formal',
+          tone: 'warning',
+          text: formal ? '同一经营主体的供应商或采购部门今日累计超过零采限额，请保留清单转正式采购。' : '清单还有未核价物品，请先确定报价或改走正式采购。',
+        });
+    }
     if (rules.quoteThresholdCents > 0 && sumCents >= rules.quoteThresholdCents) {
       hints.push({
         code: 'quote_threshold',
@@ -206,6 +226,7 @@ export async function routePreview(deps: Deps, actor: Actor, raw: unknown): Prom
         tone: estimateCents !== null && avail < estimateCents ? 'warning' : 'info',
         text: `拟用部门备用金支付：当前可用余额 ${formatYuan(avail)}，实际占用与报销核销由 ERP 核验。`,
       });
+      if (quota.monthTaken + (estimateCents ?? 0) > quota.monthLimit) hints.push({ code: 'dept_monthly_quota', tone: 'warning', text: '申请月备用金额度不足，请转正式采购或发起专项审批。' });
       const after = quota.taken + (estimateCents ?? 0);
       // 日额度的上限是规定，照写；今日已用、含本单多少都是按价格算出来的（只提过一张单就能倒推出单价），看不到价的人不给，只说超没超
       const used = seesPrices ? `：今日已用 ${formatYuan(quota.taken)}，含本单 ${formatYuan(after)}` : '';

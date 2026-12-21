@@ -1,5 +1,5 @@
 // 业财法「流程与阈值」（店主配置，8.2.15，《业财法审批与 WCP 需求变更》A2，WB4，docs/V8215_GF_CONFIG.md）：
-//   · 阈值：零星采购基础审核线、部门备用金日 / 月额度默认值、采购部门日累计、验收期限、超出基础审核的升级审核角色；
+//   · 阈值：零星采购基础审核线、部门备用金日 / 月额度默认值、采购部门日累计、验收期限、同主体供应商日限；
 //   · 每类事项的流程：内置的还是自己设的（第几版、谁、什么时候），设 / 改（按顺序的节点：部门负责人、履约执行人、某个角色或签、几个角色会签）、
 //     知会角色、清除（回到内置）；每次保存追加一版，已经提交的单不受影响；
 //   · 试算（FlowPreview）：按现在的设置与角色映射排一遍，谁在每一级、哪里没人能审。
@@ -9,7 +9,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { GF_ROLE_LABELS, GF_ROLES, nodeLabel, type GfMeta, type GfNode, type GfRole, type GfStage } from '@shared/govflow';
 import { GF_CONFIG_MAX_COSIGN, GF_CONFIG_MAX_NODES, flowConfigProblems, type GfConfigOverview, type GfFlowConfigView } from '@shared/govflow-config';
-import { escalationText, pettyBasicText, rulesYuan, type GfRules } from '@shared/govflow-petty';
+import { pettyBasicText, rulesYuan, type GfRules } from '@shared/govflow-petty';
 import { centsToInput } from '@shared/money';
 import { api, errorMessage } from '../../lib/api';
 import { formatDateTime } from '../../lib/utils';
@@ -34,7 +34,8 @@ export function FlowConfigPanel({ meta }: { meta: GfMeta }) {
       <Card className="space-y-2 p-4" data-testid="gf-config-flows">
         <h2 className="text-[15px] font-bold text-ink">各类事项的审批流程</h2>
         <p className="text-[13px] text-ink-3">
-          不设就用内置的（按金额、类型自动排）。设了以后之后提交的单按设的走，已经提交的单仍按提交时排好的链；回避、内控加签照旧自动加。零星采购超额的「财总＋CFO 合并特批」照样追加在最后。
+          不设就用内置的（按金额、类型自动排）。设了以后之后提交的单按设的走，已经提交的单仍按提交时排好的链；回避、内控加签照旧自动加。紧急或超额零采固定由部门负责人、财总、CFO
+          依次签署，不受普通流程影响。
         </p>
         <ul className="divide-y divide-line">
           {q.data.flows.map((f) => (
@@ -42,7 +43,7 @@ export function FlowConfigPanel({ meta }: { meta: GfMeta }) {
           ))}
         </ul>
       </Card>
-      <FlowPreview meta={meta} flows={q.data.flows} />
+      <FlowPreview meta={meta} flows={q.data.flows} rules={q.data.rules} />
       {editing && <FlowEditor flow={editing} onClose={() => setEditing(null)} />}
     </div>
   );
@@ -58,11 +59,12 @@ function useSaved() {
 
 // ───────────────────────── 阈值 ─────────────────────────
 
-type CentsKey = 'pettyBasicCents' | 'deptDailyCents' | 'deptMonthlyCents' | 'purchaseDeptDailyCents';
+type CentsKey = 'pettyBasicCents' | 'deptDailyCents' | 'deptMonthlyCents' | 'purchaseDeptDailyCents' | 'pettySupplierDailyCents';
 const CENTS_FIELDS: { key: CentsKey; label: string }[] = [
   { key: 'pettyBasicCents', label: '零星采购基础审核金额（元）' },
   { key: 'deptDailyCents', label: '部门备用金日额度（元，没核定过的部门）' },
   { key: 'deptMonthlyCents', label: '部门备用金月额度（元，没核定过的部门）' },
+  { key: 'pettySupplierDailyCents', label: '同主体同供应商当日累计（元）' },
   { key: 'purchaseDeptDailyCents', label: '采购部门当日累计（元）' },
 ];
 
@@ -74,12 +76,12 @@ function RulesCard({ data }: { data: GfConfigOverview }) {
     pettyBasicCents: centsToInput(r.pettyBasicCents),
     deptDailyCents: centsToInput(r.deptDailyCents),
     deptMonthlyCents: centsToInput(r.deptMonthlyCents),
+    pettySupplierDailyCents: centsToInput(r.pettySupplierDailyCents),
     purchaseDeptDailyCents: centsToInput(r.purchaseDeptDailyCents),
   }));
   const [qty, setQty] = useState(String(r.pettyBasicQty));
   const [days, setDays] = useState(String(r.pettyAcceptDays));
   const [backfill, setBackfill] = useState(String(r.specialBackfillWorkdays));
-  const [role, setRole] = useState<GfRole | ''>(r.pettyEscalationRole ?? '');
   const [reason, setReason] = useState('');
   const cents = Object.fromEntries(CENTS_FIELDS.map((f) => [f.key, yuanToCents(money[f.key])])) as Record<CentsKey, number | null>;
   const valid = CENTS_FIELDS.every((f) => cents[f.key] !== null) && /^\d+$/.test(qty) && /^\d+$/.test(days) && /^\d+$/.test(backfill);
@@ -89,7 +91,7 @@ function RulesCard({ data }: { data: GfConfigOverview }) {
         ...(cents as Record<CentsKey, number>),
         pettyBasicQty: Number(qty),
         pettyAcceptDays: Number(days),
-        pettyEscalationRole: role || null,
+        pettyEscalationRole: null,
         specialBackfillWorkdays: Number(backfill),
         reason,
       } satisfies GfRules & { reason: string }),
@@ -106,8 +108,8 @@ function RulesCard({ data }: { data: GfConfigOverview }) {
       <div className="flex flex-wrap items-baseline gap-2">
         <h2 className="text-[15px] font-bold text-ink">阈值</h2>
         <span className="text-[12.5px] text-ink-3">
-          现在：基础审核 {pettyBasicText(r)}，部门日 {rulesYuan(r.deptDailyCents)} / 月 {rulesYuan(r.deptMonthlyCents)}，采购部门日 {rulesYuan(r.purchaseDeptDailyCents)}，
-          {escalationText(r.pettyEscalationRole)}
+          现在：基础审核 {pettyBasicText(r)}，部门日 {rulesYuan(r.deptDailyCents)} / 月 {rulesYuan(r.deptMonthlyCents)}，采购部门日 {rulesYuan(r.purchaseDeptDailyCents)}， 同主体同供应商日限{' '}
+          {rulesYuan(r.pettySupplierDailyCents)}。超出基础线只补材料，审核人不变。
           {data.rulesUpdatedBy && data.rulesUpdatedAt ? ` · ${data.rulesUpdatedBy} ${formatDateTime(data.rulesUpdatedAt)} 改` : ' · 预置值'}
         </span>
       </div>
@@ -123,18 +125,8 @@ function RulesCard({ data }: { data: GfConfigOverview }) {
         <Field label="审批通过后几天内验收" hint={`预置 ${d.pettyAcceptDays} 天`} htmlFor="gf-rule-days">
           <Input id="gf-rule-days" inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value)} />
         </Field>
-        <Field label="微信特批补登期限（从确认日起几个工作日）" hint={`预置 ${d.specialBackfillWorkdays} 个工作日；期限过了才来登记的不收`} htmlFor="gf-rule-backfill">
+        <Field label="非付款微信特批补登期限（从确认日起几个工作日）" hint={`预置 ${d.specialBackfillWorkdays} 个工作日，逾期登记不收。紧急付款按每次实付后 5 个工作日补证`} htmlFor="gf-rule-backfill">
           <Input id="gf-rule-backfill" inputMode="numeric" value={backfill} onChange={(e) => setBackfill(e.target.value)} data-testid="gf-rule-specialBackfillWorkdays" />
-        </Field>
-        <Field label="超出基础审核时由谁审（升级审核）" hint="预置财总（财务负责人）；不升级就照旧财务审核人" htmlFor="gf-rule-escalation">
-          <Select id="gf-rule-escalation" value={role} onChange={(e) => setRole(e.target.value as GfRole | '')} data-testid="gf-rule-escalation">
-            <option value="">不升级（财务审核人）</option>
-            {GF_ROLES.map((x) => (
-              <option key={x} value={x}>
-                {GF_ROLE_LABELS[x]}
-              </option>
-            ))}
-          </Select>
         </Field>
         <Field label="修改原因（选填）" htmlFor="gf-rule-reason">
           <Input id="gf-rule-reason" value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} />
@@ -170,15 +162,15 @@ function FlowRow({ flow, onEdit }: { flow: GfFlowConfigView; onEdit: () => void 
       {a ? <Badge tone="yuzu">自定义 第 {a.version} 版</Badge> : <Badge>内置</Badge>}
       <span className="min-w-0 flex-1 text-ink-2">
         {a?.nodeLabels ? a.nodeLabels.join(' → ') : flow.builtinNote}
-        <span className="ml-1.5 text-[12.5px] text-ink-3">知会：{ccText(a?.ccRoles ?? null)}</span>
+        <span className="ml-1.5 text-[12.5px] text-ink-3">知会：{flow.docType === 'advance' ? '按实际经办环节通知' : ccText(a?.ccRoles ?? null)}</span>
         {flow.lastChange && (
           <span className="ml-1.5 text-[12px] text-ink-3">
             · {flow.lastChange.cleared ? '清除' : '保存'}于 {formatDateTime(flow.lastChange.at)}（{flow.lastChange.byName}）
           </span>
         )}
       </span>
-      <Button size="sm" variant="ghost" onClick={onEdit} data-testid={`gf-flow-edit-${flow.docType}`}>
-        {a ? '修改' : '自定义'}
+      <Button size="sm" variant="ghost" disabled={flow.docType === 'advance'} onClick={onEdit} data-testid={`gf-flow-edit-${flow.docType}`}>
+        {flow.docType === 'advance' ? '固定流程' : a ? '修改' : '自定义'}
       </Button>
       {a && (
         <Button size="sm" variant="ghost" loading={clear.isPending} onClick={() => clear.mutate()} data-testid={`gf-flow-clear-${flow.docType}`}>
@@ -217,7 +209,7 @@ function FlowEditor({ flow, onClose }: { flow: GfFlowConfigView; onClose: () => 
   const saved = useSaved();
   const a = flow.active;
   const [chain, setChain] = useState(!!a?.nodes || !a);
-  const [rows, setRows] = useState<Row[]>(() => (a?.nodes ? a.nodes.map(toRow) : [{ kind: flow.allowsDeptHead ? 'dept_head' : 'role', roles: ['finance_reviewer'], stage: 'final', label: '' }]));
+  const [rows, setRows] = useState<Row[]>(() => (a?.nodes ? a.nodes.map(toRow) : [{ kind: flow.allowsDeptHead ? 'dept_head' : 'role', roles: ['finance_reviewer'], stage: 'review', label: '' }]));
   const [cc, setCc] = useState(!!a?.ccRoles);
   const [ccRoles, setCcRoles] = useState<GfRole[]>(a?.ccRoles ?? []);
   const [note, setNote] = useState('');
@@ -242,7 +234,7 @@ function FlowEditor({ flow, onClose }: { flow: GfFlowConfigView; onClose: () => 
   return (
     <Dialog open onClose={onClose} title={`「${flow.label}」的审批流程`} width="max-w-2xl">
       <div className="space-y-3" data-testid="gf-flow-editor">
-        <p className="text-[12.5px] text-ink-3">内置：{flow.builtinNote}</p>
+        <p className="text-[12.5px] text-ink-3">内置流程　{flow.builtinNote}。必审岗位和条件加签由系统保留，三岗特批按固定顺序办理。</p>
         <label className="flex items-center gap-2 text-[14px] font-semibold text-ink">
           <input type="checkbox" checked={chain} onChange={(e) => setChain(e.target.checked)} data-testid="gf-flow-chain-toggle" />
           自己设审批链（不勾就用内置的）

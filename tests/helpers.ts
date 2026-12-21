@@ -807,6 +807,20 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '1041_dish_old_settings_drop.sql',
   '1042_master_hand_tags.sql',
   '1043_master_hand_tags_validate.sql',
+  '1044_gf_authority.sql',
+  '1045_gf_authority_validate.sql',
+  '1046_gf_payment_authority.sql',
+  '1047_gf_payment_authority_validate.sql',
+  '1048_gf_payment_controls.sql',
+  '1049_gf_payment_controls_validate.sql',
+  '1050_gf_advances.sql',
+  '1051_gf_advances_validate.sql',
+  '1052_gf_petty_stock.sql',
+  '1053_gf_petty_stock_validate.sql',
+  '1054_gf_petty_sources.sql',
+  '1055_gf_petty_sources_validate.sql',
+  '1056_gf_control_references.sql',
+  '1057_gf_control_references_validate.sql',
 ];
 
 /** 从 first（含）起到最后一个迁移：升级用例从某个版本的库升级时应该应用的迁移 */

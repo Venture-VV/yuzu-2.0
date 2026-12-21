@@ -6,6 +6,7 @@
 // 业财法 V2.0 第 1 批：授权按 主体、部门、岗位、期限 解析——每条授权可以限定费用承担部门、要求的岗位、有效期；
 //   到期、换岗的授权当天起不算数（在途单里也不能再审），没有匹配的授权就拦着提交，不拿店主顶替。
 
+import { ProxyPanel } from './ProxyPanel';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { GF_ROLE_LABELS, type GfMeta, type GfRole, type GfRoleChange, type GfRoleMember } from '@shared/govflow';
@@ -113,7 +114,7 @@ export function RolesPanel() {
   return (
     <Card className="space-y-3 p-4" data-testid="gf-roles">
       <p className="text-[13px] text-ink-2">
-        把真实账号配成各个角色；店主和权限管理员不自动顶替这些角色，也不能代行。最高角色是董事长。授权按经营主体、部门、岗位、有效期解析：限定了的只审范围内的事项，到期或换岗当天起不再算数（在途的单也不能再审）；没有匹配的授权就拦着提交。改人改范围只影响之后提交的单，已经提交的按提交时的审批人走。
+        把真实账号配成各个角色；店主和权限管理员不自动顶替这些角色，也不能代行。最高角色是董事长。授权按经营主体、部门、岗位、有效期解析：限定了的只审范围内的事项，到期或换岗当天起不再算数（在途的单也不能再审）；没有匹配的授权就拦着提交。在途普通审核保留原人员快照。新单终审、内控与特批办理时复核有效授权。
       </p>
       <div className="grid gap-2 sm:grid-cols-4">
         <Select value={role} onChange={(e) => setRole(e.target.value as GfRole | '')} data-testid="gf-role-role">
@@ -147,6 +148,7 @@ export function RolesPanel() {
       <div className="grid gap-2 sm:grid-cols-4">
         <ScopeFields value={scope} onChange={setScope} meta={meta.data} idPrefix="gf-role-scope" />
       </div>
+      {q.data && meta.data && <ProxyPanel members={q.data} meta={meta.data} />}
       {q.isPending ? (
         <Skeleton className="h-24" />
       ) : (

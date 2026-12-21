@@ -371,6 +371,7 @@ function ChangeDialog({ doc, onClose, onDone }: { doc: GfDocDetail; onClose: () 
   const [clientKey] = useState(uuid);
   const [fields, setFields] = useState<ContractChangeField[]>(['amount']);
   const [total, setTotal] = useState(doc.amountCents ? (doc.amountCents / 100).toFixed(2) : '');
+  const [taxTotal, setTaxTotal] = useState('');
   const [counterparty, setCounterparty] = useState('');
   const [reason, setReason] = useState('');
   const m = useMutation({
@@ -379,6 +380,7 @@ function ChangeDialog({ doc, onClose, onDone }: { doc: GfDocDetail; onClose: () 
         clientKey,
         fields,
         totalExTaxCents: yuanToCents(total),
+        taxInclusiveCents: taxTotal ? yuanToCents(taxTotal) : null,
         reason,
         patch: counterparty ? { counterparty } : {},
       }),
@@ -417,6 +419,11 @@ function ChangeDialog({ doc, onClose, onDone }: { doc: GfDocDetail; onClose: () 
         <Field label="变更后不含税总价（元）">
           <Input inputMode="decimal" value={total} onChange={(e) => setTotal(e.target.value)} />
         </Field>
+        {fields.includes('amount') && (
+          <Field label="变更后含税总价（元），减额时请同时核对">
+            <Input inputMode="decimal" value={taxTotal} onChange={(e) => setTaxTotal(e.target.value)} />
+          </Field>
+        )}
         {fields.includes('party') && (
           <Field label="新的相对方">
             <Input value={counterparty} onChange={(e) => setCounterparty(e.target.value)} />

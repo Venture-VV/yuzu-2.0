@@ -199,6 +199,13 @@ export async function buildStaffMpApp(sql: Sql, config: AppConfig, opts: StaffMp
   registerOaScheduleGrantRoutes(app, deps);
   // 业财法审批（员工小程序 1.5.0）：只有白名单里员工用的那几条放行
   registerGovflowRoutes(app, deps);
+  // 员工入口 v1 只认通用卡。保留借款、备用金的具体标题和原始类型，仅转换展示。
+  // 详情与处理仍按原单 ID 查询真实类型和审批轮次，不增加入口、权限或可执行动作。
+  app.addHook('preSerialization', async (req, _reply, payload: unknown) => {
+    if (!req.routeOptions.url?.startsWith('/api/gf/docs')) return payload;
+    const card = (v: unknown) => (v && typeof v === 'object' && 'docType' in v && v.docType === 'advance' ? { ...v, docType: 'general', sourceDocType: v.docType } : v);
+    return Array.isArray(payload) ? payload.map(card) : card(payload);
+  });
   registerGfExpenseRoutes(app, deps);
   registerOaAttendanceDailyRoutes(app, deps);
   registerOaLeaveRoutes(app, deps);

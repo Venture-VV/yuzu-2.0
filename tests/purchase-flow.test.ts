@@ -3,7 +3,7 @@
 //   · 接口：一条与列表、谁看得到（部门同事只看自己看得到的需求单、不带金额）、与单据一步一步对得上。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect } from 'vitest';
+import { afterAll, beforeAll, describe, expect, vi, onTestFinished } from 'vitest';
 import { test } from './steps';
 import { buildPurchaseFlow, dayDiff, flowYuan, type FlowFacts, type FlowPoFact, type FlowRequestFact, type FlowSourcingFact, type PurchaseFlow } from '../src/shared/purchase-flow';
 import { DEFAULT_PAYMENT_RULES, nextPayDay, payDaysLabel } from '../src/shared/payments';
@@ -434,7 +434,6 @@ describe('采购流程图 · 推算函数', () => {
 // ───────────────────────── 接口 ─────────────────────────
 
 let ctx: TestContext;
-let today: string;
 let boss: string;
 let keeper: string;
 let buyer: string;
@@ -452,7 +451,6 @@ const find = (flows: PurchaseFlow[], kind: string, id: number) => flows.find((f)
 describe('采购流程图 · 接口', () => {
   beforeAll(async () => {
     ctx = await setup();
-    today = todayIn(ctx.config.timezone);
     expect((await seedInventoryDemo(ctx.sql, ctx.config)).skipped).toBe(false);
     boss = await login(ctx.app, 'linlan', 'yuzu2026');
     keeper = await login(ctx.app, 'lixiao', 'yuzu2026');
@@ -476,6 +474,12 @@ describe('采购流程图 · 接口', () => {
   afterAll(async () => ctx.close());
 
   test('进度提醒、部门隔离和询价门槛', async ({ step }) => {
+    // 用例内的自然日必须与造数时一致。只固定 Date，真实网络、数据库和超时计时保持运行。
+    vi.useFakeTimers({ toFake: ['Date'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const today = todayIn(ctx.config.timezone);
     await step('采购规则多一项「一个环节等了几天标红」：默认 2 天，0 到 30；流程进度页顶上的规则读的就是采购规则', async () => {
       expect(DEFAULT_PURCHASE_RULES.flowStallDays).toBe(2);
       expect((await api(ctx.app, boss, 'GET', '/api/inventory/purchase-rules')).body.flowStallDays).toBe(2);

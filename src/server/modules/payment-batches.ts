@@ -4,7 +4,7 @@
 //     对不上的手动「标记已付 / 失败」。全部有结论以后批次「已完成」。
 //   · 导出以后不能改，只能作废重开：作废要确认这一批没在网银里付；有记了已付的不能作废。
 // 锁：生成先取操作编号的咨询锁（与「确认作废」串行，业务类型 payment_batch）→ 付款申请（id 升序，FOR NO KEY UPDATE；锁住以后核对已审批、没付清、
-//     不在别的没结束的批次里）→ 写批次与明细，同一张申请靠部分唯一索引兜底；导出、作废只锁批次一行（带版本号）；
+//     不在别的没结束的批次里）→ 写批次与明细，同一张申请靠部分唯一索引兜底；导出和下载锁批次，再按编号共享锁供应商。作废锁批次一行；
 //     记已付：批次一行 → 明细一行（记下付款日、流水号）→ 事务外调「按申请登记付款」/「登记合同付款」（用明细自己的操作编号，原来的锁与幂等）→
 //     再锁明细一行写结果。
 
@@ -24,6 +24,7 @@ import { nextDocNo, setTxTimeouts } from '../lib/tx';
 import { dateSchema, idParam, parse } from '../lib/validate';
 import { buildWorkbook } from '../lib/xlsx';
 import { erpOpAbandoned } from './erp-ops';
+import { assertAccountCurrent, lockAccountProfiles } from './payments/index';
 import { getPaymentRequest, payFromRequest, payoutFromRequest } from './payments/requests';
 
 const READ = guard('payable.read');
@@ -207,6 +208,7 @@ async function createBatch(deps: Deps, raw: unknown, actor: Actor, ip?: string):
       }
       const [acc] = await tx<{ template: BankTemplate; active: boolean; entityId: number }[]>`SELECT template, active, entity_id FROM bank_accounts WHERE id = ${input.accountId}`;
       if (!acc || !acc.active) throw unprocessable('BANK_ACCOUNT_INVALID', '付款账户不存在或已停用');
+      await lockAccountProfiles(tx, ids);
       // 付款申请按 id 升序锁住，锁住以后再核对
       const locked = await tx<{ id: number; entityId: number; requestNo: string }[]>`SELECT id, entity_id, request_no FROM payment_requests WHERE id IN ${tx(ids)} ORDER BY id FOR NO KEY UPDATE`;
       if (locked.length !== ids.length) throw notFound('有付款申请不存在，请刷新后重选');
@@ -222,6 +224,7 @@ async function createBatch(deps: Deps, raw: unknown, actor: Actor, ip?: string):
         return c;
       });
       const today = todayIn(deps.config.timezone);
+      for (const id of ids) await assertAccountCurrent(tx, id, today);
       const batchNo = await nextDocNo(tx, 'payment_batch', 'PL', today);
       const total = picked.reduce((s, c) => s + c.leftCents, 0);
       const [b] = await tx<{ id: number }[]>`
@@ -274,10 +277,30 @@ const TEMPLATE_COLUMNS: Record<
  * 在批次占着时已经拦了，这里兜底：对不上的不导出、不给下载（照这份文件付就多付了）。
  */
 async function assertBatchCurrent(db: Db, batchId: number, today: string, remedy: string) {
-  const items = await db<{ lineNo: number; requestId: number; amountCents: string }[]>`
-    SELECT line_no, payment_request_id AS request_id, amount_cents::text AS amount_cents FROM payment_batch_items
-    WHERE batch_id = ${batchId} AND status = 'pending' ORDER BY line_no`;
+  // 21：锁住批次后按编号锁当前收款资料。历史快照只作比较，不用新账户覆盖已审批批次。
+  await db`SELECT id FROM suppliers WHERE id IN (
+      SELECT r.supplier_id FROM payment_batch_items i JOIN payment_requests r ON r.id = i.payment_request_id
+      WHERE i.batch_id = ${batchId} AND i.status = 'pending'
+    ) ORDER BY id FOR SHARE`;
+  const items = await db<{ lineNo: number; requestId: number; amountCents: string; payeeName: string; payeeBank: string; payeeAccount: string; purpose: string; bankCurrent: boolean }[]>`
+    SELECT i.line_no, i.payment_request_id AS request_id, i.amount_cents::text AS amount_cents,
+           i.payee_name, i.payee_bank, i.payee_account, i.purpose,
+           (s.bank_verified_at IS NOT NULL AND s.bank_verified_at <= b.created_at
+            AND (s.bank_changed_at IS NULL OR s.bank_changed_at <= b.created_at)
+            AND s.bank_payee = i.payee_name AND s.bank_name = i.payee_bank AND s.bank_account = i.payee_account) AS bank_current
+    FROM payment_batch_items i JOIN payment_batches b ON b.id = i.batch_id
+    JOIN payment_requests r ON r.id = i.payment_request_id LEFT JOIN suppliers s ON s.id = r.supplier_id
+    WHERE i.batch_id = ${batchId} AND i.status = 'pending' AND i.active AND i.paid_on IS NULL
+      AND NOT EXISTS (SELECT 1 FROM bank_matches m WHERE m.target_type='batch_item' AND m.target_id=i.id AND m.status='active')
+    ORDER BY i.line_no`;
+  if (!items.length) throw conflict('BATCH_NO_PAYABLE', '本批没有可导出的待付款行。请先核对银行流水及记账结果。');
+  await lockAccountProfiles(
+    db,
+    items.map((i) => Number(i.requestId)),
+  );
   for (const i of items) {
+    if (!i.bankCurrent) throw conflict('BATCH_BANK_CHANGED', `第 ${i.lineNo} 行收款资料有变或尚未复核。请停用旧文件，核对网银实付情况，确认未付后再按新资料重新生成批次。`);
+    await assertAccountCurrent(db, Number(i.requestId), today);
     const req = await getPaymentRequest(db, Number(i.requestId), today);
     const amount = Number(i.amountCents);
     const left = req.amountCents - req.paidCents;
@@ -288,6 +311,7 @@ async function assertBatchCurrent(db: Db, batchId: number, today: string, remedy
         `第 ${i.lineNo} 行（付款申请 ${req.requestNo}）生成以后变了（${req.status !== 'approved' ? '申请已经不是待付款' : `还没付的只剩 ¥${yuanText(Math.min(left, room))}`}）：${remedy}`,
       );
   }
+  return items;
 }
 
 async function exportBatch(deps: Deps, id: number, raw: unknown, actor: Actor, ip?: string): Promise<BatchView> {
@@ -296,7 +320,10 @@ async function exportBatch(deps: Deps, id: number, raw: unknown, actor: Actor, i
     const [b] = await tx<{ status: string; version: number; batchNo: string }[]>`SELECT status, version, batch_no FROM payment_batches WHERE id = ${id} FOR UPDATE`;
     if (!b) throw notFound('批次不存在');
     if (b.version !== version) throw conflict('BATCH_CHANGED', '这一批刚被别人改过，请刷新后再看');
-    if (b.status === 'exported') return;
+    if (b.status === 'exported') {
+      await assertBatchCurrent(tx, id, todayIn(deps.config.timezone), '请先核对网银实付情况');
+      return;
+    }
     if (b.status !== 'draft') throw conflict('BATCH_CLOSED', '这一批已经完成或作废了');
     // 导出前再核对一次（Codex 审查 beabd59 后补）
     await assertBatchCurrent(tx, id, todayIn(deps.config.timezone), '请作废这一批、重新生成');
@@ -306,21 +333,21 @@ async function exportBatch(deps: Deps, id: number, raw: unknown, actor: Actor, i
   return getBatch(deps.sql, id);
 }
 
-async function batchFile(db: Db, id: number, today: string): Promise<{ name: string; type: string; body: Buffer | string }> {
-  const [b] = await db<{ batchNo: string; template: BankTemplate; status: string }[]>`SELECT batch_no, template, status FROM payment_batches WHERE id = ${id}`;
+async function batchFile(db: Db, id: number, today: string): Promise<{ name: string; type: string; body: Buffer | string; lines: number[] }> {
+  const [b] = await db<{ batchNo: string; template: BankTemplate; status: string }[]>`SELECT batch_no, template, status FROM payment_batches WHERE id = ${id} FOR UPDATE`;
   if (!b) throw notFound('批次不存在');
   if (b.status === 'draft' || b.status === 'voided') throw conflict('BATCH_NOT_EXPORTED', b.status === 'draft' ? '先点「导出」把这一批定下来' : '这一批已经作废了');
-  // 下载前再核对一次还没有结论的行：导出以后货款被别的路径付掉的，这份文件不能再用
-  await assertBatchCurrent(db, id, today, '这份文件不能再用：没在网银里付的，把这一行标「失败」或作废这一批后重新生成');
-  const items = await db<{ lineNo: number; payeeName: string; payeeBank: string; payeeAccount: string; amountCents: string; purpose: string }[]>`
-    SELECT line_no, payee_name, payee_bank, payee_account, amount_cents::text AS amount_cents, purpose FROM payment_batch_items WHERE batch_id = ${id} AND status <> 'removed' ORDER BY line_no`;
+  if (b.status !== 'exported') throw conflict('BATCH_CLOSED', '这一批已结束，请在批次详情查看原始记录。');
+  // 直接使用锁内核验过的行生成文件，已付、失败、已勾对及记账中的行均不能再次导入。
+  const items = await assertBatchCurrent(db, id, today, '这份文件不能再用，请先核对银行流水和未付申请');
   const t = TEMPLATE_COLUMNS[b.template];
-  const rows = items.map((i) => t.row({ ...i, amountCents: Number(i.amountCents) }));
-  if (b.template === 'generic') return { name: `批量付款-${b.batchNo}.csv`, type: 'text/csv; charset=utf-8', body: toCsv([t.headers, ...rows]) };
+  const lines = items.map((i) => i.lineNo);
+  const rows = items.map((i, index) => t.row({ ...i, lineNo: index + 1, amountCents: Number(i.amountCents) }));
+  if (b.template === 'generic') return { lines, name: `批量付款-${b.batchNo}.csv`, type: 'text/csv; charset=utf-8', body: toCsv([t.headers, ...rows]) };
   const wb = buildWorkbook([
     { name: '批量转账', widths: t.headers.map((h) => Math.max(10, h.length * 2 + 4)), rows: [{ cells: t.headers }, ...rows.map((cells) => ({ cells: cells.map(String) }))], freezeRows: 1 },
   ]);
-  return { name: `批量付款-${b.batchNo}-${BANK_TEMPLATE_LABELS[b.template]}.xlsx`, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', body: wb };
+  return { lines, name: `批量付款-${b.batchNo}-${BANK_TEMPLATE_LABELS[b.template]}.xlsx`, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', body: wb };
 }
 
 // ───────────────────────── 作废、结果 ─────────────────────────
@@ -407,6 +434,10 @@ export async function recordItemPaid(deps: Deps, itemId: number, input: { payDat
     if (i!.status === 'paid') return null;
     if (i!.status !== 'pending') throw conflict('BATCH_ITEM_CLOSED', '这一行已经标了失败或移出了');
     if (b!.status !== 'exported') throw conflict('BATCH_NOT_EXPORTED', b!.status === 'draft' ? '这一批还没导出' : '这一批已经结束了');
+    if (i!.paidOn === null) {
+      await lockAccountProfiles(tx, [Number(i!.requestId)]);
+      await assertAccountCurrent(tx, Number(i!.requestId), todayIn(deps.config.timezone));
+    }
     // 第一次记下付款日与流水号，之后重来都按这一次的（原请求的摘要对得上）
     if (i!.paidOn === null)
       await tx`UPDATE payment_batch_items SET paid_on = ${input.payDate}, bank_ref = ${input.bankRef.slice(0, 64)}, updated_by = ${actor.id}, updated_at = now() WHERE id = ${itemId}`;
@@ -466,15 +497,21 @@ export function registerPaymentBatchRoutes(app: FastifyInstance, deps: Deps) {
   });
   app.post('/api/erp/payments/batches/:id/export', { preHandler: MANAGE }, async (req) => exportBatch(deps, parse(idParam, req.params).id, req.body, req.actor, req.ip));
   app.get('/api/erp/payments/batches/:id/file', { preHandler: MANAGE }, async (req, reply) => {
-    const f = await batchFile(sql, parse(idParam, req.params).id, today());
-    await writeAudit(sql, {
-      staffId: req.actor.id,
-      action: 'payment_batch',
-      targetType: 'payment_batch',
-      targetId: parse(idParam, req.params).id,
-      detail: { op: 'download', file: f.name },
-      ip: req.ip,
+    const id = parse(idParam, req.params).id;
+    const f = await sql.begin(async (tx) => {
+      await setTxTimeouts(tx);
+      const file = await batchFile(tx, id, today());
+      await writeAudit(tx, {
+        staffId: req.actor.id,
+        action: 'payment_batch',
+        targetType: 'payment_batch',
+        targetId: id,
+        detail: { op: 'download', file: file.name, lines: file.lines },
+        ip: req.ip,
+      });
+      return file;
     });
+    reply.header('Cache-Control', 'private, no-store');
     attachment(reply, f.name, f.type);
     return reply.send(f.body);
   });

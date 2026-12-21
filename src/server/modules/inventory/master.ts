@@ -4,6 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { REPLENISH_MODE_LABELS, REPLENISH_MODES, type Department, type Material, type Supplier } from '@shared/inventory';
 import { fitsDecimals, formatQty } from '@shared/quantity';
+import { notifyErpReview } from '../govflow/index';
 import { isUniqueViolation, type Db, type Sql, type Tx } from '../../db';
 import { guard, guardAny } from '../../auth/guard';
 import { writeAudit } from '../../lib/audit';
@@ -490,6 +491,7 @@ export async function saveSupplierBank(db: Sql, id: number, raw: unknown, actor:
              bank_changed_by = ${actor.id}, bank_changed_at = now(),
              bank_verified_by = ${self ? actor.id : null}, bank_verified_at = ${self ? tx`now()` : null}, updated_at = now()
       WHERE id = ${id}`;
+    if (self) await notifyErpReview(tx, id);
     await writeAudit(tx, {
       staffId: actor.id,
       action: 'supplier_bank',
@@ -519,6 +521,7 @@ export async function verifySupplierBank(db: Sql, id: number, raw: unknown, acto
     if (cur.verifiedAt) return;
     if (cur.changedBy !== null && Number(cur.changedBy) === actor.id && actor.role !== 'owner') throw forbidden('改收款账户的人不能自己复核：请另一位应付或店主跟供应商核对后复核');
     await tx`UPDATE suppliers SET bank_verified_by = ${actor.id}, bank_verified_at = now(), updated_at = now() WHERE id = ${id}`;
+    await notifyErpReview(tx, id);
     await writeAudit(tx, { staffId: actor.id, action: 'supplier_bank', targetType: 'supplier', targetId: id, detail: { op: 'verify', tail }, ip });
   });
 }

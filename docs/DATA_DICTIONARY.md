@@ -7,12 +7,12 @@
 「只追加」的表（账本、流水、审批动作、归档表）有触发器拒绝改删，改错走冲正或作废登记。
 列表里「键」：`PK` 主键；「引用」是外键指向的表。
 
-共 609 张表、7391 列。
+共 625 张表、7554 列。
 
 ## 目录
 
 - **核心与其他**（456）：[academy_assignments](#academy_assignments) · [academy_attempts](#academy_attempts) · [academy_bulk_ops](#academy_bulk_ops) · [academy_cards](#academy_cards) · [academy_certificates](#academy_certificates) · [academy_courses](#academy_courses) · [academy_credits](#academy_credits) · [academy_feedback](#academy_feedback) · [academy_lessons](#academy_lessons) · [academy_mastery](#academy_mastery) · [academy_path_completions](#academy_path_completions) · [academy_path_courses](#academy_path_courses) · [academy_paths](#academy_paths) · [academy_progress](#academy_progress) · [academy_questions](#academy_questions) · [academy_reviews](#academy_reviews) · [academy_signoffs](#academy_signoffs) · [academy_study_days](#academy_study_days) · [academy_tutor_questions](#academy_tutor_questions) · [acceptance_templates](#acceptance_templates) · [ai_questions](#ai_questions) · [ai_summaries](#ai_summaries) · [ap_entries](#ap_entries) · [ap_offset_lines](#ap_offset_lines) · [ap_offsets](#ap_offsets) · [approval_actions](#approval_actions) · [approval_delegations](#approval_delegations) · [approval_logs](#approval_logs) · [approval_requests](#approval_requests) · [approval_rules](#approval_rules) · [ar_accounts](#ar_accounts) · [ar_allocations](#ar_allocations) · [ar_charges](#ar_charges) · [ar_collections](#ar_collections) · [asset_cards](#asset_cards) · [asset_changes](#asset_changes) · [asset_stocktake_scans](#asset_stocktake_scans) · [asset_stocktakes](#asset_stocktakes) · [audit_logs](#audit_logs) · [auth_grants](#auth_grants) · [backfill_entries](#backfill_entries) · [bank_accounts](#bank_accounts) · [bank_imports](#bank_imports) · [bank_matches](#bank_matches) · [bank_statement_lines](#bank_statement_lines) · [benefit_grants](#benefit_grants) · [benefit_uses](#benefit_uses) · [benefits](#benefits) · [bill_line_discounts](#bill_line_discounts) · [bill_line_moves](#bill_line_moves) · [bill_line_sellers](#bill_line_sellers) · [bill_lines](#bill_lines) · [bill_supplements](#bill_supplements) · [bills](#bills) · [blob_gc_quarantine](#blob_gc_quarantine) · [blob_manifests](#blob_manifests) · [blob_objects](#blob_objects) · [blob_purge_seals](#blob_purge_seals) · [bonus_expiries](#bonus_expiries) · [bonus_lot_moves](#bonus_lot_moves) · [bonus_lots](#bonus_lots) · [bookings](#bookings) · [buffet_tray_events](#buffet_tray_events) · [buffet_trays](#buffet_trays) · [cashier_requests](#cashier_requests) · [checkout_bills](#checkout_bills) · [checkout_items](#checkout_items) · [checkout_payments](#checkout_payments) · [checkouts](#checkouts) · [commission_call_reviews](#commission_call_reviews) · [commission_rule_versions](#commission_rule_versions) · [consumption_lines](#consumption_lines) · [consumptions](#consumptions) · [contract_acceptances](#contract_acceptances) · [contract_changes](#contract_changes) · [contract_files](#contract_files) · [contract_lines](#contract_lines) · [contract_payouts](#contract_payouts) · [contract_quality_issues](#contract_quality_issues) · [contract_reviews](#contract_reviews) · [contract_revisions](#contract_revisions) · [contract_seals](#contract_seals) · [contract_templates](#contract_templates) · [contract_versions](#contract_versions) · [contracts](#contracts) · [cost_card_imports](#cost_card_imports) · [cost_card_issue_cards](#cost_card_issue_cards) · [cost_card_issues](#cost_card_issues) · [cost_card_item_lines](#cost_card_item_lines) · [cost_card_lines](#cost_card_lines) · [cost_card_quicks](#cost_card_quicks) · [cost_card_sends](#cost_card_sends) · [cost_cards](#cost_cards) · [cost_item_prices](#cost_item_prices) · [cost_items](#cost_items) · [count_card_moves](#count_card_moves) · [count_card_refunds](#count_card_refunds) · [count_card_types](#count_card_types) · [count_cards](#count_cards) · [coupon_campaign_members](#coupon_campaign_members) · [coupon_campaigns](#coupon_campaigns) · [coupon_events](#coupon_events) · [coupon_gift_outs](#coupon_gift_outs) · [coupon_issues](#coupon_issues) · [coupon_rules](#coupon_rules) · [coupon_templates](#coupon_templates) · [coupons](#coupons) · [cs_review_departments](#cs_review_departments) · [cs_review_events](#cs_review_events) · [cs_review_recipients](#cs_review_recipients) · [cs_review_send_items](#cs_review_send_items) · [cs_review_sends](#cs_review_sends) · [cs_reviews](#cs_reviews) · [cup_label_prints](#cup_label_prints) · [cup_label_settings](#cup_label_settings) · [cup_label_tickets](#cup_label_tickets) · [current_locations](#current_locations) · [custom_field_defs](#custom_field_defs) · [custom_field_values](#custom_field_values) · [customer_binding_events](#customer_binding_events) · [customer_binding_requests](#customer_binding_requests) · [customer_bindings](#customer_bindings) · [customer_credit_events](#customer_credit_events) · [customer_month_targets](#customer_month_targets) · [customer_recharge_credits](#customer_recharge_credits) · [customer_service_notes](#customer_service_notes) · [customer_target_versions](#customer_target_versions) · [daily_settlements](#daily_settlements) · [departments](#departments) · [design_asset_versions](#design_asset_versions) · [design_assets](#design_assets) · [design_assign_fences](#design_assign_fences) · [design_slot_assignments](#design_slot_assignments) · [device_events](#device_events) · [device_jobs](#device_jobs) · [devices](#devices) · [dining_room_types](#dining_room_types) · [dining_tables](#dining_tables) · [dining_zones](#dining_zones) · [dish_addons](#dish_addons) · [dish_combo_items](#dish_combo_items) · [dish_combo_swaps](#dish_combo_swaps) · [dish_limits](#dish_limits) · [dish_method_groups](#dish_method_groups) · [dish_methods](#dish_methods) · [dish_ops](#dish_ops) · [dish_price_changes](#dish_price_changes) · [dish_print_stations](#dish_print_stations) · [dish_sheet_uploads](#dish_sheet_uploads) · [dish_station_windows](#dish_station_windows) · [doc_counters](#doc_counters) · [einvoice_qr_codes](#einvoice_qr_codes) · [emenu_categories](#emenu_categories) · [emenu_dish_specs](#emenu_dish_specs) · [emenu_dishes](#emenu_dishes) · [emenu_images](#emenu_images) · [emenu_menus](#emenu_menus) · [emenu_orders](#emenu_orders) · [emenu_page_dishes](#emenu_page_dishes) · [emenu_pages](#emenu_pages) · [entry_claims](#entry_claims) · [erp_drafts](#erp_drafts) · [erp_files](#erp_files) · [erp_images](#erp_images) · [erp_imports](#erp_imports) · [expense_budgets](#expense_budgets) · [expense_claim_lines](#expense_claim_lines) · [expense_claim_petty_uses](#expense_claim_petty_uses) · [expense_claims](#expense_claims) · [floorplan_activations](#floorplan_activations) · [floorplan_batches](#floorplan_batches) · [floorplan_floors](#floorplan_floors) · [floorplan_originals](#floorplan_originals) · [floorplan_room_outlines](#floorplan_room_outlines) · [floorplan_rooms](#floorplan_rooms) · [floors](#floors) · [gift_card_batches](#gift_card_batches) · [gift_receipts](#gift_receipts) · [group_booking_returns](#group_booking_returns) · [group_bookings](#group_bookings) · [group_buy_coupons](#group_buy_coupons) · [group_packages](#group_packages) · [guest_blacklist](#guest_blacklist) · [guest_massage_orders](#guest_massage_orders) · [guest_massage_unlocks](#guest_massage_unlocks) · [guest_preferences](#guest_preferences) · [guide_markers](#guide_markers) · [hall_zones](#hall_zones) · [hand_tag_generate_ops](#hand_tag_generate_ops) · [hand_tags](#hand_tags) · [idempotency_keys](#idempotency_keys) · [integration_calls](#integration_calls) · [inv_doc_attachments](#inv_doc_attachments) · [inv_doc_lines](#inv_doc_lines) · [inv_docs](#inv_docs) · [inv_issue_sources](#inv_issue_sources) · [invoice_requests](#invoice_requests) · [item_recipe_lines](#item_recipe_lines) · [item_recipes](#item_recipes) · [item_room_groups](#item_room_groups) · [kangmei_commission_rule_versions](#kangmei_commission_rule_versions) · [kitchen_area_printers](#kitchen_area_printers) · [kitchen_item_copies](#kitchen_item_copies) · [kitchen_item_parts](#kitchen_item_parts) · [kitchen_items](#kitchen_items) · [kitchen_pass_printers](#kitchen_pass_printers) · [kitchen_pass_settings](#kitchen_pass_settings) · [kitchen_rushes](#kitchen_rushes) · [kitchen_station_printers](#kitchen_station_printers) · [kitchen_stations](#kitchen_stations) · [kitchen_ticket_prints](#kitchen_ticket_prints) · [kitchen_tickets](#kitchen_tickets) · [kitchen_waste](#kitchen_waste) · [ledger_entries](#ledger_entries) · [ledger_imports](#ledger_imports) · [legal_entities](#legal_entities) · [linen_doc_lines](#linen_doc_lines) · [linen_docs](#linen_docs) · [linen_items](#linen_items) · [location_events](#location_events) · [location_readers](#location_readers) · [location_tracks](#location_tracks) · [marketing_cost_params](#marketing_cost_params) · [massage_unlock_cards](#massage_unlock_cards) · [master_hand_tags](#master_hand_tags) · [master_tag_logs](#master_tag_logs) · [material_images](#material_images) · [material_price_changes](#material_price_changes) · [materials](#materials) · [meal_entries](#meal_entries) · [member_card_deposits](#member_card_deposits) · [member_card_returns](#member_card_returns) · [member_cards](#member_cards) · [member_grade_events](#member_grade_events) · [member_history_imports](#member_history_imports) · [member_history_rows](#member_history_rows) · [member_merges](#member_merges) · [member_notices](#member_notices) · [member_phone_changes](#member_phone_changes) · [member_pin_events](#member_pin_events) · [member_pin_failures](#member_pin_failures) · [member_refund_lines](#member_refund_lines) · [member_refunds](#member_refunds) · [member_status_events](#member_status_events) · [member_tag_links](#member_tag_links) · [member_tags](#member_tags) · [member_trials](#member_trials) · [members](#members) · [membership_job_runs](#membership_job_runs) · [op_fences](#op_fences) · [opening_balances](#opening_balances) · [opening_imports](#opening_imports) · [opening_payables](#opening_payables) · [org_departments](#org_departments) · [ota_channels](#ota_channels) · [ota_imports](#ota_imports) · [ota_order_bookings](#ota_order_bookings) · [ota_orders](#ota_orders) · [patrol_checkin_repeats](#patrol_checkin_repeats) · [patrol_checkins](#patrol_checkins) · [patrol_points](#patrol_points) · [pay_refunds](#pay_refunds) · [pay_transactions](#pay_transactions) · [pay_tx_events](#pay_tx_events) · [payment_allocations](#payment_allocations) · [payment_batch_items](#payment_batch_items) · [payment_batches](#payment_batches) · [payment_request_targets](#payment_request_targets) · [payment_requests](#payment_requests) · [payments](#payments) · [petty_accounts](#petty_accounts) · [petty_advances](#petty_advances) · [petty_merge_log](#petty_merge_log) · [petty_settlements](#petty_settlements) · [petty_uses](#petty_uses) · [pickup_calls](#pickup_calls) · [pickup_tickets](#pickup_tickets) · [platform_recon_issues](#platform_recon_issues) · [platform_recon_runs](#platform_recon_runs) · [platform_redemptions](#platform_redemptions) · [platform_settlements](#platform_settlements) · [platform_verifications](#platform_verifications) · [po_line_reject_followups](#po_line_reject_followups) · [po_match_releases](#po_match_releases) · [po_supplier_confirmations](#po_supplier_confirmations) · [position_catalog](#position_catalog) · [position_config_log](#position_config_log) · [position_suggestions](#position_suggestions) · [prep_batches](#prep_batches) · [prep_items](#prep_items) · [price_item_code_counters](#price_item_code_counters) · [price_item_codes](#price_item_codes) · [purchase_order_line_images](#purchase_order_line_images) · [purchase_order_line_requests](#purchase_order_line_requests) · [purchase_order_lines](#purchase_order_lines) · [purchase_order_revisions](#purchase_order_revisions) · [purchase_order_self_receipts](#purchase_order_self_receipts) · [purchase_orders](#purchase_orders) · [purchase_request_imports](#purchase_request_imports) · [purchase_request_line_images](#purchase_request_line_images) · [purchase_request_lines](#purchase_request_lines) · [purchase_request_progress_marks](#purchase_request_progress_marks) · [purchase_request_versions](#purchase_request_versions) · [purchase_requests](#purchase_requests) · [queued_clocks](#queued_clocks) · [receipt_imports](#receipt_imports) · [receipt_photo_uploads](#receipt_photo_uploads) · [recharge_plans](#recharge_plans) · [recharges](#recharges) · [recon_links](#recon_links) · [refund_items](#refund_items) · [refund_payments](#refund_payments) · [refunds](#refunds) · [replenish_runs](#replenish_runs) · [request_fix_items](#request_fix_items) · [request_line_issues](#request_line_issues) · [request_line_stock](#request_line_stock) · [request_terminations](#request_terminations) · [reversals](#reversals) · [room_audits](#room_audits) · [room_categories](#room_categories) · [room_category_fee_plans](#room_category_fee_plans) · [room_clean_tasks](#room_clean_tasks) · [room_credit_marks](#room_credit_marks) · [room_deposits](#room_deposits) · [room_fee_charges](#room_fee_charges) · [room_fee_runs](#room_fee_runs) · [room_groups](#room_groups) · [room_housekeeping_events](#room_housekeeping_events) · [room_inspector_saves](#room_inspector_saves) · [room_inspectors](#room_inspectors) · [room_moves](#room_moves) · [room_order_lines](#room_order_lines) · [room_orders](#room_orders) · [room_price_changes](#room_price_changes) · [room_registrations](#room_registrations) · [room_reminders](#room_reminders) · [room_service_calls](#room_service_calls) · [room_set_meals](#room_set_meals) · [room_stay_charges](#room_stay_charges) · [room_stays](#room_stays) · [room_tag_checks](#room_tag_checks) · [room_terminal_requests](#room_terminal_requests) · [room_terminals](#room_terminals) · [room_type_imports](#room_type_imports) · [room_type_member_prices](#room_type_member_prices) · [room_types](#room_types) · [room_waits](#room_waits) · [rooms](#rooms) · [schema_migrations](#schema_migrations) · [seat_orders](#seat_orders) · [service_item_prices](#service_item_prices) · [service_item_store_prices](#service_item_store_prices) · [service_items](#service_items) · [session_amendments](#session_amendments) · [sessions](#sessions) · [settings](#settings) · [shift_blind_counts](#shift_blind_counts) · [shift_members](#shift_members) · [shifts](#shifts) · [sms_outbox](#sms_outbox) · [sourcing_events](#sourcing_events) · [sourcing_line_requests](#sourcing_line_requests) · [sourcing_lines](#sourcing_lines) · [sourcing_quote_lines](#sourcing_quote_lines) · [sourcing_quotes](#sourcing_quotes) · [space_aliases](#space_aliases) · [space_imports](#space_imports) · [space_room_events](#space_room_events) · [space_room_states](#space_room_states) · [space_usage_charges](#space_usage_charges) · [space_usage_guests](#space_usage_guests) · [space_usages](#space_usages) · [spaces](#spaces) · [staff](#staff) · [staff_order_pins](#staff_order_pins) · [staff_profiles](#staff_profiles) · [staff_stores](#staff_stores) · [stock_alerts](#stock_alerts) · [stock_moves](#stock_moves) · [stock_transfer_lines](#stock_transfer_lines) · [stock_transfers](#stock_transfers) · [stock_usage_batches](#stock_usage_batches) · [stock_usage_events](#stock_usage_events) · [store_settings](#store_settings) · [stores](#stores) · [studio_assets](#studio_assets) · [studio_comments](#studio_comments) · [studio_designs](#studio_designs) · [studio_preview_codes](#studio_preview_codes) · [studio_version_cancels](#studio_version_cancels) · [studio_versions](#studio_versions) · [supplier_contract_files](#supplier_contract_files) · [supplier_invoice_attachments](#supplier_invoice_attachments) · [supplier_invoice_lines](#supplier_invoice_lines) · [supplier_invoices](#supplier_invoices) · [supplier_licenses](#supplier_licenses) · [supplier_link_replies](#supplier_link_replies) · [supplier_links](#supplier_links) · [supplier_reconciliation_docs](#supplier_reconciliation_docs) · [supplier_reconciliations](#supplier_reconciliations) · [supplier_refunds](#supplier_refunds) · [suppliers](#suppliers) · [table_events](#table_events) · [table_session_moves](#table_session_moves) · [table_session_returns](#table_session_returns) · [table_sessions](#table_sessions) · [tag_deposits](#tag_deposits) · [team_overage_alerts](#team_overage_alerts) · [team_preauths](#team_preauths) · [tech_mobile_devices](#tech_mobile_devices) · [tech_mobile_disputes](#tech_mobile_disputes) · [tech_mobile_events](#tech_mobile_events) · [tech_mobile_rebind_requests](#tech_mobile_rebind_requests) · [technician_announcer](#technician_announcer) · [technician_calls](#technician_calls) · [technician_events](#technician_events) · [technician_groups](#technician_groups) · [technician_leaves](#technician_leaves) · [technician_photos](#technician_photos) · [technician_schedule](#technician_schedule) · [technician_schedule_changes](#technician_schedule_changes) · [technician_session_changes](#technician_session_changes) · [technician_session_pauses](#technician_session_pauses) · [technician_sessions](#technician_sessions) · [technician_shifts](#technician_shifts) · [technician_status](#technician_status) · [technician_targets](#technician_targets) · [technicians](#technicians) · [ticket_types](#ticket_types) · [vip_queue_state](#vip_queue_state) · [visit_bill_adjustments](#visit_bill_adjustments) · [visit_category_changes](#visit_category_changes) · [visit_group_buys](#visit_group_buys) · [visit_group_events](#visit_group_events) · [visit_groups](#visit_groups) · [visit_incident_events](#visit_incident_events) · [visit_incidents](#visit_incidents) · [visit_kids](#visit_kids) · [visit_overtime_dismissals](#visit_overtime_dismissals) · [visit_remark_removals](#visit_remark_removals) · [visit_remark_resolutions](#visit_remark_resolutions) · [visit_remarks](#visit_remarks) · [visit_risk_alerts](#visit_risk_alerts) · [visit_signatures](#visit_signatures) · [visit_tag_changes](#visit_tag_changes) · [visit_tag_locks](#visit_tag_locks) · [visit_ticket_adjustments](#visit_ticket_adjustments) · [visit_ticket_changes](#visit_ticket_changes) · [visits](#visits) · [warehouse_stock](#warehouse_stock) · [warehouses](#warehouses) · [web_push_keys](#web_push_keys) · [wecom_pushes](#wecom_pushes) · [wormhole_stays](#wormhole_stays) · [zones](#zones)
-- **业财法审批（gf_）**（31）：[gf_alloc_rule_versions](#gf_alloc_rule_versions) · [gf_alloc_rules](#gf_alloc_rules) · [gf_alloc_runs](#gf_alloc_runs) · [gf_cc](#gf_cc) · [gf_contract_versions](#gf_contract_versions) · [gf_dept_quotas](#gf_dept_quotas) · [gf_docs](#gf_docs) · [gf_files](#gf_files) · [gf_flow_actions](#gf_flow_actions) · [gf_flow_configs](#gf_flow_configs) · [gf_flows](#gf_flows) · [gf_hr_batch_lines](#gf_hr_batch_lines) · [gf_hr_batches](#gf_hr_batches) · [gf_hr_checks](#gf_hr_checks) · [gf_hr_payouts](#gf_hr_payouts) · [gf_license_loans](#gf_license_loans) · [gf_licenses](#gf_licenses) · [gf_materials](#gf_materials) · [gf_overdue_reviews](#gf_overdue_reviews) · [gf_payouts](#gf_payouts) · [gf_quota_ledger](#gf_quota_ledger) · [gf_quota_specials](#gf_quota_specials) · [gf_role_members](#gf_role_members) · [gf_settings](#gf_settings) · [gf_sku_prices](#gf_sku_prices) · [gf_skus](#gf_skus) · [gf_specials](#gf_specials) · [gf_supplier_versions](#gf_supplier_versions) · [gf_suppliers](#gf_suppliers) · [gf_travel_budgets](#gf_travel_budgets) · [gf_travel_ledger](#gf_travel_ledger)
+- **业财法审批（gf_）**（47）：[gf_advance_events](#gf_advance_events) · [gf_alloc_rule_versions](#gf_alloc_rule_versions) · [gf_alloc_rules](#gf_alloc_rules) · [gf_alloc_runs](#gf_alloc_runs) · [gf_cc](#gf_cc) · [gf_contract_tasks](#gf_contract_tasks) · [gf_contract_versions](#gf_contract_versions) · [gf_control_events](#gf_control_events) · [gf_dept_quotas](#gf_dept_quotas) · [gf_docs](#gf_docs) · [gf_erp_account_events](#gf_erp_account_events) · [gf_erp_account_reviews](#gf_erp_account_reviews) · [gf_files](#gf_files) · [gf_flow_actions](#gf_flow_actions) · [gf_flow_configs](#gf_flow_configs) · [gf_flows](#gf_flows) · [gf_hr_batch_lines](#gf_hr_batch_lines) · [gf_hr_batches](#gf_hr_batches) · [gf_hr_checks](#gf_hr_checks) · [gf_hr_payouts](#gf_hr_payouts) · [gf_license_loans](#gf_license_loans) · [gf_licenses](#gf_licenses) · [gf_materials](#gf_materials) · [gf_overdue_reviews](#gf_overdue_reviews) · [gf_payment_authorities](#gf_payment_authorities) · [gf_payment_contracts](#gf_payment_contracts) · [gf_payment_control_ops](#gf_payment_control_ops) · [gf_payment_events](#gf_payment_events) · [gf_payout_tasks](#gf_payout_tasks) · [gf_payouts](#gf_payouts) · [gf_petty_aliases](#gf_petty_aliases) · [gf_petty_deliveries](#gf_petty_deliveries) · [gf_petty_offsets](#gf_petty_offsets) · [gf_petty_receipts](#gf_petty_receipts) · [gf_quota_ledger](#gf_quota_ledger) · [gf_quota_specials](#gf_quota_specials) · [gf_quota_weeks](#gf_quota_weeks) · [gf_role_members](#gf_role_members) · [gf_role_proxies](#gf_role_proxies) · [gf_settings](#gf_settings) · [gf_sku_prices](#gf_sku_prices) · [gf_skus](#gf_skus) · [gf_specials](#gf_specials) · [gf_supplier_versions](#gf_supplier_versions) · [gf_suppliers](#gf_suppliers) · [gf_travel_budgets](#gf_travel_budgets) · [gf_travel_ledger](#gf_travel_ledger)
 - **办公 OA（oa_）**（46）：[oa_announcement_reads](#oa_announcement_reads) · [oa_announcements](#oa_announcements) · [oa_approval_cc](#oa_approval_cc) · [oa_approval_events](#oa_approval_events) · [oa_approval_steps](#oa_approval_steps) · [oa_approval_templates](#oa_approval_templates) · [oa_approvals](#oa_approvals) · [oa_attachments](#oa_attachments) · [oa_attendance_covers](#oa_attendance_covers) · [oa_attendance_daily](#oa_attendance_daily) · [oa_attendance_groups](#oa_attendance_groups) · [oa_face_challenges](#oa_face_challenges) · [oa_face_consents](#oa_face_consents) · [oa_face_enrollments](#oa_face_enrollments) · [oa_face_features](#oa_face_features) · [oa_group_locations](#oa_group_locations) · [oa_group_members](#oa_group_members) · [oa_holiday_years](#oa_holiday_years) · [oa_holidays](#oa_holidays) · [oa_im_conversations](#oa_im_conversations) · [oa_im_members](#oa_im_members) · [oa_im_message_hides](#oa_im_message_hides) · [oa_im_messages](#oa_im_messages) · [oa_job_titles](#oa_job_titles) · [oa_leave_balances](#oa_leave_balances) · [oa_leave_entries](#oa_leave_entries) · [oa_leave_types](#oa_leave_types) · [oa_locations](#oa_locations) · [oa_notifications](#oa_notifications) · [oa_payroll_audit](#oa_payroll_audit) · [oa_payroll_batches](#oa_payroll_batches) · [oa_payroll_files](#oa_payroll_files) · [oa_payslip_templates](#oa_payslip_templates) · [oa_payslips](#oa_payslips) · [oa_punches](#oa_punches) · [oa_schedule_grants](#oa_schedule_grants) · [oa_schedule_publishes](#oa_schedule_publishes) · [oa_schedules](#oa_schedules) · [oa_shifts](#oa_shifts) · [oa_staff_avatars](#oa_staff_avatars) · [oa_staff_imports](#oa_staff_imports) · [oa_staff_overwrite_rows](#oa_staff_overwrite_rows) · [oa_staff_overwrites](#oa_staff_overwrites) · [oa_template_editors](#oa_template_editors) · [oa_template_favorites](#oa_template_favorites) · [oa_template_versions](#oa_template_versions)
 - **小程序（mp_，小程序线）**（17）：[mp_banners](#mp_banners) · [mp_bindings](#mp_bindings) · [mp_booking_ops](#mp_booking_ops) · [mp_coupon_claims](#mp_coupon_claims) · [mp_food_orders](#mp_food_orders) · [mp_images](#mp_images) · [mp_invites](#mp_invites) · [mp_item_intros](#mp_item_intros) · [mp_op_fences](#mp_op_fences) · [mp_recharge_events](#mp_recharge_events) · [mp_recharge_orders](#mp_recharge_orders) · [mp_recharge_recons](#mp_recharge_recons) · [mp_refund_events](#mp_refund_events) · [mp_refund_orders](#mp_refund_orders) · [mp_reminder_consents](#mp_reminder_consents) · [mp_reminder_messages](#mp_reminder_messages) · [mp_stores](#mp_stores)
 - **员工小程序（staffmp_，员工小程序线）**（4）：[staffmp_bindings](#staffmp_bindings) · [staffmp_canteen_links](#staffmp_canteen_links) · [staffmp_canteen_sessions](#staffmp_canteen_sessions) · [staffmp_sessions](#staffmp_sessions)
@@ -3084,6 +3084,7 @@ v0.7.28 ①（主线）：给小程序第三期的入口（设计见 docs/SCHEDU
 | closed_reason | text |  | 是 |  |  |  |
 | created_at | timestamp with time zone |  |  | now() |  |  |
 | updated_at | timestamp with time zone |  |  | now() |  |  |
+| petty_source | jsonb |  | 是 |  |  | 从零采转来时的原始材料，仅本人草稿可见 |
 
 ### erp_files
 
@@ -3795,6 +3796,7 @@ v0.7.15 · 飞书需求 RQ-004 第二段（docs/FLOORPLAN.md）：底图转换�
 | count_locations | text[] |  |  | '{}'::text[] |  | 盘点单这次盘的库位（2026-12-09 需求 8）：物料档案的库位文字，空字符串 = 没填库位的物料；空数组 = 全部库位；别的单据为空数组 |
 | arrived_on | date |  | 是 |  |  | 到货日期（8.3.12 FR-06，收货单选填）：与入库日期 doc_date 分开记；旧单为空 |
 | receipt_group | uuid |  | 是 |  |  | 同一次验收一起生成的几张收货单（2026-12-12：几张采购单一起验收、逐行选仓，按采购单 × 仓拆单）记同一个值（那次的操作编号）；以前的单据与只生成一张的为空 |
+| gf_delivery_id | bigint |  | 是 |  | gf_petty_deliveries | 业财法负责人自购验收指派。仅供小仓现付收货，不能单独冲销或另补采购单 |
 
 ### inv_issue_sources
 
@@ -5880,6 +5882,7 @@ ERP 供应链优化需求 11：价目表项目编码登记——门店的一项�
 | custom_kind | text |  | 是 |  |  | 商城自主申请：standard 非定制（现成品）/ custom 定制；选品的行为空（8.1.51） |
 | custom_spec | jsonb |  | 是 |  |  | 定制的结构化要求：size 尺寸规格、craft 材质工艺、scene 使用场景、sample 是否打样、budgetCents 预算（8.1.51） |
 | supplier_info | text |  |  | ''::text |  | 申请人写的供应商信息（2026-12-09 需求 5）：档案里没有的供应商名称、联系人、电话，选填，最多 100 个字；档案里有的选 supplier_id |
+| petty_unit_cents | bigint |  | 是 |  |  | 商城备用金申请时的未税单价（分）。空值使用原含税参考价 |
 
 ### purchase_request_progress_marks
 
@@ -5945,6 +5948,9 @@ ERP 供应链优化需求 11：价目表项目编码登记——门店的一项�
 | delivery_address | text |  |  | ''::text |  |  |
 | payment_intent | text |  | 是 |  |  |  |
 | reorder_of | bigint |  | 是 |  | purchase_requests | 按原单再提（迁移 776）：这张单是从哪张不采购 / 撤回的原单再提的；直接提的为空 |
+| petty_day | date |  | 是 |  |  | 部门备用金申请自然日（门店时区）。退回重提不变 |
+| petty_buyer_dept | bigint |  | 是 |  | departments | 提交时经办人所在部门，按提交时身份核算采购部门日限 |
+| petty_source | jsonb |  | 是 |  |  | 从零采转来的原始材料，受采购需求权限约束 |
 
 ### queued_clocks
 
@@ -8939,6 +8945,27 @@ Batch 3 · S3.1–S3.3：门票 12 小时跳档、结账收款、团购券、会
 
 ## 业财法审批（gf_）
 
+### gf_advance_events
+
+C19 部门备用金与个人借款流水，含 C41 已验收自购冲抵。只追加，保留交接当时的部门余额
+
+| 列 | 类型 | 键 | 可空 | 默认 | 引用 | 说明 |
+| --- | --- | --- | --- | --- | --- | --- |
+| id | bigint | PK |  | nextval('gf_advance_events_id_seq'::regclass) |  |  |
+| store_id | bigint |  |  | yuzu_store() | stores |  |
+| entity_id | bigint |  |  |  | legal_entities |  |
+| department_id | bigint |  |  |  | departments |  |
+| doc_id | bigint |  | 是 |  | gf_docs | 业财法原申请，冲抵时为零采单。旧 ERP 设置开立或交接可无事项 |
+| advance_id | bigint |  | 是 |  | petty_advances |  |
+| kind | text |  |  |  |  |  |
+| holder_id | bigint |  |  |  | staff |  |
+| successor_id | bigint |  | 是 |  | staff |  |
+| actor_id | bigint |  |  |  | staff |  |
+| amount_cents | bigint |  |  |  |  | 单位：分。开立定额，交接时净余额，发放、还款、核销、冲抵为正金额，复核或撤销未发放为零 |
+| evidence | text |  |  |  |  |  |
+| biz_date | date |  |  |  |  | 发生日按门店系统当日，原申请日保留在事项中 |
+| created_at | timestamp with time zone |  |  | now() |  |  |
+
 ### gf_alloc_rule_versions
 
 460 业财法 P07：人力资源付款批次与费用分摊引擎（docs/APPROVAL_V4.md 第 11 节）。 · gf_docs 的事项类型加 hr_batch（HR 付款批次）； · gf_hr_batches：批次（批次号唯一、类型、期间、原批次、人数、总额、凭证、账户摘要）； （建表：460_gf_hr）
@@ -8998,6 +9025,34 @@ Batch 3 · S3.1–S3.3：门票 12 小时跳档、结账收款、团购券、会
 | notified_at | timestamp with time zone |  | 是 |  |  | 即时提醒的写入时就发；日报的发了日报再填 |
 | read_at | timestamp with time zone |  | 是 |  |  |  |
 
+### gf_contract_tasks
+
+按特批冻结责任部门与合同期限。仅 required 计入后补清单，首次超期即锁，补正与 CFO 解锁分开
+
+| 列 | 类型 | 键 | 可空 | 默认 | 引用 | 说明 |
+| --- | --- | --- | --- | --- | --- | --- |
+| id | bigint | PK |  | nextval((pg_get_serial_sequence('gf_specials'::text, 'id'::text))::regclass) |  | 任务操作号。旧特批沿用原 id，三岗授权从同一序列独立取号，不生成双人特批 |
+| legacy_id | bigint |  | 是 |  | gf_specials | 原双人特批 id，与任务操作号相同 |
+| authorization_id | bigint |  | 是 |  | gf_payment_authorities | 原三岗付款授权的事项 id，OA 与微信共用一份 |
+| store_id | bigint |  |  | yuzu_store() | stores |  |
+| entity_id | bigint |  |  |  | legal_entities |  |
+| department_id | bigint |  |  |  | departments |  |
+| owner_id | bigint |  |  |  | staff |  |
+| approved_on | date |  |  |  |  |  |
+| remind_on | date |  |  |  |  |  |
+| due_on | date |  |  |  |  |  |
+| required | boolean |  |  |  |  |  |
+| reminded_at | timestamp with time zone |  | 是 |  |  |  |
+| locked_at | timestamp with time zone |  | 是 |  |  |  |
+| contract_doc_id | bigint |  | 是 |  | gf_docs |  |
+| resolved_at | timestamp with time zone |  | 是 |  |  |  |
+| resolved_by | bigint |  | 是 |  | staff |  |
+| cancelled | boolean |  |  | false |  |  |
+| resolution | text |  | 是 |  |  |  |
+| unlocked_at | timestamp with time zone |  | 是 |  |  |  |
+| unlocked_by | bigint |  | 是 |  | staff |  |
+| unlock_reason | text |  | 是 |  |  |  |
+
 ### gf_contract_versions
 
 430 业财法 P04：七类合同审批（docs/APPROVAL_V4.md 第 8 节）。 · gf_docs 的事项类型加 contract（合同；合同号、类型、金额口径、经济实质、明细都在 payload）； （建表：430_gf_contract）
@@ -9014,6 +9069,27 @@ Batch 3 · S3.1–S3.3：门票 12 小时跳档、结账收款、团购券、会
 | new_doc_id | bigint |  | 是 |  | gf_docs | 核心变更重新路由的新事项 |
 | created_by | bigint |  |  |  | staff |  |
 | created_at | timestamp with time zone |  |  | now() |  |  |
+
+### gf_control_events
+
+业财法内控异议、裁决、补正、复核与恢复。只追加，按事项最后一条判定，责任人取原单发起人或对应授权岗
+
+| 列 | 类型 | 键 | 可空 | 默认 | 引用 | 说明 |
+| --- | --- | --- | --- | --- | --- | --- |
+| id | bigint | PK |  | nextval('gf_control_events_id_seq'::regclass) |  |  |
+| doc_id | bigint |  |  |  | gf_docs |  |
+| flow_id | bigint |  |  |  | gf_flows |  |
+| level | integer |  |  |  |  |  |
+| action | text |  |  |  |  |  |
+| state | text |  |  |  |  |  |
+| actor_id | bigint |  |  |  | staff |  |
+| reason | text |  |  |  |  |  |
+| evidence | text |  |  |  |  | 凭据编号或书面依据，不存原件 |
+| requirement | text |  |  | ''::text |  |  |
+| due_on | date |  | 是 |  |  | 发起人补正截止日，门店自然日 |
+| client_key | uuid |  |  |  |  |  |
+| request_hash | text |  |  |  |  |  |
+| created_at | timestamp with time zone |  |  | clock_timestamp() |  |  |
 
 ### gf_dept_quotas
 
@@ -9065,6 +9141,31 @@ Batch 3 · S3.1–S3.3：门票 12 小时跳档、结账收款、团购券、会
 | due_on | date |  | 是 |  |  | 执行 / 补登的期限（逾期按这个算） |
 | backfill_open | boolean |  |  | false |  | 完成后还有没交的后补（发票、最终版……） |
 
+### gf_erp_account_events
+
+ERP 或 OA 变更账户的版本事件，不复制完整账号。供应商档案公司共用
+
+| 列 | 类型 | 键 | 可空 | 默认 | 引用 | 说明 |
+| --- | --- | --- | --- | --- | --- | --- |
+| id | bigint | PK |  | nextval('gf_erp_account_events_id_seq'::regclass) |  |  |
+| supplier_id | bigint |  | 是 |  | suppliers |  |
+| contract_id | bigint |  | 是 |  | contracts |  |
+| change_doc_id | bigint |  | 是 |  | gf_docs |  |
+| changed_by | bigint |  | 是 |  | staff |  |
+| created_at | timestamp with time zone |  |  | clock_timestamp() |  |  |
+
+### gf_erp_account_reviews
+
+跨系统换户后财务逐笔重核的 ERP 在途申请。绑定 OA 变更与 ERP 账户复核版本，只追加
+
+| 列 | 类型 | 键 | 可空 | 默认 | 引用 | 说明 |
+| --- | --- | --- | --- | --- | --- | --- |
+| request_id | bigint | PK |  |  | payment_requests |  |
+| event_id | bigint | PK |  |  | gf_erp_account_events |  |
+| reviewed_by | bigint |  |  |  | staff |  |
+| reviewed_at | timestamp with time zone |  |  | now() |  |  |
+| bank_verified_at | timestamp with time zone | PK |  |  |  |  |
+
 ### gf_files
 
 400 业财法审批流 P01：审批引擎与角色底座（店主 2026-11-26，设计见 docs/APPROVAL_V4.md）。 · gf_role_members：角色映射（财务审核人、财总、CFO、法务、CEO、董事长……），店主配置；可按经营主体（法人）限定，撤销只记时间不删； （建表：400_govflow_core）
@@ -9100,6 +9201,8 @@ Batch 3 · S3.1–S3.3：门票 12 小时跳档、结账收款、团购券、会
 | comment | text |  |  | ''::text |  |  |
 | client_key | uuid |  | 是 |  |  |  |
 | created_at | timestamp with time zone |  |  | now() |  |  |
+| proxy_id | bigint |  | 是 |  | gf_role_proxies | 审批代理记录。空表示直接办理或旧记录 |
+| request_hash | text |  | 是 |  |  | 审批原请求摘要，包含逐行结论。旧记录为空 |
 
 ### gf_flow_configs
 
@@ -9253,6 +9356,83 @@ Batch 3 · S3.1–S3.3：门票 12 小时跳档、结账收款、团购券、会
 | note | text |  |  |  |  |  |
 | created_at | timestamp with time zone |  |  | now() |  |  |
 
+### gf_payment_authorities
+
+紧急付款范围快照，主键为原 OA 事项，换户递增版本，禁止再用初版发新单
+
+| 列 | 类型 | 键 | 可空 | 默认 | 引用 | 说明 |
+| --- | --- | --- | --- | --- | --- | --- |
+| doc_id | bigint | PK |  |  | gf_docs |  |
+| store_id | bigint |  |  | yuzu_store() | stores |  |
+| supplier_id | bigint |  | 是 |  | gf_suppliers |  |
+| scope | jsonb |  |  |  |  | 含税授权上限（分）、主体、部门、用途、收款资料、供应商、合同 |
+| revision | integer |  |  | 1 |  |  |
+| target_account | text |  | 是 |  |  |  |
+| target_name | text |  | 是 |  |  |  |
+| created_at | timestamp with time zone |  |  | now() |  |  |
+
+### gf_payment_contracts
+
+财务核对的合同主编号映射。OA 事项、ERP 合同各只能关联一次，按经营主体核对
+
+| 列 | 类型 | 键 | 可空 | 默认 | 引用 | 说明 |
+| --- | --- | --- | --- | --- | --- | --- |
+| doc_id | bigint | PK |  |  | gf_docs |  |
+| contract_id | bigint |  |  |  | contracts |  |
+| supplier_id | bigint |  |  |  | gf_suppliers |  |
+| entity_id | bigint |  |  |  | legal_entities |  |
+| linked_by | bigint |  |  |  | staff |  |
+| linked_at | timestamp with time zone |  |  | now() |  |  |
+
+### gf_payment_control_ops
+
+付款控制操作回执，只追加。按操作编号、门店、经办人和原请求摘要查回
+
+| 列 | 类型 | 键 | 可空 | 默认 | 引用 | 说明 |
+| --- | --- | --- | --- | --- | --- | --- |
+| client_key | uuid | PK |  |  |  |  |
+| store_id | bigint |  |  | yuzu_store() | stores |  |
+| actor_id | bigint |  |  |  | staff |  |
+| request_hash | text |  |  |  |  |  |
+| operation | text |  |  |  |  |  |
+| reference_no | bigint |  |  |  |  | 原业务操作对象号，按操作类型分解为合同、付款申请或后补任务外键 |
+| reason | text |  |  |  |  |  |
+| created_at | timestamp with time zone |  |  | now() |  |  |
+| contract_doc_id | bigint |  | 是 | CASE WHEN (operation = 'link'::text) THEN reference_no ELSE NULL::bigint END | gf_payment_contracts |  |
+| request_id | bigint |  | 是 | CASE WHEN (operation = 'review'::text) THEN reference_no ELSE NULL::bigint END | payment_requests |  |
+| task_id | bigint |  | 是 | CASE WHEN (operation = ANY (ARRAY['cancel'::text, 'attach'::text, 'unlock'::text])) THEN reference_no ELSE NULL::bigint END | gf_contract_tasks |  |
+
+### gf_payment_events
+
+紧急付款与分笔证据历史（只追加）。原申请、微信、出纳核验、重授权、实付、补证、退汇及对应操作号
+
+| 列 | 类型 | 键 | 可空 | 默认 | 引用 | 说明 |
+| --- | --- | --- | --- | --- | --- | --- |
+| id | bigint | PK |  | nextval('gf_payment_events_id_seq'::regclass) |  |  |
+| store_id | bigint |  |  | yuzu_store() | stores |  |
+| doc_id | bigint |  |  |  | gf_docs |  |
+| flow_id | bigint |  | 是 |  | gf_flows |  |
+| payout_id | bigint |  | 是 |  | gf_payouts |  |
+| kind | text |  |  |  |  |  |
+| staff_id | bigint |  |  |  | staff |  |
+| client_key | uuid |  | 是 |  |  |  |
+| request_hash | text |  | 是 |  |  |  |
+| detail | jsonb |  |  |  |  | 金额均为整数分，按事件记录签名依据与经办快照，禁止原样下发收款账号 |
+| created_at | timestamp with time zone |  |  | now() |  |  |
+
+### gf_payout_tasks
+
+微信紧急付款一笔实付一个补证任务，完成依据为同笔只追加补证事件
+
+| 列 | 类型 | 键 | 可空 | 默认 | 引用 | 说明 |
+| --- | --- | --- | --- | --- | --- | --- |
+| payout_id | bigint | PK |  |  | gf_payouts |  |
+| store_id | bigint |  |  | yuzu_store() | stores |  |
+| due_on | date |  |  |  |  |  |
+| reminded_at | timestamp with time zone |  | 是 |  |  |  |
+| escalated_at | timestamp with time zone |  | 是 |  |  |  |
+| closed_at | timestamp with time zone |  | 是 |  |  |  |
+
 ### gf_payouts
 
 440 业财法 P05：付款与紧急特批（docs/APPROVAL_V4.md 第 9 节）。 · gf_docs 的事项类型加 payment（付款申请，含税金额；合同、付款节点、验收依据、发票、收款账户快照都在 payload）； （建表：440_gf_payment）
@@ -9267,6 +9447,68 @@ Batch 3 · S3.1–S3.3：门票 12 小时跳档、结账收款、团购券、会
 | client_key | uuid |  |  |  |  |  |
 | paid_by | bigint |  |  |  | staff |  |
 | paid_at | timestamp with time zone |  |  | now() |  |  |
+
+### gf_petty_aliases
+
+同一经营主体内核定的供应商别名，跨门店累计。只追加，重名冲突交供应链核实。
+
+| 列 | 类型 | 键 | 可空 | 默认 | 引用 | 说明 |
+| --- | --- | --- | --- | --- | --- | --- |
+| entity_id | bigint | PK |  |  | legal_entities |  |
+| name_key | text | PK |  |  |  |  |
+| supplier_id | bigint |  |  |  | suppliers |  |
+| created_by | bigint |  |  |  | staff |  |
+| created_at | timestamp with time zone |  |  | now() |  |  |
+
+### gf_petty_deliveries
+
+自购指定的收货人或使用人及原打款，改派保留前次记录
+
+| 列 | 类型 | 键 | 可空 | 默认 | 引用 | 说明 |
+| --- | --- | --- | --- | --- | --- | --- |
+| id | bigint | PK |  | nextval('gf_petty_deliveries_id_seq'::regclass) |  |  |
+| doc_id | bigint |  |  |  | gf_docs |  |
+| receiver_id | bigint |  |  |  | staff |  |
+| capacity | text |  |  |  |  |  |
+| advance_id | bigint |  |  |  | petty_advances |  |
+| store_id | bigint |  |  | yuzu_store() | stores |  |
+| created_by | bigint |  |  |  | staff |  |
+| client_key | uuid |  |  |  |  |  |
+| request_hash | text |  |  |  |  |  |
+| created_at | timestamp with time zone |  |  | now() |  |  |
+
+### gf_petty_offsets
+
+原备用金发票冲抵，金额和打款取原验收，不生成报销单
+
+| 列 | 类型 | 键 | 可空 | 默认 | 引用 | 说明 |
+| --- | --- | --- | --- | --- | --- | --- |
+| doc_id | bigint | PK |  |  | gf_docs, gf_petty_receipts |  |
+| invoice_no | text |  |  |  |  |  |
+| invoice_key | text |  |  |  |  |  |
+| offset_date | date |  |  |  |  |  |
+| store_id | bigint |  |  | yuzu_store() | stores |  |
+| created_by | bigint |  |  |  | staff |  |
+| client_key | uuid |  |  |  |  |  |
+| request_hash | text |  |  |  |  |  |
+| created_at | timestamp with time zone |  |  | now() |  |  |
+
+### gf_petty_receipts
+
+自购验收关联的 ERP 小仓收货单与原打款，待票时保留占用
+
+| 列 | 类型 | 键 | 可空 | 默认 | 引用 | 说明 |
+| --- | --- | --- | --- | --- | --- | --- |
+| doc_id | bigint | PK |  |  | gf_docs, gf_petty_deliveries |  |
+| delivery_id | bigint |  |  |  | gf_petty_deliveries |  |
+| receipt_id | bigint |  |  |  | inv_docs |  |
+| advance_id | bigint |  |  |  | gf_petty_deliveries, petty_advances |  |
+| amount_cents | bigint |  |  |  |  | 验收实付金额（分） |
+| store_id | bigint |  |  | yuzu_store() | gf_petty_deliveries, stores |  |
+| created_by | bigint |  |  |  | gf_petty_deliveries, staff |  |
+| client_key | uuid |  |  |  |  |  |
+| request_hash | text |  |  |  |  |  |
+| created_at | timestamp with time zone |  |  | now() |  |  |
 
 ### gf_quota_ledger
 
@@ -9301,6 +9543,19 @@ Batch 3 · S3.1–S3.3：门票 12 小时跳档、结账收款、团购券、会
 | over_cents | bigint |  |  |  |  | 单位：分 |
 | created_at | timestamp with time zone |  |  | now() |  |  |
 
+### gf_quota_weeks
+
+部门每周额度快照，金额单位分。站内信通过 gf_quota_week 关联
+
+| 列 | 类型 | 键 | 可空 | 默认 | 引用 | 说明 |
+| --- | --- | --- | --- | --- | --- | --- |
+| id | bigint | PK |  | nextval('gf_quota_weeks_id_seq'::regclass) |  |  |
+| department_id | bigint |  |  |  | departments |  |
+| week_start | date |  |  |  |  |  |
+| captured_on | date |  |  |  |  |  |
+| snapshot | jsonb |  |  |  |  |  |
+| created_at | timestamp with time zone |  |  | now() |  |  |
+
 ### gf_role_members
 
 400 业财法审批流 P01：审批引擎与角色底座（店主 2026-11-26，设计见 docs/APPROVAL_V4.md）。 · gf_role_members：角色映射（财务审核人、财总、CFO、法务、CEO、董事长……），店主配置；可按经营主体（法人）限定，撤销只记时间不删； （建表：400_govflow_core）
@@ -9322,6 +9577,26 @@ Batch 3 · S3.1–S3.3：门票 12 小时跳档、结账收款、团购券、会
 | position | text |  | 是 |  |  | 授权要求的岗位（staff.position，业财法 V2.0 第 1 批）：这个人现在不在这个岗位时授权无效；空 = 不看岗位 |
 | valid_from | date |  | 是 |  |  | 授权从哪天起有效（门店日期，含当天）；空 = 立即 |
 | valid_until | date |  | 是 |  |  | 授权到哪天止（门店日期，含当天）；空 = 不到期。到期以后在途单里这一席也不能再审 |
+
+### gf_role_proxies
+
+业财法限期审批代理。范围继承原授权，不转授角色或执行权限，撤销留痕
+
+| 列 | 类型 | 键 | 可空 | 默认 | 引用 | 说明 |
+| --- | --- | --- | --- | --- | --- | --- |
+| id | bigint | PK |  | nextval('gf_role_proxies_id_seq'::regclass) |  |  |
+| member_id | bigint |  |  |  | gf_role_members |  |
+| agent_id | bigint |  |  |  | staff |  |
+| valid_from | date |  |  |  |  |  |
+| valid_until | date |  |  |  |  |  |
+| reason | text |  |  |  |  |  |
+| created_by | bigint |  |  |  | staff |  |
+| created_at | timestamp with time zone |  |  | now() |  |  |
+| client_key | uuid |  |  |  |  |  |
+| revoked_at | timestamp with time zone |  | 是 |  |  |  |
+| revoked_by | bigint |  | 是 |  | staff |  |
+| revoke_reason | text |  | 是 |  |  |  |
+| revoke_key | uuid |  | 是 |  |  |  |
 
 ### gf_settings
 

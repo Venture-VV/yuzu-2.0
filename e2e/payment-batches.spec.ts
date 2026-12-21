@@ -90,6 +90,48 @@ test.describe('8.0.21 批量付款', () => {
     await expect(page.getByTestId('batches-tab')).toBeVisible();
   });
 
+  test('重新下载只列待付款行，换户阻断时留在原页显示原因', async ({ page }) => {
+    await login(page);
+    const batchNo = 'PL-SYNTHETIC';
+    const items = ['paid', 'failed', 'pending', 'pending', 'pending'].map((status, i) => ({
+      id: i + 1,
+      lineNo: i + 1,
+      requestNo: `SYN-${i}`,
+      amountCents: 100,
+      payeeName: '合成供应商',
+      payeeBank: '合成支行',
+      payeeAccountMasked: '****0001',
+      purpose: '合成测试',
+      status,
+      paidOn: i === 0 || i === 2 ? '2026-01-01' : null,
+      matched: i === 3,
+      failReason: null,
+    }));
+    await page.route('**/api/erp/payments/batches', (route) =>
+      route.fulfill({
+        json: {
+          candidates: [],
+          batches: [{ id: 42, batchNo, accountName: '合成付款户', template: 'generic', status: 'exported', version: 2, createdByName: '合成出纳', totalCents: 500, itemCount: 5, items }],
+        },
+      }),
+    );
+    let changed = false;
+    await page.route('**/api/erp/payments/batches/42/file', (route) =>
+      changed
+        ? route.fulfill({ status: 409, json: { error: { code: 'BATCH_BANK_CHANGED', message: '收款资料有变，请核对网银实付情况' } } })
+        : route.fulfill({ contentType: 'text/csv; charset=utf-8', body: '序号,用途\n1,合成测试\n' }),
+    );
+    await page.goto('/erp/payments?tab=batches');
+    const button = page.getByRole('button', { name: '下载待付款行（1）' });
+    const received = page.waitForEvent('download');
+    await button.click();
+    expect((await received).suggestedFilename()).toBe(`批量付款-${batchNo}.csv`);
+    changed = true;
+    await button.click();
+    await expect(page.getByTestId('batches-tab')).toContainText('收款资料有变，请核对网银实付情况');
+    await expect(button).toBeVisible();
+  });
+
   test('批量付款的付款账户取不回来：写明加载失败、可以重试，不说「先建一个银行账户」', async ({ page }) => {
     test.setTimeout(60_000);
     await login(page);

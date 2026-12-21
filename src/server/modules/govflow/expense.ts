@@ -8,6 +8,7 @@
 //   GET/POST /api/gf/licenses              证照台账（章证管理员）
 
 import type { FastifyInstance, preHandlerAsyncHookHandler } from 'fastify';
+import { assertInvoiceFree } from './petty-invoice';
 import { z } from 'zod';
 import { addWorkdays, type GfRole } from '@shared/govflow';
 import {
@@ -291,15 +292,7 @@ export function registerExpenseRoutes(app: FastifyInstance, deps: Deps) {
     const input = parse(ExpenseInput, req.body);
     const docId = await createAndSubmit(deps, req.actor, input.clientKey, { ...input, clientKey: undefined }, async (tx, requestHash) => {
       if (input.pettyDocId !== null) throw conflict('GF_DUPLICATE_CLAIM', '已用备用金的事项在零星采购里验收冲抵，不能再报销');
-      if (input.invoiceNo) {
-        await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`gf_invoice:${input.invoiceNo}`}, 0))`;
-        const [dup] = await tx<{ bizNo: string }[]>`
-          SELECT d.biz_no FROM gf_docs d
-          WHERE (${ACTIVE(tx, 'expense')} AND d.payload->>'invoiceNo' = ${input.invoiceNo})
-             OR (d.doc_type = 'petty_purchase' AND d.payload->'acceptance'->>'invoiceNo' = ${input.invoiceNo})
-          LIMIT 1`;
-        if (dup) throw conflict('GF_DUPLICATE_CLAIM', `这张发票已经用在 ${dup.bizNo} 上（已报销或已用备用金冲抵），不能重复报销`);
-      }
+      if (input.invoiceNo) await assertInvoiceFree(tx, input.invoiceNo, 'expense');
       let lateClaim = false;
       if (input.travelDocId !== null) {
         const t = await loadDoc(tx, input.travelDocId, true);

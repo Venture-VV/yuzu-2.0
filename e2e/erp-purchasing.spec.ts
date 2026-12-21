@@ -160,9 +160,15 @@ test.describe('ERP 采购五项（v0.7.29）', () => {
     });
     expect(adv.status()).toBe(201);
 
+    // C19：独立财总复核，授权仅覆盖本次新增的合成部门，不能给本人开立。
+    const role = await page.request.post('/api/gf/roles', { data: { role: 'finance_chief', staffId: me.staff.id, scopeDepartmentId: dept.id } });
+    expect(role.ok(), await role.text()).toBe(true);
     await page.goto('/erp/petty/accounts');
     await expect(page.getByTestId(`petty-account-${dept.id}`)).toBeVisible();
     await page.getByTestId(`petty-account-edit-${dept.id}`).click();
+    const holder = page.getByTestId('pa-custodian');
+    await expect(holder.locator(`option:not([value=""]):not([value="${me.staff.id}"])`).first()).toBeAttached();
+    await holder.selectOption((await holder.locator(`option:not([value=""]):not([value="${me.staff.id}"])`).first().getAttribute('value'))!);
     await page.getByTestId('pa-limit').fill('2000');
     await page.getByTestId('petty-account-save').click();
     // 定额 ¥2,000 − 余额 ¥500 = 建议补足 ¥1,500

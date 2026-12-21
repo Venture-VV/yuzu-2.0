@@ -78,7 +78,9 @@ export interface PettyUseSummary {
   limitCents: number | null;
   /** 余额 = 打款 − 已确认支出 − 退回 + 补付（与部门备用金台账同一个数） */
   balanceCents: number;
-  /** 已占用 = 待报销 + 已提交 + 审核中的申用 */
+  /** 其中自购验收待票占用，不计入待报销笔数 */
+  stockPendingCents?: number;
+  /** 已占用 = 待报销 + 已提交 + 审核中的申用 + 自购待票 */
   occupiedCents: number;
   /** 可用 = 余额 − 已占用；可能是负的（先报销、补足再申用） */
   availableCents: number;

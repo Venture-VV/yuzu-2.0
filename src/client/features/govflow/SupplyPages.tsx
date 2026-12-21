@@ -7,7 +7,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronLeft, Plus } from 'lucide-react';
-import { GF_DOC_TYPE_LABELS, type GfDocDetail } from '@shared/govflow';
+import { GF_OA_DOC_TYPE_LABELS, type GfDocDetail } from '@shared/govflow';
 import {
   QUALIFICATION_KINDS,
   QUALIFICATION_LABELS,
@@ -566,7 +566,7 @@ export function SkuBatchReviewPanel({ doc, onDecisions }: { doc: GfDocDetail; on
   return (
     <Card className="space-y-2 p-4" data-testid="gf-sku-review">
       <h2 className="text-[15px] font-bold text-ink">
-        {GF_DOC_TYPE_LABELS.sku_batch}差异摘要：{r.supplierName} 共 {r.count} 个，合计 <Money cents={r.totalCents} className="text-[15px]" />
+        {GF_OA_DOC_TYPE_LABELS.sku_batch}差异摘要：{r.supplierName} 共 {r.count} 个，合计 <Money cents={r.totalCents} className="text-[15px]" />
       </h2>
       <p className="text-[13px] text-ink-2">
         正常 {r.normal.length} 个：{r.normal.map((n) => `${n.name} ¥${(n.priceCents / 100).toFixed(2)}`).join('、') || '—'}

@@ -574,6 +574,8 @@ async function voidability(db: Db, doc: InvDoc, timeZone?: string): Promise<InvD
     return { ok: false, reason: `已有后续单据 ${activeChildren.map((c) => c.docNo).join('、')}，需先冲销或撤回后续单据` };
   }
   if (doc.docType === 'receipt') {
+    const [petty] = await db`SELECT 1 FROM gf_petty_receipts WHERE receipt_id=${doc.id}`;
+    if (petty) return { ok: false, reason: '已关联自购验收和原备用金，不能单独冲销库存' };
     const [paid] = await db<{ count: number }[]>`
       SELECT count(*) AS count FROM payment_allocations pa JOIN payments p ON p.id = pa.payment_id
       WHERE pa.receipt_doc_id = ${doc.id} AND p.status IN ('confirmed', 'submitted')`;
@@ -1081,6 +1083,8 @@ async function prepare(
         SELECT id, doc_type, status, supplier_id, department_id FROM inv_docs WHERE id = ${body.sourceDocId}`;
       if (!src || src.docType !== sourceType) throw unprocessable('SOURCE_INVALID', body.docType === 'issue_return' ? '请选择原领用单' : '请选择原收货单');
       if (src.status !== 'confirmed') throw unprocessable('SOURCE_NOT_CONFIRMED', '原单未生效或已冲销，不能退回');
+      if (body.docType === 'supplier_return' && (await db`SELECT 1 FROM gf_petty_receipts WHERE receipt_id=${src.id}`).length)
+        throw conflict('GF_PETTY_LINKED', '自购验收关联原备用金，不能单独退供应商');
       const srcLines = await db<{ id: number; materialId: number; qtyMilli: number; priceCents: number | null; factorMilli: number; inventoryUnit: string; purchaseUnit: string }[]>`
         SELECT id, material_id, qty_milli, price_cents, factor_milli, inventory_unit, purchase_unit FROM inv_doc_lines WHERE doc_id = ${src.id}`;
       const byId = new Map(srcLines.map((l) => [l.id, l]));

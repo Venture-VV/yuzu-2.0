@@ -23,11 +23,13 @@ test('零星采购分级', async ({ step }) => {
     expect(pettyBasicText(R)).toBe('3,000 元或 50 件');
     expect(pettyBasicText({ pettyBasicCents: 200_050, pettyBasicQty: 20 })).toBe('2,000.50 元或 20 件');
   });
-  await step('超出不加层级：财务那一级改由升级审核角色审（默认财总，WB4），不设就照旧财务审核人；超额加一级合并特批', () => {
-    expect(pettyTemplate({ needSpecial: false })).toHaveLength(2);
-    expect(pettyTemplate({ needSpecial: false, tier: 'enhanced', escalationRole: R.pettyEscalationRole })[1]).toMatchObject({ kind: 'role', role: 'finance_chief' });
-    expect(pettyTemplate({ needSpecial: false, tier: 'enhanced', escalationRole: null })[1]).toMatchObject({ kind: 'role', role: 'finance_reviewer' });
-    expect(pettyTemplate({ needSpecial: false, tier: 'basic', escalationRole: 'finance_chief' })[1]).toMatchObject({ kind: 'role', role: 'finance_reviewer' });
+  await step('加强审核不换人、不加级，独立额度特批照常追加', () => {
+    expect(R.pettyEscalationRole).toBeNull();
+    expect(pettyTemplate({ needSpecial: false })).toEqual([
+      { kind: 'dept_head', stage: 'review' },
+      { kind: 'role', role: 'finance_reviewer', stage: 'final' },
+    ]);
+    expect(pettyTemplate({ needSpecial: true }).slice(0, 2)).toEqual(pettyTemplate({ needSpecial: false }));
     expect(pettyTemplate({ needSpecial: true }).at(-1)).toMatchObject({ kind: 'all', roles: ['finance_chief', 'cfo'] });
   });
 });

@@ -3,6 +3,7 @@
 // 8.0.1（采购组整改 02、03）：红点紧急、绿点普通，待审核按紧急在前、期望到货日期早的在前排；截单以后提交的当天不能通过。
 // 8.1.10 核库转领用：库管多一个页签「待核库」；需求行上写总仓结存与核库结果，部门在这里答复替代（StockCheck.tsx）。
 
+import { PettySourceCard } from './PettySourceCard';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { ClipboardList, Download, ExternalLink, Inbox, PackageCheck, PackageSearch, Pencil, Plus, ShoppingCart, X } from 'lucide-react';
@@ -701,6 +702,7 @@ function RequestSheet({ id, onClose }: { id: number | null; onClose: () => void 
               </Notice>
             )}
             {r.mall && <MallInfo m={r.mall} />}
+            <PettySourceCard source={r?.pettySource} />
             {r.note && <p className="text-[13px] text-ink-2">备注：{r.note}</p>}
             <ul className="divide-y divide-line rounded-lg border border-line">
               {r.lines.map((l) => (

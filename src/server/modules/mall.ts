@@ -66,7 +66,7 @@ import { enabledErpModules, erpModuleDisabled } from './erp';
 import { loadExpenseRules } from './expenses';
 import { docDateSchema, logApproval } from './inventory/common';
 import { loadPurchaseRules } from './inventory/purchase-rules';
-import { deptDailyQuota } from './govflow/petty';
+import { checkMallPetty, deptDailyQuota } from './govflow/index';
 import { enterStockCheck } from './request-stock';
 import { seesRequestPricesNow } from './requester-prices';
 import { fixItemsOf, saveVersion, terminationOf, versionsOf } from './mall-fix';
@@ -233,35 +233,8 @@ async function withPurposes(db: Db, lines: z.infer<typeof MallLineInput>[]) {
  * 部门当天的零星采购日额度（8.1.55，店主 2026-11-27 K27-4）：业财法额度台账（零星采购已占用 + 冻结）
  * 加上今天商城里拟用部门备用金、还在流程里的需求单（按参考价）。商城不另建额度。
  */
-export async function deptPettyToday(db: Db, deptId: number, tz: string, day: string): Promise<{ limit: number; taken: number }> {
-  const [gf, [mall]] = await Promise.all([
-    deptDailyQuota(db, deptId, day),
-    db<{ cents: string }[]>`
-      SELECT coalesce(sum(round((l.qty_milli::numeric * coalesce(l.ref_price_cents, 0)) / 1000)), 0)::bigint::text AS cents
-      FROM purchase_request_lines l JOIN purchase_requests r ON r.id = l.request_id
-      WHERE r.department_id = ${deptId} AND r.source = 'mall' AND r.payment_intent = 'dept_petty'
-        AND r.status NOT IN ('draft', 'cancelled', 'rejected')
-        AND (r.created_at AT TIME ZONE ${tz})::date = ${day}::date`,
-  ]);
-  return { limit: gf.limit, taken: gf.taken + Number(mall?.cents ?? 0) };
-}
-
-/** 拟用部门备用金的：在额度锁里（与业财法零星采购同一把）核对日额度，超了拒绝 */
-async function checkDeptPettyQuota(tx: Db, deptId: number | null, lines: { qtyMilli: number; refPriceCents: number | null }[], tz: string, day: string, actor: Actor) {
-  if (!deptId) throw unprocessable('DEPARTMENT_REQUIRED', '拟用部门备用金支付要先有所属部门');
-  await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`gf_quota:${deptId}`}, 0))`;
-  const quota = await deptPettyToday(tx, deptId, tz, day);
-  const cents = lines.reduce((sum, l) => sum + Math.round((l.qtyMilli * (l.refPriceCents ?? 0)) / 1000), 0);
-  if (quota.taken + cents > quota.limit) {
-    // 看不到价的人（店主 2026-12-13，shared/request-prices.ts）：照样拦，原因里只写日额度的上限（是规定，不是价格），
-    // 不写今日已用、本单多少钱（都是按价格算出来的；details 里的金额由藏价钩子换成空）
-    const why = (await seesRequestPricesNow(tx, actor)) ? `今日已用 ¥${formatAmount(quota.taken)}，本单 ¥${formatAmount(cents)}` : '今日已用的加上本单就超了';
-    throw unprocessable('DEPT_DAILY_QUOTA', `超过部门零星采购日额度 ¥${formatAmount(quota.limit)}（${why}）：请改公司直付，或按业财法走紧急特批`, {
-      limitCents: quota.limit,
-      takenCents: quota.taken,
-      requestCents: cents,
-    });
-  }
+export async function deptPettyToday(db: Db, deptId: number, _tz: string, day: string) {
+  return deptDailyQuota(db, deptId, day);
 }
 
 export async function createMallRequest(
@@ -301,7 +274,7 @@ export async function createMallRequest(
       const deptId = await resolveDepartment(tx, actor, input.departmentId);
       const lines = await withPurposes(tx, input.lines);
       await validateLines(tx, lines, { mall: true });
-      if (input.paymentIntent === 'dept_petty') await checkDeptPettyQuota(tx, deptId, lines, deps.config.timezone, today, actor);
+      const petty = input.paymentIntent === 'dept_petty' ? await checkMallPetty(tx, actor, deptId, input.storeId, input.entityId, today, lines) : null;
       const docNo = await nextDocNo(tx, 'purchase_request', 'XQ', today);
       const approvableOn = await approvableOnFor(tx, deps.config.timezone);
       // 全部需求单都要部门主管确认（店主 2026-11-24）：商城来的不看金额门槛
@@ -309,11 +282,11 @@ export async function createMallRequest(
       const [row] = await tx<{ id: number }[]>`
         INSERT INTO purchase_requests (doc_no, department_id, requester_id, need_by, note, status, client_key, priority, approvable_on,
                                        dept_confirm, dept_head_id, dept_confirmed_by, dept_confirmed_at,
-                                       source, external_no, contact_name, store_id, entity_id, budget_project, delivery_address, payment_intent, reorder_of)
+                                       source, external_no, contact_name, store_id, entity_id, budget_project, delivery_address, payment_intent, reorder_of,petty_day,petty_buyer_dept)
         VALUES (${docNo}, ${deptId}, ${actor.id}, ${input.needBy}, ${input.note}, 'submitted', ${input.clientKey}, ${input.priority}, ${approvableOn},
                 ${confirm.state}, ${confirm.headId}, ${confirm.state === 'confirmed' ? actor.id : null}, ${confirm.state === 'confirmed' ? tx`now()` : null},
-                'mall', ${input.externalNo}, ${input.contactName}, ${input.storeId}, ${input.entityId}, ${input.budgetProject}, ${input.deliveryAddress}, ${input.paymentIntent},
-                ${reorderOf ?? null})
+                'mall', ${input.externalNo}, ${input.contactName}, ${input.storeId}, ${petty?.entityId ?? input.entityId}, ${input.budgetProject}, ${input.deliveryAddress}, ${input.paymentIntent},
+                ${reorderOf ?? null},${petty?.day ?? null},${petty?.buyer ?? null})
         RETURNING id`;
       await writeLines(tx, row!.id, lines);
       await saveVersion(tx, row!.id, 'submit', actor.id);

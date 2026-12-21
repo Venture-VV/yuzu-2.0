@@ -34,6 +34,7 @@ import { checkAllocations, confirmPayment, lockSupplier, openItems, reopenPaidRe
 import { contractReceivedPoIds, poThreeWay, threeWayProblems } from './match';
 import { assertNoAcceptanceHold } from './hold';
 import { contractPlan, requestPaidSql } from './plan';
+import { assertAccountCurrent, assertLinkedPlan, lockAccountProfiles } from './account-controls';
 import { assertContractNotDue } from '../inventory/contract-due';
 
 const id = z.number().int().positive();
@@ -391,6 +392,8 @@ async function checkContractRequest(
   if (plan.acceptanceHold) throw unprocessable('ACCEPTANCE_HOLD', `合同 ${plan.contractNo}：${plan.whyNot}`);
   if (!plan.canRequest) throw unprocessable('CONTRACT_NOT_PAYABLE', `合同 ${plan.contractNo}：${plan.whyNot}`);
   const st = plan.stages.find((s) => s.stage === input.stage)!;
+  if (plan.oaLinked && input.amountCents > plan.oaLimitCents - plan.paidCents - plan.requestedCents - plan.legacyPaidCents + (exclude ? exclude.amountCents - exclude.paidCents : 0))
+    throw unprocessable('REQUEST_OVER_PLAN', '超过合同剩余可付，含 OA 和 ERP 已付及在途');
   const label = PAYMENT_STAGE_LABELS[input.stage];
   if (st.plannedCents === 0) throw unprocessable('STAGE_NOT_APPLICABLE', `合同 ${plan.contractNo} 的${label}段比例为 0，不用付`);
   const room = stageRoom(st, exclude);
@@ -409,6 +412,7 @@ async function checkContractRequest(
       throw unprocessable('THREE_WAY_NOT_MATCHED', `三单还没对上，先登记发票或请财务放行：${problems.join('；')}`, { problems });
     }
   }
+  await assertLinkedPlan(tx, plan, input.stage, today, input.amountCents - (exclude ? Math.max(0, exclude.amountCents - exclude.paidCents) : 0));
   if (plan.payMode === 'ap' && plan.supplierId === null) throw unprocessable('CONTRACT_NO_SUPPLIER', `合同 ${plan.contractNo} 没有供应商档案，不能按供应商往来付款`);
   return { supplierId: plan.supplierId, payee: plan.payee, payMode: plan.payMode, departmentId: plan.departmentId, contractNo: plan.contractNo };
 }
@@ -533,6 +537,8 @@ export async function createPaymentRequest(deps: Deps, raw: unknown, actor: Acto
                 coalesce((SELECT entity_id FROM contracts WHERE id = ${head.contractId}), yuzu_entity()))
         RETURNING id`;
       const requestId = Number(row!.id);
+      await lockAccountProfiles(tx, [requestId]);
+      await assertAccountCurrent(tx, requestId);
       if (input.source.kind === 'payables') await insertTargets(tx, requestId, input.source.targets);
       const r = await submitForApproval(tx, 'payment_request', requestId, { actor, timeZone: deps.config.timezone }, { fallback: true });
       if (r.outcome === 'effective') await tx`UPDATE payment_requests SET status = 'approved', approved_at = now() WHERE id = ${requestId}`;
@@ -624,10 +630,12 @@ export async function resubmitPaymentRequest(deps: Deps, requestId: number, raw:
     // 锁顺序与新建一样：合同（或供应商）→ 申请
     if (head.contractId !== null) await tx`SELECT id FROM contracts WHERE id = ${head.contractId} FOR NO KEY UPDATE`;
     else await lockSupplier(tx, Number(head.supplierId));
+    await lockAccountProfiles(tx, [requestId]);
     const r = await lockRequest(tx, requestId);
     assertVersion(r, input.version);
     if (r.status !== 'returned') throw conflict('INVALID_STATE', '只有退回（或撤回）的付款申请可以改了再提交');
     if (!mayHandle(actor, r)) throw forbidden('只能改自己发起的付款申请');
+    await assertAccountCurrent(tx, requestId);
     let amount = r.amountCents;
     if (r.contractId !== null) {
       if (input.targets) throw badRequest('合同的付款申请不选收货单');
@@ -814,7 +822,9 @@ export async function payFromRequest(deps: Deps, requestId: number, raw: unknown
       if (head.supplierId === null) throw conflict('PAY_MODE_MISMATCH', '这张申请没有供应商档案，请登记合同付款');
       const supplierId = Number(head.supplierId);
       await lockSupplier(tx, supplierId);
+      await lockAccountProfiles(tx, [requestId]);
       const r = await lockRequest(tx, requestId);
+      await assertAccountCurrent(tx, requestId, todayIn(deps.config.timezone));
       if (r.payMode !== 'ap') throw conflict('PAY_MODE_MISMATCH', '服务、租赁、其他合同的申请请登记合同付款（不进供应商往来）');
       await assertNotInBatch(tx, r.id, input.clientKey);
       if (r.status !== 'approved') throw conflict('INVALID_STATE', r.status === 'paid' ? '这张申请已经付清了' : '只有批过（待付款）的申请可以登记付款');
@@ -901,7 +911,9 @@ export async function payoutFromRequest(deps: Deps, requestId: number, raw: unkn
       await assertNotFenced(tx, input.clientKey, 'contract_payout', erpOpAbandoned);
       const existing = await find(tx);
       if (existing) return { payoutId: existing, replayed: true };
+      await lockAccountProfiles(tx, [requestId]);
       const r = await lockRequest(tx, requestId);
+      await assertAccountCurrent(tx, requestId, todayIn(deps.config.timezone));
       if (r.payMode !== 'direct') throw conflict('PAY_MODE_MISMATCH', '采购合同与没挂合同的申请请按供应商往来登记付款');
       await assertNotInBatch(tx, r.id, input.clientKey);
       if (r.status !== 'approved') throw conflict('INVALID_STATE', r.status === 'paid' ? '这张申请已经付清了' : '只有批过（待付款）的申请可以登记付款');

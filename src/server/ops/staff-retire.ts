@@ -11,6 +11,7 @@ import { ALL_PERMISSION_POSITIONS } from '@shared/positions';
 import type { Db, Sql } from '../db';
 import { writeAudit } from '../lib/audit';
 import { destroyStaffSessions } from '../auth/session';
+import { assertFundsHandedOver } from '../modules/advance-controls';
 import { unlinkCanteen } from '../modules/staffmp';
 
 const SPECIAL_ROLES = ['tablet', 'other_store', 'designer', 'room_terminal'];
@@ -71,6 +72,7 @@ export async function retireApply(sql: Sql, opts: RetireOptions, operatorId: num
     if (ids.length === 0) return [];
     await tx`SELECT id FROM staff WHERE id = ANY(${ids}::bigint[]) ORDER BY id FOR NO KEY UPDATE`;
     await tx`SELECT staff_id FROM staff_profiles WHERE staff_id = ANY(${ids}::bigint[]) ORDER BY staff_id FOR UPDATE`;
+    for (const id of ids) await assertFundsHandedOver(tx, id);
     await tx`UPDATE staff SET active = false, updated_at = now() WHERE id = ANY(${ids}::bigint[])`;
     // 建过档案的记离职（手机号让出来）；离职日期不早于入职日期
     await tx`

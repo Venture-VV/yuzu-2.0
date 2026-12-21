@@ -1183,6 +1183,7 @@ export async function backfillPo(deps: Deps, raw: unknown, actor: Actor, ip?: st
     SELECT d.id, d.doc_type, d.status, d.supplier_id, d.doc_date, d.purchase_order_id, d.doc_no, d.urgent, w.department_id
     FROM inv_docs d LEFT JOIN warehouses w ON w.id = d.warehouse_id WHERE d.id = ${input.receiptDocId}`;
   if (!rc || rc.docType !== 'receipt') throw notFound('收货单不存在');
+  if ((await deps.sql`SELECT 1 FROM gf_petty_receipts WHERE receipt_id=${rc.id}`).length) throw conflict('GF_PETTY_LINKED', '负责人自购已审批并关联原打款，不再补采购单');
   if (rc.urgent && input.approveNow) throw badRequest('急采的补单提交即确认，不用再选「提交并确认」');
   if (rc.status !== 'confirmed') throw unprocessable('BACKFILL_SOURCE_INVALID', '只有已生效的收货单可以补采购单');
   if (rc.purchaseOrderId) throw unprocessable('BACKFILL_LINKED', '这张收货单已关联采购单');

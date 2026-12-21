@@ -42,18 +42,19 @@ export const GF_ROLE_SHORT: Record<GfRole, string> = { ...GF_ROLE_LABELS, entity
 export const GF_ESCALATION: readonly GfRole[] = ['finance_reviewer', 'finance_chief', 'cfo', 'entity_head', 'chairman'];
 
 /** 审批链的一个节点 */
-export type GfNode =
+export type GfNode = { /** 三岗顺签只允许由服务端指定。老单未设置此标识。 */ serialSpecial?: true; homeHead?: true } &
   /** 费用承担部门的负责人（部门资料里的负责人） */
-  | { kind: 'dept_head'; stage?: GfStage }
-  /** 单据上指定的内部履约执行人（合同类，部门负责人之后、财法之前自动 +1） */
-  | { kind: 'performer'; stage?: GfStage }
-  /** 某个角色里任意一人同意 */
-  | { kind: 'role'; role: GfRole; stage?: GfStage }
-  /**
-   * 几个角色各由不同的人同意、全部同意才过，任一人不同意即不通过：会签（财总＋CFO）与并行分审（财务、法务分别出结论）。
-   * label 写在审批链上（例如「财总＋CFO 会签」）
-   */
-  | { kind: 'all'; roles: GfRole[]; label?: string; stage?: GfStage };
+  (| { kind: 'dept_head'; stage?: GfStage }
+    /** 单据上指定的内部履约执行人（合同类，部门负责人之后、财法之前自动 +1） */
+    | { kind: 'performer'; stage?: GfStage }
+    /** 某个角色里任意一人同意 */
+    | { kind: 'role'; role: GfRole; stage?: GfStage }
+    /**
+     * 几个角色各由不同的人同意、全部同意才过，任一人不同意即不通过：会签（财总＋CFO）与并行分审（财务、法务分别出结论）。
+     * label 写在审批链上（例如「财总＋CFO 会签」）
+     */
+    | { kind: 'all'; roles: GfRole[]; label?: string; stage?: GfStage }
+  );
 
 /** 节点的性质：review 审核；final 金额 / 风险终审；special 特批（终审、特批两种适用回避） */
 export type GfStage = 'review' | 'final' | 'special';
@@ -63,7 +64,7 @@ export const GF_MAX_NODES = 12;
 export function nodeLabel(node: GfNode): string {
   switch (node.kind) {
     case 'dept_head':
-      return '部门负责人';
+      return node.homeHead ? '申请部门负责人' : '部门负责人';
     case 'performer':
       return '内部履约执行人';
     case 'role':
@@ -130,19 +131,15 @@ export interface PlannedFlow {
 export const recusedOf = (ctx: Pick<PlanContext, 'submittedBy' | 'subjectStaffId' | 'initiatorId'>) =>
   new Set([ctx.submittedBy, ...(ctx.initiatorId ? [ctx.initiatorId] : []), ...(ctx.subjectStaffId ? [ctx.subjectStaffId] : [])]);
 
-/** 部门负责人 / 履约执行人这一席是不是本人发起的（视同已确认）：提交人或事项发起人就是这一席的人 */
-export const selfSeat = (seat: string, ctx: Pick<PlanContext, 'deptHeadId' | 'performerId' | 'submittedBy' | 'initiatorId'>) => {
-  const holder = seat === 'dept_head' ? ctx.deptHeadId : seat === 'performer' ? ctx.performerId : null;
-  return holder !== null && (holder === ctx.submittedBy || holder === ctx.initiatorId);
-};
-
 /** 这个角色里除了回避的人还有没有人 */
 const hasOther = (ctx: PlanContext, role: GfRole, recused: Set<number>) => (ctx.members[role] ?? []).some((id) => !recused.has(id));
 
 /** 回避上移：从 role 往上找第一个有非回避的人、且不在 taken 里的角色；找不到返回 null（交给更高一级的其他授权人，见 escalateTop） */
 export function escalate(ctx: PlanContext, role: GfRole, recused: Set<number>, taken: ReadonlySet<GfRole> = new Set()): GfRole | null {
   const start = GF_ESCALATION.indexOf(role);
-  const chain = start < 0 ? [role, ...GF_ESCALATION.slice(GF_ESCALATION.indexOf('cfo'))] : GF_ESCALATION.slice(start);
+  // 只有已明示的分级授权可上移。出纳、法务等专业岗不能被财务管理岗替代。
+  if (start < 0) return null;
+  const chain = GF_ESCALATION.slice(start);
   for (const r of chain) if (!taken.has(r) && hasOther(ctx, r, recused)) return r;
   return null;
 }
@@ -160,10 +157,10 @@ export function planFlow(template: readonly GfNode[], ctx: PlanContext): Planned
   const recused = recusedOf(ctx);
   let nodes: GfNode[] = [];
   for (const node of template) {
-    if (node.kind === 'performer') {
+    if (node.kind === 'performer' && (node.stage ?? 'review') === 'review') {
       if (ctx.performerId === null) {
         notes.push('没有指定内部履约执行人：这一级要先在单据上选人');
-      } else if (ctx.performerId === ctx.deptHeadId && template.some((n) => n.kind === 'dept_head')) {
+      } else if (ctx.performerId === ctx.deptHeadId && template.some((n) => n.kind === 'dept_head' && !n.homeHead && !n.serialSpecial && (n.stage ?? 'review') === 'review')) {
         notes.push('内部履约执行人与部门负责人是同一人，不重复审批');
         continue;
       }
@@ -174,13 +171,13 @@ export function planFlow(template: readonly GfNode[], ctx: PlanContext): Planned
   if (needsInternalControl(ctx.flags) && !nodes.some((n) => seatsOf(n).includes('internal_control'))) {
     const at = nodes.findIndex((n) => n.stage === 'final' || n.stage === 'special');
     const ic: GfNode = { kind: 'role', role: 'internal_control', stage: 'review' };
-    if (at < 0) nodes.push(ic);
-    else nodes.splice(at, 0, ic);
+    nodes.splice(at < 0 ? Math.max(0, nodes.length - 1) : at, 0, ic);
     const why = GF_CONTROL_FLAGS.filter((f) => ctx.flags.includes(f)).map((f) => GF_CONTROL_FLAG_LABELS[f]);
     notes.push(`${why.join('、')}：加内控参与`);
   }
   // 回避
   nodes = nodes.map((node) => {
+    if (node.serialSpecial) return node;
     if (node.stage !== 'final' && node.stage !== 'special') return node;
     if (node.kind === 'role') {
       if (hasOther(ctx, node.role, recused) || !(ctx.members[node.role] ?? []).some((id) => recused.has(id))) return node;
@@ -209,14 +206,30 @@ export function planFlow(template: readonly GfNode[], ctx: PlanContext): Planned
     }
     return node;
   });
-  // 连着两级完全一样的合成一级
-  nodes = nodes.filter((n, i) => i === 0 || JSON.stringify(n) !== JSON.stringify(nodes[i - 1]));
-  return { nodes: nodes.slice(0, GF_MAX_NODES), notes };
+  // 只合并完全相同的普通审核，不能因为回避上移吞掉后续终审或特批。
+  nodes = nodes.filter((n, i) => i === 0 || n.serialSpecial || (n.stage ?? 'review') !== 'review' || JSON.stringify(n) !== JSON.stringify(nodes[i - 1]));
+  return { nodes, notes };
 }
 
 // ───────────────────────── 谁能审 ─────────────────────────
 
+export interface ApprovalProxy {
+  id: number;
+  role: GfRole;
+  principalId: number;
+  agentId: number;
+  validUntil: string;
+}
 export interface SeatContext {
+  proxies?: readonly ApprovalProxy[];
+  homeHeadId?: number | null;
+  controlSigners?: readonly number[];
+  reservedControlId?: number;
+  finalSigners?: readonly number[];
+  otherSigners?: readonly number[];
+
+  /** 本轮已经签过独立特批席位的人 */
+  specialSigners?: readonly number[];
   members: Partial<Record<GfRole, readonly number[]>>;
   deptHeadId: number | null;
   performerId: number | null;
@@ -230,13 +243,48 @@ export interface SeatContext {
  * 提交人与事项本人：终审、特批节点一律不能审（回避，场景 12）；审核节点也不能审自己提交的（部门负责人自己提交的部门负责人一级例外：
  * 负责人自己发起视同负责人已确认，见 engine 的自动通过）。
  */
-export function seatsFor(node: GfNode, who: number, ctx: SeatContext): (GfRole | 'dept_head' | 'performer')[] {
+export const proxyFor = (ctx: SeatContext, seat: string, who: number) => ctx.proxies?.find((p) => p.role === seat && p.agentId === who);
+export function identities(ctx: SeatContext, seat: string, who: number): number[] {
+  const proxy = proxyFor(ctx, seat, who);
+  return proxy ? [who, proxy.principalId] : [who];
+}
+export function seatPool(node: GfNode, seat: GfRole | 'dept_head', ctx: SeatContext): readonly number[] {
+  if (seat === 'dept_head') {
+    const head = node.homeHead ? ctx.homeHeadId : ctx.deptHeadId;
+    return head ? [head] : [];
+  }
+  if (seat === 'performer') return ctx.performerId ? [ctx.performerId] : [];
+  return ctx.members[seat] ?? [];
+}
+export function mayConfirm(node: GfNode, seat: string, ctx: SeatContext) {
+  if (node.serialSpecial || (node.stage ?? 'review') !== 'review') return false;
+  const holder = seatPool(node, seat as GfRole | 'dept_head', ctx)[0];
+  return (seat === 'dept_head' || seat === 'performer') && !!holder && holder === (ctx.initiatorId ?? ctx.submittedBy) && holder === ctx.submittedBy;
+}
+
+export function seatsFor(node: GfNode, who: number, ctx: SeatContext): (GfRole | 'dept_head')[] {
   const recused = recusedOf(ctx);
-  if (recused.has(who)) return [];
   return seatsOf(node).filter((seat) => {
-    if (seat === 'dept_head') return ctx.deptHeadId === who;
-    if (seat === 'performer') return ctx.performerId === who;
-    return (ctx.members[seat] ?? []).includes(who);
+    const ids = identities(ctx, seat, who);
+    if (!seatPool(node, seat, ctx).includes(who) || ids.some((id) => recused.has(id))) return false;
+    if (seat !== 'internal_control' && ctx.reservedControlId && ids.includes(ctx.reservedControlId)) return false;
+    if (node.stage === 'final' && ids.some((id) => ctx.finalSigners?.includes(id))) return false;
+    const incompatible = seat === 'internal_control' ? ctx.otherSigners : ctx.controlSigners;
+    if (ids.some((id) => incompatible?.includes(id))) return false;
+    if (node.serialSpecial) {
+      if (ids.some((id) => ctx.specialSigners?.includes(id))) return false;
+      if (node.kind === 'role') {
+        if (ids.includes(ctx.deptHeadId ?? -1)) return false;
+        if (
+          node.role === 'finance_chief' &&
+          !(ctx.members.cfo ?? []).some((cfo) =>
+            identities(ctx, 'cfo', cfo).every((id) => !ids.includes(id) && id !== ctx.deptHeadId && !recused.has(id) && !ctx.specialSigners?.includes(id) && !ctx.controlSigners?.includes(id)),
+          )
+        )
+          return false;
+      }
+    }
+    return true;
   });
 }
 
@@ -323,6 +371,7 @@ export const GF_DOC_TYPES = [
   'sku_price_change',
   'petty_purchase',
   'quota_adjust',
+  'advance',
   'contract',
   'payment',
   'expense',
@@ -332,7 +381,8 @@ export const GF_DOC_TYPES = [
   'hr_batch',
 ] as const;
 export type GfDocType = (typeof GF_DOC_TYPES)[number];
-export const GF_DOC_TYPE_LABELS: Record<GfDocType, string> = {
+/** 员工入口 v1 可识别的单据类型。高级类型沿用其通用卡片，授权只按数据库中的实际类型。 */
+export const GF_DOC_TYPE_LABELS: Record<Exclude<GfDocType, 'advance'>, string> = {
   general: '通用事项',
   supplier_admission: '供应商入库',
   supplier_change: '供应商变更',
@@ -348,6 +398,7 @@ export const GF_DOC_TYPE_LABELS: Record<GfDocType, string> = {
   seal_use: '用印证照',
   hr_batch: 'HR 付款批次',
 };
+export const GF_OA_DOC_TYPE_LABELS: Record<GfDocType, string> = { ...GF_DOC_TYPE_LABELS, advance: '备用金与借款' };
 
 /** 金额（分）的整数比较边界：审批按「不含税」口径 */
 export const YUAN = 100;
@@ -453,6 +504,7 @@ export interface GfRoleChange {
 }
 
 export interface GfMeta {
+  canSeeAll?: boolean;
   roles: { role: GfRole; label: string }[];
   myRoles: GfRole[];
   canManageRoles: boolean;
@@ -483,6 +535,8 @@ export interface GfActionView {
 }
 
 export interface GfDocCard {
+  contractDueOn?: string | null;
+  paused?: boolean;
   id: number;
   bizNo: string;
   docType: GfDocType;
@@ -500,6 +554,10 @@ export interface GfDocCard {
 }
 
 export interface GfDocDetail extends GfDocCard {
+  authorizationIssue?: string | null;
+  control?: import('./govflow-control').ControlView;
+  policy?: import('./govflow-control').PolicyView;
+  proxyNotes?: string[];
   /** 业务单据的关联（供应商、SKU……），不放敏感信息 */
   payload: Record<string, unknown>;
   departmentId: number | null;

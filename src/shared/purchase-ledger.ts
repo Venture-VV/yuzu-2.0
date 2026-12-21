@@ -5,8 +5,8 @@ import type { ImageRef } from './requests';
 
 // ───────────────────────── 采购台账（按日逐笔） ─────────────────────────
 
-export type LedgerKind = 'advance' | 'expense' | 'return' | 'topup';
-export const LEDGER_KIND_LABELS: Record<LedgerKind, string> = { advance: '打款', expense: '支出', return: '退回', topup: '补付' };
+export type LedgerKind = 'advance' | 'expense' | 'offset' | 'return' | 'topup';
+export const LEDGER_KIND_LABELS: Record<LedgerKind, string> = { advance: '打款', expense: '支出', offset: '自购冲抵', return: '退回', topup: '补付' };
 
 export interface LedgerEntry {
   kind: LedgerKind;

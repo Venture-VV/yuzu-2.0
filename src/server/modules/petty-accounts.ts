@@ -1,8 +1,8 @@
 // 部门备用金台账（v0.7.29 ERP 采购五项③，E3，见 docs/ERP_PURCHASING.md 第 4 节）。
 //
-// 口径：余额 = 有效打款 − 用备用金的已确认报销 − 退回 + 补付 = 这个部门各笔打款的「未退回」之和（与每日平账同一口径）；
+// 口径：余额 = 有效打款 − 用备用金的已确认报销 − 自购冲抵 − 退回 + 补付 = 这个部门各笔打款的「未退回」之和（与每日平账同一口径）；
 // 在手 = 余额为正的打款合计，待补付 = 为负的合计。台账按发生日期逐笔列出，每笔之后的余额 = 期初 + 累计进出。
-// 部门的保管人、定额（可空）存在 petty_accounts（只放设置，余额都按单据算）；改设置只锁这一行、核对版本号。
+// 部门的保管人、定额（可空）存在 petty_accounts（只放设置，余额都按单据算）；首次开立核对财总，交接与资金写入按部门串行。
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -21,6 +21,7 @@ import { idParam, parse } from '../lib/validate';
 import { setTxTimeouts } from '../lib/tx';
 import { docDateSchema } from './inventory/common';
 import { advanceRows, listClaimsForAdvanceDept, loadExpenseRules, toAdvanceSummary } from './expenses';
+import { reviewErpAccount } from './govflow';
 import { pettyOccupied } from './petty-uses';
 
 const JOURNAL_LIMIT = 3000;
@@ -39,6 +40,11 @@ const events = (db: Db, departmentId: number | null) => db`
   FROM expense_claims c JOIN petty_advances a ON a.id = c.advance_id JOIN staff h ON h.id = c.handler_id
   LEFT JOIN purchase_orders po ON po.id = c.purchase_order_id
   WHERE c.status = 'confirmed' AND a.status = 'active' ${departmentId ? db`AND a.department_id = ${departmentId}` : db``}
+  UNION ALL
+  SELECT 'offset', e.biz_date, d.biz_no, d.id, a.id, a.doc_no, a.department_id, a.handler_id, h.display_name, NULL, e.evidence,
+         NULL, NULL, '', NULL, -e.amount_cents, 1
+  FROM gf_advance_events e JOIN gf_docs d ON d.id=e.doc_id JOIN petty_advances a ON a.id=e.advance_id JOIN staff h ON h.id=a.handler_id
+  WHERE e.kind='offset' AND a.status='active' ${departmentId ? db`AND a.department_id = ${departmentId}` : db``}
   UNION ALL
   SELECT s.kind, s.settle_date, s.doc_no, s.id, a.id, a.doc_no, a.department_id, a.handler_id, h.display_name, s.method::text, s.evidence, NULL,
          NULL, '', NULL, CASE WHEN s.kind = 'topup' THEN s.amount_cents ELSE -s.amount_cents END, CASE WHEN s.kind = 'return' THEN 2 ELSE 3 END
@@ -78,7 +84,7 @@ export async function listPettyAccounts(db: Db, timezone: string): Promise<Petty
     FROM departments d LEFT JOIN petty_accounts pa ON pa.department_id = d.id LEFT JOIN staff cs ON cs.id = pa.custodian_id
     ORDER BY d.active DESC, d.sort_order, d.id`;
   const monthly = await db<{ departmentId: number; spent: number; last: string | null }[]>`
-    SELECT e.department_id, coalesce(-sum(e.delta_cents) FILTER (WHERE e.kind = 'expense' AND e.date >= ${monthStart}), 0)::bigint AS spent, max(e.date)::text AS last
+    SELECT e.department_id, coalesce(-sum(e.delta_cents) FILTER (WHERE e.kind IN ('expense','offset') AND e.date >= ${monthStart}), 0)::bigint AS spent, max(e.date)::text AS last
     FROM (${events(db, null)}) e GROUP BY e.department_id`;
   const byDept = new Map(monthly.map((m) => [Number(m.departmentId), m]));
   // 申用还占着的（8.1.42：零采备用金并进来以后，申用记在部门的备用金上）
@@ -225,6 +231,7 @@ export async function savePettyAccount(deps: Deps, departmentId: number, raw: un
     const [dept] = await tx<{ active: boolean }[]>`SELECT active FROM departments WHERE id = ${departmentId}`;
     if (!dept) throw notFound('部门不存在');
     if (!dept.active) throw unprocessable('DEPARTMENT_INVALID', '部门已停用');
+    await reviewErpAccount(tx, departmentId, input, ctx.actor.id, ctx.ip);
     if (input.custodianId) {
       const [s] = await tx<{ active: boolean }[]>`SELECT active FROM staff WHERE id = ${input.custodianId}`;
       if (!s?.active) throw unprocessable('HANDLER_INVALID', '保管人不存在或已停用');

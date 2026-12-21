@@ -3,8 +3,8 @@
 
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { GF_DOC_TYPES, GF_DOC_TYPE_LABELS, GF_FLAG_LABELS, GF_FLAGS, GF_ROLE_SHORT, type GfDocType, type GfFlag, type GfMeta } from '@shared/govflow';
-import type { GfFlowConfigView, GfPreviewResult } from '@shared/govflow-config';
+import { GF_DOC_TYPES, GF_OA_DOC_TYPE_LABELS, GF_FLAG_LABELS, GF_FLAGS, type GfDocType, type GfFlag, type GfMeta } from '@shared/govflow';
+import type { GfFlowConfigView, GfPreviewResult, GfConfigOverview } from '@shared/govflow-config';
 import { api, errorMessage } from '../../lib/api';
 import { Money } from '../../components/Money';
 import { useToast } from '../../components/Toast';
@@ -13,13 +13,14 @@ import { yuanToCents } from './money';
 
 const TIER_LABELS = { basic: '基础审核', enhanced: '超出基础审核' } as const;
 
-export function FlowPreview({ meta, flows }: { meta: GfMeta; flows: GfFlowConfigView[] }) {
+export function FlowPreview({ meta, flows, rules }: { meta: GfMeta; flows: GfFlowConfigView[]; rules: GfConfigOverview['rules'] }) {
   const toast = useToast();
   const [docType, setDocType] = useState<GfDocType>('general');
   const [amount, setAmount] = useState('');
   const [departmentId, setDepartmentId] = useState<number | ''>('');
   const [entityId, setEntityId] = useState<number | ''>('');
   const [submittedBy, setSubmittedBy] = useState<number | ''>('');
+  const [subjectStaffId, setSubject] = useState<number | ''>('');
   const [performerId, setPerformerId] = useState<number | ''>('');
   const [flags, setFlags] = useState<GfFlag[]>([]);
   const [payload, setPayload] = useState('');
@@ -34,8 +35,9 @@ export function FlowPreview({ meta, flows }: { meta: GfMeta; flows: GfFlowConfig
     }
   })();
   const cents = amount.trim() ? yuanToCents(amount) : 0;
+  const fingerprint = JSON.stringify({ docType, amount, flags, departmentId, entityId, submittedBy, subjectStaffId, performerId, payload, flows, rules });
   const run = useMutation({
-    mutationFn: () =>
+    mutationFn: (_key: string) =>
       api.post<GfPreviewResult>('/api/gf/config/preview', {
         docType,
         amountCents: cents,
@@ -43,12 +45,13 @@ export function FlowPreview({ meta, flows }: { meta: GfMeta; flows: GfFlowConfig
         departmentId: departmentId || null,
         entityId: entityId || null,
         submittedBy: submittedBy || null,
+        subjectStaffId: subjectStaffId || null,
         performerId: performerId || null,
         payload: payloadObj ?? {},
       }),
     onError: (e) => toast({ tone: 'error', title: '没有算出来', body: errorMessage(e) }),
   });
-  const r = run.data;
+  const r = run.variables === fingerprint ? run.data : undefined;
   return (
     <Card className="space-y-3 p-4" data-testid="gf-config-preview">
       <h2 className="text-[15px] font-bold text-ink">试算</h2>
@@ -58,7 +61,7 @@ export function FlowPreview({ meta, flows }: { meta: GfMeta; flows: GfFlowConfig
           <Select id="gf-pv-type" value={docType} onChange={(e) => setDocType(e.target.value as GfDocType)} data-testid="gf-pv-type">
             {GF_DOC_TYPES.map((t) => (
               <option key={t} value={t}>
-                {GF_DOC_TYPE_LABELS[t]}
+                {GF_OA_DOC_TYPE_LABELS[t]}
               </option>
             ))}
           </Select>
@@ -96,6 +99,16 @@ export function FlowPreview({ meta, flows }: { meta: GfMeta; flows: GfFlowConfig
             ))}
           </Select>
         </Field>
+        <Field label="事项本人" htmlFor="gf-pv-subject">
+          <Select id="gf-pv-subject" value={subjectStaffId} onChange={(e) => setSubject(e.target.value ? Number(e.target.value) : '')}>
+            <option value="">未另指定</option>
+            {meta.staff.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </Select>
+        </Field>
         <Field label="内部履约执行人" htmlFor="gf-pv-performer">
           <Select id="gf-pv-performer" value={performerId} onChange={(e) => setPerformerId(e.target.value ? Number(e.target.value) : '')}>
             <option value="">不选</option>
@@ -121,7 +134,7 @@ export function FlowPreview({ meta, flows }: { meta: GfMeta; flows: GfFlowConfig
         </Field>
       )}
       <div className="flex justify-end">
-        <Button disabled={cents === null || payloadObj === null} loading={run.isPending} onClick={() => run.mutate()} data-testid="gf-pv-run">
+        <Button disabled={cents === null || payloadObj === null} loading={run.isPending} onClick={() => run.mutate(fingerprint)} data-testid="gf-pv-run">
           试算
         </Button>
       </div>
@@ -129,13 +142,18 @@ export function FlowPreview({ meta, flows }: { meta: GfMeta; flows: GfFlowConfig
         <div className="space-y-2 border-t border-line pt-3 text-[13.5px]" data-testid="gf-pv-result">
           <p className="text-ink-2">
             {r.source === 'override' ? <Badge tone="yuzu">按自定义第 {r.version} 版</Badge> : <Badge>按内置流程</Badge>}
+            {r.policy && (
+              <span className="ml-2">
+                适用版本 {r.policy.version} · {r.policy.day} · {meta.entities.find((e) => e.id === r.policy?.entityId)?.name ?? '未指定主体'}
+                {docType === 'payment' && ` · 特批每笔实付起 ${r.policy.specialBackfillWorkdays} 个工作日内补登`}
+              </span>
+            )}
             {r.petty && (
               <span className="ml-2">
                 {TIER_LABELS[r.petty.tier]}
-                {r.petty.tier === 'enhanced' && r.petty.escalationRole ? `（升级由${GF_ROLE_SHORT[r.petty.escalationRole]}审）` : ''}；部门今天已占 <Money cents={r.petty.quota.dayTaken} /> / 日额度{' '}
-                <Money cents={r.petty.quota.dailyLimit} />
+                {r.petty.tier === 'enhanced' ? '（补材料，审核人不变）' : ''}；部门今天已占 <Money cents={r.petty.quota.dayTaken} /> / 日额度 <Money cents={r.petty.quota.dailyLimit} />
                 ，本月 <Money cents={r.petty.quota.monthTaken} /> / <Money cents={r.petty.quota.monthlyLimit} />
-                {r.petty.quota.needSpecial ? '，超额要财总＋CFO 合并特批' : ''}
+                {r.petty.quota.needSpecial ? '，整单待批不冻结，三岗签齐时重算' : ''}
               </span>
             )}
           </p>

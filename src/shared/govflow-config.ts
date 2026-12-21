@@ -1,9 +1,9 @@
 // 业财法「流程与阈值」（8.2.15，《业财法审批与 WCP 需求变更》A2，WB4，设计见 docs/V8215_GF_CONFIG.md）。两端共用的形状与纯校验。
 //   · 每类事项可以存一份自己的流程（按顺序的节点 + 知会角色），不存就用代码里的内置流程；每次保存追加一版，在途单不受影响
 //     （提交时排好的链已经存在那一轮审批上）。节点只用引擎已有的四种：部门负责人、内部履约执行人、某个角色（或签）、几个角色各一人（会签）。
-//   · 零星采购超额的「财总＋CFO 合并特批」是额度规则加的，改了流程也照样追加在最后。
+//   · 紧急或超额零采按固定三岗顺签，普通流程配置不能改变。
 
-import { GF_DOC_TYPES, GF_ROLES, type GfDocType, type GfNode, type GfRole, type GfStage } from './govflow';
+import { GF_DOC_TYPES, GF_ROLES, seatsOf, type GfDocType, type GfNode, type GfRole, type GfStage } from './govflow';
 import type { GfRules, PettyPreview } from './govflow-petty';
 
 /** 一份自定义流程最多几级 */
@@ -25,7 +25,8 @@ export const GF_BUILTIN_FLOW_NOTES: Record<GfDocType, string> = {
   supplier_change: '同供应商入库',
   sku_batch: '核心品类：供应链负责人 → 董事长；其余供应链负责人终审',
   sku_price_change: '同供应商入库',
-  petty_purchase: '部门负责人 → 财务审核人（超出基础审核的由升级审核角色审）；超额度加财总＋CFO 合并特批',
+  petty_purchase: '部门负责人 → 财务审核人（超出基础线只补材料）；紧急或超额走部门负责人 → 财总 → CFO',
+  advance: '部门负责人 → 常设开立由财总复核，临时借款由财务审核人终审（固定流程）',
   quota_adjust: '财总＋CFO 共同审批',
   contract: '按合同类型与金额：部门负责人 → 履约执行人 → 财法分审 → 终审',
   payment: '按有无合同、类别、金额、预付、发票情况排',
@@ -38,6 +39,7 @@ export const GF_BUILTIN_FLOW_NOTES: Record<GfDocType, string> = {
 
 /** 试算时内置流程要看单据里的哪些字段（payload），不填按默认 */
 export const GF_PREVIEW_PAYLOAD_HINTS: Partial<Record<GfDocType, string>> = {
+  advance: 'kind（standing 常设开立，loan 临时借款）',
   general: 'contractLike（合同类，true / false）',
   sku_batch: 'core（核心品类）',
   petty_purchase: 'qty（件数）、urgent（紧急）、supplierName（供应商，算同日合并）',
@@ -75,6 +77,32 @@ export function flowConfigProblems(docType: GfDocType, nodes: readonly GfConfigN
       if (n.roles.length > GF_CONFIG_MAX_COSIGN) out.push(`${at}：会签最多 ${GF_CONFIG_MAX_COSIGN} 个角色`);
     }
   });
+  // A / X01。自定义流程只能保留或增加必审岗。随业务条件变化的节点由服务端按原内置规则补齐。
+  const first = nodes[0],
+    last = nodes.at(-1);
+  const head = first?.kind === 'dept_head' && (first.stage ?? 'review') === 'review';
+  const terminal = last?.kind === 'role' && last.stage === 'final' ? last.role : null;
+  const finance = nodes.some((n) => n.kind === 'role' && n.role === 'finance_reviewer' && n.stage === 'review');
+  if (nodes.some((n) => n.serialSpecial || n.homeHead || seatsOf(n).includes('internal_control') || (seatsOf(n).includes('performer') && n.kind !== 'performer')))
+    out.push('内控、代理和固定岗位由系统排定，不可作为自定义角色');
+  if (nodes.some((n) => (n.kind === 'dept_head' || n.kind === 'performer') && (n.stage ?? 'review') !== 'review')) out.push('部门或履约确认不能改作终审或特批');
+  if (['general', 'petty_purchase', 'contract', 'expense', 'travel', 'entertain', 'payment', 'seal_use'].includes(docType) && !head) out.push('必须保留首级部门负责人审核');
+  if (docType === 'general' || docType === 'contract') {
+    if (!nodes.some((n) => n.kind === 'all' && n.stage === 'review' && n.roles.includes('finance_reviewer') && n.roles.includes('legal'))) out.push('必须保留财务和法务独立分审');
+    if (docType === 'contract' && nodes[1]?.kind !== 'performer') out.push('必须保留合同履约执行人');
+    if (!terminal || !['finance_chief', 'cfo', 'entity_head', 'chairman'].includes(terminal)) out.push('必须保留独立金额终审');
+  }
+  if (docType === 'petty_purchase' && (!terminal || !['finance_reviewer', 'finance_chief', 'cfo', 'entity_head', 'chairman'].includes(terminal))) out.push('零采必须保留独立财务终审');
+  if (docType === 'payment' || docType === 'expense') {
+    if (!finance || terminal !== 'cashier') out.push('必须保留财务审核及出纳节点');
+  }
+  if ((docType === 'travel' || docType === 'entertain') && !finance) out.push('必须保留财务审核');
+  if (docType === 'seal_use' && !(last?.kind === 'role' && last.role === 'seal_keeper')) out.push('必须保留章证管理员');
+  if (NO_DEPT.includes(docType) && !(first?.kind === 'role' && first.role === 'supply_chain_head' && first.stage === 'review' && terminal === 'chairman')) out.push('必须保留供应链审核和董事长终审');
+  if (docType === 'quota_adjust' || docType === 'hr_batch') {
+    if (!nodes.some((n) => n.kind === 'all' && n.stage === 'special' && n.roles.includes('finance_chief') && n.roles.includes('cfo'))) out.push('必须保留财总与 CFO 独立会签');
+    if (docType === 'hr_batch' && (!finance || !nodes.some((n) => n.kind === 'role' && n.role === 'hr') || last?.kind !== 'role' || last.role !== 'cashier')) out.push('必须保留人力、财务和出纳');
+  }
   return out;
 }
 
@@ -114,6 +142,7 @@ export interface GfConfigOverview {
 
 /** 试算结果 */
 export interface GfPreviewResult {
+  policy?: import('./govflow-control').PolicyView;
   docType: GfDocType;
   source: 'builtin' | 'override';
   version: number | null;

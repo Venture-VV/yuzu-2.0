@@ -13,6 +13,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { test } from './steps';
+import { mapRole } from './govflow-helpers';
 import { approvalChecks } from '../src/server/modules/approvals/engine';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { paymentChecks } from '../src/server/modules/payments/ledger';
@@ -824,6 +825,18 @@ describe('批量付款（8.0.21）', () => {
     // 店主改的直接算复核过
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/inventory/suppliers/${supplierId}/bank`, bankBody)).status).toBe(200);
     expect(await supOf()).toMatchObject({ bankStatus: 'verified', bankAccountTail: '5678' });
+    // 21：主档复核以后仍须逐笔重核。即使改回同一尾号，也不恢复旧申请。
+    expect((await make([a.id])).body.error.code).toBe('GF_ACCOUNT_REVIEW');
+    const [fin] = await ctx.sql<{ id: number }[]>`SELECT id FROM staff WHERE username='pay_mgr'`;
+    await mapRole(ctx, 'finance_reviewer', fin!.id);
+    const board = await ok(api(ctx.app, mgr, 'GET', '/api/gf/payment-controls'), 200);
+    const review = board.reviews.find((x: { id: number }) => x.id === a.id);
+    expect(review).toMatchObject({ tail: '5678', blocked: '' });
+    const approval = { clientKey: randomUUID(), op: 'review', id: a.id, stamp: review.stamp, confirmedUnpaid: true, reason: '已核实网银未受理' };
+    expect((await api(ctx.app, buyer, 'POST', '/api/gf/payment-controls', approval)).status).toBe(403);
+    expect((await api(ctx.app, mgr, 'POST', '/api/gf/payment-controls', { ...approval, stamp: 'stale' })).status).toBe(409);
+    expect((await api(ctx.app, mgr, 'POST', '/api/gf/payment-controls', approval)).status).toBe(200);
+    expect((await api(ctx.app, mgr, 'POST', '/api/gf/payment-controls', approval)).body.replayed).toBe(true);
     const created = await ok(make([a.id]));
     const batch = created.batch;
     expect(batch).toMatchObject({ status: 'draft', totalCents: 20_000, itemCount: 1 });
@@ -839,6 +852,8 @@ describe('批量付款（8.0.21）', () => {
     expect(file.statusCode).toBe(200);
     expect(file.body).toContain('6227000012345678');
     expect(file.body).toContain('200.00');
+    expect(file.headers['cache-control']).toContain('no-store');
+    const getFile = (id: number) => ctx.app.inject({ method: 'GET', url: `/api/erp/payments/batches/${id}/file`, headers: { cookie: payer } });
     // 导一份早的对账单：同户名、同金额的一笔在导出这一批的 5 天前，不拿它对这一批（与别的对象一样只在日期前后 3 天里找）
     const oldCsv = ['交易日期,摘要,借方发生额,贷方发生额,余额,对方户名,对方账号,交易流水号', `${shiftDate(today, -5)},代付,200.00,,1.00,付款流测试供应商,6227000012345678,PL-OLD-0001`].join('\n');
     const oldImp = await ok(api(ctx.app, payer, 'POST', '/api/erp/bank/import', { clientKey: randomUUID(), accountId: acc.id, fileName: 'pl-old.csv', csv: oldCsv }));
@@ -861,6 +876,7 @@ describe('批量付款（8.0.21）', () => {
     expect(imp.import).toMatchObject({ autoMatched: 1, followUps: [] });
     const done = await ok(api(ctx.app, payer, 'GET', `/api/erp/payments/batches/${batch.id}`), 200);
     expect(done.status).toBe('done');
+    expect((await getFile(batch.id)).json().error.code).toBe('BATCH_CLOSED');
     expect(done.items[0]).toMatchObject({ status: 'paid', paymentKind: 'payment', matched: true, paidOn: today, bankRef: 'PL-T-0001' });
     expect((await detail(a.id)).status).toBe('paid');
     const [pay] = await ctx.sql<{ status: string; method: string; evidence: string }[]>`SELECT status, method, evidence FROM payments WHERE id = ${done.items[0].paymentId}`;
@@ -883,6 +899,7 @@ describe('批量付款（8.0.21）', () => {
     await ok(api(ctx.app, payer, 'POST', `/api/erp/payments/batches/${b3.id}/export`, { version: b3.version }), 200);
     const failed = await ok(api(ctx.app, payer, 'POST', `/api/erp/payments/batch-items/${b3.items[0].id}/failed`, { reason: '收款账号户名不符，被退回' }), 200);
     expect(failed).toMatchObject({ status: 'done' });
+    expect((await getFile(b3.id)).json().error.code).toBe('BATCH_CLOSED');
     expect(failed.items[0]).toMatchObject({ status: 'failed' });
     expect((await list()).candidates.some((c) => c.requestId === r2.id)).toBe(true);
 
@@ -992,6 +1009,7 @@ describe('批量付款（8.0.21）', () => {
     expect(imp7.import.autoMatched).toBe(1);
     expect(imp7.import.followUps).toHaveLength(1);
     expect((await ok(api(ctx.app, payer, 'GET', `/api/erp/payments/batches/${b7.id}`), 200)).items[0].status).toBe('pending');
+    expect((await getFile(b7.id)).json().error.code).toBe('BATCH_NO_PAYABLE');
     // 去掉那条作废登记（当作「当时停了，没记成」），原样重提：接着记账
     await ctx.sql`ALTER TABLE op_fences DISABLE TRIGGER op_fences_append_only`;
     await ctx.sql`DELETE FROM op_fences WHERE key = ${item7!.payClientKey}`;
@@ -1008,5 +1026,43 @@ describe('批量付款（8.0.21）', () => {
     expect(await lineOf()).toMatchObject({ status: 'matched', targetVoided: false });
     await ok(api(ctx.app, payer, 'POST', `/api/payables/payments/${done.items[0].paymentId}/void`, { reason: '流水对错了' }), 200);
     expect(await lineOf()).toMatchObject({ status: 'matched', targetVoided: true });
+
+    // 21：重新下载已付 + 失败 + 待付的混合批次，只能拿到待付一行。原始批次与付款凭据保留。
+    const fresh = async (qty: number) => {
+      const received = await receiveUnderContract(null, qty);
+      const amountCents = qty * 5000;
+      await ok(invoice([{ poId: received.poId, amountCents }]));
+      return approveAll((await ok(request({ source: { kind: 'payables', supplierId, targets: [{ kind: 'receipt', targetId: received.receipt.id, amountCents }] } }))).request);
+    };
+    const r8 = await fresh(8);
+    const r9 = await fresh(9);
+    const mix = (await ok(make([r2.id, r8.id, r9.id]))).batch;
+    await ok(api(ctx.app, payer, 'POST', `/api/erp/payments/batches/${mix.id}/export`, { version: mix.version }), 200);
+    await ok(api(ctx.app, payer, 'POST', `/api/erp/payments/batch-items/${mix.items[0].id}/paid`, { payDate: today, bankRef: 'PL-MIX-001' }), 200);
+    await ok(api(ctx.app, payer, 'POST', `/api/erp/payments/batch-items/${mix.items[1].id}/failed`, { reason: '银行退回' }), 200);
+    const remaining = await getFile(mix.id);
+    expect(remaining.statusCode).toBe(200);
+    expect(remaining.body.trim().split('\n')).toHaveLength(2);
+    expect(remaining.body).toContain('450.00');
+    expect(remaining.body).not.toContain('100.00');
+    expect(remaining.body).not.toContain('400.00');
+    // 改成尾号一样的新账户，复核后也不能继续用旧批次。错误和历史详情不泄露完整账号。
+    const pending = (await ok(make([r8.id]))).batch;
+    const newBank = { ...bankBody, bankAccount: '6227 8888 8888 5678' };
+    await ok(api(ctx.app, payer, 'PUT', `/api/inventory/suppliers/${supplierId}/bank`, newBank), 200);
+    expect((await getFile(mix.id)).json().error.code).toBe('BATCH_BANK_CHANGED');
+    await ok(api(ctx.app, ctx.owner, 'POST', `/api/inventory/suppliers/${supplierId}/bank/verify`, { tail: '5678', rowVersion: (await supOf()).rowVersion }), 200);
+    const blocked = await getFile(mix.id);
+    expect(blocked.statusCode).toBe(409);
+    expect(blocked.json().error.code).toBe('BATCH_BANK_CHANGED');
+    expect(blocked.body).not.toMatch(/6227/);
+    expect((await api(ctx.app, payer, 'POST', `/api/erp/payments/batches/${pending.id}/export`, { version: pending.version })).body.error.code).toBe('BATCH_BANK_CHANGED');
+    const original = await ok(api(ctx.app, payer, 'GET', `/api/erp/payments/batches/${mix.id}`), 200);
+    expect(original.items[0]).toMatchObject({ status: 'paid', bankRef: 'PL-MIX-001', payeeAccountMasked: '********5678' });
+    expect(original.items[1].status).toBe('failed');
+    expect(original.items[2].status).toBe('pending');
+    // 改回相同值也需重新生成，不允许中间发生的变更被覆盖。
+    await ok(api(ctx.app, ctx.owner, 'PUT', `/api/inventory/suppliers/${supplierId}/bank`, bankBody), 200);
+    expect((await getFile(mix.id)).json().error.code).toBe('BATCH_BANK_CHANGED');
   });
 });

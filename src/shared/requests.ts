@@ -280,7 +280,25 @@ export interface PurchaseRequestSummary {
   receivedLines: number;
 }
 
+export interface PettySource {
+  key: string;
+  entityId: number;
+  storeId: number;
+  supplier: string;
+  items: string;
+  qty: number;
+  amountCents: number;
+  quoteNote: string;
+  necessityNote: string;
+  splitNote: string;
+  kind: string;
+  urgent: boolean;
+  departmentId: number;
+  imageIds: number[];
+  link: string;
+}
 export interface PurchaseRequest extends PurchaseRequestSummary {
+  pettySource?: PettySource | null;
   /** 看的人现在能不能做主管确认 / 主管退回（这张单在等主管确认，而且我是它的主管、这个部门现在的主管或店主） */
   canDeptConfirm: boolean;
   /** 看的人现在能不能核库（8.1.10：有「核库」权限，这张单待核库） */
@@ -523,6 +541,7 @@ export interface RequestDraftSummary {
 }
 
 export interface RequestDraft extends RequestDraftSummary {
+  pettySource?: PettySource | null;
   body: RequestDraftBody;
 }
 

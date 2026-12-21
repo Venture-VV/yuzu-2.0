@@ -2,16 +2,15 @@
 //   · 零星采购分级：单笔 ≤ 3,000 元且 ≤ 50 件基础审核；超出只加审核内容（比价说明）不加层级；普通员工发起一律先过部门负责人；
 //     合同、工程、服务外包、预付款、固定资产不走零星快速通道；
 //   · 防拆单：同日同供应商合并计算（合起来超了就按超出处理并提示疑似拆单）；
-//   · 采购部门当日累计超 1 万：非紧急转正式采购 / 合同，紧急由财总＋CFO 特批；
-//   · 部门备用金台账：按费用承担部门 + 自然日 / 月，日 1 万、月 5 万，80% / 90% 预警；超额由财总＋CFO 合并特批（一个事项触发几个限额只特批一次），
+//   · 采购部门当日累计超 1 万：非紧急转正式采购 / 合同，紧急走三岗顺签；
+//   · 部门备用金台账：按费用承担部门 + 自然日 / 月，日 1 万、月 5 万，80% / 90% 预警；超额由三岗顺签（一个事项触发几个限额只特批一次），
 //     特批形成一次性专项额度只给本事项；额度在数据库事务内锁定重算，冻结 → 验收转实际占用 → 取消 / 差额释放，台账只追加；
 //   · 负责人自购：部门负责人直接用备用金自购，不需采购部门审批（采购部门只收记录），不免验收（部门里另一名员工验收、办部门小仓入库），发票冲抵；
 //   · 逾期：验收期限过了没验收的，限制经办人（保管人）新增借款，恢复要财总复核；
 //   · 月度额度核定：内控提建议，财总＋CFO 共同审批，次月生效，不自动升降。
-// 8.2.15（WB4）：上面这些数后台可改（「业财法 → 流程与阈值」，存在 gf_settings 的 rules 一行），没存过的按下面的默认值，升级后行为不变；
-//   超出基础审核（超 3,000 元或 50 件）的那一级由「升级审核角色」审，默认财总（财务负责人），可改回财务审核人（不加层级）。
+// 加强审核仅补材料。主体供应商日限和采购部门日限分别判断，非紧急超过任一项转正式采购。
 
-import { GF_ROLE_SHORT, GF_SPECIAL_BACKFILL_WORKDAYS, WAN, YUAN, type GfNode, type GfRole } from './govflow';
+import { GF_SPECIAL_BACKFILL_WORKDAYS, WAN, YUAN, type GfNode } from './govflow';
 import { formatAmount } from './money';
 
 /** 业财法的阈值（8.2.15 起后台可改；金额都是分） */
@@ -28,8 +27,10 @@ export interface GfRules {
   purchaseDeptDailyCents: number;
   /** 审批通过后几天内要验收（过了算逾期） */
   pettyAcceptDays: number;
-  /** 超出基础审核时这一级由谁审（WB4：默认财务负责人 = 财总）；null = 不升级，照旧财务审核人 */
-  pettyEscalationRole: GfRole | null;
+  /** 同经营主体、同供应商跨部门自然日累计上限 */
+  pettySupplierDailyCents: number;
+  /** 兼容旧页面读数，材料要求不再改变审核人 */
+  pettyEscalationRole: null;
   /** 微信特批补登期限：从确认日起几个工作日（业财法 V2.0 第 1 批：预置 5；原来是 1） */
   specialBackfillWorkdays: number;
 }
@@ -41,7 +42,8 @@ export const DEFAULT_GF_RULES: GfRules = {
   deptMonthlyCents: 5 * WAN,
   purchaseDeptDailyCents: 1 * WAN,
   pettyAcceptDays: 7,
-  pettyEscalationRole: 'finance_chief',
+  pettyEscalationRole: null,
+  pettySupplierDailyCents: 1 * WAN,
   specialBackfillWorkdays: GF_SPECIAL_BACKFILL_WORKDAYS,
 };
 
@@ -80,7 +82,7 @@ export interface QuotaFacts {
 export interface QuotaCheck {
   overDaily: boolean;
   overMonthly: boolean;
-  /** 要不要财总＋CFO 合并特批（几个限额都超也只特批一次） */
+  /** 要不要超额特批（几个限额都超也只特批一次） */
   needSpecial: boolean;
   /** 超出部分（按超得多的那个算），特批形成的一次性专项额度 */
   overCents: number;
@@ -99,32 +101,39 @@ export function quotaCheck(f: QuotaFacts): QuotaCheck {
   return { overDaily, overMonthly, needSpecial: overDaily || overMonthly, overCents, warn };
 }
 
-/** 采购部门当日累计：超 1 万（后台可改，limitCents）的非紧急转正式采购 / 合同，紧急要财总＋CFO 特批 */
+/** 采购部门当日累计：超 1 万（后台可改，limitCents）的非紧急转正式采购 / 合同，紧急要三岗顺签 */
 export function purchaseDeptCheck(cumBefore: number, amount: number, urgent: boolean, limitCents: number): 'ok' | 'formal' | 'special' {
   if (cumBefore + amount <= limitCents) return 'ok';
   return urgent ? 'special' : 'formal';
 }
 
-/** 超部门额度或采购部门紧急超额的财总＋CFO 合并特批（8.2.15：店主改了零星采购的流程也照样追加在最后） */
+/** 紧急及超额只走一条顺签链，三个岗位都要本人独立签署。 */
+export function serialSpecialNodes(): GfNode[] {
+  return [
+    { kind: 'dept_head', stage: 'special', serialSpecial: true },
+    { kind: 'role', role: 'finance_chief', stage: 'special', serialSpecial: true },
+    { kind: 'role', role: 'cfo', stage: 'special', serialSpecial: true },
+  ];
+}
+
+/** 旧单沿用原合并特批，不对已冻结的旧单重放新规则。 */
 export const PETTY_SPECIAL_NODE: GfNode = { kind: 'all', roles: ['finance_chief', 'cfo'], label: '财总＋CFO 合并特批', stage: 'special' };
 
-/**
- * 零星采购的审批链：普通员工发起先过部门负责人（负责人自购这一级自动视同确认），再财务审核人基础审核（超出的加比价说明，不加层级）；
- * 超出基础审核的，财务那一级改由升级审核角色审（8.2.15，WB4：默认财总；escalationRole 为空照旧财务审核人）；
- * 超部门额度或采购部门紧急超 1 万的，加一级财总＋CFO 共同审批（合并成一次）。
- */
-export function pettyTemplate(input: { needSpecial: boolean; tier?: PettyTier; escalationRole?: GfRole | null }): GfNode[] {
-  const finalRole: GfRole = input.tier === 'enhanced' && input.escalationRole ? input.escalationRole : 'finance_reviewer';
+export const PETTY_EVIDENCE = [
+  { key: 'quoteNote', label: '价格依据', hint: '比较了哪些报价，为什么选这一家' },
+  { key: 'necessityNote', label: '采购必要性', hint: '用于什么，现有库存为什么不够' },
+  { key: 'splitNote', label: '拆单说明', hint: '有多笔时说明分开采购原因，单笔请说明未拆单' },
+] as const;
+
+/** 仅超基础线不换人、不加级。独立额度特批保留。 */
+export function pettyTemplate(input: { needSpecial: boolean }): GfNode[] {
   const nodes: GfNode[] = [
     { kind: 'dept_head', stage: 'review' },
-    { kind: 'role', role: finalRole, stage: 'final' },
+    { kind: 'role', role: 'finance_reviewer', stage: 'final' },
   ];
   if (input.needSpecial) nodes.push(PETTY_SPECIAL_NODE);
   return nodes;
 }
-
-/** 升级审核角色的说法 */
-export const escalationText = (role: GfRole | null) => (role ? `超出的由${GF_ROLE_SHORT[role]}审` : '超出的照旧财务审核人审（不升级）');
 
 // ───────────────────────── 接口的形状 ─────────────────────────
 
@@ -142,6 +151,9 @@ export interface PettyQuotaView {
   /** 超额合并特批的专项额度（只给那一笔，不占普通额度）：今天、本月冻结中 + 已用（业财法 V2.0 第 1 批） */
   specialDay: number;
   specialMonth: number;
+  /** 超额整单待批及拟申请专项，仅展示，不属于已用或冻结。 */
+  pendingDay: number;
+  pendingGapDay: number;
   dayRemaining: number;
   monthRemaining: number;
   warn: 80 | 90 | null;
@@ -152,10 +164,13 @@ export interface PettyQuotaView {
 }
 
 export interface PettyPreview {
+  pricesHidden?: boolean;
+  needSpecial: boolean;
   tier: PettyTier;
   combinedCents: number;
   combinedQty: number;
   splitSuspect: boolean;
+  supplierRoute: 'ok' | 'formal' | 'special';
   quota: QuotaCheck & { dailyLimit: number; monthlyLimit: number; dayTaken: number; monthTaken: number };
   purchaseDept: 'ok' | 'formal' | 'special' | null;
   blockedReason: string | null;

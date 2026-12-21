@@ -9,6 +9,8 @@
 // 加锁顺序：备用金打款 → 采购单 → 报销单 / 退回补付单。
 
 import type { FastifyInstance } from 'fastify';
+import { dailyCsv } from './petty-daily-csv';
+import { assertInvoiceFree } from './govflow/index';
 import { z } from 'zod';
 import {
   CLAIM_STATUS_LABELS,
@@ -63,6 +65,7 @@ import { receiptAttachments } from './inventory/attachments';
 import { checkClaimBudget } from './budgets';
 import { resolveClaimInvoice } from './invoices';
 import { INVOICE_ENTRY_METHODS } from '@shared/invoice-recognize';
+import { verifyFundingReplay, fundDepartment } from './advance-controls';
 import { claimUses, lockUsesForClaim, pettyUseCheck } from './petty-uses';
 import { assertPoContractNotDue } from './inventory/contract-due';
 
@@ -158,8 +161,10 @@ export async function advanceRows(db: Db, f: { from?: string; to?: string; depar
   >`
     SELECT a.id, a.doc_no, a.status, a.advance_date, a.department_id, d.name AS department_name, a.handler_id, h.display_name AS handler_name,
            a.amount_cents, a.method, a.evidence,
-           coalesce((SELECT sum(c.amount_cents) FROM expense_claims c WHERE c.advance_id = a.id AND c.status = 'confirmed'), 0)::bigint AS spent_cents,
-           coalesce((SELECT sum(c.amount_cents) FROM expense_claims c WHERE c.advance_id = a.id AND c.status IN ('submitted', 'returned')), 0)::bigint AS pending_cents,
+           coalesce((SELECT sum(c.amount_cents) FROM expense_claims c WHERE c.advance_id = a.id AND c.status = 'confirmed'), 0)::bigint
+             + coalesce((SELECT sum(e.amount_cents) FROM gf_advance_events e WHERE e.advance_id=a.id AND e.kind='offset'),0)::bigint AS spent_cents,
+           (coalesce((SELECT sum(c.amount_cents) FROM expense_claims c WHERE c.advance_id = a.id AND c.status IN ('submitted', 'returned')), 0)
+            + coalesce((SELECT sum(r.amount_cents) FROM gf_petty_receipts r LEFT JOIN gf_petty_offsets o USING(doc_id) WHERE r.advance_id=a.id AND o.doc_id IS NULL),0))::bigint AS pending_cents,
            coalesce((SELECT sum(s.amount_cents) FROM petty_settlements s WHERE s.advance_id = a.id AND s.status = 'active' AND s.kind = 'return'), 0)::bigint AS returned_cents,
            coalesce((SELECT sum(s.amount_cents) FROM petty_settlements s WHERE s.advance_id = a.id AND s.status = 'active' AND s.kind = 'topup'), 0)::bigint AS topped_up_cents
     FROM petty_advances a JOIN departments d ON d.id = a.department_id JOIN staff h ON h.id = a.handler_id
@@ -815,6 +820,7 @@ export async function createClaim(deps: Deps, raw: unknown, actor: Actor, ip?: s
       else if (input.channel) ch = resolveChannel(await loadPurchaseRules(tx), input, null);
 
       // 进项发票台账（8.0.3，BI11）：要填号码的发票进台账——选了台账的那张就关联；没选按号码找（同一张不能报销两次），没有就登记
+      if (input.invoiceNo) await assertInvoiceFree(tx, input.invoiceNo, 'erp');
       let invoiceId: number | null = null;
       if (inv.needsNumber) {
         const [sup] = input.purchaseOrderId
@@ -1020,6 +1026,7 @@ async function idempotentInsert(
     const [row] = await db<{ opType: string; requestHash: string; refId: number }[]>`SELECT op_type, request_hash, ref_id FROM idempotency_keys WHERE key = ${input.clientKey}`;
     if (!row) return null;
     if (row.opType !== opType || row.requestHash !== requestHash) throw conflict('IDEMPOTENCY_CONFLICT', '该操作编号已用于另一笔不同的登记，请刷新页面后重新填写');
+    if (opType === 'petty_advance') await verifyFundingReplay(db, row.refId, actor.id);
     return row.refId;
   };
   try {
@@ -1047,19 +1054,10 @@ export async function createAdvance(deps: Deps, raw: unknown, actor: Actor, ip?:
   const input = parse(AdvanceInput, raw);
   assertNotFuture(input.advanceDate, deps.config.timezone);
   const r = await idempotentInsert(deps, 'petty_advance', input, 'petty_advances_client_key_key', actor, async (tx) => {
-    const [dept] = await tx<{ active: boolean }[]>`SELECT active FROM departments WHERE id = ${input.departmentId}`;
-    if (!dept?.active) throw unprocessable('DEPARTMENT_INVALID', '部门不存在或已停用');
-    const [handler] = await tx<{ active: boolean }[]>`SELECT active FROM staff WHERE id = ${input.handlerId}`;
-    if (!handler?.active) throw unprocessable('HANDLER_INVALID', '经办人不存在或已停用');
-    const docNo = await nextDocNo(tx, 'petty_advance', 'BY', input.advanceDate);
-    const [row] = await tx<{ id: number }[]>`
-      INSERT INTO petty_advances (doc_no, department_id, handler_id, advance_date, amount_cents, method, evidence, note, client_key, created_by)
-      VALUES (${docNo}, ${input.departmentId}, ${input.handlerId}, ${input.advanceDate}, ${input.amountCents}, ${input.method}, ${input.evidence},
-              ${input.note}, ${input.clientKey}, ${actor.id})
-      RETURNING id`;
-    await logApproval(tx, 'petty_advance', row!.id, 'create', actor.id);
-    await writeAudit(tx, { staffId: actor.id, action: 'petty_doc', targetType: 'petty_advance', targetId: row!.id, detail: { docNo, amountCents: input.amountCents }, ip });
-    return row!.id;
+    const { id: advanceId, docNo } = await fundDepartment(tx, input, actor.id);
+    await logApproval(tx, 'petty_advance', advanceId, 'create', actor.id);
+    await writeAudit(tx, { staffId: actor.id, action: 'petty_doc', targetType: 'petty_advance', targetId: advanceId, detail: { docNo, amountCents: input.amountCents }, ip });
+    return advanceId;
   });
   return { advance: await getAdvance(deps.sql, deps.config.timezone, r.id), replayed: r.replayed };
 }
@@ -1074,6 +1072,9 @@ export async function createSettlement(deps: Deps, raw: unknown, actor: Actor, i
     const [row] = await advanceRows(tx, { ids: [a.id] });
     const bal = pettyBalance(row!, todayIn(deps.config.timezone), 0);
     if (input.kind === 'return') {
+      const [pending] = await tx<{ cents: number }[]>`SELECT coalesce(sum(r.amount_cents),0)::bigint AS cents FROM gf_petty_receipts r
+        LEFT JOIN gf_petty_offsets o USING(doc_id) WHERE r.advance_id=${a.id} AND o.doc_id IS NULL`;
+      if (pending!.cents > 0 && input.amountCents > bal.outstandingCents - pending!.cents) throw conflict('GF_PETTY_PENDING', '这笔打款还有自购待补票，不能退回已占用的金额');
       if (bal.outstandingCents <= 0) throw conflict('NOTHING_TO_RETURN', `打款 ${a.docNo} 没有未退回的钱${bal.outstandingCents < 0 ? `，反而待补付 ¥${formatAmount(-bal.outstandingCents)}` : ''}`);
       if (input.amountCents > bal.outstandingCents) throw conflict('RETURN_EXCEEDS', `打款 ${a.docNo} 未退回 ¥${formatAmount(bal.outstandingCents)}，最多退这么多`);
     } else {
@@ -1106,11 +1107,14 @@ export async function voidAdvance(deps: Deps, advanceId: number, raw: unknown, a
   await deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
     const a = await lockAdvance(tx, advanceId);
+    const [linked] = await tx`SELECT 1 FROM gf_petty_receipts WHERE advance_id=${advanceId} LIMIT 1`;
+    if (linked) throw conflict('GF_PETTY_LINKED', '已有自购验收关联这笔打款，不能单独冲销');
     if (a.status === 'voided') return;
     await assertSameMonth(tx, a.advanceDate, deps.config.timezone, '打款');
     const [used] = await tx<{ claims: number; settlements: number }[]>`
       SELECT (SELECT count(*) FROM expense_claims WHERE advance_id = ${advanceId} AND status IN ${tx(ACTIVE_CLAIM)})::int AS claims,
              (SELECT count(*) FROM petty_settlements WHERE advance_id = ${advanceId} AND status = 'active')::int AS settlements`;
+    if ((await tx`SELECT 1 FROM gf_advance_events WHERE advance_id=${advanceId} AND kind='offset' LIMIT 1`).length) throw conflict('ADVANCE_IN_USE', '原打款有自购发票冲抵，不能直接冲销');
     if (used!.claims > 0 || used!.settlements > 0) {
       throw conflict('ADVANCE_IN_USE', `打款 ${a.docNo} 下面还有 ${used!.claims} 张有效的报销、${used!.settlements} 笔退回 / 补付，先撤回或冲销它们`);
     }
@@ -1291,47 +1295,6 @@ async function claimsCsv(db: Db, f: ClaimFilter & { from: string; to: string }) 
         yuan(l.amountCents),
       ]),
     ),
-  ]);
-}
-
-const STATE_LABELS: Record<PettyBalance['state'], string> = { settled: '已平', open: '未退回', overdue: '超期未退', owed: '待补付' };
-
-function dailyCsv(d: PettyDaily) {
-  return toCsv([
-    [`备用金每日平账 ${d.from} 至 ${d.to}（应退回 = 打款 − 已确认支出；实际退回 = 退回 − 补付；未退回 = 应退回 − 实际退回）`],
-    ['付款日', '部门', '打款单', '经办人', '打款（元）', '支出（元）', '待确认（元）', '应退回（元）', '实际退回（元）', '未退回（元）', '状态', '天数'],
-    ...d.rows.flatMap((r) => [
-      ...r.advances.map((a) => [
-        r.date,
-        r.department.name,
-        a.docNo,
-        a.handler.name,
-        yuan(a.advanceCents),
-        yuan(a.spentCents),
-        yuan(a.pendingCents),
-        yuan(a.dueCents),
-        yuan(a.settledCents),
-        yuan(a.outstandingCents),
-        STATE_LABELS[a.state],
-        a.ageDays,
-      ]),
-      [
-        r.date,
-        r.department.name,
-        '当日合计',
-        '',
-        yuan(r.advanceCents),
-        yuan(r.spentCents),
-        yuan(r.pendingCents),
-        yuan(r.dueCents),
-        yuan(r.settledCents),
-        yuan(r.outstandingCents),
-        STATE_LABELS[r.state],
-        '',
-      ],
-    ]),
-    [],
-    ['合计', '', '', '', yuan(d.totals.advanceCents), yuan(d.totals.spentCents), yuan(d.totals.pendingCents), yuan(d.totals.dueCents), yuan(d.totals.settledCents), yuan(d.totals.outstandingCents)],
   ]);
 }
 

@@ -21,6 +21,9 @@ import {
   type RequestDraftsList,
   type RequestDraftSummary,
 } from '@shared/requests';
+import type { PettySource } from '@shared/requests';
+import { lockOpKey } from '../lib/fences';
+import { sameJson } from '../lib/rule-settings';
 import { isUniqueViolation, type Db } from '../db';
 import { guardAny } from '../auth/guard';
 import type { Actor, Deps } from '../lib/context';
@@ -97,9 +100,9 @@ const toSummary = (r: SummaryRow): RequestDraftSummary => ({
 });
 
 /** 自己的、没关闭、没过期的草稿；修改草稿对应的需求单已经结束审核的不算 */
-const SUMMARY = (db: Db, actor: Actor, extra: ReturnType<Db>) => db<(SummaryRow & { payload: StoredBody })[]>`
+const SUMMARY = (db: Db, actor: Actor, extra: ReturnType<Db>) => db<(SummaryRow & { payload: StoredBody; pettySource: PettySource | null })[]>`
   SELECT d.key, d.ref_id, r.doc_no, coalesce(rd.name, pd.name) AS department_name, d.title, d.line_count, d.rev, d.created_at, d.updated_at,
-         d.updated_at + make_interval(days => ${DRAFT_KEEP_DAYS}) AS expires_at, d.payload
+         d.updated_at + make_interval(days => ${DRAFT_KEEP_DAYS}) AS expires_at, d.payload,d.petty_source
   FROM erp_drafts d
   LEFT JOIN purchase_requests r ON r.id = d.ref_id
   LEFT JOIN departments rd ON rd.id = r.department_id
@@ -129,7 +132,7 @@ function bodyOf(p: StoredBody): RequestDraftBody {
 export async function getDraft(db: Db, actor: Actor, key: string): Promise<RequestDraft> {
   const [row] = await SUMMARY(db, actor, db`AND d.key = ${key}`);
   if (!row) throw notFound('这份草稿已经不在了（已提交、已删除或已过期）');
-  return { ...toSummary(row), body: bodyOf(row.payload) };
+  return { ...toSummary(row), body: bodyOf(row.payload), ...(row.pettySource ? { pettySource: row.pettySource } : {}) };
 }
 
 const titleOf = (body: StoredBody) =>
@@ -140,11 +143,16 @@ const titleOf = (body: StoredBody) =>
     .join('、')
     .slice(0, 200);
 
-async function saveOnce(deps: Deps, key: string, input: z.infer<typeof SaveInput>, actor: Actor): Promise<RequestDraftSummary> {
+async function saveOnce(deps: Deps, key: string, input: z.infer<typeof SaveInput>, actor: Actor, source?: PettySource): Promise<RequestDraftSummary> {
   await deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
-    const [row] = await tx<{ id: number; staffId: number; refId: number | null; rev: number; lastSaveId: string; closedReason: string | null; updatedAt: Date }[]>`
-      SELECT id, staff_id, ref_id, rev, last_save_id, closed_reason, updated_at FROM erp_drafts WHERE key = ${key} FOR UPDATE`;
+    if (source) {
+      await lockOpKey(tx, key);
+      if ((await tx`SELECT 1 FROM gf_docs WHERE client_key=${key}`).length) throw conflict('PETTY_EXISTS', '这笔零采已提交，请查回原单，勿重复转单。');
+      if ((await tx`SELECT 1 FROM purchase_requests WHERE petty_source->>'key'=${key}`).length) throw conflict('DRAFT_CLOSED', '这笔申请已转正式采购并提交，请查看需求单。');
+    }
+    const [row] = await tx<{ pettySource: PettySource | null; id: number; staffId: number; refId: number | null; rev: number; lastSaveId: string; closedReason: string | null; updatedAt: Date }[]>`
+      SELECT id, staff_id, ref_id, rev, last_save_id, closed_reason, updated_at,petty_source FROM erp_drafts WHERE key = ${key} FOR UPDATE`;
     // 别人的草稿编号：当作不存在
     if (row && Number(row.staffId) !== actor.id) throw notFound('草稿不存在');
     if (row?.closedReason) {
@@ -156,6 +164,10 @@ async function saveOnce(deps: Deps, key: string, input: z.infer<typeof SaveInput
         },
       );
     }
+    if (source && row) {
+      if (!row.pettySource || !sameJson(row.pettySource, source)) throw conflict('DRAFT_CHANGED', '同一编号已转为不同内容的草稿，请查回原草稿。');
+      return;
+    }
     // 同一次保存再发一次（上一次没收到回复）：已经存过了
     if (row && row.lastSaveId === input.saveId) return;
     if (row && Number(row.rev) !== input.rev) {
@@ -166,6 +178,10 @@ async function saveOnce(deps: Deps, key: string, input: z.infer<typeof SaveInput
     if (imageIds.length) {
       const found = await tx<{ id: number }[]>`SELECT id FROM erp_images WHERE id IN ${tx(imageIds)} AND scope = 'general'`;
       if (found.length !== imageIds.length) throw unprocessable('IMAGE_NOT_FOUND', '有图片没有上传成功，请重新上传');
+    }
+    if (source && imageIds.length) {
+      const own = await tx`SELECT id FROM erp_images WHERE id IN ${tx(imageIds)} AND scope='general' AND created_by=${actor.id}`;
+      if (own.length !== imageIds.length) throw unprocessable('IMAGE_NOT_FOUND', '请核实零采图片是否由本人上传');
     }
     const title = titleOf(input.body);
     if (row) {
@@ -192,8 +208,8 @@ async function saveOnce(deps: Deps, key: string, input: z.infer<typeof SaveInput
       if (n!.count >= DRAFT_MAX_PER_STAFF) throw conflict('DRAFT_LIMIT', `草稿箱已经有 ${DRAFT_MAX_PER_STAFF} 份草稿，请先删掉不用的，这一页的内容才能存成草稿`);
     }
     await tx`
-      INSERT INTO erp_drafts (key, kind, staff_id, ref_id, payload, image_ids, title, line_count, rev, last_save_id)
-      VALUES (${key}, ${KIND}, ${actor.id}, ${input.requestId}, ${tx.json(input.body as never)}, ${imageIds}::bigint[], ${title}, ${input.body.lines.length}, 1, ${input.saveId})`;
+      INSERT INTO erp_drafts (key, kind, staff_id, ref_id, payload, image_ids, title, line_count, rev, last_save_id,petty_source)
+      VALUES (${key}, ${KIND}, ${actor.id}, ${input.requestId}, ${tx.json(input.body as never)}, ${imageIds}::bigint[], ${title}, ${input.body.lines.length}, 1, ${input.saveId},${source ? tx.json(source as never) : null})`;
   });
   const [saved] = await deps.sql<SummaryRow[]>`
     SELECT d.key, d.ref_id, r.doc_no, NULL::text AS department_name, d.title, d.line_count, d.rev, d.created_at, d.updated_at,
@@ -204,13 +220,13 @@ async function saveOnce(deps: Deps, key: string, input: z.infer<typeof SaveInput
   return toSummary(saved);
 }
 
-export async function saveDraft(deps: Deps, key: string, raw: unknown, actor: Actor): Promise<RequestDraftSummary> {
+export async function saveDraft(deps: Deps, key: string, raw: unknown, actor: Actor, source?: PettySource): Promise<RequestDraftSummary> {
   const input = parse(SaveInput, raw);
   try {
-    return await saveOnce(deps, key, input, actor);
+    return await saveOnce(deps, key, input, actor, source);
   } catch (error) {
     // 同一份草稿的两次第一次保存撞在一起（重发）：再走一遍，这一次按已有的那一行处理
-    if (isUniqueViolation(error, 'erp_drafts_key_key') || isUniqueViolation(error, 'erp_drafts_ref_uq')) return saveOnce(deps, key, input, actor);
+    if (isUniqueViolation(error, 'erp_drafts_key_key') || isUniqueViolation(error, 'erp_drafts_ref_uq')) return saveOnce(deps, key, input, actor, source);
     throw error;
   }
 }

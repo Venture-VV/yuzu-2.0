@@ -214,6 +214,7 @@ const WRITE: Record<ErpOpType, Permission[]> = {
   // 8.2.46 业财法审批：登录就能发起、处理，只能查回、作废自己的（SELF_OPS）
   gf_create: [],
   gf_act: [],
+  gf_advance: [],
 };
 /** 查回要的权限 */
 const READ: Record<ErpOpType, Permission[]> = {
@@ -347,6 +348,7 @@ const READ: Record<ErpOpType, Permission[]> = {
   // 8.2.46 业财法审批：登录就能发起、处理，只能查回、作废自己的（SELF_OPS）
   gf_create: [],
   gf_act: [],
+  gf_advance: [],
 };
 
 export async function lookupErpOp(db: Db, key: string, type: ErpOpType): Promise<ErpOpLookup> {
@@ -498,6 +500,7 @@ const SELF_OPS: ReadonlySet<ErpOpType> = new Set([
   'mall_terminate',
   'gf_create',
   'gf_act',
+  'gf_advance',
 ]);
 /** 排班与排班授权：考勤管理员全看全作废；部门经理与被授权人只能查回与作废自己那一笔 */
 const SCHEDULE_OPS: ReadonlySet<ErpOpType> = new Set(['oa_schedule_save', 'oa_schedule_publish', 'oa_schedule_grant']);

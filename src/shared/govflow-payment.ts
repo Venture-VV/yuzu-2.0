@@ -2,7 +2,7 @@
 //   · 正常付款简化：关联有效合同 / 付款节点、有验收对账依据、金额在剩余应付内、已取票或登记后补、收款账户没有在审变更、没有异常
 //     → 只走 主责部门负责人 → 财务 → 出纳；
 //   · 无合同付款：必须签合同的（采购 / 服务 / 工程 ≥ 1 万）不得走无合同付款绕开；高额（≥ 5 万）或异常的按 CFO → CEO → 董事长；
-//   · 紧急特批：未入库供应商或合同没完成的紧急付款，由 CFO＋经营主体负责人微信确认（付款前两人都同意），出纳独立核验收款方与账户；
+//   · 紧急特批：未入库供应商或合同没完成的紧急付款，按原事项三岗依次确认（微信与 OA 共用），出纳独立核验收款方与账户；
 //     少付 / 分次可补登，累计不得超特批金额，超额或换账户重新特批；
 //   · 发票：预付款不强制先票，其他先票后款；后补 5 个工作日；
 //   · 重复支付：同一合同已付 + 在途不超过合同含税金额；同一收款方同一发票号只付一次；出纳付款带银行流水号（唯一）。
@@ -100,15 +100,16 @@ export function routePayment(f: PaymentFacts): PaymentRoute {
  * 财总、CFO 两级按终审 / 特批回避：发起重新授权的人、付款发起人不能坐这两席。
  */
 export const PAYMENT_REAUTH_NODES: GfNode[] = [
-  { kind: 'dept_head', stage: 'review' },
-  { kind: 'role', role: 'finance_chief', stage: 'final' },
-  { kind: 'role', role: 'cfo', stage: 'special' },
+  { kind: 'dept_head', stage: 'review', serialSpecial: true },
+  { kind: 'role', role: 'finance_chief', stage: 'final', serialSpecial: true },
+  { kind: 'role', role: 'cfo', stage: 'special', serialSpecial: true },
 ];
 
 /** 重新授权的进度（付款要点里给页面看） */
 export interface PaymentReauthView {
   status: 'pending' | 'approved';
   reason: string;
+  accountName: string;
   /** 新账户（尾号） */
   accountMasked: string;
   /** 原来的账户（尾号） */
@@ -124,6 +125,8 @@ export interface PayoutView {
   bankRef: string;
   paidByName: string;
   paidAt: string;
+  evidence: PaymentEvidence | null;
+  returnNote: string | null;
 }
 
 export interface PaymentView {
@@ -133,6 +136,7 @@ export interface PaymentView {
   contractNo: string | null;
   supplierId: number | null;
   payeeName: string;
+  accountName: string;
   payeeAccountMasked: string;
   amountCents: number;
   paidCents: number;
@@ -152,4 +156,55 @@ export interface PaymentView {
   specialNo: string | null;
   specialRemainingCents: number | null;
   payouts: PayoutView[];
+  authorization: PaymentAuthorityView | null;
+  canBackfill: boolean;
+  canReportReturn: boolean;
+  history: { action: string; by: string; at: string; note: string }[];
+}
+
+export const PAYMENT_SEATS = ['dept_head', 'finance_chief', 'cfo'] as const;
+export const PAYMENT_SEAT_NAMES = ['部门负责人', '财总', 'CFO'] as const;
+export const PAYMENT_EVIDENCE_DAYS = 5;
+export interface WechatConsent {
+  seat: (typeof PAYMENT_SEATS)[number];
+  staffId: number;
+  opinion: 'agree';
+  at: string;
+}
+export interface PaymentAuthorityView {
+  id: number;
+  bizNo: string;
+  petty: boolean;
+  departmentId: number;
+  title: string;
+  category: PaymentCategory;
+  contractDocId: number | null;
+  supplierId: number | null;
+  payeeName: string;
+  accountName: string;
+  prepay: boolean;
+  paymentNode: string;
+  accountMasked: string;
+  reasons: string[];
+  amountCents: number;
+  paidCents: number;
+  pendingCents: number;
+  availableCents: number;
+  revision: number;
+  owner: boolean;
+  approved: boolean;
+  wechat: (WechatConsent & { name: string })[];
+  verified: boolean;
+  canVerify: boolean;
+  payments: { id: number; bizNo: string }[];
+}
+export interface PaymentEvidence {
+  dueOn: string;
+  overdue: boolean;
+  closedAt: string | null;
+  closedBy: string | null;
+  fileId: number | null;
+  note: string;
+  escalated: boolean;
+  late: boolean;
 }

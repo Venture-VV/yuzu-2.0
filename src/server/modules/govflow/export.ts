@@ -7,7 +7,7 @@ import type { GfDocCard } from '@shared/govflow';
 import type { Db, Fragment } from '../../db';
 import type { Actor } from '../../lib/context';
 import { z } from 'zod';
-import { GF_DOC_TYPES, GF_DOC_TYPE_LABELS, GF_STATUS_LABELS, GF_STATUSES } from '@shared/govflow';
+import { GF_DOC_TYPES, GF_OA_DOC_TYPE_LABELS, GF_STATUS_LABELS, GF_STATUSES } from '@shared/govflow';
 import { ISO_DATE } from '@shared/business-date';
 import { attachment } from '../../lib/csv';
 import { buildXlsx } from '../../lib/xlsx';
@@ -101,7 +101,7 @@ export function registerGovflowExport(app: FastifyInstance, deps: Deps, { staffO
       ],
       rows: cards.map((c) => [
         c.bizNo,
-        GF_DOC_TYPE_LABELS[c.docType],
+        GF_OA_DOC_TYPE_LABELS[c.docType],
         c.title,
         c.entityName ?? '',
         c.departmentName ?? '',

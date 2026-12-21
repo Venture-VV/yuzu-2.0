@@ -84,7 +84,7 @@ beforeAll(async () => {
   buyer = await login(ctx.app, 'zhouyi', 'yuzu2026');
   keeper = await login(ctx.app, 'lixiao', 'yuzu2026');
   buyerId = Number((await ctx.sql<{ id: number }[]>`SELECT id FROM staff WHERE username = 'zhouyi'`)[0]!.id);
-  await createStaff(ctx.sql, { username: 'pu-cost', displayName: '成本岗', role: 'backoffice', duties: ['cost'], password: PASSWORD, mustChangePassword: false });
+  const costerId = await createStaff(ctx.sql, { username: 'pu-cost', displayName: '成本岗', role: 'backoffice', duties: ['cost'], password: PASSWORD, mustChangePassword: false });
   await createStaff(ctx.sql, { username: 'pu-appr', displayName: '负责人', role: 'backoffice', duties: ['approve'], password: PASSWORD, mustChangePassword: false });
   await createStaff(ctx.sql, { username: 'pu-desk', displayName: '前台', role: 'clerk', password: PASSWORD, mustChangePassword: false });
   coster = await login(ctx.app, 'pu-cost');
@@ -94,6 +94,8 @@ beforeAll(async () => {
   await api(ctx.app, boss, 'POST', '/api/inventory/departments', { name: '工程部备用' });
   const depts = (await api(ctx.app, boss, 'GET', '/api/inventory/departments?all=1')).body as { id: number; name: string }[];
   deptId = depts.find((d) => d.name === '供应链部')!.id;
+  // C19：首次开立由非保管人的财总复核，限定在合成测试部门。
+  expect((await api(ctx.app, boss, 'POST', '/api/gf/roles', { role: 'finance_chief', staffId: costerId, scopeDepartmentId: deptId })).status).toBe(200);
   otherDeptId = depts.find((d) => d.name === '工程部备用')!.id;
   const [po] = await ctx.sql<{ id: number; docNo: string }[]>`SELECT id, doc_no FROM purchase_orders WHERE status IN ('approved', 'closed') ORDER BY id LIMIT 1`;
   poId = Number(po!.id);

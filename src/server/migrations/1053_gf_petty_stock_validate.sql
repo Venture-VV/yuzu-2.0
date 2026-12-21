@@ -1,0 +1,28 @@
+-- yuzu:no-transaction
+-- 校验 1052 新表。回滚：docs/rollback/1053_gf_petty_stock_validate.down.sql。
+
+ALTER TABLE gf_petty_deliveries VALIDATE CONSTRAINT gf_petty_deliveries_role_check;
+ALTER TABLE gf_petty_deliveries VALIDATE CONSTRAINT gf_petty_deliveries_store_id_fk;
+ALTER TABLE gf_petty_deliveries VALIDATE CONSTRAINT gf_petty_deliveries_doc_id_fk;
+ALTER TABLE gf_petty_deliveries VALIDATE CONSTRAINT gf_petty_deliveries_created_by_fk;
+ALTER TABLE gf_petty_deliveries VALIDATE CONSTRAINT gf_petty_deliveries_receiver_id_fk;
+ALTER TABLE gf_petty_deliveries VALIDATE CONSTRAINT gf_petty_deliveries_advance_id_fk;
+ALTER TABLE gf_petty_receipts VALIDATE CONSTRAINT gf_petty_receipts_amount_check;
+ALTER TABLE gf_petty_receipts VALIDATE CONSTRAINT gf_petty_receipts_store_id_fk;
+ALTER TABLE gf_petty_receipts VALIDATE CONSTRAINT gf_petty_receipts_doc_id_fk;
+ALTER TABLE gf_petty_receipts VALIDATE CONSTRAINT gf_petty_receipts_created_by_fk;
+ALTER TABLE gf_petty_receipts VALIDATE CONSTRAINT gf_petty_receipts_delivery_id_fk;
+ALTER TABLE gf_petty_receipts VALIDATE CONSTRAINT gf_petty_receipts_receipt_id_fk;
+ALTER TABLE gf_petty_receipts VALIDATE CONSTRAINT gf_petty_receipts_advance_id_fk;
+ALTER TABLE gf_petty_offsets VALIDATE CONSTRAINT gf_petty_offsets_receipt_fk;
+ALTER TABLE gf_petty_offsets VALIDATE CONSTRAINT gf_petty_offsets_number_check;
+ALTER TABLE gf_petty_offsets VALIDATE CONSTRAINT gf_petty_offsets_store_id_fk;
+ALTER TABLE gf_petty_offsets VALIDATE CONSTRAINT gf_petty_offsets_doc_id_fk;
+ALTER TABLE gf_petty_offsets VALIDATE CONSTRAINT gf_petty_offsets_created_by_fk;
+ALTER TABLE gf_quota_weeks VALIDATE CONSTRAINT gf_quota_weeks_day_check;
+ALTER TABLE gf_quota_weeks VALIDATE CONSTRAINT gf_quota_weeks_shape_check;
+ALTER TABLE gf_quota_weeks VALIDATE CONSTRAINT gf_quota_weeks_department_id_fk;
+DROP INDEX CONCURRENTLY IF EXISTS inv_docs_gf_delivery_idx;
+CREATE UNIQUE INDEX CONCURRENTLY inv_docs_gf_delivery_idx ON inv_docs (gf_delivery_id) WHERE gf_delivery_id IS NOT NULL;
+ALTER TABLE inv_docs VALIDATE CONSTRAINT inv_docs_gf_delivery_fk;
+ALTER TABLE inv_docs VALIDATE CONSTRAINT inv_docs_check;

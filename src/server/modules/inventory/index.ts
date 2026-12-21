@@ -9,3 +9,6 @@ export { sweepStockAlerts } from './stock-alerts';
 export { effectiveCost } from './cost';
 export { registerInboundRoutes } from './inbound';
 export { registerInTransitRoutes } from './in-transit';
+export { attachReceiptPhotos } from './attachments';
+export { applyMove, departmentWarehouse, loadInventorySettings, lockDeptWarehouse, lockMaterials } from './common';
+export { nextReceiptNo } from './docs';

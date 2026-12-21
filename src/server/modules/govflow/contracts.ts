@@ -34,6 +34,7 @@ import { nextDocNo, setTxTimeouts } from '../../lib/tx';
 import { idParam, parse } from '../../lib/validate';
 import { NOT_EMPLOYEE_ROLES } from '../oa/org';
 import { docScope, insertDoc, latestFlow, loadDoc, loadMembers, registerHooks, rolesOf, submitFlow, type DocRow } from './engine';
+import { currentEntity } from './contract-tasks';
 import { inLibrary } from './supply';
 import { templateFor } from './types';
 import { DEFAULT_STORE_TIMEZONE } from '@shared/business-date';
@@ -153,7 +154,7 @@ async function createContract(deps: Deps, input: ContractInputT, actor: Actor, o
         docType: 'contract',
         title: `${CONTRACT_TYPE_LABELS[input.type]}合同：${input.title}`,
         note: input.note,
-        entityId: input.entityId,
+        entityId: input.entityId ?? (await currentEntity(tx)),
         departmentId: input.departmentId,
         amountCents: p.approvalCents,
         performerId: input.performerId,
@@ -338,6 +339,9 @@ export function registerContractRoutes(app: FastifyInstance, deps: Deps) {
       const newCents = amountOf(type, merged);
       const [{ v }] = (await tx<{ v: number }[]>`SELECT max(version) AS v FROM gf_contract_versions WHERE doc_id = ${id}`) as unknown as [{ v: number }];
       if (changeKeepsApproval(input.fields, doc.amountCents ?? 0, newCents)) {
+        // 不能在减额时沿用旧含税上限或通过减不含税总价增加付款授权。
+        if (Number(p.taxInclusiveCents) > 0 && (!input.taxInclusiveCents || input.taxInclusiveCents >= Number(p.taxInclusiveCents)))
+          throw unprocessable('GF_CONTRACT_AMOUNT', '请同时核对减少后的含税总额，含税金额未减少时不能保留原审批');
         // 只减金额、其他不变：保留原审批，留变更记录
         await tx`
           INSERT INTO gf_contract_versions (doc_id, version, kind, approval_cents, fields, reason, created_by)

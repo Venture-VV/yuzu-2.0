@@ -3,13 +3,13 @@
 // 口径（只有一个备用金：部门备用金，docs/EXPENSES.md、docs/ERP_PURCHASING.md 第 4 节）：
 //   · 申用记在某个部门的备用金上，登记即占用；挂的报销单（钱从「备用金」来、出自这个部门的打款）确认后不再占用，
 //     报销单撤回、冲销以后又回到占用。状态从报销单推出来（STATE_SQL），不另存。
-//   · 余额 = 有效打款 − 用备用金的已确认报销 − 退回 + 补付（与部门备用金台账同一个数）；可用 = 余额 − 已占用；申用不能超过可用（BJ3）。
+//   · 余额 = 有效打款 − 用备用金的已确认报销 − 自购冲抵 − 退回 + 补付（与部门备用金台账同一个数）；可用 = 余额 − 已占用；申用不能超过可用（BJ3）。
 //   · 报销确认后余额少了这一笔：要回到定额，由财务按「建议补足」（定额 − 余额）打款或补付（回补）。
 // 加锁：
 //   · 申用：操作编号的咨询锁（与「确认作废」串行）→ 这个部门备用金申用的咨询锁（同一部门的申用串行，在锁里算可用）→ 写申用；
 //     读打款、报销单、退回补付不加锁（同一时刻有报销确认、打款冲销，可用可能短暂算多或算少，面板照实显示）。
 //   · 提交 / 撤回报销、更新补单、作废：只锁申用一行（带版本号）；读采购单不加锁；撤回、作废在锁里核对没挂着有效的报销单。
-//   · 财务登记报销（expenses.ts 的 createClaim）：操作编号 → 这几笔申用（id 升序，FOR UPDATE，lockUsesForClaim）→ 打款 → 采购单 → 发票 → 预算。
+//   · 财务登记报销（expenses.ts 的 createClaim）：操作编号 → 票号咨询锁（有票时）→ 这几笔申用（id 升序，FOR UPDATE，lockUsesForClaim）→ 打款 → 采购单 → 发票 → 预算。
 //     报销单的确认、退回、撤回、冲销不锁申用。
 
 import type { FastifyInstance } from 'fastify';
@@ -53,10 +53,11 @@ const yuan = (cents: number) => (cents < 0 ? '-' : '') + formatAmount(Math.abs(c
 
 // ───────────────────────── 余额与占用 ─────────────────────────
 
-/** 各部门备用金的余额 = 有效打款 − 用备用金的已确认报销 − 退回 + 补付（与部门备用金台账、每日平账同一口径） */
+/** 各部门备用金的余额 = 有效打款 − 用备用金的已确认报销 − 自购冲抵 − 退回 + 补付（与部门备用金台账、每日平账同一口径） */
 export async function pettyBalances(db: Db, departmentId?: number): Promise<Map<number, number>> {
   const rows = await db<{ departmentId: number; cents: number }[]>`
-    SELECT a.department_id, sum(a.amount_cents - coalesce(c.cents, 0) + coalesce(s.cents, 0))::bigint AS cents
+    SELECT a.department_id, sum(a.amount_cents - coalesce(c.cents, 0) + coalesce(s.cents, 0)
+      - coalesce((SELECT sum(e.amount_cents) FROM gf_advance_events e WHERE e.advance_id=a.id AND e.kind='offset'),0))::bigint AS cents
     FROM petty_advances a
     LEFT JOIN LATERAL (SELECT sum(x.amount_cents) AS cents FROM expense_claims x WHERE x.advance_id = a.id AND x.status = 'confirmed') c ON true
     LEFT JOIN LATERAL (
@@ -73,7 +74,12 @@ export async function pettyOccupied(db: Db, departmentId?: number): Promise<Map<
     SELECT u.department_id, coalesce(sum(u.amount_cents), 0)::bigint AS cents FROM petty_uses u ${currentClaim(db)}
     WHERE u.status = 'active' AND (cl.status IS DISTINCT FROM 'confirmed') ${departmentId ? db`AND u.department_id = ${departmentId}` : db``}
     GROUP BY u.department_id`;
-  return new Map(rows.map((r) => [Number(r.departmentId), Number(r.cents)]));
+  const occupied = new Map(rows.map((r) => [Number(r.departmentId), Number(r.cents)]));
+  const pending = await db<{ departmentId: number; cents: number }[]>`SELECT a.department_id,sum(r.amount_cents)::bigint AS cents
+    FROM gf_petty_receipts r JOIN petty_advances a ON a.id=r.advance_id LEFT JOIN gf_petty_offsets o ON o.doc_id=r.doc_id
+    WHERE o.doc_id IS NULL ${departmentId ? db`AND a.department_id=${departmentId}` : db``} GROUP BY a.department_id`;
+  for (const p of pending) occupied.set(p.departmentId, (occupied.get(p.departmentId) ?? 0) + p.cents);
+  return occupied;
 }
 
 // ───────────────────────── 台账 ─────────────────────────
@@ -211,11 +217,16 @@ export async function useSummary(db: Db, timezone: string, departmentId: number)
     return { count: r ? Number(r.count) : 0, cents: r ? Number(r.cents) : 0 };
   };
   const byState = { open: of('open'), submitted: of('submitted'), reviewing: of('reviewing') };
-  const occupiedCents = byState.open.cents + byState.submitted.cents + byState.reviewing.cents;
+  const [hold] = await db<{ cents: number }[]>`SELECT coalesce(sum(r.amount_cents),0)::bigint AS cents
+    FROM gf_petty_receipts r JOIN petty_advances a ON a.id=r.advance_id LEFT JOIN gf_petty_offsets o ON o.doc_id=r.doc_id
+    WHERE a.department_id=${departmentId} AND o.doc_id IS NULL`;
+  const stockPendingCents = hold!.cents;
+  const occupiedCents = byState.open.cents + byState.submitted.cents + byState.reviewing.cents + stockPendingCents;
   return {
     limitCents: limit,
     balanceCents: balance,
     occupiedCents,
+    stockPendingCents,
     availableCents: balance - occupiedCents,
     topUpCents: limit !== null && balance < limit ? limit - balance : null,
     pendingCount: byState.open.count + byState.submitted.count + byState.reviewing.count,
@@ -279,7 +290,7 @@ const UseInput = z.object({
 });
 
 /** 同一部门的申用串行：在锁里算占用与可用 */
-const lockDeptUses = (tx: Tx, departmentId: number) => tx`SELECT pg_advisory_xact_lock(hashtextextended(${`petty_use:${departmentId}`}, 0))`;
+export const lockDeptUses = (tx: Tx, departmentId: number) => tx`SELECT pg_advisory_xact_lock(hashtextextended(${`petty_use:${departmentId}`}, 0))`;
 
 export async function createPettyUse(deps: Deps, raw: unknown, actor: Actor, ip?: string): Promise<{ use: PettyUseDetail; replayed: boolean }> {
   const input = parse(UseInput, raw);
