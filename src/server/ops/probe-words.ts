@@ -1,4 +1,4 @@
-// 探针的纯判断（进化线 E18，docs/EVOLUTION.md「探针」一节）：词表、来回修改、同名只差后缀、「其他」手填的常见词。
+// 探针的纯判断（进化线 E18，docs/EVOLUTION.md「探针」一节）：词表、名字带单价、来回修改、同名只差后缀、「其他」手填的常见词。
 // 不连数据库，单测在 tests/probe-unit.test.ts。词表只放这一处，要加词改这里。
 
 /** 把规则塞进名字、备注、自定义字段的绕路写法：名字或备注里出现这些词就报（店主 2026-12-11 JH2「绕路写法」） */
@@ -16,59 +16,65 @@ export function workaroundHits(text: string | null | undefined): string[] {
 }
 
 /**
- * 规格、颜色、尺寸这类后缀：这是同一样东西的不同款（「记号笔（红）/（黑）」「T 恤 L / XL」「可乐（330ml）/（500ml）」），
- * 不是重复建的档，「同名只差后缀」不把它们归一组（2026-12-20 正式服一直顶在 40 组上限，大半是这一类，真正复制出来的被淹没）。
- * 括号里用「/」「、」、空格隔开的几段（「（红/L）」「（500ml×24瓶）」）每一段都是规格才算。
+ * 名字里写着单价（「牛肉 38元」「门票¥10」「拖鞋（5块）」）：把价格塞进名字，改价得改名、和价格表对不上，记成绕路写法「名字带单价」。
+ * 只看名字（备注里写「加收 10 元」是正常说明）；「10元代金券」「100元储值卡」这类面额不算；充值方案、券、权益的名字本来就写面额，
+ * 由调用方跳过（probe-report.ts 的 PRICE_NAME_OK）。这类名字不进「同名只差后缀」（2026-12-21 去噪二：demo 成本项把单价写进名字，各是各的）。
  */
-const COLOR = /^(深|浅|亮|暗|哑光|磨砂|玫|酒|天|藏|宝|墨|奶|雾)?(红|黑|白|蓝|绿|黄|紫|粉|灰|橙|棕|褐|金|银|咖啡?|米|青|彩|透明|原木|卡其|杏|驼|本)色?$/u;
-const SIZE =
-  /^((x{0,3}|[2-5]x)[sml]|xxs|均码|大|中|小|特大|超大|加大|加长|标准|迷你|[大中小特超]号|[大中小]份|[大中小]杯|超大杯|[大中小]碗|[大中小]盘|单人|双人|半份|整份|例牌|长款|短款|长袖|短袖|男款|女款|童款|男|女|儿童|成人)$/iu;
-const SPEC =
-  /^\d+(\.\d+)?([*×x/]\d+(\.\d+)?)*\s*(ml|l|g|kg|cm|mm|m|p|w|v|mah|毫升|升|克|千克|公斤|斤|两|厘米|毫米|米|寸|英寸|码|号|片|包|袋|瓶|罐|听|盒|箱|支|个|只|条|张|双|对|卷|抽|粒|颗|枚|件|套|人份|人|位|份|装|入|斤装|分钟|小时|度)([*×x/]\d+\s*[\p{Script=Han}a-z]*)*$/iu;
-export function isVariantSuffix(text: string): boolean {
-  const parts = text
-    .normalize('NFKC')
-    .trim()
-    .split(/[\s/、,，+·|]+/u)
-    .filter(Boolean);
-  return parts.length > 0 && parts.every((p) => COLOR.test(p) || SIZE.test(p) || SPEC.test(p));
+const PRICE_IN_NAME = /[¥￥]\s*\d|\d\s*(元|块钱?|rmb)(?![\p{Script=Han}]*(券|卡|码))/iu;
+export const PRICE_WORD = '名字带单价';
+export function priceInName(name: string | null | undefined): boolean {
+  return !!name && PRICE_IN_NAME.test(name.normalize('NFKC'));
 }
 
 /**
- * 同名只差后缀：去掉末尾的数字、括号、「副本」「新」「(2)」「-B」这类再比；同一个底名下有两个以上不同的名字就算一组。
- * 末尾是规格、颜色、尺寸（isVariantSuffix）的不去掉：那是不同款，不算重复。
+ * 复制痕迹（去噪二，2026-12-21 #441 感知记录）。
+ * 「X」与「X（说明）」——产地、形态、餐段、包装、规格、颜色——是不同的东西，不报；只有名字末尾带复制痕迹、或去掉空格并统一全半角后完全一样的才算重复。
+ * - 强痕迹：副本、拷贝、复制、copy、带括号的编号「(1)」「（2）」。两个名字去掉强痕迹后一样就报，原名删了也报（「自助餐(1) / 自助餐(2)」）。
+ * - 弱痕迹：「-2」「_2」「 2」「2」这样的末尾编号，新、旧、新版、旧版、备用、临时、测试（可带括号）。要原名也在才报：「自助餐 / 自助餐2」报，
+ *   「包厢1 / 包厢2」「大厅-3 / 大厅-4」是正常编号，不报。
  */
-export function nameBase(name: string): string {
-  let s = name.normalize('NFKC').trim();
-  for (let i = 0; i < 4; i++) {
-    const bracket = /\s*[(（[【]([^)）\]】]{0,12})[)）\]】]\s*$/u.exec(s);
-    const letter = /[\s\-_·.#]*([a-z])\s*$/iu.exec(s);
-    let next = s;
-    if (bracket) {
-      if (!isVariantSuffix(bracket[1]!)) next = s.slice(0, bracket.index);
-    } else if (letter && SIZE.test(letter[1]!)) {
-      // 「T恤 L」「T恤-M」：单个字母 S / M / L 是尺码，不去
-    } else {
-      next = s.replace(/[\s\-_·.#]*(副本|拷贝|复制|copy|新|旧|新版|旧版|备用|临时|测试)\s*$/iu, '').replace(/[\s\-_·.#]*(\d{1,3}|[a-z])\s*$/iu, '');
-    }
-    next = next.trim();
-    if (next === s) break;
-    s = next;
-  }
-  return s.toLowerCase();
+const STRONG_MARK = /(?:[\s\-_·.#]*(?:副本|拷贝|复制|copy)(?:\s*\d{1,3})?|\s*[([【]\s*(?:副本|拷贝|复制|copy)?\s*\d{0,3}\s*[)\]】])$/iu;
+const WEAK_MARK = /(?:[\s\-_·.#]*(?:新|旧|新版|旧版|备用|临时|测试)|\s*[([【]\s*(?:新|旧|新版|旧版|备用|临时|测试)\s*[)\]】]|[\s\-_·.#]*\d{1,3})$/iu;
+
+/** 比较用的写法：全半角统一（NFKC）、去掉所有空白、字母小写。「自助 餐」「自助餐」「ＡＢ套餐」「ab套餐」各自是同一个 */
+export function nameKey(name: string): string {
+  return name.normalize('NFKC').replace(/\s+/gu, '').toLowerCase();
 }
 
+/** 去掉末尾的复制痕迹后的底名（比较用写法），以及去掉的是不是强痕迹 */
+export function nameBase(name: string): { base: string; strong: boolean; marked: boolean } {
+  let s = name.normalize('NFKC').trim();
+  let strong = false;
+  let marked = false;
+  for (let i = 0; i < 4; i++) {
+    const sm = STRONG_MARK.exec(s);
+    const m = sm ?? WEAK_MARK.exec(s);
+    if (!m || m.index === 0) break;
+    if (sm) strong = true;
+    marked = true;
+    s = s.slice(0, m.index).trim();
+  }
+  return { base: nameKey(s), strong, marked };
+}
+
+/**
+ * 同名只差后缀：同一个底名下有两个以上不同的名字，并且（有人带强痕迹，或原名本身也在）才算一组。
+ * 原名也在：组里有名字的比较用写法就等于底名（没带痕迹的「X」，或只差空格、全半角的「X」「Ｘ」）。名字带单价的不算。
+ */
 export function similarNameGroups(names: readonly string[]): string[][] {
-  const groups = new Map<string, Set<string>>();
+  const groups = new Map<string, { names: Set<string>; strong: boolean; original: boolean }>();
   for (const n of names) {
     const trimmed = n.trim();
-    if (!trimmed) continue;
-    const base = nameBase(trimmed);
+    if (!trimmed || priceInName(trimmed)) continue;
+    const { base, strong, marked } = nameBase(trimmed);
     if ([...base].length < 2) continue;
-    if (!groups.has(base)) groups.set(base, new Set());
-    groups.get(base)!.add(trimmed);
+    const g = groups.get(base) ?? { names: new Set<string>(), strong: false, original: false };
+    g.names.add(trimmed);
+    if (strong) g.strong = true;
+    if (!marked) g.original = true;
+    groups.set(base, g);
   }
-  return [...groups.values()].filter((g) => g.size >= 2).map((g) => [...g].sort());
+  return [...groups.values()].filter((g) => g.names.size >= 2 && (g.strong || g.original)).map((g) => [...g.names].sort());
 }
 
 export interface ConfigChange {

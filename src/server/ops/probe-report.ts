@@ -11,7 +11,7 @@ import { readSnapshot, type Sql, type Tx } from '../db';
 import type { AuditAction } from '../lib/audit';
 import { aiMaskText, memberTextGuard } from '../modules/ai';
 import type { OpsMemorySummary } from './probe-metrics';
-import { flipFlops, isSortSave, otherNote, similarNameGroups, topWords, workaroundHits, type ConfigChange } from './probe-words';
+import { flipFlops, isSortSave, otherNote, PRICE_WORD, priceInName, similarNameGroups, topWords, workaroundHits, type ConfigChange } from './probe-words';
 
 export const PROBE_STATEMENT_TIMEOUT = '20s';
 
@@ -108,6 +108,8 @@ export const CONFIG_TABLES: Record<string, string> = {
   oa_leave_types: '假期类型',
   custom_field_defs: '自定义字段',
 };
+/** 名字本来就写面额的（「充 500 送 50」「满 100 减 20 元」「生日券 10 元」）：不按「名字带单价」报 */
+const PRICE_NAME_OK = new Set(['recharge_plans', 'coupon_templates', 'benefits']);
 const NAME_COLS = ['name', 'title', 'label'];
 const NOTE_COLS = ['note', 'notes', 'remark', 'remarks', 'description', 'memo', 'options'];
 
@@ -273,7 +275,7 @@ async function frictionAndConfig(tx: Tx, hours: number, notes: string[]) {
        FROM public.${ident(table)} t WHERE ${live} LIMIT 5000`,
     );
     for (const r of rows) {
-      const words = [...new Set([...workaroundHits(r.name), ...workaroundHits(r.notes)])];
+      const words = [...new Set([...workaroundHits(r.name), ...workaroundHits(r.notes), ...(!PRICE_NAME_OK.has(table) && priceInName(r.name) ? [PRICE_WORD] : [])])];
       if (words.length) workarounds.push({ table: label, name: cut(r.name ?? '', 40), words });
     }
     for (const g of similarNameGroups(rows.map((r) => r.name ?? ''))) duplicates.push({ table: label, names: g.slice(0, 6).map((n) => cut(n, 40)) });
