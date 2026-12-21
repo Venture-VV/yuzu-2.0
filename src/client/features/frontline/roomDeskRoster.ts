@@ -59,6 +59,17 @@ export function rosterOf(r: Pick<Room, 'usage' | 'guests'>): RosterEntry[] {
   return [...entries.filter((e) => e.primary), ...entries.filter((e) => !e.primary)];
 }
 
+/**
+ * 人数框旁边的提醒（店主 2026-12-21：「人数1-99有点夸张了，这个直接去掉不显示好了，如果输入的人数过大再显示提醒就好了」）：
+ * 平时不写；少于登记的手牌数写要至少几位（开房按钮灰着，RF150）；超过房间核定人数只提醒、照样能开（FJ34、RF144）。
+ */
+export function guestsNote(guests: number | null, tags: number, capacity: number | null): { tone: 'bad' | 'warn'; text: string } | null {
+  if (guests === null) return null;
+  if (guests < tags) return { tone: 'bad', text: `登记了 ${tags} 张手牌，人数至少 ${tags}` };
+  if (capacity !== null && capacity > 0 && guests > capacity) return { tone: 'warn', text: `超过核定 ${capacity} 人，照样能开，不多收` };
+  return null;
+}
+
 /** 收起时列几位（店主 2026-12-21：超过四位收起只列四位） */
 export const ROSTER_FOLD = 4;
 

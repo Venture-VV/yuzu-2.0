@@ -889,10 +889,14 @@ test.describe('前端线 · 房态（新版）· 8.3.23 换到原地址之前补
       await typeEnter(page, PARTY);
       await expect(page.getByTestId('room-detail').locator('h2')).toContainText(PARTY);
       await expect(page.getByTestId('room-primary')).toContainText('开房');
+      await expect(page.getByTestId('room-techs')).toBeVisible();
       await page.getByTestId('room-primary').click();
       const reg = page.getByTestId('open-reg');
       await expect(reg).toContainText('开房登记');
       await expect(reg).toContainText(PARTY);
+      // 店主 12-21：开房登记时不列技师牌（安排康美项目才有）；人数框旁边平时不写「1 到 99 位」，少了、超了才提醒
+      await expect(page.getByTestId('room-techs')).toHaveCount(0);
+      await expect(page.getByTestId('open-reg-guests-note')).toHaveCount(0);
       await expect(page.getByTestId('open-reg-go')).toBeDisabled();
       await expect(page.getByTestId('open-reg-missing')).toContainText('还差：客人手牌、人数、主手牌');
       await page.getByTestId('open-reg-tag').fill(tag);
@@ -910,6 +914,7 @@ test.describe('前端线 · 房态（新版）· 8.3.23 换到原地址之前补
       await page.getByTestId('open-reg-go').click();
       await expect(recent).toContainText(`主手牌 ${tag} · 2 位`);
       await expect(reg).toHaveCount(0);
+      await expect(page.getByTestId('room-techs')).toBeVisible();
       const usage = page.getByTestId('room-detail-usage');
       await expect(usage).toContainText('2 人');
       await expect(usage).toContainText('备注：E2E生日会');
