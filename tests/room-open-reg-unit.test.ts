@@ -6,7 +6,7 @@ import { expect } from 'vitest';
 import { test } from './steps';
 import type { RoomCard, RoomGuestView } from '../src/shared/room-center';
 import type { UsageDetail, UsageGuestView } from '../src/shared/usages';
-import { openRegFits, openRegMissing, rosterFits, rosterOf, rosterShown, ROSTER_FOLD } from '../src/client/features/frontline/roomDeskRoster';
+import { guestsNote, openRegFits, openRegMissing, rosterFits, rosterOf, rosterShown, ROSTER_FOLD } from '../src/client/features/frontline/roomDeskRoster';
 
 const AT = '2026-12-21T06:00:00.000Z';
 const person = (visitId: number, tagCode: string, payer = false, leftAt: string | null = null): UsageGuestView => ({ visitId, tagCode, payer, joinedAt: AT, leftAt });
@@ -85,5 +85,20 @@ test('房内登记名单（rosterOf、rosterShown、rosterFits）', async ({ ste
     expect(rosterFits(card('拼豆房', { usage: usage({ perPerson: true }) }))).toBe(false);
     expect(rosterFits(card('电竞房', { usage: usage() }))).toBe(false);
     expect(rosterFits(card('棋牌房'))).toBe(false);
+  });
+});
+
+test('人数框旁边平时不写，少了、超了才提醒（guestsNote，店主 2026-12-21：「人数1-99有点夸张了……输入的人数过大再显示提醒」）', async ({ step }) => {
+  await step('没填、填得正好、核定人数以内：什么都不写（不再常显「1 到 99 位」「不少于几位」）', () => {
+    expect(guestsNote(null, 2, 5)).toBeNull();
+    expect(guestsNote(2, 2, 5)).toBeNull();
+    expect(guestsNote(5, 2, 5)).toBeNull();
+    expect(guestsNote(30, 0, null)).toBeNull();
+  });
+  await step('少于登记的手牌数：写要至少几位（开房按钮灰着）', () => {
+    expect(guestsNote(1, 3, 5)).toEqual({ tone: 'bad', text: '登记了 3 张手牌，人数至少 3' });
+  });
+  await step('超过核定人数：只提醒，照样能开、不多收（FJ34）', () => {
+    expect(guestsNote(9, 2, 5)).toEqual({ tone: 'warn', text: '超过核定 5 人，照样能开，不多收' });
   });
 });

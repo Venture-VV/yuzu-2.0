@@ -134,7 +134,7 @@ export function ArrangePickBox({
       data-testid="arrange-pick"
     >
       <div className="flex items-center gap-2">
-        <h2 className="min-w-0 flex-1 truncate text-[15px] font-bold">安排康美项目 · {roomName(room)}</h2>
+        <h2 className="min-w-0 flex-1 text-[15px] font-bold break-words">安排康美项目 · {roomName(room)}</h2>
         <Button size="sm" variant="quiet" onClick={() => onClose('不安排康美项目了')} data-testid="arrange-pick-cancel">
           返回{!noKeys() && <Kbd className="ml-1">Esc</Kbd>}
         </Button>
@@ -144,7 +144,7 @@ export function ArrangePickBox({
       {list.length === 0 ? (
         <p className="mt-1 text-[12.5px] text-ink-3">看不到这间的登记：刷要做项目那位客人的手牌</p>
       ) : (
-        <ul className="mt-1.5 grid gap-1" role="listbox" aria-label="选给哪位客人安排">
+        <ul className="mt-1.5 grid grid-cols-[minmax(0,1fr)] gap-1" role="listbox" aria-label="选给哪位客人安排">
           {list.map((e, i) => (
             <li key={e.visitId} role="option" aria-selected={i === cur} aria-disabled={e.busy}>
               <button
@@ -158,12 +158,13 @@ export function ArrangePickBox({
                 data-testid={`arrange-pick-${e.tagCode}`}
               >
                 {i < 9 && <Kbd className="shrink-0">{i + 1}</Kbd>}
-                <span className="font-bold">手牌 {e.tagCode}</span>
+                <span className="shrink-0 font-bold whitespace-nowrap">手牌 {e.tagCode}</span>
                 {e.primary && <Badge tone="pine">主手牌</Badge>}
-                <span className="min-w-0 flex-1 truncate text-[12px]">{e.busy ? `在做 ${e.doing.map((d) => d.itemName).join('、') || '项目'}` : '还没有项目'}</span>
-                <span className={cn('shrink-0 text-[12px] font-semibold', e.busy ? 'text-ink-3' : 'text-pine')}>
-                  {e.busy ? '加钟、加项目在他那一单' : i === cur ? keyed('回车选他', '选他') : '选他'}
+                {/* 窄栏里在做项目那一行折成两行，不把说法挤没 */}
+                <span className={cn('min-w-0 flex-1 text-[12px]', !e.busy && 'truncate')}>
+                  {e.busy ? `在做 ${e.doing.map((d) => d.itemName).join('、') || '项目'}；加钟、加项目在他那一单` : '还没有项目'}
                 </span>
+                {!e.busy && <span className="shrink-0 text-[12px] font-semibold text-pine max-[400px]:hidden">{i === cur ? keyed('回车选他', '选他') : '选他'}</span>}
               </button>
             </li>
           ))}

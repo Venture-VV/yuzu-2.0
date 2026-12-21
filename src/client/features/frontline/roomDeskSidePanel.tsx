@@ -65,6 +65,8 @@ export function useSidePanel(c: {
   return {
     on: node !== null,
     node,
+    /** 开房登记时右栏不列技师牌（店主 2026-12-21：「技师牌不应该在开房这里出现，应该是安排项目才有这个东西」） */
+    hideTechs: node !== null && panel?.kind === 'open',
     fits: openRegFits,
     openForm,
     arrange,

@@ -19,7 +19,7 @@ import { autoFocusField, keyed, noKeys } from '../../lib/keysMode';
 import { cn, formatTime, isTypingTarget } from '../../lib/utils';
 import { bookedSoon, type OpenUsageFields, type useHotelOps } from './roomDeskHotel';
 import { isPartyHost, roomName, tagLike } from './roomDeskModel';
-import { openRegMissing } from './roomDeskRoster';
+import { guestsNote, openRegMissing } from './roomDeskRoster';
 
 /** 页面转进来的刷卡与按键（光标不在这一栏时） */
 export interface SideHandle {
@@ -82,6 +82,7 @@ export function OpenRegBox({
   const goRef = useRef<HTMLButtonElement>(null);
   const party = isPartyHost(room);
   const guests = guestsOf(guestsText);
+  const guestNote = guestsNote(guests, rows.length, room.capacity);
   const missing = openRegMissing({
     tags: rows.length,
     guests,
@@ -144,8 +145,8 @@ export function OpenRegBox({
   const advance = () => {
     if (rows.length === 0) return autoFocusField(tagRef.current);
     if (guests === null || guests < rows.length) {
-      if (guestsText && guests === null) setProblem(`人数输 1 到 ${MAX_USAGE_GUESTS} 的数字`);
-      else if (guests !== null) setProblem(`登记了 ${rows.length} 张手牌，人数至少 ${rows.length}`);
+      // 少于手牌数的说法已经写在人数框旁边（guestsNote），这里只把光标放回去
+      if (guestsText && guests === null) setProblem('人数至少 1 位');
       return autoFocusField(guestsRef.current, { select: true });
     }
     if (primary === null) return autoFocusField(chipsRef.current?.querySelector('button'));
@@ -258,11 +259,11 @@ export function OpenRegBox({
     </h3>
   );
   return (
-    <div ref={rootRef} onKeyDown={onRootKey} className="flex min-h-0 flex-col rounded-[14px] border border-pine bg-card" data-testid="open-reg">
-      <div className="grid gap-3 px-4 pt-3 pb-3">
+    <div ref={rootRef} onKeyDown={onRootKey} className="flex shrink-0 flex-col rounded-[14px] border border-pine bg-card" data-testid="open-reg">
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 px-4 pt-3 pb-3">
         <div>
           <div className="flex items-center gap-2">
-            <h2 className="min-w-0 flex-1 truncate text-[15px] font-bold">开房登记 · {roomName(room)}</h2>
+            <h2 className="min-w-0 flex-1 text-[15px] font-bold break-words">开房登记 · {roomName(room)}</h2>
             <span className="text-[12px] text-ink-3">{room.businessType}</span>
           </div>
           <p className="mt-0.5 text-[12.5px] text-ink-3" data-testid="open-reg-kind">
@@ -270,7 +271,7 @@ export function OpenRegBox({
           </p>
         </div>
 
-        <section className="grid gap-1.5">
+        <section className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
           <div className="flex items-center justify-between">
             {label('1', '客人手牌', rows.length > 0)}
             <span className="text-[12px] text-ink-3">已登记 {rows.length} 张</span>
@@ -297,11 +298,11 @@ export function OpenRegBox({
             </p>
           )}
           {rows.length > 0 && (
-            <ol className="grid gap-1" data-testid="open-reg-rows">
+            <ol className="grid grid-cols-[minmax(0,1fr)] gap-1" data-testid="open-reg-rows">
               {rows.map((r, i) => (
                 <li key={r.code} className="flex items-center gap-2 rounded-md bg-paper-2 px-2.5 py-1.5 text-[13px]" data-testid={`open-reg-row-${r.code}`}>
                   <span className="num w-5 text-ink-3">{i + 1}</span>
-                  <span className="font-bold text-ink">手牌 {r.code}</span>
+                  <span className="shrink-0 font-bold whitespace-nowrap text-ink">手牌 {r.code}</span>
                   <span className="min-w-0 flex-1 truncate text-[12px] text-ink-3">{r.info ? `${ZONE_LABELS[r.info.zone]?.title ?? ''} · ${formatTime(r.info.checkedInAt)} 入场` : ''}</span>
                   {primary === r.code && <Badge tone="pine">主手牌</Badge>}
                   <button
@@ -319,7 +320,7 @@ export function OpenRegBox({
           )}
         </section>
 
-        <section className="grid gap-1.5">
+        <section className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
           <div className="flex items-center gap-3">
             {label('2', '人数', guests !== null && guests >= Math.max(1, rows.length))}
             <input
@@ -339,11 +340,15 @@ export function OpenRegBox({
               className="num h-10 w-20 rounded-md border border-line-strong bg-card px-3 text-center text-[16px] font-bold outline-none placeholder:text-[13px] placeholder:font-normal placeholder:text-ink-4 focus:border-pine"
               data-testid="open-reg-guests"
             />
-            <span className="text-[12px] text-ink-3">{rows.length > 1 ? `不少于 ${rows.length} 位` : `1 到 ${MAX_USAGE_GUESTS} 位`}</span>
+            {guestNote && (
+              <span className={cn('text-[12px]', guestNote.tone === 'bad' ? 'text-ember-deep' : 'text-yuzu-deep')} data-testid="open-reg-guests-note">
+                {guestNote.text}
+              </span>
+            )}
           </div>
         </section>
 
-        <section className="grid gap-1.5">
+        <section className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
           {label('3', '主手牌', primary !== null)}
           {rows.length === 0 ? (
             <p className="text-[12.5px] text-ink-3">先登记手牌，再从登记的手牌里选一张</p>
@@ -375,7 +380,7 @@ export function OpenRegBox({
         </section>
 
         {tiers.length > 0 && (
-          <section className="grid gap-1.5">
+          <section className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
             {label('4', '档位', tier !== null)}
             <div ref={tiersRef} className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="档位" data-testid="open-reg-tiers">
               {tiers.map((t) => (
@@ -403,7 +408,7 @@ export function OpenRegBox({
           </section>
         )}
 
-        <label className="grid gap-1 text-[13px] font-bold text-ink">
+        <label className="grid grid-cols-[minmax(0,1fr)] gap-1 text-[13px] font-bold text-ink">
           备注（选填）
           <input
             value={note}
@@ -433,12 +438,20 @@ export function OpenRegBox({
             : `还差：${missing.join('、')}，填完才能开房`}
         </p>
         <div className="flex items-center gap-2">
-          <Button variant="quiet" size="lg" onClick={() => onClose('不开房了')} data-testid="open-reg-cancel">
-            取消{!noKeys() && <Kbd className="ml-1">Esc</Kbd>}
+          <Button variant="quiet" size="lg" className="shrink-0" onClick={() => onClose('不开房了')} data-testid="open-reg-cancel">
+            取消{!noKeys() && <Kbd className="ml-1 max-[400px]:hidden">Esc</Kbd>}
           </Button>
-          <Button ref={goRef} variant="primary" size="lg" className="h-12 flex-1 gap-2 disabled:cursor-not-allowed" disabled={!ready || busy} onClick={() => void submit()} data-testid="open-reg-go">
-            {busy ? '正在开房…' : ready ? keyed('开房（回车）', '开房') : '开房'}
-            {ready && !busy && !noKeys() && <Kbd className="shrink-0">Enter</Kbd>}
+          <Button
+            ref={goRef}
+            variant="primary"
+            size="lg"
+            className="h-12 min-w-0 flex-1 gap-2 px-3 disabled:cursor-not-allowed"
+            disabled={!ready || busy}
+            onClick={() => void submit()}
+            data-testid="open-reg-go"
+          >
+            <span className="truncate">{busy ? '正在开房…' : ready ? keyed('开房（回车）', '开房') : '开房'}</span>
+            {ready && !busy && !noKeys() && <Kbd className="shrink-0 max-[1100px]:hidden">Enter</Kbd>}
           </Button>
         </div>
       </div>

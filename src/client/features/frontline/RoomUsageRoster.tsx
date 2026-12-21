@@ -28,13 +28,13 @@ export function RoomUsageRoster({ room, act, busy = false }: { room: Room; act?:
           {list.length} 张手牌 · {room.usage.guests} 人 · 房费只挂主手牌，其他人不挂
         </span>
       </div>
-      <ul className="mt-1.5 grid gap-1">
+      <ul className="mt-1.5 grid grid-cols-[minmax(0,1fr)] gap-1">
         {shown.map((e) => (
           <li key={e.visitId} className="rounded-md bg-paper-2 px-2.5 py-1.5 text-[13px]" data-testid={`room-roster-${e.tagCode}`}>
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="font-bold text-ink">手牌 {e.tagCode}</span>
+              <span className="shrink-0 font-bold whitespace-nowrap text-ink">手牌 {e.tagCode}</span>
               {e.primary && <Badge tone="pine">主手牌</Badge>}
-              <span className="min-w-0 flex-1 truncate text-[12px] text-ink-3">
+              <span className="min-w-0 flex-1 text-[12px] text-ink-3">
                 {formatTime(e.joinedAt)} 登记{e.primary ? ' · 挂房费' : ''}
               </span>
               {act && !e.primary && confirm !== e.visitId && (

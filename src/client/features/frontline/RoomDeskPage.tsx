@@ -1428,7 +1428,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
           ) : (
             <IdleBox />
           )}
-          {dispatcher && session.technicians && <TechBox techs={techs} now={gridNow} plannedEnd={plannedEndOf} vipSessions={vipSessions} />}
+          {dispatcher && session.technicians && !side.hideTechs && <TechBox techs={techs} now={gridNow} plannedEnd={plannedEndOf} vipSessions={vipSessions} />}
           {!!board?.todayBookings.length && <TodayBookings bookings={board.todayBookings} />}
         </aside>
       </main>
