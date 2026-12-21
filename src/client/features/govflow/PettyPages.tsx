@@ -7,7 +7,18 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { GfDocDetail, GfMeta } from '@shared/govflow';
-import { DEFAULT_GF_RULES, PETTY_KINDS, PETTY_KIND_LABELS, pettyBasicText, rulesYuan, type GfRules, type PettyKind, type PettyPreview, type PettyQuotaView } from '@shared/govflow-petty';
+import {
+  DEFAULT_GF_RULES,
+  PETTY_EVIDENCE,
+  PETTY_KINDS,
+  PETTY_KIND_LABELS,
+  pettyBasicText,
+  rulesYuan,
+  type GfRules,
+  type PettyKind,
+  type PettyPreview,
+  type PettyQuotaView,
+} from '@shared/govflow-petty';
 import { api, errorMessage } from '../../lib/api';
 import { storeToday } from '../../lib/storeTime';
 import { cn, uuid } from '../../lib/utils';
@@ -85,29 +96,68 @@ function PettyDialog({ meta, rules, onClose }: { meta: GfMeta; rules: GfRules; o
   const navigate = useNavigate();
   const toast = useToast();
   const [clientKey] = useState(uuid);
-  const [f, setF] = useState({ departmentId: '' as number | '', supplierName: '', items: '', qty: '1', amount: '', kind: 'goods' as PettyKind, urgent: false, quoteNote: '' });
+  const [f, setF] = useState({
+    departmentId: '' as number | '',
+    supplierName: '',
+    items: '',
+    qty: '1',
+    amount: '',
+    kind: 'goods' as PettyKind,
+    urgent: false,
+    quoteNote: '',
+    necessityNote: '',
+    splitNote: '',
+  });
   const cents = yuanToCents(f.amount);
-  const body = { departmentId: f.departmentId, supplierName: f.supplierName, items: f.items, qty: Number(f.qty), amountCents: cents, kind: f.kind, urgent: f.urgent, quoteNote: f.quoteNote };
+  const body = {
+    departmentId: f.departmentId,
+    supplierName: f.supplierName,
+    items: f.items,
+    qty: Number(f.qty),
+    amountCents: cents,
+    kind: f.kind,
+    urgent: f.urgent,
+    quoteNote: f.quoteNote,
+    necessityNote: f.necessityNote,
+    splitNote: f.splitNote,
+  };
   const ready = !!f.departmentId && f.supplierName.trim().length >= 2 && !!f.items.trim() && cents !== null && Number(f.qty) >= 1;
-  const [preview, setPreview] = useState<PettyPreview | null>(null);
+  const request = JSON.stringify(body);
+  const [attempt, setAttempt] = useState(0);
+  const [check, setCheck] = useState<{ request: string; value?: PettyPreview; error?: string }>();
+  const preview = check?.request === request ? check.value : undefined;
   useEffect(() => {
-    if (!ready) return setPreview(null);
-    const t = setTimeout(() => {
+    if (!ready) return;
+    let current = true;
+    const timer = setTimeout(() => {
       api
-        .post<PettyPreview>('/api/gf/petty/preview', body)
-        .then(setPreview)
-        .catch(() => setPreview(null));
-    }, 400);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [JSON.stringify(body), ready]);
+        .post<PettyPreview>('/api/gf/petty/preview', JSON.parse(request))
+        .then((value) => {
+          if (current) setCheck({ request, value });
+        })
+        .catch((error) => {
+          if (current) setCheck({ request, error: errorMessage(error) });
+        });
+    }, 350);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [request, ready, attempt]);
+  function refresh() {
+    setCheck(undefined);
+    setAttempt((n) => n + 1);
+  }
   const m = useMutation({
     mutationFn: () => api.post<{ docId: number }>('/api/gf/petty', { clientKey, ...body }),
     onSuccess: (r) => {
       qc.invalidateQueries({ queryKey: ['gf'] });
       navigate(`/oa/gov/${r.docId}`);
     },
-    onError: (e) => toast({ tone: 'error', title: '没有提交', body: errorMessage(e) }),
+    onError: (e) => {
+      refresh();
+      toast({ tone: 'error', title: '没有提交，已保留填写内容', body: errorMessage(e) });
+    },
   });
   return (
     <Dialog
@@ -121,15 +171,15 @@ function PettyDialog({ meta, rules, onClose }: { meta: GfMeta; rules: GfRules; o
           <Button variant="ghost" onClick={onClose}>
             取消
           </Button>
-          <Button loading={m.isPending} disabled={!ready || !!preview?.blockedReason} onClick={() => m.mutate()} data-testid="gf-petty-submit">
+          <Button loading={m.isPending} disabled={!ready || !preview || !!preview.blockedReason} onClick={() => m.mutate()} data-testid="gf-petty-submit">
             提交
           </Button>
         </>
       }
     >
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="费用承担部门">
-          <Select value={f.departmentId} onChange={(e) => setF({ ...f, departmentId: e.target.value ? Number(e.target.value) : '' })}>
+        <Field label="费用承担部门" htmlFor="gf-petty-department">
+          <Select id="gf-petty-department" value={f.departmentId} onChange={(e) => setF({ ...f, departmentId: e.target.value ? Number(e.target.value) : '' })}>
             <option value="">请选择</option>
             {meta.departments.map((d) => (
               <option key={d.id} value={d.id}>
@@ -138,8 +188,8 @@ function PettyDialog({ meta, rules, onClose }: { meta: GfMeta; rules: GfRules; o
             ))}
           </Select>
         </Field>
-        <Field label="类型">
-          <Select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value as PettyKind })}>
+        <Field label="类型" htmlFor="gf-petty-kind">
+          <Select id="gf-petty-kind" value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value as PettyKind })}>
             {PETTY_KINDS.map((k) => (
               <option key={k} value={k}>
                 {PETTY_KIND_LABELS[k]}
@@ -147,37 +197,63 @@ function PettyDialog({ meta, rules, onClose }: { meta: GfMeta; rules: GfRules; o
             ))}
           </Select>
         </Field>
-        <Field label="供应商">
-          <Input value={f.supplierName} onChange={(e) => setF({ ...f, supplierName: e.target.value })} />
+        <Field label="供应商" htmlFor="gf-petty-supplier">
+          <Input id="gf-petty-supplier" value={f.supplierName} onChange={(e) => setF({ ...f, supplierName: e.target.value })} />
         </Field>
-        <Field label="买什么">
-          <Input value={f.items} onChange={(e) => setF({ ...f, items: e.target.value })} />
+        <Field label="买什么" htmlFor="gf-petty-items">
+          <Input id="gf-petty-items" value={f.items} onChange={(e) => setF({ ...f, items: e.target.value })} />
         </Field>
-        <Field label="件数">
-          <Input inputMode="numeric" value={f.qty} onChange={(e) => setF({ ...f, qty: e.target.value.replace(/\D/g, '') })} />
+        <Field label="件数" htmlFor="gf-petty-quantity">
+          <Input id="gf-petty-quantity" inputMode="numeric" value={f.qty} onChange={(e) => setF({ ...f, qty: e.target.value.replace(/\D/g, '') })} />
         </Field>
-        <Field label="金额（元）">
-          <Input inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} />
+        <Field label="含税金额（元）" htmlFor="gf-petty-amount">
+          <Input id="gf-petty-amount" inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} />
         </Field>
         <label className="flex items-center gap-2 text-[14px] text-ink sm:col-span-2">
           <input type="checkbox" checked={f.urgent} onChange={(e) => setF({ ...f, urgent: e.target.checked })} />
-          紧急（采购部门当日累计超 {rulesYuan(rules.purchaseDeptDailyCents)}时，紧急的走财总＋CFO 特批，非紧急转正式采购）
+          紧急采购
         </label>
-        <Field label={`比价说明（超出 ${pettyBasicText(rules)}时必填）`} className="sm:col-span-2">
-          <Textarea rows={2} value={f.quoteNote} onChange={(e) => setF({ ...f, quoteNote: e.target.value })} />
-        </Field>
+        <p className="text-[13px] text-ink-2 sm:col-span-2">
+          同主体同供应商日限 {rulesYuan(rules.pettySupplierDailyCents)}，采购部门另计日限 {rulesYuan(rules.purchaseDeptDailyCents)}。非紧急超限请转正式采购。
+        </p>
+        {(check?.value?.tier === 'enhanced' || (cents ?? 0) > rules.pettyBasicCents || Number(f.qty) > rules.pettyBasicQty) && (
+          <div className="space-y-3 sm:col-span-2">
+            <p className="text-[14px] font-semibold text-ink">超过 {pettyBasicText(rules)}，请补充以下材料。仅加强审核，审核人不变。</p>
+            {PETTY_EVIDENCE.map(({ key, label, hint }) => (
+              <Field key={key} label={label} htmlFor={`gf-petty-${key}`} hint={hint}>
+                <Textarea id={`gf-petty-${key}`} rows={2} maxLength={500} value={f[key]} onChange={(e) => setF({ ...f, [key]: e.target.value })} />
+              </Field>
+            ))}
+          </div>
+        )}
       </div>
+      {ready && !preview && (
+        <div className="mt-3 text-[14px] text-ink-2" role="status">
+          {check?.request === request && check.error ? (
+            <>
+              {check.error}{' '}
+              <Button variant="ghost" onClick={refresh}>
+                重新预检
+              </Button>
+            </>
+          ) : (
+            '正在核对供应商累计和部门额度…'
+          )}
+        </div>
+      )}
       {preview && (
         <div className={cn('mt-3 space-y-1 rounded-md px-3 py-2 text-[13px]', preview.blockedReason ? 'bg-clay-soft text-clay' : 'bg-paper-2 text-ink-2')} data-testid="gf-petty-preview">
           <p>
-            {preview.tier === 'basic' ? '基础审核' : '超出基础审核（要比价说明）'} · 同日同供应商合计 ¥{(preview.combinedCents / 100).toFixed(2)}、{preview.combinedQty} 件
-            {preview.splitSuspect && ' · 疑似拆单'}
+            {preview.tier === 'basic' ? '基础审核' : '加强审核'} · 同主体今日同供应商合计 ¥{(preview.combinedCents / 100).toFixed(2)}、{preview.combinedQty} 件{preview.splitSuspect && ' · 疑似拆单'}
           </p>
           <p>
             部门今天已占 ¥{(preview.quota.dayTaken / 100).toFixed(2)} / ¥{(preview.quota.dailyLimit / 100).toFixed(2)}，本月 ¥{(preview.quota.monthTaken / 100).toFixed(2)} / ¥
             {(preview.quota.monthlyLimit / 100).toFixed(2)}
             {preview.quota.warn && `（达到 ${preview.quota.warn}%）`}
-            {preview.quota.needSpecial && ' · 超额，要财总＋CFO 合并特批'}
+            {preview.supplierRoute !== 'formal' &&
+              preview.purchaseDept !== 'formal' &&
+              (preview.quota.needSpecial || preview.supplierRoute === 'special' || preview.purchaseDept === 'special') &&
+              ' · 需要特批'}
           </p>
           {preview.blockedReason && <p className="font-semibold">{preview.blockedReason}</p>}
         </div>
@@ -249,6 +325,34 @@ function AdjustDialog({ meta, onClose }: { meta: GfMeta; onClose: () => void }) 
         </Field>
       </div>
     </Dialog>
+  );
+}
+
+export function PettyEvidence({ doc }: { doc: GfDocDetail }) {
+  const p = doc.payload;
+  return (
+    <Card className="space-y-2 p-4 text-[14px] [overflow-wrap:anywhere]" data-testid="gf-petty-evidence">
+      <h2 className="font-semibold text-ink">
+        {p.tier === 'enhanced' ? '加强审核' : '基础审核'} · {String(p.supplierName ?? '未记录供应商')}
+      </h2>
+      <p>
+        {String(p.items ?? '')} · {String(p.qty ?? '—')} 件
+      </p>
+      {typeof p.combinedCents === 'number' && (
+        <p className="text-ink-2">
+          提交时当日同供应商累计 <Money cents={p.combinedCents} /> · {String(p.combinedQty ?? '—')} 件{p.splitSuspect === true && ' · 请核对拆单原因'}
+        </p>
+      )}
+      {p.supplierRoute === 'special' && <p className="text-clay">紧急采购超过同主体供应商日限，须另审特批。</p>}
+      {PETTY_EVIDENCE.map(({ key, label }) =>
+        p.tier === 'enhanced' || p[key] ? (
+          <p className="whitespace-pre-wrap" key={key}>
+            <strong>{label}　</strong>
+            {String(p[key] || '未记录')}
+          </p>
+        ) : null,
+      )}
+    </Card>
   );
 }
 

@@ -12,8 +12,10 @@
 
 import type { FastifyInstance, preHandlerAsyncHookHandler } from 'fastify';
 import { z } from 'zod';
+import { currentStoreId } from '../../lib/store-context';
 import { COSIGN_FINANCE_CFO, type GfRole } from '@shared/govflow';
 import {
+  PETTY_EVIDENCE,
   PETTY_KINDS,
   PETTY_KIND_LABELS,
   PETTY_SPECIAL_NODE,
@@ -27,7 +29,6 @@ import {
   type GfRules,
   type PettyPreview,
   type PettyQuotaView,
-  type PettyTier,
 } from '@shared/govflow-petty';
 import { formatAmount } from '@shared/money';
 import { can } from '@shared/permissions';
@@ -165,6 +166,13 @@ async function overdueBlock(db: Db, staffId: number, today: string): Promise<str
   return r && r.n > 0 ? `你有 ${r.n} 笔零星采购逾期没验收（${r.first} 等），先处理并请财总复核后才能新增` : null;
 }
 
+// 主体来自服务端门店上下文，不能靠改表单切换。写入时锁定门店映射直至提交。
+async function storeEntity(db: Db, lock = false) {
+  const [row] = await db<{ entityId: number }[]>`SELECT entity_id FROM stores WHERE id = ${currentStoreId()} AND active ${lock ? db`FOR SHARE` : db``}`;
+  if (!row?.entityId) throw unprocessable('GF_PETTY_ENTITY', '请先核对当前门店的经营主体');
+  return Number(row.entityId);
+}
+
 const normSupplier = (s: string) => s.replace(/\s+/g, '').toLowerCase();
 
 export const PettyFields = z.object({
@@ -176,10 +184,14 @@ export const PettyFields = z.object({
   kind: z.enum(PETTY_KINDS).default('goods'),
   urgent: z.boolean().default(false),
   quoteNote: z.string().trim().max(500).default(''),
+  necessityNote: z.string().trim().max(500).optional(),
+  splitNote: z.string().trim().max(500).optional(),
 });
 const PettyInput = PettyFields.extend({ clientKey: uuid });
 
 interface Assessment {
+  entityId: number;
+  supplierDailyCents: number;
   preview: PettyPreview;
   deptIdOfBuyer: number | null;
   purchaseDept: number | null;
@@ -190,16 +202,21 @@ interface Assessment {
  * 预检与正式提交共用的判定（正式提交时在锁里再算一遍，页面预检不算占用）。阈值按「流程与阈值」里现在的（8.2.15）。
  * 「流程与阈值 → 试算」也用它（opts.skipOverdue：试算不看保管人逾期）。
  */
-export async function assess(db: Db, actor: Pick<Actor, 'id'>, input: z.infer<typeof PettyFields>, today: string, opts: { skipOverdue?: boolean } = {}): Promise<Assessment> {
+export async function assess(db: Db, actor: Pick<Actor, 'id'>, input: z.infer<typeof PettyFields>, today: string, opts: { skipOverdue?: boolean; entityId?: number } = {}): Promise<Assessment> {
   const rules = await loadGfRules(db);
+  const entityId = opts.entityId ?? (await storeEntity(db));
   const [buyer] = await db<{ departmentId: number | null }[]>`SELECT department_id FROM staff WHERE id = ${actor.id}`;
   const buyerDept = buyer?.departmentId === null || buyer?.departmentId === undefined ? null : Number(buyer.departmentId);
-  const same = await db<{ amount: number; qty: number }[]>`
-    SELECT d.amount_cents AS amount, (d.payload->>'qty')::int AS qty FROM gf_docs d
-    WHERE d.doc_type = 'petty_purchase' AND d.payload->>'supplierKey' = ${normSupplier(input.supplierName)} AND d.payload->>'day' = ${today}
+  const same = await db<{ amount: number; qty: number; unknownEntity: boolean }[]>`
+    SELECT d.entity_id IS NULL AS unknown_entity, d.amount_cents AS amount, (d.payload->>'qty')::int AS qty FROM gf_docs d
+    WHERE d.doc_type = 'petty_purchase' AND (d.entity_id = ${entityId} OR d.entity_id IS NULL) AND d.payload->>'supplierKey' = ${normSupplier(input.supplierName)} AND d.payload->>'day' = ${today}
       AND d.withdrawn_at IS NULL AND NOT EXISTS (SELECT 1 FROM gf_flows f WHERE f.doc_id = d.id AND f.status = 'rejected' AND f.round = (SELECT max(round) FROM gf_flows g WHERE g.doc_id = d.id))`;
+  // 旧单未记主体。当天相同供应商的历史归属不清时不猜主体、不泄露金额，也不放过拆单。
+  if (same.some((r) => r.unknownEntity)) throw unprocessable('GF_PETTY_LEGACY', '该供应商今天有未注明经营主体的旧单。请先找财务核对，或转正式采购。');
   const combinedCents = same.reduce((a, r) => a + Number(r.amount), 0) + input.amountCents;
   const combinedQty = same.reduce((a, r) => a + Number(r.qty), 0) + input.qty;
+  const supplierRoute = purchaseDeptCheck(combinedCents - input.amountCents, input.amountCents, input.urgent, rules.pettySupplierDailyCents);
+  const missing = PETTY_EVIDENCE.filter(({ key }) => (input[key]?.length ?? 0) < (key === 'quoteNote' ? 4 : 1)).map(({ label }) => label);
   const tier = pettyTier(combinedCents, combinedQty, rules);
   const splitSuspect = same.length > 0 && pettyTier(input.amountCents, input.qty, rules) === 'basic' && tier === 'enhanced';
   const limits = await limitsOf(db, input.departmentId, today, rules);
@@ -218,14 +235,18 @@ export async function assess(db: Db, actor: Pick<Actor, 'id'>, input: z.infer<ty
   }
   let blockedReason: string | null = null;
   if (!pettyAllowed(input.kind)) blockedReason = `「${PETTY_KIND_LABELS[input.kind]}」不走零星采购快速通道，请走正式采购 / 合同`;
+  else if (supplierRoute === 'formal') blockedReason = `同一经营主体今天向该供应商采购已超过 ${rulesYuan(rules.pettySupplierDailyCents)}，请转正式采购或合同。备用金额度特批不能替代。`;
   else if (pd === 'formal') blockedReason = `采购部门今天零星采购累计超过 ${rulesYuan(rules.purchaseDeptDailyCents)}：非紧急的转正式采购 / 合同（不能用备用金特批绕开）`;
-  else if (tier === 'enhanced' && input.quoteNote.length < 4) blockedReason = `超出基础审核（${pettyBasicText(rules)}，同日同供应商合并算）：请写比价说明`;
+  else if (tier === 'enhanced' && missing.length)
+    blockedReason = `超出基础审核（${pettyBasicText(rules)}，同主体同日同供应商合并算），请补充${missing.join('、')}${missing.includes('价格依据') ? '（价格依据至少4个字）' : ''}`;
   else if (!opts.skipOverdue) blockedReason = await overdueBlock(db, actor.id, today);
   return {
-    preview: { tier, combinedCents, combinedQty, splitSuspect, quota: { ...q, ...limits, dayTaken, monthTaken }, purchaseDept: pd, blockedReason },
+    entityId,
+    supplierDailyCents: rules.pettySupplierDailyCents,
+    preview: { supplierRoute, tier, combinedCents, combinedQty, splitSuspect, quota: { ...q, ...limits, dayTaken, monthTaken }, purchaseDept: pd, blockedReason },
     deptIdOfBuyer: buyerDept,
     purchaseDept: pdId,
-    needSpecial: q.needSpecial || pd === 'special',
+    needSpecial: q.needSpecial || pd === 'special' || supplierRoute === 'special',
   };
 }
 
@@ -246,13 +267,22 @@ async function createPetty(deps: Deps, raw: unknown, actor: Actor, ip?: string):
       if (found) return found;
       const [dept] = await tx`SELECT 1 FROM departments WHERE id = ${input.departmentId} AND active`;
       if (!dept) throw unprocessable('GF_DEPT', '费用承担部门不存在或已停用');
+      const entityId = await storeEntity(tx, true);
       const pd = await purchaseDeptId(tx);
       // 锁住费用承担部门与采购部门，在锁里重算（页面预检不算最终占用）
       await lockDepts(tx, [input.departmentId, ...(pd !== null ? [pd] : [])]);
-      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`gf_petty_supplier:${today}:${normSupplier(input.supplierName)}`}, 0))`;
-      const a = await assess(tx, actor, input, today);
+      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`gf_petty_supplier:${entityId}:${today}:${normSupplier(input.supplierName)}`}, 0))`;
+      // 重试可能在等待期间已经提交。先认原单，再重新判断累计，避免把重试算作第二笔。
+      const replay = await existing(tx);
+      if (replay) return replay;
+      const a = await assess(tx, actor, input, today, { entityId });
       if (a.preview.blockedReason) {
-        const code = !pettyAllowed(input.kind) || a.preview.purchaseDept === 'formal' ? 'GF_TO_FORMAL' : a.preview.blockedReason.includes('逾期') ? 'GF_OVERDUE_BLOCK' : 'GF_QUOTE_REQUIRED';
+        const code =
+          !pettyAllowed(input.kind) || a.preview.supplierRoute === 'formal' || a.preview.purchaseDept === 'formal'
+            ? 'GF_TO_FORMAL'
+            : a.preview.blockedReason.includes('逾期')
+              ? 'GF_OVERDUE_BLOCK'
+              : 'GF_QUOTE_REQUIRED';
         throw unprocessable(code, a.preview.blockedReason, { preview: a.preview });
       }
       const headId = await deptHeadOf(tx, input.departmentId);
@@ -264,6 +294,7 @@ async function createPetty(deps: Deps, raw: unknown, actor: Actor, ip?: string):
         tx,
         {
           docType: 'petty_purchase',
+          entityId,
           title: `${selfPurchase ? '负责人自购' : '零星采购'}：${input.items.slice(0, 40)}`,
           departmentId: input.departmentId,
           amountCents: input.amountCents,
@@ -276,6 +307,10 @@ async function createPetty(deps: Deps, raw: unknown, actor: Actor, ip?: string):
             items: input.items,
             kind: input.kind,
             quoteNote: input.quoteNote,
+            necessityNote: input.necessityNote ?? '',
+            splitNote: input.splitNote ?? '',
+            supplierRoute: a.preview.supplierRoute,
+            supplierDailyCents: a.supplierDailyCents,
             tier: a.preview.tier,
             combinedCents: a.preview.combinedCents,
             combinedQty: a.preview.combinedQty,
@@ -343,9 +378,7 @@ async function releaseFrozen(tx: Tx, doc: DocRow, actorId: number, why: string) 
 }
 
 registerHooks('petty_purchase', {
-  // 超出基础审核的那一级由升级审核角色审（8.2.15，WB4），按提交那一刻的设置
-  template: async (doc, db) =>
-    pettyTemplate({ needSpecial: doc.payload.needSpecial === true, tier: doc.payload.tier as PettyTier | undefined, escalationRole: (await loadGfRules(db)).pettyEscalationRole }),
+  template: (doc) => pettyTemplate({ needSpecial: doc.payload.needSpecial === true }),
   fixedNodes: (doc) => (doc.payload.needSpecial === true ? [PETTY_SPECIAL_NODE] : []),
   ccRoles: (doc) => (doc.payload.needSpecial ? ['chairman', 'business_gm', 'finance_chief', 'cfo'] : []),
   approved: async (tx, doc) => {

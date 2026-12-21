@@ -59,7 +59,7 @@ const FlowInput = z.object({
   ccRoles: z.array(z.enum(GF_ROLES, '知会角色不对')).max(GF_ROLES.length).nullable().default(null),
   note: z.string().trim().max(200, '说明最多 200 个字').default(''),
 });
-const RulesSave = RulesInput.safeExtend({ reason: z.string().trim().max(200, '原因最多 200 个字').default('') });
+const RulesSave = RulesInput.safeExtend({ pettySupplierDailyCents: RulesInput.shape.pettySupplierDailyCents.removeDefault(), reason: z.string().trim().max(200, '原因最多 200 个字').default('') });
 
 const PreviewInput = z.object({
   docType: z.enum(GF_DOC_TYPES, '请选事项类型'),
@@ -148,6 +148,7 @@ async function preview(deps: Deps, actor: Actor, raw: unknown): Promise<GfPrevie
   const submittedBy = input.submittedBy ?? actor.id;
   const payload: Record<string, unknown> = { ...input.payload };
   const warnings: string[] = [];
+  let entityId = input.entityId;
   let petty: GfPreviewResult['petty'] = null;
   if (input.docType === 'petty_purchase') {
     if (input.departmentId === null) warnings.push('零星采购要选费用承担部门才能算额度（没选的按不超额度排）');
@@ -162,10 +163,11 @@ async function preview(deps: Deps, actor: Actor, raw: unknown): Promise<GfPrevie
         todayIn(deps.config.timezone),
         { skipOverdue: true },
       );
+      entityId = a.entityId;
       payload.tier = a.preview.tier;
       payload.needSpecial = a.needSpecial;
       petty = { tier: a.preview.tier, quota: a.preview.quota, purchaseDept: a.preview.purchaseDept, escalationRole: rules.pettyEscalationRole };
-      if (a.preview.blockedReason && a.preview.purchaseDept === 'formal') warnings.push(a.preview.blockedReason);
+      if (a.preview.blockedReason && (a.preview.purchaseDept === 'formal' || a.preview.supplierRoute === 'formal')) warnings.push(a.preview.blockedReason);
     }
   }
   const doc: DocRow = {
@@ -173,7 +175,7 @@ async function preview(deps: Deps, actor: Actor, raw: unknown): Promise<GfPrevie
     bizNo: '',
     docType: input.docType,
     title: '试算',
-    entityId: input.entityId,
+    entityId,
     departmentId: input.departmentId,
     amountCents: input.amountCents,
     flags: input.flags,
@@ -190,6 +192,7 @@ async function preview(deps: Deps, actor: Actor, raw: unknown): Promise<GfPrevie
     payload,
   };
   const empty = { docType: input.docType, nodes: [], notes: [], cc: [], petty };
+  if (petty && warnings.length) return { ...empty, source: 'builtin', version: null, warnings };
   let resolved: Awaited<ReturnType<typeof resolveTemplate>>;
   try {
     resolved = await resolveTemplate(db, doc);
@@ -198,7 +201,7 @@ async function preview(deps: Deps, actor: Actor, raw: unknown): Promise<GfPrevie
     return { ...empty, source: 'builtin', version: null, warnings: [...warnings, `这类事项的内置流程要看单据内容，排不出来${hint ? `：请在单据字段里填 ${hint}` : ''}`] };
   }
   const template = resolved.nodes;
-  const members = await loadMembers(db, input.entityId, input.departmentId);
+  const members = await loadMembers(db, entityId, input.departmentId);
   const deptHeadId = await deptHeadOf(db, input.departmentId);
   if (template.some((n) => n.kind === 'dept_head') && deptHeadId === null) warnings.push('费用承担部门还没有设负责人（或没选部门、负责人已停用）：提交时会被拦');
   if (template.some((n) => n.kind === 'performer') && input.performerId === null) warnings.push('这条流程有「内部履约执行人」一级，单据上要先选人：提交时会被拦');

@@ -26,7 +26,15 @@ async function dept(name: string, headUser: string | null = 'gf_head') {
 }
 const petty = (cookie: string, departmentId: number, body: Record<string, unknown> = {}) =>
   api(ctx.app, cookie, 'POST', '/api/gf/petty', { clientKey: randomUUID(), departmentId, supplierName: `合成配置五金${n++}`, items: '合成物资', qty: 1, amountCents: yuan(100), ...body });
-const OLD = { pettyBasicCents: 300_000, pettyBasicQty: 50, deptDailyCents: 1_000_000, deptMonthlyCents: 5_000_000, purchaseDeptDailyCents: 1_000_000, pettyAcceptDays: 7 };
+const OLD = {
+  pettySupplierDailyCents: yuan(10_000),
+  pettyBasicCents: 300_000,
+  pettyBasicQty: 50,
+  deptDailyCents: 1_000_000,
+  deptMonthlyCents: 5_000_000,
+  purchaseDeptDailyCents: 1_000_000,
+  pettyAcceptDays: 7,
+};
 
 beforeAll(async () => {
   ctx = await setup();
@@ -38,10 +46,10 @@ afterAll(async () => {
 });
 
 test('阈值（WB4）', async ({ step }) => {
-  await step('没改过的等于原来的常量（升级后行为不变），升级审核默认财总；员工能读到现在的阈值', async () => {
+  await step('没改过的等于原来的常量，加强审核不换人；员工能读到现在的阈值', async () => {
     const cfg = await config();
     // 业财法 V2.0 第 1 批加的微信特批补登期限：预置 5 个工作日（原来写死 1 个）
-    expect(cfg.rules).toEqual({ ...OLD, pettyEscalationRole: 'finance_chief', specialBackfillWorkdays: 5 });
+    expect(cfg.rules).toEqual({ ...OLD, pettyEscalationRole: null, specialBackfillWorkdays: 5 });
     expect(cfg.defaults).toEqual(cfg.rules);
     expect(cfg.rulesUpdatedBy).toBe(null);
     expect(cfg.flows.every((f: { active: unknown }) => f.active === null)).toBe(true);
@@ -57,7 +65,7 @@ test('阈值（WB4）', async ({ step }) => {
   });
   await step('改基础审核线：分级与提示跟着变；改前改后记操作日志；没改动、月小于日拒绝', async () => {
     const d = await dept('配置分级');
-    const r = await putRules({ ...OLD, pettyBasicCents: yuan(5000), pettyBasicQty: 20, pettyEscalationRole: 'finance_chief', reason: '试点调高' });
+    const r = await putRules({ ...OLD, pettyBasicCents: yuan(5000), pettyBasicQty: 20, pettyEscalationRole: null, reason: '试点调高' });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body.rules.pettyBasicCents).toBe(yuan(5000));
     expect(r.body.rulesUpdatedBy).toBeTruthy();
@@ -70,11 +78,13 @@ test('阈值（WB4）', async ({ step }) => {
     expect(over.body.error.code).toBe('GF_QUOTE_REQUIRED');
     expect(over.body.error.message).toContain('5,000 元或 20 件');
     expect((await petty(c('gf_clerk'), d, { qty: 21 })).body.error.code).toBe('GF_QUOTE_REQUIRED');
-    // 超出的升级由财总审（不加层级）；改成不升级就照旧财务审核人
-    const up = await petty(c('gf_clerk'), d, { amountCents: yuan(5000) + 1, quoteNote: '三家比价' });
-    expect(labels(await doc(up.body.docId))).toEqual(['部门负责人', '财总']);
-    expect((await putRules({ ...OLD, pettyBasicCents: yuan(5000), pettyBasicQty: 20, pettyEscalationRole: null })).status).toBe(200);
-    const flat = await petty(c('gf_clerk'), await dept('配置分级二'), { amountCents: yuan(5000) + 1, quoteNote: '三家比价' });
+    // 即使有旧存的财总配置，也不因此改变审核人，仍保留自定的其他阈值。
+    await ctx.sql`UPDATE gf_settings SET value = value || '{"pettyEscalationRole":"finance_chief"}'::jsonb WHERE key='rules'`;
+    expect((await config()).rules).toMatchObject({ pettyEscalationRole: null, pettyBasicCents: yuan(5000) });
+    const up = await petty(c('gf_clerk'), d, { amountCents: yuan(5000) + 1, quoteNote: '三家比价', necessityNote: '库存不足', splitNote: '未拆单' });
+    expect(labels(await doc(up.body.docId))).toEqual(['部门负责人', '财务审核人']);
+    expect((await putRules({ ...OLD, pettyEscalationRole: 'finance_chief' })).status).toBe(400);
+    const flat = await petty(c('gf_clerk'), await dept('配置分级二'), { amountCents: yuan(5000) + 1, quoteNote: '三家比价', necessityNote: '库存不足', splitNote: '未拆单' });
     expect(labels(await doc(flat.body.docId))).toEqual(['部门负责人', '财务审核人']);
 
     const [audit] = await ctx.sql<{ detail: { before: { pettyBasicCents: number }; after: { pettyBasicCents: number }; reason: string } }[]>`
@@ -87,15 +97,15 @@ test('阈值（WB4）', async ({ step }) => {
     expect((await putRules({ ...OLD, pettyEscalationRole: 'nobody' })).status).toBe(400);
   });
   await step('改默认日额度：没核定过的部门按新的算，超了加合并特批', async () => {
-    expect((await putRules({ ...OLD, deptDailyCents: yuan(500), pettyEscalationRole: 'finance_chief' })).status).toBe(200);
+    expect((await putRules({ ...OLD, deptDailyCents: yuan(500), pettyEscalationRole: null })).status).toBe(200);
     const d = await dept('配置额度');
     expect((await api(ctx.app, c('gf_ic'), 'GET', `/api/gf/petty/quota/${d}`)).body.dailyLimit).toBe(yuan(500));
     const ok = await petty(c('gf_clerk'), d, { amountCents: yuan(500) });
     expect(labels(await doc(ok.body.docId))).toEqual(['部门负责人', '财务审核人']);
     const over = await petty(c('gf_clerk'), d, { amountCents: 1 });
     expect(labels(await doc(over.body.docId)).at(-1)).toBe('财总＋CFO 合并特批');
-    expect((await putRules({ ...OLD, pettyEscalationRole: 'finance_chief' })).status).toBe(200);
-    expect((await config()).rules).toEqual({ ...OLD, pettyEscalationRole: 'finance_chief', specialBackfillWorkdays: 5 });
+    expect((await putRules({ ...OLD, pettyEscalationRole: null })).status).toBe(200);
+    expect((await config()).rules).toEqual({ ...OLD, pettyEscalationRole: null, specialBackfillWorkdays: 5 });
   });
 });
 
@@ -233,10 +243,13 @@ test('试算', async ({ step }) => {
     const d = await dept('配置试算零星');
     const r = await preview({ docType: 'petty_purchase', amountCents: yuan(3000) + 1, departmentId: d, submittedBy: p.ids.gf_clerk, payload: { qty: 3 } });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
-    expect(r.body.petty).toMatchObject({ tier: 'enhanced', escalationRole: 'finance_chief', quota: { dailyLimit: yuan(10_000), needSpecial: false } });
-    expect(r.body.nodes.map((x: { label: string }) => x.label)).toEqual(['部门负责人', '财总']);
+    expect(r.body.petty).toMatchObject({ tier: 'enhanced', escalationRole: null, quota: { dailyLimit: yuan(10_000), needSpecial: false } });
+    expect(r.body.nodes.map((x: { label: string }) => x.label)).toEqual(['部门负责人', '财务审核人']);
     const big = await preview({ docType: 'petty_purchase', amountCents: yuan(10_000) + 1, departmentId: d, submittedBy: p.ids.gf_clerk });
-    expect(big.body.nodes.at(-1).label).toBe('财总＋CFO 合并特批');
+    expect(big.body.nodes).toEqual([]);
+    expect(big.body.warnings.join('')).toContain('转正式采购');
+    const urgent = await preview({ docType: 'petty_purchase', amountCents: yuan(10_000) + 1, departmentId: d, submittedBy: p.ids.gf_clerk, payload: { urgent: true } });
+    expect(urgent.body.nodes.at(-1).label).toBe('财总＋CFO 合并特批');
     // 试算不占额度
     expect((await api(ctx.app, c('gf_ic'), 'GET', `/api/gf/petty/quota/${d}`)).body.dayFrozen).toBe(0);
     const hr = await preview({ docType: 'hr_batch', departmentId: p.deptId });

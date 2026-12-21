@@ -1,5 +1,5 @@
 // 业财法「流程与阈值」（店主配置，8.2.15，《业财法审批与 WCP 需求变更》A2，WB4，docs/V8215_GF_CONFIG.md）：
-//   · 阈值：零星采购基础审核线、部门备用金日 / 月额度默认值、采购部门日累计、验收期限、超出基础审核的升级审核角色；
+//   · 阈值：零星采购基础审核线、部门备用金日 / 月额度默认值、采购部门日累计、验收期限、同主体供应商日限；
 //   · 每类事项的流程：内置的还是自己设的（第几版、谁、什么时候），设 / 改（按顺序的节点：部门负责人、履约执行人、某个角色或签、几个角色会签）、
 //     知会角色、清除（回到内置）；每次保存追加一版，已经提交的单不受影响；
 //   · 试算（FlowPreview）：按现在的设置与角色映射排一遍，谁在每一级、哪里没人能审。
@@ -9,7 +9,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { GF_ROLE_LABELS, GF_ROLES, nodeLabel, type GfMeta, type GfNode, type GfRole, type GfStage } from '@shared/govflow';
 import { GF_CONFIG_MAX_COSIGN, GF_CONFIG_MAX_NODES, flowConfigProblems, type GfConfigOverview, type GfFlowConfigView } from '@shared/govflow-config';
-import { escalationText, pettyBasicText, rulesYuan, type GfRules } from '@shared/govflow-petty';
+import { pettyBasicText, rulesYuan, type GfRules } from '@shared/govflow-petty';
 import { centsToInput } from '@shared/money';
 import { api, errorMessage } from '../../lib/api';
 import { formatDateTime } from '../../lib/utils';
@@ -58,11 +58,12 @@ function useSaved() {
 
 // ───────────────────────── 阈值 ─────────────────────────
 
-type CentsKey = 'pettyBasicCents' | 'deptDailyCents' | 'deptMonthlyCents' | 'purchaseDeptDailyCents';
+type CentsKey = 'pettyBasicCents' | 'deptDailyCents' | 'deptMonthlyCents' | 'purchaseDeptDailyCents' | 'pettySupplierDailyCents';
 const CENTS_FIELDS: { key: CentsKey; label: string }[] = [
   { key: 'pettyBasicCents', label: '零星采购基础审核金额（元）' },
   { key: 'deptDailyCents', label: '部门备用金日额度（元，没核定过的部门）' },
   { key: 'deptMonthlyCents', label: '部门备用金月额度（元，没核定过的部门）' },
+  { key: 'pettySupplierDailyCents', label: '同主体同供应商当日累计（元）' },
   { key: 'purchaseDeptDailyCents', label: '采购部门当日累计（元）' },
 ];
 
@@ -74,12 +75,12 @@ function RulesCard({ data }: { data: GfConfigOverview }) {
     pettyBasicCents: centsToInput(r.pettyBasicCents),
     deptDailyCents: centsToInput(r.deptDailyCents),
     deptMonthlyCents: centsToInput(r.deptMonthlyCents),
+    pettySupplierDailyCents: centsToInput(r.pettySupplierDailyCents),
     purchaseDeptDailyCents: centsToInput(r.purchaseDeptDailyCents),
   }));
   const [qty, setQty] = useState(String(r.pettyBasicQty));
   const [days, setDays] = useState(String(r.pettyAcceptDays));
   const [backfill, setBackfill] = useState(String(r.specialBackfillWorkdays));
-  const [role, setRole] = useState<GfRole | ''>(r.pettyEscalationRole ?? '');
   const [reason, setReason] = useState('');
   const cents = Object.fromEntries(CENTS_FIELDS.map((f) => [f.key, yuanToCents(money[f.key])])) as Record<CentsKey, number | null>;
   const valid = CENTS_FIELDS.every((f) => cents[f.key] !== null) && /^\d+$/.test(qty) && /^\d+$/.test(days) && /^\d+$/.test(backfill);
@@ -89,7 +90,7 @@ function RulesCard({ data }: { data: GfConfigOverview }) {
         ...(cents as Record<CentsKey, number>),
         pettyBasicQty: Number(qty),
         pettyAcceptDays: Number(days),
-        pettyEscalationRole: role || null,
+        pettyEscalationRole: null,
         specialBackfillWorkdays: Number(backfill),
         reason,
       } satisfies GfRules & { reason: string }),
@@ -106,8 +107,8 @@ function RulesCard({ data }: { data: GfConfigOverview }) {
       <div className="flex flex-wrap items-baseline gap-2">
         <h2 className="text-[15px] font-bold text-ink">阈值</h2>
         <span className="text-[12.5px] text-ink-3">
-          现在：基础审核 {pettyBasicText(r)}，部门日 {rulesYuan(r.deptDailyCents)} / 月 {rulesYuan(r.deptMonthlyCents)}，采购部门日 {rulesYuan(r.purchaseDeptDailyCents)}，
-          {escalationText(r.pettyEscalationRole)}
+          现在：基础审核 {pettyBasicText(r)}，部门日 {rulesYuan(r.deptDailyCents)} / 月 {rulesYuan(r.deptMonthlyCents)}，采购部门日 {rulesYuan(r.purchaseDeptDailyCents)}， 同主体同供应商日限{' '}
+          {rulesYuan(r.pettySupplierDailyCents)}。超出基础线只补材料，审核人不变。
           {data.rulesUpdatedBy && data.rulesUpdatedAt ? ` · ${data.rulesUpdatedBy} ${formatDateTime(data.rulesUpdatedAt)} 改` : ' · 预置值'}
         </span>
       </div>
@@ -125,16 +126,6 @@ function RulesCard({ data }: { data: GfConfigOverview }) {
         </Field>
         <Field label="微信特批补登期限（从确认日起几个工作日）" hint={`预置 ${d.specialBackfillWorkdays} 个工作日；期限过了才来登记的不收`} htmlFor="gf-rule-backfill">
           <Input id="gf-rule-backfill" inputMode="numeric" value={backfill} onChange={(e) => setBackfill(e.target.value)} data-testid="gf-rule-specialBackfillWorkdays" />
-        </Field>
-        <Field label="超出基础审核时由谁审（升级审核）" hint="预置财总（财务负责人）；不升级就照旧财务审核人" htmlFor="gf-rule-escalation">
-          <Select id="gf-rule-escalation" value={role} onChange={(e) => setRole(e.target.value as GfRole | '')} data-testid="gf-rule-escalation">
-            <option value="">不升级（财务审核人）</option>
-            {GF_ROLES.map((x) => (
-              <option key={x} value={x}>
-                {GF_ROLE_LABELS[x]}
-              </option>
-            ))}
-          </Select>
         </Field>
         <Field label="修改原因（选填）" htmlFor="gf-rule-reason">
           <Input id="gf-rule-reason" value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} />

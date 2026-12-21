@@ -3,7 +3,7 @@
 
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { GF_DOC_TYPES, GF_DOC_TYPE_LABELS, GF_FLAG_LABELS, GF_FLAGS, GF_ROLE_SHORT, type GfDocType, type GfFlag, type GfMeta } from '@shared/govflow';
+import { GF_DOC_TYPES, GF_DOC_TYPE_LABELS, GF_FLAG_LABELS, GF_FLAGS, type GfDocType, type GfFlag, type GfMeta } from '@shared/govflow';
 import type { GfFlowConfigView, GfPreviewResult } from '@shared/govflow-config';
 import { api, errorMessage } from '../../lib/api';
 import { Money } from '../../components/Money';
@@ -132,8 +132,7 @@ export function FlowPreview({ meta, flows }: { meta: GfMeta; flows: GfFlowConfig
             {r.petty && (
               <span className="ml-2">
                 {TIER_LABELS[r.petty.tier]}
-                {r.petty.tier === 'enhanced' && r.petty.escalationRole ? `（升级由${GF_ROLE_SHORT[r.petty.escalationRole]}审）` : ''}；部门今天已占 <Money cents={r.petty.quota.dayTaken} /> / 日额度{' '}
-                <Money cents={r.petty.quota.dailyLimit} />
+                {r.petty.tier === 'enhanced' ? '（补材料，审核人不变）' : ''}；部门今天已占 <Money cents={r.petty.quota.dayTaken} /> / 日额度 <Money cents={r.petty.quota.dailyLimit} />
                 ，本月 <Money cents={r.petty.quota.monthTaken} /> / <Money cents={r.petty.quota.monthlyLimit} />
                 {r.petty.quota.needSpecial ? '，超额要财总＋CFO 合并特批' : ''}
               </span>

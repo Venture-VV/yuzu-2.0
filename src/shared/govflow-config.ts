@@ -25,7 +25,7 @@ export const GF_BUILTIN_FLOW_NOTES: Record<GfDocType, string> = {
   supplier_change: '同供应商入库',
   sku_batch: '核心品类：供应链负责人 → 董事长；其余供应链负责人终审',
   sku_price_change: '同供应商入库',
-  petty_purchase: '部门负责人 → 财务审核人（超出基础审核的由升级审核角色审）；超额度加财总＋CFO 合并特批',
+  petty_purchase: '部门负责人 → 财务审核人（超出基础线只补材料）；超额度加财总＋CFO 合并特批',
   quota_adjust: '财总＋CFO 共同审批',
   contract: '按合同类型与金额：部门负责人 → 履约执行人 → 财法分审 → 终审',
   payment: '按有无合同、类别、金额、预付、发票情况排',

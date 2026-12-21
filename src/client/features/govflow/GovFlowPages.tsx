@@ -34,7 +34,7 @@ import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Segmented, Select, Skeleton, Textarea } from '../../components/ui';
 import { yuanToCents } from './money';
 import { SkuBatchReviewPanel, SupplierDetailPage, SupplierList } from './SupplyPages';
-import { PettyActions, PettyPanel } from './PettyPages';
+import { PettyEvidence, PettyActions, PettyPanel } from './PettyPages';
 import { ContractPanel, ContractsPanel } from './ContractPages';
 import { PaymentPanel, PaymentsPanel } from './PaymentPages';
 import { ExpensePanel } from './ExpensePages';
@@ -374,6 +374,7 @@ function DocDetailPage({ id }: { id: number }) {
       </Card>
 
       {d.docType === 'sku_batch' && <SkuBatchReviewPanel doc={d} onDecisions={setDecisions} />}
+      {d.docType === 'petty_purchase' && <PettyEvidence doc={d} />}
       {d.docType === 'petty_purchase' && <PettyActions doc={d} onDone={() => q.refetch()} />}
       {d.docType === 'hr_batch' && <HrBatchPanel doc={d} meta={meta.data} onDone={() => q.refetch()} />}
       {d.docType === 'payment' && <PaymentPanel doc={d} onDone={() => q.refetch()} />}

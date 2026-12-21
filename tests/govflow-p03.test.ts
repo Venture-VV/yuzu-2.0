@@ -16,6 +16,7 @@ let ctx: TestContext;
 let p: People;
 const c = (u: string) => p.cookies[u]!;
 let n = 0;
+const evidence = { quoteNote: '三家比价，最低一家', necessityNote: '库存不足', splitNote: '未拆单' };
 /** 每个用例用自己的部门，额度互不影响 */
 async function dept(name: string, headUser = 'gf_head') {
   const [d] = await ctx.sql<{ id: number }[]>`INSERT INTO departments (name, sort_order, head_id) VALUES (${name}, 99, ${p.ids[headUser]!}) RETURNING id`;
@@ -58,15 +59,20 @@ test('分级（场景 1、2、33）', async ({ step }) => {
     expect(labels(x)).toEqual(['部门负责人', '财务审核人']);
     expect(x.payload.tier).toBe('basic');
   });
-  await step('3,000.01 元或 51 件超出基础审核：加审核内容（比价说明）不加层级，财务那一级升级由财总审（8.2.15，WB4）', async () => {
+  await step('3,000.01 元或 51 件超出基础审核：核齐三项依据，保持审核人和级数', async () => {
     const d = await dept('零星分级B');
     const no = await petty(c('gf_clerk'), d, { amountCents: yuan(3000) + 1 });
     expect(no.body.error.code).toBe('GF_QUOTE_REQUIRED');
     const qty = await petty(c('gf_clerk'), d, { qty: 51 });
     expect(qty.body.error.code).toBe('GF_QUOTE_REQUIRED');
-    const ok = await petty(c('gf_clerk'), d, { amountCents: yuan(3000) + 1, quoteNote: '三家比价，最低一家' });
+    for (const key of Object.keys(evidence)) {
+      const miss = await petty(c('gf_clerk'), d, { ...evidence, qty: 51, [key]: '   ' });
+      expect(miss.body.error.code).toBe('GF_QUOTE_REQUIRED');
+    }
+    const ok = await petty(c('gf_clerk'), d, { amountCents: yuan(3000) + 1, ...evidence });
     const x = await doc(ok.body.docId);
-    expect(labels(x)).toEqual(['部门负责人', '财总']);
+    expect(labels(x)).toEqual(['部门负责人', '财务审核人']);
+    expect(x.payload).toMatchObject(evidence);
     expect(x.payload.tier).toBe('enhanced');
   });
   await step('合同、工程、服务外包、预付款、固定资产不走零星快速通道', async () => {
@@ -86,10 +92,48 @@ describe('防拆单（场景 3）', () => {
     const second = await petty(c('gf_clerk2'), d, { supplierName: '合成拆单五金', amountCents: yuan(1500) });
     expect(second.body.error.code).toBe('GF_QUOTE_REQUIRED');
     expect(second.body.error.details.preview).toMatchObject({ splitSuspect: true, combinedCents: yuan(3500) });
-    const ok = await petty(c('gf_clerk2'), d, { supplierName: '合成拆单五金', amountCents: yuan(1500), quoteNote: '补买，已比价' });
+    const ok = await petty(c('gf_clerk2'), d, { supplierName: '合成拆单五金', amountCents: yuan(1500), ...evidence, splitNote: '临时补买' });
     const x = await doc(ok.body.docId, c('gf_clerk2'));
     expect(x.flags).toContain('abnormal');
     expect(x.payload.splitSuspect).toBe(true);
+  });
+});
+
+describe('03 同主体当日供应商限额', () => {
+  it('跨部门并发只有一笔成功，不能改主体绕过；切换到另一真实主体独立计算', async () => {
+    const d1 = await dept('合成零采甲'),
+      d2 = await dept('合成零采乙');
+    const [other] = await ctx.sql<{ id: number }[]>`INSERT INTO legal_entities (name) VALUES ('合成独立主体') RETURNING id`;
+    const req = { supplierName: '合成集采A', amountCents: yuan(6000), ...evidence };
+    const pair = await Promise.all([petty(c('gf_clerk'), d1, req), petty(c('gf_clerk2'), d2, { ...req, supplierName: '合成 集采a', entityId: other!.id })]);
+    expect(pair.map((r) => r.status).sort()).toEqual([200, 422]);
+    expect(pair.find((r) => r.status === 422)!.body.error.code).toBe('GF_TO_FORMAL');
+    expect((await quota(d1)).dayFrozen + (await quota(d2)).dayFrozen).toBe(yuan(6000));
+    await ctx.sql`UPDATE stores SET entity_id=${other!.id} WHERE id=1`;
+    try {
+      const next = await petty(c('gf_clerk'), await dept('合成独立部门'), req);
+      expect(next.status).toBe(200);
+      expect((await doc(next.body.docId)).payload.combinedCents).toBe(yuan(6000));
+    } finally {
+      await ctx.sql`UPDATE stores SET entity_id=1 WHERE id=1`;
+    }
+  });
+
+  it('重复请求不重占，整值允许，超一分拒绝，紧急改走独立特批，撤回释放', async () => {
+    const d = await dept('合成零采并发');
+    const req = { clientKey: randomUUID(), supplierName: '合成日限乙', amountCents: yuan(10_000), ...evidence };
+    const pair = await Promise.all([petty(c('gf_clerk'), d, req), petty(c('gf_clerk'), d, req)]);
+    expect(pair.map((r) => r.status)).toEqual([200, 200]);
+    const id = pair[0]!.body.docId;
+    expect(pair[1]!.body.docId).toBe(id);
+    expect((await quota(d)).dayFrozen).toBe(yuan(10_000));
+    const more = { ...req, clientKey: randomUUID(), amountCents: 1 };
+    const next = await dept('合成零采再买');
+    expect((await petty(c('gf_clerk'), next, more)).body.error.code).toBe('GF_TO_FORMAL');
+    const urgent = await petty(c('gf_clerk'), next, { ...more, urgent: true });
+    expect(labels(await doc(urgent.body.docId)).at(-1)).toBe('财总＋CFO 合并特批');
+    expect((await api(ctx.app, c('gf_clerk'), 'POST', `/api/gf/docs/${id}/withdraw`, { version: (await doc(id)).version })).status).toBe(200);
+    expect((await petty(c('gf_clerk'), d, { ...more, clientKey: randomUUID(), amountCents: yuan(4000) })).status).toBe(200);
   });
 });
 
