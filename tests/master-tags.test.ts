@@ -325,9 +325,9 @@ test('万能卡手牌分类、芯片号全局互斥、全锁柜开锁与独立�
 
     // 多门店隔离：乙店看不到甲店的万能卡与日志
     const [b] = await ctx.sql<{ id: number }[]>`INSERT INTO stores (code, name, entity_id) VALUES ('MT2', '万能卡乙店', 1) RETURNING id`;
-    const bStaff = await createStaff(ctx.sql, { username: 'mt2owner', displayName: '乙店店主', role: 'owner', password: PASSWORD, mustChangePassword: false });
+    const bStaff = await createStaff(ctx.sql, { username: 'mt2clerk', displayName: '乙店员工', role: 'clerk', password: PASSWORD, mustChangePassword: false });
     await ctx.sql`INSERT INTO staff_stores (staff_id, store_id) VALUES (${bStaff}, ${b!.id})`;
-    const bCookie = await login(ctx.app, 'mt2owner');
+    const bCookie = await login(ctx.app, 'mt2clerk');
     const bList = (await api(ctx.app, bCookie, 'GET', '/api/frontdesk/master-tags')).body as MasterTagListView;
     const bLogs = (await api(ctx.app, bCookie, 'GET', '/api/frontdesk/master-tags/logs')).body as MasterTagLogsPage;
     expect(bList.tags).toHaveLength(0);
