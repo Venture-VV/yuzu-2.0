@@ -13,6 +13,7 @@ import { writeAudit } from '../lib/audit';
 import type { Actor, Deps } from '../lib/context';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors';
 import { isTopAccount } from '@shared/positions';
+import { assertFundsHandedOver } from './advance-controls';
 import { runWithStoreSet } from '../lib/store-context';
 import { idParam, parse } from '../lib/validate';
 
@@ -301,6 +302,8 @@ export function registerStoreRoutes(app: FastifyInstance, { sql }: Deps) {
       }
       const found = await tx<{ id: number }[]>`SELECT id FROM stores WHERE id IN ${tx(wanted)} AND active FOR KEY SHARE`;
       if (found.length !== wanted.length) throw badRequest('有的门店不存在或已停用');
+      const linked = await tx<{ storeId: number }[]>`SELECT store_id FROM staff_stores WHERE staff_id=${id}`;
+      if (staff.role !== 'owner' && (linked.length ? linked.map((s) => s.storeId) : [DEFAULT_STORE_ID]).some((x) => !wanted.includes(x))) await assertFundsHandedOver(tx, id, wanted);
       await tx`DELETE FROM staff_stores WHERE staff_id = ${id} AND NOT (store_id IN ${tx(wanted)})`;
       for (const storeId of wanted) await tx`INSERT INTO staff_stores (staff_id, store_id) VALUES (${id}, ${storeId}) ON CONFLICT DO NOTHING`;
       await writeAudit(tx, { staffId: req.actor.id, action: 'staff_stores_saved', targetType: 'staff', targetId: id, detail: { storeIds: wanted }, ip: req.ip });

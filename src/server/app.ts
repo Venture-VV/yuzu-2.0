@@ -156,6 +156,7 @@ import { registerTrainingRoutes } from './modules/training';
 import { registerAcademyRoutes } from './modules/academy';
 import { registerGovflowRoutes } from './modules/govflow/routes';
 import { registerSupplyRoutes } from './modules/govflow/supply';
+import { registerAdvanceRoutes } from './modules/govflow';
 import { registerPettyRoutes } from './modules/govflow/petty';
 import { registerContractRoutes as registerGfContractRoutes } from './modules/govflow/contracts';
 import { registerPaymentRoutes as registerGfPaymentRoutes } from './modules/govflow/payments';
@@ -530,6 +531,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerGovflowRoutes(app, deps);
   registerSupplyRoutes(app, deps);
   registerPettyRoutes(app, deps);
+  registerAdvanceRoutes(app, deps);
   registerGfContractRoutes(app, deps);
   registerGfPaymentRoutes(app, deps);
   registerGfExpenseRoutes(app, deps);

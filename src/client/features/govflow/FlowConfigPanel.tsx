@@ -43,7 +43,7 @@ export function FlowConfigPanel({ meta }: { meta: GfMeta }) {
           ))}
         </ul>
       </Card>
-      <FlowPreview meta={meta} flows={q.data.flows} />
+      <FlowPreview meta={meta} flows={q.data.flows} rules={q.data.rules} />
       {editing && <FlowEditor flow={editing} onClose={() => setEditing(null)} />}
     </div>
   );
@@ -125,7 +125,7 @@ function RulesCard({ data }: { data: GfConfigOverview }) {
         <Field label="审批通过后几天内验收" hint={`预置 ${d.pettyAcceptDays} 天`} htmlFor="gf-rule-days">
           <Input id="gf-rule-days" inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value)} />
         </Field>
-        <Field label="微信特批补登期限（从确认日起几个工作日）" hint={`预置 ${d.specialBackfillWorkdays} 个工作日；期限过了才来登记的不收`} htmlFor="gf-rule-backfill">
+        <Field label="非付款微信特批补登期限（从确认日起几个工作日）" hint={`预置 ${d.specialBackfillWorkdays} 个工作日，逾期登记不收。紧急付款按每次实付后 5 个工作日补证`} htmlFor="gf-rule-backfill">
           <Input id="gf-rule-backfill" inputMode="numeric" value={backfill} onChange={(e) => setBackfill(e.target.value)} data-testid="gf-rule-specialBackfillWorkdays" />
         </Field>
         <Field label="修改原因（选填）" htmlFor="gf-rule-reason">
@@ -162,15 +162,15 @@ function FlowRow({ flow, onEdit }: { flow: GfFlowConfigView; onEdit: () => void 
       {a ? <Badge tone="yuzu">自定义 第 {a.version} 版</Badge> : <Badge>内置</Badge>}
       <span className="min-w-0 flex-1 text-ink-2">
         {a?.nodeLabels ? a.nodeLabels.join(' → ') : flow.builtinNote}
-        <span className="ml-1.5 text-[12.5px] text-ink-3">知会：{ccText(a?.ccRoles ?? null)}</span>
+        <span className="ml-1.5 text-[12.5px] text-ink-3">知会：{flow.docType === 'advance' ? '按实际经办环节通知' : ccText(a?.ccRoles ?? null)}</span>
         {flow.lastChange && (
           <span className="ml-1.5 text-[12px] text-ink-3">
             · {flow.lastChange.cleared ? '清除' : '保存'}于 {formatDateTime(flow.lastChange.at)}（{flow.lastChange.byName}）
           </span>
         )}
       </span>
-      <Button size="sm" variant="ghost" onClick={onEdit} data-testid={`gf-flow-edit-${flow.docType}`}>
-        {a ? '修改' : '自定义'}
+      <Button size="sm" variant="ghost" disabled={flow.docType === 'advance'} onClick={onEdit} data-testid={`gf-flow-edit-${flow.docType}`}>
+        {flow.docType === 'advance' ? '固定流程' : a ? '修改' : '自定义'}
       </Button>
       {a && (
         <Button size="sm" variant="ghost" loading={clear.isPending} onClick={() => clear.mutate()} data-testid={`gf-flow-clear-${flow.docType}`}>
@@ -209,7 +209,7 @@ function FlowEditor({ flow, onClose }: { flow: GfFlowConfigView; onClose: () => 
   const saved = useSaved();
   const a = flow.active;
   const [chain, setChain] = useState(!!a?.nodes || !a);
-  const [rows, setRows] = useState<Row[]>(() => (a?.nodes ? a.nodes.map(toRow) : [{ kind: flow.allowsDeptHead ? 'dept_head' : 'role', roles: ['finance_reviewer'], stage: 'final', label: '' }]));
+  const [rows, setRows] = useState<Row[]>(() => (a?.nodes ? a.nodes.map(toRow) : [{ kind: flow.allowsDeptHead ? 'dept_head' : 'role', roles: ['finance_reviewer'], stage: 'review', label: '' }]));
   const [cc, setCc] = useState(!!a?.ccRoles);
   const [ccRoles, setCcRoles] = useState<GfRole[]>(a?.ccRoles ?? []);
   const [note, setNote] = useState('');
@@ -234,7 +234,7 @@ function FlowEditor({ flow, onClose }: { flow: GfFlowConfigView; onClose: () => 
   return (
     <Dialog open onClose={onClose} title={`「${flow.label}」的审批流程`} width="max-w-2xl">
       <div className="space-y-3" data-testid="gf-flow-editor">
-        <p className="text-[12.5px] text-ink-3">内置：{flow.builtinNote}</p>
+        <p className="text-[12.5px] text-ink-3">内置流程　{flow.builtinNote}。必审岗位和条件加签由系统保留，三岗特批按固定顺序办理。</p>
         <label className="flex items-center gap-2 text-[14px] font-semibold text-ink">
           <input type="checkbox" checked={chain} onChange={(e) => setChain(e.target.checked)} data-testid="gf-flow-chain-toggle" />
           自己设审批链（不勾就用内置的）

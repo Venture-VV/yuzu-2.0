@@ -1,7 +1,7 @@
 // 业财法 P03（docs/APPROVAL_V4.md 第 7 节）：零星采购与备用金额度。
 //   /oa/gov?box=petty      发起零星采购（先预检：分级、同日同供应商合并、额度、采购部门日累计）、本部门额度、
 //                          内控公示（各部门已用 / 冻结 / 剩余 / 逾期 / 疑似拆单）、月度额度核定（内控）
-// 验收（部门里另一名员工）、补发票在事项详情里（PettyActions）。
+// 负责人自购按指派验收、补票与查收货单均在事项详情里（PettyActions）。
 
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
@@ -19,6 +19,9 @@ import {
   type PettyPreview,
   type PettyQuotaView,
 } from '@shared/govflow-petty';
+import { ImagePicker } from '../../components/Images';
+import { useCan } from '../../lib/session';
+import type { ImageRef } from '@shared/requests';
 import { formatAmount } from '@shared/money';
 import { api, errorMessage } from '../../lib/api';
 import { storeToday } from '../../lib/storeTime';
@@ -28,13 +31,22 @@ import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { DataTable } from '../../components/DataTable';
 import { Badge, Button, Card, Field, Input, Select, Textarea } from '../../components/ui';
+import { useQuotaWeeks } from './PettyWeeks';
+import { usePettyWrite } from './PettyWrites';
+export { PettyActions } from './PettyStock';
 import { yuanToCents } from './money';
 
 export function PettyPanel({ meta }: { meta: GfMeta }) {
   const [creating, setCreating] = useState(false);
   const [adjust, setAdjust] = useState(false);
-  const oversight = meta.canManageRoles || meta.myRoles.some((r) => ['internal_control', 'finance_chief', 'cfo', 'chairman', 'finance_reviewer'].includes(r));
-  const board = useQuery({ queryKey: ['gf', 'petty-board'], queryFn: () => api.get<PettyQuotaView[]>('/api/gf/petty/board'), enabled: oversight });
+  const weekly = useQuotaWeeks();
+  const oversight = meta.canManageRoles || weekly.departments.some((d) => d.oversee);
+  const propose = weekly.departments.filter((d) => d.propose);
+  const board = useQuery({
+    queryKey: ['gf', 'petty-board', weekly.staffId, weekly.storeId, weekly.departments.filter((d) => d.oversee).map((d) => d.id)],
+    queryFn: () => api.get<PettyQuotaView[]>('/api/gf/petty/board'),
+    enabled: oversight,
+  });
   const settings = useQuery({ queryKey: ['gf', 'settings'], queryFn: () => api.get<{ purchaseDeptId: number | null; rules: GfRules }>('/api/gf/settings') });
   const rules = settings.data?.rules ?? DEFAULT_GF_RULES;
   return (
@@ -43,12 +55,13 @@ export function PettyPanel({ meta }: { meta: GfMeta }) {
         <Button size="sm" onClick={() => setCreating(true)} data-testid="gf-petty-new">
           发起零星采购
         </Button>
-        {meta.myRoles.includes('internal_control') && (
+        {propose.length > 0 && (
           <Button size="sm" variant="secondary" onClick={() => setAdjust(true)}>
             月度额度核定建议
           </Button>
         )}
       </div>
+      {meta.myRoles.includes('supply_chain_head') && <AliasForm />}
       <Card className="p-4 text-[13px] text-ink-2">
         单笔 {rulesYuan(rules.pettyBasicCents)}且 {rules.pettyBasicQty} 件以内基础审核（同日同供应商合并算），超出要写比价说明；部门备用金默认日 {rulesYuan(rules.deptDailyCents)}、月{' '}
         {rulesYuan(rules.deptMonthlyCents)}（核定过的按核定），紧急或超额由部门负责人、财总、CFO 依次审批；合同、工程、服务外包、预付款、固定资产不走零星采购。
@@ -56,9 +69,9 @@ export function PettyPanel({ meta }: { meta: GfMeta }) {
       {oversight && (
         <DataTable<PettyQuotaView>
           testId="gf-petty-board"
-          rows={board.data}
+          rows={board.isError ? undefined : board.data}
           loading={board.isPending}
-          failed={board.isError && !board.data}
+          failed={board.isError}
           onRetry={() => board.refetch()}
           rowKey={(q) => q.departmentId}
           columns={[
@@ -99,9 +112,45 @@ export function PettyPanel({ meta }: { meta: GfMeta }) {
           ]}
         />
       )}
+      {weekly.panel}
       {creating && <PettyDialog meta={meta} rules={rules} onClose={() => setCreating(false)} />}
-      {adjust && <AdjustDialog meta={meta} onClose={() => setAdjust(false)} />}
+      {adjust && <AdjustDialog departments={propose} onClose={() => setAdjust(false)} />}
     </div>
+  );
+}
+
+function AliasForm() {
+  const [supplierCode, setCode] = useState('');
+  const [alias, setAlias] = useState('');
+  const toast = useToast();
+  const m = useMutation({
+    mutationFn: () => api.post('/api/gf/petty/aliases', { supplierCode, alias }),
+    onSuccess: () => {
+      toast({ title: '别名已关联到当前经营主体', tone: 'success' });
+      setAlias('');
+    },
+  });
+  return (
+    <details className="rounded-md bg-paper-2 p-3 text-[13px]">
+      <summary className="cursor-pointer">核对供应商别名</summary>
+      <p className="my-2 text-ink-2">使用已核实的 ERP 供应商编码。同一主体的所有门店将按该档案累计，已关联的名称不能覆盖。</p>
+      <div className="flex flex-wrap items-end gap-2">
+        <Field label="供应商编码" htmlFor="gf-alias-code">
+          <Input id="gf-alias-code" value={supplierCode} onChange={(e) => setCode(e.target.value)} />
+        </Field>
+        <Field label="供应商别名" htmlFor="gf-alias-value">
+          <Input id="gf-alias-value" value={alias} onChange={(e) => setAlias(e.target.value)} />
+        </Field>
+        <Button disabled={!supplierCode.trim() || alias.trim().length < 2} loading={m.isPending} onClick={() => m.mutate()}>
+          确认关联
+        </Button>
+      </div>
+      {m.isError && (
+        <p role="alert" className="mt-2 text-clay">
+          {errorMessage(m.error)}
+        </p>
+      )}
+    </details>
   );
 }
 
@@ -110,6 +159,10 @@ function PettyDialog({ meta, rules, onClose }: { meta: GfMeta; rules: GfRules; o
   const navigate = useNavigate();
   const toast = useToast();
   const [clientKey] = useState(uuid);
+  const canTransfer = useCan()('request.create');
+  const [images, setImages] = useState<ImageRef[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [link, setLink] = useState('');
   const [f, setF] = useState({
     departmentId: '' as number | '',
     supplierName: '',
@@ -159,6 +212,13 @@ function PettyDialog({ meta, rules, onClose }: { meta: GfMeta; rules: GfRules; o
       clearTimeout(timer);
     };
   }, [request, ready, attempt]);
+  const transfer = useMutation({
+    mutationFn: () => api.post<{ draftKey: string }>('/api/gf/petty/formal', { clientKey, ...body, imageIds: images.map((i) => i.id), link }),
+    onSuccess: ({ draftKey }) => {
+      qc.invalidateQueries({ queryKey: ['gf'] });
+      navigate(`/erp/requests/new?draft=${draftKey}`);
+    },
+  });
   function refresh() {
     setCheck(undefined);
     setAttempt((n) => n + 1);
@@ -186,7 +246,12 @@ function PettyDialog({ meta, rules, onClose }: { meta: GfMeta; rules: GfRules; o
           <Button variant="ghost" onClick={onClose}>
             取消
           </Button>
-          <Button loading={m.isPending} disabled={!ready || !preview || !!preview.blockedReason} onClick={() => m.mutate()} data-testid="gf-petty-submit">
+          {formal && canTransfer && (
+            <Button loading={transfer.isPending} disabled={!ready || m.isPending || uploading} data-testid="gf-petty-formal" onClick={() => transfer.mutate()}>
+              带资料转正式采购
+            </Button>
+          )}
+          <Button loading={m.isPending} disabled={transfer.isPending || !ready || !preview || !!preview.blockedReason} onClick={() => m.mutate()} data-testid="gf-petty-submit">
             提交
           </Button>
         </>
@@ -259,16 +324,30 @@ function PettyDialog({ meta, rules, onClose }: { meta: GfMeta; rules: GfRules; o
       {preview && (
         <div className={cn('mt-3 space-y-1 rounded-md px-3 py-2 text-[13px]', preview.blockedReason ? 'bg-clay-soft text-clay' : 'bg-paper-2 text-ink-2')} data-testid="gf-petty-preview">
           <p>
-            {formal ? '请转正式采购' : preview.tier === 'basic' ? '基础审核' : '加强审核'} · 同主体今日同供应商合计 ¥{formatAmount(preview.combinedCents)}、{preview.combinedQty} 件
+            {formal ? '请转正式采购' : preview.tier === 'basic' ? '基础审核' : '加强审核'}
+            {preview.pricesHidden ? ' · 已合并商城申请核算' : ` · 同主体今日同供应商合计 ¥${formatAmount(preview.combinedCents)}、${preview.combinedQty} 件`}
             {preview.splitSuspect && ' · 疑似拆单'}
           </p>
-          <p>
-            部门今天已占 ¥{formatAmount(preview.quota.dayTaken)} / ¥{formatAmount(preview.quota.dailyLimit)}，本月 ¥{formatAmount(preview.quota.monthTaken)} / ¥
-            {formatAmount(preview.quota.monthlyLimit)}
-            {preview.quota.warn && `（达到 ${preview.quota.warn}%）`}
-          </p>
+          {!preview.pricesHidden && (
+            <p>
+              部门今天已占 ¥{formatAmount(preview.quota.dayTaken)} / ¥{formatAmount(preview.quota.dailyLimit)}，本月 ¥{formatAmount(preview.quota.monthTaken)} / ¥
+              {formatAmount(preview.quota.monthlyLimit)}
+              {preview.quota.warn && `（达到 ${preview.quota.warn}%）`}
+            </p>
+          )}
           {!formal && preview.needSpecial && <p className="font-semibold">部门负责人 → 财总 → CFO，三人依次签齐后才能执行。</p>}
-          {!formal && preview.quota.needSpecial && <p>预计专项缺口 ¥{formatAmount(preview.quota.overCents)}。整单待批，暂不冻结。签齐时按最新余额重算。</p>}
+          {!formal && preview.quota.needSpecial && <p>{!preview.pricesHidden && `预计专项缺口 ¥${formatAmount(preview.quota.overCents)}。`}整单待批，暂不冻结。签齐时按最新余额重算。</p>}
+          {formal && canTransfer && (
+            <div className="space-y-2">
+              <p>将保存在你的采购需求草稿箱，不会直接下单或扣减额度。新产品可以现在补图和链接，也可在草稿中补齐。</p>
+              <Field label="参考链接" htmlFor="petty-reference">
+                <Input id="petty-reference" value={link} onChange={(e) => setLink(e.target.value)} />
+              </Field>
+              <ImagePicker value={images} onChange={setImages} disabled={transfer.isPending} testId="petty-images" onBusyChange={setUploading} />
+              {transfer.isError && <p role="alert">{errorMessage(transfer.error)}</p>}
+            </div>
+          )}
+          {formal && !canTransfer && <p>当前账号没有正式采购申请权限，请联系本部门有权经办人。</p>}
           {preview.blockedReason && <p className="font-semibold">{preview.blockedReason}</p>}
         </div>
       )}
@@ -276,39 +355,39 @@ function PettyDialog({ meta, rules, onClose }: { meta: GfMeta; rules: GfRules; o
   );
 }
 
-function AdjustDialog({ meta, onClose }: { meta: GfMeta; onClose: () => void }) {
-  const navigate = useNavigate();
-  const toast = useToast();
-  const [clientKey] = useState(uuid);
+function AdjustDialog({ departments, onClose }: { departments: { id: number; name: string }[]; onClose: () => void }) {
+  const write = usePettyWrite();
   // 门店的下个月（门店系统的钟、门店时区）
   const [y, mo] = storeToday().split('-').map(Number) as [number, number];
   const nextMonth = mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}`;
   const [f, setF] = useState({ departmentId: '' as number | '', month: nextMonth, daily: '10000', monthly: '50000', reason: '' });
-  const m = useMutation({
-    mutationFn: () =>
-      api.post<{ docId: number }>('/api/gf/quota-adjust', {
-        clientKey,
-        departmentId: f.departmentId,
-        month: f.month,
-        dailyCents: yuanToCents(f.daily),
-        monthlyCents: yuanToCents(f.monthly),
-        reason: f.reason,
-      }),
-    onSuccess: (r) => navigate(`/oa/gov/${r.docId}`),
-    onError: (e) => toast({ tone: 'error', title: '没有提交', body: errorMessage(e) }),
-  });
+  const dailyCents = yuanToCents(f.daily);
+  const monthlyCents = yuanToCents(f.monthly);
+  const blocked = !f.departmentId
+    ? '请选择部门'
+    : f.month < nextMonth
+      ? '只能选择下月及以后的月份'
+      : !dailyCents || !monthlyCents || monthlyCents < dailyCents
+        ? '请核对金额，月额度不能小于日额度'
+        : f.reason.trim().length < 2
+          ? '请填写核定依据'
+          : '';
   return (
     <Dialog
       open
       onClose={onClose}
       title="月度额度核定建议"
-      description="财总＋CFO 共同审批后从次月起生效，不自动升降"
+      description="财总与 CFO 须在生效月前签齐。核准后按所选月份生效。"
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
             取消
           </Button>
-          <Button loading={m.isPending} disabled={!f.departmentId || f.reason.trim().length < 2} onClick={() => m.mutate()}>
+          <Button
+            loading={write.busy}
+            disabled={!!blocked || write.blocked}
+            onClick={() => write.send('adjust', { departmentId: f.departmentId, month: f.month, dailyCents, monthlyCents, reason: f.reason })}
+          >
             提交
           </Button>
         </>
@@ -318,7 +397,7 @@ function AdjustDialog({ meta, onClose }: { meta: GfMeta; onClose: () => void }) 
         <Field label="部门">
           <Select value={f.departmentId} onChange={(e) => setF({ ...f, departmentId: e.target.value ? Number(e.target.value) : '' })}>
             <option value="">请选择</option>
-            {meta.departments.map((d) => (
+            {departments.map((d) => (
               <option key={d.id} value={d.id}>
                 {d.name}
               </option>
@@ -326,7 +405,7 @@ function AdjustDialog({ meta, onClose }: { meta: GfMeta; onClose: () => void }) 
           </Select>
         </Field>
         <Field label="生效月份">
-          <Input value={f.month} onChange={(e) => setF({ ...f, month: e.target.value })} />
+          <Input type="month" min={nextMonth} value={f.month} onChange={(e) => setF({ ...f, month: e.target.value })} />
         </Field>
         <Field label="日额度（元）">
           <Input inputMode="decimal" value={f.daily} onChange={(e) => setF({ ...f, daily: e.target.value })} />
@@ -338,6 +417,8 @@ function AdjustDialog({ meta, onClose }: { meta: GfMeta; onClose: () => void }) 
           <Textarea rows={2} value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} />
         </Field>
       </div>
+      {blocked && <p className="text-[13px] text-ink-2">{blocked}</p>}
+      {write.feedback}
     </Dialog>
   );
 }
@@ -385,55 +466,6 @@ export function PettyEvidence({ doc }: { doc: GfDocDetail }) {
           </p>
         ) : null,
       )}
-    </Card>
-  );
-}
-
-/** 事项详情里：零星采购的验收（部门里另一名员工、办部门小仓入库）与补发票 */
-export function PettyActions({ doc, onDone }: { doc: GfDocDetail; onDone: () => void }) {
-  const toast = useToast();
-  const [actual, setActual] = useState(doc.amountCents ? (doc.amountCents / 100).toFixed(2) : '');
-  const [invoice, setInvoice] = useState('');
-  const [clientKey] = useState(uuid);
-  const acceptance = doc.payload.acceptance as { actualCents: number; invoiceNo: string } | undefined;
-  const accept = useMutation({
-    mutationFn: () => api.post(`/api/gf/petty/${doc.id}/accept`, { clientKey, actualCents: yuanToCents(actual), invoiceNo: invoice, stockIn: true }),
-    onSuccess: onDone,
-    onError: (e) => toast({ tone: 'error', title: '没有验收', body: errorMessage(e) }),
-  });
-  const fill = useMutation({
-    mutationFn: () => api.post(`/api/gf/petty/${doc.id}/invoice`, { invoiceNo: invoice }),
-    onSuccess: onDone,
-    onError: (e) => toast({ tone: 'error', title: '没有补上', body: errorMessage(e) }),
-  });
-  if (acceptance) {
-    return (
-      <Card className="space-y-2 p-4 text-[14px]">
-        <p className="text-ink-2">
-          已验收：实际 <Money cents={acceptance.actualCents} className="text-[14px]" />，{acceptance.invoiceNo ? `发票 ${acceptance.invoiceNo}` : '发票待后补'}，已办部门小仓入库
-        </p>
-        {!acceptance.invoiceNo && (
-          <div className="flex gap-2">
-            <Input placeholder="发票号" value={invoice} onChange={(e) => setInvoice(e.target.value)} />
-            <Button size="sm" disabled={invoice.trim().length < 4} loading={fill.isPending} onClick={() => fill.mutate()}>
-              补发票
-            </Button>
-          </div>
-        )}
-      </Card>
-    );
-  }
-  if (doc.status !== 'to_execute' && doc.status !== 'executing') return null;
-  return (
-    <Card className="space-y-2 p-4" data-testid="gf-petty-accept">
-      <h2 className="text-[15px] font-bold text-ink">验收（实际使用人或部门里另一名员工）</h2>
-      <div className="grid gap-2 sm:grid-cols-3">
-        <Input inputMode="decimal" value={actual} onChange={(e) => setActual(e.target.value)} placeholder="实际金额（元）" />
-        <Input value={invoice} onChange={(e) => setInvoice(e.target.value)} placeholder="发票号（没有的后补）" />
-        <Button loading={accept.isPending} disabled={yuanToCents(actual) === null} onClick={() => accept.mutate()}>
-          验收并入部门小仓
-        </Button>
-      </div>
     </Card>
   );
 }

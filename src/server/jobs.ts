@@ -5,6 +5,7 @@
 import { purgeExpiredSessions } from './auth/session';
 import { every } from './lib/throttle';
 import { runHotTableArchive } from './modules/archive';
+import { runContractReminders, remindPayouts, sendPettyWeekly } from './modules/govflow/index';
 import { sendCcDigest } from './modules/govflow/engine';
 import type { AppConfig } from './config';
 import type { Sql } from './db';
@@ -203,10 +204,18 @@ export async function runMinuteJobs(deps: { sql: Sql; config: AppConfig }, log: 
     const n = await runApprovalTimeoutReminders(sql, now);
     if (n > 0) log.info(`审批超时提醒：${n} 步`);
   });
+  await step('微信实付补证', '微信补证提醒失败，下一分钟继续', async () => remindPayouts(sql, config.timezone, now));
+  await step('后补合同催办', '后补合同催办失败，下一分钟按任务重试', async () => {
+    await runContractReminders(sql, config.timezone, now);
+  });
   // 业财法知会日报（P01，docs/APPROVAL_V4.md）：每天 18 点以后把普通知会按人汇总成一条站内信（发过的不再发）
   await step('业财法知会日报', '业财法知会日报没发完，下一分钟接着发', async () => {
     const n = await sendCcDigest(sql, config.timezone, now);
     if (n > 0) log.info(`业财法知会日报：${n} 条知会`);
+  });
+  await step('备用金额度周公示', '周公示未发完，下一分钟继续', async () => {
+    const n = await sendPettyWeekly(sql, config.timezone, now);
+    if (n > 0) log.info(`备用金额度周公示：${n} 个部门`);
   });
   // 技师休假到期自动上牌（8.2.2）：休完了的已批准休假单，休完后的第一个营业日给技师上牌、排到队尾（那天有人动过的不动）
   await step('技师休假到期上牌', '技师休假到期上牌失败，下一分钟重试', async () => {

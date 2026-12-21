@@ -110,6 +110,8 @@ const REF_OBJECT: Partial<Record<ErpOpType, string>> = {
 /** 返回里这个字段就是 refId（数字） */
 const REF_NUMBER: Partial<Record<ErpOpType, string>> = {
   // 成本卡（迁移 883）：删除成本卡、删除原料返回那一个的编号，转交返回那一条转交记录的编号
+  gf_advance: 'id',
+  gf_create: 'docId',
   cost_card_void: 'id',
   cost_item_delete: 'id',
   cost_card_send: 'id',

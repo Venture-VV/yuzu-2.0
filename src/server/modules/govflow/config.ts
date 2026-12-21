@@ -9,7 +9,23 @@
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { GF_CC_ROLES, GF_DOC_TYPES, GF_DOC_TYPE_LABELS, GF_FLAGS, GF_ROLE_LABELS, GF_ROLES, nodeLabel, planFlow, seatsFor, seatsOf, type GfDocType, type GfNode, type GfRole } from '@shared/govflow';
+import {
+  GF_CC_ROLES,
+  GF_DOC_TYPES,
+  GF_DOC_TYPE_LABELS,
+  GF_FLAGS,
+  GF_ROLE_LABELS,
+  GF_ROLES,
+  nodeLabel,
+  mayConfirm,
+  seatPool,
+  proxyFor,
+  seatsFor,
+  seatsOf,
+  type GfDocType,
+  type GfNode,
+  type GfRole,
+} from '@shared/govflow';
 import {
   GF_BUILTIN_FLOW_NOTES,
   GF_PREVIEW_PAYLOAD_HINTS,
@@ -26,11 +42,12 @@ import { guard } from '../../auth/guard';
 import { writeAudit } from '../../lib/audit';
 import type { Actor, Deps } from '../../lib/context';
 import { todayIn } from '../../lib/dates';
-import { unprocessable } from '../../lib/errors';
+import { AppError, unprocessable } from '../../lib/errors';
 import { parse } from '../../lib/validate';
-import { activeFlowConfig, approverProblems, ccRolesFor, deptHeadOf, loadMembers, seatLabel, type DocRow } from './engine';
+import { activeFlowConfig, maxDistinctSeats, reserveControl, approverProblems, ccRolesFor, deptHeadOf, loadMembers, seatLabel, type DocRow } from './engine';
 import { assess } from './petty';
 import { RulesInput, loadGfRules, loadGfRulesMeta } from './rules';
+import { preparePlan, policyFor } from './policy';
 import { resolveTemplate } from './types';
 
 const iso = (d: Date | string) => new Date(d).toISOString();
@@ -40,10 +57,10 @@ const Stage = z.enum(['review', 'final', 'special']);
 const NodeInput = z.discriminatedUnion(
   'kind',
   [
-    z.object({ kind: z.literal('dept_head'), stage: Stage.default('review') }),
-    z.object({ kind: z.literal('performer'), stage: Stage.default('review') }),
-    z.object({ kind: z.literal('role'), role: z.enum(GF_ROLES, '角色不对'), stage: Stage.default('final') }),
-    z.object({
+    z.strictObject({ kind: z.literal('dept_head'), stage: Stage.default('review') }),
+    z.strictObject({ kind: z.literal('performer'), stage: Stage.default('review') }),
+    z.strictObject({ kind: z.literal('role'), role: z.enum(GF_ROLES, '角色不对'), stage: Stage.default('final') }),
+    z.strictObject({
       kind: z.literal('all'),
       roles: z.array(z.enum(GF_ROLES, '角色不对')).min(1).max(6),
       label: z.string().trim().max(30, '这一级的名称最多 30 个字').optional(),
@@ -114,8 +131,21 @@ async function overview(db: Db): Promise<GfConfigOverview> {
 
 /** 追加一版（保存或清除）；同一类事项串行 */
 async function appendVersion(deps: Deps, actor: Actor, docType: GfDocType, row: { enabled: boolean; nodes: GfNode[] | null; ccRoles: GfRole[] | null; note: string }, ip?: string) {
+  if (docType === 'advance') throw unprocessable('GF_FIXED_FLOW', '备用金与借款使用固定审批链');
   await deps.sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`gf_flow_config:${docType}`}, 0))`;
+    if (row.nodes) {
+      const day = todayIn(deps.config.timezone);
+      const active = await tx<{ role: GfRole; staffId: number }[]>`SELECT m.role,m.staff_id FROM gf_role_members m JOIN staff s ON s.id=m.staff_id
+        WHERE m.revoked_at IS NULL AND s.active AND (m.position IS NULL OR s.position=m.position)
+        AND (m.valid_from IS NULL OR m.valid_from<=${day}::date) AND (m.valid_until IS NULL OR m.valid_until>=${day}::date)
+        ORDER BY m.id FOR SHARE OF m,s`;
+      for (const n of row.nodes) {
+        const seats = seatsOf(n).filter((r) => r !== 'dept_head');
+        const pools = seats.map((role) => active.filter((g) => g.role === role).map((g) => g.staffId));
+        if (maxDistinctSeats(pools) < seats.length) throw unprocessable('GF_FLOW_INVALID', `「${nodeLabel(n)}」缺独立的有效授权人，无法发布`);
+      }
+    }
     const before = await activeFlowConfig(tx, docType);
     if (!row.enabled && !before) throw unprocessable('GF_FLOW_BUILTIN', '这类事项现在用的就是内置流程，不用清除');
     const [v] = await tx<{ next: number }[]>`SELECT coalesce(max(version), 0) + 1 AS next FROM gf_flow_configs WHERE doc_type = ${docType}`;
@@ -142,8 +172,7 @@ async function appendVersion(deps: Deps, actor: Actor, docType: GfDocType, row: 
 }
 
 /** 试算：和提交时一样排链（模板 → planFlow → 每一级有没有人能审），但不写库、问题只提示 */
-async function preview(deps: Deps, actor: Actor, raw: unknown): Promise<GfPreviewResult> {
-  const db = deps.sql;
+async function preview(deps: Deps, db: Db, actor: Actor, raw: unknown): Promise<GfPreviewResult> {
   const input = parse(PreviewInput, raw);
   const submittedBy = input.submittedBy ?? actor.id;
   const payload: Record<string, unknown> = { ...input.payload };
@@ -163,6 +192,7 @@ async function preview(deps: Deps, actor: Actor, raw: unknown): Promise<GfPrevie
         todayIn(deps.config.timezone),
         { skipOverdue: true },
       );
+      if (entityId !== null && entityId !== a.entityId) warnings.push('零采按当前门店实际主体审批，请切换门店后重试');
       entityId = a.entityId;
       payload.tier = a.preview.tier;
       payload.needSpecial = a.needSpecial;
@@ -197,24 +227,34 @@ async function preview(deps: Deps, actor: Actor, raw: unknown): Promise<GfPrevie
   let resolved: Awaited<ReturnType<typeof resolveTemplate>>;
   try {
     resolved = await resolveTemplate(db, doc);
-  } catch {
+  } catch (err) {
+    if (err instanceof AppError) return { ...empty, source: 'builtin', version: null, warnings: [...warnings, err.message] };
     const hint = GF_PREVIEW_PAYLOAD_HINTS[input.docType];
     return { ...empty, source: 'builtin', version: null, warnings: [...warnings, `这类事项的内置流程要看单据内容，排不出来${hint ? `：请在单据字段里填 ${hint}` : ''}`] };
   }
   const template = resolved.nodes;
+  if (!template?.length) return { ...empty, source: 'builtin', version: null, warnings: [...warnings, '请先补齐试算字段，不允许空审批链'] };
   const members = await loadMembers(db, entityId, input.departmentId);
   const deptHeadId = await deptHeadOf(db, input.departmentId);
-  if (template.some((n) => n.kind === 'dept_head') && deptHeadId === null) warnings.push('费用承担部门还没有设负责人（或没选部门、负责人已停用）：提交时会被拦');
-  if (template.some((n) => n.kind === 'performer') && input.performerId === null) warnings.push('这条流程有「内部履约执行人」一级，单据上要先选人：提交时会被拦');
-  const plan = planFlow(template, { members, deptHeadId, performerId: input.performerId, submittedBy, subjectStaffId: input.subjectStaffId, flags: input.flags });
-  const ctx = { members, deptHeadId, performerId: input.performerId, submittedBy, subjectStaffId: input.subjectStaffId };
+  if (template.some((n) => n.kind === 'performer') && (!input.performerId || !members.performer?.includes(input.performerId))) warnings.push('履约执行人缺失或不在授权范围内，提交时会被拦');
+  const day = todayIn(deps.config.timezone);
+  const {
+    plan,
+    ctx,
+    flags,
+    warnings: issues,
+  } = await preparePlan(db, doc, template, { members, deptHeadId, performerId: input.performerId, submittedBy, subjectStaffId: input.subjectStaffId, initiatorId: submittedBy }, day);
+  warnings.push(...issues);
+  reserveControl(plan.nodes, ctx);
   for (const p of approverProblems(plan.nodes, ctx)) warnings.push(`提交时会被拦：${p.message}`);
   const ccRoles = (await ccRolesFor(db, doc)) ?? GF_CC_ROLES;
-  const ids = [...new Set([...Object.values(members).flat(), ...(deptHeadId ? [deptHeadId] : []), ...(input.performerId ? [input.performerId] : [])])];
+  const { policy } = await policyFor(db, doc, plan.nodes, flags, resolved.config?.version ?? null, day, ccRoles);
+  const ids = [...new Set([...Object.values(ctx.members).flat(), ...(ctx.homeHeadId ? [ctx.homeHeadId] : []), ...(deptHeadId ? [deptHeadId] : []), ...(input.performerId ? [input.performerId] : [])])];
   const names = new Map(ids.length ? (await db<{ id: number; name: string }[]>`SELECT id, display_name AS name FROM staff WHERE id IN ${db(ids)}`).map((s) => [Number(s.id), s.name]) : []);
   const nameOf = (id: number) => names.get(id) ?? `#${id}`;
   return {
     docType: input.docType,
+    policy,
     source: resolved.config?.nodes ? 'override' : 'builtin',
     version: resolved.config?.nodes ? resolved.config.version : null,
     nodes: plan.nodes.map((node, i) => ({
@@ -222,9 +262,19 @@ async function preview(deps: Deps, actor: Actor, raw: unknown): Promise<GfPrevie
       label: nodeLabel(node),
       stage: node.stage ?? 'review',
       seats: seatsOf(node).map((seat) => {
-        const pool = seat === 'dept_head' ? (deptHeadId ? [deptHeadId] : []) : seat === 'performer' ? (input.performerId ? [input.performerId] : []) : (members[seat] ?? []);
-        const selfSkip = !node.serialSpecial && ((seat === 'dept_head' && deptHeadId === submittedBy) || (seat === 'performer' && input.performerId === submittedBy));
-        return { seat, label: seatLabel(seat), names: pool.filter((id) => seatsFor(node, id, ctx).includes(seat as never)).map(nameOf), selfSkip };
+        const pool = seatPool(node, seat, ctx);
+        const selfSkip = mayConfirm(node, seat, ctx);
+        return {
+          seat,
+          label: seatLabel(seat),
+          names: pool
+            .filter((id) => seatsFor(node, id, ctx).includes(seat))
+            .map((id) => {
+              const proxy = proxyFor(ctx, seat, id);
+              return proxy ? `${nameOf(id)}（代理 ${nameOf(proxy.principalId)}，至 ${proxy.validUntil}）` : nameOf(id);
+            }),
+          selfSkip,
+        };
       }),
     })),
     notes: resolved.config?.nodes ? [`按「流程与阈值」里设置的流程（第 ${resolved.config.version} 版）`, ...plan.notes] : plan.notes,
@@ -289,5 +339,5 @@ export function registerGfConfigRoutes(app: FastifyInstance, deps: Deps) {
     }));
   });
 
-  app.post('/api/gf/config/preview', { preHandler: manage }, async (req) => preview(deps, req.actor, req.body));
+  app.post('/api/gf/config/preview', { preHandler: manage }, async (req) => sql.begin('isolation level repeatable read', (tx) => preview(deps, tx, req.actor, req.body)));
 }

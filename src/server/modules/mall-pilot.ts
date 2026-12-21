@@ -5,6 +5,7 @@
 //     部门看得到方案说明、供应商、交期，看不到价格与截图（店主 2026-11-24：成交价不给商城）。转采购单时带上选定方案的供应商与单价
 // 路由在 shop.ts（/api/erp/shop/…），返回的整张单由 mall.ts 的 mallRequest 拼。
 
+import { checkPettyResubmit } from './govflow/index';
 import { z } from 'zod';
 import { can } from '@shared/permissions';
 import { REQUEST_PRIORITIES, type MallCustomSpec } from '@shared/requests';
@@ -265,6 +266,7 @@ export async function resubmitMallRequest(deps: Deps, requestId: number, raw: un
       input.lines.map((x) => x.id),
       lines,
     );
+    await checkPettyResubmit(tx, actor, requestId);
     const approvableOn = await approvableOnFor(tx, deps.config.timezone);
     // Q4：「仅补必补项」退回前主管已经确认过的不再确认（回到退回前的节点）；主管退回的（还没确认）照第一次提交重新算。
     // 「重新填写」内容整张都能改，照第一次提交重新算主管确认（要确认的重新等主管确认），不沿用改之前的确认（Codex 审查）

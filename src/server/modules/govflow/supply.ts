@@ -46,6 +46,7 @@ import { nextDocNo, setTxTimeouts } from '../../lib/tx';
 import { idParam, parse } from '../../lib/validate';
 import { NOT_EMPLOYEE_ROLES } from '../oa/org';
 import { insertDoc, loadDoc, registerHooks, rolesOf, submitFlow, type DocRow } from './engine';
+import { accountChanged } from './payment-controls';
 import { flagReconfirm } from './payments';
 import { templateFor } from './types';
 
@@ -539,7 +540,7 @@ registerHooks('supplier_change', {
     if (s.pendingChangeDocId !== null && s.pendingChangeDocId !== doc.id) throw conflict('GF_CHANGE_PENDING', '这个供应商已有在审的变更');
     await tx`UPDATE gf_suppliers SET pending_change_doc_id = ${doc.id}, updated_at = now() WHERE id = ${s.id}`;
   },
-  approved: async (tx, doc) => {
+  approved: async (tx, doc, actor) => {
     const c = doc.payload.changes as Partial<z.infer<typeof SupplierFields>>;
     const id = supplierIdOf(doc);
     if (c.creditCode !== undefined && (await dupOf(tx, c.creditCode, id))) throw conflict('GF_SUPPLIER_DUP', '统一社会信用代码已被别的供应商占用');
@@ -553,8 +554,12 @@ registerHooks('supplier_change', {
         version = version + 1, pending_change_doc_id = NULL, updated_at = now()
       WHERE id = ${id}`;
     await snapshot(tx, id, doc.id);
-    // 收款账户变了：这个供应商还没付完的付款申请要财务重新确认（P05）
-    if (c.bankAccount !== undefined || c.bankName !== undefined || c.accountName !== undefined) await flagReconfirm(tx, id);
+    // 15、21 同一事务撤销剩余授权，标记在途并通知 OA 与 ERP 财务。
+    const fields = Array.isArray(doc.payload.fields) ? doc.payload.fields : Object.keys(c);
+    if (fields.some((field) => ['bankAccount', 'bankName', 'accountName', 'name', 'creditCode'].includes(field))) {
+      await flagReconfirm(tx, id, actor.id);
+      await accountChanged(tx, id, doc);
+    }
   },
   ended: async (tx, doc) => {
     await tx`UPDATE gf_suppliers SET pending_change_doc_id = NULL, updated_at = now() WHERE id = ${supplierIdOf(doc)} AND pending_change_doc_id = ${doc.id}`;
@@ -710,6 +715,9 @@ export function registerSupplyRoutes(app: FastifyInstance, deps: Deps) {
           address = ${input.address}, bank_name = ${input.bankName}, bank_account = ${input.bankAccount}, account_name = ${input.accountName},
           qualifications = ${tx.json(input.qualifications as never)}, note = ${input.note}, updated_at = now()
         WHERE id = ${id}`;
+      // 待准入也可能已有紧急授权。改回旧资料不能自动恢复旧授权。
+      if (s.name !== input.name || s.creditCode !== input.creditCode || s.bankName !== input.bankName || s.accountName !== input.accountName || s.bankAccount !== input.bankAccount)
+        await flagReconfirm(tx, id, req.actor.id);
       await writeAudit(tx, { staffId: req.actor.id, action: 'gf_supply', targetType: 'gf_supplier', targetId: id, detail: { op: 'edit' }, ip: req.ip });
     });
     return supplier(req.actor, id);

@@ -164,6 +164,7 @@ export interface PettyQuotaView {
 }
 
 export interface PettyPreview {
+  pricesHidden?: boolean;
   needSpecial: boolean;
   tier: PettyTier;
   combinedCents: number;

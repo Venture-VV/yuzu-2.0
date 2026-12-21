@@ -311,9 +311,14 @@ describe('③ 部门备用金台账（E3）', () => {
 
     // 设置：只有能登记打款的人能改；版本号对不上的拒绝
     expect((await api(ctx.app, keeper, 'PUT', `/api/erp/petty/accounts/${deptB}`, { custodianId: costerId, limitCents: 300_000, version: 0 })).status).toBe(403);
-    const set = await api(ctx.app, coster, 'PUT', `/api/erp/petty/accounts/${deptB}`, { custodianId: costerId, limitCents: 300_000, note: '水吧零用', version: 0 });
+    // C19：原来 coster 自己开给自己的设置改为单独授权、本人回避，保留原有版本与金额断言。
+    const endpoint = `/api/erp/petty/accounts/${deptB}`;
+    expect((await api(ctx.app, coster, 'PUT', endpoint, { custodianId: buyerId, limitCents: 300_000, version: 0 })).status).toBe(403);
+    expect((await api(ctx.app, boss, 'POST', '/api/gf/roles', { role: 'finance_chief', staffId: costerId, scopeDepartmentId: deptB })).status).toBe(200);
+    expect((await api(ctx.app, coster, 'PUT', endpoint, { custodianId: costerId, limitCents: 300_000, version: 0 })).status).toBe(403);
+    const set = await api(ctx.app, coster, 'PUT', `/api/erp/petty/accounts/${deptB}`, { custodianId: buyerId, limitCents: 300_000, note: '水吧零用', version: 0 });
     expect(set.status).toBe(200);
-    expect(set.body).toMatchObject({ custodian: { id: costerId }, limitCents: 300_000, note: '水吧零用', version: 1 });
+    expect(set.body).toMatchObject({ custodian: { id: buyerId }, limitCents: 300_000, note: '水吧零用', version: 1 });
     expect((await api(ctx.app, coster, 'PUT', `/api/erp/petty/accounts/${deptB}`, { custodianId: null, limitCents: 300_000, version: 0 })).body.error.code).toBe('VERSION_CONFLICT');
     expect((await api(ctx.app, coster, 'PUT', `/api/erp/petty/accounts/${deptB}`, { custodianId: costerId, limitCents: 0, version: 1 })).status).toBe(400);
 
@@ -355,7 +360,7 @@ describe('③ 部门备用金台账（E3）', () => {
     // 看板：a1 未退回 200,000 − 50,000 − 50,000 = 100,000；旧的 30,000 − 40,000 = −10,000
     const board = (await api(ctx.app, keeper, 'GET', '/api/erp/petty/accounts')).body as { department: { id: number } }[];
     expect(board.find((r) => r.department.id === deptB)).toMatchObject({
-      custodian: { id: costerId },
+      custodian: { id: buyerId },
       limitCents: 300_000,
       balanceCents: 90_000,
       inHandCents: 100_000,

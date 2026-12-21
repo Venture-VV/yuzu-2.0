@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { test } from './steps';
 import { todayIn } from '../src/server/lib/dates';
+import { wechatAuthority } from './govflow-emergency-helpers';
 import { act, newDoc, okShot, setupPeople, yuan, type People } from './govflow-helpers';
 import { api, setup, type TestContext } from './helpers';
 
@@ -45,12 +46,19 @@ const special = (body: Record<string, unknown>, cookie = c('gf_clerk')) =>
     reason: '设备停机，供应商未入库',
     confirmerIds: [p.ids.gf_cfo, p.ids.gf_ceo],
     confirmedAt: new Date(Date.now() - 60_000).toISOString(),
-    payeeAccount: '6222777788880001',
+    // 非付款特批保留原补登规则。
     okScreenshot: okShot(randomUUID()),
     ...body,
   });
 const cashierPay = (id: number, account: string, amountCents: number) =>
-  api(ctx.app, c('gf_cash'), 'POST', `/api/gf/payments/${id}/pay`, { clientKey: randomUUID(), amountCents, bankRef: `YH-${randomUUID().slice(0, 8)}`, accountConfirm: account });
+  api(ctx.app, c('gf_cash'), 'POST', `/api/gf/payments/${id}/pay`, {
+    clientKey: randomUUID(),
+    amountCents,
+    nameConfirm: '合成抢修队',
+    consentChecked: true,
+    bankRef: `YH-${randomUUID().slice(0, 8)}`,
+    accountConfirm: account,
+  });
 const addRole = (body: Record<string, unknown>) => api(ctx.app, ctx.owner, 'POST', '/api/gf/roles', body);
 
 beforeAll(async () => {
@@ -64,9 +72,8 @@ afterAll(async () => {
 
 test('必测反例 15：换户不能沿用旧授权', async ({ step }) => {
   await step('紧急特批付款：换收款账户后出纳不能付；经办人发起重新授权，部门负责人 → 财总 → CFO 都同意后才按新账户付', async () => {
-    const sp = await special({});
-    expect(sp.status, JSON.stringify(sp.body)).toBe(200);
-    const r = await pay({ payeeName: '合成抢修队', payeeAccount: '6222777788880001', specialId: sp.body.id, amountCents: yuan(5_000), acceptanceBasis: '' });
+    const sp = await wechatAuthority(ctx, p, '6222777788880001');
+    const r = await pay({ payeeName: '合成抢修队', payeeAccount: '6222777788880001', authorizationNo: sp.bizNo, amountCents: yuan(5_000), acceptanceBasis: '' });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     await act(ctx, c('gf_cash'), r.body.docId, 1);
     // 换户：特批时确认的是 0001，要付到 0002
@@ -94,8 +101,8 @@ test('必测反例 15：换户不能沿用旧授权', async ({ step }) => {
     expect(ok.body).toMatchObject({ paidCents: yuan(5_000), authStale: null, reauth: { status: 'approved' } });
   });
   await step('付款发起人本人是特批确认人的不收（本人不得特批）；关联事项的发起人也不能当确认人', async () => {
-    const sp = await special({}, c('gf_clerk'));
-    const self = await pay({ payeeName: '合成抢修队', payeeAccount: '6222777788880001', specialId: sp.body.id, amountCents: yuan(100), acceptanceBasis: '' }, c('gf_cfo'));
+    const sp = await wechatAuthority(ctx, p, '6222777788880001');
+    const self = await pay({ payeeName: '合成抢修队', payeeAccount: '6222777788880001', authorizationNo: sp.bizNo, amountCents: yuan(100), acceptanceBasis: '' }, c('gf_cfo'));
     expect(self.body.error.code).toBe('GF_SPECIAL_SELF');
     const g = await newDoc(ctx, c('gf_cfo'), { departmentId: p.deptId, amountCents: yuan(100), submit: false });
     expect(g.status, JSON.stringify(g.body)).toBe(200);
@@ -106,7 +113,7 @@ test('必测反例 15：换户不能沿用旧授权', async ({ step }) => {
   });
 });
 
-describe('微信特批补登：从确认日起 5 个工作日；期限过了不收（防倒签）', () => {
+describe('非付款微信特批补登：从确认日起 5 个工作日；期限过了不收（防倒签）', () => {
   it('今天确认的补登期限是 5 个工作日以后；20 天前确认的期限早过了，不能补登记', async () => {
     const ok = await special({});
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
@@ -343,7 +350,14 @@ test('审查第 1 轮补的回归（重新授权的边界）', async ({ step }) 
     }
   });
   await step('付款设了自己的流程：重新授权退回以后再提交，照旧是部门负责人 → 财总 → CFO', async () => {
-    const saved = await api(ctx.app, ctx.owner, 'PUT', '/api/gf/config/flows/payment', { nodes: [{ kind: 'role', role: 'finance_reviewer', stage: 'final' }], ccRoles: [], note: '测试' });
+    // X01 不能删除付款的原必审。合法自定义流程仍不得替换三岗重授权。
+    const weak = await api(ctx.app, ctx.owner, 'PUT', '/api/gf/config/flows/payment', { nodes: [{ kind: 'role', role: 'finance_reviewer', stage: 'final' }] });
+    expect(weak.body.error.code).toBe('GF_FLOW_INVALID');
+    const saved = await api(ctx.app, ctx.owner, 'PUT', '/api/gf/config/flows/payment', {
+      nodes: [{ kind: 'dept_head' }, { kind: 'role', role: 'finance_reviewer', stage: 'review' }, { kind: 'role', role: 'cashier', stage: 'final' }],
+      ccRoles: [],
+      note: '测试',
+    });
     expect(saved.status, JSON.stringify(saved.body)).toBe(200);
     try {
       const r = await manual('6222555566662001', '');
@@ -365,7 +379,11 @@ test('审查第 1 轮补的回归（重新授权的边界）', async ({ step }) 
     expect(scoped.status, JSON.stringify(scoped.body)).toBe(200);
     const r = await manual('6222555566663001', '');
     await approveAll(r.body.docId);
-    expect((await api(ctx.app, c('gf_clerk2'), 'GET', `/api/gf/payments/${r.body.docId}`)).body.canPay).toBe(false);
+    // 无权查看付款明细时不能泄露户名、银行流水和签认资料。
+    const denied = await api(ctx.app, c('gf_clerk2'), 'GET', `/api/gf/payments/${r.body.docId}`);
+    expect(denied.status).toBe(403);
+    expect(denied.body.canPay).toBeUndefined();
+    expect(denied.body.payouts).toBeUndefined();
     const res = await api(ctx.app, c('gf_clerk2'), 'POST', `/api/gf/payments/${r.body.docId}/pay`, {
       clientKey: randomUUID(),
       amountCents: yuan(1),

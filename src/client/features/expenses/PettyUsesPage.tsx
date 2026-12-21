@@ -390,7 +390,13 @@ function Summary({ board }: { board: PettyUseBoard }) {
           hint={s.limitCents === null ? '没设定额' : s.topUpCents ? `定额 ${formatYuan(s.limitCents)} · 建议补足 ${formatYuan(s.topUpCents)}` : `定额 ${formatYuan(s.limitCents)}`}
           testId="pu-balance"
         />
-        <Stat label="已占用" value={formatYuan(s.occupiedCents)} hint={`${s.pendingCount} 笔还没报销完`} tone="ember" testId="pu-occupied" />
+        <Stat
+          label="已占用"
+          value={formatYuan(s.occupiedCents)}
+          hint={s.stockPendingCents ? `含自购待票 ${formatYuan(s.stockPendingCents)}` : `${s.pendingCount} 笔还没报销完`}
+          tone="ember"
+          testId="pu-occupied"
+        />
         <Stat
           label="可用"
           value={formatYuan(s.availableCents)}
@@ -414,6 +420,7 @@ function Summary({ board }: { board: PettyUseBoard }) {
       </div>
       <div className="mt-4">
         <div className="flex h-3 w-full overflow-hidden rounded-full bg-pine-soft" role="img" aria-label={`已占用 ${formatYuan(s.occupiedCents)}，可用 ${formatYuan(s.availableCents)}`}>
+          {!!s.stockPendingCents && <span className="h-full bg-lake" style={{ width: `${(s.stockPendingCents / base) * 100}%` }} title="自购待票" />}
           {SEGMENTS.map((seg) => {
             const cents = s.byState[seg.state].cents;
             return cents > 0 ? <span key={seg.state} className={cn('h-full', seg.bar)} style={{ width: `${(cents / base) * 100}%` }} title={`${seg.label} ${formatYuan(cents)}`} /> : null;

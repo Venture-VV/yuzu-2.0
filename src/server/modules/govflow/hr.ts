@@ -41,7 +41,7 @@ import { nextDocNo, setTxTimeouts } from '../../lib/tx';
 import { idParam, parse } from '../../lib/validate';
 import { NOT_EMPLOYEE_ROLES } from '../oa/org';
 import { notify } from '../oa/notifications';
-import { insertDoc, latestFlow, loadDoc, loadMembers, registerHooks, rolesOf, submitFlow } from './engine';
+import { assertExecutionAuthority, docScope, insertDoc, latestFlow, loadDoc, loadMembers, registerHooks, rolesOf, submitFlow } from './engine';
 import { templateFor } from './types';
 import { DEFAULT_STORE_TIMEZONE } from '@shared/business-date';
 
@@ -270,7 +270,10 @@ export function registerHrRoutes(app: FastifyInstance, deps: Deps) {
     if (!(await rolesOf(sql, req.actor.id)).includes('cashier')) throw forbidden('付款前复核由出纳做');
     const result = await sql.begin(async (tx) => {
       const doc = await loadDoc(tx, id, true);
-      if ((await latestFlow(tx, id))?.status !== 'approved') throw conflict('GF_NOT_APPROVED', '财总＋CFO 共同审批通过以后才能付款');
+      const flow = await latestFlow(tx, id);
+      if (flow?.status !== 'approved') throw conflict('GF_NOT_APPROVED', '财总＋CFO 共同审批通过以后才能付款');
+      if (!(await rolesOf(tx, req.actor.id, undefined, docScope(doc))).includes('cashier')) throw forbidden('请由本主体和责任部门授权的出纳复核');
+      await assertExecutionAuthority(tx, doc, flow);
       const [b] = await tx<{ id: number; headcount: number; totalCents: number; accountsDigest: string }[]>`
         SELECT id, headcount, total_cents, accounts_digest FROM gf_hr_batches WHERE doc_id = ${id} FOR UPDATE`;
       const mismatches = cashierMismatch(
@@ -299,8 +302,11 @@ export function registerHrRoutes(app: FastifyInstance, deps: Deps) {
     const { bankRef } = parse(z.object({ bankRef: z.string().trim().min(4).max(60) }), req.body);
     if (!(await rolesOf(sql, req.actor.id)).includes('cashier')) throw forbidden('付款由出纳操作');
     await sql.begin(async (tx) => {
-      await loadDoc(tx, id, true);
-      if ((await latestFlow(tx, id))?.status !== 'approved') throw conflict('GF_NOT_APPROVED', '审批通过以后才能付款');
+      const doc = await loadDoc(tx, id, true);
+      const flow = await latestFlow(tx, id);
+      if (flow?.status !== 'approved') throw conflict('GF_NOT_APPROVED', '审批通过以后才能付款');
+      if (!(await rolesOf(tx, req.actor.id, undefined, docScope(doc))).includes('cashier')) throw forbidden('请由本主体和责任部门授权的出纳登记');
+      await assertExecutionAuthority(tx, doc, flow);
       const [b] = await tx<{ id: number }[]>`SELECT id FROM gf_hr_batches WHERE doc_id = ${id}`;
       const [check] = await tx<{ ok: boolean }[]>`SELECT ok FROM gf_hr_checks WHERE batch_id = ${b!.id} ORDER BY id DESC LIMIT 1`;
       if (!check?.ok) throw conflict('GF_BATCH_UNCHECKED', '出纳复核总人数、总金额、收款账户一致以后才能付款');

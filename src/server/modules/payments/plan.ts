@@ -93,7 +93,12 @@ async function stageRequests(db: Db, contractId: number): Promise<RequestAgg[]> 
  * 算一份合同的付款计划（P1–P4、P12）。today：门店时区的今天。
  * 还没审批通过的合同按草稿算计划金额，但哪一段都不可付、不能申请。
  */
-export async function contractPlan(db: Db, contractId: number, today: string): Promise<ContractPaymentPlan> {
+export async function contractPlan(
+  db: Db,
+  contractId: number,
+  today: string,
+  excludeGfDocId = 0,
+): Promise<ContractPaymentPlan & { oaLinked: boolean; oaLimitCents: number; performanceStart: string | null; unallocatedCents: number }> {
   const [c] = await db<
     {
       id: number;
@@ -160,12 +165,35 @@ export async function contractPlan(db: Db, contractId: number, today: string): P
 
   const planned = stageAmounts(total, content.paymentTerms);
   const reqs = await stageRequests(db, contractId);
+  // 同一份生效合同在两个入口共用额度。在途只含未实付部分，换户重审被拒不释放原批准金额。
+  // 无结构化节点的历史/后补先占合同总额，不按旧文本猜节点。
+  const [link] = await db<{ docId: number; limitCents: number | null }[]>`
+    SELECT l.doc_id, CASE WHEN d.withdrawn_at IS NULL AND d.exec_started_at IS NOT NULL AND d.payload ? 'signedAt' AND
+       (d.payload->>'supersededBy') IS NULL AND d.entity_id=l.entity_id AND d.payload->>'supplierId'=l.supplier_id::text
+       AND (SELECT f.status FROM gf_flows f WHERE f.doc_id=d.id ORDER BY round DESC LIMIT 1)='approved'
+       THEN (d.payload->>'taxInclusiveCents')::bigint END AS limit_cents
+    FROM gf_payment_contracts l JOIN gf_docs d ON d.id=l.doc_id WHERE l.contract_id=${contractId}`;
+  const oa = link
+    ? await db<{ stage: string | null; paid: number; reserved: number }[]>`
+    SELECT d.payload->'performance'->>'stage' AS stage, p.paid,
+      CASE WHEN d.withdrawn_at IS NULL AND (EXISTS(SELECT 1 FROM gf_flows f WHERE f.doc_id=d.id AND f.status='approved') OR
+          (SELECT status FROM gf_flows WHERE doc_id=d.id ORDER BY round DESC LIMIT 1) IS DISTINCT FROM 'rejected')
+        THEN greatest(0,d.amount_cents-p.paid) ELSE 0 END AS reserved
+    FROM gf_docs d LEFT JOIN gf_contract_tasks t ON
+      (t.legacy_id=(d.payload->>'specialId')::bigint OR t.authorization_id=(d.payload->>'authorizationId')::bigint)
+    CROSS JOIN LATERAL (SELECT coalesce(sum(o.amount_cents),0)::bigint AS paid FROM gf_payouts o WHERE o.doc_id=d.id) p
+    WHERE d.doc_type='payment' AND d.id<>${excludeGfDocId} AND
+      (d.payload->>'contractDocId'=${String(link.docId)} OR t.contract_doc_id=${link.docId})`
+    : [];
+  const unassigned = oa.filter((x) => !PAYMENT_STAGES.some((stage) => x.stage === stage));
+  const unallocatedCents = unassigned.reduce((a, x) => a + x.paid + x.reserved, 0);
   const stages: StagePlan[] = PAYMENT_STAGES.map((stage) => {
     const term = content.paymentTerms.find((t) => t.stage === stage);
     const plannedCents = planned[stage];
     const mine = reqs.filter((r) => r.stage === stage);
-    const requestedCents = mine.filter((r) => REQUEST_OPEN_STATUSES.includes(r.status)).reduce((s, r) => s + Math.max(0, r.amountCents - r.paidCents), 0);
-    const paidCents = mine.reduce((s, r) => s + r.paidCents, 0);
+    const same = oa.filter((x) => x.stage === stage);
+    const requestedCents = same.reduce((a, x) => a + x.reserved, 0) + mine.filter((r) => REQUEST_OPEN_STATUSES.includes(r.status)).reduce((s, r) => s + Math.max(0, r.amountCents - r.paidCents), 0);
+    const paidCents = same.reduce((a, x) => a + x.paid, 0) + mine.reduce((s, r) => s + r.paidCents, 0);
     let payableCents = 0;
     let reason: string;
     if (plannedCents === 0) reason = '这一段比例为 0，不用付';
@@ -217,7 +245,7 @@ export async function contractPlan(db: Db, contractId: number, today: string): P
     if (overpaidCents > 0) reason = `已付 ${yuan(paidCents)}，超过这一段（变更后）的计划金额 ${yuan(plannedCents)}，超出 ${yuan(overpaidCents)}（只显示，不追回）`;
     const remainingCents = Math.max(0, plannedCents - requestedCents - paidCents);
     const availableCents = Math.max(0, Math.min(payableCents, plannedCents) - requestedCents - paidCents);
-    const open = mine.some((r) => REQUEST_OPEN_STATUSES.includes(r.status));
+    const open = same.some((x) => x.reserved > 0) || mine.some((r) => REQUEST_OPEN_STATUSES.includes(r.status));
     const lastEnded = mine.length > 0 && mine[mine.length - 1]!.status === 'ended';
     const done = plannedCents === 0 || paidCents >= plannedCents || (!open && lastEnded);
     const requests: PlanRequestBrief[] = mine.map((r) => ({
@@ -262,6 +290,10 @@ export async function contractPlan(db: Db, contractId: number, today: string): P
     ) x`;
 
   return {
+    oaLinked: !!link,
+    performanceStart: content.startDate ?? null,
+    oaLimitCents: link ? Math.min(total, Number(link.limitCents ?? 0)) : total,
+    unallocatedCents,
     contractId: Number(c.id),
     contractNo: c.contractNo,
     title: c.title,
@@ -282,8 +314,8 @@ export async function contractPlan(db: Db, contractId: number, today: string): P
     warranty,
     stages,
     plannedCents: stages.reduce((s, x) => s + x.plannedCents, 0),
-    requestedCents: stages.reduce((s, x) => s + x.requestedCents, 0),
-    paidCents: stages.reduce((s, x) => s + x.paidCents, 0),
+    requestedCents: unassigned.reduce((a, x) => a + x.reserved, 0) + stages.reduce((s, x) => s + x.requestedCents, 0),
+    paidCents: unassigned.reduce((a, x) => a + x.paid, 0) + stages.reduce((s, x) => s + x.paidCents, 0),
     settled: stages.every((s) => s.done),
     legacyPaidCents: Number(legacy!.cents),
     acceptances,

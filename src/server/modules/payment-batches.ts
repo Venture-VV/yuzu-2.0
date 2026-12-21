@@ -24,6 +24,7 @@ import { nextDocNo, setTxTimeouts } from '../lib/tx';
 import { dateSchema, idParam, parse } from '../lib/validate';
 import { buildWorkbook } from '../lib/xlsx';
 import { erpOpAbandoned } from './erp-ops';
+import { assertAccountCurrent, lockAccountProfiles } from './payments/index';
 import { getPaymentRequest, payFromRequest, payoutFromRequest } from './payments/requests';
 
 const READ = guard('payable.read');
@@ -207,6 +208,7 @@ async function createBatch(deps: Deps, raw: unknown, actor: Actor, ip?: string):
       }
       const [acc] = await tx<{ template: BankTemplate; active: boolean; entityId: number }[]>`SELECT template, active, entity_id FROM bank_accounts WHERE id = ${input.accountId}`;
       if (!acc || !acc.active) throw unprocessable('BANK_ACCOUNT_INVALID', '付款账户不存在或已停用');
+      await lockAccountProfiles(tx, ids);
       // 付款申请按 id 升序锁住，锁住以后再核对
       const locked = await tx<{ id: number; entityId: number; requestNo: string }[]>`SELECT id, entity_id, request_no FROM payment_requests WHERE id IN ${tx(ids)} ORDER BY id FOR NO KEY UPDATE`;
       if (locked.length !== ids.length) throw notFound('有付款申请不存在，请刷新后重选');
@@ -222,6 +224,7 @@ async function createBatch(deps: Deps, raw: unknown, actor: Actor, ip?: string):
         return c;
       });
       const today = todayIn(deps.config.timezone);
+      for (const id of ids) await assertAccountCurrent(tx, id, today);
       const batchNo = await nextDocNo(tx, 'payment_batch', 'PL', today);
       const total = picked.reduce((s, c) => s + c.leftCents, 0);
       const [b] = await tx<{ id: number }[]>`
@@ -291,8 +294,13 @@ async function assertBatchCurrent(db: Db, batchId: number, today: string, remedy
       AND NOT EXISTS (SELECT 1 FROM bank_matches m WHERE m.target_type='batch_item' AND m.target_id=i.id AND m.status='active')
     ORDER BY i.line_no`;
   if (!items.length) throw conflict('BATCH_NO_PAYABLE', '本批没有可导出的待付款行。请先核对银行流水及记账结果。');
+  await lockAccountProfiles(
+    db,
+    items.map((i) => Number(i.requestId)),
+  );
   for (const i of items) {
     if (!i.bankCurrent) throw conflict('BATCH_BANK_CHANGED', `第 ${i.lineNo} 行收款资料有变或尚未复核。请停用旧文件，核对网银实付情况，确认未付后再按新资料重新生成批次。`);
+    await assertAccountCurrent(db, Number(i.requestId), today);
     const req = await getPaymentRequest(db, Number(i.requestId), today);
     const amount = Number(i.amountCents);
     const left = req.amountCents - req.paidCents;
@@ -426,6 +434,10 @@ export async function recordItemPaid(deps: Deps, itemId: number, input: { payDat
     if (i!.status === 'paid') return null;
     if (i!.status !== 'pending') throw conflict('BATCH_ITEM_CLOSED', '这一行已经标了失败或移出了');
     if (b!.status !== 'exported') throw conflict('BATCH_NOT_EXPORTED', b!.status === 'draft' ? '这一批还没导出' : '这一批已经结束了');
+    if (i!.paidOn === null) {
+      await lockAccountProfiles(tx, [Number(i!.requestId)]);
+      await assertAccountCurrent(tx, Number(i!.requestId), todayIn(deps.config.timezone));
+    }
     // 第一次记下付款日与流水号，之后重来都按这一次的（原请求的摘要对得上）
     if (i!.paidOn === null)
       await tx`UPDATE payment_batch_items SET paid_on = ${input.payDate}, bank_ref = ${input.bankRef.slice(0, 64)}, updated_by = ${actor.id}, updated_at = now() WHERE id = ${itemId}`;

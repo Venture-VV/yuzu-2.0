@@ -34,16 +34,22 @@ import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Segmented, Select, Skeleton, Textarea } from '../../components/ui';
 import { yuanToCents } from './money';
 import { SkuBatchReviewPanel, SupplierDetailPage, SupplierList } from './SupplyPages';
+import { AdvanceInfo, AdvancePage } from './AdvancePage';
 import { PettyEvidence, PettyActions, PettyPanel } from './PettyPages';
 import { ContractPanel, ContractsPanel } from './ContractPages';
+import { AuthorityPanel } from './PaymentAuthority';
 import { PaymentPanel, PaymentsPanel } from './PaymentPages';
 import { ExpensePanel } from './ExpensePages';
 import { HrBatchPanel, HrPanel } from './HrPages';
 import { RolesPanel } from './RolesPanel';
 import { RangeExport } from '../../components/RangeExport';
+import { ControlPanel } from './ControlPanel';
+import { ErpPendingPanel } from '../../components/ErpPendingPanel';
+import { sendErpOp, useErpRecorded } from '../../lib/erpPending';
+import { useSession } from '../../lib/session';
 import { FlowConfigPanel } from './FlowConfigPanel';
 
-type Box = 'todo' | 'mine' | 'cc' | 'all' | 'specials' | 'suppliers' | 'petty' | 'contracts' | 'payments' | 'expense' | 'hr' | 'roles' | 'config';
+type Box = 'todo' | 'mine' | 'cc' | 'all' | 'holds' | 'specials' | 'suppliers' | 'petty' | 'advances' | 'contracts' | 'payments' | 'expense' | 'hr' | 'roles' | 'config';
 const STATUS_TONE: Record<GfStatus, 'neutral' | 'pine' | 'moss' | 'yuzu' | 'ember' | 'clay' | 'lake' | 'ink'> = {
   draft: 'neutral',
   reviewing: 'lake',
@@ -74,15 +80,17 @@ function GovHome() {
   const box = (params.get('box') as Box | null) ?? 'todo';
   const [creating, setCreating] = useState(false);
   const [registering, setRegistering] = useState(false);
-  const seesAll = !!meta.data && (meta.data.canManageRoles || meta.data.myRoles.includes('internal_control') || meta.data.myRoles.includes('chairman'));
+  const seesAll = meta.data?.canSeeAll ?? meta.data?.canManageRoles;
   const tabs: { value: Box; label: ReactNode }[] = [
     { value: 'todo', label: '待我审批' },
+    { value: 'holds', label: '内控暂停' },
     { value: 'mine', label: '我发起的' },
     { value: 'cc', label: '知会我的' },
     ...(seesAll ? [{ value: 'all' as const, label: '全部' }] : []),
     { value: 'specials', label: '微信特批' },
     { value: 'suppliers', label: '供应商库' },
     { value: 'petty', label: '零星采购' },
+    { value: 'advances', label: '备用金与借款' },
     { value: 'contracts', label: '合同' },
     { value: 'payments', label: '付款' },
     { value: 'expense', label: '报销出差用印' },
@@ -121,7 +129,10 @@ function GovHome() {
             <FlowConfigPanel meta={meta.data} />
           ) : null
         ) : box === 'specials' ? (
-          <SpecialsPanel />
+          <>
+            {meta.data && <AuthorityPanel meta={meta.data} />}
+            <SpecialsPanel />
+          </>
         ) : box === 'suppliers' ? (
           <SupplierList />
         ) : box === 'hr' ? (
@@ -140,6 +151,10 @@ function GovHome() {
           meta.data ? (
             <ContractsPanel meta={meta.data} />
           ) : null
+        ) : box === 'advances' ? (
+          meta.data ? (
+            <AdvancePage meta={meta.data} />
+          ) : null
         ) : box === 'petty' ? (
           meta.data ? (
             <PettyPanel meta={meta.data} />
@@ -157,7 +172,7 @@ function GovHome() {
   );
 }
 
-function DocList({ box }: { box: 'todo' | 'mine' | 'cc' | 'all' }) {
+function DocList({ box }: { box: 'todo' | 'mine' | 'cc' | 'all' | 'holds' }) {
   const q = useQuery({ queryKey: ['gf', 'docs', box], queryFn: () => api.get<GfDocCard[]>(`/api/gf/docs?box=${box}`) });
   if (q.isPending) return <Skeleton className="h-48" />;
   if (q.isError && !q.data) return <LoadFailed title="事项没有取回来" onRetry={() => q.refetch()} retrying={q.isFetching} />;
@@ -168,8 +183,9 @@ function DocList({ box }: { box: 'todo' | 'mine' | 'cc' | 'all' }) {
         <Link key={d.id} to={`/oa/gov/${d.id}`} data-testid={`gf-item-${d.id}`} className="tap relative flex items-start gap-3 px-3.5 py-3 hover:bg-paper md:px-4">
           <span className="min-w-0 flex-1 space-y-1">
             <span className="flex flex-wrap items-center gap-1.5">
-              <Badge tone={STATUS_TONE[d.status]}>{GF_STATUS_LABELS[d.status]}</Badge>
+              <Badge tone={STATUS_TONE[d.status]}>{d.paused ? (d.status === 'rejected' ? '已终止' : '已暂停') : GF_STATUS_LABELS[d.status]}</Badge>
               {d.overdue && <Badge tone="clay">逾期</Badge>}
+              {d.contractDueOn && <Badge tone="ember">合同待补 · {d.contractDueOn}</Badge>}
               <span className="min-w-0 text-[15px] font-semibold break-words text-ink">{d.title}</span>
             </span>
             <span className="block text-[13px] text-ink-3">
@@ -323,9 +339,22 @@ function DocDetailPage({ id }: { id: number }) {
   const onError = (e: unknown) => toast({ tone: 'error', title: '没有办成', body: errorMessage(e) });
   const [comment, setComment] = useState('');
   const [decisions, setDecisions] = useState<{ skuId: number; decision: 'approve' | 'reject' }[] | null>(null);
+  const staff = useSession().staff;
+  const url = `/api/gf/docs/${id}/act`;
+  const pending = useErpRecorded(['gf_act']).some((op) => op.staffId === staff.id && op.url === url);
   const act = useMutation({
-    mutationFn: (action: 'approve' | 'return' | 'reject') =>
-      api.post<GfDocDetail>(`/api/gf/docs/${id}/act`, { clientKey: uuid(), action, level: q.data!.currentLevel, comment, extra: decisions ? { decisions } : undefined }),
+    mutationFn: (action: 'approve' | 'return' | 'reject') => {
+      const clientKey = uuid();
+      return sendErpOp<GfDocDetail>({
+        key: clientKey,
+        type: 'gf_act',
+        url,
+        staffId: staff.id,
+        staffName: staff.displayName,
+        summary: q.data!.bizNo + ' · 审批意见',
+        body: { clientKey, action, flowId: q.data!.flowId, level: q.data!.currentLevel, comment, extra: decisions ? { decisions } : undefined },
+      });
+    },
     onSuccess: (d) => {
       setComment('');
       done(d);
@@ -350,9 +379,10 @@ function DocDetailPage({ id }: { id: number }) {
       <Card className="space-y-2 p-4">
         <div className="flex flex-wrap items-center gap-2">
           <Badge tone={STATUS_TONE[d.status]}>
-            <span data-testid="gf-status">{GF_STATUS_LABELS[d.status]}</span>
+            <span data-testid="gf-status">{d.paused ? (d.status === 'rejected' ? '已终止' : '已暂停') : GF_STATUS_LABELS[d.status]}</span>
           </Badge>
           {d.overdue && <Badge tone="clay">逾期</Badge>}
+          {d.contractDueOn && <Badge tone="ember">合同待补 · {d.contractDueOn}</Badge>}
           <h1 className="min-w-0 text-[18px] font-bold break-words text-ink">{d.title}</h1>
           {d.amountCents !== null && <Money cents={d.amountCents} className="ml-auto text-[18px] font-bold" />}
         </div>
@@ -370,15 +400,48 @@ function DocDetailPage({ id }: { id: number }) {
             ))}
           </div>
         )}
+        {d.policy ? (
+          <p className="text-[13px] text-ink-2">
+            适用版本 {d.policy.version} · {d.policy.day} · {d.policy.description}
+            {d.docType === 'payment' && ` · 特批每笔实付起 ${d.policy.specialBackfillWorkdays} 个工作日内补登`}
+          </p>
+        ) : d.flowId ? (
+          <p className="text-[13px] text-ink-2">历史审批按原轮次记录，未留制度版本</p>
+        ) : null}
+        {d.paused && d.currentLabel && <p className="text-[14px] text-clay">{d.currentLabel}</p>}
+        {d.authorizationIssue && <p className="text-[14px] text-clay">{d.authorizationIssue}</p>}
+        {d.proxyNotes?.map((n) => (
+          <p key={n} className="text-[13px] text-pine">
+            {n}
+          </p>
+        ))}
+        {d.payload.paymentAuthorization === true && (
+          <p className="text-[14px]">
+            紧急付款 · {String(d.payload.payeeName)} · 户名 {String(d.payload.accountName)} · {String(d.payload.accountMasked)} · 金额含税
+            {d.payload.prepay === true && ' · 预付款'}
+            {typeof d.payload.paymentNode === 'string' && d.payload.paymentNode && ` · 节点 ${d.payload.paymentNode}`}
+            {typeof d.payload.contractDocId === 'number' && (
+              <Link className="text-pine underline" to={`/oa/gov/${d.payload.contractDocId}`}>
+                {' '}
+                · 查看合同 #{d.payload.contractDocId}
+              </Link>
+            )}
+          </p>
+        )}
         {d.note && <p className="text-[14px] whitespace-pre-wrap text-ink-2">{d.note}</p>}
       </Card>
 
-      {d.docType === 'sku_batch' && <SkuBatchReviewPanel doc={d} onDecisions={setDecisions} />}
-      {d.docType === 'petty_purchase' && <PettyEvidence doc={d} />}
-      {d.docType === 'petty_purchase' && <PettyActions doc={d} onDone={() => q.refetch()} />}
-      {d.docType === 'hr_batch' && <HrBatchPanel doc={d} meta={meta.data} onDone={() => q.refetch()} />}
-      {d.docType === 'payment' && <PaymentPanel doc={d} onDone={() => q.refetch()} />}
-      {d.docType === 'contract' && <ContractPanel doc={d} meta={meta.data} onDone={(next) => (next ? navigate(`/oa/gov/${next}`) : q.refetch())} />}
+      <ErpPendingPanel types={['gf_act']} filter={(op) => op.staffId === staff.id && op.url === url} onFound={() => void q.refetch()} />
+      <ControlPanel key={d.version} doc={d} onDone={done} refresh={() => void q.refetch()} />
+      <fieldset disabled={d.paused || !!d.authorizationIssue} className="min-w-0 space-y-3 disabled:opacity-70">
+        {d.docType === 'advance' && <AdvanceInfo doc={d} />}
+        {d.docType === 'sku_batch' && <SkuBatchReviewPanel doc={d} onDecisions={setDecisions} />}
+        {d.docType === 'petty_purchase' && <PettyEvidence doc={d} />}
+        {d.docType === 'petty_purchase' && <PettyActions doc={d} onDone={() => q.refetch()} />}
+        {d.docType === 'hr_batch' && <HrBatchPanel doc={d} meta={meta.data} onDone={() => q.refetch()} />}
+        {d.docType === 'payment' && <PaymentPanel doc={d} onDone={() => q.refetch()} />}
+        {d.docType === 'contract' && <ContractPanel doc={d} meta={meta.data} onDone={(next) => (next ? navigate(`/oa/gov/${next}`) : q.refetch())} />}
+      </fieldset>
       {typeof d.payload.supplierId === 'number' && (
         <Link to={`/oa/gov/suppliers/${d.payload.supplierId}`} className="block text-[14px] font-semibold text-pine">
           查看供应商档案
@@ -429,7 +492,7 @@ function DocDetailPage({ id }: { id: number }) {
                     .filter((a) => a.level === n.level)
                     .map((a) => (
                       <p key={a.id} className="text-[13px] text-ink-2">
-                        {a.action === 'approve' ? '同意' : a.action === 'skip' ? '自动跳过' : a.action === 'return' ? '退回' : '驳回'} · {a.seat} {a.actorName}
+                        {a.action === 'approve' ? '同意' : a.action === 'skip' ? (a.seat === '内控' ? '异议已处理' : '本人已确认') : a.action === 'return' ? '退回' : '驳回'} · {a.seat} {a.actorName}
                         {a.comment ? `：${a.comment}` : ''} <span className="text-ink-3">{formatDateTime(a.createdAt)}</span>
                       </p>
                     ))}
@@ -443,15 +506,19 @@ function DocDetailPage({ id }: { id: number }) {
             <p className="text-[13px] text-ink-2">你以「{d.mySeats.join('、')}」审这一级</p>
             <Textarea rows={2} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="意见（退回、驳回要写原因）" maxLength={500} data-testid="gf-comment" />
             <div className="flex flex-wrap gap-2">
-              <Button icon={<Check className="size-4" />} loading={act.isPending && act.variables === 'approve'} onClick={() => act.mutate('approve')} data-testid="gf-approve">
-                同意
+              <Button disabled={pending} icon={<Check className="size-4" />} loading={act.isPending && act.variables === 'approve'} onClick={() => act.mutate('approve')} data-testid="gf-approve">
+                {d.mySeats.includes('内控') ? '无异议，继续审批' : '同意'}
               </Button>
-              <Button variant="secondary" icon={<CornerUpLeft className="size-4" />} disabled={comment.trim().length < 2} onClick={() => act.mutate('return')} data-testid="gf-return">
-                退回修改
-              </Button>
-              <Button variant="danger" icon={<X className="size-4" />} disabled={comment.trim().length < 2} onClick={() => act.mutate('reject')} data-testid="gf-reject">
-                驳回（不通过）
-              </Button>
+              {!d.mySeats.includes('内控') && (
+                <>
+                  <Button variant="secondary" icon={<CornerUpLeft className="size-4" />} disabled={pending || comment.trim().length < 2} onClick={() => act.mutate('return')} data-testid="gf-return">
+                    退回修改
+                  </Button>
+                  <Button variant="danger" icon={<X className="size-4" />} disabled={pending || comment.trim().length < 2} onClick={() => act.mutate('reject')} data-testid="gf-reject">
+                    驳回（不通过）
+                  </Button>
+                </>
+              )}
             </div>
           </div>
         )}
@@ -466,7 +533,7 @@ function DocDetailPage({ id }: { id: number }) {
               开始执行
             </Button>
           )}
-          {d.canExecute && (d.status === 'to_execute' || d.status === 'executing') && (
+          {d.canExecute && d.docType !== 'petty_purchase' && (d.status === 'to_execute' || d.status === 'executing') && (
             <Button size="sm" variant="secondary" onClick={() => step.mutate({ url: `/api/gf/docs/${id}/execute`, body: { version: d.version, step: 'complete' } })} data-testid="gf-exec-complete">
               执行完成
             </Button>
@@ -481,9 +548,15 @@ function DocDetailPage({ id }: { id: number }) {
               撤回
             </Button>
           )}
-          <Button size="sm" variant="ghost" icon={<ShieldAlert className="size-4" />} onClick={() => setSpecial(true)} data-testid="gf-detail-special">
-            登记微信特批
-          </Button>
+          {d.docType === 'payment' || d.payload.paymentAuthorization === true || d.payload.serialSpecial === true ? (
+            <Link className="text-[14px] text-pine underline" to="/oa/gov?box=payments">
+              原单三岗授权与核验
+            </Link>
+          ) : (
+            <Button size="sm" variant="ghost" icon={<ShieldAlert className="size-4" />} disabled={d.paused} onClick={() => setSpecial(true)} data-testid="gf-detail-special">
+              登记微信特批
+            </Button>
+          )}
         </div>
       </Card>
 
@@ -583,7 +656,6 @@ function SpecialDialog({ meta, docId, onClose }: { meta: GfMeta; docId: number |
   const [reason, setReason] = useState('');
   const [a, setA] = useState<number | ''>('');
   const [b, setB] = useState<number | ''>('');
-  const [payeeAccount, setPayeeAccount] = useState('');
   // 门店时区的「YYYY-MM-DDTHH:MM」，默认门店系统的现在（不按这台电脑的钟与时区，docs/CONVENTIONS.md 第 7 节）
   const [at, setAt] = useState(() => storeWallValue());
   // 微信 OK 截图（8.2.16，WB6）：登记时必传
@@ -601,7 +673,6 @@ function SpecialDialog({ meta, docId, onClose }: { meta: GfMeta; docId: number |
           reason,
           confirmerIds: [a, b],
           confirmedAt: parseStoreWall(at)?.toISOString() ?? '',
-          payeeAccount: payeeAccount || null,
           okScreenshot: { fileName: shot!.name.slice(0, 120), mime: shot!.type, base64: await readBase64(shot!) },
         },
         { timeoutMs: 120_000 },
@@ -631,7 +702,7 @@ function SpecialDialog({ meta, docId, onClose }: { meta: GfMeta; docId: number |
       open
       onClose={onClose}
       title="登记微信特批"
-      description="紧急事项两人微信确认后在这里登记，同时上传微信里的 OK 截图；确认日起 5 个工作日内（「流程与阈值」可改）补登需求说明；关联原事项的不重复审批"
+      description="此处仅登记其他事项。紧急付款和零采须在原业务号办理三岗授权。其他事项登记时上传截图，按配置期限补登需求说明。"
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
@@ -660,9 +731,13 @@ function SpecialDialog({ meta, docId, onClose }: { meta: GfMeta; docId: number |
         </Field>
         {people(a, setA, '确认人一')}
         {people(b, setB, '确认人二')}
-        <Field label="收款账号（紧急付款用，换账户要重新特批）">
-          <Input className="num" value={payeeAccount} onChange={(e) => setPayeeAccount(e.target.value.replace(/\D/g, ''))} />
-        </Field>
+        <p className="text-[13px] text-ink-2 sm:col-span-2">
+          需补合同的事项从原合同登记。紧急付款请从
+          <Link className="text-pine underline" to="/oa/gov?box=payments">
+            付款授权
+          </Link>
+          发起，系统将按业务类型和金额自动生成后补任务。
+        </p>
         <Field label="紧急原因" className="sm:col-span-2">
           <Textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} />
         </Field>

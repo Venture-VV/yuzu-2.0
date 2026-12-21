@@ -13,6 +13,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { test } from './steps';
+import { mapRole } from './govflow-helpers';
 import { approvalChecks } from '../src/server/modules/approvals/engine';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { paymentChecks } from '../src/server/modules/payments/ledger';
@@ -824,6 +825,18 @@ describe('批量付款（8.0.21）', () => {
     // 店主改的直接算复核过
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/inventory/suppliers/${supplierId}/bank`, bankBody)).status).toBe(200);
     expect(await supOf()).toMatchObject({ bankStatus: 'verified', bankAccountTail: '5678' });
+    // 21：主档复核以后仍须逐笔重核。即使改回同一尾号，也不恢复旧申请。
+    expect((await make([a.id])).body.error.code).toBe('GF_ACCOUNT_REVIEW');
+    const [fin] = await ctx.sql<{ id: number }[]>`SELECT id FROM staff WHERE username='pay_mgr'`;
+    await mapRole(ctx, 'finance_reviewer', fin!.id);
+    const board = await ok(api(ctx.app, mgr, 'GET', '/api/gf/payment-controls'), 200);
+    const review = board.reviews.find((x: { id: number }) => x.id === a.id);
+    expect(review).toMatchObject({ tail: '5678', blocked: '' });
+    const approval = { clientKey: randomUUID(), op: 'review', id: a.id, stamp: review.stamp, confirmedUnpaid: true, reason: '已核实网银未受理' };
+    expect((await api(ctx.app, buyer, 'POST', '/api/gf/payment-controls', approval)).status).toBe(403);
+    expect((await api(ctx.app, mgr, 'POST', '/api/gf/payment-controls', { ...approval, stamp: 'stale' })).status).toBe(409);
+    expect((await api(ctx.app, mgr, 'POST', '/api/gf/payment-controls', approval)).status).toBe(200);
+    expect((await api(ctx.app, mgr, 'POST', '/api/gf/payment-controls', approval)).body.replayed).toBe(true);
     const created = await ok(make([a.id]));
     const batch = created.batch;
     expect(batch).toMatchObject({ status: 'draft', totalCents: 20_000, itemCount: 1 });

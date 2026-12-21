@@ -142,17 +142,17 @@ test('各类事项的流程', async ({ step }) => {
     expect(labels(await doc(before.body.id))).toEqual(['部门负责人', '财务、法务分别审核', '财总']);
 
     const saved = await putFlow('general', {
-      nodes: [{ kind: 'dept_head' }, { kind: 'all', roles: ['finance_reviewer', 'cfo'], label: '财务＋CFO 会签' }, { kind: 'role', role: 'chairman', stage: 'final' }],
+      nodes: [{ kind: 'dept_head' }, { kind: 'all', roles: ['finance_reviewer', 'legal', 'cfo'], label: '财务＋法务＋CFO 会签' }, { kind: 'role', role: 'chairman', stage: 'final' }],
       ccRoles: ['business_gm'],
       note: '试点',
     });
     expect(saved.status, JSON.stringify(saved.body)).toBe(200);
     const g = saved.body.flows.find((f: { docType: string }) => f.docType === 'general');
-    expect(g.active).toMatchObject({ version: 1, nodeLabels: ['部门负责人', '财务＋CFO 会签', '董事长'], ccRoles: ['business_gm'], note: '试点' });
+    expect(g.active).toMatchObject({ version: 1, nodeLabels: ['部门负责人', '财务＋法务＋CFO 会签', '董事长'], ccRoles: ['business_gm'], note: '试点' });
 
     const after = await newDoc(ctx, c('gf_clerk'), { departmentId: p.deptId, amountCents: yuan(5000) });
     const a = await doc(after.body.id);
-    expect(labels(a)).toEqual(['部门负责人', '财务＋CFO 会签', '董事长']);
+    expect(labels(a)).toEqual(['部门负责人', '财务＋法务＋CFO 会签', '董事长']);
     expect(a.notes[0]).toContain('第 1 版');
     const [f] = await ctx.sql`SELECT config_version FROM gf_flows WHERE doc_id = ${after.body.id}`;
     expect(f!.configVersion).toBe(1);
@@ -161,10 +161,13 @@ test('各类事项的流程', async ({ step }) => {
     const [f0] = await ctx.sql`SELECT config_version FROM gf_flows WHERE doc_id = ${before.body.id}`;
     expect(f0!.configVersion).toBe(null);
 
-    // 走完：会签两人、董事长终审；知会只发业态总经理
+    // 走完：会签三人、董事长终审；知会只发业态总经理
     expect((await act(ctx, c('gf_head'), after.body.id, 1)).status).toBe(200);
     expect((await act(ctx, c('gf_fin'), after.body.id, 2)).status).toBe(200);
     expect((await act(ctx, c('gf_cfo'), after.body.id, 2)).status).toBe(200);
+    // X01 必审不可删。财务与 CFO 已签仍须法务独立结论。
+    expect((await act(ctx, c('gf_chair'), after.body.id, 3)).status).toBe(409);
+    expect((await act(ctx, c('gf_legal'), after.body.id, 2)).status).toBe(200);
     expect((await act(ctx, c('gf_chair'), after.body.id, 3)).status).toBe(200);
     const done = await doc(after.body.id);
     expect(done.status).toBe('to_execute');
@@ -222,10 +225,11 @@ test('试算', async ({ step }) => {
     const self = await preview({ docType: 'general', amountCents: yuan(100), departmentId: p.deptId, submittedBy: p.ids.gf_head });
     expect(self.body.nodes[0].seats[0].selfSkip).toBe(true);
 
-    await putFlow('seal_use', { nodes: [{ kind: 'role', role: 'seal_keeper', stage: 'review' }], ccRoles: ['legal'] });
-    const o = await preview({ docType: 'seal_use', departmentId: p.deptId });
+    await putFlow('seal_use', { nodes: [{ kind: 'dept_head' }, { kind: 'role', role: 'seal_keeper', stage: 'review' }], ccRoles: ['legal'] });
+    const o = await preview({ docType: 'seal_use', payload: { kind: 'license_paper' }, departmentId: p.deptId });
     expect(o.body).toMatchObject({ source: 'override', version: 1 });
-    expect(o.body.nodes[0].seats[0].names).toEqual(['合成章证管理员']);
+    expect(labels(o.body)).toEqual(['部门负责人', '章证管理员']);
+    expect(o.body.nodes[1].seats[0].names).toEqual(['合成章证管理员']);
     expect(o.body.cc).toEqual([{ role: 'legal', label: '法务', names: ['合成法务'] }]);
   });
   await step('没人能审、部门没有负责人：只提示不报错', async () => {
@@ -234,10 +238,10 @@ test('试算', async ({ step }) => {
     expect(r.status).toBe(200);
     expect(r.body.warnings.join('；')).toContain('没有设负责人');
     // 章证管理员只有一人、他自己提交（审核级回避）：提交时会被拦
-    const s = await preview({ docType: 'seal_use', departmentId: p.deptId, submittedBy: p.ids.gf_seal });
+    const s = await preview({ docType: 'seal_use', payload: { kind: 'license_paper' }, departmentId: p.deptId, submittedBy: p.ids.gf_seal });
     expect(s.status).toBe(200);
     expect(s.body.warnings.join('；')).toContain('「章证管理员」现在没有可以审批的人');
-    expect(s.body.nodes[0].seats[0].names).toEqual([]);
+    expect(s.body.nodes[1].seats[0].names).toEqual([]);
   });
   await step('零星采购：带分级、额度与升级审核；内置流程要看单据内容的，没填排不出来只提示', async () => {
     const d = await dept('配置试算零星');

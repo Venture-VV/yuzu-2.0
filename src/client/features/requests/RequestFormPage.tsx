@@ -5,6 +5,7 @@
 // 草稿（供应链二次整改 03，docs/ERP_ROUND2.md）：填的内容每 30 秒自动存成草稿（存在服务端、只有本人看得到），离开、关页面时再存一次；
 // 进这一页时有没提交的草稿就在顶部问要不要继续填；草稿带着已经上传的图片；提交成功后草稿自动清掉。
 
+import { PettySourceCard } from './PettySourceCard';
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ArrowLeft, CircleAlert, CircleCheck, ClipboardList, Download, FileUp, Inbox, Plus, Trash2 } from 'lucide-react';
@@ -519,6 +520,7 @@ function RequestForm({
       <DraftBox open={boxOpen} onClose={() => setBoxOpen(false)} currentKey={draftKey} />
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-[1080px] space-y-4 px-5 py-5 md:px-7" data-testid="request-form">
+          <PettySourceCard source={draft?.pettySource} />
           {!existing && <ErpPendingPanel types={['purchase_request']} onFound={(_, ref) => navigate(`/erp/requests?request=${ref.refId}`)} />}
           {!existing && !draft && <ResumeBanner currentKey={draftKey} onOpenBox={() => setBoxOpen(true)} onResume={(key) => navigate(`/erp/requests/new?draft=${key}`)} />}
           {draft && autosave.status.state !== 'stopped' && (

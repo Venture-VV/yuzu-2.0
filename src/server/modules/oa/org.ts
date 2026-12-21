@@ -6,6 +6,7 @@
 // 办理离职 = 档案记离职、账号停用、登录会话作废；考勤、审批、工资条等历史都不删。
 // 加锁顺序（docs/LOCKING.md「组织架构与员工档案」）：在职店主行 → 目标员工行 → 员工档案行 → 部门行（按 key）。
 
+import { assertFundsHandedOver } from '../advance-controls';
 import { randomInt } from 'node:crypto';
 import type { FastifyInstance, preHandlerAsyncHookHandler } from 'fastify';
 import { z } from 'zod';
@@ -551,6 +552,7 @@ export function registerOaOrgRoutes(app: FastifyInstance, { sql }: Deps) {
       const profile = await lockEmployee(tx, id, req.actor);
       assertVersion(profile, input.version);
       if (profile?.status === 'left') throw conflict('ALREADY_LEFT', '这位员工已经办过离职');
+      await assertFundsHandedOver(tx, id);
       if (profile?.hireDate && input.leaveDate < profile.hireDate) throw unprocessable('LEAVE_BEFORE_HIRE', '离职日期不能早于入职日期');
       await tx`
         INSERT INTO staff_profiles (staff_id, status, leave_date, updated_by) VALUES (${id}, 'left', ${input.leaveDate}, ${req.actor.id})

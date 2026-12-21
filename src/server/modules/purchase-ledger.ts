@@ -72,7 +72,7 @@ type PurchaseLedgerRow = Omit<LedgerEntry, 'department' | 'handler' | 'qty' | 'd
   unit: string | null;
 };
 
-const KIND_ORDER: Record<LedgerKind, number> = { advance: 0, expense: 1, return: 2, topup: 3 };
+const KIND_ORDER: Record<LedgerKind, number> = { advance: 0, expense: 1, offset: 1, return: 2, topup: 3 };
 
 // 部门、经办人筛选：打款与退回补付按所属打款（别名 a），报销按报销单（别名 c）。
 // 逐笔、合计、导出前的笔数都用这两个，口径一致（v0.7.9 审查修正：导出笔数原来没按部门、经办人筛选）
@@ -97,6 +97,12 @@ async function ledgerRows(db: Db, f: LedgerFilter, limit: number | null): Promis
       JOIN departments d ON d.id = a.department_id JOIN staff h ON h.id = a.handler_id
       WHERE s.status = 'active' AND s.settle_date BETWEEN ${f.from} AND ${f.to} ${byAdvance(db, f)}
       UNION ALL
+      SELECT 'offset',e.biz_date,g.biz_no,g.id,a.id,a.doc_no,a.department_id,d.name,a.handler_id,h.display_name,
+             NULL,NULL,e.evidence,NULL,NULL,NULL,NULL,'petty',NULL,NULL,'',e.amount_cents,1
+      FROM gf_advance_events e JOIN gf_docs g ON g.id=e.doc_id JOIN petty_advances a ON a.id=e.advance_id
+        JOIN departments d ON d.id=a.department_id JOIN staff h ON h.id=a.handler_id
+      WHERE e.kind='offset' AND a.status='active' AND e.biz_date BETWEEN ${f.from} AND ${f.to} ${byAdvance(db, f)}
+      UNION ALL
       SELECT 'expense', c.expense_date, c.doc_no, c.id, c.advance_id, a.doc_no,
              c.department_id, d.name, c.handler_id, h.display_name,
              l.name, NULL, NULL, l.category, l.bought_milli, l.received_milli, l.unit, c.pay_source, po.doc_no, c.channel_label, c.channel_note,
@@ -106,7 +112,7 @@ async function ledgerRows(db: Db, f: LedgerFilter, limit: number | null): Promis
       LEFT JOIN petty_advances a ON a.id = c.advance_id LEFT JOIN purchase_orders po ON po.id = c.purchase_order_id
       WHERE c.status = 'confirmed' AND c.expense_date BETWEEN ${f.from} AND ${f.to} ${byClaim(db, f)}
     ) t
-    ORDER BY date DESC, CASE kind WHEN 'advance' THEN 0 WHEN 'expense' THEN 1 WHEN 'return' THEN 2 ELSE 3 END, doc_no, line_no
+    ORDER BY date DESC, CASE kind WHEN 'advance' THEN 0 WHEN 'expense' THEN 1 WHEN 'offset' THEN 1 WHEN 'return' THEN 2 ELSE 3 END, doc_no, line_no
     ${limit ? db`LIMIT ${limit}` : db``}`;
   return rows;
 }
@@ -149,7 +155,9 @@ async function ledgerTotals(db: Db, f: LedgerFilter): Promise<LedgerTotals> {
       coalesce((SELECT sum(a.amount_cents) FROM petty_advances a WHERE a.status = 'active' AND a.advance_date BETWEEN ${f.from} AND ${f.to}
                 ${byAdvance(db, f)}), 0)::bigint AS advance_cents,
       coalesce((SELECT sum(c.amount_cents) FROM expense_claims c WHERE c.status = 'confirmed' AND c.pay_source = 'petty' AND c.expense_date BETWEEN ${f.from} AND ${f.to}
-                ${byClaim(db, f)}), 0)::bigint AS petty_spent_cents,
+                ${byClaim(db, f)}), 0)::bigint
+        + coalesce((SELECT sum(e.amount_cents) FROM gf_advance_events e JOIN petty_advances a ON a.id=e.advance_id
+          WHERE e.kind='offset' AND a.status='active' AND e.biz_date BETWEEN ${f.from} AND ${f.to} ${byAdvance(db, f)}),0)::bigint AS petty_spent_cents,
       coalesce((SELECT sum(c.amount_cents) FROM expense_claims c WHERE c.status = 'confirmed' AND c.pay_source = 'company' AND c.expense_date BETWEEN ${f.from} AND ${f.to}
                 ${byClaim(db, f)}), 0)::bigint AS company_spent_cents,
       coalesce((SELECT sum(s.amount_cents) FROM petty_settlements s JOIN petty_advances a ON a.id = s.advance_id
@@ -191,6 +199,8 @@ export async function ledgerCount(db: Db, f: LedgerFilter): Promise<number> {
     SELECT (SELECT count(*) FROM petty_advances a WHERE a.status = 'active' AND a.advance_date BETWEEN ${f.from} AND ${f.to} ${byAdvance(db, f)})
          + (SELECT count(*) FROM petty_settlements s JOIN petty_advances a ON a.id = s.advance_id
             WHERE s.status = 'active' AND s.settle_date BETWEEN ${f.from} AND ${f.to} ${byAdvance(db, f)})
+         + (SELECT count(*) FROM gf_advance_events e JOIN petty_advances a ON a.id=e.advance_id
+            WHERE e.kind='offset' AND a.status='active' AND e.biz_date BETWEEN ${f.from} AND ${f.to} ${byAdvance(db, f)})
          + (SELECT count(*) FROM expense_claim_lines l JOIN expense_claims c ON c.id = l.claim_id
             WHERE c.status = 'confirmed' AND c.expense_date BETWEEN ${f.from} AND ${f.to} ${byClaim(db, f)}) AS count`;
   return Number(n!.count);

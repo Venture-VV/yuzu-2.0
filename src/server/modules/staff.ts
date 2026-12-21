@@ -13,6 +13,7 @@ import { destroyStaffSessions } from '../auth/session';
 import { writeAudit } from '../lib/audit';
 import { likeContains } from '../lib/like';
 import { currentStoreId, DEFAULT_STORE_ID } from '../lib/store-context';
+import { assertFundsHandedOver } from './advance-controls';
 import { allowedStores } from './stores';
 import type { Deps } from '../lib/context';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../lib/errors';
@@ -437,8 +438,10 @@ export function registerStaffRoutes(app: FastifyInstance, { sql }: Deps) {
         // FOR NO KEY UPDATE（8.0.19，原来是 FOR UPDATE）：改员工的事务之间照旧互相串行，但不再挡住引用店主的写入——
         // 审计、设备事件等记经办人的外键检查要对店主行加 KEY SHARE，FOR UPDATE 会让全店所有店主经手的写入等这个事务提交
         await tx`SELECT id FROM staff WHERE role = 'owner' FOR NO KEY UPDATE`;
-        const [before] = await tx<{ role: Role; duties: Duty[]; active: boolean; displayName: string; system: boolean; position: string | null; permissionAdjust: unknown }[]>`
-        SELECT role, duties, active, display_name, system, position, permission_adjust FROM staff WHERE id = ${id} FOR NO KEY UPDATE`;
+        const [before] = await tx<
+          { departmentId: number | null; role: Role; duties: Duty[]; active: boolean; displayName: string; system: boolean; position: string | null; permissionAdjust: unknown }[]
+        >`
+        SELECT department_id, role, duties, active, display_name, system, position, permission_adjust FROM staff WHERE id = ${id} FOR NO KEY UPDATE`;
         if (!before || before.system) throw notFound('员工不存在');
         // OA-01：办过离职的只能在「组织架构」办理复职（核对手机号、清离职日期），这里不能直接启用（Codex 审查 f5465fe）。锁顺序：员工 → 员工档案
         if (input.active && !before.active) {
@@ -463,6 +466,8 @@ export function registerStaffRoutes(app: FastifyInstance, { sql }: Deps) {
           throw unprocessable('SELF_LOCKOUT', '不能停用自己或取消自己的总裁（店主）岗位');
         }
         const positionChanged = resolved.position !== beforePosition;
+        if (before.active && (!input.active || positionChanged || isSpecialRole(resolved.role) || (input.departmentId !== undefined && input.departmentId !== before.departmentId)))
+          await assertFundsHandedOver(tx, id);
         // 换到的岗位还在（组织架构里新建的部门可以删，8.2.41）；锁顺序：员工 → 员工档案 → 岗位（LOCKING「组织架构与员工档案」）
         if (profileChange) await updateProfile(tx, id, { phone: input.phone, empNo: input.empNo, version: input.profileVersion! }, req.actor.id);
         if (positionChanged && resolved.position) await lockPosition(tx, resolved.position);

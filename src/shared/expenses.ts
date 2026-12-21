@@ -385,8 +385,8 @@ export interface PettyAccountRow {
   lastDate: string | null;
 }
 
-export type PettyJournalKind = 'advance' | 'expense' | 'return' | 'topup';
-export const PETTY_JOURNAL_LABELS: Record<PettyJournalKind, string> = { advance: '打款', expense: '支出', return: '退回', topup: '补付' };
+export type PettyJournalKind = 'advance' | 'expense' | 'offset' | 'return' | 'topup';
+export const PETTY_JOURNAL_LABELS: Record<PettyJournalKind, string> = { advance: '打款', expense: '支出', offset: '自购冲抵', return: '退回', topup: '补付' };
 
 export interface PettyJournalEntry {
   kind: PettyJournalKind;

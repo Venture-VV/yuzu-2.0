@@ -4,6 +4,7 @@
 // 超额三岗顺签（一次、只给本事项、驳回即解冻）、采购部门日累计超 1 万、负责人自购与验收、逾期限制与财总复核、
 // 月度额度核定（共同审批、次月生效）、冲正只追加。
 
+import { stockFixture, prepareReceipt } from './govflow-stock-helpers';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { test } from './steps';
@@ -120,7 +121,12 @@ describe('03 同主体当日供应商限额', () => {
       }
     };
     expect((await atStore(Number(stores[0]!.id))).body.error.code).toBe('GF_TO_FORMAL');
-    const independent = await atStore(Number(stores[1]!.id));
+    // 01 店主只有跨店操作权，本人也须有归属部门。补齐合成员工档案后保留原跨主体断言。
+    expect((await atStore(Number(stores[1]!.id))).body.error.code).toBe('GF_NO_DEPT_HEAD');
+    await ctx.sql`UPDATE staff SET department_id=${nextDept} WHERE id=${ctx.ownerId}`;
+    const independent = await atStore(Number(stores[1]!.id)).finally(async () => {
+      await ctx.sql`UPDATE staff SET department_id=NULL WHERE id=${ctx.ownerId}`;
+    });
     expect(independent.status).toBe(200);
     const [row] = await ctx.sql`SELECT entity_id,payload FROM gf_docs WHERE id=${independent.body.docId}`;
     expect(Number(row!.entityId)).toBe(Number(other!.id));
@@ -244,7 +250,11 @@ describe('采购部门日累计（场景 38）', () => {
     expect(formal.body.error.code).toBe('GF_TO_FORMAL');
     const urgent = await petty(buyer, costDept, { amountCents: 1, urgent: true });
     expect(urgent.status).toBe(200);
-    expect(labels(await doc(urgent.body.docId, buyer))).toEqual(['部门负责人', '财总', 'CFO']);
+    // 01 跨部门代购先保留申请人本部门确认，费用部门的三岗特批不合并。
+    expect(labels(await doc(urgent.body.docId, buyer))).toEqual(['申请部门负责人', '部门负责人', '财总', 'CFO']);
+    expect((await act(ctx, c('gf_head'), urgent.body.docId, 1)).status).toBe(403);
+    expect((await act(ctx, c('gf_sc'), urgent.body.docId, 1)).body.currentLevel).toBe(2);
+    expect((await act(ctx, c('gf_head'), urgent.body.docId, 2)).body.currentLevel).toBe(3);
   });
 });
 
@@ -264,7 +274,11 @@ describe('负责人自购（场景 41）', () => {
     const ok = await api(ctx.app, c('gf_clerk'), 'POST', `/api/gf/petty/${r.body.docId}/accept`, { clientKey: randomUUID(), actualCents: yuan(300), invoiceNo: 'FP-9', stockIn: true });
     expect(ok.status).toBe(403);
     await ctx.sql`UPDATE staff SET department_id = ${d} WHERE id = ${p.ids.gf_clerk2!}`;
-    const ok2 = await api(ctx.app, c('gf_clerk2'), 'POST', `/api/gf/petty/${r.body.docId}/accept`, { clientKey: randomUUID(), actualCents: yuan(300), invoiceNo: 'FP-9', stockIn: true });
+    // 41：同部门在职不代表实际收货。未指定时仍拒绝，指定后凭原打款、照片和明细验收。
+    const url = `/api/gf/petty/${r.body.docId}/accept`;
+    expect((await api(ctx.app, c('gf_clerk2'), 'POST', url, { clientKey: randomUUID(), actualCents: yuan(300), stockIn: true })).status).toBe(403);
+    const { payload } = await prepareReceipt(ctx, p, r.body.docId, await stockFixture(ctx, p, d), yuan(300));
+    const ok2 = await api(ctx.app, c('gf_clerk2'), 'POST', url, { ...payload, invoiceNo: 'FP-9' });
     expect(ok2.status, JSON.stringify(ok2.body)).toBe(200);
     expect((await doc(r.body.docId, c('gf_head'))).status).toBe('completed');
     await ctx.sql`UPDATE staff SET department_id = ${p.deptId} WHERE id = ${p.ids.gf_clerk2!}`;

@@ -36,6 +36,7 @@ import { idParam, parse, positiveCents } from '../../lib/validate';
 import { assertNotFuture, assertSameMonth, dateIn, docDateSchema, loadInventorySettings, logApproval, nextDocNo, overThreshold, setTxTimeouts, todayIn } from './common';
 import { hashRequest } from '../../lib/idempotency';
 import { approvalBrief, approveCurrent, closeApproval, returnCurrent, submitForApproval } from '../approvals/engine';
+import { assertLooseAccount } from '../payments/index';
 import { contractPlan } from '../payments/plan';
 import { assertNoHoldOnReceipts } from '../payments/hold';
 import { loadPaymentRules } from '../payments/rules';
@@ -398,6 +399,7 @@ export async function assertNotReservedByBatch(tx: Tx, allocations: { kind: 'rec
 }
 
 export async function confirmPayment(tx: Tx, p: { id: number; supplierId: number; amountCents: number; payDate: string }, actor: Actor, comment = '') {
+  await assertLooseAccount(tx, p.supplierId, p.id);
   const allocs = await tx<{ kind: 'receipt' | 'opening'; targetId: number; amountCents: number }[]>`
     SELECT CASE WHEN receipt_doc_id IS NOT NULL THEN 'receipt' ELSE 'opening' END AS kind,
            coalesce(receipt_doc_id, opening_payable_id) AS target_id, amount_cents
@@ -446,6 +448,7 @@ export async function createPayment(deps: Deps, raw: unknown, actor: Actor, ip?:
       // 页面上确认作废过的编号（结果待确认后作废，v0.7.22）：原请求晚到也不登记
       await assertNotFenced(tx, input.clientKey, 'payment', erpOpAbandoned);
       await lockSupplier(tx, input.supplierId);
+      await assertLooseAccount(tx, input.supplierId);
       // 挂合同的货款要走付款申请（v0.7.32，P7）
       await assertNoContractReceipts(tx, input.allocations);
       await checkAllocations(tx, input.supplierId, input.allocations, null);

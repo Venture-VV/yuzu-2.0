@@ -19,7 +19,7 @@ import { monthRange, useHandlers } from '../expenses/queries';
 import { useDepartments } from '../inventory/queries';
 import { search, useLedger } from './queries';
 
-const KIND_TONE: Record<LedgerEntry['kind'], 'lake' | 'clay' | 'pine' | 'yuzu'> = { advance: 'lake', expense: 'clay', return: 'pine', topup: 'yuzu' };
+const KIND_TONE: Record<LedgerEntry['kind'], 'lake' | 'clay' | 'pine' | 'yuzu'> = { advance: 'lake', expense: 'clay', offset: 'clay', return: 'pine', topup: 'yuzu' };
 
 function Totals({ t, className }: { t: LedgerTotals; className?: string }) {
   return (
@@ -46,6 +46,7 @@ function Totals({ t, className }: { t: LedgerTotals; className?: string }) {
 }
 
 function entryLink(e: LedgerEntry) {
+  if (e.kind === 'offset') return `/oa/gov/${e.refId}`;
   if (e.kind === 'expense') return `/erp/expenses?claim=${e.refId}`;
   return e.advanceId ? `/erp/petty?advance=${e.advanceId}` : null;
 }

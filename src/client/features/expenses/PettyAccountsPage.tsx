@@ -21,7 +21,7 @@ import { Badge, Button, Card, Field, Input, MoneyInput, Notice, Select, Skeleton
 import { ErpPage } from '../erp/ErpHome';
 import { monthRange, search, useHandlers, useInvalidateExpenses, usePettyAccounts, usePettyJournal } from './queries';
 
-const KIND_TONE: Record<PettyJournalKind, string> = { advance: 'text-lake', expense: 'text-clay', return: 'text-ink-2', topup: 'text-pine' };
+const KIND_TONE: Record<PettyJournalKind, string> = { advance: 'text-lake', expense: 'text-clay', offset: 'text-clay', return: 'text-ink-2', topup: 'text-pine' };
 
 export function PettyAccountsPage() {
   const can = useCan();
@@ -207,7 +207,10 @@ function Journal({ row }: { row: PettyAccountRow }) {
                 </span>
                 <span className="min-w-0 text-[12.5px]">
                   <span className="block truncate">
-                    <Link to={e.kind === 'expense' ? `/erp/expenses?claim=${e.refId}` : `/erp/petty?advance=${e.advanceId}`} className="num font-semibold text-lake hover:underline">
+                    <Link
+                      to={e.kind === 'offset' ? `/oa/gov/${e.refId}` : e.kind === 'expense' ? `/erp/expenses?claim=${e.refId}` : `/erp/petty?advance=${e.advanceId}`}
+                      className="num font-semibold text-lake hover:underline"
+                    >
                       {e.docNo}
                     </Link>
                     <span className="text-ink-3"> · {e.handler.name}</span>
@@ -291,6 +294,7 @@ function AccountDialog({ row, onClose }: { row: PettyAccountRow | null; onClose:
   const limitCents = limit.trim() ? parseYuan(limit) : null;
   const save = async () => {
     if (!row) return;
+    if (!custodianId) return setError('请选择保管人');
     if (limit.trim() && (limitCents === null || limitCents <= 0)) return setError('定额要是大于 0 的金额，不设就留空');
     setBusy(true);
     setError(null);
@@ -323,9 +327,15 @@ function AccountDialog({ row, onClose }: { row: PettyAccountRow | null; onClose:
       }
     >
       <div className="grid gap-3 sm:grid-cols-2">
+        <div className="text-sm text-ink-2 sm:col-span-2">
+          首次开立须由非保管人的财总复核。
+          <Link className="font-semibold text-pine" to="/oa/gov?box=advances">
+            去业财法申请或交接
+          </Link>
+        </div>
         <Field label="保管人" htmlFor="pa-custodian">
-          <Select id="pa-custodian" value={custodianId} onChange={(e) => setCustodianId(e.target.value)} data-testid="pa-custodian">
-            <option value="">不设</option>
+          <Select disabled={!!row?.custodian} id="pa-custodian" value={custodianId} onChange={(e) => setCustodianId(e.target.value)} data-testid="pa-custodian">
+            <option value="">请选择保管人</option>
             {handlers.data?.map((h) => (
               <option key={h.id} value={h.id}>
                 {h.name}

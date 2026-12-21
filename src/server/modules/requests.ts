@@ -45,6 +45,7 @@ import { badRequest, conflict, forbidden, notFound, unprocessable } from '../lib
 import { idParam, parse } from '../lib/validate';
 import { erpOpAbandoned } from './erp-ops';
 import { FixItemsInput, recordFixItems } from './mall-fix';
+import { currentStoreId as activeRequestStore } from '../lib/store-context';
 import { closeDraftsOfRequest, closeDraftsOnSubmit, DraftRef } from './request-drafts';
 import { loadExpenseRules } from './expenses';
 import { docDateSchema, logApproval, requestLineIssuedSql, sourcingHolds } from './inventory/common';
@@ -373,6 +374,7 @@ export async function getRequest(db: Db, actor: Actor, requestId: number, timezo
   const [extra] = await db<
     {
       note: string;
+      pettySource?: PurchaseRequest['pettySource'];
       reviewedByName: string | null;
       reviewedAt: string | null;
       reason: string | null;
@@ -382,7 +384,7 @@ export async function getRequest(db: Db, actor: Actor, requestId: number, timezo
       mall: PurchaseRequest['mall'];
     }[]
   >`
-    SELECT r.note, rb.display_name AS reviewed_by_name, r.reviewed_at, r.reason, r.is_synthetic, sc.display_name AS stock_checked_by_name, r.stock_checked_at,
+    SELECT r.note,r.petty_source, rb.display_name AS reviewed_by_name, r.reviewed_at, r.reason, r.is_synthetic, sc.display_name AS stock_checked_by_name, r.stock_checked_at,
            CASE WHEN r.source = 'mall' THEN json_build_object(
              'externalNo', r.external_no, 'contactName', r.contact_name,
              'store', CASE WHEN st.id IS NULL THEN NULL ELSE json_build_object('id', st.id, 'name', st.name) END,
@@ -426,6 +428,7 @@ export async function getRequest(db: Db, actor: Actor, requestId: number, timezo
   return {
     ...toSummary(row),
     ...extra!,
+    ...(extra?.pettySource && !(await seesRequestPricesNow(db, actor)) && Number(row.requesterId) !== actor.id ? { pettySource: null } : {}),
     canDeptConfirm,
     canStockCheck,
     canAnswerSubstitute,
@@ -524,6 +527,7 @@ const CreateInput = BodyInput.extend({ clientKey: z.uuid('缺少有效的操作�
 
 /** 采购商城带来的行（8.1.31）：意向供应商与商城的几项，写进同一张需求单 */
 export interface MallLineExtra {
+  pettyUnitCents: number | null;
   supplierId: number | null;
   mallSkuCode: string;
   priceVersion: string;
@@ -578,10 +582,10 @@ export async function writeLines(tx: Db, requestId: number, lines: LineWrite[]) 
     const [row] = await tx<{ id: number }[]>`
       INSERT INTO purchase_request_lines (request_id, line_no, material_id, name, purpose, qty_milli, unit, link, details, ref_price_cents, note,
                                           supplier_id, supplier_info, mall_sku_code, price_version, brand_model, expected_category, reason_text, freight_cents, tax_rate_bp,
-                                          custom_kind, custom_spec)
+                                          custom_kind, custom_spec, petty_unit_cents)
       VALUES (${requestId}, ${lineNo}, ${l.materialId}, ${l.name}, ${l.purpose}, ${l.qtyMilli}, ${l.unit}, ${l.link}, ${l.details}, ${l.refPriceCents}, ${l.note},
               ${l.supplierId ?? null}, ${l.supplierInfo ?? ''}, ${l.mallSkuCode ?? ''}, ${l.priceVersion ?? ''}, ${l.brandModel ?? ''}, ${l.expectedCategory ?? ''}, ${l.reasonText ?? ''},
-              ${l.freightCents ?? null}, ${l.taxRateBp ?? null}, ${l.customKind ?? null}, ${l.customSpec ? tx.json(l.customSpec as never) : null})
+              ${l.freightCents ?? null}, ${l.taxRateBp ?? null}, ${l.customKind ?? null}, ${l.customSpec ? tx.json(l.customSpec as never) : null}, ${l.pettyUnitCents ?? null})
       RETURNING id`;
     let sort = 0;
     for (const imageId of l.imageIds) {
@@ -628,6 +632,13 @@ export async function deptConfirmFor(
   }
   const headId = Number(d.headId);
   return { state: actor.id === headId || actor.role === 'owner' ? 'confirmed' : 'pending', headId };
+}
+
+// 03 零采转正式需求必须经过现有主管环节。原申请人、代填人和店主都不能替本人确认。
+async function formalConfirm(db: Db, deptId: number, actor: Actor, requesterId: number, lines: LineWrite[]) {
+  const { headId } = await deptConfirmFor(db, deptId, actor, lines, true);
+  if (!headId || headId === requesterId || headId === actor.id) throw conflict('PETTY_HEAD_REQUIRED', '请先配置在岗且独立的部门主管，保留草稿后再提交。');
+  return { state: 'pending' as const, headId };
 }
 
 /**
@@ -701,12 +712,22 @@ export async function createRequest(deps: Deps, raw: unknown, actor: Actor, ip?:
       const lines = await withRefPrices(tx, actor, input.lines);
       const docNo = await nextDocNo(tx, 'purchase_request', 'XQ', todayIn(deps.config.timezone));
       const approvableOn = await approvableOnFor(tx, deps.config.timezone);
-      const confirm = await deptConfirmFor(tx, deptId, actor, lines);
+      const [source] = draftKey
+        ? await tx<
+            { pettySource: NonNullable<PurchaseRequest['pettySource']>; closed: boolean }[]
+          >`SELECT petty_source,closed_at IS NOT NULL AS closed FROM erp_drafts WHERE key=${draftKey} AND staff_id=${actor.id} AND petty_source IS NOT NULL FOR UPDATE`
+        : [];
+      const confirm = source ? await formalConfirm(tx, deptId, actor, actor.id, lines) : await deptConfirmFor(tx, deptId, actor, lines);
+      if (source?.closed) throw conflict('DRAFT_CLOSED', '零采草稿已提交或已删除，请查回原单。');
+      if (source) {
+        const [store] = await tx`SELECT 1 FROM stores WHERE id=${activeRequestStore()} AND id=${source.pettySource.storeId} AND entity_id=${source.pettySource.entityId} AND active`;
+        if (!store || source.pettySource.departmentId !== deptId) throw conflict('PETTY_SOURCE_CHANGED', '门店、主体或承担部门与转入的零采不一致，请核对。');
+      }
       const [row] = await tx<{ id: number }[]>`
         INSERT INTO purchase_requests (doc_no, department_id, requester_id, need_by, note, status, client_key, priority, approvable_on,
-                                       dept_confirm, dept_head_id, dept_confirmed_by, dept_confirmed_at)
+                                       dept_confirm, dept_head_id, dept_confirmed_by, dept_confirmed_at,petty_source)
         VALUES (${docNo}, ${deptId}, ${actor.id}, ${input.needBy}, ${input.note}, 'submitted', ${input.clientKey}, ${input.priority}, ${approvableOn},
-                ${confirm.state}, ${confirm.headId}, ${confirm.state === 'confirmed' ? actor.id : null}, ${confirm.state === 'confirmed' ? tx`now()` : null})
+                ${confirm.state}, ${confirm.headId}, ${confirm.state === 'confirmed' ? actor.id : null}, ${confirm.state === 'confirmed' ? tx`now()` : null},${source ? tx.json(source.pettySource as never) : null})
         RETURNING id`;
       await writeLines(tx, row!.id, lines);
       // 核库（8.1.10，CK13）：不用主管确认的提交就看要不要核库
@@ -745,11 +766,12 @@ export async function lockRequest(tx: Db, requestId: number) {
       deptHeadId: number | null;
       stockCheck: StockCheckState;
       source: PurchaseRequestSummary['source'];
+      fromPetty: boolean;
       /** 退回 / 不采购 / 撤回的原因（终止申购记「终止：」开头） */
       reason: string | null;
     }[]
   >`
-    SELECT id, status, requester_id, department_id, doc_no, approvable_on, priority, dept_confirm, dept_head_id, stock_check, source, reason
+    SELECT id, status, requester_id, department_id, doc_no, approvable_on, priority, dept_confirm, dept_head_id, stock_check, source, reason, petty_source IS NOT NULL AS from_petty
     FROM purchase_requests WHERE id = ${requestId} FOR UPDATE`;
   if (!r) throw notFound('需求单不存在');
   return r;
@@ -780,7 +802,7 @@ export async function updateRequest(deps: Deps, requestId: number, raw: unknown,
     // 修改、退回后再提交都算重新提交：提交时间与截单后的最早可通过日期按这一次算（03）
     const approvableOn = await approvableOnFor(tx, deps.config.timezone);
     // 主管确认（8.0.17）：重新提交按这一次的内容与现在的规则、主管重新算；原来确认过的要重新确认
-    const confirm = await deptConfirmFor(tx, r.departmentId, actor, lines);
+    const confirm = r.fromPetty ? await formalConfirm(tx, r.departmentId, actor, r.requesterId, lines) : await deptConfirmFor(tx, r.departmentId, actor, lines);
     await tx`
       UPDATE purchase_requests SET need_by = ${input.needBy}, note = ${input.note}, priority = ${input.priority}, status = 'submitted', reason = NULL,
              submitted_at = now(), approvable_on = ${approvableOn}, updated_at = now(),
@@ -808,6 +830,13 @@ export async function actOnRequest(deps: Deps, requestId: number, action: 'appro
       case 'dept-return': {
         const me = await myContext(tx, actor);
         if (!isHeadOf(me, actor, r)) throw forbidden('只有这个部门的主管（或店主）能做主管确认');
+        if (
+          r.fromPetty &&
+          (actor.id === r.requesterId ||
+            actor.id !== r.deptHeadId ||
+            !(await tx`SELECT 1 FROM departments d JOIN staff h ON h.id=d.head_id WHERE d.id=${r.departmentId} AND h.active AND h.id=${actor.id}`)[0])
+        )
+          throw forbidden('零采转入单由在岗且独立的原主管确认，主管有变请重新提交');
         if (action === 'dept-confirm') {
           if (r.deptConfirm === 'confirmed') return;
           if (r.status !== 'submitted' || r.deptConfirm !== 'pending') throw conflict('INVALID_STATE', '这张需求单现在不用主管确认');
@@ -825,6 +854,7 @@ export async function actOnRequest(deps: Deps, requestId: number, action: 'appro
       case 'approve':
         if (!can(actor, 'request.review')) throw forbidden('当前账号不能审核需求单');
         if (r.status === 'approved') return;
+        if (r.fromPetty && actor.id === r.requesterId) throw forbidden('不能审核自己从零采转入的需求');
         if (r.status !== 'submitted') throw conflict('INVALID_STATE', '只有待审核的需求单可以通过');
         // 主管确认（8.0.17，LC1）：要主管先确认的，确认以前不能通过（可以退回或定为不采购）
         if (r.deptConfirm === 'pending') {

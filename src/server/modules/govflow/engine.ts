@@ -4,15 +4,19 @@
 
 import {
   GF_CC_ROLES,
+  GF_CONTROL_FLAGS,
   GF_ROLE_SHORT,
   ccTargets,
   ccUrgent,
   deriveStatus,
   nodeLabel,
-  planFlow,
+  identities,
+  recusedOf,
+  proxyFor,
+  seatPool,
   seatsFor,
   seatsOf,
-  selfSeat,
+  mayConfirm,
   type DerivedStatus,
   type GfFlowStatus,
   type GfNode,
@@ -22,10 +26,14 @@ import {
 import type { Db, Sql, Tx } from '../../db';
 import type { Actor } from '../../lib/context';
 import { dateIn, todayIn } from '../../lib/dates';
-import { conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
+import { AppError, conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
 import { nextDocNo } from '../../lib/tx';
 import { notify } from '../oa/notifications';
-import { assertNotFenced } from '../../lib/fences';
+import { withProxies } from './proxies';
+import { assertNotPaused } from './holds';
+import { policyFor, preparePlan, riskFlags } from './policy';
+import { hashRequest } from '../../lib/idempotency';
+import { assertNotFenced, lockOpKey } from '../../lib/fences';
 import { erpOpAbandoned } from '../erp-ops';
 import { DEFAULT_STORE_TIMEZONE } from '@shared/business-date';
 
@@ -65,6 +73,12 @@ export interface FlowRow {
 }
 
 export interface SeatSnapshot {
+  controlFlags?: string[];
+  riskDigest?: string | null;
+  homeDepartmentId?: number | null;
+  homeHeadId?: number | null;
+  policy?: import('@shared/govflow-control').PolicyView;
+  ccRoles?: readonly GfRole[];
   members: Partial<Record<GfRole, number[]>>;
   deptHeadId: number | null;
 }
@@ -87,9 +101,11 @@ export function docOf(r: Record<string, unknown>): DocRow {
 }
 const flowOf = (r: FlowRow): FlowRow => ({ ...r, id: Number(r.id), docId: Number(r.docId), submittedBy: Number(r.submittedBy) });
 
-export async function loadDoc(db: Db, id: number, lock = false): Promise<DocRow> {
+// 47。内控裁决必须能锁住暂停中的原单。其余所有写入口在读到行锁后再检查内控状态。
+export async function loadDoc(db: Db, id: number, lock: boolean | 'control' = false): Promise<DocRow> {
   const [r] = lock ? await db`SELECT * FROM gf_docs WHERE id = ${id} FOR UPDATE` : await db`SELECT * FROM gf_docs WHERE id = ${id}`;
   if (!r) throw notFound('没有这个事项');
+  if (lock === true) await assertNotPaused(db, id);
   return docOf(r);
 }
 
@@ -232,7 +248,7 @@ async function snapshotStillInForce(db: Db, flowId: number, ids: number[], entit
 export async function deptHeadOf(db: Db, departmentId: number | null): Promise<number | null> {
   if (departmentId === null) return null;
   const [d] = await db<{ headId: number | null }[]>`
-    SELECT d.head_id FROM departments d LEFT JOIN staff s ON s.id = d.head_id WHERE d.id = ${departmentId} AND (d.head_id IS NULL OR s.active)`;
+    SELECT d.head_id FROM departments d LEFT JOIN staff s ON s.id = d.head_id WHERE d.id = ${departmentId} AND d.active AND (d.head_id IS NULL OR s.active)`;
   return num(d?.headId);
 }
 
@@ -255,24 +271,42 @@ export async function seatContext(db: Db, doc: DocRow, flow: FlowRow): Promise<S
     members = {};
     for (const role of new Set([...Object.keys(snap.members), ...Object.keys(live)]) as Set<GfRole>) {
       const kept = (snap.members[role] ?? []).map(Number).filter((id) => active.has(id) && inForce.has(`${role}:${id}`));
-      members[role] = kept.length ? kept : (live[role] ?? []);
+      // WB2 普通审核保留原快照。新单特批、终审及内控须仍有直接授权。
+      const sensitive = role === 'internal_control' || flow.nodes.some((n) => (n.serialSpecial || n.stage === 'special' || n.stage === 'final') && seatsOf(n).includes(role));
+      const current = sensitive && snap.policy ? kept.filter((id) => live[role]?.includes(id)) : kept;
+      members[role] = current.length ? current : (live[role] ?? []);
     }
     deptHeadId = snap.deptHeadId && active.has(Number(snap.deptHeadId)) ? Number(snap.deptHeadId) : liveHead;
   }
-  const specialSigners = flow.nodes.some((n) => n.serialSpecial)
-    ? (await db<{ actorId: number; level: number }[]>`SELECT actor_id, level FROM gf_flow_actions WHERE flow_id = ${flow.id} AND action = 'approve'`)
-        .filter((r) => flow.nodes[Number(r.level) - 1]?.serialSpecial)
-        .map((r) => Number(r.actorId))
-    : undefined;
-  return {
-    specialSigners,
-    members,
-    deptHeadId,
-    performerId: doc.performerId,
-    submittedBy: flow.submittedBy,
-    subjectStaffId: doc.subjectStaffId,
-    initiatorId: doc.createdBy,
-  };
+  const signers = await db<{ actorId: number; principalId: number | null; level: number; seat: string }[]>`
+    SELECT a.actor_id,m.staff_id AS principal_id,a.level,a.seat FROM gf_flow_actions a
+    LEFT JOIN gf_role_proxies p ON p.id=a.proxy_id LEFT JOIN gf_role_members m ON m.id=p.member_id
+    WHERE a.flow_id=${flow.id} AND (a.action='approve' OR (a.action='skip' AND a.seat='internal_control'))
+    UNION ALL SELECT actor_id,NULL::bigint,level,'internal_control' FROM gf_control_events WHERE flow_id=${flow.id}
+      AND action IN ('pause','hard','return','verify')`;
+  const both = (r: (typeof signers)[number]) => [Number(r.actorId), ...(r.principalId ? [Number(r.principalId)] : [])];
+  const homeHeadId = snap?.homeDepartmentId && flow.nodes.some((n) => n.homeHead) ? await deptHeadOf(db, snap.homeDepartmentId) : null;
+  if (snap?.policy && flow.nodes.some((n) => n.serialSpecial)) deptHeadId = liveHead;
+  const withAgents = await withProxies(
+    db,
+    {
+      specialSigners: signers.filter((r) => r.seat !== 'internal_control' && flow.nodes[Number(r.level) - 1]?.serialSpecial).flatMap(both),
+      controlSigners: signers.filter((r) => r.seat === 'internal_control').flatMap(both),
+      finalSigners: signers.filter((r) => r.seat !== 'internal_control' && flow.nodes[Number(r.level) - 1]?.stage === 'final').flatMap(both),
+      otherSigners: signers.filter((r) => r.seat !== 'internal_control').flatMap(both),
+      members,
+      deptHeadId,
+      homeHeadId,
+      performerId: doc.performerId && members.performer?.includes(doc.performerId) ? doc.performerId : null,
+      submittedBy: flow.submittedBy,
+      subjectStaffId: doc.subjectStaffId,
+      initiatorId: doc.createdBy,
+    },
+    doc,
+    day,
+  );
+  if (flow.status === 'pending') reserveControl(flow.nodes.slice(flow.currentLevel - 1), withAgents);
+  return withAgents;
 }
 
 // ───────────────────────── 新建事项 ─────────────────────────
@@ -298,12 +332,14 @@ export interface NewDoc {
 export async function insertDoc(tx: Tx, input: NewDoc, actor: Actor, today: string): Promise<number> {
   // 发起（合同、付款、报销、出差、招待、HR 批次……都走这里）：页面或小程序确认作废过的编号不再建（8.2.46，员工小程序线要的「确认作废」）
   await assertNotFenced(tx, input.clientKey, 'gf_create', erpOpAbandoned);
+  if (input.relatedDocId) await assertNotPaused(tx, input.relatedDocId);
+  const flags = await riskFlags(tx, { docType: input.docType, payload: input.payload ?? {}, flags: [...(input.flags ?? [])] });
   const bizNo = await nextDocNo(tx, 'gf_doc', 'YCF', today);
   const [row] = await tx<{ id: number }[]>`
     INSERT INTO gf_docs (biz_no, doc_type, title, note, entity_id, department_id, amount_cents, payload, flags, performer_id, subject_staff_id,
                          related_doc_id, client_key, request_hash, created_by, due_on)
     VALUES (${bizNo}, ${input.docType}, ${input.title}, ${input.note ?? ''}, ${input.entityId ?? null}, ${input.departmentId ?? null}, ${input.amountCents ?? null},
-            ${tx.json((input.payload ?? {}) as never)}, ${[...new Set(input.flags ?? [])]}, ${input.performerId ?? null}, ${input.subjectStaffId ?? null},
+            ${tx.json((input.payload ?? {}) as never)}, ${flags}, ${input.performerId ?? null}, ${input.subjectStaffId ?? null},
             ${input.relatedDocId ?? null}, ${input.clientKey}, ${input.requestHash}, ${actor.id}, ${input.dueOn ?? null})
     RETURNING id`;
   return Number(row!.id);
@@ -313,16 +349,37 @@ export async function insertDoc(tx: Tx, input: NewDoc, actor: Actor, today: stri
 
 /** 这一级已经出过结论的席位（同意或自动跳过） */
 async function filledSeats(db: Db, flowId: number, level: number): Promise<{ seats: Set<string>; people: Set<number> }> {
-  const rows = await db<{ seat: string; actorId: number; action: string }[]>`
-    SELECT seat, actor_id, action FROM gf_flow_actions WHERE flow_id = ${flowId} AND level = ${level} AND action IN ('approve', 'skip')`;
-  return { seats: new Set(rows.map((r) => r.seat)), people: new Set(rows.filter((r) => r.action === 'approve').map((r) => Number(r.actorId))) };
+  const rows = await db<{ seat: string; actorId: number; principalId: number | null; action: string }[]>`
+    SELECT a.seat, a.actor_id, a.action,m.staff_id AS principal_id FROM gf_flow_actions a
+    LEFT JOIN gf_role_proxies p ON p.id=a.proxy_id LEFT JOIN gf_role_members m ON m.id=p.member_id
+    WHERE a.flow_id = ${flowId} AND a.level = ${level} AND a.action IN ('approve', 'skip')`;
+  return {
+    seats: new Set(rows.map((r) => r.seat)),
+    people: new Set(rows.filter((r) => r.action === 'approve').flatMap((r) => [Number(r.actorId), ...(r.principalId ? [Number(r.principalId)] : [])])),
+  };
+}
+
+// 47 只沿用本单原内控本人已签的无异议。异议、退回补件和裁决记录均不自动折算为批准。
+async function priorControl(tx: Tx, doc: DocRow, flow: FlowRow, node: GfNode) {
+  const digest = flow.seatSnapshot?.riskDigest;
+  if (!digest || flow.round < 2 || node.kind !== 'role' || node.role !== 'internal_control' || node.stage !== 'review') return;
+  const [previous] = await tx`SELECT f.round,a.actor_id FROM gf_flows f JOIN gf_flow_actions a ON a.flow_id=f.id
+    WHERE f.doc_id=${doc.id} AND f.round<${flow.round} AND f.status='returned' AND f.seat_snapshot->>'riskDigest'=${digest}
+    AND a.action='approve' AND a.seat='internal_control' AND NOT EXISTS (
+      SELECT 1 FROM gf_flows later WHERE later.doc_id=f.doc_id AND later.round>=f.round AND
+      (later.seat_snapshot->>'riskDigest' IS DISTINCT FROM ${digest} OR EXISTS(SELECT 1 FROM gf_control_events e WHERE e.flow_id=later.id))
+    ) ORDER BY f.round DESC LIMIT 1`;
+  if (!previous) return;
+  const current = await seatContext(tx, doc, flow);
+  if (!seatsFor(node, Number(previous.actorId), current).includes('internal_control')) return;
+  return { id: Number(previous.actorId), round: previous.round };
 }
 
 /**
  * 自动跳过（记一条 skip，不算谁同意）：部门负责人一级、履约执行人一级由本人发起的视同已确认（负责人自己发起、自己就是履约执行人）。
  * 返回审批是不是走完了。
  */
-async function advance(tx: Tx, _doc: DocRow, flow: FlowRow, ctx: SeatContext, actorId: number, from = flow.currentLevel): Promise<'pending' | 'approved'> {
+async function advance(tx: Tx, doc: DocRow, flow: FlowRow, ctx: SeatContext, actorId: number, from = flow.currentLevel): Promise<'pending' | 'approved'> {
   // stored：库里现在记的级别（同意以后调用方从下一级开始找，库里还是原来那一级）
   const stored = flow.currentLevel;
   let level = from;
@@ -335,7 +392,12 @@ async function advance(tx: Tx, _doc: DocRow, flow: FlowRow, ctx: SeatContext, ac
     const { seats } = await filledSeats(tx, flow.id, level);
     for (const seat of seatsOf(node)) {
       if (seats.has(seat)) continue;
-      if (!node.serialSpecial && selfSeat(seat, ctx)) {
+      const prior = seat === 'internal_control' ? await priorControl(tx, doc, flow, node) : undefined;
+      if (prior) {
+        await tx`INSERT INTO gf_flow_actions(flow_id,level,action,seat,actor_id,comment,request_hash)
+        VALUES(${flow.id},${level},'skip',${seat},${prior.id},${'风险及依据未变，引用第 ' + prior.round + ' 轮内控无异议结论'},${flow.seatSnapshot!.riskDigest!})`;
+        seats.add(seat);
+      } else if (mayConfirm(node, seat, ctx)) {
         await tx`
           INSERT INTO gf_flow_actions (flow_id, level, action, seat, actor_id, comment)
           VALUES (${flow.id}, ${level}, 'skip', ${seat}, ${flow.submittedBy}, ${seat === 'dept_head' ? '部门负责人本人发起，视同已确认' : '履约执行人本人发起，视同已确认'})`;
@@ -360,8 +422,8 @@ export async function waitingSeats(db: Db, doc: DocRow, flow: FlowRow, ctx?: Sea
   const out: { seat: string; staffIds: number[] }[] = [];
   for (const seat of seatsOf(node)) {
     if (seats.has(seat)) continue;
-    const pool = seat === 'dept_head' ? (c.deptHeadId ? [c.deptHeadId] : []) : seat === 'performer' ? (c.performerId ? [c.performerId] : []) : (c.members[seat] ?? []);
-    out.push({ seat, staffIds: pool.filter((id) => !people.has(id) && seatsFor(node, id, c).includes(seat as never)) });
+    const pool = seatPool(node, seat, c);
+    out.push({ seat, staffIds: pool.filter((id) => identities(c, seat, id).every((i) => !people.has(i)) && seatsFor(node, id, c).includes(seat as never)) });
   }
   return out;
 }
@@ -369,16 +431,31 @@ export async function waitingSeats(db: Db, doc: DocRow, flow: FlowRow, ctx?: Sea
 export const seatLabel = (seat: string) => (seat === 'dept_head' ? '部门负责人' : seat === 'performer' ? '内部履约执行人' : (GF_ROLE_SHORT[seat as GfRole] ?? seat));
 
 /** 提醒当前这一级能审的人 */
-async function notifyTodo(tx: Tx, doc: DocRow, flow: FlowRow, ctx: SeatContext) {
+export async function notifyTodo(tx: Tx, doc: DocRow, flow: FlowRow, ctx: SeatContext) {
   const waiting = await waitingSeats(tx, doc, flow, ctx);
   const ids = [...new Set(waiting.flatMap((w) => w.staffIds))];
   await notify(tx, ids, {
     kind: 'approval_todo',
     title: `业财法待审：${doc.title}`,
-    body: `${doc.bizNo} 第 ${flow.currentLevel} 级（${nodeLabel(flow.nodes[flow.currentLevel - 1]!)}）等你审批`,
+    body: `${doc.bizNo} 第 ${flow.currentLevel} 级（${nodeLabel(flow.nodes[flow.currentLevel - 1]!)}）等你审批${flow.seatSnapshot?.policy ? ' · 适用版本 ' + flow.seatSnapshot.policy.version : ''}`,
     link: `/oa/gov/${doc.id}`,
     ref: { type: 'gf_doc', id: doc.id },
   });
+}
+
+// 内控与原审批分离。兼职的内控只能在其他必审都有替补时办理；唯一可用的内控不能先签其他岗位。
+export function reserveControl(nodes: readonly GfNode[], ctx: SeatContext) {
+  const ic = nodes.find((n) => n.kind === 'role' && n.role === 'internal_control');
+  if (!ic) return;
+  const others = nodes.filter((n) => n !== ic);
+  if (approverProblems(others, ctx).length) return;
+  const eligible = (ctx.members.internal_control ?? []).filter((id) => {
+    if (!seatsFor(ic, id, ctx).includes('internal_control')) return false;
+    const trial = { ...ctx, controlSigners: [...(ctx.controlSigners ?? []), id] };
+    return !approverProblems(others, trial).length;
+  });
+  ctx.members = { ...ctx.members, internal_control: eligible };
+  if (eligible.length === 1) ctx.reservedControlId = eligible[0];
 }
 
 export interface ApproverProblem {
@@ -416,10 +493,21 @@ export function maxDistinctSeats(pools: readonly (readonly number[])[]): number 
  */
 export function approverProblems(nodes: readonly GfNode[], ctx: SeatContext): ApproverProblem[] {
   const out: ApproverProblem[] = [];
+  const finals = nodes.filter((n) => n.stage === 'final');
+  if (finals.length > 1) {
+    const pools = finals.flatMap((node) =>
+      seatsOf(node).map((seat) =>
+        seatPool(node, seat, ctx)
+          .filter((id) => seatsFor(node, id, ctx).includes(seat))
+          .map((id) => proxyFor(ctx, seat, id)?.principalId ?? id),
+      ),
+    );
+    if (maxDistinctSeats(pools) < pools.length) out.push({ code: 'GF_COSIGN_SAME', message: '多级终审必须有不同的有效授权人，不能由同一人或其代理重复审批' });
+  }
   for (const node of nodes) {
     for (const seat of seatsOf(node)) {
-      if (!node.serialSpecial && selfSeat(seat, ctx)) continue;
-      const pool = seat === 'dept_head' ? (ctx.deptHeadId ? [ctx.deptHeadId] : []) : seat === 'performer' ? (ctx.performerId ? [ctx.performerId] : []) : (ctx.members[seat] ?? []);
+      if (mayConfirm(node, seat, ctx)) continue;
+      const pool = seatPool(node, seat, ctx);
       if (!pool.some((id) => seatsFor(node, id, ctx).includes(seat as never))) {
         out.push({
           code: 'GF_NO_APPROVER',
@@ -432,7 +520,12 @@ export function approverProblems(nodes: readonly GfNode[], ctx: SeatContext): Ap
     }
     // 会签 / 并行分审要不同的人坐每一席
     if (node.kind === 'all') {
-      const pools = node.roles.map((r) => (ctx.members[r] ?? []).filter((id) => seatsFor(node, id, ctx).includes(r)));
+      // 代理与原授权只提供一个独立席位，不能把两人算成两份授权。
+      const pools = node.roles.map((r) =>
+        seatPool(node, r, ctx)
+          .filter((id) => seatsFor(node, id, ctx).includes(r))
+          .map((id) => proxyFor(ctx, r, id)?.principalId ?? id),
+      );
       if (maxDistinctSeats(pools) < node.roles.length) out.push({ code: 'GF_COSIGN_SAME', message: `「${nodeLabel(node)}」要 ${node.roles.length} 个不同的人审批，现在配的人不够` });
     }
   }
@@ -449,7 +542,8 @@ export async function everApproved(db: Db, docId: number): Promise<boolean> {
   return !!r;
 }
 
-export async function submitFlow(tx: Tx, doc: DocRow, template: GfNode[], actor: Actor, opts: { reauthorize?: boolean } = {}): Promise<FlowRow> {
+export async function submitFlow(tx: Tx, doc: DocRow, template: GfNode[], actor: Actor, opts: { reauthorize?: boolean; wechatEvidence?: boolean } = {}): Promise<FlowRow> {
+  await assertNotPaused(tx, doc.id);
   if (doc.withdrawnAt) throw conflict('GF_WITHDRAWN', '这个事项已撤回，不能再提交');
   const last = await latestFlow(tx, doc.id, true);
   if (last?.status === 'pending') throw conflict('GF_PENDING', '这个事项正在审批，不用重复提交');
@@ -471,9 +565,17 @@ export async function submitFlow(tx: Tx, doc: DocRow, template: GfNode[], actor:
   if (template.some((n) => n.kind === 'performer') && doc.performerId === null) {
     throw unprocessable('GF_NO_PERFORMER', '合同类事项要先选内部履约执行人');
   }
-  const plan = planFlow(template, { members, deptHeadId, performerId: doc.performerId, submittedBy: actor.id, subjectStaffId: doc.subjectStaffId, initiatorId: doc.createdBy, flags: doc.flags });
-  // 每一级都要有人能审（回避以后），没人的不让提交：避免卡在半路
-  const ctx: SeatContext = { members, deptHeadId, performerId: doc.performerId, submittedBy: actor.id, subjectStaffId: doc.subjectStaffId, initiatorId: doc.createdBy };
+  const day = gfToday();
+  const { plan, ctx, warnings, homeDepartmentId, flags } = await preparePlan(
+    tx,
+    doc,
+    template,
+    { members, deptHeadId, performerId: doc.performerId, submittedBy: actor.id, subjectStaffId: doc.subjectStaffId, initiatorId: doc.createdBy },
+    day,
+  );
+  if (warnings.length) throw unprocessable('GF_NO_DEPT_HEAD', warnings[0]!);
+  if (plan.nodes.some((n) => n.kind === 'performer') && (!doc.performerId || !members.performer?.includes(doc.performerId))) throw unprocessable('GF_PERFORMER_ROLE', '履约执行人没有适用授权');
+  reserveControl(plan.nodes, ctx);
   const problem = approverProblems(plan.nodes, ctx)[0];
   if (problem) throw unprocessable(problem.code, problem.message, problem.seat ? { seat: problem.seat } : undefined);
   const round = (last?.round ?? 0) + 1;
@@ -481,14 +583,15 @@ export async function submitFlow(tx: Tx, doc: DocRow, template: GfNode[], actor:
   const cfg = locked ? null : await activeFlowConfig(tx, doc.docType);
   const configVersion = cfg?.nodes ? cfg.version : null;
   if (configVersion !== null) plan.notes.unshift(`按「流程与阈值」里设置的流程（第 ${configVersion} 版）`);
+  const snapshot = await policyFor(tx, doc, plan.nodes, flags, cfg?.version ?? null, day, await ccRolesFor(tx, doc));
   const [row] = await tx<FlowRow[]>`
     INSERT INTO gf_flows (doc_id, round, nodes, notes, submitted_by, seat_snapshot, config_version)
-    VALUES (${doc.id}, ${round}, ${tx.json(plan.nodes as never)}, ${plan.notes}, ${actor.id}, ${tx.json({ members, deptHeadId } as never)}, ${configVersion})
+    VALUES (${doc.id}, ${round}, ${tx.json(plan.nodes as never)}, ${plan.notes}, ${actor.id}, ${tx.json({ members, deptHeadId, homeDepartmentId, homeHeadId: ctx.homeHeadId, ...snapshot } as never)}, ${configVersion})
     RETURNING *`;
   const flow = flowOf(row!);
   const r = await advance(tx, doc, flow, ctx, actor.id);
   if (r === 'approved') await onApproved(tx, doc, flow, actor);
-  else await notifyTodo(tx, doc, flow, ctx);
+  else if (!opts.wechatEvidence) await notifyTodo(tx, doc, flow, ctx);
   return flow;
 }
 
@@ -500,20 +603,33 @@ export type ActKind = 'approve' | 'return' | 'reject';
  * 审当前这一级。approve：坐上自己能坐、还空着的一席（会签里一个人只坐一席），席位都齐了进下一级；
  * return：退回提交人改了再交；reject：驳回（不通过，会签任一人不同意即不通过）。调用方已锁住事项一行。
  */
-export async function actFlow(tx: Tx, doc: DocRow, actor: Actor, input: { action: ActKind; level: number; comment: string; clientKey: string; extra?: unknown }) {
+export async function actFlow(tx: Tx, doc: DocRow, actor: Actor, input: { flowId?: number; action: ActKind; level: number; comment: string; clientKey: string; extra?: unknown }) {
   // 同一编号原样重提拿回「已办过」；编号用在了别的事项、别的动作上拒绝（锁里核对内容，2026-12-09 同类排查）
-  const [done] = await tx<{ docId: number; level: number; action: string; actorId: number; comment: string }[]>`
-    SELECT f.doc_id, a.level, a.action, a.actor_id, a.comment FROM gf_flow_actions a JOIN gf_flows f ON f.id = a.flow_id WHERE a.client_key = ${input.clientKey}`;
+  await lockOpKey(tx, input.clientKey);
+  const requestHash = hashRequest({ ...input, clientKey: undefined });
+  const [done] = await tx<{ docId: number; level: number; action: string; actorId: number; comment: string; requestHash: string | null }[]>`
+    SELECT f.doc_id, a.level, a.action, a.actor_id, a.comment,a.request_hash FROM gf_flow_actions a JOIN gf_flows f ON f.id = a.flow_id WHERE a.client_key = ${input.clientKey}`;
   if (done) {
-    if (Number(done.docId) !== doc.id || Number(done.level) !== input.level || done.action !== input.action || Number(done.actorId) !== actor.id || done.comment !== input.comment)
+    if (
+      Number(done.docId) !== doc.id ||
+      Number(done.level) !== input.level ||
+      done.action !== input.action ||
+      Number(done.actorId) !== actor.id ||
+      done.comment !== input.comment ||
+      (done.requestHash && done.requestHash !== requestHash)
+    )
       throw conflict('IDEMPOTENCY_CONFLICT', '该操作编号已用于另一次审批，请刷新页面后重新操作');
     return { replayed: true };
   }
   // 同意、退回、驳回：确认作废过的编号不再记（8.2.46）
   await assertNotFenced(tx, input.clientKey, 'gf_act', erpOpAbandoned);
+  if ((await tx`SELECT 1 FROM idempotency_keys WHERE key=${input.clientKey}`).length) throw conflict('IDEMPOTENCY_CONFLICT', '编号已用于其他操作');
+  await assertNotPaused(tx, doc.id);
   const flow = await latestFlow(tx, doc.id, true);
   if (!flow || flow.status !== 'pending') throw conflict('GF_NOT_PENDING', '这个事项现在不在审批中，请刷新后再看');
+  if (input.flowId !== undefined && input.flowId !== flow.id) throw conflict('GF_MOVED', '审批轮次已改变，请刷新');
   if (input.level !== flow.currentLevel) throw conflict('GF_MOVED', `这个事项已经走到第 ${flow.currentLevel} 级（别人刚审过），请刷新后再看`, { level: flow.currentLevel });
+  await lockAuthority(tx, doc, flow, actor.id);
   const ctx = await seatContext(tx, doc, flow);
   const node = flow.nodes[flow.currentLevel - 1]!;
   const mine = seatsFor(node, actor.id, ctx);
@@ -522,14 +638,25 @@ export async function actFlow(tx: Tx, doc: DocRow, actor: Actor, input: { action
     throw forbidden(recused ? '这是你本人的事项，按回避规则要由其他审批人处理' : `这一级由「${nodeLabel(node)}」审批，你不在这一级的审批人里`);
   }
   const { seats, people } = await filledSeats(tx, flow.id, flow.currentLevel);
+  if (input.action !== 'approve' && mine.includes('internal_control')) throw unprocessable('GF_CONTROL_REQUIRED', '请从内控处理区说明依据，选择退回补正或暂停');
+  const available = mine.filter((s) => !seats.has(s) && identities(ctx, s, actor.id).every((id) => !people.has(id)));
+  if (!available.length) throw conflict('GF_ALREADY', '本人或代理已在本级出过结论');
   if (input.action === 'approve') {
-    if (people.has(actor.id)) throw conflict('GF_ALREADY', '你已经在这一级同意过了；共同审批要另一位同意');
-    const seat = mine.find((s) => !seats.has(s));
-    if (!seat) throw conflict('GF_ALREADY', '这一级你能审的那一席已经有人同意了');
+    const seat = available.find((s) => {
+      const taken = new Set([...people, ...identities(ctx, s, actor.id)]);
+      const rest = seatsOf(node).filter((r) => r !== s && !seats.has(r));
+      const pools = rest.map((r) =>
+        seatPool(node, r, ctx)
+          .filter((id) => seatsFor(node, id, ctx).includes(r) && identities(ctx, r, id).every((i) => !taken.has(i)))
+          .map((id) => proxyFor(ctx, r, id)?.principalId ?? id),
+      );
+      return maxDistinctSeats(pools) === rest.length;
+    });
+    if (!seat) throw conflict('GF_COSIGN_SAME', '代理或本人重复占位，请由另一独立授权人审批');
     await hooksOf(doc.docType).beforeApprove?.(tx, doc, flow, { level: flow.currentLevel, final: flow.currentLevel === flow.nodes.length, actor, extra: input.extra });
     await tx`
-      INSERT INTO gf_flow_actions (flow_id, level, action, seat, actor_id, comment, client_key)
-      VALUES (${flow.id}, ${flow.currentLevel}, 'approve', ${seat}, ${actor.id}, ${input.comment}, ${input.clientKey})`;
+      INSERT INTO gf_flow_actions (flow_id, level, action, seat, actor_id, comment, client_key,proxy_id,request_hash)
+      VALUES (${flow.id}, ${flow.currentLevel}, 'approve', ${seat}, ${actor.id}, ${input.comment}, ${input.clientKey},${proxyFor(ctx, seat, actor.id)?.id ?? null},${requestHash})`;
     seats.add(seat);
     if (!seatsOf(node).every((s) => seats.has(s))) return { replayed: false, outcome: 'partial' as const };
     const r = await advance(tx, doc, flow, ctx, actor.id, flow.currentLevel + 1);
@@ -537,15 +664,14 @@ export async function actFlow(tx: Tx, doc: DocRow, actor: Actor, input: { action
       await onApproved(tx, doc, flow, actor);
       return { replayed: false, outcome: 'approved' as const };
     }
-    if (node.serialSpecial) ctx.specialSigners = [...(ctx.specialSigners ?? []), actor.id];
-    await notifyTodo(tx, doc, flow, ctx);
+    await notifyTodo(tx, doc, flow, await seatContext(tx, doc, flow));
     return { replayed: false, outcome: 'advanced' as const };
   }
   if (input.comment.trim().length < 2) throw unprocessable('GF_REASON', input.action === 'return' ? '请写退回原因（至少 2 个字）' : '请写驳回原因（至少 2 个字）');
-  const seat = mine.find((s) => !seats.has(s)) ?? mine[0]!;
+  const seat = available[0]!;
   await tx`
-    INSERT INTO gf_flow_actions (flow_id, level, action, seat, actor_id, comment, client_key)
-    VALUES (${flow.id}, ${flow.currentLevel}, ${input.action}, ${seat}, ${actor.id}, ${input.comment}, ${input.clientKey})`;
+    INSERT INTO gf_flow_actions (flow_id, level, action, seat, actor_id, comment, client_key,proxy_id,request_hash)
+    VALUES (${flow.id}, ${flow.currentLevel}, ${input.action}, ${seat}, ${actor.id}, ${input.comment}, ${input.clientKey},${proxyFor(ctx, seat, actor.id)?.id ?? null},${requestHash})`;
   const status = input.action === 'return' ? 'returned' : 'rejected';
   await tx`UPDATE gf_flows SET status = ${status}, finished_at = now(), finished_by = ${actor.id} WHERE id = ${flow.id}`;
   await hooksOf(doc.docType).ended?.(tx, doc, status, actor);
@@ -559,27 +685,125 @@ export async function actFlow(tx: Tx, doc: DocRow, actor: Actor, input: { action
   return { replayed: false, outcome: status };
 }
 
+// 在原事项和轮次之后锁定授权。审批与执行均在写入之前重读有效期、岗位、撤销及代理关系。
+async function lockAuthority(tx: Tx, doc: DocRow, flow: FlowRow, actorId: number) {
+  const ids = [doc.departmentId, flow.seatSnapshot?.homeDepartmentId].filter((id): id is number => !!id);
+  if (ids.length) await tx`SELECT id FROM departments WHERE id IN ${tx(ids)} ORDER BY id FOR SHARE`;
+  await tx`SELECT m.id FROM gf_role_members m JOIN staff s ON s.id=m.staff_id
+      WHERE (m.entity_id IS NULL OR m.entity_id=${doc.entityId}) AND (m.department_id IS NULL OR m.department_id=${doc.departmentId})
+      AND m.revoked_at IS NULL ORDER BY m.id FOR SHARE OF m,s`;
+  await tx`SELECT id FROM staff WHERE id=${actorId} OR id IN (SELECT actor_id FROM gf_flow_actions WHERE flow_id=${flow.id}) ORDER BY id FOR SHARE`;
+}
+
+/** 原签批原样保留，新单在生效与执行时复核终审、特批、内控及代理。旧单不猜授权版本。 */
+export async function executionIssue(db: Db, doc: DocRow, flow: FlowRow): Promise<string | null> {
+  const recorded = flow.seatSnapshot?.controlFlags;
+  if (recorded) {
+    try {
+      const current = await riskFlags(db, doc);
+      if (GF_CONTROL_FLAGS.some((flag) => current.includes(flag) && !recorded.includes(flag))) return '风险依据变化，请重新提交内控核验';
+    } catch (error) {
+      if (error instanceof AppError && error.code === 'GF_SOURCE') return error.message;
+      throw error;
+    }
+  }
+  const signed = await db<{ actorId: number; level: number; seat: GfRole | 'dept_head'; proxyId: number | null; action: string; requestHash: string | null }[]>`
+    SELECT actor_id,level,seat,proxy_id,action,request_hash FROM gf_flow_actions WHERE flow_id=${flow.id} AND action IN ('approve','skip') ORDER BY id`;
+  const ctx = await seatContext(db, doc, flow);
+  const live = await loadMembers(db, doc.entityId, doc.departmentId);
+  const blocked = recusedOf(ctx);
+  for (const a of signed) {
+    const node = flow.nodes[a.level - 1]!;
+    const critical = node.serialSpecial || node.stage === 'final' || node.stage === 'special';
+    if (a.action === 'skip') {
+      if (critical) return '终审或特批缺少独立签字，须重新授权';
+      if (a.seat === 'internal_control' && a.requestHash && !live.internal_control?.includes(Number(a.actorId))) return '引用的内控授权已失效，请重新核验';
+      continue;
+    }
+    if (critical && blocked.has(Number(a.actorId))) return '终审或特批涉及本人，须重新授权';
+    if (!a.proxyId && !flow.seatSnapshot?.policy) continue;
+    const invalid = '原审批人或代理授权失效，请重新核实授权后执行';
+    if (a.proxyId) {
+      if (!ctx.proxies?.some((p) => p.id === Number(a.proxyId) && p.agentId === Number(a.actorId) && p.role === a.seat)) return invalid;
+    } else if (critical || a.seat === 'internal_control') {
+      if (a.seat === 'dept_head') {
+        if ((await deptHeadOf(db, doc.departmentId)) !== Number(a.actorId)) return invalid;
+      } else if (!live[a.seat]?.includes(Number(a.actorId))) return invalid;
+    }
+  }
+  return null;
+}
+export async function assertExecutionAuthority(tx: Tx, doc: DocRow, flow: FlowRow) {
+  await lockAuthority(tx, doc, flow, flow.submittedBy);
+  const issue = await executionIssue(tx, doc, flow);
+  if (issue) throw conflict('GF_AUTH_STALE', issue);
+}
+// B14、40：出纳独立核过微信原件后，在原轮次补记外部签署。保留实际录入人和渠道，
+// 已签的席位只比对，不重签。严禁用它跳过内控、一般审批、退回或驳回。
+export async function applyWechatEvidence(tx: Tx, doc: DocRow, flow: FlowRow, cashier: Actor, signatures: readonly { staffId: number; seat: string; at: string }[]) {
+  if (
+    !((doc.docType === 'general' && doc.payload.paymentAuthorization === true) || (doc.docType === 'petty_purchase' && doc.payload.serialSpecial === true)) ||
+    flow.status !== 'pending' ||
+    flow.nodes.length !== 3 ||
+    signatures.length !== 3 ||
+    !flow.nodes.every((n, i) => n.serialSpecial && seatsOf(n).length === 1 && seatsOf(n)[0] === signatures[i]!.seat)
+  )
+    throw conflict('GF_SPECIAL_FLOW', '只有原单三岗顺签可以核验微信授权');
+  await assertNotPaused(tx, doc.id);
+  await lockAuthority(tx, doc, flow, cashier.id);
+  for (let i = flow.currentLevel - 1; i < 3; i++) {
+    const sign = signatures[i]!;
+    const ctx = await seatContext(tx, doc, flow);
+    if (!seatsFor(flow.nodes[i]!, sign.staffId, ctx).some((seat) => seat === sign.seat)) throw forbidden('微信确认人与原单审批席位不符');
+    await hooksOf(doc.docType).beforeApprove?.(
+      tx,
+      doc,
+      { ...flow, currentLevel: i + 1 },
+      {
+        level: i + 1,
+        final: i === 2,
+        actor: cashier,
+        extra: { channel: 'wechat', confirmation: sign },
+      },
+    );
+    await tx`INSERT INTO gf_flow_actions(flow_id,level,action,seat,actor_id,comment)
+       VALUES (${flow.id},${i + 1},'approve',${sign.seat},${sign.staffId},${`微信同意 ${sign.at}，出纳 #${cashier.id} 核验登记`})`;
+  }
+  await advance(tx, doc, flow, await seatContext(tx, doc, flow), cashier.id, 4);
+  await onApproved(tx, doc, flow, cashier);
+}
+
 // ───────────────────────── 知会 ─────────────────────────
 
-/** 审批通过以后知会董事长、业态总经理、财总、CFO（已在审批链里出过结论的、提交人不重复知会） */
-/** 报销类（8.2.17，《业财法审批与 WCP 需求变更》7.3 第 3 条）：通过前至少要有一条有人同意的审批记录（节点、审批人、时间、动作），全是自动跳过的不放行 */
-const NEEDS_HUMAN_APPROVAL = new Set(['expense', 'travel', 'entertain']);
+/** 异议已由原内控提出，记该席处理完毕；不写同意，不把裁决人记作原终审。 */
+export async function resumeControl(tx: Tx, doc: DocRow, flow: FlowRow, objectorId: number, actorId: number) {
+  if (flow.status !== 'pending') return;
+  const node = flow.nodes[flow.currentLevel - 1]!;
+  if (node.kind === 'role' && node.role === 'internal_control') {
+    if (flow.currentLevel >= flow.nodes.length || node.stage !== 'review') throw conflict('GF_CONTROL_FINAL', '内控不能替代终审，请先核实原审批链');
+    await tx`INSERT INTO gf_flow_actions(flow_id,level,action,seat,actor_id,comment)
+      VALUES(${flow.id},${flow.currentLevel},'skip','internal_control',${objectorId},'原内控异议已处理，恢复后续审批，非终审同意')`;
+    const ctx = await seatContext(tx, doc, flow);
+    const state = await advance(tx, doc, flow, ctx, actorId, flow.currentLevel + 1);
+    if (state === 'approved') throw conflict('GF_CONTROL_FINAL', '必须完成独立终审');
+  }
+  await notifyTodo(tx, doc, flow, await seatContext(tx, doc, flow));
+}
 
 async function onApproved(tx: Tx, doc: DocRow, flow: FlowRow, actor: Actor) {
-  if (NEEDS_HUMAN_APPROVAL.has(doc.docType)) {
-    const [a] = await tx`SELECT 1 FROM gf_flow_actions WHERE flow_id = ${flow.id} AND action = 'approve' LIMIT 1`;
-    if (!a) throw unprocessable('GF_NO_APPROVAL_RECORD', '报销至少要有一位审批人同意才能通过（不能全部自动跳过），请店主在「业财法 → 角色映射」里配好审批人');
-  }
+  const [a] = await tx`SELECT 1 FROM gf_flow_actions WHERE flow_id = ${flow.id} AND action = 'approve' LIMIT 1`;
+  if (!a) throw unprocessable('GF_NO_APPROVAL_RECORD', '至少要有一位审批人同意才能通过（不能全部自动跳过），请店主在「业财法 → 角色映射」里配好审批人');
+  await assertExecutionAuthority(tx, doc, flow);
   const hooks = hooksOf(doc.docType);
   await hooks.approved?.(tx, doc, actor);
   await notify(tx, [flow.submittedBy], {
     kind: 'approval_result',
     title: `业财法通过：${doc.title}`,
-    body: `${doc.bizNo} 已审批通过，待执行`,
+    body: doc.docType === 'advance' && doc.payload.kind === 'standing' ? `${doc.bizNo} 已复核开立，打款另行登记` : `${doc.bizNo} 已审批通过，待执行`,
     link: `/oa/gov/${doc.id}`,
     ref: { type: 'gf_doc', id: doc.id },
   });
-  await addCc(tx, doc, { reason: '审批通过', special: false, actorId: actor.id, roles: await ccRolesFor(tx, doc) });
+  await addCc(tx, doc, { reason: '审批通过', special: false, actorId: actor.id, roles: flow.seatSnapshot?.ccRoles ?? (await ccRolesFor(tx, doc)) });
 }
 
 /** 写知会（同一事项同一人只一次）；即时的马上发站内信，其他的等日报 */
@@ -650,16 +874,32 @@ export async function sendCcDigest(db: Sql, timeZone: string, now = new Date()):
 export async function statusOf(db: Db, doc: DocRow, flowStatus: GfFlowStatus | null, timeZone: string): Promise<DerivedStatus> {
   // 关联的特批：挂在这个事项上的，或付款申请引用的（紧急付款先特批、后发起）
   const specialId = doc.payload.specialId ? Number(doc.payload.specialId) : 0;
-  const [s] = await db<{ n: number }[]>`SELECT count(*)::int AS n FROM gf_specials WHERE (doc_id = ${doc.id} OR id = ${specialId}) AND backfilled_at IS NULL`;
-  return deriveStatus({
+  const [s] = await db<{ n: number; contractDue: string | null }[]>`SELECT count(*) FILTER(WHERE s.backfilled_at IS NULL)::int AS n,
+    min(t.due_on) FILTER(WHERE t.required AND t.resolved_at IS NULL)::text AS contract_due FROM gf_specials s LEFT JOIN gf_contract_tasks t ON t.special_id=s.id
+    WHERE (s.doc_id=${doc.id} OR s.id=${specialId}) AND NOT coalesce(t.cancelled,false)`;
+  const [source] =
+    doc.docType === 'general' && doc.payload.paymentAuthorization
+      ? await db<{ paid: number; due: string | null }[]>`SELECT coalesce(sum(p.amount_cents),0)::bigint AS paid, (min(t.due_on) FILTER (WHERE t.closed_at IS NULL))::text AS due
+      FROM gf_payment_events e JOIN gf_flows f ON f.id=e.flow_id JOIN gf_payouts p ON p.doc_id=e.doc_id
+      LEFT JOIN gf_payout_tasks t ON t.payout_id=p.id WHERE e.kind='reserve' AND f.doc_id=${doc.id}`
+      : [];
+  const [task] = source
+    ? [source]
+    : doc.docType === 'payment'
+      ? await db<{ due: string | null }[]>`SELECT min(t.due_on)::text AS due FROM gf_payout_tasks t JOIN gf_payouts p ON p.id=t.payout_id WHERE p.doc_id=${doc.id} AND t.closed_at IS NULL`
+      : [];
+  const deadlines = [s?.contractDue, task?.due, doc.backfillOpen ? doc.dueOn : null].filter((x): x is string => !!x).sort();
+  const status = deriveStatus({
     flow: flowStatus,
     withdrawn: !!doc.withdrawnAt,
-    execStarted: !!doc.execStartedAt,
-    completed: !!doc.completedAt,
+    execStarted: !!doc.execStartedAt || !!source?.paid,
+    completed: !!doc.completedAt || (!!source?.paid && source.paid === doc.amountCents),
     archived: !!doc.archivedAt,
-    specialUnfilled: (s?.n ?? 0) > 0,
-    backfillOpen: doc.backfillOpen,
-    dueOn: doc.dueOn,
+    specialUnfilled: (s?.n ?? 0) > 0 || !!task?.due,
+    backfillOpen: doc.backfillOpen || !!s?.contractDue,
+    dueOn: deadlines[0] ?? doc.dueOn,
     today: todayIn(timeZone),
   });
+  if (task?.due && task.due < todayIn(timeZone)) status.overdue = true;
+  return status;
 }

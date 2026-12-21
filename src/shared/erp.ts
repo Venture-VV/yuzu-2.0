@@ -619,6 +619,7 @@ export const ERP_OP_TYPES = [
   // 8.2.46 业财法审批：发起（合同、付款、报销、出差、招待等）与处理（同意、退回、驳回），只能查回、作废自己的（迁移 782）
   'gf_create',
   'gf_act',
+  'gf_advance',
 ] as const;
 export type ErpOpType = (typeof ERP_OP_TYPES)[number];
 export const ERP_OP_LABELS: Record<ErpOpType, string> = {
@@ -738,6 +739,7 @@ export const ERP_OP_LABELS: Record<ErpOpType, string> = {
   oa_face_review_batch: '批量人脸审核',
   gf_create: '业财法审批发起',
   gf_act: '业财法审批处理',
+  gf_advance: '借款与备用金登记',
 };
 export interface ErpOpLookup {
   /** 已经登记成功：refId 是那张单据（退回 / 补付另给所在的打款） */
