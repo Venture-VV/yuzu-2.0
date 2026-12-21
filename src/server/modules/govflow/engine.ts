@@ -259,7 +259,13 @@ export async function seatContext(db: Db, doc: DocRow, flow: FlowRow): Promise<S
     }
     deptHeadId = snap.deptHeadId && active.has(Number(snap.deptHeadId)) ? Number(snap.deptHeadId) : liveHead;
   }
+  const specialSigners = flow.nodes.some((n) => n.serialSpecial)
+    ? (await db<{ actorId: number; level: number }[]>`SELECT actor_id, level FROM gf_flow_actions WHERE flow_id = ${flow.id} AND action = 'approve'`)
+        .filter((r) => flow.nodes[Number(r.level) - 1]?.serialSpecial)
+        .map((r) => Number(r.actorId))
+    : undefined;
   return {
+    specialSigners,
     members,
     deptHeadId,
     performerId: doc.performerId,
@@ -329,7 +335,7 @@ async function advance(tx: Tx, _doc: DocRow, flow: FlowRow, ctx: SeatContext, ac
     const { seats } = await filledSeats(tx, flow.id, level);
     for (const seat of seatsOf(node)) {
       if (seats.has(seat)) continue;
-      if (selfSeat(seat, ctx)) {
+      if (!node.serialSpecial && selfSeat(seat, ctx)) {
         await tx`
           INSERT INTO gf_flow_actions (flow_id, level, action, seat, actor_id, comment)
           VALUES (${flow.id}, ${level}, 'skip', ${seat}, ${flow.submittedBy}, ${seat === 'dept_head' ? '部门负责人本人发起，视同已确认' : '履约执行人本人发起，视同已确认'})`;
@@ -412,10 +418,16 @@ export function approverProblems(nodes: readonly GfNode[], ctx: SeatContext): Ap
   const out: ApproverProblem[] = [];
   for (const node of nodes) {
     for (const seat of seatsOf(node)) {
-      if (selfSeat(seat, ctx)) continue;
+      if (!node.serialSpecial && selfSeat(seat, ctx)) continue;
       const pool = seat === 'dept_head' ? (ctx.deptHeadId ? [ctx.deptHeadId] : []) : seat === 'performer' ? (ctx.performerId ? [ctx.performerId] : []) : (ctx.members[seat] ?? []);
       if (!pool.some((id) => seatsFor(node, id, ctx).includes(seat as never))) {
-        out.push({ code: 'GF_NO_APPROVER', message: `「${seatLabel(seat)}」现在没有可以审批的人（没有配角色或都要回避），请店主在「业财法 → 角色映射」里配好再提交`, seat });
+        out.push({
+          code: 'GF_NO_APPROVER',
+          message: node.serialSpecial
+            ? '无法安排三名独立审批人。请核对部门负责人、财总和 CFO 的授权，发起人、提交人和事项本人须回避。'
+            : `「${seatLabel(seat)}」现在没有可以审批的人（没有配角色或都要回避），请店主在「业财法 → 角色映射」里配好再提交`,
+          seat,
+        });
       }
     }
     // 会签 / 并行分审要不同的人坐每一席
@@ -525,6 +537,7 @@ export async function actFlow(tx: Tx, doc: DocRow, actor: Actor, input: { action
       await onApproved(tx, doc, flow, actor);
       return { replayed: false, outcome: 'approved' as const };
     }
+    if (node.serialSpecial) ctx.specialSigners = [...(ctx.specialSigners ?? []), actor.id];
     await notifyTodo(tx, doc, flow, ctx);
     return { replayed: false, outcome: 'advanced' as const };
   }

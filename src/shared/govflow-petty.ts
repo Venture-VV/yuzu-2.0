@@ -2,8 +2,8 @@
 //   · 零星采购分级：单笔 ≤ 3,000 元且 ≤ 50 件基础审核；超出只加审核内容（比价说明）不加层级；普通员工发起一律先过部门负责人；
 //     合同、工程、服务外包、预付款、固定资产不走零星快速通道；
 //   · 防拆单：同日同供应商合并计算（合起来超了就按超出处理并提示疑似拆单）；
-//   · 采购部门当日累计超 1 万：非紧急转正式采购 / 合同，紧急由财总＋CFO 特批；
-//   · 部门备用金台账：按费用承担部门 + 自然日 / 月，日 1 万、月 5 万，80% / 90% 预警；超额由财总＋CFO 合并特批（一个事项触发几个限额只特批一次），
+//   · 采购部门当日累计超 1 万：非紧急转正式采购 / 合同，紧急走三岗顺签；
+//   · 部门备用金台账：按费用承担部门 + 自然日 / 月，日 1 万、月 5 万，80% / 90% 预警；超额由三岗顺签（一个事项触发几个限额只特批一次），
 //     特批形成一次性专项额度只给本事项；额度在数据库事务内锁定重算，冻结 → 验收转实际占用 → 取消 / 差额释放，台账只追加；
 //   · 负责人自购：部门负责人直接用备用金自购，不需采购部门审批（采购部门只收记录），不免验收（部门里另一名员工验收、办部门小仓入库），发票冲抵；
 //   · 逾期：验收期限过了没验收的，限制经办人（保管人）新增借款，恢复要财总复核；
@@ -82,7 +82,7 @@ export interface QuotaFacts {
 export interface QuotaCheck {
   overDaily: boolean;
   overMonthly: boolean;
-  /** 要不要财总＋CFO 合并特批（几个限额都超也只特批一次） */
+  /** 要不要超额特批（几个限额都超也只特批一次） */
   needSpecial: boolean;
   /** 超出部分（按超得多的那个算），特批形成的一次性专项额度 */
   overCents: number;
@@ -101,13 +101,22 @@ export function quotaCheck(f: QuotaFacts): QuotaCheck {
   return { overDaily, overMonthly, needSpecial: overDaily || overMonthly, overCents, warn };
 }
 
-/** 采购部门当日累计：超 1 万（后台可改，limitCents）的非紧急转正式采购 / 合同，紧急要财总＋CFO 特批 */
+/** 采购部门当日累计：超 1 万（后台可改，limitCents）的非紧急转正式采购 / 合同，紧急要三岗顺签 */
 export function purchaseDeptCheck(cumBefore: number, amount: number, urgent: boolean, limitCents: number): 'ok' | 'formal' | 'special' {
   if (cumBefore + amount <= limitCents) return 'ok';
   return urgent ? 'special' : 'formal';
 }
 
-/** 超部门额度或采购部门紧急超额的财总＋CFO 合并特批（8.2.15：店主改了零星采购的流程也照样追加在最后） */
+/** 紧急及超额只走一条顺签链，三个岗位都要本人独立签署。 */
+export function serialSpecialNodes(): GfNode[] {
+  return [
+    { kind: 'dept_head', stage: 'special', serialSpecial: true },
+    { kind: 'role', role: 'finance_chief', stage: 'special', serialSpecial: true },
+    { kind: 'role', role: 'cfo', stage: 'special', serialSpecial: true },
+  ];
+}
+
+/** 旧单沿用原合并特批，不对已冻结的旧单重放新规则。 */
 export const PETTY_SPECIAL_NODE: GfNode = { kind: 'all', roles: ['finance_chief', 'cfo'], label: '财总＋CFO 合并特批', stage: 'special' };
 
 export const PETTY_EVIDENCE = [
@@ -142,6 +151,9 @@ export interface PettyQuotaView {
   /** 超额合并特批的专项额度（只给那一笔，不占普通额度）：今天、本月冻结中 + 已用（业财法 V2.0 第 1 批） */
   specialDay: number;
   specialMonth: number;
+  /** 超额整单待批及拟申请专项，仅展示，不属于已用或冻结。 */
+  pendingDay: number;
+  pendingGapDay: number;
   dayRemaining: number;
   monthRemaining: number;
   warn: 80 | 90 | null;
@@ -152,6 +164,7 @@ export interface PettyQuotaView {
 }
 
 export interface PettyPreview {
+  needSpecial: boolean;
   tier: PettyTier;
   combinedCents: number;
   combinedQty: number;

@@ -1,6 +1,6 @@
 // 业财法 P03：零星采购与备用金额度（docs/APPROVAL_V4.md 第 7 节）。
 //   POST /api/gf/petty/preview            页面预检（不占额度）
-//   POST /api/gf/petty                    发起零星采购：在事务里锁部门额度重算、冻结、按需加财总＋CFO 合并特批
+//   POST /api/gf/petty                    发起零星采购：在事务里锁部门额度重算、冻结、紧急或超额走三岗顺签
 //   POST /api/gf/petty/:id/accept         验收（部门里另一名员工）：冻结转实际占用、差额释放、发票冲抵（没票的后补）
 //   POST /api/gf/petty/:id/invoice        后补发票
 //   POST /api/gf/petty/:id/reverse        冲正（财总；追加负数，不删历史）
@@ -19,6 +19,7 @@ import {
   PETTY_KINDS,
   PETTY_KIND_LABELS,
   PETTY_SPECIAL_NODE,
+  serialSpecialNodes,
   pettyAllowed,
   pettyBasicText,
   pettyTemplate,
@@ -240,13 +241,14 @@ export async function assess(db: Db, actor: Pick<Actor, 'id'>, input: z.infer<ty
   else if (tier === 'enhanced' && missing.length)
     blockedReason = `超出基础审核（${pettyBasicText(rules)}，同主体同日同供应商合并算），请补充${missing.join('、')}${missing.includes('价格依据') ? '（价格依据至少4个字）' : ''}`;
   else if (!opts.skipOverdue) blockedReason = await overdueBlock(db, actor.id, today);
+  const needSpecial = input.urgent || q.needSpecial;
   return {
     entityId,
     supplierDailyCents: rules.pettySupplierDailyCents,
-    preview: { supplierRoute, tier, combinedCents, combinedQty, splitSuspect, quota: { ...q, ...limits, dayTaken, monthTaken }, purchaseDept: pd, blockedReason },
+    preview: { needSpecial, supplierRoute, tier, combinedCents, combinedQty, splitSuspect, quota: { ...q, ...limits, dayTaken, monthTaken }, purchaseDept: pd, blockedReason },
     deptIdOfBuyer: buyerDept,
     purchaseDept: pdId,
-    needSpecial: q.needSpecial || pd === 'special' || supplierRoute === 'special',
+    needSpecial,
   };
 }
 
@@ -317,6 +319,9 @@ async function createPetty(deps: Deps, raw: unknown, actor: Actor, ip?: string):
             splitSuspect: a.preview.splitSuspect,
             selfPurchase,
             needSpecial: a.needSpecial,
+            serialSpecial: a.needSpecial,
+            deferredQuota: a.preview.quota.needSpecial,
+            requestedGapCents: a.preview.quota.overCents,
             overDaily: a.preview.quota.overDaily,
             overMonthly: a.preview.quota.overMonthly,
             purchaseDept: a.preview.purchaseDept,
@@ -327,10 +332,10 @@ async function createPetty(deps: Deps, raw: unknown, actor: Actor, ip?: string):
         actor,
         today,
       );
-      // 超出额度的那一部分冻结在专项特批池（特批通过 = 一次性专项额度只给本事项），其余占部门普通额度；待批期间两池都保留，驳回、撤回一起释放
-      const overCents = a.needSpecial ? a.preview.quota.overCents : 0;
-      await ledger(tx, { deptId: input.departmentId, day: today, kind: 'freeze', amount: input.amountCents - overCents, docId: id, opKey: `freeze:${id}`, note: '申请冻结', actorId: actor.id });
-      await ledger(tx, { deptId: input.departmentId, day: today, kind: 'freeze', amount: overCents, docId: id, opKey: `freeze:${id}`, note: '超额待特批冻结', actorId: actor.id, pool: 'special' });
+      // 05、33 超额整单待批。额度足够（含小额紧急）仍在有效提交时冻结普通余额。
+      if (!a.preview.quota.needSpecial) {
+        await ledger(tx, { deptId: input.departmentId, day: today, kind: 'freeze', amount: input.amountCents, docId: id, opKey: `freeze:${id}`, note: '申请冻结', actorId: actor.id });
+      }
       if (a.needSpecial) {
         const specialNo = await nextDocNo(tx, 'gf_quota_special', 'TE', today);
         await tx`
@@ -341,7 +346,7 @@ async function createPetty(deps: Deps, raw: unknown, actor: Actor, ip?: string):
       await submitFlow(tx, doc, await templateFor(tx, doc), actor);
       // 负责人自购：采购部门只收系统记录（知会供应链负责人，进日报）
       if (selfPurchase) await addCc(tx, doc, { reason: '负责人自购记录（不需采购部门审批）', special: false, actorId: actor.id, roles: ['supply_chain_head'] });
-      if (a.preview.quota.warn && headId) {
+      if (!a.preview.quota.needSpecial && a.preview.quota.warn && headId) {
         await notify(tx, [headId], {
           kind: 'system',
           title: `备用金额度预警 ${a.preview.quota.warn}%`,
@@ -373,15 +378,61 @@ async function createPetty(deps: Deps, raw: unknown, actor: Actor, ip?: string):
 async function releaseFrozen(tx: Tx, doc: DocRow, actorId: number, why: string) {
   const l = await docLedger(tx, doc.id);
   if (l.dept === null || !l.day) return;
+  await lockDepts(tx, [l.dept]);
   await ledger(tx, { deptId: l.dept, day: l.day, kind: 'unfreeze', amount: l.normalFrozen, docId: doc.id, opKey: `unfreeze:${doc.id}:${why}`, note: why, actorId });
   await ledger(tx, { deptId: l.dept, day: l.day, kind: 'unfreeze', amount: l.specialFrozen, docId: doc.id, opKey: `unfreeze:${doc.id}:${why}`, note: why, actorId, pool: 'special' });
 }
 
+/** 重算沿用台账原申请日。特批单只能消费本轮展示的专项上限，核算和记账同一事务。 */
+async function deferredGap(tx: Tx, doc: DocRow) {
+  const day = String(doc.payload.day);
+  const deptId = doc.departmentId!;
+  const amount = doc.amountCents!;
+  await lockDepts(tx, [deptId]);
+  const limits = await limitsOf(tx, deptId, day);
+  const t = await takenOf(tx, deptId, day);
+  const q = quotaCheck({ ...limits, dayTaken: t.dayUsed + t.dayFrozen, monthTaken: t.monthUsed + t.monthFrozen, amount });
+  return { day, deptId, amount, q };
+}
+
 registerHooks('petty_purchase', {
+  lockedNodes: (doc) => (doc.payload.serialSpecial === true ? serialSpecialNodes() : null),
+  beforeSubmit: async (tx, doc, actor) => {
+    if (doc.payload.deferredQuota !== true || (await latestFlow(tx, doc.id))?.status !== 'returned') return;
+    // 退回重提开新一轮，前轮签字作废，保留最初缺口和每轮变动记录。
+    const { q } = await deferredGap(tx, doc);
+    const snapshot = { requestedGapCents: q.overCents, overDaily: q.overDaily, overMonthly: q.overMonthly };
+    await tx`UPDATE gf_docs SET payload = payload || ${tx.json(snapshot)} WHERE id = ${doc.id}`;
+    await writeAudit(tx, {
+      staffId: actor.id,
+      action: 'gf_petty',
+      targetType: 'gf_doc',
+      targetId: doc.id,
+      detail: { op: 'resubmit_gap', previousGapCents: Number(doc.payload.requestedGapCents), ...snapshot },
+    });
+  },
   template: (doc) => pettyTemplate({ needSpecial: doc.payload.needSpecial === true }),
   fixedNodes: (doc) => (doc.payload.needSpecial === true ? [PETTY_SPECIAL_NODE] : []),
   ccRoles: (doc) => (doc.payload.needSpecial ? ['chairman', 'business_gm', 'finance_chief', 'cfo'] : []),
-  approved: async (tx, doc) => {
+  approved: async (tx, doc, actor) => {
+    if (doc.payload.deferredQuota === true) {
+      const { day, deptId, amount, q } = await deferredGap(tx, doc);
+      const cap = Number(doc.payload.requestedGapCents);
+      if (!Number.isSafeInteger(cap) || cap < 0 || q.overCents > cap) {
+        throw conflict('GF_PETTY_REAPPROVE', `部门可用额度已变化，当前专项缺口 ${yuan(q.overCents)} 超出本轮授权范围。请退回给发起人重新提交，由三岗重新审批。`);
+      }
+      const base = { deptId, day, docId: doc.id, opKey: `freeze:${doc.id}`, actorId: actor.id, kind: 'freeze' as const };
+      await ledger(tx, { ...base, amount: amount - q.overCents, note: '顺签通过，冻结普通额度' });
+      await ledger(tx, { ...base, amount: q.overCents, pool: 'special', note: '顺签通过，冻结本单专项额度' });
+      await tx`UPDATE gf_docs SET payload = payload || ${tx.json({ approvedGapCents: q.overCents })} WHERE id = ${doc.id}`;
+      await writeAudit(tx, {
+        staffId: actor.id,
+        action: 'gf_petty',
+        targetType: 'gf_doc',
+        targetId: doc.id,
+        detail: { op: 'approve_gap', day, cap, normalCents: amount - q.overCents, specialCents: q.overCents },
+      });
+    }
     const { pettyAcceptDays } = await loadGfRules(tx);
     await tx`UPDATE gf_docs SET due_on = ${addDays(todayIn(TZ), pettyAcceptDays)} WHERE id = ${doc.id}`;
   },
@@ -472,6 +523,12 @@ async function quotaView(db: Db, deptId: number, name: string, day: string): Pro
   next.setUTCMonth(next.getUTCMonth() + 1);
   const [n] = await db<{ dailyCents: number; monthlyCents: number }[]>`
     SELECT daily_cents, monthly_cents FROM gf_dept_quotas WHERE department_id = ${deptId} AND effective_month = ${next.toISOString().slice(0, 10)}::date`;
+  const [pending] = await db<{ amount: number; gap: number }[]>`
+    SELECT coalesce(sum(d.amount_cents), 0)::bigint AS amount, coalesce(sum((d.payload->>'requestedGapCents')::bigint),0)::bigint AS gap
+    FROM gf_docs d
+    WHERE d.doc_type = 'petty_purchase' AND d.department_id = ${deptId} AND d.payload->>'day' = ${day}
+      AND d.withdrawn_at IS NULL AND d.payload->>'deferredQuota' = 'true'
+      AND (SELECT f.status FROM gf_flows f WHERE f.doc_id = d.id ORDER BY f.round DESC LIMIT 1) IN ('pending','returned')`;
   const [o] = await db<{ overdue: number; split: number }[]>`
     SELECT count(*) FILTER (WHERE d.due_on < ${day}::date AND d.completed_at IS NULL AND d.withdrawn_at IS NULL)::int AS overdue,
            count(*) FILTER (WHERE (d.payload->>'splitSuspect')::boolean)::int AS split
@@ -487,6 +544,8 @@ async function quotaView(db: Db, deptId: number, name: string, day: string): Pro
     dayFrozen: t.dayFrozen,
     monthUsed: t.monthUsed,
     monthFrozen: t.monthFrozen,
+    pendingDay: Number(pending!.amount),
+    pendingGapDay: Number(pending!.gap),
     specialDay: t.specialDay,
     specialMonth: t.specialMonth,
     dayRemaining: limits.dailyLimit - t.dayUsed - t.dayFrozen,

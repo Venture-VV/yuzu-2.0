@@ -1,7 +1,7 @@
 // 业财法「流程与阈值」（8.2.15，《业财法审批与 WCP 需求变更》A2，WB4，设计见 docs/V8215_GF_CONFIG.md）。两端共用的形状与纯校验。
 //   · 每类事项可以存一份自己的流程（按顺序的节点 + 知会角色），不存就用代码里的内置流程；每次保存追加一版，在途单不受影响
 //     （提交时排好的链已经存在那一轮审批上）。节点只用引擎已有的四种：部门负责人、内部履约执行人、某个角色（或签）、几个角色各一人（会签）。
-//   · 零星采购超额的「财总＋CFO 合并特批」是额度规则加的，改了流程也照样追加在最后。
+//   · 紧急或超额零采按固定三岗顺签，普通流程配置不能改变。
 
 import { GF_DOC_TYPES, GF_ROLES, type GfDocType, type GfNode, type GfRole, type GfStage } from './govflow';
 import type { GfRules, PettyPreview } from './govflow-petty';
@@ -25,7 +25,7 @@ export const GF_BUILTIN_FLOW_NOTES: Record<GfDocType, string> = {
   supplier_change: '同供应商入库',
   sku_batch: '核心品类：供应链负责人 → 董事长；其余供应链负责人终审',
   sku_price_change: '同供应商入库',
-  petty_purchase: '部门负责人 → 财务审核人（超出基础线只补材料）；超额度加财总＋CFO 合并特批',
+  petty_purchase: '部门负责人 → 财务审核人（超出基础线只补材料）；紧急或超额走部门负责人 → 财总 → CFO',
   quota_adjust: '财总＋CFO 共同审批',
   contract: '按合同类型与金额：部门负责人 → 履约执行人 → 财法分审 → 终审',
   payment: '按有无合同、类别、金额、预付、发票情况排',

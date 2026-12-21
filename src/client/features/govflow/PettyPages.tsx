@@ -51,7 +51,7 @@ export function PettyPanel({ meta }: { meta: GfMeta }) {
       </div>
       <Card className="p-4 text-[13px] text-ink-2">
         单笔 {rulesYuan(rules.pettyBasicCents)}且 {rules.pettyBasicQty} 件以内基础审核（同日同供应商合并算），超出要写比价说明；部门备用金默认日 {rulesYuan(rules.deptDailyCents)}、月{' '}
-        {rulesYuan(rules.deptMonthlyCents)}（核定过的按核定），超额由财总＋CFO 合并特批；合同、工程、服务外包、预付款、固定资产不走零星采购。
+        {rulesYuan(rules.deptMonthlyCents)}（核定过的按核定），紧急或超额由部门负责人、财总、CFO 依次审批；合同、工程、服务外包、预付款、固定资产不走零星采购。
       </Card>
       {oversight && (
         <DataTable<PettyQuotaView>
@@ -73,6 +73,19 @@ export function PettyPanel({ meta }: { meta: GfMeta }) {
             },
             { key: 'used', header: '今天已用', numeric: true, cell: (q) => <Money cents={q.dayUsed} /> },
             { key: 'frozen', header: '冻结', numeric: true, cell: (q) => <Money cents={q.dayFrozen} /> },
+            {
+              key: 'pending',
+              header: '今日待批 / 缺口',
+              numeric: true,
+              cell: (q) =>
+                q.pendingDay ? (
+                  <>
+                    <Money cents={q.pendingDay} /> / <Money cents={q.pendingGapDay} />
+                  </>
+                ) : (
+                  '—'
+                ),
+            },
             { key: 'special', header: '专项特批', numeric: true, cell: (q) => (q.specialDay ? <Money cents={q.specialDay} /> : '—') },
             { key: 'dayLeft', header: '今天剩余', numeric: true, cell: (q) => <Money cents={q.dayRemaining} className={cn(q.dayRemaining < 0 && 'text-clay')} /> },
             { key: 'monthLeft', header: '本月剩余', numeric: true, cell: (q) => <Money cents={q.monthRemaining} /> },
@@ -253,8 +266,9 @@ function PettyDialog({ meta, rules, onClose }: { meta: GfMeta; rules: GfRules; o
             部门今天已占 ¥{formatAmount(preview.quota.dayTaken)} / ¥{formatAmount(preview.quota.dailyLimit)}，本月 ¥{formatAmount(preview.quota.monthTaken)} / ¥
             {formatAmount(preview.quota.monthlyLimit)}
             {preview.quota.warn && `（达到 ${preview.quota.warn}%）`}
-            {!formal && (preview.quota.needSpecial || preview.supplierRoute === 'special' || preview.purchaseDept === 'special') && ' · 需要特批'}
           </p>
+          {!formal && preview.needSpecial && <p className="font-semibold">部门负责人 → 财总 → CFO，三人依次签齐后才能执行。</p>}
+          {!formal && preview.quota.needSpecial && <p>预计专项缺口 ¥{formatAmount(preview.quota.overCents)}。整单待批，暂不冻结。签齐时按最新余额重算。</p>}
           {preview.blockedReason && <p className="font-semibold">{preview.blockedReason}</p>}
         </div>
       )}
@@ -343,7 +357,26 @@ export function PettyEvidence({ doc }: { doc: GfDocDetail }) {
           提交时当日同供应商累计 <Money cents={p.combinedCents} /> · {String(p.combinedQty ?? '—')} 件{p.splitSuspect === true && ' · 请核对拆单原因'}
         </p>
       )}
-      {p.supplierRoute === 'special' && <p className="text-clay">紧急采购超过同主体供应商日限，须另审特批。</p>}
+      {p.serialSpecial === true && (
+        <p>
+          部门负责人 → 财总 → CFO，三人独立顺签。{p.overDaily === true && ' 超日额度。'}
+          {p.overMonthly === true && ' 超月额度。'}
+        </p>
+      )}
+      {p.deferredQuota === true && typeof p.requestedGapCents === 'number' && (
+        <p>
+          本轮申请专项上限 <Money cents={p.requestedGapCents} />。
+          {typeof p.approvedGapCents === 'number' ? (
+            <>
+              签齐时核定 <Money cents={p.approvedGapCents} />
+              ，限本单使用。
+            </>
+          ) : (
+            '签齐前整单不冻结。缺口扩大须退回重审。'
+          )}
+        </p>
+      )}
+      {p.supplierRoute === 'special' && <p className="text-clay">紧急采购超过同主体供应商日限，并入本单特批。</p>}
       {PETTY_EVIDENCE.map(({ key, label }) =>
         p.tier === 'enhanced' || p[key] ? (
           <p className="whitespace-pre-wrap" key={key}>

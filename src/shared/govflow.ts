@@ -42,18 +42,19 @@ export const GF_ROLE_SHORT: Record<GfRole, string> = { ...GF_ROLE_LABELS, entity
 export const GF_ESCALATION: readonly GfRole[] = ['finance_reviewer', 'finance_chief', 'cfo', 'entity_head', 'chairman'];
 
 /** 审批链的一个节点 */
-export type GfNode =
+export type GfNode = { /** 三岗顺签只允许由服务端指定。老单未设置此标识。 */ serialSpecial?: true } &
   /** 费用承担部门的负责人（部门资料里的负责人） */
-  | { kind: 'dept_head'; stage?: GfStage }
-  /** 单据上指定的内部履约执行人（合同类，部门负责人之后、财法之前自动 +1） */
-  | { kind: 'performer'; stage?: GfStage }
-  /** 某个角色里任意一人同意 */
-  | { kind: 'role'; role: GfRole; stage?: GfStage }
-  /**
-   * 几个角色各由不同的人同意、全部同意才过，任一人不同意即不通过：会签（财总＋CFO）与并行分审（财务、法务分别出结论）。
-   * label 写在审批链上（例如「财总＋CFO 会签」）
-   */
-  | { kind: 'all'; roles: GfRole[]; label?: string; stage?: GfStage };
+  (| { kind: 'dept_head'; stage?: GfStage }
+    /** 单据上指定的内部履约执行人（合同类，部门负责人之后、财法之前自动 +1） */
+    | { kind: 'performer'; stage?: GfStage }
+    /** 某个角色里任意一人同意 */
+    | { kind: 'role'; role: GfRole; stage?: GfStage }
+    /**
+     * 几个角色各由不同的人同意、全部同意才过，任一人不同意即不通过：会签（财总＋CFO）与并行分审（财务、法务分别出结论）。
+     * label 写在审批链上（例如「财总＋CFO 会签」）
+     */
+    | { kind: 'all'; roles: GfRole[]; label?: string; stage?: GfStage }
+  );
 
 /** 节点的性质：review 审核；final 金额 / 风险终审；special 特批（终审、特批两种适用回避） */
 export type GfStage = 'review' | 'final' | 'special';
@@ -181,6 +182,7 @@ export function planFlow(template: readonly GfNode[], ctx: PlanContext): Planned
   }
   // 回避
   nodes = nodes.map((node) => {
+    if (node.serialSpecial) return node;
     if (node.stage !== 'final' && node.stage !== 'special') return node;
     if (node.kind === 'role') {
       if (hasOther(ctx, node.role, recused) || !(ctx.members[node.role] ?? []).some((id) => recused.has(id))) return node;
@@ -217,6 +219,8 @@ export function planFlow(template: readonly GfNode[], ctx: PlanContext): Planned
 // ───────────────────────── 谁能审 ─────────────────────────
 
 export interface SeatContext {
+  /** 本轮已经签过独立特批席位的人 */
+  specialSigners?: readonly number[];
   members: Partial<Record<GfRole, readonly number[]>>;
   deptHeadId: number | null;
   performerId: number | null;
@@ -233,6 +237,14 @@ export interface SeatContext {
 export function seatsFor(node: GfNode, who: number, ctx: SeatContext): (GfRole | 'dept_head' | 'performer')[] {
   const recused = recusedOf(ctx);
   if (recused.has(who)) return [];
+  if (node.serialSpecial) {
+    if (ctx.specialSigners?.includes(who)) return [];
+    if (node.kind === 'role') {
+      // 部门负责人不能再签财总或 CFO。财总候选人还必须给末席留下一名独立的 CFO。
+      if (who === ctx.deptHeadId) return [];
+      if (node.role === 'finance_chief' && !(ctx.members.cfo ?? []).some((id) => id !== who && id !== ctx.deptHeadId && !recused.has(id) && !ctx.specialSigners?.includes(id))) return [];
+    }
+  }
   return seatsOf(node).filter((seat) => {
     if (seat === 'dept_head') return ctx.deptHeadId === who;
     if (seat === 'performer') return ctx.performerId === who;

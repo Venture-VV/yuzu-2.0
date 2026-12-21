@@ -166,6 +166,7 @@ async function preview(deps: Deps, actor: Actor, raw: unknown): Promise<GfPrevie
       entityId = a.entityId;
       payload.tier = a.preview.tier;
       payload.needSpecial = a.needSpecial;
+      payload.serialSpecial = a.needSpecial;
       petty = { tier: a.preview.tier, quota: a.preview.quota, purchaseDept: a.preview.purchaseDept, escalationRole: rules.pettyEscalationRole };
       if (a.preview.blockedReason && (a.preview.purchaseDept === 'formal' || a.preview.supplierRoute === 'formal')) warnings.push(a.preview.blockedReason);
     }
@@ -222,7 +223,7 @@ async function preview(deps: Deps, actor: Actor, raw: unknown): Promise<GfPrevie
       stage: node.stage ?? 'review',
       seats: seatsOf(node).map((seat) => {
         const pool = seat === 'dept_head' ? (deptHeadId ? [deptHeadId] : []) : seat === 'performer' ? (input.performerId ? [input.performerId] : []) : (members[seat] ?? []);
-        const selfSkip = (seat === 'dept_head' && deptHeadId === submittedBy) || (seat === 'performer' && input.performerId === submittedBy);
+        const selfSkip = !node.serialSpecial && ((seat === 'dept_head' && deptHeadId === submittedBy) || (seat === 'performer' && input.performerId === submittedBy));
         return { seat, label: seatLabel(seat), names: pool.filter((id) => seatsFor(node, id, ctx).includes(seat as never)).map(nameOf), selfSkip };
       }),
     })),

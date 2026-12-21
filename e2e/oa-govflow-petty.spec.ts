@@ -39,7 +39,16 @@ test('零采按含税金额和件数提示三项依据，非紧急超日限禁�
   await amount.fill('10000.01');
   await expect(preview).toContainText('转正式采购');
   await expect(submit).toBeDisabled();
+  await page.getByLabel('紧急采购').check();
+  await expect(preview).toContainText('部门负责人 → 财总 → CFO');
+  await expect(preview).toContainText('整单待批');
+  await expect(submit).toBeEnabled();
+  await expectFits(page);
   await amount.fill('3000.01');
+  await expect(preview).not.toContainText('整单待批');
+  await expect(preview).toContainText('部门负责人 → 财总 → CFO');
+  await page.getByLabel('紧急采购').uncheck();
+  await expect(preview).not.toContainText('部门负责人 → 财总 → CFO');
   await expect(submit).toBeEnabled();
   await expect(page.getByLabel('价格依据')).toHaveValue('比较三家报价');
 });

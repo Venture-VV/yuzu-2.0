@@ -34,7 +34,8 @@ export function FlowConfigPanel({ meta }: { meta: GfMeta }) {
       <Card className="space-y-2 p-4" data-testid="gf-config-flows">
         <h2 className="text-[15px] font-bold text-ink">各类事项的审批流程</h2>
         <p className="text-[13px] text-ink-3">
-          不设就用内置的（按金额、类型自动排）。设了以后之后提交的单按设的走，已经提交的单仍按提交时排好的链；回避、内控加签照旧自动加。零星采购超额的「财总＋CFO 合并特批」照样追加在最后。
+          不设就用内置的（按金额、类型自动排）。设了以后之后提交的单按设的走，已经提交的单仍按提交时排好的链；回避、内控加签照旧自动加。紧急或超额零采固定由部门负责人、财总、CFO
+          依次签署，不受普通流程影响。
         </p>
         <ul className="divide-y divide-line">
           {q.data.flows.map((f) => (

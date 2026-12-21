@@ -1,7 +1,7 @@
 // 业财法 P03 零星采购与备用金额度（docs/APPROVAL_V4.md 第 7 节，合成数据、测试库）：
 // 3,000 元 / 50 件分级（整值前后一分钱）、普通员工先过部门负责人、同日同供应商合并防拆单、不走快速通道的类型、
 // 部门日 1 万 / 月 5 万额度台账（事务内锁定重算、冻结 → 验收转实际占用 → 差额释放）、80% / 90% 预警、
-// 超额财总＋CFO 合并特批（一次、只给本事项、驳回即解冻）、采购部门日累计超 1 万、负责人自购与验收、逾期限制与财总复核、
+// 超额三岗顺签（一次、只给本事项、驳回即解冻）、采购部门日累计超 1 万、负责人自购与验收、逾期限制与财总复核、
 // 月度额度核定（共同审批、次月生效）、冲正只追加。
 
 import { randomUUID } from 'node:crypto';
@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { test } from './steps';
 import { createStaff } from '../src/server/modules/staff';
 import { todayIn } from '../src/server/lib/dates';
-import { act, setupPeople, yuan, type People } from './govflow-helpers';
+import { act, mapRole, setupPeople, yuan, type People } from './govflow-helpers';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -150,14 +150,14 @@ describe('03 同主体当日供应商限额', () => {
     const next = await dept('合成零采再买');
     expect((await petty(c('gf_clerk'), next, more)).body.error.code).toBe('GF_TO_FORMAL');
     const urgent = await petty(c('gf_clerk'), next, { ...more, urgent: true });
-    expect(labels(await doc(urgent.body.docId)).at(-1)).toBe('财总＋CFO 合并特批');
+    expect(labels(await doc(urgent.body.docId))).toEqual(['部门负责人', '财总', 'CFO']);
     expect((await api(ctx.app, c('gf_clerk'), 'POST', `/api/gf/docs/${id}/withdraw`, { version: (await doc(id)).version })).status).toBe(200);
     expect((await petty(c('gf_clerk'), d, { ...more, clientKey: randomUUID(), amountCents: yuan(4000) })).status).toBe(200);
   });
 });
 
 test('部门备用金额度（场景 4、5、19、25、26、27、40）', async ({ step }) => {
-  await step('日 1 万：用到 10,000.00 不用特批，再多一分加财总＋CFO 合并特批；预警 80% / 90%', async () => {
+  await step('日 1 万：用到 10,000.00 不用特批，再多一分加三岗顺签；预警 80% / 90%', async () => {
     const d = await dept('额度日');
     const a = await petty(c('gf_clerk'), d, { amountCents: yuan(2900) });
     const b = await petty(c('gf_clerk'), d, { amountCents: yuan(2900) });
@@ -172,11 +172,11 @@ test('部门备用金额度（场景 4、5、19、25、26、27、40）', async (
     expect((await quota(d)).dayRemaining).toBe(0);
     const over = await petty(c('gf_clerk'), d, { amountCents: 1 });
     const x = await doc(over.body.docId);
-    expect(labels(x)).toEqual(['部门负责人', '财务审核人', '财总＋CFO 合并特批']);
+    expect(labels(x)).toEqual(['部门负责人', '财总', 'CFO']);
     expect(x.payload.overDaily).toBe(true);
     void [a, b, cc];
   });
-  await step('日、月都超也只特批一次；特批只给本事项（下一笔还要特批）；特批驳回即解冻', async () => {
+  await step('日、月都超也只特批一次；待批期间普通额度仍可用；特批驳回即解冻', async () => {
     const d = await dept('额度合并');
     const [g] = await ctx.sql<{ id: number }[]>`SELECT id FROM gf_docs ORDER BY id LIMIT 1`;
     // 额度按门店时区的本月（月底那晚 UTC 还是上个月）
@@ -185,15 +185,15 @@ test('部门备用金额度（场景 4、5、19、25、26、27、40）', async (
     const big = await petty(c('gf_clerk'), d, { amountCents: yuan(1200), quoteNote: '比价' });
     const x = await doc(big.body.docId);
     expect(x.payload).toMatchObject({ overDaily: true, overMonthly: true, needSpecial: true });
-    expect(labels(x).filter((l: string) => l.includes('特批'))).toHaveLength(1);
+    expect(labels(x)).toEqual(['部门负责人', '财总', 'CFO']);
     const [sp] = await ctx.sql`SELECT special_no, over_cents FROM gf_quota_specials WHERE doc_id = ${big.body.docId}`;
     expect(String(sp!.specialNo)).toMatch(/^TE/);
     expect(Number(sp!.overCents)).toBe(yuan(200));
     const next = await petty(c('gf_clerk'), d, { amountCents: yuan(1) });
-    expect((await doc(next.body.docId)).payload.needSpecial).toBe(true);
+    expect((await doc(next.body.docId)).payload.needSpecial).toBe(false);
     // 特批：财总同意、CFO 驳回 → 不通过，冻结的释放
-    await approve(big.body.docId);
-    await act(ctx, c('gf_chief'), big.body.docId, 3);
+    expect((await act(ctx, c('gf_head'), big.body.docId, 1)).status).toBe(200);
+    expect((await act(ctx, c('gf_chief'), big.body.docId, 2)).status).toBe(200);
     const rej = await act(ctx, c('gf_cfo'), big.body.docId, 3, 'reject', '超额理由不充分');
     expect(rej.body.status).toBe('rejected');
     const l = (await api(ctx.app, c('gf_clerk'), 'GET', `/api/gf/petty/${big.body.docId}/ledger`)).body;
@@ -232,7 +232,7 @@ test('部门备用金额度（场景 4、5、19、25、26、27、40）', async (
 });
 
 describe('采购部门日累计（场景 38）', () => {
-  it('采购部门当日累计超 1 万：非紧急转正式采购，紧急加财总＋CFO 特批', async () => {
+  it('采购部门当日累计超 1 万：非紧急转正式采购，紧急走三岗顺签', async () => {
     const pd = await dept('合成采购部门', 'gf_sc');
     await api(ctx.app, ctx.owner, 'POST', '/api/gf/settings/purchase-dept', { departmentId: pd });
     await createStaff(ctx.sql, { username: 'gf_buyer', displayName: '合成采购员', role: 'clerk', departmentId: pd, password: PASSWORD, mustChangePassword: false });
@@ -244,7 +244,7 @@ describe('采购部门日累计（场景 38）', () => {
     expect(formal.body.error.code).toBe('GF_TO_FORMAL');
     const urgent = await petty(buyer, costDept, { amountCents: 1, urgent: true });
     expect(urgent.status).toBe(200);
-    expect(labels(await doc(urgent.body.docId, buyer)).at(-1)).toBe('财总＋CFO 合并特批');
+    expect(labels(await doc(urgent.body.docId, buyer))).toEqual(['部门负责人', '财总', 'CFO']);
   });
 });
 
@@ -309,5 +309,69 @@ test('月度额度核定（场景 42）', async ({ step }) => {
     const b = await api(ctx.app, c('gf_ic'), 'GET', '/api/gf/petty/board');
     expect(b.body.length).toBeGreaterThan(3);
     expect(b.body[0]).toHaveProperty('dayRemaining');
+  });
+});
+
+describe('三岗独立顺签与锁内重算（04、12、25–27、33）', () => {
+  it('小额紧急也要顺签，负责人自提不得免签，同一人不能兼签财总和 CFO', async () => {
+    const d = await dept('顺签独立性');
+    expect((await petty(c('gf_head'), d, { urgent: true })).body.error.code).toBe('GF_NO_APPROVER');
+    expect((await petty(c('gf_clerk'), await dept('负责人兼任财总', 'gf_chief'), { urgent: true })).body.error.code).toBe('GF_NO_APPROVER');
+    expect((await petty(c('gf_cfo'), d, { urgent: true })).body.error.code).toBe('GF_NO_APPROVER');
+    expect((await quota(d)).dayFrozen).toBe(0);
+    await mapRole(ctx, 'cfo', p.ids.gf_chief!);
+    const id = (await petty(c('gf_clerk'), d, { urgent: true })).body.docId;
+    expect(labels(await doc(id))).toEqual(['部门负责人', '财总', 'CFO']);
+    expect(await quota(d)).toMatchObject({ dayFrozen: yuan(100), pendingDay: 0 });
+    expect((await act(ctx, c('gf_cfo'), id, 3)).body.error.code).toBe('GF_MOVED');
+    expect((await act(ctx, c('gf_head'), id, 1)).status).toBe(200);
+    expect((await act(ctx, c('gf_cfo'), id, 2)).status).toBe(403);
+    expect((await act(ctx, c('gf_chief'), id, 2)).status).toBe(200);
+    expect((await act(ctx, c('gf_chief'), id, 3)).status).toBe(403);
+    expect((await act(ctx, c('gf_cfo'), id, 3)).body.status).toBe('to_execute');
+    expect((await quota(d)).dayFrozen).toBe(yuan(100));
+  });
+  it('并发末签仅一单能消费原余额；另一单退回补审后限本单使用，原签字不能复用', async () => {
+    const d = await dept('并发重算');
+    const buy = async (n: number) => (await petty(c('gf_clerk'), d, { amountCents: yuan(n), ...evidence })).body.docId;
+    await buy(9000);
+    const ids = await Promise.all([buy(2000), buy(2000)]);
+    expect(await quota(d)).toMatchObject({ dayFrozen: yuan(9000), pendingDay: yuan(4000), pendingGapDay: yuan(2000) });
+    for (const id of ids) {
+      await act(ctx, c('gf_head'), id, 1);
+      await act(ctx, c('gf_chief'), id, 2);
+    }
+    const results = await Promise.all(ids.map((id) => act(ctx, c('gf_cfo'), id, 3)));
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    const index = results.findIndex((r) => r.status === 409);
+    expect(results[index]!.body.error.code).toBe('GF_PETTY_REAPPROVE');
+    const retry = ids[index]!;
+    expect(await quota(d)).toMatchObject({ dayRemaining: 0, pendingDay: yuan(2000), specialDay: yuan(1000) });
+    expect((await act(ctx, c('gf_cfo'), retry, 3, 'return', '余额不够，请再申请')).status).toBe(200);
+    const re = await api(ctx.app, c('gf_clerk'), 'POST', `/api/gf/docs/${retry}/submit`, { version: (await doc(retry)).version });
+    expect(re.body).toMatchObject({ round: 2, payload: { requestedGapCents: yuan(2000) } });
+    expect((await act(ctx, c('gf_cfo'), retry, 3)).body.error.code).toBe('GF_MOVED');
+    await act(ctx, c('gf_head'), retry, 1);
+    await act(ctx, c('gf_chief'), retry, 2);
+    expect((await act(ctx, c('gf_cfo'), retry, 3)).body.status).toBe('to_execute');
+    expect(await quota(d)).toMatchObject({ dayRemaining: 0, pendingDay: 0, specialDay: yuan(3000) });
+  });
+  it('只超月限，原占用撤回后缺口缩至零，按重算值冻结普通额度', async () => {
+    const d = await dept('月限回落');
+    const a = (await petty(c('gf_clerk'), d, { amountCents: yuan(800) })).body.docId;
+    const month = todayIn(ctx.config.timezone).slice(0, 7);
+    await ctx.sql`INSERT INTO gf_dept_quotas (department_id,effective_month,daily_cents,monthly_cents,doc_id) VALUES (${d}, ${month + '-01'}, ${yuan(1500)}, ${yuan(1500)}, ${a})`;
+    // 同一月另一日合成 500 元已用，今日 800 + 500 未超日限，但超月限 300。
+    const [prior] = await ctx.sql<{ id: number }[]>`SELECT id FROM gf_docs WHERE id <> ${a} ORDER BY id LIMIT 1`;
+    const otherDay = month + (todayIn(ctx.config.timezone).endsWith('-01') ? '-02' : '-01');
+    await ctx.sql`INSERT INTO gf_quota_ledger (department_id,biz_date,kind,amount_cents,doc_id,op_key,created_by) VALUES (${d},${otherDay},'use',${yuan(500)},${prior!.id},${randomUUID()},${p.ids.gf_clerk!})`;
+    const id = (await petty(c('gf_clerk'), d, { amountCents: yuan(500) })).body.docId;
+    expect((await doc(id)).payload).toMatchObject({ overDaily: false, overMonthly: true, requestedGapCents: yuan(300) });
+    expect((await api(ctx.app, c('gf_clerk'), 'POST', `/api/gf/docs/${a}/withdraw`, { version: (await doc(a)).version })).status).toBe(200);
+    await act(ctx, c('gf_head'), id, 1);
+    await act(ctx, c('gf_chief'), id, 2);
+    expect((await act(ctx, c('gf_cfo'), id, 3)).body.status).toBe('to_execute');
+    expect((await doc(id)).payload.approvedGapCents).toBe(0);
+    expect(await quota(d)).toMatchObject({ monthRemaining: yuan(500), dayFrozen: yuan(500), pendingDay: 0, specialDay: 0 });
   });
 });

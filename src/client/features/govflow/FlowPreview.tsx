@@ -134,7 +134,7 @@ export function FlowPreview({ meta, flows }: { meta: GfMeta; flows: GfFlowConfig
                 {TIER_LABELS[r.petty.tier]}
                 {r.petty.tier === 'enhanced' ? '（补材料，审核人不变）' : ''}；部门今天已占 <Money cents={r.petty.quota.dayTaken} /> / 日额度 <Money cents={r.petty.quota.dailyLimit} />
                 ，本月 <Money cents={r.petty.quota.monthTaken} /> / <Money cents={r.petty.quota.monthlyLimit} />
-                {r.petty.quota.needSpecial ? '，超额要财总＋CFO 合并特批' : ''}
+                {r.petty.quota.needSpecial ? '，整单待批不冻结，三岗签齐时重算' : ''}
               </span>
             )}
           </p>

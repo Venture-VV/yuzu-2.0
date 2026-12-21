@@ -100,9 +100,9 @@ export function routePayment(f: PaymentFacts): PaymentRoute {
  * 财总、CFO 两级按终审 / 特批回避：发起重新授权的人、付款发起人不能坐这两席。
  */
 export const PAYMENT_REAUTH_NODES: GfNode[] = [
-  { kind: 'dept_head', stage: 'review' },
-  { kind: 'role', role: 'finance_chief', stage: 'final' },
-  { kind: 'role', role: 'cfo', stage: 'special' },
+  { kind: 'dept_head', stage: 'review', serialSpecial: true },
+  { kind: 'role', role: 'finance_chief', stage: 'final', serialSpecial: true },
+  { kind: 'role', role: 'cfo', stage: 'special', serialSpecial: true },
 ];
 
 /** 重新授权的进度（付款要点里给页面看） */
