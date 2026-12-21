@@ -3,6 +3,7 @@
 
 import { toHalfWidth } from './halfwidth';
 import { normalizeTagCode, type HandTag, type TagZone } from './frontdesk';
+import type { MasterTagBrief } from './master-tags';
 
 // ───────────── 手牌芯片号 ─────────────
 
@@ -22,7 +23,7 @@ export type TagCardState = 'free' | 'in_use' | 'locked' | 'inactive';
 
 /** 按芯片号查手牌 */
 export type TagByCard =
-  | { found: false; cardUid: string }
+  | { found: false; cardUid: string; masterTag?: MasterTagBrief | null }
   | {
       found: true;
       cardUid: string;
@@ -39,6 +40,8 @@ export type TagCardFound = Extract<TagByCard, { found: true }>;
 export type ScanResolution =
   /** 按芯片号查到了绑着的手牌 */
   | { kind: 'card'; found: TagCardFound }
+  /** 按芯片号查到了万能卡手牌（专用于开启全部锁柜，不能当客人手牌发牌或挂账） */
+  | { kind: 'master'; cardUid: string; masterTag: MasterTagBrief }
   /** 没有绑定（或不像芯片号），这一串本身是牌号：当牌号用（扫了印着牌号的码） */
   | { kind: 'tag'; code: string }
   /** 按芯片号查不到绑定的手牌，也不能当牌号 */
@@ -67,6 +70,7 @@ export async function resolveScan(raw: string, opts: { lookup: (uid: string) => 
     return { kind: 'failed', error };
   }
   if (found.found) return { kind: 'card', found };
+  if (found.masterTag) return { kind: 'master', cardUid: found.cardUid, masterTag: found.masterTag };
   return asTag ? { kind: 'tag', code } : { kind: 'unbound', uid };
 }
 

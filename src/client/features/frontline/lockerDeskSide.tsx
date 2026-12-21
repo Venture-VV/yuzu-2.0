@@ -15,6 +15,7 @@ import {
   type LockerSelectView,
   type LockerState,
 } from '@shared/lockers';
+import { masterTagLabel } from '@shared/master-tags';
 import { cn, formatDateTime, formatTime } from '../../lib/utils';
 import { Kbd } from '../../components/ui';
 import { idleText, phoneStateText, stayText, TAG_OP_LABELS, zoneTitle, zoneKeyOf } from './lockerDeskModel';
@@ -340,7 +341,7 @@ export function EncoderBox({
           </Row>
           <Row k="卡里的柜">{card.code ?? '空白卡'}</Row>
           <Row k="能开">{card.locks.length ? card.locks.map((l) => `${LOCKER_LOCK_KIND_LABELS[l.kind]} ${l.no}`).join('、') : '—'}</Row>
-          <Row k="绑的手牌">{card.tag?.code ?? '没绑'}</Row>
+          <Row k="绑的手牌">{card.tag?.code ?? (card.masterTag ? `万能卡 ${masterTagLabel(card.masterTag)}${card.masterTag.active ? '' : '（已停用）'}` : '没绑')}</Row>
           {card.mismatch && (
             <p className="text-[12.5px] font-semibold text-clay">
               卡里写的是柜 {card.code}，芯片号绑的却是 {card.tag?.code}：重写这张卡或到后台「手牌」改绑。
@@ -459,6 +460,7 @@ export function RulesBox() {
         <li>锁定、解锁、报修、修好了、暂停、恢复都写原因；锁定前台能做，别的要值班经理及以上（「维护手牌池」）。</li>
         <li>开柜（空柜、在用的柜）、写卡、清卡、释放手机柜要值班经理及以上；在用的柜开之前再确认一次客人在场。</li>
         <li>开柜、写卡、清卡没收到回话的不说没成：开柜到柜前看，写卡清卡放卡读一次核对。</li>
+        <li>选中任意衣物柜、VIP 柜或手机柜后刷万能卡，可应急开柜并实时记入「万能卡」独立操作日志。</li>
       </ul>
     </details>
   );

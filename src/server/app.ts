@@ -131,7 +131,7 @@ import { registerMarketingCostRoutes } from './modules/marketing-cost';
 import { registerMembershipRoutes } from './modules/membership';
 import { registerBenefitRoutes } from './modules/benefits';
 import { registerVipLockerRoutes } from './modules/vip-lockers';
-import { registerLockerRoutes } from './modules/lockers';
+import { authenticateLockerBridge, isLockerBridgePath, registerLockerRoutes } from './modules/lockers';
 import { registerBenefitTierRoutes } from './modules/benefit-tiers';
 import { registerTrialRoutes } from './modules/member-trials';
 import { registerDeviceRoutes } from './modules/devices';
@@ -352,6 +352,8 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
     if (decodedPath(req.url) === '/api/ping') return;
     // 采购商城的服务端调用（8.1.31，docs/MALL_V8131.md 第 2 节）：只认服务密钥 + 员工编号，不读浏览器 Cookie、不做浏览器的来源检查
     if (isMallPath(decodedPath(req.url))) return authenticateMall(req, sql, config);
+    // 柜锁桥实时回调与白名单同步（2026-12-21，docs/LOCKERS_V8149.md 第 8 节）：只认 LOCKER_BRIDGE_TOKEN，不读浏览器 Cookie
+    if (isLockerBridgePath(decodedPath(req.url))) return authenticateLockerBridge(req, config);
     // 修改类请求必须来自本站页面（防止跨站请求伪造）
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       const origin = req.headers.origin;

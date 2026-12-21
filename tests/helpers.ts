@@ -805,6 +805,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '1037_guest_massage_v2_validate.sql',
   '1038_canteen_menu_lead_only.sql',
   '1041_dish_old_settings_drop.sql',
+  '1042_master_hand_tags.sql',
+  '1043_master_hand_tags_validate.sql',
 ];
 
 /** 从 first（含）起到最后一个迁移：升级用例从某个版本的库升级时应该应用的迁移 */

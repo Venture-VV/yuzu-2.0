@@ -309,6 +309,9 @@ export async function bindMassageUnlockCard(deps: Deps, raw: unknown, ctx: OpCon
       if (tech) throw conflict('CARD_IS_TECH_BADGE', `这张卡已是 ${tech.techNo} 号技师 ${tech.name} 的工牌，不能当员工权限卡`);
       const [auth] = await tx<{ displayName: string }[]>`SELECT display_name FROM staff WHERE auth_card_uid = ${input.cardUid}`;
       if (auth) throw conflict('CARD_IS_AUTH', `这张卡已绑为 ${auth.displayName} 的旧权限卡，请先解绑后再用`);
+      const [master] = await tx<{ code: string; name: string }[]>`
+        SELECT code, name FROM master_hand_tags WHERE store_id = ${store} AND card_uid = ${input.cardUid} AND deleted_at IS NULL`;
+      if (master) throw conflict('CARD_IS_MASTER', `这张卡已是万能卡 ${master.code}${master.name ? `（${master.name}）` : ''} 的芯片，不能当员工权限卡`);
       const [existing] = await tx<{ staffName: string }[]>`
         SELECT s.display_name AS staff_name FROM massage_unlock_cards c JOIN staff s ON s.id = c.staff_id
         WHERE c.store_id = ${store} AND c.card_uid = ${input.cardUid} AND c.active`;

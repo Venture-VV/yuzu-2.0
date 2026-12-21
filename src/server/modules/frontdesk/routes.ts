@@ -71,6 +71,7 @@ import { registerPayPinRoutes } from './pay-pin';
 import { registerAwayRoutes } from './away-batch';
 import { registerAwayHistoryRoutes } from './away-history';
 import { registerOvertimeRoutes } from './overtime';
+import { registerMasterTagRoutes } from './master-tags';
 import { memberLockerGrades } from './vip';
 import {
   abandonFrontdeskOp,
@@ -633,4 +634,6 @@ export function registerFrontdeskRoutes(app: FastifyInstance, deps: Deps) {
   registerOvertimeRoutes(app, deps);
   // 8.2.3：客人类别与偏好、全店刷手牌看的那一条、客诉台账、高风险提示、补单的出单员
   registerGuestRoutes(app, deps);
+  // 万能卡手牌分类、全锁柜权限与独立实时操作日志（店主 2026-12-21）
+  registerMasterTagRoutes(app, deps);
 }

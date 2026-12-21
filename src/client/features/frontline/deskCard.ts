@@ -20,6 +20,7 @@ import { useEffect, useRef } from 'react';
 import { WEDGE_MAX_GAP_MS, WEDGE_MIN_LENGTH } from '@shared/devices';
 import { TAG_CODE_PATTERN } from '@shared/frontdesk';
 import { resolveScan, type ScanResolution, type TagByCard, type TagCardFound } from '@shared/frontdesk-risk';
+import { masterTagLabel, type MasterTagBrief } from '@shared/master-tags';
 import { toHalfWidth } from '@shared/halfwidth';
 import { errorMessage } from '../../lib/api';
 import { isTypingTarget } from '../../lib/utils';
@@ -303,6 +304,7 @@ export interface DeskCardHit {
 
 export const SWIPE_TEXT = {
   unbound: '这张卡没绑手牌：请在后台「手牌与前台 → 手牌池」绑定，这一次先手输牌号',
+  master: (label: string) => `这是万能卡 ${label}，专用于开启全部锁柜，不能当客人手牌使用`,
   unreadable: '没读到卡（卡号不完整），请再刷一次，或手输牌号',
   failed: (e: unknown) => `查不到这张卡（${errorMessage(e)}），请手输牌号`,
   duplicate: (code: string) => `${code} 本次已刷`,
@@ -310,11 +312,19 @@ export const SWIPE_TEXT = {
   problem: (p: string) => `${p}；可以换一张牌再刷，或手输牌号`,
 } as const;
 
-export type SwipeOutcome = { kind: 'hit'; hit: DeskCardHit } | { kind: 'message'; message: CardMessage };
+export interface DeskMasterCardHit {
+  cardUid: string;
+  masterTag: MasterTagBrief;
+  raw: string;
+  via: DeskCardHit['via'];
+}
 
-/** resolveScan 的结果写成页面要的：一张牌，或给店员看的一句话 */
+export type SwipeOutcome = { kind: 'hit'; hit: DeskCardHit } | { kind: 'master'; hit: DeskMasterCardHit } | { kind: 'message'; message: CardMessage };
+
+/** resolveScan 的结果写成页面要的：一张牌，一张万能卡，或给店员看的一句话 */
 export function swipeOutcome(r: ScanResolution, raw: string, via: DeskCardHit['via']): SwipeOutcome {
   if (r.kind === 'card') return { kind: 'hit', hit: { code: r.found.tag.code, found: r.found, raw, via } };
+  if (r.kind === 'master') return { kind: 'master', hit: { cardUid: r.cardUid, masterTag: r.masterTag, raw, via } };
   if (r.kind === 'tag') return { kind: 'hit', hit: { code: r.code, found: null, raw, via } };
   if (r.kind === 'unbound') return { kind: 'message', message: { tone: 'error', text: SWIPE_TEXT.unbound } };
   if (r.kind === 'unreadable') return { kind: 'message', message: { tone: 'error', text: SWIPE_TEXT.unreadable } };
@@ -372,6 +382,8 @@ export interface DeskCardSwipeOptions<S = unknown> {
    * （例如页面说了不能发的原因），这张不记作「本次已刷」，换好以后再刷还能读
    */
   onTag: (hit: DeskCardHit) => void | boolean | Promise<void | boolean>;
+  /** 刷到万能卡手牌时的专属回调（如柜况页应急刷开任意锁柜）；未传时提示不能当客人手牌使用 */
+  onMasterTag?: (hit: DeskMasterCardHit) => void | Promise<void>;
   /** 没绑定、读不出、查不到、本次已刷、check 不让用、paused 的那句话；页面决定放哪（「刚刚」、右下问句或 toast） */
   onMessage: (message: CardMessage) => void;
   /** 按芯片号查手牌；默认前台的 /api/frontdesk/tags/by-card，点单等用餐厅的 /api/dining/tags/by-card */
@@ -445,6 +457,18 @@ export function useDeskCardSwipe<S = unknown>(opts: DeskCardSwipeOptions<S>): De
     if (!accepts()) return;
     const now = latest.current;
     if (out.kind === 'message') return now.onMessage(out.message);
+    if (out.kind === 'master') {
+      if (now.onMasterTag) {
+        try {
+          await now.onMasterTag(out.hit);
+        } catch {
+          /* 页面自己消化提示 */
+        }
+      } else {
+        now.onMessage({ tone: 'warn', text: SWIPE_TEXT.master(masterTagLabel(out.hit.masterTag)) });
+      }
+      return;
+    }
     let taken: void | boolean = undefined;
     try {
       taken = await now.onTag(out.hit);
