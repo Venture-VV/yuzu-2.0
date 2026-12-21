@@ -4,6 +4,7 @@
 //   ③ 点击「刷开锁柜」模拟万能卡刷开任意锁柜，验证独立操作日志无需手动刷新即实时出现新记录；
 //   ④ 清理：软删除本次测试新建的万能卡。只在门店电脑尺寸执行一次。
 
+import { randomInt } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { passPortal } from './portal';
 
@@ -25,7 +26,7 @@ test.describe('万能卡手牌分类与独立实时日志', () => {
 
   test('设置页新增万能卡与芯片号 → 手牌池可见 → 前台刷开锁柜实时写入独立操作日志', async ({ page }) => {
     await login(page, 'zhangjl');
-    const suffix = String(1000 + Math.floor(Math.random() * 8999));
+    const suffix = String(randomInt(1000, 9999));
     const code = `MT${suffix}`;
     const uid = `E2E${suffix}AA`;
     let createdId: number | null = null;

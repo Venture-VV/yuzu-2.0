@@ -3,7 +3,7 @@
 //   · master_tag_logs：只追加（触发器禁止改删），记录刷开全部锁柜、远程开柜、发卡器写卡同步与卡片维护；
 //   · 实时记录：前台/后台刷开与硬件柜锁桥回调（/api/lockers/bridge/master-swipe）写入后 0.5 秒内唤醒长轮询。
 
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { ISO_DATE } from '@shared/business-date';
 import type { TagZone } from '@shared/frontdesk';
@@ -35,8 +35,7 @@ import { writeAudit } from '../../lib/audit';
 import { lockCardBindings } from '../../lib/card-bindings';
 import { ctxOf, type Actor, type Deps, type OpContext } from '../../lib/context';
 import { csvReply, toCsv } from '../../lib/csv';
-import { AppError, badRequest, conflict, forbidden, notFound } from '../../lib/errors';
-import { sharedKeyMatcher } from '../../lib/http-kit';
+import { badRequest, conflict, forbidden, notFound } from '../../lib/errors';
 import { currentStoreId, DEFAULT_STORE_ID, runInStore } from '../../lib/store-context';
 import { idParam, parse } from '../../lib/validate';
 import { lockerControllerFor } from '../lockers';
@@ -724,15 +723,6 @@ async function swipeOpenWithMasterTag(deps: Deps, raw: unknown, ctx: OpContext):
   };
 }
 
-function assertBridgeAuth(req: FastifyRequest, deps: Deps): void {
-  const token = deps.config.lockers.bridgeToken;
-  if (!token) throw new AppError(503, 'LOCKER_BRIDGE_NOT_CONFIGURED', '未配置柜锁桥密钥（LOCKER_BRIDGE_TOKEN），拒绝回调');
-  const matcher = sharedKeyMatcher(token);
-  const auth = req.headers.authorization;
-  const presented = typeof auth === 'string' && auth.startsWith('Bearer ') ? auth.slice(7) : null;
-  if (!matcher(presented)) throw new AppError(401, 'UNAUTHORIZED', '柜锁桥密钥不对');
-}
-
 async function listBridgeMasterCards(deps: Deps) {
   const store = deps.config.lockers.storeId;
   return runInStore(store, async () => {
@@ -991,14 +981,8 @@ export function registerMasterTagRoutes(app: FastifyInstance, deps: Deps): void 
     return csvReply(reply, `万能卡操作日志-${q.date ?? '全部'}.csv`, csv);
   });
 
-  // ── 硬件柜锁桥实时回调与白名单同步（Bearer LOCKER_BRIDGE_TOKEN，不依赖浏览器会话） ──
-  app.get('/api/lockers/bridge/master-cards', async (req) => {
-    assertBridgeAuth(req, deps);
-    return listBridgeMasterCards(deps);
-  });
+  // ── 硬件柜锁桥实时回调与白名单同步（app.ts onRequest 已按 LOCKER_BRIDGE_TOKEN 鉴权并限流） ──
+  app.get('/api/lockers/bridge/master-cards', async () => listBridgeMasterCards(deps));
 
-  app.post('/api/lockers/bridge/master-swipe', async (req) => {
-    assertBridgeAuth(req, deps);
-    return recordBridgeMasterSwipe(deps, req.body, req.ip);
-  });
+  app.post('/api/lockers/bridge/master-swipe', async (req) => recordBridgeMasterSwipe(deps, req.body, req.ip));
 }

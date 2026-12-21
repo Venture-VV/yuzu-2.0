@@ -16,7 +16,7 @@
 // 开柜、写卡、清卡都在事务外调控制器（不拿着数据库连接等 5 秒），之后单独写审计；桥没回答、读回也没对上的记 uncertain（结果待确认），
 // 页面让人读卡 / 到柜前确认，不当成没做（Codex 审查 f8b2853）。
 
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { CARD_UID_PATTERN, normalizeCardUid } from '@shared/frontdesk-risk';
 import {
@@ -33,12 +33,14 @@ import {
   type LockerSelectView,
 } from '@shared/lockers';
 import { guard } from '../auth/guard';
+import { checkLock, clearFailures, recordFailure } from '../auth/lockout';
 import type { AppConfig, LockerConfig } from '../config';
 import type { Sql } from '../db';
 import { createLockerController, type LockerController } from '../devices/locker-controller';
 import { writeAudit } from '../lib/audit';
 import { ctxOf, type Deps } from '../lib/context';
 import { AppError, notFound } from '../lib/errors';
+import { sharedKeyMatcher } from '../lib/http-kit';
 import { currentStoreId, runInStore } from '../lib/store-context';
 import { withTx } from '../lib/tx';
 import { parse } from '../lib/validate';
@@ -64,6 +66,24 @@ const SelectReleaseInput = SelectOpenInput.extend({
 });
 
 const controllers = new WeakMap<LockerConfig, LockerController>();
+const LOCKER_BRIDGE_PREFIX = '/api/lockers/bridge';
+
+/** 地址是不是柜锁桥服务端回调接口（按解码后的路径认，与采购商城 isMallPath 同写法） */
+export const isLockerBridgePath = (path: string) => path === LOCKER_BRIDGE_PREFIX || path.startsWith(`${LOCKER_BRIDGE_PREFIX}/`);
+
+/** 柜锁桥回调鉴权（在 app.ts 的 onRequest 里、来源检查与读会话之前调，并带失败次数限流保护） */
+export function authenticateLockerBridge(req: FastifyRequest, config: AppConfig): void {
+  const token = config.lockers.bridgeToken;
+  if (!token) throw new AppError(503, 'LOCKER_BRIDGE_NOT_CONFIGURED', '未配置柜锁桥密钥（LOCKER_BRIDGE_TOKEN），拒绝回调');
+  checkLock('locker-bridge', req.ip);
+  const auth = req.headers.authorization;
+  const presented = typeof auth === 'string' && auth.startsWith('Bearer ') ? auth.slice(7) : null;
+  if (!sharedKeyMatcher(token)(presented)) {
+    recordFailure('locker-bridge', req.ip);
+    throw new AppError(401, 'UNAUTHORIZED', '柜锁桥密钥不对');
+  }
+  clearFailures('locker-bridge', req.ip);
+}
 /** 同一份配置（同一个进程）共用一个控制器：柜况页的接口与每分钟的自动释放看的是同一个（模拟的也是同一份内存） */
 export function lockerControllerFor(cfg: LockerConfig): LockerController {
   let c = controllers.get(cfg);
