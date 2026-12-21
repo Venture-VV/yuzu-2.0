@@ -109,14 +109,33 @@ describe('03 同主体当日供应商限额', () => {
     expect(pair.map((r) => r.status).sort()).toEqual([200, 422]);
     expect(pair.find((r) => r.status === 422)!.body.error.code).toBe('GF_TO_FORMAL');
     expect((await quota(d1)).dayFrozen + (await quota(d2)).dayFrozen).toBe(yuan(6000));
-    await ctx.sql`UPDATE stores SET entity_id=${other!.id} WHERE id=1`;
-    try {
-      const next = await petty(c('gf_clerk'), await dept('合成独立部门'), req);
-      expect(next.status).toBe(200);
-      expect((await doc(next.body.docId)).payload.combinedCents).toBe(yuan(6000));
-    } finally {
-      await ctx.sql`UPDATE stores SET entity_id=1 WHERE id=1`;
-    }
+    const stores = await ctx.sql<{ id: number }[]>`INSERT INTO stores (code,name,entity_id) VALUES ('GF02','同主体乙店',1), ('GF03','其他主体丙店',${other!.id}) RETURNING id`;
+    const nextDept = await dept('合成跨店部门');
+    const atStore = async (storeId: number) => {
+      expect((await api(ctx.app, ctx.owner, 'POST', '/api/auth/store', { storeId })).status).toBe(200);
+      try {
+        return await petty(ctx.owner, nextDept, req);
+      } finally {
+        expect((await api(ctx.app, ctx.owner, 'POST', '/api/auth/store', { storeId: 1 })).status).toBe(200);
+      }
+    };
+    expect((await atStore(Number(stores[0]!.id))).body.error.code).toBe('GF_TO_FORMAL');
+    const independent = await atStore(Number(stores[1]!.id));
+    expect(independent.status).toBe(200);
+    const [row] = await ctx.sql`SELECT entity_id,payload FROM gf_docs WHERE id=${independent.body.docId}`;
+    expect(Number(row!.entityId)).toBe(Number(other!.id));
+    expect(row!.payload.combinedCents).toBe(yuan(6000));
+  });
+
+  it('同供应商当日历史单缺主体不猜归属，前一天的单不影响今天', async () => {
+    const d = await dept('合成历史零采');
+    const req = { supplierName: '合成历史商行', amountCents: yuan(100) };
+    const old = await petty(c('gf_clerk'), d, req);
+    await ctx.sql`UPDATE gf_docs SET entity_id=NULL WHERE id=${old.body.docId}`;
+    expect((await petty(c('gf_clerk'), d, req)).body.error.code).toBe('GF_PETTY_LEGACY');
+    await ctx.sql`UPDATE gf_docs SET payload=payload || '{"day":"2020-01-01"}'::jsonb WHERE id=${old.body.docId}`;
+    const next = await petty(c('gf_clerk'), d, req);
+    expect((await doc(next.body.docId)).payload.combinedCents).toBe(yuan(100));
   });
 
   it('重复请求不重占，整值允许，超一分拒绝，紧急改走独立特批，撤回释放', async () => {

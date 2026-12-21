@@ -39,5 +39,7 @@ test('零采按含税金额和件数提示三项依据，非紧急超日限禁�
   await amount.fill('10000.01');
   await expect(preview).toContainText('转正式采购');
   await expect(submit).toBeDisabled();
+  await amount.fill('3000.01');
+  await expect(submit).toBeEnabled();
   await expect(page.getByLabel('价格依据')).toHaveValue('比较三家报价');
 });

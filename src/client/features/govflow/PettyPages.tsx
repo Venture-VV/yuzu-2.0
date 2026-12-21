@@ -19,6 +19,7 @@ import {
   type PettyPreview,
   type PettyQuotaView,
 } from '@shared/govflow-petty';
+import { formatAmount } from '@shared/money';
 import { api, errorMessage } from '../../lib/api';
 import { storeToday } from '../../lib/storeTime';
 import { cn, uuid } from '../../lib/utils';
@@ -126,6 +127,7 @@ function PettyDialog({ meta, rules, onClose }: { meta: GfMeta; rules: GfRules; o
   const [attempt, setAttempt] = useState(0);
   const [check, setCheck] = useState<{ request: string; value?: PettyPreview; error?: string }>();
   const preview = check?.request === request ? check.value : undefined;
+  const formal = preview?.supplierRoute === 'formal' || preview?.purchaseDept === 'formal' || f.kind !== 'goods';
   useEffect(() => {
     if (!ready) return;
     let current = true;
@@ -216,7 +218,7 @@ function PettyDialog({ meta, rules, onClose }: { meta: GfMeta; rules: GfRules; o
         <p className="text-[13px] text-ink-2 sm:col-span-2">
           同主体同供应商日限 {rulesYuan(rules.pettySupplierDailyCents)}，采购部门另计日限 {rulesYuan(rules.purchaseDeptDailyCents)}。非紧急超限请转正式采购。
         </p>
-        {(check?.value?.tier === 'enhanced' || (cents ?? 0) > rules.pettyBasicCents || Number(f.qty) > rules.pettyBasicQty) && (
+        {!formal && (check?.value?.tier === 'enhanced' || (cents ?? 0) > rules.pettyBasicCents || Number(f.qty) > rules.pettyBasicQty) && (
           <div className="space-y-3 sm:col-span-2">
             <p className="text-[14px] font-semibold text-ink">超过 {pettyBasicText(rules)}，请补充以下材料。仅加强审核，审核人不变。</p>
             {PETTY_EVIDENCE.map(({ key, label, hint }) => (
@@ -244,16 +246,14 @@ function PettyDialog({ meta, rules, onClose }: { meta: GfMeta; rules: GfRules; o
       {preview && (
         <div className={cn('mt-3 space-y-1 rounded-md px-3 py-2 text-[13px]', preview.blockedReason ? 'bg-clay-soft text-clay' : 'bg-paper-2 text-ink-2')} data-testid="gf-petty-preview">
           <p>
-            {preview.tier === 'basic' ? '基础审核' : '加强审核'} · 同主体今日同供应商合计 ¥{(preview.combinedCents / 100).toFixed(2)}、{preview.combinedQty} 件{preview.splitSuspect && ' · 疑似拆单'}
+            {formal ? '请转正式采购' : preview.tier === 'basic' ? '基础审核' : '加强审核'} · 同主体今日同供应商合计 ¥{formatAmount(preview.combinedCents)}、{preview.combinedQty} 件
+            {preview.splitSuspect && ' · 疑似拆单'}
           </p>
           <p>
-            部门今天已占 ¥{(preview.quota.dayTaken / 100).toFixed(2)} / ¥{(preview.quota.dailyLimit / 100).toFixed(2)}，本月 ¥{(preview.quota.monthTaken / 100).toFixed(2)} / ¥
-            {(preview.quota.monthlyLimit / 100).toFixed(2)}
+            部门今天已占 ¥{formatAmount(preview.quota.dayTaken)} / ¥{formatAmount(preview.quota.dailyLimit)}，本月 ¥{formatAmount(preview.quota.monthTaken)} / ¥
+            {formatAmount(preview.quota.monthlyLimit)}
             {preview.quota.warn && `（达到 ${preview.quota.warn}%）`}
-            {preview.supplierRoute !== 'formal' &&
-              preview.purchaseDept !== 'formal' &&
-              (preview.quota.needSpecial || preview.supplierRoute === 'special' || preview.purchaseDept === 'special') &&
-              ' · 需要特批'}
+            {!formal && (preview.quota.needSpecial || preview.supplierRoute === 'special' || preview.purchaseDept === 'special') && ' · 需要特批'}
           </p>
           {preview.blockedReason && <p className="font-semibold">{preview.blockedReason}</p>}
         </div>
