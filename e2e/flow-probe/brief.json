@@ -13,16 +13,16 @@
     },
     {
       "id": "C02",
-      "title": "新增一道菜，挂「热菜」档口，标准价 38",
+      "title": "新增一道菜，主档口「热菜」，分类「主食」，售价 38",
       "source": "docs/MENU_CONFIG.md",
       "keywords": ["菜品", "菜", "餐饮"],
       "needs": ["C01"],
       "create": "新增菜品|新建菜品|添加菜品",
       "fields": [
         { "label": "^菜名", "value": "番茄牛腩饭{RUN}" },
-        { "label": "出品口", "option": "餐饮" },
-        { "label": "出品档口", "option": "热菜{RUN}" },
-        { "label": "^标准价", "value": "38" }
+        { "label": "^档口1", "option": "热菜{RUN}" },
+        { "label": "^分类$", "value": "主食" },
+        { "label": "^售价", "value": "38" }
       ],
       "save": "^(新增|保存|确定)$",
       "expect": "番茄牛腩饭{RUN}"
@@ -57,7 +57,7 @@
       "source": "docs/EVALUATION.md 第 2 节；docs/STAFF_MP.md",
       "keywords": ["员工账号", "员工", "账号"],
       "create": "添加员工|新建员工|新增员工",
-      "fields": [{ "label": "手机号", "value": "199000{RUN}" }, { "label": "姓名", "value": "新同事{RUN}" }, { "label": "部门", "option": "前台|前厅" }, { "choose": "前台店员" }],
+      "fields": [{ "label": "手机号", "value": "199000{RUN}" }, { "label": "姓名", "value": "新同事{RUN}" }, { "label": "^部门$", "option": "前厅" }, { "choose": "员工" }],
       "expect": "新同事{RUN}"
     },
     {
@@ -87,27 +87,27 @@
     },
     {
       "id": "C08",
-      "title": "建一个客房房型「标准间」，全天房价 388",
-      "source": "后台「客房」说明（房型与房价）；飞书需求 Q17",
-      "keywords": ["房型", "房价", "客房"],
-      "create": "新建房型|新增房型|添加房型",
+      "title": "建一个客房房型「标准间」，每晚房价 388",
+      "source": "后台「房间 → 原来的配置 → 客房」（客房房型、房价与房间；docs/ROOM_PRICE_TABLE.md 第 3 节：客房房间还在这里建）；飞书需求 Q17",
+      "keywords": ["客房房型", "房价", "客房"],
+      "create": "^(新建房型|新增房型|添加房型)$",
       "fields": [
-        { "label": "名称|房型", "value": "标准间{RUN}" },
-        { "label": "全天|房价", "value": "388" }
+        { "label": "^房型名称", "value": "标准间{RUN}" },
+        { "label": "^每晚房价", "value": "388" }
       ],
       "expect": "标准间{RUN}"
     },
     {
       "id": "C08b",
       "title": "建一间客房，挂「标准间」房型",
-      "source": "后台「客房」说明（房间）",
-      "keywords": ["房间", "客房"],
+      "source": "后台「房间 → 原来的配置 → 客房」（房间）",
+      "keywords": ["客房房型", "房间", "客房"],
       "needs": ["C08"],
-      "create": "新建房间|新增房间|添加房间",
+      "create": "^(新建房间|新增房间|添加房间)$",
       "fields": [
-        { "label": "房号", "value": "8{RUN}" },
-        { "label": "楼层", "value": "8" },
-        { "label": "房型", "option": "标准间{RUN}" }
+        { "label": "^房号", "value": "8{RUN}" },
+        { "label": "^楼层", "value": "8" },
+        { "label": "^房型$", "option": "标准间{RUN}" }
       ],
       "expect": "8{RUN}"
     },
