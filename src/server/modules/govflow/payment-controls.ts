@@ -151,7 +151,7 @@ export function registerPaymentControls(app: FastifyInstance, deps: Deps, staffO
       if (body.op === 'link') await linkContract(tx, actorId, body.id, body.contractId);
       else if (body.op === 'review') await review(tx, actorId, body.id, body.stamp);
       else await resolveTask(tx, actorId, body.id, body.op, body.reason, body.op === 'attach' ? body.contractId : undefined);
-      await tx`INSERT INTO gf_payment_control_ops(client_key,actor_id,request_hash,operation,target_id,reason)
+      await tx`INSERT INTO gf_payment_control_ops(client_key,actor_id,request_hash,operation,reference_no,reason)
         VALUES(${body.clientKey},${actorId},${hash},${body.op},${body.id},${body.reason})`;
       await writeAudit(tx, {
         staffId: actorId,

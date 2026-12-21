@@ -111,6 +111,14 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
+it('1056–1057 回执的操作对象必须存在，未知操作不能借编号跨类型挂账', async () => {
+  const receipt = (operation: string) =>
+    ctx.sql`INSERT INTO gf_payment_control_ops (client_key,actor_id,request_hash,operation,reference_no,reason)
+      VALUES (${randomUUID()},${p.ids.gf_fin!},'synthetic',${operation},-1,'合成回执')`;
+  for (const op of ['link', 'review', 'cancel', 'attach', 'unlock']) await expect(receipt(op)).rejects.toMatchObject({ code: '23503' });
+  await expect(receipt('anything')).rejects.toMatchObject({ code: '23514' });
+});
+
 it('1048–1049 空表可回退，已有审批凭据拒绝删除，检查约束已全量验证', async () => {
   // 在合成库外层测试事务中回退，检查完强制回滚事务，保持迁移登记和表结构一致。
   const validate = await readFile(new URL('../docs/rollback/1049_gf_payment_controls_validate.down.sql', import.meta.url), 'utf8');
@@ -131,6 +139,9 @@ it('1048–1049 空表可回退，已有审批凭据拒绝删除，检查约束�
   const { id, name } = await agreement();
   const erp = await signedErpContract(ctx, p, name, 100000);
   await link(ctx, p, id, erp);
+  expect(await ctx.sql`SELECT contract_doc_id,request_id,task_id FROM gf_payment_control_ops WHERE operation='link' AND reference_no=${id}`).toEqual([
+    { contractDocId: id, requestId: null, taskId: null },
+  ]);
   await expect(down()).rejects.toThrow('存在付款控制历史');
   expect(await ctx.sql`SELECT doc_id FROM gf_payment_contracts WHERE contract_id=${erp}`).toMatchObject([{ docId: id }]);
 });
@@ -315,9 +326,9 @@ async function contractAuthority(people: People, payeeName: string, supplierId: 
     { seat: 'cfo', actorId: people.ids.gf_cfo },
   ]);
 
-  // authorization_id 关联三岗原单。补正、通知和解锁使用任务自己的 special_id。
+  // authorization_id 关联三岗原单。补正、通知和解锁使用任务自己的 id。
   const task = async () => {
-    const rows = await ctx.sql`SELECT * FROM gf_contract_tasks WHERE authorization_id=${authorizationId}`;
+    const rows = await ctx.sql`SELECT *,id AS special_id FROM gf_contract_tasks WHERE authorization_id=${authorizationId}`;
     expect(rows).toHaveLength(1);
     return rows[0]!;
   };

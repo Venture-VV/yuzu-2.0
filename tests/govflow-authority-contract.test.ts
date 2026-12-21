@@ -29,7 +29,7 @@ const list = async (who: string) => {
   expect(r.status, JSON.stringify(r.body)).toBe(200);
   return r.body.tasks;
 };
-const tasks = (id: number) => ctx.sql`SELECT * FROM gf_contract_tasks WHERE authorization_id=${id}`;
+const tasks = (id: number) => ctx.sql`SELECT *,id AS special_id FROM gf_contract_tasks WHERE authorization_id=${id}`;
 async function task(id: number) {
   const rows = await tasks(id);
   expect(rows).toHaveLength(1);
@@ -102,11 +102,11 @@ it('14、24 OA 末签只建一笔。微信补证不更换日期，旧双人特�
   expect(legacy.status, JSON.stringify(legacy.body)).toBe(200);
   const old = Number(legacy.body.id);
   expect(old).toBeGreaterThan(t.specialId);
-  expect(await ctx.sql`SELECT special_id,authorization_id FROM gf_contract_tasks WHERE legacy_id=${old}`).toMatchObject([{ specialId: old, authorizationId: null }]);
-  await expect(ctx.sql`UPDATE gf_contract_tasks SET authorization_id=NULL WHERE special_id=${t.specialId}`).rejects.toMatchObject({ code: '23514' });
-  await expect(ctx.sql`UPDATE gf_contract_tasks SET authorization_id=${id} WHERE special_id=${old}`).rejects.toMatchObject({ code: '23514' });
+  expect(await ctx.sql`SELECT id AS special_id,authorization_id FROM gf_contract_tasks WHERE legacy_id=${old}`).toMatchObject([{ specialId: old, authorizationId: null }]);
+  await expect(ctx.sql`UPDATE gf_contract_tasks SET authorization_id=NULL WHERE id=${t.specialId}`).rejects.toMatchObject({ code: '23514' });
+  await expect(ctx.sql`UPDATE gf_contract_tasks SET authorization_id=${id} WHERE id=${old}`).rejects.toMatchObject({ code: '23514' });
   await expect(ctx.sql`INSERT INTO gf_contract_tasks(authorization_id,entity_id,department_id,owner_id,approved_on,remind_on,due_on,required)
-     SELECT authorization_id,entity_id,department_id,owner_id,approved_on,remind_on,due_on,required FROM gf_contract_tasks WHERE special_id=${t.specialId}`).rejects.toMatchObject({ code: '23505' });
+     SELECT authorization_id,entity_id,department_id,owner_id,approved_on,remind_on,due_on,required FROM gf_contract_tasks WHERE id=${t.specialId}`).rejects.toMatchObject({ code: '23505' });
 });
 
 it.each([

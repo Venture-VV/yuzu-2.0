@@ -53,7 +53,7 @@ export async function assertNewSpecialAllowed(tx: Tx, entityId: number | null, d
   const scope = { entityId: entityId ?? (await currentEntity(tx)), departmentId };
   await scopeLock(tx, scope);
   // 定时任务尚未运行也要阻断。拒绝事务回滚不改变超期事实。
-  const [blocked] = await tx`SELECT special_id FROM gf_contract_tasks WHERE entity_id=${scope.entityId} AND department_id=${scope.departmentId}
+  const [blocked] = await tx`SELECT id FROM gf_contract_tasks WHERE entity_id=${scope.entityId} AND department_id=${scope.departmentId}
     AND required AND unlocked_at IS NULL AND (locked_at IS NOT NULL OR (resolved_at IS NULL AND due_on < ${gfToday()}::date)) LIMIT 1`;
   if (blocked) throw conflict('GF_CONTRACT_DEPT_LOCK', '本部门后补合同逾期，暂停新增特批。补齐后请 CFO 复核解锁，原授权核销与正常付款仍可办理');
 }
@@ -112,7 +112,7 @@ export async function registerSpecialControls(tx: Tx, specialId: number, timezon
   const { remind, due } = await deadlines(tx, day);
   const required = opts.contractRequired === true || s.docType === 'contract' || (!!s.payeeAccount && s.amountCents >= CONTRACT_REQUIRED_CENTS);
   if (required && !s.payeeAccount && s.docType !== 'contract') throw unprocessable('GF_CONTRACT_PAYEE', '后补合同须登记授权收款账号，或直接关联原合同');
-  await tx`INSERT INTO gf_contract_tasks (special_id,legacy_id,entity_id,department_id,owner_id,approved_on,remind_on,due_on,required)
+  await tx`INSERT INTO gf_contract_tasks (id,legacy_id,entity_id,department_id,owner_id,approved_on,remind_on,due_on,required)
     VALUES (${specialId},${specialId},${entityId},${departmentId},${s.registeredBy},${day},${remind},${due},${required})`;
 }
 
@@ -123,7 +123,7 @@ export async function checkContractTask(tx: Tx, specialId: number, departmentId:
   if (!task || task.departmentId !== departmentId || task.entityId !== (entityId ?? (await currentEntity(tx))) || task.entityId !== (await currentEntity(tx)))
     throw conflict('GF_SPECIAL_SCOPE', '特批责任部门或主体不符，历史单请先核对映射');
   if (task.cancelled) throw conflict('GF_SPECIAL_CANCELLED', '特批已撤销，不再允许核销');
-  if (required && !task.required) await tx`UPDATE gf_contract_tasks SET required=true WHERE special_id=${specialId}`;
+  if (required && !task.required) await tx`UPDATE gf_contract_tasks SET required=true WHERE id=${specialId}`;
   return task.entityId;
 }
 
@@ -137,7 +137,7 @@ export async function openContractDue(db: Db, doc: DocRow) {
   return row?.due ?? null;
 }
 
-const rows = (db: Db) => db`SELECT t.*, coalesce(s.special_no,d.biz_no) AS special_no,
+const rows = (db: Db) => db`SELECT t.*, t.id AS special_id, coalesce(s.special_no,d.biz_no) AS special_no,
     coalesce(s.amount_cents,(a.scope->>'amountCents')::bigint) AS amount_cents,
     coalesce(s.payee_account,a.scope->>'payeeAccount') AS payee_account,
     coalesce(s.doc_id,(a.scope->>'contractDocId')::bigint) AS doc_id,
@@ -146,10 +146,10 @@ const rows = (db: Db) => db`SELECT t.*, coalesce(s.special_no,d.biz_no) AS speci
   LEFT JOIN gf_payment_authorities a ON a.doc_id=t.authorization_id
   LEFT JOIN gf_docs d ON d.id=a.doc_id`;
 async function lockedTask(tx: Tx, id: number) {
-  const [scope] = await tx<Scope[]>`SELECT entity_id,department_id FROM gf_contract_tasks WHERE special_id=${id} AND required`;
+  const [scope] = await tx<Scope[]>`SELECT entity_id,department_id FROM gf_contract_tasks WHERE id=${id} AND required`;
   if (!scope) throw notFound('没有这笔后补合同任务');
   await scopeLock(tx, scope);
-  const [t] = await tx<Task[]>`${rows(tx)} WHERE t.special_id=${id} FOR UPDATE OF t`;
+  const [t] = await tx<Task[]>`${rows(tx)} WHERE t.id=${id} FOR UPDATE OF t`;
   return t!;
 }
 
@@ -160,7 +160,7 @@ async function remind(tx: Tx, t: Task, today: string) {
   const head = await deptHeadOf(tx, t.departmentId);
   const people = await loadMembers(tx, t.entityId, t.departmentId, today);
   const ids = [t.ownerId, ...(head ? [head] : []), ...(late ? [...(people.finance_chief ?? []), ...(people.cfo ?? [])] : [])];
-  await tx`UPDATE gf_contract_tasks SET reminded_at=coalesce(reminded_at,now()),locked_at=${late ? tx`now()` : null} WHERE special_id=${t.specialId}`;
+  await tx`UPDATE gf_contract_tasks SET reminded_at=coalesce(reminded_at,now()),locked_at=${late ? tx`now()` : null} WHERE id=${t.specialId}`;
   await notify(tx, ids, {
     kind: 'system',
     title: late ? '后补合同逾期，责任部门暂停新增特批' : '后补合同即将到期',
@@ -173,8 +173,8 @@ async function remind(tx: Tx, t: Task, today: string) {
 export async function runContractReminders(sql: Sql, timezone: string, now: Date) {
   const day = dateIn(now, timezone);
   await forEachStore(sql, async (storeId) => {
-    const tasks = await sql<{ specialId: number }[]>`SELECT special_id FROM gf_contract_tasks WHERE store_id=${storeId} AND required AND resolved_at IS NULL
-      AND locked_at IS NULL AND (due_on<${day}::date OR (remind_on<=${day}::date AND reminded_at IS NULL)) ORDER BY special_id`;
+    const tasks = await sql<{ specialId: number }[]>`SELECT id AS special_id FROM gf_contract_tasks WHERE store_id=${storeId} AND required AND resolved_at IS NULL
+      AND locked_at IS NULL AND (due_on<${day}::date OR (remind_on<=${day}::date AND reminded_at IS NULL)) ORDER BY id`;
     await eachIsolated(
       tasks,
       (r) =>
@@ -223,7 +223,7 @@ async function assertReviewer(tx: Tx, t: Pick<Task, 'entityId' | 'departmentId' 
 
 export async function resolveTask(tx: Tx, actorId: number, id: number, op: 'attach' | 'unlock' | 'cancel', reason: string, contractId?: number) {
   const [peek] = await tx<Pick<Task, 'contractDocId' | 'authorizationId' | 'entityId' | 'departmentId' | 'ownerId'>[]>`
-    SELECT contract_doc_id,authorization_id,entity_id,department_id,owner_id FROM gf_contract_tasks WHERE special_id=${id} AND required`;
+    SELECT contract_doc_id,authorization_id,entity_id,department_id,owner_id FROM gf_contract_tasks WHERE id=${id} AND required`;
   if (!peek) throw notFound('没有这笔后补合同任务');
   // 先校验操作权限，避免按合同编号探查其他主体的签署状态。等待业务锁后再核一次。
   await assertReviewer(tx, peek, actorId, op === 'unlock');
@@ -240,7 +240,7 @@ export async function resolveTask(tx: Tx, actorId: number, id: number, op: 'atta
     if (!t.lockedAt || !t.resolvedAt || t.unlockedAt || t.resolvedBy === actorId || (!t.cancelled && (!contract || contract.id !== t.contractDocId)))
       throw conflict('GF_CONTRACT_LOCK', '请先补齐合同或核实未付撤销，再由另一位 CFO 复核解锁');
     if (contract) await validateProof(tx, t, contract);
-    await tx`UPDATE gf_contract_tasks SET unlocked_at=now(),unlocked_by=${actorId},unlock_reason=${reason} WHERE special_id=${id}`;
+    await tx`UPDATE gf_contract_tasks SET unlocked_at=now(),unlocked_by=${actorId},unlock_reason=${reason} WHERE id=${id}`;
   } else {
     if (t.resolvedAt) throw conflict('GF_CONTRACT_RESOLVED', '这项任务已经处理');
     if (op === 'attach') {
@@ -260,7 +260,7 @@ export async function resolveTask(tx: Tx, actorId: number, id: number, op: 'atta
       if (active || (t.docId && !(await loadDoc(tx, t.docId)).withdrawnAt)) throw conflict('GF_CONTRACT_ACTIVE', '已有实付或在途事项，不能撤销后补任务');
     }
     await tx`UPDATE gf_contract_tasks SET contract_doc_id=${contract?.id ?? null},resolved_at=now(),resolved_by=${actorId},
-      resolution=${reason},cancelled=${op === 'cancel'} WHERE special_id=${id}`;
+      resolution=${reason},cancelled=${op === 'cancel'} WHERE id=${id}`;
   }
   const members = await loadMembers(tx, t.entityId, t.departmentId);
   const head = await deptHeadOf(tx, t.departmentId);
@@ -276,7 +276,7 @@ export async function resolveTask(tx: Tx, actorId: number, id: number, op: 'atta
 export async function listContractTasks(db: Db, actorId: number) {
   const items = await db<Task[]>`${rows(db)}
     WHERE t.entity_id=${await currentEntity(db)} AND t.required AND t.unlocked_at IS NULL AND (t.resolved_at IS NULL OR t.locked_at IS NOT NULL)
-    ORDER BY t.due_on,t.special_id`;
+    ORDER BY t.due_on,t.id`;
   const result = [];
   for (const t of items) {
     const roles = await rolesOf(db, actorId, undefined, t);

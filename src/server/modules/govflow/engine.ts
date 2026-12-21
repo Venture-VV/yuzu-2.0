@@ -875,7 +875,7 @@ export async function statusOf(db: Db, doc: DocRow, flowStatus: GfFlowStatus | n
   // 关联的特批：挂在这个事项上的，或付款申请引用的（紧急付款先特批、后发起）
   const specialId = doc.payload.specialId ? Number(doc.payload.specialId) : 0;
   const [s] = await db<{ n: number; contractDue: string | null }[]>`SELECT count(*) FILTER(WHERE s.backfilled_at IS NULL)::int AS n,
-    min(t.due_on) FILTER(WHERE t.required AND t.resolved_at IS NULL)::text AS contract_due FROM gf_specials s LEFT JOIN gf_contract_tasks t ON t.special_id=s.id
+    min(t.due_on) FILTER(WHERE t.required AND t.resolved_at IS NULL)::text AS contract_due FROM gf_specials s LEFT JOIN gf_contract_tasks t ON t.legacy_id=s.id
     WHERE (s.doc_id=${doc.id} OR s.id=${specialId}) AND NOT coalesce(t.cancelled,false)`;
   const [source] =
     doc.docType === 'general' && doc.payload.paymentAuthorization

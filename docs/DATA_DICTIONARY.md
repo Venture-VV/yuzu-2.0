@@ -7,7 +7,7 @@
 「只追加」的表（账本、流水、审批动作、归档表）有触发器拒绝改删，改错走冲正或作废登记。
 列表里「键」：`PK` 主键；「引用」是外键指向的表。
 
-共 625 张表、7551 列。
+共 625 张表、7554 列。
 
 ## 目录
 
@@ -9031,7 +9031,7 @@ C19 部门备用金与个人借款流水，含 C41 已验收自购冲抵。只�
 
 | 列 | 类型 | 键 | 可空 | 默认 | 引用 | 说明 |
 | --- | --- | --- | --- | --- | --- | --- |
-| special_id | bigint | PK |  | nextval((pg_get_serial_sequence('gf_specials'::text, 'id'::text))::regclass) |  | 任务操作号。旧特批沿用原 id，三岗授权从同一序列独立取号，不生成双人特批 |
+| id | bigint | PK |  | nextval((pg_get_serial_sequence('gf_specials'::text, 'id'::text))::regclass) |  | 任务操作号。旧特批沿用原 id，三岗授权从同一序列独立取号，不生成双人特批 |
 | legacy_id | bigint |  | 是 |  | gf_specials | 原双人特批 id，与任务操作号相同 |
 | authorization_id | bigint |  | 是 |  | gf_payment_authorities | 原三岗付款授权的事项 id，OA 与微信共用一份 |
 | store_id | bigint |  |  | yuzu_store() | stores |  |
@@ -9395,9 +9395,12 @@ ERP 或 OA 变更账户的版本事件，不复制完整账号。供应商档案
 | actor_id | bigint |  |  |  | staff |  |
 | request_hash | text |  |  |  |  |  |
 | operation | text |  |  |  |  |  |
-| target_id | bigint |  |  |  |  |  |
+| reference_no | bigint |  |  |  |  | 原业务操作对象号，按操作类型分解为合同、付款申请或后补任务外键 |
 | reason | text |  |  |  |  |  |
 | created_at | timestamp with time zone |  |  | now() |  |  |
+| contract_doc_id | bigint |  | 是 | CASE WHEN (operation = 'link'::text) THEN reference_no ELSE NULL::bigint END | gf_payment_contracts |  |
+| request_id | bigint |  | 是 | CASE WHEN (operation = 'review'::text) THEN reference_no ELSE NULL::bigint END | payment_requests |  |
+| task_id | bigint |  | 是 | CASE WHEN (operation = ANY (ARRAY['cancel'::text, 'attach'::text, 'unlock'::text])) THEN reference_no ELSE NULL::bigint END | gf_contract_tasks |  |
 
 ### gf_payment_events
 
