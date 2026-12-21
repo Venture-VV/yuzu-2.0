@@ -21,6 +21,7 @@ import { roomUrl } from './roomQueries';
 import type { useAsk } from './deskKit';
 import { bookingCheckin, hotelStateTargets, hotelStateText, parseGuests } from './roomDeskMerge';
 import { askNote, askTag as askTagFor, isPartyHost, roomName, tagLike } from './roomDeskModel';
+import { keyed } from '../../lib/keysMode';
 
 export interface HotelCtx {
   kit: ReturnType<typeof useAsk>;
@@ -40,8 +41,18 @@ export interface HotelCtx {
 /** 客房改房态怎么问说明：ask 问一句选填的备注；menu 右键（照旧版写「右键设置房态」）；quick 待打扫的回车（同技师房的清洁完成，不问） */
 export type HotelStateHow = 'ask' | 'menu' | 'quick';
 
+/** 开单这一笔要带的（开房登记右栏一并登记的几张手牌在 otherTags，按登记先后、不含主手牌） */
+export interface OpenUsageFields {
+  tagCode: string;
+  otherTags?: string[];
+  guests: number;
+  note: string;
+  useReserved?: boolean;
+  tierHours?: number;
+}
+
 /** 预订在一小时以内（柚子：这时现场开单要确认占用，记进审计） */
-const bookedSoon = (r: Room, now: number) => !!r.booking && new Date(r.booking.startsAt).getTime() - now < 60 * 60_000 && new Date(r.booking.endsAt).getTime() > now;
+export const bookedSoon = (r: Room, now: number) => !!r.booking && new Date(r.booking.startsAt).getTime() - now < 60 * 60_000 && new Date(r.booking.endsAt).getTime() > now;
 
 export function useHotelOps(sel: Room | null, c: HotelCtx) {
   const usage = sel?.usage ?? null;
@@ -132,24 +143,46 @@ export function useHotelOps(sel: Room | null, c: HotelCtx) {
       if (v !== 'yes') return;
       useReserved = true;
     }
+    await sendOpen(r, { tagCode: tag, guests, note, useReserved, tierHours }, preset.table);
+  };
+  /**
+   * 开单这一笔（usage_open，结果待确认照前台）：回车一句句问的（openUsage），与棋牌房、轰趴房的「开房登记」右栏（店主 2026-12-21，
+   * docs/CRM_ROOM_FLOW.md 第 76 节，roomDeskOpenReg.tsx）同一笔——那边一并登记的几张手牌带在 otherTags 里，服务端同一个事务登记。
+   * 开上了返回使用单；被拒、结果待确认返回 null（原因在这一笔的状态里）
+   */
+  const sendOpen = async (r: Room, x: OpenUsageFields, table = false): Promise<UsageDetail | null> => {
+    const others = x.otherTags ?? [];
+    const tag = x.tagCode;
     const u = await open.submit((key) => ({
       url: roomUrl(r.spaceId!, 'usage'),
-      body: { clientKey: key, spaceId: r.spaceId, tagCode: tag, guests, note, ...(useReserved ? { useReserved: true } : {}), ...(tierHours ? { tierHours } : {}) },
+      body: {
+        clientKey: key,
+        spaceId: r.spaceId,
+        tagCode: tag,
+        guests: x.guests,
+        note: x.note,
+        ...(x.useReserved ? { useReserved: true } : {}),
+        ...(x.tierHours ? { tierHours: x.tierHours } : {}),
+        ...(others.length ? { otherTags: others } : {}),
+      },
       tagCodes: [`房 ${r.code}`],
-      summary: preset.table ? `开台（手牌 ${tag}）` : `开单 ${guests} 人（手牌 ${tag}）`,
+      summary: table ? `开台（手牌 ${tag}）` : `开单 ${x.guests} 人（主手牌 ${tag}${others.length ? `，另登记 ${others.join('、')}` : ''}）`,
       amount: null,
     }));
-    if (!u) return;
+    if (!u) return null;
     c.refresh();
     // JG59：照价格表开的（服务端记了价格表的快照）写「照价格表算」，价格表写不收的写不收
     const how = u.price ? (u.price.mode === 'free' ? '价格表写的是不收，结束不挂房费，' : '照价格表算，') : r.usagePriced ? '按店里的计费规则算，' : null;
-    if (preset.table)
-      return c.say(`${roomName(r)}开台计时，手牌 ${u.tagCode}`, `${how ?? '这一类没设计费，结束时不收房费，'}结束再刷这张手牌或按 F6，开错了输 cf 撤单；账在手牌上，离店时在收银台结`, r.key);
+    if (table) {
+      c.say(`${roomName(r)}开台计时，手牌 ${u.tagCode}`, `${how ?? '这一类没设计费，结束时不收房费，'}结束再刷这张手牌或按 F6，开错了输 cf 撤单；账在手牌上，离店时在收银台结`, r.key);
+      return u;
+    }
     c.say(
-      `${roomName(r)}开单计时，手牌 ${u.tagCode} · ${u.guests} 位`,
-      `${how ?? ''}结束按 F6，开错了输 cf 撤单；${isPartyHost(r) ? '房里的客人要做康美项目，选中这间按 F8 刷他的手牌；' : ''}账在手牌上，离店时在收银台结`,
+      `${roomName(r)}开房计时，主手牌 ${u.tagCode}${others.length ? ` · 另登记 ${others.length} 位` : ''} · ${u.guests} 位`,
+      `${how ?? ''}房费只挂主手牌；结束按 F6，开错了输 cf 撤单；${isPartyHost(r) ? keyed('房里的客人要做康美项目按 F8 选他；', '房里的客人要做康美项目点「安排康美项目」选他；') : '不安排康美项目；'}账在手牌上，离店时在收银台结`,
       r.key,
     );
+    return u;
   };
   /** 派对房撤单（输 cf）：只用于开错了——写原因，房间变空闲，使用单留档；已经挂到手牌上的费用不会自动作废（照柚子） */
   const cancelUsage = async (r: Room) => {
@@ -229,6 +262,9 @@ export function useHotelOps(sel: Room | null, c: HotelCtx) {
       body = { visitId: who.visitId };
       summary = act === 'leave' ? `移出手牌 ${who.tagCode}` : perPerson ? `改由手牌 ${who.tagCode} 付` : `主手牌换成 ${who.tagCode}`;
     }
+    await sendPeople(r, url, body, summary, perPerson);
+  };
+  const sendPeople = async (r: Room, url: string, body: Record<string, unknown>, summary: string, perPerson: boolean) => {
     const done = await people.submit((key) => ({ url, body: { clientKey: key, ...body }, tagCodes: [`房 ${r.code}`], summary, amount: null }));
     if (!done) return;
     c.refresh();
@@ -238,6 +274,22 @@ export function useHotelOps(sel: Room | null, c: HotelCtx) {
       perPerson ? `现在 ${n} 位；带门票的移出时那份挂他的手牌，其余结束计费时按人算` : `主手牌 ${usagePrimary(done).tagCode}，房费结束计费时挂主手牌；房里登记着 ${n} 位`,
       r.key,
     );
+  };
+  /**
+   * 右栏「房内登记」名单上的几个按钮（店主 2026-12-21，第 76 节，RoomUsageRoster.tsx）：登记客人（问一句刷手牌）、设为主手牌（名单上已经确认过一次）、移出。
+   * 与回车菜单（usageEnter）同一笔 usage_guest
+   */
+  const rosterAct = async (r: Room, act: 'join' | 'payer' | 'leave', who?: { visitId: number; tagCode: string }) => {
+    const u = r.usage;
+    if (!u || !guard()) return;
+    if (act === 'join') {
+      const tag = await askTag(`登记客人 · ${roomName(r)}`);
+      if (!tag) return;
+      return sendPeople(r, `/api/usages/${u.id}/guests`, { tagCode: tag }, `登记客人（手牌 ${tag}）`, false);
+    }
+    if (!who) return;
+    if (act === 'leave') return sendPeople(r, `/api/usages/${u.id}/guests/leave`, { visitId: who.visitId }, `移出手牌 ${who.tagCode}`, false);
+    return sendPeople(r, `/api/usages/${u.id}/payer`, { visitId: who.visitId }, `主手牌换成 ${who.tagCode}`, false);
   };
   const endUsage = async (r: Room) => {
     if (!guard()) return;
@@ -428,5 +480,5 @@ export function useHotelOps(sel: Room | null, c: HotelCtx) {
     c.say(`${roomName(r)}退房，转待清`, p.dueAmount > 0 ? `补的房费 ${formatYuan(p.dueAmount)} 挂到手牌 ${stay.tagCode}` : undefined, r.key);
   };
 
-  return { openUsage, usageEnter, endUsage, cancelUsage, checkIn, checkOut, housekeep, revertState, ops: { open, end, cancel, checkin, close, people } };
+  return { openUsage, sendOpen, usageEnter, rosterAct, endUsage, cancelUsage, checkIn, checkOut, housekeep, revertState, ops: { open, end, cancel, checkin, close, people } };
 }

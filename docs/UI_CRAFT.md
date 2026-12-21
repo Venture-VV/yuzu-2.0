@@ -63,6 +63,7 @@
 - 不提前报错：空着的必填项在提交时才报；已报错的字段一改对就撤掉错误（UUPM、TASTE）。
 - 校验失败或服务端拒绝都不清空已填的内容（UUPM keep-input-on-error、IMP harden、TASTE；与「结果待确认」本机保存原请求同向）。
 - 新表单的提交按钮平时不预先置灰，点了再说哪里要改；请求进行中才置灰，防连点（UUPM submit-not-pre-disabled）。
+  - 例外（店主 2026-12-21，`docs/CRM_ROOM_FLOW.md` 第 76 节 RF149）：棋牌房、轰趴房右栏「开房登记」没填齐时开房按钮灰着，按钮旁边一直写「还差：…」，填齐才变绿。别的表单照上一条。
 - 停用三件一起做：变淡、真的 `disabled`、`cursor-not-allowed`（全局已有），视线附近写一句为什么停用（HM gates 39a）。
 - 输入框各状态的边框粗细不变，状态挪到颜色、`ring`、`outline` 上（HM gates 39a）。
 - **输入法回车**：自己处理 `Enter` 的地方（搜索框、扫码框、列表回车打开）先用 `lib/keymap` 的 `composing(e)` 排除输入法选字的回车，再提交（UUPM ime-composition-enter；全局快捷键已这么做）。

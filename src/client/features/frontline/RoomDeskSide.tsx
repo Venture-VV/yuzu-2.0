@@ -15,6 +15,8 @@ import { ROOM_STATUS_LABELS, asksOvernight, elapsedText, type RoomCard as Room, 
 import { CALL_TYPE_LABELS } from '@shared/technicians';
 import { CLEAN_MODE_LABELS, vipText } from '@shared/room-center-1211';
 import { usageGuestText, usageOthers } from '@shared/usages';
+import { RoomUsageRoster, type RosterAct } from './RoomUsageRoster';
+import { rosterFits } from './roomDeskRoster';
 import { canJoinPriorityProtection, PRIORITY_PROTECT_MINUTES, waitedMinutesAt } from '@shared/vip-priority-queue';
 import { cn, formatDateTime, formatTime } from '../../lib/utils';
 import { keyed } from '../../lib/keysMode';
@@ -217,6 +219,7 @@ export function RoomDetailBox({
   protectBusy = false,
   orderActs,
   primary,
+  roster,
   canPrint = false,
   children,
 }: {
@@ -251,6 +254,8 @@ export function RoomDetailBox({
    * D3 Pro 用手点的人不用先知道「选中后按回车」。点它和回车走同一个函数（mainAct），不另写入住
    */
   primary?: { label: string; run: () => void; disabled?: boolean; testId: string };
+  /** 店主 2026-12-21（第 76 节）：开着的棋牌房、轰趴房「房内登记」名单上的按钮（设为主手牌、移出、刷手牌加登记）；没有「客房入住、退房」的只看 */
+  roster?: { act: RosterAct; busy: boolean };
   showMoney: boolean;
   /** 能不能去预约看板（「预约派对房、客房」权限 booking.manage，照旧版房间详情） */
   canBook: boolean;
@@ -343,13 +348,19 @@ export function RoomDetailBox({
             {room.usage.note ? ` · 备注：${room.usage.note}` : ''}
           </li>
         )}
-        {/* 棋牌房、轰趴房房里登记着的客人（店主 2026-12-20）：不挂房费，能换成主手牌、在房里点单 */}
-        {room.usage &&
+        {/* 棋牌房、轰趴房房里登记着的客人（店主 2026-12-20）：不挂房费，能换成主手牌、在房里点单；12-21（第 76 节）起列成「房内登记」名单，超过四位收起 */}
+        {rosterFits(room) ? (
+          <li className="list-none">
+            <RoomUsageRoster key={room.key} room={room} act={roster?.act} busy={roster?.busy} />
+          </li>
+        ) : (
+          room.usage &&
           usageOthers(room.usage).map((g) => (
             <li key={`usage-guest-${g.visitId}`} data-testid={`room-detail-usage-guest-${g.tagCode}`}>
               登记在房里：手牌 {g.tagCode} · {formatTime(g.joinedAt)} 登记 · 不挂房费
             </li>
-          ))}
+          ))
+        )}
         {room.hotel && room.status === 'in_use' && <li>入住：{room.guestText ?? ''}</li>}
         {room.guests.map((g) => (
           <li key={`guest-${g.visitId}`} data-testid={`room-detail-guest-${g.tagCode}`}>
