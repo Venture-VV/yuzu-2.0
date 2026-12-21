@@ -96,7 +96,8 @@ test('按出品口下单（B3）', async ({ step }) => {
     const g = await enter();
     expect((await order(g.visitId, ['柠檬茶'], {}, km)).status).toBe(200);
     expect((await order(g.visitId, ['果盘'], {}, km)).status).toBe(200);
-    expect((await order(g.visitId, ['宫保鸡丁'], {}, km)).status).toBe(200);
+    // 只刷手牌的餐厅的菜要选桌（菜品 SKU 表第 2 批 SM17）：这里送到客房
+    expect((await order(g.visitId, ['宫保鸡丁'], { deliverRoom: 'W301' }, km)).status).toBe(200);
     // 去掉餐厅下单权限后，点餐厅的菜整单拒绝、一行都不记
     await ctx.sql`UPDATE staff SET permission_adjust = ${ctx.sql.json({ add: [], remove: ['dining.orderRestaurant'] })} WHERE username = 'gkm'`;
     try {
@@ -109,7 +110,7 @@ test('按出品口下单（B3）', async ({ step }) => {
     }
     const [count] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM bill_lines l JOIN visits v ON v.bill_id = l.bill_id WHERE v.id = ${g.visitId}`;
     expect(count!.n).toBe(3);
-    expect((await order(g.visitId, ['宫保鸡丁', '柠檬茶', '果盘'])).status).toBe(200);
+    expect((await order(g.visitId, ['宫保鸡丁', '柠檬茶', '果盘'], { deliverRoom: 'W301' })).status).toBe(200);
     // 康美部不能开台、不能给桌台点单（桌台照旧要「前台挂账」）
     expect((await api(ctx.app, km, 'POST', '/api/dining/tables/open', { clientKey: randomUUID(), tableId, guests: 1 })).status).toBe(403);
   });
@@ -230,10 +231,11 @@ describe('整单备注（B3）', () => {
   it('写进这一单每道菜的出品单（厨房屏）与点菜单；桌台点单也有；太长拒绝；同一编号换了备注拒绝', async () => {
     const g = await enter();
     const key = randomUUID();
-    const r = await order(g.visitId, ['宫保鸡丁', '柠檬茶'], { orderNote: '一起上，先上饮料' }, ctx.clerk, key);
+    // 只刷手牌的单：果吧、水吧各一道（餐厅的菜要选桌，SM17）
+    const r = await order(g.visitId, ['果盘', '柠檬茶'], { orderNote: '一起上，先上饮料' }, ctx.clerk, key);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
-    expect((await order(g.visitId, ['宫保鸡丁', '柠檬茶'], { orderNote: '一起上，先上饮料' }, ctx.clerk, key)).status).toBe(200);
-    expect((await order(g.visitId, ['宫保鸡丁', '柠檬茶'], { orderNote: '分开上' }, ctx.clerk, key)).body.error.code).toBe('IDEMPOTENCY_CONFLICT');
+    expect((await order(g.visitId, ['果盘', '柠檬茶'], { orderNote: '一起上，先上饮料' }, ctx.clerk, key)).status).toBe(200);
+    expect((await order(g.visitId, ['果盘', '柠檬茶'], { orderNote: '分开上' }, ctx.clerk, key)).body.error.code).toBe('IDEMPOTENCY_CONFLICT');
     const mine = (await kitchen()).items.filter((i) => i.visitId === g.visitId);
     expect(mine.map((i) => i.orderNote)).toEqual(['一起上，先上饮料', '一起上，先上饮料']);
     const receipt = (await api(ctx.app, ctx.clerk, 'GET', `/api/dining/receipt?visit=${g.visitId}`)).body as DiningReceipt;
@@ -297,7 +299,7 @@ test('台账合并退菜（B2）', async ({ step }) => {
     });
     expect(issued.status, JSON.stringify(issued.body)).toBe(201);
     const v1 = await enter(m1);
-    expect((await order(v1.visitId, ['果盘', '宫保鸡丁'])).status).toBe(200);
+    expect((await order(v1.visitId, ['果盘', '宫保鸡丁'], { deliverRoom: 'W301' })).status).toBe(200);
     const pre1 = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/checkout-preview?ids=${v1.visitId}`)).body as CheckoutPreview;
     const code = (issued.body as GiftIssueResult).coupons[0]!.code;
     const opt = pre1.storeCoupons!.find((c) => c.code === code)!;
@@ -426,8 +428,9 @@ describe('加料、套餐与出品口（块 B 与菜品管理的接头，ZT26–
       { itemId: noodle, quantity: 1, note: '微辣' },
       { itemId: item['柠檬茶']!, quantity: 1, note: addonNote('牛肉面') },
     ];
+    // 只刷手牌的餐厅的菜要选桌（SM17）：这里都送到客房
     const post = (cookie: string, body: { lines: { itemId: number; quantity: number; note?: string }[]; expectedTotal: number; orderNote?: string }) =>
-      api(ctx.app, cookie, 'POST', '/api/dining/orders', { clientKey: randomUUID(), visitId: g.visitId, ...body });
+      api(ctx.app, cookie, 'POST', '/api/dining/orders', { clientKey: randomUUID(), visitId: g.visitId, deliverRoom: 'W301', ...body });
     expect((await setClerkPermissions(['dining.orderWater', 'dining.orderFruit'])).status).toBe(200);
     try {
       const denied = await post(ctx.clerk, { lines: withAddon, expectedTotal: 3800 + 1800 });

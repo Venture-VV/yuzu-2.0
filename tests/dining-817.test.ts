@@ -118,8 +118,9 @@ const enter = async () => {
 };
 const total = (lines: { itemId: number; quantity: number }[]) => lines.reduce((n, l) => n + PRICES[Object.keys(item).find((k) => item[k] === l.itemId)!]! * l.quantity, 0);
 const dish = (name: string, quantity = 1, note?: string) => ({ itemId: item[name]!, quantity, ...(note ? { note } : {}) });
+// 菜品 SKU 表第 2 批（SM17）起只刷手牌的餐厅的菜要选桌：这里的手牌单都送到客房（记在手牌上，与以前一样）
 const orderTag = async (visitId: number, lines: ReturnType<typeof dish>[]) => {
-  const r = await api(ctx.app, ctx.clerk, 'POST', '/api/dining/orders', { clientKey: randomUUID(), visitId, lines, expectedTotal: total(lines) });
+  const r = await api(ctx.app, ctx.clerk, 'POST', '/api/dining/orders', { clientKey: randomUUID(), visitId, lines, expectedTotal: total(lines), deliverRoom: 'W301' });
   expect(r.status, JSON.stringify(r.body)).toBe(200);
 };
 const orderTable = async (sessionId: number, lines: ReturnType<typeof dish>[]) => {

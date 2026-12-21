@@ -1,7 +1,7 @@
 // 菜品按菜限制能点的分区（店主 2026-12-11，dish-zones.ts）：
 //   · 菜品编辑带「能点的分区」：存了以后菜品表上带出来；分区要是这家店的；不带的不改；
-//   · 桌台点单：限了分区的菜在别的分区的桌上整笔拒绝、写明只在哪能点；在那几个分区照常；只刷手牌的单不看分区；
-//   · 有菜限在上面的分区不能删，去掉限制以后能删；
+//   · 桌台点单：限了分区的菜在别的分区的桌上整笔拒绝（按菜品表的出餐位置，SM28 起）；在那几个分区照常；只刷手牌点水吧的不看分区；
+//   · 删分区不再被限了分区的菜拦，顺手从菜的位置里去掉（迁移 1041 起没有「没换算的门店」那一支）；
 //   · 「导出全部」带「关联消费分区」（几个用「//」隔开）与「售卖餐段」。
 //   （原来的门店模板导入——《菜品和奶茶导入模板》——菜品理顺第 4c 批起去掉了：菜只从全品类价目表导入，店主 2026-12-13 需求 ①。）
 // 全部是合成数据。
@@ -108,7 +108,7 @@ describe('菜品编辑：能点的分区', () => {
 });
 
 describe('桌台点单按菜限定的分区核对', () => {
-  it('别的分区的桌整笔拒绝、写明只在哪能点；限定的分区照常；只刷手牌的单不看分区', async () => {
+  it('别的分区的桌整笔拒绝、写明哪道菜在哪不能点；限定的分区照常；只刷手牌点水吧的不看分区', async () => {
     const hall = await open(table.D1!);
     const no = await tableOrder(
       hall,
@@ -120,8 +120,7 @@ describe('桌台点单按菜限定的分区核对', () => {
     );
     expect(no.status).toBe(422);
     expect(code(no)).toBe('DISH_NOT_IN_ZONE');
-    expect(message(no)).toContain('「杨枝甘露」在「大厅」不能点');
-    expect(message(no)).toContain('只在「包房」能点');
+    expect(message(no)).toBe('「杨枝甘露」在「大厅」不能点（菜品表里这个出餐位置没勾），请换一道菜');
     const fine = await tableOrder(hall, [{ itemId: item['小炒肉']!, quantity: 1 }], 5800);
     expect(fine.status, JSON.stringify(fine.body)).toBe(200);
 
@@ -136,15 +135,9 @@ describe('桌台点单按菜限定的分区核对', () => {
 });
 
 describe('删分区', () => {
-  it('有菜限在上面的不能删；去掉限制以后能删', async () => {
+  it('不再被限了分区的菜拦：删了顺手从菜的位置里去掉；空数组去掉限制', async () => {
     const terrace = await zoneId('露台');
     expect((await updateDish(await dishOf('小炒肉'), { zoneIds: [terrace, await zoneId('大厅')] })).status).toBe(200);
-    const no = await api(ctx.app, ctx.owner, 'POST', `/api/admin/dining/zones/${terrace}/delete`, {});
-    expect(no.status).toBe(409);
-    expect(code(no)).toBe('ZONE_HAS_DISHES');
-    expect(message(no)).toContain('「小炒肉」');
-
-    expect((await updateDish(await dishOf('小炒肉'), { zoneIds: [await zoneId('大厅')] })).status).toBe(200);
     const yes = await api(ctx.app, ctx.owner, 'POST', `/api/admin/dining/zones/${terrace}/delete`, {});
     expect(yes.status, JSON.stringify(yes.body)).toBe(200);
     expect((await dishOf('小炒肉')).zoneIds).toEqual([await zoneId('大厅')]);

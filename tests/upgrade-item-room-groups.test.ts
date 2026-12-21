@@ -38,7 +38,8 @@ describe('迁移 1022 · 按摩项目分类', () => {
     const blank = await add('合成没分类', '  ', 1, true);
     const long = await add('合成长分类', LONG, 1, true);
     const mine = [spa, foot, spa2, old, onlyInactive, water, blank, long];
-    const before = await sql`SELECT * FROM service_items WHERE id IN ${sql(mine)} ORDER BY id`;
+    // 1041 删了「单独设档口」station_pinned 这一列（SM45），升级到最新以后比的时候不算它
+    const before = (await sql`SELECT * FROM service_items WHERE id IN ${sql(mine)} ORDER BY id`).map(({ stationPinned: _, ...rest }) => rest);
 
     expect(await migrate(sql)).toEqual(migrationsFrom('1022_item_room_groups.sql'));
 

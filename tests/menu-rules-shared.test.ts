@@ -1,34 +1,13 @@
 // 菜单配置第 3a 批（店主 2026-12-10 MC8、MC11、MC12，docs/MENU_CONFIG.md 第 3.5、3.8 节）前后端共用的判断：
-// 分类在分区能不能点的默认值与「收钱」在收费分区按「能」、按餐段卖（全天、空档、跨零点的夜宵、找不到的餐段不变成全天）。不要数据库。
+// 按餐段卖（全天、空档、跨零点的夜宵、找不到的餐段不变成全天）。「分类在哪能点」2026-12-21 随迁移 1041 删掉。不要数据库。
 
 import { expect } from 'vitest';
 import { test } from './steps';
 import { DEFAULT_MEAL_PERIODS, type MealPeriod } from '../src/shared/dining-meals';
-import { accessLabel, defaultAccess, effectiveAccess, effectiveSaleWindows, normalizeSalePeriods, notInPeriodText, onSaleNow, salePeriodWindows, salePeriodsText } from '../src/shared/menu-rules';
+import { effectiveSaleWindows, normalizeSalePeriods, notInPeriodText, onSaleNow, salePeriodWindows, salePeriodsText } from '../src/shared/menu-rules';
 
-const restaurant = { outlet: 'restaurant' as const };
-const water = { outlet: 'water' as const };
-const fruit = { outlet: 'fruit' as const };
 const periods = DEFAULT_MEAL_PERIODS as MealPeriod[];
 const at = (h: number, m = 0) => h * 60 + m;
-
-test('分类在哪能点：默认与升级前一样', async ({ step }) => {
-  await step('收费分区都能点；自助分区餐厅的菜免费、水吧果吧不能点', () => {
-    expect([restaurant, water, fruit].map((s) => defaultAccess(s, false))).toEqual(['on', 'on', 'on']);
-    expect([restaurant, water, fruit].map((s) => defaultAccess(s, true))).toEqual(['on', 'off', 'off']);
-  });
-  await step('设过的照设的；收费分区里「收钱」按「能」（关掉自助开关以后，MC12）', () => {
-    expect(effectiveAccess('off', restaurant, false)).toBe('off');
-    expect(effectiveAccess('on', water, true)).toBe('on');
-    expect(effectiveAccess('charge', water, true)).toBe('charge');
-    expect(effectiveAccess('charge', water, false)).toBe('on');
-    expect(effectiveAccess(undefined, water, true)).toBe('off');
-  });
-  await step('名称：自助分区写免费 / 收钱 / 不能点，收费分区写能 / 不能', () => {
-    expect(['on', 'charge', 'off'].map((a) => accessLabel(a as 'on', true))).toEqual(['免费', '收钱，记手牌', '不能点']);
-    expect(['on', 'off'].map((a) => accessLabel(a as 'on', false))).toEqual(['能', '不能']);
-  });
-});
 
 test('按餐段卖', async ({ step }) => {
   await step('整理：去重、按早午晚夜宵排；勾了全天只留全天；空的为 null', () => {

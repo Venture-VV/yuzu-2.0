@@ -1,5 +1,5 @@
 // 8.2.8 餐厅（docs/V8228_DINING_MEALS.md）：入口刷手牌登记进餐（含餐抵扣成 0、裸票照时段价收、同一餐只登记一次）、
-// 票种含几餐、餐台点菜自动折零（只餐厅出品口、只登记了这一餐的客人）、自动折扣照单项打折结账、结果待确认。
+// 票种含几餐、自动折扣照单项打折结账、结果待确认。餐台点菜自动折零 SM17 起不再做（餐厅的菜要选桌），以前记下的照已记的算、餐费作废一并撤下。
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -7,6 +7,7 @@ import { test } from './steps';
 import { DEFAULT_MEAL_PERIODS, mealAllowance, mealPeriodAt, mealPeriodRange } from '../src/shared/dining-meals';
 import type { CheckoutPreview } from '../src/shared/checkout';
 import type { VisitDetail } from '../src/shared/frontdesk';
+import { insertAutoDiscount } from '../src/server/modules/frontdesk/line-discounts';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, mapItems, PASSWORD, setup, type TestContext } from './helpers';
 
@@ -220,40 +221,58 @@ test('餐厅入口', async ({ step }) => {
     const gone = randomUUID();
     expect((await api(ctx.app, pad, 'POST', `/api/dining/meal-entry-ops/${gone}/abandon`, {})).status).toBe(200);
   });
-  await step('餐台点菜折零：登记了这一餐的客人点的餐厅的菜折成 0，水吧照价；没登记的照价', async () => {
+  await step('餐台点菜折零 SM17 起不再做：登记了这一餐的客人点的餐厅的菜照价（这家店桌台关着，只刷手牌能点）；桌台开着的要选桌', async () => {
+    const g = await checkin();
+    expect((await enter(g.tagCode)).status).toBe(200);
+    const wrist = (lines: { itemId: number; quantity: number }[], expectedTotal: number) =>
+      api(ctx.app, ctx.clerk, 'POST', '/api/dining/orders', { clientKey: randomUUID(), visitId: g.id, lines, expectedTotal });
+    const o = await wrist(
+      [
+        { itemId: item['小炒肉']!, quantity: 2 },
+        { itemId: item['杨枝甘露']!, quantity: 1 },
+      ],
+      5800 * 2 + 3800,
+    );
+    expect(o.status, JSON.stringify(o.body)).toBe(200);
+    const lines = (await visit(g.id)).lines.filter((l) => l.status === 'active');
+    expect(lines.find((l) => l.name === '小炒肉')!.discount).toBeNull();
+    expect(lines.find((l) => l.name === '杨枝甘露')!.discount).toBeNull();
+    const checks = (await api(ctx.app, ctx.owner, 'GET', '/api/frontdesk/checks')).body as { label: string; ok: boolean; detail: string }[];
+    for (const c of checks) expect(c.ok, `${c.label}：${c.detail}`).toBe(true);
+    // 桌台开着：只刷手牌点餐厅的菜要选桌（SM17）
+    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { tablesEnabled: true })).status).toBe(200);
+    try {
+      expect(code(await wrist([{ itemId: item['小炒肉']!, quantity: 1 }], 5800))).toBe('TABLE_REQUIRED');
+    } finally {
+      expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { tablesEnabled: false })).status).toBe(200);
+    }
+  });
+  await step('Codex 安全审查：系统打的折扣不能手动撤、改；餐费作废了，这一餐带出来的自助折扣一并撤下', async () => {
     const g = await checkin();
     expect((await enter(g.tagCode)).status).toBe(200);
     const o = await api(ctx.app, ctx.clerk, 'POST', '/api/dining/orders', {
       clientKey: randomUUID(),
       visitId: g.id,
-      lines: [
-        { itemId: item['小炒肉'], quantity: 2 },
-        { itemId: item['杨枝甘露'], quantity: 1 },
-      ],
-      expectedTotal: 5800 * 2 + 3800,
+      lines: [{ itemId: item['小炒肉'], quantity: 1 }],
+      expectedTotal: 5800,
     });
     expect(o.status, JSON.stringify(o.body)).toBe(200);
-    const lines = (await visit(g.id)).lines.filter((l) => l.status === 'active');
-    expect(lines.find((l) => l.name === '小炒肉')!.discount).toMatchObject({ listAmount: 11600, finalAmount: 0, reason: '自助' });
-    expect(lines.find((l) => l.name === '杨枝甘露')!.discount).toBeNull();
-    // 没登记进餐的客人：照价
-    const h = await checkin();
-    expect(
-      (await api(ctx.app, ctx.clerk, 'POST', '/api/dining/orders', { clientKey: randomUUID(), visitId: h.id, lines: [{ itemId: item['小炒肉'], quantity: 1 }], expectedTotal: 5800 })).status,
-    ).toBe(200);
-    expect((await visit(h.id)).lines.find((l) => l.name === '小炒肉')!.discount).toBeNull();
-    // 前台自检照样一致
-    const checks = (await api(ctx.app, ctx.owner, 'GET', '/api/frontdesk/checks')).body as { label: string; ok: boolean; detail: string }[];
-    for (const c of checks) expect(c.ok, `${c.label}：${c.detail}`).toBe(true);
-    // 结账：折掉的不收
-    const p = await due(g.id);
-    expect(p.lineDiscountAmount).toBe(11600);
-  });
-  await step('Codex 安全审查：系统打的折扣不能手动撤、改；餐费作废了，这一餐带出来的自助折扣一并撤下', async () => {
-    const g = await checkin();
-    expect((await enter(g.tagCode)).status).toBe(200);
-    const o = await api(ctx.app, ctx.clerk, 'POST', '/api/dining/orders', { clientKey: randomUUID(), visitId: g.id, lines: [{ itemId: item['小炒肉'], quantity: 1 }], expectedTotal: 5800 });
-    expect(o.status, JSON.stringify(o.body)).toBe(200);
+    // SM17 以前点单页折成 0 的那一笔（换成按表点单以前记下的，结账时照已记的算）：直接写一条「自助」折扣
+    const posted = (await visit(g.id)).lines.find((l) => l.name === '小炒肉' && l.status === 'active')!;
+    const [pl] = await ctx.sql<{ billId: number; businessDate: string }[]>`SELECT bill_id, business_date::text FROM bill_lines WHERE id = ${posted.id}`;
+    await ctx.sql.begin((tx) =>
+      insertAutoDiscount(tx, {
+        lineId: posted.id,
+        billId: Number(pl!.billId),
+        amount: 5800,
+        rule: 'buffet',
+        reason: '自助',
+        staffId: ctx.ownerId,
+        opKey: randomUUID(),
+        date: pl!.businessDate,
+        at: new Date(),
+      }),
+    );
     const before = (await visit(g.id)).lines.filter((l) => l.status === 'active');
     const meal = before.find((l) => l.name === '午餐自助')!;
     const dish = before.find((l) => l.name === '小炒肉')!;

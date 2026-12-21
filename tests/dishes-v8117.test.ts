@@ -49,8 +49,9 @@ const enter = async () => {
   return { id: r.body.visits[0].id as number, code };
 };
 type OrderLine = { itemId: number; quantity: number; note?: string; tier?: string; methods?: string[]; addonOf?: number };
+// 菜品 SKU 表第 2 批（SM17）起只刷手牌的餐厅的菜要选桌：这里的手牌单都送到客房（记在手牌上，与以前一样）
 const orderTag = (visitId: number, lines: OrderLine[], expectedTotal: number, key: string = randomUUID()) =>
-  api(ctx.app, ctx.clerk, 'POST', '/api/dining/orders', { clientKey: key, visitId, lines, expectedTotal });
+  api(ctx.app, ctx.clerk, 'POST', '/api/dining/orders', { clientKey: key, visitId, lines, expectedTotal, deliverRoom: 'W301' });
 const kitchen = async () => (await api(ctx.app, ctx.owner, 'GET', '/api/kitchen')).body.items as KitchenItem[];
 const billLines = (visitId: number) => ctx.sql<{ id: number; name: string; tier: string | null; unitPrice: number; quantity: number; amount: number; addonOf: number | null; status: string }[]>`
   SELECT l.id, l.name, l.tier, l.unit_price, l.quantity, l.amount, l.addon_of, l.status FROM bill_lines l JOIN visits v ON v.bill_id = l.bill_id WHERE v.id = ${visitId} ORDER BY l.id`;
@@ -423,7 +424,8 @@ describe('BW8 加料挂在主菜上、退主菜带加料', () => {
     });
     await step('授权：主菜用当场授权退的，加料照这一次授权；主菜不用授权、加料要的整笔拒绝（先只退主菜、再单独退加料）', async () => {
       // 店主下的单：店员退大额的菜不是「本人 15 分钟内」，要授权
-      const byOwner = (visitId: number, lines: OrderLine[], expectedTotal: number) => api(ctx.app, ctx.owner, 'POST', '/api/dining/orders', { clientKey: randomUUID(), visitId, lines, expectedTotal });
+      const byOwner = (visitId: number, lines: OrderLine[], expectedTotal: number) =>
+        api(ctx.app, ctx.owner, 'POST', '/api/dining/orders', { clientKey: randomUUID(), visitId, lines, expectedTotal, deliverRoom: 'W301' });
       const v = await enter();
       expect(
         (

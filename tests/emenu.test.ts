@@ -401,17 +401,18 @@ describe('平板上的菜单', () => {
     await mapItems(ctx, [{ id: item['陈皮普洱']!, stationId }]);
   });
 
-  it('第 E4 批删了分类自己的供应时段、电子菜单自己的早中晚：旧页面带的不认、存的时候清空；以前存的设置读的时候丢掉；工作台按菜单看', async () => {
+  it('第 E4 批删了分类自己的供应时段、电子菜单自己的早中晚：旧页面带的不认；库里的列与设置迁移 1041 删了；工作台按菜单看', async () => {
     const put = async (id: number, patch: Record<string, unknown>) => {
       const c = (await admin()).categories.find((x) => x.id === id)!;
       return api(ctx.app, ctx.owner, 'PUT', `/api/admin/emenu/categories/${id}`, { ...c, ...patch });
     };
-    // 旧页面还带着「在哪几段供应」「另外限定时间」：照常保存、这两样不认；以前存进库里的也清掉
-    await ctx.sql`UPDATE emenu_categories SET periods = '{dinner}', start_minute = 60, end_minute = 120 WHERE id = ${cat.tea!}`;
+    // 旧页面还带着「在哪几段供应」「另外限定时间」：照常保存、这两样不认；分类表上原来的三列迁移 1041 删掉了（SM45）
     expect((await put(cat.west!, { periods: ['breakfast'], window: { start: 600, end: 660 } })).status).toBe(200);
     expect((await put(cat.tea!, {})).status).toBe(200);
-    const [row] = await ctx.sql<{ periods: string[]; startMinute: number | null }[]>`SELECT periods, start_minute FROM emenu_categories WHERE id = ${cat.tea!}`;
-    expect(row).toMatchObject({ periods: [], startMinute: null });
+    const [cols] = await ctx.sql<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM information_schema.columns
+      WHERE table_name = 'emenu_categories' AND column_name IN ('periods', 'start_minute', 'end_minute')`;
+    expect(cols!.n).toBe(0);
     const west = (await admin()).categories.find((x) => x.id === cat.west)!;
     expect(west).not.toHaveProperty('periods');
     expect(west).not.toHaveProperty('window');
@@ -422,11 +423,11 @@ describe('平板上的菜单', () => {
     for (const k of ['later', 'period', 'nextChangeAt']) expect(m).not.toHaveProperty(k);
     expect(m.rules).not.toHaveProperty('periods');
     expect(m.rules).not.toHaveProperty('offHours');
-    // 以前存的设置（自己的早中晚、不在供应时段的分类、平板开台开关）：读的时候丢掉，存一次设置以后库里也没了
-    await ctx.sql`UPDATE settings SET value = value || ${ctx.sql.json({ offHours: 'show', periods: [{ key: 'lunch', name: '午市', nameEn: '', start: 660 }], tableDesk: true })} WHERE key = 'emenu_rules'`;
+    // 以前存的设置（自己的早中晚、不在供应时段的分类、平板开台开关）迁移 1041 从库里去掉了（tests/upgrade-dish-old-settings-drop.test.ts）；
+    // 后台不给这几项，旧页面再带来也不存
     const a = await admin();
     for (const k of ['offHours', 'periods', 'tableDesk']) expect(a.rules).not.toHaveProperty(k);
-    expect((await rules({ idleMinutes: 9 })).status).toBe(200);
+    expect((await rules({ idleMinutes: 9, offHours: 'show', periods: [{ key: 'lunch', name: '午市', nameEn: '', start: 660 }], tableDesk: true })).status).toBe(200);
     const [stored] = await ctx.sql<{ value: Record<string, unknown> }[]>`SELECT value FROM settings WHERE key = 'emenu_rules'`;
     for (const k of ['offHours', 'periods', 'tableDesk']) expect(stored!.value).not.toHaveProperty(k);
     expect((await rules({ idleMinutes: 10 })).status).toBe(200);

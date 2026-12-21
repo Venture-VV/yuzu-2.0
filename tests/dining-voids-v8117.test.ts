@@ -27,9 +27,9 @@ const enter = async () => {
 };
 const lines = (names: string[]) => names.map((n) => ({ itemId: item[n]!, quantity: 1 }));
 const total = (names: string[]) => names.reduce((s, n) => s + price[n]!, 0);
-/** 点单页下单（手牌客人） */
+/** 点单页下单（手牌客人）；菜品 SKU 表第 2 批（SM17）起只刷手牌的餐厅的菜要选桌，这里送到客房（记在手牌上，与以前一样） */
 const order = (visitId: number, names: string[], cookie = ctx.clerk) =>
-  api(ctx.app, cookie, 'POST', '/api/dining/orders', { clientKey: randomUUID(), visitId, lines: lines(names), expectedTotal: total(names) });
+  api(ctx.app, cookie, 'POST', '/api/dining/orders', { clientKey: randomUUID(), visitId, lines: lines(names), expectedTotal: total(names), deliverRoom: 'W301' });
 /** 发卡台「加项目」 */
 const charge = (visitId: number, names: string[], cookie = ctx.clerk, clientKey = randomUUID()) =>
   api(ctx.app, cookie, 'POST', `/api/frontdesk/visits/${visitId}/charges`, { clientKey, lines: lines(names), expectedTotal: total(names) });
