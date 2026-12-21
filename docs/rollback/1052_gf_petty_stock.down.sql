@@ -17,4 +17,5 @@ DROP TABLE gf_quota_weeks;
 DROP TABLE gf_petty_offsets;
 DROP TABLE gf_petty_receipts;
 DROP TABLE gf_petty_deliveries;
+DELETE FROM schema_migrations WHERE version = '1052_gf_petty_stock.sql';
 COMMIT;

@@ -381,7 +381,8 @@ export const GF_DOC_TYPES = [
   'hr_batch',
 ] as const;
 export type GfDocType = (typeof GF_DOC_TYPES)[number];
-export const GF_DOC_TYPE_LABELS: Record<GfDocType, string> = {
+/** 员工入口 v1 可识别的单据类型。高级类型沿用其通用卡片，授权只按数据库中的实际类型。 */
+export const GF_DOC_TYPE_LABELS: Record<Exclude<GfDocType, 'advance'>, string> = {
   general: '通用事项',
   supplier_admission: '供应商入库',
   supplier_change: '供应商变更',
@@ -389,7 +390,6 @@ export const GF_DOC_TYPE_LABELS: Record<GfDocType, string> = {
   sku_price_change: 'SKU 协议价变更',
   petty_purchase: '零星采购',
   quota_adjust: '月度额度核定',
-  advance: '备用金与借款',
   contract: '合同',
   payment: '付款申请',
   expense: '报销',
@@ -398,6 +398,7 @@ export const GF_DOC_TYPE_LABELS: Record<GfDocType, string> = {
   seal_use: '用印证照',
   hr_batch: 'HR 付款批次',
 };
+export const GF_OA_DOC_TYPE_LABELS: Record<GfDocType, string> = { ...GF_DOC_TYPE_LABELS, advance: '备用金与借款' };
 
 /** 金额（分）的整数比较边界：审批按「不含税」口径 */
 export const YUAN = 100;

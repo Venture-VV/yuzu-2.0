@@ -3,7 +3,7 @@
 
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { GF_DOC_TYPES, GF_DOC_TYPE_LABELS, GF_FLAG_LABELS, GF_FLAGS, type GfDocType, type GfFlag, type GfMeta } from '@shared/govflow';
+import { GF_DOC_TYPES, GF_OA_DOC_TYPE_LABELS, GF_FLAG_LABELS, GF_FLAGS, type GfDocType, type GfFlag, type GfMeta } from '@shared/govflow';
 import type { GfFlowConfigView, GfPreviewResult, GfConfigOverview } from '@shared/govflow-config';
 import { api, errorMessage } from '../../lib/api';
 import { Money } from '../../components/Money';
@@ -61,7 +61,7 @@ export function FlowPreview({ meta, flows, rules }: { meta: GfMeta; flows: GfFlo
           <Select id="gf-pv-type" value={docType} onChange={(e) => setDocType(e.target.value as GfDocType)} data-testid="gf-pv-type">
             {GF_DOC_TYPES.map((t) => (
               <option key={t} value={t}>
-                {GF_DOC_TYPE_LABELS[t]}
+                {GF_OA_DOC_TYPE_LABELS[t]}
               </option>
             ))}
           </Select>

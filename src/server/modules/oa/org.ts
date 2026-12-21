@@ -7,6 +7,7 @@
 // 加锁顺序（docs/LOCKING.md「组织架构与员工档案」）：在职店主行 → 目标员工行 → 员工档案行 → 部门行（按 key）。
 
 import { assertFundsHandedOver } from '../advance-controls';
+import { NOT_EMPLOYEE_ROLES } from '../../lib/employee-roles';
 import { randomInt } from 'node:crypto';
 import type { FastifyInstance, preHandlerAsyncHookHandler } from 'fastify';
 import { z } from 'zod';
@@ -74,7 +75,7 @@ function canManageOrg(db: Db): preHandlerAsyncHookHandler {
  * 专用账号（点餐平板、他店查询、设计师）不是员工：不进组织架构，也不用办公（考勤、审批、即时通讯）。
  * 与 staff.ts 的 isSpecialRole 同一份名单（设计师 OA-14 安全审查 8a64f95 补上）
  */
-export const NOT_EMPLOYEE_ROLES = ['tablet', 'other_store', 'designer', 'room_terminal'];
+export { NOT_EMPLOYEE_ROLES };
 
 const parentKeyInput = z
   .string()

@@ -8,3 +8,4 @@ BEGIN
   END IF;
 END $$;
 DROP TABLE gf_payout_tasks, gf_payment_events, gf_payment_authorities;
+DELETE FROM schema_migrations WHERE version = '1046_gf_payment_authority.sql';

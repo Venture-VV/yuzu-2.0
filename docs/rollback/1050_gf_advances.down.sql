@@ -12,9 +12,14 @@ BEGIN
   END IF;
   FOREACH t IN ARRAY ARRAY['gf_docs','idempotency_keys','op_fences'] LOOP
     c := t || CASE WHEN t = 'gf_docs' THEN '_doc_type_check' ELSE '_op_type_check' END;
-    extra := CASE WHEN t = 'gf_docs' THEN 'doc_type <> ''advance''' ELSE 'op_type <> ''gf_advance''' END;
+    extra := CASE WHEN t = 'gf_docs' THEN ' OR (doc_type = ''advance''::text))' ELSE ' OR (op_type = ''gf_advance''::text))' END;
     SELECT pg_get_expr(conbin, conrelid) INTO STRICT expr FROM pg_constraint WHERE conrelid = t::regclass AND conname = c;
-    EXECUTE format('ALTER TABLE %I DROP CONSTRAINT %I, ADD CONSTRAINT %I CHECK ((%s) AND (%s))', t,c,c,expr,extra);
+    -- 只去掉 1050 追加的最后一个 OR 项。后续迁移若改变约束，先回退后续迁移，不能猜测旧结构。
+    IF right(expr, length(extra)) IS DISTINCT FROM extra THEN
+      RAISE EXCEPTION '约束 % 已改变，拒绝回退 1050', c;
+    END IF;
+    expr := left(expr, -length(extra)) || ')';
+    EXECUTE format('ALTER TABLE %I DROP CONSTRAINT %I, ADD CONSTRAINT %I CHECK (%s)', t,c,c,expr);
   END LOOP;
 END $$;
 DROP TABLE gf_advance_events;

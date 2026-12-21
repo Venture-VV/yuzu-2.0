@@ -14,7 +14,7 @@ import { hashRequest } from '../../lib/idempotency';
 import { lockOpKey, assertNotFenced } from '../../lib/fences';
 import { setTxTimeouts } from '../../lib/tx';
 import { parse } from '../../lib/validate';
-import { NOT_EMPLOYEE_ROLES } from '../oa/index';
+import { NOT_EMPLOYEE_ROLES } from '../../lib/employee-roles';
 
 const agentRoles = ['finance_reviewer', 'legal', 'finance_chief', 'cfo', 'entity_head', 'chairman', 'business_gm', 'supply_chain_head', 'hr'];
 const keyFields = { clientKey: z.uuid(), reason: z.string().trim().min(2).max(200) };

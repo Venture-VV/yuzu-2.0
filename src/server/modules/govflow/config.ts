@@ -12,7 +12,7 @@ import { z } from 'zod';
 import {
   GF_CC_ROLES,
   GF_DOC_TYPES,
-  GF_DOC_TYPE_LABELS,
+  GF_OA_DOC_TYPE_LABELS,
   GF_FLAGS,
   GF_ROLE_LABELS,
   GF_ROLES,
@@ -106,7 +106,7 @@ async function overview(db: Db): Promise<GfConfigOverview> {
     const r = latest.get(docType);
     return {
       docType,
-      label: GF_DOC_TYPE_LABELS[docType],
+      label: GF_OA_DOC_TYPE_LABELS[docType],
       builtinNote: GF_BUILTIN_FLOW_NOTES[docType],
       active:
         r && r.enabled

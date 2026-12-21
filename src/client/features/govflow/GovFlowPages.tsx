@@ -8,7 +8,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, ChevronLeft, CornerUpLeft, FilePlus2, Plus, ShieldAlert, X } from 'lucide-react';
 import {
-  GF_DOC_TYPE_LABELS,
+  GF_OA_DOC_TYPE_LABELS,
   GF_FILE_PURPOSE_LABELS,
   GF_FLAG_LABELS,
   GF_FLAGS,
@@ -189,7 +189,7 @@ function DocList({ box }: { box: 'todo' | 'mine' | 'cc' | 'all' | 'holds' }) {
               <span className="min-w-0 text-[15px] font-semibold break-words text-ink">{d.title}</span>
             </span>
             <span className="block text-[13px] text-ink-3">
-              {GF_DOC_TYPE_LABELS[d.docType]} · <span className="num">{d.bizNo}</span> · {d.departmentName ?? '—'} · {d.createdByName} · {formatDateTime(d.createdAt)}
+              {GF_OA_DOC_TYPE_LABELS[d.docType]} · <span className="num">{d.bizNo}</span> · {d.departmentName ?? '—'} · {d.createdByName} · {formatDateTime(d.createdAt)}
             </span>
             {d.currentLabel && <span className="block text-[13px] text-pine">{d.currentLabel}</span>}
           </span>

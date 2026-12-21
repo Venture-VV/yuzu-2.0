@@ -12,4 +12,5 @@ END $$;
 DROP TRIGGER gf_erp_bank_change ON suppliers;
 DROP FUNCTION yuzu_gf_erp_account_change();
 DROP TABLE gf_erp_account_reviews, gf_erp_account_events, gf_payment_control_ops, gf_contract_tasks, gf_payment_contracts;
+DELETE FROM schema_migrations WHERE version = '1048_gf_payment_controls.sql';
 COMMIT;

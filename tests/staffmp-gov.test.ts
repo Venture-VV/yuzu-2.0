@@ -12,7 +12,8 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { GfDocCard, GfDocDetail, GfMeta } from '../src/shared/govflow';
 import { buildStaffMpApp } from '../src/server/modules/staffmp';
-import { PASSWORD, setup, type TestContext } from './helpers';
+import { todayIn } from '../src/server/lib/dates';
+import { api, PASSWORD, setup, type TestContext } from './helpers';
 import { setupPeople, yuan, type People } from './govflow-helpers';
 
 let ctx: TestContext;
@@ -48,6 +49,31 @@ describe('员工小程序 1.5.0：业财法审批', () => {
     expect(meta.status, JSON.stringify(meta.body)).toBe(200);
     expect(meta.body.departments.map((d) => d.id)).toContain(p.deptId);
     expect(meta.body.staff.length).toBeGreaterThan(0);
+  });
+
+  it('借款在员工入口沿用通用卡，网页与引擎保留真实单据类型，不能借通用卡越权执行', async () => {
+    const clerk = await login('gf_clerk');
+    const cookie = p.cookies.gf_clerk!;
+    const created = await api(ctx.app, cookie, 'POST', '/api/gf/advances', {
+      clientKey: randomUUID(),
+      storeId: 1,
+      departmentId: p.deptId,
+      kind: 'loan',
+      amountCents: 12500,
+      purpose: '合成采购垫资',
+      dueOn: todayIn(ctx.config.timezone),
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(200);
+    const id = created.body.docId;
+    const path = '/api/staffmp/gf/docs';
+    const view = { id, docType: 'general', sourceDocType: 'advance', title: expect.stringContaining('临时借款'), amountCents: 12500 };
+    const list = await s<GfDocCard[]>('GET', path + '?box=mine', clerk.token);
+    expect(list.body.find((r) => r.id === id)).toMatchObject(view);
+    const { body } = await s<GfDocDetail>('GET', path + '/' + id, clerk.token);
+    expect(body).toMatchObject(view);
+    const blocked = await s('POST', path + '/' + id + '/execute', clerk.token, { version: body.version, step: 'complete' });
+    expect([blocked.status, blocked.body.error.code]).toEqual([409, 'GF_NOT_APPROVED']);
+    expect((await api(ctx.app, cookie, 'GET', '/api/gf/docs/' + id)).body).toMatchObject({ id, docType: 'advance', status: 'reviewing' });
   });
 
   it('发起报销 → 部门负责人在小程序上审 → 发起人看到进度；原样重提都不重复', async () => {
