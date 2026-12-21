@@ -7,6 +7,21 @@ import { expect, test } from '@playwright/test';
 import { passPortal } from './portal';
 
 test.describe('OA-08 考勤结算', () => {
+  test('门店零点、跨年、闰月及当日临界时刻都选到已结束的短班', () => {
+    for (const [today, minute, targetDay, startMinute] of [
+      ['2027-01-01', 0, '2026-12-31', 1380],
+      ['2028-03-01', 30, '2028-02-29', 1380],
+      ['2026-12-01', 1, '2026-11-30', 1380],
+      ['2026-12-01', 31, '2026-12-01', 1],
+      ['2026-12-31', 1439, '2026-12-31', 1409],
+    ] as const) {
+      const shift = endedShift({ today, now: 30000 * 1440 + minute });
+      expect(shift).toEqual({ targetDay, startMinute, endMinute: startMinute + 10 });
+      expect(shift.startMinute).toBeGreaterThanOrEqual(0);
+      expect(shift.endMinute).toBeLessThan(shift.targetDay === today ? minute : 1440);
+    }
+  });
+
   test('已经结束的一班没打卡：重新结算后是旷工；员工在「我的考勤」里看到', async ({ page, browser }) => {
     await page.goto('/login');
     await page.fill('#username', 'linlan');
