@@ -15,7 +15,7 @@ import { queueKindsOf, queueOrderSharing, queuePositions, queueRanks } from './c
 import type { PriceTier } from '@shared/catalog';
 import { ZONE_LABELS } from '@shared/frontdesk';
 import { DEFAULT_CLOCKROOM_RULES, designatedToEndAt, plannedEndIso, startOverdueAlertsOf } from '@shared/clockroom';
-import type { BoardSession, BoardTechnician, ClockEventKind, ClockroomBoard, ClockroomRules, PendingLine, TechState } from '@shared/clockroom';
+import type { BoardSession, BoardTechnician, ClockEventKind, ClockroomBoard, ClockroomRules, EarlyFinishSource, PendingLine, TechState } from '@shared/clockroom';
 import type { ClockSpace } from '@shared/floormap';
 import { spaceLabel, TECHNICIAN_BUSINESS_TYPES } from '@shared/spaces';
 import { isUniqueViolation, type Db, type Tx } from '../db';
@@ -36,6 +36,7 @@ import { assertSpaceNotBlocked } from './room-state';
 import { applyItemChange, assertCanVoidSession, mixedSessionMinutes, voidAnchor } from './clockroom-change';
 import { awayInfo } from './clockroom-away';
 import { boardExtras } from './clockroom-board-extra';
+import { loadEarlyFinishAlerts } from './clockroom-events';
 import { releaseQueued } from './room-center-queue';
 import { assertLinesFitSpace, assertSessionFitsSpace } from './room-waits';
 import { markPrepLateOnStart, prepDeadline } from './clockroom-prep';
@@ -679,11 +680,18 @@ export async function startLocked(tx: Tx, deps: Deps, s: SessionRow, actor: Acto
   await locateSession(tx, s.id, 'session_start', { at, staffId: actor.id });
 }
 
+export interface FinishExtra {
+  via?: EarlyFinishSource;
+  earlyFinish?: boolean;
+  earlyRemainingMinutes?: number;
+  earlyReason?: string;
+}
+
 /**
  * 下钟（钟单已锁、已拿技师队列锁）：记实际时长；轮钟按规则排到队尾，连续被退钟的次数清零。
  * auto 为自动下钟的原因；还没上钟的（只有结账时一起收尾才会）上钟、下钟都记在这一刻，实际 0 分钟。
  */
-export async function finishLocked(tx: Tx, deps: Deps, s: SessionRow, actor: Actor, at: Date, auto?: string, locate = true): Promise<boolean> {
+export async function finishLocked(tx: Tx, deps: Deps, s: SessionRow, actor: Actor, at: Date, auto?: string, locate = true, extra?: FinishExtra): Promise<boolean> {
   const start = s.startedAt ? new Date(s.startedAt) : at;
   const end = new Date(Math.max(at.getTime(), start.getTime()));
   // 包房终端暂停计时（迁移 990）：下钟时还在暂停的，这一次暂停到下钟为止；记的实际分钟不算暂停的时间
@@ -699,7 +707,14 @@ export async function finishLocked(tx: Tx, deps: Deps, s: SessionRow, actor: Act
     technicianId: s.technicianId,
     sessionId: s.id,
     kind: 'finish',
-    detail: { minutes: actual, planned: s.minutes, ...(pausedSeconds > 0 ? { pausedMinutes: Math.round(pausedSeconds / 60) } : {}), ...(auto ? { auto } : {}) },
+    detail: {
+      minutes: actual,
+      planned: s.minutes,
+      ...(pausedSeconds > 0 ? { pausedMinutes: Math.round(pausedSeconds / 60) } : {}),
+      ...(auto ? { auto } : {}),
+      ...(extra?.via ? { via: extra.via } : {}),
+      ...(extra?.earlyFinish ? { earlyFinish: true, earlyRemainingMinutes: extra.earlyRemainingMinutes ?? 0, earlyReason: extra.earlyReason ?? '' } : {}),
+    },
     staffId: actor.id,
     businessDate: today,
     at,
@@ -1349,6 +1364,7 @@ export async function clockroomBoard(db: Db, deps: Deps): Promise<ClockroomBoard
     calls: await recentCalls(db, at),
     announcer: await announcerClaim(db),
     startOverdueAlerts: overdue.alerts,
+    earlyFinishAlerts: await loadEarlyFinishAlerts(db, today),
     awaiting: extra.awaiting,
     shortage: extra.shortage,
     alerts: extra.alerts,

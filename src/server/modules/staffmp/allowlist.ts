@@ -159,6 +159,8 @@ export const STAFFMP_ALLOWLIST: readonly string[] = [
   'GET /api/tech-mobile/call-ins',
   'POST /api/tech-mobile/call-ins/:id/reply',
   'GET /api/tech-mobile/sessions',
+  'POST /api/tech-mobile/sessions/:id/start',
+  'POST /api/tech-mobile/sessions/:id/finish',
   'GET /api/tech-mobile/reminders',
   'GET /api/tech-mobile/commission',
   'POST /api/tech-mobile/disputes',

@@ -990,7 +990,7 @@ export function ClockDeskPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="clock-desk">
-      <ClockStartOverdueAlerts alerts={board?.startOverdueAlerts ?? []} onPickTech={pickTech} />
+      <ClockStartOverdueAlerts alerts={board?.startOverdueAlerts ?? []} earlyFinishAlerts={board?.earlyFinishAlerts ?? []} onPickTech={pickTech} />
       <SeatOrderAlerts />
       <main className="@container flex min-h-0 flex-1 flex-wrap content-start items-stretch gap-4 overflow-y-auto p-4 lg:flex-nowrap lg:overflow-hidden lg:p-6">
         {/* 左：页签、筛选小块、技师表 */}

@@ -181,6 +181,52 @@
           <view class="t-caption">回执时间：<text class="num">{{latestReceipt.confirmedAtText}}</text>（已实时同步回钟房）</view>
         </view>
 
+        <!-- 当前进行中 / 待上钟钟单（工作台一键到岗核对手牌上钟、结束服务下钟） -->
+        <view wx:if="{{activeSessions.length > 0}}" class="section">
+          <view class="section-head">
+            <view class="section-title">当前钟单操作（{{activeSessions.length}}）</view>
+            <view class="t-caption">到岗核对手牌起钟 · 5 分钟内直接下钟</view>
+          </view>
+          <view wx:for="{{activeSessions}}" wx:key="id" class="card card-pad item-card active-session-card">
+            <view class="card-head">
+              <view class="tag {{item.status === 'serving' ? 'ok-tag' : 'warn-tag'}}">{{item.statusLabel}}</view>
+              <view class="t-caption num">{{item.sessionNo}}</view>
+            </view>
+            <view class="t-body-l strong item-title">{{item.itemName}} × {{item.clocks}} 钟（{{item.callTypeLabel}}）</view>
+            <view class="t-body muted item-line">
+              {{item.roomText}} · 手牌 <text class="num strong">{{item.tagCode}}</text> · {{item.minutes}} 分钟
+            </view>
+            <view wx:if="{{item.status === 'serving' && item.remainingText}}" class="t-caption item-line {{item.earlyRequiresReason ? 'warn-text' : 'ok-text'}}">
+              {{item.remainingText}}
+            </view>
+            <view wx:elif="{{item.status === 'waiting'}}" class="t-caption warn-text item-line">
+              到达客人位置后，请核对客人手牌号起钟
+            </view>
+            <view class="action-row">
+              <button
+                wx:if="{{item.status === 'waiting'}}"
+                class="btn primary flex-1"
+                hover-class="pressed"
+                hover-stay-time="120"
+                data-id="{{item.id}}"
+                bindtap="onOpenStartSession"
+              >
+                到岗核对手牌上钟
+              </button>
+              <button
+                wx:elif="{{item.status === 'serving'}}"
+                class="btn {{item.earlyRequiresReason ? 'secondary' : 'primary'}} flex-1"
+                hover-class="pressed"
+                hover-stay-time="120"
+                data-id="{{item.id}}"
+                bindtap="onOpenFinishSession"
+              >
+                {{item.earlyRequiresReason ? '提前结束服务 · 下钟' : '结束服务 · 下钟'}}
+              </button>
+            </view>
+          </view>
+        </view>
+
         <!-- 今日钟单与提成概览 -->
         <view class="stats-grid">
           <view class="card stat-tile" hover-class="row-pressed" hover-stay-time="120" bindtap="onGoWorkSessions" aria-role="button">
@@ -315,7 +361,32 @@
               <view class="t-caption item-line num">
                 开始 {{item.startText}}<text wx:if="{{item.endText}}"> · 结束 {{item.endText}}</text>
               </view>
+              <view wx:if="{{item.status === 'serving' && item.remainingText}}" class="t-caption item-line {{item.earlyRequiresReason ? 'warn-text' : 'ok-text'}}">
+                {{item.remainingText}}
+              </view>
               <view wx:if="{{item.voidReason}}" class="t-caption danger-text item-line">说明：{{item.voidReason}}</view>
+              <view wx:if="{{item.status === 'waiting'}}" class="action-row">
+                <button
+                  class="btn primary flex-1"
+                  hover-class="pressed"
+                  hover-stay-time="120"
+                  data-id="{{item.id}}"
+                  bindtap="onOpenStartSession"
+                >
+                  到岗核对手牌上钟
+                </button>
+              </view>
+              <view wx:elif="{{item.status === 'serving'}}" class="action-row">
+                <button
+                  class="btn {{item.earlyRequiresReason ? 'secondary' : 'primary'}} flex-1"
+                  hover-class="pressed"
+                  hover-stay-time="120"
+                  data-id="{{item.id}}"
+                  bindtap="onOpenFinishSession"
+                >
+                  {{item.earlyRequiresReason ? '提前结束服务 · 下钟' : '结束服务 · 下钟'}}
+                </button>
+              </view>
             </view>
           </view>
         </view>
@@ -463,8 +534,8 @@
         <view class="card card-pad item-card">
           <view class="section-title">本人权限边界（跟随部门与岗位）</view>
           <view class="t-body muted rule-line">所属部门：{{home.staff.department || '保健部'}} · 岗位：{{home.staff.positionTitle || '技师'}}</view>
-          <view class="t-body muted rule-line">已开放：本人钟单、实时收派钟提醒、本人预约接钟确认{{home.permissions.commission ? '、只读提成明细与申诉' : ''}}{{home.permissions.deviceApprove ? '、换机审批' : ''}}。</view>
-          <view class="t-caption faint rule-line">安全边界：仅可操作本人单据，不可跨人查看、不可自行修改提成、不可发起加钟/退钟/改房态或收银结账。</view>
+          <view class="t-body muted rule-line">已开放：本人钟单、到岗核对手牌上钟与下钟、实时收派钟提醒、本人预约接钟确认{{home.permissions.commission ? '、只读提成明细与申诉' : ''}}{{home.permissions.deviceApprove ? '、换机审批' : ''}}。</view>
+          <view class="t-caption faint rule-line">安全边界：仅可操作本人单据，不可跨人查看、不可自行修改提成、不可发起加钟/退钟/改房态或收银结账；提前超过 5 分钟下钟须填原因并自动提醒钟房。</view>
         </view>
       </view>
     </view>
@@ -493,7 +564,7 @@
         <view class="t-caption faint dispatch-meta num">单号：{{activeDispatch.sessionNo}}</view>
       </view>
       <view class="notice info dispatch-rule-note">
-        接钟后请于 10 分钟内到对应包房终端起钟；超过 10 分钟未起钟，钟房看板将自动标红并弹窗提醒。
+        接钟后请于 10 分钟内到对应终端或在手机端核对客人手牌起钟；超过 10 分钟未起钟，钟房看板将自动标红并弹窗提醒。
       </view>
       <button
         class="btn primary block dispatch-accept-btn"
@@ -571,6 +642,88 @@
         <button class="btn secondary flex-1" hover-class="pressed" hover-stay-time="120" disabled="{{disputeSubmitting}}" bindtap="onCloseDispute">取消</button>
         <button class="btn primary flex-1 sheet-confirm" hover-class="pressed" hover-stay-time="120" disabled="{{disputeSubmitting}}" bindtap="onSubmitDispute">
           {{disputeSubmitting ? '提交中…' : '提交申诉'}}
+        </button>
+      </view>
+    </view>
+  </view>
+
+  <!-- ══ 底部弹层：到岗核对客人手牌起钟 ══ -->
+  <view wx:if="{{startOpen}}" class="sheet-mask" bindtap="onCloseStartSession">
+    <view class="sheet" catchtap="noop">
+      <view class="t-title-s strong">到岗核对客人手牌上钟</view>
+      <view wx:if="{{startTarget}}" class="t-caption sheet-sub">
+        {{startTarget.roomText}} · {{startTarget.itemName}}（手牌尾号 {{startTarget.tagCode}}）
+      </view>
+      <view class="field">
+        <view class="field-label">请输入客人完整手牌号</view>
+        <input
+          class="text-input num"
+          type="text"
+          value="{{startTagCode}}"
+          maxlength="24"
+          placeholder="到达客人位置后请查看并输入手牌号（如 A023）"
+          placeholder-class="input-placeholder"
+          bindinput="onStartTagInput"
+        />
+      </view>
+      <view class="t-caption muted">核对通过立即开始计时；若输入牌号与该钟单客人手牌不符，将拒起钟并上报异常。</view>
+      <view wx:if="{{startError}}" class="field-error">{{startError}}</view>
+      <view class="action-row sheet-actions">
+        <button class="btn secondary flex-1" hover-class="pressed" hover-stay-time="120" disabled="{{startSubmitting}}" bindtap="onCloseStartSession">取消</button>
+        <button class="btn primary flex-1 sheet-confirm" hover-class="pressed" hover-stay-time="120" disabled="{{startSubmitting}}" bindtap="onSubmitStartSession">
+          {{startSubmitting ? '核对起钟中…' : '核对并立即上钟'}}
+        </button>
+      </view>
+    </view>
+  </view>
+
+  <!-- ══ 底部弹层：结束服务下钟（剩余 <= 5 分钟直接结束，> 5 分钟必填原因并提醒钟房） ══ -->
+  <view wx:if="{{finishOpen}}" class="sheet-mask" bindtap="onCloseFinishSession">
+    <view class="sheet" catchtap="noop">
+      <view class="t-title-s strong">结束服务 · 确认下钟</view>
+      <view wx:if="{{finishTarget}}" class="t-caption sheet-sub">
+        {{finishTarget.roomText}} · {{finishTarget.itemName}} · 单号 {{finishTarget.sessionNo}}
+      </view>
+      <view wx:if="{{finishRequiresReason}}" class="notice warn sheet-notice">
+        距离项目结束还剩约 {{finishRemainingMin}} 分钟（超过 5 分钟），请填写提前结束原因，提交后将自动推送钟房提醒并加入日志。
+      </view>
+      <view wx:else class="notice info sheet-notice">
+        {{finishRemainingMin > 0 ? '距离项目结束剩余约 ' + finishRemainingMin + ' 分钟（5 分钟以内），可直接确认下钟。' : '已达项目预计结束时间，可直接确认下钟。'}}
+      </view>
+      <view wx:if="{{finishRequiresReason}}" class="field">
+        <view class="field-label">快捷原因（点选后可补充修改）</view>
+        <view class="chip-row">
+          <view
+            wx:for="{{finishReasonChips}}"
+            wx:key="*this"
+            class="chip {{finishReason === item ? 'on' : ''}}"
+            data-reason="{{item}}"
+            bindtap="onPickFinishChip"
+          >
+            {{item}}
+          </view>
+        </view>
+        <view class="field-label">提前结束原因（必填，至少 2 个字）</view>
+        <textarea
+          class="textarea"
+          value="{{finishReason}}"
+          maxlength="200"
+          placeholder="请填写提前结束服务的具体原因，将推送钟房提醒并写入日志"
+          placeholder-class="input-placeholder"
+          bindinput="onFinishReasonInput"
+        />
+      </view>
+      <view wx:if="{{finishError}}" class="field-error">{{finishError}}</view>
+      <view class="action-row sheet-actions">
+        <button class="btn secondary flex-1" hover-class="pressed" hover-stay-time="120" disabled="{{finishSubmitting}}" bindtap="onCloseFinishSession">取消</button>
+        <button
+          class="btn {{finishRequiresReason ? 'danger' : 'primary'}} flex-1 sheet-confirm"
+          hover-class="pressed"
+          hover-stay-time="120"
+          disabled="{{finishSubmitting}}"
+          bindtap="onSubmitFinishSession"
+        >
+          {{finishSubmitting ? '提交中…' : finishRequiresReason ? '确认提前下钟并提醒钟房' : '确认下钟'}}
         </button>
       </view>
     </view>

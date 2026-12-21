@@ -178,6 +178,14 @@ export interface TechMobileSessionItem {
   createdAt: string;
   startedAt: string | null;
   endedAt: string | null;
+  /** 计划下钟时刻（ISO，含暂停顺延；服务中用于计算剩余时间与 5 分钟提前下钟阈值） */
+  plannedEnd?: string | null;
+  /** 正在暂停计时的起点 */
+  pausedAt?: string | null;
+  /** 累计已结束暂停秒数 */
+  pausedSeconds?: number;
+  /** 关联房间/床位编号 */
+  spaceId?: number | null;
   voidReason: string | null;
   mobileDispatchStatus?: MobileDispatchStatus | null;
   mobileAcceptDeadline?: string | null;
@@ -303,6 +311,8 @@ export interface TechMobileDashboard {
   latestReceipt: TechMobileBookingItem | null;
   /** 开房派单待接钟列表（5 分钟占屏接钟弹窗，按派单先后） */
   pendingDispatches: TechMobilePendingDispatch[];
+  /** 今日本人进行中/待上钟钟单（工作台一键到岗核对手牌上钟、结束服务下钟） */
+  activeSessions?: TechMobileSessionItem[];
   todayStats: {
     clocks: number;
     waitingSessions: number;
@@ -313,6 +323,29 @@ export interface TechMobileDashboard {
   };
   recentReminders: TechMobileReminderItem[];
   pendingRebindApproveCount: number;
+}
+
+/** 技师手机端到岗核对手牌起钟结果 */
+export interface TechMobileSessionStartResult {
+  sessionId: number;
+  sessionNo: string;
+  status: 'serving';
+  startedAt: string;
+  plannedEnd: string | null;
+  roomLabel: string | null;
+  itemName: string;
+}
+
+/** 技师手机端结束服务（下钟）结果 */
+export interface TechMobileSessionFinishResult {
+  sessionId: number;
+  sessionNo: string;
+  status: 'done';
+  endedAt: string;
+  earlyFinish: boolean;
+  earlyRemainingMinutes: number;
+  earlyReason: string | null;
+  notifiedClockroom: boolean;
 }
 
 /** 后台：技师手机端概览 */

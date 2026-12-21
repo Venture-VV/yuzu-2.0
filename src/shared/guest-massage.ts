@@ -251,6 +251,8 @@ export interface GuestMassageActiveSession {
   startedAt: string | null;
   plannedEnd: string | null;
   pausedAt: string | null;
+  /** 累计已结束暂停秒数（供对客终端按共享口径精确计算距离下钟剩余时间） */
+  pausedSeconds?: number;
   /** 单钟 / 双钟判定（跟随后台 singleClockMaxMinutes 与 clock_kind） */
   clockCategory: ClockKind;
   /** 可选加钟档位（单钟 1 项；双钟 2 项：加单钟半价半时长 / 加双钟原价全时长） */
@@ -307,6 +309,37 @@ export interface GuestMassageUnlockView {
 
 export interface GuestMassageTagCheck {
   tagHint: string;
+}
+
+/** 双 APK 技师核对工号与客人手牌上钟结果 */
+export interface GuestMassageClockStartResult {
+  sessionId: number;
+  sessionNo: string;
+  status: 'serving';
+  techNo: string;
+  techName: string;
+  itemName: string;
+  spaceLabel: string;
+  tagHint: string;
+  startedAt: string;
+  plannedEnd: string | null;
+  byCardSwipe: boolean;
+}
+
+/** 双 APK 技师输入工号下钟结果（距离结束超过 5 分钟时带提前下钟标记与钟房提醒状态） */
+export interface GuestMassageClockFinishResult {
+  sessionId: number;
+  sessionNo: string;
+  status: 'done';
+  techNo: string;
+  techName: string;
+  itemName: string;
+  spaceLabel: string;
+  endedAt: string;
+  earlyFinish: boolean;
+  earlyRemainingMinutes: number;
+  earlyReason: string | null;
+  notifiedClockroom: boolean;
 }
 
 export interface GuestMassageOrderView {

@@ -576,6 +576,8 @@ export type AuditAction =
   | 'guest_massage_extended'
   | 'guest_massage_order_arranged'
   | 'guest_massage_order_cancelled'
+  | 'guest_massage_session_start'
+  | 'guest_massage_session_finish'
   | 'room_center_move'
   | 'room_center_checkout'
   // CRM 房态 P02：下钟后自动转待清（每分钟的任务，经办人「系统」）、项目安排一次出单
@@ -691,6 +693,8 @@ export type AuditAction =
   | 'tech_mobile_booking_confirm'
   | 'tech_mobile_booking_decline'
   | 'tech_mobile_dispatch_accept'
+  | 'tech_mobile_session_start'
+  | 'tech_mobile_session_finish'
   | 'tech_mobile_dispute_created'
   | 'tech_mobile_dispute_resolved';
 

@@ -1,8 +1,19 @@
 // 钟房日志（8.2.2 从 clockroom.ts 拆出来：那个文件快到 1500 行）：按营业日列出钟房的每一件事，每条写成一句话。
 
 import { CALL_TYPE_LABELS, type CallType } from '@shared/technicians';
-import { EVENT_KIND_LABELS, EXTEND_MODE_LABELS, type ClockEvent, type ClockEventKind, type ExtendMode } from '@shared/clockroom';
+import {
+  EARLY_FINISH_SOURCE_LABELS,
+  EVENT_KIND_LABELS,
+  EXTEND_MODE_LABELS,
+  type ClockEarlyFinishAlert,
+  type ClockEvent,
+  type ClockEventKind,
+  type EarlyFinishSource,
+  type ExtendMode,
+} from '@shared/clockroom';
 import { ROLL_MARK_LABELS, ROLL_MODE_LABELS, ROLL_RESULT_LABELS, type RollMark, type RollMode, type RollResult } from '@shared/clockroom-roll';
+import { isLobbyBusinessType } from '@shared/room-center';
+import { spaceLabel } from '@shared/spaces';
 import type { Db } from '../db';
 import { currentStoreId } from '../lib/store-context';
 import { statusMap } from './clockroom';
@@ -57,8 +68,20 @@ function eventText(kind: ClockEventKind, d: Record<string, unknown>): string {
     }
     case 'change':
       return d.to ? `换工种：${s('item')}，转给 ${s('to')}${s('reason') ? `（${s('reason')}）` : ''}` : `换项目：${s('from')} → ${s('item')}${s('reason') ? `（${s('reason')}）` : ''}`;
-    case 'finish':
-      return `${d.auto ? `自动下钟（${s('auto')}），` : ''}实际 ${d.minutes ?? '?'} 分钟（计划 ${d.planned ?? '?'} 分钟）`;
+    case 'start': {
+      const via = typeof d.via === 'string' && d.via in EARLY_FINISH_SOURCE_LABELS ? EARLY_FINISH_SOURCE_LABELS[d.via as EarlyFinishSource] : d.terminal ? '包房终端' : '';
+      if (s('tagCheck')) return `核对手牌 ${s('tagCheck')} 起钟${d.byCardSwipe ? '（刷手牌）' : ''}${via ? ` · ${via}` : ''}`;
+      return via ? `上钟 · ${via}` : s('reason');
+    }
+    case 'finish': {
+      const via = typeof d.via === 'string' && d.via in EARLY_FINISH_SOURCE_LABELS ? EARLY_FINISH_SOURCE_LABELS[d.via as EarlyFinishSource] : '';
+      const base = `${d.auto ? `自动下钟（${s('auto')}），` : ''}实际 ${d.minutes ?? '?'} 分钟（计划 ${d.planned ?? '?'} 分钟）`;
+      if (d.earlyFinish) {
+        const rem = typeof d.earlyRemainingMinutes === 'number' ? `距结束剩约 ${d.earlyRemainingMinutes} 分钟` : '提前超过 5 分钟';
+        return `提前下钟（${rem}，原因：${s('earlyReason') || '未填'}${via ? `，来源：${via}` : ''}）· ${base}`;
+      }
+      return via ? `${base} · ${via}` : base;
+    }
     default:
       return s('reason');
   }
@@ -112,4 +135,64 @@ export async function clockEvents(db: Db, date: string, today?: string): Promise
     text: eventText(r.kind, r.detail ?? {}) || EVENT_KIND_LABELS[r.kind],
     ...(undoable.has(r.id) ? { undoable: true } : {}),
   }));
+}
+
+/** 读取当前营业日内由对客屏或技师手机端触发的「提前下钟（距结束 > 5 分钟）」提醒，供钟房页右上角实时弹窗 */
+export async function loadEarlyFinishAlerts(db: Db, today: string): Promise<ClockEarlyFinishAlert[]> {
+  const rows = await db<
+    {
+      eventId: number;
+      sessionId: number;
+      sessionNo: string;
+      technicianId: number;
+      techNo: string;
+      techName: string;
+      itemName: string;
+      tagCode: string;
+      spaceCode: string | null;
+      spaceDisplayName: string | null;
+      spaceBusinessType: string | null;
+      detail: Record<string, unknown>;
+      createdAt: string;
+    }[]
+  >`
+    SELECT e.id::int AS event_id, s.id::int AS session_id, s.session_no,
+           t.id::int AS technician_id, t.tech_no, t.name AS tech_name,
+           i.name AS item_name, h.code AS tag_code,
+           coalesce(sp.bed_no, sp.code) AS space_code, sp.display_name AS space_display_name, sp.business_type AS space_business_type,
+           e.detail, e.created_at
+    FROM technician_events e
+    JOIN technicians t ON t.id = e.technician_id
+    JOIN technician_sessions s ON s.id = e.session_id
+    JOIN service_items i ON i.id = s.item_id
+    JOIN visits v ON v.id = s.visit_id
+    JOIN hand_tags h ON h.id = v.tag_id
+    LEFT JOIN spaces sp ON sp.id = s.space_id
+    WHERE e.business_date = ${today}
+      AND e.kind = 'finish'
+      AND e.detail->>'earlyFinish' = 'true'
+      AND t.store_id = ${currentStoreId()}
+    ORDER BY e.id DESC
+    LIMIT 30`;
+  return rows.map((r) => {
+    const d = r.detail ?? {};
+    const rawVia = typeof d.via === 'string' && d.via in EARLY_FINISH_SOURCE_LABELS ? (d.via as EarlyFinishSource) : 'clockroom';
+    return {
+      eventId: r.eventId,
+      sessionId: r.sessionId,
+      sessionNo: r.sessionNo,
+      technicianId: r.technicianId,
+      techNo: r.techNo,
+      techName: r.techName,
+      itemName: r.itemName,
+      tagCode: r.tagCode,
+      roomLabel: r.spaceCode ? (isLobbyBusinessType(r.spaceBusinessType ?? '') ? r.spaceCode : spaceLabel(r.spaceCode, r.spaceDisplayName ?? '')) : null,
+      remainingMinutes: typeof d.earlyRemainingMinutes === 'number' ? d.earlyRemainingMinutes : 0,
+      actualMinutes: typeof d.minutes === 'number' ? d.minutes : 0,
+      plannedMinutes: typeof d.planned === 'number' ? d.planned : 0,
+      reason: typeof d.earlyReason === 'string' ? d.earlyReason : '',
+      source: rawVia,
+      finishedAt: new Date(r.createdAt).toISOString(),
+    };
+  });
 }

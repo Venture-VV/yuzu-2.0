@@ -14,6 +14,7 @@ import {
   CommissionPeriodQuery,
   confirmMyBooking,
   declineMyBooking,
+  finishMySession,
   getMyCommission,
   getTechMobileDashboard,
   listMyBookings,
@@ -23,6 +24,7 @@ import {
   requireBoundTechnician,
   requireTechMobileOpen,
   SessionDateQuery,
+  startMySession,
   submitDispute,
 } from './service';
 
@@ -129,6 +131,16 @@ export function registerTechMobileRoutes(app: FastifyInstance, deps: Deps) {
     const q = parse(SessionDateQuery, req.query ?? {});
     return listMySessions(sql, deps, tech, q.date);
   });
+
+  // 技师手机端到岗核对客人手牌起钟（需核对手牌号，支持「结果待确认」原样重提）
+  app.post('/api/tech-mobile/sessions/:id/start', { preHandler: useGuard }, async (req) =>
+    startMySession(deps, req.actor, parse(idParam, req.params).id, req.body, deviceMetaFromHeaders(req), req.ip),
+  );
+
+  // 技师手机端结束服务下钟（剩余 <= 5 分钟直接下钟；超过 5 分钟须填原因并推送钟房提醒与日志）
+  app.post('/api/tech-mobile/sessions/:id/finish', { preHandler: useGuard }, async (req) =>
+    finishMySession(deps, req.actor, parse(idParam, req.params).id, req.body, deviceMetaFromHeaders(req), req.ip),
+  );
 
   // 本人收派钟提醒与同步流水
   app.get('/api/tech-mobile/reminders', { preHandler: useGuard }, async (req) => {

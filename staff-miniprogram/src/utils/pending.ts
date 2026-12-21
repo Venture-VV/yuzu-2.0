@@ -44,12 +44,15 @@ export type PendingKind =
   | 'feedback_submit'
   | 'menu_save'
   | 'mailbox_reply'
-  // 技师手机端（1.18.0；1.19.0 新增开房派单占屏接钟）：预约接钟确认/婉拒（ref 写预约编号）、开房派单接钟（ref 写钟单编号）、提成异议申诉（ref 写账单明细编号或 'general'）、
+  // 技师手机端（1.18.0；1.19.0 新增开房派单占屏接钟；1.20.0 新增到岗核对手牌上钟与下钟）：预约接钟确认/婉拒（ref 写预约编号）、
+  // 开房派单接钟与到岗上钟/下钟（ref 写钟单编号）、提成异议申诉（ref 写账单明细编号或 'general'）、
   // 首次绑机（单人同时一笔）、员工换机审批（单人同时一笔）、撤回与主管审批换机（ref 写换机申请编号）
   | 'tech_device_bind'
   | 'tech_booking_confirm'
   | 'tech_booking_decline'
   | 'tech_dispatch_accept'
+  | 'tech_session_start'
+  | 'tech_session_finish'
   | 'tech_dispute_submit'
   | 'tech_rebind_submit'
   | 'tech_rebind_withdraw'

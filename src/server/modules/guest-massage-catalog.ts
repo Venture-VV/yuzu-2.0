@@ -243,6 +243,7 @@ export async function loadExtendableSessions(db: Db, filter: { spaceId?: number;
       startedAt: r.startedAt ? new Date(r.startedAt).toISOString() : null,
       plannedEnd: plannedEndIso({ startedAt: r.startedAt, minutes: r.minutes, pausedSeconds: r.pausedSeconds, pausedAt: r.pausedAt }, atMs),
       pausedAt: r.pausedAt ? new Date(r.pausedAt).toISOString() : null,
+      pausedSeconds: r.pausedSeconds,
       clockCategory,
       extendOptions,
     };

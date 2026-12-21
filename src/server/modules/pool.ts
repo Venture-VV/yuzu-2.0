@@ -138,6 +138,7 @@ export async function poolClockBoard(db: Db, b: ClockroomBoard): Promise<Clockro
     awaiting: undefined,
     shortage: undefined,
     ...(b.startOverdueAlerts ? { startOverdueAlerts: alerts } : {}),
+    earlyFinishAlerts: undefined,
     pending: [],
     today: { clocks: 0, designated: 0, rotation: 0, call: 0 },
     calls: [],

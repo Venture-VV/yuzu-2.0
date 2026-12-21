@@ -66,6 +66,7 @@ import {
   type BoundSpaceInfo,
   type UpcomingShiftHit,
 } from './guest-massage-catalog';
+import { finishGuestMassageSession, startGuestMassageSession } from './guest-massage-clock';
 import {
   GUEST_MASSAGE_CATALOG_RECHECK_MS,
   GUEST_MASSAGE_LIVE_RECHECK_MS,
@@ -1163,6 +1164,13 @@ export function registerGuestMassageRoutes(app: FastifyInstance, deps: Deps) {
   app.post('/api/room-terminal/guest-massage/tag-sessions', { preHandler: terminal }, async (req) => lookupGuestTagSessions(deps, await boundOfReq(req), req.body));
   app.post('/api/room-terminal/guest-massage/orders', { preHandler: terminal }, async (req) => placeGuestMassageOrder(deps, await boundOfReq(req), req.body, ctxOf(req)));
   app.post('/api/room-terminal/guest-massage/extend', { preHandler: terminal }, async (req) => extendGuestMassageOrder(deps, await boundOfReq(req), req.body, ctxOf(req)));
+  // 技师在双 APK 入口核对工号 + 刷/填客人手牌上钟，以及输入工号下钟（距结束 > 5 分钟须填备注并推送钟房提醒）
+  app.post('/api/room-terminal/guest-massage/sessions/:id/start', { preHandler: terminal }, async (req) =>
+    startGuestMassageSession(deps, await boundOfReq(req), parse(idParam, req.params).id, req.body, ctxOf(req)),
+  );
+  app.post('/api/room-terminal/guest-massage/sessions/:id/finish', { preHandler: terminal }, async (req) =>
+    finishGuestMassageSession(deps, await boundOfReq(req), parse(idParam, req.params).id, req.body, ctxOf(req)),
+  );
   app.get('/api/room-terminal/guest-massage/orders/:key', { preHandler: terminal }, async (req) => {
     const b = await boundOfReq(req);
     const { key } = parse(z.object({ key: z.uuid('操作编号不正确') }), req.params);

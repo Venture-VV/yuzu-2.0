@@ -8,7 +8,7 @@
 //   · 两个 APK 均不内置「呼叫服务员」按钮，未解锁前下单/加钟按钮灰态锁定并保留底部文字提醒。
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ChevronRight, Home, LayoutGrid, PlusCircle, RefreshCw, TriangleAlert, UserRound } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Clock3, Home, LayoutGrid, PlusCircle, RefreshCw, TriangleAlert, UserRound } from 'lucide-react';
 import type { ExtendMode } from '@shared/clockroom';
 import { createWedgeRecognizer } from '@shared/devices';
 import { normalizeCardUid } from '@shared/frontdesk-risk';
@@ -34,6 +34,7 @@ import { useSession } from '../../lib/session';
 import { formatDate, formatTime } from '../../lib/utils';
 import type { LocalOp } from '../../lib/localOps';
 import { GuestMassageBindPanel } from './GuestMassageBindPanel';
+import { GuestMassageClockPanel } from './GuestMassageClockPanel';
 import { GuestMassageConfirmView, GuestMassageProjectDetailView, GuestMassageSubmittedView, GuestMassageTechProfileView, type ScheduleOptionItem } from './GuestMassageConfirmPanel';
 import { GuestMassageExtendPanel } from './GuestMassageExtendPanel';
 import { TechPhotoCard } from './GuestMassageTechCard';
@@ -47,6 +48,7 @@ type Screen =
   | { kind: 'tech_profile'; techId: number }
   | { kind: 'confirm'; itemId: number; techId: number }
   | { kind: 'extend' }
+  | { kind: 'clock' }
   | { kind: 'submitted'; order: GuestMassageOrderView };
 
 declare global {
@@ -114,6 +116,11 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
   const [selectedSessionId, setSelectedSessionId] = useState<number | null>(null);
   const [selectedExtendMode, setSelectedExtendMode] = useState<ExtendMode>('single');
 
+  // 技师上钟 / 下钟面板状态
+  const [clockSelectedSessionId, setClockSelectedSessionId] = useState<number | null>(null);
+  const [clockSwipedCardUid, setClockSwipedCardUid] = useState<string | null>(null);
+  const clearClockSwipedCard = useCallback(() => setClockSwipedCardUid(null), []);
+
   // 双刷卡解锁与下单/加钟状态
   const [unlock, setUnlock] = useState<GuestMassageUnlockView | null>(null);
   const [cardBusy, setCardBusy] = useState(false);
@@ -125,8 +132,8 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
   const [retryingKey, setRetryingKey] = useState<string | null>(null);
   const [pendingMsg, setPendingMsg] = useState<string | null>(null);
 
-  // 解锁倒计时中按秒刷新，平时浏览滑动按 15 秒低频同步（避免每秒全页重渲染造成卡顿）
-  const now = useServerNow(view?.serverTime, unlock ? 1000 : 15_000);
+  // 解锁倒计时或技师上下钟面板中按秒刷新，平时浏览滑动按 15 秒低频同步（避免每秒全页重渲染造成卡顿）
+  const now = useServerNow(view?.serverTime, unlock || screen.kind === 'clock' ? 1000 : 15_000);
 
   // ── 实时钟房长轮询（≤ 0.5 秒自动推送，无需手动刷新） ──
   const refreshSnapshot = useCallback(async () => {
@@ -306,6 +313,12 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
     return extendSessions.find((s) => s.sessionId === selectedSessionId) ?? extendSessions.find((s) => s.status === 'serving') ?? extendSessions[0]!;
   }, [extendSessions, selectedSessionId]);
 
+  const selectedClockSession = useMemo(() => {
+    const list = view?.activeSessions ?? [];
+    if (list.length === 0) return null;
+    return list.find((s) => s.sessionId === clockSelectedSessionId) ?? list.find((s) => s.status === 'waiting') ?? list[0]!;
+  }, [view, clockSelectedSessionId]);
+
   useEffect(() => {
     if (!selectedExtendSession) return;
     if (!selectedExtendSession.extendOptions.some((o) => o.mode === selectedExtendMode)) {
@@ -370,9 +383,24 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
     setScreen({ kind: 'extend' });
   };
 
-  // ── 双刷卡处理逻辑（同时支持「确认安排」与「二次确认加钟」） ──
+  const openClockPanel = () => {
+    setCardMessage(null);
+    setClockSwipedCardUid(null);
+    const first = view?.activeSessions.find((s) => s.status === 'waiting') ?? view?.activeSessions[0] ?? null;
+    setClockSelectedSessionId(first?.sessionId ?? null);
+    setScreen({ kind: 'clock' });
+  };
+
+  // ── 双刷卡处理逻辑（支持「确认安排」「二次确认加钟」以及「技师上钟刷客人手牌」） ──
   const handleCardSwipe = useCallback(
     async (rawUid: string) => {
+      if (screen.kind === 'clock') {
+        const uid = normalizeCardUid(rawUid);
+        if (!uid) return;
+        touchedAt.current = Date.now();
+        setClockSwipedCardUid(uid);
+        return;
+      }
       if ((screen.kind !== 'confirm' && screen.kind !== 'extend') || cardBusy) return;
       const uid = normalizeCardUid(rawUid);
       if (!uid) return;
@@ -537,10 +565,13 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
   }, []);
 
   useEffect(() => {
-    if (screen.kind !== 'confirm' && screen.kind !== 'extend') return;
+    if (screen.kind !== 'confirm' && screen.kind !== 'extend' && screen.kind !== 'clock') return;
     const wedge = createWedgeRecognizer();
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      // 技师在上下钟表单内手工键入工号/手牌号/备注时不拦截键盘输入（Android USB 读卡器仍走 window.onYuzuUsbCardRead）
+      const activeTag = document.activeElement?.tagName;
+      if (screen.kind === 'clock' && (activeTag === 'INPUT' || activeTag === 'TEXTAREA')) return;
       const code = wedge.feed(e.key, e.timeStamp);
       if (code) {
         e.preventDefault();
@@ -602,6 +633,7 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
   }
 
   const servingCount = view?.activeSessions.filter((s) => s.status === 'serving').length ?? 0;
+  const clockActiveCount = view?.activeSessions.length ?? 0;
 
   // 技师卡片横向滑动宽度：不超过一屏时均分铺满，超出时露出下一张卡片边缘提示可左右滑动
   const projectTechCardWidth = projectTechs.length > 4 ? 'w-[calc((100%-36px)/4.25)] shrink-0 2xl:w-[calc((100%-48px)/4.25)]' : 'w-[calc((100%-36px)/4)] shrink-0 2xl:w-[calc((100%-48px)/4)]';
@@ -616,7 +648,7 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
     <div
       className="flex h-dvh w-full flex-col overflow-hidden bg-gm-bg px-5 pb-3 text-gm-ink select-none 2xl:px-10 2xl:pb-6"
       data-testid={`guest-massage-${mode}`}
-      data-gm-busy={screen.kind === 'confirm' || screen.kind === 'extend' || unlock !== null || cardBusy || pending.length > 0 ? '1' : '0'}
+      data-gm-busy={screen.kind === 'confirm' || screen.kind === 'extend' || screen.kind === 'clock' || unlock !== null || cardBusy || pending.length > 0 ? '1' : '0'}
     >
       {/* 全局顶栏 */}
       <header className="flex h-[46px] shrink-0 items-center justify-between border-b border-gm-gold/10 2xl:h-[74px]">
@@ -706,7 +738,9 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
                       ? '确认安排'
                       : screen.kind === 'extend'
                         ? '二次确认加钟'
-                        : meta.title}
+                        : screen.kind === 'clock'
+                          ? '技师上钟 / 下钟'
+                          : meta.title}
               </h1>
               <span className="hidden text-[12px] tracking-[0.16em] text-gm-muted uppercase sm:inline 2xl:text-[13px]">
                 {screen.kind === 'project_detail'
@@ -717,7 +751,9 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
                       ? `${meta.subtitle} · ORDER`
                       : screen.kind === 'extend'
                         ? 'EXTENSION'
-                        : meta.subtitle}
+                        : screen.kind === 'clock'
+                          ? 'TECHNICIAN CLOCK'
+                          : meta.subtitle}
               </span>
             </div>
 
@@ -749,6 +785,21 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
             )}
 
             <div className="flex items-center gap-2 2xl:gap-3">
+              {screen.kind !== 'clock' && (
+                <button
+                  type="button"
+                  onClick={openClockPanel}
+                  data-testid="gm-btn-clock"
+                  className={`tap relative inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[13px] font-medium transition 2xl:gap-2 2xl:px-5 2xl:py-2 2xl:text-[15px] ${
+                    clockActiveCount > 0 ? 'border-gm-ok/60 bg-gm-ok/14 text-gm-ok-ink hover:bg-gm-ok/22' : 'border-gm-gold/25 bg-gm-card text-gm-ink-2 hover:border-gm-gold/55'
+                  }`}
+                >
+                  <Clock3 className="size-3.5 2xl:size-4" aria-hidden />
+                  技师上/下钟
+                  {clockActiveCount > 0 && <span className="rounded-full bg-gm-ok px-1.5 text-[12px] font-bold text-gm-ok-bg tabular-nums">{clockActiveCount}</span>}
+                </button>
+              )}
+
               {screen.kind !== 'extend' && (
                 <button
                   type="button"
@@ -1099,6 +1150,24 @@ export function GuestMassagePage({ mode }: { mode: GuestMassageMode }) {
               const list = tech.itemIds.map((id) => itemById.get(id)).filter((i): i is GuestMassageItem => Boolean(i));
               return <GuestMassageTechProfileView tech={tech} items={list} now={now} onSelectItem={(itemId) => openSelection(itemId, tech.id)} onBack={() => setScreen({ kind: 'by_tech' })} />;
             })()}
+
+          {screen.kind === 'clock' && (
+            <GuestMassageClockPanel
+              mode={mode}
+              view={view}
+              sessions={view.activeSessions}
+              selectedSession={selectedClockSession}
+              now={now}
+              swipedCardUid={clockSwipedCardUid}
+              onClearSwipedCard={clearClockSwipedCard}
+              onSelectSession={(id) => {
+                setClockSelectedSessionId(id);
+                setClockSwipedCardUid(null);
+              }}
+              onSessionUpdated={() => void refreshSnapshot()}
+              onBack={() => setScreen({ kind: 'by_project' })}
+            />
+          )}
 
           {screen.kind === 'extend' && (
             <GuestMassageExtendPanel
