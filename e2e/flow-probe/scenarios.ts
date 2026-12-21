@@ -8,6 +8,15 @@ import { openNav, type ProbeContext, type Scenario } from './probe';
 const RUN = String(Date.now()).slice(-5);
 const STATION = '热菜';
 const DISH = `番茄牛腩饭${RUN}`;
+/** F08 建的桌台：像桌号（字母加数字），点单页敲它回车先当桌号找 */
+const TABLE = `T${RUN.slice(-3)}`;
+/** F11 配的足浴房房号（演示库里没有能做足疗的房） */
+const FOOT_ROOM = 'F301';
+/** C08 建的两间客房（房号、楼层）：F12 每台设备用一间 */
+const HOTEL_ROOMS = [
+  [`8${RUN.slice(-3)}`, '8'],
+  [`9${RUN.slice(-3)}`, '9'],
+] as const;
 const STAFF_NAME = `新同事${RUN}`;
 
 /** 发卡台发一张男宾手牌，返回牌号（F01、F04、F09 共用） */
@@ -74,14 +83,13 @@ async function addItemAtCashier(c: ProbeContext, code: string, item: string): Pr
 async function payCashExact(c: ProbeContext): Promise<void> {
   const p = c.page;
   await c.step('点右下「结账」', () => p.getByRole('button', { name: /^结账/ }).last().click());
-  const take = p.getByRole('button', { name: /人民币现金 收/ });
+  // 第一下按钮写「人民币现金 收 ¥…」，点了按钮改叫「确认用「人民币现金」收 ¥…」（CashierDeskFooter）：两种叫法都认
+  const take = p.getByRole('button', { name: /人民币现金.*收/ });
   await c.step('点「人民币现金 收 ¥…」', () => take.click());
-  await c.step('提示「再按一次回车」确认：鼠标再点一次', async () => {
-    await p
-      .getByText(/再按一次回车/)
-      .first()
-      .waitFor();
-    await take.click();
+  await c.step('按钮改成「确认用「人民币现金」收 ¥…」：鼠标再点一次', async () => {
+    const again = p.getByRole('button', { name: /确认用「人民币现金」收/ });
+    await again.waitFor();
+    await again.click();
   });
   await c.step('看到「收齐了，核对一下再结清」，点「结清」', async () => {
     await p.getByText('收齐了，核对一下再结清').waitFor();
@@ -143,6 +151,123 @@ async function searchMember(c: ProbeContext, name: string): Promise<void> {
   });
 }
 
+/** 给一桌点 C02 的菜、下单（F08、F09 共用）：没有桌台先在后台建，空桌先开台 */
+async function orderDishAtTable(c: ProbeContext): Promise<void> {
+  const p = c.page;
+  /** 点到哪一桌：一般是 TABLE；A8062 已经是别的桌的主牌（同一个库重复跑）就点到那一桌 */
+  let table = TABLE;
+  if (new URL(p.url()).pathname.startsWith('/admin'))
+    await p
+      .getByRole('link', { name: /返回 CRM/ })
+      .first()
+      .click();
+  // SM17 起餐厅的菜必须点到桌台（服务端 TABLE_REQUIRED「…是餐厅的菜，要选桌台再点」），挂手牌点不了；演示库没有桌台，
+  // 照开业前要做的先在后台建一张，再到前台「桌台」开台，回点单页敲桌号点菜。分区照默认（第一个分区）：菜默认只在勾了的出餐位置能点，
+  // 不分区的桌「还没分到出餐位置」点不了（dish-locations.ts）
+  await c.step(`后台「CRM 设置 → 餐饮 → 桌台」：没有就新建桌台「${TABLE}」（分区照默认）`, async () => {
+    await openNav(p, 'CRM 设置');
+    await p.getByRole('link', { name: '餐饮', exact: true }).first().click();
+    await p
+      .getByRole('link', { name: '桌台', exact: true })
+      .or(p.getByRole('tab', { name: '桌台', exact: true }))
+      .first()
+      .click();
+    const add = p.getByRole('button', { name: '新建桌台' });
+    await add.waitFor();
+    if (
+      await p
+        .getByText(TABLE, { exact: true })
+        .first()
+        .isVisible()
+        .catch(() => false)
+    )
+      return;
+    await add.click();
+    const d = p.getByRole('dialog');
+    await d.getByLabel('桌号').fill(TABLE);
+    if ((await d.getByLabel('分区').inputValue()) === '') c.find('不好懂', '新建桌台的「分区」默认是「不分区」，不分区的桌点不了写了出餐位置的菜');
+    await d.getByRole('button', { name: '保存' }).click();
+    await d.waitFor({ state: 'hidden', timeout: 15_000 });
+  });
+  await c.step(`前台「餐饮 → 桌台」敲桌号 ${TABLE} 回车开台（空桌才开，已在用餐的直接用）`, async () => {
+    await p.goto('/crm');
+    await openNav(p, '餐饮');
+    await p
+      .getByRole('link', { name: '桌台', exact: true })
+      .or(p.getByRole('tab', { name: '桌台', exact: true }))
+      .first()
+      .click();
+    const box = p.getByPlaceholder(/敲桌号/).last();
+    await box.click();
+    await box.pressSequentially(TABLE, { delay: 90 });
+    await box.press('Enter');
+    const asked = await p
+      .getByText(/几位？/)
+      .first()
+      .waitFor({ timeout: 5_000 })
+      .then(() => true)
+      .catch(() => false);
+    if (asked) {
+      await p.keyboard.press('Enter');
+      // 散桌、包厢挂手牌：第三步问「感应主牌」，敲在店手牌 A8062（演示库前台数据里在店的牌）
+      // （「这一页的规矩」折着的那段里也有「感应主牌」几个字，按输入框的占位字认）
+      const tagBox = p.getByPlaceholder('感应手牌，或敲手牌号');
+      if (
+        await tagBox
+          .waitFor({ timeout: 3_000 })
+          .then(() => true)
+          .catch(() => false)
+      ) {
+        await tagBox.pressSequentially('A8062', { delay: 90 });
+        await tagBox.press('Enter');
+      }
+      const done = p.getByText(new RegExp(`${TABLE} 已开台`)).first();
+      const busy = p.getByText(/手牌 A8062 已经在 \S+ 用餐/).first();
+      await done.or(busy).waitFor({ timeout: 15_000 });
+      if (await busy.isVisible()) {
+        table = /已经在 (\S+) 用餐/.exec(await busy.innerText())![1]!;
+        await p.keyboard.press('Escape');
+      }
+    }
+  });
+  await c.step('回「点单」页签', () =>
+    p
+      .getByRole('link', { name: '点单', exact: true })
+      .or(p.getByRole('tab', { name: '点单', exact: true }))
+      .first()
+      .click(),
+  );
+  await c.checkFits('点单');
+  if (
+    await p
+      .getByText('后台还没有建菜')
+      .isVisible()
+      .catch(() => false)
+  )
+    c.find('小差距', '点单页：后台还没有建菜（要先跑 C01、C02 或照提示去后台建）');
+  await c.step(`底部输入框敲桌号 ${table} 回车`, async () => {
+    const box = p.getByPlaceholder(/手牌|桌号|感应/).last();
+    await box.click();
+    await box.pressSequentially(table, { delay: 90 });
+    await box.press('Enter');
+    await p.getByText(new RegExp(table)).first().waitFor();
+  });
+  await c.step(`点菜「${DISH.replace(RUN, '')}…」`, () =>
+    p
+      .getByText(/番茄牛腩饭/)
+      .first()
+      .click(),
+  );
+  await c.step('点「下单」', () => p.getByRole('button', { name: /^下单/ }).last().click());
+  await c.step('看到下单成功（记到桌）', () =>
+    p
+      .getByText(/已下单|下单成功/)
+      .first()
+      .waitFor({ timeout: 30_000 }),
+  );
+  await c.checkFits('点单（下单后）');
+}
+
 export const SCENARIOS: Scenario[] = [
   // ───────────── 前台 ─────────────
   {
@@ -154,12 +279,14 @@ export const SCENARIOS: Scenario[] = [
     run: async (c) => {
       const p = c.page;
       const code = await issueOneTag(c);
-      await c.step('右边在店已登记里有「取消整组」', () =>
-        p
+      // 新发的这一组要先在右边「在店已登记」里选中（展开）了再点：页面刷新前展开的还是上一组，点了会去取消上一组（S2 2026-12-21 新库复跑碰到过）
+      await c.step(`右边在店已登记里选中的是 ${code} 这一组，有「取消整组」`, async () => {
+        await p.getByRole('button', { name: new RegExp(`^${code}`), pressed: true }).waitFor();
+        await p
           .getByRole('button', { name: /取消整组/ })
           .first()
-          .waitFor(),
-      );
+          .waitFor();
+      });
       await c.step('点「取消整组」', () =>
         p
           .getByRole('button', { name: /取消整组/ })
@@ -223,15 +350,23 @@ export const SCENARIOS: Scenario[] = [
       await ensureShift(c);
       await searchMember(c, '韩松');
       await c.step('点「充值」', () => p.getByRole('button', { name: /^充值/ }).first().click());
-      // F1（#494）起低于续充最低的套餐灰掉、卡片上写原因：灰掉的点不了，就不点了
+      // F1（#494）起低于续充最低的套餐灰掉、卡片上写原因：灰掉的点不了，就不点了。
+      // 会员档位比套餐列表晚到，灰掉是渲染后才出现的：先等套餐卡片出来，再等几秒看「不到…最低」（不等就判会竞态，S2 2026-12-21）
       const greyed = await c.step('低于续充最低的套餐灰掉、写原因', async () => {
-        const low = p.getByTestId('recharge-plan-below-min');
-        return (await low.count()) > 0 && (await low.first().isDisabled());
+        const plan = p.getByRole('button', { name: /常泡 500/ });
+        await plan.waitFor();
+        const why = await p
+          .getByText(/不到(首充|续充)最低/)
+          .first()
+          .waitFor({ timeout: 5_000 })
+          .then(() => true)
+          .catch(() => false);
+        return why && (await plan.isDisabled());
       });
-      if (greyed) c.find('经营规则', '老会员「续充最低 ¥5,000」高于全部四个套餐（300–2000）：套餐都灰掉了、写着原因，只能用自定义金额。续充最低（M4，飞书 Q35「待经营核对」）开业前要定', true);
-      else {
+      // 续充最低已定（M4：店主 2026-12-13 选保持 ¥5,000）：灰掉并写原因就是对的，不再记发现
+      if (!greyed) {
         await c.step('先点一个套餐「常泡 500」、选现金、下一步', async () => {
-          await p.getByText('常泡 500').click();
+          await p.getByRole('button', { name: /常泡 500/ }).click();
           await p.getByText('现金', { exact: true }).click();
           await p.getByRole('button', { name: /下一步/ }).click();
         });
@@ -245,12 +380,7 @@ export const SCENARIOS: Scenario[] = [
             .isVisible({ timeout: 3_000 })
             .catch(() => false),
         ));
-      if (blocked)
-        c.find(
-          '经营规则',
-          '会员充值页列出的四个套餐（300–2000）都低于老会员「续充最低 ¥5,000」，点了只在底部一行小字「这笔不到续充最低」、按钮没反应；套餐没有灰掉。续充最低（M4，飞书 Q35「待经营核对」）开业前要定，并把用不了的套餐灰掉',
-          true,
-        );
+      if (blocked) c.find('缺陷', '会员充值页低于续充最低的套餐没有灰掉：点了只在底部一行小字「这笔不到续充最低」、按钮没反应（#494 修过，又回来了）', true);
       await c.step('改选「自定义金额」，实收填 5000', async () => {
         await p.getByText('自定义金额').click();
         await p
@@ -464,34 +594,18 @@ export const SCENARIOS: Scenario[] = [
           .click();
       });
       await c.step('点「新增菜品」', () => p.getByRole('button', { name: '新增菜品' }).first().click());
-      await c.step(`填菜名「${DISH}」、选出品口「餐厅 · 餐饮」、档口「热菜」、售价 38`, async () => {
+      // 表单 2026-12 改过：没有「出品口与小类」了，菜跟着「档口1（主档口）」算餐厅 / 水吧 / 果吧；餐厅的菜必须填「分类」（选了档口才能填）
+      await c.step(`填菜名「${DISH}」、档口1选「${STATION}」、分类「热菜」、售价 38`, async () => {
         const d = p.getByRole('dialog');
         await d.getByLabel('菜名', { exact: true }).fill(DISH);
-        await d.getByLabel('出品口与小类').selectOption({ label: '餐厅 · 餐饮' });
-        await d.getByLabel('出品档口').selectOption({ label: STATION });
+        await d.getByLabel(/^档口1/).selectOption({ label: STATION });
+        const group = d.getByLabel('分类', { exact: true });
+        await group.fill('热菜');
         await d.getByLabel('售价', { exact: true }).fill('38');
       });
       await c.step('点「新增」保存', async () => {
         const d = p.getByRole('dialog');
         await d.getByRole('button', { name: '新增', exact: true }).click();
-        // 「分类」没填：看保存得了吗、提示看得懂吗
-        {
-          const stays = await d
-            .waitFor({ state: 'hidden', timeout: 3_000 })
-            .then(() => false)
-            .catch(() => true);
-          if (stays) {
-            const why = (
-              await d
-                .getByRole('alert')
-                .allInnerTexts()
-                .catch(() => [])
-            ).join(' ');
-            c.find('不好懂', `新增菜品不填「分类」保存不了${why ? `，提示：${why.slice(0, 60)}` : '，也没有说为什么'}`);
-            await d.getByLabel('分类', { exact: true }).fill('热菜');
-            await d.getByRole('button', { name: '新增', exact: true }).click();
-          }
-        }
         await d.waitFor({ state: 'hidden', timeout: 15_000 });
       });
       await c.step('菜品表里有这道菜', () => p.getByText(DISH).first().waitFor());
@@ -724,7 +838,7 @@ export const SCENARIOS: Scenario[] = [
   },
   {
     id: 'C08',
-    title: '配客房：开客房功能、建一个房型和一间房',
+    title: '配客房：开客房功能、建一个房型和两间房',
     source: 'docs/ROOMS*.md；后台「房间 → 客房」说明（客房房型、客房房间；店主 2026-12-15 FJ1）；飞书需求 Q17',
     role: 'linlan',
     devices: ['d3'],
@@ -734,17 +848,29 @@ export const SCENARIOS: Scenario[] = [
         await openNav(p, 'CRM 设置');
         await p.getByRole('link', { name: '房间', exact: true }).first().click();
       });
-      await c.step('点「客房」页签', () =>
-        p
+      // 店主 2026-12-16（JG1、JG2）起「客房」页签平时不画在页签条上：入口在「价格表」页下面「原来的配置 → 客房」，点进去页签才出来
+      await c.step('点「客房」：页签条上没有就点下面「原来的配置 → 客房」', async () => {
+        const tab = p
           .getByRole('link', { name: '客房', exact: true })
           .or(p.getByRole('tab', { name: '客房', exact: true }))
           .or(p.getByRole('button', { name: '客房', exact: true }))
+          .first();
+        if (!(await tab.isVisible({ timeout: 3_000 }).catch(() => false))) {
+          c.find('不好懂', '「房间」页的「客房」页签平时不显示，入口在「价格表」页下面「原来的配置 → 客房」；叫「原来的」像旧功能，配置人员容易漏');
+          await p.getByRole('navigation', { name: '原来的配置' }).getByRole('link', { name: /^客房/ }).click();
+        } else await tab.click();
+        await p.getByText('房型与房价', { exact: true }).waitFor();
+        await p
+          .getByRole('button', { name: /新建房型|新增房型|加一个房型|添加房型/ })
+          .filter({ visible: true })
           .first()
-          .click(),
-      );
+          .waitFor();
+      });
       await c.step('点新建房型', () =>
         p
           .getByRole('button', { name: /新建房型|新增房型|加一个房型|添加房型/ })
+          // 「价格表」页签（藏着）的「原来的配置」里也有一个「新建房型」：只点看得见的
+          .filter({ visible: true })
           .first()
           .click(),
       );
@@ -764,15 +890,18 @@ export const SCENARIOS: Scenario[] = [
           .click();
         await d.waitFor({ state: 'hidden', timeout: 15_000 });
       });
-      await c.step('同一页签点「新建房间」，填房号、选房型、保存', async () => {
-        await p.getByRole('button', { name: '新建房间' }).click();
-        const d = p.getByRole('dialog');
-        await d.getByLabel('房号').fill(`8${RUN.slice(-3)}`);
-        await d.getByLabel('楼层').fill('8');
-        await d.getByLabel('房型').selectOption({ index: 0 });
-        await d.getByRole('button', { name: '保存' }).click();
-        await d.waitFor({ state: 'hidden', timeout: 15_000 });
-      });
+      // 建两间：F12 在两台设备上各入住、退房一间（退了房是待清，要清房员、查房员走完才空闲，探针不替他们做）
+      for (const [no, floor] of HOTEL_ROOMS) {
+        await c.step(`同一页签点「新建房间」，填房号 ${no}、选房型、保存`, async () => {
+          await p.getByRole('button', { name: '新建房间' }).click();
+          const d = p.getByRole('dialog');
+          await d.getByLabel('房号').fill(no);
+          await d.getByLabel('楼层').fill(floor);
+          await d.getByLabel('房型').selectOption({ index: 0 });
+          await d.getByRole('button', { name: '保存' }).click();
+          await d.waitFor({ state: 'hidden', timeout: 15_000 });
+        });
+      }
       await c.step('「规则 → 客房」里客房功能是开着的（关着就点「开启」）', async () => {
         await p
           .getByRole('link', { name: '规则', exact: true })
@@ -795,7 +924,7 @@ export const SCENARIOS: Scenario[] = [
           .first()
           .click();
         const seen = await p
-          .getByText(`8${RUN.slice(-3)}`)
+          .getByText(HOTEL_ROOMS[0][0])
           .first()
           .isVisible({ timeout: 5_000 })
           .catch(() => false);
@@ -812,46 +941,11 @@ export const SCENARIOS: Scenario[] = [
   // ───────────── 餐饮、技师、客房（用 C 场景配出来的） ─────────────
   {
     id: 'F08',
-    title: '餐饮点单：服务员在手持机上给一张手牌点一道菜、下单',
-    source: 'docs/FRONTLINE_ORDER.md；docs/DEVICES.md（商米 V3 点单）',
+    title: '餐饮点单：服务员在手持机上给一桌点一道菜、下单（先建桌台、开台）',
+    source: 'docs/FRONTLINE_ORDER.md；docs/FRONTLINE_TABLES.md；docs/DEVICES.md（商米 V3 点单）；SM17（餐厅的菜要选桌台再点）',
     role: 'linlan',
     devices: ['v3', 'd3'],
-    run: async (c) => {
-      const p = c.page;
-      await c.step('从主导航进「餐饮」（落在点单）', async () => {
-        await p.goto('/crm');
-        await openNav(p, '餐饮');
-        await p.getByText('点单').first().waitFor();
-      });
-      await c.checkFits('点单');
-      if (
-        await p
-          .getByText('后台还没有建菜')
-          .isVisible()
-          .catch(() => false)
-      )
-        c.find('小差距', '点单页：后台还没有建菜（要先跑 C01、C02 或照提示去后台建）');
-      await c.step('底部输入框敲在店手牌 A8062 回车', async () => {
-        const box = p.getByPlaceholder(/手牌|桌号|感应/).last();
-        await box.click();
-        await box.pressSequentially('A8062', { delay: 90 });
-        await box.press('Enter');
-        await p.getByText(/A8062/).first().waitFor();
-      });
-      await c.step(`点菜「${DISH.replace(RUN, '')}…」`, () =>
-        p
-          .getByText(/番茄牛腩饭/)
-          .first()
-          .click(),
-      );
-      await c.step('点「下单」', () => p.getByRole('button', { name: /^下单/ }).last().click());
-      await c.step('看到下单成功', () =>
-        p
-          .getByText(/已下单|下单成功/)
-          .first()
-          .waitFor({ timeout: 30_000 }),
-      );
-    },
+    run: (c) => orderDishAtTable(c),
   },
   {
     id: 'F09',
@@ -861,6 +955,24 @@ export const SCENARIOS: Scenario[] = [
     devices: ['d3', 'pad'],
     run: async (c) => {
       const p = c.page;
+      // SM22（待确认）起厨房屏默认停用：餐厅的菜出单就算已出餐，档口屏上没有「开始做」（顶上一条说怎么启用）。
+      // 这里只在一次性演示库里照那条说明先启用，再自己下一单（F08 那单下的时候屏还停着，已算出餐）
+      await c.step('后台「CRM 设置 → 餐饮 → 餐饮设置」：厨房屏停用的点「启用」、保存餐饮规则', async () => {
+        await openNav(p, 'CRM 设置');
+        await p.getByRole('link', { name: '餐饮', exact: true }).first().click();
+        await p
+          .getByRole('link', { name: '餐饮设置', exact: true })
+          .or(p.getByRole('tab', { name: '餐饮设置', exact: true }))
+          .first()
+          .click();
+        const on = p.getByRole('radiogroup', { name: '厨房屏' }).getByRole('radio', { name: '启用' });
+        await on.waitFor();
+        if ((await on.getAttribute('aria-checked')) === 'true') return;
+        await on.click();
+        await p.getByRole('button', { name: '保存餐饮规则' }).click();
+        await p.getByText('餐饮规则已保存').first().waitFor({ timeout: 15_000 });
+      });
+      await orderDishAtTable(c);
       await c.step('进「餐饮 → 厨房出品」', async () => {
         await openNav(p, '餐饮');
         await p
@@ -970,6 +1082,79 @@ export const SCENARIOS: Scenario[] = [
     devices: ['d3'],
     run: async (c) => {
       const p = c.page;
+      // 演示库没勾「需要技师的项目」：康美养生敲「足疗」会说「是普通项目，这里派不了技师，先在后台『技师 → 需要技师的项目』勾上」。
+      // 照这句提示先配（开业前配置人员也要做这一步），再去派钟
+      await c.step('后台「CRM 设置 → 技师 → 需要技师的项目」：「足疗」没勾的勾上、保存', async () => {
+        await openNav(p, 'CRM 设置');
+        await p.getByRole('link', { name: '技师', exact: true }).first().click();
+        await p
+          .getByRole('link', { name: '需要技师的项目', exact: true })
+          .or(p.getByRole('tab', { name: '需要技师的项目', exact: true }))
+          .first()
+          .click();
+        const boxes = p.getByRole('checkbox', { name: /^足疗.*需要技师$/ });
+        await boxes.first().waitFor();
+        let changed = false;
+        for (const box of await boxes.all()) {
+          if (!(await box.isChecked())) {
+            await box.check();
+            changed = true;
+          }
+        }
+        if (changed) {
+          await p.getByRole('button', { name: '保存需要技师的项目' }).click();
+          await p.getByText('需要技师的项目已保存').first().waitFor({ timeout: 15_000 });
+        }
+      });
+      // 演示库只有 C08 建的客房，客房做不了足疗：敲「足疗」回车只能「排队等房」。照价格表上的提示配一间足浴房（开业前配置人员也要做）：
+      // 新建房间类型「足浴包房」（业态写「足浴」）→ 把还没归组的「足浴房」归进去、房费先选「不收」→「改房号」写 F301、放一层
+      await c.step('后台「房间 → 价格表」：建房间类型「足浴包房」（业态 足浴），「足浴房」归进去、房号 F301', async () => {
+        await p.getByRole('link', { name: '房间', exact: true }).first().click();
+        await p.getByRole('button', { name: '新建房间类型' }).waitFor();
+        const row = () => p.getByRole('row').filter({ has: p.getByText('足浴房', { exact: true }) });
+        if (
+          await row()
+            .getByText(FOOT_ROOM)
+            .first()
+            .isVisible()
+            .catch(() => false)
+        ) {
+          await p
+            .getByRole('link', { name: /返回 CRM/ })
+            .first()
+            .click();
+          return;
+        }
+        const d = p.getByRole('dialog');
+        if (
+          !(await p
+            .getByText('足浴包房', { exact: true })
+            .first()
+            .isVisible()
+            .catch(() => false))
+        ) {
+          await p.getByRole('button', { name: '新建房间类型' }).click();
+          await d.getByLabel('房间类型').fill('足浴包房');
+          await d.getByLabel('业态').fill('足浴');
+          await d.getByRole('button', { name: /^保存/ }).click();
+          await d.waitFor({ state: 'hidden', timeout: 15_000 });
+        }
+        await row().getByRole('button', { name: '改', exact: true }).first().click();
+        await d.getByLabel('房间类型').selectOption({ label: '足浴包房' });
+        await d.getByRole('radiogroup', { name: '怎么收' }).getByRole('radio', { name: '不收' }).click();
+        await d.getByRole('button', { name: /^保存/ }).click();
+        await d.waitFor({ state: 'hidden', timeout: 15_000 });
+        await row().getByRole('button', { name: '改房号' }).first().click();
+        await d.getByLabel('房号').fill(FOOT_ROOM);
+        await d.getByLabel('新建的放在哪一层').selectOption({ label: '一层' });
+        await d.getByRole('button', { name: '看看会改什么' }).click();
+        await d.getByRole('button', { name: '确认改房号' }).click();
+        await d.waitFor({ state: 'hidden', timeout: 15_000 });
+        await p
+          .getByRole('link', { name: /返回 CRM/ })
+          .first()
+          .click();
+      });
       await c.step('主导航「康美养生」', () => openNav(p, '康美养生'));
       await c.checkFits('康美养生');
       const box = p.getByPlaceholder(/手牌|房号|项目/).last();
@@ -1012,8 +1197,24 @@ export const SCENARIOS: Scenario[] = [
           throw new Error('没有找到「足疗」');
         });
       }
-      await c.step('回车派钟', async () => {
+      // 敲完项目回车先自动排房：右下问「选房间 · 自动排房」，推荐的房（上面配的足浴房）已填好，页面写着「回车确认」
+      await c.step(`选房间：推荐 ${FOOT_ROOM} 已填好，回车确认`, async () => {
+        await p
+          .getByText(/^选房间 · 自动排房/)
+          .first()
+          .waitFor();
+        if (
+          !(await p
+            .getByText(new RegExp(`推荐 ${FOOT_ROOM}`))
+            .first()
+            .isVisible())
+        )
+          c.find('不好懂', `康美养生自动排房没推荐配好的足浴房 ${FOOT_ROOM}`);
         await p.keyboard.press('Enter');
+      });
+      // 房间定了，右下大按钮写「派钟 · 通知 X 号到 房号」：鼠标点它
+      await c.step('右下点「派钟 · 通知…」', async () => {
+        await p.getByRole('button', { name: /^派钟 · 通知/ }).click();
         await p
           .getByText(/已派钟|派给/)
           .first()
@@ -1063,8 +1264,7 @@ export const SCENARIOS: Scenario[] = [
       if (await p.getByText(/收押金.*新版不做/).count())
         c.find(
           '小差距',
-          '客房入住提示「续住、收押金、预离新版不做」：后台「客房规则」的「入住默认押金」配了也不会在入住时收，押金要另到收银台「押金」命令收；配置项和前台做法对不上，配置人员会以为配好了',
-          true,
+          '客房入住提示「续住、收押金、预离新版不做」：后台「客房规则」的「入住默认押金」配了也不会在入住时收，押金要另到收银台「押金」命令收；配置项和前台做法对不上，配置人员会以为配好了（RF48 已记，S2 2026-12-21 定不升档）',
         );
       await c.step('点「F6 退房」', () =>
         p
