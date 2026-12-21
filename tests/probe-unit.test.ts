@@ -5,7 +5,7 @@ import { test } from './steps';
 import { opsMemorySummary, recordClientError, recordResponse, resetOpsMetrics } from '../src/server/ops/probe-metrics';
 import { probeRecord, pushProbeReport } from '../src/server/ops/probe-push';
 import { configChangesOf, formatProbeReport, switchesOffIn, type ProbeReport } from '../src/server/ops/probe-report';
-import { flipFlops, isSortSave, nameBase, nameKey, priceInName, SORT_MERGE_MS, otherNote, similarNameGroups, topWords, workaroundHits } from '../src/server/ops/probe-words';
+import { flipFlops, isLayoutSave, isSortSave, nameBase, nameKey, priceInName, SORT_MERGE_MS, otherNote, similarNameGroups, topWords, workaroundHits } from '../src/server/ops/probe-words';
 
 const emptyReport = (): ProbeReport => ({
   generatedAt: '2026-12-13T02:00:00.000Z',
@@ -78,6 +78,29 @@ test('词表', async ({ step }) => {
     expect(similarNameGroups(['鸡蛋', '鸡蛋 1元', '鸡蛋(0.8元)', '鸡蛋 2'])).toEqual([['鸡蛋', '鸡蛋 2']]);
     expect(similarNameGroups(['大米 3元', '大米 3元 副本'])).toEqual([]);
   });
+  await step('名字带单价（去噪三）：「块」后面跟规格的是量词不是单价；「元」「块钱」照报', () => {
+    expect(priceInName('香皂 3块/件')).toBe(false);
+    expect(priceInName('香皂 3块／件')).toBe(false);
+    expect(priceInName('抹布 10块/包')).toBe(false);
+    expect(priceInName('砧板 2块装')).toBe(false);
+    expect(priceInName('豆腐 4块每盒')).toBe(false);
+    expect(priceInName('瓷砖 6块一箱')).toBe(false);
+    // 反例：单价照报
+    expect(priceInName('拖鞋 5块')).toBe(true);
+    expect(priceInName('香皂 3块钱/件')).toBe(true);
+    expect(priceInName('香皂 3元/件')).toBe(true);
+    expect(priceInName('门票 10块 一位')).toBe(true);
+  });
+  await step('品名里的「手工」（去噪三）：物料、菜品的名字不报；备注、别的档案照报', () => {
+    expect(workaroundHits('手工皂', { productName: true })).toEqual([]);
+    expect(workaroundHits('手工水饺（冻品）', { productName: true })).toEqual([]);
+    // 品名里别的绕路词照报
+    expect(workaroundHits('手工皂 临时', { productName: true })).toEqual(['临时']);
+    // 不是品名：照报
+    expect(workaroundHits('手工改价套餐')).toEqual(['手工']);
+    expect(workaroundHits('手工录入，月底再改')).toEqual(['手工']);
+    expect(similarNameGroups(['手工皂', '香皂'])).toEqual([]);
+  });
   await step('「其他」手填：认出手填的那段；不是「其他」返回 null', () => {
     expect(otherNote('其他：客人说不要了')).toBe('客人说不要了');
     expect(otherNote('其它 点错了')).toBe('点错了');
@@ -138,6 +161,19 @@ describe('来回修改', () => {
       expect(isSortSave({ change: 'tab_order', summary: '调整房态页签的先后：甲、乙' })).toBe(true);
       expect(isSortSave({ summary: '培训文件「甲」改了说明或排序' })).toBe(false);
       expect(isSortSave(null)).toBe(false);
+    });
+    await step('电子菜单「保存版面」（去噪三）：排菜一次次存不进来回修改；同一分类的改名照算', () => {
+      const t = new Date(at(1).getTime());
+      const layout = (n: number) =>
+        configChangesOf({ action: 'emenu_saved', targetType: 'emenu_category', targetId: '4', detail: { summary: `保存电子菜单「热菜」的版面：${n} 页` }, at: new Date(t.getTime() + n * 3_600_000) });
+      expect(isLayoutSave({ summary: '保存电子菜单「热菜」的版面：3 页' })).toBe(true);
+      expect(isLayoutSave({ summary: '修改电子菜单分类「热菜」' })).toBe(false);
+      expect(isLayoutSave(null)).toBe(false);
+      expect([1, 2, 3, 4, 5].flatMap(layout)).toEqual([]);
+      const rename = [0, 1, 2].map(
+        (n) => configChangesOf({ action: 'emenu_saved', targetType: 'emenu_category', targetId: '4', detail: { summary: '修改电子菜单分类「热菜」' }, at: new Date(t.getTime() + n * 3_600_000) })[0]!,
+      );
+      expect(flipFlops([...[1, 2, 3].flatMap(layout), ...rename], now)).toEqual([{ action: 'emenu_saved', target: 'emenu_category #4', times: 3, last: rename[2]!.at.toISOString() }]);
     });
     await step('关着的开关：enabled、xxxEnabled、erp_modules 里关的模块', () => {
       expect(
