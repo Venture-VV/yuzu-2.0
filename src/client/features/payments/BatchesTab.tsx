@@ -10,7 +10,7 @@ import { formatAmount } from '@shared/money';
 import { api, errorMessage, UncertainError } from '../../lib/api';
 import { sendErpOp, useErpPending } from '../../lib/erpPending';
 import { useCan, useSession } from '../../lib/session';
-import { cn, downloadUrl, uuid } from '../../lib/utils';
+import { cn, downloadBlob, uuid } from '../../lib/utils';
 import { EmptyState } from '../../components/EmptyState';
 import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { LoadFailed } from '../../components/LoadFailed';
@@ -68,6 +68,22 @@ const STATUS: Record<Batch['status'], { label: string; tone: 'lake' | 'ember' | 
 };
 const ITEM_STATUS: Record<Item['status'], string> = { pending: '等结果', paid: '已付', failed: '失败', removed: '已移出' };
 const yuan = (c: number) => `¥${formatAmount(c)}`;
+
+function payableLines(b: Batch) {
+  return b.items.filter((i) => i.status === 'pending' && !i.paidOn && !i.matched);
+}
+
+async function downloadBankFile(batch: Batch) {
+  const response = await fetch(`/api/erp/payments/batches/${batch.id}/file`, { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(30000) });
+  if (!response.ok) {
+    const detail = await response.json().catch(() => null);
+    throw new Error(detail?.error?.message ?? '下载失败，请刷新批次并核对银行流水');
+  }
+  const csv = batch.template === 'generic';
+  const type = response.headers.get('content-type') ?? '';
+  if (!type.startsWith(csv ? 'text/csv' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')) throw new Error('没有收到网银文件，请刷新后核对批次');
+  downloadBlob(await response.blob(), `批量付款-${batch.batchNo}${csv ? '.csv' : `-${BANK_TEMPLATE_LABELS[batch.template]}.xlsx`}`);
+}
 
 export function BatchesTab() {
   const can = useCan();
@@ -246,7 +262,7 @@ export function BatchesTab() {
                   </span>
                   <span className="num font-bold">{yuan(i.amountCents)}</span>
                   <Badge tone={i.status === 'paid' ? 'pine' : i.status === 'failed' ? 'clay' : 'neutral'}>
-                    {ITEM_STATUS[i.status]}
+                    {i.status === 'pending' && (i.paidOn || i.matched) ? '请核对记账' : ITEM_STATUS[i.status]}
                     {i.matched ? ' · 已对上流水' : ''}
                   </Badge>
                   {i.failReason && i.status !== 'removed' && <span className="text-[12px] text-clay">{i.failReason}</span>}
@@ -275,7 +291,7 @@ export function BatchesTab() {
                         `export-${b.id}`,
                         async () => {
                           await api.post(`/api/erp/payments/batches/${b.id}/export`, { version: b.version });
-                          downloadUrl(`/api/erp/payments/batches/${b.id}/file`);
+                          await downloadBankFile(b);
                         },
                         '已导出，到网银里上传这个文件',
                       )
@@ -286,9 +302,18 @@ export function BatchesTab() {
                   </Button>
                 )}
                 {b.status === 'exported' && (
-                  <Button variant="secondary" icon={<Download className="size-4" />} onClick={() => downloadUrl(`/api/erp/payments/batches/${b.id}/file`)}>
-                    再下载一次
-                  </Button>
+                  <>
+                    <Button
+                      variant="secondary"
+                      icon={<Download className="size-4" />}
+                      disabled={busy !== null || !payableLines(b).length}
+                      loading={busy === `file-${b.id}`}
+                      onClick={() => void run(`file-${b.id}`, () => downloadBankFile(b), '已下载，请先核实网银是否已经受理，避免重复上传')}
+                    >
+                      下载待付款行（{payableLines(b).length}）
+                    </Button>
+                    <span className="self-center text-[12.5px] text-ink-3">只下载未登记、未匹配流水的待付款行。再次上传前请核对网银受理记录。</span>
+                  </>
                 )}
                 <Button variant="ghost" className="text-clay" onClick={() => (setVoiding(b), setConfirmNotPaid(false))}>
                   作废这一批
