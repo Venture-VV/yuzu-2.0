@@ -5,7 +5,7 @@ import { test } from './steps';
 import { opsMemorySummary, recordClientError, recordResponse, resetOpsMetrics } from '../src/server/ops/probe-metrics';
 import { probeRecord, pushProbeReport } from '../src/server/ops/probe-push';
 import { configChangesOf, formatProbeReport, switchesOffIn, type ProbeReport } from '../src/server/ops/probe-report';
-import { flipFlops, isSortSave, isVariantSuffix, nameBase, SORT_MERGE_MS, otherNote, similarNameGroups, topWords, workaroundHits } from '../src/server/ops/probe-words';
+import { flipFlops, isSortSave, nameBase, nameKey, priceInName, SORT_MERGE_MS, otherNote, similarNameGroups, topWords, workaroundHits } from '../src/server/ops/probe-words';
 
 const emptyReport = (): ProbeReport => ({
   generatedAt: '2026-12-13T02:00:00.000Z',
@@ -25,33 +25,58 @@ test('词表', async ({ step }) => {
     expect(workaroundHits('双人按摩 90 分钟')).toEqual([]);
     expect(workaroundHits(null)).toEqual([]);
   });
-  await step('同名只差后缀：数字、括号、副本、字母后缀归一组；不同的名字不归', () => {
-    expect(nameBase('足疗 60 分钟(2)')).toBe('足疗 60 分钟');
-    expect(nameBase('自助餐-副本')).toBe('自助餐');
-    expect(similarNameGroups(['自助餐', '自助餐2', '自助餐（新）', '午市自助', '足疗A', '足疗B', '搓澡'])).toEqual([
-      ['自助餐', '自助餐2', '自助餐（新）'],
-      ['足疗A', '足疗B'],
-    ]);
+  await step('同名只差后缀：带复制痕迹的（副本、copy、(1)、-2、新）和原名归一组；不同的名字不归', () => {
+    expect(nameBase('足疗 60 分钟(2)')).toEqual({ base: '足疗60分钟', strong: true, marked: true });
+    expect(nameBase('自助餐-副本')).toEqual({ base: '自助餐', strong: true, marked: true });
+    expect(nameBase('自助餐 copy')).toEqual({ base: '自助餐', strong: true, marked: true });
+    expect(nameBase('自助餐-2')).toEqual({ base: '自助餐', strong: false, marked: true });
+    expect(nameBase('自助餐')).toEqual({ base: '自助餐', strong: false, marked: false });
+    expect(similarNameGroups(['自助餐', '自助餐2', '自助餐（新）', '午市自助', '足疗A', '足疗B', '搓澡'])).toEqual([['自助餐', '自助餐2', '自助餐（新）']]);
+    expect(similarNameGroups(['夜场票', '夜场票 copy', '夜场票(1)', '夜场票-2', '夜场票_副本'])).toEqual([['夜场票', '夜场票 copy', '夜场票(1)', '夜场票-2', '夜场票_副本']]);
+    // 强痕迹：原名删了也报
+    expect(similarNameGroups(['自助餐(1)', '自助餐(2)'])).toEqual([['自助餐(1)', '自助餐(2)']]);
+    expect(similarNameGroups(['毛巾-副本', '毛巾 拷贝'])).toEqual([['毛巾 拷贝', '毛巾-副本']]);
     // 一个字的底名不算（「A1」「A2」这类桌号是正常编号）
     expect(similarNameGroups(['A1', 'A2'])).toEqual([]);
+    // 弱痕迹（末尾编号）要原名也在：包厢、大厅的编号是正常编号
+    expect(similarNameGroups(['包厢1', '包厢2', '包厢3', '大厅-3', '大厅-4', 'VIP 01', 'VIP 02'])).toEqual([]);
+    expect(similarNameGroups(['包厢', '包厢1'])).toEqual([['包厢', '包厢1']]);
   });
-  await step('同名只差后缀：规格、颜色、尺寸后缀是不同款，不归一组（2026-12-20 去噪）', () => {
-    // 反例：只差规格、颜色、尺寸的不报
-    expect(similarNameGroups(['记号笔（红）', '记号笔（黑）', '记号笔(蓝色)'])).toEqual([]);
-    expect(similarNameGroups(['T恤 L', 'T恤 XL', 'T恤-M', 'T恤 2XL'])).toEqual([]);
+  await step('同名只差后缀：去掉空格、全半角统一后完全一样的照报', () => {
+    expect(nameKey('自助 餐')).toBe(nameKey('自助餐'));
+    expect(nameKey('ＡＢ套餐')).toBe(nameKey('ab套餐'));
+    expect(similarNameGroups(['自助 餐', '自助餐'])).toEqual([['自助 餐', '自助餐']]);
+    expect(similarNameGroups(['ＡＢ套餐', 'AB套餐', 'ab 套餐'])).toEqual([['AB套餐', 'ab 套餐', 'ＡＢ套餐']]);
+    expect(similarNameGroups(['可乐（330ml）', '可乐(330ml)'])).toEqual([['可乐(330ml)', '可乐（330ml）']]);
+  });
+  await step('同名只差后缀：「X」与「X（说明）」——产地、形态、餐段、包装、规格、颜色——不报（2026-12-21 去噪二）', () => {
+    expect(similarNameGroups(['牛肉', '牛肉（澳洲）', '牛肉（国产）', '牛肉(冻品)', '牛肉（鲜切）'])).toEqual([]);
+    expect(similarNameGroups(['自助餐', '自助餐（午市）', '自助餐（晚市）', '自助餐（周末）'])).toEqual([]);
+    expect(similarNameGroups(['矿泉水', '矿泉水（整箱）', '矿泉水（单瓶）', '可乐（罐装）', '可乐（瓶装）'])).toEqual([]);
+    expect(similarNameGroups(['电池（5号）', '电池（7号）', '灯泡 LED', '灯泡'])).toEqual([]);
+    expect(similarNameGroups(['记号笔（红）', '记号笔（黑）', '记号笔(蓝色)', '记号笔'])).toEqual([]);
+    expect(similarNameGroups(['T恤 L', 'T恤 XL', 'T恤-M', 'T恤 2XL', 'T恤'])).toEqual([]);
     expect(similarNameGroups(['可乐（330ml）', '可乐（500ml）', '可乐(1.5L)', '矿泉水（550ml×24瓶）', '矿泉水（380ml×24瓶）'])).toEqual([]);
-    expect(similarNameGroups(['拖鞋（大）', '拖鞋（小）', '浴袍（男）', '浴袍（女）', '毛巾（白/大）', '毛巾（白/小）'])).toEqual([]);
-    expect(similarNameGroups(['足疗（60分钟）', '足疗（90分钟）'])).toEqual([]);
-    // 正例：规格相同、再带复制痕迹的照样报；括号里不是规格的照样去掉
+    expect(similarNameGroups(['足疗（60分钟）', '足疗（90分钟）', '足疗 60 分钟', '足疗'])).toEqual([]);
+    // 说明相同、再带复制痕迹的照报
     expect(similarNameGroups(['记号笔（红）', '记号笔（红）2', '记号笔（红）-副本'])).toEqual([['记号笔（红）', '记号笔（红）-副本', '记号笔（红）2']]);
     expect(similarNameGroups(['可乐（330ml）', '可乐（330ml）（新）'])).toEqual([['可乐（330ml）', '可乐（330ml）（新）']]);
-    expect(similarNameGroups(['自助餐', '自助餐（周末）'])).toEqual([['自助餐', '自助餐（周末）']]);
-    expect(nameBase('T恤 L')).toBe('t恤 l');
-    expect(isVariantSuffix('红/L')).toBe(true);
-    expect(isVariantSuffix('500ml×24瓶')).toBe(true);
-    expect(isVariantSuffix('新')).toBe(false);
-    expect(isVariantSuffix('2')).toBe(false);
-    expect(isVariantSuffix('副本')).toBe(false);
+    expect(similarNameGroups(['牛肉（澳洲）', '牛肉（澳洲）(1)'])).toEqual([['牛肉（澳洲）', '牛肉（澳洲）(1)']]);
+  });
+  await step('名字带单价：不算重名，记成绕路写法', () => {
+    expect(priceInName('鸡蛋 1元')).toBe(true);
+    expect(priceInName('牛肉38元/斤')).toBe(true);
+    expect(priceInName('拖鞋（5块）')).toBe(true);
+    expect(priceInName('门票￥10')).toBe(true);
+    expect(priceInName('门票¥10')).toBe(true);
+    expect(priceInName('１０元')).toBe(true);
+    expect(priceInName('10元代金券')).toBe(false);
+    expect(priceInName('100元储值卡')).toBe(false);
+    expect(priceInName('元宵')).toBe(false);
+    expect(priceInName('足疗 60 分钟')).toBe(false);
+    expect(priceInName(null)).toBe(false);
+    expect(similarNameGroups(['鸡蛋', '鸡蛋 1元', '鸡蛋(0.8元)', '鸡蛋 2'])).toEqual([['鸡蛋', '鸡蛋 2']]);
+    expect(similarNameGroups(['大米 3元', '大米 3元 副本'])).toEqual([]);
   });
   await step('「其他」手填：认出手填的那段；不是「其他」返回 null', () => {
     expect(otherNote('其他：客人说不要了')).toBe('客人说不要了');

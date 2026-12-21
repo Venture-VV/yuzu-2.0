@@ -33,7 +33,7 @@ beforeAll(async () => {
   // 设置接口保存失败一次（4xx）
   expect((await api(ctx.app, ctx.owner, 'PUT', '/api/settings', { maxRechargeCents: -1 })).status).toBeGreaterThanOrEqual(400);
   // 配置档案里的绕路写法与重复项
-  await ctx.sql`INSERT INTO ticket_types (name, price_12h, price_24h, note) VALUES ('夜场票', 100, 100, '临时 按小时算'), ('夜场票2', 100, 100, ''), ('测试票 勿用', 0, 0, '')`;
+  await ctx.sql`INSERT INTO ticket_types (name, price_12h, price_24h, note) VALUES ('夜场票', 100, 100, '临时 按小时算'), ('夜场票2', 100, 100, ''), ('夜场票（周末）', 100, 100, ''), ('早场票 9元', 100, 100, ''), ('测试票 勿用', 0, 0, '')`;
   // 确认作废一笔
   await ctx.sql`INSERT INTO op_fences (key, op_type, staff_id) VALUES (${randomUUID()}, 'recharge', ${ctx.clerkId})`;
 });
@@ -63,9 +63,12 @@ test('探针汇总（只读）', async ({ step }) => {
       expect.arrayContaining([
         { table: '门票', name: '夜场票', words: ['临时', '按…算'] },
         { table: '门票', name: '测试票 勿用', words: ['测试', '勿用'] },
+        { table: '门票', name: '早场票 9元', words: ['名字带单价'] },
       ]),
     );
+    // 「夜场票（周末）」是带说明的另一种票，不算重名；「夜场票2」带复制痕迹，照报
     expect(r.config.duplicates).toContainEqual({ table: '门票', names: ['夜场票', '夜场票2'] });
+    expect(r.config.duplicates.flatMap((d) => d.names)).not.toContain('早场票 9元');
     expect(r.notes.join('')).toContain('命令行看不到');
     expect(formatProbeReport(r)).toContain('■ 配置：7 天内来回修改');
   });
