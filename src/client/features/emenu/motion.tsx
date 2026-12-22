@@ -187,7 +187,7 @@ export function ScrollArea({ children, style, testId, className }: { children: R
 // ───────────────────────── 淡入的图片 ─────────────────────────
 
 /** 图片加载完淡入（不再一下子跳出来）；已经在缓存里的马上显示 */
-export function FadeImg({ className, ...props }: ImgHTMLAttributes<HTMLImageElement>) {
+export function FadeImg({ className, onLoad, onError, ...props }: ImgHTMLAttributes<HTMLImageElement>) {
   const ref = useRef<HTMLImageElement>(null);
   const [loaded, setLoaded] = useState(false);
   useLayoutEffect(() => {
@@ -201,8 +201,14 @@ export function FadeImg({ className, ...props }: ImgHTMLAttributes<HTMLImageElem
       {...props}
       className={`em-img${className ? ` ${className}` : ''}`}
       data-loaded={loaded || undefined}
-      onLoad={() => setLoaded(true)}
-      onError={() => setLoaded(true)}
+      onLoad={(e) => {
+        setLoaded(true);
+        onLoad?.(e);
+      }}
+      onError={(e) => {
+        setLoaded(true);
+        onError?.(e);
+      }}
     />
   );
 }

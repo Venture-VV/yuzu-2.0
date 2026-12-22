@@ -42,7 +42,7 @@ async function send<T = unknown>(page: Page, method: 'post' | 'put', url: string
 }
 
 /** 合成的菜单：两个分类（一页「两菜 · 并排」、一页「分类封面」），不要点单密码；字的大小默认照设计稿原样（textSize 可以另给） */
-function syntheticMenu(textSize: EmenuMenu['rules']['textSize'] = 'design'): EmenuMenu {
+function syntheticMenu(textSize: EmenuMenu['rules']['textSize'] = 'design', images?: Record<number, string>): EmenuMenu {
   const dish = (id: number, name: string, nameEn: string, description = '', descriptionEn = '') => ({
     id,
     name,
@@ -55,7 +55,7 @@ function syntheticMenu(textSize: EmenuMenu['rules']['textSize'] = 'design'): Eme
     descriptionEn,
     attrsEn: [],
     unitEn: '',
-    imageUrl: null,
+    imageUrl: images?.[id] ?? null,
     detailUrl: null,
     specs: [{ itemId: 9000 + id, label: '', labelEn: '', price: 4200, state: 'ok' as const, remaining: null }],
   });
@@ -103,15 +103,21 @@ function syntheticMenu(textSize: EmenuMenu['rules']['textSize'] = 'design'): Eme
 }
 
 /** 小米平板大小的窗口，用店主登录（店主有「打开平板点餐」）；菜单、找客人、桌号用合成的，写请求交给 onWrite（不给就掐掉） */
-async function xiaomiPad(browser: Browser, baseURL: string | undefined, onWrite?: Parameters<Page['route']>[1], textSize?: EmenuMenu['rules']['textSize']) {
-  const ctx = await browser.newContext({ baseURL, viewport: XIAOMI, hasTouch: true, locale: 'zh-CN', timezoneId: 'Asia/Shanghai' });
+async function xiaomiPad(
+  browser: Browser,
+  baseURL: string | undefined,
+  onWrite?: Parameters<Page['route']>[1],
+  textSize?: EmenuMenu['rules']['textSize'],
+  opts?: { viewport?: { width: number; height: number }; images?: Record<number, string> },
+) {
+  const ctx = await browser.newContext({ baseURL, viewport: opts?.viewport ?? XIAOMI, hasTouch: true, locale: 'zh-CN', timezoneId: 'Asia/Shanghai' });
   const page = await ctx.newPage();
   await login(page);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.route('**/api/emenu/**', (route, request) => {
     const url = new URL(request.url());
     if (request.method() !== 'GET') return onWrite ? onWrite(route, request) : route.abort();
-    if (url.pathname === '/api/emenu/menu') return route.fulfill({ json: syntheticMenu(textSize) });
+    if (url.pathname === '/api/emenu/menu') return route.fulfill({ json: syntheticMenu(textSize, opts?.images) });
     if (url.pathname === '/api/emenu/guest') return route.fulfill({ json: { visitId: 1, tagCode: 'A8060', ordered: [], orderedTotal: 0 } });
     if (url.pathname === '/api/emenu/table') return route.fulfill({ json: { tableName: 'A01' } });
     if (url.pathname.startsWith('/api/emenu/orders/by-key/')) return route.fulfill({ json: { found: false, abandoned: false } });
@@ -120,7 +126,7 @@ async function xiaomiPad(browser: Browser, baseURL: string | undefined, onWrite?
   // 工作台预览（设计师 2026-12-17 起凭预览码另取菜单 /api/studio/preview/<码>/menu，docs/EMENU_STUDIO_1217.md）：同一份合成菜单
   await page.route(
     (u) => /^\/api\/studio\/preview\/[^/]+\/menu$/.test(u.pathname),
-    (route) => route.fulfill({ json: syntheticMenu(textSize) }),
+    (route) => route.fulfill({ json: syntheticMenu(textSize, opts?.images) }),
   );
   await mockDesk(page);
   await page.evaluate(() =>
@@ -289,6 +295,61 @@ test.describe('8.1.6 平板电子菜单与工作台的二次整改', () => {
       expect(await within(page, at.x, at.y, 'emenu-detail')).toBe(true);
     } finally {
       await ctx.close();
+    }
+  });
+
+  test('菜品详情：全屏氛围背景铺满屏幕，主图按原比例完整落在简介卡片上方不被遮挡（竖图与超宽图，宽屏与平板两档）', async ({ browser, baseURL }, info) => {
+    test.skip(info.project.name !== '门店电脑', '另开宽屏与小米平板窗口验证，只跑一次');
+    const svgImg = (w: number, h: number, fill: string) =>
+      `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><rect width="${w}" height="${h}" fill="${fill}"/></svg>`)}`;
+    const images = { 1: svgImg(900, 1200, '#5a3d2b'), 2: svgImg(2400, 800, '#3a4a3b') };
+    const cases: { label: string; viewport: { width: number; height: number }; textSize: EmenuMenu['rules']['textSize'] }[] = [
+      { label: '宽屏 1920×977 · 原样档', viewport: { width: 1920, height: 977 }, textSize: 'design' },
+      { label: '小米平板 1355×903 · 放大档', viewport: XIAOMI, textSize: 'large' },
+    ];
+    for (const c of cases) {
+      const { ctx, page } = await xiaomiPad(browser, baseURL, undefined, c.textSize, { viewport: c.viewport, images });
+      try {
+        await page.goto('/emenu');
+        await handTable(page);
+        await tapWelcome(page);
+        await page.getByTestId('emenu-photo-1').click();
+        await expect(page.getByTestId('emenu-detail')).toBeVisible();
+
+        // 全屏背景照旧铺满整个屏幕宽度
+        const backdrop = (await page.getByTestId('emenu-detail-photo').boundingBox())!;
+        expect(backdrop.x, c.label).toBeLessThanOrEqual(0.5);
+        expect(backdrop.x + backdrop.width, c.label).toBeGreaterThanOrEqual(c.viewport.width - 0.5);
+
+        // 竖图（3:4）：完整落在简介卡片上方且保持原始宽高比，不压关闭与下一道按钮
+        const detail = (await page.getByTestId('emenu-detail').boundingBox())!;
+        const card = (await page.getByTestId('emenu-detail-card').boundingBox())!;
+        const closeBtn = (await page.getByTestId('emenu-detail-close').boundingBox())!;
+        const nextBtn = (await page.getByTestId('emenu-detail-next').boundingBox())!;
+        const imgLoc = page.getByTestId('emenu-detail-image');
+        await expect.poll(() => imgLoc.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(900);
+        await expect(imgLoc).toHaveAttribute('data-fitted', 'true');
+        const portrait = (await imgLoc.boundingBox())!;
+        expect(portrait.y, `${c.label} 竖图上沿`).toBeGreaterThan(detail.y);
+        expect(portrait.y + portrait.height, `${c.label} 竖图下沿在卡片上方`).toBeLessThan(card.y - 1);
+        expect(portrait.width / portrait.height, `${c.label} 竖图宽高比`).toBeCloseTo(900 / 1200, 2);
+        expect(portrait.x + portrait.width, `${c.label} 竖图不压关闭按钮`).toBeLessThan(closeBtn.x);
+        expect(portrait.x + portrait.width, `${c.label} 竖图不压下一道按钮`).toBeLessThan(nextBtn.x);
+
+        // 切到下一道超宽图（3:1）：按原比例收宽，仍严格在卡片上方且让开左右圆按钮
+        await page.getByTestId('emenu-detail-next').click();
+        await expect.poll(() => imgLoc.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(2400);
+        await expect(imgLoc).toHaveAttribute('data-fitted', 'true');
+        const prevBtn = (await page.getByTestId('emenu-detail-prev').boundingBox())!;
+        const wide = (await imgLoc.boundingBox())!;
+        expect(wide.y, `${c.label} 超宽图上沿`).toBeGreaterThan(detail.y);
+        expect(wide.y + wide.height, `${c.label} 超宽图下沿在卡片上方`).toBeLessThan(card.y - 1);
+        expect(wide.width / wide.height, `${c.label} 超宽图宽高比`).toBeCloseTo(2400 / 800, 1);
+        expect(wide.x, `${c.label} 超宽图不压上一道按钮`).toBeGreaterThan(prevBtn.x + prevBtn.width);
+        expect(wide.x + wide.width, `${c.label} 超宽图不压关闭按钮`).toBeLessThan(closeBtn.x);
+      } finally {
+        await ctx.close();
+      }
     }
   });
 
