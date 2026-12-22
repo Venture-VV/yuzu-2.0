@@ -4,15 +4,20 @@
  * 在房间卡片上方列出来：选房间（钟房原有的「换房间」接口，选好以后照常出现在那间房里，房间里的操作都能用）、上钟、下钟；
  * 输 wf（没房间）也能做。泡池技师的钟不列（在泡池页下钟）。接口、权限都是柚子现有的（钟房派钟）。
  */
+import { useState } from 'react';
+import { ROOM_FULL_CODE, ROOM_OCCUPIED_CODE, roomTakenOf, roomTakenText, type RoomTaken } from '@shared/clock-rooms';
 import type { BoardSession, ClockroomBoard } from '@shared/clockroom';
 import { normalizeTagCode } from '@shared/frontdesk';
+import { GRANT_APPROVER_PERMISSION, type RoomOverCapacityGrantRequest } from '@shared/grants';
+import type { Permission } from '@shared/permissions';
 import { ROOM_STATUS_LABELS, type RoomCard as Room } from '@shared/room-center';
 import type { ItemFit } from '@shared/room-waits';
 import type { ServiceItem } from '@shared/types';
+import { AuthorizeDialog } from '../../components/AuthorizeDialog';
 import { api, ApiError } from '../../lib/api';
 import type { useAsk } from './deskKit';
 import { sideOfKind } from './poolDeskModel';
-import { askTag, canHostByHand, fitsItem, roomName, sessionText, sessionsOf } from './roomDeskModel';
+import { askTag, canHostByHand, fitsItem, isServiceRoom, roomName, sessionText, sessionsOf } from './roomDeskModel';
 
 type Kit = ReturnType<typeof useAsk>;
 
@@ -30,14 +35,19 @@ export function looseSessions(clock: ClockroomBoard | undefined, rooms: readonly
 export const looseLabel = (s: BoardSession) => `手牌 ${s.tagCode} · ${s.techNo} 号 ${s.techName} · ${s.itemName} ${s.minutes} 分钟`;
 const looseState = (s: BoardSession, now: number) => sessionText(s, now, s.createdAt);
 
+/** 有客人在用的技师房、床位：能再排一位（装不装得下、要不要排在一起由服务端核对，再问一句） */
+const isShared = (r: Room) => r.spaceId !== null && isServiceRoom(r) && r.status === 'in_use' && r.guests.length > 0;
+
 /**
  * 能把这张钟单排进去的房间：空着的技师房、大厅床位（同「这一单」选房间；维修的手动选照常，店主 2026-12-18），再加这位客人已经在、没经房态登记的那间
- * （钟房直接派进来的；经房态登记的客人钟单跟着登记走，那间房看不到登记以前的钟，不列）
+ * （钟房直接派进来的；经房态登记的客人钟单跟着登记走，那间房看不到登记以前的钟，不列）；
+ * 最后是有别人、还有位置的（防并发 BK8）：选了先问一句要不要排在一起
  */
 export const roomsForLoose = (rooms: readonly Room[], s: BoardSession, item: ItemFit | null = null) => {
   const own = rooms.filter((r) => r.spaceId !== null && r.guests.some((g) => g.visitId === s.visitId && g.registrationId === null));
   // 店主 2026-12-15 需求 4：做不了这张钟单的项目的空房不列（客人已经在的那间照旧列，服务端再核对）
-  return [...own, ...rooms.filter((r) => canHostByHand(r) && !own.includes(r) && fitsItem(item, r))];
+  const free = rooms.filter((r) => canHostByHand(r) && !own.includes(r) && fitsItem(item, r));
+  return [...own, ...free, ...rooms.filter((r) => !own.includes(r) && !free.includes(r) && isShared(r) && (r.capacity ?? 0) > r.guests.length && fitsItem(item, r))];
 };
 
 export function useLooseClocks(c: {
@@ -51,21 +61,83 @@ export function useLooseClocks(c: {
   no: (title: string, body?: string) => void;
   fail: (title: string, e: unknown) => void;
   refresh: () => void;
+  can: (p: Permission) => boolean;
 }) {
   const { kit, rooms, no, fail, say, refresh } = c;
+  const [grantAsk, setGrantAsk] = useState<{ taken: RoomTaken; reason: string; answer: (grantId: string | null) => void } | null>(null);
+  const settle = (grantId: string | null) => {
+    grantAsk?.answer(grantId);
+    setGrantAsk(null);
+  };
   const list = looseSessions(c.clock, rooms);
+
+  /**
+   * 排进去（防并发 BK8）：房里有别人先问一句，确认了再排；超过核定人数要写原因，自己不是值班经理以上的另请经理授权。
+   * 问的这一会儿房里又变了，服务端按那一刻的再拒绝、再问一次。没排（选了换一间、没授权）返回 false
+   */
+  const place = async (s: BoardSession, spaceId: number): Promise<boolean> => {
+    let seenVisitIds: number[] = [];
+    let over: { reason: string; grantId?: string } | undefined;
+    for (;;) {
+      try {
+        await api.post(`/api/clockroom/sessions/${s.id}/space`, { spaceId, expectedVersion: s.spaceVersion, seenVisitIds, ...(over ? { over } : {}) });
+        return true;
+      } catch (e) {
+        const taken = e instanceof ApiError && (e.code === ROOM_OCCUPIED_CODE || e.code === ROOM_FULL_CODE) ? roomTakenOf(e.details) : null;
+        if (!taken) throw e;
+        if ((e as ApiError).code === ROOM_OCCUPIED_CODE) {
+          const go = await kit.askFor({
+            title: `${taken.room} 里已经有客人`,
+            prompt: `${roomTakenText(taken)}。手牌 ${s.tagCode} 还没有排进去，要和他们排在一起吗？`,
+            options: [
+              { label: '换一间', sub: '先不排', value: 'no' },
+              { label: '排在一起', value: 'yes' },
+            ],
+          });
+          if (go !== 'yes') return false;
+          seenVisitIds = taken.guests.map((g) => g.visitId);
+          continue;
+        }
+        const reason = await kit.askFor({
+          title: `${taken.room} 已经满了`,
+          prompt: `${roomTakenText(taken)}。手牌 ${s.tagCode} 还没有排进去：按 Esc 换一间；一定要加，写原因（至少 2 个字）${c.can(GRANT_APPROVER_PERMISSION.room_over_capacity) ? '' : '，再请值班经理授权'}`,
+          placeholder: '超过人数的原因',
+        });
+        if (reason === null) return false;
+        const why = reason.trim().slice(0, 60);
+        if (why.length < 2) {
+          no('没有排进去', '超过核定人数要写原因，至少 2 个字');
+          return false;
+        }
+        if (c.can(GRANT_APPROVER_PERMISSION.room_over_capacity)) {
+          over = { reason: why };
+          continue;
+        }
+        const grantId = await new Promise<string | null>((answer) => setGrantAsk({ taken, reason: why, answer }));
+        if (!grantId) {
+          no('没有授权，没有排进去', '换一间有位置的房间');
+          return false;
+        }
+        over = { reason: why, grantId };
+      }
+    }
+  };
 
   /** 选房间：选好以后这个钟出现在那间房里（照钟房原有的换房间，带房间的版本号，刚被别人改过就拒绝） */
   const pickRoom = async (s: BoardSession) => {
     const options = roomsForLoose(rooms, s, c.items.find((i) => i.id === s.itemId) ?? null);
-    if (!options.length) return no('现在没有空着的技师房、床位', '先等房间清出来；上钟、下钟不用等房间');
+    if (!options.length && !rooms.some(isShared)) return no('现在没有空着的技师房、床位', '先等房间清出来；上钟、下钟不用等房间');
     const v = await kit.askFor({
       title: `选房间 · ${s.techNo} 号 ${s.techName} · ${s.itemName}`,
-      prompt: `手牌 ${s.tagCode} 的这个钟排进哪一间？输入序号或房号后回车；直接回车用第一间`,
+      prompt: options.length
+        ? `手牌 ${s.tagCode} 的这个钟排进哪一间？输入序号或房号后回车；直接回车用第一间`
+        : `现在没有空着、也没有还能加人的房间。手牌 ${s.tagCode} 一定要加到哪一间，输入房号；不急就按 Esc，等房间清出来`,
       confirmDigit: true,
       options: options.slice(0, 9).map((r) => ({
         label: roomName(r),
-        sub: [r.guests.some((g) => g.visitId === s.visitId) ? '客人在这间' : '', r.businessType, ROOM_STATUS_LABELS[r.status]].filter(Boolean).join(' · '),
+        sub: [r.guests.some((g) => g.visitId === s.visitId) ? '客人在这间' : r.guests.length ? `已有 ${r.guests.length} 位` : '', r.businessType, ROOM_STATUS_LABELS[r.status]]
+          .filter(Boolean)
+          .join(' · '),
         value: r.key,
       })),
       placeholder: '房号',
@@ -73,13 +145,13 @@ export function useLooseClocks(c: {
     if (!v) return;
     const to = rooms.find((r) => r.key === v) ?? rooms.find((r) => r.code.toUpperCase() === v.trim().toUpperCase());
     if (!to) return no(`没有房间「${v}」`);
-    if (!options.includes(to) || to.spaceId === null)
+    if (to.spaceId === null || !(options.includes(to) || isShared(to)))
       return no(
         `${roomName(to)}现在是「${ROOM_STATUS_LABELS[to.status]}」，不能排进去`,
         to.status === 'dirty' ? '先清洁完成再用' : to.status === 'inspect' ? '查房员点「查房完成」以后再用' : '换一间空着的技师房或床位',
       );
     try {
-      await api.post(`/api/clockroom/sessions/${s.id}/space`, { spaceId: to.spaceId, expectedVersion: s.spaceVersion });
+      if (!(await place(s, to.spaceId))) return refresh();
       refresh();
       say(`${s.techNo} 号 ${s.techName}的钟排进 ${roomName(to)}`, `手牌 ${s.tagCode} · ${s.itemName}；上钟、下钟、加钟在这间房里做`, to.key);
     } catch (e) {
@@ -152,7 +224,20 @@ export function useLooseClocks(c: {
     if (act === 'clock') return toggle(one);
   };
 
-  return { list, pickRoom, toggle, command };
+  const g = grantAsk;
+  const dialog = (
+    <AuthorizeDialog<RoomOverCapacityGrantRequest>
+      open={!!g}
+      request={{
+        purpose: 'room_over_capacity',
+        scope: { spaceId: g?.taken.spaceId ?? 0, visitId: g?.taken.visitId ?? 0, guestIds: g?.taken.guests.map((x) => x.visitId) ?? [], reason: g?.reason ?? '' },
+      }}
+      lines={g ? [g.taken.room, roomTakenText(g.taken), `原因：${g.reason}`] : []}
+      onClose={() => settle(null)}
+      onGranted={(granted) => settle(granted.grantId)}
+    />
+  );
+  return { list, pickRoom, toggle, command, dialog };
 }
 
 const barButton = 'tap relative h-8 rounded-full border border-line bg-card px-3 font-semibold text-ink-2 hover:border-line-strong disabled:text-ink-4';

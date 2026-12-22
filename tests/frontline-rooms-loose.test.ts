@@ -52,6 +52,13 @@ test('没有房间的钟（QM13）', async ({ step }) => {
       room('h7', { kind: 'hotel' }),
     ];
     expect(roomsForLoose(rooms, s).map((r) => r.key)).toEqual(['s2', 's1', 's6']);
+    // 防并发 BK8：有别人、还有位置的排在最后（选了服务端先问一句）；坐满的、没填核定人数的不列
+    const shared = [
+      room('s7', { status: 'in_use', capacity: 2, guests: [guestIn(98, null)] }),
+      room('s8', { status: 'in_use', capacity: 1, guests: [guestIn(97, 5)] }),
+      room('s9', { status: 'in_use', capacity: null, guests: [guestIn(96, null)] }),
+    ];
+    expect(roomsForLoose([...shared, ...rooms], s).map((r) => r.key)).toEqual(['s2', 's1', 's6', 's7']);
   });
   await step('一行的写法：手牌在最前面（滴客人的手牌就选这一个钟）', () => expect(looseLabel(session(1))).toBe('手牌 A1 · 07 号 小林 · 足疗 60 分钟'));
 });

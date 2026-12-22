@@ -23,7 +23,8 @@ import { extensionLine } from './clockroom-extend';
 import { setLeaveDays } from './technician-leave-return';
 import { settleQuietly } from './room-waits';
 import { assertPoolDispatch, assertPoolSession, poolClockBoard, poolOnly } from './pool';
-import { assignLine, changeState, clockroomBoard, clockSpaces, DispatchInput, ExtendInput, finishSession, setSessionSpace, startSession, voidSession } from './clockroom';
+import { AssignInput, assignLine, changeState, clockroomBoard, clockSpaces, DispatchInput, ExtendInput, finishSession, startSession, voidSession } from './clockroom';
+import { assertDispatchRooms, setSessionSpace } from './clockroom-rooms';
 import { transferSession } from './clockroom-transfer';
 
 /**
@@ -93,7 +94,10 @@ export function registerClockroomRoutes(app: FastifyInstance, deps: Deps) {
       d.visitId,
       { clientKey: d.clientKey, lines: [{ itemId: d.itemId, quantity: d.quantity, tier: d.tier, technicianId: d.technicianId, callType: d.callType }], expectedTotal: d.expectedTotal },
       ctxOf(req),
-      { session: { dispatch: { startNow: d.startNow, skipReason: d.skipReason, spaceId: d.spaceId, bookingId: d.bookingId, prep: d.prep } } },
+      {
+        session: { dispatch: { startNow: d.startNow, skipReason: d.skipReason, spaceId: d.spaceId, bookingId: d.bookingId, prep: d.prep } },
+        before: (tx) => assertDispatchRooms(tx, deps, [d], new Date()),
+      },
     );
     return boardFor(req, await clockroomBoard(sql, deps));
   });
@@ -166,7 +170,10 @@ export function registerClockroomRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   // 8.0.8：待派钟补派（A01）、转钟（B05）
-  app.post('/api/clockroom/lines/:id/assign', { preHandler: guard('technician.dispatch', 'frontdesk.operate') }, async (req) => assignLine(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
+  app.post('/api/clockroom/lines/:id/assign', { preHandler: guard('technician.dispatch', 'frontdesk.operate') }, async (req) => {
+    const { spaceId } = parse(AssignInput, req.body);
+    return assignLine(deps, parse(idParam, req.params).id, req.body, ctxOf(req), (tx, visitId) => assertDispatchRooms(tx, deps, [{ spaceId, visitId }], new Date()));
+  });
   app.post('/api/clockroom/sessions/:id/transfer', { preHandler: guard('technician.dispatch', 'frontdesk.operate') }, async (req) =>
     transferSession(deps, parse(idParam, req.params).id, req.body, ctxOf(req)),
   );
