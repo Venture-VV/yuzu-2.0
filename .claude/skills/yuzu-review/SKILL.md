@@ -64,4 +64,4 @@ npm run verify        # 用 Bash 的 run_in_background 跑；一次性演示库 
 
 - 交接时记录原基线、PR 提交、列车正式提交和 CI。用 `node scripts/yuzu.mjs handoff <基线>` 在干净检出中导出，接手人在独立检出中重算。运行现场的完整提交单独回读。
 
-看 PR 上列车的留言：到站了就照 `docs/COLLAB.md` 第 5 节收尾——飞书「主线合并记录」追加一条（写不进去的贴 PR 评论）、留下的事开 Issue、退订 PR 动态、归档会话；被请下车的照留言修了再上车。
+看 PR 上列车的留言：到站了就照 `docs/COLLAB.md` 第 5 节收尾——飞书「主线合并记录」追加一条（写不进去的贴 PR 评论）、留下的事分三处记（等店主定的记 `docs/PENDING_DECISIONS.md`，现场核对在 #941 评论里追加，没做完的开发与缺陷才开 Issue）、退订 PR 动态、归档会话；被请下车的照留言修了再上车。

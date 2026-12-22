@@ -41,7 +41,7 @@ description: 确需店主裁决需求、业务口径或备选方案时，先查�
 
 ## 7. 没人在线的会话
 
-定时任务开的、进化线、skill 周检这类会话没人回答：不用 AskUserQuestion、不停下来等。按推荐做、标「待确认」，把要店主定的事写进台账或 Issue，再交给派它的会话去问（`docs/EVOLUTION.md` 第 9 节、`yuzu-skills` 第 1 节第 5 步）。
+定时任务开的、进化线、skill 周检这类会话没人回答：不用 AskUserQuestion、不停下来等。按推荐做、标「待确认」，把要店主定的事写进 `docs/PENDING_DECISIONS.md`（状态「待确认」）与台账，不另开 Issue（`docs/COLLAB.md` 第 5 节第 3 条），再交给派它的会话去问（`docs/EVOLUTION.md` 第 9 节、`yuzu-skills` 第 1 节第 5 步）。
 
 ## 8. 不许
 
