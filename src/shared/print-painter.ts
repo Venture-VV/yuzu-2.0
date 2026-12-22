@@ -1,6 +1,6 @@
 import { encode } from 'uqr';
 import { isLabel, printWidth, type PaperData, type PrintBlock, type PrintLayout } from './print-design';
-import { touchillMark } from './touchill-print';
+import { touchillMarkVector } from './touchill-print';
 
 export const dot = (value: number) => Math.round(value * 8);
 export const families = {
@@ -52,12 +52,13 @@ function drawMark(context: CanvasRenderingContext2D, entry: PrintBlock, width: n
       context.restore();
     }
   } else {
-    const scale = Math.min(width / touchillMark.width, height / touchillMark.height);
-    const offset = (width - touchillMark.width * scale) / 2;
-    for (let row = 0; row < touchillMark.height; row++)
-      for (let col = 0; col < touchillMark.width; col++)
-        if (touchillMark.bytes[(row * touchillMark.width) / 8 + (col >> 3)]! & (128 >> (col % 8)))
-          context.fillRect(Math.floor(offset + col * scale), Math.floor(row * scale), Math.ceil(scale), Math.ceil(scale));
+    const [left, top, sourceWidth, sourceHeight] = touchillMarkVector.box;
+    const factor = Math.min(width / sourceWidth, height / sourceHeight);
+    context.translate((width - sourceWidth * factor) / 2, (height - sourceHeight * factor) / 2);
+    context.scale(factor, factor);
+    context.translate(-left, -top);
+    context.fillStyle = '#000';
+    for (const d of touchillMarkVector.paths) context.fill(new Path(d));
   }
 }
 export function paint(context: CanvasRenderingContext2D, layout: PrintLayout, values: PaperData, Path: typeof Path2D, resolveFont?: ((text: string) => string) | null) {

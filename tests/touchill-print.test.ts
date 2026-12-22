@@ -3,7 +3,7 @@ import { test } from './steps';
 import { layoutIssue, originalLayout, printKeys, sampleFields } from '../src/shared/print-design';
 import { printRaster } from '../src/server/devices/print-raster';
 import { encode } from 'uqr';
-import { cupDestination, touchillCup } from '../src/shared/touchill-print';
+import { cupDestination, touchillCup, touchillMark, touchillMarkVector } from '../src/shared/touchill-print';
 import { receiptPaid } from '../src/shared/print';
 import { buildCupLabels, cupLabelOptionsOf } from '../src/server/devices/cup-labels';
 import { buildKitchenTicket, type KitchenTicketDoc } from '../src/server/devices/kitchen-slip';
@@ -189,5 +189,33 @@ test('汤崎 80 毫米单据', async ({ step }) => {
     expect(receiptPaid({ status: 'completed', payments })).toBe(4500);
     expect(receiptPaid({ status: 'voided', payments })).toBeNull();
     expect(receiptPaid({ status: 'completed', payments: payments.slice(0, 2) })).toBeNull();
+  });
+  await step('新版汤崎 TANGQI 标志矢量与热敏点阵在杯贴与结账单均可正常渲染', () => {
+    expect(touchillMarkVector.paths.length).toBeGreaterThan(8);
+    expect(touchillMarkVector.box[2]).toBeGreaterThan(0);
+    expect(touchillMarkVector.box[3]).toBeGreaterThan(touchillMarkVector.box[2]);
+    expect(touchillMark.width).toBe(72);
+    expect(touchillMark.height).toBe(91);
+    const hasInk = (img: { width: number; bytes: Uint8Array }, y0: number, y1: number) => {
+      const stride = img.width / 8;
+      for (let r = y0; r < y1; r++) if (img.bytes.subarray(r * stride, (r + 1) * stride).some(Boolean)) return true;
+      return false;
+    };
+    expect(hasInk(touchillMark, 0, 70)).toBe(true);
+    expect(hasInk(touchillMark, 78, 91)).toBe(true);
+    for (const type of ['compact', 'portrait', 'checkout'] as const) {
+      const layout = originalLayout(type);
+      const logo = layout.blocks.find((b) => b.role === 'logo')!;
+      const img = printRaster(layout, sampleFields(type))!;
+      const trim = type === 'portrait' ? 8 : 0;
+      const stride = img.width / 8;
+      let ink = 0;
+      const top = Math.round((type === 'checkout' ? logo.y + 1.5 : logo.y) * 8);
+      const bottom = top + Math.round(logo.h * 8);
+      const left = Math.round(logo.x * 8) - trim;
+      const right = left + Math.round(logo.w * 8);
+      for (let y = top; y < bottom; y++) for (let x = left; x < right; x++) if (img.bytes[y * stride + (x >> 3)]! & (128 >> (x % 8))) ink++;
+      expect(ink, type + ' logo ink').toBeGreaterThan(100);
+    }
   });
 });
