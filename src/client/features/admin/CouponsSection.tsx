@@ -201,7 +201,7 @@ function TemplatesCard() {
         </span>
       </SectionTitle>
       <p className="mt-1 text-[12.5px] leading-relaxed text-ink-3">
-        代金券：面额，满多少可用，不找零；折扣券：几折，可设最多减多少；兑换券：抵账单上指定项目（或票种）的一份。有效期按营业日。发过券的模板只能改名称、备注、停用（已发的券按发券时的条件算），要改条件请另建模板；停用后不能再发（自动规则也跳过），已发的照常可用。
+        代金券：面额，满多少可用，不找零；折扣券：几折，可设最多减多少；兑换券：抵账单上指定项目（或票种）的一份。有效期按营业日。发过券的模板，面额、折扣、有效期、档级不能改；门槛、适用范围、能用的时间和门店能改，没用掉的券马上按新条件用。停用后不能再发（自动规则也跳过），已发的照常可用。
       </p>
       {list.length === 0 ? (
         <p className={EMPTY_BOX}>还没有券模板。点「新建券模板」，例如「洗浴代金券」面额 ¥30、满 ¥100 可用，发券后 30 天有效。</p>
@@ -713,7 +713,7 @@ function TemplateDialog({
               {fixedPassed && <p className="text-[12.5px] font-semibold text-ember">结束日期已经过了：这个模板发不出券（自动规则也会跳过）</p>}
             </div>
           )}
-          <Field label="限定发放档级" hint="不选 = 不限。限定后只发给这些档级的会员（发出去以后档级变了照样能用）；无记名券不能用限定了档级的模板">
+          <Field label="限定发放档级" hint="不选 = 不限。限定后只发给这些档级的会员（发出去以后档级变了照样能用）；会员权益自动发的券不看这里，按权益自己的档级发；无记名券不能用限定了档级的模板">
             <div className="flex flex-wrap gap-2">
               {[...new Set([...meta.levels.map((l) => l.level), ...draft.levels])]
                 .sort((a, b) => a - b)
@@ -1153,7 +1153,8 @@ function RulesCard() {
         </SectionTitle>
         <p className="mt-1 text-[12.5px] leading-relaxed text-ink-3">
           一条规则 = 种类 + 档级（或充值套餐）+ 券 + 张数，同一档级可以配几条。<b className="font-semibold text-ink-2">规则不能改</b>
-          ：要换券或张数，先停用这条，再加一条新的（以发券时的规则为准）。模板停用或固定有效期已过时自动跳过；限定了档级的模板只发给对应档级的会员。
+          ：要换券或张数，先停用这条，再加一条新的（以发券时的规则为准）。模板停用或固定有效期已过时自动跳过；限定了档级的模板只发给对应档级的会员；新开卡的会员都是 L0，开卡礼要选不限档级或含 L0
+          的券，不然发不出去。
         </p>
       </div>
       {COUPON_RULE_KINDS.map((kind) => {
@@ -1353,7 +1354,6 @@ function RuleDialog({ open, meta, templates, rules, onClose }: { open: boolean; 
               {meta.plans.map((p) => (
                 <option key={p.id} value={p.id} disabled={!p.active}>
                   {p.name} · 实收 {formatYuan(p.payAmount)}
-                  {p.bonusAmount ? ` 送 ${formatYuan(p.bonusAmount)}` : ''}
                   {p.active ? '' : '（已停用）'}
                 </option>
               ))}

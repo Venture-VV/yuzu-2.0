@@ -391,7 +391,7 @@ function MenuDialog({ target, data, onClose }: { target: EmenuMenuAdmin | 'new' 
           <Field label="名称" htmlFor="em-name" hint="如「自助午餐」「酒水单」">
             <Input id="em-name" value={name} maxLength={EMENU_MENU_MAX_NAME} onChange={(e) => setName(e.target.value)} data-testid="emenu-menu-name" />
           </Field>
-          <Field label="英文名" htmlFor="em-name-en">
+          <Field label="英文名" htmlFor="em-name-en" hint="只在后台看，平板上不显示；平板顶栏的英文在「分类」里填">
             <Input id="em-name-en" value={nameEn} maxLength={EMENU_MENU_MAX_NAME_EN} onChange={(e) => setNameEn(e.target.value)} data-testid="emenu-menu-name-en" />
           </Field>
         </div>

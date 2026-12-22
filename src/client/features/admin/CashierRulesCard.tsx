@@ -174,7 +174,7 @@ export function CashierRulesCard({ rules, onSaved }: { rules: FrontdeskRules | u
         )}
         <Field
           label="结账单开票码的对外地址"
-          hint="客人手机能打开的柚子地址，例如 https://yuzu.example.com；填了以后结清的结账单（能开票的金额大于 0）在签字栏下面打一个开票码，客人扫码填抬头申请开票。空着不打"
+          hint="客人手机能打开的柚子地址，例如 https://yuzu.example.com；填了以后结清的结账单（能开票的金额大于 0）在签字栏下面打一个开票码，客人扫码填抬头申请开票。空着不打；「财务 → 开票」开了通联开票码时，打的是通联的码，不看这里"
           className="sm:col-span-2"
         >
           <Input value={qrBase} onChange={(e) => setQrBase(e.target.value)} placeholder="空着 = 不打开票码" aria-label="开票码的对外地址" data-testid="rules-invoice-qr-base" />

@@ -90,7 +90,7 @@ export function RoomPriceOverviewCard() {
         </div>
       </div>
       <p className="text-[13px] text-ink-2">
-        每个房型怎么收房费。先在这里配好、点「试算房费」核对；结账暂时照旧，门店打开「新房费计价」以后按这里收。原来在价目表、房态规则、客房房型里配的房价，点「从旧设置换算」一次换过来。
+        每个房型原来怎么收房费，点「试算房费」核对。只有技师服务的房、价格表还没设「怎么收」、又打开了「新房费计价」的，才按这里收；其他的照价格表或原来的设置收。原来在价目表、房态规则、客房房型里配的房价，点「从旧设置换算」一次换过来。
       </p>
       {unpriced.length > 0 && (
         <p className="text-[13px] font-semibold text-clay" data-testid="room-price-unpriced">

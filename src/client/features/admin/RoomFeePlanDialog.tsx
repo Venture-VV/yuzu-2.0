@@ -49,7 +49,7 @@ export function FeePlanDialog({ category, plan, onClose, onSaved }: { category: 
       onClose={busy ? () => {} : onClose}
       width="max-w-2xl"
       title={`收费 · ${category.name}`}
-      description="这里先配好、在价格总览里核对；结账暂时照旧，门店打开「新房费计价」以后按这里收。已开的房按开始计费那一刻的价格算。"
+      description="只有技师服务的房、价格表还没设「怎么收」、又打开了「新房费计价」的，才按这里收；价格表设了的照价格表，开单计时的房和客房不看这里。"
       footer={
         <>
           {problem && (
@@ -144,23 +144,23 @@ export function FeePlanDialog({ category, plan, onClose, onSaved }: { category: 
           </ConfirmCheck>
         )}
         {charged && (
-          <Field label="开房时默认">
+          <Field label="开房时默认" hint="现在不起作用：选哪个，开房后都会问">
             <Segmented ariaLabel="开房时默认" value={draft.openAsk} onChange={(v) => set({ openAsk: v })} options={OPEN_ASKS.map((a) => ({ value: a, label: OPEN_ASK_LABELS[a] }))} />
           </Field>
         )}
         {charged && category.source !== 'party' && (
           <ConfirmCheck checked={draft.freeForService} onChange={(v) => set({ freeForService: v })}>
-            为做按摩开的房不计费（项目安排自动排的房、钟单里的房）
+            为做按摩开的房不计费（现在不起作用：勾不勾，都要前台点「开始计费」才收房费）
           </ConfirmCheck>
         )}
         {category.source !== 'hall' && category.source !== 'hotel' && (
           <ConfirmCheck checked={draft.corkage} onChange={(v) => set({ corkage: v })}>
-            能挂开瓶费
+            {category.source === 'party' ? '能挂开瓶费（现在不起作用：轰趴房、棋牌房这类房挂不了）' : '能挂开瓶费'}
           </ConfirmCheck>
         )}
         {category.source !== 'hall' && (
           <ConfirmCheck checked={draft.capacityBlock} onChange={(v) => set({ capacityBlock: v })}>
-            超人数拦住（不勾只提醒）
+            超人数拦住（现在不起作用：技师服务的房拦不拦，看「规则」页的「按房间核定人数拦」）
           </ConfirmCheck>
         )}
       </fieldset>

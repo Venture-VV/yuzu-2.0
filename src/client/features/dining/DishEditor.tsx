@@ -395,7 +395,7 @@ export function DishEditor({
               <DishPrintStationsField rows={f.prints} stations={board.stations} mainStationId={f.stationId} onChange={(prints) => set({ prints })} />
             </div>
           )}
-          <Field label="单位" htmlFor="dish-unit" hint="选填：份、例、杯……小票、出品单上跟在数量后面；平板上的英文在 Design → 电子菜单 → 菜品图文">
+          <Field label="单位" htmlFor="dish-unit" hint="选填：份、例、杯……只在餐桌平板上显示，小票、出品单上没有；平板上的英文在 Design → 电子菜单 → 菜品图文">
             <Input id="dish-unit" value={f.unit} onChange={(e) => set({ unit: e.target.value })} maxLength={DISH_MEDIA_LIMITS.unit} className="w-28" data-testid="dish-unit" />
           </Field>
         </section>

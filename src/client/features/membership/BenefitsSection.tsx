@@ -834,7 +834,7 @@ function EditDialog({ benefit, catalog, onClose, onSaved }: { benefit: Benefit |
               <Field
                 label="按价格表收的房费打哪几个房间类型"
                 htmlFor="benefit-room-groups"
-                hint="写价格表的组名，几个用顿号隔开（如 足浴包房、棋牌房）；不写 = 按价格表收的房费都不打。原来的客房房费、派对房房费照旧"
+                hint="写价格表的组名，几个用顿号隔开（如 足浴包房、棋牌房）；不写 = 按价格表收的房费都不打。原来的客房房费、派对房房费照旧；客房按价格表入住、或已经按会员价入住的，写了也不打"
                 className="sm:col-span-2"
               >
                 <Input id="benefit-room-groups" value={draft.roomGroups} placeholder="足浴包房、棋牌房" onChange={(e) => set({ roomGroups: e.target.value })} data-testid="benefit-room-groups" />

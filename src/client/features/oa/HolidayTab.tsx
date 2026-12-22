@@ -79,7 +79,9 @@ export function HolidayTab() {
           </Button>
         </span>
       </div>
-      <p className="mb-3 text-[12px] text-ink-3">「节假日」那天的加班单要选「节假日」，不在表里的不能选「节假日」；「调休上班」只作记录。排班照旧在「排班」里排，请假时长照旧按排班算。</p>
+      <p className="mb-3 text-[12px] text-ink-3">
+        「节假日」那天的加班单要选「节假日」，不在表里的不能选「节假日」；「调休上班」不影响加班单，但和「节假日」一样，业财法算「几个工作日内」时要用，漏填会算错到期日。排班照旧在「排班」里排，请假时长照旧按排班算。
+      </p>
       {error && (
         <p className="mb-3 text-[13px] text-clay" role="alert">
           {error}

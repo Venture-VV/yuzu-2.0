@@ -151,7 +151,7 @@ function JobDialog({ job, jobs, org, onClose }: { job: JobTitle | null; jobs: Jo
         <Field label="职位名称">
           <Input value={name} maxLength={20} onChange={(e) => setName(e.target.value)} data-testid="org-job-name" />
         </Field>
-        <Field label="类别" hint={JOB_CATEGORIES.find((c) => c.key === category)?.hint}>
+        <Field label="类别" hint={`${JOB_CATEGORIES.find((c) => c.key === category)?.hint ?? ''}（只作记录）`}>
           <Select value={category} onChange={(e) => setCategory(e.target.value as JobCategory)} data-testid="org-job-category">
             {JOB_CATEGORIES.map((c) => (
               <option key={c.key} value={c.key}>
@@ -160,7 +160,7 @@ function JobDialog({ job, jobs, org, onClose }: { job: JobTitle | null; jobs: Jo
             ))}
           </Select>
         </Field>
-        <Field label="上级职位">
+        <Field label="上级职位" hint="只作记录；审批找上级看部门主管，不看这里">
           <Select value={parentId} onChange={(e) => setParentId(e.target.value)}>
             <option value="">无</option>
             {jobs
@@ -172,7 +172,7 @@ function JobDialog({ job, jobs, org, onClose }: { job: JobTitle | null; jobs: Jo
               ))}
           </Select>
         </Field>
-        <Field label="所属部门">
+        <Field label="所属部门" hint="只作记录；别的部门的员工照样能选这个职位">
           <Select value={department} onChange={(e) => setDepartment(e.target.value)}>
             <option value="">不限</option>
             {org.departments.map((d) => (
