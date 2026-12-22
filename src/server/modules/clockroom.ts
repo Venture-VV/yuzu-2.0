@@ -508,9 +508,11 @@ export async function attachSessions(
               ${before}, ${actor.id}, ${at}, ${start ? actor.id : null}, ${start ? at : null}, ${space?.id ?? null}, ${bookingId}, ${!!options.dispatch?.tagCheck}, ${prepUntil})
       RETURNING id`,
     );
+    // 正在上钟/已有待上钟的技师被排「下一钟」时不触发 5 分钟手机端倒牌定时（防给客人 A 做项目时无法看手机被误倒牌）
     const mobilePending =
       !start &&
       space !== null &&
+      !busyIds.has(t.id) &&
       (await armMobileDispatchTx(tx, {
         sessionId: row!.id,
         sessionNo,

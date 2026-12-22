@@ -24,6 +24,8 @@ import { setTxTimeouts } from '../../lib/tx';
 import { idParam, parse } from '../../lib/validate';
 import { businessDate } from '../frontdesk';
 import { NOT_EMPLOYEE_ROLES, onDuty, orgScope, storeCond } from '../oa';
+import { lockTechAdmin } from '../technician-admin';
+import { mirrorExistingTechSchedulesToOa } from '../technician-oa-sync';
 import { adminForceUnbindDevice, decideRebindRequest, listDevicesAdmin } from './devices';
 import { listDisputes, resolveDispute } from './service';
 import { loadTechMobileSettings, saveTechMobileSettings } from './settings';
@@ -253,8 +255,9 @@ export function registerTechMobileAdminRoutes(app: FastifyInstance, deps: Deps) 
     try {
       await sql.begin(async (tx) => {
         await setTxTimeouts(tx);
-        const [t] = await tx<{ techNo: string; name: string; staffId: number | null }[]>`
-          SELECT tech_no, name, staff_id FROM technicians WHERE id = ${technicianId} AND store_id = ${currentStoreId()} FOR UPDATE`;
+        if (staffId !== null) await lockTechAdmin(tx);
+        const [t] = await tx<{ techNo: string; name: string; staffId: number | null; active: boolean }[]>`
+          SELECT tech_no, name, staff_id, active FROM technicians WHERE id = ${technicianId} AND store_id = ${currentStoreId()} FOR UPDATE`;
         if (!t) throw notFound('技师不存在');
         const before = t.staffId === null ? null : Number(t.staffId);
         if (before === staffId) return;
@@ -269,6 +272,10 @@ export function registerTechMobileAdminRoutes(app: FastifyInstance, deps: Deps) 
           if (taken) throw conflict('STAFF_LINKED', `${staffName} 已关联 ${taken.techNo} 号 ${taken.name}，一个员工账号只能关联一位技师`);
         }
         await tx`UPDATE technicians SET staff_id = ${staffId}, updated_at = now() WHERE id = ${technicianId}`;
+        if (staffId !== null && t.active) {
+          const today = await businessDate(tx, deps, new Date());
+          await mirrorExistingTechSchedulesToOa(tx, technicianId, staffId, today, req.actor.id);
+        }
         await writeAudit(tx, {
           staffId: req.actor.id,
           action: 'technician_saved',

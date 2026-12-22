@@ -4,7 +4,7 @@
 //   3) 目录按系统项目分类（item_room_groups）与时长返回，支持后台配置调整；
 //   4) 下单前必须员工刷固定权限卡解锁，一次性凭证消费后不可复刷；
 //   5) 方式 C：
-//      - 休息按摩（mode = 'lounge'）：直连挂账派钟（bill_lines + technician_sessions + seat_orders + guest_massage_orders），幂等重提不重复挂账；
+//      - 休息按摩（mode = 'lounge'）：直连挂账派钟（bill_lines + technician_sessions + guest_massage_orders），幂等重提不重复挂账；
 //      - 包房按摩（mode = 'room'）：暂不扣账，进待康美排房单并 0.5 秒唤醒康美（room.arrange 权限可读可排房可取消），排房后标 arranged。
 
 import { randomBytes, randomUUID } from 'node:crypto';

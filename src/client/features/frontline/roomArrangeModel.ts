@@ -82,6 +82,8 @@ export interface ArrangeRow {
   callType?: 'designated' | 'call';
   /** 关联的待派钟技师预约（店主 2026-12-16：一键套用后自动记扩钟并在出单时核销到店） */
   booking?: RoomGuestBooking | null;
+  /** 关联的对客按摩 APK 待排房单编号（包房按摩/提前预约，出单时同事务标为 arranged） */
+  guestMassageOrderId?: number | null;
   roomKey: string | null;
   /** 选的是有人在用的多人间、确认过同房加人（店主 2026-12-12）：出单时按同房加人提交 */
   join: boolean;
@@ -112,6 +114,7 @@ export const blankRow = (id: string): ArrangeRow => ({
   techText: '',
   callType: 'designated',
   booking: null,
+  guestMassageOrderId: null,
   roomKey: null,
   join: false,
   autoRoom: false,
@@ -152,10 +155,10 @@ export function placeSwipe(rows: readonly Pick<ArrangeRow, 'id' | 'tag'>[], code
   return { kind: 'fill', rowId: rows[idx]!.id, n: idx + 1, replaced: before && before !== code ? before : null };
 }
 
-/** 刷卡前记下的各位：读卡器打进手牌框的头几个字已经改了那一位的手牌，清掉了查到的客人、关联的预约与点钟方式（#693），认出是刷卡以后照这个恢复 */
-export type SwipeSaved = Pick<ArrangeRow, 'tag' | 'guest' | 'lookupError' | 'booking' | 'callType'>;
+/** 刷卡前记下的各位：读卡器打进手牌框的头几个字已经改了那一位的手牌，清掉了查到的客人、关联的预约/对客按摩单与点钟方式（#693），认出是刷卡以后照这个恢复 */
+export type SwipeSaved = Pick<ArrangeRow, 'tag' | 'guest' | 'lookupError' | 'booking' | 'guestMassageOrderId' | 'callType'>;
 export function swipeSnapshot(rows: readonly ArrangeRow[]): Map<string, SwipeSaved> {
-  return new Map(rows.map((r) => [r.id, { tag: r.tag, guest: r.guest, lookupError: r.lookupError, booking: r.booking, callType: r.callType }]));
+  return new Map(rows.map((r) => [r.id, { tag: r.tag, guest: r.guest, lookupError: r.lookupError, booking: r.booking, guestMassageOrderId: r.guestMassageOrderId, callType: r.callType }]));
 }
 
 /**
@@ -164,7 +167,7 @@ export function swipeSnapshot(rows: readonly ArrangeRow[]): Map<string, SwipeSav
  */
 export function swipeFillPatch(row: Pick<ArrangeRow, 'tag'>, code: string): Partial<ArrangeRow> {
   const base = { tag: code, guest: null, lookupError: null };
-  return normalizeTagCode(row.tag) === code ? base : { ...base, booking: null, callType: 'designated' };
+  return normalizeTagCode(row.tag) === code ? base : { ...base, booking: null, guestMassageOrderId: null, callType: 'designated' };
 }
 
 /** 核对通过以后的一行：提交给服务端的就是这些 */
@@ -198,6 +201,8 @@ export interface PlannedRow {
   sellerNo: string;
   /** 关联的技师预约编号（出单时核销到店并写入钟单 booking_id） */
   bookingId?: number;
+  /** 关联的对客按摩 APK 待排房单编号（出单时同事务标为 arranged） */
+  guestMassageOrderId?: number;
 }
 
 export interface ArrangeEnv {
@@ -902,7 +907,9 @@ export function planArrange(rows: readonly ArrangeRow[], env: ArrangeEnv): { pla
       const bookingCall = r.booking ? bookingCallType(r.booking.bookingType, r.booking.technicianId, named.id) : null;
       resolvedCall = r.callType === 'call' || bookingCall === 'call' ? 'call' : 'designated';
       const busy = notIdleText(named);
-      if (busy && env.designatedIdleOnly && resolvedCall !== 'call') return say(row, `${techLabel(named)}现在${busy}：点钟只能选当班、空闲的技师，请改选或按轮钟`);
+      if (busy && env.designatedIdleOnly && resolvedCall !== 'call' && !r.guestMassageOrderId) {
+        return say(row, `${techLabel(named)}现在${busy}：点钟只能选当班、空闲的技师，请改选或按轮钟`);
+      }
       const twice = drafts.find((d) => d.named?.id === named!.id);
       if (twice) return say(row, `${techLabel(named)}已经在第 ${twice.row} 位点了：一位技师同一时间只接一位`);
     }
@@ -949,6 +956,7 @@ export function planArrange(rows: readonly ArrangeRow[], env: ArrangeEnv): { pla
       overnight: d.r.overnight && !isLobbyBusinessType(d.room.businessType),
       sellerNo: d.r.seller.trim(),
       ...(d.r.booking && d.named ? { bookingId: d.r.booking.id } : {}),
+      ...(d.r.guestMassageOrderId ? { guestMassageOrderId: d.r.guestMassageOrderId } : {}),
     });
   }
   return problems.length > 0 ? { plan: [], problems } : { plan, problems };

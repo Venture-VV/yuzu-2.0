@@ -59,6 +59,10 @@ export const GUEST_MASSAGE_IDLE_RESET_SECONDS = 90;
 /** 取消待排房单的原因最大长度 */
 export const GUEST_MASSAGE_CANCEL_REASON_MAX = 60;
 export const GUEST_MASSAGE_CANCEL_REASONS = ['客人改主意了', '暂满房改约其他时间', '项目或技师需调整', '非本人误刷'] as const;
+/** 钟房快速撤销休息按摩直连单的窗口（分钟）：超时或已上钟后改走钟房「取消派钟 / 退钟」 */
+export const SEAT_CANCEL_MINUTES = 2;
+export const SEAT_CANCEL_REASON_MAX = 60;
+export const SEAT_CANCEL_REASONS = ['客人说不是本人下的', '客人改主意了', '技师今天做不了', '项目做不了'] as const;
 
 /** 未手工配置分类映射时的智能默认关键字（按系统项目分类名称匹配） */
 export const DEFAULT_ROOM_GROUP_KEYWORDS = ['SPA', 'spa', '康美', '康养', '康疗', '中医', '中式理疗', '面护', '头疗', '足浴包房'] as const;
@@ -352,6 +356,8 @@ export interface GuestMassageOrderView {
   targetSessionId: number | null;
   fulfillment: GuestMassageFulfillment;
   status: GuestMassageOrderStatus;
+  /** 休息按摩直连下单时技师在忙，排该技师的下一钟 */
+  queued: boolean;
   sourceSpaceId: number;
   sourceSpaceLabel: string;
   tagHint: string;
@@ -378,8 +384,36 @@ export interface GuestMassageDeskOrder extends GuestMassageOrderView {
   tagCode: string;
   visitId: number;
   guestName: string;
-  seatOrderId: number | null;
   sessionId: number | null;
+}
+
+/** 钟房「休息按摩新单」2 分钟快速撤销条目（由 guest_massage_orders 直连单驱动，已彻底移除旧 seat_orders 表） */
+export interface SeatOrderAdmin {
+  id: number;
+  clientKey: string;
+  status: 'placed' | 'cancelled';
+  bedLabel: string;
+  techId: number;
+  techNo: string;
+  techName: string;
+  itemId: number;
+  itemName: string;
+  amountCents: number;
+  queued: boolean;
+  sessionId: number;
+  sessionStatus: 'waiting' | 'serving' | 'done' | 'cancelled';
+  createdAt: string;
+  tagCode: string;
+  /** 撤销截止时刻（下单后 SEAT_CANCEL_MINUTES 分钟）；钟单已经开始或已撤销时为 null */
+  cancellableUntil: string | null;
+  cancelReason: string;
+  cancelledBy: string | null;
+  cancelledAt: string | null;
+}
+
+export interface SeatOrderList {
+  serverTime: string;
+  orders: SeatOrderAdmin[];
 }
 
 export interface GuestMassageLivePayload {

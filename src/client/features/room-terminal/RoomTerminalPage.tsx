@@ -209,7 +209,7 @@ export function RoomTerminalPage() {
   }
 
   // 绑的是休息大厅的床位：这台是座位屏（技师照片墙，对客固定浅色的另一页）
-  if (isLobbyBusinessType(bound.businessType)) return <Navigate to="/seat-screen" replace />;
+  if (isLobbyBusinessType(bound.businessType)) return <Navigate to="/guest-massage/lounge" replace />;
 
   return (
     <Shell roomLabel={bound.label} serverTime={view.serverTime} offline={!!loadError} onReload={() => void load()} onChangeRoom={() => setChangingRoom(true)}>

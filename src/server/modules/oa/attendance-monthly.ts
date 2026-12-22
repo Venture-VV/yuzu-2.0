@@ -58,12 +58,28 @@ async function extrasOf(db: Db, staffIds: number[], month: string, storeId: numb
   const [from, to] = monthRange(month);
   const get = (id: number) => out.get(id) ?? (out.set(id, { ...NO_EXTRAS, leave: [] }), out.get(id)!);
   const leave = await db<{ staffId: number; name: string; halves: number }[]>`
-    SELECT c.staff_id, t.name, sum(c.halves)::int AS halves
-    FROM oa_attendance_covers c JOIN oa_leave_types t ON t.id = c.leave_type_id JOIN oa_approvals a ON a.id = c.approval_id
-    WHERE c.kind = 'leave' AND c.staff_id IN ${db(staffIds)} AND c.work_date BETWEEN ${from} AND ${to} ${storeId === null ? db`` : db`AND a.store_id = ${storeId}`}
-    GROUP BY c.staff_id, t.id, t.name, t.sort
+    SELECT c.staff_id,
+           coalesce(
+             t.name,
+             CASE tl.leave_type
+               WHEN 'sick' THEN '病假'
+               WHEN 'annual' THEN '年假'
+               WHEN 'rest' THEN '调休'
+               WHEN 'personal' THEN '事假'
+               ELSE '休假'
+             END
+           ) AS name,
+           sum(c.halves)::int AS halves
+    FROM oa_attendance_covers c
+    LEFT JOIN oa_leave_types t ON t.id = c.leave_type_id
+    LEFT JOIN oa_approvals a ON a.id = c.approval_id
+    LEFT JOIN technician_leaves tl ON tl.id = c.tech_leave_id
+    WHERE c.kind = 'leave' AND c.staff_id IN ${db(staffIds)} AND c.work_date BETWEEN ${from} AND ${to}
+      ${storeId === null ? db`` : db`AND coalesce(a.store_id, tl.store_id) = ${storeId}`}
+    GROUP BY c.staff_id, coalesce(t.sort, 9999), coalesce(t.id, 0),
+             coalesce(t.name, CASE tl.leave_type WHEN 'sick' THEN '病假' WHEN 'annual' THEN '年假' WHEN 'rest' THEN '调休' WHEN 'personal' THEN '事假' ELSE '休假' END)
     HAVING sum(c.halves) > 0
-    ORDER BY c.staff_id, t.sort, t.id`;
+    ORDER BY c.staff_id, coalesce(t.sort, 9999), coalesce(t.id, 0), 2`;
   for (const l of leave) {
     const e = get(Number(l.staffId));
     e.leave.push({ name: l.name, halves: l.halves });
@@ -141,8 +157,10 @@ async function loadMonth(db: Db, deps: Deps, actor: Actor, q: z.infer<typeof Mon
     WHERE ${storeEmployee(db)} AND ${scope} AND NOT (s.id = ANY(${daily.map((r) => r.staffId)}::bigint[]))
       AND (EXISTS (SELECT 1 FROM oa_approvals a WHERE a.applicant_id = s.id AND a.store_id = ${store} AND a.template_code = 'overtime' AND a.status = 'approved'
                      AND left(a.form->>'start', 7) = ${month})
-           OR EXISTS (SELECT 1 FROM oa_attendance_covers c JOIN oa_approvals a ON a.id = c.approval_id
-                      WHERE c.staff_id = s.id AND a.store_id = ${store} AND c.kind = 'leave' AND c.halves > 0 AND c.work_date BETWEEN ${from} AND ${to}))
+           OR EXISTS (SELECT 1 FROM oa_attendance_covers c
+                      LEFT JOIN oa_approvals a ON a.id = c.approval_id
+                      LEFT JOIN technician_leaves tl ON tl.id = c.tech_leave_id
+                      WHERE c.staff_id = s.id AND coalesce(a.store_id, tl.store_id) = ${store} AND c.kind = 'leave' AND c.halves > 0 AND c.work_date BETWEEN ${from} AND ${to}))
     ORDER BY s.id`;
   const base = [
     ...daily,

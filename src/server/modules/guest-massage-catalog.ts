@@ -298,7 +298,8 @@ export async function guestMassageView(deps: Deps, bound: BoundSpaceInfo, mode: 
 
   const wallCandidates: WallCandidate[] = [];
   for (const bt of board.technicians) {
-    if (!bt.active || !bt.listed || bt.suspendedAt) continue;
+    // 已停用、未挂牌、停牌中、或已标「下钟后下牌（offAfterSession）」的技师不再接新钟，直接从墙面隐藏
+    if (!bt.active || !bt.listed || bt.suspendedAt || bt.offAfterSession) continue;
     const filter = techFilterOf(bt);
     if (filter === 'suspended' || filter === 'leave') continue;
 

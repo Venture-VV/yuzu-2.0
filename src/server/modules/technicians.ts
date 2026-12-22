@@ -417,14 +417,17 @@ export function registerTechnicianRoutes(app: FastifyInstance, deps: Deps) {
       // 8.1.37：停用、设为未挂牌（1205-10）要动今天的排位，先拿技师队列锁再锁技师一行（与休假单批准同一个顺序）。
       // 技师板块第 4 批：改工种、兼做工种也改他在哪几列排队，同样先拿队列锁，和派钟、调排位串行（派钟按工种核对排在前面的人）
       if (!t.active || t.listed === false || t.kind !== undefined || t.extraKinds !== undefined) await lockQueue(tx);
-      const [before] = await tx<(Technician & { phone: string })[]>`
-        SELECT ${TECH_COLUMNS(tx)}, t.phone FROM technicians t WHERE t.id = ${id} AND t.store_id = ${currentStoreId()} FOR UPDATE`;
+      if (!t.active) await tx`SELECT id FROM technician_groups WHERE leader_id = ${id} ORDER BY id FOR UPDATE`;
+      const [before] = await tx<(Technician & { phone: string; staffId: number | null })[]>`
+        SELECT ${TECH_COLUMNS(tx)}, t.phone, t.staff_id FROM technicians t WHERE t.id = ${id} AND t.store_id = ${currentStoreId()} FOR UPDATE`;
       if (!before) throw notFound('技师不存在');
       assertGrade(t.grade, before.grade);
       const label = `${before.techNo} 号 ${before.name}`;
       const listed = t.listed ?? before.listed;
-      if (before.active && !t.active) await signOutOnDeactivate(tx, deps, { id, label }, req.actor.id, new Date());
+      const deactivating = before.active && !t.active;
+      if (deactivating) await signOutOnDeactivate(tx, deps, { id, label }, req.actor.id, new Date());
       else if (t.active && before.listed && !listed) await signOutOnDeactivate(tx, deps, { id, label }, req.actor.id, new Date(), '未挂牌');
+      if (deactivating) await tx`UPDATE technician_groups SET leader_id = NULL, updated_at = now() WHERE leader_id = ${id}`;
       await assertKind(tx, t.kind, before.kind);
       // 8.1.15：停用（离职）记下离职日期（没记过的记当前营业日），重新启用清掉；花名、类型、入职日期没带的不动
       const leftOn = t.active ? null : (before.leftOn ?? (await businessDate(tx, deps, new Date())));
@@ -450,7 +453,8 @@ export function registerTechnicianRoutes(app: FastifyInstance, deps: Deps) {
         UPDATE technicians SET name = ${t.name}, gender = ${t.gender}, grade = ${t.grade}, skills = ${t.skills}::text[], skill_item_ids = ${skillItemIds}::bigint[], active = ${t.active},
                sort_order = ${t.sortOrder}, note = ${t.note}, nickname = ${extra.nickname}, kind = ${extra.kind}, extra_kinds = ${extraKinds}::text[], hired_on = ${extra.hiredOn},
                left_on = ${leftOn}, phone = ${profile.phone}, height_cm = ${profile.heightCm}, weight_kg = ${profile.weightKg}, star = ${profile.star},
-               listed = ${listed}, intro = ${facing.intro}, skill_tags = ${facing.skillTags}::text[], customer_visible = ${facing.customerVisible}, updated_at = now()
+               listed = ${listed}, intro = ${facing.intro}, skill_tags = ${facing.skillTags}::text[], customer_visible = ${facing.customerVisible},
+               staff_id = ${deactivating ? null : before.staffId}, updated_at = now()
         WHERE id = ${id}`;
       await writeAudit(tx, {
         staffId: req.actor.id,

@@ -17,7 +17,7 @@ import { guard } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
 import type { Deps } from '../lib/context';
 import { conflict, notFound } from '../lib/errors';
-import { currentStoreId, runInStore } from '../lib/store-context';
+import { currentStoreId, DEFAULT_STORE_ID, inRowStore } from '../lib/store-context';
 import { setTxTimeouts } from '../lib/tx';
 import { idParam, parse } from '../lib/validate';
 import { NOT_EMPLOYEE_ROLES } from './oa';
@@ -35,42 +35,50 @@ export function techLeaveTypeOf(name: string): LeaveType {
 export async function syncTechnicianLeave(tx: Tx, a: { id: number; applicantId: number; title: string; form: ApprovalForm }, env: { timeZone: string; at: Date; actorId?: number }): Promise<void> {
   const [peek] = await tx<{ id: number; storeId: number }[]>`SELECT id, store_id FROM technicians WHERE staff_id = ${a.applicantId} AND active`;
   if (!peek) return;
-  await runInStore(Number(peek.storeId), async () => {
-    await lockQueue(tx);
-    const [t] = await tx<{ id: number; techNo: string; name: string; active: boolean; staffId: number | null }[]>`
-      SELECT id, tech_no, name, active, staff_id FROM technicians WHERE id = ${peek.id} FOR UPDATE`;
-    if (!t || !t.active || Number(t.staffId) !== a.applicantId) return;
-    const label = `${t.techNo} 号 ${t.name}`;
-    // 谁批的：最后一位审批人（提交即通过的是发起人）；钟房日志、审计都记他
-    const approver = env.actorId ?? a.applicantId;
-    const today = businessDateOf(env.at, env.timeZone, (await loadSettings(tx)).businessDayStartHour);
-    const start = (a.form.start as HalfDay).date;
-    const end = (a.form.end as HalfDay).date;
-    if (end < today) return;
-    const range = { fromDate: start < today ? today : start, toDate: end };
-    const audit = (targetId: number | string, action: string, summary: string) =>
-      writeAudit(tx, { staffId: approver, action: 'technician_leave', targetType: 'technician_leave', targetId, detail: { action, approvalId: a.id, summary }, businessDate: today });
-    const [overlap] = await tx<{ id: number; fromDate: string; toDate: string; status: string }[]>`
-      SELECT id, from_date::text AS from_date, to_date::text AS to_date, status FROM technician_leaves
-      WHERE technician_id = ${t.id} AND status IN ('pending', 'approved') AND from_date <= ${range.toDate} AND to_date >= ${range.fromDate} ORDER BY id LIMIT 1`;
-    if (overlap) {
-      await audit(overlap.id, 'oa_skip', `WCP 审批单 ${a.id}（${a.title}）通过，${label}在 ${leaveRangeText(overlap)} 已经有休假单了，没有另建`);
-      return;
+  const outerStore = currentStoreId();
+  const techStore = Number(peek.storeId);
+  try {
+    await inRowStore(tx, techStore, async () => {
+      await lockQueue(tx);
+      const [t] = await tx<{ id: number; techNo: string; name: string; active: boolean; staffId: number | null }[]>`
+        SELECT id, tech_no, name, active, staff_id FROM technicians WHERE id = ${peek.id} FOR UPDATE`;
+      if (!t || !t.active || Number(t.staffId) !== a.applicantId) return;
+      const label = `${t.techNo} 号 ${t.name}`;
+      // 谁批的：最后一位审批人（提交即通过的是发起人）；钟房日志、审计都记他
+      const approver = env.actorId ?? a.applicantId;
+      const today = businessDateOf(env.at, env.timeZone, (await loadSettings(tx)).businessDayStartHour);
+      const start = (a.form.start as HalfDay).date;
+      const end = (a.form.end as HalfDay).date;
+      if (end < today) return;
+      const range = { fromDate: start < today ? today : start, toDate: end };
+      const audit = (targetId: number | string, action: string, summary: string) =>
+        writeAudit(tx, { staffId: approver, action: 'technician_leave', targetType: 'technician_leave', targetId, detail: { action, approvalId: a.id, summary }, businessDate: today });
+      const [overlap] = await tx<{ id: number; fromDate: string; toDate: string; status: string }[]>`
+        SELECT id, from_date::text AS from_date, to_date::text AS to_date, status FROM technician_leaves
+        WHERE technician_id = ${t.id} AND status IN ('pending', 'approved') AND from_date <= ${range.toDate} AND to_date >= ${range.fromDate} ORDER BY id LIMIT 1`;
+      if (overlap) {
+        await audit(overlap.id, 'oa_skip', `WCP 审批单 ${a.id}（${a.title}）通过，${label}在 ${leaveRangeText(overlap)} 已经有休假单了，没有另建`);
+        return;
+      }
+      const [kind] = await tx<{ name: string }[]>`SELECT name FROM oa_leave_types WHERE id = ${Number(a.form.leaveTypeId)}`;
+      const leaveType = techLeaveTypeOf(kind?.name ?? '');
+      const [row] = await tx<{ id: number }[]>`
+        INSERT INTO technician_leaves (technician_id, from_date, to_date, leave_type, reason, client_key, applied_by, applied_at, status, decided_by, decided_at, decision_note)
+        VALUES (${t.id}, ${range.fromDate}, ${range.toDate}, ${leaveType}, ${`WCP ${a.title}`.slice(0, 100)}, md5(${`oa_approval:${a.id}`})::uuid, ${a.applicantId}, ${env.at},
+                'approved', ${approver}, ${env.at}, ${`WCP 审批单 ${a.id} 通过`})
+        ON CONFLICT (client_key) DO NOTHING
+        RETURNING id`;
+      if (!row) return;
+      const leaveId = Number(row.id);
+      // 休假含今天：今天的上牌状态改成休假（在钟上、有派了没上的钟的拒绝这次通过）
+      if (range.fromDate <= today) await syncLeaveToday(tx, today, { id: t.id, label }, 'on', leaveId, approver, env.at, 'WCP 请假单');
+      await audit(leaveId, 'oa_sync', `WCP 审批单 ${a.id} 通过：${label}${LEAVE_TYPE_LABELS[leaveType]} ${leaveRangeText(range)}，已批准`);
+    });
+  } finally {
+    if (techStore !== outerStore) {
+      await tx`SELECT set_config('yuzu.store', ${outerStore === DEFAULT_STORE_ID ? '' : String(outerStore)}, true)`;
     }
-    const [kind] = await tx<{ name: string }[]>`SELECT name FROM oa_leave_types WHERE id = ${Number(a.form.leaveTypeId)}`;
-    const leaveType = techLeaveTypeOf(kind?.name ?? '');
-    const [row] = await tx<{ id: number }[]>`
-      INSERT INTO technician_leaves (technician_id, from_date, to_date, leave_type, reason, client_key, applied_by, applied_at, status, decided_by, decided_at, decision_note)
-      VALUES (${t.id}, ${range.fromDate}, ${range.toDate}, ${leaveType}, ${`WCP ${a.title}`.slice(0, 100)}, md5(${`oa_approval:${a.id}`})::uuid, ${a.applicantId}, ${env.at},
-              'approved', ${approver}, ${env.at}, ${`WCP 审批单 ${a.id} 通过`})
-      ON CONFLICT (client_key) DO NOTHING
-      RETURNING id`;
-    if (!row) return;
-    const leaveId = Number(row.id);
-    // 休假含今天：今天的上牌状态改成休假（在钟上、有派了没上的钟的拒绝这次通过）
-    if (range.fromDate <= today) await syncLeaveToday(tx, today, { id: t.id, label }, 'on', leaveId, approver, env.at, 'WCP 请假单');
-    await audit(leaveId, 'oa_sync', `WCP 审批单 ${a.id} 通过：${label}${LEAVE_TYPE_LABELS[leaveType]} ${leaveRangeText(range)}，已批准`);
-  });
+  }
 }
 
 // ───────────────────────── 技师绑员工账号 ─────────────────────────
@@ -93,11 +101,13 @@ export function registerTechnicianStaffRoutes(app: FastifyInstance, deps: Deps) 
   app.put('/api/technician-admin/technicians/:id/staff', manage, async (req) => {
     const { id } = parse(idParam, req.params);
     const { staffId } = parse(StaffLinkInput, req.body);
+    const mirrorDeps = staffId === null ? null : await Promise.all([import('./technician-admin'), import('./technician-oa-sync')]);
     try {
       await sql.begin(async (tx) => {
         await setTxTimeouts(tx);
-        const [t] = await tx<{ techNo: string; name: string; staffId: number | null }[]>`
-          SELECT tech_no, name, staff_id FROM technicians WHERE id = ${id} AND store_id = ${currentStoreId()} FOR UPDATE`;
+        if (mirrorDeps) await mirrorDeps[0].lockTechAdmin(tx);
+        const [t] = await tx<{ techNo: string; name: string; staffId: number | null; active: boolean }[]>`
+          SELECT tech_no, name, staff_id, active FROM technicians WHERE id = ${id} AND store_id = ${currentStoreId()} FOR UPDATE`;
         if (!t) throw notFound('技师不存在');
         const before = t.staffId === null ? null : Number(t.staffId);
         if (before === staffId) return;
@@ -110,6 +120,10 @@ export function registerTechnicianStaffRoutes(app: FastifyInstance, deps: Deps) 
           if (taken) throw conflict('STAFF_LINKED', `${staffName}已经绑了 ${taken.techNo} 号 ${taken.name}，一个员工账号只能绑一位技师`);
         }
         await tx`UPDATE technicians SET staff_id = ${staffId}, updated_at = now() WHERE id = ${id}`;
+        if (mirrorDeps && staffId !== null && t.active) {
+          const today = businessDateOf(new Date(), deps.config.timezone, (await loadSettings(tx)).businessDayStartHour);
+          await mirrorDeps[1].mirrorExistingTechSchedulesToOa(tx, id, staffId, today, req.actor.id);
+        }
         await writeAudit(tx, {
           staffId: req.actor.id,
           action: 'technician_saved',
