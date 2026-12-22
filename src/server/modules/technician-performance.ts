@@ -29,10 +29,11 @@ import { readSnapshot, type Db } from '../db';
 import { guard } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
 import type { Deps } from '../lib/context';
-import { csvReply, toCsv } from '../lib/csv';
+import { csvReply, toCsv, attachment } from '../lib/csv';
 import { badRequest } from '../lib/errors';
 import { currentStoreId } from '../lib/store-context';
 import { parse } from '../lib/validate';
+import { buildWorkbook, type WbSheet } from '../lib/xlsx';
 import { commissionSettings, settledTechnicianLines, withCommission } from './commission';
 import { loadSettings } from './settings';
 import { reportClock, reportPeriod } from './reports';
@@ -52,9 +53,10 @@ interface UnsettledFinishedLine {
   category: string | null;
   duration: number | null;
   plannedMinutes: number | null;
-  startedAt: Date | string;
+  startedAt: Date | string | null;
   endedAt: Date | string;
   pausedSeconds: number | null;
+  adjustedMinutes: number | null;
 }
 
 /** 查本店在店未结账、钟单已下钟的有效技师明细（不碰已关联未作废结账单的明细，保证与已结账互斥） */
@@ -63,11 +65,15 @@ async function loadUnsettledFinishedLines(db: Db): Promise<UnsettledFinishedLine
     SELECT l.id AS line_id, l.session_id, l.technician_id, l.item_id, l.tier, l.quantity, l.amount,
            l.call_type, l.clock_extension AS extension, l.tech_star AS star,
            i.category, i.duration_minutes AS duration, l.planned_minutes,
-           s.started_at, s.ended_at, s.paused_seconds
+           s.started_at, s.ended_at, s.paused_seconds, da.adjusted_minutes
     FROM bill_lines l
     JOIN technician_sessions s ON s.id = l.session_id
     JOIN visits v ON v.bill_id = l.bill_id
     LEFT JOIN service_items i ON i.id = l.item_id
+    LEFT JOIN LATERAL (
+      SELECT a.adjusted_minutes FROM technician_session_duration_adjustments a
+      WHERE a.session_id = l.session_id ORDER BY a.id DESC LIMIT 1
+    ) da ON true
     WHERE l.technician_id IS NOT NULL
       AND l.status = 'active'
       AND s.status = 'done'
@@ -84,7 +90,15 @@ async function loadUnsettledFinishedLines(db: Db): Promise<UnsettledFinishedLine
 export async function technicianPerformance(db: Db, from: string, to: string, clock?: { tz: string; startHour: number }): Promise<TechPerformance> {
   const settledLines = await withCommission(db, await settledTechnicianLines(db, from, to));
   const techs = await loadTechnicians(db);
-  const groupRows = await db<{ id: number; name: string }[]>`SELECT id, name FROM technician_groups WHERE store_id = ${currentStoreId()}`;
+  const store = currentStoreId();
+  const [groupRows, staffLinks] = await Promise.all([
+    db<{ id: number; name: string }[]>`SELECT id, name FROM technician_groups WHERE store_id = ${store}`,
+    db<{ id: number; staffId: number | null; empNo: string | null }[]>`
+      SELECT t.id::int AS id, t.staff_id::int AS staff_id, p.emp_no
+      FROM technicians t LEFT JOIN staff_profiles p ON p.staff_id = t.staff_id
+      WHERE t.store_id = ${store}`,
+  ]);
+  const staffLinkByTech = new Map(staffLinks.map((x) => [x.id, { staffId: x.staffId, empNo: x.empNo }]));
   const commSettings = await commissionSettings(db);
   const unsettledRaw = await loadUnsettledFinishedLines(db);
   const storeClock = clock ?? { tz: DEFAULT_STORE_TIMEZONE, startHour: (await loadSettings(db)).businessDayStartHour };
@@ -96,9 +110,12 @@ export async function technicianPerformance(db: Db, from: string, to: string, cl
     const had = rows.get(id);
     if (had) return had;
     const t = techs.get(id)!;
+    const link = staffLinkByTech.get(t.id);
     const row: TechPerformanceRow = {
       technicianId: t.id,
       techNo: t.techNo,
+      staffId: link?.staffId ?? null,
+      empNo: link?.empNo ?? null,
       name: t.name,
       nickname: t.nickname,
       kind: t.kind,
@@ -151,9 +168,10 @@ export async function technicianPerformance(db: Db, from: string, to: string, cl
         quantity: u.quantity,
         duration: u.duration,
         plannedMinutes: u.plannedMinutes,
-        startedAt: new Date(u.startedAt).toISOString(),
+        startedAt: u.startedAt ? new Date(u.startedAt).toISOString() : null,
         endedAt: new Date(u.endedAt).toISOString(),
         pausedSeconds: u.pausedSeconds,
+        adjustedMinutes: u.adjustedMinutes,
       })),
       new Date().toISOString(),
     );
@@ -269,6 +287,115 @@ export function performanceCsv(p: TechPerformance, ids: readonly number[] | null
   return { csv: toCsv(out), count: picked.length };
 }
 
+const yuanNum = (c: number) => Number((c / 100).toFixed(2));
+
+/**
+ * 标准 Excel 导出（店主 2026-12-22 技师 0→1 断点 4）：
+ *   · 工作表 1「提成绩效明细」为纯明细行（首两列即 OA工号 / 员工编号，不混杂小计行），可直接供 HR 工资表 VLOOKUP/导入对接；
+ *   · 工作表 2「汇总」按岗位列小计与全表合计。
+ */
+function performanceXlsx(p: TechPerformance, ids: readonly number[] | null): { buffer: Buffer; count: number } {
+  const picked = ids ? p.rows.filter((r) => ids.includes(r.technicianId)) : p.rows;
+  const detailHeaders = [
+    'OA工号',
+    '员工编号',
+    '技师工号',
+    '姓名',
+    '花名',
+    '岗位',
+    '组别',
+    '状态',
+    '上钟数',
+    '点钟',
+    '轮钟',
+    '扩钟',
+    '加钟',
+    '营业额（元）',
+    '已结账提成合计（元）',
+    '其中扩钟待确认（元）',
+    ...p.boards.map((b) => `${b}提成（元）`),
+    '已下钟待结账钟数',
+    '已下钟待结账预计提成（元）',
+  ];
+  const detailSheet: WbSheet = {
+    name: '提成绩效明细',
+    active: true,
+    freezeRows: 1,
+    widths: detailHeaders.map((h) => Math.max(11, h.length * 2 + 2)),
+    rows: [
+      { height: 24, cells: detailHeaders.map((h, i) => ({ v: h, style: i < 4 ? ('required' as const) : ('optional' as const) })) },
+      ...picked.map((r) => ({
+        cells: [
+          r.empNo ?? '',
+          r.staffId ?? '',
+          r.techNo,
+          r.name,
+          r.nickname,
+          kindOf(r),
+          r.groupName ?? '',
+          r.active ? '在职' : '离职',
+          r.clocks,
+          r.designated,
+          r.rotation,
+          r.call,
+          r.extension,
+          yuanNum(r.amount),
+          yuanNum(r.commission),
+          yuanNum(r.pending),
+          ...p.boards.map((b) => yuanNum(r.byBoard[b] ?? 0)),
+          r.unsettled.clocks,
+          yuanNum(r.unsettled.commission),
+        ],
+      })),
+    ],
+  };
+
+  const sumHeaders = [
+    '分类',
+    '人数',
+    '上钟数',
+    '点钟',
+    '轮钟',
+    '扩钟',
+    '加钟',
+    '营业额（元）',
+    '已结账提成合计（元）',
+    '其中扩钟待确认（元）',
+    ...p.boards.map((b) => `${b}提成（元）`),
+    '已下钟待结账钟数',
+    '已下钟待结账预计提成（元）',
+  ];
+  const sumRow = (label: string, cnt: number, t: PerformanceTotals) => ({
+    cells: [
+      label,
+      cnt,
+      t.clocks,
+      t.designated,
+      t.rotation,
+      t.call,
+      t.extension,
+      yuanNum(t.amount),
+      yuanNum(t.commission),
+      yuanNum(t.pending),
+      ...p.boards.map((b) => yuanNum(t.byBoard[b] ?? 0)),
+      t.unsettled.clocks,
+      yuanNum(t.unsettled.commission),
+    ],
+  });
+  const summarySheet: WbSheet = {
+    name: '汇总',
+    freezeRows: 1,
+    widths: sumHeaders.map((h) => Math.max(12, h.length * 2 + 2)),
+    rows: [
+      { height: 24, cells: sumHeaders.map((h) => ({ v: h, style: 'optional' as const })) },
+      ...groupByKind(picked, p.kinds).map((g) => sumRow(`${g.kind}小计`, g.rows.length, sumPerformance(g.rows))),
+      sumRow(`合计（${p.from} 至 ${p.to}）`, picked.length, sumPerformance(picked)),
+    ],
+  };
+
+  return { buffer: buildWorkbook([detailSheet, summarySheet]), count: picked.length };
+}
+
 const IdsQuery = z.object({
   ids: z
     .string()
@@ -300,5 +427,22 @@ export function registerTechnicianPerformanceRoutes(app: FastifyInstance, deps: 
       ip: req.ip,
     });
     return csvReply(reply, `技师提成绩效_${p.from}_${p.to}.csv`, csv);
+  });
+  app.get('/api/technician-admin/performance.xlsx', { preHandler: perf }, async (req, reply) => {
+    const { ids } = parse(IdsQuery, req.query ?? {});
+    const p = await load(req.query);
+    const list = ids ? [...new Set(ids.split(',').map(Number))] : null;
+    if (list && !list.every((id) => p.rows.some((r) => r.technicianId === id))) throw badRequest('勾选的技师有的不在这一段时间的名单里，请刷新后再导出');
+    const { buffer, count } = performanceXlsx(p, list);
+    await writeAudit(sql, {
+      staffId: req.actor.id,
+      action: 'export',
+      targetType: 'technician_performance_xlsx',
+      targetId: `${p.from}~${p.to}`,
+      detail: { from: p.from, to: p.to, technicians: count, picked: !!list, format: 'xlsx' },
+      ip: req.ip,
+    });
+    attachment(reply, `技师提成绩效_${p.from}_${p.to}.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    return reply.send(buffer);
   });
 }

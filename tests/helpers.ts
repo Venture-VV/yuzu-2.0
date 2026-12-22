@@ -825,6 +825,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '1071_pay_conflict_grant_validate.sql',
   '1072_tech_0to1_core.sql',
   '1073_tech_0to1_core_validate.sql',
+  '1074_tech_duration_adjust.sql',
+  '1075_tech_duration_adjust_validate.sql',
   '1076_bill_line_login.sql',
   '1077_room_over_capacity_grant.sql',
   '1078_room_over_capacity_grant_validate.sql',

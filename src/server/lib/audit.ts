@@ -703,7 +703,10 @@ export type AuditAction =
   | 'tech_mobile_session_start'
   | 'tech_mobile_session_finish'
   | 'tech_mobile_dispute_created'
-  | 'tech_mobile_dispute_resolved';
+  | 'tech_mobile_dispute_resolved'
+  // 技师 0→1 断点治理第 2 批（店主 2026-12-22）：漏起钟补录时长、OA 工资表一键拉取技师提成
+  | 'tech_duration_adjusted'
+  | 'oa_payroll_tech_commission_pulled';
 
 export interface AuditEntry {
   staffId: number | null;

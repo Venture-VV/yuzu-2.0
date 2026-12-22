@@ -248,3 +248,62 @@ export interface PayrollAuditPage {
   /** 还有更早的：下一页从这个编号以前取 */
   next: number | null;
 }
+
+// ───────────── 一键拉取选定月份已结账技师提成（店主 2026-12-22 技师 0→1 断点 4） ─────────────
+
+export interface PayrollTechCommissionMatched {
+  staffId: number;
+  empNo: string | null;
+  staffName: string;
+  departmentName: string;
+  /** 对应技师牌号列表（通常 1 位，若跨店同账号汇总则列全部） */
+  techNos: string[];
+  clocks: number;
+  /** 该月已结账提成合计（分，含反结账冲回） */
+  commissionCents: number;
+  /** 其中待确认扩钟金额（分，已暂按建议金额计入） */
+  pendingCallCents: number;
+  /** 是否已在当前工资表草稿行中（未在表里的在职员工拉取时自动补行） */
+  inBatch: boolean;
+  /** 当前目标列已有值（分），预览供参考；没选定或空为 null */
+  existingValues: Record<string, number | null>;
+}
+
+export interface PayrollTechCommissionUnlinked {
+  technicianId: number;
+  techNo: string;
+  techName: string;
+  storeName: string;
+  clocks: number;
+  commissionCents: number;
+  pendingCallCents: number;
+  reason: string;
+}
+
+export interface PayrollTechCommissionPreview {
+  batchId: number;
+  month: string;
+  from: string;
+  to: string;
+  /** 本工资表模板中所有「金额」类型字段，供选择写入目标列 */
+  moneyFields: PayslipField[];
+  /** 推荐默认写入列（优先匹配名称含「提成」的金额列） */
+  recommendedFieldKey: string | null;
+  matched: PayrollTechCommissionMatched[];
+  /** 有已结账提成但未绑 OA 账号、已离职/不在本批次发薪名单的技师警示 */
+  unlinked: PayrollTechCommissionUnlinked[];
+  matchedTotalCents: number;
+  unlinkedTotalCents: number;
+  pendingCallCount: number;
+  pendingCallTotalCents: number;
+}
+
+export interface PayrollTechCommissionPullResult {
+  batchId: number;
+  fieldKey: string;
+  fieldLabel: string;
+  updatedCount: number;
+  addedSlipCount: number;
+  skippedCount: number;
+  totalCents: number;
+}

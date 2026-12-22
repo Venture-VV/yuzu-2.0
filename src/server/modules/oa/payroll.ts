@@ -72,7 +72,7 @@ export async function managesPayroll(db: Db, actor: Actor): Promise<boolean> {
 }
 
 const guardPayroll = guardAny('payroll.manage');
-function canManagePayroll(db: Db): preHandlerAsyncHookHandler {
+export function canManagePayroll(db: Db): preHandlerAsyncHookHandler {
   return async function (req, reply) {
     await guardPayroll.call(this, req, reply);
     if (!(await managesPayroll(db, req.actor))) throw forbidden('你的岗位还没由后台核实，不能管工资条');
@@ -132,15 +132,16 @@ async function payrollAudit(db: Db, e: { staffId: number; action: PayrollAuditAc
 // 与组织架构同一个口径（Codex 安全审查 f6c14e7）：总裁（staff.manage）看全部门店；其他管工资条的人只管自己挂着的门店。
 // 每张工资表记下建表人的门店范围（store_ids，空 = 全部门店）：名单按它取，看、改、导出、下载都先核对自己的范围包得住它。
 
+export type PayrollScope = Scope;
 type Scope = { all: true } | { all: false; stores: number[] };
 
-async function scopeOf(db: Db, actor: Actor): Promise<Scope> {
+export async function scopeOf(db: Db, actor: Actor): Promise<Scope> {
   // 全店只有总裁、技术支持部；人事有「管理员工账号」（8.2.44）照旧按自己能进的门店
   if (can(actor, 'staff.manage') && isTopAccount(actor.role, actor.position)) return { all: true };
   return { all: false, stores: [...new Set((await allowedStores(db, actor)).map((x) => Number(x.id)))].sort((a, b) => a - b) };
 }
 
-const batchScope = (storeIds: number[] | null): Scope => (storeIds === null ? { all: true } : { all: false, stores: storeIds.map(Number) });
+export const batchScope = (storeIds: number[] | null): Scope => (storeIds === null ? { all: true } : { all: false, stores: storeIds.map(Number) });
 /** 我的范围包不包得住这张表的范围 */
 const covers = (mine: Scope, storeIds: number[] | null) => mine.all || (storeIds !== null && storeIds.every((id) => mine.stores.includes(Number(id))));
 
@@ -161,8 +162,8 @@ interface RosterEntry extends PayrollPerson {
   offRoster: string | null;
 }
 
-const monthStart = (month: string) => `${month}-01`;
-function monthEnd(month: string): string {
+export const monthStart = (month: string) => `${month}-01`;
+export function monthEnd(month: string): string {
   const [y, m] = month.split('-').map(Number) as [number, number];
   const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
   return `${month}-${String(last).padStart(2, '0')}`;
@@ -172,7 +173,7 @@ function monthEnd(month: string): string {
  * 全部员工（专用账号不算）与这个月在不在名单里：这个月里在职过 = 入职日期不晚于月底，而且账号启用、没离职，或离职日期不早于月初。
  * 停用了但没办离职的不算（停用就是不在岗）
  */
-async function staffFor(db: Db, month: string, scope: Scope): Promise<Map<number, RosterEntry>> {
+export async function staffFor(db: Db, month: string, scope: Scope): Promise<Map<number, RosterEntry>> {
   const rows = await db<
     {
       staffId: number;
@@ -363,7 +364,7 @@ const summaryOf = (r: BatchRow): PayrollBatchSummary => ({
 });
 
 /** 取一张工资表；我的门店范围包不住它的就当没有（不透露别的门店有哪些工资表） */
-async function loadBatch(db: Db, id: number, mine: Scope): Promise<BatchRow> {
+export async function loadBatch(db: Db, id: number, mine: Scope): Promise<BatchRow> {
   const [b] = await batchRows(db, { id });
   if (!b || !covers(mine, b.storeIds)) throw notFound('工资表不存在');
   return b;
@@ -416,7 +417,7 @@ async function loadDetail(db: Db, id: number, key: PayrollKey | null, mine: Scop
 }
 
 /** 锁住工资表（草稿才能改）：工资表行 FOR UPDATE */
-async function lockDraft(tx: Tx, id: number, mine: Scope): Promise<{ month: string; fields: PayslipField[]; scope: Scope }> {
+export async function lockDraft(tx: Tx, id: number, mine: Scope): Promise<{ month: string; fields: PayslipField[]; scope: Scope }> {
   const [b] = await tx<{ month: string; fields: PayslipField[]; status: PayrollBatchStatus; storeIds: number[] | null }[]>`
     SELECT month, fields, status, store_ids FROM oa_payroll_batches WHERE id = ${id} FOR UPDATE`;
   if (!b || !covers(mine, b.storeIds)) throw notFound('工资表不存在');
@@ -425,7 +426,7 @@ async function lockDraft(tx: Tx, id: number, mine: Scope): Promise<{ month: stri
   return { month: b.month, fields: b.fields, scope: batchScope(b.storeIds) };
 }
 
-async function touch(tx: Tx, id: number, actorId: number) {
+export async function touch(tx: Tx, id: number, actorId: number) {
   await tx`UPDATE oa_payroll_batches SET updated_at = now(), updated_by = ${actorId} WHERE id = ${id}`;
 }
 
