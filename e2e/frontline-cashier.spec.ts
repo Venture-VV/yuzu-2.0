@@ -1967,6 +1967,8 @@ test.describe('前端线 · 收银台（新版）· 收款方式与 ⌥ 键（�
       await expect(area.getByTestId('cashier-search')).toBeVisible();
       await page.keyboard.press('Alt+Digit7');
       await expect(pickedPay(page)).toContainText('挂账');
+      // 等应收取回来再回车（同上一条「收银需求 06」）：没取到时回车只提示「应收还没取到」
+      await expect(page.getByTestId('pay-go')).toContainText(/挂账 收 ¥[1-9]/);
       await page.keyboard.press('Enter');
       // 不再先记一笔空的挂账、展开中栏：就在结账区问挂到哪个协议单位（数字键选，或敲编号）
       const ask = area.getByTestId('ask-panel');
