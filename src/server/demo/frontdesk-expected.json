@@ -122,6 +122,7 @@
     "bigChangeCents": 50000,
     "shiftBlind": true,
     "manualScanPayBlock": true,
+    "repeatOrderMinutes": 3,
     "invoiceQrBaseUrl": "",
     "cabinetParity": "none",
     "serviceFeeBp": 0,
