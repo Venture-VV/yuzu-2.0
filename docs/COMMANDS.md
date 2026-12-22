@@ -22,7 +22,7 @@ npm run test:plan                          # 2026-11-20：测试计划，这次�
 npm run verify                             # 2026-12-05：把改动跑起来看（docs/VERIFICATION.md 第 2 节）：一次性演示库 + 应用 + 离改动最近的几条浏览器用例（门店电脑），约一分钟，最后一行贴进 PR 说明；-- --plan 只看会跑哪些，-- --spec e2e/<文件>.spec.ts 指定，-- --serve 只起应用留着自己点，-- --trace 打开追踪；只连本机的 PostgreSQL，不是门禁
 npx tsx e2e/flow-probe/run.ts --base http://127.0.0.1:<端口>   # 2026-12-13 进化线 S2：新员工视角的流程场景探针（前台、餐饮、技师、客房、库存采购、后台配置共 22 个，三台设备尺寸；docs/EVOLUTION.md 第 16 节）；先 npm run verify -- --serve 起一次性演示库，只连本机、开跑前核对实例是一次性演示库（env=development、instance=dev）、会写数据；不是用例、不进 CI
 npm run evolve:req-probe [-- --push | --setup | --inject '编号|原文']   # 进化线 E15 需求探针：读飞书需求文档逐条对照代码、用例、剧本、文档，--push 写进飞书多维表格「柚子问题登记（进化线）」；要 FEISHU_APP_ID / FEISHU_APP_SECRET（docs/EVOLUTION.md 第 17 节）
-npm run evolve:pending [-- --push]   # 进化线 E12 待确认收口：PENDING_DECISIONS 与开着的 Issue 里等店主定的汇成一张表、按影响开业排（阻断 / 影响 / 不影响），--push 写进飞书「柚子问题登记 · 待确认」，能每天重跑（docs/EVOLUTION.md 第 18 节）
+npm run evolve:pending [-- --push]   # 进化线 E12 待确认收口：PENDING_DECISIONS 与开着的 Issue 里等店主定的汇成一张表、按影响开业排（阻断 / 配置核对 / 影响 / 不影响），后台能配的单独列成「开业前配置核对」，--push 写进飞书「柚子问题登记 · 待确认」，能每天重跑（docs/EVOLUTION.md 第 18 节）
 npm run check:reliability                  # 2026-12-05：可靠性清单（docs/VERIFICATION.md 第 3 节）：这次改动命中哪几条、各要核对什么（test:plan 的输出末尾也带）；--base <标签> --head <SHA> 看两个提交之间，-- --all 看整份清单与来源；只列出来，不拦
 npm run scorecard                          # 2026-12-05：验证记分卡（docs/VERIFICATION.md 第 9 节）：main 的 CI 一次过率、哪条用例靠重跑才过、合进 main 才红的台账记了没有、没等 CI 出结论就合并的、哪个工作流自己坏了，末尾列「该做的事」；-- --quick 只看 main 与工作流（几十秒），-- --days 14，-- --json；要 gh 登录；只读、不拦
 npm run test:quick                         # 快测：秒级一档 + 测试计划挑出的集成测试（高风险就是全量；-- --list 先看会跑哪些）

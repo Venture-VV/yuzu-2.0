@@ -1,6 +1,7 @@
 // 待确认收口（scripts/pending-digest.mjs，进化线 E12，docs/EVOLUTION.md 第 18 节）：
 // 从 PENDING_DECISIONS 的表格与列表拆出待确认的项、Issue 里点名的编号、按影响开业排档、和飞书「待确认」表比对（不重复登记、已定同步）。
 // 用的是自己造的文档与 Issue，不连飞书、不连 GitHub、不要数据库。
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { test } from './steps';
 // @ts-expect-error 脚本是 .mjs，没有类型声明
@@ -150,6 +151,38 @@ describe('按影响开业排', () => {
       const r = d.digest({ docText: DOC, issues: [], triage: { blockers: { RD04: 'x', '需求文档 五#Q33': 'y' } } });
       expect(r.missingBlockers).toEqual(['RD04']);
     });
+    await step('后台能配的单独一档：不算阻断、排在阻断后面；一半写死一半能配的仍是阻断，依据里带去哪一页核对', () => {
+      const page = { page: '门票', check: '价钱' };
+      const r = d.digest({ docText: DOC, issues: [], triage: { blockers: { RD00e: '写死' }, config: { RD00e: page, RD03: page } } });
+      const at = (id: string) => r.ranked.find((x: { id: string }) => x.id === id);
+      expect(at('RD03').impact).toBe('配置核对');
+      expect(at('RD00e').impact).toBe('阻断');
+      expect(at('RD00e').why).toContain('门票，价钱');
+      expect(at('RD03').order).toBe(2);
+    });
+    await step('配置核对名单：原处已定的照列（定了做法也要核对配没配），原处找不到的提醒改名单', () => {
+      const page = { page: '门票', check: '价钱' };
+      const r = d.digest({ docText: DOC, issues: [], triage: { blockers: {}, config: { RD04: page, ZZ9: page, '需求文档 五#Q33': page } } });
+      expect(r.config.map((c: { id: string }) => c.id)).toEqual(['RD04', 'ZZ9', 'Q33']);
+      expect(r.missingConfig).toEqual(['ZZ9']);
+    });
+  });
+});
+
+describe('仓库里的名单', () => {
+  const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
+  const triage = JSON.parse(read(d.TRIAGE_PATH));
+  const { missingBlockers, missingConfig, config } = d.digest({ docText: read(d.PD_PATH), issues: [], triage });
+
+  it('没有失效的编号；配置核对的每一项在给配置人员的清单里都有一节、写着同一页', () => {
+    expect(missingBlockers).toEqual([]);
+    expect(missingConfig).toEqual([]);
+    const sections = read(d.CONFIG_DOC).split(/^### /m).slice(1);
+    for (const c of config as { id: string; page: string }[]) {
+      const sec = sections.find((x) => x.split('\n')[0]!.includes(`（${c.id}）`));
+      expect(sec, `清单里没有 ${c.id}`).toBeTruthy();
+      expect(sec, `${c.id} 的页面和名单对不上`).toContain(c.page);
+    }
   });
 });
 

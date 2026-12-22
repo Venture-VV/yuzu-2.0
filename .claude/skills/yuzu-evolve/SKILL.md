@@ -30,7 +30,7 @@ description: 仅用于柚子系统进化线的感知、开发、复盘和月报�
 1. 看 #441 正文写的现在是哪个阶段（`docs/EVOLUTION.md` 第 2 节），照那个阶段的信号读。**开业前磨合（现在）**：
    - #441 里 E3（业务剧本）、E11（配置体检）、E12（待确认收口）、E6（试用反馈）的产出——还没做出来的写「未产出」，不拿别的数凑；
    - 飞书需求文档：跑需求探针 `npm run evolve:req-probe -- --push`（E15，`docs/EVOLUTION.md` 第 17 节），再到飞书「柚子问题登记（进化线）」的「问题」表逐条复核这一轮新开的「待分流」：在代码里真找到了的，回「需求覆盖」填人工结论与 `文件:行号@SHA`；真没覆盖的填分流。读不到时在每轮记录里写「飞书凭据未配，需求文档未读」，不编；
-   - 等店主定的 Issue 与 `docs/PENDING_DECISIONS.md` 里标「待确认」的：跑待确认收口 `npm run evolve:pending -- --push`（E12，`docs/EVOLUTION.md` 第 18 节），看它打印的「阻断开业」几项、「待落地」与「阻断名单里原处已定」的提醒；碰钱又没列阻断的新项，判一下要不要补进 `scripts/pending-triage.json`；
+   - 等店主定的 Issue 与 `docs/PENDING_DECISIONS.md` 里标「待确认」的：跑待确认收口 `npm run evolve:pending -- --push`（E12，`docs/EVOLUTION.md` 第 18 节），看它打印的「阻断开业」与「开业前配置核对」几项、「待落地」与「阻断名单里原处已定」的提醒；碰钱又没列阻断的新项，判一下要不要补进 `scripts/pending-triage.json`（后台能配的进 `config`、同时在 `docs/OPENING_CONFIG.md` 加一节，写死的才进 `blockers`）；
    - 探针（E18，`docs/EVOLUTION.md` 第 15 节）：飞书多维表格「柚子 · 操作与配置探针（E18）」里最近 24 小时的汇总，分流进 #441；同一探针复测、信号消失才算解决。读不到写「探针表未读」，不编；
    - 工程信号照常：#441 的每轮记录、「验证记分卡」Issue 的最新一期、`npm run check:gov` 的输出。
      影子运行起加影子实例的体征与对账差异，正式运营后加正式服体征（都只读汇总）。
