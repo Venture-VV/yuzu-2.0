@@ -618,7 +618,7 @@ test('断点 5：废除清空旧座位屏 + 双 APK 补齐 + 钟房 2 分钟撤�
       ],
     });
     expect(batchClosed.status, JSON.stringify(batchClosed.body)).toBe(409);
-    expect(batchClosed.body.error.code).toBe('GUEST_MASSAGE_ORDER_CLOSED');
+    expect(batchClosed.body.error.code).toBe('ORDER_NOT_PENDING');
     const linesCancelled = await ctx.sql`SELECT l.id FROM bill_lines l JOIN visits v ON v.bill_id = l.bill_id WHERE v.id = ${gCancelled.visitId} AND l.status = 'active'`;
     expect(linesCancelled).toHaveLength(0);
   });

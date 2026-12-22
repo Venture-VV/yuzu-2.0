@@ -209,7 +209,7 @@ export async function registerBatch(deps: Deps, raw: unknown, ctx: OpContext): P
           await tx`
             UPDATE guest_massage_orders
             SET status = 'arranged', arranged_space_id = ${e.plan.spaceId}, arranged_by = ${ctx.actor.id}, arranged_at = ${at},
-                acked_by = coalesce(acked_by, ${ctx.actor.id}), acked_at = coalesce(acked_at, ${ctx.actor.id})
+                acked_by = coalesce(acked_by, ${ctx.actor.id}), acked_at = coalesce(acked_at, ${at})
             WHERE id = ${g.id}`;
           await writeAudit(tx, {
             staffId: ctx.actor.id,
