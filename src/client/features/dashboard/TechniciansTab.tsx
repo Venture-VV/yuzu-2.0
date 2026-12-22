@@ -35,13 +35,22 @@ export function TechniciansTab() {
         <PeriodPicker value={period} onChange={setPeriod} today={session.today} />
         <p className="text-[12.5px] text-ink-3">按结账计：时段内结账的计入，反结账的冲回；在店未结的不算</p>
         {can('report.commission') && (
-          <a
-            href={`/api/reports/technicians/commission.csv?from=${period.from}&to=${period.to}${scope.q}`}
-            className="tap relative inline-flex h-9 items-center gap-1.5 rounded-md border border-line-strong px-3 text-[13px] font-semibold text-ink-2 hover:border-pine hover:text-pine"
-            data-testid="commission-export"
-          >
-            <Download className="size-4" /> 导出提成明细
-          </a>
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={`/api/reports/technicians/commission.csv?from=${period.from}&to=${period.to}${scope.q}`}
+              className="tap relative inline-flex h-9 items-center gap-1.5 rounded-md border border-line-strong px-3 text-[13px] font-semibold text-ink-2 hover:border-pine hover:text-pine"
+              data-testid="commission-export"
+            >
+              <Download className="size-4" /> 导出 CSV
+            </a>
+            <a
+              href={`/api/reports/technicians/commission.xlsx?from=${period.from}&to=${period.to}${scope.q}`}
+              className="tap relative inline-flex h-9 items-center gap-1.5 rounded-md bg-pine px-3 text-[13px] font-semibold text-paper hover:bg-pine-hover"
+              data-testid="commission-export-xlsx"
+            >
+              <Download className="size-4" /> 导出 Excel（带工号）
+            </a>
+          </div>
         )}
       </div>
       {q.isPending ? (

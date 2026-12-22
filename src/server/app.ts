@@ -173,7 +173,7 @@ import { registerOaDirectoryRoutes } from './modules/oa/directory';
 import { registerOaLeaveRoutes } from './modules/oa/leave';
 import { registerOaApprovalRoutes } from './modules/oa/approvals';
 import { registerOaApprovalAdminRoutes } from './modules/oa/approval-admin';
-import { registerOaApprovalDesignerRoutes, registerOaJobTitleRoutes, registerOaProfileRoutes, registerOaStaffOverwriteRoutes } from './modules/oa';
+import { registerOaApprovalDesignerRoutes, registerOaJobTitleRoutes, registerOaPayrollTechCommissionRoutes, registerOaProfileRoutes, registerOaStaffOverwriteRoutes } from './modules/oa';
 import { registerOaPayrollRoutes } from './modules/oa/payroll';
 import { registerOaFaceRoutes } from './modules/oa/faces';
 import { registerOaPunchRoutes } from './modules/oa/punches';
@@ -186,6 +186,7 @@ import { registerOaAttachmentRoutes } from './modules/oa/attachments';
 import { registerTechnicianRoutes } from './modules/technicians';
 import { registerTechnicianAdminRoutes } from './modules/technician-admin';
 import { registerTechnicianPerformanceRoutes } from './modules/technician-performance';
+import { registerTechnicianDurationAdjustRoutes } from './modules/technician-duration-adjust';
 import { registerKangmeiSalesRoutes } from './modules/kangmei-sales';
 import { registerShiftEndRoutes } from './modules/technician-shift-end';
 import { registerTechnicianRankingRoutes } from './modules/technician-ranking';
@@ -563,6 +564,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerOaJobTitleRoutes(app, deps);
   registerOaStaffOverwriteRoutes(app, deps);
   registerOaPayrollRoutes(app, deps);
+  registerOaPayrollTechCommissionRoutes(app, deps);
   registerOaAttachmentRoutes(app, deps);
   registerCatalogRoutes(app, deps);
   registerCatalogOfficialRoutes(app, deps);
@@ -772,6 +774,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerTechnicianAdminRoutes(app, deps);
   // 技师提成绩效（12.13 第 3 条，docs/TECH_1213.md 第 4 节）：按岗位、按提成板块看提成与上钟数，导出
   registerTechnicianPerformanceRoutes(app, deps);
+  registerTechnicianDurationAdjustRoutes(app, deps);
   registerKangmeiSalesRoutes(app, deps);
   // 班次结束自动下牌（12.13 第 6 条）：技师管理里的开关
   registerShiftEndRoutes(app, deps);

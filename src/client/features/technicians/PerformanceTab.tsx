@@ -32,6 +32,7 @@ import { EmptyState } from '../../components/EmptyState';
 import { LoadFailed } from '../../components/LoadFailed';
 import { useActiveSubTab } from '../../components/SubNav';
 import { Badge, Button, Card, Input, Segmented, Skeleton } from '../../components/ui';
+import { DurationAdjustPanel } from './DurationAdjustPanel';
 
 type Range = PerformancePreset | 'custom';
 
@@ -88,117 +89,129 @@ export function PerformanceTab() {
   };
 
   return (
-    <Card className="p-5" data-testid="tech-performance">
-      <div className="flex flex-wrap items-center gap-2.5">
-        <Segmented
-          ariaLabel="时段"
-          value={range}
-          onChange={(v) => {
-            if (v === 'custom' && range !== 'custom') setCustom({ from, to });
-            setRange(v);
-          }}
-          options={[...PERFORMANCE_PRESETS.map((x) => ({ value: x.key as Range, label: x.label })), { value: 'custom' as Range, label: '自定义' }]}
-        />
-        <div data-testid="perf-scope">
-          <Segmented ariaLabel="统计口径" value={scope} onChange={setScope} options={PERFORMANCE_SCOPES.map((x) => ({ value: x.key as PerformanceScope, label: x.label }))} />
-        </div>
-        {range === 'custom' && (
-          <span className="flex items-center gap-1.5 text-[13px] text-ink-2">
-            <Input
-              type="date"
-              value={custom.from}
-              max={today}
-              onChange={(e) => setCustom({ ...custom, from: e.target.value })}
-              className="h-10 w-[150px]"
-              aria-label="开始日期"
-              data-testid="perf-from"
-            />
-            至
-            <Input type="date" value={custom.to} max={today} onChange={(e) => setCustom({ ...custom, to: e.target.value })} className="h-10 w-[150px]" aria-label="结束日期" data-testid="perf-to" />
-          </span>
-        )}
-        <div className="relative min-w-0 flex-1 basis-52">
-          <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-ink-3" aria-hidden />
-          <Input
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            placeholder="搜姓名、工号、花名，或拼音首字母"
-            aria-label="搜索技师"
-            className="pl-10"
-            maxLength={20}
-            inputMode="search"
-            data-testid="perf-search"
+    <div className="space-y-4">
+      <Card className="p-5" data-testid="tech-performance">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Segmented
+            ariaLabel="时段"
+            value={range}
+            onChange={(v) => {
+              if (v === 'custom' && range !== 'custom') setCustom({ from, to });
+              setRange(v);
+            }}
+            options={[...PERFORMANCE_PRESETS.map((x) => ({ value: x.key as Range, label: x.label })), { value: 'custom' as Range, label: '自定义' }]}
           />
-        </div>
-        <Button
-          variant="secondary"
-          icon={<RefreshCw className={cn('size-4', q.isFetching && 'animate-spin')} />}
-          disabled={bad || q.isFetching}
-          onClick={() => void q.refetch()}
-          data-testid="perf-refresh"
-        >
-          刷新
-        </Button>
-        <Button
-          variant="secondary"
-          icon={<Download className="size-4" />}
-          disabled={bad || !p}
-          onClick={() => downloadUrl(`/api/technician-admin/performance.csv?${exportQuery}`)}
-          data-testid="perf-export"
-        >
-          {chosen.length ? `导出勾选的 ${chosen.length} 位` : '导出全部'}
-        </Button>
-      </div>
-      <p className="mt-2 text-[12.5px] text-ink-3">
-        {from === to ? from : `${from} 至 ${to}`} ·{' '}
-        {includeUnsettled
-          ? '含已下钟待结账（按当前提成规则与实际分钟实时估算），结账后自动转入已结账；导出表已结账列为正式对账口径、末尾附待结账预计列 · 每 15 秒自动同步'
-          : '仅已结账（结账时刻的提成规则，反结账冲回；扩钟待确认按建议金额算进合计）· 每 15 秒自动同步'}
-        {bad && <span className="ml-2 font-semibold text-clay">起止日期不对（开始不能晚于结束，结束不能晚于今天）</span>}
-      </p>
-      {bad ? null : q.isPending ? (
-        <Skeleton className="mt-3 h-64" />
-      ) : !p ? (
-        <LoadFailed title="提成绩效没取回来" onRetry={() => void q.refetch()} retrying={q.isFetching} testId="perf-failed" />
-      ) : rows.length === 0 ? (
-        <EmptyState art="search" title={p.rows.length ? '没有符合条件的技师' : '还没有技师'} description={p.rows.length ? '换个搜索词试试。' : '在「技师名册」里新建技师。'} />
-      ) : (
-        <>
-          <div className="mt-3 flex flex-wrap items-baseline gap-x-6 gap-y-1 text-[13px] text-ink-2" data-testid="perf-summary">
-            <span>
-              提成合计 <b className="num text-[18px] text-ink">{formatYuan(shownTotal.commission)}</b>
-            </span>
-            {hasUnsettled && includeUnsettled && (
-              <span className="text-lake" data-testid="perf-unsettled-summary">
-                已结账 {formatYuan(total.commission)} · 已下钟待结账（预计）{formatYuan(total.unsettled.commission)}（{total.unsettled.clocks} 钟）
-              </span>
-            )}
-            {hasUnsettled && !includeUnsettled && (
-              <span className="text-ink-3" data-testid="perf-unsettled-summary">
-                另有已下钟待结账 {total.unsettled.clocks} 钟（预计 {formatYuan(total.unsettled.commission)}）未计入
-              </span>
-            )}
-            <span>
-              上钟 <b className="num text-[16px] text-ink">{shownTotal.clocks}</b> 钟
-            </span>
-            <span>
-              扩钟 <b className="num text-[16px] text-ink">{shownTotal.call}</b> 钟
-            </span>
-            {shownTotal.pending !== 0 && <span className="text-ember">其中扩钟待确认 {formatYuan(shownTotal.pending)}</span>}
+          <div data-testid="perf-scope">
+            <Segmented ariaLabel="统计口径" value={scope} onChange={setScope} options={PERFORMANCE_SCOPES.map((x) => ({ value: x.key as PerformanceScope, label: x.label }))} />
           </div>
-          <DataTable
-            className="mt-3"
-            tableClassName={includeUnsettled ? 'min-w-[960px]' : 'min-w-[860px]'}
-            columns={columns(p.boards, rows, picked, toggle, includeUnsettled)}
-            rows={linesOf(groups)}
-            rowKey={(l) => (l.t === 'row' ? `r${l.r.technicianId}` : `${l.t}-${l.kind}`)}
-            rowTestId={(l) => (l.t === 'row' ? `perf-row-${l.r.techNo}` : l.t === 'sub' ? `perf-subtotal-${l.kind}` : `perf-kind-${l.kind}`)}
-            rowClassName={(l) => (l.t === 'head' ? 'bg-paper-2/30' : l.t === 'sub' ? 'bg-paper-2/40 font-semibold' : undefined)}
-            testId="perf-table"
-          />
-        </>
-      )}
-    </Card>
+          {range === 'custom' && (
+            <span className="flex items-center gap-1.5 text-[13px] text-ink-2">
+              <Input
+                type="date"
+                value={custom.from}
+                max={today}
+                onChange={(e) => setCustom({ ...custom, from: e.target.value })}
+                className="h-10 w-[150px]"
+                aria-label="开始日期"
+                data-testid="perf-from"
+              />
+              至
+              <Input type="date" value={custom.to} max={today} onChange={(e) => setCustom({ ...custom, to: e.target.value })} className="h-10 w-[150px]" aria-label="结束日期" data-testid="perf-to" />
+            </span>
+          )}
+          <div className="relative min-w-0 flex-1 basis-52">
+            <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-ink-3" aria-hidden />
+            <Input
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder="搜姓名、工号、花名，或拼音首字母"
+              aria-label="搜索技师"
+              className="pl-10"
+              maxLength={20}
+              inputMode="search"
+              data-testid="perf-search"
+            />
+          </div>
+          <Button
+            variant="secondary"
+            icon={<RefreshCw className={cn('size-4', q.isFetching && 'animate-spin')} />}
+            disabled={bad || q.isFetching}
+            onClick={() => void q.refetch()}
+            data-testid="perf-refresh"
+          >
+            刷新
+          </Button>
+          <Button
+            variant="secondary"
+            icon={<Download className="size-4" />}
+            disabled={bad || !p}
+            onClick={() => downloadUrl(`/api/technician-admin/performance.csv?${exportQuery}`)}
+            data-testid="perf-export"
+          >
+            {chosen.length ? `导出 CSV（${chosen.length} 位）` : '导出 CSV'}
+          </Button>
+          <Button
+            variant="primary"
+            icon={<Download className="size-4" />}
+            disabled={bad || !p}
+            onClick={() => downloadUrl(`/api/technician-admin/performance.xlsx?${exportQuery}`)}
+            data-testid="perf-export-xlsx"
+          >
+            {chosen.length ? `导出 Excel（${chosen.length} 位）` : '导出 Excel（带工号）'}
+          </Button>
+        </div>
+        <p className="mt-2 text-[12.5px] text-ink-3">
+          {from === to ? from : `${from} 至 ${to}`} ·{' '}
+          {includeUnsettled
+            ? '含已下钟待结账（按当前提成规则与实际分钟实时估算），结账后自动转入已结账；导出表已结账列为正式对账口径、末尾附待结账预计列 · 每 15 秒自动同步'
+            : '仅已结账（结账时刻的提成规则，反结账冲回；扩钟待确认按建议金额算进合计）· 每 15 秒自动同步'}
+          {bad && <span className="ml-2 font-semibold text-clay">起止日期不对（开始不能晚于结束，结束不能晚于今天）</span>}
+        </p>
+        {bad ? null : q.isPending ? (
+          <Skeleton className="mt-3 h-64" />
+        ) : !p ? (
+          <LoadFailed title="提成绩效没取回来" onRetry={() => void q.refetch()} retrying={q.isFetching} testId="perf-failed" />
+        ) : rows.length === 0 ? (
+          <EmptyState art="search" title={p.rows.length ? '没有符合条件的技师' : '还没有技师'} description={p.rows.length ? '换个搜索词试试。' : '在「技师名册」里新建技师。'} />
+        ) : (
+          <>
+            <div className="mt-3 flex flex-wrap items-baseline gap-x-6 gap-y-1 text-[13px] text-ink-2" data-testid="perf-summary">
+              <span>
+                提成合计 <b className="num text-[18px] text-ink">{formatYuan(shownTotal.commission)}</b>
+              </span>
+              {hasUnsettled && includeUnsettled && (
+                <span className="text-lake" data-testid="perf-unsettled-summary">
+                  已结账 {formatYuan(total.commission)} · 已下钟待结账（预计）{formatYuan(total.unsettled.commission)}（{total.unsettled.clocks} 钟）
+                </span>
+              )}
+              {hasUnsettled && !includeUnsettled && (
+                <span className="text-ink-3" data-testid="perf-unsettled-summary">
+                  另有已下钟待结账 {total.unsettled.clocks} 钟（预计 {formatYuan(total.unsettled.commission)}）未计入
+                </span>
+              )}
+              <span>
+                上钟 <b className="num text-[16px] text-ink">{shownTotal.clocks}</b> 钟
+              </span>
+              <span>
+                扩钟 <b className="num text-[16px] text-ink">{shownTotal.call}</b> 钟
+              </span>
+              {shownTotal.pending !== 0 && <span className="text-ember">其中扩钟待确认 {formatYuan(shownTotal.pending)}</span>}
+            </div>
+            <DataTable
+              className="mt-3"
+              tableClassName={includeUnsettled ? 'min-w-[960px]' : 'min-w-[860px]'}
+              columns={columns(p.boards, rows, picked, toggle, includeUnsettled)}
+              rows={linesOf(groups)}
+              rowKey={(l) => (l.t === 'row' ? `r${l.r.technicianId}` : `${l.t}-${l.kind}`)}
+              rowTestId={(l) => (l.t === 'row' ? `perf-row-${l.r.techNo}` : l.t === 'sub' ? `perf-subtotal-${l.kind}` : `perf-kind-${l.kind}`)}
+              rowClassName={(l) => (l.t === 'head' ? 'bg-paper-2/30' : l.t === 'sub' ? 'bg-paper-2/40 font-semibold' : undefined)}
+              testId="perf-table"
+            />
+          </>
+        )}
+      </Card>
+      <DurationAdjustPanel from={from} to={to} enabled={!bad} onAdjusted={() => void q.refetch()} />
+    </div>
   );
 }
 

@@ -44,6 +44,10 @@ export const emptyUnsettled = (): TechPerformanceUnsettled => ({
 export interface TechPerformanceRow {
   technicianId: number;
   techNo: string;
+  /** 绑定的 OA 员工账号编号（未绑定为空，供发薪对账与 .xlsx 导出） */
+  staffId: number | null;
+  /** 绑定的 OA 员工工号 emp_no（未绑定或未填工号为空，供发薪对账与 .xlsx 导出） */
+  empNo: string | null;
   name: string;
   nickname: string;
   /** 岗位：名册里的技师类型（足浴、按摩、SPA……）；没设为空字符串 */

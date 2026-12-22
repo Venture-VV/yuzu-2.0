@@ -505,8 +505,10 @@ export function CashierDeskBill({
               <PayConflictNotice pay={pay} scope={payFor} current={payFor.current} errorCode={op.state.phase === 'error' ? op.state.code : null} canPass={payFor.canPass} />
               <PendingPanel op={op} onResolved={finish} />
               {waitingNos.length > 0 && (
-                <Notice tone="warning" title={`还有 ${waitingNos.length} 张钟单没上钟：按已做完收费、记技师钟数`}>
-                  {unstartedOk === waitingNos.join(',') ? '已确认按做完收。' : '客人确实做完了：在明细上面的提醒里勾上，或收齐以后在核对清单里回车确认；客人没做的先退项（选中那一行按 Del）。'}
+                <Notice tone="warning" title={`还有 ${waitingNos.length} 张钟单未起钟：按分钟计提时直接结账技师提成将为 ¥0.00`}>
+                  {unstartedOk === waitingNos.join(',')
+                    ? '已确认按未起钟结账（若客人确已服务，事后须由保健部在后台「技师管理 → 提成绩效 → 漏起钟补录时长」审批补录）。'
+                    : '客人确已服务请先让技师起钟，或确认按未起钟结账（按分钟计提将按 0 分钟计 ¥0.00，事后须由保健部在后台审批补录时长）；客人没做的先退项（选中那一行按 Del）。'}
                 </Notice>
               )}
               {(showRows || (pay.rows.length > 0 && !pay.ok)) && (

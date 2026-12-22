@@ -119,6 +119,8 @@ export interface CommissionLine {
   endedAt: string | null;
   /** 包房终端暂停计时（迁移 990）：钟单暂停过的秒数（已结束的几次；下钟、结账时正在暂停的那一次已经并进来）。不按分钟的不用 */
   pausedSeconds?: number | null;
+  /** 后台审批补录时长（迁移 1074，方案 B）：仅当原始实际分钟为 0 时按最新补录分钟计提 */
+  adjustedMinutes?: number | null;
 }
 
 /** 时段内结账（计正数）与反结账（计负数）的技师明细，结账那一刻账单上的（与部门构成同一口径） */
@@ -132,12 +134,17 @@ export async function settledTechnicianLines(db: Db, from: string, to: string): 
     SELECT k.sign, k.id AS checkout_id, k.checkout_no, k.created_at AS checkout_at, k.business_date::text AS business_date,
            h.code AS tag_code, l.technician_id, l.item_id, l.name, l.tier, l.quantity, l.amount, l.call_type,
            l.clock_extension AS extension, l.tech_star AS star, k.store_id::int AS store_id,
-           l.id AS line_id, l.session_id, i.category, i.duration_minutes AS duration, l.planned_minutes, s.started_at, s.ended_at, s.paused_seconds
+           l.id AS line_id, l.session_id, i.category, i.duration_minutes AS duration, l.planned_minutes, s.started_at, s.ended_at, s.paused_seconds,
+           da.adjusted_minutes
     FROM k JOIN checkout_bills cb ON cb.checkout_id = k.id
     JOIN bill_lines l ON l.bill_id = cb.bill_id AND l.posted_at <= k.created_at AND (l.voided_at IS NULL OR l.voided_at > k.created_at)
     JOIN visits v ON v.id = cb.visit_id JOIN hand_tags h ON h.id = v.tag_id
     LEFT JOIN service_items i ON i.id = l.item_id
     LEFT JOIN technician_sessions s ON s.id = l.session_id
+    LEFT JOIN LATERAL (
+      SELECT a.adjusted_minutes FROM technician_session_duration_adjustments a
+      WHERE a.session_id = l.session_id ORDER BY a.id DESC LIMIT 1
+    ) da ON true
     WHERE l.technician_id IS NOT NULL
     ORDER BY k.created_at, k.id, l.id`;
 }
@@ -162,7 +169,8 @@ export function lineMinutes(lines: readonly CommissionLine[]): (number | null)[]
   });
   for (const idx of groups.values()) {
     const first = lines[idx[0]!]!;
-    const actual = sessionMinutes(first.startedAt, first.endedAt, first.checkoutAt, first.pausedSeconds ?? 0);
+    const rawActual = sessionMinutes(first.startedAt, first.endedAt, first.checkoutAt, first.pausedSeconds ?? 0);
+    const actual = rawActual === 0 && first.adjustedMinutes != null ? Number(first.adjustedMinutes) : rawActual;
     const split = splitMinutes(
       actual,
       idx.map((i) => plannedOf(lines[i]!) ?? 0),
@@ -234,6 +242,8 @@ export async function withCommission(db: Db, lines: CommissionLine[]) {
     let base = c.base;
     let bonus = c.bonus;
     let formula = c.formula;
+    const usedAdjusted = perMinute && l.sessionId !== null && l.adjustedMinutes != null && sessionMinutes(l.startedAt, l.endedAt, l.checkoutAt, l.pausedSeconds ?? 0) === 0;
+    if (usedAdjusted) formula = `${formula}（补录时长 ${Number(l.adjustedMinutes)} 分钟）`;
     let call: CallCommission | null = null;
     if (perMinute && l.callType === 'call') {
       const suggested = c.base + c.bonus;

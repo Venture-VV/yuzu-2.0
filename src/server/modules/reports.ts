@@ -27,6 +27,7 @@ import { readSnapshot, type Db } from '../db';
 import { guard } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
 import { toCsv, CSV_TYPE, attachment, csvReply } from '../lib/csv';
+import { buildWorkbook, type WbSheet } from '../lib/xlsx';
 import type { Deps } from '../lib/context';
 import { badRequest } from '../lib/errors';
 import { dateSchema, parse } from '../lib/validate';
@@ -673,6 +674,100 @@ export function registerDashboardReportRoutes(app: FastifyInstance, deps: Deps) 
         ];
       }),
     ]);
+  });
+
+  // 标准 Excel 提成明细导出（店主 2026-12-22 技师 0→1 断点 4）：带 OA 工号 emp_no 与员工编号 staff_id，纯明细行方便直接对接发薪
+  app.get('/api/reports/technicians/commission.xlsx', { preHandler: guard('report.commission') }, async (req, reply) => {
+    const { today } = await clockAndToday();
+    const { from, to } = period(req.query, today);
+    const { lines, techs, staffByTech } = await withReportScope(deps.sql, req, () =>
+      readSnapshot(deps.sql, async (tx) => {
+        const settled = await withCommission(tx, await settledTechnicianLines(tx, from, to));
+        const allTechs = await loadTechnicians(tx);
+        const ids = [...new Set(settled.map((l) => Number(l.technicianId)))];
+        const links = ids.length
+          ? await tx<{ id: number; staffId: number | null; empNo: string | null }[]>`
+              SELECT t.id::int AS id, t.staff_id::int AS staff_id, p.emp_no
+              FROM technicians t LEFT JOIN staff_profiles p ON p.staff_id = t.staff_id
+              WHERE t.id IN ${tx(ids)}`
+          : [];
+        return {
+          lines: settled,
+          techs: allTechs,
+          staffByTech: new Map(links.map((x) => [x.id, { staffId: x.staffId, empNo: x.empNo }])),
+        };
+      }),
+    );
+    await writeAudit(deps.sql, {
+      staffId: req.actor.id,
+      action: 'export',
+      targetType: 'technician_commission_xlsx',
+      targetId: `${from}~${to}`,
+      detail: { from, to, rows: lines.length, format: 'xlsx' },
+      ip: req.ip,
+    });
+    const headers = [
+      'OA工号',
+      '员工编号',
+      '营业日',
+      '结账单号',
+      '计入',
+      '手牌',
+      '技师工号',
+      '技师',
+      '项目',
+      '钟数',
+      '上钟方式',
+      '金额（元）',
+      '基本提成（元）',
+      '点钟奖励（元）',
+      '提成合计（元）',
+      '提成规则',
+      '实际分钟',
+      '补录时长',
+      '计算式',
+      '扩钟确认',
+    ];
+    const yuanNum = (c: number) => Number((c / 100).toFixed(2));
+    const sheet: WbSheet = {
+      name: '技师提成明细',
+      active: true,
+      freezeRows: 1,
+      widths: headers.map((h) => Math.max(11, h.length * 2 + 2)),
+      rows: [
+        { height: 24, cells: headers.map((h, i) => ({ v: h, style: i < 2 ? ('required' as const) : ('optional' as const) })) },
+        ...lines.map((l) => {
+          const t = techs.get(l.technicianId)!;
+          const link = staffByTech.get(Number(l.technicianId));
+          return {
+            cells: [
+              link?.empNo ?? '',
+              link?.staffId ?? '',
+              l.businessDate,
+              l.checkoutNo,
+              l.sign > 0 ? '结账' : '反结账冲回',
+              l.tagCode,
+              t.techNo,
+              t.name,
+              l.name,
+              l.sign * l.quantity,
+              clockKindLabel(l.callType, l.extension),
+              yuanNum(l.sign * l.amount),
+              yuanNum(l.base),
+              yuanNum(l.bonus),
+              yuanNum(l.base + l.bonus),
+              l.versionId ? `第 ${l.versionId} 版` : '默认',
+              l.minutes === null ? '' : l.sign * l.minutes,
+              l.adjustedMinutes ?? '',
+              l.formula,
+              l.call ? (l.call.status === 'confirmed' ? `已确认（${l.call.reviewedBy ?? ''}）` : '待确认') : '',
+            ],
+          };
+        }),
+      ],
+    };
+    attachment(reply, `技师提成明细_${from}_${to}.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    return reply.send(buildWorkbook([sheet]));
   });
 
   app.get('/api/reports/duty', { preHandler: guard('ledger.readToday') }, async (req) => {
