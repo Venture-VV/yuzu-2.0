@@ -1,7 +1,7 @@
 // 「版式」里新增的图片、文字钉在哪、画布上有哪些、文案默认放在哪（店主 2026-12-19《工作台优化需求》第 4、5 条，
 // docs/EMENU_STUDIO_1219.md 第 5 节）。只有算的（不画东西），好单独测；画布的操作层、左边的一栏在 tplNodes.tsx。
 
-import { isEmenuLayout, isGridLayout } from '@shared/emenu';
+import { isEmenuLayout, isGridLayout, parseVariantLayout } from '@shared/emenu';
 import { EMENU_HEADER_LAYOUT, isInPageNode, layoutName, layoutPinOf, pagePinOf, scopeVariant, showsOnPage, type EmenuScope, type NodePin, type PinnableNode, type StudioDoc } from '@shared/studio';
 import { round1, screenOf, type Box } from './model';
 
@@ -47,8 +47,10 @@ export function copySpot(slots: readonly { dish?: number; box: Box }[], taken: r
   return { x: area.x, y: round1(bottom - size.h) };
 }
 
-/** 钉着的那一种版式叫什么（新增的、自定义的按起的名字；已经删掉的给空） */
+/** 钉着的那一种版式叫什么（衍生版式、自定义网格按起的名字；已经删掉的给空） */
 export function pinName(doc: Pick<StudioDoc, 'layouts' | 'grids'>, pin: string): string | null {
+  const parsed = parseVariantLayout(pin);
+  if (parsed) return doc.layouts?.[parsed.id]?.base === parsed.base ? doc.layouts[parsed.id]!.name : null;
   const own = doc.layouts?.[pin]?.name;
   if (own) return own;
   if (isGridLayout(pin)) return doc.grids?.[pin]?.name ?? null;

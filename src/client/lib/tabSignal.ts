@@ -5,8 +5,8 @@
 
 const CHANNEL = 'yuzu.tab-signal';
 
-/** 变了的是哪一类：dishes = 菜品管理的菜（上下架、改名、改价、导入、删除） */
-export type TabTopic = 'dishes';
+/** 变了的是哪一类：dishes = 菜品管理的菜（上下架、改名、改价、导入、删除）；studio = 工作台平板电子菜单版面草稿保存、发布或回滚 */
+export type TabTopic = 'dishes' | 'studio';
 
 const channel = (): BroadcastChannel | null => {
   try {

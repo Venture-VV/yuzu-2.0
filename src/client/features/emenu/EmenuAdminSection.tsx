@@ -18,11 +18,13 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, ExternalLink, Eye, ImagePlus, Info, ListPlus, Pencil, Plus, Trash2, X } from 'lucide-react';
 import {
   DEFAULT_EMENU_RULES,
+  EMENU_LAYOUT_INFO,
   emenuLayoutInfo,
   EMENU_LAYOUTS,
   gridSpecLabel,
-  isGridLayout,
+  isCustomEmenuLayout,
   parseGridLayout,
+  parseVariantLayout,
   type EmenuGridChoice,
   EMENU_MAX_FOOTER,
   EMENU_MAX_IDLE_MINUTES,
@@ -67,10 +69,17 @@ import { onTabSignal } from '../../lib/tabSignal';
 import './emenu.css';
 import { SubPane, useGoSubTab } from '../../components/SubNav';
 
-/** 排页下拉里自定义版式后面的括号：几道、几张、怎么排；还没发布的写上 */
+/** 排页下拉里工作台自建版式后面的括号：网格自定义写几道/几张/排法，基于 11 种衍生版式写几道与原版式；还没发布的写上 */
 const gridChoiceLabel = (g: EmenuGridChoice): string => {
+  const tail = g.published ? '' : '，还没发布';
   const spec = parseGridLayout(g.key);
-  return `${spec ? gridSpecLabel(spec) : '认不出'}${g.published ? '' : '，还没发布'}`;
+  if (spec) return `${gridSpecLabel(spec)}${tail}`;
+  const v = parseVariantLayout(g.key);
+  if (v) {
+    const info = EMENU_LAYOUT_INFO[v.base];
+    return `${info.slots} 道 · 基于${info.label}${tail}`;
+  }
+  return `认不出${tail}`;
 };
 
 const adminKey = ['admin', 'emenu'] as const;
@@ -385,7 +394,18 @@ function PagesTab({ data: all, apply, menuId: picked, onMenu, onOpenMenus }: { d
       await qc.refetchQueries({ queryKey: adminKey, type: 'active' }, { cancelRefetch: false });
     },
     [qc],
-    { delayMs: POOL_REFRESH_MS, intervalMs: POOL_REFRESH_MS, subscribe: (wake) => onTabSignal('dishes', wake) },
+    {
+      delayMs: POOL_REFRESH_MS,
+      intervalMs: POOL_REFRESH_MS,
+      subscribe: (wake) => {
+        const offDishes = onTabSignal('dishes', wake);
+        const offStudio = onTabSignal('studio', wake);
+        return () => {
+          offDishes();
+          offStudio();
+        };
+      },
+    },
   );
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [draft, setDraft] = useState<PagesDraft | null>(null);
@@ -724,10 +744,10 @@ function PageCard({
 }) {
   const info = emenuLayoutInfo(page.layout);
   const slots = Array.from({ length: info.slots }, (_, i) => page.dishIds[i] ?? null);
-  // 工作台里新建的自定义版式（2026-12-16，WP7）：草稿与发布的版面里的；这一页用着、工作台里已经删了的也列上，不然下拉里选不中
+  // 工作台里新建/复制的自定义版式（WP7 + 2026-12-22 统一入口）：草稿与发布的版面里的；这一页用着、工作台里已经删了的也列上，不然下拉里选不中
   const grids = useMemo(() => {
     const list = data.grids ?? [];
-    return isGridLayout(page.layout) && !list.some((g) => g.key === page.layout) ? [...list, { key: page.layout, name: '已删掉的自定义版式', published: false }] : list;
+    return isCustomEmenuLayout(page.layout) && !list.some((g) => g.key === page.layout) ? [...list, { key: page.layout, name: '已删掉的自定义版式', published: false }] : list;
   }, [data.grids, page.layout]);
   // 换了这个位置的菜：原来那道菜的图片的裁切不要了（店主 2026-12-11，withDishAt）
   const setSlot = (i: number, dishId: number | null) => {

@@ -826,6 +826,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '1076_bill_line_login.sql',
   '1077_room_over_capacity_grant.sql',
   '1078_room_over_capacity_grant_validate.sql',
+  '1079_emenu_variant_layout.sql',
+  '1080_emenu_variant_layout_validate.sql',
 ];
 
 /** 从 first（含）起到最后一个迁移：升级用例从某个版本的库升级时应该应用的迁移 */

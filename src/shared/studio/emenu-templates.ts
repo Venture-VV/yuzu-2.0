@@ -5,7 +5,7 @@
 // 设计师在工作台里挪、拉某一块，版面里只存改过的那几项（templates[版式][块][原样 / 放大]）；没改的照这里的数，
 // 所以没改过的版面与以前逐屏一致。文字块的高跟着内容走，这里的 h 只是编辑器里画框用。
 
-import { parseGridLayout, type EmenuGridSpec, type EmenuLayout, type EmenuStdLayout } from '../emenu';
+import { parseGridLayout, parseVariantLayout, type EmenuGridSpec, type EmenuLayout, type EmenuStdLayout } from '../emenu';
 import type { StudioDishState, StudioDishStateStyle, StudioDoc, StudioPartOverride, StudioSlotOverride } from './format';
 
 export type EmenuSlotKind = 'photo' | 'text' | 'title' | 'coverTitle' | 'intro' | 'row' | 'logo' | 'cats' | 'icon' | 'tag';
@@ -384,8 +384,13 @@ export function gridTemplate(layout: string): EmenuTemplateDef | undefined {
   return { layout: layout as EmenuLayout, slots };
 }
 
-/** 一种版式（11 种、顶栏或自定义版式）的卡片模板；认不出的给 undefined */
-export const emenuTemplate = (layout: string): EmenuTemplateDef | undefined => (Object.hasOwn(EMENU_ALL_TEMPLATES, layout) ? EMENU_ALL_TEMPLATES[layout] : gridTemplate(layout));
+/** 一种版式（11 种、顶栏、自定义网格或基于 11 种的衍生版式）的卡片模板；认不出的给 undefined */
+export const emenuTemplate = (layout: string): EmenuTemplateDef | undefined => {
+  if (Object.hasOwn(EMENU_ALL_TEMPLATES, layout)) return EMENU_ALL_TEMPLATES[layout];
+  const v = parseVariantLayout(layout);
+  if (v) return { layout: layout as EmenuLayout, slots: EMENU_TEMPLATES[v.base].slots };
+  return gridTemplate(layout);
+};
 
 /** 顶栏里只能等比缩放的块（字标、图标、手牌）：宽高比 */
 export const headerSlotRatio = (def: EmenuSlotDef): number | null => (def.kind === 'logo' || def.kind === 'icon' || def.kind === 'tag' ? def.w / def.h : null);

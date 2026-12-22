@@ -7,7 +7,7 @@
 
 import { useState } from 'react';
 import { Lock, Plus, RotateCcw } from 'lucide-react';
-import { emenuLayoutInfo, EMENU_LAYOUTS, gridSpecLabel, type EmenuLayout, type EmenuMenu } from '@shared/emenu';
+import { emenuLayoutInfo, EMENU_LAYOUTS, gridSpecLabel, isStdLayout, parseVariantLayout, variantLayoutKey, type EmenuLayout, type EmenuMenu } from '@shared/emenu';
 import {
   DISH_STATE_DEFAULT,
   DISH_STATE_LABELS,
@@ -59,7 +59,7 @@ const roundSize = (z: { w: number; h: number }) => ({ w: round1(z.w), h: round1(
 type TplLayout = EmenuLayout | typeof EMENU_HEADER_LAYOUT;
 const HEAD_LABEL = '顶栏';
 const HEAD_HINT = '平板每一屏最上面那一条：字标、分类、中英切换、搜索、订单、手牌。能挪、改大小，也能删（藏起来，可以恢复）；客人要用的删了，发布前检查会提醒。';
-const layoutLabel = (l: TplLayout, doc?: Pick<StudioDoc, 'grids'>) => (l === EMENU_HEADER_LAYOUT ? HEAD_LABEL : layoutName(doc, l));
+const layoutLabel = (l: TplLayout, doc?: Pick<StudioDoc, 'grids' | 'layouts'>) => (l === EMENU_HEADER_LAYOUT ? HEAD_LABEL : layoutName(doc, l));
 const layoutHint = (l: TplLayout) => (l === EMENU_HEADER_LAYOUT ? HEAD_HINT : emenuLayoutInfo(l).hint);
 
 type Change = (fn: (d: StudioDoc) => StudioDoc, coalesce?: string) => void;
@@ -79,11 +79,16 @@ const KIND_LABELS: Record<EmenuSlotKind, string> = {
 
 /**
  * 这种版式里改过几块：整种版式改过的，加上单独改过的页里改过的（同一块只算一次，8.4.x）。
- * variant（2026-12-15）：新增的那一种里改过的，加上用它的页里单独改过的；不给时不算用新增版式的页
+ * 衍生版式（新编号 var_<基础版式>_u… 或传 variant）同时计入新编号页与旧版 base + variant 的页
  */
 export const changedSlots = (doc: StudioDoc, layout: string, variant: string | null = null) => {
-  const keys = new Set(Object.keys((variant ? doc.layouts?.[variant]?.slots : doc.templates?.[layout]) ?? {}));
-  for (const [k, p] of Object.entries(doc.pages ?? {})) if (p.layout === layout && pageVariant(doc, k, layout) === variant) for (const s of Object.keys(p.slots)) keys.add(s);
+  const parsed = !variant ? parseVariantLayout(layout) : null;
+  const vid = variant ?? (parsed && doc.layouts?.[parsed.id]?.base === parsed.base ? parsed.id : null);
+  const keys = new Set(Object.keys((vid ? doc.layouts?.[vid]?.slots : doc.templates?.[layout]) ?? {}));
+  for (const [k, p] of Object.entries(doc.pages ?? {})) {
+    const match = parsed ? p.layout === layout || (p.layout === parsed.base && pageVariant(doc, k, parsed.base) === parsed.id) : p.layout === layout && pageVariant(doc, k, layout) === variant;
+    if (match) for (const s of Object.keys(p.slots)) keys.add(s);
+  }
   return keys.size;
 };
 
@@ -124,6 +129,8 @@ export function TemplatesPanel({
   const changed = changedSlots(doc, layout, variant);
   const customs = customLayouts(doc);
   const grids = gridLayoutsOf(doc);
+  const parsedVar = layout === EMENU_HEADER_LAYOUT ? null : parseVariantLayout(layout);
+  const activeCustomId = variant ?? (parsedVar && doc.layouts?.[parsedVar.id]?.base === parsedVar.base ? parsedVar.id : null);
   const curLabel = layout === EMENU_HEADER_LAYOUT ? HEAD_LABEL : variantLabel(doc, layout, variant);
   return (
     <div className="space-y-4" data-testid="studio-templates">
@@ -184,7 +191,7 @@ export function TemplatesPanel({
             );
           })}
         </div>
-        {grids.length > 0 && (
+        {(grids.length > 0 || customs.length > 0) && (
           <div className="mt-2 space-y-0.5" data-testid="studio-layout-grids">
             <div className="px-2 text-[12px] text-ink-3">自定义</div>
             {grids.map((g) => {
@@ -214,30 +221,30 @@ export function TemplatesPanel({
                 </button>
               );
             })}
-          </div>
-        )}
-        {customs.length > 0 && (
-          <div className="mt-2 space-y-0.5" data-testid="studio-layout-customs">
-            <div className="px-2 text-[12px] text-ink-3">新增的</div>
             {customs.map(([id, c]) => {
-              const base = c.base as EmenuLayout;
-              const n = changedSlots(doc, base, id);
-              const used = pagesOfVariant(doc, menu, base, id).length;
+              const stdBase = isStdLayout(c.base);
+              const key: EmenuLayout = isStdLayout(c.base) ? variantLayoutKey(c.base, id) : (c.base as EmenuLayout);
+              const v = stdBase ? null : id;
+              const n = changedSlots(doc, key, v);
+              const used = pagesOfVariant(doc, menu, key, v).length;
+              const active = stdBase ? layout === key && !variant : variant === id;
+              const dishes = emenuLayoutInfo(key).slots;
               return (
                 <button
                   key={id}
                   type="button"
-                  className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px]', variant === id ? 'bg-pine-tint text-pine' : 'text-ink-2 hover:bg-paper-2')}
+                  className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px]', active ? 'bg-pine-tint text-pine' : 'text-ink-2 hover:bg-paper-2')}
                   onClick={() => {
-                    onLayout(base, id);
+                    onLayout(key, v);
                     onSlot(null);
                   }}
-                  title={`在「${layoutName(doc, base)}」上改出来的`}
+                  title={`基于「${layoutName(doc, c.base)}」`}
                   data-testid={`studio-layout-custom-${id}`}
                 >
                   <span className="min-w-0 flex-1 truncate">{c.name}</span>
+                  <span className="shrink-0 text-[12px] text-ink-3">{dishes} 道</span>
                   {n > 0 && <span className="shrink-0 rounded bg-yuzu-soft px-1 text-[12px] text-yuzu-deep">改过 {n} 块</span>}
-                  <span className={cn('shrink-0 text-[12px]', used ? 'text-ink-3' : 'text-ink-3/50')} title="菜单里用这种版式的页数">
+                  <span className={cn('shrink-0 text-[12px]', used ? 'text-ink-3' : 'text-ink-3/50')} title="菜单里用这种版式的页数（在后台排页时选）">
                     {used} 页
                   </span>
                 </button>
@@ -260,7 +267,7 @@ export function TemplatesPanel({
                 className="flex items-center gap-1 text-[12px] text-ink-3 hover:text-clay"
                 onClick={() => {
                   if (window.confirm(`「${curLabel}」里改过的 ${changed} 块都恢复成设计稿的样子？（可以撤销）`))
-                    onChange((d) => (variant ? resetCustomLayout(d, variant) : resetLayoutTemplate(d, layout)));
+                    onChange((d) => (activeCustomId ? resetCustomLayout(d, activeCustomId) : resetLayoutTemplate(d, layout)));
                 }}
                 data-testid="studio-layout-reset"
               >
@@ -272,7 +279,7 @@ export function TemplatesPanel({
           {layout === EMENU_HEADER_LAYOUT ? '顶栏里的各块' : '这种版式里的各块'}
         </PanelTitle>
         <p className="mb-1.5 text-[12px] text-ink-3">
-          {variant ? `新增的「${curLabel}」：在「${layoutLabel(layout, doc)}」上改出来的另一种，改它不影响「${layoutLabel(layout, doc)}」。` : ''}
+          {activeCustomId ? `自定义「${curLabel}」：基于「${layoutLabel(parsedVar?.base ?? layout, doc)}」调整，改它不影响原版式，在后台「电子菜单」排页时可选。` : ''}
           {layoutHint(layout)}
         </p>
         <div className="space-y-0.5">

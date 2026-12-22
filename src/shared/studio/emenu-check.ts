@@ -5,10 +5,10 @@
 // 2026-12-12 起任何元素都能删（藏起来，《品牌部工作台优化需求》第 2 条）：删掉了客人要用的（菜名、价格、加号，顶栏的分类、搜索、订单、
 // 手牌、中英切换）也在这里提醒一句（黄的，不拦发布；docs/EMENU_STUDIO_1212.md 第 3 节）。
 
-import { EMENU_LAYOUTS, isEmenuLayout, isGridLayout, type EmenuLayout } from '../emenu';
+import { EMENU_LAYOUTS, isEmenuLayout, isGridLayout, isStdLayout, variantLayoutKey, type EmenuLayout } from '../emenu';
 import type { StudioDoc } from './format';
 import { EMENU_HEADER_LAYOUT, EMENU_HEADER_TEMPLATE, emenuTemplate, resolveSlot, slotSpot, type EmenuSlotDef, type EmenuSlotMode, type ResolvedSlot } from './emenu-templates';
-import { effectiveOverride, pageSlots, pageVariant, partDefs, partOf, type EmenuScope } from './emenu-edit';
+import { effectiveOverride, pageSlots, partDefs, partOf, scopeVariant, type EmenuScope } from './emenu-edit';
 import { layoutName } from './emenu-grids';
 
 /** 检查指到的地方：哪种版式（或顶栏）、哪一块、哪个元素、哪一页、哪一档 */
@@ -93,15 +93,15 @@ function pageLabel(page: string, names?: Readonly<Record<string, string>>): stri
 
 function scopeIssues(doc: StudioDoc, layout: EmenuLayout, page: string | undefined, out: LayoutIssue[], names?: Readonly<Record<string, string>>, variant?: string) {
   const scope: EmenuScope = { layout, page, variant };
-  // 新增的版式（2026-12-15）写它自己的名字；用它的页也是
-  const v = page ? pageVariant(doc, page, layout) : variant;
+  // 衍生版式（2026-12-15 / 2026-12-22 统一）写它自己的名字；用它的页也是
+  const v = scopeVariant(doc, scope);
   const label = (v && doc.layouts?.[v]?.name) || layoutName(doc, layout);
   const where = page ? `「${label}」单独改过的一页（${pageLabel(page, names)}）` : `「${label}」`;
   const defs = emenuTemplate(layout)?.slots ?? [];
   const items = defs.map((def) => {
     const o = effectiveOverride(doc, scope, def.key);
     // 单独改过的一页只算这一页里改的（版式里改的在版式那一条里报）
-    const own = page ? pageSlots(doc.pages, page, layout)?.[def.key] : variant ? doc.layouts?.[variant]?.slots[def.key] : doc.templates?.[layout]?.[def.key];
+    const own = page ? pageSlots(doc.pages, page, layout)?.[def.key] : v ? doc.layouts?.[v]?.slots[def.key] : doc.templates?.[layout]?.[def.key];
     return { def, r: resolveSlot(def, o), base: resolveSlot(def, undefined), changed: !!own && Object.keys(own).length > 0, own };
   });
   const shown = items.filter((x) => !x.r.hidden);
@@ -222,7 +222,10 @@ export function emenuLayoutIssues(doc: StudioDoc, pageNames?: Readonly<Record<st
   // 11 种照设计稿的先后，自定义版式（2026-12-16）跟在后面
   const grids = Object.keys(doc.templates ?? {}).filter(isGridLayout);
   for (const layout of [...EMENU_LAYOUTS, ...grids]) if (doc.templates?.[layout]) scopeIssues(doc, layout, undefined, out);
-  for (const [id, l] of Object.entries(doc.layouts ?? {})) if (isEmenuLayout(l.base)) scopeIssues(doc, l.base, undefined, out, undefined, id);
+  for (const [id, l] of Object.entries(doc.layouts ?? {})) {
+    if (isStdLayout(l.base)) scopeIssues(doc, variantLayoutKey(l.base, id), undefined, out);
+    else if (isEmenuLayout(l.base)) scopeIssues(doc, l.base, undefined, out, undefined, id);
+  }
   for (const [page, p] of Object.entries(doc.pages ?? {})) if (isEmenuLayout(p.layout)) scopeIssues(doc, p.layout, page, out, pageNames);
   headerIssues(doc, out);
   return out;

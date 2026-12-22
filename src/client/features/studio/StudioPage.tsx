@@ -29,7 +29,7 @@ import {
   type StudioVersionView,
 } from '@shared/studio';
 import { api, ApiError, errorMessage, UncertainError } from '../../lib/api';
-import { onTabSignal } from '../../lib/tabSignal';
+import { announce, onTabSignal } from '../../lib/tabSignal';
 import { sendErpOp } from '../../lib/erpPending';
 import { useCan, useSession } from '../../lib/session';
 import { cn, formatDateTime, formatFullDateTime, uuid } from '../../lib/utils';
@@ -160,6 +160,7 @@ export function StudioPage() {
         const r = await api.put<{ rev: number }>(`/api/studio/${surface}/draft`, { rev: rev.current, doc: body }, { timeoutMs: 20_000 });
         rev.current = r.rev;
         setStatus(latest.current === body ? 'saved' : 'dirty');
+        if (surface === 'emenu') announce('studio');
         return true;
       } catch (e) {
         if (e instanceof ApiError && e.code === 'STUDIO_REV') setStatus('conflict');
@@ -1148,6 +1149,7 @@ export function StudioPage() {
           onDone={(v) => {
             setDialog(null);
             void qc.invalidateQueries({ queryKey: ['studio'] });
+            if (surface === 'emenu') announce('studio');
             const later = v.effectiveAt && new Date(v.effectiveAt).getTime() > Date.now();
             toast({
               tone: 'success',
@@ -1385,6 +1387,7 @@ function VersionsDialog({
       });
       toast({ tone: 'success', title: neverLive(v) ? `照第 ${v.version} 版发成了第 ${r.version} 版，现在就用` : `已回到第 ${v.version} 版（发成第 ${r.version} 版）` });
       void qc.invalidateQueries({ queryKey: ['studio'] });
+      if (surface === 'emenu') announce('studio');
     } catch (e) {
       toast({ tone: 'error', title: errorMessage(e) });
     } finally {

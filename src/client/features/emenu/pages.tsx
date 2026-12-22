@@ -4,14 +4,14 @@
 // 没改过时数与以前一模一样。
 
 import { createContext, useContext, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
-import { dishBlock, emenuHasZh, isStdLayout, type EmenuBlock, type EmenuDishView, type EmenuPageView, type EmenuSpecView, type EmenuStdLayout } from '@shared/emenu';
+import { dishBlock, emenuHasZh, stdBaseLayout, type EmenuBlock, type EmenuDishView, type EmenuPageView, type EmenuSpecView, type EmenuStdLayout } from '@shared/emenu';
 import { blockLabel, dishAttrs, dishDescription, dishNames, dishTagline, dishUnit, EnName, namePair, useLang, useM } from './i18n';
 import { COVER_RING_PATH, COVER_RING_VIEWBOX } from './coverRing';
 import { PlusDot } from './icons';
 import { designPoint, FadeImg } from './motion';
 import { BIG, box, useBig, ZoomAt } from './stage';
 import { EMENU_PLUS_GAP, emenuTemplate, partOf, slotScale, type EmenuPlusKind, type ResolvedPart } from '@shared/studio';
-import { EmenuPageKey, inkCss, shadeCss, useDishState, useSlotPos, useSlots, type ResolvedSlot } from './templates';
+import { EmenuPageKey, EmenuPageLayout, inkCss, shadeCss, useDishState, useSlotPos, useSlots, type ResolvedSlot } from './templates';
 import { Part, textStyle } from './parts';
 import { imageCrop } from '../../studio-render/StudioNodes';
 import type { EmenuCrops } from '@shared/emenu-crops';
@@ -1055,14 +1055,17 @@ const LAYOUTS: Record<EmenuStdLayout, (p: { page: EmenuPageView; ctx: PageCtx })
 
 /** 一整页（1024×768，顶栏那一条留空给外面画） */
 export function PageCanvas({ page, ctx, style }: { page: EmenuPageView; ctx: PageCtx; style?: CSSProperties }) {
-  const Layout = isStdLayout(page.layout) ? LAYOUTS[page.layout] : GridPage;
+  const std = stdBaseLayout(page.layout);
+  const Layout = std ? LAYOUTS[std] : GridPage;
   return (
     <div style={{ position: 'relative', width: 1024, height: 768, flex: 'none', overflow: 'hidden', ...style }} data-layout={page.layout}>
-      <EmenuPageKey value={ctx.pageKey}>
-        <PageCrops.Provider value={page.crops}>
-          <Layout page={page} ctx={ctx} />
-        </PageCrops.Provider>
-      </EmenuPageKey>
+      <EmenuPageLayout value={page.layout}>
+        <EmenuPageKey value={ctx.pageKey}>
+          <PageCrops.Provider value={page.crops}>
+            <Layout page={page} ctx={ctx} />
+          </PageCrops.Provider>
+        </EmenuPageKey>
+      </EmenuPageLayout>
     </div>
   );
 }

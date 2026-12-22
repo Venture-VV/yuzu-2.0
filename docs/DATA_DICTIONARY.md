@@ -3047,7 +3047,7 @@ S5 餐饮第一步（ROADMAP 第 10 节）：出品档口、菜品的出品档�
 | id | bigint | PK |  | nextval('emenu_pages_id_seq'::regclass) |  |  |
 | category_id | bigint |  |  |  | emenu_categories |  |
 | sort_no | integer |  |  |  |  |  |
-| layout | text |  |  |  |  | 这一页的版式：设计稿的 11 种（cover、list_image……），或工作台里新建的自定义版式 grid_几道_几张_排法_后缀（2026-12-16，几道菜、每道几张图、怎么排写在编号里，名字与改过的样子在工作台版面里） |
+| layout | text |  |  |  |  | 这一页的版式：设计稿的 11 种（cover、list_image……）、工作台新建的自定义版式 grid_几道_几张_排法_后缀，或基于 11 种复制/上传的衍生版式 var_基础版式_u编号（2026-12-22 统一入口，名字与改过的样子在工作台版面里） |
 | title | text |  |  | ''::text |  |  |
 | title_en | text |  |  | ''::text |  |  |
 | crops | jsonb |  |  | '{}'::jsonb |  | 这一页各个图片位置的裁切（店主 2026-12-11，后台「分类与版面」点图片裁切）：{"位置键": {"x": 焦点左右 0–100, "y": 焦点上下 0–100, "zoom": 放大 1–4}}；有的位置平板按它画（比工作台里这个位置的裁切优先），空对象照旧用工作台的 |

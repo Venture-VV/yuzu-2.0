@@ -20,7 +20,10 @@ import {
   gridSpecLabel,
   isEmenuLayout,
   isGridLayout,
+  isStdLayout,
   parseGridLayout,
+  parseVariantLayout,
+  variantLayoutKey,
   type EmenuGridSpec,
   type EmenuLayout,
   type EmenuMenu,
@@ -52,6 +55,7 @@ import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Button, Input, Select } from '../../components/ui';
 import type { TplEditor } from './tplEditor';
+import { pagesOfVariant } from './templateModel';
 
 type Change = (fn: (d: StudioDoc) => StudioDoc, coalesce?: string) => void;
 
@@ -214,24 +218,25 @@ export function AddLayoutDialog({
   const fileRef = useRef<HTMLInputElement>(null);
   const [source, setSource] = useState<Source>({ kind: 'new' });
   const [spec, setSpec] = useState<EmenuGridSpec>({ dishes: 4, photos: 1, arrange: 'row' });
-  const [from, setFrom] = useState<string>(variant ?? layout ?? 'cover');
+  const [from, setFrom] = useState<string>(variant ?? (layout ? (parseVariantLayout(layout)?.id ?? layout) : 'cover'));
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const customs = customLayouts(doc);
   const grids = gridLayoutsOf(doc);
 
-  /** 照哪一种复制：11 种的一种（键是版式）、自定义版式（键是编号）或新增的一种（键是 u 开头的编号） */
+  /** 照哪一种复制：11 种的一种、自定义网格版式或基于 11 种的衍生版式（键可以是 u 编号或 var_…） */
   const copyOf = (key: string): StudioCustomLayout | null => {
-    const custom = doc.layouts?.[key];
+    const varId = parseVariantLayout(key)?.id ?? key;
+    const custom = doc.layouts?.[varId];
     const base = (custom?.base ?? key) as EmenuLayout;
     if (!isEmenuLayout(base)) return null;
-    const f = layoutFileOf(doc, base, custom ? key : null);
+    const f = layoutFileOf(doc, base, custom ? varId : null);
     return f ? { name: f.name, base, slots: f.slots } : null;
   };
   const picked = source.kind === 'new' ? null : source.kind === 'file' ? source.layout : copyOf(from);
-  // 加进来的是一种自定义版式：新建的；照自定义版式复制、上传自定义版式的文件（同样的排法换一个新编号，后台排页里能选）
+  // 加进来的是一种自定义网格版式：新建的；照自定义网格版式复制、上传它的文件（同样的排法换一个新编号，后台排页里能选）
   const gridSpec = source.kind === 'new' ? spec : picked ? parseGridLayout(picked.base) : null;
-  const full = gridSpec ? grids.length >= STUDIO_MAX_LAYOUTS : Object.keys(doc.layouts ?? {}).length >= STUDIO_MAX_LAYOUTS;
+  const full = grids.length + customs.length >= STUDIO_MAX_LAYOUTS;
   const defaultName = uniqueLayoutName(doc, source.kind === 'new' ? gridDefaultName(spec) : !picked ? '' : source.kind === 'file' ? picked.name : `${picked.name} 副本`);
   const finalName = (name || defaultName).trim();
 
@@ -248,7 +253,7 @@ export function AddLayoutDialog({
 
   const add = () => {
     if (source.kind !== 'new' && !picked) return;
-    const why = full ? `最多 ${STUDIO_MAX_LAYOUTS} 种${gridSpec ? '自定义版式' : '新增版式'}，先删掉不用的` : layoutNameIssue(doc, finalName);
+    const why = full ? `最多 ${STUDIO_MAX_LAYOUTS} 种自定义版式，先删掉不用的` : layoutNameIssue(doc, finalName);
     if (why) {
       setError(why);
       return;
@@ -269,9 +274,14 @@ export function AddLayoutDialog({
     const id = newLayoutId(doc);
     const base = picked!.base as EmenuLayout;
     onChange((d) => addCustomLayout(d, id, { ...picked!, name: finalName }));
-    tpl.setLayout(base, id);
+    if (isStdLayout(base)) tpl.setLayout(variantLayoutKey(base, id));
+    else tpl.setLayout(base, id);
     tpl.setPageNo(0);
-    toast({ tone: 'success', title: `加了一种版式「${finalName}」`, body: `在「${emenuLayoutInfo(base).label}」上改出来的。哪一页用它：选那一页，在右边「这一页用的版式」里换。` });
+    toast({
+      tone: 'success',
+      title: `加了一种自定义版式「${finalName}」`,
+      body: `基于「${emenuLayoutInfo(base).label}」创建。画布上照常挪、改；哪一页用它在后台「电子菜单 → 分类与版面」排页时选（发布以后平板上照改过的样子画）。`,
+    });
     onClose();
   };
 
@@ -387,7 +397,7 @@ export function AddLayoutDialog({
               ))}
               {customs.map(([id, l]) => (
                 <option key={id} value={id}>
-                  {l.name}（新增的，{layoutName(doc, l.base)}）
+                  {l.name}（自定义，基于{layoutName(doc, l.base)}）
                 </option>
               ))}
             </Select>
@@ -430,15 +440,17 @@ export function LayoutFileBar({
   const toast = useToast();
   const [renaming, setRenaming] = useState<string | null>(null);
   const [respec, setRespec] = useState<EmenuGridSpec | null>(null);
-  const custom = variant ? doc.layouts?.[variant] : undefined;
-  const grid = !variant && isGridLayout(layout) ? doc.grids?.[layout] : undefined;
-  const own = variant ?? (grid ? layout : null);
+  const parsedVar = !variant ? parseVariantLayout(layout) : null;
+  const customId = variant ?? (parsedVar && doc.layouts?.[parsedVar.id]?.base === parsedVar.base ? parsedVar.id : null);
+  const custom = customId ? doc.layouts?.[customId] : undefined;
+  const grid = !customId && isGridLayout(layout) ? doc.grids?.[layout] : undefined;
+  const own = customId ?? (grid ? layout : null);
   const ownName = custom?.name ?? grid?.name ?? '';
   const nameIssue = renaming !== null && own ? layoutNameIssue(doc, renaming, own) : null;
-  const usedHere = grid ? menuGridKeys(menu).filter((k) => k === layout).length : 0;
+  const usedHere = grid ? menuGridKeys(menu).filter((k) => k === layout).length : customId ? pagesOfVariant(doc, menu, layout, variant).length : 0;
   const doRename = () => {
     if (!own || renaming === null || nameIssue) return;
-    onChange((d) => (variant ? renameCustomLayout(d, variant, renaming) : renameGridLayout(d, layout, renaming)));
+    onChange((d) => (customId ? renameCustomLayout(d, customId, renaming) : renameGridLayout(d, layout, renaming)));
     setRenaming(null);
   };
   const doRespec = () => {
@@ -526,10 +538,12 @@ export function LayoutFileBar({
             size="sm"
             variant="ghost"
             onClick={() => {
-              if (variant) {
-                const n = pagesUsingVariant(doc, variant).length;
-                const pages = n ? `用它的 ${n} 页回到「${layoutName(doc, layout)}」，那几页单独改的一起去掉。` : '';
-                if (window.confirm(`删掉新增的版式「${ownName}」？${pages}（可以撤销）`)) onChange((d) => deleteCustomLayout(d, variant));
+              if (customId) {
+                const legacyN = pagesUsingVariant(doc, customId).length;
+                const baseLabel = emenuLayoutInfo(parsedVar?.base ?? layout).label;
+                const totalUsed = Math.max(usedHere, legacyN);
+                const pages = totalUsed ? `这份菜单里还有 ${totalUsed} 页用它：删掉以后那几页照「${baseLabel}」的默认样子画，可到后台换成别的版式。` : '';
+                if (window.confirm(`删掉自定义版式「${ownName}」？${pages}（可以撤销）`)) onChange((d) => deleteCustomLayout(d, customId));
                 return;
               }
               const pages = usedHere ? `这份菜单里还有 ${usedHere} 页用它：删掉以后那几页照「${emenuLayoutInfo(layout).label}」的默认样子画，到后台换成别的版式。` : '';
