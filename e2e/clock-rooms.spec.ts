@@ -14,12 +14,13 @@ pinBusinessDayAwayFromNow();
 
 const PASSWORD = 'yuzu2026';
 const BASE = process.env.E2E_BASE_URL ?? 'http://localhost:8080';
-const SOLO = 'Q386';
-const TWIN = 'Q387';
+/** 只有这份用例用的房号、工号（Q381–Q389 是 frontline-rooms 的，Q371–Q373 是 room-center-v8237 的） */
+const SOLO = 'Q376';
+const TWIN = 'Q377';
 const ITEM = { name: 'E2E选房间足疗', category: 'E2E 选房间', price: 9900, durationMinutes: 60, technicianRequired: true };
 /** 像人一样敲：太快会被当成刷卡（deskCard.ts） */
 const HAND_DELAY = 90;
-const TECHS = ['R861', 'R862', 'R863'];
+const TECHS = ['R871', 'R872', 'R873'];
 
 type Session = { id: number; visitId: number; status: string; space: { code: string } | null; spaceVersion: number };
 type Clock = { sessions: Session[]; technicians: { id: number; techNo: string; state: string }[] };
@@ -171,6 +172,8 @@ test('选房间：里面有人先问一句，满了要写原因、请经理授�
       for (const l of v.lines.filter((x) => x.status === 'active')) await send(boss, 'post', `/api/frontdesk/lines/${l.id}/void`, { reason: 'E2E 收尾' });
       await send(boss, 'post', `/api/frontdesk/visits/${visitId}/cancel`, { reason: 'E2E 收尾' });
     }
+    // 下牌：不留在轮钟队列里，别的用例排轮钟不会排到这几位
+    for (const id of techIds) await send(boss, 'post', `/api/clockroom/technicians/${id}/state`, { action: 'sign_out' });
     await boss.dispose();
   }
 });
