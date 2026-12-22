@@ -32,7 +32,7 @@ import { hashRequest } from '../lib/idempotency';
 import { eachIsolated } from '../lib/throttle';
 import { setTxTimeouts } from '../lib/tx';
 import { idParam, parse } from '../lib/validate';
-import { currentStoreId } from '../lib/store-context';
+import { assertNoPayConflict, lockPayTarget } from './pay-conflict';
 import { lockPaymentShift, openShiftOf } from './shifts';
 import { loadSettings } from './settings';
 import { newOutTradeNo, payTxView } from './pay-terminal';
@@ -164,6 +164,8 @@ const StartInput = z.object({
   /** 结账推的是为哪几张手牌（来访）或哪几桌（开台）收的（同扫码收款 CX54）；不带时不进请求摘要 */
   visitIds: z.array(z.number().int().positive()).min(1).max(30, '一次最多合并 30 张手牌').optional(),
   tableSessionIds: z.array(z.number().int().positive()).min(1).max(10, '一次最多合并 10 桌').optional(),
+  /** 防并发 BK3：页面上已经记进这次收款的几笔（分几笔收）；别的到账没入账的都拦。只用来核对，不进请求摘要 */
+  attachedTxIds: z.array(z.number().int().positive()).max(20).optional(),
 });
 
 const abandoned = () => conflict('OP_ABANDONED', '这笔推单已经确认作废，没有收款；请重新推');
@@ -200,15 +202,11 @@ export async function startPosPay(deps: Deps, raw: unknown, actor: Actor, ip?: s
         if (prev.requestHash !== requestHash) throw conflict('IDEMPOTENCY_CONFLICT', '这个操作编号已经用在另一笔收款上，请刷新后重新推');
         return { id: Number(prev.id), replayed: true };
       }
-      if (visitIds) {
-        const [n] = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM visits WHERE id IN ${tx(visitIds)} AND store_id = ${currentStoreId()} AND status = 'open'`;
-        if (n!.n !== visitIds.length) throw conflict('VISIT_CLOSED', '要收款的手牌有的已经结过账或不在店，请刷新后重新推');
-      }
-      if (tableSessionIds) {
-        const [n] = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM table_sessions WHERE id IN ${tx(tableSessionIds)} AND store_id = ${currentStoreId()} AND status = 'open'`;
-        if (n!.n !== tableSessionIds.length) throw conflict('TABLE_CLOSED', '要收款的桌台有的已经结过账，请刷新后重新推');
-      }
       const shiftId = await lockPaymentShift(tx, actor.id, seenShift);
+      // CX54：为哪几张手牌（桌）收的要是本店在店的；防并发 BK2：锁住它们再看有没有别处在收，一张手牌（一桌）只能一处收
+      const target = { visitIds: visitIds ?? [], tableSessionIds: tableSessionIds ?? [] };
+      await lockPayTarget(tx, target, '重新推');
+      await assertNoPayConflict(tx, target, { actorId: actor.id, attachedTxIds: input.attachedTxIds });
       const [busy] = await tx<{ id: number }[]>`SELECT id FROM pay_transactions WHERE pos_desk_no = ${input.cashId} AND status = 'paying' LIMIT 1`;
       if (busy) throw posBusy(term.name);
       const [seq] = await tx<{ id: string }[]>`SELECT nextval('pay_transactions_id_seq')::text AS id`;

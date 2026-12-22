@@ -6,6 +6,8 @@
 // 加锁顺序：经办人的班次（结账，共享锁）→ 桌台（开台、转台，id 升序）→ 开台（id 升序）→ 账单 → 明细 → 沽清 → 出品单 → 会员。
 // 8.1.15（块 B1，tables-v8115.ts）：桌台结账也先锁桌台（结账以后待清台），并台、拆台、清台、维修、恢复同一个顺序（桌台 → 开台）。
 
+import { assertNoOpenPay } from './pay-conflict';
+import { assertPaySettled } from './pay-settled';
 import { processRefunds } from './pay-terminal';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -498,6 +500,8 @@ export async function cancelTable(deps: Deps, id: number, raw: unknown, ctx: OpC
         amountCents: bill!.amountCents,
       });
     }
+    // 防并发 BK4：客人正在付、或收了没入账的钱要先了结，同撤销手牌
+    await assertNoOpenPay(tx, { visitIds: [], tableSessionIds: [id] }, '撤台');
     assertCanFix(ctx.actor, s.openedBy, s.openedAt, await loadFrontdeskRules(tx), at, '这次开台');
     await tx`UPDATE bills SET status = 'cancelled', closed_at = ${at} WHERE id = ${s.billId}`;
     await tx`UPDATE table_sessions SET status = 'cancelled', closed_at = ${at}, closed_by = ${ctx.actor.id}, close_reason = ${reason} WHERE id = ${id}`;
@@ -879,6 +883,8 @@ export const TableCheckoutInput = z.object({
   payments: z.array(Payment).max(10, '收款最多 10 笔').default([]),
   /** 收银台改版 CX52：页面看到的多扫金额（收款里扫码到账的比要收的多出来的），与服务端算的一致才结，多出的原路退回。平时不带（不进请求摘要） */
   scanRefund: z.number().int().positive().optional(),
+  /** 防并发 BK5：还有没处理的扫码 / POS 钱、值班经理当场授权放行时带授权编号。不带时不进请求摘要 */
+  payConflictGrantId: z.uuid('授权编号不正确，请重新授权').optional(),
   note: z.string().trim().max(200, '备注最多 200 字').default(''),
   /** 8.1.39：低消不够时收银确认「补足低消」（记一行低消补足）；不带时与升级前的请求完全相同（幂等摘要不变） */
   minSpendTopUp: z.literal(true).optional(),
@@ -916,6 +922,12 @@ export async function checkoutTables(deps: Deps, raw: unknown, ctx: OpContext): 
     for (const s of locked.values()) assertSessionOpen(s);
     // 餐厅第 3 批（ZB23）：自助桌不经收银，吃完清台
     assertNotBuffet([...locked.values()], '结账');
+    // 防并发 BK4：这几桌还有别处在收、或收了没入账的钱，先处理掉再结
+    await assertPaySettled(
+      tx,
+      { visitIds: [], tableSessionIds: ids },
+      { usedTxIds: input.payments.flatMap((p) => ('payTxId' in p && p.payTxId ? [p.payTxId] : [])), grantId: input.payConflictGrantId, actor: ctx.actor, key },
+    );
     assertSessionsStayed(seenTables, locked.values());
     // 并台（8.1.15 块 B1）：附台不能单独结，主台带着附台一起结
     await assertMergeGroupsComplete(tx, [...locked.values()]);

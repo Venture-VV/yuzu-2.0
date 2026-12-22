@@ -45,6 +45,7 @@ import {
   type LineVoidScope,
   type BillUnlockScope,
   type TicketDowngradeScope,
+  type PayConflictScope,
   type PayTxReuseScope,
   type PrepayRefundScope,
   type MemberAttachScope,
@@ -193,6 +194,16 @@ const PayTxReuseScopeInput = z
   })
   .refine((d) => d.visitIds.length > 0 !== d.tableSessionIds.length > 0, '请说明挪去结哪几张手牌或哪几桌');
 
+/** 付款冲突放行（防并发 BK5）：结哪几张手牌或哪几桌、放过哪几笔、原因 */
+const PayConflictScopeInput = z
+  .object({
+    visitIds: z.array(z.number().int().positive()).max(30, '一次最多合并 30 张手牌').default([]),
+    tableSessionIds: z.array(z.number().int().positive()).max(10, '一次最多合并 10 桌').default([]),
+    txIds: z.array(z.number().int().positive()).min(1, '请说明放过哪几笔').max(50, '没处理的太多，请先处理'),
+    reason: z.string('请填写原因').trim().min(2, '请填写原因（至少 2 个字）').max(60, '原因最多 60 个字'),
+  })
+  .refine((d) => d.visitIds.length > 0 !== d.tableSessionIds.length > 0, '请说明结哪几张手牌或哪几桌');
+
 /** 超过 15 分钟撤销计费（房间第 3 批 3d-2，FJ13）：哪间房、哪张计费单、原因（与撤销计费同一个长度上限） */
 const RoomFeeRevokeScopeInput = z.object({
   spaceId: z.number().int().positive('请说明哪间房'),
@@ -222,6 +233,7 @@ const PURPOSE_RULES: Record<GrantPurpose, { approver: Permission; approverText: 
   prepay_refund: { approver: GRANT_APPROVER_PERMISSION.prepay_refund, approverText: '手牌还在店时退预付，请值班经理、店总或店主授权' },
   member_attach: { approver: GRANT_APPROVER_PERMISSION.member_attach, approverText: '按手机号挂会员，请值班经理、店总或店主授权' },
   member_detach: { approver: GRANT_APPROVER_PERMISSION.member_detach, approverText: '撤下会员，请值班经理、店总或店主授权' },
+  pay_conflict: { approver: GRANT_APPROVER_PERMISSION.pay_conflict, approverText: '还有没处理的扫码 / POS 钱时结账，请值班经理、店总或店主授权' },
   room_fee_revoke: { approver: GRANT_APPROVER_PERMISSION.room_fee_revoke, approverText: `开始计费超过 ${FEE_REVOKE_MINUTES} 分钟撤销计费，请值班经理、店总或店主授权` },
 };
 
@@ -299,6 +311,7 @@ export function registerGrantRoutes(app: FastifyInstance, deps: Deps) {
       | BillUnlockScope
       | TicketDowngradeScope
       | PayTxReuseScope
+      | PayConflictScope
       | PrepayRefundScope
       | MemberAttachScope
       | MemberDetachScope
@@ -423,6 +436,10 @@ export function registerGrantRoutes(app: FastifyInstance, deps: Deps) {
       const own = t.visitIds ? overlaps(t.visitIds, visitIds) : t.tableSessionIds ? overlaps(t.tableSessionIds, tableSessionIds) : true;
       if (own) throw conflict('GRANT_NOT_NEEDED', '这笔扫码就是为这次结账收的，不用授权');
       scope = { txId: v.txId, visitIds, tableSessionIds, reason: v.reason };
+    } else if (input.purpose === 'pay_conflict') {
+      if (!can(req.actor, 'frontdesk.checkout')) throw forbidden();
+      const v = parse(PayConflictScopeInput, rawScope);
+      scope = { visitIds: sortedVisitIds(v.visitIds), tableSessionIds: sortedVisitIds(v.tableSessionIds), txIds: sortedVisitIds(v.txIds), reason: v.reason };
     } else if (input.purpose === 'ticket_line_discount') {
       // 门票打折 / 赠送 / 改价（8.3.32 I16）：店主 2026-12-04 CQ7 下限不按岗位设，8.3.45 起有结账权限的写原因就打，不再签发这项授权
       if (!can(req.actor, 'frontdesk.checkout')) throw forbidden();
@@ -763,6 +780,21 @@ export async function consumePayTxReuseGrant(
   };
   if (s.txId !== opts.txId || !same(s.visitIds, opts.visitIds) || !same(s.tableSessionIds, opts.tableSessionIds)) {
     throw unprocessable('GRANT_SCOPE', '授权挪用的扫码收款或要结的手牌与这一次不一致，请按当前内容重新授权');
+  }
+  await tx`UPDATE auth_grants SET used_at = now(), used_ref = ${opts.usedRef} WHERE id = ${opts.grantId}`;
+  return { approverId: g.approvedBy, approverName: g.approverName, reason: s.reason };
+}
+
+/** 在结账的事务里核销一次「付款冲突放行」授权（防并发 BK5；来访 / 开台锁之后加锁）：手牌（桌）要一样，此刻没处理的每一笔都要在授权里 */
+export async function consumePayConflictGrant(
+  tx: Tx,
+  opts: { grantId: string; actor: Actor; txIds: readonly number[]; visitIds: readonly number[]; tableSessionIds: readonly number[]; usedRef: string },
+): Promise<{ approverId: number; approverName: string; reason: string }> {
+  const g = await lockGrant(tx, opts.grantId, 'pay_conflict', opts.actor);
+  const s = g.scope as PayConflictScope;
+  const same = (a: readonly number[], b: readonly number[]) => sortedVisitIds(a).join() === sortedVisitIds(b).join();
+  if (!same(s.visitIds, opts.visitIds) || !same(s.tableSessionIds, opts.tableSessionIds) || opts.txIds.some((id) => !s.txIds.includes(id))) {
+    throw unprocessable('GRANT_SCOPE', '授权以后又有新的收款，或要结的手牌、桌台变了：请按现在的重新授权');
   }
   await tx`UPDATE auth_grants SET used_at = now(), used_ref = ${opts.usedRef} WHERE id = ${opts.grantId}`;
   return { approverId: g.approvedBy, approverName: g.approverName, reason: s.reason };

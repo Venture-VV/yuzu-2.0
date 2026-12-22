@@ -91,12 +91,18 @@ export function loadPending(): PendingScan | null {
 /** 收银台改版 CX54：结账扫码是为哪几张手牌（来访）或哪几桌（开台）收的；没入账的钱只回这几张，挪去别的要值班经理授权 */
 export interface PayScope {
   visitIds?: readonly number[];
+  /** 防并发 BK4：这次一起收的买单不离场的几张（CX12）——钱也是为它们收的，别处不能同时收；挪用授权照旧只绑结的那几张 */
+  alsoVisitIds?: readonly number[];
   tableSessionIds?: readonly number[];
+  /** 防并发 BK3：已经记进这次收款的几笔；服务端见到别的到账没入账就拦，不让客人付两次 */
+  attachedTxIds?: readonly number[];
 }
-const scopeBody = (s?: PayScope) => (s?.visitIds?.length ? { visitIds: [...s.visitIds] } : s?.tableSessionIds?.length ? { tableSessionIds: [...s.tableSessionIds] } : {});
+/** 这次收的钱是为哪几张手牌的：结的，加上一起收的买单不离场的 */
+export const scopeVisits = (s?: PayScope): number[] => [...(s?.visitIds ?? []), ...(s?.alsoVisitIds ?? [])];
+const scopeBody = (s?: PayScope) => (scopeVisits(s).length ? { visitIds: scopeVisits(s) } : s?.tableSessionIds?.length ? { tableSessionIds: [...s.tableSessionIds] } : {});
 /** 这笔扫码是不是为这次结账收的（没记范围的旧交易不限） */
 export const ownScan = (t: PayTxView, s?: PayScope) =>
-  !t.scope || (t.scope.visitIds.length > 0 ? t.scope.visitIds.some((x) => s?.visitIds?.includes(x)) : t.scope.tableSessionIds.some((x) => s?.tableSessionIds?.includes(x)));
+  !t.scope || (t.scope.visitIds.length > 0 ? t.scope.visitIds.some((x) => scopeVisits(s).includes(x)) : t.scope.tableSessionIds.some((x) => s?.tableSessionIds?.includes(x)));
 const scopeText = (t: PayTxView) => (t.scope ? (t.scope.tagCodes.length ? `手牌 ${t.scope.tagCodes.join('、')}` : `桌台 ${t.scope.tableNames.join('、')}`) : '');
 
 /** 结账、充值那一笔旁边的按钮：配置了扫码收款、门店开着才显示 */
@@ -225,7 +231,14 @@ export function ScanPayDialog({
     try {
       const r = await api.post<PayTxView>(
         '/api/pay/terminal',
-        { clientKey: pending.key, provider, purpose, amountCents, authCode: authCode.trim(), ...(purpose === 'checkout' ? scopeBody(scope) : {}) },
+        {
+          clientKey: pending.key,
+          provider,
+          purpose,
+          amountCents,
+          authCode: authCode.trim(),
+          ...(purpose === 'checkout' ? { ...scopeBody(scope), ...(scope?.attachedTxIds ? { attachedTxIds: [...scope.attachedTxIds] } : {}) } : {}),
+        },
         { timeoutMs: 30_000 },
       );
       setTx(r);
@@ -239,6 +252,7 @@ export function ScanPayDialog({
       if (e instanceof UncertainError) setUncertain(pending);
       else {
         savePending(null);
+        void qc.invalidateQueries({ queryKey: payKeys.open });
         setError(errorMessage(e));
       }
     } finally {
