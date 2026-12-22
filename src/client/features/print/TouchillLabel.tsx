@@ -1,4 +1,4 @@
-import { touchillMark, type PrintBitmap, type touchillCup } from '@shared/touchill-print';
+import { touchillMarkVector, type PrintBitmap, type touchillCup } from '@shared/touchill-print';
 
 function Bitmap({ image }: { image: PrintBitmap }) {
   let path = '';
@@ -12,8 +12,10 @@ function Bitmap({ image }: { image: PrintBitmap }) {
 
 export function TouchillLogo() {
   return (
-    <svg viewBox={`0 0 ${touchillMark.width} ${touchillMark.height}`} style={{ width: '9mm', margin: '0 auto 1.5mm' }} aria-label="汤崎 TOUCHILL">
-      <Bitmap image={touchillMark} />
+    <svg viewBox={touchillMarkVector.box.join(' ')} style={{ width: '9mm', margin: '0 auto 1.5mm' }} aria-label="汤崎 TANGQI">
+      {touchillMarkVector.paths.map((d, i) => (
+        <path key={i} fill="black" d={d} />
+      ))}
     </svg>
   );
 }
