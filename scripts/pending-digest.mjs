@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 待确认收口（进化线 E12，docs/EVOLUTION.md 第 18 节）：把 docs/PENDING_DECISIONS.md 与开着的 Issue 里等店主定的默认做法
-// 汇成一张表，按影响开业的程度排（阻断 / 配置核对 / 影响 / 不影响），写进飞书多维表格「柚子问题登记（进化线）」的「待确认」表。
+// 汇成一张表，按影响开业的程度排（阻断 / 影响 / 不影响），写进飞书多维表格「柚子问题登记（进化线）」的「待确认」表。
 //
 // 用法：
 //   node scripts/pending-digest.mjs                        读文档与开着的 Issue，打印汇总（不写飞书）
@@ -17,8 +17,6 @@ import { join, relative } from 'node:path';
 
 export const PD_PATH = 'docs/PENDING_DECISIONS.md';
 export const TRIAGE_PATH = 'scripts/pending-triage.json';
-/** 给配置人员照做的清单：名单 config 里的每一项在里面都有一节 */
-export const CONFIG_DOC = 'docs/OPENING_CONFIG.md';
 const REPO = 'tiebanyinshi/yuzu-2.0';
 /** 飞书「待确认」表里只列阻断、还没定的那个视图（周一给店主的「上线前必须定的决定」） */
 export const BLOCK_VIEW = '阻断开业（上线前必须定）';
@@ -219,9 +217,7 @@ const FLOOR = /发牌|手牌|柜|派钟|上牌|技师|钟房|点单|出品|厨�
 
 /**
  * 档位：
- *   - 阻断：`scripts/pending-triage.json` 的 blockers 里点名的（人读过、判定开业前必须定：规则写死、后台改不了，默认做法一旦不对，开业第一天起每一单的钱就记错或收错，事后补不回来）；
- *   - 配置核对：名单的 config 里点名、又不在 blockers 里的：后台现在就能配，归配置人员照 docs/OPENING_CONFIG.md 核对，不问店主；
- *     两边都有的（一半写死、一半能配）按阻断排，依据里另写去哪一页核对；
+ *   - 阻断：`scripts/pending-triage.json` 的 blockers 里点名的（人读过、判定开业前必须定：默认做法一旦不对，开业第一天起每一单的钱就记错或收错，事后补不回来）；
  *   - 影响：其余碰到收钱或一线营业动作的（照推荐先营业、错了能改）；
  *   - 不影响：后台、办公、品牌、工程类。
  * 节名优先：节名是后台类的，正文提到钱也不升档（例如采购单的金额）。
@@ -229,10 +225,7 @@ const FLOOR = /发牌|手牌|柜|派钟|上牌|技师|钟房|点单|出品|厨�
  */
 export function classify(it, triage) {
   const b = triage.blockers?.[it.key] ?? triage.blockers?.[it.id];
-  const c = triage.config?.[it.key] ?? triage.config?.[it.id];
-  const todo = c && `配置人员核对（${CONFIG_DOC}）：${c.page}，${c.check}`;
-  if (b) return { impact: '阻断', why: c ? `${b}；能配的部分归${todo}` : b };
-  if (c) return { impact: '配置核对', why: todo };
+  if (b) return { impact: '阻断', why: b };
   const nb = triage.notBlockers?.[it.key] ?? triage.notBlockers?.[it.id];
   const sec = it.section;
   const body = `${it.title} ${it.recommend}`;
@@ -242,7 +235,7 @@ export function classify(it, triage) {
   return { impact: '不影响', why: '不碰钱、不碰一线营业动作' };
 }
 
-const TIER = { 阻断: 0, 配置核对: 1, 影响: 2, 不影响: 3 };
+const TIER = { 阻断: 0, 影响: 1, 不影响: 2 };
 
 /** 排序：档位 → 碰钱在前 → 有 Issue 挂着在前 → 原处行号（越往后越新）倒序；同一份输入结果一定相同 */
 export function rank(items, triage) {
@@ -362,20 +355,7 @@ export function digest({ docText, issues, triage }) {
   const ranked = rank(items, triage);
   const known = new Set(ranked.flatMap((r) => [r.key, r.id]));
   const missing = Object.keys(triage.blockers ?? {}).filter((k) => !k.startsWith('需求文档') && !known.has(k));
-  return { ranked, stale, docIds, missingBlockers: missing, ...configChecks(triage, docIds) };
-}
-
-/** 名单里的编号去掉「需求文档 …#」那一截，只留 Q33 */
-const shortId = (k) => k.replace(/^.*#/, '');
-
-/**
- * 「开业前配置核对」：名单 config 里的每一项，不论原处定了没有都列（做法定了，后台没配照样收错）。
- * missingConfig 是原处已经找不到的编号（改了编号或删了），要改名单；需求文档那几条不在 PENDING_DECISIONS 里，不查
- */
-export function configChecks(triage, docIds) {
-  const config = Object.entries(triage.config ?? {}).map(([key, c]) => ({ id: shortId(key), page: c.page, check: c.check, alsoBlocker: key in (triage.blockers ?? {}) }));
-  const missingConfig = Object.keys(triage.config ?? {}).filter((k) => !k.startsWith('需求文档') && !docIds.has(k));
-  return { config, missingConfig };
+  return { ranked, stale, docIds, missingBlockers: missing };
 }
 
 async function main() {
@@ -388,17 +368,12 @@ async function main() {
   const issues = issuesFile ? JSON.parse(readFileSync(issuesFile, 'utf8')) : fetchIssues();
   const save = arg('--save-issues');
   if (save) writeFileSync(save, JSON.stringify(issues));
-  const { ranked, stale, docIds, missingBlockers, config, missingConfig } = digest({ docText, issues, triage });
-  const n = { 阻断: 0, 配置核对: 0, 影响: 0, 不影响: 0 };
+  const { ranked, stale, docIds, missingBlockers } = digest({ docText, issues, triage });
+  const n = { 阻断: 0, 影响: 0, 不影响: 0 };
   for (const r of ranked) n[r.impact]++;
-  console.log(`待确认收口 · 对照 ${sha.slice(0, 12)} · ${ranked.length} 项（阻断 ${n.阻断} · 配置核对 ${n.配置核对} · 影响 ${n.影响} · 不影响 ${n.不影响}）· Issue ${issues.length} 个`);
-  console.log('阻断开业（规则写死、后台改不了，要店主定）：');
+  console.log(`待确认收口 · 对照 ${sha.slice(0, 12)} · ${ranked.length} 项（阻断 ${n.阻断} · 影响 ${n.影响} · 不影响 ${n.不影响}）· Issue ${issues.length} 个`);
+  console.log('阻断开业（上线前必须定）：');
   for (const r of ranked.filter((x) => x.impact === '阻断')) console.log(`  ${String(r.order).padStart(3)}. ${r.id.padEnd(8)} ${cite(r, sha)}`);
-  // 需求文档里的拍板问题不在 PENDING_DECISIONS，排不进上面的序号，照名单单列
-  for (const k of Object.keys(triage.blockers ?? {}).filter((x) => x.startsWith('需求文档'))) console.log(`    -  ${shortId(k).padEnd(8)} 飞书需求文档「需要你拍板」`);
-  console.log(`开业前配置核对（后台能配，归配置人员，不问店主；照 ${CONFIG_DOC}）：`);
-  for (const c of config) console.log(`       ${c.id.padEnd(8)} ${c.page}：${c.check}${c.alsoBlocker ? '（算法那一半在上面）' : ''}`);
-  if (missingConfig.length) console.log(`！配置核对名单里这几项原处找不到了，改 ${TRIAGE_PATH}：${missingConfig.join(' ')}`);
   if (stale.length) console.log(`Issue 还挂着、原处已不标待确认：${stale.map((s) => `${s.id}(#${s.issue})`).join(' ')}`);
   if (missingBlockers.length) console.log(`！阻断名单里这几项原处已经不是待确认（已定或改了编号），从 ${TRIAGE_PATH} 删掉：${missingBlockers.join(' ')}`);
   const json = arg('--json');
