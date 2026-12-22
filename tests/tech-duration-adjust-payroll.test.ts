@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect } from 'vitest';
 import { test } from './steps';
 import type { PayrollBatchDetail, PayrollBatchSummary, PayrollTechCommissionPreview, PayrollTechCommissionPullResult, PayslipTemplate } from '@shared/oa-payroll';
-import type { DurationAdjustRecord, ZeroMinuteSessionsView } from '@shared/technician-duration-adjust';
+import type { DurationAdjustLookup, DurationAdjustRecord, ZeroMinuteSessionsView } from '@shared/technician-duration-adjust';
 import type { TechPerformance } from '@shared/technician-performance';
 import type { TechnicianReport } from '@shared/technicians';
 import { readSheet } from '../src/server/lib/sheet-read';
@@ -216,10 +216,22 @@ describe('技师板块 0→1 第 2 批：漏起钟补录时长 + 带工号 Excel
 
     await step('审批补录 60 分钟：幂等重放、冲突拒绝、触发器禁改删、全口径提成实时按 60 分钟计提（¥114.00）', async () => {
       const key1 = randomUUID();
+      // 未提交前查询返回 found: false；无权限店员报 403
+      expect((await api(ctx.app, ctx.clerk, 'GET', `/api/technician-admin/duration-adjustments/lookup?clientKey=${key1}`)).status).toBe(403);
+      const beforeLookup = await api<DurationAdjustLookup>(ctx.app, wellnessLeadCookie, 'GET', `/api/technician-admin/duration-adjustments/lookup?clientKey=${key1}`);
+      expect(beforeLookup.status).toBe(200);
+      expect(beforeLookup.body).toEqual({ found: false, record: null });
+
       const body1 = { clientKey: key1, sessionId: zeroSessionId, adjustedMinutes: 60, reason: '客人已完整做完60分钟，技师忘刷手牌起钟' };
       const first = await api<DurationAdjustRecord>(ctx.app, wellnessLeadCookie, 'POST', '/api/technician-admin/duration-adjustments', body1);
       expect(first.status, JSON.stringify(first.body)).toBe(200);
       expect(first.body).toMatchObject({ sessionId: zeroSessionId, originalMinutes: 0, adjustedMinutes: 60 });
+
+      // 提交后按 clientKey 查回结果待确认记录
+      const afterLookup = await api<DurationAdjustLookup>(ctx.app, wellnessLeadCookie, 'GET', `/api/technician-admin/duration-adjustments/lookup?clientKey=${key1}`);
+      expect(afterLookup.status).toBe(200);
+      expect(afterLookup.body.found).toBe(true);
+      expect(afterLookup.body.record!.id).toBe(first.body.id);
 
       // 同 clientKey 原样重提：幂等返回同记录
       const replay = await api<DurationAdjustRecord>(ctx.app, wellnessLeadCookie, 'POST', '/api/technician-admin/duration-adjustments', body1);
@@ -296,21 +308,25 @@ describe('技师板块 0→1 第 2 批：漏起钟补录时长 + 带工号 Excel
     await signIn('91');
     await signIn('92');
 
+    let ck91a = 0;
+    let ck91b = 0;
+    let ck92 = 0;
+
     await step('技师 91 结一笔点钟（60m = ¥114）与一笔待确认扩钟（60m = ¥114），技师 92 结一笔点钟（60m = ¥114）', async () => {
       const v1 = await enter();
       expect((await dispatch({ visitId: v1, itemId: spa, technicianId: tech['91'], callType: 'designated', startNow: true, expectedTotal: 39800 })).status).toBe(200);
       await served((await sessionOf(v1)).id, 60);
-      await pay(v1);
+      ck91a = (await pay(v1)).id;
 
       const v2 = await enter();
       expect((await dispatch({ visitId: v2, itemId: spa, technicianId: tech['91'], callType: 'call', startNow: true, expectedTotal: 39800 })).status).toBe(200);
       await served((await sessionOf(v2)).id, 60);
-      await pay(v2);
+      ck91b = (await pay(v2)).id;
 
       const v3 = await enter();
       expect((await dispatch({ visitId: v3, itemId: spa, technicianId: tech['92'], callType: 'designated', startNow: true, expectedTotal: 39800 })).status).toBe(200);
       await served((await sessionOf(v3)).id, 60);
-      await pay(v3);
+      ck92 = (await pay(v3)).id;
     });
 
     await step('两处 .xlsx 导出带 OA工号 / 员工编号且工作表 1 纯明细行不混杂中文小计行，并记审计', async () => {
@@ -440,6 +456,26 @@ describe('技师板块 0→1 第 2 批：漏起钟补录时长 + 带工号 Excel
       });
       expect(pullOverwrite.status).toBe(200);
       expect(pullOverwrite.body).toMatchObject({ updatedCount: 1, skippedCount: 0, totalCents: 22800 });
+
+      // 3.5) 当月结账全部反结账冲回至净额归零后：预览保留已在草稿表里的员工 A（¥0.00），再次覆写拉取可把草稿表里的旧提成归零；未绑账号技师 92 冲回归零后不再警示
+      expect((await api(ctx.app, ctx.owner, 'POST', `/api/frontdesk/checkouts/${ck91a}/void`, { reason: '测试冲回归零1' })).status).toBe(200);
+      expect((await api(ctx.app, ctx.owner, 'POST', `/api/frontdesk/checkouts/${ck91b}/void`, { reason: '测试冲回归零2' })).status).toBe(200);
+      expect((await api(ctx.app, ctx.owner, 'POST', `/api/frontdesk/checkouts/${ck92}/void`, { reason: '测试冲回归零3' })).status).toBe(200);
+      const prevZero = await api<PayrollTechCommissionPreview>(ctx.app, hrLeadCookie, 'GET', `/api/oa/payroll/batches/${batchId}/tech-commission/preview`);
+      expect(prevZero.status).toBe(200);
+      expect(prevZero.body.pendingCallCount).toBe(0);
+      expect(prevZero.body.pendingCallTotalCents).toBe(0);
+      expect(prevZero.body.unlinked.find((u) => u.techNo === '92')).toBeUndefined();
+      expect(prevZero.body.matched.find((m) => m.staffId === staffAId)).toMatchObject({ clocks: 0, commissionCents: 0, inBatch: true });
+
+      const pullZero = await api<PayrollTechCommissionPullResult>(ctx.app, hrLeadCookie, 'POST', `/api/oa/payroll/batches/${batchId}/tech-commission/pull`, {
+        fieldKey: commFieldKey,
+        overwriteNonEmpty: true,
+      });
+      expect(pullZero.status).toBe(200);
+      expect(pullZero.body).toMatchObject({ updatedCount: 1, totalCents: 0 });
+      const detailZero = await api<PayrollBatchDetail>(ctx.app, hrLeadCookie, 'GET', `/api/oa/payroll/batches/${batchId}`);
+      expect(detailZero.body.slips.find((s) => s.staffId === staffAId)!.values[commFieldKey]).toBe(0);
 
       // 4) 仅留员工 A 发放工资表后，禁止再拉取（409 PAYROLL_PUBLISHED）
       const latest = (await api<PayrollBatchDetail>(ctx.app, hrLeadCookie, 'GET', `/api/oa/payroll/batches/${batchId}`)).body;

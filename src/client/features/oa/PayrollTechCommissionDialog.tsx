@@ -73,6 +73,7 @@ export function PayrollTechCommissionDialog({ batchId, month, title, onClose, on
       cell: (m) => (
         <div>
           <span className="font-bold text-pine">{formatYuan(m.commissionCents)}</span>
+          {m.clocks === 0 && m.commissionCents === 0 && <div className="text-[12px] text-ink-3">当月结账已全部冲回归零</div>}
           {m.pendingCallCents !== 0 && <div className="text-[12px] text-ember">含待确认扩钟 {formatYuan(m.pendingCallCents)}</div>}
         </div>
       ),

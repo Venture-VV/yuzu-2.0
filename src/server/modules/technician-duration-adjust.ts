@@ -19,6 +19,7 @@ import {
   DURATION_ADJUST_MIN_MINUTES,
   DURATION_ADJUST_REASON_MAX,
   DURATION_ADJUST_REASON_MIN,
+  type DurationAdjustLookup,
   type DurationAdjustRecord,
   type ZeroMinuteSessionRow,
   type ZeroMinuteSessionsView,
@@ -289,12 +290,21 @@ async function adjustZeroMinuteSessionDuration(deps: Deps, raw: unknown, ctx: Op
   }
 }
 
+const LookupQuery = z.object({
+  clientKey: z.uuid('操作编号不正确'),
+});
+
 export function registerTechnicianDurationAdjustRoutes(app: FastifyInstance, deps: Deps) {
   const perf = guard('technician.performance');
   app.get('/api/technician-admin/duration-adjustments', { preHandler: perf }, async (req) => {
     const { c, today } = await reportClock(deps);
     const { from, to } = reportPeriod(req.query, today);
     return readSnapshot(deps.sql, (tx) => listZeroMinuteSessions(tx, from, to, c));
+  });
+  app.get('/api/technician-admin/duration-adjustments/lookup', { preHandler: perf }, async (req): Promise<DurationAdjustLookup> => {
+    const { clientKey } = parse(LookupQuery, req.query ?? {});
+    const row = await findByClientKey(deps.sql, clientKey);
+    return row ? { found: true, record: toRecord(row) } : { found: false, record: null };
   });
   app.post('/api/technician-admin/duration-adjustments', { preHandler: perf }, async (req) => adjustZeroMinuteSessionDuration(deps, req.body, ctxOf(req)));
 }

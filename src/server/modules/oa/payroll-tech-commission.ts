@@ -84,21 +84,24 @@ async function computeBatchTechCommission(db: Db, batchId: number, month: string
     cur.commissionCents += money;
     if (l.call?.status === 'pending') {
       cur.pendingCallCents += money;
-      if (l.sign > 0) pendingCallCount += 1;
+      pendingCallCount += l.sign;
       pendingCallTotalCents += money;
     }
     byTech.set(tid, cur);
   }
 
-  // 再按 staff_id 聚合进本批次在职员工名单；未绑账号或不在名单的有提成技师进入 unlinked 警示
+  // 再按 staff_id 聚合进本批次在职员工名单；未绑账号或不在名单的有提成技师进入 unlinked 警示。
+  // 注意：同一员工当月已结账随后全部反结账冲回净额归零（clocks=0, commissionCents=0）时，只要该员工仍在草稿工资表中，
+  // 必须保留在 matched 中（commissionCents=0），确保再次以 overwriteNonEmpty=true 拉取时能把旧提成覆写归零，避免错发已冲回提成。
   const matchedByStaff = new Map<number, PayrollTechCommissionMatched>();
   const unlinked: PayrollTechCommissionUnlinked[] = [];
 
   for (const [tid, agg] of byTech.entries()) {
-    if (agg.clocks === 0 && agg.commissionCents === 0) continue;
     const tm = techById.get(tid);
     if (!tm) continue;
+    const isZeroNet = agg.clocks === 0 && agg.commissionCents === 0;
     if (tm.staffId === null) {
+      if (isZeroNet) continue;
       unlinked.push({
         technicianId: tid,
         techNo: tm.techNo,
@@ -113,6 +116,7 @@ async function computeBatchTechCommission(db: Db, batchId: number, month: string
     }
     const person = roster.get(tm.staffId);
     if (!person || person.offRoster) {
+      if (isZeroNet) continue;
       unlinked.push({
         technicianId: tid,
         techNo: tm.techNo,
@@ -153,7 +157,10 @@ async function computeBatchTechCommission(db: Db, batchId: number, month: string
     }
   }
 
-  const matched = [...matchedByStaff.values()].sort((a, b) => (a.empNo ?? '').localeCompare(b.empNo ?? '') || a.staffId - b.staffId);
+  // 已从草稿表移出且净额归零的员工不自动补行；留在草稿表内的保留以便刷新归零
+  const matched = [...matchedByStaff.values()]
+    .filter((m) => m.inBatch || m.clocks !== 0 || m.commissionCents !== 0)
+    .sort((a, b) => (a.empNo ?? '').localeCompare(b.empNo ?? '') || a.staffId - b.staffId);
   unlinked.sort((a, b) => a.techNo.localeCompare(b.techNo, 'zh-CN', { numeric: true }));
   const matchedTotalCents = matched.reduce((s, r) => s + r.commissionCents, 0);
   const unlinkedTotalCents = unlinked.reduce((s, r) => s + r.commissionCents, 0);
@@ -165,7 +172,7 @@ async function computeBatchTechCommission(db: Db, batchId: number, month: string
     unlinked,
     matchedTotalCents,
     unlinkedTotalCents,
-    pendingCallCount,
+    pendingCallCount: Math.max(0, pendingCallCount),
     pendingCallTotalCents,
   };
 }

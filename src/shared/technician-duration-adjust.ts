@@ -44,3 +44,8 @@ export interface ZeroMinuteSessionsView {
   to: string;
   rows: ZeroMinuteSessionRow[];
 }
+
+export interface DurationAdjustLookup {
+  found: boolean;
+  record: DurationAdjustRecord | null;
+}

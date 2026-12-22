@@ -2,8 +2,10 @@
 //   · 收银结账自动收尾未上钟钟单时仍记 0 分钟以防漏打卡乱算提成；
 //   · 事后由有「技师提成绩效」（technician.performance）权限的管理人员在此查出原始 0 分钟的已结束钟单，
 //     填写核实原因并审批补录服务分钟数；只追加留痕，全口径提成与反结账冲回统一按最新补录时长实时重算。
+//   · 结果待确认（AGENTS.md）：提交前将操作编号与原请求写入 localStorage 并读回核对（存不了则不发）；
+//     超时、断网、5xx 或回包中断时保留本机记录（关窗、刷新不丢），只允许查回结果或原样重提，绝不换新编号重复审批。
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Clock } from 'lucide-react';
 import {
@@ -11,12 +13,13 @@ import {
   DURATION_ADJUST_MIN_MINUTES,
   DURATION_ADJUST_REASON_MAX,
   DURATION_ADJUST_REASON_MIN,
+  type DurationAdjustLookup,
   type DurationAdjustRecord,
   type ZeroMinuteSessionRow,
   type ZeroMinuteSessionsView,
 } from '@shared/technician-duration-adjust';
 import { CALL_TYPE_LABELS } from '@shared/technicians';
-import { api, errorMessage } from '../../lib/api';
+import { api, errorMessage, isRejected, notSentAsRejection } from '../../lib/api';
 import { formatDateTime, uuid } from '../../lib/utils';
 import { DataTable, type DataColumn } from '../../components/DataTable';
 import { LoadFailed } from '../../components/LoadFailed';
@@ -24,18 +27,149 @@ import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Notice, Skeleton, Textarea } from '../../components/ui';
 
+interface PendingDurationAdjust {
+  clientKey: string;
+  sessionId: number;
+  sessionNo: string;
+  techNo: string;
+  techName: string;
+  adjustedMinutes: number;
+  reason: string;
+  createdAt: string;
+}
+
+const STORAGE_KEY = 'yuzu.techDurationAdjust.pending.v1';
+
+function readPendingList(): PendingDurationAdjust[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (x): x is PendingDurationAdjust =>
+        !!x &&
+        typeof x === 'object' &&
+        typeof (x as PendingDurationAdjust).clientKey === 'string' &&
+        typeof (x as PendingDurationAdjust).sessionId === 'number' &&
+        typeof (x as PendingDurationAdjust).adjustedMinutes === 'number' &&
+        typeof (x as PendingDurationAdjust).reason === 'string',
+    );
+  } catch {
+    return [];
+  }
+}
+
+/** 写入并读回核对：存储已满或被禁用时返回 false，调用方不得发出请求 */
+function persistPendingList(list: PendingDurationAdjust[]): boolean {
+  const raw = list.length ? JSON.stringify(list) : null;
+  try {
+    if (raw === null) localStorage.removeItem(STORAGE_KEY);
+    else localStorage.setItem(STORAGE_KEY, raw);
+    return localStorage.getItem(STORAGE_KEY) === raw;
+  } catch {
+    return false;
+  }
+}
+
+function savePendingOp(op: PendingDurationAdjust): boolean {
+  const list = readPendingList();
+  if (list.some((x) => x.clientKey === op.clientKey)) return true;
+  return persistPendingList([...list, op]);
+}
+
+function removePendingOp(clientKey: string) {
+  const list = readPendingList();
+  if (!list.some((x) => x.clientKey === clientKey)) return;
+  persistPendingList(list.filter((x) => x.clientKey !== clientKey));
+}
+
 export function DurationAdjustPanel({ from, to, enabled, onAdjusted }: { from: string; to: string; enabled: boolean; onAdjusted: () => void }) {
   const qc = useQueryClient();
+  const toast = useToast();
   const q = useQuery({
     queryKey: ['technician-admin', 'duration-adjustments', from, to],
     queryFn: () => api.get<ZeroMinuteSessionsView>(`/api/technician-admin/duration-adjustments?from=${from}&to=${to}`),
     enabled,
   });
   const [target, setTarget] = useState<ZeroMinuteSessionRow | null>(null);
+  const [pendingList, setPendingList] = useState<PendingDurationAdjust[]>(() => readPendingList());
+  const [busyKey, setBusyKey] = useState('');
+
+  const syncPending = () => setPendingList(readPendingList());
+
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEY) setPendingList(readPendingList());
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
 
   if (!enabled) return null;
   const rows = q.data?.rows ?? [];
   const pendingCount = rows.filter((r) => !r.latestAdjustment).length;
+  const pendingBySession = new Map(pendingList.map((p) => [p.sessionId, p]));
+
+  const refreshAll = () => {
+    syncPending();
+    void qc.invalidateQueries({ queryKey: ['technician-admin', 'duration-adjustments'] });
+    onAdjusted();
+  };
+
+  const lookupPending = async (p: PendingDurationAdjust) => {
+    setBusyKey(`lookup-${p.clientKey}`);
+    try {
+      const res = await api.get<DurationAdjustLookup>(`/api/technician-admin/duration-adjustments/lookup?clientKey=${encodeURIComponent(p.clientKey)}`);
+      if (res.found && res.record) {
+        removePendingOp(p.clientKey);
+        toast({
+          tone: 'success',
+          title: `已查回：${p.sessionNo} 已补录 ${res.record.adjustedMinutes} 分钟`,
+          body: '该笔补录已在服务端生效，无需重复提交。',
+        });
+        refreshAll();
+      } else {
+        toast({
+          tone: 'info',
+          title: '暂未查到已生效记录',
+          body: `${p.sessionNo} 可能尚未送达或仍在处理中；如需继续请点「原样重提」（使用同一操作编号，不会重复入账）。`,
+        });
+      }
+    } catch (e) {
+      toast({ tone: 'error', title: '查询结果失败', body: errorMessage(e) });
+    } finally {
+      setBusyKey('');
+    }
+  };
+
+  const replayPending = async (p: PendingDurationAdjust) => {
+    setBusyKey(`replay-${p.clientKey}`);
+    try {
+      // 重提绝不用 notSentAsRejection：原请求可能已在服务端生效，必须保留本机记录直到成功或查回确认
+      const saved = await api.post<DurationAdjustRecord>('/api/technician-admin/duration-adjustments', {
+        clientKey: p.clientKey,
+        sessionId: p.sessionId,
+        adjustedMinutes: p.adjustedMinutes,
+        reason: p.reason,
+      });
+      removePendingOp(p.clientKey);
+      toast({
+        tone: 'success',
+        title: `已补录 ${saved.adjustedMinutes} 分钟`,
+        body: `${p.sessionNo}（${p.techNo} 号 ${p.techName}）提成与绩效已按补录时长实时重算`,
+      });
+      refreshAll();
+    } catch (e) {
+      toast({
+        tone: 'error',
+        title: '原样重提未返回成功（结果仍待确认）',
+        body: `${errorMessage(e)}。请先点「查询结果」核实原操作编号是否已生效。`,
+      });
+    } finally {
+      setBusyKey('');
+    }
+  };
 
   const columns: DataColumn<ZeroMinuteSessionRow>[] = [
     {
@@ -77,7 +211,12 @@ export function DurationAdjustPanel({ from, to, enabled, onAdjusted }: { from: s
       key: 'status',
       header: '补录状态',
       cell: (r) =>
-        r.latestAdjustment ? (
+        pendingBySession.has(r.sessionId) ? (
+          <div>
+            <Badge tone="ember">结果待确认</Badge>
+            <div className="mt-0.5 text-[12px] text-ink-2">待核对补录 {pendingBySession.get(r.sessionId)!.adjustedMinutes} 分钟 · 请先查回或原样重提</div>
+          </div>
+        ) : r.latestAdjustment ? (
           <div>
             <Badge tone="pine">已补录 {r.latestAdjustment.adjustedMinutes} 分钟</Badge>
             {r.adjustmentCount > 1 && <span className="ml-1 text-[12px] text-ink-3">（共 {r.adjustmentCount} 次，以最新为准）</span>}
@@ -99,11 +238,14 @@ export function DurationAdjustPanel({ from, to, enabled, onAdjusted }: { from: s
       key: 'action',
       header: '操作',
       align: 'right',
-      cell: (r) => (
-        <Button size="sm" variant={r.latestAdjustment ? 'secondary' : 'primary'} onClick={() => setTarget(r)} data-testid={`duration-adjust-btn-${r.sessionId}`}>
-          {r.latestAdjustment ? '重新补录' : '补录时长'}
-        </Button>
-      ),
+      cell: (r) => {
+        const hasPending = pendingBySession.has(r.sessionId);
+        return (
+          <Button size="sm" variant={hasPending ? 'accent' : r.latestAdjustment ? 'secondary' : 'primary'} onClick={() => setTarget(r)} data-testid={`duration-adjust-btn-${r.sessionId}`}>
+            {hasPending ? '核对待确认' : r.latestAdjustment ? '重新补录' : '补录时长'}
+          </Button>
+        );
+      },
     },
   ];
 
@@ -117,6 +259,29 @@ export function DurationAdjustPanel({ from, to, enabled, onAdjusted }: { from: s
         </div>
         <span className="text-[12.5px] text-ink-3">收银直接结账自动收尾的 0 分钟钟单可在此审批补录时长，全口径提成与反结账冲回实时生效</span>
       </div>
+
+      {pendingList.length > 0 && (
+        <Notice tone="warning" className="mt-3" title={`有 ${pendingList.length} 笔时长补录「结果待确认」`} data-testid="duration-adjust-pending">
+          <p className="mb-2">上一次提交超时、断网或回包中断，原操作编号与内容已保存在本机。请先「查询结果」或「原样重提」，切勿另起新单重复提交：</p>
+          <ul className="space-y-2">
+            {pendingList.map((p) => (
+              <li key={p.clientKey} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-card px-3 py-2 text-[12.5px]">
+                <div className="text-ink">
+                  <b>{p.sessionNo}</b>（{p.techNo} 号 {p.techName}）· 补录 <b>{p.adjustedMinutes} 分钟</b> · {p.reason}
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button size="sm" variant="secondary" loading={busyKey === `lookup-${p.clientKey}`} disabled={!!busyKey} onClick={() => void lookupPending(p)}>
+                    查询结果
+                  </Button>
+                  <Button size="sm" variant="primary" loading={busyKey === `replay-${p.clientKey}`} disabled={!!busyKey} onClick={() => void replayPending(p)}>
+                    原样重提
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Notice>
+      )}
 
       {q.isPending ? (
         <Skeleton className="mt-3 h-24" />
@@ -143,11 +308,12 @@ export function DurationAdjustPanel({ from, to, enabled, onAdjusted }: { from: s
       {target && (
         <AdjustDialog
           row={target}
+          pending={pendingBySession.get(target.sessionId) ?? null}
           onClose={() => setTarget(null)}
+          onPendingChange={syncPending}
           onDone={() => {
             setTarget(null);
-            void qc.invalidateQueries({ queryKey: ['technician-admin', 'duration-adjustments'] });
-            onAdjusted();
+            refreshAll();
           }}
         />
       )}
@@ -155,28 +321,65 @@ export function DurationAdjustPanel({ from, to, enabled, onAdjusted }: { from: s
   );
 }
 
-function AdjustDialog({ row, onClose, onDone }: { row: ZeroMinuteSessionRow; onClose: () => void; onDone: () => void }) {
+function AdjustDialog({
+  row,
+  pending,
+  onClose,
+  onPendingChange,
+  onDone,
+}: {
+  row: ZeroMinuteSessionRow;
+  pending: PendingDurationAdjust | null;
+  onClose: () => void;
+  onPendingChange: () => void;
+  onDone: () => void;
+}) {
   const toast = useToast();
-  const [clientKey] = useState(() => uuid());
-  const [minutesText, setMinutesText] = useState(() => String(row.latestAdjustment?.adjustedMinutes ?? Math.max(DURATION_ADJUST_MIN_MINUTES, row.plannedMinutes)));
-  const [reason, setReason] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [draftKey, setDraftKey] = useState(() => uuid());
+  const [minutesText, setMinutesText] = useState(() => String(pending?.adjustedMinutes ?? row.latestAdjustment?.adjustedMinutes ?? Math.max(DURATION_ADJUST_MIN_MINUTES, row.plannedMinutes)));
+  const [reason, setReason] = useState(() => pending?.reason ?? '');
+  const [busy, setBusy] = useState<'submit' | 'lookup' | 'replay' | null>(null);
+  const [notice, setNotice] = useState<{ tone: 'error' | 'warning'; text: string } | null>(null);
 
-  const mins = Number(minutesText);
+  const locked = pending !== null;
+  const shownMinutes = locked ? String(pending.adjustedMinutes) : minutesText;
+  const shownReason = locked ? pending.reason : reason;
+  const mins = Number(shownMinutes);
   const minsOk = Number.isInteger(mins) && mins >= DURATION_ADJUST_MIN_MINUTES && mins <= DURATION_ADJUST_MAX_MINUTES;
-  const trimmed = reason.trim();
+  const trimmed = shownReason.trim();
   const reasonOk = trimmed.length >= DURATION_ADJUST_REASON_MIN && trimmed.length <= DURATION_ADJUST_REASON_MAX;
 
-  const submit = async () => {
-    if (!minsOk || !reasonOk) return;
-    setBusy(true);
+  const submitFresh = async () => {
+    if (!minsOk || !reasonOk || locked) return;
+    setNotice(null);
+    const op: PendingDurationAdjust = {
+      clientKey: draftKey,
+      sessionId: row.sessionId,
+      sessionNo: row.sessionNo,
+      techNo: row.techNo,
+      techName: row.techName,
+      adjustedMinutes: mins,
+      reason: trimmed,
+      createdAt: new Date().toISOString(),
+    };
+    // 发送前先写入 localStorage 并读回核对，保存失败则绝不发出请求
+    if (!savePendingOp(op)) {
+      setNotice({
+        tone: 'error',
+        text: '本机浏览器无法保存「结果待确认」操作编号（存储空间已满或被禁用），为防止断网后重复提交，本次未发送。请清理浏览器存储或换一台电脑操作。',
+      });
+      return;
+    }
+    onPendingChange();
+    setBusy('submit');
     try {
       const saved = await api.post<DurationAdjustRecord>('/api/technician-admin/duration-adjustments', {
-        clientKey,
-        sessionId: row.sessionId,
-        adjustedMinutes: mins,
-        reason: trimmed,
+        clientKey: op.clientKey,
+        sessionId: op.sessionId,
+        adjustedMinutes: op.adjustedMinutes,
+        reason: op.reason,
       });
+      removePendingOp(op.clientKey);
       toast({
         tone: 'success',
         title: `已补录 ${saved.adjustedMinutes} 分钟`,
@@ -184,9 +387,78 @@ function AdjustDialog({ row, onClose, onDone }: { row: ZeroMinuteSessionRow; onC
       });
       onDone();
     } catch (e) {
-      toast({ tone: 'error', title: '补录没有办成', body: errorMessage(e) });
+      // 首次提交若为离线未发或服务端明确拒绝（4xx / OVERLOADED），可安全清除本机记录并允许修改
+      const checked = notSentAsRejection(e);
+      if (isRejected(checked)) {
+        removePendingOp(op.clientKey);
+        onPendingChange();
+        setDraftKey(uuid());
+        setNotice({ tone: 'error', text: errorMessage(checked) });
+      } else {
+        // 超时、断网、5xx：保留本机持久化的原操作编号与请求体，锁定表单供查回或原样重提
+        setNotice({
+          tone: 'warning',
+          text: `结果待确认：${errorMessage(e)}。原操作编号与补录内容已保存，关窗或刷新不丢失，请点「查询结果」或「原样重提」。`,
+        });
+      }
     } finally {
-      setBusy(false);
+      setBusy(null);
+    }
+  };
+
+  const lookupCurrent = async () => {
+    if (!pending) return;
+    setBusy('lookup');
+    setNotice(null);
+    try {
+      const res = await api.get<DurationAdjustLookup>(`/api/technician-admin/duration-adjustments/lookup?clientKey=${encodeURIComponent(pending.clientKey)}`);
+      if (res.found && res.record) {
+        removePendingOp(pending.clientKey);
+        toast({
+          tone: 'success',
+          title: `已查回：${row.sessionNo} 已补录 ${res.record.adjustedMinutes} 分钟`,
+          body: '该笔补录已在服务端生效，无需重复提交。',
+        });
+        onDone();
+      } else {
+        setNotice({
+          tone: 'warning',
+          text: '服务端暂未查到该操作编号已生效记录（可能尚未送达或仍在处理），可点「原样重提」使用同一操作编号安全重试。',
+        });
+      }
+    } catch (e) {
+      setNotice({ tone: 'error', text: `查询结果失败：${errorMessage(e)}` });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const replayCurrent = async () => {
+    if (!pending) return;
+    setBusy('replay');
+    setNotice(null);
+    try {
+      // 重提不用 notSentAsRejection，严格保留原记录直到返回成功或查回确认
+      const saved = await api.post<DurationAdjustRecord>('/api/technician-admin/duration-adjustments', {
+        clientKey: pending.clientKey,
+        sessionId: pending.sessionId,
+        adjustedMinutes: pending.adjustedMinutes,
+        reason: pending.reason,
+      });
+      removePendingOp(pending.clientKey);
+      toast({
+        tone: 'success',
+        title: `已补录 ${saved.adjustedMinutes} 分钟`,
+        body: `${row.sessionNo}（${row.techNo} 号 ${row.techName}）提成与绩效已按补录时长实时重算`,
+      });
+      onDone();
+    } catch (e) {
+      setNotice({
+        tone: 'warning',
+        text: `原样重提未返回成功（结果仍待确认）：${errorMessage(e)}。请先点「查询结果」核实是否已生效。`,
+      });
+    } finally {
+      setBusy(null);
     }
   };
 
@@ -194,23 +466,44 @@ function AdjustDialog({ row, onClose, onDone }: { row: ZeroMinuteSessionRow; onC
     <Dialog
       open
       onClose={onClose}
-      title={`补录时长 · ${row.sessionNo}`}
+      title={locked ? `核对待确认补录 · ${row.sessionNo}` : `补录时长 · ${row.sessionNo}`}
       description={`${row.techNo} 号 ${row.techName} · ${row.itemName}（计划 ${row.plannedMinutes} 分钟，原始实际 0 分钟）`}
       footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!minsOk || !reasonOk} onClick={() => void submit()} data-testid="duration-adjust-submit">
-            确认补录
-          </Button>
-        </>
+        locked ? (
+          <>
+            <Button variant="ghost" onClick={onClose} disabled={!!busy}>
+              稍后处理
+            </Button>
+            <Button variant="secondary" loading={busy === 'lookup'} disabled={!!busy} onClick={() => void lookupCurrent()} data-testid="duration-adjust-lookup">
+              查询结果
+            </Button>
+            <Button variant="primary" loading={busy === 'replay'} disabled={!!busy} onClick={() => void replayCurrent()} data-testid="duration-adjust-replay">
+              原样重提
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button variant="ghost" onClick={onClose} disabled={!!busy}>
+              取消
+            </Button>
+            <Button variant="primary" loading={busy === 'submit'} disabled={!minsOk || !reasonOk || !!busy} onClick={() => void submitFresh()} data-testid="duration-adjust-submit">
+              确认补录
+            </Button>
+          </>
+        )
       }
     >
       <div className="space-y-4">
-        <Notice tone="info" title="只追加审批留痕，不改写原始钟单起止时间">
-          提交后全口径提成（提成绩效、技师业绩、带工号导出、OA 工资表拉取）与反结账冲回都会按最新一条补录分钟实时计算；弱网重提将按同一操作编号幂等防重。
-        </Notice>
+        {locked ? (
+          <Notice tone="warning" title="该钟单有一笔「结果待确认」补录">
+            原操作编号与补录参数已持久化保存在本机，表单已锁定以防止改写参数或换号重提。请先点「查询结果」，未查到再点「原样重提」。
+          </Notice>
+        ) : (
+          <Notice tone="info" title="只追加审批留痕，不改写原始钟单起止时间">
+            提交前会先在本机保存操作编号与原请求；提交后全口径提成与反结账冲回都会按最新一条补录分钟实时计算。
+          </Notice>
+        )}
+        {notice && <Notice tone={notice.tone} title={notice.text} />}
         <Field label="补录服务时长（分钟）" hint={`填写 ${DURATION_ADJUST_MIN_MINUTES} 至 ${DURATION_ADJUST_MAX_MINUTES} 之间的整数分钟；本项目计划时长为 ${row.plannedMinutes} 分钟`}>
           <Input
             type="number"
@@ -218,14 +511,16 @@ function AdjustDialog({ row, onClose, onDone }: { row: ZeroMinuteSessionRow; onC
             min={DURATION_ADJUST_MIN_MINUTES}
             max={DURATION_ADJUST_MAX_MINUTES}
             step={1}
-            value={minutesText}
+            disabled={locked}
+            value={shownMinutes}
             onChange={(e) => setMinutesText(e.target.value)}
             data-testid="duration-adjust-minutes"
           />
         </Field>
         <Field label="补录原因（必填）" hint={`${DURATION_ADJUST_REASON_MIN}–${DURATION_ADJUST_REASON_MAX} 个字，写入审计与补录流水`}>
           <Textarea
-            value={reason}
+            disabled={locked}
+            value={shownReason}
             maxLength={DURATION_ADJUST_REASON_MAX}
             placeholder="例如：客人已完整体验 60 分钟，技师忘刷手牌起钟，已与当班经理核实"
             onChange={(e) => setReason(e.target.value)}
