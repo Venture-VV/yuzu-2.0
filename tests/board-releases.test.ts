@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { beforeAll, afterAll, expect, it } from 'vitest';
 import { buildXlsx } from '../src/server/lib/xlsx';
@@ -81,6 +82,16 @@ it('董事只见有效汇总，分人发布、冲突保护、退回、再发布�
   expect(history.body.days[0]).toMatchObject({ current: null, pending: false });
   expect((await ctx.sql`SELECT id FROM audit_logs WHERE action='board_release'`).length).toBe(8);
   await expect(ctx.sql`DELETE FROM board_releases WHERE id=${initial}`).rejects.toThrow();
+  const undo = await readFile(new URL('../docs/rollback/1082_board_releases_validate.down.sql', import.meta.url), 'utf8');
+  const drop = await readFile(new URL('../docs/rollback/1081_board_releases.down.sql', import.meta.url), 'utf8');
+  await expect(
+    ctx.sql.begin(async (tx) => {
+      await tx.unsafe(undo);
+      await tx.unsafe(drop);
+      throw new Error('演练结束');
+    }),
+  ).rejects.toThrow('已有看板记录');
+  expect(await ctx.sql`SELECT id FROM board_releases WHERE id=${initial}`).toHaveLength(1);
 });
 
 it('作废后迟到的提交、篡改的金额、跨日票据及重日结均不得生效', async () => {
