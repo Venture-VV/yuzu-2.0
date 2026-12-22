@@ -22,9 +22,22 @@ import {
   optionLabel,
   specLabel,
 } from '../src/client/features/emenu/i18n';
-import { dragPosition, nextStable, rubberBand, settlePage, STAGE_H, STAGE_W, stageLayout, type ViewportNow } from '../src/client/features/emenu/viewport';
+import {
+  DETAIL_CARD_BOTTOM,
+  DETAIL_CARD_H,
+  detailPhotoStage,
+  dragPosition,
+  fitDetailPhoto,
+  nextStable,
+  rubberBand,
+  settlePage,
+  STAGE_H,
+  STAGE_W,
+  stageLayout,
+  type ViewportNow,
+} from '../src/client/features/emenu/viewport';
 import { EMENU_HEADER_BIG, EMENU_HEADER_TEMPLATE, EMENU_LANG_ICON, EMENU_LOGO_TO_ICON, slotDefault } from '../src/shared/studio';
-import { BIG } from '../src/client/features/emenu/stage';
+import { BIG, HEADER_H } from '../src/client/features/emenu/stage';
 import { LANG_ICON, LOGO_TO_ICON } from '../src/client/features/emenu/header';
 import { editHeaderGap, headerGaps, neighborGaps, roundSpot } from '../src/client/features/studio/headerGaps';
 
@@ -115,6 +128,51 @@ test('翻页的手感', async ({ step }) => {
     expect(settlePage(4, 500, 2, 5)).toBe(4);
     expect(settlePage(0, -500, -2, 5)).toBe(0);
     expect(settlePage(0, 500, 2, 1)).toBe(0);
+  });
+});
+
+test('菜品详情主图自适应：完整落在简介卡片上方且让开左右圆按钮', async ({ step }) => {
+  await step('原样与放大两档的安全展示区都严格在简介卡片上方，且左右居中不碰 42px 圆按钮', () => {
+    for (const large of [false, true]) {
+      const stage = detailPhotoStage(HEADER_H, large);
+      const cardTop = DETAIL_CARD_BOTTOM - HEADER_H - (large ? DETAIL_CARD_H.big : DETAIL_CARD_H.design);
+      expect(stage.y).toBeGreaterThan(0);
+      expect(stage.y + stage.h).toBeLessThan(cardTop);
+      // 放大档左右圆按钮边界分别为 76 和 948
+      expect(stage.x).toBeGreaterThan(76);
+      expect(stage.x + stage.w).toBeLessThan(948);
+      expect(stage.x + stage.w / 2).toBeCloseTo(STAGE_W / 2, 6);
+    }
+  });
+  await step('竖图、方图、常规横图、超宽图与小图均按原比例完整适配，不裁切不越界', () => {
+    const cases = [
+      { label: '3:4 竖图', w: 900, h: 1200 },
+      { label: '9:16 长竖图', w: 900, h: 1600 },
+      { label: '1:1 方图', w: 1000, h: 1000 },
+      { label: '4:3 横图', w: 1200, h: 900 },
+      { label: '16:9 宽图', w: 1600, h: 900 },
+      { label: '3:1 超宽图', w: 2400, h: 800 },
+      { label: '低分辨率小图', w: 200, h: 150 },
+    ];
+    for (const large of [false, true]) {
+      const stage = detailPhotoStage(HEADER_H, large);
+      const cardTop = DETAIL_CARD_BOTTOM - HEADER_H - (large ? DETAIL_CARD_H.big : DETAIL_CARD_H.design);
+      for (const c of cases) {
+        const fitted = fitDetailPhoto(stage, c.w, c.h);
+        expect(fitted.x, c.label).toBeGreaterThanOrEqual(stage.x - 1e-6);
+        expect(fitted.y, c.label).toBeGreaterThanOrEqual(stage.y - 1e-6);
+        expect(fitted.x + fitted.w, c.label).toBeLessThanOrEqual(stage.x + stage.w + 1e-6);
+        expect(fitted.y + fitted.h, c.label).toBeLessThanOrEqual(stage.y + stage.h + 1e-6);
+        expect(fitted.y + fitted.h, c.label).toBeLessThan(cardTop);
+        // 保持原始宽高比，且至少贴合宽或高一边（小图也会等比放大填满）
+        expect(fitted.w / fitted.h, c.label).toBeCloseTo(c.w / c.h, 5);
+        expect(Math.abs(fitted.w - stage.w) < 1e-6 || Math.abs(fitted.h - stage.h) < 1e-6, c.label).toBe(true);
+        expect(fitted.x + fitted.w / 2, c.label).toBeCloseTo(STAGE_W / 2, 5);
+      }
+      // 异常尺寸兜底退回整个安全区
+      expect(fitDetailPhoto(stage, 0, 100)).toEqual(stage);
+      expect(fitDetailPhoto(stage, 100, -1)).toEqual(stage);
+    }
   });
 });
 

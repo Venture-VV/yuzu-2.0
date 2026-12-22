@@ -1,7 +1,7 @@
 // 平板点餐页盖在菜单上的几层：菜品详情（设计稿「菜品详情」）、搜索（「搜索页面」）、
 // 订单抽屉（「订单信息」未下单 / 已下单）与备注抽屉（「备注」忌口 / 起菜方式）。坐标都是设计稿 1024×768 上量的。
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { dishBlock, EMENU_MAX_CUSTOM_NOTE, type EmenuDishView, type EmenuGuest, type EmenuSpecView } from '@shared/emenu';
 import { blockLabel, dishAttrs, dishDescription, dishNames, dishTagline, dishUnit, EnName, namePair, optionLabel, specLabel, useLang, useM, type NamePair } from './i18n';
 import { ArrowDot, CloseDot, MinusDot, PlusDot, SearchIcon } from './icons';
@@ -9,12 +9,46 @@ import { Backdrop } from './modals';
 import { FadeImg, ScrollArea, useExitGhost } from './motion';
 import { displaySpec, wrapParen, yuan } from './pages';
 import { BIG, Bleed, box, Hairline, HEADER_H, useBig, useBleed, useStage, ZoomAt } from './stage';
+import { DETAIL_CARD_BOTTOM, DETAIL_CARD_H, detailPhotoStage, fitDetailPhoto } from './viewport';
 import type { CartLine, Remark } from './store';
 
 export const MUTE = 'var(--em-mute)';
 export const LINE = '0.5px solid var(--em-mute)';
 
 // ───────────────────────── 菜品详情 ─────────────────────────
+
+/** 菜品详情卡片上方的主图：按图片原始比例等比自适应到卡片上方安全区，直角无圆角（PB3） */
+function DetailForegroundImage({ src, stage }: { src: string; stage: { x: number; y: number; w: number; h: number } }) {
+  const wrap = useRef<HTMLDivElement>(null);
+  const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
+  const readSize = (img: HTMLImageElement | null) => {
+    if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      setNatural((cur) => (cur && cur.w === img.naturalWidth && cur.h === img.naturalHeight ? cur : { w: img.naturalWidth, h: img.naturalHeight }));
+    }
+  };
+  useLayoutEffect(() => {
+    readSize(wrap.current?.querySelector('img') ?? null);
+  }, [src]);
+  const rect = natural ? fitDetailPhoto(stage, natural.w, natural.h) : stage;
+  return (
+    <div
+      ref={wrap}
+      style={{
+        ...box(rect.x, rect.y, rect.w, rect.h),
+        pointerEvents: 'none',
+        ...(natural ? { boxShadow: '0 16px 40px rgb(0 0 0 / 0.34)', outline: '0.5px solid rgb(255 255 255 / 0.16)' } : {}),
+      }}
+    >
+      <FadeImg
+        src={src}
+        onLoad={(e) => readSize(e.currentTarget)}
+        style={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain' }}
+        data-testid="emenu-detail-image"
+        data-fitted={natural ? 'true' : undefined}
+      />
+    </div>
+  );
+}
 
 export function DishDetail({
   dish,
@@ -56,7 +90,9 @@ export function DishDetail({
   // 放大的一档（8.0.15）：三个圆按钮绕各自的中心放大 1.4 倍；下面的卡片高 200（原来 153），里面照设计稿的像素写、整块放大 BIG.ui 倍
   const large = useBig();
   const k = large ? BIG.ui : 1;
-  const cardH = large ? 200 : 153;
+  const cardH = large ? DETAIL_CARD_H.big : DETAIL_CARD_H.design;
+  const cardTop = DETAIL_CARD_BOTTOM - HEADER_H - cardH;
+  const photoStage = detailPhotoStage(HEADER_H, large);
   /** 卡片里面能用的宽（放大以前的像素）：设计稿 944 */
   const cardW = 944 / k;
   const round = (onClick: (() => void) | null, x: number, y: number, size: number, icon: ReactNode, label: string, testId: string) =>
@@ -83,40 +119,61 @@ export function DishDetail({
       style={{ ...box(0, HEADER_H, 1024, 768 - HEADER_H), transformOrigin: origin ? `${origin.x}px ${origin.y - HEADER_H}px` : '50% 50%' }}
       data-testid="emenu-detail"
     >
-      {/* 大图与压暗铺到屏幕左右、下边（8.1.6 出血，QZ2）；上面的按钮、卡片照旧按设计稿的坐标 */}
+      {/* 全屏氛围背景铺到屏幕左右、下边（8.1.6 出血，QZ2）；清晰主图自适应落在简介卡片上方，不被卡片遮挡 */}
       <div style={{ position: 'absolute', left: -bleed.x, right: -bleed.x, top: 0, bottom: -bleed.y, background: 'var(--em-photo)', overflow: 'hidden' }} data-testid="emenu-detail-photo">
-        {/* 上一道 / 下一道：新的图淡入 */}
-        {image && <FadeImg key={image} src={image} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />}
-        {why && <div style={{ position: 'absolute', inset: 0, background: 'rgb(0 0 0 / 0.55)' }} />}
+        {/* 上一道 / 下一道：新的氛围背景淡入 */}
+        {image && (
+          <>
+            <FadeImg
+              key={`bg-${image}`}
+              src={image}
+              aria-hidden
+              style={{
+                position: 'absolute',
+                inset: 0,
+                width: '100%',
+                height: '100%',
+                objectFit: 'cover',
+                filter: 'blur(28px) saturate(0.9) brightness(0.72)',
+                transform: 'scale(1.14)',
+                pointerEvents: 'none',
+              }}
+            />
+            <div aria-hidden style={{ position: 'absolute', inset: 0, background: 'rgb(28 22 18 / 0.24)', pointerEvents: 'none' }} />
+          </>
+        )}
       </div>
+      {image && <DetailForegroundImage key={image} src={image} stage={photoStage} />}
       {why && (
-        <div
-          style={{
-            position: 'absolute',
-            inset: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            paddingBottom: large ? 200 : 150,
-            color: '#f4f3f2',
-          }}
-        >
-          <span className={why.mainEn ? 'em-en' : undefined} style={{ fontSize: (why.mainEn ? 20 : 22) * k, lineHeight: `${22 * k}px` }}>
-            {why.main}
-          </span>
-          {why.sub && (
-            <span className={why.mainEn ? undefined : 'em-en'} style={{ fontSize: 11 * k, marginTop: 4 * k }}>
-              {why.sub}
+        <>
+          <div aria-hidden style={{ position: 'absolute', left: -bleed.x, right: -bleed.x, top: 0, bottom: -bleed.y, background: 'rgb(0 0 0 / 0.52)', pointerEvents: 'none' }} />
+          <div
+            style={{
+              ...box(photoStage.x, photoStage.y, photoStage.w, photoStage.h),
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              color: '#f4f3f2',
+              pointerEvents: 'none',
+            }}
+          >
+            <span className={why.mainEn ? 'em-en' : undefined} style={{ fontSize: (why.mainEn ? 20 : 22) * k, lineHeight: `${22 * k}px` }}>
+              {why.main}
             </span>
-          )}
-        </div>
+            {why.sub && (
+              <span className={why.mainEn ? undefined : 'em-en'} style={{ fontSize: 11 * k, marginTop: 4 * k }}>
+                {why.sub}
+              </span>
+            )}
+          </div>
+        </>
       )}
       {round(onClose, 954, 134.4, 30, <CloseDot />, m.close, 'emenu-detail-close')}
       {round(onPrev, 40, 369, 30, <ArrowDot dir="left" />, m.prevDish, 'emenu-detail-prev')}
       {round(onNext, 954, 369, 30, <ArrowDot dir="right" />, m.nextDish, 'emenu-detail-next')}
 
-      <div className="em-rise" style={{ ...box(40, 728 - HEADER_H - cardH, 944, cardH), background: 'var(--em-bg)', borderRadius: 3 }} data-testid="emenu-detail-card">
+      <div className="em-rise" style={{ ...box(40, cardTop, 944, cardH), background: 'var(--em-bg)', borderRadius: 3 }} data-testid="emenu-detail-card">
         <div style={{ ...box(0, 0, cardW, cardH / k), transform: k === 1 ? undefined : `scale(${k})`, transformOrigin: '0 0' }}>
           <div key={dish.id} className="em-swap" style={{ position: 'absolute', inset: 0 }}>
             {name.mainEn ? (

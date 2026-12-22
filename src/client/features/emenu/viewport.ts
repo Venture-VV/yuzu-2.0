@@ -91,3 +91,53 @@ export function settlePage(from: number, moved: number, velocity: number, count:
   else if (moved < -STAGE_W * 0.2 || velocity < -0.35) target = from - 1;
   return Math.max(0, Math.min(Math.max(0, count - 1), target));
 }
+
+// ───────────────────────── 菜品详情图片自适应 ─────────────────────────
+
+/** 菜品详情简介卡片下沿（设计稿 y 坐标，贴底留 40） */
+export const DETAIL_CARD_BOTTOM = 728;
+/** 菜品详情简介卡片高度（设计稿原样 153 / 放大一档 200） */
+export const DETAIL_CARD_H = { design: 153, big: 200 } as const;
+/** 菜品详情前景主图的左右留边：让开放大档 42px 的上一道 / 下一道 / 关闭圆按钮（边界 76 / 948）并留 12px 间距 */
+const DETAIL_STAGE_PAD_X = 88;
+/** 菜品详情前景主图的上下留边：距顶栏下沿与简介卡片上沿各留 16px，避免压图 */
+const DETAIL_STAGE_PAD_Y = 16;
+
+interface DetailRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * 菜品详情页里，简介卡片上方的安全展示区（相对顶栏下沿 headerH 的设计稿坐标）。
+ * 无论「原样」还是「放大」档，菜品主图都严格落在该区域内，不与卡片及圆按钮重叠。
+ */
+export function detailPhotoStage(headerH: number, large: boolean): DetailRect {
+  const cardH = large ? DETAIL_CARD_H.big : DETAIL_CARD_H.design;
+  const cardTop = DETAIL_CARD_BOTTOM - headerH - cardH;
+  return {
+    x: DETAIL_STAGE_PAD_X,
+    y: DETAIL_STAGE_PAD_Y,
+    w: STAGE_W - DETAIL_STAGE_PAD_X * 2,
+    h: Math.max(0, cardTop - DETAIL_STAGE_PAD_Y * 2),
+  };
+}
+
+/**
+ * 按图片原始宽高比等比自适应到卡片上方展示区（contain）：
+ * 竖图、方图、横图与超宽图均完整显现且居中，不裁切、不拉伸，也不会落入下方简介卡片遮挡区。
+ */
+export function fitDetailPhoto(stage: DetailRect, naturalW: number, naturalH: number): DetailRect {
+  if (stage.w <= 0 || stage.h <= 0 || naturalW <= 0 || naturalH <= 0) return stage;
+  const scale = Math.min(stage.w / naturalW, stage.h / naturalH);
+  const w = naturalW * scale;
+  const h = naturalH * scale;
+  return {
+    x: stage.x + (stage.w - w) / 2,
+    y: stage.y + (stage.h - h) / 2,
+    w,
+    h,
+  };
+}
