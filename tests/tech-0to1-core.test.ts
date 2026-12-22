@@ -48,6 +48,7 @@ const SPACES_CSV = [
   'L2,L,L105,休息大厅,1,合成床位 L105,,合成床位 L105,',
   'L3,S,S301,SPA,2,合成 SPA 房 S301,,合成 S301,',
   'L3,S,S302,SPA,2,合成 SPA 房 S302,,合成 S302,',
+  'L3,S,S303,SPA,2,合成 SPA 房 S303,,合成 S303,',
 ].join('\r\n');
 
 const enterGuest = async () => {
@@ -607,7 +608,7 @@ test('断点 5：废除清空旧座位屏 + 双 APK 补齐 + 钟房 2 分钟撤�
       rows: [
         {
           tagCode: gCancelled.tagCode,
-          spaceId: spaceId.S302,
+          spaceId: spaceId.S303,
           itemId: spaItemId,
           quantity: 1,
           technicianId: techCId,
