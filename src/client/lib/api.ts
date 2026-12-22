@@ -80,7 +80,7 @@ export function onAuthError(fn: Listener): () => void {
   };
 }
 
-type RequestOptions = { timeoutMs?: number; keepalive?: boolean; cache?: RequestCache };
+type RequestOptions = { timeoutMs?: number; keepalive?: boolean; cache?: RequestCache; headers?: Record<string, string> };
 
 /**
  * 发一个请求。服务器明确没处理的三种（系统忙、请求太频繁、系统正忙）原样自动重发：照 Retry-After，没有就 0.5、1、2 秒左右，
@@ -135,7 +135,7 @@ async function sendOnce<T>(method: 'GET' | 'POST' | 'PUT', url: string, body: un
     res = await fetch(url, {
       method,
       credentials: 'same-origin',
-      headers: body === undefined ? {} : { 'content-type': 'application/json' },
+      headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...options.headers },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: controller.signal,
       ...(options.keepalive ? { keepalive: true } : {}),
@@ -194,7 +194,7 @@ async function sendOnce<T>(method: 'GET' | 'POST' | 'PUT', url: string, body: un
 export const api = {
   /** timeoutMs：长轮询（康美养生页的呼叫弹窗，服务端最多等 20 秒）要比默认的 15 秒长 */
   get: <T>(url: string, options?: { timeoutMs?: number; cache?: RequestCache }) => request<T>('GET', url, undefined, options),
-  post: <T>(url: string, body?: unknown, options?: { timeoutMs?: number }) => request<T>('POST', url, body ?? {}, options),
+  post: <T>(url: string, body?: unknown, options?: { timeoutMs?: number; headers?: Record<string, string> }) => request<T>('POST', url, body ?? {}, options),
   put: <T>(url: string, body: unknown, options?: { timeoutMs?: number; keepalive?: boolean }) => request<T>('PUT', url, body, options),
 };
 

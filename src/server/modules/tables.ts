@@ -32,7 +32,7 @@ import type { Db, Tx } from '../db';
 import { consumeDiscountGrant } from '../auth/grants';
 import { guard, guardAny } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
-import type { Actor, Deps, OpContext } from '../lib/context';
+import type { Deps, OpContext } from '../lib/context';
 import { badRequest, conflict, notFound, unprocessable } from '../lib/errors';
 import { cents, idParam, parse, positiveCents } from '../lib/validate';
 import { loadSettings } from './settings';
@@ -42,7 +42,7 @@ import { expireMemberBonus } from './bonus';
 import { cancelKitchenItem, createKitchenItems, kitchenStationsOf, loadDiningRules, takeDishLimits, type KitchenLine } from './dining';
 import { authorizeLineVoid } from './dining-808';
 import { absorbOverScan, assertSettled, getCheckout, Payment, recordCheckoutPayments, snapshotCheckoutItems, splitPayments } from './frontdesk/checkout';
-import { verifyPayPinsForOp, walletPinsOf, withoutPins } from './frontdesk';
+import { assertNoRepeat, verifyPayPinsForOp, walletPinsOf, withoutPins } from './frontdesk';
 import { couponLines, memberCouponOptions, couponMomentOf } from './coupon-checkout';
 import { assertCanFix, businessDate, hashRequest, loadFrontdeskRules, nextDocNo, runIdempotent, saveKey, setTxTimeouts } from './frontdesk/common';
 import { loadPricedItems, priceLine } from './pricing';
@@ -567,7 +567,7 @@ export async function postTableCharges(deps: Deps, id: number, raw: unknown, ctx
       deps,
       s,
       { key, lines: input.lines, expectedTotal: input.expectedTotal, orderNote: input.orderNote },
-      { actor: ctx.actor, at },
+      { ...ctx, at },
       // 8.1.15（块 B3）：按出品口逐行核对下单权限（重提时这里不再走：编号已有结果，照原样返回）
       { checkOutlets: true },
     );
@@ -605,7 +605,7 @@ export async function postSessionLinesTx(
   deps: Deps,
   s: Pick<LockedSession, 'id' | 'billId' | 'kind' | 'tableId'>,
   input: { key: string; lines: TableOrderLine[]; expectedTotal: number; orderNote?: string },
-  ctx: { actor: Actor; at: Date },
+  ctx: Pick<OpContext, 'actor' | 'login' | 'repeatSeen'> & { at: Date },
   opts: { checkOutlets: boolean },
 ): Promise<{ total: number; lines: { name: string; quantity: number; note: string }[]; orderNo: string | null; pricedOnSite: Record<string, unknown>[]; date: string }> {
   const key = input.key;
@@ -670,6 +670,8 @@ export async function postSessionLinesTx(
   if (total !== input.expectedTotal) {
     throw conflict('PRICE_CHANGED', '菜价刚刚有调整，本次合计与确认时不同，请核对后重新确认', { total });
   }
+  // 重复下单提醒（防并发 BK7）：别处刚给这桌点过同样的，先问一句
+  await assertNoRepeat(tx, { billId: s.billId, where: '桌', lines: lines.map((l) => ({ ...l, source: 'dining' })), at, ctx });
   const date = await businessDate(tx, deps, at);
   // 沽清（明细之前）：今天还剩的份数不够整笔拒绝；套餐的子项各扣各的（8.1.17 BW7）
   const limited = await takeDishLimits(tx, limitLinesOf(lines), date, clock);
@@ -682,9 +684,9 @@ export async function postSessionLinesTx(
   const written: { lineId: number; amount: number }[] = [];
   for (const [i, l] of lines.entries()) {
     const [row] = await tx<{ id: number }[]>`
-      INSERT INTO bill_lines (bill_id, source, item_id, tier, name, unit_price, quantity, amount, post_key, business_date, posted_by, posted_at, addon_of)
+      INSERT INTO bill_lines (bill_id, source, item_id, tier, name, unit_price, quantity, amount, post_key, business_date, posted_by, posted_at, addon_of, posted_login)
       VALUES (${s.billId}, 'dining', ${l.itemId}, ${l.tier}, ${l.name}, ${l.unitPrice}, ${l.quantity}, ${l.amount}, ${key}, ${date},
-              ${ctx.actor.id}, ${at}, ${l.addonOf === null ? null : kitchen[l.addonOf]!.billLineId})
+              ${ctx.actor.id}, ${at}, ${l.addonOf === null ? null : kitchen[l.addonOf]!.billLineId}, ${ctx.login ?? null})
       RETURNING id`;
     written.push({ lineId: row!.id, amount: l.amount });
     kitchen.push({

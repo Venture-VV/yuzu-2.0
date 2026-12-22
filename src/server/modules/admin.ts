@@ -519,6 +519,22 @@ export async function ruleCatalog(db: Db): Promise<RuleEntry[]> {
     dflt: fdd.serviceFeeBp,
     metaKey: 'frontdesk_rules',
   });
+  // 防并发 BK7（店主 2026-12-22）：重复下单提醒
+  const repeatText = (m: number) => (m > 0 ? `往回看 ${m} 分钟` : '关');
+  add({
+    key: 'frontdesk_rules.repeatOrderMinutes',
+    group: 'frontdesk',
+    label: '重复下单提醒',
+    value: repeatText(fd.repeatOrderMinutes),
+    defaultValue: repeatText(fdd.repeatOrderMinutes),
+    pending: false,
+    section: 'tags',
+    tab: 'rules',
+    hint: '同一张手牌（一桌）几分钟内别人或另一处登录刚点过同样的，提交时先问一句，可以继续',
+    current: fd.repeatOrderMinutes,
+    dflt: fdd.repeatOrderMinutes,
+    metaKey: 'frontdesk_rules',
+  });
   add({
     key: 'frontdesk_rules.roundOff',
     group: 'frontdesk',

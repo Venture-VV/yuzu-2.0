@@ -4,6 +4,7 @@
 
 import { toHalfWidth } from './halfwidth';
 import { DEFAULT_MASSAGE_GIFT_RULES } from './cashier-gifts';
+import { DEFAULT_REPEAT_MINUTES } from './repeat-order';
 import type { BackfillMark } from './backfill';
 import type { PriceTier } from './catalog';
 import type { CheckoutDetail } from './checkout';
@@ -112,6 +113,8 @@ export interface FrontdeskRules {
    * 每位客人结账时记一行「服务费 10%」（算法见 @shared/frontdesk-billing）。桌台结账照旧用桌台自己的服务费
    */
   serviceFeeBp: number;
+  /** 重复下单提醒（防并发 BK7，店主 2026-12-22）：几分钟内别人或另一处登录点过同样的就先问一句；0 = 关，默认 3 */
+  repeatOrderMinutes: number;
   /** 手牌结账自动抹零（门店需求 1205-18，默认不抹，待店主确认）：抹掉哪一档的零头，见 @shared/frontdesk-billing */
   roundOff: import('./frontdesk-billing').RoundOffMode;
   /**
@@ -178,6 +181,7 @@ export const DEFAULT_FRONTDESK_RULES: FrontdeskRules = {
   invoiceQrBaseUrl: '',
   cabinetParity: 'none',
   serviceFeeBp: 0,
+  repeatOrderMinutes: DEFAULT_REPEAT_MINUTES,
   roundOff: 'none',
   massageGift: DEFAULT_MASSAGE_GIFT_RULES,
 };

@@ -149,6 +149,8 @@ test('会员档级与 VIP 柜（会员体系 v2，v0.7.23）', async ({ step }) 
       shiftBlind: false,
       // 收银台改版 CX74（setup 给旧用例关上了，默认开）
       manualScanPayBlock: false,
+      // 防并发 BK7：重复下单提醒往回看几分钟（默认 3，0 = 关）
+      repeatOrderMinutes: 3,
       // 1205-00 / 1205-18：手牌结账服务费（默认 0 = 不收）与自动抹零（默认不抹）
       serviceFeeBp: 0,
       roundOff: 'none',

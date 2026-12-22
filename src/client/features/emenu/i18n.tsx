@@ -10,6 +10,7 @@
 // 后台的版面预览也用这一份（不包 LangProvider 时是中文）。
 
 import { createContext, useContext } from 'react';
+import { repeatAgo } from '@shared/repeat-order';
 import {
   EMENU_BLOCK_LABELS,
   dishOpensAt,
@@ -148,6 +149,11 @@ const ZH = {
   notPlaced: (reason: string) => `这一单没有下成：${reason}。菜还在「未下单」里，可以改了再下单。`,
   refused: '门店系统拒绝了',
   gotIt: '知道了',
+  repeatLine: (name: string, quantity: number, minutes: number) => `${name} ×${quantity}（${repeatAgo(minutes)}）`,
+  repeatAsk: (total: number) => `${total ? `等 ${total} 样，` : ''}这一单还没有下，还要再加一份吗？`,
+  repeatNo: '先不加',
+  repeatYes: '再加一份',
+  repeatStopped: '刚点过同样的，先不加',
   previewOnly: '这是工作台的预览：不能下单',
   pinStep: `这一步要服务员输入 ${EMENU_PIN_LENGTH} 位点单密码`,
   thisOrder: '这一单',
@@ -325,6 +331,11 @@ const EN: typeof ZH = {
   notPlaced: (reason) => `This order was not placed: ${reason}. Your dishes are still in the cart — adjust and order again.`,
   refused: 'Refused by the store system',
   gotIt: 'OK',
+  repeatLine: (name, quantity, minutes) => `${name} ×${quantity} (${minutes < 1 ? 'just now' : `${minutes} min ago`})`,
+  repeatAsk: (total) => `${total ? `${total} items in all. ` : ''}This order is not placed yet. Order these again?`,
+  repeatNo: 'Not now',
+  repeatYes: 'Order again',
+  repeatStopped: 'the same items were ordered a moment ago',
   previewOnly: 'Workbench preview — ordering is off',
   pinStep: `Staff: please enter the ${EMENU_PIN_LENGTH}-digit order PIN`,
   thisOrder: 'Order',

@@ -52,7 +52,7 @@ import { tabletMealAt } from '@shared/emenu-menus';
 import type { Db, Sql, Tx } from '../../db';
 import { writeAudit } from '../../lib/audit';
 import { clockIn } from '../../lib/dates';
-import type { Actor, Deps } from '../../lib/context';
+import type { Actor, Deps, OpContext } from '../../lib/context';
 import { AppError, badRequest, conflict, notFound, unprocessable } from '../../lib/errors';
 import { isFenced } from '../../lib/fences';
 import { hashRequest } from '../../lib/idempotency';
@@ -703,7 +703,9 @@ async function orderByKey(db: Db, key: string): Promise<Omit<EmenuOrderResult, '
  * device 是平板登录的账号（要「打开平板点餐」）；经办人是点单密码对应的服务员（要「餐饮点单」+「前台挂账」）。
  * 同一个操作编号只生效一次：原样重提返回第一次的结果（重提也要输对点单密码）。
  */
-export async function placeEmenuOrder(deps: Deps, raw: unknown, device: Actor, source: string): Promise<EmenuOrderResult> {
+export async function placeEmenuOrder(deps: Deps, raw: unknown, from: OpContext): Promise<EmenuOrderResult> {
+  const device = from.actor;
+  const source = from.ip ?? '';
   const input = parse(OrderInput, raw);
   const rules = await loadEmenuRules(deps.sql);
   if (!rules.enabled || !(await loadDiningRules(deps.sql)).enabled) throw disabledError();
@@ -736,7 +738,7 @@ export async function placeEmenuOrder(deps: Deps, raw: unknown, device: Actor, s
   // 断网补单网通了自动发，不再输密码（ZB20）：经办人记这台平板，操作记录写明没核对点单密码
   const waiter = input.queuedAt !== undefined ? device : await orderOperator(deps, rules, raw, device, source);
 
-  if (input.visitId === 0) return placeTableOrder(deps, input, { rules, avoid, note }, waiter, device, source);
+  if (input.visitId === 0) return placeTableOrder(deps, input, { rules, avoid, note }, waiter, from);
 
   const { clientKey: key, ...payload } = input;
   const tagCode = normalizeTagCode(input.tagCode);
@@ -802,7 +804,7 @@ export async function placeEmenuOrder(deps: Deps, raw: unknown, device: Actor, s
         backfill: undefined,
       },
       { key, requestHash, backfill: null, deliverTo: tableName },
-      { actor: waiter, ip: source, at },
+      { ...from, actor: waiter, at },
       { dining: { onlyKitchen: true } },
     );
     const date = await businessDate(tx, deps, at);
@@ -846,9 +848,11 @@ async function placeTableOrder(
   input: z.infer<typeof OrderInput>,
   composed: { rules: EmenuRules; avoid: string[]; note: string },
   waiter: Actor,
-  device: Actor,
-  source: string,
+  /** 这台平板的登录（平板登录的账号、来源、哪一处登录） */
+  from: OpContext,
 ): Promise<EmenuOrderResult> {
+  const device = from.actor;
+  const source = from.ip ?? '';
   const { rules, avoid, note } = composed;
   const { clientKey: key, ...payload } = input;
   const requestHash = hashRequest({ emenu: 1, ...payload, tagCode: '', avoid });
@@ -910,7 +914,7 @@ async function placeTableOrder(
         lines: input.lines.map((l) => ({ itemId: l.itemId, quantity: l.quantity, note: note || undefined, methods: l.methods, addonOf: l.addonOf, swaps: l.swaps })),
         expectedTotal: input.expectedTotal,
       },
-      { actor: waiter, at },
+      { ...from, actor: waiter, at },
       { checkOutlets: false },
     );
     const quantity = posted.lines.reduce((n, l) => n + l.quantity, 0);
