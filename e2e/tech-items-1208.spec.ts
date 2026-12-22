@@ -57,6 +57,8 @@ test.describe('技师项目正式表（12.08 第 3 批）', () => {
     await login(page);
     await page.goto('/admin/catalog/official');
     const apply = page.getByTestId('official-apply');
+    // 等正式表计划加载完再看按钮是否禁用，避免接口尚未返回时 !plan 导致误判跳过
+    await expect(page.getByTestId('official-table')).toContainText(`共 ${TANGQI_ITEMS.length} 项`);
     await expect(apply).toBeVisible();
     test.skip(await apply.isDisabled(), '演示库和正式表已经一致，没有可套用的');
     const sent: { clientKey: string; planHash: string }[] = [];
