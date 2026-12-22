@@ -58,7 +58,7 @@ import { askRefundRef } from './cashierDeskStay';
 import { askAwayPlan, awayMinutesLabel, awayPendingOf, awayTargetsOf, awayWalletOk, offerAwaySlip, type AwayPlan } from './cashierDeskAway';
 import { useFrontlineAltKeys } from './frontlineAltKeys';
 import { pinInto } from './deskMember';
-import type { PayRow, usePayRows } from '../frontdesk/payments';
+import { attachedTxIdsOf, type PayRow, type usePayRows } from '../frontdesk/payments';
 import { seedPresetsFor, WAIVE_REASON_MAX } from './cashierDeskPay';
 import { dueSplitText, reduceAuthLines, reduceLiveText, reducePreviewOf, type DueSplit } from './cashierDeskReduce';
 import { frontdeskPendingNow, type useFrontdeskOp } from '../frontdesk/pending';
@@ -1036,11 +1036,18 @@ export function useCashierDeskScan({
     setScan({ busy: true, error: null, tx: null, uncertain: null, pollUntil: 0 });
     try {
       const scope = visitIds.length ? { visitIds: [...visitIds] } : {};
-      scanSettle(await api.post<PayTxView>('/api/pay/terminal', { clientKey: pending.key, provider, purpose: 'checkout', amountCents, authCode: code, ...scope }, { timeoutMs: 30_000 }));
+      scanSettle(
+        await api.post<PayTxView>(
+          '/api/pay/terminal',
+          { clientKey: pending.key, provider, purpose: 'checkout', amountCents, authCode: code, attachedTxIds: attachedTxIdsOf(pay.rows), ...scope },
+          { timeoutMs: 30_000 },
+        ),
+      );
     } catch (e) {
       if (e instanceof UncertainError) setScan({ busy: false, error: null, tx: null, uncertain: pending, pollUntil: 0 });
       else {
         savePending(null);
+        void qc.invalidateQueries({ queryKey: payKeys.open }); // 被别处的收款拦下的，马上列出来（PayConflictNotice）
         setScan({ busy: false, error: errorMessage(e), tx: null, uncertain: null, pollUntil: 0 });
       }
     }

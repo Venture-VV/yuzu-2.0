@@ -821,6 +821,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '1055_gf_petty_sources_validate.sql',
   '1056_gf_control_references.sql',
   '1057_gf_control_references_validate.sql',
+  '1070_pay_conflict_grant.sql',
+  '1071_pay_conflict_grant_validate.sql',
 ];
 
 /** 从 first（含）起到最后一个迁移：升级用例从某个版本的库升级时应该应用的迁移 */

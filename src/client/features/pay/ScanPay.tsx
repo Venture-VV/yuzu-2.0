@@ -92,6 +92,8 @@ export function loadPending(): PendingScan | null {
 export interface PayScope {
   visitIds?: readonly number[];
   tableSessionIds?: readonly number[];
+  /** 防并发 BK3：已经记进这次收款的几笔；服务端见到别的到账没入账就拦，不让客人付两次 */
+  attachedTxIds?: readonly number[];
 }
 const scopeBody = (s?: PayScope) => (s?.visitIds?.length ? { visitIds: [...s.visitIds] } : s?.tableSessionIds?.length ? { tableSessionIds: [...s.tableSessionIds] } : {});
 /** 这笔扫码是不是为这次结账收的（没记范围的旧交易不限） */
@@ -225,7 +227,14 @@ export function ScanPayDialog({
     try {
       const r = await api.post<PayTxView>(
         '/api/pay/terminal',
-        { clientKey: pending.key, provider, purpose, amountCents, authCode: authCode.trim(), ...(purpose === 'checkout' ? scopeBody(scope) : {}) },
+        {
+          clientKey: pending.key,
+          provider,
+          purpose,
+          amountCents,
+          authCode: authCode.trim(),
+          ...(purpose === 'checkout' ? { ...scopeBody(scope), ...(scope?.attachedTxIds ? { attachedTxIds: [...scope.attachedTxIds] } : {}) } : {}),
+        },
         { timeoutMs: 30_000 },
       );
       setTx(r);
@@ -239,6 +248,7 @@ export function ScanPayDialog({
       if (e instanceof UncertainError) setUncertain(pending);
       else {
         savePending(null);
+        void qc.invalidateQueries({ queryKey: payKeys.open });
         setError(errorMessage(e));
       }
     } finally {

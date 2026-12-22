@@ -2209,6 +2209,57 @@ test.describe('前端线 · 收银台（新版）· 收款方式与 ⌥ 键（�
     }
   });
 
+  test('别处收了没入账的钱（防并发 BK2–BK5）：收款区上面写明是谁收的，能请经理放行；接上就记进这次收款、不再提醒', async ({ page }) => {
+    // 「没入账的」列表换成假的（不碰真的交易），只核对提醒与接上，不结账
+    await page.route('**/api/pay/terminal/status', (route) => route.fulfill({ json: { mode: 'mock', enabled: true, fault: null, manualAllowed: true } }));
+    let visitId = 0;
+    await page.route('**/api/pay/terminal/open', (route) =>
+      route.fulfill({
+        json: [
+          {
+            id: 991_001,
+            outTradeNo: 'YZPE2E991001',
+            provider: 'wechat',
+            purpose: 'checkout',
+            amountCents: 100,
+            status: 'paid',
+            providerTradeNo: 'MOCKE2E991001',
+            paidAt: new Date().toISOString(),
+            failReason: null,
+            refundCents: 0,
+            consumed: null,
+            scope: { visitIds: [visitId], tagCodes: ['E2E'], tableSessionIds: [], tableNames: [] },
+            staffId: 990_000,
+            staffName: '小王',
+            createdAt: new Date().toISOString(),
+            refunds: [],
+          },
+        ],
+      }),
+    );
+    await login(page, 'xiaozhou');
+    const prep = await preparePayKeys(page);
+    try {
+      await prep.ready();
+      visitId = prep.visitId()!;
+      await openDesk(page);
+      await openTag(page, prep.tag);
+      await page.keyboard.press('F12');
+      const notice = page.getByTestId('pay-conflict');
+      await expect(notice).toContainText('小王 的微信 ¥1.00');
+      await notice.getByTestId('pay-conflict-pass').click();
+      await page.getByTestId('pay-conflict-reason').fill('客人改付现金');
+      await page.getByTestId('pay-conflict-confirm').click();
+      await expect(page.getByText('还有没处理的扫码 / POS 钱，先结账')).toBeVisible();
+      await page.keyboard.press('Escape');
+      await notice.getByTestId('pay-conflict-attach-991001').click();
+      await expect(page.getByTestId('pay-got')).toContainText('微信 ¥1.00');
+      await expect(notice).toHaveCount(0);
+    } finally {
+      await prep.cleanup();
+    }
+  });
+
   test('扫码通道没开：扫码支付是灰的、写明原因，默认人民币现金；↑↓、⌥1、点它都进不了「等待扫码」；微信、支付宝到账后手动登记', async ({ page }) => {
     // 通道没开：只把这一页取到的通道状态换成「没开」（不改门店设置）
     await page.route('**/api/pay/terminal/status', (route) => route.fulfill({ json: { mode: 'off', enabled: false } }));

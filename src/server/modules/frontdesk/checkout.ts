@@ -20,6 +20,7 @@
 // 拆分（收银台抢救 2026-12-05）：请求格式 checkout-input.ts、结账前核对 checkout-preview.ts、收款入账 checkout-payments.ts、
 // 反结账 checkout-void.ts、查询 checkout-read.ts；这里只留结账本身。
 
+import { assertPaySettled } from '../pay-conflict';
 import { processRefunds } from '../pay-terminal';
 import { normalizeTagCode } from '@shared/frontdesk';
 import { isFreeTicket, type CheckoutDetail } from '@shared/checkout';
@@ -250,6 +251,13 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
       if (v.groupId !== p.groupId) throw conflict('VISIT_CHANGED', '同行组刚刚有变化，请刷新后重试');
     }
     const locked = new Map(ids.map((id) => [id, lockedAll.get(id)!]));
+    // 防并发 BK4：这几张还有别处在收、或收了没入账的钱，先处理掉再结
+    if (!options.history)
+      await assertPaySettled(
+        tx,
+        { visitIds: ids, tableSessionIds: [] },
+        { usedTxIds: input.payments.flatMap((p) => ('payTxId' in p && p.payTxId ? [p.payTxId] : [])), grantId: input.payConflictGrantId, actor: ctx.actor, key },
+      );
     // 收银台改版 CX49：代付的两张一起离场（被代付的只能和付钱的那张一起结）
     await assertPayByTogether(tx, ids, stayIds);
     // CX12：留下的每张按此刻的全额先付（与结账同一套算法；页面看到的对不上就是过时了）

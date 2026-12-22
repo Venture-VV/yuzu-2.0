@@ -375,6 +375,7 @@ export function CashierDeskPage() {
         tickets: [],
         expectedTotal: total! + pay.serviceFee.amount, // 含这次的服务费（CX03 按收款里的优惠算，服务端同样算、对不上拒绝）
         payments,
+        ...(pay.conflictGrant ? { payConflictGrantId: pay.conflictGrant } : {}), // BK5：经理授权先不用别处收的钱
         ...(pay.overScan > 0 ? { scanRefund: pay.overScan } : {}), // CX52：多扫的结账时原路退回（服务端核对同一个数）
         ...(p.lineDiscountAmount !== undefined ? { expectedLineDiscount: p.lineDiscountAmount } : {}),
         ...(giftOff ? { massageGift: false } : {}), // AY7：点了「不用按摩礼遇」
@@ -1303,6 +1304,7 @@ export function CashierDeskPage() {
           setUnstartedOk={setUnstartedOk}
           refreshTeam={refreshTeam}
           showRows={showRows}
+          payFor={{ visitIds: awayPay.visitIds ?? visitIds, current: scan.tx?.id ?? posPush.pos.tx?.id, canPass: !awayPlan && !leavePlan }}
           pay={pay}
           backfill={backfill}
           preview={preview}

@@ -23,6 +23,7 @@ import { Dialog } from '../../components/Overlay';
 import { Button, Notice, Skeleton, Textarea } from '../../components/ui';
 import { CheckoutReceipt } from '../frontdesk/CheckoutReceipt';
 import { PaymentsSection, usePayRows } from '../frontdesk/payments';
+import { PayConflictNotice } from '../pay/PayConflictNotice';
 import { PendingPanel, useFrontdeskOp } from '../frontdesk/pending';
 import { usePinPrompt, withPins } from '../frontline/deskMember';
 import { useToast } from '../../components/Toast';
@@ -153,6 +154,7 @@ export function TableCheckoutDialog({
         expectedTotal: total!,
         payments,
         ...(pay.overScan > 0 ? { scanRefund: pay.overScan } : {}),
+        ...(pay.conflictGrant ? { payConflictGrantId: pay.conflictGrant } : {}), // BK5
         note: note.trim(),
         ...(short > 0 && topUp ? { minSpendTopUp: true } : {}),
       },
@@ -302,7 +304,8 @@ export function TableCheckoutDialog({
           )
         )}
 
-        {/* 收款 */}
+        {/* 收款：别处在收、收了没入账的先写在上面（防并发 BK2–BK5） */}
+        <PayConflictNotice pay={pay} scope={{ tableSessionIds: sessionIds }} errorCode={op.state.phase === 'error' ? op.state.code : null} />
         <PaymentsSection
           pay={pay}
           total={total}

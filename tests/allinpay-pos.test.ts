@@ -179,6 +179,30 @@ test('推单到 POS：刷成入账、原样重提、一台 POS 一笔', async ({
     await posSettled(ok.body.id);
     await api(ctx.app, duty, 'POST', `/api/pay/terminal/${ok.body.id}/refund`, { clientKey: randomUUID(), reason: '用例收尾' });
   });
+
+  await step('同一张手牌同时推到两台 POS（防并发 BK2）：只成一笔；还在等的时候扫码也拦，结账也拦', async () => {
+    const v = await enter();
+    mis.payScript.push('held', 'held');
+    const [x, y] = await Promise.all([push(1500, { visitIds: [v] }), push(1500, { visitIds: [v], cashId: 'C02' }, clerk2)]);
+    expect([x.status, y.status].sort()).toEqual([201, 409]);
+    expect((x.status === 409 ? x : y).body.error.code).toBe('PAY_TX_CONFLICT');
+    const ok = x.status === 201 ? x : y;
+    const scan = await api(ctx.app, clerk2, 'POST', '/api/pay/terminal', {
+      clientKey: randomUUID(),
+      provider: 'wechat',
+      purpose: 'checkout',
+      amountCents: 1500,
+      authCode: '134567890123450001',
+      visitIds: [v],
+    });
+    expect(scan.body.error).toMatchObject({ code: 'PAY_TX_CONFLICT', details: { txs: [{ id: ok.body.id, status: 'paying' }] } });
+    const due = await total([v]);
+    expect((await checkout([v], due, [{ method: 'cash', amount: due, ref: '' }])).body.error.code).toBe('PAY_TX_PENDING');
+    mis.payScript.length = 0;
+    mis.release();
+    await posSettled(ok.body.id);
+    await api(ctx.app, duty, 'POST', `/api/pay/terminal/${ok.body.id}/refund`, { clientKey: randomUUID(), reason: '用例收尾' });
+  });
 });
 
 test('推单没刷成、没结果：记失败、查回、确认没收', async ({ step }) => {

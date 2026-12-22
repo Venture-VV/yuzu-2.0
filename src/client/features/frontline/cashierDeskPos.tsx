@@ -123,11 +123,14 @@ export function useCashierDeskPos({
     setPos({ ...IDLE, busy: true });
     try {
       const scope = visitIds.length ? { visitIds: [...visitIds] } : {};
-      settle(await api.post<PayTxView>('/api/pay/pos', { clientKey: pending.key, cashId: terminal.cashId, purpose: 'checkout', amountCents, ...scope }, { timeoutMs: 20_000 }));
+      settle(
+        await api.post<PayTxView>('/api/pay/pos', { clientKey: pending.key, cashId: terminal.cashId, purpose: 'checkout', amountCents, attachedTxIds: attached, ...scope }, { timeoutMs: 20_000 }),
+      );
     } catch (e) {
       if (e instanceof UncertainError) setPos({ ...IDLE, uncertain: pending });
       else {
         writeLocal(PENDING_KEY, null);
+        void qc.invalidateQueries({ queryKey: payKeys.open }); // 被别处的收款拦下的，马上列出来（PayConflictNotice）
         setPos({ ...IDLE, error: errorMessage(e) });
       }
     }
