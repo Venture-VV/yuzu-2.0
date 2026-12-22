@@ -11,7 +11,7 @@ import { emenuLayoutIssues, type StudioIssueTarget } from './emenu-check';
 import { componentCycles, expandedCount } from './components';
 import { deviceStage, imageUpscale, type EmenuDevice } from './devices';
 import { STUDIO_SURFACE_DEFS, themeColor, type StudioBlockDef, type StudioPropDef, type StudioSurfaceDef } from './surfaces';
-import { emenuHasZh, isEmenuLayout } from '../emenu';
+import { emenuHasZh, isEmenuLayout, isGridLayout, parseVariantLayout } from '../emenu';
 
 export interface StudioIssue {
   level: 'error' | 'warn';
@@ -256,9 +256,10 @@ export function validateStudioDoc(doc: StudioDoc): StudioIssue[] {
       err(def.templates ? `单独改过的一页（${page}）没有「${p.layout}」这种版式` : `${def.label}没有卡片模板`);
       continue;
     }
+    const parsed = parseVariantLayout(p.layout);
     const variant = p.variant ? doc.layouts?.[p.variant] : undefined;
     if (p.variant && (!variant || variant.base !== p.layout)) err(`一页（${page}）用的新增版式「${p.variant}」${variant ? `不是在「${p.layout}」上改的` : '已经没有了'}`);
-    const layer = variant ? variant.slots : doc.templates?.[p.layout];
+    const layer = variant ? variant.slots : parsed ? doc.layouts?.[parsed.id]?.slots : doc.templates?.[p.layout];
     for (const [key, o] of Object.entries(p.slots)) {
       const slot = t.slots.find((x) => x.key === key);
       if (!slot) err(`版式「${p.layout}」里没有「${key}」这一块`);
@@ -348,9 +349,12 @@ export function checkStudioDoc(doc: StudioDoc, ctx: StudioCheckContext = {}): St
     const height = s?.height ?? def.size.h;
     walkNodes(nodes, (n, _depth, parent) => {
       if (n.hidden) return;
-      // 跟着的版式已经没有了（2026-12-19）：平板上哪一页都不画它
-      if (isLayoutNode(n) && !isEmenuLayout(n.onLayout) && !doc.layouts?.[n.onLayout])
-        add('warn', `「${n.name || n.id}」跟着的那种版式已经删掉了，平板上哪一页都不显示：删掉它，或在右边「放在哪」改成每一页都有`, screenDef.key, n.id);
+      // 跟着的版式已经没有了（2026-12-19）：平板上哪一页都不画它（衍生版式编号 var_… 也要核对还在 doc.layouts 里）
+      if (isLayoutNode(n)) {
+        const pv = parseVariantLayout(n.onLayout);
+        const alive = pv ? doc.layouts?.[pv.id]?.base === pv.base : isGridLayout(n.onLayout) ? !!doc.grids?.[n.onLayout] : isEmenuLayout(n.onLayout) || !!doc.layouts?.[n.onLayout];
+        if (!alive) add('warn', `「${n.name || n.id}」跟着的那种版式已经删掉了，平板上哪一页都不显示：删掉它，或在右边「放在哪」改成每一页都有`, screenDef.key, n.id);
+      }
       // 整块在画布外面（整屏自动排列时不看 x / y）
       if (!parent && !isFlow(s?.layout) && (n.x >= def.size.w || n.y >= height || n.x + n.w <= 0 || n.y + n.h <= 0))
         add('warn', `「${n.name || n.id}」整块在画布外面，${def.kind === 'tablet' ? '平板' : '手机'}上看不到`, screenDef.key, n.id);

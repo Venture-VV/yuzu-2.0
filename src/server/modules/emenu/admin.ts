@@ -21,11 +21,15 @@ import {
   DEFAULT_EMENU_RULES,
   emenuNoteWorstCase,
   EMENU_LAYOUT_INFO,
+  EMENU_LAYOUTS,
   emenuLayoutInfo,
   isEmenuLayout,
   isGridLayout,
+  isStdLayout,
+  variantLayoutKey,
   type EmenuGridChoice,
   type EmenuGridLayout,
+  type EmenuVariantLayout,
   emenuHasZh,
   EMENU_MAX_AVOID_OPTIONS,
   EMENU_MAX_FOOTER,
@@ -187,25 +191,58 @@ async function publishedCards(db: Db): Promise<Pick<EmenuAdmin, 'templates' | 'd
     dishStates: doc?.dishStates ?? null,
     pages: doc?.pages ?? null,
     layouts: doc?.layouts ?? null,
-    grids: await gridChoices(db, doc?.grids),
+    grids: await gridChoices(db, doc?.grids, doc?.layouts),
   };
 }
 
+const CUSTOM_VARIANT_ID_RE = /^u[a-z0-9]{3,15}$/;
+
 /**
- * 排页时能选的自定义版式（2026-12-16，WP7）：工作台草稿里的（新建了还没发布的也列，写「还没发布」）与发布的版面里的。
- * 名字照草稿的；草稿里删掉了、发布的版面里还有的照旧列（平板上还照它画）
+ * 排页时能选的工作台自建版式（WP7 + 2026-12-22 统一入口）：
+ * 既包含新建的网格自定义版式（doc.grids），也包含基于内置 11 种复制/上传的衍生版式（doc.layouts，对外编号 var_<基础版式>_<u编号>）。
+ * 草稿里的（新建了还没发布的也列，写「还没发布」）与发布的版面里的都列；名字照草稿的，草稿删掉了但发布的里还有的照旧列（平板上还照它画）
  */
-async function gridChoices(db: Db, published: Record<string, { name: string }> | undefined): Promise<EmenuGridChoice[]> {
-  const [row] = await db<{ grids: unknown }[]>`SELECT doc -> 'grids' AS grids FROM studio_designs WHERE surface = 'emenu' AND store_id = ${currentStoreId()}`;
-  const draft = new Map<string, string>();
+async function gridChoices(
+  db: Db,
+  publishedGrids: Record<string, { name: string }> | undefined,
+  publishedLayouts: Record<string, { name: string; base: string }> | undefined,
+): Promise<EmenuGridChoice[]> {
+  const [row] = await db<{ grids: unknown; layouts: unknown }[]>`
+    SELECT doc -> 'grids' AS grids, doc -> 'layouts' AS layouts FROM studio_designs WHERE surface = 'emenu' AND store_id = ${currentStoreId()}`;
+  const draftGrids = new Map<string, string>();
   if (row?.grids && typeof row.grids === 'object')
     for (const [key, g] of Object.entries(row.grids as Record<string, unknown>)) {
       const name = (g as { name?: unknown } | null)?.name;
-      if (isGridLayout(key) && typeof name === 'string' && name.trim()) draft.set(key, name.trim().slice(0, 16));
+      if (isGridLayout(key) && typeof name === 'string' && name.trim()) draftGrids.set(key, name.trim().slice(0, 16));
     }
   const out: EmenuGridChoice[] = [];
-  for (const [key, name] of draft) out.push({ key: key as EmenuGridLayout, name, published: !!published?.[key] });
-  for (const [key, g] of Object.entries(published ?? {})) if (!draft.has(key) && isGridLayout(key)) out.push({ key, name: g.name, published: true });
+  for (const [key, name] of draftGrids) out.push({ key: key as EmenuGridLayout, name, published: !!publishedGrids?.[key] });
+  for (const [key, g] of Object.entries(publishedGrids ?? {})) if (!draftGrids.has(key) && isGridLayout(key)) out.push({ key, name: g.name, published: true });
+
+  // 基于内置 11 种复制/上传的衍生版式（2026-12-22 统一入口）：按基础版式顺序、名字排，便于下拉查找
+  const stdOrder = (b: string) => (EMENU_LAYOUTS as readonly string[]).indexOf(b);
+  const variantRows: Array<{ key: EmenuVariantLayout; base: string; name: string; published: boolean }> = [];
+  const seenVariants = new Set<string>();
+  if (row?.layouts && typeof row.layouts === 'object') {
+    for (const [id, raw] of Object.entries(row.layouts as Record<string, unknown>)) {
+      if (!CUSTOM_VARIANT_ID_RE.test(id) || !raw || typeof raw !== 'object') continue;
+      const { base, name } = raw as { base?: unknown; name?: unknown };
+      if (typeof base !== 'string' || !isStdLayout(base) || typeof name !== 'string' || !name.trim()) continue;
+      const key = variantLayoutKey(base, id);
+      seenVariants.add(key);
+      const pub = publishedLayouts?.[id];
+      variantRows.push({ key, base, name: name.trim().slice(0, 16), published: !!pub && pub.base === base });
+    }
+  }
+  for (const [id, l] of Object.entries(publishedLayouts ?? {})) {
+    if (!CUSTOM_VARIANT_ID_RE.test(id) || !isStdLayout(l.base)) continue;
+    const key = variantLayoutKey(l.base, id);
+    if (seenVariants.has(key)) continue;
+    seenVariants.add(key);
+    variantRows.push({ key, base: l.base, name: l.name.trim().slice(0, 16), published: true });
+  }
+  variantRows.sort((a, b) => stdOrder(a.base) - stdOrder(b.base) || a.name.localeCompare(b.name, 'zh'));
+  for (const v of variantRows) out.push({ key: v.key, name: v.name, published: v.published });
   return out;
 }
 

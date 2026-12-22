@@ -6,7 +6,7 @@
 // 自定义版式（2026-12-16）也能导出：base 是它的编号（几道、几张、怎么排在里面）；上传时照同样的排法新建一种（换一个新编号）。
 
 import { z } from 'zod';
-import { emenuLayoutInfo, isEmenuLayout, type EmenuLayout } from '../emenu';
+import { emenuLayoutInfo, isEmenuLayout, parseVariantLayout, stdBaseLayout, type EmenuLayout } from '../emenu';
 import { slotOverrideIssues } from './check';
 import { emenuTemplate } from './emenu-templates';
 import { effectiveOverride } from './emenu-edit';
@@ -30,21 +30,24 @@ export interface LayoutFile {
   exportedAt: string;
 }
 
-/** 导出一种版式：11 种里的一种（variant 为空：整种版式现在的样子）、新增的一种或自定义版式 */
+/** 导出一种版式：11 种里的一种（variant 为空：整种版式现在的样子）、衍生版式（支持新编号 var_… 或传 variant）或自定义网格版式 */
 export function layoutFileOf(doc: StudioDoc, layout: EmenuLayout, variant: string | null, now = new Date()): LayoutFile | null {
-  const custom = variant ? doc.layouts?.[variant] : undefined;
-  if (variant && (!custom || custom.base !== layout)) return null;
+  const parsed = !variant ? parseVariantLayout(layout) : null;
+  const effectiveBase = parsed ? parsed.base : layout;
+  const effectiveVariant = variant ?? parsed?.id ?? null;
+  const custom = effectiveVariant ? doc.layouts?.[effectiveVariant] : undefined;
+  if (effectiveVariant && (!custom || custom.base !== effectiveBase)) return null;
   const slots: Record<string, StudioSlotOverride> = {};
-  for (const def of emenuTemplate(layout)?.slots ?? []) {
-    const o = effectiveOverride(doc, { layout, variant }, def.key);
+  for (const def of emenuTemplate(effectiveBase)?.slots ?? []) {
+    const o = effectiveOverride(doc, { layout: effectiveBase, variant: effectiveVariant }, def.key);
     if (o && Object.keys(o).length) slots[def.key] = structuredClone(o);
   }
   return {
     kind: LAYOUT_FILE_KIND,
     version: LAYOUT_FILE_VERSION,
     name: custom?.name ?? layoutName(doc, layout),
-    base: layout,
-    baseLabel: emenuLayoutInfo(layout).label,
+    base: effectiveBase,
+    baseLabel: emenuLayoutInfo(effectiveBase).label,
     slots,
     exportedAt: now.toISOString(),
   };
@@ -81,7 +84,7 @@ export function parseLayoutFile(text: string): { layout: StudioCustomLayout } | 
   }
   const f = head.data;
   if (!isEmenuLayout(f.base)) return { error: `文件里的基础版式「${f.base}」不认识` };
-  const base = f.base;
+  const base = stdBaseLayout(f.base) ?? f.base;
   const name = f.name.trim().slice(0, 16) || emenuLayoutInfo(base).label;
   const parsed = CustomLayoutSchema.safeParse({ name, base, slots: f.slots });
   if (!parsed.success) return { error: `版式文件里的数不对：${parsed.error.issues[0]?.message ?? '格式不对'}` };

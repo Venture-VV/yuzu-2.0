@@ -9,10 +9,12 @@
 import type { VisitDetail } from '@shared/frontdesk';
 import { splitDeduction, type DeductionRule } from '@shared/deduction';
 import { centsToInput, formatYuan, parseYuan } from '@shared/money';
+import type { PayTxView } from '@shared/integrations';
 import { MAX_TAG_DEPOSIT, splitPrepay, TAG_DEPOSIT_METHOD_LABELS, TAG_DEPOSIT_METHODS, type PrepayQuote, type TagDeposit, type TagDepositMethod } from '@shared/tag-deposit';
 import { api, errorMessage } from '../../lib/api';
 import { formatTime } from '../../lib/utils';
 import type { useToast } from '../../components/Toast';
+import { payConflictsOf, takenText } from '../pay/payConflict';
 import type { Ask } from './cashierDeskModel';
 
 /** 问好的一笔预付：金额、方式、谁付的；储值扣的带员工确认时看到的扣款构成 */
@@ -86,6 +88,15 @@ export async function askPrepay(o: {
 }): Promise<PrepayAnswer | 'none' | null> {
   const { x, title, askFor, toast } = o;
   const also = o.also ?? [];
+  // 防并发 BK4：别处还在收、或收了没入账的，先说清楚再问金额（收了客人的钱才被拒就晚了）；取不回来的照旧往下走，服务端会拦
+  const taken = await api.get<PayTxView[]>('/api/pay/terminal/open').then(
+    (txs) => payConflictsOf(txs, { visitIds: [x.id, ...also.map((m) => m.id)] }, { attached: [], current: null }),
+    () => [],
+  );
+  if (taken.length) {
+    toast({ tone: 'error', title: '先别收：已经有别的收款', body: takenText(taken) });
+    return null;
+  }
   let q: PrepayQuote;
   try {
     // 几张一起预付：服务端按这几张一起结账算一次（会员折扣一张结账单只用一种、抹零与整单调整按整单，Codex #306），

@@ -25,6 +25,7 @@ import { AppShell } from './components/AppShell';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { NetworkBanner } from './components/NetworkBanner';
 import { ToastProvider } from './components/Toast';
+import { RepeatOrderAsk } from './components/RepeatOrderAsk';
 import { Button, Spinner } from './components/ui';
 import { LogoMark } from './components/Brand';
 import { LoginPage } from './features/auth/LoginPage';
@@ -764,6 +765,11 @@ function ThemeHost() {
   return null;
 }
 
+/** 重复下单提醒的弹窗（防并发 BK7）：全局一个，下单、加项目、派钟的页面共用 */
+function RepeatOrderAskHost() {
+  return <RepeatOrderAsk path={useRouterPath()} />;
+}
+
 function NetworkBannerHost() {
   const path = useRouterPath();
   return <NetworkBanner path={path} openNetwork={() => void router.navigate('/network')} />;
@@ -775,6 +781,7 @@ export function App() {
       <ToastProvider>
         <RouterProvider router={router} />
         <NetworkBannerHost />
+        <RepeatOrderAskHost />
         <ThemeHost />
       </ToastProvider>
     </QueryClientProvider>

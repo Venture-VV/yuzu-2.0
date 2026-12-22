@@ -118,6 +118,10 @@ test('CX89 团员结账离场扫码收', async ({ step }) => {
     const t = await scan(8800, [v.S002!]);
     expect(await openIds()).toContain(t.id);
 
+    // 防并发 BK4：扫码到账了没用上、又全收现金离场的拦
+    expect(code(await leave(p, [{ method: 'cash', amount: 8800, ref: '' }]))).toBe('PAY_TX_PENDING');
+    expect(await leftAt(v.S002!)).toBeNull();
+
     const key = randomUUID();
     const pays = [{ method: 'wechat', amount: 8800, ref: '', payTxId: t.id }];
     const r = await leave(p, pays, key);
@@ -169,8 +173,13 @@ test('CX89 团员结账离场扫码收', async ({ step }) => {
     expect(await leftAt(v.S012!)).toBeNull();
     expect(await deposits(v.S012!)).toEqual([]);
     for (const t of [other, less, ali, half]) expect((await txOf(t.id)).consumed).toBeNull();
-    // 对的那笔照样能用
-    expect((await leave(p, [{ method: 'alipay', amount: 8800, ref: '', payTxId: ali.id }])).status).toBe(200);
+    // 防并发 BK4：客人身上还有别的扫码钱没退，先不让离场；退回以后，对的那笔照样能用
+    const right = [{ method: 'alipay', amount: 8800, ref: '', payTxId: ali.id }];
+    const pending = await leave(p, right);
+    expect(pending.body).toMatchObject({ error: { code: 'PAY_TX_PENDING', details: { txs: [{ id: less.id }, { id: half.id }] } } });
+    expect(await leftAt(v.S012!)).toBeNull();
+    for (const t of [less, half]) expect((await api(ctx.app, ctx.owner, 'POST', `/api/pay/terminal/${t.id}/refund`, { clientKey: randomUUID(), reason: '多扫的退回' })).status).toBe(200);
+    expect((await leave(p, right)).status).toBe(200);
   });
   await step('几张一起走：一笔扫码拆给几张、每张都带这笔交易；加现金；主手牌最后一起结抵扣', async () => {
     const v = await team({ teamName: '扫码团三', expectedCount: 4, packageId }, ['S021', 'S022', 'S023', 'S024']);

@@ -319,9 +319,9 @@ export const SlotOverrideSchema = z.object({
   pgap: num(-40, 200).optional(),
 });
 export type StudioSlotOverride = z.infer<typeof SlotOverrideSchema>;
-/** 卡片模板的块的编号、版式的名字 */
+/** 卡片模板的块的编号、版式的名字（内置 11 种、grid_…、var_<基础版式>_u…、header） */
 const SlotKey = z.string().regex(/^[a-z0-9][a-z0-9.]{0,15}$/);
-const LayoutKey = z.string().regex(/^[a-z][a-z_]{0,23}$/);
+const LayoutKey = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/);
 /** 新增的版式（自定义版式，2026-12-15）的编号：u 开头 */
 export const CustomLayoutId = z.string().regex(/^u[a-z0-9]{3,15}$/, '版式的编号不对');
 /**

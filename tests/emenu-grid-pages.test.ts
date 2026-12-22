@@ -25,9 +25,9 @@ const save = async (pages: unknown[]) => {
   const version = (await admin()).categories.find((c) => c.id === catId)!.version;
   return api<EmenuAdmin>(ctx.app, ctx.owner, 'PUT', `/api/admin/emenu/categories/${catId}/pages`, { version, pages });
 };
-const draft = async (grids: Record<string, { name: string }>) => {
+const draft = async (patch: { grids?: Record<string, { name: string }>; layouts?: Record<string, { name: string; base: string; slots: Record<string, never> }> }) => {
   const s = (await api<StudioState>(ctx.app, designer, 'GET', '/api/studio/emenu')).body;
-  const r = await api(ctx.app, designer, 'PUT', '/api/studio/emenu/draft', { rev: s.draft.rev, doc: { ...defaultStudioDoc('emenu'), grids } });
+  const r = await api(ctx.app, designer, 'PUT', '/api/studio/emenu/draft', { rev: s.draft.rev, doc: { ...defaultStudioDoc('emenu'), ...patch } });
   expect(r.status, JSON.stringify(r.body)).toBe(200);
 };
 
@@ -112,24 +112,65 @@ test('后台排页用自定义版式', async ({ step }) => {
   });
 });
 
-test('后台下拉里的自定义版式：草稿里的标「没发布」，发布了的草稿删了也还在', async ({ step }) => {
-  await step('工作台草稿里新建两种：后台列出来，都没发布', async () => {
-    await draft({ [FOUR]: { name: '四菜两图' }, [SIDE]: { name: '左图右字' } });
+test('后台下拉里的自定义版式：网格与 11 种衍生版式统一列出，草稿标未发布，发布后删草稿仍保留', async ({ step }) => {
+  const VAR_COVER = 'var_cover_u1234abcd';
+  const VAR_DUO = 'var_duo_stagger_u5678efgh';
+  const VAR_LIST = 'var_list_image_u9999aaaa';
+
+  await step('工作台草稿里新建网格版式与复制 11 种衍生版式：后台全部列出来，都没发布', async () => {
+    await draft({
+      grids: { [FOUR]: { name: '四菜两图' }, [SIDE]: { name: '左图右字' } },
+      layouts: {
+        u1234abcd: { name: '分类封面2', base: 'cover', slots: {} },
+        u5678efgh: { name: '两菜·错落 副本', base: 'duo_stagger', slots: {} },
+      },
+    });
     expect((await admin()).grids).toEqual([
       { key: FOUR, name: '四菜两图', published: false },
       { key: SIDE, name: '左图右字', published: false },
+      { key: VAR_COVER, name: '分类封面2', published: false },
+      { key: VAR_DUO, name: '两菜·错落 副本', published: false },
     ]);
+  });
+
+  await step('后台排页直接选用基于 11 种的衍生版式：道数上限、竖排小标题与迁移 1079 约束均生效', async () => {
+    const r = await save([
+      { layout: VAR_COVER, dishIds: [card[0]], crops: { photo: { x: 45, y: 55, zoom: 1.4 }, 'b.photo': { x: 1, y: 1, zoom: 1 } } },
+      { layout: VAR_LIST, title: '精品推荐', titleEn: 'BEST', dishIds: card.slice(0, 4) },
+    ]);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const pages = r.body.categories.find((c) => c.id === catId)!.pages;
+    expect(pages.map((p) => p.layout)).toEqual([VAR_COVER, VAR_LIST]);
+    expect(pages[0]!.crops).toEqual({ photo: { x: 45, y: 55, zoom: 1.4 } });
+    expect(pages[1]!.title).toBe('精品推荐');
+    // 分类封面衍生版式最多放 1 道菜
+    const tooMany = await save([{ layout: VAR_COVER, dishIds: card.slice(0, 2) }]);
+    expect(tooMany.status).toBe(422);
+    expect((tooMany.body as unknown as { error: unknown }).error).toMatchObject({ code: 'PAGE_TOO_MANY' });
+    // 写法不对的衍生版式接口与库约束都拦
+    const badApi = await save([{ layout: 'var_cover_bad', dishIds: [card[0]] }]);
+    expect(badApi.status).toBe(400);
+    const [p] = await ctx.sql<{ id: number }[]>`SELECT id FROM emenu_pages WHERE category_id = ${catId} ORDER BY sort_no LIMIT 1`;
+    await expect(ctx.sql`UPDATE emenu_pages SET layout = 'var_nope_u1234abcd' WHERE id = ${p!.id}`).rejects.toMatchObject({ code: '23514' });
+    // 平板接口拿到的页照存的衍生编号
+    const m = (await api<EmenuMenu>(ctx.app, pad, 'GET', '/api/emenu/menu')).body;
+    expect(m.categories.find((c) => c.name === '招牌')!.pages.map((x) => x.layout)).toEqual([VAR_COVER, VAR_LIST]);
   });
 
   await step('发布以后：都标已发布；草稿里删掉一种、改名一种，删掉的照发布的名字还在', async () => {
     const s = (await api<StudioState>(ctx.app, designer, 'GET', '/api/studio/emenu')).body;
-    const pub = await api(ctx.app, designer, 'POST', '/api/studio/emenu/publish', { clientKey: crypto.randomUUID(), rev: s.draft.rev, note: '自定义版式' });
+    const pub = await api(ctx.app, designer, 'POST', '/api/studio/emenu/publish', { clientKey: crypto.randomUUID(), rev: s.draft.rev, note: '自定义与衍生版式' });
     expect(pub.status, JSON.stringify(pub.body)).toBe(200);
     expect((await admin()).grids?.every((g) => g.published)).toBe(true);
-    await draft({ [FOUR]: { name: '四菜' } });
+    await draft({
+      grids: { [FOUR]: { name: '四菜' } },
+      layouts: { u1234abcd: { name: '封面新版', base: 'cover', slots: {} } },
+    });
     expect((await admin()).grids).toEqual([
       { key: FOUR, name: '四菜', published: true },
       { key: SIDE, name: '左图右字', published: true },
+      { key: VAR_COVER, name: '封面新版', published: true },
+      { key: VAR_DUO, name: '两菜·错落 副本', published: true },
     ]);
   });
 });

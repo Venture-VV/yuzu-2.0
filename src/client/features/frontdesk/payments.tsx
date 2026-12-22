@@ -285,9 +285,12 @@ export function usePayRows(opts: {
   const [rows, setRows] = useState<PayRow[]>([]);
   /** 正在请值班经理授权的那一笔（优惠 / 免单、公司承担）；收银台在结账区按回车也能打开（店主 2026-12-17 SY5，整单免掉在收款时授权） */
   const [authorizing, setAuthorizing] = useState<number | null>(null);
+  /** 防并发 BK5：还有没处理的扫码 / POS 钱、值班经理授权先结账的授权编号（结账时带上） */
+  const [conflictGrant, setConflictGrant] = useState<string | null>(null);
   useResetOnOpen(opts.open, () => {
     setRows([]);
     setAuthorizing(null);
+    setConflictGrant(null);
   });
   // 储值那几笔记的是加上那一刻的会员快照；结账核对重取以后（例如收款途中「去充值」充完值）换成最新的余额与额度，
   // 不然补齐的上限、余额不足的提示和发给服务端的本金 / 赠金构成都还按充值前的算，重提一直被拒（收银台排查 2026-12-05）
@@ -507,9 +510,14 @@ export function usePayRows(opts: {
     setGrant,
     authorizing,
     setAuthorizing,
+    conflictGrant,
+    setConflictGrant,
     payments,
   };
 }
+
+/** 已经记进这次收款的扫码 / POS 交易（防并发 BK3，开始下一笔时带给服务端） */
+export const attachedTxIdsOf = (rows: readonly PayRow[]) => rows.flatMap((r) => (r.payTx ? [r.payTx.id] : []));
 
 /** 收款区：添加收款方式的按钮、每笔收款的编辑、请值班经理授权优惠的弹窗 */
 export function PaymentsSection({
@@ -639,7 +647,7 @@ export function PaymentsSection({
               onRemove={() => pay.remove(r.id)}
               onDropRefunded={() => pay.dropRefunded(r.id)}
               scanCap={pay.remaining === null ? null : (pay.rowCents[i] ?? 0) + pay.remaining}
-              scanScope={scanScope}
+              scanScope={scanScope && { ...scanScope, attachedTxIds: attachedTxIdsOf(pay.rows) }}
               onFill={fillable(r, pay.rowCents[i] ?? null, pay.remaining) ? () => pay.fill(r.id) : undefined}
               walletHint={walletHint}
               coupons={coupons}

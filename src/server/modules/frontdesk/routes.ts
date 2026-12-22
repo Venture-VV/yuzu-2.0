@@ -12,6 +12,7 @@ import { HKD_RATE_MAX_PPM, HKD_RATE_MIN_PPM } from '@shared/cashier-v8230';
 import { MAX_TAG_DEPOSIT } from '@shared/tag-deposit';
 import { MAX_COMP_LIMIT_CENTS } from '@shared/line-discount';
 import { MAX_SERVICE_FEE_BP } from '@shared/table-charges';
+import { MAX_REPEAT_MINUTES } from '@shared/repeat-order';
 import { ROUND_OFF_MODES } from '@shared/frontdesk-billing';
 import { MAX_MASSAGE_GIFT_EVERY, massageGiftBareOptions, type MassageGiftRules } from '@shared/cashier-gifts';
 import { checkoutDaySummary } from '../settlement';
@@ -178,6 +179,8 @@ const RulesInput = z.object({
     .min(0, '服务费比例不能为负')
     .max(MAX_SERVICE_FEE_BP, `服务费最多 ${MAX_SERVICE_FEE_BP / 100}%`),
   roundOff: z.enum(ROUND_OFF_MODES, '请选抹零的档'),
+  // 防并发 BK7（店主 2026-12-22）：重复下单提醒往回看几分钟，0 = 关
+  repeatOrderMinutes: z.number('分钟数要填整数').int('分钟数要填整数').min(0, '分钟数不能为负').max(MAX_REPEAT_MINUTES, `重复下单提醒最多往回看 ${MAX_REPEAT_MINUTES} 分钟`),
   // 按摩礼遇（店主 2026-12-12 至 12-13，AY15，docs/CASHIER_GIFTS.md）：开关、会员 / 非会员每满多少得一张（分）、12 / 24 小时裸票对到哪张门票（编码）
   massageGift: z.object({
     enabled: z.boolean('请选开或关'),

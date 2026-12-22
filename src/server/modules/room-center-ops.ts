@@ -8,7 +8,7 @@
 //   · 换房：两间房的房态行 → 钟单一行（id 升序）→ 新房间的空间一行（共享锁）→ 当前位置 → 登记单；
 //   · 退房：房态行 → 登记单（id 升序）；读账单、钟单不加锁；
 //   · 维修：房态行 → 空间一行（FOR NO KEY UPDATE，与派钟、换房间、开单的空间锁排队）；恢复、标待清、清洁完成、并房、拆并只锁房态行。
-// 别的模块不锁房态行（钟房、使用单只读它上面的「维修」），结账、撤销来访在各自的锁之后锁登记单——都没有反过来的路径。
+// 别的模块里只有钟房选房间也锁房态行，同样最先锁（clockroom-rooms.ts，防并发 BK8），使用单只读它上面的「维修」；结账、撤销来访在各自的锁之后锁登记单——都没有反过来的路径。
 // 登记、续钟记成「挂账」的操作编号（bill_post），派对房开单记成 usage_open；换房、退房、并房、拆并记成 space_dispatch，
 // 维修、恢复、标待清、清洁完成记成 space_state（8.1.16，迁移 193）：超时、断网以后都照前台的「结果待确认」查回、原样重提或确认作废。
 // 这八样另外带页面看到的房态版本号（每次写操作加一），是第二道核对：两个人同时点、带着旧状态重做的，对不上就拒绝。
@@ -146,17 +146,19 @@ const tagsOf = (guests: GuestFact[]) => guests.map((g) => g.visit.tagCode);
  * 已经在这间房里的不重复算；没填容量的房间、后台「房态中心规则」关了「按核定人数拦」的不拦。登记、同房加人、换房（整间、单独一位）都走这里
  */
 export function assertRoomCapacity(x: { room: RoomFacts; label: string }, visitIds: number[], rules: Pick<RoomCenterRules, 'capacityCheck'>) {
+  const full = roomFullText(x, visitIds, rules);
+  if (full !== null) throw conflict('ROOM_FULL', full);
+}
+
+/** 这几位进来会不会超过核定人数：超了返回说法，没超为 null。本来就都在房里的（没有多一个人）不算超——值班经理放行过的房间照常加项目 */
+export function roomFullText(x: { room: RoomFacts; label: string }, visitIds: number[], rules: Pick<RoomCenterRules, 'capacityCheck'>): string | null {
   const cap = x.room.space.capacity === null ? 0 : Number(x.room.space.capacity);
-  if (!rules.capacityCheck || cap <= 0) return;
+  if (!rules.capacityCheck || cap <= 0) return null;
   const here = new Set(x.room.guests.map((g) => Number(g.visit.id)));
   const after = new Set([...here, ...visitIds]).size;
-  if (after > cap) {
-    const who = tagsOf(x.room.guests);
-    throw conflict(
-      'ROOM_FULL',
-      `已达房间人数上限：${x.label} 核定 ${cap} 人，现在 ${here.size} 位${who.length ? `（手牌 ${who.join('、')}）` : ''}，再进 ${after - here.size} 位就超了；请换一间${cap > 1 ? '人数够的' : ''}房间`,
-    );
-  }
+  if (after <= cap || after === here.size) return null;
+  const who = tagsOf(x.room.guests);
+  return `已达房间人数上限：${x.label} 核定 ${cap} 人，现在 ${here.size} 位${who.length ? `（手牌 ${who.join('、')}）` : ''}，再进 ${after - here.size} 位就超了；请换一间${cap > 1 ? '人数够的' : ''}房间`;
 }
 
 /**

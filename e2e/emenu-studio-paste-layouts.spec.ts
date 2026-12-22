@@ -80,10 +80,13 @@ test.describe('2026-12-15 工作台：顶对齐、复制粘贴、添加版式、
       await page.getByTestId('studio-layout-copy').click();
       await page.getByTestId('studio-layout-name').fill('E2E 宽图');
       await page.getByTestId('studio-layout-add-confirm').click();
-      const customs = page.locator('[data-testid^="studio-layout-custom-"]');
+      const customs = page.locator('[data-testid="studio-layout-grids"] [data-testid^="studio-layout-custom-"]');
       await expect(customs).toHaveCount(1);
       await expect(customs.first()).toContainText('E2E 宽图');
       await expect(customs.first()).toHaveClass(/bg-pine-tint/);
+      // 两套入口已统一到一个「自定义」分组，不再单独出现「新增的」分组与右侧旧切换入口
+      await expect(page.getByTestId('studio-layout-customs')).toHaveCount(0);
+      await expect(page.getByTestId('studio-page-variant')).toHaveCount(0);
       // 导出版式文件，再上传加进来：多出第二种（名字不撞）
       const download = page.waitForEvent('download');
       await page.getByTestId('studio-layout-export').click();
@@ -123,13 +126,43 @@ test.describe('2026-12-15 工作台：顶对齐、复制粘贴、添加版式、
       await page.getByTestId('studio-grid-dishes-2').click();
       await page.getByTestId('studio-grid-photos-2').click();
       await expect(page.getByTestId('studio-layout-name')).toHaveAttribute('placeholder', '两菜 · 一排 · 两图');
+      const firstSaved = page.waitForResponse((r) => r.url().includes('/api/studio/emenu/draft') && r.request().method() === 'PUT' && r.ok());
       await page.getByTestId('studio-layout-add-confirm').click();
-      const grids = page.locator('[data-testid^="studio-layout-grid-"]');
+      const grids = page.locator('[data-testid="studio-layout-grids"] [data-testid^="studio-layout-grid-"]');
       await expect(grids).toHaveCount(1);
       await expect(grids.first()).toContainText('两菜 · 一排 · 两图');
       await expect(grids.first()).toHaveClass(/bg-pine-tint/);
       await expect(page.getByTestId('studio-slot-item-b.detail')).toBeVisible();
       await expect(canvas.locator('[data-studio-slot="b.detail"]').first()).toBeVisible();
+
+      // 2026-12-22 统一入口 + 实时同步（UL1–UL3）：等工作台草稿存上，后台「电子菜单 → 分类与版面」下拉同时看到衍生版式与网格自定义版式
+      await firstSaved;
+      const adminPage = await page.context().newPage();
+      try {
+        await adminPage.goto('/admin/emenu/pages');
+        await expect(adminPage.getByTestId('emenu-admin')).toBeVisible({ timeout: 30_000 });
+        const layoutSelect = adminPage.getByTestId('emenu-admin-page-layout-0');
+        if (!(await layoutSelect.isVisible())) {
+          const addPageBtn = adminPage.getByTestId('emenu-admin-page-add');
+          if (await addPageBtn.isVisible()) await addPageBtn.click();
+        }
+        await expect(layoutSelect).toBeVisible({ timeout: 15_000 });
+        await expect(layoutSelect.locator('optgroup[label="工作台里新建的"]')).toContainText('E2E 宽图');
+        await expect(layoutSelect.locator('optgroup[label="工作台里新建的"]')).toContainText('两菜 · 一排 · 两图');
+        // 同浏览器双标签页实时同步：在工作台再复制内置「分类封面」，后台页面无需手动刷新即自动出现
+        await page.bringToFront();
+        await page.getByTestId('studio-layout-add').click();
+        await page.getByTestId('studio-layout-copy').click();
+        await page.getByTestId('studio-layout-copy-from').selectOption('cover');
+        await page.getByTestId('studio-layout-name').fill('E2E 实时封面');
+        const nextSaved = page.waitForResponse((r) => r.url().includes('/api/studio/emenu/draft') && r.request().method() === 'PUT' && r.ok());
+        await page.getByTestId('studio-layout-add-confirm').click();
+        await nextSaved;
+        await adminPage.bringToFront();
+        await expect(adminPage.getByTestId('emenu-admin-page-layout-0').locator('optgroup[label="工作台里新建的"]')).toContainText('E2E 实时封面', { timeout: 10_000 });
+      } finally {
+        await adminPage.close();
+      }
     } finally {
       expect(await resetDraft(page)).toBe(true);
     }

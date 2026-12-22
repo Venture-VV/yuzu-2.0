@@ -7,7 +7,7 @@
 // 页码里只列用这一种的页，一页换用别的一种时跟着过去。
 
 import { useCallback, useMemo, useRef, useState } from 'react';
-import type { EmenuLayout, EmenuMenu } from '@shared/emenu';
+import { isStdLayout, parseVariantLayout, variantLayoutKey, type EmenuLayout, type EmenuMenu } from '@shared/emenu';
 import {
   editSlot,
   effectiveOverride,
@@ -17,7 +17,6 @@ import {
   pageKeyOf,
   pageVariant,
   partMove,
-  setPageVariant,
   resolveSlot,
   slotSpot,
   syncedSpotEdit,
@@ -78,7 +77,7 @@ export function moveSlotBy(d: StudioDoc, scope: EmenuScope, key: string, mode: '
 }
 
 export function useTplEditor(menu: EmenuMenu | null, big: boolean, change: Change, doc: StudioDoc) {
-  const [layout, setLayoutRaw] = useState<TplLayout>('cover');
+  const [layoutRaw, setLayoutRaw] = useState<TplLayout>('cover');
   const [variantRaw, setVariant] = useState<string | null>(null);
   const [slot, setSlot] = useState<string | null>(null);
   const [part, setPart] = useState<string | null>(null);
@@ -93,9 +92,11 @@ export function useTplEditor(menu: EmenuMenu | null, big: boolean, change: Chang
   const [whole, setWhole] = useState(false);
   // 两档联动（需求五）：默认开
   const [sync, setSync] = useState(true);
-  const isHead = layout === EMENU_HEADER_LAYOUT;
-  // 新增的那一种删掉了（或撤销了「添加」）、基础版式对不上：回到基础版式
-  const variant = !isHead && variantRaw && doc.layouts?.[variantRaw]?.base === layout ? variantRaw : null;
+  const isHead = layoutRaw === EMENU_HEADER_LAYOUT;
+  // 衍生版式删掉了（或撤销了「添加」）：回到基础版式
+  const parsedVar = !isHead ? parseVariantLayout(layoutRaw) : null;
+  const layout: TplLayout = parsedVar && doc.layouts?.[parsedVar.id]?.base !== parsedVar.base ? parsedVar.base : layoutRaw;
+  const variant = !isHead && !parsedVar && variantRaw && doc.layouts?.[variantRaw]?.base === layout ? variantRaw : null;
   const docPages = doc.pages;
   const docLayouts = doc.layouts;
   const pages = useMemo(() => (layout === EMENU_HEADER_LAYOUT ? [] : pagesOfVariant({ pages: docPages, layouts: docLayouts }, menu, layout, variant)), [menu, layout, variant, docPages, docLayouts]);
@@ -129,26 +130,6 @@ export function useTplEditor(menu: EmenuMenu | null, big: boolean, change: Chang
   );
   const docRef = useRef(doc);
   docRef.current = doc;
-  /**
-   * 这一页换用哪一种（v 为空：回到基础版式）：这一页单独改的去掉（照原来那一种改的），画布跟着这一页过去，
-   * 选中的块不变
-   */
-  const movePage = useCallback(
-    (v: string | null) => {
-      if (!pageKey || layout === EMENU_HEADER_LAYOUT) return;
-      const list = pagesOfVariant(docRef.current, menu, layout, v, { key: pageKey, variant: v });
-      change((d) => setPageVariant(d, pageKey, layout, v));
-      setVariant(v);
-      setPageNo(
-        Math.max(
-          0,
-          list.findIndex((p) => pageKeyOf(p.category.id, p.pageNo) === pageKey),
-        ),
-      );
-      setWhole(false);
-    },
-    [pageKey, layout, menu, change],
-  );
 
   const latestParts = useRef(parts);
   latestParts.current = parts;
@@ -193,13 +174,15 @@ export function useTplEditor(menu: EmenuMenu | null, big: boolean, change: Chang
   /** 检查里点一条（需求八）：打开那种版式（那一页、那一档），选中那一块（那个元素）；给回要不要切到另一档 */
   const goTo = useCallback(
     (t: NonNullable<StudioIssue['target']>): 'design' | 'big' | undefined => {
-      setLayoutRaw(t.layout as TplLayout);
       const d = docRef.current;
       const head = t.layout === EMENU_HEADER_LAYOUT;
-      // 一页用的哪一种看那一页记着的；整种的看检查里指着的（新增的那一种）
-      const v = head ? null : t.page ? pageVariant(d, t.page, t.layout) : t.variant && d.layouts?.[t.variant]?.base === t.layout ? t.variant : null;
-      setVariant(v);
-      const list = head ? [] : pagesOfVariant(d, menu, t.layout as EmenuLayout, v);
+      // 衍生版式统一用 var_<基础版式>_u… 打开；兼容历史 variant 目标与旧页
+      const rawV = head ? null : t.page ? pageVariant(d, t.page, t.layout) : t.variant && d.layouts?.[t.variant]?.base === t.layout ? t.variant : null;
+      const targetLayout: TplLayout = !head && rawV && isStdLayout(t.layout) ? variantLayoutKey(t.layout, rawV) : (t.layout as TplLayout);
+      const targetV = !head && rawV && isStdLayout(t.layout) ? null : rawV;
+      setLayoutRaw(targetLayout);
+      setVariant(targetV);
+      const list = head ? [] : pagesOfVariant(d, menu, targetLayout as EmenuLayout, targetV);
       const i = t.page ? list.findIndex((p) => pageKeyOf(p.category.id, p.pageNo) === t.page) : -1;
       if (t.page && i >= 0) {
         setPageNo(i);
@@ -218,7 +201,6 @@ export function useTplEditor(menu: EmenuMenu | null, big: boolean, change: Chang
     layout,
     setLayout,
     variant,
-    movePage,
     slot,
     part,
     setPart,

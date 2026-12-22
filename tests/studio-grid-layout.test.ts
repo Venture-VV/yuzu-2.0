@@ -9,23 +9,35 @@ import {
   EMENU_GRID_ARRANGES,
   EMENU_GRID_KEY_PATTERN,
   EMENU_GRID_MAX_DISHES,
+  EMENU_LAYOUTS,
+  EMENU_VARIANT_KEY_PATTERN,
   emenuLayoutInfo,
   gridLayoutKey,
+  isCustomEmenuLayout,
   isEmenuLayout,
   isGridLayout,
+  isVariantLayout,
   newGridLayoutKey,
   parseGridLayout,
+  parseVariantLayout,
+  stdBaseLayout,
+  variantLayoutKey,
   type EmenuGridSpec,
 } from '@shared/emenu';
 import { cleanCrops, cropSlots } from '@shared/emenu-crops';
 import {
+  addCustomLayout,
   addGridLayout,
+  applyPageToLayout,
   changeGridSpec,
   checkStudioDoc,
   copyGridLayout,
   defaultStudioDoc,
+  deleteCustomLayout,
   deleteGridLayout,
   DocSchema,
+  editSlot,
+  effectiveOverride,
   emenuLayoutIssues,
   emenuTemplate,
   EMENU_DEVICES,
@@ -34,14 +46,20 @@ import {
   layoutFileOf,
   layoutName,
   layoutNameTaken,
+  layoutPinOf,
   newGridKey,
+  pagePinOf,
   parseLayoutFile,
   renameGridLayout,
   setSlotFlags,
   setSlotSpot,
+  showsOnPage,
   validateStudioDoc,
   type StudioDoc,
+  type StudioNode,
 } from '@shared/studio';
+import { pinName } from '../src/client/features/studio/tplPins';
+import { makeText } from '../src/client/features/studio/model';
 
 const ALL: EmenuGridSpec[] = EMENU_GRID_ARRANGES.flatMap((arrange) =>
   Array.from({ length: EMENU_GRID_MAX_DISHES }, (_, i) => i + 1).flatMap((dishes) => ([1, 2] as const).map((photos) => ({ dishes, photos, arrange }))),
@@ -254,6 +272,86 @@ describe('版面里新建、复制、改道数、删掉', () => {
       // 每道一张图的没有第 2 张图那一块
       const wrong2 = parseLayoutFile(JSON.stringify({ ...file, slots: { 'd.detail': { hidden: true } }, base: gridLayoutKey({ ...four, photos: 1 }, 'abc') }));
       expect('error' in wrong2 && wrong2.error).toContain('没有「d.detail」');
+    });
+  });
+});
+
+describe('基于内置 11 种的衍生版式统一进电子菜单（2026-12-22，UL1–UL4）', () => {
+  test('衍生版式编号 var_<基础版式>_u<编号> 与迁移 1079 约束一字不差', async ({ step }) => {
+    await step('11 种都能拼出、解析、归入 isEmenuLayout / isCustomEmenuLayout，并与迁移 1079 正则一致', () => {
+      for (const b of EMENU_LAYOUTS) {
+        const key = variantLayoutKey(b, 'u1234abcd');
+        expect(parseVariantLayout(key), key).toEqual({ base: b, id: 'u1234abcd' });
+        expect(isVariantLayout(key)).toBe(true);
+        expect(isCustomEmenuLayout(key)).toBe(true);
+        expect(isEmenuLayout(key)).toBe(true);
+        expect(stdBaseLayout(key)).toBe(b);
+        expect(emenuLayoutInfo(key).slots).toBe(emenuLayoutInfo(b).slots);
+        expect(emenuLayoutInfo(key).titled).toBe(emenuLayoutInfo(b).titled);
+        expect(emenuTemplate(key)?.slots).toBe(emenuTemplate(b)?.slots);
+      }
+      const sql = readFileSync(new URL('../src/server/migrations/1079_emenu_variant_layout.sql', import.meta.url), 'utf8');
+      expect(sql).toContain(`'${EMENU_VARIANT_KEY_PATTERN}'`);
+    });
+    await step('写法不对的衍生编号一律拒绝；基础版式和 grid_ 照旧各归其类', () => {
+      for (const bad of ['var_unknown_u1234', 'var_cover_x1234', 'var_cover_u12', 'var_cover_u1234567890123456', 'var_cover_U1234', 'var_grid_four_one_row_abc_u1234']) {
+        expect(parseVariantLayout(bad), bad).toBeNull();
+        expect(isVariantLayout(bad), bad).toBe(false);
+        expect(isEmenuLayout(bad), bad).toBe(false);
+      }
+      expect(stdBaseLayout('cover')).toBe('cover');
+      expect(stdBaseLayout('grid_four_one_row_abc')).toBeNull();
+      expect(() => variantLayoutKey('cover', 'bad')).toThrow();
+    });
+  });
+
+  test('衍生版式读写、单页覆盖、应用到所有页、钉住图文与删除清理', async ({ step }) => {
+    const base = defaultStudioDoc('emenu');
+    const id = 'u1234abcd';
+    const vKey = variantLayoutKey('duo_stagger', id);
+    let doc = addCustomLayout(base, id, { name: '两菜·错落 副本', base: 'duo_stagger', slots: { 'a.photo': { design: { w: 420 } } } });
+
+    await step('通过新编号 var_… 能读写整种版式、查名、裁切与导出再导入', () => {
+      expect(layoutName(doc, vKey)).toBe('两菜·错落 副本');
+      expect(layoutName(base, vKey)).toBe('自定义 · 两菜 · 错落');
+      expect(cropSlots(vKey).map((s) => s.key)).toEqual(cropSlots('duo_stagger').map((s) => s.key));
+      expect(effectiveOverride(doc, { layout: vKey }, 'a.photo')).toEqual({ design: { w: 420 } });
+      doc = editSlot(doc, { layout: vKey, page: null }, 'b.photo', () => ({ design: { h: 280 } }));
+      expect(doc.layouts?.[id]?.slots['b.photo']).toEqual({ design: { h: 280 } });
+      expect(doc.templates).toBeUndefined();
+      const file = layoutFileOf(doc, vKey, null)!;
+      expect(file).toMatchObject({ name: '两菜·错落 副本', base: 'duo_stagger', slots: { 'a.photo': { design: { w: 420 } }, 'b.photo': { design: { h: 280 } } } });
+      const back = parseLayoutFile(JSON.stringify({ ...file, base: vKey }));
+      expect('layout' in back && back.layout.base).toBe('duo_stagger');
+    });
+
+    await step('单页覆盖存在 pages[k]（layout = var_…），能过格式校验、应用到整种版式并同步排版检查', () => {
+      doc = editSlot(doc, { layout: vKey, page: '5-0' }, 'a.photo', (o) => ({ ...o, design: { ...o.design, x: 55 } }));
+      expect(doc.pages?.['5-0']).toEqual({ layout: vKey, slots: { 'a.photo': { design: { x: 55 } } } });
+      expect(DocSchema.safeParse(doc).success).toBe(true);
+      expect(errors(doc)).toEqual([]);
+      expect(effectiveOverride(doc, { layout: vKey, page: '5-0' }, 'a.photo')).toEqual({ design: { w: 420, x: 55 } });
+      const applied = applyPageToLayout(doc, '5-0');
+      expect(applied.layouts?.[id]?.slots['a.photo']).toEqual({ design: { w: 420, x: 55 } });
+      expect(applied.pages).toBeUndefined();
+      // 排版检查指到 var_… 且写自定义名
+      const hidden = editSlot(doc, { layout: vKey, page: null }, 'a.text', () => ({ hidden: true }));
+      const issues = emenuLayoutIssues(hidden);
+      expect(issues.some((i) => i.message.includes('「两菜·错落 副本」') && i.target.layout === vKey)).toBe(true);
+    });
+
+    await step('钉在衍生版式上的图文与历史 u 编号互通，删掉版式后连同单页覆盖与图文一并清理', () => {
+      expect(layoutPinOf(vKey)).toBe(id);
+      expect(pagePinOf(doc, '5-0', vKey)).toBe(id);
+      expect(pinName(doc, vKey)).toBe('两菜·错落 副本');
+      expect(pinName(base, vKey)).toBeNull();
+      const pinned = { ...makeText(100, 500, '贴纸'), id: 'p1', onLayout: id } as StudioNode;
+      expect(showsOnPage(pinned, '5-0', vKey)).toBe(true);
+      const withPin: StudioDoc = { ...doc, screens: { ...doc.screens, menu: { ...doc.screens.menu!, nodes: [...doc.screens.menu!.nodes, pinned] } } };
+      const gone = deleteCustomLayout(withPin, id);
+      expect(gone.layouts).toBeUndefined();
+      expect(gone.pages).toBeUndefined();
+      expect(gone.screens.menu!.nodes.some((n) => n.id === 'p1')).toBe(false);
     });
   });
 });

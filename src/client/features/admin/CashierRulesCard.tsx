@@ -12,6 +12,7 @@ import { MAX_TAG_DEPOSIT } from '@shared/tag-deposit';
 import { parseRate, rateText } from '@shared/cashier-v8230';
 import { INVOICE_QR_BASE_URL } from '@shared/sales-invoices';
 import { TICKET_AUTH_ENABLED } from '@shared/grants';
+import { DEFAULT_REPEAT_MINUTES, MAX_REPEAT_MINUTES } from '@shared/repeat-order';
 import { api, errorMessage } from '../../lib/api';
 import { Button, Card, Field, Input, MoneyInput, Notice, PendingBadge, SectionTitle } from '../../components/ui';
 
@@ -27,6 +28,9 @@ export function CashierRulesCard({ rules, onSaved }: { rules: FrontdeskRules | u
   const [blind, setBlind] = useState(DEFAULT_FRONTDESK_RULES.shiftBlind);
   // 收银台改版 CX74：扫码通道正常时不许手工登记微信 / 支付宝
   const [manualBlock, setManualBlock] = useState(DEFAULT_FRONTDESK_RULES.manualScanPayBlock);
+  // 防并发 BK7：重复下单提醒的开关与往回看几分钟（存成一个数，0 = 关）
+  const [repeatOn, setRepeatOn] = useState(true);
+  const [repeatMinutes, setRepeatMinutes] = useState(String(DEFAULT_REPEAT_MINUTES));
   // 8.3.31 D2：解锁结账锁单、门票一键降档要不要经理授权
   const [unlockAuth, setUnlockAuth] = useState(false);
   const [downgradeAuth, setDowngradeAuth] = useState(false);
@@ -46,6 +50,9 @@ export function CashierRulesCard({ rules, onSaved }: { rules: FrontdeskRules | u
     setBigChange(centsToInput(rules.bigChangeCents ?? 50000));
     setBlind(rules.shiftBlind ?? DEFAULT_FRONTDESK_RULES.shiftBlind);
     setManualBlock(rules.manualScanPayBlock ?? DEFAULT_FRONTDESK_RULES.manualScanPayBlock);
+    const repeat = rules.repeatOrderMinutes ?? DEFAULT_REPEAT_MINUTES;
+    setRepeatOn(repeat > 0);
+    setRepeatMinutes(String(repeat || DEFAULT_REPEAT_MINUTES));
     setUnlockAuth(rules.billUnlockRequireAuth ?? false);
     setDowngradeAuth(rules.ticketDowngradeRequireAuth ?? false);
     setQrBase(rules.invoiceQrBaseUrl ?? '');
@@ -58,6 +65,7 @@ export function CashierRulesCard({ rules, onSaved }: { rules: FrontdeskRules | u
   const depositMaxCents = parseYuan(depositMax);
   const ratePpm = rate.trim() === '' ? null : parseRate(rate);
   const bigChangeCents = parseYuan(bigChange);
+  const repeatValue = repeatOn ? Number(repeatMinutes) : 0;
   const problem = LINE_DISCOUNT_TIERS.some((t) => floors[t].trim() === '' || !Number.isInteger(parsed[t]) || parsed[t] < 0 || parsed[t] > 100)
     ? '下限填 0–100 的整数（90 = 最低九折，0 = 能免单，100 = 不能打折）'
     : !(parsed.cashier >= parsed.duty && parsed.duty >= parsed.lead && parsed.lead >= parsed.owner)
@@ -76,7 +84,9 @@ export function CashierRulesCard({ rules, onSaved }: { rules: FrontdeskRules | u
                   ? '大额找零的门槛要大于 0'
                   : qrBase.trim() !== '' && !INVOICE_QR_BASE_URL.test(qrBase.trim())
                     ? '开票码的对外地址要以 http:// 或 https:// 开头，不带问号、井号'
-                    : null;
+                    : repeatOn && (!Number.isInteger(repeatValue) || repeatValue < 1 || repeatValue > MAX_REPEAT_MINUTES)
+                      ? `重复下单提醒填 1–${MAX_REPEAT_MINUTES} 的整数分钟；不要提醒就把勾去掉`
+                      : null;
 
   const save = async () => {
     setBusy(true);
@@ -91,6 +101,7 @@ export function CashierRulesCard({ rules, onSaved }: { rules: FrontdeskRules | u
         bigChangeCents,
         shiftBlind: blind,
         manualScanPayBlock: manualBlock,
+        repeatOrderMinutes: repeatValue,
         billUnlockRequireAuth: unlockAuth,
         ticketDowngradeRequireAuth: downgradeAuth,
         invoiceQrBaseUrl: qrBase.trim(),
@@ -157,6 +168,27 @@ export function CashierRulesCard({ rules, onSaved }: { rules: FrontdeskRules | u
             分钟没结果）时自动放开，手工登记的每一笔进日报
           </span>
         </label>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px] text-ink-2 sm:col-span-2">
+          <label className="flex min-w-0 flex-1 basis-72 items-start gap-2">
+            <input type="checkbox" checked={repeatOn} onChange={(e) => setRepeatOn(e.target.checked)} className="mt-0.5" data-testid="rules-repeat-on" />
+            <span>
+              <span className="font-semibold">重复下单提醒</span>：同一张手牌（一桌）刚被别人、或另一处登录点过同样的，再点时先问一句，可以照样加
+            </span>
+          </label>
+          <label className="flex items-center gap-2">
+            往回看
+            <Input
+              value={repeatMinutes}
+              onChange={(e) => setRepeatMinutes(e.target.value)}
+              disabled={!repeatOn}
+              inputMode="numeric"
+              className="num w-16 text-center"
+              aria-label="重复下单提醒往回看几分钟"
+              data-testid="rules-repeat-minutes"
+            />
+            分钟
+          </label>
+        </div>
         <label className="flex items-start gap-2 text-[13px] text-ink-2 sm:col-span-2">
           <input type="checkbox" checked={unlockAuth} onChange={(e) => setUnlockAuth(e.target.checked)} className="mt-0.5" data-testid="rules-unlock-auth" />
           <span>

@@ -31,6 +31,7 @@ import { locateCharges, locateSession } from '../locations';
 import { currentStoreId } from '../../lib/store-context';
 import { assertNotAwayLocked, assertVisitWritable } from './away-lock';
 import { revokeBuffetOfMeal } from './line-discounts';
+import { assertNoRepeat } from './repeat-order';
 import { defaultPassItemId, loadPlayPass, loadPlayPassRules, MANUAL_PASS_REASON, zeroForPlayPass } from '../play-pass-data';
 
 export const PostInput = z
@@ -146,6 +147,8 @@ export interface PostOptions {
    * 免得只有点单权限的人让菜跳过沽清与厨房、直接记已上菜（Codex 安全审查 d26bceb 的 P2），或让技师项目不派钟、直接记已下钟
    */
   supplement?: boolean;
+  /** 事务的第一步，锁来访之前（只有 postCharges 认）：钟房派钟选了房间的先锁房态行、核对人数（clockroom-rooms.ts） */
+  before?: (tx: Tx) => Promise<void>;
 }
 
 export type PostInputParsed = z.output<typeof PostInput>;
@@ -206,7 +209,10 @@ export async function postCharges(deps: Deps, visitId: number, raw: PostInputDat
   });
   // 补录纸质单：明细按纸质单上的实际时间登记（营业日按实际时间归属）；带出单员的是补单（8.2.3），只有挂账能补单
   const backfill = resolveBackfill(input.backfill, ctx.actor, undefined, 'charges');
-  await runIdempotent(deps, { key, opType: 'bill_post', requestHash }, async (tx) => (await postChargesTx(tx, deps, visitId, input, { key, requestHash, backfill }, ctx, options)).visitId);
+  await runIdempotent(deps, { key, opType: 'bill_post', requestHash }, async (tx) => {
+    await options.before?.(tx);
+    return (await postChargesTx(tx, deps, visitId, input, { key, requestHash, backfill }, ctx, options)).visitId;
+  });
   return getVisit(deps.sql, visitId, deps.config.timezone);
 }
 
@@ -449,6 +455,8 @@ export async function postChargesTx(tx: Tx, deps: Deps, visitId: number, input: 
       throw unprocessable('MP_ORDER_LIMIT', `一单最多 ${channel.maxQuantity} 份、¥${channel.maxTotal / 100}，这一单 ${quantity} 份、¥${total / 100}；多的请服务员点`, { quantity, total });
     }
   }
+  // 重复下单提醒（防并发 BK7）：别处刚点过同样的先问一句；补录纸质单按纸上的时间记、异常处置的加收不问
+  if (!backfill && meta.opType !== 'visit_incident') await assertNoRepeat(tx, { billId: bill!.id, where: '手牌', lines, extendId: options.session?.extendId, at, ctx });
 
   const date = await businessDate(tx, deps, at);
   // 钟单（v0.7.1）：每条技师明细建一张钟单（或加到正在上钟的钟单），排在来访、账单之后拿技师队列锁
@@ -489,11 +497,11 @@ export async function postChargesTx(tx: Tx, deps: Deps, visitId: number, input: 
   for (const l of lines) {
     const [row] = await tx<{ id: number }[]>`
       INSERT INTO bill_lines (bill_id, source, item_id, tier, name, unit_price, quantity, amount, post_key, business_date, posted_by, posted_at,
-                              technician_id, call_type, session_id, addon_of, clock_extension, tech_star, clock_extend_mode, planned_minutes, no_dispatch)
+                              technician_id, call_type, session_id, addon_of, clock_extension, tech_star, clock_extend_mode, planned_minutes, no_dispatch, posted_login)
       VALUES (${bill!.id}, ${l.source}, ${l.itemId}, ${l.tier}, ${l.name}, ${l.unitPrice}, ${l.quantity}, ${l.amount}, ${key}, ${date},
               ${ctx.actor.id}, ${at}, ${l.technicianId}, ${l.callType}, ${sessionIds.get(l) ?? null},
               ${l.addonOf === null ? null : lineIds.get(lines[l.addonOf]!)!}, ${options.session?.extendId !== undefined && l.technicianId !== null}, ${l.techStar},
-              ${l.clockExtendMode}, ${l.plannedMinutes}, ${l.noDispatch})
+              ${l.clockExtendMode}, ${l.plannedMinutes}, ${l.noDispatch}, ${ctx.login ?? null})
       RETURNING id`;
     lineIds.set(l, row!.id);
   }

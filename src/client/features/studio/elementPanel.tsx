@@ -9,7 +9,6 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronsDown, ChevronsUp, Lock, RotateCcw } from 'lucide-react';
-import type { EmenuLayout } from '@shared/emenu';
 import {
   layoutName,
   editSlot,
@@ -22,8 +21,8 @@ import {
   layerOverride,
   moveSlotLayer,
   pageKeyOf,
+  pagesChangedIn,
   pageSlots,
-  pageVariant,
   partDefs,
   partEdit,
   partMove,
@@ -58,44 +57,10 @@ const seg = (on: boolean) => cn('h-7 flex-1 rounded border text-[12px]', on ? 'b
 /** 放大一档里文字块整块放大的倍数（= 平板 stage.tsx 的 BIG.dish），量到的高换算回块里面的像素 */
 const BIG_DISH = 1.4;
 
-/** 这一层（这一页、或整种版式、或新增的一种）自己写了的改动 */
+/** 这一层（这一页、或整种版式、或自定义版式）自己写了的改动 */
 export function ownOverride(doc: StudioDoc, tpl: Pick<TplEditor, 'scope'>, key: string) {
   const { layout, page } = tpl.scope;
   return page && layout !== EMENU_HEADER_LAYOUT ? pageSlots(doc.pages, page, layout)?.[key] : layerOverride(doc, tpl.scope, key);
-}
-
-/** 这一页用的版式（2026-12-15，docs/EMENU_STUDIO_1215.md 第 5 节）：基础版式或在它上面新增的各种，换了这一页单独改的去掉 */
-function PageLayoutSelect({ tpl, doc, ownN }: { tpl: TplEditor; doc: StudioDoc; ownN: number }) {
-  const layout = tpl.layout as EmenuLayout;
-  const options = Object.entries(doc.layouts ?? {})
-    .filter(([, l]) => l.base === layout)
-    .sort(([, a], [, b]) => a.name.localeCompare(b.name, 'zh'));
-  const cur = tpl.pageKey ? pageVariant(doc, tpl.pageKey, layout) : null;
-  if (!options.length || !tpl.pageKey) return null;
-  return (
-    <label className="flex items-center gap-2">
-      <span className="shrink-0">这一页用的版式</span>
-      <Select
-        fullWidth={false}
-        className="h-7 min-w-0 flex-1 text-[12px]"
-        value={cur ?? ''}
-        onChange={(e) => {
-          const v = e.target.value || null;
-          if (ownN && !window.confirm(`换了以后这一页单独改的 ${ownN} 块去掉（是照原来那一种改的），可以撤销。换吗？`)) return;
-          tpl.movePage(v);
-        }}
-        title="11 种版式在后台「电子菜单」排页时选；在它上面新增的各种在这里换"
-        data-testid="studio-page-variant"
-      >
-        <option value="">{layoutName(doc, layout)}（原来的）</option>
-        {options.map(([id, l]) => (
-          <option key={id} value={id}>
-            {l.name}
-          </option>
-        ))}
-      </Select>
-    </label>
-  );
 }
 
 // ───────────────────────── 改到哪、两档联动 ─────────────────────────
@@ -107,11 +72,7 @@ export function ScopeBar({ tpl, doc, onChange }: { tpl: TplEditor; doc: StudioDo
   const ownN = own ? Object.keys(own).length : 0;
   const at = tpl.pages[tpl.pageNo];
   const name = at ? `${at.category.name} 第 ${at.pageNo + 1} 页` : '';
-  const changedKeys = new Set(
-    Object.entries(doc.pages ?? {})
-      .filter(([k, p]) => p.layout === tpl.layout && Object.keys(p.slots).length > 0 && pageVariant(doc, k, tpl.layout) === tpl.variant)
-      .map(([k]) => k),
-  );
+  const changedKeys = new Set(pagesChangedIn(doc, tpl.layout, tpl.variant));
   const label = tpl.variant ? (doc.layouts?.[tpl.variant]?.name ?? '') : isHead ? '' : layoutName(doc, tpl.layout);
   useEffect(() => setAsking(false), [tpl.pageKey, tpl.layout]);
   return (
@@ -131,7 +92,6 @@ export function ScopeBar({ tpl, doc, onChange }: { tpl: TplEditor; doc: StudioDo
           <p className="leading-snug text-ink-3">
             {tpl.whole ? `改的是「${label}」这种版式：没单独改过的页都跟着变；画布上是版式的样子。` : `改的只是「${name}」，同版式的别的页不受影响。${ownN ? `这一页单独改过 ${ownN} 块。` : ''}`}
           </p>
-          {!tpl.whole && <PageLayoutSelect tpl={tpl} doc={doc} ownN={ownN} />}
           {!tpl.whole && ownN > 0 && (
             <div className="flex flex-wrap gap-1.5">
               <Button size="sm" variant="secondary" onClick={() => setAsking((v) => !v)} data-testid="studio-apply-all">

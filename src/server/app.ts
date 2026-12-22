@@ -11,7 +11,7 @@ import type { AppConfig } from './config';
 import type { Sql } from './db';
 import { registerGrantRoutes } from './auth/grants';
 import { registerAuthRoutes } from './auth/routes';
-import { SESSION_COOKIE, resolveSession } from './auth/session';
+import { loginMark, SESSION_COOKIE, resolveSession } from './auth/session';
 import { AppError } from './lib/errors';
 import { parse } from './lib/validate';
 import { initBlobStore } from './lib/blob-store';
@@ -320,6 +320,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   await app.register(cookie);
   app.decorateRequest('actor', null as never);
   app.decorateRequest('hasSession', false);
+  app.decorateRequest('login', undefined);
 
   // 防护（8.1.3，docs/RESILIENCE_V813.md 第 3.5 节）：访问网段与过载保护在读会话之前（忙的时候不再多查一次库），
   // 频率限制在读完会话之后（登录了的按会话算）。拒绝都发生在处理之前，页面据此原样自动重发
@@ -370,6 +371,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
       if (actor) {
         req.actor = actor;
         req.hasSession = true;
+        req.login = loginMark(token);
       }
     }
   });

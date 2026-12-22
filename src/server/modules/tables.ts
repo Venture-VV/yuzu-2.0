@@ -6,6 +6,8 @@
 // 加锁顺序：经办人的班次（结账，共享锁）→ 桌台（开台、转台，id 升序）→ 开台（id 升序）→ 账单 → 明细 → 沽清 → 出品单 → 会员。
 // 8.1.15（块 B1，tables-v8115.ts）：桌台结账也先锁桌台（结账以后待清台），并台、拆台、清台、维修、恢复同一个顺序（桌台 → 开台）。
 
+import { assertNoOpenPay } from './pay-conflict';
+import { assertPaySettled } from './pay-settled';
 import { processRefunds } from './pay-terminal';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -30,7 +32,7 @@ import type { Db, Tx } from '../db';
 import { consumeDiscountGrant } from '../auth/grants';
 import { guard, guardAny } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
-import type { Actor, Deps, OpContext } from '../lib/context';
+import type { Deps, OpContext } from '../lib/context';
 import { badRequest, conflict, notFound, unprocessable } from '../lib/errors';
 import { cents, idParam, parse, positiveCents } from '../lib/validate';
 import { loadSettings } from './settings';
@@ -40,7 +42,7 @@ import { expireMemberBonus } from './bonus';
 import { cancelKitchenItem, createKitchenItems, kitchenStationsOf, loadDiningRules, takeDishLimits, type KitchenLine } from './dining';
 import { authorizeLineVoid } from './dining-808';
 import { absorbOverScan, assertSettled, getCheckout, Payment, recordCheckoutPayments, snapshotCheckoutItems, splitPayments } from './frontdesk/checkout';
-import { verifyPayPinsForOp, walletPinsOf, withoutPins } from './frontdesk';
+import { assertNoRepeat, verifyPayPinsForOp, walletPinsOf, withoutPins } from './frontdesk';
 import { couponLines, memberCouponOptions, couponMomentOf } from './coupon-checkout';
 import { assertCanFix, businessDate, hashRequest, loadFrontdeskRules, nextDocNo, runIdempotent, saveKey, setTxTimeouts } from './frontdesk/common';
 import { loadPricedItems, priceLine } from './pricing';
@@ -498,6 +500,8 @@ export async function cancelTable(deps: Deps, id: number, raw: unknown, ctx: OpC
         amountCents: bill!.amountCents,
       });
     }
+    // 防并发 BK4：客人正在付、或收了没入账的钱要先了结，同撤销手牌
+    await assertNoOpenPay(tx, { visitIds: [], tableSessionIds: [id] }, '撤台');
     assertCanFix(ctx.actor, s.openedBy, s.openedAt, await loadFrontdeskRules(tx), at, '这次开台');
     await tx`UPDATE bills SET status = 'cancelled', closed_at = ${at} WHERE id = ${s.billId}`;
     await tx`UPDATE table_sessions SET status = 'cancelled', closed_at = ${at}, closed_by = ${ctx.actor.id}, close_reason = ${reason} WHERE id = ${id}`;
@@ -563,7 +567,7 @@ export async function postTableCharges(deps: Deps, id: number, raw: unknown, ctx
       deps,
       s,
       { key, lines: input.lines, expectedTotal: input.expectedTotal, orderNote: input.orderNote },
-      { actor: ctx.actor, at },
+      { ...ctx, at },
       // 8.1.15（块 B3）：按出品口逐行核对下单权限（重提时这里不再走：编号已有结果，照原样返回）
       { checkOutlets: true },
     );
@@ -601,7 +605,7 @@ export async function postSessionLinesTx(
   deps: Deps,
   s: Pick<LockedSession, 'id' | 'billId' | 'kind' | 'tableId'>,
   input: { key: string; lines: TableOrderLine[]; expectedTotal: number; orderNote?: string },
-  ctx: { actor: Actor; at: Date },
+  ctx: Pick<OpContext, 'actor' | 'login' | 'repeatSeen'> & { at: Date },
   opts: { checkOutlets: boolean },
 ): Promise<{ total: number; lines: { name: string; quantity: number; note: string }[]; orderNo: string | null; pricedOnSite: Record<string, unknown>[]; date: string }> {
   const key = input.key;
@@ -666,6 +670,8 @@ export async function postSessionLinesTx(
   if (total !== input.expectedTotal) {
     throw conflict('PRICE_CHANGED', '菜价刚刚有调整，本次合计与确认时不同，请核对后重新确认', { total });
   }
+  // 重复下单提醒（防并发 BK7）：别处刚给这桌点过同样的，先问一句
+  await assertNoRepeat(tx, { billId: s.billId, where: '桌', lines: lines.map((l) => ({ ...l, source: 'dining' })), at, ctx });
   const date = await businessDate(tx, deps, at);
   // 沽清（明细之前）：今天还剩的份数不够整笔拒绝；套餐的子项各扣各的（8.1.17 BW7）
   const limited = await takeDishLimits(tx, limitLinesOf(lines), date, clock);
@@ -678,9 +684,9 @@ export async function postSessionLinesTx(
   const written: { lineId: number; amount: number }[] = [];
   for (const [i, l] of lines.entries()) {
     const [row] = await tx<{ id: number }[]>`
-      INSERT INTO bill_lines (bill_id, source, item_id, tier, name, unit_price, quantity, amount, post_key, business_date, posted_by, posted_at, addon_of)
+      INSERT INTO bill_lines (bill_id, source, item_id, tier, name, unit_price, quantity, amount, post_key, business_date, posted_by, posted_at, addon_of, posted_login)
       VALUES (${s.billId}, 'dining', ${l.itemId}, ${l.tier}, ${l.name}, ${l.unitPrice}, ${l.quantity}, ${l.amount}, ${key}, ${date},
-              ${ctx.actor.id}, ${at}, ${l.addonOf === null ? null : kitchen[l.addonOf]!.billLineId})
+              ${ctx.actor.id}, ${at}, ${l.addonOf === null ? null : kitchen[l.addonOf]!.billLineId}, ${ctx.login ?? null})
       RETURNING id`;
     written.push({ lineId: row!.id, amount: l.amount });
     kitchen.push({
@@ -879,6 +885,8 @@ export const TableCheckoutInput = z.object({
   payments: z.array(Payment).max(10, '收款最多 10 笔').default([]),
   /** 收银台改版 CX52：页面看到的多扫金额（收款里扫码到账的比要收的多出来的），与服务端算的一致才结，多出的原路退回。平时不带（不进请求摘要） */
   scanRefund: z.number().int().positive().optional(),
+  /** 防并发 BK5：还有没处理的扫码 / POS 钱、值班经理当场授权放行时带授权编号。不带时不进请求摘要 */
+  payConflictGrantId: z.uuid('授权编号不正确，请重新授权').optional(),
   note: z.string().trim().max(200, '备注最多 200 字').default(''),
   /** 8.1.39：低消不够时收银确认「补足低消」（记一行低消补足）；不带时与升级前的请求完全相同（幂等摘要不变） */
   minSpendTopUp: z.literal(true).optional(),
@@ -916,6 +924,12 @@ export async function checkoutTables(deps: Deps, raw: unknown, ctx: OpContext): 
     for (const s of locked.values()) assertSessionOpen(s);
     // 餐厅第 3 批（ZB23）：自助桌不经收银，吃完清台
     assertNotBuffet([...locked.values()], '结账');
+    // 防并发 BK4：这几桌还有别处在收、或收了没入账的钱，先处理掉再结
+    await assertPaySettled(
+      tx,
+      { visitIds: [], tableSessionIds: ids },
+      { usedTxIds: input.payments.flatMap((p) => ('payTxId' in p && p.payTxId ? [p.payTxId] : [])), grantId: input.payConflictGrantId, actor: ctx.actor, key },
+    );
     assertSessionsStayed(seenTables, locked.values());
     // 并台（8.1.15 块 B1）：附台不能单独结，主台带着附台一起结
     await assertMergeGroupsComplete(tx, [...locked.values()]);

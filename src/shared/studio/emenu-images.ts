@@ -6,6 +6,7 @@
 // 在这一屏的节点里排在「菜单页」那一块前面的垫在菜的下面（当底图），排在后面的盖在菜的上面；顶栏、翻页圆点、每页都有的装饰
 // 总在它们上面（平板上它们画在那一页里面，工作台的画布照同样画）。
 
+import { parseVariantLayout } from '../emenu';
 import type { StudioEllipseNode, StudioImageNode, StudioNode, StudioRectNode, StudioTextNode } from './format';
 
 /** 「菜单页」那一块（11 种版式的菜单页都画在它里面） */
@@ -34,12 +35,14 @@ export type LayoutNode = PinnableNode & { onLayout: string };
 export const isLayoutNode = (n: StudioNode): n is LayoutNode => canPinToPage(n) && !n.page && !!n.onLayout;
 /** 画在菜单页的某一页里面的：嵌在一页里的，或跟着一种版式的（这一屏的装饰层不画它们） */
 export const isInPageNode = (n: StudioNode): n is PageNode | LayoutNode => isPageNode(n) || isLayoutNode(n);
-/** 一页的图、字跟着哪一种：这一页用了新增版式的是它的编号，不然是这一页的版式 */
-export const layoutPinOf = (layout: string, variant?: string | null): string => variant || layout;
+/** 衍生版式编号（var_<基础版式>_u…）与旧编号（u…）归到同一 pin，保证历史钉在版式上的图文在统一后继续生效 */
+const normPin = (pin: string): string => parseVariantLayout(pin)?.id ?? pin;
+/** 一页的图、字跟着哪一种：这一页用了衍生版式的是它的 u 编号，不然是这一页的版式 */
+export const layoutPinOf = (layout: string, variant?: string | null): string => variant || parseVariantLayout(layout)?.id || layout;
 /** 这个图、字在这一页上画不画：嵌在这一页的，或跟着这一页用的那一种版式的 */
 export function showsOnPage(n: StudioNode, pageKey: string | null | undefined, layoutPin: string | null | undefined): boolean {
   if (isPageNode(n)) return !!pageKey && n.page === pageKey;
-  if (isLayoutNode(n)) return !!layoutPin && n.onLayout === layoutPin;
+  if (isLayoutNode(n)) return !!layoutPin && normPin(n.onLayout) === normPin(layoutPin);
   return false;
 }
 
@@ -117,5 +120,6 @@ export function pinNode<T extends StudioNode>(n: T, pin: NodePin): T {
 
 /** 跟着这一种版式的图与字去掉（删掉一种新增的、自定义的版式时）：返回新的一列，没有的原样返回 */
 export function dropLayoutNodes(nodes: readonly StudioNode[], layoutPin: string): readonly StudioNode[] {
-  return nodes.some((n) => isLayoutNode(n) && n.onLayout === layoutPin) ? nodes.filter((n) => !(isLayoutNode(n) && n.onLayout === layoutPin)) : nodes;
+  const target = normPin(layoutPin);
+  return nodes.some((n) => isLayoutNode(n) && normPin(n.onLayout) === target) ? nodes.filter((n) => !(isLayoutNode(n) && normPin(n.onLayout) === target)) : nodes;
 }

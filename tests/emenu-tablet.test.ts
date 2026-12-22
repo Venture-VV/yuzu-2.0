@@ -11,6 +11,7 @@ import type { DiningZonesAdmin } from '../src/shared/dining';
 import { DEFAULT_MEAL_PERIODS, MEAL_PERIOD_KEYS, type MealPeriodKey } from '../src/shared/dining-meals';
 import { minuteOfDay, type EmenuAdmin, type EmenuMenu } from '../src/shared/emenu';
 import { tabletMealAt, type EmenuMenuAdmin, type TabletMenus, type TabletTables } from '../src/shared/emenu-menus';
+import { REPEAT_SEEN_HEADER } from '../src/shared/repeat-order';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, mapItems, PASSWORD, setup, type TestContext } from './helpers';
 
@@ -181,5 +182,21 @@ test('带菜单下单（MU10）', async ({ step }) => {
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/emenu/menus/${hall.id}`, { ...hall, active: false })).status).toBe(200);
     const r = await order({ table: 'B1', tag: 'T001' });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
+  });
+  await step('防并发 BK7：别处刚给这张手牌点过同样的，平板下单先问；带着看过的明细再下才入账；不带请求头的（断网补单）照常', async () => {
+    const lines = [{ itemId: item['小炒肉'], quantity: 1 }];
+    const byClerk = await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${visit.T001}/charges`, { clientKey: randomUUID(), lines, expectedTotal: 5800 });
+    expect(byClerk.status, JSON.stringify(byClerk.body)).toBe(200);
+    const send = async (seen: string) => {
+      const body = { clientKey: randomUUID(), visitId: visit.T001, tagCode: 'T001', tableName: 'B1', guests: 3, lines, avoid: [], serve: null, customNote: '', expectedTotal: 5800 };
+      const res = await ctx.app.inject({ method: 'POST', url: '/api/emenu/orders', headers: { cookie: pad, [REPEAT_SEEN_HEADER]: seen }, payload: body });
+      return { status: res.statusCode, body: res.json() };
+    };
+    const ask = await send('0');
+    expect([ask.status, ask.body.error?.code], JSON.stringify(ask.body)).toEqual([409, 'REPEAT_ORDER']);
+    // 平板自己刚才那一份是同一处点的，不算；只问店员点的那一份
+    expect(ask.body.error.details.repeats.map((r: { by: string; name: string }) => [r.by, r.name])).toEqual([['测试店员', '小炒肉']]);
+    expect((await send(String(ask.body.error.details.repeats[0].lineId))).status).toBe(200);
+    expect((await order({ table: 'B1', tag: 'T001' })).status).toBe(200);
   });
 });

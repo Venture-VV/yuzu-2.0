@@ -8,6 +8,8 @@ declare module 'fastify' {
     /** 已登录员工；由 app.ts 中的 onRequest 钩子解析会话后写入 */
     actor: Actor;
     hasSession: boolean;
+    /** 哪一处登录的短标记（浏览器会话才有） */
+    login?: string;
   }
 }
 
