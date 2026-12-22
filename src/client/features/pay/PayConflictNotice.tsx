@@ -3,7 +3,7 @@
  *   · 到账的「接上」就记进这次收款；POS 刷的超过还差的接不了（多出的不能原路退），先在 POS 上退；
  *   · 还在支付中的写明是谁在收，等结果；
  *   · 特殊情况「先不用，请经理授权」：写原因、值班经理当场授权，结账带上授权编号（服务端按此刻没处理的几笔再核对）。
- * 真正的拦截在服务端（src/server/modules/pay-conflict.ts），这里取不到也不影响。
+ * 真正的拦截在服务端（src/server/modules/pay-conflict.ts、pay-settled.ts），这里取不到也不影响。
  */
 import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';

@@ -20,7 +20,7 @@
 // 拆分（收银台抢救 2026-12-05）：请求格式 checkout-input.ts、结账前核对 checkout-preview.ts、收款入账 checkout-payments.ts、
 // 反结账 checkout-void.ts、查询 checkout-read.ts；这里只留结账本身。
 
-import { assertPaySettled } from '../pay-conflict';
+import { assertPaySettled } from '../pay-settled';
 import { processRefunds } from '../pay-terminal';
 import { normalizeTagCode } from '@shared/frontdesk';
 import { isFreeTicket, type CheckoutDetail } from '@shared/checkout';

@@ -6,7 +6,7 @@
 // 加锁顺序：经办人的班次（结账，共享锁）→ 桌台（开台、转台，id 升序）→ 开台（id 升序）→ 账单 → 明细 → 沽清 → 出品单 → 会员。
 // 8.1.15（块 B1，tables-v8115.ts）：桌台结账也先锁桌台（结账以后待清台），并台、拆台、清台、维修、恢复同一个顺序（桌台 → 开台）。
 
-import { assertPaySettled } from './pay-conflict';
+import { assertPaySettled } from './pay-settled';
 import { processRefunds } from './pay-terminal';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';

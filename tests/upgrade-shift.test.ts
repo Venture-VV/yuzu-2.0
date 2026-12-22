@@ -159,8 +159,9 @@ beforeAll(async () => {
   await sql`ALTER TABLE checkout_bills ADD COLUMN ticket_detail jsonb`;
   // 票种的时长（店主 2026-12-07 拆成 12 / 24 小时两种票，869 才有）：现版本读票种带上，写入期间临时加列（都是空 = 两档），迁移前删掉
   await sql`ALTER TABLE ticket_types ADD COLUMN hours smallint`;
-  // 结账多扫、自动原路退回（收银台改版 CX52，148 才有扫码收款的两张表）：现版本读结账单时列出多扫退回的，写入期间临时建最小的空表，迁移前删掉
-  await sql`CREATE TABLE pay_transactions (id bigint, provider text, consumed_kind text, consumed_id bigint)`;
+  // 结账多扫、自动原路退回（收银台改版 CX52，148 才有扫码收款的两张表）：现版本读结账单时列出多扫退回的，写入期间临时建最小的空表，迁移前删掉；
+  // 结账前核对有没有没处理的收款（防并发 BK4）也读这张表，带上要读的列（空表 = 没有）
+  await sql`CREATE TABLE pay_transactions (id bigint, provider text, consumed_kind text, consumed_id bigint, purpose text, status text, amount_cents bigint, refund_cents bigint, staff_id bigint, visit_ids bigint[], table_session_ids bigint[])`;
   await sql`CREATE TABLE pay_refunds (id bigint, tx_id bigint, amount_cents bigint, status text, refund_id bigint)`;
   // 代付存到服务端（收银台改版 CX49，941 才有）：结账核对代付的两张一起离场，写入期间临时加列（都没有代付），迁移前删掉；
   // 押金表上面临时建的那张也带上买单不离场结账时要读的列（CX12、CX13：935 的 pay_tx_id、paid_in_checkout_id，与付款人备注 payer_note，都空）
