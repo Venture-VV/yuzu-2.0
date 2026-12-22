@@ -10,6 +10,8 @@ export const SESSION_COOKIE = 'yuzu_sid';
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 /** 会话令牌的摘要（换门店时按它找会话） */
 export const hashSessionToken = hashToken;
+/** 哪一处登录的短标记（记在账单明细上，分得清同一个账号的两处登录）：再摘要一次、只取 16 位，认不回令牌，也对不上会话表 */
+export const loginMark = (token: string) => hashToken(`login:${hashToken(token)}`).slice(0, 16);
 
 export async function createSession(db: Db, staffId: number, ttlHours: number, meta: { ip?: string; userAgent?: string }): Promise<string> {
   const token = randomBytes(32).toString('base64url');

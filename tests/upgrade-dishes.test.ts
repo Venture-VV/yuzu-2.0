@@ -85,8 +85,9 @@ describe('8.1.14 → 8.1.15：迁移 189（菜品管理）', () => {
     // 8.1.17 的迁移 196 给明细加了 addon_of（加料挂在哪一行主菜上，老的为空）、8.1.39 的迁移 311 加了 charge_kind（结账时自动记的，老的为空）、
     // 8.2.2 的迁移 540 加了 clock_extension（老的为否）、tech_star（老的为空）、1206-01 的迁移 862 加了 no_dispatch（只记账不派钟，老的为否）、
     // 迁移 686 加了 clock_extend_mode（单双钟加钟模式，老的为空）、planned_minutes（计划分钟，老的为空）、
-    // 迁移 1002 加了 room_category_id、room_department（按价格表收的房费是哪个房型、记哪项营业额，老的为空）：其余各列一样
-    const [{ addonOf, chargeKind, clockExtension, techStar, noDispatch, clockExtendMode, plannedMinutes, roomCategoryId, roomDepartment, ...lineAfter }] =
+    // 迁移 1002 加了 room_category_id、room_department（按价格表收的房费是哪个房型、记哪项营业额，老的为空）、
+    // 迁移 1076 加了 posted_login（哪一处登录挂的，老的为空）：其余各列一样
+    const [{ addonOf, chargeKind, clockExtension, techStar, noDispatch, clockExtendMode, plannedMinutes, roomCategoryId, roomDepartment, postedLogin, ...lineAfter }] =
       (await sql`SELECT * FROM bill_lines WHERE id = ${line!.id}`) as unknown as [Record<string, unknown>];
     expect(addonOf).toBeNull();
     expect(chargeKind).toBeNull();
@@ -97,6 +98,7 @@ describe('8.1.14 → 8.1.15：迁移 189（菜品管理）', () => {
     expect(plannedMinutes).toBeNull();
     expect(roomCategoryId).toBeNull();
     expect(roomDepartment).toBeNull();
+    expect(postedLogin).toBeNull();
     expect([lineAfter]).toEqual(lineBefore);
     expect((await sql<{ dishImageId: number | null }[]>`SELECT dish_image_id FROM service_items`).every((r) => r.dishImageId === null)).toBe(true);
     // 出品单：多一项套餐内容，老的是空的；口味备注、状态照旧

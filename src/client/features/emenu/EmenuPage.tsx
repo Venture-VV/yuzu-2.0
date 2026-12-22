@@ -38,6 +38,9 @@ import { uuid } from '../../lib/utils';
 import { Header } from './header';
 import { blockLabel, both, bothText, dishNames, errorEn, LangProvider, messages, namePair, optionLabel, specLabel, uncertainEn, useLang, useM, type Both, type Lang, type Messages } from './i18n';
 import { LogoStacked } from './logo';
+import { askRepeatAgain, EmenuRepeatAsk } from './repeat';
+import { REPEAT_ORDER_CODE, REPEAT_SEEN_HEADER, seenHeaderValue } from '@shared/repeat-order';
+import { answerRepeat } from '../../lib/repeatAsk';
 import { ExitKey, LeaveSheet, type LeaveAction } from './exit';
 import { TableDesk, type DeskResume } from './desk';
 import type { TabletOpened, TabletTable } from '@shared/emenu-menus';
@@ -280,6 +283,7 @@ export function EmenuPage() {
     if (session && cart.length && heldCart !== cart) parkCart(session.tableName, session.visitId, cart, remark);
   };
   const reset = useCallback(() => {
+    answerRepeat(false);
     setPhase('start');
     handed.current = null;
     handoff.current++;
@@ -572,11 +576,12 @@ export function EmenuPage() {
    * 发出去到有答复之间，这一单已经记在平板上（pending 不为空）——这段时间不自动查回：查不到会把「下单」按钮放开，
    * 再点一次就是另一个操作编号的第二单。
    */
-  const send = useCallback(
-    async (p: PendingOrder, pin: string, isRetry: boolean): Promise<{ outcome: 'ok' | 'rejected' | 'uncertain'; message?: Both }> => {
-      const rejected = (message: Both) => {
-        setOpNote({ error: message });
-        return { outcome: 'rejected' as const, message };
+  const sendOnce = useCallback(
+    async (p: PendingOrder, pin: string, isRetry: boolean, seen: readonly number[]): Promise<{ outcome: 'ok' | 'rejected' | 'uncertain'; message?: Both; error?: ApiError }> => {
+      const rejected = (message: Both, error?: ApiError) => {
+        // 「刚点过同样的」另外弹窗问（send），不写在这一步的提示里
+        if (error?.code !== REPEAT_ORDER_CODE) setOpNote({ error: message });
+        return { outcome: 'rejected' as const, message, error };
       };
       if (!pendingIsHere(p, { storeId: store.id, staffId: staff.id })) return rejected(both((t) => t.pendingOtherContext));
       const saved = savePending(p);
@@ -591,7 +596,7 @@ export function EmenuPage() {
       sending.current = p.key;
       opBegin();
       try {
-        const order = await api.post<EmenuOrderResult>(orderUrl('/api/emenu/orders', p.origin), { ...p.body, pin });
+        const order = await api.post<EmenuOrderResult>(orderUrl('/api/emenu/orders', p.origin), { ...p.body, pin }, { headers: { [REPEAT_SEEN_HEADER]: seenHeaderValue(seen) } });
         removePending(p.key);
         finish(order);
         return { outcome: 'ok' };
@@ -608,7 +613,7 @@ export function EmenuPage() {
           const pinProblem = PIN_ERRORS.includes(error.code) || error.status === 401;
           if (!isRetry) {
             removePending(p.key);
-            return rejected(reasonOf(error));
+            return rejected(reasonOf(error), error);
           }
           if (pinProblem) {
             // 后台刚把「点单密码」打开或关掉：取一次最新的设置，弹窗跟着变
@@ -638,7 +643,7 @@ export function EmenuPage() {
           }
           // 门店系统明确拒绝（含这个编号已经作废）：没有生效
           removePending(p.key);
-          return rejected(reasonOf(error));
+          return rejected(reasonOf(error), error);
         }
         const reason = error instanceof UncertainError && error.reason !== 'server' ? reasonOf(error) : both((t) => t.serverTrouble);
         setOpNote({ error: both((t, l) => t.unsure(reason[l])) });
@@ -649,6 +654,26 @@ export function EmenuPage() {
       }
     },
     [finish, setOverlay, qc, pending, store.id, staff.id],
+  );
+
+  /** 发出一单；被「刚点过同样的」挡回来的（防并发 BK7）先问一句，再加一份的换个操作编号再发 */
+  const send = useCallback(
+    async (p: PendingOrder, pin: string, isRetry: boolean) => {
+      let result = await sendOnce(p, pin, isRetry, []);
+      for (let seen: readonly number[] = []; result.outcome === 'rejected'; ) {
+        opBegin();
+        const again = await askRepeatAgain(result.error, seen).finally(opEnd);
+        if (again === null) break;
+        if (again === 'stop') {
+          setOpNote({ hint: both((t) => t.notPlaced(t.repeatStopped)) });
+          return { outcome: 'rejected' as const, message: both((t) => t.repeatStopped) };
+        }
+        seen = again.seen;
+        result = await sendOnce({ ...p, key: again.key, body: { ...p.body, clientKey: again.key }, createdAt: new Date().toISOString() }, pin, false, seen);
+      }
+      return result;
+    },
+    [sendOnce],
   );
 
   const settle = useCallback(
@@ -1397,6 +1422,7 @@ export function EmenuPage() {
               <BiText text={bothText(overlay.text, shown)} />
             </SmallDialog>
           )}
+          <EmenuRepeatAsk />
           {overlay?.kind === 'end' && session && (
             <SmallDialog
               title="结束点餐"
