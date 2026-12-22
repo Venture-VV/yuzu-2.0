@@ -553,9 +553,8 @@ export async function finishRegister(
   const sessionId = Number(s.id);
   const techLabel = `${s.techNo} 号 ${s.techName}`;
   // CRM 房态 P02 需求 9：点钟只派给当班、空闲的技师（括单与经服务端核验的对客按摩 APK「排下一钟」预约单不拦）
-  if (input.callType === 'designated' && !input.bracket && !a.allowBusyDesignated && rules.designatedIdleOnly) {
+  if (input.callType === 'designated' && !input.bracket && !a.allowBusyDesignated && rules.designatedIdleOnly)
     await assertDesignatedIdle(tx, { technicianId: Number(s.technicianId), sessionId, today });
-  }
   // 这时技师队列锁在手里（派钟时拿的）：钟房同时把别的客人派进了这间房的，这里看得到
   if (!together) {
     const [other] = await tx<{ tagCode: string }[]>`
