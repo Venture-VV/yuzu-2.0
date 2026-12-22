@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { FileSpreadsheet, FileCheck2 } from 'lucide-react';
-import { BOARD_FILE_LIMIT, type BoardPreview } from '@shared/board-preview';
+import { BOARD_FILE_LIMIT, type BoardPreview, type BoardTicket } from '@shared/board-preview';
 import { shiftDate } from '@shared/labels';
 import { formatYuan } from '@shared/money';
 import { Button, Card, Input, Notice } from '../../components/ui';
@@ -11,13 +11,13 @@ import { useBusinessToday } from '../../lib/revenue';
 import { useSession } from '../../lib/session';
 import { Kpi } from './charts';
 
-export function BoardPreviewTab() {
+export function BoardPreviewTab({ submit }: { submit?: (data: BoardTicket, reset: () => void) => ReactNode }) {
   const { store } = useSession();
   const today = useBusinessToday();
   const [day, setDay] = useState(() => shiftDate(today, -1));
   const input = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File>();
-  const [result, setResult] = useState<BoardPreview>();
+  const [result, setResult] = useState<BoardTicket>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   function choose(next?: File) {
@@ -98,12 +98,13 @@ export function BoardPreviewTab() {
       <div aria-live="polite" className="space-y-4">
         {error && <Notice tone="error" title={error} />}
         {result && <BoardSummary data={result} />}
+        {result?.ticket && submit?.(result, () => choose())}
       </div>
     </div>
   );
 }
 
-function BoardSummary({ data: d }: { data: BoardPreview }) {
+export function BoardSummary({ data: d, historical }: { data: BoardPreview; historical?: boolean }) {
   const issues = [
     !d.storeMatched && '原表缺少门店信息，需对照导出来源确认门店。',
     d.repeatedLines > 0 && `${d.repeatedLines} 行关键字段重复，已保留，需区分重复导出与多次消费。`,
@@ -112,7 +113,9 @@ function BoardSummary({ data: d }: { data: BoardPreview }) {
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-bold">{d.businessDate} · 待核对</h3>
+        <h3 className="font-bold">
+          {d.businessDate} · {historical ? '明细汇总' : '待核对'}
+        </h3>
         <span className="text-sm text-ink-3">
           {d.lines} 行明细 · {d.negativeLines} 行负收入
         </span>
@@ -149,7 +152,7 @@ function BoardSummary({ data: d }: { data: BoardPreview }) {
         {issues.map((issue, i) => (
           <p key={i}>{issue}</p>
         ))}
-        消费人次按订单号与手牌号组合去重，含零元。日结状态需另行确认，未写入账务或发布给董事。
+        消费人次按订单号与手牌号组合去重，含零元。{historical ? '本记录不改动门店账务。' : '日结状态需另行确认，预检不写入账务或发布给董事。'}
       </Notice>
     </>
   );

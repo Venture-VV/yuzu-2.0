@@ -1035,17 +1035,22 @@ export async function getMyCommission(db: Db, deps: Deps, actor: Actor, tech: Li
         startedAt: Date | string | null;
         endedAt: Date | string | null;
         pausedSeconds: number | null;
+        adjustedMinutes: number | null;
       }[]
     >`
       SELECT l.id AS line_id, l.session_id, l.posted_at, v.business_date::text AS business_date, h.code AS tag_code,
              l.item_id, l.name, l.tier, l.quantity, l.amount, l.call_type, l.tech_star AS star,
              i.category, i.duration_minutes AS duration, l.planned_minutes,
-             s.started_at, s.ended_at, s.paused_seconds
+             s.started_at, s.ended_at, s.paused_seconds, da.adjusted_minutes
       FROM bill_lines l
       JOIN visits v ON v.bill_id = l.bill_id AND v.status = 'open' AND v.store_id = ${currentStoreId()}
       JOIN hand_tags h ON h.id = v.tag_id
       LEFT JOIN service_items i ON i.id = l.item_id
       LEFT JOIN technician_sessions s ON s.id = l.session_id
+      LEFT JOIN LATERAL (
+        SELECT a.adjusted_minutes FROM technician_session_duration_adjustments a
+        WHERE a.session_id = l.session_id ORDER BY a.id DESC LIMIT 1
+      ) da ON true
       WHERE l.technician_id = ${tech.id} AND l.status = 'active' AND v.business_date BETWEEN ${from} AND ${to}
       ORDER BY l.id DESC`,
     listDisputes(db, actor, { technicianId: tech.id }),
@@ -1086,6 +1091,7 @@ export async function getMyCommission(db: Db, deps: Deps, actor: Actor, tech: Li
       startedAt: iso(u.startedAt),
       endedAt: iso(u.endedAt),
       pausedSeconds: u.pausedSeconds,
+      adjustedMinutes: u.adjustedMinutes,
     })),
     nowIso,
   );

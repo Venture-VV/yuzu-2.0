@@ -6,7 +6,7 @@
 
 import { useRef, useState } from 'react';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowLeft, ArrowUp, BellRing, Download, FileUp, Plus, Send, Trash2, UserPlus } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUp, BellRing, Coins, Download, FileUp, Plus, Send, Trash2, UserPlus } from 'lucide-react';
 import {
   formatPayslipValue,
   monthLabel,
@@ -43,6 +43,7 @@ import { useToast } from '../../components/Toast';
 import { Badge, Button, ConfirmCheck, Field, Input, Notice, Select, Skeleton } from '../../components/ui';
 import { AdminPage } from '../admin/AdminShell';
 import { PayslipCard } from './PayslipCard';
+import { PayrollTechCommissionDialog } from './PayrollTechCommissionDialog';
 
 const TEMPLATES_KEY = ['oa', 'payroll', 'templates'] as const;
 const BATCHES_KEY = ['oa', 'payroll', 'batches'] as const;
@@ -189,6 +190,7 @@ function BatchView({ id, onBack }: { id: number; onBack: () => void }) {
   const q = useQuery({ queryKey: batchKey(id), queryFn: () => api.get<PayrollBatchDetail>(`/api/oa/payroll/batches/${id}`) });
   const [editing, setEditing] = useState<PayslipRow | null>(null);
   const [importing, setImporting] = useState(false);
+  const [pullingTech, setPullingTech] = useState(false);
   const [voiding, setVoiding] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [busy, setBusy] = useState('');
@@ -328,6 +330,11 @@ function BatchView({ id, onBack }: { id: number; onBack: () => void }) {
             下载表格
           </Button>
           {draft && (
+            <Button icon={<Coins className="size-4" />} onClick={() => setPullingTech(true)} data-testid="payroll-pull-tech">
+              拉取技师提成
+            </Button>
+          )}
+          {draft && (
             <Button variant="primary" icon={<FileUp className="size-4" />} disabled={!b.canUpload} onClick={() => setImporting(true)} data-testid="payroll-import">
               上传 Excel
             </Button>
@@ -423,6 +430,7 @@ function BatchView({ id, onBack }: { id: number; onBack: () => void }) {
       )}
       {editing && <SlipDialog batch={b} slip={editing} onClose={() => setEditing(null)} onSaved={refresh} />}
       {importing && <ImportDialog batch={b} onClose={() => setImporting(false)} onDone={refresh} />}
+      {pullingTech && <PayrollTechCommissionDialog batchId={id} month={b.month} title={b.title} onClose={() => setPullingTech(false)} onPulled={refresh} />}
       <VoidDialog open={voiding} busy={busy === 'void'} onClose={() => setVoiding(false)} onConfirm={() => void voidBatch()} />
       <PublishDialog open={publishing} busy={busy === 'publish'} count={b.slipCount} onClose={() => setPublishing(false)} onConfirm={() => void publish()} />
     </div>

@@ -436,6 +436,8 @@ export interface UnsettledCommissionRow {
   startedAt: string | null;
   endedAt: string | null;
   pausedSeconds: number | null;
+  /** 后台审批补录时长（分钟；漏起钟钟单原始实际分钟为 0 时生效） */
+  adjustedMinutes?: number | null;
 }
 
 const plannedMinutesOf = (row: UnsettledCommissionRow): number | null => {
@@ -446,18 +448,20 @@ const plannedMinutesOf = (row: UnsettledCommissionRow): number | null => {
 /**
  * 为未结账技师明细分配分钟数（与结账后 commission.lineMinutes 同源）：
  * 同一张已上钟钟单含原钟 + 加钟多行时，先算整单实际耗时再按各行计划分钟分摊，避免每行重复计入整单耗时导致提成翻倍。
+ * 若漏起钟钟单已有后台补录时长且原始实际分钟为 0，则按补录时长分摊。
  */
 export function distributeUnsettledMinutes(rows: readonly UnsettledCommissionRow[], nowIso: string): (number | null)[] {
   const out: (number | null)[] = rows.map((r) => plannedMinutesOf(r));
   const groups = new Map<number, number[]>();
   rows.forEach((r, i) => {
-    if (r.sessionId === null || !r.startedAt) return;
+    if (r.sessionId === null || (!r.startedAt && r.adjustedMinutes == null)) return;
     const g = groups.get(r.sessionId) ?? groups.set(r.sessionId, []).get(r.sessionId)!;
     g.push(i);
   });
   for (const idx of groups.values()) {
     const first = rows[idx[0]!]!;
-    const actual = sessionMinutes(first.startedAt, first.endedAt, nowIso, first.pausedSeconds ?? 0);
+    const rawActual = sessionMinutes(first.startedAt, first.endedAt, nowIso, first.pausedSeconds ?? 0);
+    const actual = rawActual === 0 && first.adjustedMinutes != null ? first.adjustedMinutes : rawActual;
     const split = splitMinutes(
       actual,
       idx.map((i) => plannedMinutesOf(rows[i]!) ?? 0),

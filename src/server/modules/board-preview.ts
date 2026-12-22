@@ -1,5 +1,5 @@
 import { parseYuan } from '@shared/money';
-import type { BoardPreview } from '@shared/board-preview';
+import { BOARD_CATEGORIES, type BoardBreakdown, type BoardPreview } from '@shared/board-preview';
 import { unprocessable } from '../lib/errors';
 import { readXlsx, serialToDate, type XlsxCell } from '../lib/xlsx-read';
 
@@ -44,6 +44,7 @@ function columns(header: Line) {
     revenue: find(true, '销售收入', '金额'),
     store: find(false, '门店', '门店名称'),
     code: find(false, '门店编码', '门店代码'),
+    category: find(false, '项目类别', '项目类型', '经营品类'),
     id: find(false, '项目明细ID', '明细行号', '明细ID'),
   };
 }
@@ -65,12 +66,14 @@ function identifier(cell: XlsxCell | undefined, row: number, label: string) {
 }
 
 /** 纯预检。相同手牌可消费多次，同名同价不能据此删除。 */
-export function previewBoard(buffer: Buffer, businessDate: string, store: { id: number; name: string; code: string }): BoardPreview {
+export function previewBoard(buffer: Buffer, businessDate: string, store: { id: number; name: string; code: string }, capture?: (parts: BoardBreakdown) => void): BoardPreview {
   const [head, ...rows] = sheetRows(buffer);
   if (!head || !rows.length) throw invalid('表内没有项目明细。');
   const col = columns(head[1]);
   const orders = new Set<string>();
-  const visits = new Set<string>();
+  const visits = new Map<string, number>();
+  const groups = new Map<string, { visits: Set<string>; revenue: number }>();
+  const categories = BOARD_CATEGORIES.map((name) => ({ name, visits: new Set<string>(), revenue: 0 }));
   const seen = new Set<string>();
   let revenue = 0,
     sales = 0,
@@ -102,12 +105,41 @@ export function previewBoard(buffer: Buffer, businessDate: string, store: { id: 
     }
     seen.add(key);
     orders.add(order);
-    visits.add(JSON.stringify([order, tag]));
+    const visit = JSON.stringify([order, tag]);
+    visits.set(visit, (visits.get(visit) ?? 0) + net);
+    const group = groups.get(order) ?? { visits: new Set<string>(), revenue: 0 };
+    group.visits.add(visit);
+    group.revenue += net;
+    groups.set(order, group);
+    if (col.category >= 0) {
+      const name = value(line.get(col.category), row, '项目类别');
+      const category = categories.find((c) => c.name === name);
+      if (category) {
+        category.visits.add(visit);
+        category.revenue += net;
+      }
+    }
     revenue += net;
     sales += gross;
     discount += off;
     if (net !== gross - off) differenceLines++;
     if (net < 0) negativeLines++;
+  }
+  if (capture) {
+    const team = { orders: 0, revenue: 0, visits: 0 };
+    for (const group of groups.values()) {
+      if (group.visits.size < 10) continue;
+      team.orders++;
+      team.visits += group.visits.size;
+      team.revenue += group.revenue;
+    }
+    const tiers = Array.from({ length: 3 }, () => ({ visits: 0, revenue: 0 }));
+    for (const spend of visits.values()) {
+      const bucket = tiers[spend < 50_000 ? 0 : spend < 100_000 ? 1 : 2]!;
+      bucket.visits++;
+      bucket.revenue += spend;
+    }
+    capture({ team, tiers, categories: col.category < 0 ? null : categories.map((c) => ({ ...c, visits: c.visits.size })) });
   }
   return {
     businessDate,

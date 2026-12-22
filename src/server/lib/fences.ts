@@ -40,6 +40,7 @@ export const FENCED_OPS = [
   'supplier_recon',
   'supplier_recon_void',
   // 空间台账导入（v0.7.14）
+  'board_release',
   'space_import',
   // 手牌按规则批量添加（迁移 261）：编号记在 hand_tag_generate_ops.op_key，不进 idempotency_keys
   'hand_tag_generate',
@@ -325,6 +326,10 @@ export async function fenceKey(tx: Tx, key: string, opType: FencedOp, staffId: n
   await lockKey(tx, key);
   const [existing] = await tx<{ opType: string }[]>`SELECT op_type FROM idempotency_keys WHERE key = ${key}`;
   if (existing) return { existingOpType: existing.opType };
+  if (opType === 'board_release') {
+    const [release] = await tx`SELECT id, request_hash FROM board_releases WHERE client_key=${key}::uuid`;
+    if (release) return { existingOpType: opType };
+  }
   if (opType === 'location_report') {
     const [event] = await tx<{ id: number }[]>`SELECT id FROM location_events WHERE op_key = ${key}`;
     if (event) return { existingOpType: opType };

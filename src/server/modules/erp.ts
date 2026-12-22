@@ -15,7 +15,7 @@ import { ctxOf } from '../lib/context';
 import { BOARD_FILE_LIMIT, type BoardPreview } from '@shared/board-preview';
 import { currentStoreId } from '../lib/store-context';
 import { allowedStores } from './stores';
-import { previewBoard } from './board-preview';
+import { registerBoard } from './board-releases';
 import { AppError, badRequest, forbidden } from '../lib/errors';
 import { settingRow, type SettingSource } from '../lib/store-settings';
 import { routePath } from '../lib/paths';
@@ -98,6 +98,7 @@ export function registerErpRoutes(app: FastifyInstance, deps: Deps) {
     return erpModulesInfo(sql);
   });
 
+  const issuePreview = registerBoard(app, deps);
   // 只返回本次预检的汇总。不存文件，不写日结或经营报表。
   const boardInput = z
     .object({
@@ -109,7 +110,7 @@ export function registerErpRoutes(app: FastifyInstance, deps: Deps) {
         .max(4 * Math.ceil(BOARD_FILE_LIMIT / 3), '工作簿超过 4 MB'),
     })
     .strict();
-  app.post('/api/erp/revenue/board-preview', { preHandler: guard('erp.revenue'), bodyLimit: 6 * 1024 * 1024 }, async (req): Promise<BoardPreview> => {
+  app.post('/api/erp/revenue/board-preview', { preHandler: guardAny('erp.revenue', 'board.submit'), bodyLimit: 6 * 1024 * 1024 }, async (req): Promise<BoardPreview> => {
     const { businessDate, storeId, xlsxBase64 } = parse(boardInput, req.body);
     const store = (await allowedStores(sql, req.actor)).find((s) => s.id === currentStoreId() && s.id === storeId);
     if (!store) throw forbidden('当前门店已变化，请刷新页面并重新选表。');
@@ -117,7 +118,7 @@ export function registerErpRoutes(app: FastifyInstance, deps: Deps) {
     if (businessDate > today) throw badRequest('所选营业日尚未开始。');
     const buffer = Buffer.from(xlsxBase64, 'base64');
     if (!buffer.length || buffer.length > BOARD_FILE_LIMIT || buffer.toString('base64') !== xlsxBase64) throw badRequest('请选择 4 MB 以内的有效工作簿。');
-    return previewBoard(buffer, businessDate, store);
+    return issuePreview(buffer, businessDate, store, ctxOf(req));
   });
 
   // 营业数据（只读）：与经营总览同一口径；另列这段时间里已确认日结的营业日

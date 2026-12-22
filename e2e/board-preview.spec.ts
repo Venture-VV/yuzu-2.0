@@ -36,3 +36,30 @@ test('董事会预检使用合成 Excel，换表清除旧结果，窄屏不溢�
   await page.getByRole('button', { name: '清除', exact: true }).click();
   await expect(run).toBeDisabled();
 });
+
+test('董事会电脑、手机查看已发布区间，缺期提示并可展开版本', async ({ page }) => {
+  expect((await page.request.post('/api/auth/login', { data: { username: 'linlan', password: DEMO_PASSWORD } })).ok()).toBe(true);
+  await page.route(/\/api\/erp\/revenue\/board\?storeId=\d+$/, (route) => {
+    const storeId = Number(new URL(route.request().url()).searchParams.get('storeId'));
+    return route.fulfill({
+      json: {
+        storeId,
+        months: [],
+        days: [{ version: 8, businessDate: '2026-02-02', publishedAt: '2026-02-03T01:00:00Z', orders: 10, visits: 20, revenue: 1200000, sales: 1220000, discount: 20000, categories: null }],
+      },
+    });
+  });
+  await page.goto('/admin/dashboard/board');
+  const board = page.getByTestId('directors-board');
+  await expect(board.getByText(/有 1 天未发布/)).toBeVisible();
+  await board.getByText(/逐日明细/).click();
+  await expect(board.getByText(/2026-02-02 · V8/)).toBeVisible();
+  await page.setViewportSize({ width: 360, height: 800 });
+  await board.getByRole('button', { name: '最近一天' }).click();
+  await expect(board.getByText(/有 1 天未发布/)).toHaveCount(0);
+  await board.getByRole('button', { name: '上月', exact: true }).click();
+  await expect(board.getByText('所选期间暂无发布数据')).toBeVisible();
+  await board.getByRole('button', { name: '自选' }).click();
+  await expect(board.getByLabel('开始日期')).toBeVisible();
+  expect(await board.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+});

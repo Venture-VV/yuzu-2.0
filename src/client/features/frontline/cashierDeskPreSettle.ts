@@ -69,7 +69,15 @@ export function reviewChecksOf(o: { waitingNos: readonly string[]; unstartedOk: 
   const big = `${o.change}:${o.due}`;
   return [
     ...(o.plain && o.waitingNos.length
-      ? [{ key: 'unstarted' as const, text: `还有 ${o.waitingNos.length} 张钟单没上钟：按已做完收费、记技师钟数`, go: '钟单按做完收', ok: o.unstartedOk === waiting, mark: waiting }]
+      ? [
+          {
+            key: 'unstarted' as const,
+            text: `还有 ${o.waitingNos.length} 张钟单没上钟：按分钟计提时未起钟直接结账技师提成将为 ¥0.00（事后须由保健部在后台补录时长），请先核实是否已服务`,
+            go: '确认按未起钟结账',
+            ok: o.unstartedOk === waiting,
+            mark: waiting,
+          },
+        ]
       : []),
     ...(bigChange(o.change, o.due, o.bigLimit)
       ? [{ key: 'big' as const, text: `找零 ${formatYuan(o.change)}，比平时大很多：确认没把客人给的钱敲错`, go: `找零 ${formatYuan(o.change)} 没敲错`, ok: o.bigOk === big, mark: big }]

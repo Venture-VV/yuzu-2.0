@@ -23,6 +23,8 @@ import { bookingTagOf, techBookingProblem, toGuestBooking } from '../src/client/
 const row = (p: Partial<TechPerformanceRow>): TechPerformanceRow => ({
   technicianId: 1,
   techNo: '1',
+  staffId: null,
+  empNo: null,
   name: '甲',
   nickname: '',
   kind: '',
