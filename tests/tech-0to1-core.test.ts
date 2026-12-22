@@ -382,8 +382,8 @@ test('断点 2：技师排班自动镜像 OA、休假双向进考勤月报、长
     expect(okLeave.status, JSON.stringify(okLeave.body)).toBe(200);
 
     const [tAfter] = await ctx.sql<{ active: boolean; staffId: number | null; groupId: number | null }[]>`
-      SELECT active, staff_id, group_id FROM technicians WHERE id = ${techAId}`;
-    expect(tAfter).toEqual({ active: false, staffId: null, groupId: null });
+      SELECT active, staff_id, group_id::int AS group_id FROM technicians WHERE id = ${techAId}`;
+    expect(tAfter).toEqual({ active: false, staffId: null, groupId });
 
     const [gAfter] = await ctx.sql<{ leaderId: number | null }[]>`SELECT leader_id FROM technician_groups WHERE id = ${groupId}`;
     expect(gAfter?.leaderId).toBeNull();

@@ -38,9 +38,7 @@ import { hashRequest } from '../../lib/idempotency';
 import { likeContains } from '../../lib/like';
 import { currentStoreId, DEFAULT_STORE_ID, inRowStore } from '../../lib/store-context';
 import { dateSchema, idParam, parse } from '../../lib/validate';
-import { lockQueue, signOutOnDeactivate } from '../clockroom';
 import { erpOpAbandoned } from '../erp-ops';
-import { wakeGuestMassageCatalogWatchers } from '../guest-massage-live';
 import { allowedStores } from '../stores';
 import { applyLoginPhone } from '../staff';
 
@@ -569,9 +567,10 @@ export function registerOaOrgRoutes(app: FastifyInstance, deps: Deps) {
       // 一位员工是好几个部门的指定主管时，批量 UPDATE 自己挑的加锁顺序可能与改部门相反而死锁（Codex 审查 f5465fe）
       await tx`SELECT key FROM org_departments ORDER BY key FOR UPDATE`;
       await tx`UPDATE org_departments SET head_staff_id = NULL, version = version + 1 WHERE head_staff_id = ${id}`;
-      // OA 离职联动技师档案（店主 2026-12-22 技师 0→1 断点 2）：自动停用并下牌、清组别/组长、解绑员工账号（在钟上时拒绝办离职）
+      // OA 离职联动技师档案（店主 2026-12-22 技师 0→1 断点 2）：自动停用并下牌、清组长与解绑员工账号，保留原组别以兼容复职（在钟上时拒绝办离职）
       const linkedTechs = await tx<{ id: number; storeId: number }[]>`SELECT id, store_id FROM technicians WHERE staff_id = ${id} ORDER BY id`;
       if (linkedTechs.length) {
+        const { lockQueue, signOutOnDeactivate } = await import('../clockroom');
         const outerStore = currentStoreId();
         for (const lt of linkedTechs) {
           const techStore = Number(lt.storeId);
@@ -579,15 +578,15 @@ export function registerOaOrgRoutes(app: FastifyInstance, deps: Deps) {
             await inRowStore(tx, techStore, async () => {
               await lockQueue(tx);
               await tx`SELECT id FROM technician_groups WHERE leader_id = ${lt.id} ORDER BY id FOR UPDATE`;
-              const [tech] = await tx<{ id: number; techNo: string; name: string; active: boolean; groupId: number | null; leftOn: string | null }[]>`
-                SELECT id, tech_no, name, active, group_id, left_on::text AS left_on FROM technicians WHERE id = ${lt.id} FOR UPDATE`;
+              const [tech] = await tx<{ id: number; techNo: string; name: string; active: boolean; leftOn: string | null }[]>`
+                SELECT id, tech_no, name, active, left_on::text AS left_on FROM technicians WHERE id = ${lt.id} FOR UPDATE`;
               if (!tech) return;
               const label = `${tech.techNo} 号 ${tech.name}`;
               if (tech.active) await signOutOnDeactivate(tx, deps, { id: Number(tech.id), label }, req.actor.id, new Date());
               await tx`UPDATE technician_groups SET leader_id = NULL, updated_at = now() WHERE leader_id = ${tech.id}`;
               await tx`
                 UPDATE technicians
-                SET active = false, left_on = coalesce(left_on, ${input.leaveDate}), staff_id = NULL, group_id = NULL, updated_at = now()
+                SET active = false, left_on = coalesce(left_on, ${input.leaveDate}), staff_id = NULL, updated_at = now()
                 WHERE id = ${tech.id}`;
               await writeAudit(tx, {
                 staffId: req.actor.id,
@@ -595,8 +594,8 @@ export function registerOaOrgRoutes(app: FastifyInstance, deps: Deps) {
                 targetType: 'technician',
                 targetId: Number(tech.id),
                 detail: {
-                  before: { active: tech.active, staffId: id, groupId: tech.groupId },
-                  after: { active: false, staffId: null, groupId: null, leftOn: tech.leftOn ?? input.leaveDate },
+                  before: { active: tech.active, staffId: id },
+                  after: { active: false, staffId: null, leftOn: tech.leftOn ?? input.leaveDate },
                   summary: `OA 员工离职联动：自动停用技师 ${label} 并解绑员工账号`,
                 },
                 ip: req.ip,
@@ -612,6 +611,7 @@ export function registerOaOrgRoutes(app: FastifyInstance, deps: Deps) {
       await destroyStaffSessions(tx, id);
       await writeAudit(tx, { staffId: req.actor.id, action: 'employee_left', targetType: 'staff', targetId: id, detail: { leaveDate: input.leaveDate }, ip: req.ip });
     });
+    const { wakeGuestMassageCatalogWatchers } = await import('../guest-massage-live');
     wakeGuestMassageCatalogWatchers();
     return loadOrg(sql);
   });

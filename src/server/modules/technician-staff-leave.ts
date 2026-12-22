@@ -24,8 +24,6 @@ import { businessDate } from './frontdesk';
 import { NOT_EMPLOYEE_ROLES } from './oa';
 import { loadSettings } from './settings';
 import { lockQueue, syncLeaveToday } from './clockroom';
-import { lockTechAdmin } from './technician-admin';
-import { mirrorExistingTechSchedulesToOa } from './technician-oa-sync';
 
 /** OA 的假种名 → 技师休假单的类型（名字里有「病」算病假、「年」算年假、「调休」「轮休」「休息」算调休，其余算事假；待确认） */
 export function techLeaveTypeOf(name: string): LeaveType {
@@ -104,10 +102,11 @@ export function registerTechnicianStaffRoutes(app: FastifyInstance, deps: Deps) 
   app.put('/api/technician-admin/technicians/:id/staff', manage, async (req) => {
     const { id } = parse(idParam, req.params);
     const { staffId } = parse(StaffLinkInput, req.body);
+    const mirrorDeps = staffId === null ? null : await Promise.all([import('./technician-admin'), import('./technician-oa-sync')]);
     try {
       await sql.begin(async (tx) => {
         await setTxTimeouts(tx);
-        if (staffId !== null) await lockTechAdmin(tx);
+        if (mirrorDeps) await mirrorDeps[0].lockTechAdmin(tx);
         const [t] = await tx<{ techNo: string; name: string; staffId: number | null; active: boolean }[]>`
           SELECT tech_no, name, staff_id, active FROM technicians WHERE id = ${id} AND store_id = ${currentStoreId()} FOR UPDATE`;
         if (!t) throw notFound('技师不存在');
@@ -122,9 +121,9 @@ export function registerTechnicianStaffRoutes(app: FastifyInstance, deps: Deps) 
           if (taken) throw conflict('STAFF_LINKED', `${staffName}已经绑了 ${taken.techNo} 号 ${taken.name}，一个员工账号只能绑一位技师`);
         }
         await tx`UPDATE technicians SET staff_id = ${staffId}, updated_at = now() WHERE id = ${id}`;
-        if (staffId !== null && t.active) {
+        if (mirrorDeps && staffId !== null && t.active) {
           const today = await businessDate(tx, deps, new Date());
-          await mirrorExistingTechSchedulesToOa(tx, id, staffId, today, req.actor.id);
+          await mirrorDeps[1].mirrorExistingTechSchedulesToOa(tx, id, staffId, today, req.actor.id);
         }
         await writeAudit(tx, {
           staffId: req.actor.id,

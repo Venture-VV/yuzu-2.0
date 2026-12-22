@@ -454,7 +454,7 @@ export function registerTechnicianRoutes(app: FastifyInstance, deps: Deps) {
                sort_order = ${t.sortOrder}, note = ${t.note}, nickname = ${extra.nickname}, kind = ${extra.kind}, extra_kinds = ${extraKinds}::text[], hired_on = ${extra.hiredOn},
                left_on = ${leftOn}, phone = ${profile.phone}, height_cm = ${profile.heightCm}, weight_kg = ${profile.weightKg}, star = ${profile.star},
                listed = ${listed}, intro = ${facing.intro}, skill_tags = ${facing.skillTags}::text[], customer_visible = ${facing.customerVisible},
-               group_id = ${deactivating ? null : before.groupId}, staff_id = ${deactivating ? null : before.staffId}, updated_at = now()
+               staff_id = ${deactivating ? null : before.staffId}, updated_at = now()
         WHERE id = ${id}`;
       await writeAudit(tx, {
         staffId: req.actor.id,
