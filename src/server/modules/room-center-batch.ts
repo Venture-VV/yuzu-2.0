@@ -20,10 +20,11 @@ import { CALL_TYPES } from '@shared/technicians';
 import type { Tx } from '../db';
 import { writeAudit } from '../lib/audit';
 import type { Deps, OpContext } from '../lib/context';
-import { AppError, badRequest } from '../lib/errors';
+import { AppError, badRequest, conflict, notFound } from '../lib/errors';
 import { currentStoreId } from '../lib/store-context';
 import { parse, positiveCents } from '../lib/validate';
 import { businessDate, derivedKey, hashRequest, lockVisits, runIdempotent, saveKey } from './frontdesk';
+import { wakeGuestMassageWatchers } from './guest-massage-live';
 import { lockBookingsForRoomTx } from './room-center-bookings';
 import { openRefusalFor } from './room-center-cards';
 import { finishRegister, openRooms, prepareRegister, RegisterInput, registerAwaiting, roomOf, type RegisterPlan } from './room-center-ops';
@@ -50,6 +51,8 @@ const BatchRow = z.object({
   overrideRoomFit: z.boolean().optional(),
   /** 康美养生 VIP 优先服务（迁移 1027）：候排加入 VIP 队列。不带时与以前的请求一样（摘要不变） */
   vip: z.boolean().optional(),
+  /** 关联的对客按摩 APK 待排房单：同一事务内校验并标为已排房（arranged），防刷新或弱网丢失状态回写。不带时与以前的请求一样（摘要不变） */
+  guestMassageOrderId: z.number('对客按摩单编号不正确').int().positive().optional(),
   /** 店主 2026-12-14：这一位自己的开单员工号，空着照这一批最下面的那一个（batch.sellerNo）；不带时与以前的请求一样（摘要不变） */
   sellerNo: z.string('开单员的工号不正确').trim().max(MAX_SELLER_NO, `工号最多 ${MAX_SELLER_NO} 位`).optional(),
   note: z.string().trim().max(MAX_ROOM_NOTE, `备注最多 ${MAX_ROOM_NOTE} 字`).default(''),
@@ -79,13 +82,14 @@ async function atRow<T>(i: number, fn: () => T | Promise<T>, refine: (e: unknown
   }
 }
 
-type Row = { spaceId: number; input: z.infer<typeof RegisterInput>; key: string; requestHash: string };
+type Row = { spaceId: number; input: z.infer<typeof RegisterInput>; guestMassageOrderId?: number; key: string; requestHash: string };
 
 /** 每一行照登记的请求核对（手牌格式、项目、技师、合计）；同一张手牌只能占一行（同房加人在 dispatchOrder 里按派的先后定） */
 async function parseRows(batch: z.infer<typeof BatchRegisterInput>): Promise<Row[]> {
   const rows: Row[] = [];
   const seen = new Map<string, number>();
   const seenBookings = new Map<number, number>();
+  const seenGuestMassage = new Map<number, number>();
   for (const [i, raw] of batch.rows.entries()) {
     rows.push(
       await atRow(i, () => {
@@ -99,10 +103,16 @@ async function parseRows(batch: z.infer<typeof BatchRegisterInput>): Promise<Row
           if (dupB !== undefined) throw badRequest(`同一张技师预约和第 ${dupB + 1} 位重复：一张预约只能派一钟`, { field: 'bookingId' });
           seenBookings.set(r.bookingId, i);
         }
+        if (r.guestMassageOrderId !== undefined) {
+          const dupG = seenGuestMassage.get(r.guestMassageOrderId);
+          if (dupG !== undefined) throw badRequest(`同一笔对客按摩单和第 ${dupG + 1} 位重复`, { field: 'guestMassageOrderId' });
+          seenGuestMassage.set(r.guestMassageOrderId, i);
+        }
         const key = derivedKey(batch.clientKey, `room-batch:${i}`);
-        const { spaceId, sellerNo: own, ...rest } = r;
+        const { spaceId, sellerNo: own, guestMassageOrderId, ...rest } = r;
         // 这一位自己填的开单员（空的当没填）进这一行的摘要；没填的行摘要与以前一样
         const mine = own ? { sellerNo: own } : {};
+        const gm = guestMassageOrderId === undefined ? {} : { guestMassageOrderId };
         const input = parse(RegisterInput, {
           ...rest,
           clientKey: key,
@@ -110,7 +120,7 @@ async function parseRows(batch: z.infer<typeof BatchRegisterInput>): Promise<Row
           // 候排的补排技师、技师到房以后才开始（与单间登记的候排一样），这一批「现在开始」也不例外
           start: rest.awaitTech ? 'later' : batch.start,
         });
-        return { spaceId, input, key, requestHash: hashRequest({ op: 'room_batch_row', batch: batch.clientKey, row: i, spaceId, ...rest, ...mine }) };
+        return { spaceId, input, guestMassageOrderId, key, requestHash: hashRequest({ op: 'room_batch_row', batch: batch.clientKey, row: i, spaceId, ...rest, ...mine, ...gm }) };
       }),
     );
   }
@@ -151,6 +161,7 @@ export async function registerBatch(deps: Deps, raw: unknown, ctx: OpContext): P
   const order = dispatchOrder(rows);
   const { clientKey: key, ...payload } = batch;
   const requestHash = hashRequest({ op: 'room_batch_register', ...payload });
+  let wokeGuestMassage = false;
   await runIdempotent(deps, { key, opType: 'bill_post', requestHash }, async (tx) => {
     const at = ctx.at ?? new Date();
     const today = await businessDate(tx, deps, at);
@@ -178,6 +189,42 @@ export async function registerBatch(deps: Deps, raw: unknown, ctx: OpContext): P
     );
     const billIds = [...new Set([...visits.values()].map((v) => Number(v.billId)))].sort((a, b) => a - b);
     await tx`SELECT id FROM bills WHERE id IN ${tx(billIds)} ORDER BY id FOR UPDATE`;
+    // 若关联了包房按摩待排房单：在锁账单之后、锁技师队列之前按 id 升序锁住（与钟房 2 分钟撤销同序），核对归属与状态并同事务标为已排房
+    const gmEntries = rows.map((r, i) => ({ i, orderId: r.guestMassageOrderId, plan: plans[i]! })).filter((x): x is { i: number; orderId: number; plan: RegisterPlan } => x.orderId !== undefined);
+    const verifiedGmRows = new Set<number>();
+    if (gmEntries.length) {
+      const store = currentStoreId();
+      const gmIds = gmEntries.map((x) => x.orderId).sort((a, b) => a - b);
+      const gmRows = await tx<{ id: number; status: string; visitId: number; technicianId: number }[]>`
+        SELECT id::int AS id, status, visit_id::int AS visit_id, technician_id::int AS technician_id
+        FROM guest_massage_orders WHERE id IN ${tx(gmIds)} AND store_id = ${store} ORDER BY id FOR UPDATE`;
+      const gmById = new Map(gmRows.map((g) => [g.id, g]));
+      for (const e of gmEntries) {
+        await atRow(e.i, async () => {
+          const g = gmById.get(e.orderId);
+          if (!g) throw notFound('关联的对客按摩单不存在，请刷新后重试');
+          if (g.visitId !== e.plan.visitId) throw conflict('ORDER_VISIT_MISMATCH', '关联的对客按摩单与当前手牌客人不一致，请刷新核对');
+          if (g.status === 'cancelled') throw conflict('ORDER_NOT_PENDING', '这笔对客按摩单已被取消，不能再排房，请刷新后重试');
+          if (g.status !== 'pending') throw conflict('ORDER_NOT_PENDING', '这笔对客按摩单已经处理过了，请刷新核对，勿重复排房');
+          await tx`
+            UPDATE guest_massage_orders
+            SET status = 'arranged', arranged_space_id = ${e.plan.spaceId}, arranged_by = ${ctx.actor.id}, arranged_at = ${at},
+                acked_by = coalesce(acked_by, ${ctx.actor.id}), acked_at = coalesce(acked_at, ${ctx.actor.id})
+            WHERE id = ${g.id}`;
+          await writeAudit(tx, {
+            staffId: ctx.actor.id,
+            action: 'guest_massage_order_arranged',
+            targetType: 'visit',
+            targetId: g.visitId,
+            detail: { orderId: g.id, arrangedSpaceId: e.plan.spaceId },
+            ip: ctx.ip,
+            businessDate: today,
+          });
+          if (e.plan.input.technicianId === g.technicianId) verifiedGmRows.add(e.i);
+          wokeGuestMassage = true;
+        });
+      }
+    }
     // 按派的先后（dispatchOrder）：轮钟按此刻的排位派给空闲的（页面照同样的先后算好给人核对）；候排的只开房、写登记单
     for (const i of order) {
       const r = rows[i]!;
@@ -200,7 +247,7 @@ export async function registerBatch(deps: Deps, raw: unknown, ctx: OpContext): P
                 rules: p.rules,
                 roomFitOverride: p.roomFitOverride,
               })
-            : finishRegister(tx, deps, p, { key: r.key, requestHash: r.requestHash, at, today, ctx, lockedBookings }),
+            : finishRegister(tx, deps, p, { key: r.key, requestHash: r.requestHash, at, today, ctx, lockedBookings, allowBusyDesignated: verifiedGmRows.has(i) }),
         openRefusalFor(ctx.actor, p.x.label),
       );
     }
@@ -224,5 +271,6 @@ export async function registerBatch(deps: Deps, raw: unknown, ctx: OpContext): P
     await writeAudit(tx, { staffId: ctx.actor.id, action: 'room_center_batch_register', targetType: 'space', targetId: plans[0]!.spaceId, detail, ip: ctx.ip, businessDate: today });
     return plans[0]!.visitId;
   });
+  if (wokeGuestMassage) wakeGuestMassageWatchers();
   return rows.length;
 }

@@ -60,6 +60,8 @@ import { loadClockroomRules, lockQueue, syncLeaveToday } from './clockroom';
 import { businessDate } from './frontdesk/common';
 import { approvedLeavesOn, groupNames, scheduleOn } from './technician-day';
 import { wakeGuestMassageCatalogWatchers } from './guest-massage-live';
+import { lockStaffAttendance } from './oa';
+import { mirrorTechScheduleToOa, mirrorTechShiftToOa, removeTechLeaveCoverFromOa, syncTechLeaveCoverToOa, type TechScheduleMirrorCell } from './technician-oa-sync';
 import { ApplyInput, loadRotas, rotaPlanCells, saveRotas } from './technician-rota';
 import { loadSkillOptions, loadTechnicianKinds, loadTechnicianRules, loadTechnicians } from './technicians';
 import { technicianPhotoUrl } from '@shared/technician-ranking';
@@ -67,7 +69,7 @@ import { maskPhone } from '@shared/mask';
 import { unlistedText } from '@shared/technicians';
 
 /** 组别、班次、排班的保存之间串行（都是管理动作，不频繁）；按门店各一把 */
-const lockTechAdmin = (tx: Tx) => tx`SELECT pg_advisory_xact_lock(hashtext(${currentStoreId() === DEFAULT_STORE_ID ? 'technician_admin' : `technician_admin:${currentStoreId()}`}))`;
+export const lockTechAdmin = (tx: Tx) => tx`SELECT pg_advisory_xact_lock(hashtext(${currentStoreId() === DEFAULT_STORE_ID ? 'technician_admin' : `technician_admin:${currentStoreId()}`}))`;
 
 const todayOf = (db: Db, deps: Deps) => businessDate(db, deps, new Date());
 const dateInput = (label: string) => z.string(`请填写${label}`).regex(ISO_DATE, `${label}格式应为 YYYY-MM-DD`);
@@ -243,21 +245,22 @@ async function saveShift(deps: Deps, id: number | null, raw: unknown, ctx: OpCon
       await setTxTimeouts(tx);
       await lockTechAdmin(tx);
       let shiftId = id;
-      let before: TechShift | undefined;
+      let before: (TechShift & { oaShiftId: number | null }) | undefined;
       if (shiftId === null) {
         const [row] = await tx<{ id: number }[]>`
           INSERT INTO technician_shifts (name, start_minute, end_minute, sort_order, active, created_by)
           VALUES (${s.name}, ${s.startMinute}, ${s.endMinute}, ${s.sortOrder}, ${s.active}, ${ctx.actor.id}) RETURNING id`;
         shiftId = row!.id;
       } else {
-        [before] = await tx<TechShift[]>`
-          SELECT id, name, start_minute, end_minute, sort_order, active FROM technician_shifts WHERE id = ${shiftId} AND store_id = ${currentStoreId()} FOR NO KEY UPDATE`;
+        [before] = await tx<(TechShift & { oaShiftId: number | null })[]>`
+          SELECT id, name, start_minute, end_minute, sort_order, active, oa_shift_id FROM technician_shifts WHERE id = ${shiftId} AND store_id = ${currentStoreId()} FOR NO KEY UPDATE`;
         if (!before) throw notFound('班次不存在，请刷新');
         await tx`
           UPDATE technician_shifts SET name = ${s.name}, start_minute = ${s.startMinute}, end_minute = ${s.endMinute}, sort_order = ${s.sortOrder}, active = ${s.active},
                  updated_at = now()
           WHERE id = ${shiftId}`;
       }
+      await mirrorTechShiftToOa(tx, { id: shiftId, name: s.name, startMinute: s.startMinute, endMinute: s.endMinute, active: s.active, oaShiftId: before?.oaShiftId ?? null }, ctx.actor.id);
       await writeAudit(tx, {
         staffId: ctx.actor.id,
         action: 'technician_shift',
@@ -335,12 +338,12 @@ const EMPTY_CELL = { shiftId: null, rest: false } as const;
  * 与名册里设为未挂牌串行，锁到以后读的是挂没挂牌的最新一版）
  */
 async function checkScheduleTargets(tx: Tx, technicianIds: number[], shiftIds: number[]) {
-  const techs = await tx<{ id: number; techNo: string; name: string; listed: boolean }[]>`
-    SELECT id, tech_no, name, listed FROM technicians WHERE id IN ${tx(technicianIds)} AND active AND store_id = ${currentStoreId()} ORDER BY id FOR SHARE`;
+  const techs = await tx<{ id: number; techNo: string; name: string; listed: boolean; staffId: number | null }[]>`
+    SELECT id, tech_no, name, listed, staff_id FROM technicians WHERE id IN ${tx(technicianIds)} AND active AND store_id = ${currentStoreId()} ORDER BY id FOR SHARE`;
   if (techs.length !== technicianIds.length) throw unprocessable('SCHEDULE_TECH_INVALID', '有技师不存在或已停用，请刷新后重试');
   const shifts = shiftIds.length ? await tx<{ id: number; name: string }[]>`SELECT id, name FROM technician_shifts WHERE id IN ${tx(shiftIds)} AND active AND store_id = ${currentStoreId()}` : [];
   if (shifts.length !== shiftIds.length) throw unprocessable('SCHEDULE_SHIFT_INVALID', '有班次不存在或已停用，请刷新后重试');
-  return { techs: new Map(techs.map((t) => [t.id, t])), shifts: new Map(shifts.map((s) => [s.id, s.name])) };
+  return { techs: new Map(techs.map((t) => [t.id, { ...t, staffId: t.staffId === null ? null : Number(t.staffId) }])), shifts: new Map(shifts.map((s) => [s.id, s.name])) };
 }
 
 /** 未挂牌的不能排上班次（1205-10；排休、清空照旧可以） */
@@ -388,18 +391,21 @@ async function writePlan(deps: Deps, cells: ScheduleCell[], ctx: OpContext, sour
     const dates = cells.map((c) => c.date).sort();
     const { techs } = await checkScheduleTargets(tx, unique(cells.map((c) => c.technicianId)), unique(cells.flatMap((c) => (c.shiftId === null ? [] : [c.shiftId]))));
     const current = new Map((await cellsBetween(tx, dates[0]!, dates.at(-1)!)).map((c) => [`${c.technicianId}|${c.date}`, c]));
+    const oaMirrors: TechScheduleMirrorCell[] = [];
     for (const c of cells) {
       const before = current.get(`${c.technicianId}|${c.date}`) ?? EMPTY_CELL;
       if (sameCell(before, c)) continue;
-      assertListedFor(techs.get(c.technicianId)!, c);
+      const t = techs.get(c.technicianId)!;
+      assertListedFor(t, c);
       if (c.date === today && !sameCell(before, EMPTY_CELL)) {
-        const t = techs.get(c.technicianId)!;
         throw unprocessable('SCHEDULE_TODAY_NEEDS_REASON', `${t.techNo} 号 ${t.name}今天已经排了班，要改请用「临时调班」（要写原因）`);
       }
       await writeCell(tx, c, before, 'plan', {}, ctx.actor.id);
+      if (t.staffId !== null) oaMirrors.push({ staffId: t.staffId, date: c.date, techShiftId: c.rest ? null : c.shiftId });
       changed += 1;
     }
     if (changed === 0) return;
+    if (oaMirrors.length) await mirrorTechScheduleToOa(tx, oaMirrors, ctx.actor.id);
     const range = dates[0] === dates.at(-1) ? dates[0] : `${dates[0]} 至 ${dates.at(-1)}`;
     await writeAudit(tx, {
       staffId: ctx.actor.id,
@@ -434,21 +440,29 @@ async function adjustSchedule(deps: Deps, raw: unknown, ctx: OpContext): Promise
     const mine = current.get(a.technicianId) ?? EMPTY_CELL;
     const who = (id: number) => `${techs.get(id)!.techNo} 号 ${techs.get(id)!.name}`;
     let summary: string;
+    const oaMirrors: TechScheduleMirrorCell[] = [];
     if (swapWithId !== null) {
       const theirs = current.get(swapWithId) ?? EMPTY_CELL;
       if (sameCell(mine, theirs)) throw conflict('SCHEDULE_NO_CHANGE', `${who(a.technicianId)}与${who(swapWithId)}这一天排的一样，不用对调`);
-      assertListedFor(techs.get(a.technicianId)!, theirs);
-      assertListedFor(techs.get(swapWithId)!, mine);
+      const tA = techs.get(a.technicianId)!;
+      const tB = techs.get(swapWithId)!;
+      assertListedFor(tA, theirs);
+      assertListedFor(tB, mine);
       await writeCell(tx, { technicianId: a.technicianId, date: a.date, shiftId: theirs.shiftId, rest: theirs.rest }, mine, 'swap', { reason: a.reason, swapWith: swapWithId }, ctx.actor.id);
       await writeCell(tx, { technicianId: swapWithId, date: a.date, shiftId: mine.shiftId, rest: mine.rest }, theirs, 'swap', { reason: a.reason, swapWith: a.technicianId }, ctx.actor.id);
+      if (tA.staffId !== null) oaMirrors.push({ staffId: tA.staffId, date: a.date, techShiftId: theirs.rest ? null : theirs.shiftId });
+      if (tB.staffId !== null) oaMirrors.push({ staffId: tB.staffId, date: a.date, techShiftId: mine.rest ? null : mine.shiftId });
       summary = `临时调班 ${a.date}：${who(a.technicianId)}与${who(swapWithId)}对调（${a.reason}）`;
     } else {
       const next = { shiftId: a.rest ? null : a.shiftId, rest: a.rest };
       if (sameCell(mine, next)) throw conflict('SCHEDULE_NO_CHANGE', `${who(a.technicianId)}这一天本来就是这样排的`);
-      assertListedFor(techs.get(a.technicianId)!, next);
+      const tA = techs.get(a.technicianId)!;
+      assertListedFor(tA, next);
       await writeCell(tx, { technicianId: a.technicianId, date: a.date, ...next }, mine, 'adjust', { reason: a.reason }, ctx.actor.id);
+      if (tA.staffId !== null) oaMirrors.push({ staffId: tA.staffId, date: a.date, techShiftId: next.rest ? null : next.shiftId });
       summary = `临时调班 ${a.date}：${who(a.technicianId)}改成${next.rest ? '排休' : next.shiftId === null ? '没排' : `「${shifts.get(next.shiftId)}」`}（${a.reason}）`;
     }
+    if (oaMirrors.length) await mirrorTechScheduleToOa(tx, oaMirrors, ctx.actor.id);
     await writeAudit(tx, {
       staffId: ctx.actor.id,
       action: 'technician_schedule',
@@ -493,7 +507,10 @@ const LeaveInput = z.object({
 });
 
 const lockTechnician = async (tx: Tx, id: number) =>
-  (await tx<{ id: number; techNo: string; name: string; active: boolean }[]>`SELECT id, tech_no, name, active FROM technicians WHERE id = ${id} AND store_id = ${currentStoreId()} FOR UPDATE`)[0];
+  (
+    await tx<{ id: number; techNo: string; name: string; active: boolean; staffId: number | null }[]>`
+    SELECT id, tech_no, name, active, staff_id FROM technicians WHERE id = ${id} AND store_id = ${currentStoreId()} FOR UPDATE`
+  )[0];
 
 /**
  * 申请休假（替技师提）。同一个操作编号重提返回第一次建的那一张；这位技师这几天已经有待审批、已批准的休假单的拒绝。
@@ -556,19 +573,31 @@ interface LockedLeave {
 }
 
 /**
- * 休假单的批准、驳回、撤回、销假都走这里：技师队列 → 技师一行 → 休假单一行，再由 change 核对状态、改单、同步今天的上牌状态。
- * 先不加锁读一下是哪位技师（休假单的技师不会变），锁好以后按锁住的那一行核对。
+ * 休假单的批准、驳回、撤回、销假都走这里：若技师已绑员工账号，先在技师队列之前取员工考勤锁（与 OA 审批同步技师请假同序，防 AB-BA 死锁），
+ * 再取技师队列 → 技师一行 → 休假单一行，再由 change 核对状态、改单、同步今天的上牌状态与 OA 考勤覆盖。
  */
-async function changeLeave(deps: Deps, id: number, ctx: OpContext, change: (tx: Tx, l: LockedLeave, t: { id: number; label: string }, today: string, at: Date) => Promise<void>) {
-  const [peek] = await deps.sql<{ technicianId: number }[]>`SELECT technician_id FROM technician_leaves WHERE id = ${id} AND store_id = ${currentStoreId()}`;
+async function changeLeave(
+  deps: Deps,
+  id: number,
+  ctx: OpContext,
+  change: (tx: Tx, l: LockedLeave, t: { id: number; label: string; staffId: number | null }, today: string, at: Date) => Promise<void>,
+) {
+  const [peek] = await deps.sql<{ technicianId: number; staffId: number | null }[]>`
+    SELECT l.technician_id, t.staff_id
+    FROM technician_leaves l JOIN technicians t ON t.id = l.technician_id
+    WHERE l.id = ${id} AND l.store_id = ${currentStoreId()}`;
   if (!peek) throw notFound('休假单不存在');
+  const peekStaffId = peek.staffId === null ? null : Number(peek.staffId);
   await deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
     const at = ctx.at ?? new Date();
+    if (peekStaffId !== null) await lockStaffAttendance(tx, [peekStaffId]);
     await lockQueue(tx);
     const t = await lockTechnician(tx, peek.technicianId);
+    const actualStaffId = t!.staffId === null ? null : Number(t!.staffId);
+    if (actualStaffId !== peekStaffId) throw conflict('TECH_STAFF_CHANGED', '该技师绑定的员工账号刚有变动，请重试');
     const [l] = await tx<LockedLeave[]>`SELECT id, technician_id, from_date, to_date, leave_type, status FROM technician_leaves WHERE id = ${id} FOR UPDATE`;
-    await change(tx, l!, { id: t!.id, label: `${t!.techNo} 号 ${t!.name}` }, await businessDate(tx, deps, at), at);
+    await change(tx, l!, { id: t!.id, label: `${t!.techNo} 号 ${t!.name}`, staffId: actualStaffId }, await businessDate(tx, deps, at), at);
   });
   return leaveById(deps.sql, id);
 }
@@ -578,7 +607,7 @@ const DecideInput = z.object({
   note: z.string().trim().max(100, '说明最多 100 字').default(''),
 });
 
-/** 批准 / 驳回。已经是这个结果的原样返回（重提不重复记）；批准含今天的休假时这位技师不能在钟上 */
+/** 批准 / 驳回。已经是这个结果的原样返回（重提不重复记）；批准含今天的休假时这位技师不能在钟上，并同步覆盖 OA 考勤 */
 function decideLeave(deps: Deps, id: number, raw: unknown, ctx: OpContext) {
   const d = parse(DecideInput, raw);
   if (d.action === 'reject' && d.note.length < 2) throw badRequest('驳回请写原因（至少 2 个字）');
@@ -591,6 +620,9 @@ function decideLeave(deps: Deps, id: number, raw: unknown, ctx: OpContext) {
       if (l.fromDate <= today) await syncLeaveToday(tx, today, t, 'on', l.id, ctx.actor.id, at);
     }
     await tx`UPDATE technician_leaves SET status = ${target}, decided_by = ${ctx.actor.id}, decided_at = ${at}, decision_note = ${d.note} WHERE id = ${l.id}`;
+    if (d.action === 'approve' && t.staffId !== null) {
+      await syncTechLeaveCoverToOa(tx, deps, { leaveId: l.id, staffId: t.staffId, fromDate: l.fromDate, toDate: l.toDate, leaveType: l.leaveType, at });
+    }
     await auditLeave(tx, ctx, l.id, d.action, `${d.action === 'approve' ? '批准' : '驳回'} ${t.label}的${LEAVE_TYPE_LABELS[l.leaveType]} ${leaveRangeText(l)}${d.note ? `：${d.note}` : ''}`);
   });
 }
@@ -599,26 +631,30 @@ const CancelInput = z.object({ reason: z.string().trim().max(100, '原因最多 
 
 /**
  * 取消休假单：待审批的是撤回（钟房的岗位就能撤）；已批准的是销假（要「维护技师名册」权限、写原因），
- * 休假含今天的同一个事务里把今天的状态改回未上牌，之后照常上牌。已经休完的不能销。
+ * 休假含今天的同一个事务里把今天的状态改回未上牌，之后照常上牌，并同步移除对应的 OA 考勤覆盖。已经休完的不能销。
  */
 function cancelLeave(deps: Deps, id: number, raw: unknown, ctx: OpContext) {
   const { reason } = parse(CancelInput, raw);
   return changeLeave(deps, id, ctx, async (tx, l, t, today, at) => {
     if (l.status === 'cancelled') return;
     if (l.status === 'rejected') throw conflict('LEAVE_DECIDED', '这张休假单已驳回，不用再取消');
-    if (l.status === 'approved') {
+    const wasApproved = l.status === 'approved';
+    if (wasApproved) {
       if (!can(ctx.actor, 'technician.manage')) throw forbidden('已批准的休假要有「维护技师名册」权限的人来销假');
       if (reason.length < 2) throw badRequest('销假请写原因（至少 2 个字）');
       if (l.toDate < today) throw unprocessable('LEAVE_PAST', `这张休假单（${leaveRangeText(l)}）已经休完，不能再销假`);
       if (l.fromDate <= today) await syncLeaveToday(tx, today, t, 'off', l.id, ctx.actor.id, at);
     }
     await tx`UPDATE technician_leaves SET status = 'cancelled', cancelled_by = ${ctx.actor.id}, cancelled_at = ${at}, cancel_reason = ${reason} WHERE id = ${l.id}`;
+    if (wasApproved && t.staffId !== null) {
+      await removeTechLeaveCoverFromOa(tx, deps, { leaveId: l.id, staffId: t.staffId, fromDate: l.fromDate, toDate: l.toDate, at });
+    }
     await auditLeave(
       tx,
       ctx,
       l.id,
-      l.status === 'approved' ? 'revoke' : 'withdraw',
-      `${l.status === 'approved' ? '销假' : '撤回'}：${t.label}的${LEAVE_TYPE_LABELS[l.leaveType]} ${leaveRangeText(l)}${reason ? `（${reason}）` : ''}`,
+      wasApproved ? 'revoke' : 'withdraw',
+      `${wasApproved ? '销假' : '撤回'}：${t.label}的${LEAVE_TYPE_LABELS[l.leaveType]} ${leaveRangeText(l)}${reason ? `（${reason}）` : ''}`,
       {
         was: l.status,
       },

@@ -15,7 +15,9 @@ export { registerOaScheduleGrantRoutes, resolveScheduleAccess } from './schedule
 export { registerOaFaceRoutes } from './faces';
 export { registerOaImRoutes } from './im';
 export { registerOaImGroupRoutes } from './im-groups';
-export { registerOaAttendanceDailyRoutes } from './attendance-daily';
+export { registerOaAttendanceDailyRoutes, resettleStaffDays } from './attendance-daily';
+export { lockSetup } from './attendance-setup';
+export { lockStaffAttendance } from './schedule-overlap';
 export { registerOaLeaveRoutes } from './leave';
 export { bindAttachments, registerAttachmentRef, registerOaAttachmentRoutes } from './attachments';
 export { registerOaApprovalRoutes } from './approvals';

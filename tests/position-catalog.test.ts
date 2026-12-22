@@ -190,8 +190,18 @@ test('岗位职权数据（P04）', async ({ step }) => {
         'kangmei.lead',
         'kangmei.staff',
         'kitchen.staff',
+        // 1072（店主 2026-12-22 断点 1 方案 A）：维护技师名册与排班休假审批（technician.manage）纳入总经办与保健部负责人
+        'gmo',
+        'wellness.lead',
       ].map((k) => ['suggestions', k]),
     );
+    // 1072：technician.manage 默认给总经办与保健部负责人，保健部员工没有
+    expect(
+      rows
+        .filter((r) => r.permission === 'technician.manage')
+        .map((r) => r.positionKey)
+        .sort(),
+    ).toEqual(['gmo', 'wellness.lead']);
     // 1038：柚子饭堂改菜单、导入一周菜单与开饭时间仅保留给出品部负责人，从普通出品部员工收回
     expect(
       rows

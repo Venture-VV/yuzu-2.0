@@ -206,24 +206,6 @@ export async function assertItemsFitRoom(
   return { itemName: bad.name, expectedScope, actualBusinessType: a.businessType };
 }
 
-/**
- * 这几个项目里能在这间房做的（座位屏列项目用，JF21：只列能在这张床位上做的，与 assertItemsFitRoom 同一个口径）。只读，不加锁
- */
-export async function itemIdsFittingSpace(db: Db, spaceId: number, itemIds: readonly number[]): Promise<Set<number>> {
-  const ids = [...new Set(itemIds)];
-  if (!ids.length) return new Set();
-  const [sp] = await db<{ businessType: string; roomCategoryId: number | null }[]>`SELECT business_type, room_category_id FROM spaces WHERE id = ${spaceId}`;
-  if (!sp) return new Set();
-  const items = await db<(FitRow & { id: number; name: string })[]>`
-    SELECT i.id, i.name, i.category, i.technician_required, i.room_category_ids, i.room_space_ids, i.catalog_category_code, i.catalog_category_name, i.massage_room_types,
-      g.name AS room_group
-    FROM service_items i LEFT JOIN item_room_groups g ON g.id = i.room_group_id WHERE i.id IN ${db(ids)}`;
-  const [cats, rules] = await Promise.all([activeCategories(db), loadRoomCenterRules(db)]);
-  const categoryId = categoryResolver(cats)({ businessType: sp.businessType, roomCategoryId: sp.roomCategoryId === null ? null : Number(sp.roomCategoryId) });
-  const slot = slotOf(rules, itemColumnResolver(cats), spaceId, categoryId, sp.businessType);
-  return new Set(items.filter((i) => itemFitsRoom(fitOf(i), slot)).map((i) => Number(i.id)));
-}
-
 /** 同上，只知道空间编号时（钟房派钟、改钟单的房间、换项目）：先读这间的房号、业态、房型 */
 export async function assertItemsFitSpace(tx: Tx, spaceId: number, itemIds: readonly number[]) {
   if (!itemIds.length) return;

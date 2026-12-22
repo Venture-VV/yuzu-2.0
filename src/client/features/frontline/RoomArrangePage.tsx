@@ -31,7 +31,7 @@ import { bookingCallType } from '@shared/tech-bookings';
 import type { GuestMassageDeskOrder } from '@shared/guest-massage';
 import type { ImageRef } from '@shared/requests';
 import type { ServiceItem } from '@shared/types';
-import { CALL_TYPE_LABELS } from '@shared/technicians';
+import { CALL_TYPE_LABELS, gradeTier } from '@shared/technicians';
 import { LoadFailed } from '../../components/LoadFailed';
 import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
@@ -75,7 +75,7 @@ import {
 } from './roomArrangeModel';
 import { AutoRoomTypes, ItemPickerDialog, RoomPickerDialog, type AutoTypesBox } from './roomArrangePickers';
 import { OpErrorNotice } from './roomDeskConflicts';
-import { heldFor, canDo, dispatchable, byTechNo, fitsItem, itemsForRoom, roomItemsFor, roomName, techLabel } from './roomDeskModel';
+import { heldFor, canDo, dispatchable, byTechNo, fitsItem, isDual, itemsForRoom, roomItemsFor, roomName, techLabel } from './roomDeskModel';
 import { foundPosted, lookupRoomCard, useClockroom, useRefreshRoomCenter, useRoomCenter } from './roomQueries';
 
 let rowSeq = 0;
@@ -117,8 +117,6 @@ export function RoomArrangePage() {
   const [picking, setPicking] = useState<{ id: string; what: 'room' | 'item'; seed?: number } | null>(null);
   /** 这一次提交的是哪几行（行的 id 与手牌）：出单成功只清这几行；过夜拍了留夜确认单的，出单成功以后挂到那一位的登记单上 */
   const sent = useRef<{ id: string; tag: string; visitId: number; spaceId: number | null; photos: ImageRef[] }[]>([]);
-  /** 从「包房按摩」APK 实时新单带入安排的行映射：rowId → guest_massage_orders.id */
-  const linkedOrders = useRef<Map<string, number>>(new Map());
   /** 留夜确认单还在上传的那几列（行的 id）：传完才出单 */
   const [slipBusy, setSlipBusy] = useState<ReadonlySet<string>>(new Set());
   /** 出单成功了、留夜确认单没挂上的（手牌与原因）：单照样出了，去房间详情里补传 */
@@ -428,6 +426,8 @@ export function RoomArrangePage() {
           ...(p.bookingId ? { bookingId: p.bookingId } : {}),
           // 店主 2026-12-19：康美养生 VIP 优先服务（迁移 1027）
           ...(p.vip ? { vip: true } : {}),
+          // 关联包房按摩待排房单：由服务端在同一事务内核验并标为 arranged
+          ...(p.guestMassageOrderId ? { guestMassageOrderId: p.guestMassageOrderId } : {}),
           expectedTotal: p.unit,
         })),
       },
@@ -462,13 +462,6 @@ export function RoomArrangePage() {
     void qc.invalidateQueries({ queryKey: ['tech-bookings'] });
     const out = sent.current;
     sent.current = [];
-    for (const o of out) {
-      const gmOrderId = linkedOrders.current.get(o.id);
-      if (gmOrderId !== undefined) {
-        linkedOrders.current.delete(o.id);
-        void api.post(`/api/guest-massage/orders/${gmOrderId}/arranged`, { spaceId: o.spaceId }).catch(() => undefined);
-      }
-    }
     setSlipErr([]);
     void bindSlips(out, board);
     setRows((list) => {
@@ -731,19 +724,45 @@ export function RoomArrangePage() {
   const autoFillOrderId = rawGmOrderId && /^\d+$/.test(rawGmOrderId) ? Number(rawGmOrderId) : null;
   const fillFromGuestMassage = (order: GuestMassageDeskOrder) => {
     setDone(null);
-    const already = rows.find((r) => linkedOrders.current.get(r.id) === order.id || (r.tag.trim() === order.tagCode && r.itemId === order.itemId));
+    const already = rows.find((r) => r.guestMassageOrderId === order.id || (r.tag.trim() === order.tagCode && r.itemId === order.itemId));
     if (already) {
       toast({ tone: 'info', title: `手牌 ${order.tagCode} 的包房按摩单已在当前安排列表中` });
       return;
     }
+    const item = catalog.data?.items.find((i) => i.id === order.itemId) ?? null;
+    const tech = clock?.technicians.find((t) => t.id === order.techId) ?? null;
+    const matchedTier =
+      item && isDual(item) && tech
+        ? (gradeTier(
+            tech.grade,
+            item.prices.map((p) => p.tier),
+          ) ?? null)
+        : null;
     const empty = rows.find((r) => !r.tag.trim() && r.itemId === null && r.roomKey === null);
     if (empty) {
-      linkedOrders.current.set(empty.id, order.id);
-      patch(empty.id, { tag: order.tagCode, guest: null, lookupError: null, itemId: order.itemId, tier: null, techId: order.techId, techText: '', callType: 'designated', booking: null });
+      patch(empty.id, {
+        tag: order.tagCode,
+        guest: null,
+        lookupError: null,
+        itemId: order.itemId,
+        tier: matchedTier,
+        techId: order.techId,
+        techText: '',
+        callType: 'designated',
+        booking: null,
+        guestMassageOrderId: order.id,
+      });
       void lookup({ ...empty, tag: order.tagCode });
     } else if (rows.length < ROOM_BATCH_MAX) {
-      const row: ArrangeRow = { ...nextRow(), tag: order.tagCode, itemId: order.itemId, techId: order.techId, callType: 'designated' };
-      linkedOrders.current.set(row.id, order.id);
+      const row: ArrangeRow = {
+        ...nextRow(),
+        tag: order.tagCode,
+        itemId: order.itemId,
+        tier: matchedTier,
+        techId: order.techId,
+        callType: 'designated',
+        guestMassageOrderId: order.id,
+      };
       setRows((list) => [...list, row]);
       void lookup(row);
     } else {

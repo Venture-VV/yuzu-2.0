@@ -5,7 +5,7 @@
 //   · 下单前强制由员工刷固定权限卡（massage_unlock_cards）解锁，签发一次性短时凭证（guest_massage_unlocks）；
 //   · 方式 C + 预约与加钟：
 //       - 首次下单仅整项下单（quantity = 1）；支持正在上钟与即将上班（≤ 10 分钟）技师提前下单预约（可选 scheduledAt）；
-//       - 休息按摩直连床位空闲/排下一钟挂账派钟（postChargesTx + seat_orders），远期预约或即将上班技师 0.5 秒推送康美「项目安排」；
+//       - 休息按摩直连床位空闲/排下一钟挂账派钟（postChargesTx + guest_massage_orders.queued），远期预约或即将上班技师 0.5 秒推送康美「项目安排」；
 //       - 包房按摩暂不扣账，0.5 秒实时推送至康美「项目安排」一键带入排房出单；
 //       - 二次确认加钟（POST /api/room-terminal/guest-massage/extend）：必须再次由服务员刷权限卡解锁 + 客人刷手牌，严格按后台 singleClockMaxMinutes（默认 70 分钟）
 //         与 clock_kind 区分加单钟/加双钟动态算价，实时挂账顺延钟单时长，并 0.5 秒双向推送康美与全店对客屏。
@@ -17,6 +17,7 @@ import { defaultTier, type ClockKind } from '@shared/catalog';
 import { EXTEND_MODES, itemClockCategory, plannedEndIso, quoteExtension, type ExtendMode } from '@shared/clockroom';
 import { CARD_UID_PATTERN, normalizeCardUid } from '@shared/frontdesk-risk';
 import {
+  groupsForMode,
   GUEST_MASSAGE_CANCEL_REASON_MAX,
   GUEST_MASSAGE_CATALOG_LIVE_WAIT_SECONDS,
   GUEST_MASSAGE_CONFIG_KEY,
@@ -24,6 +25,7 @@ import {
   GUEST_MASSAGE_MODES,
   GUEST_MASSAGE_UNLOCK_TTL_MAX,
   GUEST_MASSAGE_UNLOCK_TTL_MIN,
+  itemMatchesMode,
   normalizeGuestMassageConfig,
   type GuestMassageActiveSession,
   type GuestMassageAdminView,
@@ -67,6 +69,7 @@ import {
   type UpcomingShiftHit,
 } from './guest-massage-catalog';
 import { finishGuestMassageSession, startGuestMassageSession } from './guest-massage-clock';
+import { registerGuestMassageLoungeCancelRoutes } from './guest-massage-lounge-cancel';
 import {
   GUEST_MASSAGE_CATALOG_RECHECK_MS,
   GUEST_MASSAGE_LIVE_RECHECK_MS,
@@ -78,7 +81,7 @@ import {
 import { itemCategoryOptions } from './item-room-groups';
 import { loadPricedItems, priceLine } from './pricing';
 import { groupDispatchOf } from './room-dispatch';
-import { bindDevice, bindOptions, bindWindowOf, deviceOf, requireBound, type Bound } from './room-terminal';
+import { bindDevice, bindOptions, bindWindowOf, deviceOf, requireBound, touchTerminalSeen, type Bound } from './room-terminal';
 import { loadTechnicianRules, loadTechnicians } from './technicians';
 
 export { guestMassageView, loadGuestMassageConfig };
@@ -135,6 +138,7 @@ async function resolveBoundSpace(db: Db, req: FastifyRequest): Promise<BoundSpac
   const [sp] = await db<{ code: string; displayName: string; businessType: string }[]>`
     SELECT coalesce(bed_no, code) AS code, display_name, business_type FROM spaces WHERE id = ${bound.spaceId} AND store_id = ${store}`;
   if (!sp) throw conflict('TERMINAL_NOT_BOUND', '绑定的房间已不存在，请重新绑定');
+  await touchTerminalSeen(db, bound.id);
   const label = isLobbyBusinessType(sp.businessType) ? sp.code : spaceLabel(sp.code, sp.displayName);
   return { ...bound, code: sp.code, label, businessType: sp.businessType };
 }
@@ -492,7 +496,7 @@ export async function lookupGuestTagSessions(deps: Deps, bound: BoundSpaceInfo, 
 
 const orderSelectSql = (db: Db) => db`
   SELECT o.id::int AS id, o.client_key, o.mode, o.order_kind, o.extend_mode, o.scheduled_at, o.target_session_id::int AS target_session_id,
-         o.fulfillment, o.status,
+         o.fulfillment, o.status, o.queued,
          o.source_space_id::int AS source_space_id,
          coalesce(sp.bed_no, sp.code) AS source_code, sp.display_name AS source_display_name, sp.business_type AS source_business_type,
          o.visit_id::int AS visit_id, h.code AS tag_code,
@@ -500,7 +504,7 @@ const orderSelectSql = (db: Db) => db`
          o.technician_id::int AS tech_id, t.tech_no, coalesce(nullif(t.nickname, ''), t.name) AS tech_name,
          o.item_id::int AS item_id, i.name AS item_name, o.item_category, o.duration_minutes,
          o.amount_cents, ub.display_name AS unlocked_by_name, o.created_at,
-         o.session_id::int AS session_id, o.seat_order_id::int AS seat_order_id,
+         o.session_id::int AS session_id,
          asp.code AS arranged_code, asp.display_name AS arranged_display_name,
          ab.display_name AS arranged_by_name, o.arranged_at,
          ack.display_name AS acked_by_name, o.acked_at,
@@ -527,6 +531,7 @@ interface OrderDbRow {
   targetSessionId: number | null;
   fulfillment: 'arrange_queue' | 'dispatched';
   status: 'pending' | 'dispatched' | 'arranged' | 'cancelled';
+  queued: boolean;
   sourceSpaceId: number;
   sourceCode: string;
   sourceDisplayName: string;
@@ -545,7 +550,6 @@ interface OrderDbRow {
   unlockedByName: string;
   createdAt: Date;
   sessionId: number | null;
-  seatOrderId: number | null;
   arrangedCode: string | null;
   arrangedDisplayName: string | null;
   arrangedByName: string | null;
@@ -565,6 +569,7 @@ const toDeskOrder = (r: OrderDbRow): GuestMassageDeskOrder => ({
   targetSessionId: r.targetSessionId,
   fulfillment: r.fulfillment,
   status: r.status,
+  queued: r.queued,
   sourceSpaceId: r.sourceSpaceId,
   sourceSpaceLabel: isLobbyBusinessType(r.sourceBusinessType) ? r.sourceCode : spaceLabel(r.sourceCode, r.sourceDisplayName),
   tagHint: maskTag(r.tagCode),
@@ -581,7 +586,6 @@ const toDeskOrder = (r: OrderDbRow): GuestMassageDeskOrder => ({
   amountCents: Number(r.amountCents),
   unlockedByName: r.unlockedByName,
   createdAt: new Date(r.createdAt).toISOString(),
-  seatOrderId: r.seatOrderId,
   sessionId: r.sessionId,
   arrangedSpaceLabel: r.arrangedCode ? spaceLabel(r.arrangedCode, r.arrangedDisplayName ?? '') : null,
   arrangedByName: r.arrangedByName,
@@ -592,7 +596,7 @@ const toDeskOrder = (r: OrderDbRow): GuestMassageDeskOrder => ({
 });
 
 const toGuestOrder = (r: OrderDbRow): GuestMassageOrderView => {
-  const { tagCode: _tc, visitId: _vid, guestName: _gn, seatOrderId: _so, sessionId: _sid, ...rest } = toDeskOrder(r);
+  const { tagCode: _tc, visitId: _vid, guestName: _gn, sessionId: _sid, ...rest } = toDeskOrder(r);
   return rest;
 };
 
@@ -674,6 +678,11 @@ export async function placeGuestMassageOrder(deps: Deps, bound: BoundSpaceInfo, 
   if (!itemMeta || !itemMeta.active || !itemMeta.technicianRequired || itemMeta.priceMode !== 'fixed') {
     throw unprocessable('ITEM_UNAVAILABLE', '该项目暂不可在对客屏下单，请换选其他项目');
   }
+  const [gmConfig, allGroups] = await Promise.all([loadGuestMassageConfig(deps.sql), itemCategoryOptions(deps.sql)]);
+  const allowedGroups = new Set(groupsForMode(allGroups, input.mode, gmConfig));
+  if (!allowedGroups.has(itemMeta.groupName) || !itemMatchesMode({ groupName: itemMeta.groupName, name: itemMeta.name }, input.mode, gmConfig)) {
+    throw unprocessable('ITEM_MODE_MISMATCH', '该项目不属于当前按摩模式，请刷新后重选');
+  }
 
   const rules = await loadTechnicianRules(deps.sql);
   const pricedItem = (await loadPricedItems(deps.sql, [input.itemId])).get(input.itemId);
@@ -690,7 +699,7 @@ export async function placeGuestMassageOrder(deps: Deps, bound: BoundSpaceInfo, 
   }
 
   if (useDirectDispatch) {
-    // ── 方式 A：休息按摩（在岗空闲 / 在钟排下一钟）→ 直连挂账派钟 + seat_orders + guest_massage_orders + 0.5 秒推康美 ──
+    // ── 方式 A：休息按摩（在岗空闲 / 在钟排下一钟）→ 直连挂账派钟 + guest_massage_orders + 0.5 秒推康美 ──
     const { clientKey: key, unlockToken: _tok, ...hashPayload } = input;
     const requestHash = hashRequest({ op: 'guest_massage_lounge', spaceId: bound.spaceId, ...hashPayload });
     const { PostInput, postChargesTx } = await loadBills();
@@ -703,6 +712,12 @@ export async function placeGuestMassageOrder(deps: Deps, bound: BoundSpaceInfo, 
       if (Number(visit.tagId) !== hit.tagId) throw conflict('SEAT_TAG_NOT_IN_STORE', '这张手牌刚刚换了客人，请联系服务员');
       assertBillUnlocked(visit);
       await tx`SELECT id FROM bills WHERE id = ${visit.billId} FOR UPDATE`;
+      const [pendingLounge] = await tx<{ id: number }[]>`
+        SELECT o.id FROM guest_massage_orders o JOIN technician_sessions s ON s.id = o.session_id
+        WHERE o.visit_id = ${visit.id} AND o.store_id = ${store} AND o.mode = 'lounge' AND o.fulfillment = 'dispatched'
+          AND o.order_kind = 'new' AND o.status = 'dispatched' AND s.status = 'waiting'
+        LIMIT 1`;
+      if (pendingLounge) throw conflict('SEAT_ORDER_PENDING', '这张手牌已经有一笔未开始的休息按摩单，请等技师上钟后再点下一项');
       await lockQueue(tx);
       const unlock = await lockValidUnlock(tx, bound, input.unlockToken, at);
 
@@ -713,6 +728,9 @@ export async function placeGuestMassageOrder(deps: Deps, bound: BoundSpaceInfo, 
       const stInfo = (await statusMap(tx, today)).get(tech.id) ?? offStatus;
       if (stInfo.state === 'off' || stInfo.state === 'leave') {
         throw conflict('SEAT_TECH_OFF', `${tech.techNo} 号技师当前已下班或休假，请刷新确认后再选`);
+      }
+      if (stInfo.offAfter) {
+        throw conflict('SEAT_TECH_OFF', `${tech.techNo} 号技师已到下班（下钟后下牌），不再接新钟，请换选其他技师`);
       }
       const busy = stInfo.state === 'rest' || (await busySessionOf(tx, tech.id)) !== null;
       const estReady = busy ? await servingPlannedEndOf(tx, tech.id, at) : null;
@@ -734,19 +752,14 @@ export async function placeGuestMassageOrder(deps: Deps, bound: BoundSpaceInfo, 
         SELECT session_id::int AS session_id FROM bill_lines WHERE post_key = ${key} AND session_id IS NOT NULL ORDER BY id LIMIT 1`;
       if (!line?.sessionId) throw conflict('SEAT_DISPATCH_FAILED', '未能派出钟单，请联系服务员');
 
-      const [seatRow] = await tx<{ id: number }[]>`
-        INSERT INTO seat_orders (store_id, terminal_id, space_id, visit_id, tag_id, technician_id, item_id, session_id, amount_cents, queued, client_key, created_by, created_at)
-        VALUES (${store}, ${bound.id}, ${bound.spaceId}, ${visit.id}, ${hit.tagId}, ${tech.id}, ${input.itemId}, ${line.sessionId}, ${posted.total}, ${busy}, ${key}, ${ctx.actor.id}, ${at})
-        RETURNING id::int AS id`;
-
       const [orderRow] = await tx<{ id: number }[]>`
         INSERT INTO guest_massage_orders (
-          store_id, mode, order_kind, scheduled_at, fulfillment, status, terminal_id, source_space_id, visit_id, tag_id, technician_id, item_id,
-          item_category, duration_minutes, amount_cents, unlocked_by, unlock_card_id, session_id, seat_order_id, client_key, created_by, created_at
+          store_id, mode, order_kind, scheduled_at, fulfillment, status, queued, terminal_id, source_space_id, visit_id, tag_id, technician_id, item_id,
+          item_category, duration_minutes, amount_cents, unlocked_by, unlock_card_id, session_id, client_key, created_by, created_at
         )
         VALUES (
-          ${store}, 'lounge', 'new', ${estReady}, 'dispatched', 'dispatched', ${bound.id}, ${bound.spaceId}, ${visit.id}, ${hit.tagId}, ${tech.id}, ${input.itemId},
-          ${itemMeta.groupName}, ${itemMeta.durationMinutes}, ${posted.total}, ${unlock.staffId}, ${unlock.cardId}, ${line.sessionId}, ${seatRow!.id}, ${key}, ${ctx.actor.id}, ${at}
+          ${store}, 'lounge', 'new', ${estReady}, 'dispatched', 'dispatched', ${busy}, ${bound.id}, ${bound.spaceId}, ${visit.id}, ${hit.tagId}, ${tech.id}, ${input.itemId},
+          ${itemMeta.groupName}, ${itemMeta.durationMinutes}, ${posted.total}, ${unlock.staffId}, ${unlock.cardId}, ${line.sessionId}, ${key}, ${ctx.actor.id}, ${at}
         )
         RETURNING id::int AS id`;
 
@@ -1231,4 +1244,6 @@ export function registerGuestMassageRoutes(app: FastifyInstance, deps: Deps) {
     await revokeMassageUnlockCard(deps, parse(idParam, req.params).id, ctxOf(req));
     return listGuestMassageAdmin(deps, req.actor);
   });
+
+  registerGuestMassageLoungeCancelRoutes(app, deps);
 }

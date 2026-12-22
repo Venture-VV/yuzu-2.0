@@ -4,16 +4,7 @@
 // 到房上钟（刷工牌、核对手牌）不带编号：重提时服务端说「已上钟」就是上过了，刷新看到的就是结果。
 // 设备绑房间（店主 2026-12-14）另放一套记录（bindOps）：编号就是这台设备新生成的钥匙，原样重提按钥匙认出原来那一行。
 
-import {
-  DEVICE_KEY_PATTERN,
-  SERVICE_CALL_TARGET_LABELS,
-  SERVICE_CALL_TARGETS,
-  TERMINAL_REQUEST_KINDS,
-  TERMINAL_REQUEST_LABELS,
-  MAX_TERMINAL_NOTE,
-  MAX_TERMINAL_REASON,
-  UNIFIED_CALL_TARGET,
-} from '@shared/room-terminal';
+import { DEVICE_KEY_PATTERN, SERVICE_CALL_TARGET_LABELS, SERVICE_CALL_TARGETS, TERMINAL_REQUEST_KINDS, TERMINAL_REQUEST_LABELS, MAX_TERMINAL_NOTE, MAX_TERMINAL_REASON } from '@shared/room-terminal';
 import type { ServiceCallTarget, TerminalRequestKind } from '@shared/room-terminal';
 import { EXTEND_MODE_LABELS, EXTEND_MODES, type ExtendMode } from '@shared/clockroom';
 import { formatYuan } from '@shared/money';
@@ -75,8 +66,6 @@ export const resumeOp = (sessionId: number, pauseId: number, staffId: number) =>
 export const extendUrl = (sessionId: number) => `/api/room-terminal/sessions/${sessionId}/extend`;
 export const requestOp = (sessionId: number, kind: TerminalRequestKind, reason: string, detail: string, staffId: number) =>
   op('/api/room-terminal/requests', { sessionId, kind, reason, detail }, staffId);
-/** 呼叫服务顾问（12.13 起不分类别，TO2）：库里记 service；以前别的类别的「结果待确认」照上面原样认 */
-export const callOp = (note: string, staffId: number) => op('/api/room-terminal/calls', { target: UNIFIED_CALL_TARGET, note }, staffId);
 
 /**
  * 这张钟现在能不能再加钟（Codex 审查 #355）：5 秒倒计时里、正在发、或者本机还有这张钟没确认的加钟，都不能——

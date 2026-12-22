@@ -67,17 +67,18 @@ async function candidates(db: Db, timeZone: string, at: Date, where: Fragment, f
 }
 
 type Effective = { id: number; lateMinutes: number; earlyMinutes: number; outwork: boolean; facePending: boolean };
-type CoverRow = { workDate: string; kind: 'leave' | 'trip'; part: 'full' | 'am' | 'pm'; approvalId: number };
+type CoverRow = { workDate: string; kind: 'leave' | 'trip'; part: 'full' | 'am' | 'pm'; approvalId: number | null };
 
-/** 一天的覆盖合起来：出差；请假免上班这一头、免下班这一头 */
+/** 一天的覆盖合起来：出差；请假免上班这一头、免下班这一头（支持 WCP 审批单与技师休假单双来源） */
 function coverOf(covers: CoverRow[]): { cover: AttendanceCover | null; approvalId: number | null; trip: boolean; skipIn: boolean; skipOut: boolean } {
   const trip = covers.find((c) => c.kind === 'trip');
-  if (trip) return { cover: 'trip', approvalId: Number(trip.approvalId), trip: true, skipIn: true, skipOut: true };
+  if (trip) return { cover: 'trip', approvalId: trip.approvalId === null ? null : Number(trip.approvalId), trip: true, skipIn: true, skipOut: true };
   const leave = covers.filter((c) => c.kind === 'leave');
   const skipIn = leave.some((c) => c.part !== 'pm');
   const skipOut = leave.some((c) => c.part !== 'am');
   const cover: AttendanceCover | null = skipIn && skipOut ? 'leave' : skipIn ? 'leave_am' : skipOut ? 'leave_pm' : null;
-  return { cover, approvalId: leave.length ? Number(leave[0]!.approvalId) : null, trip: false, skipIn, skipOut };
+  const firstApproval = leave.find((c) => c.approvalId !== null);
+  return { cover, approvalId: firstApproval ? Number(firstApproval.approvalId) : null, trip: false, skipIn, skipOut };
 }
 
 /** 结算一位员工的几条排班（一个事务）；返回结算了几条 */

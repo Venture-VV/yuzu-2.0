@@ -82,18 +82,18 @@ describe('刷卡与关联的技师预约（#693）', () => {
     defaultCallType: 'call',
     note: '',
   };
-  const booked = (id: string, tag: string): ArrangeRow => ({ ...row(id, tag), booking, callType: 'call' });
+  const booked = (id: string, tag: string): ArrangeRow => ({ ...row(id, tag), booking, guestMassageOrderId: 42, callType: 'call' });
 
-  it('刷卡前记下预约与点钟方式：读卡器打进手牌框清掉的，认出是刷卡后能整个恢复', () => {
+  it('刷卡前记下预约、对客按摩单与点钟方式：读卡器打进手牌框清掉的，认出是刷卡后能整个恢复', () => {
     const saved = swipeSnapshot([booked('a', 'A8071'), row('b')]);
-    expect(saved.get('a')).toEqual({ tag: 'A8071', guest: null, lookupError: null, booking, callType: 'call' });
-    expect(saved.get('b')).toEqual({ tag: '', guest: null, lookupError: null, booking: null, callType: 'designated' });
+    expect(saved.get('a')).toEqual({ tag: 'A8071', guest: null, lookupError: null, booking, guestMassageOrderId: 42, callType: 'call' });
+    expect(saved.get('b')).toEqual({ tag: '', guest: null, lookupError: null, booking: null, guestMassageOrderId: null, callType: 'designated' });
   });
 
-  it('换了一张牌：与手敲改手牌一样清掉预约、点钟方式回到点钟', () => {
-    expect(swipeFillPatch(booked('a', 'A8071'), 'A8072')).toEqual({ tag: 'A8072', guest: null, lookupError: null, booking: null, callType: 'designated' });
+  it('换了一张牌：与手敲改手牌一样清掉预约与对客按摩单、点钟方式回到点钟', () => {
+    expect(swipeFillPatch(booked('a', 'A8071'), 'A8072')).toEqual({ tag: 'A8072', guest: null, lookupError: null, booking: null, guestMassageOrderId: null, callType: 'designated' });
     // 空着的一位填进第一张牌也按换牌算（本来就没有预约）
-    expect(swipeFillPatch(row('b'), 'A8072')).toEqual({ tag: 'A8072', guest: null, lookupError: null, booking: null, callType: 'designated' });
+    expect(swipeFillPatch(row('b'), 'A8072')).toEqual({ tag: 'A8072', guest: null, lookupError: null, booking: null, guestMassageOrderId: null, callType: 'designated' });
   });
 
   it('同一张牌再刷（框里小写、带空格也算同一张）：只重查客人，预约留着', () => {

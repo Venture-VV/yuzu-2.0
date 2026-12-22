@@ -338,7 +338,8 @@ async function handleStartOverdue(deps: Pick<Deps, 'sql' | 'config'>, d: DueRow,
     // 起钟截止：手机端接了单的按接单时记下的截止；没开手机端的按叫号（派钟、重叫、前一钟下钟）+ 起钟时限
     const deadline = mobile ? (s.mobileStartDeadline ? new Date(s.mobileStartDeadline) : null) : new Date(new Date(s.calledFrom).getTime() + alerts.startMinutes * 60_000);
     if (!deadline || deadline.getTime() > now.getTime()) return 'none';
-    if (!mobile && (await technicianServing(tx, Number(s.technicianId)))) return 'none';
+    // 技师手上仍有正在服务的上一钟时（无论是否手机端已接单），都不对下一钟报起钟超时
+    if (await technicianServing(tx, Number(s.technicianId))) return 'none';
     const first = s.alerts === 0;
     if (!first) {
       // 再提醒：最多 startRepeatTimes 次，间隔 startRepeatMinutes

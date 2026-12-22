@@ -99,7 +99,8 @@ export function remainingMinutes(sessions: { status: string; startedAt: string |
 export async function assertDesignatedIdle(tx: Tx, a: { technicianId: number; sessionId: number; today: string }) {
   const [t] = await tx<{ techNo: string; name: string; state: string | null; suspended: boolean; busy: string | null }[]>`
     SELECT t.tech_no, t.name, CASE WHEN st.business_date = ${a.today} THEN st.state END AS state, t.suspended_at IS NOT NULL AS suspended,
-           (SELECT s.status FROM technician_sessions s WHERE s.technician_id = t.id AND s.status IN ('waiting', 'serving') AND s.id <> ${a.sessionId}
+           (SELECT s.status FROM technician_sessions s JOIN visits v ON v.id = s.visit_id
+            WHERE s.technician_id = t.id AND s.status IN ('waiting', 'serving') AND v.status = 'open' AND s.id <> ${a.sessionId}
             ORDER BY s.status = 'serving' DESC LIMIT 1) AS busy
     FROM technicians t LEFT JOIN technician_status st ON st.technician_id = t.id
     WHERE t.id = ${a.technicianId}`;

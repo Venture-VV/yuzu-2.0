@@ -386,12 +386,17 @@ test('老账号自己选岗（GW7，店主定方案 B：按原来的岗位与职
 });
 
 describe('店主点名给的例外（OWNER_GRANTS）', () => {
-  it('导入菜品表：出品部负责人、总经办默认有，出品部员工与别的部门负责人没有（店主 2026-12-13 LS2）', () => {
+  it('导入菜品表与维护技师名册：按店主拍板归属指定负责人与总经办，其余基础数据照旧不开放', () => {
     expect(positionDefaults('kitchen.lead', ALL_PERMISSIONS)).toContain('dish.import');
     expect(positionDefaults('gmo', ALL_PERMISSIONS)).toContain('dish.import');
     expect(positionDefaults('kitchen.staff', ALL_PERMISSIONS)).not.toContain('dish.import');
     expect(positionDefaults('dining.lead', ALL_PERMISSIONS)).not.toContain('dish.import');
-    // 例外只有这一项：别的「基础数据 / 价格配置」照旧没有
-    expect(Object.values(OWNER_GRANTS).flat()).toEqual(['dish.import', 'dish.import']);
+    // 店主 2026-12-22 断点 1 方案 A：维护技师名册与排班休假审批给保健部负责人与总经办
+    expect(positionDefaults('wellness.lead', ALL_PERMISSIONS)).toContain('technician.manage');
+    expect(positionDefaults('gmo', ALL_PERMISSIONS)).toContain('technician.manage');
+    expect(positionDefaults('wellness.staff', ALL_PERMISSIONS)).not.toContain('technician.manage');
+    expect(positionDefaults('dining.lead', ALL_PERMISSIONS)).not.toContain('technician.manage');
+    // 例外只有这两项：别的「基础数据 / 价格配置」照旧没有
+    expect(Object.values(OWNER_GRANTS).flat().sort()).toEqual(['dish.import', 'dish.import', 'technician.manage', 'technician.manage']);
   });
 });

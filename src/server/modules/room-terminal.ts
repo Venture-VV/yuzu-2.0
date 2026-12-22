@@ -286,15 +286,20 @@ const callView = (c: CallRow): ServiceCall => ({
 
 // ───────────────────────── 终端 ─────────────────────────
 
+/** 记录终端最近在线时间（每 SEEN_THROTTLE_SECONDS 秒最多写一次，供后台「包房终端」判断在线状态） */
+export async function touchTerminalSeen(db: Db, terminalId: number): Promise<void> {
+  await db`
+    UPDATE room_terminals SET last_seen_at = now()
+    WHERE id = ${terminalId} AND (last_seen_at IS NULL OR last_seen_at < now() - make_interval(secs => ${SEEN_THROTTLE_SECONDS}))`;
+}
+
 /** 终端整页：绑的房间、房里还没结束的钟、今天的申请与呼叫（顺便记「最近在线」） */
 export async function terminalView(deps: Deps, actor: Actor, deviceHash: string | null): Promise<TerminalView> {
   const { sql } = deps;
   const t = await boundOf(sql, actor, deviceHash);
   const serverTime = new Date().toISOString();
   if (!t) return { serverTime, terminal: null, room: null, sessions: [], requests: [], calls: [] };
-  await sql`
-    UPDATE room_terminals SET last_seen_at = now()
-    WHERE id = ${t.id} AND (last_seen_at IS NULL OR last_seen_at < now() - make_interval(secs => ${SEEN_THROTTLE_SECONDS}))`;
+  await touchTerminalSeen(sql, t.id);
   const [room] = await sql<RoomRow[]>`${roomsSql(sql)} WHERE sp.id = ${t.spaceId}`;
   const { sessions } = await roomSessions(deps, t.spaceId);
   // 申请与呼叫：还没办完的，加上最近 12 小时办完的（技师看得到钟房怎么回的）
