@@ -39,7 +39,8 @@ describe('迁移 1079、1080 · 电子菜单衍生版式约束放宽', () => {
     expect(before.expression).not.toContain('var_');
 
     const [staff] = await sql<{ id: number }[]>`INSERT INTO staff (username, display_name, role, password_hash) VALUES ('u_owner1079', '店主', 'owner', 'x') RETURNING id`;
-    const [cat] = await sql<{ id: number }[]>`INSERT INTO emenu_categories (name, created_by, updated_by) VALUES ('升级测试分类', ${staff!.id}, ${staff!.id}) RETURNING id`;
+    const [menu] = await sql<{ id: number }[]>`INSERT INTO emenu_menus (name, periods, created_by, updated_by) VALUES ('升级测试菜单', ARRAY['lunch'], ${staff!.id}, ${staff!.id}) RETURNING id`;
+    const [cat] = await sql<{ id: number }[]>`INSERT INTO emenu_categories (menu_id, name, created_by, updated_by) VALUES (${menu!.id}, '升级测试分类', ${staff!.id}, ${staff!.id}) RETURNING id`;
     const [page] = await sql<{ id: number }[]>`INSERT INTO emenu_pages (category_id, sort_no, layout) VALUES (${cat!.id}, 0, 'grid_four_one_row_abc') RETURNING id`;
     const setLayout = (layout: string) => sql`UPDATE emenu_pages SET layout = ${layout} WHERE id = ${page!.id}`;
 

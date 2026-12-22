@@ -135,13 +135,13 @@ test('后台下拉里的自定义版式：网格与 11 种衍生版式统一列�
 
   await step('后台排页直接选用基于 11 种的衍生版式：道数上限、竖排小标题与迁移 1079 约束均生效', async () => {
     const r = await save([
-      { layout: VAR_COVER, dishIds: [card[0]], crops: { 'a.photo': { x: 45, y: 55, zoom: 1.4 }, 'b.photo': { x: 1, y: 1, zoom: 1 } } },
+      { layout: VAR_COVER, dishIds: [card[0]], crops: { photo: { x: 45, y: 55, zoom: 1.4 }, 'b.photo': { x: 1, y: 1, zoom: 1 } } },
       { layout: VAR_LIST, title: '精品推荐', titleEn: 'BEST', dishIds: card.slice(0, 4) },
     ]);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     const pages = r.body.categories.find((c) => c.id === catId)!.pages;
     expect(pages.map((p) => p.layout)).toEqual([VAR_COVER, VAR_LIST]);
-    expect(pages[0]!.crops).toEqual({ 'a.photo': { x: 45, y: 55, zoom: 1.4 } });
+    expect(pages[0]!.crops).toEqual({ photo: { x: 45, y: 55, zoom: 1.4 } });
     expect(pages[1]!.title).toBe('精品推荐');
     // 分类封面衍生版式最多放 1 道菜
     const tooMany = await save([{ layout: VAR_COVER, dishIds: card.slice(0, 2) }]);
