@@ -251,11 +251,11 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
       if (v.groupId !== p.groupId) throw conflict('VISIT_CHANGED', '同行组刚刚有变化，请刷新后重试');
     }
     const locked = new Map(ids.map((id) => [id, lockedAll.get(id)!]));
-    // 防并发 BK4：这几张还有别处在收、或收了没入账的钱，先处理掉再结
+    // 防并发 BK4：这几张（买单不离场的一起收，也算）还有别处在收、或收了没入账的钱，先处理掉再结
     if (!options.history)
       await assertPaySettled(
         tx,
-        { visitIds: ids, tableSessionIds: [] },
+        { visitIds: allIds, tableSessionIds: [] },
         { usedTxIds: input.payments.flatMap((p) => ('payTxId' in p && p.payTxId ? [p.payTxId] : [])), grantId: input.payConflictGrantId, actor: ctx.actor, key },
       );
     // 收银台改版 CX49：代付的两张一起离场（被代付的只能和付钱的那张一起结）
@@ -673,6 +673,7 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
             at,
             ctx,
             link: { checkoutId, payTxId: part.payTxId },
+            paySettled: true,
           }),
         );
       }

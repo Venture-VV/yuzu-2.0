@@ -59,6 +59,7 @@ import { openPrepayReceipt, prepaidNote } from './cashierDeskPrepay';
 import { GroupMark } from '../frontdesk/parts';
 import { PaymentsSection, type usePayRows } from '../frontdesk/payments';
 import { PayConflictNotice } from '../pay/PayConflictNotice';
+import type { PayScope } from '../pay/ScanPay';
 import { PendingPanel, type useFrontdeskOp } from '../frontdesk/pending';
 import { CashierMemberActs } from './cashierDeskMember';
 import { teamLeftPrepay } from './cashierDeskTeam';
@@ -192,7 +193,7 @@ export function CashierDeskBill({
   refreshTeam: (ids: number[]) => void;
   showRows: boolean;
   /** 防并发 BK2–BK5：别处在收、收了没入账的（PayConflictNotice） */
-  payFor: { visitIds: readonly number[]; current?: number | null; canPass: boolean };
+  payFor: PayScope & { current?: number | null; canPass: boolean };
   pay: ReturnType<typeof usePayRows>;
   backfill: ReturnType<typeof useBackfill>;
   preview: ReturnType<typeof useCheckoutPreview>;
@@ -501,7 +502,7 @@ export function CashierDeskBill({
             <div className="max-h-[55%] shrink-0 space-y-3 overflow-y-auto border-b border-line px-5 py-3 empty:hidden" data-testid="pay-extra" data-no-swipe>
               <ShiftGate action="结账" />
               <BackfillNotice action="结账" />
-              <PayConflictNotice pay={pay} scope={{ visitIds: payFor.visitIds }} current={payFor.current} errorCode={op.state.phase === 'error' ? op.state.code : null} canPass={payFor.canPass} />
+              <PayConflictNotice pay={pay} scope={payFor} current={payFor.current} errorCode={op.state.phase === 'error' ? op.state.code : null} canPass={payFor.canPass} />
               <PendingPanel op={op} onResolved={finish} />
               {waitingNos.length > 0 && (
                 <Notice tone="warning" title={`还有 ${waitingNos.length} 张钟单没上钟：按已做完收费、记技师钟数`}>
@@ -515,7 +516,7 @@ export function CashierDeskBill({
                   total={due}
                   members={p?.members ?? []}
                   canWallet={can('consume.create') && !backfill.state.active}
-                  scanScope={{ visitIds }}
+                  scanScope={payFor}
                   coupons={{
                     options: p?.storeCoupons ?? [],
                     check: async (code) => {

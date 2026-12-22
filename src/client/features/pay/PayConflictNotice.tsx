@@ -9,14 +9,12 @@ import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { PayTxView } from '@shared/integrations';
 import type { PayConflictGrantRequest } from '@shared/grants';
-import { PAYMENT_METHOD_LABELS } from '@shared/labels';
-import { formatYuan } from '@shared/money';
 import { AuthorizeDialog } from '../../components/AuthorizeDialog';
 import { ReasonDialog } from '../../components/ReasonDialog';
 import { Button, Notice } from '../../components/ui';
 import type { usePayRows } from '../frontdesk/payments';
-import { payConflictsOf } from './payConflict';
-import { payKeys, useOpenPayTxs, type PayScope } from './ScanPay';
+import { payConflictsOf, payTxLine } from './payConflict';
+import { payKeys, scopeVisits, useOpenPayTxs, type PayScope } from './ScanPay';
 
 export function PayConflictNotice({
   pay,
@@ -40,7 +38,8 @@ export function PayConflictNotice({
   const [reason, setReason] = useState<string | null>(null);
   const { setConflictGrant } = pay;
   // 打开收款、换了要结的手牌时马上取一次，不等半分钟一次的定时
-  const scopeKey = [...(scope.visitIds ?? []), '|', ...(scope.tableSessionIds ?? [])].join();
+  const visitIds = scopeVisits(scope);
+  const scopeKey = [...visitIds, '|', ...(scope.tableSessionIds ?? [])].join();
   useEffect(() => {
     void qc.invalidateQueries({ queryKey: payKeys.open });
     setConflictGrant(null);
@@ -51,11 +50,10 @@ export function PayConflictNotice({
     if (errorCode?.startsWith('GRANT_')) setConflictGrant(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [errorCode]);
-  const rows = payConflictsOf(open.data ?? [], scope, { attached: pay.rows.flatMap((r) => (r.payTx ? [r.payTx.id] : [])), current: current ?? null });
+  const rows = payConflictsOf(open.data ?? [], { visitIds, tableSessionIds: scope.tableSessionIds }, { attached: pay.rows.flatMap((r) => (r.payTx ? [r.payTx.id] : [])), current: current ?? null });
   if (!rows.length) return null;
   const passed = !!pay.conflictGrant;
   const attach = (t: PayTxView) => pay.addPreset(t.provider, t.amountCents, { payTx: t, ref: t.providerTradeNo ?? '', ...(t.provider === 'bank_card' ? { via: 'POS机' } : {}) });
-  const line = (t: PayTxView) => `${t.staffName} 的${PAYMENT_METHOD_LABELS[t.provider]} ${formatYuan(t.amountCents - t.refundCents)}`;
   return (
     <>
       <Notice tone="warning" title={passed ? '还有没处理的钱：值班经理已授权先结账' : '先别再收：这次要结的已经有别的收款'} data-testid="pay-conflict">
@@ -64,7 +62,7 @@ export function PayConflictNotice({
             const tooMuch = t.provider === 'bank_card' && t.amountCents > Math.max(0, pay.remaining ?? 0);
             return (
               <li key={t.id} className="flex flex-wrap items-center gap-2">
-                <span className="font-semibold">{line(t)}</span>
+                <span className="font-semibold">{payTxLine(t)}</span>
                 <span>
                   {t.status === 'paying' ? '还在支付中：等结果，或由收款的人先撤销' : t.refundCents > 0 ? '退过一部分：剩下的要退回客人' : tooMuch ? '比还差的多：先在 POS 上退' : '到账了没入账'}
                 </span>
@@ -99,8 +97,8 @@ export function PayConflictNotice({
       {asking && reason !== null && (
         <AuthorizeDialog<PayConflictGrantRequest>
           open
-          request={{ purpose: 'pay_conflict', scope: { visitIds: [...(scope.visitIds ?? [])], tableSessionIds: [...(scope.tableSessionIds ?? [])], txIds: rows.map((t) => t.id), reason } }}
-          lines={[...rows.map(line), `先不用这几笔，直接结账 · 原因：${reason}`]}
+          request={{ purpose: 'pay_conflict', scope: { visitIds, tableSessionIds: [...(scope.tableSessionIds ?? [])], txIds: rows.map((t) => t.id), reason } }}
+          lines={[...rows.map(payTxLine), `先不用这几笔，直接结账 · 原因：${reason}`]}
           onClose={() => {
             setAsking(false);
             setReason(null);

@@ -2246,6 +2246,9 @@ test.describe('前端线 · 收银台（新版）· 收款方式与 ⌥ 键（�
       visitId = prep.visitId()!;
       await openDesk(page);
       await openTag(page, prep.tag);
+      // F8 收预付：问金额之前就说清楚，不收
+      await page.keyboard.press('F8');
+      await expect(page.getByText('小王 的微信 ¥1.00到账了没入账')).toBeVisible();
       await page.keyboard.press('F12');
       const notice = page.getByTestId('pay-conflict');
       await expect(notice).toContainText('小王 的微信 ¥1.00');

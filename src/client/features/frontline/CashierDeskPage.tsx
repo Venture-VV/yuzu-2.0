@@ -30,7 +30,7 @@ import { isTypingTarget } from '../../lib/utils';
 import { Money } from '../../components/Money';
 import { useToast } from '../../components/Toast';
 import { useCashierTopUp } from './cashierDeskTopUp';
-import { loadPending, usePayTerminalStatus } from '../pay/ScanPay';
+import { loadPending, scopeVisits, usePayTerminalStatus } from '../pay/ScanPay';
 import { useShiftReady } from '../shift/ShiftGate';
 import { backfillBody, backfillSummary, useBackfill } from '../frontdesk/backfill';
 import { openPrebill } from '../frontdesk/hotkeys';
@@ -647,10 +647,12 @@ export function CashierDeskPage() {
   const settle = useSettleReview(paying && payRemain <= 0);
   // 扫码支付那一组（扫到付款码、到账、查回、撤销这次扫码、等客人输密码时每 3 秒查一次）在 cashierDeskActions.ts
   // AW3：外出收预付扫的码记在要锁的这几张上
-  const deskPay = { qc, toast, pay, payRemain, autoSubmit, setPayStep, setPayText };
-  const { scan, setScan, scanWaiting: scanBusy, scanCharge, scanLookup, scanCancel } = useCashierDeskScan({ ...deskPay, visitIds: awayPay.visitIds ?? visitIds });
+  // 防并发 BK4：一起收的买单不离场的几张也写上，别处不能同时收它们的
+  const payFor = { visitIds: awayPay.visitIds ?? visitIds, alsoVisitIds: awayPlan || leavePlan ? [] : stays.body.map((x) => x.visitId) };
+  const deskPay = { qc, toast, pay, payRemain, autoSubmit, setPayStep, setPayText, visitIds: scopeVisits(payFor) };
+  const { scan, setScan, scanWaiting: scanBusy, scanCharge, scanLookup, scanCancel } = useCashierDeskScan(deskPay);
   // 推单到 POS 刷卡（docs/ALLINPAY.md 第 7 节）：推单刷的卡不能替买单不离场的先付，金额先留出他们还没收到的那份
-  const posPush = useCashierDeskPos({ ...deskPay, payStep, visitIds, stayShort: stayShortCents(stays.total, pay.rows, pay.rowCents), on: !awayPlan && !leavePlan && !backfill.state.active });
+  const posPush = useCashierDeskPos({ ...deskPay, payStep, stayShort: stayShortCents(stays.total, pay.rows, pay.rowCents), on: !awayPlan && !leavePlan && !backfill.state.active });
   const scanWaiting = scanBusy || posPush.waiting; // 扫码、推单还没结果时：不换方式、不退出收款
   // 收款中按 Esc：结清汇总 / 等扫码 / 离开收款；还有亲手登记的钱先问一句、不丢（前台体验 01，cashierDeskHeld.tsx）
   const payEsc = payEscOf({ op, settle, setShowRows, payStep, setPayStep, scanWaiting, scan, autoSubmit, setPayText, pay, payRemain, leavePay, setPaying, inputRef, askFor, toast });
@@ -1304,7 +1306,7 @@ export function CashierDeskPage() {
           setUnstartedOk={setUnstartedOk}
           refreshTeam={refreshTeam}
           showRows={showRows}
-          payFor={{ visitIds: awayPay.visitIds ?? visitIds, current: scan.tx?.id ?? posPush.pos.tx?.id, canPass: !awayPlan && !leavePlan }}
+          payFor={{ ...payFor, current: scan.tx?.id ?? posPush.pos.tx?.id, canPass: !awayPlan && !leavePlan }}
           pay={pay}
           backfill={backfill}
           preview={preview}

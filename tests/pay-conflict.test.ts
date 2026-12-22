@@ -1,4 +1,4 @@
-// 防并发第一期 BF1（店主 2026-12-22，docs/PENDING_DECISIONS.md「防并发」）：同一手牌、桌台的钱只能一处收。
+// 防并发第一期 BK2–BK5（店主 2026-12-22，docs/PENDING_DECISIONS.md「防并发」）：同一手牌、桌台的钱只能一处收。
 //   模拟的付款码（tests/helpers.ts 的配置）：尾号 2222 要输密码（先停在「支付中」），其余直接到账。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -156,6 +156,8 @@ describe('有没处理的钱不能结账', () => {
     await mapItems(ctx, [{ id: itemId, stationId }]);
     const table = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables', { name: '冲1' });
     const tableId = table.body.tables.find((x: { name: string }) => x.name === '冲1').id;
+    const table2 = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables', { name: '冲2' });
+    const tableId2 = table2.body.tables.find((x: { name: string }) => x.name === '冲2').id;
     const opened = await api(ctx.app, ctx.clerk, 'POST', '/api/dining/tables/open', { clientKey: randomUUID(), tableId, guests: 2 });
     const sid = opened.body.id as number;
     const order = await api(ctx.app, ctx.clerk, 'POST', `/api/dining/tables/sessions/${sid}/orders`, { clientKey: randomUUID(), lines: [{ itemId, quantity: 1 }], expectedTotal: 2800 });
@@ -168,5 +170,110 @@ describe('有没处理的钱不能结账', () => {
     expect((await settle([{ method: 'cash', amount: 2800, ref: '' }])).body.error.code).toBe('PAY_TX_PENDING');
     const ok = await settle([{ method: 'wechat', amount: 2800, ref: '', payTxId: t.id }]);
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    // 撤台：别处收了没入账的也拦
+    const again = await api(ctx.app, ctx.clerk, 'POST', '/api/dining/tables/open', { clientKey: randomUUID(), tableId: tableId2, guests: 2 });
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    await scan(ctx.clerk, [], 100, { visitIds: undefined, tableSessionIds: [again.body.id] });
+    expect((await api(ctx.app, ctx.owner, 'POST', `/api/dining/tables/sessions/${again.body.id}/cancel`, { reason: '开错台了' })).body.error?.code).toBe('PAY_TX_PENDING');
+  });
+});
+
+// 复查补的（店主 2026-12-22「重新看一下这个方案有没有问题」）：原来只拦了发起扫码与结账，钱从别的入口进来、或把单子撤了的照样漏
+describe('别的收钱入口也拦（防并发 BK4）', () => {
+  const cash = (v: number, amount: number) => ({ clientKey: randomUUID(), amount, method: 'cash', reason: '先付当前消费', kind: 'current_bill_prepay', visitId: v });
+  const prepay = (v: number, extra: Record<string, unknown> = {}) => {
+    const { visitId, ...body } = cash(v, 100);
+    return api(ctx.app, other, 'POST', `/api/frontdesk/visits/${visitId}/deposits`, { ...body, ...extra });
+  };
+  const held = async (v: number) => (await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM tag_deposits WHERE visit_id = ${v}`)[0]!.n;
+  const due = async (v: number) => (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/checkout-preview?ids=${v}`)).body.totalAmount as number;
+  const stayDue = async (v: number) => (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/visits/${v}/prepay-quote`)).body.currentDueCents as number;
+  const paying = async (v: number) => {
+    const t = await scan(ctx.clerk, [v], 100, {}, '2222');
+    expect(t.body.status, JSON.stringify(t.body)).toBe('paying');
+    return t.body.id as number;
+  };
+
+  it('F8 预付：别处在收的拦，撤销以后能收；固定押金不是这张单的钱，不拦', async () => {
+    const v = await enter();
+    const t = await paying(v);
+    const no = await prepay(v);
+    expect(no.body.error, JSON.stringify(no.body)).toMatchObject({ code: 'PAY_TX_PENDING', details: { txs: [{ id: t, status: 'paying' }] } });
+    expect(no.body.error.message).toContain('没有收预付');
+    expect(await held(v)).toBe(0);
+    expect((await prepay(v, { kind: 'deposit', reason: '外出押金' })).status).toBe(200);
+    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/pay/terminal/${t}/cancel`, {})).status).toBe(200);
+    expect((await prepay(v)).status).toBe(200);
+    expect(await held(v)).toBe(2);
+  });
+
+  it('几张一起预付：有一张别处在收，整笔不收', async () => {
+    const [v, w] = [await enter(), await enter()];
+    await paying(w);
+    const r = await api(ctx.app, other, 'POST', '/api/frontdesk/deposits/split', {
+      clientKey: randomUUID(),
+      method: 'cash',
+      reason: '先付当前消费',
+      items: [
+        { visitId: v, amount: 100 },
+        { visitId: w, amount: 100 },
+      ],
+    });
+    expect(r.body.error?.code, JSON.stringify(r.body)).toBe('PAY_TX_PENDING');
+    expect([await held(v), await held(w)]).toEqual([0, 0]);
+  });
+
+  it('锁牌外出收预付：一张、几张都拦；只锁牌不收钱的不拦；接上那一笔就能收', async () => {
+    const v = await enter();
+    const t = await scan(ctx.clerk, [v], await stayDue(v));
+    const single = await api(ctx.app, other, 'POST', `/api/frontdesk/visits/${v}/away-lock`, {
+      clientKey: randomUUID(),
+      minutes: null,
+      keepAt: 'desk',
+      deposit: { amount: 100, method: 'cash', kind: 'current_bill_prepay' },
+    });
+    expect(single.body.error?.code, JSON.stringify(single.body)).toBe('PAY_TX_PENDING');
+    const amount = await stayDue(v);
+    const batch = (payments: unknown[] | undefined) =>
+      api(ctx.app, other, 'POST', '/api/frontdesk/away-locks/batch', {
+        clientKey: randomUUID(),
+        minutes: null,
+        keepAt: 'desk',
+        items: [{ visitId: v, amount: payments ? amount : 0 }],
+        ...(payments ? { payments } : {}),
+      });
+    expect((await batch([{ method: 'cash', amount, ref: '' }])).body.error?.code).toBe('PAY_TX_PENDING');
+    expect(await held(v)).toBe(0);
+    const ok = await batch([{ method: 'wechat', amount, ref: '', payTxId: t.body.id }]);
+    expect(ok.status, JSON.stringify(ok.body)).toBeLessThan(300);
+    const w = await enter();
+    await paying(w);
+    const lockOnly = await api(ctx.app, other, 'POST', `/api/frontdesk/visits/${w}/away-lock`, { clientKey: randomUUID(), minutes: null, keepAt: 'desk', deposit: null });
+    expect(lockOnly.status, JSON.stringify(lockOnly.body)).toBe(200);
+  });
+
+  it('买单不离场的那张别处在收：整笔不结；为它扫的那一笔接上就能结', async () => {
+    const [a, b] = [await enter(), await enter()];
+    const [dueA, stay] = [await due(a), await stayDue(b)];
+    const t = await scan(ctx.clerk, [b], 100);
+    const settle = (payments: unknown[]) =>
+      api(ctx.app, other, 'POST', '/api/frontdesk/checkouts', { clientKey: randomUUID(), visitIds: [a], expectedTotal: dueA, payments, stays: [{ visitId: b, amount: stay }] });
+    const no = await settle([{ method: 'cash', amount: dueA + stay, ref: '' }]);
+    expect(no.body.error, JSON.stringify(no.body)).toMatchObject({ code: 'PAY_TX_PENDING', details: { txs: [{ id: t.body.id }] } });
+    const ok = await settle([
+      { method: 'wechat', amount: 100, ref: '', payTxId: t.body.id },
+      { method: 'cash', amount: dueA + stay - 100, ref: '' },
+    ]);
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+  });
+
+  it('客人正在付、或收了没入账：不能撤销手牌；退回以后能撤', async () => {
+    const v = await enter();
+    const cancel = () => api(ctx.app, ctx.owner, 'POST', `/api/frontdesk/visits/${v}/cancel`, { reason: '开错牌了' });
+    const t = await scan(ctx.clerk, [v], 100);
+    const no = await cancel();
+    expect(no.body.error, JSON.stringify(no.body)).toMatchObject({ code: 'PAY_TX_PENDING', details: { txs: [{ id: t.body.id }] } });
+    expect((await api(ctx.app, duty, 'POST', `/api/pay/terminal/${t.body.id}/refund`, { clientKey: randomUUID(), reason: '开错牌退回' })).status).toBe(200);
+    expect((await cancel()).status).toBe(200);
   });
 });

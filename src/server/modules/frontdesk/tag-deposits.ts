@@ -26,6 +26,7 @@ import { conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
 import { currentStoreId } from '../../lib/store-context';
 import { nextDocNo } from '../../lib/tx';
 import { cents, parse } from '../../lib/validate';
+import { assertNoOpenPay } from '../pay-conflict';
 import { processRefunds, refundLinkedDeposit } from '../pay-terminal';
 import { lockPaymentShift, openShiftOf } from '../shifts';
 import { consumeForDeposit, reverseForCheckout } from '../wallet';
@@ -237,10 +238,14 @@ export async function insertDeposit(
     pinProofs?: PinProofs;
     /** CX95：团员结账时自动抹掉的零头（分），记在那次收的第一笔预付上；别的不带 */
     roundOff?: number;
+    /** 防并发 BK4：结账替买单不离场的先付——结账已经连这几张一起核对过没处理的收款（经理放行的也在那里核销），这里不再查 */
+    paySettled?: boolean;
   },
 ): Promise<number> {
   const { visit, input, key, shiftId, at, ctx, link } = a;
   const roundOff = a.roundOff ?? 0;
+  // 防并发 BK4：预付收的就是这张单的钱，别处还在收、或收了没入账的先处理；固定押金不是，照收
+  if (input.kind !== 'deposit' && !a.paySettled) await assertNoOpenPay(tx, { visitIds: [visit.id], tableSessionIds: [] }, '收预付');
   // 门店设的单笔上限（8.3.28 I05：默认 ¥100,000，后台「收银台」可调低）
   const max = Math.min(MAX_TAG_DEPOSIT, (await loadFrontdeskRules(tx)).tagDepositMaxCents);
   if (input.amount > max) throw unprocessable('DEPOSIT_TOO_LARGE', `一笔押金 / 预付最多 ${formatYuan(max)}（后台「收银台」设的上限）`);

@@ -6,6 +6,7 @@
 // 加锁顺序：经办人的班次（结账，共享锁）→ 桌台（开台、转台，id 升序）→ 开台（id 升序）→ 账单 → 明细 → 沽清 → 出品单 → 会员。
 // 8.1.15（块 B1，tables-v8115.ts）：桌台结账也先锁桌台（结账以后待清台），并台、拆台、清台、维修、恢复同一个顺序（桌台 → 开台）。
 
+import { assertNoOpenPay } from './pay-conflict';
 import { assertPaySettled } from './pay-settled';
 import { processRefunds } from './pay-terminal';
 import type { FastifyInstance } from 'fastify';
@@ -499,6 +500,8 @@ export async function cancelTable(deps: Deps, id: number, raw: unknown, ctx: OpC
         amountCents: bill!.amountCents,
       });
     }
+    // 防并发 BK4：客人正在付、或收了没入账的钱要先了结，同撤销手牌
+    await assertNoOpenPay(tx, { visitIds: [], tableSessionIds: [id] }, '撤台');
     assertCanFix(ctx.actor, s.openedBy, s.openedAt, await loadFrontdeskRules(tx), at, '这次开台');
     await tx`UPDATE bills SET status = 'cancelled', closed_at = ${at} WHERE id = ${s.billId}`;
     await tx`UPDATE table_sessions SET status = 'cancelled', closed_at = ${at}, closed_by = ${ctx.actor.id}, close_reason = ${reason} WHERE id = ${id}`;

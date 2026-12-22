@@ -57,6 +57,7 @@ import { loadSettings } from '../settings';
 import { getCheckout } from './checkout';
 import { getRefund } from './refunds';
 import { getStay } from '../rooms';
+import { assertNoOpenPay } from '../pay-conflict';
 import { getTableSession } from '../tables';
 import { closeUsagesOfVisits, getUsage } from '../usages';
 import { assertTicketWindow, resolveTicketType, ticketAuthRequired, visitTicket } from './tickets';
@@ -761,6 +762,8 @@ export async function cancelVisit(deps: Deps, visitId: number, raw: unknown, ctx
     // （登记、撤掉都先锁来访，这里已经锁着，读到的就是准的）
     const [gb] = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM visit_group_buys WHERE visit_id = ${visit.id} AND status = 'active'`;
     if (gb!.n > 0) throw conflict('GROUP_BUY_HELD', `这位客人还登记着 ${gb!.n} 张团购券，请先在收银台撤掉再撤销`);
+    // 防并发 BK4：客人正在付、或收了没入账的钱要先了结，不然撤了以后这笔钱没有单子可以接
+    await assertNoOpenPay(tx, { visitIds: [visit.id], tableSessionIds: [] }, '撤销手牌');
     assertCanFix(ctx.actor, visit.checkedInBy, visit.checkedInAt, await loadFrontdeskRules(tx), at, '这张手牌');
     await tx`UPDATE bills SET status = 'cancelled', closed_at = ${at} WHERE id = ${visit.billId}`;
     await tx`
