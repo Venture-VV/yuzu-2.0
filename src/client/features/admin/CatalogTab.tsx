@@ -323,8 +323,7 @@ export function CatalogTab() {
                       ) : (
                         '赠金按档位比例送'
                       )}
-                      {' · '}
-                      {p.bonusValidDays ? `${p.bonusValidDays} 天有效` : '长期有效'}
+                      {p.bonusValidDays ? ` · ${p.bonusValidDays} 天有效` : ''}
                     </p>
                   </div>
                 </button>
