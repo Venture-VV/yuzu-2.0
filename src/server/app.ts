@@ -351,6 +351,9 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
     if (!isApiRequest(req)) return;
     // 页面问「连不连得上」：不读会话、不查库
     if (decodedPath(req.url) === '/api/ping') return;
+    // 没对上任何接口（GET 落到静态文件兜底 /*，别的落到 404）：接下来照常回 404「接口不存在」，不做商城、柜锁桥鉴权，也不读会话。
+    // 原来没配密钥的实例上，商城、柜锁桥前缀下写错的地址在这里就回 503「没配置」，探针记成「GET /*」的 5xx（进化线 F12，#441 12-22 感知记录）
+    if (!(req.routeOptions.url ?? '').startsWith('/api/')) return;
     // 采购商城的服务端调用（8.1.31，docs/MALL_V8131.md 第 2 节）：只认服务密钥 + 员工编号，不读浏览器 Cookie、不做浏览器的来源检查
     if (isMallPath(decodedPath(req.url))) return authenticateMall(req, sql, config);
     // 柜锁桥实时回调与白名单同步（2026-12-21，docs/LOCKERS_V8149.md 第 8 节）：只认 LOCKER_BRIDGE_TOKEN，不读浏览器 Cookie
