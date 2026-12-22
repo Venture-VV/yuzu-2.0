@@ -132,7 +132,7 @@ describe('技师板块 0→1 第 2 批：漏起钟补录时长 + 带工号 Excel
     let zeroSessionNo = '';
     let zeroCheckoutId = 0;
 
-    await step('派钟不点上钟（waiting）直接收银结账：自动收尾为 done 且 started_at 为空、按分钟提成为 0', async () => {
+    await step('派钟不点上钟（waiting）直接收银结账：自动收尾为 done 且实际耗时 0 分钟、按分钟提成为 0', async () => {
       const visit = await enter();
       const disp = await dispatch({ visitId: visit, itemId: spa, technicianId: tech['81'], callType: 'designated', startNow: false, expectedTotal: 39800 });
       expect(disp.status, JSON.stringify(disp.body)).toBe(200);
@@ -147,8 +147,10 @@ describe('技师板块 0→1 第 2 批：漏起钟补录时长 + 带工号 Excel
       const [dbSess] = await ctx.sql<{ status: string; startedAt: Date | null; endedAt: Date | null }[]>`
         SELECT status, started_at, ended_at FROM technician_sessions WHERE id = ${zeroSessionId}`;
       expect(dbSess!.status).toBe('done');
-      expect(dbSess!.startedAt).toBeNull();
       expect(dbSess!.endedAt).not.toBeNull();
+      // 结账自动收尾未上钟钟单时 started_at 与 ended_at 同为结账时刻（实际服务分钟为 0）
+      const elapsedMs = dbSess!.startedAt ? new Date(dbSess!.endedAt!).getTime() - new Date(dbSess!.startedAt).getTime() : 0;
+      expect(elapsedMs).toBe(0);
 
       // 未补录前，按分钟提成为 ¥0.00
       const perf = await api<TechPerformance>(ctx.app, wellnessLeadCookie, 'GET', `/api/technician-admin/performance?from=${date}&to=${date}`);

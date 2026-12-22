@@ -8,3 +8,5 @@ BEGIN
 END $$;
 
 DROP TABLE IF EXISTS technician_session_duration_adjustments;
+
+DELETE FROM schema_migrations WHERE version = '1074_tech_duration_adjust.sql';
