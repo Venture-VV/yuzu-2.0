@@ -1,7 +1,7 @@
 // UI 工作台里改卡片模板（8.1.2，GZ13）用的那一页：菜单里用这种版式的真实一页（空位用示例菜补上，每一块都看得到），
 // 菜单里还没有这种版式的页时整页用示例菜。示例菜只在编辑器里出现，平板上是后台「电子菜单」排的菜。
 
-import { emenuLayoutInfo, type EmenuDishView, type EmenuLayout, type EmenuMenu, type EmenuPageView } from '@shared/emenu';
+import { emenuLayoutInfo, isStdLayout, parseVariantLayout, variantLayoutKey, type EmenuDishView, type EmenuLayout, type EmenuMenu, type EmenuPageView } from '@shared/emenu';
 import { pageKeyOf, pageVariant, type StudioDishState, type StudioDoc } from '@shared/studio';
 import { flatPages, type FlatEmenuPage } from './emenuBlocks';
 
@@ -51,8 +51,10 @@ export function sampleDish(i: number): EmenuDishView {
 export const pagesWithLayout = (menu: EmenuMenu | null, layout: EmenuLayout): FlatEmenuPage[] => flatPages(menu).filter((p) => p.page.layout === layout);
 
 /**
- * 菜单里用这一种的页（2026-12-15 新增版式，docs/EMENU_STUDIO_1215.md 第 5 节）：variant 为空是用基础版式本身的页，
- * 给了是在工作台里换用那一种新增版式的页。moved 把某一页当成已经换到了哪一种（换了以后马上算它在新列表里排第几）
+ * 菜单里用这一种的页：
+ *   · 衍生版式（var_<基础版式>_u…）：统计后台直接选了它的页，同时兼容历史上在工作台右侧用 pages[].variant 切到它的旧页；
+ *   · 内置 11 种（variant 为空）：排除历史上用 pages[].variant 切走的旧页；
+ *   · 自定义网格版式：直接按页的 layout 匹配
  */
 export function pagesOfVariant(
   doc: Pick<StudioDoc, 'pages' | 'layouts'>,
@@ -61,6 +63,24 @@ export function pagesOfVariant(
   variant: string | null,
   moved?: { key: string; variant: string | null },
 ): FlatEmenuPage[] {
+  const parsed = parseVariantLayout(layout);
+  if (parsed) {
+    return flatPages(menu).filter((p) => {
+      if (p.page.layout === layout) return true;
+      if (p.page.layout !== parsed.base) return false;
+      const key = pageKeyOf(p.category.id, p.pageNo);
+      return (moved && moved.key === key ? moved.variant : pageVariant(doc, key, parsed.base)) === parsed.id;
+    });
+  }
+  const varKey = variant && isStdLayout(layout) ? variantLayoutKey(layout, variant) : null;
+  if (varKey) {
+    return flatPages(menu).filter((p) => {
+      if (p.page.layout === varKey) return true;
+      if (p.page.layout !== layout) return false;
+      const key = pageKeyOf(p.category.id, p.pageNo);
+      return (moved && moved.key === key ? moved.variant : pageVariant(doc, key, layout)) === variant;
+    });
+  }
   return pagesWithLayout(menu, layout).filter((p) => {
     const key = pageKeyOf(p.category.id, p.pageNo);
     return (moved && moved.key === key ? moved.variant : pageVariant(doc, key, layout)) === variant;
@@ -89,7 +109,7 @@ export function templatePage(menu: EmenuMenu | null, layout: EmenuLayout, which:
     return sampleDish(i);
   });
   if (!at) return { page: { layout, title: '示例小标题', titleEn: 'SAMPLE', dishes }, categoryName: '示例分类', categoryNameEn: 'Sample', real: false, filled };
-  return { page: { ...at.page, dishes }, categoryName: at.category.name, categoryNameEn: at.category.nameEn, real: true, filled };
+  return { page: { ...at.page, layout, dishes }, categoryName: at.category.name, categoryNameEn: at.category.nameEn, real: true, filled };
 }
 
 /** 画布上看一种状态（售罄、已下架）：这一页的菜都换成这种状态；当前时段不可售由页面的「不在时段」表示（见 TemplateCanvas） */

@@ -2,12 +2,17 @@
 // 改道数（没页用时）、删掉。版面里记的是 grids[编号] = { name }；挪过、改过的样子与 11 种版式一样在 templates[编号]，
 // 单独改过的页在 pages[那一页]（layout 是这个编号），照它复制出来的另一种在 layouts[u…]（base 是这个编号）。纯函数，编辑器与用例共用。
 
-import { emenuLayoutInfo, isGridLayout, newGridLayoutKey, parseGridLayout, type EmenuGridLayout, type EmenuGridSpec } from '../emenu';
+import { emenuLayoutInfo, isGridLayout, newGridLayoutKey, parseGridLayout, parseVariantLayout, type EmenuGridLayout, type EmenuGridSpec } from '../emenu';
 import type { StudioDoc } from './format';
 import { dropLayoutNodes } from './emenu-images';
 
-/** 一种版式给人看的名字：自定义版式用设计师起的，没起（或版面里已经没有它）用「自定义 · 4 道 · 每道 2 张图 · 一排」 */
-export const layoutName = (doc: Pick<StudioDoc, 'grids'> | null | undefined, layout: string): string => (isGridLayout(layout) && doc?.grids?.[layout]?.name) || emenuLayoutInfo(layout).label;
+/** 一种版式给人看的名字：自定义网格与衍生版式用设计师起的，没起（或版面里已经没有它）用默认名 */
+export const layoutName = (doc: Pick<StudioDoc, 'grids' | 'layouts'> | null | undefined, layout: string): string => {
+  if (isGridLayout(layout)) return doc?.grids?.[layout]?.name || emenuLayoutInfo(layout).label;
+  const v = parseVariantLayout(layout);
+  if (v) return doc?.layouts?.[v.id]?.name || emenuLayoutInfo(layout).label;
+  return emenuLayoutInfo(layout).label;
+};
 
 /** 版面里的自定义版式（按加的先后） */
 export function gridLayoutsOf(doc: Pick<StudioDoc, 'grids'>): { key: EmenuGridLayout; name: string; spec: EmenuGridSpec }[] {

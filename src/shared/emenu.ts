@@ -307,12 +307,32 @@ export function emenuNoteWorstCase(avoidOptions: readonly string[], serveOptions
 /** 设计稿的 11 种版式 */
 export const EMENU_LAYOUTS = ['cover', 'list_image', 'single_wide', 'single_left', 'single_right', 'duo_stagger', 'duo_row', 'duo_mixed', 'trio_row', 'trio_mixed', 'list_text'] as const;
 export type EmenuStdLayout = (typeof EMENU_LAYOUTS)[number];
-/** 一页的版式：11 种里的一种，或工作台里新建的自定义版式（2026-12-16，emenu-grid.ts） */
-export type EmenuLayout = EmenuStdLayout | EmenuGridLayout;
+/** 基于内置 11 种复制/上传得到的自定义版式编号：var_<基础版式>_<u编号>（2026-12-22 统一入口，迁移 1079 约束认同一写法） */
+export type EmenuVariantLayout = `var_${EmenuStdLayout}_u${string}`;
+export const EMENU_VARIANT_KEY_PATTERN = '^var_(cover|list_image|single_wide|single_left|single_right|duo_stagger|duo_row|duo_mixed|trio_row|trio_mixed|list_text)_u[a-z0-9]{3,15}$';
+const VARIANT_KEY_RE = /^var_(cover|list_image|single_wide|single_left|single_right|duo_stagger|duo_row|duo_mixed|trio_row|trio_mixed|list_text)_(u[a-z0-9]{3,15})$/;
+
+/** 一页的版式：11 种里的一种、工作台新建的网格自定义版式（2026-12-16），或基于 11 种复制/上传的衍生版式（2026-12-22） */
+export type EmenuLayout = EmenuStdLayout | EmenuGridLayout | EmenuVariantLayout;
+/** 工作台自建的版式编号（新建网格或基于 11 种复制/上传） */
+export type EmenuCustomLayoutKey = EmenuGridLayout | EmenuVariantLayout;
 
 export const isStdLayout = (layout: string): layout is EmenuStdLayout => (EMENU_LAYOUTS as readonly string[]).includes(layout);
-/** 一页能用的版式：11 种或写法对的自定义版式编号 */
-export const isEmenuLayout = (layout: string): layout is EmenuLayout => isStdLayout(layout) || isGridLayout(layout);
+export function parseVariantLayout(layout: string): { base: EmenuStdLayout; id: string } | null {
+  const m = VARIANT_KEY_RE.exec(layout);
+  return m ? { base: m[1] as EmenuStdLayout, id: m[2]! } : null;
+}
+export const isVariantLayout = (layout: string): layout is EmenuVariantLayout => VARIANT_KEY_RE.test(layout);
+export function variantLayoutKey(base: EmenuStdLayout, id: string): EmenuVariantLayout {
+  if (!isStdLayout(base) || !/^u[a-z0-9]{3,15}$/.test(id)) throw new Error('衍生版式的基础版式或编号不对');
+  return `var_${base}_${id}` as EmenuVariantLayout;
+}
+/** 这一页按内置 11 种里的哪一种排法画：内置 11 种是它自己，基于 11 种的衍生版式是它的基础版式，网格自定义给 null */
+export const stdBaseLayout = (layout: string): EmenuStdLayout | null => (isStdLayout(layout) ? layout : (parseVariantLayout(layout)?.base ?? null));
+/** 是不是工作台自建版式（新建网格或基于 11 种复制/上传） */
+export const isCustomEmenuLayout = (layout: string): layout is EmenuCustomLayoutKey => isGridLayout(layout) || isVariantLayout(layout);
+/** 一页能用的版式：11 种、写法对的自定义网格版式，或基于 11 种的衍生版式 */
+export const isEmenuLayout = (layout: string): layout is EmenuLayout => isStdLayout(layout) || isGridLayout(layout) || isVariantLayout(layout);
 
 export interface EmenuLayoutInfo {
   label: string;
@@ -348,6 +368,11 @@ const UNKNOWN_LAYOUT: EmenuLayoutInfo = { label: '认不出的版式', design: '
  */
 export function emenuLayoutInfo(layout: string): EmenuLayoutInfo {
   if (isStdLayout(layout)) return EMENU_LAYOUT_INFO[layout];
+  const v = parseVariantLayout(layout);
+  if (v) {
+    const base = EMENU_LAYOUT_INFO[v.base];
+    return { ...base, label: `自定义 · ${base.label}`, design: `自定义版式（基于${base.label}）` };
+  }
   const g = parseGridLayout(layout);
   if (!g) return UNKNOWN_LAYOUT;
   return {
@@ -740,9 +765,9 @@ export interface EmenuAdmin {
   grids?: EmenuGridChoice[];
 }
 
-/** 排页下拉里的一种自定义版式：编号、设计师起的名字、发布了没有（没发布的平板上照编号算的默认样子画） */
+/** 排页下拉里的一种自定义版式（新建网格或基于 11 种复制/上传）：编号、设计师起的名字、发布了没有（没发布的平板上照编号算的默认样子画） */
 export interface EmenuGridChoice {
-  key: EmenuGridLayout;
+  key: EmenuCustomLayoutKey;
   name: string;
   published: boolean;
 }

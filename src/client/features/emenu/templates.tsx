@@ -3,7 +3,7 @@
 // 平板、编辑器、后台的版面预览都从这里取，没给改动时与以前一模一样。
 
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
-import type { EmenuBlock, EmenuLayout } from '@shared/emenu';
+import { parseVariantLayout, type EmenuBlock, type EmenuLayout } from '@shared/emenu';
 import {
   colorValue,
   dishStateStyle,
@@ -36,6 +36,8 @@ interface Cards {
 const CardsCtx = createContext<Cards>({ templates: null, dishStates: null, pages: null, layouts: null });
 /** 正在画的是哪一页（分类编号-第几页）：单独改过的页叠上那一页的改动 */
 const PageKeyCtx = createContext<string | null>(null);
+/** 正在画的是哪一种版式（用于基于 11 种的衍生版式 var_<基础版式>_u…，让 11 种组件内部 useSlots 拿到衍生层） */
+const PageLayoutCtx = createContext<EmenuLayout | null>(null);
 
 /** 版面里的卡片模板改动、单独改过的页与菜的几种样子（平板用的那一份版面、编辑器里的草稿）；不给就照设计稿 */
 export function EmenuTemplatesProvider({
@@ -60,25 +62,33 @@ export function EmenuPageKey({ value, children }: { value: string | null | undef
   return <PageKeyCtx.Provider value={value ?? null}>{children}</PageKeyCtx.Provider>;
 }
 
+/** 这一页实际使用的版式编号（由 PageCanvas 提供；支持基于 11 种的衍生版式 var_<基础版式>_u…） */
+export function EmenuPageLayout({ value, children }: { value: EmenuLayout | null | undefined; children: ReactNode }) {
+  return <PageLayoutCtx.Provider value={value ?? null}>{children}</PageLayoutCtx.Provider>;
+}
+
 /**
  * 一种版式里的各块：slot('a.photo')。叠上版式的改动，这一页单独改过的再叠上（8.4.x）；
- * 这一页用新增的版式时（2026-12-15）版式那一层换成那一种的（不叠 templates）；
+ * 这一页用基于 11 种的衍生版式（新编号 var_<基础版式>_u… 或旧版 pages[].variant）时，版式那一层换成那一种的（不叠 templates）；
  * 版式里有块调过层级时每一块带上 zIndex（都没调过时不带，按画的先后叠，与以前一样）
  */
 export function useSlots(layout: EmenuLayout): (key: string) => ResolvedSlot & { zIndex?: number } {
   const { templates: all, pages, layouts } = useContext(CardsCtx);
   const pageKey = useContext(PageKeyCtx);
+  const activeLayout = useContext(PageLayoutCtx);
+  const effectiveLayout: EmenuLayout = activeLayout && (activeLayout === layout || parseVariantLayout(activeLayout)?.base === layout) ? activeLayout : layout;
   const resolved = useMemo(() => {
-    const own = pageSlots(pages, pageKey, layout);
-    const v = pageVariant({ pages: pages ?? undefined, layouts: layouts ?? undefined }, pageKey, layout);
-    const layer = v ? layouts?.[v]?.slots : all?.[layout];
-    const list = (emenuTemplate(layout)?.slots ?? []).map((def) => resolveSlot(def, mergeOverride(layer?.[def.key], own?.[def.key])));
+    const parsed = parseVariantLayout(effectiveLayout);
+    const own = pageSlots(pages, pageKey, effectiveLayout);
+    const v = parsed ? (layouts?.[parsed.id]?.base === parsed.base ? parsed.id : null) : pageVariant({ pages: pages ?? undefined, layouts: layouts ?? undefined }, pageKey, effectiveLayout);
+    const layer = v ? layouts?.[v]?.slots : all?.[effectiveLayout];
+    const list = (emenuTemplate(effectiveLayout)?.slots ?? []).map((def) => resolveSlot(def, mergeOverride(layer?.[def.key], own?.[def.key])));
     const z = slotZIndex(list);
     return new Map(list.map((s) => [s.def.key, z ? { ...s, zIndex: z.get(s.def.key) } : s]));
-  }, [all, pages, layouts, pageKey, layout]);
+  }, [all, pages, layouts, pageKey, effectiveLayout]);
   return (key) => {
     const s = resolved.get(key);
-    if (!s) throw new Error(`版式 ${layout} 没有 ${key}`);
+    if (!s) throw new Error(`版式 ${effectiveLayout} 没有 ${key}`);
     return s;
   };
 }

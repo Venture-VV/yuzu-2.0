@@ -20,7 +20,11 @@ const CENTER: EmenuCrop = { x: 50, y: 50, zoom: 1 };
 export function startCrop(page: EmenuPageAdmin, pageNo: number, category: EmenuCategoryAdmin, data: EmenuAdmin, slot: string): EmenuCrop {
   const own = page.crops?.[slot];
   if (own) return own;
-  const o = effectiveOverride({ templates: data.templates ?? undefined, pages: data.pages ?? undefined }, { layout: page.layout, page: pageKeyOf(category.id, pageNo) }, slot);
+  const o = effectiveOverride(
+    { templates: data.templates ?? undefined, pages: data.pages ?? undefined, layouts: data.layouts ?? undefined },
+    { layout: page.layout, page: pageKeyOf(category.id, pageNo) },
+    slot,
+  );
   return { x: o?.focus?.x ?? 50, y: o?.focus?.y ?? 50, zoom: o?.zoom ?? 1 };
 }
 
@@ -58,7 +62,14 @@ export function PageCropPanel({
   // 框的比例：这个图片位置在平板上的大小（工作台改过的照改过的）
   const spot = def
     ? slotSpot(
-        resolveSlot(def, effectiveOverride({ templates: data.templates ?? undefined, pages: data.pages ?? undefined }, { layout: page.layout, page: pageKeyOf(category.id, pageNo) }, slot)),
+        resolveSlot(
+          def,
+          effectiveOverride(
+            { templates: data.templates ?? undefined, pages: data.pages ?? undefined, layouts: data.layouts ?? undefined },
+            { layout: page.layout, page: pageKeyOf(category.id, pageNo) },
+            slot,
+          ),
+        ),
         'design',
       )
     : { w: 4, h: 3 };
