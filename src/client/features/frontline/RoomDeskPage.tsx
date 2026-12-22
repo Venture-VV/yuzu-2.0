@@ -562,7 +562,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   };
 
   // 没有房间的钟（QM13）：房间卡片上方列出来，选房间、上钟、下钟；输 wf 也行
-  const loose = useLooseClocks({ kit, rooms, items: catalog.data?.items ?? [], clock: clock.data, now, say, no, fail, refresh: () => refresh() });
+  const loose = useLooseClocks({ kit, rooms, items: catalog.data?.items ?? [], clock: clock.data, now, say, no, fail, refresh: () => refresh(), can });
 
   const feeGrant = useFeeRevokeGrant();
   const ops = useRoomOps({
@@ -1435,6 +1435,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
 
       {/* 撤点单超过小额退菜上限：柚子的当场授权（这一页唯一自己弹的对话框） */}
       {orderVoid.dialog}
+      {loose.dialog}
       {feeGrant.dialog}
       {/* 房态优化需求 4、5：消费明细（输 xf） */}
       {d12.dialog}

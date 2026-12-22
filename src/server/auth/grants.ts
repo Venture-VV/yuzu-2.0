@@ -46,6 +46,7 @@ import {
   type BillUnlockScope,
   type TicketDowngradeScope,
   type PayConflictScope,
+  type RoomOverCapacityScope,
   type PayTxReuseScope,
   type PrepayRefundScope,
   type MemberAttachScope,
@@ -204,6 +205,14 @@ const PayConflictScopeInput = z
   })
   .refine((d) => d.visitIds.length > 0 !== d.tableSessionIds.length > 0, '请说明结哪几张手牌或哪几桌');
 
+/** 钟房选房间超员放行（防并发 BK8） */
+const RoomOverCapacityScopeInput = z.object({
+  spaceId: z.number().int().positive('请说明哪间房'),
+  visitId: z.number().int().positive('请说明哪位客人'),
+  guestIds: z.array(z.number().int().positive()).min(1, '请说明房里现在有哪几位').max(100),
+  reason: z.string('请填写原因').trim().min(2, '请填写原因（至少 2 个字）').max(60, '原因最多 60 个字'),
+});
+
 /** 超过 15 分钟撤销计费（房间第 3 批 3d-2，FJ13）：哪间房、哪张计费单、原因（与撤销计费同一个长度上限） */
 const RoomFeeRevokeScopeInput = z.object({
   spaceId: z.number().int().positive('请说明哪间房'),
@@ -234,6 +243,7 @@ const PURPOSE_RULES: Record<GrantPurpose, { approver: Permission; approverText: 
   member_attach: { approver: GRANT_APPROVER_PERMISSION.member_attach, approverText: '按手机号挂会员，请值班经理、店总或店主授权' },
   member_detach: { approver: GRANT_APPROVER_PERMISSION.member_detach, approverText: '撤下会员，请值班经理、店总或店主授权' },
   pay_conflict: { approver: GRANT_APPROVER_PERMISSION.pay_conflict, approverText: '还有没处理的扫码 / POS 钱时结账，请值班经理、店总或店主授权' },
+  room_over_capacity: { approver: GRANT_APPROVER_PERMISSION.room_over_capacity, approverText: '房间超过核定人数还要安排，请值班经理、店总或店主授权' },
   room_fee_revoke: { approver: GRANT_APPROVER_PERMISSION.room_fee_revoke, approverText: `开始计费超过 ${FEE_REVOKE_MINUTES} 分钟撤销计费，请值班经理、店总或店主授权` },
 };
 
@@ -312,6 +322,7 @@ export function registerGrantRoutes(app: FastifyInstance, deps: Deps) {
       | TicketDowngradeScope
       | PayTxReuseScope
       | PayConflictScope
+      | RoomOverCapacityScope
       | PrepayRefundScope
       | MemberAttachScope
       | MemberDetachScope
@@ -440,6 +451,12 @@ export function registerGrantRoutes(app: FastifyInstance, deps: Deps) {
       if (!can(req.actor, 'frontdesk.checkout')) throw forbidden();
       const v = parse(PayConflictScopeInput, rawScope);
       scope = { visitIds: sortedVisitIds(v.visitIds), tableSessionIds: sortedVisitIds(v.tableSessionIds), txIds: sortedVisitIds(v.txIds), reason: v.reason };
+    } else if (input.purpose === 'room_over_capacity') {
+      // 申请与「换房间」同样的权限；值班经理以上自己写原因直接放行，不用授权。核销时按那一刻房里的人核对（clockroom-rooms.ts）
+      if (!can(req.actor, 'technician.dispatch')) throw forbidden();
+      if (can(req.actor, GRANT_APPROVER_PERMISSION.room_over_capacity)) throw conflict('GRANT_NOT_NEEDED', '你的岗位写了原因就可以直接安排，不需要授权');
+      const v = parse(RoomOverCapacityScopeInput, rawScope);
+      scope = { spaceId: v.spaceId, visitId: v.visitId, guestIds: sortedVisitIds(v.guestIds), reason: v.reason };
     } else if (input.purpose === 'ticket_line_discount') {
       // 门票打折 / 赠送 / 改价（8.3.32 I16）：店主 2026-12-04 CQ7 下限不按岗位设，8.3.45 起有结账权限的写原因就打，不再签发这项授权
       if (!can(req.actor, 'frontdesk.checkout')) throw forbidden();
@@ -795,6 +812,20 @@ export async function consumePayConflictGrant(
   const same = (a: readonly number[], b: readonly number[]) => sortedVisitIds(a).join() === sortedVisitIds(b).join();
   if (!same(s.visitIds, opts.visitIds) || !same(s.tableSessionIds, opts.tableSessionIds) || opts.txIds.some((id) => !s.txIds.includes(id))) {
     throw unprocessable('GRANT_SCOPE', '授权以后又有新的收款，或要结的手牌、桌台变了：请按现在的重新授权');
+  }
+  await tx`UPDATE auth_grants SET used_at = now(), used_ref = ${opts.usedRef} WHERE id = ${opts.grantId}`;
+  return { approverId: g.approvedBy, approverName: g.approverName, reason: s.reason };
+}
+
+/** 在换房间的事务里核销一次「房间超员放行」授权（防并发 BK8；房态行锁之后加锁）：房间、客人要一样，房里现在的每一位都要在授权里 */
+export async function consumeRoomOverCapacityGrant(
+  tx: Tx,
+  opts: { grantId: string; actor: Actor; spaceId: number; visitId: number; guestIds: readonly number[]; usedRef: string },
+): Promise<{ approverId: number; approverName: string; reason: string }> {
+  const g = await lockGrant(tx, opts.grantId, 'room_over_capacity', opts.actor);
+  const s = g.scope as RoomOverCapacityScope;
+  if (s.spaceId !== opts.spaceId || s.visitId !== opts.visitId || opts.guestIds.some((id) => !s.guestIds.includes(id))) {
+    throw unprocessable('GRANT_SCOPE', '授权以后这间房又进了人，或换了房间、客人：请按现在的重新授权');
   }
   await tx`UPDATE auth_grants SET used_at = now(), used_ref = ${opts.usedRef} WHERE id = ${opts.grantId}`;
   return { approverId: g.approvedBy, approverName: g.approverName, reason: s.reason };

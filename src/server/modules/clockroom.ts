@@ -38,7 +38,7 @@ import { awayInfo } from './clockroom-away';
 import { boardExtras } from './clockroom-board-extra';
 import { loadEarlyFinishAlerts } from './clockroom-events';
 import { releaseQueued } from './room-center-queue';
-import { assertLinesFitSpace, assertSessionFitsSpace } from './room-waits';
+import { assertLinesFitSpace } from './room-waits';
 import { markPrepLateOnStart, prepDeadline } from './clockroom-prep';
 import { endPauseLocked, pausedSql } from './clockroom-pause';
 import type { SessionLine, SessionPostOptions } from './clockroom-types';
@@ -846,44 +846,19 @@ export async function voidSession(deps: Deps, id: number, raw: unknown, ctx: OpC
 
 // ───────────────────────── 换房间（v0.7.16） ─────────────────────────
 
-export const SessionSpaceInput = z.object({
-  /** 换到的房间；null 为清掉房间 */
-  spaceId: z.number().int().positive().nullable(),
-  /**
-   * 页面上看到的房间版本号（每换一次加 1）：对不上就拒绝，不悄悄覆盖。只比房间会漏掉「A 换成 C 又换回 A」，
-   * 超时后迟到的「A → B」旧请求就会盖掉后来的修改；版本号只增不减，中间有过任何修改都对不上
-   */
-  expectedVersion: z.number().int().min(0),
-});
-
-/** 派钟后改服务的房间、补选房间（前台挂账建的钟单没有房间）、清掉房间：只锁钟单一行，再给新房间加共享锁 */
-export async function setSessionSpace(deps: Deps, id: number, raw: unknown, ctx: OpContext) {
-  const input = parse(SessionSpaceInput, raw);
-  await deps.sql.begin(async (tx) => {
-    await setTxTimeouts(tx);
-    // 8.1.37：在房态中心登记了房间的客人，钟单的房间跟着登记走——钟房这里只改钟单会让客人同时出现在两间房（登记那间、钟单那间），
-    // 要换到房态中心「换房」（客人、钟单一起挪，锁两间房的房态）
-    const [reg] = await tx<{ spaceId: number; code: string; displayName: string }[]>`
-      SELECT r.space_id, coalesce(sp.bed_no, sp.code) AS code, sp.display_name FROM technician_sessions s
-      JOIN room_registrations r ON r.visit_id = s.visit_id AND r.status = 'open'
-        AND (s.id >= r.session_id OR (s.space_id = r.space_id AND s.status IN ('waiting', 'serving')))
-      JOIN spaces sp ON sp.id = r.space_id
-      WHERE s.id = ${id}`;
-    if (reg && Number(reg.spaceId) !== input.spaceId) {
-      throw conflict('SESSION_REGISTERED', `这位客人在房态中心登记在 ${spaceLabel(reg.code, reg.displayName)}，换房请到房态中心点「换房」（客人和钟一起换）`);
-    }
-    // 店主 2026-12-15 需求 4：补选、改到的房间要能做这张钟单的项目（房态中心「换房」在那边核对）
-    if (input.spaceId !== null) await assertSessionFitsSpace(tx, id, input.spaceId);
-    await setSessionSpaceTx(tx, deps, id, input, ctx);
-  });
-  return clockroomBoard(deps.sql, deps);
-}
-
 /**
- * 换房间（调用方的事务里；钟房经 setSessionSpace，房态中心的「换房」经 room-center-ops.ts——它先锁好两间房的房态行）。
+ * 换房间（调用方的事务里；钟房经 clockroom-rooms.ts 的 setSessionSpace，房态中心的「换房」经 room-center-ops.ts——它先锁好两间房的房态行）。
  * 锁：钟单一行 → 新房间（共享锁）→ 当前位置
  */
-export async function setSessionSpaceTx(tx: Tx, deps: Deps, id: number, input: { spaceId: number | null; expectedVersion: number }, ctx: OpContext) {
+export async function setSessionSpaceTx(
+  tx: Tx,
+  deps: Deps,
+  id: number,
+  input: { spaceId: number | null; expectedVersion: number },
+  ctx: OpContext,
+  /** 一起记进审计的（超员放行：谁放的、原因） */
+  note: Record<string, unknown> = {},
+) {
   const { spaceId, expectedVersion } = input;
   const at = ctx.at ?? new Date();
   const [s] = await tx<{ id: number; sessionNo: string; technicianId: number; status: string; spaceId: number | null; spaceVersion: number; visitStatus: string }[]>`
@@ -904,7 +879,7 @@ export async function setSessionSpaceTx(tx: Tx, deps: Deps, id: number, input: {
     action: 'clock_session_room',
     targetType: 'technician_session',
     targetId: s.id,
-    detail: { sessionNo: s.sessionNo, from: from ? spaceLabel(from.code, from.displayName) : null, to: to ? spaceLabel(to.code, to.displayName) : null },
+    detail: { sessionNo: s.sessionNo, from: from ? spaceLabel(from.code, from.displayName) : null, to: to ? spaceLabel(to.code, to.displayName) : null, ...note },
     ip: ctx.ip,
     businessDate: await businessDate(tx, deps, at),
   });
@@ -972,7 +947,14 @@ export async function checkTechnicianForLine(tx: Tx, line: { itemId: number; tie
  * 带操作编号（与派钟、转钟一样记成「挂账」类的编号，查回这位客人）：超时后同一编号重提返回原结果，作废了编号的原请求不会生效；
  * 换了编号再派给同一位技师照常返回，派给别人的拒绝。
  */
-export async function assignLine(deps: Deps, lineId: number, raw: unknown, ctx: OpContext) {
+export async function assignLine(
+  deps: Deps,
+  lineId: number,
+  raw: unknown,
+  ctx: OpContext,
+  /** 事务的第一步，锁来访之前：选了房间的先锁房态行、核对人数（clockroom-rooms.ts） */
+  before?: (tx: Tx, visitId: number) => Promise<void>,
+) {
   const input = parse(AssignInput, raw);
   const { clientKey: key, ...payload } = input;
   const requestHash = hashRequest({ lineId, ...payload });
@@ -981,6 +963,7 @@ export async function assignLine(deps: Deps, lineId: number, raw: unknown, ctx: 
   if (!peek) throw notFound('这条明细不存在或不在手牌账单上');
   await runIdempotent(deps, { key, opType: 'bill_post', requestHash }, async (tx) => {
     const at = ctx.at ?? new Date();
+    await before?.(tx, Number(peek.visitId));
     const visit = (await lockVisits(tx, [peek.visitId])).get(peek.visitId)!;
     assertOpen(visit);
     const [bill] = await tx<{ status: string }[]>`SELECT status FROM bills WHERE id = ${visit.billId} FOR UPDATE`;

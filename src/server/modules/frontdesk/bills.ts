@@ -147,6 +147,8 @@ export interface PostOptions {
    * 免得只有点单权限的人让菜跳过沽清与厨房、直接记已上菜（Codex 安全审查 d26bceb 的 P2），或让技师项目不派钟、直接记已下钟
    */
   supplement?: boolean;
+  /** 事务的第一步，锁来访之前（只有 postCharges 认）：钟房派钟选了房间的先锁房态行、核对人数（clockroom-rooms.ts） */
+  before?: (tx: Tx) => Promise<void>;
 }
 
 export type PostInputParsed = z.output<typeof PostInput>;
@@ -207,7 +209,10 @@ export async function postCharges(deps: Deps, visitId: number, raw: PostInputDat
   });
   // 补录纸质单：明细按纸质单上的实际时间登记（营业日按实际时间归属）；带出单员的是补单（8.2.3），只有挂账能补单
   const backfill = resolveBackfill(input.backfill, ctx.actor, undefined, 'charges');
-  await runIdempotent(deps, { key, opType: 'bill_post', requestHash }, async (tx) => (await postChargesTx(tx, deps, visitId, input, { key, requestHash, backfill }, ctx, options)).visitId);
+  await runIdempotent(deps, { key, opType: 'bill_post', requestHash }, async (tx) => {
+    await options.before?.(tx);
+    return (await postChargesTx(tx, deps, visitId, input, { key, requestHash, backfill }, ctx, options)).visitId;
+  });
   return getVisit(deps.sql, visitId, deps.config.timezone);
 }
 
