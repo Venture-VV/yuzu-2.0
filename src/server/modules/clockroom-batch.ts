@@ -4,7 +4,7 @@
 // 技师预约、房间、预约到店，规则一条不少；前一条派出去的技师在后一条里已经在钟上（同一个事务里看得到）。
 // 顺序固定：按来访编号从小到大（同一位客人的几条按提交的先后），轮钟「该派给谁」按这个顺序算。
 //
-// 锁：先把这几位客人的来访、账单都锁上（id 升序，与前台的「来访 → 账单」同一个顺序），再逐条挂账；
+// 锁：选了房间的先锁这几间的房态行（id 升序，clockroom-rooms.ts），再把这几位客人的来访、账单都锁上（id 升序，与前台的「来访 → 账单」同一个顺序），再逐条挂账；
 // 每条里的技师队列、钟单、技师状态照旧在账单之后，不会出现「拿着技师队列再去锁另一位客人的来访」的反向加锁。
 //
 // 操作编号：整批一个编号，记成挂账（bill_post，查回、确认作废都与单张派钟相同，查回给第一位客人的来访）；
@@ -17,6 +17,7 @@ import { AppError, unprocessable } from '../lib/errors';
 import { parse } from '../lib/validate';
 import { hashRequest, lockVisits, runIdempotent, saveKey } from './frontdesk/common';
 import { clockroomBoard, DispatchInput } from './clockroom';
+import { assertDispatchRooms } from './clockroom-rooms';
 
 export const MAX_BATCH_DISPATCH = 10;
 
@@ -45,6 +46,8 @@ export async function dispatchBatch(deps: Deps, raw: unknown, ctx: OpContext) {
   const { postChargesTx, PostInput } = await import('./frontdesk/bills');
   const base = (ctx.at ?? new Date()).getTime();
   await runIdempotent(deps, { key: input.clientKey, opType: 'bill_post', requestHash }, async (tx) => {
+    // 选了房间的先锁房态行、核对核定人数（这一批进同一间的一起数）
+    await assertDispatchRooms(tx, deps, input.entries, new Date(base));
     const visitIds = [...new Set(ordered.map((x) => x.e.visitId))].sort((a, b) => a - b);
     const visits = await lockVisits(tx, visitIds);
     const billIds = [...visits.values()].map((v) => Number(v.billId)).sort((a, b) => a - b);

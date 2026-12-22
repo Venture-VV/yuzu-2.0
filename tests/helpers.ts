@@ -824,6 +824,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '1070_pay_conflict_grant.sql',
   '1071_pay_conflict_grant_validate.sql',
   '1076_bill_line_login.sql',
+  '1077_room_over_capacity_grant.sql',
+  '1078_room_over_capacity_grant_validate.sql',
   '1079_emenu_variant_layout.sql',
   '1080_emenu_variant_layout_validate.sql',
 ];
