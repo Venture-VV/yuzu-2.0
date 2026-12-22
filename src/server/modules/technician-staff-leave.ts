@@ -20,7 +20,6 @@ import { conflict, notFound } from '../lib/errors';
 import { currentStoreId, DEFAULT_STORE_ID, inRowStore } from '../lib/store-context';
 import { setTxTimeouts } from '../lib/tx';
 import { idParam, parse } from '../lib/validate';
-import { businessDate } from './frontdesk';
 import { NOT_EMPLOYEE_ROLES } from './oa';
 import { loadSettings } from './settings';
 import { lockQueue, syncLeaveToday } from './clockroom';
@@ -122,7 +121,7 @@ export function registerTechnicianStaffRoutes(app: FastifyInstance, deps: Deps) 
         }
         await tx`UPDATE technicians SET staff_id = ${staffId}, updated_at = now() WHERE id = ${id}`;
         if (mirrorDeps && staffId !== null && t.active) {
-          const today = await businessDate(tx, deps, new Date());
+          const today = businessDateOf(new Date(), deps.config.timezone, (await loadSettings(tx)).businessDayStartHour);
           await mirrorDeps[1].mirrorExistingTechSchedulesToOa(tx, id, staffId, today, req.actor.id);
         }
         await writeAudit(tx, {
