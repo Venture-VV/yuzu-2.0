@@ -1,6 +1,7 @@
 // 待确认收口（scripts/pending-digest.mjs，进化线 E12，docs/EVOLUTION.md 第 18 节）：
 // 从 PENDING_DECISIONS 的表格与列表拆出待确认的项、Issue 里点名的编号、按影响开业排档、和飞书「待确认」表比对（不重复登记、已定同步）。
 // 用的是自己造的文档与 Issue，不连飞书、不连 GitHub、不要数据库。
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { test } from './steps';
 // @ts-expect-error 脚本是 .mjs，没有类型声明
@@ -150,6 +151,22 @@ describe('按影响开业排', () => {
       const r = d.digest({ docText: DOC, issues: [], triage: { blockers: { RD04: 'x', '需求文档 五#Q33': 'y' } } });
       expect(r.missingBlockers).toEqual(['RD04']);
     });
+  });
+});
+
+describe('仓库里的名单', () => {
+  const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
+
+  it('阻断名单没有失效的编号；后台能配的不在阻断里，说明里写着以系统配置为准', () => {
+    const triage = JSON.parse(read(d.TRIAGE_PATH));
+    const { ranked, missingBlockers } = d.digest({ docText: read(d.PD_PATH), issues: [], triage });
+    expect(missingBlockers).toEqual([]);
+    for (const id of Object.keys(triage.notBlockers)) {
+      expect(triage.blockers[id], `${id} 两边都列了`).toBeUndefined();
+      const row = ranked.find((x: { id: string }) => x.id === id);
+      expect(row?.impact, id).toBe('影响');
+      expect(row.why, id).toContain('以系统配置为准');
+    }
   });
 });
 
