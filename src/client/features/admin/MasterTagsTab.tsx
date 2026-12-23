@@ -11,6 +11,7 @@ import { CARD_UID_PATTERN, normalizeCardUid } from '@shared/frontdesk-risk';
 import { LOCKER_LOCK_KIND_LABELS, LOCKER_LOCK_KINDS, type LockerCardReadView, type LockerControllerInfo, type LockerLockKind } from '@shared/lockers';
 import {
   isMasterOpenEvent,
+  maskMasterCardUid,
   MASTER_TAG_CODE_PATTERN,
   MASTER_TAG_LOG_EVENT_LABELS,
   MASTER_TAG_LOG_RESULT_LABELS,
@@ -25,12 +26,14 @@ import {
   type MasterTagSwipeResult,
 } from '@shared/master-tags';
 import { api, errorMessage } from '../../lib/api';
-import { useCan } from '../../lib/session';
-import { cn, downloadUrl, formatFullDateTime, relativeTime, uuid } from '../../lib/utils';
+import { useCan, useSession } from '../../lib/session';
+import { cn, downloadUrl, formatFullDateTime, relativeTime } from '../../lib/utils';
 import { DataTable, type DataColumn } from '../../components/DataTable';
 import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, ConfirmCheck, Field, Input, Notice, SectionTitle, Segmented, Select, Skeleton } from '../../components/ui';
+import { MasterSwipePendingBanner } from '../frontdesk/MasterSwipePendingBanner';
+import { startMasterSwipe, useMasterSwipePending, type MasterSwipePending } from '../frontdesk/masterSwipePending';
 import { ReaderStatusLine, useCardReader, type CardMessage } from '../frontdesk/TagCardInput';
 
 const MASTER_TAGS_KEY = ['frontdesk', 'master-tags'] as const;
@@ -56,9 +59,14 @@ function eventTone(eventType: MasterTagLogItem['eventType']): 'ember' | 'lake' |
 export function MasterTagsPanel({ mode = 'admin' }: { mode?: 'admin' | 'frontdesk' }) {
   const qc = useQueryClient();
   const toast = useToast();
+  const session = useSession();
   const can = useCan();
   const canManage = can('frontdesk.tags');
   const canSwipeOpen = can('frontdesk.tags') || can('frontdesk.operate');
+  const storeId = session.store.id;
+  const staffId = session.staff.id;
+  const staffName = session.staff.displayName;
+  const pendingOps = useMasterSwipePending(storeId);
 
   const listQ = useQuery({
     queryKey: MASTER_TAGS_KEY,
@@ -239,6 +247,7 @@ export function MasterTagsPanel({ mode = 'admin' }: { mode?: 'admin' | 'frontdes
         body: r.message,
       });
     } catch (e) {
+      refreshAll();
       toast({ tone: 'error', title: '发卡器写卡失败', body: errorMessage(e) });
     } finally {
       setSyncingId(null);
@@ -401,6 +410,9 @@ export function MasterTagsPanel({ mode = 'admin' }: { mode?: 'admin' | 'frontdes
 
   return (
     <div className="space-y-5" data-testid="master-tags-panel">
+      {/* 结果待确认提醒：关闭弹窗或刷新页面后仍持久保留原操作编号 */}
+      <MasterSwipePendingBanner list={pendingOps} staffId={staffId} canManage={canManage} onSettled={refreshAll} onMessage={(m) => toast(m)} />
+
       {/* 概览条 */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Card className="p-4">
@@ -667,6 +679,13 @@ export function MasterTagsPanel({ mode = 'admin' }: { mode?: 'admin' | 'frontdes
           initialTag={openModal.tag}
           activeTags={tags.filter((t) => t.active)}
           canPickByTag={canManage}
+          ctl={ctl}
+          storeId={storeId}
+          staffId={staffId}
+          staffName={staffName}
+          pendingOps={pendingOps}
+          onSettled={refreshAll}
+          onPendingMessage={(m) => toast(m)}
           onClose={() => setOpenModal(null)}
           onDone={(res) => {
             setOpenModal(null);
@@ -1080,17 +1099,31 @@ function MasterSwipeOpenDialog({
   initialTag,
   activeTags,
   canPickByTag,
+  ctl,
+  storeId,
+  staffId,
+  staffName,
+  pendingOps,
+  onSettled,
+  onPendingMessage,
   onClose,
   onDone,
 }: {
   initialTag: MasterHandTag | null;
   activeTags: MasterHandTag[];
   canPickByTag: boolean;
+  ctl: LockerControllerInfo | null;
+  storeId: number;
+  staffId: number;
+  staffName: string;
+  pendingOps: MasterSwipePending[];
+  onSettled: () => void;
+  onPendingMessage: (m: { tone: 'success' | 'info' | 'error'; title: string; body?: string }) => void;
   onClose: () => void;
   onDone: (res: MasterTagSwipeResult) => void;
 }) {
   const [selectedId, setSelectedId] = useState(initialTag ? String(initialTag.id) : activeTags[0] ? String(activeTags[0].id) : '');
-  const [cardUid, setCardUid] = useState(initialTag?.cardUid ?? '');
+  const [cardUid, setCardUid] = useState(canPickByTag ? (initialTag?.cardUid ?? '') : '');
   const [lockerCode, setLockerCode] = useState('');
   const [lockerKind, setLockerKind] = useState<LockerLockKind>('clothes');
   const [reason, setReason] = useState<string>(MASTER_TAG_OPEN_REASONS[0]);
@@ -1102,12 +1135,12 @@ function MasterSwipeOpenDialog({
     onCard: (card) => {
       const uid = normalizeCardUid(card);
       setCardUid(uid);
-      const matched = activeTags.find((t) => t.cardUid === uid);
+      const matched = canPickByTag ? activeTags.find((t) => t.cardUid === uid) : undefined;
       if (matched) {
         setSelectedId(String(matched.id));
         setNote({ tone: 'ok', text: `已识别万能卡 ${masterTagLabel(matched)}（芯片号 ${uid}）` });
       } else {
-        setNote({ tone: 'warn', text: `已读到芯片号 ${uid}（提交时由服务端核对万能卡权限）` });
+        setNote({ tone: 'warn', text: `已读到芯片号 ${maskMasterCardUid(uid) ?? uid}（提交时由服务端核对万能卡权限）` });
       }
     },
     onReadError: (text) => setNote({ tone: 'error', text }),
@@ -1116,20 +1149,39 @@ function MasterSwipeOpenDialog({
   const normUid = cardUid.trim() ? normalizeCardUid(cardUid) : null;
   const uidValid = normUid !== null && CARD_UID_PATTERN.test(normUid);
   const normLocker = lockerCode.trim().toUpperCase();
-  const canSubmit = normLocker.length > 0 && (uidValid || (canPickByTag && !!selectedId));
+  const willHwActuate = (lockerKind === 'clothes' && !!ctl?.canOpen) || (lockerKind === 'phone' && !!ctl?.canSelect);
+  const hwBlockedForClerk = !canPickByTag && willHwActuate;
+  const hasPending = pendingOps.length > 0;
+  const canSubmit = !hasPending && !hwBlockedForClerk && normLocker.length > 0 && (uidValid || (canPickByTag && !!selectedId));
 
   const submit = async () => {
     if (!canSubmit) return;
     setBusy(true);
     setError(null);
     try {
-      const payload = uidValid
-        ? { cardUid: normUid, lockerCode: normLocker, lockerKind, source: 'reader' as const, reason: reason.trim(), eventKey: uuid() }
-        : { masterTagId: Number(selectedId), lockerCode: normLocker, lockerKind, source: 'web' as const, reason: reason.trim(), eventKey: uuid() };
-      const res = await api.post<MasterTagSwipeResult>('/api/frontdesk/master-tags/swipe-open', payload);
-      onDone(res);
-    } catch (e) {
-      setError(errorMessage(e));
+      const matched =
+        (canPickByTag && normUid ? activeTags.find((t) => t.cardUid === normUid) : undefined) ??
+        (canPickByTag && selectedId ? activeTags.find((t) => String(t.id) === selectedId) : undefined) ??
+        (canPickByTag ? initialTag : null);
+      const masterTagId = matched?.id ?? (canPickByTag && selectedId ? Number(selectedId) : null);
+      const masterLabel = matched ? masterTagLabel(matched) : normUid ? `芯片 ${maskMasterCardUid(normUid) ?? '****'}` : '万能卡';
+      const outcome = await startMasterSwipe({
+        storeId,
+        staffId,
+        staffName,
+        masterTagId,
+        masterLabel,
+        cardUid: uidValid ? normUid : null,
+        lockerCode: normLocker,
+        lockerKind,
+        source: uidValid ? 'reader' : 'web',
+        reason: reason.trim(),
+      });
+      if (outcome.outcome === 'settled') {
+        onDone(outcome.result);
+      } else {
+        setError(outcome.message);
+      }
     } finally {
       setBusy(false);
     }
@@ -1153,6 +1205,12 @@ function MasterSwipeOpenDialog({
       }
     >
       <div className="space-y-4" data-testid="master-swipe-open-dialog">
+        {hasPending && <MasterSwipePendingBanner list={pendingOps} staffId={staffId} canManage={canPickByTag} compact onSettled={onSettled} onMessage={onPendingMessage} />}
+        {hwBlockedForClerk && (
+          <Notice tone="warning" title="需要「维护手牌池」权限">
+            当前门店已接联网柜锁控制器，经网页触发硬件开柜需要店长或值班经理账号（「维护手牌池」权限）；现场可直接在柜锁终端刷实体万能卡。
+          </Notice>
+        )}
         <ReaderStatusLine message={note} />
         <Field label="万能卡芯片号（刷卡自动填入）" hint={canPickByTag ? '刷万能卡或手输芯片号；未刷卡时也可在下方直接选万能卡代开' : '请直接刷万能卡或输入其芯片号'}>
           <Input value={cardUid} onChange={(e) => setCardUid(e.target.value)} placeholder="刷万能卡自动读取，或手输芯片号" className="num" data-testid="master-open-uid" />

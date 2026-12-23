@@ -213,6 +213,32 @@ describe('员工小程序端口 · 技师手机端入口与白名单隔离', () 
     expect(pending.status, JSON.stringify(pending.body)).toBe(200);
     expect(pending.body.dispatches).toHaveLength(1);
     const sid = pending.body.dispatches[0]!.sessionId;
+    expect(pending.body.dispatches[0]!.tagCode).not.toBe('T001');
+
+    // PR #937 安全 P1：待上钟阶段（含派单流水、OA 通知、历史明文残留与预计提成）均不得向技师透传完整手牌号 T001
+    const [sessRow] = await ctx.sql<{ sessionNo: string }[]>`SELECT session_no FROM technician_sessions WHERE id = ${sid}`;
+    // 故意插入一条旧版本风格的明文历史流水，验证 listMyReminders 读时同样对 waiting 钟单脱敏
+    await ctx.sql`
+      INSERT INTO tech_mobile_events (store_id, technician_id, kind, source_side, target_side, ref_no, summary, actor_id)
+      VALUES (1, ${techId}, 'dispatch', 'clockroom', 'mobile', ${sessRow!.sessionNo}, '旧版历史流水：手牌 T001 待接钟', ${techStaffId})`;
+    const remBefore = await mpReq<{ items: { summary: string }[] }>('GET', '/api/staffmp/tech-mobile/reminders', tLogin.body.token, undefined, { key: DEV_3 });
+    expect(remBefore.status).toBe(200);
+    expect(remBefore.body.items.length).toBeGreaterThan(0);
+    for (const item of remBefore.body.items) {
+      expect(item.summary).not.toContain('T001');
+    }
+    const dispatchNotices = await ctx.sql<{ title: string; body: string }[]>`
+      SELECT title, body FROM oa_notifications WHERE staff_id = ${techStaffId} AND ref_type = 'tech_dispatch_pending' AND ref_id = ${sid}`;
+    expect(dispatchNotices.length).toBeGreaterThanOrEqual(1);
+    for (const n of dispatchNotices) {
+      expect(n.title).not.toContain('T001');
+      expect(n.body).not.toContain('T001');
+    }
+    const commBefore = await mpReq<{ lines: { tagCode: string }[] }>('GET', '/api/staffmp/tech-mobile/commission?period=today', tLogin.body.token, undefined, { key: DEV_3 });
+    expect(commBefore.status).toBe(200);
+    for (const line of commBefore.body.lines) {
+      expect(line.tagCode).not.toBe('T001');
+    }
 
     // 直接打内部路径仍 404
     expect((await mpReq('GET', '/api/tech-mobile/dispatches/pending', tLogin.body.token, undefined, { key: DEV_3 })).status).toBe(404);
@@ -234,6 +260,12 @@ describe('员工小程序端口 · 技师手机端入口与白名单隔离', () 
     expect(sw.startOverdue).toBe(1);
     const board = (await api(ctx.app, ctx.clerk, 'GET', '/api/clockroom')).body as { startOverdueAlerts?: { sessionId: number }[] };
     expect(board.startOverdueAlerts?.some((a) => a.sessionId === sid)).toBe(true);
+    // 起钟超时后，技师端流水仍不泄露待上钟完整手牌号 T001
+    const remAfterOverdue = await mpReq<{ items: { summary: string }[] }>('GET', '/api/staffmp/tech-mobile/reminders', tLogin.body.token, undefined, { key: DEV_3 });
+    expect(remAfterOverdue.status).toBe(200);
+    for (const item of remAfterOverdue.body.items) {
+      expect(item.summary).not.toContain('T001');
+    }
 
     // 首页返回待上钟钟单，且待上钟时手牌号脱敏展示（防未到岗照抄起钟）
     const dashBeforeStart = await mpReq<TechMobileDashboard>('GET', '/api/staffmp/tech-mobile/home', tLogin.body.token, undefined, { key: DEV_3 });

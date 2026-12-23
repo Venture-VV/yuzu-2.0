@@ -126,6 +126,16 @@ export interface MasterTagSwipeResult {
   log: MasterTagLogItem;
 }
 
+/** 按 eventKey 查回万能卡刷开锁柜结果（前端「结果待确认」查回接口返回） */
+export type MasterTagOpLookupResult = { found: false } | { found: true; state: 'settled' | 'in_progress' | 'uncertain'; result: MasterTagSwipeResult };
+
+/** 非「维护手牌池」角色查看万能卡或日志时脱敏芯片号（不暴露原始 UID，且不匹配 CARD_UID_PATTERN） */
+export function maskMasterCardUid(uid: string | null): string | null {
+  if (!uid) return null;
+  if (uid.length <= 4) return '••••';
+  return `${'•'.repeat(Math.min(4, uid.length - 4))}${uid.slice(-4)}`;
+}
+
 /** 是否为开启锁柜类事件 */
 export function isMasterOpenEvent(eventType: MasterTagLogEventType): boolean {
   return eventType === 'locker_swipe_open' || eventType === 'locker_remote_open';

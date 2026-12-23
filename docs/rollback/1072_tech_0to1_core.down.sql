@@ -5,6 +5,8 @@
 --   4. 移除 technician_shifts.oa_shift_id；
 --   5. 从 position_suggestions 收回本次新增的 ('gmo', 'technician.manage') 与 ('wellness.lead', 'technician.manage')（position_config_log 只追加不删）。
 
+BEGIN;
+
 CREATE TABLE IF NOT EXISTS seat_orders (
   id             bigserial PRIMARY KEY,
   store_id       bigint NOT NULL DEFAULT yuzu_store() REFERENCES stores (id),
@@ -65,3 +67,5 @@ DELETE FROM position_suggestions
 WHERE permission = 'technician.manage' AND position_key IN ('gmo', 'wellness.lead');
 
 DELETE FROM schema_migrations WHERE version = '1072_tech_0to1_core.sql';
+
+COMMIT;

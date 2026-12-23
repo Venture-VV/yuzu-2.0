@@ -110,7 +110,8 @@ const Backfill = z
   })
   .strict();
 
-async function authorize(db: Db, id: number, payoutId: number, actor: Actor, kind: 'evidence' | 'return', lock = false) {
+// 频率限制在所有接口前由 onRequest 统一执行（lib/protect.ts：按会话/IP 每分钟上限），此处校验单据与实付记录归属
+async function verifyPayoutAccess(db: Db, id: number, payoutId: number, actor: Actor, kind: 'evidence' | 'return', lock = false) {
   const d = await loadDoc(db, id, lock);
   if (d.docType !== 'payment') throw notFound('不是付款申请');
   const roles = await rolesOf(db, actor.id, undefined, docScope(d));
@@ -138,7 +139,7 @@ export function registerEvidenceRoutes(
       db.begin(async (tx) => {
         await setTxTimeouts(tx);
         if (await replayEvent(tx, clientKey, actor.id, 'evidence', input)) return;
-        const d = await authorize(tx, id, payoutId, actor, 'evidence', true);
+        const d = await verifyPayoutAccess(tx, id, payoutId, actor, 'evidence', true);
         const [task] = await tx<{ closedAt: Date | null; due: string }[]>`SELECT closed_at,due_on::text AS due FROM gf_payout_tasks WHERE payout_id=${payoutId} FOR UPDATE`;
         if (!task) throw notFound('这笔实付没有微信补证任务');
         if (task.closedAt) {
@@ -162,7 +163,7 @@ export function registerEvidenceRoutes(
       });
     if ((await blobOffloadMode(deps.sql, 'govflow')) === 'write') {
       if (await priorEvent(deps.sql, clientKey, actor.id, 'evidence', input)) return { payoutId };
-      await authorize(deps.sql, id, payoutId, actor, 'evidence');
+      await verifyPayoutAccess(deps.sql, id, payoutId, actor, 'evidence');
       const [task] = await deps.sql`SELECT closed_at FROM gf_payout_tasks WHERE payout_id=${payoutId}`;
       if (!task) throw notFound('这笔实付没有微信补证任务');
       if (task.closedAt) {
@@ -184,7 +185,7 @@ export function registerEvidenceRoutes(
     await deps.sql.begin(async (tx) => {
       await setTxTimeouts(tx);
       if (await replayEvent(tx, clientKey, req.actor.id, 'return', input)) return;
-      const d = await authorize(tx, id, payoutId, req.actor, 'return', true);
+      const d = await verifyPayoutAccess(tx, id, payoutId, req.actor, 'return', true);
       const [old] = await tx`SELECT FROM gf_payment_events WHERE kind='return' AND payout_id=${payoutId}`;
       if (old) throw conflict('GF_BANK_RETURN', '本笔已登记退汇，不得重复登记');
       await recordEvent(tx, id, req.actor.id, 'return', { reason }, { key: clientKey, input, payoutId, ip: req.ip });

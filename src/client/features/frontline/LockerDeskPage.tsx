@@ -23,8 +23,8 @@ import { Navigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CABINET_TIER_LABELS, cabinetTierOf, isPlaceholderTag, TAG_ZONES, ZONE_LABELS, type BoardTag, type FrontdeskBoard, type TagException, type TagZone } from '@shared/frontdesk';
 import { lockerState, LOCKER_STATE_LABELS } from '@shared/lockers';
-import { MASTER_TAG_OPEN_REASONS, masterTagLabel, type MasterTagSwipeResult } from '@shared/master-tags';
-import { api, errorMessage, isRejected, notSentAsRejection } from '../../lib/api';
+import { maskMasterCardUid, MASTER_TAG_OPEN_REASONS, masterTagLabel } from '@shared/master-tags';
+import { api, isRejected, notSentAsRejection } from '../../lib/api';
 import { useLivePoll } from '../../lib/livePoll';
 import { useServerNow } from '../../lib/serverClock';
 import { useCan, useSession } from '../../lib/session';
@@ -33,6 +33,8 @@ import { LoadFailed } from '../../components/LoadFailed';
 import { useToast } from '../../components/Toast';
 import { Kbd, Notice, Skeleton } from '../../components/ui';
 import { lockerPending } from '../frontdesk/lockerPending';
+import { MasterSwipePendingBanner } from '../frontdesk/MasterSwipePendingBanner';
+import { masterPendingOfStore, masterSwipePending, startMasterSwipe, useMasterSwipePending } from '../frontdesk/masterSwipePending';
 import { fk, useBoard } from '../frontdesk/queries';
 import { useDeskCardSwipe, type CardMessage } from './deskCard';
 import { useAsk } from './deskKit';
@@ -170,11 +172,13 @@ function LockerDesk() {
   // ── 锁定、报修、暂停：没有操作编号的「结果待确认」（本机记着，手牌板刷新核对） ──
   const staffId = session.staff.id;
   const pend = useLockerDeskPending(storeId);
+  const masterPend = useMasterSwipePending(storeId);
   const myPending = () => ofStore(lockerDeskPending.list(), storeId);
+  const myMasterPending = () => masterPendingOfStore(masterSwipePending.list(), storeId);
   const [pendHidden, setPendHidden] = useState(false);
   const [busy, setBusy] = useState(false);
   const blocked = () => {
-    if (!myPending().length) return false;
+    if (!myPending().length && !myMasterPending().length) return false;
     setPendHidden(false);
     no('先处理右下「结果待确认」那一笔', '查回、按原内容重提，或核对过了点「已核对」；处理完之前柜子上不能做别的写操作');
     return true;
@@ -538,6 +542,10 @@ function LockerDesk() {
         return no(`已识别万能卡 ${masterTagLabel(hit.masterTag)}`, '先选中一个要开启的衣物柜、VIP 柜或手机柜，再刷万能卡即可开柜并实时记入独立日志');
       }
       const lockerKind = isPhone ? 'phone' : 'clothes';
+      const willHwActuate = isPhone ? !!ctl?.canSelect : !!ctl?.canOpen;
+      if (willHwActuate && !canTags) {
+        return no(`触发联网柜锁控制器开柜${NEED_TAGS}`, '请值班经理用自己的账号操作，或在柜锁终端现场刷实体万能卡');
+      }
       const inUse = !isPhone && !!sel?.visit;
       if (inUse) {
         const yes = await kit.askFor({
@@ -552,29 +560,44 @@ function LockerDesk() {
       }
       const reason = await ra.askReason({
         title: `万能卡 ${hit.masterTag.code} 开启 ${targetCode}`,
-        pre: `权限：全部锁柜 · 芯片号 ${hit.cardUid}。`,
+        pre: `权限：全部锁柜 · 芯片号 ${maskMasterCardUid(hit.cardUid) ?? '—'}。`,
         options: [...MASTER_TAG_OPEN_REASONS],
       });
       if (reason === null) return;
       setBusy(true);
       try {
-        const res = await api.post<MasterTagSwipeResult>('/api/frontdesk/master-tags/swipe-open', {
+        const outcome = await startMasterSwipe({
+          storeId,
+          staffId,
+          staffName: session.staff.displayName,
+          masterTagId: hit.masterTag.id,
+          masterLabel: masterTagLabel(hit.masterTag),
           cardUid: hit.cardUid,
           lockerCode: targetCode,
           lockerKind,
           source: 'reader',
           reason,
-          eventKey: uuid(),
         });
-        void qc.invalidateQueries({ queryKey: ['frontdesk', 'master-tags'] });
-        say({
-          title: res.opened ? `万能卡 ${hit.masterTag.code} 已开 ${targetCode}` : `万能卡开柜未成功：${targetCode}`,
-          body: `${res.message}（已实时记入万能卡独立日志）`,
-          code: isPhone ? null : targetCode,
-          tone: res.opened ? 'ok' : res.uncertain ? 'warn' : 'error',
-        });
-      } catch (e) {
-        say({ title: `万能卡开柜失败：${targetCode}`, body: errorMessage(e), code: isPhone ? null : targetCode, tone: 'error' });
+        if (outcome.outcome === 'settled') {
+          const res = outcome.result;
+          void qc.invalidateQueries({ queryKey: ['frontdesk', 'master-tags'] });
+          say({
+            title: res.opened ? `万能卡 ${hit.masterTag.code} 已开 ${targetCode}` : `万能卡开柜未成功：${targetCode}`,
+            body: `${res.message}（已实时记入万能卡独立日志）`,
+            code: isPhone ? null : targetCode,
+            tone: res.opened ? 'ok' : res.uncertain ? 'warn' : 'error',
+          });
+        } else if (outcome.outcome === 'rejected') {
+          say({ title: `万能卡开柜失败：${targetCode}`, body: outcome.message, code: isPhone ? null : targetCode, tone: 'error' });
+        } else {
+          setPendHidden(false);
+          say({
+            title: `结果待确认：万能卡开柜 ${targetCode}`,
+            body: `${outcome.message}；已保留原操作编号，请在右下「查回结果」或「原样重提」`,
+            code: isPhone ? null : targetCode,
+            tone: 'warn',
+          });
+        }
       } finally {
         setBusy(false);
       }
@@ -670,7 +693,7 @@ function LockerDesk() {
         e.preventDefault();
         enter();
       } else if (e.key === 'Escape') {
-        if (pend.length && !pendHidden) setPendHidden(true);
+        if ((pend.length || masterPend.length) && !pendHidden) setPendHidden(true);
         else if (text) setText('');
         else if (filter !== 'all' || tierFilter !== 'all' || pfilter !== 'all') {
           setFilter('all');
@@ -760,7 +783,8 @@ function LockerDesk() {
         { key: 'Escape', label: 'Esc', name: '返回' },
       ];
   const placeholder = kit.ask ? (kit.ask.placeholder ?? '按数字键选，或 ↑↓ 再回车') : '输柜号或滴手牌找柜，输区名换区';
-  const pendShown = !kit.ask && pend.length > 0 && !pendHidden;
+  const totalPend = pend.length + masterPend.length;
+  const pendShown = !kit.ask && totalPend > 0 && !pendHidden;
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-paper" data-testid="locker-desk">
@@ -1053,27 +1077,41 @@ function LockerDesk() {
         <div className="w-full min-w-0 lg:w-[400px]" data-testid="locker-ask">
           <LockerAskPanel kit={kit} ra={ra} />
           {pendShown && (
-            <TagPendingPanel
-              list={pend}
-              busy={busy}
-              onCheck={() => void checkBack()}
-              onResend={(p) => void resend(p)}
-              canResend={(p) => canResend(p, staffId)}
-              onVoid={() => no('确认作废：暂未开放', '锁定、报修、暂停没有操作编号，服务端还不能登记作废；核对过了点「已核对」')}
-              onDismiss={(p) => {
-                lockerDeskPending.remove(p.id);
-                say({ title: `已核对：${TAG_OP_LABELS[p.op]} ${p.code}`, body: '去掉了这一笔待确认', code: p.code, tone: 'warn' });
-              }}
-            />
+            <div className="space-y-2">
+              {masterPend.length > 0 && (
+                <MasterSwipePendingBanner
+                  list={masterPend}
+                  staffId={staffId}
+                  canManage={canTags}
+                  compact
+                  onSettled={() => void qc.invalidateQueries({ queryKey: ['frontdesk', 'master-tags'] })}
+                  onMessage={(m) => say({ title: m.title, body: m.body, code: null, tone: m.tone === 'success' ? 'ok' : m.tone === 'info' ? 'warn' : 'error' })}
+                />
+              )}
+              {pend.length > 0 && (
+                <TagPendingPanel
+                  list={pend}
+                  busy={busy}
+                  onCheck={() => void checkBack()}
+                  onResend={(p) => void resend(p)}
+                  canResend={(p) => canResend(p, staffId)}
+                  onVoid={() => no('确认作废：暂未开放', '锁定、报修、暂停没有操作编号，服务端还不能登记作废；核对过了点「已核对」')}
+                  onDismiss={(p) => {
+                    lockerDeskPending.remove(p.id);
+                    say({ title: `已核对：${TAG_OP_LABELS[p.op]} ${p.code}`, body: '去掉了这一笔待确认', code: p.code, tone: 'warn' });
+                  }}
+                />
+              )}
+            </div>
           )}
-          {!kit.ask && pend.length > 0 && pendHidden && (
+          {!kit.ask && totalPend > 0 && pendHidden && (
             <button
               type="button"
               onClick={() => setPendHidden(false)}
               className="tap relative w-full rounded-[14px] border border-yuzu bg-yuzu-soft/40 px-3.5 py-2 text-left text-[13px] font-semibold"
               data-testid="locker-pending-reopen"
             >
-              还有 {pend.length} 笔结果待确认，点这里处理
+              还有 {totalPend} 笔结果待确认，点这里处理
             </button>
           )}
           {!kit.ask && !pendShown && (

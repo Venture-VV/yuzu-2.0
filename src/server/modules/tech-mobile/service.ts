@@ -922,12 +922,31 @@ export async function finishMySession(deps: Deps, actor: Actor, sessionId: numbe
   };
 }
 
+/**
+ * 对待上钟钟单对应的收派钟流水摘要做手牌脱敏（含历史已入库明文摘要，PR #937 审查 P1）：
+ *   1. refNo 命中当前待上钟钟单（sessionNo 或 ZD-<id>）时，将摘要中的完整手牌号替换为 maskTag；
+ *   2. 兼容 refNo 缺失或被截断的 dispatch 记录：对当前待上钟手牌列表中的「手牌 <code>」一并脱敏。
+ */
+export function maskWaitingTagInSummary(summary: string, opts: { refNo: string; kind: string; waitingByRef: ReadonlyMap<string, string>; waitingTags: readonly string[] }): string {
+  let out = summary;
+  const exact = opts.refNo ? opts.waitingByRef.get(opts.refNo) : undefined;
+  if (exact) out = out.split(exact).join(maskTag(exact));
+  if (opts.kind === 'dispatch' && opts.waitingTags.length) {
+    for (const tag of opts.waitingTags) {
+      const token = `手牌 ${tag}`;
+      if (out.includes(token)) out = out.split(token).join(`手牌 ${maskTag(tag)}`);
+    }
+  }
+  return out;
+}
+
 export async function listMyReminders(db: Db, tech: LinkedTechnician): Promise<TechMobileReminderItem[]> {
-  const [mobileEvs, clockEvs] = await Promise.all([
+  const store = currentStoreId();
+  const [mobileEvs, clockEvs, waitingRows] = await Promise.all([
     db<{ id: number; kind: string; sourceSide: TechMobileSide; targetSide: TechMobileSide; refNo: string; summary: string; createdAt: Date | string }[]>`
       SELECT id, kind, source_side, target_side, ref_no, summary, created_at
       FROM tech_mobile_events
-      WHERE technician_id = ${tech.id} AND store_id = ${currentStoreId()}
+      WHERE technician_id = ${tech.id} AND store_id = ${store}
       ORDER BY id DESC LIMIT 40`,
     db<{ id: number; kind: ClockEventKind; detail: Record<string, unknown>; sessionNo: string | null; sessionStatus: string | null; createdAt: Date | string }[]>`
       SELECT e.id, e.kind, e.detail, s.session_no, s.status AS session_status, e.created_at
@@ -936,7 +955,26 @@ export async function listMyReminders(db: Db, tech: LinkedTechnician): Promise<T
       WHERE e.technician_id = ${tech.id}
         AND e.kind IN ('dispatch', 'start', 'finish', 'extend', 'cancel', 'reject', 'call', 'transfer', 'change')
       ORDER BY e.id DESC LIMIT 30`,
+    db<{ id: number; sessionNo: string; tagCode: string }[]>`
+      SELECT s.id::int AS id, s.session_no, h.code AS tag_code
+      FROM technician_sessions s
+      JOIN visits v ON v.id = s.visit_id
+      JOIN hand_tags h ON h.id = v.tag_id
+      WHERE s.technician_id = ${tech.id} AND s.store_id = ${store} AND s.status = 'waiting'`,
   ]);
+
+  const waitingByRef = new Map<string, string>();
+  const waitingTagSet = new Set<string>();
+  for (const w of waitingRows) {
+    if (!w.tagCode) continue;
+    waitingTagSet.add(w.tagCode);
+    if (w.sessionNo) {
+      waitingByRef.set(w.sessionNo, w.tagCode);
+      waitingByRef.set(w.sessionNo.slice(0, 40), w.tagCode);
+    }
+    waitingByRef.set(`ZD-${w.id}`, w.tagCode);
+  }
+  const waitingTags = [...waitingTagSet].sort((a, b) => b.length - a.length);
 
   const KIND_TITLE: Record<string, string> = {
     booking_pushed: '钟房预约推送',
@@ -957,7 +995,7 @@ export async function listMyReminders(db: Db, tech: LinkedTechnician): Promise<T
       source: 'mobile',
       kind: m.kind,
       title: KIND_TITLE[m.kind] ?? m.kind,
-      summary: m.summary,
+      summary: maskWaitingTagInSummary(m.summary, { refNo: m.refNo, kind: m.kind, waitingByRef, waitingTags }),
       fromLabel: TECH_MOBILE_SIDE_LABELS[m.sourceSide] ?? m.sourceSide,
       toLabel: TECH_MOBILE_SIDE_LABELS[m.targetSide] ?? m.targetSide,
       refNo: m.refNo,
@@ -972,7 +1010,10 @@ export async function listMyReminders(db: Db, tech: LinkedTechnician): Promise<T
     const rawTag = str('tag');
     const safeTag = rawTag && c.sessionStatus === 'waiting' ? maskTag(rawTag) : rawTag;
     const rawReason = str('reason');
-    const safeReason = rawTag && c.sessionStatus === 'waiting' ? rawReason.split(rawTag).join(safeTag) : rawReason;
+    let safeReason = rawTag && c.sessionStatus === 'waiting' ? rawReason.split(rawTag).join(safeTag) : rawReason;
+    if (c.sessionStatus === 'waiting') {
+      safeReason = maskWaitingTagInSummary(safeReason, { refNo: c.sessionNo ?? '', kind: 'dispatch', waitingByRef, waitingTags });
+    }
     const summary =
       c.kind === 'dispatch'
         ? `${safeTag ? `手牌 ${safeTag} ` : ''}${str('item')} × ${d.clocks ?? 1}${str('room') ? ` · 房间 ${str('room')}` : ''}`
@@ -1036,12 +1077,13 @@ export async function getMyCommission(db: Db, deps: Deps, actor: Actor, tech: Li
         endedAt: Date | string | null;
         pausedSeconds: number | null;
         adjustedMinutes: number | null;
+        sessionStatus: string | null;
       }[]
     >`
       SELECT l.id AS line_id, l.session_id, l.posted_at, v.business_date::text AS business_date, h.code AS tag_code,
              l.item_id, l.name, l.tier, l.quantity, l.amount, l.call_type, l.tech_star AS star,
              i.category, i.duration_minutes AS duration, l.planned_minutes,
-             s.started_at, s.ended_at, s.paused_seconds, da.adjusted_minutes
+             s.started_at, s.ended_at, s.paused_seconds, da.adjusted_minutes, s.status AS session_status
       FROM bill_lines l
       JOIN visits v ON v.bill_id = l.bill_id AND v.status = 'open' AND v.store_id = ${currentStoreId()}
       JOIN hand_tags h ON h.id = v.tag_id
@@ -1115,7 +1157,7 @@ export async function getMyCommission(db: Db, deps: Deps, actor: Actor, tech: Li
       checkoutNo: '待前台结账',
       businessDate: u.businessDate,
       checkoutAt: iso(u.postedAt)!,
-      tagCode: u.tagCode,
+      tagCode: u.sessionStatus === 'waiting' ? maskTag(u.tagCode) : u.tagCode,
       itemName: u.name,
       callType: u.callType,
       quantity: u.quantity,

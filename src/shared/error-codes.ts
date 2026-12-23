@@ -9,6 +9,7 @@ export const CLIENT_ERROR_CODES = {
   OP_ABANDONED: '这次操作已在页面上确认作废，服务端拒绝晚到的同一编号',
   OVERLOADED: '服务器正忙，这次没处理；页面稍后自动重试',
   BLOB_STORE_UNAVAILABLE: '附件存储不可用（QM14，只在登记以前写库外时回）：确定没登记，不自动重发；卷修好以后再提交',
+  MASTER_OPEN_IN_PROGRESS: '同一操作编号的万能卡开柜请求仍在向柜锁下发中：页面保留待确认记录，请稍候查回结果',
   VERSION_CONFLICT: '记录在打开页面以后被别人改过（按版本号核对）',
   // ── 商品库（docs/PRODUCT_LIBRARY.md）：归类弹窗把「会换编码」那一句确认亮出来 ──
   PRODUCT_RECODE_CONFIRM: '归类的商品里有要换到另一个一级类目的（会换成新编码）：要先确认',

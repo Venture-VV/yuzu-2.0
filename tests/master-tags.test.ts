@@ -8,11 +8,13 @@
 //   ⑦ 独立日志游标分页、多条件筛选、CSV 导出、数据库只追加触发器与多门店隔离。
 
 import { randomUUID } from 'node:crypto';
+import type { AddressInfo } from 'node:net';
+import Fastify from 'fastify';
 import { afterAll, beforeAll, expect } from 'vitest';
 import { test } from './steps';
 import { buildApp } from '../src/server/app';
 import { loadConfig } from '../src/server/config';
-import type { MasterHandTag, MasterTagListView, MasterTagLogsPage, MasterTagSwipeResult } from '../src/shared/master-tags';
+import type { MasterHandTag, MasterTagListView, MasterTagLogsPage, MasterTagOpLookupResult, MasterTagSwipeResult } from '../src/shared/master-tags';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 import { createStaff } from '../src/server/modules/staff';
 
@@ -70,6 +72,11 @@ test('万能卡手牌分类、芯片号全局互斥、全锁柜开锁与独立�
     expect(list.canManage).toBe(false);
     expect(list.tags.map((t: MasterHandTag) => t.code)).toEqual(['M01', 'M02']);
     expect(list.tags[0]!.holderName).toBeTruthy();
+    // PR #938 安全 P1：无「维护手牌池」权限仅返回脱敏芯片号，店长返回完整芯片号
+    expect(list.tags[0]!.cardUid).toBe('••••BB22');
+    const ownerList = (await api(ctx.app, ctx.owner, 'GET', '/api/frontdesk/master-tags')).body as MasterTagListView;
+    expect(ownerList.canManage).toBe(true);
+    expect(ownerList.tags[0]!.cardUid).toBe('AA11BB22');
 
     // 芯片号录入：撞另一张万能卡拒绝，换新芯片号成功
     const collide = await api(ctx.app, ctx.owner, 'PUT', `/api/frontdesk/master-tags/${secondMasterId}/card`, { cardUid: 'AA11BB22' });
@@ -220,6 +227,11 @@ test('万能卡手牌分类、芯片号全局互斥、全锁柜开锁与独立�
     const hwApp = await buildApp(ctx.sql, cfg);
     try {
       const ownerCookie = await login(hwApp, 'owner');
+      const clerkHwCookie = await login(hwApp, 'clerk');
+
+      // PR #938 安全 P1：接联网柜锁控制器时，普通店员即使提交有效 cardUid 也不得经浏览器触发硬件开柜（衣物柜/手机柜均 403）
+      expect((await api(hwApp, clerkHwCookie, 'POST', '/api/frontdesk/master-tags/swipe-open', { cardUid: 'AA11BB22', lockerCode: 'A001', lockerKind: 'clothes' })).status).toBe(403);
+      expect((await api(hwApp, clerkHwCookie, 'POST', '/api/frontdesk/master-tags/swipe-open', { cardUid: 'AA11BB22', lockerCode: 'P001', lockerKind: 'phone' })).status).toBe(403);
 
       // 柜锁桥未带密钥 / 错密钥返回 401
       expect((await hwApp.inject({ method: 'GET', url: '/api/lockers/bridge/master-cards' })).statusCode).toBe(401);
@@ -323,14 +335,226 @@ test('万能卡手牌分类、芯片号全局互斥、全锁柜开锁与独立�
     // 已释放的芯片号 CC33DD44 可以重新绑到普通手牌
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/frontdesk/tags/${guestTagMaleId}/card`, { cardUid: 'CC33DD44' })).status).toBe(200);
 
-    // 多门店隔离：乙店看不到甲店的万能卡与日志
+    // 非管理员查日志时芯片号与 reason/detail 中的明文 UID 均已脱敏
+    const clerkLogs = (await api(ctx.app, ctx.clerk, 'GET', '/api/frontdesk/master-tags/logs?limit=50')).body as MasterTagLogsPage;
+    for (const item of clerkLogs.items) {
+      expect(item.cardUid).not.toBe('AA11BB22');
+      expect(item.cardUid).not.toBe('CC33DD44');
+      expect(item.reason).not.toContain('AA11BB22');
+      expect(item.reason).not.toContain('CC33DD44');
+      expect(JSON.stringify(item.detail)).not.toContain('AA11BB22');
+      expect(JSON.stringify(item.detail)).not.toContain('CC33DD44');
+    }
+
+    // 多门店隔离：乙店看不到甲店的万能卡与日志；甲店建/改万能卡时不能选仅属乙店的员工当保管人
     const [b] = await ctx.sql<{ id: number }[]>`INSERT INTO stores (code, name, entity_id) VALUES ('MT2', '万能卡乙店', 1) RETURNING id`;
     const bStaff = await createStaff(ctx.sql, { username: 'mt2clerk', displayName: '乙店员工', role: 'clerk', password: PASSWORD, mustChangePassword: false });
     await ctx.sql`INSERT INTO staff_stores (staff_id, store_id) VALUES (${bStaff}, ${b!.id})`;
+    expect((await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/master-tags', { code: 'M98', name: '跨店保管人', holderStaffId: bStaff })).status).toBe(400);
     const bCookie = await login(ctx.app, 'mt2clerk');
     const bList = (await api(ctx.app, bCookie, 'GET', '/api/frontdesk/master-tags')).body as MasterTagListView;
     const bLogs = (await api(ctx.app, bCookie, 'GET', '/api/frontdesk/master-tags/logs')).body as MasterTagLogsPage;
     expect(bList.tags).toHaveLength(0);
     expect(bLogs.items).toHaveLength(0);
+  });
+
+  await step('⑦ PR #938 审查 P1 回归：写卡防陈旧 UID/停用与并发换绑锁、联网开柜并发同 eventKey 防双开与崩溃残留不重开', async () => {
+    // 启一个可控延迟的假柜锁桥，精准制造硬件调用在途窗口
+    let openCalls = 0;
+    let writeMasterCalls = 0;
+    let pauseOpen: (() => void) | null = null;
+    let openEntered: (() => void) | null = null;
+    let pauseWrite: (() => void) | null = null;
+    let writeEntered: (() => void) | null = null;
+
+    const bridge = Fastify({ logger: false });
+    bridge.post('/open', async (req) => {
+      openCalls += 1;
+      const body = req.body as { code: string };
+      if (openEntered) {
+        const enter = openEntered;
+        openEntered = null;
+        enter();
+        await new Promise<void>((resolve) => {
+          pauseOpen = resolve;
+        });
+      }
+      return { code: body.code, opened: true, uncertain: false, message: '可控假桥已开' };
+    });
+    bridge.post('/card/write-master', async (req) => {
+      writeMasterCalls += 1;
+      const body = req.body as { code: string; uid: string };
+      if (writeEntered) {
+        const enter = writeEntered;
+        writeEntered = null;
+        enter();
+        await new Promise<void>((resolve) => {
+          pauseWrite = resolve;
+        });
+      }
+      return { ok: true, uncertain: false, uid: body.uid, message: `已写万能卡 ${body.code}` };
+    });
+    await bridge.listen({ host: '127.0.0.1', port: 0 });
+    const bridgeUrl = `http://127.0.0.1:${(bridge.server.address() as AddressInfo).port}`;
+
+    const cfg = loadConfig({
+      databaseUrl: ctx.config.databaseUrl,
+      env: 'test',
+      logLevel: 'silent',
+      integrations: { mock: true, liveConfigured: [] },
+      lockers: {
+        driver: 'http',
+        bridgeUrl,
+        bridgeToken: BRIDGE_TOKEN,
+        capabilities: ['open', 'doors', 'card', 'select'],
+        autoRelease: false,
+        storeId: 1,
+      },
+    });
+    const hwApp = await buildApp(ctx.sql, cfg);
+    try {
+      const ownerCookie = await login(hwApp, 'owner');
+      const clerkCookie = await login(hwApp, 'clerk');
+
+      // A. 写发卡器：拒绝陈旧/不匹配 UID 与停用万能卡（硬件调用次数为 0）
+      const staleUid = await api(hwApp, ownerCookie, 'POST', `/api/lockers/master-tags/${masterId}/card/write`, {
+        uid: 'DEAD9999',
+        reason: '陈旧芯片号尝试写入 ALL',
+      });
+      expect(staleUid.status).toBe(409);
+      expect(staleUid.body.error.code).toBe('MASTER_TAG_UID_CHANGED');
+      expect(writeMasterCalls).toBe(0);
+
+      // 临时停用 M01 后尝试写发卡器 → 409 MASTER_TAG_INACTIVE，硬件不调用；随后恢复在用
+      expect((await api(hwApp, ownerCookie, 'PUT', `/api/frontdesk/master-tags/${masterId}`, { name: '前厅值班万能卡', active: false })).status).toBe(200);
+      const inactiveWrite = await api(hwApp, ownerCookie, 'POST', `/api/lockers/master-tags/${masterId}/card/write`, {
+        uid: 'AA11BB22',
+        reason: '停用万能卡写卡',
+      });
+      expect(inactiveWrite.status).toBe(409);
+      expect(inactiveWrite.body.error.code).toBe('MASTER_TAG_INACTIVE');
+      expect(writeMasterCalls).toBe(0);
+      expect((await api(hwApp, ownerCookie, 'PUT', `/api/frontdesk/master-tags/${masterId}`, { name: '前厅值班万能卡', active: true })).status).toBe(200);
+
+      // B. 写发卡器在途时，并发换绑芯片号 / 停用 / 删除均被非阻塞锁立即拒绝 409 MASTER_CARD_SYNCING
+      const writeEnteredP = new Promise<void>((r) => {
+        writeEntered = r;
+      });
+      const writeInFlight = api(hwApp, ownerCookie, 'POST', `/api/lockers/master-tags/${masterId}/card/write`, {
+        uid: 'AA11BB22',
+        reason: '并发写卡锁定测试',
+      });
+      await writeEnteredP;
+      const rebindDuringWrite = await api(hwApp, ownerCookie, 'PUT', `/api/frontdesk/master-tags/${masterId}/card`, { cardUid: 'FF00EE11' });
+      expect(rebindDuringWrite.status).toBe(409);
+      expect(rebindDuringWrite.body.error.code).toBe('MASTER_CARD_SYNCING');
+      const deactivateDuringWrite = await api(hwApp, ownerCookie, 'PUT', `/api/frontdesk/master-tags/${masterId}`, { name: '前厅值班万能卡', active: false });
+      expect(deactivateDuringWrite.status).toBe(409);
+      expect(deactivateDuringWrite.body.error.code).toBe('MASTER_CARD_SYNCING');
+      const deleteDuringWrite = await api(hwApp, ownerCookie, 'POST', `/api/frontdesk/master-tags/${masterId}/delete`);
+      expect(deleteDuringWrite.status).toBe(409);
+      expect(deleteDuringWrite.body.error.code).toBe('MASTER_CARD_SYNCING');
+
+      pauseWrite!();
+      const writeDone = await writeInFlight;
+      expect(writeDone.status).toBe(200);
+      expect(writeMasterCalls).toBe(1);
+
+      // C. 联网刷开并发同 eventKey：硬件仅调用 1 次，重叠请求 409 MASTER_OPEN_IN_PROGRESS，/ops/:eventKey 在途返 in_progress、完结返 settled
+      const openKey = randomUUID();
+      const beforeLogs = (await api(hwApp, ownerCookie, 'GET', '/api/frontdesk/master-tags/logs?category=open')).body as MasterTagLogsPage;
+      const openEnteredP = new Promise<void>((r) => {
+        openEntered = r;
+      });
+      const openInFlight = api(hwApp, ownerCookie, 'POST', '/api/frontdesk/master-tags/swipe-open', {
+        cardUid: 'AA11BB22',
+        lockerCode: 'A001',
+        lockerKind: 'clothes',
+        reason: '并发防双开验证',
+        eventKey: openKey,
+      });
+      await openEnteredP;
+
+      const overlap = await api(hwApp, ownerCookie, 'POST', '/api/frontdesk/master-tags/swipe-open', {
+        cardUid: 'AA11BB22',
+        lockerCode: 'A001',
+        lockerKind: 'clothes',
+        reason: '并发防双开验证',
+        eventKey: openKey,
+      });
+      expect(overlap.status).toBe(409);
+      expect(overlap.body.error.code).toBe('MASTER_OPEN_IN_PROGRESS');
+
+      const lookInFlight = (await api(hwApp, clerkCookie, 'GET', `/api/frontdesk/master-tags/ops/${openKey}`)).body as MasterTagOpLookupResult;
+      expect(lookInFlight).toMatchObject({ found: true, state: 'in_progress' });
+
+      pauseOpen!();
+      const openDone = await openInFlight;
+      expect(openDone.status, JSON.stringify(openDone.body)).toBe(200);
+      expect(openDone.body).toMatchObject({ allowed: true, opened: true, replayed: false });
+      expect(openCalls).toBe(1);
+
+      // 原样重提（即便改由 masterTagId + source:'web' 刷新后重提）命中同一 requestHash 且不再调用硬件
+      const replayDone = await api(hwApp, ownerCookie, 'POST', '/api/frontdesk/master-tags/swipe-open', {
+        masterTagId: masterId,
+        lockerCode: 'A001',
+        lockerKind: 'clothes',
+        source: 'web',
+        reason: '并发防双开验证',
+        eventKey: openKey,
+      });
+      expect(replayDone.status).toBe(200);
+      expect(replayDone.body).toMatchObject({ opened: true, replayed: true, log: { id: openDone.body.log.id } });
+      expect(openCalls).toBe(1);
+
+      // 同 eventKey 换不同柜号重提 → 409 IDEMPOTENCY_CONFLICT，不调用硬件
+      const mismatch = await api(hwApp, ownerCookie, 'POST', '/api/frontdesk/master-tags/swipe-open', {
+        cardUid: 'AA11BB22',
+        lockerCode: 'V001',
+        lockerKind: 'clothes',
+        reason: '并发防双开验证',
+        eventKey: openKey,
+      });
+      expect(mismatch.status).toBe(409);
+      expect(mismatch.body.error.code).toBe('IDEMPOTENCY_CONFLICT');
+      expect(openCalls).toBe(1);
+
+      // /ops/:eventKey 查回已结案且非管理员芯片号脱敏；独立日志仅展示最终 settled 一条，todayOpenCount 只增 1
+      const lookSettled = (await api(hwApp, clerkCookie, 'GET', `/api/frontdesk/master-tags/ops/${openKey}`)).body as MasterTagOpLookupResult;
+      expect(lookSettled).toMatchObject({ found: true, state: 'settled', result: { opened: true, log: { cardUid: '••••BB22' } } });
+      const afterLogs = (await api(hwApp, ownerCookie, 'GET', '/api/frontdesk/master-tags/logs?category=open')).body as MasterTagLogsPage;
+      expect(afterLogs.todayOpenCount).toBe(beforeLogs.todayOpenCount + 1);
+      expect(afterLogs.items.filter((x) => x.reason === '并发防双开验证')).toHaveLength(1);
+
+      // D. 模拟 Phase 1 占位已落库但 Phase 2 未完成（进程崩溃/落库失败）：重放返回 uncertain 且绝不二次开柜，日志可见
+      const stuckKey = randomUUID();
+      await ctx.sql`
+        INSERT INTO master_tag_logs (
+          store_id, master_tag_id, master_code, master_name, card_uid, event_type,
+          locker_kind, locker_code, source, result, reason, operator_id, holder_name, event_key, business_date, detail
+        ) VALUES (
+          1, ${masterId}, 'M01', '前厅值班万能卡', 'AA11BB22', 'locker_swipe_open',
+          'clothes', 'A002', 'reader', 'uncertain', '模拟崩溃残留', ${ctx.ownerId}, '', ${stuckKey},
+          (SELECT business_date FROM master_tag_logs WHERE store_id = 1 ORDER BY id DESC LIMIT 1),
+          ${ctx.sql.json({ phase: 'pending', hwMessage: '已向柜锁下发开锁指令，结果待确认' } as never)}
+        )`;
+      const stuckReplay = await api(hwApp, ownerCookie, 'POST', '/api/frontdesk/master-tags/swipe-open', {
+        cardUid: 'AA11BB22',
+        lockerCode: 'A002',
+        lockerKind: 'clothes',
+        reason: '模拟崩溃残留',
+        eventKey: stuckKey,
+      });
+      expect(stuckReplay.status).toBe(200);
+      expect(stuckReplay.body).toMatchObject({ allowed: true, opened: false, uncertain: true, replayed: true });
+      expect(openCalls).toBe(1);
+      const lookStuck = (await api(hwApp, ownerCookie, 'GET', `/api/frontdesk/master-tags/ops/${stuckKey}`)).body as MasterTagOpLookupResult;
+      expect(lookStuck).toMatchObject({ found: true, state: 'uncertain' });
+      const logsWithStuck = (await api(hwApp, ownerCookie, 'GET', '/api/frontdesk/master-tags/logs?category=open')).body as MasterTagLogsPage;
+      expect(logsWithStuck.items.some((x) => x.reason === '模拟崩溃残留' && x.result === 'uncertain')).toBe(true);
+    } finally {
+      await hwApp.close();
+      await bridge.close();
+    }
   });
 });

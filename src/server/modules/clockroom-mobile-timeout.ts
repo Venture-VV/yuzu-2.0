@@ -11,6 +11,7 @@
 // 只提醒的照旧：技师队列 → 钟单（FOR UPDATE）。在锁里重读状态与有没有处理过，同一张钟单不会被处理两次（转钟另有「只能转出一次」的唯一索引兜底）。
 
 import { randomUUID } from 'node:crypto';
+import { maskTag } from '@shared/room-terminal';
 import { spaceLabel } from '@shared/spaces';
 import { CALL_TYPE_LABELS, type CallType, type Technician } from '@shared/technicians';
 import { START_OVERDUE_FIRST, type ClockroomAlerts } from '@shared/clockroom-alerts';
@@ -57,7 +58,8 @@ export async function armMobileDispatchTx(
     SET mobile_dispatch_status = 'pending',
         mobile_accept_deadline = ${deadline}
     WHERE id = ${args.sessionId}`;
-  const summary = `派单待接钟：${args.roomLabel} · ${args.itemName} × ${args.clocks}（${CALL_TYPE_LABELS[args.callType]} · 手牌 ${args.tagCode}），请 ${acceptMinutes} 分钟内在手机端接钟`;
+  const maskedTag = maskTag(args.tagCode);
+  const summary = `派单待接钟：${args.roomLabel} · ${args.itemName} × ${args.clocks}（${CALL_TYPE_LABELS[args.callType]} · 手牌 ${maskedTag}），请 ${acceptMinutes} 分钟内在手机端接钟`;
   await tx`
     INSERT INTO tech_mobile_events (store_id, technician_id, kind, source_side, target_side, ref_no, summary, actor_id)
     VALUES (${tech.storeId}, ${tech.id}, 'dispatch', 'clockroom', 'mobile', ${args.sessionNo.slice(0, 40)}, ${summary.slice(0, 300)}, ${args.staffId})`;
@@ -65,7 +67,7 @@ export async function armMobileDispatchTx(
     await notify(tx, [Number(tech.staffId)], {
       kind: 'system',
       title: `新派单待接钟：${args.roomLabel} · ${args.itemName}`,
-      body: `手牌 ${args.tagCode} · ${args.itemName} × ${args.clocks}（${CALL_TYPE_LABELS[args.callType]}），请 ${acceptMinutes} 分钟内在汤崎 OA 手机端接钟，超时${args.callType === 'rotation' ? '将改派给下一位并' : '将'}自动倒牌。`,
+      body: `手牌 ${maskedTag} · ${args.itemName} × ${args.clocks}（${CALL_TYPE_LABELS[args.callType]}），请 ${acceptMinutes} 分钟内在汤崎 OA 手机端接钟，超时${args.callType === 'rotation' ? '将改派给下一位并' : '将'}自动倒牌。`,
       link: '/pages/tech-mobile/index',
       ref: { type: 'tech_dispatch_pending', id: args.sessionId },
     });
@@ -141,9 +143,10 @@ export async function pickReassignTarget(tx: Tx, s: Pick<LockedDue, 'id' | 'tech
 }
 
 const roomOf = (s: Pick<LockedDue, 'spaceCode' | 'spaceName'>) => (s.spaceCode ? spaceLabel(s.spaceCode, s.spaceName ?? '') : '');
-const whereText = (s: Pick<LockedDue, 'spaceCode' | 'spaceName' | 'tagCode' | 'itemName'>) => {
+const whereText = (s: Pick<LockedDue, 'spaceCode' | 'spaceName' | 'tagCode' | 'itemName'>, masked = false) => {
   const room = roomOf(s);
-  return room ? `（${room} · 手牌 ${s.tagCode} · ${s.itemName}）` : `（手牌 ${s.tagCode} · ${s.itemName}）`;
+  const tag = masked ? maskTag(s.tagCode) : s.tagCode;
+  return room ? `（${room} · 手牌 ${tag} · ${s.itemName}）` : `（手牌 ${tag} · ${s.itemName}）`;
 };
 
 type AcceptOutcome = 'none' | 'expired' | 'reassigned';
@@ -185,6 +188,7 @@ async function handleAcceptTimeout(deps: Pick<Deps, 'sql' | 'config'>, d: DueRow
     const today = await businessDate(tx, deps as Deps, now);
     const staffId = Number(d.createdBy);
     const where = whereText(s);
+    const whereMasked = whereText(s, true);
     const old = `${s.techNo} 号 ${s.techName}`;
     await tx`UPDATE technician_sessions SET mobile_dispatch_status = 'expired', mobile_expired_at = ${now} WHERE id = ${s.id}`;
 
@@ -214,13 +218,16 @@ async function handleAcceptTimeout(deps: Pick<Deps, 'sql' | 'config'>, d: DueRow
     if (st.state === 'on') await writeStatus(tx, Number(s.technicianId), today, { ...st, queueKey: now }, staffId, now);
     const to = target ? `${target.techNo} 号 ${target.name}` : '';
     const shortage = wantReassign && s.callType === 'rotation' && !target;
-    const reason = target
-      ? `手机端派单满 ${alerts.acceptMinutes} 分钟未接单，系统已改派给 ${to}并排到队尾${where}`
-      : shortage
-        ? `手机端派单满 ${alerts.acceptMinutes} 分钟未接单，系统自动倒牌；没有空闲的同工种技师可改派（缺技师），钟单仍在原技师名下${where}`
-        : s.callType === 'rotation'
-          ? `手机端派单满 ${alerts.acceptMinutes} 分钟未接单，系统自动倒牌${where}`
-          : `手机端派单满 ${alerts.acceptMinutes} 分钟未接单（${CALL_TYPE_LABELS[s.callType]}是客人指定的，不改派），系统自动倒牌，请钟房处理${where}`;
+    const formatAcceptReason = (w: string) =>
+      target
+        ? `手机端派单满 ${alerts.acceptMinutes} 分钟未接单，系统已改派给 ${to}并排到队尾${w}`
+        : shortage
+          ? `手机端派单满 ${alerts.acceptMinutes} 分钟未接单，系统自动倒牌；没有空闲的同工种技师可改派（缺技师），钟单仍在原技师名下${w}`
+          : s.callType === 'rotation'
+            ? `手机端派单满 ${alerts.acceptMinutes} 分钟未接单，系统自动倒牌${w}`
+            : `手机端派单满 ${alerts.acceptMinutes} 分钟未接单（${CALL_TYPE_LABELS[s.callType]}是客人指定的，不改派），系统自动倒牌，请钟房处理${w}`;
+    const reason = formatAcceptReason(where);
+    const mobileReason = formatAcceptReason(whereMasked);
     const room = roomOf(s);
     await logEvent(tx, {
       technicianId: Number(s.technicianId),
@@ -243,12 +250,12 @@ async function handleAcceptTimeout(deps: Pick<Deps, 'sql' | 'config'>, d: DueRow
     });
     await tx`
       INSERT INTO tech_mobile_events (store_id, technician_id, kind, source_side, target_side, ref_no, summary, actor_id)
-      VALUES (${Number(s.storeId)}, ${Number(s.technicianId)}, 'dispatch', 'system', 'clockroom', ${s.sessionNo.slice(0, 40)}, ${reason.slice(0, 300)}, ${staffId})`;
+      VALUES (${Number(s.storeId)}, ${Number(s.technicianId)}, 'dispatch', 'system', 'clockroom', ${s.sessionNo.slice(0, 40)}, ${mobileReason.slice(0, 300)}, ${staffId})`;
     if (s.staffId !== null) {
       await notify(tx, [Number(s.staffId)], {
         kind: 'system',
         title: target ? `派单超时已改派：${s.itemName}` : `派单超时已自动倒牌：${s.itemName}`,
-        body: `你在 ${alerts.acceptMinutes} 分钟内未在手机端接钟（${room ? `${room} · ` : ''}手牌 ${s.tagCode}），${target ? '这一钟已改派给别的技师，' : ''}系统已自动将你的排位倒至队尾。`,
+        body: `你在 ${alerts.acceptMinutes} 分钟内未在手机端接钟（${room ? `${room} · ` : ''}手牌 ${maskTag(s.tagCode)}），${target ? '这一钟已改派给别的技师，' : ''}系统已自动将你的排位倒至队尾。`,
         link: '/pages/tech-mobile/index',
         ref: { type: 'tech_dispatch_expired', id: Number(s.id) },
       });
@@ -349,13 +356,17 @@ async function handleStartOverdue(deps: Pick<Deps, 'sql' | 'config'>, d: DueRow,
     const today = await businessDate(tx, deps as Deps, now);
     const staffId = Number(d.createdBy);
     const where = whereText(s);
+    const whereMasked = whereText(s, true);
     const room = roomOf(s);
     const late = Math.max(1, Math.round((now.getTime() - deadline.getTime()) / 60_000));
-    const reason = first
-      ? mobile
-        ? `手机端接单满 ${alerts.startMinutes} 分钟未在对应终端起钟${where}，钟房已标红并弹窗提醒`
-        : `叫号满 ${alerts.startMinutes} 分钟还没到房起钟${where}`
-      : `起钟超时第 ${s.alerts} 次再提醒：已超 ${late} 分钟还没起钟${where}`;
+    const formatStartReason = (w: string) =>
+      first
+        ? mobile
+          ? `手机端接单满 ${alerts.startMinutes} 分钟未在对应终端起钟${w}，钟房已标红并弹窗提醒`
+          : `叫号满 ${alerts.startMinutes} 分钟还没到房起钟${w}`
+        : `起钟超时第 ${s.alerts} 次再提醒：已超 ${late} 分钟还没起钟${w}`;
+    const reason = formatStartReason(where);
+    const mobileReason = formatStartReason(whereMasked);
     if (first && mobile) await tx`UPDATE technician_sessions SET mobile_start_overdue_at = ${now} WHERE id = ${s.id}`;
     await logEvent(tx, {
       technicianId: Number(s.technicianId),
@@ -368,7 +379,7 @@ async function handleStartOverdue(deps: Pick<Deps, 'sql' | 'config'>, d: DueRow,
     });
     await tx`
       INSERT INTO tech_mobile_events (store_id, technician_id, kind, source_side, target_side, ref_no, summary, actor_id)
-      VALUES (${Number(s.storeId)}, ${Number(s.technicianId)}, 'dispatch', 'system', 'clockroom', ${s.sessionNo.slice(0, 40)}, ${reason.slice(0, 300)}, ${staffId})`;
+      VALUES (${Number(s.storeId)}, ${Number(s.technicianId)}, 'dispatch', 'system', 'clockroom', ${s.sessionNo.slice(0, 40)}, ${mobileReason.slice(0, 300)}, ${staffId})`;
     const recipients = await storeRecipientsFor(tx, Number(s.storeId), 'technician.dispatch');
     if (recipients.length) {
       await notify(tx, recipients, {
