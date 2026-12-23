@@ -621,6 +621,9 @@ export const ERP_OP_TYPES = [
   'gf_create',
   'gf_act',
   'gf_advance',
+  // 部门自己的东西（迁移 1083）：虚拟资产、部门退库，只能查回、作废自己的
+  'virtual_asset',
+  'dept_return',
 ] as const;
 export type ErpOpType = (typeof ERP_OP_TYPES)[number];
 export const ERP_OP_LABELS: Record<ErpOpType, string> = {
@@ -683,6 +686,8 @@ export const ERP_OP_LABELS: Record<ErpOpType, string> = {
   ar_collection: '回款登记',
   asset_card: '资产建卡',
   asset_stocktake: '开始扫码盘点',
+  virtual_asset: '虚拟资产登记与处理',
+  dept_return: '部门退库',
   patrol_point: '新建巡场场所',
   linen_doc: '布草单据',
   cost_card: '建成本卡',

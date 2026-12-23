@@ -4,6 +4,7 @@
 import type { FastifyInstance } from 'fastify';
 import { approvalChecks } from '../approvals/engine';
 import { z } from 'zod';
+import { currentStoreId } from '../../lib/store-context';
 import {
   CENTRAL_WAREHOUSE_ID,
   ISSUE_SIGN_DUE_DAYS,
@@ -163,6 +164,8 @@ export async function inventoryOverview(db: Db, timeZone: string): Promise<Inven
     SELECT
       (SELECT count(*) FROM inv_docs WHERE doc_type = 'issue' AND status = 'confirmed' AND warehouse_id IS NOT NULL
          AND dept_signed_at IS NULL AND confirmed_at < now() - make_interval(days => ${ISSUE_SIGN_DUE_DAYS})) AS unsigned_issues,
+      -- 部门退库等库管收货的（迁移 1083，docs/DEPT_ITEMS.md）
+      (SELECT count(*)::int FROM dept_returns WHERE status = 'submitted' AND store_id = ${currentStoreId()}) AS dept_returns_waiting,
       -- 急采待仓库验收：已经按金额分级审批过的（8.0.1；还在审批中的不算）
       (SELECT count(*) FROM inv_docs WHERE doc_type = 'receipt' AND urgent AND status = 'submitted' AND urgent_approved_at IS NOT NULL) AS urgent_to_verify,
       (SELECT count(*) FROM inv_docs WHERE doc_type = 'receipt' AND urgent AND status = 'confirmed' AND purchase_order_id IS NULL) AS urgent_to_backfill,

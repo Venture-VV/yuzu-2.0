@@ -58,12 +58,18 @@ afterAll(async () => ctx?.close());
 
 async function rollback() {
   const down = (name: string) => readFile(new URL(`../docs/rollback/${name}.down.sql`, import.meta.url), 'utf8');
-  // 1081 在同一作废类型约束末尾追加了报表类型。逆序撤回，再验证 1050 对原约束的保护。
+  // 1083 与 1081 先后在同一作废类型约束末尾追加了类型。逆序撤回，再验证 1050 对原约束的保护。
+  // 1083 的脚本自带 BEGIN / COMMIT，去掉才不会把演练提交了
+  const deptItems = [await down('1084_dept_items_validate'), (await down('1083_dept_items')).replace(/^(BEGIN|COMMIT);$/gm, '')];
   const unvalidateBoard = await down('1082_board_releases_validate');
   const dropBoard = await down('1081_board_releases');
   const undo = await down('1051_gf_advances_validate');
   const drop = await down('1050_gf_advances');
   return ctx.sql.begin(async (tx) => {
+    for (const s of deptItems) await tx.unsafe(s);
+    const [dept] =
+      await tx`SELECT to_regclass('virtual_assets') IS NULL AND to_regclass('dept_returns') IS NULL AS dropped, (SELECT count(*)::int FROM schema_migrations WHERE version IN ('1083_dept_items.sql','1084_dept_items_validate.sql')) AS n`;
+    expect(dept).toMatchObject({ dropped: true, n: 0 });
     await tx.unsafe(unvalidateBoard);
     await tx.unsafe(dropBoard);
     const [board] =

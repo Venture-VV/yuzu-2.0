@@ -703,6 +703,8 @@ export interface InventoryOverview {
   scopeName: string;
   /** 领料超过 ISSUE_SIGN_DUE_DAYS 天部门没签收 */
   unsignedIssues: number;
+  /** 部门退库等库管收货的（迁移 1083） */
+  deptReturnsWaiting: number;
   /** 急采待仓库验收、待补采购单 */
   urgentToVerify: number;
   urgentToBackfill: number;

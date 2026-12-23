@@ -3,21 +3,28 @@
 
 import { can, type Permission } from '@shared/permissions';
 import type { Db } from '../db';
+import { DEFAULT_STORE_ID } from '../lib/store-context';
 import { resolveStaffActor } from './session';
 
-/** 有这项权限的在职同事；storeId 给了就只要挂在这家门店的 */
+/** 有这项权限的在职同事；storeId 给了就只要挂在这家门店的（没挂任何门店的按本店算，与登录时一样） */
 export async function permissionHolders(db: Db, permission: Permission, opts: { storeId?: number } = {}): Promise<number[]> {
   // 先按库里提到这项权限的地方粗筛，再逐个按算好的权限核对
   const candidates = await db<{ id: number }[]>`
     SELECT st.id FROM staff st
     WHERE st.active AND NOT st.system AND st.role <> 'owner'
       AND NOT EXISTS (SELECT 1 FROM position_catalog pc WHERE pc.key = st.position AND pc.all_permissions)
-      ${opts.storeId === undefined ? db`` : db`AND EXISTS (SELECT 1 FROM staff_stores ss WHERE ss.staff_id = st.id AND ss.store_id = ${opts.storeId})`}
+      ${
+        opts.storeId === undefined
+          ? db``
+          : db`AND (EXISTS (SELECT 1 FROM staff_stores ss WHERE ss.staff_id = st.id AND ss.store_id = ${opts.storeId})
+                 OR (${opts.storeId}::bigint = ${DEFAULT_STORE_ID}::bigint AND NOT EXISTS (SELECT 1 FROM staff_stores ss WHERE ss.staff_id = st.id)))`
+      }
       AND (EXISTS (SELECT 1 FROM position_suggestions ps WHERE ps.position_key = st.position AND ps.permission = ${permission})
            OR st.permission_adjust::text LIKE ${`%${permission}%`}
            OR coalesce((SELECT value::text FROM settings WHERE key = 'position_permissions'), '') LIKE ${`%${permission}%`}
            -- 还在用旧岗位的账号（8.2.45，Codex 审查 #99）：店总默认有，旧岗位的权限表加过的也算
-           OR (st.position IS NULL AND (st.role = 'store_manager' OR coalesce((SELECT value::text FROM settings WHERE key = 'role_permissions'), '') LIKE ${`%${permission}%`})))
+           -- 没选新岗位、按职责给权限的后勤账号（2026-12-23：退库通知漏了这样的库管）
+           OR (st.position IS NULL AND (st.role = 'store_manager' OR cardinality(st.duties) > 0 OR coalesce((SELECT value::text FROM settings WHERE key = 'role_permissions'), '') LIKE ${`%${permission}%`})))
     ORDER BY st.id`;
   const ids: number[] = [];
   for (const c of candidates) {

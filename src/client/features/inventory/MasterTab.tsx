@@ -30,6 +30,7 @@ import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Field, Input, MoneyInput, Notice, Segmented, Select, Skeleton } from '../../components/ui';
 import { SimRule } from './parts';
+import { DepartmentMemberList } from '../dept-items/DepartmentMembers';
 import { useDepartments, useInvalidateInventory, useMaterials, useSuppliers } from './queries';
 import { SUPPLIER_FILTERS, suppliersInView, type SupplierFilter } from './supplierFilters';
 import {
@@ -1231,6 +1232,8 @@ function Departments({ editable }: { editable: boolean }) {
   const invalidate = useInvalidateInventory();
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
+  // 点开看成员（店主 2026-12-23）：一次只展开一个部门
+  const [openId, setOpenId] = useState<number | null>(null);
   // 部门主管（8.0.17，LC1）：需求单要主管确认时由他确认。名单只有能维护档案的人取得到
   const heads = useQuery({ queryKey: ['inv', 'department-head-options'], queryFn: () => api.get<{ id: number; name: string }[]>('/api/inventory/department-head-options'), enabled: editable });
   const save = async (d: Department | null, body: { name: string; active: boolean; sortOrder: number; headId?: number | null }) => {
@@ -1257,7 +1260,7 @@ function Departments({ editable }: { editable: boolean }) {
         每个部门有一个小仓（新建部门时自动建）：仓库登记领料进部门小仓，部门在「本部门小仓」签收、耗用、盘点。停用部门前要先把它的小仓清空（退回总仓或盘点到 0）。
       </p>
       <div className="overflow-hidden rounded-lg border border-line bg-card shadow-card">
-        <div className="hidden grid-cols-[minmax(0,1fr)_11rem_5.5rem] gap-3 border-b border-line bg-paper-2/60 px-4 py-2 text-[12.5px] font-semibold text-ink-3 sm:grid">
+        <div className="hidden grid-cols-[minmax(0,1fr)_11rem_9.5rem] gap-3 border-b border-line bg-paper-2/60 px-4 py-2 text-[12.5px] font-semibold text-ink-3 sm:grid">
           <span>部门</span>
           <span>主管</span>
           <span className="text-right">操作</span>
@@ -1266,7 +1269,7 @@ function Departments({ editable }: { editable: boolean }) {
           {departments.data?.map((d) => (
             <li
               key={d.id}
-              className={cn('grid grid-cols-1 items-center gap-x-3 gap-y-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_11rem_5.5rem]', !d.active && 'opacity-55')}
+              className={cn('grid grid-cols-1 items-center gap-x-3 gap-y-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_11rem_9.5rem]', !d.active && 'opacity-55')}
               data-testid={`department-row-${d.id}`}
             >
               <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -1303,12 +1306,20 @@ function Departments({ editable }: { editable: boolean }) {
                 <span className="text-[12.5px] text-ink-3">{d.head ? `主管 ${d.head.name}` : '没设主管'}</span>
               )}
               <div className="flex sm:justify-end">
+                <Button size="sm" variant="ghost" aria-expanded={openId === d.id} onClick={() => setOpenId(openId === d.id ? null : d.id)} data-testid={`department-members-toggle-${d.id}`}>
+                  {openId === d.id ? '收起' : '成员'}
+                </Button>
                 {editable && (
                   <Button size="sm" variant="ghost" disabled={busy} onClick={() => save(d, { name: d.name, active: !d.active, sortOrder: d.sortOrder })}>
                     {d.active ? '停用' : '启用'}
                   </Button>
                 )}
               </div>
+              {openId === d.id && (
+                <div className="col-span-full">
+                  <DepartmentMemberList id={d.id} name={d.name} />
+                </div>
+              )}
             </li>
           ))}
         </ul>
