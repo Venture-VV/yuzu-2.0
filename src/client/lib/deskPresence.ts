@@ -16,7 +16,8 @@ let version = 0;
 let others: readonly DeskPresence[] = [];
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((fn) => fn());
-const bump = () => {
+/** 登记的变了：马上报到一次（先占住 lib/deskHold.ts 也用这一个） */
+export const bumpPresence = () => {
   version += 1;
   emit();
 };
@@ -29,9 +30,9 @@ const subscribe = (fn: () => void) => {
 export function claimDesk(claim: DeskClaim): () => void {
   const key = Symbol('desk');
   claims.set(key, claim);
-  bump();
+  bumpPresence();
   return () => {
-    if (claims.delete(key)) bump();
+    if (claims.delete(key)) bumpPresence();
   };
 }
 
@@ -66,10 +67,10 @@ export function setOthers(next: readonly DeskPresence[]): void {
 export function usePresenceOthers(refreshOn = ''): readonly DeskPresence[] {
   useEffect(() => {
     watchers += 1;
-    if (watchers === 1 || refreshOn) bump();
+    if (watchers === 1 || refreshOn) bumpPresence();
     return () => {
       watchers -= 1;
-      if (!watchers) bump();
+      if (!watchers) bumpPresence();
     };
   }, [refreshOn]);
   return useSyncExternalStore(subscribe, () => others);

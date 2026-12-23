@@ -7,7 +7,7 @@ import { expect } from 'vitest';
 import { test } from './steps';
 import type { AreaStatus } from '../src/shared/desk-areas';
 import type { BoardTag } from '../src/shared/frontdesk';
-import { kidHosts, kidsLeftAfterPartial, leftAfterPartial, planTags, type Sex } from '../src/client/features/frontline/issueDeskModel';
+import { carryMarks, kidHosts, kidsLeftAfterPartial, leftAfterPartial, movedCodes, planTags, type AvoidTags, type Sex } from '../src/client/features/frontline/issueDeskModel';
 
 const tag = (code: string, zone: Sex) => ({ code, zone, kind: 'normal', active: true, locked: false, serviceStatus: 'normal', visit: null }) as unknown as BoardTag;
 const TAGS = [...Array.from({ length: 20 }, (_, i) => tag(`A${101 + i}`, 'male')), ...Array.from({ length: 6 }, (_, i) => tag(`B${201 + i}`, 'female'))];
@@ -69,5 +69,49 @@ test('kidsLeftAfterPartial：只发出去一部分时还没记上的儿童', asy
   });
   await step('都没发出去：全留下', () => {
     expect(kidsLeftAfterPartial(hosts, new Set())).toEqual({ boys: 1, girls: 2 });
+  });
+});
+
+// 防并发 BK19（docs/PENDING_DECISIONS.md「防并发」）：别处发卡台正在发的牌不自动分；换了牌，会员、称呼跟过去
+test('planTags：别处正在发的牌', async ({ step }) => {
+  const plan = (male: number, avoid: AvoidTags, manual: Record<Sex, string[]> = NO_MANUAL) => planTags(TAGS, AREAS, (s) => (s === 'male' ? male : 0), NO_PREF, manual, avoid).male;
+  const busy = (codes: readonly string[], level: 1 | 2 = 2) => new Map(codes.map((c) => [c, level] as const));
+  await step('跳过别处正在发的，接着往下分', () => {
+    expect(plan(2, new Map()).codes).toEqual(['A101', 'A102']);
+    expect(plan(2, busy(['A101', 'A103'])).codes).toEqual(['A102', 'A104']);
+  });
+  await step('别处放回来的也不跳回去（牌可能已经拿在手上了），别的用完了再用', () => {
+    expect(plan(2, busy(['A101', 'A103'], 1)).codes).toEqual(['A102', 'A104']);
+    expect(plan(19, new Map([['A101', 2] as const, ['A102', 1] as const])).codes.slice(-1)).toEqual(['A102']);
+  });
+  await step('空牌只剩别处正在发的：照样分到、不说不够（按 Enter 时再问要不要接手），排在最后', () => {
+    const got = plan(20, busy(['A101', 'A102']));
+    expect([got.short, got.codes.length, got.codes.slice(-2)]).toEqual([0, 20, ['A101', 'A102']]);
+    expect(plan(21, busy(['A101'])).short).toBe(1);
+  });
+  await step('手点、滴卡的牌照旧先占位，不管别处', () => {
+    expect(plan(2, busy(['A105']), { male: ['A105'], female: [] }).codes).toEqual(['A105', 'A101']);
+  });
+  await step('先找一个能一次放下的区：别处正在发的不算空位', () => {
+    const two = [area('male', 'A'), area('male', 'C')];
+    const tags = [tag('A1', 'male'), tag('A2', 'male'), tag('C1', 'male'), tag('C2', 'male')];
+    const of = (avoid: AvoidTags) => planTags(tags, two, (s) => (s === 'male' ? 2 : 0), NO_PREF, NO_MANUAL, avoid).male.codes;
+    expect(of(new Map())).toEqual(['A1', 'A2']);
+    expect(of(busy(['A2']))).toEqual(['C1', 'C2']);
+  });
+});
+
+test('movedCodes、carryMarks：换了牌，会员、称呼、类型跟过去', async ({ step }) => {
+  const before = order({ male: 3, female: 1 });
+  const after = planTags(TAGS, AREAS, (s) => (s === 'male' ? 3 : 1), NO_PREF, NO_MANUAL, new Map([['A101', 2]]));
+  const moved = movedCodes(before, after);
+  await step('A101 让出去，换上 A104；没换的不动', () => {
+    expect([...moved]).toEqual([['A101', 'A104']]);
+    expect(carryMarks({ A101: '王先生', A102: '李先生' }, moved)).toEqual({ A104: '王先生', A102: '李先生' });
+    const same = { A102: '李先生' };
+    expect(carryMarks(same, moved)).toBe(same);
+  });
+  await step('人数改少了：少掉的没有换上的，不算换牌', () => {
+    expect(movedCodes(before, order({ male: 2, female: 1 })).size).toBe(0);
   });
 });

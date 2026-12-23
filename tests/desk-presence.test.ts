@@ -2,6 +2,7 @@
 //   正在操作标签（谁正在结账、加单）与「别处正在结账，还要加吗」。只提醒：标签关了、没报到，下单和结账照常。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { HoldReply } from '../src/shared/desk-hold';
 import { SETTLING_SEEN_HEADER, type DeskPresence } from '../src/shared/desk-presence';
 import { DEFAULT_STORE_ID } from '../src/server/lib/store-context';
 import { clearPresence } from '../src/server/modules/frontdesk/desk-presence';
@@ -166,6 +167,68 @@ describe('别处正在结账时加单', () => {
   });
 });
 
+// 先占住（BK19，店主 2026-12-23「可以接手 按方案开工」）：跟着同一次报到走；怎么算占上在 desk-holds-unit.test.ts，这里核对接口、权限、开关
+describe('先占住房间、手牌', () => {
+  const page = { li: randomUUID(), clerk: randomUUID() };
+  let seq = 0;
+  const hold = async (cookie: string, p: string, holds: object[]) => {
+    seq += 1;
+    const r = await api(ctx.app, cookie, 'POST', '/api/frontdesk/presence', { page: p, seq, device: '', items: [], holds });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    return r.body as HoldReply & { others: DeskPresence[] };
+  };
+  const room = (over: object = {}) => ({ id: randomUUID(), kind: 'room', act: 'open', keys: ['s1'], party: 1, seats: 1, auto: false, take: false, ...over });
+
+  it('前台先选中的房间，别处当场拿到是谁；接手以后前台下一次报到就知道', async () => {
+    const mine = room();
+    expect(await hold(ctx.clerk, page.clerk, [mine])).toMatchObject({ holdOn: true, holds: [], clashes: [] });
+    const other = room();
+    expect((await hold(li, page.li, [other])).clashes).toEqual([{ claim: other.id, key: 's1', taken: false, by: expect.objectContaining({ kind: 'room', act: 'open', sameStaff: false }) }]);
+    expect((await hold(li, page.li, [room({ take: true })])).clashes).toEqual([]);
+    expect((await hold(ctx.clerk, page.clerk, [mine])).clashes[0]).toMatchObject({ claim: mine.id, taken: true });
+    await hold(ctx.clerk, page.clerk, []);
+    await hold(li, page.li, []);
+  });
+
+  it('退出登录：占着的房间、正在操作标签马上放开，不等 45 秒', async () => {
+    const temp = await login(ctx.app, 'pli');
+    const v = await enter();
+    const mine = room();
+    seq += 1;
+    await api(ctx.app, temp, 'POST', '/api/frontdesk/presence', { page: randomUUID(), seq, device: '', items: [{ action: 'settle', visitIds: [v], sessionIds: [] }], holds: [mine] });
+    const before = await hold(ctx.clerk, page.clerk, []);
+    expect(before.holds).toHaveLength(1);
+    expect(before.others).toHaveLength(1);
+    expect((await api(ctx.app, temp, 'POST', '/api/auth/logout')).status).toBe(200);
+    expect(await hold(ctx.clerk, page.clerk, [])).toMatchObject({ holds: [], others: [] });
+  });
+
+  it('同一个浏览器换了账号：这个页面原来占着的跟着过去，不当成别处', async () => {
+    const mine = room();
+    await hold(ctx.clerk, page.clerk, [mine]);
+    expect(await hold(li, page.clerk, [mine])).toMatchObject({ holds: [], clashes: [] });
+    expect((await hold(ctx.clerk, randomUUID(), [])).holds).toMatchObject([{ keys: ['s1'], by: '小李' }]);
+    await hold(li, page.clerk, []);
+  });
+
+  it('旧页面不带占位照旧报到；一次报太多、编号不对的不收', async () => {
+    expect((await report(li, [])).others).toEqual([]);
+    for (const holds of [Array.from({ length: 41 }, () => room()), [room({ kind: 'table' })], [room({ keys: [''] })]])
+      expect((await api(ctx.app, li, 'POST', '/api/frontdesk/presence', { page: page.li, seq: 9_999, items: [], holds })).status).toBe(400);
+  });
+
+  it('后台关掉「先占住」：不占也不拦，正在操作标签照旧', async () => {
+    await hold(ctx.clerk, page.clerk, [room()]);
+    const off = await api(ctx.app, ctx.owner, 'PUT', '/api/frontdesk/rules', { deskHold: false });
+    expect(off.status, JSON.stringify(off.body)).toBe(200);
+    expect(await hold(li, page.li, [room()])).toMatchObject({ holdOn: false, holds: [], clashes: [], on: true });
+    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/frontdesk/rules', { deskHold: true })).status).toBe(200);
+    // 关掉的时候记着的都清了：重新打开从头算
+    expect((await hold(li, page.li, [room()])).clashes).toEqual([]);
+    await hold(li, page.li, []);
+  });
+});
+
 describe('后台关掉', () => {
   it('不留标签、不问；重新打开以后照旧', async () => {
     const set = (deskPresence: boolean) => api(ctx.app, ctx.owner, 'PUT', '/api/frontdesk/rules', { deskPresence });
@@ -175,7 +238,7 @@ describe('后台关掉', () => {
     try {
       // 关掉以前留下的标签也不再问
       expect((await charge(li, v, [])).status).toBe(200);
-      expect(await report(li, [])).toEqual({ on: false, others: [] });
+      expect(await report(li, [])).toEqual({ on: false, others: [], holdOn: true, holds: [], clashes: [] });
     } finally {
       expect((await set(true)).status).toBe(200);
     }

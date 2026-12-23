@@ -550,6 +550,21 @@ export async function ruleCatalog(db: Db): Promise<RuleEntry[]> {
     dflt: fdd.deskPresence,
     metaKey: 'frontdesk_rules',
   });
+  // 防并发 BK19（第三期）：先占住
+  add({
+    key: 'frontdesk_rules.deskHold',
+    group: 'frontdesk',
+    label: '先占住',
+    value: fd.deskHold ? '开' : '关',
+    defaultValue: fdd.deskHold ? '开' : '关',
+    pending: false,
+    section: 'tags',
+    tab: 'rules',
+    hint: '谁先选中一间房、一张手牌就先替谁占着，别人点到时当场说、能换一个也能接手',
+    current: fd.deskHold,
+    dflt: fdd.deskHold,
+    metaKey: 'frontdesk_rules',
+  });
   // 防并发 BK16（第二期）：没加上的单一直提醒
   add({
     key: 'frontdesk_rules.unplacedReminder',

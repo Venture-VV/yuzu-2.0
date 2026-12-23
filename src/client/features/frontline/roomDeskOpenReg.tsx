@@ -25,6 +25,8 @@ import { guestsNote, openRegMissing } from './roomDeskRoster';
 export interface SideHandle {
   swipe: (code: string) => Promise<{ ok: boolean; text: string }>;
   key: (e: KeyboardEvent) => void;
+  /** 开房登记已经刷了的手牌（这间被接手了，换一间时带过去） */
+  tags?: () => string[];
 }
 
 interface Row {
@@ -53,8 +55,8 @@ export function OpenRegBox({
 }: {
   room: Room;
   now: number;
-  /** 刷了手牌再选的这间（休闲娱乐页、底部输入框）：先登记这一张 */
-  first?: string;
+  /** 刷了手牌再选的这间（休闲娱乐页、底部输入框）先登记这一张；原来那间被别处接手了、换到这间的，带着已经刷过的几张 */
+  first: readonly string[];
   /** 能查手牌（钟房派钟、项目安排）：登记时就查是不是在店客人；不能查的开房时服务端核对 */
   canLookup: boolean;
   hotel: ReturnType<typeof useHotelOps>;
@@ -63,7 +65,7 @@ export function OpenRegBox({
   onOpened: () => void;
 }) {
   const op = hotel.ops.open;
-  const [rows, setRows] = useState<Row[]>(first ? [{ code: first, info: null }] : []);
+  const [rows, setRows] = useState<Row[]>(() => first.map((code) => ({ code, info: null })));
   const [text, setText] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   const [looking, setLooking] = useState<string | null>(null);
@@ -98,7 +100,8 @@ export function OpenRegBox({
   // 刷了手牌再选的这间：查一下那一张（能查的账户）
   useEffect(() => {
     autoFocusField(tagRef.current);
-    if (first && canLookup) void lookup(first).then((info) => setRows((rs) => (info === 'bad' ? rs.filter((r) => r.code !== first) : rs.map((r) => (r.code === first ? { ...r, info } : r)))));
+    if (canLookup)
+      for (const code of first) void lookup(code).then((info) => setRows((rs) => (info === 'bad' ? rs.filter((r) => r.code !== code) : rs.map((r) => (r.code === code ? { ...r, info } : r)))));
     // 只在打开时
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -227,6 +230,7 @@ export function OpenRegBox({
     }
   };
   handle.current = {
+    tags: () => rows.map((r) => r.code),
     swipe: async (code) => {
       autoFocusField(tagRef.current);
       return add(code);

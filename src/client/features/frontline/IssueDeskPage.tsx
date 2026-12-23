@@ -60,8 +60,10 @@ import { IssueDeskAreas, IssueDeskInput, IssueDeskOrder } from './IssueDeskOrder
 import { ChecksDialog, FindGuestDialog } from '../frontdesk/ToolDialogs';
 import { RiskAlertsDialog } from '../frontdesk/guest';
 import { SwapDialog } from '../frontdesk/VisitDialogs';
+import { useHeldTags, useTagClaims } from './issueDeskHolds';
 import {
   byCode,
+  carryMarks,
   createKeyGuard,
   groupMates,
   groupTags,
@@ -291,9 +293,12 @@ export function IssueDeskPage() {
   const codeMode = buf[focus].length >= 3 || /^[A-Za-z]/.test(buf[focus]);
   /** 这一格写的是手动进单的张数（敲牌号、点牌进单以后页面自己写的人数）：再敲字母是下一张牌号（#820） */
   const shownManualCount = (s: Sex) => manual[s].length > 0 && buf[s] === String(manual[s].length);
+  const op = useFrontdeskOp<CheckinResult>({ type: 'checkin', visitId: null, staffName: session.staff.displayName, pick: (found) => ('checkin' in found ? found.checkin : null) });
+  // 先占住（防并发 BK19，issueDeskHolds.ts）：别处正在发的牌不自动分
+  const held = useHeldTags(countFor('male') + countFor('female') + manual.male.length + manual.female.length > 0, op.locked, () => board.refetch());
   // 只跟着两格的人数重算（敲牌号、读卡器打进来的字不改人数，不用每个字都重新分一遍牌）
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const plan = useMemo(() => planTags(tags, areas, countFor, pref, manual), [tags, areas, countFor('male'), countFor('female'), pref, manual]);
+  const plan = useMemo(() => planTags(tags, areas, countFor, pref, manual, held.avoid), [tags, areas, countFor('male'), countFor('female'), pref, manual, held.avoid]);
   const allCodes = [...plan.male.codes, ...plan.female.codes];
   const typeCats = cats;
   /** 1 米以下儿童记在哪几张牌上、各几位（男童记第一张男宾牌、女童记第一张女宾牌，没有那一边的记第一张） */
@@ -301,6 +306,22 @@ export function IssueDeskPage() {
   const serving = allCodes.length > 0 || typedCount('male') > 0 || typedCount('female') > 0 || kidsCount(small) > 0;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const mine = useMemo(() => new Set(allCodes), [plan]);
+  const tagClaims = useTagClaims({
+    kit,
+    toast,
+    serving,
+    frozen: op.locked,
+    plan,
+    manual,
+    by: held.by,
+    avoid: held.avoid,
+    giveBack: (codes) => setManual((m) => ({ male: m.male.filter((c) => !codes.includes(c)), female: m.female.filter((c) => !codes.includes(c)) })),
+    carry: (moved) => {
+      setMemberOf((x) => carryMarks(x, moved));
+      setLabelOf((x) => carryMarks(x, moved));
+      setCatSt((x) => ({ counts: x.counts, pinned: carryMarks(x.pinned, moved) }));
+    },
+  });
 
   // ── 右边：在店已登记，一组一行；主牌 = 组里最早发的那张（柚子没有「主牌」，页面自己算） ──
   const groups = useMemo(() => groupTags(tags), [tags]);
@@ -318,7 +339,6 @@ export function IssueDeskPage() {
     if (serving) toast({ tone: 'info', title: '先把这一单发完，或按 Esc 清空，再看客人卡' });
   };
 
-  const op = useFrontdeskOp<CheckinResult>({ type: 'checkin', visitId: null, staffName: session.staff.displayName, pick: (found) => ('checkin' in found ? found.checkin : null) });
   /** 接待单这一块显不显示：正在接待，或者发牌有一笔没收到结果（处理面板在接待单里） */
   const showOrder = serving || !!op.pending;
   const defaultTicket = (ticketTypes.data ?? []).find((t) => t.isDefault && t.active)?.id;
@@ -648,7 +668,7 @@ export function IssueDeskPage() {
       const order = areas.filter((a) => a.zone === s && a.state !== 'full').map((a) => a.area);
       const to = order.flatMap((a) =>
         tags
-          .filter((x) => x.zone === s && x.kind === 'normal' && tagArea(x.code) === a && tagIssuable(x) && !used.has(x.code))
+          .filter((x) => x.zone === s && x.kind === 'normal' && tagArea(x.code) === a && tagIssuable(x) && !used.has(x.code) && !held.by.has(x.code))
           .map((x) => x.code)
           .sort(byCode),
       )[0];
@@ -687,6 +707,8 @@ export function IssueDeskPage() {
     }
     const short = SEXES.find((s) => plan[s].short > 0);
     if (short) return toast({ tone: 'error', title: `${ZONE_LABELS[short].title}区空牌不够`, body: `还差 ${plan[short].short} 张；改少人数，或等有人离场` });
+    // 别处是不是也在发这几张：等第一次回话，牌换了、要先问的这一下不发
+    if (!(await tagClaims.go())) return;
     // VIP 柜：后台打开「只许等级够的会员用」时，会员等级够不够用这一级的柜（哪一档能用几级以柚子后台「VIP 柜」的设置为准）；不够先问。
     // 1205-03 起默认关着：VIP 柜谁都能发，普通员工直接发，不问授权、不核验身份
     const needs: VipGrantTag[] = (board.data?.rules.vipMemberOnly ? allCodes : []).flatMap((code) => {
@@ -1234,6 +1256,7 @@ export function IssueDeskPage() {
           sense={stableSense}
           cardId={cardId}
           companions={companions}
+          issuing={held.texts}
         />
 
         {/* 右上：在店已登记（一组一行，主牌打头） */}
