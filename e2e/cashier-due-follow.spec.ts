@@ -204,6 +204,8 @@ test.describe('收款中账单在别处变了（防并发 BK18）', () => {
       await page.keyboard.press('Shift+Space');
       await expect(page.getByTestId('team-count')).toHaveAttribute('data-stay', '1');
       await expect(page.getByTestId('checkout-start')).toBeEnabled();
+      // 买单不离场的那张单独取应收：两张的都到了再开始收，开始时的数才是两张一起的
+      await expect(page.getByTestId('checkout-due')).toHaveAttribute('data-stays', /^[1-9]/);
       await page.keyboard.press('F12');
       await expect(page.getByTestId('pay-dock')).toBeVisible();
       const left = page.getByTestId('checkout-due');
