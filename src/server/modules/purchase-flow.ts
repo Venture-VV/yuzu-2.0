@@ -32,7 +32,7 @@ import { forbidden, notFound } from '../lib/errors';
 import { parse } from '../lib/validate';
 import { shiftDate } from '@shared/labels';
 import { approvalBrief } from './approvals/engine';
-import { poSettlement } from './inventory/common';
+import { poSettlement, requestLineStoppedSql } from './inventory/common';
 import { loadPurchaseRules } from './inventory/purchase-rules';
 import { poMoney } from './inventory/purchasing';
 import { loadPaymentRules } from './payments/rules';
@@ -81,6 +81,8 @@ async function context(db: Db, actor: Actor, timezone: string): Promise<Ctx> {
 const ORDERED = (db: Db) => db`
   EXISTS (SELECT 1 FROM purchase_order_line_requests x JOIN purchase_order_lines pl ON pl.id = x.po_line_id JOIN purchase_orders po ON po.id = pl.po_id
           WHERE x.request_line_id = l.id AND po.status <> 'cancelled')`;
+/** 需求行还没下单、也没终止（docs/DEPT_ITEMS.md 第 4 节） */
+const UNORDERED = (db: Db) => db`NOT ${ORDERED(db)} AND ${requestLineStoppedSql(db)} = 0`;
 
 function requestFact(c: Ctx, id: number) {
   let p = c.requests.get(id);
@@ -94,7 +96,8 @@ function requestFact(c: Ctx, id: number) {
                r.stock_check, r.stock_check_since, r.stock_checked_at,
                (SELECT count(*)::int FROM purchase_request_lines l WHERE l.request_id = r.id) AS line_count,
                coalesce((SELECT string_agg(l.name, '、' ORDER BY l.line_no) FROM purchase_request_lines l WHERE l.request_id = r.id AND l.line_no <= 3), '') AS summary,
-               (SELECT count(*)::int FROM purchase_request_lines l WHERE l.request_id = r.id AND NOT ${ORDERED(db)}) AS unordered_lines,
+               (SELECT count(*)::int FROM purchase_request_lines l WHERE l.request_id = r.id AND ${UNORDERED(db)}) AS unordered_lines,
+               NOT EXISTS (SELECT 1 FROM purchase_request_lines l WHERE l.request_id = r.id AND ${requestLineStoppedSql(db)} < l.qty_milli) AS all_stopped,
                coalesce((SELECT sum(round(l.qty_milli::numeric * l.ref_price_cents / 1000)) FROM purchase_request_lines l
                          WHERE l.request_id = r.id AND l.ref_price_cents IS NOT NULL), 0)::float8 AS estimate_cents,
                (SELECT count(*)::int FROM purchase_request_lines l WHERE l.request_id = r.id AND l.ref_price_cents IS NOT NULL) AS priced_lines,
@@ -138,6 +141,7 @@ function requestFact(c: Ctx, id: number) {
         lineCount,
         summary: lineCount > 3 ? `${String(r.summary)} 等 ${lineCount} 项` : String(r.summary),
         unorderedLines: Number(r.unorderedLines),
+        allStopped: status === 'approved' && r.allStopped === true,
         estimateCents: Math.round(Number(r.estimateCents)),
         pricedLines: Number(r.pricedLines),
         poIds: ids(r.poIds),
@@ -159,14 +163,15 @@ function poFact(c: Ctx, id: number) {
                -- 供应商在订单确认链接里承诺的到货日（8.0.21 供应商门户）优先
                coalesce((SELECT c.promised_date FROM po_supplier_confirmations c WHERE c.purchase_order_id = po.id AND c.po_revision = po.revision), po.expected_date) AS expected_date, po.created_at,
                cb.display_name AS created_by_name, po.approved_at, ab.display_name AS approved_by_name, po.returned_reason, po.close_reason, po.sourcing_event_id,
-               (SELECT count(*)::int FROM purchase_order_lines pl WHERE pl.po_id = po.id) AS line_count,
+               -- 部门整行终止的不算（docs/DEPT_ITEMS.md 第 4 节）
+               (SELECT count(*)::int FROM purchase_order_lines pl WHERE pl.po_id = po.id AND pl.stopped_milli < pl.base_qty_milli) AS line_count,
                coalesce((SELECT string_agg(m.name, '、' ORDER BY pl.line_no) FROM purchase_order_lines pl JOIN materials m ON m.id = pl.material_id
                          WHERE pl.po_id = po.id AND pl.line_no <= 3), '') AS summary,
                (SELECT max(a.created_at) FROM approval_logs a WHERE a.doc_kind = 'purchase_order' AND a.doc_id = po.id AND a.action = 'submit') AS submitted_at,
                coalesce((SELECT array_agg(DISTINCT rl.request_id ORDER BY rl.request_id) FROM purchase_order_lines pl
                          JOIN purchase_order_line_requests x ON x.po_line_id = pl.id JOIN purchase_request_lines rl ON rl.id = x.request_line_id
                          WHERE pl.po_id = po.id), '{}') AS request_ids,
-               (SELECT count(*)::int FROM purchase_order_lines pl WHERE pl.po_id = po.id AND NOT EXISTS (
+               (SELECT count(*)::int FROM purchase_order_lines pl WHERE pl.po_id = po.id AND pl.stopped_milli < pl.base_qty_milli AND NOT EXISTS (
                   SELECT 1 FROM expense_claim_lines cl JOIN expense_claims ec ON ec.id = cl.claim_id
                   WHERE cl.po_line_id = pl.id AND ec.status IN ('submitted', 'returned', 'confirmed'))) AS unclaimed_lines,
                (SELECT count(*)::int FROM expense_claims ec WHERE ec.purchase_order_id = po.id AND ec.status IN ('submitted', 'returned')) AS claims_pending
@@ -176,9 +181,9 @@ function poFact(c: Ctx, id: number) {
       if (!po || po.status === 'cancelled') return null;
       // 每行订了多少、合格实收多少（与采购单详情同一口径：已生效的单据）
       const lines = await db<{ base: number; received: number }[]>`
-        SELECT pl.base_qty_milli AS base,
+        SELECT pl.base_qty_milli - pl.stopped_milli AS base,
                coalesce((SELECT sum(l.qty_milli) FROM inv_doc_lines l JOIN inv_docs d ON d.id = l.doc_id WHERE l.po_line_id = pl.id AND d.status = 'confirmed'), 0) AS received
-        FROM purchase_order_lines pl WHERE pl.po_id = ${id}`;
+        FROM purchase_order_lines pl WHERE pl.po_id = ${id} AND pl.stopped_milli < pl.base_qty_milli`;
       const receivedLines = lines.filter((l) => Number(l.received) >= Number(l.base)).length;
       const anyReceived = lines.some((l) => Number(l.received) > 0);
       const receiving: ReceivingState = !anyReceived ? 'none' : receivedLines === lines.length ? 'full' : 'partial';
@@ -350,7 +355,7 @@ export async function listPurchaseFlows(db: Db, actor: Actor, timezone: string, 
     SELECT r.id FROM purchase_requests r
     WHERE r.status IN ('submitted', 'returned')
        OR (r.status = 'approved' AND (r.submitted_at AT TIME ZONE ${timezone})::date >= ${since}::date
-           AND EXISTS (SELECT 1 FROM purchase_request_lines l WHERE l.request_id = r.id AND NOT ${ORDERED(db)}))
+           AND EXISTS (SELECT 1 FROM purchase_request_lines l WHERE l.request_id = r.id AND ${UNORDERED(db)}))
     ORDER BY r.id DESC LIMIT ${cap}`;
   const sourcingRows = await db<{ id: number }[]>`
     SELECT e.id FROM sourcing_events e

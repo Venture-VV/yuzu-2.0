@@ -104,8 +104,10 @@ export interface FlowRequestFact {
   deptConfirm: { state: 'none' | 'pending' | 'confirmed'; headName: string | null; confirmedByName: string | null; confirmedAt: string | null };
   lineCount: number;
   summary: string;
-  /** 还没有有效采购单的行数 */
+  /** 还没有有效采购单、也没终止的行数 */
   unorderedLines: number;
+  /** 每一行都终止了、一点没拿到（docs/DEPT_ITEMS.md 第 4 节）；旧的取数没有时按没有 */
+  allStopped?: boolean;
   /** 核库（8.1.10）：待核库、待部门确认替代时「需求审核」写这个；没有的按不用核库 */
   stockCheck?: StockCheckState;
   stockCheckSince?: string | null;
@@ -299,6 +301,8 @@ export function buildPurchaseFlow(f: FlowFacts): PurchaseFlow {
   // 核库转领用（8.1.10）：需求全部从库存领用、不再采购
   const issued = reqs.length > 0 && pos.length === 0 && !sourcing && reqs.every((r) => r.status === 'issued');
   const cancelled = reqs.length > 0 && pos.length === 0 && !sourcing && reqs.every((r) => r.status === 'cancelled');
+  // 部门把每一行都终止了（docs/DEPT_ITEMS.md 第 4 节）：从需求单看就到此为止，合并采购里别的部门的照旧走
+  const stopped = reqs.length > 0 && reqs.every((r) => r.allStopped) && (f.anchor.kind === 'request' || (pos.length === 0 && !sourcing));
   const approvedAll = reqs.every((r) => r.status === 'approved');
   /** 需求都通过的时间（下游从这时开始等） */
   const reviewedAt = reqs.length && approvedAll ? latest(reqs.map((r) => r.reviewedAt)) : null;
@@ -649,16 +653,17 @@ export function buildPurchaseFlow(f: FlowFacts): PurchaseFlow {
   if (rejected) [end, endText] = ['rejected', '需求单定为不采购，流程结束'];
   else if (issued) [end, endText] = ['done', '需求从库存领用（核库转领用），不再采购'];
   else if (cancelled) [end, endText] = ['cancelled', '需求单已撤回，流程结束'];
+  else if (stopped) [end, endText] = ['cancelled', '部门已终止，流程结束'];
   const stopAt = end ? drafts.findIndex((d) => d.key === 'review') : -1;
 
   const nodes: FlowNode[] = drafts.map((d, i) => {
-    const stopped = stopAt >= 0 && i > stopAt;
-    const state: FlowNodeState = stopped ? 'pending' : d.state;
+    const after = stopAt >= 0 && i > stopAt;
+    const state: FlowNodeState = after ? 'pending' : d.state;
     const w = state === 'current' ? waitedOf(d.since ?? null, f) : null;
-    let alert = stopped ? null : (d.alert ?? null);
+    let alert = after ? null : (d.alert ?? null);
     if (!alert && state === 'current' && !d.noStall && w && f.rules.stallDays > 0 && w.days >= f.rules.stallDays) alert = `已等待 ${w.text}${d.stallExtra ? ` · ${d.stallExtra}` : ''}`;
     const link = d.link && (f.purchasing || d.link.kind === 'request') ? d.link : null;
-    return { key: d.key, glyph: FLOW_GLYPHS[d.key], title: d.title, role: d.role, state, text: stopped ? '—' : d.text, at: stopped ? null : (d.at ?? null), waited: w?.text ?? null, alert, link };
+    return { key: d.key, glyph: FLOW_GLYPHS[d.key], title: d.title, role: d.role, state, text: after ? '—' : d.text, at: after ? null : (d.at ?? null), waited: w?.text ?? null, alert, link };
   });
 
   if (!end && nodes.every((n) => n.state === 'done')) {

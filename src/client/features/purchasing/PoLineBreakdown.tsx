@@ -1,4 +1,4 @@
-// 采购单行的数量拆解（8.2.32 R3，docs/V8232_PROCUREMENT.md 第 2 节）：订 ｜ 已收 ｜ 拒收（原因）｜ 已领（LY）｜ 未到。
+// 采购单行的数量拆解（8.2.32 R3，docs/V8232_PROCUREMENT.md 第 2 节）：订 ｜ 已终止 ｜ 已收 ｜ 拒收（原因）｜ 已领（LY）｜ 未到。
 // 有值才显示（订、已收、未到一直显示）；已收、拒收、已领三段点开列出对应的收货单 / 领料单，点单号进单据详情。
 
 import { useState } from 'react';
@@ -34,6 +34,14 @@ export function PoLineBreakdownBar({ line }: { line: PoLine }) {
       <span className="num" data-testid={`po-seg-ordered-${line.id}`}>
         订 {q(b.orderedMilli)} {unit}
       </span>
+      {b.stoppedMilli > 0 && (
+        <>
+          <Sep />
+          <span className="num text-ink-3" data-testid={`po-seg-stopped-${line.id}`}>
+            已终止 {q(b.stoppedMilli)}
+          </span>
+        </>
+      )}
       <Sep />
       {segBtn('received', `已收 ${q(b.receivedMilli)}`, 'text-pine')}
       {b.rejectedMilli > 0 && (

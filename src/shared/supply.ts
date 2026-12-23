@@ -257,6 +257,8 @@ export interface SupplyTodo {
   contractDue: number;
   /** 待核库的需求单（8.1.10，CK14；给库管） */
   stockChecks: number;
+  /** 等确认的申购终止（docs/DEPT_ITEMS.md 第 4 节；给采购） */
+  requestStops: number;
   /** 物料发配记录里到货以后可以补发的申请行（8.2.6；给库管） */
   dispatchReady: number;
   /** 没解除、到了提醒时间的低库存预警（8.3.16 FR-09） */

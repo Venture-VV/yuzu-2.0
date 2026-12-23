@@ -21,7 +21,7 @@ import { hashRequest } from '../lib/idempotency';
 import { setTxTimeouts } from '../lib/tx';
 import { idParam, parse } from '../lib/validate';
 import { erpOpAbandoned } from './erp-ops';
-import { createRequestIssue } from './inventory';
+import { createRequestIssue, requestLineStoppedSql } from './inventory';
 import { notify } from './oa';
 
 /** 一次最多给页面多少行（按提交时间倒序；超过的提示用搜索收窄） */
@@ -69,19 +69,20 @@ const LINE_SQL = (db: Db, where: Fragment) => db<RawLine[]>`
   )
   SELECT l.id AS line_id, l.line_no, r.id AS request_id, r.doc_no, r.source, r.status, r.department_id, d.name AS department_name,
          r.requester_id, rs.display_name AS requester_name, coalesce(r.submitted_at, r.created_at) AS submitted_at,
-         l.name, l.details, l.unit, l.qty_milli AS applied_milli,
+         l.name, l.details, l.unit, l.qty_milli - ${requestLineStoppedSql(db)} AS applied_milli,
          m.material_id, mt.name AS material_name, mt.inventory_unit, mt.purchase_unit, mt.purchase_factor_milli AS factor_milli, mt.decimals,
          mt.stock_milli, (mt.active AND mt.tracked) AS material_active,
          coalesce((SELECT sum(i.qty_milli) FROM request_line_issues i JOIN inv_docs v ON v.id = i.inv_doc_id
                    WHERE i.request_line_id = l.id AND v.status = 'confirmed'), 0)::bigint AS issued_milli,
          (SELECT count(*) FROM request_line_issues i JOIN inv_docs v ON v.id = i.inv_doc_id WHERE i.request_line_id = l.id AND v.status = 'confirmed')::int AS issue_count,
-         coalesce((SELECT sum(greatest(pl.base_qty_milli - coalesce((SELECT sum(dl.qty_milli) FROM inv_doc_lines dl JOIN inv_docs dd ON dd.id = dl.doc_id
+         coalesce((SELECT sum(greatest(pl.base_qty_milli - pl.stopped_milli - coalesce((SELECT sum(dl.qty_milli) FROM inv_doc_lines dl JOIN inv_docs dd ON dd.id = dl.doc_id
                                                                      WHERE dl.po_line_id = pl.id AND dd.status = 'confirmed'), 0), 0))
                    FROM purchase_order_line_requests x JOIN purchase_order_lines pl ON pl.id = x.po_line_id JOIN purchase_orders po ON po.id = pl.po_id
                    WHERE x.request_line_id = l.id AND po.status = 'approved'), 0)::bigint AS in_transit_milli,
          (SELECT min(po.expected_date)::text FROM purchase_order_line_requests x JOIN purchase_order_lines pl ON pl.id = x.po_line_id
             JOIN purchase_orders po ON po.id = pl.po_id WHERE x.request_line_id = l.id AND po.status = 'approved') AS expected_date,
-         EXISTS (SELECT 1 FROM request_terminations t WHERE t.request_id = r.id AND t.status = 'approved') AS terminated
+         -- 整行终止的（一点没到，docs/DEPT_ITEMS.md 第 4 节）也算结束
+         (EXISTS (SELECT 1 FROM request_terminations t WHERE t.request_id = r.id AND t.status = 'approved') OR ${requestLineStoppedSql(db)} >= l.qty_milli) AS terminated
   FROM m JOIN purchase_request_lines l ON l.id = m.line_id JOIN purchase_requests r ON r.id = l.request_id
   JOIN departments d ON d.id = r.department_id JOIN staff rs ON rs.id = r.requester_id
   LEFT JOIN materials mt ON mt.id = m.material_id
