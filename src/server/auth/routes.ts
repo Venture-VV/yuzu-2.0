@@ -16,7 +16,7 @@ import { loadTechnicianRules } from '../modules/technicians';
 import { loadDiningRules } from '../modules/dining';
 import { loadRoomRules } from '../modules/rooms';
 import { emenuEnabled } from '../modules/emenu/core';
-import { leaveDesk } from '../modules/frontdesk/desk-presence';
+import { leaveDesk } from '../modules/frontdesk';
 import { enabledErpModules } from '../modules/erp';
 import { sessionOnly } from './guard';
 import { checkLock, clearFailures, recordFailure } from './lockout';
