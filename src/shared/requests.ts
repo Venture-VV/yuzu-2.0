@@ -121,8 +121,10 @@ export interface RequestLineProgress {
   mergedLines: number;
   /** 还没下单、在没撤销的询价单里（v0.7.30）：询价、定标之后转采购单 */
   sourcing: { id: number; docNo: string } | null;
-  /** none 未下单；sourcing 询价中（v0.7.30）；ordered 已下单；partial 部分到货；received 已到货；closed 采购单已关闭、没到齐的不再到（v0.7.11）；issued 整行从库存领用（8.1.10） */
-  state: 'none' | 'sourcing' | 'ordered' | 'partial' | 'received' | 'closed' | 'issued';
+  /** 部门终止、不再要的数量（需求行的单位，docs/DEPT_ITEMS.md 第 4 节）；没终止为 0 */
+  stoppedMilli: number;
+  /** none 未下单；sourcing 询价中（v0.7.30）；ordered 已下单；partial 部分到货；received 已到货；closed 采购单已关闭、没到齐的不再到（v0.7.11）；issued 整行从库存领用（8.1.10）；stopped 整行终止、一点没到 */
+  state: 'none' | 'sourcing' | 'ordered' | 'partial' | 'received' | 'closed' | 'issued' | 'stopped';
 }
 
 export interface RequestLine {
@@ -230,14 +232,21 @@ export const requestStatusLabel = (r: {
   stockCheck?: StockCheckState;
   unorderedLines?: number;
   orderedLines?: number;
+  lineCount?: number;
+  stoppedLines?: number;
 }): string =>
   r.status === 'submitted' && r.deptConfirm.state === 'pending'
     ? '待主管确认'
     : r.status === 'submitted' && r.stockCheck && stockCheckOpen(r.stockCheck)
       ? STOCK_CHECK_LABELS[r.stockCheck]
-      : requestConverted(r)
-        ? '已转采购单'
-        : REQUEST_STATUS_LABELS[r.status];
+      : requestStopped(r)
+        ? '已终止'
+        : requestConverted(r)
+          ? '已转采购单'
+          : REQUEST_STATUS_LABELS[r.status];
+
+/** 每一行都终止了（库里仍是 approved，docs/DEPT_ITEMS.md 第 4 节） */
+export const requestStopped = (r: { status: RequestStatus; lineCount?: number; stoppedLines?: number }): boolean => r.status === 'approved' && !!r.lineCount && r.stoppedLines === r.lineCount;
 
 export interface PurchaseRequestSummary {
   id: number;
@@ -276,6 +285,9 @@ export interface PurchaseRequestSummary {
   openLineIds: number[];
   /** 还要买、还没在有效的采购单里的行数（询价中的也算，8.3.8）：为 0 且下过单的显示「已转采购单」 */
   unorderedLines: number;
+  /** 终止了的行数、还在等终止确认的行数（docs/DEPT_ITEMS.md 第 4 节） */
+  stoppedLines: number;
+  pendingStops: number;
   /** 已到货的行数 */
   receivedLines: number;
 }

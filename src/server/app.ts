@@ -43,7 +43,7 @@ import { registerDiningV8230Routes } from './modules/dining-v8230';
 import { registerPartHoldRoutes } from './modules/part-hold';
 import { registerDeptStockRoutes } from './modules/inventory/dept-stock';
 import { registerDocRoutes } from './modules/inventory/docs';
-import { registerDeptReturnRoutes, registerInboundRoutes, registerInTransitRoutes } from './modules/inventory';
+import { registerDeptReturnRoutes, registerInboundRoutes, registerInTransitRoutes, registerRequestStopRoutes } from './modules/inventory';
 import { registerReceiptImportRoutes } from './modules/inventory/direct-import';
 import { registerLedgerImportRoutes } from './modules/inventory/ledger-import';
 import { registerMasterRoutes } from './modules/inventory/master';
@@ -665,6 +665,8 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   // 物料发配记录（8.2.6，docs/MALL_V826.md）：分批发配、补发物料
   registerRequestDispatchRoutes(app, deps);
   registerRequestReissueRoutes(app, deps);
+  // 申请后终止（docs/DEPT_ITEMS.md 第 4 节）
+  registerRequestStopRoutes(app, deps);
   registerRequestImportRoutes(app, deps);
   registerRequestDraftRoutes(app, deps);
   registerRequestSheetRoutes(app, deps);

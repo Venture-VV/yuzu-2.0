@@ -1199,7 +1199,8 @@ async function prepare(
         if ((po.supplierId === null ? null : Number(po.supplierId)) !== body.supplierId) throw unprocessable('PO_SUPPLIER_MISMATCH', '收货供应商与采购单不一致');
         priceBasis = po.priceBasis;
         const rows = await db<{ id: number; materialId: number; baseQtyMilli: number; priceCents: number; factorMilli: number; purchaseUnit: string; inventoryUnit: string }[]>`
-          SELECT id, material_id, base_qty_milli, price_cents, factor_milli, purchase_unit, inventory_unit
+          -- 还能收的按「订购 − 部门终止」算（docs/DEPT_ITEMS.md 第 4 节）
+          SELECT id, material_id, base_qty_milli - stopped_milli AS base_qty_milli, price_cents, factor_milli, purchase_unit, inventory_unit
           FROM purchase_order_lines WHERE po_id = ${body.purchaseOrderId}`;
         poLines = new Map(rows.map((r) => [r.id, r]));
         received = await receivedByPoLine(db, body.purchaseOrderId, existing?.id ?? null);
@@ -1540,7 +1541,7 @@ async function confirmDoc(tx: Tx, doc: DocRow & { docNo: string; amountCents: nu
     case 'receipt': {
       if (doc.purchaseOrderId) {
         const poRows = await tx<{ id: number; materialId: number; baseQtyMilli: number }[]>`
-          SELECT id, material_id, base_qty_milli FROM purchase_order_lines WHERE po_id = ${doc.purchaseOrderId}`;
+          SELECT id, material_id, base_qty_milli - stopped_milli AS base_qty_milli FROM purchase_order_lines WHERE po_id = ${doc.purchaseOrderId}`;
         const ordered = new Map(poRows.map((r) => [r.id, r.baseQtyMilli]));
         const poMaterialIds = new Set(poRows.map((r) => Number(r.materialId)));
         const received = await receivedByPoLine(tx, doc.purchaseOrderId, doc.id);

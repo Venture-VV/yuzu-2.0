@@ -28,6 +28,9 @@ export interface PriceCompare {
   changePercent: number | null;
 }
 
+/** 采购单行还算数的订购量（库存单位）：订购减去部门已经终止的；还要到的 = 这个数 − 已收 */
+export const poLineDue = (l: { baseQtyMilli: number; stoppedMilli?: number }) => l.baseQtyMilli - (l.stoppedMilli ?? 0);
+
 export interface PoLine {
   id: number;
   lineNo: number;
@@ -41,6 +44,8 @@ export interface PoLine {
   inventoryUnit: string;
   factorMilli: number;
   baseQtyMilli: number;
+  /** 部门终止、不再要的（库存单位，docs/DEPT_ITEMS.md 第 4 节）：还要到的 = 订购 − 已终止 − 已收；数量、金额照原来的不改 */
+  stoppedMilli: number;
   priceCents: number;
   amountCents: number;
   note: string;
@@ -101,6 +106,8 @@ export interface PoLineIssueRef {
  */
 export interface PoLineBreakdown {
   orderedMilli: number;
+  /** 部门终止、不再要的（docs/DEPT_ITEMS.md 第 4 节）：未到里已经减掉 */
+  stoppedMilli: number;
   receivedMilli: number;
   rejectedMilli: number;
   /** 拒收原因（去重，按第一次出现的先后） */
@@ -183,6 +190,8 @@ export interface PoLineRequest {
   name: string;
   qtyMilli: number;
   unit: string;
+  /** 部门终止这一行：等采购确认、或已经终止（少要多少，需求行的单位）；没有为 null */
+  stop: { status: 'pending' | 'approved'; reason: string; qtyMilli: number } | null;
 }
 
 export interface PoRevision {

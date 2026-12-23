@@ -836,6 +836,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '1082_board_releases_validate.sql',
   '1083_dept_items.sql',
   '1084_dept_items_validate.sql',
+  '1085_request_line_stops.sql',
+  '1086_request_line_stops_validate.sql',
   '1089_desk_conflict_daily.sql',
 ];
 

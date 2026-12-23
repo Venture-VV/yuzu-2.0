@@ -48,7 +48,7 @@ import { FixItemsInput, recordFixItems } from './mall-fix';
 import { currentStoreId as activeRequestStore } from '../lib/store-context';
 import { closeDraftsOfRequest, closeDraftsOnSubmit, DraftRef } from './request-drafts';
 import { loadExpenseRules } from './expenses';
-import { docDateSchema, logApproval, requestLineIssuedSql, sourcingHolds } from './inventory/common';
+import { docDateSchema, logApproval, requestLineIssuedSql, requestLineStopLiveSql, requestLineStoppedSql, sourcingHolds } from './inventory/common';
 import { clockIn, todayIn } from '../lib/dates';
 import { shiftDate } from '@shared/labels';
 import { loadPurchaseRules } from './inventory/purchase-rules';
@@ -100,7 +100,7 @@ export function visible(me: Awaited<ReturnType<typeof myContext>>, actor: Actor,
 const PROGRESS_SQL = (db: Db) => db`
   (SELECT json_build_object(
             'poId', po.id, 'docNo', po.doc_no, 'status', po.status, 'supplierName', coalesce(s.name, '自购 · ' || po.self_channel),
-            'orderedMilli', pl.base_qty_milli, 'inventoryUnit', pl.inventory_unit,
+            'orderedMilli', pl.base_qty_milli - pl.stopped_milli, 'inventoryUnit', pl.inventory_unit,
             'mergedLines', (SELECT count(*) FROM purchase_order_line_requests y WHERE y.po_line_id = pl.id),
             'receivedMilli', coalesce((SELECT sum(il.qty_milli) FROM inv_doc_lines il JOIN inv_docs d ON d.id = il.doc_id
                                        WHERE il.po_line_id = pl.id AND d.doc_type = 'receipt' AND d.status = 'confirmed'), 0),
@@ -145,10 +145,25 @@ interface RawProgress {
   redeliverMilli: number;
 }
 
-function progressOf(p: RawProgress | null, s: { id: number; docNo: string } | null = null): RequestLineProgress {
+/** line：这一行要了多少、终止了多少（需求行的单位）。一点没到就终止的是 stopped；从库存领过、没下单就终止的按已领用算 */
+function progressOf(p: RawProgress | null, s: { id: number; docNo: string } | null, line: { qtyMilli: number; stoppedMilli: number }): RequestLineProgress {
   const sourcing = s ? { id: Number(s.id), docNo: s.docNo } : null;
+  const stoppedMilli = Number(line.stoppedMilli);
+  const stopped = stoppedMilli > 0 && stoppedMilli >= Number(line.qtyMilli) ? ('stopped' as const) : null;
   if (!p)
-    return { po: null, orderedMilli: 0, receivedMilli: 0, returnedMilli: 0, rejectedMilli: 0, redeliverMilli: 0, inventoryUnit: null, mergedLines: 0, sourcing, state: sourcing ? 'sourcing' : 'none' };
+    return {
+      po: null,
+      orderedMilli: 0,
+      receivedMilli: 0,
+      returnedMilli: 0,
+      rejectedMilli: 0,
+      redeliverMilli: 0,
+      inventoryUnit: null,
+      mergedLines: 0,
+      sourcing,
+      stoppedMilli,
+      state: stopped ?? (stoppedMilli > 0 ? 'issued' : sourcing ? 'sourcing' : 'none'),
+    };
   const received = Number(p.receivedMilli);
   const ordered = Number(p.orderedMilli);
   return {
@@ -162,7 +177,9 @@ function progressOf(p: RawProgress | null, s: { id: number; docNo: string } | nu
     inventoryUnit: p.inventoryUnit,
     mergedLines: Number(p.mergedLines),
     // 采购单关闭后没到齐的不再到：不再挂在「已下单 / 部分到货」（测试服回归报告，店主确认）
-    state: received >= ordered ? 'received' : p.status === 'closed' ? 'closed' : received <= 0 ? 'ordered' : 'partial',
+    stoppedMilli,
+    // 合并采购的行里自己到过一部分、其余终止了：不再等，算到齐（别的部门的还在路上）
+    state: stopped ?? (received >= ordered || (stoppedMilli > 0 && received > 0 && Number(p.mergedLines) > 1) ? 'received' : p.status === 'closed' ? 'closed' : received <= 0 ? 'ordered' : 'partial'),
   };
 }
 
@@ -179,11 +196,11 @@ export const REQUESTER_OR_DEPT = (db: Db, v: { staffId: number; departmentId: nu
 export async function lineStates(db: Db, requestIds: number[]): Promise<Map<number, RequestLineProgress['state'][]>> {
   const out = new Map<number, RequestLineProgress['state'][]>();
   if (!requestIds.length) return out;
-  const rows = await db<{ requestId: number; qtyMilli: number; progress: RawProgress | null; sourcing: { id: number; docNo: string } | null; stock: RequestLineStock | null }[]>`
-    SELECT l.request_id, l.qty_milli, ${PROGRESS_SQL(db)} AS progress, ${SOURCING_SQL(db)} AS sourcing, ${LINE_STOCK_SQL(db)} AS stock
+  const rows = await db<{ requestId: number; qtyMilli: number; stoppedMilli: number; progress: RawProgress | null; sourcing: { id: number; docNo: string } | null; stock: RequestLineStock | null }[]>`
+    SELECT l.request_id, l.qty_milli, ${requestLineStoppedSql(db)} AS stopped_milli, ${PROGRESS_SQL(db)} AS progress, ${SOURCING_SQL(db)} AS sourcing, ${LINE_STOCK_SQL(db)} AS stock
     FROM purchase_request_lines l WHERE l.request_id IN ${db(requestIds)} ORDER BY l.request_id, l.line_no`;
   for (const l of rows) {
-    const progress = progressOf(l.progress, l.sourcing);
+    const progress = progressOf(l.progress, l.sourcing, l);
     const stock = lineStockOf(l.stock);
     const issuedAll = !!stock?.issueDoc && !stock.issueDoc.voided && stock.issuedQtyMilli >= Number(l.qtyMilli);
     const state = issuedAll && !progress.po ? ('issued' as const) : progress.state;
@@ -193,7 +210,7 @@ export async function lineStates(db: Db, requestIds: number[]): Promise<Map<numb
   return out;
 }
 
-/** 需求单进度最后一次变的时刻（SQL 表达式，r 是 purchase_requests）：需求单本身、审批流水、采购单、收货退货单、询价单、核库与核库领用单（作废也算）、解开采购单关联的记号里最晚的 */
+/** 需求单进度最后一次变的时刻（SQL 表达式，r 是 purchase_requests）：需求单本身、审批流水、采购单、收货退货单、询价单、核库与核库领用单（作废也算）、解开采购单关联的记号、终止里最晚的 */
 export const PROGRESS_AT_SQL = (db: Db) => db`GREATEST(
       r.updated_at,
       (SELECT max(a.created_at) FROM approval_logs a WHERE a.doc_kind = 'purchase_request' AND a.doc_id = r.id),
@@ -208,7 +225,8 @@ export const PROGRESS_AT_SQL = (db: Db) => db`GREATEST(
          JOIN sourcing_lines sl ON sl.id = sr.sourcing_line_id JOIN sourcing_events e ON e.id = sl.event_id WHERE l.request_id = r.id),
       (SELECT max(GREATEST(s.decided_at, s.answered_at)) FROM request_line_stock s WHERE s.request_id = r.id),
       (SELECT max(d.updated_at) FROM request_line_stock s JOIN inv_docs d ON d.id = s.inv_doc_id WHERE s.request_id = r.id),
-      (SELECT max(m.at) FROM purchase_request_progress_marks m WHERE m.request_id = r.id)
+      (SELECT max(m.at) FROM purchase_request_progress_marks m WHERE m.request_id = r.id),
+      (SELECT max(st.decided_at) FROM request_line_stops st WHERE st.request_id = r.id AND st.status = 'approved')
     )`;
 
 /** 待审核不含还在核库的（8.1.10：核完才能审核）；待核库是待审核里还在核库、等部门确认替代的。列表与导出共用（导出的筛选与列表一样，Codex 审查 b3ca67a） */
@@ -220,19 +238,21 @@ const STOCK_FILTER = (db: Db, f: { status?: RequestStatus; stock?: boolean }) =>
 
 /**
  * 「待转采购单」的需求行（l 是需求行、r 是它的需求单）：需求单已通过，这一行没在有效的采购单里（撤回的不算）、没被询价单占着，
- * 也没整行从库存领用、补发齐。待转采购单的行（openLines）、列表上每张单的 openLineIds、「待转采购单」筛选用同一个条件（8.3.8）。
+ * 也没整行从库存领用、补发齐，没在等终止确认。待转采购单的行（openLines）、列表上每张单的 openLineIds、「待转采购单」筛选用同一个条件（8.3.8）。
  */
 const OPEN_LINE = (db: Db) => db`r.status = 'approved'
       AND ${UNORDERED_LINE(db)}
+      AND NOT ${requestLineStopLiveSql(db)}
       AND NOT EXISTS (SELECT 1 FROM sourcing_line_requests sr JOIN sourcing_lines sl ON sl.id = sr.sourcing_line_id
                       JOIN sourcing_events e ON e.id = sl.event_id
                       WHERE sr.request_line_id = l.id AND ${sourcingHolds(db)})`;
 
-/** 还要买、还没在有效的采购单里的行（询价中的也算）：一行都没有了才是「已转采购单」（Codex 审查 b4ab05b：询价中的行不算转完） */
+/** 还要买（没终止）、还没在有效的采购单里的行（询价中的也算）：一行都没有了才是「已转采购单」（Codex 审查 b4ab05b：询价中的行不算转完） */
 const UNORDERED_LINE = (db: Db) => db`NOT EXISTS (SELECT 1 FROM purchase_order_line_requests x JOIN purchase_order_lines pl ON pl.id = x.po_line_id
                       JOIN purchase_orders po ON po.id = pl.po_id
                       WHERE x.request_line_id = l.id AND po.status <> 'cancelled')
-      AND ${requestLineIssuedSql(db)} < l.qty_milli`;
+      AND ${requestLineIssuedSql(db)} < l.qty_milli
+      AND ${requestLineStoppedSql(db)} = 0`;
 
 /** 「待转采购单」筛选（8.3.8）：已通过、还有待转的行的需求单（里面的 l 遮住外层导出时的行） */
 const CONVERT_FILTER = (db: Db, convert: boolean | undefined) =>
@@ -295,17 +315,23 @@ export async function summaries(
            (r.status = 'submitted' AND r.approvable_on IS NOT NULL AND ${today}::date IS NOT NULL AND r.approvable_on > ${today}::date) AS locked_today,
            (SELECT count(*)::int FROM purchase_request_lines l WHERE l.request_id = r.id) AS line_count,
            coalesce((SELECT string_agg(l.name, '、' ORDER BY l.line_no) FROM purchase_request_lines l WHERE l.request_id = r.id AND l.line_no <= 3), '') AS summary,
-           (SELECT count(*)::int FROM purchase_request_lines l WHERE l.request_id = r.id AND EXISTS (
+           -- 整行终止的（一点没到）不算下单、到货；到过一部分再终止的算到齐
+           (SELECT count(*)::int FROM purchase_request_lines l WHERE l.request_id = r.id AND ${requestLineStoppedSql(db)} < l.qty_milli AND EXISTS (
               SELECT 1 FROM purchase_order_line_requests x JOIN purchase_order_lines pl ON pl.id = x.po_line_id JOIN purchase_orders po ON po.id = pl.po_id
               WHERE x.request_line_id = l.id AND po.status <> 'cancelled')) AS ordered_lines,
-           (SELECT count(*)::int FROM purchase_request_lines l WHERE l.request_id = r.id AND EXISTS (
+           (SELECT count(*)::int FROM purchase_request_lines l WHERE l.request_id = r.id AND ${requestLineStoppedSql(db)} < l.qty_milli AND EXISTS (
               SELECT 1 FROM purchase_order_line_requests x JOIN purchase_order_lines pl ON pl.id = x.po_line_id JOIN purchase_orders po ON po.id = pl.po_id
               WHERE x.request_line_id = l.id AND po.status <> 'cancelled'
                 AND (SELECT coalesce(sum(il.qty_milli), 0) FROM inv_doc_lines il JOIN inv_docs dd ON dd.id = il.doc_id
-                     WHERE il.po_line_id = pl.id AND dd.doc_type = 'receipt' AND dd.status = 'confirmed') >= pl.base_qty_milli)) AS received_lines,
+                     WHERE il.po_line_id = pl.id AND dd.doc_type = 'receipt' AND dd.status = 'confirmed')
+                    -- 合并采购的行里自己到过一部分、其余终止了的：到过就算到齐（与 progressOf 一样）
+                    >= CASE WHEN ${requestLineStoppedSql(db)} > 0 AND (SELECT count(*) FROM purchase_order_line_requests y WHERE y.po_line_id = pl.id) > 1
+                            THEN least(1, pl.base_qty_milli - pl.stopped_milli) ELSE pl.base_qty_milli - pl.stopped_milli END)) AS received_lines,
            -- 待转采购单的行（8.3.8）：列表行、详情上的「转采购单」带这些行
            coalesce((SELECT array_agg(l.id ORDER BY l.line_no) FROM purchase_request_lines l WHERE l.request_id = r.id AND ${OPEN_LINE(db)}), '{}') AS open_line_ids,
-           (SELECT count(*)::int FROM purchase_request_lines l WHERE l.request_id = r.id AND ${UNORDERED_LINE(db)}) AS unordered_lines
+           (SELECT count(*)::int FROM purchase_request_lines l WHERE l.request_id = r.id AND ${UNORDERED_LINE(db)}) AS unordered_lines,
+           (SELECT count(*)::int FROM request_line_stops st WHERE st.request_id = r.id AND st.status = 'approved') AS stopped_lines,
+           (SELECT count(*)::int FROM request_line_stops st WHERE st.request_id = r.id AND st.status = 'pending') AS pending_stops
     FROM purchase_requests r JOIN departments d ON d.id = r.department_id JOIN staff s ON s.id = r.requester_id
     LEFT JOIN staff hd ON hd.id = r.dept_head_id LEFT JOIN staff cf ON cf.id = r.dept_confirmed_by
     WHERE TRUE
@@ -397,6 +423,7 @@ export async function getRequest(db: Db, actor: Actor, requestId: number, timezo
     (Omit<PurchaseRequest['lines'][number], 'progress' | 'stock' | 'centralStock' | 'reissue'> & {
       progress: RawProgress | null;
       sourcing: { id: number; docNo: string } | null;
+      stoppedMilli: number;
       stock: RequestLineStock | null;
       centralRaw: { stockMilli: number; inventoryUnit: string; purchaseUnit: string; factorMilli: number } | null;
     })[]
@@ -410,7 +437,7 @@ export async function getRequest(db: Db, actor: Actor, requestId: number, timezo
            CASE WHEN l.supplier_id IS NULL THEN NULL ELSE json_build_object('id', sp.id, 'name', sp.name) END AS supplier, l.supplier_info,
            coalesce((SELECT json_agg(json_build_object('id', i.image_id, 'url', '/api/erp/images/' || i.image_id) ORDER BY i.sort_no)
                      FROM purchase_request_line_images i WHERE i.request_line_id = l.id), '[]'::json) AS images,
-           ${PROGRESS_SQL(db)} AS progress, ${SOURCING_SQL(db)} AS sourcing,
+           ${PROGRESS_SQL(db)} AS progress, ${SOURCING_SQL(db)} AS sourcing, ${requestLineStoppedSql(db)} AS stopped_milli,
            ${LINE_STOCK_SQL(db)} AS stock, ${CENTRAL_STOCK_SQL(db)} AS central_raw
     FROM purchase_request_lines l JOIN purchase_requests r ON r.id = l.request_id
     LEFT JOIN materials m ON m.id = l.material_id LEFT JOIN suppliers sp ON sp.id = l.supplier_id
@@ -432,9 +459,9 @@ export async function getRequest(db: Db, actor: Actor, requestId: number, timezo
     canDeptConfirm,
     canStockCheck,
     canAnswerSubstitute,
-    lines: lines.map(({ sourcing, centralRaw, ...l }) => {
+    lines: lines.map(({ sourcing, centralRaw, stoppedMilli, ...l }) => {
       const stock = lineStockOf(l.stock);
-      const progress = progressOf(l.progress, sourcing);
+      const progress = progressOf(l.progress, sourcing, { qtyMilli: l.qtyMilli, stoppedMilli });
       // 整行从库存领用、没下采购单的：进度是「已领用」
       const issuedAll = !!stock?.issueDoc && !stock.issueDoc.voided && stock.issuedQtyMilli >= Number(l.qtyMilli);
       return {
@@ -984,6 +1011,12 @@ export async function requestChecks(db: Db) {
     JOIN purchase_request_lines l ON l.id = x.request_line_id JOIN purchase_requests r ON r.id = l.request_id
     WHERE po.status <> 'cancelled' AND r.status <> 'approved'
     UNION ALL
+    -- 终止（docs/DEPT_ITEMS.md 第 4 节）：采购单行少到的数量就是这一行已确认的终止之和
+    SELECT po.doc_no, '采购单行已终止的数量与终止记录对不上'
+    FROM purchase_order_lines pl JOIN purchase_orders po ON po.id = pl.po_id
+    LEFT JOIN (SELECT po_line_id, sum(base_milli) AS base FROM request_line_stops WHERE status = 'approved' AND po_line_id IS NOT NULL GROUP BY po_line_id) st ON st.po_line_id = pl.id
+    WHERE pl.stopped_milli <> coalesce(st.base, 0)
+    UNION ALL
     SELECT r.doc_no, '新产品「' || l.name || '」没有链接或图片' FROM purchase_request_lines l JOIN purchase_requests r ON r.id = l.request_id
     -- 集采导入的不要求链接和图片（8.0.1 CG06）；部门表格导入的（sheet）只收物料档案里的，之后在页面上改成新产品的照样要；
     -- 采购商城的自主申请也不要求（8.1.31，店主 2026-11-24 定）
@@ -1015,6 +1048,7 @@ const PROGRESS_LABELS: Record<RequestLineProgress['state'], string> = {
   received: '已到货',
   closed: '采购单已关闭',
   issued: '已领用',
+  stopped: '已终止',
 };
 
 /** 需求单导出：每一行需求一行，带下单 / 到货 / 退货与采购单号。能导出的是有「导出费用」权限的人（店主、对账付款、成本核算、负责人），导出全部部门 */
@@ -1054,6 +1088,8 @@ async function requestsCsv(
       sourcing: { id: number; docNo: string } | null;
       /** 从库存领用的数量（这一行的单位，8.1.10） */
       issuedMilli: number;
+      /** 终止了的数量（这一行的单位） */
+      stoppedMilli: number;
     }[]
   >`
     SELECT r.doc_no, to_char(r.created_at AT TIME ZONE ${timezone}, 'YYYY-MM-DD HH24:MI') AS created_local,
@@ -1061,7 +1097,7 @@ async function requestsCsv(
            l.line_no, l.name, m.name AS material_name, l.purpose, l.qty_milli, l.unit, l.ref_price_cents, l.link, l.details, l.note,
            (SELECT count(*)::int FROM purchase_request_line_images i WHERE i.request_line_id = l.id) AS image_count,
            ${PROGRESS_SQL(db)} AS progress, ${SOURCING_SQL(db)} AS sourcing,
-           ${requestLineIssuedSql(db)} AS issued_milli
+           ${requestLineIssuedSql(db)} AS issued_milli, ${requestLineStoppedSql(db)} AS stopped_milli
     FROM purchase_request_lines l JOIN purchase_requests r ON r.id = l.request_id
     JOIN departments d ON d.id = r.department_id JOIN staff s ON s.id = r.requester_id
     LEFT JOIN materials m ON m.id = l.material_id
@@ -1095,11 +1131,12 @@ async function requestsCsv(
       '退货数量',
       '库存单位',
       '已领用数量',
+      '已终止数量',
     ],
   ];
   for (const r of rows) {
     const issued = Number(r.issuedMilli);
-    const p0 = progressOf(r.progress, r.sourcing);
+    const p0 = progressOf(r.progress, r.sourcing, r);
     const p = !p0.po && issued > 0 && issued >= Number(r.qtyMilli) ? { ...p0, state: 'issued' as const } : p0;
     out.push([
       r.docNo,
@@ -1127,6 +1164,7 @@ async function requestsCsv(
       p.po ? formatQty(p.returnedMilli).replace(/,/g, '') : '',
       p.inventoryUnit ?? '',
       issued > 0 ? formatQty(issued).replace(/,/g, '') : '',
+      p.stoppedMilli > 0 ? formatQty(p.stoppedMilli).replace(/,/g, '') : '',
     ]);
   }
   const priceCol = out[0]!.indexOf('参考单价（元）');

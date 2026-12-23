@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { Link, Navigate } from 'react-router';
 import { ArrowLeft, Download, FileSpreadsheet, PackageSearch } from 'lucide-react';
 import { ORDERED_STATE_LABELS, type OrderedLine } from '@shared/purchase-ledger';
+import { poLineDue } from '@shared/purchasing';
 import { formatQty } from '@shared/quantity';
 import { errorMessage } from '../../lib/api';
 import { useCan, useSession } from '../../lib/session';
@@ -145,7 +146,8 @@ export function OrderedPage() {
                       {formatQty(l.purchaseQtyMilli)} {l.purchaseUnit}
                     </span>
                     <span className="num text-[12px] text-ink-3">
-                      已到 {formatQty(l.receivedMilli)} / {formatQty(l.baseQtyMilli)} {l.inventoryUnit}
+                      已到 {formatQty(l.receivedMilli)} / {formatQty(poLineDue(l))} {l.inventoryUnit}
+                      {l.stoppedMilli > 0 && ` · 已终止 ${formatQty(l.stoppedMilli)}`}
                     </span>
                     <span className="flex items-center gap-1.5">
                       <Badge tone={l.overdue ? 'clay' : STATE_TONE[l.state]}>{l.overdue ? `${ORDERED_STATE_LABELS[l.state]} · 超期` : ORDERED_STATE_LABELS[l.state]}</Badge>

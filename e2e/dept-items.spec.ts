@@ -1,5 +1,5 @@
 // 部门自己的东西（店主 2026-12-23，docs/DEPT_ITEMS.md）浏览器验收：部门档案看成员；虚拟资产登记、续费、停用；
-// 部门从领料单上申请退库 → 库管点数收下 → 两边结存变化。
+// 部门从领料单上申请退库 → 库管点数收下 → 两边结存变化；已通过的需求单终止不要的几行。
 // 依赖 seed-demo 与 seed-inventory-demo（仅独立演示库）。账号：店主 linlan / 物资经办 lixiao，密码 yuzu2026。会改演示数据，断言都用相对变化。
 import { expect, test, type Page } from '@playwright/test';
 import { passPortal } from './portal';
@@ -92,5 +92,51 @@ test.describe('部门自己的东西', () => {
     await logout(page);
     await login(page, 'linlan', '会员工作台');
     expect(await dept()).toBe(deptBefore - 2000);
+  });
+
+  test('已通过的需求单终止两样：没下单的直接终止，已下单的采购问过供应商再确认、采购单跟着关闭', async ({ page }) => {
+    await login(page, 'linlan', '会员工作台');
+    const me = await getJson<{ calendarToday: string }>(page, '/api/auth/me');
+    const slipper = (await getJson<{ id: number; code: string; name: string; purchaseUnit: string }[]>(page, '/api/inventory/materials')).find((m) => m.code === 'M001')!;
+    const bar = (await getJson<{ id: number; name: string }[]>(page, '/api/inventory/departments')).find((d) => d.name === '水吧')!;
+    const supplier = (await getJson<{ id: number; active: boolean }[]>(page, '/api/inventory/suppliers')).find((s) => s.active)!;
+    const post = async <T>(url: string, data: Record<string, unknown>) => {
+      const r = await page.request.post(url, { data: { clientKey: crypto.randomUUID(), ...data } });
+      expect(r.ok(), `${url} ${r.status()} ${await r.text()}`).toBe(true);
+      return (await r.json()) as T;
+    };
+    const line = { materialId: slipper.id, purpose: '客用消耗', unit: slipper.purchaseUnit };
+    const { request } = await post<{ request: { id: number; stockCheck: string; lines: { id: number }[] } }>('/api/erp/requests', {
+      departmentId: bar.id,
+      lines: [
+        { ...line, name: 'E2E 终止一', qtyMilli: 1000 },
+        { ...line, name: 'E2E 终止二', qtyMilli: 2000 },
+      ],
+    });
+    if (request.stockCheck === 'pending') await post(`/api/erp/requests/${request.id}/stock-check`, { lines: request.lines.map((l) => ({ lineId: l.id, decision: 'purchase' })) });
+    await post(`/api/erp/requests/${request.id}/approve`, {});
+    const { po } = await post<{ po: { id: number; status: string } }>('/api/purchase-orders', {
+      supplierId: supplier.id,
+      orderDate: me.calendarToday,
+      lines: [{ materialId: slipper.id, purchaseQtyMilli: 1000, priceCents: 100, requestLineIds: [request.lines[0]!.id] }],
+    });
+    expect(po.status).toBe('approved');
+
+    await page.goto(`/erp/requests?request=${request.id}`);
+    await page.getByTestId('stop-add').click();
+    await expect(page.getByTestId('stop-submit')).toBeDisabled();
+    for (const name of ['E2E 终止一', 'E2E 终止二']) await page.getByTestId('stop-choices').getByText(name).click();
+    await page.getByRole('button', { name: '不需要了' }).click();
+    await page.getByTestId('stop-submit').click();
+    await expect(page.getByTestId('stop-line-2')).toContainText('已终止');
+    await expect(page.getByTestId('stop-line-1')).toContainText('待确认终止');
+    await page.getByTestId('stop-approve-1').click();
+    const agree = page.getByTestId('stop-approve-submit');
+    await expect(agree).toBeDisabled();
+    await page.getByText('已经问过供应商，没到的不再送来').click();
+    await agree.click();
+    await expect(page.getByTestId('stop-line-1')).toContainText('已终止');
+    await expect(page.getByTestId('request-sheet-status')).toHaveText('已终止');
+    expect(await getJson<{ status: string; closeKind: string }>(page, `/api/purchase-orders/${po.id}`)).toMatchObject({ status: 'closed', closeKind: 'demand_cancelled' });
   });
 });

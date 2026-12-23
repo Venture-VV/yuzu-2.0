@@ -105,6 +105,8 @@ export interface OrderedLine {
   purchaseQtyMilli: number;
   purchaseUnit: string;
   baseQtyMilli: number;
+  /** 部门终止、不再要的（docs/DEPT_ITEMS.md 第 4 节）：未到 = 库存数量 − 已终止 − 已到 */
+  stoppedMilli: number;
   inventoryUnit: string;
   receivedMilli: number;
   priceCents: number;

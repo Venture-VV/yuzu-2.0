@@ -16,6 +16,7 @@ import { admissionCounts } from './admission';
 import { slowMovingCount } from './slow';
 import { contractDueCount } from './contract-due';
 import { stockCheckCount } from '../request-stock';
+import { pendingStopCount } from './request-stops';
 import { dueStockAlertCount, registerStockAlertRoutes } from './stock-alerts';
 
 /**
@@ -79,6 +80,7 @@ export async function supplyTodo(db: Db, today: string): Promise<SupplyTodo> {
     expiredLots: lots.filter((l) => l.daysLeft < 0).length,
     contractDue: await contractDueCount(db),
     stockChecks: await stockCheckCount(db),
+    requestStops: await pendingStopCount(db),
     dispatchReady: await dispatchReadyCount(db),
     stockAlerts: await dueStockAlertCount(db),
   };

@@ -18,6 +18,7 @@ import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Notice, Skeleton } from '../../components/ui';
 import { ImageThumbs } from '../../components/Images';
 import { PriorityDot } from '../requests/parts';
+import { RequestStopsPanel } from '../requests/RequestStops';
 import { MallFixSection } from './ShopFix';
 import { CustomSpecView, lineDetailsText, ResubmitPanel, SourcingPanel } from './ShopPilot';
 import { MallLineStock } from './ShopStock';
@@ -215,6 +216,8 @@ export function RequestDetail({ id, cart, setCart, c }: { id: number; cart: Cart
           </div>
         ))}
       </Card>
+      {/* 已通过以后不要了（docs/DEPT_ITEMS.md 第 4 节）；没有已通过的不显示 */}
+      <RequestStopsPanel requestId={r.id} version={`${r.displayStatus}|${r.progressUpdatedAt}`} />
       {/* 接单与成交方案（8.1.51） */}
       <SourcingPanel r={r} onChange={replace} />
       {/* 8.2.6：终止申购、退回补资料记录、提交版本 */}
@@ -230,7 +233,9 @@ export function RequestDetail({ id, cart, setCart, c }: { id: number; cart: Cart
           <Button variant="ghost">在 ERP 里看这张需求单</Button>
         </Link>
       </div>
-      {!ended && r.displayStatus !== 'received' && <p className="text-right text-[12.5px] text-ink-3">待审核、退回的可以在这里「终止该申购」；被退回的在这里「在原单补资料」。</p>}
+      {!ended && r.displayStatus !== 'received' && (
+        <p className="text-right text-[12.5px] text-ink-3">待审核、退回的可以在这里「终止该申购」；已通过、还没到的点「终止采购」；被退回的在这里「在原单补资料」。</p>
+      )}
     </div>
   );
 }
@@ -243,6 +248,7 @@ const MALL_LINE_LABELS: Record<MallRequest['lines'][number]['progress']['state']
   received: '已到货',
   closed: '采购单已关闭',
   issued: '已从库存领用',
+  stopped: '已终止',
 };
 
 function Info({ k, v }: { k: string; v: string }) {

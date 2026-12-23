@@ -248,6 +248,11 @@ export const requestLineIssuedSql = (db: Db) => db`greatest(
   coalesce((SELECT sum(li.qty_milli) FROM request_line_issues li JOIN inv_docs lv ON lv.id = li.inv_doc_id AND lv.status = 'confirmed'
             WHERE li.request_line_id = l.id), 0))::bigint`;
 
+/** 需求行 l 已经终止了多少（需求行的单位，docs/DEPT_ITEMS.md 第 4 节）；没终止为 0 */
+export const requestLineStoppedSql = (db: Db) => db`coalesce((SELECT st.qty_milli FROM request_line_stops st WHERE st.request_line_id = l.id AND st.status = 'approved'), 0)::bigint`;
+/** 需求行 l 在等终止确认、或已经终止：不再转采购单、不再询价 */
+export const requestLineStopLiveSql = (db: Db) => db`EXISTS (SELECT 1 FROM request_line_stops st WHERE st.request_line_id = l.id AND st.status IN ('pending', 'approved'))`;
+
 export function assertNotFuture(date: string, timeZone: string) {
   if (date > todayIn(timeZone)) throw unprocessable('FUTURE_DATE', '单据日期不能晚于今天');
 }
