@@ -77,13 +77,14 @@ export const holdsAnswered = (): Promise<unknown> | null => {
 };
 
 /** 报到的回话；sent 是这一次报上去的那几件的编号 */
-export function applyHolds(sent: readonly string[], r: Pick<HoldReply, 'holds' | 'clashes'>): void {
-  setHolds(r.holds);
+export function applyHolds(sent: readonly string[], r: Partial<Pick<HoldReply, 'holds' | 'clashes'>>): void {
+  // 服务端还是上一版（刚更新、还没重启完）时回话里没有这两样：当没人占着，页面照常用
+  setHolds(r.holds ?? []);
   for (const id of sent) {
     const me = local.get(id);
     if (!me) continue;
     me.take = false;
-    const mine = r.clashes.filter((c) => c.claim === id).map((c) => ({ ...c, taken: c.taken || me.mine.has(c.key) }));
+    const mine = (r.clashes ?? []).filter((c) => c.claim === id).map((c) => ({ ...c, taken: c.taken || me.mine.has(c.key) }));
     const off = new Set(mine.map((c) => c.key));
     for (const k of me.keys) if (!off.has(k)) me.mine.add(k);
     // 又放开了、占上了的：再被接手时还要说
