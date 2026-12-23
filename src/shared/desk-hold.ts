@@ -3,11 +3,12 @@
 
 import { presenceWho, type DeskPresence } from './desk-presence';
 
-export const HOLD_KINDS = ['room', 'tag', 'table', 'tech'] as const;
+export const HOLD_KINDS = ['room', 'tag', 'table', 'tech', 'booking', 'wait', 'complaint', 'member'] as const;
 export type HoldKind = (typeof HOLD_KINDS)[number];
 /** open 开房（安排项目、只开房、开单、安排休息），arrange 往有人的多人间再安排，checkin 客房入住，move 换房到这间，close 设维修、占用，issue 发手牌；
- * seat 开台（桌台、休闲娱乐的台），shift 转台转到这桌，assign 安排这位技师 */
-export const HOLD_ACTS = ['open', 'arrange', 'checkin', 'move', 'close', 'issue', 'seat', 'shift', 'assign'] as const;
+ * seat 开台（桌台、休闲娱乐的台），shift 转台转到这桌，assign 安排这位技师，
+ * handle 处理一条记录（预约、排队等房、客诉），recharge 给这位会员充值 */
+export const HOLD_ACTS = ['open', 'arrange', 'checkin', 'move', 'close', 'issue', 'seat', 'shift', 'assign', 'handle', 'recharge'] as const;
 export type HoldAct = (typeof HOLD_ACTS)[number];
 const HOLD_ACT_TEXT: Record<HoldAct, string> = {
   open: '开这间房',
@@ -19,6 +20,8 @@ const HOLD_ACT_TEXT: Record<HoldAct, string> = {
   seat: '开这一桌',
   shift: '转台到这桌',
   assign: '安排这位技师',
+  handle: '处理这一条',
+  recharge: '给这位会员充值',
 };
 /** 卡片上、选项下面的短说法 */
 const HOLD_ACT_SHORT: Record<HoldAct, string> = {
@@ -31,6 +34,8 @@ const HOLD_ACT_SHORT: Record<HoldAct, string> = {
   seat: '开台',
   shift: '转台到这桌',
   assign: '安排',
+  handle: '处理',
+  recharge: '充值',
 };
 
 /** 页面在看房态、发牌，或者占着东西时多久报到一次（别的页面照旧 10 秒） */

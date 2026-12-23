@@ -6,6 +6,7 @@
 
 import { PRESENCE_EXPIRE_MS } from '@shared/desk-presence';
 import { holdsClash, type DeskHold, type HoldClaim, type HoldClash, type HoldReply } from '@shared/desk-hold';
+import { noteConflict } from './conflict-stats';
 import { MAX_PAGES_PER_LOGIN, type PresenceWho } from './desk-presence';
 
 /** 一间（一张）的状态：占着，或者被别处接手了（页面收到以后会撤掉这一次占位，撤之前一直记着，免得晚到的报到又抢回来） */
@@ -15,6 +16,8 @@ interface Spot {
 }
 interface Held extends Omit<HoldClaim, 'take' | 'keys'> {
   no: number;
+  /** 这几间已经告诉过「别处占着」：同一次占位一间只算一次（每周统计 BK31） */
+  told: Set<string>;
   /** 这一次占位的「接手」已经用掉了：回包没收到、又带着 take 重发的不再抢第二次 */
   took: boolean;
   spots: Map<string, Spot>;
@@ -86,7 +89,18 @@ export function reportHolds(storeId: number, who: PresenceWho, r: HoldReport, no
     pages.set(pageKey, page);
     for (const c of r.holds) {
       const was = old?.held.get(c.id);
-      const held: Held = { id: c.id, kind: c.kind, act: c.act, party: c.party, seats: c.seats, auto: c.auto, no: was?.no ?? ++lastNo, took: was?.took || c.take, spots: new Map() };
+      const held: Held = {
+        id: c.id,
+        kind: c.kind,
+        act: c.act,
+        party: c.party,
+        seats: c.seats,
+        auto: c.auto,
+        no: was?.no ?? ++lastNo,
+        took: was?.took || c.take,
+        told: was?.told ?? new Set(),
+        spots: new Map(),
+      };
       page.held.set(c.id, held);
       for (const key of new Set(c.keys)) {
         const mine = was?.spots.get(key);
@@ -107,6 +121,7 @@ export function reportHolds(storeId: number, who: PresenceWho, r: HoldReport, no
         if (full() && ((c.take && !was?.took) || (!c.auto && rivals.every((x) => x.held.auto)))) {
           // 接手：从最晚占的开始让出来，够放就停；自动分牌挑中的那张，别处手工要就直接让
           held.spots.set(key, spot);
+          if (c.take) noteConflict(storeId, c.kind, 'taken', new Date(now));
           while (rivals.length && full()) {
             const x = rivals.pop()!;
             x.spot.lostTo = said(page, held, [key], x.page);
@@ -115,6 +130,8 @@ export function reportHolds(storeId: number, who: PresenceWho, r: HoldReport, no
         }
         if (full()) {
           const x = rivals[0]!;
+          if (!held.told.has(key)) noteConflict(storeId, c.kind, c.auto ? 'dodged' : 'asked', new Date(now));
+          held.told.add(key);
           clashes.push({ claim: c.id, key, taken: false, by: said(x.page, x.held, [key], who) });
           continue;
         }

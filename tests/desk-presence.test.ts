@@ -128,14 +128,17 @@ describe('别处正在结账时加单', () => {
     expect(settlingIn(await charge(li, v, [first[0]!.id]))).toHaveLength(2);
   });
 
-  it('自己这处在结账、别处只是在加单、结的是别的手牌：都不问', async () => {
+  it('自己这处在结账、别处只是在加单、打开着、安排项目，结的是别的手牌：都不问', async () => {
     const [v, other] = [await enter(), await enter()];
     await report(ctx.clerk, [{ action: 'settle', visitIds: [v] }]);
     expect((await charge(ctx.clerk, v, [])).status).toBe(200);
     await report(ctx.clerk, [
       { action: 'settle', visitIds: [other] },
       { action: 'add', visitIds: [v] },
+      { action: 'view', visitIds: [v] },
+      { action: 'plan', visitIds: [v] },
     ]);
+    expect((await report(li, [])).others.map((o: { action: string }) => o.action).sort()).toEqual(['add', 'plan', 'settle', 'view']);
     expect((await charge(li, v, [])).status).toBe(200);
   });
 
@@ -227,6 +230,25 @@ describe('先占住房间、手牌', () => {
     const got = await hold(li, page.li, [room({ kind: 'table', act: 'shift', keys: ['990001'] }), room({ kind: 'tech', act: 'assign', keys: ['990002'] })]);
     expect(got.clashes).toMatchObject([{ key: '990001', taken: false, by: { act: 'seat' } }]);
     await hold(li, page.li, []);
+    await hold(ctx.clerk, page.clerk, []);
+  });
+
+  it('预约、排队、客诉、会员充值（第 3 步 BK29）：同一条第二处当场知道，接手以后第一处收到；只有充值权限的客户经理也报得上', async () => {
+    const one = (kind: string, act: string, over: object = {}) => room({ kind, act, keys: ['990003'], party: null, seats: null, ...over });
+    const first = [one('booking', 'handle'), one('wait', 'handle'), one('complaint', 'handle'), one('member', 'recharge')];
+    expect((await hold(ctx.clerk, page.clerk, first)).clashes).toEqual([]);
+    // 编号一样、种类不一样的不算同一条
+    const got = await hold(li, page.li, [one('booking', 'handle')]);
+    expect(got.clashes).toMatchObject([{ key: '990003', taken: false, by: { kind: 'booking', act: 'handle' } }]);
+    await hold(li, page.li, [one('member', 'recharge', { take: true })]);
+    expect((await hold(ctx.clerk, page.clerk, first)).clashes).toMatchObject([{ claim: first[3]!.id, taken: true, by: { kind: 'member', act: 'recharge' } }]);
+    await hold(li, page.li, []);
+    await createStaff(ctx.sql, { username: 'pam', displayName: '客户经理', role: 'account_manager', password: PASSWORD, mustChangePassword: false });
+    const manager = await login(ctx.app, 'pam');
+    await hold(ctx.clerk, page.clerk, []);
+    await hold(ctx.clerk, page.clerk, [one('member', 'recharge')]);
+    expect((await hold(manager, randomUUID(), [one('member', 'recharge')])).clashes).toMatchObject([{ taken: false, by: { kind: 'member' } }]);
+    clearPresence(DEFAULT_STORE_ID);
     await hold(ctx.clerk, page.clerk, []);
   });
 

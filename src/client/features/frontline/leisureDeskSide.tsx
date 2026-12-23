@@ -10,8 +10,8 @@ import { durationText, pricingText, usageEstimate, usageMinutes, type UsageDetai
 import { keyed } from '../../lib/keysMode';
 import { cn, formatTime } from '../../lib/utils';
 import { Money } from '../../components/Money';
+import { HeldMark } from '../../components/RecordHold';
 import { Kbd } from '../../components/ui';
-import { HeldMark } from './deskHeld';
 import { STATUS_META, StatusChip } from './roomStatus';
 import { bookedSoon, closedFormula, closeKindText, extraSteps, formulaAt, noFeeText, pricePlanSay, stationTypeText, type DeskStatus, type Space } from './leisureDeskModel';
 

@@ -36,7 +36,7 @@ export function claimDesk(claim: DeskClaim): () => void {
   };
 }
 
-/** 正在给这几张手牌（几桌）结账、加单；action 为空就是没在做（只看看不算） */
+/** 正在给这几张手牌（几桌）结账、加单、安排项目，或只是打开着账单（view，BK28）；action 为空就是没在做 */
 export function useDeskAction(action: DeskAction | null, target: { visitIds?: readonly number[]; sessionIds?: readonly number[] }): void {
   const sig = action ? JSON.stringify([action, target.visitIds ?? [], target.sessionIds ?? []]) : '';
   useEffect(() => {
@@ -52,7 +52,8 @@ export function deskTargetOf(t: { kind: 'guest'; g: { visitId: number } } | { ki
   return t.kind === 'guest' ? { visitIds: [t.g.visitId] } : { sessionIds: [t.sessionId] };
 }
 
-export const currentClaims = (): DeskClaim[] => [...claims.values()];
+/** 一次只报几件：只是打开着的排最后 */
+export const currentClaims = (): DeskClaim[] => [...claims.values()].sort((a, b) => Number(a.action === 'view') - Number(b.action === 'view'));
 export const presenceWanted = () => watchers > 0 || claims.size > 0;
 export const usePresenceVersion = () => useSyncExternalStore(subscribe, () => version);
 
@@ -62,6 +63,8 @@ export function setOthers(next: readonly DeskPresence[]): void {
   others = next;
   emit();
 }
+
+export const currentOthers = () => others;
 
 /** 别处正在做的事；refreshOn 变了（打开了另一张手牌、另一桌）马上重新问一次 */
 export function usePresenceOthers(refreshOn = ''): readonly DeskPresence[] {

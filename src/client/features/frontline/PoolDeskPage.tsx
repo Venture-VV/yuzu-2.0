@@ -58,6 +58,7 @@ import { LoadFailed } from '../../components/LoadFailed';
 import { Kbd, Notice, Skeleton } from '../../components/ui';
 import { PendingPanel, useFrontdeskOp, useFrontdeskPending } from '../frontdesk/pending';
 import { ReaderStatusLine } from '../frontdesk/TagCardInput';
+import { useGuestPlan } from './guestPlan';
 import { useTechHolds } from './techHolds';
 import { clockroomKey, useClockroom } from './roomQueries';
 import { useDeskCardSwipe, type CardMessage } from './deskCard';
@@ -154,6 +155,12 @@ export function PoolDeskPage() {
   // 技师先占住（防并发 BK25）：别处点名在排这位师傅的，派之前问一句
   const told = (title: string, body?: string) => no(body ? `${title}。${body}` : title, 'warn');
   const holds = useTechHolds({ kit, clock: board ?? undefined, no: told, bad: told, refetch: () => boardQ.refetch() });
+  // 别处正在给同一位客人安排、加单、结账（防并发 BK30）：先不安排的退回到刷手牌，项目留着
+  const planAsk = useGuestPlan(order?.guest ? [order.guest] : [], () => {
+    if (kit.ask) kit.done(null);
+    setOrder((o) => (o?.itemId ? { ...o, guest: null, zoneOk: null } : null));
+    no('这一位先不安排：跟那边对好了再刷一次手牌', 'warn');
+  });
 
   /**
    * 就地问一句有选项时按的单个数字先等一下再选（roomDeskModel 的 createDigitHold，150 毫秒，照休闲娱乐）：
@@ -833,6 +840,7 @@ export function PoolDeskPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-paper" data-testid="pool-desk" data-level={level}>
+      {planAsk}
       {level === 'menu' ? (
         <>
           <header className="flex shrink-0 flex-wrap items-center gap-x-6 gap-y-2 border-b border-line bg-paper-2 px-4 py-2.5 lg:px-6">

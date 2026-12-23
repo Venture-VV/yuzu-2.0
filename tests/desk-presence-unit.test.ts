@@ -1,7 +1,7 @@
 // 防并发第二期 BK12、BK13（docs/PENDING_DECISIONS.md「防并发」）：正在操作标签只在进程里记，这里测它自己的规矩——
 //   别处看得到、自己这处登录的不算、45 秒没报到就消失、晚到的旧报到不认、同一件事接着做编号不变。
 import { beforeEach, describe, expect, it } from 'vitest';
-import { PRESENCE_EXPIRE_MS, presenceText, settlingOf } from '../src/shared/desk-presence';
+import { PRESENCE_EXPIRE_MS, presenceShort, presenceText, settlingOf } from '../src/shared/desk-presence';
 import { clearPresence, presenceOthers, reportPresence, type PresenceItem } from '../src/server/modules/frontdesk/desk-presence';
 
 const STORE = 990_001;
@@ -32,6 +32,15 @@ describe('谁看得到', () => {
     expect(p).toMatchObject({ by: '小王', sameStaff: true });
     expect(presenceText(p!)).toBe('小王（另一处登录） 正在结账');
     expect(presenceText({ ...p!, device: '收银台1' }, ' A12 ')).toBe('小王 · 收银台1 正在给 A12 结账');
+  });
+
+  it('只是打开着账单（第三期 BK28）写「已打开」，不写「正在」；安排项目写「正在安排项目」', () => {
+    const at = { by: '小王', device: '收银台1', sameStaff: false };
+    expect(presenceText({ ...at, action: 'view' })).toBe('小王 · 收银台1 已打开');
+    expect(presenceText({ ...at, action: 'view' }, ' A12 ')).toBe('小王 · 收银台1 已打开 A12');
+    expect(presenceShort({ ...at, action: 'view' })).toBe('小王 · 收银台1 已打开');
+    expect(presenceText({ ...at, action: 'plan' })).toBe('小王 · 收银台1 正在安排项目');
+    expect(presenceShort({ ...at, action: 'settle' })).toBe('小王 · 收银台1 结账中');
   });
 
   it('只是查看（没有手牌也没有桌）不留标签；别的店看不到', () => {

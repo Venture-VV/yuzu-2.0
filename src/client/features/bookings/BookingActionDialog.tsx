@@ -14,6 +14,7 @@ import { ReasonChips } from '../../components/ReasonChips';
 import { cn, formatTime } from '../../lib/utils';
 import { LoadFailed } from '../../components/LoadFailed';
 import { Dialog } from '../../components/Overlay';
+import { useRecordHold } from '../../components/RecordHold';
 import { useToast } from '../../components/Toast';
 import { Button, Field, Input, Notice, Select, Skeleton } from '../../components/ui';
 import { PendingPanel, useFrontdeskOp } from '../frontdesk/pending';
@@ -170,6 +171,8 @@ export function BookingActionDialog({ board, booking: b, action, onClose }: { bo
     staffName: session.staff.displayName,
     pick: (f) => (f.type === 'booking_change' ? f.booking : null),
   });
+  // 先占住（防并发 BK29）：别处正在处理同一张预约的当场问，不等提交才说「刚被改过」
+  const held = useRecordHold({ kind: 'booking', act: 'handle', id: b.id, name: `预约 ${b.bookingNo}`, why: '两边一起改，后提交的会被退回。', locked: op.busy || op.locked, onDrop: onClose });
   const tagCode = normalizeTagCode(tag);
   const ok = action === 'arrive' ? TAG_CODE_PATTERN.test(tagCode) : action === 'cancel' ? reason.trim().length >= 2 : action === 'reschedule' ? !!startsAt : true;
   const finish = (r: BookingDetail) => {
@@ -214,95 +217,98 @@ export function BookingActionDialog({ board, booking: b, action, onClose }: { bo
     return '到店后打开客房页，标出这个房型的空房，点一间就入住（手牌、人数带好）。';
   }, [action, b]);
   return (
-    <Dialog
-      open
-      onClose={op.busy ? () => {} : onClose}
-      title={`${ACTION_TITLES[action]} · ${b.bookingNo}`}
-      description={`${formatTime(b.startsAt)} · ${BOOKING_KIND_LABELS[b.kind]} · ${b.memberName ?? b.guestName ?? ''}`}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={op.busy}>
-            关闭
-          </Button>
-          <Button
-            variant={action === 'cancel' || action === 'no_show' ? 'danger' : 'primary'}
-            size="lg"
-            disabled={!ok || op.locked}
-            loading={op.busy}
-            onClick={submit}
-            data-testid="booking-action-submit"
-          >
-            {ACTION_TITLES[action]}
-          </Button>
-        </>
-      }
-    >
-      <PendingPanel op={op} onResolved={finish} />
-      <div className="space-y-3" data-testid="booking-action">
-        {action === 'arrive' && (
+    <>
+      {held}
+      <Dialog
+        open
+        onClose={op.busy ? () => {} : onClose}
+        title={`${ACTION_TITLES[action]} · ${b.bookingNo}`}
+        description={`${formatTime(b.startsAt)} · ${BOOKING_KIND_LABELS[b.kind]} · ${b.memberName ?? b.guestName ?? ''}`}
+        footer={
           <>
-            <Field label="客人的手牌号（先在前台接待开手牌）" htmlFor="booking-tag">
-              <Input id="booking-tag" value={tag} onChange={(e) => setTag(e.target.value)} placeholder="例如 A023" data-autofocus data-testid="booking-arrive-tag" />
-            </Field>
-            {hint && <p className="text-[13px] text-ink-2">{hint}</p>}
+            <Button variant="ghost" onClick={onClose} disabled={op.busy}>
+              关闭
+            </Button>
+            <Button
+              variant={action === 'cancel' || action === 'no_show' ? 'danger' : 'primary'}
+              size="lg"
+              disabled={!ok || op.locked}
+              loading={op.busy}
+              onClick={submit}
+              data-testid="booking-action-submit"
+            >
+              {ACTION_TITLES[action]}
+            </Button>
           </>
-        )}
-        {action === 'cancel' && (
-          <Field label="取消原因" htmlFor="booking-cancel-reason">
-            <ReasonChips reasons={cancelReasons} value={reason} onPick={setReason} />
-            <Input id="booking-cancel-reason" value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} placeholder="例如 客人改天" data-testid="booking-cancel-reason" />
-          </Field>
-        )}
-        {action === 'no_show' && (
-          <Notice tone="warning">
-            记爽约后这张预约不再占时段
-            {board.rules.noShowBanDays > 0 && `；会员 ${board.rules.noShowWindowDays} 天内爽约 ${board.rules.noShowLimit} 次，之后 ${board.rules.noShowBanDays} 天不能在小程序预约`}。
-          </Notice>
-        )}
-        {action === 'confirm' && <p className="text-[13.5px]">确认后顾客在小程序看到「已预约」。</p>}
-        {action === 'reschedule' && (
-          <>
-            <Field label="日期" htmlFor="booking-date">
-              <Input
-                id="booking-date"
-                type="date"
-                value={date}
-                onChange={(e) => {
-                  setDate(e.target.value);
-                  setStartsAt(null);
-                }}
-              />
+        }
+      >
+        <PendingPanel op={op} onResolved={finish} />
+        <div className="space-y-3" data-testid="booking-action">
+          {action === 'arrive' && (
+            <>
+              <Field label="客人的手牌号（先在前台接待开手牌）" htmlFor="booking-tag">
+                <Input id="booking-tag" value={tag} onChange={(e) => setTag(e.target.value)} placeholder="例如 A023" data-autofocus data-testid="booking-arrive-tag" />
+              </Field>
+              {hint && <p className="text-[13px] text-ink-2">{hint}</p>}
+            </>
+          )}
+          {action === 'cancel' && (
+            <Field label="取消原因" htmlFor="booking-cancel-reason">
+              <ReasonChips reasons={cancelReasons} value={reason} onPick={setReason} />
+              <Input id="booking-cancel-reason" value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} placeholder="例如 客人改天" data-testid="booking-cancel-reason" />
             </Field>
-            {b.kind === 'technician' && (
-              <Field label="技师" htmlFor="booking-retech">
-                <Select
-                  id="booking-retech"
-                  value={technicianId ?? ''}
+          )}
+          {action === 'no_show' && (
+            <Notice tone="warning">
+              记爽约后这张预约不再占时段
+              {board.rules.noShowBanDays > 0 && `；会员 ${board.rules.noShowWindowDays} 天内爽约 ${board.rules.noShowLimit} 次，之后 ${board.rules.noShowBanDays} 天不能在小程序预约`}。
+            </Notice>
+          )}
+          {action === 'confirm' && <p className="text-[13.5px]">确认后顾客在小程序看到「已预约」。</p>}
+          {action === 'reschedule' && (
+            <>
+              <Field label="日期" htmlFor="booking-date">
+                <Input
+                  id="booking-date"
+                  type="date"
+                  value={date}
                   onChange={(e) => {
-                    setTechnicianId(Number(e.target.value) || null);
+                    setDate(e.target.value);
                     setStartsAt(null);
                   }}
-                >
-                  <option value="">不指定</option>
-                  {board.technicians.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.techNo} 号 {t.name}
-                    </option>
-                  ))}
-                </Select>
+                />
               </Field>
-            )}
-            {/* 前台体验 05：这张预约自己占的时段不算冲突，晚半小时可以直接改；别人占着的照旧不能选 */}
-            {b.kind !== 'room' && (
-              <p className="text-[12.5px] text-ink-3" data-testid="booking-reschedule-now">
-                现在是 {b.businessDate.slice(5)} {formatTime(b.startsAt)}–{formatTime(b.endsAt)}；它自己占的时段可以直接改过去，别的预约占着的不能选
-              </p>
-            )}
-            <SlotPicker kind={b.kind} query={slots} value={startsAt} onChange={setStartsAt} current={b.kind !== 'technician' || technicianId === b.technicianId ? b.startsAt : null} />
-          </>
-        )}
-        {op.state.phase === 'error' && <Notice tone="error">{op.state.message}</Notice>}
-      </div>
-    </Dialog>
+              {b.kind === 'technician' && (
+                <Field label="技师" htmlFor="booking-retech">
+                  <Select
+                    id="booking-retech"
+                    value={technicianId ?? ''}
+                    onChange={(e) => {
+                      setTechnicianId(Number(e.target.value) || null);
+                      setStartsAt(null);
+                    }}
+                  >
+                    <option value="">不指定</option>
+                    {board.technicians.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.techNo} 号 {t.name}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              )}
+              {/* 前台体验 05：这张预约自己占的时段不算冲突，晚半小时可以直接改；别人占着的照旧不能选 */}
+              {b.kind !== 'room' && (
+                <p className="text-[12.5px] text-ink-3" data-testid="booking-reschedule-now">
+                  现在是 {b.businessDate.slice(5)} {formatTime(b.startsAt)}–{formatTime(b.endsAt)}；它自己占的时段可以直接改过去，别的预约占着的不能选
+                </p>
+              )}
+              <SlotPicker kind={b.kind} query={slots} value={startsAt} onChange={setStartsAt} current={b.kind !== 'technician' || technicianId === b.technicianId ? b.startsAt : null} />
+            </>
+          )}
+          {op.state.phase === 'error' && <Notice tone="error">{op.state.message}</Notice>}
+        </div>
+      </Dialog>
+    </>
   );
 }

@@ -37,6 +37,7 @@ import { PageHeader } from '../../components/AppShell';
 import { DateNav } from '../../components/DateNav';
 import { EmptyState } from '../../components/EmptyState';
 import { LoadFailed } from '../../components/LoadFailed';
+import { HeldMark, useHeldTexts } from '../../components/RecordHold';
 import { SubPane, SubTabPage, type SubTab } from '../../components/SubNav';
 import { Badge, Button, Card, Input, Select, Skeleton } from '../../components/ui';
 import { TechBatchBookingDialog, TechBookingActionDialog, TechBookingChangeDialog, TechBookingCreateDialog, type TechBookingAction } from './TechBookingDialogs';
@@ -182,6 +183,7 @@ function BookingBoard({ from, to, today, showDate }: { from: string; to: string;
   const [groupId, setGroupId] = useState<string>('');
   const [status, setStatus] = useState<TechOrderStatus | 'all'>('all');
   const [acting, setActing] = useState<{ row: TechBookingRow; action: RowAction } | null>(null);
+  const heldTexts = useHeldTexts('booking', q.refetch); // 别处正在处理哪一张（防并发 BK29）
   // 「结果待确认」的「去处理」带过来的那张单（?b=编号）：标出来、滚到那里
   const [params] = useSearchParams();
   const focus = Number(params.get('b')) || null;
@@ -243,7 +245,16 @@ function BookingBoard({ from, to, today, showDate }: { from: string; to: string;
       ) : (
         <div className="mt-4 divide-y divide-line rounded-md border border-line" data-testid="tb-rows">
           {shown.map(({ row, status: s }) => (
-            <BookingLine key={row.id} b={row} status={s} showDate={!!showDate} today={today} focused={row.id === focus} onAction={(action) => setActing({ row, action })} />
+            <BookingLine
+              key={row.id}
+              b={row}
+              held={heldTexts.get(String(row.id))}
+              status={s}
+              showDate={!!showDate}
+              today={today}
+              focused={row.id === focus}
+              onAction={(action) => setActing({ row, action })}
+            />
           ))}
         </div>
       )}
@@ -259,6 +270,7 @@ function BookingBoard({ from, to, today, showDate }: { from: string; to: string;
 
 function BookingLine({
   b,
+  held,
   status,
   showDate,
   today,
@@ -266,6 +278,7 @@ function BookingLine({
   onAction,
 }: {
   b: TechBookingRow;
+  held: string | undefined;
   status: TechOrderStatus;
   showDate: boolean;
   today: string;
@@ -289,7 +302,7 @@ function BookingLine({
           <Badge tone={CONFIRM_TONE[b.techConfirmStatus]}>{TECH_CONFIRM_STATUS_LABELS[b.techConfirmStatus]}</Badge>
         </span>
       )}
-      <span className="min-w-0 flex-1 truncate">
+      <span className="min-w-0 flex-1 truncate max-sm:basis-full max-sm:whitespace-normal">
         <span className="font-semibold">{b.techNo ? `${b.techNo} 号 ${b.techName}` : '不指定'}</span> · {b.itemName ?? '—'}
         {b.itemTier && b.itemTier !== 'standard' && <span className="text-ink-3">（{b.itemTier === 'premium' ? '资深' : '专业'}）</span>} · {b.memberName ?? b.guestName}{' '}
         <span className="num">{b.guestPhone}</span>
@@ -352,6 +365,7 @@ function BookingLine({
             </Link>
           </span>
         ))}
+      <HeldMark text={held} testId={`tb-held-${b.bookingNo}`} />
     </div>
   );
 }

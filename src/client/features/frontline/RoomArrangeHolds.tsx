@@ -8,8 +8,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { holdShort, holdText, type DeskHold } from '@shared/desk-hold';
 import { presenceWho } from '@shared/desk-presence';
 import type { RoomCard as Room } from '@shared/room-center';
-import { Dialog } from '../../components/Overlay';
-import { Button } from '../../components/ui';
+import { AskDialog } from '../../components/RecordHold';
 import { useDeskHolds, useHoldsByKey } from '../../lib/deskHold';
 import { serverNowMs } from '../../lib/serverClock';
 import { isMultiRoom, type ArrangeRow } from './roomArrangeModel';
@@ -24,33 +23,6 @@ export function roomGone(r: Pick<ArrangeRow, 'join'>, room: Room | null): string
     return `${roomName(room)} 刚有别的客人进了${tags ? `（手牌 ${tags}）` : ''}：${isMultiRoom(room) ? '换一间；要同房加人就重新点选这间' : '换一间'}`;
   }
   return canHostByHand(room) ? null : `${roomName(room)} 现在不是空房了：换一间`;
-}
-
-/** 「换一个 / 接着做」的窗口：默认换；关掉也算换 */
-export function AskDialog(p: { open: boolean; title: string; swap: string; take: string; onSwap: () => void; onTake: () => void; testId: string; children: ReactNode }) {
-  return (
-    <Dialog
-      open={p.open}
-      onClose={p.onSwap}
-      title={p.title}
-      footer={
-        <>
-          <Button onClick={p.onTake} data-testid={`${p.testId}-take`}>
-            {p.take}
-          </Button>
-          <Button variant="primary" onClick={p.onSwap} data-testid={`${p.testId}-swap`}>
-            {p.swap}
-          </Button>
-        </>
-      }
-    >
-      {p.children && (
-        <p className="text-[14px]" data-testid={p.testId}>
-          {p.children}
-        </p>
-      )}
-    </Dialog>
-  );
 }
 
 export function useArrangeHolds(c: {

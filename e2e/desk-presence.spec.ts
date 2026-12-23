@@ -95,17 +95,18 @@ test.describe('正在操作标签（防并发 BK12、BK13）', () => {
       await expect(page.getByTestId('device-name-save')).toHaveText('已保存');
       await openTag(page, tag);
 
-      // 只是打开看看：别处没有标签
+      // 只是打开着：别处写浅灰的「已打开」（BK28）；两台都不弹窗
       await openTag(owner, tag);
       const label = owner.getByTestId('desk-presence');
-      await expect(label).toHaveCount(0);
+      await expect(label).toHaveText(`${me} · 收银台1 已打开`, { timeout: 20_000 });
+      await expect(label.locator('[data-action="view"]')).toHaveCount(1);
 
       await expect(page.getByTestId('checkout-start')).toBeEnabled();
       await page.keyboard.press('F12');
       await expect(page.getByTestId('pay-dock')).toBeVisible();
       await expect(label).toHaveText(`${me} · 收银台1 正在结账`, { timeout: 20_000 });
-      // 自己这边看不到自己
-      await expect(page.getByTestId('desk-presence')).toHaveCount(0);
+      // 自己这边看不到自己，只看得到别处打开着
+      await expect(page.getByTestId('desk-presence')).toHaveText(/ 已打开$/, { timeout: 20_000 });
 
       const add = async () => {
         await owner.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -133,9 +134,11 @@ test.describe('正在操作标签（防并发 BK12、BK13）', () => {
       await expect(ask).toHaveCount(0);
       await expect.poll(count).toBe(1);
 
-      // 前台退出收款：标签消失，再加不问
+      // 前台退出收款：标签变回「已打开」；离开这张账单才消失
       await page.keyboard.press('Escape');
       await expect(page.getByTestId('pay-dock')).toHaveCount(0);
+      await expect(label).toHaveText(`${me} · 收银台1 已打开`, { timeout: 20_000 });
+      await page.goto('/network');
       await expect(label).toHaveCount(0, { timeout: 20_000 });
 
       // 标签接口坏了：照样打开手牌、开始收款，不弹报错
@@ -167,12 +170,16 @@ test.describe('正在操作标签（防并发 BK12、BK13）', () => {
     const visitId = seated!.visit!.id;
     const other = (id: number, by: string, device: string, action: DeskPresence['action']): DeskPresence => ({ id, by, device, sameStaff: false, action, visitIds: [visitId], sessionIds: [] });
     // 合成的报到：只画标签，不进库
-    await page.route(API, (route) => route.fulfill({ json: { on: true, others: [other(1, '名字特别长的收银员小王', '一楼前台收银台一号机', 'add'), other(2, '小李', '', 'settle')] } }));
+    await page.route(API, (route) =>
+      route.fulfill({ json: { on: true, others: [other(1, '名字特别长的收银员小王', '一楼前台收银台一号机', 'add'), other(2, '小李', '', 'settle'), other(3, '小李', '', 'view')] } }),
+    );
     await page.goto('/crm/cashier');
     await expect(page.getByTestId(`queue-${seated!.code}`).getByTestId('desk-presence-mark')).toHaveText('小李 结账中');
     await openTag(page, seated!.code);
     const note = page.getByTestId('desk-presence');
     await expect(note).toContainText('小李 正在');
+    // 同一处又打开又在结账的只写结账
+    await expect(note).not.toContainText('已打开');
     await expect(note).toContainText('名字特别长的收银员小王 · 一楼前台收银台一号机 正在');
     for (const size of DEVICES) {
       await page.setViewportSize(size);
@@ -183,6 +190,18 @@ test.describe('正在操作标签（防并发 BK12、BK13）', () => {
     await page.goto(`/crm/dining/order?tag=${seated!.code}`);
     await expect(page.getByTestId('order-target')).toContainText(seated!.code);
     await expect(page.getByTestId('order-target').getByTestId('desk-presence')).toContainText('小李 正在结账');
+    for (const size of DEVICES) {
+      await page.setViewportSize(size);
+      await expectFits(page);
+    }
+    await page.setViewportSize(DEVICES[0]!);
+
+    // 只是打开着的：加在原来那一行后面，不盖掉它
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await page.route(API, (route) => route.fulfill({ json: { on: true, others: [other(1, '名字特别长的收银员小王', '一楼前台收银台一号机', 'view')] } }));
+    await page.goto('/crm/cashier');
+    const row = page.getByTestId(`queue-${seated!.code}`);
+    await expect(row.locator('[data-testid="desk-presence-mark"][data-action="view"]')).toHaveText('名字特别长的收银员小王 · 一楼前台收银台一号机 已打开');
     for (const size of DEVICES) {
       await page.setViewportSize(size);
       await expectFits(page);

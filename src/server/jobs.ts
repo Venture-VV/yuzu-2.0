@@ -33,7 +33,7 @@ import { runPayReconcile } from './modules/pay-reconcile';
 import { runVoucherReconcile, sweepVerifying } from './modules/platform-verify';
 import { runAiSummaries } from './modules/ai';
 import { sweepOvertimeReminders } from './modules/frontdesk/overtime';
-import { loadTeamLeave, sweepAwayLocks, sweepCashierRequests, sweepRiskAlerts } from './modules/frontdesk/index';
+import { flushConflicts, loadTeamLeave, sweepAwayLocks, sweepCashierRequests, sweepRiskAlerts } from './modules/frontdesk/index';
 import { sweepTableRestores } from './modules/tables-v8117';
 import { runAttendanceSettlement } from './modules/oa/attendance-daily';
 import { runAnnualLeaveGrant } from './modules/oa/leave';
@@ -137,6 +137,10 @@ export async function runMinuteJobs(deps: { sql: Sql; config: AppConfig }, log: 
       if (n > 0) log.info(`生日礼：发给 ${n} 位会员`);
     });
   }
+  // 防并发每周冲突统计（BK31）：这一分钟里记下的次数并进库
+  await step('冲突统计入库', '冲突统计入库失败，下一分钟再并', async () => {
+    await flushConflicts(sql);
+  });
   // OA 附件（OA-03）：24 小时还没挂到单据上的清掉
   await step('清理没用上的附件', '清理没用上的附件失败，下一分钟重试', async () => {
     const n = await purgeStaleAttachments(sql);

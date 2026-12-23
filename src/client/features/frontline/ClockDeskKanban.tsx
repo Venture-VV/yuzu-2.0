@@ -26,8 +26,8 @@ import {
 import { spaceLabel } from '@shared/spaces';
 import { useServerNow } from '../../lib/serverClock';
 import { cn, displayTimeZone, formatTime } from '../../lib/utils';
-import { HeldMark } from './deskHeld';
 import { clockText, servingLook } from './clockDeskModel';
+import { HeldMark } from '../../components/RecordHold';
 
 export type BoardAlert = 'short' | 'accept' | 'late' | 'white' | 'upcoming';
 export const BOARD_ALERT_LABELS: Record<BoardAlert, string> = { short: '缺技师', accept: '待接单', late: '起钟超时', white: '打白板', upcoming: '即将上班' };

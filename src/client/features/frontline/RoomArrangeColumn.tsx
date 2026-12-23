@@ -19,6 +19,7 @@ import type { ServiceItem } from '@shared/types';
 import { Badge, Button, IconButton, Input, Segmented } from '../../components/ui';
 import { composing } from '../../lib/keymap';
 import { cn, formatTime } from '../../lib/utils';
+import { DeskPresenceNote } from '../frontdesk/DeskPresence';
 import { NightPick } from './NightPick';
 import { NightSlipDraft } from './NightSlip';
 import { GuestItemNotes } from './roomDeskGuest';
@@ -170,6 +171,7 @@ export function ArrangeColumn(p: ArrangeColumnProps) {
                 (r.lookupError ?? '刷手牌带出姓名')
               )}
             </p>
+            {r.guest && <DeskPresenceNote visitIds={[r.guest.visitId]} className="mt-1" />}
             {r.booking ? (
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5 rounded-md border border-pine/40 bg-pine-soft/40 px-2 py-1.5 text-[12px]" data-testid={`arrange-booking-active-${n}`}>
                 <Badge tone={r.callType === 'call' ? 'yuzu' : 'pine'}>

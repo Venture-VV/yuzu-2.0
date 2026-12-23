@@ -13,6 +13,7 @@ import { cn, formatTime } from '../../lib/utils';
 import { Money } from '../../components/Money';
 import { GuestStay } from '../../components/GuestStay';
 import { Kbd } from '../../components/ui';
+import { DeskPresenceNote } from '../frontdesk/DeskPresence';
 import { minutesLeft } from './poolDeskModel';
 
 const box = 'rounded-[14px] border border-line bg-card px-4 py-3';
@@ -271,6 +272,7 @@ export function OrderBox({
               {mismatch ? ` · 不是${POOL_SIDE_LABELS[side]}的客人` : ''}
               {/* 1205-13：入场时间与在场时长 */}
               <GuestStay checkedInAt={guest.checkedInAt} className="block" />
+              <DeskPresenceNote visitIds={[guest.visitId]} className="mt-1" />
             </>
           ) : item ? (
             '刷手牌或输牌号'

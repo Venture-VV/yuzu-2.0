@@ -19,6 +19,7 @@ import { useReasons, useSession } from '../../lib/session';
 import { formatTime } from '../../lib/utils';
 import { ReasonChips } from '../../components/ReasonChips';
 import { Dialog } from '../../components/Overlay';
+import { useRecordHold } from '../../components/RecordHold';
 import { useToast } from '../../components/Toast';
 import { Button, Field, Input, Notice, Segmented, Select, Skeleton } from '../../components/ui';
 import { LoadFailed } from '../../components/LoadFailed';
@@ -201,6 +202,8 @@ export function TechBookingActionDialog({ row: b, action, onClose }: { row: Tech
     staffName: session.staff.displayName,
     pick: (f) => (f.type === 'booking_change' ? f.booking : null),
   });
+  // 先占住（防并发 BK29）：别处正在处理同一张预约的当场问，不等提交才说「刚被改过」
+  const held = useRecordHold({ kind: 'booking', act: 'handle', id: b.id, name: `预约 ${b.bookingNo}`, why: '两边一起改，后提交的会被退回。', locked: op.busy || op.locked, onDrop: onClose });
   const tagCode = normalizeTagCode(tag);
   const ok = action === 'arrive' ? TAG_CODE_PATTERN.test(tagCode) : action === 'cancel' ? reason.trim().length >= 2 : true;
   const finish = () => {
@@ -235,43 +238,46 @@ export function TechBookingActionDialog({ row: b, action, onClose }: { row: Tech
     if (r) finish();
   };
   return (
-    <Dialog
-      open
-      onClose={op.busy ? () => {} : onClose}
-      title={`${ACTION_TITLES[action]} · ${b.bookingNo}`}
-      description={`${formatTime(b.startsAt)} · ${b.techNo ? `${b.techNo} 号 ${b.techName}` : '不指定'} · ${b.memberName ?? b.guestName}`}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={op.busy}>
-            关闭
-          </Button>
-          <Button variant={action === 'cancel' ? 'danger' : 'primary'} size="lg" disabled={!ok || op.locked} loading={op.busy} onClick={submit} data-testid="tb-action-submit">
-            {ACTION_TITLES[action]}
-          </Button>
-        </>
-      }
-    >
-      <PendingPanel op={op} onResolved={finish} />
-      <div className="space-y-3" data-testid="tb-action">
-        {action === 'pay' && <p className="text-[13.5px]">只登记「已付款」（谁、几点登记的），钱照常在前台收；登记后到「待接单」。</p>}
-        {action === 'accept' && <p className="text-[13.5px]">技师已同意接这张单；接单后到「待确认」，钟房确认后才能到店。</p>}
-        {action === 'confirm' && <p className="text-[13.5px]">钟房确认这张单：确认后是「待使用」，客人来了点到店。</p>}
-        {action === 'push_tech' && <p className="text-[13.5px]">向指定技师的手机端推送待确认接钟通知；技师本人确认后自动回传钟房等待客人到来。</p>}
-        {action === 'mp_confirm' && <p className="text-[13.5px]">确认后顾客在小程序看到「已预约」。</p>}
-        {action === 'arrive' && (
-          <Field label="客人的手牌号（先在前台接待开手牌）" htmlFor="tb-arrive-tag">
-            <Input id="tb-arrive-tag" value={tag} onChange={(e) => setTag(e.target.value)} placeholder="例如 A023" data-autofocus data-testid="tb-arrive-tag" />
-          </Field>
-        )}
-        {action === 'cancel' && (
-          <Field label="取消原因" htmlFor="tb-cancel-reason">
-            <ReasonChips reasons={cancelReasons} value={reason} onPick={setReason} />
-            <Input id="tb-cancel-reason" value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} placeholder="例如 客人改天" data-testid="tb-cancel-reason" />
-          </Field>
-        )}
-        {op.state.phase === 'error' && <Notice tone="error">{op.state.message}</Notice>}
-      </div>
-    </Dialog>
+    <>
+      {held}
+      <Dialog
+        open
+        onClose={op.busy ? () => {} : onClose}
+        title={`${ACTION_TITLES[action]} · ${b.bookingNo}`}
+        description={`${formatTime(b.startsAt)} · ${b.techNo ? `${b.techNo} 号 ${b.techName}` : '不指定'} · ${b.memberName ?? b.guestName}`}
+        footer={
+          <>
+            <Button variant="ghost" onClick={onClose} disabled={op.busy}>
+              关闭
+            </Button>
+            <Button variant={action === 'cancel' ? 'danger' : 'primary'} size="lg" disabled={!ok || op.locked} loading={op.busy} onClick={submit} data-testid="tb-action-submit">
+              {ACTION_TITLES[action]}
+            </Button>
+          </>
+        }
+      >
+        <PendingPanel op={op} onResolved={finish} />
+        <div className="space-y-3" data-testid="tb-action">
+          {action === 'pay' && <p className="text-[13.5px]">只登记「已付款」（谁、几点登记的），钱照常在前台收；登记后到「待接单」。</p>}
+          {action === 'accept' && <p className="text-[13.5px]">技师已同意接这张单；接单后到「待确认」，钟房确认后才能到店。</p>}
+          {action === 'confirm' && <p className="text-[13.5px]">钟房确认这张单：确认后是「待使用」，客人来了点到店。</p>}
+          {action === 'push_tech' && <p className="text-[13.5px]">向指定技师的手机端推送待确认接钟通知；技师本人确认后自动回传钟房等待客人到来。</p>}
+          {action === 'mp_confirm' && <p className="text-[13.5px]">确认后顾客在小程序看到「已预约」。</p>}
+          {action === 'arrive' && (
+            <Field label="客人的手牌号（先在前台接待开手牌）" htmlFor="tb-arrive-tag">
+              <Input id="tb-arrive-tag" value={tag} onChange={(e) => setTag(e.target.value)} placeholder="例如 A023" data-autofocus data-testid="tb-arrive-tag" />
+            </Field>
+          )}
+          {action === 'cancel' && (
+            <Field label="取消原因" htmlFor="tb-cancel-reason">
+              <ReasonChips reasons={cancelReasons} value={reason} onPick={setReason} />
+              <Input id="tb-cancel-reason" value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} placeholder="例如 客人改天" data-testid="tb-cancel-reason" />
+            </Field>
+          )}
+          {op.state.phase === 'error' && <Notice tone="error">{op.state.message}</Notice>}
+        </div>
+      </Dialog>
+    </>
   );
 }
 

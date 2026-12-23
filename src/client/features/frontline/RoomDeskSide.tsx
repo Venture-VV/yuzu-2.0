@@ -22,6 +22,7 @@ import { cn, formatDateTime, formatTime } from '../../lib/utils';
 import { keyed } from '../../lib/keysMode';
 import { Money } from '../../components/Money';
 import { Badge, Button, Kbd, Notice } from '../../components/ui';
+import { DeskPresenceNote } from '../frontdesk/DeskPresence';
 import { GuestNoteStrip } from '../frontdesk/guest';
 import { PrintButton } from '../print/PrintButton';
 import { NightPick } from './NightPick';
@@ -122,6 +123,7 @@ export function OrderBox({
             </p>
           ))}
           <GuestNoteStrip visitId={visitId} remarks={!guest} className="my-0.5" />
+          {visitId !== undefined && <DeskPresenceNote visitIds={[visitId]} className="my-0.5" />}
           {guest}
         </section>
       )}
