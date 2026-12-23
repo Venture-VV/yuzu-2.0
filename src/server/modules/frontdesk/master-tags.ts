@@ -3,6 +3,7 @@
 //   · master_tag_logs：只追加（触发器禁止改删），记录刷开全部锁柜、远程开柜、发卡器写卡同步与卡片维护；
 //   · 实时记录：前台/后台刷开与硬件柜锁桥回调（/api/lockers/bridge/master-swipe）写入后 0.5 秒内唤醒长轮询。
 
+import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { ISO_DATE } from '@shared/business-date';
@@ -12,6 +13,7 @@ import { toHalfWidth } from '@shared/halfwidth';
 import { ROLE_LABELS } from '@shared/labels';
 import { LOCKER_LOCK_KIND_LABELS, LOCKER_LOCK_KINDS, type LockerLockKind } from '@shared/lockers';
 import {
+  maskMasterCardUid,
   MASTER_TAG_CODE_PATTERN,
   MASTER_TAG_LOG_EVENT_LABELS,
   MASTER_TAG_LOG_RESULT_LABELS,
@@ -26,6 +28,7 @@ import {
   type MasterTagLogResult,
   type MasterTagLogSource,
   type MasterTagLogsPage,
+  type MasterTagOpLookupResult,
   type MasterTagSwipeResult,
 } from '@shared/master-tags';
 import { can } from '@shared/permissions';
@@ -36,11 +39,14 @@ import { lockCardBindings } from '../../lib/card-bindings';
 import { ctxOf, type Actor, type Deps, type OpContext } from '../../lib/context';
 import { csvReply, toCsv } from '../../lib/csv';
 import { badRequest, conflict, forbidden, notFound } from '../../lib/errors';
+import { lockOpKey } from '../../lib/fences';
+import { hashRequest } from '../../lib/idempotency';
 import { currentStoreId, DEFAULT_STORE_ID, runInStore } from '../../lib/store-context';
 import { idParam, parse } from '../../lib/validate';
 import { lockerControllerFor } from '../lockers';
 import { businessDate, setTxTimeouts } from './common';
 import { MASTER_TAG_LIVE_RECHECK_MS, waitForMasterTagLogChange, wakeMasterTagLogWatchers } from './master-tags-live';
+import { assertMasterCardNotSyncingTx, isMasterOpenInFlight, withMasterOpenFlightLock } from './master-tags-lock';
 
 const LOCKER_CODE_PATTERN = /^[A-Z0-9_-]{1,32}$/;
 const LOG_EXPORT_MAX = 10_000;
@@ -109,6 +115,10 @@ const LiveQuery = z.object({
   timeoutMs: z.coerce.number().int().min(1000).max(25_000).default(20_000),
 });
 
+const EventKeyParam = z.object({
+  eventKey: z.uuid('事件编号格式不正确'),
+});
+
 const staffInStore = (db: Db, store: number) => db`(
   EXISTS (SELECT 1 FROM staff_stores x WHERE x.staff_id = s.id AND x.store_id = ${store})
   OR (NOT EXISTS (SELECT 1 FROM staff_stores x WHERE x.staff_id = s.id) AND ${store}::bigint = ${DEFAULT_STORE_ID}::bigint)
@@ -138,9 +148,12 @@ async function assertCardUidFreeForMaster(tx: Tx, uid: string, excludeMasterId?:
 
 async function resolveHolder(tx: Tx, holderStaffId: number | null): Promise<{ id: number | null; name: string }> {
   if (holderStaffId === null) return { id: null, name: '' };
+  const store = currentStoreId();
   const [s] = await tx<{ id: number; displayName: string; active: boolean; system: boolean; role: string }[]>`
-    SELECT id::int AS id, display_name, active, system, role FROM staff WHERE id = ${holderStaffId}`;
-  if (!s || s.system || !s.active) throw badRequest('所选保管人不存在或已停用');
+    SELECT s.id::int AS id, s.display_name, s.active, s.system, s.role
+    FROM staff s
+    WHERE s.id = ${holderStaffId} AND ${staffInStore(tx, store)}`;
+  if (!s || s.system || !s.active) throw badRequest('所选保管人不存在、不属于本店或已停用');
   if (s.role === 'tablet' || s.role === 'room_terminal') throw badRequest('设备账号不能作为万能卡保管人');
   return { id: s.id, name: s.displayName };
 }
@@ -192,6 +205,106 @@ const mapLogRow = (r: RawLogRow): MasterTagLogItem => ({
   businessDate: r.businessDate,
   detail: r.detail ?? {},
 });
+
+const UID_DETAIL_KEYS = ['before', 'after', 'releasedCardUid', 'bridgeUid'] as const;
+
+/** 非「维护手牌池」角色查看万能卡日志时脱敏芯片号与说明中的明文 UID，防仅凭只读权限窃取万能卡芯片号 */
+export function sanitizeMasterTagLog(item: MasterTagLogItem, canManage: boolean): MasterTagLogItem {
+  if (canManage) return item;
+  const rawUids = new Set<string>();
+  const collect = (v: unknown) => {
+    if (typeof v === 'string' && CARD_UID_PATTERN.test(v)) rawUids.add(v);
+  };
+  collect(item.cardUid);
+  const nextDetail: Record<string, unknown> = { ...item.detail };
+  for (const k of UID_DETAIL_KEYS) {
+    const v = nextDetail[k];
+    if (typeof v === 'string' && CARD_UID_PATTERN.test(v)) {
+      rawUids.add(v);
+      nextDetail[k] = maskMasterCardUid(v);
+    }
+  }
+  let reason = item.reason;
+  for (const uid of [...rawUids].sort((a, b) => b.length - a.length)) {
+    const masked = maskMasterCardUid(uid);
+    if (masked && reason.includes(uid)) reason = reason.split(uid).join(masked);
+  }
+  return {
+    ...item,
+    cardUid: maskMasterCardUid(item.cardUid),
+    reason,
+    detail: nextDetail,
+  };
+}
+
+/** 隐藏已被对应 settled 日志替代的 Phase 1 占位行；若 Phase 2 失败或进程中断，占位行自动保留展示为「结果待确认」 */
+const visibleLogCond = (db: Db) => db`NOT (
+  l.detail->>'phase' = 'pending'
+  AND l.event_key IS NOT NULL
+  AND EXISTS (
+    SELECT 1 FROM master_tag_logs s
+    WHERE s.store_id = l.store_id AND s.master_tag_id = l.master_tag_id
+      AND s.id > l.id AND s.detail->>'settledEventKey' = l.event_key::text
+  )
+)`;
+
+async function findSettledLog(db: Db, store: number, claim: MasterTagLogItem, eventKey: string): Promise<MasterTagLogItem | null> {
+  const [row] = await db<RawLogRow[]>`
+    SELECT l.id, l.master_tag_id, l.master_code, l.master_name, l.card_uid, l.event_type,
+           l.locker_kind, l.locker_code, l.locker_zone, l.locker_tag_id, l.visit_id, l.visit_no,
+           l.source, l.result, l.reason, s.display_name AS operator_name, l.holder_name,
+           l.happened_at, l.created_at, to_char(l.business_date, 'YYYY-MM-DD') AS business_date, l.detail
+    FROM master_tag_logs l LEFT JOIN staff s ON s.id = l.operator_id
+    WHERE l.store_id = ${store} AND l.master_tag_id = ${claim.masterTagId}
+      AND l.id > ${claim.id} AND l.detail->>'settledEventKey' = ${eventKey}
+    ORDER BY l.id DESC LIMIT 1`;
+  return row ? mapLogRow(row) : null;
+}
+
+function swipeResultFromLog(log: MasterTagLogItem, replayed: boolean, canManage: boolean, customMessage?: string): MasterTagSwipeResult {
+  const safeLog = sanitizeMasterTagLog(log, canManage);
+  const denied = log.detail?.denied === true;
+  if (denied) {
+    return {
+      allowed: false,
+      opened: false,
+      uncertain: false,
+      replayed,
+      message: customMessage ?? `万能卡 ${masterTagLabel({ code: log.masterCode, name: log.masterName })} 已停用，拒绝开启锁柜 ${log.lockerCode ?? ''}`,
+      log: safeLog,
+    };
+  }
+  if (log.detail?.phase === 'pending') {
+    return {
+      allowed: true,
+      opened: false,
+      uncertain: true,
+      replayed,
+      message: customMessage ?? '上次开柜已向柜锁下发但未记录完成结果（结果待确认），为防止重复开柜不会再次下发，请到柜前确认',
+      log: safeLog,
+    };
+  }
+  const opened = log.result === 'ok';
+  const uncertain = log.result === 'uncertain';
+  const hwMessage = typeof log.detail?.hwMessage === 'string' ? log.detail.hwMessage : '';
+  const defaultMsg = replayed
+    ? opened
+      ? `该次刷卡开锁已实时记录（${log.lockerCode ?? ''} 已开启）`
+      : uncertain
+        ? `该次刷卡开锁结果待确认（${hwMessage || '请到柜前确认'}）`
+        : hwMessage || '该次刷卡开锁未成功'
+    : opened
+      ? `万能卡 ${masterTagLabel({ code: log.masterCode, name: log.masterName })} 已开启${log.lockerKind ? LOCKER_LOCK_KIND_LABELS[log.lockerKind] : '锁柜'} ${log.lockerCode ?? ''}${hwMessage ? `（${hwMessage}）` : ''}`
+      : hwMessage || '未能开启锁柜';
+  return {
+    allowed: true,
+    opened,
+    uncertain,
+    replayed,
+    message: customMessage ?? defaultMsg,
+    log: safeLog,
+  };
+}
 
 async function loadLogById(db: Db, id: number): Promise<MasterTagLogItem> {
   const [row] = await db<RawLogRow[]>`
@@ -319,6 +432,7 @@ async function listMasterTags(db: Db, actor: Actor): Promise<MasterTagListView> 
       WHERE s.active AND NOT s.system AND s.role NOT IN ('tablet', 'room_terminal') AND ${staffInStore(db, store)}
       ORDER BY (s.role = 'owner') DESC, s.display_name, s.id`,
   ]);
+  const canManage = can(actor, 'frontdesk.tags');
   const statMap = new Map(stats.map((s) => [Number(s.masterTagId), { openCount: s.openCount, lastOpenedAt: s.lastOpenedAt ? new Date(s.lastOpenedAt).toISOString() : null }]));
   const mapRow = (r: (typeof rows)[number]): MasterHandTag => {
     const id = Number(r.id);
@@ -327,7 +441,8 @@ async function listMasterTags(db: Db, actor: Actor): Promise<MasterTagListView> 
       id,
       code: r.code,
       name: r.name,
-      cardUid: r.cardUid,
+      // 非「维护手牌池」角色仅返回脱敏芯片号，避免低权限账号读取完整 UID 冒充实体刷卡（PR #938 安全 P1）
+      cardUid: canManage ? r.cardUid : maskMasterCardUid(r.cardUid),
       holderStaffId: r.holderStaffId !== null ? Number(r.holderStaffId) : null,
       holderName: r.holderName,
       active: r.active,
@@ -350,7 +465,7 @@ async function listMasterTags(db: Db, actor: Actor): Promise<MasterTagListView> 
       displayName: s.displayName,
       roleLabel: ROLE_LABELS[s.role as keyof typeof ROLE_LABELS] ?? s.role,
     })),
-    canManage: can(actor, 'frontdesk.tags'),
+    canManage,
   };
 }
 
@@ -419,6 +534,7 @@ async function updateMasterTag(deps: Deps, id: number, raw: unknown, ctx: OpCont
         WHERE id = ${id} AND store_id = ${store} AND deleted_at IS NULL FOR UPDATE`;
       if (!cur) throw notFound('万能卡不存在（可能刚被删除），请刷新');
       const nextCode = input.code ?? cur.code;
+      if (!input.active || nextCode !== cur.code) await assertMasterCardNotSyncingTx(tx, store, id);
       const nextHolderId = input.holderStaffId === undefined ? cur.holderStaffId : input.holderStaffId;
       const holder = await resolveHolder(tx, nextHolderId);
       if (nextCode !== cur.code) {
@@ -492,6 +608,7 @@ async function setMasterTagCard(deps: Deps, id: number, raw: unknown, ctx: OpCon
         WHERE m.id = ${id} AND m.store_id = ${store} AND m.deleted_at IS NULL FOR UPDATE OF m`;
       if (!cur) throw notFound('万能卡不存在（可能刚被删除），请刷新');
       if (cur.cardUid === input.cardUid) return { id, code: cur.code, cardUid: cur.cardUid };
+      await assertMasterCardNotSyncingTx(tx, store, id);
       if (input.cardUid !== null) await assertCardUidFreeForMaster(tx, input.cardUid, id);
       await tx`UPDATE master_hand_tags SET card_uid = ${input.cardUid}, updated_by = ${ctx.actor.id}, updated_at = now() WHERE id = ${id}`;
       changed = true;
@@ -536,6 +653,7 @@ async function deleteMasterTag(deps: Deps, id: number, ctx: OpContext): Promise<
       FROM master_hand_tags m LEFT JOIN staff s ON s.id = m.holder_staff_id
       WHERE m.id = ${id} AND m.store_id = ${store} AND m.deleted_at IS NULL FOR UPDATE OF m`;
     if (!cur) throw notFound('万能卡不存在（可能刚被删除），请刷新');
+    await assertMasterCardNotSyncingTx(tx, store, id);
     await tx`
       UPDATE master_hand_tags
       SET active = false, card_uid = NULL, deleted_at = now(), deleted_by = ${ctx.actor.id}, updated_by = ${ctx.actor.id}, updated_at = now()
@@ -572,25 +690,21 @@ async function deleteMasterTag(deps: Deps, id: number, ctx: OpContext): Promise<
 async function swipeOpenWithMasterTag(deps: Deps, raw: unknown, ctx: OpContext): Promise<MasterTagSwipeResult> {
   const input = parse(SwipeOpenInput, raw);
   const store = currentStoreId();
-  // 没有刷卡芯片号、仅按列表编号远程代开需要「维护手牌池」权限；前台经办人刷实体万能卡可直接开
-  if (!input.cardUid && !can(ctx.actor, 'frontdesk.tags')) {
+  const canManage = can(ctx.actor, 'frontdesk.tags');
+  // ① 按列表编号远程代开需要「维护手牌池」权限
+  if (!input.cardUid && !canManage) {
     throw forbidden('按万能卡编号远程代开需要「维护手牌池」权限；前台请直接刷实体万能卡芯片');
   }
-  // 幂等快路径
-  if (input.eventKey) {
-    const [seen] = await deps.sql<{ id: number }[]>`
-      SELECT id FROM master_tag_logs WHERE store_id = ${store} AND event_key = ${input.eventKey}`;
-    if (seen) {
-      const log = await loadLogById(deps.sql, Number(seen.id));
-      return {
-        allowed: log.result !== 'failed' || !log.detail?.denied,
-        opened: log.result === 'ok',
-        uncertain: log.result === 'uncertain',
-        replayed: true,
-        message: '该次刷卡开锁已实时记录',
-        log,
-      };
-    }
+
+  const snap = await resolveLockerSnapshot(deps.sql, input.lockerCode, input.lockerKind);
+  const controller = lockerControllerFor(deps.config.lockers);
+  const sameStore = store === deps.config.lockers.storeId;
+  const willActuate = sameStore && ((snap.lockerKind === 'clothes' && controller.info.canOpen) || (snap.lockerKind === 'phone' && controller.info.canSelect));
+
+  // ② 联网柜锁实际触发硬件开柜时，浏览器请求无法作为物理卡片在场证明，须具备「维护手牌池」权限（店长/值班经理），
+  // 否则须直接在柜锁终端刷实体万能卡走柜锁桥回调（/api/lockers/bridge/master-swipe，PR #938 安全 P1）
+  if (willActuate && !canManage) {
+    throw forbidden('触发联网柜锁控制器开柜需要「维护手牌池」权限（店长、值班经理），或在柜锁终端现场刷实体万能卡');
   }
 
   const [master] = await deps.sql<{ id: number; code: string; name: string; cardUid: string | null; active: boolean; holderName: string | null }[]>`
@@ -598,21 +712,105 @@ async function swipeOpenWithMasterTag(deps: Deps, raw: unknown, ctx: OpContext):
     FROM master_hand_tags m LEFT JOIN staff s ON s.id = m.holder_staff_id
     WHERE m.store_id = ${store} AND m.deleted_at IS NULL
       AND ${input.cardUid ? deps.sql`m.card_uid = ${input.cardUid}` : deps.sql`m.id = ${input.masterTagId!}`}`;
-  if (!master) throw notFound(input.cardUid ? `芯片号 ${input.cardUid} 未录入到万能卡手牌分类` : '万能卡不存在（可能已删除）');
+  if (!master) {
+    // 若万能卡在首次开柜后被换芯片或删除，带同一 eventKey 的原样重提仍应查回既有结果而非误报 404（R33）
+    if (input.eventKey) {
+      const [seen] = await deps.sql<{ id: number }[]>`SELECT id FROM master_tag_logs WHERE store_id = ${store} AND event_key = ${input.eventKey}`;
+      if (seen) {
+        const existing = await loadLogById(deps.sql, Number(seen.id));
+        const sameTarget = (input.masterTagId !== undefined && existing.masterTagId === input.masterTagId) || (input.cardUid !== undefined && existing.cardUid === input.cardUid);
+        const reasonForReplay = input.reason || (snap.visitNo ? `万能卡应急开启在用锁柜（来访 ${snap.visitNo}）` : '万能卡刷开锁柜');
+        const replayHash = hashRequest({
+          masterTagId: existing.masterTagId,
+          lockerCode: snap.lockerCode,
+          lockerKind: snap.lockerKind,
+          reason: reasonForReplay,
+        });
+        const saved = existing.detail?.requestHash;
+        if (!sameTarget || (typeof saved === 'string' && saved !== replayHash)) {
+          throw conflict('IDEMPOTENCY_CONFLICT', '该操作编号已用于另一笔万能卡开柜请求，请刷新页面后重新操作');
+        }
+        const settled = await findSettledLog(deps.sql, store, existing, input.eventKey);
+        return swipeResultFromLog(settled ?? existing, true, canManage);
+      }
+    }
+    throw notFound(input.cardUid ? `芯片号 ${input.cardUid} 未录入到万能卡手牌分类` : '万能卡不存在（可能已删除）');
+  }
 
-  const snap = await resolveLockerSnapshot(deps.sql, input.lockerCode, input.lockerKind);
   const eventType: MasterTagLogEventType = input.cardUid ? 'locker_swipe_open' : 'locker_remote_open';
   const reason = input.reason || (snap.visitNo ? `万能卡应急开启在用锁柜（来访 ${snap.visitNo}）` : '万能卡刷开锁柜');
+  const requestHash = hashRequest({
+    masterTagId: Number(master.id),
+    lockerCode: snap.lockerCode,
+    lockerKind: snap.lockerKind,
+    reason,
+  });
 
-  // 停用的万能卡：拒绝开锁，但同样实时写入独立失败日志
-  if (!master.active) {
-    const { log, replayed } = await deps.sql.begin(async (tx) => {
+  const assertHashMatch = (log: MasterTagLogItem) => {
+    const saved = log.detail?.requestHash;
+    if (typeof saved === 'string' && saved !== requestHash) {
+      throw conflict('IDEMPOTENCY_CONFLICT', '该操作编号已用于另一笔万能卡开柜请求，请刷新页面后重新操作');
+    }
+  };
+
+  // ③ 未接联网柜锁控制器（或「其他柜」无需硬件驱动）：单笔原子事务幂等登记即可
+  if (!willActuate) {
+    const hwMessage = '已实时登记万能卡刷开锁柜（未接联网柜锁控制器，按现场刷开记录）';
+    const out = await deps.sql.begin(async (tx) => {
       await setTxTimeouts(tx);
+      if (input.eventKey) {
+        await lockOpKey(tx, `master_open:${store}:${input.eventKey}`);
+        const [seen] = await tx<{ id: number }[]>`SELECT id FROM master_tag_logs WHERE store_id = ${store} AND event_key = ${input.eventKey}`;
+        if (seen) {
+          const existing = await loadLogById(tx, Number(seen.id));
+          assertHashMatch(existing);
+          const settled = await findSettledLog(tx, store, existing, input.eventKey);
+          return swipeResultFromLog(settled ?? existing, true, canManage);
+        }
+      }
+      const [live] = await tx<{ id: number; code: string; name: string; cardUid: string | null; active: boolean; holderName: string | null }[]>`
+        SELECT m.id, m.code, m.name, m.card_uid, m.active, s.display_name AS holder_name
+        FROM master_hand_tags m LEFT JOIN staff s ON s.id = m.holder_staff_id
+        WHERE m.id = ${Number(master.id)} AND m.store_id = ${store} AND m.deleted_at IS NULL FOR SHARE OF m`;
+      if (!live) throw notFound('万能卡不存在（可能已删除）');
+      if (!live.active) {
+        const r = await appendLogTx(tx, deps, {
+          masterTagId: Number(live.id),
+          masterCode: live.code,
+          masterName: live.name,
+          cardUid: input.cardUid ?? live.cardUid,
+          eventType,
+          lockerKind: snap.lockerKind,
+          lockerCode: snap.lockerCode,
+          lockerZone: snap.lockerZone,
+          lockerTagId: snap.lockerTagId,
+          visitId: snap.visitId,
+          visitNo: snap.visitNo,
+          source: input.source,
+          result: 'failed',
+          reason: `万能卡已停用，拒绝开锁${input.reason ? `（原原因：${input.reason}）` : ''}`,
+          operatorId: ctx.actor.id,
+          holderName: live.holderName ?? '',
+          eventKey: input.eventKey ?? null,
+          detail: { denied: true, denyReason: 'inactive', requestHash },
+        });
+        if (!r.replayed) {
+          await writeAudit(tx, {
+            staffId: ctx.actor.id,
+            action: 'master_tag_locker_opened',
+            targetType: 'master_hand_tag',
+            targetId: Number(live.id),
+            detail: { masterCode: live.code, lockerCode: snap.lockerCode, lockerKind: snap.lockerKind, allowed: false, reason: '万能卡已停用' },
+            ip: ctx.ip,
+          });
+        }
+        return swipeResultFromLog(r.log, r.replayed, canManage);
+      }
       const r = await appendLogTx(tx, deps, {
-        masterTagId: Number(master.id),
-        masterCode: master.code,
-        masterName: master.name,
-        cardUid: input.cardUid ?? master.cardUid,
+        masterTagId: Number(live.id),
+        masterCode: live.code,
+        masterName: live.name,
+        cardUid: input.cardUid ?? live.cardUid,
         eventType,
         lockerKind: snap.lockerKind,
         lockerCode: snap.lockerCode,
@@ -621,106 +819,247 @@ async function swipeOpenWithMasterTag(deps: Deps, raw: unknown, ctx: OpContext):
         visitId: snap.visitId,
         visitNo: snap.visitNo,
         source: input.source,
-        result: 'failed',
-        reason: `万能卡已停用，拒绝开锁${input.reason ? `（原原因：${input.reason}）` : ''}`,
+        result: 'ok',
+        reason,
         operatorId: ctx.actor.id,
-        holderName: master.holderName ?? '',
+        holderName: live.holderName ?? '',
         eventKey: input.eventKey ?? null,
-        detail: { denied: true, denyReason: 'inactive' },
+        detail: { driver: sameStore ? controller.info.driver : 'none', hwMessage, allLockerAccess: true, requestHash },
       });
-      await writeAudit(tx, {
-        staffId: ctx.actor.id,
-        action: 'master_tag_locker_opened',
-        targetType: 'master_hand_tag',
-        targetId: Number(master.id),
-        detail: { masterCode: master.code, lockerCode: snap.lockerCode, lockerKind: snap.lockerKind, allowed: false, reason: '万能卡已停用' },
-        ip: ctx.ip,
-      });
-      return r;
+      if (!r.replayed) {
+        await writeAudit(tx, {
+          staffId: ctx.actor.id,
+          action: 'master_tag_locker_opened',
+          targetType: 'master_hand_tag',
+          targetId: Number(live.id),
+          detail: {
+            masterCode: live.code,
+            masterName: live.name,
+            lockerCode: snap.lockerCode,
+            lockerKind: snap.lockerKind,
+            visitNo: snap.visitNo,
+            result: 'ok',
+            source: input.source,
+            reason,
+            hwMessage,
+          },
+          ip: ctx.ip,
+        });
+      }
+      return swipeResultFromLog(r.log, r.replayed, canManage);
     });
-    wakeMasterTagLogWatchers(store);
-    return { allowed: false, opened: false, uncertain: false, replayed, message: `万能卡 ${masterTagLabel(master)} 已停用，拒绝开启锁柜 ${snap.lockerCode}`, log };
+    if (!out.replayed) wakeMasterTagLogWatchers(store);
+    return out;
   }
 
-  // 在数据库事务外调柜锁控制器（绝不拿着数据库连接等硬件 5 秒）
-  const controller = lockerControllerFor(deps.config.lockers);
-  const sameStore = store === deps.config.lockers.storeId;
-  let opened = true;
-  let uncertain = false;
-  let result: MasterTagLogResult = 'ok';
-  let hwMessage = '已实时登记万能卡刷开锁柜（未接联网柜锁控制器，按现场刷开记录）';
-  let logSource: MasterTagLogSource = input.source;
+  // ④ 联网柜锁实际触发硬件开柜（PR #938 审查 P1）：
+  // 会话级非阻塞锁防同编号并发重叠双开 + Phase 1 事务预占 event_key（result='uncertain', phase='pending'）并提交 →
+  // 事务外调用硬件控制器 → Phase 2 短事务追加最终结果（phase='settled', settledEventKey=opKey）。
+  // 若硬件调用后进程崩溃或 Phase 2 写库失败，Phase 1 的 uncertain 占位行永久落库可见且阻断重复开柜。
+  const opKey = input.eventKey ?? randomUUID();
+  const baseSource: MasterTagLogSource = controller.info.driver === 'mock' ? 'mock' : input.source;
 
-  if (sameStore && snap.lockerKind === 'clothes' && controller.info.canOpen) {
-    const r = await controller.open(snap.lockerCode);
-    opened = r.opened;
-    uncertain = r.uncertain;
-    result = r.opened ? 'ok' : r.uncertain ? 'uncertain' : 'failed';
-    hwMessage = r.message;
-    if (controller.info.driver === 'mock') logSource = 'mock';
-  } else if (sameStore && snap.lockerKind === 'phone' && controller.info.canSelect) {
-    const r = await controller.selectOpen(snap.lockerCode);
-    opened = r.ok;
-    uncertain = r.uncertain;
-    result = r.ok ? 'ok' : r.uncertain ? 'uncertain' : 'failed';
-    hwMessage = r.message;
-    if (controller.info.driver === 'mock') logSource = 'mock';
-  }
-
-  const { log, replayed } = await deps.sql.begin(async (tx) => {
-    await setTxTimeouts(tx);
-    const r = await appendLogTx(tx, deps, {
-      masterTagId: Number(master.id),
-      masterCode: master.code,
-      masterName: master.name,
-      cardUid: input.cardUid ?? master.cardUid,
-      eventType,
-      lockerKind: snap.lockerKind,
-      lockerCode: snap.lockerCode,
-      lockerZone: snap.lockerZone,
-      lockerTagId: snap.lockerTagId,
-      visitId: snap.visitId,
-      visitNo: snap.visitNo,
-      source: logSource,
-      result,
-      reason,
-      operatorId: ctx.actor.id,
-      holderName: master.holderName ?? '',
-      eventKey: input.eventKey ?? null,
-      detail: { driver: sameStore ? controller.info.driver : 'none', hwMessage, allLockerAccess: true },
-    });
-    if (!r.replayed) {
-      await writeAudit(tx, {
-        staffId: ctx.actor.id,
-        action: 'master_tag_locker_opened',
-        targetType: 'master_hand_tag',
-        targetId: Number(master.id),
-        detail: {
-          masterCode: master.code,
-          masterName: master.name,
-          lockerCode: snap.lockerCode,
+  return withMasterOpenFlightLock(deps.sql, store, opKey, async (conn) => {
+    const phase1 = await conn.begin(async (tx) => {
+      await setTxTimeouts(tx);
+      const [seen] = await tx<{ id: number }[]>`SELECT id FROM master_tag_logs WHERE store_id = ${store} AND event_key = ${opKey}`;
+      if (seen) {
+        const existing = await loadLogById(tx, Number(seen.id));
+        assertHashMatch(existing);
+        const settled = await findSettledLog(tx, store, existing, opKey);
+        return { kind: 'existing' as const, log: settled ?? existing };
+      }
+      const [live] = await tx<{ id: number; code: string; name: string; cardUid: string | null; active: boolean; holderName: string | null }[]>`
+        SELECT m.id, m.code, m.name, m.card_uid, m.active, s.display_name AS holder_name
+        FROM master_hand_tags m LEFT JOIN staff s ON s.id = m.holder_staff_id
+        WHERE m.id = ${Number(master.id)} AND m.store_id = ${store} AND m.deleted_at IS NULL FOR SHARE OF m`;
+      if (!live) throw notFound('万能卡不存在（可能已删除）');
+      if (!live.active) {
+        const r = await appendLogTx(tx, deps, {
+          masterTagId: Number(live.id),
+          masterCode: live.code,
+          masterName: live.name,
+          cardUid: input.cardUid ?? live.cardUid,
+          eventType,
           lockerKind: snap.lockerKind,
+          lockerCode: snap.lockerCode,
+          lockerZone: snap.lockerZone,
+          lockerTagId: snap.lockerTagId,
+          visitId: snap.visitId,
           visitNo: snap.visitNo,
-          result,
-          source: logSource,
-          reason,
-          hwMessage,
-        },
-        ip: ctx.ip,
+          source: input.source,
+          result: 'failed',
+          reason: `万能卡已停用，拒绝开锁${input.reason ? `（原原因：${input.reason}）` : ''}`,
+          operatorId: ctx.actor.id,
+          holderName: live.holderName ?? '',
+          eventKey: opKey,
+          detail: { denied: true, denyReason: 'inactive', requestHash },
+        });
+        if (!r.replayed) {
+          await writeAudit(tx, {
+            staffId: ctx.actor.id,
+            action: 'master_tag_locker_opened',
+            targetType: 'master_hand_tag',
+            targetId: Number(live.id),
+            detail: { masterCode: live.code, lockerCode: snap.lockerCode, lockerKind: snap.lockerKind, allowed: false, reason: '万能卡已停用' },
+            ip: ctx.ip,
+          });
+        }
+        return { kind: 'denied' as const, log: r.log, replayed: r.replayed };
+      }
+      // 原子占位（UNIQUE (store_id, event_key) 兜底）
+      const claimed = await appendLogTx(tx, deps, {
+        masterTagId: Number(live.id),
+        masterCode: live.code,
+        masterName: live.name,
+        cardUid: input.cardUid ?? live.cardUid,
+        eventType,
+        lockerKind: snap.lockerKind,
+        lockerCode: snap.lockerCode,
+        lockerZone: snap.lockerZone,
+        lockerTagId: snap.lockerTagId,
+        visitId: snap.visitId,
+        visitNo: snap.visitNo,
+        source: baseSource,
+        result: 'uncertain',
+        reason,
+        operatorId: ctx.actor.id,
+        holderName: live.holderName ?? '',
+        eventKey: opKey,
+        detail: { phase: 'pending', requestHash, driver: controller.info.driver, hwMessage: '已向柜锁下发开锁指令，结果待确认', allLockerAccess: true },
       });
-    }
-    return r;
-  });
+      if (claimed.replayed) {
+        assertHashMatch(claimed.log);
+        const settled = await findSettledLog(tx, store, claimed.log, opKey);
+        return { kind: 'existing' as const, log: settled ?? claimed.log };
+      }
+      return { kind: 'claimed' as const, claimLog: claimed.log, live };
+    });
 
-  wakeMasterTagLogWatchers(store);
-  return {
-    allowed: true,
-    opened,
-    uncertain,
-    replayed,
-    message: opened ? `万能卡 ${masterTagLabel(master)} 已开启${LOCKER_LOCK_KIND_LABELS[snap.lockerKind]} ${snap.lockerCode}（${hwMessage}）` : hwMessage,
-    log,
-  };
+    if (phase1.kind === 'existing') {
+      return swipeResultFromLog(phase1.log, true, canManage);
+    }
+    if (phase1.kind === 'denied') {
+      if (!phase1.replayed) wakeMasterTagLogWatchers(store);
+      return swipeResultFromLog(phase1.log, phase1.replayed, canManage);
+    }
+
+    // 在数据库事务外调柜锁控制器（绝不拿着数据库连接等硬件 5 秒）
+    let opened = false;
+    let result: MasterTagLogResult = 'failed';
+    let hwMessage = '';
+    try {
+      if (snap.lockerKind === 'clothes' && controller.info.canOpen) {
+        const r = await controller.open(snap.lockerCode);
+        opened = r.opened;
+        result = r.opened ? 'ok' : r.uncertain ? 'uncertain' : 'failed';
+        hwMessage = r.message;
+      } else if (snap.lockerKind === 'phone' && controller.info.canSelect) {
+        const r = await controller.selectOpen(snap.lockerCode);
+        opened = r.ok;
+        result = r.ok ? 'ok' : r.uncertain ? 'uncertain' : 'failed';
+        hwMessage = r.message;
+      }
+    } catch (error) {
+      opened = false;
+      result = 'uncertain';
+      hwMessage = `调用柜锁控制器异常（${error instanceof Error ? error.message : String(error)}），结果待确认，请到柜前确认`.slice(0, 200);
+    }
+
+    let settledLog: MasterTagLogItem;
+    try {
+      settledLog = await conn.begin(async (tx) => {
+        await setTxTimeouts(tx);
+        const r = await appendLogTx(tx, deps, {
+          masterTagId: Number(phase1.live.id),
+          masterCode: phase1.live.code,
+          masterName: phase1.live.name,
+          cardUid: input.cardUid ?? phase1.live.cardUid,
+          eventType,
+          lockerKind: snap.lockerKind,
+          lockerCode: snap.lockerCode,
+          lockerZone: snap.lockerZone,
+          lockerTagId: snap.lockerTagId,
+          visitId: snap.visitId,
+          visitNo: snap.visitNo,
+          source: baseSource,
+          result,
+          reason,
+          operatorId: ctx.actor.id,
+          holderName: phase1.live.holderName ?? '',
+          eventKey: null,
+          detail: {
+            phase: 'settled',
+            settledEventKey: opKey,
+            claimLogId: phase1.claimLog.id,
+            requestHash,
+            driver: controller.info.driver,
+            hwMessage,
+            allLockerAccess: true,
+          },
+        });
+        await writeAudit(tx, {
+          staffId: ctx.actor.id,
+          action: 'master_tag_locker_opened',
+          targetType: 'master_hand_tag',
+          targetId: Number(phase1.live.id),
+          detail: {
+            masterCode: phase1.live.code,
+            masterName: phase1.live.name,
+            lockerCode: snap.lockerCode,
+            lockerKind: snap.lockerKind,
+            visitNo: snap.visitNo,
+            result,
+            source: baseSource,
+            reason,
+            hwMessage,
+          },
+          ip: ctx.ip,
+        });
+        return r.log;
+      });
+    } catch (error) {
+      // Phase 2 失败时 Phase 1 的 uncertain 占位行已在库中，立即唤醒实时日志提示人工核对
+      wakeMasterTagLogWatchers(store);
+      throw error;
+    }
+
+    wakeMasterTagLogWatchers(store);
+    return swipeResultFromLog(
+      settledLog,
+      false,
+      canManage,
+      opened ? `万能卡 ${masterTagLabel(phase1.live)} 已开启${LOCKER_LOCK_KIND_LABELS[snap.lockerKind]} ${snap.lockerCode}（${hwMessage}）` : hwMessage,
+    );
+  });
+}
+
+/** 按 eventKey 查回万能卡刷开结果（前端「结果待确认」恢复，只读且绝不再次触发柜锁） */
+async function lookupMasterSwipeOp(deps: Deps, eventKey: string, actor: Actor): Promise<MasterTagOpLookupResult> {
+  const store = currentStoreId();
+  const canManage = can(actor, 'frontdesk.tags');
+  const [seen] = await deps.sql<{ id: number }[]>`
+    SELECT id FROM master_tag_logs WHERE store_id = ${store} AND event_key = ${eventKey}`;
+  if (!seen) return { found: false };
+  const claim = await loadLogById(deps.sql, Number(seen.id));
+  const settled = await findSettledLog(deps.sql, store, claim, eventKey);
+  if (settled) {
+    return { found: true, state: 'settled', result: swipeResultFromLog(settled, true, canManage) };
+  }
+  if (claim.detail?.phase === 'pending') {
+    const inFlight = await isMasterOpenInFlight(deps.sql, store, eventKey);
+    return {
+      found: true,
+      state: inFlight ? 'in_progress' : 'uncertain',
+      result: swipeResultFromLog(
+        claim,
+        true,
+        canManage,
+        inFlight ? '该笔万能卡开柜请求仍在向柜锁下发中，请稍候再次查回' : '上次开柜已向柜锁下发但未能记录结果（结果待确认），请到柜前确认，系统不会重复开柜',
+      ),
+    };
+  }
+  return { found: true, state: 'settled', result: swipeResultFromLog(claim, true, canManage) };
 }
 
 async function listBridgeMasterCards(deps: Deps) {
@@ -830,6 +1169,7 @@ async function queryLogs(
   db: Db,
   deps: Deps,
   q: { masterTagId?: number; category: 'all' | 'open' | 'manage'; date?: string; lockerCode?: string; before?: number; limit: number },
+  canManage: boolean,
 ): Promise<MasterTagLogsPage> {
   const store = currentStoreId();
   const codeFilter = q.lockerCode ? normalizeLockerCode(q.lockerCode) : null;
@@ -844,6 +1184,7 @@ async function queryLogs(
              l.happened_at, l.created_at, to_char(l.business_date, 'YYYY-MM-DD') AS business_date, l.detail
       FROM master_tag_logs l LEFT JOIN staff s ON s.id = l.operator_id
       WHERE l.store_id = ${store}
+        AND ${visibleLogCond(db)}
         ${q.masterTagId ? db`AND l.master_tag_id = ${q.masterTagId}` : db``}
         ${events ? db`AND l.event_type = ANY(${events}::text[])` : db``}
         ${q.date ? db`AND l.business_date = ${q.date}::date` : db``}
@@ -852,14 +1193,14 @@ async function queryLogs(
       ORDER BY l.id DESC
       LIMIT ${q.limit + 1}`,
     db<{ latestId: number; todayOpenCount: number }[]>`
-      SELECT coalesce(max(id), 0)::bigint AS latest_id,
-             count(*) FILTER (WHERE business_date = ${today}::date AND event_type IN ('locker_swipe_open', 'locker_remote_open'))::int AS today_open_count
-      FROM master_tag_logs WHERE store_id = ${store}`,
+      SELECT coalesce(max(l.id), 0)::bigint AS latest_id,
+             count(*) FILTER (WHERE l.business_date = ${today}::date AND l.event_type IN ('locker_swipe_open', 'locker_remote_open') AND ${visibleLogCond(db)})::int AS today_open_count
+      FROM master_tag_logs l WHERE l.store_id = ${store}`,
   ]);
 
   const hasMore = rows.length > q.limit;
   const pageRows = hasMore ? rows.slice(0, q.limit) : rows;
-  const items = pageRows.map(mapLogRow);
+  const items = pageRows.map((r) => sanitizeMasterTagLog(mapLogRow(r), canManage));
   const meta = metaRows[0];
   return {
     items,
@@ -917,9 +1258,14 @@ export function registerMasterTagRoutes(app: FastifyInstance, deps: Deps): void 
 
   app.post('/api/frontdesk/master-tags/swipe-open', { preHandler: guardAny('frontdesk.tags', 'frontdesk.operate') }, async (req) => swipeOpenWithMasterTag(deps, req.body, ctxOf(req)));
 
+  app.get('/api/frontdesk/master-tags/ops/:eventKey', { preHandler: guardAny('frontdesk.tags', 'frontdesk.operate') }, async (req) => {
+    const { eventKey } = parse(EventKeyParam, req.params);
+    return lookupMasterSwipeOp(deps, eventKey, req.actor);
+  });
+
   app.get('/api/frontdesk/master-tags/logs', { preHandler: guard('frontdesk.read') }, async (req) => {
     const q = parse(LogsQuery, req.query ?? {});
-    return queryLogs(sql, deps, q);
+    return queryLogs(sql, deps, q, can(req.actor, 'frontdesk.tags'));
   });
 
   app.get('/api/frontdesk/master-tags/logs/live', { preHandler: guard('frontdesk.read') }, async (req) => {
@@ -951,7 +1297,7 @@ export function registerMasterTagRoutes(app: FastifyInstance, deps: Deps): void 
 
   app.get('/api/frontdesk/master-tags/logs.csv', { preHandler: guard('frontdesk.tags') }, async (req, reply) => {
     const q = parse(LogsQuery, req.query ?? {});
-    const page = await queryLogs(sql, deps, { ...q, before: undefined, limit: LOG_EXPORT_MAX });
+    const page = await queryLogs(sql, deps, { ...q, before: undefined, limit: LOG_EXPORT_MAX }, true);
     await writeAudit(sql, {
       staffId: req.actor.id,
       action: 'export',

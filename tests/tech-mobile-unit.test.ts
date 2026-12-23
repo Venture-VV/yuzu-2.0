@@ -9,6 +9,8 @@ import { ADMIN_GROUPS, ADMIN_SECTIONS, adminSectionOfPath, boardOfSection } from
 import { ALL_PERMISSIONS, PERMISSION_GROUPS, PERMISSION_LABELS } from '../src/shared/permissions';
 import { PERMISSION_COLUMN, positionDefaults } from '../src/shared/positions';
 import { DEFAULT_TECH_MOBILE_SETTINGS, maskDeviceKey, normalizeTechMobileSettings } from '../src/shared/tech-mobile';
+import { maskTag } from '../src/shared/room-terminal';
+import { maskWaitingTagInSummary } from '../src/server/modules/tech-mobile/service';
 
 test('技师手机端配置与工具函数', async ({ step }) => {
   await step('normalizeTechMobileSettings 缺省回落默认值并忽略非法字段类型', () => {
@@ -84,5 +86,54 @@ test('技师手机端权限与部门岗位默认分配', async ({ step }) => {
     expect(ADMIN_GROUPS.find((g) => g.key === 'apps')!.items).toContain('techMobile');
     expect(boardOfSection('techMobile')).toBe('wcp');
     expect(adminSectionOfPath('/admin/tech-mobile')).toBe('techMobile');
+  });
+});
+
+test('待上钟同步流水手牌脱敏（防未到岗照抄起钟，PR #937 审查 P1）', async ({ step }) => {
+  const waitingByRef = new Map<string, string>([
+    ['ZD202612220001', 'T001'],
+    ['ZD-42', 'A8067'],
+  ]);
+  const waitingTags = ['A8067', 'T001'];
+
+  await step('按 refNo（sessionNo 或 ZD-<id>）精确替换待上钟钟单的完整手牌号', () => {
+    const s1 = maskWaitingTagInSummary('派单待接钟：S311 · 舒缓推拿 × 1（点钟 · 手牌 T001），请 5 分钟内在手机端接钟', {
+      refNo: 'ZD202612220001',
+      kind: 'dispatch',
+      waitingByRef,
+      waitingTags,
+    });
+    expect(s1).not.toContain('T001');
+    expect(s1).toContain(`手牌 ${maskTag('T001')}`);
+
+    const s2 = maskWaitingTagInSummary('钟房派单：手牌 A8067 推拿', {
+      refNo: 'ZD-42',
+      kind: 'dispatch',
+      waitingByRef,
+      waitingTags,
+    });
+    expect(s2).not.toContain('A8067');
+    expect(s2).toContain(`手牌 ${maskTag('A8067')}`);
+  });
+
+  await step('历史 dispatch 流水缺少或截断 refNo 时，仍按当前待上钟手牌兜底脱敏', () => {
+    const legacy = maskWaitingTagInSummary('起钟超时（S311 · 手牌 T001 · 舒缓推拿）', {
+      refNo: '',
+      kind: 'dispatch',
+      waitingByRef,
+      waitingTags,
+    });
+    expect(legacy).not.toContain('T001');
+    expect(legacy).toContain(`手牌 ${maskTag('T001')}`);
+  });
+
+  await step('已上钟或非待上钟钟单的手牌号不受误伤', () => {
+    const serving = maskWaitingTagInSummary('派单待接钟：S312 · 足疗 × 1（点钟 · 手牌 T099）', {
+      refNo: 'ZD202612220099',
+      kind: 'dispatch',
+      waitingByRef,
+      waitingTags,
+    });
+    expect(serving).toContain('T099');
   });
 });

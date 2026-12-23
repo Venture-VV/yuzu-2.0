@@ -5,8 +5,8 @@ BEGIN
      AND EXISTS (SELECT 1 FROM technician_session_duration_adjustments LIMIT 1) THEN
     RAISE EXCEPTION 'technician_session_duration_adjustments 已有补录时长记录，拒绝回滚 1074，请先导出备份核对';
   END IF;
+
+  DROP TABLE IF EXISTS technician_session_duration_adjustments;
+
+  DELETE FROM schema_migrations WHERE version = '1074_tech_duration_adjust.sql';
 END $$;
-
-DROP TABLE IF EXISTS technician_session_duration_adjustments;
-
-DELETE FROM schema_migrations WHERE version = '1074_tech_duration_adjust.sql';

@@ -36,7 +36,7 @@ import { idParam, parse } from '../../lib/validate';
 import { NOT_EMPLOYEE_ROLES } from '../oa/org';
 import { assertExecutionAuthority, docScope, everApproved, insertDoc, latestFlow, loadDoc, registerHooks, rolesOf, submitFlow, type DocRow } from './engine';
 import { canView } from './routes';
-import { lockReauthorization, authorizationView, checkEmergency, invalidateForAccount, invalidateSupplier, registerAuthorityRoutes, reservePayment } from './payment-authority';
+import { lockReauthorization, mandateView, checkEmergency, invalidateForAccount, invalidateSupplier, registerAuthorityRoutes, reservePayment } from './payment-authority';
 import { lockPaymentKey, recordEvent, replayEvent } from './payment-events';
 import { evidenceView, openTask } from './payment-evidence';
 import { checkReauthorization, controlApplication, lockPaymentSources, recheckPerformance, registerPaymentControls } from './payment-controls';
@@ -463,7 +463,7 @@ async function paymentView(db: Db, doc: DocRow, actor: Actor): Promise<PaymentVi
       FROM gf_specials s WHERE s.id = ${Number(p.specialId)}`;
     specialRemaining = r ? Number(r.amount) - Number(r.used) : null;
   }
-  const authorization = p.authorizationId ? await authorizationView(db, await loadDoc(db, Number(p.authorizationId)), actor) : null;
+  const authorization = p.authorizationId ? await mandateView(db, await loadDoc(db, Number(p.authorizationId)), actor) : null;
   if (authorization) specialRemaining = authorization.amountCents - authorization.paidCents;
   const evidence = await evidenceView(db, doc.id);
   const history = await db<

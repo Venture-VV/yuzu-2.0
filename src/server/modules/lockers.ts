@@ -38,13 +38,14 @@ import type { AppConfig, LockerConfig } from '../config';
 import type { Sql } from '../db';
 import { createLockerController, type LockerController } from '../devices/locker-controller';
 import { writeAudit } from '../lib/audit';
+import { lockCardBindings } from '../lib/card-bindings';
 import { ctxOf, type Deps } from '../lib/context';
-import { AppError, notFound } from '../lib/errors';
+import { AppError, conflict, notFound } from '../lib/errors';
 import { sharedKeyMatcher } from '../lib/http-kit';
 import { currentStoreId, runInStore } from '../lib/store-context';
 import { withTx } from '../lib/tx';
 import { parse } from '../lib/validate';
-import { businessDate, wakeMasterTagLogWatchers } from './frontdesk/index';
+import { businessDate, setTxTimeouts, wakeMasterTagLogWatchers, withMasterCardSyncLock } from './frontdesk/index';
 
 const idParam = z.object({ id: z.coerce.number().int().positive() });
 const DoorsInput = z.object({ codes: z.array(z.string().trim().min(1).max(16)).max(1000, '一次最多问 1000 个柜门') });
@@ -193,46 +194,64 @@ export function registerLockerRoutes(app: FastifyInstance, deps: Deps, controlle
     const { reason, uid } = parse(CardInput, req.body);
     requireCard();
     const store = currentStoreId();
-    const [master] = await sql<{ id: number; code: string; name: string; holderName: string | null }[]>`
-      SELECT m.id, m.code, m.name, s.display_name AS holder_name
-      FROM master_hand_tags m LEFT JOIN staff s ON s.id = m.holder_staff_id
-      WHERE m.id = ${id} AND m.store_id = ${store} AND m.deleted_at IS NULL`;
-    if (!master) throw notFound('没有这张万能卡');
-    const result = await controller.writeMasterCard(master.code, uid);
     const ctx = ctxOf(req);
-    const logResult = result.ok ? 'ok' : result.uncertain ? 'uncertain' : 'failed';
-    const logSource = controller.info.driver === 'mock' ? 'mock' : 'web';
-    await sql.begin(async (tx) => {
-      const bDate = await businessDate(tx, deps, new Date());
-      await tx`
-        INSERT INTO master_tag_logs (
-          store_id, master_tag_id, master_code, master_name, card_uid, event_type,
-          source, result, reason, operator_id, holder_name, business_date, detail
-        ) VALUES (
-          ${store}, ${id}, ${master.code}, ${master.name}, ${uid}, 'card_sync',
-          ${logSource}, ${logResult}, ${reason}, ${ctx.actor.id}, ${master.holderName ?? ''}, ${bDate},
-          ${tx.json({ driver: controller.info.driver, bridgeUid: result.uid !== uid ? result.uid : null, message: result.message } as never)}
-        )`;
-      await writeAudit(tx, {
-        staffId: ctx.actor.id,
-        action: 'master_tag_card_synced',
-        targetType: 'master_hand_tag',
-        targetId: id,
-        detail: {
-          code: master.code,
-          uid,
-          bridgeUid: result.uid !== uid ? result.uid : undefined,
-          reason,
-          driver: controller.info.driver,
-          ok: result.ok,
-          uncertain: result.uncertain,
-          message: result.message,
-        },
-        ip: ctx.ip,
+    const out = await withMasterCardSyncLock(sql, store, id, async (conn) => {
+      // ① 写卡前短事务锁住芯片号绑定与该万能卡行，核对仍为在用且当前绑定芯片号就是 uid；
+      // 提交后会话级咨询锁仍保持，阻止写卡期间换绑/解绑/停用/删除把旧芯片号释放给客人手牌（PR #938 审查 P1）
+      const master = await conn.begin(async (tx) => {
+        await setTxTimeouts(tx);
+        await lockCardBindings(tx);
+        const [row] = await tx<{ id: number; code: string; name: string; cardUid: string | null; active: boolean; holderName: string | null }[]>`
+          SELECT m.id, m.code, m.name, m.card_uid, m.active, s.display_name AS holder_name
+          FROM master_hand_tags m LEFT JOIN staff s ON s.id = m.holder_staff_id
+          WHERE m.id = ${id} AND m.store_id = ${store} AND m.deleted_at IS NULL FOR UPDATE OF m`;
+        if (!row) throw notFound('没有这张万能卡');
+        if (!row.active) throw conflict('MASTER_TAG_INACTIVE', `万能卡 ${row.code} 已停用，不能写入发卡器`);
+        if (!row.cardUid) throw conflict('MASTER_TAG_UID_CHANGED', `万能卡 ${row.code} 尚未录入芯片号，请刷新后先录入芯片号`);
+        if (row.cardUid !== uid) {
+          throw conflict('MASTER_TAG_UID_CHANGED', `万能卡 ${row.code} 当前绑定的芯片号已变更为 ${row.cardUid}，拒绝向旧芯片号 ${uid} 写入全锁柜权限，请刷新页面核对`);
+        }
+        return row;
       });
+      // ② 事务外调用发卡器写卡（绝不拿着数据库连接等硬件 5 秒）
+      const result = await controller.writeMasterCard(master.code, uid);
+      const logResult = result.ok ? 'ok' : result.uncertain ? 'uncertain' : 'failed';
+      const logSource = controller.info.driver === 'mock' ? 'mock' : 'web';
+      // ③ 写卡结束后短事务追加独立日志与审计
+      await conn.begin(async (tx) => {
+        await setTxTimeouts(tx);
+        const bDate = await businessDate(tx, deps, new Date());
+        await tx`
+          INSERT INTO master_tag_logs (
+            store_id, master_tag_id, master_code, master_name, card_uid, event_type,
+            source, result, reason, operator_id, holder_name, business_date, detail
+          ) VALUES (
+            ${store}, ${id}, ${master.code}, ${master.name}, ${uid}, 'card_sync',
+            ${logSource}, ${logResult}, ${reason}, ${ctx.actor.id}, ${master.holderName ?? ''}, ${bDate},
+            ${tx.json({ driver: controller.info.driver, bridgeUid: result.uid !== uid ? result.uid : null, message: result.message } as never)}
+          )`;
+        await writeAudit(tx, {
+          staffId: ctx.actor.id,
+          action: 'master_tag_card_synced',
+          targetType: 'master_hand_tag',
+          targetId: id,
+          detail: {
+            code: master.code,
+            uid,
+            bridgeUid: result.uid !== uid ? result.uid : undefined,
+            reason,
+            driver: controller.info.driver,
+            ok: result.ok,
+            uncertain: result.uncertain,
+            message: result.message,
+          },
+          ip: ctx.ip,
+        });
+      });
+      return { ...result, code: master.code };
     });
     wakeMasterTagLogWatchers(store);
-    return { ...result, code: master.code };
+    return out;
   });
 
   app.post('/api/lockers/:id/card/write', { preHandler: guard('frontdesk.tags') }, async (req) => {

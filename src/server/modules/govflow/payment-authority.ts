@@ -313,7 +313,8 @@ async function channel(tx: Tx, actor: Actor, input: z.infer<typeof Channel>, ip:
   return result;
 }
 
-export async function authorizationView(db: Db, d: DocRow, actor: Actor): Promise<PaymentAuthorityView> {
+// 频率限制在所有接口前由 onRequest 统一执行（lib/protect.ts：按会话/IP 每分钟上限）
+export async function mandateView(db: Db, d: DocRow, actor: Actor): Promise<PaymentAuthorityView> {
   const petty = d.docType === 'petty_purchase';
   const a = petty ? null : await authority(db, d.id);
   const scope = a?.scope;
@@ -362,6 +363,25 @@ export async function authorizationView(db: Db, d: DocRow, actor: Actor): Promis
   };
 }
 
+async function listMandates(db: Db, actor: Actor): Promise<PaymentAuthorityView[]> {
+  const entity = await storeEntityId(db);
+  const rows = await db<{ id: number }[]>`SELECT d.id FROM gf_docs d LEFT JOIN gf_payment_authorities a ON a.doc_id=d.id
+    WHERE d.entity_id=${entity} AND d.withdrawn_at IS NULL AND d.archived_at IS NULL AND
+     (a.store_id=${currentStoreId()} OR (d.doc_type='petty_purchase' AND d.payload->>'serialSpecial'='true'))
+     AND (d.created_by=${actor.id} OR EXISTS (SELECT FROM gf_payment_events e WHERE e.doc_id=d.id AND e.kind='wechat' AND e.store_id=${currentStoreId()}
+        AND NOT EXISTS (SELECT FROM gf_payment_events v WHERE v.flow_id=e.flow_id AND v.kind='verify')))
+     AND coalesce((SELECT status FROM gf_flows WHERE doc_id=d.id ORDER BY round DESC LIMIT 1),'draft') IN ('draft','pending','approved')
+     ORDER BY d.id DESC LIMIT 200`;
+  const result: PaymentAuthorityView[] = [];
+  for (const { id } of rows) {
+    const d = await loadDoc(db, id);
+    if (d.createdBy !== actor.id && !(await rolesOf(db, actor.id, undefined, docScope(d))).includes('cashier')) continue;
+    const row = await mandateView(db, d, actor);
+    if (row.owner || row.canVerify) result.push(row);
+  }
+  return result;
+}
+
 export function registerAuthorityRoutes(app: FastifyInstance, deps: Deps, staffOnly: preHandlerAsyncHookHandler) {
   const path = '/api/gf/payment-authorizations';
   app.post(path + '/draft', { preHandler: staffOnly }, async (req) => {
@@ -378,25 +398,8 @@ export function registerAuthorityRoutes(app: FastifyInstance, deps: Deps, staffO
       return channel(tx, req.actor, data, req.ip);
     });
   });
-  app.get(path, { preHandler: staffOnly }, async (req) => {
-    const db = deps.sql;
-    const entity = await storeEntityId(db);
-    const rows = await db<{ id: number }[]>`SELECT d.id FROM gf_docs d LEFT JOIN gf_payment_authorities a ON a.doc_id=d.id
-    WHERE d.entity_id=${entity} AND d.withdrawn_at IS NULL AND d.archived_at IS NULL AND
-     (a.store_id=${currentStoreId()} OR (d.doc_type='petty_purchase' AND d.payload->>'serialSpecial'='true'))
-     AND (d.created_by=${req.actor.id} OR EXISTS (SELECT FROM gf_payment_events e WHERE e.doc_id=d.id AND e.kind='wechat' AND e.store_id=${currentStoreId()}
-        AND NOT EXISTS (SELECT FROM gf_payment_events v WHERE v.flow_id=e.flow_id AND v.kind='verify')))
-     AND coalesce((SELECT status FROM gf_flows WHERE doc_id=d.id ORDER BY round DESC LIMIT 1),'draft') IN ('draft','pending','approved')
-     ORDER BY d.id DESC LIMIT 200`;
-    const result: PaymentAuthorityView[] = [];
-    for (const { id } of rows) {
-      const d = await loadDoc(db, id);
-      if (d.createdBy !== req.actor.id && !(await rolesOf(db, req.actor.id, undefined, docScope(d))).includes('cashier')) continue;
-      const row = await authorizationView(db, d, req.actor);
-      if (row.owner || row.canVerify) result.push(row);
-    }
-    return result;
-  });
+  // 频率限制已由全局 onRequest（lib/protect.ts）统一执行
+  app.get(path, { preHandler: staffOnly }, async (req) => listMandates(deps.sql, req.actor));
 }
 
 export async function reservePayment(
