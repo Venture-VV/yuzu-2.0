@@ -1,7 +1,8 @@
 // 防并发 BK18（docs/PENDING_DECISIONS.md「防并发」）：这台正在收款，别处改了同一张账单，收款区跟着走。真的两处登录，只在门店电脑跑。
 //   ① 打折又撤销：「应收变了」跟着出来、跟着没有（店主 2026-12-23 在测试服发现撤销以后还留着）；
 //   ② 整单减免、撤销减免，押金在别处退掉：自动带的那几笔跟着换，还差的数是对的，照着收得了账；
-//   ③ 桌台结账框：开着的时候别处加了菜、退了菜，写出应收变了多少，退掉就没了。
+//   ③ 买单不离场的那一张在别处加了单，一起收的应收跟着变；
+//   ④ 桌台结账框：开着的时候别处加了菜、退了菜，写出应收变了多少，退掉就没了。
 // 依赖演示数据（店主 linlan、前台 xiaozhou，密码 yuzu2026；仅独立演示库）。自己发的牌、开的桌结束时收掉，可重复执行。
 import { randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
@@ -51,6 +52,44 @@ async function recheck(page: Page, path: string) {
   }
 }
 
+/** 发几张空闲的男宾手牌（一起进店算同组） */
+async function checkin(api: APIRequestContext, n: number): Promise<{ id: number; tag: string }[]> {
+  type Tag = { code: string; zone: string; kind: string; active: boolean; locked: boolean; serviceStatus: string; visit: unknown };
+  const free = (await send<{ tags: Tag[] }>(api, 'get', '/api/frontdesk/board')).tags
+    .filter((t) => t.zone === 'male' && t.kind === 'normal' && t.active && !t.locked && t.serviceStatus === 'normal' && !t.visit)
+    .map((t) => t.code)
+    .sort();
+  const from = Math.floor(free.length / 3);
+  const tags = free.slice(from, from + n);
+  expect(tags, '有空闲的男宾普通柜').toHaveLength(n);
+  const ticket = (await send<{ id: number; isDefault: boolean; active: boolean }[]>(api, 'get', '/api/frontdesk/ticket-types')).find((t) => t.isDefault && t.active);
+  const guests = tags.map((tagCode, i) => ({ tagCode, zone: 'male', guestLabel: `E2E 应收变了 ${i + 1}`, ...(ticket ? { ticketTypeId: ticket.id } : {}) }));
+  const made = await send<{ visits: { id: number }[] }>(api, 'post', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests });
+  return made.visits.map((v, i) => ({ id: v.id, tag: tags[i]! }));
+}
+
+const addFee = (api: APIRequestContext, visitId: number, amount: number) =>
+  send(api, 'post', `/api/frontdesk/visits/${visitId}/charges`, { clientKey: randomUUID(), customLines: [{ name: 'E2E 开瓶费', amount }], expectedTotal: amount });
+
+/** 收尾：退押金、作废明细、撤销手牌 */
+async function dropVisit(api: APIRequestContext, visitId: number) {
+  const res = await api.get(`/api/frontdesk/visits/${visitId}`);
+  const seen = res.ok() ? ((await res.json()) as { lines: { id: number; status: string }[]; deposits: { id: number; status: string }[] }) : { lines: [], deposits: [] };
+  for (const d of seen.deposits.filter((x) => x.status === 'held')) await api.post(`/api/frontdesk/deposits/${d.id}/refund`, { data: { clientKey: randomUUID() } });
+  for (const l of seen.lines.filter((x) => x.status === 'active')) await api.post(`/api/frontdesk/lines/${l.id}/void`, { data: { reason: 'E2E：收尾' } });
+  await api.post(`/api/frontdesk/visits/${visitId}/cancel`, { data: { reason: 'E2E：应收变了收尾' } });
+}
+
+/** 收银台上打开一张手牌 */
+async function openTag(page: Page, tag: string) {
+  await page.goto('/crm/cashier');
+  await expect(page.getByTestId('desk-stats')).toBeVisible();
+  await page.keyboard.type(tag, { delay: 120 });
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('bill-tag')).toHaveText(tag);
+}
+
+const centsOf = async (page: Page) => Math.round(Number((await page.getByTestId('checkout-due').innerText()).replace(/[^\d.]/g, '')) * 100);
 const yuan = (cents: number) => `¥${(cents / 100).toLocaleString('en-US', { minimumFractionDigits: 2 })}`;
 
 test.describe('收款中账单在别处变了（防并发 BK18）', () => {
@@ -64,35 +103,21 @@ test.describe('收款中账单在别处变了（防并发 BK18）', () => {
     const opened = (await page.request.post('/api/shifts', { data: { openingCash: 0 } })).status() === 200;
     let visitId = 0;
     try {
-      type Tag = { code: string; zone: string; kind: string; active: boolean; locked: boolean; serviceStatus: string; visit: unknown };
-      const free = (await send<{ tags: Tag[] }>(page.request, 'get', '/api/frontdesk/board')).tags
-        .filter((t) => t.zone === 'male' && t.kind === 'normal' && t.active && !t.locked && t.serviceStatus === 'normal' && !t.visit)
-        .map((t) => t.code)
-        .sort();
-      const tag = free[Math.floor(free.length / 3)]!;
-      expect(tag, '有空闲的男宾普通柜').toBeTruthy();
-      const ticket = (await send<{ id: number; isDefault: boolean; active: boolean }[]>(page.request, 'get', '/api/frontdesk/ticket-types')).find((t) => t.isDefault && t.active);
-      const made = await send<{ visits: { id: number }[] }>(page.request, 'post', '/api/frontdesk/checkins', {
-        clientKey: randomUUID(),
-        guests: [{ tagCode: tag, zone: 'male', guestLabel: 'E2E 应收变了', ...(ticket ? { ticketTypeId: ticket.id } : {}) }],
-      });
-      visitId = made.visits[0]!.id;
-      await send(page.request, 'post', `/api/frontdesk/visits/${visitId}/charges`, { clientKey: randomUUID(), customLines: [{ name: 'E2E 开瓶费', amount: 10000 }], expectedTotal: 10000 });
+      const [guest] = await checkin(page.request, 1);
+      const tag = guest!.tag;
+      visitId = guest!.id;
+      await addFee(page.request, visitId, 10000);
       type Visit = { lines: { id: number; name: string }[]; deposits: { id: number; status: string }[] };
       const v = await send<Visit>(page.request, 'post', `/api/frontdesk/visits/${visitId}/deposits`, { clientKey: randomUUID(), method: 'cash', amount: 2000, reason: 'E2E 押金', ref: '' });
       const line = (await send<Visit>(page.request, 'get', `/api/frontdesk/visits/${visitId}`)).lines.find((l) => l.name === 'E2E 开瓶费')!;
 
-      await page.goto('/crm/cashier');
-      await expect(page.getByTestId('desk-stats')).toBeVisible();
-      await page.keyboard.type(tag, { delay: 120 });
-      await page.keyboard.press('Enter');
-      await expect(page.getByTestId('bill-tag')).toHaveText(tag);
+      await openTag(page, tag);
       await expect(page.getByTestId('checkout-start')).toBeEnabled();
       await page.keyboard.press('F12');
       const got = page.getByTestId('pay-got');
       await expect(got).toContainText('¥20.00');
       const left = page.getByTestId('checkout-due');
-      const start = Math.round(Number((await left.innerText()).replace(/[^\d.]/g, '')) * 100);
+      const start = await centsOf(page);
       expect(start).toBeGreaterThan(5000);
       const status = page.getByTestId('desk-status-due');
       const refresh = () => recheck(page, '/api/frontdesk/checkout-preview');
@@ -148,17 +173,41 @@ test.describe('收款中账单在别处变了（防并发 BK18）', () => {
       await expect(page.getByTestId('pay-done')).toBeVisible();
       visitId = 0;
     } finally {
-      if (visitId) {
-        const res = await owner.get(`/api/frontdesk/visits/${visitId}`);
-        const seen = res.ok() ? ((await res.json()) as { lines: { id: number; status: string }[]; deposits: { id: number; status: string }[] }) : { lines: [], deposits: [] };
-        for (const d of seen.deposits.filter((x) => x.status === 'held')) await page.request.post(`/api/frontdesk/deposits/${d.id}/refund`, { data: { clientKey: randomUUID() } });
-        for (const l of seen.lines.filter((x) => x.status === 'active')) await owner.post(`/api/frontdesk/lines/${l.id}/void`, { data: { reason: 'E2E：收尾' } });
-        await owner.post(`/api/frontdesk/visits/${visitId}/cancel`, { data: { reason: 'E2E：应收变了收尾' } });
-      }
+      if (visitId) await dropVisit(page.request, visitId);
       if (opened) {
         const { shift } = await send<{ shift: Parameters<typeof closeShiftAtExpected>[1] | null }>(page.request, 'get', '/api/shifts/current');
         if (shift) expect((await closeShiftAtExpected(page.request, shift, 'E2E：应收变了临时开的班')).ok()).toBe(true);
       }
+      await other.context().close();
+    }
+  });
+
+  test('买单不离场的那一张在别处加了单：收款中的应收跟着变', async ({ page, browser }) => {
+    const other = await otherDesk(browser);
+    await login(page, 'xiaozhou');
+    const visits: { id: number; tag: string }[] = [];
+    try {
+      visits.push(...(await checkin(page.request, 2)));
+      const [leave, stay] = visits as [(typeof visits)[0], (typeof visits)[0]];
+      await openTag(page, leave.tag);
+      const row = page.getByTestId(`team-tag-${stay.tag}`);
+      await row.click();
+      await expect(row).toHaveAttribute('aria-pressed', 'true');
+      await page.keyboard.press('Shift+Space');
+      await expect(page.getByTestId('team-count')).toHaveAttribute('data-stay', '1');
+      await expect(page.getByTestId('checkout-start')).toBeEnabled();
+      await page.keyboard.press('F12');
+      await expect(page.getByTestId('pay-dock')).toBeVisible();
+      const left = page.getByTestId('checkout-due');
+      const start = await centsOf(page);
+      await expect(page.getByTestId('desk-status-due')).toHaveCount(0);
+      await addFee(other.request, stay.id, 5000);
+      await recheck(page, `/api/frontdesk/visits/${stay.id}/prepay-quote`);
+      await expect(page.getByTestId('desk-status-due')).toHaveText(`应收变了 ${yuan(start)} → ${yuan(start + 5000)}`);
+      await expect(left).toHaveText(yuan(start + 5000));
+      await page.keyboard.press('Escape');
+    } finally {
+      for (const v of visits) await dropVisit(other.request, v.id);
       await other.context().close();
     }
   });
