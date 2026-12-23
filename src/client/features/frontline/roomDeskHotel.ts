@@ -19,6 +19,7 @@ import { formatDateTime, formatTime } from '../../lib/utils';
 import { useFrontdeskOp } from '../frontdesk/pending';
 import { roomUrl } from './roomQueries';
 import type { useAsk } from './deskKit';
+import type { RoomHolds } from './roomDeskHolds';
 import { bookingCheckin, hotelStateTargets, hotelStateText, parseGuests } from './roomDeskMerge';
 import { askNote, askTag as askTagFor, isPartyHost, roomName, tagLike } from './roomDeskModel';
 import { keyed } from '../../lib/keysMode';
@@ -36,6 +37,8 @@ export interface HotelCtx {
   refresh: () => void;
   /** 按预约入住成功了（收起预约的提示、预约页跟着刷新） */
   bookingDone: () => void;
+  /** 先占住（防并发 BK19）：开单、入住问的这一会儿替自己占着这间 */
+  holds: RoomHolds;
 }
 
 /** 客房改房态怎么问说明：ask 问一句选填的备注；menu 右键（照旧版写「右键设置房态」）；quick 待打扫的回车（同技师房的清洁完成，不问） */
@@ -480,5 +483,17 @@ export function useHotelOps(sel: Room | null, c: HotelCtx) {
     c.say(`${roomName(r)}退房，转待清`, p.dueAmount > 0 ? `补的房费 ${formatYuan(p.dueAmount)} 挂到手牌 ${stay.tagCode}` : undefined, r.key);
   };
 
-  return { openUsage, sendOpen, usageEnter, rosterAct, endUsage, cancelUsage, checkIn, checkOut, housekeep, revertState, ops: { open, end, cancel, checkin, close, people } };
+  return {
+    openUsage: (r: Room, preset: { tag?: string; table?: boolean } = {}) => c.holds.run(r, 'open', () => openUsage(r, preset)),
+    sendOpen,
+    usageEnter,
+    rosterAct,
+    endUsage,
+    cancelUsage,
+    checkIn: (r: Room, bk: BookingDetail | null = null) => c.holds.run(r, 'checkin', () => checkIn(r, bk)),
+    checkOut,
+    housekeep,
+    revertState,
+    ops: { open, end, cancel, checkin, close, people },
+  };
 }

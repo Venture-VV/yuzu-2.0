@@ -7,9 +7,36 @@
 //   旧的「零点菜品价格」一张：整张跳过、提示去菜品管理，不算条数、不进草稿、不能单独导出。
 //   第四批：对接一个收银项目（价格换成价目表的价）；旧版收银台的「价目试算」8.3.23 随旧版删了（店主 2026-12-03 QM9）。
 // 店主 linlan（密码 yuzu2026）。导入只替换草稿，不影响正在用的价格；可重复执行。只在门店电脑尺寸跑。
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, request, test, type Locator, type Page } from '@playwright/test';
+import type { RoomCategoriesAdmin } from '../src/shared/room-center';
 import { buildWorkbook, type WbSheet } from '../src/server/lib/xlsx';
 import { passPortal } from './portal';
+
+/**
+ * 切换生效会照价目表重设全店「房型能做哪几类项目」：整份跑完换回原来的。留着的话，同一通道里后面的用例
+ * 自己建的项目派不进 SPA 房、足浴房（ROOM_NOT_FOR_ITEM，docs/VERIFICATION.md 第 6 节 2026-12-23）
+ */
+async function owner() {
+  const api = await request.newContext({ baseURL: process.env.E2E_BASE_URL ?? 'http://localhost:8080' });
+  expect((await api.post('/api/auth/login', { data: { username: 'linlan', password: 'yuzu2026' } })).ok()).toBe(true);
+  return api;
+}
+let matrix: { categoryId: number; categories: string[] | null; preferred: string[] }[] = [];
+test.beforeAll(async () => {
+  const api = await owner();
+  const now = (await (await api.get('/api/admin/room-categories')).json()) as RoomCategoriesAdmin;
+  matrix = now.categories
+    .filter((c) => c.active && (c.source === 'service' || c.source === 'hall'))
+    .map((c) => ({ categoryId: c.id, categories: now.itemCategories[String(c.id)] ?? null, preferred: now.itemPreferred[String(c.id)] ?? [] }));
+  await api.dispose();
+});
+test.afterAll(async () => {
+  if (!matrix.length) return;
+  const api = await owner();
+  const res = await api.put('/api/admin/room-item-matrix', { data: { types: matrix } });
+  expect(res.ok(), await res.text()).toBe(true);
+  await api.dispose();
+});
 
 type Row = (string | number | null)[];
 const sheet = (name: string, rows: Row[], merges: string[] = []): WbSheet => ({ name, widths: [10], rows: rows.map((cells) => ({ cells })), merges });

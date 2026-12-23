@@ -48,6 +48,7 @@ import { swipe } from './card-reader';
 import { ensureDish } from './dish-fixture';
 import { expectFits } from './fits';
 import { passPortal } from './portal';
+import { logoutByApi } from './session';
 
 // 用例里先给技师上牌、再派钟：跑到一半碰上营业日切换就算「今天还没上牌」（#925），每条用例跑的时候把切换点挪开
 pinBusinessDayAwayFromNow();
@@ -246,6 +247,9 @@ async function typeEnter(page: Page, text: string) {
   await page.keyboard.type(text, { delay: HAND_DELAY });
   await page.keyboard.press('Enter');
 }
+
+// 退出登录，占着的房间马上放开（防并发 BK19）：浏览器直接被关掉时要等 45 秒，下一条用例会被问「别处先选了」
+test.afterEach(({ page }) => logoutByApi(page));
 
 test.describe('前端线 · 房态（新版）', () => {
   test('原地址能打开：三块都在、F 键是 demo 的键位、没有「旧版」按钮、侧栏「新版」不再列；对不上的有提示；jl 打开安排记录', async ({ page, isMobile }) => {

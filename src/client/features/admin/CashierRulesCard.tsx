@@ -33,6 +33,7 @@ export function CashierRulesCard({ rules, onSaved }: { rules: FrontdeskRules | u
   const [repeatMinutes, setRepeatMinutes] = useState(String(DEFAULT_REPEAT_MINUTES));
   // 防并发 BK12：正在操作标签
   const [presence, setPresence] = useState(DEFAULT_FRONTDESK_RULES.deskPresence);
+  const [hold, setHold] = useState(DEFAULT_FRONTDESK_RULES.deskHold);
   const [unplaced, setUnplaced] = useState(DEFAULT_FRONTDESK_RULES.unplacedReminder);
   // 8.3.31 D2：解锁结账锁单、门票一键降档要不要经理授权
   const [unlockAuth, setUnlockAuth] = useState(false);
@@ -57,6 +58,7 @@ export function CashierRulesCard({ rules, onSaved }: { rules: FrontdeskRules | u
     setRepeatOn(repeat > 0);
     setRepeatMinutes(String(repeat || DEFAULT_REPEAT_MINUTES));
     setPresence(rules.deskPresence ?? DEFAULT_FRONTDESK_RULES.deskPresence);
+    setHold(rules.deskHold ?? DEFAULT_FRONTDESK_RULES.deskHold);
     setUnplaced(rules.unplacedReminder ?? DEFAULT_FRONTDESK_RULES.unplacedReminder);
     setUnlockAuth(rules.billUnlockRequireAuth ?? false);
     setDowngradeAuth(rules.ticketDowngradeRequireAuth ?? false);
@@ -108,6 +110,7 @@ export function CashierRulesCard({ rules, onSaved }: { rules: FrontdeskRules | u
         manualScanPayBlock: manualBlock,
         repeatOrderMinutes: repeatValue,
         deskPresence: presence,
+        deskHold: hold,
         unplacedReminder: unplaced,
         billUnlockRequireAuth: unlockAuth,
         ticketDowngradeRequireAuth: downgradeAuth,
@@ -201,6 +204,13 @@ export function CashierRulesCard({ rules, onSaved }: { rules: FrontdeskRules | u
           <span>
             <span className="font-semibold">正在操作标签</span>：显示谁正在给哪张手牌（哪一桌）结账、加单；别处正在结账时加单先问一句，可以照样加。每台机器叫什么（例如 收银台1）在那台机器的「头像 →
             网络与同步」里起
+          </span>
+        </label>
+        <label className="flex items-start gap-2 text-[13px] text-ink-2 sm:col-span-2">
+          <input type="checkbox" checked={hold} onChange={(e) => setHold(e.target.checked)} className="mt-0.5" data-testid="rules-hold-on" />
+          <span>
+            <span className="font-semibold">先占住</span>：谁先选中一间房、一张手牌，就先替谁占着。别人的房态和发卡台上几秒内看得到「某某
+            正在开房」，点到同一间时当场说一声，可以换一间，也可以「我来接手」；自动排房、自动分牌会跳过。做完、断网约 45 秒、3 分钟没动作就放开
           </span>
         </label>
         <label className="flex items-start gap-2 text-[13px] text-ink-2 sm:col-span-2">

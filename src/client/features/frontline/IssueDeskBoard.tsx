@@ -20,6 +20,7 @@ export function IssueDeskBoard({
   mine,
   cardId,
   companions,
+  issuing,
   sense,
 }: {
   tags: BoardTag[];
@@ -30,6 +31,8 @@ export function IssueDeskBoard({
   /** 客人卡开着的那一位、和他同一组的（描绿边） */
   cardId: number | null;
   companions: ReadonlySet<number>;
+  /** 别处正在发的牌：牌号 → 谁在发（防并发 BK19） */
+  issuing: ReadonlyMap<string, string>;
   sense: (raw: string) => Promise<unknown>;
 }) {
   const [zone, setZone] = useState<'all' | TagZone>('all');
@@ -71,7 +74,7 @@ export function IssueDeskBoard({
                   在店 {inStoreOf(g.whole)} · 空闲 {g.whole.filter(tagIssuable).length} / {g.whole.length}
                 </span>
               </p>
-              <BoardGroup list={g.tags} now={now} matched={matchedIn(g.tags, mine)} cardId={cardId} companions={companions} sense={sense} />
+              <BoardGroup list={g.tags} now={now} matched={matchedIn(g.tags, mine)} issuing={issuingIn(g.tags, issuing)} cardId={cardId} companions={companions} sense={sense} />
             </div>
           ))}
         </section>
@@ -89,6 +92,15 @@ const matchedIn = (list: readonly BoardTag[], mine: Set<string>) =>
         .map((t) => t.code)
         .join('\n');
 
+/** 这一组里别处正在发的，也拼成一串（同 matchedIn） */
+const issuingIn = (list: readonly BoardTag[], issuing: ReadonlyMap<string, string>) =>
+  issuing.size === 0
+    ? ''
+    : list
+        .filter((t) => issuing.has(t.code))
+        .map((t) => `${t.code}\t${issuing.get(t.code)!}`)
+        .join('\n');
+
 /**
  * 一组牌：在店的排成卡片在前，其余的小标签跟在后面。
  * 用 memo 包着、只收这一组的牌号串（不收整个 mine）：敲人数、读卡器前几个字每一下都会换一份 mine，
@@ -98,6 +110,7 @@ const BoardGroup = memo(function BoardGroup({
   list,
   now,
   matched,
+  issuing,
   cardId,
   companions,
   sense,
@@ -106,11 +119,14 @@ const BoardGroup = memo(function BoardGroup({
   now: number;
   /** 这一组里进了这一单的牌号（matchedIn） */
   matched: string;
+  /** 这一组里别处正在发的（issuingIn） */
+  issuing: string;
   cardId: number | null;
   companions: ReadonlySet<number>;
   sense: (raw: string) => Promise<unknown>;
 }) {
   const mine = new Set(matched ? matched.split('\n') : []);
+  const busy = new Map(issuing ? issuing.split('\n').map((x) => x.split('\t') as [string, string]) : []);
   const inUse = list.filter((t) => t.visit);
   const rest = list.filter((t) => !t.visit);
   return (
@@ -134,7 +150,7 @@ const BoardGroup = memo(function BoardGroup({
       {rest.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {rest.map((t) => (
-            <TagChip key={t.id} tag={t} onClick={() => void sense(t.code)} matched={mine.has(t.code)} primaryMatch={false} />
+            <TagChip key={t.id} tag={t} onClick={() => void sense(t.code)} matched={mine.has(t.code)} primaryMatch={false} issuing={busy.get(t.code)} />
           ))}
         </div>
       )}

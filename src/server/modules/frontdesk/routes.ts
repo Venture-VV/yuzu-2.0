@@ -13,6 +13,7 @@ import { MAX_TAG_DEPOSIT } from '@shared/tag-deposit';
 import { MAX_COMP_LIMIT_CENTS } from '@shared/line-discount';
 import { MAX_SERVICE_FEE_BP } from '@shared/table-charges';
 import { MAX_DEVICE_NAME, MAX_PRESENCE_ITEMS, MAX_PRESENCE_TARGETS } from '@shared/desk-presence';
+import { MAX_HOLD_CLAIMS } from '@shared/desk-hold';
 import { MAX_REPEAT_MINUTES } from '@shared/repeat-order';
 import { ROUND_OFF_MODES } from '@shared/frontdesk-billing';
 import { MAX_MASSAGE_GIFT_EVERY, massageGiftBareOptions, type MassageGiftRules } from '@shared/cashier-gifts';
@@ -185,6 +186,8 @@ const RulesInput = z.object({
   repeatOrderMinutes: z.number('分钟数要填整数').int('分钟数要填整数').min(0, '分钟数不能为负').max(MAX_REPEAT_MINUTES, `重复下单提醒最多往回看 ${MAX_REPEAT_MINUTES} 分钟`),
   // 防并发 BK12、BK13：正在操作标签（谁正在结账、加单）
   deskPresence: z.boolean('请选开或关'),
+  // 防并发 BK19：先占住（房间、手牌）
+  deskHold: z.boolean('请选开或关'),
   // 防并发 BK16：没加上的单一直提醒
   unplacedReminder: z.boolean('请选开或关'),
   // 按摩礼遇（店主 2026-12-12 至 12-13，AY15，docs/CASHIER_GIFTS.md）：开关、会员 / 非会员每满多少得一张（分）、12 / 24 小时裸票对到哪张门票（编码）
@@ -197,6 +200,18 @@ const RulesInput = z.object({
   }),
 });
 
+const PRESENCE_ROLES = [
+  'frontdesk.read',
+  'frontdesk.checkout',
+  'dining.order',
+  'dining.kitchen',
+  'room.operate',
+  'room.housekeep',
+  'technician.dispatch',
+  'room.arrange',
+  'room.dispatch',
+  'room.session',
+] as const;
 const PresenceTargets = z.array(z.number().int().positive()).max(MAX_PRESENCE_TARGETS).default([]);
 const PresenceInput = z.object({
   page: z.uuid('页面编号不对'),
@@ -205,6 +220,22 @@ const PresenceInput = z.object({
   items: z
     .array(z.object({ action: z.enum(['settle', 'add']), visitIds: PresenceTargets, sessionIds: PresenceTargets }))
     .max(MAX_PRESENCE_ITEMS)
+    .default([]),
+  // 先占住（BK19）：旧页面不带，当作没占
+  holds: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(40),
+        kind: z.enum(['room', 'tag']),
+        act: z.enum(['open', 'arrange', 'checkin', 'move', 'close', 'issue']),
+        keys: z.array(z.string().min(1).max(60)).max(MAX_CHECKIN_GUESTS),
+        party: z.number().int().positive().nullable(),
+        seats: z.number().int().min(0).nullable(),
+        auto: z.boolean(),
+        take: z.boolean(),
+      }),
+    )
+    .max(MAX_HOLD_CLAIMS)
     .default([]),
 });
 
@@ -231,10 +262,9 @@ export function registerFrontdeskRoutes(app: FastifyInstance, deps: Deps) {
     readSnapshot(sql, async (tx) => withMemberMarks(tx, await getBoard(tx), await businessDate(tx, deps, new Date()))),
   );
 
-  // 正在操作标签（防并发 BK12）：页面开着时每 10 秒报到一次（正在给谁结账、加单），回别处正在做的
-  app.post('/api/frontdesk/presence', { preHandler: guardAny('frontdesk.read', 'frontdesk.checkout', 'dining.order', 'dining.kitchen') }, async (req) =>
-    deskPresence(sql, ctxOf(req), parse(PresenceInput, req.body)),
-  );
+  // 正在操作标签与先占住（防并发 BK12、BK19）：页面开着时每 10 秒（看房态、发牌的每 3 秒）报到一次，回别处正在做的、占着的。
+  // 不写库，只有页面自己报的几个编号；能看手牌、点单、看房态的岗位都能报
+  app.post('/api/frontdesk/presence', { preHandler: guardAny(...PRESENCE_ROLES) }, async (req) => deskPresence(sql, ctxOf(req), parse(PresenceInput, req.body)));
 
   // 收银台中栏连续账单（8.3.26 I22）：一次取同组几张手牌的详情（按入参顺序），带会员此刻能用的储值（I14 / I15）；
   // includeHistory=0 时不给操作记录（切到「操作记录」页签再按单张取）

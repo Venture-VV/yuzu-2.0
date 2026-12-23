@@ -22,7 +22,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Navigate, useNavigate, useSearchParams } from 'react-router';
-import { Brush, Search } from 'lucide-react';
+import { Search } from 'lucide-react';
 import { itemDurationText } from '@shared/catalog';
 import type { ClockroomBoard } from '@shared/clockroom';
 import type { ServiceItem } from '@shared/types';
@@ -42,7 +42,7 @@ import { useCan, useSession } from '../../lib/session';
 import { cn, isTypingTarget } from '../../lib/utils';
 import { LoadFailed } from '../../components/LoadFailed';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, Kbd, Notice, Skeleton } from '../../components/ui';
+import { Button, Kbd, Notice, Skeleton } from '../../components/ui';
 import { PendingPanel, useFrontdeskOp } from '../frontdesk/pending';
 import { clockroomKey, foundPosted, lookupRoomCard, useRefreshRoomCenter, useRoomAction, useRoomCenter } from './roomQueries';
 import { TodayBookings } from './TodayBookings';
@@ -81,7 +81,7 @@ import { useHotelOps } from './roomDeskHotel';
 import { useSidePanel } from './roomDeskSidePanel';
 import { useRoomOps } from './roomDeskOps';
 import { useDesk1211 } from './roomDesk1211';
-import { awaitIsLate, CLEAN_DUTY_STAFF } from '@shared/room-center-1211';
+import { awaitIsLate } from '@shared/room-center-1211';
 import { useRoomExtras, useRoomFromUrl } from './roomDeskExtras';
 import { newOrder, useArrange } from './roomDeskArrange';
 import { OrderPickDialogs } from './roomArrangePickers';
@@ -91,6 +91,7 @@ import { ROOM_WAITS_PATH, useRoomWaitsBridge, WaitPendings, WaitsBar, WaitsEntry
 import { hallOrder } from './roomDeskHall';
 import { RoomOrdersBox, useOrderVoid } from './roomDeskOrders';
 import { useFeeRevokeGrant } from './roomDeskFeeGrant';
+import { HeldNote, useRoomHolds } from './roomDeskHolds';
 import { LooseClocksBar, useLooseClocks } from './roomDeskLoose';
 import { roomOrderTarget, useRoomOrderOutlets } from './roomOutlets';
 import { useCartPicker } from './roomCartPicker';
@@ -202,6 +203,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   const heldTags = useMemo(() => new Map((board?.waits ?? []).flatMap((w) => (w.heldSpaceId === null ? [] : [[w.heldSpaceId, w.tagCode] as const]))), [board?.waits]);
   const no = (title: string, body?: string) => toast({ tone: 'info', title, body });
   const fail = (title: string, e: unknown) => toast({ tone: 'error', title, body: errorMessage(e) });
+  const bad = (title: string, body?: string) => toast({ tone: 'error', title, body });
 
   const rooms = useMemo(() => board?.rooms ?? [], [board]);
   const showMoney = !board?.statusOnly;
@@ -237,6 +239,8 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   const guestOp = useFrontdeskOp<RoomCenterBoard | true>({ type: 'bill_post', visitId: null, staffName: session.staff.displayName, pick: foundPosted });
   /** 同房加人：按了 F8、还没刷第 2 位客人的手牌时记着是哪一间 */
   const [joinRoom, setJoinRoom] = useState<string | null>(null);
+  // 先占住（防并发 BK19，roomDeskHolds.tsx）：别处正在用的房间写谁在用，自己选中的替自己占着
+  const holds = useRoomHolds({ kit, rooms, no, bad, refetch: () => boardQ.refetch(), join: { key: joinRoom, clear: () => setJoinRoom(null) } });
   const say = (title: string, body: string | undefined, roomKey: string | null) => {
     setRecent({ text: body ? `${title}。${body}` : title, roomKey, at: Date.now() });
     toast({ tone: 'success', title, body });
@@ -270,6 +274,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
 
   const arrange = useArrange({
     kit,
+    holds,
     board,
     arrangeOnly: arranger,
     canOverrideRoomFit: can('room.arrange'),
@@ -283,7 +288,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     now,
     say,
     no,
-    bad: (title, body) => toast({ tone: 'error', title, body }),
+    bad,
     fail,
     refresh,
     cleared: () => setText(''),
@@ -305,6 +310,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   });
   const hotel = useHotelOps(sel, {
     kit,
+    holds,
     staffName: session.staff.displayName,
     canOperate: can('room.operate'),
     canHousekeep: can('room.housekeep'),
@@ -389,7 +395,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   /** 能按手牌查客人（服务端 /api/room-center/guest：钟房派钟或项目安排） */
   const canLookup = dispatcher || can('room.arrange');
   // 店主 2026-12-21（第 76 节）：棋牌房、轰趴房的开房登记、轰趴房安排康美项目先选人，右栏就地做（roomDeskSidePanel.tsx）
-  const side = useSidePanel({ sel, now, hotel, canLookup, canOperate: can('room.operate'), no, openGuest: (g, into) => openGuestNow.current(g, into) });
+  const side = useSidePanel({ kit, bad, sel, now, hotel, canLookup, canOperate: can('room.operate'), no, openGuest: (g, into) => openGuestNow.current(g, into) });
   /** 输入框里的一样东西：手牌、房号、技师、项目都查一遍；只对上一个直接用，对上不止一个就地问（需求方 2026-11-30 定） */
   const take = async (input: string): Promise<boolean> => {
     // 门店电脑的中文输入法开着全角时敲出来的「Ｆ３０３」「＃０１２」（店主 2026-12-15 真机）：房号、工号、项目都先按半角认（手牌本来就按半角认）
@@ -512,7 +518,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     kit,
     say,
     no,
-    bad: (title, body) => toast({ tone: 'error', title, body }),
+    bad,
     fail,
     refresh,
     refetchClock: () => void clock.refetch(),
@@ -562,11 +568,12 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   };
 
   // 没有房间的钟（QM13）：房间卡片上方列出来，选房间、上钟、下钟；输 wf 也行
-  const loose = useLooseClocks({ kit, rooms, items: catalog.data?.items ?? [], clock: clock.data, now, say, no, fail, refresh: () => refresh(), can });
+  const loose = useLooseClocks({ kit, holds, rooms, items: catalog.data?.items ?? [], clock: clock.data, now, say, no, fail, refresh: () => refresh(), can });
 
   const feeGrant = useFeeRevokeGrant();
   const ops = useRoomOps({
     kit,
+    holds,
     board,
     rooms,
     techs,
@@ -676,6 +683,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   /** 休闲娱乐「房间」页刷手牌（店主 2026-12-16，第 59 节）：虫洞、电竞房照台位开、结束，开着的轰趴房给房里的客人安排康美项目（roomDeskLeisure.ts） */
   const leisure = leisureDesk({
     kit,
+    holds,
     rooms,
     shown,
     sel,
@@ -809,7 +817,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     if (cmd === 'fx') return can('settings.manage') || can('catalog.manage') ? void navigate('/admin/spaces/room-categories') : no('房型页签在后台配', '要「系统设置」权限：请楼面主管或店长来改');
     if (cmd === 'dt') {
       if (!dispatcher || !can('frontdesk.operate') || !session.technicians) return no('大厅开单要「钟房派钟」和「前台操作」权限');
-      return hallOrder({ kit, board, clock: clock.data, itemsFor, seller: seller.data ?? null, bill: guestOp, say, no, refresh }, sel && sel.kind === 'hall' && canHostByHand(sel) ? sel : null);
+      return hallOrder({ kit, holds, board, clock: clock.data, itemsFor, seller: seller.data ?? null, bill: guestOp, say, no, refresh }, sel && sel.kind === 'hall' && canHostByHand(sel) ? sel : null);
     }
     if (cmd === 'wf') return dispatcher && session.technicians ? loose.command() : no('没有房间的钟要「钟房派钟」权限');
     if (!sel) return no('先选中一间房', '方向键选，或敲房号回车');
@@ -1206,17 +1214,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         {dept === 'kangmei' && <WaitsEntryButton waits={board?.waits ?? []} onOpen={() => navigate(ROOM_WAITS_PATH)} />}
         {/* 店主 2026-12-14：先设今天的清房员、查房员（当天在班的康美部员工），待清的房只派给清房员、待查的只派给查房员；
             还没派的房、各人工作量、一键分配在点开的窗口里，状态小块选「待清」「待查」时下面一行也有，不在页面上常驻一行 */}
-        {canKeepRooms(can) &&
-          (['clean', 'inspect'] as const).map((d) => (
-            <Button key={d} size="sm" variant="secondary" icon={<Brush className="size-4" aria-hidden />} onClick={() => d12.openRoster(d)} data-testid={`room-roster-head-${d}`}>
-              {CLEAN_DUTY_STAFF[d]}
-              {d12.unassigned[d] > 0 && (
-                <Badge tone="clay" className="num h-[18px] px-1.5 text-[12px]">
-                  待派 {d12.unassigned[d]}
-                </Badge>
-              )}
-            </Button>
-          ))}
+        {d12.heads}
       </header>
       <main className="@container flex min-h-0 flex-1 flex-wrap content-start items-stretch gap-4 overflow-y-auto p-4 lg:flex-nowrap lg:overflow-hidden lg:p-6">
         {/* 左：房型页签、状态小块、房间卡片 */}
@@ -1272,6 +1270,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
                     awaitAlert={board?.awaitTechAlertMinutes ?? 0}
                     bookingType={forBooking ? forBooking.roomTypeName : null}
                     heldTags={heldTags}
+                    busy={holds.texts}
                     onPick={pickCard}
                     onMenu={menuCard}
                   />
@@ -1291,6 +1290,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
           {fresh && <RecentBox text={fresh.text} onClick={() => fresh.roomKey && setSelKey(fresh.roomKey)} />}
           <RoomFeeConfirmBox rooms={rooms} dept={dept} now={now} onOpen={openRoom} onAct={(r, act) => laterNow.current(r.key, act)} />
           {resume && <ResumeBox key={resume.sig} at={resume} staffName={session.staff.displayName} hidden={(k) => detailKeys.includes(k)} onDone={resumeDone} />}
+          <HeldNote holds={holds} room={sel} />
           {forBooking && <BookingBox bk={forBooking} onCancel={() => setForBooking(null)} />}
           {order ? (
             <OrderBox

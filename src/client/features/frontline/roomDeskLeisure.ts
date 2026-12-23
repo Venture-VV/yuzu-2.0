@@ -9,6 +9,7 @@ import { toHalfWidth } from '@shared/halfwidth';
 import { usagePrimary } from '@shared/usages';
 import type { useAsk } from './deskKit';
 import type { useHotelOps } from './roomDeskHotel';
+import type { RoomHolds } from './roomDeskHolds';
 import { opensLikeTable, partyOpen, roomName } from './roomDeskModel';
 import { leaveWormhole, leisureChoices, leisureTagRoute, openWormhole, type WormholeCtx } from './roomDeskTableLike';
 
@@ -33,6 +34,8 @@ export interface LeisureCtx {
   bill: WormholeCtx['bill'];
   moves: WormholeCtx['moves'];
   hotel: ReturnType<typeof useHotelOps>;
+  /** 先占住（防并发 BK19） */
+  holds: RoomHolds;
   say: WormholeCtx['say'];
   no: WormholeCtx['no'];
   refresh: WormholeCtx['refresh'];
@@ -60,7 +63,13 @@ export function leisureDesk(c: LeisureCtx) {
   };
   /** 开空着的这一间：虫洞下单，电竞房开台（不问人数），轰趴房、娱乐室等开房登记（第 76 节；按人按小时的照旧一句句问） */
   const openHere = async (r: Room, p: LaterPreset = {}) =>
-    r.wormhole ? openWormhole(worm, r, p) : opensLikeTable(r) ? c.hotel.openUsage(r, { tag: p.tag, table: true }) : c.openForm(r, p.tag) ? undefined : c.hotel.openUsage(r, { tag: p.tag });
+    r.wormhole
+      ? c.holds.run(r, 'open', () => openWormhole(worm, r, p))
+      : opensLikeTable(r)
+        ? c.hotel.openUsage(r, { tag: p.tag, table: true })
+        : c.openForm(r, p.tag)
+          ? undefined
+          : c.hotel.openUsage(r, { tag: p.tag });
   /** 结束：虫洞离开，别的结束计时 */
   const leave = (r: Room) => (r.wormhole ? leaveWormhole(worm, r) : c.hotel.endUsage(r));
   /** 刷了手牌要给开着的轰趴房里的客人安排康美项目：要「钟房派钟」或「项目安排」（与这一页开单同一组）；房间就是那一间 */

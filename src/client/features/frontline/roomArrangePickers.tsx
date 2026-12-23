@@ -10,7 +10,7 @@
  * 店主 2026-12-12（第 45 节）：「自动排房」前面一排房型勾选（AutoRoomTypes，「项目安排」底部也用）：头疗项目勾头疗房，只排进勾的那几类；没动过按项目自动勾。
  */
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ChevronDown, ChevronUp, Users, WandSparkles, X } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronUp, Hand, Users, WandSparkles, X } from 'lucide-react';
 import { itemCategoryTabs, type PriceTier } from '@shared/catalog';
 import { formatYuan } from '@shared/money';
 import type { TechnicianRules } from '@shared/technicians';
@@ -230,6 +230,7 @@ export function RoomPickerDialog({
   overrideMessage,
   categories,
   value,
+  notes,
   auto,
   autoTypes,
   onPick,
@@ -245,6 +246,8 @@ export function RoomPickerDialog({
   overrideMessage?: (pick: RoomPick) => string;
   categories: readonly { key: string; name: string; group?: string }[];
   value: string | null;
+  /** 别处正在用的（防并发 BK19）：房间 → 「小王 正在开房」；照样能选，选了再问换一间还是接手 */
+  notes?: ReadonlyMap<string, string>;
   /** 自动排房（店主 2026-12-12）：不给就不显示那个按钮 */
   auto?: RoomAuto | null;
   /** 自动排房前面的房型勾选（店主 2026-12-12）：不给就不显示 */
@@ -460,6 +463,12 @@ export function RoomPickerDialog({
                       <span className="flex items-start gap-1 text-[12px] font-medium text-yuzu-deep" data-testid={`arrange-room-join-${p.room.code}`}>
                         <Users className="mt-0.5 size-3.5 shrink-0" aria-hidden />
                         <span>同房加人 · {joinText(p)}</span>
+                      </span>
+                    )}
+                    {notes?.get(p.room.key) && (
+                      <span className="flex items-start gap-1 text-[12px] font-medium text-yuzu-deep" data-testid={`arrange-room-held-${p.room.code}`}>
+                        <Hand className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                        <span>{notes.get(p.room.key)}</span>
                       </span>
                     )}
                     {p.why && (
@@ -780,6 +789,8 @@ export interface OrderPick {
   rooms: () => RoomPick[];
   overrideRooms?: () => RoomPick[];
   overrideMessage?: (p: RoomPick) => string;
+  /** 别处正在用的那几间：房间 key → 谁在做什么（防并发 BK19） */
+  notes?: ReadonlyMap<string, string>;
   categories: readonly { key: string; name: string; group?: string }[];
   roomKey: string | null;
   /** 自动排房推荐的那一间（与 F8、回车自动排房同一个口径） */
@@ -808,6 +819,7 @@ export function OrderPickDialogs({ pick }: { pick: OrderPick }) {
         overrideMessage={pick.overrideMessage}
         categories={pick.categories}
         value={pick.roomKey}
+        notes={pick.notes}
         auto={pick.what === 'room' ? pick.auto() : null}
         autoTypes={pick.what === 'room' ? pick.types() : null}
         onPick={pick.chooseRoom}

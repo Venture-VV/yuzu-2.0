@@ -12,7 +12,7 @@
 // 店主 2026-12-11（v8.4.95 截图）：标题行以核定人数为准写「N 人间」，在用的也写；在用的右下角房态标签旁加人数小标识「1/2」；
 // 没填核定人数的写「未设人数」（休息大厅的床位、客房不写人数，第 40 节）。docs/CRM_ROOM_FLOW.md 第 30 节。
 
-import { ChevronRight, CupSoda, Link2, Users } from 'lucide-react';
+import { ChevronRight, CupSoda, Hand, Link2, Users } from 'lucide-react';
 import { elapsedText, type RoomCard as Room } from '@shared/room-center';
 import type { StaySummary } from '@shared/rooms';
 import { partyRoomFee } from '@shared/party-room-price';
@@ -360,6 +360,7 @@ export function RoomCard({
   room,
   now,
   hint,
+  held,
   area,
   selected = false,
   highlight = false,
@@ -372,6 +373,8 @@ export function RoomCard({
   room: Room;
   now: number;
   hint: string | null;
+  /** 别处正在用这间（防并发 BK19）：「小王 正在开房」 */
+  held?: string;
   /** 8.2.37：候排超过几分钟标红（后台「房态中心规则」；0 不提醒） */
   awaitAlert?: number;
   /** 区域（房态中心的房型）名，写在房号下面的小字里 */
@@ -452,6 +455,13 @@ export function RoomCard({
         <span className="min-w-0 truncate text-[12px] text-ink-3" data-testid="rc-area">
           {area ?? room.name}
         </span>
+        {held && (
+          <Badge tone="yuzu" icon={<Hand className="size-3 shrink-0" />} className="mt-0.5 max-w-full self-start" data-testid={`rc-held-${room.code}`}>
+            <span className="truncate" title={held}>
+              {held}
+            </span>
+          </Badge>
+        )}
         {room.merged.length > 1 && (
           <Badge tone="lake" icon={<Link2 className="size-3" />} className="mt-0.5 self-start">
             并房 {room.merged.map((m) => m.code).join(' + ')}
