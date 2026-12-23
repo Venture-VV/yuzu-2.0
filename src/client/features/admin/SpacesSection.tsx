@@ -268,7 +268,7 @@ export function SpaceDialog({ target, ledger, onClose }: { target: Space | 'new'
           </Field>
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="英文名" htmlFor="space-name-en" hint="可以空着">
+          <Field label="英文名" htmlFor="space-name-en" hint="可以空着；只作记录，对客导览用的是区域的英文名">
             <Input id="space-name-en" value={draft.nameEn} maxLength={MAX_NAME_EN} onChange={(e) => set({ nameEn: e.target.value })} />
           </Field>
           <Field label="备注" htmlFor="space-note" hint="可以空着">

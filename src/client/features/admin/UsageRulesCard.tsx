@@ -113,7 +113,7 @@ export function UsageRulesCard() {
           计费 <PendingBadge />
         </p>
         <p className="text-[12.5px] text-ink-3">
-          价格表里有的房照价格表收（不看「新房费计价」开关），这里只显示、改价去价格表；价格表里没有的房才照下面设的计费收。改动以前已经开着的单照开单时的规矩收完。
+          价格表里有的房照价格表收（不看「新房费计价」开关），这里只显示、改价去价格表；价格表里没有的房，先看价目表「轰趴房」有没有写这间房号，也没有的才照下面设的计费收。改动以前已经开着的单照开单时的规矩收完。
         </p>
         {prices.isError && (
           <LoadFailed title="价格表那几行取不回来：下面的计费只管价格表里没有的房，请重试再看" onRetry={() => void prices.refetch()} retrying={prices.isFetching} testId="usage-price-table-error" />

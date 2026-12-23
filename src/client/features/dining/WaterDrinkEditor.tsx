@@ -290,7 +290,7 @@ export function WaterDrinkEditor({
               <MoneyInput id="water-price" value={f.price} onChange={(e) => set({ price: e.target.value })} placeholder="必填" data-testid="dish-price-input" />
             </Field>
           )}
-          <Field label="单位" htmlFor="water-unit" hint="小票、出品单上跟在数量后面">
+          <Field label="单位" htmlFor="water-unit" hint="只在餐桌平板上显示，小票、出品单上没有">
             <Input id="water-unit" value={f.unit} onChange={(e) => set({ unit: e.target.value })} maxLength={DISH_MEDIA_LIMITS.unit} className="w-28" data-testid="dish-unit" />
           </Field>
           {!dish && (

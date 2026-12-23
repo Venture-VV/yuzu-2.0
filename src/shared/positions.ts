@@ -218,6 +218,9 @@ export const PERMISSION_COLUMN: Record<Permission, PermissionColumn> = {
   'frontdesk.complaints': 'dept',
   // 跨部门数据
   'erp.revenue': 'cross',
+  'board.read': 'cross',
+  'board.submit': 'entry',
+  'board.review': 'approve',
   'report.executive': 'cross',
   'report.commission': 'cross',
   'inventory.cost': 'cross',
@@ -964,8 +967,8 @@ export function positionsOfDepartment(dept: PositionDepartment): PositionKey[] {
   return [`${dept}.lead`, `${dept}.staff`, ...(EXTRA_POSITIONS[dept as LinedDepartment] ?? [])] as PositionKey[];
 }
 
-/** 总经办成员的默认：除账号与基础数据外各列的全部权限，去掉只属于专用账号的几项 */
-const GMO_EXCLUDE: readonly Permission[] = ['member.lookup', 'studio.edit', 'location.report', 'technician.roomTerminal'];
+/** 总经办按列取默认权限时，排除专用账号权限和需单独授予的董事会看板权限。 */
+const GMO_EXCLUDE: readonly Permission[] = ['member.lookup', 'studio.edit', 'location.report', 'technician.roomTerminal', 'board.read', 'board.submit', 'board.review'];
 function gmoDefaults(all: readonly Permission[]): Permission[] {
   const cols = positionOf('gmo').columns;
   return all.filter((p) => cols.includes(PERMISSION_COLUMN[p]) && !GMO_EXCLUDE.includes(p));

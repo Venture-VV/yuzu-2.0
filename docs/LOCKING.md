@@ -650,3 +650,7 @@
   - 起钟超时与再提醒（`handleStartOverdue`）：技师队列 → 钟单一行 `FOR UPDATE`，在锁里数这张钟单的提醒日志与最后一次时刻再决定写不写，同一分钟两次扫检不会多记。
   - 叫来加班（`callInTechnician`）与技师回复（`replyCallIn`）：操作编号咨询锁（`technician_state`）→ 只追加钟房日志、`tech_mobile_events` 与通知，不取技师队列锁；回复先锁发出的那一条钟房日志（`FOR UPDATE`），在锁里查有没有回复过（只认第一次，`CALL_IN_ANSWERED`）。
   - 钟房提醒设置保存走规则设置锁（`saveRuleSetting`，键 `clockroom_alerts`，按店）。
+
+## 13. ERP 数据管理中心
+
+报表读取用同一快照。预检解析 Excel 在事务外。单次写入只锁本店一个营业日，顺序为 `lockOpKey(clientKey)` → 核对请求摘要 → `assertNotFenced` → `lockOpKey(board:店:日)` → 对照最新记录与目标 → 送审、发布或回退时取现有门店日结锁并复核 → 追加 `board_releases` 和审计。作废共用操作编号锁，先查原记录，已有结果不作废。退回和撤下不取日结锁，日结流程不反取报表锁。

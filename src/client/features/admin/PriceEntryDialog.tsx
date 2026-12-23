@@ -331,7 +331,7 @@ export function PriceEntryDialog({
         )}
 
         {isFee ? (
-          <Field label="比例（%）" htmlFor="pe-rate" hint="全场消费加收的比例，10 表示 10%">
+          <Field label="比例（%）" htmlFor="pe-rate" hint="只用于「价目试算」，10 表示 10%；真正结账收多少在「手牌与前台」和桌台里设">
             <Input id="pe-rate" inputMode="decimal" value={form.ratePercent} onChange={(e) => set('ratePercent', e.target.value)} data-testid="price-entry-rate" />
           </Field>
         ) : (
@@ -406,13 +406,13 @@ export function PriceEntryDialog({
         )}
         {form.sheet === 'entertainment' && (
           <>
-            <Field label={extraLabel} htmlFor="pe-extra">
+            <Field label={extraLabel} htmlFor="pe-extra" hint="切换生效时才带到台位；改生效中的这一项，已有台位的加钟价和时长不跟着变">
               <div className="grid grid-cols-2 gap-2">
                 <MoneyInput id="pe-extra" value={form.extraPrice} onChange={(e) => set('extraPrice', e.target.value)} data-testid="price-entry-extra" />
                 <Input aria-label="每次多少分钟" placeholder="每次分钟（60）" inputMode="numeric" value={form.extraMinutes} onChange={(e) => set('extraMinutes', e.target.value)} />
               </div>
             </Field>
-            <Field label="台位数" htmlFor="pe-units">
+            <Field label="台位数" htmlFor="pe-units" hint="只作记录，不会按它增减台位">
               <Input id="pe-units" inputMode="numeric" value={form.units} onChange={(e) => set('units', e.target.value)} />
             </Field>
           </>
@@ -428,7 +428,9 @@ export function PriceEntryDialog({
         {form.sheet === 'massage' && (
           <>
             <div className="flex flex-col gap-1.5">
-              <span className="text-[13px] font-semibold text-ink-2">适用房型</span>
+              <span className="text-[13px] font-semibold text-ink-2">
+                适用房型<span className="ml-1.5 text-[12px] font-normal text-ink-3">只作记录；能在哪做看「支持房型」和「房间 → 项目与房间」</span>
+              </span>
               <div className="flex flex-wrap gap-3 text-[13px]">
                 {(Object.keys(PRICE_VENUE_LABELS) as PriceVenue[]).map((v) => (
                   <label key={v} className="flex items-center gap-1.5">
@@ -459,7 +461,7 @@ export function PriceEntryDialog({
             可以下单
           </label>
         )}
-        <Field label="备注" htmlFor="pe-note" className="sm:col-span-2">
+        <Field label="备注" htmlFor="pe-note" className="sm:col-span-2" hint="只在这里和导出的表里看，前台不显示">
           <Textarea id="pe-note" rows={2} value={form.note} maxLength={400} onChange={(e) => set('note', e.target.value)} />
         </Field>
         <Field label={creating ? '原因（可不填）' : '改动原因（可不填）'} htmlFor="pe-reason" className="sm:col-span-2" hint="会记在改动记录里">

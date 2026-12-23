@@ -27,7 +27,7 @@ export const DESIGN_DAILY_VERSIONS_PER_STAFF = 300;
  * 新加用途在这里加一行，再在用到的地方读它（docs/BOARDS.md 第 4 节）。
  */
 export const DESIGN_SLOTS = {
-  'emenu.font.en': { kind: 'font', label: '平板菜单 · 英文品牌字体', where: '餐桌平板电子菜单的英文标题；没设时读服务器 brand-fonts 目录，再没有用顶替字体' },
+  'emenu.font.en': { kind: 'font', label: '平板菜单 · 英文品牌字体', where: '现在不起作用：餐桌平板的英文统一用系统自带的字体，换了也不变' },
   'portal.banner': { kind: 'image', label: '门户页 · 顶部横幅', where: '登录后门户页欢迎语上方的一张横幅图（建议 2400 × 600）；没设时不显示' },
   'guide.screen.video': { kind: 'video', label: '门店大屏 · 待机视频', where: '对客导览大屏还没有楼层图时循环播放（静音）；没设时显示「对客导览」' },
   // 8.1.46 官网接素材库（docs/BOARDS.md 第 5 节）：全公司一份、只在总店换；官网经不要登录的 /api/public/website/… 取

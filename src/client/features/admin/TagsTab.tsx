@@ -728,7 +728,7 @@ function RulesCard({ rules, onSaved }: { rules: FrontdeskRules | undefined; onSa
               超时加收：每超 1 小时（元） <PendingBadge title="8.1.17 BW1：默认 0（不算价）；超过 12 小时以后不足 1 小时按 1 小时算，待确认" />
             </span>
           }
-          hint="在店超过 12 小时以后，客人卡上点「加收」时按超了几个小时（不足 1 小时按 1 小时）× 这个价先填好金额，照旧要人确认、照旧的权限与授权，不自动收钱；填 0 不算价（照旧手填）"
+          hint="现在不起作用：发卡台点「超时加收」时金额由员工自己填，不会按这个价先填好，也不自动收钱"
         >
           <MoneyInput value={hourly} onChange={(e) => setHourly(e.target.value)} aria-label="超时加收每小时" data-testid="rules-overtime-hourly" />
         </Field>

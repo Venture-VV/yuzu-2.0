@@ -186,7 +186,7 @@ function CourseForm({ data, onSaved }: { data: AcademyAdminCourse; onSaved: () =
               ))}
             </Select>
           </Field>
-          <Field label="属于哪个部门" hint="不选是全员通用">
+          <Field label="属于哪个部门" hint="选了部门，还要勾「只给本部门看」才只给那个部门；不勾的话全员都看得到">
             <Select value={f.departmentKey ?? ''} onChange={(e) => setF({ ...f, departmentKey: e.target.value || null, deptOnly: e.target.value ? f.deptOnly : false })}>
               <option value="">全员通用</option>
               {ORG_DEPARTMENTS.map((d) => (

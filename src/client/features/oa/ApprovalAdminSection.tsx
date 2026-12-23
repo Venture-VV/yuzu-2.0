@@ -34,7 +34,7 @@ import { LoadFailed } from '../../components/LoadFailed';
 import { Dialog } from '../../components/Overlay';
 import { useActiveSubTab } from '../../components/SubNav';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, Card, ConfirmCheck, Field, Input, Select, Skeleton } from '../../components/ui';
+import { Badge, Button, Card, ConfirmCheck, Field, Input, Notice, Select, Skeleton } from '../../components/ui';
 import { StaffPicker } from '../../components/StaffPicker';
 import { AdminPage } from '../admin/AdminShell';
 import { DesignerTab } from './ApprovalDesigner';
@@ -184,6 +184,7 @@ function TemplateDialog({ template, people, onClose }: { template: ApprovalTempl
       }
     >
       <div className="space-y-4">
+        {template?.code === 'expense' && !template.active && <Notice tone="info" title="这个模板现在不用：报销都在「业财法审批 → 报销」发起，这里改了不起作用" />}
         <Field label="说明">
           <Input value={description} maxLength={200} onChange={(e) => setDescription(e.target.value)} />
         </Field>

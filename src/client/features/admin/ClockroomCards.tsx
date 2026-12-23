@@ -570,7 +570,7 @@ export function CommissionCard() {
             />
           </Field>
         )}
-        <Field label="单独设置的项目" hint="同步前端技师两档等级（专业 / 资深），按每钟固定金额设置">
+        <Field label="单独设置的项目" hint={perMinute ? '按分钟时只对没归板块的项目有效；归了板块的按上面的板块单价算，这里设了不用' : '同步前端技师两档等级（专业 / 资深），按每钟固定金额设置'}>
           <div className="space-y-2">
             {items.length === 0 && <p className="text-[12.5px] text-ink-3">都按默认</p>}
             {items.map((it, i) => (
