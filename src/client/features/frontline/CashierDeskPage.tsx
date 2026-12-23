@@ -40,7 +40,8 @@ import { composing } from '../../lib/keymap';
 import { useBoard, useCheckout, useCheckoutPreview, useCheckouts, useRefreshFrontdesk, useServerNow, useTicketTypes, useVisit } from '../frontdesk/queries';
 import { useBusinessToday } from '../../lib/revenue';
 import { curLineOf, type LineOp } from './CashierLineOps';
-import { cashierDeskCommands, deskBlockOf, deskLeavePay, oneStepCheckouts, seedPreviewOf, useCashierDeskPayKeys, useCashierDeskScan, usePayDueGuard, useSeedPresets } from './cashierDeskActions';
+import { cashierDeskCommands, deskBlockOf, deskLeavePay, oneStepCheckouts, seedPreviewOf, useCashierDeskPayKeys, useCashierDeskScan } from './cashierDeskActions';
+import { usePayFollow } from './cashierDeskDue';
 import { CashierDeskBill } from './CashierDeskBill';
 import { CashierDeskCheckout, CashierDeskCommandBar } from './CashierDeskFooter';
 import { askTakesText, type DeskField } from './cashierDeskPayField';
@@ -308,7 +309,7 @@ export function CashierDeskPage() {
     ...(awayPlan ? awayPayRows(awayPlan) : leavePayRows(leavePlan)),
   });
   const kept = keptCents(heldStore, teamKey, paying, pay.rows);
-  const { activeReduce, activeWaive, waiveShown, perkCoupon, autoDiscount, activeCoupons, offsets, staged, dueShown } = useStagedDue({ p, due, teamKey, visitIds, countCard, perks, kept });
+  const { activeReduce, activeWaive, waiveShown, perkCoupon, autoDiscount, activeCoupons, offsets, staged, dueShown, dueWatched } = useStagedDue({ p, due, teamKey, visitIds, countCard, perks, kept });
   /** 押金比应收还多：多出来的结账时当面退给客人 */
   const depositSurplus = dueShown === null ? 0 : Math.max(0, depositOffset - dueShown);
 
@@ -750,25 +751,24 @@ export function CashierDeskPage() {
     setPayText('');
   };
   const seedP = leavePlan || awayPlan ? undefined : seedPreviewOf(preview, payIds);
-  useSeedPresets(paying, seedP, due, { reduce: activeReduce, waive: activeWaive, kept, perkCoupon, coupons: activeCoupons, autoDiscount, countCard }, pay, perks.checking);
-  const held = usePayHeld({ teamKey, paying, ready: !!(leavePlan || awayPlan) || (!!seedP && due !== null && !perks.checking), pay, toast, store: heldStore }); // 登记过的收款跟着这张单，排在自动带的几笔后面带回来
-  useSettleAuto(openReview, { autoSubmit, paying, remaining: pay.remaining, ready: ready && !op.busy }); // 这一笔收完正好收齐：先出结清汇总（CX41）
-  // 收款中应收变了：不再「收齐就结清」，已登记的几笔留着、展开给收银员核对（2026-12-04 收银需求 09，cashierDeskActions.ts）
-  const dueChange = usePayDueGuard({
-    paying,
-    due: payDue,
-    fetching: preview.isFetching,
-    hold: scanWaiting || op.busy,
-    rows: pay.rows.length,
-    toast,
+  const dueChange = usePayFollow({
+    ...keyArgs, // 自动带的几笔（抵扣、减免、团购券）；收款中账单在别处变了跟着换，应收变了写在结账区（cashierDeskDue.ts）
+    p: seedP,
+    due,
+    staged: { reduce: activeReduce, waive: activeWaive, kept, perkCoupon, coupons: activeCoupons, autoDiscount, countCard },
+    pay,
+    shown: awayPlan || leavePlan ? payDue : dueWatched === null ? null : dueWatched + stays.total,
+    fetching: preview.isFetching || stays.fetching,
+    hold: scanWaiting || op.busy || op.locked,
+    checking: perks.checking,
     stop: () => {
       autoSubmit.current = false;
       settle.close();
-      setPayStep(null);
-      setPayText('');
       setShowRows(true);
     },
   });
+  const held = usePayHeld({ teamKey, paying, ready: !!(leavePlan || awayPlan) || (!!seedP && due !== null && !perks.checking), pay, toast, store: heldStore }); // 登记过的收款跟着这张单，排在自动带的几笔后面带回来
+  useSettleAuto(openReview, { autoSubmit, paying, remaining: pay.remaining, ready: ready && !op.busy }); // 这一笔收完正好收齐：先出结清汇总（CX41）
   /** 放下这一组（这次不买单）：滴过的手牌、勾选、并单、减免、券都清掉，回到敲牌号开始（代付存在服务端，CX49，不清） */
   const dropGroup = () => {
     const codes = mates.map((m) => m.tagCode).join('、');

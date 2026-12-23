@@ -69,7 +69,7 @@ export function usePerks(o: { teamKey: string; visitIds: readonly number[]; p: C
     /** 扫的券码现在用不上（账单上写原因，旁边能撤销） */
     typedNote: typed && !check.isFetching ? (check.isError ? '没核对上，按「撤销」再扫一次' : !typedOpt ? '没找到这张券' : typedOpt.usable ? null : (typedOpt.reason ?? '不符合使用条件')) : null,
     typedCode: typed,
-    /** 扫的券码正在核对：先不开始带进收款（useSeedPresets 等它） */
+    /** 扫的券码正在核对：先不开始带进收款（usePayFollow 等它） */
     checking: !!typed && check.isFetching,
     /** 权益里扫的、敲的券码：核对一次（放进缓存，收款时用同一份） */
     checkCode: (code: string) => qc.fetchQuery({ queryKey: keyOf(code), queryFn: () => fetchCode(code) }),
@@ -110,7 +110,9 @@ export function useStagedDue(o: {
   const dueShown = due === null ? null : Math.max(0, due + staged.serviceFee - offsets - staged.roundOff);
   /** 账单、小票上写的整单免掉那一行（title 代替「整单减免」） */
   const waiveShown = activeWaive && waiveNow ? { amount: waiveNow.amount, reason: activeWaive.reason, title: '整单免掉' } : null;
-  return { activeReduce, activeWaive, waiveShown, perkCoupon, autoDiscount, activeCoupons, offsets, staged, dueShown };
+  /** 收款中盯着变没变的那个数（usePayFollow）：整单免掉的应收跟着亲手登记的几笔变，照没免的看 */
+  const dueWatched = activeWaive ? due : dueShown;
+  return { activeReduce, activeWaive, waiveShown, perkCoupon, autoDiscount, activeCoupons, offsets, staged, dueShown, dueWatched };
 }
 
 /**

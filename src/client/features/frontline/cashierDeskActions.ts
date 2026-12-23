@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
 import { DEFAULT_FRONTDESK_RULES, normalizeTagCode, tagBlockedText, uniqueTagMatch, ZONE_LABELS, type BillLine, type BoardTag, type VisitDetail } from '@shared/frontdesk';
 import { AUTH_CODE_PATTERN, type PayProvider, type PayTxView } from '@shared/integrations';
-import { CHECKOUT_METHOD_LABELS, ticketChangeNeedsGrant, ticketPriceText, type CheckoutDetail, type CheckoutMethod, type CheckoutPreview } from '@shared/checkout';
+import { CHECKOUT_METHOD_LABELS, ticketChangeNeedsGrant, ticketPriceText, type CheckoutDetail, type CheckoutPreview } from '@shared/checkout';
 import { AWAY_BATCH_MAX, awayUntilText } from '@shared/away-lock';
 import { splitDeduction } from '@shared/deduction';
 import {
@@ -59,7 +59,7 @@ import { askAwayPlan, awayMinutesLabel, awayPendingOf, awayTargetsOf, awayWallet
 import { useFrontlineAltKeys } from './frontlineAltKeys';
 import { pinInto } from './deskMember';
 import { attachedTxIdsOf, type PayRow, type usePayRows } from '../frontdesk/payments';
-import { seedPresetsFor, WAIVE_REASON_MAX } from './cashierDeskPay';
+import { WAIVE_REASON_MAX } from './cashierDeskPay';
 import { dueSplitText, reduceAuthLines, reduceLiveText, reducePreviewOf, type DueSplit } from './cashierDeskReduce';
 import { frontdeskPendingNow, type useFrontdeskOp } from '../frontdesk/pending';
 import { previewCovers, type useBoard, type useRefreshFrontdesk, type useTicketTypes } from '../frontdesk/queries';
@@ -1233,37 +1233,6 @@ export function useCashierDeskPayKeys({
   return { payHold };
 }
 
-/**
- * 2026-12-04 收银需求 09：收款中账单改了（赠送、恢复原价、退项、打折……应收变了），不再「收齐就结清」（原来还记着，改完把整笔收了、
- * 自动结了账）：停在收款里，已登记的几笔留着（扫码已经扣了的钱、收下的现金都在，Codex 审查：不能清掉重收），展开明细让收银员核对，
- * 多收的照找零 / 改金额，少的接着收。扫码那一笔还在等结果、正在提交的先不动
- */
-export function usePayDueGuard(o: { paying: boolean; due: number | null; fetching: boolean; hold: boolean; rows: number; toast: ReturnType<typeof useToast>; stop: () => void }) {
-  const dueAtPay = useRef<number | null>(null);
-  // 结账区常显「应收变了 ¥a → ¥b」（CX59 G2：原来只有一闪而过的提示）；退出收款就不写了
-  const [changed, setChanged] = useState<{ was: number; now: number } | null>(null);
-  useEffect(() => {
-    if (!o.paying) {
-      dueAtPay.current = null;
-      setChanged(null);
-      return;
-    }
-    if (o.due === null || o.fetching) return;
-    if (dueAtPay.current === null) {
-      dueAtPay.current = o.due;
-      return;
-    }
-    if (o.due === dueAtPay.current || o.hold) return;
-    const was = dueAtPay.current;
-    dueAtPay.current = null;
-    o.stop();
-    setChanged({ was, now: o.due });
-    o.toast({ tone: 'info', title: `应收变了：${formatYuan(was)} → ${formatYuan(o.due)}`, body: o.rows ? '已登记的几笔留着，核对一下再收：多了改金额，少了接着收' : '照新的应收收' });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [o.paying, o.due, o.fetching]);
-  return changed;
-}
-
 /** 打开着的手牌不能直接收款的原因（写清为什么、先去做什么）；能收为 null */
 export function checkoutBlock(o: {
   p: CheckoutPreview | undefined;
@@ -1308,29 +1277,6 @@ export function deskBlockOf(open: boolean, leave: TeamLeavePlan | 'loading' | nu
  */
 export function seedPreviewOf<T extends Pick<CheckoutPreview, 'visits'>>(q: { data?: T; isPlaceholderData: boolean }, payIds: readonly number[]): T | undefined {
   return q.data && !q.isPlaceholderData && previewCovers(q.data, payIds) ? q.data : undefined;
-}
-
-/** 收款开始时自动带上的几笔：整单减免（优惠 / 免单，要授权）、记下的团购券、预付的渠道订单、现金类押金抵扣（后两样和柚子结账弹窗里的做法一样）、自动抹零 */
-export function useSeedPresets(
-  paying: boolean,
-  p: Parameters<typeof seedPresetsFor>[0] | undefined,
-  due: number | null,
-  s: Parameters<typeof seedPresetsFor>[2],
-  pay: { rows: readonly unknown[]; addPreset: (method: CheckoutMethod, amount: number, patch: Partial<PayRow>) => void },
-  /** 权益里扫的券码还在核对（SY5）：等核对完再带，不然这一单收款里没有那张券 */
-  wait = false,
-) {
-  const seeded = useRef(false);
-  useEffect(() => {
-    if (!paying) {
-      seeded.current = false;
-      return;
-    }
-    if (seeded.current || !p || due === null || pay.rows.length > 0 || wait) return;
-    seeded.current = true;
-    for (const [method, amount, patch] of seedPresetsFor(p, due, s)) pay.addPreset(method, amount, patch);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paying, p, due, s.reduce, s.waive, s.coupons, s.perkCoupon, pay.rows.length, wait]);
 }
 
 /**

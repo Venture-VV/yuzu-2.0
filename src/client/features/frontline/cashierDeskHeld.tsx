@@ -8,7 +8,7 @@
  *   · 别的离开收款的路（补单、改勾选、加一张牌、换一张单）登记的也留着，跟着这一组；回到这一组按 F12 原样带回来；
  *   · 换了一组不带过去（按组记）；结清、收齐锁牌用掉以后就没有了。
  * 只留收银员这次亲手登记的钱（现金、港元、手工登记的微信 / 支付宝 / 银行卡、其他、会员储值、挂账）；押金抵扣、整单减免、
- * 团购券、券每次开始收款按此刻的账单重新带（useSeedPresets），不留旧的。扫码到账的本来就不能丢下这一单（deskLeavePay）。
+ * 团购券、券每次开始收款按此刻的账单重新带（usePayFollow），不留旧的。扫码到账的本来就不能丢下这一单（deskLeavePay）。
  * 只记在这一页的内存里：刷新页面、换电脑不带。
  */
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
@@ -60,7 +60,7 @@ export function keptCents(store: HeldStore, teamKey: string, paying: boolean, ro
 
 /**
  * 登记过的收款按组留着。ready：这次收款自动带的几笔（押金抵扣……）已经带上、或这次不带（团员结账、外出收预付），
- * 留着的排在它们后面加回来；调用要放在 useSeedPresets 后面（同一轮里它先加）。
+ * 留着的排在它们后面加回来；调用要放在 usePayFollow 后面（同一轮里它先加）。
  */
 export function usePayHeld(o: { teamKey: string; paying: boolean; ready: boolean; pay: Pick<ReturnType<typeof usePayRows>, 'addPreset'>; toast: Toast; store: HeldStore }) {
   const [drafts, setDrafts] = o.store;
