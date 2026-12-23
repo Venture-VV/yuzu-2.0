@@ -26,6 +26,33 @@ export function roomGone(r: Pick<ArrangeRow, 'join'>, room: Room | null): string
   return canHostByHand(room) ? null : `${roomName(room)} 现在不是空房了：换一间`;
 }
 
+/** 「换一个 / 接着做」的窗口：默认换；关掉也算换 */
+export function AskDialog(p: { open: boolean; title: string; swap: string; take: string; onSwap: () => void; onTake: () => void; testId: string; children: ReactNode }) {
+  return (
+    <Dialog
+      open={p.open}
+      onClose={p.onSwap}
+      title={p.title}
+      footer={
+        <>
+          <Button onClick={p.onTake} data-testid={`${p.testId}-take`}>
+            {p.take}
+          </Button>
+          <Button variant="primary" onClick={p.onSwap} data-testid={`${p.testId}-swap`}>
+            {p.swap}
+          </Button>
+        </>
+      }
+    >
+      {p.children && (
+        <p className="text-[14px]" data-testid={p.testId}>
+          {p.children}
+        </p>
+      )}
+    </Dialog>
+  );
+}
+
 export function useArrangeHolds(c: {
   rooms: readonly Room[];
   rows: readonly ArrangeRow[];
@@ -73,33 +100,20 @@ export function useArrangeHolds(c: {
     if (mine.length === 1) c.pick(mine[0]!.id);
   };
   const dialog = (
-    <Dialog
+    <AskDialog
       open={asking !== null}
-      onClose={swap}
       title={asking ? `${roomName(asking.room)} 别处先选了` : ''}
-      footer={
-        <>
-          <Button
-            onClick={() => {
-              if (asking) take(asking.room.key);
-              setAsking(null);
-            }}
-            data-testid="arrange-held-take"
-          >
-            我来接手
-          </Button>
-          <Button variant="primary" onClick={swap} data-testid="arrange-held-swap">
-            换一间
-          </Button>
-        </>
-      }
+      swap="换一间"
+      take="我来接手"
+      onSwap={swap}
+      onTake={() => {
+        if (asking) take(asking.room.key);
+        setAsking(null);
+      }}
+      testId="arrange-held"
     >
-      {asking && (
-        <p className="text-[14px]" data-testid="arrange-held">
-          {holdText(asking.by, serverNowMs())}。换一间最快；他走开了、或者跟他说好了，再接手。接手以后他那边马上收到提示，填好的客人、项目都留着。
-        </p>
-      )}
-    </Dialog>
+      {asking && `${holdText(asking.by, serverNowMs())}。换一间最快；他走开了、或者跟他说好了，再接手。接手以后他那边马上收到提示，填好的客人、项目都留着。`}
+    </AskDialog>
   );
   return { busy: (r) => by.has(r.key), texts: new Map([...by].map(([k, hs]) => [k, holdShort(hs)] as const)), dialog };
 }

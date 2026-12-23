@@ -557,6 +557,10 @@ test.describe('前端线 · 钟房（新版）· 8.3.23 照旧版补的', () => 
         await page.goto(`${NEW_URL}?booking=990777`);
         await expect(ask).toContainText('按预约派钟');
         await page.keyboard.press('Enter');
+        // 预约的这位还在钟上：先说前面还有几位，客人愿意等才派（防并发 BK26）
+        await expect(ask).toContainText('现在不空');
+        await expect(ask).toContainText('前面还有 1 位');
+        await ask.getByRole('button', { name: /客人愿意等/ }).click();
         await expect(page.getByTestId('clock-main')).toContainText('预约单不存在');
         expect((await getJson<ClockroomBoard>(page, '/api/clockroom')).sessions.filter((x) => x.technicianId === techId)).toHaveLength(1);
         await expect(page.locator('[role="dialog"]')).toHaveCount(0);

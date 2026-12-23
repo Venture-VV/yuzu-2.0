@@ -1,4 +1,4 @@
-// 先占住（防并发第三期 BK19，docs/PENDING_DECISIONS.md「防并发」）：谁先选中一间房、一张手牌，就先替谁占着。
+// 先占住（防并发第三期 BK19，docs/PENDING_DECISIONS.md「防并发」）：谁先选中一间房、一张手牌、一张桌、一位技师，就先替谁占着。
 //
 // 和正在操作标签（desk-presence.ts）同一个报到接口、同一套做法：只在进程里记，不进数据库、不加锁，重启就清空，45 秒没报到的不算。
 // 这里只决定「先告诉谁」，不拦任何提交：真正能不能开、能不能发，照旧由各个写接口锁住以后核对。
@@ -45,6 +45,7 @@ const said = (p: HoldPage, h: Held, keys: string[], me: PresenceWho): DeskHold =
   act: h.act,
   keys,
   party: h.party,
+  auto: h.auto,
   since: Math.min(...keys.map((k) => h.spots.get(k)!.since)),
 });
 

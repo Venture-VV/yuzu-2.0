@@ -47,6 +47,7 @@ import { DataTable, type DataColumn } from '../../components/DataTable';
 import { LoadFailed } from '../../components/LoadFailed';
 import { useToast } from '../../components/Toast';
 import { Kbd, Notice } from '../../components/ui';
+import { useTechHolds } from './techHolds';
 import { AskPanel, useAsk } from './deskKit';
 import { PendingPanel, useFrontdeskOp, useFrontdeskPending } from '../frontdesk/pending';
 import { ClockPendingTable, dispatchBooking, dispatchPending } from './ClockDeskPending';
@@ -286,6 +287,7 @@ export function ClockDeskPage() {
     kit,
     toast,
     op: pendOp,
+    holds,
     onDone: (x: Pick<PendingLine, 'tagCode' | 'itemName'>, t: BoardTechnician, how: CallType) => {
       void boardQ.refetch();
       if (carry) void qc.invalidateQueries({ queryKey: ['bookings'] });
@@ -319,6 +321,8 @@ export function ClockDeskPage() {
   };
   const fail = (title: string, e: unknown) => toast({ tone: 'error', title, body: errorMessage(e) });
   const no = (title: string, body?: string) => toast({ tone: 'info', title, body });
+  // 技师先占住（防并发 BK25）
+  const holds = useTechHolds({ kit, clock: board, no, bad: (title, body) => toast({ tone: 'error', title, body }), refetch: () => boardQ.refetch() });
   const roll = useRollDesk({
     open: tab === 'roll',
     text,
@@ -1048,6 +1052,7 @@ export function ClockDeskPage() {
                 onShowOff={setShowOff}
                 alert={boardAlert}
                 onAlert={setBoardAlert}
+                held={holds.text}
                 selId={sel?.id ?? null}
                 onPick={pickCard}
               />

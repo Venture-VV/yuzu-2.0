@@ -26,6 +26,7 @@ import {
 import { spaceLabel } from '@shared/spaces';
 import { useServerNow } from '../../lib/serverClock';
 import { cn, displayTimeZone, formatTime } from '../../lib/utils';
+import { HeldMark } from './deskHeld';
 import { clockText, servingLook } from './clockDeskModel';
 
 export type BoardAlert = 'short' | 'accept' | 'late' | 'white' | 'upcoming';
@@ -92,6 +93,7 @@ export function ClockDeskKanban({
   onShowOff,
   alert,
   onAlert,
+  held,
   selId,
   onPick,
 }: {
@@ -105,6 +107,8 @@ export function ClockDeskKanban({
   onShowOff: (v: boolean) => void;
   alert: BoardAlert | null;
   onAlert: (a: BoardAlert | null) => void;
+  /** 别处正在安排的技师（防并发 BK25） */
+  held: (techId: number) => string | undefined;
   selId: number | null;
   onPick: (t: BoardTechnician) => void;
 }) {
@@ -216,6 +220,7 @@ export function ClockDeskKanban({
                     board={board}
                     now={now}
                     facts={f}
+                    held={held(t.id)}
                     picked={t.id === selId}
                     onPick={onPick}
                     kindTab={kindTab}
@@ -237,6 +242,7 @@ function TechCard({
   board,
   now,
   facts,
+  held,
   picked,
   onPick,
   kindTab,
@@ -247,6 +253,7 @@ function TechCard({
   board: ClockroomBoard;
   now: number;
   facts: ReturnType<typeof boardFacts>;
+  held: string | undefined;
   picked: boolean;
   onPick: (t: BoardTechnician) => void;
   kindTab: string | null;
@@ -346,6 +353,7 @@ function TechCard({
         {short && lane === 'wait' && f === 'idle' && <span className="rounded bg-pine-tint px-1 font-semibold text-pine">可派</span>}
         {offSoon && <span className="rounded bg-paper-3 px-1 font-semibold text-ink-2">{offSoon}</span>}
       </span>
+      <HeldMark text={held} testId={`board-held-${t.id}`} />
       <span className={cn('mt-1 truncate text-[12.5px]', statusTone)} data-testid={`board-status-${t.id}`}>
         {status}
       </span>

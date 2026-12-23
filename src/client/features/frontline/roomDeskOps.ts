@@ -40,6 +40,7 @@ import { roomUrl, type useRoomAction } from './roomQueries';
 import type { useAsk } from './deskKit';
 import { stateTargets } from './roomDeskMerge';
 import type { RoomHolds } from './roomDeskHolds';
+import type { TechPick } from './techHolds';
 import { moveTo } from './roomDeskMoveTo';
 import { bookingClash, capacityText, fitsParty, leftMinutes, occupancyText } from './roomDeskCrm';
 import {
@@ -193,17 +194,13 @@ export function useRoomOps(c: RoomOpsCtx) {
     const found = byKey ? byKey.items : all.filter((i) => matchesQuery(normalizeQuery(v), [i.name, i.catalogCode ?? '']));
     return findItemForAsk({ all, title, v, room, notId, allowUnsupported: opts?.allowUnsupported, askFor: kit.askFor, no, byKey, found, itemDurationText, formatYuan, notFitText });
   };
+  /** 技师先占住（防并发 BK25） */
+  const tech = c.holds.tech;
   /**
    * 选技师（换技师、加项目）：第一项轮钟（轮到谁），下面列能派的。选了排第一以外的，问是客人点名（点钟）还是轮钟改派（写原因），照柚子。
    * 返回 null 是不做了
    */
-  const askTech = async (
-    title: string,
-    item: ServiceItem,
-    dualTier: PriceTier | null,
-    exclude: number | null,
-    allowBusy: boolean,
-  ): Promise<{ tech: BoardTechnician; call: CallType; skipReason?: string } | null> => {
+  const askTech = async (title: string, item: ServiceItem, dualTier: PriceTier | null, exclude: number | null, allowBusy: boolean): Promise<TechPick | null> => {
     const queue = rotationQueue(c.techs, item, rules, dualTier).filter((t) => t.id !== exclude);
     const list = c.techs.filter((t) => dispatchable(t) && t.id !== exclude && canDo(item, rules, dualTier)(t)).sort(byTechNo);
     const v = await kit.askFor({
@@ -213,7 +210,7 @@ export function useRoomOps(c: RoomOpsCtx) {
         { label: '轮钟', sub: queue[0] ? `轮到 ${techLabel(queue[0])}` : '现在没有空闲、会做的', value: 'rotation' },
         ...list.slice(0, 8).map((t) => ({
           label: techLabel(t),
-          sub: t.busy ? (t.busy.status === 'serving' ? '在钟上' : '派了还没到房') : t.state === 'rest' ? '暂离' : '空闲',
+          sub: tech.text(t.id) ?? (t.busy ? (t.busy.status === 'serving' ? '在钟上' : '派了还没到房') : t.state === 'rest' ? '暂离' : '空闲'),
           value: String(t.id),
         })),
       ],
@@ -241,6 +238,7 @@ export function useRoomOps(c: RoomOpsCtx) {
       no(`${t.techNo} 号现在不空（${t.busy.status === 'serving' ? '在钟上' : '派了还没到房'}）`, '换个空闲的，或等一会');
       return null;
     }
+    if (t.busy && !(await tech.waitOk(t))) return askTech(title, item, dualTier, exclude, allowBusy);
     if (/^[#＃jJ]/.test(v) || !queue[0] || queue[0].id === t.id || t.busy) return { tech: t, call: queue[0]?.id === t.id && !/^[#＃jJ]/.test(v) ? 'rotation' : 'designated' };
     const how = await kit.askFor({
       title: `${techLabel(t)} · 算点钟还是轮钟`,
@@ -255,6 +253,13 @@ export function useRoomOps(c: RoomOpsCtx) {
     const reason = await kit.askFor({ title: `轮钟改派 · ${techLabel(t)}`, prompt: `为什么不派 ${techLabel(queue[0])}？至少 2 个字`, placeholder: '改派原因' });
     if (reason === null || (skipNeedsReason && !reasonOk(reason))) return null;
     return { tech: t, call: 'rotation', skipReason: reason.trim() || undefined };
+  };
+  /** 选好技师、替自己占着再做；别处点名在排他、选了「换一位」的回到选技师 */
+  const withTech = async (ask: () => Promise<TechPick | null>, fn: (pick: TechPick) => Promise<unknown>) => {
+    for (;;) {
+      const pick = await ask();
+      if (!pick || (await tech.run(pick, () => fn(pick))) !== 'swap') return;
+    }
   };
   const itemOf = (id: number) => c.itemsFor(null).find((i) => i.id === id) ?? null;
   const revokeLeft = (r: Room) => {
@@ -358,28 +363,31 @@ export function useRoomOps(c: RoomOpsCtx) {
     const it = itemOf(pend.itemId);
     if (!it) return no(`「${pend.itemName}」在价目表里找不到了`, '项目在后台停用了，排不了技师：退房（F6）或撤房（cf）以后换个项目重新登记');
     const dualTier = isDual(it) ? (pend.tier ?? 'professional') : null;
-    const pick = await askTech(`排技师 · 手牌 ${g.tagCode} · ${pend.itemName}`, it, dualTier, null, true);
-    if (!pick) return;
-    const p = priceFor(it, pick.tech, rules, pend.tier);
-    if (p.unit === null) return no('这个项目没有这一档价格', '换一位别的等级的技师，或请后台在价目表里补上这一档的价格');
-    const total = p.unit * pend.quantity;
-    const done = await c.bill.submit((key) => ({
-      url: roomUrl(r.spaceId!, 'assign'),
-      body: { clientKey: key, registrationId: g.registrationId, technicianId: pick.tech.id, callType: pick.call, skipReason: pick.skipReason, tier: p.sendTier, expectedTotal: total },
-      tagCodes: [g.tagCode],
-      summary: `补排技师 ${roomName(r)}：${it.name}（${techLabel(pick.tech)} · ${CALL_TYPE_LABELS[pick.call]}）`,
-      amount: total,
-      visitIds: [g.visitId],
-    }));
-    if (!done) return;
-    c.refresh(done === true ? null : done);
-    c.refetchClock();
-    say(
-      `已排技师：${techLabel(pick.tech)}请到 ${roomName(r)}`,
-      `手牌 ${g.tagCode} · ${it.name} · ${CALL_TYPE_LABELS[pick.call]} · ${formatYuan(total)} 挂到手牌；${
-        pick.tech.busy ? `${pick.tech.techNo} 号在钟上，下钟以后接着做` : c.board?.tagCheck ? '技师到房核对手牌后开始计时' : '已经开始计时（店里没开到房核对）'
-      }`,
-      r.key,
+    await withTech(
+      () => askTech(`排技师 · 手牌 ${g.tagCode} · ${pend.itemName}`, it, dualTier, null, true),
+      async (pick) => {
+        const p = priceFor(it, pick.tech, rules, pend.tier);
+        if (p.unit === null) return no('这个项目没有这一档价格', '换一位别的等级的技师，或请后台在价目表里补上这一档的价格');
+        const total = p.unit * pend.quantity;
+        const done = await c.bill.submit((key) => ({
+          url: roomUrl(r.spaceId!, 'assign'),
+          body: { clientKey: key, registrationId: g.registrationId, technicianId: pick.tech.id, callType: pick.call, skipReason: pick.skipReason, tier: p.sendTier, expectedTotal: total },
+          tagCodes: [g.tagCode],
+          summary: `补排技师 ${roomName(r)}：${it.name}（${techLabel(pick.tech)} · ${CALL_TYPE_LABELS[pick.call]}）`,
+          amount: total,
+          visitIds: [g.visitId],
+        }));
+        if (!done) return;
+        c.refresh(done === true ? null : done);
+        c.refetchClock();
+        say(
+          `已排技师：${techLabel(pick.tech)}请到 ${roomName(r)}`,
+          `手牌 ${g.tagCode} · ${it.name} · ${CALL_TYPE_LABELS[pick.call]} · ${formatYuan(total)} 挂到手牌；${
+            pick.tech.busy ? `${pick.tech.techNo} 号在钟上，下钟以后接着做` : c.board?.tagCheck ? '技师到房核对手牌后开始计时' : '已经开始计时（店里没开到房核对）'
+          }`,
+          r.key,
+        );
+      },
     );
   };
   /** F9：按《康美养生 VIP 优先服务方案 V1.0》（2:1 实际插队 + 20 分钟手动优先保护）给排最前且有空闲技师的候排补排 */
@@ -465,38 +473,41 @@ export function useRoomOps(c: RoomOpsCtx) {
     if (tierAsked(it, rules) && !picked) return;
     const dualTier = dualTierOf(it, picked);
     const busyIds = new Set(running.map((x) => x.s.technicianId));
-    const pick = await askTech(`${label} · ${it.name} · 选技师`, it, dualTier, null, false);
-    if (!pick) return;
-    if (busyIds.has(pick.tech.id)) return no(`${pick.tech.techNo} 号正在给这位客人做，马上做要换一位技师`);
-    const p = priceFor(it, pick.tech, rules, picked);
-    if (p.unit === null) return no(`${it.name}没有${tierLabel(it, p.tier)}这一档价格`);
-    const done = await c.bill.submit((key) => ({
-      url: `/api/room-center/rooms/${r.spaceId}/add-item`,
-      body: {
-        clientKey: key,
-        visitId: g.visitId,
-        itemId: it.id,
-        tier: p.sendTier,
-        quantity: 1,
-        technicianId: pick.tech.id,
-        callType: pick.call,
-        skipReason: pick.skipReason,
-        start: 'later',
-        expectedTotal: p.unit,
-        mode,
+    await withTech(
+      () => askTech(`${label} · ${it.name} · 选技师`, it, dualTier, null, false),
+      async (pick) => {
+        if (busyIds.has(pick.tech.id)) return no(`${pick.tech.techNo} 号正在给这位客人做，马上做要换一位技师`);
+        const p = priceFor(it, pick.tech, rules, picked);
+        if (p.unit === null) return no(`${it.name}没有${tierLabel(it, p.tier)}这一档价格`);
+        const done = await c.bill.submit((key) => ({
+          url: `/api/room-center/rooms/${r.spaceId}/add-item`,
+          body: {
+            clientKey: key,
+            visitId: g.visitId,
+            itemId: it.id,
+            tier: p.sendTier,
+            quantity: 1,
+            technicianId: pick.tech.id,
+            callType: pick.call,
+            skipReason: pick.skipReason,
+            start: 'later',
+            expectedTotal: p.unit,
+            mode,
+          },
+          tagCodes: [g.tagCode],
+          summary: `${label} ${roomName(r)}：${it.name}（${techLabel(pick.tech)} · ${CALL_TYPE_LABELS[pick.call]}）`,
+          amount: p.unit,
+          visitIds: [g.visitId],
+        }));
+        if (!done) return;
+        c.refresh(done === true ? null : done);
+        c.refetchClock();
+        say(
+          mode === 'arrange' ? `给手牌 ${g.tagCode} 安排了${it.name}` : `给手牌 ${g.tagCode} 加了${it.name}`,
+          `${formatYuan(p.unit)} 挂到手牌；已通知 ${techLabel(pick.tech)} 到房，${c.board?.tagCheck ? '到房核对手牌后开始计时' : '到房后上钟'}`,
+          r.key,
+        );
       },
-      tagCodes: [g.tagCode],
-      summary: `${label} ${roomName(r)}：${it.name}（${techLabel(pick.tech)} · ${CALL_TYPE_LABELS[pick.call]}）`,
-      amount: p.unit,
-      visitIds: [g.visitId],
-    }));
-    if (!done) return;
-    c.refresh(done === true ? null : done);
-    c.refetchClock();
-    say(
-      mode === 'arrange' ? `给手牌 ${g.tagCode} 安排了${it.name}` : `给手牌 ${g.tagCode} 加了${it.name}`,
-      `${formatYuan(p.unit)} 挂到手牌；已通知 ${techLabel(pick.tech)} 到房，${c.board?.tagCheck ? '到房核对手牌后开始计时' : '到房后上钟'}`,
-      r.key,
     );
   };
   const addItem = (r: Room, guest?: RoomGuestView) => postRoomItem(r, 'add', guest);
@@ -709,25 +720,28 @@ export function useRoomOps(c: RoomOpsCtx) {
     }
     const it = itemOf(x.s.itemId);
     if (!it) return no(`「${x.s.itemName}」不能在房态换技师（项目停用了、不在房态的项目里或不用技师）`, '新版不做这种换技师：客人要换就先退这个项目，再重新安排');
-    const pick = await askTech(`换技师 · 手牌 ${x.g.tagCode} · ${x.s.itemName}（现在是 ${x.s.techNo} 号 ${x.s.techName}）`, it, null, x.s.technicianId, true);
-    if (!pick) return;
-    const reason = await kit.askFor({ title: `换技师 · ${x.s.techNo} 号 → ${pick.tech.techNo} 号`, prompt: '原因（时限内可以不写，直接回车）', placeholder: '原因（选填）', fallback: '' });
-    if (!optReasonOk(reason)) return;
-    const done = await c.bill.submit((key) => ({
-      url: `/api/room-center/rooms/${r.spaceId}/swap-tech`,
-      body: { clientKey: key, sessionId: x.s.id, technicianId: pick.tech.id, callType: pick.call, reason: reason.trim(), skipReason: pick.skipReason },
-      tagCodes: [x.g.tagCode],
-      summary: `换技师（${r.code}）${x.s.itemName}：${x.s.techNo} 号 ${x.s.techName} → ${techLabel(pick.tech)}（${CALL_TYPE_LABELS[pick.call]}）`,
-      amount: x.s.amount,
-      visitIds: [x.g.visitId],
-    }));
-    if (!done) return;
-    c.refresh(done === true ? null : done);
-    c.refetchClock();
-    say(
-      `手牌 ${x.g.tagCode} 的${x.s.itemName}换成 ${techLabel(pick.tech)}`,
-      `金额不变；回到「已派」，已通知到房，${c.board?.tagCheck ? '新技师到房核对手牌后重新计时' : '新技师到房上钟后重新计时'}`,
-      r.key,
+    await withTech(
+      () => askTech(`换技师 · 手牌 ${x.g.tagCode} · ${x.s.itemName}（现在是 ${x.s.techNo} 号 ${x.s.techName}）`, it, null, x.s.technicianId, true),
+      async (pick) => {
+        const reason = await kit.askFor({ title: `换技师 · ${x.s.techNo} 号 → ${pick.tech.techNo} 号`, prompt: '原因（时限内可以不写，直接回车）', placeholder: '原因（选填）', fallback: '' });
+        if (!optReasonOk(reason)) return;
+        const done = await c.bill.submit((key) => ({
+          url: `/api/room-center/rooms/${r.spaceId}/swap-tech`,
+          body: { clientKey: key, sessionId: x.s.id, technicianId: pick.tech.id, callType: pick.call, reason: reason.trim(), skipReason: pick.skipReason },
+          tagCodes: [x.g.tagCode],
+          summary: `换技师（${r.code}）${x.s.itemName}：${x.s.techNo} 号 ${x.s.techName} → ${techLabel(pick.tech)}（${CALL_TYPE_LABELS[pick.call]}）`,
+          amount: x.s.amount,
+          visitIds: [x.g.visitId],
+        }));
+        if (!done) return;
+        c.refresh(done === true ? null : done);
+        c.refetchClock();
+        say(
+          `手牌 ${x.g.tagCode} 的${x.s.itemName}换成 ${techLabel(pick.tech)}`,
+          `金额不变；回到「已派」，已通知到房，${c.board?.tagCheck ? '新技师到房核对手牌后重新计时' : '新技师到房上钟后重新计时'}`,
+          r.key,
+        );
+      },
     );
   };
 

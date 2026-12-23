@@ -33,6 +33,7 @@ import { useToast } from '../../components/Toast';
 import { Kbd, Notice, Skeleton } from '../../components/ui';
 import { PendingPanel, useFrontdeskOp, useFrontdeskPending } from '../frontdesk/pending';
 import { lookupCard, ReaderStatusLine } from '../frontdesk/TagCardInput';
+import { SPOT_WORDS, useHeldSpots } from './deskHeld';
 import { roomCenterKey, useRoomAction, useRoomCenter } from './roomQueries';
 import { roomsKey } from '../../lib/rooms';
 import { useDeskCardSwipe, type CardMessage, type DeskCardSwipe } from './deskCard';
@@ -276,6 +277,9 @@ export function LeisureDeskPage() {
     toast({ tone: tone === 'ok' ? 'success' : tone === 'warn' ? 'info' : 'error', title, body });
   };
   const no = (title: string, body?: string) => toast({ tone: 'info', title, body });
+  // 先占住（防并发 BK24）：选好的这一台先替自己占着，别处点到当场问；和房态同一间房同一个编号
+  const held = useHeldSpots({ kind: 'room', words: SPOT_WORDS, kit, bad: (title, body) => toast({ tone: 'error', title, body }), refetch: () => boardQ.refetch() });
+  const spotKey = (s: Space) => `s${s.id}`;
   /** 选中一台（在别的类别里就换过去） */
   const locate = (s: Space) => {
     setType(s.businessType);
@@ -367,14 +371,16 @@ export function LeisureDeskPage() {
     let useReserved = false;
     for (;;) {
       if (!target) {
-        const free = freeIn(spaces);
+        // 别处正在开的排在后面，写着是谁
+        const spare = freeIn(spaces);
+        const free = [...spare.filter((x) => !held.texts.has(spotKey(x))), ...spare.filter((x) => held.texts.has(spotKey(x)))];
         if (!free.length) return no(`${current}都在用，换一类或等人结束`, types.length > 1 ? keyed('按 Tab 换一类', '点上面的分类换一类') : undefined);
         const v = await kit.askFor({
           title: `开台 · 手牌 ${tag}`,
           prompt: `开哪一台？回车开第一台（最近的空台）${free.length > 9 ? '；后面的敲台号' : ''}`,
           options: free.slice(0, 9).map((s, i) => ({
             label: s.code,
-            sub: i === 0 ? '最近的空台（推荐）' : roomOf.get(s.id)?.booking ? `${formatTime(roomOf.get(s.id)!.booking!.startsAt)} 有预订` : '空闲',
+            sub: held.texts.get(spotKey(s)) ?? (i === 0 ? '最近的空台（推荐）' : roomOf.get(s.id)?.booking ? `${formatTime(roomOf.get(s.id)!.booking!.startsAt)} 有预订` : '空闲'),
             value: `#${s.id}`,
           })),
           placeholder: '回车开第一台，或敲台号',
@@ -407,6 +413,11 @@ export function LeisureDeskPage() {
       break;
     }
     const t: Space = target;
+    // 先选好台的（openSelected）已经替自己占着了
+    if (preset) return openWith(tag, t, useReserved);
+    if ((await held.run(spotKey(t), t.code, 'seat', () => openWith(tag, t, useReserved))) === 'swap') return openTable(tag, null);
+  };
+  const openWith = async (tag: string, t: Space, useReserved: boolean) => {
     // 备注（选填，照旧版开单框）：问完再挂操作编号，Esc 不开；太长、像刷到的卡号的重新问
     let note = '';
     for (;;) {
@@ -450,6 +461,9 @@ export function LeisureDeskPage() {
   const openSelected = async (s: Space) => {
     if (blocked() || !guardOp()) return;
     if (maintOf(s)) return no(`${s.code} 维修中（${roomOf.get(s.id)?.maintenance?.reason ?? '没写原因'}），不能开台，换一台`);
+    await held.run(spotKey(s), s.code, 'seat', () => openSpot(s));
+  };
+  const openSpot = async (s: Space) => {
     askingTag.current = true;
     const v = await kit.askFor({ title: `开台 · ${s.code}`, prompt: '刷客人的手牌（或输牌号），回车就开', placeholder: '手牌号' }).finally(() => {
       askingTag.current = false;
@@ -942,6 +956,7 @@ export function LeisureDeskPage() {
                     key={s.id}
                     space={s}
                     room={roomOf.get(s.id)}
+                    busy={held.texts.get(spotKey(s))}
                     now={now}
                     selected={s.id === sel?.id}
                     just={!!fresh && fresh.spaceId === s.id}

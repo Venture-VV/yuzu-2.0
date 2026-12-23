@@ -240,7 +240,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   /** 同房加人：按了 F8、还没刷第 2 位客人的手牌时记着是哪一间 */
   const [joinRoom, setJoinRoom] = useState<string | null>(null);
   // 先占住（防并发 BK19，roomDeskHolds.tsx）：别处正在用的房间写谁在用，自己选中的替自己占着
-  const holds = useRoomHolds({ kit, rooms, no, bad, refetch: () => boardQ.refetch(), join: { key: joinRoom, clear: () => setJoinRoom(null) } });
+  const holds = useRoomHolds({ kit, rooms, clock: clock.data, no, bad, refetch: () => boardQ.refetch(), refetchClock: () => clock.refetch(), join: { key: joinRoom, clear: () => setJoinRoom(null) } });
   const say = (title: string, body: string | undefined, roomKey: string | null) => {
     setRecent({ text: body ? `${title}。${body}` : title, roomKey, at: Date.now() });
     toast({ tone: 'success', title, body });

@@ -3,9 +3,11 @@ import { ArrowLeft, HandHeart, Minus, Plus, Trash2 } from 'lucide-react';
 import { categoryHotkeyMap, itemCategoryKey, itemCategoryTabs, matchesItemSearch, type PriceTier } from '@shared/catalog';
 import { ZONE_LABELS, type VisitDetail } from '@shared/frontdesk';
 import { parseYuan } from '@shared/money';
+import { holdShort } from '@shared/desk-hold';
 import { technicianText, type CallType } from '@shared/technicians';
 import type { ServiceItem } from '@shared/types';
 import { api } from '../../lib/api';
+import { useDeskHolds, useHoldsByKey } from '../../lib/deskHold';
 import { useDeskAction } from '../../lib/deskPresence';
 import { useCatalog } from '../../lib/queries';
 import { useCan, useSession } from '../../lib/session';
@@ -174,6 +176,14 @@ export function AddItemsDialog({
       techLabel: tech ? (t ? technicianText({ ...t, callType: tech.callType }) : '这位技师已不能选，请移除后重选') : null,
     };
   });
+  // 技师先占住（防并发 BK25）：点名选进单里的替自己占着；别处也在安排他的写在名字下面，不拦
+  const techBy = useHoldsByKey('tech', () => techs.refetch(), order && open);
+  const techHeld = useMemo(() => new Map(order ? [...techBy].map(([k, hs]) => [k, holdShort(hs)] as const) : []), [techBy, order]);
+  const namedTechs = order && open ? [...new Set(lines.flatMap((l) => (l.technicianId && l.callType !== 'rotation' ? [String(l.technicianId)] : [])))].sort() : [];
+  useDeskHolds(
+    namedTechs.map((k) => ({ kind: 'tech' as const, act: 'assign' as const, keys: [k], party: null, seats: null })),
+    () => undefined,
+  );
   /** 项目卡片上的数量：同一项目同一档不分技师合计 */
   const cardCart = useMemo(() => {
     const m = new Map<string, number>();
@@ -276,6 +286,7 @@ export function AddItemsDialog({
           {picking ? (
             <TechnicianPicker
               mode={mode}
+              held={techHeld}
               item={picking.item}
               tier={picking.tier}
               data={techs.data}
@@ -416,6 +427,11 @@ export function AddItemsDialog({
                       <span className={cn('flex items-center gap-1 text-[12px] font-semibold', l.technicianId && techById.has(l.technicianId) ? 'text-pine' : 'text-clay')}>
                         <HandHeart className="size-3" />
                         {l.techLabel}
+                      </span>
+                    )}
+                    {l.technicianId && techHeld.has(String(l.technicianId)) && (
+                      <span className="block text-[12px] font-semibold text-yuzu-deep" data-testid={`add-items-held-${l.item.id}`}>
+                        {techHeld.get(String(l.technicianId))}：下单前先跟他对一下
                       </span>
                     )}
                     {lineDestination(l) && (
