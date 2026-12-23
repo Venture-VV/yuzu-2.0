@@ -59,6 +59,9 @@ const REF_OBJECT: Partial<Record<ErpOpType, string>> = {
   // 回款登记（8.0.7）：返回那笔回款；资产建卡：返回建的第一张卡
   ar_collection: 'collection',
   asset_card: 'card',
+  // 部门自己的东西（迁移 1083）：返回那条虚拟资产、那张退库申请
+  virtual_asset: 'asset',
+  dept_return: 'deptReturn',
   // 新建巡场场所（8.0.9）：返回那个场所
   patrol_point: 'point',
   // 布草单据（8.0.20）：返回那张单

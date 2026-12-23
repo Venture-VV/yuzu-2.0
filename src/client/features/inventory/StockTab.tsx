@@ -131,6 +131,7 @@ export function StockTab() {
   const todo = overview.data
     ? [
         { n: reissues.data?.lines.length ?? 0, label: '笔到货待补发', to: '/inventory/dispatch?view=reissue', testId: 'todo-reissue', countFirst: true },
+        { n: overview.data.deptReturnsWaiting, label: '张部门退库等收货', to: '/inventory/returns', testId: 'todo-dept-returns', countFirst: true },
         { n: overview.data.urgentToVerify, label: '急采待仓库验收', to: '/purchasing/urgent?view=verifying' },
         { n: overview.data.unsignedIssues, label: `领料超过 ${ISSUE_SIGN_DUE_DAYS} 天部门没签收`, to: '/inventory/docs?type=issue&unsigned=1' },
         { n: overview.data.urgentToBackfill, label: '急采待补采购单', to: '/purchasing/urgent?view=backfill' },

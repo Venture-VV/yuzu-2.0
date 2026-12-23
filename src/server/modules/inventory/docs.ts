@@ -374,6 +374,8 @@ interface DocRow {
   submittedBy: number | null;
   /** 退供应商：供应商同意的日期（生效日期，v0.7.12） */
   supplierAnswerDate?: string | null;
+  /** 由哪张部门退库申请开出的领料退回单（迁移 1083）：没有原领料单，数量按库管实收 */
+  deptReturnId?: number | null;
 }
 
 /** 仓的显示名（总仓用「库存范围名称」） */
@@ -1615,7 +1617,8 @@ async function confirmDoc(tx: Tx, doc: DocRow & { docNo: string; amountCents: nu
         WHERE d.source_doc_id = ${doc.sourceDocId} AND d.status = 'confirmed' AND d.id <> ${doc.id}
         GROUP BY l.source_line_id`;
       const doneMap = new Map(done.map((r) => [r.sourceLineId, r.qty]));
-      for (const l of lines) {
+      // 部门退库开出的没有原领料单（东西可能是初始库存、急采、自购来的）：只核对部门小仓够不够
+      for (const l of doc.deptReturnId ? [] : lines) {
         const remaining = (srcLines.get(l.sourceLineId!) ?? 0) - (doneMap.get(l.sourceLineId!) ?? 0);
         if (l.qtyMilli > remaining) {
           const m = mats.get(l.materialId)!;
@@ -1696,7 +1699,7 @@ async function confirmDoc(tx: Tx, doc: DocRow & { docNo: string; amountCents: nu
 async function lockDoc(tx: Tx, docId: number) {
   const [doc] = await tx<(DocRow & { docNo: string; amountCents: number })[]>`
     SELECT id, doc_no, doc_type, status, doc_date, supplier_id, purchase_order_id, department_id, source_doc_id,
-           warehouse_id, urgent, urgent_approved_at, amount_cents, created_by, submitted_by, supplier_answer_date
+           warehouse_id, urgent, urgent_approved_at, amount_cents, created_by, submitted_by, supplier_answer_date, dept_return_id
     FROM inv_docs WHERE id = ${docId} FOR UPDATE`;
   if (!doc) throw notFound('单据不存在');
   return doc;
@@ -1866,6 +1869,42 @@ export async function createRequestIssue(
   await submitLocked(tx, await lockDoc(tx, newId), staff, false, deps.config.timezone);
   const [d] = await tx<{ status: string }[]>`SELECT status FROM inv_docs WHERE id = ${newId}`;
   if (d?.status !== 'confirmed') throw conflict('ISSUE_NOT_CONFIRMED', `${docNo} 没能直接生效，核库没有记下，请刷新后重试`);
+  return { id: newId, docNo };
+}
+
+/**
+ * 部门退库（迁移 1083，docs/DEPT_ITEMS.md 第 3 节）：在调用方的事务里开一张领料退回单并马上生效（部门小仓出、总仓进）。
+ * 没有原领料单，数量是库管实收的。调用方已经取了操作编号的咨询锁、锁住退库申请一行、核对过库管权限；
+ * 这里照库存单据原来的锁（单号 → 物料按 id 升序 → 部门小仓）。以后要改走单据冲销，与平时的领料退回一样。
+ */
+export async function createDeptReturnDoc(
+  tx: Tx,
+  deps: Deps,
+  o: { returnId: number; departmentId: number; warehouseId: number; handler: string; note: string; lines: { materialId: number; qtyMilli: number; note: string }[] },
+  staff: Actor,
+): Promise<{ id: number; docNo: string }> {
+  const docDate = todayIn(deps.config.timezone);
+  const mats = await loadMaterials(
+    tx,
+    o.lines.map((l) => l.materialId),
+  );
+  assertUniqueMaterials(o.lines, '退库申请');
+  const docNo = await nextDocNo(tx, 'inv_issue_return', INV_DOC_META.issue_return.prefix, docDate);
+  const [row] = await tx<{ id: number }[]>`
+    INSERT INTO inv_docs (doc_no, doc_type, status, doc_date, department_id, handler, note, amount_cents, no_po, price_basis, warehouse_id, client_key, created_by, dept_return_id)
+    VALUES (${docNo}, 'issue_return', 'draft', ${docDate}, ${o.departmentId}, ${o.handler.slice(0, 32)}, ${o.note.slice(0, 200)}, 0, false, '', ${o.warehouseId},
+            ${randomUUID()}, ${staff.id}, ${o.returnId})
+    RETURNING id`;
+  const newId = Number(row!.id);
+  await insertLines(
+    tx,
+    newId,
+    o.lines.map((l) => ({ ...baseLine(mats.get(l.materialId)!), qtyMilli: l.qtyMilli, note: l.note })),
+  );
+  await logApproval(tx, 'inv_doc', newId, 'create', staff.id, o.note);
+  await submitLocked(tx, await lockDoc(tx, newId), staff, false, deps.config.timezone);
+  const [d] = await tx<{ status: string }[]>`SELECT status FROM inv_docs WHERE id = ${newId}`;
+  if (d?.status !== 'confirmed') throw conflict('RETURN_NOT_CONFIRMED', `${docNo} 没能直接生效，退库没有记下，请刷新后重试`);
   return { id: newId, docNo };
 }
 

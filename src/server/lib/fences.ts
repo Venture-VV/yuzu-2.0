@@ -293,6 +293,9 @@ export const FENCED_OPS = [
   // 8.3.64 新建审批模板、员工信息导入覆盖（迁移 836，Codex 安全审查 713ae22）：编号记在 oa_approval_templates.client_key、oa_staff_overwrites.client_key
   'oa_template_create',
   'oa_staff_overwrite',
+  // 部门自己的东西（迁移 1083，docs/DEPT_ITEMS.md）：虚拟资产的登记与改动（ref_id 是那条资产）、部门退库的提交与处理（ref_id 是那张申请）
+  'virtual_asset',
+  'dept_return',
 ] as const;
 export type FencedOp = (typeof FENCED_OPS)[number];
 

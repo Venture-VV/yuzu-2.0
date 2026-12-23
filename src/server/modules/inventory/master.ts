@@ -12,6 +12,7 @@ import type { Actor, Deps } from '../../lib/context';
 import { conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
 import { idParam, parse } from '../../lib/validate';
 import { CENTRAL_WAREHOUSE_ID, type CoAcceptor } from '@shared/inventory';
+import type { DepartmentMembers } from '@shared/dept-items';
 import { ROLE_LABELS } from '@shared/labels';
 import type { Duty, Role } from '@shared/permissions';
 import { isPositionKey, positionLabel } from '@shared/positions';
@@ -110,6 +111,32 @@ export const listDepartments = (db: Db, includeInactive = false) =>
            CASE WHEN h.id IS NULL THEN NULL ELSE json_build_object('id', h.id, 'name', h.display_name, 'active', h.active) END AS head
     FROM departments d LEFT JOIN staff h ON h.id = d.head_id
     ${includeInactive ? db`` : db`WHERE d.active`} ORDER BY d.active DESC, d.sort_order, d.id`;
+
+/**
+ * 部门成员（店主 2026-12-23，docs/DEPT_ITEMS.md 第 1 节）：领料小仓设成这个部门的人、这个部门的主管，加上组织架构里同名部门的人。
+ * 两份部门名单各管各的（部门档案管小仓，组织架构管岗位），只能按名称对上；没设或设成别的部门的标出来，去「员工账号」里改。
+ */
+export async function departmentMembers(db: Db, id: number): Promise<DepartmentMembers> {
+  const [d] = await db<{ headId: number | null; orgKey: string | null }[]>`
+    SELECT d.head_id, (SELECT o.key FROM org_departments o WHERE trim(o.name) = trim(d.name) ORDER BY o.id LIMIT 1) AS org_key FROM departments d WHERE d.id = ${id}`;
+  if (!d) throw notFound('部门不存在');
+  const rows = await db<{ id: number; name: string; position: string | null; departmentId: number | null; departmentName: string | null }[]>`
+    SELECT s.id, s.display_name AS name, s.position, s.department_id, w.name AS department_name
+    FROM staff s LEFT JOIN departments w ON w.id = s.department_id LEFT JOIN position_catalog pc ON pc.key = s.position
+    WHERE s.active AND NOT s.system AND (s.department_id = ${id} OR s.id = ${d.headId} OR pc.department = ${d.orgKey})
+    ORDER BY (s.id = ${d.headId}) DESC NULLS LAST, (s.department_id = ${id}) DESC NULLS LAST, s.display_name, s.id`;
+  return {
+    members: rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      positionLabel: isPositionKey(r.position) ? positionLabel(r.position) : '',
+      usesWarehouse: r.departmentId === id,
+      otherWarehouse: r.departmentId === id ? null : r.departmentName,
+      isHead: r.id === d.headId,
+    })),
+    orgMatched: d.orgKey !== null,
+  };
+}
 
 const text = (max: number, label: string) => z.string().trim().max(max, `${label}最多 ${max} 个字`);
 const required = (max: number, label: string) => text(max, label).min(1, `请填写${label}`);
@@ -679,6 +706,8 @@ export function registerMasterRoutes(app: FastifyInstance, { sql, config }: Deps
 
   // 部门：库存之外，费用报销（只有费用职责的员工也要选部门）与需求单也要用
   app.get('/api/inventory/departments', { preHandler: guardAny('inventory.read', 'expense.read', 'request.create', 'request.review') }, async (req) => listDepartments(sql, all(req.query)));
+  // 部门成员：员工通讯录在职员工都能看，这里只多出领料小仓，与部门列表同一组权限
+  app.get('/api/inventory/departments/:id/members', { preHandler: guardAny('inventory.read', 'inventory.master') }, async (req) => departmentMembers(sql, parse(idParam, req.params).id));
   app.post('/api/inventory/departments', { preHandler: guard('inventory.master') }, async (req) => {
     const d = parse(DepartmentInput, req.body);
     try {

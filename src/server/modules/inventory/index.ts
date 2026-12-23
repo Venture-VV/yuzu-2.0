@@ -10,5 +10,6 @@ export { effectiveCost } from './cost';
 export { registerInboundRoutes } from './inbound';
 export { registerInTransitRoutes } from './in-transit';
 export { attachReceiptPhotos } from './attachments';
-export { applyMove, departmentWarehouse, loadInventorySettings, lockDeptWarehouse, lockMaterials } from './common';
+export { actorDepartmentId, applyMove, departmentWarehouse, loadInventorySettings, lockDeptWarehouse, lockMaterials } from './common';
 export { nextReceiptNo } from './docs';
+export { registerDeptReturnRoutes } from './dept-returns';

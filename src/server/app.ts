@@ -43,7 +43,7 @@ import { registerDiningV8230Routes } from './modules/dining-v8230';
 import { registerPartHoldRoutes } from './modules/part-hold';
 import { registerDeptStockRoutes } from './modules/inventory/dept-stock';
 import { registerDocRoutes } from './modules/inventory/docs';
-import { registerInboundRoutes, registerInTransitRoutes } from './modules/inventory';
+import { registerDeptReturnRoutes, registerInboundRoutes, registerInTransitRoutes } from './modules/inventory';
 import { registerReceiptImportRoutes } from './modules/inventory/direct-import';
 import { registerLedgerImportRoutes } from './modules/inventory/ledger-import';
 import { registerMasterRoutes } from './modules/inventory/master';
@@ -85,6 +85,7 @@ import { registerOtaRoutes } from './modules/ota';
 import { registerIntegrationsAdminRoutes } from './modules/integrations-admin';
 import { registerReceivableRoutes } from './modules/receivables';
 import { registerAssetRoutes } from './modules/assets';
+import { registerVirtualAssetRoutes } from './modules/virtual-assets';
 import { registerExpiryRoutes } from './modules/inventory/expiry';
 import { registerCompareRoutes } from './modules/inventory/compare';
 import { registerGiftRoutes } from './modules/inventory/gifts';
@@ -590,6 +591,9 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerLedgerImportRoutes(app, deps);
   registerReportRoutes(app, deps);
   registerDeptStockRoutes(app, deps);
+  // 部门自己的东西（docs/DEPT_ITEMS.md）：退库、虚拟资产
+  registerDeptReturnRoutes(app, deps);
+  registerVirtualAssetRoutes(app, deps);
   registerPurchasingRoutes(app, deps);
   registerUrgentContractRoutes(app, deps);
   registerPurchaseRulesRoutes(app, deps);

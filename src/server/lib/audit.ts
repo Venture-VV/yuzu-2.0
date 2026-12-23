@@ -432,6 +432,9 @@ export type AuditAction =
   | 'ar_collection'
   | 'asset_card'
   | 'asset_stocktake'
+  // 部门自己的东西（迁移 1083，docs/DEPT_ITEMS.md）：虚拟资产的登记与改动、部门退库的提交与处理
+  | 'virtual_asset'
+  | 'dept_return'
   | 'wecom_push'
   // 8.0.9 安保巡场（docs/PATROL_V809.md）：场所的新建、修改、换码、停用 / 启用；作废打卡记录
   | 'patrol_point'
