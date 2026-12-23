@@ -247,6 +247,43 @@ describe('已下单、还没到货', () => {
     }
   });
 
+  it('下单以后改了装箱数：按采购单上存的换算分，不少留别的部门的货', async () => {
+    const m = await material();
+    const bath = await request(as.bath!, [[m, 1]]);
+    const bar = await request(as.bar!, [[m, 1]]);
+    const po = await order([[m, 2, [bath.lines[0]!.id, bar.lines[0]!.id]]]);
+    // 下单时一箱 10 个；后来物料档案改成一箱 5 个
+    await ctx.sql`UPDATE materials SET purchase_factor_milli = ${q(5)} WHERE id = ${m}`;
+    await ok(ask(as.bath!, bath), 201);
+    const l = (await stopsOf(as.buyer!, bath.id))[0]!;
+    expect(l.plan).toMatchObject({ qtyMilli: q(1), baseMilli: q(10), extraMilli: 0 });
+    await ok(approve(as.buyer!, bath.id, [item(l)]));
+    expect((await poOf(po.id)).lines[0]!.stoppedMilli).toBe(q(10));
+    await ok(receive(po, 0, 10), 201);
+  });
+
+  it('终止以后发给供应商的旧链接作废；重新发的只列还要的数量与金额', async () => {
+    const m = await material();
+    const bath = await request(as.bath!, [[m, 1]]);
+    const bar = await request(as.bar!, [[m, 1]]);
+    const po = await order([[m, 2, [bath.lines[0]!.id, bar.lines[0]!.id]]]);
+    const send = async (kind: 'po_confirm' | 'delivery') => (await ok<{ token: string }>(post(as.buyer!, `/api/purchase-orders/${po.id}/supplier-links`, { kind }), 201)).token;
+    const view = (token: string) => ctx.app.inject({ method: 'GET', url: `/api/public/supplier/${token}` });
+    const reply = (token: string, payload: Record<string, unknown>) =>
+      ctx.app.inject({ method: 'POST', url: `/api/public/supplier/${token}/reply`, payload: { clientKey: randomUUID(), name: '老周', ...payload } });
+    expect((await reply(await send('po_confirm'), { promisedDate: today })).statusCode).toBe(200);
+    const old = await send('delivery');
+    expect((await view(old)).json().snapshot).toMatchObject({ totalCents: 10_000, lines: [{ amountCents: 10_000 }] });
+    await ok(ask(as.bath!, bath), 201);
+    // 只是申请，链接照用
+    expect((await view(old)).statusCode).toBe(200);
+    await ok(approve(as.buyer!, bath.id, [item((await stopsOf(as.buyer!, bath.id))[0]!)]));
+    expect((await view(old)).statusCode).toBe(404);
+    expect((await reply(old, { shipDate: today, lines: [{ lineId: po.lines[0]!.id, qtyMilli: q(2) }] })).statusCode).toBe(404);
+    // 确认过的不用再确认一遍，直接重新发发货链接
+    expect((await view(await send('delivery'))).json().snapshot).toMatchObject({ totalCents: 5_000, lines: [{ amountCents: 5_000 }] });
+  });
+
   it('申请以后又到了货：按旧数量确认会被拒绝；采购单没确认的先不能确认', async () => {
     const m = await material();
     const r = await request(as.bath!, [[m, 2]]);
@@ -394,6 +431,37 @@ describe('并发与重提', () => {
       if (b.status === 201) expect(l.state).toBe('ordered');
       else expect(l.state).toBe('stopped');
     }
+  });
+
+  it('申请终止和从总仓补发同时来：不会互相卡死，先补发的算数，剩下的终止', async () => {
+    const m = await material();
+    const stock = await order([[m, 1, []]], 'save');
+    await ok(post(as.owner!, `/api/purchase-orders/${stock.id}/submit`));
+    if ((await poOf(stock.id)).status !== 'approved') await ok(post(as.owner!, `/api/purchase-orders/${stock.id}/approve`));
+    await ok(receive(stock, 0, 10), 201);
+    const r = await request(as.bath!, [[m, 4, '个']]);
+    // 补发锁住需求行以后要取领料单号：先占着单号，让终止在这时候进来
+    await ctx.sql`INSERT INTO doc_counters (doc_type, business_date, last_no) VALUES ('inv_issue', ${today}, 0) ON CONFLICT DO NOTHING`;
+    let dispatch!: Promise<{ status: number; body: any }>;
+    let stop!: Promise<{ status: number; body: any }>;
+    const waiting = async (n: number) => {
+      for (let i = 0; i < 100; i++) {
+        const [c] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+        if (c!.n >= n) return;
+        await new Promise((done) => setTimeout(done, 20));
+      }
+      throw new Error(`没有等到 ${n} 个在排队的事务`);
+    };
+    await ctx.sql.begin(async (tx) => {
+      await tx`SELECT 1 FROM doc_counters WHERE doc_type = 'inv_issue' AND business_date = ${today} FOR UPDATE`;
+      dispatch = post(as.keeper!, `/api/inventory/dispatch/lines/${r.lines[0]!.id}/issue`, { qtyMilli: q(1) });
+      await waiting(1);
+      stop = ask(as.head!, r);
+      await waiting(2);
+    });
+    await ok(dispatch);
+    await ok(stop, 201);
+    expect((await stopsOf(as.head!, r.id))[0]!.stop).toMatchObject({ status: 'approved', qtyMilli: q(3) });
   });
 
   it('一次同意几行：同一行采购单里的两行需求各减各的，最后一行让采购单关闭', async () => {

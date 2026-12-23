@@ -4,7 +4,7 @@
 //   · 终止这一行「还没到的全部」：需求行记少要多少，采购单行把少到的记进 stopped_milli（数量、金额照原来的不改）；
 //     合并采购的只减自己那一份；采购单里没有要到的东西了，跟着关闭。
 //   · 已经付过钱、报销过、开过票的，通知财务跟进退款。
-// 锁：操作编号 → 采购单（id 升序）→ 需求单 → 需求行（id 升序）→ 终止记录。收货、关单也先锁采购单，转采购单先锁需求单，发配先锁需求行，次序一致。
+// 锁：操作编号 → 采购单（id 升序）→ 需求单 → 需求行（id 升序）→ 终止记录 → 供应商链接。收货、关单、供应商回复也先锁采购单，转采购单先锁需求单；补发先锁需求行，见 lockAll。
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -315,12 +315,15 @@ const poIdsOf = async (db: Db, requestId: number) =>
       WHERE l.request_id = ${requestId} AND po.status <> 'cancelled' ORDER BY po.id`
   ).map((p) => Number(p.id));
 
-/** 按次序锁住：关联的采购单 → 需求单 → 需求行 → 这张单的终止记录。锁住以后关联变了（刚好有人转单、撤单）就请人重来 */
+/**
+ * 按次序锁住：关联的采购单 → 需求单 → 需求行 → 这张单的终止记录。锁住以后关联变了（刚好有人转单、撤单）就请人重来。
+ * 需求单用 NO KEY UPDATE：补发是先锁需求行、再写引用需求单的来源记录（外键要 KEY SHARE），用 FOR UPDATE 会互相等
+ */
 async function lockAll(tx: Tx, requestId: number) {
   const before = await poIdsOf(tx, requestId);
   const pos = new Map<number, Awaited<ReturnType<typeof lockPo>>>();
   for (const id of before) pos.set(id, await lockPo(tx, id));
-  await tx`SELECT id FROM purchase_requests WHERE id = ${requestId} FOR UPDATE`;
+  await tx`SELECT id FROM purchase_requests WHERE id = ${requestId} FOR NO KEY UPDATE`;
   await tx`SELECT id FROM purchase_request_lines WHERE request_id = ${requestId} ORDER BY id FOR UPDATE`;
   await tx`SELECT id FROM request_line_stops WHERE request_id = ${requestId} ORDER BY id FOR UPDATE`;
   if ((await poIdsOf(tx, requestId)).join() !== before.join()) throw conflict('STOP_CHANGED', '这张需求单的采购单刚变过，请刷新后再操作');
@@ -355,6 +358,8 @@ async function apply(tx: Tx, stopId: number, o: Outcome, keepExtra: boolean, not
   if (!p.po || base === null) return;
   if (base > 0) {
     await tx`UPDATE purchase_order_lines SET stopped_milli = stopped_milli + ${base} WHERE id = ${o.row.poLineId}`;
+    // 发给供应商的链接里存着原来的数量与金额：与改版一样都作废，要的话重新发（锁顺序同供应商回复：采购单 → 链接）
+    await tx`UPDATE supplier_links SET voided_by = ${actor.id}, voided_at = now() WHERE purchase_order_id = ${p.po.id} AND voided_at IS NULL`;
     if (p.closesPo && Number(o.row.poOpenMilli) - base <= 0) {
       await closePoLocked(tx, pos.get(p.po.id)!, `部门终止：${r.docNo} ${reason}`.slice(0, 200), 'demand_cancelled', actor);
     } else await tx`UPDATE purchase_orders SET updated_at = now() WHERE id = ${p.po.id}`;

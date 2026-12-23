@@ -360,7 +360,7 @@ function ApproveDialog({
           ))}
         </ul>
         {closes.length > 0 && <Hint>采购单 {closes.join('、')} 没有要到的东西了，会一起关闭。</Hint>}
-        {ordered && <Hint>付过款、报销过或开过票的，系统会通知财务跟进退款。</Hint>}
+        {ordered && <Hint>付过款、报销过或开过票的，系统会通知财务跟进退款。以前发给供应商的确认、发货链接会作废，还有东西要到的请重新发一份。</Hint>}
         {ordered && (
           <ConfirmCheck checked={asked} onChange={setAsked}>
             已经问过供应商，没到的不再送来

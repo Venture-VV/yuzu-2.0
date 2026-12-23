@@ -49,6 +49,10 @@ interface RawLine {
   poId: number | null;
   poNo: string | null;
   orderedMilli: number | null;
+  /** 采购单行上存的单位与换算：下单以后物料档案改了也不变 */
+  poInventoryUnit: string | null;
+  poPurchaseUnit: string | null;
+  poFactorMilli: number | null;
   receivedMilli: number;
   stockLegMilli: number;
   reissuedMilli: number;
@@ -65,7 +69,7 @@ const LINE_SQL = (db: Db, where: Fragment) => db<RawLine[]>`
          l.name, l.unit, l.qty_milli - ${requestLineStoppedSql(db)} AS applied_milli, ${requestLineStoppedSql(db)} > 0 AS stopped,
          mt.id AS material_id, mt.name AS material_name, mt.inventory_unit, mt.purchase_unit, mt.purchase_factor_milli AS factor_milli, mt.decimals,
          mt.stock_milli, (mt.active AND mt.tracked) AS material_active,
-         p.po_line_id, p.po_id, p.po_no, p.ordered_milli,
+         p.po_line_id, p.po_id, p.po_no, p.ordered_milli, p.po_inventory_unit, p.po_purchase_unit, p.po_factor_milli,
          coalesce((SELECT sum(dl.qty_milli) FROM inv_doc_lines dl JOIN inv_docs dd ON dd.id = dl.doc_id
                    WHERE dl.po_line_id = p.po_line_id AND dd.doc_type = 'receipt' AND dd.status = 'confirmed'), 0)::bigint AS received_milli,
          greatest(
@@ -82,7 +86,8 @@ const LINE_SQL = (db: Db, where: Fragment) => db<RawLine[]>`
   FROM purchase_request_lines l JOIN purchase_requests r ON r.id = l.request_id
   JOIN departments d ON d.id = r.department_id JOIN staff rs ON rs.id = r.requester_id
   LEFT JOIN LATERAL (
-    SELECT pl.id AS po_line_id, po.id AS po_id, po.doc_no AS po_no, pl.base_qty_milli - pl.stopped_milli AS ordered_milli, pl.material_id
+    SELECT pl.id AS po_line_id, po.id AS po_id, po.doc_no AS po_no, pl.base_qty_milli - pl.stopped_milli AS ordered_milli, pl.material_id,
+           pl.inventory_unit AS po_inventory_unit, pl.purchase_unit AS po_purchase_unit, pl.factor_milli AS po_factor_milli
     FROM purchase_order_line_requests x JOIN purchase_order_lines pl ON pl.id = x.po_line_id JOIN purchase_orders po ON po.id = pl.po_id
     WHERE x.request_line_id = l.id AND po.status <> 'cancelled'
     ORDER BY pl.id LIMIT 1
@@ -209,12 +214,15 @@ export interface StopFigures {
   othersBaseMilli: number | null;
 }
 
+/** 下了单的按采购单行上存的换算分：订了多少就是照它算的，物料档案后来改了装箱数也不能少留别人的 */
+const asOrdered = (l: RawLine): RawLine => (l.poLineId === null ? l : { ...l, inventoryUnit: l.poInventoryUnit, purchaseUnit: l.poPurchaseUnit, factorMilli: l.poFactorMilli });
+
 export async function stopFigures(db: Db, lineIds: number[]): Promise<Map<number, StopFigures>> {
   const out = new Map<number, StopFigures>();
   if (!lineIds.length) return out;
-  const targets = await LINE_SQL(db, db`l.id IN ${db(lineIds)}`);
+  const targets = (await LINE_SQL(db, db`l.id IN ${db(lineIds)}`)).map(asOrdered);
   const poLineIds = [...new Set(targets.flatMap((t) => (t.poLineId === null ? [] : [Number(t.poLineId)])))];
-  const siblings = poLineIds.length ? await LINE_SQL(db, db`l.id IN (SELECT x.request_line_id FROM purchase_order_line_requests x WHERE x.po_line_id IN ${db(poLineIds)})`) : [];
+  const siblings = poLineIds.length ? (await LINE_SQL(db, db`l.id IN (SELECT x.request_line_id FROM purchase_order_line_requests x WHERE x.po_line_id IN ${db(poLineIds)})`)).map(asOrdered) : [];
   const arrived = new Map<number, number>();
   const bases = new Map<number, number>();
   for (const pl of poLineIds)
