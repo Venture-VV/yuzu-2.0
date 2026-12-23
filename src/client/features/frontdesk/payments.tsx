@@ -234,6 +234,17 @@ export function refreshRowMembers(rows: PayRow[], members: readonly PayMember[] 
  * 收款登记的状态与核对：每笔的金额、储值扣款构成（余额不足、会员不在本次结账里）、团购券码、「其他」备注、
  * 现金实给、优惠原因与授权（grantFits：授权仍覆盖本次结账的对象与金额）。open 变为 true 时清空。
  */
+/** 收款中账单在别处变了，自动带的几笔（整单调整、登记的团购券、押金抵扣）要怎么换（防并发 BK18，cashierDeskDue.ts 的 presetSync） */
+export interface PresetSync {
+  /** 去掉的几笔（行号） */
+  drop: number[];
+  /** 改金额的几笔（行号 → 分） */
+  set: Map<number, number>;
+  add: [CheckoutMethod, number, Partial<PayRow>][];
+  /** 去掉的里面有在别处退掉的押金 */
+  depositGone: boolean;
+}
+
 export function usePayRows(opts: {
   open: boolean;
   total: number | null;
@@ -415,6 +426,12 @@ export function usePayRows(opts: {
     });
   /** 带好内容的一笔（8.0.21：预付的渠道订单默认带一行团购券） */
   const addPreset = (method: CheckoutMethod, amount: number, patch: Partial<PayRow>) => setRows((list) => [...list, { ...newRow(method, amount), ...patch }]);
+  /** 自动带的几笔跟着账单换（防并发 BK18）：不是员工改的，不清结账的报错 */
+  const syncPresets = (r: PresetSync) =>
+    setRows((list) => [
+      ...list.filter((x) => !r.drop.includes(x.id)).map((x) => (r.set.has(x.id) ? { ...x, amount: centsToInput(r.set.get(x.id)!) } : x)),
+      ...r.add.map(([method, amount, patch]) => ({ ...newRow(method, amount), ...patch })),
+    ]);
   const update = (id: number, patch: Partial<PayRow>) => edit(() => setRows((list) => list.map((r) => (r.id === id ? { ...r, ...editedRow(r, patch) } : r))));
   /** CX53：已扫码到账的不能删（只能「退回这笔」，退了以后用 dropRefunded 去掉） */
   const remove = (id: number) => edit(() => setRows((list) => list.filter((x) => x.id !== id || !!x.payTx)));
@@ -503,6 +520,7 @@ export function usePayRows(opts: {
     locked: opts.locked,
     addRow,
     addPreset,
+    syncPresets,
     update,
     fill,
     remove,

@@ -26,6 +26,7 @@ import { CheckoutReceipt } from '../frontdesk/CheckoutReceipt';
 import { PaymentsSection, usePayRows } from '../frontdesk/payments';
 import { PayConflictNotice } from '../pay/PayConflictNotice';
 import { PendingPanel, useFrontdeskOp } from '../frontdesk/pending';
+import { useDueWatch } from '../frontline/cashierDeskDue';
 import { usePinPrompt, withPins } from '../frontline/deskMember';
 import { useToast } from '../../components/Toast';
 import { PrintButton } from '../print/PrintButton';
@@ -68,7 +69,8 @@ export function TableCheckoutDialog({
   const [result, setResult] = useState<CheckoutDetail | null>(null);
   const shiftReady = useShiftReady(open);
   const preview = useTableCheckoutPreview(selected, open && !result);
-  const pinPrompt = usePinPrompt(useToast());
+  const toast = useToast();
+  const pinPrompt = usePinPrompt(toast);
   const op = useFrontdeskOp<CheckoutDetail>({
     type: 'table_checkout',
     visitId: null,
@@ -129,6 +131,18 @@ export function TableCheckoutDialog({
     coupons: p?.storeCoupons ?? null,
   });
   const { remaining, problems } = pay;
+  // 防并发 BK18：开着这个框收款时别处加了菜、退了菜，应收变了写出来（原来金额自己变，收款的人不知道）；换了一起结的桌、勾补足低消从头看
+  const dueChange = useDueWatch({
+    scope: open && !result ? `${sessionIds.join()}|${topUp}` : null,
+    due: total,
+    hold: preview.isFetching || locked,
+    onMove: (m, back) =>
+      toast({
+        tone: 'info',
+        title: `应收变了：${formatYuan(m.was)} → ${formatYuan(m.now)}`,
+        body: back ? '又和打开时一样了；核对一下再收' : pay.rows.length ? '登记的几笔留着：多了改金额，少了接着收' : '照新的应收收',
+      }),
+  });
   const ready = total !== null && pay.settled && pay.ok && !preview.isFetching && shiftReady.ready && (short === 0 || topUp);
   useDeskAction(open && !result ? 'settle' : null, { sessionIds }); // 别处看得到「正在给这几桌结账」（防并发 BK12）
   const names = (p?.sessions ?? []).map((s) => s.tableName);
@@ -308,6 +322,11 @@ export function TableCheckoutDialog({
 
         {/* 收款：别处在收、收了没入账的先写在上面（防并发 BK2–BK5） */}
         <PayConflictNotice pay={pay} scope={{ tableSessionIds: sessionIds }} errorCode={op.state.phase === 'error' ? op.state.code : null} />
+        {dueChange && (
+          <p className="text-[13.5px] font-semibold text-clay" data-testid="table-checkout-due-changed">
+            应收变了 {formatYuan(dueChange.was)} → {formatYuan(dueChange.now)}
+          </p>
+        )}
         <PaymentsSection
           pay={pay}
           total={total}
