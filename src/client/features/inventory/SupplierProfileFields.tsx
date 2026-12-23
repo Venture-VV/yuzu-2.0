@@ -87,7 +87,7 @@ export function SupplierProfileFields({ value, onChange }: { value: ProfileForm;
           htmlFor="sp-stores"
           hint={
             <>
-              多个用顿号分隔，<span className="whitespace-nowrap">如 宝安店</span>
+              多个用顿号分隔，<span className="whitespace-nowrap">如 宝安店</span>；只作记录，别的店照样能选
             </>
           }
         >
@@ -121,10 +121,10 @@ export function SupplierProfileFields({ value, onChange }: { value: ProfileForm;
             ))}
           </Select>
         </Field>
-        <Field label="账期（天）" htmlFor="sp-days">
+        <Field label="账期（天）" htmlFor="sp-days" hint="只作记录，不会按它算到期应付">
           <Input id="sp-days" inputMode="numeric" value={value.paymentDays} maxLength={3} onChange={(e) => set('paymentDays', e.target.value)} className="num" />
         </Field>
-        <Field label="结算币种" htmlFor="sp-currency">
+        <Field label="结算币种" htmlFor="sp-currency" hint="只作记录，金额都按人民币算">
           <Input id="sp-currency" value={value.currency} maxLength={3} onChange={(e) => set('currency', e.target.value.toUpperCase())} className="num" />
         </Field>
         <Field label="可开票类型" htmlFor="sp-invoice">

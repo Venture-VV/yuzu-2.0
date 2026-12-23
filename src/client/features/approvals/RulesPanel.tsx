@@ -227,7 +227,7 @@ function RuleDialog({ rule, open, onClose }: { rule: ApprovalRuleView | null; op
               ))}
             </Select>
           </Field>
-          <Field label="部门" htmlFor="rule-dept" hint="空 = 全部部门">
+          <Field label="部门" htmlFor="rule-dept" hint="空 = 全部部门。付款、退供应商、期初未付、总仓的单据，还有不是一个部门来的采购单，都没有部门：选了部门的规则管不到它们">
             <Select id="rule-dept" value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}>
               <option value="">全部部门</option>
               {(departments.data ?? []).map((d) => (
@@ -321,7 +321,7 @@ function RuleDialog({ rule, open, onClose }: { rule: ApprovalRuleView | null; op
         </div>
         <label className="flex items-center gap-2 text-[13px]">
           <input type="checkbox" className="size-4 accent-[var(--color-pine)]" checked={allowSelf} onChange={(e) => setAllowSelf(e.target.checked)} />
-          提交人可以审自己的单（默认不可以）
+          提交人可以审自己的单（默认不可以；报销、自购的采购单勾了也不行）
         </label>
         <Field label="说明（选填）" htmlFor="rule-note">
           <Input id="rule-note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={100} placeholder="例如：五千以上加店主" />

@@ -167,7 +167,7 @@ export function PurchaseRulesCard() {
       </section>
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="采购单合计到多少要先询价比价" htmlFor="pr-quote" hint="默认 1000 元（8.0.17 起，原来 5000）；填 0 不要求。补单与已确认后的改版不拦">
+        <Field label="采购单合计到多少要先询价比价" htmlFor="pr-quote" hint="默认 1000 元（8.0.17 起，原来 5000）；填 0 不要求。补单、自购、挂了合同的、已确认后的改版不拦">
           <MoneyInput
             id="pr-quote"
             value={draft.quoteThreshold}
@@ -229,7 +229,7 @@ export function PurchaseRulesCard() {
         <Field
           label="哪些需求单要部门主管先确认"
           htmlFor="pr-dept-confirm"
-          hint="8.0.17：主管确认以后采购才能审核通过。估价 = 各行参考价 × 数量（没填参考价的行不算）；主管在「信息管理 → 部门档案」里设，没设主管的部门不拦"
+          hint="8.0.17：主管确认以后采购才能审核通过。估价 = 各行参考价 × 数量（没填参考价的行不算）；主管在「信息管理 → 部门档案」里设，没设主管的部门不拦。采购商城下的单不看这一项，有主管就要确认；询价门槛填了 0，选「估价达到询价门槛的」等于都不要"
         >
           <Select
             id="pr-dept-confirm"

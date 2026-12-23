@@ -326,10 +326,10 @@ function ShiftDialog({ target, onClose }: { target: OaShift | 'new' | null; onCl
         <Field label="下班时间" hint={startMinute !== null && endMinute !== null && endMinute <= startMinute ? '跨天班：下班在第二天' : undefined}>
           <TimeSelect value={end} onChange={setEnd} label="下班时间" testId="att-shift-end" />
         </Field>
-        <Field label="休息开始（可不填）">
+        <Field label="休息开始（可不填）" hint="只给员工看，打卡和考勤不按它算">
           <TimeSelect value={restStart} onChange={setRestStart} label="休息开始" optional testId="att-shift-rest-start" />
         </Field>
-        <Field label="休息结束（可不填）">
+        <Field label="休息结束（可不填）" hint="只给员工看，打卡和考勤不按它算">
           <TimeSelect value={restEnd} onChange={setRestEnd} label="休息结束" optional testId="att-shift-rest-end" />
         </Field>
       </div>

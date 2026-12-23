@@ -604,7 +604,9 @@ function DesignerDialog({ state, options, onClose }: { state: { template: Manage
 
             <section>
               <div className="mb-2 flex items-center justify-between">
-                <h3 className="text-[14px] font-bold text-ink">抄送</h3>
+                <h3 className="text-[14px] font-bold text-ink">
+                  抄送<span className="ml-2 text-[12px] font-normal text-ink-3">按职位、按岗位只抄送一个人（本部门的优先），要给几个人请逐个选员工</span>
+                </h3>
                 <Button
                   size="sm"
                   variant="secondary"
@@ -707,7 +709,7 @@ function ConditionInput({ node, fields, onChange, testId }: { node: ApprovalNode
     <div className="flex flex-wrap items-center gap-2 pl-8 text-[13px]">
       <label className="flex items-center gap-1 text-ink-2">
         <input type="checkbox" className="size-4 accent-pine" checked={!!w} onChange={(e) => onChange(e.target.checked && fields[0] ? defaultFor(fields[0]) : null)} data-testid={`${testId}-cond`} />
-        满足条件才走这一级
+        满足条件才走这一级{w ? '（这个字段没填时，这一级直接跳过；要拦住请把字段设成必填）' : ''}
       </label>
       {w && (
         <>

@@ -115,7 +115,12 @@ function RulesCard({ data }: { data: GfConfigOverview }) {
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         {CENTS_FIELDS.map((f) => (
-          <Field key={f.key} label={f.label} hint={`预置 ${rulesYuan(d[f.key])}`} htmlFor={`gf-rule-${f.key}`}>
+          <Field
+            key={f.key}
+            label={f.label}
+            hint={`预置 ${rulesYuan(d[f.key])}${f.key === 'purchaseDeptDailyCents' ? '。要先指定哪个部门是采购部门才起作用，后台暂时没有页面能指定' : ''}`}
+            htmlFor={`gf-rule-${f.key}`}
+          >
             <Input id={`gf-rule-${f.key}`} inputMode="decimal" value={money[f.key]} onChange={(e) => setMoney({ ...money, [f.key]: e.target.value })} data-testid={`gf-rule-${f.key}`} />
           </Field>
         ))}

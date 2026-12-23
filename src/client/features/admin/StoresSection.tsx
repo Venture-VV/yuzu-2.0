@@ -93,7 +93,9 @@ export function StoresSection() {
                 新建主体
               </Button>
             </div>
-            <p className="mb-3 text-[13px] text-ink-3">合同、进项发票、付款、开票申请、银行账户按主体分；打印、导出里的「我方」抬头与税号取这里。</p>
+            <p className="mb-3 text-[13px] text-ink-3">
+              合同、进项发票、付款、开票申请、银行账户按主体分。现在只用到名称；税号、地址电话、开户行、账号只作记录，开票、合同和付款的打印里不会自动带出。
+            </p>
             <DataTable
               variant="plain"
               tableClassName="min-w-[640px]"
@@ -206,7 +208,7 @@ function StoreDialog({ target, entities, onClose, onSaved }: { target: { mode: '
         <Field label="排序">
           <Input type="number" value={draft.sortOrder} min={0} max={9999} onChange={(e) => set({ sortOrder: Number(e.target.value) || 0 })} />
         </Field>
-        <Field label="地址" className="sm:col-span-2">
+        <Field label="地址" className="sm:col-span-2" hint="地址、电话只作记录，小票和小程序不显示；小程序的在「微信小程序」里填">
           <Input value={draft.address} maxLength={120} onChange={(e) => set({ address: e.target.value })} />
         </Field>
         <Field label="电话">
@@ -262,7 +264,7 @@ function EntityDialog({ target, onClose, onSaved }: { target: { mode: 'new' } | 
       open
       onClose={busy ? () => {} : onClose}
       title={editing ? `修改主体「${editing.name}」` : '新建公司主体'}
-      description="名称就是发票抬头；税号、开户行与账号用在开票申请、合同与付款的打印里。"
+      description="名称就是发票抬头；税号、地址电话、开户行、账号只作记录，打印里不会自动带出。"
       footer={
         <>
           <Button variant="ghost" disabled={busy} onClick={onClose}>

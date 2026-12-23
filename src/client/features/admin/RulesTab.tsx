@@ -202,7 +202,7 @@ export function RulesTab() {
           <Field label="单笔充值上限" htmlFor="r-maxr" hint="超过时需店主或店总在弹窗里输入账号密码当场授权（店主确认默认 50 万元）">
             <MoneyInput id="r-maxr" value={draft.maxRecharge} onChange={(e) => setDraft({ ...draft, maxRecharge: e.target.value })} />
           </Field>
-          <Field label="单笔消费上限" htmlFor="r-maxc" hint="同上，超过需当场授权">
+          <Field label="单笔消费上限" htmlFor="r-maxc" hint="会员消费超过时可以当场授权；结账用储值付、用储值交押金，超过了直接拒绝，换别的方式付">
             <MoneyInput id="r-maxc" value={draft.maxConsume} onChange={(e) => setDraft({ ...draft, maxConsume: e.target.value })} />
           </Field>
           <Field
@@ -267,7 +267,7 @@ export function RulesTab() {
               </span>
             }
             htmlFor="r-bonus-days"
-            hint="不按套餐、手动填写赠金时使用；留空为长期有效。套餐的赠金有效期在「套餐与项目」里设置"
+            hint="没选充值套餐（自定义金额）的充值都用它；留空为长期有效。选了套餐的，看「价目与套餐 → 充值套餐」里那个套餐的有效期"
           >
             <Input
               id="r-bonus-days"
@@ -423,7 +423,7 @@ export function InventoryRules() {
       <SectionTitle aside={<PendingBadge />}>库存与采购</SectionTitle>
       <p className="mt-1 text-[12.5px] text-ink-3">
         库存范围、价格口径、急采上限与负责人确认（没有审批规则命中时的默认规则；多级审批在
-        ERP「审批中心」设）。常规领料、收货、退回不需要逐笔审批；总仓的盘点调整固定需要确认，部门小仓只有大差异的要审批。
+        ERP「审批中心」设）。常规领料、收货、退回不需要逐笔审批；总仓的盘点调整固定需要确认，部门小仓只有大差异的要审批。采购单另有两条先算：需求单转的看「采购规则」里的开关，自购的一定要审批。
       </p>
       <div className="mt-4 grid gap-4 md:grid-cols-3">
         <Field label="库存范围" htmlFor="i-scope" hint="库存数字代表哪里，避免重复管理">
@@ -432,7 +432,7 @@ export function InventoryRules() {
         <Field label="价格口径" htmlFor="i-basis" hint="比价只比较同规格、同单位、同口径">
           <Input id="i-basis" value={draft.priceBasis} maxLength={20} onChange={(e) => setDraft({ ...draft, priceBasis: e.target.value })} />
         </Field>
-        <Field label="急采上限" htmlFor="i-urgent-cap" hint="收货必须按采购单；没有采购单只能登记急采，每张不超过这个金额">
+        <Field label="急采上限" htmlFor="i-urgent-cap" hint="这里改了不生效，保存后还是原来的数。现在的上限取自采购规则里的急采分级，后台暂时没有页面能改">
           <MoneyInput id="i-urgent-cap" value={capText} onChange={(e) => setCapText(e.target.value)} />
         </Field>
         <Field label="免确认门槛" htmlFor="i-threshold" hint="下面勾选的单据，金额不超过这个数的提交即生效（报损按参考价估算）；填 0 全部要确认">
