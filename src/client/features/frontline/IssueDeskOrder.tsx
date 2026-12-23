@@ -273,7 +273,7 @@ export function IssueDeskAreas({
                       }
                       data-testid={`tag-${t.code}`}
                       className={cn(
-                        'num h-9 rounded-md border text-[12.5px] font-semibold',
+                        'num relative h-9 rounded-md border text-[12.5px] font-semibold',
                         mine.has(t.code)
                           ? 'border-yuzu bg-yuzu-soft text-yuzu-deep'
                           : t.visit
@@ -287,7 +287,9 @@ export function IssueDeskAreas({
                       )}
                     >
                       {t.code}
-                      {!t.visit && !mine.has(t.code) && issuing.has(t.code) && <span className="ml-1 text-[12px]">在发</span>}
+                      {!t.visit && !mine.has(t.code) && issuing.has(t.code) && (
+                        <span className="absolute -top-2 -right-1 rounded-full bg-yuzu-soft px-1 text-[12px] leading-4 text-yuzu-deep">在发</span>
+                      )}
                     </button>
                   );
                 })}

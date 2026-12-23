@@ -68,7 +68,7 @@ export function reportPresence(storeId: number, who: PresenceWho, r: PresenceRep
       return { action: i.action, visitIds: i.visitIds, sessionIds: i.sessionIds, id: same?.id ?? ++lastId };
     });
   // 同一个浏览器换了账号：这个页面原来那处登录的一起换掉
-  for (const k of [...pages.keys()]) if (k.endsWith(`:${r.page}`)) pages.delete(k);
+  for (const k of pages.keys()) if (k.endsWith(`:${r.page}`)) pages.delete(k);
   pages.set(key, { ...who, seq: r.seq, at: now, device: r.device, entries });
   const mine = [...pages].filter(([, p]) => p.login === who.login);
   for (const [k] of mine.slice(0, Math.max(0, mine.length - MAX_PAGES_PER_LOGIN))) pages.delete(k);

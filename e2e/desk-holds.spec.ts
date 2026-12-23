@@ -375,9 +375,13 @@ test.describe('先占住房间、手牌（防并发 BK19）', () => {
     await login(page, 'linlan');
     await prepare(page);
     let sent = 0;
+    let held = 0;
     page.on('request', (r) => {
-      if (r.url().endsWith('/api/frontdesk/presence')) sent += 1;
+      if (!r.url().endsWith('/api/frontdesk/presence')) return;
+      sent += 1;
+      if (r.postData()?.includes('"act":"close"')) held += 1;
     });
+    await page.clock.install();
     const hide = (hidden: boolean) =>
       page.evaluate((v) => {
         Object.defineProperty(document, 'hidden', { value: v, configurable: true });
@@ -387,19 +391,18 @@ test.describe('先占住房间、手牌（防并发 BK19）', () => {
     await expect(page.getByTestId(`room-${ONE}`)).toBeVisible();
     await expect.poll(() => sent).toBeGreaterThan(0);
     await hide(true);
-    await page.waitForTimeout(500);
     const idle = sent;
-    await page.waitForTimeout(4_000);
+    await page.clock.runFor(30_000);
     expect(sent).toBe(idle);
     await hide(false);
     await typeEnter(page, ONE);
     await expect(page.getByTestId('room-detail').locator('h2')).toContainText(ONE);
     await page.keyboard.press('F11');
     await expect(page.getByTestId('room-ask')).toContainText('哪里坏了');
-    await page.waitForTimeout(500);
+    await expect.poll(() => held).toBeGreaterThan(0);
     await hide(true);
-    const busy = sent;
-    await expect.poll(() => sent, SOON).toBeGreaterThan(busy + 2);
+    const busy = held;
+    await expect.poll(() => held, SOON).toBeGreaterThan(busy + 1);
     await hide(false);
     await page.keyboard.press('Escape');
     await leave(page);

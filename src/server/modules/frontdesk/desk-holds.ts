@@ -77,7 +77,7 @@ export function reportHolds(storeId: number, who: PresenceWho, r: HoldReport, no
   // 晚到的旧报到不认（关页面那一下不会被前一次盖回来），只回现在的样子
   if (!old || r.seq > old.seq) {
     // 同一个浏览器换了账号：这个页面原来那处登录占着的是它自己的，不留着当成别人
-    for (const k of [...pages.keys()]) if (k.endsWith(`:${r.page}`)) pages.delete(k);
+    for (const k of pages.keys()) if (k.endsWith(`:${r.page}`)) pages.delete(k);
     // 一处登录开着很多页签时丢最早的（和标签一样，不越积越多）
     const mine = [...pages.keys()].filter((k) => k.startsWith(`${who.login}:`));
     for (const k of mine.slice(0, Math.max(0, mine.length - MAX_PAGES_PER_LOGIN + 1))) pages.delete(k);
