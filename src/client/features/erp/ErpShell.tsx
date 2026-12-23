@@ -186,9 +186,9 @@ export function ErpShell() {
                   ? supplyTodo.data.slowMoving + supplyTodo.data.expiringLots + supplyTodo.data.expiredLots + (supplyTodo.data.dispatchReady ?? 0) + (supplyTodo.data.stockAlerts ?? 0) || undefined
                   : k === 'purchasing' && supplyTodo.data
                     ? supplyTodo.data.pendingAdmission + supplyTodo.data.licensesDue + (supplyTodo.data.contractDue ?? 0) || undefined
-                    : // 待核库的需求单（8.1.10，给库管）
-                      k === 'requests' && supplyTodo.data && can('request.stock')
-                      ? supplyTodo.data.stockChecks || undefined
+                    : // 待核库的需求单（8.1.10，给库管）、等确认的终止（给采购）
+                      k === 'requests' && supplyTodo.data
+                      ? (can('request.stock') ? supplyTodo.data.stockChecks : 0) + (can('purchase.manage') ? (supplyTodo.data.requestStops ?? 0) : 0) || undefined
                       : k === 'receivables' && arTodo.data
                         ? arTodo.data.overdueCharges + (arTodo.data.platformOverdueCents > 0 ? 1 : 0) || undefined
                         : k === 'bank' && bankTodo.data

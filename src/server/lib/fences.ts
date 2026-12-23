@@ -297,6 +297,8 @@ export const FENCED_OPS = [
   // 部门自己的东西（迁移 1083，docs/DEPT_ITEMS.md）：虚拟资产的登记与改动（ref_id 是那条资产）、部门退库的提交与处理（ref_id 是那张申请）
   'virtual_asset',
   'dept_return',
+  // 申请后终止（迁移 1085）：申请、同意、不同意、撤回（ref_id 是那张需求单）
+  'request_stop',
 ] as const;
 export type FencedOp = (typeof FENCED_OPS)[number];
 

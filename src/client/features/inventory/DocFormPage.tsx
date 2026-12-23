@@ -41,7 +41,7 @@ import { useToast } from '../../components/Toast';
 import { Badge, Button, Field, IconButton, Input, MoneyInput, Notice, Select, Skeleton, Spinner } from '../../components/ui';
 import { emptyQty, MaterialPicker, qtyEntryFromMilli, QtyInput, resolveQty, type QtyEntry } from './inputs';
 import { DOC_VISUAL, Qty, SimRule, StatusChip } from './parts';
-import type { PoLine, PurchaseOrder } from '@shared/purchasing';
+import { poLineDue, type PoLine, type PurchaseOrder } from '@shared/purchasing';
 import { usePoList, usePos } from '../purchasing/queries';
 import { useDeptDoc, useDeptMeta, useDeptStock, useInvalidateDept } from '../dept-stock/queries';
 import { useDepartments, useInvDoc, useInvDocs, useInvSettings, useInvalidateInventory, useMaterials, useShelfStock, useSuppliers, useUsual, useWarehouses } from './queries';
@@ -772,7 +772,7 @@ function DocForm({
   /** 采购单的一行带进明细：送达默认按剩余数量（能整箱时按箱），单价取采购单 */
   const poDraftLine = (p: PurchaseOrder, l: PoLine) => {
     const m = materials.get(l.materialId) ?? { purchaseFactorMilli: l.factorMilli };
-    const remaining = qtyEntryFromMilli(l.baseQtyMilli - l.receivedMilli, m, 'pack');
+    const remaining = qtyEntryFromMilli(poLineDue(l) - l.receivedMilli, m, 'pack');
     return blankLine(l.materialId, {
       poLineId: l.id,
       poId: p.id,
@@ -807,7 +807,7 @@ function DocForm({
     for (const p of fresh) filledPos.current.add(p.id);
     // 恢复的草稿里已经有这张采购单的行的不再带
     const have = new Set(form.lines.map((l) => l.poLineId));
-    const lines = fresh.filter((p) => !p.lines.some((l) => have.has(l.id))).flatMap((p) => p.lines.filter((l) => l.baseQtyMilli > l.receivedMilli).map((l) => poDraftLine(p, l)));
+    const lines = fresh.filter((p) => !p.lines.some((l) => have.has(l.id))).flatMap((p) => p.lines.filter((l) => poLineDue(l) > l.receivedMilli).map((l) => poDraftLine(p, l)));
     // 排在已经带出的采购单行后面、手工另加的行前面
     if (lines.length) setForm((f) => ({ ...f, lines: [...f.lines.filter((l) => l.poLineId !== null), ...lines, ...f.lines.filter((l) => l.poLineId === null)] }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -911,7 +911,8 @@ function DocForm({
         }
         if (pl) {
           // 称重物料按实际称重收货，可以比订购数量多出容差（v0.7.13）
-          const cap = m.weighed ? pl.baseQtyMilli + Math.floor((pl.baseQtyMilli * data.weighTolerancePct) / 100) : pl.baseQtyMilli;
+          const due = poLineDue(pl);
+          const cap = m.weighed ? due + Math.floor((due * data.weighTolerancePct) / 100) : due;
           maxReturn = cap - pl.receivedMilli;
           if (accepted.milli !== null && accepted.milli > maxReturn) {
             errorText = m.weighed
@@ -2221,14 +2222,21 @@ function ReceiptCells({
             <>
               {row.poLine && (
                 <span className="block font-semibold text-lake">
-                  订 <Qty milli={row.poLine.baseQtyMilli} unit={row.poLine.inventoryUnit} /> · 已收 <Qty milli={row.poLine.receivedMilli} unit={row.poLine.inventoryUnit} /> ·{' '}
-                  {row.poLine.receivedMilli > row.poLine.baseQtyMilli ? (
+                  订 <Qty milli={row.poLine.baseQtyMilli} unit={row.poLine.inventoryUnit} />
+                  {row.poLine.stoppedMilli > 0 && (
                     <>
-                      称重多到 <Qty milli={row.poLine.receivedMilli - row.poLine.baseQtyMilli} unit={row.poLine.inventoryUnit} />
+                      {' '}
+                      · 已终止 <Qty milli={row.poLine.stoppedMilli} unit={row.poLine.inventoryUnit} />
+                    </>
+                  )}{' '}
+                  · 已收 <Qty milli={row.poLine.receivedMilli} unit={row.poLine.inventoryUnit} /> ·{' '}
+                  {row.poLine.receivedMilli > poLineDue(row.poLine) ? (
+                    <>
+                      称重多到 <Qty milli={row.poLine.receivedMilli - poLineDue(row.poLine)} unit={row.poLine.inventoryUnit} />
                     </>
                   ) : (
                     <>
-                      未到 <Qty milli={row.poLine.baseQtyMilli - row.poLine.receivedMilli} unit={row.poLine.inventoryUnit} />
+                      未到 <Qty milli={poLineDue(row.poLine) - row.poLine.receivedMilli} unit={row.poLine.inventoryUnit} />
                     </>
                   )}
                 </span>

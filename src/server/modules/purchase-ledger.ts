@@ -260,7 +260,7 @@ async function orderedRows(db: Db, f: OrderedFilter) {
            CASE WHEN po.channel_label IS NULL THEN NULL WHEN po.channel_note = '' THEN po.channel_label
                 ELSE po.channel_label || ' · ' || po.channel_note END AS channel,
            pl.id AS line_id, m.code AS material_code, m.name AS material_name, pl.spec, pl.purchase_qty_milli, pl.purchase_unit,
-           pl.base_qty_milli, pl.inventory_unit, pl.price_cents, pl.amount_cents,
+           pl.base_qty_milli, pl.stopped_milli, pl.inventory_unit, pl.price_cents, pl.amount_cents,
            coalesce((SELECT sum(l.qty_milli) FROM inv_doc_lines l JOIN inv_docs d ON d.id = l.doc_id
                      WHERE l.po_line_id = pl.id AND d.doc_type = 'receipt' AND d.status = 'confirmed'), 0)::bigint AS received_milli,
            coalesce((SELECT json_agg(json_build_object('id', i.image_id, 'url', '/api/erp/images/' || i.image_id) ORDER BY i.sort_no)
@@ -278,9 +278,12 @@ async function orderedRows(db: Db, f: OrderedFilter) {
     ORDER BY po.order_date DESC, po.id DESC, pl.line_no`;
 }
 
-function orderedState(r: { poStatus: string; receivedMilli: number; baseQtyMilli: number }): OrderedState {
+function orderedState(r: { poStatus: string; receivedMilli: number; baseQtyMilli: number; stoppedMilli: number }): OrderedState {
   const received = Number(r.receivedMilli);
-  if (received >= Number(r.baseQtyMilli)) return 'received';
+  const wanted = Number(r.baseQtyMilli) - Number(r.stoppedMilli);
+  // 部门整行终止、一点没到的：不再等货，与采购单关闭一样
+  if (wanted <= 0 && received <= 0) return 'closed';
+  if (received >= wanted) return 'received';
   if (r.poStatus === 'closed') return 'closed';
   return received > 0 ? 'partial' : 'open';
 }
@@ -290,7 +293,7 @@ export async function orderedLines(db: Db, timezone: string, f: OrderedFilter, l
   const rules = await loadPurchaseRules(db);
   const today = todayIn(timezone);
   const all = (await orderedRows(db, f)).map(({ poStatus, ...r }): OrderedLine => {
-    const state = orderedState({ poStatus, receivedMilli: r.receivedMilli, baseQtyMilli: r.baseQtyMilli });
+    const state = orderedState({ poStatus, receivedMilli: r.receivedMilli, baseQtyMilli: r.baseQtyMilli, stoppedMilli: r.stoppedMilli });
     const dueDate = r.expectedDate ?? shiftDate(r.orderDate, rules.arrivalOverdueDays);
     return {
       ...r,
@@ -298,6 +301,7 @@ export async function orderedLines(db: Db, timezone: string, f: OrderedFilter, l
       lineId: Number(r.lineId),
       purchaseQtyMilli: Number(r.purchaseQtyMilli),
       baseQtyMilli: Number(r.baseQtyMilli),
+      stoppedMilli: Number(r.stoppedMilli),
       receivedMilli: Number(r.receivedMilli),
       priceCents: Number(r.priceCents),
       amountCents: Number(r.amountCents),
@@ -324,6 +328,7 @@ const ORDERED_HEADERS = [
   '库存数量',
   '已到',
   '未到',
+  '已终止',
   '库存单位',
   '单价（元）',
   '金额（元）',
@@ -348,7 +353,8 @@ function orderedCells(l: OrderedLine): (string | number)[] {
     l.purchaseUnit,
     Number(formatQty(l.baseQtyMilli).replace(/,/g, '')),
     Number(formatQty(l.receivedMilli).replace(/,/g, '')),
-    Number(formatQty(Math.max(0, l.baseQtyMilli - l.receivedMilli)).replace(/,/g, '')),
+    Number(formatQty(Math.max(0, l.baseQtyMilli - l.stoppedMilli - l.receivedMilli)).replace(/,/g, '')),
+    Number(formatQty(l.stoppedMilli).replace(/,/g, '')),
     l.inventoryUnit,
     l.priceCents / 100,
     l.amountCents / 100,
@@ -578,7 +584,7 @@ export async function ledgerAudit(db: Db, timezone: string): Promise<LedgerAudit
     'warn',
     `已确认的采购单行没到齐：有预计到货日的过了预计日，没有的过了下单后 ${arrivalDays} 天（采购 → 采购规则里改）`,
     late.map((l) => ({
-      text: `${l.docNo} ${l.materialName}：应到 ${l.dueDate}，已到 ${formatQty(l.receivedMilli)} / ${formatQty(l.baseQtyMilli)} ${l.inventoryUnit}`,
+      text: `${l.docNo} ${l.materialName}：应到 ${l.dueDate}，已到 ${formatQty(l.receivedMilli)} / ${formatQty(l.baseQtyMilli - l.stoppedMilli)} ${l.inventoryUnit}`,
       date: l.orderDate,
       link: { kind: 'po' as const, id: l.poId },
     })),

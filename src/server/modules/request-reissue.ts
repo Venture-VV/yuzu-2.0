@@ -19,7 +19,7 @@ import { hashRequest } from '../lib/idempotency';
 import { setTxTimeouts } from '../lib/tx';
 import { idParam, parse } from '../lib/validate';
 import { erpOpAbandoned } from './erp-ops';
-import { requestLineIssuedSql } from './inventory';
+import { requestLineIssuedSql, requestLineStoppedSql } from './inventory';
 import { dispatchScope, dispatchSince, issueForLine, notifyIfDone } from './request-dispatch';
 
 interface RawLine {
@@ -49,21 +49,27 @@ interface RawLine {
   poId: number | null;
   poNo: string | null;
   orderedMilli: number | null;
+  /** 采购单行上存的单位与换算：下单以后物料档案改了也不变 */
+  poInventoryUnit: string | null;
+  poPurchaseUnit: string | null;
+  poFactorMilli: number | null;
   receivedMilli: number;
   stockLegMilli: number;
   reissuedMilli: number;
   issuedMilli: number;
   unsignedCount: number;
   terminated: boolean;
+  /** 这一行已经终止（docs/DEPT_ITEMS.md 第 4 节）：申请量里已经减掉终止的，不再等货 */
+  stopped: boolean;
 }
 
 const LINE_SQL = (db: Db, where: Fragment) => db<RawLine[]>`
   SELECT l.id AS line_id, l.line_no, r.id AS request_id, r.doc_no, r.status, r.department_id, d.name AS department_name,
          r.requester_id, rs.display_name AS requester_name, r.delivery_address, coalesce(r.submitted_at, r.created_at) AS submitted_at,
-         l.name, l.unit, l.qty_milli AS applied_milli,
+         l.name, l.unit, l.qty_milli - ${requestLineStoppedSql(db)} AS applied_milli, ${requestLineStoppedSql(db)} > 0 AS stopped,
          mt.id AS material_id, mt.name AS material_name, mt.inventory_unit, mt.purchase_unit, mt.purchase_factor_milli AS factor_milli, mt.decimals,
          mt.stock_milli, (mt.active AND mt.tracked) AS material_active,
-         p.po_line_id, p.po_id, p.po_no, p.ordered_milli,
+         p.po_line_id, p.po_id, p.po_no, p.ordered_milli, p.po_inventory_unit, p.po_purchase_unit, p.po_factor_milli,
          coalesce((SELECT sum(dl.qty_milli) FROM inv_doc_lines dl JOIN inv_docs dd ON dd.id = dl.doc_id
                    WHERE dl.po_line_id = p.po_line_id AND dd.doc_type = 'receipt' AND dd.status = 'confirmed'), 0)::bigint AS received_milli,
          greatest(
@@ -80,7 +86,8 @@ const LINE_SQL = (db: Db, where: Fragment) => db<RawLine[]>`
   FROM purchase_request_lines l JOIN purchase_requests r ON r.id = l.request_id
   JOIN departments d ON d.id = r.department_id JOIN staff rs ON rs.id = r.requester_id
   LEFT JOIN LATERAL (
-    SELECT pl.id AS po_line_id, po.id AS po_id, po.doc_no AS po_no, pl.base_qty_milli AS ordered_milli, pl.material_id
+    SELECT pl.id AS po_line_id, po.id AS po_id, po.doc_no AS po_no, pl.base_qty_milli - pl.stopped_milli AS ordered_milli, pl.material_id,
+           pl.inventory_unit AS po_inventory_unit, pl.purchase_unit AS po_purchase_unit, pl.factor_milli AS po_factor_milli
     FROM purchase_order_line_requests x JOIN purchase_order_lines pl ON pl.id = x.po_line_id JOIN purchase_orders po ON po.id = pl.po_id
     WHERE x.request_line_id = l.id AND po.status <> 'cancelled'
     ORDER BY pl.id LIMIT 1
@@ -107,8 +114,8 @@ function fromBase(l: RawLine, base: number): number {
 
 const purchaseLegOf = (l: RawLine) => Math.max(0, Number(l.appliedMilli) - Number(l.stockLegMilli));
 
-/** 按采购单行分到货：先申请先给，每行最多分到自己的采购腿（需求行单位） */
-function allocate(siblings: RawLine[]): Map<number, number> {
+/** 按采购单行分到货：先申请先给，每行最多分到自己的采购腿（需求行单位）；bases 记每行分到多少（库存单位，只有都换得成时有） */
+function allocate(siblings: RawLine[], bases = new Map<number, number>()): Map<number, number> {
   const out = new Map<number, number>();
   const sorted = [...siblings].sort((a, b) => new Date(a.submittedAt).getTime() - new Date(b.submittedAt).getTime() || Number(a.lineId) - Number(b.lineId));
   const received = Number(sorted[0]?.receivedMilli ?? 0);
@@ -119,6 +126,7 @@ function allocate(siblings: RawLine[]): Map<number, number> {
       const leg = purchaseLegOf(s);
       const give = Math.min(toBase(s, leg)!, Math.max(0, left));
       left -= give;
+      bases.set(Number(s.lineId), give);
       out.set(Number(s.lineId), Math.min(leg, fromBase(s, give)));
     }
     return out;
@@ -194,6 +202,52 @@ function build(t: RawLine, arrivedMilli: number, receipts: ReissueReceipt[]): Re
     completed: issued > 0 && issued >= applied && Number(t.unsignedCount) === 0,
     unsignedCount: Number(t.unsignedCount),
   };
+}
+
+/** 终止一行要用的数（docs/DEPT_ITEMS.md 第 4 节）：已经拿到、分到的留着，其余的算还没到 */
+export interface StopFigures {
+  /** 需求行少要多少（需求行的单位）：申请 − 已经到了分给它的、已经发给它的 */
+  qtyMilli: number;
+  /** 这一行还没到的（库存单位）；单位换不成的为 null */
+  openBaseMilli: number | null;
+  /** 同一行采购单里别的需求行还没到的（库存单位）；没有别人要为 0；有换不成单位的为 null */
+  othersBaseMilli: number | null;
+}
+
+/** 下了单的按采购单行上存的换算分：订了多少就是照它算的，物料档案后来改了装箱数也不能少留别人的 */
+const asOrdered = (l: RawLine): RawLine => (l.poLineId === null ? l : { ...l, inventoryUnit: l.poInventoryUnit, purchaseUnit: l.poPurchaseUnit, factorMilli: l.poFactorMilli });
+
+export async function stopFigures(db: Db, lineIds: number[]): Promise<Map<number, StopFigures>> {
+  const out = new Map<number, StopFigures>();
+  if (!lineIds.length) return out;
+  const targets = (await LINE_SQL(db, db`l.id IN ${db(lineIds)}`)).map(asOrdered);
+  const poLineIds = [...new Set(targets.flatMap((t) => (t.poLineId === null ? [] : [Number(t.poLineId)])))];
+  const siblings = poLineIds.length ? (await LINE_SQL(db, db`l.id IN (SELECT x.request_line_id FROM purchase_order_line_requests x WHERE x.po_line_id IN ${db(poLineIds)})`)).map(asOrdered) : [];
+  const arrived = new Map<number, number>();
+  const bases = new Map<number, number>();
+  for (const pl of poLineIds)
+    for (const [k, v] of allocate(
+      siblings.filter((s) => Number(s.poLineId) === pl),
+      bases,
+    ))
+      arrived.set(k, v);
+  const openBase = (l: RawLine) => {
+    const leg = toBase(l, purchaseLegOf(l));
+    const got = bases.get(Number(l.lineId));
+    return leg === null || got === undefined ? null : Math.max(0, leg - got);
+  };
+  for (const t of targets) {
+    const keep = Math.max(Number(t.stockLegMilli) + (arrived.get(Number(t.lineId)) ?? 0), Number(t.issuedMilli));
+    // 终止了的不再等货
+    const others = siblings.filter((s) => t.poLineId !== null && Number(s.poLineId) === Number(t.poLineId) && Number(s.lineId) !== Number(t.lineId) && !s.stopped);
+    const open = others.map(openBase);
+    out.set(Number(t.lineId), {
+      qtyMilli: Math.max(0, Number(t.appliedMilli) - keep),
+      openBaseMilli: openBase(t),
+      othersBaseMilli: open.some((x) => x === null) ? null : open.reduce<number>((s, x) => s + x!, 0),
+    });
+  }
+  return out;
 }
 
 /** 一批需求行的到货与补发（需求单详情、采购单详情、收货单详情用；按需求行编号） */

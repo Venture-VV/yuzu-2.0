@@ -42,6 +42,8 @@ interface Line {
   receivedMilli: number;
   /** 已有行原来的订购数量（库存单位）；新行为空 */
   origBaseMilli: number | null;
+  /** 部门已经终止的（库存单位）：改版不能改得比「已收 + 已终止」还少 */
+  stoppedMilli: number;
   /** 称重物料（v0.7.13）：按实际称重收货，可以比订购数量多出容差 */
   weighed: boolean;
   /** 已有行的比价（按下单日期计算） */
@@ -74,6 +76,7 @@ const asRequest = (o: OpenRequestLine): PoLineRequest => ({
   name: o.name,
   qtyMilli: o.qtyMilli,
   unit: o.unit,
+  stop: null,
 });
 
 /** 申请人在需求单上写的供应商（2026-12-09 需求 5）：转采购单时列出来，采购不用再去问 */
@@ -131,6 +134,7 @@ function linesFrom(po: PurchaseOrder): Line[] {
     price: centsToInput(l.priceCents),
     receivedMilli: l.receivedMilli,
     origBaseMilli: l.baseQtyMilli,
+    stoppedMilli: l.stoppedMilli,
     weighed: l.weighed,
     compare: l.compare,
     note: l.note,
@@ -231,6 +235,7 @@ function PoForm({ mode, existing }: { mode: Mode; existing?: PurchaseOrder }) {
     price: m.refPriceCents !== null ? centsToInput(m.refPriceCents) : '',
     receivedMilli: 0,
     origBaseMilli: null,
+    stoppedMilli: 0,
     weighed: m.weighed,
     compare: null,
     note: '',
@@ -339,6 +344,8 @@ function PoForm({ mode, existing }: { mode: Mode; existing?: PurchaseOrder }) {
     let err: string | null = null;
     if (l.qty.trim() && (qty === null || qty === 0)) err = '数量格式不正确';
     else if (qty !== null && (base === null || !fitsDecimals(base, l.decimals))) err = `换算后不是整${l.inventoryUnit}`;
+    else if (base !== null && l.stoppedMilli > 0 && base < (l.origBaseMilli ?? 0) && base < l.receivedMilli + l.stoppedMilli)
+      err = `已收货加上部门终止的有 ${formatQty(l.receivedMilli + l.stoppedMilli)} ${l.inventoryUnit}，不能再少（终止的不会到货，不用改）`;
     else if (base !== null && base < l.receivedMilli && !weighedOk(l, base)) err = `已收货 ${formatQty(l.receivedMilli)} ${l.inventoryUnit}，不能少于已收货`;
     else if (l.price.trim() && price === null) err = '单价格式不正确';
     const amount = base !== null && price !== null ? lineAmountCents(base, price, l.factorMilli) : null;
@@ -714,7 +721,7 @@ function PoForm({ mode, existing }: { mode: Mode; existing?: PurchaseOrder }) {
                   qtyRef={(el) => qtyRefs.current.set(r.l.key, el)}
                   onPatch={(p) => patch(r.l.key, p)}
                   onUploading={(b) => setLineUploading(r.l.key, b)}
-                  onRemove={r.l.receivedMilli > 0 ? undefined : () => setLines((ls) => ls.filter((x) => x.key !== r.l.key))}
+                  onRemove={r.l.receivedMilli > 0 || r.l.stoppedMilli > 0 ? undefined : () => setLines((ls) => ls.filter((x) => x.key !== r.l.key))}
                 />
               ))}
             </ul>

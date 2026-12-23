@@ -2,6 +2,7 @@
 // 收货行的货架位置、按货架看库存的类型，入库时从物料档案查物品（名称 / 编号模糊、条码精确）与扫码枪识别的纯函数。
 
 import type { Material } from './inventory';
+import { poLineDue } from './purchasing';
 
 /** 收货行的货架位置（迁移 950 inv_doc_lines.shelf）：说明这一行入库的东西放在哪的一段文字（店主 2026-12-08：不建货架档案，IB3） */
 export const SHELF_MAX = 40;
@@ -121,7 +122,7 @@ export const RECEIPT_BATCH_MAX_POS = 10;
 export interface ReceiptCheckPo {
   id: number;
   docNo: string;
-  lines: { id: number; materialId: number; materialName: string; baseQtyMilli: number; receivedMilli: number; inventoryUnit: string }[];
+  lines: { id: number; materialId: number; materialName: string; baseQtyMilli: number; stoppedMilli?: number; receivedMilli: number; inventoryUnit: string }[];
 }
 
 /**
@@ -161,7 +162,7 @@ export function receiptDiffs(pos: readonly ReceiptCheckPo[], lines: readonly Rec
     }
     const hit = byLine.get(l.poLineId);
     if (!hit || l.deliveredMilli === null) continue;
-    const outstanding = Math.max(0, hit.pl.baseQtyMilli - hit.pl.receivedMilli);
+    const outstanding = Math.max(0, poLineDue(hit.pl) - hit.pl.receivedMilli);
     if (l.deliveredMilli === outstanding) continue;
     qty.push({
       kind: l.deliveredMilli < outstanding ? 'short' : 'over',
@@ -175,7 +176,7 @@ export function receiptDiffs(pos: readonly ReceiptCheckPo[], lines: readonly Rec
   }
   const missing: ReceiptDiff[] = pos.flatMap((po) =>
     po.lines
-      .filter((pl) => pl.baseQtyMilli > pl.receivedMilli && !used.has(pl.id))
+      .filter((pl) => poLineDue(pl) > pl.receivedMilli && !used.has(pl.id))
       .map((pl) => ({
         kind: 'missing' as const,
         poId: po.id,
@@ -183,7 +184,7 @@ export function receiptDiffs(pos: readonly ReceiptCheckPo[], lines: readonly Rec
         poLineId: pl.id,
         materialId: pl.materialId,
         name: pl.materialName,
-        outstandingMilli: pl.baseQtyMilli - pl.receivedMilli,
+        outstandingMilli: poLineDue(pl) - pl.receivedMilli,
         unit: pl.inventoryUnit,
       })),
   );

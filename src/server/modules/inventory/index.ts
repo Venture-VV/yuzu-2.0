@@ -1,5 +1,5 @@
 // 库存领域对外（8.2.6 起，后端评估第 2 节「别的领域只引用 index.ts」）：别的领域要用的库存函数从这里导出
-export { docDateSchema, logApproval, moveCostCents, requestLineIssuedSql } from './common';
+export { docDateSchema, logApproval, moveCostCents, requestLineIssuedSql, requestLineStoppedSql } from './common';
 export { listWarehouses } from './reports';
 export { createRequestIssue } from './docs';
 export { preparePdfForTx, readFile, savePreparedPdfTx } from './files';
@@ -13,3 +13,4 @@ export { attachReceiptPhotos } from './attachments';
 export { actorDepartmentId, applyMove, departmentWarehouse, loadInventorySettings, lockDeptWarehouse, lockMaterials } from './common';
 export { nextReceiptNo } from './docs';
 export { registerDeptReturnRoutes } from './dept-returns';
+export { registerRequestStopRoutes } from './request-stops';

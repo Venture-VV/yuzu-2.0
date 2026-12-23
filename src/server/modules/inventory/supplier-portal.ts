@@ -39,6 +39,7 @@ import { AttemptLimiter } from '../../lib/attempt-limiter';
 import { enabledErpModules } from '../erp';
 import { loadSettings } from '../settings';
 import { docDateSchema, setTxTimeouts, todayIn } from './common';
+import { lineAmountCents } from '@shared/quantity';
 import { getPo } from './purchasing';
 import { getSourcing, insertQuoteLocked, lockEvent } from './sourcing';
 
@@ -126,6 +127,11 @@ async function poSnapshot(db: Db, poId: number): Promise<SupplierLinkSnapshot> {
   // 自购（8.2.13）没有供应商，不发供应商链接
   if (!po.supplier) throw unprocessable('SELF_NO_SUPPLIER_LINK', '自购的采购单没有供应商，不能发供应商链接');
   const { storeName } = await loadSettings(db);
+  // 部门终止的不给供应商看（docs/DEPT_ITEMS.md 第 4 节）：整行终止的不列，终止一部分的按还要的数量与金额
+  const lines = po.lines
+    .map((l) => ({ ...l, wantedMilli: Number(l.baseQtyMilli) - Number(l.stoppedMilli) }))
+    .filter((l) => l.wantedMilli > 0)
+    .map((l) => (l.stoppedMilli > 0 ? { ...l, purchaseQtyMilli: Math.round((l.wantedMilli * 1000) / l.factorMilli), amountCents: lineAmountCents(l.wantedMilli, l.priceCents, l.factorMilli) } : l));
   return {
     storeName,
     supplierName: po.supplier.name,
@@ -134,7 +140,7 @@ async function poSnapshot(db: Db, poId: number): Promise<SupplierLinkSnapshot> {
     needBy: po.expectedDate,
     orderDate: po.orderDate,
     note: po.note,
-    lines: po.lines.map((l) => ({
+    lines: lines.map((l) => ({
       lineId: l.id,
       lineNo: l.lineNo,
       materialName: l.materialName,
@@ -144,7 +150,7 @@ async function poSnapshot(db: Db, poId: number): Promise<SupplierLinkSnapshot> {
       priceCents: l.priceCents,
       amountCents: l.amountCents,
     })),
-    totalCents: po.totalCents,
+    totalCents: lines.reduce((s, l) => s + l.amountCents, 0),
     // 发链接时的版次：采购单改版以后这条链接不能再回复（Codex 审查 beabd59 后补）
     revision: po.revision,
   };

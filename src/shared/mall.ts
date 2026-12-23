@@ -97,7 +97,7 @@ export interface MallTimelineNode {
   actorName: string | null;
 }
 
-export type MallLineState = 'none' | 'sourcing' | 'ordered' | 'partial' | 'received' | 'closed' | 'issued';
+export type MallLineState = 'none' | 'sourcing' | 'ordered' | 'partial' | 'received' | 'closed' | 'issued' | 'stopped';
 
 export interface MallRequestLine {
   id: number;

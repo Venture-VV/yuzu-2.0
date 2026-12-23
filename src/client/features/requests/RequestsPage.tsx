@@ -47,6 +47,7 @@ import { PriorityDot, PriorityTag } from './parts';
 import { useInvalidateRequests, useOpenLines, useRequest, useRequestMeta, useRequests } from './queries';
 import { LineStockInfo, StockCheckDialog, SubstituteAnswer } from './StockCheck';
 import { ReissueButton, useCanReissue } from './ReissueDialog';
+import { RequestStopsPanel } from './RequestStops';
 
 export const REQUEST_STATUS_TONE: Record<RequestStatus, 'pine' | 'yuzu' | 'neutral' | 'clay'> = {
   submitted: 'yuzu',
@@ -72,6 +73,7 @@ const PROGRESS: Record<RequestLineProgress['state'], { label: string; tone: 'neu
   received: { label: '已到货', tone: 'pine' },
   closed: { label: '采购单已关闭', tone: 'neutral' },
   issued: { label: '已领用', tone: 'pine' },
+  stopped: { label: '已终止', tone: 'neutral' },
 };
 
 const ACTION_LABELS: Record<string, string> = { create: '新建', submit: '提交', revise: '修改', approve: '通过', return: '退回', cancel: '结束', stock: '核库' };
@@ -295,6 +297,11 @@ export function RequestsPage() {
                             {r.needBy ? ` · 期望 ${r.needBy} 到货` : ''}
                             {r.source === 'import' ? ' · 集采导入' : r.source === 'sheet' ? ' · 表格导入' : r.source === 'mall' ? ` · 商城 ${r.externalNo ?? ''}` : ''}
                           </span>
+                          {r.pendingStops > 0 && (
+                            <span className="block text-[12px] font-semibold text-ember" data-testid={`request-stops-${r.id}`}>
+                              {r.pendingStops} 样申请终止，等确认
+                            </span>
+                          )}
                           {r.lockedToday && (
                             <span className="block text-[12px] font-semibold text-clay" data-testid={`request-locked-${r.id}`}>
                               截单以后提交，{r.approvableOn} 起可以通过
@@ -709,6 +716,10 @@ function RequestSheet({ id, onClose }: { id: number | null; onClose: () => void 
                 <LineCard key={l.id} l={l} request={r} canSeePo={can('purchase.manage') || can('inventory.read')} />
               ))}
             </ul>
+            {/* 已通过以后不要了（docs/DEPT_ITEMS.md 第 4 节） */}
+            {(r.status === 'approved' || r.stoppedLines > 0) && (
+              <RequestStopsPanel requestId={r.id} version={`${r.status}|${r.lines.map((l) => `${l.progress.state}${l.progress.receivedMilli}`).join(',')}`} />
+            )}
             <ol className="space-y-1 text-[12.5px] text-ink-3">
               {r.approvals.map((a) => (
                 <li key={a.id}>

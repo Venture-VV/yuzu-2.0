@@ -3,6 +3,7 @@
 //   · 已领：这一行合并的需求行到货以后补发给部门的领料单（发配记录 request_line_issues 里 kind = 'arrival'，领料单已生效），
 //     数量取领料单上同一物料的行（库存单位）；核库时从原有库存领的（kind = 'stock'）不是这批到货，不算；
 //   · 未到按 @shared/purchasing 的 notArrivedMilli 算；采购单关闭了剩下的不再到，记成 closedShortMilli。
+//   · 部门终止的（docs/DEPT_ITEMS.md 第 4 节）：订的数量照写，未到、补发都减掉；剩下的都终止了，拒收也不用再处理；
 //   · 拒收后处理（8.2.32 R2，第 7 节）：拒收待处理 = 拒收 − 收货时记的待补 − 处理过的（po_line_reject_followups）；
 //     「要求补发」的数量算进「还要再来的」（expectedAgainMilli），未到跟着恢复。待处理的收货单 = 最近一次处理以后生效、还有没记待补的拒收的。
 // 只读，不加锁（拒收后处理在锁住采购单一行以后调它重算）。
@@ -14,6 +15,8 @@ import type { Db } from '../../db';
 interface LineKey {
   id: number;
   baseQtyMilli: number;
+  /** 部门终止、不再要的 */
+  stoppedMilli: number;
   materialName: string;
   inventoryUnit: string;
 }
@@ -83,11 +86,13 @@ export async function poLineBreakdowns(db: Db, poStatus: string, lines: LineKey[
       expectedAgainMilli: redeliverMilli + reissueRequestedMilli,
       holdMilli: sum(rs, (r) => r.holdMilli),
     };
-    const open = notArrivedMilli(base);
+    const wanted = l.baseQtyMilli - l.stoppedMilli;
+    const open = notArrivedMilli({ ...base, orderedMilli: wanted });
+    const allStopped = l.stoppedMilli > 0 && base.receivedMilli >= wanted;
     const closed = poStatus === 'closed';
     // 拒收待处理：拒收 − 待补 − 处理过的（采购单还开着才算；关了的不再处理）
     const unhandled = Math.max(0, base.rejectedMilli - redeliverMilli - sum(fs, (f) => f.qtyMilli));
-    const pendingMilli = poStatus === 'approved' ? unhandled : 0;
+    const pendingMilli = poStatus === 'approved' && !allStopped ? unhandled : 0;
     const lastAt = fs.length ? fs.at(-1)!.at : null;
     const pendingRs = pendingMilli > 0 ? rs.filter((r) => r.rejectedMilli - r.redeliverMilli > 0 && (!lastAt || new Date(r.confirmedAt).toISOString() > lastAt)) : [];
     const pendingReceipts = (pendingRs.length ? pendingRs : pendingMilli > 0 ? rs.filter((r) => r.rejectedMilli > 0).slice(-1) : []).map((r) => ({ id: r.id, docNo: r.docNo }));
@@ -96,11 +101,12 @@ export async function poLineBreakdowns(db: Db, poStatus: string, lines: LineKey[
       ? 'closed_as_rejected'
       : pendingMilli > 0
         ? 'pending'
-        : reissueRequestedMilli > 0 && poStatus === 'approved' && base.receivedMilli < l.baseQtyMilli
+        : reissueRequestedMilli > 0 && poStatus === 'approved' && base.receivedMilli < wanted
           ? 'reissue_pending'
           : 'none';
     out.set(l.id, {
       ...base,
+      stoppedMilli: l.stoppedMilli,
       redeliverMilli,
       reject: {
         state,

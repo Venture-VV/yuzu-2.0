@@ -101,7 +101,7 @@ export async function replenishSuggestions(db: Db, timezone: string): Promise<Re
     SELECT x.material_id, sum(x.open_qty)::bigint AS qty, array_agg(DISTINCT x.doc_no ORDER BY x.doc_no) AS doc_nos
     FROM (
       SELECT pl.material_id, po.doc_no,
-             greatest(0, pl.base_qty_milli - coalesce((SELECT sum(l.qty_milli) FROM inv_doc_lines l JOIN inv_docs d ON d.id = l.doc_id
+             greatest(0, pl.base_qty_milli - pl.stopped_milli - coalesce((SELECT sum(l.qty_milli) FROM inv_doc_lines l JOIN inv_docs d ON d.id = l.doc_id
                                                         WHERE l.po_line_id = pl.id AND d.status = 'confirmed'), 0)) AS open_qty
       FROM purchase_order_lines pl JOIN purchase_orders po ON po.id = pl.po_id
       WHERE po.status IN ('draft', 'submitted', 'returned', 'approved') AND NOT po.backfill
