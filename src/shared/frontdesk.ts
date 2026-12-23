@@ -115,6 +115,8 @@ export interface FrontdeskRules {
   serviceFeeBp: number;
   /** 重复下单提醒（防并发 BK7，店主 2026-12-22）：几分钟内别人或另一处登录点过同样的就先问一句；0 = 关，默认 3 */
   repeatOrderMinutes: number;
+  /** 正在操作标签（防并发 BK12、BK13）：显示谁正在给哪张手牌（哪一桌）结账、加单，别处正在结账时加单先问一句；默认开 */
+  deskPresence: boolean;
   /** 手牌结账自动抹零（门店需求 1205-18，默认不抹，待店主确认）：抹掉哪一档的零头，见 @shared/frontdesk-billing */
   roundOff: import('./frontdesk-billing').RoundOffMode;
   /**
@@ -182,6 +184,7 @@ export const DEFAULT_FRONTDESK_RULES: FrontdeskRules = {
   cabinetParity: 'none',
   serviceFeeBp: 0,
   repeatOrderMinutes: DEFAULT_REPEAT_MINUTES,
+  deskPresence: true,
   roundOff: 'none',
   massageGift: DEFAULT_MASSAGE_GIFT_RULES,
 };

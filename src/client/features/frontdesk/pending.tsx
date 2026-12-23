@@ -3,10 +3,11 @@ import { Hourglass } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { PRICE_TIERS, type PriceTier } from '@shared/catalog';
 import type { FrontdeskOpLookup } from '@shared/frontdesk';
+import { BILL_SETTLING_CODE, SETTLING_SEEN_HEADER, settlingOf } from '@shared/desk-presence';
 import { REPEAT_ORDER_CODE, REPEAT_SEEN_HEADER, repeatsOf, seenHeaderValue } from '@shared/repeat-order';
-import { api, errorMessage, isRejected, notSentAsRejection, UncertainError } from '../../lib/api';
+import { api, errorMessage, isRejected, notSentAsRejection, UncertainError, type ApiError } from '../../lib/api';
 import { onReconnect } from '../../lib/connection';
-import { askRepeat } from '../../lib/repeatAsk';
+import { askRepeat, askSettling } from '../../lib/repeatAsk';
 import { formatDateTime, uuid } from '../../lib/utils';
 import { Money } from '../../components/Money';
 import { Button, Notice } from '../../components/ui';
@@ -581,11 +582,27 @@ export async function reconcilePending(op: FrontdeskPendingOp, resend = false): 
  */
 export const CASH_RULES_STALE_CODES: ReadonlySet<string> = new Set(['HKD_RATE_CHANGED', 'HKD_DISABLED']);
 
-/** 重复下单提醒（防并发 BK7）：往账单上加东西的几类（挂账含派钟、加钟，桌台点单，房态点单）提交时都请服务端查一遍 */
-const REPEAT_CHECKED: ReadonlySet<FrontdeskOpType> = new Set<FrontdeskOpType>(['bill_post', 'table_post', 'room_order']);
-const repeatHeaders = (type: FrontdeskOpType, seen: readonly number[]) => (REPEAT_CHECKED.has(type) ? { headers: { [REPEAT_SEEN_HEADER]: seenHeaderValue(seen) } } : undefined);
+/** 加单前要问的（防并发 BK7 重复下单、BK13 别处正在结账）：往账单上加东西的几类（挂账含派钟、加钟，桌台点单，房态点单）提交时都请服务端查一遍 */
+const ASK_BEFORE_ADD: ReadonlySet<FrontdeskOpType> = new Set<FrontdeskOpType>(['bill_post', 'table_post', 'room_order']);
+/** 已经给员工看过、点了继续的：点过同样的明细、正在结账的那几件 */
+interface Seen {
+  repeats: readonly number[];
+  settling: readonly number[];
+}
+const NOT_SEEN: Seen = { repeats: [], settling: [] };
+const askHeaders = (type: FrontdeskOpType, seen: Seen) =>
+  ASK_BEFORE_ADD.has(type) ? { headers: { [REPEAT_SEEN_HEADER]: seenHeaderValue(seen.repeats), [SETTLING_SEEN_HEADER]: seenHeaderValue(seen.settling) } } : undefined;
 
-/** 点了「再加一份」：上一次被明确拒绝、没有入账，同样的内容换一个新的操作编号再提交 */
+/** 这次拒绝是不是要问一句：问了、点了继续的回看过的（连同以前看过的），先不加的回 'stop'，不用问的回 null */
+async function askAgain(error: ApiError, seen: Seen): Promise<Seen | 'stop' | null> {
+  const repeats = error.code === REPEAT_ORDER_CODE ? repeatsOf(error.details) : [];
+  if (repeats.length) return (await askRepeat(repeats)) ? { ...seen, repeats: [...seen.repeats, ...repeats.map((r) => r.lineId)] } : 'stop';
+  const settling = error.code === BILL_SETTLING_CODE ? settlingOf(error.details) : [];
+  if (settling.length) return (await askSettling(settling)) ? { ...seen, settling: [...seen.settling, ...settling.map((p) => p.id)] } : 'stop';
+  return null;
+}
+
+/** 点了「再加一份」「还是要加」：上一次被明确拒绝、没有入账，同样的内容换一个新的操作编号再提交 */
 function withNewKey(op: FrontdeskPendingOp): FrontdeskPendingOp {
   const key = uuid();
   return { ...op, key, body: { ...(op.body as Record<string, unknown>), clientKey: key }, createdAt: new Date().toISOString() };
@@ -656,7 +673,7 @@ export function useFrontdeskOp<T>(opts: {
   }, [pendingKey]);
 
   const send = useCallback(
-    async function send(op: FrontdeskPendingOp, isRetry = false, seen: readonly number[] = []): Promise<T | null> {
+    async function send(op: FrontdeskPendingOp, isRetry = false, seen: Seen = NOT_SEEN): Promise<T | null> {
       const req = requestOf(op);
       if (!req) {
         setState({ phase: 'error', message: '这笔的内容对不上，没有提交：请重新填写', code: 'PENDING_RECORD_INVALID' });
@@ -671,7 +688,7 @@ export function useFrontdeskOp<T>(opts: {
       setInFlight(op.key, true);
       try {
         const extra = transients.get(op.key);
-        const result = await api.post<T>(req.url, extra ? extra(req.body) : req.body, repeatHeaders(op.type, seen));
+        const result = await api.post<T>(req.url, extra ? extra(req.body) : req.body, askHeaders(op.type, seen));
         removeFrontdeskPending(op.key);
         setState({ phase: 'idle' });
         return result;
@@ -700,13 +717,13 @@ export function useFrontdeskOp<T>(opts: {
           // 服务端明确拒绝（含该编号已作废）：没有生效
           if (CASH_RULES_STALE_CODES.has(error.code)) void qc.invalidateQueries({ queryKey: ['frontdesk', 'rules'] });
           removeFrontdeskPending(op.key);
-          const repeats = error.code === REPEAT_ORDER_CODE ? repeatsOf(error.details) : [];
-          if (repeats.length) {
-            // 问的时候照旧算「正在提交」：页面锁着，填好的内容不会被改掉
-            if (await askRepeat(repeats)) return await send(withNewKey(op), false, [...seen, ...repeats.map((r) => r.lineId)]);
+          // 问的时候照旧算「正在提交」：页面锁着，填好的内容不会被改掉
+          const next = await askAgain(error, seen);
+          if (next === 'stop') {
             setState({ phase: 'idle' });
             return null;
           }
+          if (next) return await send(withNewKey(op), false, next);
           setState({ phase: 'error', message: error.message, code: error.code, details: error.details });
         } else {
           const reason = error instanceof UncertainError && error.reason !== 'server' ? error.message : '服务器出了点问题';

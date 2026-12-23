@@ -57,6 +57,8 @@ import { useToast } from '../../components/Toast';
 import { Button, Kbd, Notice, Skeleton } from '../../components/ui';
 import { useLoneKey, useOrderCardSwipe } from './orderDeskCard';
 import { AskPanel, useAsk } from './deskKit';
+import { DeskPresenceNote } from '../frontdesk/DeskPresence';
+import { deskTargetOf, useDeskAction } from '../../lib/deskPresence';
 import { GuestNoteStrip } from '../frontdesk/guest';
 import { PendingPanel, useFrontdeskOp, useFrontdeskPending } from '../frontdesk/pending';
 import { methodOptionsOf, needsOptions, swappableOf } from '../dining/DishOptionsDialog';
@@ -213,6 +215,8 @@ export function OrderDeskPage() {
     staffName: session.staff.displayName,
     pick: doneOnFound,
   });
+  const deskTarget = deskTargetOf(target);
+  useDeskAction(target && cart.length ? 'add' : null, deskTarget); // 别处看得到「正在加单」（防并发 BK12）
   const pendSummary = op.pending?.summary;
   // 提交中（下单前查点菜单、下单、补标记这一整段）改不了这一单：清空、换人、加减、标记、备注都先等它回来（Codex 审查 8ad0089）；
   // 上一笔「结果待确认」没处理完也改不了（照旧版：表单锁着，查回、按原内容重提或确认作废以后才能另下新单，重提的是原来那一单）
@@ -1252,6 +1256,7 @@ export function OrderDeskPage() {
                     : `桌台结账 · ${target.guests} 位${target.label ? ` · ${target.label}` : ''}`}
                 </span>
               </h2>
+              <DeskPresenceNote {...deskTarget} className="order-last basis-full" />
               {/* 1205-13：滴手牌看得到入场时间与在场时长 */}
               {target.kind === 'guest' && <GuestStay checkedInAt={target.g.checkedInAt} className="order-last basis-full" />}
               <span className="num shrink-0 text-[12.5px] text-ink-3">{count} 份</span>

@@ -9,15 +9,18 @@ import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, RefreshCw, Trash2, Wifi, WifiOff } from 'lucide-react';
 import { ERP_OP_TYPES } from '@shared/erp';
+import { MAX_DEVICE_NAME } from '@shared/desk-presence';
 import type { ClientErrorRecord } from '@shared/resilience';
 import { api } from '../../lib/api';
 import { PAGE_ENTRY, useProblems, type ProblemKind } from '../../lib/clientLog';
 import { lastContactAt, probe, requestRecheck, useConnection } from '../../lib/connection';
+import { saveDeviceName, useDeviceName } from '../../lib/deviceName';
 import { useErpPending } from '../../lib/erpPending';
 import { usePendingOps } from '../../lib/pendingOps';
 import { useSessionQuery } from '../../lib/queries';
+import { useTerminalState } from '../devices/terminal';
 import { useFrontdeskPending } from '../frontdesk/pending';
-import { Badge, Button, Card, Notice } from '../../components/ui';
+import { Badge, Button, Card, Input, Notice } from '../../components/ui';
 import { cn, formatClock, formatFullDateTime } from '../../lib/utils';
 
 const time = (at: number | null) => (at ? formatClock(at) : '—');
@@ -69,6 +72,42 @@ function ScreenRow() {
         网页 {w} × {h}，{r(dpr)} 倍像素（约 {Math.round(sw * dpr)} × {Math.round(sh * dpr)} 实际像素）
         <span className="block text-[12px] text-ink-3">
           平板点餐页按 {r(scale)} 倍显示{bx >= 0.5 ? `，左右各多出 ${Math.round(bx)}` : by >= 0.5 ? `，上下各多出 ${Math.round(by)}` : ''}（设计稿 1024 × 768）
+        </span>
+      </dd>
+    </>
+  );
+}
+
+/** 本机名称（防并发 BK12）：「正在操作」标签上写是哪一台；没起的用登记的终端编号 */
+function DeviceNameRow() {
+  const saved = useDeviceName();
+  const terminal = useTerminalState().terminal;
+  const [name, setName] = useState(saved);
+  const [failed, setFailed] = useState(false);
+  const save = () => setFailed(!saveDeviceName(name));
+  return (
+    <>
+      <dt className="self-center text-ink-3">
+        <label htmlFor="device-name">本机名称</label>
+      </dt>
+      <dd>
+        <span className="flex flex-wrap items-center gap-2">
+          <Input
+            id="device-name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && save()}
+            maxLength={MAX_DEVICE_NAME}
+            placeholder={terminal ?? '例如 收银台1'}
+            className="w-44"
+            data-testid="device-name"
+          />
+          <Button size="sm" variant="secondary" onClick={save} disabled={name.trim() === saved} data-testid="device-name-save">
+            {name.trim() === saved && saved ? '已保存' : '保存'}
+          </Button>
+        </span>
+        <span className={cn('block text-[12px]', failed ? 'font-bold text-clay' : 'text-ink-3')}>
+          {failed ? '没存上：这台机器的浏览器存不了东西' : '别的员工看到「谁正在结账、加单」时写在名字后面，只影响这台机器'}
         </span>
       </dd>
     </>
@@ -155,6 +194,7 @@ export function NetworkPage() {
             <dt className="text-ink-3">本机存储</dt>
             <dd className={cn(!storageOk && 'font-bold text-clay')}>{storageOk ? '能用（「结果待确认」存得下）' : '不能用：记账类操作会拦着不让提交，请联系店主清理浏览器数据'}</dd>
             <ScreenRow />
+            <DeviceNameRow />
           </dl>
           {versionMismatch && (
             <Notice

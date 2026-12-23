@@ -12,6 +12,7 @@ import { HKD_RATE_MAX_PPM, HKD_RATE_MIN_PPM } from '@shared/cashier-v8230';
 import { MAX_TAG_DEPOSIT } from '@shared/tag-deposit';
 import { MAX_COMP_LIMIT_CENTS } from '@shared/line-discount';
 import { MAX_SERVICE_FEE_BP } from '@shared/table-charges';
+import { MAX_DEVICE_NAME, MAX_PRESENCE_ITEMS, MAX_PRESENCE_TARGETS } from '@shared/desk-presence';
 import { MAX_REPEAT_MINUTES } from '@shared/repeat-order';
 import { ROUND_OFF_MODES } from '@shared/frontdesk-billing';
 import { MAX_MASSAGE_GIFT_EVERY, massageGiftBareOptions, type MassageGiftRules } from '@shared/cashier-gifts';
@@ -20,6 +21,7 @@ import type { Deps } from '../../lib/context';
 import { badRequest, forbidden, notFound } from '../../lib/errors';
 import { idParam, parse } from '../../lib/validate';
 import { checkBackfillAt } from './backfill';
+import { deskPresence } from './desk-presence';
 import { moveLines, postCharges, voidLine, type PostInputData } from './bills';
 import { splitLine } from './line-split';
 import { discountLine, revokeLineDiscount } from './line-discounts';
@@ -181,6 +183,8 @@ const RulesInput = z.object({
   roundOff: z.enum(ROUND_OFF_MODES, '请选抹零的档'),
   // 防并发 BK7（店主 2026-12-22）：重复下单提醒往回看几分钟，0 = 关
   repeatOrderMinutes: z.number('分钟数要填整数').int('分钟数要填整数').min(0, '分钟数不能为负').max(MAX_REPEAT_MINUTES, `重复下单提醒最多往回看 ${MAX_REPEAT_MINUTES} 分钟`),
+  // 防并发 BK12、BK13：正在操作标签（谁正在结账、加单）
+  deskPresence: z.boolean('请选开或关'),
   // 按摩礼遇（店主 2026-12-12 至 12-13，AY15，docs/CASHIER_GIFTS.md）：开关、会员 / 非会员每满多少得一张（分）、12 / 24 小时裸票对到哪张门票（编码）
   massageGift: z.object({
     enabled: z.boolean('请选开或关'),
@@ -189,6 +193,17 @@ const RulesInput = z.object({
     bare12hCode: giftBareCode('12 小时'),
     bare24hCode: giftBareCode('24 小时'),
   }),
+});
+
+const PresenceTargets = z.array(z.number().int().positive()).max(MAX_PRESENCE_TARGETS).default([]);
+const PresenceInput = z.object({
+  page: z.uuid('页面编号不对'),
+  seq: z.number().int().positive(),
+  device: z.string().trim().max(MAX_DEVICE_NAME).default(''),
+  items: z
+    .array(z.object({ action: z.enum(['settle', 'add']), visitIds: PresenceTargets, sessionIds: PresenceTargets }))
+    .max(MAX_PRESENCE_ITEMS)
+    .default([]),
 });
 
 /** 按摩礼遇选的裸票（保存时核对）：编码要对到一张能当这一档裸票的门票；之后那张票停用了，结账按自动取的减（massageGiftBareOf 的 stale） */
@@ -212,6 +227,11 @@ export function registerFrontdeskRoutes(app: FastifyInstance, deps: Deps) {
   // 8.1.15：手牌板带会员的档阶与手上能用的券（发卡台认身份、收银台提醒），同一个只读快照里补
   app.get('/api/frontdesk/board', { preHandler: guard('frontdesk.read') }, async () =>
     readSnapshot(sql, async (tx) => withMemberMarks(tx, await getBoard(tx), await businessDate(tx, deps, new Date()))),
+  );
+
+  // 正在操作标签（防并发 BK12）：页面开着时每 10 秒报到一次（正在给谁结账、加单），回别处正在做的
+  app.post('/api/frontdesk/presence', { preHandler: guardAny('frontdesk.read', 'frontdesk.checkout', 'dining.order', 'dining.kitchen') }, async (req) =>
+    deskPresence(sql, ctxOf(req), parse(PresenceInput, req.body)),
   );
 
   // 收银台中栏连续账单（8.3.26 I22）：一次取同组几张手牌的详情（按入参顺序），带会员此刻能用的储值（I14 / I15）；

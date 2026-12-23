@@ -123,6 +123,7 @@
     "shiftBlind": true,
     "manualScanPayBlock": true,
     "repeatOrderMinutes": 3,
+    "deskPresence": true,
     "invoiceQrBaseUrl": "",
     "cabinetParity": "none",
     "serviceFeeBp": 0,

@@ -13,6 +13,7 @@ import { MAX_TABLES_PER_CHECKOUT, type PendingDish, type TableCheckoutPreview, t
 import type { ReturnableSession } from '@shared/dining-v8224';
 import { formatYuan } from '@shared/money';
 import { api, errorMessage } from '../../lib/api';
+import { claimDesk } from '../../lib/deskPresence';
 import { formatDateTime } from '../../lib/utils';
 import { chargeLines, couponChoices, pickTables } from './tableDeskBills';
 import { askReason, askUntil, cancelFlow, canOrder, type FlowCtx } from './tableDeskFlows';
@@ -99,6 +100,18 @@ async function pickCoupon(c: FlowCtx, pv: TableCheckoutPreview, title: string): 
  * 没点过菜的先问撤台还是结 ¥0；应收是 ¥0 的不用收钱（照旧版能结 ¥0，桌子空出来）
  */
 export async function checkoutFlow(c: FlowCtx, t: Tile, extra: readonly number[] = []) {
+  let release = () => {};
+  try {
+    // 取到核对以后别处看得到「正在给这几桌结账」（防并发 BK12）；收完、不结了、转到结账面板就消失（面板自己登记）
+    await settleTables(c, t, extra, (sessionIds) => {
+      release = claimDesk({ action: 'settle', sessionIds });
+    });
+  } finally {
+    release();
+  }
+}
+
+async function settleTables(c: FlowCtx, t: Tile, extra: readonly number[], onSettle: (sessionIds: number[]) => void) {
   const s = t.session;
   if (!s) return c.no(`${t.name} 没在用餐，不用结账`);
   if (c.blocked()) return;
@@ -132,6 +145,7 @@ export async function checkoutFlow(c: FlowCtx, t: Tile, extra: readonly number[]
     return c.say(`${t.name} 没取到结账核对`, errorMessage(e), t.id, 'error');
   }
   if (pv.sessions.length > MAX_TABLES_PER_CHECKOUT) return c.no(`一次最多结 ${MAX_TABLES_PER_CHECKOUT} 桌`, '并台的一组会一起带上，少选几桌再结');
+  onSettle(pv.sessions.map((x) => x.sessionId));
   const names = pv.sessions.map((x) => x.tableName).join(' + ');
   const title = `结账 · ${names}`;
   const charges = chargeLines(pv).join('\n');

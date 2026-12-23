@@ -25,6 +25,7 @@ import { AppShell } from './components/AppShell';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { NetworkBanner } from './components/NetworkBanner';
 import { ToastProvider } from './components/Toast';
+import { DeskPresenceHost } from './components/DeskPresenceHost';
 import { RepeatOrderAsk } from './components/RepeatOrderAsk';
 import { Button, Spinner } from './components/ui';
 import { LogoMark } from './components/Brand';
@@ -782,6 +783,7 @@ export function App() {
         <RouterProvider router={router} />
         <NetworkBannerHost />
         <RepeatOrderAskHost />
+        <DeskPresenceHost />
         <ThemeHost />
       </ToastProvider>
     </QueryClientProvider>

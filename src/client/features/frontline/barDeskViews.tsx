@@ -6,7 +6,9 @@ import type { DiningReceipt, DiningReceiptLine, DiningReceiptOrder, KitchenItem,
 import { DINING_OUTLET_LABELS, kitchenElapsed } from '@shared/dining';
 import { pickupLabel } from '@shared/dining-meals';
 import { formatYuan } from '@shared/money';
+import { deskTargetOf } from '../../lib/deskPresence';
 import { cn, formatTime } from '../../lib/utils';
+import { DeskPresenceNote } from '../frontdesk/DeskPresence';
 import { Money } from '../../components/Money';
 import { Badge, Kbd } from '../../components/ui';
 import { methodOptionsOf } from '../dining/DishOptionsDialog';
@@ -473,6 +475,7 @@ export function CartPanel({ ord, acts, pending, onSubmit }: { ord: BarOrder; act
         <p className="truncate text-[12px] text-ink-3" title={gift ? `门票客人（免票的除外）入场后第一杯赠、之后每 ${gift} 小时再赠一杯，下单时柚子自动免最贵的那杯；没挂手牌的桌台不送` : undefined}>
           {t ? (t.kind === 'guest' ? `挂手牌，收银台一起结${gift ? ` · 每 ${gift} 小时赠一杯` : ''}` : `记在桌上，桌台结账${gift ? ' · 不赠饮' : ''}`) : '感应手牌，或敲手牌号、桌号回车'}
         </p>
+        {t && <DeskPresenceNote {...deskTargetOf(t)} className="mt-1.5" />}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-2" data-testid="bar-cart-lines">
         {ord.lines.map((l, i) => (

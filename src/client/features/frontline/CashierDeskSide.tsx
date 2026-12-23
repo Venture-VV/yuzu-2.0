@@ -7,6 +7,7 @@ import { COUPON_PLATFORM_LABELS, type CheckoutDetail, type CheckoutPreview, type
 import type { CheckoutCouponOption } from '@shared/coupons';
 import type { BoardTag, VisitDetail } from '@shared/frontdesk';
 import { formatYuan } from '@shared/money';
+import { useDeskAction } from '../../lib/deskPresence';
 import type { useSession } from '../../lib/session';
 import { cn, displayTimeZone } from '../../lib/utils';
 import { LoadFailed } from '../../components/LoadFailed';
@@ -14,6 +15,7 @@ import { Money } from '../../components/Money';
 import type { useToast } from '../../components/Toast';
 import { Kbd, Skeleton } from '../../components/ui';
 import { riskOf, rowLabel, type CountCardPick, type Mate, type StagedCoupon, type StagedReduce } from './cashierDeskModel';
+import { DeskPresenceMark } from '../frontdesk/DeskPresence';
 import { GroupMark } from '../frontdesk/parts';
 import type { usePayRows } from '../frontdesk/payments';
 import { useGuestRules, type useBoard, type useCheckoutPreview } from '../frontdesk/queries';
@@ -52,6 +54,7 @@ export function CashierDeskTeam({
   away,
   payIds,
   stayIds,
+  paying,
   mates,
   toggleMate,
   select,
@@ -83,6 +86,8 @@ export function CashierDeskTeam({
   payIds: number[];
   /** CX10：标成「留下 · 先付到现在」的几张 */
   stayIds: number[];
+  /** 正在收款：别处看得到「正在给这几张结账」（防并发 BK12） */
+  paying: boolean;
   mates: Mate[];
   toggleMate: (id: number) => void;
   toast: ReturnType<typeof useToast>;
@@ -113,6 +118,7 @@ export function CashierDeskTeam({
   now: number;
 }) {
   const risksOf = useRiskOf(now);
+  useDeskAction(paying ? 'settle' : null, { visitIds: [...payIds, ...stayIds] });
   const inTeam = (!!v && open) || opening;
   return (
     <section className="flex min-h-0 w-full shrink-0 flex-col rounded-[14px] border border-line bg-card lg:w-[clamp(190px,22cqw,280px)]" data-testid="team-tags">
@@ -206,6 +212,7 @@ export function CashierDeskTeam({
                       ) : (
                         <span className="block truncate text-[12px] text-ink-3">
                           {m.merged && <span className="mr-1 rounded-sm bg-ember px-1 font-bold text-on-bright">加入本单</span>}
+                          <DeskPresenceMark visitIds={[m.visitId]} className="mr-1" />
                           {m.master && <span className="mr-1 rounded-sm bg-pine-tint px-1 font-bold text-pine">主手牌</span>}
                           {/* 前台体验 04：发卡台标了儿童的（手牌板上的客人类型） */}
                           {isKid(inStore.find((t) => t.visit?.id === m.visitId)?.visit?.guestCategory) && <KidMark code={`team-${m.tagCode}`} className="mr-1" />}
@@ -302,7 +309,9 @@ export function CashierDeskTeam({
                           {visit.memberGradeLabel ?? '会员'}
                         </span>
                       )}
-                      <span className={cn('truncate', !visit.memberName && 'text-ink-3')}>{visit.memberName ?? (visit.guestLabel || '散客')}</span>
+                      <DeskPresenceMark visitIds={[visit.id]}>
+                        <span className={cn('truncate', !visit.memberName && 'text-ink-3')}>{visit.memberName ?? (visit.guestLabel || '散客')}</span>
+                      </DeskPresenceMark>
                     </span>
                     <Money cents={visit.amountCents} className="justify-self-end text-[13px] font-semibold whitespace-nowrap" />
                     {/* 窄屏也给同行和风险标记整行，金额不参与这一行的排版。 */}

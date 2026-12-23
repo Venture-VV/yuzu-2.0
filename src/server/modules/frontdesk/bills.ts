@@ -31,6 +31,7 @@ import { locateCharges, locateSession } from '../locations';
 import { currentStoreId } from '../../lib/store-context';
 import { assertNotAwayLocked, assertVisitWritable } from './away-lock';
 import { revokeBuffetOfMeal } from './line-discounts';
+import { assertNotSettling } from './desk-presence';
 import { assertNoRepeat } from './repeat-order';
 import { defaultPassItemId, loadPlayPass, loadPlayPassRules, MANUAL_PASS_REASON, zeroForPlayPass } from '../play-pass-data';
 
@@ -455,6 +456,8 @@ export async function postChargesTx(tx: Tx, deps: Deps, visitId: number, input: 
       throw unprocessable('MP_ORDER_LIMIT', `一单最多 ${channel.maxQuantity} 份、¥${channel.maxTotal / 100}，这一单 ${quantity} 份、¥${total / 100}；多的请服务员点`, { quantity, total });
     }
   }
+  // 别处正在给这张手牌结账：加单先问一句（防并发 BK13）
+  await assertNotSettling(tx, { visitId: visit.id, ctx });
   // 重复下单提醒（防并发 BK7）：别处刚点过同样的先问一句；补录纸质单按纸上的时间记、异常处置的加收不问
   if (!backfill && meta.opType !== 'visit_incident') await assertNoRepeat(tx, { billId: bill!.id, where: '手牌', lines, extendId: options.session?.extendId, at, ctx });
 
