@@ -161,6 +161,7 @@
 ## 7. 多 AI 分工与规则
 
 - [#384 登记](https://github.com/tiebanyinshi/yuzu-2.0/issues/384#issuecomment-7952403005) · #960 数据管理中心，`1081_board_releases.sql`、`1082_board_releases_validate.sql` 新增按店按营业日的复核发布版本与操作作废约束。回滚见 [1082](rollback/1082_board_releases_validate.down.sql)、[1081](rollback/1081_board_releases.down.sql)。
+- [#384 登记](https://github.com/tiebanyinshi/yuzu-2.0/issues/384#issuecomment-7987178264) · 对客按摩双 APK 设备绑定（店主 2026-12-23，`docs/ROOM_TERMINAL.md` 第 11 节，GM10–GM14），`1087_guest_massage_devices.sql` 新表 `guest_massage_devices`（每只 APK 一行：设备钥匙摘要、6 位终端号、绑定位置；外键与 CHECK 先 `NOT VALID`，不改已有表与数据）、`1088_guest_massage_devices_validate.sql` 不开事务 `VALIDATE`。回滚见 [1088](rollback/1088_guest_massage_devices_validate.down.sql)、[1087](rollback/1087_guest_massage_devices.down.sql)。
 
 **管家部 8.0.12（店主 2026-11-11 直接授权 Codex 开发独立 PR）**：从最新 main 接入已完成的管家会员工作台；复用企业登录、岗位权限、导航、PostgreSQL 与审计，不另开独立站点或 iframe。管家会员从零逐个纳入，保留独立六位顺序编码、人工余额核对、手机拍单、浏览器本机 OCR、名称核准、预约接待、待办交班与经理监管。迁移预留 `135`（跳过已登记的 `130`–`134`）；版本 `8.0.12` 由店主明确指定。仅提交 PR，不更新任何企业运行实例；待独立验收、店主合并及正式发布窗口。规则见 PENDING_DECISIONS 的 GJ01–GJ10。
 

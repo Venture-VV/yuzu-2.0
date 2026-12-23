@@ -1,13 +1,13 @@
 // 对客按摩双 APK（包房按摩 / 休息按摩，店主 2026-12-19，方式 C，迁移 1029–1030）集成测试：
 //   1) 员工固定权限卡绑定与停用：独立于 CQ4 收银快捷授权，全店芯片互斥（与手牌、技师工牌互斥）；
-//   2) 双 APK 绑房与同房共存：支持「客房」业态，同终端号在同间房共绑（yuzu_gm_space Cookie）不踢出另一只 APK；
+//   2) 双 APK 同房共存：支持「客房」业态，同一间房的包房按摩与休息按摩各凭设备钥匙绑定（店主 2026-12-23 起后台输入终端号绑），互不踢出；
 //   3) 目录按系统项目分类（item_room_groups）与时长返回，支持后台配置调整；
 //   4) 下单前必须员工刷固定权限卡解锁，一次性凭证消费后不可复刷；
 //   5) 方式 C：
 //      - 休息按摩（mode = 'lounge'）：直连挂账派钟（bill_lines + technician_sessions + guest_massage_orders），幂等重提不重复挂账；
 //      - 包房按摩（mode = 'room'）：暂不扣账，进待康美排房单并 0.5 秒唤醒康美（room.arrange 权限可读可排房可取消），排房后标 arranged。
 
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect } from 'vitest';
 import { test } from './steps';
 import { businessDateOf, minuteOfDay } from '../src/shared/business-date';
@@ -26,6 +26,7 @@ import type {
 import type { SpaceLedger } from '../src/shared/spaces';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { pairTv } from './guest-massage-pair';
 
 let ctx: TestContext;
 let termPrimary = '';
@@ -103,45 +104,13 @@ beforeAll(async () => {
   expect(kmId).toBeGreaterThan(0);
   kangmeiCookie = await login(ctx.app, 'kangmei01');
 
+  // 本店的终端号账号（电视背后的经办人）；电视不用它登录，凭设备钥匙认位置（店主 2026-12-23）
   await createStaff(ctx.sql, { username: 'rt_gm01', displayName: '对客终端号', role: 'room_terminal', password: PASSWORD, mustChangePassword: false });
-  const baseSession = await login(ctx.app, 'rt_gm01');
-  // 第一只 APK 绑客房 L101（主绑定）
-  const key1 = randomBytes(32).toString('base64url');
-  const bind1 = await ctx.app.inject({
-    method: 'POST',
-    url: '/api/room-terminal/guest-massage/bind',
-    headers: { cookie: baseSession },
-    payload: { deviceKey: key1, spaceId: spaceId.L101, replace: false, coBind: true },
-  });
-  expect(bind1.statusCode, bind1.body).toBe(200);
-  const c1 = bind1.cookies.find((c) => c.name === 'yuzu_room_terminal')!;
-  termPrimary = `${baseSession}; ${c1.name}=${c1.value}`;
-
-  // 第二只 APK 共绑同一间客房 L101（不踢出第一只）
-  const baseSession2 = await login(ctx.app, 'rt_gm01');
-  const key2 = randomBytes(32).toString('base64url');
-  const bind2 = await ctx.app.inject({
-    method: 'POST',
-    url: '/api/room-terminal/guest-massage/bind',
-    headers: { cookie: baseSession2 },
-    payload: { deviceKey: key2, spaceId: spaceId.L101, replace: false, coBind: true },
-  });
-  expect(bind2.statusCode, bind2.body).toBe(200);
-  const c2 = bind2.cookies.find((c) => c.name === 'yuzu_gm_space')!;
-  termCoBound = `${baseSession2}; ${c2.name}=${c2.value}`;
-
-  // 第三只 APK 绑定休息大厅床位 L105（测试方式 C 休息按摩直连挂账派钟）
-  const baseSession3 = await login(ctx.app, 'rt_gm01');
-  const key3 = randomBytes(32).toString('base64url');
-  const bind3 = await ctx.app.inject({
-    method: 'POST',
-    url: '/api/room-terminal/guest-massage/bind',
-    headers: { cookie: baseSession3 },
-    payload: { deviceKey: key3, spaceId: spaceId.L105, replace: false, coBind: true },
-  });
-  expect(bind3.statusCode, bind3.body).toBe(200);
-  const c3 = bind3.cookies.find((c) => c.name === 'yuzu_room_terminal')!;
-  termLoungeBed = `${baseSession3}; ${c3.name}=${c3.value}`;
+  // 客房 L101 的电视上装着两只 APK：包房按摩、休息按摩各领一个号，后台各绑一次（同一位置两种 APK 共存）
+  termPrimary = await pairTv(ctx.app, ctx.owner, 'room', spaceId.L101!);
+  termCoBound = await pairTv(ctx.app, ctx.owner, 'lounge', spaceId.L101!);
+  // 休息大厅床位 L105 的休息按摩（测试方式 C 休息按摩直连挂账派钟）
+  termLoungeBed = await pairTv(ctx.app, ctx.owner, 'lounge', spaceId.L105!);
 });
 
 afterAll(async () => ctx?.close());

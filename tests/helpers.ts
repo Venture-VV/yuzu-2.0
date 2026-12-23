@@ -834,6 +834,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '1080_emenu_variant_layout_validate.sql',
   '1081_board_releases.sql',
   '1082_board_releases_validate.sql',
+  '1087_guest_massage_devices.sql',
+  '1088_guest_massage_devices_validate.sql',
 ];
 
 /** 从 first（含）起到最后一个迁移：升级用例从某个版本的库升级时应该应用的迁移 */
