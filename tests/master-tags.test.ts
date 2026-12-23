@@ -368,9 +368,8 @@ test('万能卡手牌分类、芯片号全局互斥、全锁柜开锁与独立�
     let writeEntered: (() => void) | null = null;
 
     const bridge = Fastify({ logger: false });
-    bridge.post('/open', async (req) => {
+    bridge.post('/open', async () => {
       openCalls += 1;
-      const body = req.body as { code: string };
       if (openEntered) {
         const enter = openEntered;
         openEntered = null;
@@ -379,7 +378,7 @@ test('万能卡手牌分类、芯片号全局互斥、全锁柜开锁与独立�
           pauseOpen = resolve;
         });
       }
-      return { code: body.code, opened: true, uncertain: false, message: '可控假桥已开' };
+      return { ok: true, message: '可控假桥已开' };
     });
     bridge.post('/card/write-master', async (req) => {
       writeMasterCalls += 1;

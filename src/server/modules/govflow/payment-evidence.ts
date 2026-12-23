@@ -1,5 +1,5 @@
 // 每笔实付自己的任务和附件。与发票、合同、其他分笔互不销项。
-import type { FastifyInstance, preHandlerAsyncHookHandler } from 'fastify';
+import type { FastifyInstance, FastifyRequest, preHandlerAsyncHookHandler } from 'fastify';
 import { z } from 'zod';
 import { addWorkdays } from '@shared/govflow';
 import { PAYMENT_EVIDENCE_DAYS, type PaymentEvidence } from '@shared/govflow-payment';
@@ -110,8 +110,8 @@ const Backfill = z
   })
   .strict();
 
-// 频率限制在所有接口前由 onRequest 统一执行（lib/protect.ts：按会话/IP 每分钟上限），此处校验单据与实付记录归属
-async function verifyPayoutAccess(db: Db, id: number, payoutId: number, actor: Actor, kind: 'evidence' | 'return', lock = false) {
+// 频率限制在所有接口前由 onRequest 统一执行（lib/protect.ts：按会话/IP 每分钟上限），此处按单据与实付记录校验归属
+async function loadPayoutDoc(db: Db, id: number, payoutId: number, actor: Actor, kind: 'evidence' | 'return', lock = false) {
   const d = await loadDoc(db, id, lock);
   if (d.docType !== 'payment') throw notFound('不是付款申请');
   const roles = await rolesOf(db, actor.id, undefined, docScope(d));
@@ -122,6 +122,80 @@ async function verifyPayoutAccess(db: Db, id: number, payoutId: number, actor: A
   return d;
 }
 
+async function submitEvidence(deps: Deps, req: FastifyRequest, validate: (file: z.infer<typeof Backfill>['screenshot'], label: string) => { buf: Buffer; sha256: string }) {
+  const { id, payoutId } = parse(Params, req.params);
+  const { clientKey, note, screenshot } = parse(Backfill, req.body);
+  const { buf, sha256 } = validate(screenshot, '微信同意截图');
+  const input = { id, payoutId, note, sha256, fileName: screenshot.fileName, mime: screenshot.mime };
+  const actor = req.actor;
+  const run = (db: Sql, storage: 'db' | 'external') =>
+    db.begin(async (tx) => {
+      await setTxTimeouts(tx);
+      if (await replayEvent(tx, clientKey, actor.id, 'evidence', input)) return;
+      const d = await loadPayoutDoc(tx, id, payoutId, actor, 'evidence', true);
+      const [task] = await tx<{ closedAt: Date | null; due: string }[]>`SELECT closed_at,due_on::text AS due FROM gf_payout_tasks WHERE payout_id=${payoutId} FOR UPDATE`;
+      if (!task) throw notFound('这笔实付没有微信补证任务');
+      if (task.closedAt) {
+        const [old] = await tx<{ requestHash: string; staffId: number }[]>`SELECT request_hash,staff_id FROM gf_payment_events WHERE payout_id=${payoutId} AND kind='evidence'`;
+        if (old?.staffId === actor.id && old.requestHash === hashRequest(input)) return;
+        throw conflict('GF_BACKFILLED', '本笔已补登，不能覆盖原件');
+      }
+      const objectId = storage === 'external' ? await registerBlobObject(tx, { domain: 'govflow', sha256, sizeBytes: buf.length }) : null;
+      const [file] = await tx<{ id: number }[]>`INSERT INTO gf_files(owner_type,owner_id,purpose,file_name,mime,size_bytes,sha256,content,uploaded_by,storage,object_id)
+       VALUES ('doc',${id},'ok_screenshot',${screenshot.fileName},${screenshot.mime},${buf.length},${sha256},${storage === 'external' ? null : buf},${actor.id},${storage},${objectId}) RETURNING id`;
+      await recordEvent(tx, id, actor.id, 'evidence', { note, fileId: file!.id, sha256, dueOn: task.due }, { key: clientKey, input, payoutId, ip: req.ip });
+      await tx`UPDATE gf_payout_tasks SET closed_at=now() WHERE payout_id=${payoutId}`;
+      await tx`UPDATE gf_docs SET version=version+1,updated_at=now() WHERE id=${id}`;
+      await notify(tx, [d.createdBy], {
+        kind: 'system',
+        title: '微信实付已补证',
+        body: `${d.bizNo} 实付记录 #${payoutId} 已补齐截图和 OA 说明`,
+        link: `/oa/gov/${id}`,
+        ref: { type: 'gf_payout_task', id: payoutId },
+      });
+    });
+  if ((await blobOffloadMode(deps.sql, 'govflow')) === 'write') {
+    if (await priorEvent(deps.sql, clientKey, actor.id, 'evidence', input)) return { payoutId };
+    await loadPayoutDoc(deps.sql, id, payoutId, actor, 'evidence');
+    const [task] = await deps.sql`SELECT closed_at FROM gf_payout_tasks WHERE payout_id=${payoutId}`;
+    if (!task) throw notFound('这笔实付没有微信补证任务');
+    if (task.closedAt) {
+      await run(deps.sql, 'db');
+      return { payoutId };
+    }
+    await withBlobGcSharedLock(deps.sql, async (conn) => {
+      const storage = await placeBufferBlob(conn, deps.config, 'govflow', sha256, buf);
+      await run(conn, storage);
+      if (storage === 'external') await cleanupQuarantinedAfterCommit(deps.config, 'govflow', sha256);
+    });
+  } else await run(deps.sql, 'db');
+  return { payoutId };
+}
+
+async function reportReturn(deps: Deps, req: FastifyRequest) {
+  const { id, payoutId } = parse(Params, req.params);
+  const { clientKey, reason } = parse(Report, req.body);
+  const input = { id, payoutId, reason };
+  await deps.sql.begin(async (tx) => {
+    await setTxTimeouts(tx);
+    if (await replayEvent(tx, clientKey, req.actor.id, 'return', input)) return;
+    const d = await loadPayoutDoc(tx, id, payoutId, req.actor, 'return', true);
+    const [old] = await tx`SELECT FROM gf_payment_events WHERE kind='return' AND payout_id=${payoutId}`;
+    if (old) throw conflict('GF_BANK_RETURN', '本笔已登记退汇，不得重复登记');
+    await recordEvent(tx, id, req.actor.id, 'return', { reason }, { key: clientKey, input, payoutId, ip: req.ip });
+    await tx`UPDATE gf_docs SET version=version+1,updated_at=now() WHERE id=${id}`;
+    const m = await loadMembers(tx, d.entityId, d.departmentId);
+    await notify(tx, [d.createdBy, ...(m.finance_chief ?? []), ...(m.finance_reviewer ?? [])], {
+      kind: 'system',
+      title: '退汇待核对',
+      body: `${d.bizNo} 实付记录 #${payoutId} 已登记退汇，未恢复可付额`,
+      link: `/oa/gov/${id}`,
+      ref: { type: 'gf_pay_return', id: payoutId },
+    });
+  });
+  return { payoutId };
+}
+
 export function registerEvidenceRoutes(
   app: FastifyInstance,
   deps: Deps,
@@ -129,76 +203,7 @@ export function registerEvidenceRoutes(
   validate: (file: z.infer<typeof Backfill>['screenshot'], label: string) => { buf: Buffer; sha256: string },
 ) {
   const path = '/api/gf/payments/:id/payouts/:payoutId';
-  app.post(path + '/evidence', { preHandler: staffOnly, bodyLimit: 8 * 1024 * 1024 }, async (req) => {
-    const { id, payoutId } = parse(Params, req.params);
-    const { clientKey, note, screenshot } = parse(Backfill, req.body);
-    const { buf, sha256 } = validate(screenshot, '微信同意截图');
-    const input = { id, payoutId, note, sha256, fileName: screenshot.fileName, mime: screenshot.mime };
-    const actor = req.actor;
-    const run = (db: Sql, storage: 'db' | 'external') =>
-      db.begin(async (tx) => {
-        await setTxTimeouts(tx);
-        if (await replayEvent(tx, clientKey, actor.id, 'evidence', input)) return;
-        const d = await verifyPayoutAccess(tx, id, payoutId, actor, 'evidence', true);
-        const [task] = await tx<{ closedAt: Date | null; due: string }[]>`SELECT closed_at,due_on::text AS due FROM gf_payout_tasks WHERE payout_id=${payoutId} FOR UPDATE`;
-        if (!task) throw notFound('这笔实付没有微信补证任务');
-        if (task.closedAt) {
-          const [old] = await tx<{ requestHash: string; staffId: number }[]>`SELECT request_hash,staff_id FROM gf_payment_events WHERE payout_id=${payoutId} AND kind='evidence'`;
-          if (old?.staffId === actor.id && old.requestHash === hashRequest(input)) return;
-          throw conflict('GF_BACKFILLED', '本笔已补登，不能覆盖原件');
-        }
-        const objectId = storage === 'external' ? await registerBlobObject(tx, { domain: 'govflow', sha256, sizeBytes: buf.length }) : null;
-        const [file] = await tx<{ id: number }[]>`INSERT INTO gf_files(owner_type,owner_id,purpose,file_name,mime,size_bytes,sha256,content,uploaded_by,storage,object_id)
-       VALUES ('doc',${id},'ok_screenshot',${screenshot.fileName},${screenshot.mime},${buf.length},${sha256},${storage === 'external' ? null : buf},${actor.id},${storage},${objectId}) RETURNING id`;
-        await recordEvent(tx, id, actor.id, 'evidence', { note, fileId: file!.id, sha256, dueOn: task.due }, { key: clientKey, input, payoutId, ip: req.ip });
-        await tx`UPDATE gf_payout_tasks SET closed_at=now() WHERE payout_id=${payoutId}`;
-        await tx`UPDATE gf_docs SET version=version+1,updated_at=now() WHERE id=${id}`;
-        await notify(tx, [d.createdBy], {
-          kind: 'system',
-          title: '微信实付已补证',
-          body: `${d.bizNo} 实付记录 #${payoutId} 已补齐截图和 OA 说明`,
-          link: `/oa/gov/${id}`,
-          ref: { type: 'gf_payout_task', id: payoutId },
-        });
-      });
-    if ((await blobOffloadMode(deps.sql, 'govflow')) === 'write') {
-      if (await priorEvent(deps.sql, clientKey, actor.id, 'evidence', input)) return { payoutId };
-      await verifyPayoutAccess(deps.sql, id, payoutId, actor, 'evidence');
-      const [task] = await deps.sql`SELECT closed_at FROM gf_payout_tasks WHERE payout_id=${payoutId}`;
-      if (!task) throw notFound('这笔实付没有微信补证任务');
-      if (task.closedAt) {
-        await run(deps.sql, 'db');
-        return { payoutId };
-      }
-      await withBlobGcSharedLock(deps.sql, async (conn) => {
-        const storage = await placeBufferBlob(conn, deps.config, 'govflow', sha256, buf);
-        await run(conn, storage);
-        if (storage === 'external') await cleanupQuarantinedAfterCommit(deps.config, 'govflow', sha256);
-      });
-    } else await run(deps.sql, 'db');
-    return { payoutId };
-  });
-  app.post(path + '/return', { preHandler: staffOnly }, async (req) => {
-    const { id, payoutId } = parse(Params, req.params);
-    const { clientKey, reason } = parse(Report, req.body);
-    const input = { id, payoutId, reason };
-    await deps.sql.begin(async (tx) => {
-      await setTxTimeouts(tx);
-      if (await replayEvent(tx, clientKey, req.actor.id, 'return', input)) return;
-      const d = await verifyPayoutAccess(tx, id, payoutId, req.actor, 'return', true);
-      const [old] = await tx`SELECT FROM gf_payment_events WHERE kind='return' AND payout_id=${payoutId}`;
-      if (old) throw conflict('GF_BANK_RETURN', '本笔已登记退汇，不得重复登记');
-      await recordEvent(tx, id, req.actor.id, 'return', { reason }, { key: clientKey, input, payoutId, ip: req.ip });
-      await tx`UPDATE gf_docs SET version=version+1,updated_at=now() WHERE id=${id}`;
-      const m = await loadMembers(tx, d.entityId, d.departmentId);
-      await notify(tx, [d.createdBy, ...(m.finance_chief ?? []), ...(m.finance_reviewer ?? [])], {
-        kind: 'system',
-        title: '退汇待核对',
-        body: `${d.bizNo} 实付记录 #${payoutId} 已登记退汇，未恢复可付额`,
-        link: `/oa/gov/${id}`,
-        ref: { type: 'gf_pay_return', id: payoutId },
-      });
-    });
-    return { payoutId };
-  });
+  // 频率限制已由全局 onRequest（lib/protect.ts）统一执行
+  app.post(path + '/evidence', { preHandler: staffOnly, bodyLimit: 8 * 1024 * 1024 }, async (req) => submitEvidence(deps, req, validate));
+  app.post(path + '/return', { preHandler: staffOnly }, async (req) => reportReturn(deps, req));
 }
