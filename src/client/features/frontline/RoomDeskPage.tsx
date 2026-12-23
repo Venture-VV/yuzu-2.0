@@ -1291,6 +1291,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
           <RoomFeeConfirmBox rooms={rooms} dept={dept} now={now} onOpen={openRoom} onAct={(r, act) => laterNow.current(r.key, act)} />
           {resume && <ResumeBox key={resume.sig} at={resume} staffName={session.staff.displayName} hidden={(k) => detailKeys.includes(k)} onDone={resumeDone} />}
           <HeldNote holds={holds} room={sel} />
+          {arrange.planAsk}
           {forBooking && <BookingBox bk={forBooking} onCancel={() => setForBooking(null)} />}
           {order ? (
             <OrderBox

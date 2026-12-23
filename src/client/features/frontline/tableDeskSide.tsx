@@ -7,8 +7,8 @@ import { formatYuan } from '@shared/money';
 import { cn, formatDateTime } from '../../lib/utils';
 import { DeskPresenceMark } from '../frontdesk/DeskPresence';
 import { Money } from '../../components/Money';
+import { HeldMark } from '../../components/RecordHold';
 import { Kbd } from '../../components/ui';
-import { HeldMark } from './deskHeld';
 import {
   BUFFET_MODE_TEXT,
   guestOf,

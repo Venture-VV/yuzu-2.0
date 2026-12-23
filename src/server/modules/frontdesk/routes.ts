@@ -12,7 +12,7 @@ import { HKD_RATE_MAX_PPM, HKD_RATE_MIN_PPM } from '@shared/cashier-v8230';
 import { MAX_TAG_DEPOSIT } from '@shared/tag-deposit';
 import { MAX_COMP_LIMIT_CENTS } from '@shared/line-discount';
 import { MAX_SERVICE_FEE_BP } from '@shared/table-charges';
-import { MAX_DEVICE_NAME, MAX_PRESENCE_ITEMS, MAX_PRESENCE_TARGETS } from '@shared/desk-presence';
+import { DESK_ACTIONS, MAX_DEVICE_NAME, MAX_PRESENCE_ITEMS, MAX_PRESENCE_TARGETS } from '@shared/desk-presence';
 import { HOLD_ACTS, HOLD_KINDS, MAX_HOLD_CLAIMS } from '@shared/desk-hold';
 import { MAX_REPEAT_MINUTES } from '@shared/repeat-order';
 import { ROUND_OFF_MODES } from '@shared/frontdesk-billing';
@@ -22,6 +22,7 @@ import type { Deps } from '../../lib/context';
 import { badRequest, forbidden, notFound } from '../../lib/errors';
 import { idParam, parse } from '../../lib/validate';
 import { checkBackfillAt } from './backfill';
+import { conflictStats } from './conflict-stats';
 import { deskPresence } from './desk-presence';
 import { moveLines, postCharges, voidLine, type PostInputData } from './bills';
 import { splitLine } from './line-split';
@@ -211,6 +212,11 @@ const PRESENCE_ROLES = [
   'room.arrange',
   'room.dispatch',
   'room.session',
+  // 预约、客诉、会员充值也先占住（BK29）
+  'booking.manage',
+  'booking.technician',
+  'frontdesk.complaints',
+  'recharge.create',
 ] as const;
 const PresenceTargets = z.array(z.number().int().positive()).max(MAX_PRESENCE_TARGETS).default([]);
 const PresenceInput = z.object({
@@ -218,7 +224,7 @@ const PresenceInput = z.object({
   seq: z.number().int().positive(),
   device: z.string().trim().max(MAX_DEVICE_NAME).default(''),
   items: z
-    .array(z.object({ action: z.enum(['settle', 'add']), visitIds: PresenceTargets, sessionIds: PresenceTargets }))
+    .array(z.object({ action: z.enum(DESK_ACTIONS), visitIds: PresenceTargets, sessionIds: PresenceTargets }))
     .max(MAX_PRESENCE_ITEMS)
     .default([]),
   // 先占住（BK19）：旧页面不带，当作没占
@@ -651,6 +657,10 @@ export function registerFrontdeskRoutes(app: FastifyInstance, deps: Deps) {
 
   // ── 规则与自检 ──
   app.get('/api/frontdesk/rules', { preHandler: guard('frontdesk.read') }, async () => loadFrontdeskRules(sql));
+  // 防并发每周冲突统计（BK31）：最近几周提前拦下、到提交才被退回各多少次
+  app.get('/api/frontdesk/conflict-stats', { preHandler: guard('frontdesk.read') }, async (req) =>
+    conflictStats(sql, parse(z.object({ weeks: z.coerce.number('周数不正确').int('周数不正确').min(1, '至少看一周').max(12, '最多看十二周').default(4) }), req.query).weeks),
+  );
 
   // 只改提交的字段，其余沿用当前规则；合并后整体校验（v0.7.22：在锁里读当前规则再合并，两人同时改不同字段不会互相覆盖）
   app.put('/api/frontdesk/rules', { preHandler: guard('settings.manage') }, async (req) => {

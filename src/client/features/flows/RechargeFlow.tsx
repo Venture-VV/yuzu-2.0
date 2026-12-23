@@ -12,6 +12,7 @@ import { qk, useCatalog } from '../../lib/queries';
 import { useCan, useSession } from '../../lib/session';
 import { cn } from '../../lib/utils';
 import { Money } from '../../components/Money';
+import { useRecordHold } from '../../components/RecordHold';
 import { Badge, Button, ConfirmCheck, Field, Input, MoneyInput, Notice, PendingBadge, Skeleton } from '../../components/ui';
 import { BalanceChange, FlowFrame, OperationStatus, OverLimitCard, PendingRecovery, SuccessHeader, SummaryRow, type Step } from './parts';
 import { isBusy, isLocked, useOperation } from './useOperation';
@@ -31,18 +32,39 @@ const METHOD_ICONS: Record<PaymentMethod, typeof Smartphone> = {
   other: Ellipsis,
 };
 
-export function RechargeFlow({
-  member,
-  onClose,
-  onSwitchToConsume,
-  due,
-}: {
+interface RechargeProps {
   member: MemberDetail;
   onClose: () => void;
   onSwitchToConsume: () => void;
   /** 从收银台来的（8.3.37 I13）：这一单要付多少，表单上方推荐至少充多少 */
   due?: { cents: number; label: string };
-}) {
+}
+/** 充到哪一步：open 还在填；locked 钱已经在收、正在入账、结果待确认；done 已入账 */
+type Phase = 'open' | 'locked' | 'done';
+
+/** 先占住（防并发 BK29）：别处正在给同一位会员充值的，打开时就问，免得同一笔充两次；开始收钱以后不收起来 */
+export function RechargeFlow(props: RechargeProps) {
+  const { member, onClose } = props;
+  const [phase, setPhase] = useState<Phase>('open');
+  const held = useRecordHold({
+    kind: 'member',
+    act: 'recharge',
+    id: phase === 'done' ? null : member.id,
+    name: `会员 ${member.name}`,
+    swap: '先不充',
+    why: '同一笔充两次，两笔都会进储值，多的要人工退。',
+    locked: phase !== 'open',
+    onDrop: onClose,
+  });
+  return (
+    <>
+      {held}
+      <RechargeSteps {...props} onPhase={setPhase} />
+    </>
+  );
+}
+
+function RechargeSteps({ member, onClose, onSwitchToConsume, due, onPhase }: RechargeProps & { onPhase: (p: Phase) => void }) {
   const can = useCan();
   const session = useSession();
   const qc = useQueryClient();
@@ -193,6 +215,9 @@ export function RechargeFlow({
   const busy = isBusy(op.state);
   const locked = isLocked(op.state);
   const shiftReady = useShiftReady();
+  const [scanning, setScanning] = useState(false);
+  const phase: Phase = op.state.status === 'success' ? 'done' : busy || locked || op.adopted || payTx || scanning ? 'locked' : 'open';
+  useEffect(() => onPhase(phase), [phase, onPhase]);
 
   if (op.adopted && op.state.status !== 'success') {
     return (
@@ -508,6 +533,7 @@ export function RechargeFlow({
               provider={method}
               amountCents={paid ?? null}
               purpose="recharge"
+              onOpen={setScanning}
               onPaid={(tx) => {
                 setPayTx(tx);
                 setConfirmed(true);

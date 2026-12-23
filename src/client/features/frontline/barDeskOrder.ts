@@ -120,7 +120,7 @@ export function useBarOrder(o: { kit: ReturnType<typeof useAsk>; outlet: BarOutl
     pick: doneOnFound,
     keepsForm: !!target && cart.length > 0,
   });
-  useDeskAction(target && cart.length ? 'add' : null, deskTargetOf(target)); // 别处看得到「正在加单」（防并发 BK12）
+  useDeskAction(target && (cart.length ? 'add' : 'view'), deskTargetOf(target)); // 别处看得到「正在加单」（防并发 BK12）；还没点菜写「已打开」（BK28）
 
   const info = (title: string, body?: string) => toast({ tone: 'info', title, body });
   const bad = (title: string, body?: string) => toast({ tone: 'error', title, body });

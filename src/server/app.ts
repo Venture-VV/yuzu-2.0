@@ -38,7 +38,7 @@ import { registerCatalogRoutes } from './modules/catalog';
 import { registerCatalogOfficialRoutes } from './modules/catalog-official';
 import { registerServiceFeeExemptRoutes } from './modules/service-fee-exempt';
 import { registerFrontdeskRoutes } from './modules/frontdesk/routes';
-import { registerCashierRequestRoutes } from './modules/frontdesk/index';
+import { noteRejected, registerCashierRequestRoutes } from './modules/frontdesk/index';
 import { registerDiningV8230Routes } from './modules/dining-v8230';
 import { registerPartHoldRoutes } from './modules/part-hold';
 import { registerDeptStockRoutes } from './modules/inventory/dept-stock';
@@ -338,6 +338,8 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   app.addHook('onError', async (req, _reply, error) => {
     const code = error instanceof AppError ? error.code : (error as { code?: unknown }).code;
     if (typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,40}$/.test(code)) probeCode.set(req, code);
+    // 防并发每周冲突统计（BK31）：两处同时做才常见的几种拒绝，按店记一次（只记次数）
+    if (error instanceof AppError) noteRejected(error.code);
   });
   app.addHook('onResponse', async (req, reply) => {
     try {

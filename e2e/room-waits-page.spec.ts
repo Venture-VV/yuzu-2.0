@@ -47,7 +47,7 @@ async function checkinGuests(page: Page, count: number): Promise<{ visitId: numb
 test.describe('康美养生排队等房二级页面与自适应排版', () => {
   test.setTimeout(60_000);
 
-  test('入口跳转、未满房拦截、VIP 2:1 排队展示与四端视口零溢出', async ({ page }, info) => {
+  test('入口跳转、未满房拦截、VIP 2:1 排队展示与四端视口零溢出', async ({ page, browser }, info) => {
     test.skip(info.project.name !== '门店电脑', '会建临时房型与手牌（结束全量清理），只在门店电脑项目跑一次并切换四端视口检查自适应');
     await login(page);
 
@@ -174,6 +174,31 @@ test.describe('康美养生排队等房二级页面与自适应排版', () => {
       await expect(rows.nth(0)).toContainText('占优先名额 1/2');
       await expect(rows.nth(1)).toContainText(guests[1]!.tagCode);
       await expect(rows.nth(1)).toContainText('未满 20 分钟');
+
+      // 先占住（防并发 BK29）：另一处登录正在取消同一位，这里写着谁；点取消先问，先不处理就收起来
+      const waitId = (await rows
+        .nth(1)
+        .getByTestId(/^room-wait-cancel-/)
+        .getAttribute('data-testid'))!
+        .split('-')
+        .at(-1)!;
+      const other = await browser.newContext({ baseURL: info.project.use.baseURL });
+      const li = await other.newPage();
+      try {
+        await login(li);
+        await li.goto('/crm/room-center/waits');
+        await li.getByTestId(`room-wait-cancel-${waitId}`).click();
+        await expect(page.getByTestId(`room-wait-held-by-${waitId}`)).toContainText('正在处理', { timeout: 20_000 });
+        await page.getByTestId(`room-wait-cancel-${waitId}`).click();
+        await expect(page.getByTestId('record-held')).toContainText('后点的会没改成');
+        await page.getByTestId('record-held-swap').click();
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+        await expect(li.getByTestId('room-wait-cancel-confirm')).toBeVisible();
+        await li.goto('about:blank');
+        await expect(page.getByTestId(`room-wait-held-by-${waitId}`)).toHaveCount(0, { timeout: 20_000 });
+      } finally {
+        await other.close();
+      }
 
       // 5. 四端视口自适应排版验证（无横向溢出、核心控件可见）
       const viewports = [

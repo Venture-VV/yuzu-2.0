@@ -118,7 +118,8 @@ export function CashierDeskTeam({
   now: number;
 }) {
   const risksOf = useRiskOf(now);
-  useDeskAction(paying ? 'settle' : null, { visitIds: [...payIds, ...stayIds] });
+  // 打开着账单就写「已打开」（防并发 BK28），开始收款改成「正在结账」
+  useDeskAction(paying ? 'settle' : v && open ? 'view' : null, { visitIds: paying ? [...payIds, ...stayIds] : v ? [v.id] : [] });
   const inTeam = (!!v && open) || opening;
   return (
     <section className="flex min-h-0 w-full shrink-0 flex-col rounded-[14px] border border-line bg-card lg:w-[clamp(190px,22cqw,280px)]" data-testid="team-tags">

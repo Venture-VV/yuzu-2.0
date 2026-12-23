@@ -60,6 +60,7 @@ import { bindNightSlips } from './NightSlip';
 import type { useAsk } from './deskKit';
 import { START_AGO_CHOICES, startModeOf, startProblem, startText, startedAtOf } from './roomDeskMerge';
 import { askHeldBy, TURN_WORDS } from './deskHeld';
+import { useGuestPlan } from './guestPlan';
 import { useOrderHold, type RoomHolds } from './roomDeskHolds';
 import { techAlso, useOrderTech } from './techHolds';
 import { oneSeat, singleFallback } from './roomRandom';
@@ -597,6 +598,12 @@ export function useArrange(c: ArrangeCtx) {
     },
     joinIn: () => setOrder((o) => (o ? { ...o, join: true, autoRoom: false } : o)),
   });
+  // 别处正在给同一位客人安排、加单、结账（防并发 BK30）：选上就问，先不安排的这一单放下
+  const planAsk = useGuestPlan(order ? [order.guest] : [], () => {
+    if (kit.ask) kit.done(null);
+    setOrder(null);
+    no('这一位先不安排', '跟那边对好了再刷一次手牌');
+  });
   useOrderTech({
     kit,
     holds: c.holds.tech,
@@ -1101,6 +1108,7 @@ export function useArrange(c: ArrangeCtx) {
   return {
     order,
     setOrder,
+    planAsk,
     item,
     /** 这一单现在能选的项目（先选了房间的只列这间能做的，需求 4） */
     itemChoices,

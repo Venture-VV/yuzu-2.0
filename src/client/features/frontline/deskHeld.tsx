@@ -2,7 +2,6 @@
  * 先占住（防并发 BK19，店主 2026-12-23）各页共用的一问与「先占住再做」：房间（roomDeskHolds.tsx）、桌台、台位、技师都用这一份。
  * 占不上、取不到、后台关了都照常往下走，服务端提交时照旧核对。
  */
-import { Hand } from 'lucide-react';
 import { useMemo, useRef } from 'react';
 import { holdShort, holdText, holdsClash, type DeskHold, type HoldAct, type HoldClash, type HoldKind } from '@shared/desk-hold';
 import { presenceWho } from '@shared/desk-presence';
@@ -34,6 +33,8 @@ export const TURN_WORDS: HeldWords = {
   take: '照轮钟先派给这位',
   tip: '轮钟不能跳过排在前面的，等他派完最省事',
 };
+/** 客诉这样一条一条处理的：处理结果只能写一次 */
+export const RECORD_WORDS: HeldWords = { swap: '先不处理', swapSub: '让他处理', keep: '他那一步停下', tip: '处理结果只能写一次，后写的会被退回；他走开了、或者跟他说好了，再接手' };
 export const SPOT_WORDS: HeldWords = { swap: '换一台', swapSub: '这台让给他', keep: '他那一步停下，换一台再开' };
 
 /** 别处占着时先问一句；返回要不要接手 */
@@ -141,15 +142,4 @@ export function useHeldSpots(c: { kind: HoldKind; words: HeldWords; kit: Kit; ba
     run: (key: string, name: string, act: HoldAct, fn: () => Promise<unknown> | unknown) =>
       go({ name, want: { kind: c.kind, act, keys: [key], party: null, seats: null }, known: all.get(key) ?? [], words: c.words }, fn),
   };
-}
-
-/** 桌台、台位格子上写的「小王 正在开台」 */
-export function HeldMark({ text, testId }: { text: string | undefined; testId: string }) {
-  if (!text) return null;
-  return (
-    <span className="mt-0.5 flex w-full items-start gap-1 text-[12px] font-medium text-yuzu-deep" data-testid={testId}>
-      <Hand className="mt-0.5 size-3 shrink-0" aria-hidden />
-      <span className="min-w-0">{text}</span>
-    </span>
-  );
 }

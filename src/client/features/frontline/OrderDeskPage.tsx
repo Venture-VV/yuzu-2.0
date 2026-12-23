@@ -217,7 +217,7 @@ export function OrderDeskPage() {
     keepsForm: !!target && cart.length > 0,
   });
   const deskTarget = deskTargetOf(target);
-  useDeskAction(target && cart.length ? 'add' : null, deskTarget); // 别处看得到「正在加单」（防并发 BK12）
+  useDeskAction(target && (cart.length ? 'add' : 'view'), deskTarget); // 别处看得到「正在加单」（防并发 BK12）；还没点菜写「已打开」（BK28）
   const pendSummary = op.pending?.summary;
   // 提交中（下单前查点菜单、下单、补标记这一整段）改不了这一单：清空、换人、加减、标记、备注都先等它回来（Codex 审查 8ad0089）；
   // 上一笔「结果待确认」没处理完也改不了（照旧版：表单锁着，查回、按原内容重提或确认作废以后才能另下新单，重提的是原来那一单）

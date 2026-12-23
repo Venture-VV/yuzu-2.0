@@ -18,6 +18,7 @@ import type { ServiceItem } from '@shared/types';
 import { canJoinPriorityProtection, predictPriorityOrder, PRIORITY_PROTECT_MINUTES, VIP_CUT_IN_LIMIT, waitBucketKey, waitedMinutesAt } from '@shared/vip-priority-queue';
 import { LoadFailed } from '../../components/LoadFailed';
 import { Dialog } from '../../components/Overlay';
+import { HeldMark, useHeldTexts, useRecordHold } from '../../components/RecordHold';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Input, Notice, Segmented, Select, Skeleton } from '../../components/ui';
 import { api, ApiError, errorMessage, isRejected } from '../../lib/api';
@@ -98,6 +99,18 @@ export function RoomWaitsPage() {
   const [protectTarget, setProtectTarget] = useState<RoomWaitView | null>(null);
   const [cancelTarget, setCancelTarget] = useState<RoomWaitView | null>(null);
   const [actBusy, setActBusy] = useState(false);
+  // 先占住（防并发 BK29）：别处正在取消、保护同一位排队的，当场问
+  const heldTexts = useHeldTexts('wait', boardQ.refetch);
+  const acting = protectTarget ?? cancelTarget;
+  const heldAsk = useRecordHold({
+    kind: 'wait',
+    act: 'handle',
+    id: acting?.id ?? null,
+    name: `手牌 ${acting?.tagCode ?? ''} 的排队`,
+    why: '两边一起改，后点的会没改成。',
+    locked: actBusy,
+    onDrop: () => (setProtectTarget(null), setCancelTarget(null)),
+  });
   const [lastWait, setLastWait] = useState<{ id: number; tagCode: string; categoryName: string; itemName: string; held: boolean } | null>(null);
 
   const items = useMemo(() => roomItemsFor(catalogQ.data?.items ?? EMPTY_ITEMS, guest?.zone ?? null), [catalogQ.data?.items, guest?.zone]);
@@ -722,6 +735,7 @@ export function RoomWaitsPage() {
                             {w.targetCategoryName ? `${w.targetCategoryName} · ` : ''}
                             {w.itemName} · 原登记 {formatTime(w.createdAt)}
                           </p>
+                          <HeldMark text={heldTexts.get(String(w.id))} testId={`room-wait-held-by-${w.id}`} />
                         </div>
                         {canOp && (
                           <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -871,6 +885,7 @@ export function RoomWaitsPage() {
                                     {isFirst ? ' · 下间空房优先留给此位' : ''}
                                   </span>
                                 </div>
+                                <HeldMark text={heldTexts.get(String(w.id))} testId={`room-wait-held-by-${w.id}`} />
                               </div>
                             </div>
 
@@ -913,6 +928,7 @@ export function RoomWaitsPage() {
         </main>
       )}
 
+      {heldAsk}
       {/* 确认弹窗：普通客人等满 20 分钟手动加入优先保护 */}
       <Dialog
         open={!!protectTarget}
