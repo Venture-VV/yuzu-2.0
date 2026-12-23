@@ -115,11 +115,12 @@ async function mockMenu(target: Page | BrowserContext) {
   });
 }
 
-/** 记下页面发出的写请求（只读的用例最后核对一条都没有） */
+/** 记下页面发出的写请求（只读的用例最后核对一条都没有）。正在操作标签的报到（防并发 BK12）只记在服务器内存里、不写数据，不算 */
 function watchWrites(page: Page) {
   const writes: string[] = [];
   page.on('request', (r) => {
-    if (r.method() !== 'GET' && new URL(r.url()).pathname.startsWith('/api/')) writes.push(`${r.method()} ${new URL(r.url()).pathname}`);
+    const { pathname } = new URL(r.url());
+    if (r.method() !== 'GET' && pathname.startsWith('/api/') && pathname !== '/api/frontdesk/presence') writes.push(`${r.method()} ${pathname}`);
   });
   return writes;
 }
