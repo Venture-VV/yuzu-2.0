@@ -16,7 +16,7 @@ import {
   type VirtualAssetKind,
 } from '@shared/dept-items';
 import { centsToInput, parseYuan } from '@shared/money';
-import { errorMessage } from '../../lib/api';
+import { ApiError, errorMessage } from '../../lib/api';
 import { useErpPending } from '../../lib/erpPending';
 import { useSession } from '../../lib/session';
 import { useResetOnOpen } from '../../lib/useResetOnOpen';
@@ -150,7 +150,7 @@ function AssetForm({ open, onClose, people, deptId, hint, editing }: { open: boo
             platform: editing.platform,
             account: editing.account,
             keeperId: String(editing.keeper.id),
-            cost: centsToInput(editing.costCents ?? 0),
+            cost: editing.costCents === null ? '' : centsToInput(editing.costCents),
             boughtOn: editing.boughtOn,
             expiresOn: editing.expiresOn ?? '',
             remindDays: String(editing.remindDays),
@@ -159,7 +159,9 @@ function AssetForm({ open, onClose, people, deptId, hint, editing }: { open: boo
         : blank(session.calendarToday, session.staff.id),
     );
   });
-  const cost = parseYuan(f.cost);
+  // 费用对这个人是遮住的（别的部门的保管人）：不让填，保存时交 null（不改），不能当成 0
+  const costHidden = editing?.costCents === null;
+  const cost = costHidden ? null : parseYuan(f.cost);
   const days = Number(f.remindDays);
   const problem =
     pending.length > 0
@@ -168,7 +170,7 @@ function AssetForm({ open, onClose, people, deptId, hint, editing }: { open: boo
         ? '请填写名称'
         : !f.keeperId
           ? '请选择保管人'
-          : cost === null
+          : cost === null && !costHidden
             ? '请填写费用，没花钱的填 0'
             : !f.boughtOn
               ? '请选择购买日期'
@@ -178,7 +180,7 @@ function AssetForm({ open, onClose, people, deptId, hint, editing }: { open: boo
                   ? `提前提醒的天数要在 1–${VIRTUAL_ASSET_REMIND_MAX} 之间`
                   : null;
   const save = async () => {
-    if (problem || cost === null) return;
+    if (problem) return;
     const fields = {
       name: f.name.trim(),
       kind: f.kind,
@@ -247,9 +249,11 @@ function AssetForm({ open, onClose, people, deptId, hint, editing }: { open: boo
               ))}
             </Select>
           </Field>
-          <Field label="费用（元）" htmlFor="va-cost" hint="报销照旧走费用报销，这里只记账">
-            <MoneyInput id="va-cost" value={f.cost} onChange={(e) => set({ cost: e.target.value })} data-testid="virtual-cost" />
-          </Field>
+          {!costHidden && (
+            <Field label="费用（元）" htmlFor="va-cost" hint="报销照旧走费用报销，这里只记账">
+              <MoneyInput id="va-cost" value={f.cost} onChange={(e) => set({ cost: e.target.value })} data-testid="virtual-cost" />
+            </Field>
+          )}
           <Field label="购买日期" htmlFor="va-bought">
             <Input id="va-bought" type="date" value={f.boughtOn} max={session.calendarToday} onChange={(e) => set({ boughtOn: e.target.value })} />
           </Field>
@@ -279,7 +283,8 @@ function RenewDialog({ a, open, onClose }: { a: VirtualAssetDetail; open: boolea
   useResetOnOpen(open, () => {
     clearError();
     setExpiresOn('');
-    setCost(centsToInput(a.costCents ?? 0));
+    // 看不到上次费用的不预填，免得没留意就登记成 0
+    setCost(a.costCents === null ? '' : centsToInput(a.costCents));
     setNote('');
   });
   const cents = parseYuan(cost);
@@ -370,6 +375,16 @@ function AssetDetail({ id, people, onClose }: { id: number; people: People; onCl
   const q = useVirtualAsset(id);
   const { submit, busy, error } = useErpSubmit('virtual_asset');
   const [dialog, setDialog] = useState<'edit' | 'renew' | 'stop' | 'return' | null>(null);
+  // 刚才还看得到、现在 404：自己把保管人换成了别人，不是出错
+  if (q.data && q.error instanceof ApiError && q.error.status === 404)
+    return (
+      <div className="space-y-3 p-5" data-testid="virtual-handed-over">
+        <Notice tone="info" title={`「${q.data.name}」已转给别人保管`}>
+          不再由你保管，这里就看不到了。
+        </Notice>
+        <Button onClick={onClose}>关闭</Button>
+      </div>
+    );
   if (q.error) return <Notice tone="error" title={errorMessage(q.error)} className="m-5" />;
   if (!q.data)
     return (

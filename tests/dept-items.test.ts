@@ -20,6 +20,7 @@ let headId: number;
 let bath: string;
 let bathStaffId: number;
 let bar: string;
+let barStaffId: number;
 let bathId: number;
 let barId: number;
 let bathWh: number;
@@ -66,7 +67,7 @@ beforeAll(async () => {
   keeper2Id = await mk('di-keeper2', '库管小赵', ['stock', 'request'], bathId);
   headId = await mk('di-head', '浴区主管', ['request'], bathId);
   bathStaffId = await mk('di-bath', '浴区阿梅', ['request'], bathId);
-  await mk('di-bar', '水吧小李', ['request'], barId);
+  barStaffId = await mk('di-bar', '水吧小李', ['request'], barId);
   await ctx.sql`UPDATE departments SET head_id = ${headId} WHERE id = ${bathId}`;
   [keeper, keeper2, head, bath, bar] = (await Promise.all(['di-keeper', 'di-keeper2', 'di-head', 'di-bath', 'di-bar'].map((u) => login(ctx.app, u)))) as [string, string, string, string, string];
   const s = await api(ctx.app, ctx.owner, 'POST', '/api/inventory/suppliers', { code: 'DI01', name: '部门物品测试供应商' });
@@ -146,6 +147,26 @@ describe('虚拟资产', () => {
     const seen = await api(ctx.app, keeper, 'GET', `/api/erp/virtual-assets/${a.id}`);
     expect(seen.body, JSON.stringify(seen.body)).toMatchObject({ costCents: null, can: { edit: false, renew: false, stop: false } });
     expect(JSON.stringify(seen.body)).not.toContain('19800');
+  });
+
+  it('别的部门的保管人看不到费用：改别的内容不动费用、也不能改费用；转给别人保管后自己看不到了，仍回成功', async () => {
+    const a = (await create(head, { name: '水吧保管的', keeperId: barStaffId })).body.asset;
+    const seen = (await api(ctx.app, bar, 'GET', `/api/erp/virtual-assets/${a.id}`)).body;
+    expect(seen).toMatchObject({ costCents: null, can: { edit: true, renew: true } });
+    const over = { name: '水吧保管的', keeperId: barStaffId };
+    expect((await vact(bar, seen, { action: 'edit', fields: fields({ ...over, note: '换了登录名', costCents: 0 }) })).status).toBe(403);
+    const e = await vact(bar, seen, { action: 'edit', fields: fields({ ...over, note: '换了登录名', costCents: null }) });
+    expect(e.body.asset, JSON.stringify(e.body)).toMatchObject({ note: '换了登录名', costCents: null });
+    const cost = async () => Number((await ctx.sql<{ c: number }[]>`SELECT cost_cents AS c FROM virtual_assets WHERE id = ${a.id}`)[0]!.c);
+    expect(await cost()).toBe(19800);
+    // 转给浴区的人：自己随即看不到，写成的不能回 404；原样重提也拿回同一条
+    const body = { clientKey: randomUUID(), action: 'edit', expectedVersion: e.body.asset.version, fields: fields({ ...over, keeperId: bathStaffId, costCents: null }) };
+    const url = `/api/erp/virtual-assets/${a.id}/act`;
+    const moved = await api(ctx.app, bar, 'POST', url, body);
+    expect([moved.status, moved.body]).toEqual([200, { asset: { id: a.id }, replayed: false }]);
+    expect((await api(ctx.app, bar, 'POST', url, body)).body).toEqual({ asset: { id: a.id }, replayed: true });
+    expect((await api(ctx.app, bar, 'GET', `/api/erp/virtual-assets/${a.id}`)).status).toBe(404);
+    expect((await api(ctx.app, head, 'GET', `/api/erp/virtual-assets/${a.id}`)).body).toMatchObject({ keeper: { id: bathStaffId }, costCents: 19800 });
   });
 
   it('主管自己登记直接在用；没设主管的部门由店主确认', async () => {

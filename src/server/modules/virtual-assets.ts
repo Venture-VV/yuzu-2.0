@@ -30,7 +30,7 @@ import { writeAudit } from '../lib/audit';
 import type { Actor, Deps } from '../lib/context';
 import { todayIn } from '../lib/dates';
 import { findErpOp, saveErpOp } from '../lib/erp-op';
-import { badRequest, conflict, forbidden, notFound, unprocessable } from '../lib/errors';
+import { AppError, badRequest, conflict, forbidden, notFound, unprocessable } from '../lib/errors';
 import { hashRequest } from '../lib/idempotency';
 import { eachIsolated } from '../lib/throttle';
 import { nextDocNo, setTxTimeouts } from '../lib/tx';
@@ -221,7 +221,8 @@ const CreateInput = Fields.extend({ clientKey, departmentId: z.number('请选择
 const Base = { clientKey, expectedVersion: z.number().int().positive() };
 const reason = (what: string) => z.string(`请写${what}`).trim().min(2, `请写${what}（至少 2 个字）`).max(200);
 const ActInput = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('edit'), ...Base, fields: Fields }),
+  // 费用交 null 是「不改」：看不到费用的人（别的部门的保管人）改别的内容时用
+  z.object({ action: z.literal('edit'), ...Base, fields: Fields.extend({ costCents: cents('费用').nullable() }) }),
   z.object({ action: z.literal('confirm'), ...Base }),
   z.object({ action: z.literal('return'), ...Base, reason: reason('要改什么') }),
   z.object({ action: z.literal('cancel'), ...Base }),
@@ -330,7 +331,9 @@ export async function actVirtualAsset(deps: Deps, id: number, raw: unknown, acto
     switch (input.action) {
       case 'edit': {
         if (!asset.can.edit) throw deny('修改');
-        const f = input.fields;
+        // 费用对他是遮住的：不收他交的数，照原来的留着（Codex 审查 afeb16b 的 P1）
+        if (asset.costCents === null && input.fields.costCents !== null) throw forbidden('你看不到这一条的费用，不能改费用');
+        const f: FieldValues = { ...input.fields, costCents: input.fields.costCents ?? Number(r.costCents) };
         await assertFields(tx, f, today, Number(r.keeperId));
         const detail = diffOf(r, f);
         const wasReturned = r.status === 'returned';
@@ -423,16 +426,28 @@ export async function sweepVirtualAssetExpiry(sql: Sql, today: string): Promise<
 export function registerVirtualAssetRoutes(app: FastifyInstance, deps: Deps) {
   const { sql } = deps;
   const today = () => todayIn(deps.config.timezone);
+  /**
+   * 写完以后带回最新内容。已经入账的不能因为读不到就回 404（Codex 审查 afeb16b 的 P1）：别的部门的保管人把东西转给别人保管，
+   * 自己随即看不到了，页面会把成功当成被拒绝。这时只回编号
+   */
+  const afterWrite = async (actor: Actor, id: number): Promise<VirtualAssetDetail | { id: number }> => {
+    try {
+      return await getVirtualAsset(sql, actor, id, today());
+    } catch (e) {
+      if (e instanceof AppError && e.status === 404) return { id };
+      throw e;
+    }
+  };
   // 谁能看、能做按部门逐条核对（登记人、保管人、主管、店主、管部门小仓的），入口只要登录
   app.get('/api/erp/virtual-assets', { preHandler: guard() }, async (req) => readSnapshot(sql, (tx) => listVirtualAssets(tx, req.actor, req.query, today())));
   app.get('/api/erp/virtual-assets/:id', { preHandler: guard() }, async (req) => readSnapshot(sql, (tx) => getVirtualAsset(tx, req.actor, parse(idParam, req.params).id, today())));
   app.post('/api/erp/virtual-assets', { preHandler: guard() }, async (req, reply) => {
     const r = await createVirtualAsset(deps, req.body, req.actor, req.ip);
     reply.code(r.replayed ? 200 : 201);
-    return { asset: await getVirtualAsset(sql, req.actor, r.id, today()), replayed: r.replayed };
+    return { asset: await afterWrite(req.actor, r.id), replayed: r.replayed };
   });
   app.post('/api/erp/virtual-assets/:id/act', { preHandler: guard() }, async (req) => {
     const r = await actVirtualAsset(deps, parse(idParam, req.params).id, req.body, req.actor, req.ip);
-    return { asset: await getVirtualAsset(sql, req.actor, r.id, today()), replayed: r.replayed };
+    return { asset: await afterWrite(req.actor, r.id), replayed: r.replayed };
   });
 }
