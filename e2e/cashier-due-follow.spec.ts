@@ -80,6 +80,14 @@ async function dropVisit(api: APIRequestContext, visitId: number) {
   await api.post(`/api/frontdesk/visits/${visitId}/cancel`, { data: { reason: 'E2E：应收变了收尾' } });
 }
 
+/** 桌台结账用的那张桌：没有就在「散桌」里建，用完停用 */
+async function setTable(api: APIRequestContext, active: boolean) {
+  const body = { name: TABLE, area: '散桌', seats: 4, active };
+  const old = (await send<{ tables: { id: number; name: string }[] }>(api, 'get', '/api/admin/dining/tables')).tables.find((t) => t.name === TABLE);
+  if (old) await send(api, 'put', `/api/admin/dining/tables/${old.id}`, body);
+  else if (active) await send(api, 'post', '/api/admin/dining/tables', body);
+}
+
 /** 收银台上打开一张手牌 */
 async function openTag(page: Page, tag: string) {
   await page.goto('/crm/cashier');
@@ -226,6 +234,8 @@ test.describe('收款中账单在别处变了（防并发 BK18）', () => {
         stationId: admin.stations.find((x) => x.name === STATION)!.id,
         slot: `restaurant:${admin.rules.outletGroups.restaurant[0] ?? DEFAULT_OUTLET_GROUPS.restaurant[0]}`,
       });
+      // 桌子建在原有的分区里：不留下新的分区（e2e/dining-817.spec.ts 核对后台那几个分区一个不多）
+      await setTable(api, true);
       const table = await ensureOrderTable(api, TABLE);
       const one = [{ itemId: dishId, quantity: 1 }];
       await orderAtTable(api, table.sessionId, one, DISH.price);
@@ -255,6 +265,7 @@ test.describe('收款中账单在别处变了（防并发 BK18）', () => {
       await page.keyboard.press('Escape');
     } finally {
       await closeOrderTable(api, TABLE);
+      await setTable(api, false);
       if (dishId) await offDish(api, dishId);
     }
   });
