@@ -4,11 +4,12 @@
 //   · 2026-12-23 以前用终端号登录绑好、登录还没过期 → 自己换成设备钥匙，位置不变；
 //   · 不认得、待绑、被解绑 → 大字显示 6 位终端号，管理员在后台「包房终端」页输入、手动选位置；这里每几秒问一次，绑好自动进入。
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Link2, MonitorSmartphone, RefreshCw } from 'lucide-react';
 import { GUEST_MASSAGE_MODE_META, type GuestMassageMode } from '@shared/guest-massage';
 import { formatPairCode, GM_DEVICE_POLL_MS, type GuestMassageDeviceState } from '@shared/guest-massage-device';
 import { api, errorMessage } from '../../lib/api';
+import { useLivePoll } from '../../lib/livePoll';
 import { useServerNow } from '../../lib/serverClock';
 import { setDisplayTimeZone } from '../../lib/utils';
 import { GuestMassagePage } from './GuestMassagePage';
@@ -48,17 +49,17 @@ export function GuestMassageDeviceGate({ mode }: { mode: GuestMassageMode }) {
     }
   }, [mode]);
 
-  useEffect(() => {
-    void check();
-  }, [check]);
-
+  // 还没进对客页面时（刚打开、待绑、连不上、账号停用）定时问：待绑几秒一次，管理员在后台绑好就自动进入；其余慢一点。
+  // 进了对客页面就不问了，位置没了由页面交回来（onLost）
   const waiting = !state || state.state === 'pending' || state.state === 'account_off' || error !== null;
-  useEffect(() => {
-    if (!waiting) return;
-    // 待绑：几秒问一次，管理员在后台绑好就自动进入；连不上、账号停用：慢一点再问
-    const t = setInterval(() => void check(), state?.state === 'pending' && !error ? GM_DEVICE_POLL_MS : 15_000);
-    return () => clearInterval(t);
-  }, [waiting, state?.state, error, check]);
+  const pollMs = state?.state === 'pending' && !error ? GM_DEVICE_POLL_MS : 15_000;
+  useLivePoll(
+    async () => {
+      if (waiting) await check();
+    },
+    [waiting, pollMs, check],
+    { intervalMs: pollMs },
+  );
 
   // 页面里发现位置没了（后台解绑、换了一台）或登录过期：回到这里重新问
   const onLost = useCallback(() => {
