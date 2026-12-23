@@ -213,8 +213,21 @@ describe('先占住房间、手牌', () => {
 
   it('旧页面不带占位照旧报到；一次报太多、编号不对的不收', async () => {
     expect((await report(li, [])).others).toEqual([]);
-    for (const holds of [Array.from({ length: 41 }, () => room()), [room({ kind: 'table' })], [room({ keys: [''] })]])
+    for (const holds of [Array.from({ length: 41 }, () => room()), [room({ kind: '没有这一类' })], [room({ act: '没有这种做法' })], [room({ keys: [''] })]])
       expect((await api(ctx.app, li, 'POST', '/api/frontdesk/presence', { page: page.li, seq: 9_999, items: [], holds })).status).toBe(400);
+  });
+
+  it('桌台、技师（第 2 步 BK24、BK25）：点到别处占着的写着谁；轮钟轮到的让给点名的', async () => {
+    await hold(ctx.clerk, page.clerk, [room({ kind: 'table', act: 'seat', keys: ['990001'] }), room({ kind: 'tech', act: 'assign', keys: ['990002'], auto: true })]);
+    const seen = await hold(li, page.li, []);
+    expect(seen.holds).toMatchObject([
+      { kind: 'table', act: 'seat', keys: ['990001'], auto: false },
+      { kind: 'tech', act: 'assign', keys: ['990002'], auto: true },
+    ]);
+    const got = await hold(li, page.li, [room({ kind: 'table', act: 'shift', keys: ['990001'] }), room({ kind: 'tech', act: 'assign', keys: ['990002'] })]);
+    expect(got.clashes).toMatchObject([{ key: '990001', taken: false, by: { act: 'seat' } }]);
+    await hold(li, page.li, []);
+    await hold(ctx.clerk, page.clerk, []);
   });
 
   it('后台关掉「先占住」：不占也不拦，正在操作标签照旧', async () => {
