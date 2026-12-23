@@ -322,6 +322,19 @@ test('保安部、技术支持部与自建部门（8.2.41，店主 2026-11-30）
 });
 
 test('算权限', async ({ step }) => {
+  await step('总经办默认没有董事会看板权限，库内建议、岗位调整和个人授权均可单独授予每一项', () => {
+    const gmo = { role: 'store_manager', position: 'gmo' } as const;
+    const board: Permission[] = ['board.read', 'board.submit', 'board.review'];
+    const granted = (perms: Permission[]) => board.filter((p) => perms.includes(p));
+    expect(granted(positionDefaults('gmo', ALL_PERMISSIONS))).toEqual([]);
+    expect(granted(permissionsOf(gmo))).toEqual([]);
+    for (const p of board) {
+      const adjust = { add: [p], remove: [] };
+      expect(permissionsOf(gmo, { roles: {}, positions: {}, suggested: { gmo: [p] } }), `库内建议 ${p}`).toEqual([p]);
+      expect(granted(permissionsOf(gmo, { roles: {}, positions: { gmo: adjust } })), `岗位调整 ${p}`).toEqual([p]);
+      expect(granted(permissionsOf({ ...gmo, adjust })), `个人授权 ${p}`).toEqual([p]);
+    }
+  });
   await step('有岗位的按岗位模板，后台按岗位的调整与个人微调依次生效；店主专属的加不上', () => {
     const subject = { role: 'clerk' as const, duties: [], position: 'front.staff' as PositionKey };
     const base = permissionsOf(subject);

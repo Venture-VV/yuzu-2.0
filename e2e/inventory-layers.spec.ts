@@ -372,7 +372,7 @@ test.describe('ERP 供应链：浮层与小部件不压别的图层（2026-12-14
       const supplierDialog = page.getByRole('dialog', { name: '新增供应商' });
       await expect(supplierDialog).toBeVisible();
       await settleAnimations(page);
-      await expectNoOrphan(supplierDialog.getByText('多个用顿号分隔，如 宝安店', { exact: true }), '「适用门店」的说明');
+      await expectNoOrphan(supplierDialog.getByText('多个用顿号分隔，如 宝安店；只作记录，别的店照样能选', { exact: true }), '「适用门店」的说明');
       await page.keyboard.press('Escape');
 
       await page.setViewportSize({ width: 360, height: 800 });
