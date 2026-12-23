@@ -550,6 +550,21 @@ export async function ruleCatalog(db: Db): Promise<RuleEntry[]> {
     dflt: fdd.deskPresence,
     metaKey: 'frontdesk_rules',
   });
+  // 防并发 BK16（第二期）：没加上的单一直提醒
+  add({
+    key: 'frontdesk_rules.unplacedReminder',
+    group: 'frontdesk',
+    label: '没加上的单一直提醒',
+    value: fd.unplacedReminder ? '开' : '关',
+    defaultValue: fdd.unplacedReminder ? '开' : '关',
+    pending: false,
+    section: 'tags',
+    tab: 'rules',
+    hint: '加项目、点单、加钟被拒绝以后，那台设备顶上一直列着，直到加上了或员工点「不用加了」',
+    current: fd.unplacedReminder,
+    dflt: fdd.unplacedReminder,
+    metaKey: 'frontdesk_rules',
+  });
   add({
     key: 'frontdesk_rules.roundOff',
     group: 'frontdesk',

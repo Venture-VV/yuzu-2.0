@@ -967,8 +967,30 @@ test.describe('前端线 · 房态（新版）· 8.3.23 换到原地址之前补
       await picker.getByTestId(/^cart-note-/).fill('少冰');
       await page.getByTestId('cart-order-note').fill('E2E整单');
       await expect(page.getByTestId('cart-total')).toContainText('2 份');
+      // 防并发 BK17：被拒绝的那一单（窗口一确认就关了）再点的时候放回来，份数、备注都在；顶上列着没加上的单
+      const orders = `**/api/room-center/rooms/${card.key}/orders`;
+      await page.route(orders, (route) =>
+        route.request().method() === 'POST' ? route.fulfill({ status: 409, json: { error: { code: 'PRICE_CHANGED', message: 'E2E：价格刚变了' } } }) : route.continue(),
+      );
       await page.getByTestId('cart-confirm').click();
       await expect(picker).toHaveCount(0);
+      await expect(page.getByTestId('unplaced-row')).toContainText('E2E：价格刚变了');
+      await page.unroute(orders);
+      await page.getByTestId('unplaced-open').click();
+      await expect(page.getByTestId('room-detail-status')).toBeVisible();
+      await typeEnter(page, 'dd');
+      await expect(ask.getByText('点哪一处').or(picker)).toBeVisible();
+      if ((await ask.getByText('点哪一处').count()) > 0) {
+        const labels = await ask.getByRole('button').allTextContents();
+        await page.keyboard.press(String(labels.findIndex((l) => l.includes('水吧')) + 1));
+      }
+      await expect(page.getByTestId('cart-again')).toBeVisible();
+      await expect(qty).toHaveValue('2');
+      await expect(picker.getByTestId(/^cart-note-/)).toHaveValue('少冰');
+      await expect(page.getByTestId('cart-order-note')).toHaveValue('E2E整单');
+      await page.getByTestId('cart-confirm').click();
+      await expect(picker).toHaveCount(0);
+      await expect(page.getByTestId('unplaced-banner')).toHaveCount(0);
       await expect(recent).toContainText('已下单');
       const placed = (await getJson<RoomOrderHistory>(page, `/api/room-center/rooms/${card.key}/orders`)).orders[0]!;
       expect(placed.tagCode).toBe(tag);

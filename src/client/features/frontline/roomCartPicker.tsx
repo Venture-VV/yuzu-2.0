@@ -30,6 +30,8 @@ export type CartPickReq = {
   notes?: boolean;
   /** 另一个出口（零售里的「手动金额的杂项」）：点了带着已经点的一起返回，extra 为真 */
   extra?: { label: string; sub: string };
+  /** 上次被拒绝、没加上的那一单（防并发 BK17）：打开就放回来，价格照现在的 */
+  again?: CartPickResult;
 };
 export type CartPickResult = { lines: CartLine[]; extra: boolean; orderNote: string };
 
@@ -47,6 +49,15 @@ export function addToCart(lines: readonly CartLine[], item: CartPickItem, n: num
   const same = lines.find((l) => l.id === item.id);
   if (same) return lines.map((l) => (l.id === item.id ? { ...l, qty: Math.min(cap, l.qty + n) } : l));
   return [...lines, { id: item.id, name: item.name, price: item.price, qty: Math.min(cap, Math.max(1, n)), note: '' }];
+}
+
+/** 上次没加上的那几样照现在能点的、现在的价格放回来；停用了、卖完了的不放 */
+export function cartAgain(again: CartPickResult | undefined, pool: readonly CartPickItem[]): CartLine[] {
+  return (again?.lines ?? []).flatMap((l) => {
+    const item = pool.find((i) => i.id === l.id);
+    const [line] = item && item.remaining !== 0 ? addToCart([], item, l.qty) : [];
+    return line ? [{ ...line, note: l.note }] : [];
+  });
 }
 
 /** 页面里用：pick(要点什么) 打开窗口、等点完；dialog 放进页面里画出来 */
@@ -72,10 +83,10 @@ export function useCartPicker() {
 }
 
 function CartPicker({ req, onDone }: { req: CartPickReq; onDone: (r: CartPickResult | null) => void }) {
-  const [lines, setLines] = useState<CartLine[]>([]);
+  const [lines, setLines] = useState<CartLine[]>(() => cartAgain(req.again, req.pool));
   const [text, setText] = useState('');
   const [group, setGroup] = useState('');
-  const [orderNote, setOrderNote] = useState('');
+  const [orderNote, setOrderNote] = useState(req.again?.orderNote ?? '');
   const [miss, setMiss] = useState<string | null>(null);
   /** 数量框输了不算数的（QtyInput 的提示）：写在「这一单」底下 */
   const [qtyHint, setQtyHint] = useState<string | null>(null);
@@ -216,6 +227,12 @@ function CartPicker({ req, onDone }: { req: CartPickReq; onDone: (r: CartPickRes
 
         <aside className="min-w-0 rounded-[14px] border border-line bg-paper-2 p-3" aria-label="这一单" data-testid="cart-lines">
           <h3 className="text-[13px] font-bold">这一单</h3>
+          {req.again && (
+            <p className="mt-1 text-[12.5px] text-yuzu-deep" data-testid="cart-again">
+              上次没加上的放回来了，核对一下再{req.confirm}
+              {req.again.extra ? '；手动金额的杂项要重新填' : ''}
+            </p>
+          )}
           {lines.length === 0 ? (
             <p className="mt-2 text-[12.5px] text-ink-3">点左边的加进来</p>
           ) : (

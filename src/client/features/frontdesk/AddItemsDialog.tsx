@@ -101,6 +101,7 @@ export function AddItemsDialog({
     visitId: visit.id,
     staffName: session.staff.displayName,
     pick: (found) => ('visit' in found ? found.visit : null),
+    keepsForm: open && (cart.size > 0 || custom.length > 0),
   });
 
   useResetOnOpen(open, () => {

@@ -5,6 +5,7 @@
  * 点单、零售 / 杂项选东西除外：店主 2026-12-15 起弹出点选窗口（roomCartPicker.tsx），问一句只问挂到哪位、点哪一处。
  * 房间历史是只读的，在 RoomDeskSide 里显示。
  */
+import { useEffect, useState } from 'react';
 import type { MenuDish, DiningMenu } from '@shared/dining';
 import type { BoardTechnician, ClockroomBoard } from '@shared/clockroom';
 import { formatYuan, parseYuan } from '@shared/money';
@@ -24,6 +25,7 @@ import { serverNowMs } from '../../lib/serverClock';
 import { storeTimeAt, storeToday } from '../../lib/storeTime';
 import { formatTime } from '../../lib/utils';
 import type { useFrontdeskOp } from '../frontdesk/pending';
+import { stillUnplaced } from '../frontdesk/unplaced';
 import { roomOrderTarget } from './roomOutlets';
 import type { useAsk } from './deskKit';
 import { cartText, orderLinesOf } from './roomDeskMerge';
@@ -70,8 +72,40 @@ export interface ExtrasCtx {
   pickCart: (req: CartPickReq) => Promise<CartPickResult | null>;
 }
 
+/** 顶上「没加上的单」的「去处理」（frontdesk/UnplacedBanner，BK16）只带房间：选中那一间，在那里重新加；地址由筛选写回时去掉 */
+export function useRoomFromUrl(params: URLSearchParams, board: RoomCenterBoard | undefined, open: (r: Room | undefined) => void) {
+  const rk = params.get('resume') ? null : params.get('rk');
+  const [key, setKey] = useState<string | null>(null);
+  useEffect(() => {
+    if (rk) setKey(rk);
+  }, [rk]);
+  useEffect(() => {
+    if (!key || !board) return;
+    setKey(null);
+    open(board.rooms.find((r) => r.key === key));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, board]);
+}
+
+/**
+ * 房里点单、零售被明确拒绝（客人刚被别处结了账、价格变了……）的那一单（防并发 BK17）：窗口一确认就关了，再给同一位客人点的时候放回来，不用重新挑。
+ * 只记在这一页的内存里；结果待确认的不记（可能已经入账，放回来会再点一遍）
+ */
+const refusedCarts = new Map<string, { op: string; cart: CartPickResult }>();
+
 export function useRoomExtras(c: ExtrasCtx) {
   const { kit, no } = c;
+  const pickCart = async (key: string, req: CartPickReq) => {
+    const kept = refusedCarts.get(key);
+    // 在顶上点了「不用加了」、在别的页面加上了的不放回来
+    const picked = await c.pickCart({ ...req, ...(kept && stillUnplaced(kept.op) ? { again: kept.cart } : {}) });
+    if (picked) refusedCarts.delete(key);
+    return picked;
+  };
+  const keepRefused = (key: string, cart: CartPickResult, op: { lastRefused: () => string | null }) => {
+    const refused = op.lastRefused();
+    if (refused) refusedCarts.set(key, { op: refused, cart });
+  };
 
   /** 几位客人时先问挂到哪位的手牌上 */
   /** 挂到哪位：开着使用单的房（棋牌房、轰趴房）主手牌排第一、再是房里登记着的客人（店主 2026-12-20），然后是做项目的客人 */
@@ -96,7 +130,8 @@ export function useRoomExtras(c: ExtrasCtx) {
     if (!pool.length && !c.can('consume.customAmount')) return no('后台还没设能挂的零售分类', '在后台「房态中心规则」里设');
     const g = await pickGuest(r, '零售 / 杂项');
     if (!g) return;
-    const cart = await c.pickCart({
+    const again = `goods:${g.visitId}`;
+    const cart = await pickCart(again, {
       title: `零售 / 杂项 · ${roomName(r)} · 手牌 ${g.tagCode}`,
       pool: pool.map((i) => ({ id: i.id, name: i.name, price: i.price, group: i.category })),
       confirm: '挂到手牌',
@@ -123,7 +158,7 @@ export function useRoomExtras(c: ExtrasCtx) {
       amount: total,
       visitIds: [g.visitId],
     }));
-    if (!done) return;
+    if (!done) return keepRefused(again, cart, c.bill);
     c.refresh();
     c.say(`${names.join('、')} 挂到手牌 ${g.tagCode}`, `合计 ${formatYuan(total)}，离店时在收银台结`, r.key);
   };
@@ -143,7 +178,8 @@ export function useRoomExtras(c: ExtrasCtx) {
     const ordered = payer === null ? r : { ...r, guests: [...r.guests].sort((a, b) => Number(b.visitId === payer) - Number(a.visitId === payer)) };
     const g = await pickGuest(ordered, '开瓶费');
     if (!g) return;
-    const cart = await c.pickCart({
+    const again = `corkage:${g.visitId}`;
+    const cart = await pickCart(again, {
       title: `开瓶费 · ${roomName(r)} · 手牌 ${g.tagCode}${g.visitId === payer ? (r.usage ? '（主手牌）' : '（房费付费人）') : ''}`,
       pool: pool.map((i) => ({ id: i.id, name: i.name, price: i.price, group: i.category })),
       confirm: '挂到手牌',
@@ -159,7 +195,7 @@ export function useRoomExtras(c: ExtrasCtx) {
       amount: total,
       visitIds: [g.visitId],
     }));
-    if (!done) return;
+    if (!done) return keepRefused(again, cart, c.bill);
     c.refresh();
     c.say(`${names.join('、')} 挂到手牌 ${g.tagCode}`, `合计 ${formatYuan(total)}，离店时在收银台结`, r.key);
   };
@@ -197,7 +233,8 @@ export function useRoomExtras(c: ExtrasCtx) {
     const simple = (d: MenuDish) => !d.methodGroups?.some((g) => g.required) && !(d.combo ?? []).some((p) => p.swaps?.length) && !d.priceMode && !d.offSale;
     const pool = menu.dishes.filter((d) => d.outlet === outlet && d.remaining !== 0 && simple(d));
     if (!pool.length) return no(`${ROOM_ORDER_OUTLET_LABELS[outlet]}现在没有能点的`, '要选规格、做法的到「点单」页点（选水吧 / 果吧那一栏；要点单权限）');
-    const cart = await c.pickCart({
+    const again = `${outlet}:${target.visitId}`;
+    const cart = await pickCart(again, {
       title: `${ROOM_ORDER_OUTLET_LABELS[outlet]} · ${roomName(r)} · 手牌 ${target.tagCode}`,
       pool: pool.map((d) => ({ id: d.id, name: d.name, price: d.price, group: d.group, remaining: d.remaining })),
       confirm: '下单',
@@ -214,7 +251,7 @@ export function useRoomExtras(c: ExtrasCtx) {
       summary: `${ROOM_ORDER_OUTLET_LABELS[outlet]} ${names}`,
       amount: total,
     }));
-    if (!done) return;
+    if (!done) return keepRefused(again, cart, c.order);
     c.refresh();
     c.say(
       `已下单：${roomName(r)} · ${ROOM_ORDER_OUTLET_LABELS[outlet]}`,

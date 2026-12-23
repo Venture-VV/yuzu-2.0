@@ -28,6 +28,7 @@ import { assertNotReused } from './backfill';
 import { activeAdjustmentsOf } from './bill-adjustments';
 import { roundOffPlanOf, serviceFeePlanOf } from './checkout-charges';
 import { businessDate, loadFrontdeskRules } from './common';
+import { assertVisitNotClosedBy } from './who-did';
 import { groupBuyHoldsOf, lineNetsOf } from './group-buy-holds';
 import { lineDiscountsOf } from './line-discount-read';
 import { giftCutOf, massageGiftOf } from './massage-gift';
@@ -101,7 +102,10 @@ export async function previewCheckout(
     const rows = await loadVisitRows(tx, ids);
     if (rows.length !== ids.length) throw notFound('有手牌的来访记录不存在，请刷新后重试');
     const closed = rows.find((v) => v.status !== 'open');
-    if (closed) throw conflict('VISIT_CLOSED', `手牌 ${closed.tagCode} 已不在店，请刷新后重新选择`);
+    if (closed) {
+      await assertVisitNotClosedBy(tx, closed, { at: new Date(), timeZone: deps.config.timezone }, '请刷新后重新选择'); // 防并发 BK15
+      throw conflict('VISIT_CLOSED', `手牌 ${closed.tagCode} 已不在店，请刷新后重新选择`);
+    }
     // 补录接待的客人：手牌之后又发给了别人时，先提示按纸质单补录结账时间（与结账时同一核对）
     await assertNotReused(tx, at, ids, deps.config.timezone);
     const lines = await tx<{ id: number; billId: number; name: string; quantity: number; amount: number }[]>`

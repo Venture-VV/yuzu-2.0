@@ -26,6 +26,7 @@ import { methodOptionsOf, swappableOf } from '../dining/DishOptionsDialog';
 import { guestParams, orderExtras, useOrderOutlets } from '../dining/OrderExtras';
 import { useDiningMenu, useTablesBoard } from '../dining/queries';
 import { addonsForCups, BAR_NOTE_WORDS, BAR_OUTLET_LABELS, BAR_OUTLETS, isBarOutlet, withCups, type BarOutlet } from './barDeskModel';
+import { cartNames } from './orderDeskCart';
 import { afterPlaced, orderNosOf, sentFlags } from './placedOrder';
 import type { useAsk } from './deskKit';
 import { useSubmitLatch } from './submitLatch';
@@ -117,6 +118,7 @@ export function useBarOrder(o: { kit: ReturnType<typeof useAsk>; outlet: BarOutl
     sessionId: target?.kind === 'table' ? target.sessionId : null,
     staffName: session.staff.displayName,
     pick: doneOnFound,
+    keepsForm: !!target && cart.length > 0,
   });
   useDeskAction(target && cart.length ? 'add' : null, deskTargetOf(target)); // 别处看得到「正在加单」（防并发 BK12）
 
@@ -183,6 +185,7 @@ export function useBarOrder(o: { kit: ReturnType<typeof useAsk>; outlet: BarOutl
         return false;
       }
       if (pick === 'empty') setCart([]);
+      op.giveUp(); // 刚被拒绝的那一单：改点给别人了、或不要了，不用再提醒
     }
     setTarget(next);
     if (!keepText) setText('');
@@ -422,6 +425,7 @@ export function useBarOrder(o: { kit: ReturnType<typeof useAsk>; outlet: BarOutl
       before = null;
     }
     const cups = cart.filter((l) => !l.addonOf).reduce((n, l) => n + l.quantity, 0);
+    const detail = cartNames(cart, (id) => dishOf(id)?.name);
     const done = await op.submit((key) =>
       t.kind === 'table'
         ? {
@@ -429,6 +433,7 @@ export function useBarOrder(o: { kit: ReturnType<typeof useAsk>; outlet: BarOutl
             body: { clientKey: key, lines: orderLines, expectedTotal: total, ...(orderNote ? { orderNote } : {}) },
             tagCodes: [`桌 ${t.name}`],
             summary: `吧台点饮 ${cups} 杯（桌 ${t.name}）`,
+            detail,
             amount: total,
           }
         : {
@@ -436,6 +441,7 @@ export function useBarOrder(o: { kit: ReturnType<typeof useAsk>; outlet: BarOutl
             body: { clientKey: key, visitId: t.g.visitId, lines: orderLines, expectedTotal: total, ...orderExtras(t.g, orderNote) },
             tagCodes: [t.g.tagCode],
             summary: `吧台点饮 ${cups} 杯（手牌 ${t.g.tagCode}）`,
+            detail,
             amount: total,
           },
     );
@@ -487,6 +493,7 @@ export function useBarOrder(o: { kit: ReturnType<typeof useAsk>; outlet: BarOutl
       return `单里还有 ${count} 杯没下单，再按一次 Esc 清空；要换人直接刷新的手牌`;
     }
     const who = target ? whoOf(target) : '';
+    op.giveUp();
     setCart([]);
     setOrderNote('');
     setArmed(false);

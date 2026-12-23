@@ -43,6 +43,13 @@ export function toggleNote(note: string, word: string, max: number): string {
   return (parts.includes(word) ? parts.filter((p) => p !== word) : [...parts, word]).join('，').slice(0, max);
 }
 
+/** 单里都是哪几样：「柠檬茶 ×1、酸梅汤 ×2」（加料跟着主菜，不单独写）；没加上时顶上的提醒里写（frontdesk/unplaced.ts） */
+export const cartNames = (cart: readonly Pick<CartLine, 'dishId' | 'quantity' | 'addonOf'>[], nameOf: (dishId: number) => string | undefined): string =>
+  cart
+    .filter((l) => !l.addonOf)
+    .map((l) => `${nameOf(l.dishId) ?? '一道菜'} ×${l.quantity}`)
+    .join('、');
+
 // ───────────── 离开再回来菜篮还在 ─────────────
 
 const KEY = 'yuzu.frontline.order.cart';
@@ -117,6 +124,12 @@ export function urlMatches(s: SavedCart, params: URLSearchParams): boolean {
   if (s.target.kind === 'table') return table === s.target.sessionId && !tag && !room;
   // 康美养生「点单」带来的房间（rk）与记着的要是同一处：普通点餐的菜篮不放进房间点单，反过来也一样（店主 2026-12-15）
   return !table && (tag ?? null) === s.target.tag && (room || null) === s.target.room && (params.get('rk') || null) === (s.target.spot?.key ?? null);
+}
+
+/** 这个标签页还记着这一位（v来访 / t开台，同 frontdesk/unplaced.ts）没下单的菜篮 */
+export function keptCartFor(staffId: number, target: string): boolean {
+  const t = readSaved(staffId)?.target;
+  return !!t && target === (t.kind === 'table' ? `t${t.sessionId}` : `v${t.visitId}`);
 }
 
 /**

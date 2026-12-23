@@ -33,6 +33,7 @@ export function CashierRulesCard({ rules, onSaved }: { rules: FrontdeskRules | u
   const [repeatMinutes, setRepeatMinutes] = useState(String(DEFAULT_REPEAT_MINUTES));
   // 防并发 BK12：正在操作标签
   const [presence, setPresence] = useState(DEFAULT_FRONTDESK_RULES.deskPresence);
+  const [unplaced, setUnplaced] = useState(DEFAULT_FRONTDESK_RULES.unplacedReminder);
   // 8.3.31 D2：解锁结账锁单、门票一键降档要不要经理授权
   const [unlockAuth, setUnlockAuth] = useState(false);
   const [downgradeAuth, setDowngradeAuth] = useState(false);
@@ -56,6 +57,7 @@ export function CashierRulesCard({ rules, onSaved }: { rules: FrontdeskRules | u
     setRepeatOn(repeat > 0);
     setRepeatMinutes(String(repeat || DEFAULT_REPEAT_MINUTES));
     setPresence(rules.deskPresence ?? DEFAULT_FRONTDESK_RULES.deskPresence);
+    setUnplaced(rules.unplacedReminder ?? DEFAULT_FRONTDESK_RULES.unplacedReminder);
     setUnlockAuth(rules.billUnlockRequireAuth ?? false);
     setDowngradeAuth(rules.ticketDowngradeRequireAuth ?? false);
     setQrBase(rules.invoiceQrBaseUrl ?? '');
@@ -106,6 +108,7 @@ export function CashierRulesCard({ rules, onSaved }: { rules: FrontdeskRules | u
         manualScanPayBlock: manualBlock,
         repeatOrderMinutes: repeatValue,
         deskPresence: presence,
+        unplacedReminder: unplaced,
         billUnlockRequireAuth: unlockAuth,
         ticketDowngradeRequireAuth: downgradeAuth,
         invoiceQrBaseUrl: qrBase.trim(),
@@ -198,6 +201,13 @@ export function CashierRulesCard({ rules, onSaved }: { rules: FrontdeskRules | u
           <span>
             <span className="font-semibold">正在操作标签</span>：显示谁正在给哪张手牌（哪一桌）结账、加单；别处正在结账时加单先问一句，可以照样加。每台机器叫什么（例如 收银台1）在那台机器的「头像 →
             网络与同步」里起
+          </span>
+        </label>
+        <label className="flex items-start gap-2 text-[13px] text-ink-2 sm:col-span-2">
+          <input type="checkbox" checked={unplaced} onChange={(e) => setUnplaced(e.target.checked)} className="mt-0.5" data-testid="rules-unplaced-on" />
+          <span>
+            <span className="font-semibold">没加上的单一直提醒</span>
+            ：加项目、点单、加钟被拒绝以后（例如客人刚被别处结了账），那台设备顶上一直列着，直到加上了或员工点「不用加了」。改了以后各台设备刷新一次生效
           </span>
         </label>
         <label className="flex items-start gap-2 text-[13px] text-ink-2 sm:col-span-2">

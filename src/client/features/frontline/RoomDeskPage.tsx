@@ -82,7 +82,7 @@ import { useSidePanel } from './roomDeskSidePanel';
 import { useRoomOps } from './roomDeskOps';
 import { useDesk1211 } from './roomDesk1211';
 import { awaitIsLate, CLEAN_DUTY_STAFF } from '@shared/room-center-1211';
-import { useRoomExtras } from './roomDeskExtras';
+import { useRoomExtras, useRoomFromUrl } from './roomDeskExtras';
 import { newOrder, useArrange } from './roomDeskArrange';
 import { OrderPickDialogs } from './roomArrangePickers';
 import { attachNightSlip, NightSlipDraft } from './NightSlip';
@@ -755,6 +755,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     else no('顶上「结果待确认」带来的这一笔房态认不出来', '在顶上的提醒里再点一次「去处理」');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resumeSig]);
+  useRoomFromUrl(params, board, openRoom);
   const resumeOpened = useRef<string | null>(null);
   useEffect(() => {
     if (!resume || !board || resumeOpened.current === resume.sig) return;
