@@ -160,6 +160,19 @@ export function ClockroomRulesCard() {
           />,
         )}
         {row(
+          '点钟选了正忙的技师',
+          '客人点名的技师正在上钟、或者派了还没到房：先说前面还有几位、大约几点轮到，确认客人愿意等才排上。',
+          <Segmented
+            ariaLabel="点钟选了正忙的技师先问"
+            value={onOff(draft.askQueued)}
+            onChange={(v) => set({ askQueued: v === 'on' })}
+            options={[
+              { value: 'on', label: '先问一句', disabled: !editable },
+              { value: 'off', label: '直接排上', disabled: !editable },
+            ]}
+          />,
+        )}
+        {row(
           '加钟',
           '原技师继续做；记为点钟时按点钟算提成（客人选了继续让这位技师做）。',
           <Segmented

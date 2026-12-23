@@ -13,7 +13,7 @@ import { MAX_TAG_DEPOSIT } from '@shared/tag-deposit';
 import { MAX_COMP_LIMIT_CENTS } from '@shared/line-discount';
 import { MAX_SERVICE_FEE_BP } from '@shared/table-charges';
 import { MAX_DEVICE_NAME, MAX_PRESENCE_ITEMS, MAX_PRESENCE_TARGETS } from '@shared/desk-presence';
-import { MAX_HOLD_CLAIMS } from '@shared/desk-hold';
+import { HOLD_ACTS, HOLD_KINDS, MAX_HOLD_CLAIMS } from '@shared/desk-hold';
 import { MAX_REPEAT_MINUTES } from '@shared/repeat-order';
 import { ROUND_OFF_MODES } from '@shared/frontdesk-billing';
 import { MAX_MASSAGE_GIFT_EVERY, massageGiftBareOptions, type MassageGiftRules } from '@shared/cashier-gifts';
@@ -226,8 +226,8 @@ const PresenceInput = z.object({
     .array(
       z.object({
         id: z.string().min(1).max(40),
-        kind: z.enum(['room', 'tag']),
-        act: z.enum(['open', 'arrange', 'checkin', 'move', 'close', 'issue']),
+        kind: z.enum(HOLD_KINDS),
+        act: z.enum(HOLD_ACTS),
         keys: z.array(z.string().min(1).max(60)).max(MAX_CHECKIN_GUESTS),
         party: z.number().int().positive().nullable(),
         seats: z.number().int().min(0).nullable(),

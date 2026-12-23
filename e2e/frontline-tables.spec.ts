@@ -371,6 +371,67 @@ test.describe('前端线 · 桌台（新版）', () => {
 });
 
 test.describe('前端线 · 桌台（新版）· 原因与预计恢复时间（需求方第 6、7 条 A：必填）', () => {
+  test('先占住（防并发 BK24）：别处正在开的桌写着谁；点到当场问，换一桌不动、接手那边停下；转台也占着', async ({ page, browser }, testInfo) => {
+    test.skip(testInfo.project.name !== '门店电脑', '两处登录对着开台，只在门店电脑尺寸跑一次');
+    test.setTimeout(150_000);
+    await login(page, 'linlan');
+    const ctx: Ctx = { tablesEnabled: null, visits: [], checkouts: [] };
+    const context = await browser.newContext({ baseURL: process.env.E2E_BASE_URL ?? 'http://localhost:8080', viewport: { width: 1440, height: 900 } });
+    const li = await context.newPage();
+    const soon = { timeout: 12_000 };
+    try {
+      await setUp(page, ctx);
+      await login(li, 'zhangjl');
+      const nameOf = async (p: Page) => (await getJson<{ staff: { displayName: string } }>(p, '/api/auth/me')).staff.displayName;
+      const [wang, zhang] = [await nameOf(page), await nameOf(li)];
+      for (const p of [page, li]) {
+        await p.goto(NEW_URL);
+        await expect(p.getByTestId(`tables-tile-${C1}`)).toHaveAttribute('data-state', 'free');
+      }
+      const [mine, his] = [page.getByTestId('tables-ask'), li.getByTestId('tables-ask')];
+
+      // 甲点了这一桌、正在填人数：别处的格子上写着谁
+      await page.getByTestId(`tables-tile-${C1}`).click();
+      await expect(mine).toContainText(`开台 ${C1}`);
+      await expect(li.getByTestId(`tables-held-${C1}`)).toHaveText(`${wang} 正在开台`, soon);
+      await expect(page.getByTestId(`tables-held-${C1}`)).toHaveCount(0);
+
+      // 乙点到同一桌：当场问；换一桌就什么都没动
+      await li.getByTestId(`tables-tile-${C1}`).click();
+      await expect(his).toContainText(`${C1} 别处先选了`);
+      await expect(his).toContainText(`${wang} 正在开这一桌`);
+      await his.getByRole('button', { name: /换一桌.*让给他/ }).click();
+      await expect(his.getByTestId('ask-panel')).toHaveCount(0);
+      await expect(mine).toContainText(`开台 ${C1}`);
+
+      // 乙接手：甲那一步停下、写明谁接手的；乙开成
+      await li.getByTestId(`tables-tile-${C1}`).click();
+      await his.getByRole('button', { name: /我来接手/ }).click();
+      await expect(his).toContainText(`开台 ${C1}`);
+      await expect(mine.getByTestId('ask-panel')).toHaveCount(0, soon);
+      await expect(page.getByText(`${C1} 被 ${zhang}`).first()).toBeVisible();
+      await expect(page.getByTestId(`tables-held-${C1}`)).toHaveText(`${zhang} 正在开台`);
+      await typeEnter(li, '2');
+      await expect(li.getByTestId('tables-recent')).toContainText(`${C1} 已开台`);
+      await expect(page.getByTestId(`tables-tile-${C1}`)).toHaveAttribute('data-state', 'open', soon);
+      await expect(page.getByTestId(`tables-held-${C1}`)).toHaveCount(0);
+
+      // 转台：选好转到哪一桌、正在写原因时，那一桌也占着；退出就放开
+      await li.getByTestId(`tables-tile-${C1}`).click();
+      await li.getByRole('button', { name: /转台/ }).first().click();
+      await typeEnter(li, C2);
+      await expect(page.getByTestId(`tables-held-${C2}`)).toHaveText(`${zhang} 正在转台到这桌`, soon);
+      for (let i = 0; i < 5 && (await his.getByTestId('ask-panel').isVisible()); i += 1) await li.keyboard.press('Escape');
+      await expect(his.getByTestId('ask-panel')).toHaveCount(0);
+      await expect(page.getByTestId(`tables-held-${C2}`)).toHaveCount(0, soon);
+    } finally {
+      // 关页面之前先离开：占着的马上放开
+      for (const p of [page, li]) await p.goto('about:blank');
+      await context.close();
+      await tearDown(page, ctx);
+    }
+  });
+
   test('点空桌直接开台；原因空着回车不提交；预计恢复时间人手逐字敲 18:30 不被「1」选走', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== '门店电脑', '会设维修，只在门店电脑尺寸跑一次');
     test.setTimeout(120_000);

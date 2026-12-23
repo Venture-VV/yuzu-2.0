@@ -306,6 +306,16 @@ test('钟房与轮钟规则', async ({ step }) => {
     const rules = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/rules')).body as { key: string; isDefault: boolean }[];
     expect(rules.find((x) => x.key === 'clockroom_rules.afterRotation')!.isDefault).toBe(true);
   });
+  await step('点钟选了正忙的技师先问（防并发 BK26）：默认开，关了页面跟着变；只改别的规则不会把它改回来', async () => {
+    const seen = async () => (await board()).rules.askQueued as boolean;
+    expect(await seen()).toBe(true);
+    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/clockroom-rules', { askQueued: false })).status).toBe(200);
+    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/clockroom-rules', { backToEnd: false })).body.clockroomRules).toMatchObject({ askQueued: false, backToEnd: false });
+    expect(await seen()).toBe(false);
+    const rules = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/rules')).body as { key: string; isDefault: boolean }[];
+    expect(rules.find((x) => x.key === 'clockroom_rules.askQueued')!.isDefault).toBe(false);
+    await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/clockroom-rules', { askQueued: true, backToEnd: true });
+  });
   await step('按工种分队（8.1.38）：排位只在本工种里数，轮钟只和同工种的比；看板与前台选技师的排位一致；叫号不念排位号', async () => {
     const kinds = await api(ctx.app, ctx.owner, 'PUT', '/api/technician-admin/kinds', { kinds: ['足浴', '按摩', 'SPA', '中医', '采耳', '其他'] });
     expect(kinds.status, JSON.stringify(kinds.body)).toBe(200);

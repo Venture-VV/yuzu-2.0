@@ -727,6 +727,18 @@ export async function ruleCatalog(db: Db): Promise<RuleEntry[]> {
     metaKey: 'clockroom_rules',
   });
   add({
+    key: 'clockroom_rules.askQueued',
+    group: 'technicians',
+    label: '点钟选了正忙的技师',
+    value: onOff(cr.askQueued, '先说前面还有几位，确认要等才排上', '直接排在后面'),
+    defaultValue: '先说前面还有几位，确认要等才排上',
+    pending: true,
+    section: 'technicians',
+    current: cr.askQueued,
+    dflt: crd.askQueued,
+    metaKey: 'clockroom_rules',
+  });
+  add({
     key: 'clockroom_rules.extensionAsDesignated',
     group: 'technicians',
     label: '加钟',

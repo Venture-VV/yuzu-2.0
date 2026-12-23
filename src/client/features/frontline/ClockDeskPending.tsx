@@ -20,6 +20,7 @@ import type { useToast } from '../../components/Toast';
 import type { useFrontdeskOp } from '../frontdesk/pending';
 import type { useAsk } from './deskKit';
 import type { BookingCarry } from './clockDeskModel';
+import type { TechHolds, TechPick } from './techHolds';
 import { byTechNo, canDo, cantServe, dispatchable, priceFor, rotationQueue, techLabel } from './roomDeskModel';
 
 type Ctx = {
@@ -28,15 +29,16 @@ type Ctx = {
   kit: ReturnType<typeof useAsk>;
   toast: ReturnType<typeof useToast>;
   op: ReturnType<typeof useFrontdeskOp<ClockroomBoard | true>>;
+  /** 技师先占住（防并发 BK25） */
+  holds: TechHolds;
   onDone: (line: Pick<PendingLine, 'tagCode' | 'itemName'>, tech: BoardTechnician, call: CallType) => void;
 };
-type Picked = { tech: BoardTechnician; call: CallType; skipReason?: string };
 
 /**
  * 就地问派给谁：第一项轮钟（轮到谁），下面列能派的技师；选了排第一以外的，问点钟还是轮钟改派（照柚子：改派写原因）。
  * 预约到店（carry，8.3.23 照旧版钟房）：预约的技师排在最前面，派给他记扩钟；派给别人时也能选扩钟
  */
-async function pickTech(c: Ctx, item: ServiceItem, tier: PriceTier | null, head: { title: string; prompt: string }, carry: BookingCarry | null): Promise<Picked | null> {
+async function pickTech(c: Ctx, item: ServiceItem, tier: PriceTier | null, head: { title: string; prompt: string }, carry: BookingCarry | null): Promise<TechPick | null> {
   const { kit, toast } = c;
   const rules = c.board?.techRules;
   const techs = c.board?.technicians ?? [];
@@ -44,6 +46,7 @@ async function pickTech(c: Ctx, item: ServiceItem, tier: PriceTier | null, head:
   const booked = carry?.technicianId ? (techs.find((t) => t.id === carry.technicianId) ?? null) : null;
   const list = techs.filter((t) => dispatchable(t) && t.id !== booked?.id && canDo(item, rules, tier)(t)).sort(byTechNo);
   const stateText = (t: BoardTechnician) =>
+    c.holds.text(t.id) ??
     cantServe(t, item, rules, tier) ??
     (!dispatchable(t) ? '现在不能派（不在牌上）' : t.busy ? (t.busy.status === 'serving' ? '在钟上，点钟要等钟' : '派了还没到房，点钟要等钟') : t.state === 'rest' ? '暂离' : '空闲');
   const bookedCall = booked && carry ? bookingCallType(carry.bookingType, carry.technicianId, booked.id) : null;
@@ -75,6 +78,7 @@ async function pickTech(c: Ctx, item: ServiceItem, tier: PriceTier | null, head:
   }
   // 店主 2026-12-16：只有「技师邀约」且派给原预约固定技师才默认记扩钟；换人或到店/店外预约默认点钟（钟房弹窗仍可手选扩钟）
   const named: CallType = carry ? bookingCallType(carry.bookingType, carry.technicianId, tech.id) : 'designated';
+  if (tech.busy && named === 'designated' && !(await c.holds.waitOk(tech))) return pickTech(c, item, tier, head, carry);
   if (v === 'booked' || typed || !queue[0] || tech.busy) return { tech, call: named };
   if (queue[0].id === tech.id) return { tech, call: 'rotation' };
   const how = await kit.askFor({
@@ -98,29 +102,32 @@ async function pickTech(c: Ctx, item: ServiceItem, tier: PriceTier | null, head:
 }
 
 /** 补派一条待派钟（前台已经点了、挂过账，不另收费）；预约到店带进来的同时把这张预约记成已派钟 */
-export async function dispatchPending(line: PendingLine, c: Ctx, carry: BookingCarry | null = null) {
+export async function dispatchPending(line: PendingLine, c: Ctx, carry: BookingCarry | null = null): Promise<unknown> {
   const item = c.items.find((i) => i.id === line.itemId) ?? null;
   if (!item) return c.toast({ tone: 'error', title: `「${line.itemName}」在价目表里找不到了`, body: '项目在后台停用了，补派不了：请后台恢复这个项目，或到收银台把这一项退掉（前台已挂账）' });
   const what = `手牌 ${line.tagCode} · ${line.itemName}${line.quantity > 1 ? ` × ${line.quantity}` : ''}`;
   const tip = '前台已经点了、挂过账，补派不另收费。按数字键选，或敲 #工号；「轮钟」是按排位自动定';
   const p = await pickTech(c, item, line.tier, carry ? { title: `按预约派钟 · ${what}`, prompt: `${carry.note}。${tip}` } : { title: `补派 · ${what}`, prompt: tip }, carry);
   if (!p) return;
-  const done = await c.op.submit((key) => ({
-    url: `/api/clockroom/lines/${line.lineId}/assign`,
-    body: { clientKey: key, technicianId: p.tech.id, callType: p.call, startNow: !p.tech.busy, skipReason: p.skipReason, bookingId: carry?.id },
-    tagCodes: [line.tagCode],
-    summary: `补派 ${line.itemName} × ${line.quantity}（${techLabel(p.tech)} · ${CALL_TYPE_LABELS[p.call]}，前台已点、不另收费${carry ? ` · 按预约 ${carry.no}` : ''}）`,
-    amount: 0,
-    visitIds: [line.visitId],
-  }));
-  if (done) c.onDone(line, p.tech, p.call);
+  const went = await c.holds.run(p, async () => {
+    const done = await c.op.submit((key) => ({
+      url: `/api/clockroom/lines/${line.lineId}/assign`,
+      body: { clientKey: key, technicianId: p.tech.id, callType: p.call, startNow: !p.tech.busy, skipReason: p.skipReason, bookingId: carry?.id },
+      tagCodes: [line.tagCode],
+      summary: `补派 ${line.itemName} × ${line.quantity}（${techLabel(p.tech)} · ${CALL_TYPE_LABELS[p.call]}，前台已点、不另收费${carry ? ` · 按预约 ${carry.no}` : ''}）`,
+      amount: 0,
+      visitIds: [line.visitId],
+    }));
+    if (done) c.onDone(line, p.tech, p.call);
+  });
+  if (went === 'swap') return dispatchPending(line, c, carry);
 }
 
 /**
  * 预约到店、前台还没点这个项目（同旧版钟房的「派钟」带好手牌、项目、技师）：按预约派一钟、挂到客人的手牌上，
  * 接口同旧版（POST /api/clockroom/dispatch，带预约编号；价钱按技师等级，后端再核一遍），走「结果待确认」
  */
-export async function dispatchBooking(plan: { tagCode: string; itemId: number; carry: BookingCarry }, c: Ctx) {
+export async function dispatchBooking(plan: { tagCode: string; itemId: number; carry: BookingCarry }, c: Ctx): Promise<unknown> {
   const { toast } = c;
   const item = c.items.find((i) => i.id === plan.itemId) ?? null;
   if (!item) return toast({ tone: 'error', title: `预约 ${plan.carry.no} 的项目在价目表里找不到了` });
@@ -144,27 +151,30 @@ export async function dispatchBooking(plan: { tagCode: string; itemId: number; c
   if (price.unit === null) return toast({ tone: 'error', title: `${item.name}没有${p.tech.techNo} 号这一档的价格` });
   const unit = price.unit;
   const vid = visitId;
-  const done = await c.op.submit((key) => ({
-    url: '/api/clockroom/dispatch',
-    body: {
-      clientKey: key,
-      visitId: vid,
-      itemId: item.id,
-      tier: price.sendTier,
-      quantity: 1,
-      technicianId: p.tech.id,
-      callType: p.call,
-      startNow: !p.tech.busy,
-      skipReason: p.skipReason,
-      bookingId: plan.carry.id,
-      expectedTotal: unit,
-    },
-    tagCodes: [plan.tagCode],
-    summary: `派钟 ${item.name} × 1（${techLabel(p.tech)} · ${CALL_TYPE_LABELS[p.call]} · 按预约 ${plan.carry.no}）`,
-    amount: unit,
-    visitIds: [vid],
-  }));
-  if (done) c.onDone({ tagCode: plan.tagCode, itemName: item.name }, p.tech, p.call);
+  const went = await c.holds.run(p, async () => {
+    const done = await c.op.submit((key) => ({
+      url: '/api/clockroom/dispatch',
+      body: {
+        clientKey: key,
+        visitId: vid,
+        itemId: item.id,
+        tier: price.sendTier,
+        quantity: 1,
+        technicianId: p.tech.id,
+        callType: p.call,
+        startNow: !p.tech.busy,
+        skipReason: p.skipReason,
+        bookingId: plan.carry.id,
+        expectedTotal: unit,
+      },
+      tagCodes: [plan.tagCode],
+      summary: `派钟 ${item.name} × 1（${techLabel(p.tech)} · ${CALL_TYPE_LABELS[p.call]} · 按预约 ${plan.carry.no}）`,
+      amount: unit,
+      visitIds: [vid],
+    }));
+    if (done) c.onDone({ tagCode: plan.tagCode, itemName: item.name }, p.tech, p.call);
+  });
+  if (went === 'swap') return dispatchBooking(plan, c);
 }
 
 /** 「待派钟」页签：按点单先后列出来；选中的那一行回车或按 F9 补派 */

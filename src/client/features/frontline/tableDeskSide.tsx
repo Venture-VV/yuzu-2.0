@@ -8,6 +8,7 @@ import { cn, formatDateTime } from '../../lib/utils';
 import { DeskPresenceMark } from '../frontdesk/DeskPresence';
 import { Money } from '../../components/Money';
 import { Kbd } from '../../components/ui';
+import { HeldMark } from './deskHeld';
 import {
   BUFFET_MODE_TEXT,
   guestOf,
@@ -36,6 +37,7 @@ export function Soon({ children = '暂未开放' }: { children?: ReactNode }) {
 /** 一张桌：桌号、状态、手牌或结账方式、待催几分钟 / 待上几份 / 消费、几位、开台多久 */
 export function TableTile({
   t,
+  busy,
   st,
   now,
   mainName,
@@ -46,6 +48,8 @@ export function TableTile({
   onPick,
 }: {
   t: Tile;
+  /** 别处正在开这一桌、转到这一桌（防并发 BK24） */
+  busy?: string;
   st: TileState;
   now: number;
   mainName: string | null;
@@ -107,6 +111,7 @@ export function TableTile({
       <DeskPresenceMark sessionIds={s ? [s.id] : []} className="mt-0.5 self-start">
         <span className="mt-0.5 w-full truncate text-[12.5px] text-ink-2">{line1}</span>
       </DeskPresenceMark>
+      <HeldMark text={busy} testId={`tables-held-${t.name}`} />
       {line2 && <span className={cn('w-full truncate text-[12.5px] font-semibold', late ? 'text-clay' : 'text-ink')}>{line2}</span>}
       <span className="mt-auto flex w-full items-center justify-between pt-1 text-[12px] text-ink-3">
         <span className="num">

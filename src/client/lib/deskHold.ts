@@ -98,15 +98,16 @@ export function applyHolds(sent: readonly string[], r: Pick<HoldReply, 'holds' |
 export type HoldsByKey = ReadonlyMap<string, readonly DeskHold[]>;
 const NONE: HoldsByKey = new Map();
 /** 别处占着的，按房间（手牌）分好；没有变化时还是同一个对象 */
-function useLiveHolds(kind: HoldKind): HoldsByKey {
+function useLiveHolds(kind: HoldKind, on: boolean): HoldsByKey {
   useEffect(() => {
+    if (!on) return;
     watchers += 1;
     bumpPresence();
     return () => {
       watchers -= 1;
       if (!watchers) bumpPresence();
     };
-  }, []);
+  }, [on]);
   const all = useSyncExternalStore(subscribe, () => holds);
   return useMemo(() => {
     const map = new Map<string, DeskHold[]>();
@@ -115,9 +116,9 @@ function useLiveHolds(kind: HoldKind): HoldsByKey {
   }, [all, kind]);
 }
 
-/** 同上，再加一样：别处做完了先把页面的数据取回来（refetch）再去掉，中间不闪成空房、空牌 */
-export function useHoldsByKey(kind: HoldKind, refetch: () => Promise<unknown>): HoldsByKey {
-  const live = useLiveHolds(kind);
+/** 同上（on：窗口没开时不用勤报到），再加一样：别处做完了先把页面的数据取回来（refetch）再去掉，中间不闪成空房、空牌 */
+export function useHoldsByKey(kind: HoldKind, refetch: () => Promise<unknown>, on = true): HoldsByKey {
+  const live = useLiveHolds(kind, on);
   const latest = useRef(refetch);
   latest.current = refetch;
   const [linger, setLinger] = useState(NONE);

@@ -34,6 +34,7 @@ import type { LineVoidGrantRequest } from '@shared/grants';
 import { formatYuan } from '@shared/money';
 import type { MemberSummary } from '@shared/types';
 import { api, errorMessage } from '../../lib/api';
+import { TABLE_WORDS, useHeldSpots } from './deskHeld';
 import { sendRush } from './rushOps';
 import { useLivePoll } from '../../lib/livePoll';
 import { memberByCode } from '../../lib/queries';
@@ -222,6 +223,8 @@ export function TableDeskPage() {
     toast({ tone: tone === 'ok' ? 'success' : tone === 'warn' ? 'info' : 'error', title, body });
   };
   const no = (title: string, body?: string) => toast({ tone: 'info', title, body });
+  // 先占住（防并发 BK24）：开台、转台时这一桌先替自己占着，别处点到当场问
+  const held = useHeldSpots({ kind: 'table', words: TABLE_WORDS, kit, bad: (title, body) => toast({ tone: 'error', title, body }), refetch: () => boardQ.refetch() });
   /** 原因、预计恢复时间、桌台备注这几问：空着回车不默认选第 1 项（tableDeskAsk.tsx） */
   const sa = useStrictAsk(kit, (t) => no(t));
   const locate = (t: Tile) => {
@@ -492,6 +495,9 @@ export function TableDeskPage() {
     if (tablesOff) return no('桌台点单已下架：不能开台、加菜', '开着的桌照常看、结账、退菜；店主可在后台「餐饮」里重新打开桌台点单');
     if (t.state === 'maintenance') return no(`${t.name} 维修中（${t.maintenanceReason ?? '没写原因'}），不能开台`, '修好了按 F8 选「恢复使用」');
     if (t.state === 'dirty') return no(`${t.name} 待清台：收拾好按 F9 清台，再开台`);
+    await held.run(String(t.id), t.name, 'seat', () => openNow(t));
+  };
+  const openNow = async (t: Tile) => {
     const mode = payModeOf(t.area);
     const buffet = inBuffetArea(t);
     const n = await askUntil(
@@ -760,6 +766,9 @@ export function TableDeskPage() {
               : null,
     );
     if (!to) return;
+    if ((await held.run(String(to.id), to.name, 'shift', () => moveNow(t, to))) === 'swap') return move();
+  };
+  const moveNow = async (t: Tile, to: Tile) => {
     const reason = await askReason(ctx, `转台：${t.name} → ${to.name}`, '写原因（必填）', MOVE_WHY);
     if (reason === null) return;
     const ok = await run(() => api.post(`/api/dining/tables/sessions/${t.session!.id}/move`, { toTableId: to.id, reason: reason.trim() }), `没转到 ${to.name}`, t.id);
@@ -1270,6 +1279,7 @@ export function TableDeskPage() {
                       <TableTile
                         key={t.id}
                         t={t}
+                        busy={held.texts.get(String(t.id))}
                         st={stOf(t)}
                         now={now}
                         mainName={nameOfSession(t.session?.mergedInto)}
