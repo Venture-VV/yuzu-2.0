@@ -129,7 +129,7 @@ export function useLooseClocks(c: {
   /** 选房间：选好以后这个钟出现在那间房里（照钟房原有的换房间，带房间的版本号，刚被别人改过就拒绝） */
   const pickRoom = async (s: BoardSession) => {
     const all = roomsForLoose(rooms, s, c.items.find((i) => i.id === s.itemId) ?? null);
-    // 别处正在用、放不下的排后面（选了问接不接手）
+    // 别处正在用的排后面（选了、放不下就问接不接手）
     const options = [...all.filter((r) => !c.holds.busy(r)), ...all.filter((r) => c.holds.busy(r))];
     if (!options.length && !rooms.some(isShared)) return no('现在没有空着的技师房、床位', '先等房间清出来；上钟、下钟不用等房间');
     const v = await kit.askFor({

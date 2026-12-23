@@ -13,7 +13,7 @@ import { Button } from '../../components/ui';
 import { useDeskHolds, useHoldsByKey } from '../../lib/deskHold';
 import { serverNowMs } from '../../lib/serverClock';
 import { isMultiRoom, type ArrangeRow } from './roomArrangeModel';
-import { guestWant, roomBusy } from './roomDeskHolds';
+import { guestWant } from './roomDeskHolds';
 import { canHostByHand, roomName } from './roomDeskModel';
 
 /** 选好以后、出单以前这间变了样（别处进了客人、转待清）：在那一位上直接写，不等点出单才说 */
@@ -101,5 +101,5 @@ export function useArrangeHolds(c: {
       )}
     </Dialog>
   );
-  return { busy: (r) => roomBusy(r, by.get(r.key) ?? []), texts: new Map([...by].map(([k, hs]) => [k, holdShort(hs)] as const)), dialog };
+  return { busy: (r) => by.has(r.key), texts: new Map([...by].map(([k, hs]) => [k, holdShort(hs)] as const)), dialog };
 }

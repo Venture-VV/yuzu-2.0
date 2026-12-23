@@ -96,10 +96,13 @@ async function prepare(page: Page) {
     ledger = await call<SpaceLedger>(page, 'get', '/api/admin/spaces');
   }
   const items = async () => (await call<{ items: { id: number; name: string; active: boolean }[] }>(page, 'get', '/api/catalog?all=1')).items;
-  const old = (await items()).find((i) => i.name === ITEM.name);
-  if (!old) await call(page, 'post', '/api/items', ITEM);
-  else if (!old.active) await call(page, 'put', `/api/items/${old.id}`, { ...ITEM, active: true });
+  if (!(await items()).some((i) => i.name === ITEM.name)) await call(page, 'post', '/api/items', ITEM);
+  // 这个项目只在这三间做：自动排房只在它们里挑，别的用例留下的空房不掺进来
+  const itemId = (await items()).find((i) => i.name === ITEM.name)!.id;
+  const roomSpaceIds = [ONE, TWO, PAIR].map((c) => ledger.spaces.find((s) => s.code === c)!.id);
+  await call(page, 'put', `/api/items/${itemId}`, { ...ITEM, active: true, roomSpaceIds });
   for (const c of [ONE, TWO, PAIR]) await clearRoom(page, c);
+  return itemId;
 }
 
 /** 两间派对房（休闲娱乐的开房登记） */
@@ -322,7 +325,7 @@ test.describe('先占住房间、手牌（防并发 BK19）', () => {
 
   test('项目安排：选房里写着谁在用、自动排房排开；手选别处的先问；被接手只空出房间', async ({ page, browser }) => {
     await login(page, 'linlan');
-    await prepare(page);
+    const itemId = await prepare(page);
     const li = await another(browser, 'zhangjl');
     const tag = await checkin(page, 'E2E 先占住 丙');
     try {
@@ -342,13 +345,29 @@ test.describe('先占住房间、手牌（防并发 BK19）', () => {
       await page.getByTestId('arrange-tag-1').fill(tag);
       await page.getByTestId('arrange-tag-1').press('Enter');
       await expect(page.getByTestId('arrange-guest-1')).toContainText('E2E 先占住 丙');
+      await page.getByTestId('arrange-item-1').click();
+      await page.getByTestId(`arrange-item-option-${itemId}`).click();
       await page.getByTestId('arrange-room-1').click();
       await expect(page.getByTestId(`arrange-room-held-${ONE}`)).toHaveText(`${zhang} 正在开房`, SOON);
       await page.keyboard.press('Escape');
-      // 自动排房：有三间空的，别处占着的那间不排
+      // 自动排房：两间单人的，别处占着的那间不排
       await page.getByTestId('arrange-auto').click();
-      await expect(page.getByTestId('arrange-room-1')).toContainText('Q36');
-      await expect(page.getByTestId('arrange-room-1')).not.toContainText(ONE);
+      await expect(page.getByTestId('arrange-room-1')).toContainText(TWO);
+
+      // 双人间别处占了一位也不自动排（不然两拨客人排到一间，几位一起排时还会超）；没排上写哪间谁在用
+      await page.getByTestId('arrange-room-clear-1').click();
+      await pick(li, 2, TWO);
+      await li.getByTestId('arrange-add').click();
+      await pick(li, 3, PAIR);
+      await page.getByTestId('arrange-room-1').click();
+      for (const code of [TWO, PAIR]) await expect(page.getByTestId(`arrange-room-held-${code}`)).toContainText(zhang, SOON);
+      await page.keyboard.press('Escape');
+      await page.getByTestId('arrange-auto').click();
+      const note = page.getByTestId('arrange-auto-note');
+      await expect(note).toContainText('1 位都没排上');
+      await expect(note).toContainText('别处正在用、没有排的');
+      for (const code of [ONE, TWO, PAIR]) await expect(note).toContainText(code);
+      await expect(page.getByTestId('arrange-auto-confirm')).toHaveCount(0);
 
       // 手选别处占着的：先问；接手以后那边只空出房间
       await pick(page, 1, ONE);

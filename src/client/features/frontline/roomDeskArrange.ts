@@ -305,7 +305,7 @@ export function useArrange(c: ArrangeCtx) {
     // 房态优化需求 10：后台设了「不加入自动排房」的房间不推荐（手动敲房号照样能开）
     const excluded = new Set(c.board?.autoExcluded ?? []);
     const usable = (r: Room) =>
-      // 别处正在开、放不下的跳过（防并发 BK19）；手动点那一间照样能选、能接手
+      // 别处正在用的跳过（防并发 BK21）：双人间别处占了一位也不排，免得两拨客人排到一间；手动点那一间照样能选、能接手
       !c.holds.busy(r) &&
       canHost(r) &&
       r.department !== 'leisure' &&

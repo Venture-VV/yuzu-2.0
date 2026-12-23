@@ -32,9 +32,6 @@ export const roomWant = (r: Room, act: HoldAct, party: number | null = null): Ho
 /** 往这间安排几位客人：空着的是开房，有人的是再安排 */
 export const guestWant = (r: Room, party = 1): HoldWant => roomWant(r, r.guests.length || isPartyHost(r) ? 'arrange' : 'open', party);
 
-/** 别处占着、再进一位就放不下了 */
-export const roomBusy = (r: Room, by: readonly DeskHold[]) => holdsClash({ party: 1, seats: holdSeatsOf(r) }, by);
-
 /** 别处占着这一间时先问一句；返回要不要接手 */
 export async function askHeld(kit: Kit, r: Room, by: DeskHold): Promise<boolean> {
   const v = await kit.askFor({
@@ -157,7 +154,7 @@ export function useRoomHolds(c: { kit: Kit; rooms: readonly Room[]; no: Say; bad
     };
     return { add, only };
   };
-  return { of, keep, busy: (r) => roomBusy(r, of(r)), texts, run };
+  return { of, keep, busy: (r) => of(r).length > 0, texts, run };
 }
 
 /**

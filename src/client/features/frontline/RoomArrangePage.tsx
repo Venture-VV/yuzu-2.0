@@ -264,7 +264,7 @@ export function RoomArrangePage() {
   const itemById = (id: number | null) => catalog.data?.items.find((x) => x.id === id) ?? null;
   /** 自动排房要另外看的：后台「不加入自动排房」的房间、排队等房留出来的房、勾的房型（没动过按每一位的项目） */
   const autoOpts = (include?: string, skip?: RoomCard) => ({
-    // 别处正在用的（防并发 BK19）、刚让出去的那间也不排
+    // 别处正在用的（防并发 BK21：占了一位的双人间也算）、刚让出去的那间也不排
     excluded: new Set([...excluded, ...(board?.rooms ?? []).flatMap((r) => (r.spaceId !== null && (r.key === skip?.key || holds.busy(r)) ? [r.spaceId] : []))]),
     waits: board?.waits ?? [],
     include,
@@ -315,6 +315,11 @@ export function RoomArrangePage() {
     setParams(next, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params, board]);
+  /** 有没排上的：别处正在用、所以跳过的空房写出来，不让人以为真没房了 */
+  const heldNote = (missed: number) => {
+    const list = missed ? (board?.rooms ?? []).filter((r) => r.status === 'free' && holds.busy(r)) : [];
+    return list.length ? [`别处正在用、没有排的：${list.map((r) => `${roomName(r)}（${holds.texts.get(r.key)}）`).join('、')}；要用就点房间手选，可以接手`] : [];
+  };
   /** 下面的「自动排房」：还没选房间的几位一起排（刷了手牌或选了项目的；已经选了房间的不动） */
   const autoAll = (rows: readonly ArrangeRow[], skip?: RoomCard, lead = '') => {
     const { seats, misses, targets } = autoArrange(rows, env(), autoOpts(undefined, skip));
@@ -354,7 +359,7 @@ export function RoomArrangePage() {
         placed === 0 && confirm.length === 0
           ? `${lead}${misses.length} 位都没排上（一单都还没出）`
           : `${lead}自动排好 ${placed} 位${confirm.length ? `，${confirm.length} 位有备选房，等你确认` : ''}${misses.length ? `，${misses.length} 位没排上` : ''}：看一眼不合适的点房间换（还没出单）`,
-      lines: [...[...byRoom.values()].map((x) => `第 ${x.who.join('、')} 位 → ${roomName(x.room)}（${x.reason}）`), ...misses.map((m) => `第 ${m.row} 位：${m.text}`)],
+      lines: [...[...byRoom.values()].map((x) => `第 ${x.who.join('、')} 位 → ${roomName(x.room)}（${x.reason}）`), ...misses.map((m) => `第 ${m.row} 位：${m.text}`), ...heldNote(misses.length)],
       confirm,
     });
   };

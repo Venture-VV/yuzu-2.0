@@ -11,7 +11,8 @@ const ZHAO = { login: 'z', staffId: 3, by: '小赵' };
 const T = 1_000_000;
 const claim = (id: string, over: Partial<HoldClaim> = {}): HoldClaim => ({ id, kind: 'room', act: 'open', keys: ['s1'], party: 1, seats: 1, auto: false, take: false, ...over });
 const seqs = new Map<string, number>();
-const report = (who: typeof WANG, holds: HoldClaim[], now = T, page = 'p', seq?: number) => {
+// 每台机器、每个页签各有各的页面编号
+const report = (who: typeof WANG, holds: HoldClaim[], now = T, page = `p-${who.login}`, seq?: number) => {
   const n = seq ?? (seqs.get(who.login + page) ?? 0) + 1;
   seqs.set(who.login + page, Math.max(n, seqs.get(who.login + page) ?? 0));
   return reportHolds(STORE, who, { page, seq: n, device: who === WANG ? '收银台1' : '', holds }, now);
@@ -38,6 +39,12 @@ describe('先占住：谁先选中算谁的', () => {
     report(WANG, [claim('a')]);
     expect(report(LI, [claim('b', { keys: ['s2'] })]).clashes).toEqual([]);
     expect(report(WANG, [claim('c')], T, 'p2').clashes).toEqual([]);
+  });
+
+  it('同一个页面换了账号：原来那处登录占着的跟着走，不当成别人占着；别的机器照旧看得到新账号占着', () => {
+    report(WANG, [claim('a')], T, 'tab');
+    expect(report(LI, [claim('b')], T + 1_000, 'tab')).toEqual({ holds: [], clashes: [] });
+    expect(report(ZHAO, [claim('c')], T + 2_000).clashes[0]?.by.by).toBe('小李');
   });
 
   it('45 秒没报到就放开；回来时别处占上了，拿到谁占着', () => {
