@@ -7,6 +7,7 @@
 //   2026-12-16 自定义版式（docs/EMENU_STUDIO_1216.md 第 6 节）：「+ 添加版式」新建两道、每道两张图，列表里多一种、画布上有第 2 张图。
 // 会写工作台的草稿（用完放回内置的默认版面，不发布）。只在独立演示库。可重复执行。
 import { expect, test, type Page } from '@playwright/test';
+import type { EmenuAdmin } from '../src/shared/emenu';
 import { defaultStudioDoc, type StudioState } from '../src/shared/studio';
 import { passPortal } from './portal';
 
@@ -26,6 +27,27 @@ async function resetDraft(page: Page): Promise<boolean> {
   const s = (await res0.json()) as StudioState;
   const res = await page.request.put('/api/studio/emenu/draft', { data: { rev: s.draft.rev, doc: defaultStudioDoc('emenu') } });
   return res.ok();
+}
+
+const CATEGORY = 'E2E 版式下拉';
+
+/** 后台「分类与版面」要有一个分类才有版式下拉：一个都没有时建一个，返回收尾（停用它）。不靠同一通道里先跑的用例留下的分类 */
+async function ensureCategory(page: Page): Promise<() => Promise<void>> {
+  const read = async () => {
+    const res = await page.request.get('/api/admin/emenu');
+    expect(res.ok(), await res.text()).toBe(true);
+    return ((await res.json()) as EmenuAdmin).categories;
+  };
+  if ((await read()).length) return async () => {};
+  const made = await page.request.post('/api/admin/emenu/categories', { data: { name: CATEGORY, nameEn: '', periods: [], window: null, sortOrder: 0, active: true } });
+  expect(made.ok(), await made.text()).toBe(true);
+  return async () => {
+    const c = (await read()).find((x) => x.name === CATEGORY)!;
+    const res = await page.request.put(`/api/admin/emenu/categories/${c.id}`, {
+      data: { name: CATEGORY, nameEn: c.nameEn, periods: [], window: null, sortOrder: c.sortOrder, active: false, version: c.version },
+    });
+    expect(res.ok(), await res.text()).toBe(true);
+  };
 }
 
 test.describe('2026-12-15 工作台：顶对齐、复制粘贴、添加版式、文本框跟着字', () => {
@@ -137,6 +159,7 @@ test.describe('2026-12-15 工作台：顶对齐、复制粘贴、添加版式、
 
       // 2026-12-22 统一入口 + 实时同步（UL1–UL3）：等工作台草稿存上，后台「电子菜单 → 分类与版面」下拉同时看到衍生版式与网格自定义版式
       await firstSaved;
+      const dropCategory = await ensureCategory(page);
       const adminPage = await page.context().newPage();
       try {
         await adminPage.goto('/admin/emenu/pages');
@@ -162,6 +185,7 @@ test.describe('2026-12-15 工作台：顶对齐、复制粘贴、添加版式、
         await expect(adminPage.getByTestId('emenu-admin-page-layout-0').locator('optgroup[label="工作台里新建的"]')).toContainText('E2E 实时封面', { timeout: 10_000 });
       } finally {
         await adminPage.close();
+        await dropCategory();
       }
     } finally {
       expect(await resetDraft(page)).toBe(true);
