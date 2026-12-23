@@ -58,9 +58,17 @@ afterAll(async () => ctx?.close());
 
 async function rollback() {
   const down = (name: string) => readFile(new URL(`../docs/rollback/${name}.down.sql`, import.meta.url), 'utf8');
+  // 1081 在同一作废类型约束末尾追加了报表类型。逆序撤回，再验证 1050 对原约束的保护。
+  const unvalidateBoard = await down('1082_board_releases_validate');
+  const dropBoard = await down('1081_board_releases');
   const undo = await down('1051_gf_advances_validate');
   const drop = await down('1050_gf_advances');
   return ctx.sql.begin(async (tx) => {
+    await tx.unsafe(unvalidateBoard);
+    await tx.unsafe(dropBoard);
+    const [board] =
+      await tx`SELECT to_regclass('board_releases') IS NULL AS dropped, (SELECT count(*)::int FROM schema_migrations WHERE version IN ('1081_board_releases.sql','1082_board_releases_validate.sql')) AS n`;
+    expect(board).toMatchObject({ dropped: true, n: 0 });
     await tx.unsafe(undo);
     await tx.unsafe(drop);
     const [row] =
@@ -72,6 +80,7 @@ async function rollback() {
 it('空库按逆序回退可移除新表和版本登记，验证后恢复', async () => {
   await expect(rollback()).rejects.toThrow('仅测试空库回退');
   expect(await ctx.sql`SELECT id FROM gf_advance_events`).toHaveLength(0);
+  expect(await ctx.sql`SELECT id FROM board_releases`).toHaveLength(0);
 });
 
 it('用途、部门、门店及日期真实有效；同号不同内容并发只收一次，审批前不放款，通用执行不能绕过', async () => {

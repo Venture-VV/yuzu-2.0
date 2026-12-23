@@ -218,6 +218,9 @@ export const PERMISSION_COLUMN: Record<Permission, PermissionColumn> = {
   'frontdesk.complaints': 'dept',
   // 跨部门数据
   'erp.revenue': 'cross',
+  'board.read': 'cross',
+  'board.submit': 'entry',
+  'board.review': 'approve',
   'report.executive': 'cross',
   'report.commission': 'cross',
   'inventory.cost': 'cross',
