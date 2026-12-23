@@ -42,7 +42,7 @@ import { expireMemberBonus } from './bonus';
 import { cancelKitchenItem, createKitchenItems, kitchenStationsOf, loadDiningRules, takeDishLimits, type KitchenLine } from './dining';
 import { authorizeLineVoid } from './dining-808';
 import { absorbOverScan, assertSettled, getCheckout, Payment, recordCheckoutPayments, snapshotCheckoutItems, splitPayments } from './frontdesk/checkout';
-import { assertNoRepeat, verifyPayPinsForOp, walletPinsOf, withoutPins } from './frontdesk';
+import { assertNoRepeat, assertNotSettling, verifyPayPinsForOp, walletPinsOf, withoutPins } from './frontdesk';
 import { couponLines, memberCouponOptions, couponMomentOf } from './coupon-checkout';
 import { assertCanFix, businessDate, hashRequest, loadFrontdeskRules, nextDocNo, runIdempotent, saveKey, setTxTimeouts } from './frontdesk/common';
 import { loadPricedItems, priceLine } from './pricing';
@@ -605,7 +605,7 @@ export async function postSessionLinesTx(
   deps: Deps,
   s: Pick<LockedSession, 'id' | 'billId' | 'kind' | 'tableId'>,
   input: { key: string; lines: TableOrderLine[]; expectedTotal: number; orderNote?: string },
-  ctx: Pick<OpContext, 'actor' | 'login' | 'repeatSeen'> & { at: Date },
+  ctx: Pick<OpContext, 'actor' | 'login' | 'repeatSeen' | 'settlingSeen'> & { at: Date },
   opts: { checkOutlets: boolean },
 ): Promise<{ total: number; lines: { name: string; quantity: number; note: string }[]; orderNo: string | null; pricedOnSite: Record<string, unknown>[]; date: string }> {
   const key = input.key;
@@ -670,6 +670,8 @@ export async function postSessionLinesTx(
   if (total !== input.expectedTotal) {
     throw conflict('PRICE_CHANGED', '菜价刚刚有调整，本次合计与确认时不同，请核对后重新确认', { total });
   }
+  // 别处正在给这一桌结账：加单先问一句（防并发 BK13）
+  await assertNotSettling(tx, { sessionId: s.id, ctx });
   // 重复下单提醒（防并发 BK7）：别处刚给这桌点过同样的，先问一句
   await assertNoRepeat(tx, { billId: s.billId, where: '桌', lines: lines.map((l) => ({ ...l, source: 'dining' })), at, ctx });
   const date = await businessDate(tx, deps, at);

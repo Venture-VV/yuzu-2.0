@@ -1241,6 +1241,7 @@ export function CashierDeskPage() {
           away={away}
           payIds={payIds}
           stayIds={stayIds}
+          paying={paying}
           mates={mates}
           toggleMate={toggleMate}
           toast={toast}

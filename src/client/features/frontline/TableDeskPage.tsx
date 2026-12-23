@@ -46,6 +46,7 @@ import { Kbd, Notice, Skeleton } from '../../components/ui';
 import { TableCheckoutDialog } from '../dining/TableCheckoutDialog';
 import { CheckoutRecordsDialog } from '../frontdesk/CheckoutDialog';
 import { tableSessionKey, useDiningMenu, useServerNow, useTableSession, useTablesBoard } from '../dining/queries';
+import { DeskPresenceNote } from '../frontdesk/DeskPresence';
 import { PendingPanel, useFrontdeskOp, useFrontdeskPending } from '../frontdesk/pending';
 import { useShiftReady } from '../shift/ShiftGate';
 import { useDeskCardSwipe, type CardMessage } from './deskCard';
@@ -1312,7 +1313,12 @@ export function TableDeskPage() {
                 autoFocusField(inputRef.current);
               }}
               acts={acts}
-              note={<BillChips bills={bills} cur={s?.id ?? null} onPick={(b) => choose(host!.id, b.main ? null : { kind: 'shared', sessionId: b.id })} />}
+              note={
+                <>
+                  <DeskPresenceNote sessionIds={s ? [s.id] : []} className="mt-1" />
+                  <BillChips bills={bills} cur={s?.id ?? null} onPick={(b) => choose(host!.id, b.main ? null : { kind: 'shared', sessionId: b.id })} />
+                </>
+              }
             >
               {s && !detail && detailQ.isError && <Notice tone="error" title={`明细没取到：${errorMessage(detailQ.error)}`} className="mt-2" />}
               {s && !detail && detailQ.isPending && <Skeleton className="mt-2 h-20" />}

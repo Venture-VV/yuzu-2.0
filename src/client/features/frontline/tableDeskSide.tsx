@@ -5,6 +5,7 @@
 import type { ReactNode } from 'react';
 import { formatYuan } from '@shared/money';
 import { cn, formatDateTime } from '../../lib/utils';
+import { DeskPresenceMark } from '../frontdesk/DeskPresence';
 import { Money } from '../../components/Money';
 import { Kbd } from '../../components/ui';
 import {
@@ -103,7 +104,9 @@ export function TableTile({
         {just && <span className="rounded-full bg-yuzu px-1.5 text-[12px] font-bold text-ink">刚刚</span>}
         <span className={cn('shrink-0 text-[13px] font-bold', m.text)}>{m.label}</span>
       </span>
-      <span className="mt-0.5 w-full truncate text-[12.5px] text-ink-2">{line1}</span>
+      <DeskPresenceMark sessionIds={s ? [s.id] : []} className="mt-0.5 self-start">
+        <span className="mt-0.5 w-full truncate text-[12.5px] text-ink-2">{line1}</span>
+      </DeskPresenceMark>
       {line2 && <span className={cn('w-full truncate text-[12.5px] font-semibold', late ? 'text-clay' : 'text-ink')}>{line2}</span>}
       <span className="mt-auto flex w-full items-center justify-between pt-1 text-[12px] text-ink-3">
         <span className="num">

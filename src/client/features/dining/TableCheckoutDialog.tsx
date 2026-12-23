@@ -5,6 +5,7 @@
 // 8.1.15（块 B1）：并台的一组一起结——核对时服务端把一组都带上（选了附台带上主台），这里跟着勾上，附台写明并入哪桌。
 
 import { serviceFeeText } from '@shared/table-charges';
+import { useDeskAction } from '../../lib/deskPresence';
 import { invalidateRevenue } from '../../lib/revenue';
 import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -129,6 +130,7 @@ export function TableCheckoutDialog({
   });
   const { remaining, problems } = pay;
   const ready = total !== null && pay.settled && pay.ok && !preview.isFetching && shiftReady.ready && (short === 0 || topUp);
+  useDeskAction(open && !result ? 'settle' : null, { sessionIds }); // 别处看得到「正在给这几桌结账」（防并发 BK12）
   const names = (p?.sessions ?? []).map((s) => s.tableName);
 
   const toggle = (id: number) => {

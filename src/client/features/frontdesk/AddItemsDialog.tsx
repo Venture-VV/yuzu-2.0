@@ -6,6 +6,7 @@ import { parseYuan } from '@shared/money';
 import { technicianText, type CallType } from '@shared/technicians';
 import type { ServiceItem } from '@shared/types';
 import { api } from '../../lib/api';
+import { useDeskAction } from '../../lib/deskPresence';
 import { useCatalog } from '../../lib/queries';
 import { useCan, useSession } from '../../lib/session';
 import { cn } from '../../lib/utils';
@@ -122,6 +123,7 @@ export function AddItemsDialog({
   const hotkeys = useMemo(() => categoryHotkeyMap(tabs, catalog.data?.categoryKeys), [tabs, catalog.data?.categoryKeys]);
   const shown = search.trim() ? items.filter((i) => matchesItemSearch(i, search)) : category === ALL_CATEGORIES ? items : items.filter((i) => itemCategoryKey(i) === category);
 
+  useDeskAction(open && (cart.size > 0 || custom.length > 0) ? 'add' : null, { visitIds: [visit.id] }); // 别处看得到「正在加单」（防并发 BK12）
   const locked = op.locked;
   const touch = op.clearError;
   const add = (key: string, delta: number) => {

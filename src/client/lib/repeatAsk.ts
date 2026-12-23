@@ -1,10 +1,13 @@
-// 重复下单提醒（防并发 BK7）的问答：提交被 409 REPEAT_ORDER 挡回来时问一句，答「再加一份」的带着看过的明细再提交一次。
+// 下单前要问一句的（防并发）：刚有人点过同样的（BK7，409 REPEAT_ORDER）、别处正在给这张手牌结账（BK13，409 BILL_SETTLING）。
+// 提交被挡回来时问，答「继续」的带着看过的编号再提交一次。
 // 弹窗全局只有一个（components/RepeatOrderAsk.tsx，挂在 App 上），下单、加项目、派钟的页面都不用各写一份。
 import { useSyncExternalStore } from 'react';
+import type { DeskPresence } from '@shared/desk-presence';
 import type { RepeatLine } from '@shared/repeat-order';
 
 interface Ask {
   repeats: RepeatLine[];
+  settling: DeskPresence[];
   answer: (go: boolean) => void;
 }
 
@@ -15,20 +18,27 @@ const set = (next: Ask | null) => {
   listeners.forEach((fn) => fn());
 };
 
-/** 问员工要不要再加一份；同一时刻只问一件，后来的把前一件按「先不加」收掉 */
-export function askRepeat(repeats: RepeatLine[]): Promise<boolean> {
+/** 同一时刻只问一件，后来的把前一件按「先不加」收掉 */
+function ask(what: Partial<Pick<Ask, 'repeats' | 'settling'>>): Promise<boolean> {
   current?.answer(false);
   return new Promise((resolve) => {
-    const ask: Ask = {
-      repeats,
+    const next: Ask = {
+      repeats: [],
+      settling: [],
+      ...what,
       answer: (go) => {
-        if (current === ask) set(null);
+        if (current === next) set(null);
         resolve(go);
       },
     };
-    set(ask);
+    set(next);
   });
 }
+
+/** 问员工要不要再加一份 */
+export const askRepeat = (repeats: RepeatLine[]) => ask({ repeats });
+/** 问员工还要不要加：别处正在给这张手牌（这一桌）结账 */
+export const askSettling = (settling: DeskPresence[]) => ask({ settling });
 
 export const answerRepeat = (go: boolean) => current?.answer(go);
 

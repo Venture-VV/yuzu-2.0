@@ -1,4 +1,5 @@
 import type { FastifyRequest } from 'fastify';
+import { SETTLING_SEEN_HEADER } from '@shared/desk-presence';
 import { parseRepeatSeen, REPEAT_SEEN_HEADER } from '@shared/repeat-order';
 import type { Duty, Permission, Role } from '@shared/permissions';
 import type { PositionKey } from '@shared/positions';
@@ -37,10 +38,13 @@ export interface OpContext {
   login?: string;
   /** 重复下单提醒（防并发 BK7）：页面已经给员工看过的明细；没带的不检查 */
   repeatSeen?: number[];
+  /** 别处正在结账时加单（防并发 BK13）：页面已经给员工看过的那几件；没带的不问 */
+  settlingSeen?: number[];
 }
 
 /** 路由里取这次请求的经办人与来源 IP（各模块原来各写一份，v0.7.22 合到这里） */
 export function ctxOf(req: FastifyRequest): OpContext {
   const repeatSeen = parseRepeatSeen(req.headers[REPEAT_SEEN_HEADER]);
-  return { actor: req.actor, ip: req.ip, ...(req.login ? { login: req.login } : {}), ...(repeatSeen ? { repeatSeen } : {}) };
+  const settlingSeen = parseRepeatSeen(req.headers[SETTLING_SEEN_HEADER]);
+  return { actor: req.actor, ip: req.ip, ...(req.login ? { login: req.login } : {}), ...(repeatSeen ? { repeatSeen } : {}), ...(settlingSeen ? { settlingSeen } : {}) };
 }

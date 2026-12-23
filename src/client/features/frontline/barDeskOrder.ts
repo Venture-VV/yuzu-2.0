@@ -17,6 +17,7 @@ import { methodChoiceProblem, methodsExtra, pickedMethods } from '@shared/dishes
 import { formatYuan } from '@shared/money';
 import { matchesQuery, normalizeQuery, pinyinInitials } from '@shared/pinyin-initials';
 import { api, errorMessage } from '../../lib/api';
+import { deskTargetOf, useDeskAction } from '../../lib/deskPresence';
 import { useSession } from '../../lib/session';
 import { uuid } from '../../lib/utils';
 import { useToast } from '../../components/Toast';
@@ -117,6 +118,7 @@ export function useBarOrder(o: { kit: ReturnType<typeof useAsk>; outlet: BarOutl
     staffName: session.staff.displayName,
     pick: doneOnFound,
   });
+  useDeskAction(target && cart.length ? 'add' : null, deskTargetOf(target)); // 别处看得到「正在加单」（防并发 BK12）
 
   const info = (title: string, body?: string) => toast({ tone: 'info', title, body });
   const bad = (title: string, body?: string) => toast({ tone: 'error', title, body });

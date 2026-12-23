@@ -535,6 +535,21 @@ export async function ruleCatalog(db: Db): Promise<RuleEntry[]> {
     dflt: fdd.repeatOrderMinutes,
     metaKey: 'frontdesk_rules',
   });
+  // 防并发 BK12（第二期）：正在操作标签
+  add({
+    key: 'frontdesk_rules.deskPresence',
+    group: 'frontdesk',
+    label: '正在操作标签',
+    value: fd.deskPresence ? '开' : '关',
+    defaultValue: fdd.deskPresence ? '开' : '关',
+    pending: false,
+    section: 'tags',
+    tab: 'rules',
+    hint: '显示谁正在给哪张手牌（哪一桌）结账、加单；别处正在结账时加单先问一句，可以继续',
+    current: fd.deskPresence,
+    dflt: fdd.deskPresence,
+    metaKey: 'frontdesk_rules',
+  });
   add({
     key: 'frontdesk_rules.roundOff',
     group: 'frontdesk',

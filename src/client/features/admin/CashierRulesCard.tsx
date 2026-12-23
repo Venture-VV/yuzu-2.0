@@ -31,6 +31,8 @@ export function CashierRulesCard({ rules, onSaved }: { rules: FrontdeskRules | u
   // 防并发 BK7：重复下单提醒的开关与往回看几分钟（存成一个数，0 = 关）
   const [repeatOn, setRepeatOn] = useState(true);
   const [repeatMinutes, setRepeatMinutes] = useState(String(DEFAULT_REPEAT_MINUTES));
+  // 防并发 BK12：正在操作标签
+  const [presence, setPresence] = useState(DEFAULT_FRONTDESK_RULES.deskPresence);
   // 8.3.31 D2：解锁结账锁单、门票一键降档要不要经理授权
   const [unlockAuth, setUnlockAuth] = useState(false);
   const [downgradeAuth, setDowngradeAuth] = useState(false);
@@ -53,6 +55,7 @@ export function CashierRulesCard({ rules, onSaved }: { rules: FrontdeskRules | u
     const repeat = rules.repeatOrderMinutes ?? DEFAULT_REPEAT_MINUTES;
     setRepeatOn(repeat > 0);
     setRepeatMinutes(String(repeat || DEFAULT_REPEAT_MINUTES));
+    setPresence(rules.deskPresence ?? DEFAULT_FRONTDESK_RULES.deskPresence);
     setUnlockAuth(rules.billUnlockRequireAuth ?? false);
     setDowngradeAuth(rules.ticketDowngradeRequireAuth ?? false);
     setQrBase(rules.invoiceQrBaseUrl ?? '');
@@ -102,6 +105,7 @@ export function CashierRulesCard({ rules, onSaved }: { rules: FrontdeskRules | u
         shiftBlind: blind,
         manualScanPayBlock: manualBlock,
         repeatOrderMinutes: repeatValue,
+        deskPresence: presence,
         billUnlockRequireAuth: unlockAuth,
         ticketDowngradeRequireAuth: downgradeAuth,
         invoiceQrBaseUrl: qrBase.trim(),
@@ -189,6 +193,13 @@ export function CashierRulesCard({ rules, onSaved }: { rules: FrontdeskRules | u
             分钟
           </label>
         </div>
+        <label className="flex items-start gap-2 text-[13px] text-ink-2 sm:col-span-2">
+          <input type="checkbox" checked={presence} onChange={(e) => setPresence(e.target.checked)} className="mt-0.5" data-testid="rules-presence-on" />
+          <span>
+            <span className="font-semibold">正在操作标签</span>：显示谁正在给哪张手牌（哪一桌）结账、加单；别处正在结账时加单先问一句，可以照样加。每台机器叫什么（例如 收银台1）在那台机器的「头像 →
+            网络与同步」里起
+          </span>
+        </label>
         <label className="flex items-start gap-2 text-[13px] text-ink-2 sm:col-span-2">
           <input type="checkbox" checked={unlockAuth} onChange={(e) => setUnlockAuth(e.target.checked)} className="mt-0.5" data-testid="rules-unlock-auth" />
           <span>

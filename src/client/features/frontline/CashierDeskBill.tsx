@@ -56,6 +56,7 @@ import { AwayTimesNote } from './CashierDeskAwayList';
 import { BillLockStrip } from './cashierDeskBillLock';
 import { CashierTrail, type ReduceDraft } from './cashierDeskAdjust';
 import { openPrepayReceipt, prepaidNote } from './cashierDeskPrepay';
+import { DeskPresenceNote } from '../frontdesk/DeskPresence';
 import { GroupMark } from '../frontdesk/parts';
 import { PaymentsSection, type usePayRows } from '../frontdesk/payments';
 import { PayConflictNotice } from '../pay/PayConflictNotice';
@@ -275,6 +276,7 @@ export function CashierDeskBill({
             {count !== null && <span className="num ml-1.5 opacity-70">{count}</span>}
           </button>
         ))}
+        {v && open && <DeskPresenceNote visitIds={mates.length ? mates.map((m) => m.visitId) : [v.id]} codeOf={mates.length > 1 ? codeOf : undefined} className="ml-auto" />}
       </div>
 
       {tab === 'hist' ? (
