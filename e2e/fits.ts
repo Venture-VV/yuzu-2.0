@@ -8,14 +8,17 @@ import { expect, type Page } from '@playwright/test';
  * 几个元素一个一个地量，还可能落在过场的不同帧上（docs/VERIFICATION.md 第 6 节，2026-12-17）
  */
 export async function settleAnimations(page: Page) {
-  await page.evaluate(() =>
-    Promise.all(
-      document
-        .getAnimations()
-        .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity)
-        .map((a) => a.finished.catch(() => undefined)),
-    ),
-  );
+  await page.evaluate(async () => {
+    const frame = () => new Promise((done) => requestAnimationFrame(done));
+    for (;;) {
+      // 刚换了窗口大小：页面要过一两帧才照新的宽度重排，过渡（导航上选中的那一块从宽收到窄）这时候才开始
+      await frame();
+      await frame();
+      const running = document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity && a.playState !== 'finished');
+      if (!running.length) return;
+      await Promise.all(running.map((a) => a.finished.catch(() => undefined)));
+    }
+  });
 }
 
 /** 列出前几处横向滚动或超出屏幕右边的元素；没有才算过 */

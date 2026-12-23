@@ -271,7 +271,13 @@ test.describe('正在操作标签（防并发 BK12、BK13）', () => {
       await box.setChecked(false);
       await save.click();
       await expect.poll(rules).toBe(false);
-      expect(await send(page.request, 'post', '/api/frontdesk/presence', { page: randomUUID(), seq: 1, items: [] })).toEqual({ on: false, others: [] });
+      expect(await send(page.request, 'post', '/api/frontdesk/presence', { page: randomUUID(), seq: 1, items: [] })).toEqual({
+        on: false,
+        others: [],
+        holdOn: true,
+        holds: [],
+        clashes: [],
+      });
     } finally {
       await send(api, 'put', '/api/frontdesk/rules', { deskPresence: before });
       await api.dispose();

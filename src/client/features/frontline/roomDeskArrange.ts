@@ -59,6 +59,7 @@ import {
 import { bindNightSlips } from './NightSlip';
 import type { useAsk } from './deskKit';
 import { START_AGO_CHOICES, startModeOf, startProblem, startText, startedAtOf } from './roomDeskMerge';
+import { useOrderHold, type RoomHolds } from './roomDeskHolds';
 import { oneSeat, singleFallback } from './roomRandom';
 import { bookingClash, capacityText, fitsParty, nextStep, notIdleText, ORDER_STEP_LABELS, prevStep, rankReason, rankRooms, stepNow, type OrderStep } from './roomDeskCrm';
 import {
@@ -177,6 +178,8 @@ export interface ArrangeCtx {
   cleared: () => void;
   /** 选项目、选房的弹窗关了：焦点回到底部输入框（店主 2026-12-12） */
   focusInput?: () => void;
+  /** 先占住（防并发 BK19）：别处正在用哪几间 */
+  holds: RoomHolds;
   /** 关联预约的这一单派钟成功以后刷新预约缓存 */
   onBookingUsed?: () => void;
 }
@@ -302,7 +305,14 @@ export function useArrange(c: ArrangeCtx) {
     // 房态优化需求 10：后台设了「不加入自动排房」的房间不推荐（手动敲房号照样能开）
     const excluded = new Set(c.board?.autoExcluded ?? []);
     const usable = (r: Room) =>
-      canHost(r) && r.department !== 'leisure' && !(r.spaceId !== null && excluded.has(r.spaceId)) && !bookingClash(r, nowMs, minutes) && fitsItem(it, r) && (!heldFor(waits, r) || mine(r));
+      // 别处正在用的跳过（防并发 BK21）：双人间别处占了一位也不排，免得两拨客人排到一间；手动点那一间照样能选、能接手
+      !c.holds.busy(r) &&
+      canHost(r) &&
+      r.department !== 'leisure' &&
+      !(r.spaceId !== null && excluded.has(r.spaceId)) &&
+      !bookingClash(r, nowMs, minutes) &&
+      fitsItem(it, r) &&
+      (!heldFor(waits, r) || mine(r));
     // 店主 2026-12-12：只在勾的房型里挑（没动过勾选的按项目对得上的房型；对不上不限）；2026-12-19 按面板大类与自动排房参与范围算
     const choices = autoTypePanel(rooms, c.board?.categories ?? [], excluded).choices;
     const scope = autoTypeScope(cur.autoTypes, it, choices, rooms);
@@ -338,6 +348,8 @@ export function useArrange(c: ArrangeCtx) {
     const waits = c.board?.waits;
     if (!list.length && !others.length) {
       if (any || anyAll) return no('暂无符合条件的空闲房', '空着的房间都已到核定人数；换一类房型，或等房里的客人退房');
+      const taken = rooms.find((r) => canHost(r) && r.department !== 'leisure' && fitsItem(it, r) && c.holds.busy(r));
+      if (taken) return no('空着的房间别处都正在用', `${roomName(taken)}：${c.holds.texts.get(taken.key) ?? ''}。等一下再排，或敲房号去接手`);
       return offerWait(cur, it);
     }
     // 勾的房型（没动过按项目勾的）里没有：列别的房型的空房给人选，不先填、不算自动排房（店主 2026-12-12）
@@ -566,6 +578,23 @@ export function useArrange(c: ArrangeCtx) {
       confirmDigit: true,
       options: [{ label: '确认同房加人', sub: `${capacityText(p.room) ?? p.room.businessType} · 有人在用、还没满`, value: 'join' }],
     })) === 'join';
+
+  // 选中的房间先占着（防并发 BK19）：别处先选了、被接手了、刚被用上了，房间空出来，别的都留着
+  useOrderHold({
+    kit,
+    rooms,
+    order,
+    sending: !!op.pending || op.state.phase === 'busy',
+    no,
+    bad: c.bad,
+    drop: (again) => {
+      if (!order) return;
+      const next: Order = { ...order, roomKey: null, join: false, autoRoom: false, overrideRoomFit: false, back: null };
+      setOrder(next);
+      if (again && item) void pickRoom(next);
+    },
+    joinIn: () => setOrder((o) => (o ? { ...o, join: true, autoRoom: false } : o)),
+  });
 
   /** 点选（店主 2026-12-12）：正在用哪个弹窗选项目、房间；null 是没开 */
   const [picking, setPicking] = useState<'item' | 'room' | null>(null);
@@ -1071,6 +1100,7 @@ export function useArrange(c: ArrangeCtx) {
           overrideMessage: (p: RoomPick) => (item ? overrideRoomFitText(item, p.room) : `${roomName(p.room)} 不在支持房型内，请再次确认。`),
           categories: c.board?.categories ?? [],
           roomKey: order.roomKey,
+          notes: c.holds.texts,
           auto: () => autoChoice(order),
           types: () => autoTypesBox(order),
           chooseRoom,

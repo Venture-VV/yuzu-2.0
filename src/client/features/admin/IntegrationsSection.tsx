@@ -144,7 +144,7 @@ export function IntegrationsSection() {
                 />
                 结账登记团购券时「验券」，每天自动对账
               </label>
-              <Field label="平台验券每天自动对账的时间（对前一个营业日）" htmlFor="sw-recon">
+              <Field label="平台验券每天自动对账的时间（对前一个营业日）" htmlFor="sw-recon" hint="上面的「验券」和这个时间，要等平台正式接通才起作用；现在正式服上勾了、填了都没有效果">
                 <Input id="sw-recon" type="time" fullWidth={false} value={sw.voucherReconcileAt} onChange={(e) => setSw({ ...sw, voucherReconcileAt: e.target.value })} className="h-9 w-32" />
               </Field>
               <Button variant="primary" loading={busy} onClick={() => void save()} data-testid="sw-save">

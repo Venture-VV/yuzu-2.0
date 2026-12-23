@@ -16,6 +16,8 @@ import { MarketingCostTab } from './MarketingCostTab';
 import { MembersTab } from './MembersTab';
 import { MembershipTab } from '../membership/MembershipTab';
 import { OverviewTab } from './OverviewTab';
+import { BoardCenter } from './BoardCenter';
+import { DirectorsBoard } from './DirectorsBoard';
 import { RevenuePage } from '../erp/RevenuePage';
 import { RoomsTab } from './RoomsTab';
 import { TechniciansTab } from './TechniciansTab';
@@ -45,6 +47,8 @@ const TABS = [
   { key: 'marketing', label: '营销成本', perm: 'marketing.cost' },
   // 8.0.18：ERP 的「营业数据」并进来（任选时段、每天的明细与日结情况）；权限照旧是 erp.revenue，ERP 里把这个模块关了就不显示
   { key: 'revenue', label: '营业数据', perm: 'erp.revenue' },
+  { key: 'board', label: '董事会看板', perm: 'board.read' },
+  { key: 'data-center', label: '数据管理中心', perm: 'erp.revenue' },
   // 8.0.22 AI 辅助：用一句话问经营数据（只读报表；后台把问数关了就不显示）
   { key: 'ask', label: '问数', perm: 'report.executive' },
 ] as const satisfies readonly { key: string; label: string; perm: Permission }[];
@@ -76,17 +80,17 @@ export function DashboardPage() {
   const askOff = !!ai.data && (!ai.data.rules.enabled || !ai.data.rules.questions);
   const tabs = TABS.filter(
     (t) =>
-      can(t.perm) &&
+      (can(t.perm) || (t.key === 'data-center' && (can('board.submit') || can('board.review')))) &&
       (t.key !== 'technicians' || session.technicians) &&
       (t.key !== 'rooms' || session.rooms) &&
-      (t.key !== 'revenue' || session.erpModules.includes('revenue')) &&
+      ((t.key !== 'revenue' && t.key !== 'data-center' && t.key !== 'board') || session.erpModules.includes('revenue')) &&
       (t.key !== 'ask' || !askOff),
   );
   const current = tabs.find((t) => t.key === tab) ?? (tab ? undefined : (tabs.find((t) => t.key === pref) ?? tabs[0]));
   const scope = useReportScope();
   if (!current) return <Navigate to={tabs.length ? DASHBOARD_PATH : '/'} replace />;
   // 合并看（8.0.22）：能进几家店的人看这几家店的合计；只有一家店时没有这个开关
-  const scopeToggle = scope.multi && current.key !== 'revenue' && current.key !== 'ask' && (
+  const scopeToggle = scope.multi && current.key !== 'revenue' && current.key !== 'data-center' && current.key !== 'board' && current.key !== 'ask' && (
     <span data-testid="report-scope">
       <Segmented
         size="sm"
@@ -123,11 +127,15 @@ export function DashboardPage() {
           ? `营业日 ${session.today} · 每分钟刷新`
           : current.key === 'kangmei-sales'
             ? '按开单员归集康美项目出单与提成 · 仅统计康美部 · 独立岗位权限（仅部门负责人及以上可见）'
-            : current.key === 'revenue'
-              ? '只读：任选时段的营业收入、每天的明细与日结情况、收款与部门构成；与经营总览同一口径'
-              : current.key === 'ask'
-                ? '只读：AI 用看板上的报表取数回答，答案注明用了哪张报表、哪个日期范围；发给模型的只有汇总数'
-                : '口径与日结一致：按营业日，反结账冲回'
+            : current.key === 'board'
+              ? '只读 · 仅显示财务已发布的数据'
+              : current.key === 'data-center'
+                ? '单店经营日报 · 原表核对与版本管理'
+                : current.key === 'revenue'
+                  ? '只读：任选时段的营业收入、每天的明细与日结情况、收款与部门构成；与经营总览同一口径'
+                  : current.key === 'ask'
+                    ? '只读：AI 用看板上的报表取数回答，答案注明用了哪张报表、哪个日期范围；发给模型的只有汇总数'
+                    : '口径与日结一致：按营业日，反结账冲回'
       }
       actions={
         <>
@@ -170,6 +178,10 @@ export function DashboardPage() {
           <MarketingCostTab />
         ) : current.key === 'revenue' ? (
           <RevenuePage />
+        ) : current.key === 'data-center' ? (
+          <BoardCenter key={session.store.id + '-' + session.staff.id} />
+        ) : current.key === 'board' ? (
+          <DirectorsBoard key={session.store.id + '-' + session.staff.id} />
         ) : current.key === 'ask' ? (
           <AskTab />
         ) : (

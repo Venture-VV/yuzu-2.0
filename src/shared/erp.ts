@@ -451,6 +451,7 @@ export const ERP_OP_TYPES = [
   'supplier_recon',
   'supplier_recon_void',
   // 后台「空间台账」的导入（v0.7.14）与模拟刷卡（v0.7.17）：不属于 ERP 模块，借用同一套「结果待确认」
+  'board_release',
   'space_import',
   'location_report',
   // 手牌按规则批量添加（Codex 审查 PR #189：回复丢了重提不能再建一批）
@@ -641,6 +642,7 @@ export const ERP_OP_LABELS: Record<ErpOpType, string> = {
   erp_import: '批量导入',
   supplier_recon: '对账登记',
   supplier_recon_void: '撤销对账登记',
+  board_release: '董事会经营报表',
   space_import: '空间台账导入',
   hand_tag_generate: '手牌批量添加',
   location_report: '模拟刷卡',

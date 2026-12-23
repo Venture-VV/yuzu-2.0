@@ -88,7 +88,7 @@ export function ClockroomAlertsCard() {
       <div className="mt-1 divide-y divide-line/70">
         {row(
           '接单时限',
-          '派单后技师要在手机端接单的时间；剩几分钟时卡片标橙、再念一次。',
+          '派单后技师要在手机端接单的时间；剩几分钟时卡片标橙、再念一次。要在「技师手机端」设置里打开「开房派单占屏接钟」才起作用，下面起钟时限、轮钟单接单超时也一样。',
           <div className="flex flex-wrap items-center gap-3">
             {num('acceptMinutes', '分钟内接单', '接单时限')}
             <span className="text-[13px] text-ink-3">剩</span>

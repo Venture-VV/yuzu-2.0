@@ -370,9 +370,22 @@ export function TagCard({
  * 空闲 / 锁定手牌的紧凑标签：全店 747 个柜，空闲柜只需看牌号与柜型，在店客人才用完整卡片。
  * 与完整卡片同样的 data-testid 与状态，点一下即可发牌。
  */
-export function TagChip({ tag, matched, primaryMatch, onClick }: { tag: BoardTag; matched: boolean; primaryMatch: boolean; onClick: () => void }) {
+export function TagChip({
+  tag,
+  matched,
+  primaryMatch,
+  issuing,
+  onClick,
+}: {
+  tag: BoardTag;
+  matched: boolean;
+  primaryMatch: boolean;
+  /** 别处正在发这一张（防并发 BK19）：谁在发 */
+  issuing?: string;
+  onClick: () => void;
+}) {
   const out = outOf(tag);
-  const state = tag.locked ? `锁定（${tag.lockReason}）` : out ? `${TAG_SERVICE_LABELS[out]} ${tag.serviceNote ?? ''}` : '空闲';
+  const state = tag.locked ? `锁定（${tag.lockReason}）` : out ? `${TAG_SERVICE_LABELS[out]} ${tag.serviceNote ?? ''}` : (issuing ?? '空闲');
   return (
     <button
       type="button"
@@ -380,7 +393,7 @@ export function TagChip({ tag, matched, primaryMatch, onClick }: { tag: BoardTag
       data-testid={`tag-${tag.code}`}
       data-state={tag.locked ? 'locked' : (out ?? 'free')}
       aria-label={`手牌 ${tag.code}，${ZONE_LABELS[tag.zone].title}${tag.kind === 'vip' ? `，VIP ${tag.vipLevel} 级` : ''}，${state}`}
-      title={tag.locked || out ? state : '空闲，点此发牌'}
+      title={tag.locked || out || issuing ? state : '空闲，点此发牌'}
       className={cn(
         'tap relative num flex h-[34px] min-w-[74px] items-center justify-center gap-1 rounded-[10px] border px-2 text-[14px] font-bold transition-[box-shadow,border-color,background-color] duration-150 active:scale-[0.98]',
         tag.locked
@@ -395,6 +408,7 @@ export function TagChip({ tag, matched, primaryMatch, onClick }: { tag: BoardTag
       {tag.locked && <Lock className="size-3" />}
       {out && <TriangleAlert className="size-3" />}
       {tag.code}
+      {issuing && !matched && <span className="text-[12px] font-semibold text-yuzu-deep">在发</span>}
     </button>
   );
 }

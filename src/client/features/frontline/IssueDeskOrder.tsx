@@ -39,6 +39,7 @@ export function IssueDeskAreas({
   sense,
   cardId,
   companions,
+  issuing,
 }: {
   board: ReturnType<typeof useBoard>;
   tags: BoardTag[];
@@ -60,6 +61,8 @@ export function IssueDeskAreas({
   /** 客人卡开着的那一位、和他同一组的：「全部」页签的手牌板上描边 */
   cardId: number | null;
   companions: ReadonlySet<number>;
+  /** 别处正在发的牌：牌号 → 谁在发（防并发 BK19） */
+  issuing: ReadonlyMap<string, string>;
 }) {
   // 男宾的区排前面（和区域视图、人数格的顺序一样）；每个分区里照推荐顺序
   const shownAreas = [...areas.filter((a) => a.zone === 'male'), ...areas.filter((a) => a.zone === 'female')];
@@ -249,7 +252,7 @@ export function IssueDeskAreas({
               </p>
             )}
             {tabKey === 'all' ? (
-              <IssueDeskBoard tags={tags} stats={board.data?.stats} now={now} mine={mine} cardId={cardId} companions={companions} sense={sense} />
+              <IssueDeskBoard tags={tags} stats={board.data?.stats} now={now} mine={mine} cardId={cardId} companions={companions} issuing={issuing} sense={sense} />
             ) : (
               <div className="grid grid-cols-[repeat(auto-fill,minmax(64px,1fr))] gap-1.5" data-testid="tag-grid">
                 {tabTags.map((t) => {
@@ -266,22 +269,27 @@ export function IssueDeskAreas({
                             ? (tagBlockedText(t) ?? '现在不能发')
                             : t.kind === 'vip'
                               ? `VIP 柜（${t.vipLevel ?? ''} 级），自动分牌不分`
-                              : '空闲，点一下发这张'
+                              : (issuing.get(t.code) ?? '空闲，点一下发这张')
                       }
                       data-testid={`tag-${t.code}`}
                       className={cn(
-                        'num h-9 rounded-md border text-[12.5px] font-semibold',
+                        'num relative h-9 rounded-md border text-[12.5px] font-semibold',
                         mine.has(t.code)
                           ? 'border-yuzu bg-yuzu-soft text-yuzu-deep'
                           : t.visit
                             ? 'border-ink-3 bg-ink-3 text-paper'
                             : blocked
                               ? 'border-line text-ink-4 line-through'
-                              : 'border-line-strong bg-paper-2 text-ink-2 hover:border-pine',
+                              : issuing.has(t.code)
+                                ? 'border-yuzu bg-paper-2 text-ink-3'
+                                : 'border-line-strong bg-paper-2 text-ink-2 hover:border-pine',
                         t.kind === 'vip' && !t.visit && 'border-dashed',
                       )}
                     >
                       {t.code}
+                      {!t.visit && !mine.has(t.code) && issuing.has(t.code) && (
+                        <span className="absolute -top-2 -right-1 rounded-full bg-yuzu-soft px-1 text-[12px] leading-4 text-yuzu-deep">在发</span>
+                      )}
                     </button>
                   );
                 })}

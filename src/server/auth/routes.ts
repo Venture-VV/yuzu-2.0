@@ -16,6 +16,7 @@ import { loadTechnicianRules } from '../modules/technicians';
 import { loadDiningRules } from '../modules/dining';
 import { loadRoomRules } from '../modules/rooms';
 import { emenuEnabled } from '../modules/emenu/core';
+import { leaveDesk } from '../modules/frontdesk';
 import { enabledErpModules } from '../modules/erp';
 import { sessionOnly } from './guard';
 import { checkLock, clearFailures, recordFailure } from './lockout';
@@ -186,6 +187,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: Deps) {
   app.post('/api/auth/logout', async (req, reply) => {
     const token = req.cookies[SESSION_COOKIE];
     if (token) await destroySession(sql, token);
+    if (req.login) leaveDesk(req.login);
     if (req.hasSession) await writeAudit(sql, { staffId: req.actor.id, action: 'logout', ip: req.ip });
     reply.clearCookie(SESSION_COOKIE, { path: '/' });
     return { ok: true };

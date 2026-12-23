@@ -288,7 +288,9 @@ export function CatalogTab() {
               充值套餐 <PendingBadge title="实际充值与赠送方案待店主确认" />
             </span>
           </SectionTitle>
-          <p className="mt-1 text-[12.5px] text-ink-3">实收金额计入本金，赠送部分计入赠金。停用后不再出现在充值页，历史单据不受影响。</p>
+          <p className="mt-1 text-[12.5px] text-ink-3">
+            实收金额计入本金。赠金现在按会员充值后所在档位的比例送，套餐里填的赠金不生效；比例在「会员体系 → 会员规则」改。停用后不再出现在充值页，历史单据不受影响。
+          </p>
           <div className="mt-3 space-y-2">
             {catalog.isPending ? (
               <Skeleton className="h-32" />
@@ -312,15 +314,16 @@ export function CatalogTab() {
                   {!p.active && <Badge>已停用</Badge>}
                   <div className="text-right">
                     <Money cents={p.payAmount} className="text-[15px] font-bold" />
-                    <p className="text-[12px] font-semibold text-yuzu-deep">
+                    <p className="text-[12px] text-ink-3">
+                      {/* 填的赠金不参与入账（wallet.ts 按档位比例算，M19 待确认）；有效期照套餐的，照旧生效 */}
                       {p.bonusAmount ? (
                         <>
-                          送 <Money cents={p.bonusAmount} />
-                          <span className="ml-1 font-normal text-ink-3">{p.bonusValidDays ? `${p.bonusValidDays} 天有效` : '长期有效'}</span>
+                          填的赠金 <Money cents={p.bonusAmount} /> 不生效
                         </>
                       ) : (
-                        <span className="text-ink-4">无赠送</span>
+                        '赠金按档位比例送'
                       )}
+                      {p.bonusValidDays ? ` · ${p.bonusValidDays} 天有效` : ''}
                     </p>
                   </div>
                 </button>
@@ -413,7 +416,7 @@ function PlanDialog({ editing, onClose }: { editing: Extract<Editing, { kind: 'p
           <Field label="实收金额" htmlFor="c-amount">
             <MoneyInput id="c-amount" value={amount} onChange={(e) => setAmount(e.target.value)} />
           </Field>
-          <Field label="赠金" htmlFor="c-bonus" hint="无赠送填 0">
+          <Field label="赠金" htmlFor="c-bonus" hint="现在不生效：赠金按会员档位的比例送，在「会员体系 → 会员规则」改">
             <MoneyInput id="c-bonus" value={bonus} onChange={(e) => setBonus(e.target.value)} />
           </Field>
         </div>
@@ -428,7 +431,7 @@ function PlanDialog({ editing, onClose }: { editing: Extract<Editing, { kind: 'p
         >
           <Input id="c-valid" inputMode="numeric" className="num" value={validDays} maxLength={4} placeholder="长期有效" onChange={(e) => setValidDays(e.target.value.replace(/\D/g, ''))} />
         </Field>
-        <Field label="说明" htmlFor="c-note" hint="选填">
+        <Field label="说明" htmlFor="c-note" hint="选填；只在后台这里看，充值时不显示">
           <Input id="c-note" value={note} maxLength={100} onChange={(e) => setNote(e.target.value)} />
         </Field>
         <ActiveSortFields active={active} setActive={setActive} sort={sort} setSort={setSort} />
@@ -761,7 +764,7 @@ function ItemDialog({ editing, onClose }: { editing: Extract<Editing, { kind: 'i
                 options={[{ value: 'none' as const, label: '不标' }, ...CLOCK_KINDS.map((k) => ({ value: k, label: CLOCK_KIND_LABELS[k] }))]}
               />
             </Field>
-            <Field label="泡池准备（分钟）" htmlFor="c-prep" hint="空着按区域、门店默认">
+            <Field label="泡池准备（分钟）" htmlFor="c-prep" hint="空着按区域、门店默认；「技师 → 规则」的泡池准备期选了「派了就上钟」时不用">
               <Input id="c-prep" inputMode="numeric" value={prep} onChange={(e) => setPrep(e.target.value.replace(/[^\d]/g, ''))} className="num" placeholder="默认" data-testid="item-prep" />
             </Field>
           </div>
@@ -818,7 +821,7 @@ function ItemDialog({ editing, onClose }: { editing: Extract<Editing, { kind: 'i
             {noServiceFee ? '✓ ' : ''}不收服务费
           </button>
         </Field>
-        <Field label="说明" htmlFor="c-note" hint="选填，如「含采耳」">
+        <Field label="说明" htmlFor="c-note" hint="选填，如「含采耳」；只在后台这里看、能搜到，前台不显示">
           <Input id="c-note" value={note} maxLength={100} onChange={(e) => setNote(e.target.value)} />
         </Field>
         <ActiveSortFields active={active} setActive={setActive} sort={sort} setSort={setSort} />

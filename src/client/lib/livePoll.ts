@@ -10,6 +10,8 @@ export interface LivePollOptions {
   intervalMs?: number;
   /** 第一次取之前等多久（输入框边打边查时用来去抖） */
   delayMs?: number;
+  /** 页面在后台时照旧取（正在操作标签：收款做到一半切去看别的窗口，别处还要看得到）；不给就是在后台不取 */
+  whenHidden?: () => boolean;
   /** 连不上服务器、这一次没取时叫一下（页面写「离线」） */
   onOffline?: () => void;
   /** 另外的唤醒（例如管家部同步发的「有变化了」）；返回收尾函数 */
@@ -30,7 +32,7 @@ export function useLivePoll(task: (isLive: () => boolean) => Promise<void>, deps
     let inFlight = false;
     const isLive = () => live;
     const run = async () => {
-      if (!live || inFlight || document.hidden) return;
+      if (!live || inFlight || (document.hidden && !optsRef.current.whenHidden?.())) return;
       if (connectionSnapshot().state === 'offline') {
         optsRef.current.onOffline?.();
         return;

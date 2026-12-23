@@ -118,7 +118,7 @@ export type Dictionaries = Record<DictionaryKey, string[]>;
 
 export const DICTIONARY_LABELS: Record<DictionaryKey, { title: string; where: string }> = {
   voidReasons: { title: '作废明细的原因', where: '前台账单上作废一条明细' },
-  cancelReasons: { title: '撤销接待的原因', where: '前台撤销一位客人的接待' },
+  cancelReasons: { title: '撤销接待的原因', where: '现在没有页面用它：发卡台「取消发牌」的原因是固定的几条' },
   swapReasons: { title: '换手牌的原因', where: '前台换手牌' },
   lockReasons: { title: '锁牌的原因', where: '前台、后台锁定手牌' },
   reversalReasons: { title: '撤销消费的原因', where: '会员撤销一笔储值消费' },
@@ -127,7 +127,7 @@ export const DICTIONARY_LABELS: Record<DictionaryKey, { title: string; where: st
   damageReasons: { title: '报损的原因', where: 'ERP 库存的报损单' },
   bookingCancelReasons: { title: '取消预约的原因', where: '预约页取消一张预约' },
   assetScrapReasons: { title: '资产报废的原因', where: 'ERP 资产卡片报废' },
-  surchargeReasons: { title: '超时加收的原因', where: '发卡台客人卡「异常处置 → 加收」' },
+  surchargeReasons: { title: '超时加收的原因', where: '现在没有页面用它：发卡台「超时加收」的原因由员工自己填' },
   blacklistReasons: { title: '加入黑名单的原因', where: '会员详情、后台「手牌与前台 → 黑名单」' },
   riskPassReasons: { title: '未结离店放行的原因', where: '接待发牌时请值班经理授权' },
   dishPriceReasons: { title: '菜品改价的原因', where: '餐饮「菜品管理」里改价、导入里有改价' },

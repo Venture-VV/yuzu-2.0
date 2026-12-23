@@ -30,7 +30,7 @@ import type { Permission } from '@shared/permissions';
 import { api, ApiError, isRejected } from '../../lib/api';
 import { serverNowMs } from '../../lib/serverClock';
 import { cn, displayTimeZone, formatTime, uuid } from '../../lib/utils';
-import { Button } from '../../components/ui';
+import { Badge, Button } from '../../components/ui';
 import type { useAsk } from './deskKit';
 import type { useRoomAction } from './roomQueries';
 import { canKeepRooms, KEEP_ROOMS_WHY, roomName } from './roomDeskModel';
@@ -279,8 +279,22 @@ export function useDesk1211(c: Desk1211Ctx) {
       )}
     </>
   );
+  /** 页头的「清房员」「查房员」两个按钮（店主 2026-12-14） */
+  const heads =
+    canKeepRooms(c.can) &&
+    (['clean', 'inspect'] as const).map((d) => (
+      <Button key={d} size="sm" variant="secondary" icon={<Brush className="size-4" aria-hidden />} onClick={() => setRoster(d)} data-testid={`room-roster-head-${d}`}>
+        {CLEAN_DUTY_STAFF[d]}
+        {waitingOf(d).length > 0 && (
+          <Badge tone="clay" className="num h-[18px] px-1.5 text-[12px]">
+            待派 {waitingOf(d).length}
+          </Badge>
+        )}
+      </Button>
+    ));
   return {
     remind,
+    heads,
     openBill,
     print,
     clean,
@@ -288,8 +302,6 @@ export function useDesk1211(c: Desk1211Ctx) {
     dialog,
     assignBar,
     billOpen: !!bill,
-    openRoster: (d: CleanDuty) => setRoster(d),
-    unassigned: { clean: waitingOf('clean').length, inspect: waitingOf('inspect').length },
   };
 }
 

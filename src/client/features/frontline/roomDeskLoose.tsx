@@ -16,6 +16,7 @@ import type { ServiceItem } from '@shared/types';
 import { AuthorizeDialog } from '../../components/AuthorizeDialog';
 import { api, ApiError } from '../../lib/api';
 import type { useAsk } from './deskKit';
+import type { RoomHolds } from './roomDeskHolds';
 import { sideOfKind } from './poolDeskModel';
 import { askTag, canHostByHand, fitsItem, isServiceRoom, roomName, sessionText, sessionsOf } from './roomDeskModel';
 
@@ -62,6 +63,8 @@ export function useLooseClocks(c: {
   fail: (title: string, e: unknown) => void;
   refresh: () => void;
   can: (p: Permission) => boolean;
+  /** 先占住（防并发 BK19） */
+  holds: RoomHolds;
 }) {
   const { kit, rooms, no, fail, say, refresh } = c;
   const [grantAsk, setGrantAsk] = useState<{ taken: RoomTaken; reason: string; answer: (grantId: string | null) => void } | null>(null);
@@ -125,7 +128,9 @@ export function useLooseClocks(c: {
 
   /** 选房间：选好以后这个钟出现在那间房里（照钟房原有的换房间，带房间的版本号，刚被别人改过就拒绝） */
   const pickRoom = async (s: BoardSession) => {
-    const options = roomsForLoose(rooms, s, c.items.find((i) => i.id === s.itemId) ?? null);
+    const all = roomsForLoose(rooms, s, c.items.find((i) => i.id === s.itemId) ?? null);
+    // 别处正在用的排后面（选了、放不下就问接不接手）
+    const options = [...all.filter((r) => !c.holds.busy(r)), ...all.filter((r) => c.holds.busy(r))];
     if (!options.length && !rooms.some(isShared)) return no('现在没有空着的技师房、床位', '先等房间清出来；上钟、下钟不用等房间');
     const v = await kit.askFor({
       title: `选房间 · ${s.techNo} 号 ${s.techName} · ${s.itemName}`,
@@ -135,7 +140,11 @@ export function useLooseClocks(c: {
       confirmDigit: true,
       options: options.slice(0, 9).map((r) => ({
         label: roomName(r),
-        sub: [r.guests.some((g) => g.visitId === s.visitId) ? '客人在这间' : r.guests.length ? `已有 ${r.guests.length} 位` : '', r.businessType, ROOM_STATUS_LABELS[r.status]]
+        sub: [
+          r.guests.some((g) => g.visitId === s.visitId) ? '客人在这间' : r.guests.length ? `已有 ${r.guests.length} 位` : '',
+          r.businessType,
+          c.holds.texts.get(r.key) ?? ROOM_STATUS_LABELS[r.status],
+        ]
           .filter(Boolean)
           .join(' · '),
         value: r.key,
@@ -150,14 +159,18 @@ export function useLooseClocks(c: {
         `${roomName(to)}现在是「${ROOM_STATUS_LABELS[to.status]}」，不能排进去`,
         to.status === 'dirty' ? '先清洁完成再用' : to.status === 'inspect' ? '查房员点「查房完成」以后再用' : '换一间空着的技师房或床位',
       );
-    try {
-      if (!(await place(s, to.spaceId))) return refresh();
-      refresh();
-      say(`${s.techNo} 号 ${s.techName}的钟排进 ${roomName(to)}`, `手牌 ${s.tagCode} · ${s.itemName}；上钟、下钟、加钟在这间房里做`, to.key);
-    } catch (e) {
-      refresh();
-      fail('没排进房间', e);
-    }
+    const spaceId = to.spaceId;
+    const send = async () => {
+      try {
+        if (!(await place(s, spaceId))) return refresh();
+        refresh();
+        say(`${s.techNo} 号 ${s.techName}的钟排进 ${roomName(to)}`, `手牌 ${s.tagCode} · ${s.itemName}；上钟、下钟、加钟在这间房里做`, to.key);
+      } catch (e) {
+        refresh();
+        fail('没排进房间', e);
+      }
+    };
+    await c.holds.run(to, to.guests.length ? 'arrange' : 'open', send, 1);
   };
 
   /** 上钟 / 下钟（同房间里的 F5）：要到房核对的先问客人的手牌号（技师自己填，不带入） */

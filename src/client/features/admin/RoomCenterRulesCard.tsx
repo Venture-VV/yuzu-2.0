@@ -215,14 +215,14 @@ export function RoomBillingRulesCard() {
       {/* 店主 2026-12-16 JG12（5d-4）：规则页只留跟价钱无关的。原来的房费设置结账照旧按它收，门店打开「新房费计价」、5e 接上价格表以后才清，先收在这里 */}
       <details className="group rounded-lg border border-line" data-testid="rc-rule-legacy-fees">
         <summary className="tap relative cursor-pointer list-none px-3 py-2.5 text-[13.5px] font-semibold text-ink-2" data-testid="rc-rule-legacy-fees-toggle">
-          原来的房费设置（结账照旧按这里；以后在价格表里配）
+          原来的房费设置（没开「新房费计价」时结账按这里；打开以后开的技师房照价格表收）
         </summary>
         <div className="space-y-4 border-t border-line px-3 py-3">
           <div className="grid gap-4 sm:grid-cols-3">
             <MinutesField
               id="rc-rule-freeAfterClockOffMinutes"
               label="下钟后免房费"
-              hint="技师下钟后多少分钟内不收房间费用；填 0 下钟马上计（默认 15）"
+              hint="只用于下面「房间按时间计费」；按导入的房间价格、按价格表收的房不看它。填 0 下钟马上计（默认 15）"
               value={draft.freeAfterClockOffMinutes}
               onChange={(v) => setDraft({ ...draft, freeAfterClockOffMinutes: v })}
               testId="rc-rule-freeAfterClockOffMinutes"
@@ -230,7 +230,7 @@ export function RoomBillingRulesCard() {
             <MinutesField
               id="rc-rule-auto-dirty"
               label="下钟后自动转待清"
-              hint="房里客人的钟都做完了，过这么久自动按退房收尾、转待清；过夜的客人不动；填 0 不自动（默认 20）"
+              hint="房里客人的钟都做完了，过这么久自动按退房收尾、转待清；过夜的客人、正在计房费的房、价格表设了「按摩后计时」的房不动；开了「新房费计价」照样用。填 0 不自动（默认 20）"
               value={draft.autoDirtyMinutes}
               onChange={(v) => setDraft({ ...draft, autoDirtyMinutes: v })}
               testId="rc-rule-auto-dirty"
@@ -399,7 +399,7 @@ export function RoomArrangeRulesCard() {
           按房间核定人数拦：登记、同房加人、换房超过这间房的人数时拒绝（「已达房间人数上限」）；没填人数的房间不拦（默认开）
         </ConfirmCheck>
         <ConfirmCheck checked={draft.designatedIdleOnly} onChange={(v) => setDraft({ ...draft, designatedIdleOnly: v })}>
-          点钟（指定技师）只能选当班、空闲的技师：在钟上、派了没到、暂离、没上牌的拒绝，请重新选；默认按轮钟排（默认开）
+          点钟（指定技师）只能选当班、空闲的技师：在钟上、派了没到、暂离、没上牌的拒绝，请重新选；默认按轮钟排（默认关）
         </ConfirmCheck>
         <div className="flex flex-wrap items-center gap-2 pt-1">
           <p className="text-[12.5px] text-ink-3">默认全部房间参与自动排房（当前 {(q.data?.autoExcluded.length ?? 0) > 0 ? `有 ${q.data!.autoExcluded.length} 间设为不参加` : '全部参与'}）。</p>

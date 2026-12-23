@@ -51,8 +51,22 @@ export type IssuePlan = Record<Sex, { codes: string[]; short: number; areas: str
 /** 在店的一组：主牌、组里的牌（按发牌先后）、最后一张的发牌时刻 */
 export type IssueGroup = { key: string; lead: BoardTag; tags: BoardTag[]; latest: string };
 
-/** 分牌（照 demo）：手点 / 手输的牌先占位；其余先找一个能一次放下的区（想要的区优先，再按推荐顺序），放不下就接着往下一个区分 */
-export function planTags(tags: readonly BoardTag[], areas: readonly AreaStatus[], typedCount: (s: Sex) => number, pref: Record<Sex, string | null>, manual: Record<Sex, string[]>): IssuePlan {
+/** 发牌时少用哪几张（防并发 BK19）：2 别处正在发，1 这一单开始以后别处发过、又放回来的（不跟着跳回去：牌可能已经拿在手上了） */
+export type AvoidTags = ReadonlyMap<string, 1 | 2>;
+const NO_AVOID: AvoidTags = new Map();
+
+/**
+ * 分牌（照 demo）：手点 / 手输的牌先占位；其余先找一个能一次放下的区（想要的区优先，再按推荐顺序），放不下就接着往下一个区分。
+ * 别处正在发的排在最后：只有别的空牌都用完了才分到（发之前会问要不要接手），不会因为别处开着接待单就说空牌不够
+ */
+export function planTags(
+  tags: readonly BoardTag[],
+  areas: readonly AreaStatus[],
+  typedCount: (s: Sex) => number,
+  pref: Record<Sex, string | null>,
+  manual: Record<Sex, string[]>,
+  avoid: AvoidTags = NO_AVOID,
+): IssuePlan {
   const out: Record<Sex, { codes: string[]; short: number; areas: string[] }> = { male: { codes: [], short: 0, areas: [] }, female: { codes: [], short: 0, areas: [] } };
   for (const s of SEXES) {
     const taken = manual[s].filter((c) => tags.some((t) => t.code === c && t.zone === s && tagIssuable(t)));
@@ -64,15 +78,30 @@ export function planTags(tags: readonly BoardTag[], areas: readonly AreaStatus[]
         .filter((t) => t.zone === s && t.kind === 'normal' && tagArea(t.code) === area && tagIssuable(t) && !taken.includes(t.code))
         .map((t) => t.code)
         .sort(byCode);
-    const fit = pref[s] === null ? wanted.find((a) => freeOf(a).length >= need) : undefined;
+    const open = (area: string) => freeOf(area).filter((c) => !avoid.has(c));
+    const fit = pref[s] === null ? wanted.find((a) => open(a).length >= need) : undefined;
     const seq = fit !== undefined ? [fit, ...wanted.filter((a) => a !== fit)] : wanted;
-    const auto: string[] = [];
-    for (const a of seq) for (const c of freeOf(a)) if (auto.length < need) auto.push(c);
+    const auto = seq.flatMap(open).slice(0, need);
+    // 别的都用完了：先用别处放回来的，再用别处正在发的
+    for (const level of [1, 2]) if (auto.length < need) auto.push(...seq.flatMap((a) => freeOf(a).filter((c) => avoid.get(c) === level)).slice(0, need - auto.length));
     const codes = [...taken, ...auto];
     out[s] = { codes, short: need - auto.length, areas: [...new Set(codes.map((c) => tagArea(c)))] };
   }
   return out;
 }
+
+/** 换掉的牌 → 换上的牌（各自在男、女里按先后对应；没有换上的不算） */
+export function movedCodes(from: IssuePlan, to: IssuePlan): Map<string, string> {
+  return new Map(
+    SEXES.flatMap((s) => {
+      const added = to[s].codes.filter((c) => !from[s].codes.includes(c));
+      return from[s].codes.filter((c) => !to[s].codes.includes(c)).flatMap((c, i) => (added[i] ? [[c, added[i]!] as const] : []));
+    }),
+  );
+}
+/** 按牌号记的东西（会员、称呼、类型）跟着换过去 */
+export const carryMarks = <T>(of: Record<string, T>, moved: ReadonlyMap<string, string>): Record<string, T> =>
+  Object.keys(of).some((c) => moved.has(c)) ? Object.fromEntries(Object.entries(of).map(([c, v]) => [moved.get(c) ?? c, v])) : of;
 
 /**
  * 一单超过 MAX_GUESTS 位分几次提交、只发出去一部分以后留在接待单里的：没发的牌照原顺序留作手点，男 / 女格是留下的张数。

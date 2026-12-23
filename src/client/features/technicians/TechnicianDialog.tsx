@@ -336,13 +336,13 @@ export function TechnicianDialog({
               </button>
             )}
           </Field>
-          <Field label="身高（厘米）" htmlFor="t-height">
+          <Field label="身高（厘米）" htmlFor="t-height" hint="只作记录，别处不显示">
             <Input id="t-height" value={height} inputMode="numeric" maxLength={3} onChange={(e) => setHeight(e.target.value)} className="num" />
           </Field>
-          <Field label="体重（公斤）" htmlFor="t-weight">
+          <Field label="体重（公斤）" htmlFor="t-weight" hint="只作记录，别处不显示">
             <Input id="t-weight" value={weight} inputMode="numeric" maxLength={3} onChange={(e) => setWeight(e.target.value)} className="num" />
           </Field>
-          <Field label="星级" htmlFor="t-star" hint="提成可以按星级定">
+          <Field label="星级" htmlFor="t-star" hint="只用于显示和对客榜单，提成不按星级算">
             <Input id="t-star" value={star} inputMode="numeric" maxLength={2} onChange={(e) => setStar(e.target.value)} className="num" placeholder={`1–${MAX_TECH_STAR}`} />
           </Field>
         </div>

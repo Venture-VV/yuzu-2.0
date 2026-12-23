@@ -289,7 +289,7 @@ function RulesCard() {
         )}
         {row(
           '钟点房超时宽限',
-          '钟点房超过已付时段多少分钟内不补下一段。',
+          '钟点房超过已付时段多少分钟内不补下一段。打开「新房费计价」、价格表里按「客房」收的房，用价格表那一行的宽限，不看这里。',
           <span className="flex shrink-0 items-center gap-2 whitespace-nowrap">
             <Input
               fullWidth={false}
@@ -527,7 +527,7 @@ function TypeDialog({ target, onClose }: { target: RoomType | 'new' | null; onCl
         </div>
         <Field
           label="会员价（选填）"
-          hint="某一档起的价：高档没单独填的，用比它低的最近一档；都不填就是门市价。要低于门市价。按会员价入住的房费，结账时不再打会员折扣。"
+          hint="某一档起的价：高档没单独填的，用比它低的最近一档；都不填就是门市价。要低于门市价。按会员价入住的房费，结账时不再打会员折扣。打开「新房费计价」、价格表里按「客房」收的房，这一页的房价、时长、会员价都不用。"
           error={memberOk ? null : '会员价要是大于 0、低于门市价的金额'}
         >
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-6" data-testid="rooms-type-member-prices">

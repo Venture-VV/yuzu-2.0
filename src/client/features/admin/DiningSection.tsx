@@ -236,7 +236,7 @@ function RulesCard() {
         )}
         {row(
           '出餐后要服务员点「上菜」',
-          '开启时厨房出餐后菜在「待上菜」，服务员送到客人手上再点「上菜」；关闭后出餐即算上菜。',
+          '开启时厨房出餐后菜在「待上菜」，服务员送到客人手上再点「上菜」；关闭后出餐即算上菜；水吧、果吧不看这一项，都要点「已取」。',
           <Segmented
             ariaLabel="出餐后要服务员点上菜"
             value={draft.trackServed ? 'on' : 'off'}
@@ -284,7 +284,7 @@ function RulesCard() {
         )}
         {row(
           '桌台点单',
-          '下架时（默认）点单页只能挂手牌点单，不能开台、点到桌台；已经开着的桌在「桌台账单」里照常结账、退菜。桌台档案照旧（小程序扫码点餐的送餐位置）。',
+          '下架时点单页只能挂手牌点单，不能开台、点到桌台；已经开着的桌在「桌台账单」里照常结账、退菜。桌台档案照旧（小程序扫码点餐的送餐位置）。',
           <Segmented
             ariaLabel="桌台点单"
             value={draft.tablesEnabled ? 'on' : 'off'}
@@ -521,7 +521,7 @@ function StationsCard() {
       >
         出品档口
       </SectionTitle>
-      <p className="mt-1 text-[12.5px] text-ink-3">厨房按档口分屏（热菜、凉菜、主食、水吧……），每块屏只看自己档口的菜。停用的档口上的菜不再进厨房（照常挂账）；档口不删除，历史出品单照常显示。</p>
+      <p className="mt-1 text-[12.5px] text-ink-3">厨房按档口分屏（热菜、凉菜、主食、水吧……），每块屏只看自己档口的菜。停用的档口上的菜，点单页和平板都点不了；档口不删除，历史出品单照常显示。</p>
       <p className="mt-1 text-[12.5px] text-ink-3">
         档口选了出单打印机，下单后自动出一张厨房单；打印机缺纸、离线时单子先记着，换好纸、恢复后按下单顺序补打，厨房屏顶上会提示哪几张没打出来。
         {can('device.manage') && (
@@ -722,7 +722,7 @@ function StationDialog({ target, onClose }: { target: KitchenStation | 'new' | n
             ))}
           </Select>
         </Field>
-        <Field label="排序" htmlFor="station-order" hint="小的排前面（厨房屏、点单页的顺序）">
+        <Field label="排序" htmlFor="station-order" hint="小的排前面。厨房屏按它排；点单页先按菜品表的先后，菜品表没排的才看它">
           <Input id="station-order" type="number" inputMode="numeric" min={0} max={9999} value={sortOrder} onChange={(e) => setSortOrder(e.target.value)} className="num w-28" />
         </Field>
         <Field
@@ -978,6 +978,7 @@ function TableDialog({ target, roomTypes, onClose }: { target: DiningTable | 'ne
             <Input id="table-fee" inputMode="decimal" value={feePct} onChange={(e) => setFeePct(e.target.value)} className="num w-28" data-testid="dining-table-fee" />
           </Field>
         </div>
+        <p className="text-[12.5px] text-ink-3">低消、服务费只在桌台结账时收：自助餐分区的桌、平板用手牌开的台，都不收。</p>
         {target !== 'new' && (
           <Segmented
             ariaLabel="桌台状态"

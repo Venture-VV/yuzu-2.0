@@ -121,7 +121,7 @@ export function ExpenseRulesCard() {
         </Button>
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="单笔超过多少要负责人确认" htmlFor="er-threshold" hint="飞书需求 D13：默认 2000 元">
+        <Field label="单笔超过多少要负责人确认" htmlFor="er-threshold" hint={rules.data?.autoConfirmBelowThreshold ? '默认 2000 元' : '现在不起作用：不管多少钱，每张报销都要审批'}>
           <MoneyInput id="er-threshold" value={draft.threshold} onChange={(e) => setDraft({ ...draft, threshold: e.target.value })} className="h-10" />
         </Field>
         <Field label="打款后超过几天没平账标红" htmlFor="er-days" hint="默认 7 天">
@@ -144,7 +144,8 @@ export function ExpenseRulesCard() {
         </Field>
       </div>
       <div>
-        <p className="mb-1.5 text-[13px] font-semibold text-ink-2">发票类型与允许的税点</p>
+        <p className="text-[13px] font-semibold text-ink-2">发票类型与允许的税点</p>
+        <p className="mb-1.5 text-[12.5px] text-ink-3">「要认证」要和「必须填发票号」一起勾才有用：没有发票号的不进发票台账，也就不提醒认证。</p>
         <ul className="divide-y divide-line rounded-lg border border-line">
           {draft.invoiceTypes.map((t, i) => (
             <li key={t.key} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-3 py-2 md:grid-cols-[180px_minmax(0,1fr)_auto_auto_auto]">

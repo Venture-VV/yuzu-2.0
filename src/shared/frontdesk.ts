@@ -117,6 +117,8 @@ export interface FrontdeskRules {
   repeatOrderMinutes: number;
   /** 正在操作标签（防并发 BK12、BK13）：显示谁正在给哪张手牌（哪一桌）结账、加单，别处正在结账时加单先问一句；默认开 */
   deskPresence: boolean;
+  /** 先占住（防并发 BK19，店主 2026-12-23）：谁先选中一间房、一张手牌就先替谁占着，别人点到时当场说、能换一个也能接手；默认开 */
+  deskHold: boolean;
   /** 没加上的单一直提醒（防并发 BK16）：加项目、点单、加钟被拒绝以后顶上一直列着，直到加上了或员工点「不用加了」；默认开 */
   unplacedReminder: boolean;
   /** 手牌结账自动抹零（门店需求 1205-18，默认不抹，待店主确认）：抹掉哪一档的零头，见 @shared/frontdesk-billing */
@@ -187,6 +189,7 @@ export const DEFAULT_FRONTDESK_RULES: FrontdeskRules = {
   serviceFeeBp: 0,
   repeatOrderMinutes: DEFAULT_REPEAT_MINUTES,
   deskPresence: true,
+  deskHold: true,
   unplacedReminder: true,
   roundOff: 'none',
   massageGift: DEFAULT_MASSAGE_GIFT_RULES,

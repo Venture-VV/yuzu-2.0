@@ -47,6 +47,7 @@ import {
   trialOpRef,
 } from '../lib/fences';
 import { parse } from '../lib/validate';
+import { currentStoreId } from '../lib/store-context';
 import { setTxTimeouts } from '../lib/tx';
 
 /** 成本卡的建卡、出单、删除：四个板块之一或「成本卡：全部」（迁移 883 起按板块分） */
@@ -72,6 +73,7 @@ const WRITE: Record<ErpOpType, Permission[]> = {
   // 对账登记（v0.7.13）：月结由对账付款，按批次由采购经办或对账付款；接口里按种类再核对一次
   supplier_recon: ['payable.manage', 'purchase.manage'],
   supplier_recon_void: ['payable.manage', 'purchase.manage'],
+  board_release: ['board.submit', 'board.review'],
   // 空间台账导入（v0.7.14）：店主、店总（与后台「客房」同一组权限）
   space_import: ['settings.manage', 'catalog.manage'],
   // 手牌按规则批量添加：与生成接口一致
@@ -236,6 +238,7 @@ const READ: Record<ErpOpType, Permission[]> = {
   erp_import: ['inventory.master', 'payable.manage', 'inventory.approve'],
   supplier_recon: ['payable.read'],
   supplier_recon_void: ['payable.read'],
+  board_release: ['board.submit', 'board.review'],
   space_import: ['settings.manage', 'catalog.manage'],
   hand_tag_generate: ['frontdesk.tags'],
   location_report: ['location.report'],
@@ -358,6 +361,10 @@ const READ: Record<ErpOpType, Permission[]> = {
 };
 
 export async function lookupErpOp(db: Db, key: string, type: ErpOpType): Promise<ErpOpLookup> {
+  if (type === 'board_release') {
+    const [event] = await db<{ id: number }[]>`SELECT id FROM board_releases WHERE client_key=${key}::uuid AND store_id=${currentStoreId()}`;
+    return event ? { found: true, abandoned: false, refId: event.id } : { found: false, abandoned: await isFenced(db, key, [type]) };
+  }
   const [row] = await db<{ opType: string; refId: number }[]>`SELECT op_type, ref_id FROM idempotency_keys WHERE key = ${key}`;
   if (row) {
     if (row.opType !== type) throw conflict('IDEMPOTENCY_CONFLICT', '该操作编号属于其他业务');
@@ -524,6 +531,12 @@ async function scheduleOpScope(db: Db, key: string, type: ErpOpType, actor: Acto
 }
 
 async function customerOpScope(db: Db, key: string, type: ErpOpType, actor: Parameters<typeof can>[0] & { id: number }) {
+  if (type === 'board_release') {
+    const rows = await db`SELECT actor_id AS staff_id,store_id FROM board_releases WHERE client_key=${key}::uuid
+      UNION ALL SELECT staff_id,${currentStoreId()}::bigint AS store_id FROM op_fences WHERE key=${key}::uuid AND op_type=${type}`;
+    if (rows.some((row) => Number(row.staffId) !== actor.id || Number(row.storeId) !== currentStoreId())) throw forbidden('只能查回本店本人发起的报表操作');
+    return;
+  }
   if (SELF_OPS.has(type)) {
     // 业财法审批（8.2.46）：编号记在事项、审批记录自己的表里（发起人、处理人）
     const own =
@@ -572,7 +585,7 @@ export function registerErpOpsRoutes(app: FastifyInstance, deps: Deps) {
     }
     const outcome = await sql.begin(async (tx) => {
       await setTxTimeouts(tx);
-      const result = await fenceKey(tx, key, input.type, req.actor.id);
+      const result = await fenceKey(tx, input.type === 'board_release' ? key.toLowerCase() : key, input.type, req.actor.id);
       await customerOpScope(tx, key, input.type, req.actor);
       await scheduleOpScope(tx, key, input.type, req.actor, tz, false);
       if ('inserted' in result && result.inserted) {

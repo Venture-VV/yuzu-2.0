@@ -218,7 +218,7 @@ export function PlanFields({ draft, onChange, idPrefix }: { draft: PlanDraft; on
   const switchMode = (mode: RoomPriceMode) => onChange({ ...planDraftOf(null, mode), ...(mode === 'massage' ? { freeMinutes: '30' } : {}) });
   return (
     <div className="space-y-4">
-      <Field label="怎么收" htmlFor={`${idPrefix}-mode`}>
+      <Field label="怎么收" htmlFor={`${idPrefix}-mode`} hint="要和房间对得上才生效：技师服务的房用按摩后计时、按小时、只卖套餐；开单计时的房用按小时、只卖套餐、按人按小时；客房只用「客房」">
         <Choice<RoomPriceMode> id={`${idPrefix}-mode`} label="怎么收" value={m} onChange={switchMode} options={ROOM_PRICE_MODES.map((x) => ({ value: x, label: ROOM_PRICE_MODE_LABELS[x] }))} />
       </Field>
       <div className="grid gap-4 sm:grid-cols-3">
@@ -281,7 +281,7 @@ function MoreFields({ more, onChange, mode }: { more: RoomPriceMore; onChange: (
   return (
     <div className="space-y-3" data-testid="rpt-more">
       {charged && (
-        <Field label="开房时问不问计费" htmlFor="rpt-open-ask">
+        <Field label="开房时问不问计费" htmlFor="rpt-open-ask" hint="现在不起作用：选哪个，开房后都会问">
           <Choice<OpenAsk>
             id="rpt-open-ask"
             label="开房时问不问计费"
@@ -293,14 +293,14 @@ function MoreFields({ more, onChange, mode }: { more: RoomPriceMore; onChange: (
       )}
       {charged && (
         <ConfirmCheck checked={more.freeForService} onChange={(v) => set({ freeForService: v })}>
-          做按摩开的房免房费
+          做按摩开的房免房费（现在不起作用：勾不勾，都要前台点「开始计费」才收房费）
         </ConfirmCheck>
       )}
       <ConfirmCheck checked={more.corkage} onChange={(v) => set({ corkage: v })}>
-        能挂开瓶费
+        能挂开瓶费（现在只在价格表勾不起作用：还要在下面「原来的配置 → 价格总览」这个房型的收费里也勾上；只管技师服务的房，轰趴房、棋牌房挂不了）
       </ConfirmCheck>
       <ConfirmCheck checked={more.capacityBlock} onChange={(v) => set({ capacityBlock: v })}>
-        超人数拦住（不勾只提醒）
+        超人数拦住（现在不起作用：技师服务的房拦不拦，看「规则」页的「按房间核定人数拦」）
       </ConfirmCheck>
       <Field label="点单开关" hint={more.orderOutlets === null ? '现在照默认：足浴房、客房、轰趴房开餐饮、水吧、果吧，其他房型默认关闭' : undefined}>
         <div className="flex flex-wrap items-center gap-2">
@@ -316,7 +316,7 @@ function MoreFields({ more, onChange, mode }: { more: RoomPriceMore; onChange: (
           )}
         </div>
       </Field>
-      <Field label="房费记哪项营业额" htmlFor="rpt-revenue" hint="空着 = 记在房间类型下">
+      <Field label="房费记哪项营业额" htmlFor="rpt-revenue" hint="空着 = 记在房间类型下；只管照价格表收的房费">
         <Input id="rpt-revenue" value={more.revenueItem} maxLength={12} onChange={(e) => set({ revenueItem: e.target.value })} data-testid="rpt-revenue" />
       </Field>
     </div>
@@ -381,17 +381,17 @@ export function RowDialog({
       onClose={s.busy ? () => {} : onClose}
       width="max-w-2xl"
       title={row ? `改 · ${row.name}` : '加一行'}
-      description="改了马上生效，只管之后开始计费的房。新的收法这一批先只配，结账照旧。"
+      description="改了马上生效，只管之后开始计费的房。开单计时的房（棋牌、轰趴、台位、电竞、拼豆）一直照这里收；技师服务的房和客房，门店打开「新房费计价」以后才照这里收。"
       footer={<Footer busy={s.busy} onClose={onClose} onSave={save} problem={problem} testId="rpt-row" />}
     >
       <fieldset disabled={s.busy} className="space-y-4" data-testid="rpt-row-dialog">
         {s.error && <Notice tone="error">{s.error}</Notice>}
-        {row?.legacyText && <Notice tone="info">现在结账照旧的收费：{row.legacyText}。这里改的是价格表的新收法（门店打开「新房费计价」、接上以后才按它收）。</Notice>}
+        {row?.legacyText && <Notice tone="info">现在结账照旧的收费：{row.legacyText}。这里改的是价格表的收法：设好以后，按这里收的房不再看原来的。</Notice>}
         <div className="grid gap-4 sm:grid-cols-3">
           <Field label="房间名称" htmlFor="rpt-row-name" className="sm:col-span-2">
             <Input id="rpt-row-name" value={name} maxLength={24} onChange={(e) => setName(e.target.value)} data-testid="rpt-row-name" />
           </Field>
-          <Field label="人数" htmlFor="rpt-row-capacity">
+          <Field label="人数" htmlFor="rpt-row-capacity" hint="只管以后新加的房号；已有的房点房号改">
             <Input id="rpt-row-capacity" inputMode="numeric" value={capacity} onChange={(e) => setCapacity(e.target.value)} data-testid="rpt-row-capacity" />
           </Field>
         </div>
@@ -921,7 +921,11 @@ export function TryDialog({ rows, newRoomFeeEnabled = false, onClose }: { rows: 
       onClose={onClose}
       width="max-w-xl"
       title="试算"
-      description={newRoomFeeEnabled ? '照价格表现在的价算，只算不记。已开启「新房费计价」，当前价格表直接生效计费。' : '照价格表现在的价算，只算不记。未开启「新房费计价」，门店打开后才按这里收。'}
+      description={
+        newRoomFeeEnabled
+          ? '照价格表现在的价算，只算不记。已开启「新房费计价」，当前价格表直接生效计费。'
+          : '照价格表现在的价算，只算不记。没开「新房费计价」：开单计时的房已经照这里收，技师服务的房和客房打开后才按这里收。'
+      }
       footer={
         <Button variant="primary" onClick={onClose}>
           关闭
