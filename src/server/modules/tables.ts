@@ -42,7 +42,7 @@ import { expireMemberBonus } from './bonus';
 import { cancelKitchenItem, createKitchenItems, kitchenStationsOf, loadDiningRules, takeDishLimits, type KitchenLine } from './dining';
 import { authorizeLineVoid } from './dining-808';
 import { absorbOverScan, assertSettled, getCheckout, Payment, recordCheckoutPayments, snapshotCheckoutItems, splitPayments } from './frontdesk/checkout';
-import { assertNoRepeat, assertNotSettling, verifyPayPinsForOp, walletPinsOf, withoutPins } from './frontdesk';
+import { assertNoRepeat, assertNotSettling, assertTableNotClosedBy, recentBillChanges, verifyPayPinsForOp, walletPinsOf, withoutPins } from './frontdesk';
 import { couponLines, memberCouponOptions, couponMomentOf } from './coupon-checkout';
 import { assertCanFix, businessDate, hashRequest, loadFrontdeskRules, nextDocNo, runIdempotent, saveKey, setTxTimeouts } from './frontdesk/common';
 import { loadPricedItems, priceLine } from './pricing';
@@ -560,6 +560,7 @@ export async function postTableCharges(deps: Deps, id: number, raw: unknown, ctx
     await assertTablesEnabled(tx);
     // ② 开台 → 账单（postSessionLinesTx 里）
     const s = (await lockSessions(tx, [id])).get(id)!;
+    if (ctx.settlingSeen !== undefined) await assertTableNotClosedBy(tx, s, { at, timeZone: deps.config.timezone }, '这次没有加上');
     assertSessionOpen(s);
     assertNotParked(s);
     const posted = await postSessionLinesTx(
@@ -821,7 +822,10 @@ export async function previewTableCheckout(deps: Deps, sessionIds: number[], at 
       WHERE s.id IN ${tx(ids)} AND s.store_id = ${currentStoreId()} ORDER BY t.sort_order, t.id`;
     if (rows.length !== ids.length) throw notFound('有开台记录不存在，请刷新后重试');
     const closed = rows.find((r) => r.status !== 'open');
-    if (closed) throw conflict('TABLE_CLOSED', `桌台「${closed.tableName}」的这次开台已结束，请刷新后重新选择`);
+    if (closed) {
+      await assertTableNotClosedBy(tx, closed, { at: new Date(), timeZone: deps.config.timezone }, '请刷新后重新选择');
+      throw conflict('TABLE_CLOSED', `桌台「${closed.tableName}」的这次开台已结束，请刷新后重新选择`);
+    }
     assertNotBuffet(rows, '结账');
     // 8.1.39：结账时自动记的服务费、低消补足（反结账回来的）不列，按此刻重算
     const lines = await tx<{ id: number; billId: number; name: string; quantity: number; amount: number }[]>`
@@ -923,7 +927,10 @@ export async function checkoutTables(deps: Deps, raw: unknown, ctx: OpContext): 
     const at = ctx.at ?? new Date();
     const seenTables = await lockTablesOfSessions(tx, ids);
     const locked = await lockSessions(tx, ids);
-    for (const s of locked.values()) assertSessionOpen(s);
+    for (const s of locked.values()) {
+      await assertTableNotClosedBy(tx, s, { at, timeZone: deps.config.timezone }, '这次没有再结');
+      assertSessionOpen(s);
+    }
     // 餐厅第 3 批（ZB23）：自助桌不经收银，吃完清台
     assertNotBuffet([...locked.values()], '结账');
     // 防并发 BK4：这几桌还有别处在收、或收了没入账的钱，先处理掉再结
@@ -959,7 +966,8 @@ export async function checkoutTables(deps: Deps, raw: unknown, ctx: OpContext): 
       WHERE s.id IN ${tx(ids)} ORDER BY t.name`;
     const total = rows.reduce((sum, r) => sum + r.amount, 0);
     if (total !== input.expectedTotal) {
-      throw conflict('PRICE_CHANGED', `应收合计刚刚变为 ${formatYuan(total)}（这几桌的明细有变化），请核对后重新确认`, { total });
+      const changes = await recentBillChanges(tx, billIds, ctx, { at, timeZone: deps.config.timezone });
+      throw conflict('PRICE_CHANGED', `应收合计刚刚变为 ${formatYuan(total)}（${changes || '这几桌的明细有变化'}），请核对后重新确认`, { total });
     }
     const scan = absorbOverScan(input.payments, total, input.scanRefund);
     const payments = scan.payments;

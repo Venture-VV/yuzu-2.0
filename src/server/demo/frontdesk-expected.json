@@ -124,6 +124,7 @@
     "manualScanPayBlock": true,
     "repeatOrderMinutes": 3,
     "deskPresence": true,
+    "unplacedReminder": true,
     "invoiceQrBaseUrl": "",
     "cabinetParity": "none",
     "serviceFeeBp": 0,

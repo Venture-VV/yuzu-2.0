@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { DEFAULT_MP_RULES, MP_RULES_KEY, type MpRules } from '@shared/mp';
 import { businessDateOf } from '@shared/business-date';
+import { DEFAULT_FRONTDESK_RULES, type FrontdeskRules } from '@shared/frontdesk';
 import { permissionsOf, VERIFIED_POSITION_PERMISSIONS, type Duty, type Role } from '@shared/permissions';
 import { ADMIN_LEVEL_LABELS, positionOf, selfSelectablePositions } from '@shared/positions';
 import { loadRoleOverrides, positionFrom, sanitizeAdjust } from './role-permissions';
@@ -41,7 +42,7 @@ export async function buildSessionInfo(deps: Deps, actor: Actor): Promise<Sessio
 }
 
 async function sessionInfoInStore({ sql, config }: Deps, actor: Actor): Promise<SessionInfo> {
-  const { settings, rows } = await loadSettingsWith(sql, ['technician_rules', 'dining_rules', 'room_rules', 'emenu_rules', 'erp_modules', MP_RULES_KEY]);
+  const { settings, rows } = await loadSettingsWith(sql, ['technician_rules', 'dining_rules', 'room_rules', 'emenu_rules', 'erp_modules', 'frontdesk_rules', MP_RULES_KEY]);
   const mp = rows.row<Partial<MpRules> | null>(MP_RULES_KEY)?.value;
   const stores = await allowedStores(sql, actor);
   const storeId = actor.storeId ?? DEFAULT_STORE_ID;
@@ -78,6 +79,7 @@ async function sessionInfoInStore({ sql, config }: Deps, actor: Actor): Promise<
     hasSyntheticData: synthetic?.exists ?? false,
     technicians: (await loadTechnicianRules(rows)).enabled,
     dining: (await loadDiningRules(rows)).enabled,
+    unplacedReminder: rows.row<Partial<FrontdeskRules> | null>('frontdesk_rules')?.value?.unplacedReminder ?? DEFAULT_FRONTDESK_RULES.unplacedReminder,
     rooms: (await loadRoomRules(rows)).enabled,
     emenu: await emenuEnabled(rows),
     erpModules: [...(await enabledErpModules(rows))],

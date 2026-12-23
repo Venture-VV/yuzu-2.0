@@ -99,6 +99,8 @@ export interface SessionInfo {
   technicians: boolean;
   /** 餐饮功能已开启（主导航的「餐饮」只在开启后显示） */
   dining: boolean;
+  /** 没加上的单在顶上一直提醒（防并发 BK16，前台规则里的开关）：只有点单权限的岗位读不到前台规则，跟着会话给 */
+  unplacedReminder: boolean;
   /** 客房功能已开启（S7，v0.7.4：主导航的「客房」只在开启后显示） */
   rooms: boolean;
   /** 平板点餐已开启（8.0.10：自己的开关与餐饮功能都开着） */

@@ -21,6 +21,7 @@
 // 反结账 checkout-void.ts、查询 checkout-read.ts；这里只留结账本身。
 
 import { assertPaySettled } from '../pay-settled';
+import { assertVisitNotClosedBy, recentBillChanges } from './who-did';
 import { processRefunds } from '../pay-terminal';
 import { normalizeTagCode } from '@shared/frontdesk';
 import { isFreeTicket, type CheckoutDetail } from '@shared/checkout';
@@ -247,6 +248,7 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
     const lockedAll = await lockVisits(tx, allIds);
     for (const p of peek) {
       const v = lockedAll.get(p.id)!;
+      await assertVisitNotClosedBy(tx, v, { at: ctx.at ?? new Date(), timeZone: deps.config.timezone }, '这次没有再结'); // 防并发 BK15
       assertOpen(v);
       if (v.groupId !== p.groupId) throw conflict('VISIT_CHANGED', '同行组刚刚有变化，请刷新后重试');
     }
@@ -433,7 +435,8 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
     for (const r of priced) r.amount += serviceFees.get(Number(r.id)) ?? 0;
     const total = priced.reduce((s, r) => s + r.amount, 0);
     if (total !== input.expectedTotal) {
-      throw conflict('PRICE_CHANGED', `应收合计刚刚变为 ${formatYuan(total)}（门票可能刚刚跳档，或账单明细有变化），请核对后重新确认`, {
+      const changes = await recentBillChanges(tx, billIds, ctx, { at: ctx.at ?? new Date(), timeZone: deps.config.timezone });
+      throw conflict('PRICE_CHANGED', `应收合计刚刚变为 ${formatYuan(total)}（${changes || '门票可能刚刚跳档，或账单明细有变化'}），请核对后重新确认`, {
         total,
         tickets: priced.map((r) => ({ tagCode: r.tagCode, segments: r.ticket.segments, amount: r.ticket.amount, mealAmount: r.pick.mealAmount, leisureAmount: r.pick.leisureAmount })),
       });

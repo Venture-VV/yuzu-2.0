@@ -153,6 +153,7 @@ test('会员档级与 VIP 柜（会员体系 v2，v0.7.23）', async ({ step }) 
       repeatOrderMinutes: 3,
       // 防并发 BK12：正在操作标签（默认开）
       deskPresence: true,
+      unplacedReminder: true,
       // 1205-00 / 1205-18：手牌结账服务费（默认 0 = 不收）与自动抹零（默认不抹）
       serviceFeeBp: 0,
       roundOff: 'none',

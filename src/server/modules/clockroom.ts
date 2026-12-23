@@ -24,6 +24,7 @@ import type { Actor, Deps, OpContext } from '../lib/context';
 import { badRequest, conflict, notFound, unprocessable } from '../lib/errors';
 import { NO_REASON, optionalReason, parse } from '../lib/validate';
 import { assertBillUnlocked, assertOpen, businessDate, hashRequest, loadFrontdeskRules, lockVisits, nextDocNo, runIdempotent, saveKey, setTxTimeouts } from './frontdesk/common';
+import { assertVisitNotClosedBy } from './frontdesk';
 import { loadPricedItems } from './pricing';
 import { loadTechnicianKinds, loadTechnicianRules, loadTechnicians } from './technicians';
 import { announcerClaim, recentCalls, recordCall, spokenRoom } from './clock-calls';
@@ -967,6 +968,8 @@ export async function assignLine(
     const at = ctx.at ?? new Date();
     await before?.(tx, Number(peek.visitId));
     const visit = (await lockVisits(tx, [peek.visitId])).get(peek.visitId)!;
+    // 防并发 BK15：员工的页面写明是谁刚结了账
+    if (ctx.settlingSeen !== undefined) await assertVisitNotClosedBy(tx, visit, { at, timeZone: deps.config.timezone }, '这次没有派钟');
     assertOpen(visit);
     const [bill] = await tx<{ status: string }[]>`SELECT status FROM bills WHERE id = ${visit.billId} FOR UPDATE`;
     if (bill!.status !== 'open') throw conflict('BILL_CLOSED', '账单已结束，不能再派钟');

@@ -7,6 +7,8 @@ import { BILL_SETTLING_CODE, SETTLING_SEEN_HEADER, settlingOf } from '@shared/de
 import { REPEAT_ORDER_CODE, REPEAT_SEEN_HEADER, repeatsOf, seenHeaderValue } from '@shared/repeat-order';
 import { api, errorMessage, isRejected, notSentAsRejection, UncertainError, type ApiError } from '../../lib/api';
 import { onReconnect } from '../../lib/connection';
+import { useOptionalSession } from '../../lib/session';
+import { dropUnplaced, fromOrderPage, noteUnplaced, setOnPage, settleUnplaced } from './unplaced';
 import { askRepeat, askSettling } from '../../lib/repeatAsk';
 import { formatDateTime, uuid } from '../../lib/utils';
 import { Money } from '../../components/Money';
@@ -138,6 +140,8 @@ export interface FrontdeskPendingOp {
   tagCodes: string[];
   summary: string;
   amount: number | null;
+  /** 展示用：都是哪几样（摘要里只写份数的点单）；没加上时顶上的提醒里写（unplaced.ts） */
+  detail?: string;
   staffName: string;
   createdAt: string;
   /** 网络恢复后自动重提被明确拒绝（8.1.15）：记下时间与原因，不再自动重提，等人处理 */
@@ -548,6 +552,7 @@ export async function reconcilePending(op: FrontdeskPendingOp, resend = false): 
     }
     if (found.found) {
       removeFrontdeskPending(op.key);
+      settleUnplaced(op);
       return { kind: 'found', lookup: found };
     }
     if (found.abandoned) {
@@ -646,6 +651,8 @@ export function useFrontdeskOp<T>(opts: {
   url?: string | null;
   staffName: string;
   pick: Pick<T>;
+  /** 填好的内容还在这一页上（菜篮、加项目的框）：没加上的先由这一页自己写着，离开了、内容没了才列到顶上（BK16）。不给就是只弹一下提示，马上列 */
+  keepsForm?: boolean;
 }) {
   const all = useFrontdeskPending();
   const pending =
@@ -672,6 +679,33 @@ export function useFrontdeskOp<T>(opts: {
     return () => setClaimed(pendingKey, false);
   }, [pendingKey]);
 
+  // 没加上的单（防并发 BK16，unplaced.ts）：这一处刚被拒绝、还没加上的那几条
+  const unplaced = useRef(new Set<string>());
+  const keepsForm = useRef(false);
+  keepsForm.current = !!opts.keepsForm;
+  useEffect(() => {
+    for (const k of unplaced.current) setOnPage(k, !!opts.keepsForm);
+  }, [opts.keepsForm]);
+  useEffect(() => {
+    const mine = unplaced.current;
+    return () => mine.forEach((k) => setOnPage(k, false));
+  }, []);
+  /** 上一次提交被明确拒绝了（没有入账，不是结果待确认，也不是员工点了先不加）：那一笔的编号 */
+  const refused = useRef<string | null>(null);
+  const storeId = useOptionalSession()?.store.id ?? 0;
+  const refuse = useCallback(
+    (op: FrontdeskPendingOp, why: { message: string; code: string; details?: Record<string, unknown> }) => {
+      refused.current = op.key;
+      const noted = noteUnplaced(op, why.message, storeId, unplaced.current);
+      if (noted) {
+        unplaced.current.add(noted);
+        setOnPage(noted, keepsForm.current);
+      }
+      setState({ phase: 'error', message: why.message, code: why.code, details: why.details });
+    },
+    [storeId],
+  );
+
   const send = useCallback(
     async function send(op: FrontdeskPendingOp, isRetry = false, seen: Seen = NOT_SEEN): Promise<T | null> {
       const req = requestOf(op);
@@ -681,15 +715,17 @@ export function useFrontdeskOp<T>(opts: {
       }
       // 记录存不进本机：一旦响应丢失就无法查回原编号，所以这笔不提交
       if (!save(op)) {
-        setState({ phase: 'error', message: PENDING_STORE_FAILED, code: 'PENDING_STORE_FAILED' });
+        refuse(op, { message: PENDING_STORE_FAILED, code: 'PENDING_STORE_FAILED' });
         return null;
       }
       setState({ phase: 'busy' });
       setInFlight(op.key, true);
+      refused.current = null;
       try {
         const extra = transients.get(op.key);
         const result = await api.post<T>(req.url, extra ? extra(req.body) : req.body, askHeaders(op.type, seen));
         removeFrontdeskPending(op.key);
+        settleUnplaced(op, unplaced.current);
         setState({ phase: 'idle' });
         return result;
       } catch (raw) {
@@ -706,6 +742,7 @@ export function useFrontdeskOp<T>(opts: {
             }
             if (fenced?.found) {
               removeFrontdeskPending(op.key);
+              settleUnplaced(op, unplaced.current);
               setState({ phase: 'idle' });
               return pick(fenced);
             }
@@ -720,11 +757,12 @@ export function useFrontdeskOp<T>(opts: {
           // 问的时候照旧算「正在提交」：页面锁着，填好的内容不会被改掉
           const next = await askAgain(error, seen);
           if (next === 'stop') {
+            settleUnplaced(op, unplaced.current); // 员工自己定的先不加，不再提醒
             setState({ phase: 'idle' });
             return null;
           }
           if (next) return await send(withNewKey(op), false, next);
-          setState({ phase: 'error', message: error.message, code: error.code, details: error.details });
+          refuse(op, error);
         } else {
           const reason = error instanceof UncertainError && error.reason !== 'server' ? error.message : '服务器出了点问题';
           setState({ phase: 'uncertain', message: `${reason}，这次${FRONTDESK_OP_LABELS[op.type]}是否已生效暂不确定` });
@@ -734,7 +772,7 @@ export function useFrontdeskOp<T>(opts: {
         setInFlight(op.key, false);
       }
     },
-    [pick, qc],
+    [pick, qc, refuse],
   );
 
   /** 提交一笔新的操作（有待确认记录时不允许） */
@@ -746,6 +784,8 @@ export function useFrontdeskOp<T>(opts: {
         tagCodes: string[];
         summary: string;
         amount: number | null;
+        /** 都是哪几样（摘要只写份数的点单给） */
+        detail?: string;
         visitIds?: number[];
         sessionIds?: number[];
         stayIds?: number[];
@@ -782,9 +822,11 @@ export function useFrontdeskOp<T>(opts: {
   const retry = useCallback(async () => (pending ? send(pending, true) : null), [pending, send]);
 
   const settle = useCallback(
-    (key: string, found: FrontdeskOpLookup): T | null => {
+    (op: FrontdeskPendingOp, found: FrontdeskOpLookup): T | null => {
+      const { key } = op;
       if (found.found) {
         removeFrontdeskPending(key);
+        settleUnplaced(op, unplaced.current);
         setState({ phase: 'idle' });
         return pick(found);
       }
@@ -805,7 +847,7 @@ export function useFrontdeskOp<T>(opts: {
     if (!pending) return null;
     setState({ phase: 'busy' });
     try {
-      return settle(pending.key, await api.get<FrontdeskOpLookup>(`${opsPath(pending)}?type=${pending.type}`));
+      return settle(pending, await api.get<FrontdeskOpLookup>(`${opsPath(pending)}?type=${pending.type}`));
     } catch (error) {
       setState({ phase: 'uncertain', message: `仍然无法确认：${errorMessage(error)}` });
       return null;
@@ -817,7 +859,7 @@ export function useFrontdeskOp<T>(opts: {
     if (!pending) return null;
     setState({ phase: 'busy' });
     try {
-      return settle(pending.key, await api.post<FrontdeskOpLookup>(`${opsPath(pending)}/abandon`, { type: pending.type }));
+      return settle(pending, await api.post<FrontdeskOpLookup>(`${opsPath(pending)}/abandon`, { type: pending.type }));
     } catch (error) {
       setState({ phase: 'uncertain', message: `作废未完成，原操作仍待确认：${errorMessage(error)}` });
       return null;
@@ -846,8 +888,17 @@ export function useFrontdeskOp<T>(opts: {
   }, [pending, pick]);
 
   const clearError = useCallback(() => setState((s) => (s.phase === 'error' ? { phase: 'idle' } : s)), []);
+  /** 员工自己把没加上的那一单清掉了、或改点给别人了：不用再提醒 */
+  const giveUp = useCallback(() => {
+    dropUnplaced(unplaced.current);
+    unplaced.current.clear();
+    clearError();
+  }, [clearError]);
+  /** 点单页把记着的菜篮放回来了（target 同 unplaced.ts：v来访 / t开台）：顶上列着的那一条又归这一页管 */
+  const takeBack = useCallback((target: string) => fromOrderPage(target).forEach((k) => unplaced.current.add(k)), []);
+  const lastRefused = useCallback(() => refused.current, []);
 
-  return { pending, state, submit, retry, check, abandon, reconcile, clearError, busy: state.phase === 'busy', locked: !!pending || state.phase === 'busy' };
+  return { pending, state, submit, retry, check, abandon, reconcile, clearError, giveUp, takeBack, lastRefused, busy: state.phase === 'busy', locked: !!pending || state.phase === 'busy' };
 }
 
 /** 对话框里的待确认处理区：查回 / 按原内容重新提交 / 确认作废 */

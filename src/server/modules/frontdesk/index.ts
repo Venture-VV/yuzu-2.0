@@ -6,6 +6,7 @@ export { assertBillUnlocked, assertOpen, businessDate, hashRequest, loadFrontdes
 // 防并发 BK7：桌台点单也要查刚点过同样的
 export { assertNotSettling } from './desk-presence';
 export { assertNoRepeat } from './repeat-order';
+export { assertTableNotClosedBy, assertVisitNotClosedBy, recentBillChanges } from './who-did';
 export { sweepRiskAlerts } from './guest';
 export { derivedKey } from './guest-tx';
 export { loadGuestRules } from './guest-read';

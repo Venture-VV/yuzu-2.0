@@ -33,6 +33,7 @@ import { assertNotAwayLocked, assertVisitWritable } from './away-lock';
 import { revokeBuffetOfMeal } from './line-discounts';
 import { assertNotSettling } from './desk-presence';
 import { assertNoRepeat } from './repeat-order';
+import { assertVisitAddable } from './who-did';
 import { defaultPassItemId, loadPlayPass, loadPlayPassRules, MANUAL_PASS_REASON, zeroForPlayPass } from '../play-pass-data';
 
 export const PostInput = z
@@ -236,9 +237,8 @@ export async function postChargesTx(tx: Tx, deps: Deps, visitId: number, input: 
   const at = backfill?.at ?? ctx.at ?? new Date();
   // ③ 来访 → 账单
   const visit = (await lockVisits(tx, [visitId])).get(visitId)!;
-  assertOpen(visit);
-  // 结账锁单（8.3.27 I04）：客人核对过账单以后什么都不能再挂（含异常处置的加收），要挂先解锁
-  assertBillUnlocked(visit);
+  // 结账锁单（8.3.27 I04）：客人核对过账单以后什么都不能再挂（含异常处置的加收），要挂先解锁。写明是谁刚结了账、锁了单（防并发 BK15）
+  await assertVisitAddable(tx, visit, ctx, { at: ctx.at ?? new Date(), timeZone: deps.config.timezone });
   // 锁牌外出（8.2.7）：客人外出、牌锁着期间不能挂账；发牌后的异常处置（加收）照旧能记
   if (meta.opType !== 'visit_incident') await assertNotAwayLocked(tx, visit.id);
   if (channel && Number(visit.memberId) !== channel.memberId) {

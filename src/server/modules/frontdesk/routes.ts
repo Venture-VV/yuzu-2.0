@@ -185,6 +185,8 @@ const RulesInput = z.object({
   repeatOrderMinutes: z.number('分钟数要填整数').int('分钟数要填整数').min(0, '分钟数不能为负').max(MAX_REPEAT_MINUTES, `重复下单提醒最多往回看 ${MAX_REPEAT_MINUTES} 分钟`),
   // 防并发 BK12、BK13：正在操作标签（谁正在结账、加单）
   deskPresence: z.boolean('请选开或关'),
+  // 防并发 BK16：没加上的单一直提醒
+  unplacedReminder: z.boolean('请选开或关'),
   // 按摩礼遇（店主 2026-12-12 至 12-13，AY15，docs/CASHIER_GIFTS.md）：开关、会员 / 非会员每满多少得一张（分）、12 / 24 小时裸票对到哪张门票（编码）
   massageGift: z.object({
     enabled: z.boolean('请选开或关'),
