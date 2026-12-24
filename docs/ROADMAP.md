@@ -162,6 +162,7 @@
 
 - [#384 登记](https://github.com/tiebanyinshi/yuzu-2.0/issues/384#issuecomment-7952403005) · #960 数据管理中心，`1081_board_releases.sql`、`1082_board_releases_validate.sql` 新增按店按营业日的复核发布版本与操作作废约束。回滚见 [1082](rollback/1082_board_releases_validate.down.sql)、[1081](rollback/1081_board_releases.down.sql)。
 - [#384 登记](https://github.com/tiebanyinshi/yuzu-2.0/issues/384#issuecomment-7987950558) · 防并发每周冲突统计，`1089_desk_conflict_daily.sql` 新增按店按天累加的次数表（不记是谁、哪位客人），不改已有表。回滚见 [1089](rollback/1089_desk_conflict_daily.down.sql)。
+- [#384 登记](https://github.com/tiebanyinshi/yuzu-2.0/issues/384#issuecomment-8043759042) · 团员结账收会员卡、团购券、挂账、港元（CX100，#977），`1137_team_leave_tenders.sql`、`1138_team_leave_tenders_validate.sql`：`tag_deposits` 加照原方式转记的标记、协议单位、港元五列，收款方式在当时的约束上追加挂账；`ar_charges` 加说明；`visit_group_buys` 加离场时抵了多少；三个保护函数把新列加进不可改的那一组。约束先 `NOT VALID` 再 `VALIDATE`，不改已有数据。四种要的列一次建全，这一版代码只写港元那几列。有这几种数据时回滚中止。回滚见 [1138](rollback/1138_team_leave_tenders_validate.down.sql)、[1137](rollback/1137_team_leave_tenders.down.sql)。
 
 **管家部 8.0.12（店主 2026-11-11 直接授权 Codex 开发独立 PR）**：从最新 main 接入已完成的管家会员工作台；复用企业登录、岗位权限、导航、PostgreSQL 与审计，不另开独立站点或 iframe。管家会员从零逐个纳入，保留独立六位顺序编码、人工余额核对、手机拍单、浏览器本机 OCR、名称核准、预约接待、待办交班与经理监管。迁移预留 `135`（跳过已登记的 `130`–`134`）；版本 `8.0.12` 由店主明确指定。仅提交 PR，不更新任何企业运行实例；待独立验收、店主合并及正式发布窗口。规则见 PENDING_DECISIONS 的 GJ01–GJ10。
 

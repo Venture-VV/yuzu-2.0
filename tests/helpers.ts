@@ -842,6 +842,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '1094_device_config_op.sql',
   '1095_device_config_op_validate.sql',
   '1096_usage_guests_comment.sql',
+  '1137_team_leave_tenders.sql',
+  '1138_team_leave_tenders_validate.sql',
 ];
 
 /** 从 first（含）起到最后一个迁移：升级用例从某个版本的库升级时应该应用的迁移 */
