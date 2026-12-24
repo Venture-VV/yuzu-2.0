@@ -715,6 +715,22 @@ export function IssueDeskPage() {
       const t = tags.find((x) => x.code === code);
       return t && t.kind === 'vip' && (memberOf[code]?.level ?? 0) < (t.vipLevel ?? 0) ? [{ code, memberId: memberOf[code]?.id ?? null }] : [];
     });
+    // 免票（柚子的规矩）：选了免票的牌，同一次接待请值班经理及以上授权一次，要写原因。
+    // 店主 2026-12-04「免票和降档也放开」：8.3.50 起（TICKET_AUTH_ENABLED 关着）不用授权
+    const freeItems: TicketGrantItem[] = (TICKET_AUTH_ENABLED ? allCodes : []).flatMap((code) => {
+      const t = (ticketTypes.data ?? []).find((x) => x.id === defaultTicket);
+      return t && isFreeTicket(t) ? [{ tagCode: code, ticketTypeId: t.id }] : [];
+    });
+    // 上次未结离店（柚子现在的规矩）：这一单里有这样的会员，写放行原因，请值班经理及以上授权一次
+    const owingCodes = allCodes.filter((c) => memberOf[c]?.owing);
+    // 要授权的牌先数清楚（VIP 柜、免票、上次未结，一张牌算一次）：当场授权一次最多 12 张（服务端 auth/grants.ts），超了在请经理以前就说分两单，
+    // 不让经理输完密码才被拒、或授权了一样才发现发不了（FQ3）
+    const needCodes = new Set([...needs.map((x) => x.code), ...freeItems.map((f) => f.tagCode), ...owingCodes]);
+    const tooMany = () => {
+      if (needCodes.size <= MAX_GRANT_TAGS) return false;
+      toast({ tone: 'error', title: `要授权的牌（VIP 柜、免票、上次未结）一次最多 ${MAX_GRANT_TAGS} 张`, body: `这一单有 ${needCodes.size} 张要授权，分两单发` });
+      return true;
+    };
     if (needs.length && !grant) {
       const canAuth = !!board.data?.rules.vipOverrideEnabled;
       const pick = await kit.askFor({
@@ -725,17 +741,13 @@ export function IssueDeskPage() {
           { label: '换成普通柜', sub: '换一张推荐区的空牌，类型、会员带过去', value: 'normal' },
         ],
       });
-      if (pick === 'auth') setVipAuth(needs);
-      else if (pick === 'normal') vipToNormal(needs.map((x) => x.code));
+      if (pick === 'auth') {
+        if (!tooMany()) setVipAuth(needs);
+      } else if (pick === 'normal') vipToNormal(needs.map((x) => x.code));
       return;
     }
-    // 免票（柚子的规矩）：选了免票的牌，同一次接待请值班经理及以上授权一次，要写原因。
-    // 店主 2026-12-04「免票和降档也放开」：8.3.50 起（TICKET_AUTH_ENABLED 关着）不用授权
-    const freeItems: TicketGrantItem[] = (TICKET_AUTH_ENABLED ? allCodes : []).flatMap((code) => {
-      const t = (ticketTypes.data ?? []).find((x) => x.id === defaultTicket);
-      return t && isFreeTicket(t) ? [{ tagCode: code, ticketTypeId: t.id }] : [];
-    });
     if (freeItems.length && !grants.ticket) {
+      if (tooMany()) return;
       const reason = await kit.askFor({
         title: '免票授权',
         prompt: `${freeItems.map((f) => f.tagCode).join('、')} 选了免票，要值班经理及以上当场授权。选原因，或自己敲一句`,
@@ -746,9 +758,8 @@ export function IssueDeskPage() {
       if (reason.trim().length < 2) return toast({ tone: 'error', title: '免票原因至少写 2 个字' });
       return setTicketAuth({ items: freeItems, reason: reason.trim(), vip: grant });
     }
-    // 上次未结离店（柚子现在的规矩）：这一单里有这样的会员，写放行原因，请值班经理及以上授权一次
-    const owingCodes = allCodes.filter((c) => memberOf[c]?.owing);
     if (owingCodes.length && !grants.risk) {
+      if (tooMany()) return;
       const reason = await kit.askFor({
         title: '上次未结离店',
         prompt: `${owingCodes.map((c) => `「${memberOf[c]!.name}」${memberOf[c]!.owing}`).join('；')}。要值班经理及以上授权放行，先选放行原因（或自己敲一句）`,
@@ -783,8 +794,7 @@ export function IssueDeskPage() {
       }),
     );
     // 要授权的牌（VIP 柜、免票）都放进第一次提交（一次授权只能用于一次办理）
-    const needCodes = new Set([...needs.map((x) => x.code), ...freeItems.map((f) => f.tagCode), ...owingCodes]);
-    if (needCodes.size > MAX_GRANT_TAGS) return toast({ tone: 'error', title: `要授权的牌（VIP 柜、免票、上次未结）一次最多 ${MAX_GRANT_TAGS} 张`, body: '分两单发' });
+    if (tooMany()) return;
     const guests = [...all.filter((g) => needCodes.has(g.tagCode)), ...all.filter((g) => !needCodes.has(g.tagCode))];
     const joined = join;
     const sent: CheckinResult['visits'] = [];
