@@ -16,7 +16,7 @@ import { z } from 'zod';
 import { MEAL_PERIOD_KEYS } from '@shared/dining-meals';
 import { dishEnglishGaps, longNameIssues } from '@shared/dish-media-sheet';
 import { DISH_SHEET_ROOMS } from '@shared/dish-sheet';
-import { emenuLayoutInfo, EMENU_MAX_PAGES, type EmenuLayout } from '@shared/emenu';
+import { emenuLayoutInfo, EMENU_MAX_PAGES, stdBaseLayout, type EmenuLayout } from '@shared/emenu';
 import {
   EMENU_MENU_MAX_NAME,
   EMENU_MENU_MAX_NAME_EN,
@@ -26,6 +26,7 @@ import {
   layOutPages,
   menuSells,
   sortMealPeriods,
+  TEXT_PAGE_LAYOUT,
   textRowsOf,
   type EmenuMenuZone,
   type MenuPendingDish,
@@ -44,6 +45,8 @@ import { loadMenus } from './tablet-menu';
 
 const changed = (what: string) => conflict('EMENU_CHANGED', `${what}刚刚被别人改过，请点「重新载入」看最新的再改`);
 const nameTaken = (name: string) => conflict('MENU_NAME_TAKEN', `已有菜单「${name}」`);
+/** 文字页：内置的「文字陈列」与工作台照它复制出来的（var_list_text_u…，迁移 1079 起后台能直接选） */
+const isTextPage = (layout: string) => stdBaseLayout(layout) === TEXT_PAGE_LAYOUT;
 
 // ───────────────────────── 读 ─────────────────────────
 
@@ -142,7 +145,7 @@ export async function menuWork(db: Db, menuId: number): Promise<MenuWork> {
     if (!sellIds.has(p.itemId)) todos.push({ kind: 'unsellable', itemId: p.itemId, name: f.name, detail: `在「${p.categoryName}」：SKU 表里这份菜单的位置、时间都不卖了` });
     const gaps = gapsOf(f);
     if (gaps.length) todos.push({ kind: 'english', itemId: p.itemId, name: f.name, detail: `在「${p.categoryName}」，缺${gaps.join('、')}（英文模式下缺的那项不显示）` });
-    if (f.image && p.layout === 'list_text') todos.push({ kind: 'swap', itemId: p.itemId, name: f.name, detail: `在「${p.categoryName}」的文字页，有图了，能换到图文页` });
+    if (f.image && isTextPage(p.layout)) todos.push({ kind: 'swap', itemId: p.itemId, name: f.name, detail: `在「${p.categoryName}」的文字页，有图了，能换到图文页` });
     const long = longNameIssues(f);
     if (long.length) todos.push({ kind: 'long', itemId: p.itemId, name: f.name, detail: `${long.join('、')}：去菜品图文写「平板上的菜名」` });
   }
@@ -399,7 +402,7 @@ export async function swapMenuDish(deps: Deps, id: number, raw: unknown, ctx: Op
     const facts = (await itemFacts(tx, [itemId])).get(itemId);
     if (!facts) throw notFound('这道菜找不到了，请重新载入');
     if (!facts.image) throw unprocessable('DISH_NO_IMAGE', `「${facts.name}」还没有主图，先在菜品图文里传`);
-    const on = (await menuPlacements(tx, id)).filter((p) => p.itemId === itemId && p.layout === 'list_text');
+    const on = (await menuPlacements(tx, id)).filter((p) => p.itemId === itemId && isTextPage(p.layout));
     if (on.length === 0) return { moved: 0 };
     const touched = new Set<number>();
     for (const p of on) {
@@ -431,10 +434,10 @@ export async function swapMenuDish(deps: Deps, id: number, raw: unknown, ctx: Op
   });
 }
 
-/** 新起一张「三菜 · 等宽」：排在这个分类最后一张图文页后面（没有图文页的排在最前） */
+/** 新起一张「三菜 · 等宽」：排在这个分类最后一张图文页后面（没有图文页的排在最前）；哪些算文字页同 isTextPage */
 async function newImagePageAfterImages(tx: Tx, categoryId: number, dishId: number) {
   const [after] = await tx<{ n: number }[]>`
-    SELECT coalesce(max(sort_no) + 1, 0)::int AS n FROM emenu_pages WHERE category_id = ${categoryId} AND layout <> 'list_text'`;
+    SELECT coalesce(max(sort_no) + 1, 0)::int AS n FROM emenu_pages WHERE category_id = ${categoryId} AND layout !~ '^(var_)?list_text(_|$)'`;
   const [count] = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM emenu_pages WHERE category_id = ${categoryId}`;
   if (count!.n >= EMENU_MAX_PAGES) throw unprocessable('PAGE_LIMIT', `这个分类的页数到 ${EMENU_MAX_PAGES} 页了，请先整理`);
   // 后面的页往后挪一位（先挪到不冲突的号上）

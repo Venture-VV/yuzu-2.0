@@ -15,6 +15,7 @@ import { z } from 'zod';
 import { readPublishedStudio } from '../studio/published';
 import { cleanCrops, CropSchema, cropsWithoutDish, hasCrops, type EmenuCrops } from '@shared/emenu-crops';
 import { defaultTier, type TierPrice } from '@shared/catalog';
+import { dishEnglishGaps } from '@shared/dish-media-sheet';
 import type { DishWindow } from '@shared/dining-v8139';
 import { isSalePeriod, normalizeSalePeriods } from '@shared/menu-rules';
 import {
@@ -161,16 +162,25 @@ async function loadItemOptions(db: Db): Promise<EmenuItemOption[]> {
       imageId: number | null;
       salePeriods: string[] | null;
       saleWindows: DishWindow[] | null;
+      nameEn: string;
+      tagline: string;
+      taglineEn: string;
+      intro: string;
+      introEn: string;
+      attrs: string[];
+      attrsEn: string[];
     }[]
   >`
     SELECT i.id, i.name, i.category, s.name AS station_name, ${pricesColumn(db)} AS prices,
            (SELECT sp.dish_id FROM emenu_dish_specs sp WHERE sp.item_id = i.id) AS dish_id,
            (SELECT ps.sku_code FROM product_skus ps WHERE ps.source_kind = 'service_item' AND ps.source_key = i.id::text) AS code,
-           i.dish_image_id AS image_id, i.sale_periods, i.sale_windows
+           i.dish_image_id AS image_id, i.sale_periods, i.sale_windows,
+           i.dish_name_en AS name_en, i.dish_tagline AS tagline, i.dish_tagline_en AS tagline_en, i.dish_intro AS intro, i.dish_intro_en AS intro_en,
+           i.dish_attrs AS attrs, i.dish_attrs_en AS attrs_en
     FROM service_items i JOIN kitchen_stations s ON s.id = i.station_id AND s.active
     WHERE i.active AND NOT i.technician_required ORDER BY i.dish_sort NULLS LAST, s.sort_order, s.id, i.sort_order, i.id`;
   // 8.1.17（BW10）：照菜品表里排的先后（从价目表生成初稿也是这个顺序）
-  return rows.map(({ prices, code, imageId, salePeriods, saleWindows, ...r }) => ({
+  return rows.map(({ prices, code, imageId, salePeriods, saleWindows, nameEn, tagline, taglineEn, intro, introEn, attrs, attrsEn, ...r }) => ({
     ...r,
     id: Number(r.id),
     dishId: r.dishId === null ? null : Number(r.dishId),
@@ -180,6 +190,8 @@ async function loadItemOptions(db: Db): Promise<EmenuItemOption[]> {
     // 店主 2026-12-13：选菜按餐段筛用（与菜品管理读法一样：不认识的餐段丢掉，空的算没按餐段卖）
     salePeriods: normalizeSalePeriods((salePeriods ?? []).filter(isSalePeriod)),
     saleWindows: saleWindows ?? [],
+    // 与一键导入、待上平板同一个标准（menus.ts gapsOf）
+    englishGaps: dishEnglishGaps({ nameEn, tagline, taglineEn, intro, introEn, attrs, attrsEn }),
   }));
 }
 
