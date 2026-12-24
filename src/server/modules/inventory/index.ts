@@ -13,4 +13,5 @@ export { attachReceiptPhotos } from './attachments';
 export { actorDepartmentId, applyMove, departmentWarehouse, loadInventorySettings, lockDeptWarehouse, lockMaterials } from './common';
 export { nextReceiptNo } from './docs';
 export { registerDeptReturnRoutes } from './dept-returns';
+export { registerCountRoutes } from './counts';
 export { registerRequestStopRoutes } from './request-stops';

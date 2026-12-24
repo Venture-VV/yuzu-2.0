@@ -27,6 +27,7 @@ import {
   type ReceiptMeasure,
 } from '@shared/inventory';
 import type { SupplierSettlement } from '@shared/expenses';
+import type { ManageMode } from '@shared/material-categories';
 import { can, type Permission } from '@shared/permissions';
 import { fitsDecimals, formatQty, lineAmountCents, priceChangePercent, toBaseQty } from '@shared/quantity';
 import { isUniqueViolation, type Db, type Tx } from '../../db';
@@ -64,6 +65,7 @@ import { storeTimeZone } from '../../lib/dates';
 import { hashRequest } from '../../lib/idempotency';
 import { approvalBrief, approveCurrent, closeApproval, returnCurrent, submitForApproval } from '../approvals/engine';
 import { docProcurement } from '../request-reissue';
+import { manageModeSql } from './categories';
 import { urgentPlan } from './urgent';
 import { canSeePrices, priceGuard } from './price-guard';
 import { attachReceiptPhotos, receiptAttachments } from './attachments';
@@ -1378,11 +1380,14 @@ async function approvalAmount(db: Db, docId: number): Promise<number | null> {
 /** 盘点单里的「大差异」行（v0.7.30，A8）：差异超过账面的 2% 或差异金额超过 ¥500（「库存规则」里可改） */
 async function bigCountLines(db: Db, docId: number) {
   const settings = await loadInventorySettings(db);
-  const lines = await db<{ id: number; name: string; qtyMilli: number; bookMilli: number | null; factorMilli: number; refPriceCents: number | null; diffReason: string | null; diffNote: string }[]>`
-    SELECT l.id, m.name, l.qty_milli, l.book_milli, l.factor_milli, m.ref_price_cents, l.diff_reason, l.diff_note
-    FROM inv_doc_lines l JOIN materials m ON m.id = l.material_id WHERE l.doc_id = ${docId} AND l.qty_milli <> 0 ORDER BY l.line_no`;
+  const lines = await db<
+    { id: number; name: string; qtyMilli: number; bookMilli: number | null; factorMilli: number; refPriceCents: number | null; diffReason: string | null; diffNote: string; mode: ManageMode }[]
+  >`
+    SELECT l.id, m.name, l.qty_milli, l.book_milli, l.factor_milli, m.ref_price_cents, l.diff_reason, l.diff_note, ${manageModeSql(db)} AS mode
+    FROM inv_doc_lines l JOIN materials m ON m.id = l.material_id LEFT JOIN material_categories mc ON mc.id = m.category_id
+    WHERE l.doc_id = ${docId} AND l.qty_milli <> 0 ORDER BY l.line_no`;
   return lines.filter((l) =>
-    isBigVariance(Number(l.bookMilli ?? 0), l.qtyMilli, l.refPriceCents === null ? null : lineAmountCents(Math.abs(l.qtyMilli), Number(l.refPriceCents), l.factorMilli), settings),
+    isBigVariance(Number(l.bookMilli ?? 0), l.qtyMilli, l.refPriceCents === null ? null : lineAmountCents(Math.abs(l.qtyMilli), Number(l.refPriceCents), l.factorMilli), settings, l.mode),
   );
 }
 
@@ -1907,6 +1912,37 @@ export async function createDeptReturnDoc(
   const [d] = await tx<{ status: string }[]>`SELECT status FROM inv_docs WHERE id = ${newId}`;
   if (d?.status !== 'confirmed') throw conflict('RETURN_NOT_CONFIRMED', `${docNo} 没能直接生效，退库没有记下，请刷新后重试`);
   return { id: newId, docNo };
+}
+
+/** 部门盘点生成的一张单：有差异的开盘点单，账上没有、补进来的开初始库存单 */
+export type CountDocDraft =
+  | { docType: 'count'; note: string; lines: { materialId: number; countedMilli: number; expectedBookMilli: number; diffReason: CountReason | null; diffNote: string }[] }
+  | { docType: 'opening'; note: string; lines: { materialId: number; qtyMilli: number }[] };
+
+/**
+ * 部门按位置盘点的提交（docs/DEPT_ASSETS.md 第 5.1 节）：在调用方的事务里把差异开成盘点单、初始库存单并提交，
+ * 谁能登记、大差异要写原因、要不要审批、账面变动（COUNT_STALE）都走这两种单据原来的那一套。
+ * 调用方已经取了操作编号的咨询锁、锁住盘点一行；这里照库存单据原来的锁：单号 → 物料（id 升序）→ 部门小仓。
+ * materialIds 是这次盘过的全部物料（对得上的也锁）；锁齐以后先 recheck（调用方核对有没有收发），再逐张提交。
+ */
+export async function createCountDocs(
+  tx: Tx,
+  deps: Deps,
+  o: { warehouseId: number; docs: CountDocDraft[]; materialIds: number[]; approveNow: boolean; recheck: () => Promise<void> },
+  actor: Actor,
+): Promise<{ id: number; docNo: string; materialIds: number[] }[]> {
+  const docDate = todayIn(deps.config.timezone);
+  const saved: { id: number; docNo: string; materialIds: number[] }[] = [];
+  for (const d of o.docs) {
+    const body = parse(DocBody, { ...d, docDate, warehouseId: o.warehouseId });
+    const doc = await insertNewDoc(tx, deps, body, randomUUID(), '', actor, undefined, { idempotency: false });
+    saved.push({ ...doc, materialIds: d.lines.map((l) => l.materialId) });
+  }
+  await lockMaterials(tx, o.materialIds);
+  await lockDeptWarehouse(tx, o.warehouseId);
+  await o.recheck();
+  for (const s of saved) await submitLocked(tx, await lockDoc(tx, s.id), actor, o.approveNow, deps.config.timezone);
+  return saved;
 }
 
 // ───────────────────────── 对外操作 ─────────────────────────

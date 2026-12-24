@@ -435,6 +435,8 @@ export type AuditAction =
   // 部门自己的东西（迁移 1083，docs/DEPT_ITEMS.md）：虚拟资产的登记与改动、部门退库的提交与处理
   | 'virtual_asset'
   | 'dept_return'
+  // 部门按位置盘点（迁移 1108，docs/DEPT_ASSETS.md 第 5.1 节）
+  | 'stock_count'
   // 申请后终止（迁移 1085）
   | 'request_stop'
   | 'wecom_push'

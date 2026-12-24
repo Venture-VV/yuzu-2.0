@@ -150,8 +150,8 @@ export const ERP_MODULES: Record<ErpModuleKey, ErpModuleDef> = {
     group: '供应链',
     description: '部门自己的小仓：结存、签收仓库登记的领料、急采与补采购单、本部门的初始库存、耗用、报损、盘点；财务成本岗可看所有部门、给部门盘点（v0.7.11，飞书需求 RQ-002）',
     path: '/erp/dept-stock',
-    pages: ['/erp/dept-stock'],
-    apis: ['/api/erp/dept-stock'],
+    pages: ['/erp/dept-stock', '/erp/dept-count'],
+    apis: ['/api/erp/dept-stock', '/api/erp/dept-count'],
     perms: ['deptStock.operate', 'deptStock.audit'],
     defaultEnabled: true,
     // 补采购单另要采购模块开着（接口里核对）
@@ -624,6 +624,8 @@ export const ERP_OP_TYPES = [
   // 部门自己的东西（迁移 1083）：虚拟资产、部门退库，只能查回、作废自己的
   'virtual_asset',
   'dept_return',
+  // 部门按位置盘点（迁移 1108）：只能查回、作废自己的
+  'stock_count',
   // 申请后终止（迁移 1085），只能查回、作废自己的
   'request_stop',
 ] as const;
@@ -690,6 +692,7 @@ export const ERP_OP_LABELS: Record<ErpOpType, string> = {
   asset_stocktake: '开始扫码盘点',
   virtual_asset: '虚拟资产登记与处理',
   dept_return: '部门退库',
+  stock_count: '部门盘点',
   request_stop: '申购终止',
   patrol_point: '新建巡场场所',
   linen_doc: '布草单据',

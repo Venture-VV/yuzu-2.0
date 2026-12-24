@@ -1,6 +1,7 @@
 // 库存与采购：前后端共用的类型与中文名称。数量为 milli（千分之一库存单位），金额为分。
 
 import type { ApprovalBrief } from './approvals';
+import type { ManageMode } from './material-categories';
 import type { ExpiryLot } from './supply';
 import type { PriceCompare } from './purchasing';
 
@@ -263,9 +264,17 @@ export const DEFAULT_COUNT_BIG_CENTS = 50_000;
 /**
  * 盘点这一行是不是「大差异」（v0.7.30，A8）：差异数量超过账面数的 countBigPct%（账面是 0 的有差异就算），
  * 或差异金额（差异数量 × 参考价，取绝对值）超过 countBigCents。没有参考价的只按比例看。
+ * 耐用的（扫把、椅子，DA17）只看金额、不看比例；没有参考价的耐用品看不出金额，照旧按比例。
  */
-export function isBigVariance(bookMilli: number, diffMilli: number, diffAmountCents: number | null, rules: Pick<InventorySettings, 'countBigPct' | 'countBigCents'>): boolean {
+export function isBigVariance(
+  bookMilli: number,
+  diffMilli: number,
+  diffAmountCents: number | null,
+  rules: Pick<InventorySettings, 'countBigPct' | 'countBigCents'>,
+  mode: ManageMode = 'consume',
+): boolean {
   if (diffMilli === 0) return false;
+  if (mode === 'durable' && diffAmountCents !== null) return Math.abs(diffAmountCents) > rules.countBigCents;
   if (bookMilli === 0) return true;
   if (Math.abs(diffMilli) * 100 > Math.abs(bookMilli) * rules.countBigPct) return true;
   return diffAmountCents !== null && Math.abs(diffAmountCents) > rules.countBigCents;
