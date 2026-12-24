@@ -5,11 +5,10 @@ import { test } from './steps';
 import { runAutoReplenish } from '../src/server/modules/inventory/auto-replenish';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { createStaff } from '../src/server/modules/staff';
-import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, login, PASSWORD, setup, type TestContext, milli as q } from './helpers';
 
 let ctx: TestContext;
 let today: string;
-const q = (n: number) => Math.round(n * 1000);
 const supplier: Record<string, number> = {};
 const mat: Record<string, number> = {};
 /** 门店时区（Asia/Shanghai）今天的某个钟点 */

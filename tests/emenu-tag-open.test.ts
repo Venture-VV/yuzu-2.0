@@ -16,7 +16,7 @@ import { MEAL_PERIOD_KEYS } from '../src/shared/dining-meals';
 import type { EmenuAdmin } from '../src/shared/emenu';
 import type { EmenuMenuAdmin, TabletTables } from '../src/shared/emenu-menus';
 import { createStaff } from '../src/server/modules/staff';
-import { api, login, mapItems, PASSWORD, setup, type TestContext } from './helpers';
+import { api, login, mapItems, PASSWORD, setup, type TestContext, errCode as code } from './helpers';
 
 let ctx: TestContext;
 let pad: string;
@@ -26,7 +26,6 @@ const item: Record<string, number> = {};
 const table: Record<string, number> = {};
 const visit: Record<string, number> = {};
 
-const code = (r: { body: unknown }) => (r.body as { error?: { code: string } }).error?.code;
 const zoneId = async (name: string) => (await api<DiningZonesAdmin>(ctx.app, ctx.owner, 'GET', '/api/admin/dining/zones')).body.zones.find((z) => z.name === name)!.id;
 const adminMenus = async () => (await api<{ menus: EmenuMenuAdmin[] }>(ctx.app, ctx.owner, 'GET', '/api/admin/emenu/menus')).body.menus;
 const newMenu = async (name: string, body: Record<string, unknown>) => {

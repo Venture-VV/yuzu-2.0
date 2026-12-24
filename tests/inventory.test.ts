@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { test } from './steps';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { createStaff } from '../src/server/modules/staff';
-import { api, login, PASSWORD, setup, type TestContext, useLegacyQuoteThreshold } from './helpers';
+import { api, login, PASSWORD, setup, type TestContext, useLegacyQuoteThreshold, milli as q } from './helpers';
 
 let ctx: TestContext;
 /** 物资经办（后勤人员，只有库存职责） */
@@ -18,8 +18,6 @@ let deptId: number;
 let supplierId: number;
 /** 采购经办（收货时一起验收，#17） */
 let buyerId: number;
-
-const q = (n: number) => Math.round(n * 1000);
 
 async function material(code: string, over: Record<string, unknown> = {}) {
   const res = await api(ctx.app, ctx.owner, 'POST', '/api/inventory/materials', {

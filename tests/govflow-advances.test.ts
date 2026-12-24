@@ -9,6 +9,7 @@ import { pettyAccountChecks } from '../src/server/modules/petty-accounts';
 import type { AdvanceBoard } from '../src/shared/govflow-advances';
 import { act, setupPeople, type People } from './govflow-helpers';
 import { api, setup, type TestContext } from './helpers';
+import { postAdvance } from './erp-kit';
 
 let ctx: TestContext;
 let p: People;
@@ -34,15 +35,7 @@ const approve = async (docId: number, last = 'fin') => {
   expect(r.status, JSON.stringify(r.body)).toBe(200);
 };
 const fund = (handlerId: number, amountCents = 50000) =>
-  api(ctx.app, ctx.owner, 'POST', '/api/erp/petty/advances', {
-    clientKey: randomUUID(),
-    handlerId,
-    departmentId: p.deptId,
-    advanceDate: today,
-    amountCents,
-    method: 'bank_transfer',
-    evidence: randomUUID(),
-  });
+  postAdvance(ctx, ctx.owner, { handlerId, departmentId: p.deptId, advanceDate: today, amountCents, method: 'bank_transfer', evidence: randomUUID() });
 const leave = (who: string) => api(ctx.app, ctx.owner, 'POST', '/api/oa/employees/' + staff(who) + '/leave', { version: 0, leaveDate: today });
 const shift = (delta: number) => new Date(Date.parse(today + 'T00:00:00Z') + delta * 86400000).toISOString().slice(0, 10);
 

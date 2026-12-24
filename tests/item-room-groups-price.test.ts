@@ -11,7 +11,7 @@ import type { ItemRoomGroupsAdmin } from '../src/shared/item-room-groups';
 import type { PriceCatalogOverview, PriceImportPreview } from '../src/shared/price-catalog';
 import type { RoomCategoriesAdmin } from '../src/shared/room-center';
 import type { Catalog } from '../src/shared/types';
-import { api, setup, type TestContext } from './helpers';
+import { api, setup, type TestContext, errCode as code } from './helpers';
 import { priceWorkbook } from './price-workbook';
 
 let ctx: TestContext;
@@ -22,7 +22,6 @@ afterAll(async () => ctx?.close());
 
 const URL = '/api/admin/item-room-groups';
 const view = async () => (await api<ItemRoomGroupsAdmin>(ctx.app, ctx.owner, 'GET', URL)).body;
-const code = (r: { body: unknown }) => (r.body as { error?: { code: string } }).error?.code;
 const stop = (itemIds: number[], cookie = ctx.owner) => api<ItemRoomGroupsAdmin>(ctx.app, cookie, 'POST', `${URL}/stop-outside`, { itemIds });
 const active = async (id: number) => (await ctx.sql<{ active: boolean }[]>`SELECT active FROM service_items WHERE id = ${id}`)[0]!.active;
 const outsideAudits = async () => (await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM audit_logs WHERE action = 'price_catalog' AND detail->>'action' = 'outside_stop'`)[0]!.n;

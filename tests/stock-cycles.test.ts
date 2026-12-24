@@ -8,7 +8,7 @@ import { todayIn } from '../src/server/modules/inventory/common';
 import { monthStartOf, reconReminders, shiftMonth, stocktakeProgress } from '../src/server/modules/inventory/cycles';
 import { inventoryChecks } from '../src/server/modules/inventory/reports';
 import { createStaff } from '../src/server/modules/staff';
-import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, login, PASSWORD, setup, type TestContext, milli as q } from './helpers';
 
 let ctx: TestContext;
 let today: string;
@@ -21,8 +21,6 @@ let bath: string; // 浴区的部门申购
 let supplierId: number;
 let bathId: number;
 let bathWh: number;
-
-const q = (n: number) => Math.round(n * 1000);
 
 async function ok<T = Record<string, any>>(res: Promise<{ status: number; body: any }>, status = 201): Promise<T> {
   const r = await res;

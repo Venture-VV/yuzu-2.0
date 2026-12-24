@@ -17,13 +17,12 @@ import type { DishesBoard } from '../src/shared/dishes';
 import { buildWorkbook } from '../src/server/lib/xlsx';
 import { readXlsx } from '../src/server/lib/xlsx-read';
 import { createStaff } from '../src/server/modules/staff';
-import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, login, PASSWORD, setup, type TestContext, errCode as code } from './helpers';
 
 let ctx: TestContext;
 const station: Record<string, number> = {};
 let waterOnly: string;
 
-const code = (r: { body: unknown }) => (r.body as { error?: { code: string } }).error?.code;
 const board = async () => (await api<DishesBoard>(ctx.app, ctx.owner, 'GET', '/api/dining/dishes')).body;
 const dishOf = async (name: string) => (await board()).dishes.find((d) => d.name === name);
 const zoneId = async (name: string) => (await api<DiningZonesAdmin>(ctx.app, ctx.owner, 'GET', '/api/admin/dining/zones')).body.zones.find((z) => z.name === name)!.id;
