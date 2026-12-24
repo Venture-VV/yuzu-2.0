@@ -173,6 +173,14 @@ test('部门入库', async ({ step }) => {
     expect(await need(mine)).toEqual([q(10), 0]);
     const last = await inbound(10);
     expect(await need(mine)).toEqual([0, 0]);
+    // 每签一次只记一笔发配，各记各的收货单，合起来正好是要的 2 箱
+    const issues = () =>
+      ctx.sql<{ docId: number; qty: number; live: boolean }[]>`
+        SELECT i.inv_doc_id AS doc_id, i.qty_milli AS qty, d.status = 'confirmed' AS live FROM request_line_issues i JOIN inv_docs d ON d.id = i.inv_doc_id
+        WHERE i.request_id = ${mine.id} ORDER BY i.id`;
+    const issuedOf = async () => (await issues()).filter((i) => i.live).map((i) => Number(i.qty));
+    expect(await issuedOf()).toEqual([q(1), q(1)]);
+    expect(Number((await issues())[1]!.docId)).toBe(last.receipt.id);
     // 总仓来了 10 个：给还差着的别的部门，不再留给已经收到的浴区
     await ok(post('owner', '/api/inventory/docs', { action: 'submit', approveNow: true, docType: 'opening', docDate: today, lines: [{ materialId: m, qtyMilli: q(10) }] }), 201);
     expect([await need(mine), await need(other)]).toEqual([
@@ -184,6 +192,7 @@ test('部门入库', async ({ step }) => {
     // 冲销最后一批：又差 10 个，排回去，剩下没留出去的 5 个不够一箱
     await ok(post('owner', `/api/inventory/docs/${last.receipt.id}/void`, { reason: '登记错了' }));
     expect(await need(mine)).toEqual([q(10), 0]);
+    expect(await issuedOf()).toEqual([q(1)]);
     await ok(api(ctx.app, ctx.owner, 'PUT', '/api/inventory/purchase-rules', { stockHoldEnabled: false }) as Promise<Res>);
   });
 
