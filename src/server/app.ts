@@ -46,6 +46,8 @@ import { registerDocRoutes } from './modules/inventory/docs';
 import { registerDeptReturnRoutes, registerInboundRoutes, registerInTransitRoutes, registerRequestStopRoutes } from './modules/inventory';
 import { registerReceiptImportRoutes } from './modules/inventory/direct-import';
 import { registerLedgerImportRoutes } from './modules/inventory/ledger-import';
+import { registerMaterialCategoryRoutes } from './modules/inventory/category-admin';
+import { registerMaterialSaveRoutes } from './modules/inventory/material-save';
 import { registerMasterRoutes } from './modules/inventory/master';
 import { registerPayableRoutes } from './modules/inventory/payables';
 import { registerCycleRoutes } from './modules/inventory/cycles';
@@ -585,6 +587,8 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerProductLibraryRoutes(app, deps);
   registerTechBoardRoutes(app, deps);
   registerMasterRoutes(app, deps);
+  registerMaterialSaveRoutes(app, deps);
+  registerMaterialCategoryRoutes(app, deps);
   registerDocRoutes(app, deps);
   registerInboundRoutes(app, deps);
   registerInTransitRoutes(app, deps);

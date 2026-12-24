@@ -295,6 +295,8 @@ export const PERMISSION_COLUMN: Record<Permission, PermissionColumn> = {
   'dish.import': 'base',
   'technician.manage': 'base',
   'inventory.master': 'base',
+  'inventory.category': 'base',
+  'inventory.department': 'base',
   'purchase.rules': 'base',
   'budget.manage': 'base',
   'device.manage': 'base',
@@ -978,11 +980,16 @@ function gmoDefaults(all: readonly Permission[]): Permission[] {
  * 表 3 以外、店主另定的岗位默认权限：表 3 里「基础数据 / 价格配置」那一列没有岗位默认有，下面这几项是店主点名给的例外
  * （tests/positions.test.ts 只放过这里列的）。
  *   · 导入菜品表（dish.import）：店主 2026-12-13 LS2「出品部负责人及以上岗位有权限更改」（总裁本来全有）；
+ *   · 维护 SKU 与供应商（inventory.master）给外联部，维护物品分类（inventory.category）给财务部负责人：店主 2026-12-25 DA3
+ *     「财务维护分类表，采购建 SKU，库管只补条码和库位」（迁移 1099）；部门档案仍只有总裁、技术支持部；
  *   · 维护技师名册（technician.manage）：店主 2026-12-22 技师板块 0→1 断点 1 方案 A，默认纳入保健部负责人与总经办（迁移 1072）。
  */
 export const OWNER_GRANTS: Partial<Record<BuiltinPositionKey, readonly Permission[]>> = {
   'kitchen.lead': ['dish.import'],
   'wellness.lead': ['technician.manage'],
+  'finance.lead': ['inventory.category'],
+  'outreach.lead': ['inventory.master'],
+  'outreach.staff': ['inventory.master'],
   gmo: ['dish.import', 'technician.manage'],
 };
 

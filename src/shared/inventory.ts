@@ -1,5 +1,6 @@
 // 库存与采购：前后端共用的类型与中文名称。数量为 milli（千分之一库存单位），金额为分。
 
+import type { ManageMode } from './material-categories';
 import type { ApprovalBrief } from './approvals';
 import type { ExpiryLot } from './supply';
 import type { PriceCompare } from './purchasing';
@@ -425,6 +426,14 @@ export interface Material {
   lastMoveAt: string | null;
   note: string;
   isSynthetic: boolean;
+  /** 归到哪个小类（material_categories，迁移 1097），null = 还没归类；部门小仓的物料、旧接口不带这四项 */
+  categoryId?: number | null;
+  /** 这一样单独改的管法，null = 照小类 */
+  manageMode?: ManageMode | null;
+  /** 实际怎么管：单独改的 → 小类的 → 消耗 */
+  effectiveMode?: ManageMode;
+  /** 换过的旧编码：按旧编码照样搜得到 */
+  formerCodes?: string[];
 }
 
 export interface Ref {

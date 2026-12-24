@@ -94,7 +94,7 @@ export function StockTab() {
       if (filter === 'empty' && m.hasMoves) return false;
       if (!inCategory(m.category, category)) return false;
       if (shelfQty && !shelfQty.has(m.id)) return false;
-      const text = `${m.code} ${m.barcode ?? ''} ${m.name} ${m.specification} ${m.category} ${m.location}`.toLowerCase();
+      const text = `${m.code} ${m.barcode ?? ''} ${m.name} ${m.specification} ${m.category} ${m.location} ${m.formerCodes?.join(' ') ?? ''}`.toLowerCase();
       return words.every((w) => text.includes(w));
     });
   }, [tracked, q, filter, category, shelfQty]);

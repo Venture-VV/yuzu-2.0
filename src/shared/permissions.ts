@@ -176,8 +176,12 @@ export const PERMISSIONS = {
   // 8.0.20 成本核算（docs/ERP_V8020.md 第 1 节）：库存金额、耗用成本、项目毛利、用料的理论成本
   'inventory.cost': { roles: ['owner', 'store_manager'], duties: ['cost', 'payable', 'approve'] },
   'inventory.operate': { roles: ['owner'], duties: ['stock'] },
-  /** 物料、供应商、部门档案 */
+  /** SKU 与供应商档案（2026-12-25 拆开，docs/DEPT_ASSETS.md 第 3.1 节：物品分类、部门档案另成两项，原来有这一项的都补上了） */
   'inventory.master': { roles: ['owner'], duties: ['purchase'] },
+  /** 物品分类与编码：小类、管法、导入分类表、把 SKU 归到小类 */
+  'inventory.category': { roles: ['owner'], duties: ['purchase'] },
+  /** 部门档案：新建、停用部门，设部门主管 */
+  'inventory.department': { roles: ['owner'], duties: ['purchase'] },
   /** 采购单 */
   'purchase.manage': { roles: ['owner'], duties: ['purchase'] },
   /** 采购规则（途径、询价门槛、截单、急采分级审批……）：8.0.1 采购组整改 01（CG01），默认只有店主，可在岗位权限里下放给采购 */
@@ -716,7 +720,9 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   'inventory.read': '查看库存与物资单据',
   'inventory.cost': '看成本：库存金额、耗用成本、项目毛利',
   'inventory.operate': '初始库存、收货、领料、退回、耗用、报损、盘点录入（总仓）',
-  'inventory.master': '维护物料、供应商、部门档案',
+  'inventory.master': '维护 SKU 与供应商档案',
+  'inventory.category': '维护物品分类与编码（小类、管法、把 SKU 归类）',
+  'inventory.department': '维护部门档案（新建、停用、设主管）',
   'purchase.manage': '编制与提交采购单',
   'purchase.rules': '维护采购规则（截单、急采分级审批、询价门槛……）',
   'supplierReturn.create': '发起退供应商',
@@ -959,6 +965,8 @@ export const PERMISSION_GROUPS: { title: string; items: Permission[] }[] = [
       'inventory.cost',
       'inventory.operate',
       'inventory.master',
+      'inventory.category',
+      'inventory.department',
       'purchase.manage',
       'purchase.rules',
       'supplierReturn.create',
