@@ -841,6 +841,7 @@ export function ClockDeskPage() {
     },
     // Ctrl+Z（技师 12.02）：撤销最近一次能撤销的调排位，再按一次确认；输入框里有字时照旧是输入框的撤销
     first: (e) => {
+      if (kit.onWindowKey(e)) return true; // 问句开着先归它
       if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'z' || kit.ask || text || (isTypingTarget(e.target) && e.target !== inputRef.current)) return false;
       e.preventDefault();
       undoLast();

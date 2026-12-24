@@ -648,7 +648,8 @@ export function PoolDeskPage() {
       return no(`${key} 在这一页没有用：F5 下钟，F6 绑工牌`, 'warn');
     },
     first: (e, plain) => {
-      if (level !== 'menu' || kit.ask || !plain) return false;
+      if (kit.onWindowKey(e)) return true; // 问句开着先归它，面板才接
+      if (level !== 'menu' || !plain) return false;
       const onControl = e.target instanceof HTMLElement && !!e.target.closest('button, a, input, select, textarea');
       if (e.key === 'Escape') {
         e.preventDefault();
