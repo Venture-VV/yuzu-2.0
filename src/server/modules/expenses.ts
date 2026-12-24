@@ -68,6 +68,7 @@ import { INVOICE_ENTRY_METHODS } from '@shared/invoice-recognize';
 import { verifyFundingReplay, fundDepartment } from './advance-controls';
 import { claimUses, lockUsesForClaim, pettyUseCheck } from './petty-uses';
 import { assertPoContractNotDue } from './inventory/contract-due';
+import { settingRow } from '../lib/store-settings';
 
 const id = z.number().int().positive();
 const yuan = (cents: number) => (cents < 0 ? '-' : '') + formatAmount(Math.abs(cents)).replace(/,/g, '');
@@ -119,7 +120,7 @@ const RulesInput = z.object({
 });
 
 export async function loadExpenseRules(db: Db): Promise<ExpenseRules> {
-  const [row] = await db<{ value: Partial<ExpenseRules> }[]>`SELECT value FROM settings WHERE key = 'expense_rules'`;
+  const row = await settingRow<Partial<ExpenseRules>>(db, 'expense_rules');
   return { ...DEFAULT_EXPENSE_RULES, ...row?.value };
 }
 

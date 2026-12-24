@@ -465,16 +465,15 @@ export function useCashierDeskAway(o: {
     setParams(next, { replace: true });
   };
 
-  /** 命令栏里的两条（外出清单、取消超时提醒）；不是这两条回 false。「外出记录」XD8 起并进外出清单：左栏清单里点「外出记录」 */
+  /** 命令栏里的两条（外出清单、取消超时提醒）；不是这两条、或要取消提醒却没有打开着的账，回 false。「外出记录」XD8 起并进外出清单：左栏清单里点「外出记录」 */
   const run = (id: string): boolean => {
     if (id === 'awayList') {
       toggleSide();
       return true;
     }
-    if (id !== 'overtime') return false;
     const x = o.v && o.open ? o.v : null;
-    if (!x) toast({ tone: 'info', title: '先敲牌号打开一张手牌' });
-    else void dismiss({ id: x.id, tagCode: x.tag.code, checkedInAt: x.checkedInAt, overtimeDismissedHours: x.overtimeDismissedHours });
+    if (id !== 'overtime' || !x) return false; // 没打开、账还在取、已经结的由页面统一说（CashierDeskPage 的 runCmd）
+    void dismiss({ id: x.id, tagCode: x.tag.code, checkedInAt: x.checkedInAt, overtimeDismissedHours: x.overtimeDismissedHours });
     return true;
   };
 

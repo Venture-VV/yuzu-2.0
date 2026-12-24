@@ -9,7 +9,7 @@
 // 不然超时的那一笔迟到生效，会把之后另调的顺序盖掉。同一编号原样重提返回当前看板（已经调过的不再调），确认作废的编号迟到也不生效。
 
 import { z } from 'zod';
-import type { Tx } from '../db';
+import type { Db, Tx } from '../db';
 import type { Deps, OpContext } from '../lib/context';
 import { conflict, notFound, unprocessable } from '../lib/errors';
 import { parse } from '../lib/validate';
@@ -174,4 +174,22 @@ export async function undoQueueMove(deps: Deps, raw: unknown, ctx: OpContext) {
     });
     return Number(e.technicianId);
   }
+}
+
+/**
+ * 「结果待确认」按编号查回（frontdesk/visits.ts 的 lookupFrontdeskOp）：technician_state 这一类的编号记在哪位技师上；分不清给空。
+ * 2026-12-24 以前技师手机端的接钟、到岗起钟、下钟记的是钟单号（Issue #976），库里还有这种旧行，和技师号都是小整数、长得一样。三样里有一样才认作技师号：
+ *   · 提交的账号就是这位技师本人的（手机端现在的写法）；
+ *   · 那时候还没有这个号的钟单，不可能是钟单号；
+ *   · 同一个人在同一时候给这位技师记过钟房日志（钟房的停牌、休假、调排位、点到、叫来加班；手机端的换绑了账号以后也靠它）
+ */
+export async function technicianOfOp(db: Db, key: string): Promise<number | null> {
+  const [t] = await db<{ id: number }[]>`
+    SELECT t.id::int AS id FROM idempotency_keys k JOIN technicians t ON t.id = k.ref_id
+     WHERE k.key = ${key} AND k.op_type = 'technician_state'
+       AND (t.staff_id = k.staff_id
+         OR NOT EXISTS (SELECT 1 FROM technician_sessions s WHERE s.id = k.ref_id AND s.created_at <= k.created_at)
+         OR EXISTS (SELECT 1 FROM technician_events e WHERE e.technician_id = t.id AND e.staff_id = k.staff_id
+                       AND e.created_at BETWEEN k.created_at - interval '1 minute' AND k.created_at + interval '1 minute'))`;
+  return t?.id ?? null;
 }

@@ -128,7 +128,8 @@ export function seedPresets(
     if (d.method === 'wallet') continue;
     const amount = Math.min(d.amount, left);
     if (amount <= 0) break;
-    take(d.method, amount, { ref: `押金 ${d.depositNo} 抵扣`, deposit: d.depositNo }); // deposit：这一笔的收款方式不能改（Codex #309）
+    const kind = d.kind ?? 'deposit';
+    take(d.method, amount, { ref: `${kind === 'deposit' ? '押金' : '预付'} ${d.depositNo} 抵扣`, deposit: d.depositNo, depositKind: kind }); // deposit：这一笔的收款方式不能改（Codex #309）
   }
   return out;
 }

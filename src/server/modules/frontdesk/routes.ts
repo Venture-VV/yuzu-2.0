@@ -94,6 +94,7 @@ import {
 } from './visits';
 import { ctxOf } from '../../lib/context';
 import { saveRuleSetting } from '../../lib/rule-settings';
+import { sharedRead } from '../../lib/shared-read';
 
 /** 接待发牌的请求体上限：每位按 512 字节算（称呼、类别、预约技师都写满、按转义写也不到），另留 16 KB 给补录等其余字段 */
 const CHECKIN_BODY_LIMIT = MAX_CHECKIN_GUESTS * 512 + 16 * 1024;
@@ -265,7 +266,7 @@ export function registerFrontdeskRoutes(app: FastifyInstance, deps: Deps) {
   // ── 状态板与手牌账单 ──
   // 8.1.15：手牌板带会员的档阶与手上能用的券（发卡台认身份、收银台提醒），同一个只读快照里补
   app.get('/api/frontdesk/board', { preHandler: guard('frontdesk.read') }, async () =>
-    readSnapshot(sql, async (tx) => withMemberMarks(tx, await getBoard(tx), await businessDate(tx, deps, new Date()))),
+    sharedRead(sql, 'frontdesk', () => readSnapshot(sql, async (tx) => withMemberMarks(tx, await getBoard(tx), await businessDate(tx, deps, new Date())))),
   );
 
   // 正在操作标签与先占住（防并发 BK12、BK19）：页面开着时每 10 秒（看房态、发牌的每 3 秒）报到一次，回别处正在做的、占着的。
@@ -541,7 +542,8 @@ export function registerFrontdeskRoutes(app: FastifyInstance, deps: Deps) {
 
   app.get('/api/frontdesk/checkouts', { preHandler: guard('frontdesk.read') }, async (req) => {
     const { date } = parse(z.object({ date: z.string().regex(ISO_DATE, '日期格式应为 YYYY-MM-DD').optional() }), req.query ?? {});
-    return listCheckouts(sql, await resolveReadableDate(deps, req, date));
+    const day = await resolveReadableDate(deps, req, date);
+    return sharedRead(sql, `checkouts:${day}`, () => listCheckouts(sql, day));
   });
 
   // 结账记录的合计（8.0.8，A02）：与日结同一个口径，另列没开班时收的结账；同一个快照里读

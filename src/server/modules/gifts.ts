@@ -53,6 +53,7 @@ import { maskCustomerPhones } from './customer/routes';
 import { erpOpAbandoned } from './erp-ops';
 import { searchMembers } from './members';
 import { roomFeeDepartments } from './room-fee-plans';
+import { settingRow } from '../lib/store-settings';
 
 const SETTING_KEY = 'gift_rules';
 const SHARE_TOP = 8;
@@ -65,7 +66,7 @@ const yuan = (cents: number) => formatAmount(cents).replace(/,/g, '');
 const stringList = (v: unknown, fallback: string[]) => (Array.isArray(v) && v.length > 0 && v.every((s) => typeof s === 'string') ? (v as string[]) : fallback);
 
 export async function loadGiftRules(db: Db): Promise<GiftRules> {
-  const [row] = await db<{ value: Partial<GiftRules> }[]>`SELECT value FROM settings WHERE key = ${SETTING_KEY}`;
+  const row = await settingRow<Partial<GiftRules>>(db, SETTING_KEY);
   const v = row?.value ?? {};
   return {
     enabled: typeof v.enabled === 'boolean' ? v.enabled : DEFAULT_GIFT_RULES.enabled,
