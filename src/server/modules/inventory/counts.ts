@@ -43,6 +43,7 @@ import { idParam, parse } from '../../lib/validate';
 import { manageModeSql } from './categories';
 import { canOperateDept, loadInventorySettings, nextDocNo, setTxTimeouts } from './common';
 import { visibleDepartments } from './dept-stock';
+import { listPlaces, putMaterialsAt } from './places';
 import { createCountDocs, type CountDocDraft } from './docs';
 
 const NO_PLACE_NAME = '没标位置的';
@@ -157,8 +158,7 @@ interface Board {
  * 台面日耗品领到就算用掉、没有结存，停用的和候选的物料开不了单据，都不在里面。
  */
 async function loadBoard(db: Db, c: { id: number; warehouseId: number }, extra: number[] = []): Promise<Board> {
-  const places = await db<{ id: number; name: string; note: string }[]>`
-    SELECT id, name, note FROM warehouse_places WHERE warehouse_id = ${c.warehouseId} AND active ORDER BY sort_no, id`;
+  const places = await listPlaces(db, c.warehouseId);
   const mats = await db<Mat[]>`
     SELECT m.id, m.code, m.name, m.specification, m.category, m.inventory_unit, m.decimals, coalesce(ws.stock_milli, 0) AS book_milli, ws.last_move_id,
            ${manageModeSql(db)} AS mode, m.ref_price_cents, m.purchase_factor_milli AS factor_milli
@@ -511,11 +511,13 @@ export async function saveSpot(deps: Deps, id: number, placeId: number, raw: unk
     if (s.claimedBy !== null && s.claimedBy !== actor.id) throw conflict('COUNT_SPOT_TAKEN', `${s.claimedByName ?? '别人'}已经接着盘这一处了，你填的没有存`);
     if (s.version !== input.version) throw conflict('COUNT_SPOT_CHANGED', '这一处刚在别的设备上存过，已经换成最新的，请核对后再点一次');
 
-    if (input.removed.length > 0) await tx`DELETE FROM material_places WHERE warehouse_id = ${c.warehouseId} AND place_id = ${placeId} AND material_id IN ${tx(input.removed)}`;
     const adds = input.lines.filter((l) => l.add).map((l) => l.materialId);
-    if (placeId !== NO_PLACE) {
-      for (const mid of adds)
-        await tx`INSERT INTO material_places (warehouse_id, material_id, place_id, updated_by) SELECT ${c.warehouseId}, id, ${placeId}, ${actor.id} FROM materials WHERE id = ${mid} ON CONFLICT DO NOTHING`;
+    if (placeId !== NO_PLACE && adds.length + input.removed.length > 0) {
+      // 去掉的和加上的一起按编号锁（putMaterialsAt 每次只锁自己那几样），不和别的单据互相等
+      await tx`SELECT id FROM materials WHERE id IN ${tx([...adds, ...input.removed])} ORDER BY id FOR KEY SHARE`;
+      const at = { warehouseId: c.warehouseId, placeId, actorId: actor.id };
+      await putMaterialsAt(tx, { ...at, materialIds: input.removed, mode: 'remove' });
+      await putMaterialsAt(tx, { ...at, materialIds: adds, mode: 'add' });
     }
     const b = await loadBoard(tx, c, ids);
     const stale: Mat[] = [];

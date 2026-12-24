@@ -74,10 +74,32 @@ test.describe('两级库存：总仓 + 部门小仓', () => {
     await page.getByTestId('count-next').click();
     await expect(page.getByTestId('count-item-M001')).toContainText(`应有 ${book} `);
     await page.getByTestId('count-qty-M001').fill(String(book - 1));
+    // 填了没存就走开，这时有人用掉 1 双：回来不能把旧数当成按新账面数的，要重填
+    await page.waitForTimeout(300);
+    const spotUrl = page.url();
+    await page.goto(`/erp/dept-stock?dept=${bar.id}`);
+    const { departments } = await getJson<{ departments: { id: number; warehouseId: number }[] }>(page, '/api/erp/dept-stock/meta');
+    const warehouseId = departments.find((d) => d.id === bar.id)!.warehouseId;
+    const used = await page.request.post('/api/erp/dept-stock/docs', {
+      data: {
+        clientKey: crypto.randomUUID(),
+        docType: 'direct_use',
+        docDate: me.calendarToday,
+        warehouseId,
+        note: 'E2E 盘的时候用了',
+        lines: [{ materialId: slipper.id, qtyMilli: 1000 }],
+      },
+    });
+    expect(used.status(), await used.text()).toBe(201);
+    await page.goto(spotUrl);
+    await expect(page.getByTestId('count-item-M001')).toContainText('刚有收发，重数');
+    await expect(page.getByTestId('count-qty-M001')).toHaveValue('');
+    await expect(page.getByTestId('count-done')).toBeDisabled();
+    await page.getByTestId('count-qty-M001').fill(String(book - 2));
     // 先存着、换个页面回来，填过的还在
     await page.getByTestId('count-save').click();
     await page.getByTestId('count-next').click();
-    await expect(page.getByTestId('count-qty-M001')).toHaveValue(String(book - 1));
+    await expect(page.getByTestId('count-qty-M001')).toHaveValue(String(book - 2));
     await page.getByTestId('count-done').click();
     const diff = page.getByTestId('count-diff-M001');
     await expect(diff).toContainText('差得多，要写原因');
@@ -87,7 +109,7 @@ test.describe('两级库存：总仓 + 部门小仓', () => {
     await page.getByLabel('同时以负责人身份确认').check();
     await page.getByTestId('count-submit').click();
     await expect(page.getByTestId('count-record')).toContainText('已生效');
-    expect(await stockOf('M001')).toBe(book - 1);
+    expect(await stockOf('M001')).toBe(book - 2);
 
     // ── 急采（8.0.1）：采购给水吧临时买 1 箱饮用水（36 元）；部门小仓里已经没有「登记急采」 ──
     const waterBefore = await stockOf('M018');

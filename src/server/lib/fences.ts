@@ -301,6 +301,8 @@ export const FENCED_OPS = [
   'stock_count',
   // 申请后终止（迁移 1085）：申请、同意、不同意、撤回（ref_id 是那张需求单）
   'request_stop',
+  // 小仓的位置（迁移 1104，docs/DEPT_ASSETS.md 第 4 节）：设位置、标东西放哪（ref_id 是那个小仓）
+  'dept_place',
 ] as const;
 export type FencedOp = (typeof FENCED_OPS)[number];
 

@@ -137,3 +137,12 @@ export interface DeptCounts {
 export const COUNT_MAX_LINES = 1000;
 /** 一张单据最多 100 行（库存单据原来的限制）：差异多的分几张 */
 export const COUNT_DOC_LINES = 100;
+
+/** 盘点页填到一半的数：连同填的时候看到的账面一起记，换了页面、隔天回来才知道还算不算数 */
+export interface CountFill {
+  text: string;
+  bookMilli: number;
+}
+
+/** 填到一半的数现在还能不能用：填的时候的账面和现在的不一样，中间有过收发，要重数（不能把旧数当成按新账面数的） */
+export const fillOutdated = (fill: CountFill | undefined, bookMilli: number): boolean => !!fill && fill.bookMilli !== bookMilli;
