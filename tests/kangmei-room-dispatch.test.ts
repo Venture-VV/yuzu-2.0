@@ -242,6 +242,24 @@ describe('康美部在康美养生退房、换房（店主 2026-12-16，docs/CRM
     expect(badRoom.body.error.code).toBe('ROOM_NOT_FOR_ITEM');
     expect((await room('F711')).guests.some((g) => g.visitId === a.visitId)).toBe(true);
 
+    // 换去的房间占用着：照样拦，康美部的说法只写房号、不写占用原因（RF132）；取消占用以后接着换
+    const reason = '合成：留给店主的客人';
+    const setBlock = async (action: 'block' | 'unblock', body: Record<string, unknown> = {}) =>
+      expect((await api(ctx.app, ctx.owner, 'POST', on('S711', action), { clientKey: randomUUID(), expectedVersion: (await room('S711')).version, ...body })).status).toBe(200);
+    await setBlock('block', { reason });
+    const held = await api(ctx.app, km, 'POST', changeUrl('F711', sess.id), {
+      clientKey: randomUUID(),
+      itemId: spaItemId,
+      tier: 'standard',
+      quantity: 1,
+      expectedTotal: 128000,
+      toSpaceId: spaceId.S711,
+    });
+    expect([held.status, held.body.error.code]).toEqual([409, 'ROOM_BLOCKED']);
+    expect(held.body.error.message).toContain('S711');
+    expect(held.body.error.message).not.toContain(reason);
+    await setBlock('unblock');
+
     // 3. 带上支持新项目的跨房型目标房（S711 SPA 房）：同事务原子换房 + 换项目成功
     const ok = await api(ctx.app, km, 'POST', changeUrl('F711', sess.id), {
       clientKey: randomUUID(),
@@ -436,6 +454,9 @@ describe('康美部在康美养生退房、换房（店主 2026-12-16，docs/CRM
     const blocked = await kmAct('S712', 'move', { toSpaceId: spaceId.S711, note: '' });
     expect([blocked.status, code(blocked)]).toEqual([409, 'ROOM_BLOCKED']);
     expect(message(blocked)).not.toContain('老板的朋友');
+    // 看板上也一样（RF120、RF132）：有「房内项目操作」看得到房内明细的，占用的原因、谁占的、几点起照旧不给，房态照给；钟房的全写
+    expect(await kmRoom('S711')).toMatchObject({ status: 'blocked', blocked: null });
+    expect((await room('S711')).blocked).toMatchObject({ reason: '合成：留给老板的朋友' });
     expect(message(await clerkMove('S711'))).toContain('老板的朋友');
     expect((await api(ctx.app, ctx.owner, 'POST', on('S711', 'unblock'), { clientKey: randomUUID(), expectedVersion: (await room('S711')).version })).status).toBe(200);
     const fix = await api(ctx.app, ctx.owner, 'POST', on('S711', 'maintenance'), {
@@ -505,6 +526,9 @@ describe('康美部在康美养生退房、换房（店主 2026-12-16，docs/CRM
     // 标待清（客人弄脏了）→ 设今天的清房员（康美部员工自己）→ 指派 → 清洁完成、查房完成
     expect((await kmAct('S712', 'dirty', { note: '合成：茶水打翻' })).status).toBe(200);
     expect((await room('S712')).status).toBe('dirty');
+    // 待清了多久与说明不在「房内明细」里（RF120、RF132）：康美部的卡片上没有，钟房的照写
+    expect((await room('S712')).dirtyNote).toBe('合成：茶水打翻');
+    expect(await kmRoom('S712')).toMatchObject({ status: 'dirty', dirtySince: null, dirtyNote: '' });
     const roster = await api(ctx.app, km, 'GET', '/api/room-center/inspectors?duty=clean');
     expect(roster.status, JSON.stringify(roster.body)).toBe(200);
     const seen = (roster.body as { staff: { id: number; inspector: boolean }[] }).staff.filter((x) => x.inspector).map((x) => x.id);
@@ -521,6 +545,10 @@ describe('康美部在康美养生退房、换房（店主 2026-12-16，docs/CRM
     expect((await room('S712')).status).toBe('maintenance');
     expect((await kmAct('S712', 'maintenance', { reason: '合成：灯和插座都坏了', expectedAt: until() })).status).toBe(200);
     expect((await room('S712')).maintenance).toMatchObject({ reason: '合成：灯和插座都坏了' });
+    // 维修原因、谁报的、预计几点好同样不给康美部
+    const kmFix = await kmRoom('S712');
+    expect(kmFix).toMatchObject({ status: 'maintenance', maintenance: null });
+    expect(JSON.stringify(kmFix)).not.toContain('灯和插座');
     expect((await kmAct('S712', 'restore', { note: '' })).status).toBe(200);
     expect((await room('S712')).status).toBe('free');
 

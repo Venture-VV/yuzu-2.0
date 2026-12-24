@@ -10,6 +10,7 @@ import { arriveSession } from './clockroom-arrive';
 import type { Deps } from '../lib/context';
 import { ctxOf } from '../lib/context';
 import { idParam, parse } from '../lib/validate';
+import { sharedRead } from '../lib/shared-read';
 import { businessDate, hashRequest, loadBills, runIdempotent } from './frontdesk';
 import { setAnnouncer } from './clock-calls';
 import { callTechnician } from './clockroom-call';
@@ -65,7 +66,7 @@ export function registerClockroomRoutes(app: FastifyInstance, deps: Deps) {
   // 「项目安排」（店主 2026-12-15）要挑技师：只有这一项的（康美部）给精简的（arrangeClockBoard）；
   // 「泡池」（店主 2026-12-16，男宾部、女宾部）：另给泡池的钟（poolClockBoard），好在泡池页上钟、下钟
   app.get('/api/clockroom', { preHandler: guardAny('technician.dispatch', 'technician.announce', 'room.arrange', 'room.session', 'technician.pool') }, async (req) => {
-    const b = await clockroomBoard(sql, deps);
+    const b = await sharedRead(sql, 'clockroom', () => clockroomBoard(sql, deps));
     if (can(req.actor, 'technician.dispatch') || can(req.actor, 'technician.announce')) return b;
     return can(req.actor, 'technician.pool') ? poolClockBoard(sql, b) : arrangeClockBoard(b);
   });

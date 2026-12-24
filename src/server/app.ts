@@ -1,6 +1,6 @@
 import { guard } from './auth/guard';
 import { jobStatuses } from './jobs';
-import { baseServerOptions, installErrorHandler, installRequestId } from './lib/http-kit';
+import { baseServerOptions, installCompression, installErrorHandler, installRequestId } from './lib/http-kit';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import cookie from '@fastify/cookie';
@@ -419,6 +419,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   });
 
   installRequestId(app);
+  installCompression(app);
   // 统一的错误出口（lib/http-kit.ts；映射规则与小程序、员工端口同一份）
   installErrorHandler(app, {
     busy: (req) => {

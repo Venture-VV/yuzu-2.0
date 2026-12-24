@@ -50,6 +50,7 @@ import { lockPaymentShift, openShiftOf } from './shifts';
 import { ctxOf } from '../lib/context';
 import { recordSaleUsage } from './stock-usage';
 import { currentStoreId } from '../lib/store-context';
+import { sharedRead } from '../lib/shared-read';
 import { assertMergeGroupsComplete, assertNotMerged, assertSessionsStayed, assertTableUsable, lockTablesOfSessions, markTablesDirty, mergeInfoOf, withMergeGroups } from './tables-v8115';
 import { assertOrderOutlets, OrderNoteField, VoidBlameField } from './dining-order-v8115';
 import { DishLineFields, KitchenFlagFields, kitchenFlagsOf, kitchenPartsOf, limitLinesOf, planDishLines } from './dish-lines';
@@ -1064,7 +1065,7 @@ export function registerTableRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   // 桌台看板与详情：点单、厨房、收银都要看
-  app.get('/api/dining/tables', { preHandler: guardAny('dining.order', 'dining.kitchen', 'frontdesk.checkout') }, async () => tablesBoard(sql, deps));
+  app.get('/api/dining/tables', { preHandler: guardAny('dining.order', 'dining.kitchen', 'frontdesk.checkout') }, async () => sharedRead(sql, 'tables', () => tablesBoard(sql, deps)));
   app.get('/api/dining/tables/sessions/:id', { preHandler: guardAny('dining.order', 'frontdesk.checkout') }, async (req) => getTableSession(sql, parse(idParam, req.params).id));
 
   // 开台、改人数、转台、撤台、点单、退菜：与前台挂账一样还要「前台挂账」权限（结果待确认按前台的操作编号查回、作废）

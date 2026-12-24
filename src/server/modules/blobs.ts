@@ -168,25 +168,6 @@ export async function queryBlobManifestObjects(db: Db): Promise<BlobManifestObje
   return [...byKey.values()].sort(compareKey);
 }
 
-/** 给 postgres.js 的 ReservedSql 挂上 begin()（库类型声明继承 Sql 但运行时未挂 begin），在同一保留连接上开显式事务，避免再从连接池借连接导致死锁 */
-function attachReservedBegin(conn: Awaited<ReturnType<Sql['reserve']>>): Sql {
-  const wrapped = conn as unknown as Sql;
-  (wrapped as { begin: Sql['begin'] }).begin = (async (optionsOrFn: unknown, maybeFn?: unknown) => {
-    const fn = (typeof optionsOrFn === 'function' ? optionsOrFn : maybeFn) as (tx: Tx) => Promise<unknown>;
-    const opts = typeof optionsOrFn === 'string' ? optionsOrFn.replace(/[^a-z ]/gi, '').trim() : '';
-    await conn.unsafe(opts ? `BEGIN ${opts}` : 'BEGIN');
-    try {
-      const result = await fn(conn as unknown as Tx);
-      await conn.unsafe('COMMIT');
-      return result;
-    } catch (error) {
-      await conn.unsafe('ROLLBACK').catch(() => undefined);
-      throw error;
-    }
-  }) as Sql['begin'];
-  return wrapped;
-}
-
 /** 会话级共享咨询锁（排在所有业务锁之前，LOCKING.md 总则）：备份与写入期间持有，使用同一条保留连接执行查询与事务，避免连接池耗尽死锁，与 S4 GC 的独占锁互斥 */
 export async function withBlobGcSharedLock<T>(sql: Sql, fn: (conn: Sql) => Promise<T>): Promise<T> {
   const conn = await sql.reserve();
@@ -194,7 +175,7 @@ export async function withBlobGcSharedLock<T>(sql: Sql, fn: (conn: Sql) => Promi
   try {
     await conn`SELECT pg_advisory_lock_shared(hashtext(${BLOB_GC_LOCK_KEY}))`;
     locked = true;
-    return await fn(attachReservedBegin(conn));
+    return await fn(conn);
   } finally {
     if (locked) await conn`SELECT pg_advisory_unlock_shared(hashtext(${BLOB_GC_LOCK_KEY}))`.catch(() => undefined);
     conn.release();
@@ -209,7 +190,7 @@ export async function withBlobGcExclusiveTryLock<T>(sql: Sql, fn: (conn: Sql) =>
     const [row] = await conn<{ ok: boolean }[]>`SELECT pg_try_advisory_lock(hashtext(${BLOB_GC_LOCK_KEY})) AS ok`;
     if (!row?.ok) return { acquired: false };
     locked = true;
-    const value = await fn(attachReservedBegin(conn));
+    const value = await fn(conn);
     return { acquired: true, value };
   } finally {
     if (locked) await conn`SELECT pg_advisory_unlock(hashtext(${BLOB_GC_LOCK_KEY}))`.catch(() => undefined);
@@ -224,7 +205,7 @@ export async function withBlobGcExclusiveLock<T>(sql: Sql, fn: (conn: Sql) => Pr
   try {
     await conn`SELECT pg_advisory_lock(hashtext(${BLOB_GC_LOCK_KEY}))`;
     locked = true;
-    return await fn(attachReservedBegin(conn));
+    return await fn(conn);
   } finally {
     if (locked) await conn`SELECT pg_advisory_unlock(hashtext(${BLOB_GC_LOCK_KEY}))`.catch(() => undefined);
     conn.release();

@@ -18,6 +18,7 @@ import { enabledErpModules } from '../erp';
 import { systemStockActor } from '../system-staff';
 import { createPo } from './purchasing';
 import { replenishSuggestions } from './replenish';
+import { settingRow } from '../../lib/store-settings';
 
 export interface AutoReplenishRules {
   enabled: boolean;
@@ -29,7 +30,7 @@ const KEY = 'auto_replenish';
 const RulesInput = z.object({ enabled: z.boolean('请选择开还是关'), time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, '时间写成 05:30 这样') });
 
 export async function loadAutoReplenish(db: Db): Promise<AutoReplenishRules> {
-  const [row] = await db<{ value: Partial<AutoReplenishRules> }[]>`SELECT value FROM settings WHERE key = ${KEY}`;
+  const row = await settingRow<Partial<AutoReplenishRules>>(db, KEY);
   return { ...DEFAULT_AUTO_REPLENISH, ...row?.value };
 }
 

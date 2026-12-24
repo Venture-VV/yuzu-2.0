@@ -140,6 +140,7 @@ Electron 外壳「柚子门店」（代码在 `desktop-shell/`，PR #903）。
 ### 4.6 打包与验证
 
 - 开发：`npm --prefix desktop-shell ci`，`npm --prefix desktop-shell start`。类型检查：根 `npm run typecheck` 覆盖不依赖 electron 的 `desktop-shell/src/core`，`npm run typecheck:shell` 覆盖整个外壳（要先装外壳依赖，CI 不装）。用例：`tests/desktop-shell.test.ts`、`tests/desktop-shell-relay.test.ts`、`tests/local-bridge.test.ts`。
+- **出新包前先把外壳版本号改大**：`npm --prefix desktop-shell version <x.y.z> --no-git-tag-version`，一次改好 `package.json` 与 `package-lock.json`，随改外壳的那个 PR 一起提交。已装的外壳拿自己的版本和 `latest.yml` 里的比，清单上的更大才会下载；一样或更小都不更新，设置页写「已是最新」。外壳的版本和门店系统的版本号是两回事，CI 不会替它改。1.0.0 是第一版（PR #903）；1.0.1 起带上门店页面空白新窗口放行（PR #931）。
 - 正式包（店主 2026-12-20 定在 Windows 上打，AP17）：`npm --prefix desktop-shell run dist`（Mac 上可打，但 exe 与快捷方式是 Electron 默认图标）或在 Windows 上 `npm --prefix desktop-shell run dist:win-host`（写进柚子图标）。产物 `release/yuzu-store-setup-<版本>.exe`、`.blockmap`、`latest.yml` 按第 6 节放进 `app-downloads/windows/`，先放安装包、最后换清单。
 - 要 Windows 实机核对（PR #903 在容器里没测）：安装与 SmartScreen、自动更新的下载与空闲安装、串口读卡（RC300 串口模式）、USB 打印中转与防火墙、摄像头隐私设置、开机自启、全屏。
 
