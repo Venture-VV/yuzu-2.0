@@ -3,6 +3,7 @@
 import type { ApprovalBrief } from './approvals';
 import type { ExpiryLot } from './supply';
 import type { PriceCompare } from './purchasing';
+import type { DocTrail, VoidTrail } from './doc-trail';
 
 // 调出、调入（8.0.22，门店间调拨）：由调拨单生成、一建就生效，不能单独新建或冲销（在「调拨」里撤回）
 export const INV_DOC_TYPES = ['opening', 'receipt', 'issue', 'issue_return', 'direct_use', 'damage', 'count', 'supplier_return', 'transfer_out', 'transfer_in'] as const;
@@ -515,7 +516,7 @@ export interface ReceiptGroupDoc {
   warehouseName: string | null;
 }
 
-export interface InvDoc {
+export interface InvDoc extends DocTrail {
   id: number;
   docNo: string;
   /** 急采要补合同、还没补上时的期限（8.1.10，CK19）：只在详情接口里有 */
@@ -532,7 +533,6 @@ export interface InvDoc {
   department: Ref | null;
   handler: string;
   sourceDoc: DocRef | null;
-  note: string;
   /** 耗用的用途与经办人（8.0.7 2.3）：之前的耗用单与别的单据为空 */
   usePurpose: string | null;
   useHandler: Ref | null;
@@ -562,18 +562,8 @@ export interface InvDoc {
   supplierAnswer: SupplierAnswer | null;
   /** 退供应商（已生效）：退货扣款抵了原收货单多少、退货余额核销与退款的情况（v0.7.12） */
   returnCredit: ReturnCredit | null;
-  createdBy: number;
-  createdByName: string;
-  createdAt: string;
   submittedByName: string | null;
   submittedAt: string | null;
-  confirmedByName: string | null;
-  confirmedAt: string | null;
-  returnedReason: string | null;
-  voidedByName: string | null;
-  voidedAt: string | null;
-  voidReason: string | null;
-  isSynthetic: boolean;
   lines: InvDocLine[];
   /** 由本单派生的退回、退货单 */
   children: DocRef[];
@@ -591,22 +581,11 @@ export interface InvDoc {
   procurement: { requests: import('./dispatch').ReissueLine[]; issueSource: import('./dispatch').IssueSource | null } | null;
 }
 
-export interface InvDocSummary {
-  id: number;
-  docNo: string;
-  docType: InvDocType;
-  status: InvDocStatus;
-  docDate: string;
+export interface InvDocSummary extends Pick<InvDoc, 'id' | 'docNo' | 'docType' | 'status' | 'docDate' | 'amountCents' | 'noPo' | 'urgent' | 'direct'> {
   partyName: string | null;
   lineCount: number;
   summary: string;
-  /** 看不到单价的人为空（8.3.14 FR-08） */
-  amountCents: number | null;
-  noPo: boolean;
   warehouseName: string | null;
-  urgent: boolean;
-  /** 库管入库（8.1.9） */
-  direct: boolean;
   /** 急采已生效、还没补采购单 */
   needsBackfill: boolean;
   /** 急采已经按金额分级审批通过（8.0.1）：已提交的急采据此分「审批中」与「待验收」 */
@@ -727,7 +706,7 @@ export interface CheckItem {
 }
 
 /** 赠品入库台账（8.0.1 采购组整改 09，CG09）：只记台账，不进库存结存、不记成本 */
-export interface GiftReceipt {
+export interface GiftReceipt extends VoidTrail {
   id: number;
   docNo: string;
   receivedOn: string;
@@ -741,9 +720,6 @@ export interface GiftReceipt {
   status: 'valid' | 'voided';
   createdByName: string;
   createdAt: string;
-  voidReason: string | null;
-  voidedByName: string | null;
-  voidedAt: string | null;
 }
 
 /** 收货时能一起验收的采购经办（#17；8.2.32 R8 带岗位与有没有仓库验收的权限） */

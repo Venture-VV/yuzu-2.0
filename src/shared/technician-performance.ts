@@ -42,21 +42,8 @@ export const emptyUnsettled = (): TechPerformanceUnsettled => ({
   byBoard: {},
 });
 
-export interface TechPerformanceRow {
-  technicianId: number;
-  techNo: string;
-  /** 绑定的 OA 员工账号编号（未绑定为空，供发薪对账与 .xlsx 导出） */
-  staffId: number | null;
-  /** 绑定的 OA 员工工号 emp_no（未绑定或未填工号为空，供发薪对账与 .xlsx 导出） */
-  empNo: string | null;
-  name: string;
-  nickname: string;
-  /** 岗位：名册里的技师类型（足浴、按摩、SPA……）；没设为空字符串 */
-  kind: string;
-  grade: PriceTier;
-  groupName: string | null;
-  /** 离职的只在有业绩（已结账或已下钟待结账）时列出 */
-  active: boolean;
+/** 钟数、营业额与提成的一组数 */
+interface PerformanceClocks {
   /** 上钟数（已结账正式钟数，含加钟；反结账的冲回） */
   clocks: number;
   designated: number;
@@ -72,6 +59,23 @@ export interface TechPerformanceRow {
   pending: number;
   /** 按板块分列的提成（已结账，分）：键是板块名称，没有的不写 */
   byBoard: Record<string, number>;
+}
+
+export interface TechPerformanceRow extends PerformanceClocks {
+  technicianId: number;
+  techNo: string;
+  /** 绑定的 OA 员工账号编号（未绑定为空，供发薪对账与 .xlsx 导出） */
+  staffId: number | null;
+  /** 绑定的 OA 员工工号 emp_no（未绑定或未填工号为空，供发薪对账与 .xlsx 导出） */
+  empNo: string | null;
+  name: string;
+  nickname: string;
+  /** 岗位：名册里的技师类型（足浴、按摩、SPA……）；没设为空字符串 */
+  kind: string;
+  grade: PriceTier;
+  groupName: string | null;
+  /** 离职的只在有业绩（已结账或已下钟待结账）时列出 */
+  active: boolean;
   /** 已下钟待结账（预计口径，不混入已结账正式字段） */
   unsettled: TechPerformanceUnsettled;
 }
@@ -89,16 +93,7 @@ export interface TechPerformance {
 export type PerformanceTotals = Pick<TechPerformanceRow, 'clocks' | 'designated' | 'rotation' | 'call' | 'extension' | 'amount' | 'commission' | 'pending' | 'byBoard' | 'unsettled'>;
 
 /** 展示用的一组汇总值：includeUnsettled=true 时合并已结账 + 已下钟待结账；false 时只取已结账正式口径 */
-export interface PerformanceDisplayTotals {
-  clocks: number;
-  designated: number;
-  rotation: number;
-  call: number;
-  extension: number;
-  amount: number;
-  commission: number;
-  pending: number;
-  byBoard: Record<string, number>;
+export interface PerformanceDisplayTotals extends PerformanceClocks {
   unsettledClocks: number;
   unsettledCommission: number;
 }

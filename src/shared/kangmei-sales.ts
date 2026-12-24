@@ -395,12 +395,8 @@ export interface KangmeiStaffUnsettled {
   totalCommission: number;
 }
 
-export interface KangmeiStaffSummaryRow {
-  sellerKey: string;
-  sellerNo: string;
-  name: string;
-  title: string;
-  active: boolean;
+/** 出单与提成的合计（员工一行、全部合计共用） */
+interface KangmeiOrderSums {
   /** 有效出单项目数（按项目计，不按钟数；反结账冲回扣减） */
   orderCount: number;
   /** 其中命中指定项目/分类的单数 */
@@ -411,12 +407,6 @@ export interface KangmeiStaffSummaryRow {
   designatedAmount: number;
   /** 价格档/其余出单额（分） */
   priceTierAmount: number;
-  /** 当前命中的最高阶梯标签 */
-  tierLabel: string | null;
-  /** 当前命中的最高阶梯比例（万分比） */
-  tierRateBp: number;
-  /** 距离下一阶梯还差几单（已到最高档或未开阶梯为 null） */
-  nextTierGap: { nextLabel: string; remaining: number } | null;
   /** 基础提成合计（分） */
   baseCommission: number;
   /** 阶梯加成合计（分） */
@@ -425,6 +415,20 @@ export interface KangmeiStaffSummaryRow {
   totalCommission: number;
   /** 综合提成率（万分比） */
   avgRateBp: number;
+}
+
+export interface KangmeiStaffSummaryRow extends KangmeiOrderSums {
+  sellerKey: string;
+  sellerNo: string;
+  name: string;
+  title: string;
+  active: boolean;
+  /** 当前命中的最高阶梯标签 */
+  tierLabel: string | null;
+  /** 当前命中的最高阶梯比例（万分比） */
+  tierRateBp: number;
+  /** 距离下一阶梯还差几单（已到最高档或未开阶梯为 null） */
+  nextTierGap: { nextLabel: string; remaining: number } | null;
   /** 在店未结账（实时预计，不混入正式字段） */
   unsettled: KangmeiStaffUnsettled;
 }
@@ -449,19 +453,10 @@ export interface KangmeiCategoryShare {
   shareBp: number;
 }
 
-export interface KangmeiSalesTotals {
-  orderCount: number;
+export interface KangmeiSalesTotals extends KangmeiOrderSums {
   voidCount: number;
-  amount: number;
-  designatedCount: number;
-  designatedAmount: number;
   priceTierCount: number;
-  priceTierAmount: number;
   highPriceAmount: number;
-  baseCommission: number;
-  bonusCommission: number;
-  totalCommission: number;
-  avgRateBp: number;
   activeStaffCount: number;
   tieredStaffCount: number;
   maxEffectiveRateBp: number;

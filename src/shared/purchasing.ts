@@ -3,6 +3,7 @@
 import type { ApprovalBrief } from './approvals';
 import type { ContractCheckResult } from './contracts';
 import type { ApprovalLog, DocRef, Ref, ReplenishMode } from './inventory';
+import type { DocTrail, VoidTrail } from './doc-trail';
 
 export const PO_STATUSES = ['draft', 'submitted', 'returned', 'approved', 'cancelled', 'closed'] as const;
 export type PoStatus = (typeof PO_STATUSES)[number];
@@ -319,26 +320,15 @@ export interface PurchaseOrder {
   withdrawable: boolean;
 }
 
-export interface PoSummary {
-  id: number;
-  docNo: string;
-  status: PoStatus;
+export interface PoSummary extends Pick<
+  PurchaseOrder,
+  'id' | 'docNo' | 'status' | 'purchaseMethod' | 'channel' | 'orderDate' | 'expectedDate' | 'totalCents' | 'receivedCents' | 'revision' | 'backfill' | 'receiving' | 'createdByName' | 'createdAt'
+> {
   /** 自购的写「自购 · 渠道」（8.2.13） */
   supplierName: string;
-  purchaseMethod: PurchaseMethod;
-  channel: ChannelRef | null;
   supplierId: number | null;
-  orderDate: string;
-  expectedDate: string | null;
-  totalCents: number;
-  receivedCents: number;
-  revision: number;
-  backfill: boolean;
   lineCount: number;
   summary: string;
-  receiving: ReceivingState;
-  createdByName: string;
-  createdAt: string;
   /** 紧急程度（8.2.12 R2）：关联需求单里最急的那张；没关联需求单的为空 */
   priority: 'urgent' | 'high' | 'normal' | null;
   /** 有拒收待处理（8.2.32 R2）：列表标「拒收待处理」 */
@@ -396,7 +386,7 @@ export interface PaymentAllocation {
   amountCents: number;
 }
 
-export interface PaymentDoc {
+export interface PaymentDoc extends DocTrail {
   id: number;
   docNo: string;
   status: PayableStatus;
@@ -405,17 +395,6 @@ export interface PaymentDoc {
   amountCents: number;
   method: PayMethod;
   evidence: string;
-  note: string;
-  createdBy: number;
-  createdByName: string;
-  createdAt: string;
-  confirmedByName: string | null;
-  confirmedAt: string | null;
-  returnedReason: string | null;
-  voidedByName: string | null;
-  voidedAt: string | null;
-  voidReason: string | null;
-  isSynthetic: boolean;
   allocations: PaymentAllocation[];
   /** 没核销到具体货款的部分：预付款（v0.7.12） */
   prepaidCents: number;
@@ -428,24 +407,13 @@ export interface PaymentDoc {
   approval: ApprovalBrief | null;
 }
 
-export interface OpeningPayableDoc {
+export interface OpeningPayableDoc extends DocTrail {
   id: number;
   docNo: string;
   status: PayableStatus;
   supplier: Ref;
   asOfDate: string;
   amountCents: number;
-  note: string;
-  createdBy: number;
-  createdByName: string;
-  createdAt: string;
-  confirmedByName: string | null;
-  confirmedAt: string | null;
-  returnedReason: string | null;
-  voidedByName: string | null;
-  voidedAt: string | null;
-  voidReason: string | null;
-  isSynthetic: boolean;
   /** 已核销金额（已确认付款） */
   paidCents: number;
   /** 预付款、退货余额核销到这笔期初未付的（v0.7.12） */
@@ -557,44 +525,32 @@ export interface ApOffsetLine {
   amountCents: number;
 }
 
-/** 核销单：用一笔预付款或退货余额抵扣同一供应商的若干笔应付；不动钱、不记应付流水 */
-export interface ApOffsetDoc {
+/** 核销单、供应商退款共同的部分：都是用一笔预付款或退货余额 */
+interface ApSettlementDoc extends VoidTrail {
   id: number;
   docNo: string;
   status: SettlementStatus;
   supplier: Ref;
-  offsetDate: string;
   credit: { kind: 'prepayment' | 'return'; id: number; docNo: string };
   amountCents: number;
   note: string;
-  lines: ApOffsetLine[];
   createdByName: string;
   createdAt: string;
-  voidedByName: string | null;
-  voidedAt: string | null;
-  voidReason: string | null;
   isSynthetic: boolean;
 }
 
+/** 核销单：用一笔预付款或退货余额抵扣同一供应商的若干笔应付；不动钱、不记应付流水 */
+export interface ApOffsetDoc extends ApSettlementDoc {
+  offsetDate: string;
+  lines: ApOffsetLine[];
+}
+
 /** 供应商退款：供应商把预付款或退货的钱退回来；挂账的记应付流水「供应商退款」 */
-export interface SupplierRefundDoc {
-  id: number;
-  docNo: string;
-  status: SettlementStatus;
-  supplier: Ref;
+export interface SupplierRefundDoc extends ApSettlementDoc {
   refundDate: string;
-  amountCents: number;
   method: PayMethod;
   evidence: string;
-  note: string;
-  credit: { kind: 'prepayment' | 'return'; id: number; docNo: string };
   postsAp: boolean;
-  createdByName: string;
-  createdAt: string;
-  voidedByName: string | null;
-  voidedAt: string | null;
-  voidReason: string | null;
-  isSynthetic: boolean;
 }
 
 // ───────────────────────── 供应商与期初未付批量导入（#16，v0.7.12） ─────────────────────────

@@ -341,32 +341,18 @@ export interface RequestsList {
 }
 
 /** 已通过、还没下单的需求行（转采购单用） */
-export interface OpenRequestLine {
-  id: number;
+export interface OpenRequestLine extends Pick<
+  RequestLine,
+  'id' | 'materialId' | 'materialName' | 'name' | 'purpose' | 'qtyMilli' | 'unit' | 'link' | 'details' | 'refPriceCents' | 'images' | 'applicant' | 'channel' | 'supplier' | 'supplierInfo'
+> {
   requestId: number;
   requestNo: string;
   department: { id: number; name: string };
   requesterName: string;
-  materialId: number | null;
-  materialName: string | null;
-  name: string;
-  purpose: string;
-  qtyMilli: number;
-  unit: string;
-  link: string;
-  details: string;
-  refPriceCents: number | null;
-  images: ImageRef[];
   /** 排序用（CG02）：所在需求单的优先级、期望到货日期、提交时间 */
   priority: RequestPriority;
   needBy: string | null;
   submittedAt: string;
-  /** 集采导入带进来的申请人、采购途径、供应商（转采购单时按供应商分组） */
-  applicant: string;
-  channel: string | null;
-  supplier: { id: number; name: string } | null;
-  /** 申请人写的供应商信息（2026-12-09 需求 5） */
-  supplierInfo: string;
   /** 已经从库存领用的数量（这一行的单位，8.1.10）：转采购单时默认买剩下的 */
   issuedQtyMilli: number;
   /** 商城需求选定的成交方案（8.1.51）：供应商（没建档的只有名字）、含税单价、交期；没选定的为空 */
@@ -399,13 +385,13 @@ export const REQUEST_IMPORT_OFFLINE_COLUMNS = ['是否下单', '是否到货', '
 /** 一份文件最多多少行 */
 export const REQUEST_IMPORT_MAX_ROWS = 500;
 
-export interface RequestImportRow {
+/** 表格里读出来的一行需求（集采导入、部门表格共同的部分） */
+interface SheetRequestRow {
   /** 文件里的行号（表头是第 1 行） */
   row: number;
   seq: string;
   department: { id: number; name: string } | null;
   departmentText: string;
-  applicant: string;
   name: string;
   /** 用途：最终版里自由填写，原样记在需求行上（空着记「其他」） */
   purpose: string;
@@ -413,11 +399,15 @@ export interface RequestImportRow {
   qtyMilli: number | null;
   priority: RequestPriority;
   needBy: string | null;
-  channel: 'online' | 'self' | 'supplier' | null;
-  supplier: { id: number; name: string } | null;
   note: string;
   details: string;
   link: string;
+}
+
+export interface RequestImportRow extends SheetRequestRow {
+  applicant: string;
+  channel: 'online' | 'self' | 'supplier' | null;
+  supplier: { id: number; name: string } | null;
   /** 物品名称与物料档案里的名称一样的：带上物料；不一样的按新产品 */
   material: { id: number; name: string } | null;
   /** 表里标了「是」的线下跟踪列（是否下单、是否到货、是否退货） */
@@ -458,23 +448,10 @@ export const DEPT_SHEET_REQUIRED = ['物品名称', '用途', '数量'] as const
 export const DEPT_SHEET_MAX_ROWS = 500;
 export const DEPT_SHEET_LINES_PER_REQUEST = 50;
 
-export interface DeptSheetRow {
-  row: number;
-  seq: string;
-  department: { id: number; name: string } | null;
-  departmentText: string;
+export interface DeptSheetRow extends SheetRequestRow {
   material: { id: number; code: string; name: string } | null;
-  name: string;
   code: string;
-  purpose: string;
-  qtyMilli: number | null;
-  unit: string;
-  priority: RequestPriority;
-  needBy: string | null;
   refPriceCents: number | null;
-  link: string;
-  details: string;
-  note: string;
   /** 这一行的问题：「哪一列：为什么」（空 = 可以导入） */
   issues: string[];
 }

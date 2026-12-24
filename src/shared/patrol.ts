@@ -3,6 +3,7 @@
 
 import { businessDateOf, businessDayStart } from './business-date';
 import { shiftDate } from './labels';
+import type { VoidTrail } from './doc-trail';
 
 /** 场所码：12 位 base32（大写字母与 2–7），随机生成；印在二维码里 */
 export const PATROL_TOKEN_LENGTH = 12;
@@ -265,7 +266,7 @@ export interface PatrolSettingsAdmin extends PatrolSettings {
   updatedBy: string | null;
 }
 
-export interface PatrolCheckinRow {
+export interface PatrolCheckinRow extends VoidTrail {
   id: number;
   pointId: number;
   pointName: string;
@@ -281,9 +282,6 @@ export interface PatrolCheckinRow {
   late: boolean;
   /** 扫到的时间在这一天的第几轮（按这一天的巡场间隔） */
   roundNo: number | null;
-  voidedAt: string | null;
-  voidReason: string | null;
-  voidedByName: string | null;
 }
 
 export interface PatrolScan {
