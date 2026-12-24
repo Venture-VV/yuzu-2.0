@@ -60,6 +60,7 @@ import { erpOpAbandoned } from '../erp-ops';
 import { loadSettings } from '../settings';
 import { loadCanteenSettings } from '../canteen/settings';
 import type { CanteenSessionEmployee } from '../canteen/types';
+import { settingRow } from '../../lib/store-settings';
 
 const MINUTE = 60_000;
 
@@ -102,7 +103,7 @@ const roundChangeList = (x: unknown): PatrolRoundChange[] =>
 const MAX_ROUND_CHANGES = 400;
 
 export async function loadPatrolSettings(db: Db): Promise<PatrolSettings> {
-  const [row] = await db<{ value: Record<string, unknown> }[]>`SELECT value FROM settings WHERE key = 'patrol'`;
+  const row = await settingRow<Record<string, unknown>>(db, 'patrol');
   const v = row?.value ?? {};
   const roundChanges = roundChangeList(v.roundChanges);
   return {

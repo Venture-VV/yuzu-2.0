@@ -7,11 +7,12 @@ import type { Db, Tx } from '../../db';
 import { lockSettings } from '../../lib/rule-settings';
 import { currentStoreId } from '../../lib/store-context';
 import { NOT_EMPLOYEE_ROLES, onDuty } from '../oa';
+import { settingRow } from '../../lib/store-settings';
 
 export const TECH_MOBILE_SETTINGS_KEY = 'tech_mobile_settings';
 
 export async function loadTechMobileSettings(db: Db): Promise<TechMobileSettings> {
-  const [row] = await db<{ value: Partial<TechMobileSettings> }[]>`SELECT value FROM settings WHERE key = ${TECH_MOBILE_SETTINGS_KEY}`;
+  const row = await settingRow<Partial<TechMobileSettings>>(db, TECH_MOBILE_SETTINGS_KEY);
   return normalizeTechMobileSettings(row?.value ?? DEFAULT_TECH_MOBILE_SETTINGS);
 }
 

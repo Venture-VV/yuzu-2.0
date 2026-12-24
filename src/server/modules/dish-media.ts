@@ -19,6 +19,7 @@ import { forbidden, notFound, unprocessable, conflict } from '../lib/errors';
 import { hashRequest } from '../lib/idempotency';
 import { parse } from '../lib/validate';
 import { getDish, isDishState, lockItems, runDishOp, slotOfState } from './dishes';
+import { settingRow } from '../lib/store-settings';
 
 /** 「只改图文」的权限（LS3：有电子菜单权限、没有这一处菜品权限的人） */
 export const DISH_MEDIA_PERMISSION: Permission = 'emenu.manage';
@@ -137,7 +138,7 @@ export async function saveDishMedia(deps: Deps, id: number, raw: unknown, ctx: O
 
 /** 升级时以电子菜单为准改了的菜、合成一张卡的（迁移 929 记的；没有记录的返回 null） */
 export async function dishMediaMoved(db: Db): Promise<DishMediaMoved | null> {
-  const [row] = await db<{ value: DishMediaMoved }[]>`SELECT value FROM settings WHERE key = 'dish_media_moved'`;
+  const row = await settingRow<DishMediaMoved>(db, 'dish_media_moved');
   if (!row || (row.value.moved.length === 0 && row.value.combined.length === 0)) return null;
   return row.value;
 }
