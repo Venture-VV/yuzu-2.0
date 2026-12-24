@@ -361,6 +361,9 @@ test('绑出品档口与上级档口', async ({ step }) => {
   const at = async (name: string) => (await admin()).find((s) => s.name === name)!;
   const putStation = (name: string, patch: Record<string, unknown>) => api(ctx.app, ctx.owner, 'PUT', `/api/admin/dining/stations/${station[name]}`, { name, ...patch });
 
+  // 这一组自己登记的三台，单独跑也行
+  for (const n of [1, 2, 3]) await register(`PRN-BD-0${n}`, { area: '后厨', host: `192.168.2.2${n}`, port: 9100, options: { mac: mac(60 + n) } });
+
   await step('新登记和绑定在同一份里：几个档口共用刚建的那台，挂到同一个上级；没写到的不变', async () => {
     for (const name of ['后厨总', '热菜', '凉菜', '面点']) {
       const r = await api<DiningAdmin>(ctx.app, ctx.owner, 'POST', '/api/admin/dining/stations', { name });
@@ -380,13 +383,13 @@ test('绑出品档口与上级档口', async ({ step }) => {
 
   await step('原来配着另一台的照表换掉，预览写「原来 → 现在」；只改档口的那台设备版本不动', async () => {
     const old = (await devices()).find((d) => d.options.mac === mac(41))!.code;
-    const next = await byCode('PRN-SY-01');
-    const f = book([{ station: '热菜', code: 'PRN-SY-01', ip: next.host! }]);
-    expect((await preview(f)).rows[0]).toMatchObject({ action: 'update', next: null, changes: [{ label: '热菜：出单打印机', from: old, to: 'PRN-SY-01' }] });
-    expect(await importAll(f)).toMatchObject({ created: [], updated: ['PRN-SY-01'], bound: 1 });
+    const next = await byCode('PRN-BD-01');
+    const f = book([{ station: '热菜', code: 'PRN-BD-01', ip: next.host! }]);
+    expect((await preview(f)).rows[0]).toMatchObject({ action: 'update', next: null, changes: [{ label: '热菜：出单打印机', from: old, to: 'PRN-BD-01' }] });
+    expect(await importAll(f)).toMatchObject({ created: [], updated: ['PRN-BD-01'], bound: 1 });
     expect(await at('热菜')).toMatchObject({ printerDeviceId: next.id, parentId: station['后厨总'] });
     expect((await at('凉菜')).printerDeviceId).not.toBe(next.id);
-    expect((await byCode('PRN-SY-01')).version).toBe(next.version);
+    expect((await byCode('PRN-BD-01')).version).toBe(next.version);
   });
 
   await step('档口没有、停用、写了两行、绑到停用的打印机、上级不对：各写一条带行号的，写入 422，一个都没改', async () => {
@@ -400,7 +403,7 @@ test('绑出品档口与上级档口', async ({ step }) => {
       { station: '凉菜', name: '三', mac: mac(53), ip: '192.168.2.53' },
       { station: '凉菜', name: '四', mac: mac(54), ip: '192.168.2.54' },
       { station: '后厨总', code: 'PRN-HC-90', ip: '192.168.2.90' },
-      { station: '热菜', parent: '凉菜', code: 'PRN-SY-01', ip: (await byCode('PRN-SY-01')).host! },
+      { station: '热菜', parent: '凉菜', code: 'PRN-BD-01', ip: (await byCode('PRN-BD-01')).host! },
     ]);
     const p = await preview(f);
     expect(p.issues.map((i) => i.row)).toEqual([2, 3, 5, 6, 7]);
@@ -412,22 +415,22 @@ test('绑出品档口与上级档口', async ({ step }) => {
   });
 
   await step('预览以后在餐饮设置里换了打印机：整份不写，设备也没改', async () => {
-    const f = book([{ station: '热菜', code: 'PRN-SY-02', ip: '192.168.2.62' }]);
+    const f = book([{ station: '热菜', code: 'PRN-BD-02', ip: '192.168.2.62' }]);
     const p = await preview(f);
-    const host = (await byCode('PRN-SY-02')).host;
-    expect((await putStation('热菜', { printerDeviceId: (await byCode('PRN-SY-03')).id })).status).toBe(200);
+    const host = (await byCode('PRN-BD-02')).host;
+    expect((await putStation('热菜', { printerDeviceId: (await byCode('PRN-BD-03')).id })).status).toBe(200);
     const r = await apply(f, p.planHash);
     expect([r.status, code(r)]).toEqual([409, 'IMPORT_CHANGED']);
-    expect((await byCode('PRN-SY-02')).host).toBe(host);
+    expect((await byCode('PRN-BD-02')).host).toBe(host);
   });
 
   await step('等不到档口的锁：回忙碌，设备、档口、操作编号都没写；放开以后原编号重提成功', async () => {
     const f = book([
-      { station: '热菜', code: 'PRN-SY-02', ip: '192.168.2.72' },
+      { station: '热菜', code: 'PRN-BD-02', ip: '192.168.2.72' },
       { name: '一起登记的', mac: mac(73), ip: '192.168.2.73' },
     ]);
     const p = await preview(f);
-    const [before, printer, total] = [await byCode('PRN-SY-02'), (await at('热菜')).printerDeviceId, (await devices()).length];
+    const [before, printer, total] = [await byCode('PRN-BD-02'), (await at('热菜')).printerDeviceId, (await devices()).length];
     const k = randomUUID();
     const conn = await ctx.sql.reserve();
     try {
@@ -439,28 +442,28 @@ test('绑出品档口与上级档口', async ({ step }) => {
       await conn.unsafe('ROLLBACK');
       conn.release();
     }
-    expect(await byCode('PRN-SY-02')).toMatchObject({ host: before.host, version: before.version });
+    expect(await byCode('PRN-BD-02')).toMatchObject({ host: before.host, version: before.version });
     expect((await at('热菜')).printerDeviceId).toBe(printer);
     expect((await devices()).length).toBe(total);
     expect(await opCount(k)).toBe(0);
     const ok = await apply(f, p.planHash, k);
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
-    expect(ok.body).toMatchObject({ replayed: false, updated: ['PRN-SY-02'], bound: 1 });
+    expect(ok.body).toMatchObject({ replayed: false, updated: ['PRN-BD-02'], bound: 1 });
     expect((await at('热菜')).printerDeviceId).toBe(before.id);
   });
 
   await step('只给了「维护设备」、没有餐饮设置的人：能导设备，不能借导入改档口', async () => {
     const roles = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/permissions')).body.effective.duty_manager as string[];
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/permissions', { roles: { duty_manager: [...roles, 'device.manage'] } })).status).toBe(200);
-    const bind = book([{ station: '凉菜', code: 'PRN-SY-03', ip: '192.168.2.83' }]);
+    const bind = book([{ station: '凉菜', code: 'PRN-BD-03', ip: '192.168.2.83' }]);
     const p = await preview(bind, duty);
     expect(p.issues.map((i) => i.message).join()).toContain('没有「餐饮设置」权限');
     // 拿店主预览的摘要来写也不行：写入时按提交的人重算
     const r = await apply(bind, (await preview(bind)).planHash, randomUUID(), {}, duty);
     expect([r.status, code(r)]).toEqual([422, 'IMPORT_INVALID']);
-    const plain = book([{ code: 'PRN-SY-03', ip: '192.168.2.83' }]);
+    const plain = book([{ code: 'PRN-BD-03', ip: '192.168.2.83' }]);
     const ok = await apply(plain, (await preview(plain, duty)).planHash, randomUUID(), {}, duty);
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
-    expect((await byCode('PRN-SY-03')).host).toBe('192.168.2.83');
+    expect((await byCode('PRN-BD-03')).host).toBe('192.168.2.83');
   });
 });
