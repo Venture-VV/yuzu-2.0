@@ -80,7 +80,7 @@ export function SpaceCard({
         </b>
         {people && <span className="num shrink-0 text-[13px] text-ink-2">{people}</span>}
       </span>
-      {just && <span className="absolute top-2.5 right-3 rounded-full bg-yuzu px-2 py-0.5 text-[12px] font-bold text-ink">刚刚</span>}
+      {just && <span className="absolute top-2.5 right-3 rounded-full bg-yuzu px-2 py-0.5 text-[12px] font-bold text-on-bright">刚刚</span>}
       <span className="min-w-0 truncate text-[12px] text-ink-3" data-testid="leisure-area">
         {stationTypeText(s)}
       </span>

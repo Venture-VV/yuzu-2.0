@@ -1225,7 +1225,7 @@ export function IssueDeskPage() {
             >
               {x.label}
               {!!x.count && (
-                <span className={cn('num ml-1 rounded-full px-1.5 text-[12px] font-bold', x.urgent ? 'bg-clay text-white' : 'bg-yuzu text-ink')} data-testid={x.countId}>
+                <span className={cn('num ml-1 rounded-full px-1.5 text-[12px] font-bold', x.urgent ? 'bg-clay text-white' : 'bg-yuzu text-on-bright')} data-testid={x.countId}>
                   {x.count > 99 ? '99+' : x.count}
                 </span>
               )}

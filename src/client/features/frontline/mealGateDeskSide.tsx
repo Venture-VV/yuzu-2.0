@@ -96,7 +96,7 @@ export function GroupBox({ group, waitingCode }: { group: Member[]; waitingCode:
                 <span className="min-w-0">
                   <b className="num text-[14px]">{m.code}</b> {m.preview.guest}
                   {m.preview.ticketName ? ` · ${m.preview.ticketName}` : ''}
-                  {waitingCode === m.code && <span className="ml-1 rounded-full bg-yuzu px-1.5 text-[12px] font-bold text-ink">结果待确认</span>}
+                  {waitingCode === m.code && <span className="ml-1 rounded-full bg-yuzu px-1.5 text-[12px] font-bold text-on-bright">结果待确认</span>}
                   <span className={cn('block', m.preview.kind === 'paid' ? 'text-ink-2' : 'text-pine')}>{chargeText(m.preview)}</span>
                   {/* 1205-13：入场时间与在场时长 */}
                   <GuestStay checkedInAt={m.preview.checkedInAt} className="block" testId={`mealgate-stay-${m.code}`} />
@@ -257,7 +257,7 @@ export function EntryTable({
       cell: (e) => (
         <>
           <b className={cn('num text-[15px]', e.voided && 'line-through')}>{e.tagCode}</b>
-          {marked(e) && <span className="ml-1.5 rounded-full bg-yuzu px-1.5 text-[12px] font-bold text-ink">刚刚</span>}
+          {marked(e) && <span className="ml-1.5 rounded-full bg-yuzu px-1.5 text-[12px] font-bold text-on-bright">刚刚</span>}
           <span className="block text-[12px] text-ink-3 sm:hidden">
             {e.guest} · {MEAL_PERIOD_LABELS[e.period]} · {formatTime(e.at)}
           </span>

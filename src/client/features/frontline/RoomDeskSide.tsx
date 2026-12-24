@@ -674,7 +674,7 @@ export const TechBox = memo(function TechBox({
                       {techLabel(t)}
                       {kindOf(t) !== k && <span className="ml-1 text-[12px] text-ink-3">兼</span>}
                       {t.busy && vipSessions?.has(t.busy.sessionId) && (
-                        <span className="ml-1 rounded bg-ember-soft px-1 text-[12px] font-bold text-ember" data-testid={`tech-vip-${t.techNo}`}>
+                        <span className="ml-1 rounded bg-ember-soft px-1 text-[12px] font-bold text-ember-deep" data-testid={`tech-vip-${t.techNo}`}>
                           VIP
                         </span>
                       )}
