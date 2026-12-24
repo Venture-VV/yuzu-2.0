@@ -578,7 +578,8 @@ function LineCard({ l, canSeePo, canRequeue, request }: { l: RequestLine; canSee
       <LineHoldText line={l} approved={request.status === 'approved'} canRequeue={canRequeue} />
       <LineStockInfo l={l} request={request} />
       <SubstituteAnswer l={l} request={request} />
-      <ProgressText p={l.progress} canSeePo={canSeePo} done={!!l.reissue?.completed} lineNo={l.lineNo} />
+      {/* 货都留好、还没下过单的，上面那一行已经说清楚了 */}
+      {!(l.progress.state === 'none' && (l.hold?.heldMilli ?? 0) > 0) && <ProgressText p={l.progress} canSeePo={canSeePo} done={!!l.reissue?.completed} lineNo={l.lineNo} />}
       {l.reissue && <ReissueInfo r={l.reissue} />}
     </li>
   );

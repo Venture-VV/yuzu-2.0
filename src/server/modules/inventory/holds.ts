@@ -319,27 +319,26 @@ export async function settleRequestHolds(tx: Tx, requestId: number, o: Omit<Sett
     );
 }
 
-/** 核库时有货却定了转采购的行：不再占总仓的货，等它自己的采购到货（要先锁住物料的由 settleHolds 接着做） */
-export async function parkBoughtHolds(tx: Tx, lineIds: readonly number[], actorId: number): Promise<void> {
-  const rows = await tx<{ lineId: number; requestId: number; materialId: number }[]>`
-    SELECT request_line_id AS line_id, request_id, material_id FROM request_holds WHERE request_line_id IN ${tx([...lineIds])} AND held_milli > 0`;
+/**
+ * 核库时有货却定了转采购的行、只领了一部分的行：剩下的照原来买，不再占总仓的货，等它自己的采购到货。
+ * 领走的就是留着的全部（总仓只有这么多）的不算，照样排着队。物料在这里锁住，之后由 settleHolds 接着算
+ */
+export async function parkBoughtHolds(tx: Tx, lines: readonly { lineId: number; issuedMilli: number }[], actorId: number): Promise<void> {
+  const issued = new Map(lines.map((l) => [l.lineId, l.issuedMilli]));
+  const read = () => tx<{ lineId: number; requestId: number; materialId: number; heldMilli: number }[]>`
+    SELECT request_line_id AS line_id, request_id, material_id, held_milli FROM request_holds WHERE request_line_id IN ${tx([...issued.keys()])} AND held_milli > 0`;
   await lockStock(
     tx,
-    rows.map((r) => Number(r.materialId)),
+    (await read()).map((r) => Number(r.materialId)),
   );
-  for (const r of rows) {
-    const [now] = await tx<{ heldMilli: number }[]>`SELECT held_milli FROM request_holds WHERE request_line_id = ${r.lineId}`;
+  for (const r of await read()) {
+    const out = issued.get(Number(r.lineId))!;
+    const held = Number(r.heldMilli);
+    if (held <= out) continue;
     await tx`UPDATE request_holds SET paused = 'buy', held_milli = 0, held_since = NULL, reminded_at = NULL, updated_at = now() WHERE request_line_id = ${r.lineId}`;
-    await writeHoldEvent(tx, {
-      lineId: Number(r.lineId),
-      requestId: Number(r.requestId),
-      materialId: Number(r.materialId),
-      kind: 'free',
-      deltaMilli: -Number(now!.heldMilli),
-      afterMilli: 0,
-      reason: '核库定了转采购',
-      actorId,
-    });
+    const line = { lineId: Number(r.lineId), requestId: Number(r.requestId), materialId: Number(r.materialId), actorId };
+    if (out > 0) await writeHoldEvent(tx, { ...line, kind: 'issue', deltaMilli: -out, afterMilli: held - out });
+    await writeHoldEvent(tx, { ...line, kind: 'free', deltaMilli: out - held, afterMilli: 0, reason: '核库定了转采购' });
   }
 }
 

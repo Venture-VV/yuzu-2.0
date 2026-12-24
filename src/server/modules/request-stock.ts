@@ -363,9 +363,15 @@ export async function submitStockCheck(deps: Deps, requestId: number, raw: unkno
                   ${p.decision === 'issue' ? doc!.id : null}, ${actor.id})`;
       }
       const subs = plans.filter((p) => p.decision === 'substitute').length;
-      // 留货：领走的扣掉；有货却定了转采购的不再占着，等它自己的货到
-      const buying = plans.filter((p) => p.decision === 'purchase').map((p) => p.lineId);
-      if (buying.length) await parkBoughtHolds(tx, buying, actor.id);
+      // 留货：领走的扣掉；有货却定了转采购的、只领了一部分的，剩下的不再占着，等它自己的货到
+      const leftover = input.lines.flatMap((d) => {
+        const l = byId.get(d.lineId)!;
+        if (d.decision === 'purchase') return [{ lineId: l.id, issuedMilli: 0 }];
+        if (d.decision !== 'issue') return [];
+        const q = issueQty(l, mats.get(l.materialId!)!, d.qtyMilli);
+        return q.issued < l.qtyMilli ? [{ lineId: l.id, issuedMilli: q.base }] : [];
+      });
+      if (leftover.length) await parkBoughtHolds(tx, leftover, actor.id);
       await settleHolds(tx, [...issues.map((i) => i.materialId), ...input.lines.filter((d) => d.decision === 'purchase').map((d) => byId.get(d.lineId)!.materialId!)], {
         cause: 'issue',
         actorId: actor.id,

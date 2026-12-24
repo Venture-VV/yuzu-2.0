@@ -55,7 +55,7 @@ test('不用审批的提交就留好货，库管点一下发货；会用掉别�
   expect(blocked.status()).toBe(409);
   expect((await blocked.json()).error.message).toContain(a.name);
 
-  await page.goto('/inventory?tab=dispatch');
+  await page.goto('/inventory/dispatch');
   const row = page.getByTestId(`ship-${made.request.id}`);
   await expect(row).toContainText(`${name} 15 包`);
   await row.getByTestId(`ship-send-${made.request.id}`).click();
