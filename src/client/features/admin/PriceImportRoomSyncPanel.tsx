@@ -8,6 +8,7 @@ import { buildMatrixPreview, normalizeGroupName, type PriceImportRoomSyncPreview
 import { ROOM_FIT_LABELS, type RoomFitLevel } from '@shared/room-waits';
 import { cn } from '../../lib/utils';
 import { Badge, Button, Input, Notice, Select } from '../../components/ui';
+import { optionList } from './formParts';
 
 const CUSTOM_OPT = '__custom__';
 const CELL_TONE: Record<RoomFitLevel, string> = { preferred: 'bg-pine-soft/70 font-semibold text-pine', ok: 'text-ink', no: 'bg-paper-2/70 text-ink-3' };
@@ -140,11 +141,7 @@ export function PriceImportRoomSyncPanel({
                         }}
                         data-testid={`price-sync-select-${item.name}`}
                       >
-                        {groupChoices.map((c) => (
-                          <option key={c.name} value={c.name}>
-                            {c.isNew ? `${c.name}（新建）` : c.name}
-                          </option>
-                        ))}
+                        {optionList(groupChoices, (c) => [c.name, c.isNew ? `${c.name}（新建）` : c.name])}
                         <option value={CUSTOM_OPT}>+ 输入新分类名…</option>
                       </Select>
                       {(isCustom || !inChoices) && (

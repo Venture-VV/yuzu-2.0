@@ -4,7 +4,7 @@
 
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { PencilLine, Plus } from 'lucide-react';
+import { PencilLine } from 'lucide-react';
 import { groupTags, MAX_TAG_GROUP, MAX_TAG_NAME, MEMBER_TAG_SOURCE_LABELS, type MemberTag } from '@shared/member-tags';
 import { api, errorMessage } from '../../lib/api';
 import { cn } from '../../lib/utils';
@@ -13,6 +13,7 @@ import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Notice, PendingBadge, SectionTitle, Skeleton } from '../../components/ui';
 import { memberTagKeys, useMemberTags } from '../membership/TagPicker';
 import { useSaving } from './useSaving';
+import { AddButton, DialogActions } from './formParts';
 
 export function MemberTagsCard() {
   const tags = useMemberTags();
@@ -41,9 +42,9 @@ export function MemberTagsCard() {
         aside={
           <span className="flex items-center gap-2">
             <PendingBadge title="HY06：自定义字段转成标签（字段名做分组、填过的值做标签），另建客群「亲子客」「商务客」；只有店主维护（待确认）" />
-            <Button size="sm" variant="secondary" icon={<Plus className="size-4" />} onClick={() => setEditing('new')} data-testid="member-tag-new">
+            <AddButton onClick={() => setEditing('new')} data-testid="member-tag-new">
               新建标签
-            </Button>
+            </AddButton>
           </span>
         }
       >
@@ -111,16 +112,7 @@ function TagDialog({ tag, onClose, onSaved }: { tag: MemberTag | 'new' | null; o
       open={tag !== null}
       onClose={onClose}
       title={tag === 'new' ? '新建会员标签' : '修改会员标签'}
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!name.trim()} onClick={() => void save()} data-testid="member-tag-save">
-            保存
-          </Button>
-        </>
-      }
+      footer={<DialogActions busy={busy} onCancel={onClose} onConfirm={save} cancelVariant="secondary" cancelDisabled={false} disabled={!name.trim()} testId="member-tag-save" />}
     >
       <div className="grid gap-4">
         <Field label="名称" htmlFor="tag-name" hint={`最多 ${MAX_TAG_NAME} 个字，例如亲子客、商务客`}>

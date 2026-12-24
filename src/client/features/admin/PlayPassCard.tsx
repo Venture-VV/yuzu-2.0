@@ -13,6 +13,7 @@ import { Money } from '../../components/Money';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, ConfirmCheck, Field, Input, Notice, SectionTitle, Select, Skeleton } from '../../components/ui';
 import { useSaving } from './useSaving';
+import { optionList } from './formParts';
 
 const KEY = ['admin', 'play-pass'] as const;
 
@@ -44,15 +45,7 @@ export function PlayPassCard() {
       void qc.invalidateQueries({ queryKey: ['admin', 'play-pass', 'stats'] });
       toast({ tone: 'success', title: '已保存畅玩券规则', body: '之后结账、结束娱乐、录新生乐园门票都按新规则' });
     });
-  const itemOptions = (
-    <>
-      {v.items.map((i) => (
-        <option key={i.id} value={i.id}>
-          {i.category} · {i.name}（{formatYuan(i.price)}）
-        </option>
-      ))}
-    </>
-  );
+  const itemOptions = <>{optionList(v.items, (i) => [i.id, `${i.category} · ${i.name}（${formatYuan(i.price)}）`])}</>;
   return (
     <div className="space-y-4">
       <Card className="p-5" data-testid="play-pass">

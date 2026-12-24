@@ -34,6 +34,8 @@ import { ChildList, countText, NodeDetail, RecodeDialog, secondaryText, type Tre
 import { SpaceDialog } from './SpacesSection';
 import { SpaceLedgerBar } from './SpaceLedgerBar';
 import { useSaving } from './useSaving';
+import { optionList } from './formParts';
+import { flipped } from './listOps';
 
 const KEY = ['admin', 'room-categories'] as const;
 
@@ -87,13 +89,7 @@ export function RoomCategoriesCard() {
     } else if (selected) items.current.get(selected)?.scrollIntoView({ block: 'nearest' });
   }, [selected]);
 
-  const toggle = (id: string) =>
-    setToggled((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+  const toggle = (id: string) => setToggled((prev) => flipped(prev, id));
   /** 选中一项，一路的父节点都展开（详情里点下一级、新建以后跳过去） */
   const reveal = (id: string) => {
     const ancestors = roomTreePath(tree, id).slice(0, -1);
@@ -238,11 +234,7 @@ export function RoomCategoriesCard() {
                     data-testid={`room-unmapped-assign-${t}`}
                   >
                     <option value="">{fits.length ? '归到房型…' : '没有对得上的房型'}</option>
-                    {fits.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
+                    {optionList(fits, (c) => [c.id, c.name])}
                   </Select>
                   <Button
                     variant="secondary"

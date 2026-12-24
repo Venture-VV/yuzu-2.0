@@ -9,7 +9,7 @@ import { MAX_SERVICE_FEE_BP, serviceFeeText } from '@shared/table-charges';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileUp, Plus } from 'lucide-react';
+import { FileUp } from 'lucide-react';
 import { ADMIN_SECTIONS } from '@shared/admin';
 import {
   DEFAULT_DINING_RULES,
@@ -56,7 +56,7 @@ import { PrepItemsCard } from './PrepItemsCard';
 import { KitchenPassCard, printerOptionText, printerStateText } from './KitchenPassCard';
 import { CupLabelPrinterCard } from './CupLabelPrinterCard';
 import { TableImportDialog } from './TableImportDialog';
-import { DialogActions, OnOffSwitch } from './formParts';
+import { AddButton, DialogActions, EditButton, OnOffSwitch, RuleRow, WithUnit, optionList } from './formParts';
 import { useSaving } from './useSaving';
 
 const adminKey = ['admin', 'dining'] as const;
@@ -197,17 +197,25 @@ function RulesCard() {
       toast({ tone: 'success', title: '餐饮规则已保存', body: next.rules.enabled ? '主导航有「餐饮」：点单、厨房出品与沽清。' : '餐饮功能已关闭，前台挂账与升级前一样。' });
     });
 
+  /** 一格整数（1 到 max）：清空时记成 NaN，由下面的提示写明要填多少、不给保存 */
+  const intInput = (key: 'warnMinutes' | 'dirtyAlertMinutes' | 'returnWindowMinutes' | 'waterGiftHours', max: number, label: string, testId: string, locked: boolean, size = 'h-10 w-20') => (
+    <Input
+      type="number"
+      inputMode="numeric"
+      min={1}
+      max={max}
+      value={Number.isNaN(draft[key]) ? '' : draft[key]}
+      disabled={locked}
+      onChange={(e) => set({ [key]: e.target.value === '' ? NaN : Number(e.target.value) })}
+      className={cn('num', size)}
+      aria-label={label}
+      data-testid={testId}
+    />
+  );
   const row = (label: string, hint: string, control: React.ReactNode, pending = false) => (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
-      <div className="min-w-[200px] flex-1">
-        <p className="flex items-center gap-2 text-[14px] font-bold">
-          {label}
-          {pending && <PendingBadge title="按洗浴中心餐厅常见做法先定的默认，待店主确认" />}
-        </p>
-        <p className="text-[12.5px] text-ink-3">{hint}</p>
-      </div>
+    <RuleRow label={label} hint={hint} badge={pending && <PendingBadge title="按洗浴中心餐厅常见做法先定的默认，待店主确认" />}>
       {control}
-    </div>
+    </RuleRow>
   );
 
   return (
@@ -235,21 +243,7 @@ function RulesCard() {
         {row(
           '多久没出餐标红',
           draft.kitchenScreen ? '下单超过这么多分钟还没出餐，厨房屏、吧台屏上标红提醒。' : '下单超过这么多分钟还没出餐，吧台屏上标红提醒（厨房屏停用，餐厅的菜出单就算已出餐）。',
-          <span className="flex shrink-0 items-center gap-2 whitespace-nowrap">
-            <Input
-              type="number"
-              inputMode="numeric"
-              min={1}
-              max={180}
-              value={Number.isNaN(draft.warnMinutes) ? '' : draft.warnMinutes}
-              disabled={!editable}
-              onChange={(e) => set({ warnMinutes: e.target.value === '' ? NaN : Number(e.target.value) })}
-              className="num h-10 w-20"
-              aria-label="多久没出餐标红（分钟）"
-              data-testid="dining-warn-minutes"
-            />
-            <span className="text-[13px] text-ink-3">分钟</span>
-          </span>,
+          <WithUnit unit="分钟">{intInput('warnMinutes', 180, '多久没出餐标红（分钟）', 'dining-warn-minutes', !editable)}</WithUnit>,
           true,
         )}
         {row(
@@ -271,21 +265,7 @@ function RulesCard() {
         {row(
           '待清台多久算久了',
           '结账以后待清台超过这么多分钟还没清台，格子上标出来、进待办数。',
-          <span className="flex shrink-0 items-center gap-2 whitespace-nowrap">
-            <Input
-              type="number"
-              inputMode="numeric"
-              min={1}
-              max={MAX_DIRTY_ALERT_MINUTES}
-              value={Number.isNaN(draft.dirtyAlertMinutes) ? '' : draft.dirtyAlertMinutes}
-              disabled={!editable}
-              onChange={(e) => set({ dirtyAlertMinutes: e.target.value === '' ? NaN : Number(e.target.value) })}
-              className="num h-11 w-20"
-              aria-label="待清台多久算久了（分钟）"
-              data-testid="dining-dirty-alert-minutes"
-            />
-            <span className="text-[13px] text-ink-3">分钟</span>
-          </span>,
+          <WithUnit unit="分钟">{intInput('dirtyAlertMinutes', MAX_DIRTY_ALERT_MINUTES, '待清台多久算久了（分钟）', 'dining-dirty-alert-minutes', !editable, 'h-11 w-20')}</WithUnit>,
           true,
         )}
         {row(
@@ -320,21 +300,7 @@ function RulesCard() {
         {row(
           '返台时限',
           '包房结账时补了低消、客人还没走（桌台待清台）的，结账后这么多分钟以内可以返台：反结账这张单、回到桌台继续点，补到低消再结。清了台就不能返台。',
-          <span className="flex shrink-0 items-center gap-2 whitespace-nowrap">
-            <Input
-              type="number"
-              inputMode="numeric"
-              min={1}
-              max={MAX_RETURN_WINDOW_MINUTES}
-              value={Number.isNaN(draft.returnWindowMinutes) ? '' : draft.returnWindowMinutes}
-              disabled={!full}
-              onChange={(e) => set({ returnWindowMinutes: e.target.value === '' ? NaN : Number(e.target.value) })}
-              className="num h-10 w-20"
-              aria-label="返台时限（分钟）"
-              data-testid="dining-return-window"
-            />
-            <span className="text-[13px] text-ink-3">分钟</span>
-          </span>,
+          <WithUnit unit="分钟">{intInput('returnWindowMinutes', MAX_RETURN_WINDOW_MINUTES, '返台时限（分钟）', 'dining-return-window', !full)}</WithUnit>,
           true,
         )}
         {row(
@@ -343,18 +309,7 @@ function RulesCard() {
           <span className="flex shrink-0 items-center gap-2 whitespace-nowrap">
             <OnOffSwitch ariaLabel="水吧赠饮" value={draft.firstCupFree} onChange={(on) => full && set({ firstCupFree: on })} on="赠饮" off="都照价" disabled={!full} />
             <span className="text-[13px] text-ink-3">每</span>
-            <Input
-              type="number"
-              inputMode="numeric"
-              min={1}
-              max={MAX_WATER_GIFT_HOURS}
-              value={Number.isNaN(draft.waterGiftHours) ? '' : draft.waterGiftHours}
-              disabled={!full || !draft.firstCupFree}
-              onChange={(e) => set({ waterGiftHours: e.target.value === '' ? NaN : Number(e.target.value) })}
-              className="num h-10 w-16"
-              aria-label="水吧赠饮每几小时一杯"
-              data-testid="dining-water-gift-hours"
-            />
+            {intInput('waterGiftHours', MAX_WATER_GIFT_HOURS, '水吧赠饮每几小时一杯', 'dining-water-gift-hours', !full || !draft.firstCupFree, 'h-10 w-16')}
             <span className="text-[13px] text-ink-3">小时一杯</span>
           </span>,
         )}
@@ -451,9 +406,9 @@ function StationsCard() {
       <SectionTitle
         aside={
           editable && (
-            <Button size="sm" variant="secondary" icon={<Plus className="size-4" />} onClick={() => setEditing('new')} data-testid="dining-station-new">
+            <AddButton onClick={() => setEditing('new')} data-testid="dining-station-new">
               新建档口
-            </Button>
+            </AddButton>
           )
         }
       >
@@ -510,11 +465,7 @@ function StationsCard() {
               <span className="num text-[12px] text-ink-4">排序 {s.sortOrder}</span>
               <StationPrinter s={s} />
               {!s.active && <Badge tone="clay">已停用</Badge>}
-              {editable && (
-                <Button size="sm" variant="ghost" onClick={() => setEditing(s)}>
-                  编辑
-                </Button>
-              )}
+              {editable && <EditButton onClick={() => setEditing(s)} />}
             </li>
           ))}
         </ul>
@@ -636,11 +587,7 @@ function StationDialog({ target, onClose }: { target: KitchenStation | 'new' | n
             className="w-40"
             data-testid="dining-station-outlet"
           >
-            {DINING_OUTLET_KEYS.map((o) => (
-              <option key={o} value={o}>
-                {DINING_OUTLET_LABELS[o]}
-              </option>
-            ))}
+            {optionList(DINING_OUTLET_KEYS, (o) => [o, DINING_OUTLET_LABELS[o]])}
           </Select>
         </Field>
         <Field label="排序" htmlFor="station-order" hint="小的排前面。厨房屏按它排；点单页先按菜品表的先后，菜品表没排的才看它">
@@ -657,11 +604,7 @@ function StationDialog({ target, onClose }: { target: KitchenStation | 'new' | n
         >
           <Select id="station-printer" value={printer} onChange={(e) => setPrinter(e.target.value)} data-testid="dining-station-printer">
             <option value="">不出纸单（只在厨房屏上）</option>
-            {printers.map((p) => (
-              <option key={p.id} value={p.id}>
-                {printerOptionText(p)}
-              </option>
-            ))}
+            {optionList(printers, (p) => [p.id, printerOptionText(p)])}
           </Select>
         </Field>
         <Field
@@ -671,11 +614,7 @@ function StationDialog({ target, onClose }: { target: KitchenStation | 'new' | n
         >
           <Select id="station-parent" value={parent} disabled={hasChildren || busy} onChange={(e) => setParent(e.target.value)} data-testid="dining-station-parent">
             <option value="">没有（独立档口或总档口）</option>
-            {parents.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
+            {optionList(parents, (s) => [s.id, s.name])}
           </Select>
         </Field>
         {target !== 'new' && <OnOffSwitch ariaLabel="档口状态" value={active} onChange={setActive} />}
@@ -705,9 +644,9 @@ function TablesCard() {
               <Button size="sm" variant="ghost" icon={<FileUp className="size-4" />} onClick={() => setImporting(true)} data-testid="dining-table-import">
                 批量导入
               </Button>
-              <Button size="sm" variant="secondary" icon={<Plus className="size-4" />} onClick={() => setEditing('new')} data-testid="dining-table-new">
+              <AddButton onClick={() => setEditing('new')} data-testid="dining-table-new">
                 新建桌台
-              </Button>
+              </AddButton>
             </div>
           )
         }
@@ -739,11 +678,7 @@ function TablesCard() {
               <span className="text-[12px] text-ink-4">开台 {t.sessionCount} 次</span>
               <span className="num text-[12px] text-ink-4">排序 {t.sortOrder}</span>
               {!t.active && <Badge tone="clay">已停用</Badge>}
-              {editable && (
-                <Button size="sm" variant="ghost" onClick={() => setEditing(t)}>
-                  编辑
-                </Button>
-              )}
+              {editable && <EditButton onClick={() => setEditing(t)} />}
             </li>
           ))}
         </ul>
@@ -826,15 +761,10 @@ function TableDialog({ target, roomTypes, onClose }: { target: DiningTable | 'ne
         </Field>
         <Field label="分区" htmlFor="table-area" hint="分区在「餐饮设置 → 分区」里加、改名、排序、开自助餐">
           <Select id="table-area" value={area} onChange={(e) => setArea(e.target.value)} data-testid="dining-table-area">
-            {(zones ?? [])
-              .filter((z) => z.active || (opened && opened !== 'new' && opened.area === z.name))
-              .map((z) => (
-                <option key={z.id} value={z.name}>
-                  {z.name}
-                  {z.active ? '' : '（已停用）'}
-                  {z.buffet ? ' · 自助餐' : ''}
-                </option>
-              ))}
+            {optionList(
+              (zones ?? []).filter((z) => z.active || (opened && opened !== 'new' && opened.area === z.name)),
+              (z) => [z.name, `${z.name}${z.active ? '' : '（已停用）'}${z.buffet ? ' · 自助餐' : ''}`],
+            )}
             {/* 区名不在分区列表里的老桌：照旧能留着，改了以后就不再出现（CF5） */}
             {opened && opened !== 'new' && opened.area && !(zones ?? []).some((z) => z.name === opened.area) && <option value={opened.area}>{opened.area}（原区域）</option>}
             <option value="">不分区</option>
@@ -853,14 +783,10 @@ function TableDialog({ target, roomTypes, onClose }: { target: DiningTable | 'ne
           <Field label="包房房型" htmlFor="table-room-type" hint="挂了房型就是包房：低消按房型，服务费跟门店默认">
             <Select id="table-room-type" value={roomTypeId ?? ''} onChange={(e) => setRoomTypeId(Number(e.target.value) || null)} className="w-44" data-testid="dining-table-room-type">
               <option value="">不是包房</option>
-              {roomTypes
-                .filter((r) => r.active || r.id === roomTypeId)
-                .map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.name}
-                    {r.active ? '' : '（停用）'}
-                  </option>
-                ))}
+              {optionList(
+                roomTypes.filter((r) => r.active || r.id === roomTypeId),
+                (r) => [r.id, `${r.name}${r.active ? '' : '（停用）'}`],
+              )}
             </Select>
           </Field>
         </div>

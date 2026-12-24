@@ -4,7 +4,7 @@
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
-import { HandHeart, Plus } from 'lucide-react';
+import { HandHeart } from 'lucide-react';
 import { PRICE_TIERS } from '@shared/catalog';
 import {
   CALL_TYPE_LABELS,
@@ -31,7 +31,7 @@ import { Badge, Button, Card, Notice, PendingBadge, SectionTitle, Segmented, Sel
 import { AdminPage, PriceSheetLink } from './AdminShell';
 import { SubPane } from '../../components/SubNav';
 import { TechnicianDialog } from '../technicians/TechnicianDialog';
-import { OnOffSwitch } from './formParts';
+import { AddButton, EditButton, OnOffSwitch, RuleRow, optionList } from './formParts';
 import { useSaving } from './useSaving';
 
 const adminKey = ['admin', 'technicians'] as const;
@@ -88,16 +88,9 @@ function RulesCard() {
     });
 
   const row = (label: string, hint: string, control: React.ReactNode, pending = false) => (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
-      <div className="min-w-[200px] flex-1">
-        <p className="flex items-center gap-2 text-[14px] font-bold">
-          {label}
-          {pending && <PendingBadge title="按汤泉常见做法先定的默认，待店主确认" />}
-        </p>
-        <p className="text-[12.5px] text-ink-3">{hint}</p>
-      </div>
+    <RuleRow label={label} hint={hint} badge={pending && <PendingBadge title="按汤泉常见做法先定的默认，待店主确认" />}>
       {control}
-    </div>
+    </RuleRow>
   );
 
   return (
@@ -151,13 +144,10 @@ function RulesCard() {
             className="w-32"
             data-testid="technician-ranking-refresh"
           >
-            {[...new Set([...RANKING_REFRESH_CHOICES, draft.rankingRefreshSeconds])]
-              .sort((a, b) => a - b)
-              .map((n) => (
-                <option key={n} value={n}>
-                  {n < 60 ? `${n} 秒` : `${n / 60} 分钟`}
-                </option>
-              ))}
+            {optionList(
+              [...new Set([...RANKING_REFRESH_CHOICES, draft.rankingRefreshSeconds])].sort((a, b) => a - b),
+              (n) => [n, n < 60 ? `${n} 秒` : `${n / 60} 分钟`],
+            )}
           </Select>,
           true,
         )}
@@ -201,9 +191,9 @@ function RosterCard() {
       <SectionTitle
         aside={
           editable && (
-            <Button size="sm" variant="secondary" icon={<Plus className="size-4" />} onClick={() => setEditing('new')} data-testid="technician-new">
+            <AddButton onClick={() => setEditing('new')} data-testid="technician-new">
               新建技师
-            </Button>
+            </AddButton>
           )
         }
       >
@@ -261,11 +251,7 @@ function RosterCard() {
               <span className="text-[12px] text-ink-4">{t.lineCount ? `已挂 ${t.lineCount} 项` : '还没有挂过'}</span>
               {!t.active && <Badge tone="clay">已停用</Badge>}
               {t.active && !t.listed && <Badge tone="clay">未挂牌</Badge>}
-              {editable && (
-                <Button size="sm" variant="ghost" onClick={() => setEditing(t)}>
-                  编辑
-                </Button>
-              )}
+              {editable && <EditButton onClick={() => setEditing(t)} />}
             </li>
           ))}
         </ul>
@@ -315,7 +301,7 @@ function ItemsCard() {
     <Card className="p-5" data-testid="technician-items">
       <SectionTitle aside={!editable && <Badge>能管理价目的岗位可改</Badge>}>需要技师的项目</SectionTitle>
       <p className="mt-1 text-[12.5px] text-ink-3">勾上的项目在技师功能开启后挂账时要选技师（按摩、足疗、搓澡等）。也可以在「价目与套餐」里逐个项目设置。现在 {required} 个在售项目需要技师。</p>
-      <PriceSheetLink sheet="massage" className="mt-2" />
+      <PriceSheetLink />
       {items.length === 0 ? (
         <p className="mt-4 rounded-lg border border-dashed border-line-strong px-4 py-8 text-center text-[13px] text-ink-3">价目表里还没有项目</p>
       ) : (

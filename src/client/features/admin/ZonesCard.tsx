@@ -4,55 +4,49 @@
 
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, Plus } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { MAX_DINING_ZONES, MAX_TABLE_AREA, type DiningZone, type DiningZonesAdmin } from '@shared/dining';
-import { api, errorMessage } from '../../lib/api';
-import { composing } from '../../lib/keymap';
+import { api } from '../../lib/api';
 import { useCan } from '../../lib/session';
 import { cn } from '../../lib/utils';
-import { Badge, Button, Card, Field, IconButton, Input, Notice, SectionTitle, Skeleton } from '../../components/ui';
+import { Badge, Button, Card, Field, Input, Notice, SectionTitle, Skeleton } from '../../components/ui';
 import { Dialog } from '../../components/Overlay';
-import { DialogActions, OnOffSwitch } from './formParts';
+import { DialogActions, EditButton, NameInput, OnOffSwitch, OrderButtons } from './formParts';
+import { useTaggedSaving } from './useSaving';
+import { swapped } from './listOps';
 
 export const zonesKey = ['admin', 'dining', 'zones'] as const;
 export const useDiningZones = (enabled = true) => useQuery({ queryKey: zonesKey, queryFn: () => api.get<DiningZonesAdmin>('/api/admin/dining/zones'), enabled });
 
+/** 分区改好了：存进缓存；桌台页的分区顺序、传菜单的区域、平板的自助桌都跟着变 */
+function useZonesSaved() {
+  const qc = useQueryClient();
+  return (next: DiningZonesAdmin) => {
+    qc.setQueryData(zonesKey, next);
+    void qc.invalidateQueries({ queryKey: ['dining'] });
+    void qc.invalidateQueries({ queryKey: ['admin', 'dining'], predicate: (x) => x.queryKey[2] !== 'zones' });
+  };
+}
+
 export function ZonesCard() {
   const can = useCan();
-  const qc = useQueryClient();
+  const saved = useZonesSaved();
   const q = useDiningZones();
   const [name, setName] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+  const { busy, error, setError, run } = useTaggedSaving<string>();
   const [editing, setEditing] = useState<DiningZone | null>(null);
   const editable = can('catalog.manage') || can('dining.settings');
   if (!q.data) return <Skeleton className="h-40" />;
   const { zones, unlisted, buffetLive } = q.data;
 
-  const run = async (tag: string, call: () => Promise<DiningZonesAdmin>) => {
-    setBusy(tag);
-    setError(null);
-    try {
-      qc.setQueryData(zonesKey, await call());
-      // 桌台页的分区顺序、传菜单的区域、平板的自助桌都跟着变
-      void qc.invalidateQueries({ queryKey: ['dining'] });
-      void qc.invalidateQueries({ queryKey: ['admin', 'dining'], predicate: (x) => x.queryKey[2] !== 'zones' });
-      return true;
-    } catch (e) {
-      setError(errorMessage(e));
-      return false;
-    } finally {
-      setBusy(null);
-    }
-  };
+  const send = (tag: string, call: () => Promise<DiningZonesAdmin>) => run(tag, async () => saved(await call()));
   const add = (n = name.trim()) => {
     if (!n) return setError('请填分区名，例如「大厅」「2 楼」');
-    void run(`add:${n}`, () => api.post<DiningZonesAdmin>('/api/admin/dining/zones', { name: n, active: true, buffet: false })).then((ok) => ok && n === name.trim() && setName(''));
+    void send(`add:${n}`, () => api.post<DiningZonesAdmin>('/api/admin/dining/zones', { name: n, active: true, buffet: false })).then((ok) => ok && n === name.trim() && setName(''));
   };
   const move = (i: number, d: -1 | 1) => {
-    const ids = zones.map((z) => z.id);
-    [ids[i], ids[i + d]] = [ids[i + d]!, ids[i]!];
-    void run(`move:${zones[i]!.id}`, () => api.put<DiningZonesAdmin>('/api/admin/dining/zones/order', { ids }));
+    const ids = swapped(zones, i, d).map((z) => z.id);
+    void send(`move:${zones[i]!.id}`, () => api.put<DiningZonesAdmin>('/api/admin/dining/zones/order', { ids }));
   };
   const buffetOn = zones.filter((z) => z.buffet && z.active);
 
@@ -71,20 +65,7 @@ export function ZonesCard() {
       {editable && (
         <div className="mt-3 flex flex-wrap items-end gap-2">
           <Field label={`分区名（最多 ${MAX_TABLE_AREA} 字，一家店最多 ${MAX_DINING_ZONES} 个）`} htmlFor="zone-name" error={error} className="min-w-[12rem] flex-1">
-            <Input
-              id="zone-name"
-              value={name}
-              maxLength={MAX_TABLE_AREA}
-              onChange={(e) => setName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !composing(e)) {
-                  e.preventDefault();
-                  add();
-                }
-              }}
-              enterKeyHint="done"
-              data-testid="dining-zone-name"
-            />
+            <NameInput id="zone-name" value={name} max={MAX_TABLE_AREA} onChange={setName} onEnter={add} testId="dining-zone-name" />
           </Field>
           <Button icon={<Plus className="size-4" />} loading={busy === `add:${name.trim()}`} disabled={zones.length >= MAX_DINING_ZONES} onClick={() => add()} data-testid="dining-zone-add">
             加分区
@@ -112,16 +93,7 @@ export function ZonesCard() {
         <ul className="mt-4 divide-y divide-line/70 rounded-lg border border-line">
           {zones.map((z, i) => (
             <li key={z.id} className={cn('flex items-center gap-2 px-3 py-2', !z.active && 'bg-paper-2/50')} data-testid={`dining-zone-${z.name}`}>
-              {editable && (
-                <span className="-ml-1 flex shrink-0">
-                  <IconButton label={`「${z.name}」往前排`} disabled={i === 0 || busy !== null} onClick={() => move(i, -1)}>
-                    <ArrowUp className="size-4" />
-                  </IconButton>
-                  <IconButton label={`「${z.name}」往后排`} disabled={i === zones.length - 1 || busy !== null} onClick={() => move(i, 1)}>
-                    <ArrowDown className="size-4" />
-                  </IconButton>
-                </span>
-              )}
+              {editable && <OrderButtons name={z.name} index={i} count={zones.length} disabled={busy !== null} onMove={(d) => move(i, d)} />}
               <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-0.5">
                 <span className={cn('text-[14.5px] font-bold', !z.active && 'text-ink-3')}>{z.name}</span>
                 {z.buffet && <Badge tone="pine">自助餐</Badge>}
@@ -131,11 +103,7 @@ export function ZonesCard() {
                   {z.openCount ? ` · ${z.openCount} 桌在用` : ''}
                 </span>
               </span>
-              {editable && (
-                <Button size="sm" variant="ghost" className="shrink-0" onClick={() => setEditing(z)} data-testid={`dining-zone-edit-${z.name}`}>
-                  编辑
-                </Button>
-              )}
+              {editable && <EditButton className="shrink-0" onClick={() => setEditing(z)} data-testid={`dining-zone-edit-${z.name}`} />}
             </li>
           ))}
         </ul>
@@ -146,13 +114,12 @@ export function ZonesCard() {
 }
 
 function ZoneDialog({ target, onClose }: { target: DiningZone | null; onClose: () => void }) {
-  const qc = useQueryClient();
+  const saved = useZonesSaved();
   const [name, setName] = useState('');
   const [buffet, setBuffet] = useState(false);
   const [active, setActive] = useState(true);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [busy, setBusy] = useState<'save' | 'delete' | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, setError, run } = useTaggedSaving<'save' | 'delete'>();
   const [opened, setOpened] = useState<DiningZone | null>(null);
   if (target !== opened) {
     setOpened(target);
@@ -167,24 +134,15 @@ function ZoneDialog({ target, onClose }: { target: DiningZone | null; onClose: (
   const renamed = n !== target.name;
   const changed = renamed || buffet !== target.buffet || active !== target.active;
 
-  const call = async (what: 'save' | 'delete') => {
-    setBusy(what);
-    setError(null);
-    try {
+  const call = (what: 'save' | 'delete') =>
+    run(what, async () => {
       const next =
         what === 'save'
           ? await api.put<DiningZonesAdmin>(`/api/admin/dining/zones/${target.id}`, { name: n, buffet, active })
           : await api.post<DiningZonesAdmin>(`/api/admin/dining/zones/${target.id}/delete`, {});
-      qc.setQueryData(zonesKey, next);
-      void qc.invalidateQueries({ queryKey: ['dining'] });
-      void qc.invalidateQueries({ queryKey: ['admin', 'dining'], predicate: (x) => x.queryKey[2] !== 'zones' });
+      saved(next);
       onClose();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(null);
-    }
-  };
+    });
 
   return (
     <Dialog

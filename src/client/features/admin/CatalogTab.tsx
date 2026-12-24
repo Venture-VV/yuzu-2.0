@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { Plus, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { RotateCcw, Search, Trash2 } from 'lucide-react';
 import {
   CLOCK_KIND_LABELS,
   CLOCK_KINDS,
@@ -40,7 +40,8 @@ import { ItemRoomGroupsPane } from './ItemRoomGroupsPane';
 import { OfficialTablePane } from './OfficialTablePane';
 import type { ItemRooms } from '@shared/room-waits';
 import { ADMIN_SECTIONS } from '@shared/admin';
-import { OnOffSwitch } from './formParts';
+import { AddButton, OnOffSwitch, DialogActions } from './formParts';
+import { useSaving } from './useSaving';
 
 /** 消费项目上写的「能在哪些房间做」（只读，FJ24）：没单独设的跟房型；单独设了的写几个房型、几间房 */
 function itemRoomsText(i: ItemRooms | null): string {
@@ -123,9 +124,7 @@ export function CatalogTab() {
                     data-testid="catalog-items-search"
                   />
                 </div>
-                <Button size="sm" variant="secondary" icon={<Plus className="size-4" />} onClick={() => setEditing({ kind: 'item', data: null })}>
-                  新增项目
-                </Button>
+                <AddButton onClick={() => setEditing({ kind: 'item', data: null })}>新增项目</AddButton>
               </div>
             }
           >
@@ -278,13 +277,7 @@ export function CatalogTab() {
       </SubPane>
       <SubPane tab="plans">
         <Card className="p-5">
-          <SectionTitle
-            aside={
-              <Button size="sm" variant="secondary" icon={<Plus className="size-4" />} onClick={() => setEditing({ kind: 'plan', data: null })}>
-                新增套餐
-              </Button>
-            }
-          >
+          <SectionTitle aside={<AddButton onClick={() => setEditing({ kind: 'plan', data: null })}>新增套餐</AddButton>}>
             <span className="flex items-center gap-2">
               充值套餐 <PendingBadge title="实际充值与赠送方案待店主确认" />
             </span>
@@ -352,8 +345,7 @@ function PlanDialog({ editing, onClose }: { editing: Extract<Editing, { kind: 'p
   const [note, setNote] = useState('');
   const [active, setActive] = useState(true);
   const [sort, setSort] = useState('0');
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const { busy: saving, error, setError, run } = useSaving();
   const [last, setLast] = useState<Editing>(null);
 
   if (editing !== last) {
@@ -377,20 +369,14 @@ function PlanDialog({ editing, onClose }: { editing: Extract<Editing, { kind: 'p
     if (bonusCents === null) return setError('赠金格式不正确');
     const days = validDays.trim() ? Number(validDays.trim()) : null;
     if (days !== null && (!Number.isInteger(days) || days < 1 || days > 3650)) return setError('赠金有效期请填 1–3650 天，长期有效请留空');
-    setSaving(true);
-    setError(null);
-    try {
+    await run(async () => {
       const body = { name, payAmount: cents, bonusAmount: bonusCents, bonusValidDays: days, note, active, sortOrder: Number(sort) || 0 };
       const result: Catalog = editing?.data ? await api.put(`/api/plans/${editing.data.id}`, body) : await api.post('/api/plans', body);
       qc.setQueryData(['catalog', true], result);
       void qc.invalidateQueries({ queryKey: ['catalog', false] });
       toast({ tone: 'success', title: '已保存' });
       onClose();
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setSaving(false);
-    }
+    });
   };
 
   return (
@@ -398,16 +384,7 @@ function PlanDialog({ editing, onClose }: { editing: Extract<Editing, { kind: 'p
       open={!!editing}
       onClose={onClose}
       title={`${editing?.data ? '编辑' : '新增'}充值套餐`}
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose}>
-            取消
-          </Button>
-          <Button variant="primary" loading={saving} onClick={save}>
-            保存
-          </Button>
-        </>
-      }
+      footer={<DialogActions busy={saving} onCancel={onClose} onConfirm={save} cancelVariant="secondary" cancelDisabled={false} />}
     >
       <div className="grid gap-4">
         <Field label="名称" htmlFor="c-name">
@@ -480,8 +457,7 @@ function ItemDialog({ editing, onClose }: { editing: Extract<Editing, { kind: 'i
   const [code, setCode] = useState('');
   const [active, setActive] = useState(true);
   const [sort, setSort] = useState('0');
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const { busy: saving, error, setError, run } = useSaving();
   const [last, setLast] = useState<Editing>(null);
   /** 删除、恢复（CY2）：确认删除的小弹窗开着、请求在路上、删除没成的原因 */
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -545,9 +521,7 @@ function ItemDialog({ editing, onClose }: { editing: Extract<Editing, { kind: 'i
     if (minutes !== null && (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440)) return setError('时长应为 1–1440 分钟');
     const prepMinutes = prep.trim() ? Number(prep) : null;
     if (prepMinutes !== null && (!Number.isInteger(prepMinutes) || prepMinutes < 1 || prepMinutes > MAX_PREP_MINUTES)) return setError(`准备时长应为 1–${MAX_PREP_MINUTES} 分钟`);
-    setSaving(true);
-    setError(null);
-    try {
+    await run(async () => {
       const body = {
         name,
         category,
@@ -574,11 +548,7 @@ function ItemDialog({ editing, onClose }: { editing: Extract<Editing, { kind: 'i
       void qc.invalidateQueries({ queryKey: ['catalog', false] });
       toast({ tone: 'success', title: '已保存' });
       onClose();
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setSaving(false);
-    }
+    });
   };
 
   /**
@@ -624,7 +594,7 @@ function ItemDialog({ editing, onClose }: { editing: Extract<Editing, { kind: 'i
       width="max-w-xl"
       title={`${editing?.data ? '编辑' : '新增'}消费项目`}
       footer={
-        <>
+        <DialogActions busy={saving} onCancel={onClose} onConfirm={save} cancelVariant="secondary" cancelDisabled={false} testId="item-save">
           {editing?.data &&
             (deleted ? (
               <Button
@@ -654,13 +624,7 @@ function ItemDialog({ editing, onClose }: { editing: Extract<Editing, { kind: 'i
                 删除
               </Button>
             ))}
-          <Button variant="secondary" onClick={onClose}>
-            取消
-          </Button>
-          <Button variant="primary" loading={saving} onClick={save} data-testid="item-save">
-            保存
-          </Button>
-        </>
+        </DialogActions>
       }
     >
       <div className="grid gap-4">

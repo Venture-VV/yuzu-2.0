@@ -18,7 +18,7 @@ import { api, errorMessage } from '../../lib/api';
 import { useCan } from '../../lib/session';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Input, Notice, PendingBadge, SectionTitle, Segmented, Skeleton } from '../../components/ui';
-import { OnOffSwitch } from './formParts';
+import { OnOffSwitch, RuleRow } from './formParts';
 import { useSaving } from './useSaving';
 
 const alertsKey = ['clockroom', 'alert-settings'] as const;
@@ -65,15 +65,18 @@ export function ClockroomAlertsCard() {
   );
 
   const row = (label: string, hint: string, control: React.ReactNode) => (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
-      <div className="min-w-[200px] flex-1">
-        <p className="flex items-center gap-2 text-[14px] font-bold">
-          {label} <PendingBadge title="技师板块方案的默认做法（JF3–JF5），待店主确认" />
-        </p>
-        <p className="text-[12.5px] text-ink-3">{hint}</p>
-      </div>
+    <RuleRow
+      label={label}
+      hint={hint}
+      badge={
+        <>
+          {' '}
+          <PendingBadge title="技师板块方案的默认做法（JF3–JF5），待店主确认" />
+        </>
+      }
+    >
       {control}
-    </div>
+    </RuleRow>
   );
 
   return (

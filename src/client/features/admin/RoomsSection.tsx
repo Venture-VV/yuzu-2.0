@@ -12,7 +12,6 @@
 import { useState, type ReactNode } from 'react';
 import { Link, Navigate, useParams } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { Plus } from 'lucide-react';
 import { formatYuan, centsToInput, parseYuan } from '@shared/money';
 import {
   DEFAULT_BLOCK_MINUTES,
@@ -53,8 +52,9 @@ import { RoomItemMatrixCard } from './RoomItemMatrixCard';
 import { RoomArrangeRulesCard, RoomBillingRulesCard } from './RoomCenterRulesCard';
 import { HallZonesCard } from './HallZonesCard';
 import { RoomTypeImportCard } from './RoomTypeImportCard';
-import { DialogActions, OnOffSwitch } from './formParts';
+import { AddButton, DialogActions, EditButton, OnOffSwitch, RuleRow, WithUnit, optionList } from './formParts';
 import { useSaving } from './useSaving';
+import { clockMinute } from './listOps';
 
 /**
  * 二级页签（8.0.17，写进地址 /admin/rooms/<页签>）。店主 2026-12-15（FJ1）：第一个是房型与房价的树，规则分三组放一页，导入导出放最后。
@@ -170,15 +170,6 @@ function ImportPane() {
   );
 }
 
-/** "12:00" → 720；格式不对返回 null */
-const parseClock = (v: string) => {
-  const m = /^(\d{1,2}):(\d{2})$/.exec(v.trim());
-  if (!m) return null;
-  const h = Number(m[1]);
-  const min = Number(m[2]);
-  return h <= 23 && min <= 59 ? h * 60 + min : null;
-};
-
 function RulesCard() {
   const can = useCan();
   const qc = useQueryClient();
@@ -196,8 +187,8 @@ function RulesCard() {
   if (admin.data && !draft) setDraft(toDraft(admin.data.rules));
   if (!draft || !admin.data) return <Skeleton className="h-48" />;
   const editable = can('settings.manage');
-  const checkoutMinute = parseClock(draft.checkout);
-  const lateFullMinute = parseClock(draft.lateFull);
+  const checkoutMinute = clockMinute(draft.checkout);
+  const lateFullMinute = clockMinute(draft.lateFull);
   const grace = Number(draft.grace);
   const deposit = parseYuan(draft.deposit || '0');
   const problem =
@@ -229,16 +220,9 @@ function RulesCard() {
   };
 
   const row = (label: string, hint: string, control: React.ReactNode, pending = false) => (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
-      <div className="min-w-[200px] flex-1">
-        <p className="flex items-center gap-2 text-[14px] font-bold">
-          {label}
-          {pending && <PendingBadge title="按洗浴中心客房、酒店常见做法先定的默认，待店主确认" />}
-        </p>
-        <p className="text-[12.5px] text-ink-3">{hint}</p>
-      </div>
+    <RuleRow label={label} hint={hint} badge={pending && <PendingBadge title="按洗浴中心客房、酒店常见做法先定的默认，待店主确认" />}>
       {control}
-    </div>
+    </RuleRow>
   );
   const clockInput = (value: string, onChange: (v: string) => void, label: string, testId: string) => (
     <Input
@@ -277,7 +261,7 @@ function RulesCard() {
         {row(
           '钟点房超时宽限',
           '钟点房超过已付时段多少分钟内不补下一段。打开「新房费计价」、价格表里按「客房」收的房，用价格表那一行的宽限，不看这里。',
-          <span className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+          <WithUnit unit="分钟">
             <Input
               fullWidth={false}
               type="number"
@@ -291,8 +275,7 @@ function RulesCard() {
               aria-label="钟点房超时宽限（分钟）"
               data-testid="rooms-grace"
             />
-            <span className="text-[13px] text-ink-3">分钟</span>
-          </span>,
+          </WithUnit>,
           true,
         )}
         {row(
@@ -338,9 +321,9 @@ function TypesCard() {
       <SectionTitle
         aside={
           editable && (
-            <Button size="sm" variant="secondary" icon={<Plus className="size-4" />} onClick={() => setEditing('new')} data-testid="rooms-type-new">
+            <AddButton onClick={() => setEditing('new')} data-testid="rooms-type-new">
               新建房型
-            </Button>
+            </AddButton>
           )
         }
       >
@@ -363,11 +346,7 @@ function TypesCard() {
               <span className="text-[12px] text-ink-4">{t.roomCount} 间</span>
               <span className="num text-[12px] text-ink-4">排序 {t.sortOrder}</span>
               {!t.active && <Badge tone="clay">已停用</Badge>}
-              {editable && (
-                <Button size="sm" variant="ghost" onClick={() => setEditing(t)}>
-                  编辑
-                </Button>
-              )}
+              {editable && <EditButton onClick={() => setEditing(t)} />}
             </li>
           ))}
         </ul>
@@ -543,9 +522,9 @@ function RoomsCard() {
       <SectionTitle
         aside={
           editable && (
-            <Button size="sm" variant="secondary" icon={<Plus className="size-4" />} onClick={() => setEditing('new')} disabled={!types.some((t) => t.active)} data-testid="rooms-room-new">
+            <AddButton onClick={() => setEditing('new')} disabled={!types.some((t) => t.active)} data-testid="rooms-room-new">
               新建房间
-            </Button>
+            </AddButton>
           )
         }
       >
@@ -578,11 +557,7 @@ function RoomsCard() {
               {r.occupied && <Badge tone="yuzu">在住</Badge>}
               <span className="num text-[12px] text-ink-4">排序 {r.sortOrder}</span>
               {!r.active && <Badge tone="clay">已停用</Badge>}
-              {editable && (
-                <Button size="sm" variant="ghost" onClick={() => setEditing(r)}>
-                  编辑
-                </Button>
-              )}
+              {editable && <EditButton onClick={() => setEditing(r)} />}
             </li>
           ))}
         </ul>
@@ -682,12 +657,7 @@ function RoomDialog({
           <Field label="空间台账" htmlFor="room-space" hint={mustPick ? '台账里已有客房：新建房间要选一个空间，房号就是空间编码' : '挂上后房号就是空间编码；只列在用、还没挂的「客房」空间'}>
             <Select id="room-space" value={spaceId ?? ''} onChange={(e) => setSpaceId(Number(e.target.value) || null)} data-testid="rooms-room-space">
               <option value="">{mustPick ? '请选择空间' : '不挂接（手工房号）'}</option>
-              {spaceChoices.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.code}
-                  {s.displayName && s.displayName !== s.code ? ` · ${s.displayName}` : ''}（{s.floorCode}）{s.active ? '' : '（已停用）'}
-                </option>
-              ))}
+              {optionList(spaceChoices, (s) => [s.id, `${s.code}${s.displayName && s.displayName !== s.code ? ` · ${s.displayName}` : ''}（${s.floorCode}）${s.active ? '' : '（已停用）'}`])}
             </Select>
           </Field>
         )}
@@ -744,12 +714,7 @@ function RoomDialog({
         </div>
         <Field label="房型" htmlFor="room-type">
           <Select id="room-type" value={typeId ?? ''} onChange={(e) => setTypeId(Number(e.target.value) || null)} data-testid="rooms-room-type">
-            {choices.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name} · {ROOM_KIND_LABELS[t.kind]} {formatYuan(t.price)}
-                {t.active ? '' : '（已停用）'}
-              </option>
-            ))}
+            {optionList(choices, (t) => [t.id, `${t.name} · ${ROOM_KIND_LABELS[t.kind]} ${formatYuan(t.price)}${t.active ? '' : '（已停用）'}`])}
           </Select>
         </Field>
         {target !== 'new' && <OnOffSwitch ariaLabel="房间状态" value={active} onChange={setActive} />}

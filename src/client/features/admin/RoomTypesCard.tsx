@@ -3,7 +3,6 @@
 
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Plus } from 'lucide-react';
 import { MAX_ROOM_TYPE_NAME, ROOM_CHARGE_MODE_LABELS, type DiningRoomType, type RoomChargeMode } from '@shared/dining-v8224';
 import type { TablesAdmin } from '@shared/dining';
 import { centsToInput, formatYuan, parseYuan } from '@shared/money';
@@ -11,19 +10,14 @@ import { api } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, Card, Field, Input, MoneyInput, Notice, PendingBadge, SectionTitle, Segmented } from '../../components/ui';
-import { DialogActions, OnOffSwitch } from './formParts';
+import { Badge, Card, Field, Input, MoneyInput, Notice, PendingBadge, SectionTitle, Segmented } from '../../components/ui';
+import { AddButton, DialogActions, EditButton, OnOffSwitch } from './formParts';
 import { useSaving } from './useSaving';
+import { clockMinute } from './listOps';
+import { minuteText } from '../../lib/rooms';
 
-/** 「14:00」↔ 一天里的第几分钟 */
-const hhmm = (m: number | null) => (m === null ? '' : `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
-const minuteOf = (text: string): number | null => {
-  const m = /^(\d{1,2}):(\d{2})$/.exec(text.trim());
-  if (!m) return null;
-  const h = Number(m[1]);
-  const mi = Number(m[2]);
-  return h < 24 && mi < 60 ? h * 60 + mi : null;
-};
+/** 一天里的第几分钟 →「14:00」，没设的空着 */
+const hhmm = (m: number | null) => (m === null ? '' : minuteText(m));
 
 /** 房型一行的说明：「低消 ¥500 · 中消 ¥300（2 人以下）」「只收房费 ¥88」 */
 export function roomTypeText(r: DiningRoomType): string {
@@ -39,9 +33,9 @@ export function RoomTypesCard({ data, queryKey, editable }: { data: TablesAdmin;
       <SectionTitle
         aside={
           editable && (
-            <Button size="sm" variant="secondary" icon={<Plus className="size-4" />} onClick={() => setEditing('new')} data-testid="room-type-new">
+            <AddButton onClick={() => setEditing('new')} data-testid="room-type-new">
               新建房型
-            </Button>
+            </AddButton>
           )
         }
       >
@@ -65,11 +59,7 @@ export function RoomTypesCard({ data, queryKey, editable }: { data: TablesAdmin;
               <span className="min-w-0 flex-1 text-[12.5px] text-ink-3">{roomTypeText(r)}</span>
               <span className="text-[12px] text-ink-4">{r.tableCount ?? 0} 张桌</span>
               {!r.active && <Badge tone="clay">已停用</Badge>}
-              {editable && (
-                <Button size="sm" variant="ghost" onClick={() => setEditing(r)}>
-                  编辑
-                </Button>
-              )}
+              {editable && <EditButton onClick={() => setEditing(r)} />}
             </li>
           ))}
         </ul>
@@ -108,8 +98,8 @@ function RoomTypeDialog({ target, queryKey, onClose }: { target: DiningRoomType 
     setError(null);
   }
   const cents = (t: string) => (t.trim() ? parseYuan(t) : 0);
-  const start = midStart.trim() ? minuteOf(midStart) : null;
-  const end = midEnd.trim() ? minuteOf(midEnd) : null;
+  const start = midStart.trim() ? clockMinute(midStart) : null;
+  const end = midEnd.trim() ? clockMinute(midEnd) : null;
   const guests = midGuests.trim() ? Number(midGuests) : null;
   const problem = (() => {
     if (!name.trim()) return '请写房型名称';

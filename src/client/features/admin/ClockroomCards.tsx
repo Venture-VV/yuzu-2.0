@@ -3,7 +3,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Trash2 } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import {
   AFTER_DESIGNATED_LABELS,
   AFTER_ROTATION_LABELS,
@@ -29,12 +29,12 @@ import { TECH_TIER_LABELS, type TechnicianAdmin } from '@shared/technicians';
 import { api } from '../../lib/api';
 import { useCatalog } from '../../lib/queries';
 import { useCan } from '../../lib/session';
-import { formatDateTime } from '../../lib/utils';
+import { cn, formatDateTime } from '../../lib/utils';
 import { Money } from '../../components/Money';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Notice, PendingBadge, SectionTitle, Segmented, Select, Skeleton } from '../../components/ui';
 import { fromMinuteDraft, PerMinuteEditor, toMinuteDraft, type PerMinuteDraft } from './PerMinuteEditor';
-import { OnOffSwitch } from './formParts';
+import { AddButton, OnOffSwitch, RuleRow, optionList } from './formParts';
 import { useSaving } from './useSaving';
 
 const adminKey = ['admin', 'technicians'] as const;
@@ -62,16 +62,40 @@ export function ClockroomRulesCard() {
       toast({ tone: 'success', title: '钟房与轮钟规则已保存', body: '之后的派钟、下钟、退钟按新规则排位。' });
     });
 
+  /** 一格整数：只收 min–max */
+  const intInput = (
+    key: 'rejectEndAfter' | 'singleClockMaxMinutes' | 'defaultMinutes' | 'remindMinutes' | 'changeItemMinutes' | 'callLateMinutes' | 'overrunMinutes' | 'prepMinutes',
+    min: number,
+    max: number,
+    width: string,
+    label: string,
+    testId?: string,
+    locked = !editable,
+  ) => (
+    <Input
+      value={String(draft[key])}
+      inputMode="numeric"
+      disabled={locked}
+      onChange={(e) => set({ [key]: num(e.target.value, min, max) })}
+      fullWidth={false}
+      className={cn('num h-9', width)}
+      aria-label={label}
+      data-testid={testId}
+    />
+  );
   const row = (label: string, hint: string, control: React.ReactNode) => (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
-      <div className="min-w-[200px] flex-1">
-        <p className="flex items-center gap-2 text-[14px] font-bold">
-          {label} <PendingBadge title="按汤泉、足浴行业常见做法先定的默认，待店主确认" />
-        </p>
-        <p className="text-[12.5px] text-ink-3">{hint}</p>
-      </div>
+    <RuleRow
+      label={label}
+      hint={hint}
+      badge={
+        <>
+          {' '}
+          <PendingBadge title="按汤泉、足浴行业常见做法先定的默认，待店主确认" />
+        </>
+      }
+    >
       {control}
-    </div>
+    </RuleRow>
   );
 
   return (
@@ -106,15 +130,7 @@ export function ClockroomRulesCard() {
           <div className="flex flex-wrap items-center gap-2">
             <OnOffSwitch ariaLabel="被退钟回原位" value={draft.rejectKeepsPlace} onChange={(on) => set({ rejectKeepsPlace: on })} on="回到原位" off="不回原位" disabled={!editable} />
             <span className="text-[13px] text-ink-3">连续</span>
-            <Input
-              value={String(draft.rejectEndAfter)}
-              inputMode="numeric"
-              disabled={!editable}
-              onChange={(e) => set({ rejectEndAfter: num(e.target.value, 0, 20) })}
-              fullWidth={false}
-              className="num h-9 w-14"
-              aria-label="连续被退钟次数"
-            />
+            {intInput('rejectEndAfter', 0, 20, 'w-14', '连续被退钟次数')}
             <span className="text-[13px] text-ink-3">次排到队尾</span>
           </div>,
         )}
@@ -143,16 +159,7 @@ export function ClockroomRulesCard() {
           `项目标了单钟 / 双钟的按标的：单钟只能整个项目加（原价、原时长），双钟可以「加单钟」= 半个项目（原价一半、时长一半）或「加双钟」= 整个项目。没标钟型的按时长分（默认 70 分钟）：≤ ${draft.singleClockMaxMinutes} 分钟为单钟，> ${draft.singleClockMaxMinutes} 分钟为双钟。加钟按客人原来做的档位（专业 / 资深）计价。`,
           <div className="flex flex-wrap items-center gap-2 text-[13px] text-ink-3">
             单钟上限（含）
-            <Input
-              value={String(draft.singleClockMaxMinutes)}
-              inputMode="numeric"
-              disabled={!editable}
-              onChange={(e) => set({ singleClockMaxMinutes: num(e.target.value, 10, 240) })}
-              fullWidth={false}
-              className="num h-9 w-16"
-              aria-label="单双钟分界分钟数"
-              data-testid="rules-single-clock-max"
-            />
+            {intInput('singleClockMaxMinutes', 10, 240, 'w-16', '单双钟分界分钟数', 'rules-single-clock-max')}
             分钟（超过此分钟为双钟）
           </div>,
         )}
@@ -161,25 +168,9 @@ export function ClockroomRulesCard() {
           '项目里没写时长时一钟按多少分钟；快到钟提前几分钟在钟房提醒。',
           <div className="flex flex-wrap items-center gap-2 text-[13px] text-ink-3">
             一钟
-            <Input
-              value={String(draft.defaultMinutes)}
-              inputMode="numeric"
-              disabled={!editable}
-              onChange={(e) => set({ defaultMinutes: num(e.target.value, 10, 240) })}
-              fullWidth={false}
-              className="num h-9 w-16"
-              aria-label="一钟分钟数"
-            />
+            {intInput('defaultMinutes', 10, 240, 'w-16', '一钟分钟数')}
             分钟，提前
-            <Input
-              value={String(draft.remindMinutes)}
-              inputMode="numeric"
-              disabled={!editable}
-              onChange={(e) => set({ remindMinutes: num(e.target.value, 0, 60) })}
-              fullWidth={false}
-              className="num h-9 w-14"
-              aria-label="提前提醒分钟数"
-            />
+            {intInput('remindMinutes', 0, 60, 'w-14', '提前提醒分钟数')}
             分钟提醒
           </div>,
         )}
@@ -188,15 +179,7 @@ export function ClockroomRulesCard() {
           '上钟后多少分钟内可以换项目（还没上钟的随时可以换）；换到原技师做不了的项目，原技师回到原来的排位。',
           <div className="flex flex-wrap items-center gap-2 text-[13px] text-ink-3">
             上钟
-            <Input
-              value={String(draft.changeItemMinutes)}
-              inputMode="numeric"
-              disabled={!editable}
-              onChange={(e) => set({ changeItemMinutes: num(e.target.value, 0, 120) })}
-              fullWidth={false}
-              className="num h-9 w-16"
-              aria-label="换项目的时限分钟数"
-            />
+            {intInput('changeItemMinutes', 0, 120, 'w-16', '换项目的时限分钟数')}
             分钟内
           </div>,
         )}
@@ -205,27 +188,9 @@ export function ClockroomRulesCard() {
           '技师 12.02：叫号（派钟）后多少分钟还没到房算准备超时，钟房「叫号记录」标红；过了计划时长再多做多少分钟才下钟算下钟超时。两种都进「技师业绩 → 超时统计」。',
           <div className="flex flex-wrap items-center gap-2 text-[13px] text-ink-3">
             叫号
-            <Input
-              value={String(draft.callLateMinutes)}
-              inputMode="numeric"
-              disabled={!editable}
-              onChange={(e) => set({ callLateMinutes: num(e.target.value, 1, 60) })}
-              fullWidth={false}
-              className="num h-9 w-14"
-              aria-label="叫号超时分钟数"
-              data-testid="rules-call-late"
-            />
+            {intInput('callLateMinutes', 1, 60, 'w-14', '叫号超时分钟数', 'rules-call-late')}
             分钟没到房；超出计划
-            <Input
-              value={String(draft.overrunMinutes)}
-              inputMode="numeric"
-              disabled={!editable}
-              onChange={(e) => set({ overrunMinutes: num(e.target.value, 1, 120) })}
-              fullWidth={false}
-              className="num h-9 w-14"
-              aria-label="下钟超时分钟数"
-              data-testid="rules-overrun"
-            />
+            {intInput('overrunMinutes', 1, 120, 'w-14', '下钟超时分钟数', 'rules-overrun')}
             分钟才下钟
           </div>,
         )}
@@ -236,16 +201,7 @@ export function ClockroomRulesCard() {
             <OnOffSwitch ariaLabel="泡池准备期" value={draft.prepEnabled} onChange={(on) => set({ prepEnabled: on })} on="先准备再上钟" off="派了就上钟" disabled={!editable} />
             <div className="flex flex-wrap items-center gap-2">
               默认
-              <Input
-                value={String(draft.prepMinutes)}
-                inputMode="numeric"
-                disabled={!editable || !draft.prepEnabled}
-                onChange={(e) => set({ prepMinutes: num(e.target.value, 1, MAX_PREP_MINUTES) })}
-                fullWidth={false}
-                className="num h-9 w-14"
-                aria-label="准备分钟"
-                data-testid="rules-prep-minutes"
-              />
+              {intInput('prepMinutes', 1, MAX_PREP_MINUTES, 'w-14', '准备分钟', 'rules-prep-minutes', !editable || !draft.prepEnabled)}
               分钟；男宾区
               <Input
                 value={draft.prepMaleMinutes === null ? '' : String(draft.prepMaleMinutes)}
@@ -520,18 +476,12 @@ export function CommissionCard() {
               <div className="flex flex-wrap items-center gap-2">
                 <Select value={pick} onChange={(e) => setPick(e.target.value)} fullWidth={false} className="h-9 w-auto text-[13px]" aria-label="选择项目">
                   <option value="">选择需要技师的项目…</option>
-                  {techItems
-                    .filter((i) => !i.deleted && !items.some((x) => x.itemId === i.id))
-                    .map((i) => (
-                      <option key={i.id} value={i.id}>
-                        {i.name}
-                      </option>
-                    ))}
+                  {optionList(
+                    techItems.filter((i) => !i.deleted && !items.some((x) => x.itemId === i.id)),
+                    (i) => [i.id, i.name],
+                  )}
                 </Select>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  icon={<Plus className="size-4" />}
+                <AddButton
                   disabled={!pick}
                   onClick={() => {
                     setItems([...items, { itemId: Number(pick), base: blankFixedDraft() }]);
@@ -539,7 +489,7 @@ export function CommissionCard() {
                   }}
                 >
                   单独设置
-                </Button>
+                </AddButton>
               </div>
             )}
           </div>

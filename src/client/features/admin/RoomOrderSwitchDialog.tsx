@@ -2,14 +2,14 @@
 // 每个房型开放哪几样点单（餐饮、水吧、果吧），按房型批量设，单间可覆盖（比如某间足浴房临时关掉）；没设为默认
 // （升级前的样子：水吧、果吧开，餐饮只足浴房开）。只管新下的单，已挂未结的照常结账。
 
-import { useState } from 'react';
 import type { RoomCategoriesAdmin, RoomCategory } from '@shared/room-center';
 import { defaultOrderSwitches, effectiveOrderSwitches, ORDER_SWITCH_LABELS, ORDER_SWITCHES, type OrderSwitch } from '@shared/room-orders';
-import { api, errorMessage } from '../../lib/api';
+import { api } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Notice } from '../../components/ui';
+import { useSaving } from './useSaving';
 
 /** 房型这一行写的点单开关：设了的列出来，没设的写「默认」 */
 export function switchText(c: RoomCategory): string {
@@ -57,27 +57,19 @@ function SwitchBoxes({ value, onChange, disabled, testId }: { value: OrderSwitch
  */
 export function OrderSwitchDialog({ admin, category, onClose, onSaved }: { admin: RoomCategoriesAdmin; category: RoomCategory; onClose: () => void; onSaved: (d: RoomCategoriesAdmin) => void }) {
   const toast = useToast();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const run = async (fn: () => Promise<RoomCategoriesAdmin>, ok: string) => {
-    setBusy(true);
-    setError(null);
-    try {
+  const { busy, error, run } = useSaving();
+  const send = (fn: () => Promise<RoomCategoriesAdmin>, ok: string) =>
+    run(async () => {
       onSaved(await fn());
       toast({ tone: 'success', title: ok });
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
   const saveCategory = (outlets: OrderSwitch[] | null) =>
-    run(
+    send(
       () => api.put<RoomCategoriesAdmin>(`/api/admin/room-categories/${category.id}/order-outlets`, { outlets }),
       outlets === null ? `「${category.name}」的点单开关恢复默认` : `「${category.name}」的点单开关已保存`,
     );
   const saveRoom = (spaceId: number, code: string, outlets: OrderSwitch[] | null) =>
-    run(() => api.put<RoomCategoriesAdmin>(`/api/admin/room-categories/spaces/${spaceId}/order-outlets`, { outlets }), outlets === null ? `${code} 改回跟房型` : `${code} 的点单开关已保存`);
+    send(() => api.put<RoomCategoriesAdmin>(`/api/admin/room-categories/spaces/${spaceId}/order-outlets`, { outlets }), outlets === null ? `${code} 改回跟房型` : `${code} 的点单开关已保存`);
   const rooms = category.source === 'hotel' ? [] : admin.spaces.filter((sp) => sp.categoryId === category.id);
   const catValue = category.orderOutlets ?? [...new Set(category.businessTypes.flatMap(defaultOrderSwitches))];
   return (

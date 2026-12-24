@@ -29,7 +29,7 @@ import { switchText } from './RoomOrderSwitchDialog';
 import { feeCell } from './roomFeePlanDraft';
 import { HotelLinkText, HotelRoomsBlock } from './RoomHotelBlock';
 import { hostsItems, itemCategoriesText } from './roomItemCategories';
-import { DialogActions } from './formParts';
+import { DialogActions, optionList } from './formParts';
 import { useSaving } from './useSaving';
 
 /** 树上点出来的对话框（页面统一放一份） */
@@ -225,9 +225,6 @@ function InactivePanel({ node, onSelect, onSaved }: PanelProps & { node: NodeOf<
     <Panel title={node.label} sub={`${node.count} 个，不出页签；点一个看详情、再启用，不要了的点「多选删除」`} error={null}>
       <DeletePicker
         items={items}
-        noun="房型"
-        note="删掉的房型名字可以给新房型用；导入房型台账再写到这个名字时算新房型。房型里的房间不跟着删。"
-        testId="room-types-inactive-delete"
         onDelete={async (categories) => onSaved(await api.post<RoomCategoriesAdmin>('/api/admin/room-categories/delete', { categories }))}
         onUncertain={() => void qc.invalidateQueries({ queryKey: ['admin', 'room-categories'] })}
       >
@@ -749,12 +746,7 @@ function SpacePanel({ d, node, ledger, open, onSaved, onLedger }: PanelProps & {
           <div className="flex flex-wrap items-center gap-2">
             <Select fullWidth={false} className="w-64" value={cat} onChange={(e) => setCat(e.target.value)} aria-label="归哪个房型" data-testid="room-tree-assign">
               <option value="">按业态归{byType ? `（${byType.name}）` : '（没有对得上的房型）'}</option>
-              {options.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                  {c.active ? '' : '（已停用）'}
-                </option>
-              ))}
+              {optionList(options, (c) => [c.id, `${c.name}${c.active ? '' : '（已停用）'}`])}
             </Select>
             <Button variant="secondary" loading={busy === 'assign'} disabled={!sp || cat === assigned || busy !== null} onClick={() => void assign()} data-testid="room-tree-assign-save">
               保存归属

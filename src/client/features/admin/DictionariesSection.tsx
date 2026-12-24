@@ -6,7 +6,7 @@
 
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, Download, Plus, Search, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Download, Search, X } from 'lucide-react';
 import {
   CUSTOM_FIELD_ENTITIES,
   CUSTOM_FIELD_ENTITY_LABELS,
@@ -36,8 +36,9 @@ import { useToast } from '../../components/Toast';
 import { LoadFailed } from '../../components/LoadFailed';
 import { Badge, Button, Card, Field, IconButton, Input, Notice, SectionTitle, Select, Skeleton } from '../../components/ui';
 import { AdminPage } from './AdminShell';
-import { DialogActions, OnOffSwitch } from './formParts';
+import { AddButton, DialogActions, OnOffSwitch, optionList } from './formParts';
 import { useSaving } from './useSaving';
+import { swapped } from './listOps';
 
 export const DICTIONARY_TABS = [
   { key: 'reasons', label: '快捷原因' },
@@ -96,8 +97,7 @@ function ReasonListCard({ dictKey, saved }: { dictKey: DictionaryKey; saved: str
   const toast = useToast();
   const [draft, setDraft] = useState<string[]>(saved);
   const [adding, setAdding] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy: saving, error, run } = useSaving();
   const [base, setBase] = useState(saved);
   // 别处保存了（另一个标签页、别人）：没在改的跟着刷新
   if (JSON.stringify(saved) !== JSON.stringify(base)) {
@@ -114,31 +114,20 @@ function ReasonListCard({ dictKey, saved }: { dictKey: DictionaryKey; saved: str
       : trimmed.some((r) => r.length > MAX_DICTIONARY_ITEM_LENGTH)
         ? `每条最多 ${MAX_DICTIONARY_ITEM_LENGTH} 个字`
         : null;
-  const move = (i: number, d: -1 | 1) => {
-    const next = [...draft];
-    [next[i], next[i + d]] = [next[i + d]!, next[i]!];
-    setDraft(next);
-  };
+  const move = (i: number, d: -1 | 1) => setDraft(swapped(draft, i, d));
   const add = () => {
     const v = adding.trim();
     if (!v || draft.length >= MAX_DICTIONARY_ITEMS) return;
     setDraft([...draft, v]);
     setAdding('');
   };
-  const save = async () => {
-    setSaving(true);
-    setError(null);
-    try {
+  const save = () =>
+    run(async () => {
       await api.put('/api/settings', { dictionaries: { [dictKey]: trimmed } });
       await qc.invalidateQueries({ queryKey: qk.settings });
       await qc.invalidateQueries({ queryKey: qk.session });
       toast({ tone: 'success', title: `${meta.title}已保存` });
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setSaving(false);
-    }
-  };
+    });
   return (
     <Card className="p-4" data-testid={`dict-${dictKey}`}>
       <SectionTitle
@@ -192,9 +181,9 @@ function ReasonListCard({ dictKey, saved }: { dictKey: DictionaryKey; saved: str
           aria-label={`给${meta.title}添加一条`}
           data-testid={`dict-${dictKey}-add`}
         />
-        <Button size="sm" variant="secondary" icon={<Plus className="size-4" />} disabled={!adding.trim() || draft.length >= MAX_DICTIONARY_ITEMS} onClick={add}>
+        <AddButton disabled={!adding.trim() || draft.length >= MAX_DICTIONARY_ITEMS} onClick={add}>
           添加
-        </Button>
+        </AddButton>
       </div>
       {error && <Notice tone="error" title={error} className="mt-3" />}
       <div className="mt-3 flex flex-wrap items-center justify-end gap-3">
@@ -236,16 +225,9 @@ function FieldsBody() {
             <Card key={entity} className="p-4" data-testid={`fields-${entity}`}>
               <SectionTitle
                 aside={
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    icon={<Plus className="size-4" />}
-                    disabled={activeCount >= MAX_CUSTOM_FIELDS}
-                    onClick={() => setEditing({ entity, def: null })}
-                    data-testid={`fields-${entity}-add`}
-                  >
+                  <AddButton disabled={activeCount >= MAX_CUSTOM_FIELDS} onClick={() => setEditing({ entity, def: null })} data-testid={`fields-${entity}-add`}>
                     新增字段
-                  </Button>
+                  </AddButton>
                 }
               >
                 {CUSTOM_FIELD_ENTITY_LABELS[entity]}
@@ -302,11 +284,11 @@ function FieldDialog({ editing, onClose }: { editing: { entity: CustomFieldEntit
     setActive(def?.active ?? true);
     setError(null);
   }
-  const optionList = options
+  const choices = options
     .split(/\n|、|,|，/)
     .map((o) => o.trim())
     .filter(Boolean);
-  const ok = label.trim().length > 0 && (type !== 'select' || optionList.length > 0);
+  const ok = label.trim().length > 0 && (type !== 'select' || choices.length > 0);
   const save = async () => {
     if (!editing) return;
     await run(async () => {
@@ -316,10 +298,10 @@ function FieldDialog({ editing, onClose }: { editing: { entity: CustomFieldEntit
           label: label.trim(),
           inList,
           active,
-          ...(def.type === 'select' ? { options: optionList } : {}),
+          ...(def.type === 'select' ? { options: choices } : {}),
         });
       } else {
-        await api.post('/api/custom-fields/defs', { entity: editing.entity, label: label.trim(), type, inList, ...(type === 'select' ? { options: optionList } : {}) });
+        await api.post('/api/custom-fields/defs', { entity: editing.entity, label: label.trim(), type, inList, ...(type === 'select' ? { options: choices } : {}) });
       }
       await qc.invalidateQueries({ queryKey: ['custom-fields'] });
       toast({ tone: 'success', title: def ? '字段已保存' : '字段已添加' });
@@ -339,11 +321,7 @@ function FieldDialog({ editing, onClose }: { editing: { entity: CustomFieldEntit
         </Field>
         <Field label="类型" htmlFor="cf-type" hint={def ? '类型建了就不能改' : '数字最多两位小数；日期按 年-月-日'}>
           <Select id="cf-type" value={type} disabled={!!def} onChange={(e) => setType(e.target.value as CustomFieldType)} data-testid="field-type">
-            {CUSTOM_FIELD_TYPES.map((t) => (
-              <option key={t} value={t}>
-                {CUSTOM_FIELD_TYPE_LABELS[t]}
-              </option>
-            ))}
+            {optionList(CUSTOM_FIELD_TYPES, (t) => [t, CUSTOM_FIELD_TYPE_LABELS[t]])}
           </Select>
         </Field>
         {type === 'select' && (
@@ -411,11 +389,7 @@ function SearchBody() {
                 setSubmitted(null);
               }}
             >
-              {entities.map((e) => (
-                <option key={e} value={e}>
-                  {CUSTOM_FIELD_ENTITY_LABELS[e]}
-                </option>
-              ))}
+              {optionList(entities, (e) => [e, CUSTOM_FIELD_ENTITY_LABELS[e]])}
             </Select>
           </Field>
           <Field label="字段" htmlFor="cf-s-field">
@@ -432,23 +406,14 @@ function SearchBody() {
               data-testid="cf-search-field"
             >
               <option value="">选一个字段</option>
-              {fields.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.label}
-                  {d.active ? '' : '（已停用）'}
-                </option>
-              ))}
+              {optionList(fields, (d) => [d.id, `${d.label}${d.active ? '' : '（已停用）'}`])}
             </Select>
           </Field>
           <Field label={field?.type === 'text' ? '包含' : '等于'} htmlFor="cf-s-q" className="min-w-48 flex-1">
             {field?.type === 'select' ? (
               <Select id="cf-s-q" value={q} onChange={(e) => setQ(e.target.value)}>
                 <option value="">填了的都列出来</option>
-                {field.options.map((o) => (
-                  <option key={o} value={o}>
-                    {o}
-                  </option>
-                ))}
+                {optionList(field.options, (o) => [o, o])}
               </Select>
             ) : (
               <Input

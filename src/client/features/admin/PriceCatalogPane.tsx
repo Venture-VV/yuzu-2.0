@@ -14,7 +14,7 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Download, FileUp, History, Plus, Undo2 } from 'lucide-react';
+import { Check, Download, FileUp, History, Undo2 } from 'lucide-react';
 import {
   PRICE_CHANGE_LABELS,
   MASSAGE_ALL_SECTIONS,
@@ -40,8 +40,8 @@ import {
 import type { LeisureSyncResult } from '@shared/leisure';
 import { normalizeGroupName, type PriceRoomSyncResult } from '@shared/price-room-sync';
 import { formatYuan } from '@shared/money';
-import { api, ApiError, errorMessage, UncertainError } from '../../lib/api';
-import { ErpPendingStoreError, sendErpOp, useErpRecorded } from '../../lib/erpPending';
+import { api, errorMessage, UncertainError } from '../../lib/api';
+import { sendErpOp, useErpRecorded } from '../../lib/erpPending';
 import { useSession } from '../../lib/session';
 import { bytesToBase64, loadTableFile, type LoadedTable } from '../../lib/import-file';
 import { isMediaPart, slimXlsx, zipEntries } from '../../lib/xlsx-slim';
@@ -59,7 +59,7 @@ import { StoreLinkedPrices } from './StoreLinkedPrices';
 import { invalidatePriceCaches, PENDING_TYPES } from './priceOps';
 import { LeisureSyncNotice, RoomSyncNotice } from './PriceActivateNotices';
 import { PriceImportRoomSyncPanel } from './PriceImportRoomSyncPanel';
-import { DialogActions } from './formParts';
+import { AddButton, DialogActions, optionList } from './formParts';
 
 /** 价目表的查询都在这个前缀下：改了任何一处整体刷新（概要、条目、改动记录） */
 const overviewKey = ['admin', 'price-catalog'] as const;
@@ -367,9 +367,9 @@ function EntryList({ setId, entries, initialSheet }: { setId: number; entries: P
     <Card className="p-5">
       <SectionTitle
         aside={
-          <Button size="sm" variant="secondary" icon={<Plus className="size-4" />} disabled={locked} onClick={() => setEditing('new')} data-testid="price-catalog-add">
+          <AddButton disabled={locked} onClick={() => setEditing('new')} data-testid="price-catalog-add">
             新增一项
-          </Button>
+          </AddButton>
         }
       >
         条目
@@ -389,11 +389,7 @@ function EntryList({ setId, entries, initialSheet }: { setId: number; entries: P
         {sections.length > 0 && (
           <Select fullWidth={false} value={section} onChange={(e) => setSection(e.target.value)} aria-label="板块" className="h-9" data-testid="price-catalog-section">
             <option value="">全部板块</option>
-            {sections.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
+            {optionList(sections, (s) => [s, s])}
           </Select>
         )}
         <Select fullWidth={false} value={only} onChange={(e) => setOnly(e.target.value as Only)} aria-label="只看" className="h-9" data-testid="price-catalog-only">
@@ -452,16 +448,7 @@ function EntryList({ setId, entries, initialSheet }: { setId: number; entries: P
         open={!!toggling && !toggling.active}
         onClose={() => setToggling(null)}
         title={toggling ? `启用「${toggling.name}」` : ''}
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setToggling(null)}>
-              取消
-            </Button>
-            <Button variant="primary" onClick={() => void (toggling && toggle(toggling, ''))} data-testid="price-entry-on-confirm">
-              启用
-            </Button>
-          </>
-        }
+        footer={<DialogActions onCancel={() => setToggling(null)} onConfirm={() => void (toggling && toggle(toggling, ''))} label="启用" testId="price-entry-on-confirm" />}
       >
         <p className="text-[13px] text-ink-2">启用后重新算进条数；同一个板块 / 餐段、同一个分类里已经有同名在用的不能启用。</p>
       </Dialog>
@@ -824,8 +811,7 @@ function ImportCard({ initial, onImported }: { initial: PriceSheet | null; onImp
         resetPreview();
         setFile(null);
         setDropped(null);
-      } else if (e instanceof ErpPendingStoreError) setError(e.message);
-      else setError(e instanceof ApiError ? e.message : errorMessage(e));
+      } else setError(errorMessage(e));
     } finally {
       setBusy(null);
     }
@@ -867,11 +853,7 @@ function ImportCard({ initial, onImported }: { initial: PriceSheet | null; onImp
             data-testid="price-catalog-target"
           >
             <option value="all">整份</option>
-            {PRICE_SHEETS.map((s) => (
-              <option key={s} value={s}>
-                只导「{PRICE_SHEET_NAMES[s]}」
-              </option>
-            ))}
+            {optionList(PRICE_SHEETS, (s) => [s, `只导「${PRICE_SHEET_NAMES[s]}」`])}
           </Select>
         }
       </div>

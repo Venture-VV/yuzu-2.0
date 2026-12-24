@@ -38,7 +38,7 @@ import { ADMIN_SECTIONS } from '@shared/admin';
 import { AdminPage } from './AdminShell';
 import { DeviceSheetImportDialog } from './DeviceSheetImportDialog';
 import { SubPane, useGoSubTab } from '../../components/SubNav';
-import { DialogActions } from './formParts';
+import { DialogActions, optionList } from './formParts';
 
 const keys = { list: ['devices', 'admin'] as const, jobs: ['devices', 'jobs'] as const, events: ['devices', 'events'] as const, preview: ['devices', 'import'] as const };
 
@@ -342,11 +342,7 @@ function DeviceDialog({ target, devices, onClose, onSaved }: { target: { mode: '
               data-testid="device-preset"
             >
               <option value="">选型号…</option>
-              {DEVICE_MODEL_PRESETS.map((p) => (
-                <option key={p.key} value={p.key}>
-                  {p.label}
-                </option>
-              ))}
+              {optionList(DEVICE_MODEL_PRESETS, (p) => [p.key, p.label])}
             </Select>
           </Field>
         )}
@@ -368,20 +364,12 @@ function DeviceDialog({ target, devices, onClose, onSaved }: { target: { mode: '
             data-testid="device-kind"
           >
             <option value="only">仅登记（电视、电脑等）</option>
-            {DEVICE_KINDS.map((k) => (
-              <option key={k} value={k}>
-                {DEVICE_KIND_LABELS[k]}
-              </option>
-            ))}
+            {optionList(DEVICE_KINDS, (k) => [k, DEVICE_KIND_LABELS[k]])}
           </Select>
         </Field>
         <Field label="区域">
           <Select value={draft.area} onChange={(e) => set({ area: e.target.value })} data-testid="device-area">
-            {[...DEVICE_AREAS.map((a) => a.name), ...(DEVICE_AREAS.some((a) => a.name === draft.area) ? [] : [draft.area])].map((a) => (
-              <option key={a} value={a}>
-                {a}
-              </option>
-            ))}
+            {optionList([...DEVICE_AREAS.map((a) => a.name), ...(DEVICE_AREAS.some((a) => a.name === draft.area) ? [] : [draft.area])], (a) => [a, a])}
           </Select>
         </Field>
         <Field label="品牌">
@@ -412,11 +400,7 @@ function DeviceDialog({ target, devices, onClose, onSaved }: { target: { mode: '
         {!registry.only && (
           <Field label="接法">
             <Select value={draft.connection} onChange={(e) => set({ connection: e.target.value as DeviceConnection })} data-testid="device-connection">
-              {DEVICE_KIND_CONNECTIONS[draft.kind].map((c) => (
-                <option key={c} value={c}>
-                  {DEVICE_CONNECTION_LABELS[c]}
-                </option>
-              ))}
+              {optionList(DEVICE_KIND_CONNECTIONS[draft.kind], (c) => [c, DEVICE_CONNECTION_LABELS[c]])}
             </Select>
           </Field>
         )}
@@ -424,11 +408,7 @@ function DeviceDialog({ target, devices, onClose, onSaved }: { target: { mode: '
           <Field label={draft.connection === 'print_server' ? '所在打印服务器' : '所在终端'}>
             <Select value={draft.hostDeviceCode} onChange={(e) => set({ hostDeviceCode: e.target.value })} data-testid="device-host-device">
               <option value="">还没定</option>
-              {hosts.map((h) => (
-                <option key={h.id} value={h.code}>
-                  {h.area} · {h.name}（{h.code}）
-                </option>
-              ))}
+              {optionList(hosts, (h) => [h.code, `${h.area} · ${h.name}（${h.code}）`])}
             </Select>
           </Field>
         )}

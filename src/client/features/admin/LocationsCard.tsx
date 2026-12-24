@@ -4,7 +4,6 @@
 
 import { useCallback, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus } from 'lucide-react';
 import { placeText, type LocationAdmin, type LocationReader, type LocationReportResult, type LocationRules, type LocationZone } from '@shared/locations';
 import type { SpaceLedger } from '@shared/spaces';
 import { api, errorMessage, UncertainError } from '../../lib/api';
@@ -18,7 +17,7 @@ import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Notice, PendingBadge, SectionTitle, Segmented, Select, Skeleton } from '../../components/ui';
 import { useSpaceLedger } from '../spaces/queries';
-import { DialogActions } from './formParts';
+import { AddButton, DialogActions, optionList } from './formParts';
 import { useSaving } from './useSaving';
 
 const adminKey = ['admin', 'locations'] as const;
@@ -57,13 +56,10 @@ function ZoneSelect({ id, zones, value, onChange, empty, testId }: { id?: string
       {current && !current.active && <option value={current.id}>{`${current.floorCode} ${current.name}（已停用）`}</option>}
       {floors.map((f) => (
         <optgroup key={f} label={f}>
-          {zones
-            .filter((z) => z.floorCode === f && z.active)
-            .map((z) => (
-              <option key={z.id} value={z.id}>
-                {z.name}
-              </option>
-            ))}
+          {optionList(
+            zones.filter((z) => z.floorCode === f && z.active),
+            (z) => [z.id, z.name],
+          )}
         </optgroup>
       ))}
     </Select>
@@ -136,9 +132,9 @@ function ReadersCard({ data, ledger }: { data: LocationAdmin; ledger: SpaceLedge
     <Card className="space-y-3 p-5" data-testid="locations-readers">
       <SectionTitle
         aside={
-          <Button size="sm" variant="secondary" icon={<Plus className="size-4" />} onClick={() => setEditing('new')} data-testid="reader-new">
+          <AddButton onClick={() => setEditing('new')} data-testid="reader-new">
             登记刷卡点
-          </Button>
+          </AddButton>
         }
       >
         刷卡点
@@ -212,8 +208,11 @@ function ReaderDialog({ reader, zones, ledger, onClose }: { reader: LocationRead
   const [spaceId, setSpaceId] = useState<number | null>(null);
   const [note, setNote] = useState('');
   const [active, setActive] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, setError, run } = useSaving((e) => {
+    // 别人刚改过：刷新后按最新的再改
+    void qc.invalidateQueries({ queryKey: adminKey });
+    return e instanceof UncertainError ? `${e.message}，请刷新看是否已保存` : errorMessage(e);
+  });
   useResetOnOpen(open, () => {
     setCode(existing?.code ?? '');
     setName(existing?.name ?? '');
@@ -230,23 +229,15 @@ function ReaderDialog({ reader, zones, ledger, onClose }: { reader: LocationRead
     .filter((s) => s.active || s.id === existing?.spaceId)
     .sort((a, b) => (floors.get(a.floorId) ?? '').localeCompare(floors.get(b.floorId) ?? '') || a.code.localeCompare(b.code));
   const save = async () => {
-    setBusy(true);
-    setError(null);
     const body = { code, name, zoneId: where === 'zone' ? zoneId : null, spaceId: where === 'space' ? spaceId : null, note, active };
-    try {
+    await run(async () => {
       const next = existing
         ? await api.put<LocationAdmin>(`/api/admin/locations/readers/${existing.id}`, { ...body, expectedVersion: existing.version })
         : await api.post<LocationAdmin>('/api/admin/locations/readers', body);
       qc.setQueryData(adminKey, next);
       toast({ tone: 'success', title: existing ? `刷卡点 ${code.toUpperCase()} 已修改` : `刷卡点 ${code.toUpperCase()} 已登记` });
       onClose();
-    } catch (e) {
-      // 别人刚改过：刷新后按最新的再改
-      setError(e instanceof UncertainError ? `${e.message}，请刷新看是否已保存` : errorMessage(e));
-      void qc.invalidateQueries({ queryKey: adminKey });
-    } finally {
-      setBusy(false);
-    }
+    });
   };
   return (
     <Dialog
@@ -282,11 +273,7 @@ function ReaderDialog({ reader, zones, ledger, onClose }: { reader: LocationRead
         ) : (
           <Select value={spaceId ?? ''} onChange={(e) => setSpaceId(e.target.value ? Number(e.target.value) : null)} data-testid="reader-space">
             <option value="">选空间</option>
-            {spaces.map((s) => (
-              <option key={s.id} value={s.id}>
-                {`${floors.get(s.floorId) ?? ''} ${s.code} ${s.displayName}${s.active ? '' : '（已停用）'}`}
-              </option>
-            ))}
+            {optionList(spaces, (s) => [s.id, `${floors.get(s.floorId) ?? ''} ${s.code} ${s.displayName}${s.active ? '' : '（已停用）'}`])}
           </Select>
         )}
         <Field label="备注" htmlFor="reader-note">

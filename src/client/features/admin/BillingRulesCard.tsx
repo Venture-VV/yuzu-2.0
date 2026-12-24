@@ -9,6 +9,7 @@ import { api } from '../../lib/api';
 import { Button, Card, Field, Input, Notice, PendingBadge, SectionTitle, Select } from '../../components/ui';
 import { ServiceFeeExemptPanel } from './ServiceFeeExemptPanel';
 import { useSaving } from './useSaving';
+import { optionList } from './formParts';
 
 /** 「10」「12.5」→ 万分之几；空着 = 0（不收）；不是 0–30 之间、最多两位小数的数为 null */
 function parsePercent(text: string): number | null {
@@ -57,11 +58,7 @@ export function BillingRulesCard({ rules, onSaved }: { rules: FrontdeskRules | u
         </Field>
         <Field label="自动抹零" hint="例：应收 ¥128.56，抹掉角和分收 ¥128">
           <Select value={mode} onChange={(e) => setMode(e.target.value as RoundOffMode)} aria-label="自动抹零" data-testid="rules-round-off">
-            {ROUND_OFF_MODES.map((m) => (
-              <option key={m} value={m}>
-                {ROUND_OFF_LABELS[m]}
-              </option>
-            ))}
+            {optionList(ROUND_OFF_MODES, (m) => [m, ROUND_OFF_LABELS[m]])}
           </Select>
         </Field>
       </div>

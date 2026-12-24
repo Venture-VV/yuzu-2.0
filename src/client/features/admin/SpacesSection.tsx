@@ -38,7 +38,7 @@ import { LocationsCard, useInvalidateLocations } from './LocationsCard';
 import { useActiveSubTab } from '../../components/SubNav';
 import { Navigate, useParams } from 'react-router';
 import { ADMIN_SECTIONS } from '@shared/admin';
-import { DialogActions, OnOffSwitch } from './formParts';
+import { AddButton, DialogActions, EditButton, OnOffSwitch, optionList } from './formParts';
 import { useSaving } from './useSaving';
 
 /**
@@ -206,25 +206,16 @@ export function SpaceDialog({ target, ledger, onClose }: { target: Space | 'new'
           )}
           <Field label="楼层" htmlFor="space-floor">
             <Select id="space-floor" value={draft.floorId ?? ''} onChange={(e) => set({ floorId: Number(e.target.value) || null, zoneId: null })} data-testid="space-floor">
-              {ledger.floors
-                .filter((f) => f.active || f.id === draft.floorId)
-                .map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.code} {f.name}
-                    {f.active ? '' : '（已停用）'}
-                  </option>
-                ))}
+              {optionList(
+                ledger.floors.filter((f) => f.active || f.id === draft.floorId),
+                (f) => [f.id, `${f.code} ${f.name}${f.active ? '' : '（已停用）'}`],
+              )}
             </Select>
           </Field>
           <Field label="区域" htmlFor="space-zone" hint="可以不分区域">
             <Select id="space-zone" value={draft.zoneId ?? ''} onChange={(e) => set({ zoneId: Number(e.target.value) || null })} data-testid="space-zone">
               <option value="">不分区域</option>
-              {zones.map((z) => (
-                <option key={z.id} value={z.id}>
-                  {z.name}
-                  {z.active ? '' : '（已停用）'}
-                </option>
-              ))}
+              {optionList(zones, (z) => [z.id, `${z.name}${z.active ? '' : '（已停用）'}`])}
             </Select>
           </Field>
         </div>
@@ -367,15 +358,7 @@ function FloorsZonesCard({ ledger }: { ledger: SpaceLedger }) {
   const [filling, setFilling] = useState<Zone | null>(null);
   return (
     <Card className="p-5" data-testid="spaces-zones">
-      <SectionTitle
-        aside={
-          <Button size="sm" variant="secondary" icon={<Plus className="size-4" />} onClick={() => setFloor('new')}>
-            新建楼层
-          </Button>
-        }
-      >
-        楼层与区域
-      </SectionTitle>
+      <SectionTitle aside={<AddButton onClick={() => setFloor('new')}>新建楼层</AddButton>}>楼层与区域</SectionTitle>
       <p className="mt-1 text-[12.5px] text-ink-3">楼层、区域不删除，不用了停用（里面没有在用的空间、区域才能停）。没分区域的房间，点区域后面的「放空间」整批放进来。</p>
       <div className="mt-3 space-y-3">
         {ledger.floors.map((f) => {
@@ -415,9 +398,7 @@ function FloorsZonesCard({ ledger }: { ledger: SpaceLedger }) {
                           放空间
                         </Button>
                       )}
-                      <Button size="sm" variant="ghost" onClick={() => setZone(z)}>
-                        编辑
-                      </Button>
+                      <EditButton onClick={() => setZone(z)} />
                     </li>
                   ))}
                 </ul>

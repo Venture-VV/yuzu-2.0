@@ -30,6 +30,8 @@ import { LoadFailed } from '../../components/LoadFailed';
 import { useToast } from '../../components/Toast';
 import { Button, Card, Input, Notice, PendingBadge, SectionTitle, Select, Skeleton } from '../../components/ui';
 import { useSaving } from './useSaving';
+import { optionList } from './formParts';
+import { flipped } from './listOps';
 
 const key = ['admin', 'usage-rules'] as const;
 const pricesKey = ['admin', 'usage-rules', 'prices'] as const;
@@ -182,20 +184,7 @@ export function UsageRulesCard() {
                   {matched.length === 0 && !all && !p && <span className="text-[12px] text-ink-3">价目里没有名称或分类带「{t}」的项目</span>}
                   {others.length > 0 && (
                     <label className="flex items-center gap-1 text-[12px] text-ink-3">
-                      <input
-                        type="checkbox"
-                        className="size-4 accent-pine"
-                        checked={showAll.has(t)}
-                        onChange={() =>
-                          setShowAll((cur) => {
-                            const next = new Set(cur);
-                            if (next.has(t)) next.delete(t);
-                            else next.add(t);
-                            return next;
-                          })
-                        }
-                        data-testid={`usage-pricing-all-${t}`}
-                      />
+                      <input type="checkbox" className="size-4 accent-pine" checked={showAll.has(t)} onChange={() => setShowAll((cur) => flipped(cur, t))} data-testid={`usage-pricing-all-${t}`} />
                       其他项目
                     </label>
                   )}
@@ -256,11 +245,7 @@ export function UsageRulesCard() {
                           className="w-20"
                           fullWidth={false}
                         >
-                          {USAGE_STEP_OPTIONS.map((m) => (
-                            <option key={m} value={m}>
-                              {m}
-                            </option>
-                          ))}
+                          {optionList(USAGE_STEP_OPTIONS, (m) => [m, m])}
                         </Select>
                         分钟计一次
                       </label>
@@ -272,11 +257,7 @@ export function UsageRulesCard() {
                         className="w-44"
                       >
                         <option value="">不收开台费</option>
-                        {listed.map((i) => (
-                          <option key={i.id} value={i.id}>
-                            开台费：{i.name}（{formatYuan(i.price)}）
-                          </option>
-                        ))}
+                        {optionList(listed, (i) => [i.id, `开台费：${i.name}（${formatYuan(i.price)}）`])}
                       </Select>
                       {item && <span className="w-full text-[12px] text-ink-3">{pricingText({ ...p, hourPrice, openFee: open?.price ?? 0 }, formatYuan)}</span>}
                     </>

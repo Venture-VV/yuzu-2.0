@@ -35,7 +35,7 @@ import { LoadFailed } from '../../components/LoadFailed';
 import { Dialog } from '../../components/Overlay';
 import { massageScopeLabel, massageTypeLabel, parseMassageTypes } from '@shared/massage-rooms';
 import { Badge, Button, Field, Input, MoneyInput, Notice, Segmented, Select, Skeleton, Textarea } from '../../components/ui';
-import { DialogActions } from './formParts';
+import { DialogActions, optionList } from './formParts';
 
 /** 表单里的值都是输入框的字符串：金额按元、时长按分钟、时段按「7:30」 */
 interface Form {
@@ -278,20 +278,12 @@ export function PriceEntryDialog({
           <>
             <Field label="工作表" htmlFor="pe-sheet" hint="房间价格在「房间 → 价格表」维护；零点菜品在「餐饮 → 菜品管理」维护">
               <Select id="pe-sheet" value={form.sheet} onChange={(e) => changeSheet(e.target.value as PriceSheet)} data-testid="price-entry-sheet">
-                {PRICE_ADDABLE_SHEETS.map((s) => (
-                  <option key={s} value={s}>
-                    {PRICE_SHEET_NAMES[s]}
-                  </option>
-                ))}
+                {optionList(PRICE_ADDABLE_SHEETS, (s) => [s, PRICE_SHEET_NAMES[s]])}
               </Select>
             </Field>
             <Field label="种类" htmlFor="pe-kind">
               <Select id="pe-kind" value={form.kind} onChange={(e) => set('kind', e.target.value as PriceKind)}>
-                {PRICE_SHEET_KINDS[form.sheet].map((k) => (
-                  <option key={k} value={k}>
-                    {PRICE_KIND_LABELS[k]}
-                  </option>
-                ))}
+                {optionList(PRICE_SHEET_KINDS[form.sheet], (k) => [k, PRICE_KIND_LABELS[k]])}
               </Select>
             </Field>
           </>
@@ -309,11 +301,7 @@ export function PriceEntryDialog({
         {sections.length > 0 ? (
           <Field label="板块" htmlFor="pe-section">
             <Select id="pe-section" value={form.section} onChange={(e) => set('section', e.target.value)} data-testid="price-entry-section">
-              {sections.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
+              {optionList(sections, (s) => [s, s])}
             </Select>
           </Field>
         ) : (
@@ -438,11 +426,7 @@ export function PriceEntryDialog({
             <Field label="适用性别" htmlFor="pe-gender">
               <Select id="pe-gender" value={form.gender} onChange={(e) => set('gender', e.target.value as PriceGender | '')}>
                 <option value="">不限</option>
-                {(Object.keys(PRICE_GENDER_LABELS) as PriceGender[]).map((g) => (
-                  <option key={g} value={g}>
-                    {PRICE_GENDER_LABELS[g]}
-                  </option>
-                ))}
+                {optionList(Object.keys(PRICE_GENDER_LABELS) as PriceGender[], (g) => [g, PRICE_GENDER_LABELS[g]])}
               </Select>
             </Field>
           </>

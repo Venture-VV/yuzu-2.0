@@ -4,14 +4,14 @@
 
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Plus } from 'lucide-react';
 import { MAX_CASH_DRAWERS, SHIFT_MODE_LABELS, type CashDrawer, type ShiftMode } from '@shared/checkout';
-import { api, errorMessage } from '../../lib/api';
+import { api } from '../../lib/api';
 import { qk, useSettings } from '../../lib/queries';
 import { cn } from '../../lib/utils';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Input, Notice, PendingBadge, SectionTitle, Segmented, Skeleton } from '../../components/ui';
-import { OnOffSwitch } from './formParts';
+import { AddButton, OnOffSwitch } from './formParts';
+import { useSaving } from './useSaving';
 
 type DraftDrawer = Omit<CashDrawer, 'key'> & { key: string | null };
 
@@ -21,8 +21,7 @@ export function ShiftModeCard() {
   const toast = useToast();
   const [mode, setMode] = useState<ShiftMode | null>(null);
   const [drawers, setDrawers] = useState<DraftDrawer[] | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy: saving, error, run } = useSaving();
   if (settings.data && mode === null) {
     setMode(settings.data.shiftMode);
     setDrawers(settings.data.cashDrawers);
@@ -38,10 +37,8 @@ export function ShiftModeCard() {
         ? '按钱箱交班至少要有一个启用的钱箱'
         : null;
 
-  const save = async () => {
-    setSaving(true);
-    setError(null);
-    try {
+  const save = () =>
+    run(async () => {
       const next = await api.put<{ shiftMode: ShiftMode; cashDrawers: CashDrawer[] }>('/api/settings', {
         shiftMode: mode,
         cashDrawers: drawers.map((d) => ({ ...d, label: d.label.trim() })),
@@ -52,12 +49,7 @@ export function ShiftModeCard() {
       await qc.invalidateQueries({ queryKey: qk.session });
       await qc.invalidateQueries({ queryKey: ['shift'] });
       toast({ tone: 'success', title: `交班方式：${SHIFT_MODE_LABELS[next.shiftMode]}`, body: '之后新开的班按这个做法；开着的班照旧到交班为止。' });
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setSaving(false);
-    }
-  };
+    });
 
   return (
     <Card className="p-5" data-testid="shift-mode-card">
@@ -78,16 +70,9 @@ export function ShiftModeCard() {
       </div>
       <div className="mt-4 flex items-center justify-between">
         <p className="text-[13px] font-bold text-ink-2">钱箱</p>
-        <Button
-          size="sm"
-          variant="secondary"
-          icon={<Plus className="size-4" />}
-          disabled={drawers.length >= MAX_CASH_DRAWERS}
-          onClick={() => setDrawers([...drawers, { key: null, label: '', active: true }])}
-          data-testid="drawer-add"
-        >
+        <AddButton disabled={drawers.length >= MAX_CASH_DRAWERS} onClick={() => setDrawers([...drawers, { key: null, label: '', active: true }])} data-testid="drawer-add">
           新增钱箱
-        </Button>
+        </AddButton>
       </div>
       <ul className="mt-2 divide-y divide-line/70 rounded-lg border border-line">
         {drawers.map((d, i) => (
