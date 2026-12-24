@@ -481,7 +481,7 @@ describe('房态点单（P07）', () => {
         const { rooms, ...rest } = (await api(ctx.app, who, 'GET', '/api/room-center')).body as RoomCenterBoard;
         return { card: rooms.find((r) => r.code === 'H601'), bookings: rest.todayBookings, alerts: rest.tagAlerts, reminders: rest.reminders, waits: rest.waits };
       };
-      const alone = [];
+      const alone: Awaited<ReturnType<typeof look>>[] = [];
       for (const who of people) alone.push(await look(who));
       expect(alone[1]).not.toEqual(alone[2]); // 打扫的看得到整张卡片，只点单的看不到
       const together = await Promise.all([...people, ...people, ...people].map(look));
