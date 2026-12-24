@@ -74,14 +74,12 @@ test('按摩项目分类：加分类、项目归进去、项目与房间跟着�
     await page.keyboard.press('Escape');
     await page.getByTestId('item-groups-search').fill(name);
     // 改回不归类时回复丢了（服务端已经改好）：页面说「结果待确认」，重新读回来看得到已经改好
-    await page.route(
-      '**/api/admin/item-room-groups/items',
-      async (route) => {
-        await route.fetch();
-        await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: { code: 'INTERNAL', message: '模拟：回复丢了' } }) });
-      },
-      { times: 1 },
-    );
+    // 拦截一直留着（页面只发这一次）：用 times: 1 的话，这一次用完 Playwright 就关掉拦截，正好撞上页面重新读回的那一条，
+    // 那条 GET 发出去没有回应，页面停在「1 个项目」（2026-12-19 列车 run 50511529641，docs/VERIFICATION.md 第 6 节）
+    await page.route('**/api/admin/item-room-groups/items', async (route) => {
+      await route.fetch();
+      await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: { code: 'INTERNAL', message: '模拟：回复丢了' } }) });
+    });
     await page.getByTestId(`item-groups-select-${name}`).selectOption({ label: `不归类（照「${cat}」）` });
     await expect(page.getByTestId('item-groups-error')).toContainText('结果待确认');
     await expect(page.getByTestId(`item-group-${renamed}`)).toContainText('还没有项目');
