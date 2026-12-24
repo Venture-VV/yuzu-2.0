@@ -1,5 +1,5 @@
 // 部门资产页上的申购、入库、盘点三个按钮，和每一行的「申购」（店主 2026-12-25，docs/DEPT_ASSETS.md 第 4、9 节）。
-// 盘点接到按位置盘点；申购、入库现在接到现有的商城、待签收与初始库存，一键申购（E 线）、入库（D 线）做好以后只改这个文件。
+// 盘点接到按位置盘点；入库接到签收、部门入库登记（features/dept-inbound）、初始库存和虚拟资产；申购接到一键申购（features/dept-request）。
 
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
@@ -38,8 +38,11 @@ export function EntryActions({ dept, mine, canCount, unsigned }: EntryContext) {
   const here = `/erp/dept-assets?dept=${dept.id}`;
   const ways = [
     { to: `${here}&view=todo`, title: `签收仓库发来的${unsigned ? `（${unsigned} 张）` : ''}`, hint: '对着实物点好数再签收', testId: 'inbound-sign' },
+    { to: `/erp/dept-inbound/new/direct?dept=${dept.id}`, title: '供应商直接送到部门的', hint: '点数拍照，库管签字后入库', testId: 'inbound-direct' },
+    { to: `/erp/dept-inbound/new/self?dept=${dept.id}`, title: '自己买的', hint: '拍东西和小票，钱照旧走报销', testId: 'inbound-self' },
     { to: `/erp/dept-assets/new/opening?dept=${dept.id}`, title: '早就有、账上没有的', hint: '补录现有数量，要负责人确认', testId: 'dept-new-opening' },
     { to: `${here}&view=virtual`, title: '软件、会员、账号', hint: '登记成虚拟资产，不占库存', testId: 'inbound-virtual' },
+    { to: `/erp/dept-inbound?dept=${dept.id}`, title: '看登记过的入库', hint: '等签字的、被退回的都在这里', testId: 'inbound-list-link' },
   ];
   return (
     <div className="flex w-full gap-2 sm:w-auto">

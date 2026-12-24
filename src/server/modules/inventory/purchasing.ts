@@ -1199,11 +1199,12 @@ export async function closePo(deps: Deps, poId: number, raw: unknown, actor: Act
 export async function backfillPo(deps: Deps, raw: unknown, actor: Actor, ip?: string) {
   const input = parse(z.object({ receiptDocId: id, clientKey: z.uuid(), approveNow: z.boolean().default(false), note: z.string().trim().max(200).default('') }), raw);
   const [rc] = await deps.sql<
-    { id: number; docType: string; status: string; supplierId: number; docDate: string; purchaseOrderId: number | null; docNo: string; urgent: boolean; departmentId: number | null }[]
+    { id: number; docType: string; status: string; supplierId: number | null; docDate: string; purchaseOrderId: number | null; docNo: string; urgent: boolean; departmentId: number | null }[]
   >`
     SELECT d.id, d.doc_type, d.status, d.supplier_id, d.doc_date, d.purchase_order_id, d.doc_no, d.urgent, w.department_id
     FROM inv_docs d LEFT JOIN warehouses w ON w.id = d.warehouse_id WHERE d.id = ${input.receiptDocId}`;
   if (!rc || rc.docType !== 'receipt') throw notFound('收货单不存在');
+  if (rc.supplierId === null) throw conflict('NO_SUPPLIER', '部门自己买的没有供应商，钱走报销，不用补采购单');
   if ((await deps.sql`SELECT 1 FROM gf_petty_receipts WHERE receipt_id=${rc.id}`).length) throw conflict('GF_PETTY_LINKED', '负责人自购已审批并关联原打款，不再补采购单');
   if (rc.urgent && input.approveNow) throw badRequest('急采的补单提交即确认，不用再选「提交并确认」');
   if (rc.status !== 'confirmed') throw unprocessable('BACKFILL_SOURCE_INVALID', '只有已生效的收货单可以补采购单');

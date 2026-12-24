@@ -66,6 +66,8 @@ const REF_OBJECT: Partial<Record<ErpOpType, string>> = {
   stock_count: 'count',
   // 申请后终止（迁移 1085）：返回那张需求单的终止情况
   request_stop: 'stops',
+  // 部门入库（迁移 1114）：返回那张登记
+  dept_inbound: 'inbound',
   // 小仓的位置（迁移 1104）：返回这个小仓的位置
   dept_place: 'places',
   // 库存单据（部门资产页上直接填的）：返回那张单

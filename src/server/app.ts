@@ -47,6 +47,7 @@ import {
   registerCountRoutes,
   registerDeptAssetRoutes,
   registerDeptCostRoutes,
+  registerDeptInboundRoutes,
   registerDeptPlaceRoutes,
   registerDeptReturnRoutes,
   registerInboundRoutes,
@@ -617,6 +618,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerDeptAssetRoutes(app, deps);
   registerDeptPlaceRoutes(app, deps);
   registerReceiptPriceRoutes(app, deps);
+  registerDeptInboundRoutes(app, deps);
   registerVirtualAssetRoutes(app, deps);
   registerPurchasingRoutes(app, deps);
   registerUrgentContractRoutes(app, deps);

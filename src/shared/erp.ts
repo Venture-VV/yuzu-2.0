@@ -151,8 +151,8 @@ export const ERP_MODULES: Record<ErpModuleKey, ErpModuleDef> = {
     group: '供应链',
     description: '部门自己的东西：现有多少、签收仓库发来的、用掉了、报损、盘点、退库，软件会员与设备也在这里；管所有小仓的可以看每个部门',
     path: '/erp/dept-assets',
-    pages: ['/erp/dept-assets', '/erp/dept-stock', '/erp/dept-count'],
-    apis: ['/api/erp/dept-stock', '/api/erp/dept-count'],
+    pages: ['/erp/dept-assets', '/erp/dept-stock', '/erp/dept-count', '/erp/dept-inbound'],
+    apis: ['/api/erp/dept-stock', '/api/erp/dept-count', '/api/erp/dept-inbounds'],
     perms: ['deptStock.operate', 'deptStock.audit'],
     defaultEnabled: true,
     // 补采购单另要采购模块开着（接口里核对）
@@ -645,6 +645,8 @@ export const ERP_OP_TYPES = [
   'stock_count',
   // 申请后终止（迁移 1085），只能查回、作废自己的
   'request_stop',
+  // 部门入库（迁移 1114），只能查回、作废自己的
+  'dept_inbound',
   // 小仓的位置（迁移 1104），只能查回、作废自己的
   'dept_place',
   // 部门资产页上直接填的耗用、报损（迁移 1104），只能查回、作废自己的
@@ -726,6 +728,7 @@ export const ERP_OP_LABELS: Record<ErpOpType, string> = {
   dept_asset: '部门设备',
   receipt_price: '入库价格差',
   request_hold: '调整申购留货',
+  dept_inbound: '部门入库',
   patrol_point: '新建巡场场所',
   linen_doc: '布草单据',
   cost_card: '建成本卡',

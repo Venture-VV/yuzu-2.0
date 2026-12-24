@@ -857,6 +857,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '1111_dept_count_assets_validate.sql',
   '1112_receipt_price.sql',
   '1113_receipt_price_validate.sql',
+  '1114_dept_inbound.sql',
+  '1115_dept_inbound_validate.sql',
   '1117_request_holds.sql',
   '1118_request_holds_validate.sql',
   '1119_request_create_positions.sql',
