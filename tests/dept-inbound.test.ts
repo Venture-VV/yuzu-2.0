@@ -143,6 +143,50 @@ test('部门入库', async ({ step }) => {
     expect((await get('di_buyer', `/api/inventory/docs/${done.receipt.id}`)).body.priceDiffs).toMatchObject([{ status: 'pending', poPriceCents: 1000, actualPriceCents: 1100 }]);
   });
 
+  await step('采购单直接送到部门，等于那条申购已经发到：不再占总仓留的货，也不提示补发；只到一部分照差的算；收货单冲销以后又排回来', async () => {
+    await ok(api(ctx.app, ctx.owner, 'PUT', '/api/inventory/purchase-rules', { stockHoldEnabled: true }) as Promise<Res>);
+    const m = await material('DI03H', 100);
+    const ask = async (u: string, unit: string, n: number) =>
+      (await ok(post(u, '/api/erp/requests', { lines: [{ name: '直送留货', materialId: m, qtyMilli: q(n), unit, purpose: '客用消耗' }] }), 201)).request;
+    const mine = await ask('di_bath', '箱', 2);
+    const other = await ask('di_spa', '个', 5);
+    await ok(post('di_buyer', `/api/erp/requests/${mine.id}/approve`, {}));
+    const { po } = await ok(
+      post('owner', '/api/purchase-orders', {
+        supplierId,
+        orderDate: today,
+        approveNow: true,
+        lines: [{ materialId: m, purchaseQtyMilli: q(2), priceCents: 1000, requestLineIds: [mine.lines[0].id] }],
+      }),
+      201,
+    );
+    const need = async (r: { id: number }) => {
+      const [h] = await ctx.sql<{ need: number; held: number }[]>`SELECT need_milli AS need, held_milli AS held FROM request_holds WHERE request_id = ${r.id}`;
+      return [Number(h!.need), Number(h!.held)];
+    };
+    const inbound = async (n: number) => {
+      const b = (await ok(register('di_bath', { kind: 'direct', supplierId, purchaseOrderId: po.id, lines: [{ materialId: m, poLineId: po.lines[0].id, qtyMilli: q(n) }] }), 201)).inbound;
+      return (await ok(act('di_keeper', b.id, { action: 'sign', note: '大件直接送浴区', lines: all(b) }))).inbound;
+    };
+    expect(await need(mine)).toEqual([q(20), 0]);
+    await inbound(10);
+    expect(await need(mine)).toEqual([q(10), 0]);
+    const last = await inbound(10);
+    expect(await need(mine)).toEqual([0, 0]);
+    // 总仓来了 10 个：给还差着的别的部门，不再留给已经收到的浴区
+    await ok(post('owner', '/api/inventory/docs', { action: 'submit', approveNow: true, docType: 'opening', docDate: today, lines: [{ materialId: m, qtyMilli: q(10) }] }), 201);
+    expect([await need(mine), await need(other)]).toEqual([
+      [0, 0],
+      [q(5), q(5)],
+    ]);
+    const line = (await get('owner', `/api/erp/requests/${mine.id}`)).body.lines[0];
+    expect(line.reissue?.pendingMilli ?? 0).toBe(0);
+    // 冲销最后一批：又差 10 个，排回去，剩下没留出去的 5 个不够一箱
+    await ok(post('owner', `/api/inventory/docs/${last.receipt.id}/void`, { reason: '登记错了' }));
+    expect(await need(mine)).toEqual([q(10), 0]);
+    await ok(api(ctx.app, ctx.owner, 'PUT', '/api/inventory/purchase-rules', { stockHoldEnabled: false }) as Promise<Res>);
+  });
+
   await step('系统里搜不到：先交上去通知采购；没补物料不能签；采购补上、折好数量，库管接着签，部门不用重填', async () => {
     const b = (await ok(register('di_bath', { kind: 'self', lines: [{ itemName: '新款防滑垫', itemUnit: '包', qtyMilli: q(2), amountCents: 6000 }] }), 201)).inbound;
     expect((await ctx.sql`SELECT 1 FROM oa_notifications WHERE staff_id = ${ids.di_buyer!} AND ref_type = 'dept_inbound' AND ref_id = ${b.id}`).length).toBe(1);

@@ -1756,7 +1756,7 @@ async function confirmDoc(tx: Tx, doc: DocRow & { docNo: string; amountCents: nu
   if (doc.docType === 'receipt') await afterReceiptConfirmed(tx, doc.id, actor);
   // 申购留的货（docs/DEPT_ASSETS.md 第 7 节）：到货先补给先申请的；货被用掉的从最后提交的往前减
   if (!opts.holds?.defer && (!isDept || doc.docType === 'issue' || doc.docType === 'issue_return')) {
-    if (doc.docType === 'receipt' && doc.purchaseOrderId) await resumeBoughtHolds(tx, doc.purchaseOrderId);
+    if (doc.docType === 'receipt' && doc.purchaseOrderId) await resumeBoughtHolds(tx, doc.id);
     await settleHolds(tx, [...mats.keys()], {
       cause: 'stock',
       actorId: actor.id,
@@ -2022,7 +2022,7 @@ export async function createCountDocs(
 /**
  * 部门入库（迁移 1114，docs/DEPT_ASSETS.md 第 6.2 节）：库管签字，在调用方的事务里开一张进部门小仓的收货单并马上生效。
  * 直接送到部门的照登记收货核对（采购单的未到数量、单价、供应商）；自己买的没有供应商，按登记的金额入账，不记应付。
- * 调用方已经取了操作编号的咨询锁、锁住登记一行、核对过库管权限；这里照库存单据原来的锁（单号 → 采购单 → 物料按 id 升序 → 部门小仓）。
+ * 调用方已经取了操作编号的咨询锁、锁住登记一行、核对过库管权限；这里照库存单据原来的锁（单号 → 采购单 → 需求行 → 物料按 id 升序 → 部门小仓）。
  */
 export async function createDeptInboundDoc(
   tx: Tx,
@@ -2037,6 +2037,8 @@ export async function createDeptInboundDoc(
     note: string;
     /** amountCents 只有自己买的有：这一行实收的花了多少 */
     lines: { materialId: number; poLineId: number | null; qtyMilli: number; expiresOn: string | null; priceCents: number | null; paperPriceCents: number | null; amountCents: number | null }[];
+    /** 取好单号、锁住采购单以后，锁物料以前：调用方在这里锁需求行 */
+    afterPoLocked: () => Promise<void>;
   },
   staff: Actor,
 ): Promise<{ id: number; docNo: string }> {
@@ -2110,6 +2112,10 @@ export async function createDeptInboundDoc(
     };
   } else prepared = await prepare(tx, deps, body, null, wh, staff);
   const docNo = await nextReceiptNo(tx, docDate);
+  if (o.purchaseOrderId !== null) {
+    await tx`SELECT id FROM purchase_orders WHERE id = ${o.purchaseOrderId} FOR UPDATE`;
+    await o.afterPoLocked();
+  }
   const newId = await insertDocRow(tx, body, prepared, { docNo, clientKey: randomUUID(), staffId: staff.id, importId: null, deptInboundId: o.inboundId });
   await insertLines(tx, newId, prepared.lines, staff.id);
   // 照片是部门登记时自己传的（登记时核对过），原样挂到收货单上
@@ -2567,11 +2573,11 @@ async function voidDocLocked(tx: Tx, doc: Awaited<ReturnType<typeof lockDoc>>, r
   await tx`UPDATE inv_docs SET status = 'voided', voided_by = ${actor.id}, voided_at = now(), void_reason = ${reason}, updated_at = now() WHERE id = ${docId}`;
   await logApproval(tx, 'inv_doc', docId, 'void', actor.id, reason);
   await afterDocVoided(tx, docId, actor);
-  // 冲销领料单：货回到总仓，那几行申购又差着了，照原来的排队号重新留（docs/DEPT_ASSETS.md 第 7 节）
+  // 冲销领料单、直接送到部门的收货单：那几行申购又差着了，照原来的排队号重新留（docs/DEPT_ASSETS.md 第 7 节）
   const issuedLines = await tx<{ id: number }[]>`SELECT request_line_id AS id FROM request_line_issues WHERE inv_doc_id = ${docId}`;
   await settleHolds(
     tx,
-    moves.filter((mv) => mv.warehouseId === CENTRAL_WAREHOUSE_ID).map((mv) => mv.materialId),
+    moves.filter((mv) => mv.warehouseId === CENTRAL_WAREHOUSE_ID || issuedLines.length > 0).map((mv) => mv.materialId),
     { cause: 'stock', actorId: actor.id, touched: issuedLines.map((l) => Number(l.id)) },
   );
 }
