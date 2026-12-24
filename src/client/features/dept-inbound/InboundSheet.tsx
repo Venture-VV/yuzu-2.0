@@ -267,7 +267,7 @@ function useSign(b: DeptInbound) {
     return (
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <label className="flex items-center gap-1.5">
-          <span className="font-semibold text-ink-3">实收</span>
+          <span className="shrink-0 font-semibold text-ink-3">实收</span>
           <Input
             value={got[l.id] ?? plain(l.qtyMilli)}
             inputMode="decimal"
@@ -280,20 +280,22 @@ function useSign(b: DeptInbound) {
         </label>
         {priced && (
           <label className="flex items-center gap-1.5">
-            <span className="font-semibold text-ink-3">{l.poPriceCents !== null ? '送货单上的价' : '票据上的单价'}</span>
-            <MoneyInput
-              value={price[l.id] ?? ''}
-              onChange={(e) => setPrice((p) => ({ ...p, [l.id]: e.target.value }))}
-              placeholder={l.poPriceCents !== null ? plain(l.poPriceCents * 10) : undefined}
-              className="h-10 w-32 text-right"
-              data-testid={`inbound-price-${l.id}`}
-            />
-            元/{m.purchaseUnit}
+            <span className="shrink-0 font-semibold text-ink-3">{l.poPriceCents !== null ? '送货单上的价' : '票据上的单价'}</span>
+            <span className="w-32 shrink-0">
+              <MoneyInput
+                value={price[l.id] ?? ''}
+                onChange={(e) => setPrice((p) => ({ ...p, [l.id]: e.target.value }))}
+                placeholder={l.poPriceCents !== null ? plain(l.poPriceCents * 10) : undefined}
+                className="h-10 text-right"
+                data-testid={`inbound-price-${l.id}`}
+              />
+            </span>
+            <span className="shrink-0">元/{m.purchaseUnit}</span>
           </label>
         )}
         {m.expiryTracked && (
           <label className="flex items-center gap-1.5">
-            <span className="font-semibold text-ink-3">到期日</span>
+            <span className="shrink-0 font-semibold text-ink-3">到期日</span>
             <Input type="date" fullWidth={false} className="h-10 w-40" value={expires[l.id] ?? ''} onChange={(e) => setExpires((p) => ({ ...p, [l.id]: e.target.value }))} />
           </label>
         )}

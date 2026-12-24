@@ -52,7 +52,7 @@ test.describe('部门入库', () => {
     await buyer.goto(`/inventory/dept-inbound?view=missing&in=${id}`);
     const detail = buyer.getByTestId('inbound-detail');
     await detail.getByPlaceholder(/选建好的物料/).fill('M001');
-    await buyer.getByRole('option').first().click();
+    await buyer.getByRole('listbox').getByRole('option').first().click();
     await detail.getByLabel(/折合多少/).fill('20');
     await buyer.getByTestId('inbound-link').click();
     await expect(detail.getByTestId('inbound-status')).toHaveText('等库管签字');
@@ -61,7 +61,7 @@ test.describe('部门入库', () => {
     await keeper.goto('/inventory/dept-inbound');
     await keeper.getByTestId(`inbound-${id}`).click();
     await keeper.getByTestId('inbound-sign').click();
-    await expect(keeper.getByTestId('inbound-status')).toHaveText('已入库');
+    await expect(keeper.getByTestId('inbound-detail').getByTestId('inbound-status')).toHaveText('已入库');
     expect(await stock()).toBe(before + 20_000);
     const b = await json<{ receipt: { id: number } }>(keeper, `/api/erp/dept-inbounds/${id}`);
     expect(await json(owner, `/api/inventory/docs/${b.receipt.id}`)).toMatchObject({ amountCents: 6000, supplier: null });
@@ -74,7 +74,7 @@ test.describe('部门入库', () => {
     await owner.goto(`/erp/dept-inbound/new/direct?dept=${bar.id}`);
     await owner.getByTestId('inbound-supplier').selectOption({ index: 1 });
     await owner.getByPlaceholder(/搜收到的东西/).fill('M001');
-    await owner.getByRole('option').first().click();
+    await owner.getByRole('listbox').getByRole('option').first().click();
     await owner.getByTestId('inbound-qty').fill('3');
     await addPhoto(owner);
     await owner.getByTestId('inbound-submit').click();
@@ -89,6 +89,6 @@ test.describe('部门入库', () => {
     await keeper.getByTestId('inbound-sign-note').fill('E2E 直接送到位');
     await keeper.getByTestId('inbound-detail').getByLabel('票据上的单价').fill('2');
     await keeper.getByTestId('inbound-sign').click();
-    await expect(keeper.getByTestId('inbound-status')).toHaveText('已入库');
+    await expect(keeper.getByTestId('inbound-detail').getByTestId('inbound-status')).toHaveText('已入库');
   });
 });

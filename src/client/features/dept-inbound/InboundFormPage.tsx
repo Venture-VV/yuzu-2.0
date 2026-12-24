@@ -239,14 +239,16 @@ function Form({ kind, dept }: { kind: DeptInboundKind; dept: { id: number; name:
                 {l.materialId !== null && l.unit}
               </span>
               {self && (
-                <MoneyInput
-                  value={l.amount}
-                  onChange={(e) => patch(l.key, { amount: e.target.value })}
-                  placeholder="一共花了"
-                  aria-label={`${l.name || '这一样'}一共花了多少钱`}
-                  className="h-10 w-32 text-right"
-                  data-testid="inbound-amount"
-                />
+                <span className="w-32 shrink-0">
+                  <MoneyInput
+                    value={l.amount}
+                    onChange={(e) => patch(l.key, { amount: e.target.value })}
+                    placeholder="一共花了"
+                    aria-label={`${l.name || '这一样'}一共花了多少钱`}
+                    className="h-10 text-right"
+                    data-testid="inbound-amount"
+                  />
+                </span>
               )}
               <IconButton label={`去掉${l.name || '这一样'}`} onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))} className="ml-auto text-ink-3 hover:text-clay">
                 <Trash2 className="size-4" />

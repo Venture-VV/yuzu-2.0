@@ -164,6 +164,7 @@
 - [#384 登记](https://github.com/tiebanyinshi/yuzu-2.0/issues/384#issuecomment-7987950558) · 防并发每周冲突统计，`1089_desk_conflict_daily.sql` 新增按店按天累加的次数表（不记是谁、哪位客人），不改已有表。回滚见 [1089](rollback/1089_desk_conflict_daily.down.sql)。
 - [#384 登记](https://github.com/tiebanyinshi/yuzu-2.0/issues/384#issuecomment-8043340096) · 部门资产整套（`docs/DEPT_ASSETS.md`）占 `1097`–`1126`，六条分工线各用一段。底座 `1097_dept_assets_base.sql`、`1098_dept_assets_base_validate.sql` 新增物品小类与管法、小仓里的位置与每样东西放哪，`materials`、`asset_cards` 只加可空列，不改已有数据。回滚见 [1098](rollback/1098_dept_assets_base_validate.down.sql)、[1097](rollback/1097_dept_assets_base.down.sql)。
 - D 线入库价格用 `1112_receipt_price.sql`、`1113_receipt_price_validate.sql`：新权限「看、核对入库价格」、收货行的送货单实际价、价格差登记与差价单标记，只加表、加可空列，不改已有数据。回滚见 [1113](rollback/1113_receipt_price_validate.down.sql)、[1112](rollback/1112_receipt_price.down.sql)。
+- D 线部门入库用 `1114_dept_inbound.sql`、`1115_dept_inbound_validate.sql`：部门入库登记、明细、照片三张表，收货单记来自哪张登记，并允许这类收货单没有供应商；不改已有数据。1116 没用，还给后面的人。回滚见 [1115](rollback/1115_dept_inbound_validate.down.sql)、[1114](rollback/1114_dept_inbound.down.sql)。
 
 **管家部 8.0.12（店主 2026-11-11 直接授权 Codex 开发独立 PR）**：从最新 main 接入已完成的管家会员工作台；复用企业登录、岗位权限、导航、PostgreSQL 与审计，不另开独立站点或 iframe。管家会员从零逐个纳入，保留独立六位顺序编码、人工余额核对、手机拍单、浏览器本机 OCR、名称核准、预约接待、待办交班与经理监管。迁移预留 `135`（跳过已登记的 `130`–`134`）；版本 `8.0.12` 由店主明确指定。仅提交 PR，不更新任何企业运行实例；待独立验收、店主合并及正式发布窗口。规则见 PENDING_DECISIONS 的 GJ01–GJ10。
 
