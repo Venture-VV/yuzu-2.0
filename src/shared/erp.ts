@@ -127,8 +127,9 @@ export const ERP_MODULES: Record<ErpModuleKey, ErpModuleDef> = {
     group: '供应链',
     description: '部门提采购需求（链接、详情、图片），采购审核后一键转采购单，下单 / 到货 / 退货自动回写（v0.7.8，飞书需求 RQ-005）',
     path: '/erp/requests',
-    pages: ['/erp/requests'],
-    apis: ['/api/erp/requests', '/api/erp/mall'],
+    // 一键申购（docs/DEPT_ASSETS.md 第 7.2 节）也跟需求单模块走
+    pages: ['/erp/requests', '/erp/dept-request'],
+    apis: ['/api/erp/requests', '/api/erp/mall', '/api/erp/dept-request'],
     perms: ['request.create', 'request.review', 'request.stock'],
     defaultEnabled: true,
     requires: ['inventory', 'purchasing'],
@@ -151,8 +152,8 @@ export const ERP_MODULES: Record<ErpModuleKey, ErpModuleDef> = {
     group: '供应链',
     description: '部门自己的东西：现有多少、签收仓库发来的、用掉了、报损、盘点、退库，软件会员与设备也在这里；管所有小仓的可以看每个部门',
     path: '/erp/dept-assets',
-    pages: ['/erp/dept-assets', '/erp/dept-stock', '/erp/dept-count'],
-    apis: ['/api/erp/dept-stock', '/api/erp/dept-count'],
+    pages: ['/erp/dept-assets', '/erp/dept-stock', '/erp/dept-count', '/erp/dept-inbound'],
+    apis: ['/api/erp/dept-stock', '/api/erp/dept-count', '/api/erp/dept-inbounds'],
     perms: ['deptStock.operate', 'deptStock.audit'],
     defaultEnabled: true,
     // 补采购单另要采购模块开着（接口里核对）
@@ -482,6 +483,8 @@ export const ERP_OP_TYPES = [
   // 硬件连接（v0.7.21）：登记设备、打印任务（断网后刷新也要能查回、重提或作废）
   'device_create',
   'device_job',
+  // 出单机配置表导入（店主 2026-12-19，#874）：常常只更新、一台都不新建，编号没有设备可挂，另立一类
+  'device_config',
   // 供应商付款、期初未付登记（v0.7.22）：原来只放在页面内存里，刷新就丢、服务端也不能作废
   'payment',
   'opening_payable',
@@ -645,6 +648,11 @@ export const ERP_OP_TYPES = [
   'stock_count',
   // 申请后终止（迁移 1085），只能查回、作废自己的
   'request_stop',
+  // 部门入库（迁移 1114），只能查回、作废自己的
+  'dept_inbound',
+  // 部门最低数量（只能查回、作废自己的）、库管直接下单（迁移 1120）
+  'dept_minimum',
+  'keeper_order',
   // 小仓的位置（迁移 1104），只能查回、作废自己的
   'dept_place',
   // 部门资产页上直接填的耗用、报损（迁移 1104），只能查回、作废自己的
@@ -685,6 +693,7 @@ export const ERP_OP_LABELS: Record<ErpOpType, string> = {
   coupon_issue: '发券给会员',
   device_create: '登记设备',
   device_job: '测试打印',
+  device_config: '出单机配置表导入',
   payment: '供应商付款',
   opening_payable: '期初未付登记',
   grade_adjust: '手动调整会员档阶',
@@ -726,6 +735,9 @@ export const ERP_OP_LABELS: Record<ErpOpType, string> = {
   dept_asset: '部门设备',
   receipt_price: '入库价格差',
   request_hold: '调整申购留货',
+  dept_inbound: '部门入库',
+  dept_minimum: '设部门最低数量',
+  keeper_order: '库管下单',
   patrol_point: '新建巡场场所',
   linen_doc: '布草单据',
   cost_card: '建成本卡',

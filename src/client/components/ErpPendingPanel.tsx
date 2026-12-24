@@ -66,6 +66,8 @@ const REF_OBJECT: Partial<Record<ErpOpType, string>> = {
   stock_count: 'count',
   // 申请后终止（迁移 1085）：返回那张需求单的终止情况
   request_stop: 'stops',
+  // 部门入库（迁移 1114）：返回那张登记
+  dept_inbound: 'inbound',
   // 小仓的位置（迁移 1104）：返回这个小仓的位置
   dept_place: 'places',
   // 库存单据（部门资产页上直接填的）：返回那张单
@@ -126,6 +128,9 @@ const REF_NUMBER: Partial<Record<ErpOpType, string>> = {
   // 成本卡（迁移 883）：删除成本卡、删除原料返回那一个的编号，转交返回那一条转交记录的编号
   gf_advance: 'id',
   gf_create: 'docId',
+  // 设部门最低数量返回那样物料，库管下单返回那张采购单（迁移 1120）
+  dept_minimum: 'materialId',
+  keeper_order: 'poId',
   cost_card_void: 'id',
   cost_item_delete: 'id',
   cost_card_send: 'id',
@@ -163,6 +168,8 @@ const REF_NUMBER: Partial<Record<ErpOpType, string>> = {
   // 硬件连接（v0.7.21）：登记设备返回那台设备，打印任务返回那个任务
   device_create: 'id',
   device_job: 'id',
+  // 出单机配置表导入（迁移 1094）：返回这次导入的审计记录编号
+  device_config: 'id',
   doc_print: 'id',
   coupon_issue: 'issueId',
   // 签赠发放（8.1.9）：返回那条发券记录

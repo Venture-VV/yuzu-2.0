@@ -178,6 +178,10 @@ export async function inventoryOverview(db: Db, timeZone: string): Promise<Inven
       (SELECT count(*) FROM materials WHERE tracked AND active) AS material_count,
       (SELECT count(*) FROM inv_docs WHERE doc_type = 'count' AND status IN ('draft', 'submitted', 'returned')) AS pending_counts,
       (SELECT count(*) FROM inv_docs WHERE status = 'submitted') AS pending_approvals,
+      (SELECT count(*)::int FROM dept_inbounds b WHERE b.store_id = ${currentStoreId()} AND b.status = 'submitted'
+         AND NOT EXISTS (SELECT 1 FROM dept_inbound_lines l WHERE l.inbound_id = b.id AND l.material_id IS NULL)) AS dept_inbounds_to_sign,
+      (SELECT count(DISTINCT l.inbound_id)::int FROM dept_inbound_lines l JOIN dept_inbounds b ON b.id = l.inbound_id
+        WHERE b.store_id = ${currentStoreId()} AND b.status = 'submitted' AND l.material_id IS NULL) AS dept_inbounds_missing,
       (SELECT count(DISTINCT doc_id)::int FROM receipt_price_diffs WHERE store_id = ${currentStoreId()} AND status = 'pending') AS price_diffs_pending,
       (SELECT count(DISTINCT doc_id) FROM stock_moves WHERE doc_date = ${today} AND qty_delta_milli > 0 AND move_type <> 'void') AS today_in,
       (SELECT count(DISTINCT doc_id) FROM stock_moves WHERE doc_date = ${today} AND qty_delta_milli < 0 AND move_type <> 'void') AS today_out`;

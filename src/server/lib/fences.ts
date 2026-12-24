@@ -66,6 +66,8 @@ export const FENCED_OPS = [
   // 硬件连接（v0.7.21）：编号记在设备、打印任务上（client_key）
   'device_create',
   'device_job',
+  // 出单机配置表导入（店主 2026-12-19，#874，迁移 1094）：编号记在 idempotency_keys（ref_id 是这次导入的审计记录）
+  'device_config',
   // 供应商付款、期初未付登记（v0.7.22，迁移 039）
   'payment',
   'opening_payable',
@@ -304,6 +306,11 @@ export const FENCED_OPS = [
   'stock_count',
   // 申请后终止（迁移 1085）：申请、同意、不同意、撤回（ref_id 是那张需求单）
   'request_stop',
+  // 部门入库（迁移 1114，docs/DEPT_ASSETS.md 第 6.2 节）：登记、撤回、签字、退回、补物料（ref_id 是那张登记）
+  'dept_inbound',
+  // 部门最低数量（ref_id 是物料）、库管直接下单（ref_id 是采购单）（迁移 1120）
+  'dept_minimum',
+  'keeper_order',
   // 小仓的位置（迁移 1104，docs/DEPT_ASSETS.md 第 4 节）：设位置、标东西放哪（ref_id 是那个小仓）
   'dept_place',
   // 库存单据（迁移 1104）：部门资产页上直接填的耗用、报损走「结果待确认」（ref_id 是那张单）

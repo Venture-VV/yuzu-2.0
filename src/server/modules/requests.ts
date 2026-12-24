@@ -406,6 +406,8 @@ export async function getRequest(db: Db, actor: Actor, requestId: number, timezo
     {
       note: string;
       overReason: string;
+      deliveryAddress: string;
+      budgetProject: string;
       pettySource?: PurchaseRequest['pettySource'];
       reviewedByName: string | null;
       reviewedAt: string | null;
@@ -416,7 +418,7 @@ export async function getRequest(db: Db, actor: Actor, requestId: number, timezo
       mall: PurchaseRequest['mall'];
     }[]
   >`
-    SELECT r.note,r.petty_source, r.over_reason, rb.display_name AS reviewed_by_name, r.reviewed_at, r.reason, r.is_synthetic, sc.display_name AS stock_checked_by_name, r.stock_checked_at,
+    SELECT r.note,r.petty_source, r.over_reason, r.delivery_address, r.budget_project, rb.display_name AS reviewed_by_name, r.reviewed_at, r.reason, r.is_synthetic, sc.display_name AS stock_checked_by_name, r.stock_checked_at,
            CASE WHEN r.source = 'mall' THEN json_build_object(
              'externalNo', r.external_no, 'contactName', r.contact_name,
              'store', CASE WHEN st.id IS NULL THEN NULL ELSE json_build_object('id', st.id, 'name', st.name) END,
@@ -566,6 +568,9 @@ const BodyInput = z.object({
   note: z.string().trim().max(200).default(''),
   /** 超过免审批天数时写的原因（DA7）；没超的不用写 */
   overReason: z.string().trim().max(200, '原因最多 200 个字').optional(),
+  /** 一键申购带的收货地点、费用归属（docs/DEPT_ASSETS.md 第 7.2 节）；原来的填单页不传，摘要不变 */
+  deliveryAddress: z.string().trim().max(120, '收货地点最多 120 个字').optional(),
+  budgetProject: z.string().trim().max(80, '费用归属最多 80 个字').optional(),
   lines: z.array(LineInput).min(1, '至少一行').max(50, '一张需求单最多 50 行'),
 });
 const CreateInput = BodyInput.extend({ clientKey: z.uuid('缺少有效的操作编号，请刷新页面后重试') });
@@ -731,7 +736,14 @@ async function withRefPrices<T extends { materialId: number | null; name: string
 /** 后加的、取默认值的字段不进摘要（2026-12-09 需求 5 的供应商两项）：升级前提交、「结果待确认」的需求单升级后原样重提照样认得出 */
 const lineForHash = (l: z.infer<typeof LineInput>) => ({ ...l, supplierId: l.supplierId ?? undefined, supplierInfo: l.supplierInfo || undefined });
 
-export async function createRequest(deps: Deps, raw: unknown, actor: Actor, ip?: string) {
+export async function createRequest(
+  deps: Deps,
+  raw: unknown,
+  actor: Actor,
+  ip?: string,
+  /** forDepartment：系统替部门开的（每天按最低数量），部门照传进来的，不按经办人自己的部门核对 */
+  opts: { forDepartment?: boolean } = {},
+) {
   const input = parse(CreateInput, raw);
   // 这一页的草稿（供应链二次整改 03）：提交成功时在同一个事务里关掉。另外解析，不算进原请求的摘要——
   // 升级前记在本机的「结果待确认」没有这一项，原样重提时摘要要与当时的一样
@@ -752,7 +764,7 @@ export async function createRequest(deps: Deps, raw: unknown, actor: Actor, ip?:
       const existing = await findExisting(tx);
       if (existing) return { id: existing, replayed: true };
       await assertNotFenced(tx, input.clientKey, 'purchase_request', erpOpAbandoned);
-      const deptId = await resolveDepartment(tx, actor, input.departmentId);
+      const deptId = opts.forDepartment && input.departmentId ? input.departmentId : await resolveDepartment(tx, actor, input.departmentId);
       await validateLines(tx, input.lines);
       const lines = await withRefPrices(tx, actor, input.lines);
       const docNo = await nextDocNo(tx, 'purchase_request', 'XQ', todayIn(deps.config.timezone));
@@ -775,9 +787,10 @@ export async function createRequest(deps: Deps, raw: unknown, actor: Actor, ip?:
       }
       const [row] = await tx<{ id: number }[]>`
         INSERT INTO purchase_requests (doc_no, department_id, requester_id, need_by, note, status, client_key, priority, approvable_on,
-                                       dept_confirm, dept_head_id, dept_confirmed_by, dept_confirmed_at,petty_source)
+                                       dept_confirm, dept_head_id, dept_confirmed_by, dept_confirmed_at,petty_source, delivery_address, budget_project)
         VALUES (${docNo}, ${deptId}, ${actor.id}, ${input.needBy}, ${input.note}, 'submitted', ${input.clientKey}, ${input.priority}, ${approvableOn},
-                ${confirm.state}, ${confirm.headId}, ${confirm.state === 'confirmed' ? actor.id : null}, ${confirm.state === 'confirmed' ? tx`now()` : null},${source ? tx.json(source.pettySource as never) : null})
+                ${confirm.state}, ${confirm.headId}, ${confirm.state === 'confirmed' ? actor.id : null}, ${confirm.state === 'confirmed' ? tx`now()` : null},${source ? tx.json(source.pettySource as never) : null},
+                ${input.deliveryAddress ?? ''}, ${input.budgetProject ?? ''})
         RETURNING id`;
       await writeLines(tx, row!.id, lines);
       await tx`INSERT INTO idempotency_keys (key, op_type, request_hash, ref_id, staff_id) VALUES (${input.clientKey}, 'purchase_request', ${requestHash}, ${row!.id}, ${actor.id})`;

@@ -47,6 +47,7 @@ import {
   registerCountRoutes,
   registerDeptAssetRoutes,
   registerDeptCostRoutes,
+  registerDeptInboundRoutes,
   registerDeptPlaceRoutes,
   registerDeptReturnRoutes,
   registerInboundRoutes,
@@ -75,6 +76,8 @@ import { registerShopRoutes } from './modules/shop';
 import { registerDesignRoutes } from './modules/design';
 import { registerRequestDispatchRoutes } from './modules/request-dispatch';
 import { registerRequestHoldRoutes } from './modules/request-holds';
+import { registerDeptRequestRoutes } from './modules/dept-request';
+import { registerKeeperOrderRoutes } from './modules/keeper-order';
 import { registerRequestReissueRoutes } from './modules/request-reissue';
 import { registerRequestStockRoutes } from './modules/request-stock';
 import { registerRequestImportRoutes } from './modules/request-import';
@@ -150,6 +153,7 @@ import { registerBenefitTierRoutes } from './modules/benefit-tiers';
 import { registerTrialRoutes } from './modules/member-trials';
 import { registerDeviceRoutes } from './modules/devices';
 import { registerDeviceSheetRoutes } from './modules/device-sheet-import';
+import { registerPrinterConfigRoutes } from './modules/printer-config-import';
 import { registerOpeningRoutes } from './modules/opening';
 import { registerMemberHistoryRoutes } from './modules/member-history';
 import { registerPrintRoutes } from './modules/print';
@@ -530,6 +534,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerTrialRoutes(app, deps);
   registerDeviceRoutes(app, deps);
   registerDeviceSheetRoutes(app, deps);
+  registerPrinterConfigRoutes(app, deps);
   registerWalletRoutes(app, deps);
   // 储值退回（v0.7.26）
   registerMemberRefundRoutes(app, deps);
@@ -617,6 +622,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerDeptAssetRoutes(app, deps);
   registerDeptPlaceRoutes(app, deps);
   registerReceiptPriceRoutes(app, deps);
+  registerDeptInboundRoutes(app, deps);
   registerVirtualAssetRoutes(app, deps);
   registerPurchasingRoutes(app, deps);
   registerUrgentContractRoutes(app, deps);
@@ -687,6 +693,8 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   // 物料发配记录（8.2.6，docs/MALL_V826.md）：分批发配、补发物料
   registerRequestDispatchRoutes(app, deps);
   registerRequestHoldRoutes(app, deps);
+  registerDeptRequestRoutes(app, deps);
+  registerKeeperOrderRoutes(app, deps);
   registerRequestReissueRoutes(app, deps);
   // 申请后终止（docs/DEPT_ITEMS.md 第 4 节）
   registerRequestStopRoutes(app, deps);

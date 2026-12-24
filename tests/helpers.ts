@@ -841,6 +841,9 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '1085_request_line_stops.sql',
   '1086_request_line_stops_validate.sql',
   '1089_desk_conflict_daily.sql',
+  '1094_device_config_op.sql',
+  '1095_device_config_op_validate.sql',
+  '1096_usage_guests_comment.sql',
   '1097_dept_assets_base.sql',
   '1098_dept_assets_base_validate.sql',
   '1099_dept_assets_category_perms.sql',
@@ -857,9 +860,13 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '1111_dept_count_assets_validate.sql',
   '1112_receipt_price.sql',
   '1113_receipt_price_validate.sql',
+  '1114_dept_inbound.sql',
+  '1115_dept_inbound_validate.sql',
   '1117_request_holds.sql',
   '1118_request_holds_validate.sql',
   '1119_request_create_positions.sql',
+  '1120_dept_minimums.sql',
+  '1121_dept_minimums_validate.sql',
 ];
 
 /** 从 first（含）起到最后一个迁移：升级用例从某个版本的库升级时应该应用的迁移 */

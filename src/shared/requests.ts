@@ -333,6 +333,9 @@ export interface PurchaseRequest extends PurchaseRequestSummary {
   note: string;
   /** 超过免审批天数时提单人写的原因 */
   overReason: string;
+  /** 一键申购带的收货地点、费用归属（没填为空） */
+  deliveryAddress: string;
+  budgetProject: string;
   /** 超量申购在审批中心走到哪了；不走总经办的为空 */
   overApproval: import('./approvals').ApprovalBrief | null;
   reviewedByName: string | null;

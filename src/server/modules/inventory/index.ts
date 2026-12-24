@@ -22,6 +22,7 @@ export { registerDeptPlaceRoutes } from './places';
 export { registerRequestStopRoutes } from './request-stops';
 export { registerMaterialCategoryRoutes } from './category-admin';
 export { registerMaterialSaveRoutes } from './material-save';
+export { registerDeptInboundRoutes } from './dept-inbounds';
 export { registerReceiptPriceRoutes } from './receipt-price-routes';
 // 申购留货（docs/DEPT_ASSETS.md 第 7 节）
 export {
@@ -39,4 +40,6 @@ export {
   settleRequestHolds,
   writeHoldEvent,
 } from './holds';
-export { usageByMaterial, usageSince } from './common';
+export { priceBaseline, usageByMaterial, usageSince } from './common';
+export { createPo } from './purchasing';
+export { packsFor } from './replenish';
