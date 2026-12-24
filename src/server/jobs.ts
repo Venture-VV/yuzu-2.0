@@ -3,6 +3,7 @@
 // （按新的档阶发，不按过期的档阶发，Codex 自动审查 43d53e9）。
 
 import { purgeExpiredSessions } from './auth/session';
+import { forEachStore } from './lib/store-context';
 import { every } from './lib/throttle';
 import { runHotTableArchive } from './modules/archive';
 import { runContractReminders, remindPayouts, sendPettyWeekly } from './modules/govflow/index';
@@ -21,6 +22,7 @@ import { sweepStockAlerts } from './modules/inventory';
 import { sweepDrafts } from './modules/request-drafts';
 import { sweepStockChecks } from './modules/request-stock';
 import { sweepHolds } from './modules/request-holds';
+import { runDeptMinimums } from './modules/dept-request';
 import { sendPendingSms } from './modules/sms';
 import { issueBirthdayCoupons } from './modules/coupons';
 import { runMembershipDaily } from './modules/membership';
@@ -327,6 +329,13 @@ export async function runMinuteJobs(deps: { sql: Sql; config: AppConfig }, log: 
     const r = await sweepHolds({ sql }, now);
     if (r.settled + r.reminded > 0) log.info(`申购留货：重算 ${r.settled} 样物料、提醒 ${r.reminded} 张没领的申购`);
   });
+  // 部门最低数量（docs/DEPT_ASSETS.md 第 7.2 节）：每天早上算一次，低了的提醒、或自动开一张申购
+  await step('部门最低数量', '部门最低数量没算完，过一阵重试', () =>
+    forEachStore(sql, async () => {
+      const r = await runDeptMinimums({ sql, config }, now);
+      if (r.notified + r.requests > 0) log.info(`部门最低数量：提醒 ${r.notified} 样、自动开了 ${r.requests} 张申购`);
+    }),
+  );
   // 批量发券（8.0.4）：请求断了、进程重启时没发完的发券单接着发（同一个人不会发两次）
   await step('批量发券的续发', '批量发券的续发失败，下一分钟重试', async () => {
     const n = await resumeCampaigns({ sql, config });

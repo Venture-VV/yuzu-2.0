@@ -439,6 +439,8 @@ export type AuditAction =
   | 'request_stop'
   // 申购留货（迁移 1117）
   | 'request_hold'
+  // 部门最低数量（迁移 1120）
+  | 'dept_minimum'
   | 'wecom_push'
   // 8.0.9 安保巡场（docs/PATROL_V809.md）：场所的新建、修改、换码、停用 / 启用；作废打卡记录
   | 'patrol_point'

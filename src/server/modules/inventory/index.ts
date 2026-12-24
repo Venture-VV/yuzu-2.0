@@ -30,4 +30,6 @@ export {
   settleRequestHolds,
   writeHoldEvent,
 } from './holds';
-export { usageByMaterial, usageSince } from './common';
+export { priceBaseline, usageByMaterial, usageSince } from './common';
+export { createPo } from './purchasing';
+export { packsFor } from './replenish';

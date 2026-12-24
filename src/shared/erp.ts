@@ -628,6 +628,9 @@ export const ERP_OP_TYPES = [
   'request_stop',
   // 申购留货（迁移 1117），只能查回、作废自己的
   'request_hold',
+  // 部门最低数量（只能查回、作废自己的）、库管直接下单（迁移 1120）
+  'dept_minimum',
+  'keeper_order',
 ] as const;
 export type ErpOpType = (typeof ERP_OP_TYPES)[number];
 export const ERP_OP_LABELS: Record<ErpOpType, string> = {
@@ -694,6 +697,8 @@ export const ERP_OP_LABELS: Record<ErpOpType, string> = {
   dept_return: '部门退库',
   request_stop: '申购终止',
   request_hold: '调整申购留货',
+  dept_minimum: '设部门最低数量',
+  keeper_order: '库管下单',
   patrol_point: '新建巡场场所',
   linen_doc: '布草单据',
   cost_card: '建成本卡',

@@ -301,6 +301,9 @@ export const FENCED_OPS = [
   'request_stop',
   // 申购留货（迁移 1117）：调给别人、放掉、重新排队（ref_id 是那一行申购）
   'request_hold',
+  // 部门最低数量（ref_id 是物料）、库管直接下单（ref_id 是采购单）（迁移 1120）
+  'dept_minimum',
+  'keeper_order',
 ] as const;
 export type FencedOp = (typeof FENCED_OPS)[number];
 
