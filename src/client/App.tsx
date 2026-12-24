@@ -153,6 +153,7 @@ const BankPage = lazyPage(() => import('./features/bank/BankPage').then((m) => m
 const RequestsPage = lazyPage(() => import('./features/requests/RequestsPage').then((m) => m.RequestsPage));
 const RequestFormPage = lazyPage(() => import('./features/requests/RequestFormPage').then((m) => m.RequestFormPage));
 const RequestSheetImportPage = lazyPage(() => import('./features/requests/RequestSheetImportPage').then((m) => m.RequestSheetImportPage));
+const DeptCostPage = lazyPage(() => import('./features/dept-cost/DeptCostPage').then((m) => m.DeptCostPage));
 const DeptStockPage = lazyPage(() => import('./features/dept-stock/DeptStockPage').then((m) => m.DeptStockPage));
 const DeptDocFormPage = lazyPage(() => import('./features/dept-stock/DeptDocFormPage').then((m) => m.DeptDocFormPage));
 const PurchaseLedgerPage = lazyPage(() => import('./features/purchase-ledger/PurchaseLedgerPage').then((m) => m.PurchaseLedgerPage));
@@ -599,6 +600,7 @@ const router = createBrowserRouter([
           // 采购商城（8.1.32，docs/MALL_V8132.md）：选品比价、清单、自主申请、我的需求、需求池、SKU 维护
           { path: 'shop/*', element: <ShopPage /> },
           { path: 'dept-stock', element: <DeptStockPage /> },
+          { path: 'dept-cost', element: <DeptCostPage /> },
           { path: 'dept-stock/new/:type', element: <DeptDocFormPage /> },
           { path: 'dept-stock/docs/:id/edit', element: <DeptDocFormPage /> },
           { path: 'requests/new', element: <RequestFormPage mode="new" /> },

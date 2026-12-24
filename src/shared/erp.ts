@@ -12,6 +12,7 @@ export const ERP_MODULE_KEYS = [
   'requests',
   'shop',
   'deptStock',
+  'deptCost',
   'payables',
   'assets',
   'linen',
@@ -155,6 +156,19 @@ export const ERP_MODULES: Record<ErpModuleKey, ErpModuleDef> = {
     perms: ['deptStock.operate', 'deptStock.audit'],
     defaultEnabled: true,
     // 补采购单另要采购模块开着（接口里核对）
+    requires: ['inventory'],
+  },
+  // 每月使用成本（店主 2026-12-25，docs/DEPT_ASSETS.md 第 3.2 节）：部门主管没有单独的权限，按部门档案里的主管认（SessionInfo.headOf），
+  // 导航与页面准入见 features/erp/access.ts 的 moduleAllowed；接口自己核对，员工直接访问也拒绝
+  deptCost: {
+    label: '每月使用成本',
+    group: '供应链',
+    description: '每个部门一个月用掉多少：耗用、报损、盘点差异、虚拟资产，全公司加总，点进去看到每样东西、每张单；部门主管只看自己部门',
+    path: '/erp/dept-cost',
+    pages: ['/erp/dept-cost'],
+    apis: ['/api/erp/dept-cost'],
+    perms: ['deptCost.read'],
+    defaultEnabled: true,
     requires: ['inventory'],
   },
   payables: {
@@ -362,7 +376,7 @@ export const ERP_NAV_GROUPS: readonly { key: string; title: string; modules: rea
   { key: 'approvals', title: '审批', modules: ['approvals'] },
   // 采购商城排第一（店主 2026-11-26：「采购商城是目前进采购的第一项」，8.1.50）
   // 信息管理（2026-12-09）排在库存后面；用料与扣料（2026-12-13 从信息管理拎出来）排在成本卡上面
-  { key: 'supply', title: '供应链', modules: ['shop', 'inventory', 'info', 'purchasing', 'requests', 'deptStock', 'assets', 'linen', 'usage', 'costCards'] },
+  { key: 'supply', title: '供应链', modules: ['shop', 'inventory', 'info', 'purchasing', 'requests', 'deptStock', 'deptCost', 'assets', 'linen', 'usage', 'costCards'] },
   { key: 'finance', title: '财务', modules: ['payments', 'payables', 'expenses', 'invoices', 'salesInvoices', 'receivables', 'bank'] },
   { key: 'contracts', title: '合同', modules: ['contracts'] },
   // 已经挪到后台的：页面不在 ERP 里。8.0.18 在 ERP 导航里各留了一条跳转，8.0.19 去掉；这一组留着是为了「每个模块都有归属」，

@@ -7,6 +7,7 @@ export { loadPurchaseRules } from './purchase-rules';
 export { canSeePrices, priceGuard } from './price-guard';
 export { sweepStockAlerts } from './stock-alerts';
 export { effectiveCost } from './cost';
+export { registerDeptCostRoutes } from './dept-cost';
 export { registerInboundRoutes } from './inbound';
 export { registerInTransitRoutes } from './in-transit';
 export { attachReceiptPhotos } from './attachments';

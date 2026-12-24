@@ -118,7 +118,8 @@ describe('权限模板（表 3 逐列）', () => {
         wellness: false,
         eng: true,
         finance: true,
-        outreach: true,
+        // 外联部负责人的「看成本」店主 2026-12-25 收回（DA24）
+        outreach: false,
         vip: true,
       };
       const member: Record<string, boolean> = {
@@ -192,7 +193,10 @@ describe('权限模板（表 3 逐列）', () => {
       expect(holders('deptStock.audit').sort()).toEqual(['finance.keeper', 'finance.lead', 'gmo']);
       expect(holders('inventory.read').sort()).toEqual(['finance.keeper', 'finance.lead', 'gmo', 'outreach.lead', 'outreach.staff']);
       expect(holders('inventory.operate').sort()).toEqual(['finance.keeper', 'gmo']);
-      expect(holders('inventory.cost').sort()).toEqual(['finance.lead', 'gmo', 'outreach.lead']);
+      expect(holders('inventory.cost').sort()).toEqual(['finance.lead', 'gmo']);
+      // 各部门的每月使用成本（店主 2026-12-25 DA9、DA24）：总经办、财务部负责人看全部；外联部负责人改成只看采购价
+      expect(holders('deptCost.read').sort()).toEqual(['finance.lead', 'gmo']);
+      expect(positionDefaults('outreach.lead', ALL_PERMISSIONS)).toContain('purchase.manage');
       // 核库：库管，外联部照 ES39（店主 2026-12-12「核库是采购做的」）留着
       expect(holders('request.stock').sort()).toEqual(['finance.keeper', 'gmo', 'outreach.lead', 'outreach.staff']);
       const keeper = positionDefaults('finance.keeper', ALL_PERMISSIONS);

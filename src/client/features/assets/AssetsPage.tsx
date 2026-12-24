@@ -18,6 +18,7 @@ import {
   type AssetStatus,
   type AssetStocktake,
 } from '@shared/assets';
+import { ASSET_USEFUL_MONTHS_DEFAULT, ASSET_USEFUL_MONTHS_MAX } from '@shared/dept-cost';
 import { centsToInput, formatYuan, parseYuan } from '@shared/money';
 import { api, errorMessage, UncertainError } from '../../lib/api';
 import { sendErpOp, useErpPending } from '../../lib/erpPending';
@@ -362,6 +363,9 @@ function AssetSheet({ id, manage, onClose }: { id: number | null; manage: boolea
             {a.receipt && <span className="text-ink-3">来自收货单 {a.receipt.docNo}</span>}
           </p>
           <p className="text-ink-2">{[a.departmentName ?? '不分部门', a.location, a.keeper].filter(Boolean).join(' · ')}</p>
+          {a.category === 'fixed' && (
+            <UsefulMonths key={a.version} asset={a} editable={manage && a.status !== 'scrapped'} onSave={(usefulMonths) => change({ kind: 'edit', name: a.name, note: a.note, usefulMonths })} />
+          )}
           {manage && a.status !== 'scrapped' && (
             <div className="flex flex-wrap gap-1.5">
               <Button size="sm" variant="secondary" onClick={() => setTransfer({ departmentId: a.departmentId ? String(a.departmentId) : '', location: a.location, keeper: a.keeper })}>
@@ -438,6 +442,37 @@ function AssetSheet({ id, manage, onClose }: { id: number | null; manage: boolea
         }}
       />
     </Dialog>
+  );
+}
+
+/** 设备按几个月摊：每月使用成本里单列，不进部门合计 */
+function UsefulMonths({ asset: a, editable, onSave }: { asset: AssetDetail; editable: boolean; onSave: (months: number | null) => Promise<void> }) {
+  const [text, setText] = useState(a.usefulMonths === null ? '' : String(a.usefulMonths));
+  const months = text.trim() ? Number(text) : null;
+  const bad = months !== null && (!Number.isInteger(months) || months < 1 || months > ASSET_USEFUL_MONTHS_MAX);
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-ink-2" data-testid="asset-useful-months">
+      <label className="flex items-center gap-2">
+        每月成本按
+        <Input
+          fullWidth={false}
+          inputMode="numeric"
+          className="h-9 w-20 text-right"
+          value={text}
+          disabled={!editable}
+          placeholder={String(ASSET_USEFUL_MONTHS_DEFAULT)}
+          onChange={(e) => setText(e.target.value.replace(/\D/g, ''))}
+          aria-label="按几个月摊"
+        />
+        个月摊
+      </label>
+      {editable && months !== a.usefulMonths && (
+        <Button size="sm" variant="secondary" disabled={bad} onClick={() => void onSave(months)}>
+          保存
+        </Button>
+      )}
+      {bad && <span className="text-clay">要在 1–{ASSET_USEFUL_MONTHS_MAX} 之间</span>}
+    </div>
   );
 }
 

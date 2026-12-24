@@ -197,6 +197,10 @@ test('岗位职权数据（P04）', async ({ step }) => {
         'finance.lead',
         'outreach.lead',
         'outreach.staff',
+        // 1101（店主 2026-12-25 DA9、DA24）：总经办、财务部负责人看全部部门的使用成本，外联部负责人去掉「看成本」
+        'finance.lead',
+        'gmo',
+        'outreach.lead',
       ].map((k) => ['suggestions', k]),
     );
     // 1072：technician.manage 默认给总经办与保健部负责人，保健部员工没有

@@ -43,7 +43,15 @@ import { registerDiningV8230Routes } from './modules/dining-v8230';
 import { registerPartHoldRoutes } from './modules/part-hold';
 import { registerDeptStockRoutes } from './modules/inventory/dept-stock';
 import { registerDocRoutes } from './modules/inventory/docs';
-import { registerDeptReturnRoutes, registerInboundRoutes, registerInTransitRoutes, registerMaterialCategoryRoutes, registerMaterialSaveRoutes, registerRequestStopRoutes } from './modules/inventory';
+import {
+  registerDeptCostRoutes,
+  registerDeptReturnRoutes,
+  registerInboundRoutes,
+  registerInTransitRoutes,
+  registerMaterialCategoryRoutes,
+  registerMaterialSaveRoutes,
+  registerRequestStopRoutes,
+} from './modules/inventory';
 import { registerReceiptImportRoutes } from './modules/inventory/direct-import';
 import { registerLedgerImportRoutes } from './modules/inventory/ledger-import';
 import { registerMasterRoutes } from './modules/inventory/master';
@@ -588,6 +596,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerMasterRoutes(app, deps);
   registerMaterialSaveRoutes(app, deps);
   registerMaterialCategoryRoutes(app, deps);
+  registerDeptCostRoutes(app, deps);
   registerDocRoutes(app, deps);
   registerInboundRoutes(app, deps);
   registerInTransitRoutes(app, deps);

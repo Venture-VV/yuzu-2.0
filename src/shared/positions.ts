@@ -224,6 +224,7 @@ export const PERMISSION_COLUMN: Record<Permission, PermissionColumn> = {
   'report.executive': 'cross',
   'report.commission': 'cross',
   'inventory.cost': 'cross',
+  'deptCost.read': 'cross',
   'deptStock.audit': 'cross',
   'audit.read': 'cross',
   'location.view': 'cross',
@@ -645,6 +646,7 @@ const BASE_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>, readonly P
     'report.commission',
     'report.technicians',
     'inventory.cost',
+    'deptCost.read',
     'deptStock.audit',
     'expense.manage',
     'petty.manage',
@@ -690,7 +692,7 @@ const BASE_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>, readonly P
     'payable.read',
     'contract.read',
     'expense.read',
-    'inventory.cost',
+    // 「看成本」2026-12-25 收回（DA24）：采购价由「编制与提交采购单」看得到
     'purchase.manage',
     'supplierReturn.answer',
     'request.stock',
@@ -788,7 +790,7 @@ const LEAD_NOTES: Partial<Record<LinedDepartment, Partial<Record<PermissionColum
   wellness: { member: '保健项目权益', account: '本部门员工' },
   eng: { cross: '维修 / 资产范围', account: '本部门员工' },
   finance: { cross: '全店财务数据', approve: '财务审核' },
-  outreach: { cross: '供应商 / 采购范围', approve: '采购审核', account: '本部门员工' },
+  outreach: { approve: '采购审核', account: '本部门员工' },
   vip: { cross: '大客户 / 会员范围', member: '大客户权益', account: '本部门员工' },
 };
 const STAFF_NOTES: Partial<Record<LinedDepartment, Partial<Record<PermissionColumn, string>>>> = {
@@ -817,7 +819,8 @@ const LEAD_COLUMNS: Record<LinedDepartment, PermissionColumn[]> = {
   wellness: ['own', 'dept', 'entry', 'approve', 'member', 'account'],
   eng: ['own', 'dept', 'cross', 'entry', 'approve', 'account'],
   finance: ['own', 'dept', 'cross', 'entry', 'approve', 'member'],
-  outreach: ['own', 'dept', 'cross', 'entry', 'approve', 'account'],
+  // 外联部负责人的「跨部门数据」只有「看成本」一项，店主 2026-12-25 收回（DA24）：采购价照旧看得到
+  outreach: ['own', 'dept', 'entry', 'approve', 'account'],
   vip: ['own', 'dept', 'cross', 'entry', 'approve', 'member', 'account'],
   // 保安部负责人：只看巡场记录（算「本部门台账」）
   security: ['dept'],
