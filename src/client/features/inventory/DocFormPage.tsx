@@ -283,7 +283,7 @@ export function deptScope(dept: { id: number; name: string; warehouseId: number 
 export const DEPT_DOC_TYPES: InvDocType[] = ['direct_use', 'damage', 'count', 'opening'];
 
 /** 部门小仓的物料：部门的员工看不到总仓结存与参考价，库存按本部门小仓 */
-function deptMaterial(m: DeptStockMeta['materials'][number], row: WarehouseStockRow | undefined): Material {
+export function deptMaterial(m: DeptStockMeta['materials'][number], row: WarehouseStockRow | undefined): Material {
   return {
     ...m,
     refPriceCents: null,

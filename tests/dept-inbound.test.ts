@@ -118,7 +118,12 @@ test('部门入库', async ({ step }) => {
     const { request } = await ok(post('di_bath', '/api/erp/requests', { lines: [{ name: '直送的东西', materialId: m, qtyMilli: q(20), unit: '个', purpose: '客用消耗' }] }), 201);
     await ok(post('di_buyer', `/api/erp/requests/${request.id}/approve`, {}));
     const { po } = await ok(
-      post('owner', '/api/purchase-orders', { supplierId, orderDate: today, approveNow: true, lines: [{ materialId: m, purchaseQtyMilli: q(2), priceCents: 1000, requestLineIds: [request.lines[0].id] }] }),
+      post('owner', '/api/purchase-orders', {
+        supplierId,
+        orderDate: today,
+        approveNow: true,
+        lines: [{ materialId: m, purchaseQtyMilli: q(2), priceCents: 1000, requestLineIds: [request.lines[0].id] }],
+      }),
       201,
     );
     expect((await get('di_spa', `${URL}/pos?departmentId=${spa.id}`)).body).toEqual([]);

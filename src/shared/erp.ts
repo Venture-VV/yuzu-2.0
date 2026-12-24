@@ -150,8 +150,8 @@ export const ERP_MODULES: Record<ErpModuleKey, ErpModuleDef> = {
     group: '供应链',
     description: '部门自己的小仓：结存、签收仓库登记的领料、急采与补采购单、本部门的初始库存、耗用、报损、盘点；财务成本岗可看所有部门、给部门盘点（v0.7.11，飞书需求 RQ-002）',
     path: '/erp/dept-stock',
-    pages: ['/erp/dept-stock'],
-    apis: ['/api/erp/dept-stock'],
+    pages: ['/erp/dept-stock', '/erp/dept-inbound'],
+    apis: ['/api/erp/dept-stock', '/api/erp/dept-inbounds'],
     perms: ['deptStock.operate', 'deptStock.audit'],
     defaultEnabled: true,
     // 补采购单另要采购模块开着（接口里核对）

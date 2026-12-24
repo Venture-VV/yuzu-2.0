@@ -154,6 +154,8 @@ const RequestsPage = lazyPage(() => import('./features/requests/RequestsPage').t
 const RequestFormPage = lazyPage(() => import('./features/requests/RequestFormPage').then((m) => m.RequestFormPage));
 const RequestSheetImportPage = lazyPage(() => import('./features/requests/RequestSheetImportPage').then((m) => m.RequestSheetImportPage));
 const DeptStockPage = lazyPage(() => import('./features/dept-stock/DeptStockPage').then((m) => m.DeptStockPage));
+const DeptInboundPage = lazyPage(() => import('./features/dept-inbound/DeptInboundPage').then((m) => m.DeptInboundPage));
+const InboundFormPage = lazyPage(() => import('./features/dept-inbound/InboundFormPage').then((m) => m.InboundFormPage));
 const DeptDocFormPage = lazyPage(() => import('./features/dept-stock/DeptDocFormPage').then((m) => m.DeptDocFormPage));
 const PurchaseLedgerPage = lazyPage(() => import('./features/purchase-ledger/PurchaseLedgerPage').then((m) => m.PurchaseLedgerPage));
 const AuditPage = lazyPage(() => import('./features/purchase-ledger/AuditPage').then((m) => m.AuditPage));
@@ -602,6 +604,8 @@ const router = createBrowserRouter([
           { path: 'dept-stock', element: <DeptStockPage /> },
           { path: 'dept-stock/new/:type', element: <DeptDocFormPage /> },
           { path: 'dept-stock/docs/:id/edit', element: <DeptDocFormPage /> },
+          { path: 'dept-inbound', element: <DeptInboundPage /> },
+          { path: 'dept-inbound/new/:kind', element: <InboundFormPage /> },
           { path: 'requests/new', element: <RequestFormPage mode="new" /> },
           { path: 'requests/import', element: <RequestSheetImportPage /> },
           { path: 'requests/:id/edit', element: <RequestFormPage mode="edit" /> },
