@@ -114,7 +114,7 @@ export function DeptAssetsPage() {
                 <Select
                   aria-label="部门"
                   value={dept.id}
-                  onChange={(e) => set({ dept: e.target.value, doc: null, cat: null })}
+                  onChange={(e) => set({ dept: e.target.value, doc: null, cat: null, place: null })}
                   fullWidth={false}
                   className="w-24 min-w-0 flex-1 sm:w-40 sm:flex-none"
                   data-testid="dept-select"
@@ -141,7 +141,17 @@ export function DeptAssetsPage() {
               </div>
             </div>
             {tab === 'items' && (
-              <ItemsView key={dept.id} dept={dept} meta={meta.data} can={{ use: mine || audit, damage: mine }} cat={cat} onCat={setCat} onVirtual={(id) => set({ va: String(id) })} />
+              <ItemsView
+                key={dept.id}
+                dept={dept}
+                meta={meta.data}
+                can={{ use: mine || audit, damage: mine }}
+                cat={cat}
+                onCat={setCat}
+                place={params.get('place') === 'none' ? 'none' : Number(params.get('place')) || null}
+                onPlace={(p) => set({ place: p === null ? null : String(p) })}
+                onVirtual={(id) => set({ va: String(id) })}
+              />
             )}
             {tab === 'todo' && (
               <>
