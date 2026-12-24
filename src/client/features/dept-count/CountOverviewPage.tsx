@@ -69,7 +69,7 @@ function DeptRow({ r }: { r: CountOverviewRow }) {
               正在盘 {r.open.done}/{r.open.spots} 处
             </Badge>
           </Link>
-        ) : r.stock.done ? (
+        ) : r.stock.required === 0 ? null : r.stock.done ? (
           <Badge tone="pine">本月盘完了</Badge>
         ) : (
           <Badge>没盘完</Badge>

@@ -149,7 +149,7 @@ function Check({ c }: { c: CountDetail }) {
       )}
       {error && <Notice tone="error" title={error} />}
       <footer className="sticky bottom-0 z-10 -mx-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line bg-card/95 px-4 py-3 backdrop-blur md:-mx-7 md:px-7">
-        <p className="min-w-0 flex-1 basis-40 text-[12.5px] text-ink-2">{blocked ?? (diffs.length + opening.length === 0 ? '都对得上，提交后留一条记录，库存不变' : '提交以后按上面的差异改账')}</p>
+        <p className="min-w-0 flex-1 basis-40 text-[12.5px] text-ink-2">{blocked ?? (diffs.length + opening.length === 0 ? '库存都对得上，提交后留一条记录' : '提交以后按上面的差异改账')}</p>
         {can('inventory.approve') && diffs.length + opening.length > 0 && (
           <label className="flex min-h-10 cursor-pointer items-center gap-2 text-[13px] font-semibold text-ink-2">
             <input type="checkbox" className="size-4 accent-pine" checked={approveNow} onChange={(e) => setApproveNow(e.target.checked)} />
