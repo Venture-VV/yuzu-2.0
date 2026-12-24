@@ -5,6 +5,7 @@
 
 import { businessDateOf } from './business-date';
 import type { PriceTier } from './catalog';
+import { shiftDate } from './labels';
 
 /** 提成没归到板块的那一列（按原规则算的、按分钟的规则里没归板块的项目） */
 export const PERFORMANCE_OTHER_BOARD = '其他';
@@ -183,13 +184,6 @@ export const PERFORMANCE_PRESETS = [
 ] as const;
 export type PerformancePreset = (typeof PERFORMANCE_PRESETS)[number]['key'];
 
-const utc = (date: string) => new Date(`${date}T00:00:00Z`);
-const plusDays = (date: string, n: number) => {
-  const d = utc(date);
-  d.setUTCDate(d.getUTCDate() + n);
-  return d.toISOString().slice(0, 10);
-};
-
 /**
  * 判断一条「已下钟待结账」明细是否应计入 [from, to] 的待结账预计口径：
  *   1. 若该明细在本查询区间内已有正的已结账净值（例如历史日结账、之后跨日反结账重开，而当前仅查历史结账日），跳过防双计；
@@ -204,10 +198,10 @@ export function includeUnsettledLine(endedAt: Date | string, settledNetSign: num
 /** 快捷选项的起止（today 是今天的营业日 YYYY-MM-DD）：本周从周一算，本月、上月按自然月，都到今天为止 */
 export function presetRange(preset: PerformancePreset, today: string): { from: string; to: string } {
   if (preset === 'today') return { from: today, to: today };
-  if (preset === 'yesterday') return { from: plusDays(today, -1), to: plusDays(today, -1) };
-  if (preset === 'week') return { from: plusDays(today, -((utc(today).getUTCDay() + 6) % 7)), to: today };
+  if (preset === 'yesterday') return { from: shiftDate(today, -1), to: shiftDate(today, -1) };
+  if (preset === 'week') return { from: shiftDate(today, -((new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7)), to: today };
   const first = `${today.slice(0, 8)}01`;
   if (preset === 'month') return { from: first, to: today };
-  const lastEnd = plusDays(first, -1);
+  const lastEnd = shiftDate(first, -1);
   return { from: `${lastEnd.slice(0, 8)}01`, to: lastEnd };
 }
