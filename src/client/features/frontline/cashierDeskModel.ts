@@ -10,6 +10,7 @@ import type { VisitRemark } from '@shared/frontdesk-remarks';
 import type { GiftMemberOption } from '@shared/gifts';
 import { overstayOf } from '@shared/frontdesk-risk';
 import { awayDueMinutes } from '@shared/away-lock';
+import type { TagDepositKind } from '@shared/tag-deposit';
 import type { Permission } from '@shared/permissions';
 import type { ServiceItem } from '@shared/types';
 import { pinyinInitials } from '@shared/pinyin-initials';
@@ -388,16 +389,16 @@ export type CountCardPick = ReturnType<typeof countCardOf>;
 /** 命令栏直接加项目：只有不用选技师、只有一个价格档的项目能直接加；别的进补单台 */
 export const itemDirect = (i: ServiceItem) => !i.technicianRequired && i.prices.length <= 1;
 
-/** 收款行在小票和结账区里怎么叫：押金抵扣的那一笔（带押金单号，不看备注写了什么，#537）写「押金抵扣」，港元写「港元」 */
-export const rowLabel = (r: { method: CheckoutMethod; hkd: boolean; deposit?: string }) =>
-  r.deposit ? `押金抵扣（${CHECKOUT_METHOD_LABELS[r.method]}）` : r.method === 'cash' && r.hkd ? '港元' : CHECKOUT_METHOD_LABELS[r.method];
+/** 收款行在小票和结账区里怎么叫：押着的钱抵的那一笔（带押金单号，不看备注写了什么，#537）押金写「押金抵扣」、预付写「预付抵扣」，港元写「港元」 */
+export const rowLabel = (r: { method: CheckoutMethod; hkd: boolean; deposit?: string; depositKind?: TagDepositKind }) =>
+  r.deposit ? `${(r.depositKind ?? 'deposit') === 'deposit' ? '押金' : '预付'}抵扣（${CHECKOUT_METHOD_LABELS[r.method]}）` : r.method === 'cash' && r.hkd ? '港元' : CHECKOUT_METHOD_LABELS[r.method];
 
 /**
  * 收银台结账区（分笔清单、核对清单）里一笔怎么叫（店主 2026-12-17，SY3）：照收款时按的那个按钮（via：人民币现金、POS机、第三方支付、会员卡……），
  * 记账类别和按钮不一样的（POS机、第三方支付记银行卡）后面写一句「记银行卡」；扫码到账的写「扫码 · 微信」。押金抵扣、港元、自动带上的几笔照 rowLabel。
  * 打印的小票、右边预结小票、日报都还照 rowLabel（记账的叫法）
  */
-export function payRowName(r: { method: CheckoutMethod; hkd: boolean; deposit?: string; via?: string; payTx?: unknown }): { name: string; books: string | null } {
+export function payRowName(r: { method: CheckoutMethod; hkd: boolean; deposit?: string; depositKind?: TagDepositKind; via?: string; payTx?: unknown }): { name: string; books: string | null } {
   if (r.deposit || (r.method === 'cash' && r.hkd)) return { name: rowLabel(r), books: null };
   if (r.payTx) return { name: r.method === 'bank_card' ? 'POS 刷卡' : `扫码 · ${CHECKOUT_METHOD_LABELS[r.method]}`, books: null };
   const name = r.via ?? CHECKOUT_METHOD_LABELS[r.method];

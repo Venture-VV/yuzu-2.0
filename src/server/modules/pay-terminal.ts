@@ -898,6 +898,14 @@ export async function resolveRefund(deps: Deps, refundId: number, raw: unknown, 
   );
   const txId = await deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
+    // 线下已退是终态（迁移 148、931：以后方式、钱箱、经过都不能改）：内容一样的原样重提先回原结果，不看钱箱交没交班（#332 第三节）
+    if (input.action === 'offline') {
+      const drawer = input.method === 'cash' ? input.shiftId! : null;
+      const [done] = await tx<{ txId: number }[]>`
+        SELECT tx_id FROM pay_refunds WHERE id = ${refundId} AND status = 'offline' AND offline_method = ${input.method} AND offline_note = ${input.note}
+          AND offline_shift_id IS NOT DISTINCT FROM ${drawer}::bigint`;
+      if (done) return Number(done.txId);
+    }
     // 现金退：先对钱箱的班次加共享锁（与退款、反结账同一协议），再锁退款一行
     const shiftId = input.action === 'offline' && input.method === 'cash' ? await lockRefundShift(tx, input.shiftId!) : null;
     const [r] = await tx<{ status: string; txId: number; amountCents: number }[]>`SELECT status, tx_id, amount_cents FROM pay_refunds WHERE id = ${refundId} FOR UPDATE`;
