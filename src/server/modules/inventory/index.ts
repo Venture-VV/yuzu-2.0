@@ -14,3 +14,4 @@ export { actorDepartmentId, applyMove, departmentWarehouse, loadInventorySetting
 export { nextReceiptNo } from './docs';
 export { registerDeptReturnRoutes } from './dept-returns';
 export { registerRequestStopRoutes } from './request-stops';
+export { registerReceiptPriceRoutes } from './receipt-price-routes';

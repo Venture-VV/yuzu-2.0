@@ -841,6 +841,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '1089_desk_conflict_daily.sql',
   '1097_dept_assets_base.sql',
   '1098_dept_assets_base_validate.sql',
+  '1112_receipt_price.sql',
+  '1113_receipt_price_validate.sql',
 ];
 
 /** 从 first（含）起到最后一个迁移：升级用例从某个版本的库升级时应该应用的迁移 */

@@ -64,6 +64,8 @@ const REF_OBJECT: Partial<Record<ErpOpType, string>> = {
   dept_return: 'deptReturn',
   // 申请后终止（迁移 1085）：返回那张需求单的终止情况
   request_stop: 'stops',
+  // 入库价格差（迁移 1112）：返回那张收货单
+  receipt_price: 'doc',
   // 新建巡场场所（8.0.9）：返回那个场所
   patrol_point: 'point',
   // 布草单据（8.0.20）：返回那张单

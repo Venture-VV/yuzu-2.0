@@ -176,6 +176,11 @@ export const PERMISSIONS = {
   // 8.0.20 成本核算（docs/ERP_V8020.md 第 1 节）：库存金额、耗用成本、项目毛利、用料的理论成本
   'inventory.cost': { roles: ['owner', 'store_manager'], duties: ['cost', 'payable', 'approve'] },
   'inventory.operate': { roles: ['owner'], duties: ['stock'] },
+  /**
+   * 看、核对入库价格（店主 2026-12-25「库管要管入库价格呀」，docs/DEPT_ASSETS.md 第 6 节，迁移 1112）：只管收货单据上的单价与金额；
+   * 成本报表、各部门成本、应付照旧看不到。和采购单不一样的价由采购确认后才入账
+   */
+  'inventory.receiptPrice': { roles: ['owner'], duties: ['stock'] },
   /** 物料、供应商、部门档案 */
   'inventory.master': { roles: ['owner'], duties: ['purchase'] },
   /** 采购单 */
@@ -716,6 +721,7 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   'inventory.read': '查看库存与物资单据',
   'inventory.cost': '看成本：库存金额、耗用成本、项目毛利',
   'inventory.operate': '初始库存、收货、领料、退回、耗用、报损、盘点录入（总仓）',
+  'inventory.receiptPrice': '看、核对入库价格（只限收货单据）',
   'inventory.master': '维护物料、供应商、部门档案',
   'purchase.manage': '编制与提交采购单',
   'purchase.rules': '维护采购规则（截单、急采分级审批、询价门槛……）',
@@ -958,6 +964,7 @@ export const PERMISSION_GROUPS: { title: string; items: Permission[] }[] = [
       'inventory.read',
       'inventory.cost',
       'inventory.operate',
+      'inventory.receiptPrice',
       'inventory.master',
       'purchase.manage',
       'purchase.rules',

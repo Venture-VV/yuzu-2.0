@@ -38,6 +38,7 @@ import { AppError, badRequest, conflict, forbidden, notFound, unprocessable } fr
 import { lockOpKey } from '../../lib/fences';
 import { idParam, parse } from '../../lib/validate';
 import {
+  actualPriceSql,
   applyMove,
   assertEnoughDeptStock,
   assertEnoughStock,
@@ -65,7 +66,8 @@ import { hashRequest } from '../../lib/idempotency';
 import { approvalBrief, approveCurrent, closeApproval, returnCurrent, submitForApproval } from '../approvals/engine';
 import { docProcurement } from '../request-reissue';
 import { urgentPlan } from './urgent';
-import { canSeePrices, priceGuard } from './price-guard';
+import { docPriceGuard, priceGuard } from './price-guard';
+import { afterDocVoided, afterReceiptConfirmed, assertCanFillPrices, withPriceDiffs } from './receipt-price';
 import { attachReceiptPhotos, receiptAttachments } from './attachments';
 import { currentMonths, loadSettings } from '../settings';
 import { loadPurchaseRules } from './purchase-rules';
@@ -110,10 +112,11 @@ const ReceiptLine = z.object({
   holdMilli: qty('待判数量').default(0),
   /**
    * 每采购单位价格（分）；关联采购单时以采购单价格为准。
-   * 登记收货的页面不填、不显示单价（店主 2026-12-13，docs/ERP_SUPPLY_1209.md 第 22 节）：没有采购单的行不带时由系统取（prepare 里收货那一段：改单沿用原价，其余取物料参考价）；
-   * 急采（采购登记）、导入与旧请求照旧带着
+   * 没有采购单的行库管按票据填（店主 2026-12-25，docs/DEPT_ASSETS.md 第 6 节）；不带时由系统取（prepare 里收货那一段：改单沿用原价，其余取物料参考价）
    */
   priceCents: z.number().int().nonnegative().max(100_000_000).nullable().default(null),
+  /** 按采购单收的行：送货单上的价和采购单不一样时填（分 / 采购单位）。照采购价入账，生效后等采购确认（receipt-price.ts） */
+  paperPriceCents: z.number().int().nonnegative().max(100_000_000).nullable().default(null),
   /** 批次与效期（8.0.7 3.3）：管效期的物料到期日必填（填了生产日期、物料有保质期的可以不填，按生产日期 + 保质期算），批号选填 */
   batchNo: z.string().trim().max(40, '批号最多 40 个字').nullable().default(null),
   producedOn: docDateSchema.nullable().default(null),
@@ -389,6 +392,7 @@ export async function getDoc(db: Db, docId: number, timeZone?: string): Promise<
            d.created_at, d.submitted_at, d.confirmed_at, d.returned_reason, d.voided_at, d.void_reason,
            d.warehouse_id, d.urgent, d.urgent_cap_cents, d.urgent_approved_at, d.use_purpose, d.direct, d.import_id, d.count_locations,
            d.receipt_group::text AS receipt_group_key,
+           CASE WHEN d.price_fix_of IS NULL THEN NULL ELSE json_build_object('id', src.id, 'docNo', src.doc_no) END AS price_fix_of,
            CASE WHEN uh.id IS NULL THEN NULL ELSE json_build_object('id', uh.id, 'name', uh.display_name) END AS use_handler,
            CASE WHEN w.id IS NULL THEN NULL ELSE json_build_object('id', w.id, 'name', ${WAREHOUSE_NAME_SQL(db)}, 'kind', w.kind) END AS warehouse,
            CASE WHEN ca.id IS NULL THEN NULL ELSE json_build_object('id', ca.id, 'name', ca.display_name) END AS co_acceptor,
@@ -429,7 +433,7 @@ export async function getDoc(db: Db, docId: number, timeZone?: string): Promise<
   const lines = await db<InvDoc['lines']>`
     SELECT l.id, l.line_no, l.material_id, m.code AS material_code, m.name AS material_name, m.specification, m.decimals,
            l.qty_milli, l.inventory_unit, l.purchase_unit, l.factor_milli, l.entered_qty_milli, l.entered_unit,
-           l.delivered_milli, l.rejected_milli, l.reject_reason, l.redeliver_milli, l.hold_milli, l.price_cents, l.amount_cents, l.po_line_id,
+           l.delivered_milli, l.rejected_milli, l.reject_reason, l.redeliver_milli, l.hold_milli, l.price_cents, l.paper_price_cents, l.amount_cents, l.po_line_id,
            l.book_milli, l.counted_milli, l.diff_reason, l.diff_note, l.source_line_id, l.note, m.counter_use, m.weighed,
            l.batch_no, l.produced_on::text AS produced_on, l.expires_on::text AS expires_on, l.measure, m.expiry_tracked,
            l.shelf, l.measure_unit, l.measure_factor_milli,
@@ -521,7 +525,7 @@ export async function listDocs(
 ): Promise<InvDocSummary[]> {
   const like = f.q ? `%${f.q.replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null;
   return db<InvDocSummary[]>`
-    SELECT d.id, d.doc_no, d.doc_type, d.status, d.doc_date, d.amount_cents, d.no_po, d.created_at, d.urgent, d.direct,
+    SELECT d.id, d.doc_no, d.doc_type, d.status, d.doc_date, d.amount_cents, d.no_po, d.created_at, d.urgent, d.direct, (d.price_fix_of IS NOT NULL) AS price_fix,
            coalesce(s.name, dep.name) AS party_name, cb.display_name AS created_by_name,
            CASE WHEN w.id IS NULL THEN NULL ELSE ${WAREHOUSE_NAME_SQL(db)} END AS warehouse_name,
            CASE WHEN d.doc_type = 'issue' AND d.warehouse_id IS NOT NULL THEN d.dept_signed_at IS NOT NULL END AS dept_signed,
@@ -643,6 +647,8 @@ interface PreparedLine {
   redeliverMilli: number;
   holdMilli: number;
   priceCents: number | null;
+  /** 送货单上的实际价，和采购单不一样时才有 */
+  paperPriceCents?: number | null;
   amountCents: number | null;
   poLineId: number | null;
   bookMilli: number | null;
@@ -1088,7 +1094,7 @@ async function prepare(
       if (body.docType === 'supplier_return' && (await db`SELECT 1 FROM gf_petty_receipts WHERE receipt_id=${src.id}`).length)
         throw conflict('GF_PETTY_LINKED', '自购验收关联原备用金，不能单独退供应商');
       const srcLines = await db<{ id: number; materialId: number; qtyMilli: number; priceCents: number | null; factorMilli: number; inventoryUnit: string; purchaseUnit: string }[]>`
-        SELECT id, material_id, qty_milli, price_cents, factor_milli, inventory_unit, purchase_unit FROM inv_doc_lines WHERE doc_id = ${src.id}`;
+        SELECT l.id, l.material_id, l.qty_milli, ${actualPriceSql(db)} AS price_cents, l.factor_milli, l.inventory_unit, l.purchase_unit FROM inv_doc_lines l WHERE l.doc_id = ${src.id}`;
       const byId = new Map(srcLines.map((l) => [l.id, l]));
       const mats = await loadMaterials(
         db,
@@ -1127,7 +1133,7 @@ async function prepare(
           note: l.note,
         };
         if (body.docType === 'supplier_return') {
-          // 退货扣款按原收货价格与换算计算
+          // 退货扣款按原收货价格与换算计算；采购确认过实际价的按实际价
           line.priceCents = s.priceCents ?? 0;
           line.amountCents = lineAmountCents(l.qtyMilli, line.priceCents, s.factorMilli);
           amount += line.amountCents;
@@ -1149,6 +1155,8 @@ async function prepare(
       // 自购采购单（8.2.13）：没有供应商，收货单也不选供应商；别的收货照旧要选在用的供应商
       const [selfPo] = body.purchaseOrderId ? await db<{ self: boolean }[]>`SELECT purchase_method = 'self' AS self FROM purchase_orders WHERE id = ${body.purchaseOrderId}` : [];
       if (selfPo?.self) {
+        // 自购的采购单价就是票据上的价，不用再核对
+        if (body.lines.some((l) => l.paperPriceCents !== null)) throw badRequest('自购的采购单按票据价，不用另填送货单上的价');
         if (body.supplierId !== null) throw unprocessable('PO_SUPPLIER_MISMATCH', '自购的采购单没有供应商，收货单不选供应商');
       } else {
         if (body.supplierId === null) throw badRequest('请选择供应商');
@@ -1251,6 +1259,7 @@ async function prepare(
         checkDecimals(m, l.redeliverMilli, '待补数量');
         if (l.redeliverMilli > rejected) throw badRequest(`「${m.name}」待补不能多于拒收数量`);
         let price = l.priceCents;
+        let paperPrice: number | null = null;
         let factor = m.purchaseFactorMilli;
         let purchaseUnit = m.purchaseUnit;
         let inventoryUnit = m.inventoryUnit;
@@ -1269,13 +1278,14 @@ async function prepare(
           }
           // 关联采购单时，价格、单位与换算以采购单为准
           price = pl.priceCents;
+          paperPrice = l.paperPriceCents === pl.priceCents ? null : l.paperPriceCents;
           factor = pl.factorMilli;
           purchaseUnit = pl.purchaseUnit;
           inventoryUnit = pl.inventoryUnit;
         } else if (poMaterialIds.has(m.id)) {
           throw unprocessable('PO_LINE_REQUIRED', `「${m.name}」在这张采购单里，请在采购单带出的那一行收（按采购单的单价、不超过未到数量）`, { materialId: m.id });
         } else if (price === null) {
-          // 急采是采购登记的，照旧要填成交价；库管登记的收货页面不填单价（店主 2026-12-13），由系统取
+          // 急采是采购登记的，照旧要填成交价；别的没填的由系统取
           if (body.urgent) throw badRequest(`「${m.name}」请填写成交价（每${m.purchaseUnit}）`);
           const prior = priorLineOf(l);
           price = (prior ? prior.priceCents : priorPriceOf(m.id, noPoOrdinal[i]!)) ?? m.refPriceCents;
@@ -1301,6 +1311,7 @@ async function prepare(
           redeliverMilli: l.redeliverMilli,
           holdMilli: l.holdMilli,
           priceCents: price,
+          paperPriceCents: paperPrice,
           amountCents,
           poLineId: body.purchaseOrderId ? l.poLineId : null,
           note: l.note,
@@ -1348,12 +1359,12 @@ async function insertLines(tx: Tx, docId: number, lines: PreparedLine[]) {
       INSERT INTO inv_doc_lines (doc_id, line_no, material_id, qty_milli, inventory_unit, purchase_unit, factor_milli,
                                  entered_qty_milli, entered_unit, delivered_milli, rejected_milli, reject_reason, redeliver_milli, hold_milli, price_cents,
                                  amount_cents, po_line_id, book_milli, counted_milli, book_move_id, source_line_id, note, diff_reason, diff_note,
-                                 batch_no, produced_on, expires_on, measure, shelf, measure_unit, measure_factor_milli)
+                                 batch_no, produced_on, expires_on, measure, shelf, measure_unit, measure_factor_milli, paper_price_cents)
       VALUES (${docId}, ${i + 1}, ${l.materialId}, ${l.qtyMilli}, ${l.inventoryUnit}, ${l.purchaseUnit}, ${l.factorMilli},
               ${l.enteredQtyMilli}, ${l.enteredUnit}, ${l.deliveredMilli}, ${l.rejectedMilli}, ${l.rejectReason}, ${l.redeliverMilli}, ${l.holdMilli ?? 0}, ${l.priceCents},
               ${l.amountCents}, ${l.poLineId}, ${l.bookMilli}, ${l.countedMilli}, ${l.bookMoveId}, ${l.sourceLineId}, ${l.note},
               ${l.diffReason ?? null}, ${l.diffNote ?? ''}, ${l.batchNo ?? null}, ${l.producedOn ?? null}, ${l.expiresOn ?? null}, ${l.measure ?? null},
-              ${l.shelf ?? ''}, ${l.measureUnit ?? null}, ${l.measureFactorMilli ?? null})`;
+              ${l.shelf ?? ''}, ${l.measureUnit ?? null}, ${l.measureFactorMilli ?? null}, ${l.paperPriceCents ?? null})`;
   }
 }
 
@@ -1695,6 +1706,7 @@ async function confirmDoc(tx: Tx, doc: DocRow & { docNo: string; amountCents: nu
            return_applied_cents = coalesce(${returnApplied}::bigint, return_applied_cents),
            submitted_by = coalesce(submitted_by, ${actor.id}), submitted_at = coalesce(submitted_at, now()), updated_at = now()
     WHERE id = ${doc.id}`;
+  if (doc.docType === 'receipt') await afterReceiptConfirmed(tx, doc.id, actor);
 }
 
 async function lockDoc(tx: Tx, docId: number) {
@@ -1940,7 +1952,7 @@ export function docRequestHashes(body: z.infer<typeof DocBody>, meta: { action: 
     const out = { ...l } as Record<string, unknown>;
     // 点数用的单位与换算（2026-12-13）不带时同样不进摘要
     // 改单时带的原明细编号（#549）同样不带时不进摘要（新建的单不带）
-    for (const k of ['measure', 'warehouseId', 'barcode', 'measureUnit', 'measureFactorMilli', 'lineId']) if (k in out && out[k] === null) out[k] = undefined;
+    for (const k of ['measure', 'warehouseId', 'barcode', 'measureUnit', 'measureFactorMilli', 'lineId', 'paperPriceCents']) if (k in out && out[k] === null) out[k] = undefined;
     return out as L;
   };
   const hashLines = receipt ? body.lines.map((l) => noMeasure('holdMilli' in l && !l.holdMilli ? { ...l, holdMilli: undefined } : l)) : body.lines;
@@ -2073,17 +2085,11 @@ async function withGroup(db: Db, doc: InvDoc, timeZone: string): Promise<InvDoc[
 }
 
 /**
- * 没有采购单的收货行，请求里带的单价（合并前 Codex 安全审查 1875829）：店主 2026-12-13 起库管登记收货不填、看不到单价，
- * 没有采购单的行由系统取价（docs/ERP_SUPPLY_1209.md 第 22 节）；看不到价格的人绕过页面直接带单价，等于自己定了应付与库存成本，拒绝。
- * 看得到价格的人（采购、店主等）照旧能带：急采的成交价（急采只有店主与「采购」能登记）、改单定价。关联采购单的行按采购单价，带了也不用。
- * 原样重提（操作编号查到原单）在这之前就返回原结果，升级前结果待确认的旧请求不会被这里拒掉。
- * 库管入库导入、入库台账导入走各自的入口，照旧带单价（ES42 待店主定）。
+ * 收货请求里带的价（docs/DEPT_ASSETS.md 第 6 节）：看得到入库价格的人才能填，别人绕过页面带价等于自己定了应付与库存成本，拒绝。
+ * 按采购单收的行填的实际价不直接入账，等采购确认。原样重提（操作编号查到原单）在这之前就返回原结果。
  */
 function assertReceiptPricesAllowed(body: z.infer<typeof DocBody>, actor: Actor) {
-  if (body.docType !== 'receipt' || canSeePrices(actor)) return;
-  if (body.lines.some((l) => l.poLineId === null && l.priceCents !== null)) {
-    throw new AppError(403, 'RECEIPT_PRICE_NOT_ALLOWED', '没有采购单的收货由系统按物料参考价入账；当前账号看不到价格，不能带单价。要按别的价入账，请让采购开采购单或改单');
-  }
+  if (body.docType === 'receipt') assertCanFillPrices(actor, body.lines);
 }
 
 export async function createDoc(deps: Deps, raw: CreateDocInput, actor: Actor, ip?: string): Promise<{ doc: InvDoc; docs: InvDoc[]; replayed: boolean }> {
@@ -2355,6 +2361,7 @@ async function voidDocLocked(tx: Tx, doc: Awaited<ReturnType<typeof lockDoc>>, r
   }
   await tx`UPDATE inv_docs SET status = 'voided', voided_by = ${actor.id}, voided_at = now(), void_reason = ${reason}, updated_at = now() WHERE id = ${docId}`;
   await logApproval(tx, 'inv_doc', docId, 'void', actor.id, reason);
+  await afterDocVoided(tx, docId, actor);
 }
 
 // 旧版已提交的自动冲销。原因可手填，必须同时核对经办人。查询中的 d 为原耗用单。
@@ -2530,46 +2537,46 @@ export function registerDocRoutes(app: FastifyInstance, deps: Deps) {
     return row;
   };
 
-  // 单价保密（8.3.14 FR-08）：单据接口回的单价、金额按权限藏（price-guard.ts）
-  app.get('/api/inventory/docs', { preSerialization: priceGuard, preHandler: guard('inventory.read') }, async (req) => {
+  // 单价保密（8.3.14 FR-08）：单据接口回的单价、金额按权限藏，管入库价格的看得到收货单上的（price-guard.ts）
+  app.get('/api/inventory/docs', { preSerialization: docPriceGuard, preHandler: guard('inventory.read') }, async (req) => {
     const q = parse(ListQuery, req.query);
     return listDocs(sql, { ...q, unsigned: q.unsigned === '1', urgent: q.urgent === undefined ? undefined : q.urgent === '1' });
   });
-  app.get('/api/inventory/docs/by-key/:key', { preSerialization: priceGuard, preHandler: guard('inventory.read') }, async (req) => {
+  app.get('/api/inventory/docs/by-key/:key', { preSerialization: docPriceGuard, preHandler: guard('inventory.read') }, async (req) => {
     const { key } = parse(z.object({ key: z.uuid() }), req.params);
     const found = await findDocsByKey(sql, key, deps.config.timezone);
     return found ? { found: true, ...found } : { found: false };
   });
-  app.get('/api/inventory/docs/:id', { preSerialization: priceGuard, preHandler: guard('inventory.read') }, async (req) => {
+  app.get('/api/inventory/docs/:id', { preSerialization: docPriceGuard, preHandler: guard('inventory.read') }, async (req) => {
     const id = docId(req);
-    const doc = await getDoc(sql, id, deps.config.timezone);
+    const doc = await withPriceDiffs(sql, req.actor, await getDoc(sql, id, deps.config.timezone));
     // 8.1.10：急采要补合同、还没补上时写着期限（CK19）
     return doc.urgent ? { ...doc, contractDue: await receiptContractDue(sql, id, deps.config.timezone) } : doc;
   });
   app.get('/api/inventory/departments/:id/usual', { preSerialization: priceGuard, preHandler: guard('inventory.read') }, async (req) => usualIssues(sql, parse(idParam, req.params).id));
 
-  app.post('/api/inventory/docs', { preSerialization: priceGuard, preHandler: guard('inventory.read') }, async (req, reply) => {
+  app.post('/api/inventory/docs', { preSerialization: docPriceGuard, preHandler: guard('inventory.read') }, async (req, reply) => {
     const result = await createDoc(deps, req.body as CreateDocInput, req.actor, req.ip);
     reply.code(result.replayed ? 200 : 201);
     return result;
   });
-  app.put('/api/inventory/docs/:id', { preSerialization: priceGuard, preHandler: guard('inventory.read') }, async (req) => updateDoc(deps, docId(req), req.body as DocBodyInput, req.actor));
-  app.post('/api/inventory/docs/:id/submit', { preSerialization: priceGuard, preHandler: guard('inventory.read') }, async (req) => {
+  app.put('/api/inventory/docs/:id', { preSerialization: docPriceGuard, preHandler: guard('inventory.read') }, async (req) => updateDoc(deps, docId(req), req.body as DocBodyInput, req.actor));
+  app.post('/api/inventory/docs/:id/submit', { preSerialization: docPriceGuard, preHandler: guard('inventory.read') }, async (req) => {
     const { approveNow } = parse(z.object({ approveNow: z.boolean().default(false) }), req.body ?? {});
     return submitDoc(deps, docId(req), req.actor, approveNow);
   });
-  app.post('/api/inventory/docs/:id/approve', { preSerialization: priceGuard, preHandler: guard('inventory.approve') }, async (req) => approveDoc(deps, docId(req), req.body, req.actor));
-  app.post('/api/inventory/docs/:id/return', { preSerialization: priceGuard, preHandler: guard('inventory.approve') }, async (req) => returnDoc(deps, docId(req), req.body, req.actor));
-  app.post('/api/inventory/docs/:id/cancel', { preSerialization: priceGuard, preHandler: guard('inventory.read') }, async (req) => {
+  app.post('/api/inventory/docs/:id/approve', { preSerialization: docPriceGuard, preHandler: guard('inventory.approve') }, async (req) => approveDoc(deps, docId(req), req.body, req.actor));
+  app.post('/api/inventory/docs/:id/return', { preSerialization: docPriceGuard, preHandler: guard('inventory.approve') }, async (req) => returnDoc(deps, docId(req), req.body, req.actor));
+  app.post('/api/inventory/docs/:id/cancel', { preSerialization: docPriceGuard, preHandler: guard('inventory.read') }, async (req) => {
     const id = docId(req);
     const row = await typeOf(id);
     await assertCanOperate(sql, req.actor, row.docType, await warehouseRef(sql, row.warehouseId), row.urgent);
     return cancelDoc(deps, id, req.body, req.actor);
   });
   // #21：库存冲销由仓库或财务成本岗操作，只限当月（v0.7.11）
-  app.post('/api/inventory/docs/:id/supplier-answer', { preSerialization: priceGuard, preHandler: guard('supplierReturn.answer') }, async (req) => answerReturn(deps, docId(req), req.body, req.actor));
-  app.post('/api/inventory/docs/:id/void', { preSerialization: priceGuard, preHandler: guard('inventory.void') }, async (req) => voidDoc(deps, docId(req), req.body, req.actor));
+  app.post('/api/inventory/docs/:id/supplier-answer', { preSerialization: docPriceGuard, preHandler: guard('supplierReturn.answer') }, async (req) => answerReturn(deps, docId(req), req.body, req.actor));
+  app.post('/api/inventory/docs/:id/void', { preSerialization: docPriceGuard, preHandler: guard('inventory.void') }, async (req) => voidDoc(deps, docId(req), req.body, req.actor));
   // 急采：仓库到部门验收后确认（#19）
-  app.post('/api/inventory/docs/:id/verify-urgent', { preSerialization: priceGuard, preHandler: guard('inventory.read') }, async (req) => verifyUrgent(deps, docId(req), req.actor));
-  app.post('/api/inventory/docs/:id/refresh-book', { preSerialization: priceGuard, preHandler: guard('inventory.operate') }, async (req) => refreshCountBook(deps, docId(req), req.actor));
+  app.post('/api/inventory/docs/:id/verify-urgent', { preSerialization: docPriceGuard, preHandler: guard('inventory.read') }, async (req) => verifyUrgent(deps, docId(req), req.actor));
+  app.post('/api/inventory/docs/:id/refresh-book', { preSerialization: docPriceGuard, preHandler: guard('inventory.operate') }, async (req) => refreshCountBook(deps, docId(req), req.actor));
 }
