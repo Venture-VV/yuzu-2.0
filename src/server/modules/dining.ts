@@ -399,8 +399,8 @@ const defaultPrice = (prices: TierPrice[]) => {
   return prices.find((p) => p.tier === tier)?.price ?? prices[0]!.price;
 };
 
-/** 这家店给档口配出单打印机（一店一档口一行；已核对过是本店能用的小票机） */
-async function setStationPrinter(tx: Tx, stationId: number, deviceId: number, staffId: number) {
+/** 这家店给档口配出单打印机（一店一档口一行；已核对过是本店能用的小票机）。出单机配置表导入也用（#874） */
+export async function setStationPrinter(tx: Tx, stationId: number, deviceId: number, staffId: number) {
   await tx`
     INSERT INTO kitchen_station_printers (store_id, station_id, device_id, updated_by) VALUES (${currentStoreId()}, ${stationId}, ${deviceId}, ${staffId})
     ON CONFLICT (store_id, station_id) DO UPDATE SET device_id = EXCLUDED.device_id, updated_by = EXCLUDED.updated_by, updated_at = now()`;
