@@ -51,11 +51,12 @@ import { can } from '@shared/permissions';
 import type { FrontdeskOpLookup } from '@shared/frontdesk';
 import type { Db, Tx } from '../db';
 import { guard, guardAny } from '../auth/guard';
-import { writeAudit } from '../lib/audit';
 import type { Actor, Deps, OpContext } from '../lib/context';
 import { AppError, conflict, forbidden, notFound, unprocessable } from '../lib/errors';
+import { auditOp } from '../lib/op-audit';
+import { withTx } from '../lib/tx';
 import { idParam, parse } from '../lib/validate';
-import { businessDate, loadFrontdeskRules, nextDocNo, setTxTimeouts } from './frontdesk/common';
+import { businessDate, loadFrontdeskRules, nextDocNo } from './frontdesk/common';
 import { pricesColumn } from './pricing';
 import { ctxOf } from '../lib/context';
 import { saveRuleSetting } from '../lib/rule-settings';
@@ -718,8 +719,7 @@ export async function kitchenAction(
     servedQty?: number;
   } = {},
 ) {
-  await deps.sql.begin(async (tx) => {
-    await setTxTimeouts(tx);
+  await withTx(deps.sql, async (tx) => {
     const at = ctx.at ?? new Date();
     const [k] = await tx<({ status: KitchenStatus; startedAt: string | null; orderNo: string; hold: boolean; quantity: number; servedQty: number; itemId: number | null } & ItemOutletRaw)[]>`
       SELECT k.status, k.started_at, k.order_no, k.hold, k.quantity, k.served_qty, k.item_id,
@@ -807,8 +807,7 @@ type PartAction = (typeof PART_ACTIONS)[number];
  * 出餐时按这一样的用料记「该扣多少」，撤回出餐记一条冲回。上菜在套餐那一张（主档口）上点
  */
 export async function kitchenPartAction(deps: Deps, id: number, action: PartAction, ctx: OpContext, opts: { from?: KitchenPartStatus } = {}) {
-  await deps.sql.begin(async (tx) => {
-    await setTxTimeouts(tx);
+  await withTx(deps.sql, async (tx) => {
     const at = ctx.at ?? new Date();
     // 8.2.30 等叫（Codex 审查 06b2eee）：套餐那一张在等叫时，别的档口的子项也不做。按「出品单 → 子项单」的顺序先给套餐那一张加 KEY SHARE
     // （与标等叫的 FOR UPDATE 串行：标等叫时核对子项都还没开始做；不挡退菜的 FOR NO KEY UPDATE），再锁子项单
@@ -852,8 +851,7 @@ const RushInput = z.object({ clientKey: z.uuid('缺少有效的操作编号，�
 export async function rushDish(deps: Deps, id: number, raw: unknown, ctx: OpContext): Promise<{ slips: number | null }> {
   const { clientKey } = parse(RushInput, raw);
   const at = ctx.at ?? new Date();
-  return deps.sql.begin(async (tx) => {
-    await setTxTimeouts(tx);
+  return withTx(deps.sql, async (tx) => {
     await lockOpKey(tx, `kitchen_rush:${clientKey}`);
     const [seen] = await tx<{ kitchenItemId: number; storeId: number; slips: number | null }[]>`
       SELECT kitchen_item_id, store_id, slips FROM kitchen_rushes WHERE client_key = ${clientKey}`;
@@ -906,13 +904,11 @@ export async function setDishLimit(deps: Deps, itemId: number, raw: unknown, ctx
         ON CONFLICT (item_id) DO UPDATE SET business_date = EXCLUDED.business_date, remaining = EXCLUDED.remaining,
           updated_at = EXCLUDED.updated_at, updated_by = EXCLUDED.updated_by`;
     }
-    await writeAudit(tx, {
-      staffId: ctx.actor.id,
+    await auditOp(tx, ctx, {
       action: 'dish_limit_set',
       targetType: 'item',
       targetId: itemId,
       detail: { name: item.name, remaining, summary: remaining === null ? `取消「${item.name}」的沽清` : remaining === 0 ? `「${item.name}」沽清` : `「${item.name}」限量 ${remaining} 份` },
-      ip: ctx.ip,
       businessDate: today,
     });
   });
@@ -1088,13 +1084,11 @@ export function registerDiningRoutes(app: FastifyInstance, deps: Deps) {
         INSERT INTO kitchen_stations (name, sort_order, active, created_by, parent_id, outlet)
         VALUES (${s.name}, ${s.sortOrder}, ${s.active}, ${req.actor.id}, ${s.parentId ?? null}, ${outlet}) RETURNING id`;
       if (s.printerDeviceId) await setStationPrinter(tx, row!.id, s.printerDeviceId, req.actor.id);
-      await writeAudit(tx, {
-        staffId: req.actor.id,
+      await auditOp(tx, req, {
         action: 'kitchen_station_saved',
         targetType: 'kitchen_station',
         targetId: row!.id,
         detail: { summary: `新建出品档口「${s.name}」（${DINING_OUTLET_LABELS[outlet]}）` },
-        ip: req.ip,
       });
     });
     return diningAdmin(sql);
@@ -1139,13 +1133,11 @@ export function registerDiningRoutes(app: FastifyInstance, deps: Deps) {
         (await tx<{ id: number; name: string }[]>`SELECT id, name FROM kitchen_stations WHERE id IN ${tx([curParent ?? 0, parent ?? 0])}`).map((r) => [Number(r.id), r.name]),
       );
       const parentText = parent !== curParent ? `，上级档口 ${curParent ? parentNames.get(curParent) : '没有'} → ${parent ? parentNames.get(parent) : '没有'}` : '';
-      await writeAudit(tx, {
-        staffId: req.actor.id,
+      await auditOp(tx, req, {
         action: 'kitchen_station_saved',
         targetType: 'kitchen_station',
         targetId: id,
         detail: { summary: `修改出品档口「${cur.name}」${cur.name !== s.name ? ` → 「${s.name}」` : ''}${s.active ? '' : '（停用）'}${outletText}${printerText}${parentText}`.slice(0, 200) },
-        ip: req.ip,
       });
     });
     return diningAdmin(sql);
