@@ -50,9 +50,7 @@ WITH undo AS (
 INSERT INTO position_config_log (staff_id, action, position_key, detail)
 SELECT NULL, 'suggestions', u.position_key, jsonb_build_object('added', '[]'::jsonb, 'removed', jsonb_build_array(u.permission), 'note', '回滚迁移 1112')
 FROM undo u ORDER BY u.position_key COLLATE "C";
-DELETE FROM position_suggestions s
-USING position_config_log l
-WHERE l.action = 'suggestions' AND l.detail->>'note' = '库管看、核对入库价格（店主 2026-12-25，迁移 1112）'
-  AND s.position_key = l.position_key AND s.permission = 'inventory.receiptPrice';
+-- 旧版本没有这项权限：剩下的（库管岗位、后来在后台加的）一起去掉
+DELETE FROM position_suggestions WHERE permission = 'inventory.receiptPrice';
 DELETE FROM schema_migrations WHERE version = '1112_receipt_price.sql';
 COMMIT;

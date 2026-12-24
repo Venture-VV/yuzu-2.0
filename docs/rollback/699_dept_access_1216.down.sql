@@ -1,7 +1,7 @@
 -- 回滚 699_dept_access_1216.sql：照 699 那几条配置日志（note 相同）撤回——699 加上的去掉、699 去掉的加回（配置日志只追加，每个岗位记一条回滚）；
 -- 再删掉库管（finance.keeper）这个岗位与它的建议权限。之后接着回滚 698、697。
 -- 只撤迁移 699 自己改的：699 以前超级管理员在「岗位权限」里先加过的不在 added 里，不动；699 以前就没有的不在 removed 里，不加。
--- 有账号用着库管、或库管的建议权限在后台改过（有变更记录，1112 入库价格自己记的不算）就中止：先在后台「员工账号」里把人改到别的岗位。
+-- 有账号用着库管、或库管的建议权限在后台改过（有变更记录）就中止：先在后台「员工账号」里把人改到别的岗位。
 -- 「泡池」接口、页面准入的改动在代码里，回到上一版本就收回；这里不用管。先停服务、先备份。
 
 DO $$
@@ -9,7 +9,7 @@ BEGIN
   IF EXISTS (SELECT 1 FROM staff WHERE position = 'finance.keeper') THEN
     RAISE EXCEPTION '有账号用着库管（finance.keeper），先在后台改到别的岗位再回滚';
   END IF;
-  IF EXISTS (SELECT 1 FROM position_config_log WHERE position_key = 'finance.keeper' AND coalesce(detail->>'note', '') NOT LIKE '%迁移 1112%') THEN
+  IF EXISTS (SELECT 1 FROM position_config_log WHERE position_key = 'finance.keeper') THEN
     RAISE EXCEPTION '库管岗位的建议权限改过（有变更记录），不能整个删掉';
   END IF;
   IF to_regclass('academy_assignments') IS NOT NULL AND EXISTS (SELECT 1 FROM academy_assignments WHERE position_key = 'finance.keeper') THEN

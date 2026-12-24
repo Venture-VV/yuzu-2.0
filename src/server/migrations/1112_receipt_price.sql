@@ -11,8 +11,8 @@
 -- ───────────── ① 建议权限 ─────────────
 WITH target AS (
   SELECT c.key FROM position_catalog c
-  WHERE NOT c.all_permissions
-    AND (c.key IN ('finance.keeper', 'gmo') OR EXISTS (SELECT 1 FROM position_suggestions s WHERE s.position_key = c.key AND s.permission = 'inventory.operate'))
+  WHERE NOT c.all_permissions AND c.key <> 'finance.keeper'
+    AND (c.key = 'gmo' OR EXISTS (SELECT 1 FROM position_suggestions s WHERE s.position_key = c.key AND s.permission = 'inventory.operate'))
     AND NOT EXISTS (SELECT 1 FROM position_suggestions s WHERE s.position_key = c.key AND s.permission = 'inventory.receiptPrice')
 )
 INSERT INTO position_config_log (staff_id, action, position_key, detail)
@@ -24,6 +24,10 @@ INSERT INTO position_suggestions (position_key, permission)
 SELECT l.position_key, a.permission
 FROM position_config_log l CROSS JOIN LATERAL jsonb_array_elements_text(l.detail->'added') AS a (permission)
 WHERE l.action = 'suggestions' AND l.detail->>'note' = '库管看、核对入库价格（店主 2026-12-25，迁移 1112）'
+ON CONFLICT DO NOTHING;
+-- 库管岗位（699 建的）与建它时一样不记配置日志：日志只追加，记了以后 699 的回滚就删不掉这个岗位
+INSERT INTO position_suggestions (position_key, permission)
+SELECT c.key, 'inventory.receiptPrice' FROM position_catalog c WHERE c.key = 'finance.keeper' AND NOT c.all_permissions
 ON CONFLICT DO NOTHING;
 
 -- ───────────── ② 收货行：送货单上的实际价 ─────────────
