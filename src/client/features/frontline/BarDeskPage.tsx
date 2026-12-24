@@ -47,6 +47,7 @@ import { LoadFailed } from '../../components/LoadFailed';
 import { useToast } from '../../components/Toast';
 import { Kbd, Notice } from '../../components/ui';
 import { PendingPanel } from '../frontdesk/pending';
+import { DishBlockedNotice } from '../dining/DishBlockedNotice';
 import { useKitchenBoard, useServerNow } from '../dining/queries';
 import { useDeskCardSwipe, type CardMessage } from './deskCard';
 import { AskPanel, useAsk } from './deskKit';
@@ -1205,7 +1206,7 @@ function BarDesk() {
                 pending={
                   <>
                     <PendingPanel op={ord.op} onResolved={() => ord.target && void ord.after(ord.target, ord.resolvedText)} />
-                    {ord.op.state.phase === 'error' && <Notice tone="error" title={ord.op.state.message} className="mt-2" />}
+                    <DishBlockedNotice state={ord.op.state} from="吧台" newTab />
                   </>
                 }
               />

@@ -11,6 +11,7 @@ import { cn, formatTime } from '../../lib/utils';
 import { DeskPresenceNote } from '../frontdesk/DeskPresence';
 import { Money } from '../../components/Money';
 import { Badge, Kbd } from '../../components/ui';
+import { OffSaleHint } from '../dining/DishBlockedNotice';
 import { methodOptionsOf } from '../dining/DishOptionsDialog';
 import { partsText, pickedMethods } from '@shared/dishes';
 import { PartTicketsLine } from '../dining/KitchenParts';
@@ -448,6 +449,7 @@ export function MenuGrid({ ord, onAdd }: { ord: BarOrder; onAdd: (d: MenuDish) =
             );
           })}
         </div>
+        <OffSaleHint dish={ord.hit} from="吧台" newTab />
         {!list.length && (
           <p className="px-2 py-6 text-center text-[13px] text-ink-3">{ord.searching ? `没有对得上「${ord.word}」的饮品` : ord.menu.data ? `${ord.outletLabel}这一类现在没有能卖的` : '正在取菜单…'}</p>
         )}

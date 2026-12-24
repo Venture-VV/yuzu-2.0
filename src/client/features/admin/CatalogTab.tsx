@@ -24,6 +24,7 @@ import type { Catalog, RechargePlan, ServiceItem } from '@shared/types';
 import { api, errorMessage, UncertainError } from '../../lib/api';
 import { useCatalog } from '../../lib/queries';
 import { cn } from '../../lib/utils';
+import { DishManageLink } from '../../components/DishManageLink';
 import { EmptyState } from '../../components/EmptyState';
 import { Money } from '../../components/Money';
 import { Dialog } from '../../components/Overlay';
@@ -135,10 +136,7 @@ export function CatalogTab() {
           </p>
           <p className="mt-1 text-[12.5px] text-ink-3" data-testid="catalog-items-dishes-moved">
             菜（餐厅、水吧、果吧的菜品）不在这里列，改价、改名、上下架、删除都在
-            <Link to="/admin/dining/dishes" className="mx-0.5 font-semibold text-pine hover:underline">
-              餐饮 → 菜品管理
-            </Link>
-            。
+            <DishManageLink from="消费项目" label="餐饮 → 菜品管理" plain="餐饮 → 菜品管理" className="mx-0.5" />。
           </p>
           {(inactiveCount > 0 || state === 'inactive') && (
             <Segmented

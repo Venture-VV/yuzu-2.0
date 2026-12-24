@@ -15,6 +15,7 @@ import { STOCK_USAGE_KIND_LABELS, type ItemRecipe, type StockUsageOverview } fro
 import { api, errorMessage } from '../../lib/api';
 import { useCan } from '../../lib/session';
 import { cn, formatDateTime } from '../../lib/utils';
+import { DishManageLink } from '../../components/DishManageLink';
 import { EmptyState } from '../../components/EmptyState';
 import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
@@ -194,6 +195,7 @@ export function UsageTab() {
                     <span className="text-[12px] font-normal text-ink-3">
                       {r.category} · {formatYuan(r.price)}
                     </span>
+                    {r.kitchen && <DishManageLink from="用料与扣料" dish={r.itemId} />}
                     {!r.active && <Badge>已停用</Badge>}
                     {r.version > 0 && <Badge tone="lake">{r.kitchen ? '出品时扣' : '结账时扣'}</Badge>}
                   </span>
