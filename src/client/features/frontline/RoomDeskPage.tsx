@@ -301,7 +301,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   const qc = useQueryClient();
   const { forBooking, setForBooking } = useRoomBookingParam({
     bookingSig: params.get('booking'),
-    boardReady: !!board,
+    boardReady: !!board && !catalog.isPending && (!clockOn || !clock.isPending), // 价目、钟房都到了（或取不到）再套用技师预约，不然项目与技师带不进来
     onHotelBooking: (bk) => (f.goHotel(), no(`预约 ${bk.bookingNo} 到店`, '选中一间空闲的客房回车入住（同房型的空房已标出）')),
     onTechBooking: (bk, guest) =>
       openTechBookingInDesk({ bk, guest, rooms, sel, canHost: canHostByHand, setSelKey, no, apply: (b, g, rk) => arrange.applyBooking(b, newOrder(g, rk)), refetchClock: () => void clock.refetch() }),

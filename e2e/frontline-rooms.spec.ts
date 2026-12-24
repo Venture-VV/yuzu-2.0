@@ -42,6 +42,7 @@ import type { RoomCenterRules } from '../src/shared/room-center-rules';
 import type { RoomOrderHistory } from '../src/shared/room-orders';
 import type { RoomBoard, RoomRules, RoomsAdmin, StayDetail } from '../src/shared/rooms';
 import type { SpaceLedger } from '../src/shared/spaces';
+import type { TechBookingRow } from '../src/shared/tech-bookings';
 import { solidPng } from '../src/server/modules/legacy/samples';
 import { pinBusinessDayAwayFromNow } from './business-day-pin';
 import { swipe } from './card-reader';
@@ -2194,6 +2195,122 @@ test.describe('前端线 · 房态（新版）· CRM 房态流程优化 P01（�
       for (const id of ids) await clearRoom(page, id);
       await releaseGuest(page, a);
       await releaseGuest(page, b);
+    }
+  });
+
+  // 技师预约（TB10，docs/TECH_1213.md 第 11 节）：到店以后两个入口各派一次。价目、钟房各有一次故意比房态晚到：
+  // 预约要等这两样都到了再套用，早了项目、技师带不进来、技师邀约记不成扩钟（docs/VERIFICATION.md 第 6 节）
+  test('技师预约（TB10）：点「到店」去康美选房派钟、「钟房直派」各一次，回技师预约页都写「已派钟」', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== '门店电脑', '会登记、下预约、派钟，只在门店电脑尺寸跑一次');
+    test.setTimeout(120_000);
+    const ids = await preparePair(page);
+    const itemId = await ensureItem(page, ITEM);
+    type Clock = { technicians: { id: number; techNo: string }[]; sessions: { id: number; visitId: number; status: string; sessionNo: string; callType: string }[] };
+    const clockOf = () => getJson<Clock>(page, '/api/clockroom');
+    const techs = (await clockOf()).technicians;
+    const [t1, t2] = [techs.find((t) => t.techNo === TECH.techNo)!.id, techs.find((t) => t.techNo === TECH2.techNo)!.id];
+    const [a, b] = [await checkin(page, 'E2E 技师预约 甲'), await checkin(page, 'E2E 技师预约 乙')];
+    const [va, vb] = [(await visitOf(page, a))!, (await visitOf(page, b))!];
+    const booked: TechBookingRow[] = [];
+    // 订在明天下午 2 点：能约的第一格是 11:00、半小时一格，不随这会儿几点变
+    const { today } = await getJson<{ today: string }>(page, '/api/auth/me');
+    const tomorrow = new Date(Date.parse(`${today}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+    /** 下一张技师预约，走到「待使用」（到店的：技师接单、钟房确认；技师邀约跳过接单） */
+    const book = async (bookingType: 'store' | 'invite', technicianId: number, guestName: string) => {
+      const slots = await getJson<{ startsAt: string; free: number }[]>(page, `/api/bookings/slots?kind=technician&date=${tomorrow}&itemId=${itemId}&technicianId=${technicianId}`);
+      let row = await send<TechBookingRow>(page, 'post', '/api/tech-bookings', {
+        clientKey: randomUUID(),
+        bookingType,
+        technicianId,
+        itemId,
+        startsAt: slots[6]!.startsAt,
+        guestName,
+        guestPhone: '13900000397',
+      });
+      const at = booked.push(row) - 1;
+      for (const action of bookingType === 'store' ? ['accept', 'confirm'] : ['confirm'])
+        booked[at] = row = await send<TechBookingRow>(page, 'post', `/api/tech-bookings/${row.id}/step`, { clientKey: randomUUID(), action, expectedVersion: row.version });
+      expect(row.stage).toBe('ready');
+      return row;
+    };
+    /** 技师预约页翻到明天 */
+    const openTomorrow = async () => {
+      await page.goto('/crm/tech-bookings');
+      await page.getByRole('button', { name: '后一天' }).click();
+    };
+    try {
+      const store = await book('store', t1, 'E2E 预约到店');
+      const invite = await book('invite', t2, 'E2E 技师邀约');
+
+      /** 这一样比房态晚到 1.5 秒 */
+      const late = (url: RegExp) =>
+        page.route(url, async (route) => {
+          await new Promise((done) => setTimeout(done, 1500));
+          await route.continue();
+        });
+      /** 康美养生「这一单」照预约带好了项目、技师、点钟，只差选房间 */
+      const carried = async () => {
+        await expect(page).toHaveURL(/\/crm\/room-center/);
+        await expect(page.getByTestId('room-order-booking-active')).toContainText(store.bookingNo);
+        await expect(page.getByTestId('room-order-项目')).toContainText(ITEM.name);
+        await expect(page.getByTestId('room-order-技师')).toContainText(`${TECH.techNo} 号`);
+        await expect(page.getByTestId('room-order-技师')).toContainText('点钟');
+      };
+
+      // ① 点「到店」、填手牌，转到康美养生（价目晚到）；退回去再点「去康美选房」（钟房晚到）；两次都带得全，选房派钟
+      await openTomorrow();
+      await late(/\/api\/catalog(\?|$)/);
+      await page.getByTestId(`tb-arrive-${store.bookingNo}`).click();
+      await page.getByTestId('tb-arrive-tag').fill(a);
+      await page.getByTestId('tb-action-submit').click();
+      await carried();
+      await page.unrouteAll({ behavior: 'wait' });
+      await openTomorrow();
+      await late(/\/api\/clockroom(\?|$)/);
+      await page.getByTestId(`tb-go-dispatch-${store.bookingNo}`).click();
+      await carried();
+      await page.unrouteAll({ behavior: 'wait' });
+      await typeEnter(page, PAIR[0]);
+      await expect(page.getByTestId('room-go')).toContainText(`派钟 · 通知 ${TECH.techNo} 号到 ${PAIR[0]}`);
+      await page.keyboard.press('Enter');
+      await expect(page.getByTestId('room-recent')).toContainText('已派钟');
+
+      // ② 「钟房直派」：到店用接口点（页面上点了到店就转去康美养生），第一项就是预约的那位、技师邀约记扩钟
+      await send(page, 'post', `/api/bookings/${invite.id}/change`, { clientKey: randomUUID(), action: 'arrive', tagCode: b });
+      await openTomorrow();
+      await page.getByTestId(`tb-go-clockroom-${invite.bookingNo}`).click();
+      const ask = page.getByTestId('clock-ask');
+      await expect(ask).toContainText(`按预约派钟 · 手牌 ${b}`);
+      const first = ask.getByRole('button', { name: `预约的 ${TECH2.techNo} 号` });
+      await expect(first).toContainText('扩钟');
+      await page.keyboard.press('Enter');
+      await expect(page.getByTestId('clock-recent')).toContainText(`已按预约 ${invite.bookingNo} 派钟`);
+
+      // ③ 技师预约页：两张都写派了哪一钟，不再有「去康美选房」
+      const sessions = (await clockOf()).sessions;
+      await openTomorrow();
+      for (const [row, visitId, callType] of [
+        [store, va, 'designated'],
+        [invite, vb, 'call'],
+      ] as const) {
+        const s = sessions.find((x) => x.visitId === visitId)!;
+        expect(s.callType, `${row.bookingNo} 的上钟方式`).toBe(callType);
+        await expect(page.getByTestId(`tb-session-${row.bookingNo}`)).toHaveText(`已派钟 ${s.sessionNo}`);
+        await expect(page.getByTestId(`tb-go-dispatch-${row.bookingNo}`)).toHaveCount(0);
+      }
+    } finally {
+      await page.unrouteAll({ behavior: 'ignoreErrors' });
+      // 钟房直派的那一钟没有房间，收拾房间收不到它：两位的钟都退掉
+      for (const s of (await clockOf()).sessions.filter((x) => [va, vb].includes(x.visitId) && ['waiting', 'serving'].includes(x.status)))
+        await send(page, 'post', `/api/clockroom/sessions/${s.id}/void`, { reason: 'E2E 收尾' });
+      for (const id of ids) await clearRoom(page, id);
+      await releaseGuest(page, a);
+      await releaseGuest(page, b);
+      // 还没点到店的预约取消，不占技师明天的时段
+      for (const x of booked) {
+        const now = await getJson<BookingDetail>(page, `/api/bookings/${x.id}`);
+        if (now.status === 'pending' || now.status === 'confirmed') await send(page, 'post', `/api/bookings/${x.id}/change`, { clientKey: randomUUID(), action: 'cancel', reason: 'E2E 收尾' });
+      }
     }
   });
 });
