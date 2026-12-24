@@ -29,7 +29,8 @@ export type InvDocStatus = (typeof INV_DOC_STATUSES)[number];
 
 /**
  * 单价保密（8.3.14 FR-08，ERP V1.1）：有这三个权限之一的人看得到单价与金额（看成本、编采购单、看供应商货款）；
- * 别的人（默认是只管收发的库管）在物料、单据、台账导出、补货建议里看到的单价与金额为空。服务端与页面用同一条规则。
+ * 别的人在物料、单据、台账导出、补货建议里看到的单价与金额为空。服务端与页面用同一条规则。
+ * 库管另有「看、核对入库价格」（店主 2026-12-25，shared/receipt-price.ts）：只看得到收货单据上的价。
  */
 export const PRICE_VIEW_PERMISSIONS = ['inventory.cost', 'purchase.manage', 'payable.read'] as const;
 export function seesPrices(has: (p: (typeof PRICE_VIEW_PERMISSIONS)[number]) => boolean): boolean {
@@ -493,6 +494,8 @@ export interface InvDocLine {
   /** 待判 / 待检、暂不入库的（8.2.6；与待补分开，不算拒收） */
   holdMilli: number;
   priceCents: number | null;
+  /** 收货：送货单上的实际价，和采购单不一样时才有（docs/DEPT_ASSETS.md 第 6 节） */
+  paperPriceCents?: number | null;
   amountCents: number | null;
   poLineId: number | null;
   bookMilli: number | null;
@@ -588,6 +591,10 @@ export interface InvDoc {
    * 一次提交按「采购单 × 入库仓库」拆成几张收货单。不含这一张；只生成一张的、以前的单据为空数组。只在详情接口里有
    */
   receiptGroup?: ReceiptGroupDoc[];
+  /** 入库差价单：补的是哪张收货单的价（数量都是 0，只动货款和成本） */
+  priceFixOf?: { id: number; docNo: string } | null;
+  /** 收货单：和采购单不一样的价，等采购确认的与处理过的；只在详情接口里有 */
+  priceDiffs?: import('./receipt-price').ReceiptPriceDiff[];
   /** 领料：部门签收（#17 第二次验收）；没签收为空 */
   deptSign: DeptSign | null;
   /** 退供应商：供应商的答复（#20，v0.7.12）；还没答复为空 */
@@ -639,6 +646,8 @@ export interface InvDocSummary {
   urgent: boolean;
   /** 库管入库（8.1.9） */
   direct: boolean;
+  /** 入库差价单（docs/DEPT_ASSETS.md 第 6 节） */
+  priceFix: boolean;
   /** 急采已生效、还没补采购单 */
   needsBackfill: boolean;
   /** 急采已经按金额分级审批通过（8.0.1）：已提交的急采据此分「审批中」与「待验收」 */
@@ -737,6 +746,8 @@ export interface InventoryOverview {
   unsignedIssues: number;
   /** 部门退库等库管收货的（迁移 1083） */
   deptReturnsWaiting: number;
+  /** 入库价格和采购单不一样、等采购确认的收货单（迁移 1112） */
+  priceDiffsPending: number;
   /** 急采待仓库验收、待补采购单 */
   urgentToVerify: number;
   urgentToBackfill: number;

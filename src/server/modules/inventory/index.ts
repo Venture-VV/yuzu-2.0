@@ -22,3 +22,4 @@ export { registerDeptPlaceRoutes } from './places';
 export { registerRequestStopRoutes } from './request-stops';
 export { registerMaterialCategoryRoutes } from './category-admin';
 export { registerMaterialSaveRoutes } from './material-save';
+export { registerReceiptPriceRoutes } from './receipt-price-routes';

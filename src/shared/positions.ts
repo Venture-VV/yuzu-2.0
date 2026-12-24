@@ -130,6 +130,7 @@ export const PERMISSION_COLUMN: Record<Permission, PermissionColumn> = {
   // 查看库存与物资单据：入库、采购、领料要先看得到库存（ERP 的库存、采购页都要它），算业务录入
   'inventory.read': 'entry',
   'inventory.operate': 'entry',
+  'inventory.receiptPrice': 'entry',
   'purchase.manage': 'entry',
   'supplierReturn.create': 'entry',
   'supplierReturn.answer': 'entry',
@@ -679,8 +680,20 @@ const BASE_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>, readonly P
   ],
   // 库管（店主 2026-12-16「库管这个角色仍然属于财务部……只需要上面我说的这些权限，额外普通财务员工的权限不必配有」）：
   // 总仓的库存（看、收货、领料、退回、盘点录入）、发起退供应商、需求单核库、布草、资产、所有部门的小仓（查看、盘点、登记耗用）；
-  // 不看成本金额（店主 2026-12-13 库管不看价格），不冲销、不导出、不采购、不付款，没有财务部员工的账务
-  'finance.keeper': [...BASE_OWN, 'inventory.read', 'inventory.operate', 'supplierReturn.create', 'request.stock', 'linen.read', 'linen.manage', 'asset.read', 'asset.manage', 'deptStock.audit'],
+  // 看、核对入库价格（店主 2026-12-25「库管要管入库价格呀」，改掉 2026-12-13 不看价格里收货这一半），看不到成本与应付；不冲销、不导出、不采购、不付款，没有财务部员工的账务
+  'finance.keeper': [
+    ...BASE_OWN,
+    'inventory.read',
+    'inventory.operate',
+    'inventory.receiptPrice',
+    'supplierReturn.create',
+    'request.stock',
+    'linen.read',
+    'linen.manage',
+    'asset.read',
+    'asset.manage',
+    'deptStock.audit',
+  ],
   // 库管分出去以后外联部只做采购（店主 2026-12-16，docs/POSITIONS_V8118.md 第 6 节，迁移 699）：
   // 总仓的收货、领料、盘点录入，发起退供应商，布草，资产，所有部门的小仓，冲销库存单据都归库管；
   // 「查看库存与物资单据」留着（ERP 的采购页要它）；「需求单核库」照店主 2026-12-12 ES39「核库是采购做的」留着，库管也有

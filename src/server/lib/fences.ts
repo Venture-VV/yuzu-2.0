@@ -310,6 +310,8 @@ export const FENCED_OPS = [
   'inv_doc',
   // 部门的设备（迁移 1106）：换保管人与位置、申请报损、撤回（ref_id 是那张资产卡片）
   'dept_asset',
+  // 入库价格差（迁移 1112，docs/DEPT_ASSETS.md 第 6 节）：库管补报、撤回，采购确认（ref_id 是那张收货单）
+  'receipt_price',
 ] as const;
 export type FencedOp = (typeof FENCED_OPS)[number];
 

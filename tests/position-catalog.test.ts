@@ -201,6 +201,8 @@ test('岗位职权数据（P04）', async ({ step }) => {
         'finance.lead',
         'gmo',
         'outreach.lead',
+        // 1112（店主 2026-12-25「库管要管入库价格呀」）：「看、核对入库价格」给库管与总经办；库管岗位照旧不记日志（699 回滚要删它）
+        'gmo',
       ].map((k) => ['suggestions', k]),
     );
     // 1072：technician.manage 默认给总经办与保健部负责人，保健部员工没有

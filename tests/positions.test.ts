@@ -172,6 +172,7 @@ describe('权限模板（表 3 逐列）', () => {
           'print.network',
           'inventory.read',
           'inventory.operate',
+          'inventory.receiptPrice',
           'supplierReturn.create',
           'request.stock',
           'linen.read',
@@ -189,10 +190,10 @@ describe('权限模板（表 3 逐列）', () => {
       // 表 3 的 13 个部门的负责人与员工都有本部门小仓；保安部、客服部没有
       for (const d of TABLE3_DEPARTMENTS) for (const r of ['lead', 'staff'] as const) expect(positionDefaults(`${d}.${r}`, ALL_PERMISSIONS), `${d}.${r}`).toContain('deptStock.operate');
       for (const k of ['security.lead', 'security.staff', 'cs.lead', 'cs.staff'] as const) expect(positionDefaults(k, ALL_PERMISSIONS), k).not.toContain('deptStock.operate');
-      // 所有部门的小仓：库管、财务部负责人与总经办；总仓（库存台账）另有外联部（采购页要它）；成本金额库管不看（店主 2026-12-13）
+      // 所有部门的小仓：库管、财务部负责人与总经办；总仓（库存台账）另有外联部（采购页要它）；成本金额库管不看，只看入库价格（店主 2026-12-25）
       expect(holders('deptStock.audit').sort()).toEqual(['finance.keeper', 'finance.lead', 'gmo']);
       expect(holders('inventory.read').sort()).toEqual(['finance.keeper', 'finance.lead', 'gmo', 'outreach.lead', 'outreach.staff']);
-      expect(holders('inventory.operate').sort()).toEqual(['finance.keeper', 'gmo']);
+      for (const p of ['inventory.operate', 'inventory.receiptPrice'] as const) expect(holders(p).sort()).toEqual(['finance.keeper', 'gmo']);
       expect(holders('inventory.cost').sort()).toEqual(['finance.lead', 'gmo']);
       // 各部门的每月使用成本（店主 2026-12-25 DA9、DA24）：总经办、财务部负责人看全部；外联部负责人改成只看采购价
       expect(holders('deptCost.read').sort()).toEqual(['finance.lead', 'gmo']);
