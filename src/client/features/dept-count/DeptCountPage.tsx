@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ArrowLeft, ArrowRight, Check, ClipboardCheck, MapPin, UserRound } from 'lucide-react';
-import type { CountDetail, CountSpot, CountSummary } from '@shared/dept-count';
+import type { CountDetail, CountSpot } from '@shared/dept-count';
 import { errorMessage } from '../../lib/api';
 import { useErpPending } from '../../lib/erpPending';
 import { cn, formatDateTime } from '../../lib/utils';
@@ -14,6 +14,7 @@ import { Badge, Button, Card, ConfirmCheck, Notice, Select, Skeleton } from '../
 import { ErpPage } from '../erp/ErpHome';
 import { useCan } from '../../lib/session';
 import { useDeptMeta } from '../dept-stock/queries';
+import { CountHistory } from './CountHistory';
 import { CountRecord } from './CountCheckPage';
 import { useCount, useCountSend, useDeptCounts } from './queries';
 
@@ -110,39 +111,11 @@ export function DeptCountPage() {
                 这次一起盘设备和软件账号（{q.data!.assets.total} 件，{q.data!.assets.lastOn ? `上次 ${q.data!.assets.lastOn} 盘的` : '还没盘过'}）
               </ConfirmCheck>
             )}
-            <Recent list={q.data!.recent} />
+            {q.data!.recent.length > 0 ? <CountHistory list={q.data!.recent} /> : <EmptyState art="calm" title="还没有盘过" />}
           </>
         )}
       </div>
     </ErpPage>
-  );
-}
-
-function Recent({ list }: { list: CountSummary[] }) {
-  if (list.length === 0) return <EmptyState art="calm" title="还没有盘过" />;
-  return (
-    <section>
-      <h2 className="mb-2 text-[13px] font-bold text-ink-2">以前盘过的</h2>
-      <Card className="overflow-hidden">
-        <ul className="divide-y divide-line/70">
-          {list.map((c) => (
-            <li key={c.id}>
-              <Link to={`/erp/dept-count/${c.id}`} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 px-4 py-3 hover:bg-paper-2">
-                <span className="min-w-0">
-                  <span className="block text-[14px] font-bold">
-                    {c.tally ? `对得上 ${c.tally.same} 样，差异 ${c.tally.diff + c.tally.opening} 样${c.tally.left ? `，没盘到 ${c.tally.left} 样` : ''}` : c.cancelReason}
-                  </span>
-                  <span className="block text-[12px] text-ink-3">
-                    <span className="num">{c.countNo}</span> · {c.submittedByName ?? c.startedByName} · {formatDateTime(c.submittedAt ?? c.startedAt)}
-                  </span>
-                </span>
-                <Badge tone={c.status === 'submitted' ? 'pine' : 'neutral'}>{c.status === 'submitted' ? '已提交' : '取消了'}</Badge>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </Card>
-    </section>
   );
 }
 

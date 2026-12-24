@@ -221,7 +221,7 @@ function AssetDiffs({ assets, deptId, submitted }: { assets: CountAsset[]; deptI
           <span className="text-[13px] font-semibold text-clay">{a.otherDepartment ? '不是本部门的' : ASSET_STATE_LABELS[a.mark!.state]}</span>
           <span className="text-[13px] text-ink-2">{step(a)}</span>
           {submitted && a.mark?.state === 'unused' && a.status === 'active' && (
-            <Link to={`/erp/dept-stock?dept=${deptId}&view=virtual&va=${a.id}`} className="text-[13px] font-semibold text-lake underline-offset-2 hover:underline">
+            <Link to={`/erp/dept-assets?dept=${deptId}&view=virtual&va=${a.id}`} className="text-[13px] font-semibold text-lake underline-offset-2 hover:underline">
               去停用
             </Link>
           )}
@@ -283,7 +283,7 @@ export function CountRecord({ c }: { c: CountDetail }) {
               {x.doc && (
                 <>
                   <StatusChip status={x.doc.status} />
-                  <Link to={`/erp/dept-stock?dept=${c.department.id}&view=docs&doc=${x.doc.id}`} className="text-[12.5px] font-semibold text-lake underline-offset-2 hover:underline">
+                  <Link to={`/erp/dept-assets?dept=${c.department.id}&view=counts&doc=${x.doc.id}`} className="text-[12.5px] font-semibold text-lake underline-offset-2 hover:underline">
                     {INV_DOC_META[x.doc.docType].title} <span className="num">{x.doc.docNo}</span>
                   </Link>
                   {x.reason && (

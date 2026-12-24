@@ -68,6 +68,8 @@ const REF_OBJECT: Partial<Record<ErpOpType, string>> = {
   request_stop: 'stops',
   // 小仓的位置（迁移 1104）：返回这个小仓的位置
   dept_place: 'places',
+  // 库存单据（部门资产页上直接填的）：返回那张单
+  inv_doc: 'doc',
   // 新建巡场场所（8.0.9）：返回那个场所
   patrol_point: 'point',
   // 布草单据（8.0.20）：返回那张单

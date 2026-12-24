@@ -43,7 +43,15 @@ import { registerDiningV8230Routes } from './modules/dining-v8230';
 import { registerPartHoldRoutes } from './modules/part-hold';
 import { registerDeptStockRoutes } from './modules/inventory/dept-stock';
 import { registerDocRoutes } from './modules/inventory/docs';
-import { registerCountRoutes, registerDeptPlaceRoutes, registerDeptReturnRoutes, registerInboundRoutes, registerInTransitRoutes, registerRequestStopRoutes } from './modules/inventory';
+import {
+  registerCountRoutes,
+  registerDeptAssetRoutes,
+  registerDeptPlaceRoutes,
+  registerDeptReturnRoutes,
+  registerInboundRoutes,
+  registerInTransitRoutes,
+  registerRequestStopRoutes,
+} from './modules/inventory';
 import { registerReceiptImportRoutes } from './modules/inventory/direct-import';
 import { registerLedgerImportRoutes } from './modules/inventory/ledger-import';
 import { registerMasterRoutes } from './modules/inventory/master';
@@ -597,7 +605,8 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   // 部门自己的东西（docs/DEPT_ITEMS.md）：退库、虚拟资产
   registerDeptReturnRoutes(app, deps);
   registerCountRoutes(app, deps);
-  // 小仓里的位置（docs/DEPT_ASSETS.md 第 4 节）
+  // 部门的设备、小仓里的位置（docs/DEPT_ASSETS.md 第 4 节）
+  registerDeptAssetRoutes(app, deps);
   registerDeptPlaceRoutes(app, deps);
   registerVirtualAssetRoutes(app, deps);
   registerPurchasingRoutes(app, deps);

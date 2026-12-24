@@ -16,5 +16,6 @@ export { registerDeptReturnRoutes } from './dept-returns';
 export { registerCountRoutes } from './counts';
 export { sweepCountReminders } from './count-reminders';
 export { manageModeSql } from './categories';
+export { registerDeptAssetRoutes } from './dept-assets';
 export { registerDeptPlaceRoutes } from './places';
 export { registerRequestStopRoutes } from './request-stops';
