@@ -35,7 +35,7 @@
   - 判断「服务端明确没处理」用 `lib/api` 的 `isRejected`（不手写 `status < 500`），第一次提交被「连不上、没发出去」挡下用 `notSentAsRejection`（**重提不能用**：之前那次可能已经生效），页面数据的重试用 `shouldRetryQuery` / `queryRetryDelay`；
   - 系统忙、请求太频繁、系统正忙（`BUSY` / `RATE_LIMITED` / `OVERLOADED`）`request` 已经原样自动重发，调用方不要再叠一层；
   - 错误边界 `components/ErrorBoundary`；
-  - 别处要改菜（点单小分类、出品档口、能在哪点、价钱）一律跳到菜品管理改，用 `components/DishManageLink`（菜品 SKU 表第 3 批，`docs/DISH_SKU_MATRIX.md` 第 3.1 节）：`DishManageLink` 是那一行「去菜品管理改」，`dishManageHref` 拼地址（带上从哪来、回哪去，要打开哪道菜、搜什么），菜品管理用 `readDishManageParams` 读回来、顶上给「← 回到…」；没有菜品维护权限的人只看到「在菜品管理改」几个字，不给点不进去的链接。不在别处另放一份改菜的表单；
+  - 别处要改菜（点单小分类、出品档口、能在哪点、价钱）一律跳到菜品管理改，用 `components/DishManageLink`（菜品 SKU 表第 3 批，`docs/DISH_SKU_MATRIX.md` 第 3.1 节）：`DishManageLink` 是那一行「去菜品管理改」，`dishManageHref` 拼地址（带上从哪来、回哪去，要打开哪道菜 `dish`、按哪个档口 `station` / 出餐位置 `zone` 筛、搜什么 `q`），菜品管理用 `readDishManageParams` 读回来、顶上给「← 回到…」；离开就丢没保存内容的页面给 `newTab`；进不了菜品管理的人（`canOpenDishManage`，后台页签与服务端同一条，含只有「导入菜品表」的）只看到「在菜品管理改」几个字（道数、句子里的给 `plain` 照原字），不给点不进去的链接。点单被拒、不在出餐时间的提示用 `features/dining/DishBlockedNotice`（服务端的拒绝带 `itemIds` / `itemId`）。不在别处另放一份改菜的表单；
   - 存文件 `lib/utils` 的 `downloadBlob` / `downloadCsvRows`；
   - 服务端的过载保护、频率限制、访问网段在 `lib/protect`（新的「问连没连上」类接口加进它的 `PROBE_PATHS`，对外不用登录的接口放在 `/api/public/` 下）。
   - 后端底座（8.1.48 / 8.1.52，`docs/BACKEND_REVIEW_V8148.md`）：新端口用 `lib/http-kit`（请求编号、日志脱敏、统一错误出口、服务密钥比对 `sharedKeyMatcher`，换密钥期间的旧密钥放进 `<名字>_PREVIOUS`）；开带时限的事务用 `lib/tx` 的 `withTx`；「隔一阵才跑一次」的任务用 `lib/throttle` 的 `every`；每分钟的任务逐条处理（一家店、一张单、一位会员）用同一处的 `eachIsolated`——一条一直失败不拖住后面的，全部跑完再把错误抛给任务记日志（`forEachStore` 已经用它；v8.4.56 验收，可靠性清单 R38）；接口的输入直接 `parse(模式, req.body)`，不写 `req.body as X`（`check:gov` 的 `request-cast` 只降不升）。
