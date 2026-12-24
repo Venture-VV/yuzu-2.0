@@ -6,6 +6,7 @@ import { Check, DoorOpen, LogOut, RefreshCw } from 'lucide-react';
 import { GUEST_MASSAGE_MODE_META, type GuestMassageMode } from '@shared/guest-massage';
 import type { TerminalBindOptions, TerminalBindRoom } from '@shared/room-terminal';
 import { api, errorMessage, isRejected } from '../../lib/api';
+import { useSubmit } from '../../lib/useSubmit';
 import { useServerNow } from '../../lib/serverClock';
 
 const relogin = () => void api.post('/api/auth/logout').finally(() => window.location.assign(window.location.pathname));
@@ -20,10 +21,9 @@ function randomDeviceKey(): string {
 
 export function GuestMassageBindPanel({ mode, currentLabel, onBound, onCancel }: { mode: GuestMassageMode; currentLabel?: string; onBound: () => void; onCancel?: () => void }) {
   const [opts, setOpts] = useState<TerminalBindOptions | null>(null);
-  const [err, setErr] = useState<string | null>(null);
   const [typeKey, setTypeKey] = useState('');
   const [picked, setPicked] = useState<TerminalBindRoom | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { busy, error: err, setError: setErr, submit } = useSubmit((e) => (isRejected(e) ? errorMessage(e) : '未能收到绑定结果，请点右上角刷新后核对'));
   const meta = GUEST_MASSAGE_MODE_META[mode];
   const now = useServerNow(opts?.serverTime, 1000);
 
@@ -48,9 +48,7 @@ export function GuestMassageBindPanel({ mode, currentLabel, onBound, onCancel }:
 
   const confirmBind = async (replace: boolean) => {
     if (!picked) return;
-    setBusy(true);
-    setErr(null);
-    try {
+    await submit(async () => {
       await api.post('/api/room-terminal/guest-massage/bind', {
         deviceKey: randomDeviceKey(),
         spaceId: picked.id,
@@ -58,11 +56,7 @@ export function GuestMassageBindPanel({ mode, currentLabel, onBound, onCancel }:
         coBind: !replace,
       });
       onBound();
-    } catch (e) {
-      setErr(isRejected(e) ? errorMessage(e) : '未能收到绑定结果，请点右上角刷新后核对');
-    } finally {
-      setBusy(false);
-    }
+    });
   };
 
   return (

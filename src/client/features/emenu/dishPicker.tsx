@@ -16,6 +16,7 @@ import { formatYuan } from '@shared/money';
 import { composing } from '../../lib/keymap';
 import { cn } from '../../lib/utils';
 import { Badge, Input, Segmented } from '../../components/ui';
+import { useKeyedSubmit } from '../../lib/useSubmit';
 
 /** 菜品管理在后台的地址（新标签页打开，这边没保存的版面留着） */
 export const DISH_ADMIN_PATH = '/admin/dining/dishes';
@@ -62,8 +63,7 @@ export function DishSlotPicker({
   const [q, setQ] = useState('');
   const [scope, setScope] = useState<EmenuPoolScope>('period');
   const [cursor, setCursor] = useState(0);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, setError, submit } = useKeyedSubmit<string>((e) => (e instanceof Error ? e.message : String(e)));
   const [place, setPlace] = useState<CSSProperties | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -156,17 +156,11 @@ export function DishSlotPicker({
       close();
       return;
     }
-    setBusy(e.key);
-    setError(null);
-    try {
+    await submit(e.key, async () => {
       // 建好以后由版面那边按「现在」的草稿放进这个位置（等的时候别处的改动不被盖掉）
       await onPickItem(e.id);
       close();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(null);
-    }
+    });
   };
 
   return (
