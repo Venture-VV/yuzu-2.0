@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect } from 'vitest';
 import { test } from './steps';
 import { slotKey, type DiningMenu, type DiningZonesAdmin } from '../src/shared/dining';
-import type { DishRow, DishesBoard } from '../src/shared/dishes';
+import { inDishPlace, type DishRow, type DishesBoard } from '../src/shared/dishes';
 import type { EmenuAdmin } from '../src/shared/emenu';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
@@ -145,11 +145,26 @@ test('桌台与房态点单按出餐位置核对', async ({ step }) => {
     expect(row!.value.dishes[String(item['杨枝甘露'])]).toEqual({ zones: paidBut2F, rooms: false });
     expect(row!.value.dishes[String(item['小炒肉'])]).toBeUndefined();
   });
+  await step('餐饮设置每个启用的出餐位置写着几道菜：与菜品管理按这个位置筛出来的同一个数', async () => {
+    // 叫「其他包房」的分区按「其他包房」那一列数（SM27）：有这个分区时，餐厅的菜那一列照它的默认；停用的位置不在菜品表的列里，页面上不放
+    expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/zones', { name: '其他包房' })).status).toBe(200);
+    try {
+      const dishes = (await board()).dishes.filter((d) => d.active && !d.deleted);
+      const at = (zone: number | 'rooms') => dishes.filter((d) => inDishPlace(d, { station: null, zone })).map((d) => d.name);
+      for (const z of (await zones()).filter((x) => x.active)) expect(z.dishCount, z.name).toBe(at(z.name === '其他包房' ? 'rooms' : z.id).length);
+      expect(at(await zoneId('2 楼'))).toEqual(['小炒肉']);
+      expect(at('rooms')).toEqual(expect.not.arrayContaining(['杨枝甘露', '柠檬水']));
+    } finally {
+      expect((await api(ctx.app, ctx.owner, 'POST', `/api/admin/dining/zones/${await zoneId('其他包房')}/delete`, {})).status).toBe(200);
+    }
+  });
   await step('桌台：2 楼点不了手作饮料、红烧肉只在大厅；自助桌餐厅的菜免费、水吧的点不了', async () => {
     const e1 = await open('E1');
     const no = await tableOrder(e1, one('杨枝甘露'), 3800);
     expect(code(no)).toBe('DISH_NOT_IN_ZONE');
     expect(no.body.error.message).toBe('「杨枝甘露」在「2 楼」不能点（菜品表里这个出餐位置没勾），请换一道菜');
+    // 哪几道：页面上的「去菜品管理改」按编号打开那一道
+    expect(no.body.error.details).toMatchObject({ items: ['杨枝甘露'], itemIds: [item['杨枝甘露']] });
     expect(code(await tableOrder(e1, one('红烧肉'), 6800))).toBe('DISH_NOT_IN_ZONE');
     expect((await tableOrder(e1, one('小炒肉'), 5800)).status).toBe(200);
     const d1 = await open('D1');
@@ -221,6 +236,7 @@ test('别的入口', async ({ step }) => {
     const no = await wristOrder(v.id, one('杨枝甘露'), 3800);
     expect(code(no)).toBe('DISH_NOT_IN_ZONE');
     expect(no.body.error.message).toBe('「杨枝甘露」在「水吧台」不能点（菜品表里这个出餐位置没勾），请换一道菜');
+    expect(no.body.error.details).toMatchObject({ items: ['杨枝甘露'], itemIds: [item['杨枝甘露']] });
     // 没写位置的照默认（新建的位置能点）
     const fresh = await api(ctx.app, ctx.owner, 'POST', '/api/dining/dishes', {
       clientKey: randomUUID(),
