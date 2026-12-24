@@ -34,7 +34,7 @@ import { guard } from '../../auth/guard';
 import { SYSTEM_STOCK_USERNAME } from '../system-staff';
 import { writeAudit } from '../../lib/audit';
 import type { Actor, Deps } from '../../lib/context';
-import { AppError, badRequest, conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
+import { badRequest, conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
 import { lockOpKey } from '../../lib/fences';
 import { idParam, parse } from '../../lib/validate';
 import {
@@ -2574,7 +2574,9 @@ export function registerDocRoutes(app: FastifyInstance, deps: Deps) {
     return cancelDoc(deps, id, req.body, req.actor);
   });
   // #21：库存冲销由仓库或财务成本岗操作，只限当月（v0.7.11）
-  app.post('/api/inventory/docs/:id/supplier-answer', { preSerialization: docPriceGuard, preHandler: guard('supplierReturn.answer') }, async (req) => answerReturn(deps, docId(req), req.body, req.actor));
+  app.post('/api/inventory/docs/:id/supplier-answer', { preSerialization: docPriceGuard, preHandler: guard('supplierReturn.answer') }, async (req) =>
+    answerReturn(deps, docId(req), req.body, req.actor),
+  );
   app.post('/api/inventory/docs/:id/void', { preSerialization: docPriceGuard, preHandler: guard('inventory.void') }, async (req) => voidDoc(deps, docId(req), req.body, req.actor));
   // 急采：仓库到部门验收后确认（#19）
   app.post('/api/inventory/docs/:id/verify-urgent', { preSerialization: docPriceGuard, preHandler: guard('inventory.read') }, async (req) => verifyUrgent(deps, docId(req), req.actor));

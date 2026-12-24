@@ -232,7 +232,7 @@ async function pendingRows(db: Db, docId: number, ids: number[]): Promise<Pendin
 }
 
 /** 库管补报：收货时没看出来、或上次填错被退回的，生效以后也能报 */
-async function raise(tx: Tx, doc: ReceiptRow, input: Extract<PriceAct, { action: 'raise' }>, actor: Actor) {
+async function raise(tx: Tx, doc: ReceiptRow, input: Omit<Extract<PriceAct, { action: 'raise' }>, 'clientKey'>, actor: Actor) {
   if (!can(actor, 'inventory.receiptPrice')) throw forbidden('当前账号没有「看、核对入库价格」的职责');
   if (new Set(input.lines.map((l) => l.lineId)).size !== input.lines.length) throw badRequest('同一行只能填一次');
   const rows = await tx<{ id: number; materialId: number; name: string; purchaseUnit: string; priceCents: number | null; live: boolean }[]>`

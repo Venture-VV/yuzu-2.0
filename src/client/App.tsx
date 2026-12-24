@@ -179,6 +179,7 @@ const SourcingDetailPage = lazyPage(() => import('./features/purchasing/Sourcing
 const UrgentPage = lazyPage(() => import('./features/purchasing/UrgentPage').then((m) => m.UrgentPage));
 const RequestImportPage = lazyPage(() => import('./features/purchasing/RequestImportPage').then((m) => m.RequestImportPage));
 const ComparePage = lazyPage(() => import('./features/purchasing/ComparePage').then((m) => m.ComparePage));
+const PriceDiffsPage = lazyPage(() => import('./features/inventory/PriceDiffs').then((m) => m.PriceDiffsPage));
 const ScoresPage = lazyPage(() => import('./features/purchasing/ScoresPage').then((m) => m.ScoresPage));
 const UrgentDocFormPage = lazyPage(() => import('./features/inventory/DocFormPage').then((m) => m.UrgentDocFormPage));
 const DirectDocFormPage = lazyPage(() => import('./features/inventory/DocFormPage').then((m) => m.DirectDocFormPage));
@@ -656,6 +657,7 @@ const router = createBrowserRouter([
       { path: 'purchasing/import', element: <RequestImportPage /> },
       // 供应商比价看板（8.0.1 采购组整改 07）
       { path: 'purchasing/compare', element: <ComparePage /> },
+      { path: 'purchasing/prices', element: <PriceDiffsPage /> },
       { path: 'purchasing/scores', element: <ScoresPage /> },
       { path: 'purchasing/:id/edit', element: <PoFormPage mode="edit" /> },
       { path: 'purchasing/:id/revise', element: <PoFormPage mode="revise" /> },

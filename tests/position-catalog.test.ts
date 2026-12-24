@@ -193,6 +193,9 @@ test('岗位职权数据（P04）', async ({ step }) => {
         // 1072（店主 2026-12-22 断点 1 方案 A）：维护技师名册与排班休假审批（technician.manage）纳入总经办与保健部负责人
         'gmo',
         'wellness.lead',
+        // 1112（店主 2026-12-25「库管要管入库价格呀」）：「看、核对入库价格」给库管与总经办
+        'finance.keeper',
+        'gmo',
       ].map((k) => ['suggestions', k]),
     );
     // 1072：technician.manage 默认给总经办与保健部负责人，保健部员工没有
@@ -244,7 +247,8 @@ test('岗位职权数据（P04）', async ({ step }) => {
     }
     // 699：库管是财务部另设的岗位；外联部只做采购；男宾、女宾有泡池、没有房态
     expect(cat.find((c) => c.key === 'finance.keeper')).toMatchObject({ department: 'finance', title: '库管', level: 'admin' });
-    expect(log.some((l) => l.positionKey === 'finance.keeper')).toBe(false);
+    // 初始建议权限不记日志；之后只有 1112（店主 2026-12-25 库管管入库价格）一条
+    expect(log.filter((l) => l.positionKey === 'finance.keeper')).toHaveLength(1);
     for (const perm of ['inventory.operate', 'supplierReturn.create', 'linen.manage', 'asset.manage'])
       expect(
         rows.filter((r) => r.permission === perm && r.positionKey.startsWith('outreach.')),
