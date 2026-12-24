@@ -1371,10 +1371,10 @@ export async function lookupFrontdeskOp(db: Db, key: string, timezone: string, e
   if (row.opType === 'room_order_water' || row.opType === 'room_order_fruit') return { found: true as const, type: 'room_order' as const, visitId: Number(row.refId) };
   // 技师停牌、复牌、休假（8.0.8）：编号记在那位技师上
   if (row.opType === 'technician_state') return { found: true as const, type: 'technician_state' as const, technicianId: Number(row.refId) };
-  // 桌台动作（8.1.15）：清台、维修、恢复、并台、拆台——查回编号记下的那一条桌台记录
+  // 桌台动作（8.1.15）：清台、维修、恢复、并台、拆台——查回编号记下的那一条桌台记录；平板改人数、换手牌查回那次开台的桌（#661）
   if (row.opType === 'table_state' || row.opType === 'table_merge') {
     const { tableActionOf } = await import('../tables-v8115');
-    return { found: true as const, type: row.opType as 'table_state' | 'table_merge', action: await tableActionOf(db, row.refId) };
+    return { found: true as const, type: row.opType as 'table_state' | 'table_merge', action: await tableActionOf(db, key, row.refId) };
   }
   // 房态中心的房间动作（8.1.16）：查回编号记下的那一条房间事件
   if (row.opType === 'space_state' || row.opType === 'space_dispatch') {
