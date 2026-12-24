@@ -5,6 +5,7 @@
 //   ② 主流程（会下单、推进、撤单，只在门店电脑跑；店主自己是经理）：敲手牌号开始点饮 → 点三杯、加急、果吧一份 → 空着回车下单（一杯一行）→
 //      Del 撤第 3 杯（排队中直接撤，选原因）→ 空格开始做 → 空格做好了（待取餐）→ F7 开现成的杯贴打印页 →
 //      Del 撤第 2 杯（做好的：提交审批暂未开放；经理在场授权 = 店主直接撤）→ 空格已取 → Tab 换果吧；
+//   ②a 点不了的饮品（不在出餐时间、出餐位置没勾）：原因下面带「去菜品管理改」，开新标签页，菜篮还在（合成的饮品，下单拦在浏览器里）；
 //   ②b 别的岗位（只在门店电脑跑）：收银员 xiaozhou（不是经理）撤做好的饮品，没超过小额退菜上限的「小额直接撤」（柚子不给小额发当场授权）；
 //      只有厨房出品的 lixiao 敲牌号 = 本地找他的单、叫号核对，不调要点单权限的接口，F8 看不了点菜单，Del 直接说撤不了；
 //   ③ 刷卡（需求方 2026-12-01，共用部件 deskCard.ts，只在门店电脑跑）：给客人绑专用芯片号（E2ECE1 开头），
@@ -14,7 +15,7 @@
 // 依赖演示数据（seed-demo、seed-frontdesk-demo：店主 linlan，密码 yuzu2026；仅独立演示库）。
 import { randomUUID } from 'node:crypto';
 import { expect, request, test, type APIRequestContext, type Browser, type Locator, type Page } from '@playwright/test';
-import type { DiningReceipt, KitchenBoard } from '../src/shared/dining';
+import type { DiningMenu, DiningReceipt, KitchenBoard, MenuDish } from '../src/shared/dining';
 import type { BoardTag, VisitDetail } from '../src/shared/frontdesk';
 import { expectFits } from './fits';
 import { useKitchenScreen } from './kitchen-screen';
@@ -260,6 +261,58 @@ test.describe('前端线 · 吧台（新版）', () => {
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('bar-input')).toHaveValue('');
     await expect(page.locator('[role="dialog"]')).toHaveCount(0);
+  });
+
+  test('点不了的饮品写原因、带「去菜品管理改」：搜到不在出餐时间的、下单被拒的；开新标签页，菜篮还在（合成的饮品，下单拦在浏览器里、不进库）', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== '门店电脑', '要接待一位客人，只在门店电脑尺寸跑一次');
+    await login(page, 'linlan');
+    const visits: number[] = [];
+    try {
+      const [g] = await checkin(page, ['E2E 吧台点不了']);
+      visits.push(g!.visitId);
+      const DEW: MenuDish = { id: 990_811, name: '合成晨露', category: '合成', price: 1800, stationId: 990_811, stationName: '合成档口', remaining: null, outlet: 'water', group: '手作饮料' };
+      const DAWN: MenuDish = { ...DEW, id: 990_812, name: '合成破晓', offSale: true, saleWindows: [{ start: 420, end: 600 }] };
+      await page.route('**/api/dining/menu', async (route) => {
+        const res = await route.fetch();
+        await route.fulfill({ response: res, json: { ...((await res.json()) as DiningMenu), dishes: [DEW, DAWN] } });
+      });
+      await page.route('**/api/dining/orders', (route) =>
+        route.fulfill({
+          status: 422,
+          json: {
+            error: { code: 'DISH_NOT_IN_ZONE', message: '「合成晨露」在「水吧台」不能点（菜品表里这个出餐位置没勾），请换一道菜', details: { items: [DEW.name], itemIds: [DEW.id], zone: '水吧台' } },
+          },
+        }),
+      );
+      await page.goto(NEW_URL);
+      const input = page.getByTestId('bar-input');
+      await expect(input).toBeFocused();
+      await typeEnter(page, g!.code);
+      await expect(page.getByTestId('bar-cart-who')).toContainText(g!.code);
+
+      // 搜到的不在出餐时间：菜单下面写几点到几点供应
+      await page.keyboard.type('hcpx', { delay: 150 });
+      const hint = page.getByTestId('dish-off-sale-hint');
+      await expect(hint).toContainText('「合成破晓」现在不在出餐时间（07:00–10:00 供应）');
+      await expect(hint.getByTestId('dish-manage-link')).toHaveAttribute('href', `/admin/dining/dishes?dish=${DAWN.id}`);
+      await expect(hint.getByTestId('dish-manage-link')).toHaveAttribute('target', '_blank');
+      await input.fill('');
+      await expect(hint).toHaveCount(0);
+
+      // 下单被拒：原因下面带跳转，点了开新标签页，这一单的菜还在
+      await page.keyboard.type('hccl', { delay: 150 });
+      await page.keyboard.press('Enter');
+      await expect(page.getByTestId('bar-cart-line')).toContainText(DEW.name);
+      await page.keyboard.press('Enter');
+      const refused = page.getByTestId('bar-cart').getByRole('alert').filter({ hasText: '这个出餐位置没勾' });
+      const [other] = await Promise.all([page.context().waitForEvent('page'), refused.getByTestId('dish-manage-link').click()]);
+      await expect(other).toHaveURL(new RegExp(`/admin/dining/dishes\\?dish=${DEW.id}$`));
+      await other.close();
+      await expect(page.getByTestId('bar-cart-line')).toContainText(DEW.name);
+    } finally {
+      await page.unrouteAll({ behavior: 'ignoreErrors' });
+      await tearDown(page, visits, null);
+    }
   });
 
   test('主流程：敲手牌点饮 → 下单一杯一行 → 排队中直接撤一杯 → 空格开始做、做好了 → F7 杯贴 → 经理撤做好的一杯 → 已取 → Tab 换果吧', async ({ page }, testInfo) => {
