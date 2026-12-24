@@ -1269,6 +1269,11 @@ test.describe('前端线 · 收银台（新版）· 发放签赠（8.3.21 补）
       await dialog.getByTestId('gift-type').selectOption(String(type.id));
       await dialog.getByTestId('gift-authorizer').selectOption({ label: '张经理' });
       await dialog.getByTestId('gift-reason').fill('E2E：前端线收银台签赠');
+      // 发完以后的核对慢 2 秒回来：这时候打开「权益」要等它，不能拿发之前的说「没有券」
+      await page.route('**/api/frontdesk/checkout-preview*', async (route) => {
+        await new Promise((r) => setTimeout(r, 2000));
+        await route.continue();
+      });
       await page.getByTestId('gift-issue-save').click();
       await expect(page.getByText(`已发给 ${memberName}`)).toBeVisible();
       await expect(dialog).toHaveCount(0);
@@ -1283,6 +1288,7 @@ test.describe('前端线 · 收银台（新版）· 发放签赠（8.3.21 补）
       await page.keyboard.press('Enter');
       const ask = page.getByTestId('ask-panel');
       await expect(ask).toContainText(`券 · ${giftName}（签赠）`);
+      await page.unroute('**/api/frontdesk/checkout-preview*');
       // 第二批：签赠券的来历（渠道、谁发的、谁授权、事由），同旧版权益里那一行
       await expect(ask).toContainText('前台 · 发放');
       await expect(ask).toContainText('授权 张经理 · E2E：前端线收银台签赠');

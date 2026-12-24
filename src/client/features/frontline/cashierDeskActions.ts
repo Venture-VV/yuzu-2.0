@@ -84,6 +84,7 @@ export function cashierDeskCommands({
   payIds,
   teamKey,
   p,
+  freshPreview,
   due,
   dueShown,
   dueNow,
@@ -135,6 +136,8 @@ export function cashierDeskCommands({
   payIds: number[];
   teamKey: string;
   p: CheckoutPreview | undefined;
+  /** 正在重取时等它回来（刚发的券要列得出来），不在取就是手上这一份 */
+  freshPreview: () => Promise<CheckoutPreview | undefined>;
   due: number | null;
   dueShown: number | null;
   /** 屏上应收里的服务费、抹零、已经算进去的优惠（前台体验 07：F4 减免的提示照屏上的数写） */
@@ -354,6 +357,7 @@ export function cashierDeskCommands({
   };
   /** 权益：这几张手牌上的会员此刻能用的折扣、券、次卡，各写能抵多少或为什么不能用；选一张券就记到这一单上 */
   const cmdBenefit = async () => {
+    const p = await freshPreview();
     if (!p) return toast({ tone: 'info', title: '权益还没取回来，稍等' });
     const md = p.memberDiscounts?.[0] ?? null;
     const list = p.storeCoupons ?? [];
