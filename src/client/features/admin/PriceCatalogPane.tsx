@@ -51,6 +51,7 @@ import { LoadFailed } from '../../components/LoadFailed';
 import { Dialog } from '../../components/Overlay';
 import { ReasonDialog } from '../../components/ReasonDialog';
 import { Badge, Button, Card, Input, Notice, SectionTitle, Segmented, Select, Skeleton } from '../../components/ui';
+import { DishManageLink } from '../../components/DishManageLink';
 import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { ChangeLines, PriceEntryDialog, PriceEntryHistory } from './PriceEntryDialog';
 import { PriceCategoryChecks } from './PriceCategoryChecks';
@@ -404,6 +405,11 @@ function EntryList({ setId, entries, initialSheet }: { setId: number; entries: P
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜名称、编号、分类、房号" aria-label="搜索价目" data-testid="price-catalog-search" />
         </span>
       </div>
+      {/* 原来「零点菜品」那张的位置（docs/DISH_SKU_MATRIX.md 第 3.1 节） */}
+      <p className="mt-2 text-[12.5px] text-ink-3" data-testid="price-catalog-dishes-moved">
+        零点菜品不在价目表里：菜名、分类、售价、上下架都在菜品表里。
+        <DishManageLink from="全品类价目表" className="ml-1" />
+      </p>
       {(sheet === 'store' || sheet === 'all') && <StoreLinkedPrices q={q} />}
       <p className="mt-2 text-[12.5px] text-ink-3" data-testid="price-catalog-shown">
         共 {rows.length} 项{only !== 'inactive' && rows.length !== activeCount ? `（在用的一共 ${activeCount} 项）` : ''}
@@ -900,6 +906,7 @@ function ImportCard({ initial, onImported }: { initial: PriceSheet | null; onImp
         {target === 'all'
           ? '选《汤崎宝安全品类价目表》（几张工作表在一个 Excel 里）→ 预览逐行核对 → 没有问题再导入。导入先存成草稿（替换原来的草稿），不影响正在用的价格；核对条数后再切换生效。房间价格在「CRM 设置 → 房间 → 价格表」导入；零点菜品在「餐饮 → 菜品管理」上传《菜品SKU》表。'
           : `选「${PRICE_SHEET_NAMES[target]}」表格（门店单独的一张，或在这里下载的模板 / 导出的文件）→ 预览逐行核对 → 导入。草稿里只换这一张表，别的表照现在的草稿（没有草稿就照生效中的）原样带过来；核对后再切换生效。`}
+        {target === 'all' && <DishManageLink from="全品类价目表" className="ml-1" />}
       </p>
       {(target === 'massage' || target === 'all') && (
         <p className="mt-2 text-[13px] text-ink-2">

@@ -17,6 +17,7 @@ import { poolBlocked, searchDishPool, type EmenuPoolEntry, type EmenuPoolScope }
 import { formatYuan } from '@shared/money';
 import { composing } from '../../lib/keymap';
 import { cn } from '../../lib/utils';
+import { DishManageLink } from '../../components/DishManageLink';
 import { Badge, Input, Segmented } from '../../components/ui';
 
 /** 菜品管理在后台的地址（新标签页打开，这边没保存的版面留着） */
@@ -366,6 +367,8 @@ export function DishSlotPicker({
             {picked && (
               <div className="flex items-center gap-2 border-t border-line px-3 py-1.5 text-[12.5px]">
                 <span className="min-w-0 flex-1 truncate text-ink-3">现在放的是「{picked.name}」</span>
+                {/* 版面草稿还没保存：开新标签页（和下面「去上架」一样） */}
+                {picked.specs[0] && !picked.gone && <DishManageLink from="分类与版面" dish={picked.specs[0].itemId} newTab className="shrink-0" />}
                 <button
                   type="button"
                   className="tap relative min-h-11 shrink-0 px-1 font-semibold text-clay hover:underline"

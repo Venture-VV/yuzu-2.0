@@ -19,7 +19,7 @@ import { conflict, notFound, unprocessable } from '../lib/errors';
 import { idParam, parse } from '../lib/validate';
 import { currentStoreId } from '../lib/store-context';
 import { loadDiningRules } from './dining';
-import { dropZoneFromLocations } from './dish-locations';
+import { dropZoneFromLocations, zoneDishCounts } from './dish-locations';
 
 /** 同一家店的分区保存（加、改、删、排序、保存桌台时补进列表）串行 */
 export const lockZones = (tx: Tx) => tx`SELECT pg_advisory_xact_lock(hashtext('dining_zones'), ${currentStoreId()}::int)`;
@@ -38,7 +38,7 @@ const ZoneInput = z.object({
 });
 const OrderInput = z.object({ ids: z.array(z.number().int().positive()).min(1).max(MAX_DINING_ZONES) });
 
-/** 后台读的一份：分区（按排序）与各自的桌数、桌台在用却不在列表里的区名 */
+/** 后台读的一份：分区（按排序）与各自的桌数、几道菜，桌台在用却不在列表里的区名 */
 export async function zonesAdmin(db: Db): Promise<DiningZonesAdmin> {
   const store = currentStoreId();
   const [zones, unlisted, rules] = await Promise.all([
@@ -54,8 +54,10 @@ export async function zonesAdmin(db: Db): Promise<DiningZonesAdmin> {
       ORDER BY t.area`,
     loadDiningRules(db),
   ]);
+  const list = zones.map((z) => ({ ...z, id: Number(z.id) }));
+  const dishes = await zoneDishCounts(db, list);
   return {
-    zones: zones.map((z) => ({ ...z, id: Number(z.id) })),
+    zones: list.map((z) => ({ ...z, dishCount: dishes.get(z.id) ?? 0 })),
     unlisted: unlisted.map((r) => r.area),
     buffetLive: rules.enabled && rules.tablesEnabled,
   };
