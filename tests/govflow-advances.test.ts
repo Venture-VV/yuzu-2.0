@@ -58,10 +58,17 @@ afterAll(async () => ctx?.close());
 
 async function rollback() {
   const down = (name: string) => readFile(new URL(`../docs/rollback/${name}.down.sql`, import.meta.url), 'utf8');
-  // 1085、1083 与 1081 先后在同一作废类型约束末尾追加了类型。逆序撤回，再验证 1050 对原约束的保护。
+  // 1104、1085、1083 与 1081 先后在同一作废类型约束末尾追加了类型。逆序撤回，再验证 1050 对原约束的保护。
   // 1085、1083 的脚本自带 BEGIN / COMMIT，去掉才不会把演练提交了
   const inner = async (name: string) => (await down(name)).replace(/^(BEGIN|COMMIT);$/gm, '');
-  const later = [await inner('1086_request_line_stops_validate'), await inner('1085_request_line_stops'), await inner('1084_dept_items_validate'), await inner('1083_dept_items')];
+  const later = [
+    await inner('1105_dept_place_ops_validate'),
+    await inner('1104_dept_place_ops'),
+    await inner('1086_request_line_stops_validate'),
+    await inner('1085_request_line_stops'),
+    await inner('1084_dept_items_validate'),
+    await inner('1083_dept_items'),
+  ];
   const unvalidateBoard = await down('1082_board_releases_validate');
   const dropBoard = await down('1081_board_releases');
   const undo = await down('1051_gf_advances_validate');
