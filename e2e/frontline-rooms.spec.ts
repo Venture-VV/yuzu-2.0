@@ -1111,15 +1111,19 @@ test.describe('前端线 · 房态（新版）· 8.3.23 换到原地址之前补
       expect(await amounts(b)).toEqual([8800]);
       expect(await amounts(a)).toEqual([]);
     } finally {
-      if (spaceId !== null) {
-        const r = await cardBySpace(page, spaceId);
-        if (r.usage) await send(page, 'post', `/api/usages/${r.usage.id}/cancel`, { clientKey: randomUUID(), reason: 'E2E 收尾' });
-        await clearRoom(page, spaceId);
+      try {
+        if (spaceId !== null) {
+          const r = await cardBySpace(page, spaceId);
+          if (r.usage) await send(page, 'post', `/api/usages/${r.usage.id}/cancel`, { clientKey: randomUUID(), reason: 'E2E 收尾' });
+          await clearRoom(page, spaceId);
+        }
+        await dropPriceRow(page.request, group);
+        await releaseGuest(page, a);
+        await releaseGuest(page, b);
+      } finally {
+        // 开单即占用的业态是全店的：前面收拾失败也一定放回去
+        await send(page, 'put', '/api/admin/usage-rules', original);
       }
-      await dropPriceRow(page.request, group);
-      await send(page, 'put', '/api/admin/usage-rules', original);
-      await releaseGuest(page, a);
-      await releaseGuest(page, b);
     }
   });
 
