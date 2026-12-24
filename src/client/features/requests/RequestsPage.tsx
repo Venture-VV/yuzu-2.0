@@ -433,7 +433,7 @@ function OpenLines() {
                 </span>
                 {l.issuedQtyMilli > 0 && (
                   <span className="num text-[12px] font-semibold text-pine" data-testid={`open-line-issued-${l.id}`}>
-                    已从库存领 {formatQty(l.issuedQtyMilli)}，还要买 {formatQty(l.qtyMilli - l.issuedQtyMilli - l.heldQtyMilli)} {l.unit}
+                    已从库存领 {formatQty(l.issuedQtyMilli)}，还要买 {formatQty(l.qtyMilli - l.issuedQtyMilli - (l.heldQtyMilli ?? 0))} {l.unit}
                   </span>
                 )}
                 {l.heldQtyMilli > 0 && (
