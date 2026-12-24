@@ -247,4 +247,26 @@ test('CX89 团员结账离场扫码收', async ({ step }) => {
     expect(await deposits(won)).toHaveLength(1);
     expect((await txOf(t.id)).consumed).toMatchObject({ kind: 'team_leave', id: won });
   });
+  await step('11 位团员各自付了先走，主手牌最后一起结：11 笔预付抵扣不占「收款最多 10 笔」；新收的照旧最多 10 笔', async () => {
+    const codes = Array.from({ length: 12 }, (_, i) => `S${String(51 + i).padStart(3, '0')}`);
+    const v = await team({ teamName: '扫码团六', expectedCount: 12, packageId }, codes);
+    const [lead, ...rest] = codes.map((c) => v[c]!);
+    for (const id of rest) {
+      await post(id, fruit);
+      expect((await leave((await plan([id]))!, [{ method: 'cash', amount: 8800, ref: '' }])).status).toBe(200);
+    }
+    const ids = [lead!, ...rest];
+    const p = (await api<CheckoutPreview>(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/checkout-preview?ids=${ids.join(',')}`)).body;
+    const due = p.totalAmount - (p.lineDiscountAmount ?? 0);
+    const offsets = (p.deposits ?? []).map((d) => ({ method: d.method, amount: d.amount, ref: `预付 ${d.depositNo} 抵扣`, depositNo: d.depositNo }));
+    expect(offsets).toHaveLength(11);
+    // 不带押金单号的是新收的钱：照旧最多 10 笔
+    const many = await checkoutAll(ids, [...offsets.map(({ depositNo: _no, ...x }) => x), { method: 'cash', amount: due - 11 * 8800 }]);
+    expect(many.status).toBe(400);
+    expect(JSON.stringify(many.body)).toContain('收款最多 10 笔');
+    // 原来连抵扣一起数，整团结不了账
+    const r = await checkoutAll(ids, [...offsets, { method: 'cash', amount: due - 11 * 8800 }]);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    for (const id of rest) expect((await deposits(id)).map((d) => d.status)).toEqual(['refunded']);
+  });
 });

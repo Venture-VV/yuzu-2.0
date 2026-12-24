@@ -40,7 +40,7 @@ import { hashRequest } from '../lib/idempotency';
 import { lockSettings, sameJson } from '../lib/rule-settings';
 import { readSheet } from '../lib/sheet-read';
 import { currentStoreId } from '../lib/store-context';
-import { upsertSetting } from '../lib/store-settings';
+import { settingRow, upsertSetting } from '../lib/store-settings';
 import { setTxTimeouts } from '../lib/tx';
 import { parse } from '../lib/validate';
 import { buildWorkbook, colName } from '../lib/xlsx';
@@ -332,7 +332,7 @@ export async function previewDrinkImport(deps: Deps, raw: unknown): Promise<Drin
 }
 
 async function loadRecord(db: Db | Tx, store: number): Promise<DrinkImportRecord> {
-  const [row] = await db<{ value: DrinkImportRecord }[]>`SELECT value FROM settings WHERE key = ${recordKey(store)}`;
+  const row = await settingRow<DrinkImportRecord>(db, recordKey(store));
   return row?.value ?? { version: 0, last: null };
 }
 

@@ -164,8 +164,20 @@ export async function runTableOp(deps: Deps, ctx: OpContext, opts: { key: string
   }
 }
 
-/** 「结果待确认」按编号查回（frontdesk/visits.ts 的 lookupFrontdeskOp）：编号记下的那一条桌台记录 */
-export const tableActionOf = (db: Db, eventId: number) => actionResult(db, { eventId, replayed: true });
+/**
+ * 「结果待确认」按编号查回（frontdesk/visits.ts 的 lookupFrontdeskOp）：编号记下的那一条桌台记录。先核对那一条确实是这个编号记的（op_key）：
+ * 平板选桌页改人数、换手牌不记桌台记录，编号记的是开台号（emenu/tablet-open.ts 的 tabletEditTable；v8.5.8 以前选桌页清的台也是），
+ * 照开台给回那张桌——原来把开台号当桌台记录号查，报「不存在」或给了别的桌（#661）
+ */
+export async function tableActionOf(db: Db, key: string, refId: number): Promise<TableActionResult> {
+  const [e] = await db<{ id: number }[]>`SELECT id FROM table_events WHERE id = ${refId} AND op_key = ${key}`;
+  if (e) return actionResult(db, { eventId: e.id, replayed: true });
+  const [s] = await db<{ tableId: number; at: string }[]>`
+    SELECT s.table_id, k.created_at AS at FROM idempotency_keys k JOIN table_sessions s ON s.id = k.ref_id
+     WHERE k.key = ${key} AND k.op_type = 'table_state'`;
+  if (!s) throw notFound('这条桌台记录不存在');
+  return { eventId: null, tableId: s.tableId, kind: 'edit', at: new Date(s.at).toISOString(), replayed: true };
+}
 
 export async function actionResult(db: Db, run: { eventId: number; replayed: boolean }): Promise<TableActionResult> {
   const [e] = await db<{ id: number; tableId: number; kind: TableEventKind; createdAt: string }[]>`SELECT id, table_id, kind, created_at FROM table_events WHERE id = ${run.eventId}`;
