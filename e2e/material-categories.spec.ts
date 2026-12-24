@@ -19,6 +19,12 @@ const openNew = async (page: Page, name: string, category: string) => {
   await page.getByRole('button', { name: '新增物料' }).click();
   const dialog = page.getByRole('dialog', { name: '新增物料' });
   await dialog.getByRole('textbox', { name: '名称', exact: true }).fill(name);
+  // Esc 只收起下拉，窗口和填好的名称都还在
+  await dialog.getByTestId('material-category').click();
+  await expect(dialog.getByTestId('material-category-search')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog.getByTestId('material-category-search')).toBeHidden();
+  await expect(dialog.getByRole('textbox', { name: '名称', exact: true })).toHaveValue(name);
   await dialog.getByTestId('material-category').click();
   await dialog.getByTestId(`material-category-${category}`).click();
   await dialog.getByRole('textbox', { name: '库存单位', exact: true }).fill('个');

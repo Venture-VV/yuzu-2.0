@@ -1,6 +1,6 @@
 // 选小类：点开是按大类排的一列，能搜编码、名称、释义、包含内容；每一项下面直接写着释义和包含内容，不用记「这样东西算哪一类」。
 // 新增 / 编辑 SKU、整批归类、批量改小类共用。
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Search } from 'lucide-react';
 import { MANAGE_MODE_LABELS, majorCodeOf, type MaterialCategory } from '@shared/material-categories';
 import { matchesQuery, normalizeQuery } from '@shared/pinyin-initials';
@@ -33,6 +33,7 @@ export function CategoryPicker({
   const ref = useDismissable(open, setOpen);
   const place = useDropPlacement(open, ref, 360);
   const listId = useId();
+  const button = useRef<HTMLButtonElement>(null);
   const search = useImeSearch();
   const current = categories.find((c) => c.id === value);
   const q = normalizeQuery(search.query);
@@ -43,8 +44,19 @@ export function CategoryPicker({
     setOpen(false);
   };
   return (
-    <div ref={ref} className="relative">
+    <div
+      ref={ref}
+      className="relative"
+      onKeyDown={(e) => {
+        // Esc 只收起这个下拉：放过去会把外面的窗口也关掉，填好的内容就没了
+        if (e.key !== 'Escape' || !open) return;
+        e.stopPropagation();
+        setOpen(false);
+        button.current?.focus();
+      }}
+    >
       <button
+        ref={button}
         type="button"
         id={id}
         disabled={disabled}
