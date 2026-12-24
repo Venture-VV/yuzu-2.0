@@ -6,6 +6,7 @@
 //   标签页乙「餐饮 → 菜品管理」：把新菜上架。
 //   回到甲（不刷新）：下拉里搜得到新菜、标「没上平板」（菜品理顺第 2 批前叫「新，还没配图文」）；还没有英文名：灰着写「缺英文：去补」，点了、按回车都放不上（MU13、MU44）；
 //          补了英文名（接口）以后不刷新就能选；选它：照菜品管理建一道图文、放进这个位置；保存版面（验收 2）。
+//   顺带核对这一页写的是现在的规矩：分类没有自己的供应时段，菜能不能点看 SKU 表的出餐时间（MU31）。
 // 会写演示库的菜品与电子菜单（专用的几道菜与分类，用完分类停用、三道菜都下架）。可重复执行：每轮开始把新菜下架、清掉它的英文名、删掉它上一轮建的图文。只在独立演示库。
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
@@ -122,6 +123,9 @@ test.describe('2026-12-13 品牌部菜单需求：选菜的来源提示、实时
     try {
       // 标签页甲：分类与版面，选只管午餐的那份菜单、点分类，加一页（封面，1 个位置）
       await page.goto('/admin/emenu/pages');
+      await expect(page.getByTestId('emenu-admin-categories')).toContainText('出餐时间');
+      await expect(page.getByTestId('emenu-admin-categories')).not.toContainText('早、中、晚');
+      await expect(page.locator('main')).not.toContainText('分类与供应时段');
       await page.getByTestId('emenu-admin-menu-picker').selectOption(String(menuId));
       await page.getByTestId(`emenu-admin-category-${CATEGORY}`).click();
       await page.getByTestId('emenu-admin-page-add').click();

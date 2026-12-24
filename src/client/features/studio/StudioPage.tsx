@@ -376,7 +376,7 @@ export function StudioPage() {
     assets: assetsQ.data ?? [],
     assetsLoading: assetsQ.isPending,
     onUploaded: () => void qc.invalidateQueries({ queryKey: ['studio', 'assets'] }),
-    onPageHidden: () => toast({ tone: 'info', title: '那一页不在画布现在看的时段里', body: '上面「时段」换成「全部分类」再点一次。' }),
+    onPageHidden: () => toast({ tone: 'info', title: '画布上现在没有那一页', body: '上面「菜单」换成排了它的那一份再点一次；后台刚改过的先点「重新同步」。' }),
     blocked: !!dialog,
     // 每份菜单的氛围大图（店主 2026-12-16，docs/EMENU_STUDIO_1216.md 第 3 节）：换了以后裁切回到正中
     onCover: (menuId, a) => change((d) => setMenuCover(d, menuId, { asset: a.id }), `cover.${menuId}`),
