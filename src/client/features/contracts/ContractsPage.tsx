@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { CalendarClock, FilePlus2, FileText, ListChecks, Plus, RefreshCw } from 'lucide-react';
 import { CONTRACT_CATEGORIES, CONTRACT_CATEGORY_LABELS, type ContractCategory } from '@shared/contracts';
+import { DOC_ROW } from '../../lib/docRow';
 import { errorMessage } from '../../lib/api';
 import { useCan, useSession } from '../../lib/session';
 import { cn } from '../../lib/utils';
@@ -194,7 +195,7 @@ export function ContractsPage() {
                 <li key={c.id}>
                   <Link
                     to={`/erp/contracts/${c.id}`}
-                    className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 px-4 py-3 hover:bg-paper-2 md:grid-cols-[170px_minmax(0,1fr)_130px_150px]"
+                    className={cn('grid gap-x-3 gap-y-1 px-4 py-3 hover:bg-paper-2 md:grid-cols-[170px_minmax(0,1fr)_130px_150px]', DOC_ROW.grid)}
                     data-testid={`contract-row-${c.contractNo}`}
                   >
                     <span className="num text-[13.5px] font-bold">
@@ -204,7 +205,7 @@ export function ContractsPage() {
                         {c.currentVersion > 1 && ` · 第 ${c.currentVersion} 版`}
                       </span>
                     </span>
-                    <span className="min-w-0 text-[12.5px]">
+                    <span className={cn('text-[12.5px]', DOC_ROW.summary)}>
                       <span className="block truncate text-[13.5px] font-semibold">{c.title}</span>
                       <span className="block truncate text-ink-3">
                         {c.counterparty}
@@ -213,10 +214,10 @@ export function ContractsPage() {
                       </span>
                       <CustomFieldInline data={custom.data} id={c.id} />
                     </span>
-                    <span className="text-right md:self-center">
+                    <span className={cn('md:self-center', DOC_ROW.amount)}>
                       <Money cents={c.totalCents} className="text-[14px] font-bold" />
                     </span>
-                    <span className="flex flex-wrap items-center justify-end gap-1.5 md:self-center">
+                    <span className={cn('md:self-center', DOC_ROW.status)}>
                       {c.openChangeNo && <Badge tone="yuzu">变更中</Badge>}
                       {c.daysLeft !== null && c.daysLeft <= remindDays && !c.renewal && <Badge tone={c.daysLeft < 0 ? 'clay' : 'ember'}>{daysLeftText(c.daysLeft)}</Badge>}
                       {c.renewal && <Badge tone="lake">已续签</Badge>}

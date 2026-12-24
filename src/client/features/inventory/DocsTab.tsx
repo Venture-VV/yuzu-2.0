@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { Search } from 'lucide-react';
 import { INV_DOC_META, INV_DOC_TYPES, INV_STATUS_LABELS, type InvDocStatus, type InvDocType } from '@shared/inventory';
+import { DOC_ROW_WIDE } from '../../lib/docRow';
 import { errorMessage } from '../../lib/api';
 import { cn, formatDateTime } from '../../lib/utils';
 import { EmptyState } from '../../components/EmptyState';
@@ -122,11 +123,12 @@ export function DocsTab() {
                   type="button"
                   onClick={() => update({ doc: String(d.id) })}
                   className={cn(
-                    'grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-4 py-2.5 text-left transition-colors hover:bg-pine-tint/50 lg:grid-cols-[110px_170px_minmax(0,1fr)_120px_100px_100px]',
+                    'grid w-full items-center gap-x-4 gap-y-1 px-4 py-2.5 text-left transition-colors hover:bg-pine-tint/50 xl:grid-cols-[110px_170px_minmax(0,1fr)_120px_100px_100px]',
+                    DOC_ROW_WIDE.grid,
                     openId === d.id && 'bg-pine-tint',
                   )}
                 >
-                  <span className="hidden lg:block">
+                  <span className="hidden xl:block">
                     <DocTypeChip type={d.docType as InvDocType} />
                   </span>
                   <span className="min-w-0">
@@ -135,9 +137,9 @@ export function DocsTab() {
                       {d.docDate} · {d.createdByName}
                     </span>
                   </span>
-                  <span className="col-span-2 min-w-0 lg:col-span-1">
-                    <span className="flex items-center gap-1.5">
-                      <span className="lg:hidden">
+                  <span className={DOC_ROW_WIDE.summary}>
+                    <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                      <span className="xl:hidden">
                         <DocTypeChip type={d.docType as InvDocType} />
                       </span>
                       {d.partyName && <span className="truncate text-[13px] font-semibold">{d.partyName}</span>}
@@ -153,19 +155,21 @@ export function DocsTab() {
                       {d.lineCount > 3 && ` 等 ${d.lineCount} 项`}
                     </span>
                   </span>
-                  <span className="hidden text-right lg:block">
-                    {d.amountCents === null ? (
-                      <span />
-                    ) : d.docType === 'receipt' || d.docType === 'supplier_return' ? (
-                      <Money cents={d.docType === 'supplier_return' ? -d.amountCents : d.amountCents} className="text-[14px] font-bold" />
-                    ) : (
-                      <span className="text-[12.5px] text-ink-3">{d.lineCount} 项</span>
-                    )}
+                  <span className={DOC_ROW_WIDE.tail}>
+                    <span className="hidden text-right md:block">
+                      {d.amountCents === null ? (
+                        <span />
+                      ) : d.docType === 'receipt' || d.docType === 'supplier_return' ? (
+                        <Money cents={d.docType === 'supplier_return' ? -d.amountCents : d.amountCents} className="text-[14px] font-bold" />
+                      ) : (
+                        <span className="text-[12.5px] text-ink-3">{d.lineCount} 项</span>
+                      )}
+                    </span>
+                    <span className="xl:justify-self-end">
+                      <StatusChip status={d.status} />
+                    </span>
+                    <span className="hidden text-right text-[12px] text-ink-3 xl:block">{formatDateTime(d.createdAt)}</span>
                   </span>
-                  <span className="row-start-1 justify-self-end lg:row-auto">
-                    <StatusChip status={d.status} />
-                  </span>
-                  <span className="hidden text-right text-[12px] text-ink-3 lg:block">{formatDateTime(d.createdAt)}</span>
                 </button>
               </li>
             ))}

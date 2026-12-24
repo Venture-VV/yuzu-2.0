@@ -289,7 +289,6 @@ export function StockTab() {
               <FilterChip active={filter === 'low'} onClick={() => setFilter('low')} tone="clay" testId="stock-filter-low">
                 低库存 {catRows.filter((m) => m.isLow).length}
               </FilterChip>
-              <span className="mx-1 h-5 w-px bg-line" aria-hidden />
               <CategoryCascader tree={tree} total={tracked.length} value={category} onChange={setCatPick} disabled={!materials.data} className="w-48" testId="stock-category" />
             </>
           )}
@@ -406,13 +405,11 @@ function MaterialRow({ m, shelfQty, selected, onSelect }: { m: Material; shelfQt
         onClick={onSelect}
         aria-current={selected || undefined}
         className={cn(
-          'grid w-full grid-cols-[84px_minmax(0,1fr)_auto] items-center gap-x-3 px-4 py-2.5 text-left transition-colors md:grid-cols-[84px_minmax(0,1fr)_140px_auto]',
+          'grid w-full grid-cols-[84px_minmax(0,1fr)_auto] items-center gap-x-3 px-4 py-2.5 text-left transition-colors md:grid-cols-[84px_minmax(0,1fr)_140px_minmax(116px,auto)]',
           selected ? 'bg-pine-tint' : 'hover:bg-paper/70',
         )}
       >
-        <span className="num truncate text-[12px] font-semibold text-ink-3" title={m.code}>
-          {m.code}
-        </span>
+        <span className="num text-[12px] leading-snug font-semibold text-ink-3 [overflow-wrap:anywhere]">{m.code}</span>
         <span className="min-w-0">
           <span className="flex items-center gap-2">
             <span className="truncate text-[14px] font-bold" title={m.name}>
@@ -464,9 +461,7 @@ function DeptRow({ r, shelfQty, selected, onSelect }: { r: WarehouseStockRow; sh
           r.stockMilli === 0 && 'opacity-60',
         )}
       >
-        <span className="num truncate text-[12px] font-semibold text-ink-3" title={r.code}>
-          {r.code}
-        </span>
+        <span className="num text-[12px] leading-snug font-semibold text-ink-3 [overflow-wrap:anywhere]">{r.code}</span>
         <span className="min-w-0">
           <span className="flex items-center gap-2">
             <span className="truncate text-[14px] font-bold">{r.name}</span>

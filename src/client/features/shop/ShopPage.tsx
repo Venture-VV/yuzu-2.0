@@ -1080,7 +1080,7 @@ function CustomForm({ c }: { c: ShopCatalog }) {
         <HeaderFields c={c} f={f} set={setF} invalid={touched ? lacking.map((x): HeaderRequiredKey => x.key) : []} />
       </Card>
       <RoutePreviewCard storeId={c.storeId} departmentId={f.departmentId} paymentIntent={f.paymentIntent} priority={f.priority} kind="custom" lines={[]} pickable={c.me.canPickDepartment} />
-      <div className="flex items-center justify-end gap-3">
+      <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
         {problem && <span className="text-[12.5px] text-ink-3">{problem}</span>}
         {lacking.length > 0 && (
           <span className="text-[12.5px] font-semibold text-clay" role="status" data-testid="shop-custom-missing-hint">

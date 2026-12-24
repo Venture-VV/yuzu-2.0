@@ -11,6 +11,7 @@ import { COUNT_REASON_LABELS, INV_DOC_META, type DeptStockMeta, type InvDoc, typ
 import { formatQty } from '@shared/quantity';
 import { shiftDate } from '@shared/labels';
 import type { ConsumptionRecord } from '@shared/supply';
+import { DOC_ROW } from '../../lib/docRow';
 import { api, errorMessage, UncertainError } from '../../lib/api';
 import { useSession } from '../../lib/session';
 import { cn, formatDateTime, relativeTime } from '../../lib/utils';
@@ -238,14 +239,14 @@ function DocList({
             <button
               type="button"
               onClick={() => onOpen(d.id)}
-              className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-4 py-3 text-left hover:bg-paper-2 md:grid-cols-[150px_minmax(0,1fr)_auto]"
+              className={cn('grid w-full items-center gap-x-4 gap-y-1 px-4 py-3 text-left hover:bg-paper-2 md:grid-cols-[150px_minmax(0,1fr)_auto]', DOC_ROW.grid)}
               data-testid={`dept-doc-${d.id}`}
             >
               <span className="num text-[13.5px] font-bold">
                 {d.docNo}
                 <span className="block font-sans text-[12px] font-medium text-ink-3">{d.docDate}</span>
               </span>
-              <span className="min-w-0">
+              <span className={DOC_ROW.summary}>
                 <span className="block truncate text-[13.5px] font-semibold">
                   {docTitle(d)} · {d.summary || '—'}
                   {d.lineCount > 3 ? ` 等 ${d.lineCount} 行` : ''}
@@ -260,7 +261,7 @@ function DocList({
                   )}
                 </span>
               </span>
-              <span className="flex flex-wrap items-center justify-end gap-1.5">
+              <span className={DOC_ROW.status}>
                 {d.deptSigned === false && <Badge tone="yuzu">待签收</Badge>}
                 {d.deptSigned === true && <Badge tone="pine">已签收</Badge>}
                 {d.needsBackfill && <Badge tone="clay">待补采购单</Badge>}

@@ -25,6 +25,7 @@ import {
 } from '@shared/requests';
 import { channelLabel } from '@shared/purchasing';
 import type { ReissueLine } from '@shared/dispatch';
+import { DOC_ROW } from '../../lib/docRow';
 import { api, errorMessage } from '../../lib/api';
 import { useCan, useSession } from '../../lib/session';
 import { cn, formatDateTime } from '../../lib/utils';
@@ -84,6 +85,8 @@ export function RequestsPage() {
   const [params, setParams] = useSearchParams();
   // 转采购单要能编采购单：负责人（v0.7.11 起能审核需求单）只审核，不转单
   const canConvert = can('request.review') && can('purchase.manage');
+  /** 行内的「转采购单」（8.3.8）：已通过、还有待转的行时才有 */
+  const rowToPo = (r: { status: RequestStatus; openLineIds: number[] }) => canConvert && r.status === 'approved' && r.openLineIds.length > 0;
   // 核库（8.1.10）：库管的「待核库」页签
   const canStock = can('request.stock');
   const view = params.get('view') === 'open' && canConvert ? 'open' : params.get('view') === 'stock' && canStock ? 'stock' : 'list';
@@ -240,7 +243,7 @@ export function RequestsPage() {
                 maxLength={64}
                 data-testid="requests-search"
               />
-              <label className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ink-3">
+              <label className="flex flex-wrap items-center gap-1.5 text-[12.5px] font-semibold text-ink-3">
                 提交日期
                 <Input type="date" fullWidth={false} value={from} max={to || session.calendarToday} onChange={(e) => setFrom(e.target.value)} className="h-9 w-36" aria-label="提交日期从" />
                 到
@@ -273,11 +276,11 @@ export function RequestsPage() {
               <Card className="overflow-hidden">
                 <ul className="divide-y divide-line/70">
                   {list.data!.requests.map((r) => (
-                    <li key={r.id} className="flex items-center hover:bg-paper-2">
+                    <li key={r.id} className="flex flex-wrap items-center hover:bg-paper-2 md:flex-nowrap">
                       <button
                         type="button"
                         onClick={() => open(r.id)}
-                        className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-4 py-3 text-left md:grid-cols-[150px_minmax(0,1fr)_150px_auto]"
+                        className={cn('grid min-w-0 flex-1 basis-full items-center gap-x-4 gap-y-1 px-4 py-3 text-left md:grid-cols-[150px_minmax(0,1fr)_150px_minmax(76px,auto)]', DOC_ROW.grid)}
                         data-testid={`request-row-${r.id}`}
                       >
                         <span className="num flex items-start gap-2 text-[13.5px] font-bold">
@@ -287,7 +290,7 @@ export function RequestsPage() {
                             <span className="block font-sans text-[12px] font-medium text-ink-3">{formatDateTime(r.submittedAt)}</span>
                           </span>
                         </span>
-                        <span className="min-w-0">
+                        <span className={DOC_ROW.summary}>
                           <span className="block truncate text-[13.5px] font-semibold">
                             {r.summary || '—'}
                             {r.lineCount > 3 ? ` 等 ${r.lineCount} 行` : ''}
@@ -312,17 +315,19 @@ export function RequestsPage() {
                           {r.status === 'approved' ? `已下单 ${r.orderedLines}/${r.lineCount} 行 · 到货 ${r.receivedLines} 行` : `${r.lineCount} 行`}
                         </span>
                         {/* Badge 不带测试标识，外面包一层 */}
-                        <span className="justify-self-start md:justify-self-auto" data-testid={`request-status-${r.id}`}>
+                        <span className={DOC_ROW.status} data-testid={`request-status-${r.id}`}>
                           <Badge tone={statusTone(r)}>{requestStatusLabel(r)}</Badge>
                         </span>
                       </button>
-                      {/* 行内的「转采购单」（8.3.8）：已通过、还有待转的行时才有 */}
-                      {canConvert && r.status === 'approved' && r.openLineIds.length > 0 && (
-                        <Link to={toPoPath(r.openLineIds)} className="shrink-0 pr-4" data-testid={`request-row-to-po-${r.id}`}>
+                      {rowToPo(r) ? (
+                        <Link to={toPoPath(r.openLineIds)} className="ml-auto shrink-0 pr-4 pb-3 md:pb-0" data-testid={`request-row-to-po-${r.id}`}>
                           <Button variant="secondary" size="sm" icon={<ShoppingCart className="size-3.5" />}>
                             转采购单
                           </Button>
                         </Link>
+                      ) : (
+                        // 这一页有的行带按钮：没有按钮的行在电脑上留一样宽，上下几行的列才对得齐
+                        list.data!.requests.some(rowToPo) && <span className="hidden w-[114px] shrink-0 md:block" aria-hidden />
                       )}
                     </li>
                   ))}

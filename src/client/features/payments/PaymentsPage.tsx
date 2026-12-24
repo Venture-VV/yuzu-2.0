@@ -7,6 +7,7 @@ import { Download, FilePlus2, Plus, ReceiptText, ShieldCheck } from 'lucide-reac
 import { PAYMENT_STAGE_LABELS, WARRANTY_BASIS_LABELS } from '@shared/contracts';
 import { formatAmount, parseYuan } from '@shared/money';
 import { threeWayToleranceText, WEEKLY_ITEM_LABELS, type ThreeWayRow } from '@shared/payments';
+import { DOC_ROW } from '../../lib/docRow';
 import { api, errorMessage, UncertainError } from '../../lib/api';
 import { useCan } from '../../lib/session';
 import { cn, uuid } from '../../lib/utils';
@@ -161,24 +162,24 @@ function RequestsTab() {
               <li key={r.id}>
                 <Link
                   to={`/erp/payments/requests/${r.id}`}
-                  className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 px-4 py-3 hover:bg-paper-2 md:grid-cols-[170px_minmax(0,1fr)_140px_120px]"
+                  className={cn('grid gap-x-3 gap-y-1 px-4 py-3 hover:bg-paper-2 md:grid-cols-[170px_minmax(0,1fr)_140px_120px]', DOC_ROW.grid)}
                   data-testid={`payment-request-row-${r.requestNo}`}
                 >
                   <span className="num text-[13.5px] font-bold">
                     {r.requestNo}
                     <span className="block font-sans text-[12px] font-medium text-ink-3">期望 {r.expectedDate}</span>
                   </span>
-                  <span className="min-w-0 text-[12.5px]">
+                  <span className={cn('text-[12.5px]', DOC_ROW.summary)}>
                     <span className="block truncate text-[13.5px] font-semibold">{r.payee}</span>
                     <span className="block truncate text-ink-3">
                       {stageText(r.contractNo, r.stage)} · {r.purpose} · {r.createdByName}
                     </span>
                   </span>
-                  <span className="text-right md:self-center">
+                  <span className={cn('md:self-center', DOC_ROW.amount)}>
                     <Money cents={r.amountCents} className="text-[14px] font-bold" />
                     {r.paidCents > 0 && r.paidCents < r.amountCents && <span className="block text-[12px] text-ink-3">已付 ¥{formatAmount(r.paidCents)}</span>}
                   </span>
-                  <span className="flex flex-wrap items-center justify-end gap-1.5 md:self-center">
+                  <span className={cn('md:self-center', DOC_ROW.status)}>
                     {r.early && <Badge tone="ember">提前付款</Badge>}
                     <RequestStatusBadge status={r.status} />
                   </span>
