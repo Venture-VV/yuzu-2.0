@@ -306,6 +306,9 @@ export const FENCED_OPS = [
   'request_stop',
   // 部门入库（迁移 1114，docs/DEPT_ASSETS.md 第 6.2 节）：登记、撤回、签字、退回、补物料（ref_id 是那张登记）
   'dept_inbound',
+  // 部门最低数量（ref_id 是物料）、库管直接下单（ref_id 是采购单）（迁移 1120）
+  'dept_minimum',
+  'keeper_order',
   // 小仓的位置（迁移 1104，docs/DEPT_ASSETS.md 第 4 节）：设位置、标东西放哪（ref_id 是那个小仓）
   'dept_place',
   // 库存单据（迁移 1104）：部门资产页上直接填的耗用、报损走「结果待确认」（ref_id 是那张单）

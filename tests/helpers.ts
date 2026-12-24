@@ -862,6 +862,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '1117_request_holds.sql',
   '1118_request_holds_validate.sql',
   '1119_request_create_positions.sql',
+  '1120_dept_minimums.sql',
+  '1121_dept_minimums_validate.sql',
 ];
 
 /** 从 first（含）起到最后一个迁移：升级用例从某个版本的库升级时应该应用的迁移 */

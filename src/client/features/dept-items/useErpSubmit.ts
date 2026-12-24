@@ -17,12 +17,12 @@ export function useErpSubmit(type: ErpOpType) {
   const invalidate = useInvalidateDeptItems();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const submit = async (o: { url: string; body: Record<string, unknown>; summary: string; done: string }): Promise<boolean> => {
+  const submit = async (o: { url: string; method?: 'POST' | 'PUT'; body: Record<string, unknown>; summary: string; done: string }): Promise<boolean> => {
     const body = { ...o.body, clientKey: uuid() };
     setBusy(true);
     setError(null);
     try {
-      await sendErpOp({ key: body.clientKey, type, url: o.url, body, summary: o.summary, staffName: session.staff.displayName });
+      await sendErpOp({ key: body.clientKey, type, url: o.url, ...(o.method ? { method: o.method } : {}), body, summary: o.summary, staffName: session.staff.displayName });
       toast({ tone: 'success', title: o.done, body: o.summary });
       return true;
     } catch (e) {

@@ -32,8 +32,8 @@ import { isUniqueViolation, type Db, type Tx } from '../../db';
 import { guard } from '../../auth/guard';
 import { writeAudit } from '../../lib/audit';
 import type { Actor, Deps } from '../../lib/context';
-import { badRequest, conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
-import { lockOpKey } from '../../lib/fences';
+import { AppError, badRequest, conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
+import { assertNotFenced, lockOpKey } from '../../lib/fences';
 import { idParam, parse } from '../../lib/validate';
 import {
   assertNotFuture,
@@ -585,14 +585,15 @@ async function prepareLines(db: Db, body: z.infer<typeof PoBody>, existing: Map<
  * 在没撤销的询价单里的需求行（v0.7.30）只能由那张询价单转采购单（sourcingEventId 是这张采购单来自的询价单）。
  * 加锁顺序：采购单 → 需求单。去掉关联（删行、撤回采购单）不需要审核权限，需求行回到「未下单」。
  */
-async function checkRequestLinks(tx: Tx, poId: number | null, lines: PreparedLine[], existing: Map<number, ExistingLine>, actor: Actor, sourcingEventId: number | null) {
+async function checkRequestLinks(tx: Tx, poId: number | null, lines: PreparedLine[], existing: Map<number, ExistingLine>, actor: Actor, sourcingEventId: number | null, keeper = false) {
   const all = lines.flatMap((l) => l.requestLineIds);
   if (new Set(all).size !== all.length) throw badRequest('同一行需求在一张采购单里只能出现一次');
   if (all.length === 0) return;
   const before = new Set([...existing.values()].flatMap((l) => l.requestLineIds));
   const added = all.filter((r) => !before.has(r));
   if (added.length > 0) {
-    if (!can(actor, 'request.review')) throw forbidden('当前账号不能把需求单转成采购单');
+    // keeper：库管直接下单（docs/DEPT_ASSETS.md 第 7.2 节），该不该由他下在 keeper-order.ts 核过
+    if (!keeper && !can(actor, 'request.review')) throw forbidden('当前账号不能把需求单转成采购单');
     await tx`
       SELECT r.id FROM purchase_requests r
       WHERE r.id IN (SELECT request_id FROM purchase_request_lines WHERE id IN ${tx(added)})
@@ -881,18 +882,31 @@ export function poRequestHashOf(raw: unknown) {
   return poRequestHash(parse(PoBody, raw), parse(Meta, raw));
 }
 
-export async function createPo(deps: Deps, raw: unknown, actor: Actor, opts: { backfillReceiptId?: number; ip?: string; deptConfirm?: boolean; sourcingEventId?: number } = {}) {
+export async function createPo(
+  deps: Deps,
+  raw: unknown,
+  actor: Actor,
+  opts: {
+    backfillReceiptId?: number;
+    ip?: string;
+    deptConfirm?: boolean;
+    sourcingEventId?: number;
+    /** 库管直接下单：编号按它自己的业务类型记，摘要是库管选的供应商与需求行（价格、数量由服务端算，重提时可能变了） */
+    keeperOp?: { type: 'keeper_order'; requestHash: string };
+  } = {},
+) {
   const meta = parse(CreateInput, raw);
   const body = parse(PoBody, raw);
   if (meta.approveNow && !can(actor, 'inventory.approve')) throw forbidden('当前账号不能确认采购单，请提交给负责人');
   assertNotFuture(body.orderDate, deps.config.timezone);
   if (body.expectedDate && body.expectedDate < body.orderDate) throw badRequest('预计到货日期不能早于下单日期');
-  const requestHash = poRequestHash(body, meta, opts);
+  const requestHash = opts.keeperOp?.requestHash ?? poRequestHash(body, meta, opts);
+  const opType = opts.keeperOp?.type ?? 'purchase_order';
   const findExisting = async (db: Db) => {
     const [row] = await db<{ opType: string; requestHash: string; refId: number }[]>`
       SELECT op_type, request_hash, ref_id FROM idempotency_keys WHERE key = ${meta.clientKey}`;
     if (!row) return null;
-    if (row.opType !== 'purchase_order' || row.requestHash !== requestHash) {
+    if (row.opType !== opType || row.requestHash !== requestHash) {
       throw conflict('IDEMPOTENCY_CONFLICT', '该操作编号已用于另一张不同的单据，请刷新页面后重新填写');
     }
     return row.refId;
@@ -905,6 +919,7 @@ export async function createPo(deps: Deps, raw: unknown, actor: Actor, opts: { b
       await lockOpKey(tx, meta.clientKey);
       const existing = await findExisting(tx);
       if (existing) return { id: existing, replayed: true };
+      if (opts.keeperOp) await assertNotFenced(tx, meta.clientKey, opts.keeperOp.type, () => conflict('OP_ABANDONED', '这次下单已确认作废，没有下；还要的话请重新点下单'));
       // 从询价单转（v0.7.29）：锁询价单一行、核对已定标（同一张询价单只转一张由唯一索引兜底）
       if (opts.sourcingEventId) {
         const [ev] = await tx<{ status: string }[]>`SELECT status FROM sourcing_events WHERE id = ${opts.sourcingEventId} FOR UPDATE`;
@@ -917,7 +932,7 @@ export async function createPo(deps: Deps, raw: unknown, actor: Actor, opts: { b
       const ch = resolveChannel(await loadPurchaseRules(tx), body, sup.defaultChannel);
       if (body.contractId && method.supplierId) await assertContractForPo(tx, body.contractId, method.supplierId, body.orderDate);
       const lines = await prepareLines(tx, body, new Map());
-      await checkRequestLinks(tx, null, lines, new Map(), actor, opts.sourcingEventId ?? null);
+      await checkRequestLinks(tx, null, lines, new Map(), actor, opts.sourcingEventId ?? null, !!opts.keeperOp);
       await checkImages(tx, lines);
       const settings = await loadInventorySettings(tx);
       const docNo = await nextDocNo(tx, 'purchase_order', 'CG', body.orderDate);
@@ -939,7 +954,7 @@ export async function createPo(deps: Deps, raw: unknown, actor: Actor, opts: { b
       await tx`UPDATE purchase_orders SET total_cents = ${total} WHERE id = ${newId}`;
       await tx`
         INSERT INTO idempotency_keys (key, op_type, request_hash, ref_id, staff_id)
-        VALUES (${meta.clientKey}, 'purchase_order', ${requestHash}, ${newId}, ${actor.id})`;
+        VALUES (${meta.clientKey}, ${opType}, ${requestHash}, ${newId}, ${actor.id})`;
       await logApproval(tx, 'purchase_order', newId, 'create', actor.id, '', 1);
       if (meta.action === 'submit') await submitLocked(tx, await lockPo(tx, newId), actor, meta.approveNow, deps.config.timezone, opts.deptConfirm);
       await writeAudit(tx, {
@@ -1076,6 +1091,25 @@ export async function submitPo(deps: Deps, poId: number, actor: Actor, approveNo
     await submitLocked(tx, await lockPo(tx, poId), actor, approveNow, deps.config.timezone);
   });
   return getPo(deps.sql, poId);
+}
+
+/**
+ * 自动补货的草稿自动提交（店主 2026-12-25，docs/DEPT_ASSETS.md 第 7.2 节，默认关）：只有提交就能生效、不用谁审批的才提交；
+ * 要审批、到了询价门槛、供应商没准入的整个撤回，留着草稿等人看。返回提交成了没有。
+ */
+export async function submitPoIfFree(deps: Pick<Deps, 'sql' | 'config'>, poId: number, actor: Actor): Promise<boolean> {
+  try {
+    await deps.sql.begin(async (tx) => {
+      await setTxTimeouts(tx);
+      await submitLocked(tx, await lockPo(tx, poId), actor, false, deps.config.timezone);
+      const [po] = await tx<{ status: string }[]>`SELECT status FROM purchase_orders WHERE id = ${poId}`;
+      if (po?.status !== 'approved') throw conflict('NEEDS_APPROVAL', '要审批，留着草稿');
+    });
+    return true;
+  } catch (error) {
+    if (error instanceof AppError && error.status < 500) return false;
+    throw error;
+  }
 }
 
 /** 同意（v0.7.30 起走审批中心）：同意的是当前这一级，最后一级同意后采购单确认（默认规则下一次就确认，与以前一样） */

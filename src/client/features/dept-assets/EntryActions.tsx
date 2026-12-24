@@ -17,18 +17,18 @@ export interface EntryContext {
   unsigned: number;
 }
 
-/** 能不能申购：有「提需求」、商城开着 */
-export function useCanRequest(): boolean {
+/** 能不能给这个部门申购：有「提需求」、需求单模块开着；别的部门只有店主和审核需求单的人能替 */
+export function useCanRequest(mine: boolean): boolean {
   const can = useCan();
   const session = useSession();
-  return can('request.create') && session.erpModules.includes('shop');
+  return can('request.create') && session.erpModules.includes('requests') && (mine || session.staff.role === 'owner' || can('request.review'));
 }
 
-/** 某一样东西去申购的地址 */
-export const requestLinkFor = (_item: { materialId: number }) => '/erp/shop';
+/** 某一样东西去申购的地址：进去已经勾好这一样，最低数量也在那一行设 */
+export const requestLinkFor = (deptId: number, item: { materialId: number }) => `/erp/dept-request?dept=${deptId}&item=${item.materialId}`;
 
 export function EntryActions({ dept, mine, canCount, unsigned }: EntryContext) {
-  const canRequest = useCanRequest();
+  const canRequest = useCanRequest(mine);
   const [inbound, setInbound] = useState(false);
   const navigate = useNavigate();
   const go = (to: string) => {
@@ -47,7 +47,7 @@ export function EntryActions({ dept, mine, canCount, unsigned }: EntryContext) {
   return (
     <div className="flex w-full gap-2 sm:w-auto">
       {canRequest && (
-        <Link to="/erp/shop" className="flex-1 sm:flex-none" data-testid="dept-request">
+        <Link to={`/erp/dept-request?dept=${dept.id}`} className="flex-1 sm:flex-none" data-testid="dept-request">
           <Button variant="primary" icon={<ShoppingCart className="size-4" />} className="w-full">
             申购
           </Button>

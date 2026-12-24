@@ -127,8 +127,9 @@ export const ERP_MODULES: Record<ErpModuleKey, ErpModuleDef> = {
     group: '供应链',
     description: '部门提采购需求（链接、详情、图片），采购审核后一键转采购单，下单 / 到货 / 退货自动回写（v0.7.8，飞书需求 RQ-005）',
     path: '/erp/requests',
-    pages: ['/erp/requests'],
-    apis: ['/api/erp/requests', '/api/erp/mall'],
+    // 一键申购（docs/DEPT_ASSETS.md 第 7.2 节）也跟需求单模块走
+    pages: ['/erp/requests', '/erp/dept-request'],
+    apis: ['/api/erp/requests', '/api/erp/mall', '/api/erp/dept-request'],
     perms: ['request.create', 'request.review', 'request.stock'],
     defaultEnabled: true,
     requires: ['inventory', 'purchasing'],
@@ -647,6 +648,9 @@ export const ERP_OP_TYPES = [
   'request_stop',
   // 部门入库（迁移 1114），只能查回、作废自己的
   'dept_inbound',
+  // 部门最低数量（只能查回、作废自己的）、库管直接下单（迁移 1120）
+  'dept_minimum',
+  'keeper_order',
   // 小仓的位置（迁移 1104），只能查回、作废自己的
   'dept_place',
   // 部门资产页上直接填的耗用、报损（迁移 1104），只能查回、作废自己的
@@ -729,6 +733,8 @@ export const ERP_OP_LABELS: Record<ErpOpType, string> = {
   receipt_price: '入库价格差',
   request_hold: '调整申购留货',
   dept_inbound: '部门入库',
+  dept_minimum: '设部门最低数量',
+  keeper_order: '库管下单',
   patrol_point: '新建巡场场所',
   linen_doc: '布草单据',
   cost_card: '建成本卡',

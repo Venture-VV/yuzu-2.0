@@ -62,7 +62,7 @@ export function ItemsView({
   const stock = useDeptStock(dept.id);
   const assets = useDeptAssets(dept.id);
   const places = useDeptPlaces(dept.id).data;
-  const canRequest = useCanRequest();
+  const canRequest = useCanRequest(meta.myDepartmentId === dept.id);
   const search = useImeSearch();
   const [limit, setLimit] = useState(PAGE);
   const [editing, setEditing] = useState<{ id: number; kind: QuickKind } | null>(null);
@@ -254,7 +254,7 @@ export function ItemsView({
                     actions={
                       <>
                         {canRequest && (
-                          <Link to={requestLinkFor(r)}>
+                          <Link to={requestLinkFor(dept.id, r)}>
                             <Button size="sm" variant="ghost" aria-label={`申购${r.name}`}>
                               申购
                             </Button>
