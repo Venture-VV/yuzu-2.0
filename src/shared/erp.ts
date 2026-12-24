@@ -649,6 +649,8 @@ export const ERP_OP_TYPES = [
   'dept_place',
   // 部门资产页上直接填的耗用、报损（迁移 1104），只能查回、作废自己的
   'inv_doc',
+  // 部门的设备（迁移 1106），只能查回、作废自己的
+  'dept_asset',
 ] as const;
 export type ErpOpType = (typeof ERP_OP_TYPES)[number];
 export const ERP_OP_LABELS: Record<ErpOpType, string> = {
@@ -717,6 +719,7 @@ export const ERP_OP_LABELS: Record<ErpOpType, string> = {
   request_stop: '申购终止',
   dept_place: '小仓位置',
   inv_doc: '库存单据',
+  dept_asset: '部门设备',
   patrol_point: '新建巡场场所',
   linen_doc: '布草单据',
   cost_card: '建成本卡',

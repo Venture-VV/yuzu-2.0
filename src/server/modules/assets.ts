@@ -208,7 +208,7 @@ export async function changeAsset(deps: Deps, id: number, raw: unknown, actor: A
         const [d] = await tx<{ active: boolean }[]>`SELECT active FROM departments WHERE id = ${input.departmentId}`;
         if (!d || !d.active) throw unprocessable('DEPARTMENT_INACTIVE', '使用部门不存在或已停用');
       }
-      await tx`UPDATE asset_cards SET department_id = ${input.departmentId}, location = ${input.location}, keeper = ${input.keeper}, version = version + 1, updated_at = now() WHERE id = ${id}`;
+      await tx`UPDATE asset_cards SET department_id = ${input.departmentId}, place_id = CASE WHEN department_id IS DISTINCT FROM ${input.departmentId} THEN NULL ELSE place_id END, location = ${input.location}, keeper = ${input.keeper}, version = version + 1, updated_at = now() WHERE id = ${id}`;
       await tx`INSERT INTO asset_changes (asset_id, kind, detail, reason, created_by) VALUES (${id}, 'transfer', ${tx.json({ from: { departmentId: c.departmentId, location: c.location, keeper: c.keeper }, to: { departmentId: input.departmentId, location: input.location, keeper: input.keeper } } as never)}, ${input.reason}, ${actor.id})`;
     } else if (input.kind === 'status') {
       await tx`UPDATE asset_cards SET status = ${input.status}, version = version + 1, updated_at = now() WHERE id = ${id}`;

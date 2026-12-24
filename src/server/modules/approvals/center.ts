@@ -186,6 +186,12 @@ async function summaries(db: Db, reqs: RequestRow[]): Promise<Map<string, string
       SELECT o.id, s.name AS party, o.as_of_date AS as_of FROM opening_payables o JOIN suppliers s ON s.id = o.supplier_id WHERE o.id IN ${db(op)}`;
     for (const r of rows) put('opening_payable', Number(r.id), r.party, `期初未付（截至 ${r.asOf}）`, 1);
   }
+  const sb = ids('asset_scrap');
+  if (sb.length) {
+    const rows = await db<{ id: number; party: string; name: string }[]>`
+      SELECT r.id, d.name AS party, c.name FROM asset_scrap_requests r JOIN departments d ON d.id = r.department_id JOIN asset_cards c ON c.id = r.asset_id WHERE r.id IN ${db(sb)}`;
+    for (const r of rows) put('asset_scrap', Number(r.id), r.party, `设备报损 · ${r.name}`, 1);
+  }
   const ec = ids('expense_claim');
   if (ec.length) {
     const rows = await db<{ id: number; party: string; purpose: string; handler: string }[]>`
@@ -309,6 +315,7 @@ const MODULE_OF_KIND: Record<ApprovalDocKind, ErpModuleKey> = {
   contract_change: 'contracts',
   contract_seal: 'contracts',
   payment_request: 'payments',
+  asset_scrap: 'deptStock',
 };
 
 /** 模块关着的单据种类 */
@@ -492,6 +499,27 @@ async function digestOf(db: Db, kind: ApprovalDocKind, docId: number, requestId:
         SELECT s.name AS supplier_name, o.as_of_date, o.note FROM opening_payables o JOIN suppliers s ON s.id = o.supplier_id WHERE o.id = ${docId}`;
       if (!o) throw notFound('期初未付记录不存在');
       return { title: '期初未付', link: '/payables?view=openings', party: o.supplierName, docDate: o.asOfDate, note: o.note, facts: [{ label: '截至', value: o.asOfDate }], lines: [] };
+    }
+    case 'asset_scrap': {
+      const [r] = await db<{ assetNo: string; name: string; departmentId: number; departmentName: string; keeper: string; acquiredOn: string; reason: string }[]>`
+        SELECT c.asset_no, c.name, r.department_id, d.name AS department_name, c.keeper, c.acquired_on::text AS acquired_on, r.reason
+        FROM asset_scrap_requests r JOIN asset_cards c ON c.id = r.asset_id JOIN departments d ON d.id = r.department_id WHERE r.id = ${docId}`;
+      if (!r) throw notFound('报损申请不存在');
+      const photos = await db<{ id: number }[]>`SELECT image_id AS id FROM asset_scrap_photos WHERE request_id = ${docId} ORDER BY image_id`;
+      return {
+        title: '设备报损',
+        link: `/erp/dept-assets?dept=${r.departmentId}&cat=fixed`,
+        party: r.departmentName,
+        docDate: null,
+        note: r.reason,
+        facts: [
+          { label: '设备', value: `${r.name}（${r.assetNo}）` },
+          { label: '取得日期', value: r.acquiredOn },
+          { label: '保管人', value: r.keeper || '—' },
+        ],
+        lines: [],
+        photos: photos.map((p) => ({ id: Number(p.id), url: `/api/erp/dept-stock/asset-scraps/${docId}/photos/${p.id}` })),
+      };
     }
     case 'expense_claim': {
       const [c] = await db<

@@ -145,6 +145,7 @@ const AssetsPage = lazyPage(() => import('./features/assets/AssetsPage').then((m
 const LinenPage = lazyPage(() => import('./features/linen/LinenPage').then((m) => m.LinenPage));
 const CostCardsPage = lazyPage(() => import('./features/cost-cards/CostCardsPage').then((m) => m.CostCardsPage));
 const PettyUsesPage = lazyPage(() => import('./features/expenses/PettyUsesPage').then((m) => m.PettyUsesPage));
+const PlaceLabelsPrintPage = lazyPage(() => import('./features/dept-assets/PlaceLabelsPrintPage').then((m) => m.PlaceLabelsPrintPage));
 const AssetLabelsPrintPage = lazyPage(() => import('./features/assets/AssetLabelsPrintPage').then((m) => m.AssetLabelsPrintPage));
 const ReceivablesPage = lazyPage(() => import('./features/receivables/ReceivablesPage').then((m) => m.ReceivablesPage));
 const InvoicesPage = lazyPage(() => import('./features/invoices/InvoicesPage').then((m) => m.InvoicesPage));
@@ -514,6 +515,8 @@ const router = createBrowserRouter([
       { path: 'patrol-codes/:ids', element: <PatrolCodesPrintPage /> },
       // 资产标签（8.0.7）
       { path: 'asset-labels/:ids', element: <AssetLabelsPrintPage /> },
+      // 小仓位置的二维码（docs/DEPT_ASSETS.md 第 4 节）
+      { path: 'dept-places/:dept', element: <PlaceLabelsPrintPage /> },
       // 本机打印（店主 2026-12-10，docs/HARDWARE.md 第 11 节）：这台电脑的标签纸、资产标签排版；试打小票与标签
       { path: 'setup', element: <LocalPrintSetupPage /> },
       { path: 'test-receipt', element: <TestReceiptPrintPage /> },

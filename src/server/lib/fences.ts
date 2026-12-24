@@ -308,6 +308,8 @@ export const FENCED_OPS = [
   'dept_place',
   // 库存单据（迁移 1104）：部门资产页上直接填的耗用、报损走「结果待确认」（ref_id 是那张单）
   'inv_doc',
+  // 部门的设备（迁移 1106）：换保管人与位置、申请报损、撤回（ref_id 是那张资产卡片）
+  'dept_asset',
 ] as const;
 export type FencedOp = (typeof FENCED_OPS)[number];
 
