@@ -7,7 +7,7 @@
 「只追加」的表（账本、流水、审批动作、归档表）有触发器拒绝改删，改错走冲正或作废登记。
 列表里「键」：`PK` 主键；「引用」是外键指向的表。
 
-共 635 张表、7673 列。
+共 635 张表、7675 列。
 
 ## 目录
 
@@ -679,6 +679,7 @@ v0.7.30（主线）审批中心（docs/APPROVALS.md，默认 A1–A10 待确认�
 | created_at | timestamp with time zone |  |  | now() |  |  |
 | updated_at | timestamp with time zone |  |  | now() |  |  |
 | place_id | bigint |  | 是 |  | warehouse_places | 放在小仓的哪个位置；空 = 没标。原来的文字「存放位置」location 照旧留着 |
+| useful_months | integer |  | 是 |  |  | 设备按几个月分摊（每月使用成本里单列，不进合计）；空 = 默认 36 个月 |
 
 ### asset_changes
 
@@ -8636,6 +8637,7 @@ v0.7.0 S6 技师第一步（ROADMAP 第 10 节：先做技师名册和「挂技�
 | reminded_for | date |  | 是 |  |  | 已经按哪个到期日发过「快到期」提醒（续费改了到期日会再提醒） |
 | expired_notified_for | date |  | 是 |  |  | 已经按哪个到期日发过「已到期」提醒 |
 | updated_at | timestamp with time zone |  |  | now() |  |  |
+| planned_months | integer |  | 是 |  |  | 长期有效的打算用几个月：每月使用成本按这么久分摊；空 = 全算在购买那天。有到期日的不看它 |
 
 ### visit_bill_adjustments
 
