@@ -14,6 +14,7 @@ import type { RoomsAdmin } from '../src/shared/rooms';
 import type { SpaceLedger } from '../src/shared/spaces';
 import { spaceChecks } from '../src/server/modules/spaces';
 import { createStaff } from '../src/server/modules/staff';
+import { pinBusinessDayAwayFromNow } from './business-day-pin';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -119,6 +120,7 @@ const allChecksOk = async () => {
 
 beforeAll(async () => {
   ctx = await setup();
+  await pinBusinessDayAwayFromNow(ctx); // 上牌以后还要派钟：别碰上营业日切换（R40）
   const [f] = await ctx.sql<{ id: number }[]>`INSERT INTO floors (code, name) VALUES ('L6', '合成六楼') RETURNING id`;
   floorId = Number(f!.id);
   // 泰式房：组头选「派」，业态「泰式」不在那 6 种里；棋牌房：组头「不派」
