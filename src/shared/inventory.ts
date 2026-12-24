@@ -716,6 +716,9 @@ export interface InventoryOverview {
   deptReturnsWaiting: number;
   /** 入库价格和采购单不一样、等采购确认的收货单（迁移 1112） */
   priceDiffsPending: number;
+  /** 部门入库：等库管签字的、等采购建物料的（迁移 1114） */
+  deptInboundsToSign: number;
+  deptInboundsMissing: number;
   /** 急采待仓库验收、待补采购单 */
   urgentToVerify: number;
   urgentToBackfill: number;

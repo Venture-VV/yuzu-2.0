@@ -628,6 +628,8 @@ export const ERP_OP_TYPES = [
   'request_stop',
   // 入库价格差（迁移 1112），只能查回、作废自己的
   'receipt_price',
+  // 部门入库（迁移 1114），只能查回、作废自己的
+  'dept_inbound',
 ] as const;
 export type ErpOpType = (typeof ERP_OP_TYPES)[number];
 export const ERP_OP_LABELS: Record<ErpOpType, string> = {
@@ -694,6 +696,7 @@ export const ERP_OP_LABELS: Record<ErpOpType, string> = {
   dept_return: '部门退库',
   request_stop: '申购终止',
   receipt_price: '入库价格差',
+  dept_inbound: '部门入库',
   patrol_point: '新建巡场场所',
   linen_doc: '布草单据',
   cost_card: '建成本卡',

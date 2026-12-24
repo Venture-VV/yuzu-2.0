@@ -1593,7 +1593,8 @@ async function confirmDoc(tx: Tx, doc: DocRow & { docNo: string; amountCents: nu
       if (doc.purchaseOrderId) settlement = await poSettlement(tx, doc.purchaseOrderId);
       else {
         const [sup] = await tx<{ settlement: SupplierSettlement }[]>`SELECT settlement FROM suppliers WHERE id = ${doc.supplierId}`;
-        settlement = sup!.settlement;
+        // 部门自己买的没有供应商（部门入库，迁移 1114）：按现付，不记应付，钱走报销
+        settlement = sup?.settlement ?? 'cash';
       }
       if (doc.amountCents > 0 && settlement === 'credit') {
         await tx`
@@ -1787,19 +1788,19 @@ async function insertDocRow(
   tx: Tx,
   body: z.infer<typeof DocBody>,
   prepared: Prepared,
-  o: { docNo: string; clientKey: string; staffId: number; importId: number | null; ledgerImportId?: number | null; receiptGroup?: string | null },
+  o: { docNo: string; clientKey: string; staffId: number; importId: number | null; ledgerImportId?: number | null; receiptGroup?: string | null; deptInboundId?: number | null },
 ) {
   const [row] = await tx<{ id: number }[]>`
     INSERT INTO inv_docs (doc_no, doc_type, status, doc_date, supplier_id, purchase_order_id, department_id, handler,
                           source_doc_id, note, amount_cents, no_po, price_basis, warehouse_id, urgent, urgent_cap_cents,
                           co_acceptor_id, use_purpose, use_handler_id, client_key, created_by, direct, import_id, ledger_import_id, arrived_on, count_locations,
-                          receipt_group)
+                          receipt_group, dept_inbound_id)
     VALUES (${o.docNo}, ${body.docType}, 'draft', ${body.docDate}, ${prepared.supplierId}, ${prepared.purchaseOrderId},
             ${prepared.departmentId}, ${prepared.handler}, ${prepared.sourceDocId}, ${body.note}, ${prepared.amountCents},
             ${prepared.noPo}, ${prepared.priceBasis}, ${prepared.warehouseId}, ${prepared.urgent}, ${prepared.urgentCapCents},
             ${prepared.coAcceptorId}, ${prepared.usePurpose}, ${prepared.useHandlerId}, ${o.clientKey}, ${o.staffId}, ${prepared.direct}, ${o.importId},
             ${o.ledgerImportId ?? null}, ${body.docType === 'receipt' ? body.arrivedOn : null}, ${countLocationsOf(body)}::text[],
-            ${o.receiptGroup ?? null}::uuid)
+            ${o.receiptGroup ?? null}::uuid, ${o.deptInboundId ?? null})
     RETURNING id`;
   return Number(row!.id);
 }
@@ -1918,6 +1919,110 @@ export async function createDeptReturnDoc(
   await submitLocked(tx, await lockDoc(tx, newId), staff, false, deps.config.timezone);
   const [d] = await tx<{ status: string }[]>`SELECT status FROM inv_docs WHERE id = ${newId}`;
   if (d?.status !== 'confirmed') throw conflict('RETURN_NOT_CONFIRMED', `${docNo} 没能直接生效，退库没有记下，请刷新后重试`);
+  return { id: newId, docNo };
+}
+
+/**
+ * 部门入库（迁移 1114，docs/DEPT_ASSETS.md 第 6.2 节）：库管签字，在调用方的事务里开一张进部门小仓的收货单并马上生效。
+ * 直接送到部门的照登记收货核对（采购单的未到数量、单价、供应商）；自己买的没有供应商，按登记的金额入账，不记应付。
+ * 调用方已经取了操作编号的咨询锁、锁住登记一行、核对过库管权限；这里照库存单据原来的锁（单号 → 采购单 → 物料按 id 升序 → 部门小仓）。
+ */
+export async function createDeptInboundDoc(
+  tx: Tx,
+  deps: Deps,
+  o: {
+    inboundId: number;
+    warehouseId: number;
+    departmentId: number;
+    supplierId: number | null;
+    purchaseOrderId: number | null;
+    handler: string;
+    note: string;
+    /** amountCents 只有自己买的有：这一行实收的花了多少 */
+    lines: { materialId: number; poLineId: number | null; qtyMilli: number; expiresOn: string | null; priceCents: number | null; paperPriceCents: number | null; amountCents: number | null }[];
+  },
+  staff: Actor,
+): Promise<{ id: number; docNo: string }> {
+  const docDate = todayIn(deps.config.timezone);
+  const self = o.supplierId === null;
+  const body = parse(DocBody, {
+    docType: 'receipt',
+    docDate,
+    note: o.note.slice(0, 200),
+    // 自己买的不选供应商：下面不走 prepare 里的供应商核对
+    supplierId: o.supplierId,
+    purchaseOrderId: o.purchaseOrderId,
+    direct: o.purchaseOrderId === null,
+    warehouseId: o.warehouseId,
+    handler: o.handler.slice(0, 32),
+    lines: o.lines.map((l) => ({
+      materialId: l.materialId,
+      poLineId: l.poLineId,
+      deliveredMilli: l.qtyMilli,
+      acceptedMilli: l.qtyMilli,
+      priceCents: l.priceCents,
+      paperPriceCents: l.paperPriceCents,
+      expiresOn: l.expiresOn,
+    })),
+  });
+  if (body.docType !== 'receipt') throw badRequest('部门入库只开收货单');
+  const wh = await warehouseOfBody(tx, body);
+  await assertCanOperate(tx, staff, 'receipt', wh, false);
+  let prepared: Prepared;
+  if (self) {
+    const settings = await loadInventorySettings(tx);
+    if (!settings.directReceipt) throw unprocessable('DIRECT_RECEIPT_OFF', '库管入库已在库存设置里关掉，自己买的不能补入库');
+    const mats = await loadMaterials(
+      tx,
+      o.lines.map((l) => l.materialId),
+    );
+    const lines = body.lines.map((l, i): PreparedLine => {
+      const m = mats.get(l.materialId)!;
+      checkDecimals(m, l.acceptedMilli, '数量');
+      const amountCents = o.lines[i]!.amountCents ?? 0;
+      return {
+        ...baseLine(m),
+        qtyMilli: l.acceptedMilli,
+        deliveredMilli: l.deliveredMilli,
+        rejectedMilli: 0,
+        // 单价只作参考（按采购单位折算、四舍五入），入账按这一行的金额
+        priceCents: Number((BigInt(amountCents) * BigInt(m.purchaseFactorMilli) * 2n + BigInt(l.acceptedMilli)) / (BigInt(l.acceptedMilli) * 2n)),
+        amountCents,
+        note: '',
+        ...expiryOf(m, l),
+        ...measureFor(m, l),
+      };
+    });
+    prepared = {
+      supplierId: null,
+      purchaseOrderId: null,
+      departmentId: o.departmentId,
+      sourceDocId: null,
+      handler: body.handler,
+      amountCents: lines.reduce((s, l) => s + (l.amountCents ?? 0), 0),
+      noPo: true,
+      priceBasis: settings.priceBasis,
+      warehouseId: o.warehouseId,
+      urgent: false,
+      urgentCapCents: null,
+      direct: true,
+      coAcceptorId: null,
+      usePurpose: null,
+      useHandlerId: null,
+      lines,
+    };
+  } else prepared = await prepare(tx, deps, body, null, wh, staff);
+  const docNo = await nextReceiptNo(tx, docDate);
+  const newId = await insertDocRow(tx, body, prepared, { docNo, clientKey: randomUUID(), staffId: staff.id, importId: null, deptInboundId: o.inboundId });
+  await insertLines(tx, newId, prepared.lines);
+  // 照片是部门登记时自己传的（登记时核对过），原样挂到收货单上
+  await tx`
+    INSERT INTO inv_doc_attachments (doc_id, image_id, name, uploaded_by)
+    SELECT ${newId}, p.image_id, '照片', b.created_by FROM dept_inbound_photos p JOIN dept_inbounds b ON b.id = p.inbound_id WHERE p.inbound_id = ${o.inboundId} ORDER BY p.sort_no`;
+  await logApproval(tx, 'inv_doc', newId, 'create', staff.id, o.note);
+  await submitLocked(tx, await lockDoc(tx, newId), staff, false, deps.config.timezone);
+  const [d] = await tx<{ status: string }[]>`SELECT status FROM inv_docs WHERE id = ${newId}`;
+  if (d?.status !== 'confirmed') throw conflict('INBOUND_NOT_CONFIRMED', `${docNo} 没能直接生效，入库没有记下，请刷新后重试`);
   return { id: newId, docNo };
 }
 
