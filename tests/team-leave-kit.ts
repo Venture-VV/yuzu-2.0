@@ -9,6 +9,7 @@ import type { GroupBookingDetail, GroupPackage, TeamLeavePlan, TeamSplit } from 
 import type { TagDeposit } from '@shared/tag-deposit';
 import type { SettlementSummary } from '@shared/types';
 import { createStaff } from '../src/server/modules/staff';
+import { pinBusinessDayAwayFromNow } from './business-day-pin';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
 /** 发给服务端的一笔收款（抵扣行带 depositNo，登记的团购券带 holdId） */
@@ -27,6 +28,7 @@ export const offsetsOf = (deposits: readonly TagDeposit[]): Pay[] =>
 
 export async function teamLeaveKit(o: { prefix: string; packageCode: string }) {
   const ctx: TestContext = await setup();
+  await pinBusinessDayAwayFromNow(ctx); // 开头取一次「今天」，后面一直用：别碰上营业日切换（R40）
   const { app } = ctx;
   await createStaff(ctx.sql, { username: 'duty', displayName: '值班经理', role: 'duty_manager', password: PASSWORD, mustChangePassword: false });
   const duty = await login(app, 'duty');

@@ -14,6 +14,7 @@ import type { VisitDetail } from '@shared/frontdesk';
 import type { GroupBookingDetail, GroupPackage, TeamLeavePlan, TeamSplit } from '@shared/group-reception';
 import type { SettlementSummary } from '@shared/types';
 import { createStaff } from '../src/server/modules/staff';
+import { pinBusinessDayAwayFromNow } from './business-day-pin';
 import { api, createMember, login, PASSWORD, rechargeBody, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -148,6 +149,7 @@ const holdTag = (tagCode: string) => hold((tx) => tx`SELECT id FROM hand_tags WH
 
 beforeAll(async () => {
   ctx = await setup();
+  await pinBusinessDayAwayFromNow(ctx); // 开头取一次「今天」，后面一直用：别碰上营业日切换（R40）
   await createStaff(ctx.sql, { username: 'duty', displayName: '值班经理', role: 'duty_manager', password: PASSWORD, mustChangePassword: false });
   duty = await login(ctx.app, 'duty');
   expect((await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'K', from: 1, to: 99, width: 3, zone: 'male' })).status).toBe(200);
