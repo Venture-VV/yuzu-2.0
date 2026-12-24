@@ -342,12 +342,12 @@ export async function parkBoughtHolds(tx: Tx, lines: readonly { lineId: number; 
   }
 }
 
-/** 这张采购单收了货：核库时定了转采购、等自己货到的行重新排队（要在结算之前调，已锁住物料） */
-export async function resumeBoughtHolds(tx: Tx, poId: number): Promise<void> {
+/** 采购单收了货：核库时定了转采购、等自己货到的行重新排队（要在结算之前调，已锁住物料）。只管这张收货单上到了的采购单行，没到的照旧等 */
+export async function resumeBoughtHolds(tx: Tx, receiptId: number): Promise<void> {
   await tx`
     UPDATE request_holds h SET paused = NULL, updated_at = now()
     WHERE h.paused = 'buy' AND h.request_line_id IN (
-      SELECT x.request_line_id FROM purchase_order_line_requests x JOIN purchase_order_lines pl ON pl.id = x.po_line_id WHERE pl.po_id = ${poId})`;
+      SELECT x.request_line_id FROM purchase_order_line_requests x JOIN inv_doc_lines dl ON dl.po_line_id = x.po_line_id WHERE dl.doc_id = ${receiptId} AND dl.qty_milli > 0)`;
 }
 
 /**

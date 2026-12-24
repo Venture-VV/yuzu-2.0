@@ -363,6 +363,47 @@ describe('库管调整、没领', () => {
     }
   });
 
+  it('一张采购单两样只到一样：到了的重新排队，没到的照旧等自己的货，不占总仓给别人的', async () => {
+    const other = Number(
+      (
+        await ok<{ id: number }>(
+          api(ctx.app, ctx.owner, 'POST', '/api/inventory/materials', { code: `HOLDP${seq}`, name: '没到的', inventoryUnit: '个', purchaseUnit: '个', purchaseFactorMilli: q(1), refPriceCents: 100 }),
+          201,
+        )
+      ).id,
+    );
+    const { request: r } = await ok<{ request: PurchaseRequest }>(
+      api(ctx.app, as.a, 'POST', '/api/erp/requests', {
+        clientKey: randomUUID(),
+        lines: [mat, other].map((materialId) => ({ materialId, name: '留货物品', purpose: '客用消耗', qtyMilli: q(12), unit: '个' })),
+      }),
+      201,
+    );
+    await ok(api(ctx.app, ctx.owner, 'POST', `/api/erp/requests/${r.id}/approve`, {}));
+    await api(ctx.app, ctx.owner, 'POST', '/api/inventory/suppliers', { code: 'HOLDP', name: '分批到货' });
+    const supplierId = Number((await ctx.sql<{ id: number }[]>`SELECT id FROM suppliers WHERE code = 'HOLDP'`)[0]!.id);
+    const { po } = await ok<{ po: { id: number; lines: { id: number; materialId: number }[] } }>(
+      api(ctx.app, ctx.owner, 'POST', '/api/purchase-orders', {
+        clientKey: randomUUID(),
+        supplierId,
+        orderDate: todayIn(ctx.config.timezone),
+        approveNow: true,
+        lines: r.lines.map((l) => ({ materialId: l.materialId, purchaseQtyMilli: l.materialId === mat ? q(2) : q(12), priceCents: 100, requestLineIds: [l.id] })),
+      }),
+      201,
+    );
+    // 核库时两样都定了转采购
+    await ctx.sql`UPDATE request_holds SET paused = 'buy', held_milli = 0, held_since = NULL WHERE request_id = ${r.id}`;
+    const pl = po.lines.find((l) => Number(l.materialId) === mat)!;
+    await ok(doc({ docType: 'receipt', supplierId, purchaseOrderId: po.id, lines: [{ materialId: mat, poLineId: pl.id, deliveredMilli: q(12), acceptedMilli: q(12) }] }), 201);
+    await ok(doc({ docType: 'opening', approveNow: true, lines: [{ materialId: other, qtyMilli: q(20) }] }), 201);
+    await sweepHolds({ sql: ctx.sql });
+    const rows = await ctx.sql<{ m: number; paused: string | null; held: number }[]>`SELECT material_id AS m, paused, held_milli AS held FROM request_holds WHERE request_id = ${r.id}`;
+    const of = (m: number) => rows.find((x) => Number(x.m) === m)!;
+    expect(of(mat)).toMatchObject({ paused: null, held: q(12) });
+    expect(of(other)).toMatchObject({ paused: 'buy', held: 0 });
+  });
+
   it('关掉开关：留的都放出来；发配记录照旧按没留出去的分', async () => {
     const a = await request('a', 6);
     await ok(api(ctx.app, ctx.owner, 'POST', `/api/erp/requests/${a.id}/approve`, {}));
