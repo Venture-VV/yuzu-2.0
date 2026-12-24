@@ -155,6 +155,8 @@ const REF_NUMBER: Partial<Record<ErpOpType, string>> = {
   // 硬件连接（v0.7.21）：登记设备返回那台设备，打印任务返回那个任务
   device_create: 'id',
   device_job: 'id',
+  // 出单机配置表导入（迁移 1094）：返回这次导入的审计记录编号
+  device_config: 'id',
   doc_print: 'id',
   coupon_issue: 'issueId',
   // 签赠发放（8.1.9）：返回那条发券记录
