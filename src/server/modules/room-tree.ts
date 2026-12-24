@@ -29,6 +29,7 @@ import { setTxTimeouts } from '../lib/tx';
 import { idParam, parse } from '../lib/validate';
 import { roomCategoriesAdmin } from './room-center';
 import { loadRoomCenterRules } from './room-center-fees';
+import { assertSessionsKept, groupDispatchIds } from './room-dispatch';
 import { assertNewTableTypes, assertTableTypeKind, lockCategories } from './table-types';
 import { lockLedger, SpaceCodeSchema, spaceLedger } from './spaces';
 import { loadUsageRules } from './usages';
@@ -141,7 +142,10 @@ export async function assignSpaceCategory(deps: Deps, spaceId: number, raw: unkn
     }
     const before = sp.roomCategoryId === null ? null : Number(sp.roomCategoryId);
     if (before === input.categoryId) return;
+    // 组头派技师（JG57）：换到不派的、或改回按业态归以后派不了钟，房里有没结束的钟单就拒绝
+    const dispatching = await groupDispatchIds(tx);
     await tx`UPDATE spaces SET room_category_id = ${input.categoryId}, version = version + 1, updated_at = now() WHERE id = ${spaceId}`;
+    await assertSessionsKept(tx, dispatching);
     await writeAudit(tx, {
       staffId: ctx.actor.id,
       action: 'room_category',

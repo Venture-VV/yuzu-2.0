@@ -23,6 +23,7 @@ import { setTxTimeouts } from '../lib/tx';
 import type { Db } from '../db';
 import { idParam, parse } from '../lib/validate';
 import { roomCategoriesAdmin } from './room-center';
+import { bedCodeReason, bedCodesTaken, roomNoIn } from './room-codes';
 import { loadRoomPriceTable, lockRows, planOfCols, priceTableSpaces, recordRoomPriceChange } from './room-price-table';
 import { busySpaceIds } from './room-types';
 import { lockLedger } from './spaces';
@@ -74,19 +75,19 @@ async function planCell(deps: Deps, db: Db, categoryId: number, input: z.infer<t
   const plan: RoomCellPlan = { rooms: [], create: [], restore: [], move: [], disable: [], keep: [], blocked: [], notes: [], version: Number(cat.version) };
   if (parsed.error) plan.blocked.push({ code: '', reason: parsed.error });
   const codes = [...new Set(parsed.rooms)];
-  for (const c of codes) if (!SPACE_CODE_RE.test(c)) plan.blocked.push({ code: c, reason: `房号「${c}」写法不对（字母开头、2–8 位字母或数字）` });
   plan.rooms = codes;
   // 每间房归哪一行照价格表的归法（客房照客房的归法，priceTableSpaces）：这一行现在有哪几间、别的行的叫什么
   const admin = await roomCategoriesAdmin(db);
   const homes = await priceTableSpaces(db, admin);
   const current = new Set(homes.filter((h) => h.categoryId === categoryId).map((h) => h.spaceId));
   const currentRows = current.size
-    ? await db<SpaceRow[]>`SELECT id, code, floor_id, zone_id, business_type, room_category_id, active, deleted_at, version FROM spaces WHERE id IN ${db([...current])}`
+    ? await db<SpaceRow[]>`SELECT id, coalesce(bed_no, code) AS code, floor_id, zone_id, business_type, room_category_id, active, deleted_at, version FROM spaces WHERE id IN ${db([...current])}`
     : [];
-  // 只认本店的（空间编码按店唯一，迁移 154；别的店同一个编码的不能当成这家的「移过来」）
+  // 照价格表上显示的房号认、只认本店的，与导入同一套（room-codes.ts）：设了床位号的认床位号，没设的认空间编码
   const named = codes.length
     ? await db<SpaceRow[]>`
-        SELECT id, code, floor_id, zone_id, business_type, room_category_id, active, deleted_at, version FROM spaces WHERE store_id = ${currentStoreId()} AND code IN ${db(codes)}`
+        SELECT id, coalesce(bed_no, code) AS code, floor_id, zone_id, business_type, room_category_id, active, deleted_at, version
+        FROM spaces WHERE ${roomNoIn(db, codes)}`
     : [];
   const spaces = new Map([...currentRows, ...named].map((s) => [s.code, s]));
   const otherOwner = new Map<number, string>();
@@ -100,6 +101,10 @@ async function planCell(deps: Deps, db: Db, categoryId: number, input: z.infer<t
     else plan.move.push({ code, from: otherOwner.get(Number(s.id)) ?? '' });
   }
   for (const s of currentRows) if (!codes.includes(s.code)) plan.disable.push(s.code);
+  // 找不到、要新建的才查写法：床位号可以是数字开头（迁移 773）
+  for (const c of plan.create) if (!SPACE_CODE_RE.test(c)) plan.blocked.push({ code: c, reason: `房号「${c}」写法不对（字母开头、2–8 位字母或数字）` });
+  // 要新建的是某张床位的空间编码：照写会撞上空间编码唯一索引；要的是这张床位就写床位号（与导入同一条）
+  for (const [code, bedNo] of await bedCodesTaken(db, plan.create)) plan.blocked.push({ code, reason: bedCodeReason(code, bedNo) });
   // 新建的放哪：给了的照给的；没给的跟这一行别的房间一样（取最多的那个楼层区域）
   const ref = currentRows.filter((s) => s.active);
   const pick = <T>(xs: T[]) => {
@@ -362,7 +367,7 @@ export async function saveRoomSpace(deps: Deps, spaceId: number, raw: unknown, c
   await deps.sql.begin(async (tx) => {
     await lockLedger(tx);
     const [s] = await tx<(SpaceRow & { displayName: string; capacity: number; orderOutlets: OrderSwitch[] | null })[]>`
-      SELECT id, code, floor_id, zone_id, business_type, room_category_id, active, deleted_at, version, display_name, capacity, order_outlets
+      SELECT id, coalesce(bed_no, code) AS code, floor_id, zone_id, business_type, room_category_id, active, deleted_at, version, display_name, capacity, order_outlets
       FROM spaces WHERE id = ${spaceId} AND store_id = ${currentStoreId()} FOR UPDATE`;
     if (!s || !s.active) throw notFound('这间房不存在或已停用，请刷新');
     if (Number(s.version) !== input.version) throw conflict('SPACE_STALE', `房间 ${s.code} 刚被修改过，请刷新后再改`);

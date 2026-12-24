@@ -37,6 +37,7 @@ import { currentStoreId } from '../lib/store-context';
 import { upsertSetting } from '../lib/store-settings';
 import type { WbCell, WbSheet } from '../lib/xlsx';
 import { loadRoomCenterRules, loadStoredRoomCenterRules } from './room-center-fees';
+import { roomNoIn } from './room-codes';
 
 type Col = (typeof ROOM_SETTINGS_COLUMNS)[number];
 export interface SettingsRow {
@@ -242,7 +243,7 @@ export async function planRoomSettings(
     (codes.length
       ? await db<SpaceNow[]>`
           SELECT id, coalesce(bed_no, code) AS code, active, display_name, capacity, floor_id, zone_id, order_outlets, business_type
-          FROM spaces WHERE store_id = ${store} AND deleted_at IS NULL AND coalesce(bed_no, code) IN ${db(codes)}`
+          FROM spaces WHERE ${roomNoIn(db, codes)} AND deleted_at IS NULL`
       : []
     ).map((s) => [s.code, s]),
   );
