@@ -36,7 +36,7 @@ import { AppError, badRequest, conflict, forbidden, notFound, unprocessable } fr
 import { assertNotFenced } from '../../lib/fences';
 import { erpOpAbandoned } from '../erp-ops';
 import { hashRequest } from '../../lib/idempotency';
-import { actOnAssetScrap } from '../inventory/dept-assets';
+import { actOnAssetScrap } from '../inventory';
 import { assertApprovers } from './approvers';
 import { setTxTimeouts } from '../../lib/tx';
 import { idParam, parse } from '../../lib/validate';

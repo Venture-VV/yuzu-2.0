@@ -25,7 +25,7 @@ export function PlaceLabelsPrintPage() {
           <div key={p.id} className="flex h-[62mm] break-inside-avoid flex-col items-center justify-center gap-[2mm] border border-dashed border-black/45 p-[3mm]" data-testid="place-label">
             <QrCode text={`${window.location.origin}/erp/dept-assets?dept=${id}&place=${p.id}`} className="size-[38mm]" color="black" eye="black" label={p.name} />
             <p className="max-w-full truncate text-[16px] leading-tight font-extrabold">{p.name}</p>
-            <p className="max-w-full truncate text-[10px] text-black/75">{q.data.dept} · 扫码看这里有什么</p>
+            <p className="max-w-full truncate text-[12px] text-black/75">{q.data.dept} · 扫码看这里有什么</p>
           </div>
         ))}
       </div>
