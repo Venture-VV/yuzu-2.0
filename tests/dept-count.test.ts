@@ -433,7 +433,7 @@ describe('设备和虚拟资产一起盘', () => {
     expect((await result(id)).assets.find((x) => x.kind === 'virtual' && x.id === v)!.mark!.state).toBe('left');
   });
 
-  it('找不到的交库管查：找到了改位置；确认丢了照原来的办报废；不用了的虚拟资产去停用', async () => {
+  it('找不到的交库管查：找到了改位置；确认丢了自动开报损，批准才报废，找到了自动撤回；不用了的虚拟资产去停用', async () => {
     const [x, y] = [await card('加湿器'), await card('电视')];
     const v = await software('旧会员系统');
     const id = await start(mei, true);
@@ -453,8 +453,30 @@ describe('设备和虚拟资产一起盘', () => {
     expect((await ok(found())).replayed).toBe(false);
     expect((await ok(found())).replayed).toBe(true);
     expect(await ctx.sql`SELECT location, status FROM asset_cards WHERE id = ${x.id}`).toMatchObject([{ location: '二楼库房', status: 'in_use' }]);
-    await ok(post(ctx.owner, `${URL}/missing/${row(y.id).id}/resolve`, { result: 'lost', note: '问过没人见到' }));
-    expect(await ok(api(ctx.app, ctx.owner, 'GET', `${URL}/missing`))).toMatchObject([{ assetId: y.id, resolution: 'lost' }]);
+    // 管资产、不能审批的人确认丢了：开一张等审批的报损，卡片先不动；再点一次不重复开
+    const lost = () => post(coster, `${URL}/missing/${row(y.id).id}/resolve`, { result: 'lost', note: '问过没人见到' });
+    await ok(lost());
+    expect((await lost()).body.error.code).toBe('SCRAP_PENDING');
+    const scraps = () => ctx.sql<{ id: number; status: string; reason: string }[]>`SELECT id, status, reason FROM asset_scrap_requests WHERE asset_id = ${y.id} ORDER BY id`;
+    expect(await scraps()).toMatchObject([{ status: 'submitted', reason: expect.stringContaining('PC') }]);
+    expect(await ctx.sql`SELECT status FROM asset_cards WHERE id = ${y.id}`).toMatchObject([{ status: 'in_use' }]);
+    expect(await ok(api(ctx.app, ctx.owner, 'GET', `${URL}/missing`))).toMatchObject([{ assetId: y.id, resolution: 'lost', scrap: { status: 'submitted' } }]);
+    expect((await result(id)).assets.find((a) => a.id === y.id && a.kind === 'fixed')).toMatchObject({ scrap: { status: 'submitted' } });
+    // 又找到了：那张报损撤回，不会再被批成报废
+    await ok(post(coster, `${URL}/missing/${row(y.id).id}/resolve`, { result: 'found', note: '仓库角落' }));
+    expect(await scraps()).toMatchObject([{ status: 'cancelled' }]);
+    expect(await ok(api(ctx.app, ctx.owner, 'GET', `${URL}/missing`))).toHaveLength(0);
+    // 下一次盘点里又看到了的也一样
+    const next = await start(mei, true);
+    const miss = await open(next, 0);
+    await ok(save(next, 0, { version: miss.spot.version, assets: miss.assets.map((a) => seen('fixed', a.id, a.id === y.id ? 'missing' : 'here')) }));
+    await ok(submit(next));
+    const [again] = await ok<{ id: number }[]>(api(ctx.app, ctx.owner, 'GET', `${URL}/missing`));
+    await ok(post(coster, `${URL}/missing/${again!.id}/resolve`, { result: 'lost', note: '还是没有' }));
+    const third = await start(mei, true);
+    const back = await open(third, 0);
+    await ok(save(third, 0, { version: back.spot.version, assets: back.assets.map((a) => seen('fixed', a.id, 'here')) }));
+    expect((await scraps()).map((r) => r.status)).toEqual(['cancelled', 'cancelled']);
     const end = await result(id);
     expect(end.assets.find((a) => a.kind === 'virtual')).toMatchObject({ mark: { state: 'unused' }, status: 'active' });
   });

@@ -121,16 +121,33 @@ async function scrapCard(tx: Tx, r: { id: number; assetId: number; requestNo: st
 async function askScrap(tx: Tx, departmentId: number, input: Extract<Act, { action: 'scrap' }>, allowed: Allowed, actor: Actor, timeZone: string) {
   if (!allowed.scrap) throw forbidden('只有本部门的人可以申请报损');
   await lockAsset(tx, departmentId, input.assetId, input.expectedVersion);
+  await openAssetScrap(tx, { departmentId, assetId: input.assetId, reason: input.reason, photos: input.photos }, actor, timeZone);
+}
+
+/** 开一张报损申请交审批中心（部门自己申请、盘点里确认丢了的共用）。调用方已经锁住资产卡片、核对过没报废也没有在等审批的 */
+export async function openAssetScrap(tx: Tx, o: { departmentId: number; assetId: number; reason: string; photos: string[] }, actor: Actor, timeZone: string) {
   const requestNo = await nextDocNo(tx, 'asset_scrap', 'SB', todayIn(timeZone));
   const [row] = await tx<{ id: number }[]>`
     INSERT INTO asset_scrap_requests (request_no, asset_id, department_id, reason, created_by)
-    VALUES (${requestNo}, ${input.assetId}, ${departmentId}, ${input.reason}, ${actor.id}) RETURNING id`;
+    VALUES (${requestNo}, ${o.assetId}, ${o.departmentId}, ${o.reason}, ${actor.id}) RETURNING id`;
   const scrapId = Number(row!.id);
-  for (const sha of input.photos) await tx`INSERT INTO asset_scrap_photos (request_id, image_id) VALUES (${scrapId}, ${await imageBySha(tx, sha)})`;
+  for (const sha of o.photos) await tx`INSERT INTO asset_scrap_photos (request_id, image_id) VALUES (${scrapId}, ${await imageBySha(tx, sha)})`;
   // 一律要审批（DA12）；店主自己申请的一并批准
   const r = await submitForApproval(tx, 'asset_scrap', scrapId, { actor, timeZone }, { fallback: true, approveNow: actor.role === 'owner' });
-  if (r.outcome === 'effective') await scrapCard(tx, { id: scrapId, assetId: input.assetId, requestNo, reason: input.reason }, actor);
+  if (r.outcome === 'effective') await scrapCard(tx, { id: scrapId, assetId: o.assetId, requestNo, reason: o.reason }, actor);
 }
+
+/** 查到设备还在：盘点里「确认丢了」开的那张还在等审批的撤掉；别的缘由报的损不动，返回 false。在锁资产卡片之前调（与审批同一个先后） */
+export async function cancelCountScrap(tx: Tx, assetId: number, actor: Actor): Promise<boolean> {
+  const [r] = await tx<{ id: number; reason: string }[]>`SELECT id, reason FROM asset_scrap_requests WHERE asset_id = ${assetId} AND status = 'submitted' FOR UPDATE`;
+  if (!r) return true;
+  if (!r.reason.startsWith(COUNT_LOST)) return false;
+  await tx`UPDATE asset_scrap_requests SET status = 'cancelled', handled_by = ${actor.id}, handled_at = now() WHERE id = ${r.id}`;
+  await closeApproval(tx, 'asset_scrap', Number(r.id), actor);
+  return true;
+}
+/** 盘点里确认丢了开的报损，原因都以它开头 */
+export const COUNT_LOST = '盘点找不到，确认丢了';
 
 async function lockScrap(tx: Tx, scrapId: number) {
   const [r] = await tx<{ id: number; assetId: number; requestNo: string; departmentId: number; reason: string; status: string; createdBy: number; name: string }[]>`

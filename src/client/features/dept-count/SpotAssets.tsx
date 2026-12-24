@@ -76,6 +76,7 @@ export function SpotAssets({ spotId, deptId, assets, onChange }: { spotId: numbe
           status: 'in_use',
           resolution: null,
           resolveNote: '',
+          scrap: null,
         };
         onChange({ scanned: [...draft.scanned, card], marks: { ...draft.marks, [keyOf(card)]: { state: 'here', note: '' } } });
       }

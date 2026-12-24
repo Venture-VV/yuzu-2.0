@@ -202,9 +202,11 @@ function AssetDiffs({ assets, deptId, submitted }: { assets: CountAsset[]; deptI
     if (a.otherDepartment) return `这是${a.otherDepartment}的，请和他们核对`;
     if (a.mark!.state === 'unused') return a.status === 'stopped' ? '已停用' : submitted ? '还没停用' : '提交后去停用';
     if (a.status === 'scrapped') return '已报废';
+    if (submitted && a.scrap?.status === 'submitted') return '报损等审批';
+    if (submitted && a.scrap?.status === 'returned') return `报损没批准：${a.scrap.handleNote}`;
     if (a.mark!.state === 'broken') return a.status === 'repair' ? '在维修' : submitted ? '等报修或报损' : '提交后去报损';
     if (a.resolution === 'found') return `找到了，在${a.resolveNote}`;
-    if (a.resolution === 'lost') return '确认丢了，等报废';
+    if (a.resolution === 'lost') return '确认丢了，还没报损';
     return submitted ? '库管在查' : '提交后请库管查';
   };
   return (
@@ -223,6 +225,15 @@ function AssetDiffs({ assets, deptId, submitted }: { assets: CountAsset[]; deptI
           {submitted && a.mark?.state === 'unused' && a.status === 'active' && (
             <Link to={`/erp/dept-assets?dept=${deptId}&view=virtual&va=${a.id}`} className="text-[13px] font-semibold text-lake underline-offset-2 hover:underline">
               去停用
+            </Link>
+          )}
+          {submitted && a.kind === 'fixed' && !a.otherDepartment && a.status !== 'scrapped' && (a.scrap?.status === 'submitted' || a.mark?.state === 'broken') && (
+            <Link
+              to={`/erp/dept-assets?dept=${deptId}&cat=fixed${a.scrap?.status === 'submitted' ? '' : `&scrap=${a.id}`}`}
+              className="text-[13px] font-semibold text-lake underline-offset-2 hover:underline"
+              data-testid={`count-asset-scrap-${a.no}`}
+            >
+              {a.scrap?.status === 'submitted' ? '去看看' : '去报损'}
             </Link>
           )}
         </li>

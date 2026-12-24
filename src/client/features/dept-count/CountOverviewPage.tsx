@@ -93,7 +93,7 @@ export function MissingAssetsPage() {
     setAct({ row, result });
   };
   return (
-    <ErpPage title="找不到的设备" description="部门盘点时说找不到的。查到了写在哪里，确认丢了的通知负责人办报废。">
+    <ErpPage title="找不到的设备" description="部门盘点时说找不到的。查到了写在哪里，确认丢了的开报损申请，批准后报废。">
       <div className="space-y-4" data-testid="count-missing">
         <ErpPendingPanel types={['stock_count']} />
         {error && <Notice tone="error" title={error} />}
@@ -117,19 +117,25 @@ export function MissingAssetsPage() {
                       {m.checkedByName} {formatDateTime(m.checkedAt)} 盘的{m.note && `：${m.note}`}
                     </p>
                     {m.resolution === 'lost' && <p className="text-[12.5px] font-semibold text-clay">确认丢了：{m.resolveNote}</p>}
+                    {m.scrap && m.scrap.status !== 'confirmed' && (
+                      <p className="text-[12.5px] text-ink-2">
+                        报损 <span className="num">{m.scrap.requestNo}</span>
+                        {m.scrap.status === 'submitted' ? ' 等审批' : m.scrap.status === 'returned' ? ` 没批准：${m.scrap.handleNote}` : ' 撤回了'}
+                      </p>
+                    )}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     {m.resolution === 'lost' && (
                       <Link to={`/erp/assets?asset=${m.assetId}`} className="text-[13px] font-semibold text-lake underline-offset-2 hover:underline">
-                        去办报废
+                        看卡片
                       </Link>
                     )}
                     <Button size="sm" variant="secondary" disabled={pending.length > 0} onClick={() => open(m, 'found')}>
                       找到了
                     </Button>
-                    {m.resolution === null && (
+                    {m.scrap?.status !== 'submitted' && (
                       <Button size="sm" variant="ghost" disabled={pending.length > 0} onClick={() => open(m, 'lost')}>
-                        确认丢了
+                        {m.resolution === 'lost' ? '重新报损' : '确认丢了'}
                       </Button>
                     )}
                   </div>
@@ -142,7 +148,7 @@ export function MissingAssetsPage() {
       <ReasonDialog
         open={!!act}
         title={act?.result === 'found' ? `在哪里找到「${act.row.name}」` : `「${act?.row.name}」确认丢了`}
-        description={act?.result === 'found' ? '设备卡片的存放位置会改成这里写的。' : '写一下怎么查的。会通知负责人核对、办报废。'}
+        description={act?.result === 'found' ? '设备卡片的存放位置会改成这里写的。' : '写一下怎么查的。会开一张报损申请，批准以后卡片才变报废；店主确认的直接报废。'}
         label={act?.result === 'found' ? '在哪里（最多 60 个字）' : '怎么查的'}
         confirmLabel={act?.result === 'found' ? '找到了' : '确认丢了'}
         danger={act?.result === 'lost'}
@@ -153,7 +159,7 @@ export function MissingAssetsPage() {
           const { row, result } = act!;
           const r = await send({ url: `/missing/${row.id}/resolve`, body: { result, note }, summary: `${result === 'found' ? '找到' : '确认丢了'} ${row.assetNo}` });
           setAct(null);
-          if (r.ok) toast({ tone: 'success', title: result === 'found' ? '记下了，卡片位置已改' : '记下了，已通知负责人' });
+          if (r.ok) toast({ tone: 'success', title: result === 'found' ? '记下了，卡片位置已改' : '记下了，已报损' });
         }}
       />
     </ErpPage>

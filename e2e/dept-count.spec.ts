@@ -33,6 +33,13 @@ test.describe('部门盘点', () => {
       originalCents: 30_000,
       acquiredOn: me.calendarToday,
     });
+    const { card: broken } = await post<{ card: { id: number; assetNo: string } }>(page, '/api/erp/assets', {
+      name: `E2E 吹风机 ${tag}`,
+      category: 'fixed',
+      departmentId: dept.id,
+      originalCents: 10_000,
+      acquiredOn: me.calendarToday,
+    });
     await post(page, '/api/erp/virtual-assets', {
       departmentId: dept.id,
       name: `E2E 排班软件 ${tag}`,
@@ -57,6 +64,7 @@ test.describe('部门盘点', () => {
     const row = page.getByTestId(`count-asset-${card.assetNo}`);
     await row.getByRole('button', { name: '找不到' }).click();
     await row.getByLabel(/的说明/).fill('柜子里没有');
+    await page.getByTestId(`count-asset-${broken.assetNo}`).getByRole('button', { name: '坏了' }).click();
 
     // 请求到了服务端、回复丢了：记在「结果待确认」，页面自己查回，不用重填
     let cut = true;
@@ -77,6 +85,9 @@ test.describe('部门盘点', () => {
     await expect(page.getByTestId(`count-asset-diff-${card.assetNo}`)).toContainText('找不到');
     await page.getByTestId('count-submit').click();
     await expect(page.getByTestId('count-record')).toContainText('库管在查');
+    // 坏了的直达报损：打开的就是这一件
+    await page.getByTestId(`count-asset-scrap-${broken.assetNo}`).click();
+    await expect(page.getByRole('dialog')).toContainText(`E2E 吹风机 ${tag}`);
 
     await page.goto('/erp/dept-count/missing');
     await page.getByTestId(`count-missing-${card.assetNo}`).getByRole('button', { name: '找到了' }).click();

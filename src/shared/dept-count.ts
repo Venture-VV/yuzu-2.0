@@ -98,6 +98,14 @@ export type CountAssetKind = 'fixed' | 'virtual';
 /** 设备：在 / 找不到 / 坏了；虚拟资产：在用 / 不用了；left 这次没盘到 */
 export type CountAssetState = 'here' | 'missing' | 'broken' | 'unused' | 'left';
 
+/** 这件设备盘过以后（或还在等审批）的那张报损申请 */
+export interface AssetScrapState {
+  status: 'submitted' | 'confirmed' | 'returned' | 'cancelled';
+  requestNo: string;
+  /** 不同意的原因 */
+  handleNote: string;
+}
+
 export interface CountAsset {
   kind: CountAssetKind;
   id: number;
@@ -116,6 +124,7 @@ export interface CountAsset {
   /** 找不到的设备库管查的结果 */
   resolution: 'found' | 'lost' | null;
   resolveNote: string;
+  scrap: AssetScrapState | null;
 }
 
 export interface MissingAsset {
@@ -133,6 +142,7 @@ export interface MissingAsset {
   countNo: string;
   resolution: 'lost' | null;
   resolveNote: string;
+  scrap: AssetScrapState | null;
 }
 
 export interface CountSpotDetail {

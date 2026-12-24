@@ -2,6 +2,7 @@
 // 主管换保管人，员工标位置；坏了、丢了的申请报损，批准以后卡片才变「报废」。
 
 import { useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { ASSET_STATUS_LABELS } from '@shared/assets';
 import { SCRAP_PHOTOS_MAX, type DeptAsset, type DeptAssetList } from '@shared/dept-assets';
 import type { DeptPlaces } from '@shared/dept-places';
@@ -36,7 +37,19 @@ export function AssetsView({
   const url = `/api/erp/dept-stock/${departmentId}/assets`;
   const { submit, busy, error } = useErpSubmit('dept_asset');
   const waiting = useErpPending(['dept_asset']).length > 0;
-  const [dialog, setDialog] = useState<{ kind: 'move' | 'scrap'; asset: DeptAsset } | null>(null);
+  // 盘点结果里「去报损」点过来的（?scrap=设备编号）：直接打开那一件的报损；关掉就去掉，刷新不再弹
+  const [params, setParams] = useSearchParams();
+  const [dialog, setDialog] = useState<{ kind: 'move' | 'scrap'; asset: DeptAsset } | null>(() => {
+    const asset = data.items.find((a) => a.id === Number(params.get('scrap')));
+    return asset && !asset.scrap && data.can.scrap ? { kind: 'scrap', asset } : null;
+  });
+  const closeScrap = () => {
+    setDialog(null);
+    if (!params.has('scrap')) return;
+    const next = new URLSearchParams(params);
+    next.delete('scrap');
+    setParams(next, { replace: true });
+  };
   const nameOf = (id: number | null) => places?.places.find((p) => p.id === id && p.active)?.name ?? null;
   const rows = data.items.filter(
     (a) =>
@@ -92,7 +105,7 @@ export function AssetsView({
       {dialog?.kind === 'move' && (
         <MoveDialog url={url} asset={dialog.asset} canKeeper={data.can.keeper} places={places?.places.filter((p) => p.active) ?? []} people={people} onClose={() => setDialog(null)} />
       )}
-      {dialog?.kind === 'scrap' && <ScrapDialog url={url} asset={dialog.asset} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'scrap' && <ScrapDialog url={url} asset={dialog.asset} onClose={closeScrap} />}
     </div>
   );
 }
