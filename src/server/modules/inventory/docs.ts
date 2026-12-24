@@ -66,7 +66,7 @@ import { hashRequest } from '../../lib/idempotency';
 import { approvalBrief, approveCurrent, closeApproval, returnCurrent, submitForApproval } from '../approvals/engine';
 import { docProcurement } from '../request-reissue';
 import { urgentPlan } from './urgent';
-import { docPriceGuard, priceGuard } from './price-guard';
+import { docPriceGuard as priceGuard } from './price-guard';
 import { afterDocVoided, afterReceiptConfirmed, assertCanFillPrices, withPriceDiffs } from './receipt-price';
 import { attachReceiptPhotos, receiptAttachments } from './attachments';
 import { currentMonths, loadSettings } from '../settings';
@@ -2538,16 +2538,16 @@ export function registerDocRoutes(app: FastifyInstance, deps: Deps) {
   };
 
   // 单价保密（8.3.14 FR-08）：单据接口回的单价、金额按权限藏，管入库价格的看得到收货单上的（price-guard.ts）
-  app.get('/api/inventory/docs', { preSerialization: docPriceGuard, preHandler: guard('inventory.read') }, async (req) => {
+  app.get('/api/inventory/docs', { preSerialization: priceGuard, preHandler: guard('inventory.read') }, async (req) => {
     const q = parse(ListQuery, req.query);
     return listDocs(sql, { ...q, unsigned: q.unsigned === '1', urgent: q.urgent === undefined ? undefined : q.urgent === '1' });
   });
-  app.get('/api/inventory/docs/by-key/:key', { preSerialization: docPriceGuard, preHandler: guard('inventory.read') }, async (req) => {
+  app.get('/api/inventory/docs/by-key/:key', { preSerialization: priceGuard, preHandler: guard('inventory.read') }, async (req) => {
     const { key } = parse(z.object({ key: z.uuid() }), req.params);
     const found = await findDocsByKey(sql, key, deps.config.timezone);
     return found ? { found: true, ...found } : { found: false };
   });
-  app.get('/api/inventory/docs/:id', { preSerialization: docPriceGuard, preHandler: guard('inventory.read') }, async (req) => {
+  app.get('/api/inventory/docs/:id', { preSerialization: priceGuard, preHandler: guard('inventory.read') }, async (req) => {
     const id = docId(req);
     const doc = await withPriceDiffs(sql, req.actor, await getDoc(sql, id, deps.config.timezone));
     // 8.1.10：急采要补合同、还没补上时写着期限（CK19）
@@ -2555,30 +2555,28 @@ export function registerDocRoutes(app: FastifyInstance, deps: Deps) {
   });
   app.get('/api/inventory/departments/:id/usual', { preSerialization: priceGuard, preHandler: guard('inventory.read') }, async (req) => usualIssues(sql, parse(idParam, req.params).id));
 
-  app.post('/api/inventory/docs', { preSerialization: docPriceGuard, preHandler: guard('inventory.read') }, async (req, reply) => {
+  app.post('/api/inventory/docs', { preSerialization: priceGuard, preHandler: guard('inventory.read') }, async (req, reply) => {
     const result = await createDoc(deps, req.body as CreateDocInput, req.actor, req.ip);
     reply.code(result.replayed ? 200 : 201);
     return result;
   });
-  app.put('/api/inventory/docs/:id', { preSerialization: docPriceGuard, preHandler: guard('inventory.read') }, async (req) => updateDoc(deps, docId(req), req.body as DocBodyInput, req.actor));
-  app.post('/api/inventory/docs/:id/submit', { preSerialization: docPriceGuard, preHandler: guard('inventory.read') }, async (req) => {
+  app.put('/api/inventory/docs/:id', { preSerialization: priceGuard, preHandler: guard('inventory.read') }, async (req) => updateDoc(deps, docId(req), req.body as DocBodyInput, req.actor));
+  app.post('/api/inventory/docs/:id/submit', { preSerialization: priceGuard, preHandler: guard('inventory.read') }, async (req) => {
     const { approveNow } = parse(z.object({ approveNow: z.boolean().default(false) }), req.body ?? {});
     return submitDoc(deps, docId(req), req.actor, approveNow);
   });
-  app.post('/api/inventory/docs/:id/approve', { preSerialization: docPriceGuard, preHandler: guard('inventory.approve') }, async (req) => approveDoc(deps, docId(req), req.body, req.actor));
-  app.post('/api/inventory/docs/:id/return', { preSerialization: docPriceGuard, preHandler: guard('inventory.approve') }, async (req) => returnDoc(deps, docId(req), req.body, req.actor));
-  app.post('/api/inventory/docs/:id/cancel', { preSerialization: docPriceGuard, preHandler: guard('inventory.read') }, async (req) => {
+  app.post('/api/inventory/docs/:id/approve', { preSerialization: priceGuard, preHandler: guard('inventory.approve') }, async (req) => approveDoc(deps, docId(req), req.body, req.actor));
+  app.post('/api/inventory/docs/:id/return', { preSerialization: priceGuard, preHandler: guard('inventory.approve') }, async (req) => returnDoc(deps, docId(req), req.body, req.actor));
+  app.post('/api/inventory/docs/:id/cancel', { preSerialization: priceGuard, preHandler: guard('inventory.read') }, async (req) => {
     const id = docId(req);
     const row = await typeOf(id);
     await assertCanOperate(sql, req.actor, row.docType, await warehouseRef(sql, row.warehouseId), row.urgent);
     return cancelDoc(deps, id, req.body, req.actor);
   });
   // #21：库存冲销由仓库或财务成本岗操作，只限当月（v0.7.11）
-  app.post('/api/inventory/docs/:id/supplier-answer', { preSerialization: docPriceGuard, preHandler: guard('supplierReturn.answer') }, async (req) =>
-    answerReturn(deps, docId(req), req.body, req.actor),
-  );
-  app.post('/api/inventory/docs/:id/void', { preSerialization: docPriceGuard, preHandler: guard('inventory.void') }, async (req) => voidDoc(deps, docId(req), req.body, req.actor));
+  app.post('/api/inventory/docs/:id/supplier-answer', { preSerialization: priceGuard, preHandler: guard('supplierReturn.answer') }, async (req) => answerReturn(deps, docId(req), req.body, req.actor));
+  app.post('/api/inventory/docs/:id/void', { preSerialization: priceGuard, preHandler: guard('inventory.void') }, async (req) => voidDoc(deps, docId(req), req.body, req.actor));
   // 急采：仓库到部门验收后确认（#19）
-  app.post('/api/inventory/docs/:id/verify-urgent', { preSerialization: docPriceGuard, preHandler: guard('inventory.read') }, async (req) => verifyUrgent(deps, docId(req), req.actor));
-  app.post('/api/inventory/docs/:id/refresh-book', { preSerialization: docPriceGuard, preHandler: guard('inventory.operate') }, async (req) => refreshCountBook(deps, docId(req), req.actor));
+  app.post('/api/inventory/docs/:id/verify-urgent', { preSerialization: priceGuard, preHandler: guard('inventory.read') }, async (req) => verifyUrgent(deps, docId(req), req.actor));
+  app.post('/api/inventory/docs/:id/refresh-book', { preSerialization: priceGuard, preHandler: guard('inventory.operate') }, async (req) => refreshCountBook(deps, docId(req), req.actor));
 }
