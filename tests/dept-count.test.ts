@@ -23,10 +23,10 @@ let seq = 0;
 const q = (n: number) => Math.round(n * 1000);
 const URL = '/api/erp/dept-count';
 const post = (cookie: string, url: string, body: Record<string, unknown> = {}) => api(ctx.app, cookie, 'POST', url, { clientKey: randomUUID(), ...body });
-const ok = async (p: ReturnType<typeof api>) => {
+const ok = async <T = any>(p: ReturnType<typeof api>): Promise<T> => {
   const r = await p;
   if (r.status >= 300) throw new Error(`${r.status} ${JSON.stringify(r.body)}`);
-  return r.body;
+  return r.body as T;
 };
 const stock = async (m: number) => Number((await ctx.sql<{ s: number }[]>`SELECT stock_milli AS s FROM warehouse_stock WHERE warehouse_id = ${wh} AND material_id = ${m}`)[0]?.s ?? 0);
 

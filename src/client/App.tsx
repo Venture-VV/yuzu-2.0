@@ -154,6 +154,10 @@ const RequestsPage = lazyPage(() => import('./features/requests/RequestsPage').t
 const RequestFormPage = lazyPage(() => import('./features/requests/RequestFormPage').then((m) => m.RequestFormPage));
 const RequestSheetImportPage = lazyPage(() => import('./features/requests/RequestSheetImportPage').then((m) => m.RequestSheetImportPage));
 const DeptStockPage = lazyPage(() => import('./features/dept-stock/DeptStockPage').then((m) => m.DeptStockPage));
+const DeptCountPage = lazyPage(() => import('./features/dept-count/DeptCountPage').then((m) => m.DeptCountPage));
+const CountPage = lazyPage(() => import('./features/dept-count/DeptCountPage').then((m) => m.CountPage));
+const CountSpotPage = lazyPage(() => import('./features/dept-count/CountSpotPage').then((m) => m.CountSpotPage));
+const CountCheckPage = lazyPage(() => import('./features/dept-count/CountCheckPage').then((m) => m.CountCheckPage));
 const DeptDocFormPage = lazyPage(() => import('./features/dept-stock/DeptDocFormPage').then((m) => m.DeptDocFormPage));
 const PurchaseLedgerPage = lazyPage(() => import('./features/purchase-ledger/PurchaseLedgerPage').then((m) => m.PurchaseLedgerPage));
 const AuditPage = lazyPage(() => import('./features/purchase-ledger/AuditPage').then((m) => m.AuditPage));
@@ -599,6 +603,11 @@ const router = createBrowserRouter([
           // 采购商城（8.1.32，docs/MALL_V8132.md）：选品比价、清单、自主申请、我的需求、需求池、SKU 维护
           { path: 'shop/*', element: <ShopPage /> },
           { path: 'dept-stock', element: <DeptStockPage /> },
+          // 部门按位置盘点（docs/DEPT_ASSETS.md 第 5.1 节）
+          { path: 'dept-count', element: <DeptCountPage /> },
+          { path: 'dept-count/:id', element: <CountPage /> },
+          { path: 'dept-count/:id/spot/:placeId', element: <CountSpotPage /> },
+          { path: 'dept-count/:id/check', element: <CountCheckPage /> },
           { path: 'dept-stock/new/:type', element: <DeptDocFormPage /> },
           { path: 'dept-stock/docs/:id/edit', element: <DeptDocFormPage /> },
           { path: 'requests/new', element: <RequestFormPage mode="new" /> },

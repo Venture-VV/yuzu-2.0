@@ -78,7 +78,7 @@ export function DeptStockPage() {
             {ACTIONS.filter((a) => meta.data!.canOperate || a.audit).map((a) => {
               const Icon = a.icon;
               return (
-                <Link key={a.type} to={`/erp/dept-stock/new/${a.type}?dept=${dept.id}`} data-testid={`dept-new-${a.type}`}>
+                <Link key={a.type} to={a.type === 'count' ? `/erp/dept-count?dept=${dept.id}` : `/erp/dept-stock/new/${a.type}?dept=${dept.id}`} data-testid={`dept-new-${a.type}`}>
                   <Button variant="secondary" icon={<Icon className="size-4" />}>
                     {a.label}
                   </Button>
@@ -152,7 +152,7 @@ export function DeptStockPage() {
 /** 本月盘点提醒（#23，v0.7.13）：这个部门小仓月初有结存的物料本月盘到了几种 */
 function DeptStocktakeNotice({ dept, canCount }: { dept: { id: number; name: string }; canCount: boolean }) {
   const q = useDeptStocktake(dept.id);
-  return <StocktakeNotice data={q.data} linkFor={() => (canCount ? `/erp/dept-stock/new/count?dept=${dept.id}` : null)} />;
+  return <StocktakeNotice data={q.data} linkFor={() => (canCount ? `/erp/dept-count?dept=${dept.id}` : null)} />;
 }
 
 function StockList({ deptId }: { deptId: number }) {

@@ -53,7 +53,7 @@ import { readContent } from '../contracts/content';
 import { getPaymentRequest } from '../payments/requests';
 import { poContract, reviewsOf } from '../contracts/ledger';
 import type { ManageMode } from '@shared/material-categories';
-import { manageModeSql } from '../inventory/categories';
+import { manageModeSql } from '../inventory';
 import { loadInventorySettings } from '../inventory/common';
 import { loadSettings } from '../settings';
 import { actionsOf, delegatorsOf, eligibleAt, requiredOf, staffNames, standingOf } from './engine';

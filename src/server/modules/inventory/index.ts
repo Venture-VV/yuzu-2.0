@@ -14,4 +14,5 @@ export { actorDepartmentId, applyMove, departmentWarehouse, loadInventorySetting
 export { nextReceiptNo } from './docs';
 export { registerDeptReturnRoutes } from './dept-returns';
 export { registerCountRoutes } from './counts';
+export { manageModeSql } from './categories';
 export { registerRequestStopRoutes } from './request-stops';
