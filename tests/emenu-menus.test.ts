@@ -148,6 +148,35 @@ test('一键导入（MU1、MU25）', async ({ step }) => {
     expect(veg.pages.map((p) => p.layout)).toEqual(['trio_row']);
     expect((await work(m.id)).todos.filter((t) => t.kind === 'swap')).toEqual([]);
   });
+  await step('照「文字陈列」复制的自定义版式也算文字页：补了照片一样提示换版；新起的图文页排在它前面', async () => {
+    const m = await menuOf('自助午餐');
+    const card = async (name: string) => {
+      const r = await api<EmenuAdmin & { dishId: number }>(ctx.app, ctx.owner, 'POST', '/api/admin/emenu/dishes/from-item', { itemId: item[name] });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return r.body.dishId;
+    };
+    const [pork, congee] = [await card('红烧肉'), await card('白粥')];
+    const added = await api(ctx.app, ctx.owner, 'POST', '/api/admin/emenu/categories', { menuId: m.id, name: '手排', sortOrder: 999 });
+    expect(added.status, JSON.stringify(added.body)).toBe(200);
+    const cat = async () => (await catsOf(m.id)).find((c) => c.name === '手排')!;
+    const laid = await cat();
+    const saved = await api(ctx.app, ctx.owner, 'PUT', `/api/admin/emenu/categories/${laid.id}/pages`, {
+      version: laid.version,
+      pages: [{ layout: 'var_list_text_u1234abcd', dishIds: [pork, congee] }],
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    const swaps = async () => (await work(m.id)).todos.filter((t) => t.kind === 'swap').map((t) => t.name);
+    expect(await swaps()).toEqual([]);
+    const img = (await api(ctx.app, ctx.owner, 'POST', '/api/dining/dishes/images', { mime: 'image/png', data: PNG })).body.id as number;
+    await media('红烧肉', { imageId: img });
+    expect(await swaps()).toEqual(['红烧肉']);
+    expect((await op('自助午餐', 'swap', { itemId: item['红烧肉'] })).body).toMatchObject({ moved: 1 });
+    expect((await cat()).pages.map((p) => [p.layout, p.dishIds])).toEqual([
+      ['trio_row', [pork]],
+      ['var_list_text_u1234abcd', [null, congee]],
+    ]);
+    expect(await swaps()).toEqual([]);
+  });
   await step('版本旧了拒绝（别人刚改过这份菜单）', async () => {
     const m = await menuOf('自助午餐');
     const r = await api(ctx.app, ctx.owner, 'POST', `/api/admin/emenu/menus/${m.id}/fill`, { version: m.version - 1 });
