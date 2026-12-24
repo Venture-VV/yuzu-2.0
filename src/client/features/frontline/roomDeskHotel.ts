@@ -22,6 +22,7 @@ import type { RoomHolds } from './roomDeskHolds';
 import { bookingCheckin, hotelStateTargets, hotelStateText, parseGuests } from './roomDeskMerge';
 import { askNote, askTag as askTagFor, isPartyHost, roomName, tagLike, type RoomTalk } from './roomDeskModel';
 import { keyed } from '../../lib/keysMode';
+import { useUsageOp } from './usageOps';
 
 export interface HotelCtx extends RoomTalk {
   staffName: string;
@@ -55,22 +56,10 @@ export const bookedSoon = (r: Room, now: number) => !!r.booking && new Date(r.bo
 export function useHotelOps(sel: Room | null, c: HotelCtx) {
   const usage = sel?.usage ?? null;
   const stay = sel?.hotel?.stay ?? null;
-  const open = useFrontdeskOp<UsageDetail>({
-    type: 'usage_open',
-    visitId: null,
-    spaceId: sel?.usage ? null : (sel?.spaceId ?? null),
-    staffName: c.staffName,
-    pick: (f) => (f.type === 'usage_open' ? f.usage : null),
-  });
-  const people = useFrontdeskOp<UsageDetail>({ type: 'usage_guest', visitId: null, usageId: usage?.id ?? null, staffName: c.staffName, pick: (f) => (f.type === 'usage_guest' ? f.usage : null) });
-  const end = useFrontdeskOp<UsageDetail>({ type: 'usage_end', visitId: null, usageId: usage?.id ?? null, staffName: c.staffName, pick: (f) => (f.type === 'usage_end' ? f.usage : null) });
-  const cancel = useFrontdeskOp<UsageDetail>({
-    type: 'usage_cancel',
-    visitId: null,
-    usageId: usage?.id ?? null,
-    staffName: c.staffName,
-    pick: (f) => (f.type === 'usage_cancel' ? f.usage : null),
-  });
+  const open = useUsageOp('usage_open', { spaceId: sel?.usage ? null : (sel?.spaceId ?? null) }, c.staffName);
+  const people = useUsageOp('usage_guest', { usageId: usage?.id ?? null }, c.staffName);
+  const end = useUsageOp('usage_end', { usageId: usage?.id ?? null }, c.staffName);
+  const cancel = useUsageOp('usage_cancel', { usageId: usage?.id ?? null }, c.staffName);
   const checkin = useFrontdeskOp<StayDetail>({ type: 'room_checkin', visitId: null, roomId: sel?.hotel?.id ?? null, staffName: c.staffName, pick: (f) => (f.type === 'room_checkin' ? f.stay : null) });
   const close = useFrontdeskOp<StayDetail>({ type: 'room_close', visitId: null, stayId: stay?.id ?? null, staffName: c.staffName, pick: (f) => (f.type === 'room_close' ? f.stay : null) });
 

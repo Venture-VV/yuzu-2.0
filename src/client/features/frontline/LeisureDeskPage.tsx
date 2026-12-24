@@ -66,6 +66,7 @@ import { DetailBox, LeisureRulesBox, RecentBox, SpaceCard, statusOf, TodayBox } 
 import { askNote, askRepairUntil } from './roomDeskModel';
 import { LeisureSwitch } from './LeisureSwitch';
 import { keyed, noKeys } from '../../lib/keysMode';
+import { useUsageOp } from './usageOps';
 
 const boardKey = ['usages', 'board'] as const;
 const PARK_URL = '/api/leisure/park-tickets';
@@ -185,27 +186,9 @@ export function LeisureDeskPage() {
   }, [allPending, all, dayQ.data, types]);
   const [focus, setFocus] = useState<Focus>({ spaceId: null, usageId: null });
   const staffName = session.staff.displayName;
-  const open = useFrontdeskOp<UsageDetail>({
-    type: 'usage_open',
-    visitId: null,
-    spaceId: waiting?.type === 'usage_open' ? (waiting.spaceId ?? null) : focus.spaceId,
-    staffName,
-    pick: (f) => (f.type === 'usage_open' ? f.usage : null),
-  });
-  const end = useFrontdeskOp<UsageDetail>({
-    type: 'usage_end',
-    visitId: null,
-    usageId: waiting?.type === 'usage_end' ? (waiting.usageIds?.[0] ?? null) : focus.usageId,
-    staffName,
-    pick: (f) => (f.type === 'usage_end' ? f.usage : null),
-  });
-  const cancel = useFrontdeskOp<UsageDetail>({
-    type: 'usage_cancel',
-    visitId: null,
-    usageId: waiting?.type === 'usage_cancel' ? (waiting.usageIds?.[0] ?? null) : focus.usageId,
-    staffName,
-    pick: (f) => (f.type === 'usage_cancel' ? f.usage : null),
-  });
+  const open = useUsageOp('usage_open', { spaceId: waiting?.type === 'usage_open' ? (waiting.spaceId ?? null) : focus.spaceId }, staffName);
+  const end = useUsageOp('usage_end', { usageId: waiting?.type === 'usage_end' ? (waiting.usageIds?.[0] ?? null) : focus.usageId }, staffName);
+  const cancel = useUsageOp('usage_cancel', { usageId: waiting?.type === 'usage_cancel' ? (waiting.usageIds?.[0] ?? null) : focus.usageId }, staffName);
   const waitOp = !waiting ? null : waiting.type === 'usage_open' ? open : waiting.type === 'usage_end' ? end : cancel;
   // 台位改房态（店主 2026-12-15）走房态中心的接口（操作编号类型 space_state）：这一页台位上有一笔没收到结果的，绑到那一台、先处理它
   const stateWaiting = useMemo(() => {
