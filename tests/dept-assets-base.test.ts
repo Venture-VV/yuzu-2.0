@@ -1,7 +1,17 @@
 // 部门资产的底座（迁移 1097、1098，docs/DEPT_ASSETS.md 第 2 节）：内置分类、管法怎么取、位置只能放在自己那个仓。
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { categoryText, effectiveManageMode, MANAGE_MODES, takesConsumption, takesDamage } from '../src/shared/material-categories';
+import {
+  CATEGORY_CODE_RE,
+  categoryText,
+  effectiveManageMode,
+  majorCodeOf,
+  MANAGE_MODE_HINTS,
+  MANAGE_MODE_LABELS,
+  MANAGE_MODES,
+  takesConsumption,
+  takesDamage,
+} from '../src/shared/material-categories';
 import { listMaterialCategories, manageModesOf } from '../src/server/modules/inventory/categories';
 import { matchesMaterial } from '../src/client/features/inventory/inputs';
 import type { Material } from '../src/shared/inventory';
@@ -32,10 +42,13 @@ describe('物品分类与管法', () => {
     const list = await listMaterialCategories(ctx.sql);
     expect(list).toHaveLength(46);
     const majors = new Map<string, Set<string>>();
-    for (const c of list) majors.set(c.code.slice(0, 2), (majors.get(c.code.slice(0, 2)) ?? new Set()).add(c.majorName));
+    for (const c of list) majors.set(majorCodeOf(c.code), (majors.get(majorCodeOf(c.code)) ?? new Set()).add(c.majorName));
+    expect(list.every((c) => CATEGORY_CODE_RE.test(c.code))).toBe(true);
     expect(majors.size).toBe(9);
     expect([...majors.values()].every((names) => names.size === 1)).toBe(true);
     expect(new Set(list.map((c) => c.manageMode))).toEqual(new Set(MANAGE_MODES));
+    expect(MANAGE_MODES.map((m) => MANAGE_MODE_LABELS[m])).toEqual(['消耗', '耐用', '商品', '布草']);
+    expect(MANAGE_MODES.every((m) => MANAGE_MODE_HINTS[m].length > 0)).toBe(true);
     // 物料的文字分类最多 16 个字：内置的写成「大类/小类」都放得下
     expect(Math.max(...list.map((c) => categoryText(c).length))).toBeLessThanOrEqual(16);
   });
