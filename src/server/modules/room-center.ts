@@ -105,6 +105,7 @@ import { lockCategories } from './table-types';
 import { loadFeePlans, saveFeePlan, saveFeePlans } from './room-fee-plans';
 import { feeEventText, registerRoomFeeRoutes, roomFeeCards } from './room-fee-board';
 import { arrangeOnlyGuest, orderOnlyCard, statusOnlyCard, statusOnlyCheckoutPreview } from './room-center-cards';
+import { assertSessionsKept, groupDispatchIds } from './room-dispatch';
 import { hotelRoomHomes, loadHotelLink } from './room-hotel-link';
 import { hotelCategoryOf } from '@shared/room-hotel-link';
 import { feeConvertPreview } from './room-fee-convert';
@@ -317,6 +318,8 @@ async function saveCategory(deps: Deps, id: number | null, raw: unknown, ctx: Op
         }
       }
       const at = ctx.at ?? new Date();
+      // 价格表的组头管派技师（JG57）：停用、改业态以后有的房不再归这一行，房里有派不了钟的钟单整笔拒绝（与价格表的写入同一条，写前写后各取一次）
+      const dispatching = await groupDispatchIds(tx);
       let targetId = id;
       if (id === null) {
         const [row] = await tx<{ id: number }[]>`
@@ -344,6 +347,7 @@ async function saveCategory(deps: Deps, id: number | null, raw: unknown, ctx: Op
                  version = version + 1, updated_by = ${ctx.actor.id}, updated_at = ${at}
           WHERE id = ${id}`;
       }
+      await assertSessionsKept(tx, dispatching);
       await writeAudit(tx, {
         staffId: ctx.actor.id,
         action: 'room_category',
