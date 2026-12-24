@@ -244,6 +244,7 @@ function AccountSheet({ id, manage, onClose }: { id: number | null; manage: bool
           <p className="text-[13px] text-ink-2">
             没结清 <span className="num font-bold">{formatYuan(d.account.outstandingCents)}</span>
             {d.account.creditLimitCents !== null ? ` · 额度 ${formatYuan(d.account.creditLimitCents)}` : ' · 额度不限'}
+            {(d.account.heldCents ?? 0) > 0 && <span data-testid="ar-held"> · 另有团员结账挂着 {formatYuan(d.account.heldCents!)}，占着额度，等团队一起结账时才成应收</span>}
           </p>
           <section>
             <h3 className="mb-1.5 text-[13px] font-bold text-ink-2">挂账</h3>
@@ -266,7 +267,16 @@ function AccountSheet({ id, manage, onClose }: { id: number | null; manage: bool
                     </>
                   ),
                 },
-                { key: 'signer', header: '签单人', cell: (c) => c.signer },
+                {
+                  key: 'signer',
+                  header: '签单人',
+                  cell: (c) => (
+                    <>
+                      {c.signer}
+                      {c.note && <span className="block text-[12px] text-ink-3">{c.note}</span>}
+                    </>
+                  ),
+                },
                 { key: 'amount', header: '挂账', numeric: true, cell: (c) => <Money cents={c.amountCents} /> },
                 { key: 'collected', header: '已回款', numeric: true, cell: (c) => <Money cents={c.collectedCents} /> },
                 { key: 'age', header: '挂了', numeric: true, cell: (c) => (c.status === 'open' && c.collectedCents < c.amountCents ? `${c.ageDays} 天` : '—') },

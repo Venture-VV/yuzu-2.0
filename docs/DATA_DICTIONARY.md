@@ -7,7 +7,7 @@
 「只追加」的表（账本、流水、审批动作、归档表）有触发器拒绝改删，改错走冲正或作废登记。
 列表里「键」：`PK` 主键；「引用」是外键指向的表。
 
-共 632 张表、7639 列。
+共 632 张表、7648 列。
 
 ## 目录
 
@@ -630,6 +630,7 @@ v0.7.30（主线）审批中心（docs/APPROVALS.md，默认 A1–A10 待确认�
 | voided_at | timestamp with time zone |  | 是 |  |  |  |
 | created_by | bigint |  |  |  | staff |  |
 | created_at | timestamp with time zone |  |  | now() |  |  |
+| note | text |  |  | ''::text |  | CX100：这笔挂账的说明——团员结账离场时挂的写「团员 B8205 · 主手牌 B8191」；普通结账挂的为空串 |
 
 ### ar_collections
 
@@ -8039,7 +8040,7 @@ v0.7.32（主线）付款流 第二部分（docs/PAYMENTS.md 第 4 节，默认 
 | store_id | bigint |  |  | yuzu_store() | stores | 门店 |
 | deposit_no | text |  |  |  |  | 押金单号（YJ…） |
 | visit_id | bigint |  |  |  | visits | 押在哪一次来访（手牌）上；换牌后跟着来访走 |
-| method | text |  |  |  |  | 收的方式：cash 现金 / wechat 微信 / alipay 支付宝 / bank_card 银行卡 / wallet 会员储值 |
+| method | text |  |  |  |  | 收的方式：cash 现金 / wechat 微信 / alipay 支付宝 / bank_card 银行卡 / wallet 会员储值 / on_account 挂账（只有团员结账离场自付的能挂，CX100，还没进钱箱） |
 | amount | bigint |  |  |  |  | 押金金额（分） |
 | member_id | bigint |  | 是 |  | members | 从哪位会员的储值扣的；不是储值的为空 |
 | consumption_id | bigint |  | 是 |  | consumptions | 储值扣押金的那张消费单 |
@@ -8064,6 +8065,13 @@ v0.7.32（主线）付款流 第二部分（docs/PAYMENTS.md 第 4 节，默认 
 | payer_note | text |  |  | ''::text |  | 8.3.28 I05：谁付的（例如「由 A8075 代付当前消费」），打在预付确认单上；不填为空串 |
 | pay_tx_id | bigint |  | 是 |  | pay_transactions | 这笔预付用的是哪笔扫码的钱：收银台改版 CX12 结账时替留下的手牌先付（paid_in_checkout_id 是那张结账单），或 CX89 团员结账离场、AW3 锁牌外出时自己扫码付的（paid_in_checkout_id 空）；多出的、单独退的原路退回付款人（CX13）。空 = 不是扫码的钱 |
 | paid_in_checkout_id | bigint |  | 是 |  | checkouts | 收银台改版 CX12：在哪张结账单里和离场的手牌一起收的（买单不离场）；空 = 单独收的 |
+| carried | boolean |  |  | false |  | CX100：照原方式转记——团员结账离场时用会员卡、挂账付的，团队最后一起结账时照原来的方式转到结账单（不退回原卡、不改收现金）；现金类与普通的储值预付为 false |
+| ar_account_id | bigint |  | 是 |  | ar_accounts | CX100：团员结账离场时挂账的，挂到哪个协议单位（押着时占着它的额度，最后结账时才记成应收）；别的方式为空 |
+| fx_currency | text |  | 是 |  |  | CX100：团员结账离场时收的是外币现金的币种（只有 HKD）；空 = 人民币 |
+| fx_tendered | integer |  | 是 |  |  | CX100：客人实给的港元（港仙），全部进钱箱；一笔港元付几张牌的只记在第一段预付上 |
+| fx_rate_ppm | integer |  | 是 |  |  | CX100：收款时的汇率快照：每 1 港元折多少人民币（百万分之一，920000 = 0.92） |
+| fx_worth | integer |  | 是 |  |  | CX100：实给的港元折成人民币（分，向下取整）= 这一笔收款 + 找零；付几张牌的是整笔的 |
+| fx_change | integer |  | 是 |  |  | CX100：从钱箱找给客人的人民币（分） |
 
 ### team_overage_alerts
 
@@ -8666,6 +8674,7 @@ v0.7.0 S6 技师第一步（ROADMAP 第 10 节：先做技师名册和「挂技�
 | removed_by | bigint |  | 是 |  | staff | 撤掉的人 |
 | removed_at | timestamp with time zone |  | 是 |  |  |  |
 | remove_reason | text |  | 是 |  |  | 撤掉的原因 |
+| leave_cents | bigint |  | 是 |  |  | CX100：团员结账离场时这张券抵了他自己付的多少（分）；团队最后一起结账照这个数抵，不多抵主手牌的。空 = 没在离场时用过，照面值算 |
 
 ### visit_group_events
 

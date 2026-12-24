@@ -77,7 +77,8 @@ export function awayTargetsOf(v: { id: number; tag: { code: string } }, mates: r
 }
 
 /** AW3、AW4：外出收预付在收款区里灰着的几种（会员卡、港元、挂账）写的原因 */
-export const AWAY_PAY_OFF = '外出收预付收扫码、现金、POS 机、微信、支付宝；会员储值在 F2 那一问里选「会员储值收预付」，港元、挂账结账时再用';
+const AWAY_OFF_TEXT = '外出收预付收扫码、现金、POS 机、微信、支付宝；会员储值在 F2 那一问里选「会员储值收预付」，港元、挂账结账时再用';
+export const AWAY_PAY_OFF = { wallet: AWAY_OFF_TEXT, hkd: AWAY_OFF_TEXT, account: AWAY_OFF_TEXT };
 
 /** 外出收预付时收款区的「应收」：只这几张此刻的应收，不带会员价、券、抹零、服务费（这些结账时再算） */
 export function awayPayRows(plan: AwayPlan | null) {

@@ -111,22 +111,22 @@ async function computeTotals(db: Db, date: string): Promise<SettlementTotals> {
 
 /**
  * 客房押金（S7）与手牌押金（8.2.1）：当天收、退（按收款方式），以及当天结束时押着的押金余额。
- * 手牌押金从会员储值扣的不是钱箱里的钱（是储值消费单与撤销单，会员日结里有），不列在这里
+ * 手牌押金从会员储值扣的不是钱箱里的钱（是储值消费单与撤销单，会员日结里有），挂账的（CX100 团员结账离场时挂的）还没收到钱，都不列在这里
  */
 async function depositTotals(db: Db, date: string): Promise<SettlementDeposits> {
   const rows = await db<{ kind: string; method: PaymentMethod; count: number; amount: number }[]>`
     SELECT kind, method, count(*) AS count, sum(amount) AS amount FROM (
       SELECT kind, method, amount FROM room_deposits WHERE business_date = ${date} AND stay_id IN (SELECT id FROM room_stays WHERE store_id = ${sid()})
       UNION ALL
-      SELECT 'receive', method, amount FROM tag_deposits WHERE business_date = ${date} AND store_id = ${sid()} AND method <> 'wallet'
+      SELECT 'receive', method, amount FROM tag_deposits WHERE business_date = ${date} AND store_id = ${sid()} AND method NOT IN ('wallet', 'on_account')
       UNION ALL
-      SELECT 'refund', method, amount FROM tag_deposits WHERE refund_business_date = ${date} AND store_id = ${sid()} AND method <> 'wallet'
+      SELECT 'refund', method, amount FROM tag_deposits WHERE refund_business_date = ${date} AND store_id = ${sid()} AND method NOT IN ('wallet', 'on_account')
     ) x GROUP BY kind, method ORDER BY kind, method`;
   const [held] = await db<{ amount: number }[]>`
     SELECT (SELECT coalesce(sum(CASE WHEN kind = 'receive' THEN amount ELSE -amount END), 0)
             FROM room_deposits WHERE business_date <= ${date} AND stay_id IN (SELECT id FROM room_stays WHERE store_id = ${sid()}))
          + (SELECT coalesce(sum(amount), 0) FROM tag_deposits
-            WHERE store_id = ${sid()} AND method <> 'wallet' AND business_date <= ${date} AND (refund_business_date IS NULL OR refund_business_date > ${date})) AS amount`;
+            WHERE store_id = ${sid()} AND method NOT IN ('wallet', 'on_account') AND business_date <= ${date} AND (refund_business_date IS NULL OR refund_business_date > ${date})) AS amount`;
   const pick = (kind: string) => rows.filter((r) => r.kind === kind).map(({ method, count, amount }) => ({ method, count, amount }));
   return { received: pick('receive'), refunded: pick('refund'), held: held!.amount };
 }
