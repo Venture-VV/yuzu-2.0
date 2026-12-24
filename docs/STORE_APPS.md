@@ -73,7 +73,7 @@
 
 ### 3.5 核对（不用安卓设备）
 
-- `bash android-store-app/build-apk.sh --check` 在普通 JVM 上跑：读卡报文（与 TS 版同一份样例）、打印中继（连接上限、停止与重开）、本机桥（握手、来源与 Host 检查、报文）、实例核对与更新规则（`InstanceGate`、`UpdatePolicy`）。CI 还没接，开发会话改了外壳要自己跑。
+- `bash android-store-app/build-apk.sh --check` 在普通 JVM 上跑：读卡报文（与 TS 版同一份样例）、打印中继（连接上限、停止与重开）、本机桥（握手、来源与 Host 检查、报文）、实例核对与更新规则（`InstanceGate`、`UpdatePolicy`）。CI 还没接，开发会话改了外壳要自己跑。可选，不排期：在 `ci.yml` 加一个只在改到 `android-store-app/**` 时跑的任务，测试计划里给这个目录单列归类（现在按认不出归属跑全量）；要改工作流，单独一个 PR、走 `--direct`（来源 #916）。
 - 本机桥发出的 hello / pong / card / status / error 要能被主线 `src/shared/devices.ts` 的 `parseBridgeMessage` 解析（`BridgeCheck` 可把收到的报文写进文件，再用它核一遍）。
 
 ### 3.6 回退
