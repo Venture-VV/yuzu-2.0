@@ -123,13 +123,14 @@ test.describe('8.0.18 ERP 的信息架构', () => {
     await login(page, 'linlan');
     await page.goto('/purchasing');
     const tabs = page.getByTestId('purchasing-tabs').getByRole('link');
-    await expect(tabs).toHaveText([/^采购单$/, /^询价比价$/, /^补货建议/, /^下单物料$/, /^急采$/, /^供应商比价$/, /^供应商评分$/, /^集采导入$/]);
+    await expect(tabs).toHaveText([/^采购单$/, /^询价比价$/, /^补货建议/, /^下单物料$/, /^急采$/, /^价格确认/, /^供应商比价$/, /^供应商评分$/, /^集采导入$/]);
     await expect(page.getByTestId('purchasing-tab-orders')).toHaveAttribute('aria-current', 'page');
     for (const [testId, url] of [
       ['sourcing-link', /\/purchasing\/sourcing$/],
       ['suggestions-link', /\/purchasing\/suggestions$/],
       ['ordered-link', /\/purchasing\/ordered$/],
       ['urgent-link', /\/purchasing\/urgent$/],
+      ['prices-link', /\/purchasing\/prices$/],
       ['compare-link', /\/purchasing\/compare$/],
       ['scores-link', /\/purchasing\/scores$/],
       ['request-import-link', /\/purchasing\/import$/],
@@ -138,7 +139,7 @@ test.describe('8.0.18 ERP 的信息架构', () => {
       await expect(page, testId).toHaveURL(url);
       await expect(page.getByTestId(testId), testId).toHaveAttribute('aria-current', 'page');
       // 每个子页都还有这一排（不用点「返回」）
-      await expect(page.getByTestId('purchasing-tabs').getByRole('link')).toHaveCount(8);
+      await expect(page.getByTestId('purchasing-tabs').getByRole('link')).toHaveCount(9);
     }
     await page.getByTestId('purchasing-tab-orders').click();
     await expect(page).toHaveURL(/\/purchasing$/);
