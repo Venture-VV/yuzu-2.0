@@ -193,6 +193,10 @@ test('岗位职权数据（P04）', async ({ step }) => {
         // 1072（店主 2026-12-22 断点 1 方案 A）：维护技师名册与排班休假审批（technician.manage）纳入总经办与保健部负责人
         'gmo',
         'wellness.lead',
+        // 1099（店主 2026-12-25 DA3）：财务部负责人管物品分类，外联部负责人与员工建 SKU 与供应商
+        'finance.lead',
+        'outreach.lead',
+        'outreach.staff',
       ].map((k) => ['suggestions', k]),
     );
     // 1072：technician.manage 默认给总经办与保健部负责人，保健部员工没有

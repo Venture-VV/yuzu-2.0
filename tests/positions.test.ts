@@ -96,7 +96,7 @@ describe('权限模板（表 3 逐列）', () => {
     });
     await step('管理员（各部门员工）：不能审核审批、不能配置账号权限与基础数据；只有财务部员工能看本岗账务、大客户部员工能登记权益', () => {
       for (const d of TABLE3_DEPARTMENTS) {
-        const cols = columnsOf(positionDefaults(`${d}.staff`, ALL_PERMISSIONS));
+        const cols = columnsOf(withoutOwnerGrants(`${d}.staff`, positionDefaults(`${d}.staff`, ALL_PERMISSIONS)));
         for (const c of ['approve', 'account', 'base'] as PermissionColumn[]) expect(cols.has(c), `${d}.staff ${c}`).toBe(false);
         expect(cols.has('cross'), `${d}.staff cross`).toBe(false);
         expect(cols.has('dept'), `${d}.staff dept`).toBe(d === 'finance');
@@ -409,7 +409,12 @@ describe('店主点名给的例外（OWNER_GRANTS）', () => {
     expect(positionDefaults('gmo', ALL_PERMISSIONS)).toContain('technician.manage');
     expect(positionDefaults('wellness.staff', ALL_PERMISSIONS)).not.toContain('technician.manage');
     expect(positionDefaults('dining.lead', ALL_PERMISSIONS)).not.toContain('technician.manage');
-    // 例外只有这两项：别的「基础数据 / 价格配置」照旧没有
-    expect(Object.values(OWNER_GRANTS).flat().sort()).toEqual(['dish.import', 'dish.import', 'technician.manage', 'technician.manage']);
+    // 店主 2026-12-25 DA3：财务维护分类表、采购建 SKU；部门档案只有总裁、技术支持部，总经办三项都不默认给
+    const holders = (perm: Permission) => POSITIONS.filter((p) => !hasAllPermissions(p.key) && positionDefaults(p.key, ALL_PERMISSIONS).includes(perm)).map((p) => p.key);
+    expect(holders('inventory.category')).toEqual(['finance.lead']);
+    expect(holders('inventory.master').sort()).toEqual(['outreach.lead', 'outreach.staff']);
+    expect(holders('inventory.department')).toEqual([]);
+    // 例外只有这四项：别的「基础数据 / 价格配置」照旧没有
+    expect(Object.values(OWNER_GRANTS).flat().sort()).toEqual(['dish.import', 'dish.import', 'inventory.category', 'inventory.master', 'inventory.master', 'technician.manage', 'technician.manage']);
   });
 });

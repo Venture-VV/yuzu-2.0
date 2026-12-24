@@ -27,7 +27,12 @@ export function CategoriesTab() {
   const [importing, setImporting] = useState(false);
   const [assigning, setAssigning] = useState(false);
   const rows = q.data?.rows ?? [];
-  const majors = [...new Set(rows.map((r) => majorCodeOf(r.code)))].map((code) => ({ code, rows: rows.filter((r) => majorCodeOf(r.code) === code) }));
+  // 列表只列在用的（docs/CONVENTIONS.md 第 4 节）：停用的点「已停用 N」单独看
+  const [inactiveOnly, setInactiveOnly] = useState(false);
+  const inactiveCount = rows.filter((r) => !r.active).length;
+  const inactiveOn = inactiveOnly && inactiveCount > 0;
+  const shown = rows.filter((r) => r.active !== inactiveOn);
+  const majors = [...new Set(shown.map((r) => majorCodeOf(r.code)))].map((code) => ({ code, rows: shown.filter((r) => majorCodeOf(r.code) === code) }));
   const left = q.data?.unclassified;
   return (
     <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-5 py-4 md:px-7" data-testid="info-categories">
@@ -42,6 +47,11 @@ export function CategoriesTab() {
         <>
           <div className="mb-3 flex flex-wrap items-center gap-2">
             <p className="min-w-0 flex-1 basis-64 text-[13px] text-ink-3">新 SKU 的编码 = 小类 4 位 + 流水 6 位，选了小类自动编。停用的小类不再给新 SKU 选，已经归好的不受影响。</p>
+            {inactiveCount > 0 && (
+              <Button size="sm" variant={inactiveOn ? 'primary' : 'secondary'} aria-pressed={inactiveOn} onClick={() => setInactiveOnly((v) => !v)} data-testid="category-inactive-filter">
+                已停用 {inactiveCount}
+              </Button>
+            )}
             {editable && (
               <>
                 <Button size="sm" variant="secondary" icon={<Upload className="size-4" />} onClick={() => setImporting(true)} data-testid="category-import-open">
