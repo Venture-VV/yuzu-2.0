@@ -529,7 +529,7 @@ test.describe('ERP 供应链：浮层与小部件不压别的图层（2026-12-14
         { width: 360, height: 800 },
       ]) {
         await page.setViewportSize(size);
-        for (const url of ['/inventory/new/damage', '/purchasing/new']) {
+        for (const url of ['/inventory/new/issue', '/purchasing/new']) {
           await page.goto(url);
           const input = page.getByRole('combobox', { name: '添加物料' });
           await input.scrollIntoViewIfNeeded();
@@ -539,6 +539,11 @@ test.describe('ERP 供应链：浮层与小部件不压别的图层（2026-12-14
           await expectNoTextOverlap(list, `${size.width} 宽 ${url} 的物料下拉`);
           await page.keyboard.press('Escape');
         }
+        // 报损单 2026-12-25 起打开就列出现有的，没有下拉
+        await page.goto('/inventory/new/damage');
+        const fill = page.getByTestId('stock-fill');
+        await expect(fill.getByText(/0101\d{6}/).first()).toBeVisible();
+        await expectNoTextOverlap(fill, `${size.width} 宽 报损单的列表`);
       }
 
       for (const size of [
