@@ -52,6 +52,8 @@ import { enabledErpModules, erpModuleDisabled } from '../erp';
 import { readContent } from '../contracts/content';
 import { getPaymentRequest } from '../payments/requests';
 import { poContract, reviewsOf } from '../contracts/ledger';
+import type { ManageMode } from '@shared/material-categories';
+import { manageModeSql } from '../inventory';
 import { loadInventorySettings } from '../inventory/common';
 import { loadSettings } from '../settings';
 import { actionsOf, delegatorsOf, eligibleAt, requiredOf, staffNames, standingOf } from './engine';
@@ -419,11 +421,12 @@ async function digestOf(db: Db, kind: ApprovalDocKind, docId: number, requestId:
           countedMilli: number | null;
           diffReason: CountReason | 'pending' | null;
           diffNote: string;
+          mode: ManageMode;
         }[]
       >`
         SELECT l.id, m.name, m.specification AS spec, l.qty_milli, l.inventory_unit, l.amount_cents, l.price_cents, m.ref_price_cents, l.factor_milli,
-               l.book_milli, l.counted_milli, l.diff_reason, l.diff_note
-        FROM inv_doc_lines l JOIN materials m ON m.id = l.material_id WHERE l.doc_id = ${docId} ORDER BY l.line_no`;
+               l.book_milli, l.counted_milli, l.diff_reason, l.diff_note, ${manageModeSql(db)} AS mode
+        FROM inv_doc_lines l JOIN materials m ON m.id = l.material_id LEFT JOIN material_categories mc ON mc.id = m.category_id WHERE l.doc_id = ${docId} ORDER BY l.line_no`;
       const count = d.docType === 'count';
       return {
         // 急采（8.0.1）在「采购 → 急采」里看
@@ -453,7 +456,7 @@ async function digestOf(db: Db, kind: ApprovalDocKind, docId: number, requestId:
                       countedMilli: Number(l.countedMilli ?? 0),
                       diffMilli: l.qtyMilli,
                       pct: variancePct(book, l.qtyMilli),
-                      big: isBigVariance(book, l.qtyMilli, est, settings),
+                      big: isBigVariance(book, l.qtyMilli, est, settings, l.mode),
                       reason: l.diffReason && l.diffReason !== 'pending' ? COUNT_REASON_LABELS[l.diffReason] : null,
                       reasonNote: l.diffNote,
                     },

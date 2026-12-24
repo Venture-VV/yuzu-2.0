@@ -1,0 +1,87 @@
+// 部门资产页上的申购、入库、盘点三个按钮，和每一行的「申购」（店主 2026-12-25，docs/DEPT_ASSETS.md 第 4、9 节）。
+// 盘点接到按位置盘点；申购、入库现在接到现有的商城、待签收与初始库存，一键申购（E 线）、入库（D 线）做好以后只改这个文件。
+
+import { useState } from 'react';
+import { Link, useNavigate } from 'react-router';
+import { ChevronRight, ClipboardCheck, PackagePlus, ShoppingCart } from 'lucide-react';
+import { useCan, useSession } from '../../lib/session';
+import { Dialog } from '../../components/Overlay';
+import { Button } from '../../components/ui';
+
+export interface EntryContext {
+  dept: { id: number; name: string };
+  /** 本部门的人（或店主）：能签收、补录、登记虚拟资产 */
+  mine: boolean;
+  /** 能盘点：本部门的人、管所有小仓的 */
+  canCount: boolean;
+  unsigned: number;
+}
+
+/** 能不能申购：有「提需求」、商城开着 */
+export function useCanRequest(): boolean {
+  const can = useCan();
+  const session = useSession();
+  return can('request.create') && session.erpModules.includes('shop');
+}
+
+/** 某一样东西去申购的地址 */
+export const requestLinkFor = (_item: { materialId: number }) => '/erp/shop';
+
+export function EntryActions({ dept, mine, canCount, unsigned }: EntryContext) {
+  const canRequest = useCanRequest();
+  const [inbound, setInbound] = useState(false);
+  const navigate = useNavigate();
+  const go = (to: string) => {
+    setInbound(false);
+    void navigate(to);
+  };
+  const here = `/erp/dept-assets?dept=${dept.id}`;
+  const ways = [
+    { to: `${here}&view=todo`, title: `签收仓库发来的${unsigned ? `（${unsigned} 张）` : ''}`, hint: '对着实物点好数再签收', testId: 'inbound-sign' },
+    { to: `/erp/dept-assets/new/opening?dept=${dept.id}`, title: '早就有、账上没有的', hint: '补录现有数量，要负责人确认', testId: 'dept-new-opening' },
+    { to: `${here}&view=virtual`, title: '软件、会员、账号', hint: '登记成虚拟资产，不占库存', testId: 'inbound-virtual' },
+  ];
+  return (
+    <div className="flex w-full gap-2 sm:w-auto">
+      {canRequest && (
+        <Link to="/erp/shop" className="flex-1 sm:flex-none" data-testid="dept-request">
+          <Button variant="primary" icon={<ShoppingCart className="size-4" />} className="w-full">
+            申购
+          </Button>
+        </Link>
+      )}
+      {mine && (
+        <Button variant="secondary" icon={<PackagePlus className="size-4" />} className="flex-1 sm:flex-none" onClick={() => setInbound(true)} data-testid="dept-inbound">
+          入库
+        </Button>
+      )}
+      {canCount && (
+        <Link to={`/erp/dept-count?dept=${dept.id}`} className="flex-1 sm:flex-none" data-testid="dept-new-count">
+          <Button variant="secondary" icon={<ClipboardCheck className="size-4" />} className="w-full">
+            盘点
+          </Button>
+        </Link>
+      )}
+      <Dialog open={inbound} onClose={() => setInbound(false)} title="入库" description="东西是怎么来的？">
+        <ul className="space-y-2">
+          {ways.map((w) => (
+            <li key={w.to}>
+              <button
+                type="button"
+                onClick={() => go(w.to)}
+                className="flex min-h-14 w-full items-center gap-3 rounded-lg border border-line px-4 py-2.5 text-left hover:border-pine"
+                data-testid={w.testId}
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[14.5px] font-bold">{w.title}</span>
+                  <span className="block text-[12.5px] text-ink-3">{w.hint}</span>
+                </span>
+                <ChevronRight className="size-4 shrink-0 text-ink-4" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      </Dialog>
+    </div>
+  );
+}

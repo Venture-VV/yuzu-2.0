@@ -1327,7 +1327,7 @@ function Departments({ editable }: { editable: boolean }) {
         部门主管：需求单要主管先确认时（「ERP 设置 → 采购规则」里定哪些要确认）由他确认，确认以后采购才能审核通过。没设主管的部门不拦。
       </p>
       <p className="mb-3 text-[12.5px] leading-relaxed text-ink-3">
-        每个部门有一个小仓（新建部门时自动建）：仓库登记领料进部门小仓，部门在「本部门小仓」签收、耗用、盘点。停用部门前要先把它的小仓清空（退回总仓或盘点到 0）。
+        每个部门有一个小仓（新建部门时自动建）：仓库登记领料进部门小仓，部门在「部门资产」签收、耗用、盘点。停用部门前要先把它的小仓清空（退回总仓或盘点到 0）。
       </p>
       <div className="overflow-hidden rounded-lg border border-line bg-card shadow-card">
         <div className="hidden grid-cols-[minmax(0,1fr)_11rem_9.5rem] gap-3 border-b border-line bg-paper-2/60 px-4 py-2 text-[12.5px] font-semibold text-ink-3 sm:grid">

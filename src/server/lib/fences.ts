@@ -300,8 +300,14 @@ export const FENCED_OPS = [
   // 部门自己的东西（迁移 1083，docs/DEPT_ITEMS.md）：虚拟资产的登记与改动（ref_id 是那条资产）、部门退库的提交与处理（ref_id 是那张申请）
   'virtual_asset',
   'dept_return',
+  // 部门按位置盘点（迁移 1108）：开始、存一处、提交、不盘了（ref_id 是那次盘点）
+  'stock_count',
   // 申请后终止（迁移 1085）：申请、同意、不同意、撤回（ref_id 是那张需求单）
   'request_stop',
+  // 小仓的位置（迁移 1104，docs/DEPT_ASSETS.md 第 4 节）：设位置、标东西放哪（ref_id 是那个小仓）
+  'dept_place',
+  // 库存单据（迁移 1104）：部门资产页上直接填的耗用、报损走「结果待确认」（ref_id 是那张单）
+  'inv_doc',
 ] as const;
 export type FencedOp = (typeof FENCED_OPS)[number];
 

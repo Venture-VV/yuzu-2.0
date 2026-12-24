@@ -4,7 +4,7 @@
 
 import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Navigate } from 'react-router';
+import { Navigate, Link, useSearchParams } from 'react-router';
 import { Plus, Printer, ScanLine } from 'lucide-react';
 import {
   ASSET_CATEGORIES,
@@ -46,7 +46,9 @@ export function AssetsPage() {
   const [status, setStatus] = useState<AssetStatus | ''>('');
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [creating, setCreating] = useState(false);
-  const [openId, setOpenId] = useState<number | null>(null);
+  // 从「找不到的设备」、通知点进来直接打开那一张（?asset=）
+  const [params] = useSearchParams();
+  const [openId, setOpenId] = useState<number | null>(() => Number(params.get('asset')) || null);
   const qs = new URLSearchParams(Object.entries({ q, status }).filter(([, v]) => v) as [string, string][]).toString();
   const cards = useQuery({ queryKey: [...KEY, 'list', qs], queryFn: () => api.get<AssetCard[]>(`/api/erp/assets?${qs}`) });
   if (!can('asset.read')) return <Navigate to="/erp" replace />;
@@ -141,7 +143,17 @@ export function AssetsPage() {
             />
           </>
         ) : (
-          <StocktakeView manage={manage} />
+          <>
+            <p className="text-[13px] leading-relaxed text-ink-3">
+              部门盘点时会一起盘本部门的设备，这里扫码盘的也算数。
+              {manage && (
+                <Link to="/erp/dept-count/missing" className="ml-1 font-semibold text-lake underline-offset-2 hover:underline">
+                  看部门说找不到的设备
+                </Link>
+              )}
+            </p>
+            <StocktakeView manage={manage} />
+          </>
         )}
       </div>
       <CreateDialog open={creating} onClose={() => setCreating(false)} />

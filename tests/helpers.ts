@@ -845,6 +845,12 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '1100_dept_assets_category_perms_validate.sql',
   '1101_dept_cost.sql',
   '1102_dept_cost_validate.sql',
+  '1104_dept_place_ops.sql',
+  '1105_dept_place_ops_validate.sql',
+  '1108_dept_counts.sql',
+  '1109_dept_counts_validate.sql',
+  '1110_dept_count_assets.sql',
+  '1111_dept_count_assets_validate.sql',
 ];
 
 /** 从 first（含）起到最后一个迁移：升级用例从某个版本的库升级时应该应用的迁移 */

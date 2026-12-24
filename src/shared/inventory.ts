@@ -2,6 +2,7 @@
 
 import type { ManageMode } from './material-categories';
 import type { ApprovalBrief } from './approvals';
+import type { ManageMode } from './material-categories';
 import type { ExpiryLot } from './supply';
 import type { PriceCompare } from './purchasing';
 
@@ -163,6 +164,14 @@ export interface WarehouseStockRow {
   counterUse: boolean;
   /** 补货方式（迁移 161）：按需采购的不提醒 */
   replenishMode: ReplenishMode;
+  /** 实际的管法与归到的小类（docs/DEPT_ASSETS.md 第 2.1 节）；还没归类的小类为空、管法按消耗 */
+  manageMode: ManageMode;
+  categoryCode: string | null;
+  /** 换过的旧编码、条码：搜索认得出 */
+  formerCodes: string[];
+  barcode: string | null;
+  purchaseUnit: string;
+  purchaseFactorMilli: number;
 }
 
 /** 领料单的部门签收（#17 第二次验收） */
@@ -252,6 +261,8 @@ export interface InventorySettings {
   /** 盘点大差异（v0.7.30，A8）：差异数量超过账面的这个百分比（默认 2），或差异金额超过这个金额（分，默认 ¥500） */
   countBigPct: number;
   countBigCents: number;
+  /** 部门的设备、虚拟资产几个月盘一次（docs/DEPT_ASSETS.md 第 5.2 节，默认 3） */
+  assetCountMonths: number;
   approvalRules: ApprovalRules;
   /** 库管入库（8.1.9，KR6）：不选采购单的收货入口，默认开；关掉以后入口隐藏、接口拒绝，已经入的照旧 */
   directReceipt: boolean;
@@ -264,9 +275,17 @@ export const DEFAULT_COUNT_BIG_CENTS = 50_000;
 /**
  * 盘点这一行是不是「大差异」（v0.7.30，A8）：差异数量超过账面数的 countBigPct%（账面是 0 的有差异就算），
  * 或差异金额（差异数量 × 参考价，取绝对值）超过 countBigCents。没有参考价的只按比例看。
+ * 耐用的（扫把、椅子，DA17）只看金额、不看比例；没有参考价的耐用品看不出金额，照旧按比例。
  */
-export function isBigVariance(bookMilli: number, diffMilli: number, diffAmountCents: number | null, rules: Pick<InventorySettings, 'countBigPct' | 'countBigCents'>): boolean {
+export function isBigVariance(
+  bookMilli: number,
+  diffMilli: number,
+  diffAmountCents: number | null,
+  rules: Pick<InventorySettings, 'countBigPct' | 'countBigCents'>,
+  mode: ManageMode = 'consume',
+): boolean {
   if (diffMilli === 0) return false;
+  if (mode === 'durable' && diffAmountCents !== null) return Math.abs(diffAmountCents) > rules.countBigCents;
   if (bookMilli === 0) return true;
   if (Math.abs(diffMilli) * 100 > Math.abs(bookMilli) * rules.countBigPct) return true;
   return diffAmountCents !== null && Math.abs(diffAmountCents) > rules.countBigCents;
@@ -366,6 +385,10 @@ export const RECONCILE_CYCLE_LABELS: Record<ReconcileCycle, { title: string; hin
 };
 
 export interface Material {
+  /** 实际的管法（docs/DEPT_ASSETS.md 第 2.1 节）：部门小仓的带；总仓的接口还没给时为空 */
+  manageMode?: ManageMode;
+  /** 换过的旧编码：搜索认得出 */
+  formerCodes?: string[];
   id: number;
   code: string;
   name: string;

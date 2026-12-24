@@ -27,7 +27,9 @@ import {
   type ReceiptMeasure,
 } from '@shared/inventory';
 import type { SupplierSettlement } from '@shared/expenses';
+import type { ManageMode } from '@shared/material-categories';
 import { can, type Permission } from '@shared/permissions';
+import { consumptionNoteMissing } from '@shared/supply';
 import { fitsDecimals, formatQty, lineAmountCents, priceChangePercent, toBaseQty } from '@shared/quantity';
 import { isUniqueViolation, type Db, type Tx } from '../../db';
 import { guard } from '../../auth/guard';
@@ -35,7 +37,7 @@ import { SYSTEM_STOCK_USERNAME } from '../system-staff';
 import { writeAudit } from '../../lib/audit';
 import type { Actor, Deps } from '../../lib/context';
 import { AppError, badRequest, conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
-import { lockOpKey } from '../../lib/fences';
+import { assertNotFenced, lockOpKey } from '../../lib/fences';
 import { idParam, parse } from '../../lib/validate';
 import {
   applyMove,
@@ -64,6 +66,7 @@ import { storeTimeZone } from '../../lib/dates';
 import { hashRequest } from '../../lib/idempotency';
 import { approvalBrief, approveCurrent, closeApproval, returnCurrent, submitForApproval } from '../approvals/engine';
 import { docProcurement } from '../request-reissue';
+import { manageModeSql } from './categories';
 import { urgentPlan } from './urgent';
 import { canSeePrices, priceGuard } from './price-guard';
 import { attachReceiptPhotos, receiptAttachments } from './attachments';
@@ -194,8 +197,9 @@ const DocBody = z.discriminatedUnion('docType', [
     docType: z.literal('direct_use'),
     ...Header,
     ...WarehouseField,
-    // 8.0.7 起原来的「耗用用途」文字叫「说明」（照旧必填）；用途从列表选、经办人选员工（2.3，迁移 098），自动生成的耗用不带
-    note: z.string().trim().min(2, '请填写说明').max(200),
+    // 8.0.7 起原来的「耗用用途」文字叫「说明」；用途从列表选、经办人选员工（2.3，迁移 098），自动生成的耗用不带。
+    // 2026-12-25 起选了用途的可以不写说明，用途是「其他」或没带用途的照旧要写（consumptionNoteMissing）
+    note: z.string().trim().max(200).default(''),
     purpose: z.string().trim().min(1, '请选择用途').max(12, '用途最多 12 个字').nullable().default(null),
     handlerId: id.nullable().default(null),
     lines: lines(QtyLine),
@@ -908,7 +912,12 @@ export async function receivedByPoLine(db: Db, poId: number, excludeDocId: numbe
  * 耗用的用途与经办人（8.0.7 2.3）：用途要在「门店基本规则 → 可调的数值」的列表里；经办人要是在职员工，没选的默认是自己。
  * 没带用途的（旧的调用、自动生成的）两样都不记。
  */
-async function prepareUse(db: Db, purpose: string | null, handlerId: number | null, actor: Actor): Promise<{ usePurpose: string | null; useHandlerId: number | null }> {
+async function prepareUse(
+  db: Db,
+  { purpose, handlerId, note }: { purpose: string | null; handlerId: number | null; note: string },
+  actor: Actor,
+): Promise<{ usePurpose: string | null; useHandlerId: number | null }> {
+  if (consumptionNoteMissing(purpose, note)) throw badRequest('请填写说明');
   if (purpose === null) {
     if (handlerId !== null) throw badRequest('请选择用途');
     return { usePurpose: null, useHandlerId: null };
@@ -1007,7 +1016,7 @@ async function prepare(
         body.lines.map((l) => l.materialId),
       );
       if (body.docType !== 'issue' && wh?.kind === 'department') assertNoCounterUse(mats, 'dept');
-      const use = body.docType === 'direct_use' ? await prepareUse(db, body.purpose, body.handlerId, actor) : { usePurpose: null, useHandlerId: null };
+      const use = body.docType === 'direct_use' ? await prepareUse(db, body, actor) : { usePurpose: null, useHandlerId: null };
       return {
         ...empty,
         ...use,
@@ -1378,11 +1387,14 @@ async function approvalAmount(db: Db, docId: number): Promise<number | null> {
 /** 盘点单里的「大差异」行（v0.7.30，A8）：差异超过账面的 2% 或差异金额超过 ¥500（「库存规则」里可改） */
 async function bigCountLines(db: Db, docId: number) {
   const settings = await loadInventorySettings(db);
-  const lines = await db<{ id: number; name: string; qtyMilli: number; bookMilli: number | null; factorMilli: number; refPriceCents: number | null; diffReason: string | null; diffNote: string }[]>`
-    SELECT l.id, m.name, l.qty_milli, l.book_milli, l.factor_milli, m.ref_price_cents, l.diff_reason, l.diff_note
-    FROM inv_doc_lines l JOIN materials m ON m.id = l.material_id WHERE l.doc_id = ${docId} AND l.qty_milli <> 0 ORDER BY l.line_no`;
+  const lines = await db<
+    { id: number; name: string; qtyMilli: number; bookMilli: number | null; factorMilli: number; refPriceCents: number | null; diffReason: string | null; diffNote: string; mode: ManageMode }[]
+  >`
+    SELECT l.id, m.name, l.qty_milli, l.book_milli, l.factor_milli, m.ref_price_cents, l.diff_reason, l.diff_note, ${manageModeSql(db)} AS mode
+    FROM inv_doc_lines l JOIN materials m ON m.id = l.material_id LEFT JOIN material_categories mc ON mc.id = m.category_id
+    WHERE l.doc_id = ${docId} AND l.qty_milli <> 0 ORDER BY l.line_no`;
   return lines.filter((l) =>
-    isBigVariance(Number(l.bookMilli ?? 0), l.qtyMilli, l.refPriceCents === null ? null : lineAmountCents(Math.abs(l.qtyMilli), Number(l.refPriceCents), l.factorMilli), settings),
+    isBigVariance(Number(l.bookMilli ?? 0), l.qtyMilli, l.refPriceCents === null ? null : lineAmountCents(Math.abs(l.qtyMilli), Number(l.refPriceCents), l.factorMilli), settings, l.mode),
   );
 }
 
@@ -1909,6 +1921,37 @@ export async function createDeptReturnDoc(
   return { id: newId, docNo };
 }
 
+/** 部门盘点生成的一张单：有差异的开盘点单，账上没有、补进来的开初始库存单 */
+export type CountDocDraft =
+  | { docType: 'count'; note: string; lines: { materialId: number; countedMilli: number; expectedBookMilli: number; diffReason: CountReason | null; diffNote: string }[] }
+  | { docType: 'opening'; note: string; lines: { materialId: number; qtyMilli: number }[] };
+
+/**
+ * 部门按位置盘点的提交（docs/DEPT_ASSETS.md 第 5.1 节）：在调用方的事务里把差异开成盘点单、初始库存单并提交，
+ * 谁能登记、大差异要写原因、要不要审批、账面变动（COUNT_STALE）都走这两种单据原来的那一套。
+ * 调用方已经取了操作编号的咨询锁、锁住盘点一行；这里照库存单据原来的锁：单号 → 物料（id 升序）→ 部门小仓。
+ * materialIds 是这次盘过的全部物料（对得上的也锁）；锁齐以后先 recheck（调用方核对有没有收发），再逐张提交。
+ */
+export async function createCountDocs(
+  tx: Tx,
+  deps: Deps,
+  o: { warehouseId: number; docs: CountDocDraft[]; materialIds: number[]; approveNow: boolean; recheck: () => Promise<void> },
+  actor: Actor,
+): Promise<{ id: number; docNo: string; materialIds: number[] }[]> {
+  const docDate = todayIn(deps.config.timezone);
+  const saved: { id: number; docNo: string; materialIds: number[] }[] = [];
+  for (const d of o.docs) {
+    const body = parse(DocBody, { ...d, docDate, warehouseId: o.warehouseId });
+    const doc = await insertNewDoc(tx, deps, body, randomUUID(), '', actor, undefined, { idempotency: false });
+    saved.push({ ...doc, materialIds: d.lines.map((l) => l.materialId) });
+  }
+  await lockMaterials(tx, o.materialIds);
+  await lockDeptWarehouse(tx, o.warehouseId);
+  await o.recheck();
+  for (const s of saved) await submitLocked(tx, await lockDoc(tx, s.id), actor, o.approveNow, deps.config.timezone);
+  return saved;
+}
+
 // ───────────────────────── 对外操作 ─────────────────────────
 
 /**
@@ -2106,7 +2149,8 @@ export async function createDoc(deps: Deps, raw: CreateDocInput, actor: Actor, i
   try {
     const result = await deps.sql.begin(async (tx) => {
       await setTxTimeouts(tx);
-      await lockOpKey(tx, meta.clientKey);
+      // 取编号的锁（同一编号排队）；确认作废过的，原请求晚到也不登记
+      await assertNotFenced(tx, meta.clientKey, 'inv_doc', () => conflict('OP_ABANDONED', '这张单已确认作废，没有登记；如仍需办理，请重新填写后提交'));
       const existing = await findExisting(tx);
       if (existing) return { id: existing, replayed: true };
       assertReceiptPricesAllowed(body, actor);

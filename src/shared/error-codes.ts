@@ -63,6 +63,7 @@ export const CLIENT_ERROR_CODES = {
   CARD_DEPOSIT_CHANGED: '会员押着的实体卡押金刚变过',
   CERT_CHANGED: '发票认证刚被别人改过',
   COUNT_STALE: '盘点时账面数又变了',
+  COUNT_SPOT_TAKEN: '部门盘点：这一处别人正在盘（页面给「我来接着盘」）',
   HOUSEKEEPING_CHANGED: '房态在这之后又变过',
   PATROL_SETTINGS_CHANGED: '巡场设置刚被别人改过',
   PHOTO_CHANGED: '技师照片刚被别人改过',

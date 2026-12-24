@@ -52,6 +52,8 @@ import { ReissueReceiptHint } from '../purchasing/PoLineReject';
 import { CoAcceptorSelect } from './CoAcceptorSelect';
 import { ReceiptPoCheck, ReceiptPoPicker } from './ReceiptPos';
 import { LedgerActions } from './LedgerActions';
+import { StockFill } from './StockFill';
+import { consumptionNoteMissing } from '@shared/supply';
 
 // ───────────────────────── 表单状态 ─────────────────────────
 
@@ -268,9 +270,9 @@ export function deptScope(dept: { id: number; name: string; warehouseId: number 
     kind: 'dept',
     dept,
     api: '/api/erp/dept-stock/docs',
-    home: `/erp/dept-stock?dept=${dept.id}`,
-    docLink: (id) => `/erp/dept-stock?dept=${dept.id}&doc=${id}`,
-    newLink: (t) => `/erp/dept-stock/new/${t}?dept=${dept.id}`,
+    home: `/erp/dept-assets?dept=${dept.id}`,
+    docLink: (id) => `/erp/dept-assets?dept=${dept.id}&doc=${id}`,
+    newLink: (t) => `/erp/dept-assets/new/${t}?dept=${dept.id}`,
   };
 }
 
@@ -278,7 +280,7 @@ export function deptScope(dept: { id: number; name: string; warehouseId: number 
 export const DEPT_DOC_TYPES: InvDocType[] = ['direct_use', 'damage', 'count', 'opening'];
 
 /** 部门小仓的物料：部门的员工看不到总仓结存与参考价，库存按本部门小仓 */
-function deptMaterial(m: DeptStockMeta['materials'][number], row: WarehouseStockRow | undefined): Material {
+export function deptMaterial(m: DeptStockMeta['materials'][number], row: WarehouseStockRow | undefined): Material {
   return {
     ...m,
     refPriceCents: null,
@@ -292,6 +294,8 @@ function deptMaterial(m: DeptStockMeta['materials'][number], row: WarehouseStock
     active: true,
     stockMilli: row?.stockMilli ?? 0,
     deptStockMilli: 0,
+    manageMode: row?.manageMode,
+    formerCodes: row?.formerCodes,
     isLow: row?.isLow ?? false,
     dailyUsageMilli: row?.dailyUsageMilli ?? 0,
     daysOfCover: row?.daysOfCover ?? null,
@@ -425,9 +429,9 @@ function formFromDoc(doc: InvDoc, materials: Map<number, Material>): FormState {
 const INTRO: Record<InvDocType, string> = {
   opening: '开始用系统管库存时仓里实际有多少：经确认后是这项物料库存流水的起点；每项物料只能录入一次。',
   receipt: '按实际合格数量入库。拒收部分不入库、不形成货款；未到的货不能提前入库。',
-  issue: '仓库登记领给哪个部门、谁来领：总仓出、进这个部门的小仓（当面交接即生效）；部门在「本部门小仓」签收，有差异写明。',
+  issue: '仓库登记领给哪个部门、谁来领：总仓出、进这个部门的小仓（当面交接即生效）；部门在「部门资产」签收，有差异写明。',
   issue_return: '部门小仓把没用完的东西退回总仓，关联原领料单：部门小仓出、总仓进。',
-  direct_use: '总仓的东西直接在仓库区域用掉。领给部门的东西由部门在「本部门小仓」登记耗用。',
+  direct_use: '总仓的东西直接在仓库区域用掉。领给部门的东西由部门在「部门资产」登记耗用。',
   damage: '已知损坏单独登记并注明原因；与盘点差异分开处理。',
   count: '先记下账面数，再填实盘数。差异先叫「待核差异」，负责人确认后才调整库存。',
   supplier_return: '已验收入库后退回供应商，关联原收货单，同时扣减库存与该批货款。',
@@ -442,8 +446,8 @@ const DIRECT_INTRO =
 const URGENT_INTRO = '急采：没有采购单、临时给部门买的东西，由采购登记。合计不超过急采上限；提交后按金额分级审批，批了以后仓库到部门验收、进部门小仓，之后补采购单（提交即确认）。';
 
 const DEPT_INTRO: Partial<Record<InvDocType, string>> = {
-  direct_use: '本部门小仓里用掉的东西（客用、日耗品等），从本部门小仓扣。',
-  damage: '本部门小仓里已知损坏的东西，注明原因；报损要负责人确认。',
+  direct_use: '用掉的在后面填数量，没用的不用管。耐用的东西和商品不在这里填。',
+  damage: '坏了、丢了的在后面填数量，写明原因；报损要负责人确认。',
   count: '本部门小仓的盘点：差异由部门自己管，提交即生效，差异原因默认「耗用」（客用、日耗品用掉的）。',
   opening: '本部门小仓现有的存货：每项物料只能录入一次初始库存，要负责人确认。',
 };
@@ -463,8 +467,8 @@ const OUTBOUND: InvDocType[] = ['issue', 'direct_use', 'damage', 'supplier_retur
 const NOTE_SPAN: Record<InvDocType, string> = {
   opening: 'lg:col-span-3',
   count: 'lg:col-span-3',
-  direct_use: 'lg:col-span-3',
-  damage: 'lg:col-span-3',
+  direct_use: 'lg:col-span-4',
+  damage: 'col-span-2 lg:col-span-3',
   receipt: 'sm:col-span-2 lg:col-span-4',
   transfer_out: 'lg:col-span-3',
   transfer_in: 'lg:col-span-3',
@@ -615,6 +619,12 @@ function DocForm({
   const Icon = visual.icon;
   const locked = phase.kind !== 'edit';
 
+  /**
+   * 总仓盘点「没填的当作一致」（docs/DEPT_ASSETS.md 第 5.1 节）：勾的时候没填的是哪几样就只管那几样，
+   * 之后又带出来的要重新勾；部门小仓走按位置盘点，不在这里
+   */
+  const [sameIds, setSameIds] = useState<ReadonlySet<number>>(() => new Set());
+
   const materials = useMemo(() => new Map((data.materials ?? []).map((m) => [m.id, m])), [data.materials]);
 
   // ── 入库的仓库与货架位置（2026-12-07 库存入库优化 P02，docs/INBOUND.md 第 2 节） ──
@@ -703,6 +713,14 @@ function DocForm({
 
   const patch = (p: Partial<FormState>) => setForm((f) => ({ ...f, ...p }));
   const damageReasons = useReasons('damageReasons');
+  /** 耗用、报损的数量：清空了又没写备注的那一行去掉（换成按箱填的先留着单位） */
+  const fillQty = (m: Material, qty: QtyEntry) =>
+    setForm((f) => {
+      const old = f.lines.find((l) => l.materialId === m.id);
+      if (!old) return { ...f, lines: [...f.lines, blankLine(m.id, { qty })] };
+      if (!qty.text.trim() && qty.unit === 'base') return { ...f, lines: f.lines.filter((l) => l !== old) };
+      return { ...f, lines: f.lines.map((l) => (l === old ? { ...l, qty } : l)) };
+    });
   const patchLine = (key: string, p: Partial<LineDraft>) => setForm((f) => ({ ...f, lines: f.lines.map((l) => (l.key === key ? { ...l, ...p } : l)) }));
   const removeLine = (key: string) => setForm((f) => ({ ...f, lines: f.lines.filter((l) => l.key !== key) }));
 
@@ -845,6 +863,7 @@ function DocForm({
     let book: number | null = null;
     let diff: number | null = null;
     let big = false;
+    let same = false;
     let accepted: ReturnType<typeof resolveQty> | null = null;
     let delivered: ReturnType<typeof resolveQty> | null = null;
     let price: number | null = null;
@@ -886,8 +905,10 @@ function DocForm({
         break;
       case 'count':
         book = l.bookMilli ?? m.stockMilli;
-        if (qty.milli !== null) diff = qty.milli - book;
-        ready = qty.milli !== null;
+        same = scope.kind !== 'dept' && !l.qty.text.trim() && sameIds.has(l.materialId);
+        if (same) diff = 0;
+        else if (qty.milli !== null) diff = qty.milli - book;
+        ready = same || qty.milli !== null;
         if (l.stale) errorText = '盘点后又有收发，需重新核对账面';
         // 大差异（v0.7.30）：差异超过账面的 2% 或差异金额超过 ¥500，要写原因类别与说明（部门小仓看不到参考价，只按比例；服务端照两样核对）
         big = diff !== null && isBigVariance(book, diff, m.refPriceCents === null ? null : lineAmountCents(Math.abs(diff), m.refPriceCents, m.purchaseFactorMilli), data.countBig);
@@ -962,6 +983,7 @@ function DocForm({
       book,
       diff,
       big,
+      same,
       accepted,
       delivered,
       price,
@@ -975,12 +997,15 @@ function DocForm({
   const noPoDirect = type === 'receipt' && central && !form.purchaseOrderId && data.directReceipt;
   const poReceipt = type === 'receipt' && central && !data.directReceipt;
   // 退回类单据：没填数量的行不提交
-  const activeRows = isReturn ? rows.filter((r) => r.line.qty.text.trim() !== '') : rows;
+  // 耗用、报损（2026-12-25）：打开就列出现有的东西，填了数量的才算一行
+  const fill = type === 'direct_use' || type === 'damage';
+  const activeRows = isReturn || fill ? rows.filter((r) => r.line.qty.text.trim() !== '') : rows;
   const lineErrors = activeRows.filter((r) => r.error);
   const unfilled = activeRows.filter((r) => !r.ready && !r.error);
   /** 有问题的是第几行（P03：整单保存前逐行核对，列出行号） */
   const rowNumbers = (list: Row[]) => list.map((r) => rows.indexOf(r) + 1).join('、');
   const totalAmount = activeRows.reduce((sum, r) => sum + (r.amount ?? 0), 0);
+  const blankCounts = type === 'count' ? rows.filter((r) => !r.error && !r.line.qty.text.trim()) : [];
   const countDiffs = type === 'count' ? rows.filter((r) => r.diff != null && r.diff !== 0).length : 0;
 
   const rules = data.approvalRules;
@@ -1023,7 +1048,7 @@ function DocForm({
                     : '请选择原收货单'
                   : type === 'direct_use' && !form.usePurpose
                     ? '请选择用途'
-                    : (type === 'direct_use' || type === 'damage' || type === 'supplier_return') && form.note.trim().length < 2
+                    : (type === 'direct_use' ? consumptionNoteMissing(form.usePurpose || null, form.note) : (type === 'damage' || type === 'supplier_return') && form.note.trim().length < 2)
                       ? type === 'direct_use'
                         ? '请填写说明'
                         : type === 'damage'
@@ -1057,7 +1082,9 @@ function DocForm({
     (noLines
       ? isReturn
         ? '请至少填写一行退回数量'
-        : '请至少添加一项物料'
+        : fill
+          ? '请至少填一样的数量'
+          : '请至少添加一项物料'
       : lineErrors.length
         ? type === 'receipt'
           ? `第 ${rowNumbers(lineErrors)} 行需要修改：${lineErrors[0]!.error}${lineErrors.length > 1 ? ' 等' : ''}`
@@ -1066,7 +1093,9 @@ function DocForm({
           ? type === 'receipt'
             ? `第 ${rowNumbers(unfilled)} 行没填完整`
             : type === 'count'
-              ? `还有 ${unfilled.length} 项没填实盘数`
+              ? scope.kind === 'dept'
+                ? `还有 ${unfilled.length} 项没填实盘数`
+                : `还有 ${unfilled.length} 项没填：和账面一样的，勾上确认就不用填`
               : `还有 ${unfilled.length} 行没填完整`
           : !poChecked
             ? '明细与采购单有不一致的地方：核对后勾选「已核对」'
@@ -1104,9 +1133,9 @@ function DocForm({
           ...(countLocations.length ? { locations: countLocations } : {}),
           lines: lines.map((r) => ({
             materialId: r.line.materialId,
-            countedMilli: r.qty!.milli,
+            countedMilli: r.same ? r.book : r.qty!.milli,
             expectedBookMilli: r.book ?? null,
-            note: r.line.note,
+            note: r.same ? r.line.note || '没填，按账面一致' : r.line.note,
             ...(r.diff ? { diffReason: r.line.diffReason || null, diffNote: (r.line.diffNote ?? '').trim() } : {}),
           })),
         };
@@ -1251,7 +1280,7 @@ function DocForm({
             <Link
               to={scope.home}
               className="tap relative -ml-1 flex size-8 shrink-0 items-center justify-center rounded-md text-ink-3 hover:bg-paper-2 hover:text-ink"
-              aria-label={central || direct ? '返回库存' : urgent ? '返回急采' : '返回本部门小仓'}
+              aria-label={central || direct ? '返回库存' : urgent ? '返回急采' : '返回部门资产'}
             >
               <ArrowLeft className="size-[18px]" />
             </Link>
@@ -1304,7 +1333,7 @@ function DocForm({
           )}
 
           {/* ── 表头 ── */}
-          <section className="grid gap-4 rounded-lg border border-line bg-card p-5 shadow-card sm:grid-cols-2 lg:grid-cols-4">
+          <section className={cn('grid gap-4 rounded-lg border border-line bg-card p-5 shadow-card sm:grid-cols-2 lg:grid-cols-4', fill && 'grid-cols-2 gap-3 p-4 md:p-5')}>
             <Field label={type === 'receipt' ? '入库日期' : '单据日期'} htmlFor="docDate">
               <Input id="docDate" type="date" value={form.docDate} max={session.calendarToday} disabled={locked} onChange={(e) => patch({ docDate: e.target.value })} className="h-10" />
             </Field>
@@ -1471,7 +1500,7 @@ function DocForm({
 
             {type === 'direct_use' && (
               <>
-                <Field label="用途" htmlFor="use-purpose" hint="在经营规则「可调的数值」里改">
+                <Field label="用途" htmlFor="use-purpose" hint={scope.dept ? undefined : '在经营规则「可调的数值」里改'}>
                   <Select id="use-purpose" value={form.usePurpose} disabled={locked} onChange={(e) => patch({ usePurpose: e.target.value })} className="h-10" data-testid="use-purpose">
                     <option value="">选择用途</option>
                     {session.rules.consumptionPurposes.map((p) => (
@@ -1513,14 +1542,18 @@ function DocForm({
                 />
               </Field>
             )}
-            <Field label={type === 'direct_use' ? '说明' : type === 'damage' ? '报损原因' : type === 'supplier_return' ? '退货原因' : '备注'} htmlFor="note" className={NOTE_SPAN[type]}>
+            <Field
+              label={type === 'direct_use' ? (form.usePurpose === '其他' ? '说明' : '说明（选填）') : type === 'damage' ? '报损原因' : type === 'supplier_return' ? '退货原因' : '备注'}
+              htmlFor="note"
+              className={NOTE_SPAN[type]}
+            >
               {type === 'damage' && !locked && <ReasonChips reasons={damageReasons} value={form.note} onPick={(r) => patch({ note: r })} testId="damage-reason-chips" />}
               <Input
                 id="note"
                 value={form.note}
                 disabled={locked}
                 onChange={(e) => patch({ note: e.target.value })}
-                placeholder={type === 'direct_use' ? '例如：总库清洁' : type === 'damage' ? '例如：搬运摔裂' : type === 'supplier_return' ? '例如：开胶、批次不合格' : '可选'}
+                placeholder={type === 'direct_use' ? '用在哪了' : type === 'damage' ? '例如：搬运摔裂' : type === 'supplier_return' ? '例如：开胶、批次不合格' : '可选'}
                 maxLength={200}
                 className="h-10"
               />
@@ -1546,7 +1579,7 @@ function DocForm({
 
           {/* ── 明细 ── */}
           <section className="@container rounded-lg border border-line bg-card shadow-card">
-            <div className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-3">
+            <div className={cn('flex flex-wrap items-center gap-3 border-b border-line px-5 py-3', fill && 'hidden')}>
               <h2 className="text-[14px] font-bold">明细</h2>
               <span className="num text-[12.5px] text-ink-3">{lineCount} 行</span>
               <div className="flex-1" />
@@ -1579,9 +1612,29 @@ function DocForm({
               )}
             </div>
 
-            <LineHeader type={type} priced={urgent} />
+            {fill ? (
+              <StockFill
+                key={data.materials ? 'ready' : 'loading'}
+                kind={type}
+                dept={scope.kind === 'dept'}
+                materials={data.materials}
+                locked={locked}
+                lines={
+                  new Map(
+                    rows.map((r) => [
+                      r.line.materialId,
+                      { qty: r.line.qty, note: r.line.note, error: r.error, after: r.after ?? null, inputRef: (el: HTMLInputElement | null) => void qtyRefs.current.set(r.line.key, el) },
+                    ]),
+                  )
+                }
+                onQty={fillQty}
+                onNote={(m, note) => setForm((f) => ({ ...f, lines: f.lines.map((l) => (l.materialId === m.id ? { ...l, note } : l)) }))}
+              />
+            ) : (
+              <LineHeader type={type} priced={urgent} />
+            )}
 
-            {rows.length === 0 && (isReturn ? !form.sourceDocId : true) && (
+            {!fill && rows.length === 0 && (isReturn ? !form.sourceDocId : true) && (
               <EmptyState
                 art="leaf"
                 title={isReturn ? (type === 'issue_return' ? '先选择原领料单' : '先选择原收货单') : poReceipt ? '先选择采购单' : '还没有物料'}
@@ -1604,7 +1657,7 @@ function DocForm({
             )}
 
             <ul className="divide-y divide-line/70">
-              {rows.map((r, i) => (
+              {(fill ? [] : rows).map((r, i) => (
                 <LineRow
                   key={r.line.key}
                   type={type}
@@ -1660,7 +1713,7 @@ function DocForm({
                 />
               </div>
             )}
-            {!isReturn && !locked && !receiptForm && (
+            {!isReturn && !fill && !locked && !receiptForm && (
               <div className="border-t border-line px-5 py-3.5">
                 <MaterialPicker
                   ref={pickerRef}
@@ -1753,6 +1806,19 @@ function DocForm({
             </span>
             {blocking && phase.kind === 'edit' && <span className="text-[12.5px] font-semibold text-clay">{blocking}</span>}
           </div>
+          {type === 'count' && scope.kind !== 'dept' && blankCounts.length > 0 && (
+            <label className="flex cursor-pointer items-center gap-2 text-[13px] font-semibold text-ink-2">
+              <input
+                type="checkbox"
+                className="size-4 accent-[var(--color-pine)]"
+                checked={blankCounts.every((r) => r.same)}
+                disabled={locked}
+                onChange={(e) => setSameIds(new Set(e.target.checked ? blankCounts.map((r) => r.line.materialId) : []))}
+                data-testid="count-blank-same"
+              />
+              没填的 {blankCounts.length} 项都点过，和账面一样
+            </label>
+          )}
           {needsApproval && canApprove && (
             <label className="flex cursor-pointer items-center gap-2 text-[13px] font-semibold text-ink-2">
               <input type="checkbox" className="size-4 accent-[var(--color-pine)]" checked={approveNow} disabled={locked} onChange={(e) => setApproveNow(e.target.checked)} />
@@ -1797,6 +1863,8 @@ interface Row {
   diff?: number | null;
   /** 盘点大差异（v0.7.30） */
   big?: boolean;
+  /** 没填、勾了「和账面一样」的（总仓盘点） */
+  same?: boolean;
   accepted?: Resolved | null;
   delivered?: Resolved | null;
   price?: number | null;
@@ -2673,7 +2741,7 @@ function DoneView({ scope, type, doc, docs, replayed, onAgain }: { scope: FormSc
               查看单据
             </Button>
             <Button variant="secondary" onClick={() => navigate(scope.home)}>
-              {scope.dept ? '回到本部门小仓' : scope.kind === 'urgent' ? '回到急采' : '回到库存'}
+              {scope.dept ? '回到部门资产' : scope.kind === 'urgent' ? '回到急采' : '回到库存'}
             </Button>
             <Button variant="primary" onClick={onAgain}>
               再录一张{meta.title}
