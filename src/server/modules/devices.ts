@@ -23,6 +23,7 @@ import {
   DEVICE_STATUSES,
   isDeviceErrorCode,
   isDocJobKind,
+  macOf,
   NETWORK_CONNECTIONS,
   OFFLINE_AFTER_MS,
   plannedQuoteDevices,
@@ -190,6 +191,12 @@ const DeviceFields = z.object({
     .object({
       touchill: z.boolean().optional(),
       paperWidth: z.union([z.literal(58), z.literal(80)]).optional(),
+      mac: z
+        .string()
+        .trim()
+        .max(40)
+        .refine((v) => v === '' || macOf(v) !== null, 'MAC 地址要 12 位十六进制，如 AA-BB-CC-DD-EE-01')
+        .optional(),
       labelLanguage: z.enum(['tspl', 'escpos']).optional(),
       labelWidthMm: z.number().int().min(10).max(120).optional(),
       labelHeightMm: z.number().int().min(10).max(200).optional(),
@@ -235,15 +242,18 @@ async function normalizeFields(db: Db, f: Fields, before: Device | null) {
     if (h.id === before?.id) throw badRequest('不能挂在自己下面', { field: 'hostDeviceCode' });
     hostDeviceId = h.id;
   }
+  // 网卡 MAC（出单机配置表，#874）：旧页面不带这一项的不动，传空串是清掉
+  const mac = f.options.mac === undefined ? before?.options.mac : f.options.mac === '' ? undefined : macOf(f.options.mac)!;
   const options: DeviceOptions =
     f.kind === 'printer'
-      ? { ...(f.options.touchill ? { touchill: true } : {}), paperWidth: f.options.paperWidth ?? 80 }
+      ? { ...(f.options.touchill ? { touchill: true } : {}), paperWidth: f.options.paperWidth ?? 80, ...(mac ? { mac } : {}) }
       : f.kind === 'label_printer'
         ? {
             ...(f.options.touchill ? { touchill: true } : {}),
             labelLanguage: f.options.labelLanguage ?? 'tspl',
             labelWidthMm: f.options.labelWidthMm ?? 40,
             labelHeightMm: f.options.labelHeightMm ?? 30,
+            ...(mac ? { mac } : {}),
           }
         : {};
   return { host, port, bridgeKey, hostDeviceId, options: registry ? { ...options, registry } : options };
@@ -312,6 +322,65 @@ async function lockDevice(tx: Tx, id: number) {
 
 const versionConflict = () => conflict('VERSION_CONFLICT', '这台设备刚被别人改过，请刷新后再改');
 
+/**
+ * 把一台已登记的设备改成新的设置：写设备、把排着还没发的打印任务记失败、记审计。后台逐台修改与出单机配置表导入共用这一份，
+ * 免得两边写成不一样。调用方在同一个事务里先锁住这一行、核对过版本，before 是锁住以后读的。after 原样进审计。
+ */
+export async function saveDeviceChange(
+  tx: Tx,
+  before: Device,
+  input: Pick<Fields, 'name' | 'brand' | 'model' | 'area' | 'connection' | 'note'>,
+  n: Awaited<ReturnType<typeof normalizeFields>>,
+  after: unknown,
+  ctx: OpContext,
+) {
+  // 接法、地址、所属终端变了：状态回到「未知」，等下一次心跳或上报
+  const moved = before.connection !== input.connection || before.host !== n.host || before.port !== n.port || before.hostDeviceId !== n.hostDeviceId || before.bridgeKey !== n.bridgeKey;
+  await tx`
+    UPDATE devices SET name = ${input.name}, brand = ${input.brand}, model = ${input.model}, area = ${input.area}, connection = ${input.connection},
+           host = ${n.host}, port = ${n.port}, host_device_id = ${n.hostDeviceId}, bridge_key = ${n.bridgeKey}, options = ${tx.json(n.options as never)},
+           note = ${input.note}, version = version + 1, updated_at = now(),
+           status = CASE WHEN ${moved} THEN 'unknown' ELSE status END,
+           status_code = CASE WHEN ${moved} THEN NULL ELSE status_code END,
+           status_changed_at = CASE WHEN ${moved} THEN now() ELSE status_changed_at END
+    WHERE id = ${before.id}`;
+  // 只改归属信息（与只登记、不参与连接的 MAC）不打断排队。连接或打印设置变更后，旧任务不能按新设置改投。
+  const printingChanged =
+    before.options.paperWidth !== n.options.paperWidth ||
+    before.options.labelLanguage !== n.options.labelLanguage ||
+    before.options.labelWidthMm !== n.options.labelWidthMm ||
+    before.options.labelHeightMm !== n.options.labelHeightMm ||
+    !!before.options.touchill !== !!n.options.touchill;
+  if (moved || printingChanged)
+    await tx`
+    UPDATE device_jobs SET status = 'failed', error_code = 'DEVICE_CHANGED', error_message = '设备设置改了，这张排着还没发，没有按新设置发送，请重新提交', finished_at = now()
+    WHERE device_id = ${before.id} AND status IN ('queued', 'waiting')`;
+  await writeAudit(tx, {
+    staffId: ctx.actor.id,
+    action: 'device_updated',
+    targetType: 'device',
+    targetId: before.id,
+    detail: {
+      code: before.code,
+      before: {
+        registry: registryOf(before),
+        brand: before.brand,
+        model: before.model,
+        name: before.name,
+        area: before.area,
+        connection: before.connection,
+        host: before.host,
+        port: before.port,
+        hostDeviceCode: before.hostDeviceCode,
+        bridgeKey: before.bridgeKey,
+        note: before.note,
+      },
+      after,
+    },
+    ip: ctx.ip,
+  });
+}
+
 export async function updateDevice(deps: Deps, id: number, raw: unknown, ctx: OpContext): Promise<Device> {
   const input = parse(UpdateInput, raw);
   try {
@@ -323,52 +392,8 @@ export async function updateDevice(deps: Deps, id: number, raw: unknown, ctx: Op
       const before = await getDevice(tx, id);
       if (before.options.archived) throw conflict('DEVICE_REMOVED', '设备已删除，请先恢复');
       const n = await normalizeFields(tx, input, before);
-      // 接法、地址、所属终端变了：状态回到「未知」，等下一次心跳或上报
-      const moved = before.connection !== input.connection || before.host !== n.host || before.port !== n.port || before.hostDeviceId !== n.hostDeviceId || before.bridgeKey !== n.bridgeKey;
-      await tx`
-        UPDATE devices SET name = ${input.name}, brand = ${input.brand}, model = ${input.model}, area = ${input.area}, connection = ${input.connection},
-               host = ${n.host}, port = ${n.port}, host_device_id = ${n.hostDeviceId}, bridge_key = ${n.bridgeKey}, options = ${tx.json(n.options as never)},
-               note = ${input.note}, version = version + 1, updated_at = now(),
-               status = CASE WHEN ${moved} THEN 'unknown' ELSE status END,
-               status_code = CASE WHEN ${moved} THEN NULL ELSE status_code END,
-               status_changed_at = CASE WHEN ${moved} THEN now() ELSE status_changed_at END
-        WHERE id = ${id}`;
-      // 只改归属信息不打断排队。连接或打印设置变更后，旧任务不能按新设置改投。
-      const printingChanged =
-        before.options.paperWidth !== n.options.paperWidth ||
-        before.options.labelLanguage !== n.options.labelLanguage ||
-        before.options.labelWidthMm !== n.options.labelWidthMm ||
-        before.options.labelHeightMm !== n.options.labelHeightMm ||
-        !!before.options.touchill !== !!n.options.touchill;
-      if (moved || printingChanged)
-        await tx`
-        UPDATE device_jobs SET status = 'failed', error_code = 'DEVICE_CHANGED', error_message = '设备设置改了，这张排着还没发，没有按新设置发送，请重新提交', finished_at = now()
-        WHERE device_id = ${id} AND status IN ('queued', 'waiting')`;
       const { expectedVersion: _v, ...after } = input;
-      await writeAudit(tx, {
-        staffId: ctx.actor.id,
-        action: 'device_updated',
-        targetType: 'device',
-        targetId: id,
-        detail: {
-          code: cur.code,
-          before: {
-            registry: registryOf(before),
-            brand: before.brand,
-            model: before.model,
-            name: before.name,
-            area: before.area,
-            connection: before.connection,
-            host: before.host,
-            port: before.port,
-            hostDeviceCode: before.hostDeviceCode,
-            bridgeKey: before.bridgeKey,
-            note: before.note,
-          },
-          after,
-        },
-        ip: ctx.ip,
-      });
+      await saveDeviceChange(tx, before, input, n, after, ctx);
     });
   } catch (error) {
     throw uniqueToConflict(error) ?? error;
