@@ -33,6 +33,7 @@ import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Notice, Segmented, Skeleton } from '../../components/ui';
 import { ReissuePanel } from './ReissuePanel';
 import { ShipPanel } from '../dept-request/ShipPanel';
+import { ToBuyPanel } from '../dept-request/ToBuyPanel';
 import { TakeHeldDialog, takenHolds } from '../dept-request/holds';
 
 const STORE_KEY = 'yuzu.dispatch.filters';
@@ -90,9 +91,10 @@ export function DispatchTab() {
 
   return (
     <div className="space-y-4" data-testid="dispatch-tab">
-      <ErpPendingPanel types={['request_dispatch', 'request_hold']} className="space-y-2" />
+      <ErpPendingPanel types={['request_dispatch', 'request_hold', 'keeper_order']} className="space-y-2" />
       {/* 按留好的发货（docs/DEPT_ASSETS.md 第 7 节） */}
       {canIssue && <ShipPanel />}
+      {can('request.stock') && <ToBuyPanel />}
       {/* 到货待补发（8.2.32 R1）：库存首页待办点进来的列表 */}
       <ReissuePanel focused={params.get('view') === 'reissue'} />
       <Card className="space-y-3 p-4">

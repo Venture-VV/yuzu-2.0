@@ -12,6 +12,7 @@ import { suggestedMinimum, suggestedQtyMilli, wholePacksFor, type DeptRequestIte
 import { runDeptMinimums } from '../src/server/modules/dept-request';
 import { runAutoReplenish } from '../src/server/modules/inventory/auto-replenish';
 import { todayIn } from '../src/server/modules/inventory/common';
+import { shiftDate } from '../src/shared/labels';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
@@ -37,11 +38,9 @@ const material = async (code: string, extra: Record<string, unknown> = {}) =>
     )
   ).id;
 const submit = (who: string, lines: { materialId: number; qtyMilli: number; unit: string }[], extra: Record<string, unknown> = {}) =>
-  ok<{ request: any }>(
-    api(ctx.app, as[who]!, 'POST', '/api/erp/requests', { clientKey: randomUUID(), lines: lines.map((l) => ({ name: '东西', purpose: '客用消耗', ...l })), ...extra }),
-    201,
-  );
-const minimum = (who: string | null, body: Record<string, unknown>) => api(ctx.app, who ? as[who]! : ctx.owner, 'PUT', '/api/erp/dept-request/minimums', { clientKey: randomUUID(), version: 0, ...body });
+  ok<{ request: any }>(api(ctx.app, as[who]!, 'POST', '/api/erp/requests', { clientKey: randomUUID(), lines: lines.map((l) => ({ name: '东西', purpose: '客用消耗', ...l })), ...extra }), 201);
+const minimum = (who: string | null, body: Record<string, unknown>) =>
+  api(ctx.app, who ? as[who]! : ctx.owner, 'PUT', '/api/erp/dept-request/minimums', { clientKey: randomUUID(), version: 0, ...body });
 const requestsOf = (dept: number) => ctx.sql<{ id: number; note: string; status: string }[]>`SELECT id, note, status FROM purchase_requests WHERE department_id = ${dept} ORDER BY id`;
 const toBuy = () => ok<ToBuy>(api(ctx.app, ctx.owner, 'GET', '/api/inventory/to-buy'));
 
@@ -68,7 +67,8 @@ beforeAll(async () => {
 afterAll(() => ctx.close());
 
 describe('默认数量（纯函数）', () => {
-  const item = (o: Partial<DeptRequestItem>) => ({ inventoryUnit: '个', purchaseUnit: '箱', factorMilli: 6000, onHandMilli: 0, onTheWayMilli: 0, dailyMilli: null, minimum: null, ...o }) as DeptRequestItem;
+  const item = (o: Partial<DeptRequestItem>) =>
+    ({ inventoryUnit: '个', purchaseUnit: '箱', factorMilli: 6000, onHandMilli: 0, onTheWayMilli: 0, dailyMilli: null, minimum: null, ...o }) as DeptRequestItem;
   it('补到够用两周、按整箱凑；设了最低数量的补到设好的数；够了就是 0；没有用量也没有货的给一箱', () => {
     expect(wholePacksFor(item({}), 6001)).toBe(2000);
     expect(suggestedQtyMilli(item({ dailyMilli: 1000, onHandMilli: 1000, onTheWayMilli: 1000 }))).toBe(2000);
@@ -83,12 +83,13 @@ describe('默认数量（纯函数）', () => {
 describe('一键申购的选项', () => {
   it('在路上的、上次填的地点和费用归属、最近几张都带出来；只能看自己部门的', async () => {
     const id = await material('DRA1');
-    await submit('staff', [{ materialId: id, qtyMilli: q(2), unit: '箱' }], { deliveryAddress: '三楼布草间', budgetProject: '日常' });
+    await submit('staff', [{ materialId: id, qtyMilli: q(2), unit: '箱' }], { deliveryAddress: '三楼布草间', budgetProject: '日常', needBy: shiftDate(today, 3) });
     const o = await options('staff');
     expect(o.department.id).toBe(depts['甲']);
     expect(o.departments).toEqual([]);
     expect(o.items.find((i) => i.materialId === id)).toMatchObject({ onHandMilli: 0, onTheWayMilli: q(12), minimum: null, dailyMilli: null });
-    expect(o.defaults).toEqual({ deliveryAddress: '三楼布草间', budgetProject: '日常', purpose: '客用消耗' });
+    expect(o.defaults).toEqual({ deliveryAddress: '三楼布草间', budgetProject: '日常', purpose: '客用消耗', needByDays: 3 });
+    expect((await ok<DeptRequestOptions>(api(ctx.app, as.staff!, 'GET', `/api/erp/dept-request/options?material=${id}`))).items.map((i) => i.materialId)).toEqual([id]);
     expect(o.recent[0]!.lines).toEqual([{ materialId: id, name: '申购物品DRA1', qtyMilli: q(2), unit: '箱' }]);
     expect((await api(ctx.app, as.staff!, 'GET', `/api/erp/dept-request/options?dept=${depts['乙']}`)).status).toBe(403);
     const r = await requestsOf(depts['甲']!);
@@ -164,7 +165,8 @@ describe('每天早上算一次', () => {
     expect(await requestsOf(depts['乙']!)).toHaveLength(0);
     // 半小时内不重试；过了再来就补上
     expect((await runDeptMinimums(ctx, day(2))).requests).toBe(0);
-    const reopen = () => ctx.sql`UPDATE dept_minimum_runs SET status = 'failed', finished_at = now() - interval '1 hour' WHERE status <> 'done' OR warehouse_id IN (SELECT id FROM warehouses WHERE department_id = ${depts['丙']!})`;
+    const reopen = () =>
+      ctx.sql`UPDATE dept_minimum_runs SET status = 'failed', finished_at = now() - interval '1 hour' WHERE status <> 'done' OR warehouse_id IN (SELECT id FROM warehouses WHERE department_id = ${depts['丙']!})`;
     await reopen();
     expect((await runDeptMinimums(ctx, day(2))).requests).toBe(1);
     expect(await requestsOf(depts['乙']!)).toHaveLength(1);

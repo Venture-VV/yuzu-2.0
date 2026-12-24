@@ -118,6 +118,9 @@ const REF_NUMBER: Partial<Record<ErpOpType, string>> = {
   // 成本卡（迁移 883）：删除成本卡、删除原料返回那一个的编号，转交返回那一条转交记录的编号
   gf_advance: 'id',
   gf_create: 'docId',
+  // 设部门最低数量返回那样物料，库管下单返回那张采购单（迁移 1120）
+  dept_minimum: 'materialId',
+  keeper_order: 'poId',
   cost_card_void: 'id',
   cost_item_delete: 'id',
   cost_card_send: 'id',

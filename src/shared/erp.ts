@@ -126,8 +126,9 @@ export const ERP_MODULES: Record<ErpModuleKey, ErpModuleDef> = {
     group: '供应链',
     description: '部门提采购需求（链接、详情、图片），采购审核后一键转采购单，下单 / 到货 / 退货自动回写（v0.7.8，飞书需求 RQ-005）',
     path: '/erp/requests',
-    pages: ['/erp/requests'],
-    apis: ['/api/erp/requests', '/api/erp/mall'],
+    // 一键申购（docs/DEPT_ASSETS.md 第 7.2 节）也跟需求单模块走
+    pages: ['/erp/requests', '/erp/dept-request'],
+    apis: ['/api/erp/requests', '/api/erp/mall', '/api/erp/dept-request'],
     perms: ['request.create', 'request.review', 'request.stock'],
     defaultEnabled: true,
     requires: ['inventory', 'purchasing'],

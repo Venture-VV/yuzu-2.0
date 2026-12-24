@@ -48,8 +48,8 @@ export interface DeptRequestOptions {
   /** 能替哪些部门提（店主、采购）；普通员工只有自己部门 */
   departments: { id: number; name: string }[];
   items: DeptRequestItem[];
-  /** 上一次填的收货地点、费用归属、用途 */
-  defaults: { deliveryAddress: string; budgetProject: string; purpose: string };
+  /** 上一次填的收货地点、费用归属、用途；上一次给了几天到货 */
+  defaults: { deliveryAddress: string; budgetProject: string; purpose: string; needByDays: number | null };
   purposes: string[];
   /** 最近几张：照上次再来一单 */
   recent: { requestId: number; docNo: string; submittedAt: string; lines: { materialId: number; name: string; qtyMilli: number; unit: string }[] }[];

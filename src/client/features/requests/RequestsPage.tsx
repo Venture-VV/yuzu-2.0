@@ -680,6 +680,12 @@ function RequestSheet({ id, onClose }: { id: number | null; onClose: () => void 
               id={r.id}
               version={`${r.status}|${r.deptConfirm.state}|${r.submittedAt}|${r.orderedLines}|${r.receivedLines}|${r.lines.map((l) => `${l.progress.state}${l.progress.po?.status ?? ''}`).join(',')}`}
             />
+            {/* 一键申购带的收货地点、费用归属；商城的在商城那一块里 */}
+            {!r.mall && (r.deliveryAddress || r.budgetProject) && (
+              <p className="text-[12.5px] text-ink-2" data-testid="request-delivery">
+                {[r.deliveryAddress && `送到${r.deliveryAddress}`, r.budgetProject && `费用归属：${r.budgetProject}`].filter(Boolean).join(' · ')}
+              </p>
+            )}
             {/* 走哪条路（docs/DEPT_ASSETS.md 第 7 节） */}
             {r.reviewRoute === 'auto' && (
               <p className="text-[12.5px] text-ink-2" data-testid="request-route-auto">

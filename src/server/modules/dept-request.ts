@@ -97,7 +97,8 @@ async function lastPurpose(db: Db, departmentId: number, purposes: string[]): Pr
   return row?.purpose ?? purposes[0] ?? '';
 }
 
-export async function deptRequestOptions(db: Db, timezone: string, actor: Actor, wanted: number | null): Promise<DeptRequestOptions> {
+/** material 给了只算这一样（部门资产的单样详情里设最低数量用） */
+export async function deptRequestOptions(db: Db, timezone: string, actor: Actor, wanted: number | null, material?: number): Promise<DeptRequestOptions> {
   const me = await myContext(db, actor);
   const departments = mayAnyDept(me, actor) ? await db<{ id: number; name: string }[]>`SELECT id, name FROM departments WHERE active ORDER BY sort_order, id` : [];
   // 店主没有所属部门、也没指定的，先给第一个部门
@@ -107,6 +108,10 @@ export async function deptRequestOptions(db: Db, timezone: string, actor: Actor,
   const [last] = await db<{ deliveryAddress: string; budgetProject: string }[]>`
     SELECT delivery_address, budget_project FROM purchase_requests
     WHERE department_id = ${departmentId} AND (delivery_address <> '' OR budget_project <> '') ORDER BY (requester_id = ${actor.id}) DESC, id DESC LIMIT 1`;
+  // 期望到货：照上一次提的时候给的天数，从今天往后算
+  const [due] = await db<{ days: number }[]>`
+    SELECT need_by - (created_at AT TIME ZONE ${timezone})::date AS days FROM purchase_requests
+    WHERE department_id = ${departmentId} AND need_by IS NOT NULL ORDER BY (requester_id = ${actor.id}) DESC, id DESC LIMIT 1`;
   const recent = await db<DeptRequestOptions['recent']>`
     SELECT r.id AS request_id, r.doc_no, r.submitted_at,
            (SELECT json_agg(json_build_object('materialId', l.material_id, 'name', m.name, 'qtyMilli', l.qty_milli, 'unit', l.unit) ORDER BY l.line_no)
@@ -118,8 +123,13 @@ export async function deptRequestOptions(db: Db, timezone: string, actor: Actor,
   return {
     department: { id: Number(department!.id), name: department!.name },
     departments,
-    items: await deptItems(db, timezone, departmentId),
-    defaults: { deliveryAddress: last?.deliveryAddress ?? '', budgetProject: last?.budgetProject ?? '', purpose: await lastPurpose(db, departmentId, purposes) },
+    items: await deptItems(db, timezone, departmentId, material ? [material] : undefined),
+    defaults: {
+      deliveryAddress: last?.deliveryAddress ?? '',
+      budgetProject: last?.budgetProject ?? '',
+      purpose: await lastPurpose(db, departmentId, purposes),
+      needByDays: due && due.days >= 0 ? due.days : null,
+    },
     purposes,
     recent: recent.map((r) => ({ ...r, requestId: Number(r.requestId) })),
     canSetMinimum: maySetMinimum(me, actor, departmentId),
@@ -255,7 +265,11 @@ async function runPlace(deps: Pick<Deps, 'sql' | 'config'>, date: string, p: Run
     const ids = (await sql<{ materialId: number }[]>`SELECT material_id FROM dept_minimums WHERE warehouse_id = ${p.warehouseId}`).map((r) => Number(r.materialId));
     const short = (await readSnapshot(sql, (tx) => deptItems(tx, config.timezone, p.departmentId, ids))).filter((i) => i.minimum && i.onHandMilli + i.onTheWayMilli < i.minimum.lowMilli);
     const link = `/erp/dept-request?dept=${p.departmentId}`;
-    const names = (list: DeptRequestItem[]) => `${list.slice(0, 5).map((i) => i.name).join('、')}${list.length > 5 ? ` 等 ${list.length} 样` : ''}`;
+    const names = (list: DeptRequestItem[]) =>
+      `${list
+        .slice(0, 5)
+        .map((i) => i.name)
+        .join('、')}${list.length > 5 ? ` 等 ${list.length} 样` : ''}`;
     const remind = short.filter((i) => i.minimum!.mode === 'notify');
     if (remind.length && claim.notified === 0) {
       await sql.begin(async (tx) => {
@@ -311,10 +325,10 @@ async function runPlace(deps: Pick<Deps, 'sql' | 'config'>, date: string, p: Run
 }
 
 export function registerDeptRequestRoutes(app: FastifyInstance, deps: Deps) {
-  const Query = z.object({ dept: z.coerce.number().int().positive().optional() });
+  const Query = z.object({ dept: z.coerce.number().int().positive().optional(), material: z.coerce.number().int().positive().optional() });
   app.get('/api/erp/dept-request/options', { preHandler: guardAny('request.create') }, async (req) => {
-    const { dept } = parse(Query, req.query);
-    return readSnapshot(deps.sql, (tx) => deptRequestOptions(tx, deps.config.timezone, req.actor, dept ?? null));
+    const { dept, material } = parse(Query, req.query);
+    return readSnapshot(deps.sql, (tx) => deptRequestOptions(tx, deps.config.timezone, req.actor, dept ?? null, material));
   });
   // 谁能设在函数里按部门核对（主管、库管、店主）
   app.put('/api/erp/dept-request/minimums', { preHandler: guardAny('request.create', 'request.stock') }, async (req) => setMinimum(deps, req.body, req.actor, req.ip));

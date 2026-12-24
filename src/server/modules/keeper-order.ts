@@ -144,12 +144,10 @@ export async function keeperOrder(deps: Deps, raw: unknown, actor: Actor, ip?: s
   }
   if (g.overQuote) throw conflict('TO_BUY_QUOTE', '合计到了询价门槛，要先询价，请交给采购');
   if (g.order.length > MAX_LINES) throw conflict('TO_BUY_MANY', `一张采购单最多 ${MAX_LINES} 样，请交给采购分开下`);
-  const r = await createPo(
-    deps,
-    { clientKey, action: 'submit', supplierId: input.supplierId, orderDate: todayIn(deps.config.timezone), note: '库管按部门申购直接下的单', lines: g.order },
-    actor,
-    { ip, keeperOp: op },
-  );
+  const r = await createPo(deps, { clientKey, action: 'submit', supplierId: input.supplierId, orderDate: todayIn(deps.config.timezone), note: '库管按部门申购直接下的单', lines: g.order }, actor, {
+    ip,
+    keeperOp: op,
+  });
   return { poId: Number(r.po.id), docNo: r.po.docNo, approved: r.po.status === 'approved', replayed: r.replayed };
 }
 

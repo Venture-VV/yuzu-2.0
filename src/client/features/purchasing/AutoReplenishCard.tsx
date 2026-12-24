@@ -16,12 +16,13 @@ interface AutoRun {
   status: 'running' | 'done' | 'failed';
   poIds: number[];
   poNos: string[];
+  submittedIds: number[];
   lineCount: number;
   skippedNoSupplier: number;
   error: string | null;
 }
 interface AutoInfo {
-  rules: { enabled: boolean; time: string };
+  rules: { enabled: boolean; time: string; autoSubmit: boolean };
   runs: AutoRun[];
 }
 
@@ -37,6 +38,7 @@ export function AutoReplenishCard() {
   if (!info.data) return null;
   const { rules, runs } = info.data;
   const today = runs.find((r) => r.date === session.calendarToday) ?? null;
+  const sent = new Set(today?.submittedIds ?? []);
   const refresh = async () => {
     await qc.invalidateQueries({ queryKey: ['purchasing', 'auto-replenish'] });
     await invalidateAll();
@@ -75,9 +77,10 @@ export function AutoReplenishCard() {
         {today ? (
           today.poIds.length > 0 ? (
             <>
-              今天建了 {today.poIds.length} 张采购单草稿（{today.lineCount} 样物料），确认数量后提交、不要的撤掉（撤掉的第二天还会再建；不想再提的物料在建议行点「不用备货」）：
+              今天建了 {today.poIds.length} 张采购单（{today.lineCount} 样物料）{sent.size > 0 && `，${sent.size} 张已经下出去`}
+              {sent.size < today.poIds.length && '。草稿确认数量后提交、不要的撤掉（撤掉的第二天还会再建；不想再提的物料在建议行点「不用备货」）'}：
               {today.poIds.map((id, i) => (
-                <Link key={id} to={`/purchasing/${id}/edit`} className="num ml-1.5 font-semibold text-pine underline-offset-2 hover:underline">
+                <Link key={id} to={sent.has(id) ? `/purchasing/${id}` : `/purchasing/${id}/edit`} className="num ml-1.5 font-semibold text-pine underline-offset-2 hover:underline">
                   {today.poNos[i] ?? `#${id}`}
                 </Link>
               ))}
@@ -110,6 +113,10 @@ export function AutoReplenishCard() {
                 保存时间
               </Button>
             )}
+            <label className="relative flex min-h-9 cursor-pointer items-center gap-2 text-ink-2" title="供应商和价格都有、不到询价门槛、不用审批的才自动提交，其余还是草稿">
+              <input type="checkbox" className="size-4 accent-pine" checked={rules.autoSubmit} onChange={(e) => void save({ autoSubmit: e.target.checked })} data-testid="auto-replenish-submit" />
+              不用审批的直接下单
+            </label>
             <Button size="sm" variant="secondary" onClick={() => void save({ enabled: !rules.enabled })} data-testid="auto-replenish-toggle">
               {rules.enabled ? '关掉' : '打开'}
             </Button>
