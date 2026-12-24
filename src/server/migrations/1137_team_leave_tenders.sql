@@ -5,7 +5,7 @@
 --      协议单位）、fx_*（收的是港元时客人实给多少、汇率、折合、找零，写法同 checkout_payments 的五列，迁移 760）；收款方式约束加 on_account；
 --   ② ar_charges.note：团员挂的账写团员手牌号与团队主手牌；
 --   ③ visit_group_buys.leave_cents：团员离场时这张团购券抵了多少，最后一起结账照这个数抵，不多占主手牌的。
--- 这一版代码只写港元那几列；carried、ar_account_id、note、leave_cents 由后面几段写。
+-- 哪一段代码写哪几列（分几张 PR 接上）：港元写 fx_*，挂账写 carried、ar_account_id、note，团购券写 leave_cents；会员卡也标 carried，等储值分批（1127–1128）合并以后再接。
 -- 收款方式的约束在当时的表达式上追加（读出原表达式再 OR，不照旧名单重建，写法见 943）；新约束都先 NOT VALID，1138 再 VALIDATE、建外键索引。
 -- 三个保护函数照当前版本（935、101、814）重写，只把新列（tag_deposits 连同 682 的 round_off）加进不可改的那一组；leave_cents 只许在登记着时由空写成有值一次。
 -- 重复执行不报错、不多改。
