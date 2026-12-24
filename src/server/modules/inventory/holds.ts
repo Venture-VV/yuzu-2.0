@@ -102,7 +102,7 @@ export async function lockStock(tx: Tx, materialIds: readonly number[]): Promise
 }
 
 /** 这几样物料上还没了结的留货，按这一刻的需求单、领料单、终止记录重算还差多少；touched 是刚动过、可能重新要货的行 */
-async function loadHolds(tx: Tx, materialIds: number[], touched: number[], enabled: boolean): Promise<HoldRow[]> {
+async function loadHolds(tx: Db, materialIds: number[], touched: number[], enabled: boolean): Promise<HoldRow[]> {
   const rows = await tx<(Omit<HoldRow, 'needMilli' | 'packMilli'> & { oldPackMilli: number; leftMilli: number; unit: string; purchaseUnit: string; factorMilli: number })[]>`
     SELECT h.request_line_id AS line_id, h.request_id, h.material_id, h.queue_no, h.need_milli AS old_need_milli, h.held_milli, h.pack_milli AS old_pack_milli, h.paused,
            r.doc_no, r.requester_id, d.name AS department_name, l.name, l.unit,
@@ -351,8 +351,8 @@ export async function resumeBoughtHolds(tx: Tx, poId: number): Promise<void> {
 }
 
 /**
- * 每分钟：留货和结存对不上的重算（上次没算成的、开关关了的、结存从别处变了的）。一样物料一个事务。
- * 平时没有要算的，只有一句查询。
+ * 每分钟：留货和结存对不上的、和申购对不上的重算（上次没算成的、开关关了的、结存从别处变了的）。一样物料一个事务。
+ * 和申购对不上：撤回、退回、终止、发货时没算成，单子已经不要了，留着的货还占着——结存那边看不出来，照单子现在的情况比一遍。
  */
 export async function holdsToSettle(db: Db): Promise<number[]> {
   const off = !(await loadPurchaseRules(db)).stockHoldEnabled;
@@ -362,7 +362,12 @@ export async function holdsToSettle(db: Db): Promise<number[]> {
       FROM request_holds WHERE need_milli > 0 GROUP BY material_id) h ON h.material_id = m.id
     WHERE ${off} OR h.held > m.stock_milli OR (h.want IS NOT NULL AND m.stock_milli - h.held >= h.want)
     ORDER BY m.id LIMIT 500`;
-  return rows.map((r) => Number(r.id));
+  const ids = new Set(rows.map((r) => Number(r.id)));
+  if (!off) {
+    const open = (await db<{ id: number }[]>`SELECT DISTINCT material_id AS id FROM request_holds WHERE need_milli > 0`).map((r) => Number(r.id));
+    if (open.length) for (const h of await loadHolds(db, open, [], true)) if (h.needMilli !== h.oldNeedMilli) ids.add(h.materialId);
+  }
+  return [...ids].sort((a, b) => a - b);
 }
 
 /** 自检：留出去的不超过总仓结存 */

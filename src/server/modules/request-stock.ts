@@ -32,7 +32,7 @@ import { hashRequest } from '../lib/idempotency';
 import { setTxTimeouts } from '../lib/tx';
 import { idParam, parse } from '../lib/validate';
 import { erpOpAbandoned } from './erp-ops';
-import { createRequestIssue, parkBoughtHolds, settleRequestHolds, heldByOthersSql, heldTotalSql, loadPurchaseRules, logApproval, settleHolds } from './inventory';
+import { createRequestIssue, lockStock, parkBoughtHolds, settleRequestHolds, heldByOthersSql, heldTotalSql, loadPurchaseRules, logApproval, settleHolds } from './inventory';
 import { recordIssue } from './request-dispatch';
 import { closeDraftsOfRequest } from './request-drafts';
 import { getRequest } from './requests';
@@ -338,6 +338,9 @@ export async function submitStockCheck(deps: Deps, requestId: number, raw: unkno
         if (q > m.stockMilli) throw unprocessable('INSUFFICIENT_STOCK', `「${m.name}」总仓只有 ${formatQty(m.stockMilli)} ${m.inventoryUnit}，领用合计 ${formatQty(q)} ${m.inventoryUnit}`);
       }
 
+      // 这次要动的物料（领的、转采购放留货的、提议替代的）一次按 id 升序锁齐：开领料单的在取完单号以后锁
+      const touching = [...mats.keys()];
+      if (!issues.length) await lockStock(tx, touching);
       const doc = issues.length
         ? await createRequestIssue(
             tx,
@@ -348,6 +351,7 @@ export async function submitStockCheck(deps: Deps, requestId: number, raw: unkno
               note: `需求单 ${r.docNo} 核库转领用`,
               lines: issues,
               source: { type: 'stock_check', requestId: r.id, requestLineId: null, receiptDocId: null },
+              alsoLock: touching,
             },
             actor,
           )
@@ -435,6 +439,8 @@ export async function answerSubstitute(deps: Deps, requestId: number, lineId: nu
       if (input.accept) {
         const [p] = await tx<{ id: number; username: string; displayName: string; role: Role }[]>`SELECT id, username, display_name, role FROM staff WHERE id = ${s.decidedBy}`;
         const proposer: Actor = { id: Number(p!.id), username: p!.username, displayName: p!.displayName, role: p!.role, duties: [], mustChangePassword: false };
+        // 用了替代品，这张单原来留的货也要跟着重算：和替代品一起锁齐
+        const heldIds = (await tx<{ materialId: number }[]>`SELECT DISTINCT material_id FROM request_holds WHERE request_id = ${requestId}`).map((h) => Number(h.materialId));
         try {
           const doc = await tx.savepoint((sp) =>
             createRequestIssue(
@@ -454,6 +460,7 @@ export async function answerSubstitute(deps: Deps, requestId: number, lineId: nu
                   },
                 ],
                 source: { type: 'stock_check', requestId, requestLineId: lineId, receiptDocId: null },
+                alsoLock: heldIds,
               },
               proposer,
             ),

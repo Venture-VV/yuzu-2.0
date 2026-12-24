@@ -9,6 +9,7 @@ import { PackageCheck, RotateCcw } from 'lucide-react';
 import { HOLD_EVENT_LABELS, type HoldBoard, type HoldEntry, type RequestLineHold } from '@shared/request-route';
 import { formatQty, parseQty } from '@shared/quantity';
 import { api, ApiError } from '../../lib/api';
+import { useErpRecorded } from '../../lib/erpPending';
 import { formatDateTime } from '../../lib/utils';
 import { LoadFailed } from '../../components/LoadFailed';
 import { Dialog } from '../../components/Overlay';
@@ -16,6 +17,9 @@ import { Badge, Button, Field, Input, Notice, Select, Skeleton } from '../../com
 import { useErpSubmit } from '../dept-items/useErpSubmit';
 
 const holdUrl = (lineId: number) => `/api/inventory/holds/${lineId}/act`;
+/** 这一行上一次调整还没确认结果：换个编号再来一次会多调一次，先锁住 */
+const useHoldUnsettled = (lineId: number) => useErpRecorded(['request_hold']).some((op) => op.url === holdUrl(lineId));
+const UNSETTLED = '上一次调整还没确认结果：先在页面顶部查回、重新提交或确认作废。';
 
 export function LineHoldText({
   line,
@@ -28,6 +32,7 @@ export function LineHoldText({
   canRequeue: boolean;
 }) {
   const { submit, busy, error } = useErpSubmit('request_hold');
+  const unsettled = useHoldUnsettled(line.id);
   const h = line.hold;
   if (!h || h.paused === 'buy') return null;
   if (h.paused === 'released') {
@@ -40,6 +45,7 @@ export function LineHoldText({
               size="sm"
               variant="secondary"
               loading={busy}
+              disabled={unsettled}
               icon={<RotateCcw className="size-3.5" />}
               onClick={() => void submit({ url: holdUrl(line.id), body: { action: 'requeue' }, summary: `${line.name} 重新排队`, done: '已重新排队' })}
               data-testid={`line-requeue-${line.lineNo}`}
@@ -185,6 +191,7 @@ export function HoldAdjustDialog({ materialId, lineId, onClose }: { materialId: 
 
 function Adjust({ from, others, onDone }: { from: HoldEntry; others: HoldEntry[]; onDone: () => void }) {
   const { submit, busy, error } = useErpSubmit('request_hold');
+  const unsettled = useHoldUnsettled(from.lineId);
   const targets = others.filter((l) => l.lineId !== from.lineId && l.needMilli > l.heldMilli);
   const [to, setTo] = useState(targets[0]?.lineId ?? 0);
   const [amount, setAmount] = useState('');
@@ -216,7 +223,13 @@ function Adjust({ from, others, onDone }: { from: HoldEntry; others: HoldEntry[]
           <Field label={`多少${from.inventoryUnit}`} htmlFor="hold-qty" className="w-28">
             <Input id="hold-qty" inputMode="decimal" value={amount} placeholder={formatQty(most)} onChange={(e) => setAmount(e.target.value)} data-testid="hold-qty" />
           </Field>
-          <Button variant="primary" loading={busy} disabled={!reasonOk || !n || n > most} onClick={() => void send({ action: 'move', toLineId: to, qtyMilli: n }, '已调过去')} data-testid="hold-move">
+          <Button
+            variant="primary"
+            loading={busy}
+            disabled={unsettled || !reasonOk || !n || n > most}
+            onClick={() => void send({ action: 'move', toLineId: to, qtyMilli: n }, '已调过去')}
+            data-testid="hold-move"
+          >
             调过去
           </Button>
         </div>
@@ -224,12 +237,13 @@ function Adjust({ from, others, onDone }: { from: HoldEntry; others: HoldEntry[]
         <p className="text-[12.5px] text-ink-3">没有别的部门在等这样东西。没申购的部门急用，直接开领料单，写上原因就能领。</p>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="secondary" loading={busy} disabled={!canRelease || !reasonOk} onClick={() => void send({ action: 'release' }, '已放掉')} data-testid="hold-release">
+        <Button variant="secondary" loading={busy} disabled={unsettled || !canRelease || !reasonOk} onClick={() => void send({ action: 'release' }, '已放掉')} data-testid="hold-release">
           没来领，放掉
         </Button>
         {!canRelease && <span className="text-[12.5px] text-ink-3">备好几天没来领、系统提醒过以后才能放掉。</span>}
         {from.reminded && <Badge tone="ember">已提醒来领</Badge>}
       </div>
+      {unsettled && <p className="text-[12.5px] text-clay">{UNSETTLED}</p>}
       {error && <Notice tone="error" title={error} />}
     </div>
   );
