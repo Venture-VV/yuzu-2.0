@@ -91,6 +91,8 @@ const WRITE: Record<ErpOpType, Permission[]> = {
   // 硬件连接（v0.7.21）
   device_create: ['device.manage'],
   device_job: ['device.test'],
+  // 出单机配置表导入（迁移 1094）：与导入接口一致
+  device_config: ['device.manage'],
   // 供应商付款、期初未付登记（v0.7.22）
   payment: ['payable.manage'],
   opening_payable: ['payable.manage'],
@@ -263,6 +265,7 @@ const READ: Record<ErpOpType, Permission[]> = {
   coupon_issue: ['coupon.issue'],
   device_create: ['device.manage'],
   device_job: ['device.test'],
+  device_config: ['device.manage'],
   payment: ['payable.read'],
   opening_payable: ['payable.read'],
   grade_adjust: ['member.adjust'],
