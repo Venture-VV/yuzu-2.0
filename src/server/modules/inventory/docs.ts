@@ -65,7 +65,7 @@ import { hashRequest } from '../../lib/idempotency';
 import { approvalBrief, approveCurrent, closeApproval, returnCurrent, submitForApproval } from '../approvals/engine';
 import { docProcurement } from '../request-reissue';
 import { urgentPlan } from './urgent';
-import { resumeBoughtHolds, settleHolds } from './holds';
+import { lockStock, resumeBoughtHolds, settleHolds } from './holds';
 import { canSeePrices, priceGuard } from './price-guard';
 import { attachReceiptPhotos, receiptAttachments } from './attachments';
 import { currentMonths, loadSettings } from '../settings';
@@ -1879,6 +1879,8 @@ export async function createRequestIssue(
     lines: { materialId: number; qtyMilli: number; enteredQtyMilli: number | null; enteredUnit: string | null; note: string }[];
     /** 领料单的来源（8.2.32 R1）：核库领用 / 到货补发，来源需求单、需求行与收货单 */
     source: { type: 'stock_check' | 'arrival_reissue'; requestId: number; requestLineId: number | null; receiptDocId: number | null };
+    /** 调用方之后还要动留货的别的物料（被替代的、定了转采购的）：和领的一起按 id 升序锁齐，免得和同时提交的申购互相等 */
+    alsoLock?: readonly number[];
   },
   staff: Actor,
 ): Promise<{ id: number; docNo: string }> {
@@ -1888,6 +1890,7 @@ export async function createRequestIssue(
   const wh = await warehouseOfBody(tx, body);
   const prepared = await prepare(tx, deps, body, null, wh, staff);
   const docNo = await nextDocNo(tx, 'inv_issue', INV_DOC_META.issue.prefix, docDate);
+  if (o.alsoLock?.length) await lockStock(tx, [...o.alsoLock, ...o.lines.map((l) => l.materialId)]);
   const newId = await insertDocRow(tx, body, prepared, { docNo, clientKey: randomUUID(), staffId: staff.id, importId: null });
   await insertLines(tx, newId, prepared.lines);
   await tx`

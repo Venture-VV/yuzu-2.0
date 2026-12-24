@@ -296,6 +296,73 @@ describe('库管调整、没领', () => {
     expect((await board()).lines.map((l) => l.docNo)).toEqual([b.docNo, a.docNo]);
   });
 
+  it('撤回时留货没算成：每分钟的补算照单子现在的情况放出来，补给后面排队的', async () => {
+    const a = await request('a', 10);
+    const b = await request('b', 4);
+    await ok(cancel('a', a));
+    // 当时没算成的样子：单子撤回了，货还占着，留出去的正好等于结存
+    await ctx.sql`UPDATE request_holds SET held_milli = 0, held_since = NULL WHERE request_id = ${b.id}`;
+    await ctx.sql`UPDATE request_holds SET need_milli = ${q(10)}, held_milli = ${q(10)}, held_since = now() WHERE request_id = ${a.id}`;
+    expect((await sweepHolds({ sql: ctx.sql })).settled).toBeGreaterThanOrEqual(1);
+    expect([await held(a.id), await held(b.id)]).toEqual([0, 4]);
+    expect((await sweepHolds({ sql: ctx.sql })).settled).toBe(0);
+  });
+
+  it('核库领用、同意替代：和这张单别的物料一起按编号从小到大锁，不会先占着后面的再等前面的', async () => {
+    const low = mat;
+    const m = await ok<{ id: number }>(
+      api(ctx.app, ctx.owner, 'POST', '/api/inventory/materials', { code: `HOLDX${seq}`, name: `替代物品${seq}`, inventoryUnit: '个', purchaseUnit: '箱', purchaseFactorMilli: q(6) }),
+      201,
+    );
+    const high = m.id;
+    await ok(doc({ docType: 'opening', approveNow: true, lines: [{ materialId: high, qtyMilli: q(10) }] }), 201);
+    await ok(api(ctx.app, ctx.owner, 'PUT', '/api/inventory/purchase-rules', { stockCheckEnabled: true }));
+    /** 别人锁着编号小的那样时发请求：它应该在等，手里没有占着编号大的 */
+    const whileLowLocked = async (send: () => Promise<{ status: number; body: any }>) => {
+      let sent!: Promise<{ status: number; body: any }>;
+      await ctx.sql.begin(async (tx) => {
+        await tx`SELECT 1 FROM materials WHERE id = ${low} FOR UPDATE`;
+        sent = send();
+        for (let i = 0; i < 100; i++) {
+          const [w] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+          if (w!.n > 0) break;
+          await new Promise((r) => setTimeout(r, 20));
+        }
+        await tx`SELECT 1 FROM materials WHERE id = ${high} FOR UPDATE NOWAIT`;
+      });
+      return ok(sent);
+    };
+    const two = async () =>
+      (
+        await ok<{ request: PurchaseRequest }>(
+          api(ctx.app, as.a, 'POST', '/api/erp/requests', {
+            clientKey: randomUUID(),
+            lines: [low, high].map((materialId) => ({ materialId, name: '留货物品', purpose: '客用消耗', qtyMilli: q(2), unit: '个' })),
+          }),
+          201,
+        )
+      ).request;
+    const check = (r: PurchaseRequest, lines: Record<string, unknown>[]) => api(ctx.app, ctx.owner, 'POST', `/api/erp/requests/${r.id}/stock-check`, { clientKey: randomUUID(), lines });
+    try {
+      const a = await two();
+      const [la, lb] = a.lines;
+      // 编号大的领用，编号小的转采购（要放留货）
+      await whileLowLocked(() =>
+        check(a, [
+          { lineId: la!.id, decision: 'purchase' },
+          { lineId: lb!.id, decision: 'issue', qtyMilli: q(2) },
+        ]),
+      );
+      // 编号小的用编号大的替代：同意时发大的、放小的
+      const b = await request('b', 2);
+      await ok(check(b, [{ lineId: b.lines[0]!.id, decision: 'substitute', materialId: high, qtyMilli: q(2) }]));
+      await whileLowLocked(() => api(ctx.app, ctx.owner, 'POST', `/api/erp/requests/${b.id}/lines/${b.lines[0]!.id}/substitute`, { clientKey: randomUUID(), accept: true }));
+      expect(await held(b.id)).toBe(0);
+    } finally {
+      await ok(api(ctx.app, ctx.owner, 'PUT', '/api/inventory/purchase-rules', { stockCheckEnabled: false }));
+    }
+  });
+
   it('关掉开关：留的都放出来；发配记录照旧按没留出去的分', async () => {
     const a = await request('a', 6);
     await ok(api(ctx.app, ctx.owner, 'POST', `/api/erp/requests/${a.id}/approve`, {}));
