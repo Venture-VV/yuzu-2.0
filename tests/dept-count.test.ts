@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { CountItem, CountOverviewRow, CountResult, CountSpotDetail, DeptCounts } from '../src/shared/dept-count';
-import { expectedAt } from '../src/shared/dept-count';
+import { expectedAt, fillOutdated } from '../src/shared/dept-count';
 import { isBigVariance } from '../src/shared/inventory';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { assetPeriodStart } from '../src/server/modules/inventory/count-assets';
@@ -110,6 +110,11 @@ describe('应有多少', () => {
     expect(expectedAt([s(1, null, 7), s(2, null)], 2, 10)).toBe(3);
     expect(expectedAt([s(1, null, 12), s(2, null)], 2, 10)).toBeNull();
     expect(expectedAt([s(1, null)], 9, 10)).toBeNull();
+  });
+  it('填到一半的数记着当时的账面：中间有收发就不能再用', () => {
+    expect(fillOutdated({ text: '99', bookMilli: q(100) }, q(100))).toBe(false);
+    expect(fillOutdated({ text: '99', bookMilli: q(100) }, q(98))).toBe(true);
+    expect(fillOutdated(undefined, q(98))).toBe(false);
   });
   it('耐用的大差异只看金额；没有参考价的照旧按比例', () => {
     const rules = { countBigPct: 2, countBigCents: 50_000 };

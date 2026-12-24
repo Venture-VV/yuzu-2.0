@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { CountAsset, CountDetail, CountOverviewRow, CountResult, CountSpotDetail, DeptCounts, MissingAsset } from '@shared/dept-count';
+import type { CountAsset, CountDetail, CountFill, CountOverviewRow, CountResult, CountSpotDetail, DeptCounts, MissingAsset } from '@shared/dept-count';
 import { api, ApiError, errorMessage, UncertainError } from '../../lib/api';
 import { sendErpOp } from '../../lib/erpPending';
 import { useLivePoll } from '../../lib/livePoll';
@@ -83,8 +83,8 @@ export function useCountSend() {
 // ───────────────────────── 填到一半的内容随手存在本机 ─────────────────────────
 
 export interface SpotDraft {
-  /** 物料 → 填的字；空字符串 = 把原来填的数改回「对的」 */
-  fills: Record<number, string>;
+  /** 物料 → 填的字与当时的账面；空字符串 = 把原来填的数改回「对的」 */
+  fills: Record<number, CountFill>;
   /** 这里有、没列出来的 */
   adds: number[];
   /** 不在这里的 */

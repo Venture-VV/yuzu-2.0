@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { MapPinOff, RotateCcw } from 'lucide-react';
-import { VIRTUAL_SPOT, type CountItem, type CountSpotDetail } from '@shared/dept-count';
+import { fillOutdated, VIRTUAL_SPOT, type CountItem, type CountSpotDetail } from '@shared/dept-count';
 import { formatQty, parseQty } from '@shared/quantity';
 import { ApiError, errorMessage } from '../../lib/api';
 import { useErpPending } from '../../lib/erpPending';
@@ -87,7 +87,10 @@ interface Row {
 }
 
 function toRow(item: CountItem, d: SpotDraft, added: boolean): Row {
-  const text = d.fills[item.materialId];
+  const fill = d.fills[item.materialId];
+  // 填了以后有过收发：原来的数不算，也不能当成「对的」，要重新填
+  if (fillOutdated(fill, item.bookMilli)) return { item: { ...item, stale: true }, text: undefined, milli: null, added, state: 'must' };
+  const text = fill?.text;
   const base = { item, text, milli: null, added };
   if (text === undefined && item.counted && !item.stale) return { ...base, milli: item.counted.milli, state: 'kept' };
   if (!text?.trim()) return { ...base, state: item.expectedMilli === null || added ? 'must' : 'match' };
@@ -154,7 +157,7 @@ function SpotForm({ id, placeId, data, deptId, withAssets, reload }: { id: numbe
     clearError();
     setDraft((d) => ({ ...d, ...p }));
   };
-  const setFill = (mid: number, v: string) => setDraft((d) => ({ ...d, fills: { ...d.fills, [mid]: v } }));
+  const setFill = (item: CountItem, v: string) => setDraft((d) => ({ ...d, fills: { ...d.fills, [item.materialId]: { text: v, bookMilli: item.bookMilli } } }));
   const drop = (r: Row) => {
     const { [r.item.materialId]: _gone, ...rest } = draft.fills;
     patch(r.added ? { adds: draft.adds.filter((m) => m !== r.item.materialId), fills: rest } : { removed: [...removed, r.item.materialId], fills: rest });
@@ -204,7 +207,7 @@ function SpotForm({ id, placeId, data, deptId, withAssets, reload }: { id: numbe
             <p className="border-b border-line bg-paper-2/60 px-4 py-2 text-[12.5px] text-ink-2">和「应有」一样的不用填，不一样的填实际有多少。</p>
             <ul className="divide-y divide-line/70" data-testid="count-items">
               {rows.map((r) => (
-                <ItemRow key={r.item.materialId} row={r} canDrop={r.added || placeId !== 0} onText={(v) => setFill(r.item.materialId, v)} onDrop={() => drop(r)} />
+                <ItemRow key={r.item.materialId} row={r} canDrop={r.added || placeId !== 0} onText={(v) => setFill(r.item, v)} onDrop={() => drop(r)} />
               ))}
             </ul>
           </Card>

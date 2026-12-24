@@ -628,6 +628,8 @@ export const ERP_OP_TYPES = [
   'stock_count',
   // 申请后终止（迁移 1085），只能查回、作废自己的
   'request_stop',
+  // 小仓的位置（迁移 1104），只能查回、作废自己的
+  'dept_place',
 ] as const;
 export type ErpOpType = (typeof ERP_OP_TYPES)[number];
 export const ERP_OP_LABELS: Record<ErpOpType, string> = {
@@ -694,6 +696,7 @@ export const ERP_OP_LABELS: Record<ErpOpType, string> = {
   dept_return: '部门退库',
   stock_count: '部门盘点',
   request_stop: '申购终止',
+  dept_place: '小仓位置',
   patrol_point: '新建巡场场所',
   linen_doc: '布草单据',
   cost_card: '建成本卡',
