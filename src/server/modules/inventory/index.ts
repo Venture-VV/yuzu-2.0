@@ -23,3 +23,20 @@ export { registerRequestStopRoutes } from './request-stops';
 export { registerMaterialCategoryRoutes } from './category-admin';
 export { registerMaterialSaveRoutes } from './material-save';
 export { registerReceiptPriceRoutes } from './receipt-price-routes';
+// 申购留货（docs/DEPT_ASSETS.md 第 7 节）
+export {
+  dropHolds,
+  heldByOthersSql,
+  heldTotalSql,
+  holdRequestLines,
+  holdsToSettle,
+  lockStock,
+  notifyHoldCut,
+  parkBoughtHolds,
+  requestLineHeldSql,
+  requestLineReleasedSql,
+  settleHolds,
+  settleRequestHolds,
+  writeHoldEvent,
+} from './holds';
+export { usageByMaterial, usageSince } from './common';

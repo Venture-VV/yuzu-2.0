@@ -203,6 +203,28 @@ test('岗位职权数据（P04）', async ({ step }) => {
         'outreach.lead',
         // 1112（店主 2026-12-25「库管要管入库价格呀」）：「看、核对入库价格」给库管与总经办；库管岗位照旧不记日志（699 回滚要删它）
         'gmo',
+        // 1119（店主 2026-12-25 DA18）：「提部门采购需求单」给有小仓的部门负责人与员工，原来就有的（人力行政部、餐饮、出品、工程负责人）不记
+        'dining.staff',
+        'eng.staff',
+        'ent.lead',
+        'ent.staff',
+        'female.lead',
+        'female.staff',
+        'finance.lead',
+        'finance.staff',
+        'front.lead',
+        'front.staff',
+        'kangmei.lead',
+        'kangmei.staff',
+        'kitchen.staff',
+        'male.lead',
+        'male.staff',
+        'outreach.lead',
+        'outreach.staff',
+        'vip.lead',
+        'vip.staff',
+        'wellness.lead',
+        'wellness.staff',
       ].map((k) => ['suggestions', k]),
     );
     // 1072：technician.manage 默认给总经办与保健部负责人，保健部员工没有

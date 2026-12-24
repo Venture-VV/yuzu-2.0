@@ -229,6 +229,7 @@ const WRITE: Record<ErpOpType, Permission[]> = {
   inv_doc: [],
   dept_asset: [],
   receipt_price: [],
+  request_hold: [],
 };
 /** 查回要的权限 */
 const READ: Record<ErpOpType, Permission[]> = {
@@ -376,6 +377,7 @@ const READ: Record<ErpOpType, Permission[]> = {
   inv_doc: [],
   dept_asset: [],
   receipt_price: [],
+  request_hold: [],
 };
 
 export async function lookupErpOp(db: Db, key: string, type: ErpOpType): Promise<ErpOpLookup> {
@@ -540,6 +542,7 @@ const SELF_OPS: ReadonlySet<ErpOpType> = new Set([
   'inv_doc',
   'dept_asset',
   'receipt_price',
+  'request_hold',
 ]);
 /** 排班与排班授权：考勤管理员全看全作废；部门经理与被授权人只能查回与作废自己那一笔 */
 const SCHEDULE_OPS: ReadonlySet<ErpOpType> = new Set(['oa_schedule_save', 'oa_schedule_publish', 'oa_schedule_grant']);

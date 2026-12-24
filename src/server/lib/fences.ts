@@ -312,6 +312,8 @@ export const FENCED_OPS = [
   'dept_asset',
   // 入库价格差（迁移 1112，docs/DEPT_ASSETS.md 第 6 节）：库管补报、撤回，采购确认（ref_id 是那张收货单）
   'receipt_price',
+  // 申购留货（迁移 1117）：调给别人、放掉、重新排队（ref_id 是那一行申购）
+  'request_hold',
 ] as const;
 export type FencedOp = (typeof FENCED_OPS)[number];
 

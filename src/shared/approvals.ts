@@ -27,6 +27,8 @@ export const APPROVAL_DOC_TYPES = [
   'urgent_purchase',
   // 8.0.3 费用预算（BI04）：让某个科目的本月占用超过额度的报销，挂在报销单上；没有规则时在报销原来的审批链后面加一级店主
   'expense_over_budget',
+  // 部门资产 E 线（DA7）：超过免审批天数的申购，挂在需求单上；没有规则时由总经办批，没有可批的人就是店主
+  'request_over',
 ] as const;
 export type ApprovalDocType = (typeof APPROVAL_DOC_TYPES)[number];
 export const APPROVAL_DOC_TYPE_LABELS: Record<ApprovalDocType, string> = {
@@ -44,6 +46,7 @@ export const APPROVAL_DOC_TYPE_LABELS: Record<ApprovalDocType, string> = {
   payment_early: '提前付款',
   urgent_purchase: '急采',
   expense_over_budget: '超预算报销',
+  request_over: '申购（超量）',
 };
 /** 合同类的单据（法务那一级按审查清单逐条给意见；规则必须有且只有一级「法务」） */
 export const CONTRACT_REVIEW_DOC_TYPES: readonly ApprovalDocType[] = ['contract', 'contract_change'];
@@ -63,6 +66,7 @@ export const APPROVAL_DOC_KINDS = [
   'contract_seal',
   'payment_request',
   'asset_scrap',
+  'purchase_request',
 ] as const;
 export type ApprovalDocKind = (typeof APPROVAL_DOC_KINDS)[number];
 

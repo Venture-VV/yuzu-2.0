@@ -147,4 +147,6 @@ export const CLIENT_ERROR_CODES = {
   CS_REVIEWS_CLOSED: '差评公示应用总开关已关闭：非管理员访问被拦截，页面提示联系管理员在 WCP 应用工作台开启',
   // ── 小程序充值走通联（docs/MP_RECHARGE.md 第 10.3 节）：到账通知里的差错借贷记调整（VSP907、VSP908）记成这个码，后台「线上充值」的通联提醒按它写「差错调整」 ──
   ALLINPAY_ADJUST: '通联的差错借贷记调整通知（只记、不动余额）：后台「线上充值」提醒店主到通联商户后台核对',
+  // ── 申购留货（docs/DEPT_ASSETS.md 第 7 节） ──
+  HOLD_TAKEN: '这样发会用掉别的部门申购留好的货：弹窗列出留给了谁，库管写原因后才放行',
 } as const;

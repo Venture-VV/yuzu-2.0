@@ -43,6 +43,7 @@ import { idParam, parse } from '../../lib/validate';
 import { actOnChange, actOnContract, actOnSeal } from '../contracts/flow';
 import { actOnPaymentRequest } from '../payments/requests';
 import { actOnClaim } from '../expenses';
+import { actOnOverLimit } from '../request-route';
 import { approveDoc, returnDoc } from '../inventory/docs';
 import { actOnOpening, actOnPayment } from '../inventory/payables';
 import { approvePo, returnPo } from '../inventory/purchasing';
@@ -109,6 +110,9 @@ async function actOnRequest(deps: Deps, requestId: number, action: 'approve' | '
     // 付款申请（v0.7.32）：提前付款不能批量同意
     case 'payment_request':
       return actOnPaymentRequest(deps, head.docId, action, raw, actor);
+    // 超量申购（DA7）
+    case 'purchase_request':
+      return actOnOverLimit(deps, head.docId, action, raw, actor);
   }
 }
 
