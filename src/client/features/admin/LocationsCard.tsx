@@ -130,15 +130,7 @@ function ReadersCard({ data, ledger }: { data: LocationAdmin; ledger: SpaceLedge
   const canReport = can('location.report');
   return (
     <Card className="space-y-3 p-5" data-testid="locations-readers">
-      <SectionTitle
-        aside={
-          <AddButton onClick={() => setEditing('new')} data-testid="reader-new">
-            登记刷卡点
-          </AddButton>
-        }
-      >
-        刷卡点
-      </SectionTitle>
+      <SectionTitle aside={<AddButton label="登记刷卡点" onClick={() => setEditing('new')} data-testid="reader-new" />}>刷卡点</SectionTitle>
       <p className="text-[12.5px] text-ink-3">
         需求文档有 16 个 RC300（接待 2、收银 4、助浴 2、水吧 2、娱乐 2、餐厅 1、休息 1、按摩 2），各自装在哪、编号多少由现场补。读卡器的设备接入在 RQ-001；之前用「模拟刷卡」试。
       </p>

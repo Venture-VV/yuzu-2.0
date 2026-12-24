@@ -30,15 +30,7 @@ export function RoomTypesCard({ data, queryKey, editable }: { data: TablesAdmin;
   const [editing, setEditing] = useState<DiningRoomType | 'new' | null>(null);
   return (
     <Card className="p-5" data-testid="dining-room-types">
-      <SectionTitle
-        aside={
-          editable && (
-            <AddButton onClick={() => setEditing('new')} data-testid="room-type-new">
-              新建房型
-            </AddButton>
-          )
-        }
-      >
+      <SectionTitle aside={editable && <AddButton label="新建房型" onClick={() => setEditing('new')} data-testid="room-type-new" />}>
         <span className="flex items-center gap-2">
           包房房型
           <PendingBadge title="中消的用法（按开台时段或人数）是先定的做法，待店主确认" />

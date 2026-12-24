@@ -181,9 +181,7 @@ function ReasonListCard({ dictKey, saved }: { dictKey: DictionaryKey; saved: str
           aria-label={`给${meta.title}添加一条`}
           data-testid={`dict-${dictKey}-add`}
         />
-        <AddButton disabled={!adding.trim() || draft.length >= MAX_DICTIONARY_ITEMS} onClick={add}>
-          添加
-        </AddButton>
+        <AddButton label="添加" disabled={!adding.trim() || draft.length >= MAX_DICTIONARY_ITEMS} onClick={add} />
       </div>
       {error && <Notice tone="error" title={error} className="mt-3" />}
       <div className="mt-3 flex flex-wrap items-center justify-end gap-3">
@@ -223,13 +221,7 @@ function FieldsBody() {
           const activeCount = list.filter((d) => d.active).length;
           return (
             <Card key={entity} className="p-4" data-testid={`fields-${entity}`}>
-              <SectionTitle
-                aside={
-                  <AddButton disabled={activeCount >= MAX_CUSTOM_FIELDS} onClick={() => setEditing({ entity, def: null })} data-testid={`fields-${entity}-add`}>
-                    新增字段
-                  </AddButton>
-                }
-              >
+              <SectionTitle aside={<AddButton label="新增字段" disabled={activeCount >= MAX_CUSTOM_FIELDS} onClick={() => setEditing({ entity, def: null })} data-testid={`fields-${entity}-add`} />}>
                 {CUSTOM_FIELD_ENTITY_LABELS[entity]}
                 <span className="num ml-2 text-[12.5px] font-normal text-ink-3">
                   {activeCount} / {MAX_CUSTOM_FIELDS}

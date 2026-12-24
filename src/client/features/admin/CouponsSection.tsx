@@ -235,13 +235,12 @@ function TemplatesCard() {
       <SectionTitle
         aside={
           <AddButton
+            label="新建券模板"
             disabled={pendingNew}
             title={pendingNew ? '上一次新建的结果待确认：先在页面上方查回、重提或作废' : undefined}
             onClick={() => setTarget({ mode: 'new' })}
             data-testid="coupon-template-new"
-          >
-            新建券模板
-          </AddButton>
+          />
         }
       >
         <span className="inline-flex items-center gap-2">
@@ -1130,9 +1129,13 @@ function RulesCard() {
       <div>
         <SectionTitle
           aside={
-            <AddButton disabled={pendingAdd} title={pendingAdd ? '上一次加规则的结果待确认：先在页面上方查回、重提或作废' : undefined} onClick={() => setAdding(true)} data-testid="coupon-rule-new">
-              加一条规则
-            </AddButton>
+            <AddButton
+              label="加一条规则"
+              disabled={pendingAdd}
+              title={pendingAdd ? '上一次加规则的结果待确认：先在页面上方查回、重提或作废' : undefined}
+              onClick={() => setAdding(true)}
+              data-testid="coupon-rule-new"
+            />
           }
         >
           <span className="inline-flex items-center gap-2">
@@ -1425,9 +1428,13 @@ export function BatchesCard() {
     <Card className="p-5" data-testid="coupon-batches">
       <SectionTitle
         aside={
-          <AddButton disabled={pendingNew} title={pendingNew ? '上一次生成的结果待确认：先在页面上方查回、重提或作废' : undefined} onClick={() => setCreating(true)} data-testid="coupon-batch-new">
-            生成一批
-          </AddButton>
+          <AddButton
+            label="生成一批"
+            disabled={pendingNew}
+            title={pendingNew ? '上一次生成的结果待确认：先在页面上方查回、重提或作废' : undefined}
+            onClick={() => setCreating(true)}
+            data-testid="coupon-batch-new"
+          />
         }
       >
         <span className="inline-flex items-center gap-2">

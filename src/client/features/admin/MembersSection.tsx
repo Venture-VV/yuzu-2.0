@@ -55,13 +55,7 @@ function ChannelsCard() {
 
   return (
     <Card className="p-5" data-testid="channels-card">
-      <SectionTitle
-        aside={
-          <AddButton disabled={draft.length >= MAX_MEMBER_CHANNELS} onClick={() => setDraft([...draft, { key: null, label: '', active: true }])}>
-            新增渠道
-          </AddButton>
-        }
-      >
+      <SectionTitle aside={<AddButton label="新增渠道" disabled={draft.length >= MAX_MEMBER_CHANNELS} onClick={() => setDraft([...draft, { key: null, label: '', active: true }])} />}>
         <span className="inline-flex items-center gap-2">
           渠道来源 <PendingBadge title="默认渠道是汤泉常见的获客来源，按门店实际改名、停用或新增" />
         </span>

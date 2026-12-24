@@ -365,15 +365,7 @@ function EntryList({ setId, entries, initialSheet }: { setId: number; entries: P
   const inactiveCount = entries.length - activeCount;
   return (
     <Card className="p-5">
-      <SectionTitle
-        aside={
-          <AddButton disabled={locked} onClick={() => setEditing('new')} data-testid="price-catalog-add">
-            新增一项
-          </AddButton>
-        }
-      >
-        条目
-      </SectionTitle>
+      <SectionTitle aside={<AddButton label="新增一项" disabled={locked} onClick={() => setEditing('new')} data-testid="price-catalog-add" />}>条目</SectionTitle>
       {notice && <Notice tone={notice.tone} title={notice.text} className="mt-3" data-testid="price-catalog-entry-notice" />}
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <Segmented<SheetFilter>

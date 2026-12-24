@@ -90,7 +90,11 @@ export const optionList = <T,>(list: readonly T[], of: (item: T) => readonly [va
   });
 
 /** 卡片标题右边的「新建 …」「新增 …」小按钮 */
-export const AddButton = (props: Omit<ButtonProps, 'size' | 'variant' | 'icon'>) => <Button size="sm" variant="secondary" icon={<Plus className="size-4" />} {...props} />;
+export const AddButton = ({ label, ...props }: { label: string } & Omit<ButtonProps, 'size' | 'variant' | 'icon' | 'children'>) => (
+  <Button size="sm" variant="secondary" icon={<Plus className="size-4" />} {...props}>
+    {label}
+  </Button>
+);
 
 /** 清单每一行末尾的「编辑」 */
 export const EditButton = (props: Omit<ButtonProps, 'size' | 'variant' | 'children'>) => (

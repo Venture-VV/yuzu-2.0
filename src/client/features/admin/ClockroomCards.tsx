@@ -482,14 +482,13 @@ export function CommissionCard() {
                   )}
                 </Select>
                 <AddButton
+                  label="单独设置"
                   disabled={!pick}
                   onClick={() => {
                     setItems([...items, { itemId: Number(pick), base: blankFixedDraft() }]);
                     setPick('');
                   }}
-                >
-                  单独设置
-                </AddButton>
+                />
               </div>
             )}
           </div>

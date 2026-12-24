@@ -118,7 +118,7 @@ export function PerMinuteEditor({ value, onChange, techItems, disabled }: { valu
               )}
             </div>
           ))}
-          {!disabled && <AddButton onClick={() => onChange({ ...value, boards: [...value.boards, { key: nextKey(value.boards), name: '', professional: '', premium: '' }] })}>加一个板块</AddButton>}
+          {!disabled && <AddButton label="加一个板块" onClick={() => onChange({ ...value, boards: [...value.boards, { key: nextKey(value.boards), name: '', professional: '', premium: '' }] })} />}
         </div>
       </Field>
       <Field label="项目分类归哪个板块" hint="整类归；下面可以给个别项目单独归">

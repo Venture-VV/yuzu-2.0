@@ -358,7 +358,7 @@ function FloorsZonesCard({ ledger }: { ledger: SpaceLedger }) {
   const [filling, setFilling] = useState<Zone | null>(null);
   return (
     <Card className="p-5" data-testid="spaces-zones">
-      <SectionTitle aside={<AddButton onClick={() => setFloor('new')}>新建楼层</AddButton>}>楼层与区域</SectionTitle>
+      <SectionTitle aside={<AddButton label="新建楼层" onClick={() => setFloor('new')} />}>楼层与区域</SectionTitle>
       <p className="mt-1 text-[12.5px] text-ink-3">楼层、区域不删除，不用了停用（里面没有在用的空间、区域才能停）。没分区域的房间，点区域后面的「放空间」整批放进来。</p>
       <div className="mt-3 space-y-3">
         {ledger.floors.map((f) => {

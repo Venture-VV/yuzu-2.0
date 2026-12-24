@@ -70,9 +70,7 @@ export function ShiftModeCard() {
       </div>
       <div className="mt-4 flex items-center justify-between">
         <p className="text-[13px] font-bold text-ink-2">钱箱</p>
-        <AddButton disabled={drawers.length >= MAX_CASH_DRAWERS} onClick={() => setDrawers([...drawers, { key: null, label: '', active: true }])} data-testid="drawer-add">
-          新增钱箱
-        </AddButton>
+        <AddButton label="新增钱箱" disabled={drawers.length >= MAX_CASH_DRAWERS} onClick={() => setDrawers([...drawers, { key: null, label: '', active: true }])} data-testid="drawer-add" />
       </div>
       <ul className="mt-2 divide-y divide-line/70 rounded-lg border border-line">
         {drawers.map((d, i) => (

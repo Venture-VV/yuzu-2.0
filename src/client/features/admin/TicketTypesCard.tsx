@@ -47,7 +47,7 @@ export function TicketTypesCard() {
                 按 2026-12-05 新规则设置
               </Button>
             )}
-            <AddButton onClick={() => setEditing('new')}>新增票种</AddButton>
+            <AddButton label="新增票种" onClick={() => setEditing('new')} />
           </span>
         }
       >

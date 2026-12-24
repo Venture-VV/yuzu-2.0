@@ -318,17 +318,7 @@ function TypesCard() {
   const types = admin.data.types.filter((t) => t.active);
   return (
     <Card className="p-5" data-testid="rooms-types">
-      <SectionTitle
-        aside={
-          editable && (
-            <AddButton onClick={() => setEditing('new')} data-testid="rooms-type-new">
-              新建房型
-            </AddButton>
-          )
-        }
-      >
-        房型与房价
-      </SectionTitle>
+      <SectionTitle aside={editable && <AddButton label="新建房型" onClick={() => setEditing('new')} data-testid="rooms-type-new" />}>房型与房价</SectionTitle>
       <p className="mt-1 text-[12.5px] text-ink-3">
         全天房按晚计价（入住挂第一晚、夜审每晚挂一晚、退房时补齐）；钟点房按小时（每段 60 分钟）或按段计价（入住挂第一段、续住加一段、超时按段补）。改房价只影响之后的入住，在住的客人按入住时的房价。
       </p>
@@ -519,17 +509,7 @@ function RoomsCard() {
   const unlinked = rooms.filter((r) => r.active && r.spaceId === null).length;
   return (
     <Card className="p-5" data-testid="rooms-rooms">
-      <SectionTitle
-        aside={
-          editable && (
-            <AddButton onClick={() => setEditing('new')} disabled={!types.some((t) => t.active)} data-testid="rooms-room-new">
-              新建房间
-            </AddButton>
-          )
-        }
-      >
-        房间
-      </SectionTitle>
+      <SectionTitle aside={editable && <AddButton label="新建房间" onClick={() => setEditing('new')} disabled={!types.some((t) => t.active)} data-testid="rooms-room-new" />}>房间</SectionTitle>
       <p className="mt-1 text-[12.5px] text-ink-3">房号在房态看板上按楼层排在一起。有人住的房间不能停用、不能改房型（先退房或换房）；房间不删除，历史入住单照常显示房号。</p>
       {spaceRequired && unlinked > 0 && (
         <Notice tone="info" title={`${unlinked} 间房还没挂接空间台账`} className="mt-3">

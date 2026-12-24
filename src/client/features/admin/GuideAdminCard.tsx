@@ -261,9 +261,7 @@ function MarkersCard({
             <Select value={addKind} onChange={(e) => setAddKind(e.target.value as GuideMarkerKind)} className="w-32" aria-label="补加的图标" data-testid="guide-add-kind">
               {optionList(GUIDE_MARKER_KINDS, (k) => [k, GUIDE_MARKER_LABELS[k].zh])}
             </Select>
-            <AddButton disabled={busy} onClick={() => setPlacing({ mode: 'add', kind: addKind })} data-testid="guide-add">
-              补加图标
-            </AddButton>
+            <AddButton label="补加图标" disabled={busy} onClick={() => setPlacing({ mode: 'add', kind: addKind })} data-testid="guide-add" />
           </div>
           {placing && (
             <Notice tone="info" title={placing.mode === 'add' ? `点图上的位置放${GUIDE_MARKER_LABELS[placing.kind].zh}图标` : `点图上的新位置，把${placing.marker.label}挪过去`}>

@@ -124,7 +124,7 @@ export function CatalogTab() {
                     data-testid="catalog-items-search"
                   />
                 </div>
-                <AddButton onClick={() => setEditing({ kind: 'item', data: null })}>新增项目</AddButton>
+                <AddButton label="新增项目" onClick={() => setEditing({ kind: 'item', data: null })} />
               </div>
             }
           >
@@ -277,7 +277,7 @@ export function CatalogTab() {
       </SubPane>
       <SubPane tab="plans">
         <Card className="p-5">
-          <SectionTitle aside={<AddButton onClick={() => setEditing({ kind: 'plan', data: null })}>新增套餐</AddButton>}>
+          <SectionTitle aside={<AddButton label="新增套餐" onClick={() => setEditing({ kind: 'plan', data: null })} />}>
             <span className="flex items-center gap-2">
               充值套餐 <PendingBadge title="实际充值与赠送方案待店主确认" />
             </span>

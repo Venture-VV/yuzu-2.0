@@ -403,17 +403,7 @@ function StationsCard() {
   const printing = stations.some((s) => s.active && s.printerDeviceId);
   return (
     <Card className="p-5" data-testid="dining-stations">
-      <SectionTitle
-        aside={
-          editable && (
-            <AddButton onClick={() => setEditing('new')} data-testid="dining-station-new">
-              新建档口
-            </AddButton>
-          )
-        }
-      >
-        出品档口
-      </SectionTitle>
+      <SectionTitle aside={editable && <AddButton label="新建档口" onClick={() => setEditing('new')} data-testid="dining-station-new" />}>出品档口</SectionTitle>
       <p className="mt-1 text-[12.5px] text-ink-3">厨房按档口分屏（热菜、凉菜、主食、水吧……），每块屏只看自己档口的菜。停用的档口上的菜，点单页和平板都点不了；档口不删除，历史出品单照常显示。</p>
       <p className="mt-1 text-[12.5px] text-ink-3">
         档口选了出单打印机，下单后自动出一张厨房单；打印机缺纸、离线时单子先记着，换好纸、恢复后按下单顺序补打，厨房屏顶上会提示哪几张没打出来。
@@ -644,9 +634,7 @@ function TablesCard() {
               <Button size="sm" variant="ghost" icon={<FileUp className="size-4" />} onClick={() => setImporting(true)} data-testid="dining-table-import">
                 批量导入
               </Button>
-              <AddButton onClick={() => setEditing('new')} data-testid="dining-table-new">
-                新建桌台
-              </AddButton>
+              <AddButton label="新建桌台" onClick={() => setEditing('new')} data-testid="dining-table-new" />
             </div>
           )
         }

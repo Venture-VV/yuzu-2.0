@@ -188,17 +188,7 @@ function RosterCard() {
 
   return (
     <Card className="p-5" data-testid="technician-roster">
-      <SectionTitle
-        aside={
-          editable && (
-            <AddButton onClick={() => setEditing('new')} data-testid="technician-new">
-              新建技师
-            </AddButton>
-          )
-        }
-      >
-        技师名册
-      </SectionTitle>
+      <SectionTitle aside={editable && <AddButton label="新建技师" onClick={() => setEditing('new')} data-testid="technician-new" />}>技师名册</SectionTitle>
       <p className="mt-1 text-[12.5px] text-ink-3">
         工号保存后不变，纸质单与历史明细都按工号对得上；离职的停用（不删除，历史明细照常显示）。等级只有专业、资深两档，对应价目表的专业价、资深价；还是旧等级「标准」的到「技师管理 → 名册」批量改。
       </p>
