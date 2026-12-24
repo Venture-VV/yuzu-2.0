@@ -62,7 +62,7 @@ import { attachedTxIdsOf, type PayRow, type usePayRows } from '../frontdesk/paym
 import { WAIVE_REASON_MAX } from './cashierDeskPay';
 import { dueSplitText, reduceAuthLines, reduceLiveText, reducePreviewOf, type DueSplit } from './cashierDeskReduce';
 import { frontdeskPendingNow, type useFrontdeskOp } from '../frontdesk/pending';
-import { previewCovers, type useBoard, type useRefreshFrontdesk, type useTicketTypes } from '../frontdesk/queries';
+import { freshPreviewOf, previewCovers, type useBoard, type useCheckoutPreview, type useRefreshFrontdesk, type useTicketTypes } from '../frontdesk/queries';
 
 type VisitOp = ReturnType<typeof useFrontdeskOp<VisitDetail>>;
 
@@ -83,8 +83,7 @@ export function cashierDeskCommands({
   mates,
   payIds,
   teamKey,
-  p,
-  freshPreview,
+  preview,
   due,
   dueShown,
   dueNow,
@@ -135,9 +134,7 @@ export function cashierDeskCommands({
   /** 这次勾了结的几张（预付当前消费按它们一起算，2026-12-04 收银需求 07） */
   payIds: number[];
   teamKey: string;
-  p: CheckoutPreview | undefined;
-  /** 正在重取时等它回来（刚发的券要列得出来），不在取就是手上这一份 */
-  freshPreview: () => Promise<CheckoutPreview | undefined>;
+  preview: ReturnType<typeof useCheckoutPreview>;
   due: number | null;
   dueShown: number | null;
   /** 屏上应收里的服务费、抹零、已经算进去的优惠（前台体验 07：F4 减免的提示照屏上的数写） */
@@ -185,6 +182,7 @@ export function cashierDeskCommands({
   /** 当班（useShiftReady）：收、退押金之前先看开没开班 */
   shiftReady: { required: boolean; loading: boolean; ready: boolean };
 }) {
+  const p = preview.data;
   const fail = (e: unknown, title: string) => toast({ tone: 'error', title, body: errorMessage(e) });
   // SY5：记着整单免掉（只在页面上，收款时带成一笔要授权的优惠 / 免单）时，别的整单优惠、券、次卡先撤销它
   const waiveOn = !activeReduce && perks.waive?.key === teamKey;
@@ -357,7 +355,8 @@ export function cashierDeskCommands({
   };
   /** 权益：这几张手牌上的会员此刻能用的折扣、券、次卡，各写能抵多少或为什么不能用；选一张券就记到这一单上 */
   const cmdBenefit = async () => {
-    const p = await freshPreview();
+    // 正在重取时等它回来：刚发的券要列得出来
+    const p = await freshPreviewOf(preview);
     if (!p) return toast({ tone: 'info', title: '权益还没取回来，稍等' });
     const md = p.memberDiscounts?.[0] ?? null;
     const list = p.storeCoupons ?? [];

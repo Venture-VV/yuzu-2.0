@@ -37,7 +37,7 @@ import { openPrebill } from '../frontdesk/hotkeys';
 import { cashChange, useCashRules, usePayRows } from '../frontdesk/payments';
 import { pendingFor, useFrontdeskOp, useFrontdeskPending } from '../frontdesk/pending';
 import { composing } from '../../lib/keymap';
-import { freshPreviewOf, useBoard, useCheckout, useCheckoutPreview, useCheckouts, useRefreshFrontdesk, useServerNow, useTicketTypes, useVisit } from '../frontdesk/queries';
+import { useBoard, useCheckout, useCheckoutPreview, useCheckouts, useRefreshFrontdesk, useServerNow, useTicketTypes, useVisit } from '../frontdesk/queries';
 import { useBusinessToday } from '../../lib/revenue';
 import { curLineOf, type LineOp } from './CashierLineOps';
 import { cashierDeskCommands, deskBlockOf, deskLeavePay, oneStepCheckouts, seedPreviewOf, useCashierDeskPayKeys, useCashierDeskScan } from './cashierDeskActions';
@@ -1113,8 +1113,7 @@ export function CashierDeskPage() {
     mates,
     payIds,
     teamKey,
-    p,
-    freshPreview: () => freshPreviewOf(preview),
+    preview,
     due,
     dueShown,
     dueNow: { serviceFee: staged.serviceFee, roundOff: staged.roundOff, offsets },
