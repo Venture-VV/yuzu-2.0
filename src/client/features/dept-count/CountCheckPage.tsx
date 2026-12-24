@@ -234,7 +234,7 @@ export function CountRecord({ c }: { c: CountDetail }) {
               {x.doc && (
                 <>
                   <StatusChip status={x.doc.status} />
-                  <Link to={`/erp/dept-stock?dept=${c.department.id}&view=docs&doc=${x.doc.id}`} className="text-[12.5px] font-semibold text-lake underline-offset-2 hover:underline">
+                  <Link to={`/erp/dept-assets?dept=${c.department.id}&view=counts&doc=${x.doc.id}`} className="text-[12.5px] font-semibold text-lake underline-offset-2 hover:underline">
                     {INV_DOC_META[x.doc.docType].title} <span className="num">{x.doc.docNo}</span>
                   </Link>
                   {x.reason && (

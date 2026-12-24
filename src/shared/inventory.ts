@@ -163,6 +163,14 @@ export interface WarehouseStockRow {
   counterUse: boolean;
   /** 补货方式（迁移 161）：按需采购的不提醒 */
   replenishMode: ReplenishMode;
+  /** 实际的管法与归到的小类（docs/DEPT_ASSETS.md 第 2.1 节）；还没归类的小类为空、管法按消耗 */
+  manageMode: ManageMode;
+  categoryCode: string | null;
+  /** 换过的旧编码、条码：搜索认得出 */
+  formerCodes: string[];
+  barcode: string | null;
+  purchaseUnit: string;
+  purchaseFactorMilli: number;
 }
 
 /** 领料单的部门签收（#17 第二次验收） */
@@ -374,6 +382,10 @@ export const RECONCILE_CYCLE_LABELS: Record<ReconcileCycle, { title: string; hin
 };
 
 export interface Material {
+  /** 实际的管法（docs/DEPT_ASSETS.md 第 2.1 节）：部门小仓的带；总仓的接口还没给时为空 */
+  manageMode?: ManageMode;
+  /** 换过的旧编码：搜索认得出 */
+  formerCodes?: string[];
   id: number;
   code: string;
   name: string;

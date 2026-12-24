@@ -841,6 +841,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '1089_desk_conflict_daily.sql',
   '1097_dept_assets_base.sql',
   '1098_dept_assets_base_validate.sql',
+  '1104_dept_place_ops.sql',
+  '1105_dept_place_ops_validate.sql',
   '1108_dept_counts.sql',
   '1109_dept_counts_validate.sql',
 ];
