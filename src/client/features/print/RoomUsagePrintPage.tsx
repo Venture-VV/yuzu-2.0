@@ -39,15 +39,7 @@ export function RoomUsagePrintPage() {
             rows={[
               {
                 left: pair('开房时刻：', slipTimeOnly(d.openedAt, session.timezone)),
-                right: d.feeLabel ? (
-                  <>
-                    标准：<b>{d.feeLabel}</b>
-                  </>
-                ) : (
-                  <>
-                    状态：<b>{d.statusText}</b>
-                  </>
-                ),
+                right: d.feeLabel ? pair('标准：', d.feeLabel) : pair('状态：', d.statusText),
               },
               {
                 left: pair('计费方案：', d.pricingLabel),

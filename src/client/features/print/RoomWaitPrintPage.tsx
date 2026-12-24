@@ -71,11 +71,7 @@ export function RoomWaitPrintPage() {
               rows={[
                 {
                   left: pair('预约项目：', d.itemName),
-                  right: tierText ? (
-                    <>
-                      档次：<b>{tierText}</b>
-                    </>
-                  ) : undefined,
+                  right: tierText ? pair('档次：', tierText) : undefined,
                 },
                 {
                   left: (
@@ -83,11 +79,7 @@ export function RoomWaitPrintPage() {
                       取号：<b>{slipTimeOnly(d.createdAt, session.timezone)}</b>（已等 {d.waitedMinutes} 分）
                     </>
                   ),
-                  right: d.heldAt ? (
-                    <>
-                      留房：<b>{slipTimeOnly(d.heldAt, session.timezone)}</b>
-                    </>
-                  ) : undefined,
+                  right: d.heldAt ? pair('留房：', slipTimeOnly(d.heldAt, session.timezone)) : undefined,
                 },
               ]}
             />
@@ -125,11 +117,7 @@ export function RoomWaitPrintPage() {
                 },
                 {
                   left: pair('意向项目：', d.itemName),
-                  right: tierText ? (
-                    <>
-                      档次：<b>{tierText}</b>
-                    </>
-                  ) : undefined,
+                  right: tierText ? pair('档次：', tierText) : undefined,
                 },
                 {
                   left: pair('排队队列：', priorityLabel),
