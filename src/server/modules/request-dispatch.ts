@@ -48,6 +48,7 @@ interface RawLine {
   inventoryUnit: string | null;
   purchaseUnit: string | null;
   factorMilli: number | null;
+  packChanged: boolean;
   decimals: number | null;
   stockMilli: number | null;
   materialActive: boolean | null;
@@ -70,7 +71,10 @@ const LINE_SQL = (db: Db, where: Fragment) => db<RawLine[]>`
   SELECT l.id AS line_id, l.line_no, r.id AS request_id, r.doc_no, r.source, r.status, r.department_id, d.name AS department_name,
          r.requester_id, rs.display_name AS requester_name, coalesce(r.submitted_at, r.created_at) AS submitted_at,
          l.name, l.details, l.unit, l.qty_milli - ${requestLineStoppedSql(db)} AS applied_milli,
-         m.material_id, mt.name AS material_name, mt.inventory_unit, mt.purchase_unit, mt.purchase_factor_milli AS factor_milli, mt.decimals,
+         m.material_id, mt.name AS material_name, mt.inventory_unit, mt.decimals,
+         -- 下了单的照采购单行上存的采购单位与装箱数换算，与到货补发（request-reissue.ts 的 asOrdered）同一个口径
+         coalesce(op.purchase_unit, mt.purchase_unit) AS purchase_unit, coalesce(op.factor_milli, mt.purchase_factor_milli) AS factor_milli,
+         (op.factor_milli IS NOT NULL AND (op.purchase_unit <> mt.purchase_unit OR op.factor_milli <> mt.purchase_factor_milli)) AS pack_changed,
          mt.stock_milli, (mt.active AND mt.tracked) AS material_active,
          coalesce((SELECT sum(i.qty_milli) FROM request_line_issues i JOIN inv_docs v ON v.id = i.inv_doc_id
                    WHERE i.request_line_id = l.id AND v.status = 'confirmed'), 0)::bigint AS issued_milli,
@@ -86,6 +90,12 @@ const LINE_SQL = (db: Db, where: Fragment) => db<RawLine[]>`
   FROM m JOIN purchase_request_lines l ON l.id = m.line_id JOIN purchase_requests r ON r.id = l.request_id
   JOIN departments d ON d.id = r.department_id JOIN staff rs ON rs.id = r.requester_id
   LEFT JOIN materials mt ON mt.id = m.material_id
+  LEFT JOIN LATERAL (
+    SELECT pl.purchase_unit, pl.factor_milli
+    FROM purchase_order_line_requests x JOIN purchase_order_lines pl ON pl.id = x.po_line_id JOIN purchase_orders po ON po.id = pl.po_id
+    WHERE x.request_line_id = l.id AND po.status <> 'cancelled' AND pl.material_id = m.material_id
+    ORDER BY pl.id LIMIT 1
+  ) op ON true
   ORDER BY coalesce(r.submitted_at, r.created_at) DESC, r.id DESC, l.line_no`;
 
 /** 从哪天起记：迁移 580 执行的时间（升级那一刻） */
@@ -181,6 +191,8 @@ function buildRows(raw: RawLine[], last: Map<number, DispatchIssue>): DispatchRo
       materialName: l.materialName,
       inventoryUnit: l.inventoryUnit,
       unitMode: unitModeOf(l),
+      factorMilli: l.factorMilli === null ? null : Number(l.factorMilli),
+      packChanged: unitModeOf(l) === 'purchase' && l.packChanged,
       appliedMilli: applied,
       issuedMilli: issued,
       pendingMilli: pending,
@@ -314,8 +326,11 @@ export interface IssueLineInfo {
   materialId: number;
   materialName: string | null;
   inventoryUnit: string | null;
+  /** 下了单的是采购单行上存的（下单时的），没下单的是物料档案现在的 */
   purchaseUnit: string | null;
   factorMilli: number | null;
+  /** 上面两样和物料档案现在的不一样 */
+  packChanged?: boolean;
   decimals: number | null;
   stockMilli: number | null;
 }
@@ -354,6 +369,9 @@ export async function issueForLine(
   }
   if (!fitsDecimals(base, Number(l.decimals))) throw badRequest(`「${l.materialName}」最多 ${l.decimals} 位小数（单位：${l.inventoryUnit}）`);
   if (base > Number(l.stockMilli)) throw unprocessable('INSUFFICIENT_STOCK', `「${l.materialName}」总仓只有 ${formatQty(Number(l.stockMilli))} ${l.inventoryUnit}，库存不能出成负数`);
+  // 装箱数改过的：领料单按物料档案现在的换算核对录入数量，「1 箱」和下单时的出库数对不上，所以只记出库数，录的多少写进行备注
+  const entered = mode === 'purchase' && !l.packChanged;
+  const packNote = mode === 'purchase' && l.packChanged ? `（${formatQty(o.qtyMilli)} ${l.unit}，按下单时 1 ${l.unit} = ${formatQty(Number(l.factorMilli))} ${l.inventoryUnit}）` : '';
   const doc = await createRequestIssue(
     tx,
     deps,
@@ -365,9 +383,9 @@ export async function issueForLine(
         {
           materialId: Number(l.materialId),
           qtyMilli: base,
-          enteredQtyMilli: mode === 'purchase' ? o.qtyMilli : null,
-          enteredUnit: mode === 'purchase' ? l.unit : null,
-          note: `${l.docNo} 第 ${l.lineNo} 行`,
+          enteredQtyMilli: entered ? o.qtyMilli : null,
+          enteredUnit: entered ? l.unit : null,
+          note: `${l.docNo} 第 ${l.lineNo} 行${packNote}`.slice(0, 100),
         },
       ],
       source: { type: o.source.type, requestId: Number(l.requestId), requestLineId: Number(l.lineId), receiptDocId: o.source.receiptDocId },

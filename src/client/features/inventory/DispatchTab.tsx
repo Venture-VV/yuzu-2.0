@@ -12,6 +12,7 @@ import {
   DISPATCH_STATUS_LABELS,
   DISPATCH_TAB_LABELS,
   DISPATCH_TABS,
+  orderedPackText,
   type DispatchBoard,
   type DispatchDetail,
   type DispatchRange,
@@ -333,6 +334,11 @@ function IssueDialog({ row, onClose }: { row: DispatchRow; onClose: () => void }
         <Field label={`这次发多少（${row.unit}）`} htmlFor="dispatch-qty">
           <Input id="dispatch-qty" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} invalid={!q} data-testid="dispatch-qty" />
         </Field>
+        {row.packChanged && (
+          <p className="text-[12.5px] text-ink-2" data-testid="dispatch-pack-note">
+            {orderedPackText(row, q)}
+          </p>
+        )}
         {row.unitMode === null && (
           <Field label={`实际出库多少（${row.inventoryUnit ?? '库存单位'}）`} htmlFor="dispatch-stock-qty" hint={`申请的单位「${row.unit}」换不成库存单位，请另填出库数`}>
             <Input id="dispatch-stock-qty" inputMode="decimal" value={stockAmount} onChange={(e) => setStockAmount(e.target.value)} />

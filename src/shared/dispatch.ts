@@ -1,6 +1,8 @@
 // 物料发配记录（8.2.6，《汤崎 ERP｜采购商城模块 需求变更文档 v0.2》第 5、6 章，docs/MALL_V826.md）：
 // 部门申请的物料一次给不完的，先给库存里有的（核库领用），剩下的采购到货以后在这里「补发物料」，直到待发配量为 0。
 
+import { formatQty } from './quantity';
+
 export const DISPATCH_TABS = ['open', 'unissued', 'done', 'ended', 'all'] as const;
 export type DispatchTab = (typeof DISPATCH_TABS)[number];
 export const DISPATCH_TAB_LABELS: Record<DispatchTab, string> = {
@@ -63,6 +65,10 @@ export interface DispatchRow {
   inventoryUnit: string | null;
   /** 申请行的单位能换算成库存单位：inventory 一样、purchase 是采购单位、null 换不了（补发时另填库存单位的数量） */
   unitMode: 'inventory' | 'purchase' | null;
+  /** 1 采购单位 = 多少库存单位（千分之一）：下了单的是下单时的，没下单的是物料档案现在的 */
+  factorMilli: number | null;
+  /** 下单以后物料档案改过采购单位或装箱数：补发照 factorMilli（下单时的）出库 */
+  packChanged: boolean;
   appliedMilli: number;
   issuedMilli: number;
   pendingMilli: number;
@@ -131,8 +137,10 @@ export interface ReissueLine {
   materialName: string | null;
   inventoryUnit: string | null;
   unitMode: 'inventory' | 'purchase' | null;
-  /** 1 采购单位 = 多少库存单位（千分之一） */
+  /** 1 采购单位 = 多少库存单位（千分之一）：下了单的是下单时的（采购单行上存的） */
   factorMilli: number | null;
+  /** 下单以后物料档案改过采购单位或装箱数：到货、补发都照 factorMilli（下单时的）算 */
+  packChanged: boolean;
   /** 总仓现在的结存（库存单位） */
   stockMilli: number | null;
   appliedMilli: number;
@@ -150,6 +158,13 @@ export interface ReissueLine {
   completed: boolean;
   /** 还没签收的领料单张数 */
   unsignedCount: number;
+}
+
+/** 装箱数改过时写给库管看的一句：照下单时的换算，这次一共出多少（没改过的不用写，返回空串） */
+export function orderedPackText(l: Pick<ReissueLine, 'unit' | 'inventoryUnit' | 'factorMilli' | 'packChanged'>, qtyMilli: number | null): string {
+  if (!l.packChanged || !l.factorMilli) return '';
+  const total = qtyMilli ? `，这次出 ${formatQty(Math.ceil((qtyMilli * l.factorMilli) / 1000))} ${l.inventoryUnit}` : '';
+  return `下单时 1 ${l.unit} = ${formatQty(l.factorMilli)} ${l.inventoryUnit}，物料档案后来改过：照下单时的算${total}。`;
 }
 
 export interface ReissueResult {
