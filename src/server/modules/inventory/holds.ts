@@ -351,6 +351,64 @@ export async function resumeBoughtHolds(tx: Tx, receiptId: number): Promise<void
 }
 
 /**
+ * 按采购单收货、直接进部门小仓的（部门入库、收货时选了部门小仓）：货没经过总仓，那几行申购已经给到部门了，生效时要记一笔。
+ * 在取好单号以后、写收货明细之前调：明细的外键会给物料加共享锁，之后再锁申购行就和发货（先锁申购行再锁物料）互相等。
+ * 顺序：采购单 → 需求单 → 需求行，都按 id 升序。返回这几个部门的申购行
+ */
+export async function lockDirectLines(tx: Tx, poIds: readonly number[], warehouseIds: readonly number[]): Promise<number[]> {
+  if (!poIds.length || !warehouseIds.length) return [];
+  const [dept] = await tx`SELECT 1 FROM warehouses WHERE id IN ${tx([...warehouseIds])} AND kind = 'department' LIMIT 1`;
+  if (!dept) return [];
+  await tx`SELECT id FROM purchase_orders WHERE id IN ${tx([...poIds])} ORDER BY id FOR UPDATE`;
+  const rows = await tx<{ id: number; requestId: number }[]>`
+    SELECT DISTINCT l.id, l.request_id FROM purchase_order_lines pl JOIN purchase_order_line_requests x ON x.po_line_id = pl.id
+    JOIN purchase_request_lines l ON l.id = x.request_line_id JOIN purchase_requests r ON r.id = l.request_id
+    JOIN warehouses w ON w.department_id = r.department_id AND w.id IN ${tx([...warehouseIds])}
+    WHERE pl.po_id IN ${tx([...poIds])}`;
+  if (!rows.length) return [];
+  const ids = rows.map((r) => Number(r.id)).sort((a, b) => a - b);
+  await tx`SELECT id FROM purchase_requests WHERE id IN ${tx([...new Set(rows.map((r) => Number(r.requestId)))])} ORDER BY id FOR KEY SHARE`;
+  await tx`SELECT id FROM purchase_request_lines WHERE id IN ${tx(ids)} ORDER BY id FOR UPDATE`;
+  return ids;
+}
+
+/**
+ * 直接进了部门小仓的，给那几行申购记一笔发配（指向这张收货单，先申请先给）：不再排队占总仓的货、不再列成待发，
+ * 「在路上」也不和部门现有的重复算。收货单冲销了这一笔就不算。单位换不成库存单位的不记，由库管看着办
+ */
+export async function recordDirectReceipt(tx: Tx, docId: number, lineIds: number[], actorId: number): Promise<void> {
+  const rows = await tx<
+    { id: number; requestId: number; departmentId: number; unit: string; leftMilli: number; poLineId: number; gotMilli: number; inventoryUnit: string; purchaseUnit: string; factorMilli: number }[]
+  >`
+    SELECT l.id, l.request_id, r.department_id, l.unit, greatest(0, l.qty_milli - ${requestLineStoppedSql(tx)} - ${requestLineIssuedSql(tx)}) AS left_milli,
+           pl.id AS po_line_id, (SELECT sum(dl.qty_milli) FROM inv_doc_lines dl WHERE dl.doc_id = ${docId} AND dl.po_line_id = pl.id) AS got_milli,
+           pl.inventory_unit, pl.purchase_unit, pl.factor_milli
+    FROM purchase_request_lines l JOIN purchase_requests r ON r.id = l.request_id
+    JOIN purchase_order_line_requests x ON x.request_line_id = l.id JOIN purchase_order_lines pl ON pl.id = x.po_line_id
+    JOIN purchase_orders po ON po.id = pl.po_id JOIN inv_docs d ON d.purchase_order_id = po.id
+    WHERE l.id IN ${tx(lineIds)} AND d.id = ${docId} AND r.status IN ('approved', 'issued')
+    ORDER BY coalesce(r.submitted_at, r.created_at), l.id`;
+  const got = new Map(rows.map((r) => [Number(r.poLineId), Number(r.gotMilli ?? 0)]));
+  // 同一行申购分在两行采购单上的，合成一条
+  const gives = new Map<number, { row: (typeof rows)[number]; qty: number }>();
+  for (const r of rows) {
+    const factor = r.unit === r.inventoryUnit ? 1000 : r.unit === r.purchaseUnit ? Number(r.factorMilli) : 0;
+    const have = got.get(Number(r.poLineId))!;
+    if (factor <= 0 || have <= 0) continue;
+    const before = gives.get(Number(r.id))?.qty ?? 0;
+    const qty = Math.min(Number(r.leftMilli) - before, Number((BigInt(have) * 1000n) / BigInt(factor)));
+    if (qty <= 0) continue;
+    got.set(Number(r.poLineId), have - Number((BigInt(qty) * BigInt(factor) + 999n) / 1000n));
+    gives.set(Number(r.id), { row: r, qty: before + qty });
+  }
+  for (const { row, qty } of gives.values()) {
+    await tx`
+      INSERT INTO request_line_issues (request_line_id, request_id, department_id, inv_doc_id, qty_milli, kind, note, created_by)
+      VALUES (${row.id}, ${row.requestId}, ${row.departmentId}, ${docId}, ${qty}, 'arrival', '直接送到部门', ${actorId})`;
+  }
+}
+
+/**
  * 每分钟：留货和结存对不上的、和申购对不上的重算（上次没算成的、开关关了的、结存从别处变了的）。一样物料一个事务。
  * 和申购对不上：撤回、退回、终止、发货时没算成，单子已经不要了，留着的货还占着——结存那边看不出来，照单子现在的情况比一遍。
  */

@@ -404,6 +404,112 @@ describe('库管调整、没领', () => {
     expect(of(other)).toMatchObject({ paused: 'buy', held: 0 });
   });
 
+  it('按采购单直接收进部门小仓的：那行申购算给到了，不再占之后到总仓的货；只到一部分的占剩下的；冲销了又重新排上', async () => {
+    await count(0);
+    const a = await request('a', 12);
+    const b = await request('b', 5);
+    for (const r of [a, b]) await ok(api(ctx.app, ctx.owner, 'POST', `/api/erp/requests/${r.id}/approve`, {}));
+    const code = `HOLDS${seq}`;
+    const suppliers = await ok<{ id: number; code: string }[]>(api(ctx.app, ctx.owner, 'POST', '/api/inventory/suppliers', { code, name: `直送供应商${seq}` }), 201);
+    const supplierId = suppliers.find((s) => s.code === code)!.id;
+    const { po } = await ok<{ po: { id: number; lines: { id: number }[] } }>(
+      api(ctx.app, ctx.owner, 'POST', '/api/purchase-orders', {
+        clientKey: randomUUID(),
+        supplierId,
+        orderDate: todayIn(ctx.config.timezone),
+        approveNow: true,
+        lines: [{ materialId: mat, purchaseQtyMilli: q(2), priceCents: 600, requestLineIds: [a.lines[0]!.id] }],
+      }),
+      201,
+    );
+    const [wh] = await ctx.sql<{ id: number }[]>`SELECT id FROM warehouses WHERE department_id = ${depts.a}`;
+    const receive = (n: number) =>
+      ok<{ doc: { id: number } }>(
+        doc({
+          docType: 'receipt',
+          supplierId,
+          purchaseOrderId: po.id,
+          warehouseId: Number(wh!.id),
+          lines: [{ materialId: mat, poLineId: po.lines[0]!.id, deliveredMilli: q(n), acceptedMilli: q(n) }],
+        }),
+        201,
+      );
+    const needs = async () => Object.fromEntries((await board()).lines.map((l) => [l.docNo, l.needMilli / 1000]));
+    await receive(6);
+    expect(await needs()).toEqual({ [a.docNo]: 6, [b.docNo]: 5 });
+    const second = await receive(6);
+    expect(await needs()).toEqual({ [b.docNo]: 5 });
+    // 到货待补发、物料发配记录里都不再催着给 a 发
+    const row = (await ok<DispatchBoard>(api(ctx.app, ctx.owner, 'GET', `/api/inventory/dispatch?q=${a.docNo}`))).rows.find((r) => r.requestId === a.id);
+    expect(row?.pendingMilli ?? 0).toBe(0);
+    // 之后总仓到了 5 个：给 b，不给已经收到货的 a
+    await count(5);
+    expect([await held(a.id), await held(b.id)]).toEqual([0, 5]);
+    await ok(api(ctx.app, ctx.owner, 'POST', `/api/inventory/docs/${second.doc.id}/void`, { reason: '收错了' }));
+    expect(await needs()).toEqual({ [a.docNo]: 6, [b.docNo]: 5 });
+    expect([await held(a.id), await held(b.id)]).toEqual([0, 5]);
+  });
+
+  it('一次收两样，一样进部门、一样进总仓：进部门的算给到了，进总仓的留给它等着发；收货先锁申购行再碰物料', async () => {
+    const low = mat;
+    await count(0);
+    const m2 = await ok<{ id: number }>(
+      api(ctx.app, ctx.owner, 'POST', '/api/inventory/materials', { code: `HOLDM${seq}`, name: '进总仓的', inventoryUnit: '个', purchaseUnit: '箱', purchaseFactorMilli: q(6), refPriceCents: 600 }),
+      201,
+    );
+    const { request: r } = await ok<{ request: PurchaseRequest }>(
+      api(ctx.app, as.a, 'POST', '/api/erp/requests', {
+        clientKey: randomUUID(),
+        lines: [low, m2.id].map((materialId) => ({ materialId, name: '留货物品', purpose: '客用消耗', qtyMilli: q(6), unit: '个' })),
+      }),
+      201,
+    );
+    await ok(api(ctx.app, ctx.owner, 'POST', `/api/erp/requests/${r.id}/approve`, {}));
+    const code = `HOLDM${seq}`;
+    const suppliers = await ok<{ id: number; code: string }[]>(api(ctx.app, ctx.owner, 'POST', '/api/inventory/suppliers', { code, name: `分仓供应商${seq}` }), 201);
+    const supplierId = suppliers.find((s) => s.code === code)!.id;
+    const { po } = await ok<{ po: { id: number; lines: { id: number; materialId: number }[] } }>(
+      api(ctx.app, ctx.owner, 'POST', '/api/purchase-orders', {
+        clientKey: randomUUID(),
+        supplierId,
+        orderDate: todayIn(ctx.config.timezone),
+        approveNow: true,
+        lines: r.lines.map((l) => ({ materialId: l.materialId, purchaseQtyMilli: q(1), priceCents: 600, requestLineIds: [l.id] })),
+      }),
+      201,
+    );
+    const [wh] = await ctx.sql<{ id: number }[]>`SELECT id FROM warehouses WHERE department_id = ${depts.a}`;
+    const [centralWh] = await ctx.sql<{ id: number }[]>`SELECT id FROM warehouses WHERE kind = 'central'`;
+    const poLine = (m: number) => po.lines.find((l) => Number(l.materialId) === m)!.id;
+    let sent!: Promise<{ status: number; body: any }>;
+    // 发货那边先锁申购行、再等物料：收货要在等申购行的时候没有占着物料，不然两边互相等
+    await ctx.sql.begin(async (tx) => {
+      await tx`SELECT 1 FROM purchase_request_lines WHERE id = ${r.lines[0]!.id} FOR UPDATE`;
+      sent = doc({
+        docType: 'receipt',
+        supplierId,
+        purchaseOrderId: po.id,
+        lines: [
+          { materialId: low, poLineId: poLine(low), warehouseId: Number(wh!.id), deliveredMilli: q(6), acceptedMilli: q(6) },
+          { materialId: m2.id, poLineId: poLine(m2.id), warehouseId: Number(centralWh!.id), deliveredMilli: q(6), acceptedMilli: q(6) },
+        ],
+      });
+      for (let i = 0; i < 100; i++) {
+        const [w] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+        if (w!.n > 0) break;
+        await new Promise((done) => setTimeout(done, 20));
+      }
+      await tx`SELECT 1 FROM materials WHERE id IN ${tx([low, m2.id])} FOR UPDATE NOWAIT`;
+    });
+    await ok(sent, 201);
+    const rows = await ctx.sql<{ m: number; need: number; held: number }[]>`SELECT material_id AS m, need_milli AS need, held_milli AS held FROM request_holds WHERE request_id = ${r.id}`;
+    const of = (m: number) => rows.filter((x) => Number(x.m) === m).map((x) => [Number(x.need), Number(x.held)])[0];
+    expect([of(low), of(m2.id)]).toEqual([
+      [0, 0],
+      [q(6), q(6)],
+    ]);
+  });
+
   it('关掉开关：留的都放出来；发配记录照旧按没留出去的分', async () => {
     const a = await request('a', 6);
     await ok(api(ctx.app, ctx.owner, 'POST', `/api/erp/requests/${a.id}/approve`, {}));

@@ -33,10 +33,9 @@ import { idParam, parse } from '../../lib/validate';
 import { notify } from '../oa';
 import { saveImage } from '../requests';
 import { loadSettings } from '../settings';
-import { canOperateDept, docDateSchema, loadInventorySettings, nextDocNo, requestLineIssuedSql, requestLineStoppedSql, setTxTimeouts } from './common';
+import { canOperateDept, docDateSchema, loadInventorySettings, nextDocNo, setTxTimeouts } from './common';
 import { visibleDepartments } from './dept-stock';
 import { createDeptInboundDoc } from './docs';
-import { settleHolds } from './holds';
 import { assertCanFillPrices, canReceiptPrice } from './receipt-price';
 
 // ───────────────────────── 读取 ─────────────────────────
@@ -341,57 +340,6 @@ async function link(tx: Tx, b: DeptInbound, input: Extract<Act, { action: 'link'
   }
 }
 
-interface WantedLine {
-  id: number;
-  requestId: number;
-  poLineId: number;
-  /** 一个申请单位是多少库存单位（千分之一）；换不成的为空 */
-  factorMilli: number | null;
-  leftMilli: number;
-}
-
-/** 锁住本部门这几行采购单对应的申购行（id 升序），返回还差多少，先申请的在前 */
-async function lockWanted(tx: Tx, poLineIds: number[], departmentId: number): Promise<WantedLine[]> {
-  if (poLineIds.length === 0) return [];
-  await tx`
-    SELECT l.id FROM purchase_request_lines l JOIN purchase_requests r ON r.id = l.request_id
-    WHERE r.department_id = ${departmentId} AND l.id IN (SELECT request_line_id FROM purchase_order_line_requests WHERE po_line_id IN ${tx(poLineIds)})
-    ORDER BY l.id FOR UPDATE OF l`;
-  return tx<WantedLine[]>`
-    SELECT l.id, l.request_id, pl.id AS po_line_id,
-           CASE WHEN l.unit = pl.inventory_unit THEN 1000 WHEN l.unit = pl.purchase_unit THEN pl.factor_milli END AS factor_milli,
-           greatest(0, l.qty_milli - ${requestLineStoppedSql(tx)} - ${requestLineIssuedSql(tx)})::bigint AS left_milli
-    FROM purchase_order_line_requests x JOIN purchase_order_lines pl ON pl.id = x.po_line_id
-    JOIN purchase_request_lines l ON l.id = x.request_line_id JOIN purchase_requests r ON r.id = l.request_id
-    WHERE x.po_line_id IN ${tx(poLineIds)} AND r.department_id = ${departmentId} AND r.status = 'approved'
-    ORDER BY coalesce(r.submitted_at, r.created_at), l.id`;
-}
-
-/**
- * 接着采购单直接送到部门的，等于这几行申购已经发到部门：照到货补发记一条发配记录（先申请的先给）。
- * 不记的话这几行一直算没发，会继续占总仓留的货，还会提示库管再补发一次。收货单冲销以后这条自动不算
- */
-async function recordDelivered(tx: Tx, wanted: WantedLine[], arrived: Map<number, number>, o: { docId: number; departmentId: number; inboundNo: string }, actor: Actor) {
-  const left = new Map(arrived);
-  // 同一行申购分在两行采购单上的，合成一条
-  const gives = new Map<number, { w: WantedLine; qty: number }>();
-  for (const w of wanted) {
-    const base = left.get(Number(w.poLineId)) ?? 0;
-    if (w.factorMilli === null || base <= 0) continue;
-    const factor = BigInt(w.factorMilli);
-    const had = gives.get(Number(w.id))?.qty ?? 0;
-    const give = Math.min(Number(w.leftMilli) - had, Number((BigInt(base) * 1000n) / factor));
-    if (give <= 0) continue;
-    left.set(Number(w.poLineId), base - Number((BigInt(give) * factor + 999n) / 1000n));
-    gives.set(Number(w.id), { w, qty: had + give });
-  }
-  for (const { w, qty: n } of gives.values()) {
-    await tx`
-      INSERT INTO request_line_issues (request_line_id, request_id, department_id, inv_doc_id, qty_milli, kind, note, created_by)
-      VALUES (${w.id}, ${w.requestId}, ${o.departmentId}, ${o.docId}, ${n}, 'arrival', ${`直接送到部门（${o.inboundNo}）`}, ${actor.id})`;
-  }
-}
-
 /** 库管签字：逐行填实收，开收货单进部门小仓 */
 async function sign(tx: Tx, deps: Deps, b: DeptInbound, warehouseId: number, input: Extract<Act, { action: 'sign' }>, actor: Actor): Promise<string> {
   if (missingItems(b) > 0) throw conflict('ITEMS_MISSING', '还有东西系统里没有，等采购建好物料再签字');
@@ -419,7 +367,6 @@ async function sign(tx: Tx, deps: Deps, b: DeptInbound, warehouseId: number, inp
   const po = b.purchaseOrder !== null;
   for (const l of b.lines) await tx`UPDATE dept_inbound_lines SET received_milli = ${got.get(l.id)!.receivedMilli} WHERE id = ${l.id}`;
   await tx`UPDATE dept_inbounds SET status = 'received', handle_note = ${input.note}, handled_by = ${actor.id}, handled_at = now() WHERE id = ${b.id}`;
-  let wanted: WantedLine[] = [];
   const doc = await createDeptInboundDoc(
     tx,
     deps,
@@ -444,24 +391,9 @@ async function sign(tx: Tx, deps: Deps, b: DeptInbound, warehouseId: number, inp
           amountCents: l.amountCents === null ? null : Math.round((l.amountCents * g.receivedMilli) / l.qtyMilli),
         };
       }),
-      afterPoLocked: async () => {
-        wanted = await lockWanted(
-          tx,
-          arrived.flatMap((l) => (l.poLineId === null ? [] : [l.poLineId])),
-          b.department.id,
-        );
-      },
     },
     actor,
   );
-  if (wanted.length > 0) {
-    await recordDelivered(tx, wanted, new Map(arrived.map((l) => [Number(l.poLineId), got.get(l.id)!.receivedMilli])), { docId: doc.id, departmentId: b.department.id, inboundNo: b.inboundNo }, actor);
-    await settleHolds(
-      tx,
-      arrived.map((l) => l.material!.id),
-      { cause: 'issue', actorId: actor.id },
-    );
-  }
   return doc.docNo;
 }
 

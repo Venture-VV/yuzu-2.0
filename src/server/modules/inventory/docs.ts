@@ -69,7 +69,7 @@ import { approvalBrief, approveCurrent, closeApproval, returnCurrent, submitForA
 import { docProcurement } from '../request-reissue';
 import { manageModeSql } from './categories';
 import { urgentPlan } from './urgent';
-import { lockStock, resumeBoughtHolds, settleHolds } from './holds';
+import { lockDirectLines, lockStock, recordDirectReceipt, resumeBoughtHolds, settleHolds } from './holds';
 import { docPriceGuard as priceGuard } from './price-guard';
 import { afterDocVoided, afterReceiptConfirmed, assertCanFillPrices, assertReturnPrices, priceVoidBlock, withPriceDiffs } from './receipt-price';
 import { attachReceiptPhotos, receiptAttachments } from './attachments';
@@ -1534,6 +1534,8 @@ async function confirmDoc(tx: Tx, doc: DocRow & { docNo: string; amountCents: nu
       FROM inv_docs d JOIN purchase_orders p ON p.id = d.purchase_order_id WHERE d.id = ${doc.id}`;
     if (stale?.changed) throw conflict('PO_RECEIPT_STALE', '采购单内容已变化，请重新打开收货单，按最新采购单核对后再提交');
   }
+  // 直接收进部门小仓的：对应的申购行在锁物料之前锁好（开单时已经锁过的这里再取一次行号），生效以后算给到了部门
+  const direct = doc.docType === 'receipt' && doc.purchaseOrderId && doc.warehouseId !== null ? await lockDirectLines(tx, [doc.purchaseOrderId], [doc.warehouseId]) : [];
   const mats = await lockMaterials(
     tx,
     lines.map((l) => l.materialId),
@@ -1754,6 +1756,10 @@ async function confirmDoc(tx: Tx, doc: DocRow & { docNo: string; amountCents: nu
            submitted_by = coalesce(submitted_by, ${actor.id}), submitted_at = coalesce(submitted_at, now()), updated_at = now()
     WHERE id = ${doc.id}`;
   if (doc.docType === 'receipt') await afterReceiptConfirmed(tx, doc.id, actor);
+  if (direct.length) {
+    await recordDirectReceipt(tx, doc.id, direct, actor.id);
+    await settleHolds(tx, [...mats.keys()], { cause: 'issue', actorId: actor.id, touched: direct });
+  }
   // 申购留的货（docs/DEPT_ASSETS.md 第 7 节）：到货先补给先申请的；货被用掉的从最后提交的往前减
   if (!opts.holds?.defer && (!isDept || doc.docType === 'issue' || doc.docType === 'issue_return')) {
     if (doc.docType === 'receipt' && doc.purchaseOrderId) await resumeBoughtHolds(tx, doc.id);
@@ -2037,8 +2043,6 @@ export async function createDeptInboundDoc(
     note: string;
     /** amountCents 只有自己买的有：这一行实收的花了多少 */
     lines: { materialId: number; poLineId: number | null; qtyMilli: number; expiresOn: string | null; priceCents: number | null; paperPriceCents: number | null; amountCents: number | null }[];
-    /** 取好单号、锁住采购单以后，锁物料以前：调用方在这里锁需求行 */
-    afterPoLocked: () => Promise<void>;
   },
   staff: Actor,
 ): Promise<{ id: number; docNo: string }> {
@@ -2112,10 +2116,7 @@ export async function createDeptInboundDoc(
     };
   } else prepared = await prepare(tx, deps, body, null, wh, staff);
   const docNo = await nextReceiptNo(tx, docDate);
-  if (o.purchaseOrderId !== null) {
-    await tx`SELECT id FROM purchase_orders WHERE id = ${o.purchaseOrderId} FOR UPDATE`;
-    await o.afterPoLocked();
-  }
+  await lockDirectLines(tx, o.purchaseOrderId === null ? [] : [o.purchaseOrderId], [o.warehouseId]);
   const newId = await insertDocRow(tx, body, prepared, { docNo, clientKey: randomUUID(), staffId: staff.id, importId: null, deptInboundId: o.inboundId });
   await insertLines(tx, newId, prepared.lines, staff.id);
   // 照片是部门登记时自己传的（登记时核对过），原样挂到收货单上
@@ -2206,13 +2207,15 @@ async function insertNewDoc(
   actor: Actor,
   ip?: string,
   /** 几张一起收（2026-12-12）：操作编号只记在第一张上（idempotency: false 的不记），几张记同一个 receiptGroup */
-  opts: { idempotency?: boolean; receiptGroup?: string | null } = {},
+  opts: { idempotency?: boolean; receiptGroup?: string | null; direct?: { poIds: number[]; warehouseIds: number[] } } = {},
 ) {
   const wh = await warehouseOfBody(tx, body);
   await assertCanOperate(tx, actor, body.docType, wh, urgentOf(body));
   const prepared = await prepare(tx, deps, body, null, wh, actor);
   const meta2 = INV_DOC_META[body.docType];
   const docNo = await nextDocNo(tx, `inv_${body.docType}`, meta2.prefix, body.docDate);
+  // 直接收进部门小仓的，申购行在写明细之前锁；几张一起收的在第一张这里一次锁齐
+  if (body.docType === 'receipt') await lockDirectLines(tx, opts.direct?.poIds ?? (body.purchaseOrderId ? [body.purchaseOrderId] : []), opts.direct?.warehouseIds ?? (wh ? [wh.id] : []));
   const newId = await insertDocRow(tx, body, prepared, { docNo, clientKey, staffId: actor.id, importId: null, receiptGroup: opts.receiptGroup ?? null });
   await insertLines(tx, newId, prepared.lines, actor.id);
   if (body.docType === 'receipt') await attachReceiptPhotos(tx, newId, body.photoImageIds, actor, ip);
@@ -2230,7 +2233,7 @@ async function insertNewDoc(
 /**
  * 几张采购单一起收、逐行选仓（店主 2026-12-12，docs/INBOUND.md 第 7 节，receipt-batch.ts）：在调用方的事务里（已取操作编号的咨询锁、
  * 查过没有建过）按「采购单 × 入库仓库」拆成几张收货单，每张照一张收货单的核对（prepare）建好；提交的再一起生效。
- * 锁顺序同一张收货单（docs/LOCKING.md 第 3 节「两级库存」）：单号 → 这几张的采购单（id 升序）→ 全部物料（id 升序）→ 部门小仓，
+ * 锁顺序同一张收货单（docs/LOCKING.md 第 3 节「两级库存」）：单号 → 这几张的采购单（id 升序）→ 直接进部门的申购行 → 全部物料（id 升序）→ 部门小仓，
  * 锁齐了再逐张生效（每张生效时再锁的都已在手里）。任何一张不过整次回滚：不留单据、不动库存与应付。
  */
 async function insertReceiptBatch(
@@ -2270,7 +2273,13 @@ async function insertReceiptBatch(
       lines: g.rows.map((r) => ({ ...body.lines[r]!, warehouseId: g.warehouseId })),
     };
     // 操作编号记在第一张上（「结果待确认」按它查回整次），其余几张另取单据自己的编号
-    saved.push(await insertNewDoc(tx, deps, sub, i === 0 ? meta.clientKey : randomUUID(), requestHash, actor, ip, { idempotency: i === 0, receiptGroup: meta.clientKey }));
+    saved.push(
+      await insertNewDoc(tx, deps, sub, i === 0 ? meta.clientKey : randomUUID(), requestHash, actor, ip, {
+        idempotency: i === 0,
+        receiptGroup: meta.clientKey,
+        ...(i === 0 ? { direct: { poIds, warehouseIds: plan.groups.map((x) => x.warehouseId) } } : {}),
+      }),
+    );
   }
   if (meta.action === 'submit') {
     const pos = [...new Set(plan.groups.map((g) => g.purchaseOrderId).filter((po): po is number => po !== null))].sort((a, b) => a - b);
@@ -2390,6 +2399,8 @@ export async function updateDoc(deps: Deps, docId: number, raw: DocBodyInput & {
       l.poLineId === null ? [{ id: Number(l.id), materialId: Number(l.materialId), priceCents: l.priceCents === null ? null : Number(l.priceCents) }] : [],
     );
     const prepared = await prepare(tx, deps, body, { id: docId, lines: keepBook ? existingLines : [], noPoPrices }, wh, actor);
+    // 与新开一样：直接收进部门小仓的，申购行在写明细之前锁
+    if (body.docType === 'receipt') await lockDirectLines(tx, body.purchaseOrderId ? [body.purchaseOrderId] : [], wh ? [wh.id] : []);
     await tx`
       UPDATE inv_docs SET doc_date = ${body.docDate}, supplier_id = ${prepared.supplierId}, purchase_order_id = ${prepared.purchaseOrderId},
              department_id = ${prepared.departmentId}, handler = ${prepared.handler}, source_doc_id = ${prepared.sourceDocId},
