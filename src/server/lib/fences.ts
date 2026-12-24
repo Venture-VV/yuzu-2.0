@@ -299,6 +299,8 @@ export const FENCED_OPS = [
   'dept_return',
   // 申请后终止（迁移 1085）：申请、同意、不同意、撤回（ref_id 是那张需求单）
   'request_stop',
+  // 申购留货（迁移 1117）：调给别人、放掉、重新排队（ref_id 是那一行申购）
+  'request_hold',
 ] as const;
 export type FencedOp = (typeof FENCED_OPS)[number];
 

@@ -763,6 +763,8 @@ export const POSITION_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>,
         ...perms,
         ...(inDepartments(key, COSTCARD_DAILY_DEPARTMENTS) ? (['costcard.daily'] as const) : []),
         ...(inDepartments(key, DEPT_STOCK_DEPARTMENTS) ? (['deptStock.operate'] as const) : []),
+        // 提申购（店主 2026-12-25 DA18，迁移 1119）：每个部门的负责人与员工都有，只能给自己部门提；库管不加
+        ...(inDepartments(key, LINED_DEPARTMENTS) ? (['request.create'] as const) : []),
       ]),
     ],
   ]),
@@ -773,8 +775,8 @@ export const POSITION_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>,
  * 员工只有人人都有的几项与本部门小仓（店主 2026-12-16，迁移 699）；负责人另有审批、本部门员工的账号、排班考勤与带教签核（不含当日流水）
  */
 export const CUSTOM_DEFAULTS: Record<'lead' | 'staff', readonly Permission[]> = {
-  lead: [...BASE_OWN, 'deptStock.operate', 'approval.act', 'staff.dept', 'hr.attendanceDept', 'academy.coach'],
-  staff: [...BASE_OWN, 'deptStock.operate'],
+  lead: [...BASE_OWN, 'deptStock.operate', 'request.create', 'approval.act', 'staff.dept', 'hr.attendanceDept', 'academy.coach'],
+  staff: [...BASE_OWN, 'deptStock.operate', 'request.create'],
 };
 
 const LEAD_NOTES: Partial<Record<LinedDepartment, Partial<Record<PermissionColumn, string>>>> = {

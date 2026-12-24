@@ -14,3 +14,21 @@ export { actorDepartmentId, applyMove, departmentWarehouse, loadInventorySetting
 export { nextReceiptNo } from './docs';
 export { registerDeptReturnRoutes } from './dept-returns';
 export { registerRequestStopRoutes } from './request-stops';
+// 申购留货（docs/DEPT_ASSETS.md 第 7 节）
+export {
+  dropHolds,
+  heldByOthersSql,
+  heldTotalSql,
+  holdChecks,
+  holdRequestLines,
+  holdsToSettle,
+  lockStock,
+  notifyHoldCut,
+  parkBoughtHolds,
+  requestLineHeldSql,
+  requestLineReleasedSql,
+  settleHolds,
+  settleRequestHolds,
+  writeHoldEvent,
+} from './holds';
+export { usageByMaterial, usageSince } from './common';

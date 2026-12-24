@@ -437,6 +437,8 @@ export type AuditAction =
   | 'dept_return'
   // 申请后终止（迁移 1085）
   | 'request_stop'
+  // 申购留货（迁移 1117）
+  | 'request_hold'
   | 'wecom_push'
   // 8.0.9 安保巡场（docs/PATROL_V809.md）：场所的新建、修改、换码、停用 / 启用；作废打卡记录
   | 'patrol_point'

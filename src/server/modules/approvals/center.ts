@@ -210,6 +210,15 @@ async function summaries(db: Db, reqs: RequestRow[]): Promise<Map<string, string
       SELECT s.id, c.counterparty AS party, c.contract_no, s.seal_type, s.copies FROM contract_seals s JOIN contracts c ON c.id = s.contract_id WHERE s.id IN ${db(cs)}`;
     for (const r of rows) put('contract_seal', Number(r.id), r.party, `${r.contractNo} 用印：${SEAL_TYPE_LABELS[r.sealType]} ${r.copies} 份`, 1);
   }
+  // 超量申购（DA7）：部门 · 前几样
+  const rq = ids('purchase_request');
+  if (rq.length) {
+    const rows = await db<{ id: number; party: string; items: string | null; n: number }[]>`
+      SELECT r.id, d.name AS party, (SELECT string_agg(l.name, '、' ORDER BY l.line_no) FROM purchase_request_lines l WHERE l.request_id = r.id AND l.line_no <= 3) AS items,
+             (SELECT count(*) FROM purchase_request_lines l WHERE l.request_id = r.id) AS n
+      FROM purchase_requests r JOIN departments d ON d.id = r.department_id WHERE r.id IN ${db(rq)}`;
+    for (const r of rows) put('purchase_request', Number(r.id), r.party, r.items, Number(r.n));
+  }
   // 付款申请（v0.7.32）：收款方 · 合同号 + 付款节点（没挂合同的写几笔货款）
   const pr = ids('payment_request');
   if (pr.length) {
@@ -307,6 +316,7 @@ const MODULE_OF_KIND: Record<ApprovalDocKind, ErpModuleKey> = {
   contract_change: 'contracts',
   contract_seal: 'contracts',
   payment_request: 'payments',
+  purchase_request: 'requests',
 };
 
 /** 模块关着的单据种类 */
@@ -352,6 +362,28 @@ async function digestOf(db: Db, kind: ApprovalDocKind, docId: number, requestId:
   switch (kind) {
     case 'payment_request':
       return paymentRequestDigest(db, docId, timeZone);
+    case 'purchase_request': {
+      const [r] = await db<{ docNo: string; departmentName: string; requesterName: string; note: string; routeNote: string; overReason: string; submittedOn: string }[]>`
+        SELECT r.doc_no, d.name AS department_name, s.display_name AS requester_name, r.note, r.route_note, r.over_reason,
+               to_char(r.submitted_at AT TIME ZONE ${timeZone}, 'YYYY-MM-DD') AS submitted_on
+        FROM purchase_requests r JOIN departments d ON d.id = r.department_id JOIN staff s ON s.id = r.requester_id WHERE r.id = ${docId}`;
+      if (!r) throw notFound('需求单不存在');
+      const lines = await db<{ id: number; name: string; purpose: string; qtyMilli: number; unit: string }[]>`
+        SELECT id, name, purpose, qty_milli, unit FROM purchase_request_lines WHERE request_id = ${docId} ORDER BY line_no`;
+      return {
+        title: '申购（超过免审批天数）',
+        link: `/erp/requests?request=${docId}`,
+        party: r.departmentName,
+        docDate: r.submittedOn,
+        note: r.note,
+        facts: [
+          { label: '提单人', value: r.requesterName },
+          { label: '为什么要批', value: r.routeNote },
+          { label: '部门写的原因', value: r.overReason },
+        ],
+        lines: lines.map((l) => ({ id: Number(l.id), name: l.name, spec: l.purpose, qty: formatQty(l.qtyMilli), unit: l.unit, priceCents: null, amountCents: null })),
+      };
+    }
     case 'purchase_order': {
       const [p] = await db<{ supplierName: string; orderDate: string; note: string; revision: number; backfill: boolean; channelLabel: string | null; expectedDate: string | null }[]>`
         SELECT coalesce(s.name, '自购 · ' || p.self_channel) AS supplier_name, p.order_date, p.note, p.revision, p.backfill, p.channel_label, p.expected_date

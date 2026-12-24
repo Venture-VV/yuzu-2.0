@@ -20,6 +20,7 @@ import { runAutoReplenish } from './modules/inventory/auto-replenish';
 import { sweepStockAlerts } from './modules/inventory';
 import { sweepDrafts } from './modules/request-drafts';
 import { sweepStockChecks } from './modules/request-stock';
+import { sweepHolds } from './modules/request-holds';
 import { sendPendingSms } from './modules/sms';
 import { issueBirthdayCoupons } from './modules/coupons';
 import { runMembershipDaily } from './modules/membership';
@@ -320,6 +321,11 @@ export async function runMinuteJobs(deps: { sql: Sql; config: AppConfig }, log: 
   await step('核库超时处理', '核库超时处理失败，下一分钟重试', async () => {
     const r = await sweepStockChecks({ sql }, now);
     if (r.timedOut + r.expired > 0) log.info(`核库：${r.timedOut} 张需求单超时转采购，${r.expired} 行替代没答复、照原来买`);
+  });
+  // 申购留货（docs/DEPT_ASSETS.md 第 7 节）：没算成的重算；备好几天没领的提醒一次
+  await step('申购留货', '申购留货没核完，下一分钟重试', async () => {
+    const r = await sweepHolds({ sql }, now);
+    if (r.settled + r.reminded > 0) log.info(`申购留货：重算 ${r.settled} 样物料、提醒 ${r.reminded} 张没领的申购`);
   });
   // 批量发券（8.0.4）：请求断了、进程重启时没发完的发券单接着发（同一个人不会发两次）
   await step('批量发券的续发', '批量发券的续发失败，下一分钟重试', async () => {
