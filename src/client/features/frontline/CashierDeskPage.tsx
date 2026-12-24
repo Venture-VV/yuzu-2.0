@@ -1113,7 +1113,7 @@ export function CashierDeskPage() {
     mates,
     payIds,
     teamKey,
-    p,
+    preview,
     due,
     dueShown,
     dueNow: { serviceFee: staged.serviceFee, roundOff: staged.roundOff, offsets },

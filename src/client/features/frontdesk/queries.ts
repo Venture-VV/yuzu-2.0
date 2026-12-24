@@ -60,6 +60,8 @@ export const checkoutPreviewOptions = (ids: number[], enabled: boolean, at?: str
   refetchInterval: at ? (false as const) : 30_000,
 });
 export const useCheckoutPreview = (ids: number[], enabled: boolean, at?: string, giftOff = false) => useQuery(checkoutPreviewOptions(ids, enabled, at, giftOff));
+/** 手上的核对；写操作以后正在重取的等它回来，不拿改之前的 */
+export const freshPreviewOf = async (q: ReturnType<typeof useCheckoutPreview>): Promise<CheckoutPreview | undefined> => (q.isFetching ? (await q.refetch({ cancelRefetch: false })).data : q.data);
 
 /** CX78、CX82：只勾了团员时，这几张此刻的离场核对（自己付多少、转给主手牌多少、拦着的原因）；没勾或不走离场时不取（定时重取见 cashierDeskTeamLeave 的 useLeaveView） */
 export const useTeamLeavePlan = (ids: readonly number[], enabled: boolean) =>
