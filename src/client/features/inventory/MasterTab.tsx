@@ -263,21 +263,7 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
               </>
             ),
           },
-          {
-            key: 'category',
-            header: '分类',
-            headerClassName: 'w-[112px]',
-            cellClassName: 'text-ink-2',
-            cell: (m) => (
-              <>
-                {m.category || '—'}
-                <span className="block text-[12px] text-ink-3">
-                  {m.categoryId ? '' : '没归类 · '}
-                  {MANAGE_MODE_LABELS[m.effectiveMode ?? 'consume']}
-                </span>
-              </>
-            ),
-          },
+          { key: 'category', header: '分类', headerClassName: 'w-[112px]', cellClassName: 'text-ink-2', cell: (m) => m.category || '—' },
           {
             key: 'conversion',
             header: '包装换算',
@@ -340,6 +326,8 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
             cell: (m) => (
               <span className="flex flex-wrap gap-1">
                 {!m.tracked ? <Badge tone="lake">候选</Badge> : m.active ? <Badge tone="pine">库存物料</Badge> : <Badge>已停用</Badge>}
+                {!m.categoryId && <Badge tone="yuzu">没归类</Badge>}
+                {m.effectiveMode && m.effectiveMode !== 'consume' && <Badge>{MANAGE_MODE_LABELS[m.effectiveMode]}</Badge>}
                 {m.replenishMode === 'on_demand' && <Badge tone="lake">按需采购</Badge>}
                 {m.replenishMode === 'stock' && <Badge tone="lake">常备</Badge>}
                 {m.counterUse && <Badge tone="lake">台面日耗品</Badge>}
