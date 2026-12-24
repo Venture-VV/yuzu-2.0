@@ -47,6 +47,7 @@ import { TABLE_PRICE_FILE } from '@shared/table-price-sheet';
 import { ROOM_SOURCE_LABELS } from '@shared/room-center';
 import { DEPARTMENT_NAMES } from '@shared/room-center-rules';
 import { DialogActions, ExportLink } from './formParts';
+import { marked } from './listOps';
 
 const STATE_TONE = { new: 'pine', same: 'neutral', moved: 'yuzu', inactive: 'ember' } as const;
 const CHANGE_LABEL = { new: '新建', updated: '更新', unchanged: '未变' } as const;
@@ -215,13 +216,7 @@ export function RoomTypeImportCard() {
   const fileIssues = preview?.issues.filter((i) => !preview.rows.some((r) => r.row === i.row)) ?? [];
   const validRows = preview?.rows.filter((r) => !issuesByRow.has(r.row)) ?? [];
   const newRows = validRows.filter((r) => r.isNew);
-  const toggleNew = (name: string, on: boolean) =>
-    setConfirmNew((cur) => {
-      const next = new Set(cur);
-      if (on) next.add(name);
-      else next.delete(name);
-      return next;
-    });
+  const toggleNew = (name: string, on: boolean) => setConfirmNew((cur) => marked(cur, [name], on));
   const kept = validRows.filter((r) => !r.isNew || confirmNew.has(r.name));
   const replace = preview?.replace;
   const blocked = mode === 'replace' && !!replace?.blockers.length;

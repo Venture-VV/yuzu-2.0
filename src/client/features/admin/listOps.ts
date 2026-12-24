@@ -14,6 +14,16 @@ export function flipped<T>(picked: ReadonlySet<T>, id: T): Set<T> {
   return next;
 }
 
+/** 把几个都勾上（on）或都去掉 */
+export function marked<T>(picked: ReadonlySet<T>, ids: readonly T[], on: boolean): Set<T> {
+  const next = new Set(picked);
+  for (const id of ids) {
+    if (on) next.add(id);
+    else next.delete(id);
+  }
+  return next;
+}
+
 /** 时间框里的「14:05」→ 一天里的第几分钟；空着、没填完是 NaN（保存前由各页拦下） */
 export function timeInputMinute(v: string): number {
   const [h, m] = v.split(':').map(Number);

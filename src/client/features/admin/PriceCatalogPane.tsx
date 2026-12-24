@@ -60,6 +60,7 @@ import { invalidatePriceCaches, PENDING_TYPES } from './priceOps';
 import { LeisureSyncNotice, RoomSyncNotice } from './PriceActivateNotices';
 import { PriceImportRoomSyncPanel } from './PriceImportRoomSyncPanel';
 import { AddButton, DialogActions, optionList } from './formParts';
+import { marked } from './listOps';
 
 /** 价目表的查询都在这个前缀下：改了任何一处整体刷新（概要、条目、改动记录） */
 const overviewKey = ['admin', 'price-catalog'] as const;
@@ -943,21 +944,9 @@ function ImportCard({ initial, onImported }: { initial: PriceSheet | null; onImp
               confirmed={confirmedGroups}
               onChangeAssignment={(entryKey, groupName) => {
                 setRoomAssignments((prev) => ({ ...prev, [entryKey]: groupName }));
-                if (normalizeGroupName(groupName)) {
-                  setConfirmedGroups((prev) => {
-                    const next = new Set(prev);
-                    next.add(entryKey);
-                    return next;
-                  });
-                }
+                if (normalizeGroupName(groupName)) setConfirmedGroups((prev) => marked(prev, [entryKey], true));
               }}
-              onConfirmItem={(entryKey) =>
-                setConfirmedGroups((prev) => {
-                  const next = new Set(prev);
-                  next.add(entryKey);
-                  return next;
-                })
-              }
+              onConfirmItem={(entryKey) => setConfirmedGroups((prev) => marked(prev, [entryKey], true))}
               onConfirmAll={() => setConfirmedGroups(new Set(preview.roomSync!.items.map((i) => i.entryKey)))}
             />
           )}

@@ -40,6 +40,7 @@ import { Navigate, useParams } from 'react-router';
 import { ADMIN_SECTIONS } from '@shared/admin';
 import { AddButton, DialogActions, EditButton, OnOffSwitch, optionList } from './formParts';
 import { useSaving } from './useSaving';
+import { marked } from './listOps';
 
 /**
  * 二级页签（8.0.17）：写进地址（/admin/spaces/plans）。
@@ -278,15 +279,7 @@ function ZoneSpacesDialog({ zone, ledger, onClose }: { zone: Zone; ledger: Space
   const key = q.trim().toLowerCase();
   const shown = key ? all.filter((s) => [s.code, s.displayName, s.businessType].some((w) => w.toLowerCase().includes(key))) : all;
   const allShown = shown.length > 0 && shown.every((s) => picked.has(s.id));
-  const flip = (ids: number[], on: boolean) =>
-    setPicked((prev) => {
-      const next = new Set(prev);
-      for (const id of ids) {
-        if (on) next.add(id);
-        else next.delete(id);
-      }
-      return next;
-    });
+  const flip = (ids: number[], on: boolean) => setPicked((prev) => marked(prev, ids, on));
   const save = async () => {
     const spaces = all.filter((s) => picked.has(s.id));
     await run(async () => {

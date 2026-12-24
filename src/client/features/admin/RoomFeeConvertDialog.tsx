@@ -13,6 +13,7 @@ import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, ConfirmCheck, Notice } from '../../components/ui';
 import { useSaving } from './useSaving';
+import { marked } from './listOps';
 
 const STATUS: Record<FeeConvertStatus, { label: string; tone: 'moss' | 'yuzu' | 'clay' | 'neutral' }> = {
   ok: { label: '原样换过来', tone: 'moss' },
@@ -36,10 +37,7 @@ export function FeeConvertDialog({ onClose, onSaved }: { onClose: () => void; on
   const chosenRows = (rows ?? []).filter((r) => chosen.has(r.categoryId) && pickable(r));
   const overwrite = chosenRows.filter((r) => r.current || r.result.status === 'diff');
   const toggle = (id: number, on: boolean) => {
-    const next = new Set(chosen);
-    if (on) next.add(id);
-    else next.delete(id);
-    setPicked(next);
+    setPicked(marked(chosen, [id], on));
     setChecked(false);
   };
   const save = async () => {
