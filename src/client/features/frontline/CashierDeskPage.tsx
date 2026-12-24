@@ -60,7 +60,7 @@ import { CashierDeskWalletDialogs, TopUpButton, useStalePayRefresh, type NewCard
 import { useBillLock } from './cashierDeskBillLock';
 import { useBillAdjust } from './cashierDeskAdjust';
 import { useGroupBuy } from './cashierDeskGroupBuy';
-import { addPlan, leavePayRows, leaveStayBlock, useLeaveView, useLeftTeamGroups, useTeamLeave } from './cashierDeskTeamLeave';
+import { addPlan, LEAVE_PAY_OFF, leavePayRows, leaveStayBlock, useLeaveView, useLeftTeamGroups, useTeamLeave } from './cashierDeskTeamLeave';
 import { confirmMerge, useBackfillGuard } from './cashierDeskBackfill';
 import { useCmdSearch, useQuickbar } from './cashierDeskQuickbar';
 import { deskStatus } from './CashierDeskStatus';
@@ -289,7 +289,7 @@ export function CashierDeskPage() {
     scanOn ? 'on' : terminal.isLoading ? 'loading' : terminal.isError ? 'error' : 'off',
     can('frontdesk.onAccount'),
     { allowed: terminal.data?.manualAllowed === true, fault: terminal.data?.fault ?? null },
-    awayPlan ? AWAY_PAY_OFF : !!leavePlan,
+    awayPlan ? AWAY_PAY_OFF : leavePlan ? LEAVE_PAY_OFF : {},
   );
   const pay = usePayRows({
     open: paying,

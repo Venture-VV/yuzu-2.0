@@ -3,9 +3,9 @@
 import { expect } from 'vitest';
 import { test } from './steps';
 import { capByTeamGap, leaveRouteOf, type TeamLeavePlan, type TeamSplit } from '../src/shared/group-reception';
-import type { Mate } from '../src/client/features/frontline/cashierDeskModel';
+import { payMethodsOf, type Mate } from '../src/client/features/frontline/cashierDeskModel';
 import { ticksOf } from '../src/client/features/frontline/cashierDeskTeam';
-import { leaveDueNote, leavePaymentsOf, leavePayRows, leaveStayBlock, leaveViewOf } from '../src/client/features/frontline/cashierDeskTeamLeave';
+import { LEAVE_PAY_OFF, leaveDueNote, leavePaymentsOf, leavePayRows, leaveStayBlock, leaveViewOf, prepayPaymentsOf } from '../src/client/features/frontline/cashierDeskTeamLeave';
 import { checkoutBlock } from '../src/client/features/frontline/cashierDeskActions';
 
 const mate = (visitId: number, tagCode: string, extra: Partial<Mate> = {}): Mate => ({ visitId, tagCode, label: '散客', amountCents: 0, lineCount: 0, ...extra });
@@ -123,7 +123,7 @@ test('leaveRouteOf 与结账区显示', async ({ step }) => {
     expect(leavePayRows(p)).toEqual({ total: 12600, members: null, coupons: null, memberDiscount: null, countCard: null, roundOff: null, serviceFee: null, extra: 0, waived: 0 });
     expect(leavePayRows(null)).toEqual({});
   });
-  await step('CX89 收的几笔：扫码、现金、POS 机、微信、支付宝照收；会员卡、港元、挂账、多扫的、挪别的牌扫的先不收', () => {
+  await step('CX89 收的几笔：扫码、现金、POS 机、微信、支付宝照收；会员卡、挂账、多扫的、挪别的牌扫的先不收', () => {
     expect(
       leavePaymentsOf(
         [
@@ -141,9 +141,31 @@ test('leaveRouteOf 与结账区显示', async ({ step }) => {
     expect(leavePaymentsOf([], 0)).toEqual([]);
     expect(leavePaymentsOf([{ method: 'wallet', memberId: 1, amount: 100, expectedSplit: { principal: 100, bonus: 0 } }], 0)).toMatch(/还不能收团员的钱/);
     expect(leavePaymentsOf([{ method: 'on_account', accountId: 1, signer: '张三', amount: 100 }], 0)).toMatch(/还不能收团员的钱/);
-    expect(leavePaymentsOf([{ method: 'cash', amount: 100, ref: '', hkd: { tendered: 120, ratePpm: 900000 } }], 0)).toMatch(/港元/);
     expect(leavePaymentsOf([{ method: 'alipay', amount: 100, ref: 'x', payTxId: 3, reuseGrantId: '00000000-0000-4000-8000-000000000000' }], 0)).toMatch(/重新扫码/);
     expect(leavePaymentsOf([{ method: 'wechat', amount: 100, ref: 'x', payTxId: 3 }], 500)).toMatch(/多扫了 ¥5.00/);
+  });
+  await step('CX100 港元：团员结账照收，客人实给的与看到的汇率原样带给服务端；外出收预付照旧不收', () => {
+    const rows = [
+      { method: 'cash' as const, amount: 100, ref: '', hkd: { tendered: 120, ratePpm: 900_000 } },
+      { method: 'cash' as const, amount: 50, ref: '' },
+    ];
+    expect(leavePaymentsOf(rows, 0)).toEqual(rows);
+    expect(prepayPaymentsOf(rows, 0, { name: '外出收预付', money: '外出预付' })).toMatch(/港元这一版还不能收外出预付/);
+  });
+  await step('CX100 收款方式：团员结账能选港元，会员卡、挂账灰着写下一版加上；照常结账三种都能选', () => {
+    const offOf = (off?: Parameters<typeof payMethodsOf>[3]) => {
+      const ms = payMethodsOf('on', true, { allowed: false, fault: null }, off);
+      return Object.fromEntries(ms.list.map((m) => [m.id, ms.offOf(m)]));
+    };
+    const leaving = offOf(LEAVE_PAY_OFF);
+    expect(leaving.wallet).toMatch(/会员卡、挂账下一版加上/);
+    expect(leaving.account).toMatch(/会员卡、挂账下一版加上/);
+    expect(
+      Object.entries(leaving)
+        .filter(([, why]) => why === null)
+        .map(([id]) => id),
+    ).toEqual(['scan', 'cash', 'hkd', 'pos1', 'pos2']);
+    expect(Object.values(offOf()).every((why) => why === null)).toBe(true);
   });
   await step('capByTeamGap：主手牌已先走时几张合起来不超过全团还差的', () => {
     expect(capByTeamGap([8800, 8800], 10000)).toEqual([8800, 1200]);

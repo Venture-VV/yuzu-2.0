@@ -43,6 +43,7 @@ import { assertOpen, businessDate, hashRequest, loadFrontdeskRules, lockVisits, 
 import { getVisit } from './visits';
 import { assertDepositNotLocking } from './away-lock';
 import { assertPinInTx, PayPinField, verifyPayPinsForOp, type PinProofs } from './pay-pin';
+import type { HkdPaid } from './checkout-payments';
 
 export const CollectDepositInput = z
   .object({
@@ -249,11 +250,13 @@ export async function insertDeposit(
     pinProofs?: PinProofs;
     /** CX95：团员结账时自动抹掉的零头（分），记在那次收的第一笔预付上；别的不带 */
     roundOff?: number;
+    /** CX100：团员结账离场时收的是港元现金（调用方按 hkdOf 核对过）；amount 是折成人民币的收款额，一笔付几张牌的只有第一段带 */
+    fx?: HkdPaid;
     /** 防并发 BK4：结账替买单不离场的先付——结账已经连这几张一起核对过没处理的收款（经理放行的也在那里核销），这里不再查 */
     paySettled?: boolean;
   },
 ): Promise<number> {
-  const { visit, input, key, shiftId, at, ctx, link } = a;
+  const { visit, input, key, shiftId, at, ctx, link, fx } = a;
   const roundOff = a.roundOff ?? 0;
   // 防并发 BK4：预付收的就是这张单的钱，别处还在收、或收了没入账的先处理；固定押金不是，照收
   if (input.kind !== 'deposit' && !a.paySettled) await assertNoOpenPay(tx, { visitIds: [visit.id], tableSessionIds: [] }, '收预付');
@@ -274,9 +277,10 @@ export async function insertDeposit(
   }
   const [row] = await tx<{ id: number }[]>`
       INSERT INTO tag_deposits (deposit_no, visit_id, method, amount, member_id, consumption_id, reason, ref, client_key, shift_id, business_date, staff_id, created_at, kind, payer_note,
-                                pay_tx_id, paid_in_checkout_id, round_off)
+                                pay_tx_id, paid_in_checkout_id, round_off, fx_currency, fx_tendered, fx_rate_ppm, fx_worth, fx_change)
       VALUES (${depositNo}, ${visit.id}, ${input.method}, ${input.amount}, ${wallet?.memberId ?? null}, ${wallet?.consumptionId ?? null}, ${input.reason}, ${input.ref},
-              ${key}, ${shiftId}, ${date}, ${ctx.actor.id}, ${at}, ${input.kind}, ${input.payerNote}, ${link?.payTxId ?? null}, ${link?.checkoutId ?? null}, ${roundOff})
+              ${key}, ${shiftId}, ${date}, ${ctx.actor.id}, ${at}, ${input.kind}, ${input.payerNote}, ${link?.payTxId ?? null}, ${link?.checkoutId ?? null}, ${roundOff},
+              ${fx ? 'HKD' : null}, ${fx?.tendered ?? null}, ${fx?.ratePpm ?? null}, ${fx?.worth ?? null}, ${fx?.change ?? null})
       RETURNING id`;
   await writeAudit(tx, {
     staffId: ctx.actor.id,
@@ -295,6 +299,7 @@ export async function insertDeposit(
       ...(link ? { ...(link.checkoutId ? { paidInCheckoutId: link.checkoutId } : {}), ...(link.payTxId ? { payTxId: link.payTxId } : {}) } : {}),
       ...(wallet ? { memberId: wallet.memberId, split: wallet.split } : {}),
       ...(roundOff > 0 ? { roundOff } : {}),
+      ...(fx ? { hkd: fx } : {}),
     },
     ip: ctx.ip,
     businessDate: date,

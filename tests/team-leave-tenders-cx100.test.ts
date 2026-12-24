@@ -167,6 +167,213 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx?.close());
 
+test('CX100 团员结账收港元', async ({ step }) => {
+  await step('没设汇率、汇率过时、不够付、不是现金的都拒绝，和普通结账同一个错误码；没离场、什么都没记', async () => {
+    const [master, a] = await team(['K001', 'K002', 'K003']);
+    const p = (await plan([a!]))!;
+    expect(p.needPrepay).toBe(8800);
+    const none = await leave(p, [HKD100]);
+    expect([none.status, code(none)]).toEqual([422, 'HKD_DISABLED']);
+    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/frontdesk/rules', { hkdRatePpm: RATE })).status).toBe(200);
+    const stale = await leave(p, [{ ...HKD100, hkd: { tendered: 10000, ratePpm: 900_000 } }]);
+    expect([stale.status, code(stale)]).toEqual([409, 'HKD_RATE_CHANGED']);
+    // 95.65 港元才折够 ¥88，少一港仙都不行
+    const short = await leave(p, [{ ...HKD100, hkd: { tendered: 9565, ratePpm: RATE } }]);
+    expect([short.status, code(short)]).toEqual([422, 'HKD_SHORT']);
+    expect(short.body).toMatchObject({ error: { details: { worth: 8799, due: 9566 } } });
+    expect((await leave(p, [{ ...HKD100, method: 'bank_card', ref: 'POS123456' }])).status).toBe(400);
+    expect((await leave(p, [{ ...HKD100, method: 'wechat', payTxId: 1 }])).status).toBe(400);
+    // 负责人先走的定金照旧只收人民币
+    const m = await split(master!);
+    expect(m.master).toBe(true);
+    const boss = await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${master}/team-leave`, {
+      clientKey: randomUUID(),
+      expectedMaster: m.masterAmount,
+      expectedSelf: m.selfAmount,
+      payments: [{ method: 'cash', amount: m.needPrepay, ref: '', hkd: { tendered: 9_000_000, ratePpm: RATE } }],
+    });
+    expect([boss.status, code(boss)]).toEqual([422, 'TEAM_LEAVE_HKD_MASTER']);
+    for (const id of [master!, a!]) {
+      expect(await leftAt(id)).toBeNull();
+      expect(await deposits(id)).toEqual([]);
+    }
+    expect((await shift()).summary.hkd).toBeUndefined();
+  });
+
+  await step('自己付 ¥88 给 HK$100：预付记 ¥88、折合 ¥92、找 ¥4；交班应有港元加 HK$100、应有人民币少 ¥4；原样重提不多记，换了实给的拒绝', async () => {
+    const [, a] = await team(['K011', 'K012', 'K013']);
+    const before = await shift();
+    const p = (await plan([a!]))!;
+    const key = randomUUID();
+    const r = await leave(p, [HKD100], key);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(await leftAt(a!)).not.toBeNull();
+    const [d] = await deposits(a!);
+    expect(d).toMatchObject({ amount: 8800, method: 'cash', status: 'held', carried: false, ...fx100 });
+    const after = await shift();
+    expect(after.summary.hkd).toEqual({ count: 1, expected: 10000, worth: 9200 });
+    expect(after.summary.cash.expected - before.summary.cash.expected).toBe(-400);
+    expect(after.summary.deposits?.received).toEqual([{ method: 'cash', count: 1, amount: 8800 }]);
+    // 原样重提：拿回原结果；同编号换了实给的港元、换成人民币：拒绝
+    expect((await leave(p, [HKD100], key)).status).toBe(200);
+    expect(code(await leave(p, [{ ...HKD100, hkd: { tendered: 12000, ratePpm: RATE } }], key))).toBe('IDEMPOTENCY_CONFLICT');
+    expect(code(await leave(p, [{ method: 'cash', amount: 8800, ref: '' }], key))).toBe('IDEMPOTENCY_CONFLICT');
+    expect(await deposits(a!)).toHaveLength(1);
+    expect((await shift()).summary.hkd).toEqual({ count: 1, expected: 10000, worth: 9200 });
+    // 离场以后不能单独退
+    const refund = await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/deposits/${d!.id}/refund`, { clientKey: randomUUID() });
+    expect([refund.status, code(refund)]).toEqual([409, 'TEAM_LEFT']);
+  });
+
+  await step('同时到：同编号换内容一成一拒，同编号原样两边都拿到同一笔，两个编号只成一笔', async () => {
+    const [, a, b, c] = await team(['K021', 'K022', 'K023', 'K024', 'K025']);
+    const start = hkdOf(await shift());
+    const pa = (await plan([a!]))!;
+    const key = randomUUID();
+    let release = await holdTag('K022');
+    let sent = [leave(pa, [HKD100], key), leave(pa, [{ method: 'cash', amount: 8800, ref: '' }], key)];
+    await waitForLockWaiters(2);
+    await release();
+    let done = await Promise.all(sent);
+    expect(done.map((x) => x.status).sort()).toEqual([200, 409]);
+    expect(code(done.find((x) => x.status === 409)!)).toBe('IDEMPOTENCY_CONFLICT');
+    expect(await deposits(a!)).toHaveLength(1);
+
+    const pb = (await plan([b!]))!;
+    const same = randomUUID();
+    release = await holdTag('K023');
+    sent = [leave(pb, [HKD100], same), leave(pb, [HKD100], same)];
+    await waitForLockWaiters(2);
+    await release();
+    done = await Promise.all(sent);
+    expect(done.map((x) => x.status)).toEqual([200, 200]);
+    expect(await deposits(b!)).toHaveLength(1);
+
+    const pc = (await plan([c!]))!;
+    release = await holdTag('K024');
+    sent = [leave(pc, [HKD100]), leave(pc, [HKD100])];
+    await waitForLockWaiters(2);
+    await release();
+    done = await Promise.all(sent);
+    expect(done.map((x) => x.status).sort()).toEqual([200, 409]);
+    expect(await deposits(c!)).toHaveLength(1);
+    // 每位只收了一次：港元的笔数等于记成港元的预付笔数
+    const n = [...(await deposits(a!)), ...(await deposits(b!)), ...(await deposits(c!))].filter((d) => d.fxCurrency === 'HKD').length;
+    expect(hkdOf(await shift()).count - start.count).toBe(n);
+  });
+
+  await step('一笔港元付两张：只有第一段记港元，交班数一次；一张里港元加现金合着付', async () => {
+    const [master, a, b, c, d] = await team(['K031', 'K032', 'K033', 'K034', 'K035']);
+    const before = await shift();
+    const p = (await plan([a!, b!]))!;
+    expect(p.needPrepay).toBe(17600);
+    // HK$200 折 ¥184，付 ¥176，找 ¥8
+    const r = await leave(p, [{ method: 'cash', amount: 17600, ref: '', hkd: { tendered: 20000, ratePpm: RATE } }]);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(await deposits(a!)).toMatchObject([{ amount: 8800, method: 'cash', fxCurrency: 'HKD', fxTendered: 20000, fxRatePpm: RATE, fxWorth: 18400, fxChange: 800 }]);
+    expect(await deposits(b!)).toMatchObject([{ amount: 8800, method: 'cash', ...noFx }]);
+    // 一张里 HK$50（折 ¥46）加人民币 ¥42
+    const pc = (await plan([c!]))!;
+    const mix = await leave(pc, [
+      { method: 'cash', amount: 4600, ref: '', hkd: { tendered: 5000, ratePpm: RATE } },
+      { method: 'cash', amount: 4200, ref: '' },
+    ]);
+    expect(mix.status, JSON.stringify(mix.body)).toBe(200);
+    expect(await deposits(c!)).toMatchObject([
+      { amount: 4600, fxTendered: 5000, fxWorth: 4600, fxChange: 0 },
+      { amount: 4200, ...noFx },
+    ]);
+    const after = await shift();
+    expect(hkdOf(after).count - hkdOf(before).count).toBe(2);
+    expect(hkdOf(after).expected - hkdOf(before).expected).toBe(25000);
+    // 应有人民币：¥42 现金 − 找零 ¥8
+    expect(after.summary.cash.expected - before.summary.cash.expected).toBe(4200 - 800);
+
+    // 最后一起结账：抵扣行就是现金抵扣，收退相抵；人民币只多主手牌这次收的，港元不动
+    const paid = await settle([master!, a!, b!, c!, d!]);
+    expect(paid.res.status, JSON.stringify(paid.res.body)).toBe(200);
+    const end = await shift();
+    expect(end.summary.cash.expected - after.summary.cash.expected).toBe(paid.cash);
+    expect(end.summary.hkd).toEqual(after.summary.hkd);
+    for (const id of [a!, b!, c!]) expect((await deposits(id)).every((x) => x.status === 'refunded')).toBe(true);
+    await booksOk();
+
+    // 反结账：抵扣的那几笔和这次收的都从选的钱箱退人民币现金，港元不动
+    const back = await api(ctx.app, duty, 'POST', `/api/frontdesk/checkouts/${paid.res.body.id}/void`, { reason: '收错了重结', refundShiftId: end.id });
+    expect(back.status, JSON.stringify(back.body)).toBe(200);
+    const undone = await shift();
+    expect(end.summary.cash.expected - undone.summary.cash.expected).toBe(paid.due);
+    expect(undone.summary.hkd).toEqual(end.summary.hkd);
+    // 预付不回到押着：重新结账要重新收一遍，抵扣行也没有了
+    expect(await split(a!)).toMatchObject({ prepaid: 0 });
+    const again = await settle([master!, a!, b!, c!, d!]);
+    expect(again.res.status, JSON.stringify(again.res.body)).toBe(200);
+    expect(again.cash).toBe(again.due);
+    const last = await shift();
+    expect(last.summary.cash.expected - undone.summary.cash.expected).toBe(again.due);
+    expect(last.summary.hkd).toEqual(undone.summary.hkd);
+    await booksOk();
+  });
+
+  await step('最后一起结账漏带、只抵一部分：先写多出的人民币退给了谁，没写整笔拒绝；写了照现金退，港元不动', async () => {
+    const [master, a, b] = await team(['K041', 'K042', 'K043']);
+    for (const id of [a!, b!]) expect((await leave((await plan([id]))!, [HKD100])).status).toBe(200);
+    const ids = [master!, a!, b!];
+    const [da] = await deposits(a!);
+    const [db] = await deposits(b!);
+    // 漏带 b 那一行
+    const miss = await settle(ids, (x) => x.filter((o) => o.depositNo !== db!.depositNo));
+    expect([miss.res.status, code(miss.res)]).toEqual([422, 'DEPOSIT_RETURN_NOTE']);
+    expect(miss.res.body).toMatchObject({ error: { details: { depositNo: db!.depositNo, surplus: 8800 } } });
+    // a 只抵 ¥80
+    const partial = (x: Offset[]) => x.map((o) => (o.depositNo === da!.depositNo ? { ...o, amount: 8000 } : o));
+    expect(code((await settle(ids, partial)).res)).toBe('DEPOSIT_RETURN_NOTE');
+    // 抵得比押着的多：拒绝
+    expect(code((await settle(ids, (x) => x.map((o) => ({ ...o, amount: 8801 })))).res)).toBe('DEPOSIT_CHANGED');
+    expect([...(await deposits(a!)), ...(await deposits(b!))].map((d) => d.status)).toEqual(['held', 'held']);
+    const before = await shift();
+    const ok = await settle(ids, partial, { depositReturnNote: '退给团员本人' });
+    expect(ok.res.status, JSON.stringify(ok.res.body)).toBe(200);
+    const after = await shift();
+    // 押金整笔退 −¥176、抵扣行收 +¥168、这次收的现金：净多的是「这次收的 − 当面退的 ¥8」
+    expect(after.summary.cash.expected - before.summary.cash.expected).toBe(ok.cash - 800);
+    expect(after.summary.hkd).toEqual(before.summary.hkd);
+    await booksOk();
+  });
+
+  await step('交班：先交了班的整笔拒绝、没离场；收过的那笔交班以后原样重提照旧拿回原结果，港元留在原来的班次', async () => {
+    const [, a, b] = await team(['K051', 'K052', 'K053', 'K054']);
+    const key = randomUUID();
+    const pa = (await plan([a!]))!;
+    expect((await leave(pa, [HKD100], key)).status).toBe(200);
+    const mine = await shift();
+    const pb = (await plan([b!]))!;
+    // 交班先拿到班次，写交班审计时停在提交之前；这时开始的离场排在它后面
+    const release = await hold((tx) => tx`LOCK TABLE audit_logs IN SHARE MODE`);
+    const closing = closeShift(mine);
+    await waitForLockWaiters(1);
+    const late = leave(pb, [HKD100]);
+    await waitForLockWaiters(2);
+    await release();
+    const closed = await closing;
+    expect(closed.status, JSON.stringify(closed.body)).toBe(200);
+    expect(closed.body).toMatchObject({ status: 'closed', expectedHkd: mine.summary.hkd!.expected, countedHkd: mine.summary.hkd!.expected });
+    const r = await late;
+    expect([r.status, code(r)]).toEqual([409, 'SHIFT_CLOSED']);
+    expect(await leftAt(b!)).toBeNull();
+    expect(await deposits(b!)).toEqual([]);
+    // 原样重提：交了班也拿回原结果，不多记
+    expect((await leave(pa, [HKD100], key)).status).toBe(200);
+    expect(await deposits(a!)).toHaveLength(1);
+    // 开新班：之前那笔不算进来，新收的算在新班次
+    await openShift();
+    expect((await shift()).summary.hkd).toBeUndefined();
+    expect((await leave(pb, [HKD100])).status).toBe(200);
+    expect((await shift()).summary.hkd).toEqual({ count: 1, expected: 10000, worth: 9200 });
+    await booksOk();
+  });
+});
+
 test('照原方式转记的预付（carried）与挂账的预付', async ({ step }) => {
   /** 押金的保护触发器只许「押着 → 已退」：这里直接造一笔这一版还没有入口的记录 */
   const asIs = async (run: () => Promise<unknown>) => {

@@ -11,6 +11,14 @@ import { BackfillInput } from './backfill';
 
 // ───────────────────────── 输入 ─────────────────────────
 
+/**
+ * 港元现金（8.2.30，docs/V8230_CASHIER.md 第 1 节）：客人实给的港元（港仙）与页面上看到的汇率；结账与团员结账离场（CX100）同一个格式，
+ * 够不够付、找多少由 checkout-payments.ts 的 hkdOf 算
+ */
+export const HkdTender = z.object({
+  tendered: z.number('港元金额要精确到港仙').int('港元金额要精确到港仙').positive('请填客人实给的港元').max(10_000_000, '港元金额过大'),
+  ratePpm: z.number('汇率不正确').int('汇率不正确').positive('汇率不正确'),
+});
 const CashPayment = z.object({
   method: z.enum(PAYMENT_METHODS),
   amount: positiveCents('收款金额'),
@@ -25,16 +33,8 @@ const CashPayment = z.object({
    * 抵扣行不是新收的钱，不要参考号、不受「扫码通道正常时不能手工登记」管。不带时不进入请求摘要
    */
   depositNo: z.string().trim().min(1).max(32).optional(),
-  /**
-   * 港元现金（8.2.30，docs/V8230_CASHIER.md 第 1 节）：只有「现金」能带。客人实给的港元（港仙）与页面上看到的汇率；
-   * 折成人民币不能少于这笔收款，多出来的找人民币。不带时不进入请求摘要
-   */
-  hkd: z
-    .object({
-      tendered: z.number('港元金额要精确到港仙').int('港元金额要精确到港仙').positive('请填客人实给的港元').max(10_000_000, '港元金额过大'),
-      ratePpm: z.number('汇率不正确').int('汇率不正确').positive('汇率不正确'),
-    })
-    .optional(),
+  /** 港元现金（8.2.30）：只有「现金」能带。折成人民币不能少于这笔收款，多出来的找人民币。不带时不进入请求摘要 */
+  hkd: HkdTender.optional(),
 });
 const WalletPayment = z.object({
   method: z.literal('wallet'),

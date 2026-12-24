@@ -22,7 +22,7 @@ import { assertNotVerified, lockVerificationForUse, markVerificationUsed } from 
 import { chargeOnAccount } from '../receivables';
 import { consumeForCheckout } from '../wallet';
 import { assertPinInTx, type PinProofs } from './pay-pin';
-import { Payment } from './checkout-input';
+import { type HkdTender, Payment } from './checkout-input';
 import { loadFrontdeskRules } from './common';
 import { assertNotHeld } from './group-buy-holds';
 
@@ -162,6 +162,29 @@ export function peelStays<P extends CheckoutPaymentInput>(
     parts.set(s.visitId, mine);
   }
   return { payments: out.filter((p) => p.amount > 0 || ('payTxId' in p && p.payTxId)), parts, scanExtra };
+}
+
+/** 一笔港元现金：客人实给的（港仙）、汇率、折成的人民币与找零（分） */
+export interface HkdPaid {
+  tendered: number;
+  ratePpm: number;
+  worth: number;
+  change: number;
+}
+
+/**
+ * 港元现金折多少、够不够付、找多少（8.2.30）：汇率要等于门店此刻的汇率（页面看到的已过时就拒绝），折成的人民币要够这笔收款，多的找人民币。
+ * 结账与团员结账离场（CX100「汇率与找零照普通结账」）只有这一份；rate 是门店此刻的汇率，没设为 null
+ */
+export function hkdOf(rate: number | null, amount: number, hkd: z.output<typeof HkdTender>): HkdPaid {
+  if (rate === null) throw unprocessable('HKD_DISABLED', '门店没有设港元汇率，不能收港元；请店长在后台「手牌与前台 → 收银台」设好汇率');
+  if (hkd.ratePpm !== rate) throw conflict('HKD_RATE_CHANGED', `港元汇率已改成 ${hkdRateText(rate)}，请按新汇率重新核对`, { ratePpm: rate });
+  const worth = hkdWorth(hkd.tendered, rate);
+  if (worth < amount) {
+    const due = hkdDue(amount, rate);
+    throw unprocessable('HKD_SHORT', `客人给的 ${formatHkd(hkd.tendered)} 只折 ${formatYuan(worth)}，不够这笔 ${formatYuan(amount)}；至少要 ${formatHkd(due)}`, { worth, due });
+  }
+  return { tendered: hkd.tendered, ratePpm: rate, worth, change: worth - amount };
 }
 
 /** 收款合计必须等于应收（手牌结账与桌台结账共用） */
@@ -367,24 +390,14 @@ export async function recordCheckoutPayments(
       ? []
       : [p],
   );
-  // 港元现金（8.2.30）：汇率要等于门店此刻的汇率（页面看到的已过时就拒绝），折成的人民币要够这笔收款
+  // 港元现金（8.2.30）：按门店此刻的汇率核对（hkdOf）
   const hkdRate = cashPays.some((p) => p.hkd) ? (await loadFrontdeskRules(tx)).hkdRatePpm : null;
   for (const p of [...cashPays].sort((x, y) => (x.payTxId ?? 0) - (y.payTxId ?? 0))) {
     if (p.hkd) {
-      if (hkdRate === null) throw unprocessable('HKD_DISABLED', '门店没有设港元汇率，不能收港元；请店长在后台「手牌与前台 → 收银台」设好汇率');
-      if (p.hkd.ratePpm !== hkdRate) {
-        throw conflict('HKD_RATE_CHANGED', `港元汇率已改成 ${hkdRateText(hkdRate)}，请按新汇率重新核对`, { ratePpm: hkdRate });
-      }
-      const worth = hkdWorth(p.hkd.tendered, hkdRate);
-      if (worth < p.amount) {
-        throw unprocessable('HKD_SHORT', `客人给的 ${formatHkd(p.hkd.tendered)} 只折 ${formatYuan(worth)}，不够这笔 ${formatYuan(p.amount)}；至少要 ${formatHkd(hkdDue(p.amount, hkdRate))}`, {
-          worth,
-          due: hkdDue(p.amount, hkdRate),
-        });
-      }
+      const fx = hkdOf(hkdRate, p.amount, p.hkd);
       await tx`
         INSERT INTO checkout_payments (checkout_id, method, amount, ref, fx_currency, fx_tendered, fx_rate_ppm, fx_worth, fx_change)
-        VALUES (${a.checkoutId}, 'cash', ${p.amount}, ${p.ref}, 'HKD', ${p.hkd.tendered}, ${hkdRate}, ${worth}, ${worth - p.amount})`;
+        VALUES (${a.checkoutId}, 'cash', ${p.amount}, ${p.ref}, 'HKD', ${fx.tendered}, ${fx.ratePpm}, ${fx.worth}, ${fx.change})`;
       continue;
     }
     if (p.payTxId) {

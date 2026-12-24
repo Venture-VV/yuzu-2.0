@@ -1,9 +1,11 @@
 // 按勾选结账、几张团员一起离场（店主 2026-12-12 CX78–CX82，docs/CASHIER_REVAMP.md 第 12.7 节）：
 // 只勾了两张团员（主手牌没勾）时结账区写这两张本人应付合计、转给主手牌多少；按 F12 和普通买单一样直接收款（CX89，不再问一句），
 // 只收本人应付、一次收齐，两张一起离场，结账区写牌收回了；再打开主手牌：已离场的两张自动算进这次结账（勾着、写「牌已收回，可再发」「这次一起结」）。会收钱、改数据，只在门店电脑尺寸跑一次，用完整团结掉。
-// 数据库一半在 tests/cashier-leave-by-ticks.test.ts。
+// CX100（店主 2026-12-18）：团员自己付的那部分收港元——敲客人给的港元，按后台汇率折、找人民币，核对以后离场；主手牌最后一起结时自动带上「预付抵扣（现金）」、只收剩下的。
+// 数据库一半在 tests/cashier-leave-by-ticks.test.ts、tests/team-leave-tenders-cx100.test.ts。
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
+import { hkdDue, hkdWorth } from '../src/shared/cashier-v8230';
 import type { CheckoutPreview } from '../src/shared/checkout';
 import { checkoutServiceFee } from '../src/shared/frontdesk-billing';
 import type { GroupPackage, GroupPackageOptions, TeamLeavePlan } from '../src/shared/group-reception';
@@ -93,14 +95,19 @@ test('只勾两张团员：结账区写本人应付合计与转给主手牌，F1
   await expect(page.getByTestId('checkout-start')).toContainText('结账');
   await expect(page.getByTestId('checkout-start')).not.toContainText('先走');
 
-  // CX89：F12 直接进收款（不问），只收两张本人应付的合计；会员卡、港元、挂账这一版灰着；人民币现金收齐、核对一下再结清
+  // CX89：F12 直接进收款（不问），只收两张本人应付的合计；会员卡、挂账这一版灰着（港元 CX100 起能收）；人民币现金收齐、核对一下再结清
   await page.keyboard.press('F12');
   await expect(page.getByTestId('pay-dock')).toBeVisible();
   await expect(page.getByTestId('ask-panel')).toHaveCount(0);
   await expect(page.getByTestId('checkout-due')).toHaveText(formatYuan(plan.needPrepay));
   await expect(page.getByTestId('pay-leave-note')).toContainText(`只收 ${aTag}、${bTag} 自己付的`);
   await expect(page.getByTestId('pay-leave-note')).toContainText(`转给主手牌 ${masterTag}`);
-  for (const m of ['wallet', 'hkd', 'account']) await expect(page.locator(`[data-testid="pay-methods"] [data-pay="${m}"]`)).toBeDisabled();
+  for (const m of ['wallet', 'account']) {
+    const off = page.locator(`[data-testid="pay-methods"] [data-pay="${m}"]`);
+    await expect(off).toBeDisabled();
+    await expect(off).toHaveAttribute('title', /会员卡、挂账下一版加上/);
+  }
+  await expect(page.locator('[data-testid="pay-methods"] [data-pay="hkd"]')).toBeEnabled();
   await page.locator('[data-testid="pay-methods"] [data-pay="cash"]').click();
   await page.getByTestId('cashier-search').focus();
   await page.keyboard.press('Enter');
@@ -216,4 +223,97 @@ test('全部挂主的团员：只勾他按 F12，应收 ¥0，回车直接结、
     data: { code, name: pkg.name, defaultPayMode: pkg.defaultPayMode, lines: [{ kind: 'ticket', refId: ticket.id, qty: 1 }], note: pkg.note, active: false },
   });
   expect(off.status()).toBe(200);
+});
+
+// CX100（店主 2026-12-18「港元：汇率与找零照普通结账」）：团员结账收港元，再打开主手牌一起结
+test('团员结账收港元：敲客人给的港元，找零写人民币，牌收回；主手牌一起结时自动抵、只收剩下的', async ({ page }, info) => {
+  test.skip(info.project.name !== '门店电脑', '会收钱、改数据：只在门店电脑尺寸跑一次');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await login(page);
+  await ensureShift(page);
+  const before = ((await (await page.request.get('/api/frontdesk/rules')).json()) as { hkdRatePpm: number | null }).hkdRatePpm;
+  const RATE = 920_000;
+  expect((await page.request.put('/api/frontdesk/rules', { data: { hkdRatePpm: RATE } })).status()).toBe(200);
+  try {
+    const opts = (await (await page.request.get('/api/group-packages/options')).json()) as GroupPackageOptions;
+    const ticket = opts.ticketTypes[0]!;
+    const item = opts.items.find((i) => (i.prices ?? []).length === 1 && i.price >= 3000)!;
+    const code = `H${randomUUID().slice(0, 6)}`;
+    const saved = await page.request.post('/api/group-packages', { data: { code, name: '门票挂主', defaultPayMode: 'partial_self', lines: [{ kind: 'ticket', refId: ticket.id, qty: 1 }] } });
+    expect(saved.status(), await saved.text()).toBe(200);
+    const pkg = ((await saved.json()) as GroupPackage[]).find((p) => p.code === code)!;
+    const today = ((await (await page.request.get('/api/group-bookings')).json()) as { date: string }).date;
+    const booking = await page.request.post('/api/group-bookings', {
+      data: { clientKey: randomUUID(), businessDate: today, teamName: `港元${code}`, leaderName: '负责人', expectedCount: 2, packageId: pkg.id, payMode: 'partial_self' },
+    });
+    expect(booking.status(), await booking.text()).toBe(200);
+    const [masterTag, aTag] = (await freeTags(page)) as [string, string, string];
+    const checkin = await page.request.post('/api/frontdesk/checkins', {
+      data: { clientKey: randomUUID(), guests: [masterTag, aTag].map((tagCode) => ({ tagCode, zone: 'male' })), groupBookingId: ((await booking.json()) as { id: number }).id },
+    });
+    expect(checkin.status(), await checkin.text()).toBe(201);
+    const visits = ((await checkin.json()) as { visits: { id: number; tagCode: string }[] }).visits;
+    const idOf = (t: string) => visits.find((v) => v.tagCode === t)!.id;
+    const charge = await page.request.post(`/api/frontdesk/visits/${idOf(aTag)}/charges`, { data: { clientKey: randomUUID(), lines: [{ itemId: item.id, quantity: 1 }], expectedTotal: item.price } });
+    expect(charge.status(), await charge.text()).toBe(200);
+    const plan = await leavePlan(page, [idOf(aTag)]);
+    const due = plan.collect ?? plan.needPrepay;
+    // 客人给整十的港元：折下来比应收多一点，找人民币
+    const given = Math.ceil(hkdDue(due, RATE) / 1000) * 1000;
+    const change = hkdWorth(given, RATE) - due;
+    const drawer = async () => ((await (await page.request.get('/api/shifts/current')).json()) as { shift: { summary: { hkd?: { count: number } } } }).shift.summary.hkd?.count ?? 0;
+    const hkdBefore = await drawer();
+
+    await page.goto('/crm/cashier');
+    await expect(page.getByTestId('cashier-desk')).toBeVisible();
+    await page.keyboard.type(aTag, { delay: 60 });
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('bill-tag')).toHaveText(aTag);
+    await expect(page.getByTestId('checkout-leave-split')).toBeVisible();
+    await page.keyboard.press('F12');
+    await expect(page.getByTestId('pay-dock')).toBeVisible();
+    await expect(page.getByTestId('checkout-due')).toHaveText(formatYuan(due));
+    await page.locator('[data-testid="pay-methods"] [data-pay="hkd"]').click();
+    const box = page.getByTestId('cashier-search');
+    await box.focus();
+    await page.keyboard.type(String(given / 100));
+    await page.keyboard.press('Enter');
+    const summary = page.getByTestId('settle-summary');
+    await expect(summary).toContainText('港元');
+    await expect(summary).toContainText(formatYuan(change));
+    await expect(summary).toHaveAttribute('data-ripe', 'true');
+    await page.keyboard.press('Enter');
+    const done = page.getByTestId('pay-done');
+    await expect(done).toHaveAttribute('data-route', 'leave');
+    await expect(done).toContainText(formatYuan(due));
+    if (change > 0) await expect(done).toContainText(`找零 ${formatYuan(change)}`);
+    await expect(done).toContainText(`手牌 ${aTag} 已收回，可以发给下一位客人`);
+    expect((await drawer()) - hkdBefore).toBe(1);
+    await page.keyboard.press('Enter');
+    await expect(done).toHaveCount(0);
+
+    // 主手牌最后一起结：团员付过的那笔自动带上，写「预付抵扣（现金）」；剩下的收人民币现金，结清
+    await page.keyboard.type(masterTag, { delay: 60 });
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('bill-tag')).toHaveText(masterTag);
+    await expect(page.locator('[data-testid^="mate-left-"]').filter({ hasText: '这次一起结' })).toHaveCount(1);
+    await page.keyboard.press('F12');
+    await expect(page.getByTestId('pay-got')).toContainText('预付抵扣（现金）');
+    await expect(page.getByTestId('pay-got')).toContainText(formatYuan(due));
+    await page.locator('[data-testid="pay-methods"] [data-pay="cash"]').click();
+    await box.focus();
+    await page.keyboard.press('Enter');
+    await expect(summary).toContainText('预付抵扣（现金）');
+    await expect(summary).toHaveAttribute('data-ripe', 'true');
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('pay-done-tag').or(page.getByTestId('pay-done-amount')).first()).toBeVisible();
+    expect((await drawer()) - hkdBefore).toBe(1);
+    const off = await page.request.put(`/api/group-packages/${pkg.id}`, {
+      data: { code, name: pkg.name, defaultPayMode: pkg.defaultPayMode, lines: [{ kind: 'ticket', refId: ticket.id, qty: 1 }], note: pkg.note, active: false },
+    });
+    expect(off.status()).toBe(200);
+  } finally {
+    // 汇率改回原来的，不影响别的用例
+    expect((await page.request.put('/api/frontdesk/rules', { data: { hkdRatePpm: before } })).status()).toBe(200);
+  }
 });

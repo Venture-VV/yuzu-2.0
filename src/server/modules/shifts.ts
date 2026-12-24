@@ -324,9 +324,12 @@ async function shiftSummary(db: Db, s: ShiftScope, to: Date | string): Promise<S
                                                   'recharges', json_build_object('count', ops.recharge_count, 'paid', ops.recharge_paid))
                                 ORDER BY st.display_name, ops.operator_id), '[]'::json)
        FROM ops JOIN staff st ON st.id = ops.operator_id) AS by_operator,
-      -- 港元现金（8.2.30）：本班次结账收的港元（进钱箱）与折成的人民币（收款 + 找零，不在钱箱里）
+      -- 港元现金（8.2.30）：本班次收的港元（进钱箱）与折成的人民币（收款 + 找零，不在钱箱里）——结账收的，加上团员结账离场时收的（CX100，
+      -- 记在预付上；最后一起结账的抵扣行不带港元，不会再数一次；预付后来退没退，钱箱里的港元都在）
       (SELECT json_build_object('count', count(*), 'expected', coalesce(sum(p.fx_tendered), 0), 'worth', coalesce(sum(p.fx_worth), 0))
-       FROM checkout_payments p JOIN co ON co.id = p.checkout_id WHERE p.fx_currency = 'HKD') AS hkd_totals,
+       FROM (SELECT x.fx_tendered, x.fx_worth FROM checkout_payments x JOIN co ON co.id = x.checkout_id WHERE x.fx_currency = 'HKD'
+             UNION ALL
+             SELECT d.fx_tendered, d.fx_worth FROM tag_deposits d WHERE d.shift_id = ${s.id} AND d.fx_currency = 'HKD') p) AS hkd_totals,
       -- 收银台改版 CX56：扫码原路退回失败、线下用现金退的，记在所选钱箱的班次
       (SELECT json_build_object('count', count(*), 'total', coalesce(sum(r.amount_cents), 0),
                                 'list', coalesce(json_agg(json_build_object('outRefundNo', r.out_refund_no, 'amount', r.amount_cents, 'note', r.offline_note,
@@ -361,7 +364,7 @@ async function shiftSummary(db: Db, s: ShiftScope, to: Date | string): Promise<S
   const hasCardDeposits = cardDepositReceived.length > 0 || cardDepositRefunded.length > 0;
   const hasCashCardDeposit = [...cardDepositReceived, ...cardDepositRefunded].some((m) => m.method === 'cash');
   const cashCardDeposit = (cardDepositReceived.find((m) => m.method === 'cash')?.amount ?? 0) - (cardDepositRefunded.find((m) => m.method === 'cash')?.amount ?? 0);
-  // 港元现金（8.2.30）：结账现金里含港元折成的人民币，钱箱里实际是港元，扣掉后另按港元对实点
+  // 港元现金（8.2.30）：结账现金、押金现金（CX100 团员离场收的）里含港元折成的人民币，钱箱里实际是港元，扣掉后另按港元对实点
   const hkd = { count: Number(row!.hkdTotals.count), expected: Number(row!.hkdTotals.expected), worth: Number(row!.hkdTotals.worth) };
   const hasHkd = hkd.count > 0;
   const cardRows = (rows: { method: PaymentMethod; count: number; amount: number }[]) => rows.map((m) => ({ ...m, amount: Number(m.amount) }));
