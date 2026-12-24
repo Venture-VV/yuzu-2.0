@@ -184,40 +184,43 @@ function SpotForm({ id, placeId, data, deptId, reload }: { id: number; placeId: 
 
   return (
     <>
-      {data.spot.note && <p className="text-[13px] text-ink-3">{data.spot.note}</p>}
-      {rows.length === 0 ? (
-        <EmptyState art="calm" title="这里没有登记东西" description="看一眼，有的话在下面搜出来、填上数量；没有就点「盘完这一处」。" />
-      ) : (
-        <Card className="overflow-hidden">
-          <p className="border-b border-line bg-paper-2/60 px-4 py-2 text-[12.5px] text-ink-2">和「应有」一样的不用填，不一样的填实际有多少。</p>
-          <ul className="divide-y divide-line/70" data-testid="count-items">
-            {rows.map((r) => (
-              <ItemRow key={r.item.materialId} row={r} canDrop={r.added || placeId !== 0} onText={(v) => setFill(r.item.materialId, v)} onDrop={() => drop(r)} />
-            ))}
-          </ul>
-        </Card>
-      )}
-      {removed.length > 0 && (
-        <Card className="space-y-2 px-4 py-3">
-          <p className="text-[12.5px] font-semibold text-ink-2">不在这里的（在别处或「没标位置的」里再盘）</p>
-          <div className="flex flex-wrap gap-2">
-            {removed.map((mid) => (
-              <Button key={mid} size="sm" variant="secondary" icon={<RotateCcw className="size-3.5" />} onClick={() => patch({ removed: removed.filter((m) => m !== mid) })}>
-                {data.items.find((i) => i.materialId === mid)?.name}
-              </Button>
-            ))}
-          </div>
-        </Card>
-      )}
-      <div>
-        <p className="mb-1.5 text-[13px] font-semibold text-ink-2">这里还有没列出来的？</p>
-        <MaterialPicker
-          materials={materials}
-          taken={new Set(rows.map((r) => r.item.materialId))}
-          onPick={(m) => patch(removed.includes(m.id) ? { removed: removed.filter((x) => x !== m.id) } : { adds: [...draft.adds, m.id] })}
-          placeholder="搜名称、编码或拼音首字母"
-        />
-      </div>
+      {/* 提交在路上时先不让改：改了也不会跟着这一次交上去（R37） */}
+      <fieldset disabled={busy} className="min-w-0 space-y-4">
+        {data.spot.note && <p className="text-[13px] text-ink-3">{data.spot.note}</p>}
+        {rows.length === 0 ? (
+          <EmptyState art="calm" title="这里没有登记东西" description="看一眼，有的话在下面搜出来、填上数量；没有就点「盘完这一处」。" />
+        ) : (
+          <Card className="overflow-hidden">
+            <p className="border-b border-line bg-paper-2/60 px-4 py-2 text-[12.5px] text-ink-2">和「应有」一样的不用填，不一样的填实际有多少。</p>
+            <ul className="divide-y divide-line/70" data-testid="count-items">
+              {rows.map((r) => (
+                <ItemRow key={r.item.materialId} row={r} canDrop={r.added || placeId !== 0} onText={(v) => setFill(r.item.materialId, v)} onDrop={() => drop(r)} />
+              ))}
+            </ul>
+          </Card>
+        )}
+        {removed.length > 0 && (
+          <Card className="space-y-2 px-4 py-3">
+            <p className="text-[12.5px] font-semibold text-ink-2">不在这里的（在别处或「没标位置的」里再盘）</p>
+            <div className="flex flex-wrap gap-2">
+              {removed.map((mid) => (
+                <Button key={mid} size="sm" variant="secondary" icon={<RotateCcw className="size-3.5" />} onClick={() => patch({ removed: removed.filter((m) => m !== mid) })}>
+                  {data.items.find((i) => i.materialId === mid)?.name}
+                </Button>
+              ))}
+            </div>
+          </Card>
+        )}
+        <div>
+          <p className="mb-1.5 text-[13px] font-semibold text-ink-2">这里还有没列出来的？</p>
+          <MaterialPicker
+            materials={materials}
+            taken={new Set(rows.map((r) => r.item.materialId))}
+            onPick={(m) => patch(removed.includes(m.id) ? { removed: removed.filter((x) => x !== m.id) } : { adds: [...draft.adds, m.id] })}
+            placeholder="搜名称、编码或拼音首字母"
+          />
+        </div>
+      </fieldset>
       {error && <Notice tone="error" title={error} data-testid="count-spot-error" />}
       <footer className="sticky bottom-0 z-10 -mx-4 flex flex-wrap items-center gap-2 border-t border-line bg-card/95 px-4 py-3 backdrop-blur md:-mx-7 md:px-7">
         <p className="min-w-0 basis-full text-[12.5px] text-ink-2 empty:hidden sm:flex-1 sm:basis-40">
