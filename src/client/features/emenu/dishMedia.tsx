@@ -14,6 +14,7 @@ import type { DishMediaInput, DishRow, DishSaveResult } from '@shared/dishes';
 import { api, errorMessage, isRejected } from '../../lib/api';
 import { useSession } from '../../lib/session';
 import { cn, downloadCsvRows, uuid } from '../../lib/utils';
+import { DishManageLink } from '../../components/DishManageLink';
 import { imagePayload } from '../../components/Images';
 import { DataTable, type DataColumn } from '../../components/DataTable';
 import { LoadFailed } from '../../components/LoadFailed';
@@ -209,6 +210,7 @@ export function DishMediaTab() {
         <div className="max-w-[14rem] min-w-[8rem]">
           <div className="font-semibold">{f.dish.name}</div>
           {f.dish.media.menuName && f.dish.media.menuName !== f.dish.name && <div className="text-[12.5px] text-ink-3">平板上：{f.dish.media.menuName}</div>}
+          <DishManageLink from="菜品图文" dish={f.dish.id} />
         </div>
       ),
     },
