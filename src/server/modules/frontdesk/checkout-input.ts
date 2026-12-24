@@ -132,7 +132,12 @@ export const CheckoutInput = z.object({
     .default([]),
   /** 员工确认时看到的应收合计（含门票）；与服务端此刻计算的不一致时拒绝 */
   expectedTotal: cents('应收合计'),
-  payments: z.array(Payment).max(10, '收款最多 10 笔').default([]),
+  /** 新收的最多 10 笔；押着的押金、预付一笔抵扣一行，团员先付了走的团一起结时可以有几十行，另算（11 位以上先走的团原来结不了账，#976） */
+  payments: z
+    .array(Payment)
+    .max(130, '收款和押金、预付抵扣一次最多 130 笔')
+    .refine((list) => list.filter((p) => !('depositNo' in p && p.depositNo)).length <= 10, '收款最多 10 笔')
+    .default([]),
   /** 收银台改版 CX52：页面看到的多扫金额（收款里扫码到账的比要收的多出来的），与服务端算的一致才结，多出的原路退回。平时不带（不进请求摘要） */
   scanRefund: z.number().int().positive().optional(),
   /** 防并发 BK5：还有没处理的扫码 / POS 钱、值班经理当场授权放行时带授权编号。不带时不进请求摘要 */

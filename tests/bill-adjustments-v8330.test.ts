@@ -78,6 +78,10 @@ describe('整单调整', () => {
     expect(code(await adjust(ids, { kind: 'bill_discount', rateBp: 9000, base, amount, grantId: wrong }))).toBe('GRANT_SCOPE');
     // 折扣与金额对不上
     expect(code(await adjust(ids, { kind: 'bill_discount', rateBp: 8000, base, amount, grantId: await grant(ids, amount, '老客') }))).toBe('ADJUSTMENT_RATE');
+    // 减免不比应收少：拒，说明整单免掉去哪里（收款时那个入口 SY5 起没有了）
+    const all = await adjust(ids, { kind: 'bill_waiver', base, amount: base, grantId: randomUUID() });
+    expect([all.status, code(all)]).toEqual([422, 'ADJUSTMENT_TOO_MUCH']);
+    expect((all.body as unknown as { error: { message: string } }).error.message).toContain('整单免掉在 F4 敲「免单」');
     const g = await grant(ids, amount, '整单 9 折 · 老客');
     const key = randomUUID();
     const r = await adjust(ids, { kind: 'bill_discount', rateBp: 9000, base, amount, grantId: g }, ctx.clerk, key);

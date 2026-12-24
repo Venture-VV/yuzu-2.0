@@ -57,6 +57,7 @@ import {
   type LivenessVerdict,
 } from '../../face/math';
 import { notify } from './notifications';
+import { settingRow } from '../../lib/store-settings';
 
 /** 记在特征上的模型名（换模型时旧特征要重算，按它认） */
 export const FACE_MODEL = 'yunet-2023mar+sface-2021dec-int8';
@@ -100,7 +101,7 @@ const RulesInput = z.object({
 });
 
 export async function loadFaceRules(db: Db): Promise<FaceRules> {
-  const [row] = await db<{ value: unknown }[]>`SELECT value FROM settings WHERE key = ${RULES_KEY}`;
+  const row = await settingRow<unknown>(db, RULES_KEY);
   const parsed = RulesInput.safeParse(row?.value);
   return parsed.success ? parsed.data : DEFAULT_FACE_RULES;
 }

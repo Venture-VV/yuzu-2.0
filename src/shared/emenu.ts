@@ -688,6 +688,8 @@ export interface EmenuItemOption {
   salePeriods: import('./menu-rules').SalePeriod[] | null;
   /** 没按餐段卖时的售卖时段（空为全天） */
   saleWindows: import('./dining-v8139').DishWindow[];
+  /** 英文还缺哪几项（MU14，dishEnglishGaps）：不齐的不能选进版面（MU13、MU44）；升级前的服务端没有这一项 */
+  englishGaps?: string[];
 }
 
 export interface EmenuDishAdmin {

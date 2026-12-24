@@ -491,10 +491,11 @@ export function registerStudioRoutes(app: FastifyInstance, deps: Deps) {
     throw conflict('STUDIO_PREVIEW', '预览码没生成出来，再点一次');
   });
 
+  // 取整份草稿：与下面取菜单、取能选什么一样只认这家店没过期的码（没发布的版面不给别家店看）
   app.get('/api/studio/preview/:code', { preHandler: reader }, async (req) => {
     const { code } = parse(PreviewCodeParams, req.params);
     const [r] = await sql<{ surface: StudioSurface; doc: unknown; expiresAt: string }[]>`
-      SELECT surface, doc, expires_at FROM studio_preview_codes WHERE code = ${code} AND expires_at > now()`;
+      SELECT surface, doc, expires_at FROM studio_preview_codes WHERE code = ${code} AND store_id = ${currentStoreId()} AND expires_at > now()`;
     if (!r) throw notFound(PREVIEW_GONE);
     return { surface: r.surface, doc: parseDoc(r.doc, r.surface), expiresAt: new Date(r.expiresAt).toISOString() };
   });

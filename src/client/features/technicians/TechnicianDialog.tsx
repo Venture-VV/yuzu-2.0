@@ -347,7 +347,7 @@ export function TechnicianDialog({
           </Field>
         </div>
         <fieldset className="grid grid-cols-1 gap-4 rounded-md border border-line p-4" data-testid="technician-facing">
-          <legend className="px-1 text-[13px] font-bold text-ink-2">对客资料（对客屏的技师榜单、座位屏）</legend>
+          <legend className="px-1 text-[13px] font-bold text-ink-2">对客资料（客人看的屏上显示）</legend>
           <Field label="对客展示" hint="本人签字同意后再打开（默认关）；没开或没照片的不上对客屏，员工侧照常显示">
             <Segmented
               ariaLabel="对客展示"
