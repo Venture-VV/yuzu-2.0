@@ -153,9 +153,9 @@ const BankPage = lazyPage(() => import('./features/bank/BankPage').then((m) => m
 const RequestsPage = lazyPage(() => import('./features/requests/RequestsPage').then((m) => m.RequestsPage));
 const RequestFormPage = lazyPage(() => import('./features/requests/RequestFormPage').then((m) => m.RequestFormPage));
 const RequestSheetImportPage = lazyPage(() => import('./features/requests/RequestSheetImportPage').then((m) => m.RequestSheetImportPage));
-const DeptStockPage = lazyPage(() => import('./features/dept-stock/DeptStockPage').then((m) => m.DeptStockPage));
 const DeptInboundPage = lazyPage(() => import('./features/dept-inbound/DeptInboundPage').then((m) => m.DeptInboundPage));
 const InboundFormPage = lazyPage(() => import('./features/dept-inbound/InboundFormPage').then((m) => m.InboundFormPage));
+const DeptAssetsPage = lazyPage(() => import('./features/dept-assets/DeptAssetsPage').then((m) => m.DeptAssetsPage));
 const DeptDocFormPage = lazyPage(() => import('./features/dept-stock/DeptDocFormPage').then((m) => m.DeptDocFormPage));
 const PurchaseLedgerPage = lazyPage(() => import('./features/purchase-ledger/PurchaseLedgerPage').then((m) => m.PurchaseLedgerPage));
 const AuditPage = lazyPage(() => import('./features/purchase-ledger/AuditPage').then((m) => m.AuditPage));
@@ -351,6 +351,12 @@ function Home() {
 function KeepQueryNavigate({ to }: { to: string }) {
   const { search, hash } = useLocation();
   return <Navigate to={{ pathname: to, search, hash }} replace />;
+}
+
+/** 以前的「本部门小仓」地址换到「部门资产」：后半截、查询参数与 # 都照带 */
+function DeptStockNavigate() {
+  const { pathname } = useLocation();
+  return <KeepQueryNavigate to={pathname.replace('/erp/dept-stock', '/erp/dept-assets')} />;
 }
 
 /** 发卡台（8.3.36 I10）：?tab=tags 是「柜况」页签，?tab=groups 是「团队」，?tab=master 是「万能卡」，别的是发牌 */
@@ -601,11 +607,13 @@ const router = createBrowserRouter([
           { path: 'usage', element: <UsagePage /> },
           // 采购商城（8.1.32，docs/MALL_V8132.md）：选品比价、清单、自主申请、我的需求、需求池、SKU 维护
           { path: 'shop/*', element: <ShopPage /> },
-          { path: 'dept-stock', element: <DeptStockPage /> },
-          { path: 'dept-stock/new/:type', element: <DeptDocFormPage /> },
-          { path: 'dept-stock/docs/:id/edit', element: <DeptDocFormPage /> },
           { path: 'dept-inbound', element: <DeptInboundPage /> },
           { path: 'dept-inbound/new/:kind', element: <InboundFormPage /> },
+          // 部门资产（店主 2026-12-25，docs/DEPT_ASSETS.md）；/erp/dept-stock 是以前的「本部门小仓」，收藏的链接、发出去的提醒都转过来
+          { path: 'dept-assets', element: <DeptAssetsPage /> },
+          { path: 'dept-assets/new/:type', element: <DeptDocFormPage /> },
+          { path: 'dept-assets/docs/:id/edit', element: <DeptDocFormPage /> },
+          { path: 'dept-stock/*', element: <DeptStockNavigate /> },
           { path: 'requests/new', element: <RequestFormPage mode="new" /> },
           { path: 'requests/import', element: <RequestSheetImportPage /> },
           { path: 'requests/:id/edit', element: <RequestFormPage mode="edit" /> },

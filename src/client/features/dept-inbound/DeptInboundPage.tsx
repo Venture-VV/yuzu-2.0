@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
+import { ArrowLeft } from 'lucide-react';
 import { errorMessage } from '../../lib/api';
 import { useSession } from '../../lib/session';
 import { ErpPendingPanel } from '../../components/ErpPendingPanel';
@@ -33,6 +34,14 @@ export function DeptInboundPage() {
   return (
     <ErpPage
       title={dept ? `${dept.name} · 入库` : '部门入库'}
+      description={
+        dept && (
+          <Link to={`/erp/dept-assets?dept=${dept.id}`} className="tap relative inline-flex items-center gap-1 font-semibold text-pine hover:underline">
+            <ArrowLeft className="size-4" />
+            回部门资产
+          </Link>
+        )
+      }
       actions={
         mine ? (
           <div className="flex w-full gap-2 sm:w-auto">

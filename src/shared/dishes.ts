@@ -381,6 +381,16 @@ export function filterDishes<T extends Filterable>(rows: readonly T[], f: DishFi
   });
 }
 
+/** 从餐饮设置、点单开关「去菜品管理改」跳来时按一个档口 / 一个出餐位置筛（docs/DISH_SKU_MATRIX.md 第 3.1 节）；zone 为 'rooms' 是「其他包房」那一列 */
+export interface DishPlace {
+  station: number | null;
+  zone: number | 'rooms' | null;
+}
+
+/** 这道菜在不在那里：档口只看主档口（与餐饮设置的「N 道菜」同一个数），位置看菜品表那几列 */
+export const inDishPlace = (d: Pick<DishRow, 'stationId' | 'sheet'>, p: DishPlace): boolean =>
+  (p.station === null || d.stationId === p.station) && (p.zone === null || (p.zone === 'rooms' ? !!d.sheet?.rooms : !!d.sheet?.zones.includes(p.zone)));
+
 /** 一次最多给多少道菜批量上下架 */
 export const MAX_DISH_BATCH = 500;
 

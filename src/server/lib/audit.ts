@@ -441,6 +441,8 @@ export type AuditAction =
   | 'receipt_price'
   // 部门入库登记（迁移 1114）
   | 'dept_inbound'
+  // 小仓的位置（迁移 1104）
+  | 'dept_place'
   | 'wecom_push'
   // 8.0.9 安保巡场（docs/PATROL_V809.md）：场所的新建、修改、换码、停用 / 启用；作废打卡记录
   | 'patrol_point'

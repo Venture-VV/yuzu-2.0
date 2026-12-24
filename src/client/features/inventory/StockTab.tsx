@@ -79,7 +79,7 @@ export function StockTab() {
         ? '/inventory/new/count'
         : null
       : can('deptStock.audit') && session.erpModules.includes('deptStock') && w.departmentId
-        ? `/erp/dept-stock/new/count?dept=${w.departmentId}`
+        ? `/erp/dept-assets/new/count?dept=${w.departmentId}`
         : null;
 
   const tracked = useMemo(() => (materials.data ?? []).filter((m) => m.tracked), [materials.data]);

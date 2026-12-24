@@ -657,6 +657,8 @@ export interface DiningZone {
   tableCount: number;
   /** 其中开着（用餐中）的桌 */
   openCount: number;
+  /** 上架的菜里勾了这个出餐位置的几道（与菜品管理按它筛出来的同一个数）；升级前的服务端没有这一项 */
+  dishCount?: number;
 }
 
 export interface DiningZonesAdmin {

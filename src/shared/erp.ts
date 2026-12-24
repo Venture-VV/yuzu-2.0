@@ -146,11 +146,11 @@ export const ERP_MODULES: Record<ErpModuleKey, ErpModuleDef> = {
     requires: ['requests'],
   },
   deptStock: {
-    label: '本部门小仓',
+    label: '部门资产',
     group: '供应链',
-    description: '部门自己的小仓：结存、签收仓库登记的领料、急采与补采购单、本部门的初始库存、耗用、报损、盘点；财务成本岗可看所有部门、给部门盘点（v0.7.11，飞书需求 RQ-002）',
-    path: '/erp/dept-stock',
-    pages: ['/erp/dept-stock', '/erp/dept-inbound'],
+    description: '部门自己的东西：现有多少、签收仓库发来的、用掉了、报损、盘点、退库，软件会员与设备也在这里；管所有小仓的可以看每个部门',
+    path: '/erp/dept-assets',
+    pages: ['/erp/dept-assets', '/erp/dept-stock', '/erp/dept-inbound'],
     apis: ['/api/erp/dept-stock', '/api/erp/dept-inbounds'],
     perms: ['deptStock.operate', 'deptStock.audit'],
     defaultEnabled: true,
@@ -630,6 +630,10 @@ export const ERP_OP_TYPES = [
   'receipt_price',
   // 部门入库（迁移 1114），只能查回、作废自己的
   'dept_inbound',
+  // 小仓的位置（迁移 1104），只能查回、作废自己的
+  'dept_place',
+  // 部门资产页上直接填的耗用、报损（迁移 1104），只能查回、作废自己的
+  'inv_doc',
 ] as const;
 export type ErpOpType = (typeof ERP_OP_TYPES)[number];
 export const ERP_OP_LABELS: Record<ErpOpType, string> = {
@@ -697,6 +701,8 @@ export const ERP_OP_LABELS: Record<ErpOpType, string> = {
   request_stop: '申购终止',
   receipt_price: '入库价格差',
   dept_inbound: '部门入库',
+  dept_place: '小仓位置',
+  inv_doc: '库存单据',
   patrol_point: '新建巡场场所',
   linen_doc: '布草单据',
   cost_card: '建成本卡',

@@ -29,6 +29,7 @@ import { badRequest, notFound } from '../../lib/errors';
 import { idParam, parse } from '../../lib/validate';
 import { expiryLots } from './expiry';
 import { coverFor, docDateSchema, loadInventorySettings, todayIn, usageByMaterial, usageSince, warehouseInfo } from './common';
+import { manageModeSql } from './categories';
 import { getMaterial, listMaterials } from './master';
 import { reconciliationChecks } from './cycles';
 import { priceGuard } from './price-guard';
@@ -59,8 +60,9 @@ export async function listWarehouses(db: Db): Promise<Warehouse[]> {
 export async function warehouseStock(db: Db, warehouseId: number, timeZone?: string): Promise<WarehouseStockRow[]> {
   const rows = await db<Omit<WarehouseStockRow, 'dailyUsageMilli' | 'daysOfCover' | 'isLow'>[]>`
     SELECT m.id AS material_id, m.code, m.name, m.specification, m.category, m.inventory_unit, m.decimals, ws.stock_milli, m.cover_days,
-           m.counter_use, m.replenish_mode, (SELECT created_at FROM stock_moves WHERE id = ws.last_move_id) AS last_move_at
-    FROM warehouse_stock ws JOIN materials m ON m.id = ws.material_id
+           m.counter_use, m.replenish_mode, (SELECT created_at FROM stock_moves WHERE id = ws.last_move_id) AS last_move_at,
+           ${manageModeSql(db)} AS manage_mode, mc.code AS category_code, m.former_codes, m.barcode, m.purchase_unit, m.purchase_factor_milli
+    FROM warehouse_stock ws JOIN materials m ON m.id = ws.material_id LEFT JOIN material_categories mc ON mc.id = m.category_id
     WHERE ws.warehouse_id = ${warehouseId}
     ORDER BY ws.stock_milli = 0, m.counter_use, m.code`;
   if (!timeZone) return rows.map((r) => ({ ...r, dailyUsageMilli: 0, daysOfCover: null, isLow: false }));

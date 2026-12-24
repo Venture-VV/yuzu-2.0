@@ -28,14 +28,15 @@ import {
 } from '@shared/inventory';
 import type { SupplierSettlement } from '@shared/expenses';
 import { can, type Permission } from '@shared/permissions';
+import { consumptionNoteMissing } from '@shared/supply';
 import { fitsDecimals, formatQty, lineAmountCents, priceChangePercent, toBaseQty } from '@shared/quantity';
 import { isUniqueViolation, type Db, type Tx } from '../../db';
 import { guard } from '../../auth/guard';
 import { SYSTEM_STOCK_USERNAME } from '../system-staff';
 import { writeAudit } from '../../lib/audit';
 import type { Actor, Deps } from '../../lib/context';
-import { badRequest, conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
-import { lockOpKey } from '../../lib/fences';
+import { AppError, badRequest, conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
+import { assertNotFenced, lockOpKey } from '../../lib/fences';
 import { idParam, parse } from '../../lib/validate';
 import {
   actualPriceSql,
@@ -197,8 +198,9 @@ const DocBody = z.discriminatedUnion('docType', [
     docType: z.literal('direct_use'),
     ...Header,
     ...WarehouseField,
-    // 8.0.7 起原来的「耗用用途」文字叫「说明」（照旧必填）；用途从列表选、经办人选员工（2.3，迁移 098），自动生成的耗用不带
-    note: z.string().trim().min(2, '请填写说明').max(200),
+    // 8.0.7 起原来的「耗用用途」文字叫「说明」；用途从列表选、经办人选员工（2.3，迁移 098），自动生成的耗用不带。
+    // 2026-12-25 起选了用途的可以不写说明，用途是「其他」或没带用途的照旧要写（consumptionNoteMissing）
+    note: z.string().trim().max(200).default(''),
     purpose: z.string().trim().min(1, '请选择用途').max(12, '用途最多 12 个字').nullable().default(null),
     handlerId: id.nullable().default(null),
     lines: lines(QtyLine),
@@ -918,7 +920,12 @@ export async function receivedByPoLine(db: Db, poId: number, excludeDocId: numbe
  * 耗用的用途与经办人（8.0.7 2.3）：用途要在「门店基本规则 → 可调的数值」的列表里；经办人要是在职员工，没选的默认是自己。
  * 没带用途的（旧的调用、自动生成的）两样都不记。
  */
-async function prepareUse(db: Db, purpose: string | null, handlerId: number | null, actor: Actor): Promise<{ usePurpose: string | null; useHandlerId: number | null }> {
+async function prepareUse(
+  db: Db,
+  { purpose, handlerId, note }: { purpose: string | null; handlerId: number | null; note: string },
+  actor: Actor,
+): Promise<{ usePurpose: string | null; useHandlerId: number | null }> {
+  if (consumptionNoteMissing(purpose, note)) throw badRequest('请填写说明');
   if (purpose === null) {
     if (handlerId !== null) throw badRequest('请选择用途');
     return { usePurpose: null, useHandlerId: null };
@@ -1017,7 +1024,7 @@ async function prepare(
         body.lines.map((l) => l.materialId),
       );
       if (body.docType !== 'issue' && wh?.kind === 'department') assertNoCounterUse(mats, 'dept');
-      const use = body.docType === 'direct_use' ? await prepareUse(db, body.purpose, body.handlerId, actor) : { usePurpose: null, useHandlerId: null };
+      const use = body.docType === 'direct_use' ? await prepareUse(db, body, actor) : { usePurpose: null, useHandlerId: null };
       return {
         ...empty,
         ...use,
@@ -2240,7 +2247,8 @@ export async function createDoc(deps: Deps, raw: CreateDocInput, actor: Actor, i
   try {
     const result = await deps.sql.begin(async (tx) => {
       await setTxTimeouts(tx);
-      await lockOpKey(tx, meta.clientKey);
+      // 取编号的锁（同一编号排队）；确认作废过的，原请求晚到也不登记
+      await assertNotFenced(tx, meta.clientKey, 'inv_doc', () => conflict('OP_ABANDONED', '这张单已确认作废，没有登记；如仍需办理，请重新填写后提交'));
       const existing = await findExisting(tx);
       if (existing) return { id: existing, replayed: true };
       assertReceiptPricesAllowed(body, actor);

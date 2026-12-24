@@ -13,6 +13,8 @@ export { attachReceiptPhotos } from './attachments';
 export { actorDepartmentId, applyMove, departmentWarehouse, loadInventorySettings, lockDeptWarehouse, lockMaterials } from './common';
 export { nextReceiptNo } from './docs';
 export { registerDeptReturnRoutes } from './dept-returns';
+export { registerDeptAssetRoutes } from './dept-assets';
+export { registerDeptPlaceRoutes } from './places';
 export { registerRequestStopRoutes } from './request-stops';
 export { registerDeptInboundRoutes } from './dept-inbounds';
 export { registerReceiptPriceRoutes } from './receipt-price-routes';

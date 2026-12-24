@@ -32,8 +32,10 @@ test.describe('部门入库', () => {
     const before = await stock();
     const name = `E2E 小店拖鞋 ${Date.now()}`;
 
-    await owner.goto(`/erp/dept-inbound?dept=${bar.id}`);
-    await owner.getByTestId('inbound-new-self').click();
+    // 从部门资产页的「入库」进来
+    await owner.goto(`/erp/dept-assets?dept=${bar.id}`);
+    await owner.getByTestId('dept-inbound').click();
+    await owner.getByTestId('inbound-self').click();
     const submit = owner.getByTestId('inbound-submit');
     await expect(submit).toBeDisabled();
     await owner.getByTestId('inbound-unknown').click();
