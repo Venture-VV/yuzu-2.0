@@ -57,7 +57,7 @@ import { leaveRoundOffs, serviceFeeOf } from '@shared/frontdesk-billing';
 import { formatYuan } from '@shared/money';
 import { splitPassFromTicket } from '@shared/play-pass';
 import { serviceFeeText } from '@shared/table-charges';
-import { allocatePayments, PREPAY_REASON, TAG_DEPOSIT_KIND_LABELS, waivedOf } from '@shared/tag-deposit';
+import { allocatePayments, countsAtCheckout, PREPAY_REASON, TAG_DEPOSIT_KIND_LABELS, waivedOf } from '@shared/tag-deposit';
 import { cardPassAmounts, leisureExtraLineName, mealExtraName } from '@shared/ticket-pick';
 import { guard } from '../../auth/guard';
 import type { Db, Tx } from '../../db';
@@ -135,9 +135,9 @@ async function teamOf(db: Db, visitId: number): Promise<(TeamRow & { groupBookin
   return { ...r, groupId: Number(r.groupId), groupBookingId: Number(r.groupBookingId), masterVisitId: r.masterVisitId === null ? null : Number(r.masterVisitId) };
 }
 
-/** 押着的预付里能抵这次结账的（现金类；储值扣的结账时退回原卡，不抵） */
-const offsetOf = (ds: { method: string; kind?: string; amount: number }[], kinds: readonly string[]) =>
-  ds.filter((d) => d.method !== 'wallet' && kinds.includes(d.kind ?? 'deposit')).reduce((n, d) => n + d.amount, 0);
+/** 押着的预付里能抵这次结账的（countsAtCheckout：现金类；储值扣的结账时退回原卡、不抵，照原方式转记的除外） */
+const offsetOf = (ds: { method: string; kind?: string; amount: number; carried?: boolean }[], kinds: readonly string[]) =>
+  ds.filter((d) => countsAtCheckout(d) && kinds.includes(d.kind ?? 'deposit')).reduce((n, d) => n + d.amount, 0);
 
 type TeamInfo = NonNullable<Awaited<ReturnType<typeof teamOf>>>;
 

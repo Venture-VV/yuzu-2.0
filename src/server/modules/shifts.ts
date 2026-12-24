@@ -231,13 +231,13 @@ async function shiftSummary(db: Db, s: ShiftScope, to: Date | string): Promise<S
         AND EXISTS (SELECT 1 FROM shift_members m WHERE m.shift_id = ${s.id} AND m.staff_id = w.operator_id
                     AND w.created_at >= m.joined_at AND (m.left_at IS NULL OR w.created_at < m.left_at))
     ), dp AS (
-      -- 客房押金（S7）与手牌押金（8.2.1）：收、退都记在经办人当班的班次；手牌押金从会员储值扣的不进钱箱，不列在这里
+      -- 客房押金（S7）与手牌押金（8.2.1）：收、退都记在经办人当班的班次；手牌押金从会员储值扣的、挂账的（CX100）不进钱箱，不列在这里
       SELECT kind, method, count(*) AS count, sum(amount) AS amount FROM (
         SELECT kind, method, amount FROM room_deposits WHERE shift_id = ${s.id} AND kind IN ('receive', 'refund')
         UNION ALL
-        SELECT 'receive', method, amount FROM tag_deposits WHERE shift_id = ${s.id} AND method <> 'wallet'
+        SELECT 'receive', method, amount FROM tag_deposits WHERE shift_id = ${s.id} AND method NOT IN ('wallet', 'on_account')
         UNION ALL
-        SELECT 'refund', method, amount FROM tag_deposits WHERE refund_shift_id = ${s.id} AND status = 'refunded' AND method <> 'wallet'
+        SELECT 'refund', method, amount FROM tag_deposits WHERE refund_shift_id = ${s.id} AND status = 'refunded' AND method NOT IN ('wallet', 'on_account')
       ) x GROUP BY kind, method
     ), rs AS (
       -- 退款单（v0.7.20）：记到本班次的、生效的（作废只能在班次交班前，作废后不算）；别人从本班钱箱退的写明是谁

@@ -15,9 +15,18 @@ import { z } from 'zod';
 import { formatYuan } from '@shared/money';
 import { can } from '@shared/permissions';
 import { GRANT_APPROVER_PERMISSION } from '@shared/grants';
-import { isPosRef } from '@shared/checkout';
+import { CHECKOUT_METHOD_LABELS, isPosRef } from '@shared/checkout';
 import { normalizeTagCode } from '@shared/frontdesk';
-import { DEPOSIT_REFUND_REF_REQUIRED, MAX_TAG_DEPOSIT, refundsByOrigin, TAG_DEPOSIT_METHOD_LABELS, TAG_DEPOSIT_METHODS, type TagDeposit, type TagDepositRefundKind } from '@shared/tag-deposit';
+import {
+  countsAtCheckout,
+  DEPOSIT_REFUND_REF_REQUIRED,
+  MAX_TAG_DEPOSIT,
+  refundsByOrigin,
+  TAG_DEPOSIT_METHOD_LABELS,
+  TAG_DEPOSIT_METHODS,
+  type TagDeposit,
+  type TagDepositRefundKind,
+} from '@shared/tag-deposit';
 import { consumePrepayRefundGrant } from '../../auth/grants';
 import type { Tx } from '../../db';
 import { writeAudit } from '../../lib/audit';
@@ -171,6 +180,8 @@ interface DepositRow {
   status: 'held' | 'refunded';
   /** CX12：扫码先付的预付是哪笔扫码的钱（退钱原路退回付款人） */
   payTxId: number | null;
+  /** CX100：照原方式转记（团员结账离场时用会员卡、挂账付的） */
+  carried: boolean;
 }
 
 /** 收押金 */
@@ -306,13 +317,13 @@ export async function refundDeposit(deps: Deps, depositId: number, raw: unknown,
     const visit = (await lockVisits(tx, [peek.visitId])).get(peek.visitId)!;
     assertOpen(visit);
     const [d] = await tx<(DepositRow & { kind: string; staffId: number })[]>`
-      SELECT id, deposit_no, visit_id, method, amount, member_id, consumption_id, status, kind, staff_id, pay_tx_id FROM tag_deposits WHERE id = ${depositId} FOR UPDATE`;
+      SELECT id, deposit_no, visit_id, method, amount, member_id, consumption_id, status, kind, staff_id, pay_tx_id, carried FROM tag_deposits WHERE id = ${depositId} FOR UPDATE`;
     if (d!.status !== 'held') throw conflict('DEPOSIT_REFUNDED', `押金 ${d!.depositNo} 已经退过了，不会重复退`);
     // 团队先离场（8.3.39，Codex 审查与安全审查 0fc9eca）：放行用的现金类预付离场以后不能单独退，最后一起结账时照押金抵扣（结账的自动退照常）；
     //   · 这张手牌离场了：它押着的预付是它放行时收的；
     //   · 主手牌先离场了：团里押着的预付都算进了它放行时的全团应收。
-    // 这张手牌的来访已锁，离场也要锁团里在店的每一张（含这张），两边排队；储值扣的不算放行的钱，照常退
-    if (d!.method !== 'wallet' && (d!.kind === 'current_bill_prepay' || d!.kind === 'group_master_prepay')) {
+    // 这张手牌的来访已锁，离场也要锁团里在店的每一张（含这张），两边排队；储值扣的不算放行的钱，照常退（照原方式转记的是放行的钱，也不能退）
+    if (countsAtCheckout(d!) && (d!.kind === 'current_bill_prepay' || d!.kind === 'group_master_prepay')) {
       const [left] = await tx<{ leftAt: string | null; masterLeftAt: string | null }[]>`
         SELECT v.team_left_at AS left_at,
                (SELECT m.team_left_at FROM visit_groups g JOIN visits m ON m.id = g.master_visit_id WHERE g.id = v.group_id AND m.status = 'open') AS master_left_at
@@ -428,9 +439,19 @@ export async function settleDepositsAtCheckout(
   },
 ) {
   const rows = await tx<(DepositRow & { visitNo: string; payerNote: string })[]>`
-    SELECT d.id, d.deposit_no, d.visit_id, d.method, d.amount, d.member_id, d.consumption_id, d.status, d.pay_tx_id, d.payer_note, v.visit_no
+    SELECT d.id, d.deposit_no, d.visit_id, d.method, d.amount, d.member_id, d.consumption_id, d.status, d.pay_tx_id, d.carried, d.payer_note, v.visit_no
     FROM tag_deposits d JOIN visits v ON v.id = d.visit_id
     WHERE d.visit_id IN ${tx(o.visitIds)} AND d.status = 'held' ORDER BY d.id FOR UPDATE OF d`;
+  // CX100：带「照原方式转记」标记的（团员结账离场时用会员卡、挂账付的）最后要转到这张结账单上。这一版还没有这两种的入口、也没有转记，
+  // 遇到只会是从更新的版本退回来：当普通储值退回原卡或当面退掉，团员那份就没人付了，所以整笔拒绝、什么都不动
+  const carry = rows.find((d) => d.carried);
+  if (carry) {
+    throw conflict(
+      'DEPOSIT_CARRY_UNSUPPORTED',
+      `预付 ${carry.depositNo}（${CHECKOUT_METHOD_LABELS[carry.method]} ${formatYuan(Number(carry.amount))}）是团员结账离场时付的，要照原方式转到这张结账单，这个版本还办不了：没有结账，请联系店主更新系统后再结`,
+      { depositNo: carry.depositNo },
+    );
+  }
   // 抵扣行要是这几张手牌押着的押金、方式一样、不超过押金
   const offsets = o.offsets ?? [];
   for (const f of offsets) {

@@ -87,6 +87,8 @@ export interface TagDeposit {
   byScan?: boolean;
   /** CX95：团员结账时自动抹掉的零头（分），记在那次收的第一笔预付上；团队最后结账时算进自动抹零。没有为 0，682 以前的服务端不带 */
   roundOff?: number;
+  /** CX100：照原方式转记——团员结账离场时用会员卡、挂账付的，最后一起结账时转到结账单（1137）；这一版还没有这两种的入口，都是 false */
+  carried?: boolean;
   staffName: string;
   createdAt: string;
   status: 'held' | 'refunded';
@@ -98,11 +100,17 @@ export interface TagDeposit {
 }
 
 /**
- * CX95：押着的预付上记的、团员结账时已抹掉的零头合计（分）。结账时算进这次的自动抹零（checkoutRoundOff 的 waived），
- * 主手牌只按剩下的抹零；储值扣的结账时退回原卡、不抵，不算
+ * 押着的这一笔最后结账时抵不抵应收：现金类的抵；会员储值扣的退回原卡、由客人再付，不抵——只有带「照原方式转记」标记的
+ * （CX100 团员结账离场时付的）抵。分账算不算付过、能不能单独退、抹掉的零头算不算，都用这一个判断
  */
-export const waivedOf = (ds: readonly Pick<TagDeposit, 'method' | 'status' | 'roundOff'>[] | null | undefined): number =>
-  (ds ?? []).reduce((n, d) => (d.status === 'held' && d.method !== 'wallet' ? n + (d.roundOff ?? 0) : n), 0);
+export const countsAtCheckout = (d: { method: string; carried?: boolean }): boolean => d.method !== 'wallet' || d.carried === true;
+
+/**
+ * CX95：押着的预付上记的、团员结账时已抹掉的零头合计（分）。结账时算进这次的自动抹零（checkoutRoundOff 的 waived），
+ * 主手牌只按剩下的抹零；结账时不抵的（countsAtCheckout）不算
+ */
+export const waivedOf = (ds: readonly Pick<TagDeposit, 'method' | 'status' | 'roundOff' | 'carried'>[] | null | undefined): number =>
+  (ds ?? []).reduce((n, d) => (d.status === 'held' && countsAtCheckout(d) ? n + (d.roundOff ?? 0) : n), 0);
 
 /**
  * CX58：一笔钱按各张此刻的应收拆开（最大余数法，分到的合计正好等于 amount）；各张都没有应收的平分。分到 0 的去掉

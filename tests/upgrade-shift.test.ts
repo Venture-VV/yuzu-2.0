@@ -143,7 +143,7 @@ beforeAll(async () => {
   await sql`CREATE TABLE bill_line_moves (from_visit_id bigint, from_line_id bigint, to_visit_id bigint, to_line_id bigint)`;
   // 手牌押金（8.2.1，530 才有）：结账核对押金，写入期间临时建最小的空表，迁移前删掉
   // 现版本读结账单时还列出这张单结掉的押金 / 预付是哪一类、哪张手牌先付的（前台体验 06，2026-12-15；kind 802 才有）：最小的表多带 kind、checkout_id 两列
-  await sql`CREATE TABLE tag_deposits (id bigint, deposit_no text, visit_id bigint, method text, amount bigint, member_id bigint, consumption_id bigint, status text, store_id bigint, business_date date, refund_business_date date, staff_id bigint, refunded_by bigint, pay_tx_id bigint, paid_in_checkout_id bigint, payer_note text, round_off bigint NOT NULL DEFAULT 0, kind text, checkout_id bigint)`;
+  await sql`CREATE TABLE tag_deposits (id bigint, deposit_no text, visit_id bigint, method text, amount bigint, member_id bigint, consumption_id bigint, status text, store_id bigint, business_date date, refund_business_date date, staff_id bigint, refunded_by bigint, pay_tx_id bigint, paid_in_checkout_id bigint, payer_note text, round_off bigint NOT NULL DEFAULT 0, carried boolean NOT NULL DEFAULT false, kind text, checkout_id bigint)`;
   // 补单（8.2.3，550 才有）：读明细时标出补单的出单员，写入期间临时建最小的空表，迁移前删掉
   await sql`CREATE TABLE bill_supplements (op_key uuid, visit_id bigint, issuer_id bigint, actual_at timestamptz, created_by bigint)`;
   // 锁牌外出（8.2.7，590 才有）：挂账核对牌锁没锁、结账时解锁，写入期间临时建最小的空表，迁移前删掉
@@ -165,7 +165,7 @@ beforeAll(async () => {
   await sql`CREATE TABLE pay_refunds (id bigint, tx_id bigint, amount_cents bigint, status text, refund_id bigint)`;
   // 代付存到服务端（收银台改版 CX49，941 才有）：结账核对代付的两张一起离场，写入期间临时加列（都没有代付），迁移前删掉；
   // 押金表上面临时建的那张也带上买单不离场结账时要读的列（CX12、CX13：935 的 pay_tx_id、paid_in_checkout_id，与付款人备注 payer_note，都空）
-  // 与结账算团员已抹的零头要读的 round_off（CX95，682 才有，都是 0）
+  // 与结账算团员已抹的零头要读的 round_off（CX95，682 才有，都是 0）、照原方式转记的标记 carried（CX100，1137 才有，都是 false）
   await sql`ALTER TABLE visits ADD COLUMN pay_by_visit_id bigint`;
   // 代付离场（店主 2026-12-16）：结账核对代付时看被代付的是不是已先离场（团员离场的列，8.3.39 才有）：写入期间临时加列（都没离场），迁移前删掉
   await sql`ALTER TABLE visits ADD COLUMN team_left_at timestamptz`;
