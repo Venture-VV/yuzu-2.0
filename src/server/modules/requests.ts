@@ -58,8 +58,8 @@ import { CENTRAL_STOCK_SQL, centralStockOf, clearStockDecisions, closeOpenStockC
 import { seesRequestPricesNow } from './requester-prices';
 import { reissueByLines } from './request-reissue';
 import { applyRoute, decideRoute } from './request-route';
-import { approvalBrief, closeApproval } from './approvals/engine';
-import { dropHolds, requestLineHeldSql, requestLineReleasedSql, settleHolds, settleRequestHolds } from './inventory/holds';
+import { approvalBrief, closeApproval } from './approvals';
+import { dropHolds, requestLineHeldSql, requestLineReleasedSql, settleHolds, settleRequestHolds } from './inventory';
 import type { RequestLineHold } from '@shared/request-route';
 
 const id = z.number().int().positive();

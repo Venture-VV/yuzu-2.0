@@ -25,7 +25,7 @@ import { ensureBaseline, type FixHeader, type FixLine, headerFieldValue, lineFie
 import { closeDraftsOfRequest } from './request-drafts';
 import { clearStockDecisions, closeOpenStockCheck, hasIssuedLines } from './request-stock';
 import { applyRoute, decideRoute } from './request-route';
-import { closeApproval } from './approvals/engine';
+import { closeApproval } from './approvals';
 import { dropHolds, settleHolds, settleRequestHolds } from './inventory';
 import { notify } from './oa';
 import { approvableOnFor, deptConfirmFor, isHeadOf, lockRequest, myContext, validateLines, type LineWrite } from './requests';

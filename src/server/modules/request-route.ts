@@ -12,8 +12,7 @@ import type { Db, Tx } from '../db';
 import type { Actor, Deps } from '../lib/context';
 import { conflict, forbidden, unprocessable } from '../lib/errors';
 import { setTxTimeouts } from '../lib/tx';
-import { usableApprovers } from './approvals/approvers';
-import { approveCurrent, returnCurrent, submitForApproval, type ActOptions, type ApprovalPlan } from './approvals/engine';
+import { approveCurrent, returnCurrent, submitForApproval, usableApprovers, type ActOptions, type ApprovalPlan } from './approvals';
 import {
   departmentWarehouse,
   heldTotalSql,

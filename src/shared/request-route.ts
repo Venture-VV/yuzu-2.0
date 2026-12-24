@@ -1,7 +1,6 @@
 // 申购走哪条路（店主 2026-12-25 DA7，docs/DEPT_ASSETS.md 第 7 节）：前后端共用的口径与文字。
 
 export type RequestReviewRoute = 'standard' | 'auto' | 'gmo';
-export const REVIEW_ROUTE_LABELS: Record<RequestReviewRoute, string> = { standard: '照常审批', auto: '不用审批', gmo: '总经办批' };
 
 /** 一样物料的免审批测算（数量都是库存单位的千分之一） */
 export interface RequestLimitItem {

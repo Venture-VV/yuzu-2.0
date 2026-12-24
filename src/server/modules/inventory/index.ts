@@ -19,7 +19,6 @@ export {
   dropHolds,
   heldByOthersSql,
   heldTotalSql,
-  holdChecks,
   holdRequestLines,
   holdsToSettle,
   lockStock,
