@@ -85,6 +85,18 @@
 - 签收领料时写出每样该放哪：一处的直接写；两处的按应放数量分，或先放「来货先放这里」那一处；第一次来的点一下选位置，不选也能签收。
 - 登录的人只能动自己部门（店主、看得到所有小仓的岗位照旧）。
 
+### 4.1 位置的接口（C 线盘点也用）
+
+服务端 `src/server/modules/inventory/places.ts`，类型 `src/shared/dept-places.ts`（`DeptPlaces`、`WarehousePlace`、`MaterialPlace`）。地址里的编号是**部门编号**。
+
+- `GET /api/erp/dept-stock/:id/places`：这个部门的位置（按盘点路线）与每样东西放哪，`{ departmentId, warehouseId, places: [{ id, name, sortNo, note, photoUrl, active, version }], materials: [{ materialId, placeId, parMilli, receiveHere }], can: { manage, tag } }`。一样东西放两处就有两条；停用的位置只有管位置的人看得到，标在那里的不列。
+- `POST /api/erp/dept-stock/:id/places`：都带 `clientKey`（操作编号的类型 `dept_place`，「结果待确认」查回只能查自己的），返回 `{ places: 上面那份, replayed }`。
+  - 给东西标（本部门的人、店主、管所有小仓的）：`{ action: 'put', placeId, materialIds, mode }`，`mode` 是 `add` 这里也放、`move` 只放这里、`remove` 不在这里；`{ action: 'set', materialId, places: [{ placeId, parMilli, receiveHere }] }` 整组换掉一样东西的位置。
+  - 设位置（部门主管、店主）：`create { name, note, photo }`、`edit { placeId, expectedVersion, name, note, photo }`、`active { placeId, expectedVersion, active }`、`sort { placeIds }`（在用的全列出来）。
+- 照片：`POST /api/erp/dept-stock/places/photos` 传 `{ mime, data }` 拿到 `photo`，存位置时带上。
+- 别的事务里用：`listPlaces(db, 仓)`、`listMaterialPlaces(db, 仓, 物料?)` 读；`putMaterialsAt(tx, { warehouseId, placeId, materialIds, mode, actorId })` 标，锁的先后见 [`LOCKING.md`](LOCKING.md)。
+- `splitToPlaces`：来了这么多、每一处该放多少（一处的全放；标了「来货先放这里」的先放那里；都填了应放数量的按比例分；分不出返回空）。
+
 ## 5. C 线：盘点
 
 ### 5.1 按位置盘点（先做，单独合）
