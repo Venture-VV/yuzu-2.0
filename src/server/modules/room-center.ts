@@ -62,7 +62,7 @@ import { writeAudit } from '../lib/audit';
 import { ctxOf, type Actor, type Deps, type OpContext } from '../lib/context';
 import { conflict, forbidden, notFound, unprocessable } from '../lib/errors';
 import { currentStoreId } from '../lib/store-context';
-import { sharedRead } from '../lib/shared-read';
+import { accessKey, sharedRead } from '../lib/shared-read';
 import { idParam, parse } from '../lib/validate';
 import { monthDayTime, readBookings } from './bookings';
 import { openCleanTasks, registerCleanRoutes } from './room-clean';
@@ -1195,9 +1195,7 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
   const roomBackfill = roomBackfillGuard(deps);
   // 改房态（待清、清洁完成、查房完成、维修、恢复）：客房打扫、维修，或房间调度（康美部，第 61 节；客房不在这里改）
   const housekeep = guardAny('room.housekeep', 'room.dispatch');
-  // 看得到什么只由 roomCenterBoard 里用到的这几项权限决定，权限一样的一起读
-  const boardShape = (actor: Actor) => [can(actor, 'room.session'), seesGuests(actor), can(actor, 'technician.dispatch') || can(actor, 'room.dispatch')].map(Number).join('');
-  const board = (req: { actor: Actor }) => sharedRead(sql, `room-center:${boardShape(req.actor)}`, () => roomCenterBoard(deps, req.actor));
+  const board = (req: { actor: Actor }) => sharedRead(sql, `room-center:${accessKey(req.actor)}`, () => roomCenterBoard(deps, req.actor));
   const space = async (req: { params: unknown }) => {
     const { id } = parse(idParam, req.params);
     await assertSpace(sql, id);

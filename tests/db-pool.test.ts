@@ -23,6 +23,20 @@ async function withPool<T>(options: Parameters<typeof createSql>[1], fn: (sql: S
 }
 
 describe('连接池', () => {
+  it('不管总共给几条连接，直接查询、事务、独占连接都有得用', async () => {
+    for (const max of [1, 2, 4, 5, 6, 7, 10]) {
+      await withPool({ max, poolWaitMs: 2000 }, async (sql) => {
+        const one = (db: Pick<Sql, 'unsafe'>) => db.unsafe('SELECT 1 AS one').then((r) => r[0]!.one);
+        const own = async () => {
+          const conn = await sql.reserve();
+          return one(conn).finally(() => conn.release());
+        };
+        expect(await one(sql), `max=${max}`).toBe(1);
+        expect(await Promise.all([one(sql), sql.begin((tx) => one(tx as unknown as Sql)), own()]), `max=${max}`).toEqual([1, 1, 1]);
+      });
+    }
+  });
+
   it('每条连接都排满查询时开事务：事务照常成功，不开事务的写入真的写进去了', async () => {
     const acked = await withPool({ max: 10 }, async (sql) => {
       const read = (i: number) => sql`SELECT ${i}::int AS a`.execute();
@@ -41,17 +55,18 @@ describe('连接池', () => {
 
   it('事务的连接都占着时排队等，先来先得；等太久回 DB_BUSY，占着的放开以后照常', async () => {
     await withPool({ max: 2, poolWaitMs: 200 }, async (sql) => {
-      let release!: () => void;
-      const held = new Promise<void>((r) => (release = r));
-      const holding = many(2, () => sql.begin(async () => held));
+      const release: (() => void)[] = [];
+      const holding = many(2, () => sql.begin(() => new Promise<void>((r) => release.push(r))));
       await expect(sql.begin(async (tx) => tx`SELECT 1`)).rejects.toMatchObject({ status: 503, code: 'DB_BUSY' });
       // 直接查询有自己的连接，不受影响
       expect((await sql`SELECT 1 AS one`)[0]!.one).toBe(1);
       const order: number[] = [];
       const queued = many(3, (i) => sql.begin(async () => void order.push(i)));
-      release();
-      await Promise.all([...holding, ...queued]);
+      release[0]!(); // 只放开一个：排队的一个接一个轮流用它
+      await Promise.all(queued);
       expect(order).toEqual([0, 1, 2]);
+      release[1]!();
+      await Promise.all(holding);
     });
   });
 

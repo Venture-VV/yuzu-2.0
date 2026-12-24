@@ -25,7 +25,7 @@ const POOL_WAIT_MS = 10_000;
 function poolSizes(max: number): { direct: number; tx: number; reserved: number } {
   if (max <= 4) return { direct: max, tx: max, reserved: max };
   const reserved = Math.max(2, Math.round(max * 0.15));
-  const tx = Math.round(max * 0.55);
+  const tx = Math.round((max - reserved) * 0.65);
   return { direct: max - reserved - tx, tx, reserved };
 }
 
