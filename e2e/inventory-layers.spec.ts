@@ -228,12 +228,12 @@ test.describe('ERP 供应链：浮层与小部件不压别的图层（2026-12-14
 
     // 部门小仓的单据页：标题放不下就换行，不在半个字处切掉；返回按钮不被压窄
     await page.goto('/erp/dept-stock');
-    const href = await page.locator('a[href*="/erp/dept-stock/new/direct_use"]').first().getAttribute('href');
+    const href = await page.locator('a[href*="/erp/dept-assets/new/direct_use"]').first().getAttribute('href');
     await page.goto(href!);
     const h1 = page.getByRole('heading', { level: 1 });
     await expect(h1).toContainText('新建直接耗用');
     expect(await h1.evaluate((el) => el.scrollWidth - el.clientWidth), '标题没被切掉').toBeLessThanOrEqual(1);
-    expect((await box(page.getByRole('link', { name: '返回本部门小仓' }))).width, '返回按钮没被压窄').toBeGreaterThanOrEqual(30);
+    expect((await box(page.getByRole('link', { name: '返回部门资产' }))).width, '返回按钮没被压窄').toBeGreaterThanOrEqual(30);
 
     // 物料发配记录：五个页签在这一行里左右滑，「全部」滑得到；整页不横向溢出
     await page.goto('/inventory/dispatch');

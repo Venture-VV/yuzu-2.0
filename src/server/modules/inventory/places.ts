@@ -30,7 +30,7 @@ import { findErpOp, saveErpOp } from '../../lib/erp-op';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
 import { hashRequest } from '../../lib/idempotency';
 import { idParam, parse } from '../../lib/validate';
-import { saveImage } from '../requests';
+import { ImageInput, saveImage } from '../requests';
 import { canOperateDept, setTxTimeouts } from './common';
 import { visibleDepartments } from './dept-stock';
 
@@ -272,13 +272,10 @@ export function registerDeptPlaceRoutes(app: FastifyInstance, deps: Deps) {
   });
   // 位置的照片：上传拿到摘要，存位置时带上；看照片要看得到这个部门
   app.post('/api/erp/dept-stock/places/photos', { preHandler: anyDept, bodyLimit: 2_000_000 }, async (req, reply) => {
-    await saveImage(sql, req.body, req.actor);
+    const input = parse(ImageInput, req.body);
+    await saveImage(sql, input, req.actor);
     reply.code(201);
-    return {
-      photo: createHash('sha256')
-        .update(Buffer.from((req.body as { data: string }).data, 'base64'))
-        .digest('hex'),
-    };
+    return { photo: createHash('sha256').update(Buffer.from(input.data, 'base64')).digest('hex') };
   });
   app.get('/api/erp/dept-stock/places/:id/photo', { preHandler: anyDept }, async (req, reply) => {
     const [p] = await sql<{ warehouseId: number; mime: string; data: Buffer }[]>`

@@ -118,8 +118,8 @@ export function ItemsView({
         <VirtualAssetsView dept={dept} people={meta.staff} onOpen={onVirtual} />
       ) : (
         <>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative min-w-0 flex-1 basis-56">
+          <div className="flex items-center gap-2">
+            <div className="relative min-w-0 flex-1">
               <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-3" />
               <Input
                 {...search.bind}
@@ -146,14 +146,14 @@ export function ItemsView({
             )}
             {/* 整张单：几十样一起填、改日期和经办人的用这里 */}
             {cat !== FIXED && can.use && (
-              <Link to={`/erp/dept-assets/new/direct_use?dept=${dept.id}`} data-testid="dept-new-direct_use">
+              <Link to={`/erp/dept-assets/new/direct_use?dept=${dept.id}`} className="hidden sm:block" data-testid="dept-new-direct_use">
                 <Button variant="secondary" icon={<Droplets className="size-4" />}>
                   耗用单
                 </Button>
               </Link>
             )}
             {cat !== FIXED && can.damage && (
-              <Link to={`/erp/dept-assets/new/damage?dept=${dept.id}`} data-testid="dept-new-damage">
+              <Link to={`/erp/dept-assets/new/damage?dept=${dept.id}`} className="hidden sm:block" data-testid="dept-new-damage">
                 <Button variant="secondary" icon={<PackageX className="size-4" />}>
                   报损单
                 </Button>
@@ -234,6 +234,13 @@ export function ItemsView({
               <span className="mr-auto text-[13.5px] font-bold">
                 已勾 <span className="num">{chosen.length}</span> 样
               </span>
+              {/* 手机上没有地方放「耗用单」「报损单」两个按钮：还没勾的时候从这里去填整张 */}
+              {chosen.length === 0 && (
+                <span className="flex gap-4 text-[13px] font-semibold text-lake sm:hidden">
+                  {can.use && <Link to={`/erp/dept-assets/new/direct_use?dept=${dept.id}`}>填整张耗用单</Link>}
+                  {can.damage && <Link to={`/erp/dept-assets/new/damage?dept=${dept.id}`}>填整张报损单</Link>}
+                </span>
+              )}
               {(['direct_use', 'damage'] as const).map((kind) => {
                 const ok = chosen.length > 0 && chosen.every((r) => allows(r, can, kind));
                 return (
@@ -270,46 +277,36 @@ export function ItemsView({
 }
 
 function ItemRow({ r, picking, actions, children }: { r: WarehouseStockRow; picking: { on: boolean; can: boolean; toggle: () => void } | null; actions: ReactNode; children?: ReactNode }) {
-  const body = (
-    <>
-      <span className="min-w-0">
-        <span className="flex items-center gap-2">
+  const cover = r.daysOfCover !== null ? `可用 ${r.daysOfCover} 天${r.coverDays !== null ? ` · 提醒 ${r.coverDays} 天` : ''}` : null;
+  const Row = picking ? 'label' : 'div';
+  return (
+    // 几百行时看不见的先不排版
+    <li className={cn('px-3.5 py-2 [contain-intrinsic-size:auto_64px] [content-visibility:auto] md:px-4', r.stockMilli === 0 && 'opacity-60')}>
+      {/* 手机上两行：名称与数量一行，编码与动作一行；从 md 起动作单独一列 */}
+      <Row
+        className={cn(
+          'grid items-center gap-x-3 md:gap-x-6',
+          picking ? 'grid-cols-[auto_minmax(0,1fr)_auto]' : 'grid-cols-[minmax(0,1fr)_auto_auto] md:grid-cols-[minmax(0,1fr)_auto_200px]',
+          picking && (picking.can ? 'cursor-pointer' : 'opacity-50'),
+        )}
+      >
+        {picking && <input type="checkbox" className="row-span-2 size-5 accent-pine" checked={picking.on} disabled={!picking.can} onChange={picking.toggle} data-testid={`pick-${r.code}`} />}
+        <span className={cn('flex min-w-0 items-center gap-2', !picking && 'col-span-2 md:col-span-1')}>
           <span className="truncate text-[14px] font-bold">{r.name}</span>
           {r.isLow && <Badge tone="clay">该补货了</Badge>}
+          {/* 台面日耗品（v0.7.13）：领到即算耗用，小仓不留结存、不用盘点 */}
+          {r.counterUse && <Badge tone="lake">台面日耗品 · 领到即耗用</Badge>}
         </span>
-        <span className="num block truncate text-[12px] text-ink-3">
+        <Qty milli={r.stockMilli} unit={r.inventoryUnit} className={cn('justify-self-end text-[17px] font-bold', r.isLow && 'text-clay')} />
+        <span className={cn('num truncate text-[12px] text-ink-3', !picking && 'md:col-start-1 md:row-start-2')}>
+          {cover && <span className={cn('md:hidden', r.isLow && 'font-semibold text-clay')}>可用 {r.daysOfCover} 天 · </span>}
           {r.code}
           {r.specification && ` · ${r.specification}`}
           {r.manageMode !== 'consume' && ` · ${MANAGE_MODE_LABELS[r.manageMode]}`}
         </span>
-      </span>
-      <span className="text-right">
-        <Qty milli={r.stockMilli} unit={r.inventoryUnit} className={cn('text-[17px] font-bold', r.isLow && 'text-clay')} />
-        <span className="block text-[12px] text-ink-3">
-          {r.daysOfCover !== null ? `可用 ${r.daysOfCover} 天${r.coverDays !== null ? ` · 提醒 ${r.coverDays} 天` : ''}` : relativeTime(r.lastMoveAt)}
-        </span>
-      </span>
-    </>
-  );
-  const grid = 'grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4';
-  return (
-    // 几百行时看不见的先不排版
-    <li className={cn('px-4 py-2 [contain-intrinsic-size:auto_64px] [content-visibility:auto]', r.stockMilli === 0 && 'opacity-60')}>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-        {picking ? (
-          <label className={cn('flex min-w-0 flex-1 items-center gap-3 py-1', picking.can ? 'cursor-pointer' : 'opacity-50')}>
-            <input type="checkbox" className="size-5 shrink-0 accent-pine" checked={picking.on} disabled={!picking.can} onChange={picking.toggle} data-testid={`pick-${r.code}`} />
-            <span className={grid}>{body}</span>
-          </label>
-        ) : (
-          <>
-            <div className={cn(grid, 'basis-60')}>{body}</div>
-            {/* 台面日耗品（v0.7.13）：领到即算耗用，小仓不留结存、不用盘点 */}
-            {r.counterUse && <Badge tone="lake">台面日耗品 · 领到即耗用</Badge>}
-            <div className="ml-auto flex shrink-0 justify-end gap-1.5 md:w-[212px]">{actions}</div>
-          </>
-        )}
-      </div>
+        <span className={cn('text-right text-[12px] text-ink-3', !picking && 'hidden md:col-start-2 md:row-start-2 md:block')}>{cover ?? relativeTime(r.lastMoveAt)}</span>
+        {!picking && <div className="col-span-2 flex justify-end gap-0.5 md:col-span-1 md:col-start-3 md:row-span-2 md:row-start-1 md:gap-1.5">{actions}</div>}
+      </Row>
       {children && <div className="mt-2 mb-1 rounded-lg border border-line bg-paper-2/60 p-3">{children}</div>}
     </li>
   );

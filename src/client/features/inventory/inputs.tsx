@@ -232,6 +232,7 @@ export function QtyInput({
   className,
   autoFocus,
   placeholder,
+  dense,
 }: {
   value: QtyEntry;
   onChange: (v: QtyEntry) => void;
@@ -243,6 +244,8 @@ export function QtyInput({
   className?: string;
   autoFocus?: boolean;
   placeholder?: string;
+  /** 列表里用：下面那行提示没有内容时不占地方 */
+  dense?: boolean;
 }) {
   const pack = allowPack && hasPack(material);
   const r = resolveQty(value, material);
@@ -334,7 +337,7 @@ export function QtyInput({
         </div>
       ) : (
         <p
-          className={cn('mt-1 h-4 truncate text-right text-[12px]', r.error ? 'font-semibold text-clay' : doneText ? 'font-semibold text-pine' : 'text-ink-3')}
+          className={cn('mt-1 h-4 truncate text-right text-[12px]', dense && 'empty:hidden', r.error ? 'font-semibold text-clay' : doneText ? 'font-semibold text-pine' : 'text-ink-3')}
           data-testid={doneText ? 'qty-unit-converted' : undefined}
         >
           {r.error

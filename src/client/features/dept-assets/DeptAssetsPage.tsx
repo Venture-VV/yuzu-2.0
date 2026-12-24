@@ -109,9 +109,16 @@ export function DeptAssetsPage() {
                   ))}
               </div>
             )}
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2 sm:gap-3">
               {departments.length > 1 && (
-                <Select aria-label="部门" value={dept.id} onChange={(e) => set({ dept: e.target.value, doc: null, cat: null })} fullWidth={false} className="w-40" data-testid="dept-select">
+                <Select
+                  aria-label="部门"
+                  value={dept.id}
+                  onChange={(e) => set({ dept: e.target.value, doc: null, cat: null })}
+                  fullWidth={false}
+                  className="w-24 min-w-0 flex-1 sm:w-40 sm:flex-none"
+                  data-testid="dept-select"
+                >
                   {departments.map((d) => (
                     <option key={d.id} value={d.id}>
                       {d.name}
@@ -119,7 +126,7 @@ export function DeptAssetsPage() {
                   ))}
                 </Select>
               )}
-              <div ref={tabs} className="scroll-thin -mx-1 flex max-w-full overflow-x-auto overscroll-x-contain px-1">
+              <div ref={tabs} className="scroll-thin -mx-1 flex min-w-0 shrink-0 overflow-x-auto overscroll-x-contain px-1">
                 <Segmented<Tab>
                   className="shrink-0"
                   ariaLabel="部门资产视图"
@@ -164,4 +171,4 @@ export function DeptAssetsPage() {
   );
 }
 
-const TILE = cn('tap relative flex h-11 items-center gap-2 rounded-lg border border-line-strong bg-card px-3.5 text-[13px] font-semibold text-ink-2 hover:border-ink-3');
+const TILE = cn('tap relative flex h-9 items-center gap-2 rounded-lg sm:h-11 border border-line-strong bg-card px-3.5 text-[13px] font-semibold text-ink-2 hover:border-ink-3');

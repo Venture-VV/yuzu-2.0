@@ -141,6 +141,7 @@ export function QuickDoc({
               onChange={(v) => setQty((c) => ({ ...c, [r.materialId]: v }))}
               invalid={q.milli !== null && q.milli > r.stockMilli}
               autoFocus={i === 0}
+              dense
               placeholder={rows.length > 1 ? undefined : use ? '用掉多少' : '报损多少'}
               className={rows.length > 1 ? undefined : 'max-w-xs'}
             />
