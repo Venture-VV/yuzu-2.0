@@ -220,7 +220,7 @@ function SpotForm({ id, placeId, data, deptId, reload }: { id: number; placeId: 
       </div>
       {error && <Notice tone="error" title={error} data-testid="count-spot-error" />}
       <footer className="sticky bottom-0 z-10 -mx-4 flex flex-wrap items-center gap-2 border-t border-line bg-card/95 px-4 py-3 backdrop-blur md:-mx-7 md:px-7">
-        <p className="min-w-0 flex-1 basis-40 text-[12.5px] text-ink-2">
+        <p className="min-w-0 basis-full text-[12.5px] text-ink-2 empty:hidden sm:flex-1 sm:basis-40">
           {blocked ??
             (fills.length > 0 || matches.length > 0
               ? `${fills.length > 0 ? `填了 ${fills.length} 样` : ''}${fills.length > 0 && matches.length > 0 ? '，' : ''}${matches.length > 0 ? `${matches.length} 样按「应有」算对` : ''}`
@@ -231,7 +231,7 @@ function SpotForm({ id, placeId, data, deptId, reload }: { id: number; placeId: 
             先存着
           </Button>
         )}
-        <Button variant="primary" size="lg" loading={busy} disabled={!!blocked} onClick={() => void save(true)} data-testid="count-done">
+        <Button variant="primary" size="lg" className="flex-1 sm:flex-none" loading={busy} disabled={!!blocked} onClick={() => void save(true)} data-testid="count-done">
           {matches.length > 0 ? (fills.length > 0 ? `其余 ${matches.length} 样都对，盘完这一处` : `${matches.length} 样都对，盘完这一处`) : '盘完这一处'}
         </Button>
       </footer>
@@ -246,7 +246,7 @@ function ItemRow({ row, canDrop, onText, onDrop }: { row: Row; canDrop: boolean;
   const off = shown !== null && i.expectedMilli !== null && shown !== i.expectedMilli;
   return (
     <li className={cn('flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5', i.stale && 'bg-clay-soft/40')} data-testid={`count-item-${i.code}`}>
-      <div className="min-w-0 flex-1 basis-40">
+      <div className="min-w-0 flex-1 basis-28">
         <p className="text-[14px] font-bold [overflow-wrap:anywhere]">
           {i.name}
           {i.stale && (
@@ -264,7 +264,7 @@ function ItemRow({ row, canDrop, onText, onDrop }: { row: Row; canDrop: boolean;
               </b>
             </>
           ) : row.added ? (
-            '填这里有多少'
+            `填这里有多少，账上共 ${formatQty(i.bookMilli)} ${i.inventoryUnit}`
           ) : (
             <span className="font-semibold text-yuzu-deep">放在几处，填这里有多少</span>
           )}
@@ -281,7 +281,7 @@ function ItemRow({ row, canDrop, onText, onDrop }: { row: Row; canDrop: boolean;
           value={value}
           inputMode="decimal"
           fullWidth={false}
-          className={cn('num h-11 w-24 text-right text-[16px]', (off || state === 'bad') && 'border-clay text-clay')}
+          className={cn('num h-11 w-20 text-right sm:w-24 text-[16px]', (off || state === 'bad') && 'border-clay text-clay')}
           placeholder={i.expectedMilli !== null && !row.added ? '对' : '数量'}
           aria-label={`${i.name}实际有多少`}
           aria-invalid={state === 'bad'}
