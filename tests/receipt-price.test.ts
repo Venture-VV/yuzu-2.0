@@ -271,6 +271,86 @@ test('入库价格', async ({ step }) => {
     expect(await n()).toBe(1);
   });
 
+  await step('退货与改价交叉：草稿退货按旧价不能提交，重新保存才行；确认以前的退货、确认以后的退货都只能倒着冲', async () => {
+    const back = (r: { id: number; lines: { id: number }[] }, extra: Record<string, unknown> = {}) => ({
+      docType: 'supplier_return',
+      sourceDocId: r.id,
+      note: '退一箱',
+      lines: [{ sourceLineId: r.lines[0]!.id, qtyMilli: q(10) }],
+      ...extra,
+    });
+    const act = (id: number, path: string, body: Record<string, unknown> = {}) => api(ctx.app, ctx.owner, 'POST', `/api/inventory/docs/${id}/${path}`, body);
+    const finish = async (id: number) => {
+      if ((await get(payer, `/api/inventory/docs/${id}`)).status === 'submitted') await ok(act(id, 'approve'));
+      await ok(act(id, 'supplier-answer', { agreed: true, date: today }));
+    };
+    const acceptAll = async (id: number) => ok(price(buyer, id, { action: 'accept', ids: (await diffsOf(id)).filter((d) => d.status === 'pending').map((d) => d.id) }));
+
+    const before = await balance();
+    const r = await receive(await material('RP13'), 2, 1000, 1500);
+    const draft = await ok(doc(keeper, back(r, { action: 'save' })), 201);
+    expect(draft.doc.status).toBe('draft');
+    await acceptAll(r.id);
+    const stale = await act(draft.doc.id, 'submit');
+    expect([stale.status, stale.body.error.code]).toEqual([409, 'RETURN_PRICE_CHANGED']);
+    await ok(api(ctx.app, keeper, 'PUT', `/api/inventory/docs/${draft.doc.id}`, { ...back(r), docDate: today, action: 'submit' }));
+    await finish(draft.doc.id);
+    expect(await balance()).toBe(before + 1500);
+    // 按实际价退过货，差价单不能先冲
+    const fixId = (await diffsOf(r.id))[0].adjustDoc.id as number;
+    expect((await act(fixId, 'void', { reason: '试着冲销' })).status).toBe(409);
+    await ok(act(draft.doc.id, 'void', { reason: '不退了' }));
+    expect(await balance()).toBe(before + 3000);
+    await ok(act(fixId, 'void', { reason: '价格错了' }));
+    expect(await balance()).toBe(before + 2000);
+
+    // 先退一箱、再确认差价：退货不能先冲
+    const r2 = await receive(await material('RP14'), 2, 1000, 1500);
+    const b2 = await balance();
+    const ret2 = await ok(doc(keeper, back(r2)), 201);
+    await finish(ret2.doc.id);
+    await acceptAll(r2.id);
+    expect(await balance()).toBe(b2 - 500);
+    expect((await act(ret2.doc.id, 'void', { reason: '试着冲销' })).status).toBe(409);
+    await ok(act((await diffsOf(r2.id))[0].adjustDoc.id, 'void', { reason: '重新算' }));
+    await ok(act(ret2.doc.id, 'void', { reason: '不退了' }));
+    expect(await balance()).toBe(b2);
+
+    // 货都退完了才确认：没有差价单，退货冲销以后能重新填价
+    const r3 = await receive(await material('RP15'), 1, 1000, 1500);
+    const ret3 = await ok(doc(keeper, back(r3)), 201);
+    await finish(ret3.doc.id);
+    await acceptAll(r3.id);
+    expect((await diffsOf(r3.id))[0]).toMatchObject({ status: 'accepted', deltaCents: 0, adjustDoc: null });
+    await ok(act(ret3.doc.id, 'void', { reason: '不退了' }));
+    expect((await diffsOf(r3.id))[0].status).toBe('voided');
+    await ok(price(keeper, r3.id, { action: 'raise', lines: [{ lineId: r3.lines[0]!.id, priceCents: 1500 }] }));
+  });
+
+  await step('草稿由别人提交：价格差记在填价的人名下，自己不能确认；差价单的备注不露价格', async () => {
+    await ctx.sql`UPDATE staff SET permission_adjust = ${ctx.sql.json({ add: ['inventory.read', 'inventory.operate', 'inventory.receiptPrice'], remove: [] })} WHERE id = ${ids.rp_buyer2!}`;
+    const m = await material('RP16');
+    const po = await poFor([{ materialId: m, boxes: 1, priceCents: 1000 }]);
+    const body = (paper: number) => ({
+      docType: 'receipt',
+      supplierId,
+      purchaseOrderId: po.id,
+      action: 'save',
+      lines: [{ materialId: m, poLineId: po.lines[0]!.id, deliveredMilli: q(10), acceptedMilli: q(10), paperPriceCents: paper }],
+    });
+    const made = await ok(doc(buyer2, body(1300)), 201);
+    // 库管原样保存、提交，价没动，还算原来填的人
+    await ok(api(ctx.app, keeper, 'PUT', `/api/inventory/docs/${made.doc.id}`, { ...body(1300), docDate: today }));
+    await ok(api(ctx.app, keeper, 'POST', `/api/inventory/docs/${made.doc.id}/submit`, {}));
+    const [d] = await diffsOf(made.doc.id);
+    expect(d.raisedByName).toBe('rp_buyer2');
+    expect((await price(buyer2, made.doc.id, { action: 'accept', ids: [d.id] })).status).toBe(403);
+    await ok(price(buyer, made.doc.id, { action: 'accept', ids: [d.id] }));
+    const fix = await get(plain, `/api/inventory/docs/${(await diffsOf(made.doc.id))[0].adjustDoc.id}`);
+    expect(fix.lines[0].priceCents).toBeNull();
+    expect(JSON.stringify(fix)).not.toMatch(/¥|13\.00|10\.00/);
+  });
+
   await step('账目自检全过', async () => {
     for (const c of [...(await inventoryChecks(ctx.sql)), ...(await expenseChecks(ctx.sql))]) expect(c.ok, `${c.label}：${c.detail}`).toBe(true);
   });

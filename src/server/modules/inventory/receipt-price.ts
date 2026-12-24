@@ -7,6 +7,8 @@
 //   · 采购「按采购价」：写原因，账不动。
 // 差价按收下、还没退给供应商的数量算。成本：还在库里的那部分按差价重算平均成本，已经用掉的不回头改以前的成本。
 //
+// 差价算好以后，之前的退货不能单独冲销；按实际价退过货的，差价单不能先冲（priceVoidBlock）。退货提交、出库、冲销都先锁原收货单，与确认串行。
+//
 // 锁：操作编号 → 单号（收货、退货各一个，先取，与「登记退货：单号 → 原收货单」同一顺序）→ 收货单 → 采购单 → 物料（id 升序）→ 部门小仓。
 
 import { z } from 'zod';
@@ -25,7 +27,7 @@ import { hashRequest } from '../../lib/idempotency';
 import { currentStoreId } from '../../lib/store-context';
 import { parse } from '../../lib/validate';
 import { notify } from '../oa';
-import { applyMove, loadInventorySettings, lockDeptWarehouse, lockMaterials, logApproval, nextDocNo, priceBaseline, setTxTimeouts, todayIn, warehouseInfo } from './common';
+import { actualPriceSql, applyMove, loadInventorySettings, lockDeptWarehouse, lockMaterials, logApproval, nextDocNo, priceBaseline, setTxTimeouts, todayIn, warehouseInfo } from './common';
 import { loadPurchaseRules } from './purchase-rules';
 
 export const canReceiptPrice = (actor: Actor) => seesReceiptPrices((p) => can(actor, p));
@@ -125,14 +127,17 @@ export async function afterReceiptConfirmed(tx: Tx, docId: number, actor: Actor)
   const [doc] = await tx<{ docNo: string; docDate: string; priceBasis: string; imported: boolean; supplierName: string | null }[]>`
     SELECT d.doc_no, d.doc_date::text AS doc_date, d.price_basis, (d.import_id IS NOT NULL OR d.ledger_import_id IS NOT NULL) AS imported, s.name AS supplier_name
     FROM inv_docs d LEFT JOIN suppliers s ON s.id = d.supplier_id WHERE d.id = ${docId}`;
-  const lines = await tx<{ id: number; materialId: number; name: string; purchaseUnit: string; factorMilli: number; priceCents: number | null; paperPriceCents: number | null }[]>`
-    SELECT l.id, l.material_id, m.name, l.purchase_unit, l.factor_milli, l.price_cents, l.paper_price_cents
+  const lines = await tx<
+    { id: number; materialId: number; name: string; purchaseUnit: string; factorMilli: number; priceCents: number | null; paperPriceCents: number | null; paperPriceBy: number | null }[]
+  >`
+    SELECT l.id, l.material_id, m.name, l.purchase_unit, l.factor_milli, l.price_cents, l.paper_price_cents, l.paper_price_by
     FROM inv_doc_lines l JOIN materials m ON m.id = l.material_id WHERE l.doc_id = ${docId} AND l.qty_milli > 0 ORDER BY l.line_no`;
   const differs = lines.filter((l) => l.paperPriceCents !== null && l.priceCents !== null && l.paperPriceCents !== l.priceCents);
+  // 登记在填价的人名下：草稿可能由别人提交，填价的人照样不能自己确认
   for (const l of differs) {
     await tx`
       INSERT INTO receipt_price_diffs (store_id, doc_id, line_id, material_id, po_price_cents, actual_price_cents, raised_by)
-      VALUES (${currentStoreId()}, ${docId}, ${l.id}, ${l.materialId}, ${l.priceCents}, ${l.paperPriceCents}, ${actor.id})`;
+      VALUES (${currentStoreId()}, ${docId}, ${l.id}, ${l.materialId}, ${l.priceCents}, ${l.paperPriceCents}, ${l.paperPriceBy ?? actor.id})`;
   }
   if (differs.length > 0) await tellDiffs(tx, actor, docId, doc!.docNo, differs);
   if (doc!.imported) return;
@@ -174,6 +179,37 @@ const tellDiffs = (tx: Tx, actor: Actor, docId: number, docNo: string, list: { n
 export async function afterDocVoided(tx: Tx, docId: number, actor: Actor) {
   await tx`UPDATE receipt_price_diffs SET status = 'cancelled', handled_by = ${actor.id}, handled_at = now(), handle_note = '收货单冲销' WHERE doc_id = ${docId} AND status = 'pending'`;
   await tx`UPDATE receipt_price_diffs SET status = 'voided' WHERE adjust_doc_id = ${docId} AND status = 'accepted'`;
+  // 货都退完了才确认的没有差价单：退货冲销、货又回来了，那次确认作废，重新填价补差价
+  await tx`
+    UPDATE receipt_price_diffs f SET status = 'voided'
+    WHERE f.status = 'accepted' AND f.adjust_doc_id IS NULL
+      AND EXISTS (SELECT 1 FROM inv_doc_lines l WHERE l.doc_id = ${docId} AND l.source_line_id = f.line_id AND l.price_cents <> f.actual_price_cents)`;
+}
+
+/**
+ * 退货与差价单只能倒着冲（调用方已锁住原收货单）：差价按确认时还留着的数量算，之后的退货按实际价扣。
+ * 退货行的价和实际价不一样，就是确认以前退的；一样就是确认以后退的（价格差的两个价一定不同）。
+ */
+export async function priceVoidBlock(db: Db, doc: { id: number; isFix: boolean }): Promise<string | null> {
+  if (doc.isFix) {
+    const [later] = await db<{ docNo: string }[]>`
+      SELECT d.doc_no FROM receipt_price_diffs f JOIN inv_doc_lines l ON l.source_line_id = f.line_id AND l.price_cents = f.actual_price_cents JOIN inv_docs d ON d.id = l.doc_id
+      WHERE f.adjust_doc_id = ${doc.id} AND f.status = 'accepted' AND d.doc_type = 'supplier_return' AND d.price_fix_of IS NULL
+        AND d.status IN ('submitted', 'awaiting_supplier', 'confirmed') ORDER BY d.id LIMIT 1`;
+    return later ? `退货 ${later.docNo} 已经按这个价扣款，需先冲销或撤回退货` : null;
+  }
+  const [fix] = await db<{ docNo: string }[]>`
+    SELECT d.doc_no FROM inv_doc_lines l JOIN receipt_price_diffs f ON f.line_id = l.source_line_id AND f.status = 'accepted' JOIN inv_docs d ON d.id = f.adjust_doc_id
+    WHERE l.doc_id = ${doc.id} AND l.price_cents <> f.actual_price_cents ORDER BY d.id LIMIT 1`;
+  return fix ? `差价单 ${fix.docNo} 是按退掉以后剩下的数量算的，需先冲销差价单` : null;
+}
+
+/** 退货提交、出库时（已锁住原收货单）：登记以后采购改过价或冲销过差价单的，要按现在的价重新登记 */
+export async function assertReturnPrices(tx: Tx, returnId: number, editable: boolean) {
+  const [stale] = await tx<{ name: string }[]>`
+    SELECT m.name FROM inv_doc_lines r JOIN inv_doc_lines l ON l.id = r.source_line_id JOIN materials m ON m.id = r.material_id
+    WHERE r.doc_id = ${returnId} AND r.price_cents IS DISTINCT FROM coalesce(${actualPriceSql(tx)}, 0) ORDER BY r.line_no LIMIT 1`;
+  if (stale) throw conflict('RETURN_PRICE_CHANGED', `「${stale.name}」的入库价格改过，请${editable ? '打开这张退货单重新保存' : '撤回这张退货单重新登记'}，按现在的价扣款`);
 }
 
 // ───────────────────────── 补报、撤回、确认 ─────────────────────────
@@ -291,6 +327,7 @@ async function postFixDoc(tx: Tx, doc: ReceiptRow, dir: 'up' | 'down', docNo: st
     RETURNING id`;
   const fixId = row!.id;
   const wh = (await warehouseInfo(tx, doc.warehouseId!))!;
+  // 明细备注不写价：看不到价格的人也读得到备注，改前改后的价在原收货单的「价格差」里按权限看
   for (const [i, l] of lines.entries()) {
     const { poPriceCents: po, actualPriceCents: actual, materialId } = l.diff;
     const [line] = await tx<{ id: number }[]>`
@@ -298,7 +335,7 @@ async function postFixDoc(tx: Tx, doc: ReceiptRow, dir: 'up' | 'down', docNo: st
                                  po_line_id, source_line_id, note)
       VALUES (${fixId}, ${i + 1}, ${materialId}, 0, ${l.inventoryUnit}, ${l.purchaseUnit}, ${l.factorMilli}, ${dir === 'up' ? 0 : null}, ${dir === 'up' ? 0 : null},
               ${Math.abs(actual - po)}, ${Math.abs(l.deltaCents)}, ${dir === 'up' ? l.poLineId : null}, ${l.diff.lineId},
-              ${`采购单 ${yuan(po)} → 实际 ${yuan(actual)}/${l.purchaseUnit}`})
+              ${'按送货单的价补差价'})
       RETURNING id`;
     // 成本：还在库里的那部分按实际价进、按采购价出，数量不变，平均成本跟着差价走；已经用掉的不回头改
     const m = mats.get(materialId)!;
