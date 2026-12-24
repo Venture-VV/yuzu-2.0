@@ -63,6 +63,7 @@ import { recordPartUsage, recordRecipeUsage, reversePartUsage, reverseRecipeUsag
 import { settingRow, type SettingSource } from '../lib/store-settings';
 import { currentStoreId } from '../lib/store-context';
 import { lockOpKey } from '../lib/fences';
+import { sharedRead } from '../lib/shared-read';
 import { DeliverRoomField, findGuestByRoom, findGuestByTag, prepareDiningOrder } from './dining-order-v8115';
 import { comboPartsOf, withDishOptions } from './dish-options';
 import { storeZones } from './dish-zones';
@@ -1165,7 +1166,7 @@ export function registerDiningRoutes(app: FastifyInstance, deps: Deps) {
   // 点单页：菜单与沽清、按手牌找客人、下单（挂账）、催单
   // 8.0.8：前台「加项目」看余量（B03）、退菜看小额上限（B02）、收银与看日结的看桌台点单开没开（A05），都读这一份
   app.get('/api/dining/menu', { preHandler: guardAny('dining.order', 'dining.kitchen', 'frontdesk.operate', 'frontdesk.checkout', 'ledger.export', 'report.executive') }, async () =>
-    diningMenu(sql, deps),
+    sharedRead(sql, 'dining-menu', () => diningMenu(sql, deps)),
   );
 
   // 8.1.15（块 B3）：手牌号（tag）、房号（room）至少带一样；只带 tag 的照旧
@@ -1224,7 +1225,7 @@ export function registerDiningRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   // 厨房屏：出品状态、沽清
-  app.get('/api/kitchen', { preHandler: guardAny('dining.kitchen', 'dining.order') }, async () => kitchenBoard(sql, deps));
+  app.get('/api/kitchen', { preHandler: guardAny('dining.kitchen', 'dining.order') }, async () => sharedRead(sql, 'kitchen', () => kitchenBoard(sql, deps)));
 
   app.post('/api/kitchen/items/:id/:action', { preHandler: guardAny('dining.kitchen', 'dining.order') }, async (req) => {
     const { id, action } = parse(z.object({ id: z.coerce.number().int().positive(), action: z.enum(KITCHEN_ACTIONS, '操作不正确') }), req.params);

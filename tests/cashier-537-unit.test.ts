@@ -12,7 +12,7 @@ import { test } from './steps';
 import type { CheckoutPreview } from '../src/shared/checkout';
 import { MANUAL_EPAY_REF_REQUIRED } from '../src/shared/checkout';
 import type { TagDeposit } from '../src/shared/tag-deposit';
-import { checkoutPreviewOptions, previewCovers, previewFromBefore, samePreviewPlaceholder } from '../src/client/features/frontdesk/queries';
+import { checkoutPreviewOptions, freshPreviewOf, previewCovers, previewFromBefore, samePreviewPlaceholder } from '../src/client/features/frontdesk/queries';
 import { manualEpayProblem, type PayRow } from '../src/client/features/frontdesk/payments';
 import { seedPreviewOf } from '../src/client/features/frontline/cashierDeskActions';
 import { seedPresetsFor } from '../src/client/features/frontline/cashierDeskPay';
@@ -106,7 +106,10 @@ test('换过来以前取的核对先当没取到（TY14）', async ({ step }) =>
       // 原来只看是不是占位、来访对不对得上：这一份两样都过，照它带抵扣就漏了刚收的押金
       expect(seedPreviewOf(old, [2])).toBeDefined();
       expect(previewFromBefore(old, since)).toBe(true);
+      // 页面这时拿到的是「没取到」；按「权益」要等新的回来，不能说没取到、也不能拿旧的列券
+      const waiting = freshPreviewOf({ ...old, data: undefined } as Parameters<typeof freshPreviewOf>[0]);
       answer(fresh);
+      expect(await waiting).toEqual(fresh);
       await expect.poll(() => obs.getCurrentResult().isFetching).toBe(false);
       expect(obs.getCurrentResult().data).toEqual(fresh);
       expect(previewFromBefore(obs.getCurrentResult(), since)).toBe(false);

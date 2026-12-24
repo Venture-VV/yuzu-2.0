@@ -94,6 +94,7 @@ import { dishesXlsx, dishPriceChanges } from './dishes-export';
 import { addDishGroup, addDishGroups, SheetGroupInput, SheetLocationsInput, sheetSlot, stationWithOutlet, writeSheetLocations } from './dish-sheet-fields';
 import { loadSheetState } from './dish-sheet-state';
 import { NEW_DISH_CATEGORY } from '@shared/dish-sheet';
+import { settingRow } from '../lib/store-settings';
 
 /** 菜品的图片地址（图存在电子菜单的图片表里；这个地址给有菜品权限的人看） */
 const dishImageUrl = (id: number | null | undefined) => (id ? `/api/dining/dishes/images/${id}` : null);
@@ -310,7 +311,7 @@ async function dishesBoard(db: Db, deps: Deps, filter?: DishFilter): Promise<Dis
  */
 const ONE_PRICE_NOTICE_KEY = 'dish_one_price_notice';
 async function onePriceNotice(db: Db): Promise<DishOnePriceNotice | null> {
-  const [row] = await db<{ value: Partial<DishOnePriceNotice> | null }[]>`SELECT value FROM settings WHERE key = ${ONE_PRICE_NOTICE_KEY}`;
+  const row = await settingRow<Partial<DishOnePriceNotice> | null>(db, ONE_PRICE_NOTICE_KEY);
   const items = row?.value?.items ?? [];
   return items.length ? { items: items.map((i) => ({ ...i, id: Number(i.id), keptPrice: Number(i.keptPrice), dropped: sortTiers(i.dropped ?? []) })) } : null;
 }

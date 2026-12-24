@@ -66,6 +66,7 @@ import { erpOpAbandoned } from './erp-ops';
 import { activeTrialsOf, convertTrials, expireTrials, hasOverdueTrials, trialSummary } from './member-trials';
 import { loadSettings } from './settings';
 import { loadVipLockerRules } from './vip-lockers';
+import { settingRow } from '../lib/store-settings';
 
 const RULES_KEY = 'membership_rules';
 /** 已有会员上线定档的标记（只做一次） */
@@ -74,7 +75,7 @@ const LIVE_KEY = 'membership_live';
 // ───────────────────────── 会员规则 ─────────────────────────
 
 export async function loadMembershipRules(db: Db): Promise<MembershipRules> {
-  const [row] = await db<{ value: Partial<MembershipRules> }[]>`SELECT value FROM settings WHERE key = ${RULES_KEY}`;
+  const row = await settingRow<Partial<MembershipRules>>(db, RULES_KEY);
   return { ...DEFAULT_MEMBERSHIP_RULES, ...row?.value };
 }
 
@@ -738,7 +739,7 @@ export async function membershipOverview(db: Db, todayDate: string): Promise<Mem
     FROM members WHERE grade > 0`;
   const jobs = await db<MembershipJobRun[]>`
     SELECT ${JOB_COLUMNS(db)} FROM membership_job_runs WHERE job = 'daily' ORDER BY business_date DESC LIMIT 14`;
-  const [live] = await db<{ value: MembershipOverview['live'] }[]>`SELECT value FROM settings WHERE key = ${LIVE_KEY}`;
+  const live = await settingRow<MembershipOverview['live']>(db, LIVE_KEY);
   return {
     trials: await trialSummary(db, todayDate),
     today: todayDate,

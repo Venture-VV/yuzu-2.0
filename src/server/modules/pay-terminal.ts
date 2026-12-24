@@ -56,7 +56,7 @@ import { settingRow } from '../lib/store-settings';
 export const PAYING_CLOSE_AFTER_MS = 5 * 60_000;
 
 export async function loadIntegrationSwitches(db: Db): Promise<IntegrationSwitches> {
-  const [row] = await db<{ value: Partial<IntegrationSwitches> }[]>`SELECT value FROM settings WHERE key = 'integration_switches'`;
+  const row = await settingRow<Partial<IntegrationSwitches>>(db, 'integration_switches');
   const v = row?.value ?? {};
   return {
     payTerminal: typeof v.payTerminal === 'boolean' ? v.payTerminal : DEFAULT_INTEGRATION_SWITCHES.payTerminal,
