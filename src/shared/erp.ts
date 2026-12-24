@@ -468,6 +468,8 @@ export const ERP_OP_TYPES = [
   // 硬件连接（v0.7.21）：登记设备、打印任务（断网后刷新也要能查回、重提或作废）
   'device_create',
   'device_job',
+  // 出单机配置表导入（店主 2026-12-19，#874）：常常只更新、一台都不新建，编号没有设备可挂，另立一类
+  'device_config',
   // 供应商付款、期初未付登记（v0.7.22）：原来只放在页面内存里，刷新就丢、服务端也不能作废
   'payment',
   'opening_payable',
@@ -656,6 +658,7 @@ export const ERP_OP_LABELS: Record<ErpOpType, string> = {
   coupon_issue: '发券给会员',
   device_create: '登记设备',
   device_job: '测试打印',
+  device_config: '出单机配置表导入',
   payment: '供应商付款',
   opening_payable: '期初未付登记',
   grade_adjust: '手动调整会员档阶',
