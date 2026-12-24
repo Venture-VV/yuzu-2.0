@@ -272,7 +272,7 @@ export function RoutePreviewCard({
           <GitBranch className="size-4 text-pine" aria-hidden />
           审批路由预览（预计流转，以 ERP 实际核验为准）
         </span>
-        <span className="inline-flex items-center gap-1 text-[12.5px] font-semibold text-ink-3">
+        <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[12.5px] font-semibold text-ink-3">
           {open ? '收起' : '展开'}
           {open ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
         </span>

@@ -144,7 +144,7 @@ export function PurchaseLedgerPage() {
                   {day.entries.map((e, i) => {
                     const to = entryLink(e);
                     const body = (
-                      <span className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 px-4 py-2 text-left md:grid-cols-[64px_150px_minmax(0,1fr)_120px_auto]">
+                      <span className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 px-4 py-2 text-left md:grid-cols-[64px_150px_minmax(0,1fr)_120px_minmax(100px,auto)]">
                         <Badge tone={KIND_TONE[e.kind]}>{LEDGER_KIND_LABELS[e.kind]}</Badge>
                         <span className="num hidden text-[12.5px] font-semibold md:block">{e.docNo}</span>
                         <span className="min-w-0">

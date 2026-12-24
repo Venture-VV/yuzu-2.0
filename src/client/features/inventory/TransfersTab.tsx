@@ -50,7 +50,7 @@ export function TransfersTab() {
             { value: 'all', label: '全部' },
           ]}
         />
-        <p className="flex-1 text-[13px] text-ink-3">门店之间调货：调出时调出仓马上扣减、记在途，调入时按实收入库；同一家店里的仓之间请用领料、退回。</p>
+        <p className="min-w-0 flex-1 basis-64 text-[13px] text-ink-3">门店之间调货：调出时调出仓马上扣减、记在途，调入时按实收入库；同一家店里的仓之间请用领料、退回。</p>
         {operate && (
           <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)} data-testid="transfer-new">
             新建调拨

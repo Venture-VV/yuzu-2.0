@@ -7,6 +7,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, Gift, Plus } from 'lucide-react';
 import type { GiftReceipt } from '@shared/inventory';
 import { formatQty, parseQty } from '@shared/quantity';
+import { DOC_ROW } from '../../lib/docRow';
 import { api, errorMessage, UncertainError } from '../../lib/api';
 import { useCan, useSession } from '../../lib/session';
 import { cn, formatDateTime, uuid } from '../../lib/utils';
@@ -52,7 +53,7 @@ export function GiftsTab() {
   return (
     <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-5 py-4 md:px-7" data-testid="gifts-tab">
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <label className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ink-3">
+        <label className="flex flex-wrap items-center gap-1.5 text-[12.5px] font-semibold text-ink-3">
           收到日期
           <Input type="date" fullWidth={false} value={from} max={to} onChange={(e) => setFrom(e.target.value)} className="h-9 w-36" aria-label="从" />
           到
@@ -89,7 +90,8 @@ export function GiftsTab() {
             <li
               key={g.id}
               className={cn(
-                'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 border-b border-line/70 px-4 py-2.5 last:border-0 md:grid-cols-[150px_minmax(0,1fr)_120px_auto]',
+                'grid items-center gap-x-4 gap-y-1 border-b border-line/70 px-4 py-2.5 last:border-0 md:grid-cols-[150px_minmax(0,1fr)_120px_minmax(72px,auto)]',
+                DOC_ROW.grid,
                 g.status === 'voided' && 'opacity-60',
               )}
             >
@@ -97,7 +99,7 @@ export function GiftsTab() {
                 {g.docNo}
                 <span className="block font-sans text-[12px] font-medium text-ink-3">{g.receivedOn}</span>
               </span>
-              <span className="min-w-0 text-[12.5px]">
+              <span className={cn('text-[12.5px]', DOC_ROW.summary)}>
                 <span className="flex items-center gap-1.5 text-[13.5px] font-semibold">
                   <Gift className="size-4 text-yuzu-deep" />
                   <span className="truncate">{g.name}</span>
@@ -110,10 +112,10 @@ export function GiftsTab() {
                 </span>
                 {g.status === 'voided' && <span className="block text-clay">已作废：{g.voidReason}</span>}
               </span>
-              <span className="num text-right text-[14px] font-bold">
+              <span className={cn('num text-[14px] font-bold', DOC_ROW.amount)}>
                 {formatQty(g.qtyMilli)} {g.unit}
               </span>
-              <span className="flex justify-end">
+              <span className={DOC_ROW.status}>
                 {g.status === 'voided' ? (
                   <Badge>已作废</Badge>
                 ) : (

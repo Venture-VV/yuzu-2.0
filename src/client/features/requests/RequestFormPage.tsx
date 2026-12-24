@@ -566,7 +566,7 @@ function RequestForm({
               {meta.cutoff.time} 以后提交的需求单照常提交，当天不能审核通过，第二天起可以。急需的选「紧急」并尽量在截单前提交，来不及的请找采购走急采。
             </Notice>
           )}
-          <section className="grid gap-4 rounded-lg border border-line bg-card p-5 shadow-card sm:grid-cols-2 lg:grid-cols-4">
+          <section className="grid gap-4 rounded-lg border border-line bg-card p-5 shadow-card sm:grid-cols-2 xl:grid-cols-4">
             <Field label="部门" htmlFor="rq-dept" hint={free ? undefined : '员工档案里的所属部门'}>
               {free && !existing ? (
                 <Select id="rq-dept" value={departmentId ?? ''} disabled={busy} onChange={(e) => setDepartmentId(Number(e.target.value) || null)} data-testid="rq-dept">

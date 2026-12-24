@@ -11,6 +11,7 @@ import type { Material } from '@shared/inventory';
 import { centsToInput, formatAmount, parseYuan } from '@shared/money';
 import { SOURCING_STATUS_LABELS, type PurchaseOrder, type SourcingEvent, type SourcingQuote, type SourcingStatus } from '@shared/purchasing';
 import { fitsDecimals, formatQty, parseQty, toBaseQty } from '@shared/quantity';
+import { DOC_ROW } from '../../lib/docRow';
 import { api, errorMessage, UncertainError } from '../../lib/api';
 import { useCan, useSession } from '../../lib/session';
 import { useResetOnOpen } from '../../lib/useResetOnOpen';
@@ -107,7 +108,7 @@ export function SourcingPage() {
                   <li key={e.id}>
                     <Link
                       to={`/purchasing/sourcing/${e.id}`}
-                      className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 px-4 py-3 hover:bg-paper-2 md:grid-cols-[160px_minmax(0,1fr)_120px_140px]"
+                      className={cn('grid gap-x-3 gap-y-1 px-4 py-3 hover:bg-paper-2 md:grid-cols-[160px_minmax(0,1fr)_120px_140px]', DOC_ROW.grid)}
                       data-testid={`sourcing-row-${e.id}`}
                     >
                       <span className="num text-[13.5px] font-bold">
@@ -116,7 +117,7 @@ export function SourcingPage() {
                           {e.createdAt.slice(0, 10)} · {e.createdByName}
                         </span>
                       </span>
-                      <span className="min-w-0 text-[12.5px]">
+                      <span className={cn('text-[12.5px]', DOC_ROW.summary)}>
                         <span className="block truncate text-[13.5px] font-semibold">{e.title}</span>
                         <span className="block truncate text-ink-3">
                           {e.summary}
@@ -125,7 +126,7 @@ export function SourcingPage() {
                           {e.purchaseOrder && ` · 采购单 ${e.purchaseOrder.docNo}`}
                         </span>
                       </span>
-                      <span className="text-right text-[12.5px] text-ink-3 md:self-center">
+                      <span className={cn('text-[12.5px] text-ink-3 md:self-center', DOC_ROW.amount)}>
                         {e.lowestLandedCents !== null ? (
                           <>
                             最低到价 <Money cents={e.lowestLandedCents} className="font-bold text-ink" />
@@ -134,7 +135,7 @@ export function SourcingPage() {
                           '还没有报价'
                         )}
                       </span>
-                      <span className="flex justify-end md:self-center">
+                      <span className={cn('md:self-center', DOC_ROW.status)}>
                         <Badge tone={STATUS_TONE[e.status]}>{SOURCING_STATUS_LABELS[e.status]}</Badge>
                       </span>
                     </Link>

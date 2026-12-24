@@ -123,10 +123,15 @@ export const MaterialPicker = forwardRef<
                 onPointerMove={() => setCursor(i)}
                 className={cn('flex cursor-pointer items-center gap-3 rounded-md px-3 py-2', i === cursor && !reason && 'bg-pine-tint', reason && 'cursor-not-allowed opacity-55')}
               >
-                <span className="num w-12 shrink-0 text-[12px] font-semibold text-ink-3">{m.code}</span>
+                {/* 编码长短不一（M001、供应链的 10 位，最长 16 位）：和收货页的物品栏一样放在名称下面，不给它单独留一列固定宽 */}
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[14px] font-semibold">{m.name}</span>
-                  <span className="block truncate text-[12px] text-ink-3">{m.specification || m.category || '—'}</span>
+                  <span className="block truncate text-[14px] font-semibold" title={m.name}>
+                    {m.name}
+                  </span>
+                  <span className="block truncate text-[12px] text-ink-3">
+                    <span className="num font-semibold">{m.code}</span>
+                    {(m.specification || m.category) && <> · {m.specification || m.category}</>}
+                  </span>
                 </span>
                 {reason ? (
                   <span className="shrink-0 text-[12px] text-ink-3">{reason}</span>

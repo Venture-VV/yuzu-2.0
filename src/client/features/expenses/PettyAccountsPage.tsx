@@ -11,6 +11,7 @@ import { centsToInput, formatAmount, parseYuan } from '@shared/money';
 import { formatQty } from '@shared/quantity';
 import { api, errorMessage } from '../../lib/api';
 import { useCan, useSession } from '../../lib/session';
+import { DOC_ROW } from '../../lib/docRow';
 import { useResetOnOpen } from '../../lib/useResetOnOpen';
 import { cn } from '../../lib/utils';
 import { EmptyState } from '../../components/EmptyState';
@@ -196,16 +197,12 @@ function Journal({ row }: { row: PettyAccountRow }) {
             </li>
             {j!.entries.length === 0 && <li className="px-4 py-6 text-center text-[13px] text-ink-3">这段时间没有进出</li>}
             {j!.entries.map((e) => (
-              <li
-                key={`${e.kind}-${e.refId}`}
-                className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 px-4 py-2.5 md:grid-cols-[96px_minmax(0,1fr)_110px_120px]"
-                data-testid={`journal-${e.docNo}`}
-              >
+              <li key={`${e.kind}-${e.refId}`} className={cn('grid gap-x-3 gap-y-1 px-4 py-2.5 md:grid-cols-[96px_minmax(0,1fr)_110px_120px]', DOC_ROW.grid)} data-testid={`journal-${e.docNo}`}>
                 <span className="text-[12.5px]">
                   <span className="num block font-semibold">{e.date}</span>
                   <span className={cn('font-bold', KIND_TONE[e.kind])}>{PETTY_JOURNAL_LABELS[e.kind]}</span>
                 </span>
-                <span className="min-w-0 text-[12.5px]">
+                <span className={cn('text-[12.5px]', DOC_ROW.summary)}>
                   <span className="block truncate">
                     <Link
                       to={e.kind === 'offset' ? `/oa/gov/${e.refId}` : e.kind === 'expense' ? `/erp/expenses?claim=${e.refId}` : `/erp/petty?advance=${e.advanceId}`}
@@ -225,8 +222,10 @@ function Journal({ row }: { row: PettyAccountRow }) {
                     </span>
                   )}
                 </span>
-                <Money cents={e.deltaCents} className={cn('text-right font-bold', e.deltaCents < 0 ? 'text-clay' : 'text-lake')} />
-                <span className="text-right text-[12.5px] text-ink-2">
+                <span className={cn('md:self-start', DOC_ROW.status)}>
+                  <Money cents={e.deltaCents} className={cn('font-bold', e.deltaCents < 0 ? 'text-clay' : 'text-lake')} />
+                </span>
+                <span className={cn('text-[12.5px] text-ink-2', DOC_ROW.amount)}>
                   余额 <Money cents={e.balanceCents} className="font-semibold" />
                 </span>
               </li>
