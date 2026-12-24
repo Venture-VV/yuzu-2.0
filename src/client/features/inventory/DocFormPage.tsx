@@ -300,7 +300,7 @@ export function deptMaterial(m: DeptStockMeta['materials'][number], row: Warehou
     active: true,
     stockMilli: row?.stockMilli ?? 0,
     deptStockMilli: 0,
-    manageMode: row?.manageMode,
+    effectiveMode: row?.manageMode,
     formerCodes: row?.formerCodes,
     isLow: row?.isLow ?? false,
     dailyUsageMilli: row?.dailyUsageMilli ?? 0,

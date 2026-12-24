@@ -1,6 +1,5 @@
 // 库存与采购：前后端共用的类型与中文名称。数量为 milli（千分之一库存单位），金额为分。
 
-import type { ManageMode } from './material-categories';
 import type { ApprovalBrief } from './approvals';
 import type { ManageMode } from './material-categories';
 import type { ExpiryLot } from './supply';
@@ -386,10 +385,6 @@ export const RECONCILE_CYCLE_LABELS: Record<ReconcileCycle, { title: string; hin
 };
 
 export interface Material {
-  /** 实际的管法（docs/DEPT_ASSETS.md 第 2.1 节）：部门小仓的带；总仓的接口还没给时为空 */
-  manageMode?: ManageMode;
-  /** 换过的旧编码：搜索认得出 */
-  formerCodes?: string[];
   id: number;
   code: string;
   name: string;
