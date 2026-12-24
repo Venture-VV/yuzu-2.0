@@ -194,7 +194,6 @@ const PriceInput = z.discriminatedUnion('action', [
   z.object({ action: z.literal('accept'), clientKey, ids: z.array(id).min(1).max(100) }),
   z.object({ action: z.literal('reject'), clientKey, ids: z.array(id).min(1).max(100), note: z.string('请写原因').trim().min(2, '请写为什么按采购价（至少 2 个字）').max(200, '原因最多 200 个字') }),
 ]);
-type PriceAct = z.infer<typeof PriceInput>;
 
 interface ReceiptRow {
   id: number;
@@ -232,7 +231,7 @@ async function pendingRows(db: Db, docId: number, ids: number[]): Promise<Pendin
 }
 
 /** 库管补报：收货时没看出来、或上次填错被退回的，生效以后也能报 */
-async function raise(tx: Tx, doc: ReceiptRow, input: Omit<Extract<PriceAct, { action: 'raise' }>, 'clientKey'>, actor: Actor) {
+async function raise(tx: Tx, doc: ReceiptRow, input: { lines: { lineId: number; priceCents: number }[]; note: string }, actor: Actor) {
   if (!can(actor, 'inventory.receiptPrice')) throw forbidden('当前账号没有「看、核对入库价格」的职责');
   if (new Set(input.lines.map((l) => l.lineId)).size !== input.lines.length) throw badRequest('同一行只能填一次');
   const rows = await tx<{ id: number; materialId: number; name: string; purchaseUnit: string; priceCents: number | null; live: boolean }[]>`
