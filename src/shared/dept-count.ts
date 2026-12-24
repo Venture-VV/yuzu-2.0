@@ -5,6 +5,8 @@ import type { ManageMode } from './material-categories';
 
 /** 「没标位置」那一处在接口里的编号 */
 export const NO_PLACE = 0;
+/** 「软件、会员、账号」（虚拟资产）那一处的编号 */
+export const VIRTUAL_SPOT = -1;
 
 export type CountStatus = 'open' | 'submitted' | 'cancelled';
 /** fill 填的数；match 看着应有数点了「其余都对」 */
@@ -37,6 +39,8 @@ export interface CountSummary {
   id: number;
   countNo: string;
   status: CountStatus;
+  /** 这次一起盘设备和虚拟资产 */
+  withAssets: boolean;
   startedByName: string;
   startedAt: string;
   submittedByName: string | null;
@@ -90,9 +94,70 @@ export interface CountDetail extends CountSummary {
   canCount: boolean;
 }
 
+export type CountAssetKind = 'fixed' | 'virtual';
+/** 设备：在 / 找不到 / 坏了；虚拟资产：在用 / 不用了；left 这次没盘到 */
+export type CountAssetState = 'here' | 'missing' | 'broken' | 'unused' | 'left';
+
+export interface CountAsset {
+  kind: CountAssetKind;
+  id: number;
+  no: string;
+  name: string;
+  /** 保管人、存放位置；虚拟资产是平台、账号、保管人、到期日 */
+  detail: string;
+  /** 归到哪一处盘 */
+  spotId: number;
+  /** 是这次要盘的（本部门、没报废没停用）；不是的是扫到的别人的 */
+  mine: boolean;
+  otherDepartment: string | null;
+  mark: { state: CountAssetState; note: string; byName: string | null } | null;
+  /** 卡片、虚拟资产现在的状态 */
+  status: string;
+  /** 找不到的设备库管查的结果 */
+  resolution: 'found' | 'lost' | null;
+  resolveNote: string;
+}
+
+export interface MissingAsset {
+  id: number;
+  assetId: number;
+  assetNo: string;
+  name: string;
+  departmentName: string | null;
+  keeper: string;
+  location: string;
+  placeName: string | null;
+  note: string;
+  checkedByName: string | null;
+  checkedAt: string;
+  countNo: string;
+  resolution: 'lost' | null;
+  resolveNote: string;
+}
+
 export interface CountSpotDetail {
   spot: CountSpot;
   items: CountItem[];
+  assets: CountAsset[];
+}
+
+/** 按大类：账上几样、对得上几样、有差异几样、没盘到几样 */
+export interface CountGroup {
+  name: string;
+  total: number;
+  same: number;
+  diff: number;
+  left: number;
+}
+
+/** 看得到所有小仓的岗位的总览：一个部门一行 */
+export interface CountOverviewRow {
+  department: { id: number; name: string };
+  /** 本月存货：月初有结存的里面盘到几样 */
+  stock: { required: number; counted: number; done: boolean };
+  open: { id: number; startedByName: string; startedAt: string; spots: number; done: number } | null;
+  last: { id: number; on: string; groups: CountGroup[] } | null;
+  assets: { total: number; lastOn: string | null; due: boolean };
 }
 
 export interface CountResultRow {
@@ -119,10 +184,12 @@ export interface CountResult {
   /** 除了「对得上」的都逐样列出；对得上的只给几样 */
   same: number;
   rows: CountResultRow[];
+  assets: CountAsset[];
+  groups: CountGroup[];
   /** 没盘完的位置：提交前要勾「这几处这次不盘」 */
   leftSpots: { placeId: number; name: string; items: number }[];
   /** 要重数的：重数完才能提交 */
-  recount: { placeId: number; placeName: string; materialId: number; name: string }[];
+  recount: { placeId: number; placeName: string; materialId: number | null; name: string }[];
   /** 提交时带回来：和看到的不一样就不提交 */
   digest: string;
 }
@@ -130,6 +197,8 @@ export interface CountResult {
 export interface DeptCounts {
   open: CountSummary | null;
   recent: CountSummary[];
+  /** 设备和虚拟资产：几件、上次哪天盘的、这一期该不该盘 */
+  assets: { total: number; lastOn: string | null; due: boolean };
   canCount: boolean;
 }
 

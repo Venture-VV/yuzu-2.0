@@ -113,6 +113,12 @@ async function stocktakeWindow(db: Db, timeZone: string) {
   return { today, month, startDate, dueDate, active: today >= startDate, overdue: today >= dueDate, bookBefore: b!.at };
 }
 
+/** 本月存货盘点的窗口（部门盘点的总览、提醒主管用） */
+export async function deptStocktakeWindow(db: Db, timeZone: string) {
+  const win = await stocktakeWindow(db, timeZone);
+  return { bookBefore: win.bookBefore, from: win.month, to: win.today, active: win.active };
+}
+
 /** 当前账号能看的仓：总仓——仓库、成本核算、负责人；部门小仓——成本核算、负责人（本部门的在「本部门小仓」里看） */
 export async function stocktakeReminders(db: Db, actor: Actor, timeZone: string): Promise<StocktakeReminders> {
   const win = await stocktakeWindow(db, timeZone);

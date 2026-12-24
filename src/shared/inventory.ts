@@ -252,6 +252,8 @@ export interface InventorySettings {
   /** 盘点大差异（v0.7.30，A8）：差异数量超过账面的这个百分比（默认 2），或差异金额超过这个金额（分，默认 ¥500） */
   countBigPct: number;
   countBigCents: number;
+  /** 部门的设备、虚拟资产几个月盘一次（docs/DEPT_ASSETS.md 第 5.2 节，默认 3） */
+  assetCountMonths: number;
   approvalRules: ApprovalRules;
   /** 库管入库（8.1.9，KR6）：不选采购单的收货入口，默认开；关掉以后入口隐藏、接口拒绝，已经入的照旧 */
   directReceipt: boolean;
