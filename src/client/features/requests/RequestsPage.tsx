@@ -6,7 +6,7 @@
 import { PettySourceCard } from './PettySourceCard';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
-import { ClipboardList, Download, ExternalLink, Inbox, PackageCheck, PackageSearch, Pencil, Plus, ShoppingCart, X } from 'lucide-react';
+import { ClipboardList, Download, ExternalLink, Inbox, PackageCheck, PackageSearch, Pencil, Plus, ShoppingCart } from 'lucide-react';
 import { formatQty } from '@shared/quantity';
 import { formatYuan } from '@shared/money';
 import {
@@ -50,6 +50,9 @@ import { LineStockInfo, StockCheckDialog, SubstituteAnswer } from './StockCheck'
 import { ReissueButton, useCanReissue } from './ReissueDialog';
 import { RequestStopsPanel } from './RequestStops';
 import { ValueOptions, RowOptions } from '../inventory/formParts';
+import { waiting } from '../inventory/listParts';
+import { useRun } from '../inventory/useRun';
+import { SheetTitle } from '../inventory/sheetParts';
 
 export const REQUEST_STATUS_TONE: Record<RequestStatus, 'pine' | 'yuzu' | 'neutral' | 'clay'> = {
   submitted: 'yuzu',
@@ -259,74 +262,71 @@ export function RequestsPage() {
               )}
               {meta.data?.cutoff.enabled && <span className="text-[12.5px] text-ink-3">每天 {meta.data.cutoff.time} 截单</span>}
             </Card>
-            {list.isPending ? (
-              <Skeleton className="h-64" />
-            ) : list.error ? (
-              <Notice tone="error" title={errorMessage(list.error)} />
-            ) : list.data!.requests.length === 0 ? (
-              <EmptyState art="calm" title="还没有需求单" description={can('request.create') ? '点「提需求」登记要买的东西。' : undefined} />
-            ) : (
-              <Card className="overflow-hidden">
-                <ul className="divide-y divide-line/70">
-                  {list.data!.requests.map((r) => (
-                    <li key={r.id} className="flex flex-wrap items-center hover:bg-paper-2 md:flex-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => open(r.id)}
-                        className={cn('grid min-w-0 flex-1 basis-full items-center gap-x-4 gap-y-1 px-4 py-3 text-left md:grid-cols-[150px_minmax(0,1fr)_150px_minmax(76px,auto)]', DOC_ROW.grid)}
-                        data-testid={`request-row-${r.id}`}
-                      >
-                        <span className="num flex items-start gap-2 text-[13.5px] font-bold">
-                          <PriorityDot priority={r.priority} className="mt-1.5" />
-                          <span>
-                            {r.docNo}
-                            <span className="block font-sans text-[12px] font-medium text-ink-3">{formatDateTime(r.submittedAt)}</span>
-                          </span>
-                        </span>
-                        <span className={DOC_ROW.summary}>
-                          <span className="block truncate text-[13.5px] font-semibold">
-                            {r.summary || '—'}
-                            {r.lineCount > 3 ? ` 等 ${r.lineCount} 行` : ''}
-                          </span>
-                          <span className="block truncate text-[12px] text-ink-3">
-                            {r.department.name} · {r.requester.name}
-                            {r.needBy ? ` · 期望 ${r.needBy} 到货` : ''}
-                            {r.source === 'import' ? ' · 集采导入' : r.source === 'sheet' ? ' · 表格导入' : r.source === 'mall' ? ` · 商城 ${r.externalNo ?? ''}` : ''}
-                          </span>
-                          {r.pendingStops > 0 && (
-                            <span className="block text-[12px] font-semibold text-ember" data-testid={`request-stops-${r.id}`}>
-                              {r.pendingStops} 样申请终止，等确认
+            {waiting(list, 'h-64') ??
+              (list.data!.requests.length === 0 ? (
+                <EmptyState art="calm" title="还没有需求单" description={can('request.create') ? '点「提需求」登记要买的东西。' : undefined} />
+              ) : (
+                <Card className="overflow-hidden">
+                  <ul className="divide-y divide-line/70">
+                    {list.data!.requests.map((r) => (
+                      <li key={r.id} className="flex flex-wrap items-center hover:bg-paper-2 md:flex-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => open(r.id)}
+                          className={cn('grid min-w-0 flex-1 basis-full items-center gap-x-4 gap-y-1 px-4 py-3 text-left md:grid-cols-[150px_minmax(0,1fr)_150px_minmax(76px,auto)]', DOC_ROW.grid)}
+                          data-testid={`request-row-${r.id}`}
+                        >
+                          <span className="num flex items-start gap-2 text-[13.5px] font-bold">
+                            <PriorityDot priority={r.priority} className="mt-1.5" />
+                            <span>
+                              {r.docNo}
+                              <span className="block font-sans text-[12px] font-medium text-ink-3">{formatDateTime(r.submittedAt)}</span>
                             </span>
-                          )}
-                          {r.lockedToday && (
-                            <span className="block text-[12px] font-semibold text-clay" data-testid={`request-locked-${r.id}`}>
-                              截单以后提交，{r.approvableOn} 起可以通过
+                          </span>
+                          <span className={DOC_ROW.summary}>
+                            <span className="block truncate text-[13.5px] font-semibold">
+                              {r.summary || '—'}
+                              {r.lineCount > 3 ? ` 等 ${r.lineCount} 行` : ''}
                             </span>
-                          )}
-                        </span>
-                        <span className="hidden text-[12.5px] text-ink-2 md:block">
-                          {r.status === 'approved' ? `已下单 ${r.orderedLines}/${r.lineCount} 行 · 到货 ${r.receivedLines} 行` : `${r.lineCount} 行`}
-                        </span>
-                        {/* Badge 不带测试标识，外面包一层 */}
-                        <span className={DOC_ROW.status} data-testid={`request-status-${r.id}`}>
-                          <Badge tone={statusTone(r)}>{requestStatusLabel(r)}</Badge>
-                        </span>
-                      </button>
-                      {rowToPo(r) ? (
-                        <Link to={toPoPath(r.openLineIds)} className="ml-auto shrink-0 pr-4 pb-3 md:pb-0" data-testid={`request-row-to-po-${r.id}`}>
-                          <Button variant="secondary" size="sm" icon={<ShoppingCart className="size-3.5" />}>
-                            转采购单
-                          </Button>
-                        </Link>
-                      ) : (
-                        // 这一页有的行带按钮：没有按钮的行在电脑上留一样宽，上下几行的列才对得齐
-                        list.data!.requests.some(rowToPo) && <span className="hidden w-[114px] shrink-0 md:block" aria-hidden />
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              </Card>
-            )}
+                            <span className="block truncate text-[12px] text-ink-3">
+                              {r.department.name} · {r.requester.name}
+                              {r.needBy ? ` · 期望 ${r.needBy} 到货` : ''}
+                              {r.source === 'import' ? ' · 集采导入' : r.source === 'sheet' ? ' · 表格导入' : r.source === 'mall' ? ` · 商城 ${r.externalNo ?? ''}` : ''}
+                            </span>
+                            {r.pendingStops > 0 && (
+                              <span className="block text-[12px] font-semibold text-ember" data-testid={`request-stops-${r.id}`}>
+                                {r.pendingStops} 样申请终止，等确认
+                              </span>
+                            )}
+                            {r.lockedToday && (
+                              <span className="block text-[12px] font-semibold text-clay" data-testid={`request-locked-${r.id}`}>
+                                截单以后提交，{r.approvableOn} 起可以通过
+                              </span>
+                            )}
+                          </span>
+                          <span className="hidden text-[12.5px] text-ink-2 md:block">
+                            {r.status === 'approved' ? `已下单 ${r.orderedLines}/${r.lineCount} 行 · 到货 ${r.receivedLines} 行` : `${r.lineCount} 行`}
+                          </span>
+                          {/* Badge 不带测试标识，外面包一层 */}
+                          <span className={DOC_ROW.status} data-testid={`request-status-${r.id}`}>
+                            <Badge tone={statusTone(r)}>{requestStatusLabel(r)}</Badge>
+                          </span>
+                        </button>
+                        {rowToPo(r) ? (
+                          <Link to={toPoPath(r.openLineIds)} className="ml-auto shrink-0 pr-4 pb-3 md:pb-0" data-testid={`request-row-to-po-${r.id}`}>
+                            <Button variant="secondary" size="sm" icon={<ShoppingCart className="size-3.5" />}>
+                              转采购单
+                            </Button>
+                          </Link>
+                        ) : (
+                          // 这一页有的行带按钮：没有按钮的行在电脑上留一样宽，上下几行的列才对得齐
+                          list.data!.requests.some(rowToPo) && <span className="hidden w-[114px] shrink-0 md:block" aria-hidden />
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </Card>
+              ))}
           </>
         )}
       </div>
@@ -580,8 +580,7 @@ function RequestSheet({ id, onClose }: { id: number | null; onClose: () => void 
   const [checking, setChecking] = useState(false);
   // 退回商城的单（8.2.6）：逐项标的「本次必补」
   const [fixItems, setFixItems] = useState<MallFixItemInput[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { run, busy, error } = useRun();
   const r = request.data;
   const review = can('request.review');
   const mine = !!r && (r.requester.id === session.staff.id || session.staff.role === 'owner');
@@ -592,40 +591,25 @@ function RequestSheet({ id, onClose }: { id: number | null; onClose: () => void 
 
   const act = async (action: 'approve' | 'return' | 'reject' | 'cancel' | 'dept-confirm' | 'dept-return', reason?: string) => {
     if (!r) return;
-    setBusy(true);
-    setError(null);
-    try {
+    await run(async () => {
       const body = action === 'return' && r.source === 'mall' ? { reason, fixItems } : reason ? { reason } : {};
       await api.post<PurchaseRequest>(`/api/erp/requests/${r.id}/${action}`, body);
       if (action === 'return') setFixItems([]);
       await invalidate();
       setReasonFor(null);
       toast({ tone: 'success', title: { approve: '已通过', return: '已退回', reject: '已定为不采购', cancel: '已撤回', 'dept-confirm': '主管已确认', 'dept-return': '主管已退回' }[action] });
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
+    });
   };
 
   return (
     <Sheet open={!!id} onClose={onClose} label="需求单" width="w-[min(600px,100vw)]">
-      <div className="flex items-center gap-3 border-b border-line px-5 py-4">
-        <span className="flex size-8 items-center justify-center rounded-full bg-pine-soft text-pine">
-          <ClipboardList className="size-4" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className="num text-[16px] font-bold">{r?.docNo ?? '需求单'}</p>
-          {r && (
-            <p className="text-[12.5px] text-ink-3">
-              {r.department.name} · {r.requester.name} · {formatDateTime(r.createdAt)}
-            </p>
-          )}
-        </div>
-        <button type="button" onClick={onClose} className="rounded-md p-1.5 text-ink-3 hover:bg-paper-2" aria-label="关闭">
-          <X className="size-5" />
-        </button>
-      </div>
+      <SheetTitle icon={<ClipboardList className="size-4" />} tone="bg-pine-soft text-pine" title={r?.docNo ?? '需求单'} onClose={onClose}>
+        {r && (
+          <>
+            {r.department.name} · {r.requester.name} · {formatDateTime(r.createdAt)}
+          </>
+        )}
+      </SheetTitle>
       <div className="scroll-thin min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4" data-testid="request-sheet">
         {/* 去补发没收到结果的（8.2.32 R1）：在这里查回、原样重提或确认作废 */}
         {canReissue && <ErpPendingPanel types={['request_dispatch']} className="space-y-2" />}

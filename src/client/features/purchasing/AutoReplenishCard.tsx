@@ -10,6 +10,7 @@ import { useCan, useSession } from '../../lib/session';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Input } from '../../components/ui';
 import { useInvalidateAll } from './queries';
+import { useRun } from '../inventory/useRun';
 
 interface AutoRun {
   date: string;
@@ -32,7 +33,7 @@ export function AutoReplenishCard() {
   const qc = useQueryClient();
   const invalidateAll = useInvalidateAll();
   const info = useQuery({ queryKey: ['purchasing', 'auto-replenish'], queryFn: () => api.get<AutoInfo>('/api/purchase-suggestions/auto') });
-  const [busy, setBusy] = useState(false);
+  const { run: attempt, busy } = useRun({ toastErrors: true });
   const [time, setTime] = useState<string | null>(null);
   if (!info.data) return null;
   const { rules, runs } = info.data;
@@ -50,9 +51,8 @@ export function AutoReplenishCard() {
       toast({ tone: 'error', title: errorMessage(e) });
     }
   };
-  const run = async () => {
-    setBusy(true);
-    try {
+  const run = () =>
+    attempt(async () => {
       const r = await api.post<AutoRun | null>('/api/purchase-suggestions/auto/run');
       toast({
         tone: r?.error ? 'error' : 'success',
@@ -60,12 +60,7 @@ export function AutoReplenishCard() {
         body: r?.skippedNoSupplier ? `${r.skippedNoSupplier} 样没有供应商，要先在下面选供应商` : undefined,
       });
       await refresh();
-    } catch (e) {
-      toast({ tone: 'error', title: errorMessage(e) });
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
   return (
     <Card className="flex flex-wrap items-center gap-x-3 gap-y-2 p-4 text-[13.5px]" data-testid="auto-replenish">
       <Bot className="size-4 shrink-0 text-ink-3" />

@@ -14,8 +14,8 @@ import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { Dialog } from '../../components/Overlay';
 import { ReasonDialog } from '../../components/ReasonDialog';
 import { Badge, Button, Card, ConfirmCheck, Field, Notice, Textarea } from '../../components/ui';
-import { useErpSubmit } from '../dept-items/useErpSubmit';
-import { DialogActions } from '../inventory/formParts';
+import { useDeptSubmit } from '../dept-items/useDeptSubmit';
+import { DialogActions, AreaField } from '../inventory/formParts';
 
 const STATUS_TONE = { pending: 'yuzu', approved: 'neutral', declined: 'clay', withdrawn: 'neutral' } as const;
 const REASONS = ['不需要了', '数量报多了', '已经从别处买到', '型号选错了'];
@@ -33,7 +33,7 @@ export function RequestStopsPanel({ requestId, version }: { requestId: number; v
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ['inv', 'request-stops', requestId, version], queryFn: () => api.get<RequestStops>(`/api/erp/requests/${requestId}/stops`), placeholderData: (p) => p });
   const pending = useErpPending(['request_stop']);
-  const { submit, busy, error, clearError } = useErpSubmit('request_stop');
+  const { submit, busy, error, clearError } = useDeptSubmit('request_stop');
   const [asking, setAsking] = useState(false);
   const [ask, setAsk] = useState<Ask | null>(null);
   const url = `/api/erp/requests/${requestId}/stops`;
@@ -369,9 +369,7 @@ function ApproveDialog({
             已经问过供应商，没到的不再送来
           </ConfirmCheck>
         )}
-        <Field label="说明（选填）" htmlFor="stop-note">
-          <Textarea id="stop-note" value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} data-testid="stop-note" />
-        </Field>
+        <AreaField label="说明（选填）" id="stop-note" value={note} onValue={setNote} maxLength={200} data-testid="stop-note" />
         {error && <Notice tone="error" title={error} />}
       </div>
     </Dialog>

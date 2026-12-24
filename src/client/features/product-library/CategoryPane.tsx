@@ -8,7 +8,7 @@ import { cn } from '../../lib/utils';
 import { Dialog } from '../../components/Overlay';
 import { Badge, Button, Card, Field, IconButton, Input, Notice, Segmented, Skeleton } from '../../components/ui';
 import { countByCategory, LIBRARY_API, maybeApplied, useLibraryRefresh, writeErrorText } from './lib';
-import { DialogActions } from '../inventory/formParts';
+import { DialogActions, TextField } from '../inventory/formParts';
 
 type Editing = { mode: 'create'; parent: LibraryCategory | null } | { mode: 'edit'; category: LibraryCategory };
 
@@ -146,9 +146,7 @@ function CategoryDialog({ editing, onClose, onDone }: { editing: Editing; onClos
         <Field label="名称" htmlFor="category-name" error={error?.field === 'name' ? error.message : null}>
           <Input id="category-name" value={name} maxLength={CATEGORY_NAME_MAX} invalid={error?.field === 'name'} onChange={(e) => setName(e.target.value)} data-testid="category-name" />
         </Field>
-        <Field label="说明（选填）" htmlFor="category-note" hint="这一类放什么，给建档的同事看">
-          <Input id="category-note" value={note} maxLength={CATEGORY_NOTE_MAX} onChange={(e) => setNote(e.target.value)} data-testid="category-note" />
-        </Field>
+        <TextField label="说明（选填）" id="category-note" value={note} onValue={setNote} maxLength={CATEGORY_NOTE_MAX} data-testid="category-note" hint="这一类放什么，给建档的同事看" />
         {had && (
           <>
             <Field label="顺序" htmlFor="category-sort" error={error?.field === 'sortOrder' ? error.message : null} hint="同一级里从小到大排">

@@ -10,31 +10,12 @@ import { formatQty } from '@shared/quantity';
 import { PAYMENT_INTENT_LABELS, PRIORITY_LABELS, REQUEST_PRIORITIES, type MallPaymentIntent, type RequestPriority } from '@shared/requests';
 import { groupShopCart, shopCartCount, type ShopCart, type ShopCatalog } from '@shared/shop';
 import { cn } from '../../lib/utils';
-import { Badge, Button, Card, Field, Input, Notice, Select, Textarea } from '../../components/ui';
+import { Badge, Button, Card, Field, Input, Notice, Select } from '../../components/ui';
 import { PriorityDot } from '../requests/parts';
-import { MissingDeptNotice } from './ShopRequestForm';
-import { RowOptions, ValueOptions } from '../inventory/formParts';
+import { emptyHeader, headerBody, MissingDeptNotice, PRIORITY_HINT, type HeaderForm } from './ShopRequestForm';
+import { RowOptions, ValueOptions, TextField, AreaField } from '../inventory/formParts';
 
 const BASE = '/erp/shop';
-
-interface CheckoutHeaderState {
-  departmentId: string;
-  entityId: string;
-  contactName: string;
-  budgetProject: string;
-  needBy: string;
-  deliveryAddress: string;
-  paymentIntent: MallPaymentIntent;
-  priority: RequestPriority;
-  note: string;
-  purpose: string;
-}
-
-const PRIORITY_HINT: Record<RequestPriority, string> = {
-  urgent: '希望尽快采购（不跳过主管确认；正式的紧急采购仍按规定特批）',
-  high: '有明确时间要求，请优先安排',
-  normal: '按正常采购周期',
-};
 
 type Step = 1 | 2 | 3;
 
@@ -48,27 +29,12 @@ function draftKeyFor(staffId: number) {
   return `yuzu.shop.checkoutDraft.${staffId}`;
 }
 
-function defaultState(c: ShopCatalog): CheckoutHeaderState {
-  return {
-    departmentId: c.me.departmentId ? String(c.me.departmentId) : '',
-    entityId: String(c.stores.find((s) => s.id === c.storeId)?.entityId ?? ''),
-    contactName: '',
-    budgetProject: '',
-    needBy: '',
-    deliveryAddress: '',
-    paymentIntent: 'company_direct',
-    priority: 'normal',
-    note: '',
-    purpose: c.purposes.includes('其他') ? '其他' : (c.purposes[0] ?? ''),
-  };
-}
-
-function loadDraft(c: ShopCatalog, staffId: number): CheckoutHeaderState {
-  const base = defaultState(c);
+function loadDraft(c: ShopCatalog, staffId: number): HeaderForm {
+  const base = emptyHeader(c);
   try {
     const raw = sessionStorage.getItem(draftKeyFor(staffId));
     if (!raw) return base;
-    const saved = JSON.parse(raw) as Partial<CheckoutHeaderState>;
+    const saved = JSON.parse(raw) as Partial<HeaderForm>;
     const validDept = c.me.canPickDepartment ? (saved.departmentId && c.departments.some((d) => String(d.id) === saved.departmentId) ? saved.departmentId : base.departmentId) : base.departmentId;
     const validEntity = saved.entityId && c.entities.some((e) => String(e.id) === saved.entityId) ? saved.entityId : base.entityId;
     const validPurpose = saved.purpose && c.purposes.includes(saved.purpose) ? saved.purpose : base.purpose;
@@ -100,7 +66,7 @@ function clearCheckoutDraft(staffId: number) {
   }
 }
 
-function validateStep1(f: CheckoutHeaderState, c: ShopCatalog): Record<string, string> {
+function validateStep1(f: HeaderForm, c: ShopCatalog): Record<string, string> {
   const errs: Record<string, string> = {};
   if (!f.departmentId) errs.departmentId = c.me.canPickDepartment ? '请选择申请部门' : '你的员工档案还没有所属部门，补齐后才能提交';
   if (!f.entityId) errs.entityId = '请选择费用承担主体';
@@ -108,7 +74,7 @@ function validateStep1(f: CheckoutHeaderState, c: ShopCatalog): Record<string, s
   return errs;
 }
 
-function validateStep2(f: CheckoutHeaderState, c: ShopCatalog): Record<string, string> {
+function validateStep2(f: HeaderForm, c: ShopCatalog): Record<string, string> {
   const errs: Record<string, string> = {};
   if (!f.needBy) errs.needBy = '请选择期望到货日期';
   else if (f.needBy < c.today) errs.needBy = `期望到货日期不能早于今天（${c.today}）`;
@@ -135,9 +101,9 @@ export function ShopCheckoutView({
   blocked: boolean;
   submitted: boolean;
   onSubmit: (body: Record<string, unknown>, summary: string) => void;
-  renderRoutePreview: (f: CheckoutHeaderState) => ReactNode;
+  renderRoutePreview: (f: HeaderForm) => ReactNode;
 }) {
-  const [f, setF] = useState<CheckoutHeaderState>(() => loadDraft(c, staffId));
+  const [f, setF] = useState<HeaderForm>(() => loadDraft(c, staffId));
   const [step, setStep] = useState<Step>(1);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -161,7 +127,7 @@ export function ShopCheckoutView({
   // 看不到价的人（店主 2026-12-13，shared/request-prices.ts）：不显示运费、小计与预计总额
   const seesPrices = c.me.seesPrices;
 
-  const update = (patch: Partial<CheckoutHeaderState>) => {
+  const update = (patch: Partial<HeaderForm>) => {
     setF((prev) => ({ ...prev, ...patch }));
     const keys = Object.keys(patch);
     setErrors((prev) => {
@@ -172,55 +138,35 @@ export function ShopCheckoutView({
     });
   };
 
+  /** 去 target 这一步以前，把它前面几步都核对一遍：有缺的停在那一步、标出来 */
+  const ready = (target: Step): boolean => {
+    for (const [s, validate] of [
+      [1, validateStep1],
+      [2, validateStep2],
+    ] as const) {
+      const missing = target > s ? validate(f, c) : {};
+      if (Object.keys(missing).length > 0) {
+        setErrors(missing);
+        setStep(s);
+        return false;
+      }
+    }
+    return true;
+  };
+
   const goTo = (target: Step) => {
-    if (target > 1) {
-      const e1 = validateStep1(f, c);
-      if (Object.keys(e1).length > 0) {
-        setErrors(e1);
-        setStep(1);
-        return;
-      }
-    }
-    if (target > 2) {
-      const e2 = validateStep2(f, c);
-      if (Object.keys(e2).length > 0) {
-        setErrors(e2);
-        setStep(2);
-        return;
-      }
-    }
+    if (!ready(target)) return;
     setErrors({});
     setStep(target);
   };
 
   const handleSubmit = () => {
-    const e1 = validateStep1(f, c);
-    if (Object.keys(e1).length > 0) {
-      setErrors(e1);
-      setStep(1);
-      return;
-    }
-    const e2 = validateStep2(f, c);
-    if (Object.keys(e2).length > 0) {
-      setErrors(e2);
-      setStep(2);
-      return;
-    }
+    if (!ready(3)) return;
     const firstItemName = summary.groups[0]?.rows[0]?.item?.material.name ?? summary.materialRows[0]?.item?.material.name ?? '';
     const summaryText = `${firstItemName}${summary.lineCount > 1 ? ` 等 ${summary.lineCount} 行` : ''}`;
     onSubmit(
       {
-        storeId: c.storeId,
-        departmentId: f.departmentId ? Number(f.departmentId) : null,
-        entityId: Number(f.entityId),
-        contactName: f.contactName.trim() || staffDisplayName,
-        budgetProject: f.budgetProject.trim(),
-        needBy: f.needBy,
-        deliveryAddress: f.deliveryAddress.trim(),
-        paymentIntent: f.paymentIntent,
-        priority: f.priority,
-        note: f.note.trim(),
-        purpose: f.purpose,
+        ...headerBody(c, f, staffDisplayName),
         kind: 'catalog',
         // 按物品下单的行（ES38）跟在选了报价的行后面，按物品提：{ materialId, qtyMilli }
         lines: [...cart.lines, ...cart.materialLines.map((l) => ({ materialId: l.materialId, qtyMilli: l.qtyMilli }))],
@@ -317,9 +263,7 @@ export function ShopCheckoutView({
             <p className="text-[12.5px] text-ink-3">填清到货时间、收货地点与紧急程度。</p>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="期望到货日期" htmlFor="shop-needby" error={errors.needBy}>
-              <Input id="shop-needby" type="date" min={c.today} value={f.needBy} onChange={(e) => update({ needBy: e.target.value })} />
-            </Field>
+            <TextField label="期望到货日期" id="shop-needby" type="date" min={c.today} value={f.needBy} onValue={(v) => update({ needBy: v })} error={errors.needBy} />
             <Field label="收货地点" htmlFor="shop-address" error={errors.deliveryAddress}>
               <Input id="shop-address" value={f.deliveryAddress} maxLength={120} onChange={(e) => update({ deliveryAddress: e.target.value })} placeholder="例如：本店布草仓" />
             </Field>
@@ -359,9 +303,7 @@ export function ShopCheckoutView({
                 })}
               </div>
             </Field>
-            <Field label="用途与补充说明" htmlFor="shop-note" className="sm:col-span-2">
-              <Textarea id="shop-note" rows={2} maxLength={500} value={f.note} onChange={(e) => update({ note: e.target.value })} />
-            </Field>
+            <AreaField label="用途与补充说明" id="shop-note" rows={2} maxLength={500} value={f.note} onValue={(v) => update({ note: v })} fieldClassName="sm:col-span-2" />
           </div>
         </Card>
       )}

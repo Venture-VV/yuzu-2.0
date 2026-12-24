@@ -10,7 +10,7 @@ import { api } from '../../lib/api';
 import { ImagePicker } from '../../components/Images';
 import { Field, Input, Select } from '../../components/ui';
 import { usePurchaseRules } from './queries';
-import { ValueOptions, RowOptions } from '../inventory/formParts';
+import { ValueOptions, RowOptions, TextField } from '../inventory/formParts';
 
 export interface SelfState {
   reason: SelfReason | '';
@@ -89,9 +89,7 @@ export function SelfPurchaseFields({ s, set, disabled, onUploading }: { s: SelfS
           <ValueOptions values={SELF_PAY_METHODS} labels={SELF_PAY_METHOD_LABELS} />
         </Select>
       </Field>
-      <Field label="购买日期（选填）" htmlFor="po-self-date">
-        <Input id="po-self-date" type="date" value={s.boughtOn} disabled={disabled} onChange={(e) => put({ boughtOn: e.target.value })} className="h-10" />
-      </Field>
+      <TextField label="购买日期（选填）" id="po-self-date" type="date" value={s.boughtOn} onValue={(v) => put({ boughtOn: v })} disabled={disabled} className="h-10" />
       <div className="sm:col-span-2">
         <p className="mb-1.5 text-[13px] font-semibold text-ink-2">票据凭证（发票或收据照片，至少一张，最多 9 张）</p>
         <ImagePicker value={s.receipts} onChange={(receipts) => put({ receipts })} max={9} disabled={disabled} onBusyChange={onUploading} testId="po-self-receipts" />

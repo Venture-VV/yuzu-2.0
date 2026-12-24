@@ -37,7 +37,7 @@ import { DraftBox, draftLabel } from './DraftBox';
 import { deleteDraft, DRAFT_KEY, fetchDraft, useDraft, useDraftAutosave, useDrafts, useInvalidateDrafts, type DraftStatus } from './drafts';
 import { PriorityDot } from './parts';
 import { useInvalidateRequests, useRequest, useRequestMeta } from './queries';
-import { RowOptions, ValueOptions, codeAndName } from '../inventory/formParts';
+import { RowOptions, ValueOptions, codeAndName, TextField } from '../inventory/formParts';
 
 interface FormLine {
   key: string;
@@ -616,12 +616,8 @@ function RequestForm({
                 ]}
               />
             </Field>
-            <Field label="期望到货日期" htmlFor="rq-need" hint="选填">
-              <Input id="rq-need" type="date" value={needBy} min={session.calendarToday} disabled={busy} onChange={(e) => setNeedBy(e.target.value)} className="h-10" />
-            </Field>
-            <Field label="备注" htmlFor="rq-note">
-              <Input id="rq-note" value={note} maxLength={200} disabled={busy} onChange={(e) => setNote(e.target.value)} placeholder="可选" className="h-10" />
-            </Field>
+            <TextField label="期望到货日期" id="rq-need" type="date" value={needBy} onValue={setNeedBy} min={session.calendarToday} disabled={busy} className="h-10" hint="选填" />
+            <TextField label="备注" id="rq-note" value={note} onValue={setNote} maxLength={200} disabled={busy} placeholder="可选" className="h-10" />
           </section>
 
           <ul className="space-y-3">

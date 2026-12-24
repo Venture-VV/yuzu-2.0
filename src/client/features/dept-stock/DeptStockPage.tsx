@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { ClipboardCheck, Download, Droplets, FilePen, Flag, PackageCheck, PackagePlus, PackageX, Send, Undo2, X } from 'lucide-react';
+import { ClipboardCheck, Download, Droplets, FilePen, Flag, PackageCheck, PackagePlus, PackageX, Send, Undo2 } from 'lucide-react';
 import { COUNT_REASON_LABELS, INV_DOC_META, type DeptStockMeta, type InvDoc, type InvDocSummary, type InvDocType } from '@shared/inventory';
 import { formatQty } from '@shared/quantity';
 import { shiftDate } from '@shared/labels';
@@ -21,7 +21,7 @@ import { Money } from '../../components/Money';
 import { Sheet } from '../../components/Overlay';
 import { ReasonDialog } from '../../components/ReasonDialog';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, Card, IconButton, Input, Notice, Segmented, Select, Skeleton, Spinner, Textarea } from '../../components/ui';
+import { Badge, Button, Card, Input, Notice, Segmented, Select, Skeleton, Textarea } from '../../components/ui';
 import { ErpPage } from '../erp/ErpHome';
 import { Qty, SimRule, StatusChip } from '../inventory/parts';
 import { useDeptDoc, useDeptDocs, useDeptMeta, useDeptStock, useInvalidateDept } from './queries';
@@ -30,6 +30,8 @@ import { StocktakeNotice } from '../cycles/StocktakeNotice';
 import { DeptReturnsView, ReturnForm, ReturnSheet } from '../dept-items/DeptReturns';
 import { VirtualAssetSheet, VirtualAssetsView } from '../dept-items/VirtualAssets';
 import { ValueOptions, RowOptions } from '../inventory/formParts';
+import { waiting } from '../inventory/listParts';
+import { SheetClose, waitingSheet } from '../inventory/sheetParts';
 
 const VIEWS = ['stock', 'sign', 'docs', 'use', 'returns', 'virtual'] as const;
 type View = (typeof VIEWS)[number];
@@ -91,56 +93,57 @@ export function DeptStockPage() {
       }
     >
       <div className="space-y-4" data-testid="dept-stock-page">
-        {meta.isPending ? (
-          <Skeleton className="h-64" />
-        ) : meta.error ? (
-          <Notice tone="error" title={errorMessage(meta.error)} />
-        ) : !dept ? (
-          <Notice tone="warning" title="你的员工档案里还没有所属部门">
-            请店主在「后台 → 员工」里给你选所属部门，之后才能看本部门的小仓。
-          </Notice>
-        ) : (
-          <>
-            <div className="flex flex-wrap items-center gap-3">
-              {departments.length > 1 && (
-                <Select aria-label="部门" value={dept.id} onChange={(e) => set({ dept: e.target.value, doc: null })} fullWidth={false} className="w-40" data-testid="dept-select">
-                  {departments.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name}小仓
-                    </option>
-                  ))}
-                </Select>
-              )}
-              {/* 页签多了，手机上横着滑（同「物料发配记录」） */}
-              <div ref={tabs} className="scroll-thin -mx-1 flex max-w-full overflow-x-auto overscroll-x-contain px-1">
-                <Segmented<View>
-                  className="shrink-0"
-                  ariaLabel="本部门小仓视图"
-                  value={view}
-                  onChange={(v) => set({ view: v === 'stock' ? null : v })}
-                  options={[
-                    { value: 'stock', label: '结存' },
-                    { value: 'sign', label: `待签收${unsigned.data?.length ? ` ${unsigned.data.length}` : ''}` },
-                    { value: 'docs', label: '单据' },
-                    { value: 'use', label: '耗用记录' },
-                    // 部门自己的东西（店主 2026-12-23，docs/DEPT_ITEMS.md）
-                    { value: 'returns', label: '退库' },
-                    { value: 'virtual', label: '虚拟资产' },
-                  ]}
-                />
+        {waiting(meta, 'h-64') ??
+          (!dept ? (
+            <Notice tone="warning" title="你的员工档案里还没有所属部门">
+              请店主在「后台 → 员工」里给你选所属部门，之后才能看本部门的小仓。
+            </Notice>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center gap-3">
+                {departments.length > 1 && (
+                  <Select aria-label="部门" value={dept.id} onChange={(e) => set({ dept: e.target.value, doc: null })} fullWidth={false} className="w-40" data-testid="dept-select">
+                    {departments.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name}小仓
+                      </option>
+                    ))}
+                  </Select>
+                )}
+                {/* 页签多了，手机上横着滑（同「物料发配记录」） */}
+                <div ref={tabs} className="scroll-thin -mx-1 flex max-w-full overflow-x-auto overscroll-x-contain px-1">
+                  <Segmented<View>
+                    className="shrink-0"
+                    ariaLabel="本部门小仓视图"
+                    value={view}
+                    onChange={(v) => set({ view: v === 'stock' ? null : v })}
+                    options={[
+                      { value: 'stock', label: '结存' },
+                      { value: 'sign', label: `待签收${unsigned.data?.length ? ` ${unsigned.data.length}` : ''}` },
+                      { value: 'docs', label: '单据' },
+                      { value: 'use', label: '耗用记录' },
+                      // 部门自己的东西（店主 2026-12-23，docs/DEPT_ITEMS.md）
+                      { value: 'returns', label: '退库' },
+                      { value: 'virtual', label: '虚拟资产' },
+                    ]}
+                  />
+                </div>
               </div>
-            </div>
-            <DeptStocktakeNotice dept={dept} canCount={!!meta.data && (meta.data.canOperate || meta.data.canAudit)} />
-            {view === 'stock' && <StockList deptId={dept.id} />}
-            {view === 'sign' && <DocList deptId={dept.id} meta={meta.data!} filter={{ unsigned: '1' }} empty="没有待签收的领料" onOpen={(id) => set({ doc: String(id) })} />}
-            {view === 'docs' && <DocsView deptId={dept.id} meta={meta.data!} onOpen={(id) => set({ doc: String(id) })} />}
-            {view === 'use' && <ConsumptionView deptId={dept.id} meta={meta.data!} onOpen={(id) => set({ doc: String(id) })} />}
-            {view === 'returns' && (
-              <DeptReturnsView dept={dept} canOperate={meta.data!.canOperate && (session.staff.role === 'owner' || dept.id === meta.data!.myDepartmentId)} onOpen={(id) => set({ ret: String(id) })} />
-            )}
-            {view === 'virtual' && <VirtualAssetsView dept={dept} people={meta.data!.staff} onOpen={(id) => set({ va: String(id) })} />}
-          </>
-        )}
+              <DeptStocktakeNotice dept={dept} canCount={!!meta.data && (meta.data.canOperate || meta.data.canAudit)} />
+              {view === 'stock' && <StockList deptId={dept.id} />}
+              {view === 'sign' && <DocList deptId={dept.id} meta={meta.data!} filter={{ unsigned: '1' }} empty="没有待签收的领料" onOpen={(id) => set({ doc: String(id) })} />}
+              {view === 'docs' && <DocsView deptId={dept.id} meta={meta.data!} onOpen={(id) => set({ doc: String(id) })} />}
+              {view === 'use' && <ConsumptionView deptId={dept.id} meta={meta.data!} onOpen={(id) => set({ doc: String(id) })} />}
+              {view === 'returns' && (
+                <DeptReturnsView
+                  dept={dept}
+                  canOperate={meta.data!.canOperate && (session.staff.role === 'owner' || dept.id === meta.data!.myDepartmentId)}
+                  onOpen={(id) => set({ ret: String(id) })}
+                />
+              )}
+              {view === 'virtual' && <VirtualAssetsView dept={dept} people={meta.data!.staff} onOpen={(id) => set({ va: String(id) })} />}
+            </>
+          ))}
       </div>
       {dept && meta.data && <DeptDocSheet id={docId} dept={dept} meta={meta.data} onClose={() => set({ doc: null })} />}
       <ReturnSheet id={Number(params.get('ret')) || null} onClose={() => set({ ret: null })} />
@@ -295,13 +298,7 @@ function DeptDocDetail({ id, dept, meta, onClose }: { id: number; dept: { id: nu
   const [returning, setReturning] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  if (q.error) return <Notice tone="error" title={errorMessage(q.error)} className="m-5" />;
-  if (!q.data)
-    return (
-      <div className="flex flex-1 items-center justify-center">
-        <Spinner />
-      </div>
-    );
+  if (q.error || !q.data) return waitingSheet(q);
   const doc = q.data;
   const unit = (l: InvDoc['lines'][number]) => l.inventoryUnit;
   const canOperate = meta.canOperate;
@@ -347,9 +344,7 @@ function DeptDocDetail({ id, dept, meta, onClose }: { id: number; dept: { id: nu
             {doc.deptSign && <Badge tone="pine">已签收</Badge>}
           </div>
         </div>
-        <IconButton label="关闭" onClick={onClose} className="-mt-1 -mr-2">
-          <X className="size-[18px]" />
-        </IconButton>
+        <SheetClose onClose={onClose} className="-mt-1 -mr-2" />
       </header>
 
       <div className="scroll-thin min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">

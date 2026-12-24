@@ -5,12 +5,13 @@ import { useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { FileUp } from 'lucide-react';
 import type { ShopImageImportResult } from '@shared/shop';
-import { api, errorMessage } from '../../lib/api';
+import { api } from '../../lib/api';
 import { bytesToBase64 } from '../../lib/import-file';
 import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Notice, Segmented } from '../../components/ui';
 import { DialogActions } from '../inventory/formParts';
+import { useRun } from '../inventory/useRun';
 
 export function ShopImageImportButton({ disabled }: { disabled?: boolean }) {
   const [open, setOpen] = useState(false);
@@ -32,25 +33,17 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
   const [file, setFile] = useState<{ fileName: string; xlsxBase64: string } | null>(null);
   const [mode, setMode] = useState<'append' | 'replace'>('append');
   const [preview, setPreview] = useState<ShopImageImportResult | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { run, busy, error, setError } = useRun();
 
-  const send = async (f: { fileName: string; xlsxBase64: string }, m: 'append' | 'replace', apply: boolean) => {
-    setBusy(true);
-    setError(null);
-    try {
+  const send = (f: { fileName: string; xlsxBase64: string }, m: 'append' | 'replace', apply: boolean) =>
+    run(async () => {
       const r = await api.post<ShopImageImportResult>('/api/erp/shop/materials/images/import', { ...f, mode: m, apply });
       if (apply) {
         toast({ tone: 'success', title: `商品图已导入：改了 ${r.changedCount} 样物料` });
         void qc.invalidateQueries({ queryKey: ['shop'] });
         onClose();
       } else setPreview(r);
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
   const choose = async (f: File | undefined) => {
     setPreview(null);
