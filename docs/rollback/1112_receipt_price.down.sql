@@ -37,6 +37,7 @@ DROP FUNCTION yuzu_price_fix_guard();
 DROP TRIGGER inv_doc_lines_paper_price_guard ON inv_doc_lines;
 DROP FUNCTION yuzu_paper_price_guard();
 ALTER TABLE inv_docs DROP COLUMN price_fix_of;
+ALTER TABLE inv_doc_lines DROP COLUMN paper_price_by;
 ALTER TABLE inv_doc_lines DROP COLUMN paper_price_cents;
 
 -- 建议权限只撤 1112 自己加的（照它的配置日志），另记一条回滚

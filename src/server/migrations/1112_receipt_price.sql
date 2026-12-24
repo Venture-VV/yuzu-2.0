@@ -29,6 +29,11 @@ ON CONFLICT DO NOTHING;
 -- ───────────── ② 收货行：送货单上的实际价 ─────────────
 ALTER TABLE inv_doc_lines ADD COLUMN paper_price_cents bigint;
 ALTER TABLE inv_doc_lines ADD CONSTRAINT inv_doc_lines_paper_price_check CHECK (paper_price_cents IS NULL OR (paper_price_cents >= 0 AND po_line_id IS NOT NULL)) NOT VALID;
+ALTER TABLE inv_doc_lines ADD COLUMN paper_price_by bigint;
+ALTER TABLE inv_doc_lines ADD CONSTRAINT inv_doc_lines_paper_price_by_fkey FOREIGN KEY (paper_price_by) REFERENCES staff (id) NOT VALID;
+ALTER TABLE inv_doc_lines ADD CONSTRAINT inv_doc_lines_paper_price_by_check CHECK ((paper_price_cents IS NULL) = (paper_price_by IS NULL)) NOT VALID;
+CREATE INDEX inv_doc_lines_paper_price_by_idx ON inv_doc_lines (paper_price_by) WHERE paper_price_by IS NOT NULL;
+COMMENT ON COLUMN inv_doc_lines.paper_price_by IS '送货单上的价是谁填的：草稿由别人提交时，填价的人照样不能自己确认';
 COMMENT ON COLUMN inv_doc_lines.paper_price_cents IS '送货单上的实际价（分 / 采购单位），只在和采购单价不一样时填；入账按 price_cents，采购确认后另开差价单';
 
 -- ───────────── ③ 差价单与价格差 ─────────────
@@ -118,13 +123,13 @@ END $$;
 CREATE TRIGGER inv_docs_price_fix_guard BEFORE UPDATE OF price_fix_of ON inv_docs FOR EACH ROW EXECUTE FUNCTION yuzu_price_fix_guard();
 CREATE FUNCTION yuzu_paper_price_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF NEW.paper_price_cents IS DISTINCT FROM OLD.paper_price_cents
+  IF (NEW.paper_price_cents, NEW.paper_price_by) IS DISTINCT FROM (OLD.paper_price_cents, OLD.paper_price_by)
      AND EXISTS (SELECT 1 FROM inv_docs WHERE id = OLD.doc_id AND status IN ('confirmed', 'voided')) THEN
     RAISE EXCEPTION '已生效单据的明细不可修改' USING ERRCODE = 'P0001';
   END IF;
   RETURN NEW;
 END $$;
-CREATE TRIGGER inv_doc_lines_paper_price_guard BEFORE UPDATE OF paper_price_cents ON inv_doc_lines FOR EACH ROW EXECUTE FUNCTION yuzu_paper_price_guard();
+CREATE TRIGGER inv_doc_lines_paper_price_guard BEFORE UPDATE OF paper_price_cents, paper_price_by ON inv_doc_lines FOR EACH ROW EXECUTE FUNCTION yuzu_paper_price_guard();
 
 -- ───────────── ④ 操作编号与作废登记 ─────────────
 DO $$
