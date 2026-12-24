@@ -296,8 +296,8 @@ export async function holdRequestLines(tx: Tx, requestId: number, actorId: numbe
 export async function dropHolds(tx: Tx, requestId: number, nextMaterialIds: readonly number[], actorId: number): Promise<number[]> {
   const old = await tx<{ materialId: number }[]>`SELECT DISTINCT material_id FROM request_holds WHERE request_id = ${requestId}`;
   const oldIds = old.map((x) => Number(x.materialId));
-  if (!oldIds.length) return [];
   await lockStock(tx, [...oldIds, ...nextMaterialIds]);
+  if (!oldIds.length) return [];
   const gone = await tx<{ lineId: number; materialId: number; heldMilli: number }[]>`
     DELETE FROM request_holds WHERE request_id = ${requestId} RETURNING request_line_id AS line_id, material_id, held_milli`;
   for (const g of gone) {

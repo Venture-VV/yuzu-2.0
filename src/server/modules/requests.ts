@@ -851,12 +851,6 @@ export async function updateRequest(deps: Deps, requestId: number, raw: unknown,
     const nextMaterials = lines.flatMap((l) => (l.materialId === null ? [] : [l.materialId]));
     const freed = await dropHolds(tx, requestId, nextMaterials, actor.id);
     await closeApproval(tx, 'purchase_request', requestId, actor);
-    await tx`DELETE FROM purchase_request_line_images WHERE request_line_id IN (SELECT id FROM purchase_request_lines WHERE request_id = ${requestId})`;
-    await tx`DELETE FROM purchase_request_lines WHERE request_id = ${requestId}`;
-    await writeLines(tx, requestId, lines);
-    // 修改、退回后再提交都算重新提交：提交时间与截单后的最早可通过日期按这一次算（03）
-    const approvableOn = await approvableOnFor(tx, deps.config.timezone);
-    // 主管确认（8.0.17）：重新提交按这一次的内容与现在的规则、主管重新算；原来确认过的要重新确认
     const route = await decideRoute(tx, deps.config.timezone, {
       departmentId: r.departmentId,
       actor,
@@ -866,6 +860,12 @@ export async function updateRequest(deps: Deps, requestId: number, raw: unknown,
       allowed: !r.fromPetty,
       exceptRequestId: requestId,
     });
+    await tx`DELETE FROM purchase_request_line_images WHERE request_line_id IN (SELECT id FROM purchase_request_lines WHERE request_id = ${requestId})`;
+    await tx`DELETE FROM purchase_request_lines WHERE request_id = ${requestId}`;
+    await writeLines(tx, requestId, lines);
+    // 修改、退回后再提交都算重新提交：提交时间与截单后的最早可通过日期按这一次算（03）
+    const approvableOn = await approvableOnFor(tx, deps.config.timezone);
+    // 主管确认（8.0.17）：重新提交按这一次的内容与现在的规则、主管重新算；原来确认过的要重新确认
     const confirm = r.fromPetty
       ? await formalConfirm(tx, r.departmentId, actor, r.requesterId, lines)
       : route.route === 'standard'

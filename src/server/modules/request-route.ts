@@ -141,19 +141,20 @@ export function routeOf(items: readonly RequestLimitItem[], regular: boolean, en
   return { route: 'auto', note: `常规物资，不用审批${fresh.length ? `（${fresh.length} 样还没有用量，不按天数算）` : ''}` };
 }
 
-/** 提交时定走哪条路：锁住物料以后算。超量又没写原因的拒绝，告诉哪几样超了 */
+/** 提交时定走哪条路：锁住物料以后算，要在写明细之前调。超量又没写原因的拒绝，告诉哪几样超了 */
 export async function decideRoute(
   tx: Tx,
   timezone: string,
   o: { departmentId: number; actor: Actor; lines: readonly RouteLine[]; overReason?: string; note?: string; allowed?: boolean; overToStandard?: boolean; exceptRequestId?: number | null },
 ): Promise<RouteDecision> {
   const standard: RouteDecision = { route: 'standard', note: '', overReason: '' };
-  if (o.allowed === false || o.lines.some((l) => l.materialId === null)) return standard;
-  if ((await loadPurchaseRules(tx)).approvalFreeDays <= 0) return standard;
+  // 写明细之前先把物料锁齐：明细的外键会给物料加共享锁，留货时再升级成排他锁，就会和同时开的领料单、扣料单互相等
   await lockStock(
     tx,
-    o.lines.map((l) => l.materialId!),
+    o.lines.flatMap((l) => (l.materialId === null ? [] : [l.materialId])),
   );
+  if (o.allowed === false || o.lines.some((l) => l.materialId === null)) return standard;
+  if ((await loadPurchaseRules(tx)).approvalFreeDays <= 0) return standard;
   const { items, regular } = await requestLimits(tx, timezone, o.departmentId, o.lines, { exceptRequestId: o.exceptRequestId });
   const r = routeOf(items, regular, true);
   if (r.route !== 'gmo') return { ...r, overReason: '' };

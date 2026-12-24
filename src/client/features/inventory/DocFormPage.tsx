@@ -29,6 +29,7 @@ import {
 import { centsToInput, parseYuan } from '@shared/money';
 import { conversionText, formatQty, lineAmountCents, parseQty } from '@shared/quantity';
 import { api, ApiError, errorMessage, UncertainError } from '../../lib/api';
+import { TakeHeldDialog, takenHolds } from '../dept-request/holds';
 import { useCan, useReasons, useSession } from '../../lib/session';
 import { ReasonChips } from '../../components/ReasonChips';
 import { cn, uuid } from '../../lib/utils';
@@ -1697,6 +1698,15 @@ function DocForm({
             </Notice>
           )}
 
+          {/* 开领料单会用掉留给别的部门的货（docs/DEPT_ASSETS.md 第 7 节）：写了原因照开，用原来的操作编号 */}
+          {takenHolds(error) && (
+            <TakeHeldDialog
+              holds={takenHolds(error)!}
+              busy={false}
+              onClose={() => setError(null)}
+              onConfirm={(takeHeldReason) => void send({ ...buildBody('submit'), clientKey: form.clientKey, approveNow: needsApproval && approveNow, takeHeldReason })}
+            />
+          )}
           {phase.kind === 'uncertain' && (
             <Notice
               tone="warning"

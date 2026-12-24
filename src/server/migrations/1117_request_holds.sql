@@ -56,6 +56,7 @@ CREATE TABLE request_hold_events (
   actor_id         bigint,
   created_at       timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE request_hold_events ADD CONSTRAINT request_hold_events_material_id_fkey FOREIGN KEY (material_id) REFERENCES materials (id) NOT VALID;
 ALTER TABLE request_hold_events ADD CONSTRAINT request_hold_events_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES staff (id) NOT VALID;
 ALTER TABLE request_hold_events ADD CONSTRAINT request_hold_events_kind_check
   CHECK (kind IN ('take', 'refill', 'issue', 'free', 'shrink', 'move_out', 'move_in', 'release', 'requeue')) NOT VALID;
@@ -65,7 +66,7 @@ CREATE INDEX request_hold_events_material_idx ON request_hold_events (material_i
 CREATE INDEX request_hold_events_actor_id_idx ON request_hold_events (actor_id) WHERE actor_id IS NOT NULL;
 CREATE TRIGGER request_hold_events_append_only BEFORE UPDATE OR DELETE ON request_hold_events
   FOR EACH ROW EXECUTE FUNCTION yuzu_forbid_mutation();
-COMMENT ON TABLE request_hold_events IS '留货的变动记录，只追加。需求行、需求单、物料的编号有意不建外键：减别人的留货时手里只有物料的锁，外键会反过来去锁别人的需求单';
+COMMENT ON TABLE request_hold_events IS '留货的变动记录，只追加。需求行、需求单的编号有意不建外键：减别人的留货时手里只有物料的锁，外键会反过来去锁别人的需求单';
 COMMENT ON COLUMN request_hold_events.kind IS 'take 提交时留；refill 有货了补上；issue 发走；free 撤回、退回、终止、改单放出来；shrink 总仓不够了从后提交的减；move_out / move_in 库管调给别人；release 没来领、库管放掉；requeue 重新排队';
 COMMENT ON COLUMN request_hold_events.actor_id IS '谁操作的；系统自动调的为空';
 

@@ -763,8 +763,8 @@ export const POSITION_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>,
         ...perms,
         ...(inDepartments(key, COSTCARD_DAILY_DEPARTMENTS) ? (['costcard.daily'] as const) : []),
         ...(inDepartments(key, DEPT_STOCK_DEPARTMENTS) ? (['deptStock.operate'] as const) : []),
-        // 提申购（店主 2026-12-25 DA18，迁移 1119）：每个部门的负责人与员工都有，只能给自己部门提；库管不加
-        ...(inDepartments(key, LINED_DEPARTMENTS) ? (['request.create'] as const) : []),
+        // 提申购（店主 2026-12-25 DA18，迁移 1119）：有小仓的部门负责人与员工都有，只能给自己部门提；库管、保安部、客服部不加
+        ...(inDepartments(key, DEPT_STOCK_DEPARTMENTS) ? (['request.create'] as const) : []),
       ]),
     ],
   ]),

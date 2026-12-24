@@ -10,6 +10,7 @@ ALTER TABLE request_holds VALIDATE CONSTRAINT request_holds_amount_check;
 ALTER TABLE request_holds VALIDATE CONSTRAINT request_holds_paused_check;
 ALTER TABLE request_holds VALIDATE CONSTRAINT request_holds_since_check;
 
+ALTER TABLE request_hold_events VALIDATE CONSTRAINT request_hold_events_material_id_fkey;
 ALTER TABLE request_hold_events VALIDATE CONSTRAINT request_hold_events_actor_id_fkey;
 ALTER TABLE request_hold_events VALIDATE CONSTRAINT request_hold_events_kind_check;
 ALTER TABLE request_hold_events VALIDATE CONSTRAINT request_hold_events_after_check;

@@ -457,7 +457,7 @@ const IssueInput = z.object({
 });
 
 /** 会用掉留给别人的货时写的原因：同一个编号先被拦、补上原因再提，不算换了内容 */
-const withoutReason = <T extends { takeHeldReason?: string }>(x: T) => ({ ...x, clientKey: undefined, takeHeldReason: undefined });
+const withoutReason = <T extends object>(x: T): Record<string, unknown> => ({ ...x, clientKey: undefined, takeHeldReason: undefined });
 
 /**
  * 补发物料（文档 6.6）：从一行未完成的申请继续发，开一张部门领料单（与部门领料同一条路）并记一条发配记录。

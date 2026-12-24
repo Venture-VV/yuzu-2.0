@@ -555,6 +555,7 @@ export async function mallRequest(deps: Deps, actor: Actor, requestId: number): 
       customSpec: l.mall?.customSpec ?? null,
       stock: l.stock,
       centralStock: l.centralStock,
+      hold: l.hold,
       progress: {
         state: l.progress.state,
         poNo: l.progress.po?.docNo ?? null,
