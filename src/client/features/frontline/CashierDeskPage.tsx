@@ -79,6 +79,7 @@ import { deskSearchHandlers } from './cashierDeskSearch';
 import { keptCents, payEscOf, useHeldStore, usePayHeld } from './cashierDeskHeld';
 import { autoFocusField } from '../../lib/keysMode';
 import { usePayEntry, usePayMore, walletShortNote } from './cashierDeskPayNote';
+import { useOpErrorToast, useVisitOp } from './visitOps';
 
 export function CashierDeskPage() {
   const session = useSession();
@@ -254,29 +255,14 @@ export function CashierDeskPage() {
     if (refundOp.state.phase === 'error') toast({ tone: 'error', title: '押金没退成', body: refundOp.state.message });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refundOp.state]);
-  const swapOp = useFrontdeskOp<VisitDetail>({ type: 'tag_swap', visitId: selectedId, staffName: session.staff.displayName, pick: (found) => ('visit' in found ? found.visit : null) });
-  useEffect(() => {
-    if (swapOp.state.phase === 'error') toast({ tone: 'error', title: '牌没换成', body: swapOp.state.message });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [swapOp.state]);
-  const awayOp = useFrontdeskOp<VisitDetail>({ type: 'tag_away_lock', visitId: selectedId, staffName: session.staff.displayName, pick: (found) => ('visit' in found ? found.visit : null) });
+  const swapOp = useVisitOp('tag_swap', selectedId, session.staff.displayName, '牌没换成');
+  const awayOp = useVisitOp('tag_away_lock', selectedId, session.staff.displayName, '牌没锁成');
   // 外出改版 AW3：F2 那一问回车进来的「外出收预付」（收款区收这几张此刻的应收，收齐了锁牌；应收变了按新的数接着收）
   const awayPay = useAwayPayPlan({ paying, setPaying, awayOp, toast, reset: () => resetPay(), autoSubmit, setShowRows, inputRef });
   const awayPlan = awayPay.plan;
-  const backOp = useFrontdeskOp<VisitDetail>({ type: 'tag_away_unlock', visitId: selectedId, staffName: session.staff.displayName, pick: (found) => ('visit' in found ? found.visit : null) });
-  useEffect(() => {
-    if (awayOp.state.phase === 'error') toast({ tone: 'error', title: '牌没锁成', body: awayOp.state.message });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [awayOp.state]);
-  useEffect(() => {
-    if (backOp.state.phase === 'error') toast({ tone: 'error', title: '没解锁成', body: backOp.state.message });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [backOp.state]);
+  const backOp = useVisitOp('tag_away_unlock', selectedId, session.staff.displayName, '没解锁成');
   const moveOp = useFrontdeskOp<VisitDetail>({ type: 'line_move', visitId: selectedId, staffName: session.staff.displayName, pick: (found) => (found.type === 'line_move' ? found.visit : null) });
-  useEffect(() => {
-    if (moveOp.state.phase === 'error') toast({ tone: 'error', title: '没转成', body: moveOp.state.message });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [moveOp.state]);
+  useOpErrorToast(moveOp, '没转成');
   // CX78、CX82：只勾了团员（团里还有别人在店）就是团员结账：结账区与小票写本人应付、转给主手牌，不写单独结清的数、不出 TD8 的红字；
   // CX89 收款照普通买单，只收本人应付（leavePayRows），收齐以后办离场（teamLeave.pay）
   const leaveRoute = ticks.leave && payRoute({ locked: op.locked, open, backfill: backfill.state.active, merged: mates.some((m) => m.merged) }) === 'team';
@@ -461,11 +447,7 @@ export function CashierDeskPage() {
     return (catalog.data?.items ?? []).filter((i) => i.active && (i.name.toLowerCase().includes(raw) || (!!itemWord && pinyinInitials(i.name).startsWith(itemWord)))).slice(0, 8);
   }, [itemQ, itemWord, catalog.data]);
   const itemPick = itemMatches[Math.min(itemCur, Math.max(0, itemMatches.length - 1))];
-  const chargeOp = useFrontdeskOp<VisitDetail>({ type: 'bill_post', visitId: selectedId, staffName: session.staff.displayName, pick: (found) => ('visit' in found ? found.visit : null) });
-  useEffect(() => {
-    if (chargeOp.state.phase === 'error') toast({ tone: 'error', title: '没加上', body: chargeOp.state.message });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chargeOp.state]);
+  const chargeOp = useVisitOp('bill_post', selectedId, session.staff.displayName, '没加上');
   const addItem = async (i: ServiceItem) => {
     if (!v || !open) return;
     setItemQ('');
