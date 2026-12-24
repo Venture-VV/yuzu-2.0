@@ -21,6 +21,7 @@ import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, MoneyInput, Notice, Select, Skeleton } from '../../components/ui';
 import { ErpPage } from '../erp/ErpHome';
 import { monthRange, search, useHandlers, useInvalidateExpenses, usePettyAccounts, usePettyJournal } from './queries';
+import { DialogActions, RowOptions } from '../inventory/formParts';
 
 const KIND_TONE: Record<PettyJournalKind, string> = { advance: 'text-lake', expense: 'text-clay', offset: 'text-clay', return: 'text-ink-2', topup: 'text-pine' };
 
@@ -314,16 +315,7 @@ function AccountDialog({ row, onClose }: { row: PettyAccountRow | null; onClose:
       onClose={busy ? () => {} : onClose}
       title={`${row?.department.name ?? ''} · 保管人与定额`}
       description="定额：这个部门平时手里留多少备用金；设了之后看板显示「建议补足」，打款超过定额时提示（不拦）"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} onClick={() => void save()} data-testid="petty-account-save">
-            保存
-          </Button>
-        </>
-      }
+      footer={<DialogActions onCancel={onClose} busy={busy} onConfirm={save} testId="petty-account-save" confirmLabel="保存" />}
     >
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="text-sm text-ink-2 sm:col-span-2">
@@ -335,11 +327,7 @@ function AccountDialog({ row, onClose }: { row: PettyAccountRow | null; onClose:
         <Field label="保管人" htmlFor="pa-custodian">
           <Select disabled={!!row?.custodian} id="pa-custodian" value={custodianId} onChange={(e) => setCustodianId(e.target.value)} data-testid="pa-custodian">
             <option value="">请选择保管人</option>
-            {handlers.data?.map((h) => (
-              <option key={h.id} value={h.id}>
-                {h.name}
-              </option>
-            ))}
+            <RowOptions rows={handlers.data} />
           </Select>
         </Field>
         <Field label="定额" htmlFor="pa-limit" hint="留空 = 不设定额">

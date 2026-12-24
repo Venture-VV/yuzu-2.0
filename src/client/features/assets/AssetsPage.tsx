@@ -33,6 +33,7 @@ import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, MoneyInput, Notice, Segmented, Select, Skeleton } from '../../components/ui';
 import { ErpPage } from '../erp/ErpHome';
 import { useDepartments } from '../inventory/queries';
+import { DialogActions, ValueOptions, RowOptions } from '../inventory/formParts';
 
 const KEY = ['erp', 'assets'] as const;
 type Tab = 'cards' | 'stocktake';
@@ -87,11 +88,7 @@ export function AssetsPage() {
               <Input fullWidth={false} value={q} onChange={(e) => setQ(e.target.value)} placeholder="编号、名称、保管人" className="h-9 w-56" aria-label="搜索资产" />
               <Select fullWidth={false} value={status} onChange={(e) => setStatus(e.target.value as AssetStatus | '')} className="h-9 w-32 text-[13px]" aria-label="状态">
                 <option value="">全部状态</option>
-                {ASSET_STATUSES.map((s) => (
-                  <option key={s} value={s}>
-                    {ASSET_STATUS_LABELS[s]}
-                  </option>
-                ))}
+                <ValueOptions values={ASSET_STATUSES} labels={ASSET_STATUS_LABELS} />
               </Select>
             </div>
             <DataTable
@@ -235,16 +232,7 @@ function CreateDialog({ open, onClose }: { open: boolean; onClose: () => void })
       onClose={busy ? () => {} : onClose}
       title="建资产卡片"
       width="max-w-2xl"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!!problem} onClick={() => void submit()} data-testid="asset-create-confirm">
-            建卡
-          </Button>
-        </>
-      }
+      footer={<DialogActions onCancel={onClose} busy={busy} disabled={!!problem} onConfirm={submit} testId="asset-create-confirm" confirmLabel="建卡" />}
     >
       <div className="space-y-3">
         <Segmented<'manual' | 'receipt'>
@@ -287,21 +275,13 @@ function CreateDialog({ open, onClose }: { open: boolean; onClose: () => void })
           </Field>
           <Field label="类别" htmlFor="as-cat">
             <Select id="as-cat" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value as AssetCategory })} className="h-10">
-              {ASSET_CATEGORIES.map((c) => (
-                <option key={c} value={c}>
-                  {ASSET_CATEGORY_LABELS[c]}
-                </option>
-              ))}
+              <ValueOptions values={ASSET_CATEGORIES} labels={ASSET_CATEGORY_LABELS} />
             </Select>
           </Field>
           <Field label="使用部门" htmlFor="as-dept">
             <Select id="as-dept" value={form.departmentId} onChange={(e) => setForm({ ...form, departmentId: e.target.value })} className="h-10">
               <option value="">不分部门</option>
-              {(departments.data ?? []).map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                </option>
-              ))}
+              <RowOptions rows={departments.data} />
             </Select>
           </Field>
           <Field label="存放位置" htmlFor="as-loc">
@@ -383,11 +363,7 @@ function AssetSheet({ id, manage, onClose }: { id: number | null; manage: boolea
             <div className="grid gap-2 rounded-md bg-paper-2 p-2.5 sm:grid-cols-4">
               <Select value={transfer.departmentId} onChange={(e) => setTransfer({ ...transfer, departmentId: e.target.value })} className="h-9" aria-label="使用部门">
                 <option value="">不分部门</option>
-                {(departments.data ?? []).map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name}
-                  </option>
-                ))}
+                <RowOptions rows={departments.data} />
               </Select>
               <Input value={transfer.location} maxLength={60} onChange={(e) => setTransfer({ ...transfer, location: e.target.value })} placeholder="存放位置" className="h-9" />
               <Input value={transfer.keeper} maxLength={20} onChange={(e) => setTransfer({ ...transfer, keeper: e.target.value })} placeholder="保管人" className="h-9" />
@@ -502,11 +478,7 @@ function StocktakeView({ manage }: { manage: boolean }) {
         <div className="flex flex-wrap items-center gap-2">
           <Select fullWidth={false} value={dept} onChange={(e) => setDept(e.target.value)} className="h-9 w-40 text-[13px]" aria-label="盘点范围">
             <option value="">全部资产</option>
-            {(departments.data ?? []).map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name}
-              </option>
-            ))}
+            <RowOptions rows={departments.data} />
           </Select>
           <Button size="sm" variant="primary" icon={<ScanLine className="size-4" />} onClick={() => void start()} data-testid="stocktake-start">
             开始盘点

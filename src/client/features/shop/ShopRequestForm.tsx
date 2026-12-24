@@ -11,6 +11,7 @@ import { useCan, useSession } from '../../lib/session';
 import { cn } from '../../lib/utils';
 import { Badge, Button, Card, Field, Input, Select, Skeleton, Textarea } from '../../components/ui';
 import { PriorityDot } from '../requests/parts';
+import { RowOptions, ValueOptions } from '../inventory/formParts';
 
 export interface HeaderForm {
   departmentId: string;
@@ -89,11 +90,7 @@ export function HeaderFields({ c, f, set, invalid = [] }: { c: ShopCatalog; f: H
         <Field label={<Req>申请部门</Req>} htmlFor="shop-dept" hint={c.me.departmentId || f.departmentId ? undefined : <MissingDeptNotice testId="shop-dept-hint" pickable />}>
           <Select id="shop-dept" aria-required aria-invalid={bad('departmentId')} value={f.departmentId} onChange={(e) => set({ ...f, departmentId: e.target.value })}>
             <option value="">请选择</option>
-            {c.departments.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name}
-              </option>
-            ))}
+            <RowOptions rows={c.departments} />
           </Select>
         </Field>
       ) : (
@@ -107,11 +104,7 @@ export function HeaderFields({ c, f, set, invalid = [] }: { c: ShopCatalog; f: H
       <Field label={<Req>费用承担主体</Req>} htmlFor="shop-entity">
         <Select id="shop-entity" aria-required aria-invalid={bad('entityId')} value={f.entityId} onChange={(e) => set({ ...f, entityId: e.target.value })}>
           <option value="">请选择</option>
-          {c.entities.map((e) => (
-            <option key={e.id} value={e.id}>
-              {e.name}
-            </option>
-          ))}
+          <RowOptions rows={c.entities} />
         </Select>
       </Field>
       <Field label={<Req>预算项目 / 费用归属</Req>} htmlFor="shop-budget">
@@ -141,20 +134,12 @@ export function HeaderFields({ c, f, set, invalid = [] }: { c: ShopCatalog; f: H
       </Field>
       <Field label="用途" htmlFor="shop-purpose">
         <Select id="shop-purpose" value={f.purpose} onChange={(e) => set({ ...f, purpose: e.target.value })}>
-          {c.purposes.map((p) => (
-            <option key={p} value={p}>
-              {p}
-            </option>
-          ))}
+          <ValueOptions values={c.purposes} />
         </Select>
       </Field>
       <Field label="拟定支付方式" htmlFor="shop-pay">
         <Select id="shop-pay" value={f.paymentIntent} onChange={(e) => set({ ...f, paymentIntent: e.target.value as MallPaymentIntent })}>
-          {(Object.keys(PAYMENT_INTENT_LABELS) as MallPaymentIntent[]).map((k) => (
-            <option key={k} value={k}>
-              {PAYMENT_INTENT_LABELS[k]}
-            </option>
-          ))}
+          <ValueOptions values={Object.keys(PAYMENT_INTENT_LABELS) as MallPaymentIntent[]} labels={PAYMENT_INTENT_LABELS} />
         </Select>
       </Field>
       <Field label="紧急程度" hint={PRIORITY_HINT[f.priority]} className="sm:col-span-2">

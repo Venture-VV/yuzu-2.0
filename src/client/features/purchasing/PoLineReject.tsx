@@ -15,6 +15,7 @@ import { formatDateTime, uuid } from '../../lib/utils';
 import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Field, Input, InfoItem as Info, Notice } from '../../components/ui';
+import { DialogActions } from '../inventory/formParts';
 
 type Kind = 'reissue' | 'close';
 const urlOf = (poId: number, lineId: number, kind: Kind) => `/api/purchase-orders/${poId}/lines/${lineId}/${kind === 'reissue' ? 'reject-reissue' : 'close-as-rejected'}`;
@@ -108,14 +109,15 @@ function RejectDialog({ po, line, kind, onClose }: { po: PurchaseOrder; line: Po
       title={kind === 'reissue' ? `要求补发：${line.materialName}` : `按实收关闭 ${po.docNo}`}
       width="max-w-md"
       footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            取消
-          </Button>
-          <Button variant={kind === 'close' ? 'danger' : 'primary'} loading={busy} onClick={() => void submit()} data-testid="po-reject-submit">
-            {kind === 'reissue' ? '确认要求补发' : '确认关闭'}
-          </Button>
-        </>
+        <DialogActions
+          onCancel={onClose}
+          keepCancel
+          busy={busy}
+          danger={kind === 'close'}
+          onConfirm={submit}
+          testId="po-reject-submit"
+          confirmLabel={kind === 'reissue' ? '确认要求补发' : '确认关闭'}
+        />
       }
     >
       <div className="space-y-3 text-[13.5px]" data-testid={kind === 'reissue' ? 'po-reject-reissue-modal' : 'po-reject-close-modal'}>

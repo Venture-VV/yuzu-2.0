@@ -19,6 +19,7 @@ import { Badge, Button, Card, Field, IconButton, InfoItem, Input, Notice, Segmen
 import { useDeptStock } from '../dept-stock/queries';
 import { useDeptReturn, useDeptReturns, useSupplierHints } from './queries';
 import { useErpSubmit } from './useErpSubmit';
+import { DialogActions } from '../inventory/formParts';
 
 const URL = '/api/erp/dept-returns';
 const STATUS_TONE = { submitted: 'yuzu', received: 'pine', rejected: 'clay', cancelled: 'neutral' } as const;
@@ -159,12 +160,7 @@ export function ReturnForm({ open, onClose, deptId, issue }: { open: boolean; on
       footer={
         <>
           {problem && <p className="min-w-0 basis-full self-center text-[12.5px] sm:flex-1 sm:basis-40 text-ink-2">{problem}</p>}
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!!problem} onClick={() => void save()} data-testid="return-submit">
-            申请退库
-          </Button>
+          <DialogActions onCancel={onClose} busy={busy} disabled={!!problem} onConfirm={save} testId="return-submit" confirmLabel="申请退库" />
         </>
       }
     >

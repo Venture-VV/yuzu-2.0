@@ -16,6 +16,7 @@ import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Field, Input, Notice, Select, Skeleton } from '../../components/ui';
 import { useApprovers, useDelegations, useRefreshAfterApproval } from './queries';
+import { DialogActions, RowOptions } from '../inventory/formParts';
 
 const DELEGATION_PENDING = ['approval_delegation'] as const;
 
@@ -150,47 +151,21 @@ function DelegationDialog({ open, onClose }: { open: boolean; onClose: () => voi
   };
   const people = approvers.data ?? [];
   return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      title="设代理人"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} onClick={() => void save()} data-testid="delegation-save">
-            保存
-          </Button>
-        </>
-      }
-    >
+    <Dialog open={open} onClose={onClose} title="设代理人" footer={<DialogActions onCancel={onClose} keepCancel busy={busy} onConfirm={save} testId="delegation-save" confirmLabel="保存" />}>
       <div className="space-y-3">
         {error && <Notice tone="error" title={error} />}
         {manage && (
           <Field label="谁请假（被代理的人）" htmlFor="del-staff">
             <Select id="del-staff" value={staffId} onChange={(e) => setStaffId(Number(e.target.value))}>
               <option value={session.staff.id}>我自己</option>
-              {people
-                .filter((p) => p.id !== session.staff.id)
-                .map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
+              <RowOptions rows={people.filter((p) => p.id !== session.staff.id)} />
             </Select>
           </Field>
         )}
         <Field label="代理人" htmlFor="del-delegate" hint="要有审批中心的权限">
           <Select id="del-delegate" value={delegateId} onChange={(e) => setDelegateId(e.target.value)} data-testid="delegation-delegate">
             <option value="">请选择</option>
-            {people
-              .filter((p) => p.id !== staffId)
-              .map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
+            <RowOptions rows={people.filter((p) => p.id !== staffId)} />
           </Select>
         </Field>
         <div className="grid grid-cols-2 gap-3">

@@ -18,6 +18,7 @@ import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Notice, Select } from '../../components/ui';
 import { useSuppliers } from '../inventory/queries';
 import { pk } from './queries';
+import { RowOptions } from '../inventory/formParts';
 
 const linksKey = (what: 'event' | 'po', id: number) => [...pk.all, 'supplier-links', what, id] as const;
 
@@ -145,11 +146,7 @@ export function SourcingSupplierLinks({ eventId, open }: { eventId: number; open
             data-testid="supplier-link-supplier"
           >
             <option value="">选供应商</option>
-            {(suppliers.data ?? []).map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
+            <RowOptions rows={suppliers.data} />
           </Select>
           <Button
             size="sm"

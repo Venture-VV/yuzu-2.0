@@ -15,6 +15,7 @@ import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Notice, Select, Skeleton } from '../../components/ui';
 import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { SkuImportButton } from './SkuImport';
+import { ValueOptions } from '../inventory/formParts';
 
 const key = ['shop', 'skus'] as const;
 
@@ -240,11 +241,7 @@ function CoreFields({ f, set }: { f: Form; set: (f: Form) => void }) {
       </Field>
       <Field label="税率" htmlFor="sku-tax">
         <Select id="sku-tax" value={f.taxRateBp} onChange={(e) => set({ ...f, taxRateBp: e.target.value })}>
-          {SHOP_TAX_RATES.map((t) => (
-            <option key={t} value={t}>
-              {formatTaxRate(t)}
-            </option>
-          ))}
+          <ValueOptions values={SHOP_TAX_RATES} labels={formatTaxRate} />
         </Select>
       </Field>
       <Field label="起订量" htmlFor="sku-moq">

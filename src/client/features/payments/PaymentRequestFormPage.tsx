@@ -21,6 +21,7 @@ import { Button, Card, Field, Input, MoneyInput, Notice, Select, Skeleton, Texta
 import { useErpAccess } from '../erp/access';
 import { ErpPage } from '../erp/ErpHome';
 import { useInvalidatePayments, usePaymentMeta, usePaymentPlan, usePaymentRequest, usePaymentRules, useRequestableItems } from './queries';
+import { ValueOptions, RowOptions } from '../inventory/formParts';
 
 export function PaymentRequestFormPage() {
   const can = useCan();
@@ -241,11 +242,7 @@ function Form({ existing }: { existing: PaymentRequestDetail | null }) {
             </Field>
             <Field label="付款节点" htmlFor="rq-stage">
               <Select id="rq-stage" value={stage} disabled={!!existing} onChange={(e) => setStage(e.target.value as PaymentStage)} data-testid="request-stage">
-                {PAYMENT_STAGES.map((s) => (
-                  <option key={s} value={s}>
-                    {PAYMENT_STAGE_LABELS[s]}
-                  </option>
-                ))}
+                <ValueOptions values={PAYMENT_STAGES} labels={PAYMENT_STAGE_LABELS} />
               </Select>
             </Field>
           </div>
@@ -297,11 +294,7 @@ function Form({ existing }: { existing: PaymentRequestDetail | null }) {
           <Field label="供应商" htmlFor="rq-supplier">
             <Select id="rq-supplier" value={supplierId ?? ''} disabled={!!existing} onChange={(e) => (setSupplierId(Number(e.target.value) || null), setTargets({}))} data-testid="request-supplier">
               <option value="">选择供应商</option>
-              {(meta.data?.suppliers ?? []).map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
+              <RowOptions rows={meta.data?.suppliers} />
             </Select>
           </Field>
           {supplierId && items.isPending && <Skeleton className="h-24" />}

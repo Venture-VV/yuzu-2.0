@@ -49,6 +49,7 @@ import { useInvalidateRequests, useOpenLines, useRequest, useRequestMeta, useReq
 import { LineStockInfo, StockCheckDialog, SubstituteAnswer } from './StockCheck';
 import { ReissueButton, useCanReissue } from './ReissueDialog';
 import { RequestStopsPanel } from './RequestStops';
+import { ValueOptions, RowOptions } from '../inventory/formParts';
 
 export const REQUEST_STATUS_TONE: Record<RequestStatus, 'pine' | 'yuzu' | 'neutral' | 'clay'> = {
   submitted: 'yuzu',
@@ -215,22 +216,14 @@ export function RequestsPage() {
             <Card className="flex flex-wrap items-center gap-2 p-3">
               <Select aria-label="状态" value={status} onChange={(e) => setStatus(e.target.value)} fullWidth={false} className="w-36" data-testid="requests-status">
                 <option value="">全部状态</option>
-                {(Object.keys(REQUEST_STATUS_LABELS) as RequestStatus[]).map((s) => (
-                  <option key={s} value={s}>
-                    {REQUEST_STATUS_LABELS[s]}
-                  </option>
-                ))}
+                <ValueOptions values={Object.keys(REQUEST_STATUS_LABELS) as RequestStatus[]} labels={REQUEST_STATUS_LABELS} />
                 <option value="stock">待核库</option>
                 {me?.canReview && <option value="to_po">待转采购单</option>}
               </Select>
               {(me?.canReview || me?.canStock) && (
                 <Select aria-label="部门" value={departmentId} onChange={(e) => setDepartmentId(e.target.value)} fullWidth={false} className="w-40">
                   <option value="">全部部门</option>
-                  {meta.data?.departments.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name}
-                    </option>
-                  ))}
+                  <RowOptions rows={meta.data?.departments} />
                 </Select>
               )}
               <Input

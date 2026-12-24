@@ -18,6 +18,7 @@ import { ErpPage } from '../erp/ErpHome';
 import { monthRange, useHandlers } from '../expenses/queries';
 import { useDepartments } from '../inventory/queries';
 import { search, useLedger } from './queries';
+import { RowOptions } from '../inventory/formParts';
 
 const KIND_TONE: Record<LedgerEntry['kind'], 'lake' | 'clay' | 'pine' | 'yuzu'> = { advance: 'lake', expense: 'clay', offset: 'clay', return: 'pine', topup: 'yuzu' };
 
@@ -105,19 +106,11 @@ export function PurchaseLedgerPage() {
           </label>
           <Select fullWidth={false} aria-label="部门" value={departmentId} onChange={(e) => setDepartmentId(e.target.value)} className="h-9 w-36">
             <option value="">全部部门</option>
-            {departments.data?.map((x) => (
-              <option key={x.id} value={x.id}>
-                {x.name}
-              </option>
-            ))}
+            <RowOptions rows={departments.data} />
           </Select>
           <Select fullWidth={false} aria-label="经办人" value={handlerId} onChange={(e) => setHandlerId(e.target.value)} className="h-9 w-36">
             <option value="">全部经办人</option>
-            {handlers.data?.map((h) => (
-              <option key={h.id} value={h.id}>
-                {h.name}
-              </option>
-            ))}
+            <RowOptions rows={handlers.data} />
           </Select>
           {d && <Totals t={d.totals} className="ml-auto" />}
         </Card>

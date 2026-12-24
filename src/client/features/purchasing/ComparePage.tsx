@@ -18,6 +18,7 @@ import { DataTable } from '../../components/DataTable';
 import { EmptyState } from '../../components/EmptyState';
 import { Money } from '../../components/Money';
 import { Card, Input, Notice, Select, Skeleton } from '../../components/ui';
+import { ValueOptions } from '../inventory/formParts';
 
 function Change({ pct }: { pct: number | null }) {
   if (pct === null) return <span className="text-ink-4">—</span>;
@@ -64,11 +65,7 @@ export function ComparePage() {
         </label>
         <Select fullWidth={false} value={category} onChange={(e) => setCategory(e.target.value)} className="h-9 min-w-[140px] text-[13px]" aria-label="品类" data-testid="compare-category">
           <option value="">全部品类</option>
-          {data.data?.categories.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
+          <ValueOptions values={data.data?.categories} />
         </Select>
         {data.data && (
           <span className="text-[12.5px] text-ink-3">

@@ -19,6 +19,7 @@ import { PoStatusChip, ReceivingChip } from './parts';
 import { usePos } from './queries';
 import { DocLookup } from './DocLookup';
 import { SortBar, sortFromParams } from './SortBar';
+import { RowOptions } from '../inventory/formParts';
 
 const FILTERS: { value: string; label: string }[] = [
   { value: '', label: '全部' },
@@ -116,11 +117,7 @@ export function PurchasingPage() {
         </div>
         <Select fullWidth={false} value={supplierId} onChange={(e) => update({ supplier: e.target.value || null, page: null })} className="h-9 min-w-[150px] text-[13px]" aria-label="供应商">
           <option value="">全部供应商</option>
-          {suppliers.data?.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-            </option>
-          ))}
+          <RowOptions rows={suppliers.data} />
         </Select>
         <DocLookup className="min-w-[240px] flex-1 md:max-w-sm" />
         <div className="relative min-w-[200px] flex-1 md:max-w-xs">

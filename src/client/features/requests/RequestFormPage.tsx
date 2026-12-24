@@ -37,6 +37,7 @@ import { DraftBox, draftLabel } from './DraftBox';
 import { deleteDraft, DRAFT_KEY, fetchDraft, useDraft, useDraftAutosave, useDrafts, useInvalidateDrafts, type DraftStatus } from './drafts';
 import { PriorityDot } from './parts';
 import { useInvalidateRequests, useRequest, useRequestMeta } from './queries';
+import { RowOptions, ValueOptions, codeAndName } from '../inventory/formParts';
 
 interface FormLine {
   key: string;
@@ -571,11 +572,7 @@ function RequestForm({
               {free && !existing ? (
                 <Select id="rq-dept" value={departmentId ?? ''} disabled={busy} onChange={(e) => setDepartmentId(Number(e.target.value) || null)} data-testid="rq-dept">
                   <option value="">选择部门</option>
-                  {meta.departments.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name}
-                    </option>
-                  ))}
+                  <RowOptions rows={meta.departments} />
                 </Select>
               ) : (
                 <p className="flex h-10 items-center text-[14px] font-semibold" data-testid="rq-dept-fixed">
@@ -690,11 +687,7 @@ function RequestForm({
                   <Field label="用途" className="sm:col-span-3">
                     <Select aria-label={`第 ${i + 1} 行用途`} value={l.purpose} disabled={busy} onChange={(e) => setLine(l.key, { purpose: e.target.value })} data-testid={`rq-purpose-${i}`}>
                       <option value="">选择用途</option>
-                      {meta.purposes.map((p) => (
-                        <option key={p} value={p}>
-                          {p}
-                        </option>
-                      ))}
+                      <ValueOptions values={meta.purposes} />
                     </Select>
                   </Field>
                   <Field label="数量" className={seesPrices ? 'sm:col-span-2' : 'sm:col-span-3'}>
@@ -769,11 +762,7 @@ function RequestForm({
                       data-testid={`rq-supplier-${i}`}
                     >
                       <option value="">不选</option>
-                      {meta.suppliers.map((x) => (
-                        <option key={x.id} value={x.id}>
-                          {x.code} · {x.name}
-                        </option>
-                      ))}
+                      <RowOptions rows={meta.suppliers} text={codeAndName} />
                     </Select>
                   </Field>
                   <Field label="供应商信息" hint="选填；档案里没有的写名称、联系人、电话" className="sm:col-span-4">

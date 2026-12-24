@@ -32,6 +32,7 @@ import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Notice, Segmented, Skeleton } from '../../components/ui';
 import { ReissuePanel } from './ReissuePanel';
+import { DialogActions } from './formParts';
 
 const STORE_KEY = 'yuzu.dispatch.filters';
 interface Filters {
@@ -316,14 +317,7 @@ function IssueDialog({ row, onClose }: { row: DispatchRow; onClose: () => void }
       title={`补发物料：${row.name}`}
       width="max-w-md"
       footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!q || (row.unitMode === null && !sq)} onClick={() => void submit()} data-testid="dispatch-issue-submit">
-            开领料单并发配
-          </Button>
-        </>
+        <DialogActions onCancel={onClose} keepCancel busy={busy} disabled={!q || (row.unitMode === null && !sq)} onConfirm={submit} testId="dispatch-issue-submit" confirmLabel="开领料单并发配" />
       }
     >
       <div className="space-y-3 text-[13.5px]">

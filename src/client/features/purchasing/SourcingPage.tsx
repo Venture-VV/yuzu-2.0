@@ -30,6 +30,7 @@ import { PriceHistoryButton } from './PriceHistory';
 import { PurchaseFlowPanel } from './PurchaseFlow';
 import { SourcingSupplierLinks } from './SupplierLinks';
 import { useInvalidateAll, usePurchaseRules, useSourcing, useSourcingList } from './queries';
+import { DialogActions } from '../inventory/formParts';
 
 const STATUS_TONE: Record<SourcingStatus, 'yuzu' | 'pine' | 'neutral'> = { open: 'yuzu', awarded: 'pine', cancelled: 'neutral' };
 
@@ -259,16 +260,7 @@ export function SourcingCreateDialog({ open, onClose, initial }: { open: boolean
       title="新建询价单"
       description="物料与数量建好后不改（要改就撤销重建）；数量按采购单位"
       width="max-w-2xl"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" disabled={!!blocking || uncertain} loading={busy} onClick={() => void submit()} data-testid="sourcing-create">
-            建询价单
-          </Button>
-        </>
-      }
+      footer={<DialogActions onCancel={onClose} busy={busy} disabled={!!blocking || uncertain} onConfirm={submit} testId="sourcing-create" confirmLabel="建询价单" />}
     >
       <div className="grid gap-3 sm:grid-cols-3">
         <Field label="询价内容" htmlFor="sc-title" className="sm:col-span-2">
@@ -767,16 +759,7 @@ function QuoteDialog({ ev, open, onClose }: { ev: SourcingEvent; open: boolean; 
       title="登记报价"
       description="每一项物料都要报含税单价（按采购单位）；单价预填最近成交价，按供应商报的改"
       width="max-w-2xl"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" disabled={!!blocking} loading={busy} onClick={() => void save()} data-testid="quote-save">
-            登记报价
-          </Button>
-        </>
-      }
+      footer={<DialogActions onCancel={onClose} busy={busy} disabled={!!blocking} onConfirm={save} testId="quote-save" confirmLabel="登记报价" />}
     >
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="供应商" htmlFor="qt-supplier">
@@ -893,16 +876,7 @@ function AwardDialog({ ev, quotes, open, onClose }: { ev: SourcingEvent; quotes:
       onClose={busy ? () => {} : onClose}
       title="定标"
       description="选中标的一家并写理由：综合到价、账期、交货、售后、历史履约，为什么选它"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" disabled={!!blocking} loading={busy} onClick={() => void save()} data-testid="award-save">
-            定标
-          </Button>
-        </>
-      }
+      footer={<DialogActions onCancel={onClose} busy={busy} disabled={!!blocking} onConfirm={save} testId="award-save" confirmLabel="定标" />}
     >
       <ul className="space-y-1.5">
         {quotes.map((q) => (

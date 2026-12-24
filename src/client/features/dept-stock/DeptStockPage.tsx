@@ -29,6 +29,7 @@ import { useDeptStocktake } from '../cycles/queries';
 import { StocktakeNotice } from '../cycles/StocktakeNotice';
 import { DeptReturnsView, ReturnForm, ReturnSheet } from '../dept-items/DeptReturns';
 import { VirtualAssetSheet, VirtualAssetsView } from '../dept-items/VirtualAssets';
+import { ValueOptions, RowOptions } from '../inventory/formParts';
 
 const VIEWS = ['stock', 'sign', 'docs', 'use', 'returns', 'virtual'] as const;
 type View = (typeof VIEWS)[number];
@@ -549,19 +550,11 @@ function ConsumptionView({ deptId, meta, onOpen }: { deptId: number; meta: DeptS
         <Input type="date" fullWidth={false} value={to} min={from} max={session.calendarToday} onChange={(e) => setTo(e.target.value)} className="h-9 w-36" aria-label="到" />
         <Select fullWidth={false} value={purpose} onChange={(e) => setPurpose(e.target.value)} className="h-9 min-w-[120px] text-[13px]" aria-label="用途" data-testid="consumption-purpose">
           <option value="">全部用途</option>
-          {meta.purposes.map((p) => (
-            <option key={p} value={p}>
-              {p}
-            </option>
-          ))}
+          <ValueOptions values={meta.purposes} />
         </Select>
         <Select fullWidth={false} value={handlerId} onChange={(e) => setHandlerId(e.target.value)} className="h-9 min-w-[120px] text-[13px]" aria-label="经办人">
           <option value="">全部经办人</option>
-          {meta.staff.map((st) => (
-            <option key={st.id} value={st.id}>
-              {st.name}
-            </option>
-          ))}
+          <RowOptions rows={meta.staff} />
         </Select>
         <a
           href={`/api/erp/dept-stock/${deptId}/consumption/export?${qs}`}

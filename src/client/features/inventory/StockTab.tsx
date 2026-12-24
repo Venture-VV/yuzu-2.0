@@ -29,6 +29,7 @@ import { categoryTree, inCategory, validPick, type CategoryPick } from './materi
 import type { StocktakeProgress } from '@shared/cycles';
 import { useStocktakeReminders } from '../cycles/queries';
 import { StocktakeNotice } from '../cycles/StocktakeNotice';
+import { ValueOptions } from './formParts';
 
 /** 工作台上的快捷入口（顺序即日常频率） */
 const ACTIONS: InvDocType[] = ['receipt', 'issue', 'issue_return', 'direct_use', 'damage', 'count', 'supplier_return', 'opening'];
@@ -257,11 +258,7 @@ export function StockTab() {
             >
               <option value="">全部货架</option>
               {shelfParam && shelfParam !== NO_SHELF && !shelfOptions.includes(shelfParam) && <option value={shelfParam}>{shelfParam}</option>}
-              {shelfOptions.map((x) => (
-                <option key={x} value={x}>
-                  {x}
-                </option>
-              ))}
+              <ValueOptions values={shelfOptions} />
               <option value={NO_SHELF}>未填货架</option>
             </Select>
           )}

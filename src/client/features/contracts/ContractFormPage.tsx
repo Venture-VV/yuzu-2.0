@@ -46,6 +46,7 @@ import { useAcceptanceTemplates, useContract, useContractMeta, useInvalidateCont
 import { TemplateSection } from './TemplateSection';
 import { useEntities } from '../../lib/entities';
 import { ContractHintsCard } from '../ai/ContractHintsCard';
+import { RowOptions, ValueOptions } from '../inventory/formParts';
 
 export type ContractFormMode = 'new' | 'edit' | 'change' | 'change-edit';
 
@@ -507,11 +508,7 @@ function ContractForm({ mode, meta, contract, change, renew }: { mode: ContractF
               <Field label="我方公司主体" htmlFor="ct-entity" hint="不选是当前门店的主体；建好以后不改">
                 <Select id="ct-entity" value={entityId ?? ''} onChange={(e) => setEntityId(Number(e.target.value) || null)} data-testid="contract-entity">
                   <option value="">当前门店的主体</option>
-                  {entities.data!.map((en) => (
-                    <option key={en.id} value={en.id}>
-                      {en.name}
-                    </option>
-                  ))}
+                  <RowOptions rows={entities.data!} />
                 </Select>
               </Field>
             )}
@@ -523,11 +520,7 @@ function ContractForm({ mode, meta, contract, change, renew }: { mode: ContractF
                 onChange={(e) => setHeader((h) => ({ ...h, category: e.target.value as ContractCategory }))}
                 data-testid="contract-category"
               >
-                {CONTRACT_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {CONTRACT_CATEGORY_LABELS[c]}
-                  </option>
-                ))}
+                <ValueOptions values={CONTRACT_CATEGORIES} labels={CONTRACT_CATEGORY_LABELS} />
               </Select>
             </Field>
             <Field label="供应商" htmlFor="ct-supplier" hint={header.category === 'purchase' ? '采购合同从供应商档案里选' : '不是供应商的写在「相对方」'}>
@@ -539,11 +532,7 @@ function ContractForm({ mode, meta, contract, change, renew }: { mode: ContractF
                 data-testid="contract-supplier"
               >
                 <option value="">{header.category === 'purchase' ? '选择供应商' : '不是供应商'}</option>
-                {meta.suppliers.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
+                <RowOptions rows={meta.suppliers} />
               </Select>
             </Field>
             <Field label="相对方" htmlFor="ct-party" hint={header.supplierId ? `空着就用「${supplierName(header.supplierId)}」` : '合同另一方的全称'}>
@@ -560,11 +549,7 @@ function ContractForm({ mode, meta, contract, change, renew }: { mode: ContractF
             <Field label="部门" htmlFor="ct-dept" hint="选填：哪个部门用">
               <Select id="ct-dept" value={header.departmentId ?? ''} disabled={fieldsDisabled} onChange={(e) => setHeader((h) => ({ ...h, departmentId: Number(e.target.value) || null }))}>
                 <option value="">不分部门</option>
-                {meta.departments.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name}
-                  </option>
-                ))}
+                <RowOptions rows={meta.departments} />
               </Select>
             </Field>
             <Field label="经办人" htmlFor="ct-handler">

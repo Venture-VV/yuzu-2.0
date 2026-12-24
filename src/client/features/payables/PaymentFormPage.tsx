@@ -16,6 +16,7 @@ import { Button, Field, Input, MoneyInput, Notice, Select, Skeleton } from '../.
 import { SimRule } from '../inventory/parts';
 import { useInvSettings, useSuppliers } from '../inventory/queries';
 import { useInvalidateAll, useOpenItems } from '../purchasing/queries';
+import { RowOptions, codeAndName, ValueOptions } from '../inventory/formParts';
 
 /** 登记付款：只登记线下已经完成的付款，全额核销到具体货款（首版不登记预付款） */
 export function PaymentFormPage() {
@@ -151,11 +152,7 @@ export function PaymentFormPage() {
                 }}
               >
                 <option value="">选择供应商</option>
-                {suppliers.data?.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.code} · {s.name}
-                  </option>
-                ))}
+                <RowOptions rows={suppliers.data} text={codeAndName} />
               </Select>
             </Field>
             <Field label="付款日期" htmlFor="pay-date">
@@ -163,11 +160,7 @@ export function PaymentFormPage() {
             </Field>
             <Field label="付款方式" htmlFor="pay-method">
               <Select id="pay-method" value={method} disabled={busy} onChange={(e) => setMethod(e.target.value as PayMethod)}>
-                {PAYMENT_METHODS.map((m) => (
-                  <option key={m} value={m}>
-                    {PAY_METHOD_LABELS[m]}
-                  </option>
-                ))}
+                <ValueOptions values={PAYMENT_METHODS} labels={PAY_METHOD_LABELS} />
               </Select>
             </Field>
             <Field label="凭据说明" htmlFor="pay-ev" hint="如转账流水号后四位、收据编号">

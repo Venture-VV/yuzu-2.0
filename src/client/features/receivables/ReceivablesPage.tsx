@@ -26,6 +26,7 @@ import { Badge, Button, Card, Field, Input, MoneyInput, Notice, Segmented, Selec
 import { ErpPage } from '../erp/ErpHome';
 import { AccountDialog } from './AccountDialog';
 import { InvoiceRequestButton } from '../sales-invoices/InvoiceRequest';
+import { ValueOptions } from '../inventory/formParts';
 
 const KEY = ['erp', 'receivables'] as const;
 type Tab = 'accounts' | 'aging';
@@ -204,11 +205,7 @@ function CollectionDialog({ account, onClose }: { account: ArAccount | null; onC
         </Field>
         <Field label="方式" htmlFor="col-method">
           <Select id="col-method" value={method} onChange={(e) => setMethod(e.target.value as ArMethod)} className="h-10">
-            {AR_METHODS.map((m) => (
-              <option key={m} value={m}>
-                {AR_METHOD_LABELS[m]}
-              </option>
-            ))}
+            <ValueOptions values={AR_METHODS} labels={AR_METHOD_LABELS} />
           </Select>
         </Field>
         <Field label="金额（元）" htmlFor="col-amount">

@@ -18,6 +18,7 @@ import { DOC_VISUAL, DocTypeChip, PackHint, Qty, SimRule, StatusChip } from './p
 import { CompareChip } from '../purchasing/parts';
 import { useInvDoc, useInvalidateInventory } from './queries';
 import { IssueSourceInfo, ReceiptSourceRequests } from './DocProcurement';
+import { DialogActions, ValueOptions } from './formParts';
 
 const ACTION_LABELS: Record<InvDoc['approvals'][number]['action'], string> = {
   create: '创建',
@@ -457,11 +458,7 @@ function DocBody({ doc, onClose }: { doc: InvDoc; onClose: () => void }) {
                             className="h-8 text-[12.5px]"
                             aria-label={`${l.materialName}差异原因`}
                           >
-                            {COUNT_REASONS.map((r) => (
-                              <option key={r} value={r}>
-                                {COUNT_REASON_LABELS[r]}
-                              </option>
-                            ))}
+                            <ValueOptions values={COUNT_REASONS} labels={COUNT_REASON_LABELS} />
                           </Select>
                         </label>
                       ) : (
@@ -721,14 +718,15 @@ function AgreeDialog({ open, doc, busy, onClose, onConfirm }: { open: boolean; d
       title={`供应商已同意 · ${doc.docNo}`}
       description={`登记后退货生效：从${doc.warehouse?.name ?? '原收货单的仓'}出库，${doc.amountCents === null ? '按原收货价扣款' : doc.amountCents > 0 ? '按原收货价扣款' : '不涉及金额'}。出库与扣款记在供应商同意的那天。`}
       footer={
-        <>
-          <Button variant="secondary" onClick={onClose}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} onClick={() => void onConfirm(date, note.trim())} data-testid="supplier-agree-submit">
-            确认，退货生效
-          </Button>
-        </>
+        <DialogActions
+          onCancel={onClose}
+          cancelVariant="secondary"
+          keepCancel
+          busy={busy}
+          onConfirm={() => void onConfirm(date, note.trim())}
+          testId="supplier-agree-submit"
+          confirmLabel="确认，退货生效"
+        />
       }
     >
       <div className="grid gap-4 sm:grid-cols-2">

@@ -10,6 +10,7 @@ import { bytesToBase64 } from '../../lib/import-file';
 import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Notice, Segmented } from '../../components/ui';
+import { DialogActions } from '../inventory/formParts';
 
 export function ShopImageImportButton({ disabled }: { disabled?: boolean }) {
   const [open, setOpen] = useState(false);
@@ -74,20 +75,15 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
       title="批量导入商品图"
       width="max-w-2xl"
       footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            取消
-          </Button>
-          <Button
-            variant="primary"
-            loading={busy}
-            disabled={!file || !preview || preview.issueCount > 0 || preview.changedCount === 0}
-            onClick={() => file && void send(file, mode, true)}
-            data-testid="shop-img-import-apply"
-          >
-            写入{preview ? `（${preview.changedCount} 样物料）` : ''}
-          </Button>
-        </>
+        <DialogActions
+          onCancel={onClose}
+          keepCancel
+          busy={busy}
+          disabled={!file || !preview || preview.issueCount > 0 || preview.changedCount === 0}
+          onConfirm={() => file && void send(file, mode, true)}
+          testId="shop-img-import-apply"
+          confirmLabel={`写入${preview ? `（${preview.changedCount} 样物料）` : ''}`}
+        />
       }
     >
       <div className="space-y-3 text-[13px]">

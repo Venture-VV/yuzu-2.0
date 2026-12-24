@@ -21,6 +21,7 @@ import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Notice, Select, Textarea } from '../../components/ui';
 import { FixModeFields, fixModeBody, fixValuesProblem, initialFixValues, openFixItems, TerminateButton, type FixValue } from './ShopFix';
+import { DialogActions, ValueOptions, RowOptions } from '../inventory/formParts';
 
 const imageRef = (id: number): ImageRef => ({ id, url: `/api/erp/images/${id}` });
 /** 报价截图单独一类（只有采购看得到，Codex 审查） */
@@ -240,11 +241,7 @@ export function CustomItemFields({
         <Field label="预期分类" htmlFor={id('cat')}>
           <Select id={id('cat')} value={s.expectedCategory} onChange={(e) => set({ ...s, expectedCategory: e.target.value })}>
             <option value="">不确定，由采购确认</option>
-            {categories.map((x) => (
-              <option key={x} value={x}>
-                {x}
-              </option>
-            ))}
+            <ValueOptions values={categories} />
           </Select>
         </Field>
         <Field label="采购数量" htmlFor={id('qty')}>
@@ -660,11 +657,7 @@ export function ResubmitPanel({
               </Field>
               <Field label="优先级" htmlFor="rs-pri">
                 <Select id="rs-pri" value={head.priority} onChange={(e) => setHead({ ...head, priority: e.target.value as RequestPriority })}>
-                  {REQUEST_PRIORITIES.map((p) => (
-                    <option key={p} value={p}>
-                      {PRIORITY_LABELS[p]}
-                    </option>
-                  ))}
+                  <ValueOptions values={REQUEST_PRIORITIES} labels={PRIORITY_LABELS} />
                 </Select>
               </Field>
               <Field label="备注" htmlFor="rs-note">
@@ -931,12 +924,7 @@ function QuoteDialog({ r, onClose, onDone }: { r: MallRequest; onClose: () => vo
       footer={
         <>
           {(pending ? '上一笔还没确认结果：先在页面顶部处理' : problem) && <span className="mr-auto text-[12.5px] text-clay">{pending ? '上一笔还没确认结果：先在页面顶部处理' : problem}</span>}
-          <Button variant="ghost" onClick={onClose}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!!problem || uploading || pending} onClick={() => void save()} data-testid="shop-quote-save">
-            记下方案
-          </Button>
+          <DialogActions onCancel={onClose} keepCancel busy={busy} disabled={!!problem || uploading || pending} onConfirm={save} testId="shop-quote-save" confirmLabel="记下方案" />
         </>
       }
     >
@@ -955,13 +943,7 @@ function QuoteDialog({ r, onClose, onDone }: { r: MallRequest; onClose: () => vo
         <Field label="供应商（已建档）" htmlFor="qf-sup">
           <Select id="qf-sup" value={f.supplierId} onChange={(e) => setF({ ...f, supplierId: e.target.value })}>
             <option value="">还没建档，写名称</option>
-            {(suppliers.data ?? [])
-              .filter((s) => s.active)
-              .map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
+            <RowOptions rows={(suppliers.data ?? []).filter((s) => s.active)} />
           </Select>
         </Field>
         <Field label="供应商名称（没建档的）" htmlFor="qf-supname">

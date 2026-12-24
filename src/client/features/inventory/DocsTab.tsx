@@ -11,6 +11,7 @@ import { Badge, Input, Notice, Select, Skeleton } from '../../components/ui';
 import { DocSheet } from './DocSheet';
 import { DocTypeChip, StatusChip } from './parts';
 import { useInvDocs, useWarehouses } from './queries';
+import { ValueOptions } from './formParts';
 
 export function DocsTab() {
   const [params, setParams] = useSearchParams();
@@ -61,11 +62,7 @@ export function DocsTab() {
         </Select>
         <Select fullWidth={false} value={filter.status ?? ''} onChange={(e) => update({ status: e.target.value || null })} className="h-9 min-w-[120px] text-[13px]" aria-label="状态">
           <option value="">全部状态</option>
-          {(Object.keys(INV_STATUS_LABELS) as InvDocStatus[]).map((s) => (
-            <option key={s} value={s}>
-              {INV_STATUS_LABELS[s]}
-            </option>
-          ))}
+          <ValueOptions values={Object.keys(INV_STATUS_LABELS) as InvDocStatus[]} labels={INV_STATUS_LABELS} />
         </Select>
         {(warehouses.data?.length ?? 0) > 1 && (
           <Select fullWidth={false} value={filter.warehouseId ?? ''} onChange={(e) => update({ warehouseId: e.target.value || null })} className="h-9 min-w-[128px] text-[13px]" aria-label="仓库">

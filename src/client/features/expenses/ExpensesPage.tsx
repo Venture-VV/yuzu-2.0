@@ -28,6 +28,7 @@ import { Badge, Button, Card, Input, Notice, Select, Skeleton } from '../../comp
 import { ErpPage } from '../erp/ErpHome';
 import { useDepartments } from '../inventory/queries';
 import { monthRange, search, useClaim, useClaims, useHandlers, useInvalidateExpenses, useToClaim } from './queries';
+import { RowOptions, ValueOptions } from '../inventory/formParts';
 
 const STATUS_TONE: Record<ClaimStatus, 'pine' | 'yuzu' | 'neutral' | 'clay'> = {
   submitted: 'yuzu',
@@ -111,27 +112,15 @@ function ClaimsPage() {
           </label>
           <Select fullWidth={false} aria-label="部门" value={departmentId} onChange={(e) => setDepartmentId(e.target.value)} className="h-9 w-36">
             <option value="">全部部门</option>
-            {departments.data?.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name}
-              </option>
-            ))}
+            <RowOptions rows={departments.data} />
           </Select>
           <Select fullWidth={false} aria-label="经办人" value={handlerId} onChange={(e) => setHandlerId(e.target.value)} className="h-9 w-36">
             <option value="">全部经办人</option>
-            {handlers.data?.map((h) => (
-              <option key={h.id} value={h.id}>
-                {h.name}
-              </option>
-            ))}
+            <RowOptions rows={handlers.data} />
           </Select>
           <Select fullWidth={false} aria-label="状态" value={status} onChange={(e) => setStatus(e.target.value)} className="h-9 w-32">
             <option value="">全部状态</option>
-            {(Object.keys(CLAIM_STATUS_LABELS) as ClaimStatus[]).map((s) => (
-              <option key={s} value={s}>
-                {CLAIM_STATUS_LABELS[s]}
-              </option>
-            ))}
+            <ValueOptions values={Object.keys(CLAIM_STATUS_LABELS) as ClaimStatus[]} labels={CLAIM_STATUS_LABELS} />
           </Select>
           {list.data && (
             <p className="ml-auto text-[13px] text-ink-2" data-testid="claims-totals">

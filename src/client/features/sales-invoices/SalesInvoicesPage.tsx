@@ -21,6 +21,7 @@ import { Badge, Button, Card, Field, Input, Notice, Skeleton } from '../../compo
 import { ErpPage } from '../erp/ErpHome';
 import { EinvoiceSettingsCard } from './EinvoiceSettingsCard';
 import { SalesInvoiceStatus } from './InvoiceRequest';
+import { DialogActions } from '../inventory/formParts';
 
 const VIEWS = [
   { key: 'requested', label: '申请中' },
@@ -427,14 +428,7 @@ function IssueDialog({ open, inv, onClose, onDone }: { open: boolean; inv: Sales
       title="登记已开"
       description="在开票系统里开好以后，把发票号码填在这里；可以把电子发票 PDF 一起传上来。"
       footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!no.trim() || !date || date > session.calendarToday} onClick={() => void submit()} data-testid="sales-invoice-issue-confirm">
-            登记
-          </Button>
-        </>
+        <DialogActions onCancel={onClose} busy={busy} disabled={!no.trim() || !date || date > session.calendarToday} onConfirm={submit} testId="sales-invoice-issue-confirm" confirmLabel="登记" />
       }
     >
       <div className="grid gap-3 sm:grid-cols-2">

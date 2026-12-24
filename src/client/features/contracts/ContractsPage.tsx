@@ -20,6 +20,7 @@ import { TemplatesDialog } from './TemplatesDialog';
 import { DocTemplatesDialog } from './DocTemplatesDialog';
 import { CustomFieldInline, useCustomListValues } from '../custom-fields/CustomFieldsCard';
 import { useEntities } from '../../lib/entities';
+import { RowOptions, ValueOptions } from '../inventory/formParts';
 
 const FILTERS: { value: ContractFilter; label: string }[] = [
   { value: 'all', label: '全部' },
@@ -137,11 +138,7 @@ export function ContractsPage() {
           {(entities.data?.length ?? 0) > 1 && (
             <Select aria-label="公司主体" value={entityId} fullWidth={false} onChange={(e) => setEntityId(e.target.value)} className="h-9 w-44" data-testid="contract-entity-filter">
               <option value="">全部主体</option>
-              {entities.data!.map((en) => (
-                <option key={en.id} value={en.id}>
-                  {en.name}
-                </option>
-              ))}
+              <RowOptions rows={entities.data!} />
             </Select>
           )}
           <Select
@@ -153,11 +150,7 @@ export function ContractsPage() {
             data-testid="contract-category-filter"
           >
             <option value="">全部类型</option>
-            {CONTRACT_CATEGORIES.map((c) => (
-              <option key={c} value={c}>
-                {CONTRACT_CATEGORY_LABELS[c]}
-              </option>
-            ))}
+            <ValueOptions values={CONTRACT_CATEGORIES} labels={CONTRACT_CATEGORY_LABELS} />
           </Select>
           <Input
             aria-label="搜索合同"

@@ -15,6 +15,7 @@ import { Dialog } from '../../components/Overlay';
 import { MilliQtyInput } from '../../components/QtyInput';
 import { Badge, Button, Card, Notice } from '../../components/ui';
 import { ProductImage } from './ProductImage';
+import { DialogActions } from '../inventory/formParts';
 
 const BASE = '/erp/shop';
 
@@ -446,21 +447,16 @@ export function ShopCartView({ c, cart, setCart }: { c: ShopCatalog; cart: ShopC
         title="清空采购清单"
         width="max-w-sm"
         footer={
-          <>
-            <Button variant="ghost" onClick={() => setClearOpen(false)}>
-              取消
-            </Button>
-            <Button
-              variant="danger"
-              onClick={() => {
-                setCart({ storeId: null, lines: [], materialLines: [] });
-                setClearOpen(false);
-              }}
-              data-testid="shop-cart-clear-confirm"
-            >
-              确认清空
-            </Button>
-          </>
+          <DialogActions
+            onCancel={() => setClearOpen(false)}
+            danger
+            onConfirm={() => {
+              setCart({ storeId: null, lines: [], materialLines: [] });
+              setClearOpen(false);
+            }}
+            testId="shop-cart-clear-confirm"
+            confirmLabel="确认清空"
+          />
         }
       >
         <p className="text-[13px] text-ink-2">确认移除清单里的全部 {shopCartCount(cart)} 行商品？此操作不可撤销。</p>

@@ -15,12 +15,13 @@ import { DataTable } from '../../components/DataTable';
 import { Money } from '../../components/Money';
 import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
-import { Button, Field, Input, MoneyInput, Notice, Select } from '../../components/ui';
+import { Field, Input, MoneyInput, Notice, Select } from '../../components/ui';
 import { ThreeWayBadge } from './parts';
 import { InvoiceScanButton, kindFromHint, RecognitionCheck, RecognizedMark, useInvoiceRecognition } from '../invoices/InvoiceScan';
 import { totalFromExTax, type RecognizedInvoice } from '@shared/invoice-recognize';
 import { centsToInput } from '@shared/money';
 import { usePaymentMeta, usePaymentRules, useSupplierPos } from './queries';
+import { DialogActions, RowOptions } from '../inventory/formParts';
 
 export function InvoiceDialog({ open, onClose, onDone, supplierId: presetSupplier }: { open: boolean; onClose: () => void; onDone: () => unknown; supplierId?: number | null }) {
   const session = useSession();
@@ -189,16 +190,7 @@ export function InvoiceDialog({ open, onClose, onDone, supplierId: presetSupplie
       title="登记发票"
       description={`供应商开来的发票分到对应的采购单上；采购单的收货与发票差额超过${rules.data ? ` ${threeWayToleranceText(rules.data)}` : '「付款规则」里的门槛'}的会挂起，要财务确认放行。`}
       width="max-w-2xl"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!!problem} onClick={() => void submit()} data-testid="invoice-confirm">
-            登记发票
-          </Button>
-        </>
-      }
+      footer={<DialogActions onCancel={onClose} busy={busy} disabled={!!problem} onConfirm={submit} testId="invoice-confirm" confirmLabel="登记发票" />}
     >
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="sm:col-span-3">
@@ -216,11 +208,7 @@ export function InvoiceDialog({ open, onClose, onDone, supplierId: presetSupplie
         >
           <Select id="iv-supplier" value={supplierId ?? ''} onChange={(e) => (setSupplierId(Number(e.target.value) || null), setSplit({}))} data-testid="invoice-supplier">
             <option value="">选择供应商</option>
-            {(meta.data?.suppliers ?? []).map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
+            <RowOptions rows={meta.data?.suppliers} />
           </Select>
         </Field>
         <Field

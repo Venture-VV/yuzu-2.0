@@ -20,6 +20,7 @@ import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Notice, Select, Skeleton } from '../../components/ui';
 import { useMaterials, useWarehouses } from './queries';
+import { RowOptions } from './formParts';
 
 const recipesKey = ['inv', 'recipes'] as const;
 const usageKey = ['inv', 'usage'] as const;
@@ -56,21 +57,13 @@ export function UsageRulesCard({ rules, onSaved }: { rules?: StockUsageOverview[
           <label className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ink-3">
             零售从
             <Select fullWidth={false} className="h-9" value={r.saleWarehouseId} onChange={(e) => void saveRules({ saleWarehouseId: Number(e.target.value) })} data-testid="usage-sale-warehouse">
-              {active.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.name}
-                </option>
-              ))}
+              <RowOptions rows={active} />
             </Select>
           </label>
           <label className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ink-3">
             配方从
             <Select fullWidth={false} className="h-9" value={r.recipeWarehouseId} onChange={(e) => void saveRules({ recipeWarehouseId: Number(e.target.value) })} data-testid="usage-recipe-warehouse">
-              {active.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.name}
-                </option>
-              ))}
+              <RowOptions rows={active} />
             </Select>
           </label>
           <Button size="sm" variant="secondary" onClick={() => void saveRules({ enabled: !r.enabled })} data-testid="usage-toggle">
@@ -394,13 +387,7 @@ function RecipeDialog({ recipe, onClose, onDone }: { recipe: ItemRecipe; onClose
           <Field label="从哪个仓扣" htmlFor="recipe-wh" hint="不选就按上面的默认仓">
             <Select id="recipe-wh" value={warehouseId} onChange={(e) => setWarehouseId(e.target.value === '' ? '' : Number(e.target.value))} data-testid="recipe-warehouse">
               <option value="">按默认</option>
-              {(warehouses.data ?? [])
-                .filter((w) => w.active)
-                .map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.name}
-                  </option>
-                ))}
+              <RowOptions rows={(warehouses.data ?? []).filter((w) => w.active)} />
             </Select>
           </Field>
           <Field label="备注" htmlFor="recipe-note">

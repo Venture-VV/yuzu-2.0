@@ -17,6 +17,7 @@ import { useToast } from '../../components/Toast';
 import { Badge, Button, Field, Input, KeepParens, Notice, Skeleton, Spinner } from '../../components/ui';
 import { useInvalidateAll, useStatement } from '../purchasing/queries';
 import { useReconciliationPages, useReconReminders } from '../cycles/queries';
+import { DialogActions } from '../inventory/formParts';
 
 /** 某月（YYYY-MM）的最后一天 */
 function monthEnd(ym: string): string {
@@ -426,16 +427,7 @@ function MonthDialog({ target, onClose }: { target: MonthTarget | null; onClose:
       onClose={busy ? () => {} : onClose}
       title={<KeepParens text={target ? `登记已对账 · ${target.supplierName} ${monthLabel(target.month)}` : '登记已对账'} />}
       description="和供应商核对过这个月的对账单后登记；系统记下当时的数字，之后单据有变动会提示。"
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={pending.length > 0} onClick={save} data-testid="recon-month-submit">
-            登记已对账
-          </Button>
-        </>
-      }
+      footer={<DialogActions onCancel={onClose} cancelVariant="secondary" busy={busy} disabled={pending.length > 0} onConfirm={save} testId="recon-month-submit" confirmLabel="登记已对账" />}
     >
       <div className="space-y-3">
         {pending.length > 0 && (
@@ -502,12 +494,7 @@ function BatchDialog({ target, onClose }: { target: BatchTarget | null; onClose:
           <span className="mr-auto text-[13px] font-semibold text-ink-2">
             合计 <Money cents={total} className="font-bold" />
           </span>
-          <Button variant="secondary" onClick={() => onClose(false)} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={pending.length > 0} onClick={save} data-testid="recon-batch-submit">
-            登记已对账
-          </Button>
+          <DialogActions onCancel={() => onClose(false)} cancelVariant="secondary" busy={busy} disabled={pending.length > 0} onConfirm={save} testId="recon-batch-submit" confirmLabel="登记已对账" />
         </>
       }
     >

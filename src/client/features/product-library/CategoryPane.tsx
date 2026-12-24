@@ -8,6 +8,7 @@ import { cn } from '../../lib/utils';
 import { Dialog } from '../../components/Overlay';
 import { Badge, Button, Card, Field, IconButton, Input, Notice, Segmented, Skeleton } from '../../components/ui';
 import { countByCategory, LIBRARY_API, maybeApplied, useLibraryRefresh, writeErrorText } from './lib';
+import { DialogActions } from '../inventory/formParts';
 
 type Editing = { mode: 'create'; parent: LibraryCategory | null } | { mode: 'edit'; category: LibraryCategory };
 
@@ -126,16 +127,7 @@ function CategoryDialog({ editing, onClose, onDone }: { editing: Editing; onClos
       onClose={onClose}
       title={had ? `改类目 ${had.code}` : newRoot ? '加一级类目' : `在「${parent!.name}」下面加类目`}
       description={had ? '编码不改。改名不影响已经归在里面的商品。' : newRoot ? '一级类目的两位字母是这一类商品 SKU 编码的前缀，定了不能改。' : '编码自动排号。'}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" onClick={submit} loading={busy} data-testid="category-save">
-            {had ? '保存' : '加上'}
-          </Button>
-        </>
-      }
+      footer={<DialogActions onCancel={onClose} busy={busy} onConfirm={submit} testId="category-save" confirmLabel={had ? '保存' : '加上'} />}
     >
       <div className="space-y-3" data-testid="category-dialog">
         {newRoot && (

@@ -18,6 +18,7 @@ import { Dialog } from '../../components/Overlay';
 import { ReasonDialog } from '../../components/ReasonDialog';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, ConfirmCheck, Field, Input, Notice, Select, Skeleton } from '../../components/ui';
+import { DialogActions } from '../inventory/formParts';
 
 interface Candidate {
   requestId: number;
@@ -396,16 +397,7 @@ function PaidDialog({ item, onClose, onDone }: { item: Item | null; onClose: () 
       onClose={busy ? () => {} : onClose}
       title="标记已付"
       description="网银里看到这一笔付成功了、但流水还没导进来时用。会照「按申请登记付款」记账；之后导入的流水可以再勾对。"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!date || date > session.calendarToday} onClick={() => void save()} data-testid="batch-paid-confirm">
-            记已付
-          </Button>
-        </>
-      }
+      footer={<DialogActions onCancel={onClose} busy={busy} disabled={!date || date > session.calendarToday} onConfirm={save} testId="batch-paid-confirm" confirmLabel="记已付" />}
     >
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="付款日" htmlFor="bp-date">

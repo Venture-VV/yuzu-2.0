@@ -37,6 +37,7 @@ import { ErpPage } from '../erp/ErpHome';
 import { search, useInputInvoice, useInvalidateInvoices, useInvoiceLedger, useInvoiceMeta } from './queries';
 import { InvoiceScanButton, kindFromHint, RecognitionCheck, RecognizedMark, useInvoiceRecognition } from './InvoiceScan';
 import { INVOICE_ENTRY_LABELS, totalFromExTax, type RecognizedInvoice } from '@shared/invoice-recognize';
+import { DialogActions, ValueOptions, RowOptions } from '../inventory/formParts';
 
 const VIEWS: InvoiceView[] = ['all', 'pending', 'due', 'certified', 'not_required', 'anomaly', 'voided'];
 const CERT_TONE: Record<CertStatus, 'yuzu' | 'pine' | 'neutral'> = { pending: 'yuzu', certified: 'pine', not_required: 'neutral' };
@@ -130,11 +131,7 @@ export function InvoicesPage() {
             来源
             <Select fullWidth={false} value={source} onChange={(e) => setSource(e.target.value)} className="h-9 w-36" data-testid="invoice-source">
               <option value="">全部</option>
-              {(['three_way', 'expense', 'manual'] as const).map((s) => (
-                <option key={s} value={s}>
-                  {INVOICE_SOURCE_LABELS[s]}
-                </option>
-              ))}
+              <ValueOptions values={['three_way', 'expense', 'manual'] as const} labels={INVOICE_SOURCE_LABELS} />
             </Select>
           </label>
           <label className="flex flex-col gap-1 text-[12.5px] font-semibold text-ink-3">
@@ -409,11 +406,7 @@ function InvoiceSheet({ id, onClose }: { id: number | null; onClose: () => void 
                   <div className="grid gap-3 sm:grid-cols-3">
                     <Field label="改成" htmlFor="inv-cert-status">
                       <Select id="inv-cert-status" value={certStatus} disabled={busy} onChange={(e) => setCertStatus(e.target.value as CertStatus)} data-testid="invoice-cert-status">
-                        {(['pending', 'certified', 'not_required'] as const).map((s) => (
-                          <option key={s} value={s}>
-                            {CERT_STATUS_LABELS[s]}
-                          </option>
-                        ))}
+                        <ValueOptions values={['pending', 'certified', 'not_required'] as const} labels={CERT_STATUS_LABELS} />
                       </Select>
                     </Field>
                     {certStatus === 'certified' && (
@@ -642,12 +635,7 @@ function CreateDialog({ open, onClose, onCreated }: { open: boolean; onClose: ()
       footer={
         <>
           {problem && <span className="mr-auto text-[12.5px] font-semibold text-clay">{problem}</span>}
-          <Button variant="secondary" disabled={busy} onClick={onClose}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!!problem} onClick={() => void submit()} data-testid="invoice-create-submit">
-            登记
-          </Button>
+          <DialogActions onCancel={onClose} cancelVariant="secondary" busy={busy} disabled={!!problem} onConfirm={submit} testId="invoice-create-submit" confirmLabel="登记" />
         </>
       }
     >
@@ -706,11 +694,7 @@ function CreateDialog({ open, onClose, onCreated }: { open: boolean; onClose: ()
         >
           <Select id="inv-supplier" value={supplierId ?? ''} onChange={(e) => setSupplierId(Number(e.target.value) || null)} data-testid="inv-supplier">
             <option value="">不是档案里的供应商</option>
-            {meta.data?.suppliers.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
+            <RowOptions rows={meta.data?.suppliers} />
           </Select>
         </Field>
         <Field
@@ -777,11 +761,7 @@ function CreateDialog({ open, onClose, onCreated }: { open: boolean; onClose: ()
             data-testid="inv-rate"
           >
             <option value="">{def ? '选择税率' : '先选发票类型'}</option>
-            {def?.taxRatesBp.map((bp) => (
-              <option key={bp} value={bp}>
-                {taxRateText(bp)}
-              </option>
-            ))}
+            <ValueOptions values={def?.taxRatesBp} labels={taxRateText} />
           </Select>
         </Field>
         <Field
@@ -849,16 +829,7 @@ function CertifyDialog({ open, ids, onClose, onDone }: { open: boolean; ids: num
       onClose={busy ? () => {} : onClose}
       title={`标已认证（${ids.length} 张）`}
       description="在增值税发票平台勾选认证以后在这里标：填所属期（年月）。标错了可以在发票详情里改回待认证。"
-      footer={
-        <>
-          <Button variant="secondary" disabled={busy} onClick={onClose}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!period} onClick={() => void submit()} data-testid="invoice-certify-submit">
-            标已认证
-          </Button>
-        </>
-      }
+      footer={<DialogActions onCancel={onClose} cancelVariant="secondary" busy={busy} disabled={!period} onConfirm={submit} testId="invoice-certify-submit" confirmLabel="标已认证" />}
     >
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="所属期" htmlFor="cert-period">

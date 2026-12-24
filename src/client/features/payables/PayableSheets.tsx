@@ -19,6 +19,7 @@ import { SimRule } from '../inventory/parts';
 import { useInvSettings, useSuppliers } from '../inventory/queries';
 import { PayableStatusChip } from '../purchasing/parts';
 import { useInvalidateAll, usePayment } from '../purchasing/queries';
+import { DialogActions, RowOptions, codeAndName } from '../inventory/formParts';
 
 const ACTION_LABELS: Record<string, string> = { create: '登记', submit: '提交', approve: '确认', return: '退回修改', cancel: '撤回', void: '冲销' };
 
@@ -445,12 +446,7 @@ export function OpeningDialog({ open, onClose, supplierId }: { open: boolean; on
               同时确认
             </label>
           )}
-          <Button variant="secondary" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={pending.length > 0} onClick={save} data-testid="opening-submit">
-            保存
-          </Button>
+          <DialogActions onCancel={onClose} cancelVariant="secondary" busy={busy} disabled={pending.length > 0} onConfirm={save} testId="opening-submit" confirmLabel="保存" />
         </>
       }
     >
@@ -463,11 +459,7 @@ export function OpeningDialog({ open, onClose, supplierId }: { open: boolean; on
         <Field label="供应商" htmlFor="op-sup" className="sm:col-span-2">
           <Select id="op-sup" value={form.supplierId} onChange={(e) => setForm({ ...form, supplierId: e.target.value })}>
             <option value="">选择供应商</option>
-            {suppliers.data?.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.code} · {s.name}
-              </option>
-            ))}
+            <RowOptions rows={suppliers.data} text={codeAndName} />
           </Select>
         </Field>
         <Field label="金额" htmlFor="op-amt">

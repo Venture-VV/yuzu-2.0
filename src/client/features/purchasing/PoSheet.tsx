@@ -28,6 +28,7 @@ import { BackfillContract } from './BackfillContract';
 import { useInvalidateAll, usePo } from './queries';
 import { ThreeWayBadge } from '../payments/parts';
 import { usePoThreeWay } from '../payments/queries';
+import { ValueOptions } from '../inventory/formParts';
 
 const ACTION_LABELS: Record<PurchaseOrder['approvals'][number]['action'], string> = {
   create: '创建',
@@ -508,11 +509,7 @@ function PoBody({ po, onClose }: { po: PurchaseOrder; onClose: () => void }) {
           dialog === 'close' ? (
             <div className="space-y-1.5" data-testid="po-close-kind">
               <Select aria-label="关闭原因类别" value={closeKind} onChange={(e) => setCloseKind(e.target.value as typeof closeKind)}>
-                {(['out_of_stock', 'demand_cancelled', 'other'] as const).map((k) => (
-                  <option key={k} value={k}>
-                    {PO_CLOSE_KIND_LABELS[k]}
-                  </option>
-                ))}
+                <ValueOptions values={['out_of_stock', 'demand_cancelled', 'other'] as const} labels={PO_CLOSE_KIND_LABELS} />
               </Select>
               {po.lines.some((l) => l.breakdown.reject.pendingMilli > 0) && (
                 <p className="text-[12.5px] text-clay">有拒收待处理：拒收不合格要按实收结束的，请在明细行点「按实收关闭」（带上拒收记录与收货单号）。</p>

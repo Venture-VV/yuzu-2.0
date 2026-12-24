@@ -23,6 +23,7 @@ import { Badge, Button, Card, Field, Input, Notice, Select, Skeleton, Textarea }
 import { useErpAccess } from '../erp/access';
 import { RequestStatusBadge } from './parts';
 import { useInvalidatePayments, usePaymentPlan } from './queries';
+import { DialogActions } from '../inventory/formParts';
 
 type DialogState =
   | { kind: 'acceptance' }
@@ -373,16 +374,7 @@ function AcceptanceDialog({ open, c, onClose, onDone }: { open: boolean; c: Cont
       onClose={busy ? () => {} : onClose}
       title={`登记验收 · ${c.contractNo}`}
       description={`验收标准：${c.content.acceptance.method || '合同里没写'}。合格放开验收段（服务、租赁、其他合同还放开到货段），质保从验收合格日起算的也按它。登记以后不能改，登错了作废。`}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!!problem} onClick={() => void submit()} data-testid="acceptance-confirm">
-            登记验收
-          </Button>
-        </>
-      }
+      footer={<DialogActions onCancel={onClose} busy={busy} disabled={!!problem} onConfirm={submit} testId="acceptance-confirm" confirmLabel="登记验收" />}
     >
       <div className="grid gap-3 sm:grid-cols-3">
         <Field label="验收日" htmlFor="ac-date">
@@ -475,16 +467,7 @@ function IssueDialog({ open, c, onClose, onDone }: { open: boolean; c: ContractD
       onClose={busy ? () => {} : onClose}
       title={`登记质量问题 · ${c.contractNo}`}
       description="有未处理的质量问题时质保金不能付；处理完以后标记「已处理」。"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!!problem} onClick={() => void submit()} data-testid="quality-confirm">
-            登记
-          </Button>
-        </>
-      }
+      footer={<DialogActions onCancel={onClose} busy={busy} disabled={!!problem} onConfirm={submit} testId="quality-confirm" confirmLabel="登记" />}
     >
       <div className="grid gap-3 sm:grid-cols-[160px_minmax(0,1fr)]">
         <Field label="发现日" htmlFor="qi-date">
@@ -527,14 +510,14 @@ function ResolveDialog({
       title="标记已处理"
       description={issue ? `${issue.foundOn} 发现：${issue.description}` : undefined}
       footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!ok} onClick={() => onConfirm({ resolvedOn, resolution: resolution.trim() })} data-testid="quality-resolve-confirm">
-            标记已处理
-          </Button>
-        </>
+        <DialogActions
+          onCancel={onClose}
+          busy={busy}
+          disabled={!ok}
+          onConfirm={() => onConfirm({ resolvedOn, resolution: resolution.trim() })}
+          testId="quality-resolve-confirm"
+          confirmLabel="标记已处理"
+        />
       }
     >
       <div className="grid gap-3 sm:grid-cols-[160px_minmax(0,1fr)]">

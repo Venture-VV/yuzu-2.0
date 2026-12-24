@@ -17,6 +17,7 @@ import { useCan } from '../../lib/session';
 import { useToast } from '../../components/Toast';
 import { Button, Card, Field, Input, MoneyInput, Notice, PendingBadge, Select, Skeleton } from '../../components/ui';
 import { pk, usePurchaseRules } from './queries';
+import { ValueOptions } from '../inventory/formParts';
 
 interface Draft {
   quoteThreshold: string;
@@ -239,11 +240,7 @@ export function PurchaseRulesCard() {
             className="h-10"
             data-testid="pr-dept-confirm"
           >
-            {DEPT_CONFIRM_RULES.map((v) => (
-              <option key={v} value={v}>
-                {DEPT_CONFIRM_RULE_LABELS[v]}
-              </option>
-            ))}
+            <ValueOptions values={DEPT_CONFIRM_RULES} labels={DEPT_CONFIRM_RULE_LABELS} />
           </Select>
         </Field>
         <Field

@@ -25,6 +25,7 @@ import { formatDateTime, uuid } from '../../lib/utils';
 import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, ConfirmCheck, Notice } from '../../components/ui';
+import { DialogActions } from '../inventory/formParts';
 
 const TEMPLATE_URL = '/api/erp/shop/sku-imports/template';
 
@@ -91,25 +92,23 @@ function SkuImportDialog({ onClose }: { onClose: () => void }) {
       title="批量导入 SKU"
       width="max-w-3xl"
       footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            关闭
-          </Button>
-          <Button
-            variant="primary"
-            disabled={!preview || work === 0 || !!preview.duplicateOf || pending.length > 0}
-            loading={busy === 'apply'}
-            icon={<CircleCheck className="size-4" />}
-            onClick={() => void apply()}
-            data-testid="shop-sku-import-apply"
-          >
-            {!preview || work === 0
+        <DialogActions
+          onCancel={onClose}
+          cancelLabel="关闭"
+          keepCancel
+          busy={busy === 'apply'}
+          disabled={!preview || work === 0 || !!preview.duplicateOf || pending.length > 0}
+          icon={<CircleCheck className="size-4" />}
+          onConfirm={apply}
+          testId="shop-sku-import-apply"
+          confirmLabel={
+            !preview || work === 0
               ? '写入'
               : preview.updates.length > 0
                 ? `建 ${preview.ready.length} 条、覆盖 ${preview.updates.length} 条`
-                : `建 ${preview.ready.length} 条 SKU${submit ? '并提交审核' : ''}`}
-          </Button>
-        </>
+                : `建 ${preview.ready.length} 条 SKU${submit ? '并提交审核' : ''}`
+          }
+        />
       }
     >
       <div className="space-y-3" data-testid="shop-sku-import">

@@ -30,6 +30,7 @@ import { useToast } from '../../components/Toast';
 import { Badge, Button, Field, Input, MoneyInput, Notice, Segmented, Select, Skeleton } from '../../components/ui';
 import { useDepartments } from '../inventory/queries';
 import { useApprovalRules, useApprovers, useRefreshAfterApproval } from './queries';
+import { DialogActions, ValueOptions, RowOptions } from '../inventory/formParts';
 
 const yuanText = (cents: number) => `¥${formatAmount(cents)}`;
 export const rangeText = (r: Pick<ApprovalRuleView, 'minCents' | 'maxCents'>) =>
@@ -204,37 +205,20 @@ function RuleDialog({ rule, open, onClose }: { rule: ApprovalRuleView | null; op
       width="max-w-xl"
       title={rule ? '修改审批规则' : '新建审批规则'}
       description="单据类型 × 金额区间 × 部门 → 一到三级审批链"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} onClick={() => void save()} data-testid="approval-rule-save">
-            保存
-          </Button>
-        </>
-      }
+      footer={<DialogActions onCancel={onClose} keepCancel busy={busy} onConfirm={save} testId="approval-rule-save" confirmLabel="保存" />}
     >
       <div className="space-y-3.5">
         {error && <Notice tone="error" title={error} />}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label="单据类型" htmlFor="rule-doc-type">
             <Select id="rule-doc-type" value={docType} onChange={(e) => setDocType(e.target.value as ApprovalDocType)} data-testid="approval-rule-doctype">
-              {APPROVAL_DOC_TYPES.map((t) => (
-                <option key={t} value={t}>
-                  {APPROVAL_DOC_TYPE_LABELS[t]}
-                </option>
-              ))}
+              <ValueOptions values={APPROVAL_DOC_TYPES} labels={APPROVAL_DOC_TYPE_LABELS} />
             </Select>
           </Field>
           <Field label="部门" htmlFor="rule-dept" hint="空 = 全部部门。付款、退供应商、期初未付、总仓的单据，还有不是一个部门来的采购单，都没有部门：选了部门的规则管不到它们">
             <Select id="rule-dept" value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}>
               <option value="">全部部门</option>
-              {(departments.data ?? []).map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                </option>
-              ))}
+              <RowOptions rows={departments.data} />
             </Select>
           </Field>
           <Field label="金额下限（含）" htmlFor="rule-min">

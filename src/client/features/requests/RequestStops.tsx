@@ -15,6 +15,7 @@ import { Dialog } from '../../components/Overlay';
 import { ReasonDialog } from '../../components/ReasonDialog';
 import { Badge, Button, Card, ConfirmCheck, Field, Notice, Textarea } from '../../components/ui';
 import { useErpSubmit } from '../dept-items/useErpSubmit';
+import { DialogActions } from '../inventory/formParts';
 
 const STATUS_TONE = { pending: 'yuzu', approved: 'neutral', declined: 'clay', withdrawn: 'neutral' } as const;
 const REASONS = ['不需要了', '数量报多了', '已经从别处买到', '型号选错了'];
@@ -237,12 +238,16 @@ function StopForm({
       footer={
         <>
           {problem && <span className="mr-auto text-[12.5px] text-ink-3">{problem}</span>}
-          <Button variant="ghost" onClick={onClose}>
-            取消
-          </Button>
-          <Button variant="danger" disabled={!!problem} loading={busy} onClick={() => onSubmit(chosen, reason.trim())} data-testid="stop-submit">
-            {chosen.length > 0 && direct === chosen.length ? '直接终止' : '申请终止'}
-          </Button>
+          <DialogActions
+            onCancel={onClose}
+            keepCancel
+            busy={busy}
+            disabled={!!problem}
+            danger
+            onConfirm={() => onSubmit(chosen, reason.trim())}
+            testId="stop-submit"
+            confirmLabel={chosen.length > 0 && direct === chosen.length ? '直接终止' : '申请终止'}
+          />
         </>
       }
     >
@@ -322,23 +327,21 @@ function ApproveDialog({
       footer={
         <>
           {ordered && !asked && <span className="mr-auto text-[12.5px] text-ink-3">请先问过供应商</span>}
-          <Button variant="ghost" onClick={onClose}>
-            取消
-          </Button>
-          <Button
-            variant="danger"
+          <DialogActions
+            onCancel={onClose}
+            keepCancel
+            busy={busy}
             disabled={ordered && !asked}
-            loading={busy}
-            onClick={() =>
+            danger
+            onConfirm={() =>
               onSubmit(
                 list.map((l) => ({ stopId: l.stop!.id, expectedBaseMilli: l.plan!.baseMilli, expectedQtyMilli: l.plan!.qtyMilli, keepExtra: keep.includes(l.lineId) })),
                 note.trim(),
               )
             }
-            data-testid="stop-approve-submit"
-          >
-            同意终止
-          </Button>
+            testId="stop-approve-submit"
+            confirmLabel="同意终止"
+          />
         </>
       }
     >

@@ -17,6 +17,7 @@ import { MaterialImagesEditor } from '../shop/ProductImage';
 import { ShopImageImportButton } from '../shop/ShopImageImport';
 import { useShopMasterWrite } from '../shop/useShopMasterWrite';
 import { useInvalidateInventory } from './queries';
+import { DialogActions } from './formParts';
 
 /** 能不能用这几样：采购商城模块开着、有「物料档案」权限 */
 export function useMaterialShopTools(): boolean {
@@ -73,16 +74,7 @@ export function MaterialShopToolbar({ picked, onDone }: { picked: number[]; onDo
         onClose={() => setOpen(false)}
         title={`批量修改 ${picked.length} 个物料的分类`}
         width="max-w-sm"
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setOpen(false)}>
-              取消
-            </Button>
-            <Button variant="primary" loading={busy} disabled={blocked} onClick={() => void apply()} data-testid="material-batch-category-save">
-              确认修改
-            </Button>
-          </>
-        }
+        footer={<DialogActions onCancel={() => setOpen(false)} keepCancel busy={busy} disabled={blocked} onConfirm={apply} testId="material-batch-category-save" confirmLabel="确认修改" />}
       >
         <Field label="目标分类名称（留空则归入未分类）" htmlFor="material-batch-cat">
           <Input id="material-batch-cat" maxLength={16} value={category} onChange={(e) => setCategory(e.target.value)} placeholder="例如：客用耗材" />

@@ -18,6 +18,7 @@ import { Money } from '../../components/Money';
 import { Badge, Button, Input, Notice, Segmented, Select, Skeleton } from '../../components/ui';
 import { useSuppliers } from '../inventory/queries';
 import { minusDays, search, useOrderedLines } from '../purchase-ledger/queries';
+import { RowOptions } from '../inventory/formParts';
 
 type StateFilter = 'all' | 'open' | 'overdue' | 'received';
 
@@ -90,11 +91,7 @@ export function OrderedPage() {
         </label>
         <Select fullWidth={false} aria-label="供应商" value={supplierId} onChange={(e) => setSupplierId(e.target.value)} className="h-9 w-44">
           <option value="">全部供应商</option>
-          {suppliers.data?.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-            </option>
-          ))}
+          <RowOptions rows={suppliers.data} />
         </Select>
         {list.data && (
           <span className="ml-auto text-[12.5px] text-ink-3">

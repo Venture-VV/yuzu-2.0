@@ -59,6 +59,7 @@ import { SkuAdmin } from './SkuAdmin';
 import { useInfoArchives } from './useInfoArchives';
 import { SUBSTITUTE_URL_RE } from './ShopStock';
 import { DISPLAY_TONE, RequestDetail } from './ShopRequestDetail';
+import { RowOptions, ValueOptions } from '../inventory/formParts';
 
 const ShopComparePage = lazyPage(() => import('./ShopComparePage').then((m) => m.ShopComparePage));
 const ShopSuppliersPage = lazyPage(() => import('./ShopMasterPages').then((m) => m.ShopSuppliersPage));
@@ -451,11 +452,7 @@ function Home({ c, setStore, updatedAt, cart, setCart }: { c: ShopCatalog; setSt
               onChange={(e) => setStore(Number(e.target.value))}
               className="h-9 appearance-none rounded-full bg-transparent pr-1 text-[13.5px] font-semibold text-paper outline-none [&>option]:text-ink"
             >
-              {c.stores.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
+              <RowOptions rows={c.stores} />
             </select>
             <ChevronDown className="pointer-events-none mr-1.5 size-4 shrink-0 text-paper/70" aria-hidden />
           </label>
@@ -1191,11 +1188,7 @@ function RequestList({ scope }: { scope: 'mine' | 'pool' }) {
         </div>
         <Select aria-label="紧急程度" value={priority} onChange={(e) => setPriority(e.target.value as RequestPriority | '')} fullWidth={false} className="h-9">
           <option value="">全部紧急程度</option>
-          {REQUEST_PRIORITIES.map((p) => (
-            <option key={p} value={p}>
-              {PRIORITY_LABELS[p]}
-            </option>
-          ))}
+          <ValueOptions values={REQUEST_PRIORITIES} labels={PRIORITY_LABELS} />
         </Select>
         <div className="flex flex-wrap items-center gap-1.5 text-[12.5px] text-ink-3">
           <Input type="date" aria-label="开始日期" value={from} onChange={(e) => setFrom(e.target.value)} className="h-9 w-36" data-testid="shop-req-from" />

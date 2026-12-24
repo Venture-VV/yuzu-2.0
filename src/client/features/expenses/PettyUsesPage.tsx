@@ -35,6 +35,7 @@ import { ReasonDialog } from '../../components/ReasonDialog';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, MoneyInput, Notice, Select, Skeleton, Textarea } from '../../components/ui';
 import { ExpenseTabs } from './ExpenseTabs';
+import { DialogActions, RowOptions } from '../inventory/formParts';
 
 const key = ['erp', 'petty-uses'] as const;
 type Tone = Parameters<typeof Badge>[0]['tone'];
@@ -340,16 +341,7 @@ export function PettyUsesPage() {
         onClose={() => setUnsubmitting(null)}
         title={`撤回报销 ${unsubmitting?.docNo ?? ''}`}
         description="撤回以后回到「待报销」，财务那边看不到这一笔，补单情况照旧留着；之后可以重新提交。"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setUnsubmitting(null)} disabled={busy}>
-              取消
-            </Button>
-            <Button variant="primary" loading={busy} onClick={() => void doUnsubmit()} data-testid="pu-unsubmit-confirm">
-              撤回报销
-            </Button>
-          </>
-        }
+        footer={<DialogActions onCancel={() => setUnsubmitting(null)} cancelVariant="secondary" busy={busy} onConfirm={doUnsubmit} testId="pu-unsubmit-confirm" confirmLabel="撤回报销" />}
       >
         <p className="text-[13.5px] text-ink-2">财务已经登记了报销单的不能撤回，要先请财务撤回或冲销那张报销单。</p>
       </Dialog>
@@ -366,11 +358,7 @@ function DepartmentPicker({ board, value, onChange }: { board: PettyUseBoard; va
     <div className="flex flex-wrap items-center gap-2">
       <span className="text-[13px] font-semibold text-ink-2">部门</span>
       <Select value={value ?? ''} onChange={(e) => onChange(Number(e.target.value))} fullWidth={false} className="h-9 w-48" aria-label="哪个部门的备用金" data-testid="pu-department">
-        {board.departments.map((d) => (
-          <option key={d.id} value={d.id}>
-            {d.name}
-          </option>
-        ))}
+        <RowOptions rows={board.departments} />
       </Select>
     </div>
   );
@@ -526,11 +514,7 @@ function Filters({ filters, setFilter, applicants }: { filters: Record<string, s
       </Select>
       <Select value={filters.applicantId} onChange={(e) => setFilter('applicant', e.target.value)} fullWidth={false} className="h-8 w-[130px] text-[12.5px]" aria-label="申请人">
         <option value="">申请人：全部</option>
-        {unique.map((a) => (
-          <option key={a.id} value={a.id}>
-            {a.name}
-          </option>
-        ))}
+        <RowOptions rows={unique} />
       </Select>
       <span className="flex items-center gap-1 text-[12.5px] text-ink-3">
         <Input type="date" value={filters.from} onChange={(e) => setFilter('from', e.target.value)} className="h-8 w-[136px] text-[12.5px]" aria-label="从" />
@@ -601,25 +585,24 @@ function UseDialog({ board, applicants, onClose, onDone }: { board: PettyUseBoar
       description="登记即占用可用额度；买完货、补了单以后在台账里点「报销」。"
       width="max-w-lg"
       footer={
-        <>
-          <Button variant="secondary" onClick={onClose} disabled={saving}>
-            {uncertain ? '先关掉（在「结果待确认」里处理）' : '取消'}
-          </Button>
-          <Button variant="primary" icon={<HandCoins className="size-4" />} loading={saving} onClick={() => void submit()} disabled={over} data-testid="pu-use-save">
-            申用
-          </Button>
-        </>
+        <DialogActions
+          onCancel={onClose}
+          cancelLabel={uncertain ? '先关掉（在「结果待确认」里处理）' : '取消'}
+          cancelVariant="secondary"
+          busy={saving}
+          disabled={over}
+          icon={<HandCoins className="size-4" />}
+          onConfirm={submit}
+          testId="pu-use-save"
+          confirmLabel="申用"
+        />
       }
     >
       <div className="space-y-3" data-testid="pu-use-dialog">
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="申请人" htmlFor="pu-applicant">
             <Select id="pu-applicant" value={applicantId} disabled={uncertain} onChange={(e) => setApplicantId(Number(e.target.value))}>
-              {options.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
+              <RowOptions rows={options} />
             </Select>
           </Field>
           <Field label="申用日期" htmlFor="pu-date">
@@ -695,16 +678,7 @@ function SubmitDialog({ use, mode, onClose, onDone }: { use: PettyUseRow; mode: 
           : '补单只是记录：未补单的补了采购单以后改过来，已报销的也能改，不动钱。'
       }
       width="max-w-xl"
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose} disabled={saving}>
-            取消
-          </Button>
-          <Button variant="primary" loading={saving} onClick={() => void save()} data-testid="pu-submit-save">
-            {mode === 'submit' ? '提交报销' : '保存补单'}
-          </Button>
-        </>
-      }
+      footer={<DialogActions onCancel={onClose} cancelVariant="secondary" busy={saving} onConfirm={save} testId="pu-submit-save" confirmLabel={mode === 'submit' ? '提交报销' : '保存补单'} />}
     >
       <div className="space-y-3" data-testid="pu-submit-dialog">
         <div className="rounded-lg bg-paper-2/60 px-3 py-2 text-[13px]">

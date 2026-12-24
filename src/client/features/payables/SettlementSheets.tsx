@@ -13,6 +13,7 @@ import { ReasonDialog } from '../../components/ReasonDialog';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Field, IconButton, Input, MoneyInput, Notice, Select, Spinner, InfoItem as Info } from '../../components/ui';
 import { useCredits, useInvalidateAll, useOffset, useOffsets, useOpenItems, useRefund, useRefunds } from '../purchasing/queries';
+import { DialogActions, ValueOptions } from '../inventory/formParts';
 
 // 可抵扣（预付款、退货余额）的核销与供应商退款（v0.7.12，#25、#20）
 
@@ -186,12 +187,7 @@ export function OffsetDialog({ supplierId, credit, onClose }: { supplierId: numb
           <span className="mr-auto text-[13px] font-semibold text-ink-2">
             本次核销 <Money cents={total} className="font-bold" />
           </span>
-          <Button variant="secondary" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={pending.length > 0} onClick={save} data-testid="offset-submit">
-            确认核销
-          </Button>
+          <DialogActions onCancel={onClose} cancelVariant="secondary" busy={busy} disabled={pending.length > 0} onConfirm={save} testId="offset-submit" confirmLabel="确认核销" />
         </>
       }
     >
@@ -332,11 +328,7 @@ export function RefundDialog({ supplierId, credit, onClose }: { supplierId: numb
         </Field>
         <Field label="方式" htmlFor="rf-method">
           <Select id="rf-method" value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value as PayMethod })}>
-            {PAYMENT_METHODS.map((m) => (
-              <option key={m} value={m}>
-                {PAY_METHOD_LABELS[m]}
-              </option>
-            ))}
+            <ValueOptions values={PAYMENT_METHODS} labels={PAY_METHOD_LABELS} />
           </Select>
         </Field>
         <Field label="凭据说明" htmlFor="rf-evidence">

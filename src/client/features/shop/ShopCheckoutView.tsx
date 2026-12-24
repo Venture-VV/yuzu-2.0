@@ -13,6 +13,7 @@ import { cn } from '../../lib/utils';
 import { Badge, Button, Card, Field, Input, Notice, Select, Textarea } from '../../components/ui';
 import { PriorityDot } from '../requests/parts';
 import { MissingDeptNotice } from './ShopRequestForm';
+import { RowOptions, ValueOptions } from '../inventory/formParts';
 
 const BASE = '/erp/shop';
 
@@ -284,11 +285,7 @@ export function ShopCheckoutView({
               <Field label="申请部门" htmlFor="shop-dept" error={errors.departmentId}>
                 <Select id="shop-dept" value={f.departmentId} onChange={(e) => update({ departmentId: e.target.value })}>
                   <option value="">请选择</option>
-                  {c.departments.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name}
-                    </option>
-                  ))}
+                  <RowOptions rows={c.departments} />
                 </Select>
               </Field>
             ) : (
@@ -302,11 +299,7 @@ export function ShopCheckoutView({
             <Field label="费用承担主体" htmlFor="shop-entity" error={errors.entityId}>
               <Select id="shop-entity" value={f.entityId} onChange={(e) => update({ entityId: e.target.value })}>
                 <option value="">请选择</option>
-                {c.entities.map((e) => (
-                  <option key={e.id} value={e.id}>
-                    {e.name}
-                  </option>
-                ))}
+                <RowOptions rows={c.entities} />
               </Select>
             </Field>
             <Field label="预算项目 / 费用归属" htmlFor="shop-budget" error={errors.budgetProject}>
@@ -332,20 +325,12 @@ export function ShopCheckoutView({
             </Field>
             <Field label="用途" htmlFor="shop-purpose">
               <Select id="shop-purpose" value={f.purpose} onChange={(e) => update({ purpose: e.target.value })}>
-                {c.purposes.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
+                <ValueOptions values={c.purposes} />
               </Select>
             </Field>
             <Field label="拟定支付方式" htmlFor="shop-pay">
               <Select id="shop-pay" value={f.paymentIntent} onChange={(e) => update({ paymentIntent: e.target.value as MallPaymentIntent })}>
-                {(Object.keys(PAYMENT_INTENT_LABELS) as MallPaymentIntent[]).map((k) => (
-                  <option key={k} value={k}>
-                    {PAYMENT_INTENT_LABELS[k]}
-                  </option>
-                ))}
+                <ValueOptions values={Object.keys(PAYMENT_INTENT_LABELS) as MallPaymentIntent[]} labels={PAYMENT_INTENT_LABELS} />
               </Select>
             </Field>
             <Field label="紧急程度" hint={PRIORITY_HINT[f.priority]} className="sm:col-span-2">

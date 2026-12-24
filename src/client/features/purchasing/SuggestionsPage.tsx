@@ -26,6 +26,7 @@ import { Badge, Button, Card, Input, MoneyInput, Notice, Select, Skeleton } from
 import { useMaterials, useSuppliers } from '../inventory/queries';
 import { useInvalidateAll, usePurchaseRules, useSuggestions } from './queries';
 import { SourcingCreateDialog, type SourcingDraft } from './SourcingPage';
+import { RowOptions, codeAndName } from '../inventory/formParts';
 
 export function SuggestionsPage() {
   const can = useCan();
@@ -331,11 +332,7 @@ function GroupCard({ group, canCreate, canMode, mode }: { group: ReplenishGroup;
         ) : (
           <Select fullWidth={false} aria-label="选供应商" value={supplierId ?? ''} onChange={(e) => setSupplierId(Number(e.target.value) || null)} className="h-9 w-56" data-testid="suggest-supplier">
             <option value="">未定供应商：先选一家</option>
-            {suppliers.data?.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.code} · {s.name}
-              </option>
-            ))}
+            <RowOptions rows={suppliers.data} text={codeAndName} />
           </Select>
         )}
         <Badge tone="yuzu">{group.lines.length} 种</Badge>

@@ -24,6 +24,7 @@ import { Badge, Button, Card, Field, Input, MoneyInput, Notice, Select, Skeleton
 import { ErpPage } from '../erp/ErpHome';
 import { useDepartments } from '../inventory/queries';
 import { search, useAdvance, useExpenseRules, useHandlers, useInvalidateExpenses, usePettyAccounts, usePettyDaily } from './queries';
+import { DialogActions, RowOptions, ValueOptions } from '../inventory/formParts';
 
 export const STATE_LABELS: Record<PettyBalance['state'], string> = { settled: '已平', open: '未退回', overdue: '超期未退', owed: '待补付' };
 const STATE_TONE: Record<PettyBalance['state'], 'pine' | 'yuzu' | 'clay' | 'ember'> = { settled: 'pine', open: 'yuzu', overdue: 'clay', owed: 'ember' };
@@ -112,19 +113,11 @@ export function PettyPage() {
           </label>
           <Select fullWidth={false} aria-label="部门" value={departmentId} onChange={(e) => setDepartmentId(e.target.value)} className="h-9 w-36">
             <option value="">全部部门</option>
-            {departments.data?.map((x) => (
-              <option key={x.id} value={x.id}>
-                {x.name}
-              </option>
-            ))}
+            <RowOptions rows={departments.data} />
           </Select>
           <Select fullWidth={false} aria-label="经办人" value={handlerId} onChange={(e) => setHandlerId(e.target.value)} className="h-9 w-36">
             <option value="">全部经办人</option>
-            {handlers.data?.map((h) => (
-              <option key={h.id} value={h.id}>
-                {h.name}
-              </option>
-            ))}
+            <RowOptions rows={handlers.data} />
           </Select>
         </Card>
 
@@ -511,36 +504,19 @@ function AdvanceDialog({ open, onClose, onDone }: { open: boolean; onClose: () =
       onClose={busy ? () => {} : onClose}
       title="登记打款"
       description="公司把备用金打给某个部门的经办人；按部门平账，经办人个人经手的金额可以单独查"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" disabled={!!blocking || locked} loading={busy} onClick={() => void send()} data-testid="advance-submit">
-            登记打款
-          </Button>
-        </>
-      }
+      footer={<DialogActions onCancel={onClose} busy={busy} disabled={!!blocking || locked} onConfirm={send} testId="advance-submit" confirmLabel="登记打款" />}
     >
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="部门" htmlFor="adv-dept">
           <Select id="adv-dept" value={departmentId} disabled={locked} onChange={(e) => setDepartmentId(e.target.value)} data-testid="adv-dept">
             <option value="">选择部门</option>
-            {departments.data?.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name}
-              </option>
-            ))}
+            <RowOptions rows={departments.data} />
           </Select>
         </Field>
         <Field label="经办人（拿钱去采购的人）" htmlFor="adv-handler">
           <Select id="adv-handler" value={handlerId} disabled={locked} onChange={(e) => setHandlerId(e.target.value)} data-testid="adv-handler">
             <option value="">选择经办人</option>
-            {handlers.data?.map((h) => (
-              <option key={h.id} value={h.id}>
-                {h.name}
-              </option>
-            ))}
+            <RowOptions rows={handlers.data} />
           </Select>
         </Field>
         <Field label="打款日期" htmlFor="adv-date">
@@ -551,11 +527,7 @@ function AdvanceDialog({ open, onClose, onDone }: { open: boolean; onClose: () =
         </Field>
         <Field label="方式" htmlFor="adv-method">
           <Select id="adv-method" value={method} disabled={locked} onChange={(e) => setMethod(e.target.value as PayMethod)}>
-            {PAYMENT_METHODS.map((m) => (
-              <option key={m} value={m}>
-                {PAY_METHOD_LABELS[m]}
-              </option>
-            ))}
+            <ValueOptions values={PAYMENT_METHODS} labels={PAY_METHOD_LABELS} />
           </Select>
         </Field>
         <Field label="凭据说明" htmlFor="adv-ev" hint="如转账流水号后四位">
@@ -668,11 +640,7 @@ function SettlementDialog({ advance, kind, onClose }: { advance: PettyAdvance; k
         </Field>
         <Field label="方式" htmlFor="st-method">
           <Select id="st-method" value={method} disabled={locked} onChange={(e) => setMethod(e.target.value as PayMethod)}>
-            {PAYMENT_METHODS.map((m) => (
-              <option key={m} value={m}>
-                {PAY_METHOD_LABELS[m]}
-              </option>
-            ))}
+            <ValueOptions values={PAYMENT_METHODS} labels={PAY_METHOD_LABELS} />
           </Select>
         </Field>
         <Field label="凭据说明" htmlFor="st-ev" hint="如转账流水号后四位、现金当面点清">

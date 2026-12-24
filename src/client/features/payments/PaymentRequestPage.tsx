@@ -27,6 +27,7 @@ import { ErpPage } from '../erp/ErpHome';
 import { ReleaseDialog } from './PaymentsPage';
 import { RequestStatusBadge, ThreeWayBadge } from './parts';
 import { useInvalidatePayments, usePaymentRequest, useRequestableItems } from './queries';
+import { DialogActions, ValueOptions } from '../inventory/formParts';
 
 export function PaymentRequestPage() {
   const can = useCan();
@@ -460,16 +461,7 @@ function PayDialog({ open, r, onClose, onDone }: { open: boolean; r: PaymentRequ
       title={`登记付款 · ${r.requestNo}`}
       description="线下付好款以后登记：付款日、方式、凭据。申请已经批过，登记即确认，进供应商往来。"
       width="max-w-2xl"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!!problem} onClick={() => void submit()} data-testid="pay-confirm">
-            登记付款
-          </Button>
-        </>
-      }
+      footer={<DialogActions onCancel={onClose} busy={busy} disabled={!!problem} onConfirm={submit} testId="pay-confirm" confirmLabel="登记付款" />}
     >
       <div className="grid gap-3 sm:grid-cols-3">
         <Field label="付款金额" htmlFor="pay-amount">
@@ -480,11 +472,7 @@ function PayDialog({ open, r, onClose, onDone }: { open: boolean; r: PaymentRequ
         </Field>
         <Field label="方式" htmlFor="pay-method">
           <Select id="pay-method" value={method} onChange={(e) => setMethod(e.target.value as PayMethod)}>
-            {PAYMENT_METHODS.map((m) => (
-              <option key={m} value={m}>
-                {PAY_METHOD_LABELS[m]}
-              </option>
-            ))}
+            <ValueOptions values={PAYMENT_METHODS} labels={PAY_METHOD_LABELS} />
           </Select>
         </Field>
         <Field label="凭据说明" htmlFor="pay-evidence" className="sm:col-span-2">
@@ -577,16 +565,7 @@ function PayoutDialog({ open, r, onClose, onDone }: { open: boolean; r: PaymentR
       onClose={busy ? () => {} : onClose}
       title={`登记合同付款 · ${r.requestNo}`}
       description="服务、租赁、其他合同没有收货单、不记应付：付好款以后在这里登记，不进供应商往来。"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!!problem} onClick={() => void submit()} data-testid="payout-confirm">
-            登记合同付款
-          </Button>
-        </>
-      }
+      footer={<DialogActions onCancel={onClose} busy={busy} disabled={!!problem} onConfirm={submit} testId="payout-confirm" confirmLabel="登记合同付款" />}
     >
       <div className="grid gap-3 sm:grid-cols-3">
         <Field label="付款金额" htmlFor="po-amount">
@@ -597,11 +576,7 @@ function PayoutDialog({ open, r, onClose, onDone }: { open: boolean; r: PaymentR
         </Field>
         <Field label="方式" htmlFor="po-method">
           <Select id="po-method" value={method} onChange={(e) => setMethod(e.target.value as PayMethod)}>
-            {PAYMENT_METHODS.map((m) => (
-              <option key={m} value={m}>
-                {PAY_METHOD_LABELS[m]}
-              </option>
-            ))}
+            <ValueOptions values={PAYMENT_METHODS} labels={PAY_METHOD_LABELS} />
           </Select>
         </Field>
         <Field label="凭据说明" htmlFor="po-evidence" className="sm:col-span-2">

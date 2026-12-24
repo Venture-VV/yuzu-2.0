@@ -24,6 +24,7 @@ import { useToast } from '../../components/Toast';
 import { Badge, Button, ConfirmCheck, Field, Notice, Select } from '../../components/ui';
 import { PriorityDot } from '../requests/parts';
 import { useInvalidateRequests, useRequestMeta } from '../requests/queries';
+import { RowOptions } from '../inventory/formParts';
 
 export function RequestImportPage() {
   const can = useCan();
@@ -167,11 +168,7 @@ export function RequestImportPage() {
               <Field label="这份清单记在哪个部门" htmlFor="request-import-dept" hint="表里有「申请部门」列的按表里的">
                 <Select id="request-import-dept" value={departmentId ?? ''} disabled={busy === 'apply'} onChange={(e) => changeDept(Number(e.target.value) || null)} data-testid="request-import-dept">
                   <option value="">请选择部门</option>
-                  {(meta.data?.departments ?? []).map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name}
-                    </option>
-                  ))}
+                  <RowOptions rows={meta.data?.departments} />
                 </Select>
               </Field>
               <ConfirmCheck checked={includeOffline} onChange={changeOffline}>

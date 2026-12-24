@@ -14,6 +14,7 @@ import { formatDateTime } from '../../lib/utils';
 import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Notice, Select } from '../../components/ui';
+import { DialogActions, ValueOptions } from '../inventory/formParts';
 
 export const EINVOICE_KEY = ['sales-invoices', 'einvoice'] as const;
 const rateText = (r: number | null) => (r === null ? '没填' : `${r / 100}%`);
@@ -121,11 +122,7 @@ function ItemFields({ prefix, value, onChange }: { prefix: string; value: Einvoi
           data-testid={`${prefix}-rate`}
         >
           <option value="">没填（不交通联）</option>
-          {EINVOICE_RATES.map((r) => (
-            <option key={r} value={r}>
-              {rateText(r)}
-            </option>
-          ))}
+          <ValueOptions values={EINVOICE_RATES} labels={rateText} />
         </Select>
       </Field>
       <Field label="优惠政策" htmlFor={`${prefix}-policy`}>
@@ -185,16 +182,7 @@ function EinvoiceSettingsDialog({ open, rules, onClose }: { open: boolean; rules
       title="通联开票设置"
       description="开票内容、税收分类编码、税率请按会计给的填；税率没填的不交通联。"
       width="max-w-2xl"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} onClick={() => void save()} data-testid="einvoice-settings-save">
-            保存
-          </Button>
-        </>
-      }
+      footer={<DialogActions onCancel={onClose} busy={busy} onConfirm={save} testId="einvoice-settings-save" confirmLabel="保存" />}
     >
       {/* 保存在路上时整张表锁住（R37）：回来以前改的不会被盖掉、也不会混进这次 */}
       <fieldset disabled={busy} className="space-y-4">

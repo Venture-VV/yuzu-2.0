@@ -29,6 +29,7 @@ import { ReasonDialog } from '../../components/ReasonDialog';
 import { Badge, Button, Card, Field, IconButton, InfoItem, Input, MoneyInput, Notice, Segmented, Select, Skeleton, Spinner, Textarea } from '../../components/ui';
 import { useVirtualAsset, useVirtualAssets } from './queries';
 import { useErpSubmit } from './useErpSubmit';
+import { DialogActions, ValueOptions, RowOptions } from '../inventory/formParts';
 
 type People = { id: number; name: string }[];
 const URL = '/api/erp/virtual-assets';
@@ -209,12 +210,7 @@ function AssetForm({ open, onClose, people, deptId, hint, editing }: { open: boo
       footer={
         <>
           {problem && <p className="min-w-0 basis-full self-center text-[12.5px] sm:flex-1 sm:basis-40 text-ink-2">{problem}</p>}
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!!problem} onClick={() => void save()} data-testid="virtual-save">
-            {editing ? '保存' : '登记'}
-          </Button>
+          <DialogActions onCancel={onClose} busy={busy} disabled={!!problem} onConfirm={save} testId="virtual-save" confirmLabel={editing ? '保存' : '登记'} />
         </>
       }
     >
@@ -225,11 +221,7 @@ function AssetForm({ open, onClose, people, deptId, hint, editing }: { open: boo
           </Field>
           <Field label="类型" htmlFor="va-kind">
             <Select id="va-kind" value={f.kind} onChange={(e) => set({ kind: e.target.value as VirtualAssetKind })}>
-              {VIRTUAL_ASSET_KINDS.map((k) => (
-                <option key={k} value={k}>
-                  {VIRTUAL_ASSET_KIND_LABELS[k]}
-                </option>
-              ))}
+              <ValueOptions values={VIRTUAL_ASSET_KINDS} labels={VIRTUAL_ASSET_KIND_LABELS} />
             </Select>
           </Field>
           <Field label="平台 / 供应商（选填）" htmlFor="va-platform">
@@ -242,11 +234,7 @@ function AssetForm({ open, onClose, people, deptId, hint, editing }: { open: boo
             <Select id="va-keeper" value={f.keeperId} onChange={(e) => set({ keeperId: e.target.value })} data-testid="virtual-keeper">
               <option value="">请选择</option>
               {editing && !people.some((p) => p.id === editing.keeper.id) && <option value={editing.keeper.id}>{editing.keeper.name}（已离职）</option>}
-              {people.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
+              <RowOptions rows={people} />
             </Select>
           </Field>
           {!costHidden && (
@@ -298,15 +286,11 @@ function RenewDialog({ a, open, onClose }: { a: VirtualAssetDetail; open: boolea
       footer={
         <>
           {problem && <p className="min-w-0 basis-full self-center text-[12.5px] sm:flex-1 sm:basis-40 text-ink-2">{problem}</p>}
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button
-            variant="primary"
-            loading={busy}
+          <DialogActions
+            onCancel={onClose}
+            busy={busy}
             disabled={!!problem}
-            data-testid="virtual-renew-save"
-            onClick={async () => {
+            onConfirm={async () => {
               const ok = await submit({
                 url: `${URL}/${a.id}/act`,
                 body: { action: 'renew', expectedVersion: a.version, expiresOn, costCents: cents, note: note.trim() },
@@ -315,9 +299,9 @@ function RenewDialog({ a, open, onClose }: { a: VirtualAssetDetail; open: boolea
               });
               if (ok) onClose();
             }}
-          >
-            登记续费
-          </Button>
+            testId="virtual-renew-save"
+            confirmLabel="登记续费"
+          />
         </>
       }
     >

@@ -13,6 +13,7 @@ import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Field, Input, Notice } from '../../components/ui';
 import { useInvalidateInventory, useSuppliers } from './queries';
+import { DialogActions } from './formParts';
 
 const STATUS: Record<Supplier['bankStatus'], { label: string; tone: 'neutral' | 'yuzu' | 'pine' }> = {
   none: { label: '没有收款账户', tone: 'neutral' },
@@ -103,16 +104,7 @@ export function SupplierBankSection({ supplier }: { supplier: Supplier }) {
         open={editing}
         onClose={() => setEditing(false)}
         title={`收款账户 · ${s.name}`}
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setEditing(false)}>
-              取消
-            </Button>
-            <Button variant="primary" loading={busy} onClick={() => void save()} data-testid="supplier-bank-save">
-              保存
-            </Button>
-          </>
-        }
+        footer={<DialogActions onCancel={() => setEditing(false)} cancelVariant="secondary" keepCancel busy={busy} onConfirm={save} testId="supplier-bank-save" confirmLabel="保存" />}
       >
         <div className="grid gap-3">
           <Field label="收款户名" htmlFor="sb-payee">

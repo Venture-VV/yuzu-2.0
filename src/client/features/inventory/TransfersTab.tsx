@@ -18,6 +18,7 @@ import { Dialog } from '../../components/Overlay';
 import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { Badge, Button, Card, Field, Input, Segmented, Select, Skeleton } from '../../components/ui';
 import { useMaterials, useWarehouses } from './queries';
+import { DialogActions } from './formParts';
 
 const TONE: Record<StockTransferStatus, 'yuzu' | 'pine' | 'neutral'> = { in_transit: 'yuzu', received: 'pine', cancelled: 'neutral' };
 
@@ -183,16 +184,7 @@ function CreateDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
       onClose={busy ? () => {} : onClose}
       title="新建调拨"
       description="调出仓马上扣减、记在途；到了以后在调入方按实收登记。"
-      footer={
-        <>
-          <Button variant="ghost" disabled={busy} onClick={onClose}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!valid} onClick={() => void submit()} data-testid="transfer-submit">
-            调出
-          </Button>
-        </>
-      }
+      footer={<DialogActions onCancel={onClose} busy={busy} disabled={!valid} onConfirm={submit} testId="transfer-submit" confirmLabel="调出" />}
     >
       {warehouses.isError && !warehouses.data ? (
         <LoadFailed title="仓库取不回来" onRetry={() => void warehouses.refetch()} retrying={warehouses.isFetching} />
@@ -304,16 +296,7 @@ function ReceiveDialog({ transfer, onClose, onDone }: { transfer: StockTransfer;
       onClose={busy ? () => {} : onClose}
       title={`调入 ${transfer.transferNo}`}
       description={`${transfer.fromName} → ${transfer.toName}：按实际收到的填；少了的写原因（短少、损坏），少的部分不再回到哪个仓。`}
-      footer={
-        <>
-          <Button variant="ghost" disabled={busy} onClick={onClose}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!valid} onClick={() => void submit()} data-testid="transfer-receive-submit">
-            确认调入
-          </Button>
-        </>
-      }
+      footer={<DialogActions onCancel={onClose} busy={busy} disabled={!valid} onConfirm={submit} testId="transfer-receive-submit" confirmLabel="确认调入" />}
     >
       <div className="grid gap-3">
         {parsed.map((p, i) => (
@@ -379,16 +362,7 @@ function CancelDialog({ transfer, onClose, onDone }: { transfer: StockTransfer; 
       onClose={busy ? () => {} : onClose}
       title={`撤回 ${transfer.transferNo}`}
       description={`在途的整单撤回，原数退回${transfer.fromName}。`}
-      footer={
-        <>
-          <Button variant="ghost" disabled={busy} onClick={onClose}>
-            取消
-          </Button>
-          <Button variant="danger" loading={busy} disabled={reason.trim().length < 2} onClick={() => void submit()} data-testid="transfer-cancel-submit">
-            撤回
-          </Button>
-        </>
-      }
+      footer={<DialogActions onCancel={onClose} busy={busy} disabled={reason.trim().length < 2} danger onConfirm={submit} testId="transfer-cancel-submit" confirmLabel="撤回" />}
     >
       <Field label="原因">
         <Input value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} data-testid="transfer-cancel-reason" />

@@ -36,6 +36,7 @@ import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Notice, Select, Skeleton } from '../../components/ui';
 import { ErpPage } from '../erp/ErpHome';
 import { useEntities } from '../../lib/entities';
+import { DialogActions, ValueOptions, RowOptions } from '../inventory/formParts';
 
 const KEY = ['bank'] as const;
 const VIEWS = [
@@ -567,11 +568,7 @@ function ImportDialog({ open, accounts, onClose }: { open: boolean; accounts: Ba
                     aria-label={STATEMENT_FIELD_LABELS[f]}
                   >
                     <option value="">（没有）</option>
-                    {preview.header.filter(Boolean).map((h) => (
-                      <option key={h} value={h}>
-                        {h}
-                      </option>
-                    ))}
+                    <ValueOptions values={preview.header.filter(Boolean)} />
                   </Select>
                 </label>
               ))}
@@ -664,14 +661,7 @@ function AccountDialog({ editing, onClose }: { editing: BankAccount | 'new' | nu
       title={a ? '修改银行账户' : '新增银行账户'}
       description="完整账号不进系统，只记后四位用来认是哪个账户。"
       footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!name.trim() || !bankName.trim() || !/^\d{4}$/.test(tail.trim())} onClick={() => void save()} data-testid="bank-account-save">
-            保存
-          </Button>
-        </>
+        <DialogActions onCancel={onClose} busy={busy} disabled={!name.trim() || !bankName.trim() || !/^\d{4}$/.test(tail.trim())} onConfirm={save} testId="bank-account-save" confirmLabel="保存" />
       }
     >
       <div className="grid gap-3 sm:grid-cols-2">
@@ -688,21 +678,13 @@ function AccountDialog({ editing, onClose }: { editing: BankAccount | 'new' | nu
           <Field label="所属公司主体" htmlFor="ba-entity" hint="不选是当前门店的主体；批量付款一批只付一个主体的款">
             <Select id="ba-entity" value={entityId ?? ''} onChange={(e) => setEntityId(Number(e.target.value) || null)} data-testid="bank-account-entity">
               <option value="">当前门店的主体</option>
-              {entities.data!.map((en) => (
-                <option key={en.id} value={en.id}>
-                  {en.name}
-                </option>
-              ))}
+              <RowOptions rows={entities.data!} />
             </Select>
           </Field>
         )}
         <Field label="网银格式" htmlFor="ba-template" hint="批量付款文件按它导出">
           <Select id="ba-template" value={template} onChange={(e) => setTemplate(e.target.value as BankTemplate)}>
-            {BANK_TEMPLATES.map((t) => (
-              <option key={t} value={t}>
-                {BANK_TEMPLATE_LABELS[t]}
-              </option>
-            ))}
+            <ValueOptions values={BANK_TEMPLATES} labels={BANK_TEMPLATE_LABELS} />
           </Select>
         </Field>
         {a && (

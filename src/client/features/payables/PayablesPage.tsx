@@ -18,6 +18,7 @@ import { useOffsets, useOpenings, usePayablesOverview, usePayments, useRefunds, 
 import { OpeningDialog, OpeningSheet, PaymentSheet } from './PayableSheets';
 import { CreditsSection, OffsetSheet, RefundSheet } from './SettlementSheets';
 import { ReconView } from './ReconView';
+import { RowOptions, codeAndName } from '../inventory/formParts';
 
 type View = 'suppliers' | 'statement' | 'payments' | 'openings' | 'settlements' | 'recon';
 
@@ -263,11 +264,7 @@ function StatementView({
       <div className="flex flex-wrap items-center gap-2">
         <Select fullWidth={false} value={supplierId ?? ''} onChange={(e) => onSupplier(Number(e.target.value) || null)} className="h-9 min-w-[200px] text-[13px]" aria-label="供应商">
           <option value="">选择供应商</option>
-          {suppliers.data?.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.code} · {s.name}
-            </option>
-          ))}
+          <RowOptions rows={suppliers.data} text={codeAndName} />
         </Select>
         <span className="flex items-center gap-1.5 text-[13px] text-ink-3">
           <Input

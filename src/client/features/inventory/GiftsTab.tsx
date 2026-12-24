@@ -17,6 +17,7 @@ import { ReasonDialog } from '../../components/ReasonDialog';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Field, Input, Notice, Select, Skeleton } from '../../components/ui';
 import { useMaterials, useSuppliers } from './queries';
+import { DialogActions, RowOptions, codeAndName } from './formParts';
 
 const giftsKey = (from: string, to: string) => ['inv', 'gifts', from, to] as const;
 
@@ -192,26 +193,13 @@ function GiftDialog({ open, onClose, onDone }: { open: boolean; onClose: () => v
       open={open}
       onClose={onClose}
       title="登记赠品"
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} onClick={() => void save()} data-testid="gift-save">
-            登记
-          </Button>
-        </>
-      }
+      footer={<DialogActions onCancel={onClose} cancelVariant="secondary" keepCancel busy={busy} onConfirm={save} testId="gift-save" confirmLabel="登记" />}
     >
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="从物料里选（选填）" htmlFor="g-mat" className="sm:col-span-2">
           <Select id="g-mat" value={form.materialId} onChange={(e) => pickMaterial(e.target.value)} data-testid="gift-material">
             <option value="">不是物料档案里的东西</option>
-            {materials.data?.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.code} · {m.name}
-              </option>
-            ))}
+            <RowOptions rows={materials.data} text={codeAndName} />
           </Select>
         </Field>
         <Field label="赠品名称" htmlFor="g-name">
@@ -229,11 +217,7 @@ function GiftDialog({ open, onClose, onDone }: { open: boolean; onClose: () => v
         <Field label="供应商（选填）" htmlFor="g-sup" className="sm:col-span-2">
           <Select id="g-sup" value={form.supplierId} onChange={(e) => set({ supplierId: e.target.value })}>
             <option value="">不填</option>
-            {suppliers.data?.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.code} · {s.name}
-              </option>
-            ))}
+            <RowOptions rows={suppliers.data} text={codeAndName} />
           </Select>
         </Field>
         <Field label="备注" htmlFor="g-note" className="sm:col-span-2">

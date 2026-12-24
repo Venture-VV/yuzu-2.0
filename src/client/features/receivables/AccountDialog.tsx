@@ -9,7 +9,8 @@ import { api, errorMessage } from '../../lib/api';
 import { useResetOnOpen } from '../../lib/useResetOnOpen';
 import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
-import { Button, Field, Input, MoneyInput, Notice } from '../../components/ui';
+import { Field, Input, MoneyInput, Notice } from '../../components/ui';
+import { DialogActions } from '../inventory/formParts';
 
 const KEY = ['erp', 'receivables'] as const;
 
@@ -75,16 +76,7 @@ export function AccountDialog({
       open={!!editing}
       onClose={busy ? () => {} : onClose}
       title={editing && editing !== 'new' ? `修改协议单位 · ${editing.name}` : '新增协议单位'}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} onClick={() => void save()} data-testid="ar-account-save">
-            保存
-          </Button>
-        </>
-      }
+      footer={<DialogActions onCancel={onClose} busy={busy} onConfirm={save} testId="ar-account-save" confirmLabel="保存" />}
     >
       <div className="grid gap-3 sm:grid-cols-3">
         <Field label="编码" htmlFor="ar-code">

@@ -15,6 +15,7 @@ import { uuid } from '../../lib/utils';
 import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Button, Field, Input, InfoItem as Info, Notice } from '../../components/ui';
+import { DialogActions } from '../inventory/formParts';
 
 export const reissueUrl = (lineId: number) => `/api/inventory/dispatch/lines/${lineId}/reissue`;
 
@@ -109,16 +110,7 @@ export function ReissueDialog({ line, receiptId, onClose }: { line: ReissueLine;
       onClose={onClose}
       title={`去补发：${line.name}`}
       width="max-w-md"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={blocked} onClick={() => void submit()} data-testid="reissue-submit">
-            生成领料单
-          </Button>
-        </>
-      }
+      footer={<DialogActions onCancel={onClose} keepCancel busy={busy} disabled={blocked} onConfirm={submit} testId="reissue-submit" confirmLabel="生成领料单" />}
     >
       <div className="space-y-3 text-[13.5px]" data-testid="request-reissue-modal">
         <dl className="grid grid-cols-2 gap-x-4 gap-y-2">

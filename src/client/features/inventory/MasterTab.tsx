@@ -51,6 +51,7 @@ import { MaterialImagesSection, MaterialShopPending, MaterialShopToolbar, useMat
 import { CategoryCascader } from './CategoryCascader';
 import { categoryTree, inCategory, materialsInView, validPick, type CategoryPick } from './materialCategories';
 import { SupplierShopSection, useShopQuoteAccess, useShopSupplierRows } from '../shop/SupplierShopSection';
+import { DialogActions, RowOptions } from './formParts';
 
 export type MasterSectionKey = 'materials' | 'suppliers' | 'departments';
 
@@ -445,16 +446,7 @@ export function MaterialDialog({
       width="max-w-2xl"
       title={m ? `编辑物料 · ${m.name}` : '新增物料'}
       description="相似名称、不同规格的物资请分开建档，不能直接合并比价。"
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose}>
-            取消
-          </Button>
-          <Button variant="primary" loading={saving} onClick={save}>
-            保存
-          </Button>
-        </>
-      }
+      footer={<DialogActions onCancel={onClose} cancelVariant="secondary" keepCancel busy={saving} onConfirm={save} confirmLabel="保存" />}
     >
       <div className="grid gap-4 sm:grid-cols-6">
         <Field label="编码" htmlFor="m-code" className="sm:col-span-2">
@@ -522,11 +514,7 @@ export function MaterialDialog({
         <Field label="常用供应商" htmlFor="m-sup" className="sm:col-span-3">
           <Select id="m-sup" value={form.supplierId} onChange={(e) => set({ supplierId: e.target.value })}>
             <option value="">不指定</option>
-            {suppliers.data?.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
+            <RowOptions rows={suppliers.data} />
           </Select>
         </Field>
         {/* 补货方式（迁移 161）在前：它管下面两个提醒用不用 */}
@@ -1005,14 +993,7 @@ function SupplierDialog({
             关闭
           </Button>
         ) : (
-          <>
-            <Button variant="secondary" onClick={onClose}>
-              取消
-            </Button>
-            <Button variant="primary" loading={saving} onClick={save}>
-              保存
-            </Button>
-          </>
+          <DialogActions onCancel={onClose} cancelVariant="secondary" keepCancel busy={saving} onConfirm={save} confirmLabel="保存" />
         )
       }
     >
@@ -1296,11 +1277,7 @@ function Departments({ editable }: { editable: boolean }) {
                       {d.head.active ? '' : '（已停用）'}
                     </option>
                   )}
-                  {heads.data?.map((h) => (
-                    <option key={h.id} value={h.id}>
-                      {h.name}
-                    </option>
-                  ))}
+                  <RowOptions rows={heads.data} />
                 </Select>
               ) : (
                 <span className="text-[12.5px] text-ink-3">{d.head ? `主管 ${d.head.name}` : '没设主管'}</span>

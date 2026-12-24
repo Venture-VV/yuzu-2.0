@@ -9,6 +9,7 @@ import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Field, Input, Notice, Skeleton, Textarea } from '../../components/ui';
 import { useAcceptanceTemplates, useInvalidateContracts } from './queries';
+import { DialogActions } from '../inventory/formParts';
 
 interface Draft {
   id: number | null;
@@ -71,14 +72,7 @@ export function TemplatesDialog({ open, onClose, manage }: { open: boolean; onCl
       description="起草合同时在「验收」一节选模板，逐条标准写进合同（之后改模板不影响已经写进合同的）；登记验收时按条打勾，有一条不合格整次就是不合格。"
       footer={
         draft ? (
-          <>
-            <Button variant="ghost" onClick={() => setDraft(null)} disabled={busy}>
-              返回列表
-            </Button>
-            <Button variant="primary" loading={busy} disabled={!!problem} onClick={() => void save()} data-testid="template-save">
-              保存
-            </Button>
-          </>
+          <DialogActions onCancel={() => setDraft(null)} cancelLabel="返回列表" busy={busy} disabled={!!problem} onConfirm={save} testId="template-save" confirmLabel="保存" />
         ) : (
           <>
             <Button variant="ghost" onClick={onClose}>

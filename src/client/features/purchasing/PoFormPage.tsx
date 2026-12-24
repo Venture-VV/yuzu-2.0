@@ -28,6 +28,7 @@ import { useContractOptions } from '../contracts/queries';
 import { SourcingCreateDialog, type SourcingDraft } from './SourcingPage';
 import { useBaseline, useInvalidateAll, usePo, usePurchaseRules } from './queries';
 import { SelfPurchaseFields, selfBody, selfProblem, selfStateFrom, type SelfState } from './SelfPurchaseFields';
+import { ValueOptions, RowOptions, codeAndName } from '../inventory/formParts';
 
 interface Line {
   key: string;
@@ -521,22 +522,14 @@ function PoForm({ mode, existing }: { mode: Mode; existing?: PurchaseOrder }) {
                 onChange={(e) => setMethod(e.target.value as PurchaseMethod)}
                 data-testid="po-method"
               >
-                {PURCHASE_METHODS.map((m) => (
-                  <option key={m} value={m}>
-                    {PURCHASE_METHOD_LABELS[m]}
-                  </option>
-                ))}
+                <ValueOptions values={PURCHASE_METHODS} labels={PURCHASE_METHOD_LABELS} />
               </Select>
             </Field>
             {method === 'supplier' && (
               <Field label="供应商" htmlFor="po-sup" hint={hasReceipts ? '已有收货，不能更换' : undefined}>
                 <Select id="po-sup" value={supplierId ?? ''} disabled={locked || hasReceipts} onChange={(e) => setSupplierId(Number(e.target.value) || null)}>
                   <option value="">选择供应商</option>
-                  {suppliers.data?.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.code} · {s.name}
-                    </option>
-                  ))}
+                  <RowOptions rows={suppliers.data} text={codeAndName} />
                 </Select>
               </Field>
             )}

@@ -17,6 +17,7 @@ import {
   type SupplierProfile,
 } from '@shared/supplier-profile';
 import { Field, Input, Select } from '../../components/ui';
+import { ValueOptions } from './formParts';
 
 /** 表单里的一份：账期先按文字存（输入框），保存时换成数字 */
 export type ProfileForm = Omit<SupplierProfile, 'paymentDays'> & { paymentDays: string };
@@ -53,11 +54,7 @@ export function SupplierProfileFields({ value, onChange }: { value: ProfileForm;
         <Field label="主体类型" htmlFor="sp-entity">
           <Select id="sp-entity" value={value.entityType} onChange={(e) => set('entityType', e.target.value as ProfileForm['entityType'])} data-testid="sp-entity">
             <option value="">没填</option>
-            {SUPPLIER_ENTITY_TYPES.map((t) => (
-              <option key={t} value={t}>
-                {SUPPLIER_ENTITY_LABELS[t]}
-              </option>
-            ))}
+            <ValueOptions values={SUPPLIER_ENTITY_TYPES} labels={SUPPLIER_ENTITY_LABELS} />
           </Select>
         </Field>
         <Field
@@ -74,11 +71,7 @@ export function SupplierProfileFields({ value, onChange }: { value: ProfileForm;
         <Field label="供货方式" htmlFor="sp-mode">
           <Select id="sp-mode" value={value.supplyMode} onChange={(e) => set('supplyMode', e.target.value as ProfileForm['supplyMode'])}>
             <option value="">没填</option>
-            {SUPPLY_MODES.map((m) => (
-              <option key={m} value={m}>
-                {SUPPLY_MODE_LABELS[m]}
-              </option>
-            ))}
+            <ValueOptions values={SUPPLY_MODES} labels={SUPPLY_MODE_LABELS} />
           </Select>
         </Field>
         {/* 例子整段一行：窄的一格里折行时不剩一个「店」字（#555） */}
@@ -114,11 +107,7 @@ export function SupplierProfileFields({ value, onChange }: { value: ProfileForm;
         <Field label="合同结算方式" htmlFor="sp-terms" hint="合同上的说法；记账看下面的挂账 / 现付">
           <Select id="sp-terms" value={value.payTerms} onChange={(e) => set('payTerms', e.target.value as ProfileForm['payTerms'])}>
             <option value="">没填</option>
-            {PAY_TERMS.map((t) => (
-              <option key={t} value={t}>
-                {PAY_TERMS_LABELS[t]}
-              </option>
-            ))}
+            <ValueOptions values={PAY_TERMS} labels={PAY_TERMS_LABELS} />
           </Select>
         </Field>
         <Field label="账期（天）" htmlFor="sp-days" hint="只作记录，不会按它算到期应付">

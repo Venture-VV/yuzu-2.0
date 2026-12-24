@@ -14,6 +14,7 @@ import { useToast } from '../../components/Toast';
 import { Badge, Button, Field, IconButton, Input, Notice, Select, Skeleton, Textarea } from '../../components/ui';
 import { LoadFailed } from '../../components/LoadFailed';
 import { docTemplatesKey, useDocTemplates } from './TemplateSection';
+import { DialogActions, ValueOptions } from '../inventory/formParts';
 
 export function DocTemplatesDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const can = useCan();
@@ -128,16 +129,7 @@ function TemplateEditor({ editing, onClose }: { editing: ContractTemplate | 'new
       onClose={busy ? () => {} : onClose}
       title={t ? `改「${t.name}」（存成第 ${t.version + 1} 版）` : '新建合同模板'}
       width="max-w-4xl"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!name.trim() || !body.trim()} onClick={() => void save()} data-testid="doc-template-save">
-            保存
-          </Button>
-        </>
-      }
+      footer={<DialogActions onCancel={onClose} busy={busy} disabled={!name.trim() || !body.trim()} onConfirm={save} testId="doc-template-save" confirmLabel="保存" />}
     >
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_16rem]">
         <div className="space-y-3">
@@ -147,11 +139,7 @@ function TemplateEditor({ editing, onClose }: { editing: ContractTemplate | 'new
             </Field>
             <Field label="合同类型" htmlFor="dt-cat">
               <Select id="dt-cat" value={category} onChange={(e) => setCategory(e.target.value as ContractCategory)}>
-                {CONTRACT_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {CONTRACT_CATEGORY_LABELS[c]}
-                  </option>
-                ))}
+                <ValueOptions values={CONTRACT_CATEGORIES} labels={CONTRACT_CATEGORY_LABELS} />
               </Select>
             </Field>
           </div>

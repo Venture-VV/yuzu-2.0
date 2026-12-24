@@ -44,6 +44,7 @@ import { ContractPaymentCard } from '../payments/ContractPaymentCard';
 import { ContractStatusBadge, daysLeftText, Fact, Facts, LinesView, ReviewsView, TermsView } from './parts';
 import { useContract, useContractMeta, useInvalidateContracts } from './queries';
 import { CustomFieldsCard } from '../custom-fields/CustomFieldsCard';
+import { DialogActions, ValueOptions } from '../inventory/formParts';
 
 export function ContractDetailPage() {
   const can = useCan();
@@ -581,14 +582,14 @@ function SignDialog({
       title={`登记签署 ${c.contractNo}`}
       description="双方签好字以后登记：签订日、双方签署人。登记后合同生效，采购单可以挂它；之后申请用印、上传扫描件、归档。"
       footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!ok} onClick={() => onConfirm({ signedOn, ourSignatory: ours.trim(), theirSignatory: theirs.trim() })} data-testid="sign-confirm">
-            登记签署
-          </Button>
-        </>
+        <DialogActions
+          onCancel={onClose}
+          busy={busy}
+          disabled={!ok}
+          onConfirm={() => onConfirm({ signedOn, ourSignatory: ours.trim(), theirSignatory: theirs.trim() })}
+          testId="sign-confirm"
+          confirmLabel="登记签署"
+        />
       }
     >
       <div className="grid gap-3 sm:grid-cols-3">
@@ -615,16 +616,7 @@ function ArchiveDialog({ open, c, ready, busy, onClose, onConfirm }: { open: boo
       onClose={busy ? () => {} : onClose}
       title={`归档 ${c.contractNo}`}
       description="归档前要有一条已生效的用印登记和合同的扫描件；归档后给归档号，扫描件只能追加、不能删。"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!ready || !location.trim()} onClick={() => onConfirm(location.trim())} data-testid="archive-confirm">
-            归档
-          </Button>
-        </>
-      }
+      footer={<DialogActions onCancel={onClose} busy={busy} disabled={!ready || !location.trim()} onConfirm={() => onConfirm(location.trim())} testId="archive-confirm" confirmLabel="归档" />}
     >
       {!ready && (
         <Notice tone="warning" className="mb-3" title="还不能归档">
@@ -654,14 +646,15 @@ function TerminateDialog({ open, c, busy, onClose, onConfirm }: { open: boolean;
       title={`终止 ${c.contractNo}`}
       description="提前解除或不再履行时终止：写原因与终止日期。终止后采购单不能再挂这份合同；已经挂了的不受影响。"
       footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="danger" loading={busy} disabled={reason.trim().length < 2 || !closedOn} onClick={() => onConfirm(reason.trim(), closedOn)} data-testid="terminate-confirm">
-            确认终止
-          </Button>
-        </>
+        <DialogActions
+          onCancel={onClose}
+          busy={busy}
+          disabled={reason.trim().length < 2 || !closedOn}
+          danger
+          onConfirm={() => onConfirm(reason.trim(), closedOn)}
+          testId="terminate-confirm"
+          confirmLabel="确认终止"
+        />
       }
     >
       <div className="grid gap-3 sm:grid-cols-3">
@@ -739,25 +732,12 @@ function SealDialog({ open, c, seal, onClose, onDone }: { open: boolean; c: Cont
       onClose={busy ? () => {} : onClose}
       title={seal ? `修改用印申请 ${seal.sealNo}` : `用印申请 · ${c.contractNo}`}
       description="提交后走审批（默认店主批）；批了才算用印登记，归档前要有一条。"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!ok || blockedByPending} onClick={() => void submit()} data-testid="seal-confirm">
-            {seal ? '改了再提交' : '提交用印申请'}
-          </Button>
-        </>
-      }
+      footer={<DialogActions onCancel={onClose} busy={busy} disabled={!ok || blockedByPending} onConfirm={submit} testId="seal-confirm" confirmLabel={seal ? '改了再提交' : '提交用印申请'} />}
     >
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="印章" htmlFor="sl-type">
           <Select id="sl-type" value={sealType} onChange={(e) => setSealType(e.target.value as SealType)} data-testid="seal-type">
-            {SEAL_TYPES.map((t) => (
-              <option key={t} value={t}>
-                {SEAL_TYPE_LABELS[t]}
-              </option>
-            ))}
+            <ValueOptions values={SEAL_TYPES} labels={SEAL_TYPE_LABELS} />
           </Select>
         </Field>
         <Field label="份数" htmlFor="sl-copies">

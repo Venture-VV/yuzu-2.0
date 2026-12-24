@@ -35,6 +35,7 @@ import { InvoiceScanButton, kindFromHint, RecognitionCheck, RecognizedMark, useI
 import { totalFromExTax } from '@shared/invoice-recognize';
 import { PETTY_BACKFILL_LABELS, type PettyUseForClaim } from '@shared/petty-uses';
 import { api } from '../../lib/api';
+import { RowOptions, ValueOptions } from '../inventory/formParts';
 
 interface AdhocLine {
   key: string;
@@ -402,11 +403,7 @@ export function ClaimFormPage() {
                 data-testid="ex-dept"
               >
                 <option value="">选择部门</option>
-                {departments.data?.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name}
-                  </option>
-                ))}
+                <RowOptions rows={departments.data} />
               </Select>
             </Field>
             <Field label="经办人" htmlFor="ex-handler">
@@ -421,11 +418,7 @@ export function ClaimFormPage() {
                 data-testid="ex-handler"
               >
                 <option value="">选择经办人</option>
-                {handlers.data?.map((h) => (
-                  <option key={h.id} value={h.id}>
-                    {h.name}
-                  </option>
-                ))}
+                <RowOptions rows={handlers.data} />
               </Select>
             </Field>
             <Field label="用途" htmlFor="ex-purpose">
@@ -440,11 +433,7 @@ export function ClaimFormPage() {
                 data-testid="ex-purpose"
               >
                 <option value="">选择用途</option>
-                {rules.data?.purposes.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
+                <ValueOptions values={rules.data?.purposes} />
               </Select>
             </Field>
             <Field label="钱从哪来" className="sm:col-span-2">
@@ -617,11 +606,7 @@ export function ClaimFormPage() {
                 data-testid="ex-tax"
               >
                 <option value="">{inv ? '选择税点' : '先选发票类型'}</option>
-                {inv?.taxRatesBp.map((bp) => (
-                  <option key={bp} value={bp}>
-                    {taxRateText(bp)}
-                  </option>
-                ))}
+                <ValueOptions values={inv?.taxRatesBp} labels={taxRateText} />
               </Select>
             </Field>
             <Field
@@ -749,11 +734,7 @@ export function ClaimFormPage() {
                       data-testid={`line-cat-${i}`}
                     >
                       <option value="">费用科目</option>
-                      {EXPENSE_CATEGORIES.map((c) => (
-                        <option key={c} value={c}>
-                          {EXPENSE_CATEGORY_LABELS[c]}
-                        </option>
-                      ))}
+                      <ValueOptions values={EXPENSE_CATEGORIES} labels={EXPENSE_CATEGORY_LABELS} />
                     </Select>
                     <Input
                       aria-label={`第 ${i + 1} 行单位`}
@@ -906,11 +887,7 @@ export function ClaimFormPage() {
                         className="col-start-2 md:col-start-auto"
                       >
                         <option value="">费用科目</option>
-                        {EXPENSE_CATEGORIES.filter((c) => c !== 'freight').map((c) => (
-                          <option key={c} value={c}>
-                            {EXPENSE_CATEGORY_LABELS[c]}
-                          </option>
-                        ))}
+                        <ValueOptions values={EXPENSE_CATEGORIES.filter((c) => c !== 'freight')} labels={EXPENSE_CATEGORY_LABELS} />
                       </Select>
                       <MoneyInput
                         aria-label={`${pl.name} 实付金额`}
