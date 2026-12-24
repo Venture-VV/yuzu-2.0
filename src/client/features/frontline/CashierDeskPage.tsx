@@ -495,7 +495,7 @@ export function CashierDeskPage() {
   const { barEdit, setBarEdit, pinned, savePinned, barCmds, moreCmds, movePinned } = useQuickbar(); // F10 布局（cashierDeskQuickbar.ts）
   /** 单项操作类的命令（打折、赠送、改价、退项）：落在选中的那一行上 */
   const lineCmd = (start: LineOp) => {
-    if (!v || !open) return toast({ tone: 'info', title: '先敲牌号打开一张手牌' });
+    if (!v || !open) return v ? toast({ tone: 'info', title: `${v.tag.code} 已经结过账了` }) : gate.say();
     if (paying) return toast({ tone: 'info', title: '正在收款', body: '先按 Esc 退回账单再改明细' });
     if (ticketSel) return start === 'void' ? toast({ tone: 'info', title: TICKET_GUARD, body: '要免票或换票种：在门票这一行按 →（改票种）' }) : void cmdTicket(v); // 8.3.32：门票打折、赠送、改价走门票的那一问
     if (!can('frontdesk.operate') || !curLine) return toast({ tone: 'info', title: '这张手牌没有可以操作的项目' });
@@ -535,12 +535,12 @@ export function CashierDeskPage() {
     if (id === 'undo') return goTab('trail');
     if (id === 'print') return void (open ? billLock.printCmd(payMates) : printPrebill(v)); // F9 打单：先问打单并锁账、只打不锁、只锁不打（XD8）
     if (id === 'unlock') return void billLock.unlock(payMates);
+    if (!open) return toast({ tone: 'info', title: `${v.tag.code} 已经结过账了` }); // 排在打折、赠送、改价、退项前面：结过账的这几样也说这一句（#976）
     if (PERK_CMDS.has(id) && !leaveForPerk({ paying, locked: op.locked, scanWaiting, uncertain: !!scan.uncertain, rows: pay.rows, leavePay, say: toast }, c.name)) return; // SY5：收款中先退回账单再办
     if (id === 'discount') return void cmdDiscount();
     if (id === 'comp') return lineCmd('free');
     if (id === 'price') return lineCmd('price');
     if (id === 'void') return lineCmd('void');
-    if (!open) return toast({ tone: 'info', title: `${v.tag.code} 已经结过账了` });
     if (op.locked && LOCKED_CMDS.has(id)) return toast({ tone: 'error', title: '先查回，不要再收钱', body: '这一单结账结果待确认：按回车进收款，在「结果待确认」里查回或确认作废' }); // CX47
     if (id === 'checkout') return payKey();
     if (id === 'gift') {
