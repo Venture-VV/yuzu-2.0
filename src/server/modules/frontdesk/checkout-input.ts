@@ -100,11 +100,16 @@ const CountCardPayment = z.object({
 /**
  * 挂账（8.0.7 A3，V11、V12）：挂到协议单位、写签单人；要岗位权限「挂账」。算营业额、不算实收；额度在协议单位的锁里核对
  */
-const OnAccountPayment = z.object({
+export const OnAccountPayment = z.object({
   method: z.literal('on_account'),
   accountId: z.number('请选择协议单位').int().positive('请选择协议单位'),
   signer: z.string('请写签单人').trim().min(1, '请写签单人').max(20, '签单人最多 20 个字'),
   amount: positiveCents('挂账金额'),
+  /**
+   * CX100：团员结账离场时挂的那一笔转到这张结账单（押金编号）——不是新挂的，不看这时的权限、单位与额度；要整笔抵，单位、签单人与那笔预付对不上的拒绝。
+   * 不带时不进入请求摘要
+   */
+  depositNo: z.string().trim().min(1).max(32).optional(),
 });
 /**
  * 公司承担（8.2.4，docs/V8224_DINING.md 第 5 节）：账挂到公司的内部账户（不进协议单位应收），选原因、值班经理及以上当场授权

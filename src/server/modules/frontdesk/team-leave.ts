@@ -28,10 +28,12 @@
 //     门票照旧按第一次结账那一刻计（反结账时写的 ticket_end_at 不动），离场时刻就记成它（分账带 ticketFixedAt）；主手牌反结账的照旧拦。
 // 加锁顺序（docs/LOCKING.md 第 1 节「团队接待」）：这张来访的手牌（FOR UPDATE，与发牌、换牌同一把）→ 同行组 → 这个团在店的来访
 // （id 升序 FOR UPDATE）；不碰账单、会员。分账在锁住以后用同一个事务重算（与结账核对同一个口径），页面看到的不算数。
-// 离场带 payments（CX20 / CX23）的，最前面先对经办人未交班的班次加共享锁（与收押金同一协议），锁住来访以后插押金行；
+// 离场带 payments（CX20 / CX23）的，最前面先对经办人未交班的班次加共享锁（与收押金同一协议），锁住来访以后插押金行；挂账的（CX100）在来访之后、
+// 扫码交易与押金取号之前锁协议单位一行（与结账同一个先后，见 prepareLeaveTenders）；
 // 超额预警只插入 team_overage_alerts（同行组一行一条，主键兜底只记一次），不另加锁。
 
 import { previewPayable } from '@shared/checkout-payable';
+import { can } from '@shared/permissions';
 import { z } from 'zod';
 import type { FastifyInstance } from 'fastify';
 import {
@@ -57,26 +59,27 @@ import { leaveRoundOffs, serviceFeeOf } from '@shared/frontdesk-billing';
 import { formatYuan } from '@shared/money';
 import { splitPassFromTicket } from '@shared/play-pass';
 import { serviceFeeText } from '@shared/table-charges';
-import { allocatePayments, countsAtCheckout, PREPAY_REASON, TAG_DEPOSIT_KIND_LABELS, waivedOf } from '@shared/tag-deposit';
+import { allocatePayments, countsAtCheckout, PREPAY_REASON, TAG_DEPOSIT_KIND_LABELS, waivedOf, type HeldDepositMethod } from '@shared/tag-deposit';
 import { cardPassAmounts, leisureExtraLineName, mealExtraName } from '@shared/ticket-pick';
 import { guard } from '../../auth/guard';
 import type { Db, Tx } from '../../db';
 import { writeAudit } from '../../lib/audit';
 import { ctxOf, type Deps, type OpContext } from '../../lib/context';
-import { conflict, notFound, unprocessable } from '../../lib/errors';
+import { conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
 import { currentStoreId, forEachStore } from '../../lib/store-context';
 import { eachIsolated } from '../../lib/throttle';
 import { cents, idParam, parse } from '../../lib/validate';
 import { openSessionsOf } from '../clockroom';
 import { notify } from '../oa/index';
 import { claimPrepayScans } from '../pay-terminal';
+import { lockAccountForCharge } from '../receivables';
 import { lockPaymentShift, openShiftOf } from '../shifts';
 import { cashierRoomFees } from '../room-center-fees';
 import { loadPlayPass } from '../play-pass-data';
 import { openUsagesOf } from '../usages';
 import { previewCheckout } from './checkout';
 import { LOST_TAG_PREFIX } from './checkout-charges';
-import { HkdTender } from './checkout-input';
+import { HkdTender, OnAccountPayment } from './checkout-input';
 import { hkdOf, type HkdPaid } from './checkout-payments';
 import { dutyManagers } from './away-lock';
 import { assertOpen, businessDate, hashRequest, loadFrontdeskRules, lockGroups, lockVisits, runIdempotent, saveKey, setTxTimeouts } from './common';
@@ -91,12 +94,19 @@ import { getVisit } from './visits';
  * CX20 / CX23：离场这一次一起收的钱（成员收自付的部分、主手牌收定金）；CX89 起团员的能扫码收（与锁牌外出 AW3 同一个模式）；
  * CX100 起团员的现金能收港元（格式与结账一样，外出收预付不收）。不带港元时不进请求摘要
  */
-const LeavePayment = PrepayPayment.safeExtend({ hkd: HkdTender.optional() }).refine((p) => !p.hkd || p.method === 'cash', { message: '只有现金能收港元', path: ['hkd'] });
+const LeaveCashPayment = PrepayPayment.safeExtend({ hkd: HkdTender.optional() }).refine((p) => !p.hkd || p.method === 'cash', { message: '只有现金能收港元', path: ['hkd'] });
+/** CX100：团员的还能挂到协议单位（格式与结账的挂账一样；这时还没有结账单，不带押金编号）。会员卡下一版加上 */
+const LeavePayment = z.discriminatedUnion('method', [LeaveCashPayment, OnAccountPayment.omit({ depositNo: true })], '团员结账收现金、微信、支付宝、银行卡、挂账');
 type LeavePay = z.infer<typeof LeavePayment>;
 const TeamLeaveInput = z.object({
   clientKey: z.uuid('缺少有效的操作编号，请刷新页面后重试'),
   /** 不带时照 8.3.39：要收的预付先另收好（收押金），再办离场 */
-  payments: z.array(LeavePayment).min(1, '至少一笔').max(4, '一次最多 4 笔').optional(),
+  payments: z
+    .array(LeavePayment)
+    .min(1, '至少一笔')
+    .max(4, '一次最多 4 笔')
+    .refine((l) => l.filter((p) => p.method === 'on_account').length <= 1, '一次只能挂一笔账，请合并金额')
+    .optional(),
   /** CX20：页面看到的转给主手牌、自己付的（分）；带了就核对，对不上拒绝（页面过时了） */
   expectedMaster: cents('转给主手牌的金额').optional(),
   expectedSelf: cents('自己付的金额').optional(),
@@ -140,7 +150,7 @@ async function teamOf(db: Db, visitId: number): Promise<(TeamRow & { groupBookin
   return { ...r, groupId: Number(r.groupId), groupBookingId: Number(r.groupBookingId), masterVisitId: r.masterVisitId === null ? null : Number(r.masterVisitId) };
 }
 
-/** 押着的预付里能抵这次结账的（countsAtCheckout：现金类；储值扣的结账时退回原卡、不抵，照原方式转记的除外） */
+/** 押着的预付里能抵这次结账的（countsAtCheckout：现金类、挂账；储值扣的结账时退回原卡、不抵，照原方式转记的除外） */
 const offsetOf = (ds: { method: string; kind?: string; amount: number; carried?: boolean }[], kinds: readonly string[]) =>
   ds.filter((d) => countsAtCheckout(d) && kinds.includes(d.kind ?? 'deposit')).reduce((n, d) => n + d.amount, 0);
 
@@ -675,23 +685,31 @@ export async function markLeft(
   return placeholder;
 }
 
-/** 离场收的一笔，核对过、可以记成预付的：扫码的参考号换成支付方单号，港元带折合与找零（没收港元为空） */
+/** 离场收的一笔，核对过、可以记成预付的：扫码的参考号换成支付方单号，港元带折合与找零（没收港元为空），挂账的带协议单位、参考号是签单人 */
 interface LeaveTender {
-  method: LeavePay['method'];
+  method: HeldDepositMethod;
   amount: number;
   ref: string;
   payTxId?: number;
   fx?: HkdPaid;
+  arAccountId?: number;
+}
+
+/** 挂账要「挂账」权限（与普通结账 splitPayments 同一句） */
+function assertLeaveRights(payments: readonly LeavePay[] | undefined, actor: OpContext['actor']): void {
+  if (payments?.some((p) => p.method === 'on_account') && !can(actor, 'frontdesk.onAccount')) throw forbidden('当前岗位不能挂账，请值班经理以上结账');
 }
 
 /**
- * 离场收的几笔在记成预付之前先核对（一张、几张一起都走这里；来访已锁、金额已对上）。加锁只在最后：先按门店此刻的汇率核对港元（不加锁），
- * 再按交易 id 升序锁扫码的那几笔。
+ * 离场收的几笔在记成预付之前先核对（一张、几张一起都走这里；来访已锁、金额已对上）。先按门店此刻的汇率核对港元（不加锁），再锁协议单位一行，
+ * 最后按交易 id 升序锁扫码的那几笔；都早于押金取号——结账是「协议单位 → 扫码交易 → 替买单不离场的手牌取押金号」，反过来两边会互相等。
  * CX89（店主 2026-12-13「团员正常买单离场，只付他自己该付的部分」，收款方式「和普通买单完全一样」）：团员离场时收的钱照普通买单的规矩核对——
  * 手工登记的微信、支付宝在扫码通道正常时不收（CX74，与结账同一个开关）；扫码收的那几笔在锁住来访以后按交易 id 升序锁住核对：到账、没用过、
  * 没退过、方式与金额一致、是这几张牌扫的（别的手牌扫的钱不能挪来，CX54），记成被这次离场用掉（迁移 943，consumed_id 是第一张牌的来访）。
  * 负责人先走的定金照原来的问法收，不收扫码、不管手工登记的开关。
  * CX100（店主 2026-12-18「港元：汇率与找零照普通结账」）：团员的现金能收港元，汇率、够不够付、找零与结账同一个函数（hkdOf）；负责人的定金照旧只收人民币
+ * CX100（店主 2026-12-18「挂账：挂到协议单位，选单位与额度照普通结账」）：核对与结账同一个函数（lockAccountForCharge），这时只占额度、不生成应收；
+ * 负责人的定金不挂账
  */
 async function prepareLeaveTenders(
   tx: Tx,
@@ -699,25 +717,35 @@ async function prepareLeaveTenders(
   a: { payments: readonly LeavePay[]; visitIds: readonly number[]; leadId: number; master: boolean; ctx: OpContext; date: string },
 ): Promise<LeaveTender[]> {
   if (a.master) {
-    if (a.payments.some((p) => p.payTxId)) throw unprocessable('TEAM_LEAVE_SCAN_MASTER', '负责人先走的定金不能扫码收：请收现金、银行卡，或手工登记微信、支付宝');
-    if (a.payments.some((p) => p.hkd)) throw unprocessable('TEAM_LEAVE_HKD_MASTER', '负责人先走的定金不能收港元：请收人民币现金、银行卡，或手工登记微信、支付宝');
-    return a.payments.map((p) => ({ method: p.method, amount: p.amount, ref: p.ref }));
+    const cash = a.payments.flatMap((p) => (p.method === 'on_account' ? [] : [p]));
+    if (cash.length < a.payments.length) throw unprocessable('TEAM_LEAVE_ACCOUNT_MASTER', '负责人先走的定金不能挂账：请收现金、银行卡，或手工登记微信、支付宝');
+    if (cash.some((p) => p.payTxId)) throw unprocessable('TEAM_LEAVE_SCAN_MASTER', '负责人先走的定金不能扫码收：请收现金、银行卡，或手工登记微信、支付宝');
+    if (cash.some((p) => p.hkd)) throw unprocessable('TEAM_LEAVE_HKD_MASTER', '负责人先走的定金不能收港元：请收人民币现金、银行卡，或手工登记微信、支付宝');
+    return cash.map((p) => ({ method: p.method, amount: p.amount, ref: p.ref }));
   }
-  const rate = a.payments.some((p) => p.hkd) ? (await loadFrontdeskRules(tx)).hkdRatePpm : null;
-  const fx = a.payments.map((p) => (p.hkd ? hkdOf(rate, p.amount, p.hkd) : undefined));
-  const scanRefs = await claimPrepayScans(tx, deps, { payments: a.payments, visitIds: a.visitIds, kind: 'team_leave', consumedId: a.leadId, actor: a.ctx.actor, date: a.date });
-  return a.payments.map((p, i) => ({
-    method: p.method,
-    amount: p.amount,
-    ref: p.payTxId ? scanRefs.get(p.payTxId)!.slice(0, 64) : p.ref,
-    ...(p.payTxId ? { payTxId: p.payTxId } : {}),
-    ...(fx[i] ? { fx: fx[i] } : {}),
-  }));
+  const cash = a.payments.flatMap((p) => (p.method === 'on_account' ? [] : [p]));
+  const rate = cash.some((p) => p.hkd) ? (await loadFrontdeskRules(tx)).hkdRatePpm : null;
+  const fx = a.payments.map((p) => (p.method !== 'on_account' && p.hkd ? hkdOf(rate, p.amount, p.hkd) : undefined));
+  for (const p of a.payments) if (p.method === 'on_account') await lockAccountForCharge(tx, p.accountId, p.amount); // 一次最多一笔
+  const scanRefs = await claimPrepayScans(tx, deps, { payments: cash, visitIds: a.visitIds, kind: 'team_leave', consumedId: a.leadId, actor: a.ctx.actor, date: a.date });
+  return a.payments.map(
+    (p, i): LeaveTender =>
+      p.method === 'on_account'
+        ? { method: p.method, amount: p.amount, ref: p.signer, arAccountId: p.accountId }
+        : {
+            method: p.method,
+            amount: p.amount,
+            ref: p.payTxId ? scanRefs.get(p.payTxId)!.slice(0, 64) : p.ref,
+            ...(p.payTxId ? { payTxId: p.payTxId } : {}),
+            ...(fx[i] ? { fx: fx[i] } : {}),
+          },
+  );
 }
 
 /** 办离场：返回这张手牌的来访详情 */
 export async function teamLeave(deps: Deps, visitId: number, raw: unknown, ctx: OpContext) {
   const input = parse(TeamLeaveInput, raw);
+  assertLeaveRights(input.payments, ctx.actor);
   if (input.with) return teamLeaveTogether(deps, visitId, input as TeamLeaveData & { with: NonNullable<TeamLeaveData['with']> }, ctx);
   const { clientKey: key, payments, expectedMaster, expectedSelf } = input;
   // 不带收款、不带核对金额的与 8.3.39 的请求完全一样（摘要不变，升级前没收到结果的原样重提照样对得上）
@@ -775,7 +803,7 @@ export async function teamLeave(deps: Deps, visitId: number, raw: unknown, ctx: 
           { needPrepay: split.needPrepay, roundOff, collect },
         );
       }
-      // CX89：扫码收的先锁住核对、记成被这次离场用掉；手工登记的微信、支付宝照结账的开关；CX100：港元按此刻的汇率核对
+      // CX89：扫码收的先锁住核对、记成被这次离场用掉；手工登记的微信、支付宝照结账的开关；CX100：港元按此刻的汇率核对，挂账核对单位与额度
       const tenders = await prepareLeaveTenders(tx, deps, { payments, visitIds: [visitId], leadId: visitId, master: split.master, ctx, date: await businessDate(tx, deps, at) });
       // 记成这张牌的预付（成员「预付当前消费」、主手牌「团队主牌预付」），最后一起结账时照押金抵扣；每笔押金的编号由操作编号推出来
       const kind = split.prepayKind;
@@ -799,6 +827,7 @@ export async function teamLeave(deps: Deps, visitId: number, raw: unknown, ctx: 
             ctx,
             ...(p.payTxId ? { link: { checkoutId: null, payTxId: p.payTxId } } : {}),
             ...(p.fx ? { fx: p.fx } : {}),
+            ...(p.arAccountId ? { arAccountId: p.arAccountId } : {}),
             ...(i === 0 && roundOff > 0 ? { roundOff } : {}),
           }),
         );
@@ -810,7 +839,7 @@ export async function teamLeave(deps: Deps, visitId: number, raw: unknown, ctx: 
       const what = split.master
         ? `主手牌先走要先收定金：估 ${formatYuan(split.estimate?.amount ?? split.teamDue ?? 0)}（全团此刻应收 ${formatYuan(split.teamDue ?? 0)}${split.estimate?.perPerson ? `，套餐 ${formatYuan(split.estimate.perPerson)} × ${split.estimate.headcount} 人` : ''}），已预付 ${formatYuan(split.teamPrepaid ?? 0)}，还差 ${formatYuan(split.needPrepay)}`
         : `自付的部分 ${formatYuan(split.selfAmount)}，已预付 ${formatYuan(split.prepaid)}，还差 ${formatYuan(split.needPrepay)}`;
-      throw conflict('PREPAY_REQUIRED', `${what}；在离场时一起收（现金类），再离场`, { needPrepay: split.needPrepay });
+      throw conflict('PREPAY_REQUIRED', `${what}；在离场时一起收，再离场`, { needPrepay: split.needPrepay });
     }
     const placeholder = await markLeft(tx, { visitId, tag: tag!, master: split.master, reopened: !!split.ticketFixedAt, at, actorId: ctx.actor.id });
     // CX24：负责人已先离场（含这一次就是负责人走）的团，挂主超出定金 + 预授权的通知值班经理（每个团一次，只提醒、不拦）
@@ -911,12 +940,12 @@ async function teamLeaveTogether(deps: Deps, leadId: number, input: TeamLeaveDat
     if (total !== collect) {
       throw conflict(
         'PREPAY_REQUIRED',
-        `这几张自付的现在一共要收 ${formatYuan(collect)}${(plan.roundOff ?? 0) > 0 ? `（抹零 ${formatYuan(plan.roundOff!)}）` : ''}，这次收 ${formatYuan(total)} 对不上，请刷新后重新确认；在离场时一起收（现金类），再离场`,
+        `这几张自付的现在一共要收 ${formatYuan(collect)}${(plan.roundOff ?? 0) > 0 ? `（抹零 ${formatYuan(plan.roundOff!)}）` : ''}，这次收 ${formatYuan(total)} 对不上，请刷新后重新确认；在离场时一起收，再离场`,
         { needPrepay: plan.needPrepay, roundOff: plan.roundOff ?? 0, collect },
       );
     }
     // CX89：扫码收的先锁住核对、记成被这次离场用掉（一笔扫码拆给几张的，每张的预付都带这笔交易）；手工登记的微信、支付宝照结账的开关；
-    // CX100：港元按此刻的汇率核对整笔够不够付
+    // CX100：港元按此刻的汇率核对整笔够不够付，挂账按整笔核对额度
     const tenders = payments ? await prepareLeaveTenders(tx, deps, { payments, visitIds: ids, leadId, master: false, ctx, date: await businessDate(tx, deps, at) }) : [];
     // 收的钱按张拆：按勾的先后，每张收它那一份；一笔不够一张的接着用下一笔（同一种收法、同一个备注）
     const collected = new Map<number, { depositIds: number[]; total: number }>();
@@ -939,6 +968,7 @@ async function teamLeaveTogether(deps: Deps, leadId: number, input: TeamLeaveDat
         ctx,
         ...(p.payTxId ? { link: { checkoutId: null, payTxId: p.payTxId } } : {}),
         ...(p.fx && firstOfPayment ? { fx: p.fx } : {}),
+        ...(p.arAccountId ? { arAccountId: p.arAccountId } : {}),
         // 每张抹掉的零头记在它的第一笔上（抹了零的那张至少还收 1 分，一定有一笔，leaveRoundOffs）
         ...(n === 0 && roundOffs[part.card]! > 0 ? { roundOff: roundOffs[part.card]! } : {}),
       });
@@ -951,7 +981,7 @@ async function teamLeaveTogether(deps: Deps, leadId: number, input: TeamLeaveDat
       if (after.needPrepay > 0) {
         throw conflict(
           'PREPAY_REQUIRED',
-          `手牌 ${s.tagCode} 自付的部分 ${formatYuan(after.selfAmount)}，已预付 ${formatYuan(after.prepaid)}，还差 ${formatYuan(after.needPrepay)}；在离场时一起收（现金类），再离场`,
+          `手牌 ${s.tagCode} 自付的部分 ${formatYuan(after.selfAmount)}，已预付 ${formatYuan(after.prepaid)}，还差 ${formatYuan(after.needPrepay)}；在离场时一起收，再离场`,
           {
             needPrepay: plan.needPrepay,
           },

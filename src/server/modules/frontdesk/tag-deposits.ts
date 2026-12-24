@@ -24,6 +24,7 @@ import {
   refundsByOrigin,
   TAG_DEPOSIT_METHOD_LABELS,
   TAG_DEPOSIT_METHODS,
+  type HeldDepositMethod,
   type TagDeposit,
   type TagDepositRefundKind,
 } from '@shared/tag-deposit';
@@ -239,7 +240,7 @@ export async function insertDeposit(
   deps: Deps,
   a: {
     visit: { id: number; visitNo: string; tagId: number; memberId: number | null };
-    input: z.output<typeof CollectDepositInput>;
+    input: Omit<z.output<typeof CollectDepositInput>, 'method'> & { method: HeldDepositMethod };
     key: string;
     shiftId: number | null;
     at: Date;
@@ -252,6 +253,11 @@ export async function insertDeposit(
     roundOff?: number;
     /** CX100：团员结账离场时收的是港元现金（调用方按 hkdOf 核对过）；amount 是折成人民币的收款额，一笔付几张牌的只有第一段带 */
     fx?: HkdPaid;
+    /**
+     * CX100：团员结账离场时挂账的协议单位（调用方 lockAccountForCharge 锁住、核对过额度），签单人写在 input.ref。
+     * 一定「照原方式转记」：押着时占额度，团队最后一起结账时才成应收
+     */
+    arAccountId?: number;
     /** 防并发 BK4：结账替买单不离场的先付——结账已经连这几张一起核对过没处理的收款（经理放行的也在那里核销），这里不再查 */
     paySettled?: boolean;
   },
@@ -277,10 +283,11 @@ export async function insertDeposit(
   }
   const [row] = await tx<{ id: number }[]>`
       INSERT INTO tag_deposits (deposit_no, visit_id, method, amount, member_id, consumption_id, reason, ref, client_key, shift_id, business_date, staff_id, created_at, kind, payer_note,
-                                pay_tx_id, paid_in_checkout_id, round_off, fx_currency, fx_tendered, fx_rate_ppm, fx_worth, fx_change)
+                                pay_tx_id, paid_in_checkout_id, round_off, fx_currency, fx_tendered, fx_rate_ppm, fx_worth, fx_change, carried, ar_account_id)
       VALUES (${depositNo}, ${visit.id}, ${input.method}, ${input.amount}, ${wallet?.memberId ?? null}, ${wallet?.consumptionId ?? null}, ${input.reason}, ${input.ref},
               ${key}, ${shiftId}, ${date}, ${ctx.actor.id}, ${at}, ${input.kind}, ${input.payerNote}, ${link?.payTxId ?? null}, ${link?.checkoutId ?? null}, ${roundOff},
-              ${fx ? 'HKD' : null}, ${fx?.tendered ?? null}, ${fx?.ratePpm ?? null}, ${fx?.worth ?? null}, ${fx?.change ?? null})
+              ${fx ? 'HKD' : null}, ${fx?.tendered ?? null}, ${fx?.ratePpm ?? null}, ${fx?.worth ?? null}, ${fx?.change ?? null},
+              ${a.arAccountId !== undefined}, ${a.arAccountId ?? null})
       RETURNING id`;
   await writeAudit(tx, {
     staffId: ctx.actor.id,
@@ -300,6 +307,7 @@ export async function insertDeposit(
       ...(wallet ? { memberId: wallet.memberId, split: wallet.split } : {}),
       ...(roundOff > 0 ? { roundOff } : {}),
       ...(fx ? { hkd: fx } : {}),
+      ...(a.arAccountId !== undefined ? { arAccountId: a.arAccountId, signer: input.ref } : {}),
     },
     ip: ctx.ip,
     businessDate: date,
@@ -421,9 +429,69 @@ async function refundOne(
   return payRefund;
 }
 
+/** 收款里的一行押金抵扣；挂账的（CX100）带单位与签单人，要与那笔预付一样 */
+interface DepositOffsetLine {
+  depositNo: string;
+  method: string;
+  amount: number;
+  accountId?: number;
+  signer?: string;
+}
+
+/**
+ * CX100：团员结账离场时挂账的（照原方式转记）最后怎么办。带了抵扣行的整笔转：金额、单位、签单人都要对得上，返回应收上写的说明。
+ * 没带的：应收还够抵这一笔就拒绝（页面没带上，照旧收现金的话主手牌替他多付、协议单位那边又没有账）；只有整单免单这样让应收不够抵时才许不带，
+ * 整笔放掉、不生成应收。会员卡付的这一版还没有入口、也没有转记，遇到只会是从更新的版本退回来：整笔拒绝，什么都不动
+ */
+async function settleCarried(tx: Tx, rows: readonly DepositRow[], offsets: readonly DepositOffsetLine[], room: number): Promise<{ carried: Map<string, string>; released: DepositRow[] }> {
+  const carried = new Map<string, string>();
+  const mine = rows.filter((d) => d.carried);
+  if (!mine.length) return { carried, released: [] };
+  const other = mine.find((d) => d.method !== 'on_account');
+  if (other) {
+    throw conflict(
+      'DEPOSIT_CARRY_UNSUPPORTED',
+      `预付 ${other.depositNo}（${CHECKOUT_METHOD_LABELS[other.method]} ${formatYuan(Number(other.amount))}）是团员结账离场时付的，要照原方式转到这张结账单，这个版本还办不了：没有结账，请联系店主更新系统后再结`,
+      { depositNo: other.depositNo },
+    );
+  }
+  // 手牌号写实体手牌的（团员离场换到的占位牌叫「B8205离」，写它原来那张）
+  const info = await tx<{ depositNo: string; accountId: number; accountName: string; signer: string; tagCode: string; masterCode: string | null }[]>`
+    SELECT d.deposit_no, d.ar_account_id AS account_id, a.name AS account_name, d.ref AS signer, coalesce(o.code, t.code) AS tag_code, mt.code AS master_code
+    FROM tag_deposits d JOIN ar_accounts a ON a.id = d.ar_account_id JOIN visits v ON v.id = d.visit_id JOIN hand_tags t ON t.id = v.tag_id
+    LEFT JOIN hand_tags o ON o.id = t.placeholder_of LEFT JOIN visit_groups g ON g.id = v.group_id
+    LEFT JOIN visits mv ON mv.id = g.master_visit_id LEFT JOIN hand_tags mt ON mt.id = mv.tag_id
+    WHERE d.id IN ${tx(mine.map((d) => d.id))}`;
+  let left = room;
+  const missing: { d: DepositRow; x: (typeof info)[number] }[] = [];
+  for (const d of mine) {
+    const x = info.find((i) => i.depositNo === d.depositNo)!;
+    const f = offsets.find((r) => r.depositNo === d.depositNo);
+    if (!f) {
+      missing.push({ d, x });
+      continue;
+    }
+    if (f.amount !== Number(d.amount)) throw unprocessable('DEPOSIT_CHANGED', `预付 ${d.depositNo} 是挂账的 ${formatYuan(Number(d.amount))}，要整笔转，不能只抵一部分，请刷新后重新核对`);
+    if (f.accountId !== Number(x.accountId) || f.signer !== x.signer) {
+      throw unprocessable('DEPOSIT_CHANGED', `预付 ${d.depositNo} 挂在「${x.accountName}」、签单人 ${x.signer}，转记时不能换，请刷新后重新核对`);
+    }
+    left -= f.amount;
+    carried.set(d.depositNo, `团员 ${x.tagCode}${x.masterCode ? ` · 主手牌 ${x.masterCode}` : ''}`.slice(0, 64));
+  }
+  for (const { d, x } of missing) {
+    if (Number(d.amount) <= left) {
+      throw conflict('DEPOSIT_CARRY_REQUIRED', `手牌 ${x.tagCode} 团员结账时挂到「${x.accountName}」的 ${formatYuan(Number(d.amount))}（预付 ${d.depositNo}）没算进来，请刷新后重新核对`, {
+        depositNo: d.depositNo,
+        amount: Number(d.amount),
+      });
+    }
+  }
+  return { carried, released: missing.map((m) => m.d) };
+}
+
 /**
  * 结账时把这几位客人押着的押金一起退掉（在结账的事务里：来访、账单、会员都已锁住，记收款之前调用；押金按 id 升序锁）。
- * 储值扣的先退回原卡，之后的储值支付按退回以后的余额扣（与结账核对给的余额一致）。返回退了哪几笔
+ * 储值扣的先退回原卡，之后的储值支付按退回以后的余额扣（与结账核对给的余额一致）。返回退了哪几笔、挂账的转了哪几笔（settleCarried）
  */
 export async function settleDepositsAtCheckout(
   tx: Tx,
@@ -436,7 +504,9 @@ export async function settleDepositsAtCheckout(
     at: Date;
     ctx: OpContext;
     /** CX13：收款里的押金抵扣行（押金编号 → 方式、金额）；没带的押金按整笔没用上算 */
-    offsets?: readonly { depositNo: string; method: string; amount: number }[];
+    offsets?: readonly DepositOffsetLine[];
+    /** CX100：扣掉优惠、券、次卡、抹零以后收款还要付多少——挂账的抵扣行没带时，按它看够不够抵 */
+    room: number;
     /** CX13：别人付的现金预付多出来、当面退时写的「退给谁」 */
     returnNote?: string;
     /** DL3：手工登记的微信、支付宝、银行卡收的多出来、原路退回时各笔的退款参考号 */
@@ -447,16 +517,6 @@ export async function settleDepositsAtCheckout(
     SELECT d.id, d.deposit_no, d.visit_id, d.method, d.amount, d.member_id, d.consumption_id, d.status, d.pay_tx_id, d.carried, d.payer_note, v.visit_no
     FROM tag_deposits d JOIN visits v ON v.id = d.visit_id
     WHERE d.visit_id IN ${tx(o.visitIds)} AND d.status = 'held' ORDER BY d.id FOR UPDATE OF d`;
-  // CX100：带「照原方式转记」标记的（团员结账离场时用会员卡、挂账付的）最后要转到这张结账单上。这一版还没有这两种的入口、也没有转记，
-  // 遇到只会是从更新的版本退回来：当普通储值退回原卡或当面退掉，团员那份就没人付了，所以整笔拒绝、什么都不动
-  const carry = rows.find((d) => d.carried);
-  if (carry) {
-    throw conflict(
-      'DEPOSIT_CARRY_UNSUPPORTED',
-      `预付 ${carry.depositNo}（${CHECKOUT_METHOD_LABELS[carry.method]} ${formatYuan(Number(carry.amount))}）是团员结账离场时付的，要照原方式转到这张结账单，这个版本还办不了：没有结账，请联系店主更新系统后再结`,
-      { depositNo: carry.depositNo },
-    );
-  }
   // 抵扣行要是这几张手牌押着的押金、方式一样、不超过押金
   const offsets = o.offsets ?? [];
   for (const f of offsets) {
@@ -465,6 +525,8 @@ export async function settleDepositsAtCheckout(
     if (d.method !== f.method) throw unprocessable('DEPOSIT_CHANGED', `押金 ${f.depositNo} 是${TAG_DEPOSIT_METHOD_LABELS[d.method]}收的，抵扣要用同样的方式`);
     if (f.amount > Number(d.amount)) throw unprocessable('DEPOSIT_CHANGED', `押金 ${f.depositNo} 只有 ${formatYuan(Number(d.amount))}，抵扣不能比它多`);
   }
+  // CX100：照原方式转记的（团员结账离场时挂账的）整笔转到这张结账单，或者应收不够抵时整笔放掉
+  const { carried, released } = await settleCarried(tx, rows, offsets, o.room);
   const refs = o.refundRefs ?? [];
   for (const r of refs) {
     const d = rows.find((x) => x.depositNo === r.depositNo);
@@ -474,8 +536,9 @@ export async function settleDepositsAtCheckout(
   const payRefunds: number[] = [];
   const returned: { depositNo: string; amount: number; to: 'payer' | 'cash' | 'origin'; refundRef?: string }[] = [];
   for (const d of rows) {
-    const used = d.method === 'wallet' ? 0 : (offsets.find((f) => f.depositNo === d.depositNo)?.amount ?? 0);
-    const surplus = d.method === 'wallet' ? 0 : Number(d.amount) - used;
+    // 储值扣的退回原卡、挂账的没有收过钱：都没有「多出来当面退」
+    const used = offsets.find((f) => f.depositNo === d.depositNo)?.amount ?? 0;
+    const surplus = d.method === 'wallet' || d.carried ? 0 : Number(d.amount) - used;
     // DL3：手工登记的微信、支付宝、银行卡收的，多出的部分在 POS 机或商户后台原路退回，登记退款参考号
     const refundRef = surplus > 0 ? originRefOf(d, surplus, refs.find((r) => r.depositNo === d.depositNo)?.ref) : '';
     await refundOne(tx, deps, d, { kind: 'checkout', shiftId: o.shiftId, checkoutId: o.checkoutId, date: o.date, at: o.at, ctx: o.ctx, visitNo: d.visitNo, refundRef });
@@ -493,5 +556,6 @@ export async function settleDepositsAtCheckout(
       returned.push({ depositNo: d.depositNo, amount: surplus, to: 'cash' });
     }
   }
-  return { deposits: rows.map((d) => ({ depositNo: d.depositNo, method: d.method, amount: Number(d.amount) })), payRefunds, returned };
+  const brief = (d: DepositRow) => ({ depositNo: d.depositNo, method: d.method, amount: Number(d.amount) });
+  return { deposits: rows.map(brief), payRefunds, returned, carried, released: released.map(brief) };
 }

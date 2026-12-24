@@ -30,7 +30,7 @@ import { dealLineName, dealMinLineName } from '@shared/group-deal';
 import { PLAY_PASS_SUFFIX } from '@shared/play-pass';
 import { TICKET_AUTH_ENABLED } from '@shared/grants';
 import { applyGroupBuys } from '@shared/group-buy';
-import { checkoutServiceFee } from '@shared/frontdesk-billing';
+import { benefitTotal, checkoutServiceFee } from '@shared/frontdesk-billing';
 import { massageGiftNote } from '@shared/cashier-gifts';
 import { formatYuan } from '@shared/money';
 import { PREPAY_REASON } from '@shared/tag-deposit';
@@ -612,7 +612,10 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
       date,
       at,
       ctx,
-      offsets: payments.flatMap((p) => (isDepositOffset(p) ? [{ depositNo: p.depositNo, method: p.method, amount: p.amount }] : [])),
+      offsets: payments.flatMap((p) =>
+        isDepositOffset(p) ? [{ depositNo: p.depositNo, method: p.method, amount: p.amount, ...(p.method === 'on_account' ? { accountId: p.accountId, signer: p.signer } : {}) }] : [],
+      ),
+      room: total - lineDiscountTotal - round.amount - benefitTotal(payments),
       returnNote: input.depositReturnNote,
       refundRefs: input.depositRefundRefs,
     });
@@ -641,6 +644,7 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
       stayVisitIds: stayIds,
       pinProofs,
       giftLines: giftMassageLines(gift),
+      carried: settled.carried,
     });
     // 房费挂到账单上，记哪张登记单收过、房间事件。挂在会员折扣与记收款以后：房费不打会员折扣、不进券的抵扣（与核对、预览一致）——
     // 先挂再记收款时，券、次卡按挂上以后的明细重算（redeemCoupon 重读 couponLines），限部门的折扣券多算房费那一行，整笔报「券额变了」（与 #803 客房同一个缺陷）
@@ -745,6 +749,8 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
             }
           : {}),
         ...(deposits.length ? { depositsRefunded: deposits } : {}),
+        // CX100：应收不够抵、整笔放掉的挂账（没生成应收）
+        ...(settled.released.length ? { depositsReleased: settled.released } : {}),
         ...(stayRecords.length ? { stays: stayRecords } : {}),
         ...(settled.returned.length ? { depositReturned: { items: settled.returned, ...(input.depositReturnNote ? { note: input.depositReturnNote } : {}) } } : {}),
         ...backfillDetail(backfill),

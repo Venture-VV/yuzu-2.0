@@ -3,7 +3,16 @@
 /** 收押金的方式：现金、微信、支付宝、银行卡，或从会员储值扣 */
 export const TAG_DEPOSIT_METHODS = ['cash', 'wechat', 'alipay', 'bank_card', 'wallet'] as const;
 export type TagDepositMethod = (typeof TAG_DEPOSIT_METHODS)[number];
-export const TAG_DEPOSIT_METHOD_LABELS: Record<TagDepositMethod, string> = { cash: '现金', wechat: '微信', alipay: '支付宝', bank_card: '银行卡', wallet: '会员储值' };
+/** 押金、预付记的收款方式：上面几种，加上团员结账离场时挂账的（CX100）——挂账只有那里能收，F8、押金、外出的入口照旧不列 */
+export type HeldDepositMethod = TagDepositMethod | 'on_account';
+export const TAG_DEPOSIT_METHOD_LABELS: Record<HeldDepositMethod, string> = {
+  cash: '现金',
+  wechat: '微信',
+  alipay: '支付宝',
+  bank_card: '银行卡',
+  wallet: '会员储值',
+  on_account: '挂账',
+};
 
 /**
  * 一笔押金最多多少（分）：硬上限 ¥100,000（8.3.28 I05 预付当前消费按此刻应收收，原来的 ¥10,000 不够）；
@@ -70,7 +79,7 @@ export interface TagDeposit {
   id: number;
   depositNo: string;
   visitId: number;
-  method: TagDepositMethod;
+  method: HeldDepositMethod;
   amount: number;
   memberId: number | null;
   memberName: string | null;
@@ -87,8 +96,11 @@ export interface TagDeposit {
   byScan?: boolean;
   /** CX95：团员结账时自动抹掉的零头（分），记在那次收的第一笔预付上；团队最后结账时算进自动抹零。没有为 0，682 以前的服务端不带 */
   roundOff?: number;
-  /** CX100：照原方式转记——团员结账离场时用会员卡、挂账付的，最后一起结账时转到结账单（1137）；这一版还没有这两种的入口，都是 false */
+  /** CX100：照原方式转记——团员结账离场时挂账付的（会员卡下一版加上），最后一起结账时照原来的方式转到结账单（1137） */
   carried?: boolean;
+  /** CX100：挂账的挂到哪个协议单位（签单人写在 ref）；别的方式、升级前的服务端没有 */
+  accountId?: number | null;
+  accountName?: string | null;
   staffName: string;
   createdAt: string;
   status: 'held' | 'refunded';

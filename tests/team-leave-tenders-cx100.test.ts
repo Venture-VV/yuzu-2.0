@@ -4,8 +4,8 @@
 //   · 交班：应有港元加上实给的，应有人民币现金扣掉折成的（只少了找零）；一笔港元付几张的只在第一段记，不重复数；
 //   · 团队最后一起结账：抵扣行就是普通现金抵扣，现金收退相抵、港元不动；漏带、只抵一部分照现金预付的规矩（写退给谁、退人民币）；
 //     离场以后不能单独退；反结账退人民币现金、港元不动，重结要重新收；自检与日结全过；
-//   · 带「照原方式转记」标记（carried）的预付这一版还没有入口：分账算它付过、不能单独退，最后结账明确拒绝（不当普通储值退回原卡）；
-//     挂账的预付（on_account）不列进交班、日结的押金收退与押着的余额。
+//   · 带「照原方式转记」标记（carried）的会员卡预付这一版还没有入口：分账算它付过、不能单独退，最后结账明确拒绝（不当普通储值退回原卡）。
+//     挂账的在 tests/team-leave-account-cx100.test.ts，团购券在 tests/team-leave-group-buy-cx100.test.ts。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect } from 'vitest';
 import { test } from './steps';
@@ -374,7 +374,7 @@ test('CX100 团员结账收港元', async ({ step }) => {
   });
 });
 
-test('照原方式转记的预付（carried）与挂账的预付', async ({ step }) => {
+test('照原方式转记的会员卡预付（carried，这一版还没有入口）', async ({ step }) => {
   /** 押金的保护触发器只许「押着 → 已退」：这里直接造一笔这一版还没有入口的记录 */
   const asIs = async (run: () => Promise<unknown>) => {
     await ctx.sql`ALTER TABLE tag_deposits DISABLE TRIGGER tag_deposits_guard`;
@@ -416,23 +416,5 @@ test('照原方式转记的预付（carried）与挂账的预付', async ({ step
     expect(JSON.stringify(r.res.body)).toContain(d!.depositNo);
     expect(await balance()).toBe(41200);
     expect((await deposits(a!))[0]).toMatchObject({ status: 'held', carried: true });
-  });
-  await step('挂账的预付没进钱箱：交班、日结的押金收退与押着的余额都不列', async () => {
-    const [, a] = await team(['K071', 'K072', 'K073']);
-    const before = await shift();
-    const day = async () => (await api<SettlementSummary>(ctx.app, ctx.owner, 'GET', `/api/settlements/${today}`)).body.deposits;
-    const dayBefore = await day();
-    await ctx.sql.begin(async (tx) => {
-      const [acc] = await tx<{ id: number }[]>`INSERT INTO ar_accounts (code, name, created_by) SELECT 'XY100', '协议单位甲', id FROM staff WHERE username = 'owner' RETURNING id`;
-      await tx`
-        INSERT INTO tag_deposits (deposit_no, visit_id, method, amount, reason, client_key, business_date, staff_id, shift_id, kind, payer_note, carried, ar_account_id)
-        SELECT 'YJ-CX100-AR', ${a!}, 'on_account', 8800, '预付当前消费', ${randomUUID()}, ${today}, id, ${before.id}, 'current_bill_prepay', '团员离场自付', true, ${acc!.id}
-        FROM staff WHERE username = 'clerk'`;
-    });
-    const after = await shift();
-    expect(after.summary.deposits).toEqual(before.summary.deposits);
-    expect(after.summary.cash).toEqual(before.summary.cash);
-    expect(await day()).toEqual(dayBefore);
-    await asIs(() => ctx.sql`DELETE FROM tag_deposits WHERE deposit_no = 'YJ-CX100-AR'`);
   });
 });
