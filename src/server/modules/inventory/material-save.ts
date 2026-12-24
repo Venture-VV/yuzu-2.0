@@ -29,7 +29,8 @@ const Classify = {
   /** 按小类给一个新编码（新增时编码空着也是） */
   recode: z.boolean().default(false),
 };
-const SaveOp = z.object({ clientKey: Key, ...Classify, confirmSimilar: z.boolean().default(false), code: z.string().trim().default('') });
+// confirmSimilar：页面第一次提交带 false（有名称相近的先拦下），人看过再带 true；不带的是别处的旧调用，照旧直接建
+const SaveOp = z.object({ clientKey: Key, ...Classify, confirmSimilar: z.boolean().optional(), code: z.string().trim().default('') });
 const ClassifyOp = z.object({ clientKey: Key, ...Classify }).refine((v) => v.categoryId !== undefined || v.manageMode !== undefined || v.recode, { message: '没有要改的', path: ['categoryId'] });
 const ShelfOp = z.object({ clientKey: Key, barcode: MaterialInput.shape.barcode, location: MaterialInput.shape.location });
 
@@ -81,7 +82,7 @@ export async function saveMaterialOp(deps: Db1, id: number | null, raw: unknown,
     const classify: MaterialClassify = { category, manageMode: o.manageMode };
     if (id === null) {
       if (category && !category.active) throw inactiveCategory(category);
-      if (!o.confirmSimilar) {
+      if (o.confirmSimilar === false) {
         const similar = await similarMaterials(tx, m.name);
         if (similar.length) throw conflict('SIMILAR_MATERIAL', `已经有 ${similar.length} 样名称相同或很相近的，请先看是不是同一样`, { similar });
       }

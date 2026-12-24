@@ -95,6 +95,9 @@ describe('自动编号', () => {
     expect(r.status).toBe(409);
     expect(JSON.stringify(r.body)).toContain('SIM-1');
     expect((await post(buyer, '/api/inventory/materials', { ...body, confirmSimilar: true })).status).toBe(201);
+    // 别处的旧调用不带这一项：照旧直接建，不突然被拒
+    const { confirmSimilar: _omit, ...plain } = body;
+    expect((await post(buyer, '/api/inventory/materials', { ...plain, code: 'SIM-2' })).status).toBe(201);
   });
 });
 
