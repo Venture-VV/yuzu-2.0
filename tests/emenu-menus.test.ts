@@ -304,6 +304,9 @@ describe('第二家店（#603 安全审查 P1：菜单按店分）', () => {
     const hq = await menus();
     const hqCat = (await catsOf(mine.id))[0]!;
     const hqCode = (await api<{ code: string }>(ctx.app, ctx.owner, 'POST', '/api/studio/emenu/preview-code', { doc: defaultStudioDoc('emenu') })).body.code;
+    const hqMpCode = (await api<{ code: string }>(ctx.app, ctx.owner, 'POST', '/api/studio/mp/preview-code', { doc: defaultStudioDoc('mp') })).body.code;
+    // 凭码取整份草稿：本店取得到（平板菜单、小程序都是）
+    for (const c of [hqCode, hqMpCode]) expect((await api(ctx.app, ctx.owner, 'GET', `/api/studio/preview/${c}`)).status).toBe(200);
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/auth/store', { storeId: store.body.id })).status).toBe(200);
     try {
       const there = await menus();
@@ -324,6 +327,9 @@ describe('第二家店（#603 安全审查 P1：菜单按店分）', () => {
       // 工作台预览（2026-12-17）：本店的预览码在别家店取不到菜单
       expect((await api(ctx.app, ctx.owner, 'GET', `/api/studio/preview/${hqCode}/menu`)).status).toBe(404);
       expect((await api(ctx.app, ctx.owner, 'GET', `/api/studio/preview/${hqCode}/menus`)).status).toBe(404);
+      // 整份草稿也一样（没发布的版面不给别家店看）：平板菜单、小程序的码都当不存在
+      expect((await api(ctx.app, ctx.owner, 'GET', `/api/studio/preview/${hqCode}`)).status).toBe(404);
+      expect((await api(ctx.app, ctx.owner, 'GET', `/api/studio/preview/${hqMpCode}`)).status).toBe(404);
       // 平板：这家店还没建菜单，照旧用本店那一份
       expect(there.tabletMenuId).toBe(hq.tabletMenuId);
       // 这家店建了自己的菜单（同名也行）以后，平板用自己的
