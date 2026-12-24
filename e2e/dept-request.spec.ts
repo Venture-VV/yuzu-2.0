@@ -76,6 +76,14 @@ test('勾上就能申购，照上次再来一单，设最低数量，库管一�
   await expect(page.getByTestId(`dr-item-${m.id}`)).toContainText('在路上 24 瓶');
   await expect(page.getByTestId('dr-address')).toHaveValue('一楼库房');
 
+  // 部门资产页上的「申购」进到这里
+  await page.goto(`/erp/dept-assets?dept=${dept.id}`);
+  await page.getByTestId('dept-request').click();
+  await expect(page).toHaveURL(new RegExp(`/erp/dept-request\\?dept=${dept.id}$`));
+  // 从某一样进来的已经勾好
+  await page.goto(`/erp/dept-request?dept=${dept.id}&item=${m.id}`);
+  await expect(page.getByTestId(`dr-item-${m.id}`).getByRole('checkbox')).toBeChecked();
+
   // 库管：没货要买的，一下开出采购单
   await page.goto('/inventory/dispatch');
   const row = page.getByTestId(`to-buy-${supplierId}`);

@@ -13,6 +13,6 @@ export function DeptDocFormPage() {
   if (meta.error) return <Notice tone="error" title={errorMessage(meta.error)} className="m-7" />;
   const wanted = Number(params.get('dept')) || meta.data.myDepartmentId;
   const dept = meta.data.departments.find((d) => d.id === wanted) ?? meta.data.departments[0];
-  if (!dept) return <Navigate to="/erp/dept-stock" replace />;
+  if (!dept) return <Navigate to="/erp/dept-assets" replace />;
   return <DocFormPage key={dept.id} scope={deptScope(dept)} />;
 }

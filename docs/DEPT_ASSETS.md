@@ -85,6 +85,31 @@
 - 签收领料时写出每样该放哪：一处的直接写；两处的按应放数量分，或先放「来货先放这里」那一处；第一次来的点一下选位置，不选也能签收。
 - 登录的人只能动自己部门（店主、看得到所有小仓的岗位照旧）。
 
+### 4.0 已经做好的（第一个 PR）
+
+- 地址 `/erp/dept-assets`，以前的 `/erp/dept-stock…`（收藏、已发出的提醒）自动转过来，后半截和参数照带。
+- **物品**：打开就列出现有的，快用完的在前，没库存的在后。按大类筛（归过类的看大类，没归类的看原来的文字分类），「固定资产」「虚拟资产」在同一排。搜中文、编码、旧编码、条码、拼音首字母。
+- **用掉了、报损**：在那一行下面填；点「勾几样」一起填一张单（`QuickDoc.tsx`）。选了用途不用写说明，选「其他」才写。没收到结果的记在页面上方「结果待确认」，能查回、原样重提、确认作废。
+- **管法**：只有消耗的能填耗用，耐用的、商品只能报损，布草两样都不在这里办；服务端同样核对（`MANAGE_MODE_MISMATCH`）。
+- **耗用单、报损单**（部门和总仓）：打开就列出有库存的，直接填数量，没填的不进单（`src/client/features/inventory/StockFill.tsx`）。总仓的接口还没带管法，先不按管法筛；A 线给 `Material.manageMode` 以后自动生效。
+- **待处理**：待签收、退回来要改的单、快到期与待确认的虚拟资产、本月盘点。**记录**：单据、耗用、退库、盘点。
+- **固定资产**：列本部门没报废的卡片，不带原值（`GET /api/erp/dept-stock/:id/assets`）。
+- 申购、入库、盘点三个按钮和每行的「申购」都在 `src/client/features/dept-assets/EntryActions.tsx`，C、D、E 线只改这一个文件。
+
+还没做、放在第二个 PR：设位置与标位置的页面、按位置筛、二维码、签收时写放哪；设备换保管人、报损申请。
+
+### 4.1 位置的接口（C 线盘点也用）
+
+服务端 `src/server/modules/inventory/places.ts`，类型 `src/shared/dept-places.ts`（`DeptPlaces`、`WarehousePlace`、`MaterialPlace`）。地址里的编号是**部门编号**。
+
+- `GET /api/erp/dept-stock/:id/places`：这个部门的位置（按盘点路线）与每样东西放哪，`{ departmentId, warehouseId, places: [{ id, name, sortNo, note, photoUrl, active, version }], materials: [{ materialId, placeId, parMilli, receiveHere }], can: { manage, tag } }`。一样东西放两处就有两条；停用的位置只有管位置的人看得到，标在那里的不列。
+- `POST /api/erp/dept-stock/:id/places`：都带 `clientKey`（操作编号的类型 `dept_place`，「结果待确认」查回只能查自己的），返回 `{ places: 上面那份, replayed }`。
+  - 给东西标（本部门的人、店主、管所有小仓的）：`{ action: 'put', placeId, materialIds, mode }`，`mode` 是 `add` 这里也放、`move` 只放这里、`remove` 不在这里；`{ action: 'set', materialId, places: [{ placeId, parMilli, receiveHere }] }` 整组换掉一样东西的位置。
+  - 设位置（部门主管、店主）：`create { name, note, photo }`、`edit { placeId, expectedVersion, name, note, photo }`、`active { placeId, expectedVersion, active }`、`sort { placeIds }`（在用的全列出来）。
+- 照片：`POST /api/erp/dept-stock/places/photos` 传 `{ mime, data }` 拿到 `photo`，存位置时带上。
+- 别的事务里用：`listPlaces(db, 仓)`、`listMaterialPlaces(db, 仓, 物料?)` 读；`putMaterialsAt(tx, { warehouseId, placeId, materialIds, mode, actorId })` 标，锁的先后见 [`LOCKING.md`](LOCKING.md)。
+- `splitToPlaces`：来了这么多、每一处该放多少（一处的全放；标了「来货先放这里」的先放那里；都填了应放数量的按比例分；分不出返回空）。
+
 ## 5. C 线：盘点
 
 ### 5.1 按位置盘点（先做，单独合）
@@ -158,6 +183,7 @@
 - 勾几样一起要，数量已经算好：设了最低数量的补到「补到多少」，有用量的补到够用 14 天，都减掉现有的和在路上的，按整箱凑；没有用量也没有货的先给一箱。
 - 送到哪里、费用归属、用途带上一次的；哪天要按上一次给的天数从今天往后算。能照最近 3 张再来一单。
 - 在路上的标出来，提交前写清这次要不要审批。没买过的新东西走商城和自主申请。
+- 部门资产页的「申购」和每一行的「申购」都进这里，从行里进来的已经勾好那一样；「需求单」页也有入口。最低数量在每一行点「设最低数量」。
 - 提交还是 `POST /api/erp/requests`，多带收货地点 `deliveryAddress` 和费用归属 `budgetProject`。
 
 **部门最低数量**（`dept_minimums`、`dept-request.ts`）：

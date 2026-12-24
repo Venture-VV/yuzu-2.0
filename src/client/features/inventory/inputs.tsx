@@ -12,8 +12,8 @@ import { autoFocusOn } from '../../lib/keysMode';
 // ───────────────────────── 物料选择 ─────────────────────────
 
 /** 搜物料：编码、条码、名称、规格、分类、库位的原文，或名称的拼音首字母（拖鞋打 tx）；空格隔开的几段都要对得上 */
-export function matchesMaterial(m: Material, q: string) {
-  const text = `${m.code} ${m.barcode ?? ''} ${m.name} ${m.specification} ${m.category} ${m.location}`.toLowerCase();
+export function matchesMaterial(m: Pick<Material, 'code' | 'barcode' | 'name' | 'specification' | 'category' | 'formerCodes'> & { location?: string }, q: string) {
+  const text = `${m.code} ${m.formerCodes?.join(' ') ?? ''} ${m.barcode ?? ''} ${m.name} ${m.specification} ${m.category} ${m.location ?? ''}`.toLowerCase();
   return q
     .toLowerCase()
     .split(/\s+/)
@@ -232,6 +232,7 @@ export function QtyInput({
   className,
   autoFocus,
   placeholder,
+  dense,
 }: {
   value: QtyEntry;
   onChange: (v: QtyEntry) => void;
@@ -243,6 +244,8 @@ export function QtyInput({
   className?: string;
   autoFocus?: boolean;
   placeholder?: string;
+  /** 列表里用：下面那行提示没有内容时不占地方 */
+  dense?: boolean;
 }) {
   const pack = allowPack && hasPack(material);
   const r = resolveQty(value, material);
@@ -334,7 +337,7 @@ export function QtyInput({
         </div>
       ) : (
         <p
-          className={cn('mt-1 h-4 truncate text-right text-[12px]', r.error ? 'font-semibold text-clay' : doneText ? 'font-semibold text-pine' : 'text-ink-3')}
+          className={cn('mt-1 h-4 truncate text-right text-[12px]', dense && 'empty:hidden', r.error ? 'font-semibold text-clay' : doneText ? 'font-semibold text-pine' : 'text-ink-3')}
           data-testid={doneText ? 'qty-unit-converted' : undefined}
         >
           {r.error

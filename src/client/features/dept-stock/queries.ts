@@ -1,5 +1,6 @@
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { DeptStockMeta, InvDoc, InvDocSummary, WarehouseStockRow } from '@shared/inventory';
+import type { DeptAsset } from '@shared/dept-assets';
 import { api } from '../../lib/api';
 
 // 本部门小仓（v0.7.11）：部门的员工没有「查看库存」，数据都从 /api/erp/dept-stock 取
@@ -9,6 +10,7 @@ export const dk = {
   meta: ['dept', 'meta'] as const,
   stock: (deptId: number) => ['dept', 'stock', deptId] as const,
   docs: (deptId: number, params: Record<string, string | undefined>) => ['dept', 'docs', deptId, params] as const,
+  assets: (deptId: number) => ['dept', 'assets', deptId] as const,
   doc: (id: number) => ['dept', 'doc', id] as const,
 };
 
@@ -22,6 +24,9 @@ export const useDeptMeta = (enabled = true) => useQuery({ queryKey: dk.meta, que
 
 export const useDeptStock = (deptId: number | null) =>
   useQuery({ queryKey: dk.stock(deptId ?? 0), queryFn: () => api.get<WarehouseStockRow[]>(`/api/erp/dept-stock/${deptId}/stock`), enabled: !!deptId });
+
+/** 这个部门的设备（没有原值） */
+export const useDeptAssets = (deptId: number) => useQuery({ queryKey: dk.assets(deptId), queryFn: () => api.get<DeptAsset[]>(`/api/erp/dept-stock/${deptId}/assets`) });
 
 export interface DeptDocFilter {
   type?: string;

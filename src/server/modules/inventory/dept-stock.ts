@@ -8,18 +8,20 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { CENTRAL_WAREHOUSE_ID, INV_DOC_TYPES, ISSUE_SIGN_DUE_DAYS, type DeptStockMeta, type InvDoc } from '@shared/inventory';
 import { shiftDate } from '@shared/labels';
+import { takesConsumption, takesDamage } from '@shared/material-categories';
 import type { ConsumptionRecord } from '@shared/supply';
 import { can } from '@shared/permissions';
 import { readSnapshot, type Db } from '../../db';
 import { guardAny } from '../../auth/guard';
 import type { Actor, Deps } from '../../lib/context';
-import { badRequest, forbidden, notFound } from '../../lib/errors';
+import { badRequest, forbidden, notFound, unprocessable } from '../../lib/errors';
 import { csvReply, toCsv } from '../../lib/csv';
 import { checkDateRange, todayIn } from '../../lib/dates';
 import { loadSettings } from '../settings';
 import { idParam, parse } from '../../lib/validate';
 import { actorDepartmentId, deptBalances, docDateSchema, loadInventorySettings } from './common';
 import { assertCanOperate, cancelDoc, createDoc, getDoc, listDocs, refreshCountBook, signIssue, submitDoc, updateDoc, warehouseRef, type CreateDocInput, type DocBodyInput } from './docs';
+import { manageModesOf } from './categories';
 import { deptStocktakeReminder } from './cycles';
 import { warehouseStock } from './reports';
 import { priceGuard } from './price-guard';
@@ -44,7 +46,7 @@ export async function visibleDepartments(db: Db, actor: Actor): Promise<DeptStoc
     ORDER BY d.sort_order, d.id`;
 }
 
-async function assertVisibleDept(db: Db, actor: Actor, departmentId: number) {
+export async function assertVisibleDept(db: Db, actor: Actor, departmentId: number) {
   const d = (await visibleDepartments(db, actor)).find((x) => x.id === departmentId);
   if (!d) throw forbidden('只能看自己所属部门的小仓；员工档案里没有所属部门的，请店主在「员工」里设置');
   return d;
@@ -92,6 +94,8 @@ const DeptBodyHead = z.looseObject({
   warehouseId: z.number().int().positive().optional(),
   urgent: z.boolean().optional(),
   departmentId: z.number().int().positive().nullable().optional(),
+  clientKey: z.uuid().optional(),
+  lines: z.array(z.looseObject({ materialId: z.number().int().positive() })).optional(),
 });
 
 async function assertDeptBody(db: Db, actor: Actor, raw: unknown) {
@@ -100,6 +104,22 @@ async function assertDeptBody(db: Db, actor: Actor, raw: unknown) {
   const wh = await warehouseRef(db, b.warehouseId);
   if (!wh || wh.departmentId === null) throw badRequest('请选部门的小仓');
   await assertVisibleWarehouse(db, actor, b.warehouseId);
+  await assertManageMode(db, b);
+}
+
+/** 按管法核对（店主 2026-12-23，DA2）：只有「消耗」的填耗用，布草在布草洗涤里报废。同一编号重提的不再核对（管法之后会改），由 createDoc 返回原结果 */
+async function assertManageMode(db: Db, b: { docType: string; clientKey?: string; lines?: { materialId: number }[] }) {
+  if ((b.docType !== 'direct_use' && b.docType !== 'damage') || !b.lines?.length) return;
+  if (b.clientKey && (await db`SELECT 1 FROM idempotency_keys WHERE key = ${b.clientKey}`).length) return;
+  const modes = await manageModesOf(
+    db,
+    b.lines.map((l) => l.materialId),
+  );
+  const bad = [...modes].find(([, mode]) => !(b.docType === 'direct_use' ? takesConsumption : takesDamage)(mode));
+  if (!bad) return;
+  const [m] = await db<{ name: string }[]>`SELECT name FROM materials WHERE id = ${bad[0]}`;
+  const why = bad[1] === 'linen' ? '是布草，请在布草洗涤里办' : bad[1] === 'goods' ? '是商品，卖出时自动扣，不用填耗用；坏了请报损' : '是耐用的东西，不用填耗用；坏了、丢了请报损';
+  throw unprocessable('MANAGE_MODE_MISMATCH', `「${m?.name ?? '这样东西'}」${why}`);
 }
 
 export async function deptStockMeta(db: Db, actor: Actor): Promise<DeptStockMeta> {
