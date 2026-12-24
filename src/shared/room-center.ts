@@ -832,7 +832,8 @@ export function elapsedText(sinceIso: string, nowMs: number): string {
 
 /**
  * 康美部的账户（福田店 FT-13）：岗位是康美部的、或带「康美部」职责的（店主、店总除外）。通常只给房态与手牌号。
- * RF125 有 room.session 时额外给可做项目房间的明细，预约、房间历史和退房预览仍按原权限。
+ * RF125 有 room.session 时额外给可做项目房间的明细（客人、项目、技师、金额、钟单）；维修、占用、待清的原因与说明不在内（RF120、RF132），
+ * 房间历史和退房预览仍按原权限。卡片上今天的预约现在给着，要不要收紧待确认（RF157）。
  */
 export const isRoomStatusOnly = (a: { role: string; position?: string | null; duties: readonly string[] }): boolean =>
   a.role !== 'owner' && a.role !== 'store_manager' && (!!a.position?.startsWith('kangmei.') || a.duties.includes('kangmei'));

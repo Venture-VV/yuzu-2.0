@@ -103,7 +103,7 @@ import { loadUsageRules, usageBoard } from './usages';
 import { lockCategories } from './table-types';
 import { loadFeePlans, saveFeePlan, saveFeePlans } from './room-fee-plans';
 import { feeEventText, registerRoomFeeRoutes, roomFeeCards } from './room-fee-board';
-import { arrangeOnlyGuest, orderOnlyCard, statusOnlyCard, statusOnlyCheckoutPreview } from './room-center-cards';
+import { arrangeOnlyGuest, orderOnlyCard, sessionDetailCard, statusOnlyCard, statusOnlyCheckoutPreview } from './room-center-cards';
 import { assertSessionsKept, groupDispatchIds } from './room-dispatch';
 import { hotelRoomHomes, loadHotelLink } from './room-hotel-link';
 import { hotelCategoryOf } from '@shared/room-hotel-link';
@@ -745,7 +745,7 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
   const statusOnly = isRoomStatusOnly(actor);
   const shown = (list: RoomCard[]) =>
     list.map((r) => {
-      if (roomActions && roomSessionCard(r)) return billsRooms || !statusOnly ? r : { ...r, fee: null };
+      if (roomActions && roomSessionCard(r)) return statusOnly ? sessionDetailCard(r, billsRooms) : r;
       return statusOnly ? statusOnlyCard(r, billsRooms) : fullRead ? r : orderOnlyCard(r);
     });
   const vipStates = canReadWaits ? await loadVipQueueStates(db) : { awaitCutInCount: 0, waitCutIns: {} };
