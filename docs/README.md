@@ -256,6 +256,7 @@
 - [`V8247_CANTEEN_RETIRE.md`](V8247_CANTEEN_RETIRE.md)：8.2.47 · 柚子饭堂网页与饭堂账号停用（WCP 应用工作台第 4 批）
 - [`V830_ACADEMY_HUMANITIES.md`](V830_ACADEMY_HUMANITIES.md)：学堂人文课：世界哲学史 · 世界艺术史（店主 2026-12-01）
 - [`VERIFICATION.md`](VERIFICATION.md)：验证体系（店主 2026-12-05）
+- [`WALLET_LOTS.md`](WALLET_LOTS.md)：储值按每笔充值分开扣、分开退（店主 2026-12-22 至 12-25）
 - [`WAREHOUSES.md`](WAREHOUSES.md)：两级库存：总仓 + 部门小仓（v0.7.11，RQ-002 第一步）
 - [`WATER_DRINKS.md`](WATER_DRINKS.md)：水吧饮品：单独的编辑弹窗、温度与糖度、水吧饮品表（店主 2026-12-15）
 - [`WEBSITE.md`](WEBSITE.md)：柚子官网（店主 2026-11-24）
