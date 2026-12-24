@@ -843,6 +843,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '1098_dept_assets_base_validate.sql',
   '1104_dept_place_ops.sql',
   '1105_dept_place_ops_validate.sql',
+  '1106_asset_scrap_requests.sql',
+  '1107_asset_scrap_requests_validate.sql',
 ];
 
 /** 从 first（含）起到最后一个迁移：升级用例从某个版本的库升级时应该应用的迁移 */

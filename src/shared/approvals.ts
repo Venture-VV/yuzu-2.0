@@ -52,7 +52,18 @@ export const CONTRACT_REVIEW_DOC_TYPES: readonly ApprovalDocType[] = ['contract'
 export const NO_BATCH_DOC_TYPES: readonly ApprovalDocType[] = ['contract', 'contract_change', 'contract_seal', 'payment_early', 'expense_over_budget'];
 
 /** 审批单挂在哪张表的单据上 */
-export const APPROVAL_DOC_KINDS = ['purchase_order', 'inv_doc', 'payment', 'opening_payable', 'expense_claim', 'contract', 'contract_change', 'contract_seal', 'payment_request'] as const;
+export const APPROVAL_DOC_KINDS = [
+  'purchase_order',
+  'inv_doc',
+  'payment',
+  'opening_payable',
+  'expense_claim',
+  'contract',
+  'contract_change',
+  'contract_seal',
+  'payment_request',
+  'asset_scrap',
+] as const;
 export type ApprovalDocKind = (typeof APPROVAL_DOC_KINDS)[number];
 
 /** 岗位组（A2）：店主算在每一组里 */
@@ -275,6 +286,8 @@ export interface ApprovalDocDigest {
       reasonNote: string;
     };
   }[];
+  /** 照片（设备报损） */
+  photos?: { id: number; url: string }[];
   /** 合同类单据（v0.7.31）：合同号、这张审批单对着的提交记录与上面已有的审查清单结论；变更单另有改前改后 */
   contract?: {
     kind: 'contract' | 'contract_change' | 'contract_seal';
