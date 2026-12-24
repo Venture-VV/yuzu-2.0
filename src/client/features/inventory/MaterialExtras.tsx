@@ -12,12 +12,12 @@ import { useCan, useSession } from '../../lib/session';
 import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { LoadFailed } from '../../components/LoadFailed';
 import { Dialog } from '../../components/Overlay';
-import { Button, Field, Input, Skeleton } from '../../components/ui';
+import { Button, Skeleton } from '../../components/ui';
 import { MaterialImagesEditor } from '../shop/ProductImage';
 import { ShopImageImportButton } from '../shop/ShopImageImport';
 import { useShopMasterWrite } from '../shop/useShopMasterWrite';
 import { useInvalidateInventory } from './queries';
-import { DialogActions } from './formParts';
+import { DialogActions, TextField } from './formParts';
 
 /** 能不能用这几样：采购商城模块开着、有「物料档案」权限 */
 export function useMaterialShopTools(): boolean {
@@ -76,9 +76,7 @@ export function MaterialShopToolbar({ picked, onDone }: { picked: number[]; onDo
         width="max-w-sm"
         footer={<DialogActions onCancel={() => setOpen(false)} keepCancel busy={busy} disabled={blocked} onConfirm={apply} testId="material-batch-category-save" confirmLabel="确认修改" />}
       >
-        <Field label="目标分类名称（留空则归入未分类）" htmlFor="material-batch-cat">
-          <Input id="material-batch-cat" maxLength={16} value={category} onChange={(e) => setCategory(e.target.value)} placeholder="例如：客用耗材" />
-        </Field>
+        <TextField label="目标分类名称（留空则归入未分类）" id="material-batch-cat" maxLength={16} value={category} onValue={setCategory} placeholder="例如：客用耗材" />
       </Dialog>
     </>
   );

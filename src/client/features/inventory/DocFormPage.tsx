@@ -52,7 +52,7 @@ import { ReissueReceiptHint } from '../purchasing/PoLineReject';
 import { CoAcceptorSelect } from './CoAcceptorSelect';
 import { ReceiptPoCheck, ReceiptPoPicker } from './ReceiptPos';
 import { LedgerActions } from './LedgerActions';
-import { RowOptions, codeAndName, ValueOptions } from './formParts';
+import { RowOptions, codeAndName, ValueOptions, TextField, CheckLine } from './formParts';
 
 // ───────────────────────── 表单状态 ─────────────────────────
 
@@ -1441,20 +1441,14 @@ function DocForm({
                     ))}
                   </div>
                 </Field>
-                <Field label="领料人" htmlFor="handler">
-                  <Input id="handler" value={form.handler} disabled={locked} onChange={(e) => patch({ handler: e.target.value })} placeholder="实际来领的人" className="h-10" />
-                </Field>
+                <TextField label="领料人" id="handler" value={form.handler} onValue={(v) => patch({ handler: v })} disabled={locked} placeholder="实际来领的人" className="h-10" />
               </>
             )}
 
             {sourceType && (
               <>
                 <SourcePicker type={sourceType} value={form.sourceDocId} disabled={locked || !!editing} onChange={chooseSource} className="sm:col-span-2 lg:col-span-2" />
-                {type === 'issue_return' && (
-                  <Field label="退回人" htmlFor="handler">
-                    <Input id="handler" value={form.handler} disabled={locked} onChange={(e) => patch({ handler: e.target.value })} className="h-10" />
-                  </Field>
-                )}
+                {type === 'issue_return' && <TextField label="退回人" id="handler" value={form.handler} onValue={(v) => patch({ handler: v })} disabled={locked} className="h-10" />}
               </>
             )}
 
@@ -1734,12 +1728,7 @@ function DocForm({
             </span>
             {blocking && phase.kind === 'edit' && <span className="text-[12.5px] font-semibold text-clay">{blocking}</span>}
           </div>
-          {needsApproval && canApprove && (
-            <label className="flex cursor-pointer items-center gap-2 text-[13px] font-semibold text-ink-2">
-              <input type="checkbox" className="size-4 accent-[var(--color-pine)]" checked={approveNow} disabled={locked} onChange={(e) => setApproveNow(e.target.checked)} />
-              同时以负责人身份确认
-            </label>
-          )}
+          {needsApproval && canApprove && <CheckLine checked={approveNow} onChange={setApproveNow} disabled={locked} label="同时以负责人身份确认" />}
           {(type === 'count' || editing || type === 'opening') && (
             <Button
               variant="secondary"

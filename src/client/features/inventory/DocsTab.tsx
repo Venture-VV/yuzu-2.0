@@ -1,6 +1,4 @@
 import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router';
-import { Search } from 'lucide-react';
 import { INV_DOC_META, INV_DOC_TYPES, INV_STATUS_LABELS, type InvDocStatus, type InvDocType } from '@shared/inventory';
 import { DOC_ROW_WIDE } from '../../lib/docRow';
 import { errorMessage } from '../../lib/api';
@@ -12,9 +10,10 @@ import { DocSheet } from './DocSheet';
 import { DocTypeChip, StatusChip } from './parts';
 import { useInvDocs, useWarehouses } from './queries';
 import { ValueOptions } from './formParts';
+import { SearchBox, useUrlPatch } from './listParts';
 
 export function DocsTab() {
-  const [params, setParams] = useSearchParams();
+  const [params, update] = useUrlPatch();
   const [q, setQ] = useState(params.get('q') ?? '');
   const filter = {
     type: params.get('type') ?? undefined,
@@ -31,15 +30,6 @@ export function DocsTab() {
   const centralName = warehouses.data?.find((w) => w.kind === 'central')?.name;
   const docs = useInvDocs(filter);
   const openId = Number(params.get('doc')) || null;
-
-  const update = (patch: Record<string, string | null>) => {
-    const next = new URLSearchParams(params);
-    for (const [k, v] of Object.entries(patch)) {
-      if (v) next.set(k, v);
-      else next.delete(k);
-    }
-    setParams(next, { replace: true });
-  };
 
   const urlQ = params.get('q') ?? '';
   useEffect(() => {
@@ -89,16 +79,7 @@ export function DocsTab() {
           至
           <Input fullWidth={false} type="date" value={filter.to ?? ''} onChange={(e) => update({ to: e.target.value || null })} className="h-9 w-[150px] text-[13px]" aria-label="结束日期" />
         </span>
-        <div className="relative min-w-[200px] flex-1 md:max-w-xs">
-          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-3" />
-          <input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="单号 / 供应商 / 部门 / 经办"
-            aria-label="搜索单据"
-            className="h-9 w-full rounded-md border border-line-strong bg-card pr-3 pl-9 text-[13px] outline-none focus:border-pine"
-          />
-        </div>
+        <SearchBox value={q} onChange={setQ} placeholder="单号 / 供应商 / 部门 / 经办" label="搜索单据" />
       </div>
 
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-5 py-4 md:px-7">

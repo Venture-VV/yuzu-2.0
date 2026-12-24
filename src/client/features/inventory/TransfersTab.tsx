@@ -8,7 +8,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, Plus, Trash2 } from 'lucide-react';
 import { STOCK_TRANSFER_STATUS_LABELS, type StockTransfer, type StockTransferStatus } from '@shared/inventory';
 import { formatQty, parseQty } from '@shared/quantity';
-import { api, errorMessage } from '../../lib/api';
+import { api } from '../../lib/api';
 import { formatDateTime, uuid } from '../../lib/utils';
 import { sendErpOp } from '../../lib/erpPending';
 import { useCan, useSession } from '../../lib/session';
@@ -19,6 +19,7 @@ import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { Badge, Button, Card, Field, Input, Segmented, Select, Skeleton } from '../../components/ui';
 import { useMaterials, useWarehouses } from './queries';
 import { DialogActions } from './formParts';
+import { useRun } from './useRun';
 
 const TONE: Record<StockTransferStatus, 'yuzu' | 'pine' | 'neutral'> = { in_transit: 'yuzu', received: 'pine', cancelled: 'neutral' };
 
@@ -136,8 +137,7 @@ function CreateDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
   const [to, setTo] = useState<number | null>(null);
   const [note, setNote] = useState('');
   const [lines, setLines] = useState<Draft[]>([{ materialId: null, qty: '' }]);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const { run, busy, error } = useRun();
   const whs = (warehouses.data ?? []).filter((w) => w.active);
   const fromStore = whs.find((w) => w.id === from)?.storeId;
   const mats = (materials.data ?? []).filter((m) => m.active && m.tracked);
@@ -147,10 +147,8 @@ function CreateDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
     return { m, milli };
   });
   const valid = from !== null && to !== null && from !== to && parsed.length > 0 && parsed.every((p) => p.m && p.milli !== null && p.milli > 0);
-  const submit = async () => {
-    setBusy(true);
-    setError('');
-    try {
+  const submit = () =>
+    run(async () => {
       const body = {
         fromWarehouseId: from!,
         toWarehouseId: to!,
@@ -171,12 +169,7 @@ function CreateDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
       toast({ tone: 'success', title: `已调出（${r.transferNo}），在途` });
       onDone();
       onClose();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
   return (
     <Dialog
       open
@@ -268,14 +261,11 @@ function CreateDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
 function ReceiveDialog({ transfer, onClose, onDone }: { transfer: StockTransfer; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
   const [rows, setRows] = useState(transfer.lines.map((l) => ({ materialId: l.materialId, qty: formatQty(l.qtyMilli), reason: '' })));
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const { run, busy, error } = useRun();
   const parsed = transfer.lines.map((l, i) => ({ l, milli: parseQty(rows[i]!.qty, l.decimals), reason: rows[i]!.reason.trim() }));
   const valid = parsed.every((p) => p.milli !== null && p.milli >= 0 && p.milli <= p.l.qtyMilli && (p.milli === p.l.qtyMilli || p.reason.length >= 2));
-  const submit = async () => {
-    setBusy(true);
-    setError('');
-    try {
+  const submit = () =>
+    run(async () => {
       await api.post(`/api/inventory/transfers/${transfer.id}/receive`, {
         expectedVersion: transfer.version,
         lines: parsed.map((p) => ({ materialId: p.l.materialId, receivedMilli: p.milli!, varianceReason: p.reason })),
@@ -283,12 +273,7 @@ function ReceiveDialog({ transfer, onClose, onDone }: { transfer: StockTransfer;
       toast({ tone: 'success', title: `${transfer.transferNo} 已调入` });
       onDone();
       onClose();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
   return (
     <Dialog
       open
@@ -340,22 +325,14 @@ function ReceiveDialog({ transfer, onClose, onDone }: { transfer: StockTransfer;
 function CancelDialog({ transfer, onClose, onDone }: { transfer: StockTransfer; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
   const [reason, setReason] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const submit = async () => {
-    setBusy(true);
-    setError('');
-    try {
+  const { run, busy, error } = useRun();
+  const submit = () =>
+    run(async () => {
       await api.post(`/api/inventory/transfers/${transfer.id}/cancel`, { expectedVersion: transfer.version, reason });
       toast({ tone: 'success', title: `${transfer.transferNo} 已撤回，原数退回${transfer.fromName}` });
       onDone();
       onClose();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
   return (
     <Dialog
       open

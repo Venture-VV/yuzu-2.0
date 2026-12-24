@@ -21,18 +21,19 @@ import {
   type DispatchTab as Tab,
 } from '@shared/dispatch';
 import { formatQty, parseQty } from '@shared/quantity';
-import { api, errorMessage, UncertainError } from '../../lib/api';
-import { sendErpOp, useErpRecorded } from '../../lib/erpPending';
+import { api } from '../../lib/api';
+import { useErpRecorded } from '../../lib/erpPending';
 import { ErpPendingPanel } from '../../components/ErpPendingPanel';
-import { useCan, useSession } from '../../lib/session';
-import { formatDateTime, uuid } from '../../lib/utils';
+import { useCan } from '../../lib/session';
+import { formatDateTime } from '../../lib/utils';
 import { EmptyState } from '../../components/EmptyState';
 import { LoadFailed } from '../../components/LoadFailed';
 import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Notice, Segmented, Skeleton } from '../../components/ui';
 import { ReissuePanel } from './ReissuePanel';
-import { DialogActions } from './formParts';
+import { DialogActions, TextField } from './formParts';
+import { useErpSubmit } from './useErpSubmit';
 
 const STORE_KEY = 'yuzu.dispatch.filters';
 interface Filters {
@@ -270,7 +271,6 @@ function IssueHistory({ lineId, unit }: { lineId: number; unit: string }) {
 }
 
 function IssueDialog({ row, onClose }: { row: DispatchRow; onClose: () => void }) {
-  const session = useSession();
   const toast = useToast();
   const qc = useQueryClient();
   // 默认填这次能发的：待发配量与库存可发量里小的那个（单位换不了的按待发配量，出库数另填）
@@ -278,37 +278,21 @@ function IssueDialog({ row, onClose }: { row: DispatchRow; onClose: () => void }
   const [amount, setAmount] = useState(formatQty(suggest).replace(/,/g, ''));
   const [stockAmount, setStockAmount] = useState('');
   const [note, setNote] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { submit: send, busy, error } = useErpSubmit('request_dispatch', { mine: true, onClose });
   const q = parseQty(amount);
   const sq = parseQty(stockAmount);
   const submit = async () => {
     if (!q) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const key = uuid();
-      await sendErpOp<DispatchDetail>({
-        key,
-        type: 'request_dispatch',
-        method: 'POST',
-        url: dispatchUrl(row.lineId),
-        body: { clientKey: key, qtyMilli: q, ...(row.unitMode === null && sq ? { stockQtyMilli: sq } : {}), note: note.trim() },
-        summary: `补发 ${row.docNo} ${row.name} ${formatQty(q)} ${row.unit} 给${row.departmentName}`,
-        staffName: session.staff.displayName,
-        staffId: session.staff.id,
-      });
-      toast({ tone: 'success', title: `已补发 ${formatQty(q)} ${row.unit}`, body: `${row.departmentName} · ${row.name}` });
-      void qc.invalidateQueries({ queryKey: ['inv'] });
-      onClose();
-    } catch (e) {
-      if (e instanceof UncertainError) {
-        toast({ tone: 'info', title: '结果待确认', body: '网络中断，记录留在本机；请在页面顶部查回结果、按原内容重新提交或确认作废。' });
-        onClose();
-      } else setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
+    await send<DispatchDetail>({
+      url: dispatchUrl(row.lineId),
+      body: { qtyMilli: q, ...(row.unitMode === null && sq ? { stockQtyMilli: sq } : {}), note: note.trim() },
+      summary: `补发 ${row.docNo} ${row.name} ${formatQty(q)} ${row.unit} 给${row.departmentName}`,
+      ok: () => {
+        toast({ tone: 'success', title: `已补发 ${formatQty(q)} ${row.unit}`, body: `${row.departmentName} · ${row.name}` });
+        void qc.invalidateQueries({ queryKey: ['inv'] });
+      },
+      unsure: { tone: 'info', title: '结果待确认', body: '网络中断，记录留在本机；请在页面顶部查回结果、按原内容重新提交或确认作废。' },
+    });
   };
   return (
     <Dialog
@@ -325,9 +309,7 @@ function IssueDialog({ row, onClose }: { row: DispatchRow; onClose: () => void }
           {row.docNo} · {row.departmentName} · 申请 {qty(row.appliedMilli, row.unit)}，已发 {qty(row.issuedMilli, row.unit)}，还差 <b>{qty(row.pendingMilli, row.unit)}</b>；总仓可发{' '}
           {qty(row.availableMilli, row.inventoryUnit)}。
         </p>
-        <Field label={`这次发多少（${row.unit}）`} htmlFor="dispatch-qty">
-          <Input id="dispatch-qty" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} invalid={!q} data-testid="dispatch-qty" />
-        </Field>
+        <TextField label={`这次发多少（${row.unit}）`} id="dispatch-qty" inputMode="decimal" value={amount} onValue={setAmount} invalid={!q} data-testid="dispatch-qty" />
         {row.packChanged && (
           <p className="text-[12.5px] text-ink-2" data-testid="dispatch-pack-note">
             {orderedPackText(row, q)}
@@ -338,9 +320,7 @@ function IssueDialog({ row, onClose }: { row: DispatchRow; onClose: () => void }
             <Input id="dispatch-stock-qty" inputMode="decimal" value={stockAmount} onChange={(e) => setStockAmount(e.target.value)} />
           </Field>
         )}
-        <Field label="备注（选填）" htmlFor="dispatch-note">
-          <Input id="dispatch-note" maxLength={100} value={note} onChange={(e) => setNote(e.target.value)} placeholder="例如：第二批到货" />
-        </Field>
+        <TextField label="备注（选填）" id="dispatch-note" maxLength={100} value={note} onValue={setNote} placeholder="例如：第二批到货" />
         <p className="text-[12.5px] text-ink-3">与部门领料同一条路：开一张部门领料单、马上生效，记一条发配记录。</p>
         {error && <Notice tone="error">{error}</Notice>}
       </div>

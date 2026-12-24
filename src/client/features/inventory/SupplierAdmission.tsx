@@ -32,15 +32,8 @@ import { useToast } from '../../components/Toast';
 import { Badge, Button, Field, IconButton, Input, Notice, Select, Skeleton } from '../../components/ui';
 import { useInvalidateInventory } from './queries';
 import { AdmissionCcLine } from './SupplierAdmissionCcCard';
-import { DialogActions, ValueOptions } from './formParts';
-
-const toBase64 = (file: File) =>
-  new Promise<string>((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ''));
-    r.onerror = () => reject(r.error ?? new Error('读不了这个文件'));
-    r.readAsDataURL(file);
-  });
+import { DialogActions, ValueOptions, TextField } from './formParts';
+import { fileBase64 } from './fileBase64';
 
 export const ADMISSION_TONES: Record<SupplierAdmission, 'pine' | 'yuzu' | 'clay'> = { approved: 'pine', pending: 'yuzu', suspended: 'clay' };
 
@@ -90,7 +83,7 @@ export async function registerLicense(supplierId: number, d: LicenseDraft, rules
   if (d.file) {
     if (isPdf(d.file)) {
       if (d.file.size > pdfMaxBytes(rules)) throw new Error(`文件不能超过 ${rules.pdfMaxMb} MB`);
-      media = { mime: 'application/pdf', data: await toBase64(d.file) };
+      media = { mime: 'application/pdf', data: await fileBase64(d.file) };
     } else media = await imagePayload(d.file);
   }
   return api.post<SupplierAdmissionView>(
@@ -111,11 +104,7 @@ function LicenseFields({ draft, onChange, idPrefix, testPrefix, extra }: { draft
           <ValueOptions values={LICENSE_KINDS} labels={LICENSE_KIND_LABELS} />
         </Select>
       </Field>
-      {draft.kind === 'other' && (
-        <Field label="名称" htmlFor={`${idPrefix}-name`}>
-          <Input id={`${idPrefix}-name`} value={draft.name} maxLength={40} onChange={(e) => set({ name: e.target.value })} className="h-10" />
-        </Field>
-      )}
+      {draft.kind === 'other' && <TextField label="名称" id={`${idPrefix}-name`} value={draft.name} onValue={(v) => set({ name: v })} maxLength={40} className="h-10" />}
       <Field label="证照号码" htmlFor={`${idPrefix}-no`}>
         <Input
           id={`${idPrefix}-no`}

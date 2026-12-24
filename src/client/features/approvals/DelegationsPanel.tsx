@@ -6,17 +6,18 @@
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import { shiftDate } from '@shared/labels';
-import { api, errorMessage, UncertainError } from '../../lib/api';
-import { sendErpOp, useErpPending } from '../../lib/erpPending';
+import { api, errorMessage } from '../../lib/api';
+import { useErpPending } from '../../lib/erpPending';
 import { useCan, useSession } from '../../lib/session';
 import { useResetOnOpen } from '../../lib/useResetOnOpen';
 import { formatDateTime, uuid } from '../../lib/utils';
 import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, Field, Input, Notice, Select, Skeleton } from '../../components/ui';
+import { Badge, Button, Field, Notice, Select, Skeleton } from '../../components/ui';
 import { useApprovers, useDelegations, useRefreshAfterApproval } from './queries';
-import { DialogActions, RowOptions } from '../inventory/formParts';
+import { DialogActions, RowOptions, TextField, CheckLine } from '../inventory/formParts';
+import { useErpSubmit } from '../inventory/useErpSubmit';
 
 const DELEGATION_PENDING = ['approval_delegation'] as const;
 
@@ -55,12 +56,7 @@ export function DelegationsPanel() {
           设代理人
         </Button>
         {pendingNew && <span className="text-[12.5px] text-ink-3">先处理上面「结果待确认」那一笔</span>}
-        {manage && (
-          <label className="ml-auto flex items-center gap-2 text-[13px]">
-            <input type="checkbox" className="size-4 accent-[var(--color-pine)]" checked={all} onChange={(e) => setAll(e.target.checked)} />
-            看所有人的
-          </label>
-        )}
+        {manage && <CheckLine checked={all} onChange={setAll} className="ml-auto flex items-center gap-2 text-[13px]" label="看所有人的" />}
       </div>
       {list.error ? (
         <Notice tone="error" title={errorMessage(list.error)} />
@@ -108,8 +104,7 @@ function DelegationDialog({ open, onClose }: { open: boolean; onClose: () => voi
   const [startsOn, setStartsOn] = useState(today);
   const [endsOn, setEndsOn] = useState(shiftDate(today, 2));
   const [reason, setReason] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { submit: send, busy, error, setError } = useErpSubmit('approval_delegation', { onClose, onUnsure: () => void refresh() });
   useResetOnOpen(open, () => {
     setClientKey(uuid());
     setStaffId(session.staff.id);
@@ -121,33 +116,19 @@ function DelegationDialog({ open, onClose }: { open: boolean; onClose: () => voi
   });
   const save = async () => {
     if (!delegateId) return setError('请选代理人');
-    setBusy(true);
-    setError(null);
     const nameOf = (id: number) => (id === session.staff.id ? session.staff.displayName : (people.find((p) => p.id === id)?.name ?? `#${id}`));
-    try {
-      await sendErpOp({
-        key: clientKey,
-        type: 'approval_delegation',
-        url: '/api/approvals/delegations',
-        body: { clientKey, staffId, delegateId: Number(delegateId), startsOn, endsOn, reason: reason.trim() },
-        summary: `${nameOf(Number(delegateId))} 代 ${nameOf(staffId)} · ${startsOn} 至 ${endsOn}`,
-        staffName: session.staff.displayName,
-      });
-      toast({ tone: 'success', title: '代理人已设好' });
-      await refresh();
-      onClose();
-    } catch (e) {
-      if (e instanceof UncertainError) {
-        // 没收到结果：记录留在本机，到页面上方处理（不另设一条）
-        toast({ tone: 'info', title: '设代理人：没收到结果', body: '可能已经设好。记录留在本机，到页面上方查回、按原内容重新提交（不会多设一条）或确认作废' });
-        void refresh();
-        onClose();
-      } else {
-        setError(errorMessage(e));
-      }
-    } finally {
-      setBusy(false);
-    }
+    // 没收到结果：记录留在本机，到页面上方处理（不另设一条）
+    await send({
+      url: '/api/approvals/delegations',
+      clientKey,
+      body: { staffId, delegateId: Number(delegateId), startsOn, endsOn, reason: reason.trim() },
+      summary: `${nameOf(Number(delegateId))} 代 ${nameOf(staffId)} · ${startsOn} 至 ${endsOn}`,
+      ok: async () => {
+        toast({ tone: 'success', title: '代理人已设好' });
+        await refresh();
+      },
+      unsure: { tone: 'info', title: '设代理人：没收到结果', body: '可能已经设好。记录留在本机，到页面上方查回、按原内容重新提交（不会多设一条）或确认作废' },
+    });
   };
   const people = approvers.data ?? [];
   return (
@@ -169,16 +150,10 @@ function DelegationDialog({ open, onClose }: { open: boolean; onClose: () => voi
           </Select>
         </Field>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="开始" htmlFor="del-start">
-            <Input id="del-start" type="date" value={startsOn} min={today} onChange={(e) => setStartsOn(e.target.value)} />
-          </Field>
-          <Field label="结束（含）" htmlFor="del-end">
-            <Input id="del-end" type="date" value={endsOn} min={startsOn} max={shiftDate(startsOn, session.rules.delegationMaxDays - 1)} onChange={(e) => setEndsOn(e.target.value)} />
-          </Field>
+          <TextField label="开始" id="del-start" type="date" value={startsOn} onValue={setStartsOn} min={today} />
+          <TextField label="结束（含）" id="del-end" type="date" value={endsOn} onValue={setEndsOn} min={startsOn} max={shiftDate(startsOn, session.rules.delegationMaxDays - 1)} />
         </div>
-        <Field label="原因（选填）" htmlFor="del-reason">
-          <Input id="del-reason" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={60} placeholder="例如：年假" />
-        </Field>
+        <TextField label="原因（选填）" id="del-reason" value={reason} onValue={setReason} maxLength={60} placeholder="例如：年假" />
       </div>
     </Dialog>
   );

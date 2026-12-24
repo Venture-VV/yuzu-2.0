@@ -14,7 +14,7 @@ import { DataTable } from '../../components/DataTable';
 import { Money } from '../../components/Money';
 import { Badge, Select } from '../../components/ui';
 import { useWarehouses } from './queries';
-import { RowOptions } from './formParts';
+import { RowOptions, CheckLine } from './formParts';
 
 const qty = (milli: number, unit: string) => `${formatQty(milli)} ${unit}`;
 
@@ -38,10 +38,7 @@ export function AgingTab() {
             <option value="">全部仓</option>
             <RowOptions rows={warehouses.data} />
           </Select>
-          <label className="flex items-center gap-1.5 text-[13px] font-semibold text-ink-2">
-            <input type="checkbox" className="size-4 accent-[var(--color-pine)]" checked={slowOnly} onChange={(e) => setSlowOnly(e.target.checked)} data-testid="slow-only" />
-            只看久未出库的
-          </label>
+          <CheckLine checked={slowOnly} onChange={setSlowOnly} className="flex items-center gap-1.5 text-[13px] font-semibold text-ink-2" label="只看久未出库的" testId="slow-only" />
           <a
             href={`/api/inventory/slow-moving/export?${qs}`}
             className="tap relative flex h-9 items-center gap-1.5 rounded-md border border-line-strong bg-card px-3 text-[13px] font-bold text-ink-2 hover:border-ink-3"
