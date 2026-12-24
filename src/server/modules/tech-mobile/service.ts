@@ -668,8 +668,8 @@ export async function acceptMyDispatch(
       throw conflict('SESSION_CLOSED', `钟单 ${s.sessionNo} 已结束或取消，无需接钟`);
     }
     if (s.status === 'serving' || s.mobileDispatchStatus === 'accepted') {
-      await saveKey(tx, input.clientKey, 'technician_state', requestHash, sessionId, actor.id);
-      return sessionId;
+      await saveKey(tx, input.clientKey, 'technician_state', requestHash, tech.id, actor.id); // 编号记在技师上，不是钟单（Issue #976）；下面几处同
+      return tech.id;
     }
     if (s.mobileDispatchStatus === 'expired' || (s.mobileAcceptDeadline && new Date(s.mobileAcceptDeadline).getTime() <= at.getTime())) {
       throw conflict('DISPATCH_EXPIRED', '派单已超过接单时限未接单，系统已自动倒牌（轮钟单会改派给下一位）');
@@ -713,8 +713,8 @@ export async function acceptMyDispatch(
       ip,
       businessDate: today,
     });
-    await saveKey(tx, input.clientKey, 'technician_state', requestHash, sessionId, actor.id);
-    return sessionId;
+    await saveKey(tx, input.clientKey, 'technician_state', requestHash, tech.id, actor.id);
+    return tech.id;
   });
 
   const [after] = await deps.sql<{ id: number; sessionNo: string; status: string; mobileAcceptedAt: Date | string | null; mobileStartDeadline: Date | string | null }[]>`
@@ -803,8 +803,8 @@ export async function finishMySession(deps: Deps, actor: Actor, sessionId: numbe
     if (!s) throw notFound('钟单不存在');
     if (Number(s.technicianId) !== tech.id) throw forbidden('这张钟单不是派给你的，只有本人可以下钟');
     if (s.status === 'done') {
-      await saveKey(tx, input.clientKey, 'technician_state', requestHash, s.id, actor.id);
-      return s.id;
+      await saveKey(tx, input.clientKey, 'technician_state', requestHash, tech.id, actor.id);
+      return tech.id;
     }
     if (s.status !== 'serving') {
       throw conflict('SESSION_NOT_SERVING', `钟单 ${s.sessionNo} 当前不是上钟中（${s.status === 'waiting' ? '尚未上钟' : '已取消或退钟'}），请刷新`);
@@ -892,9 +892,9 @@ export async function finishMySession(deps: Deps, actor: Actor, sessionId: numbe
       businessDate: today,
     });
 
-    await saveKey(tx, input.clientKey, 'technician_state', requestHash, s.id, actor.id);
+    await saveKey(tx, input.clientKey, 'technician_state', requestHash, tech.id, actor.id);
     finishedVisitId = Number(s.visitId);
-    return s.id;
+    return tech.id;
   });
 
   if (!run.replayed && finishedVisitId !== null) {

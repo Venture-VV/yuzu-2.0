@@ -27,6 +27,7 @@ import { formatHkd, hkdDue, hkdWorth, rateText as hkdRateText } from '@shared/ca
 import { DEFAULT_FRONTDESK_RULES, normalizeTagCode, type FrontdeskRules } from '@shared/frontdesk';
 import { checkoutRoundOff, checkoutServiceFee, withServiceFees, type RoundOffPlan, type ServiceFeePlan } from '@shared/frontdesk-billing';
 import { centsToInput, formatYuan, parseYuan } from '@shared/money';
+import type { TagDepositKind } from '@shared/tag-deposit';
 import { api, errorMessage } from '../../lib/api';
 import { useCan, useSession } from '../../lib/session';
 import { cn } from '../../lib/utils';
@@ -121,6 +122,8 @@ export interface PayRow {
    * 这一笔按这里的方式记收款，改了就成了凭空的「退现金、收微信」（Codex #309 P1）
    */
   deposit?: string;
+  /** 押着的这笔是押金还是预付：只用来定叫法（「押金抵扣」「预付抵扣」），不发给服务端 */
+  depositKind?: TagDepositKind;
   /**
    * 收银台（店主 2026-12-17，SY3）：收这一笔时按的那个按钮（人民币现金、POS机、第三方支付、会员卡……），结账区的分笔清单、核对清单照它叫；
    * 只在页面上用，不发给服务端（payments() 照字段一个个拼）。在收款明细里换了收款方式就不再算数

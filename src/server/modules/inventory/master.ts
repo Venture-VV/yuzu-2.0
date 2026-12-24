@@ -10,6 +10,7 @@ import { guard, guardAny } from '../../auth/guard';
 import { writeAudit } from '../../lib/audit';
 import type { Actor, Deps } from '../../lib/context';
 import { conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
+import { sharedRead } from '../../lib/shared-read';
 import { idParam, parse } from '../../lib/validate';
 import { CENTRAL_WAREHOUSE_ID, type CoAcceptor } from '@shared/inventory';
 import type { DepartmentMembers } from '@shared/dept-items';
@@ -595,9 +596,10 @@ export function registerMasterRoutes(app: FastifyInstance, { sql, config }: Deps
   });
 
   // 单价保密（8.3.14 FR-08）：看不到单价的人，物料的参考价返回为空（priceGuard）；改物料时参考价保持原样，不会被空值盖掉
-  app.get('/api/inventory/materials', { preHandler: guard('inventory.read'), preSerialization: priceGuard }, async (req) =>
-    listMaterials(sql, { includeInactive: all(req.query), timeZone: config.timezone }),
-  );
+  app.get('/api/inventory/materials', { preHandler: guard('inventory.read'), preSerialization: priceGuard }, async (req) => {
+    const includeInactive = all(req.query);
+    return sharedRead(sql, `materials:${includeInactive}`, () => listMaterials(sql, { includeInactive, timeZone: config.timezone }));
+  });
   app.get('/api/inventory/materials/:id', { preHandler: guard('inventory.read'), preSerialization: priceGuard }, async (req) => {
     const { id } = parse(idParam, req.params);
     return getMaterial(sql, id, config.timezone);

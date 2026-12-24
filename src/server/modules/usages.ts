@@ -73,6 +73,7 @@ import { ctxOf } from '../lib/context';
 import { saveRuleSetting } from '../lib/rule-settings';
 import { settingRow } from '../lib/store-settings';
 import { currentStoreId } from '../lib/store-context';
+import { sharedRead } from '../lib/shared-read';
 import { assertSpaceNotBlocked, assertSpaceNotInMaintenance, closeRegistrationsOfVisits } from './room-state';
 import { assertNewTableTypes } from './table-types';
 
@@ -1317,7 +1318,7 @@ export function registerUsageRoutes(app: FastifyInstance, deps: Deps) {
     const q = parse(ListQuery, req.query);
     return listUsages(sql, q.date, q.spaceId);
   });
-  app.get('/api/usages/board', { preHandler: read }, async () => usageBoard(sql));
+  app.get('/api/usages/board', { preHandler: read }, async () => sharedRead(sql, 'usages', () => usageBoard(sql)));
   app.get('/api/usages/:id', { preHandler: read }, async (req) => getUsage(sql, parse(idParam, req.params).id));
   const op = guard('room.operate');
   app.post('/api/usages', { preHandler: op }, async (req) => openUsage(deps, req.body, ctxOf(req)));
