@@ -1255,7 +1255,8 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
                 />
               )}
               {board && canWaitOps && <WaitPendings exceptVisitId={order?.guest.visitId ?? null} staffName={session.staff.displayName} onResolved={() => refresh()} />}
-              {dept === 'kangmei' && <LooseClocksBar loose={loose} now={now} />}
+              {/* 等房态到了再画（Issue #975）：钟房先到就画的话，上面的提醒一出来「选房间」就往下移，正好点空；房间里的钟也会先误列进来 */}
+              {board && dept === 'kangmei' && <LooseClocksBar loose={loose} now={now} />}
               <div className="min-h-0 flex-1 overflow-y-auto p-3" ref={gridRef} data-testid="room-grid">
                 {boardQ.isPending ? (
                   <Skeleton className="h-40" />

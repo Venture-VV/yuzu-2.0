@@ -58,6 +58,8 @@ interface RawLine {
   reissuedMilli: number;
   issuedMilli: number;
   unsignedCount: number;
+  /** 物料档案现在的采购单位、装箱数和采购单行上存的不一样（asOrdered 换成下单时的以后才有） */
+  packChanged?: boolean;
   terminated: boolean;
   /** 这一行已经终止（docs/DEPT_ITEMS.md 第 4 节）：申请量里已经减掉终止的，不再等货 */
   stopped: boolean;
@@ -95,6 +97,21 @@ const LINE_SQL = (db: Db, where: Fragment) => db<RawLine[]>`
   LEFT JOIN materials mt ON mt.id = coalesce(l.material_id, p.material_id)
   WHERE ${where}
   ORDER BY coalesce(r.submitted_at, r.created_at), l.id`;
+
+/**
+ * 下了单的按采购单行上存的单位与换算算（到货分配、补发出库、终止都用它）：订了多少就是照它算的，
+ * 物料档案后来改了装箱数，也不能把先申请的那一份分给别的部门、少留或少发别人的（Issue #973）
+ */
+const asOrdered = (l: RawLine): RawLine =>
+  l.poLineId === null
+    ? l
+    : {
+        ...l,
+        inventoryUnit: l.poInventoryUnit,
+        purchaseUnit: l.poPurchaseUnit,
+        factorMilli: l.poFactorMilli,
+        packChanged: l.purchaseUnit !== l.poPurchaseUnit || Number(l.factorMilli) !== Number(l.poFactorMilli),
+      };
 
 const unitModeOf = (l: Pick<RawLine, 'unit' | 'inventoryUnit' | 'purchaseUnit' | 'factorMilli'>): ReissueLine['unitMode'] =>
   l.inventoryUnit && l.unit === l.inventoryUnit ? 'inventory' : l.purchaseUnit && l.unit === l.purchaseUnit && Number(l.factorMilli) > 0 ? 'purchase' : null;
@@ -141,7 +158,7 @@ const PENDING_STATUSES = new Set(['approved', 'issued']);
 
 /** 读需求行的到货与补发（where 选目标行；合并下单的兄弟行另读一次用来分到货） */
 export async function loadReissueLines(db: Db, where: Fragment): Promise<ReissueLine[]> {
-  const targets = await LINE_SQL(db, where);
+  const targets = (await LINE_SQL(db, where)).map(asOrdered);
   const poLineIds = [
     ...new Set(
       targets
@@ -151,7 +168,7 @@ export async function loadReissueLines(db: Db, where: Fragment): Promise<Reissue
     ),
   ];
   if (!poLineIds.length) return targets.map((t) => build(t, 0, []));
-  const siblings = await LINE_SQL(db, db`l.id IN (SELECT x.request_line_id FROM purchase_order_line_requests x WHERE x.po_line_id IN ${db(poLineIds)})`);
+  const siblings = (await LINE_SQL(db, db`l.id IN (SELECT x.request_line_id FROM purchase_order_line_requests x WHERE x.po_line_id IN ${db(poLineIds)})`)).map(asOrdered);
   const receipts = await db<(ReissueReceipt & { poLineId: number })[]>`
     SELECT DISTINCT dl.po_line_id, d.id, d.doc_no, d.doc_date::text AS doc_date, d.confirmed_at
     FROM inv_doc_lines dl JOIN inv_docs d ON d.id = dl.doc_id
@@ -190,6 +207,7 @@ function build(t: RawLine, arrivedMilli: number, receipts: ReissueReceipt[]): Re
     inventoryUnit: t.inventoryUnit,
     unitMode: unitModeOf(t),
     factorMilli: t.factorMilli === null ? null : Number(t.factorMilli),
+    packChanged: unitModeOf(t) === 'purchase' && !!t.packChanged,
     stockMilli: t.stockMilli === null ? null : Number(t.stockMilli),
     appliedMilli: applied,
     stockLegMilli: Number(t.stockLegMilli),
@@ -213,9 +231,6 @@ export interface StopFigures {
   /** 同一行采购单里别的需求行还没到的（库存单位）；没有别人要为 0；有换不成单位的为 null */
   othersBaseMilli: number | null;
 }
-
-/** 下了单的按采购单行上存的换算分：订了多少就是照它算的，物料档案后来改了装箱数也不能少留别人的 */
-const asOrdered = (l: RawLine): RawLine => (l.poLineId === null ? l : { ...l, inventoryUnit: l.poInventoryUnit, purchaseUnit: l.poPurchaseUnit, factorMilli: l.poFactorMilli });
 
 export async function stopFigures(db: Db, lineIds: number[]): Promise<Map<number, StopFigures>> {
   const out = new Map<number, StopFigures>();
@@ -341,7 +356,7 @@ export async function reissueLine(deps: Deps, lineId: number, raw: unknown, acto
     const doc = await issueForLine(
       tx,
       deps,
-      { ...raw0, materialId: line.materialId },
+      { ...asOrdered(raw0), materialId: line.materialId },
       {
         qtyMilli: input.qtyMilli,
         stockQtyMilli: input.stockQtyMilli,

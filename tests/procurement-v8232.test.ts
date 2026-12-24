@@ -400,6 +400,48 @@ test('R1 采购到货后补发闭环', async ({ step }) => {
     const hints = (await getPo(poId)).lines[0]!.pendingReissue;
     expect(hints).toEqual([expect.objectContaining({ requestId: a.id, pendingMilli: q(5), unit: '支' })]);
   });
+  // Issue #973：两个部门各要 1 箱（下单时 1 箱 = 10 个），下单以后物料档案改了装箱数，到货只够先申请的那一个部门
+  for (const [now, purchaseUnit] of [
+    [5, '箱'],
+    [20, '箱'],
+    [5, '件'],
+  ] as const)
+    await step(`下单以后物料档案改成一${purchaseUnit} ${now} 个：到货、两处补发都按下单时的一箱 10 个算`, async () => {
+      const m = await material(`PC-PK${now}${purchaseUnit === '箱' ? '' : 'U'}`, `改装物料${now}${purchaseUnit}`, '个', '箱', 10);
+      const a = await submitRequest(m, '改装物料', 1, '箱');
+      const b = await submitRequest(m, '改装物料', 1, '箱');
+      for (const x of [a, b]) await ok(api(ctx.app, buyer, 'POST', `/api/erp/requests/${x.id}/approve`, {}));
+      const { poId, poLineId } = await makePo(m, 2, [a.lines[0]!.id, b.lines[0]!.id]);
+      const [code] = await ctx.sql<{ code: string; name: string }[]>`SELECT code, name FROM materials WHERE id = ${m}`;
+      await ok(api(ctx.app, ctx.owner, 'PUT', `/api/inventory/materials/${m}`, { ...code!, inventoryUnit: '个', purchaseUnit, purchaseFactorMilli: q(now) }));
+
+      // 只到 10 个：先申请的有 1 箱，后申请的没有
+      await receive(poId, poLineId, m, { delivered: 10, accepted: 10 });
+      expect((await lineOf(a.id)).reissue).toMatchObject({ arrivedMilli: q(1), pendingMilli: q(1), unitMode: 'purchase', factorMilli: q(10), packChanged: true });
+      expect((await lineOf(b.id)).reissue).toMatchObject({ arrivedMilli: 0, pendingMilli: 0 });
+      const mine = (await pendingList()).filter((x) => x.materialId === m);
+      expect(mine.map((x) => x.lineId)).toEqual([a.lines[0]!.id]);
+      expect((await reissue(b.lines[0]!.id, { qtyMilli: q(1) })).body.error.code).toBe('REISSUE_NONE');
+      // 去补发 1 箱：出 10 个。领料单只记个数（按现在的装箱数算不出这 1 箱），行备注写明按下单时的
+      const key = randomUUID();
+      const first = await ok<ReissueResult>(reissue(a.lines[0]!.id, { qtyMilli: q(1) }, key));
+      const doc = await getDoc(first.doc.id);
+      expect(doc.lines.map((l) => [l.qtyMilli, l.enteredQtyMilli, l.enteredUnit])).toEqual([[q(10), null, null]]);
+      expect(doc.lines[0]!.note).toContain('1 箱，按下单时 1 箱 = 10 个');
+      expect(await centralOf(m)).toBe(0);
+      expect((await ok<ReissueResult>(reissue(a.lines[0]!.id, { qtyMilli: q(1) }, key))).doc.id).toBe(first.doc.id);
+      expect(await centralOf(m)).toBe(0);
+
+      // 剩下的 10 个到了：后申请的有 1 箱，从发配记录「补发物料」发，也是 10 个
+      await receive(poId, poLineId, m, { delivered: 10, accepted: 10 });
+      expect((await lineOf(b.id)).reissue).toMatchObject({ arrivedMilli: q(1), pendingMilli: q(1) });
+      const url = `/api/inventory/dispatch/lines/${b.lines[0]!.id}`;
+      expect((await ok<DispatchDetail>(api(ctx.app, keeper, 'GET', url))).row).toMatchObject({ availableMilli: q(10), unitMode: 'purchase', factorMilli: q(10), packChanged: true });
+      const sent = await ok<DispatchDetail>(api(ctx.app, keeper, 'POST', `${url}/issue`, { clientKey: randomUUID(), qtyMilli: q(1), note: '' }));
+      expect((await getDoc(sent.issues[0]!.docId)).lines[0]!.qtyMilli).toBe(q(10));
+      expect(await centralOf(m)).toBe(0);
+      expect((await getPo(poId)).lines[0]!.breakdown).toMatchObject({ receivedMilli: q(20), issuedMilli: q(20) });
+    });
 });
 
 // ───────────────────────── R2 拒收后处理 ─────────────────────────

@@ -1,10 +1,11 @@
 // 防并发第一期 BK8（店主 2026-12-22，docs/PENDING_DECISIONS.md「防并发」）：钟房选房间时的提醒与放行（房态「没有房间的钟」）。
 //   ① 双人间里已经有客人：问一句要不要排在一起，选「换一间」不排、选「排在一起」照常排；
 //   ② 单人间已经满了：前台要写原因、请值班经理以上当场授权，授权以后排进去；中途关掉授权框就没排。
+// 另核对（Issue #975）：房态比钟房晚到时，这一行等房态到了再画，按钮画出来以后不再被上面的提醒往下推。
 // 会派钟，只在门店电脑跑。依赖演示数据（店主 linlan、前台 xiaozhou，密码 yuzu2026；仅独立演示库）；房间、技师、项目用自己的，结束时收掉，可重复执行。
 import { randomUUID } from 'node:crypto';
 import { expect, request, test, type APIRequestContext, type Page } from '@playwright/test';
-import type { RoomCenterBoard } from '../src/shared/room-center';
+import type { RoomCenterBoard, RoomTagAlert } from '../src/shared/room-center';
 import type { SpaceLedger } from '../src/shared/spaces';
 import { pinBusinessDayAwayFromNow } from './business-day-pin';
 import { expectFits } from './fits';
@@ -110,8 +111,41 @@ test('选房间：里面有人先问一句，满了要写原因、请经理授�
     const s = await sessionOf(boss, me.visitId);
 
     await login(page, 'xiaozhou');
-    await page.goto('/crm/room-center');
+    // ⓪ 房态比钟房晚到（Issue #975）：房态到了才知道上面有没有提醒，这一行也等到那时一起画。
+    //    早画的话提醒一出来「选房间」就往下移，按下、松开之间点空（列车里红过一次）。提醒是用例放进回复里的，不写库
+    let boardIn = () => {};
+    const held = new Promise<void>((done) => (boardIn = done));
+    await page.route(/\/api\/room-center(\?|$)/, async (route) => {
+      await held;
+      const res = await route.fetch();
+      const alert: RoomTagAlert = {
+        id: 9_750_001,
+        spaceId: solo,
+        room: SOLO,
+        sessionNo: 'E2E',
+        techNo: TECHS[0]!,
+        techName: 'E2E',
+        expectedTag: 'A001',
+        enteredTag: 'A002',
+        staffName: 'E2E',
+        at: new Date().toISOString(),
+      };
+      await route.fulfill({ response: res, json: { ...((await res.json()) as RoomCenterBoard), tagAlerts: [alert] } });
+    });
     const row = page.getByTestId(`room-loose-room-${s.id}`);
+    const clockIn = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/clockroom');
+    await page.goto('/crm/room-center');
+    await (await clockIn).finished();
+    // 钟房的数据已经到了：等页面再画 20 帧（足够把它画出来），这一行仍不该出现
+    await page.evaluate(async () => {
+      for (let i = 0; i < 20; i += 1) await new Promise((next) => requestAnimationFrame(next));
+    });
+    expect(await row.count(), '房态还没到，「没有房间的钟」就画出来了').toBe(0);
+    boardIn();
+    await expect(page.getByTestId('room-tag-alerts')).toBeVisible();
+    await expect(row).toBeVisible();
+    await page.unrouteAll({ behavior: 'wait' });
+    await page.goto('/crm/room-center');
     const ask = page.getByTestId('room-ask');
     const recent = page.getByTestId('room-recent');
     const pick = async (code: string) => {

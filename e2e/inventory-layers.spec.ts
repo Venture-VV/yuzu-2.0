@@ -452,6 +452,8 @@ test.describe('ERP 供应链：浮层与小部件不压别的图层（2026-12-14
         inventoryUnit: '条',
         unitMode: 'purchase',
         factorMilli: 100_000,
+        // 下单以后物料档案改过装箱数（Issue #973）：弹窗写明照下单时的出库
+        packChanged: true,
         stockMilli: 320_000,
         appliedMilli: 2000,
         stockLegMilli: 0,
@@ -471,6 +473,7 @@ test.describe('ERP 供应链：浮层与小部件不压别的图层（2026-12-14
       await expect(reissue).toBeVisible();
       await settleAnimations(page);
       await expectOneLine(reissue.getByTestId('reissue-summary').locator('b'), '「还能补 1.5 箱」的数和单位');
+      await expect(reissue.getByTestId('reissue-pack-note')).toHaveText('下单时 1 箱 = 100 条，物料档案后来改过：照下单时的算，这次出 150 条。');
       await page.keyboard.press('Escape');
     } finally {
       await page.unrouteAll({ behavior: 'ignoreErrors' });
