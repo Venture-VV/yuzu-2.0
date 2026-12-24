@@ -359,9 +359,9 @@ test('#537 P1：微信收的外出预付结账时自动抵、不要收款参考�
     await page.goto('/crm/cashier');
     await expect(page.getByTestId('cashier-desk')).toBeVisible();
     await open(page, a);
-    // P1-2：F12 自动带出押金抵扣（写「押金抵扣（微信）」），不要收款参考号，回车就结
+    // P1-2：F12 自动带出预付抵扣（外出预付写「预付抵扣（微信）」，押金写「押金抵扣」），不要收款参考号，回车就结
     await page.keyboard.press('F12');
-    await expect(page.getByTestId('pay-dock')).toContainText('押金抵扣（微信）');
+    await expect(page.getByTestId('pay-dock')).toContainText('预付抵扣（微信）');
     await page.getByTestId('cashier-search').focus();
     await page.keyboard.press('Enter');
     // DL3：多出的 ¥100 在商户后台原路退回，问退款参考号（小写、空格收拾好）。SY 第二批：出核对清单之前就在结账区问，答案写进清单
@@ -372,7 +372,7 @@ test('#537 P1：微信收的外出预付结账时自动抵、不要收款参考�
     await page.keyboard.type('e2e537 rf01');
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('settle-summary')).toHaveAttribute('data-ripe', 'true');
-    await expect(page.getByTestId('settle-summary')).toContainText('押金抵扣（微信）');
+    await expect(page.getByTestId('settle-summary')).toContainText('预付抵扣（微信）');
     await expect(page.getByTestId('settle-deposit-return')).toContainText('原路退回 · 参考号 E2E537RF01');
     // 按了结清就是最后一步：不再问
     await page.keyboard.press('Enter');
@@ -399,7 +399,7 @@ test('#537 P1：微信收的外出预付结账时自动抵、不要收款参考�
     release();
     const pb = (await (await page.request.get(`/api/frontdesk/checkout-preview?ids=${vb!.id}`)).json()) as CheckoutPreview;
     await expect(page.getByTestId('checkout-due')).toHaveText(formatYuan(pb.totalAmount - (pb.lineDiscountAmount ?? 0)));
-    await expect(page.getByText('押金抵扣')).toHaveCount(0);
+    await expect(page.getByText(/押金抵扣|预付抵扣/)).toHaveCount(0);
     await page.keyboard.press('Escape');
   } finally {
     release();
@@ -434,7 +434,7 @@ test('DL3 连着原路退几笔、中途取消（#739）：这次不结、押金
     const ask = page.getByTestId('ask-panel');
     const summary = page.getByTestId('settle-summary');
     await page.keyboard.press('F12');
-    await expect(page.getByTestId('pay-dock')).toContainText('押金抵扣（银行卡）');
+    await expect(page.getByTestId('pay-dock')).toContainText('预付抵扣（银行卡）');
     await page.getByTestId('cashier-search').focus();
     await page.keyboard.press('Enter');
 

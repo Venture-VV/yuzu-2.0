@@ -16,7 +16,7 @@ import { checkoutPreviewOptions, freshPreviewOf, previewCovers, previewFromBefor
 import { manualEpayProblem, type PayRow } from '../src/client/features/frontdesk/payments';
 import { seedPreviewOf } from '../src/client/features/frontline/cashierDeskActions';
 import { seedPresetsFor } from '../src/client/features/frontline/cashierDeskPay';
-import { rowLabel } from '../src/client/features/frontline/cashierDeskModel';
+import { payRowName, rowLabel } from '../src/client/features/frontline/cashierDeskModel';
 
 const previewOf = (ids: number[], deposits: Partial<TagDeposit>[] = []) =>
   ({ visits: ids.map((visitId) => ({ visitId })), totalAmount: 54_800, lineDiscountAmount: 0, deposits }) as unknown as CheckoutPreview;
@@ -145,6 +145,11 @@ test('微信收的预付结账时自动抵，不要参考号（#537 P1 ②）', 
   });
   await step('rowLabel：带押金单号的写「押金抵扣（方式）」，备注改了也一样；没押金单号的照方式写', () => {
     expect(rowLabel({ method: 'wechat', hkd: false, deposit: 'D2' })).toBe('押金抵扣（微信）');
+    expect(rowLabel({ method: 'wechat', hkd: false, deposit: 'D2', depositKind: 'deposit' })).toBe('押金抵扣（微信）');
+    // 预付当前消费、团队主牌预付抵的写「预付抵扣」（#977，来自 #560）
+    expect(rowLabel({ method: 'wechat', hkd: false, deposit: 'D2', depositKind: 'current_bill_prepay' })).toBe('预付抵扣（微信）');
+    expect(rowLabel({ method: 'cash', hkd: false, deposit: 'D3', depositKind: 'group_master_prepay' })).toBe('预付抵扣（现金）');
+    expect(payRowName({ method: 'wechat', hkd: false, deposit: 'D2', depositKind: 'current_bill_prepay' }).name).toBe('预付抵扣（微信）');
     expect(rowLabel({ method: 'wechat', hkd: false })).toBe('微信');
     expect(rowLabel({ method: 'cash', hkd: true })).toBe('港元');
   });
