@@ -51,7 +51,7 @@ import { useCashierDeskPos } from './cashierDeskPos';
 import { stayShortCents } from './cashierDeskPosModel';
 import { CMDS, countCardOf, LOCKED_CMDS, giftMemberOf, itemDirect, lookupInfoOf, payMethodsOf, TICKET_GUARD, TICKET_LINE, type Ask, type Mate, type MidTab, type PayStep } from './cashierDeskModel';
 import { CashierDeskReceipt, CashierDeskTeam, useRiskOf } from './CashierDeskSide';
-import { chooseAll, choiceOf, payRoute, remainingAfter, ticksOf, useAnchoredTeam, useMateChoices, useMateTicks, useNextGate, useScannedTags, type MateChoice } from './cashierDeskTeam';
+import { billGate, chooseAll, choiceOf, payRoute, remainingAfter, ticksOf, useAnchoredTeam, useMateChoices, useMateTicks, useNextGate, useScannedTags, type MateChoice } from './cashierDeskTeam';
 import { nowAmountOf } from './cashierDeskGoLabel';
 import { checkoutInvoice, doneSplitOf, stayQuoteKey, useStays, type DoneSplit } from './cashierDeskStay';
 import { notifyOverPaid, payByNote, rechargeNeedOf, serviceFeeView, walletLeftOf, walletPick } from './cashierDeskPay';
@@ -170,6 +170,7 @@ export function CashierDeskPage() {
   const primary: BoardTag | undefined = matches[Math.min(cursor, matches.length - 1)] ?? unique ?? undefined;
   const { stale, mark: markSettled } = useNextGate(visit, !result); // 前台体验 09：下一位的资料是结账前取的就先不显示（cashierDeskTeam.ts）
   const v = visit.data && visit.data.id === selectedId && !stale ? visit.data : null;
+  const gate = billGate({ id: !v && (visit.isPending || stale) ? selectedId : null, tags, toast }); // 牌点开了、账还没取回来：对着账办的键当场说一句（#638）
   const open = v?.status === 'open';
 
   const select = useCallback(
@@ -334,7 +335,7 @@ export function CashierDeskPage() {
     autoSubmit.current = false;
   };
   const startPay = () => {
-    if (!v) return toast({ tone: 'info', title: '先敲牌号打开一张手牌' });
+    if (!v) return gate.say();
     if (!open) return toast({ tone: 'info', title: `${v.tag.code} 已经结过账了` });
     if (block) return toast({ tone: 'error', title: block });
     if (leave === 'loading') return teamLeave.wait(payIds); // CX89：分账没取到不先按全额收，再取一次
@@ -530,7 +531,7 @@ export function CashierDeskPage() {
     }
     if (id === 'gift' && !can('gift.issue')) return toast({ tone: 'error', title: '这个账号没有发放签赠的权限' });
     if (away.run(id)) return; // 外出清单、取消超时提醒（cashierDeskAway.ts）
-    if (!v) return toast({ tone: 'info', title: stale ? '正在取下一位的账，取到了再办' : '先敲牌号打开一张手牌' });
+    if (!v) return gate.say();
     if (id === 'undo') return goTab('trail');
     if (id === 'print') return void (open ? billLock.printCmd(payMates) : printPrebill(v)); // F9 打单：先问打单并锁账、只打不锁、只锁不打（XD8）
     if (id === 'unlock') return void billLock.unlock(payMates);
@@ -908,9 +909,10 @@ export function CashierDeskPage() {
       if (document.querySelector('[data-line-op]')) return;
       // 勾选框不算在打字：勾完手牌接着敲键盘照样管用
       const typing = isTypingTarget(e.target) && (e.target as HTMLInputElement).type !== 'checkbox';
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a' && !typing && v && open && mates.length > 1 && !paying && !result) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a' && !typing && (gate.opening || (v && open && mates.length > 1 && !paying && !result))) {
         e.preventDefault();
-        checkAll(payIds.length < mates.length);
+        if (gate.opening) gate.say();
+        else checkAll(payIds.length < mates.length);
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -970,11 +972,9 @@ export function CashierDeskPage() {
         }
         return;
       }
-      if (typing && e.key === 'Enter' && e.target === inputRef.current && !q && !cmd && tab === 'lines' && v && open) {
-        e.preventDefault();
-        payKey();
-        return;
-      }
+      const onBill = !typing || (e.key === 'Enter' && e.target === inputRef.current && !q && !cmd && tab === 'lines'); // 输入框空着按回车也算对着账按的
+      if (onBill && gate.key(e)) return;
+      if (typing && onBill && v && open) return void (e.preventDefault(), payKey());
       if (typing) return;
       if (e.key === '/') {
         e.preventDefault();
@@ -1246,7 +1246,7 @@ export function CashierDeskPage() {
           toggleMate={toggleMate}
           toast={toast}
           select={focusMate}
-          opening={!!selectedId && !v && (visit.isPending || stale)}
+          opening={gate.opening}
           payByMap={payByMap}
           codeOf={codeOf}
           nowAmount={nowAmount}
@@ -1420,7 +1420,7 @@ export function CashierDeskPage() {
           doneChange={doneChange}
           doneOffset={doneOffset}
           doneSplit={doneSplit}
-          fetching={stale}
+          fetching={gate.opening}
           stays={awayPlan ? [] : stays.lines}
           leave={awayPlan ? null : leave}
           leaveDone={teamLeave.done ?? pbl.done}

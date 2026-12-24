@@ -507,7 +507,7 @@ export function CashierDeskCheckout({
   onDropHeld?: () => void;
   /** 前台体验 02：刚结清的这一笔里有买单不离场的——一共收了多少、怎么分的（doneSplitOf）；没有是 null */
   doneSplit?: DoneSplit | null;
-  /** 前台体验 09：结清后按了「下一位」，下一张的账还没取回来（屏上先不显示结账前的旧名单、旧金额，结账停用） */
+  /** 前台体验 09：结清后按了「下一位」、平常换牌（TY13），那张的账还没取回来（屏上先不显示结账前的旧名单、旧金额，结账停用） */
   fetching?: boolean;
   /** 代付离场（店主 2026-12-16，cashierDeskPayByLeave.tsx）：view 是只勾了被代付的、不收钱先走时画的；fixes 是付钱的离场、被代付的没跟上时的「去办」 */
   payBy?: { view: PayByLeaveView | null; fixes: DeskFix[] } | null;
@@ -1023,7 +1023,7 @@ export function CashierDeskCheckout({
                       ? '这张手牌已结账'
                       : !v || !open
                         ? fetching && !v
-                          ? '正在取下一位的账，取到了再结'
+                          ? '正在取账，取到了再结'
                           : '还没打开手牌'
                         : payScopeLabel({ mates: mates.length, leaveCodes: mates.filter((m) => payIds.includes(m.visitId)).map((m) => m.tagCode), stayCodes: stays.map((l) => l.tagCode) })}
                 </span>

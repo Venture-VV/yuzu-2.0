@@ -3,7 +3,8 @@
 //   02 一走一留：结清汇总、确认按钮、完成页写的都是这一笔一共收的（离场的 + 买单不离场的），分行写清；
 //   07 F4 减免：问金额时写清「基数 + 服务费 − 抹零 = 现在应收」，敲了金额先算出减免后的应收；
 //   09 结完按「下一位」：同组剩下的两张都列出来、都不勾（CRMZ1），不带上一位的金额；
-//   10 客诉台账按标签筛着按 F9：先问打当前筛选还是全部标签，默认当前筛选、打印页条数和台账一样；选全部标签先写明现在几条、将打几条。
+//   10 客诉台账按标签筛着按 F9：先问打当前筛选还是全部标签，默认当前筛选、打印页条数和台账一样；选全部标签先写明现在几条、将打几条；
+//   TY13 普通换牌、账还没取回来：对着账办的键当场说正在取哪张的账，不补办。
 // 08（交易号 4–32 位）在 frontline-cashier.spec.ts，11（外出时长）在 cashier-away-f2.spec.ts，12（发卡台快捷键）在 frontline-frontdesk.spec.ts；
 // 03、04、05、06 的计算与接口在 tests/frontdesk-ux-unit.test.ts、tests/bookings.test.ts、tests/frontdesk-checkout-split.test.ts。
 // 会收钱、改数据，只在门店电脑尺寸跑一次；自己发牌，用完都结掉。
@@ -103,7 +104,7 @@ test('02、09：一走一留——结清汇总、确认按钮、完成页都写�
 
     // 乙买单不离场，丙不管：大字 = 甲离场的 + 乙此刻的全额
     await page.getByTestId(`team-tag-${b}`).click();
-    // 等乙的账取回来、左栏这一行成了当前行再按：还在取的那一下页面上没有打开的账，按键不算数
+    // 等乙的账取回来、左栏这一行成了当前行再按：还在取的那一下按键先不办、只提示（TY13，见最后面那条用例）
     // （同 frontline-cashier-stay.spec.ts；首条用例赶上同组明细取得慢时，紧跟着按的 ⇧空格 落空过一次）
     await expect(page.getByTestId(`team-tag-${b}`)).toHaveAttribute('aria-pressed', 'true');
     await page.keyboard.press('Shift+Space');
@@ -304,6 +305,62 @@ test('10：客诉台账按标签筛着按 F9——先问打哪些，默认当前
     await page.getByTestId('complaints-tag-特殊关照').click();
     await expect(page.getByTestId('complaints-table')).toContainText(`${mark} 老人同行`);
   } finally {
+    await settle(
+      page,
+      visits.map((v) => v.id),
+    );
+  }
+});
+
+test('TY13：同组点另一张、账还没取回来——⇧空格、空格、回车、F12 当场说正在取哪张的账；取到了不补办，再按才算', async ({ page }, info) => {
+  test.skip(info.project.name !== '门店电脑', '会收钱、改数据：只在门店电脑尺寸跑一次');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await login(page);
+  await ensureShift(page);
+  const tags = await freeTags(page, 2);
+  expect(tags).toHaveLength(2);
+  const [a, b] = tags as [string, string];
+  const visits = await checkin(page, [a, b]);
+  const vb = visits.find((v) => v.tagCode === b)!;
+  let release = () => {};
+  try {
+    await page.goto('/crm/cashier');
+    await expect(page.getByTestId('cashier-desk')).toBeVisible();
+    // 乙自己那份、同组批量那份都拖住：批量那份先到会顶上（queries.ts 的 fromBatch），那就不是「还没取回来」了
+    const held = new Promise<void>((r) => (release = r));
+    await page.route(
+      (url) => url.pathname === `/api/frontdesk/visits/${vb.id}` || url.pathname === '/api/frontdesk/visits/batch',
+      async (route) => {
+        await held;
+        await route.continue();
+      },
+    );
+    await openTag(page, a);
+    await expect(page.getByTestId('checkout-due')).toBeVisible();
+    await page.getByTestId(`team-tag-${b}`).click();
+    await expect(page.getByTestId('bill-tag')).toHaveCount(0);
+    // 修之前：前三个键一点反应没有，F12 说「先敲牌号打开一张手牌」
+    const keys = ['Shift+Space', 'Space', 'Enter', 'F12'];
+    for (const [i, key] of keys.entries()) {
+      await page.keyboard.press(key);
+      await expect(page.getByText(`正在取手牌 ${b} 的账`), key).toHaveCount(i + 1);
+    }
+    await expect(page.getByText('先敲牌号打开一张手牌')).toHaveCount(0);
+    await expect(page.getByTestId('pay-dock')).toHaveCount(0);
+    await expect(page.getByTestId('checkout-fetching')).toContainText('正在取账');
+
+    // 取到了：刚才按的四下都不补办；再按 ⇧空格 才标上买单不离场，F12 照常进收款
+    release();
+    await expect(page.getByTestId(`team-tag-${b}`)).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('team-count')).toHaveAttribute('data-stay', '0');
+    await expect(page.getByTestId('pay-dock')).toHaveCount(0);
+    await page.keyboard.press('Shift+Space');
+    await expect(page.getByTestId('team-count')).toHaveAttribute('data-stay', '1');
+    await page.keyboard.press('F12');
+    await expect(page.getByTestId('pay-dock')).toBeVisible();
+    await page.keyboard.press('Escape');
+  } finally {
+    release();
     await settle(
       page,
       visits.map((v) => v.id),
