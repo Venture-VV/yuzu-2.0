@@ -6,7 +6,7 @@
 import { PettySourceCard } from './PettySourceCard';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
-import { ClipboardList, Download, ExternalLink, Inbox, PackageCheck, PackageSearch, Pencil, Plus, ShoppingCart, X } from 'lucide-react';
+import { ClipboardList, Download, ExternalLink, Inbox, ListChecks, PackageCheck, PackageSearch, Pencil, Plus, ShoppingCart, X } from 'lucide-react';
 import { formatQty } from '@shared/quantity';
 import { formatYuan } from '@shared/money';
 import {
@@ -165,8 +165,16 @@ export function RequestsPage() {
           )}
           {can('request.create') && (
             <Link to="/erp/requests/new">
-              <Button variant="primary" icon={<Plus className="size-4" />} data-testid="request-new">
+              <Button variant="secondary" icon={<Plus className="size-4" />} data-testid="request-new">
                 提需求
+              </Button>
+            </Link>
+          )}
+          {/* 买过的东西勾一勾就能提（docs/DEPT_ASSETS.md 第 7.2 节）；新产品走「提需求」 */}
+          {can('request.create') && (
+            <Link to="/erp/dept-request">
+              <Button variant="primary" icon={<ListChecks className="size-4" />} data-testid="request-quick">
+                一键申购
               </Button>
             </Link>
           )}
