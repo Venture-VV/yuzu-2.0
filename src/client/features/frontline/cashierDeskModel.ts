@@ -124,7 +124,7 @@ export function payMethodsOf(
   canOnAccount = true,
   manual: { allowed: boolean; fault: string | null } = { allowed: false, fault: null },
   /**
-   * 这一趟收不了的几种，灰着时写的原因：团员结账（LEAVE_PAY_OFF，CX100 起能收港元，会员卡、挂账下一版加上）、
+   * 这一趟收不了的几种，灰着时写的原因：团员结账（LEAVE_PAY_OFF，CX100 起能收港元、挂账，会员卡下一版加上）、
    * 外出收预付（AWAY_PAY_OFF，AW4）。照常结账不传
    */
   off: Partial<Record<PayMethod['id'], string>> = {},
@@ -348,6 +348,10 @@ export type StagedCoupon = {
   problem: string | null;
   /** 在平台验过券、核销了的 */
   verified: boolean;
+  /** CX100：团员离场时抵过、等团队一起结账的，不能撤 */
+  fixed?: boolean;
+  /** CX100：正在按团员结账显示：这次收的已经减掉它，不在收款里另带一笔 */
+  leaving?: boolean;
 };
 /** 整单减免：先记在这一单上，收款时变成一笔「优惠 / 免单」（要授权） */
 /** 整单调整（8.3.30 I17）：服务端记好的那一条（记的时候已授权），收款时自动带成一笔优惠 */

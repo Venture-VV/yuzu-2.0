@@ -2,7 +2,8 @@
 // 只勾了两张团员（主手牌没勾）时结账区写这两张本人应付合计、转给主手牌多少；按 F12 和普通买单一样直接收款（CX89，不再问一句），
 // 只收本人应付、一次收齐，两张一起离场，结账区写牌收回了；再打开主手牌：已离场的两张自动算进这次结账（勾着、写「牌已收回，可再发」「这次一起结」）。会收钱、改数据，只在门店电脑尺寸跑一次，用完整团结掉。
 // CX100（店主 2026-12-18）：团员自己付的那部分收港元——敲客人给的港元，按后台汇率折、找人民币，核对以后离场；主手牌最后一起结时自动带上「预付抵扣（现金）」、只收剩下的。
-// 数据库一半在 tests/cashier-leave-by-ticks.test.ts、tests/team-leave-tenders-cx100.test.ts。
+// 挂账、团购券同一条：账单上登记的券只抵他自己付的，小票写抵多少；剩下的挂到协议单位、写签单人；主手牌一起结时自动带上「预付抵扣（挂账）」，应收上写两张手牌号。
+// 数据库一半在 tests/cashier-leave-by-ticks.test.ts、tests/team-leave-tenders-cx100.test.ts、team-leave-account-cx100.test.ts、team-leave-group-buy-cx100.test.ts。
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { hkdDue, hkdWorth } from '../src/shared/cashier-v8230';
@@ -38,6 +39,37 @@ async function leavePlan(page: Page, ids: number[]) {
   const r = await page.request.get(`/api/frontdesk/team-leave-plan?ids=${ids.join(',')}`);
   expect(r.status(), await r.text()).toBe(200);
   return ((await r.json()) as { plan: TeamLeavePlan }).plan;
+}
+
+/** 两个人的团：门票挂主手牌，团员自己付一项（¥30 以上）；用完把套餐停掉 */
+async function pairTeam(page: Page, name: string) {
+  const opts = (await (await page.request.get('/api/group-packages/options')).json()) as GroupPackageOptions;
+  const ticket = opts.ticketTypes[0]!;
+  const item = opts.items.find((i) => (i.prices ?? []).length === 1 && i.price >= 3000)!;
+  const code = `H${randomUUID().slice(0, 6)}`;
+  const lines = [{ kind: 'ticket', refId: ticket.id, qty: 1 }];
+  const saved = await page.request.post('/api/group-packages', { data: { code, name: '门票挂主', defaultPayMode: 'partial_self', lines } });
+  expect(saved.status(), await saved.text()).toBe(200);
+  const pkg = ((await saved.json()) as GroupPackage[]).find((p) => p.code === code)!;
+  const today = ((await (await page.request.get('/api/group-bookings')).json()) as { date: string }).date;
+  const booking = await page.request.post('/api/group-bookings', {
+    data: { clientKey: randomUUID(), businessDate: today, teamName: `${name}${code}`, leaderName: '负责人', expectedCount: 2, packageId: pkg.id, payMode: 'partial_self' },
+  });
+  expect(booking.status(), await booking.text()).toBe(200);
+  const [masterTag, aTag] = (await freeTags(page)) as [string, string, string];
+  const checkin = await page.request.post('/api/frontdesk/checkins', {
+    data: { clientKey: randomUUID(), guests: [masterTag, aTag].map((tagCode) => ({ tagCode, zone: 'male' })), groupBookingId: ((await booking.json()) as { id: number }).id },
+  });
+  expect(checkin.status(), await checkin.text()).toBe(201);
+  const visits = ((await checkin.json()) as { visits: { id: number; tagCode: string }[] }).visits;
+  const idOf = (t: string) => visits.find((v) => v.tagCode === t)!.id;
+  const charge = await page.request.post(`/api/frontdesk/visits/${idOf(aTag)}/charges`, { data: { clientKey: randomUUID(), lines: [{ itemId: item.id, quantity: 1 }], expectedTotal: item.price } });
+  expect(charge.status(), await charge.text()).toBe(200);
+  const retire = async () => {
+    const off = await page.request.put(`/api/group-packages/${pkg.id}`, { data: { code, name: pkg.name, defaultPayMode: pkg.defaultPayMode, lines, note: pkg.note, active: false } });
+    expect(off.status()).toBe(200);
+  };
+  return { masterTag, aTag, idOf, retire, item };
 }
 
 test('只勾两张团员：结账区写本人应付合计与转给主手牌，F12 一次收齐两张一起离场；再打开主手牌，离场的两张自动带上', async ({ page }, info) => {
@@ -95,19 +127,17 @@ test('只勾两张团员：结账区写本人应付合计与转给主手牌，F1
   await expect(page.getByTestId('checkout-start')).toContainText('结账');
   await expect(page.getByTestId('checkout-start')).not.toContainText('先走');
 
-  // CX89：F12 直接进收款（不问），只收两张本人应付的合计；会员卡、挂账这一版灰着（港元 CX100 起能收）；人民币现金收齐、核对一下再结清
+  // CX89：F12 直接进收款（不问），只收两张本人应付的合计；会员卡这一版灰着（港元、挂账 CX100 起能收）；人民币现金收齐、核对一下再结清
   await page.keyboard.press('F12');
   await expect(page.getByTestId('pay-dock')).toBeVisible();
   await expect(page.getByTestId('ask-panel')).toHaveCount(0);
   await expect(page.getByTestId('checkout-due')).toHaveText(formatYuan(plan.needPrepay));
   await expect(page.getByTestId('pay-leave-note')).toContainText(`只收 ${aTag}、${bTag} 自己付的`);
   await expect(page.getByTestId('pay-leave-note')).toContainText(`转给主手牌 ${masterTag}`);
-  for (const m of ['wallet', 'account']) {
-    const off = page.locator(`[data-testid="pay-methods"] [data-pay="${m}"]`);
-    await expect(off).toBeDisabled();
-    await expect(off).toHaveAttribute('title', /会员卡、挂账下一版加上/);
-  }
-  await expect(page.locator('[data-testid="pay-methods"] [data-pay="hkd"]')).toBeEnabled();
+  const wallet = page.locator('[data-testid="pay-methods"] [data-pay="wallet"]');
+  await expect(wallet).toBeDisabled();
+  await expect(wallet).toHaveAttribute('title', /会员卡下一版加上/);
+  for (const m of ['hkd', 'account']) await expect(page.locator(`[data-testid="pay-methods"] [data-pay="${m}"]`)).toBeEnabled();
   await page.locator('[data-testid="pay-methods"] [data-pay="cash"]').click();
   await page.getByTestId('cashier-search').focus();
   await page.keyboard.press('Enter');
@@ -235,27 +265,7 @@ test('团员结账收港元：敲客人给的港元，找零写人民币，牌�
   const RATE = 920_000;
   expect((await page.request.put('/api/frontdesk/rules', { data: { hkdRatePpm: RATE } })).status()).toBe(200);
   try {
-    const opts = (await (await page.request.get('/api/group-packages/options')).json()) as GroupPackageOptions;
-    const ticket = opts.ticketTypes[0]!;
-    const item = opts.items.find((i) => (i.prices ?? []).length === 1 && i.price >= 3000)!;
-    const code = `H${randomUUID().slice(0, 6)}`;
-    const saved = await page.request.post('/api/group-packages', { data: { code, name: '门票挂主', defaultPayMode: 'partial_self', lines: [{ kind: 'ticket', refId: ticket.id, qty: 1 }] } });
-    expect(saved.status(), await saved.text()).toBe(200);
-    const pkg = ((await saved.json()) as GroupPackage[]).find((p) => p.code === code)!;
-    const today = ((await (await page.request.get('/api/group-bookings')).json()) as { date: string }).date;
-    const booking = await page.request.post('/api/group-bookings', {
-      data: { clientKey: randomUUID(), businessDate: today, teamName: `港元${code}`, leaderName: '负责人', expectedCount: 2, packageId: pkg.id, payMode: 'partial_self' },
-    });
-    expect(booking.status(), await booking.text()).toBe(200);
-    const [masterTag, aTag] = (await freeTags(page)) as [string, string, string];
-    const checkin = await page.request.post('/api/frontdesk/checkins', {
-      data: { clientKey: randomUUID(), guests: [masterTag, aTag].map((tagCode) => ({ tagCode, zone: 'male' })), groupBookingId: ((await booking.json()) as { id: number }).id },
-    });
-    expect(checkin.status(), await checkin.text()).toBe(201);
-    const visits = ((await checkin.json()) as { visits: { id: number; tagCode: string }[] }).visits;
-    const idOf = (t: string) => visits.find((v) => v.tagCode === t)!.id;
-    const charge = await page.request.post(`/api/frontdesk/visits/${idOf(aTag)}/charges`, { data: { clientKey: randomUUID(), lines: [{ itemId: item.id, quantity: 1 }], expectedTotal: item.price } });
-    expect(charge.status(), await charge.text()).toBe(200);
+    const { masterTag, aTag, idOf, retire } = await pairTeam(page, '港元');
     const plan = await leavePlan(page, [idOf(aTag)]);
     const due = plan.collect ?? plan.needPrepay;
     // 客人给整十的港元：折下来比应收多一点，找人民币
@@ -308,12 +318,97 @@ test('团员结账收港元：敲客人给的港元，找零写人民币，牌�
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('pay-done-tag').or(page.getByTestId('pay-done-amount')).first()).toBeVisible();
     expect((await drawer()) - hkdBefore).toBe(1);
-    const off = await page.request.put(`/api/group-packages/${pkg.id}`, {
-      data: { code, name: pkg.name, defaultPayMode: pkg.defaultPayMode, lines: [{ kind: 'ticket', refId: ticket.id, qty: 1 }], note: pkg.note, active: false },
-    });
-    expect(off.status()).toBe(200);
+    await retire();
   } finally {
     // 汇率改回原来的，不影响别的用例
     expect((await page.request.put('/api/frontdesk/rules', { data: { hkdRatePpm: before } })).status()).toBe(200);
   }
+});
+
+// CX100（店主 2026-12-18「团购券：只抵这位团员自己付的部分」「挂账：挂到协议单位，账上记团员的手牌号与团队主手牌」）
+test('团员结账用团购券、挂账：券只抵自己付的，剩下的挂到协议单位；主手牌一起结时自动带上、转成应收', async ({ page }, info) => {
+  test.skip(info.project.name !== '门店电脑', '会收钱、改数据：只在门店电脑尺寸跑一次');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await login(page);
+  await ensureShift(page);
+  const { masterTag, aTag, idOf, retire } = await pairTeam(page, '挂账');
+  const unitCode = `TL${randomUUID().slice(0, 6).toUpperCase()}`;
+  const unit = await page.request.post('/api/erp/receivables/accounts', { data: { code: unitCode, name: `团队挂账${unitCode}`, creditLimitCents: 10_000_000 } });
+  expect(unit.status(), await unit.text()).toBe(201);
+  const unitId = ((await unit.json()) as { id: number; code: string }[]).find((a) => a.code === unitCode)!.id;
+  const COUPON = 2000;
+  const couponCode = `TL${randomUUID().replaceAll('-', '').slice(0, 10).toUpperCase()}`;
+  const hold = await page.request.post(`/api/frontdesk/visits/${idOf(aTag)}/group-buys`, { data: { clientKey: randomUUID(), platform: 'meituan', code: couponCode, faceCents: COUPON } });
+  expect(hold.status(), await hold.text()).toBe(200);
+  const plan = await leavePlan(page, [idOf(aTag)]);
+  expect(plan.groupBuyAmount).toBe(COUPON);
+  const due = plan.collect ?? plan.needPrepay;
+  expect(due).toBeGreaterThan(0);
+
+  await page.goto('/crm/cashier');
+  await expect(page.getByTestId('cashier-desk')).toBeVisible();
+  await page.keyboard.type(aTag, { delay: 60 });
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('bill-tag')).toHaveText(aTag);
+  // 小票与结账区写券抵多少；账单上那一行写只抵自己付的
+  await expect(page.getByTestId(`receipt-leave-coupon-${aTag}`)).toContainText(formatYuan(COUPON));
+  await expect(page.getByTestId('checkout-leave-split')).toContainText(`团购券抵 ${formatYuan(COUPON)}`);
+  await expect(page.locator('[data-testid^="group-buy-"]').first()).toContainText('只抵自己付的');
+  await page.keyboard.press('F12');
+  await expect(page.getByTestId('pay-dock')).toBeVisible();
+  await expect(page.getByTestId('checkout-due')).toHaveText(formatYuan(due));
+  const box = page.getByTestId('cashier-search');
+  await page.locator('[data-testid="pay-methods"] [data-pay="account"]').click();
+  await box.focus();
+  await page.keyboard.press('Enter');
+  const ask = page.getByTestId('ask-panel');
+  await expect(ask).toContainText('挂到哪个协议单位');
+  await page.keyboard.type(unitCode, { delay: 40 });
+  await page.keyboard.press('Enter');
+  await expect(ask).toContainText('写签单人');
+  await page.keyboard.type('张会计');
+  await page.keyboard.press('Enter');
+  const summary = page.getByTestId('settle-summary');
+  await expect(summary).toContainText('挂账');
+  await expect(summary).toHaveAttribute('data-ripe', 'true');
+  await page.keyboard.press('Enter');
+  const done = page.getByTestId('pay-done');
+  await expect(done).toHaveAttribute('data-route', 'leave');
+  await expect(done).toContainText('已挂账');
+  await expect(done).toContainText(formatYuan(due));
+  await expect(done).toContainText(`手牌 ${aTag} 已收回，可以发给下一位客人`);
+  const detail = async () =>
+    (await (await page.request.get(`/api/erp/receivables/accounts/${unitId}`)).json()) as {
+      account: { outstandingCents: number; heldCents: number };
+      charges: { note: string; signer: string; amountCents: number }[];
+    };
+  // 先占额度，还没有应收
+  expect(await detail()).toMatchObject({ account: { outstandingCents: 0, heldCents: due }, charges: [] });
+  await page.keyboard.press('Enter');
+  await expect(done).toHaveCount(0);
+
+  // 主手牌最后一起结：挂的账与券都自动带上，剩下的收现金
+  await page.keyboard.type(masterTag, { delay: 60 });
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('bill-tag')).toHaveText(masterTag);
+  await expect(page.getByTestId('receipt-deposit')).toContainText(`预付 ${formatYuan(due)} 结账时抵`);
+  const coupon = page.locator('[data-testid^="group-buy-"]').first();
+  await expect(coupon).toContainText('团员结账时抵的');
+  await expect(coupon.getByRole('button', { name: '撤掉' })).toHaveCount(0);
+  await page.keyboard.press('F12');
+  await expect(page.getByTestId('pay-got')).toContainText('预付抵扣（挂账）');
+  await expect(page.getByTestId('pay-got')).toContainText('团购券');
+  await page.locator('[data-testid="pay-methods"] [data-pay="cash"]').click();
+  await box.focus();
+  await page.keyboard.press('Enter');
+  await expect(summary).toContainText('预付抵扣（挂账）');
+  await expect(summary).toHaveAttribute('data-ripe', 'true');
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('pay-done-tag').or(page.getByTestId('pay-done-amount')).first()).toBeVisible();
+  expect(await detail()).toMatchObject({ account: { outstandingCents: due, heldCents: 0 }, charges: [{ signer: '张会计', amountCents: due, note: `团员 ${aTag} · 主手牌 ${masterTag}` }] });
+  // 财务那边：签单人下面写着两张手牌号
+  await page.goto('/erp/receivables');
+  await page.getByRole('button', { name: `团队挂账${unitCode}` }).click();
+  await expect(page.getByTestId('ar-account-detail')).toContainText(`团员 ${aTag} · 主手牌 ${masterTag}`);
+  await retire();
 });
