@@ -30,19 +30,20 @@ import { MAX_BUSINESS_TYPE, SPACE_BUSINESS_TYPES, TECHNICIAN_BUSINESS_TYPES } fr
 import type { Db } from '../db';
 import type { Actor, Deps } from '../lib/context';
 import { guardAny } from '../auth/guard';
-import { writeAudit } from '../lib/audit';
 import { conflict, unprocessable } from '../lib/errors';
-import { assertNotFenced, lockOpKey } from '../lib/fences';
+import { assertNotFenced } from '../lib/fences';
 import { hashRequest } from '../lib/idempotency';
+import { auditOp } from '../lib/op-audit';
 import { parse } from '../lib/validate';
 import { currentStoreId } from '../lib/store-context';
-import { setTxTimeouts } from '../lib/tx';
+import { withTx } from '../lib/tx';
 import { erpOpAbandoned } from './erp-ops';
 import { businessDate } from './frontdesk';
 import { loadRoomFacts, statusOfFacts } from './room-center-core';
 import { lockCategories } from './table-types';
 import { feePlansByCategory, writeFeePlan } from './room-fee-plans';
 import { lockLedger } from './spaces';
+import { assertImportStore, priorSpaceImport, refuseImportIssues } from './space-import-op';
 import { ZoneChoiceInput } from './space-import-zones';
 import { loadUsageRules } from './usages';
 
@@ -414,25 +415,16 @@ export async function applyRoomTypeImport(
   fileName: string;
 }> {
   const f = parse(ApplyInput, raw);
-  if (f.storeId !== undefined && f.storeId !== currentStoreId()) {
-    throw conflict('STORE_MISMATCH', '这次导入是在另一家门店提交的：请切回原来的门店再查回或重提');
-  }
+  assertImportStore(f.storeId);
   // 后加的、取默认值的 skipInvalid 不进摘要（#332 room-type-import-skip-invalid-default-false-request-hash）：
   // 加它之前提交、「结果待确认」的导入升级后原样重提照样认得出；加它以后、这次修之前记下的摘要（带 skipInvalid: false）也认
   const requestHash = hashRequest({ ...f, clientKey: undefined, skipInvalid: f.skipInvalid || undefined });
   const with326Hash = hashRequest({ ...f, clientKey: undefined });
   const confirmedNames = new Set(f.confirmNew.map((n) => n.toLowerCase()));
   const confirmed = (name: string) => confirmedNames.has(name.toLowerCase());
-  const r = await deps.sql.begin(async (tx) => {
-    await setTxTimeouts(tx);
-    await lockOpKey(tx, f.clientKey);
-    const [seen] = await tx<{ opType: string; requestHash: string; refId: number }[]>`
-      SELECT op_type, request_hash, ref_id FROM idempotency_keys WHERE key = ${f.clientKey}`;
-    if (seen) {
-      if (seen.opType !== 'space_import' || (seen.requestHash !== requestHash && seen.requestHash !== with326Hash))
-        throw conflict('IDEMPOTENCY_CONFLICT', '该操作编号已用于另一次导入，请刷新页面后重新选择文件');
-      return { id: Number(seen.refId), replayed: true, place: null };
-    }
+  const r = await withTx(deps.sql, async (tx) => {
+    const prior = await priorSpaceImport(tx, f.clientKey, [requestHash, with326Hash]);
+    if (prior !== null) return { id: prior, replayed: true, place: null };
     await assertNotFenced(tx, f.clientKey, 'space_import', erpOpAbandoned);
     await lockLedger(tx);
     await lockCategories(tx);
@@ -441,16 +433,7 @@ export async function applyRoomTypeImport(
     const badRows = new Set(p.issues.map((i) => i.row));
     const fileIssues = p.issues.filter((i) => !p.rows.some((row) => row.row === i.row));
     const blocking = f.skipInvalid ? fileIssues : p.issues;
-    if (blocking.length) {
-      throw unprocessable(
-        'IMPORT_INVALID',
-        `有 ${blocking.length} 处要先改好才能导入：${blocking
-          .slice(0, 3)
-          .map((i) => `第 ${i.row} 行 ${i.message}`)
-          .join('；')}`,
-        { issues: blocking },
-      );
-    }
+    refuseImportIssues(blocking);
     const valid = p.rows.filter((row) => !badRows.has(row.row));
     const rows = valid.filter((row) => !row.isNew || confirmed(row.name));
     const skipped = [
@@ -504,23 +487,25 @@ export async function applyRoomTypeImport(
       f.mode === 'replace'
         ? `以新表为准「${f.fileName}」：删掉 ${removeTypes.length} 个房型 / ${removeRooms.length} 间，新建 ${counts.createdTypes} 个房型 / ${counts.createdRooms} 间，更新 ${counts.updatedTypes} 个`
         : `覆盖房型「${f.fileName}」：更新 ${counts.updatedTypes} / 新建 ${counts.createdTypes} / 未变 ${counts.unchangedTypes}（房间新建 ${counts.createdRooms}、更新 ${counts.updatedRooms}）`;
-    await writeAudit(tx, {
-      staffId: actor.id,
-      action: 'space_import',
-      targetType: 'room_type_import',
-      targetId: importId,
-      detail: {
-        summary: `${summary}${skipped.length ? `；没写入：${skipped.join('、')}` : ''}`,
-        mode: f.mode,
-        fileName: f.fileName,
-        sha256: p.sha256,
-        removedTypes: removeTypes.map((c) => c.name),
-        removedRooms: removeRooms.map((x) => x.code),
-        skipped,
-        ...counts,
+    await auditOp(
+      tx,
+      { actor, ip },
+      {
+        action: 'space_import',
+        targetType: 'room_type_import',
+        targetId: importId,
+        detail: {
+          summary: `${summary}${skipped.length ? `；没写入：${skipped.join('、')}` : ''}`,
+          mode: f.mode,
+          fileName: f.fileName,
+          sha256: p.sha256,
+          removedTypes: removeTypes.map((c) => c.name),
+          removedRooms: removeRooms.map((x) => x.code),
+          skipped,
+          ...counts,
+        },
       },
-      ip,
-    });
+    );
     return { id: importId, replayed: false, place: p.hotelPlace?.(rows) ?? null };
   });
   return { import: await getImport(deps.sql, r.id), replayed: r.replayed, place: r.place ?? null, mode: f.mode, fileName: f.fileName };

@@ -15,11 +15,11 @@ import { expandRoomList } from '@shared/room-types';
 import { MAX_ROOM_DISPLAY_NAME, type RoomCellPlan } from '@shared/room-groups';
 import { MAX_BUSINESS_TYPE, ROOM_BUSINESS_TYPE, SPACE_CODE_RE } from '@shared/spaces';
 import { guardAny } from '../auth/guard';
-import { writeAudit } from '../lib/audit';
 import { ctxOf, type Deps, type OpContext } from '../lib/context';
 import { conflict, notFound, unprocessable } from '../lib/errors';
+import { auditOp } from '../lib/op-audit';
 import { currentStoreId } from '../lib/store-context';
-import { setTxTimeouts } from '../lib/tx';
+import { withTx } from '../lib/tx';
 import type { Db } from '../db';
 import { idParam, parse } from '../lib/validate';
 import { roomCategoriesAdmin } from './room-center';
@@ -257,13 +257,11 @@ export async function applyRoomCell(deps: Deps, categoryId: number, raw: unknown
       },
       ctx,
     );
-    await writeAudit(tx, {
-      staffId: ctx.actor.id,
+    await auditOp(tx, ctx, {
       action: 'room_price_table',
       targetType: 'room_category',
       targetId: categoryId,
       detail: { summary: `价格表「${cat.name}」改房号：新建 ${p.create.length}、恢复 ${p.restore.length}、移过来 ${p.move.length}、停用 ${p.disable.length}`, plan: p },
-      ip: ctx.ip,
     });
     return p;
   });
@@ -292,8 +290,7 @@ export async function previewRowDelete(deps: Deps, categoryId: number): Promise<
  */
 export async function deleteRoomPriceRow(deps: Deps, categoryId: number, raw: unknown, ctx: OpContext): Promise<RoomCellPlan> {
   const input = parse(RowDeleteInput, raw);
-  return deps.sql.begin(async (tx) => {
-    await setTxTimeouts(tx);
+  return withTx(deps.sql, async (tx) => {
     await lockLedger(tx);
     await lockCategories(tx);
     const { cats, plans } = await lockRows(tx, [categoryId]);
@@ -332,13 +329,11 @@ export async function deleteRoomPriceRow(deps: Deps, categoryId: number, raw: un
       },
       ctx,
     );
-    await writeAudit(tx, {
-      staffId: ctx.actor.id,
+    await auditOp(tx, ctx, {
       action: 'room_price_table',
       targetType: 'room_category',
       targetId: categoryId,
       detail: { summary: `价格表删一行「${c.name}」${p.disable.length ? `，停用 ${p.disable.length} 间` : ''}`, rooms: p.disable, plan },
-      ip: ctx.ip,
     });
     return p;
   });
@@ -380,13 +375,11 @@ export async function saveRoomSpace(deps: Deps, spaceId: number, raw: unknown, c
       UPDATE spaces SET display_name = ${displayName}, capacity = ${input.capacity}, floor_id = ${input.floorId}, zone_id = ${input.zoneId},
              order_outlets = ${input.orderOutlets}, version = version + 1, updated_at = now()
       WHERE id = ${spaceId}`;
-    await writeAudit(tx, {
-      staffId: ctx.actor.id,
+    await auditOp(tx, ctx, {
       action: 'room_price_table',
       targetType: 'space',
       targetId: spaceId,
       detail: { summary: `价格表单间设置 ${s.code}`, before, after },
-      ip: ctx.ip,
     });
   });
 }
