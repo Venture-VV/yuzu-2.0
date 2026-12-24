@@ -21,7 +21,8 @@ import { Badge, Button, Card, Field, Input, Notice, Skeleton } from '../../compo
 import { ErpPage } from '../erp/ErpHome';
 import { EinvoiceSettingsCard } from './EinvoiceSettingsCard';
 import { SalesInvoiceStatus } from './InvoiceRequest';
-import { DialogActions } from '../inventory/formParts';
+import { DialogActions, TextField } from '../inventory/formParts';
+import { useRun } from '../inventory/useRun';
 
 const VIEWS = [
   { key: 'requested', label: '申请中' },
@@ -133,28 +134,20 @@ function SalesInvoiceSheet({ id, providerMode, allinpay, onClose }: { id: number
   const [rejecting, setRejecting] = useState(false);
   const [voiding, setVoiding] = useState(false);
   const [resetting, setResetting] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const r = detail.data;
   const refresh = async () => {
     await qc.invalidateQueries({ queryKey: KEY });
   };
+  const { run, busy, error } = useRun({ onSettled: refresh });
+  const r = detail.data;
   const act = async (path: string, body: Record<string, unknown>, ok: string) => {
     if (!r) return;
-    setBusy(true);
-    setError(null);
-    try {
+    await run(async () => {
       await api.post(`/api/erp/sales-invoices/${r.id}/${path}`, { version: r.version, ...body });
       toast({ tone: 'success', title: ok });
       setRejecting(false);
       setVoiding(false);
       setResetting(false);
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-      await refresh();
-    }
+    });
   };
   const sending = r?.status === 'requested' && r.issuedVia === 'sending';
   const a = r?.allinpay ?? null;
@@ -390,8 +383,7 @@ function IssueDialog({ open, inv, onClose, onDone }: { open: boolean; inv: Sales
   const [no, setNo] = useState('');
   const [date, setDate] = useState('');
   const [file, setFile] = useState<File | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { run, busy, error, setError } = useRun({ onSettled: onDone });
   useResetOnOpen(open, () => {
     setNo('');
     setDate(session.calendarToday);
@@ -400,9 +392,7 @@ function IssueDialog({ open, inv, onClose, onDone }: { open: boolean; inv: Sales
   });
   const submit = async () => {
     if (!inv) return;
-    setBusy(true);
-    setError(null);
-    try {
+    await run(async () => {
       let pdf: { name: string; data: string } | null = null;
       if (file) {
         if (file.type !== 'application/pdf') throw new Error('只能上传 PDF');
@@ -414,12 +404,7 @@ function IssueDialog({ open, inv, onClose, onDone }: { open: boolean; inv: Sales
       await api.post(`/api/erp/sales-invoices/${inv.id}/issue`, { version: inv.version, invoiceNo: no.trim(), invoiceDate: date, pdf });
       toast({ tone: 'success', title: '已登记开出', body: no.trim() });
       onClose();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-      await onDone();
-    }
+    });
   };
   return (
     <Dialog
@@ -432,12 +417,8 @@ function IssueDialog({ open, inv, onClose, onDone }: { open: boolean; inv: Sales
       }
     >
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="发票号码" htmlFor="si-no">
-          <Input id="si-no" value={no} maxLength={40} onChange={(e) => setNo(e.target.value)} className="num h-10" data-autofocus data-testid="si-no" />
-        </Field>
-        <Field label="开票日" htmlFor="si-date">
-          <Input id="si-date" type="date" value={date} max={session.calendarToday} onChange={(e) => setDate(e.target.value)} className="h-10" />
-        </Field>
+        <TextField label="发票号码" id="si-no" value={no} onValue={setNo} maxLength={40} className="num h-10" data-autofocus data-testid="si-no" />
+        <TextField label="开票日" id="si-date" type="date" value={date} onValue={setDate} max={session.calendarToday} className="h-10" />
         <Field label="发票 PDF（可选）" htmlFor="si-file" className="sm:col-span-2">
           <input id="si-file" type="file" accept="application/pdf" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="text-[13px]" />
         </Field>

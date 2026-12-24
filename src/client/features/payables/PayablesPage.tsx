@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { Link, Navigate, useSearchParams } from 'react-router';
+import { Link, Navigate } from 'react-router';
 import { Download, FileUp, Plus, Wallet } from 'lucide-react';
 import { shiftDate } from '@shared/labels';
 import { PAY_METHOD_LABELS, type OpeningPayableDoc, type Statement } from '@shared/purchasing';
@@ -19,26 +19,18 @@ import { OpeningDialog, OpeningSheet, PaymentSheet } from './PayableSheets';
 import { CreditsSection, OffsetSheet, RefundSheet } from './SettlementSheets';
 import { ReconView } from './ReconView';
 import { RowOptions, codeAndName } from '../inventory/formParts';
+import { useUrlPatch } from '../inventory/listParts';
 
 type View = 'suppliers' | 'statement' | 'payments' | 'openings' | 'settlements' | 'recon';
 
 export function PayablesPage() {
   const can = useCan();
-  const [params, setParams] = useSearchParams();
+  const [params, update] = useUrlPatch();
   const view = (params.get('view') as View) ?? 'suppliers';
   const [openingDialog, setOpeningDialog] = useState(false);
   const paymentId = Number(params.get('payment')) || null;
   const [opening, setOpening] = useState<OpeningPayableDoc | null>(null);
   if (!can('payable.read')) return <Navigate to="/crm" replace />;
-
-  const update = (patch: Record<string, string | null>) => {
-    const next = new URLSearchParams(params);
-    for (const [k, v] of Object.entries(patch)) {
-      if (v) next.set(k, v);
-      else next.delete(k);
-    }
-    setParams(next, { replace: true });
-  };
 
   return (
     <>

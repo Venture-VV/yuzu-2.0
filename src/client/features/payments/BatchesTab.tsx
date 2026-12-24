@@ -17,8 +17,9 @@ import { LoadFailed } from '../../components/LoadFailed';
 import { Dialog } from '../../components/Overlay';
 import { ReasonDialog } from '../../components/ReasonDialog';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, Card, ConfirmCheck, Field, Input, Notice, Select, Skeleton } from '../../components/ui';
-import { DialogActions } from '../inventory/formParts';
+import { Badge, Button, Card, ConfirmCheck, Field, Notice, Select, Skeleton } from '../../components/ui';
+import { DialogActions, TextField } from '../inventory/formParts';
+import { useRun } from '../inventory/useRun';
 
 interface Candidate {
   requestId: number;
@@ -367,8 +368,7 @@ function PaidDialog({ item, onClose, onDone }: { item: Item | null; onClose: () 
   const toast = useToast();
   const [date, setDate] = useState('');
   const [ref, setRef] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { run, busy, error, setError } = useRun({ onSettled: onDone });
   const [last, setLast] = useState<number | null>(null);
   if ((item?.id ?? null) !== last) {
     setLast(item?.id ?? null);
@@ -378,18 +378,11 @@ function PaidDialog({ item, onClose, onDone }: { item: Item | null; onClose: () 
   }
   const save = async () => {
     if (!item) return;
-    setBusy(true);
-    setError(null);
-    try {
+    await run(async () => {
       await api.post(`/api/erp/payments/batch-items/${item.id}/paid`, { payDate: date, bankRef: ref.trim() });
       toast({ tone: 'success', title: '已记已付', body: '照「按申请登记付款」记了账' });
       onClose();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-      await onDone();
-    }
+    });
   };
   return (
     <Dialog
@@ -400,12 +393,8 @@ function PaidDialog({ item, onClose, onDone }: { item: Item | null; onClose: () 
       footer={<DialogActions onCancel={onClose} busy={busy} disabled={!date || date > session.calendarToday} onConfirm={save} testId="batch-paid-confirm" confirmLabel="记已付" />}
     >
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="付款日" htmlFor="bp-date">
-          <Input id="bp-date" type="date" value={date} max={session.calendarToday} onChange={(e) => setDate(e.target.value)} className="h-10" />
-        </Field>
-        <Field label="银行流水号（可选）" htmlFor="bp-ref">
-          <Input id="bp-ref" value={ref} maxLength={64} onChange={(e) => setRef(e.target.value)} className="num h-10" />
-        </Field>
+        <TextField label="付款日" id="bp-date" type="date" value={date} onValue={setDate} max={session.calendarToday} className="h-10" />
+        <TextField label="银行流水号（可选）" id="bp-ref" value={ref} onValue={setRef} maxLength={64} className="num h-10" />
         {error && <Notice tone="error" title={error} className="sm:col-span-2" />}
       </div>
     </Dialog>

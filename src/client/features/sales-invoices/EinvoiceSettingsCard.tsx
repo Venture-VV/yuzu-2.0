@@ -14,7 +14,8 @@ import { formatDateTime } from '../../lib/utils';
 import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Notice, Select } from '../../components/ui';
-import { DialogActions, ValueOptions } from '../inventory/formParts';
+import { DialogActions, ValueOptions, TextField } from '../inventory/formParts';
+import { useRun } from '../inventory/useRun';
 
 export const EINVOICE_KEY = ['sales-invoices', 'einvoice'] as const;
 const rateText = (r: number | null) => (r === null ? '没填' : `${r / 100}%`);
@@ -23,22 +24,16 @@ export function EinvoiceSettingsCard() {
   const can = useCan();
   const toast = useToast();
   const [editing, setEditing] = useState(false);
-  const [checking, setChecking] = useState(false);
+  const { run, busy: checking } = useRun({ toastErrors: true });
   const q = useQuery({ queryKey: EINVOICE_KEY, queryFn: () => api.get<EinvoiceSettingsView>('/api/erp/einvoice/settings') });
   const v = q.data;
   if (!v) return null;
   const manage = can('settings.manage');
-  const askOpen = async () => {
-    setChecking(true);
-    try {
+  const askOpen = () =>
+    run(async () => {
       const r = await api.post<{ opened: boolean; message: string }>('/api/erp/einvoice/open-status', {});
       toast({ tone: r.opened ? 'success' : 'error', title: r.opened ? '通联说：这个商户号开通了数电发票' : '通联说：这个商户号还没开通数电发票', body: r.message || undefined });
-    } catch (e) {
-      toast({ tone: 'error', title: errorMessage(e) });
-    } finally {
-      setChecking(false);
-    }
-  };
+    });
   return (
     <Card className="space-y-3 p-4" data-testid="einvoice-settings-card">
       <div className="flex flex-wrap items-center gap-2">
@@ -100,9 +95,7 @@ function ItemFields({ prefix, value, onChange }: { prefix: string; value: Einvoi
   const set = (patch: Partial<EinvoiceItem>) => onChange({ ...value, ...patch });
   return (
     <div className="grid gap-3 sm:grid-cols-2">
-      <Field label="开票内容（商品名称）" htmlFor={`${prefix}-name`}>
-        <Input id={`${prefix}-name`} value={value.goodsName} maxLength={40} onChange={(e) => set({ goodsName: e.target.value })} data-testid={`${prefix}-name`} />
-      </Field>
+      <TextField label="开票内容（商品名称）" id={`${prefix}-name`} value={value.goodsName} onValue={(v) => set({ goodsName: v })} maxLength={40} data-testid={`${prefix}-name`} />
       <Field label="税收分类编码（19 位）" htmlFor={`${prefix}-code`}>
         <Input
           id={`${prefix}-code`}
@@ -135,9 +128,7 @@ function ItemFields({ prefix, value, onChange }: { prefix: string; value: Einvoi
           ))}
         </Select>
       </Field>
-      <Field label="单位（可空）" htmlFor={`${prefix}-unit`}>
-        <Input id={`${prefix}-unit`} value={value.unit} maxLength={10} onChange={(e) => set({ unit: e.target.value })} />
-      </Field>
+      <TextField label="单位（可空）" id={`${prefix}-unit`} value={value.unit} onValue={(v) => set({ unit: v })} maxLength={10} />
     </div>
   );
 }
@@ -199,9 +190,7 @@ function EinvoiceSettingsDialog({ open, rules, onClose }: { open: boolean; rules
           <p className="text-[13px] font-bold">会员充值开什么</p>
           <ItemFields prefix="einvoice-recharge" value={draft.recharge} onChange={(recharge) => setDraft({ ...draft, recharge })} />
         </section>
-        <Field label="发票备注（可空，最多 100 字）" htmlFor="einvoice-remark">
-          <Input id="einvoice-remark" value={draft.remark} maxLength={100} onChange={(e) => setDraft({ ...draft, remark: e.target.value })} />
-        </Field>
+        <TextField label="发票备注（可空，最多 100 字）" id="einvoice-remark" value={draft.remark} onValue={(v) => setDraft({ ...draft, remark: v })} maxLength={100} />
         {error && <Notice tone="error" title={error} />}
       </fieldset>
     </Dialog>

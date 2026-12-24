@@ -5,7 +5,7 @@
 import { ExpenseTabs } from './ExpenseTabs';
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
-import { CircleAlert, Download, HandCoins, Plus, Undo2, X } from 'lucide-react';
+import { CircleAlert, Download, HandCoins, Plus, Undo2 } from 'lucide-react';
 import { CLAIM_STATUS_LABELS, SETTLEMENT_KIND_LABELS, type PettyAdvance, type PettyBalance, type SettlementKind } from '@shared/expenses';
 import { centsToInput, formatAmount, parseYuan } from '@shared/money';
 import { PAY_METHOD_LABELS, PAYMENT_METHODS, type PayMethod } from '@shared/purchasing';
@@ -20,11 +20,15 @@ import { Money } from '../../components/Money';
 import { Dialog, Sheet } from '../../components/Overlay';
 import { ReasonDialog } from '../../components/ReasonDialog';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, Card, Field, Input, MoneyInput, Notice, Select, Skeleton } from '../../components/ui';
+import { Badge, Button, Card, Field, Input, Notice, Select, Skeleton } from '../../components/ui';
 import { ErpPage } from '../erp/ErpHome';
 import { useDepartments } from '../inventory/queries';
 import { search, useAdvance, useExpenseRules, useHandlers, useInvalidateExpenses, usePettyAccounts, usePettyDaily } from './queries';
-import { DialogActions, RowOptions, ValueOptions } from '../inventory/formParts';
+import { ExpenseFilterFields, type ExpenseFilters } from './ExpenseFilters';
+import { DialogActions, RowOptions, ValueOptions, TextField, MoneyField } from '../inventory/formParts';
+import { useErpSubmit } from '../inventory/useErpSubmit';
+import { waiting } from '../inventory/listParts';
+import { SheetTitle } from '../inventory/sheetParts';
 
 export const STATE_LABELS: Record<PettyBalance['state'], string> = { settled: '已平', open: '未退回', overdue: '超期未退', owed: '待补付' };
 const STATE_TONE: Record<PettyBalance['state'], 'pine' | 'yuzu' | 'clay' | 'ember'> = { settled: 'pine', open: 'yuzu', overdue: 'clay', owed: 'ember' };
@@ -39,15 +43,10 @@ export function PettyPage() {
   const can = useCan();
   const session = useSession();
   const rules = useExpenseRules();
-  const departments = useDepartments();
-  const handlers = useHandlers();
   const [params, setParams] = useSearchParams();
-  const [range, setRange] = useState(() => ({ from: minusDays(session.calendarToday, 13), to: session.calendarToday }));
-  const [departmentId, setDepartmentId] = useState('');
-  const [handlerId, setHandlerId] = useState('');
+  const [filters, setFilters] = useState<ExpenseFilters>(() => ({ from: minusDays(session.calendarToday, 13), to: session.calendarToday }));
   const [newAdvance, setNewAdvance] = useState(false);
-  const filters = { from: range.from, to: range.to, departmentId: departmentId || undefined, handlerId: handlerId || undefined };
-  const daily = usePettyDaily(filters, range.from <= range.to);
+  const daily = usePettyDaily(filters, filters.from <= filters.to);
   const openId = Number(params.get('advance')) || null;
   const open = (id: number | null) => setParams(id ? { advance: String(id) } : {}, { replace: true });
   const d = daily.data;
@@ -103,76 +102,58 @@ export function PettyPage() {
           </div>
         )}
         <Card className="flex flex-wrap items-end gap-3 p-4">
-          <label className="flex flex-col gap-1 text-[12.5px] font-semibold text-ink-3">
-            付款日 从
-            <Input type="date" fullWidth={false} value={range.from} max={range.to} onChange={(e) => setRange((r) => ({ ...r, from: e.target.value }))} className="h-9 w-40" />
-          </label>
-          <label className="flex flex-col gap-1 text-[12.5px] font-semibold text-ink-3">
-            到
-            <Input type="date" fullWidth={false} value={range.to} max={session.calendarToday} onChange={(e) => setRange((r) => ({ ...r, to: e.target.value }))} className="h-9 w-40" />
-          </label>
-          <Select fullWidth={false} aria-label="部门" value={departmentId} onChange={(e) => setDepartmentId(e.target.value)} className="h-9 w-36">
-            <option value="">全部部门</option>
-            <RowOptions rows={departments.data} />
-          </Select>
-          <Select fullWidth={false} aria-label="经办人" value={handlerId} onChange={(e) => setHandlerId(e.target.value)} className="h-9 w-36">
-            <option value="">全部经办人</option>
-            <RowOptions rows={handlers.data} />
-          </Select>
+          <ExpenseFilterFields value={filters} onChange={setFilters} label="付款日 从" />
         </Card>
 
-        {daily.isPending ? (
-          <Skeleton className="h-64" />
-        ) : daily.error ? (
-          <Notice tone="error" title={errorMessage(daily.error)} />
-        ) : d!.rows.length === 0 ? (
-          <EmptyState art="calm" title="这段时间没有打款" />
-        ) : (
-          <Card className="overflow-x-auto">
-            <table className="w-full min-w-[760px] text-[13px]" data-testid="petty-daily">
-              <thead className="bg-paper-2 text-[12px] text-ink-3">
-                <tr>
-                  <th className="px-3 py-2 text-left font-semibold">付款日 / 部门</th>
-                  <th className="px-3 py-2 text-left font-semibold">打款单 · 经办人</th>
-                  <th className="px-3 py-2 text-right font-semibold">打款</th>
-                  <th className="px-3 py-2 text-right font-semibold">支出</th>
-                  <th className="px-3 py-2 text-right font-semibold">应退回</th>
-                  <th className="px-3 py-2 text-right font-semibold">实际退回</th>
-                  <th className="px-3 py-2 text-right font-semibold">未退回</th>
-                  <th className="px-3 py-2 text-left font-semibold">状态</th>
-                </tr>
-              </thead>
-              <tbody>
-                {d!.rows.map((r) => (
-                  <DailyRows key={`${r.date}-${r.department.id}`} row={r} onOpen={open} />
-                ))}
-              </tbody>
-              <tfoot className="border-t-2 border-line bg-paper-2 font-bold">
-                <tr>
-                  <td className="px-3 py-2" colSpan={2}>
-                    合计
-                  </td>
-                  <td className="px-3 py-2 text-right">
-                    <Money cents={d!.totals.advanceCents} />
-                  </td>
-                  <td className="px-3 py-2 text-right">
-                    <Money cents={d!.totals.spentCents} />
-                  </td>
-                  <td className="px-3 py-2 text-right">
-                    <Money cents={d!.totals.dueCents} />
-                  </td>
-                  <td className="px-3 py-2 text-right">
-                    <Money cents={d!.totals.settledCents} />
-                  </td>
-                  <td className="px-3 py-2 text-right">
-                    <Money cents={d!.totals.outstandingCents} />
-                  </td>
-                  <td />
-                </tr>
-              </tfoot>
-            </table>
-          </Card>
-        )}
+        {waiting(daily, 'h-64') ??
+          (d!.rows.length === 0 ? (
+            <EmptyState art="calm" title="这段时间没有打款" />
+          ) : (
+            <Card className="overflow-x-auto">
+              <table className="w-full min-w-[760px] text-[13px]" data-testid="petty-daily">
+                <thead className="bg-paper-2 text-[12px] text-ink-3">
+                  <tr>
+                    <th className="px-3 py-2 text-left font-semibold">付款日 / 部门</th>
+                    <th className="px-3 py-2 text-left font-semibold">打款单 · 经办人</th>
+                    <th className="px-3 py-2 text-right font-semibold">打款</th>
+                    <th className="px-3 py-2 text-right font-semibold">支出</th>
+                    <th className="px-3 py-2 text-right font-semibold">应退回</th>
+                    <th className="px-3 py-2 text-right font-semibold">实际退回</th>
+                    <th className="px-3 py-2 text-right font-semibold">未退回</th>
+                    <th className="px-3 py-2 text-left font-semibold">状态</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {d!.rows.map((r) => (
+                    <DailyRows key={`${r.date}-${r.department.id}`} row={r} onOpen={open} />
+                  ))}
+                </tbody>
+                <tfoot className="border-t-2 border-line bg-paper-2 font-bold">
+                  <tr>
+                    <td className="px-3 py-2" colSpan={2}>
+                      合计
+                    </td>
+                    <td className="px-3 py-2 text-right">
+                      <Money cents={d!.totals.advanceCents} />
+                    </td>
+                    <td className="px-3 py-2 text-right">
+                      <Money cents={d!.totals.spentCents} />
+                    </td>
+                    <td className="px-3 py-2 text-right">
+                      <Money cents={d!.totals.dueCents} />
+                    </td>
+                    <td className="px-3 py-2 text-right">
+                      <Money cents={d!.totals.settledCents} />
+                    </td>
+                    <td className="px-3 py-2 text-right">
+                      <Money cents={d!.totals.outstandingCents} />
+                    </td>
+                    <td />
+                  </tr>
+                </tfoot>
+              </table>
+            </Card>
+          ))}
       </div>
       <AdvanceSheet id={openId} onClose={() => open(null)} />
       <AdvanceDialog open={newAdvance} onClose={() => setNewAdvance(false)} onDone={(id) => open(id)} />
@@ -280,22 +261,13 @@ function AdvanceSheet({ id, onClose }: { id: number | null; onClose: () => void 
 
   return (
     <Sheet open={!!id} onClose={onClose} label="打款与平账" width="w-[min(560px,100vw)]">
-      <div className="flex items-center gap-3 border-b border-line px-5 py-4">
-        <span className="flex size-8 items-center justify-center rounded-full bg-lake-soft text-lake">
-          <HandCoins className="size-4" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className="num text-[16px] font-bold">{a?.docNo ?? '打款'}</p>
-          {a && (
-            <p className="text-[12.5px] text-ink-3">
-              {a.advanceDate} · {a.department.name} · 经办人 {a.handler.name} · {PAY_METHOD_LABELS[a.method]} {a.evidence}
-            </p>
-          )}
-        </div>
-        <button type="button" onClick={onClose} className="rounded-md p-1.5 text-ink-3 hover:bg-paper-2" aria-label="关闭">
-          <X className="size-5" />
-        </button>
-      </div>
+      <SheetTitle icon={<HandCoins className="size-4" />} title={a?.docNo ?? '打款'} onClose={onClose}>
+        {a && (
+          <>
+            {a.advanceDate} · {a.department.name} · 经办人 {a.handler.name} · {PAY_METHOD_LABELS[a.method]} {a.evidence}
+          </>
+        )}
+      </SheetTitle>
       <div className="scroll-thin min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4" data-testid="advance-sheet">
         {!a ? (
           adv.error ? (
@@ -435,8 +407,7 @@ function AdvanceDialog({ open, onClose, onDone }: { open: boolean; onClose: () =
   const [method, setMethod] = useState<PayMethod>('wechat');
   const [evidence, setEvidence] = useState('');
   const [note, setNote] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { submit, busy, error, setError } = useErpSubmit('petty_advance', { onClose });
   const pending = useErpPending(['petty_advance']);
   // 部门定额（v0.7.29，E3）：打款后在手超过定额只提示、不拦
   const accounts = usePettyAccounts(open);
@@ -470,32 +441,19 @@ function AdvanceDialog({ open, onClose, onDone }: { open: boolean; onClose: () =
   // 每次提交用新的操作编号；结果不明的那一笔存在本机，由页面顶部按原编号处理
   const send = async () => {
     if (blocking || cents === null) return;
-    const body = { clientKey: uuid(), departmentId: Number(departmentId), handlerId: Number(handlerId), advanceDate: date, amountCents: cents, method, evidence: evidence.trim(), note: note.trim() };
     const deptName = departments.data?.find((d) => d.id === Number(departmentId))?.name ?? '';
     const handlerName = handlers.data?.find((h) => h.id === Number(handlerId))?.name ?? '';
-    setBusy(true);
-    setError(null);
-    try {
-      const r = await sendErpOp<{ advance: PettyAdvance }>({
-        key: body.clientKey,
-        type: 'petty_advance',
-        url: '/api/erp/petty/advances',
-        body,
-        summary: `${deptName} · ${handlerName} · 打款 ¥${formatAmount(cents)}`,
-        staffName: session.staff.displayName,
-      });
-      await invalidate();
-      toast({ tone: 'success', title: '打款已登记', body: `${r.advance.docNo} · ¥${formatAmount(r.advance.advanceCents)}` });
-      onClose();
-      onDone(r.advance.id);
-    } catch (e) {
-      if (e instanceof UncertainError) {
-        toast({ tone: 'info', title: '打款结果待确认', body: '已记在本机：请在页面顶部查回、按原内容重新提交或作废。' });
-        onClose();
-      } else setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
+    await submit<{ advance: PettyAdvance }>({
+      url: '/api/erp/petty/advances',
+      body: { departmentId: Number(departmentId), handlerId: Number(handlerId), advanceDate: date, amountCents: cents, method, evidence: evidence.trim(), note: note.trim() },
+      summary: `${deptName} · ${handlerName} · 打款 ¥${formatAmount(cents)}`,
+      ok: async (r) => {
+        await invalidate();
+        toast({ tone: 'success', title: '打款已登记', body: `${r.advance.docNo} · ¥${formatAmount(r.advance.advanceCents)}` });
+        onDone(r.advance.id);
+      },
+      unsure: { tone: 'info', title: '打款结果待确认', body: '已记在本机：请在页面顶部查回、按原内容重新提交或作废。' },
+    });
   };
 
   return (
@@ -519,23 +477,15 @@ function AdvanceDialog({ open, onClose, onDone }: { open: boolean; onClose: () =
             <RowOptions rows={handlers.data} />
           </Select>
         </Field>
-        <Field label="打款日期" htmlFor="adv-date">
-          <Input id="adv-date" type="date" value={date} max={session.calendarToday} disabled={locked} onChange={(e) => setDate(e.target.value)} className="h-10" />
-        </Field>
-        <Field label="金额" htmlFor="adv-amount">
-          <MoneyInput id="adv-amount" value={amount} disabled={locked} onChange={(e) => setAmount(e.target.value)} className="h-10" data-testid="adv-amount" />
-        </Field>
+        <TextField label="打款日期" id="adv-date" type="date" value={date} onValue={setDate} max={session.calendarToday} disabled={locked} className="h-10" />
+        <MoneyField label="金额" id="adv-amount" value={amount} onValue={setAmount} disabled={locked} className="h-10" data-testid="adv-amount" />
         <Field label="方式" htmlFor="adv-method">
           <Select id="adv-method" value={method} disabled={locked} onChange={(e) => setMethod(e.target.value as PayMethod)}>
             <ValueOptions values={PAYMENT_METHODS} labels={PAY_METHOD_LABELS} />
           </Select>
         </Field>
-        <Field label="凭据说明" htmlFor="adv-ev" hint="如转账流水号后四位">
-          <Input id="adv-ev" value={evidence} maxLength={200} disabled={locked} onChange={(e) => setEvidence(e.target.value)} className="h-10" data-testid="adv-evidence" />
-        </Field>
-        <Field label="备注" htmlFor="adv-note" className="sm:col-span-2">
-          <Input id="adv-note" value={note} maxLength={200} disabled={locked} onChange={(e) => setNote(e.target.value)} placeholder="可选" className="h-10" />
-        </Field>
+        <TextField label="凭据说明" id="adv-ev" value={evidence} onValue={setEvidence} maxLength={200} disabled={locked} className="h-10" data-testid="adv-evidence" hint="如转账流水号后四位" />
+        <TextField label="备注" id="adv-note" value={note} onValue={setNote} maxLength={200} disabled={locked} placeholder="可选" className="h-10" fieldClassName="sm:col-span-2" />
       </div>
       {overLimit && (
         <Notice tone="warning" title="打款后超过这个部门的备用金定额" className="mt-3" data-testid="adv-over-limit">
@@ -632,12 +582,8 @@ function SettlementDialog({ advance, kind, onClose }: { advance: PettyAdvance; k
       }
     >
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="日期" htmlFor="st-date">
-          <Input id="st-date" type="date" value={date} min={advance.advanceDate} max={session.calendarToday} disabled={locked} onChange={(e) => setDate(e.target.value)} className="h-10" />
-        </Field>
-        <Field label="金额" htmlFor="st-amount">
-          <MoneyInput id="st-amount" value={amount} disabled={locked} onChange={(e) => setAmount(e.target.value)} className="h-10" data-testid="settle-amount" />
-        </Field>
+        <TextField label="日期" id="st-date" type="date" value={date} onValue={setDate} min={advance.advanceDate} max={session.calendarToday} disabled={locked} className="h-10" />
+        <MoneyField label="金额" id="st-amount" value={amount} onValue={setAmount} disabled={locked} className="h-10" data-testid="settle-amount" />
         <Field label="方式" htmlFor="st-method">
           <Select id="st-method" value={method} disabled={locked} onChange={(e) => setMethod(e.target.value as PayMethod)}>
             <ValueOptions values={PAYMENT_METHODS} labels={PAY_METHOD_LABELS} />
@@ -646,9 +592,7 @@ function SettlementDialog({ advance, kind, onClose }: { advance: PettyAdvance; k
         <Field label="凭据说明" htmlFor="st-ev" hint="如转账流水号后四位、现金当面点清">
           <Input id="st-ev" value={evidence} maxLength={200} disabled={locked} onChange={(e) => setEvidence(e.target.value)} className="h-10" data-testid="settle-evidence" />
         </Field>
-        <Field label="备注" htmlFor="st-note" className="sm:col-span-2">
-          <Input id="st-note" value={note} maxLength={200} disabled={locked} onChange={(e) => setNote(e.target.value)} placeholder="可选" className="h-10" />
-        </Field>
+        <TextField label="备注" id="st-note" value={note} onValue={setNote} maxLength={200} disabled={locked} placeholder="可选" className="h-10" fieldClassName="sm:col-span-2" />
       </div>
       {blocking && !locked && <p className="mt-3 text-[12.5px] font-semibold text-clay">{blocking}</p>}
       {error && <Notice tone="error" title={error} className="mt-3" />}

@@ -6,7 +6,7 @@
 // 页面顶上的「结果待确认」里还能查回、按原内容重新提交（只记一次）或确认作废。
 
 import { useMemo, useState } from 'react';
-import { Link, Navigate, useSearchParams } from 'react-router';
+import { Link, Navigate } from 'react-router';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ban, Download, FilePen, HandCoins, Plus, Search, Send, Settings2, Undo2, Wallet } from 'lucide-react';
 import { CLAIM_STATUS_LABELS } from '@shared/expenses';
@@ -33,9 +33,11 @@ import { LoadFailed } from '../../components/LoadFailed';
 import { Dialog } from '../../components/Overlay';
 import { ReasonDialog } from '../../components/ReasonDialog';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, Card, Field, Input, MoneyInput, Notice, Select, Skeleton, Textarea } from '../../components/ui';
+import { Badge, Button, Card, Field, Input, MoneyInput, Notice, Select, Skeleton } from '../../components/ui';
 import { ExpenseTabs } from './ExpenseTabs';
-import { DialogActions, RowOptions } from '../inventory/formParts';
+import { DialogActions, RowOptions, TextField, AreaField } from '../inventory/formParts';
+import { useUrlPatch } from '../inventory/listParts';
+import { useRun } from '../inventory/useRun';
 
 const key = ['erp', 'petty-uses'] as const;
 type Tone = Parameters<typeof Badge>[0]['tone'];
@@ -60,7 +62,7 @@ const qs = (params: Record<string, string>) => new URLSearchParams(Object.entrie
 export function PettyUsesPage() {
   const can = useCan();
   const qc = useQueryClient();
-  const [params, setParams] = useSearchParams();
+  const [params, patch] = useUrlPatch();
   const filters = {
     department: params.get('department') ?? '',
     state: params.get('state') ?? '',
@@ -86,46 +88,30 @@ export function PettyUsesPage() {
   const [voiding, setVoiding] = useState<PettyUseRow | null>(null);
   const [unsubmitting, setUnsubmitting] = useState<PettyUseRow | null>(null);
   const [opened, setOpened] = useState<number | null>(Number(params.get('use')) || null);
-  const [busy, setBusy] = useState(false);
+  const { run, busy } = useRun({ toastErrors: true });
   const toast = useToast();
   if (!can('expense.read') && !can('petty.use')) return <Navigate to="/erp" replace />;
   const refresh = () => qc.invalidateQueries({ queryKey: key });
-  const setFilter = (k: string, v: string) => {
-    const next = new URLSearchParams(params);
-    if (v) next.set(k, v);
-    else next.delete(k);
-    next.delete('use');
-    setParams(next, { replace: true });
-  };
+  const setFilter = (k: string, v: string) => patch({ [k]: v, use: null });
   const b = board.data;
 
   const doVoid = async (reason: string) => {
     if (!voiding) return;
-    setBusy(true);
-    try {
+    await run(async () => {
       await api.post(`/api/erp/petty/uses/${voiding.id}/void`, { version: voiding.version, reason });
       toast({ tone: 'success', title: '已作废', body: `${voiding.docNo} 不再占用额度` });
       setVoiding(null);
       await refresh();
-    } catch (e) {
-      toast({ tone: 'error', title: errorMessage(e) });
-    } finally {
-      setBusy(false);
-    }
+    });
   };
   const doUnsubmit = async () => {
     if (!unsubmitting) return;
-    setBusy(true);
-    try {
+    await run(async () => {
       await api.post(`/api/erp/petty/uses/${unsubmitting.id}/unsubmit`, { version: unsubmitting.version });
       toast({ tone: 'success', title: '已撤回报销', body: unsubmitting.docNo });
       setUnsubmitting(null);
       await refresh();
-    } catch (e) {
-      toast({ tone: 'error', title: errorMessage(e) });
-    } finally {
-      setBusy(false);
-    }
+    });
   };
 
   const actions = (u: PettyUseRow) =>
@@ -605,16 +591,10 @@ function UseDialog({ board, applicants, onClose, onDone }: { board: PettyUseBoar
               <RowOptions rows={options} />
             </Select>
           </Field>
-          <Field label="申用日期" htmlFor="pu-date">
-            <Input id="pu-date" type="date" value={useDate} max={session.calendarToday} disabled={uncertain} onChange={(e) => setUseDate(e.target.value)} />
-          </Field>
+          <TextField label="申用日期" id="pu-date" type="date" value={useDate} onValue={setUseDate} max={session.calendarToday} disabled={uncertain} />
         </div>
-        <Field label="用途说明" htmlFor="pu-purpose">
-          <Input id="pu-purpose" value={purpose} maxLength={100} disabled={uncertain} onChange={(e) => setPurpose(e.target.value)} placeholder="例如：前台客用品补货" />
-        </Field>
-        <Field label="采购内容" htmlFor="pu-content">
-          <Textarea id="pu-content" rows={2} value={content} maxLength={200} disabled={uncertain} onChange={(e) => setContent(e.target.value)} placeholder="买什么、在哪买：网购一次性拖鞋 2 箱" />
-        </Field>
+        <TextField label="用途说明" id="pu-purpose" value={purpose} onValue={setPurpose} maxLength={100} disabled={uncertain} placeholder="例如：前台客用品补货" />
+        <AreaField label="采购内容" id="pu-content" rows={2} value={content} onValue={setContent} maxLength={200} disabled={uncertain} placeholder="买什么、在哪买：网购一次性拖鞋 2 箱" />
         <Field label="申用金额" htmlFor="pu-amount" hint={`可用 ${formatYuan(remaining)}`}>
           <MoneyInput id="pu-amount" value={amount} invalid={over} disabled={uncertain} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" data-testid="pu-amount" />
         </Field>
@@ -623,9 +603,7 @@ function UseDialog({ board, applicants, onClose, onDone }: { board: PettyUseBoar
             先报销已经用掉的，或请财务打款补足。
           </Notice>
         )}
-        <Field label="备注（选填）" htmlFor="pu-note">
-          <Input id="pu-note" value={note} maxLength={200} disabled={uncertain} onChange={(e) => setNote(e.target.value)} />
-        </Field>
+        <TextField label="备注（选填）" id="pu-note" value={note} onValue={setNote} maxLength={200} disabled={uncertain} />
         {error && <Notice tone={uncertain ? 'warning' : 'error'} title={error} />}
       </div>
     </Dialog>
@@ -640,8 +618,7 @@ function SubmitDialog({ use, mode, onClose, onDone }: { use: PettyUseRow; mode: 
   const [po, setPo] = useState<{ id: number; docNo: string; supplierName: string } | null>(use.purchaseOrder);
   const [q, setQ] = useState('');
   const [note, setNote] = useState(use.submitNote);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { run, busy: saving, error, setError } = useRun();
   const options = useQuery({
     queryKey: [...key, 'po-options', q],
     queryFn: () => api.get<PettyPoOption[]>(`/api/erp/petty/uses/po-options?${qs({ q: q.trim() })}`),
@@ -650,21 +627,15 @@ function SubmitDialog({ use, mode, onClose, onDone }: { use: PettyUseRow; mode: 
   });
 
   const save = async () => {
-    setError(null);
     if (!backfill) return setError('请选未补单或已补单');
     if (backfill === 'done' && !po) return setError('已补单请选对应的采购单');
-    setSaving(true);
-    try {
+    await run(async () => {
       const body = { version: use.version, backfill, purchaseOrderId: backfill === 'done' ? po!.id : null, ...(mode === 'submit' ? { note: note.trim() } : {}) };
       await api.post(`/api/erp/petty/uses/${use.id}/${mode}`, body);
       toast({ tone: 'success', title: mode === 'submit' ? '已提交报销' : '补单已更新', body: mode === 'submit' ? '财务登记报销单时就能勾这一笔' : use.docNo });
       await onDone();
       onClose();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setSaving(false);
-    }
+    });
   };
 
   return (
@@ -750,11 +721,7 @@ function SubmitDialog({ use, mode, onClose, onDone }: { use: PettyUseRow; mode: 
             )}
           </div>
         )}
-        {mode === 'submit' && (
-          <Field label="说明（选填）" htmlFor="pu-submit-note" hint="给财务的话：发票随后补、实际花了多少……">
-            <Input id="pu-submit-note" value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} />
-          </Field>
-        )}
+        {mode === 'submit' && <TextField label="说明（选填）" id="pu-submit-note" value={note} onValue={setNote} maxLength={200} hint="给财务的话：发票随后补、实际花了多少……" />}
         {error && <Notice tone="error" title={error} />}
       </div>
     </Dialog>
