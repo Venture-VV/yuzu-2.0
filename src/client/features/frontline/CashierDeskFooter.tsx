@@ -810,8 +810,9 @@ export function CashierDeskCheckout({
                         </>
                       )}
                     </span>
+                    {/* TY14：换过来以后的核对还没取到，不写「待收 ¥0.00」 */}
                     <span data-testid="checkout-due">
-                      <Money cents={payRemain} className="text-[26px] leading-none font-bold" />
+                      {pay.remaining === null ? <span className="text-[13px] text-ink-3">正在取账…</span> : <Money cents={payRemain} className="text-[26px] leading-none font-bold" />}
                     </span>
                   </div>
                   {/* 团员结账：服务费已在自己付的里（CX94），不写整张单的服务费那一行（原来写「基数 ¥0.00」看不懂） */}

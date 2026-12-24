@@ -4,13 +4,15 @@
 //    应收 ¥1,646 显示待收 ¥1,098。
 // ② 微信收的外出预付结账时自动抵：抵扣行（带押金单号）不要参考号、扫码通道正常也不拦（manualEpayProblem，与服务端 isDepositOffset
 //    一样）；汇总写「押金抵扣」看押金单号、不看备注（rowLabel）。修之前要把备注改成原交易号才结得了，改完汇总又写成「微信」。
+// ③ TY14（#977，2026-12-24）：同一位客人自己的旧核对——放下几分钟后再打开，缓存里那份是换过来以前取的、新的还在路上，先当没取到
+//    （previewFromBefore）。修之前先写旧应收，F12 照那一份进收款，别处刚收的押金不带抵扣，新的到了也不补。
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { expect } from 'vitest';
 import { test } from './steps';
 import type { CheckoutPreview } from '../src/shared/checkout';
 import { MANUAL_EPAY_REF_REQUIRED } from '../src/shared/checkout';
 import type { TagDeposit } from '../src/shared/tag-deposit';
-import { checkoutPreviewOptions, previewCovers, samePreviewPlaceholder } from '../src/client/features/frontdesk/queries';
+import { checkoutPreviewOptions, previewCovers, previewFromBefore, samePreviewPlaceholder } from '../src/client/features/frontdesk/queries';
 import { manualEpayProblem, type PayRow } from '../src/client/features/frontdesk/payments';
 import { seedPreviewOf } from '../src/client/features/frontline/cashierDeskActions';
 import { seedPresetsFor } from '../src/client/features/frontline/cashierDeskPay';
@@ -72,6 +74,50 @@ test('结账核对换了来访不拿上一单的顶着（#537 P1 ①）', async 
     expect(seedPreviewOf({ data: p, isPlaceholderData: true }, [1, 2])).toBeUndefined();
     expect(seedPreviewOf({ data: p, isPlaceholderData: false }, [3])).toBeUndefined();
     expect(seedPreviewOf({ data: undefined, isPlaceholderData: false }, [1])).toBeUndefined();
+  });
+});
+
+test('换过来以前取的核对先当没取到（TY14）', async ({ step }) => {
+  await step('previewFromBefore：换之前取的、新的还在路上才算旧；换以后取的、没在重取的、占位的、还没有的都不算', () => {
+    const q = { data: previewOf([1]), dataUpdatedAt: 1_000, isFetching: true, isPlaceholderData: false };
+    expect(previewFromBefore(q, 2_000)).toBe(true);
+    expect(previewFromBefore({ ...q, dataUpdatedAt: 2_000 }, 2_000)).toBe(false);
+    expect(previewFromBefore({ ...q, isFetching: false }, 2_000)).toBe(false);
+    // 占位那份的取回时刻是 0：补录时间、礼遇开关先顶着的照旧留着
+    expect(previewFromBefore({ ...q, dataUpdatedAt: 0, isPlaceholderData: true }, 2_000)).toBe(false);
+    expect(previewFromBefore({ ...q, data: undefined }, 2_000)).toBe(false);
+  });
+  await step('真的查询：再打开一分钟前看过的那张，还在取时算旧的；取回来就不算；只换礼遇开关时占位那份不算旧', async () => {
+    const qc = new QueryClient();
+    let answer = (_: CheckoutPreview) => {};
+    const fresh = previewOf([2], [{ depositNo: 'D2', method: 'cash', amount: 5_000, status: 'held' }]);
+    const opts = (ids: number[], giftOff = false) => ({ ...optsOf(ids, giftOff), staleTime: 5_000, queryFn: () => new Promise<CheckoutPreview>((r) => (answer = r)) });
+    qc.setQueryData(opts([1]).queryKey, previewOf([1]));
+    qc.setQueryData(opts([2]).queryKey, previewOf([2]), { updatedAt: Date.now() - 60_000 });
+    const obs = new QueryObserver<CheckoutPreview>(qc, opts([1]));
+    const off = obs.subscribe(() => {});
+    try {
+      // 刚取过的（5 秒内）不重取，照常显示
+      expect(previewFromBefore(obs.getCurrentResult(), Date.now())).toBe(false);
+      const since = Date.now();
+      obs.setOptions(opts([2]));
+      const old = obs.getCurrentResult();
+      expect(old.data).toBeDefined();
+      // 原来只看是不是占位、来访对不对得上：这一份两样都过，照它带抵扣就漏了刚收的押金
+      expect(seedPreviewOf(old, [2])).toBeDefined();
+      expect(previewFromBefore(old, since)).toBe(true);
+      answer(fresh);
+      await expect.poll(() => obs.getCurrentResult().isFetching).toBe(false);
+      expect(obs.getCurrentResult().data).toEqual(fresh);
+      expect(previewFromBefore(obs.getCurrentResult(), since)).toBe(false);
+
+      obs.setOptions(opts([2], true));
+      expect(obs.getCurrentResult()).toMatchObject({ isPlaceholderData: true, isFetching: true });
+      expect(previewFromBefore(obs.getCurrentResult(), Date.now())).toBe(false);
+    } finally {
+      off();
+      qc.clear();
+    }
   });
 });
 

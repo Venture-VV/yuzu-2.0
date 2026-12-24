@@ -4,7 +4,8 @@
 //   07 F4 减免：问金额时写清「基数 + 服务费 − 抹零 = 现在应收」，敲了金额先算出减免后的应收；
 //   09 结完按「下一位」：同组剩下的两张都列出来、都不勾（CRMZ1），不带上一位的金额；
 //   10 客诉台账按标签筛着按 F9：先问打当前筛选还是全部标签，默认当前筛选、打印页条数和台账一样；选全部标签先写明现在几条、将打几条；
-//   TY13 普通换牌、账还没取回来：对着账办的键当场说正在取哪张的账，不补办。
+//   TY13 普通换牌、账还没取回来：对着账办的键当场说正在取哪张的账，不补办；
+//   TY14 放下以后再打开同一张、别处刚收了押金：新的核对没到先不写旧应收、不能记收款，到了带上押金抵扣。
 // 08（交易号 4–32 位）在 frontline-cashier.spec.ts，11（外出时长）在 cashier-away-f2.spec.ts，12（发卡台快捷键）在 frontline-frontdesk.spec.ts；
 // 03、04、05、06 的计算与接口在 tests/frontdesk-ux-unit.test.ts、tests/bookings.test.ts、tests/frontdesk-checkout-split.test.ts。
 // 会收钱、改数据，只在门店电脑尺寸跑一次；自己发牌，用完都结掉。
@@ -365,5 +366,62 @@ test('TY13：同组点另一张、账还没取回来——⇧空格、空格、�
       page,
       visits.map((v) => v.id),
     );
+  }
+});
+
+test('TY14：放下再打开同一张、别处刚收了押金——新的核对没到先不写旧应收、不能记收款；到了带上押金抵扣', async ({ page }, info) => {
+  test.skip(info.project.name !== '门店电脑', '会收钱、改数据：只在门店电脑尺寸跑一次');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await login(page);
+  await ensureShift(page);
+  const [tag] = await freeTags(page, 1);
+  expect(tag).toBeTruthy();
+  const [v] = await checkin(page, [tag!]);
+  const isPreview = (url: URL) => url.pathname === '/api/frontdesk/checkout-preview' && url.searchParams.get('ids') === String(v!.id);
+  let release = () => {};
+  let gotAt = 0;
+  page.on('response', (r) => {
+    if (isPreview(new URL(r.url()))) gotAt = Date.now();
+  });
+  try {
+    await page.goto('/crm/cashier');
+    await expect(page.getByTestId('cashier-desk')).toBeVisible();
+    await openTag(page, tag!);
+    const due = page.getByTestId('checkout-due');
+    await expect(due).toBeVisible();
+    // 放下这一组（Esc 两次），别的电脑给他收 ¥50 押金
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('bill-tag')).toHaveCount(0);
+    const d = await page.request.post(`/api/frontdesk/visits/${v!.id}/deposits`, {
+      data: { clientKey: randomUUID(), method: 'cash', amount: 5000, reason: 'E2E 押金', kind: 'deposit', ref: '' },
+    });
+    expect(d.status(), await d.text()).toBeLessThan(300);
+    // 页面取过的 5 秒内不重取（App.tsx 的 staleTime）：等上一次取回来过了 5 秒，再打开才会先拿旧的、同时去取新的
+    expect(gotAt).toBeGreaterThan(0);
+    await expect.poll(() => Date.now() - gotAt, { timeout: 15_000 }).toBeGreaterThan(5_200);
+    const held = new Promise<void>((r) => (release = r));
+    await page.route(isPreview, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await openTag(page, tag!);
+    // 修之前：先写着放下以前的应收，F12 照那一份进收款——不带押金抵扣，新的到了也不补
+    await expect(due).toHaveCount(0);
+    await page.keyboard.press('F12');
+    const dock = page.getByTestId('pay-dock');
+    await expect(dock).toBeVisible();
+    await expect(due).toContainText('正在取账');
+    await page.keyboard.press('Enter');
+    await expect(dock).toContainText('应收还没取到');
+    release();
+    await expect(dock).toContainText('押金抵扣');
+    await expect(due).toContainText('¥');
+    await page.keyboard.press('Escape');
+  } finally {
+    release();
+    const now = (await (await page.request.get(`/api/frontdesk/visits/${v!.id}`)).json()) as { deposits: { id: number; status: string }[] };
+    for (const x of now.deposits.filter((d) => d.status === 'held')) await page.request.post(`/api/frontdesk/deposits/${x.id}/refund`, { data: { clientKey: randomUUID() } });
+    await settle(page, [v!.id]);
   }
 });
