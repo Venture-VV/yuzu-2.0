@@ -268,9 +268,9 @@ export function deptScope(dept: { id: number; name: string; warehouseId: number 
     kind: 'dept',
     dept,
     api: '/api/erp/dept-stock/docs',
-    home: `/erp/dept-stock?dept=${dept.id}`,
-    docLink: (id) => `/erp/dept-stock?dept=${dept.id}&doc=${id}`,
-    newLink: (t) => `/erp/dept-stock/new/${t}?dept=${dept.id}`,
+    home: `/erp/dept-assets?dept=${dept.id}`,
+    docLink: (id) => `/erp/dept-assets?dept=${dept.id}&doc=${id}`,
+    newLink: (t) => `/erp/dept-assets/new/${t}?dept=${dept.id}`,
   };
 }
 
@@ -1251,7 +1251,7 @@ function DocForm({
             <Link
               to={scope.home}
               className="tap relative -ml-1 flex size-8 shrink-0 items-center justify-center rounded-md text-ink-3 hover:bg-paper-2 hover:text-ink"
-              aria-label={central || direct ? '返回库存' : urgent ? '返回急采' : '返回本部门小仓'}
+              aria-label={central || direct ? '返回库存' : urgent ? '返回急采' : '返回部门资产'}
             >
               <ArrowLeft className="size-[18px]" />
             </Link>
@@ -2673,7 +2673,7 @@ function DoneView({ scope, type, doc, docs, replayed, onAgain }: { scope: FormSc
               查看单据
             </Button>
             <Button variant="secondary" onClick={() => navigate(scope.home)}>
-              {scope.dept ? '回到本部门小仓' : scope.kind === 'urgent' ? '回到急采' : '回到库存'}
+              {scope.dept ? '回到部门资产' : scope.kind === 'urgent' ? '回到急采' : '回到库存'}
             </Button>
             <Button variant="primary" onClick={onAgain}>
               再录一张{meta.title}
