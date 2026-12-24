@@ -70,7 +70,10 @@ const AssignInput = z
       .max(500, '一次最多归 500 组')
       .default([]),
     /** 勾了几样一起归（已经归过的也能换）：编码照旧不变 */
-    picked: z.object({ materialIds: z.array(Id).min(1).max(5000, '一次最多 5000 样'), categoryId: Id }).nullable().default(null),
+    picked: z
+      .object({ materialIds: z.array(Id).min(1).max(5000, '一次最多 5000 样'), categoryId: Id })
+      .nullable()
+      .default(null),
   })
   .refine((v) => v.groups.length > 0 !== !!v.picked, { message: '请选要归类的 SKU 和小类', path: ['groups'] })
   .refine((v) => new Set(v.groups.map((g) => g.text)).size === v.groups.length, { message: '同一组选了两次，请刷新后重选', path: ['groups'] });
@@ -237,7 +240,14 @@ async function importCategories(deps: Deps, raw: unknown, ctx: Ctx) {
     return {
       categories: writes.length,
       materials,
-      detail: { op: 'import', fileName: f.fileName, created: preview.createCount, updated: preview.updateCount, skipped: preview.issues.length, rows: preview.rows.filter((r) => r.action !== 'unchanged') },
+      detail: {
+        op: 'import',
+        fileName: f.fileName,
+        created: preview.createCount,
+        updated: preview.updateCount,
+        skipped: preview.issues.length,
+        rows: preview.rows.filter((r) => r.action !== 'unchanged'),
+      },
     };
   });
 }

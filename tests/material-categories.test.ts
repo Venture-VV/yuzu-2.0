@@ -22,7 +22,13 @@ const list = async () => (await api<MaterialCategoryList>(ctx.app, ctx.owner, 'G
 const cat = async (code: string): Promise<MaterialCategoryRow> => (await list()).rows.find((c) => c.code === code)!;
 const sku = (over: Body = {}): Body => ({ name: `分类物品${randomUUID().slice(0, 8)}`, inventoryUnit: '个', purchaseUnit: '个', purchaseFactorMilli: 1000, confirmSimilar: true, ...over });
 const old = async (code: string, category = '', name = `旧物品${code}`) =>
-  Number((await ctx.sql<{ id: number }[]>`INSERT INTO materials (code, name, category, inventory_unit, purchase_unit, purchase_factor_milli) VALUES (${code}, ${name}, ${category}, '个', '个', 1000) RETURNING id`)[0]!.id);
+  Number(
+    (
+      await ctx.sql<
+        { id: number }[]
+      >`INSERT INTO materials (code, name, category, inventory_unit, purchase_unit, purchase_factor_milli) VALUES (${code}, ${name}, ${category}, '个', '个', 1000) RETURNING id`
+    )[0]!.id,
+  );
 const get = async (id: number) => (await api<Material>(ctx.app, ctx.owner, 'GET', `/api/inventory/materials/${id}`)).body;
 
 beforeAll(async () => {

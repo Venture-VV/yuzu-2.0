@@ -30,9 +30,7 @@ const Classify = {
   recode: z.boolean().default(false),
 };
 const SaveOp = z.object({ clientKey: Key, ...Classify, confirmSimilar: z.boolean().default(false), code: z.string().trim().default('') });
-const ClassifyOp = z
-  .object({ clientKey: Key, ...Classify })
-  .refine((v) => v.categoryId !== undefined || v.manageMode !== undefined || v.recode, { message: '没有要改的', path: ['categoryId'] });
+const ClassifyOp = z.object({ clientKey: Key, ...Classify }).refine((v) => v.categoryId !== undefined || v.manageMode !== undefined || v.recode, { message: '没有要改的', path: ['categoryId'] });
 const ShelfOp = z.object({ clientKey: Key, barcode: MaterialInput.shape.barcode, location: MaterialInput.shape.location });
 
 const hasClientKey = (body: unknown): boolean => typeof body === 'object' && body !== null && 'clientKey' in body;
@@ -89,13 +87,27 @@ export async function saveMaterialOp(deps: Db1, id: number | null, raw: unknown,
       }
       const data = { ...m, code: numbering ? await nextMaterialCode(tx, category!) : m.code };
       const made = await insertMaterial(tx, data, { classify });
-      await writeAudit(tx, { staffId: actor.id, action: 'inventory_master_saved', targetType: 'material', targetId: made, detail: { ...data, categoryId: o.categoryId, manageMode: o.manageMode }, ip });
+      await writeAudit(tx, {
+        staffId: actor.id,
+        action: 'inventory_master_saved',
+        targetType: 'material',
+        targetId: made,
+        detail: { ...data, categoryId: o.categoryId, manageMode: o.manageMode },
+        ip,
+      });
       return made;
     }
     const before = await lockMaterial(tx, id);
     const data = { ...m, code: numbering ? await nextMaterialCode(tx, category!) : m.code };
     await updateMaterial(tx, id, data, { keepRefPrice: !canSeePrices(actor), classify });
-    await writeAudit(tx, { staffId: actor.id, action: 'inventory_master_saved', targetType: 'material', targetId: id, detail: { ...data, categoryId: o.categoryId, manageMode: o.manageMode, before }, ip });
+    await writeAudit(tx, {
+      staffId: actor.id,
+      action: 'inventory_master_saved',
+      targetType: 'material',
+      targetId: id,
+      detail: { ...data, categoryId: o.categoryId, manageMode: o.manageMode, before },
+      ip,
+    });
     return id;
   });
 }

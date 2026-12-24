@@ -35,7 +35,7 @@ import {
   SUPPLY_MODES,
 } from '@shared/supplier-profile';
 import { lockSettings } from '../../lib/rule-settings';
-import { canSeePrices, priceGuard } from './price-guard';
+import { priceGuard } from './price-guard';
 import { storeTimeZone } from '../../lib/dates';
 
 const MATERIAL_COLUMNS = (db: Db) => db`
@@ -388,7 +388,9 @@ export async function insertMaterial(db: Db, m: MaterialData, extra: SaveExtra =
 export async function updateMaterial(tx: Tx, id: number, m: MaterialData, extra: SaveExtra = {}): Promise<number> {
   // 锁物料行：与库存收发串行（改成台面日耗品时核对的部门小仓结存不会在核对后又变）
   // 任何一个仓有流水都算（部门小仓的初始库存、急采也会先于总仓有流水，v0.7.11）
-  const [before] = await tx<{ inventoryUnit: string; decimals: number; hasMoves: boolean; tracked: boolean; counterUse: boolean; replenishMode: string; code: string; category: string; categoryId: number | null }[]>`
+  const [before] = await tx<
+    { inventoryUnit: string; decimals: number; hasMoves: boolean; tracked: boolean; counterUse: boolean; replenishMode: string; code: string; category: string; categoryId: number | null }[]
+  >`
     SELECT code, category, category_id, inventory_unit, decimals, (last_move_id IS NOT NULL OR EXISTS (SELECT 1 FROM stock_moves WHERE material_id = ${id})) AS has_moves,
            tracked, counter_use, replenish_mode
     FROM materials WHERE id = ${id} FOR UPDATE`;

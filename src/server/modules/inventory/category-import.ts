@@ -212,13 +212,13 @@ export async function planCategoryImport(db: Db, f: { csv?: string; xlsxBase64?:
       writes.push({ id: c.id, code: c.code, majorName: name, name: c.name, definition: c.definition, contents: c.contents, manageMode: c.manageMode });
     }
   }
-  const renamed = writes.filter((w) => w.id !== null).filter((w) => {
-    const cur = byCode.get(w.code)!;
-    return cur.name !== w.name || cur.majorName !== w.majorName;
-  });
-  const [n] = renamed.length
-    ? await db<{ n: number }[]>`SELECT count(*)::int AS n FROM materials WHERE category_id = ANY(${renamed.map((w) => w.id!)}::bigint[])`
-    : [{ n: 0 }];
+  const renamed = writes
+    .filter((w) => w.id !== null)
+    .filter((w) => {
+      const cur = byCode.get(w.code)!;
+      return cur.name !== w.name || cur.majorName !== w.majorName;
+    });
+  const [n] = renamed.length ? await db<{ n: number }[]>`SELECT count(*)::int AS n FROM materials WHERE category_id = ANY(${renamed.map((w) => w.id!)}::bigint[])` : [{ n: 0 }];
   const digest = createHash('sha256').update(JSON.stringify({ writes, issues })).digest('hex');
   return {
     writes,
@@ -259,7 +259,9 @@ export function categoryWorkbook(list: readonly MaterialCategory[]): Buffer {
       merges,
       rows: [
         { height: 24, cells: [cell('物品分类表', 'title')] },
-        { cells: [cell('大类', 'required'), cell('', 'required'), cell('小类', 'required'), cell('', 'required'), cell('具体释义', 'optional'), cell('包含内容', 'optional'), cell('管法', 'optional')] },
+        {
+          cells: [cell('大类', 'required'), cell('', 'required'), cell('小类', 'required'), cell('', 'required'), cell('具体释义', 'optional'), cell('包含内容', 'optional'), cell('管法', 'optional')],
+        },
         { cells: [cell('编码', 'required'), cell('名称', 'required'), cell('编码', 'required'), cell('名称', 'required'), cell('', 'optional'), cell('', 'optional'), cell('', 'optional')] },
         ...list.map((c) => ({ cells: [majorCodeOf(c.code), c.majorName, c.code, c.name, c.definition, c.contents, MANAGE_MODE_LABELS[c.manageMode]].map((v) => cell(v, 'body')) })),
       ],

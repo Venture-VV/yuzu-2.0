@@ -14,3 +14,5 @@ export { actorDepartmentId, applyMove, departmentWarehouse, loadInventorySetting
 export { nextReceiptNo } from './docs';
 export { registerDeptReturnRoutes } from './dept-returns';
 export { registerRequestStopRoutes } from './request-stops';
+export { registerMaterialCategoryRoutes } from './category-admin';
+export { registerMaterialSaveRoutes } from './material-save';

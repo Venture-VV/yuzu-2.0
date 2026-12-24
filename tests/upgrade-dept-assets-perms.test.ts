@@ -16,10 +16,15 @@ beforeAll(() => {
 afterAll(async () => sql.end({ timeout: 5 }));
 
 const perms = async (key: string) =>
-  (await sql<{ permission: string }[]>`SELECT permission FROM position_suggestions WHERE position_key = ${key} AND permission IN ('inventory.master', 'inventory.category', 'inventory.department') ORDER BY permission`).map((r) => r.permission);
+  (
+    await sql<
+      { permission: string }[]
+    >`SELECT permission FROM position_suggestions WHERE position_key = ${key} AND permission IN ('inventory.master', 'inventory.category', 'inventory.department') ORDER BY permission`
+  ).map((r) => r.permission);
 const setting = async (key: string) => (await sql<{ value: unknown }[]>`SELECT value FROM settings WHERE key = ${key}`)[0]!.value;
 const adjust = async (u: string) => (await sql<{ a: unknown }[]>`SELECT permission_adjust AS a FROM staff WHERE username = ${u}`)[0]!.a;
-const check = async (t: string) => (await sql<{ e: string }[]>`SELECT pg_get_expr(conbin, conrelid) AS e FROM pg_constraint WHERE conrelid = ${t}::regclass AND conname = ${`${t}_op_type_check`}`)[0]!.e;
+const check = async (t: string) =>
+  (await sql<{ e: string }[]>`SELECT pg_get_expr(conbin, conrelid) AS e FROM pg_constraint WHERE conrelid = ${t}::regclass AND conname = ${`${t}_op_type_check`}`)[0]!.e;
 
 test('迁移 1099–1100 · 权限拆分', async ({ step }) => {
   let ops = '';
