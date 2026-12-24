@@ -18,22 +18,17 @@ import { api, ApiError, UncertainError } from '../../lib/api';
 import { formatDateTime, formatTime } from '../../lib/utils';
 import { useFrontdeskOp } from '../frontdesk/pending';
 import { roomUrl } from './roomQueries';
-import type { useAsk } from './deskKit';
 import type { RoomHolds } from './roomDeskHolds';
 import { bookingCheckin, hotelStateTargets, hotelStateText, parseGuests } from './roomDeskMerge';
-import { askNote, askTag as askTagFor, isPartyHost, roomName, tagLike } from './roomDeskModel';
+import { askNote, askTag as askTagFor, isPartyHost, roomName, tagLike, type RoomTalk } from './roomDeskModel';
 import { keyed } from '../../lib/keysMode';
 
-export interface HotelCtx {
-  kit: ReturnType<typeof useAsk>;
+export interface HotelCtx extends RoomTalk {
   staffName: string;
   canOperate: boolean;
   /** 客房改房态、撤回要「客房打扫、维修」 */
   canHousekeep: boolean;
   now: number;
-  say: (title: string, body: string | undefined, roomKey: string | null) => void;
-  no: (title: string, body?: string) => void;
-  fail: (title: string, e: unknown) => void;
   refresh: () => void;
   /** 按预约入住成功了（收起预约的提示、预约页跟着刷新） */
   bookingDone: () => void;

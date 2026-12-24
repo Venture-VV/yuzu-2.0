@@ -15,7 +15,9 @@ import { methodOptionsOf } from '../dining/DishOptionsDialog';
 import { partsText, pickedMethods } from '@shared/dishes';
 import { PartTicketsLine } from '../dining/KitchenParts';
 import { CUP_STATE_LABELS, cupRows, STATE_LABELS, ticketClock, type BarPart, type BarTicket, type TicketState } from './barDeskModel';
-import { FLAG_LABELS, FLAGS, unitOf, whoOf, type BarOrder, type CartLine, type Picking } from './barDeskOrder';
+import { unitOf, whoOf, type BarOrder, type CartLine } from './barDeskOrder';
+import { FLAG_LABELS, FLAGS } from './orderDeskCart';
+import type { Picking } from './orderDeskPick';
 
 /** 一个动作按钮（卡片上、右栏、单下面）：键、名字；soon = 暂未开放（照样能点，点了提示）；off = 灰着写原因 */
 export type BarAct = { key: string; name: string; run: () => void; soon?: boolean; off?: string | false; main?: boolean };

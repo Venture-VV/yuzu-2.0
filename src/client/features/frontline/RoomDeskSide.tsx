@@ -15,6 +15,7 @@ import { ROOM_STATUS_LABELS, asksOvernight, elapsedText, type RoomCard as Room, 
 import { CALL_TYPE_LABELS } from '@shared/technicians';
 import { CLEAN_MODE_LABELS, vipText } from '@shared/room-center-1211';
 import { usageGuestText, usageOthers } from '@shared/usages';
+import { KeyChip } from './deskKit';
 import { RoomUsageRoster, type RosterAct } from './RoomUsageRoster';
 import { rosterFits } from './roomDeskRoster';
 import { canJoinPriorityProtection, PRIORITY_PROTECT_MINUTES, waitedMinutesAt } from '@shared/vip-priority-queue';
@@ -764,18 +765,7 @@ export const KeyButtons = memo(function KeyButtons({ keys }: { keys: DeskKey[] }
   return (
     <div className="mt-2 hidden flex-wrap items-center gap-1.5 md:flex nokeys:!hidden" data-testid="room-fkeys">
       {keys.map((k) => (
-        <button
-          key={k.key}
-          type="button"
-          onClick={() => window.dispatchEvent(new KeyboardEvent('keydown', { key: k.key, bubbles: true }))}
-          className={cn(
-            'tap relative flex h-8 items-center gap-1.5 rounded-full border border-line bg-card px-2.5 text-[12.5px] font-semibold hover:border-line-strong',
-            k.st === 'ok' ? 'text-ink-2' : 'text-ink-4',
-          )}
-          title={k.st === 'wait' ? '暂未开放' : undefined}
-        >
-          <Kbd>{k.key}</Kbd> {k.name}
-        </button>
+        <KeyChip key={k.key} k={k} tone={k.st === 'ok' ? 'text-ink-2' : 'text-ink-4'} className="tap relative" title={k.st === 'wait' ? '暂未开放' : undefined} />
       ))}
     </div>
   );
