@@ -6,10 +6,12 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, Plus } from 'lucide-react';
 import { MAX_DINING_ZONES, MAX_TABLE_AREA, type DiningZone, type DiningZonesAdmin } from '@shared/dining';
+import { DISH_SHEET_ROOMS } from '@shared/dish-sheet';
 import { api, errorMessage } from '../../lib/api';
 import { composing } from '../../lib/keymap';
 import { useCan } from '../../lib/session';
 import { cn } from '../../lib/utils';
+import { DishManageLink } from '../../components/DishManageLink';
 import { Badge, Button, Card, Field, IconButton, Input, Notice, SectionTitle, Segmented, Skeleton } from '../../components/ui';
 import { Dialog } from '../../components/Overlay';
 
@@ -129,6 +131,10 @@ export function ZonesCard() {
                   {z.tableCount ? `${z.tableCount} 张桌` : '还没有桌'}
                   {z.openCount ? ` · ${z.openCount} 桌在用` : ''}
                 </span>
+                {/* 停用的不在菜品表的出餐位置那几列里，不写 */}
+                {z.active && z.dishCount !== undefined && (
+                  <DishManageLink from="餐饮设置" zone={z.name === DISH_SHEET_ROOMS ? 'rooms' : z.id} label={`${z.dishCount} 道菜`} plain={`${z.dishCount} 道菜`} />
+                )}
               </span>
               {editable && (
                 <Button size="sm" variant="ghost" className="shrink-0" onClick={() => setEditing(z)} data-testid={`dining-zone-edit-${z.name}`}>

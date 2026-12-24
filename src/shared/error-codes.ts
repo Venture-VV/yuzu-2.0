@@ -51,6 +51,10 @@ export const CLIENT_ERROR_CODES = {
   TABLE_IS_ROOM: '平板开台：包房在收银台开台（MU11），平板选桌页不列包房',
   TABLE_NOT_DINING: '选桌页点的桌已经没有客人在用餐（别的平板清了台、客人离店）：选桌页刷新，按空桌交给客人',
   EMENU_PENDING_CONTEXT_CHANGED: '平板已换门店或账号：保留待确认单，回到原门店和账号再处理',
+  // ── 菜品 SKU 表第 3.1 节：点单点不了的菜，原因下面带「去菜品管理改」直达那道菜（details 带编号；features/dining/DishBlockedNotice） ──
+  DISH_NOT_IN_ZONE: '菜不在这张桌、这个吧台的出餐位置（details.itemIds 是哪几道）',
+  DISH_NOT_ON_SALE: '菜现在不在出餐时间（details.itemId 是哪一道）',
+  ROOM_ORDER_CATEGORY: '菜在房间里不能点：菜品表「其他包房」没勾（details.itemIds 是哪几道）',
   // ── 「刚被别人改过，请刷新」：页面收到后重新取数 ──
   ASSET_CHANGED: '素材刚被改过（归档、恢复、改名、加版本）',
   BALANCE_CHANGED: '会员余额刚变过',
