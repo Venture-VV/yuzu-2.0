@@ -29,6 +29,7 @@ import { Badge, Button, Card, ConfirmCheck, Field, Input, Notice, SectionTitle, 
 import { AdminPage } from './AdminShell';
 import { DataTable } from '../../components/DataTable';
 import { rankingKey, useTechRanking } from '../technicians/queries';
+import { OnOffSwitch } from './formParts';
 
 const adminKey = ['admin', 'technician-ranking'] as const;
 
@@ -196,14 +197,13 @@ function RulesCard({ view }: { view: TechnicianRankingAdmin }) {
           </div>
         </Field>
         <Field label="综合榜（出单量）" hint="轮钟、点钟、call 钟都算；同分人气值高的在前">
-          <Segmented
+          <OnOffSwitch
             ariaLabel="综合榜算不算加钟"
-            value={draft.overallIncludesExtension ? 'on' : 'off'}
-            onChange={(v) => editable && set({ overallIncludesExtension: v === 'on' })}
-            options={[
-              { value: 'on', label: '算加钟', disabled: !editable },
-              { value: 'off', label: '不算加钟', disabled: !editable },
-            ]}
+            value={draft.overallIncludesExtension}
+            onChange={(on) => editable && set({ overallIncludesExtension: on })}
+            on="算加钟"
+            off="不算加钟"
+            disabled={!editable}
           />
         </Field>
         <Field label="谁能上榜" hint="只列在职、挂牌、今天没停牌、有照片且开了对客展示的；「全部技师」不看钟数">

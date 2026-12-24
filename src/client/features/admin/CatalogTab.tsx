@@ -40,6 +40,7 @@ import { ItemRoomGroupsPane } from './ItemRoomGroupsPane';
 import { OfficialTablePane } from './OfficialTablePane';
 import type { ItemRooms } from '@shared/room-waits';
 import { ADMIN_SECTIONS } from '@shared/admin';
+import { OnOffSwitch } from './formParts';
 
 /** 消费项目上写的「能在哪些房间做」（只读，FJ24）：没单独设的跟房型；单独设了的写几个房型、几间房 */
 function itemRoomsText(i: ItemRooms | null): string {
@@ -445,15 +446,7 @@ function ActiveSortFields({ active, setActive, sort, setSort }: { active: boolea
   return (
     <div className="grid gap-4 sm:grid-cols-2">
       <Field label="状态">
-        <Segmented
-          value={active ? 'on' : 'off'}
-          onChange={(v) => setActive(v === 'on')}
-          className="w-full"
-          options={[
-            { value: 'on', label: '启用' },
-            { value: 'off', label: '停用' },
-          ]}
-        />
+        <OnOffSwitch className="w-full" value={active} onChange={setActive} />
       </Field>
       <Field label="排序" htmlFor="c-sort" hint="数字越小越靠前">
         <Input id="c-sort" inputMode="numeric" value={sort} onChange={(e) => setSort(e.target.value.replace(/[^\d-]/g, ''))} />
@@ -744,15 +737,7 @@ function ItemDialog({ editing, onClose }: { editing: Extract<Editing, { kind: 'i
           label="需要技师"
           hint={careDefault ? '名称或分类含「护理」，默认需要技师（交给钟房派钟）；不需要的点「不需要」' : '技师功能开启后，挂这个项目要选技师与点钟 / 轮钟；也可以在后台「技师」里按分类勾选'}
         >
-          <Segmented
-            value={needsTechnician ? 'on' : 'off'}
-            onChange={(v) => setTechnicianRequired(v === 'on')}
-            ariaLabel="需要技师"
-            options={[
-              { value: 'off', label: '不需要' },
-              { value: 'on', label: '需要技师' },
-            ]}
-          />
+          <OnOffSwitch ariaLabel="需要技师" value={needsTechnician} onChange={setTechnicianRequired} on="需要技师" off="不需要" offFirst />
         </Field>
         {needsTechnician && (
           <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_160px]">

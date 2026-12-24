@@ -25,6 +25,7 @@ import { Badge, Button, Card, Notice, SectionTitle, Select, Skeleton } from '../
 import { ItemRoomsPicker, roomOptionsError, useItemRoomOptions } from './ItemRoomsPicker';
 import { useItemRoomGroups } from './ItemRoomGroupsPane';
 import { hostsItems } from './roomItemCategories';
+import { useSaving } from './useSaving';
 
 const KEY = ['admin', 'room-categories'] as const;
 const TABLE_KEY = ['admin', 'room-price-table'] as const;
@@ -351,13 +352,10 @@ function ItemRoomsDialog({ item, onClose }: { item: ServiceItem; onClose: () => 
   const toast = useToast();
   const options = useItemRoomOptions(true);
   const [rooms, setRooms] = useState<ItemRooms>({ roomCategoryIds: item.roomCategoryIds, roomSpaceIds: item.roomSpaceIds });
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, run } = useSaving();
   const none = options.data ? pickedRooms(rooms, options.data.groups).size === 0 : false;
-  const save = async () => {
-    setBusy(true);
-    setError(null);
-    try {
+  const save = () =>
+    run(async () => {
       const next = await api.put<Catalog>(`/api/items/${item.id}/rooms`, rooms);
       qc.setQueryData(qk.catalog(true), next);
       void qc.invalidateQueries({ queryKey: ['catalog'] });
@@ -366,12 +364,7 @@ function ItemRoomsDialog({ item, onClose }: { item: ServiceItem; onClose: () => 
       void qc.invalidateQueries({ queryKey: ['price-catalog'] });
       toast({ tone: 'success', title: none ? `「${item.name}」改回跟分类` : `「${item.name}」能在哪些房间做已保存` });
       onClose();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
   return (
     <Dialog
       open

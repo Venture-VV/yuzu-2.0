@@ -40,6 +40,7 @@ import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Notice, SectionTitle, Segmented, Skeleton, Spinner } from '../../components/ui';
 import { useFloorplanDetail, useFloorplans, useInvalidateFloorplans } from '../spaces/floorplans';
+import { DialogActions } from './formParts';
 
 const STATUS_TONE: Record<FloorplanBatchStatus, 'neutral' | 'pine' | 'yuzu' | 'clay' | 'lake'> = {
   converting: 'lake',
@@ -493,14 +494,14 @@ function BatchDetail({ id }: { id: number }) {
         onClose={busy ? () => {} : () => setSwitching(null)}
         title={`${switching === 'restore' ? '换回' : '启用'}批次 #${b.id}`}
         footer={
-          <>
-            <Button variant="ghost" onClick={() => setSwitching(null)} disabled={busy}>
-              取消
-            </Button>
-            <Button variant="primary" loading={busy} disabled={!restoreReasonOk} onClick={switchTo} data-testid="floorplan-activate-confirm">
-              {switching === 'restore' ? '换回' : '启用'}
-            </Button>
-          </>
+          <DialogActions
+            busy={busy}
+            onCancel={() => setSwitching(null)}
+            onConfirm={switchTo}
+            label={switching === 'restore' ? '换回' : '启用'}
+            disabled={!restoreReasonOk}
+            testId="floorplan-activate-confirm"
+          />
         }
       >
         <div className="space-y-3 text-[14px] leading-relaxed" data-testid="floorplan-activate-dialog">

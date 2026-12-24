@@ -8,9 +8,10 @@ import { api, errorMessage } from '../../lib/api';
 import { qk, useSettings } from '../../lib/queries';
 import { cn } from '../../lib/utils';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, Card, IconButton, Input, Notice, PendingBadge, SectionTitle, Segmented, Skeleton } from '../../components/ui';
+import { Badge, Button, Card, IconButton, Input, Notice, PendingBadge, SectionTitle, Skeleton } from '../../components/ui';
 import { MemberFormCard } from './MemberFormCard';
 import { MemberTagsCard } from './MemberTagsCard';
+import { OnOffSwitch } from './formParts';
 
 /** 「会员体系 → 渠道与标签」页签的内容（8.0.19 起三个分区合成一个，外框在 MembershipSection） */
 export function MembersBody() {
@@ -96,16 +97,7 @@ function ChannelsCard() {
               placeholder="渠道名称"
               data-testid={`channel-label-${i}`}
             />
-            <Segmented
-              size="sm"
-              ariaLabel={`渠道「${c.label}」`}
-              value={c.active ? 'on' : 'off'}
-              onChange={(v) => set(i, { active: v === 'on' })}
-              options={[
-                { value: 'on', label: '启用' },
-                { value: 'off', label: '停用' },
-              ]}
-            />
+            <OnOffSwitch size="sm" ariaLabel={`渠道「${c.label}」`} value={c.active} onChange={(on) => set(i, { active: on })} />
             {!c.key && <Badge tone="lake">未保存</Badge>}
             <span className="flex-1" />
             <IconButton label="上移" disabled={i === 0} onClick={() => move(i, -1)}>

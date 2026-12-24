@@ -46,6 +46,7 @@ import { ROOM_PRICE_FILE } from '@shared/room-price-sheet';
 import { TABLE_PRICE_FILE } from '@shared/table-price-sheet';
 import { ROOM_SOURCE_LABELS } from '@shared/room-center';
 import { DEPARTMENT_NAMES } from '@shared/room-center-rules';
+import { DialogActions } from './formParts';
 
 const STATE_TONE = { new: 'pine', same: 'neutral', moved: 'yuzu', inactive: 'ember' } as const;
 const CHANGE_LABEL = { new: '新建', updated: '更新', unchanged: '未变' } as const;
@@ -563,14 +564,15 @@ export function RoomTypeImportCard() {
           title="以新表为准：删掉表里没有的房型与房间"
           description="删掉以后空间台账、房态房型、停用列表里都不再列；历史单据照旧显示原房号"
           footer={
-            <>
-              <Button variant="ghost" disabled={busy === 'apply'} onClick={() => setReplaceOpen(false)}>
-                取消
-              </Button>
-              <Button variant="danger" disabled={!replaceChecked} loading={busy === 'apply'} onClick={() => void apply()} data-testid="room-type-replace-confirm">
-                确认删除并导入
-              </Button>
-            </>
+            <DialogActions
+              busy={busy === 'apply'}
+              onCancel={() => setReplaceOpen(false)}
+              onConfirm={apply}
+              label="确认删除并导入"
+              danger
+              disabled={!replaceChecked}
+              testId="room-type-replace-confirm"
+            />
           }
         >
           <div className="space-y-3 text-[13.5px]" data-testid="room-type-replace-dialog">

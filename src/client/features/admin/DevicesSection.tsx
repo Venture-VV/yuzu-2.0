@@ -38,6 +38,7 @@ import { ADMIN_SECTIONS } from '@shared/admin';
 import { AdminPage } from './AdminShell';
 import { DeviceSheetImportDialog } from './DeviceSheetImportDialog';
 import { SubPane, useGoSubTab } from '../../components/SubNav';
+import { DialogActions } from './formParts';
 
 const keys = { list: ['devices', 'admin'] as const, jobs: ['devices', 'jobs'] as const, events: ['devices', 'events'] as const, preview: ['devices', 'import'] as const };
 
@@ -300,19 +301,13 @@ function DeviceDialog({ target, devices, onClose, onSaved }: { target: { mode: '
       title={editing ? `修改设备 ${editing.code}` : '登记设备'}
       description={registry.only ? '仅登记设备资料，不参与联网或打印。' : '归属部门和实际使用部门可以不同。区域用于设备连接和分组。'}
       footer={
-        <>
+        <DialogActions busy={busy} onCancel={onClose} onConfirm={save} disabled={!draft.name.trim() || (!editing && !draft.code.trim())} testId="device-save">
           {editing && (
             <Button variant={editing.enabled ? 'danger' : 'secondary'} disabled={busy} onClick={() => void toggle()} data-testid="device-toggle" className="mr-auto">
               {registry.pending ? '确认到货' : editing.enabled ? '停用' : '启用'}
             </Button>
           )}
-          <Button variant="ghost" disabled={busy} onClick={onClose}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!draft.name.trim() || (!editing && !draft.code.trim())} onClick={() => void save()} data-testid="device-save">
-            保存
-          </Button>
-        </>
+        </DialogActions>
       }
     >
       <div className="grid gap-3 sm:grid-cols-2">

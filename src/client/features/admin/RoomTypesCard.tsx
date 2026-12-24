@@ -7,11 +7,13 @@ import { Plus } from 'lucide-react';
 import { MAX_ROOM_TYPE_NAME, ROOM_CHARGE_MODE_LABELS, type DiningRoomType, type RoomChargeMode } from '@shared/dining-v8224';
 import type { TablesAdmin } from '@shared/dining';
 import { centsToInput, formatYuan, parseYuan } from '@shared/money';
-import { api, errorMessage } from '../../lib/api';
+import { api } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, MoneyInput, Notice, PendingBadge, SectionTitle, Segmented } from '../../components/ui';
+import { DialogActions, OnOffSwitch } from './formParts';
+import { useSaving } from './useSaving';
 
 /** 「14:00」↔ 一天里的第几分钟 */
 const hhmm = (m: number | null) => (m === null ? '' : `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
@@ -90,8 +92,7 @@ function RoomTypeDialog({ target, queryKey, onClose }: { target: DiningRoomType 
   const [midGuests, setMidGuests] = useState('');
   const [roomFee, setRoomFee] = useState('');
   const [active, setActive] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, setError, run } = useSaving();
   if (target !== opened) {
     setOpened(target);
     const r = target && target !== 'new' ? target : null;
@@ -121,10 +122,8 @@ function RoomTypeDialog({ target, queryKey, onClose }: { target: DiningRoomType 
     return null;
   })();
 
-  const save = async () => {
-    setBusy(true);
-    setError(null);
-    try {
+  const save = () =>
+    run(async () => {
       const body = {
         name: name.trim(),
         chargeMode: mode,
@@ -144,28 +143,14 @@ function RoomTypeDialog({ target, queryKey, onClose }: { target: DiningRoomType 
       qc.setQueryData<TablesAdmin>(queryKey, (cur) => (cur ? { ...cur, roomTypes: next.roomTypes } : cur));
       toast({ tone: 'success', title: target === 'new' ? `已新建房型「${body.name}」` : '房型已保存' });
       onClose();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
   return (
     <Dialog
       open={!!target}
       onClose={busy ? () => {} : onClose}
       title={target === 'new' ? '新建房型' : '编辑房型'}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!!problem} onClick={save} data-testid="room-type-save">
-            保存
-          </Button>
-        </>
-      }
+      footer={<DialogActions busy={busy} onCancel={onClose} onConfirm={save} disabled={!!problem} testId="room-type-save" />}
     >
       <div className="space-y-4">
         <Field label="房型名称" htmlFor="room-type-name" hint={`最多 ${MAX_ROOM_TYPE_NAME} 字，例如小房、中房、大房`}>
@@ -208,17 +193,7 @@ function RoomTypeDialog({ target, queryKey, onClose }: { target: DiningRoomType 
             <MoneyInput id="room-type-fee" value={roomFee} onChange={(e) => setRoomFee(e.target.value)} className="w-36" data-testid="room-type-fee" />
           </Field>
         )}
-        {target !== 'new' && (
-          <Segmented
-            ariaLabel="房型状态"
-            value={active ? 'on' : 'off'}
-            onChange={(v) => setActive(v === 'on')}
-            options={[
-              { value: 'on', label: '启用' },
-              { value: 'off', label: '停用' },
-            ]}
-          />
-        )}
+        {target !== 'new' && <OnOffSwitch ariaLabel="房型状态" value={active} onChange={setActive} />}
         {problem && name.trim() && <Notice tone="warning" title={problem} />}
         {error && <Notice tone="error" title={error} />}
       </div>

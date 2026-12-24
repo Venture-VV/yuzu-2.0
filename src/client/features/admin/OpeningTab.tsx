@@ -17,6 +17,7 @@ import { Badge, Button, Card, ConfirmCheck, Field, Input, Notice, SectionTitle, 
 import { MemberHistoryImportCard } from './MemberHistoryImportCard';
 import { SubPane } from '../../components/SubNav';
 import { AdminPage } from './AdminShell';
+import { DialogActions } from './formParts';
 
 const listKey = ['opening-imports'] as const;
 
@@ -678,16 +679,7 @@ function VoidDialog({ target, importId, onClose }: { target: VoidTarget; importI
       onClose={onClose}
       title={target.kind === 'row' ? `作废「${target.row.memberName}」的期初` : `整批作废（${amount.count} 位会员）`}
       description="作废记一条「期初作废」流水，把期初余额减回去；原记录保留，会员档案保留。"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            取消
-          </Button>
-          <Button variant="danger" loading={busy} disabled={reason.trim().length < 2} onClick={() => void run()} data-testid="opening-void-confirm">
-            确认作废
-          </Button>
-        </>
-      }
+      footer={<DialogActions busy={busy} onCancel={onClose} onConfirm={run} cancelDisabled={false} label="确认作废" danger disabled={reason.trim().length < 2} testId="opening-void-confirm" />}
     >
       <div className="space-y-3">
         <p className="text-[13.5px] text-ink-2">

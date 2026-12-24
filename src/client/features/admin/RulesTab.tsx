@@ -18,6 +18,7 @@ import { ShiftModeCard } from './ShiftModeCard';
 import { TunablesCard } from './TunablesCard';
 import { SubPane } from '../../components/SubNav';
 import { AdminPage } from './AdminShell';
+import { OnOffSwitch } from './formParts';
 
 const EXAMPLE = { balance: { principal: 50000, bonus: 5000 }, amount: 11000 };
 /** 撤销时限的常用选项（小时）；null 为不限 */
@@ -250,15 +251,7 @@ export function RulesTab() {
             />
           </Field>
           <Field label="收款前必须先开班" hint="开启时充值、结账、反结账前都要先开班（页面上可以就地开班），每笔收款都记到当班的交班表（店主 2026-10-29 签认默认开启）">
-            <Segmented
-              ariaLabel="收款前必须先开班"
-              value={draft.requireOpenShift ? 'on' : 'off'}
-              onChange={(v) => setDraft({ ...draft, requireOpenShift: v === 'on' })}
-              options={[
-                { value: 'on', label: '必须先开班' },
-                { value: 'off', label: '不要求（不记班次）' },
-              ]}
-            />
+            <OnOffSwitch ariaLabel="收款前必须先开班" value={draft.requireOpenShift} onChange={(on) => setDraft({ ...draft, requireOpenShift: on })} on="必须先开班" off="不要求（不记班次）" />
           </Field>
           <Field
             label={

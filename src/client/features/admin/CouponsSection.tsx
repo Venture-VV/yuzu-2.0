@@ -64,6 +64,7 @@ import { AdminPage } from './AdminShell';
 import { CouponUsageCard } from './CouponUsageCard';
 import { CouponLedgerCard } from './CouponLedgerCard';
 import { useActiveSubTab } from '../../components/SubNav';
+import { DialogActions, OnOffSwitch } from './formParts';
 
 type Tab = 'templates' | 'rules' | 'stats' | 'usage' | 'ledger';
 // 二级页签（8.0.17）：写进地址（/admin/coupons/rules）；顺序与别的分区一样——规则在前，再是清单、统计。
@@ -598,19 +599,13 @@ function TemplateDialog({
       title={title}
       description={editing && base ? `已发 ${base.issued} 张 · ${base.createdByName} ${formatDateTime(base.createdAt)} 建` : '金额按元填；有效期按营业日算'}
       footer={
-        <>
+        <DialogActions busy={busy} onCancel={onClose} onConfirm={save} disabled={!!problem || outdated} testId="coupon-template-save">
           {problem && (
             <span className="mr-auto self-center text-[12.5px] text-ink-3" data-testid="coupon-template-problem">
               {problem}
             </span>
           )}
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!!problem || outdated} onClick={save} data-testid="coupon-template-save">
-            保存
-          </Button>
-        </>
+        </DialogActions>
       }
     >
       <div className="space-y-5" data-testid="coupon-template-dialog">
@@ -782,14 +777,13 @@ function TemplateDialog({
         </Field>
         {editing && (
           <Field label="状态" hint="停用后不能再发（自动规则也跳过）；已发的照常可用">
-            <Segmented
+            <OnOffSwitch
               ariaLabel="模板状态"
-              value={draft.active ? 'on' : 'off'}
-              onChange={(v) => set({ active: v === 'on' })}
-              options={[
-                { value: 'on', label: <span data-testid="coupon-template-active-on">启用</span>, disabled: busy },
-                { value: 'off', label: <span data-testid="coupon-template-active-off">停用</span>, disabled: busy },
-              ]}
+              value={draft.active}
+              onChange={(on) => set({ active: on })}
+              on={<span data-testid="coupon-template-active-on">启用</span>}
+              off={<span data-testid="coupon-template-active-off">停用</span>}
+              disabled={busy}
             />
           </Field>
         )}
@@ -1295,15 +1289,9 @@ function RuleDialog({ open, meta, templates, rules, onClose }: { open: boolean; 
       title="加一条发券规则"
       description="规则加上以后不能改，只能停用后另加"
       footer={
-        <>
+        <DialogActions busy={busy} onCancel={onClose} onConfirm={save} label="加上" disabled={!!problem} testId="coupon-rule-save">
           {problem && <span className="mr-auto self-center text-[12.5px] text-ink-3">{problem}</span>}
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!!problem} onClick={save} data-testid="coupon-rule-save">
-            加上
-          </Button>
-        </>
+        </DialogActions>
       }
     >
       <div className="space-y-4" data-testid="coupon-rule-dialog">
@@ -1441,16 +1429,7 @@ function StopRuleDialog({ rule, target, onClose }: { rule: CouponRule | null; ta
       open={!!rule}
       onClose={busy ? () => {} : onClose}
       title="停用这条发券规则？"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="danger" loading={busy} onClick={stop} data-testid="coupon-rule-stop-confirm">
-            停用
-          </Button>
-        </>
-      }
+      footer={<DialogActions busy={busy} onCancel={onClose} onConfirm={stop} label="停用" danger testId="coupon-rule-stop-confirm" />}
     >
       {rule && (
         <div className="space-y-3 text-[13.5px]">
@@ -1632,15 +1611,9 @@ function BatchDialog({ open, templates, onClose }: { open: boolean; templates: C
       title="生成一批无记名券"
       description="生成后在列表里导出券码交印刷；结账时输入券码使用，一码一次"
       footer={
-        <>
+        <DialogActions busy={busy} onCancel={onClose} onConfirm={submit} label={n >= 1 && n <= MAX_BATCH_COUPONS ? `生成 ${n} 张` : '生成'} disabled={!!problem} testId="coupon-batch-submit">
           {problem && <span className="mr-auto self-center text-[12.5px] text-ink-3">{problem}</span>}
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!!problem} onClick={submit} data-testid="coupon-batch-submit">
-            {n >= 1 && n <= MAX_BATCH_COUPONS ? `生成 ${n} 张` : '生成'}
-          </Button>
-        </>
+        </DialogActions>
       }
     >
       <div className="space-y-4" data-testid="coupon-batch-dialog">

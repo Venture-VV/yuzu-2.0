@@ -24,11 +24,12 @@ import {
 import { centsToInput, formatYuan, parseYuan } from '@shared/money';
 import { useCatalog } from '../../lib/queries';
 import { isTechnicianBusinessType, ROOM_BUSINESS_TYPE, SPACE_BUSINESS_TYPES } from '@shared/spaces';
-import { api, errorMessage } from '../../lib/api';
+import { api } from '../../lib/api';
 import { useCan } from '../../lib/session';
 import { LoadFailed } from '../../components/LoadFailed';
 import { useToast } from '../../components/Toast';
 import { Button, Card, Input, Notice, PendingBadge, SectionTitle, Select, Skeleton } from '../../components/ui';
+import { useSaving } from './useSaving';
 
 const key = ['admin', 'usage-rules'] as const;
 const pricesKey = ['admin', 'usage-rules', 'prices'] as const;
@@ -50,8 +51,7 @@ export function UsageRulesCard() {
   const [showAll, setShowAll] = useState<Set<string>>(new Set());
   /** 手填价格输入框里的文字（按业态）；保存后清掉 */
   const [priceText, setPriceText] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, run } = useSaving();
   if (!rules.data) return <Skeleton className="h-28" />;
   const current = draft ?? rules.data.businessTypes;
   const pricing = pricingDraft ?? rules.data.pricing ?? {};
@@ -69,10 +69,8 @@ export function UsageRulesCard() {
   const editable = can('settings.manage');
   const isDefault = current.length === DEFAULT_USAGE_BUSINESS_TYPES.length && DEFAULT_USAGE_BUSINESS_TYPES.every((t) => current.includes(t));
   const toggle = (t: string) => setDraft(current.includes(t) ? current.filter((x) => x !== t) : [...current, t]);
-  const save = async () => {
-    setBusy(true);
-    setError(null);
-    try {
+  const save = () =>
+    run(async () => {
       const next = await api.put<UsageRules>('/api/admin/usage-rules', {
         businessTypes: current,
         pricing: Object.fromEntries(Object.entries(pricing).filter(([t]) => current.includes(t))),
@@ -84,12 +82,7 @@ export function UsageRulesCard() {
       setPriceText({});
       await qc.invalidateQueries({ queryKey: ['rooms'] });
       toast({ tone: 'success', title: '开单即占用的业态与计费已保存' });
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
   return (
     <Card className="space-y-3 p-5" data-testid="usage-rules">
       <div className="flex items-center gap-2">

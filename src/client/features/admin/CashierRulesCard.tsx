@@ -13,8 +13,9 @@ import { parseRate, rateText } from '@shared/cashier-v8230';
 import { INVOICE_QR_BASE_URL } from '@shared/sales-invoices';
 import { TICKET_AUTH_ENABLED } from '@shared/grants';
 import { DEFAULT_REPEAT_MINUTES, MAX_REPEAT_MINUTES } from '@shared/repeat-order';
-import { api, errorMessage } from '../../lib/api';
+import { api } from '../../lib/api';
 import { Button, Card, Field, Input, MoneyInput, Notice, PendingBadge, SectionTitle } from '../../components/ui';
+import { useSaving } from './useSaving';
 
 export function CashierRulesCard({ rules, onSaved }: { rules: FrontdeskRules | undefined; onSaved: () => void }) {
   const [floors, setFloors] = useState<Record<keyof LineDiscountFloors, string>>({ cashier: '', duty: '', lead: '', owner: '' });
@@ -39,8 +40,7 @@ export function CashierRulesCard({ rules, onSaved }: { rules: FrontdeskRules | u
   const [unlockAuth, setUnlockAuth] = useState(false);
   const [downgradeAuth, setDowngradeAuth] = useState(false);
   const [qrBase, setQrBase] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, run } = useSaving();
   useEffect(() => {
     if (!rules) return;
     const f = rules.lineDiscountFloors ?? DEFAULT_LINE_DISCOUNT_FLOORS;
@@ -95,10 +95,8 @@ export function CashierRulesCard({ rules, onSaved }: { rules: FrontdeskRules | u
                       ? `重复下单提醒填 1–${MAX_REPEAT_MINUTES} 的整数分钟；不要提醒就把勾去掉`
                       : null;
 
-  const save = async () => {
-    setBusy(true);
-    setError(null);
-    try {
+  const save = () =>
+    run(async () => {
       await api.put('/api/frontdesk/rules', {
         lineDiscountFloors: parsed,
         compLimits: { duty: compDutyCents, lead: compLeadCents },
@@ -117,12 +115,7 @@ export function CashierRulesCard({ rules, onSaved }: { rules: FrontdeskRules | u
         invoiceQrBaseUrl: qrBase.trim(),
       });
       onSaved();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
   return (
     <Card className="p-5" data-testid="cashier-rules">

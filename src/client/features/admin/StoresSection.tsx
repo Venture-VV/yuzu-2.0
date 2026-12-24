@@ -15,6 +15,7 @@ import { LoadFailed } from '../../components/LoadFailed';
 import { Dialog } from '../../components/Overlay';
 import { Badge, Button, Card, Field, Input, Select, Skeleton } from '../../components/ui';
 import { AdminPage } from './AdminShell';
+import { DialogActions } from './formParts';
 
 interface StoresData {
   stores: StoreView[];
@@ -176,16 +177,7 @@ function StoreDialog({ target, entities, onClose, onSaved }: { target: { mode: '
       onClose={busy ? () => {} : onClose}
       title={editing ? `修改门店 ${editing.code}` : '新建门店'}
       description="门店代码 2–8 位字母或数字（例如 FT），建好以后员工、手牌、设备、客房、技师、桌台、空间都按店分开。"
-      footer={
-        <>
-          <Button variant="ghost" disabled={busy} onClick={onClose}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!draft.code.trim() || !draft.name.trim()} onClick={() => void save()} data-testid="store-save">
-            保存
-          </Button>
-        </>
-      }
+      footer={<DialogActions busy={busy} onCancel={onClose} onConfirm={save} disabled={!draft.code.trim() || !draft.name.trim()} testId="store-save" />}
     >
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="代码">
@@ -265,16 +257,7 @@ function EntityDialog({ target, onClose, onSaved }: { target: { mode: 'new' } | 
       onClose={busy ? () => {} : onClose}
       title={editing ? `修改主体「${editing.name}」` : '新建公司主体'}
       description="名称就是发票抬头；税号、地址电话、开户行、账号只作记录，打印里不会自动带出。"
-      footer={
-        <>
-          <Button variant="ghost" disabled={busy} onClick={onClose}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!draft.name.trim()} onClick={() => void save()} data-testid="entity-save">
-            保存
-          </Button>
-        </>
-      }
+      footer={<DialogActions busy={busy} onCancel={onClose} onConfirm={save} disabled={!draft.name.trim()} testId="entity-save" />}
     >
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="名称（发票抬头）" className="sm:col-span-2">

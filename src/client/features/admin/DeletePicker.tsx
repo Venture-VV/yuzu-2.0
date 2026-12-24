@@ -10,6 +10,7 @@ import { cn } from '../../lib/utils';
 import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Button, ConfirmCheck, Notice } from '../../components/ui';
+import { DialogActions } from './formParts';
 
 export interface DeleteItem {
   id: number;
@@ -157,16 +158,7 @@ export function DeletePicker({
           open
           onClose={busy ? () => {} : () => setConfirm(false)}
           title={`删除 ${live.length} 个停用的${noun}`}
-          footer={
-            <>
-              <Button variant="ghost" onClick={() => setConfirm(false)} disabled={busy}>
-                取消
-              </Button>
-              <Button variant="danger" loading={busy} disabled={!sure} onClick={() => void run()} data-testid={`${testId}-confirm`}>
-                确认删除
-              </Button>
-            </>
-          }
+          footer={<DialogActions busy={busy} onCancel={() => setConfirm(false)} onConfirm={run} label="确认删除" danger disabled={!sure} testId={`${testId}-confirm`} />}
         >
           <div className="space-y-3 text-[14px] leading-relaxed text-ink-2" data-testid={`${testId}-dialog`}>
             <p className="num break-words font-semibold text-ink">

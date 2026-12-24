@@ -12,6 +12,7 @@ import { LoadFailed } from '../../components/LoadFailed';
 import { Money } from '../../components/Money';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, ConfirmCheck, Field, Input, Notice, SectionTitle, Select, Skeleton } from '../../components/ui';
+import { useSaving } from './useSaving';
 
 const KEY = ['admin', 'play-pass'] as const;
 
@@ -23,8 +24,7 @@ export function PlayPassCard() {
   const q = useQuery({ queryKey: KEY, queryFn: () => api.get<PlayPassView>('/api/admin/play-pass') });
   const [draft, setDraft] = useState<PlayPassRules | null>(null);
   const [seen, setSeen] = useState<PlayPassView | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, run } = useSaving();
   if (q.data && q.data !== seen) {
     setSeen(q.data);
     setDraft(q.data.rules);
@@ -37,20 +37,13 @@ export function PlayPassCard() {
     const next = free.includes(t) ? free.filter((x) => x !== t) : v.leisureTypes.filter((x) => x === t || free.includes(x));
     setDraft({ ...draft, freeTypes: next.length === v.leisureTypes.length && v.leisureTypes.every((x) => next.includes(x)) ? null : next });
   };
-  const save = async () => {
-    setBusy(true);
-    setError(null);
-    try {
+  const save = () =>
+    run(async () => {
       const next = await api.put<PlayPassView>('/api/admin/play-pass', draft);
       qc.setQueryData(KEY, next);
       void qc.invalidateQueries({ queryKey: ['admin', 'play-pass', 'stats'] });
       toast({ tone: 'success', title: '已保存畅玩券规则', body: '之后结账、结束娱乐、录新生乐园门票都按新规则' });
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
   const itemOptions = (
     <>
       {v.items.map((i) => (

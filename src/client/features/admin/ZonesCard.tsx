@@ -10,8 +10,9 @@ import { api, errorMessage } from '../../lib/api';
 import { composing } from '../../lib/keymap';
 import { useCan } from '../../lib/session';
 import { cn } from '../../lib/utils';
-import { Badge, Button, Card, Field, IconButton, Input, Notice, SectionTitle, Segmented, Skeleton } from '../../components/ui';
+import { Badge, Button, Card, Field, IconButton, Input, Notice, SectionTitle, Skeleton } from '../../components/ui';
 import { Dialog } from '../../components/Overlay';
+import { DialogActions, OnOffSwitch } from './formParts';
 
 export const zonesKey = ['admin', 'dining', 'zones'] as const;
 export const useDiningZones = (enabled = true) => useQuery({ queryKey: zonesKey, queryFn: () => api.get<DiningZonesAdmin>('/api/admin/dining/zones'), enabled });
@@ -191,7 +192,14 @@ function ZoneDialog({ target, onClose }: { target: DiningZone | null; onClose: (
       onClose={busy ? () => {} : onClose}
       title={`分区「${target.name}」`}
       footer={
-        <>
+        <DialogActions
+          busy={busy === 'save'}
+          onCancel={onClose}
+          onConfirm={() => void call('save')}
+          cancelDisabled={busy !== null}
+          disabled={!n || !changed || busy === 'delete'}
+          testId="dining-zone-save"
+        >
           {target.tableCount === 0 &&
             (confirmDelete ? (
               <Button variant="danger" className="mr-auto" loading={busy === 'delete'} disabled={busy === 'save'} onClick={() => void call('delete')} data-testid="dining-zone-delete-confirm">
@@ -202,13 +210,7 @@ function ZoneDialog({ target, onClose }: { target: DiningZone | null; onClose: (
                 删掉这个分区
               </Button>
             ))}
-          <Button variant="ghost" onClick={onClose} disabled={busy !== null}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy === 'save'} disabled={!n || !changed || busy === 'delete'} onClick={() => void call('save')} data-testid="dining-zone-save">
-            保存
-          </Button>
-        </>
+        </DialogActions>
       }
     >
       <div className="space-y-4">
@@ -220,15 +222,7 @@ function ZoneDialog({ target, onClose }: { target: DiningZone | null; onClose: (
           <Input id="zone-edit-name" value={name} maxLength={MAX_TABLE_AREA} onChange={(e) => setName(e.target.value)} data-autofocus data-testid="dining-zone-edit-name" />
         </Field>
         <Field label="自助餐">
-          <Segmented
-            ariaLabel="自助餐"
-            value={buffet ? 'on' : 'off'}
-            onChange={(v) => setBuffet(v === 'on')}
-            options={[
-              { value: 'off', label: '收费台' },
-              { value: 'on', label: '自助餐' },
-            ]}
-          />
+          <OnOffSwitch ariaLabel="自助餐" value={buffet} onChange={setBuffet} on="自助餐" off="收费台" offFirst />
           <p className="mt-1.5 text-[12.5px] text-ink-3" data-testid="dining-zone-buffet-hint">
             {buffet === target.buffet
               ? buffet
@@ -240,15 +234,7 @@ function ZoneDialog({ target, onClose }: { target: DiningZone | null; onClose: (
           </p>
         </Field>
         <Field label="状态">
-          <Segmented
-            ariaLabel="状态"
-            value={active ? 'on' : 'off'}
-            onChange={(v) => setActive(v === 'on')}
-            options={[
-              { value: 'on', label: '启用' },
-              { value: 'off', label: '停用' },
-            ]}
-          />
+          <OnOffSwitch ariaLabel="状态" value={active} onChange={setActive} />
           {!active && <p className="mt-1.5 text-[12.5px] text-ink-3">停用以后这个区的桌不能开台、不能换台过来{target.openCount ? `；现在开着的 ${target.openCount} 桌照旧到结束` : ''}。</p>}
         </Field>
         {target.tableCount > 0 && <p className="text-[12.5px] text-ink-3">区里还有 {target.tableCount} 张桌（停用的也算），不能删；不想用可以停用，或者先在「桌台」里把桌挪到别的分区。</p>}

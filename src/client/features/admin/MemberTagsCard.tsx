@@ -12,6 +12,7 @@ import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Notice, PendingBadge, SectionTitle, Skeleton } from '../../components/ui';
 import { memberTagKeys, useMemberTags } from '../membership/TagPicker';
+import { useSaving } from './useSaving';
 
 export function MemberTagsCard() {
   const tags = useMemberTags();
@@ -89,8 +90,7 @@ function TagDialog({ tag, onClose, onSaved }: { tag: MemberTag | 'new' | null; o
   const toast = useToast();
   const [name, setName] = useState('');
   const [group, setGroup] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { busy, error, setError, run } = useSaving();
   const [openFor, setOpenFor] = useState<MemberTag | 'new' | null>(null);
   if (tag !== openFor) {
     setOpenFor(tag);
@@ -98,21 +98,14 @@ function TagDialog({ tag, onClose, onSaved }: { tag: MemberTag | 'new' | null; o
     setGroup(tag && tag !== 'new' ? tag.groupName : '客群');
     setError(null);
   }
-  const save = async () => {
-    setBusy(true);
-    setError(null);
-    try {
+  const save = () =>
+    run(async () => {
       if (tag === 'new') await api.post('/api/member-tags', { name: name.trim(), groupName: group.trim() });
       else if (tag) await api.put(`/api/member-tags/${tag.id}`, { expectedVersion: tag.version, name: name.trim(), groupName: group.trim() });
       toast({ tone: 'success', title: tag === 'new' ? `已建标签「${name.trim()}」` : '标签已保存' });
       onSaved();
       onClose();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
   return (
     <Dialog
       open={tag !== null}

@@ -18,7 +18,7 @@ import {
   type TechnicianAdmin,
   type TechnicianRules,
 } from '@shared/technicians';
-import { api, errorMessage } from '../../lib/api';
+import { api } from '../../lib/api';
 import { ClockroomRulesCard, CommissionCard } from './ClockroomCards';
 import { ClockroomAlertsCard } from './ClockroomAlertsCard';
 import { TechnicianImportCard } from './TechnicianImportCard';
@@ -31,6 +31,8 @@ import { Badge, Button, Card, Notice, PendingBadge, SectionTitle, Segmented, Sel
 import { AdminPage, PriceSheetLink } from './AdminShell';
 import { SubPane } from '../../components/SubNav';
 import { TechnicianDialog } from '../technicians/TechnicianDialog';
+import { OnOffSwitch } from './formParts';
+import { useSaving } from './useSaving';
 
 const adminKey = ['admin', 'technicians'] as const;
 const useTechnicianAdmin = () => useQuery({ queryKey: adminKey, queryFn: () => api.get<TechnicianAdmin>('/api/admin/technicians') });
@@ -69,30 +71,21 @@ function RulesCard() {
   const toast = useToast();
   const admin = useTechnicianAdmin();
   const [draft, setDraft] = useState<TechnicianRules | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, run } = useSaving();
   if (admin.data && !draft) setDraft(admin.data.rules);
   if (!draft || !admin.data) return <Skeleton className="h-56" />;
   const editable = can('settings.manage');
   const dirty = JSON.stringify(draft) !== JSON.stringify(admin.data.rules);
   const set = (patch: Partial<TechnicianRules>) => setDraft({ ...draft, ...patch });
-  const onOff = (v: boolean) => (v ? 'on' : 'off');
 
-  const save = async () => {
-    setBusy(true);
-    setError(null);
-    try {
+  const save = () =>
+    run(async () => {
       const next = await api.put<TechnicianAdmin>('/api/admin/technicians/rules', draft);
       qc.setQueryData(adminKey, next);
       setDraft(next.rules);
       await qc.invalidateQueries({ queryKey: ['frontdesk', 'technicians'] });
       toast({ tone: 'success', title: '技师规则已保存', body: next.rules.enabled ? '前台加项目时按新规则选技师。' : '技师功能已关闭，前台挂账与升级前一样。' });
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
   const row = (label: string, hint: string, control: React.ReactNode, pending = false) => (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
@@ -114,42 +107,25 @@ function RulesCard() {
         {row(
           '技师功能',
           '开启后，前台挂「需要技师」的项目时选技师与点钟 / 轮钟；关闭时前台挂账与升级前完全一样。',
-          <Segmented
-            ariaLabel="技师功能"
-            value={onOff(draft.enabled)}
-            onChange={(v) => editable && set({ enabled: v === 'on' })}
-            options={[
-              { value: 'off', label: '关闭', disabled: !editable },
-              { value: 'on', label: '开启', disabled: !editable },
-            ]}
-          />,
+          <OnOffSwitch ariaLabel="技师功能" value={draft.enabled} onChange={(on) => editable && set({ enabled: on })} on="开启" off="关闭" offFirst disabled={!editable} />,
         )}
         {row(
           '挂技师项目必须选技师',
           '关闭后技师项目可以先不选技师，钟房在「待派钟」里补派（不另挂一笔）；收银台补单没选技师的只记账、不派钟。没有技师的在技师业绩里单列为「未指定技师」。',
-          <Segmented
+          <OnOffSwitch
             ariaLabel="挂技师项目必须选技师"
-            value={onOff(draft.requireTechnician)}
-            onChange={(v) => editable && set({ requireTechnician: v === 'on' })}
-            options={[
-              { value: 'on', label: '必须选', disabled: !editable },
-              { value: 'off', label: '可以交给钟房派钟', disabled: !editable },
-            ]}
+            value={draft.requireTechnician}
+            onChange={(on) => editable && set({ requireTechnician: on })}
+            on="必须选"
+            off="可以交给钟房派钟"
+            disabled={!editable}
           />,
           true,
         )}
         {row(
           '价格跟技师等级',
           '多档价格的项目（专业 / 资深）按所选技师的等级取价；只有一档价格的项目不分等级。关闭后前台自己点价格档。',
-          <Segmented
-            ariaLabel="价格跟技师等级"
-            value={onOff(draft.tierByGrade)}
-            onChange={(v) => editable && set({ tierByGrade: v === 'on' })}
-            options={[
-              { value: 'on', label: '按技师等级', disabled: !editable },
-              { value: 'off', label: '前台自选', disabled: !editable },
-            ]}
-          />,
+          <OnOffSwitch ariaLabel="价格跟技师等级" value={draft.tierByGrade} onChange={(on) => editable && set({ tierByGrade: on })} on="按技师等级" off="前台自选" disabled={!editable} />,
           true,
         )}
         {row(
@@ -306,8 +282,7 @@ function ItemsCard() {
   const toast = useToast();
   const catalog = useCatalog(true);
   const [draft, setDraft] = useState<Map<number, boolean>>(new Map());
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, run } = useSaving();
   // 消费项目里删除了的不列（店主 2026-12-11，CY2）
   const items = useMemo(() => (catalog.data?.items ?? []).filter((i) => !i.deleted), [catalog.data]);
   const groups = useMemo(() => {
@@ -327,21 +302,14 @@ function ItemsCard() {
   };
   const required = items.filter((i) => i.active && value(i.id, i.technicianRequired)).length;
 
-  const save = async () => {
-    setBusy(true);
-    setError(null);
-    try {
+  const save = () =>
+    run(async () => {
       await api.put('/api/admin/technicians/items', { items: changes.map((i) => ({ id: i.id, required: draft.get(i.id)! })) });
       await qc.invalidateQueries({ queryKey: qk.catalog(true) });
       await qc.invalidateQueries({ queryKey: qk.catalog(false) });
       setDraft(new Map());
       toast({ tone: 'success', title: '需要技师的项目已保存' });
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
   return (
     <Card className="p-5" data-testid="technician-items">

@@ -35,6 +35,7 @@ import { LoadFailed } from '../../components/LoadFailed';
 import { Dialog } from '../../components/Overlay';
 import { massageScopeLabel, massageTypeLabel, parseMassageTypes } from '@shared/massage-rooms';
 import { Badge, Button, Field, Input, MoneyInput, Notice, Segmented, Select, Skeleton, Textarea } from '../../components/ui';
+import { DialogActions } from './formParts';
 
 /** 表单里的值都是输入框的字符串：金额按元、时长按分钟、时段按「7:30」 */
 interface Form {
@@ -270,16 +271,7 @@ export function PriceEntryDialog({
       width="max-w-2xl"
       title={creating ? '新增一项' : `修改「${entry.name}」`}
       description={creating ? '新增的项目排在这张表最后；名称在同一个板块、同一个分类里不能重复；别处已有同名的，会先请你确认。' : '改价留痕：记下经办人、时间与旧价 → 新价。'}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            取消
-          </Button>
-          <Button variant="primary" disabled={problems.length > 0} loading={busy} onClick={() => void save()} data-testid="price-entry-save">
-            {creating ? '新增' : '保存'}
-          </Button>
-        </>
-      }
+      footer={<DialogActions busy={busy} onCancel={onClose} onConfirm={save} cancelDisabled={false} label={creating ? '新增' : '保存'} disabled={problems.length > 0} testId="price-entry-save" />}
     >
       <div className="grid gap-4 sm:grid-cols-2" data-testid="price-entry-form">
         {creating && (

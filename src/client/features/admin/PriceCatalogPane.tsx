@@ -59,6 +59,7 @@ import { StoreLinkedPrices } from './StoreLinkedPrices';
 import { invalidatePriceCaches, PENDING_TYPES } from './priceOps';
 import { LeisureSyncNotice, RoomSyncNotice } from './PriceActivateNotices';
 import { PriceImportRoomSyncPanel } from './PriceImportRoomSyncPanel';
+import { DialogActions } from './formParts';
 
 /** 价目表的查询都在这个前缀下：改了任何一处整体刷新（概要、条目、改动记录） */
 const overviewKey = ['admin', 'price-catalog'] as const;
@@ -571,14 +572,14 @@ function SetActions({ shown, previous, onDone }: { shown: PriceCatalogSetSummary
           onClose={() => setOpen(null)}
           title={`切换生效「${shown.title}」`}
           footer={
-            <>
-              <Button variant="ghost" onClick={() => setOpen(null)}>
-                取消
-              </Button>
-              <Button variant="primary" loading={busy} onClick={() => void run('activate', { draftId: shown.id }, 'active')} data-testid="price-catalog-activate-confirm">
-                切换生效
-              </Button>
-            </>
+            <DialogActions
+              busy={busy}
+              onCancel={() => setOpen(null)}
+              onConfirm={() => void run('activate', { draftId: shown.id }, 'active')}
+              cancelDisabled={false}
+              label="切换生效"
+              testId="price-catalog-activate-confirm"
+            />
           }
         >
           <p className="text-[13px] text-ink-2">条数与表格一致（{shown.total.actual} 项）。切换后原来生效的那份换下来，可以整体回滚到它。</p>
@@ -601,14 +602,15 @@ function SetActions({ shown, previous, onDone }: { shown: PriceCatalogSetSummary
         onClose={() => setOpen(null)}
         title={`放弃草稿「${shown.title}」`}
         footer={
-          <>
-            <Button variant="ghost" onClick={() => setOpen(null)}>
-              取消
-            </Button>
-            <Button variant="danger" loading={busy} onClick={() => void run('discard', { draftId: shown.id }, 'active')} data-testid="price-catalog-discard-confirm">
-              放弃草稿
-            </Button>
-          </>
+          <DialogActions
+            busy={busy}
+            onCancel={() => setOpen(null)}
+            onConfirm={() => void run('discard', { draftId: shown.id }, 'active')}
+            cancelDisabled={false}
+            label="放弃草稿"
+            danger
+            testId="price-catalog-discard-confirm"
+          />
         }
       >
         <p className="text-[13px] text-ink-2">草稿和它的改动记录一起删掉（审计里留一条）；生效中的价目表不受影响。</p>

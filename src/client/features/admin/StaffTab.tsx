@@ -34,6 +34,7 @@ import { Badge, Button, Card, Field, Input, Notice, Segmented, Select, Skeleton 
 import { useDepartments } from '../inventory/queries';
 import { StaffAuthDialog } from './StaffAuthDialog';
 import { useDebounced } from '../../lib/useDebounced';
+import { OnOffSwitch } from './formParts';
 
 /** 专用账号（8.1.18，GW3）：不是组织里的岗位，照旧按旧岗位建 */
 const SPECIAL_ROLES = ['tablet', 'other_store', 'designer', 'room_terminal'] as const;
@@ -802,15 +803,7 @@ function StaffDialog({
         )}
         {!isNew && (
           <Field label="状态">
-            <Segmented
-              value={active ? 'on' : 'off'}
-              onChange={(v) => setActive(v === 'on')}
-              className="w-full"
-              options={[
-                { value: 'on', label: '在职' },
-                { value: 'off', label: '停用' },
-              ]}
-            />
+            <OnOffSwitch className="w-full" value={active} onChange={setActive} on="在职" />
           </Field>
         )}
         {error && <Notice tone="error" title={error} />}

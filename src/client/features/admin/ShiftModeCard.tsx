@@ -11,6 +11,7 @@ import { qk, useSettings } from '../../lib/queries';
 import { cn } from '../../lib/utils';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Input, Notice, PendingBadge, SectionTitle, Segmented, Skeleton } from '../../components/ui';
+import { OnOffSwitch } from './formParts';
 
 type DraftDrawer = Omit<CashDrawer, 'key'> & { key: string | null };
 
@@ -102,16 +103,7 @@ export function ShiftModeCard() {
               placeholder="如：2 号钱箱"
               data-testid={`drawer-label-${i}`}
             />
-            <Segmented
-              size="sm"
-              ariaLabel={`钱箱「${d.label}」`}
-              value={d.active ? 'on' : 'off'}
-              onChange={(v) => set(i, { active: v === 'on' })}
-              options={[
-                { value: 'on', label: '启用' },
-                { value: 'off', label: '停用' },
-              ]}
-            />
+            <OnOffSwitch size="sm" ariaLabel={`钱箱「${d.label}」`} value={d.active} onChange={(on) => set(i, { active: on })} />
             {!d.key && <Badge tone="lake">未保存</Badge>}
             <span className="flex-1" />
             {!d.key && (

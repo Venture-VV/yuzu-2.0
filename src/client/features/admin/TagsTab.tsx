@@ -50,6 +50,8 @@ import { BillingRulesCard } from './BillingRulesCard';
 import { MassageGiftCard } from './MassageGiftCard';
 import { GuestRulesCard } from './GuestRulesCard';
 import { MasterTagsTab } from './MasterTagsTab';
+import { OnOffSwitch } from './formParts';
+import { useSaving } from './useSaving';
 
 type AdminTag = HandTag & { cabinetTier: CabinetTier | null; inUse: boolean; lockedByName: string | null; lockedAt: string | null; cardUid: string | null };
 
@@ -660,8 +662,7 @@ function RulesCard({ rules, onSaved }: { rules: FrontdeskRules | undefined; onSa
   const [hourly, setHourly] = useState('0');
   /** 上下柜提示（8.3.36 I10）：没设上柜 / 下柜的牌按单双号提示 */
   const [parity, setParity] = useState<CabinetParity>('none');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, run } = useSaving();
   useEffect(() => {
     if (!rules) return;
     setMinutes(String(rules.selfVoidMinutes));
@@ -686,10 +687,8 @@ function RulesCard({ rules, onSaved }: { rules: FrontdeskRules | undefined; onSa
             ? `超时加收每小时填 0 到 ${formatYuan(MAX_OVERTIME_HOURLY_CENTS)}`
             : null;
 
-  const save = async () => {
-    setBusy(true);
-    setError(null);
-    try {
+  const save = () =>
+    run(async () => {
       await api.put('/api/frontdesk/rules', {
         selfVoidMinutes: n,
         lostTagFeeCents: feeCents,
@@ -698,12 +697,7 @@ function RulesCard({ rules, onSaved }: { rules: FrontdeskRules | undefined; onSa
         cabinetParity: parity,
       });
       onSaved();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
   return (
     <Card className="p-5" data-testid="frontdesk-rules">
@@ -880,14 +874,7 @@ function TagDialog({ tag, onClose, onDone }: { tag: AdminTag; onClose: () => voi
           />
         </Field>
         <Field label="启用">
-          <Segmented
-            value={active ? 'on' : 'off'}
-            onChange={(v) => setActive(v === 'on')}
-            options={[
-              { value: 'on', label: '启用' },
-              { value: 'off', label: '停用' },
-            ]}
-          />
+          <OnOffSwitch value={active} onChange={setActive} />
         </Field>
         <TagServiceField tag={tag} onDone={onDone} />
         <TagCardField tag={tag} onDone={onDone} />
@@ -941,22 +928,14 @@ function TagDialog({ tag, onClose, onDone }: { tag: AdminTag; onClose: () => voi
 function TagServiceField({ tag, onDone }: { tag: AdminTag; onDone: (message: string) => void }) {
   const [status, setStatus] = useState<TagServiceStatus>(tag.serviceStatus);
   const [note, setNote] = useState(tag.serviceNote ?? '');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, run } = useSaving();
   const blocked = status !== 'normal' && tag.inUse;
   const changed = status !== tag.serviceStatus || (status !== 'normal' && note.trim() !== (tag.serviceNote ?? ''));
-  const save = async () => {
-    setBusy(true);
-    setError(null);
-    try {
+  const save = () =>
+    run(async () => {
       await api.post(`/api/frontdesk/tags/${tag.id}/service`, { status, note: status === 'normal' ? '' : note.trim() });
       onDone(status === 'normal' ? `${tag.code} 已恢复正常，前台可以发了` : `${tag.code} 已标「${TAG_SERVICE_LABELS[status]}」，前台发不出`);
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
   return (
     <div className="rounded-lg border border-line bg-paper/60 p-4" data-testid="tag-service-field">
       <p className="text-[13px] font-semibold text-ink-2">柜子状态：暂停使用、维修中的前台发不出，改回正常就能发</p>
@@ -979,20 +958,12 @@ function TagServiceField({ tag, onDone }: { tag: AdminTag; onDone: (message: str
 function TagDeleteField({ tag, onDone }: { tag: AdminTag; onDone: (message: string) => void }) {
   const [asking, setAsking] = useState(false);
   const [sure, setSure] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const remove = async () => {
-    setBusy(true);
-    setError(null);
-    try {
+  const { busy, error, run } = useSaving();
+  const remove = () =>
+    run(async () => {
       await api.post(`/api/frontdesk/tags/${tag.id}/delete`);
       onDone(`${tag.code} 已删除`);
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
   return (
     <div className="rounded-lg border border-clay/30 p-4" data-testid="tag-delete-field">
       {!asking ? (

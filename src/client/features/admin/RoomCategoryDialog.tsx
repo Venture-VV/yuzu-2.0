@@ -22,6 +22,7 @@ import { cn } from '../../lib/utils';
 import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Button, Field, Input, Notice } from '../../components/ui';
+import { DialogActions } from './formParts';
 
 export interface CategoryPreset {
   name?: string;
@@ -123,15 +124,9 @@ export function CategoryDialog({
       title={category ? `修改房型 · ${category.name}` : '新建房型'}
       description="名称、大类、板块、种类、管哪几种业态（一种业态只归一个在用的房型）、房间编号开头字母、排序、启用或停用。"
       footer={
-        <>
+        <DialogActions busy={busy} onCancel={onClose} onConfirm={save} size="lg" disabled={!!problem} testId="room-category-save">
           {problem && <span className="mr-auto self-center text-[13px] text-clay">{problem}</span>}
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" size="lg" disabled={!!problem} loading={busy} onClick={() => void save()} data-testid="room-category-save">
-            保存
-          </Button>
-        </>
+        </DialogActions>
       }
     >
       <div className="space-y-4" data-testid="room-category-dialog">

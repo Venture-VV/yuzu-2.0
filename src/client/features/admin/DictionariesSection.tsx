@@ -34,8 +34,10 @@ import { Dialog } from '../../components/Overlay';
 import { SubPane } from '../../components/SubNav';
 import { useToast } from '../../components/Toast';
 import { LoadFailed } from '../../components/LoadFailed';
-import { Badge, Button, Card, Field, IconButton, Input, Notice, Segmented, SectionTitle, Select, Skeleton } from '../../components/ui';
+import { Badge, Button, Card, Field, IconButton, Input, Notice, SectionTitle, Select, Skeleton } from '../../components/ui';
 import { AdminPage } from './AdminShell';
+import { DialogActions, OnOffSwitch } from './formParts';
+import { useSaving } from './useSaving';
 
 export const DICTIONARY_TABS = [
   { key: 'reasons', label: '快捷原因' },
@@ -289,8 +291,7 @@ function FieldDialog({ editing, onClose }: { editing: { entity: CustomFieldEntit
   const [options, setOptions] = useState('');
   const [inList, setInList] = useState(false);
   const [active, setActive] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, setError, run } = useSaving();
   const openKey = editing ? `${editing.entity}:${def?.id ?? 'new'}:${def?.version ?? 0}` : null;
   if (openKey !== key) {
     setKey(openKey);
@@ -308,9 +309,7 @@ function FieldDialog({ editing, onClose }: { editing: { entity: CustomFieldEntit
   const ok = label.trim().length > 0 && (type !== 'select' || optionList.length > 0);
   const save = async () => {
     if (!editing) return;
-    setBusy(true);
-    setError(null);
-    try {
+    await run(async () => {
       if (def) {
         await api.put(`/api/custom-fields/defs/${def.id}`, {
           expectedVersion: def.version,
@@ -325,27 +324,14 @@ function FieldDialog({ editing, onClose }: { editing: { entity: CustomFieldEntit
       await qc.invalidateQueries({ queryKey: ['custom-fields'] });
       toast({ tone: 'success', title: def ? '字段已保存' : '字段已添加' });
       onClose();
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
+    });
   };
   return (
     <Dialog
       open={!!editing}
       onClose={onClose}
       title={editing ? `${def ? '修改' : '新增'}${CUSTOM_FIELD_ENTITY_LABELS[editing.entity]}字段` : ''}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            取消
-          </Button>
-          <Button variant="primary" disabled={!ok} loading={busy} onClick={() => void save()} data-testid="field-save">
-            保存
-          </Button>
-        </>
-      }
+      footer={<DialogActions busy={busy} onCancel={onClose} onConfirm={save} cancelDisabled={false} disabled={!ok} testId="field-save" />}
     >
       <div className="space-y-4">
         <Field label="字段名称" htmlFor="cf-label" hint={`最多 ${MAX_CUSTOM_FIELD_LABEL} 个字；启用的里面不能重名`}>
@@ -372,28 +358,8 @@ function FieldDialog({ editing, onClose }: { editing: { entity: CustomFieldEntit
           </Field>
         )}
         <div className="flex flex-wrap items-center gap-4">
-          <Segmented
-            size="sm"
-            ariaLabel="列表里显示"
-            value={inList ? 'on' : 'off'}
-            onChange={(v) => setInList(v === 'on')}
-            options={[
-              { value: 'on', label: '列表里显示' },
-              { value: 'off', label: '只在详情里' },
-            ]}
-          />
-          {def && (
-            <Segmented
-              size="sm"
-              ariaLabel="启用"
-              value={active ? 'on' : 'off'}
-              onChange={(v) => setActive(v === 'on')}
-              options={[
-                { value: 'on', label: '启用' },
-                { value: 'off', label: '停用' },
-              ]}
-            />
-          )}
+          <OnOffSwitch size="sm" ariaLabel="列表里显示" value={inList} onChange={setInList} on="列表里显示" off="只在详情里" />
+          {def && <OnOffSwitch size="sm" ariaLabel="启用" value={active} onChange={setActive} />}
         </div>
         {error && <Notice tone="error" title={error} />}
       </div>

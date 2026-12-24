@@ -23,6 +23,7 @@ import { cn, formatDate } from '../../lib/utils';
 import { LoadFailed } from '../../components/LoadFailed';
 import { Dialog } from '../../components/Overlay';
 import { Badge, Button, Card, Field, IconButton, Input, Notice, SectionTitle, Select, Skeleton } from '../../components/ui';
+import { DialogActions } from './formParts';
 
 export const itemRoomGroupsKey = ['admin', 'item-room-groups'] as const;
 const URL = '/api/admin/item-room-groups';
@@ -234,7 +235,15 @@ function GroupDialog({ target, onClose }: { target: ItemRoomGroup | null; onClos
       onClose={busy ? () => {} : onClose}
       title={`项目分类「${target.name}」`}
       footer={
-        <>
+        <DialogActions
+          busy={busy === 'save'}
+          onCancel={onClose}
+          onConfirm={() => void call('save')}
+          cancelDisabled={busy !== null}
+          label="保存名称"
+          disabled={n === target.name || busy === 'delete'}
+          testId="item-group-save"
+        >
           {target.items === 0 &&
             (confirmDelete ? (
               <Button variant="danger" className="mr-auto" loading={busy === 'delete'} disabled={busy === 'save'} onClick={() => void call('delete')} data-testid="item-group-delete-confirm">
@@ -245,13 +254,7 @@ function GroupDialog({ target, onClose }: { target: ItemRoomGroup | null; onClos
                 删掉这个项目分类
               </Button>
             ))}
-          <Button variant="ghost" onClick={onClose} disabled={busy !== null}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy === 'save'} disabled={n === target.name || busy === 'delete'} onClick={() => void call('save')} data-testid="item-group-save">
-            保存名称
-          </Button>
-        </>
+        </DialogActions>
       }
     >
       <div className="space-y-4">
@@ -512,16 +515,7 @@ function OutsideCard({ data }: { data: ItemRoomGroupsAdmin }) {
           open
           onClose={busy ? () => {} : () => setConfirm(false)}
           title={`停用 ${toStop.length} 个不在价目表里的项目？`}
-          footer={
-            <>
-              <Button variant="ghost" onClick={() => setConfirm(false)} disabled={busy}>
-                取消
-              </Button>
-              <Button variant="danger" loading={busy} onClick={() => void stop()} data-testid="item-groups-outside-confirm">
-                确认停用
-              </Button>
-            </>
-          }
+          footer={<DialogActions busy={busy} onCancel={() => setConfirm(false)} onConfirm={stop} label="确认停用" danger testId="item-groups-outside-confirm" />}
         >
           <div className="space-y-3">
             <p className="text-[13px]">停用以后前台、房态、钟房都不能再开这些项目；已开的单、历史、券和次卡照旧，不删。以后要卖可以在「消费项目」里重新启用。</p>

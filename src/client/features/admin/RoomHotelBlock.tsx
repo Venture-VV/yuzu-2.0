@@ -13,6 +13,7 @@ import { Dialog } from '../../components/Overlay';
 import { DataTable, type DataColumn } from '../../components/DataTable';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Field, Notice, Select } from '../../components/ui';
+import { DialogActions } from './formParts';
 
 /** 房型详情里「客房房型」那一格 */
 export function HotelLinkText({ d, category }: { d: RoomCategoriesAdmin; category: RoomCategory }) {
@@ -52,16 +53,7 @@ export function HotelTypeDialog({ d, category, onClose, onSaved }: { d: RoomCate
       onClose={busy ? () => {} : onClose}
       title={`客房房型 · ${category.name}`}
       description="这个房型下的客房按选的客房房型入住、收房费（门店打开「新房费计价」以前）；在这个房型下建的客房自动挂它。一个客房房型只给一个房型。"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" size="lg" loading={busy} disabled={typeId === category.hotelRoomTypeId} onClick={() => void save()} data-testid="hotel-type-save">
-            保存
-          </Button>
-        </>
-      }
+      footer={<DialogActions busy={busy} onCancel={onClose} onConfirm={save} size="lg" disabled={typeId === category.hotelRoomTypeId} testId="hotel-type-save" />}
     >
       <div className="space-y-3">
         {choices.length === 0 ? (

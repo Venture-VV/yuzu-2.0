@@ -35,6 +35,8 @@ import { Badge, Button, Card, ConfirmCheck, Field, Input, Notice, SectionTitle, 
 import { MasterSwipePendingBanner } from '../frontdesk/MasterSwipePendingBanner';
 import { startMasterSwipe, useMasterSwipePending, type MasterSwipePending } from '../frontdesk/masterSwipePending';
 import { ReaderStatusLine, useCardReader, type CardMessage } from '../frontdesk/TagCardInput';
+import { DialogActions, OnOffSwitch } from './formParts';
+import { useSaving } from './useSaving';
 
 const MASTER_TAGS_KEY = ['frontdesk', 'master-tags'] as const;
 
@@ -739,8 +741,7 @@ function MasterTagFormDialog({
   const [holderId, setHolderId] = useState('');
   const [note, setNote] = useState<CardMessage | null>(null);
   const [readingEncoder, setReadingEncoder] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, run } = useSaving();
 
   const normCode = normalizeMasterTagCode(code);
   const codeOk = MASTER_TAG_CODE_PATTERN.test(normCode);
@@ -773,9 +774,7 @@ function MasterTagFormDialog({
 
   const submit = async () => {
     if (!codeOk || !uidOk) return;
-    setBusy(true);
-    setError(null);
-    try {
+    await run(async () => {
       await api.post('/api/frontdesk/master-tags', {
         code: normCode,
         name: name.trim(),
@@ -783,11 +782,7 @@ function MasterTagFormDialog({
         holderStaffId: holderId ? Number(holderId) : null,
       });
       onDone(`已新增万能卡 ${normCode}${normUid ? `（芯片号 ${normUid}）` : ''}`);
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
+    });
   };
 
   return (
@@ -796,16 +791,7 @@ function MasterTagFormDialog({
       onClose={onClose}
       title="新增万能卡手牌"
       description="万能卡独立于客人手牌池，拥有开启全店全部锁柜权限，使用记录单列。可直接刷卡录入芯片号，也可稍后录入。"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" disabled={!codeOk || !uidOk} loading={busy} onClick={() => void submit()} data-testid="master-create-submit">
-            确认新增
-          </Button>
-        </>
-      }
+      footer={<DialogActions busy={busy} onCancel={onClose} onConfirm={submit} label="确认新增" disabled={!codeOk || !uidOk} testId="master-create-submit" />}
     >
       <div className="space-y-4">
         <Field label="万能卡编号" hint="1–16 位字母、数字、短横线或下划线，例如 M01、WN01" error={code && !codeOk ? '编号格式不正确（如 M01）' : null}>
@@ -867,17 +853,14 @@ function MasterTagEditDialog({
   const [name, setName] = useState(tag.name);
   const [holderId, setHolderId] = useState(tag.holderStaffId ? String(tag.holderStaffId) : '');
   const [active, setActive] = useState(tag.active);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, run } = useSaving();
 
   const normCode = normalizeMasterTagCode(code);
   const codeOk = MASTER_TAG_CODE_PATTERN.test(normCode);
 
   const save = async () => {
     if (!codeOk) return;
-    setBusy(true);
-    setError(null);
-    try {
+    await run(async () => {
       await api.put(`/api/frontdesk/master-tags/${tag.id}`, {
         code: normCode,
         name: name.trim(),
@@ -885,11 +868,7 @@ function MasterTagEditDialog({
         active,
       });
       onDone(`已更新万能卡 ${normCode}`);
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
+    });
   };
 
   return (
@@ -898,16 +877,7 @@ function MasterTagEditDialog({
       onClose={onClose}
       title={`编辑万能卡 ${tag.code}`}
       description="停用后该万能卡刷卡开锁会被拒绝，并记入独立日志。"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" disabled={!codeOk} loading={busy} onClick={() => void save()} data-testid="master-edit-submit">
-            保存修改
-          </Button>
-        </>
-      }
+      footer={<DialogActions busy={busy} onCancel={onClose} onConfirm={save} label="保存修改" disabled={!codeOk} testId="master-edit-submit" />}
     >
       <div className="space-y-4">
         <Field label="万能卡编号" hint={tag.openCount > 0 ? '已有开柜记录，编号不可再改' : '1–16 位字母、数字、短横线或下划线'} error={code && !codeOk ? '编号格式不正确' : null}>
@@ -927,15 +897,7 @@ function MasterTagEditDialog({
           </Select>
         </Field>
         <Field label="使用状态">
-          <Segmented<'on' | 'off'>
-            value={active ? 'on' : 'off'}
-            onChange={(v) => setActive(v === 'on')}
-            ariaLabel="万能卡启停"
-            options={[
-              { value: 'on', label: '在用' },
-              { value: 'off', label: '停用' },
-            ]}
-          />
+          <OnOffSwitch ariaLabel="万能卡启停" value={active} onChange={setActive} on="在用" />
         </Field>
         {error && <Notice tone="error" title={error} />}
       </div>
@@ -998,20 +960,14 @@ function MasterCardUidDialog({ tag, canEncoder, onClose, onDone }: { tag: Master
       title={`${tag.cardUid ? '更换' : '录入'}芯片号 · 万能卡 ${tag.code}`}
       description="将万能卡贴近读卡器自动读入，或手输 4–32 位芯片号；芯片号与普通手牌、技师工牌、权限卡全局互斥。"
       footer={
-        <>
+        <DialogActions busy={busy} onCancel={onClose} onConfirm={() => void save(normalized)} label="确认录入" disabled={!ok} testId="master-uid-save">
           {tag.cardUid && (
             <Button variant="ghost" disabled={busy} onClick={() => void save(null)} data-testid="master-uid-unbind">
               解绑芯片号
             </Button>
           )}
           <span className="flex-1" />
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" disabled={!ok} loading={busy} onClick={() => void save(normalized)} data-testid="master-uid-save">
-            确认录入
-          </Button>
-        </>
+        </DialogActions>
       }
     >
       <div className="space-y-3">
@@ -1051,37 +1007,20 @@ function MasterCardUidDialog({ tag, canEncoder, onClose, onDone }: { tag: Master
 
 function MasterTagDeleteDialog({ tag, onClose, onDone }: { tag: MasterHandTag; onClose: () => void; onDone: (msg: string) => void }) {
   const [sure, setSure] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, run } = useSaving();
 
-  const remove = async () => {
-    setBusy(true);
-    setError(null);
-    try {
+  const remove = () =>
+    run(async () => {
       await api.post(`/api/frontdesk/master-tags/${tag.id}/delete`);
       onDone(`已删除万能卡 ${tag.code}`);
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
   return (
     <Dialog
       open
       onClose={onClose}
       title={`删除万能卡 ${tag.code}`}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="danger" disabled={!sure} loading={busy} onClick={() => void remove()} data-testid="master-delete-confirm">
-            确认删除
-          </Button>
-        </>
-      }
+      footer={<DialogActions busy={busy} onCancel={onClose} onConfirm={remove} label="确认删除" danger disabled={!sure} testId="master-delete-confirm" />}
     >
       <div className="space-y-3">
         <ConfirmCheck checked={sure} onChange={setSure} tone="clay">
@@ -1193,16 +1132,7 @@ function MasterSwipeOpenDialog({
       onClose={onClose}
       title="万能卡刷开锁柜"
       description="万能卡权限可开启全店全部锁柜（男宾 / 女宾普通柜、VIP 柜、手机柜及其他柜），操作后实时写入万能卡独立操作日志。"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" disabled={!canSubmit} loading={busy} onClick={() => void submit()} data-testid="master-open-submit">
-            确认刷开并记录
-          </Button>
-        </>
-      }
+      footer={<DialogActions busy={busy} onCancel={onClose} onConfirm={submit} label="确认刷开并记录" disabled={!canSubmit} testId="master-open-submit" />}
     >
       <div className="space-y-4" data-testid="master-swipe-open-dialog">
         {hasPending && <MasterSwipePendingBanner list={pendingOps} staffId={staffId} canManage={canPickByTag} compact onSettled={onSettled} onMessage={onPendingMessage} />}

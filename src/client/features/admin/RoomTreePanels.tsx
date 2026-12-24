@@ -29,6 +29,8 @@ import { switchText } from './RoomOrderSwitchDialog';
 import { feeCell } from './roomFeePlanDraft';
 import { HotelLinkText, HotelRoomsBlock } from './RoomHotelBlock';
 import { hostsItems, itemCategoriesText } from './roomItemCategories';
+import { DialogActions } from './formParts';
+import { useSaving } from './useSaving';
 
 /** 树上点出来的对话框（页面统一放一份） */
 export type TreeDialog =
@@ -183,21 +185,7 @@ function ConfirmDialog({
   children: ReactNode;
 }) {
   return (
-    <Dialog
-      open
-      onClose={busy ? () => {} : onClose}
-      title={title}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="danger" loading={busy} onClick={onConfirm} data-testid={`${testId}-confirm`}>
-            {confirm}
-          </Button>
-        </>
-      }
-    >
+    <Dialog open onClose={busy ? () => {} : onClose} title={title} footer={<DialogActions busy={busy} onCancel={onClose} onConfirm={onConfirm} label={confirm} danger testId={`${testId}-confirm`} />}>
       <div className="text-[14px] leading-relaxed text-ink-2">{children}</div>
     </Dialog>
   );
@@ -796,25 +784,17 @@ function AutoArrangeSwitch({ spaceId, code }: { spaceId: number; code: string })
   const toast = useToast();
   const can = useCan();
   const rules = useQuery({ queryKey: RULES_KEY, queryFn: () => api.get<RoomCenterRules>('/api/admin/room-center-rules') });
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, run } = useSaving();
   if (!rules.data) return null;
   const excluded = rules.data.autoExcluded.includes(spaceId);
   const editable = can('settings.manage');
-  const toggle = async (next: boolean) => {
-    setBusy(true);
-    setError(null);
-    try {
+  const toggle = (next: boolean) =>
+    run(async () => {
       const saved = await api.put<RoomCenterRules>(`/api/admin/room-center-rules/auto-excluded/${spaceId}`, { excluded: next });
       qc.setQueryData(RULES_KEY, saved);
       void qc.invalidateQueries({ queryKey: ['room-center'] });
       toast({ tone: 'success', title: next ? `${code} 不再参加自动排房` : `${code} 参加自动排房` });
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
   return (
     <section className="space-y-2 rounded-lg border border-line p-3" data-testid="room-tree-auto-arrange">
       <h4 className="text-[13px] font-bold text-ink-2">自动排房</h4>
@@ -877,14 +857,14 @@ export function RecodeDialog({ space, version, onClose, onDone }: { space: TreeS
           : '房号就是空间编码（大写字母开头、2～8 位）。改了以后房态卡片、搜索马上用新房号，旧房号记成这一间的「旧名」别名；之前的单据照旧写旧房号，不回写。有客人在用也能改。'
       }
       footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy !== null}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy === 'save'} disabled={!!problem || next === was || (!lobby && version === null)} onClick={() => void save()} data-testid="room-tree-recode-save">
-            保存
-          </Button>
-        </>
+        <DialogActions
+          busy={busy === 'save'}
+          onCancel={onClose}
+          onConfirm={save}
+          cancelDisabled={busy !== null}
+          disabled={!!problem || next === was || (!lobby && version === null)}
+          testId="room-tree-recode-save"
+        />
       }
     >
       <div className="space-y-3">

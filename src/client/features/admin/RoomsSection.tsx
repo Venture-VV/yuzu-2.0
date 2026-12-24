@@ -30,7 +30,7 @@ import {
   type RoomType,
 } from '@shared/rooms';
 import { ADMIN_SECTIONS } from '@shared/admin';
-import { api, errorMessage } from '../../lib/api';
+import { api } from '../../lib/api';
 import { qk } from '../../lib/queries';
 import { useCan } from '../../lib/session';
 import { cn, formatDateTime } from '../../lib/utils';
@@ -53,6 +53,8 @@ import { RoomItemMatrixCard } from './RoomItemMatrixCard';
 import { RoomArrangeRulesCard, RoomBillingRulesCard } from './RoomCenterRulesCard';
 import { HallZonesCard } from './HallZonesCard';
 import { RoomTypeImportCard } from './RoomTypeImportCard';
+import { DialogActions, OnOffSwitch } from './formParts';
+import { useSaving } from './useSaving';
 
 /**
  * 二级页签（8.0.17，写进地址 /admin/rooms/<页签>）。店主 2026-12-15（FJ1）：第一个是房型与房价的树，规则分三组放一页，导入导出放最后。
@@ -183,8 +185,7 @@ function RulesCard() {
   const toast = useToast();
   const admin = useRoomsAdmin();
   const [draft, setDraft] = useState<{ enabled: boolean; checkout: string; lateFull: string; grace: string; deposit: string } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, run } = useSaving();
   const toDraft = (r: RoomRules) => ({
     enabled: r.enabled,
     checkout: minuteText(r.checkoutMinute),
@@ -217,20 +218,14 @@ function RulesCard() {
 
   const save = async () => {
     if (!next) return;
-    setBusy(true);
-    setError(null);
-    try {
+    await run(async () => {
       const data = await api.put<RoomsAdmin>('/api/admin/rooms/rules', next);
       qc.setQueryData(adminKey, data);
       setDraft(toDraft(data.rules));
       await qc.invalidateQueries({ queryKey: qk.session });
       await qc.invalidateQueries({ queryKey: ['rooms'] });
       toast({ tone: 'success', title: '客房规则已保存', body: data.rules.enabled ? '主导航有「客房」：房态、入住、押金、退房与夜审。' : '客房功能已关闭，前台与结账与升级前一样。' });
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
+    });
   };
 
   const row = (label: string, hint: string, control: React.ReactNode, pending = false) => (
@@ -265,15 +260,7 @@ function RulesCard() {
         {row(
           '客房功能',
           `开启后主导航有「客房」：房态看板、入住、押金、退房与夜审。关闭时前台、结账与升级前完全一样。现在有 ${activeRooms} 间启用的房间。`,
-          <Segmented
-            ariaLabel="客房功能"
-            value={draft.enabled ? 'on' : 'off'}
-            onChange={(v) => editable && set({ enabled: v === 'on' })}
-            options={[
-              { value: 'off', label: '关闭', disabled: !editable },
-              { value: 'on', label: '开启', disabled: !editable },
-            ]}
-          />,
+          <OnOffSwitch ariaLabel="客房功能" value={draft.enabled} onChange={(on) => editable && set({ enabled: on })} on="开启" off="关闭" offFirst disabled={!editable} />,
         )}
         {row(
           '全天房退房时间',
@@ -401,8 +388,7 @@ function TypeDialog({ target, onClose }: { target: RoomType | 'new' | null; onCl
   const [active, setActive] = useState(true);
   /** 会员价（8.0.20）：L1–L6 各一格，空着 = 这一档不单独设（用比它低的最近一档；都没设就是门市价） */
   const [memberPrices, setMemberPrices] = useState<string[]>(() => Array.from({ length: 6 }, () => ''));
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, setError, run } = useSaving();
   const [opened, setOpened] = useState<typeof target>(null);
   if (target !== opened) {
     setOpened(target);
@@ -437,10 +423,8 @@ function TypeDialog({ target, onClose }: { target: RoomType | 'new' | null; onCl
     order >= 0 &&
     order <= 9999;
 
-  const save = async () => {
-    setBusy(true);
-    setError(null);
-    try {
+  const save = () =>
+    run(async () => {
       const body = {
         name: name.trim(),
         kind,
@@ -455,28 +439,14 @@ function TypeDialog({ target, onClose }: { target: RoomType | 'new' | null; onCl
       void qc.invalidateQueries({ queryKey: ['rooms'] });
       toast({ tone: 'success', title: target === 'new' ? `已新建房型「${body.name}」` : '房型已保存' });
       onClose();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
   return (
     <Dialog
       open={!!target}
       onClose={busy ? () => {} : onClose}
       title={target === 'new' ? '新建房型' : '编辑房型'}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!ok} onClick={save} data-testid="rooms-type-save">
-            保存
-          </Button>
-        </>
-      }
+      footer={<DialogActions busy={busy} onCancel={onClose} onConfirm={save} disabled={!ok} testId="rooms-type-save" />}
     >
       <div className="space-y-4">
         <Field label="房型名称" htmlFor="room-type-name" hint={`最多 ${MAX_ROOM_TYPE_NAME} 字，例如 标准间、大床房、钟点房`}>
@@ -550,17 +520,7 @@ function TypeDialog({ target, onClose }: { target: RoomType | 'new' | null; onCl
             ：改价只影响之后的入住，在住的客人按入住时的房价。
           </p>
         )}
-        {target !== 'new' && (
-          <Segmented
-            ariaLabel="房型状态"
-            value={active ? 'on' : 'off'}
-            onChange={(v) => setActive(v === 'on')}
-            options={[
-              { value: 'on', label: '启用' },
-              { value: 'off', label: '停用' },
-            ]}
-          />
-        )}
+        {target !== 'new' && <OnOffSwitch ariaLabel="房型状态" value={active} onChange={setActive} />}
         {error && <Notice tone="error" title={error} />}
       </div>
     </Dialog>
@@ -656,8 +616,7 @@ function RoomDialog({
   const [typeId, setTypeId] = useState<number | null>(null);
   const [sortOrder, setSortOrder] = useState('0');
   const [active, setActive] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, setError, run } = useSaving();
   const [opened, setOpened] = useState<typeof target>(null);
   if (target !== opened) {
     setOpened(target);
@@ -691,10 +650,8 @@ function RoomDialog({
     order >= 0 &&
     order <= 9999;
 
-  const save = async () => {
-    setBusy(true);
-    setError(null);
-    try {
+  const save = () =>
+    run(async () => {
       const body = {
         roomNo: spaceId !== null ? '' : roomNo.trim(),
         floor: floor.trim(),
@@ -711,28 +668,14 @@ function RoomDialog({
       const name = chosen ? chosen.code : body.roomNo;
       toast({ tone: 'success', title: target === 'new' ? `已新建房间「${name}」` : '房间已保存' });
       onClose();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
   return (
     <Dialog
       open={!!target}
       onClose={busy ? () => {} : onClose}
       title={target === 'new' ? '新建房间' : '编辑房间'}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!ok} onClick={save} data-testid="rooms-room-save">
-            保存
-          </Button>
-        </>
-      }
+      footer={<DialogActions busy={busy} onCancel={onClose} onConfirm={save} disabled={!ok} testId="rooms-room-save" />}
     >
       <div className="space-y-4">
         {(spaces.length > 0 || current?.spaceId) && (
@@ -809,17 +752,7 @@ function RoomDialog({
             ))}
           </Select>
         </Field>
-        {target !== 'new' && (
-          <Segmented
-            ariaLabel="房间状态"
-            value={active ? 'on' : 'off'}
-            onChange={(v) => setActive(v === 'on')}
-            options={[
-              { value: 'on', label: '启用' },
-              { value: 'off', label: '停用' },
-            ]}
-          />
-        )}
+        {target !== 'new' && <OnOffSwitch ariaLabel="房间状态" value={active} onChange={setActive} />}
         {error && <Notice tone="error" title={error} />}
       </div>
     </Dialog>
