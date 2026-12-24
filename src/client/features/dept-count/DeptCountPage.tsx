@@ -10,8 +10,9 @@ import { cn, formatDateTime } from '../../lib/utils';
 import { EmptyState } from '../../components/EmptyState';
 import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { ReasonDialog } from '../../components/ReasonDialog';
-import { Badge, Button, Card, Notice, Select, Skeleton } from '../../components/ui';
+import { Badge, Button, Card, ConfirmCheck, Notice, Select, Skeleton } from '../../components/ui';
 import { ErpPage } from '../erp/ErpHome';
+import { useCan } from '../../lib/session';
 import { useDeptMeta } from '../dept-stock/queries';
 import { CountRecord } from './CountCheckPage';
 import { useCount, useCountSend, useDeptCounts } from './queries';
@@ -34,8 +35,12 @@ export function DeptCountPage() {
   const navigate = useNavigate();
   const { send, busy, error } = useCountSend();
   const pending = useErpPending(['stock_count']);
+  const can = useCan();
+  // 没动过的按这一期该不该盘；换了部门重新按那个部门算
+  const [picked, setPicked] = useState<{ dept: number; on: boolean } | null>(null);
+  const withAssets = picked && picked.dept === dept?.id ? picked.on : !!q.data?.assets.due;
   const start = async () => {
-    const r = await send({ url: '', body: { departmentId: dept!.id }, summary: `${dept!.name}开始盘点` });
+    const r = await send({ url: '', body: { departmentId: dept!.id, withAssets }, summary: `${dept!.name}开始盘点` });
     if (r.ok) navigate(`/erp/dept-count/${r.count.id}`);
   };
   return (
@@ -44,13 +49,20 @@ export function DeptCountPage() {
       description="一处一处盘：对的不用填，只填有差异的。"
       actions={
         departments.length > 1 && dept ? (
-          <Select aria-label="部门" value={dept.id} onChange={(e) => setParams({ dept: e.target.value }, { replace: true })} fullWidth={false} className="w-40" data-testid="count-dept">
-            {departments.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name}
-              </option>
-            ))}
-          </Select>
+          <div className="flex flex-wrap items-center gap-3">
+            {can('deptStock.audit') && (
+              <Link to="/erp/dept-count/overview" className="text-[13px] font-semibold text-lake underline-offset-2 hover:underline" data-testid="count-overview-link">
+                各部门盘到哪
+              </Link>
+            )}
+            <Select aria-label="部门" value={dept.id} onChange={(e) => setParams({ dept: e.target.value }, { replace: true })} fullWidth={false} className="w-40" data-testid="count-dept">
+              {departments.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
+            </Select>
+          </div>
         ) : undefined
       }
     >
@@ -93,6 +105,11 @@ export function DeptCountPage() {
                 )
               )}
             </Card>
+            {!q.data!.open && q.data!.canCount && q.data!.assets.total > 0 && (
+              <ConfirmCheck checked={withAssets} onChange={(on) => setPicked({ dept: dept.id, on })}>
+                这次一起盘设备和软件账号（{q.data!.assets.total} 件，{q.data!.assets.lastOn ? `上次 ${q.data!.assets.lastOn} 盘的` : '还没盘过'}）
+              </ConfirmCheck>
+            )}
             <Recent list={q.data!.recent} />
           </>
         )}

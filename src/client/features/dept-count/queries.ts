@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { CountDetail, CountResult, CountSpotDetail, DeptCounts } from '@shared/dept-count';
+import type { CountAsset, CountDetail, CountOverviewRow, CountResult, CountSpotDetail, DeptCounts, MissingAsset } from '@shared/dept-count';
 import { api, ApiError, errorMessage, UncertainError } from '../../lib/api';
 import { sendErpOp } from '../../lib/erpPending';
 import { useLivePoll } from '../../lib/livePoll';
@@ -28,6 +28,14 @@ export function useCount(id: number) {
   return q;
 }
 export const useCountResult = (id: number) => useQuery({ queryKey: [...ck, 'result', id], queryFn: () => api.get<CountResult>(`${COUNT_API}/${id}/result`), staleTime: 0 });
+
+export const useCountOverview = (enabled: boolean) => useQuery({ queryKey: [...ck, 'overview'], queryFn: () => api.get<CountOverviewRow[]>(`${COUNT_API}/overview`), enabled });
+export const useMissingAssets = (enabled: boolean) => useQuery({ queryKey: [...ck, 'missing'], queryFn: () => api.get<MissingAsset[]>(`${COUNT_API}/missing`), enabled });
+/** 扫码、输编号找一件设备，不管哪个部门的 */
+export const findAsset = (no: string) =>
+  api.get<{ id: number; no: string; name: string; departmentId: number | null; departmentName: string | null; keeper: string; location: string }>(
+    `${COUNT_API}/find-asset?no=${encodeURIComponent(no)}`,
+  );
 
 /** 打开一处就是领下它；别人正在盘的会被拒绝，点「我来接着盘」再领 */
 export const claimSpot = (id: number, placeId: number, takeover: boolean) => api.post<CountSpotDetail>(`${COUNT_API}/${id}/spots/${placeId}/claim`, { takeover });
@@ -81,21 +89,26 @@ export interface SpotDraft {
   adds: number[];
   /** 不在这里的 */
   removed: number[];
+  /** 设备、虚拟资产点了什么：键是 fixed-12、virtual-3 */
+  marks: Record<string, { state: 'here' | 'missing' | 'broken' | 'unused'; note: string }>;
+  /** 扫到的、这一处原来没列的设备 */
+  scanned: CountAsset[];
 }
-export const EMPTY_DRAFT: SpotDraft = { fills: {}, adds: [], removed: [] };
+export const EMPTY_DRAFT: SpotDraft = { fills: {}, adds: [], removed: [], marks: {}, scanned: [] };
 const draftKey = (id: number, placeId: number) => `yuzu.deptCount.${id}.${placeId}`;
 
 export function readSpotDraft(id: number, placeId: number): SpotDraft {
   try {
     const d = JSON.parse(localStorage.getItem(draftKey(id, placeId)) ?? 'null') as SpotDraft | null;
-    return d && typeof d.fills === 'object' && Array.isArray(d.adds) && Array.isArray(d.removed) ? d : EMPTY_DRAFT;
+    return d && typeof d.fills === 'object' && Array.isArray(d.adds) && Array.isArray(d.removed) ? { ...EMPTY_DRAFT, ...d } : EMPTY_DRAFT;
   } catch {
     return EMPTY_DRAFT;
   }
 }
 export function writeSpotDraft(id: number, placeId: number, d: SpotDraft | null) {
   try {
-    if (!d || (Object.keys(d.fills).length === 0 && d.adds.length === 0 && d.removed.length === 0)) localStorage.removeItem(draftKey(id, placeId));
+    if (!d || (Object.keys(d.fills).length === 0 && d.adds.length === 0 && d.removed.length === 0 && Object.keys(d.marks).length === 0 && d.scanned.length === 0))
+      localStorage.removeItem(draftKey(id, placeId));
     else localStorage.setItem(draftKey(id, placeId), JSON.stringify(d));
   } catch {
     // 本机存不了就只在这一页记着，不影响提交

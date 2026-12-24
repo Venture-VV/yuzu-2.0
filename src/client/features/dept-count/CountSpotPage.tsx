@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { MapPinOff, RotateCcw } from 'lucide-react';
-import type { CountItem, CountSpotDetail } from '@shared/dept-count';
+import { VIRTUAL_SPOT, type CountItem, type CountSpotDetail } from '@shared/dept-count';
 import { formatQty, parseQty } from '@shared/quantity';
 import { ApiError, errorMessage } from '../../lib/api';
 import { useErpPending } from '../../lib/erpPending';
@@ -18,6 +18,7 @@ import { deptMaterial } from '../inventory/DocFormPage';
 import { MaterialPicker } from '../inventory/inputs';
 import { useDeptMeta, useDeptStock } from '../dept-stock/queries';
 import { BackTo, nextSpot } from './DeptCountPage';
+import { SpotAssets, useSpotAssets } from './SpotAssets';
 import { claimSpot, EMPTY_DRAFT, readSpotDraft, useCount, useCountSend, writeSpotDraft, type SpotDraft } from './queries';
 
 export function CountSpotPage() {
@@ -69,7 +70,7 @@ function Spot({ id, placeId }: { id: number; placeId: number }) {
           </Notice>
         )}
         {!data && !problem && <Skeleton className="h-64" />}
-        {data && !problem && <SpotForm id={id} placeId={placeId} data={data} deptId={count.data?.department.id ?? null} reload={() => claim(false)} />}
+        {data && !problem && <SpotForm id={id} placeId={placeId} data={data} deptId={count.data?.department.id ?? null} withAssets={!!count.data?.withAssets} reload={() => claim(false)} />}
       </div>
     </ErpPage>
   );
@@ -94,7 +95,7 @@ function toRow(item: CountItem, d: SpotDraft, added: boolean): Row {
   return milli === null || milli < 0 ? { ...base, state: 'bad' } : { ...base, milli, state: 'fill' };
 }
 
-function SpotForm({ id, placeId, data, deptId, reload }: { id: number; placeId: number; data: CountSpotDetail; deptId: number | null; reload: () => Promise<void> }) {
+function SpotForm({ id, placeId, data, deptId, withAssets, reload }: { id: number; placeId: number; data: CountSpotDetail; deptId: number | null; withAssets: boolean; reload: () => Promise<void> }) {
   const navigate = useNavigate();
   const toast = useToast();
   const qc = useQueryClient();
@@ -139,8 +140,12 @@ function SpotForm({ id, placeId, data, deptId, reload }: { id: number; placeId: 
   ];
   // 要重数的排最前：盘完以后又有收发的只有那几样
   rows.sort((a, b) => Number(b.item.stale) - Number(a.item.stale));
+  const assets = useSpotAssets(data, draft);
   const matches = rows.filter((r) => r.state === 'match');
   const fills = rows.filter((r) => r.state === 'fill');
+  /** 按「应有」算对的、没点的设备算在 */
+  const agree = matches.length + assets.unmarked.length;
+  const told = fills.length + assets.touched.length;
   const must = rows.find((r) => r.state === 'must');
   const bad = rows.find((r) => r.state === 'bad');
   const blocked = pending.length > 0 ? '上一次的结果待确认，请先在页面上方处理' : bad ? `「${bad.item.name}」的数量不对` : must ? `「${must.item.name}」要填这里有多少` : null;
@@ -163,7 +168,11 @@ function SpotForm({ id, placeId, data, deptId, reload }: { id: number; placeId: 
       bookMilli: r.item.bookMilli,
       add: r.added,
     }));
-    const r = await send({ url: `/${id}/spots/${placeId}/save`, body: { version: data.spot.version, done, lines, removed }, summary: `${done ? '盘完' : '先存'}「${data.spot.name}」` });
+    const r = await send({
+      url: `/${id}/spots/${placeId}/save`,
+      body: { version: data.spot.version, done, lines, removed, assets: assets.body(done) },
+      summary: `${done ? '盘完' : '先存'}「${data.spot.name}」`,
+    });
     if (r.ok) {
       writeSpotDraft(id, placeId, null);
       setDraft(EMPTY_DRAFT);
@@ -187,7 +196,8 @@ function SpotForm({ id, placeId, data, deptId, reload }: { id: number; placeId: 
       {/* 提交在路上时先不让改：改了也不会跟着这一次交上去（R37） */}
       <fieldset disabled={busy} className="min-w-0 space-y-4">
         {data.spot.note && <p className="text-[13px] text-ink-3">{data.spot.note}</p>}
-        {rows.length === 0 ? (
+        {withAssets && <SpotAssets spotId={placeId} deptId={deptId} assets={assets} onChange={patch} />}
+        {placeId === VIRTUAL_SPOT ? null : rows.length === 0 ? (
           <EmptyState art="calm" title="这里没有登记东西" description="看一眼，有的话在下面搜出来、填上数量；没有就点「盘完这一处」。" />
         ) : (
           <Card className="overflow-hidden">
@@ -211,31 +221,30 @@ function SpotForm({ id, placeId, data, deptId, reload }: { id: number; placeId: 
             </div>
           </Card>
         )}
-        <div>
-          <p className="mb-1.5 text-[13px] font-semibold text-ink-2">这里还有没列出来的？</p>
-          <MaterialPicker
-            materials={materials}
-            taken={new Set(rows.map((r) => r.item.materialId))}
-            onPick={(m) => patch(removed.includes(m.id) ? { removed: removed.filter((x) => x !== m.id) } : { adds: [...draft.adds, m.id] })}
-            placeholder="搜名称、编码或拼音首字母"
-          />
-        </div>
+        {placeId !== VIRTUAL_SPOT && (
+          <div>
+            <p className="mb-1.5 text-[13px] font-semibold text-ink-2">这里还有没列出来的？</p>
+            <MaterialPicker
+              materials={materials}
+              taken={new Set(rows.map((r) => r.item.materialId))}
+              onPick={(m) => patch(removed.includes(m.id) ? { removed: removed.filter((x) => x !== m.id) } : { adds: [...draft.adds, m.id] })}
+              placeholder="搜名称、编码或拼音首字母"
+            />
+          </div>
+        )}
       </fieldset>
       {error && <Notice tone="error" title={error} data-testid="count-spot-error" />}
       <footer className="sticky bottom-0 z-10 -mx-4 flex flex-wrap items-center gap-2 border-t border-line bg-card/95 px-4 py-3 backdrop-blur md:-mx-7 md:px-7">
         <p className="min-w-0 basis-full text-[12.5px] text-ink-2 empty:hidden sm:flex-1 sm:basis-40">
-          {blocked ??
-            (fills.length > 0 || matches.length > 0
-              ? `${fills.length > 0 ? `填了 ${fills.length} 样` : ''}${fills.length > 0 && matches.length > 0 ? '，' : ''}${matches.length > 0 ? `${matches.length} 样按「应有」算对` : ''}`
-              : '')}
+          {blocked ?? [told > 0 && `填了 ${told} 样`, agree > 0 && `${agree} 样算对的`].filter(Boolean).join('，')}
         </p>
-        {(fills.length > 0 || removed.length > 0) && (
+        {(told > 0 || removed.length > 0) && (
           <Button variant="ghost" disabled={busy || !!bad || pending.length > 0} onClick={() => void save(false)} data-testid="count-save">
             先存着
           </Button>
         )}
         <Button variant="primary" size="lg" className="flex-1 sm:flex-none" loading={busy} disabled={!!blocked} onClick={() => void save(true)} data-testid="count-done">
-          {matches.length > 0 ? (fills.length > 0 ? `其余 ${matches.length} 样都对，盘完这一处` : `${matches.length} 样都对，盘完这一处`) : '盘完这一处'}
+          {agree > 0 ? `${told > 0 ? '其余 ' : ''}${agree} 样都对，盘完这一处` : '盘完这一处'}
         </Button>
       </footer>
     </>

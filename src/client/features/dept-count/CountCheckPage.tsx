@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router';
-import type { CountDetail, CountResultRow } from '@shared/dept-count';
+import type { CountAsset, CountDetail, CountGroup, CountResultRow } from '@shared/dept-count';
 import { COUNT_REASON_LABELS, COUNT_REASONS, INV_DOC_META, type CountReason } from '@shared/inventory';
 import { formatQty } from '@shared/quantity';
 import { errorMessage } from '../../lib/api';
@@ -15,6 +15,7 @@ import { Button, Card, ConfirmCheck, Input, Notice, Select, Skeleton } from '../
 import { ErpPage } from '../erp/ErpHome';
 import { Qty, StatusChip } from '../inventory/parts';
 import { BackTo } from './DeptCountPage';
+import { ASSET_STATE_LABELS } from './SpotAssets';
 import { useCount, useCountResult, useCountSend } from './queries';
 
 export function CountCheckPage() {
@@ -78,12 +79,12 @@ function Check({ c }: { c: CountDetail }) {
   return (
     <div className="space-y-4" data-testid="count-check-page">
       <ErpPendingPanel types={['stock_count']} />
-      <Tally same={r.same} diff={diffs.length} opening={opening.length} left={left.length} />
+      <Groups groups={r.groups} />
       {r.recount.length > 0 && (
         <Notice tone="warning" title="盘完以后又有收发，重数这几样">
           <ul className="space-y-1">
             {r.recount.map((x) => (
-              <li key={`${x.placeId}-${x.materialId}`}>
+              <li key={`${x.placeId}-${x.materialId}-${x.name}`}>
                 <Link to={`/erp/dept-count/${c.id}/spot/${x.placeId}`} className="font-semibold underline underline-offset-2">
                   {x.placeName}：{x.name}
                 </Link>
@@ -130,6 +131,7 @@ function Check({ c }: { c: CountDetail }) {
           ))}
         </Section>
       )}
+      <AssetDiffs assets={r.assets} deptId={c.department.id} submitted={false} />
       {r.leftSpots.length > 0 && (
         <div className="space-y-2">
           <Notice tone="warning" title={`还有 ${r.leftSpots.length} 处没盘`}>
@@ -162,23 +164,70 @@ function Check({ c }: { c: CountDetail }) {
   );
 }
 
-function Tally({ same, diff, opening, left }: { same: number; diff: number; opening: number; left: number }) {
+/** 一个总数，下面按大类各几样 */
+function Groups({ groups }: { groups: CountGroup[] }) {
+  const sum = (k: 'same' | 'diff' | 'left') => groups.reduce((n, g) => n + g[k], 0);
   return (
-    <Card className="px-5 py-4">
-      <p className="text-[18px] font-bold" data-testid="count-tally">
-        对得上 <span className="num">{same}</span> 样，有差异 <span className="num">{diff}</span> 样
-        {opening > 0 && (
+    <Card className="overflow-hidden">
+      <p className="px-5 py-4 text-[18px] font-bold" data-testid="count-tally">
+        对得上 <span className="num">{sum('same')}</span> 样，有差异 <span className="num">{sum('diff')}</span> 样
+        {sum('left') > 0 && (
           <>
-            ，补进来 <span className="num">{opening}</span> 样
-          </>
-        )}
-        {left > 0 && (
-          <>
-            ，没盘到 <span className="num">{left}</span> 样
+            ，没盘到 <span className="num">{sum('left')}</span> 样
           </>
         )}
       </p>
+      {groups.length > 1 && (
+        <ul className="divide-y divide-line/70 border-t border-line text-[13px]" data-testid="count-groups">
+          {groups.map((g) => (
+            <li key={g.name} className="flex flex-wrap items-baseline gap-x-4 px-5 py-2">
+              <span className="min-w-0 flex-1 basis-24 font-semibold">{g.name}</span>
+              <span className="num text-ink-3">共 {g.total}</span>
+              <span className="num text-ink-3">对得上 {g.same}</span>
+              <span className={cn('num', g.diff > 0 ? 'font-bold text-clay' : 'text-ink-3')}>有差异 {g.diff}</span>
+              {g.left > 0 && <span className="num font-semibold text-yuzu-deep">没盘到 {g.left}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
     </Card>
+  );
+}
+
+/** 设备、虚拟资产里和账上不一样的，以及现在到哪一步 */
+function AssetDiffs({ assets, deptId, submitted }: { assets: CountAsset[]; deptId: number; submitted: boolean }) {
+  const list = assets.filter((a) => a.otherDepartment || (a.mark && a.mark.state !== 'here' && a.mark.state !== 'left'));
+  if (list.length === 0) return null;
+  const step = (a: CountAsset): string => {
+    if (a.otherDepartment) return `这是${a.otherDepartment}的，请和他们核对`;
+    if (a.mark!.state === 'unused') return a.status === 'stopped' ? '已停用' : submitted ? '还没停用' : '提交后去停用';
+    if (a.status === 'scrapped') return '已报废';
+    if (a.mark!.state === 'broken') return a.status === 'repair' ? '在维修' : submitted ? '等报修或报损' : '提交后去报损';
+    if (a.resolution === 'found') return `找到了，在${a.resolveNote}`;
+    if (a.resolution === 'lost') return '确认丢了，等报废';
+    return submitted ? '库管在查' : '提交后请库管查';
+  };
+  return (
+    <Section title="设备和软件账号">
+      {list.map((a) => (
+        <li key={`${a.kind}-${a.id}`} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3" data-testid={`count-asset-diff-${a.no}`}>
+          <div className="min-w-0 flex-1 basis-48">
+            <p className="text-[14px] font-bold [overflow-wrap:anywhere]">{a.name}</p>
+            <p className="text-[12.5px] text-ink-3">
+              <span className="num">{a.no}</span>
+              {a.mark?.note && ` · ${a.mark.note}`}
+            </p>
+          </div>
+          <span className="text-[13px] font-semibold text-clay">{a.otherDepartment ? '不是本部门的' : ASSET_STATE_LABELS[a.mark!.state]}</span>
+          <span className="text-[13px] text-ink-2">{step(a)}</span>
+          {submitted && a.mark?.state === 'unused' && a.status === 'active' && (
+            <Link to={`/erp/dept-stock?dept=${deptId}&view=virtual&va=${a.id}`} className="text-[13px] font-semibold text-lake underline-offset-2 hover:underline">
+              去停用
+            </Link>
+          )}
+        </li>
+      ))}
+    </Section>
   );
 }
 
@@ -223,7 +272,7 @@ export function CountRecord({ c }: { c: CountDetail }) {
   const left = q.data.rows.filter((x) => x.outcome === 'left');
   return (
     <div className="space-y-4" data-testid="count-record">
-      <Tally same={q.data.same} diff={changed.filter((x) => x.outcome === 'diff').length} opening={changed.filter((x) => x.outcome === 'opening').length} left={left.length} />
+      <Groups groups={q.data.groups} />
       <p className="text-[12.5px] text-ink-3">
         <span className="num">{c.countNo}</span> · {c.submittedByName} {formatDateTime(c.submittedAt!)} 提交
       </p>
@@ -249,6 +298,7 @@ export function CountRecord({ c }: { c: CountDetail }) {
           ))}
         </Section>
       )}
+      <AssetDiffs assets={q.data.assets} deptId={c.department.id} submitted />
       {left.length > 0 && (
         <Section title="这次没盘到的">
           {left.map((x) => (
