@@ -85,10 +85,15 @@ const ORDERED = (db: Db) => db`
 /** 需求行还没下单、也没终止（docs/DEPT_ITEMS.md 第 4 节） */
 const UNORDERED = (db: Db) => db`NOT ${ORDERED(db)} AND ${requestLineStoppedSql(db)} = 0`;
 
-function requestFact(c: Ctx, id: number) {
-  let p = c.requests.get(id);
-  if (!p) {
-    p = (async () => {
+/** 同一张单在一次请求里只查一次（同时要的等同一个结果） */
+function once<T>(seen: Map<number, Promise<T>>, id: number, load: () => Promise<T>): Promise<T> {
+  let p = seen.get(id);
+  if (!p) seen.set(id, (p = load()));
+  return p;
+}
+
+const requestFact = (c: Ctx, id: number) =>
+  once(c.requests, id, async () => {
       const { db } = c;
       const [r] = await db<Record<string, unknown>[]>`
         SELECT r.id, r.doc_no, r.status, r.priority, r.department_id, d.name AS department_name, r.requester_id, s.display_name AS requester_name,
@@ -155,16 +160,10 @@ function requestFact(c: Ctx, id: number) {
         poIds: ids(r.poIds),
         sourcingIds: ids(r.sourcingIds),
       };
-    })();
-    c.requests.set(id, p);
-  }
-  return p;
-}
+  });
 
-function poFact(c: Ctx, id: number) {
-  let p = c.pos.get(id);
-  if (!p) {
-    p = (async () => {
+const poFact = (c: Ctx, id: number) =>
+  once(c.pos, id, async () => {
       const { db } = c;
       const [po] = await db<Record<string, unknown>[]>`
         SELECT po.id, po.doc_no, po.status, coalesce(s.name, '自购 · ' || po.self_channel) AS supplier_name, po.total_cents, po.order_date,
@@ -241,16 +240,10 @@ function poFact(c: Ctx, id: number) {
         requestIds: ids(po.requestIds),
         sourcingId: po.sourcingEventId == null ? null : Number(po.sourcingEventId),
       };
-    })();
-    c.pos.set(id, p);
-  }
-  return p;
-}
+  });
 
-function sourcingFact(c: Ctx, id: number) {
-  let p = c.sourcings.get(id);
-  if (!p) {
-    p = (async () => {
+const sourcingFact = (c: Ctx, id: number) =>
+  once(c.sourcings, id, async () => {
       const { db } = c;
       const [e] = await db<Record<string, unknown>[]>`
         SELECT e.id, e.doc_no, e.status, e.title, e.created_at, cb.display_name AS created_by_name, e.single_source, e.awarded_at,
@@ -283,11 +276,7 @@ function sourcingFact(c: Ctx, id: number) {
         requestIds: ids(e.requestIds),
         poIds: ids(e.poIds),
       };
-    })();
-    c.sourcings.set(id, p);
-  }
-  return p;
-}
+  });
 
 const present = <T>(xs: (T | null)[]): T[] => xs.filter((x): x is T => x !== null);
 /** 几张询价单里用哪张：还在询价的优先，再是最近的 */

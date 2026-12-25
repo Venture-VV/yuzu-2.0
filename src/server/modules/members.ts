@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { businessDateOf } from '@shared/business-date';
 import { MEMBER_CHANNEL_KEY, type BonusLotRow } from '@shared/members';
 import {
   MAX_PREFERRED_ITEM_LENGTH,
@@ -23,6 +22,7 @@ import type { Deps, OpContext } from '../lib/context';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../lib/errors';
 import { assertNotFenced } from '../lib/fences';
 import { hashRequest } from '../lib/idempotency';
+import { likeContains } from '../lib/like';
 import { setTxTimeouts } from '../lib/tx';
 import { consumeMemberPhoneGrant } from '../auth/grants';
 import { can } from '@shared/permissions';
@@ -35,7 +35,7 @@ import { listLedger } from './ledger';
 import { assertDepositPay, CardNo, DepositPayInput, heldCardDeposit } from './member-card-deposits';
 import { issueCardInTx } from './member-cards';
 import { assignInitialGrade, memberGradeInfo } from './membership';
-import { loadSettings } from './settings';
+import { businessDay, loadSettings } from './settings';
 import { lockPaymentShift, openShiftOf } from './shifts';
 import { memberTagsOf, setMemberTags, TagIdsField } from './member-tags';
 import { spendQuotaOf } from './spend-quota';
@@ -145,7 +145,7 @@ export async function searchMembers(db: Db, q: string, limit: number, tagId?: nu
       SELECT ${MEMBER_COLUMNS(db)} FROM members m WHERE true ${tagged}
       ORDER BY last_activity_at DESC NULLS LAST, m.id DESC LIMIT ${limit}`;
   }
-  const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  const like = likeContains(q);
   // 只有搜索词全是数字（可带空格、横线、+、括号）时才按手机号找；「张三-999」这类文字里的数字不当作手机号片段
   const digits = /^[\d\s()+-]+$/.test(q) ? q.replace(/\D/g, '') : '';
   // 刷卡（v0.7.28 ⑦）：读卡器把卡号打进查找框，整串是在用的会员卡号时排在最前（挂失的卡号查不到人，页面另外提醒）
@@ -443,7 +443,7 @@ export async function createMemberOp(sql: Sql, raw: MemberCreateData, ctx: OpCon
         await onMemberSaved(tx, options.openCard, memberId, ctx);
       }
       if (grade && deps) {
-        const date = businessDateOf(at, deps.config.timezone, (await loadSettings(tx)).businessDayStartHour);
+        const date = await businessDay(tx, deps.config.timezone, at);
         await assignInitialGrade(tx, memberId, grade, ctx, date);
       }
       if (input.card && deps && key) {
@@ -484,7 +484,7 @@ export async function createMember(sql: Sql, raw: MemberCreateData, ctx: OpConte
 
 export function registerMemberRoutes(app: FastifyInstance, deps: Deps) {
   const { sql } = deps;
-  const todayOf = async () => businessDateOf(new Date(), deps.config.timezone, (await loadSettings(sql)).businessDayStartHour);
+  const todayOf = () => businessDay(sql, deps.config.timezone);
   app.get('/api/members', { preHandler: guard('member.read') }, async (req) => {
     const { q, limit, tagId } = parse(SearchQuery, req.query);
     return searchMembers(sql, q, limit, tagId);

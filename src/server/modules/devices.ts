@@ -47,6 +47,7 @@ import { writeAudit } from '../lib/audit';
 import type { Deps, OpContext } from '../lib/context';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../lib/errors';
 import { assertNotFenced } from '../lib/fences';
+import { replayOnClash } from '../lib/submit-once';
 import { idParam, parse } from '../lib/validate';
 import { buildTestLabel, buildTestPage } from '../devices/escpos';
 import { finishSlip } from '../devices/slips';
@@ -282,11 +283,8 @@ export async function createDevice(deps: Deps, raw: unknown, ctx: OpContext): Pr
     if (p.code !== input.code || p.kind !== input.kind) throw conflict('IDEMPOTENCY_CONFLICT', '该操作编号已用于登记另一台设备，请刷新页面后重新填写');
     return Number(p.id);
   };
-  const prior = await replay(deps.sql);
-  if (prior !== null) return getDevice(deps.sql, prior);
-  let id: number;
-  try {
-    id = await deps.sql.begin(async (tx) => {
+  const create = () =>
+    deps.sql.begin(async (tx) => {
       // 与「确认作废」串行：已作废的编号整笔拒绝；同一编号的两次提交排队，后到的返回先到的那台
       await assertNotFenced(tx, input.clientKey, 'device_create', erpOpAbandoned);
       const again = await replay(tx);
@@ -302,14 +300,11 @@ export async function createDevice(deps: Deps, raw: unknown, ctx: OpContext): Pr
       await writeAudit(tx, { staffId: ctx.actor.id, action: 'device_created', targetType: 'device', targetId: row!.id, detail: { created }, ip: ctx.ip });
       return Number(row!.id);
     });
-  } catch (error) {
-    const c = uniqueToConflict(error);
-    if (isUniqueViolation(error, 'devices_client_key_key')) {
-      const again = await replay(deps.sql);
-      if (again !== null) return getDevice(deps.sql, again);
-    }
-    throw c ?? error;
-  }
+  const id =
+    (await replay(deps.sql)) ??
+    (await replayOnClash(create(), ['devices_client_key_key'], () => replay(deps.sql)).catch((error) => {
+      throw uniqueToConflict(error) ?? error;
+    }));
   return getDevice(deps.sql, id);
 }
 
@@ -876,13 +871,39 @@ async function assertNetworkPrint(db: Db) {
   }
 }
 
+type CreatedJob = { id: number; queued: boolean };
+
+/**
+ * 登记一个打印任务：同一编号办过的返回原来那个（不看打印方式、不再入队）；没办过的先核对打印方式，在事务里取编号锁、
+ * 核对没有被作废，再由 create 写任务；登记好读回并交给发送队列
+ */
+async function submitJob(
+  deps: Deps,
+  op: { key: string; type: 'doc_print' | 'device_job'; deviceId: number; find: (db: Db) => Promise<number | null> },
+  create: (tx: Tx) => Promise<CreatedJob>,
+  log?: (msg: string, err: unknown) => void,
+): Promise<DeviceJob> {
+  const prior = await op.find(deps.sql);
+  if (prior !== null) return getJob(deps.sql, prior);
+  await assertNetworkPrint(deps.sql);
+  const again = async (db: Db): Promise<CreatedJob | null> => {
+    const id = await op.find(db);
+    return id === null ? null : { id, queued: false };
+  };
+  const run = deps.sql.begin(async (tx) => {
+    await assertNotFenced(tx, op.key, op.type, erpOpAbandoned);
+    return (await again(tx)) ?? create(tx);
+  });
+  return readThenEnqueue(deps, await replayOnClash(run, ['device_jobs_client_key_key'], () => again(deps.sql)), op.deviceId, log);
+}
+
 export async function createDocJob(
   deps: Deps,
   input: { clientKey: string; deviceId: number; kind: DeviceJobKind; docRef: string; docLabel: string; payload: Buffer },
   ctx: OpContext,
   log?: (msg: string, err: unknown) => void,
 ): Promise<DeviceJob> {
-  const replay = async (db: Db) => {
+  const find = async (db: Db) => {
     const [p] = await db<{ id: number; deviceId: number; kind: string; docRef: string | null }[]>`SELECT id, device_id, kind, doc_ref FROM device_jobs WHERE client_key = ${input.clientKey}`;
     if (!p) return null;
     if (Number(p.deviceId) !== input.deviceId || p.kind !== input.kind || p.docRef !== input.docRef) {
@@ -890,15 +911,7 @@ export async function createDocJob(
     }
     return Number(p.id);
   };
-  const prior = await replay(deps.sql);
-  if (prior !== null) return getJob(deps.sql, prior);
-  await assertNetworkPrint(deps.sql);
-  let created: { id: number; queued: boolean };
-  try {
-    created = await deps.sql.begin(async (tx) => {
-      await assertNotFenced(tx, input.clientKey, 'doc_print', erpOpAbandoned);
-      const again = await replay(tx);
-      if (again !== null) return { id: again, queued: false };
+  const create = async (tx: Tx) => {
       const d = await lockDevice(tx, input.deviceId);
       if (!d.enabled) throw unprocessable('DEVICE_DISABLED', DEVICE_ERROR_LABELS.DEVICE_DISABLED);
       // 杯贴（店主 2026-12-12）只打到标签打印机，别的单据只打到小票打印机
@@ -924,22 +937,15 @@ export async function createDocJob(
         ip: ctx.ip,
       });
       return { id: Number(row!.id), queued: !waiting };
-    });
-  } catch (error) {
-    if (isUniqueViolation(error, 'device_jobs_client_key_key')) {
-      const again = await replay(deps.sql);
-      if (again !== null) return getJob(deps.sql, again);
-    }
-    throw error;
-  }
-  return readThenEnqueue(deps, created, input.deviceId, log);
+  };
+  return submitJob(deps, { key: input.clientKey, type: 'doc_print', deviceId: input.deviceId, find }, create, log);
 }
 
 /**
  * 新登记的任务先读回、再交给发送队列：返回的是刚登记时的状态（排队中）。先入队再读的话，队列有时抢先领走，
  * 返回的状态时而「排队中」时而「发送中」（main 定时测试 v0.7.29）。读回出错也照样入队（finally），不会排着没人发
  */
-async function readThenEnqueue(deps: Deps, created: { id: number; queued: boolean }, deviceId: number, log?: (msg: string, err: unknown) => void): Promise<DeviceJob> {
+async function readThenEnqueue(deps: Deps, created: CreatedJob, deviceId: number, log?: (msg: string, err: unknown) => void): Promise<DeviceJob> {
   try {
     return await getJob(deps.sql, created.id);
   } finally {
@@ -949,21 +955,13 @@ async function readThenEnqueue(deps: Deps, created: { id: number; queued: boolea
 
 export async function createJob(deps: Deps, deviceId: number, raw: unknown, ctx: OpContext, log?: (msg: string, err: unknown) => void): Promise<DeviceJob> {
   const input = parse(JobInput, raw);
-  const replay = async (db: Db) => {
+  const find = async (db: Db) => {
     const [p] = await db<{ id: number; deviceId: number; kind: string }[]>`SELECT id, device_id, kind FROM device_jobs WHERE client_key = ${input.clientKey}`;
     if (!p) return null;
     if (Number(p.deviceId) !== deviceId || p.kind !== input.kind) throw conflict('IDEMPOTENCY_CONFLICT', '该操作编号已用于另一个打印任务，请刷新页面后重试');
     return Number(p.id);
   };
-  const prior = await replay(deps.sql);
-  if (prior !== null) return getJob(deps.sql, prior);
-  await assertNetworkPrint(deps.sql);
-  let created: { id: number; queued: boolean };
-  try {
-    created = await deps.sql.begin(async (tx) => {
-      await assertNotFenced(tx, input.clientKey, 'device_job', erpOpAbandoned);
-      const again = await replay(tx);
-      if (again !== null) return { id: again, queued: false };
+  const create = async (tx: Tx) => {
       // 先锁设备一行：同一台的任务串行登记
       const d = await lockDevice(tx, deviceId);
       if (!d.enabled) throw unprocessable('DEVICE_DISABLED', DEVICE_ERROR_LABELS.DEVICE_DISABLED);
@@ -986,15 +984,8 @@ export async function createJob(deps: Deps, deviceId: number, raw: unknown, ctx:
         ip: ctx.ip,
       });
       return { id: Number(row!.id), queued: !offline };
-    });
-  } catch (error) {
-    if (isUniqueViolation(error, 'device_jobs_client_key_key')) {
-      const again = await replay(deps.sql);
-      if (again !== null) return getJob(deps.sql, again);
-    }
-    throw error;
-  }
-  return readThenEnqueue(deps, created, deviceId, log);
+  };
+  return submitJob(deps, { key: input.clientKey, type: 'device_job', deviceId, find }, create, log);
 }
 
 // ───────────────────────── 接口 ─────────────────────────
