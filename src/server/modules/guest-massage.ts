@@ -1096,7 +1096,7 @@ export function registerGuestMassageRoutes(app: FastifyInstance, deps: Deps) {
 
   app.get('/api/room-terminal/guest-massage/photos/:id', { preHandler: terminal }, async (req, reply) => {
     await boundOfReq(req);
-    return sendTechnicianPhoto(deps, req, reply, { listedOnly: true });
+    return sendTechnicianPhoto(deps, req, reply, { forGuests: true });
   });
 
   app.post('/api/room-terminal/guest-massage/unlock', { preHandler: terminal }, async (req) => unlockGuestMassage(deps, await boundOfReq(req), req.body, ctxOf(req)));

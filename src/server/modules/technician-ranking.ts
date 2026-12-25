@@ -457,15 +457,16 @@ export async function saveTechnicianPhoto(db: Sql, config: object, id: number, r
   });
 }
 
-/** 回一张本店的技师照片（listedOnly：只给在用、挂牌的技师的）。照片的内容不会变（按内容去重、只追加）：浏览器长期缓存 */
-export async function sendTechnicianPhoto(deps: Deps, req: FastifyRequest, reply: FastifyReply, opts: { listedOnly?: boolean } = {}) {
+/** 回一张本店的技师照片（forGuests：给客人看的，只给本人同意了的）。照片的内容不会变（按内容去重、只追加）：员工侧浏览器长期缓存 */
+export async function sendTechnicianPhoto(deps: Deps, req: FastifyRequest, reply: FastifyReply, opts: { forGuests?: boolean } = {}) {
   const { sql } = deps;
   const { id } = parse(idParam, req.params);
-  const listed = sql`AND EXISTS (SELECT 1 FROM technicians t WHERE p.id IN (t.photo_id, t.photo2_id, t.photo3_id) AND t.store_id = ${currentStoreId()} AND t.active AND t.listed)`;
+  // 给客人看的（对客按摩两只 APK）：只给在职、挂牌、本人签字同意（「对客展示」，JF22）的
+  const consented = sql`AND EXISTS (SELECT 1 FROM technicians t WHERE p.id IN (t.photo_id, t.photo2_id, t.photo3_id) AND t.store_id = ${currentStoreId()} AND t.active AND t.listed AND t.customer_visible)`;
   const [img] = await sql<{ mime: string; sizeBytes: number; data: Buffer | null; storage: 'db' | 'external'; objectKey: string | null }[]>`
     SELECT p.mime, p.size_bytes, p.data, p.storage, o.key AS object_key
     FROM technician_photos p LEFT JOIN blob_objects o ON o.id = p.object_id
-    WHERE p.id = ${id} AND p.store_id = ${currentStoreId()} ${opts.listedOnly ? listed : sql``}`;
+    WHERE p.id = ${id} AND p.store_id = ${currentStoreId()} ${opts.forGuests ? consented : sql``}`;
   if (!img) throw notFound('照片不存在');
   const data = await readBlobBuffer(
     sql,
@@ -473,7 +474,8 @@ export async function sendTechnicianPhoto(deps: Deps, req: FastifyRequest, reply
     { storage: img.storage, data: img.data, objectKey: img.objectKey, sizeBytes: Number(img.sizeBytes) },
     { staffId: req.actor.id, via: 'technician_photo' },
   );
-  reply.header('content-type', img.mime).header('cache-control', 'private, max-age=31536000, immutable');
+  // 本人随时能收回同意（JF22）：客人的电视上只缓存一小时，员工侧照旧留一年
+  reply.header('content-type', img.mime).header('cache-control', opts.forGuests ? 'private, max-age=3600' : 'private, max-age=31536000, immutable');
   return reply.send(data);
 }
 

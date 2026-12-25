@@ -14,6 +14,7 @@ import { upsertSetting } from '../src/server/lib/store-settings';
 import { createLotRefundTx, planLotRefund } from '../src/server/modules/lot-refunds';
 import { getMemberRefund, memberRefundChecks } from '../src/server/modules/member-refunds';
 import { mergeMember } from '../src/server/modules/member-admin';
+import { activeRechargeInvoices, sourceInfo } from '../src/server/modules/sales-invoices';
 import { computeSettlement } from '../src/server/modules/settlement';
 import { lockMember } from '../src/server/modules/wallet-core';
 import { holdLots, releaseLots, walletLotChecks } from '../src/server/modules/wallet-lots';
@@ -262,6 +263,33 @@ test('合并搬来的按原充值单退：收款方式、单号都是原来那�
   expect(r.lots!.map((l) => [l.docNo, l.paid, l.spent, l.out, l.bonusVoid])).toEqual([[rc.docNo, 10_000, 0, 10_000, 500], [r.lots![1]!.docNo, 2000, 0, 2000, 0]]); // prettier-ignore
   const [line] = await ctx.sql<{ n: number }[]>`SELECT sum(amount)::int AS n FROM member_refund_lines WHERE recharge_id = ${rc.id}`;
   expect(line!.n).toBe(10_000);
+  await assertSound();
+});
+
+test('合并以后再退：原来那笔充值的可开发票金额照样减，开着的发票照样查得到', async () => {
+  const a = await createMember(ctx, '开票原主');
+  const b = await createMember(ctx, '开票并入');
+  const rc = await topUp(a.id, 10_000, 0, { days: 2 });
+  const asked = await api(ctx.app, ctx.owner, 'POST', '/api/invoice-requests', {
+    clientKey: randomUUID(),
+    sourceType: 'recharge',
+    sourceId: rc.id,
+    amountCents: 10_000,
+    titleType: 'personal',
+    title: '王先生',
+  });
+  expect(asked.status, JSON.stringify(asked.body)).toBe(201);
+  const issued = await api(ctx.app, ctx.owner, 'POST', `/api/erp/sales-invoices/${asked.body.request.id}/issue`, { version: 1, invoiceNo: '26440000000000000901', invoiceDate: today });
+  expect(issued.status, JSON.stringify(issued.body)).toBe(200);
+  await mergeMember(deps, a.id, { clientKey: randomUUID(), targetId: b.id, reason: '同一个人', expectedPrincipal: 10_000, expectedBonus: 0 }, { actor: owner });
+  await spend(b.id, 3000);
+  const p = await preview(b.id);
+  const ids = p.plan.lots.flatMap((l) => (l.rechargeId === null ? [] : [l.rechargeId]));
+  expect(ids).toEqual([rc.id]);
+  expect(await activeRechargeInvoices(ctx.sql, ids)).toHaveLength(1);
+  expect((await sourceInfo(ctx.sql, 'recharge', rc.id)).invoiceableCents).toBe(10_000);
+  await refund(b.id);
+  expect((await sourceInfo(ctx.sql, 'recharge', rc.id)).invoiceableCents).toBe(3000);
   await assertSound();
 });
 

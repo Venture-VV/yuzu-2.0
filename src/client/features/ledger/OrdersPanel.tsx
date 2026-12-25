@@ -15,6 +15,7 @@ import { DateNav } from '../../components/DateNav';
 import { EmptyState } from '../../components/EmptyState';
 import { Money } from '../../components/Money';
 import { Button, Notice, Skeleton } from '../../components/ui';
+import { InvoiceMarkBadge } from '../sales-invoices/InvoiceMarkBadge';
 import { LedgerTabs } from './LedgerTabs';
 import { OrderDrawer, StatusBadge, type OrderTarget } from './OrderDrawer';
 
@@ -183,7 +184,10 @@ export function OrdersPanel() {
                         </td>
                         <td className="truncate px-2 py-3 text-ink-2">{methodsText(r)}</td>
                         <td className="px-2 py-3">
-                          <StatusBadge row={r} />
+                          <span className="flex flex-wrap gap-1">
+                            <StatusBadge row={r} />
+                            <InvoiceMarkBadge mark={r.invoice} />
+                          </span>
                         </td>
                         <td className="truncate px-4 py-3 text-ink-2">{r.operatorName}</td>
                       </tr>
@@ -206,6 +210,7 @@ export function OrdersPanel() {
                     <p className="flex flex-wrap items-center gap-2">
                       <span className="num text-[13.5px] font-bold">{r.docNo}</span>
                       <StatusBadge row={r} />
+                      <InvoiceMarkBadge mark={r.invoice} />
                     </p>
                     <p className="truncate text-[12.5px] text-ink-3">
                       <span className="num">{r.businessDate === session.today ? formatTime(r.createdAt) : formatDateTime(r.createdAt)}</span> · {holderText(r)}

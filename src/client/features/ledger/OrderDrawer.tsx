@@ -88,7 +88,7 @@ function CheckoutBody({ d, onOpen }: { d: CheckoutOrderDetail; onOpen: (t: Order
   const refunded = doc.refunds.filter((r) => r.status === 'completed').reduce((s, r) => s + r.amount, 0);
   return (
     <CheckoutReceipt
-      detail={doc}
+      detail={{ ...doc, invoice: d.invoice }}
       showLines={d.source === 'lines'}
       footer={
         <>

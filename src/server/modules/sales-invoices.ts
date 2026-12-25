@@ -23,8 +23,9 @@ import {
   type SalesInvoice,
   type SalesInvoiceList,
 } from '@shared/sales-invoices';
+import { normalizeInvoiceNo } from '@shared/invoices';
 import { guard, sessionReady } from '../auth/guard';
-import { isUniqueViolation, readSnapshot, type Db, type Fragment, type Tx } from '../db';
+import { isUniqueViolation, readSnapshot, type Db, type Tx } from '../db';
 import { eInvoiceAdapter } from '../integrations/einvoice';
 import { modeOf } from '../integrations/config';
 import { withCallLog } from '../integrations/calls';
@@ -39,6 +40,8 @@ import { todayIn } from '../lib/dates';
 import { dateSchema, idParam, parse } from '../lib/validate';
 import { blobOffloadMode, cleanupQuarantinedAfterCommit, withBlobGcSharedLock } from './blobs';
 import { preparePdfForTx, readFile, savePreparedPdfTx, type PreparedPdf } from './inventory/files';
+import { invoiceSources, SOURCE_REDUCED, SOURCE_VOIDED } from './sales-invoice-sources';
+import { lockSalesInvoiceNo, assertInvoiceNoFree, registerInvoiceReconRoutes } from './sales-invoice-recon';
 import { systemStaffId } from './system-staff';
 import { autoSubmitAfterRequest, registerEinvoiceRoutes, requestAllinpayReverse, submitToAllinpay } from './einvoice-allinpay';
 
@@ -66,51 +69,32 @@ interface SourceRow {
   partyName: string;
 }
 
-/** 一笔充值已经退储值退掉的（按 recharge_id 记在退回明细上） */
-const RECHARGE_REFUNDED = (db: Db, id: Fragment) => db`(SELECT coalesce(sum(l.amount), 0) FROM member_refund_lines l WHERE l.recharge_id = ${id})`;
-
 /** 来源的情况与可开金额；lock = 在申请的事务里（锁住来源一行：结账单、回款 FOR KEY SHARE，充值 FOR UPDATE） */
 async function loadSource(db: Db, type: InvoiceSourceType, id: number, lock: boolean): Promise<SourceRow> {
-  if (type === 'checkout') {
-    const [c] = lock
-      ? await db<{ no: string; date: string; status: string; memberName: string | null }[]>`
-          SELECT c.checkout_no AS no, c.business_date::text AS date, c.status, NULL::text AS member_name FROM checkouts c WHERE c.id = ${id} FOR KEY SHARE`
-      : await db<{ no: string; date: string; status: string; memberName: string | null }[]>`
-          SELECT c.checkout_no AS no, c.business_date::text AS date, c.status,
-                 (SELECT m.name FROM checkout_payments p JOIN members m ON m.id = p.member_id WHERE p.checkout_id = c.id ORDER BY p.id LIMIT 1) AS member_name
-          FROM checkouts c WHERE c.id = ${id}`;
-    if (!c) throw notFound('结账单不存在');
-    const pays = await db<{ method: string; amount: string }[]>`
-      SELECT method, sum(amount)::text AS amount FROM checkout_payments WHERE checkout_id = ${id} GROUP BY method`;
-    const [ref] = await db<{ amount: string }[]>`
-      SELECT coalesce(sum(rp.amount), 0)::text AS amount
-      FROM refund_payments rp JOIN refunds r ON r.id = rp.refund_id
-      WHERE r.checkout_id = ${id} AND r.status = 'completed'`;
-    const cash = pays.filter((p) => (PAYMENT_METHODS as readonly string[]).includes(p.method)).reduce((s, p) => s + Number(p.amount), 0);
-    const other = pays.filter((p) => !(PAYMENT_METHODS as readonly string[]).includes(p.method)).reduce((s, p) => s + Number(p.amount), 0);
-    const refunded = Number(ref!.amount);
-    const basis = [`现金类收款 ${yuan(cash)}`];
-    if (other > 0) basis.push(`储值、券、优惠、挂账等 ${yuan(other)} 不在这里开（储值在充值时开，挂账按回款开）`);
-    if (refunded > 0) basis.push(`已退款 ${yuan(refunded)}`);
-    const voided = c.status === 'voided';
-    return { no: c.no, date: c.date, voided, invoiceableCents: voided ? 0 : Math.max(0, cash - refunded), basis, partyName: c.memberName ?? '' };
-  }
-  if (type === 'recharge') {
-    const [r] = lock
-      ? await db<{ no: string; date: string; paid: string; bonus: string; memberName: string }[]>`
-          SELECT r.doc_no AS no, r.business_date::text AS date, r.paid_amount::text AS paid, r.bonus_amount::text AS bonus, '' AS member_name
-          FROM recharges r WHERE r.id = ${id} FOR UPDATE`
-      : await db<{ no: string; date: string; paid: string; bonus: string; memberName: string }[]>`
-          SELECT r.doc_no AS no, r.business_date::text AS date, r.paid_amount::text AS paid, r.bonus_amount::text AS bonus, m.name AS member_name
-          FROM recharges r JOIN members m ON m.id = r.member_id WHERE r.id = ${id}`;
-    if (!r) throw notFound('充值记录不存在');
-    // 锁住充值一行以后再读已退的（退储值写退回明细时对充值取外键的共享键锁，两边串行）
-    const [ref] = await db<{ amount: string }[]>`SELECT ${RECHARGE_REFUNDED(db, db`${id}::bigint`)}::text AS amount`;
-    const refunded = Number(ref!.amount);
-    const basis = [`充值实收 ${yuan(Number(r.paid))}`];
-    if (Number(r.bonus) > 0) basis.push(`赠金 ${yuan(Number(r.bonus))} 不开票`);
-    if (refunded > 0) basis.push(`已退储值 ${yuan(refunded)}`);
-    return { no: r.no, date: r.date, voided: false, invoiceableCents: Math.max(0, Number(r.paid) - refunded), basis, partyName: r.memberName };
+  if (type === 'checkout' || type === 'recharge') {
+    // 先锁来源一行，再读已退多少：与反结账、退款（锁结账单一行）、退储值（退回明细的外键对充值取共享键锁）串行
+    if (lock) {
+      if (type === 'checkout') await db`SELECT 1 FROM checkouts WHERE id = ${id} FOR KEY SHARE`;
+      else await db`SELECT 1 FROM recharges WHERE id = ${id} FOR UPDATE`;
+    }
+    const [s] = await invoiceSources(db, type, { ids: [id] });
+    if (!s) throw notFound(type === 'checkout' ? '结账单不存在' : '充值记录不存在');
+    const base = { no: s.no, date: s.date, voided: s.voided, invoiceableCents: s.invoiceableCents };
+    if (type === 'checkout') {
+      const [o] = await db<{ other: string; memberName: string | null }[]>`
+        SELECT (SELECT coalesce(sum(amount), 0) FROM checkout_payments WHERE checkout_id = ${id} AND method NOT IN ${db([...PAYMENT_METHODS])})::text AS other,
+               (SELECT m.name FROM checkout_payments p JOIN members m ON m.id = p.member_id WHERE p.checkout_id = ${id} ORDER BY p.id LIMIT 1) AS member_name`;
+      const basis = [`现金类收款 ${yuan(s.receivedCents)}`];
+      if (Number(o!.other) > 0) basis.push(`储值、券、优惠、挂账等 ${yuan(Number(o!.other))} 不在这里开（储值在充值时开，挂账按回款开）`);
+      if (s.refundedCents > 0) basis.push(`已退款 ${yuan(s.refundedCents)}`);
+      return { ...base, basis, partyName: o!.memberName ?? '' };
+    }
+    const [r] = await db<{ bonus: string; memberName: string }[]>`
+      SELECT r.bonus_amount::text AS bonus, m.name AS member_name FROM recharges r JOIN members m ON m.id = r.member_id WHERE r.id = ${id}`;
+    const basis = [`充值实收 ${yuan(s.receivedCents)}`];
+    if (Number(r!.bonus) > 0) basis.push(`赠金 ${yuan(Number(r!.bonus))} 不开票`);
+    if (s.refundedCents > 0) basis.push(`已退储值 ${yuan(s.refundedCents)}`);
+    return { ...base, basis, partyName: r!.memberName };
   }
   const [a] = lock
     ? await db<{ no: string; date: string; amount: string; voided: boolean; accountName: string }[]>`
@@ -144,23 +128,6 @@ interface Raw extends Omit<SalesInvoice, 'id' | 'sourceId' | 'amountCents' | 'ha
   reverseRequestedAt: Date | null;
 }
 
-/** 来源已经反结账 / 冲销（开了票的要红冲）：列、「要红冲」筛选、红冲计数共用这一个条件 */
-const SOURCE_VOIDED = (db: Db) => db`
-  CASE i.source_type
-    WHEN 'checkout' THEN EXISTS (SELECT 1 FROM checkouts c WHERE c.id = i.source_id AND c.status = 'voided')
-    WHEN 'ar_collection' THEN EXISTS (SELECT 1 FROM ar_collections a WHERE a.id = i.source_id AND a.voided_at IS NOT NULL)
-    ELSE false END`;
-/**
- * 开票金额超过来源现在的可开金额（结账单申请或开票以后退了款、充值以后退了储值；反结账、作废的由 SOURCE_VOIDED 标）。可开金额与 loadSource 同一个口径：
- * 现金类实收 − 已完成的退款（Codex 审查 0edd8df 后补：已开的要红冲后按现在的金额重开，没开的处理时拦下）
- */
-const SOURCE_REDUCED = (db: Db) => db`
-  coalesce(CASE i.source_type
-    WHEN 'checkout' THEN i.amount_cents > (
-      (SELECT coalesce(sum(p.amount), 0) FROM checkout_payments p WHERE p.checkout_id = i.source_id AND p.method IN ${db([...PAYMENT_METHODS])})
-      - (SELECT coalesce(sum(rp.amount), 0) FROM refund_payments rp JOIN refunds r ON r.id = rp.refund_id WHERE r.checkout_id = i.source_id AND r.status = 'completed'))
-    WHEN 'recharge' THEN i.amount_cents > (SELECT r.paid_amount FROM recharges r WHERE r.id = i.source_id) - ${RECHARGE_REFUNDED(db, db`i.source_id`)}
-    ELSE false END, false)`;
 const COLUMNS = (db: Db) => db`
   i.id, i.request_no, i.source_type, i.source_id, i.source_no, i.amount_cents::text AS amount_cents, i.title_type, i.title, i.tax_no, i.email, i.phone,
   i.invoice_kind, i.note, i.status, i.invoice_no, i.invoice_date::text AS invoice_date, i.file_id, i.issued_via, i.provider_ref, i.reject_reason, i.void_reason,
@@ -407,7 +374,11 @@ export async function assertStillInvoiceable(tx: Tx, id: number) {
 
 const IssueInput = z.object({
   version: Version,
-  invoiceNo: z.string('请填写发票号码').trim().min(1, '请填写发票号码').max(40, '发票号码最多 40 位'),
+  // 去空白、全角转半角、字母大写：同一个号码只有一种写法，查重才对得上
+  invoiceNo: z
+    .string('请填写发票号码')
+    .transform((s) => normalizeInvoiceNo(s.normalize('NFKC')))
+    .pipe(z.string().min(1, '请填写发票号码').max(40, '发票号码最多 40 位')),
   invoiceDate: dateSchema('开票日'),
   pdf: z
     .object({ name: z.string().trim().min(1).max(80), data: z.string().min(16) })
@@ -426,6 +397,7 @@ export async function issueManually(deps: Deps, id: number, raw: unknown, actor:
       if (r.status !== 'requested') throw conflict('INVOICE_REQUEST_DONE', '这张申请已经处理过了');
       if (r.issuedVia === 'sending') throw conflict('INVOICE_SENDING', '这张已经交给开票服务商、结果还没回来；确认服务商没开出以后先改回「申请中」');
       await assertStillInvoiceable(tx, id);
+      await assertInvoiceNoFree(tx, id, input.invoiceNo);
       const file = prepared
         ? await savePreparedPdfTx(tx, prepared, actor)
         : input.pdf
@@ -510,6 +482,7 @@ export async function issueViaProvider(deps: Deps, id: number, raw: unknown, act
         await auditInvoice(tx, actor.id, id, { op: 'provider_late', invoiceNo: result.invoiceNo, providerRef: result.providerRef }, ip);
         return false;
       }
+      await lockSalesInvoiceNo(tx, result.invoiceNo);
       const p = prepared ?? (await preparePdfForTx(tx, deps.config, 'sales_invoice', pdfBase64, { forceDb: true }));
       const file = await savePreparedPdfTx(tx, p, actor);
       await tx`
@@ -625,6 +598,7 @@ export function registerSalesInvoiceRoutes(app: FastifyInstance, deps: Deps) {
   app.post('/api/erp/sales-invoices/:id/reset-sending', { preHandler: ISSUE }, async (req) => resetSending(deps, parse(idParam, req.params).id, req.body, req.actor, req.ip));
   app.post('/api/erp/sales-invoices/:id/reject', { preHandler: ISSUE }, async (req) => rejectRequest(deps, parse(idParam, req.params).id, req.body, req.actor, req.ip));
   app.post('/api/erp/sales-invoices/:id/void', { preHandler: ISSUE }, async (req) => voidRequest(deps, parse(idParam, req.params).id, req.body, req.actor, req.ip));
+  registerInvoiceReconRoutes(app, deps);
   // 通联开票设置、联调查开通状态（TL29–TL34）
   registerEinvoiceRoutes(app, deps);
 }

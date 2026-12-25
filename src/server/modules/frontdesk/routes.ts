@@ -37,6 +37,7 @@ import { holdGroupBuy, removeGroupBuyHold } from './group-buy-holds';
 import { discountTicket, revokeTicketDiscount } from './ticket-line-discount';
 import { prepayQuote } from './prepay';
 import { resolveReadableDate } from '../ledger';
+import { withInvoiceMarks } from '../sales-invoice-sources';
 import { currentStoreId } from '../../lib/store-context';
 import { refundShiftOptions } from '../shifts';
 import { checkout, getCheckout, listCheckouts, previewCheckout, voidCheckout, type CheckoutInputData } from './checkout';
@@ -543,7 +544,7 @@ export function registerFrontdeskRoutes(app: FastifyInstance, deps: Deps) {
   app.get('/api/frontdesk/checkouts', { preHandler: guard('frontdesk.read') }, async (req) => {
     const { date } = parse(z.object({ date: z.string().regex(ISO_DATE, '日期格式应为 YYYY-MM-DD').optional() }), req.query ?? {});
     const day = await resolveReadableDate(deps, req, date);
-    return sharedRead(sql, `checkouts:${day}`, () => listCheckouts(sql, day));
+    return sharedRead(sql, `checkouts:${day}`, async () => withInvoiceMarks(sql, 'checkout', await listCheckouts(sql, day), (c) => c.id));
   });
 
   // 结账记录的合计（8.0.8，A02）：与日结同一个口径，另列没开班时收的结账；同一个快照里读
@@ -555,7 +556,8 @@ export function registerFrontdeskRoutes(app: FastifyInstance, deps: Deps) {
 
   app.get('/api/frontdesk/checkouts/:id', { preHandler: guard('frontdesk.read') }, async (req) => {
     const { id } = parse(idParam, req.params);
-    return getCheckout(sql, id);
+    const [detail] = await withInvoiceMarks(sql, 'checkout', [await getCheckout(sql, id)], (c) => c.id);
+    return detail;
   });
 
   // 反结账退现金可以选的钱箱（跨钱箱退款，v0.7.1）：此刻当班的班次与建议的默认
