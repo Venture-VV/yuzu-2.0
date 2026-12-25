@@ -17,6 +17,7 @@ import { mergeMember } from '../src/server/modules/member-admin';
 import { computeSettlement } from '../src/server/modules/settlement';
 import { lockMember } from '../src/server/modules/wallet-core';
 import { holdLots, releaseLots, walletLotChecks } from '../src/server/modules/wallet-lots';
+import { expireMemberBonus } from '../src/server/modules/bonus';
 import { consume, recharge, reverse } from '../src/server/modules/wallet';
 import { api, balanceOf, createMember, PASSWORD, setRule, setup, type TestContext } from './helpers';
 
@@ -374,6 +375,105 @@ test('同一编号重提拿回原来那张；页面看到的与此刻不一致�
   }
   await assertSound();
 });
+
+test('随机一串业务把退款也放进去：退的 = 充的 − 花的，余额 = 各批之和，当天日结每一步都平', async () => {
+  let seed = 20261226;
+  const rnd = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  /** 另记一份账，只看每笔充了多少、花了多少，不管本金赠金怎么拆 */
+  interface Batch { id: number; at: string; paid: number; spent: number; left: number; refunded: boolean } // prettier-ignore
+  const count = { latest: 0, all: 0, store: 0, merge: 0, expire: 0, undo: 0 };
+  for (let round = 0; round < 5; round++) {
+    const m = await createMember(ctx, `随机退款 ${round}`);
+    let book: Batch[] = [];
+    const bills: { id: number; takes: [Batch, number][] }[] = [];
+    const add = async (memberId: number, to: Batch[], days = 0) => {
+      const [paid, bonus] = [1000 + rnd(50_000), rnd(8000)];
+      const r = await topUp(memberId, paid, bonus, { days });
+      to.push({ id: r.id, at: new Date(r.createdAt).toISOString(), paid, spent: 0, left: paid + bonus, refunded: false });
+      to.sort((x, y) => (x.at < y.at ? -1 : 1));
+    };
+    const take = (from: Batch[], amount: number) => {
+      const takes: [Batch, number][] = [];
+      for (const b of from) {
+        const n = Math.min(amount, b.left);
+        if (n === 0) continue;
+        b.left -= n;
+        b.spent += n;
+        amount -= n;
+        takes.push([b, n]);
+      }
+      return takes;
+    };
+    await add(m.id, book);
+    for (let i = 0; i < 26; i++) {
+      const sum = book.reduce((s, b) => s + b.left, 0);
+      const op = rnd(12);
+      if (sum === 0 || op < 2) await add(m.id, book);
+      else if (op < 5) {
+        const n = 1 + rnd(Math.ceil(sum / 2));
+        const c = await spend(m.id, n);
+        bills.push({ id: c.id, takes: take(book, n) });
+      } else if (op === 5 && bills.length) {
+        const b = bills.splice(rnd(bills.length), 1)[0]!;
+        if (b.takes.some(([x]) => x.refunded)) await expect(undo(b.id)).rejects.toMatchObject({ code: 'LOT_REFUNDED' });
+        else {
+          await undo(b.id);
+          for (const [x, n] of b.takes) Object.assign(x, { left: x.left + n, spent: x.spent - n });
+          count.undo += 1;
+        }
+      } else if (op === 6) await setRule(ctx, DEDUCTION_RULES[rnd(3)]!);
+      else if (op === 7) {
+        // 某一笔没用完的赠金到期：不算花掉的，只是没了
+        const b = book[rnd(book.length)]!;
+        const [lot] = await ctx.sql<{ id: number; remaining: number }[]>`SELECT id, remaining FROM bonus_lots WHERE member_id = ${m.id} AND remaining > 0 AND wallet_lot_id IN (
+          WITH RECURSIVE d AS (SELECT id FROM wallet_lots WHERE recharge_id = ${b.id} UNION ALL SELECT w.id FROM wallet_lots w JOIN d ON w.origin_lot_id = d.id) SELECT id FROM d)`;
+        if (lot) {
+          await ctx.sql`ALTER TABLE bonus_lots DISABLE TRIGGER bonus_lots_guard`;
+          await ctx.sql`UPDATE bonus_lots SET expires_at = now() - interval '1 second' WHERE id = ${lot.id}`;
+          await ctx.sql`ALTER TABLE bonus_lots ENABLE TRIGGER bonus_lots_guard`;
+          await expireMemberBonus(deps, m.id);
+          b.left -= lot.remaining;
+          count.expire += 1;
+        }
+      } else if (op === 8) {
+        // 并进来一位：带着花过的一笔
+        const from = await createMember(ctx, '被并');
+        const own: Batch[] = [];
+        await add(from.id, own, 2 + rnd(5));
+        const n = 1 + rnd(own[0]!.left);
+        await spend(from.id, n, 1);
+        take(own, n);
+        const b = await balanceOf(ctx, from.id);
+        await mergeMember(deps, from.id, { clientKey: randomUUID(), targetId: m.id, reason: '同一个人', expectedPrincipal: b.principal, expectedBonus: b.bonus }, { actor: owner });
+        book = [...book, ...own.filter((x) => x.left > 0)].sort((x, y) => (x.at < y.at ? -1 : 1));
+        count.merge += 1;
+      } else {
+        const mode = rnd(2) ? 'latest' : 'all';
+        const store = rnd(3) === 0;
+        const p = await preview(m.id, mode, store ? '门店停业' : '搬家');
+        const due = book.map((b) => [b, b.refunded ? 0 : Math.max(0, b.paid - b.spent)] as const).filter(([, n]) => n > 0);
+        // 客人原因：每一笔退的 = 充的 − 花的。门店原因：花掉的赠金不扣，退的是剩下的本金，不会比客人原因少
+        if (!store) expect(p.plan.lots.map((l) => [l.rechargeId, l.out])).toEqual((mode === 'latest' ? due.slice(-1) : due).map(([b, n]) => [b.id, n]));
+        for (const l of p.plan.lots) {
+          expect(l.out + l.converted).toBe(l.principalLeft);
+          const mine = book.find((b) => b.id === l.rechargeId)!;
+          expect([l.paid, l.spent]).toEqual([mine.paid, mine.spent]);
+          if (store) expect([l.converted, l.out >= mine.paid - mine.spent]).toEqual([0, true]);
+        }
+        if (!p.plan.lots.length) continue;
+        const r = await refund(m.id, mode, p.plan.reasonName);
+        expect([r.principal, r.converted, r.bonus]).toEqual([p.plan.out, p.plan.converted, p.plan.bonusVoid]);
+        for (const l of p.plan.lots) Object.assign(book.find((b) => b.id === l.rechargeId)!, { left: 0, refunded: true });
+        count[mode] += 1;
+        if (store) count.store += 1;
+      }
+      expect(await total(m.id), `第 ${round} 轮第 ${i} 步`).toBe(book.reduce((s, b) => s + b.left, 0));
+      await assertSound();
+    }
+  }
+  // 每种情形都真的走到过
+  for (const [k, n] of Object.entries(count)) expect(n, k).toBeGreaterThan(0);
+}, 120_000);
 
 it('挑哪几批、退多少（纯函数）：客人原因与门店原因，保留与作废', () => {
   const lots = [
