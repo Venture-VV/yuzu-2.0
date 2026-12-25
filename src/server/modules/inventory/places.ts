@@ -31,7 +31,8 @@ import { badRequest, conflict, forbidden, notFound, unprocessable } from '../../
 import { hashRequest } from '../../lib/idempotency';
 import { idParam, parse } from '../../lib/validate';
 import { ImageInput, saveImage } from '../requests';
-import { canOperateDept, setTxTimeouts } from './common';
+import { setTxTimeouts } from '../../lib/tx';
+import { canOperateDept } from './common';
 import { visibleDepartments } from './dept-stock';
 
 // ───────────────────────── 读取 ─────────────────────────

@@ -35,6 +35,7 @@ import type { Actor, Deps } from '../../lib/context';
 import { AppError, badRequest, conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
 import { assertNotFenced, lockOpKey } from '../../lib/fences';
 import { idParam, parse } from '../../lib/validate';
+import { setTxTimeouts } from '../../lib/tx';
 import {
   assertNotFuture,
   docDateSchema,
@@ -46,7 +47,6 @@ import {
   priceBaseline,
   requestLineIssuedSql,
   requestLineStopLiveSql,
-  setTxTimeouts,
   sourcingHolds,
   todayIn,
   weighedCapMilli,

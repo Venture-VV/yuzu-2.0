@@ -26,7 +26,7 @@ const table: Record<string, number> = {};
 
 const zones = async () => (await api<DiningZonesAdmin>(ctx.app, ctx.owner, 'GET', '/api/admin/dining/zones')).body.zones;
 const zoneId = async (name: string) => (await zones()).find((z) => z.name === name)!.id;
-const { dishOf, updateDish } = dishKit(() => ctx);
+const { board, dishOf, updateDish } = dishKit(() => ctx);
 const sessions: Record<string, number> = {};
 /** 这张桌开着的台（第一次用时开台） */
 const open = async (name: string) => {

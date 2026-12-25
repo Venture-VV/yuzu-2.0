@@ -125,7 +125,7 @@ async function postDoc(
   if (warehouseId === CENTRAL_WAREHOUSE_ID)
     await settleHolds(
       tx,
-      lines.map((l) => l.m.id),
+      lines.map((l) => l.materialId),
       { cause: 'stock', actorId: actor.id },
     );
   return Number(doc!.id);

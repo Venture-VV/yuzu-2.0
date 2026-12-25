@@ -27,7 +27,8 @@ import { hashRequest } from '../../lib/idempotency';
 import { currentStoreId } from '../../lib/store-context';
 import { parse } from '../../lib/validate';
 import { notify } from '../oa';
-import { actualPriceSql, applyMove, loadInventorySettings, lockDeptWarehouse, lockMaterials, logApproval, nextDocNo, priceBaseline, setTxTimeouts, todayIn, warehouseInfo } from './common';
+import { setTxTimeouts } from '../../lib/tx';
+import { actualPriceSql, applyMove, loadInventorySettings, lockDeptWarehouse, lockMaterials, logApproval, nextDocNo, priceBaseline, todayIn, warehouseInfo } from './common';
 import { loadPurchaseRules } from './purchase-rules';
 
 export const canReceiptPrice = (actor: Actor) => seesReceiptPrices((p) => can(actor, p));
@@ -365,10 +366,7 @@ async function accept(tx: Tx, doc: ReceiptRow, rows: PendingRow[], docNos: { up?
     SELECT doc_no FROM inv_docs WHERE source_doc_id = ${doc.id} AND doc_type = 'supplier_return' AND status IN ('submitted', 'awaiting_supplier') ORDER BY id LIMIT 1`;
   if (returning) throw conflict('RETURN_PENDING', `这张收货单有退货 ${returning.docNo} 还没办完，先办完再确认价格`);
   if (doc.purchaseOrderId !== null) await tx`SELECT id FROM purchase_orders WHERE id = ${doc.purchaseOrderId} FOR UPDATE`;
-  const mats = await lockMaterials(
-    tx,
-    rows.map((r) => r.materialId),
-  );
+  const mats = await lockMaterials(tx, rows);
   if (doc.warehouseId !== null) await lockDeptWarehouse(tx, doc.warehouseId);
   const src = await tx<{ id: number; lineNo: number; poLineId: number | null; inventoryUnit: string; purchaseUnit: string; factorMilli: number; keptMilli: number }[]>`
     SELECT l.id, l.line_no, l.po_line_id, l.inventory_unit, l.purchase_unit, l.factor_milli,

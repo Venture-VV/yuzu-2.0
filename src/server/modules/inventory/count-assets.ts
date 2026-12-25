@@ -15,7 +15,8 @@ import { hashRequest } from '../../lib/idempotency';
 import { parse } from '../../lib/validate';
 import { notify } from '../oa';
 import type { CountAssetInput } from './counts';
-import { loadInventorySettings, setTxTimeouts } from './common';
+import { setTxTimeouts } from '../../lib/tx';
+import { loadInventorySettings } from './common';
 import { cancelCountScrap, COUNT_LOST, openAssetScrap } from './dept-assets';
 
 interface AssetRow {

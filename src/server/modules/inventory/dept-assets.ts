@@ -18,7 +18,8 @@ import { hashRequest } from '../../lib/idempotency';
 import { idParam, parse } from '../../lib/validate';
 import { approveCurrent, canViewAll, closeApproval, returnCurrent, submitForApproval } from '../approvals';
 import { notify } from '../oa';
-import { canOperateDept, nextDocNo, setTxTimeouts } from './common';
+import { setTxTimeouts } from '../../lib/tx';
+import { canOperateDept, nextDocNo } from './common';
 import { visibleDepartments } from './dept-stock';
 import { imageBySha, placeAccess } from './places';
 
