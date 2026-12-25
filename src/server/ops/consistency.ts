@@ -21,6 +21,7 @@ import { trialChecks } from '../modules/member-trials';
 import { memberRefundChecks } from '../modules/member-refunds';
 import { memberMergeChecks } from '../modules/member-admin';
 import { walletLotChecks } from '../modules/wallet-lots';
+import { refundApprovalChecks } from '../modules/lot-refund-approval';
 import { cardDepositChecks } from '../modules/member-card-deposits';
 import { computeSettlement } from '../modules/settlement';
 import { loadSettings } from '../modules/settings';
@@ -61,6 +62,8 @@ export async function consistencyChecks(sql: Sql, timezone: string): Promise<Che
   const refunds = await readSnapshot(sql, memberRefundChecks, { statementTimeout: null });
   // 储值批次（docs/WALLET_LOTS.md）：没启用时没有会员分批，两项都是空的
   const walletLots = await readSnapshot(sql, walletLotChecks, { statementTimeout: null });
+  // 退储值审批（同上第 6 节）
+  const refundApprovals = await readSnapshot(sql, refundApprovalChecks, { statementTimeout: null });
   // 会员合并（v0.7.26）
   const merges = await readSnapshot(sql, memberMergeChecks, { statementTimeout: null });
   // 会员卡押金（8.1.15）：押着的余额不为负、退卡与台账一致、押金不进储值
@@ -89,6 +92,7 @@ export async function consistencyChecks(sql: Sql, timezone: string): Promise<Che
     ...trials,
     ...refunds,
     ...walletLots,
+    ...refundApprovals,
     ...merges,
     ...cardDeposits,
     ...contracts,

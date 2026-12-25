@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { daysSince, maskAccount, overApprovalLimit, refundWindowStart, samePerson, type RefundRequestView } from '../src/shared/refund-requests';
 import type { LotRefundPlan } from '../src/shared/lot-refunds';
-import { approvalNeeds, refundedSince } from '../src/server/modules/lot-refund-approval';
+import { approvalNeeds, refundApprovalChecks, refundedSince } from '../src/server/modules/lot-refund-approval';
 import { createStaff } from '../src/server/modules/staff';
 import { api, balanceOf, consumeBody, createMember, login, PASSWORD, rechargeBody, setup, type TestContext } from './helpers';
 
@@ -443,6 +443,15 @@ describe('每日核对', () => {
     const byRequest = await api(ctx.app, who.fin1!, 'POST', `/api/refund-checks/${done.body.request.refundId}`, { clientKey: randomUUID(), result: 'ok' });
     expect(byRequest.body.error.code).toBe('CHECK_NOT_NEEDED');
   });
+});
+
+it('自检：办完的申请单和退储值单一致，锁着的余额都有没办完的申请单；改坏了能查出来', async () => {
+  const { r } = await submitted();
+  // 每日核对的用例直接补过退储值单，这里只看审批的两项
+  expect((await refundApprovalChecks(ctx.sql)).map((c) => c.ok)).toEqual([true, true]);
+  await ctx.sql`UPDATE wallet_lots SET hold_request_id = NULL WHERE hold_request_id = ${r.id}`;
+  expect((await refundApprovalChecks(ctx.sql)).map((c) => c.ok)).toEqual([true, false]);
+  await decide('clerk', r.id, 'withdraw');
 });
 
 describe('没启用', () => {

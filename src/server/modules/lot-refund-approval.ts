@@ -42,6 +42,7 @@ import { badRequest, conflict, forbidden, notFound, unprocessable } from '../lib
 import { hashRequest } from '../lib/idempotency';
 import { auditOp } from '../lib/op-audit';
 import { claimOp, saveErpOp } from '../lib/op-keys';
+import { countCheck } from '../lib/self-check';
 import { currentStoreId } from '../lib/store-context';
 import { nextDocNo, withTx } from '../lib/tx';
 import { dateSchema, idParam, parse, positiveCents } from '../lib/validate';
@@ -654,6 +655,22 @@ export async function checkRefund(deps: Deps, refundId: number, raw: unknown, ct
     await saveErpOp(tx, op, checkId);
     return { checkId, replayed: false };
   });
+}
+
+// ───────────────────────── 自检 ─────────────────────────
+
+/** 退储值审批的自检（2 项）：办完的申请单和它出的退储值单对得上；锁着的批都有一张没办完的申请单，没办完的都锁着批 */
+export async function refundApprovalChecks(db: Db): Promise<{ label: string; ok: boolean; detail: string }[]> {
+  const open = db([...OPEN_REFUND_REQUEST_STATUSES]);
+  const [r] = await db<{ paid: number; held: number }[]>`
+    SELECT (SELECT count(*) FROM wallet_refund_requests q JOIN member_refunds r ON r.id = q.refund_id
+            WHERE r.member_id <> q.member_id OR r.principal <> q.amount OR r.approved_by <> q.approved_by)::int AS paid,
+           ((SELECT count(*) FROM wallet_lots l JOIN wallet_refund_requests q ON q.id = l.hold_request_id WHERE q.status NOT IN ${open} OR q.member_id <> l.member_id)
+            + (SELECT count(*) FROM wallet_refund_requests q WHERE q.status IN ${open} AND NOT EXISTS (SELECT 1 FROM wallet_lots l WHERE l.hold_request_id = q.id)))::int AS held`;
+  return [
+    countCheck('退储值审批：办完的申请单 = 退储值单（会员、金额、批准人）', r!.paid, `${r!.paid} 张申请单和退储值单对不上`, '逐张核对一致'),
+    countCheck('退储值审批：锁着的余额都有没办完的申请单', r!.held, `${r!.held} 处锁着的余额和申请单对不上`, '逐张核对一致'),
+  ];
 }
 
 // ───────────────────────── 接口 ─────────────────────────

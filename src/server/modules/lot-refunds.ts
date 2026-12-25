@@ -11,7 +11,7 @@ import { loadSettings } from './settings';
 import { openLots } from './wallet-lots';
 import { applyBalance, lockMember } from './wallet-core';
 
-export const refundPolicyOf = (s: object): LotRefundPolicy => ({
+export const refundPolicyOf = (s: { walletRefundPolicy: object }): LotRefundPolicy => ({
   approvalLimit: 500_000,
   approvalDays: 30,
   routeDays: { wechat: 365 },
