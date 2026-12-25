@@ -737,7 +737,7 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
   const statusOnly = isRoomStatusOnly(actor);
   const shown = (list: RoomCard[]) =>
     list.map((r) => {
-      if (roomActions && roomSessionCard(r)) return statusOnly ? sessionDetailCard(r, billsRooms) : r;
+      if (roomActions && roomSessionCard(r)) return statusOnly ? sessionDetailCard(r, billsRooms, can(actor, 'booking.manage'), can(actor, 'booking.technician')) : r;
       return statusOnly ? statusOnlyCard(r, billsRooms) : fullRead ? r : orderOnlyCard(r);
     });
   const vipStates = canReadWaits ? await loadVipQueueStates(db) : { awaitCutInCount: 0, waitCutIns: {} };

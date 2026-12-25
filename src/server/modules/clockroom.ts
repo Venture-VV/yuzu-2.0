@@ -338,6 +338,7 @@ export async function attachSessions(
         to: from + addMinutes * 60_000,
         memberId: await visitMember(tx, args.visitId),
         timeZone: deps.config.timezone,
+        actor,
       });
       await tx`UPDATE technician_sessions SET clocks = clocks + ${l.quantity}, minutes = minutes + ${addMinutes} WHERE id = ${s.id}`;
       await logEvent(tx, {
@@ -501,6 +502,7 @@ export async function attachSessions(
         to: from + minutes * 60_000,
         memberId: await visitMember(tx, args.visitId),
         timeZone: deps.config.timezone,
+        actor,
       });
 
     // 客人已离店、还记着在钟上的旧钟单先自动下钟，再上这一钟

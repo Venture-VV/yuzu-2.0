@@ -63,7 +63,7 @@ import { useGuestPlan } from './guestPlan';
 import { useOrderHold, type RoomHolds } from './roomDeskHolds';
 import { techAlso, useOrderTech } from './techHolds';
 import { oneSeat, singleFallback } from './roomRandom';
-import { bookingClash, capacityText, fitsParty, nextStep, notIdleText, ORDER_STEP_LABELS, prevStep, rankReason, rankRooms, stepNow, type OrderStep } from './roomDeskCrm';
+import { bookedTyped, bookingClash, capacityText, fitsParty, nextStep, notIdleText, ORDER_STEP_LABELS, prevStep, rankReason, rankRooms, stepNow, type OrderStep } from './roomDeskCrm';
 import {
   askNote,
   askTier,
@@ -398,12 +398,7 @@ export function useArrange(c: ArrangeCtx) {
               ? blockedText(typed)
               : '换一间空着的技师房或床位',
       );
-    if (typed.booking && bookingClash(typed, nowMs, minutes)) {
-      return no(
-        `${roomName(typed)}这个时段已有预约 ${typed.booking.bookingNo}（${typed.booking.guest}，${formatTime(typed.booking.startsAt)}–${formatTime(typed.booking.endsAt)}）`,
-        '是预约的客人到了，先在「预约」里点到店；不是的请换一间',
-      );
-    }
+    if (typed.booking && bookingClash(typed, nowMs, minutes)) return no(...bookedTyped(roomName(typed), typed.booking));
     const needsOverride = !!it && !fitsItem(it, typed);
     if (needsOverride && !c.canOverrideRoomFit) return no(notFitText(it!, typed), '换一间列出来的');
     const h = heldFor(waits, typed);
