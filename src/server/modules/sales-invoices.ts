@@ -32,7 +32,7 @@ import { ctxOf, type Actor, type Deps, type OpContext } from '../lib/context';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../lib/errors';
 import { hashRequest } from '../lib/idempotency';
 import { likeContains } from '../lib/like';
-import { hashedRef, submitOnce, type HashedRow } from '../lib/submit-once';
+import { hashedRef, submitOnce, type HashedRow } from '../lib/op-keys';
 import { nextDocNo, setTxTimeouts } from '../lib/tx';
 import { todayIn } from '../lib/dates';
 import { dateSchema, idParam, parse } from '../lib/validate';

@@ -45,7 +45,7 @@ import { csvReply, toCsv } from '../lib/csv';
 import { checkDateRange } from '../lib/dates';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../lib/errors';
 import { saveRuleSetting } from '../lib/rule-settings';
-import { submitOnce } from '../lib/submit-once';
+import { submitOnce } from '../lib/op-keys';
 import { idParam, parse } from '../lib/validate';
 import { couponsOfIssue, createTemplate, getTemplate, listTemplates, lockTemplate, updateTemplate, voidCoupon, writeIssue } from './coupons';
 import { maskCustomerPhones } from './customer/routes';

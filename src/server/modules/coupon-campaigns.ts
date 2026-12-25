@@ -31,7 +31,7 @@ import { writeAudit } from '../lib/audit';
 import { ctxOf, type Deps, type OpContext } from '../lib/context';
 import { csvReply, toCsv } from '../lib/csv';
 import { conflict, notFound, unprocessable } from '../lib/errors';
-import { submitOnce } from '../lib/submit-once';
+import { submitOnce } from '../lib/op-keys';
 import { nextDocNo, setTxTimeouts } from '../lib/tx';
 import { idParam, parse } from '../lib/validate';
 import { listTemplates, lockTemplate, validRange, writeIssue, type LockedTemplate } from './coupons';

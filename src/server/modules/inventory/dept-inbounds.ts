@@ -25,7 +25,7 @@ import { permissionHolders } from '../../auth/holders';
 import { writeAudit } from '../../lib/audit';
 import type { Actor, Deps } from '../../lib/context';
 import { todayIn } from '../../lib/dates';
-import { findErpOp, saveErpOp } from '../../lib/erp-op';
+import { claimOp, saveErpOp } from '../../lib/op-keys';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
 import { hashRequest } from '../../lib/idempotency';
 import { currentStoreId } from '../../lib/store-context';
@@ -245,7 +245,7 @@ export async function createDeptInbound(deps: Deps, raw: unknown, actor: Actor, 
   const op = { key, type: 'dept_inbound', requestHash: hashRequest({ op: 'dept_inbound_create', ...input }), staffId: actor.id } as const;
   return deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
-    const done = await findErpOp(tx, op);
+    const done = await claimOp(tx, op);
     if (done !== null) return { id: done, replayed: true };
     const [wh] = await tx<{ id: number; name: string }[]>`
       SELECT w.id, d.name FROM warehouses w JOIN departments d ON d.id = w.department_id
@@ -403,7 +403,7 @@ export async function actDeptInbound(deps: Deps, inboundId: number, raw: unknown
   const op = { key, type: 'dept_inbound', requestHash: hashRequest({ op: 'dept_inbound_act', id: inboundId, ...input }), staffId: actor.id } as const;
   return deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
-    const done = await findErpOp(tx, op);
+    const done = await claimOp(tx, op);
     if (done !== null) return { id: done, replayed: true };
     const [locked] = await tx<{ warehouseId: number }[]>`SELECT warehouse_id FROM dept_inbounds WHERE id = ${inboundId} FOR UPDATE`;
     if (!locked) throw notFound('入库登记不存在');

@@ -17,7 +17,7 @@ import { permissionHolders } from '../../auth/holders';
 import { writeAudit } from '../../lib/audit';
 import type { Actor, Deps } from '../../lib/context';
 import { todayIn } from '../../lib/dates';
-import { findErpOp, saveErpOp } from '../../lib/erp-op';
+import { claimOp, saveErpOp } from '../../lib/op-keys';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
 import { hashRequest } from '../../lib/idempotency';
 import { currentStoreId } from '../../lib/store-context';
@@ -186,7 +186,7 @@ export async function createDeptReturn(deps: Deps, raw: unknown, actor: Actor, i
   if (new Set(input.lines.map((l) => l.materialId)).size !== input.lines.length) throw badRequest('同一物品在一张退库里只能出现一次');
   const op = { key, type: 'dept_return', requestHash: hashRequest({ op: 'dept_return_create', ...input }), staffId: actor.id } as const;
   return withTx(deps.sql, async (tx) => {
-    const done = await findErpOp(tx, op);
+    const done = await claimOp(tx, op);
     if (done !== null) return { id: done, replayed: true };
     const [wh] = await tx<{ id: number; name: string }[]>`
       SELECT w.id, d.name FROM warehouses w JOIN departments d ON d.id = w.department_id
@@ -279,7 +279,7 @@ export async function actDeptReturn(deps: Deps, id: number, raw: unknown, actor:
   const { clientKey: key, ...input } = parse(ActInput, raw);
   const op = { key, type: 'dept_return', requestHash: hashRequest({ op: 'dept_return_act', id, ...input }), staffId: actor.id } as const;
   return withTx(deps.sql, async (tx) => {
-    const done = await findErpOp(tx, op);
+    const done = await claimOp(tx, op);
     if (done !== null) return { id: done, replayed: true };
     await tx`SELECT id FROM dept_returns WHERE id = ${id} FOR UPDATE`;
     const [r] = await tx<Row[]>`${SELECT(tx)} WHERE r.id = ${id} AND r.store_id = ${currentStoreId()}`;

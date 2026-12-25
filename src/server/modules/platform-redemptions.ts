@@ -17,7 +17,7 @@ import { ctxOf, type Deps, type OpContext } from '../lib/context';
 import { badRequest, conflict, notFound, unprocessable } from '../lib/errors';
 import { assertNotFenced, lockOpKey } from '../lib/fences';
 import { hashRequest } from '../lib/idempotency';
-import { hashedRef, submitOnce, type HashedRow } from '../lib/submit-once';
+import { hashedRef, submitOnce, type HashedRow } from '../lib/op-keys';
 import { nextDocNo, setTxTimeouts } from '../lib/tx';
 import { cents, idParam, parse } from '../lib/validate';
 import { erpOpAbandoned } from './erp-ops';

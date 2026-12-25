@@ -49,9 +49,8 @@ import { writeAudit } from '../lib/audit';
 import type { Actor, Deps } from '../lib/context';
 import { ctxOf } from '../lib/context';
 import { toCsv, csvReply } from '../lib/csv';
-import { saveErpOp } from '../lib/erp-op';
+import { findOp, saveErpOp, submitOnce } from '../lib/op-keys';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../lib/errors';
-import { doneRef, submitOnce } from '../lib/submit-once';
 import { idParam, parse, positiveCents } from '../lib/validate';
 import { assertNotFuture, assertSameMonth, docDateSchema, logApproval, poSettlement } from './inventory/common';
 import { checkDateRange, daysBetween, todayIn } from '../lib/dates';
@@ -729,7 +728,7 @@ async function lockAdvance(tx: Tx, advanceId: number) {
 export async function createClaim(deps: Deps, raw: unknown, actor: Actor, ip?: string) {
   const input = parse(ClaimInput, raw);
   const op = { key: input.clientKey, type: 'expense_claim', requestHash: claimRequestHash(input) } as const;
-  const find = (db: Db) => doneRef(db, op, OP_MISMATCH);
+  const find = (db: Db) => findOp(db, op, { mismatch: OP_MISMATCH });
   // 先按操作编号查回已提交的：升级前带 approveNow 提交、已入账但没收到结果的原请求原样重提要拿回原单
   const committed = await find(deps.sql);
   if (committed) return { claim: await getClaim(deps.sql, committed), replayed: true };
@@ -1006,7 +1005,7 @@ async function idempotentInsert(
 ): Promise<{ id: number; replayed: boolean }> {
   const op = { key: input.clientKey, type: opType, requestHash: hashRequest({ ...input, clientKey: undefined }) };
   const find = async (db: Db) => {
-    const done = await doneRef(db, op, OP_MISMATCH);
+    const done = await findOp(db, op, { mismatch: OP_MISMATCH });
     if (done !== null && opType === 'petty_advance') await verifyFundingReplay(db, done, actor.id);
     return done;
   };

@@ -79,7 +79,7 @@ import { writeAudit } from '../lib/audit';
 import { ctxOf, type Deps, type OpContext } from '../lib/context';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../lib/errors';
 import { countCheck } from '../lib/self-check';
-import { submitOnce } from '../lib/submit-once';
+import { submitOnce } from '../lib/op-keys';
 import { idParam, parse } from '../lib/validate';
 import { sameJson } from '../lib/rule-settings';
 import { setTxTimeouts } from '../lib/tx';

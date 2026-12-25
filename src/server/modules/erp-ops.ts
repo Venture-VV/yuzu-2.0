@@ -53,7 +53,7 @@ import { setTxTimeouts } from '../lib/tx';
 /** 成本卡的建卡、出单、删除：四个板块之一或「成本卡：全部」（迁移 883 起按板块分） */
 const COST_CARD_PERMS: readonly Permission[] = ['costcard.dining', 'costcard.ent', 'costcard.kangmei', 'costcard.daily', 'costcard.all'];
 
-export { opAbandoned as erpOpAbandoned } from '../lib/submit-once';
+export { opAbandoned as erpOpAbandoned } from '../lib/op-keys';
 
 /** 登记（也就是作废）要的权限：与原来的提交接口一致 */
 const WRITE: Record<ErpOpType, Permission[]> = {

@@ -31,11 +31,10 @@ import { writeAudit } from '../lib/audit';
 import type { Actor, Deps } from '../lib/context';
 import { attachment } from '../lib/csv';
 import { todayIn } from '../lib/dates';
-import { saveErpOp } from '../lib/erp-op';
+import { findOp, openOp, saveErpOp } from '../lib/op-keys';
 import { notFound, unprocessable } from '../lib/errors';
 import { hashRequest } from '../lib/idempotency';
 import { readSheet, type Sheet } from '../lib/sheet-read';
-import { doneRef, openOp } from '../lib/submit-once';
 import { idParam, parse } from '../lib/validate';
 import { buildXlsx } from '../lib/xlsx';
 import { loadQuoteRefs, readQuote } from './shop-quote-row';
@@ -340,7 +339,7 @@ export async function applySkuImport(deps: Deps, raw: unknown, actor: Actor, ip?
   const op = { key: f.clientKey, type: 'mall_sku_import', requestHash: hashRequest({ ...f, clientKey: undefined, kind: 'mall_skus' }) } as const;
   const today = todayIn(deps.config.timezone);
   const r = await deps.sql.begin(async (tx) => {
-    const seen = await openOp(tx, op.key, op.type, (db) => doneRef(db, op, '该操作编号已用于另一次导入，请刷新页面后重新选择文件'));
+    const seen = await openOp(tx, op.key, op.type, (db) => findOp(db, op, { mismatch: '该操作编号已用于另一次导入，请刷新页面后重新选择文件' }));
     if (seen !== null) return { id: seen, replayed: true };
     const first = readSkuSheet(f);
     await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`erp_import:mall_skus:${first.sha256}`}, 0))`;

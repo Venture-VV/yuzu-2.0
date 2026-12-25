@@ -26,7 +26,7 @@ import { isUniqueViolation, readSnapshot, type Db, type Tx } from '../../db';
 import { guardAny } from '../../auth/guard';
 import { writeAudit } from '../../lib/audit';
 import type { Actor, Deps } from '../../lib/context';
-import { findErpOp, saveErpOp } from '../../lib/erp-op';
+import { claimOp, saveErpOp } from '../../lib/op-keys';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
 import { hashRequest } from '../../lib/idempotency';
 import { idParam, parse } from '../../lib/validate';
@@ -247,7 +247,7 @@ export async function actDeptPlaces(deps: Deps, departmentId: number, raw: unkno
   try {
     return await deps.sql.begin(async (tx) => {
       await setTxTimeouts(tx);
-      if ((await findErpOp(tx, op)) !== null) return { replayed: true };
+      if ((await claimOp(tx, op)) !== null) return { replayed: true };
       const a = await placeAccess(tx, actor, departmentId);
       if (MANAGE_ACTIONS.has(input.action) ? !a.manage : !a.tag) throw forbidden(a.tag ? '位置由部门主管设，请找主管或店主' : '只有本部门的人可以标位置');
       await applyAct(tx, a.warehouseId, input, actor);

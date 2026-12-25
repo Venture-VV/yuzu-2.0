@@ -19,7 +19,7 @@ import { attachment, toCsv } from '../lib/csv';
 import { todayIn } from '../lib/dates';
 import { badRequest, conflict, notFound, unprocessable } from '../lib/errors';
 import { hashRequest } from '../lib/idempotency';
-import { hashedRef, submitOnce, type HashedRow } from '../lib/submit-once';
+import { hashedRef, submitOnce, type HashedRow } from '../lib/op-keys';
 import { nextDocNo, setTxTimeouts } from '../lib/tx';
 import { dateSchema, idParam, parse } from '../lib/validate';
 import { buildWorkbook } from '../lib/xlsx';

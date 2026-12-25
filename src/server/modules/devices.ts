@@ -47,7 +47,7 @@ import { writeAudit } from '../lib/audit';
 import type { Deps, OpContext } from '../lib/context';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../lib/errors';
 import { assertNotFenced } from '../lib/fences';
-import { replayOnClash } from '../lib/submit-once';
+import { replayOnClash } from '../lib/op-keys';
 import { idParam, parse } from '../lib/validate';
 import { buildTestLabel, buildTestPage } from '../devices/escpos';
 import { finishSlip } from '../devices/slips';

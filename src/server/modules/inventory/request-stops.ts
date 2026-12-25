@@ -17,7 +17,7 @@ import { guardAny } from '../../auth/guard';
 import { permissionHolders } from '../../auth/holders';
 import { writeAudit } from '../../lib/audit';
 import type { Actor, Deps } from '../../lib/context';
-import { findErpOp, saveErpOp } from '../../lib/erp-op';
+import { claimOp, saveErpOp } from '../../lib/op-keys';
 import { AppError, badRequest, conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
 import { hashRequest } from '../../lib/idempotency';
 import { currentStoreId } from '../../lib/store-context';
@@ -362,7 +362,7 @@ export async function createRequestStops(deps: Deps, requestId: number, raw: unk
   const lineIds = [...new Set(input.lineIds)].sort((a, b) => a - b);
   const op = { key, type: 'request_stop', requestHash: hashRequest({ op: 'request_stop_create', requestId, reason: input.reason, lineIds }), staffId: actor.id } as const;
   return withTx(deps.sql, async (tx) => {
-    const done = await findErpOp(tx, op);
+    const done = await claimOp(tx, op);
     if (done !== null) return { id: done, replayed: true };
     const { r, pos } = await lockAll(tx, requestId);
     const me = r ? await abilityOf(tx, actor, r) : null;
@@ -435,7 +435,7 @@ export async function actRequestStops(deps: Deps, requestId: number, raw: unknow
   if (new Set(input.items.map((i) => i.stopId)).size !== input.items.length) throw badRequest('同一条终止申请只能出现一次');
   const op = { key, type: 'request_stop', requestHash: hashRequest({ op: 'request_stop_act', requestId, ...input }), staffId: actor.id } as const;
   return withTx(deps.sql, async (tx) => {
-    const done = await findErpOp(tx, op);
+    const done = await claimOp(tx, op);
     if (done !== null) return { id: done, replayed: true };
     const { r, pos } = await lockAll(tx, requestId);
     const me = r ? await abilityOf(tx, actor, r) : null;

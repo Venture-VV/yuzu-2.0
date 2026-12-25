@@ -28,10 +28,9 @@ import { writeAudit } from '../lib/audit';
 import type { Actor, Deps } from '../lib/context';
 import { attachment } from '../lib/csv';
 import { todayIn } from '../lib/dates';
-import { saveErpOp } from '../lib/erp-op';
+import { findOp, saveErpOp, submitOnce } from '../lib/op-keys';
 import { conflict, unprocessable } from '../lib/errors';
 import { hashRequest } from '../lib/idempotency';
-import { doneRef, submitOnce } from '../lib/submit-once';
 import { nextDocNo } from '../lib/tx';
 import { parse } from '../lib/validate';
 import { readSheet } from '../lib/sheet-read';
@@ -302,7 +301,7 @@ async function importResult(db: Db, importId: number, replayed: boolean): Promis
 export async function applyRequestImport(deps: Deps, raw: unknown, actor: Actor, ip?: string): Promise<RequestImportResult> {
   const f = parse(ApplyInput, raw);
   const op = { key: f.clientKey, type: 'request_import', requestHash: hashRequest({ ...f, clientKey: undefined }) } as const;
-  const find = (db: Db) => doneRef(db, op, '该操作编号已用于另一次导入，请刷新页面后重新选择文件');
+  const find = (db: Db) => findOp(db, op, { mismatch: '该操作编号已用于另一次导入，请刷新页面后重新选择文件' });
   const r = await submitOnce(deps.sql, { ...op, find }, async (tx) => {
     const first = readImportSheet(f);
     // 同一份文件串行处理；导入过的直接拒绝（不当作重提：是另一次操作）

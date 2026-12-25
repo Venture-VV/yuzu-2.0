@@ -39,7 +39,7 @@ import { guardAny } from '../../auth/guard';
 import { writeAudit } from '../../lib/audit';
 import type { Actor, Deps } from '../../lib/context';
 import { todayIn } from '../../lib/dates';
-import { findErpOp, saveErpOp } from '../../lib/erp-op';
+import { claimOp, saveErpOp } from '../../lib/op-keys';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
 import { hashRequest } from '../../lib/idempotency';
 import { currentStoreId } from '../../lib/store-context';
@@ -517,7 +517,7 @@ export async function startCount(deps: Deps, raw: unknown, actor: Actor, ip?: st
   const op = { key, type: 'stock_count', requestHash: hashRequest({ op: 'start', ...input }), staffId: actor.id } as const;
   return deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
-    const done = await findErpOp(tx, op);
+    const done = await claimOp(tx, op);
     if (done !== null) return { id: done, replayed: true };
     const d = (await visibleDepartments(tx, actor)).find((x) => x.id === input.departmentId);
     if (!d || !(await canCount(tx, actor, { departmentId: d.id, warehouseId: d.warehouseId }))) throw forbidden('只有本部门的人可以盘点');
@@ -607,7 +607,7 @@ export async function saveSpot(deps: Deps, id: number, placeId: number, raw: unk
   const op = { key, type: 'stock_count', requestHash: hashRequest({ op: 'spot', id, placeId, ...input }), staffId: actor.id } as const;
   return deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
-    const replay = await findErpOp(tx, op);
+    const replay = await claimOp(tx, op);
     if (replay !== null) return { id: replay, replayed: true };
     const c = await lockCount(tx, actor, id);
     const s = await spotRow(tx, c, placeId);
@@ -735,7 +735,7 @@ export async function submitCount(deps: Deps, id: number, raw: unknown, actor: A
   const op = { key, type: 'stock_count', requestHash: hashRequest({ op: 'submit', id, ...input }), staffId: actor.id } as const;
   return deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
-    const replay = await findErpOp(tx, op);
+    const replay = await claimOp(tx, op);
     if (replay !== null) return { id: replay, replayed: true };
     const c = await lockCount(tx, actor, id);
     const b = await loadBoard(tx, c);
@@ -808,7 +808,7 @@ export async function cancelCount(deps: Deps, id: number, raw: unknown, actor: A
   const op = { key, type: 'stock_count', requestHash: hashRequest({ op: 'cancel', id, ...input }), staffId: actor.id } as const;
   return deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
-    const replay = await findErpOp(tx, op);
+    const replay = await claimOp(tx, op);
     if (replay !== null) return { id: replay, replayed: true };
     const c = await lockCount(tx, actor, id);
     await tx`UPDATE stock_counts SET status = 'cancelled', cancelled_by = ${actor.id}, cancelled_at = now(), cancel_reason = ${input.reason} WHERE id = ${id}`;

@@ -21,7 +21,7 @@ import type { Db, Tx } from '../../db';
 import { permissionHolders } from '../../auth/holders';
 import { writeAudit } from '../../lib/audit';
 import type { Actor, Deps } from '../../lib/context';
-import { findErpOp, saveErpOp } from '../../lib/erp-op';
+import { claimOp, saveErpOp } from '../../lib/op-keys';
 import { AppError, badRequest, conflict, forbidden, notFound } from '../../lib/errors';
 import { hashRequest } from '../../lib/idempotency';
 import { currentStoreId } from '../../lib/store-context';
@@ -399,7 +399,7 @@ export async function actReceiptPrice(deps: Deps, docId: number, raw: unknown, a
   const today = todayIn(deps.config.timezone);
   return deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
-    if ((await findErpOp(tx, op)) !== null) return { replayed: true };
+    if ((await claimOp(tx, op)) !== null) return { replayed: true };
     // 单号先取（锁顺序见开头）：填的价登记以后不会变，不用锁就知道要几张
     const docNos: { up?: string; down?: string } = {};
     if (input.action === 'accept') {

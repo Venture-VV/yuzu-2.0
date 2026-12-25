@@ -18,11 +18,10 @@ import { writeAudit } from '../lib/audit';
 import type { Actor, Deps } from '../lib/context';
 import { attachment } from '../lib/csv';
 import { todayIn } from '../lib/dates';
-import { saveErpOp } from '../lib/erp-op';
+import { findOp, saveErpOp, submitOnce } from '../lib/op-keys';
 import { conflict, unprocessable } from '../lib/errors';
 import { hashRequest } from '../lib/idempotency';
 import { readSheet } from '../lib/sheet-read';
-import { doneRef, submitOnce } from '../lib/submit-once';
 import { nextDocNo } from '../lib/tx';
 import { parse } from '../lib/validate';
 import { buildWorkbook, colName, type WbSheet, type WbValidation } from '../lib/xlsx';
@@ -219,7 +218,7 @@ export async function applyDeptSheet(deps: Deps, raw: unknown, actor: Actor, ip?
   const f = parse(ApplyInput, raw);
   const op = { key: f.clientKey, type: 'purchase_request', requestHash: hashRequest({ ...f, clientKey: undefined }) } as const;
   const find = async (db: Db) => {
-    const requestId = await doneRef(db, op, '该操作编号已用于另一张单据或另一次导入，请刷新页面后重新选择文件');
+    const requestId = await findOp(db, op, { mismatch: '该操作编号已用于另一张单据或另一次导入，请刷新页面后重新选择文件' });
     if (requestId === null) return null;
     const [req] = await db<{ importId: number | null }[]>`SELECT import_id FROM purchase_requests WHERE id = ${requestId}`;
       if (!req?.importId) throw conflict('IDEMPOTENCY_CONFLICT', '该操作编号已用于另一张需求单，请刷新页面后重新选择文件');

@@ -79,7 +79,7 @@ import { conflict, forbidden, notFound, unprocessable } from '../lib/errors';
 import { assertNotFenced, lockOpKey } from '../lib/fences';
 import { hashRequest } from '../lib/idempotency';
 import { currentStoreId } from '../lib/store-context';
-import { hashedRef, openOp, submitOnce, type HashedRow } from '../lib/submit-once';
+import { hashedRef, openOp, submitOnce, type HashedRow } from '../lib/op-keys';
 import { nextDocNo, setTxTimeouts } from '../lib/tx';
 import { parse } from '../lib/validate';
 import { erpOpAbandoned } from './erp-ops';

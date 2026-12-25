@@ -43,7 +43,7 @@ import { ctxOf, type Deps, type OpContext } from '../lib/context';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../lib/errors';
 import { hashRequest } from '../lib/idempotency';
 import { countCheck } from '../lib/self-check';
-import { hashedRef, submitOnce, type HashedRow } from '../lib/submit-once';
+import { hashedRef, submitOnce, type HashedRow } from '../lib/op-keys';
 import { idParam, InviteePhone as PhoneField, parse } from '../lib/validate';
 import { setTxTimeouts } from '../lib/tx';
 import { onMemberSaved } from './benefits';

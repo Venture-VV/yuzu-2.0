@@ -35,7 +35,7 @@ import { erpOpAbandoned } from '../erp-ops';
 import { idParam, parse, positiveCents } from '../../lib/validate';
 import { assertNotFuture, assertSameMonth, dateIn, docDateSchema, loadInventorySettings, logApproval, nextDocNo, overThreshold, todayIn } from './common';
 import { hashRequest } from '../../lib/idempotency';
-import { registerOnce, saveErpOp, foundByKey } from '../../lib/op-keys';
+import { foundByKey, registerOnce, saveErpOp } from '../../lib/op-keys';
 import { withTx } from '../../lib/tx';
 import { ApproveInput, ReasonInput, ReturnInput } from '../../lib/approval-input';
 import { replyOnce } from '../../lib/replies';

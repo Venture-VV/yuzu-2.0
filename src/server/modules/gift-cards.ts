@@ -17,7 +17,7 @@ import { csvReply, toCsv } from '../lib/csv';
 import { ctxOf, type Deps, type OpContext } from '../lib/context';
 import { conflict, notFound } from '../lib/errors';
 import { hashRequest } from '../lib/idempotency';
-import { replayOnClash } from '../lib/submit-once';
+import { replayOnClash } from '../lib/op-keys';
 import { idParam, parse } from '../lib/validate';
 import { nextDocNo } from '../lib/tx';
 import { currentStoreId } from '../lib/store-context';

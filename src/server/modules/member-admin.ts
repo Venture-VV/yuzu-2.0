@@ -23,7 +23,7 @@ import { conflict, notFound, unprocessable } from '../lib/errors';
 import { assertNotFenced } from '../lib/fences';
 import { hashRequest } from '../lib/idempotency';
 import { countCheck } from '../lib/self-check';
-import { hashedRef, submitOnce, type HashedRow } from '../lib/submit-once';
+import { hashedRef, submitOnce, type HashedRow } from '../lib/op-keys';
 import { nextDocNo, setTxTimeouts } from '../lib/tx';
 import { cents, idParam, parse } from '../lib/validate';
 import { expireDueLots, moveLotsForMerge } from './bonus';

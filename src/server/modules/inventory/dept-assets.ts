@@ -12,7 +12,7 @@ import { guard, guardAny } from '../../auth/guard';
 import { writeAudit } from '../../lib/audit';
 import type { Actor, Deps } from '../../lib/context';
 import { todayIn } from '../../lib/dates';
-import { findErpOp, saveErpOp } from '../../lib/erp-op';
+import { claimOp, saveErpOp } from '../../lib/op-keys';
 import { conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
 import { hashRequest } from '../../lib/idempotency';
 import { idParam, parse } from '../../lib/validate';
@@ -164,7 +164,7 @@ export async function actDeptAsset(deps: Deps, departmentId: number, raw: unknow
   try {
     return await deps.sql.begin(async (tx) => {
       await setTxTimeouts(tx);
-      if ((await findErpOp(tx, op)) !== null) return { replayed: true };
+      if ((await claimOp(tx, op)) !== null) return { replayed: true };
       const allowed = await accessOf(tx, actor, departmentId);
       let assetId: number;
       if (input.action === 'cancel') {

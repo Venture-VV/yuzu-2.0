@@ -37,11 +37,10 @@ import { writeAudit } from '../lib/audit';
 import { ctxOf, type Actor, type Deps } from '../lib/context';
 import { csvReply, toCsv } from '../lib/csv';
 import { checkDateRange, todayIn } from '../lib/dates';
-import { saveErpOp } from '../lib/erp-op';
+import { findOp, saveErpOp, submitOnce } from '../lib/op-keys';
 import { badRequest, conflict, notFound, unprocessable } from '../lib/errors';
 import { hashRequest } from '../lib/idempotency';
 import { likeContains } from '../lib/like';
-import { doneRef, submitOnce } from '../lib/submit-once';
 import { nextDocNo, setTxTimeouts } from '../lib/tx';
 import { idParam, parse, positiveCents } from '../lib/validate';
 import { assertNotFuture, docDateSchema } from './inventory/common';
@@ -297,7 +296,7 @@ export async function createPettyUse(deps: Deps, raw: unknown, actor: Actor, ip?
   const input = parse(UseInput, raw);
   assertNotFuture(input.useDate, deps.config.timezone);
   const op = { key: input.clientKey, type: 'petty_use', requestHash: hashRequest({ ...input, clientKey: undefined }) } as const;
-  const find = (db: Db) => doneRef(db, op, '该操作编号已用于另一笔不同的登记，请刷新页面后重新填写');
+  const find = (db: Db) => findOp(db, op, { mismatch: '该操作编号已用于另一笔不同的登记，请刷新页面后重新填写' });
   const { id: useId, replayed } = await submitOnce(deps.sql, { ...op, find, unique: ['idempotency_keys_pkey', 'petty_uses_client_key_key'] }, async (tx) => {
     const [applicant] = await tx<{ active: boolean }[]>`SELECT active FROM staff WHERE id = ${input.applicantId}`;
     if (!applicant?.active) throw unprocessable('APPLICANT_INVALID', '申请人不存在或已停用');

@@ -50,7 +50,7 @@ import { writeAudit } from '../lib/audit';
 import { toCsv, CSV_TYPE, attachment } from '../lib/csv';
 import type { Deps, OpContext } from '../lib/context';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../lib/errors';
-import { replayOnClash } from '../lib/submit-once';
+import { replayOnClash } from '../lib/op-keys';
 import { cents, idParam, parse, positiveCents } from '../lib/validate';
 import { loadMembershipRules } from './membership';
 import { nextDocNo } from '../lib/tx';

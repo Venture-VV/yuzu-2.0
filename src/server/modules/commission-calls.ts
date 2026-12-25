@@ -12,7 +12,7 @@ import { guard } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
 import type { Deps } from '../lib/context';
 import { badRequest, conflict, notFound } from '../lib/errors';
-import { replayOnClash } from '../lib/submit-once';
+import { replayOnClash } from '../lib/op-keys';
 import { cents, parse } from '../lib/validate';
 import { currentStoreId } from '../lib/store-context';
 import { settledTechnicianLines, withCommission } from './commission';
