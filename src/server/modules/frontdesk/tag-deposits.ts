@@ -258,6 +258,11 @@ export async function insertDeposit(
      * 一定「照原方式转记」：押着时占额度，团队最后一起结账时才成应收
      */
     arAccountId?: number;
+    /**
+     * CX103：团员结账离场时刷会员卡——扣哪位会员的（调用方已核对是这次离场几位里的、锁好了会员）、这一段享受的会员折扣。
+     * 与挂账一样「照原方式转记」：钱现在就扣，团队最后一起结账时结账单直接认这张消费单，不再动储值账
+     */
+    leaveWallet?: { memberId: number; discountSaved: number };
     /** 防并发 BK4：结账替买单不离场的先付——结账已经连这几张一起核对过没处理的收款（经理放行的也在那里核销），这里不再查 */
     paySettled?: boolean;
   },
@@ -274,12 +279,23 @@ export async function insertDeposit(
   const [tag] = await tx<{ code: string }[]>`SELECT code FROM hand_tags WHERE id = ${visit.tagId}`;
   let wallet: { memberId: number; consumptionId: number; split: { principal: number; bonus: number } } | null = null;
   if (input.method === 'wallet') {
-    // 只能扣这张手牌上的会员自己的储值（不扣别人的卡，与结账用储值同一条）
-    if (!visit.memberId) throw unprocessable('NO_MEMBER', '这张手牌上没有会员，不能从储值扣押金；请先在收银台记上会员，或改用现金、微信、支付宝、银行卡');
-    const r = await consumeForDeposit(tx, deps, { memberId: visit.memberId, amount: input.amount, expectedSplit: input.expectedSplit!, depositNo, tagCode: tag!.code, businessDate: date, ctx, at });
+    // 只能扣这张手牌上的会员自己的储值（不扣别人的卡，与结账用储值同一条）；团员结账离场的按调用方核对过的那位扣（CX103）
+    const memberId = a.leaveWallet?.memberId ?? visit.memberId;
+    if (!memberId) throw unprocessable('NO_MEMBER', '这张手牌上没有会员，不能从储值扣押金；请先在收银台记上会员，或改用现金、微信、支付宝、银行卡');
+    const r = await consumeForDeposit(tx, deps, {
+      memberId,
+      amount: input.amount,
+      expectedSplit: input.expectedSplit!,
+      depositNo,
+      tagCode: tag!.code,
+      businessDate: date,
+      ctx,
+      at,
+      ...(a.leaveWallet ? { leave: { discountSaved: a.leaveWallet.discountSaved } } : {}),
+    });
     // CX61：钱包已锁住这位会员，再核对消费密码
-    await assertPinInTx(tx, visit.memberId, a.pinProofs);
-    wallet = { memberId: visit.memberId, consumptionId: r.consumptionId, split: r.split };
+    await assertPinInTx(tx, memberId, a.pinProofs);
+    wallet = { memberId, consumptionId: r.consumptionId, split: r.split };
   }
   const [row] = await tx<{ id: number }[]>`
       INSERT INTO tag_deposits (deposit_no, visit_id, method, amount, member_id, consumption_id, reason, ref, client_key, shift_id, business_date, staff_id, created_at, kind, payer_note,
@@ -287,7 +303,7 @@ export async function insertDeposit(
       VALUES (${depositNo}, ${visit.id}, ${input.method}, ${input.amount}, ${wallet?.memberId ?? null}, ${wallet?.consumptionId ?? null}, ${input.reason}, ${input.ref},
               ${key}, ${shiftId}, ${date}, ${ctx.actor.id}, ${at}, ${input.kind}, ${input.payerNote}, ${link?.payTxId ?? null}, ${link?.checkoutId ?? null}, ${roundOff},
               ${fx ? 'HKD' : null}, ${fx?.tendered ?? null}, ${fx?.ratePpm ?? null}, ${fx?.worth ?? null}, ${fx?.change ?? null},
-              ${a.arAccountId !== undefined}, ${a.arAccountId ?? null})
+              ${a.arAccountId !== undefined || a.leaveWallet !== undefined}, ${a.arAccountId ?? null})
       RETURNING id`;
   await writeAudit(tx, {
     staffId: ctx.actor.id,
@@ -429,7 +445,25 @@ async function refundOne(
   return payRefund;
 }
 
-/** 收款里的一行押金抵扣；挂账的（CX100）带单位与签单人，要与那笔预付一样 */
+/**
+ * CX103 ⑤：外出时用储值押过预付、这次团员结账又刷同一张会员卡的，先把押着的退回原卡再扣（来访、会员已锁；按押金 id 升序）。
+ * 页面核对的余额本来就是按退回以后给的，不先退会报余额不足，或者同时押两笔。钱没有离开这张卡，不用值班经理授权。
+ * 照原方式转记的（已经离场的那几张）不动；没刷卡的会员押着的照旧留到团队最后一起结账时退
+ */
+export async function returnWalletPrepays(
+  tx: Tx,
+  deps: Deps,
+  o: { visitIds: readonly number[]; memberIds: readonly number[]; shiftId: number | null; date: string; at: Date; ctx: OpContext },
+): Promise<void> {
+  const rows = await tx<(DepositRow & { visitNo: string })[]>`
+    SELECT d.id, d.deposit_no, d.visit_id, d.method, d.amount, d.member_id, d.consumption_id, d.status, d.pay_tx_id, d.carried, v.visit_no
+    FROM tag_deposits d JOIN visits v ON v.id = d.visit_id
+    WHERE d.visit_id IN ${tx([...o.visitIds])} AND d.member_id IN ${tx([...o.memberIds])} AND d.method = 'wallet' AND d.status = 'held' AND NOT d.carried
+    ORDER BY d.id FOR UPDATE OF d`;
+  for (const d of rows) await refundOne(tx, deps, d, { kind: 'manual', shiftId: o.shiftId, checkoutId: null, date: o.date, at: o.at, ctx: o.ctx, visitNo: d.visitNo });
+}
+
+/** 收款里的一行押金抵扣；挂账的（CX100）带单位与签单人、会员卡的（CX103）带是哪位会员，要与那笔预付一样 */
 interface DepositOffsetLine {
   depositNo: string;
   method: string;
