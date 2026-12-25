@@ -9,9 +9,9 @@ import { previewPayable } from '@shared/checkout-payable';
 import type { VisitDetail } from '@shared/frontdesk';
 import type { DeductionRule } from '@shared/deduction';
 import type { GroupBookingDetail, GroupPackage, TeamLeavePlan, TeamSplit } from '@shared/group-reception';
-import { splitInOrder } from '@shared/leave-wallet';
+import { splitForDues } from '@shared/leave-wallet';
 import { rechargeOutcome, type MemberGradeInfo, type MembershipRules } from '@shared/membership';
-import { allocatePayments, type TagDeposit } from '@shared/tag-deposit';
+import type { TagDeposit } from '@shared/tag-deposit';
 import type { SettlementSummary } from '@shared/types';
 import { fundsOf } from '@shared/wallet-lots';
 import { createStaff } from '../src/server/modules/staff';
@@ -117,22 +117,16 @@ export async function teamLeaveKit(o: { prefix: string; packageCode: string }) {
     });
   };
   /**
-   * CX103：团员结账刷会员卡的几笔照收银台页面填扣款构成——余额取这几张的结账核对，按页面同一个分法分到各张、按张先后算（splitInOrder）。
+   * CX103：团员结账刷会员卡的几笔照收银台页面填扣款构成——余额取这几张的结账核对，按页面同一个分法分到各张、按张先后算（splitForDues）。
    * 别的方式原样
    */
   const withSplits = async (p: TeamLeavePlan, pays: Pay[], rule: DeductionRule = 'principal_first'): Promise<Pay[]> => {
     const { members } = await preview(p.splits.map((s) => s.visitId));
-    const parts = allocatePayments(
-      pays.map((x) => x.amount),
-      p.pays.map((n, i) => n - (p.roundOffs?.[i] ?? 0)),
-    );
+    const dues = p.pays.map((n, i) => n - (p.roundOffs?.[i] ?? 0));
+    const amounts = pays.map((x) => x.amount);
     return pays.map((x, i) => {
       if (x.method !== 'wallet' || x.expectedSplit) return x;
-      const r = splitInOrder(
-        parts.filter((q) => q.payment === i).map((q) => q.amount),
-        fundsOf(members.find((m) => m.id === x.memberId)!),
-        rule,
-      );
+      const r = splitForDues(amounts, i, dues, fundsOf(members.find((m) => m.id === x.memberId)!), rule);
       return { ...x, expectedSplit: r.ok ? { principal: r.principal, bonus: r.bonus } : { principal: x.amount, bonus: 0 } };
     });
   };

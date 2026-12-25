@@ -1,10 +1,11 @@
 // 一张会员卡付几张手牌时每张扣多少本金、多少赠金（splitInOrder，CX103，docs/CASHIER_REVAMP.md 第 15.10 节）：页面核对与服务端入账同一份。
 //   · 逐张算的与「一张一张真的扣、余额跟着减」一样（分批、没分批，三种扣款顺序，随机对拍）；
 //   · 先本金、先赠金的店，合计等于整笔算一次；按比例扣的店各张的赠金各自向下取整，合计可能少几分，以逐张的为准；
-//   · 余额不够照整笔报差多少；锁着的批（正在办退款）不能花。
+//   · 余额不够照整笔报差多少；锁着的批（正在办退款）不能花；
+//   · 收款区里几种方式合着付几张时，会员卡那一笔分到哪几张与服务端同一个分法；还没收齐也算得准。
 import { describe, expect, it } from 'vitest';
 import { DEDUCTION_RULES } from '@shared/deduction';
-import { splitInOrder } from '@shared/leave-wallet';
+import { splitForDues, splitInOrder } from '@shared/leave-wallet';
 import { splitWallet, spendable, type LotBalance, type WalletFunds } from '@shared/wallet-lots';
 
 let seed = 20261225;
@@ -86,5 +87,25 @@ describe('splitInOrder', () => {
     expect(splitInOrder([60, 60], { principal: 100, bonus: 0 }, 'principal_first')).toMatchObject({ ok: false, available: 100, shortfall: 20 });
     const lots = [{ id: 1, principal: 100, bonus: 0, held: true }, { id: 2, principal: 50, bonus: 0 }]; // prettier-ignore
     expect(splitInOrder([30, 30], { principal: 150, bonus: 0, lots }, 'principal_first')).toMatchObject({ ok: false, available: 50, shortfall: 10, held: 100 });
+  });
+});
+
+describe('splitForDues：收款区里第几笔会员卡扣多少', () => {
+  const funds = { principal: 100, bonus: 100 };
+  it('一笔付两张，按比例扣各张分开取整；付一张的就是整笔', () => {
+    expect(splitForDues([2], 0, [1, 1], funds, 'proportional')).toMatchObject({ principal: 2, bonus: 0 });
+    expect(splitForDues([2], 0, [2], funds, 'proportional')).toMatchObject({ principal: 1, bonus: 1 });
+  });
+  it('现金先付了第一张：会员卡只付第二张；先刷卡再收现金的反过来。还没收齐时先算好的数，收齐以后不变', () => {
+    expect(splitForDues([1, 2], 1, [1, 2], funds, 'proportional')).toMatchObject({ principal: 1, bonus: 1, parts: [{ principal: 1, bonus: 1 }] });
+    const early = splitForDues([2], 0, [1, 2], funds, 'proportional');
+    expect(early).toMatchObject({ principal: 2, bonus: 0 });
+    expect(splitForDues([2, 1], 0, [1, 2], funds, 'proportional')).toEqual(early);
+  });
+  it('有一笔没填好、或多收了：先按整笔算，不报错', () => {
+    for (const pays of [[2, null], [2, 0], [2, 9]]) expect(splitForDues(pays, 0, [1, 1], funds, 'proportional')).toMatchObject({ principal: 1, bonus: 1 }); // prettier-ignore
+  });
+  it('余额不够照这一笔报差多少', () => {
+    expect(splitForDues([150], 0, [80, 70], { principal: 100, bonus: 0 }, 'principal_first')).toMatchObject({ ok: false, shortfall: 50 });
   });
 });

@@ -3,6 +3,7 @@
 
 import type { DeductionResult, DeductionRule } from './deduction';
 import type { Cents } from './money';
+import { allocatePayments } from './tag-deposit';
 import { splitWallet, type LotSplitResult, type WalletFunds } from './wallet-lots';
 
 /** 按先后逐张扣出来的：每张的本金、赠金，和合计（页面给收银员看的、发给服务端核对的就是合计） */
@@ -33,4 +34,16 @@ export function splitInOrder(amounts: readonly Cents[], funds: WalletFunds, rule
     return { principal: r.principal, bonus: r.bonus };
   });
   return { ok: true, parts, principal: parts.reduce((n, p) => n + p.principal, 0), bonus: parts.reduce((n, p) => n + p.bonus, 0) };
+}
+
+/**
+ * 收款区里第 at 笔（会员卡）从卡里扣多少本金、多少赠金：几笔钱按先后分到各张（dues 是每张收多少，与服务端同一个 allocatePayments），
+ * 这一笔分到哪几张、各多少，再逐张扣。前几笔分到哪不看后面的，所以还没收齐也算得准；有一笔没填好、或多收了时先按整笔算（这时结不了）
+ */
+export function splitForDues(payments: readonly (Cents | null)[], at: number, dues: readonly Cents[], funds: WalletFunds, rule: DeductionRule): InOrderSplit {
+  const paid = payments.flatMap((n) => (n !== null && n > 0 ? [n] : []));
+  const left = dues.reduce((n, d) => n + d, 0) - paid.reduce((n, p) => n + p, 0);
+  if (paid.length < payments.length || left < 0) return splitInOrder([payments[at] ?? 0], funds, rule);
+  const mine = allocatePayments([...paid, ...(left > 0 ? [left] : [])], dues).flatMap((p) => (p.payment === at ? [p.amount] : []));
+  return splitInOrder(mine, funds, rule);
 }

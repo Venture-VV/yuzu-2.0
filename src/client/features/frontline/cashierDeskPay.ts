@@ -125,10 +125,18 @@ export function seedPresets(
     left += fee.amount;
     left -= checkoutRoundOff(due + fee.amount, pays, withServiceFees(round.plan, fee.byVisit), waivedOf(p.deposits)).amount; // CX95：团员结账已抹的零头
   }
-  // CX100：团员结账离场时挂的账先带，一笔一行整笔转成应收；抵不下的不带——服务端整笔放掉、不生成应收（和 tag-deposits.ts 的 settleCarried 同一个判断）
+  // CX100：团员结账离场时挂的账、刷的会员卡先带，一笔一行整笔转；抵不下的不带——服务端整笔放掉：挂账的不生成应收，会员卡的退回原卡
+  // （和 tag-deposits.ts 的 settleCarried 同一个判断）
   const carried = carriedFit(p.deposits, left).fit;
   for (const d of carried) {
-    take('on_account', d.amount, { ref: `${d.accountName ?? ''} · 签单人 ${d.ref} · 预付 ${d.depositNo} 抵扣`, deposit: d.depositNo, depositKind: d.kind, accountId: d.accountId, signer: d.ref });
+    const own = { deposit: d.depositNo, depositKind: d.kind };
+    if (d.method === 'wallet')
+      take('wallet', d.amount, {
+        ...own,
+        ref: `会员「${d.memberName ?? ''}」离场时已扣 · 预付 ${d.depositNo} 抵扣`,
+        leaveCard: { memberId: d.memberId ?? 0, ...(d.split ?? { principal: d.amount, bonus: 0 }) },
+      });
+    else take('on_account', d.amount, { ...own, ref: `${d.accountName ?? ''} · 签单人 ${d.ref} · 预付 ${d.depositNo} 抵扣`, accountId: d.accountId, signer: d.ref });
   }
   for (const d of p.deposits ?? []) {
     if (d.method === 'wallet' || d.method === 'on_account') continue;
@@ -140,13 +148,16 @@ export function seedPresets(
   return out;
 }
 
-/** CX100：押着的、团员挂的账按先后整笔往应收里放：放得下的转，放不下的整笔放掉 */
+/** 照原方式转记的（CX100）：团员挂的账、刷会员卡付的（CX103）。普通的储值预付不是：结账时退回原卡 */
+const isCarried = (d: Pick<TagDeposit, 'method' | 'carried'>): boolean => d.method === 'on_account' || (d.method === 'wallet' && d.carried === true);
+
+/** CX100：押着的、团员挂的账、刷的会员卡按先后整笔往应收里放：放得下的转，放不下的整笔放掉 */
 function carriedFit(deposits: readonly TagDeposit[] | undefined, due: number): { fit: TagDeposit[]; dropped: TagDeposit[]; left: number } {
   const fit: TagDeposit[] = [];
   const dropped: TagDeposit[] = [];
   let left = due;
   for (const d of deposits ?? []) {
-    if (d.method !== 'on_account') continue;
+    if (!isCarried(d)) continue;
     if (d.amount > left) dropped.push(d);
     else {
       fit.push(d);
@@ -157,15 +168,22 @@ function carriedFit(deposits: readonly TagDeposit[] | undefined, due: number): {
 }
 
 /**
- * 押着的押金、预付结账时抵多少（收款前的大字、小票用）：储值扣的退回原卡、不抵；团员挂的账（CX100）整笔转，应收抵不下的放掉、不算进来
- * （dropped 是它们的合计）；现金类按押着的全数写，比应收多出来的是 surplus，结账时退给客人。due 没取到时都算上
+ * 押着的押金、预付结账时抵多少（收款前的大字、小票用）：储值扣的退回原卡、不抵；团员挂的账、离场时刷的会员卡（CX100）整笔转，
+ * 应收抵不下的放掉、不算进来（dropped 是哪几笔）；现金类按押着的全数写，比应收多出来的是 surplus，结账时退给客人。due 没取到时都算上
  */
-export function heldOffsetOf(deposits: readonly TagDeposit[] | undefined, due: number | null): { depositOffset: number; depositSurplus: number; offsetDeposits: TagDeposit[]; dropped: number } {
+export function heldOffsetOf(deposits: readonly TagDeposit[] | undefined, due: number | null): { depositOffset: number; depositSurplus: number; offsetDeposits: TagDeposit[]; dropped: TagDeposit[] } {
   const carried = carriedFit(deposits, due ?? Number.MAX_SAFE_INTEGER);
   const cash = (deposits ?? []).filter((d) => d.method !== 'wallet' && d.method !== 'on_account');
   const sum = (ds: readonly TagDeposit[]) => ds.reduce((n, d) => n + d.amount, 0);
   const depositOffset = sum(carried.fit) + sum(cash);
-  return { depositOffset, depositSurplus: due === null ? 0 : Math.max(0, depositOffset - due), offsetDeposits: [...carried.fit, ...cash], dropped: sum(carried.dropped) };
+  return { depositOffset, depositSurplus: due === null ? 0 : Math.max(0, depositOffset - due), offsetDeposits: [...carried.fit, ...cash], dropped: carried.dropped };
+}
+
+/** 小票上接着写：应收抵不下、整笔放掉的——挂的账不转成应收，离场时刷的会员卡退回他的卡；没有为空串 */
+export function droppedText(dropped: readonly Pick<TagDeposit, 'method' | 'amount'>[]): string {
+  const sum = (wallet: boolean) => dropped.reduce((n, d) => ((d.method === 'wallet') === wallet ? n + d.amount : n), 0);
+  const [owed, card] = [sum(false), sum(true)];
+  return `${owed > 0 ? `；团员挂的账 ${formatYuan(owed)} 应收不够抵，整笔不转` : ''}${card > 0 ? `；团员刷会员卡付的 ${formatYuan(card)} 应收不够抵，整笔退回他的卡` : ''}`;
 }
 
 /** 收款区不用登记、自己就算进已收的：自动带上的会员折扣、次卡抵扣（seedPresets 的 credited） */
@@ -270,7 +288,8 @@ export function payByNote(payBy: Readonly<Record<number, number>>, codeOf: (id: 
 /**
  * 收银台「去充值」的至少充多少按哪个数推荐（收银台排查 2026-12-05：原来按整单应收，和会员条的「还差」口径不一样、推荐偏高）：
  * 还要这位会员用储值付的 = 应收 − 现金类押金自动抵的（收款中按还差，加回这位会员已登记的储值那几笔，充完值它们照样扣）
- * − 这位会员押着的储值押金（会员条把它算进可用储值，充值框的余额里没有）。不用再充时为 undefined（充值框照常、不推荐）
+ * − 这位会员押着的储值押金（会员条把它算进可用储值，充值框的余额里没有；团员离场时刷卡付的不退回卡里，不算）。
+ * 不用再充时为 undefined（充值框照常、不推荐）
  */
 export function rechargeNeedOf(
   memberId: number | null,
@@ -278,12 +297,12 @@ export function rechargeNeedOf(
   depositOffset: number,
   /** 收款中的收款登记（没在收款时为 null） */
   pay: { remaining: number | null; rows: readonly Pick<PayRow, 'method' | 'member'>[]; rowCents: readonly (number | null)[] } | null,
-  deposits: readonly Pick<TagDeposit, 'method' | 'memberId' | 'amount'>[] | undefined,
+  deposits: readonly Pick<TagDeposit, 'method' | 'memberId' | 'amount' | 'carried'>[] | undefined,
 ): { cents: number; label: string } | undefined {
   if (memberId === null || dueShown === null) return undefined;
   const mine = pay ? pay.rows.reduce((s, r, i) => (r.method === 'wallet' && r.member?.id === memberId ? s + Math.max(0, pay.rowCents[i] ?? 0) : s), 0) : 0;
   const base = pay && pay.remaining !== null ? Math.max(0, pay.remaining) + mine : Math.max(0, dueShown - depositOffset);
-  const held = (deposits ?? []).filter((d) => d.method === 'wallet' && d.memberId === memberId).reduce((s, d) => s + d.amount, 0);
+  const held = (deposits ?? []).filter((d) => d.method === 'wallet' && !d.carried && d.memberId === memberId).reduce((s, d) => s + d.amount, 0);
   const cents = base - held;
   return cents > 0 ? { cents, label: '还要用储值付的' } : undefined;
 }

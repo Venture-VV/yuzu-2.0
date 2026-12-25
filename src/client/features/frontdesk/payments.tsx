@@ -27,6 +27,7 @@ import { formatHkd, hkdDue, hkdWorth, rateText as hkdRateText } from '@shared/ca
 import { DEFAULT_FRONTDESK_RULES, normalizeTagCode, type FrontdeskRules } from '@shared/frontdesk';
 import { checkoutRoundOff, checkoutServiceFee, withServiceFees, type RoundOffPlan, type ServiceFeePlan } from '@shared/frontdesk-billing';
 import { centsToInput, formatYuan, parseYuan } from '@shared/money';
+import { splitForDues } from '@shared/leave-wallet';
 import type { TagDepositKind } from '@shared/tag-deposit';
 import { api, errorMessage } from '../../lib/api';
 import { useCan, useSession } from '../../lib/session';
@@ -69,9 +70,20 @@ const VISIT_WALLET_HINT: WalletHint = { none: '本次结账的客人里没有会
 /** 这位会员这次最多能用储值付多少：可用余额（本金 + 赠金），当天充过值的再按储值额度封顶（8.0.4） */
 const walletCap = (m: PayMember) => Math.min(spendable(fundsOf(m)), m.spendQuota ? m.spendQuota.remaining : Number.MAX_SAFE_INTEGER);
 
+/** 团员结账离场时挂的账、刷的会员卡转到这张单上的（CX100、CX103）：单位、会员、金额都照那时的整笔转，不能改、不能补齐、不能去掉 */
+const isCarried = (r: Pick<PayRow, 'method' | 'deposit'>): boolean => !!r.deposit && (r.method === 'on_account' || r.method === 'wallet');
+
 /** 能「补齐到应收」的一笔：金额能改（券、扫码到账、验过的券、优惠的金额不能随手改），补完以后大于 0 */
 const fillable = (r: PayRow, cents: number | null, remaining: number | null) =>
-  remaining !== null && remaining !== 0 && !['store_coupon', 'discount', 'company'].includes(r.method) && !r.payTx && !r.verification && !r.holdId && !r.collected && (cents ?? 0) + remaining > 0;
+  remaining !== null &&
+  remaining !== 0 &&
+  !['store_coupon', 'discount', 'company'].includes(r.method) &&
+  !isCarried(r) &&
+  !r.payTx &&
+  !r.verification &&
+  !r.holdId &&
+  !r.collected &&
+  (cents ?? 0) + remaining > 0;
 
 /**
  * 收银台（SY7）：在收款明细里改了底部记下的一笔。现金改少了、客人给的没写：原来收的就是客人给的，差额当找零
@@ -126,6 +138,11 @@ export interface PayRow {
   deposit?: string;
   /** 押着的这笔是押金还是预付：只用来定叫法（「押金抵扣」「预付抵扣」），不发给服务端 */
   depositKind?: TagDepositKind;
+  /**
+   * CX103：团员结账离场时刷会员卡付的那一笔（deposit 是押金单号）——离场时已经从他卡里扣过，这里只转到结账单：哪位会员、当时扣的本金赠金。
+   * 这一行的 member 是空的，余额、当天额度、消费密码、「同一位会员合并为一笔」都不管它
+   */
+  leaveCard?: { memberId: number; principal: number; bonus: number };
   /**
    * 收银台（店主 2026-12-17，SY3）：收这一笔时按的那个按钮（人民币现金、POS机、第三方支付、会员卡……），结账区的分笔清单、核对清单照它叫；
    * 只在页面上用，不发给服务端（payments() 照字段一个个拼）。在收款明细里换了收款方式就不再算数
@@ -189,7 +206,7 @@ interface CouponSource {
 
 /** 提交给服务端的一笔收款 */
 export type PaymentBody =
-  | { method: 'wallet'; memberId: number; amount: number; expectedSplit: { principal: number; bonus: number } }
+  | { method: 'wallet'; memberId: number; amount: number; expectedSplit: { principal: number; bonus: number }; depositNo?: string }
   | { method: 'coupon'; platform: CouponPlatform; code: string; dealName: string; amount: number; verificationId?: number; holdId?: number }
   | { method: 'discount'; amount: number; grantId: string }
   | { method: 'discount'; amount: number; adjustmentId: number }
@@ -292,6 +309,11 @@ export function usePayRows(opts: {
   extra?: number;
   /** CX95：押着的团员预付上记的、团员结账时已抹掉的零头合计（waivedOf），算进这次的抹零 */
   waived?: number;
+  /**
+   * CX103：团员结账时每张手牌这次收多少（合计就是 total）——一笔会员卡付几张的，服务端按张先后一张一张扣，扣款构成也照这样算
+   * （按比例扣的店，整笔算会差几分）。普通结账不传
+   */
+  cards?: readonly number[] | null;
 }) {
   const session = useSession();
   const cashRules = useCashRules();
@@ -330,7 +352,11 @@ export function usePayRows(opts: {
   // 收银台改版 CX52：多收的不超过扫码到账的那几笔时，是「多扫」：照样能结，多出的结账时自动原路退回（服务端核对同一个数）
   const scanPaid = rows.reduce((n, r, i) => (r.payTx ? n + Math.max(0, rowCents[i] ?? 0) : n), 0);
   const overScan = remaining !== null && remaining < 0 && -remaining <= scanPaid ? -remaining : 0;
-  const splitOf = (r: PayRow, cents: number | null) => (r.member && cents && cents > 0 ? splitWallet(cents, fundsOf(r.member), session.rules.deductionRule) : null);
+  const splitOf = (r: PayRow, cents: number | null) => {
+    if (!r.member || !cents || cents <= 0) return null;
+    const [funds, rule] = [fundsOf(r.member), session.rules.deductionRule];
+    return opts.cards ? splitForDues(rowCents, rows.indexOf(r), opts.cards, funds, rule) : splitWallet(cents, funds, rule);
+  };
   const rowProblem = (r: PayRow, i: number): string | null => {
     const c = rowCents[i];
     // 8.3.26 I15 Bug 3：储值这一笔填的是 0、会员停用或余额 / 额度扣不了时，先说真实原因（原来只报「请填写金额」）
@@ -339,7 +365,7 @@ export function usePayRows(opts: {
       if (walletCap(r.member) <= 0) return r.member.spendQuota && r.member.principalBalance + r.member.bonusBalance > 0 ? '今日充值可用额度已用完，请用别的方式付' : '储值余额为 ¥0，请用别的方式付';
     }
     if (c === null || c === undefined || c <= 0) return '请填写金额';
-    if (r.method === 'wallet') {
+    if (r.method === 'wallet' && !r.leaveCard) {
       if (opts.backfill) return '补录的结账不能用会员储值，请按纸质单上的实际收款方式登记';
       if (!r.member) return '请选择会员';
       // 改了勾选的手牌（桌）后，原来选的会员可能已不在本次结账里
@@ -466,6 +492,10 @@ export function usePayRows(opts: {
     ...(countCard?.payments ?? []),
     ...rows.map((r, i): PaymentBody => {
       const amount = rowCents[i]!;
+      if (r.method === 'wallet' && r.leaveCard) {
+        const { memberId, principal, bonus } = r.leaveCard;
+        return { method: 'wallet' as const, memberId, amount, expectedSplit: { principal, bonus }, depositNo: r.deposit };
+      }
       if (r.method === 'wallet') {
         const s = splitOf(r, amount);
         return { method: 'wallet' as const, memberId: r.member!.id, amount, expectedSplit: s && s.ok ? { principal: s.principal, bonus: s.bonus } : { principal: amount, bonus: 0 } };
@@ -754,7 +784,7 @@ function PayRowEditor({
   cents: number | null;
   problem: string | null;
   members: PayMember[];
-  split: ReturnType<typeof splitWallet> | null;
+  split: ReturnType<ReturnType<typeof usePayRows>['splitOf']>;
   locked: boolean;
   /** 优惠 / 免单、公司承担（8.2.4）：授权仍覆盖这几张手牌（这几桌）与金额（公司承担还有原因） */
   granted: boolean;
@@ -778,8 +808,7 @@ function PayRowEditor({
   const rate = cashRules.hkdRatePpm;
   const change = row.method === 'cash' ? cashChange(row, cents, rate) : null;
   const account = arAccounts.find((a) => a.id === row.accountId) ?? null;
-  // CX100：团员结账离场时挂的账转到这张单上——单位、签单人、金额都照那时的整笔转，不能改、不能去掉
-  const carried = row.method === 'on_account' && !!row.deposit;
+  const carried = isCarried(row);
   // 2026-12-04 收银需求 06：挂账要选协议单位，没有的时候就地新建（有「应收与挂账」管理权限的），没权限的写明找谁建
   const canNewAccount = useCan()('ar.manage');
   const [newAccount, setNewAccount] = useState(false);
@@ -927,7 +956,9 @@ function PayRowEditor({
               : row.payTx
                 ? '已扫码到账的不能删，要退给客人点「退回这笔」'
                 : carried
-                  ? '团员结账时挂的账，跟着这张单转成应收，不能去掉'
+                  ? row.method === 'wallet'
+                    ? '团员离场时已经从会员卡扣过，跟着这张单转过来，不能去掉'
+                    : '团员结账时挂的账，跟着这张单转成应收，不能去掉'
                   : undefined
           }
           className="tap relative flex size-9 items-center justify-center rounded-md text-ink-3 hover:bg-clay-soft hover:text-clay disabled:opacity-40"
@@ -949,7 +980,7 @@ function PayRowEditor({
       )}
 
       {carried && (
-        <p className="mt-2 text-[12.5px] text-ink-3" data-testid="on-account-carried">
+        <p className="mt-2 text-[12.5px] text-ink-3" data-testid={row.method === 'wallet' ? 'wallet-carried' : 'on-account-carried'}>
           {row.ref}
         </p>
       )}
@@ -1122,6 +1153,7 @@ function PayRowEditor({
       )}
 
       {row.method === 'wallet' &&
+        !carried &&
         (row.member ? (
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-pine-tint px-3 py-2 text-[12.5px]">
             <UserRound className="size-3.5 text-pine" />

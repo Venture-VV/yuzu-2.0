@@ -1,5 +1,6 @@
-// 团员结账挂账、团购券（店主 2026-12-18 CX100，docs/CASHIER_REVAMP.md 第 15.8 节）页面与服务端共用的几个算法。秒级，不连数据库：
-//   · 最后一起结账自动带的几笔：团员挂的账先带、整笔带，抵不下的不带；收款前的大字、小票同一个数；应收又够抵了补上；
+// 团员结账挂账、刷会员卡、团购券（店主 2026-12-18 CX100，docs/CASHIER_REVAMP.md 第 15.8、15.10 节）页面与服务端共用的几个算法。秒级，不连数据库：
+//   · 最后一起结账自动带的几笔：团员挂的账、离场时刷的会员卡先带、整笔带，抵不下的不带；收款前的大字、小票同一个数；应收又够抵了补上；
+//   · 离场时刷的会员卡（CX103）：带哪位、当时扣的本金赠金；不问消费密码、不算会员这次能用的储值；普通储值预付照旧退回原卡；
 //   · 协议单位还能挂多少扣掉团员结账占着的；
 //   · 团购券：离场时抵过的照那时的数、先抵；账单上只写抵自己付的多少，抵不到的写先撤掉。
 import { expect } from 'vitest';
@@ -10,12 +11,15 @@ import type { TagDeposit } from '../src/shared/tag-deposit';
 import type { PayRow } from '../src/client/features/frontdesk/payments';
 import { presetSync } from '../src/client/features/frontline/cashierDeskDue';
 import { couponNote, couponsShown } from '../src/client/features/frontline/cashierDeskGroupBuy';
-import { rowLabel, type StagedCoupon } from '../src/client/features/frontline/cashierDeskModel';
+import { rowLabel, type Mate, type StagedCoupon } from '../src/client/features/frontline/cashierDeskModel';
 import { accountAsk } from '../src/client/features/frontline/cashierDeskOnAccount';
-import { heldOffsetOf, seedPresetsFor } from '../src/client/features/frontline/cashierDeskPay';
+import { droppedText, heldOffsetOf, rechargeNeedOf, seedPresetsFor, walletLeftOf } from '../src/client/features/frontline/cashierDeskPay';
 import { depositOffsetsOf } from '../src/client/features/frontline/cashierDeskPreSettle';
 import { heldNote } from '../src/client/features/frontline/cashierDeskPrepay';
 import { cashReturnsOf, originReturnsOf } from '../src/client/features/frontline/cashierDeskStay';
+import { teamLeftPrepay } from '../src/client/features/frontline/cashierDeskTeam';
+import { withPins } from '../src/client/features/frontline/deskMember';
+import { walletPinsOf } from '../src/server/modules/frontdesk/pay-pin';
 import { leaveDueNote, leavePaidText } from '../src/client/features/frontline/cashierDeskTeamLeave';
 import { test } from './steps';
 
@@ -47,11 +51,11 @@ test('最后一起结账带出团员挂的账', async ({ step }) => {
     expect(seed([owed('Y2', 8800)], 8800, { waive: { reason: '投诉' } }).map(([m, a]) => [m, a])).toEqual([['discount', 8800]]);
   });
   await step('收款前的大字、小票：抵多少、当面退多少、放掉多少', () => {
-    expect(heldOffsetOf(list, 100_000)).toMatchObject({ depositOffset: 26600, depositSurplus: 0, dropped: 0 });
+    expect(heldOffsetOf(list, 100_000)).toMatchObject({ depositOffset: 26600, depositSurplus: 0, dropped: [] });
     // 应收 ¥95：挂的账抵 ¥88，¥90 那笔抵不下放掉；现金 ¥88 抵 ¥7、退 ¥81
-    expect(heldOffsetOf(list, 9500)).toMatchObject({ depositOffset: 17600, depositSurplus: 8100, dropped: 9000 });
-    expect(heldOffsetOf([owed('Y2', 8800)], 5000)).toMatchObject({ depositOffset: 0, depositSurplus: 0, dropped: 8800, offsetDeposits: [] });
-    expect(heldOffsetOf(undefined, null)).toMatchObject({ depositOffset: 0, depositSurplus: 0, dropped: 0 });
+    expect(heldOffsetOf(list, 9500)).toMatchObject({ depositOffset: 17600, depositSurplus: 8100, dropped: [{ depositNo: 'Y4' }] });
+    expect(heldOffsetOf([owed('Y2', 8800)], 5000)).toMatchObject({ depositOffset: 0, depositSurplus: 0, dropped: [{ depositNo: 'Y2' }], offsetDeposits: [] });
+    expect(heldOffsetOf(undefined, null)).toMatchObject({ depositOffset: 0, depositSurplus: 0, dropped: [] });
   });
   await step('挂的账没收过钱：抵不下也不问退给谁、不要退款参考号；带上的记进抵掉的那几笔', () => {
     const offsets = new Map<string, number>();
@@ -70,6 +74,63 @@ test('最后一起结账带出团员挂的账', async ({ step }) => {
     expect(heldNote(owed('Y2', 8800))).toBe('挂到 东方旅行社，团队一起结账时转成应收');
     expect(heldNote(dep('Y3', 'wallet', 1))).toBe('结账时退回会员储值');
     expect(heldNote(dep('Y1', 'cash', 1))).toBe('结账时自动抵');
+  });
+});
+
+test('最后一起结账带出团员离场时刷的会员卡（CX103）', async ({ step }) => {
+  const card = (no: string, amount: number, extra: Partial<TagDeposit> = {}) =>
+    dep(no, 'wallet', amount, { carried: true, memberId: 5, memberName: '团员甲', split: { principal: amount - 2000, bonus: 2000 }, ...extra });
+  const plain = dep('Y9', 'wallet', 6000, { memberId: 5, memberName: '团员甲', split: { principal: 6000, bonus: 0 } });
+  const list = [plain, card('Y1', 8700), owed('Y2', 3000), dep('Y3', 'cash', 1000)];
+  await step('按先后整笔带，写哪位、当时扣的构成；普通储值预付不带（退回原卡）', () => {
+    const rows = seed(list, 100_000);
+    expect(rows.map(([m, a, p]) => [m, a, p.deposit])).toEqual([
+      ['wallet', 8700, 'Y1'],
+      ['on_account', 3000, 'Y2'],
+      ['cash', 1000, 'Y3'],
+    ]);
+    expect(rows[0]![2]).toEqual({ deposit: 'Y1', depositKind: 'current_bill_prepay', ref: '会员「团员甲」离场时已扣 · 预付 Y1 抵扣', leaveCard: { memberId: 5, principal: 6700, bonus: 2000 } });
+    expect(rowLabel({ method: 'wallet', hkd: false, deposit: 'Y1', depositKind: 'current_bill_prepay' })).toBe('预付抵扣（会员储值）');
+  });
+  await step('抵不下的整笔不带；大字、小票写退回他的卡；应收又够抵了补上', () => {
+    expect(seed(list, 8699).map(([m, , p]) => [m, p.deposit])).toEqual([
+      ['on_account', 'Y2'],
+      ['cash', 'Y3'],
+    ]);
+    const o = heldOffsetOf(list, 8699);
+    expect(o).toMatchObject({ depositOffset: 4000, depositSurplus: 0, dropped: [{ depositNo: 'Y1' }] });
+    expect(droppedText(o.dropped)).toBe('；团员刷会员卡付的 ¥87.00 应收不够抵，整笔退回他的卡');
+    expect(droppedText([card('Y1', 8700), owed('Y2', 3000)])).toBe('；团员挂的账 ¥30.00 应收不够抵，整笔不转；团员刷会员卡付的 ¥87.00 应收不够抵，整笔退回他的卡');
+    expect(droppedText([])).toBe('');
+    const want = seed([card('Y1', 8700)], 10_000);
+    expect(presetSync([{ id: 3, amount: '87.00', deposit: 'Y1' }], want, [], new Set(['Y1']))).toMatchObject({ drop: [3], depositGone: false });
+    expect(presetSync([], [], want, new Set(['Y1']))).toMatchObject({ drop: [], add: want });
+  });
+  await step('「去充值」的数、会员条：这一笔不会退回卡里；带上的记进抵掉的那几笔；押着的那一行写已经扣过、不能单独退', () => {
+    expect(rechargeNeedOf(5, 20_000, 8700, null, [card('Y1', 8700)])).toEqual({ cents: 11_300, label: '还要用储值付的' });
+    expect(rechargeNeedOf(5, 20_000, 0, null, [plain])).toEqual({ cents: 14_000, label: '还要用储值付的' });
+    const row = { method: 'wallet', deposit: 'Y1', payTx: null, hkd: false, member: null } as unknown as PayRow;
+    expect([...depositOffsetsOf([row], [8700])]).toEqual([['Y1', 8700]]);
+    expect(walletLeftOf([{ id: 5, name: '团员甲', memberNo: 'V5', principalBalance: 9000, bonusBalance: 0, status: 'active' }], [row], [8700])).toBe(9000);
+    expect(heldNote(card('Y1', 8700))).toBe('已从会员「团员甲」的卡扣，团队一起结账时抵，余额不再动');
+    const mates = [{ visitId: 2, tagCode: 'B02离', label: '', amountCents: 0, lineCount: 0, teamLeft: true }] as Mate[];
+    expect([teamLeftPrepay(card('Y1', 8700), mates, 2), teamLeftPrepay(plain, mates, 2)]).toEqual([true, false]);
+  });
+  await step('消费密码：转过来的不用输、也不并进请求；服务端也不核对它', () => {
+    const own = { method: 'wallet', memberId: 5, amount: 100 };
+    const body = { payments: [own, { ...own, depositNo: 'Y1' }] };
+    expect(withPins(new Map([[5, '314159']]))(body)).toEqual({
+      payments: [
+        { ...own, pin: '314159' },
+        { ...own, depositNo: 'Y1' },
+      ],
+    });
+    expect(
+      walletPinsOf([
+        { ...own, pin: '314159' },
+        { ...own, pin: '271828', depositNo: 'Y1' },
+      ]),
+    ).toEqual([{ memberId: 5, pin: '314159' }]);
   });
 });
 
@@ -147,5 +208,7 @@ test('离场时抵过的团购券', async ({ step }) => {
     expect(leavePaidText({ paid: 8800, onAccount: 0, change: 1200 })).toBe('已收款 · 找零 ¥12.00');
     expect(leavePaidText({ paid: 8800, onAccount: 8800, change: 0 })).toBe('已挂账 · 团队一起结账时转成应收');
     expect(leavePaidText({ paid: 8800, onAccount: 5000, change: 0 })).toBe('已收款（其中挂账 ¥50.00）');
+    expect(leavePaidText({ paid: 8800, card: 8800, change: 0 })).toBe('已从会员卡扣 · 团队一起结账时不再扣');
+    expect(leavePaidText({ paid: 8800, card: 3000, onAccount: 2000, change: 0 })).toBe('已收款（其中会员卡 ¥30.00、挂账 ¥20.00）');
   });
 });

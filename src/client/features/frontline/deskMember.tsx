@@ -53,8 +53,8 @@ export function withPins(pins: ReadonlyMap<number, string>) {
     return {
       ...b,
       payments: b.payments.map((p) => {
-        const w = p as { method?: string; memberId?: number };
-        return w.method === 'wallet' && w.memberId !== undefined && pins.has(w.memberId) ? { ...w, pin: pins.get(w.memberId) } : p;
+        const w = p as { method?: string; memberId?: number; depositNo?: string };
+        return w.method === 'wallet' && w.memberId !== undefined && !w.depositNo && pins.has(w.memberId) ? { ...w, pin: pins.get(w.memberId) } : p;
       }),
     };
   };
@@ -241,12 +241,12 @@ export function usePinPrompt(toast: ReturnType<typeof useToast>) {
     return new Promise((resolve) => setPinAsk({ memberId, name: s.memberName, remaining: s.remaining, resolve }));
   };
 
-  /** 收款里储值那几笔逐位问密码：返回会员 → 密码；有一位不输（或锁着）返回 null */
+  /** 收款里储值那几笔逐位问密码：返回会员 → 密码；有一位不输（或锁着）返回 null。团员离场时已经扣过、转过来的（带押金编号，CX103）不问 */
   const askPins = async (payments: readonly unknown[]): Promise<Map<number, string> | null> => {
     const pins = new Map<number, string>();
     for (const p of payments) {
-      const w = p as { method?: string; memberId?: number };
-      if (w.method !== 'wallet' || w.memberId === undefined || pins.has(w.memberId)) continue;
+      const w = p as { method?: string; memberId?: number; depositNo?: string };
+      if (w.method !== 'wallet' || w.memberId === undefined || w.depositNo || pins.has(w.memberId)) continue;
       const pin = await askPin(w.memberId);
       if (pin === null) return null;
       if (pin !== undefined) pins.set(w.memberId, pin);

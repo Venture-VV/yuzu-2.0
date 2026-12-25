@@ -124,8 +124,7 @@ export function payMethodsOf(
   canOnAccount = true,
   manual: { allowed: boolean; fault: string | null } = { allowed: false, fault: null },
   /**
-   * 这一趟收不了的几种，灰着时写的原因：团员结账（LEAVE_PAY_OFF，CX100 起能收港元、挂账，会员卡下一版加上）、
-   * 外出收预付（AWAY_PAY_OFF，AW4）。照常结账不传
+   * 这一趟收不了的几种，灰着时写的原因：外出收预付（AWAY_PAY_OFF，AW4）。照常结账、团员结账（CX100 起几种都收）不传
    */
   off: Partial<Record<PayMethod['id'], string>> = {},
 ) {

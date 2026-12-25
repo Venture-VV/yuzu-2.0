@@ -60,7 +60,7 @@ import { CashierDeskWalletDialogs, TopUpButton, useStalePayRefresh, type NewCard
 import { useBillLock } from './cashierDeskBillLock';
 import { useBillAdjust } from './cashierDeskAdjust';
 import { couponsShown, useGroupBuy } from './cashierDeskGroupBuy';
-import { addPlan, LEAVE_PAY_OFF, leavePayRows, leaveStayBlock, useLeaveView, useLeftTeamGroups, useTeamLeave } from './cashierDeskTeamLeave';
+import { addPlan, leavePayRows, leaveStayBlock, useLeaveView, useLeftTeamGroups, useTeamLeave } from './cashierDeskTeamLeave';
 import { confirmMerge, useBackfillGuard } from './cashierDeskBackfill';
 import { useCmdSearch, useQuickbar } from './cashierDeskQuickbar';
 import { deskStatus } from './CashierDeskStatus';
@@ -273,7 +273,7 @@ export function CashierDeskPage() {
     scanOn ? 'on' : terminal.isLoading ? 'loading' : terminal.isError ? 'error' : 'off',
     can('frontdesk.onAccount'),
     { allowed: terminal.data?.manualAllowed === true, fault: terminal.data?.fault ?? null },
-    awayPlan ? AWAY_PAY_OFF : leavePlan ? LEAVE_PAY_OFF : {},
+    awayPlan ? AWAY_PAY_OFF : {},
   );
   const pay = usePayRows({
     open: paying,
@@ -295,7 +295,7 @@ export function CashierDeskPage() {
   });
   const kept = keptCents(heldStore, teamKey, paying, pay.rows);
   const { activeReduce, activeWaive, waiveShown, perkCoupon, autoDiscount, activeCoupons, offsets, staged, dueShown, dueWatched } = useStagedDue({ p, due, teamKey, visitIds, countCard, perks, kept });
-  const { depositOffset, offsetDeposits } = heldOffsetOf(p?.deposits, dueShown); // 押着的结账时抵多少（储值扣的退回原卡；团员挂的账抵不下的不算，CX100）
+  const { depositOffset, offsetDeposits } = heldOffsetOf(p?.deposits, dueShown); // 押着的结账时抵多少（储值扣的退回原卡；团员挂的账、刷的会员卡抵不下的不算，CX100）
 
   const leavePay = deskLeavePay({ paying, pay, toast, setPaying, keep: (rows) => held.keep(rows) }); // CX53：收了扫码的钱不能丢下离开；登记的钱留着（cashierDeskHeld.tsx）
   // 不能直接收款的几种情况：写清为什么、先去做什么（cashierDeskActions.ts）
@@ -336,7 +336,10 @@ export function CashierDeskPage() {
     if (check) return void (check.key === 'big' ? setBigOk(check.mark) : setUnstartedOk(check.mark));
     // AW3：外出收预付收齐了锁牌（cashierDeskAway.ts 的 pay）
     if (awayPlan) return void ((await away.pay(awayPlan, pay.payments(), { change, overScan: pay.overScan })) && (setPaying(false), setPayText('')));
-    if (leavePlan) return void ((await teamLeave.pay(leavePlan, pay.payments(), { change, overScan: pay.overScan, stays: stayIds.length })) && (setPaying(false), setPayText(''), setRemaining([]))); // CX89：收齐了办离场（cashierDeskTeamLeave.tsx 的 pay）
+    if (leavePlan)
+      return void (
+        (await teamLeave.pay(leavePlan, pay.payments(), { change, overScan: pay.overScan, stays: stayIds.length, askPins: member.askPins })) && (setPaying(false), setPayText(''), setRemaining([]))
+      ); // CX89：收齐了办离场（cashierDeskTeamLeave.tsx 的 pay）
     if (!p) return;
     const tagCodes = p.visits.map((x) => x.tagCode);
     const payments = pay.payments();
