@@ -606,6 +606,9 @@ export type AuditAction =
   | 'guest_massage_order_cancelled'
   | 'guest_massage_session_start'
   | 'guest_massage_session_finish'
+  // 对客按摩双 APK 的设备绑定（店主 2026-12-23，docs/ROOM_TERMINAL.md 第 11 节）：后台输入电视上的终端号绑位置、解绑
+  | 'guest_massage_device_bind'
+  | 'guest_massage_device_unbind'
   | 'room_center_move'
   | 'room_center_checkout'
   // CRM 房态 P02：下钟后自动转待清（每分钟的任务，经办人「系统」）、项目安排一次出单

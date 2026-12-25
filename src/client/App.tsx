@@ -75,7 +75,7 @@ const CashierRequestsPage = lazyPage(() => import('./features/frontdesk/CashierR
 const ComplaintsPrintPage = lazyPage(() => import('./features/print/ComplaintsPrintPage').then((m) => m.ComplaintsPrintPage));
 const CsReviewsPrintPage = lazyPage(() => import('./features/print/CsReviewsPrintPage').then((m) => m.CsReviewsPrintPage));
 const RoomTerminalPage = lazyPage(() => import('./features/room-terminal/RoomTerminalPage').then((m) => m.RoomTerminalPage));
-const GuestMassagePage = lazyPage(() => import('./features/guest-massage/GuestMassagePage').then((m) => m.GuestMassagePage));
+const GuestMassageDeviceGate = lazyPage(() => import('./features/guest-massage/GuestMassageDeviceGate').then((m) => m.GuestMassageDeviceGate));
 const RoomTerminalAdminPage = lazyPage(() => import('./features/room-terminal/RoomTerminalAdminPage').then((m) => m.RoomTerminalAdminPage));
 const TechnicianAdminPage = lazyPage(() => import('./features/technicians/TechnicianAdminPage').then((m) => m.TechnicianAdminPage));
 const DiningPage = lazyPage(() => import('./features/dining/DiningPage').then((m) => m.DiningPage));
@@ -543,16 +543,11 @@ const router = createBrowserRouter([
   // 旧座位屏已废除（店主 2026-12-22 技师 0→1 断点 5），书签或旧设备地址自动跳到新版休息按摩 APK
   { path: '/seat-screen', element: <Navigate to="/guest-massage/lounge" replace /> },
   { path: '/seat-screen/*', element: <Navigate to="/guest-massage/lounge" replace /> },
-  // 对客按摩双 APK（包房按摩 / 休息按摩，店主 2026-12-19，方式 C）：深咖黑金对客界面，员工固定权限卡解锁 + 客人刷手牌下单
-  {
-    path: '/guest-massage',
-    element: <AuthGate shell="bare" />,
-    children: [
-      { index: true, element: <Navigate to="/guest-massage/room" replace /> },
-      { path: 'room', element: <GuestMassagePage mode="room" /> },
-      { path: 'lounge', element: <GuestMassagePage mode="lounge" /> },
-    ],
-  },
+  // 对客按摩双 APK（包房按摩 / 休息按摩，店主 2026-12-19，方式 C）：深咖黑金对客界面，员工固定权限卡解锁 + 客人刷手牌下单。
+  // 电视不登录（店主 2026-12-23，docs/ROOM_TERMINAL.md 第 11 节）：凭设备钥匙认位置，没绑的显示终端号、在后台绑，所以不套登录守卫
+  { path: '/guest-massage', element: <Navigate to="/guest-massage/room" replace /> },
+  { path: '/guest-massage/room', element: <GuestMassageDeviceGate mode="room" /> },
+  { path: '/guest-massage/lounge', element: <GuestMassageDeviceGate mode="lounge" /> },
   // UI 工作台的编辑器（8.1.1，docs/WORKBENCH_V811.md）：整屏的画布；后台「工作台」分区点进来
   { path: '/studio/:surface', element: <AuthGate shell="bare" />, children: [{ index: true, element: <StudioPage /> }] },
   // 手机界面（小程序、员工食堂）的预览（8.1.2）：按预览码画出当时的草稿，375 宽
