@@ -2,7 +2,7 @@
 // 可开金额由服务端算（CW13）；同一笔只能有一张申请中 / 已开的。提交走 ERP 的「结果待确认」（业务类型 invoice_request）。
 
 import { useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { FileOutput } from 'lucide-react';
 import { centsToInput, formatAmount, parseYuan } from '@shared/money';
 import {
@@ -44,6 +44,10 @@ export function SalesInvoiceStatus({ inv }: { inv: SalesInvoice }) {
     </span>
   );
 }
+
+/** 申请、处理以后：开票页，还有流水、会员的充值记录、结账记录上的「已开票 / 未开票」一起刷新 */
+export const refreshInvoiceViews = (qc: QueryClient) =>
+  Promise.all([['sales-invoices'], ['ledger'], ['activity'], ['frontdesk', 'checkouts'], ['frontdesk', 'checkout']].map((queryKey) => qc.invalidateQueries({ queryKey })));
 
 const sourceKey = (type: InvoiceSourceType, id: number) => ['sales-invoices', 'source', type, id] as const;
 
@@ -158,7 +162,7 @@ export function InvoiceRequestDialog({ open, sourceType, sourceId, onClose }: { 
       else setError(errorMessage(e));
     } finally {
       setBusy(false);
-      await qc.invalidateQueries({ queryKey: ['sales-invoices'] });
+      await refreshInvoiceViews(qc);
     }
   };
   return (

@@ -6,6 +6,7 @@
 
 import type { CheckoutPrint } from './print';
 import type { CheckoutMethod, RefundDetail, RefundMethod } from './checkout';
+import type { InvoiceMark } from './sales-invoices';
 
 /** 一次最多列多少张（按时间倒序取最近的） */
 export const ORDER_SEARCH_LIMIT = 200;
@@ -34,6 +35,8 @@ export interface OrderRow {
   guests: string[];
   methods: (CheckoutMethod | RefundMethod)[];
   operatorName: string;
+  /** 结账单：开票到哪一步（CZT13）；退款单没有 */
+  invoice?: InvoiceMark | null;
 }
 
 export interface OrderSearchResult {

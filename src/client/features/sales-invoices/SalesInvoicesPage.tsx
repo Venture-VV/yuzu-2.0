@@ -20,7 +20,8 @@ import { LoadFailed } from '../../components/LoadFailed';
 import { Badge, Button, Card, Field, Input, Notice, Skeleton } from '../../components/ui';
 import { ErpPage } from '../erp/ErpHome';
 import { EinvoiceSettingsCard } from './EinvoiceSettingsCard';
-import { SalesInvoiceStatus } from './InvoiceRequest';
+import { InvoiceReconPanel } from './InvoiceReconPanel';
+import { refreshInvoiceViews, SalesInvoiceStatus } from './InvoiceRequest';
 
 const VIEWS = [
   { key: 'requested', label: '申请中' },
@@ -28,6 +29,7 @@ const VIEWS = [
   { key: 'issued', label: '已开' },
   { key: 'red', label: '要红冲' },
   { key: 'all', label: '全部' },
+  { key: 'recon', label: '对账表' },
 ] as const;
 type View = (typeof VIEWS)[number]['key'];
 const KEY = ['sales-invoices'] as const;
@@ -35,11 +37,13 @@ const KEY = ['sales-invoices'] as const;
 export function SalesInvoicesPage() {
   const [params, setParams] = useSearchParams();
   const view = (VIEWS.find((v) => v.key === params.get('view'))?.key ?? 'requested') as View;
+  const status = view === 'recon' ? 'requested' : view;
   const [q, setQ] = useState('');
   const [openId, setOpenId] = useState<number | null>(null);
   const list = useQuery({
-    queryKey: [...KEY, 'list', view, q.trim()],
-    queryFn: () => api.get<SalesInvoiceList>(`/api/erp/sales-invoices?status=${view}&q=${encodeURIComponent(q.trim())}`),
+    // 对账表也要各视图的张数：照「申请中」取
+    queryKey: [...KEY, 'list', status, q.trim()],
+    queryFn: () => api.get<SalesInvoiceList>(`/api/erp/sales-invoices?status=${status}&q=${encodeURIComponent(q.trim())}`),
   });
   const counts = list.data?.counts;
   const allinpay = list.data?.provider === 'allinpay';
@@ -73,9 +77,13 @@ export function SalesInvoicesPage() {
               </button>
             );
           })}
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="申请号、单号、抬头、发票号码" fullWidth={false} className="ml-auto h-9 w-60" aria-label="搜索开票申请" />
+          {view !== 'recon' && (
+            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="申请号、单号、抬头、发票号码" fullWidth={false} className="ml-auto h-9 w-60" aria-label="搜索开票申请" />
+          )}
         </div>
-        {!list.data ? (
+        {view === 'recon' ? (
+          <InvoiceReconPanel />
+        ) : !list.data ? (
           list.isError ? (
             <LoadFailed title="开票申请取不回来，请检查网络" onRetry={() => void list.refetch()} retrying={list.isFetching} testId="sales-invoices-error">
               {errorMessage(list.error)}
@@ -136,7 +144,7 @@ function SalesInvoiceSheet({ id, providerMode, allinpay, onClose }: { id: number
   const [error, setError] = useState<string | null>(null);
   const r = detail.data;
   const refresh = async () => {
-    await qc.invalidateQueries({ queryKey: KEY });
+    await refreshInvoiceViews(qc);
   };
   const act = async (path: string, body: Record<string, unknown>, ok: string) => {
     if (!r) return;
@@ -289,14 +297,14 @@ function SalesInvoiceSheet({ id, providerMode, allinpay, onClose }: { id: number
             </Notice>
           )}
           {r.status === 'issued' && !r.sourceVoided && r.sourceReduced && (
-            <Notice tone="error" title="开票以后结账单退了款">
+            <Notice tone="error" title={r.sourceType === 'recharge' ? '开票以后充值退了储值' : '开票以后结账单退了款'}>
               {allinpayIssued
                 ? '发票金额超过了现在能开的：点「作废」写原因（柚子交通联冲红），冲好以后按现在的金额重新申请。'
                 : '发票金额超过了现在能开的：在开票系统里作废 / 红冲以后，这里点「作废」写原因，再按现在的金额重新申请。'}
             </Notice>
           )}
           {r.status === 'requested' && (r.sourceVoided || r.sourceReduced) && (
-            <Notice tone="error" title={r.sourceVoided ? '来源已反结账或作废' : '申请以后结账单退了款'} data-testid="sales-invoice-stale">
+            <Notice tone="error" title={r.sourceVoided ? '来源已反结账或作废' : r.sourceType === 'recharge' ? '申请以后充值退了储值' : '申请以后结账单退了款'} data-testid="sales-invoice-stale">
               这张申请的金额超过现在能开的，开不了：请「驳回」写明原因，需要的话按现在的金额重新申请。
             </Notice>
           )}

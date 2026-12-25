@@ -44,6 +44,7 @@ import { eachIsolated } from '../lib/throttle';
 import { nextDocNo, setTxTimeouts } from '../lib/tx';
 import { parse } from '../lib/validate';
 import { preparePdfForTx, savePreparedPdfTx } from './inventory/index';
+import { lockSalesInvoiceNo } from './sales-invoice-recon';
 import { assertStillInvoiceable, checkoutInvoiceable, getSalesInvoice } from './sales-invoices';
 import { systemStaffId } from './system-staff';
 
@@ -463,6 +464,7 @@ async function finishIssued(deps: Deps, api: AllinpayInvoiceApi, r: DueRow, now:
       });
       return;
     }
+    await lockSalesInvoiceNo(tx, d.invoiceNo!);
     const fileId = pdf ? await savePdf(deps, tx, pdf, staffId) : null;
     await tx`
       UPDATE invoice_requests
@@ -805,6 +807,7 @@ async function attachQr(deps: Deps, qr: QrRow, d: InvoiceDetail, now: Date): Pro
     const phone = /^[0-9+\-\s]{6,20}$/.test(t.phone) ? t.phone : '';
     const kind = d.billType === 'VAT_FAPIAO' && titleType === 'company' && taxNo ? 'special' : 'normal';
     const title = (t.name.trim() || '（客人在通联页面填的抬头）').slice(0, 100);
+    await lockSalesInvoiceNo(tx, cur.invoiceNo);
     const requestNo = await nextDocNo(tx, 'invoice_request', 'KP', today);
     const [row] = await tx<{ id: number }[]>`
       INSERT INTO invoice_requests (request_no, source_type, source_id, source_no, amount_cents, title_type, title, tax_no, email, phone, invoice_kind, note,

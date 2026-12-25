@@ -131,15 +131,19 @@ async function fakeInvoices(page: Page) {
   return sent;
 }
 
-test('通联开票：已交通联、没开成、已开、要红冲、重复开票各写清楚；没开成的重新交，要红冲的交通联冲红', async ({ page }, info) => {
-  test.skip(info.project.name !== '门店电脑', '接口用合成数据，在门店电脑尺寸跑一次');
-  await page.setViewportSize({ width: 1280, height: 720 });
+const signIn = async (page: Page) => {
   await page.goto('/login');
   await page.fill('#username', 'linlan');
   await page.fill('#password', 'yuzu2026');
   await page.getByRole('button', { name: '登录' }).click();
   await passPortal(page);
   await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible({ timeout: 30_000 });
+};
+
+test('通联开票：已交通联、没开成、已开、要红冲、重复开票各写清楚；没开成的重新交，要红冲的交通联冲红', async ({ page }, info) => {
+  test.skip(info.project.name !== '门店电脑', '接口用合成数据，在门店电脑尺寸跑一次');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await signIn(page);
   const sent = await fakeInvoices(page);
   const view = (k: string) => page.getByTestId(`sales-invoice-view-${k}`);
   const row = (n: number) => page.getByTestId(`sales-invoice-row-KP20261219-000${n}`);
@@ -216,4 +220,36 @@ test('通联开票：已交通联、没开成、已开、要红冲、重复开�
   } finally {
     await page.unrouteAll({ behavior: 'ignoreErrors' });
   }
+});
+
+test('开票防错：充值申请后流水上写「开票申请中」，对账表逐日列出、点一天看逐笔，手机宽度也放得下', async ({ page }, info) => {
+  test.skip(info.project.name !== '门店电脑', '两个宽度在这里各看一次');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await signIn(page);
+  // 演示库里找一笔今天还没开票的充值，申请开票
+  type Row = { rechargeId: number; docNo: string; paidAmount: number; invoice?: { state: string } | null };
+  const rows = (await (await page.request.get('/api/ledger?type=recharge')).json()) as Row[];
+  const target = rows.find((r) => r.invoice?.state === 'none');
+  expect(target, '演示库今天要有一笔没开票的充值').toBeTruthy();
+  const asked = await page.request.post('/api/invoice-requests', {
+    data: { clientKey: crypto.randomUUID(), sourceType: 'recharge', sourceId: target!.rechargeId, amountCents: target!.paidAmount, titleType: 'personal', title: 'E2E 开票' },
+  });
+  expect(asked.status(), await asked.text()).toBe(201);
+
+  await page.goto('/ledger?type=recharge');
+  await expect(page.getByRole('row').filter({ hasText: target!.docNo }).getByTestId('invoice-mark-requested')).toHaveText('开票申请中');
+
+  await page.goto('/erp/sales-invoices?view=recon');
+  const day = page.getByTestId('invoice-recon-days').locator('tbody tr').first();
+  await expect(day).toBeVisible();
+  await expect(page.getByTestId('invoice-recon-totals')).toContainText('合计');
+  await expectFits(page);
+  await day.click();
+  const items = page.getByTestId('invoice-recon-items');
+  await expect(items.getByRole('row').filter({ hasText: target!.docNo }).getByTestId('invoice-mark-requested')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(items).toHaveCount(0);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await expect(day).toBeVisible();
+  await expectFits(page);
 });

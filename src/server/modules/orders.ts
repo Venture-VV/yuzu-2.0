@@ -35,6 +35,7 @@ import { idParam, parse } from '../lib/validate';
 import { getRefund } from './frontdesk/refunds';
 import { resolveReadableDate } from './ledger';
 import { checkoutForPrint } from './print';
+import { invoiceMarks, withInvoiceMarks } from './sales-invoice-sources';
 import { technicianTextSql } from './technicians';
 import { checkoutCommission } from './commission-calls';
 import { currentStoreId } from '../lib/store-context';
@@ -142,7 +143,8 @@ export async function searchOrders(db: Db, input: OrderSearchInput): Promise<Ord
     ORDER BY o.created_at DESC, o.kind DESC, o.id DESC
     ${q ? db`LIMIT ${ORDER_SEARCH_LIMIT + 1}` : db``}`;
   const truncated = !!q && rows.length > ORDER_SEARCH_LIMIT;
-  return { q, date, historyAllowed, rows: (truncated ? rows.slice(0, ORDER_SEARCH_LIMIT) : rows).map(toRow), truncated };
+  const listed = (truncated ? rows.slice(0, ORDER_SEARCH_LIMIT) : rows).map(toRow);
+  return { q, date, historyAllowed, rows: await withInvoiceMarks(db, 'checkout', listed, (r) => (r.kind === 'checkout' ? r.id : null)), truncated };
 }
 
 // ───────────────────────── 逐行明细 ─────────────────────────
@@ -230,7 +232,8 @@ export async function checkoutOrderDetail(db: Db, id: number): Promise<CheckoutO
       });
     }
   }
-  return { doc, lines: plain, source, amount: plain.reduce((s, l) => s + l.amount, 0), discount: plain.reduce((s, l) => s + l.discount, 0) };
+  const invoice = (await invoiceMarks(db, 'checkout', [id])).get(id) ?? null;
+  return { doc: { ...doc, invoice }, lines: plain, source, amount: plain.reduce((s, l) => s + l.amount, 0), discount: plain.reduce((s, l) => s + l.discount, 0) };
 }
 
 // ───────────────────────── 导出 ─────────────────────────

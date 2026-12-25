@@ -14,6 +14,7 @@ import { Money } from '../../components/Money';
 import { Badge, Button, Notice, Segmented, Select, Skeleton } from '../../components/ui';
 import { ReversalDialog, type ReversalTarget } from '../flows/ReversalDialog';
 import { ActivityRow, ENTRY_META } from '../workbench/ActivityList';
+import { InvoiceMarkBadge } from '../sales-invoices/InvoiceMarkBadge';
 import { DocDrawer } from './DocDrawer';
 import { LedgerTabs } from './LedgerTabs';
 import { OrdersPanel } from './OrdersPanel';
@@ -198,6 +199,7 @@ function BalanceLedger() {
                             <span className={cn('truncate', reversed && 'text-ink-3')}>{r.entryType === 'reversal' ? `原单 ${r.relatedDocNo} · ${r.summary}` : r.summary}</span>
                             {reversed && <Badge tone="clay">已撤销</Badge>}
                             {crossDay && <Badge tone="ember">跨日</Badge>}
+                            <InvoiceMarkBadge mark={r.invoice} />
                           </div>
                           {r.entryType === 'recharge' && r.paymentMethod && <p className="text-[12px] text-ink-3">{PAYMENT_METHOD_LABELS[r.paymentMethod]}</p>}
                         </td>
