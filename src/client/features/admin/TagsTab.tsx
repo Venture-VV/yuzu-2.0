@@ -210,7 +210,7 @@ export function TagsTab() {
           {/* 万能卡手牌分类摘要：与普通客人手牌区分展示，点击直接进入万能卡管理与独立操作日志 */}
           <div className="mt-6 border-t border-line pt-5" data-testid="admin-zone-master">
             <div className="mb-2 flex flex-wrap items-center gap-2 text-[13px] font-semibold text-ink-3">
-              <span className="inline-flex items-center gap-1 rounded-full bg-ember-soft px-2.5 py-0.5 text-[12.5px] font-bold text-ember">
+              <span className="inline-flex items-center gap-1 rounded-full bg-ember-soft px-2.5 py-0.5 text-[12.5px] font-bold text-ember-deep">
                 <KeyRound className="size-3.5" />
                 万能卡手牌
               </span>
@@ -235,7 +235,7 @@ export function TagsTab() {
                       to="/admin/tags/master"
                       title={`${masterTagLabel(m)} · 权限：全部锁柜${m.cardUid ? ` · 芯片号 ${m.cardUid}` : ' · 未录芯片号'}`}
                       data-testid={`admin-master-tag-${m.code}`}
-                      className="num inline-flex h-8 items-center gap-1.5 rounded-md border border-ember/40 bg-ember-soft/60 px-2.5 text-[13px] font-bold text-ember hover:border-ember"
+                      className="num inline-flex h-8 items-center gap-1.5 rounded-md border border-ember/40 bg-ember-soft/60 px-2.5 text-[13px] font-bold text-ember-deep hover:border-ember"
                     >
                       <KeyRound className="size-3" />
                       {m.code}

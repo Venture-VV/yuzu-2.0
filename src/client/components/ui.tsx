@@ -12,7 +12,7 @@ type ButtonSize = 'sm' | 'md' | 'lg';
 
 const VARIANTS: Record<ButtonVariant, string> = {
   primary: 'bg-pine text-paper hover:bg-pine-hover shadow-[inset_0_1px_0_rgb(255_255_255/0.08)] disabled:bg-ink-4',
-  accent: 'bg-yuzu text-ink hover:bg-yuzu-hover shadow-[inset_0_-1px_0_rgb(0_0_0/0.06)] disabled:bg-paper-3 disabled:text-ink-3',
+  accent: 'bg-yuzu text-on-bright hover:bg-yuzu-hover shadow-[inset_0_-1px_0_rgb(0_0_0/0.06)] disabled:bg-paper-3 disabled:text-ink-3',
   secondary: 'bg-card text-ink border border-line-strong hover:border-ink-3 hover:bg-paper disabled:text-ink-4',
   ghost: 'text-ink-2 hover:bg-paper-2 hover:text-ink disabled:text-ink-4',
   danger: 'bg-clay text-paper hover:bg-clay-hover disabled:bg-ink-4',
@@ -56,7 +56,10 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       {children}
       {kbd && !loading && (
         <kbd
-          className={cn('ml-0.5 rounded-[5px] px-1.5 py-px text-[12px] font-semibold leading-4', variant === 'primary' || variant === 'danger' ? 'bg-white/14 text-paper/80' : 'bg-ink/6 text-ink-3')}
+          className={cn(
+            'ml-0.5 rounded-[5px] px-1.5 py-px text-[12px] font-semibold leading-4',
+            variant === 'primary' || variant === 'danger' ? 'bg-white/14 text-paper/80' : variant === 'accent' ? 'bg-on-bright/8' : 'bg-ink/6 text-ink-3',
+          )}
         >
           {kbd}
         </kbd>
@@ -304,7 +307,7 @@ const TONES: Record<Tone, string> = {
   pine: 'bg-pine-soft text-pine',
   moss: 'bg-moss-soft text-moss',
   yuzu: 'bg-yuzu-soft text-yuzu-deep',
-  ember: 'bg-ember-soft text-ember',
+  ember: 'bg-ember-soft text-ember-deep',
   clay: 'bg-clay-soft text-clay',
   lake: 'bg-lake-soft text-lake',
   ink: 'bg-ink text-paper',

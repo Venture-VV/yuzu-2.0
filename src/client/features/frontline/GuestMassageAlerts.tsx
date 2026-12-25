@@ -171,7 +171,7 @@ export function GuestMassageAlerts({
                       <span className="rounded bg-paper-2 px-1.5 py-0.5 text-[12px] text-ink-2">{GUEST_MASSAGE_ORDER_STATUS_LABELS[o.status]}</span>
                     )}
                     {o.scheduledAt && (
-                      <span className="inline-flex items-center gap-1 rounded bg-ember-soft px-1.5 py-0.5 text-[12px] font-medium text-ember" data-testid={`gm-alert-sched-${o.id}`}>
+                      <span className="inline-flex items-center gap-1 rounded bg-ember-soft px-1.5 py-0.5 text-[12px] font-medium text-ember-deep" data-testid={`gm-alert-sched-${o.id}`}>
                         <CalendarClock className="size-3" aria-hidden />
                         预计 {formatTime(o.scheduledAt)}
                       </span>

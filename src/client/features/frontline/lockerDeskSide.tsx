@@ -76,7 +76,7 @@ export function LockerCard({ tag: t, now, parity, selected, just, onPick }: { ta
             {CABINET_TIER_LABELS[tier]}
           </span>
         )}
-        {just && <span className="ml-auto shrink-0 rounded-full whitespace-nowrap bg-yuzu px-1.5 text-[12px] leading-[18px] font-bold text-ink">刚刚</span>}
+        {just && <span className="ml-auto shrink-0 rounded-full whitespace-nowrap bg-yuzu px-1.5 text-[12px] leading-[18px] font-bold text-on-bright">刚刚</span>}
       </span>
       <span className="text-[12.5px] font-semibold">{LOCKER_STATE_LABELS[s]}</span>
       {line && (
