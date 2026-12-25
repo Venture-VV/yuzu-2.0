@@ -19,7 +19,7 @@ import type { ManageMode } from '@shared/material-categories';
 import type { Duty, Role } from '@shared/permissions';
 import { isPositionKey, positionLabel } from '@shared/positions';
 import { assertCodeNotFormer, inactiveCategory, type LockedCategory } from './category-write';
-import { coverFor, loadInventorySettings, setTxTimeouts, todayIn, usageByMaterial, usageSince } from './common';
+import { coverFor, loadInventorySettings, todayIn, usageByMaterial, usageSince } from './common';
 import { assertChannelKey, ChannelKey } from './purchase-rules';
 import {
   CREDIT_CODE_REQUIRED,
@@ -38,6 +38,8 @@ import {
 import { lockSettings } from '../../lib/rule-settings';
 import { priceGuard } from './price-guard';
 import { storeTimeZone } from '../../lib/dates';
+import { withTx } from '../../lib/tx';
+import { onDuplicate } from '../../lib/duplicate';
 
 const MATERIAL_COLUMNS = (db: Db) => db`
   m.id, m.code, m.name, m.category, m.specification, m.inventory_unit, m.decimals, m.purchase_unit,
@@ -655,8 +657,7 @@ export function registerMasterRoutes(app: FastifyInstance, { sql, config }: Deps
   app.put('/api/inventory/materials/:id/replenish-mode', { preHandler: guard('inventory.master') }, async (req) => {
     const { id } = parse(idParam, req.params);
     const { mode, expectedRev } = parse(ReplenishModeInput, req.body);
-    await sql.begin(async (tx) => {
-      await setTxTimeouts(tx);
+    await withTx(sql, async (tx) => {
       const [before] = await tx<{ name: string; replenishMode: (typeof REPLENISH_MODES)[number]; replenishRev: number }[]>`
         SELECT name, replenish_mode, replenish_rev FROM materials WHERE id = ${id} FOR NO KEY UPDATE`;
       if (!before) throw notFound('物料不存在');
@@ -740,22 +741,19 @@ export function registerMasterRoutes(app: FastifyInstance, { sql, config }: Deps
   app.get('/api/inventory/departments/:id/members', { preHandler: guardAny('inventory.read', 'inventory.department') }, async (req) => departmentMembers(sql, parse(idParam, req.params).id));
   app.post('/api/inventory/departments', { preHandler: guard('inventory.department') }, async (req) => {
     const d = parse(DepartmentInput, req.body);
-    try {
       await assertHead(sql, d.headId);
       const [row] = await sql<{ id: number }[]>`
-        INSERT INTO departments (name, active, sort_order, head_id) VALUES (${d.name}, ${d.active}, ${d.sortOrder}, ${d.headId ?? null}) RETURNING id`;
+        INSERT INTO departments (name, active, sort_order, head_id) VALUES (${d.name}, ${d.active}, ${d.sortOrder}, ${d.headId ?? null}) RETURNING id`.catch(
+      onDuplicate(() => conflict('NAME_EXISTS', '部门名称已存在')),
+    );
       await writeAudit(sql, { staffId: req.actor.id, action: 'inventory_master_saved', targetType: 'department', targetId: row!.id, detail: d, ip: req.ip });
-    } catch (error) {
-      if (isUniqueViolation(error)) throw conflict('NAME_EXISTS', '部门名称已存在');
-      throw error;
-    }
     return listDepartments(sql, true);
   });
   app.put('/api/inventory/departments/:id', { preHandler: guard('inventory.department') }, async (req) => {
     const { id } = parse(idParam, req.params);
     const d = parse(DepartmentInput, req.body);
-    try {
-      await sql.begin(async (tx) => {
+    await sql
+      .begin(async (tx) => {
         // 停用前小仓要清空、没有待确认的单据（v0.7.11）；部门行排他锁与收发时的共享锁串行
         const [cur] = await tx<{ active: boolean }[]>`SELECT active FROM departments WHERE id = ${id} FOR UPDATE`;
         if (!cur) throw notFound('部门不存在');
@@ -763,11 +761,8 @@ export function registerMasterRoutes(app: FastifyInstance, { sql, config }: Deps
         await assertHead(tx, d.headId);
         // 主管：没带这一项的保持原样；改主管只锁部门这一行，已经提交的需求单记着当时的主管（新主管也能确认，见 requests.ts）
         await tx`UPDATE departments SET name = ${d.name}, active = ${d.active}, sort_order = ${d.sortOrder}${d.headId === undefined ? tx`` : tx`, head_id = ${d.headId}`} WHERE id = ${id}`;
-      });
-    } catch (error) {
-      if (isUniqueViolation(error)) throw conflict('NAME_EXISTS', '部门名称已存在');
-      throw error;
-    }
+      })
+      .catch(onDuplicate(() => conflict('NAME_EXISTS', '部门名称已存在')));
     await writeAudit(sql, { staffId: req.actor.id, action: 'inventory_master_saved', targetType: 'department', targetId: id, detail: d, ip: req.ip });
     return listDepartments(sql, true);
   });
