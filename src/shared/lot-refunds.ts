@@ -8,6 +8,7 @@
 import { PAYMENT_METHODS, type PaymentMethod } from './labels';
 import type { RefundPlanLine } from './member-refunds';
 import type { Cents } from './money';
+import type { ApprovalNeed } from './refund-requests';
 import { lotRefundable } from './wallet-lots';
 
 export type LotRefundMode = 'latest' | 'all';
@@ -151,7 +152,7 @@ export type LotRefundPreview =
       plan: LotRefundPlanDetail;
       reasons: LotRefundReason[];
       /** 为什么要走审批；空 = 可以当场授权 */
-      needs: { kind: string; text: string }[];
+      needs: ApprovalNeed[];
       grade: { from: string; to: string } | null;
       onlineRoute: boolean;
     };

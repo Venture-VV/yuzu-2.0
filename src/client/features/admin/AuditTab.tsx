@@ -173,6 +173,8 @@ const ACTION_LABELS: Record<string, { label: string; tone: 'neutral' | 'pine' | 
   technicians_imported: { label: '导入技师名册', tone: 'ember' },
   items_technician_updated: { label: '调整需要技师的项目', tone: 'neutral' },
   member_refund: { label: '退储值', tone: 'clay' },
+  refund_request: { label: '退储值申请', tone: 'clay' },
+  refund_check: { label: '退储值核对', tone: 'pine' },
   recharge_online: { label: '线上充值', tone: 'lake' },
   member_status_changed: { label: '停用 / 启用会员', tone: 'ember' },
   member_phone_changed: { label: '改会员手机号', tone: 'ember' },

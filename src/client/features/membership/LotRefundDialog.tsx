@@ -1,8 +1,8 @@
 // 按每笔充值退储值（docs/WALLET_LOTS.md 第 5 节）：退最近一笔或全部结清，金额由系统算、不能手填；选退款原因；
-// 按原收款方式退；店主或店总当场授权。要走审批的写明为什么，这里不能直接退。超时、断网结果待确认，在卡片上方查回。
+// 按原收款方式退；店主或店总当场授权。要走审批的写明为什么，在这里提交申请。超时、断网结果待确认，在卡片上方查回。
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ShieldCheck } from 'lucide-react';
+import { Send, ShieldCheck } from 'lucide-react';
 import type { Granted, MemberRefundGrantRequest } from '@shared/grants';
 import {
   lotRefundFormula,
@@ -25,6 +25,7 @@ import { Money } from '../../components/Money';
 import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Button, Field, Input, Notice, Segmented, Select, Skeleton } from '../../components/ui';
+import { NeedsNotice, RequestForm } from '../refund-approval/RequestForm';
 import { RefundDrawerField, RefundLineList, useRefundLines } from './RefundLines';
 
 export const lotRefundUrl = (memberId: number) => `/api/members/${memberId}/lot-refunds`;
@@ -48,6 +49,7 @@ export function LotRefundDialog({ member, onClose, onDone }: { member: MemberDet
   const [key] = useState(uuid);
   const [grant, setGrant] = useState<Granted<MemberRefundGrantRequest> | null>(null);
   const [authorizing, setAuthorizing] = useState(false);
+  const [requesting, setRequesting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const q = useQuery({ ...planQuery(member.id, mode, reasonName), placeholderData: (prev) => prev });
@@ -58,7 +60,10 @@ export function LotRefundDialog({ member, onClose, onDone }: { member: MemberDet
   useEffect(() => setGrant(null), [p?.out, member.id]);
   const needs = d?.needs ?? [];
   // 换了退法或原因、新的还没算回来时不能提交：屏幕上还是上一份的金额
-  const ready = !!p && !p.blocked && needs.length === 0 && !q.isPlaceholderData && !q.isFetching && reasonName !== null && fill.ready;
+  const settled = !!p && !p.blocked && !q.isPlaceholderData && !q.isFetching && reasonName !== null;
+  const ready = settled && needs.length === 0 && fill.ready;
+  // 要审批的在这里提交申请（第 6 节）
+  const asking = needs.length > 0 && reasonName !== null && !p?.blocked;
 
   const submit = async (g: Granted<MemberRefundGrantRequest>) => {
     if (!p) return;
@@ -113,16 +118,22 @@ export function LotRefundDialog({ member, onClose, onDone }: { member: MemberDet
           <Button variant="ghost" onClick={onClose} disabled={busy}>
             取消
           </Button>
-          <Button
-            variant="danger"
-            icon={<ShieldCheck className="size-4" />}
-            onClick={() => (grant ? void submit(grant) : setAuthorizing(true))}
-            loading={busy}
-            disabled={!ready || busy}
-            data-testid="member-refund-submit"
-          >
-            {grant ? '确认退回' : '请店主 / 店总授权并退回'}
-          </Button>
+          {asking ? (
+            <Button variant="primary" icon={<Send className="size-4" />} onClick={() => setRequesting(true)} disabled={!settled} data-testid="lot-refund-request">
+              去提交申请
+            </Button>
+          ) : (
+            <Button
+              variant="danger"
+              icon={<ShieldCheck className="size-4" />}
+              onClick={() => (grant ? void submit(grant) : setAuthorizing(true))}
+              loading={busy}
+              disabled={!ready || busy}
+              data-testid="member-refund-submit"
+            >
+              {grant ? '确认退回' : '请店主 / 店总授权并退回'}
+            </Button>
+          )}
         </div>
       }
     >
@@ -149,11 +160,7 @@ export function LotRefundDialog({ member, onClose, onDone }: { member: MemberDet
         {d && p && !p.blocked && reasonName !== null && (
           <>
             <RefundSums plan={p} pale={q.isPlaceholderData} />
-            {needs.length > 0 && (
-              <Notice tone="warning" title="这次要走审批，不能当场退" data-testid="lot-refund-needs">
-                {needs.map((n) => n.text).join('；')}
-              </Notice>
-            )}
+            {needs.length > 0 && <NeedsNotice needs={needs} />}
             {p.elsewhere.length > 0 && (
               <Notice tone="info" title={`另有在别的店充的本金：${p.elsewhere.map((e) => `${e.storeName} ${formatYuan(e.amount)}`).join('、')}`}>
                 储值只在充值的那家店退，这里只退本店充的。
@@ -171,14 +178,33 @@ export function LotRefundDialog({ member, onClose, onDone }: { member: MemberDet
                 {fill.missingRef && <p className="text-[12.5px] text-ink-3">扫码、银行卡退的，在商户后台原路退回后填退款单号；「其他」写明怎么退的。</p>}
               </>
             )}
-            <Field label="说明（选填）" htmlFor="lot-refund-note">
-              <Input id="lot-refund-note" value={note} maxLength={150} disabled={busy} onChange={(e) => setNote(e.target.value)} data-testid="lot-refund-note" />
-            </Field>
+            {needs.length === 0 && (
+              <Field label="说明（选填）" htmlFor="lot-refund-note">
+                <Input id="lot-refund-note" value={note} maxLength={150} disabled={busy} onChange={(e) => setNote(e.target.value)} data-testid="lot-refund-note" />
+              </Field>
+            )}
           </>
         )}
         {grant && <Notice tone="success" title={`已由 ${grant.approverName} 当场授权（5 分钟内有效，只能用于这一笔）`} />}
         {error && <Notice tone="error" title={error} />}
       </div>
+      {requesting && p && (
+        <RequestForm
+          member={member}
+          mode={p.mode}
+          reasonName={p.reasonName}
+          out={p.out}
+          needs={needs}
+          onClose={() => {
+            setRequesting(false);
+            void q.refetch();
+          }}
+          onDone={() => {
+            onDone();
+            onClose();
+          }}
+        />
+      )}
       <AuthorizeDialog
         open={authorizing}
         request={{ purpose: 'member_refund', scope: { memberId: member.id, amount: p?.out ?? 0 } }}

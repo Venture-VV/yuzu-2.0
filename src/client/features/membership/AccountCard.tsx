@@ -7,6 +7,7 @@
 
 import { invalidateRevenue } from '../../lib/revenue';
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { HandCoins, ShieldCheck } from 'lucide-react';
 import type { Granted, MemberRefundGrantRequest } from '@shared/grants';
@@ -43,11 +44,14 @@ export function AccountCard({ member }: { member: MemberDetail }) {
   const can = useCan();
   const qc = useQueryClient();
   const canRefund = can('member.refund');
+  const session = useSession();
+  const lotRules = !!session.rules.walletLotsFrom && session.rules.walletLotsFrom <= session.today;
   const refunds = useQuery({ queryKey: accountKeys.refunds(member.id), queryFn: () => api.get<MemberRefundDetail[]>(`/api/members/${member.id}/refunds`) });
   const history = useQuery({ queryKey: accountKeys.history(member.id), queryFn: () => api.get<MemberAccountHistory>(`/api/members/${member.id}/account-history`) });
   const ofMember = (op: ErpPendingOp) => op.url === refundUrl(member.id) || op.url === lotRefundUrl(member.id);
   const ofAccount = (op: ErpPendingOp) => op.url === statusUrl(member.id) || op.url === mergeUrl(member.id);
-  const pending = useErpPending(['member_refund']).filter(ofMember);
+  const ofRequest = (op: ErpPendingOp) => op.url === `/api/members/${member.id}/refund-requests`;
+  const pending = [...useErpPending(['member_refund']).filter(ofMember), ...useErpPending(['refund_request']).filter(ofRequest)];
   const [open, setOpen] = useState(false);
   const refresh = () =>
     Promise.all([
@@ -95,6 +99,14 @@ export function AccountCard({ member }: { member: MemberDetail }) {
         </span>
       </SectionTitle>
       {canRefund && <ErpPendingPanel types={['member_refund']} filter={ofMember} className="mt-3 space-y-2" onFound={() => void refresh()} />}
+      {canRefund && <ErpPendingPanel types={['refund_request']} filter={ofRequest} className="mt-3 space-y-2" onFound={() => void refresh()} />}
+      {canRefund && lotRules && (
+        <p className="mt-3 text-[13px]">
+          <Link to="/crm/refund-requests" className="font-semibold text-pine underline-offset-2 hover:underline" data-testid="member-refund-requests">
+            看退储值申请
+          </Link>
+        </p>
+      )}
       <ErpPendingPanel types={['member_status', 'member_merge']} filter={ofAccount} className="mt-3 space-y-2" onFound={() => void refresh()} />
       {merged && (
         <Notice tone="warning" className="mt-3" title={`已合并到 ${merged.name}（${merged.memberNo}）`} data-testid="member-merged-into">

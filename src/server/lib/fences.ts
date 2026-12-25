@@ -79,6 +79,9 @@ export const FENCED_OPS = [
   'member_trial',
   // 会员体系收尾（v0.7.26，迁移 047）：退储值、停用 / 启用、合并会员；编号记在各自的单子上（client_key）
   'member_refund',
+  // 退储值审批（迁移 1131）：编号记在 idempotency_keys（ref_id 是申请单、核对记录）
+  'refund_request',
+  'refund_check',
   'member_status',
   'member_merge',
   // 收银台改版 ⑦（迁移 941，Codex #334 第 1 轮）：设 / 改消费密码（前台）、取消消费密码（会员管理页）；编号记在 member_pin_events.client_key

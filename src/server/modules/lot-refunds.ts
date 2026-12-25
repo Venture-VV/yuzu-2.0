@@ -390,7 +390,7 @@ export async function createLotRefund(deps: Deps, memberId: number, raw: unknown
       }
       const needs = await approvalNeeds(tx, deps, memberId, plan, at);
       if (needs.length) throw unprocessable('REFUND_NEEDS_APPROVAL', `这次要走审批：${needs.map((n) => n.text).join('；')}`, { needs });
-      const approval = await consumeMemberRefundGrant(tx, { grantId, actor: ctx.actor, scope: { memberId, amount: plan.out }, usedRef: `member_refund:${key}` });
+      const approval = await consumeMemberRefundGrant(tx, { grantId, actor: ctx.actor, scope: { memberId, amount: plan.out }, usedRef: `member_refund:${key}`, otherApprover: true });
       const id = await createLotRefundTx(tx, deps, { memberId, input: { ...input, clientKey: key, requestHash }, approval, requestId: null, shiftId, ctx, at });
       return { id, replayed: false };
     });

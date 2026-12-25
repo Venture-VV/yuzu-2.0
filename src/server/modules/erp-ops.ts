@@ -104,6 +104,9 @@ const WRITE: Record<ErpOpType, Permission[]> = {
   member_trial: ['benefit.use'],
   // 会员体系收尾（v0.7.26）：退储值、停用 / 启用、合并会员
   member_refund: ['member.refund'],
+  // 退储值审批：只能查回、作废自己的（SELF_OPS）
+  refund_request: [],
+  refund_check: [],
   member_status: ['member.status'],
   member_merge: ['member.merge'],
   // 收银台改版 ⑦：设 / 改消费密码在收银台、发卡台（与那个接口同一项），取消在会员管理页（改资料）
@@ -391,6 +394,8 @@ const SELF_OPS: ReadonlySet<ErpOpType> = new Set([
   'dept_return',
   'stock_count',
   'request_stop',
+  'refund_request',
+  'refund_check',
   'dept_place',
   'inv_doc',
   'dept_asset',

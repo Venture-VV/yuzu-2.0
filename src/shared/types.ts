@@ -39,6 +39,8 @@ export interface StaffBrief {
 
 /** 经营规则（会话里带到各页面）；8.0.7 起加上「可调的数值」（Tunables，@shared/tunables） */
 export interface StoreRules extends Tunables {
+  /** 新扣款与退款规则的启用日期（YYYY-MM-DD，营业日）；null = 没启用 */
+  walletLotsFrom: string | null;
   deductionRule: DeductionRule;
   businessDayStartHour: number;
   /** 单笔充值上限（店主 #9 默认 50 万元）；超过需要店主或店总当场授权 */

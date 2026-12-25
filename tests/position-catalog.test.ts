@@ -225,8 +225,20 @@ test('岗位职权数据（P04）', async ({ step }) => {
         'vip.staff',
         'wellness.lead',
         'wellness.staff',
+        // 1131（店主 2026-12-25 退储值审批，CZT7）：「核对退储值」给财务部负责人与员工；「批准退储值申请」只有店主，不记
+        'finance.lead',
+        'finance.staff',
       ].map((k) => ['suggestions', k]),
     );
+    expect(
+      rows
+        .filter((r) => r.permission.startsWith('memberRefund.'))
+        .map((r) => [r.positionKey, r.permission])
+        .sort(),
+    ).toEqual([
+      ['finance.lead', 'memberRefund.review'],
+      ['finance.staff', 'memberRefund.review'],
+    ]);
     // 1072：technician.manage 默认给总经办与保健部负责人，保健部员工没有
     expect(
       rows

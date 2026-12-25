@@ -23,7 +23,7 @@ import { createStaff } from '../src/server/modules/staff';
 import { expireMemberBonus } from '../src/server/modules/bonus';
 import { runInStore } from '../src/server/lib/store-context';
 import { upsertSetting } from '../src/server/lib/store-settings';
-import { api, balanceOf, createMember, login, PASSWORD, setRule, setup, type TestContext } from './helpers';
+import { api, balanceOf, createMember, refundRequestFor, login, PASSWORD, setRule, setup, type TestContext } from './helpers';
 
 const DAY = 86_400_000;
 let ctx: TestContext;
@@ -243,16 +243,17 @@ test('退过款的批、锁着的批：不能撤销、不能花、不能合并�
   await topUp(m.id, 2000);
   const c = await spend(m.id, 300);
   const [first, second] = await openLots(ctx.sql, m.id);
+  const requestId = await refundRequestFor(ctx, m.id);
   await ctx.sql.begin(async (tx) => {
     await lockMember(tx, m.id);
-    await holdLots(tx, [first!.id], 77);
+    await holdLots(tx, [first!.id], requestId);
   });
   await expect(undo(c.id)).rejects.toMatchObject({ code: 'LOT_HELD' });
   await expect(spend(m.id, 2001)).rejects.toMatchObject({ code: 'INSUFFICIENT_BALANCE', message: expect.stringContaining('正在办退款') });
   await spend(m.id, 100);
   expect(await brief(m.id)).toEqual([['recharge', 700, 0, 0], ['recharge', 1900, 0, 0]]); // prettier-ignore
-  await expect(ctx.sql.begin((tx) => holdLots(tx, [first!.id, second!.id], 78))).rejects.toMatchObject({ code: 'LOT_HELD' });
-  await ctx.sql.begin((tx) => releaseLots(tx, 77));
+  await expect(ctx.sql.begin((tx) => holdLots(tx, [first!.id, second!.id], requestId + 1))).rejects.toMatchObject({ code: 'LOT_HELD' });
+  await ctx.sql.begin((tx) => releaseLots(tx, requestId));
   await ctx.sql`UPDATE wallet_lots SET refunded_at = now() WHERE id = ${first!.id}`;
   await expect(undo(c.id)).rejects.toMatchObject({ code: 'LOT_REFUNDED' });
   expect((await balanceOf(ctx, m.id)).principal).toBe(2600);
@@ -273,9 +274,10 @@ test('合并：每一批搬过去，保留先后、花掉的赠金；锁着的�
   const bal = await balanceOf(ctx, a.id);
   const merge = () => mergeMember(deps, a.id, { clientKey: randomUUID(), targetId: b.id, reason: '同一个人', expectedPrincipal: bal.principal, expectedBonus: bal.bonus }, { actor: owner });
   const [first] = await openLots(ctx.sql, a.id);
-  await ctx.sql.begin((tx) => holdLots(tx, [first!.id], 5));
+  const requestId = await refundRequestFor(ctx, a.id);
+  await ctx.sql.begin((tx) => holdLots(tx, [first!.id], requestId));
   await expect(merge()).rejects.toMatchObject({ code: 'LOT_HELD' });
-  await ctx.sql.begin((tx) => releaseLots(tx, 5));
+  await ctx.sql.begin((tx) => releaseLots(tx, requestId));
   await merge();
   expect(await brief(a.id)).toEqual([['recharge', 0, 0, 0], ['recharge', 0, 0, 0]]); // prettier-ignore
   expect(await brief(b.id)).toEqual([['merge', 5000, 300, 200], ['recharge', 3000, 0, 0], ['merge', 2000, 100, 0]]); // prettier-ignore

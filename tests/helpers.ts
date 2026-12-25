@@ -302,6 +302,14 @@ export function consumeBody(memberId: number, amount: number, extra: Record<stri
   };
 }
 
+/** 锁批要有一张真的退储值申请单（迁移 1133 的外键）：直接建一张，返回编号 */
+export async function refundRequestFor(ctx: TestContext, memberId: number): Promise<number> {
+  const [r] = await ctx.sql<{ id: number }[]>`
+    INSERT INTO wallet_refund_requests (request_no, member_id, mode, reason_name, amount, plan, policy, needs, route, requested_by, requested_at, business_date)
+    VALUES (${`TSQ${randomUUID()}`}, ${memberId}, 'latest', '搬家', 1, '{}', '{}', '[]', 'original', ${ctx.ownerId}, now(), current_date) RETURNING id`;
+  return Number(r!.id);
+}
+
 export async function balanceOf(ctx: TestContext, memberId: number) {
   const res = await api(ctx.app, ctx.owner, 'GET', `/api/members/${memberId}`);
   return { principal: res.body.principalBalance as number, bonus: res.body.bonusBalance as number };
@@ -1004,6 +1012,10 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '1128_wallet_lots_validate.sql',
   '1129_lot_refunds.sql',
   '1130_lot_refunds_validate.sql',
+  '1131_wallet_refund_requests.sql',
+  '1132_wallet_refund_requests_validate.sql',
+  '1133_wallet_lots_hold.sql',
+  '1134_wallet_lots_hold_validate.sql',
   '1137_team_leave_tenders.sql',
   '1138_team_leave_tenders_validate.sql',
 ];

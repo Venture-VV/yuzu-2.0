@@ -5,11 +5,12 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Plus, X } from 'lucide-react';
 import { LOT_REFUND_REASON_KIND_LABELS, MAX_LOT_REFUND_REASONS, type LotRefundPolicy, type LotRefundReasonKind } from '@shared/lot-refunds';
 import { PAYMENT_METHOD_LABELS, PAYMENT_METHODS } from '@shared/labels';
+import { centsToInput, parseYuan } from '@shared/money';
 import { api, errorMessage } from '../../lib/api';
 import { qk, useSettings } from '../../lib/queries';
 import { useSession } from '../../lib/session';
 import { useToast } from '../../components/Toast';
-import { Button, Card, Field, Input, Notice, PendingBadge, SectionTitle, Segmented, Select, Skeleton } from '../../components/ui';
+import { Button, Card, Field, Input, MoneyInput, Notice, PendingBadge, SectionTitle, Segmented, Select, Skeleton } from '../../components/ui';
 
 const KINDS: LotRefundReasonKind[] = ['customer', 'store'];
 /** 天数：空 = null */
@@ -22,6 +23,7 @@ export function LotRefundPolicyCard() {
   const qc = useQueryClient();
   const toast = useToast();
   const [draft, setDraft] = useState<LotRefundPolicy | null>(null);
+  const [limitText, setLimitText] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!settings.data) return <Skeleton className="h-64" />;
@@ -32,6 +34,15 @@ export function LotRefundPolicyCard() {
   const names = p.reasons.map((r) => r.name.trim());
   const problem = names.some((n) => n.length < 2) ? '退款原因至少 2 个字' : new Set(names).size !== names.length ? '退款原因不能重复' : null;
 
+  const parsedLimit = limitText === null ? p.approvalLimit : parseYuan(limitText);
+  const limitError = parsedLimit === null ? '请填金额，0 就是每一笔都要审批' : null;
+  const daysError = p.approvalDays < 1 || p.approvalDays > 366 ? '填 1 到 366 天' : null;
+  const changeLimit = (text: string) => {
+    setLimitText(text);
+    const v = parseYuan(text);
+    set(v === null ? {} : { approvalLimit: v });
+  };
+
   const save = async () => {
     setSaving(true);
     setError(null);
@@ -39,6 +50,7 @@ export function LotRefundPolicyCard() {
       await api.put('/api/settings', { walletRefundPolicy: { ...p, reasons: p.reasons.map((r) => ({ ...r, name: r.name.trim() })) } });
       await qc.invalidateQueries({ queryKey: qk.settings });
       setDraft(null);
+      setLimitText(null);
       toast({ tone: 'success', title: '退款设置已保存', body: '只影响之后的退款；已经提交审批的照提交时的设置算。' });
     } catch (err) {
       setError(errorMessage(err));
@@ -107,6 +119,26 @@ export function LotRefundPolicyCard() {
             disabled={locked}
             value={dayText(p.clawbackDays)}
             onChange={(e) => set({ clawbackDays: days(e.target.value.replace(/\D/g, '')) })}
+          />
+        </Field>
+      </div>
+
+      <p className="mt-5 text-[13px] font-bold text-ink-2">退多少要走审批</p>
+      <p className="mt-0.5 text-[12.5px] text-ink-3">同一位会员这些天里退的加起来（含这一次）超过界限，要财务核对、店主批准。界限填 0 就是每一笔都要审批。</p>
+      <div className="mt-2 grid gap-4 md:grid-cols-2">
+        <Field label="金额界限" htmlFor="refund-limit" error={limitError}>
+          <MoneyInput id="refund-limit" disabled={locked} value={limitText ?? centsToInput(p.approvalLimit)} onChange={(e) => changeLimit(e.target.value)} data-testid="refund-approval-limit" />
+        </Field>
+        <Field label="累计多少天" htmlFor="refund-days" error={daysError} hint="含当天，按营业日算">
+          <Input
+            id="refund-days"
+            inputMode="numeric"
+            className="num"
+            maxLength={3}
+            disabled={locked}
+            value={p.approvalDays === 0 ? '' : String(p.approvalDays)}
+            onChange={(e) => set({ approvalDays: Number(e.target.value.replace(/\D/g, '')) })}
+            data-testid="refund-approval-days"
           />
         </Field>
       </div>
@@ -181,11 +213,18 @@ export function LotRefundPolicyCard() {
       {isOwner && (
         <div className="mt-4 flex justify-end gap-2">
           {draft && (
-            <Button variant="ghost" disabled={saving} onClick={() => setDraft(null)}>
+            <Button
+              variant="ghost"
+              disabled={saving}
+              onClick={() => {
+                setDraft(null);
+                setLimitText(null);
+              }}
+            >
               不改了
             </Button>
           )}
-          <Button variant="primary" loading={saving} disabled={!draft || problem !== null} onClick={save} data-testid="lot-refund-policy-save">
+          <Button variant="primary" loading={saving} disabled={!draft || problem !== null || limitError !== null || daysError !== null} onClick={save} data-testid="lot-refund-policy-save">
             保存退款设置
           </Button>
         </div>

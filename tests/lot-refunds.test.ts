@@ -12,7 +12,7 @@ import type { Actor } from '../src/server/lib/context';
 import { runInStore } from '../src/server/lib/store-context';
 import { upsertSetting } from '../src/server/lib/store-settings';
 import { createLotRefundTx, planLotRefund } from '../src/server/modules/lot-refunds';
-import { memberRefundChecks } from '../src/server/modules/member-refunds';
+import { getMemberRefund, memberRefundChecks } from '../src/server/modules/member-refunds';
 import { mergeMember } from '../src/server/modules/member-admin';
 import { activeRechargeInvoices, sourceInfo } from '../src/server/modules/sales-invoices';
 import { computeSettlement } from '../src/server/modules/settlement';
@@ -20,7 +20,7 @@ import { lockMember } from '../src/server/modules/wallet-core';
 import { holdLots, releaseLots, walletLotChecks } from '../src/server/modules/wallet-lots';
 import { expireMemberBonus } from '../src/server/modules/bonus';
 import { consume, recharge, reverse } from '../src/server/modules/wallet';
-import { api, balanceOf, createMember, PASSWORD, setRule, setup, type TestContext } from './helpers';
+import { api, balanceOf, createMember, PASSWORD, refundRequestFor, setRule, setup, type TestContext } from './helpers';
 
 const DAY = 86_400_000;
 let ctx: TestContext;
@@ -132,6 +132,8 @@ describe('设计 1.1 的算例表，走真的退款接口', () => {
   it.each(DEDUCTION_RULES)(
     '%s',
     async (rule) => {
+      // 这里只核对金额：审批界限调高，都走当场授权
+      await policy({ approvalLimit: 100_000_000 });
       await setRule(ctx, rule);
       for (const [recharges, spent, last, all] of rows) {
         for (const [mode, want] of [
@@ -286,6 +288,10 @@ test('合并以后再退：原来那笔充值的可开发票金额照样减，�
   expect(ids).toEqual([rc.id]);
   expect(await activeRechargeInvoices(ctx.sql, ids)).toHaveLength(1);
   expect((await sourceInfo(ctx.sql, 'recharge', rc.id)).invoiceableCents).toBe(10_000);
+  // 合并以前那笔充值开着发票：默认暂缓，当场授权退不了；设置选「只提醒」才能当场退（CZT6）
+  expect(p.needs.map((n) => n.kind)).toEqual(['invoice']);
+  expect((await post(b.id, await bodyOf(p, b.id))).body.error?.code).toBe('REFUND_NEEDS_APPROVAL');
+  await policy({ invoice: 'warn' });
   await refund(b.id);
   expect((await sourceInfo(ctx.sql, 'recharge', rc.id)).invoiceableCents).toBe(3000);
   await assertSound();
@@ -315,13 +321,14 @@ test('退款前先拦住：没结账的手牌；正在审批的；这张申请�
   await topUp(n.id, 5000, 0, { days: 1 });
   const at = new Date();
   const [lot] = (await preview(n.id)).plan.lots;
+  const requestId = await refundRequestFor(ctx, n.id);
   await ctx.sql.begin(async (tx) => {
     await lockMember(tx, n.id);
-    await holdLots(tx, [lot!.lotId], 9);
+    await holdLots(tx, [lot!.lotId], requestId);
   });
   await topUp(n.id, 7000);
   expect((await preview(n.id)).plan.blocked).toContain('正在审批');
-  const mine = await planLotRefund(ctx.sql, deps, n.id, { mode: 'latest', reasonName: '个人原因' }, { at, requestId: 9 });
+  const mine = await planLotRefund(ctx.sql, deps, n.id, { mode: 'latest', reasonName: '个人原因' }, { at, requestId });
   expect([mine.blocked, mine.out]).toEqual([null, 5000]);
   // 审批通过后走公司转账：每行记「其他」与流水号，不记班次；照提交时的设置算
   const id = await ctx.sql.begin((tx) =>
@@ -329,14 +336,14 @@ test('退款前先拦住：没结账的手牌；正在审批的；这张申请�
       memberId: n.id,
       input: { mode: 'latest', reasonName: '个人原因', note: '客人要求', expectedOut: 5000, clientKey: randomUUID(), requestHash: 'x', transfer: { ref: 'BANK-1' } },
       approval: { approverId: ctx.ownerId, approverName: '店主' },
-      requestId: 9,
+      requestId,
       policy: DEFAULT_LOT_REFUND_POLICY,
       shiftId: null,
       ctx: { actor: owner },
       at: new Date(),
     }),
   );
-  await ctx.sql.begin((tx) => releaseLots(tx, 9));
+  await ctx.sql.begin((tx) => releaseLots(tx, requestId));
   const [row] = await ctx.sql<
     { method: string; ref: string; reason: string }[]
   >`SELECT l.method, l.ref, r.reason FROM member_refund_lines l JOIN member_refunds r ON r.id = l.refund_id WHERE r.id = ${id}`;
@@ -554,7 +561,22 @@ test('分批前算不到哪一笔的余额：全部结清时也退给客人', as
   const p = await preview(m.id, 'all');
   expect(p.plan.lines.map((l) => [l.source, l.method, l.amount])).toEqual([['carry', null, 700], ['recharge', 'cash', 1000]]); // prettier-ignore
   await spend(m.id, 1); // 当场分好批，编号换成真的
-  const r = await refund(m.id, 'all');
+  // 没有原收款方式：不能当场授权退，走申请、公司转账（CZT41）
+  const now = await preview(m.id, 'all');
+  expect(now.needs.map((n) => n.kind)).toEqual(['route']);
+  expect((await post(m.id, await bodyOf(now, m.id))).body.error?.code).toBe('REFUND_NEEDS_APPROVAL');
+  const id = await ctx.sql.begin((tx) =>
+    createLotRefundTx(tx, deps, {
+      memberId: m.id,
+      input: { mode: 'all', reasonName: '个人原因', note: '', expectedOut: now.plan.out, clientKey: randomUUID(), requestHash: 'x', transfer: { ref: 'BK-CARRY-1' } },
+      approval: { approverId: ctx.ownerId, approverName: '测试店主' },
+      requestId: null,
+      shiftId: null,
+      ctx: { actor: owner },
+      at: new Date(),
+    }),
+  );
+  const r = await getMemberRefund(ctx.sql, id);
   expect(r.lines.map((l) => [l.source, l.docNo, l.amount])).toEqual([['carry', '更早的余额', 699], ['recharge', r.lines[1]!.docNo, 1000]]); // prettier-ignore
   await ctx.sql`ALTER TABLE ledger_entries ENABLE TRIGGER USER`;
 });

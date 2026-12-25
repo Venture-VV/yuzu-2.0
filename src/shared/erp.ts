@@ -496,6 +496,9 @@ export const ERP_OP_TYPES = [
   'member_trial',
   // 会员体系收尾（v0.7.26）：退储值（动的是钱）、停用 / 启用、合并会员（重复提交会被拒）
   'member_refund',
+  // 退储值审批（迁移 1131）：申请单的每一步、每日核对
+  'refund_request',
+  'refund_check',
   'member_status',
   'member_merge',
   // 收银台改版 ⑦（Codex #334 第 1 轮）：设 / 改消费密码（前台，密码不存本机）、取消消费密码（会员管理页）
@@ -700,6 +703,8 @@ export const ERP_OP_LABELS: Record<ErpOpType, string> = {
   benefit_use: '登记权益使用',
   member_trial: '邀请体验 / 赠送会籍',
   member_refund: '退储值',
+  refund_request: '退储值申请',
+  refund_check: '退储值核对',
   member_status: '停用 / 启用会员',
   member_merge: '合并会员',
   member_pay_pin: '设 / 改消费密码',
