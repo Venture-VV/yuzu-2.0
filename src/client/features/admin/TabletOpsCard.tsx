@@ -93,7 +93,7 @@ export function TabletOpsCard() {
         平板点餐
       </SectionTitle>
       <p className="mt-1 text-[12.5px] text-ink-3">
-        平板上的版面、图片、中英切换、动效、字号、早中晚时段在「后台 → 电子菜单」里由设计师改；这里是营业相关的几项。现在有 {data.tabletAccounts} 个点餐平板账号
+        平板上的版面、图片、中英切换、动效、字号在「后台 → 电子菜单」里由设计师改；这里是营业相关的几项。现在有 {data.tabletAccounts} 个点餐平板账号
         {draft.requirePin ? `、${data.pinHolders} 位员工有点单密码` : ''}。
       </p>
       {/* 保存的请求在路上时整块锁住：回来以后照服务器存的显示，不会把这期间改的盖掉（docs/VERIFICATION.md R37） */}

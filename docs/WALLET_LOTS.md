@@ -109,3 +109,18 @@
 ## 10. 不做
 
 旧卡导入与旧卡标记；次卡、年卡；退款手续费；按月预收款报表。
+
+## 11. 几条线并行时的接口约定
+
+三个会话同时做（A 开票防错、B 分批扣款与退款规则、C 退款审批）。各写各的文件，靠下面这几处接上，改名或改形状先在对方会话说一声。
+
+| 谁提供 | 位置 | 内容 |
+| --- | --- | --- |
+| B1 | `src/shared/wallet-lots.ts` | `splitByLots(amount, lots, rule)`、`lotRefundable(lot, policy)`，纯函数，页面与服务端共用 |
+| B1 | `src/server/modules/wallet-lots.ts` | `lotsEnabled(settings, businessDate)`、`ensureLots(tx, member, at)`、`openLots(db, memberId)`、`holdLots(tx, lotIds, requestId)`、`releaseLots(tx, requestId)`；消费、撤销、合并认 `wallet_lots.hold_request_id`，锁住的批不参与 |
+| B2 | `src/shared/lot-refunds.ts` | `LotRefundPlan`：`mode`、`reasonKind`、`reasonName`、`lots[]`（每批的充、花、剩本金、退、转收入、扣回折扣、作废赠金）、`lines[]`（沿用 `RefundPlanLine`）、`out`、`converted`、`clawback`、`bonusVoid`、`blocked` |
+| B2 | `src/server/modules/lot-refunds.ts` | `planLotRefund(db, deps, memberId, { mode, reasonName }, { at, requestId })`；`createLotRefundTx(tx, deps, { memberId, input, approval, requestId, ctx, at })` 返回退储值单 id。`approval = { approverId, approverName }`，当场授权与申请单两条路都走它 |
+| C | `src/server/modules/lot-refund-approval.ts` | `approvalNeeds(db, deps, memberId, plan, at)` 返回 `{ kind: 'amount' \| 'route' \| 'invoice', text }[]`，空数组 = 可以当场授权。B2 在当场授权那条路上调用它；C 合并前 B2 放一个返回空数组的同名函数，C 换成真的 |
+| A | `src/server/modules/sales-invoices.ts` | `activeRechargeInvoices(db, rechargeIds)` 返回还有效（没作废、没红冲）的发票，B2 退款前核对用 |
+
+合并先后：A、B1 互不依赖，先好先上；B2 在 B1 之后；C 在 B2 之后。上线开关只有 `walletLotsFrom` 一个，C 合并以前不会有人填它。

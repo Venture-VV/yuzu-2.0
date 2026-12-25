@@ -40,6 +40,7 @@ import {
   type TerminalBill,
   type TerminalBindOptions,
   type TerminalBindRoom,
+  type TerminalBindType,
   type TerminalDeviceState,
   type TerminalRequest,
   type TerminalRoom,
@@ -60,6 +61,8 @@ import { writeAudit } from '../lib/audit';
 import { ctxOf, type Actor, type Deps, type OpContext } from '../lib/context';
 import { conflict, notFound, unprocessable } from '../lib/errors';
 import { currentStoreId, DEFAULT_STORE_ID } from '../lib/store-context';
+import { longPoll } from '../lib/long-poll';
+import { sharedRead } from '../lib/shared-read';
 import { idParam, parse } from '../lib/validate';
 import { businessDate, setTxTimeouts } from './frontdesk';
 import { finishLocked, loadClockroomRules, lockQueue, lockSession } from './clockroom';
@@ -356,7 +359,14 @@ async function deviceState(db: Db, actor: Actor, bindable: BindWindow): Promise<
  * 绑房间时的房型与房号：本店在用的技师服务房间（含价格表组头选了「派」技师的房，JG57），按房态中心的房型分（按房号直接指定的房型在先，没指定的按业态归第一个管它的在用房型，
  * 与房态中心 categoryOfRoom 一样）；没归到房型的按业态分。已经有终端的房间带上那台在不在线（换成这台要确认）
  */
-export async function bindOptions(db: Db, actor: Actor, bindable: BindWindow, opts?: { allowGuestRooms?: boolean }): Promise<TerminalBindOptions> {
+export async function bindOptions(db: Db, actor: Actor, bindable: BindWindow): Promise<TerminalBindOptions> {
+  return { serverTime: new Date().toISOString(), device: await deviceState(db, actor, bindable), types: await bindRoomTypes(db) };
+}
+
+/**
+ * 能绑终端的房型与房号（bindOptions 与对客按摩 APK 的后台绑定共用，店主 2026-12-23）：allowGuestRooms 另外放行「客房」（对客按摩电视，GM6）
+ */
+export async function bindRoomTypes(db: Db, opts?: { allowGuestRooms?: boolean }): Promise<TerminalBindType[]> {
   const store = currentStoreId();
   const rows = await db<
     (RoomRow & {
@@ -408,11 +418,7 @@ export async function bindOptions(db: Db, actor: Actor, bindable: BindWindow, op
     types.set(key, group);
   }
   const sorted = [...types.values()].sort((a, b) => a.order[0] - b.order[0] || a.order[1] - b.order[1] || a.order[2] - b.order[2]);
-  return {
-    serverTime: new Date().toISOString(),
-    device: await deviceState(db, actor, bindable),
-    types: sorted.map(({ key, label, rooms }) => ({ key, label, rooms })),
-  };
+  return sorted.map(({ key, label, rooms }) => ({ key, label, rooms }));
 }
 
 const BindDeviceInput = z.object({
@@ -433,7 +439,7 @@ const BindDeviceInput = z.object({
  *     （谁都可能碰到）换房间要重新登录；这个终端号还按旧做法绑着一间房的，先在后台解绑那一行。
  * 锁：终端号一行 → 空间一行 → 这间房、这台设备（Cookie 与这把钥匙）在用的绑定（按编号）；部分唯一索引兜底。返回这台设备的钥匙（路由写进 Cookie）
  */
-export async function bindDevice(deps: Deps, raw: unknown, ctx: OpContext, bindable: BindWindow, currentKey: string | null, opts?: { allowGuestRooms?: boolean }): Promise<string> {
+export async function bindDevice(deps: Deps, raw: unknown, ctx: OpContext, bindable: BindWindow, currentKey: string | null): Promise<string> {
   const input = parse(BindDeviceInput, raw);
   const hash = deviceHashOf(input.deviceKey)!;
   const current = deviceHashOf(currentKey ?? undefined);
@@ -471,11 +477,7 @@ export async function bindDevice(deps: Deps, raw: unknown, ctx: OpContext, binda
       if (!sp) throw notFound('房间不存在');
       // 座位屏（技师板块第 6 批，JF17）：休息大厅的床位也能绑
       // 价格表组头选了「派」技师的房（JG57）也能绑；锁住这一间以后再读组头
-      if (
-        !sp.active ||
-        sp.deleted ||
-        !(isTechnicianBusinessType(sp.businessType) || isLobbyBusinessType(sp.businessType) || (opts?.allowGuestRooms && sp.businessType === '客房') || (await groupDispatchOf(tx, input.spaceId)))
-      ) {
+      if (!sp.active || sp.deleted || !(isTechnicianBusinessType(sp.businessType) || isLobbyBusinessType(sp.businessType) || (await groupDispatchOf(tx, input.spaceId)))) {
         throw unprocessable('NOT_TECHNICIAN_ROOM', '只能绑在用的技师服务房间（按摩、足浴、SPA 等，或价格表里房间类型选了「派」技师的）或休息大厅的床位（座位屏）', {
           field: 'spaceId',
         });
@@ -959,7 +961,7 @@ export async function adminView(deps: Deps, canManage: boolean): Promise<Termina
   };
 }
 
-/** 解绑（后台，要「维护技师名册」）：只把 active 改成 false（历史留着）；解绑以后这台终端什么都看不到，要在设备上用终端号重新绑 */
+/** 解绑（后台，要「维护技师名册」）：只把 active 改成 false（历史留着）；解绑以后这台终端什么都看不到，要在设备上用终端号重新绑。这个位置上绑着的对客按摩电视一起解绑（电视上重新出终端号） */
 export async function unbindTerminal(deps: Deps, id: number, ctx: OpContext): Promise<void> {
   await deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
@@ -969,12 +971,21 @@ export async function unbindTerminal(deps: Deps, id: number, ctx: OpContext): Pr
     if (!t.active) return;
     const at = ctx.at ?? new Date();
     await tx`UPDATE room_terminals SET active = false, ended_by = ${ctx.actor.id}, ended_at = ${at} WHERE id = ${id}`;
+    // 这个位置上的对客按摩电视一起解绑（GM6「后台解绑该房后两包同时失效」；锁顺序：终端一行 → 这个位置已绑的对客按摩设备，与后台绑定同向）
+    const devices = await tx<{ id: number }[]>`
+      UPDATE guest_massage_devices SET status = 'ended', ended_by = ${ctx.actor.id}, ended_at = ${at}, end_reason = '位置的终端在后台解绑'
+      WHERE space_id = ${t.spaceId} AND status = 'bound' RETURNING id`;
     await writeAudit(tx, {
       staffId: ctx.actor.id,
       action: 'room_terminal_unbind',
       targetType: 'room_terminal',
       targetId: id,
-      detail: { staffId: Number(t.staffId), spaceId: Number(t.spaceId), byDevice: t.byDevice },
+      detail: {
+        staffId: Number(t.staffId),
+        spaceId: Number(t.spaceId),
+        byDevice: t.byDevice,
+        ...(devices.length ? { guestMassageDevices: devices.map((d) => Number(d.id)) } : {}),
+      },
       ip: ctx.ip,
       businessDate: await businessDate(tx, deps, at),
     });
@@ -1071,15 +1082,13 @@ export function registerRoomTerminalRoutes(app: FastifyInstance, deps: Deps) {
     { preHandler: guardAny('technician.dispatch', 'technician.manage', 'frontdesk.operate', 'room.operate', 'room.arrange', 'room.dispatch') },
     async (req, reply) => {
       const q = parse(LiveQuery, req.query ?? {});
-      const deadline = Date.now() + (q.wait === '1' ? LIVE_CALL_WAIT_SECONDS * 1000 : 0);
-      let gone = false;
-      reply.raw.once('close', () => (gone = true));
-      for (;;) {
-        const live = await liveCalls(sql);
-        const left = deadline - Date.now();
-        if (live.version !== q.since || left <= 0 || gone) return live;
-        await waitForCallChange(Math.min(LIVE_RECHECK_MS, left));
-      }
+      return longPoll(req, reply, {
+        waitMs: q.wait === '1' ? LIVE_CALL_WAIT_SECONDS * 1000 : 0,
+        read: () => sharedRead(sql, 'room-calls', () => liveCalls(sql)),
+        changed: (live) => live.version !== q.since,
+        sleep: waitForCallChange,
+        recheckMs: LIVE_RECHECK_MS,
+      });
     },
   );
   app.post('/api/room-terminals/:id/unbind', { preHandler: manage }, async (req) => {

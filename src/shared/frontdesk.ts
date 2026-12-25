@@ -758,8 +758,8 @@ export type FrontdeskOpLookup =
   /** 收银申请（8.2.30）：提交、批准反结账申请的编号都查回这张申请 */
   | { found: true; type: 'cashier_request' | 'cashier_void_approve'; request: import('./cashier-v8230').CashierRequestView }
   | { found: true; type: 'booking_create' | 'booking_change'; booking: import('./bookings').BookingDetail }
-  /** 技师停牌、复牌、休假（8.0.8）：查回那位技师；页面按最新的钟房看板显示 */
-  | { found: true; type: 'technician_state'; technicianId: number }
+  /** 技师停牌、复牌、休假（8.0.8），手机端接钟、起钟、下钟：查回那位技师，页面按最新的钟房看板显示；以前手机端记成钟单号的旧行分不清，为 null（#976） */
+  | { found: true; type: 'technician_state'; technicianId: number | null }
   /** 桌台动作（8.1.15）：清台、维修、恢复、并台、拆台——编号记下的那一条桌台记录 */
   | { found: true; type: 'table_state' | 'table_merge'; action: import('./dining-v8115').TableActionResult }
   /** 房态中心的房间动作（8.1.16）：维修、恢复、标待清、清洁完成、换房、退房、并房、拆并——编号记下的那一条房间事件 */

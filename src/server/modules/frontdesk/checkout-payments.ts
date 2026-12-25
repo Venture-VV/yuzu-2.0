@@ -22,7 +22,7 @@ import { assertNotVerified, lockVerificationForUse, markVerificationUsed } from 
 import { chargeOnAccount } from '../receivables';
 import { consumeForCheckout } from '../wallet';
 import { assertPinInTx, type PinProofs } from './pay-pin';
-import { Payment } from './checkout-input';
+import { type HkdTender, Payment } from './checkout-input';
 import { loadFrontdeskRules } from './common';
 import { assertNotHeld } from './group-buy-holds';
 
@@ -38,7 +38,8 @@ export function splitPayments(payments: CheckoutPaymentInput[], actor: OpContext
   const storeCoupons = payments.filter((p) => p.method === 'store_coupon');
   const memberDiscounts = payments.filter((p) => p.method === 'member_discount');
   const countCards = payments.filter((p) => p.method === 'count_card');
-  const onAccounts = payments.filter((p) => p.method === 'on_account');
+  // CX100：带押金编号的是团员结账离场时挂的、转到这张单上，离场时已经核对过权限，不算这次新挂的
+  const onAccounts = payments.filter((p) => p.method === 'on_account' && !isDepositOffset(p));
   if (discounts.length > 1) throw badRequest('优惠 / 免单最多登记一笔，请合并金额后重新授权');
   // 挂账（8.0.7）：一张结账单最多挂一个协议单位、一笔
   if (onAccounts.length > 1) throw badRequest('一张结账单只能挂一笔账，请合并金额');
@@ -58,7 +59,7 @@ export function splitPayments(payments: CheckoutPaymentInput[], actor: OpContext
   // CX13：押金 / 预付的抵扣行（带押金编号）不是新收的钱，不要参考号
   if (payments.some((p) => 'ref' in p && isManualEpay(p) && !isDepositOffset(p) && !isPosRef(p.ref))) throw badRequest(MANUAL_EPAY_REF_REQUIRED, { field: 'ref' });
   const offsets = payments.flatMap((p) => (isDepositOffset(p) ? [p] : []));
-  if (offsets.some((p) => p.method === 'other' || p.payTxId || p.hkd)) throw badRequest('押金抵扣只能是现金、微信、支付宝、银行卡，不能带扫码收款或港元');
+  if (offsets.some((p) => p.method !== 'on_account' && (p.method === 'other' || p.payTxId || p.hkd))) throw badRequest('押金抵扣只能是现金、微信、支付宝、银行卡，不能带扫码收款或港元');
   if (new Set(offsets.map((p) => p.depositNo)).size !== offsets.length) throw badRequest('同一笔押金的抵扣请合并为一笔');
   // 公司承担（8.2.4）：一张结账单最多一笔；选「其他」要写说明
   const companies = payments.filter((p) => p.method === 'company');
@@ -164,6 +165,29 @@ export function peelStays<P extends CheckoutPaymentInput>(
   return { payments: out.filter((p) => p.amount > 0 || ('payTxId' in p && p.payTxId)), parts, scanExtra };
 }
 
+/** 一笔港元现金：客人实给的（港仙）、汇率、折成的人民币与找零（分） */
+export interface HkdPaid {
+  tendered: number;
+  ratePpm: number;
+  worth: number;
+  change: number;
+}
+
+/**
+ * 港元现金折多少、够不够付、找多少（8.2.30）：汇率要等于门店此刻的汇率（页面看到的已过时就拒绝），折成的人民币要够这笔收款，多的找人民币。
+ * 结账与团员结账离场（CX100「汇率与找零照普通结账」）只有这一份；rate 是门店此刻的汇率，没设为 null
+ */
+export function hkdOf(rate: number | null, amount: number, hkd: z.output<typeof HkdTender>): HkdPaid {
+  if (rate === null) throw unprocessable('HKD_DISABLED', '门店没有设港元汇率，不能收港元；请店长在后台「手牌与前台 → 收银台」设好汇率');
+  if (hkd.ratePpm !== rate) throw conflict('HKD_RATE_CHANGED', `港元汇率已改成 ${hkdRateText(rate)}，请按新汇率重新核对`, { ratePpm: rate });
+  const worth = hkdWorth(hkd.tendered, rate);
+  if (worth < amount) {
+    const due = hkdDue(amount, rate);
+    throw unprocessable('HKD_SHORT', `客人给的 ${formatHkd(hkd.tendered)} 只折 ${formatYuan(worth)}，不够这笔 ${formatYuan(amount)}；至少要 ${formatHkd(due)}`, { worth, due });
+  }
+  return { tendered: hkd.tendered, ratePpm: rate, worth, change: worth - amount };
+}
+
 /** 收款合计必须等于应收（手牌结账与桌台结账共用） */
 export function assertSettled(payments: CheckoutPaymentInput[], total: number) {
   const paid = payments.reduce((s, p) => s + p.amount, 0);
@@ -223,6 +247,8 @@ export async function recordCheckoutPayments(
     pinProofs?: PinProofs;
     /** 按摩礼遇（AY7）：得了礼遇的牌算进按摩的明细，这几行不能再用次卡、券抵（手牌结账才有） */
     giftLines?: ReadonlySet<number>;
+    /** CX100：照原方式转记的挂账（押金编号 → 应收上写的说明；settleDepositsAtCheckout 核对过单位、签单人、金额）；桌台结账没有 */
+    carried?: ReadonlyMap<string, string>;
   },
 ) {
   // 收银台改版 CX74：扫码通道正常时不能手工登记微信 / 支付宝（后台开关默认开；通道故障时自动放开）。在结账的事务里、操作编号核对之后：
@@ -340,10 +366,21 @@ export async function recordCheckoutPayments(
       INSERT INTO checkout_payments (checkout_id, method, amount, ref, discount_member_id, benefit_id, benefit_version, discount_rate, coupon_lines)
       VALUES (${a.checkoutId}, 'member_discount', ${d.amount}, ${d.ref}, ${d.memberId}, ${d.benefitId}, ${d.version}, ${d.rate}, ${d.lineIds}::bigint[])`;
   }
-  // 挂账（8.0.7）：在已有的锁（含券、次卡）之后锁协议单位一行，额度在锁里核对
-  for (const p of a.payments) {
-    if (p.method !== 'on_account') continue;
-    await chargeOnAccount(tx, { checkoutId: a.checkoutId, accountId: p.accountId, signer: p.signer, amount: p.amount, date: a.date, staffId: a.ctx.actor.id });
+  // 挂账（8.0.7）：在已有的锁（含券、次卡）之后锁协议单位一行，额度在锁里核对。
+  // CX100：几位团员离场时可能挂在不同单位——按单位 id 升序逐笔锁；同一个单位的先转离场时挂的、再核对这次新挂的，额度才算得上刚转过来的
+  const onAccounts = a.payments.flatMap((p) => (p.method === 'on_account' ? [p] : []));
+  for (const p of onAccounts.sort((x, y) => x.accountId - y.accountId || Number(!x.depositNo) - Number(!y.depositNo))) {
+    const note = p.depositNo ? a.carried?.get(p.depositNo) : undefined;
+    if (p.depositNo && note === undefined) throw conflict('DEPOSIT_CHANGED', `预付 ${p.depositNo} 不在这次结账里，或已经退了，请刷新后重新核对`);
+    await chargeOnAccount(tx, {
+      checkoutId: a.checkoutId,
+      accountId: p.accountId,
+      signer: p.signer,
+      amount: p.amount,
+      date: a.date,
+      staffId: a.ctx.actor.id,
+      ...(p.depositNo && note !== undefined ? { carried: { depositNo: p.depositNo, note } } : {}),
+    });
   }
   // 公司承担（8.2.4）：在已有的锁之后核销当场授权（这次结账的手牌或桌台、金额、原因），记原因与授权人
   for (const p of a.payments) {
@@ -367,24 +404,14 @@ export async function recordCheckoutPayments(
       ? []
       : [p],
   );
-  // 港元现金（8.2.30）：汇率要等于门店此刻的汇率（页面看到的已过时就拒绝），折成的人民币要够这笔收款
+  // 港元现金（8.2.30）：按门店此刻的汇率核对（hkdOf）
   const hkdRate = cashPays.some((p) => p.hkd) ? (await loadFrontdeskRules(tx)).hkdRatePpm : null;
   for (const p of [...cashPays].sort((x, y) => (x.payTxId ?? 0) - (y.payTxId ?? 0))) {
     if (p.hkd) {
-      if (hkdRate === null) throw unprocessable('HKD_DISABLED', '门店没有设港元汇率，不能收港元；请店长在后台「手牌与前台 → 收银台」设好汇率');
-      if (p.hkd.ratePpm !== hkdRate) {
-        throw conflict('HKD_RATE_CHANGED', `港元汇率已改成 ${hkdRateText(hkdRate)}，请按新汇率重新核对`, { ratePpm: hkdRate });
-      }
-      const worth = hkdWorth(p.hkd.tendered, hkdRate);
-      if (worth < p.amount) {
-        throw unprocessable('HKD_SHORT', `客人给的 ${formatHkd(p.hkd.tendered)} 只折 ${formatYuan(worth)}，不够这笔 ${formatYuan(p.amount)}；至少要 ${formatHkd(hkdDue(p.amount, hkdRate))}`, {
-          worth,
-          due: hkdDue(p.amount, hkdRate),
-        });
-      }
+      const fx = hkdOf(hkdRate, p.amount, p.hkd);
       await tx`
         INSERT INTO checkout_payments (checkout_id, method, amount, ref, fx_currency, fx_tendered, fx_rate_ppm, fx_worth, fx_change)
-        VALUES (${a.checkoutId}, 'cash', ${p.amount}, ${p.ref}, 'HKD', ${p.hkd.tendered}, ${hkdRate}, ${worth}, ${worth - p.amount})`;
+        VALUES (${a.checkoutId}, 'cash', ${p.amount}, ${p.ref}, 'HKD', ${fx.tendered}, ${fx.ratePpm}, ${fx.worth}, ${fx.change})`;
       continue;
     }
     if (p.payTxId) {

@@ -101,9 +101,10 @@ test('收款区：外出收预付的应收、灰着的几种', async ({ step }) 
   });
   await step('会员卡、港元、挂账灰着，写外出的原因；扫码、现金、POS 机能选', () => {
     const ms = payMethodsOf('on', true, { allowed: false, fault: null }, AWAY_PAY_OFF);
-    for (const id of ['wallet', 'hkd', 'account']) {
-      const m = ms.list.find((x) => x.id === id);
-      if (m) expect(ms.offOf(m), id).toBe(AWAY_PAY_OFF);
+    for (const id of ['wallet', 'hkd', 'account'] as const) {
+      const m = ms.list.find((x) => x.id === id)!;
+      expect(ms.offOf(m), id).toBe(AWAY_PAY_OFF[id]);
+      expect(ms.offOf(m), id).toContain('外出收预付收扫码、现金');
     }
     for (const id of ['scan', 'cash', 'pos1']) {
       const m = ms.list.find((x) => x.id === id);

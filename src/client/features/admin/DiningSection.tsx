@@ -34,7 +34,7 @@ import { centsToInput, formatYuan, parseYuan } from '@shared/money';
 import { api, errorMessage } from '../../lib/api';
 import { qk } from '../../lib/queries';
 import { useCan, useSession } from '../../lib/session';
-import { DISH_OUTLET_PERMISSIONS, DISH_PERMISSIONS } from '@shared/dishes';
+import { DISH_OUTLET_PERMISSIONS } from '@shared/dishes';
 import type { Permission } from '@shared/permissions';
 import { cn, formatDateTime } from '../../lib/utils';
 import { Dialog } from '../../components/Overlay';
@@ -46,7 +46,7 @@ import { SubPane, type SubTab } from '../../components/SubNav';
 import { DishesTab } from '../dining/DishesTab';
 import { RoomSetsTab } from '../dining/RoomSetsTab';
 import { TabletOpsCard } from './TabletOpsCard';
-import { DishManageLink } from '../../components/DishManageLink';
+import { canOpenDishManage, DishManageLink } from '../../components/DishManageLink';
 import { roomTypeText, RoomTypesCard } from './RoomTypesCard';
 import { MAX_RETURN_WINDOW_MINUTES } from '@shared/dining-v8224';
 import { BarHoursEditor, barHoursProblem, MealPeriodsEditor, mealPeriodsProblem } from './MealPeriodsEditor';
@@ -70,7 +70,7 @@ export function diningAdminTabs(can: (p: Permission) => boolean): SubTab[] {
   return [
     ...(can('settings.manage') || can('catalog.manage') || can('dining.settings') ? [{ key: 'settings', label: '餐饮设置' }] : []),
     // 菜品理顺第 2 批（LS3）：「维护电子菜单」的（设计师）也进，只改平板图文
-    ...(DISH_PERMISSIONS.some((p) => can(p)) || can('emenu.manage') || can('dish.import') ? [{ key: 'dishes', label: '菜品管理' }] : []),
+    ...(canOpenDishManage(can) ? [{ key: 'dishes', label: '菜品管理' }] : []),
     // 餐饮菜单与包房套餐第 2 批（店主 2026-12-12，docs/DINING_ROOM_SETS.md 第 4 节）：包房套餐在餐厅，有「餐厅菜品」权限的进
     ...(can(DISH_OUTLET_PERMISSIONS.restaurant) ? [{ key: 'room-sets', label: '包房菜品管理' }] : []),
     ...(can('settings.manage') || can('catalog.manage') ? [{ key: 'tables', label: '桌台' }] : []),
@@ -568,7 +568,7 @@ function StationsCard() {
                   <Badge tone={s.outlet === 'restaurant' ? 'neutral' : 'pine'}>{DINING_OUTLET_LABELS[s.outlet]}</Badge>
                 </span>
               )}
-              <span className="text-[12.5px] text-ink-3">{s.itemCount} 道菜</span>
+              <DishManageLink from="餐饮设置" station={s.id} label={`${s.itemCount} 道菜`} plain={`${s.itemCount} 道菜`} />
               <span className="num text-[12px] text-ink-4">排序 {s.sortOrder}</span>
               <StationPrinter s={s} />
               {!s.active && <Badge tone="clay">已停用</Badge>}

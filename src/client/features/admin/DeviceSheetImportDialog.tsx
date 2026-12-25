@@ -20,7 +20,7 @@ export function DeviceSheetImportDialog({ open, onClose, onDone }: { open: boole
   const toast = useToast();
   const session = useSession();
   /** 上一次登记、导入结果待确认：先在设备页上方处理，再导新的 */
-  const pending = useErpPending(['device_create']);
+  const pending = useErpPending(['device_create', 'device_config']);
   const [allDevices, setAllDevices] = useState(true);
   const [file, setFile] = useState<LoadedTable | null>(null);
   /** 预览与算它时用的区域：导入时原样带回（摘要按它算） */
