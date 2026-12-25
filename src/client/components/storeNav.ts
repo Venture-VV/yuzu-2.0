@@ -43,6 +43,9 @@ import { useCan, useSession } from '../lib/session';
 
 type Session = ReturnType<typeof useSession>;
 
+/** 新的退款规则到了启用日没有；会话里没带经营规则的（用例里只给权限的）按没启用 */
+const lotRulesOn = (s: Session): boolean => !!s.rules?.walletLotsFrom && s.rules.walletLotsFrom <= s.today;
+
 export interface StoreNavItem {
   to: string;
   label: string;
@@ -248,7 +251,7 @@ const STORE_NAV: StoreNavDomain[] = [
         label: '退储值审批',
         icon: HandCoins,
         perm: ['memberRefund.review', 'memberRefund.approve'],
-        when: (s) => s.rules.walletLotsFrom !== null && s.rules.walletLotsFrom <= s.today,
+        when: lotRulesOn,
       },
       // 看板 2026-11-10 起整合到后台「数据看板」（店主：统一在后台查看、管理）；门店的旧地址 /dashboard 跳过去
     ],
