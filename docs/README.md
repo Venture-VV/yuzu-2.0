@@ -61,6 +61,7 @@
 - [`CS_REVIEWS.md`](CS_REVIEWS.md)：CRM「客服」板块 · 差评评查与部门联动（2026-12-09）
 - [`DATA_DICTIONARY.md`](DATA_DICTIONARY.md)：数据字典
 - [`DB_REVIEW_V8147.md`](DB_REVIEW_V8147.md)：数据库 Schema 评估与整改（8.1.47）
+- [`DEPT_ASSETS.md`](DEPT_ASSETS.md)：部门资产：分类、位置、入库、申购、盘点、每月成本
 - [`DEPT_ITEMS.md`](DEPT_ITEMS.md)：部门自己的东西：看成员、虚拟资产、退库、终止
 - [`DESKS_V8115.md`](DESKS_V8115.md)：8.1.15 · 前台拆成发卡台与收银台
 - [`DEVELOPMENT.md`](DEVELOPMENT.md)：开发指南与模块地图
