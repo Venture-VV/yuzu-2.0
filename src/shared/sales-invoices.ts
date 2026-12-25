@@ -159,6 +159,21 @@ export interface EinvoiceDuplicate {
   createdAt: string;
 }
 
+/**
+ * 一笔充值还有效的发票（docs/WALLET_LOTS.md 第 11 节）：已开、没作废、没红冲的。退储值前核对用。
+ * issued 已开；reversing 已交通联冲红、还没回已冲红（这时发票仍然有效）；sending 已交给服务商、结果没回来（可能已经开出，按有效算）
+ */
+export interface ActiveRechargeInvoice {
+  rechargeId: number;
+  requestId: number;
+  requestNo: string;
+  state: 'issued' | 'reversing' | 'sending';
+  /** 发票号码；sending 时还没有 */
+  invoiceNo: string | null;
+  invoiceDate: string | null;
+  amountCents: number;
+}
+
 /** 申请页要的：来源的情况、可开金额、这一笔现在的申请与历史 */
 export interface InvoiceSourceInfo {
   type: InvoiceSourceType;

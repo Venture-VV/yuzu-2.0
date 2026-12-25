@@ -1,10 +1,10 @@
 // 8.0.21 开票申请（销项，docs/FINANCE_V8021.md 第 3 节，CW-B / CW2 / CW13–CW15）。
 //   · 申请：前台在结账记录（frontdesk.checkout）、充值记录（recharge.create）上，财务在协议单位回款上（ar.manage）；有「开票」的都能申请。
 //     可开金额 = 来源的实收（CW13）：结账单只算现金类收款（微信、支付宝、现金、银行卡、其他），减去已生效的退款；
-//     储值在充值时开（充值的实收）；协议单位按回款开。同一来源同时只有一张申请中 / 已开的。
+//     储值在充值时开（充值的实收 − 已退储值退掉的）；协议单位按回款开。同一来源同时只有一张申请中 / 已开的。
 //   · 处理（invoice.issue，ERP「财务 → 开票」）：登记已开（手工开好、填号码、可传 PDF）；交给开票服务商开（适配器，8.0.21 只有模拟的）；
 //     驳回、作废（写原因）。来源反结账、作废不拦，已开的标「来源已作废，要红冲」（CW15）。
-// 锁：申请先取操作编号的咨询锁（与「确认作废」串行，业务类型 invoice_request）→ 来源一行（FOR KEY SHARE，锁住以后核对没反结账、没作废）→ 写申请，
+// 锁：申请先取操作编号的咨询锁（与「确认作废」串行，业务类型 invoice_request）→ 来源一行（结账单、回款 FOR KEY SHARE，充值 FOR UPDATE；锁住以后核对没反结账、没作废、没退掉）→ 写申请，
 //     同一来源靠部分唯一索引兜底；处理只锁申请一行（带版本号）。交给服务商开：先在锁里把申请记成「发送中」（issued_via = sending），
 //     事务外调服务商，再锁申请一行写结果——同一张不会同时发两次；结果没回来（进程中断）的由财务确认后改回「申请中」。
 
@@ -17,13 +17,14 @@ import {
   INVOICE_SOURCE_LABELS,
   INVOICE_SOURCE_TYPES,
   TAX_NO_PATTERN,
+  type ActiveRechargeInvoice,
   type InvoiceSourceInfo,
   type InvoiceSourceType,
   type SalesInvoice,
   type SalesInvoiceList,
 } from '@shared/sales-invoices';
 import { guard, sessionReady } from '../auth/guard';
-import { isUniqueViolation, readSnapshot, type Db, type Tx } from '../db';
+import { isUniqueViolation, readSnapshot, type Db, type Fragment, type Tx } from '../db';
 import { eInvoiceAdapter } from '../integrations/einvoice';
 import { modeOf } from '../integrations/config';
 import { withCallLog } from '../integrations/calls';
@@ -65,7 +66,10 @@ interface SourceRow {
   partyName: string;
 }
 
-/** 来源的情况与可开金额；lock = 在申请的事务里（FOR KEY SHARE 锁住来源一行） */
+/** 一笔充值已经退储值退掉的（按 recharge_id 记在退回明细上） */
+const RECHARGE_REFUNDED = (db: Db, id: Fragment) => db`(SELECT coalesce(sum(l.amount), 0) FROM member_refund_lines l WHERE l.recharge_id = ${id})`;
+
+/** 来源的情况与可开金额；lock = 在申请的事务里（锁住来源一行：结账单、回款 FOR KEY SHARE，充值 FOR UPDATE） */
 async function loadSource(db: Db, type: InvoiceSourceType, id: number, lock: boolean): Promise<SourceRow> {
   if (type === 'checkout') {
     const [c] = lock
@@ -95,14 +99,18 @@ async function loadSource(db: Db, type: InvoiceSourceType, id: number, lock: boo
     const [r] = lock
       ? await db<{ no: string; date: string; paid: string; bonus: string; memberName: string }[]>`
           SELECT r.doc_no AS no, r.business_date::text AS date, r.paid_amount::text AS paid, r.bonus_amount::text AS bonus, '' AS member_name
-          FROM recharges r WHERE r.id = ${id} FOR KEY SHARE`
+          FROM recharges r WHERE r.id = ${id} FOR UPDATE`
       : await db<{ no: string; date: string; paid: string; bonus: string; memberName: string }[]>`
           SELECT r.doc_no AS no, r.business_date::text AS date, r.paid_amount::text AS paid, r.bonus_amount::text AS bonus, m.name AS member_name
           FROM recharges r JOIN members m ON m.id = r.member_id WHERE r.id = ${id}`;
     if (!r) throw notFound('充值记录不存在');
+    // 锁住充值一行以后再读已退的（退储值写退回明细时对充值取外键的共享键锁，两边串行）
+    const [ref] = await db<{ amount: string }[]>`SELECT ${RECHARGE_REFUNDED(db, db`${id}::bigint`)}::text AS amount`;
+    const refunded = Number(ref!.amount);
     const basis = [`充值实收 ${yuan(Number(r.paid))}`];
     if (Number(r.bonus) > 0) basis.push(`赠金 ${yuan(Number(r.bonus))} 不开票`);
-    return { no: r.no, date: r.date, voided: false, invoiceableCents: Number(r.paid), basis, partyName: r.memberName };
+    if (refunded > 0) basis.push(`已退储值 ${yuan(refunded)}`);
+    return { no: r.no, date: r.date, voided: false, invoiceableCents: Math.max(0, Number(r.paid) - refunded), basis, partyName: r.memberName };
   }
   const [a] = lock
     ? await db<{ no: string; date: string; amount: string; voided: boolean; accountName: string }[]>`
@@ -143,15 +151,16 @@ const SOURCE_VOIDED = (db: Db) => db`
     WHEN 'ar_collection' THEN EXISTS (SELECT 1 FROM ar_collections a WHERE a.id = i.source_id AND a.voided_at IS NOT NULL)
     ELSE false END`;
 /**
- * 开票金额超过来源现在的可开金额（结账单申请或开票以后退了款；反结账、作废的由 SOURCE_VOIDED 标）。可开金额与 loadSource 同一个口径：
+ * 开票金额超过来源现在的可开金额（结账单申请或开票以后退了款、充值以后退了储值；反结账、作废的由 SOURCE_VOIDED 标）。可开金额与 loadSource 同一个口径：
  * 现金类实收 − 已完成的退款（Codex 审查 0edd8df 后补：已开的要红冲后按现在的金额重开，没开的处理时拦下）
  */
 const SOURCE_REDUCED = (db: Db) => db`
-  CASE i.source_type
+  coalesce(CASE i.source_type
     WHEN 'checkout' THEN i.amount_cents > (
       (SELECT coalesce(sum(p.amount), 0) FROM checkout_payments p WHERE p.checkout_id = i.source_id AND p.method IN ${db([...PAYMENT_METHODS])})
       - (SELECT coalesce(sum(rp.amount), 0) FROM refund_payments rp JOIN refunds r ON r.id = rp.refund_id WHERE r.checkout_id = i.source_id AND r.status = 'completed'))
-    ELSE false END`;
+    WHEN 'recharge' THEN i.amount_cents > (SELECT r.paid_amount FROM recharges r WHERE r.id = i.source_id) - ${RECHARGE_REFUNDED(db, db`i.source_id`)}
+    ELSE false END, false)`;
 const COLUMNS = (db: Db) => db`
   i.id, i.request_no, i.source_type, i.source_id, i.source_no, i.amount_cents::text AS amount_cents, i.title_type, i.title, i.tax_no, i.email, i.phone,
   i.invoice_kind, i.note, i.status, i.invoice_no, i.invoice_date::text AS invoice_date, i.file_id, i.issued_via, i.provider_ref, i.reject_reason, i.void_reason,
@@ -212,6 +221,23 @@ export async function sourceInfo(db: Db, type: InvoiceSourceType, id: number): P
     active: rows.find((r) => r.status === 'requested' || r.status === 'issued') ?? null,
     history: rows,
   };
+}
+
+/**
+ * 这几笔充值还有效（没作废、没红冲）的发票（docs/WALLET_LOTS.md 第 11 节，退储值前核对用）。只登记了申请、还没交出去的不算：
+ * 退款以后处理那张时会按减去已退的金额重新核对。冲红中的、已交给服务商等结果的按还有效算。
+ * 与开票串行：在退款的事务里调用时，先按 id 升序 `SELECT … FROM recharges … FOR KEY SHARE`，再调这个
+ * （登记已开、交服务商都在锁住充值一行 `FOR UPDATE` 以后核对可开金额，见 loadSource）
+ */
+export async function activeRechargeInvoices(db: Db, rechargeIds: readonly number[]): Promise<ActiveRechargeInvoice[]> {
+  if (rechargeIds.length === 0) return [];
+  const rows = await db<(Omit<ActiveRechargeInvoice, 'amountCents'> & { amountCents: string })[]>`
+    SELECT source_id AS recharge_id, id AS request_id, request_no, invoice_no, invoice_date::text AS invoice_date, amount_cents::text AS amount_cents,
+           CASE WHEN status = 'requested' THEN 'sending' WHEN reverse_requested_at IS NOT NULL THEN 'reversing' ELSE 'issued' END AS state
+    FROM invoice_requests
+    WHERE source_type = 'recharge' AND source_id IN ${db([...rechargeIds])} AND (status = 'issued' OR (status = 'requested' AND issued_via = 'sending'))
+    ORDER BY source_id, id`;
+  return rows.map((r) => ({ ...r, rechargeId: Number(r.rechargeId), requestId: Number(r.requestId), amountCents: Number(r.amountCents) }));
 }
 
 const ListQuery = z.object({
