@@ -54,6 +54,8 @@ import { ctxOf, type Actor, type Deps, type OpContext } from '../lib/context';
 import { conflict, notFound, unprocessable } from '../lib/errors';
 import { saveRuleSetting } from '../lib/rule-settings';
 import { currentStoreId, DEFAULT_STORE_ID } from '../lib/store-context';
+import { longPoll } from '../lib/long-poll';
+import { sharedRead } from '../lib/shared-read';
 import { idParam, parse, positiveCents } from '../lib/validate';
 import { assertBillUnlocked, assertOpen, businessDate, hashRequest, loadBills, lockVisits, runIdempotent, setTxTimeouts } from './frontdesk';
 import { readBlobBuffer } from './blobs';
@@ -1098,19 +1100,15 @@ export function registerGuestMassageRoutes(app: FastifyInstance, deps: Deps) {
     reply.header('cache-control', 'no-store');
     const bound = await boundOfReq(req);
     const q = parse(CatalogLiveQuery, req.query ?? {});
-    const deadline = Date.now() + (q.wait === '1' ? GUEST_MASSAGE_CATALOG_LIVE_WAIT_SECONDS * 1000 : 0);
-    let gone = false;
-    reply.raw.once('close', () => (gone = true));
-    for (;;) {
-      const stamp = await guestMassageCatalogStamp(deps, bound, q.mode);
-      const left = deadline - Date.now();
-      if (stamp.version !== q.since || left <= 0 || gone) {
-        const view = await guestMassageView(deps, bound, q.mode);
-        return { version: stamp.version, view } satisfies GuestMassageCatalogLivePayload;
-      }
-      const boundaryWait = stamp.nextBoundaryMs !== null ? Math.max(50, stamp.nextBoundaryMs - Date.now()) : left;
-      await waitForGuestMassageCatalogChange(Math.min(GUEST_MASSAGE_CATALOG_RECHECK_MS, left, boundaryWait));
-    }
+    const stamp = await longPoll(req, reply, {
+      waitMs: q.wait === '1' ? GUEST_MASSAGE_CATALOG_LIVE_WAIT_SECONDS * 1000 : 0,
+      read: () => guestMassageCatalogStamp(deps, bound, q.mode),
+      changed: (s) => s.version !== q.since,
+      sleep: waitForGuestMassageCatalogChange,
+      // 有人马上要上班、下班（到点名单一定变）：提前到那一刻再查
+      recheckMs: ({ nextBoundaryMs }) => Math.min(GUEST_MASSAGE_CATALOG_RECHECK_MS, nextBoundaryMs === null ? Infinity : Math.max(50, nextBoundaryMs - Date.now())),
+    });
+    return { version: stamp.version, view: await guestMassageView(deps, bound, q.mode) } satisfies GuestMassageCatalogLivePayload;
   });
 
   app.get('/api/room-terminal/guest-massage/photos/:id', { preHandler: terminal }, async (req, reply) => {
@@ -1163,15 +1161,13 @@ export function registerGuestMassageRoutes(app: FastifyInstance, deps: Deps) {
   app.get('/api/guest-massage/orders/live', { preHandler: deskReaders }, async (req, reply) => {
     reply.header('cache-control', 'no-store');
     const q = parse(LiveQuery, req.query ?? {});
-    const deadline = Date.now() + (q.wait === '1' ? GUEST_MASSAGE_LIVE_WAIT_SECONDS * 1000 : 0);
-    let gone = false;
-    reply.raw.once('close', () => (gone = true));
-    for (;;) {
-      const live = await liveGuestMassageOrders(sql);
-      const left = deadline - Date.now();
-      if (live.version !== q.since || left <= 0 || gone) return live;
-      await waitForGuestMassageChange(Math.min(GUEST_MASSAGE_LIVE_RECHECK_MS, left));
-    }
+    return longPoll(req, reply, {
+      waitMs: q.wait === '1' ? GUEST_MASSAGE_LIVE_WAIT_SECONDS * 1000 : 0,
+      read: () => sharedRead(sql, 'guest-massage-orders', () => liveGuestMassageOrders(sql)),
+      changed: (live) => live.version !== q.since,
+      sleep: waitForGuestMassageChange,
+      recheckMs: GUEST_MASSAGE_LIVE_RECHECK_MS,
+    });
   });
 
   app.post('/api/guest-massage/orders/:id/ack', { preHandler: deskReaders }, async (req) => {

@@ -61,6 +61,8 @@ import { writeAudit } from '../lib/audit';
 import { ctxOf, type Actor, type Deps, type OpContext } from '../lib/context';
 import { conflict, notFound, unprocessable } from '../lib/errors';
 import { currentStoreId, DEFAULT_STORE_ID } from '../lib/store-context';
+import { longPoll } from '../lib/long-poll';
+import { sharedRead } from '../lib/shared-read';
 import { idParam, parse } from '../lib/validate';
 import { businessDate, setTxTimeouts } from './frontdesk';
 import { finishLocked, loadClockroomRules, lockQueue, lockSession } from './clockroom';
@@ -1080,15 +1082,13 @@ export function registerRoomTerminalRoutes(app: FastifyInstance, deps: Deps) {
     { preHandler: guardAny('technician.dispatch', 'technician.manage', 'frontdesk.operate', 'room.operate', 'room.arrange', 'room.dispatch') },
     async (req, reply) => {
       const q = parse(LiveQuery, req.query ?? {});
-      const deadline = Date.now() + (q.wait === '1' ? LIVE_CALL_WAIT_SECONDS * 1000 : 0);
-      let gone = false;
-      reply.raw.once('close', () => (gone = true));
-      for (;;) {
-        const live = await liveCalls(sql);
-        const left = deadline - Date.now();
-        if (live.version !== q.since || left <= 0 || gone) return live;
-        await waitForCallChange(Math.min(LIVE_RECHECK_MS, left));
-      }
+      return longPoll(req, reply, {
+        waitMs: q.wait === '1' ? LIVE_CALL_WAIT_SECONDS * 1000 : 0,
+        read: () => sharedRead(sql, 'room-calls', () => liveCalls(sql)),
+        changed: (live) => live.version !== q.since,
+        sleep: waitForCallChange,
+        recheckMs: LIVE_RECHECK_MS,
+      });
     },
   );
   app.post('/api/room-terminals/:id/unbind', { preHandler: manage }, async (req) => {

@@ -1,14 +1,42 @@
-// 先占住（防并发第三期 BK19，店主 2026-12-23「要提前告诉操作员有其他人正在进行操作」「可以接手」）：谁先选中一间房、一张手牌就先替谁占着，
+// 先占住（防并发第三期 BK19，店主 2026-12-23「要提前告诉操作员有其他人正在进行操作」「可以接手」）：谁先选中一间房、一张手牌、一张桌、一位技师就先替谁占着，
 // 别人点到时当场说、能换一个也能接手，不用等到提交才失败。只提醒、不锁：占不上、取不到、关掉了，操作照常，提交时原来的核对照旧兜底。
 
 import { presenceWho, type DeskPresence } from './desk-presence';
 
-export type HoldKind = 'room' | 'tag';
-/** open 开房（安排项目、只开房、开单、安排休息），arrange 往有人的多人间再安排，checkin 客房入住，move 换房到这间，close 设维修、占用，issue 发手牌 */
-export type HoldAct = 'open' | 'arrange' | 'checkin' | 'move' | 'close' | 'issue';
-const HOLD_ACT_TEXT: Record<HoldAct, string> = { open: '开这间房', arrange: '往这间安排客人', checkin: '办这间的入住', move: '换到这间', close: '停用这间', issue: '发这张牌' };
-/** 房间卡片上的短说法 */
-const HOLD_ACT_SHORT: Record<HoldAct, string> = { open: '开房', arrange: '安排', checkin: '办入住', move: '换房到这间', close: '停用', issue: '发牌' };
+export const HOLD_KINDS = ['room', 'tag', 'table', 'tech', 'booking', 'wait', 'complaint', 'member'] as const;
+export type HoldKind = (typeof HOLD_KINDS)[number];
+/** open 开房（安排项目、只开房、开单、安排休息），arrange 往有人的多人间再安排，checkin 客房入住，move 换房到这间，close 设维修、占用，issue 发手牌；
+ * seat 开台（桌台、休闲娱乐的台），shift 转台转到这桌，assign 安排这位技师，
+ * handle 处理一条记录（预约、排队等房、客诉），recharge 给这位会员充值 */
+export const HOLD_ACTS = ['open', 'arrange', 'checkin', 'move', 'close', 'issue', 'seat', 'shift', 'assign', 'handle', 'recharge'] as const;
+export type HoldAct = (typeof HOLD_ACTS)[number];
+const HOLD_ACT_TEXT: Record<HoldAct, string> = {
+  open: '开这间房',
+  arrange: '往这间安排客人',
+  checkin: '办这间的入住',
+  move: '换到这间',
+  close: '停用这间',
+  issue: '发这张牌',
+  seat: '开这一桌',
+  shift: '转台到这桌',
+  assign: '安排这位技师',
+  handle: '处理这一条',
+  recharge: '给这位会员充值',
+};
+/** 卡片上、选项下面的短说法 */
+const HOLD_ACT_SHORT: Record<HoldAct, string> = {
+  open: '开房',
+  arrange: '安排',
+  checkin: '办入住',
+  move: '换房到这间',
+  close: '停用',
+  issue: '发牌',
+  seat: '开台',
+  shift: '转台到这桌',
+  assign: '安排',
+  handle: '处理',
+  recharge: '充值',
+};
 
 /** 页面在看房态、发牌，或者占着东西时多久报到一次（别的页面照旧 10 秒） */
 export const HOLD_PING_MS = 3_000;
@@ -27,7 +55,7 @@ export interface HoldClaim {
   party: number | null;
   /** 页面看到的这间还能进几位；不限的为 null */
   seats: number | null;
-  /** 系统自动挑的（自动分牌）：别处手工要这一张时让给别处，自己换下一张 */
+  /** 系统自动挑的（自动分牌、轮钟轮到的那位）：别处手工要这一张（这一位）时让给别处 */
   auto: boolean;
   /** 我来接手 */
   take: boolean;
@@ -39,6 +67,8 @@ export interface DeskHold extends Pick<DeskPresence, 'id' | 'by' | 'device' | 's
   act: HoldAct;
   keys: string[];
   party: number | null;
+  /** 系统自动挑的（自动分牌、轮钟轮到的那位），不是人点的 */
+  auto: boolean;
   /** 什么时候占的（服务端的毫秒数） */
   since: number;
 }

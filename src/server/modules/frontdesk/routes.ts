@@ -12,8 +12,8 @@ import { HKD_RATE_MAX_PPM, HKD_RATE_MIN_PPM } from '@shared/cashier-v8230';
 import { MAX_TAG_DEPOSIT } from '@shared/tag-deposit';
 import { MAX_COMP_LIMIT_CENTS } from '@shared/line-discount';
 import { MAX_SERVICE_FEE_BP } from '@shared/table-charges';
-import { MAX_DEVICE_NAME, MAX_PRESENCE_ITEMS, MAX_PRESENCE_TARGETS } from '@shared/desk-presence';
-import { MAX_HOLD_CLAIMS } from '@shared/desk-hold';
+import { DESK_ACTIONS, MAX_DEVICE_NAME, MAX_PRESENCE_ITEMS, MAX_PRESENCE_TARGETS } from '@shared/desk-presence';
+import { HOLD_ACTS, HOLD_KINDS, MAX_HOLD_CLAIMS } from '@shared/desk-hold';
 import { MAX_REPEAT_MINUTES } from '@shared/repeat-order';
 import { ROUND_OFF_MODES } from '@shared/frontdesk-billing';
 import { MAX_MASSAGE_GIFT_EVERY, massageGiftBareOptions, type MassageGiftRules } from '@shared/cashier-gifts';
@@ -22,6 +22,7 @@ import type { Deps } from '../../lib/context';
 import { badRequest, forbidden, notFound } from '../../lib/errors';
 import { idParam, parse } from '../../lib/validate';
 import { checkBackfillAt } from './backfill';
+import { conflictStats } from './conflict-stats';
 import { deskPresence } from './desk-presence';
 import { moveLines, postCharges, voidLine, type PostInputData } from './bills';
 import { splitLine } from './line-split';
@@ -93,6 +94,7 @@ import {
 } from './visits';
 import { ctxOf } from '../../lib/context';
 import { saveRuleSetting } from '../../lib/rule-settings';
+import { sharedRead } from '../../lib/shared-read';
 
 /** 接待发牌的请求体上限：每位按 512 字节算（称呼、类别、预约技师都写满、按转义写也不到），另留 16 KB 给补录等其余字段 */
 const CHECKIN_BODY_LIMIT = MAX_CHECKIN_GUESTS * 512 + 16 * 1024;
@@ -211,6 +213,11 @@ const PRESENCE_ROLES = [
   'room.arrange',
   'room.dispatch',
   'room.session',
+  // 预约、客诉、会员充值也先占住（BK29）
+  'booking.manage',
+  'booking.technician',
+  'frontdesk.complaints',
+  'recharge.create',
 ] as const;
 const PresenceTargets = z.array(z.number().int().positive()).max(MAX_PRESENCE_TARGETS).default([]);
 const PresenceInput = z.object({
@@ -218,7 +225,7 @@ const PresenceInput = z.object({
   seq: z.number().int().positive(),
   device: z.string().trim().max(MAX_DEVICE_NAME).default(''),
   items: z
-    .array(z.object({ action: z.enum(['settle', 'add']), visitIds: PresenceTargets, sessionIds: PresenceTargets }))
+    .array(z.object({ action: z.enum(DESK_ACTIONS), visitIds: PresenceTargets, sessionIds: PresenceTargets }))
     .max(MAX_PRESENCE_ITEMS)
     .default([]),
   // 先占住（BK19）：旧页面不带，当作没占
@@ -226,8 +233,8 @@ const PresenceInput = z.object({
     .array(
       z.object({
         id: z.string().min(1).max(40),
-        kind: z.enum(['room', 'tag']),
-        act: z.enum(['open', 'arrange', 'checkin', 'move', 'close', 'issue']),
+        kind: z.enum(HOLD_KINDS),
+        act: z.enum(HOLD_ACTS),
         keys: z.array(z.string().min(1).max(60)).max(MAX_CHECKIN_GUESTS),
         party: z.number().int().positive().nullable(),
         seats: z.number().int().min(0).nullable(),
@@ -259,7 +266,7 @@ export function registerFrontdeskRoutes(app: FastifyInstance, deps: Deps) {
   // ── 状态板与手牌账单 ──
   // 8.1.15：手牌板带会员的档阶与手上能用的券（发卡台认身份、收银台提醒），同一个只读快照里补
   app.get('/api/frontdesk/board', { preHandler: guard('frontdesk.read') }, async () =>
-    readSnapshot(sql, async (tx) => withMemberMarks(tx, await getBoard(tx), await businessDate(tx, deps, new Date()))),
+    sharedRead(sql, 'frontdesk', () => readSnapshot(sql, async (tx) => withMemberMarks(tx, await getBoard(tx), await businessDate(tx, deps, new Date())))),
   );
 
   // 正在操作标签与先占住（防并发 BK12、BK19）：页面开着时每 10 秒（看房态、发牌的每 3 秒）报到一次，回别处正在做的、占着的。
@@ -535,7 +542,8 @@ export function registerFrontdeskRoutes(app: FastifyInstance, deps: Deps) {
 
   app.get('/api/frontdesk/checkouts', { preHandler: guard('frontdesk.read') }, async (req) => {
     const { date } = parse(z.object({ date: z.string().regex(ISO_DATE, '日期格式应为 YYYY-MM-DD').optional() }), req.query ?? {});
-    return listCheckouts(sql, await resolveReadableDate(deps, req, date));
+    const day = await resolveReadableDate(deps, req, date);
+    return sharedRead(sql, `checkouts:${day}`, () => listCheckouts(sql, day));
   });
 
   // 结账记录的合计（8.0.8，A02）：与日结同一个口径，另列没开班时收的结账；同一个快照里读
@@ -651,6 +659,10 @@ export function registerFrontdeskRoutes(app: FastifyInstance, deps: Deps) {
 
   // ── 规则与自检 ──
   app.get('/api/frontdesk/rules', { preHandler: guard('frontdesk.read') }, async () => loadFrontdeskRules(sql));
+  // 防并发每周冲突统计（BK31）：最近几周提前拦下、到提交才被退回各多少次
+  app.get('/api/frontdesk/conflict-stats', { preHandler: guard('frontdesk.read') }, async (req) =>
+    conflictStats(sql, parse(z.object({ weeks: z.coerce.number('周数不正确').int('周数不正确').min(1, '至少看一周').max(12, '最多看十二周').default(4) }), req.query).weeks),
+  );
 
   // 只改提交的字段，其余沿用当前规则；合并后整体校验（v0.7.22：在锁里读当前规则再合并，两人同时改不同字段不会互相覆盖）
   app.put('/api/frontdesk/rules', { preHandler: guard('settings.manage') }, async (req) => {

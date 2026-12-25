@@ -10,6 +10,7 @@ import { durationText, pricingText, usageEstimate, usageMinutes, type UsageDetai
 import { keyed } from '../../lib/keysMode';
 import { cn, formatTime } from '../../lib/utils';
 import { Money } from '../../components/Money';
+import { HeldMark } from '../../components/RecordHold';
 import { Kbd } from '../../components/ui';
 import { STATUS_META, StatusChip } from './roomStatus';
 import { bookedSoon, closedFormula, closeKindText, extraSteps, formulaAt, noFeeText, pricePlanSay, stationTypeText, type DeskStatus, type Space } from './leisureDeskModel';
@@ -34,7 +35,23 @@ export function statusOf(s: Space, room: RoomCard | undefined): DeskStatus {
  * 一台的卡片：台号、在用的手牌、已用多久、加钟几次、现在结多少；空闲的写「可开台」，待清的写「可开台 · 还没收拾」，维修的写原因。
  * 店主 2026-12-10：照房态卡片的排法（RoomCard）——第一行台号（加粗、大一点）+ 几位 / 几人，第二行只写台的类型（店主 2026-12-12，stationTypeText），状态在右下角
  */
-export function SpaceCard({ space: s, room, now, selected, just, onPick }: { space: Space; room: RoomCard | undefined; now: number; selected: boolean; just: boolean; onPick: () => void }) {
+export function SpaceCard({
+  space: s,
+  room,
+  busy,
+  now,
+  selected,
+  just,
+  onPick,
+}: {
+  space: Space;
+  room: RoomCard | undefined;
+  busy?: string;
+  now: number;
+  selected: boolean;
+  just: boolean;
+  onPick: () => void;
+}) {
   const st = statusOf(s, room);
   const u = s.usage;
   const minutes = u ? usageMinutes(u, now) : 0;
@@ -67,6 +84,7 @@ export function SpaceCard({ space: s, room, now, selected, just, onPick }: { spa
       <span className="min-w-0 truncate text-[12px] text-ink-3" data-testid="leisure-area">
         {stationTypeText(s)}
       </span>
+      <HeldMark text={busy} testId={`leisure-held-${s.code}`} />
       {u ? (
         <>
           <span className="mt-1 text-[14px] font-bold">手牌 {u.tagCode}</span>

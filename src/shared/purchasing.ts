@@ -28,6 +28,9 @@ export interface PriceCompare {
   changePercent: number | null;
 }
 
+/** 采购单行还算数的订购量（库存单位）：订购减去部门已经终止的；还要到的 = 这个数 − 已收 */
+export const poLineDue = (l: { baseQtyMilli: number; stoppedMilli?: number }) => l.baseQtyMilli - (l.stoppedMilli ?? 0);
+
 export interface PoLine {
   id: number;
   lineNo: number;
@@ -41,6 +44,8 @@ export interface PoLine {
   inventoryUnit: string;
   factorMilli: number;
   baseQtyMilli: number;
+  /** 部门终止、不再要的（库存单位，docs/DEPT_ITEMS.md 第 4 节）：还要到的 = 订购 − 已终止 − 已收；数量、金额照原来的不改 */
+  stoppedMilli: number;
   priceCents: number;
   amountCents: number;
   note: string;
@@ -101,6 +106,8 @@ export interface PoLineIssueRef {
  */
 export interface PoLineBreakdown {
   orderedMilli: number;
+  /** 部门终止、不再要的（docs/DEPT_ITEMS.md 第 4 节）：未到里已经减掉 */
+  stoppedMilli: number;
   receivedMilli: number;
   rejectedMilli: number;
   /** 拒收原因（去重，按第一次出现的先后） */
@@ -183,6 +190,8 @@ export interface PoLineRequest {
   name: string;
   qtyMilli: number;
   unit: string;
+  /** 部门终止这一行：等采购确认、或已经终止（少要多少，需求行的单位）；没有为 null */
+  stop: { status: 'pending' | 'approved'; reason: string; qtyMilli: number } | null;
 }
 
 export interface PoRevision {
@@ -296,7 +305,7 @@ export interface PurchaseOrder {
   paidCents: number;
   /** 本单未付 = 已确认收货 − 退货抵扣 − 已付（与应付未结清一致） */
   unpaidCents: number;
-  receipts: (DocRef & { docDate: string; amountCents: number })[];
+  receipts: (DocRef & { docDate: string; amountCents: number; priceFix?: boolean })[];
   revisions: PoRevision[];
   approvals: ApprovalLog[];
   /** 审批中心（v0.7.30）：在审的审批单，没有在审的取最近一张；从没走过审批中心的为空 */
@@ -712,8 +721,16 @@ export interface PurchaseRules {
   urgentContractMinCents: number;
   /** 补合同期限（天，CK19）：从急采生效那天算 */
   contractDueDays: number;
+  /** 收货时比上次进价贵多少（%）提醒采购和财务（DA20）；0 = 不提醒 */
+  priceAlertPct: number;
   /** 自购店主复核（分，PS5）：自购采购单合计超过它的，负责人之后加一级店主；提交时按当时的值定审批级数 */
   selfOwnerReviewCents: number;
+  /** 申购先提交先留货（DA6，docs/DEPT_ASSETS.md 第 7 节）：开着时一提交就按先后留总仓的货；关掉以后已经留的都放出来 */
+  stockHoldEnabled: boolean;
+  /** 免审批天数（DA7）：常规物资连现有的、在路上的一起不超过这么多天的用量，申购不用审批；0 = 都照原来审批 */
+  approvalFreeDays: number;
+  /** 备好货几天没领提醒一次，之后库管能放掉（DA6） */
+  holdRemindDays: number;
 }
 
 /** 默认规则（待确认，E1、E4–E6、CG01、CG03–CG05）：在「采购 → 采购规则」里改 */
@@ -743,6 +760,11 @@ export const DEFAULT_PURCHASE_RULES: PurchaseRules = {
   contractDueDays: 15,
   // 自购超过 ¥2,000 加店主复核（PS5，8.2.13 起；之后在采购规则里可改）
   selfOwnerReviewCents: SELF_REVIEW_CENTS,
+  priceAlertPct: 10,
+  // 部门资产 E 线（店主 2026-12-25，DA6、DA7）
+  stockHoldEnabled: true,
+  approvalFreeDays: 30,
+  holdRemindDays: 3,
 };
 
 /** 急采上限：分级的最高一档 */

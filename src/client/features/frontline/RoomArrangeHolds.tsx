@@ -8,8 +8,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { holdShort, holdText, type DeskHold } from '@shared/desk-hold';
 import { presenceWho } from '@shared/desk-presence';
 import type { RoomCard as Room } from '@shared/room-center';
-import { Dialog } from '../../components/Overlay';
-import { Button } from '../../components/ui';
+import { AskDialog } from '../../components/RecordHold';
 import { useDeskHolds, useHoldsByKey } from '../../lib/deskHold';
 import { serverNowMs } from '../../lib/serverClock';
 import { isMultiRoom, type ArrangeRow } from './roomArrangeModel';
@@ -73,33 +72,20 @@ export function useArrangeHolds(c: {
     if (mine.length === 1) c.pick(mine[0]!.id);
   };
   const dialog = (
-    <Dialog
+    <AskDialog
       open={asking !== null}
-      onClose={swap}
       title={asking ? `${roomName(asking.room)} 别处先选了` : ''}
-      footer={
-        <>
-          <Button
-            onClick={() => {
-              if (asking) take(asking.room.key);
-              setAsking(null);
-            }}
-            data-testid="arrange-held-take"
-          >
-            我来接手
-          </Button>
-          <Button variant="primary" onClick={swap} data-testid="arrange-held-swap">
-            换一间
-          </Button>
-        </>
-      }
+      swap="换一间"
+      take="我来接手"
+      onSwap={swap}
+      onTake={() => {
+        if (asking) take(asking.room.key);
+        setAsking(null);
+      }}
+      testId="arrange-held"
     >
-      {asking && (
-        <p className="text-[14px]" data-testid="arrange-held">
-          {holdText(asking.by, serverNowMs())}。换一间最快；他走开了、或者跟他说好了，再接手。接手以后他那边马上收到提示，填好的客人、项目都留着。
-        </p>
-      )}
-    </Dialog>
+      {asking && `${holdText(asking.by, serverNowMs())}。换一间最快；他走开了、或者跟他说好了，再接手。接手以后他那边马上收到提示，填好的客人、项目都留着。`}
+    </AskDialog>
   );
   return { busy: (r) => by.has(r.key), texts: new Map([...by].map(([k, hs]) => [k, holdShort(hs)] as const)), dialog };
 }

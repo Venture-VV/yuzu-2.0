@@ -240,7 +240,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   /** 同房加人：按了 F8、还没刷第 2 位客人的手牌时记着是哪一间 */
   const [joinRoom, setJoinRoom] = useState<string | null>(null);
   // 先占住（防并发 BK19，roomDeskHolds.tsx）：别处正在用的房间写谁在用，自己选中的替自己占着
-  const holds = useRoomHolds({ kit, rooms, no, bad, refetch: () => boardQ.refetch(), join: { key: joinRoom, clear: () => setJoinRoom(null) } });
+  const holds = useRoomHolds({ kit, rooms, clock: clock.data, no, bad, refetch: () => boardQ.refetch(), refetchClock: () => clock.refetch(), join: { key: joinRoom, clear: () => setJoinRoom(null) } });
   const say = (title: string, body: string | undefined, roomKey: string | null) => {
     setRecent({ text: body ? `${title}。${body}` : title, roomKey, at: Date.now() });
     toast({ tone: 'success', title, body });
@@ -301,7 +301,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   const qc = useQueryClient();
   const { forBooking, setForBooking } = useRoomBookingParam({
     bookingSig: params.get('booking'),
-    boardReady: !!board,
+    boardReady: !!board && !catalog.isPending && (!clockOn || !clock.isPending), // 价目、钟房都到了（或取不到）再套用技师预约，不然项目与技师带不进来
     onHotelBooking: (bk) => (f.goHotel(), no(`预约 ${bk.bookingNo} 到店`, '选中一间空闲的客房回车入住（同房型的空房已标出）')),
     onTechBooking: (bk, guest) =>
       openTechBookingInDesk({ bk, guest, rooms, sel, canHost: canHostByHand, setSelKey, no, apply: (b, g, rk) => arrange.applyBooking(b, newOrder(g, rk)), refetchClock: () => void clock.refetch() }),
@@ -1255,7 +1255,8 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
                 />
               )}
               {board && canWaitOps && <WaitPendings exceptVisitId={order?.guest.visitId ?? null} staffName={session.staff.displayName} onResolved={() => refresh()} />}
-              {dept === 'kangmei' && <LooseClocksBar loose={loose} now={now} />}
+              {/* 等房态到了再画（Issue #975）：钟房先到就画的话，上面的提醒一出来「选房间」就往下移，正好点空；房间里的钟也会先误列进来 */}
+              {board && dept === 'kangmei' && <LooseClocksBar loose={loose} now={now} />}
               <div className="min-h-0 flex-1 overflow-y-auto p-3" ref={gridRef} data-testid="room-grid">
                 {boardQ.isPending ? (
                   <Skeleton className="h-40" />
@@ -1291,6 +1292,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
           <RoomFeeConfirmBox rooms={rooms} dept={dept} now={now} onOpen={openRoom} onAct={(r, act) => laterNow.current(r.key, act)} />
           {resume && <ResumeBox key={resume.sig} at={resume} staffName={session.staff.displayName} hidden={(k) => detailKeys.includes(k)} onDone={resumeDone} />}
           <HeldNote holds={holds} room={sel} />
+          {arrange.planAsk}
           {forBooking && <BookingBox bk={forBooking} onCancel={() => setForBooking(null)} />}
           {order ? (
             <OrderBox

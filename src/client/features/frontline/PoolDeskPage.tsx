@@ -58,6 +58,8 @@ import { LoadFailed } from '../../components/LoadFailed';
 import { Kbd, Notice, Skeleton } from '../../components/ui';
 import { PendingPanel, useFrontdeskOp, useFrontdeskPending } from '../frontdesk/pending';
 import { ReaderStatusLine } from '../frontdesk/TagCardInput';
+import { useGuestPlan } from './guestPlan';
+import { useTechHolds } from './techHolds';
 import { clockroomKey, useClockroom } from './roomQueries';
 import { useDeskCardSwipe, type CardMessage } from './deskCard';
 import { AskPanel, useAsk } from './deskKit';
@@ -150,6 +152,15 @@ export function PoolDeskPage() {
     setHint({ text: title, tone });
   };
   const no = (text: string, tone: Hint['tone'] = 'error') => setHint({ text, tone });
+  // 技师先占住（防并发 BK25）：别处点名在排这位师傅的，派之前问一句
+  const told = (title: string, body?: string) => no(body ? `${title}。${body}` : title, 'warn');
+  const holds = useTechHolds({ kit, clock: board ?? undefined, no: told, bad: told, refetch: () => boardQ.refetch() });
+  // 别处正在给同一位客人安排、加单、结账（防并发 BK30）：先不安排的退回到刷手牌，项目留着
+  const planAsk = useGuestPlan(order?.guest ? [order.guest] : [], () => {
+    if (kit.ask) kit.done(null);
+    setOrder((o) => (o?.itemId ? { ...o, guest: null, zoneOk: null } : null));
+    no('这一位先不安排：跟那边对好了再刷一次手牌', 'warn');
+  });
 
   /**
    * 就地问一句有选项时按的单个数字先等一下再选（roomDeskModel 的 createDigitHold，150 毫秒，照休闲娱乐）：
@@ -359,38 +370,41 @@ export function PoolDeskPage() {
     const p = poolPrice(item, t, tierByGrade, o.tier);
     if (p.unit === null) return no(`「${item.name}」没有这一档的价格，请到价目表核对`);
     const picked = t;
-    const done = await op.submit((key) => ({
-      url: DISPATCH_URL,
-      body: {
-        clientKey: key,
-        visitId: guest.visitId,
-        itemId: item.id,
-        tier: p.sendTier,
-        quantity: 1,
-        technicianId: picked.id,
-        callType: call,
-        startNow: true,
-        // 12.08 第 2 批：门店开着准备期时先进「准备中」，到岗回车确认才上钟（关着照旧马上上钟）
-        prep: true,
-        expectedTotal: p.unit!,
-      },
-      tagCodes: [guest.tagCode],
-      summary: `泡池 ${item.name}（${label(picked)} · ${CALL_TYPE_LABELS[call]}）`,
-      amount: p.unit,
-    }));
-    if (!done) return;
-    refresh(done);
-    setOrder(null);
-    setSelId(picked.id);
-    // 派完回项目面板（下一单从第一步开始）；「刚刚」写在面板上面，点它回到排位、选中这位
-    setLevel('menu');
-    // 查回核对过的（done 为 true）没带看板：照门店规则说
-    const prep = done === true ? (board.rules.prepEnabled ? { prepUntil: null } : null) : done.sessions.find((x) => x.technicianId === picked.id && x.status === 'waiting' && x.prepUntil);
-    say(
-      `${POOL_SIDE_LABELS[side]}：手牌 ${guest.tagCode} ${item.name} 派给 ${label(picked)}（${CALL_TYPE_LABELS[call]}）`,
-      `${prep ? `准备中${prep.prepUntil ? `，${formatTime(prep.prepUntil)} 前到岗` : ''}；到了选中他回车确认才上钟计时` : '已上钟计时'}，${afterDispatchText(call, board.rules)}；${formatYuan(p.unit)} 挂到手牌，记进技师业绩`,
-      picked,
-    );
+    const unit = p.unit;
+    await holds.run({ tech: picked, call }, async () => {
+      const done = await op.submit((key) => ({
+        url: DISPATCH_URL,
+        body: {
+          clientKey: key,
+          visitId: guest.visitId,
+          itemId: item.id,
+          tier: p.sendTier,
+          quantity: 1,
+          technicianId: picked.id,
+          callType: call,
+          startNow: true,
+          // 12.08 第 2 批：门店开着准备期时先进「准备中」，到岗回车确认才上钟（关着照旧马上上钟）
+          prep: true,
+          expectedTotal: unit,
+        },
+        tagCodes: [guest.tagCode],
+        summary: `泡池 ${item.name}（${label(picked)} · ${CALL_TYPE_LABELS[call]}）`,
+        amount: unit,
+      }));
+      if (!done) return;
+      refresh(done);
+      setOrder(null);
+      setSelId(picked.id);
+      // 派完回项目面板（下一单从第一步开始）；「刚刚」写在面板上面，点它回到排位、选中这位
+      setLevel('menu');
+      // 查回核对过的（done 为 true）没带看板：照门店规则说
+      const prep = done === true ? (board.rules.prepEnabled ? { prepUntil: null } : null) : done.sessions.find((x) => x.technicianId === picked.id && x.status === 'waiting' && x.prepUntil);
+      say(
+        `${POOL_SIDE_LABELS[side]}：手牌 ${guest.tagCode} ${item.name} 派给 ${label(picked)}（${CALL_TYPE_LABELS[call]}）`,
+        `${prep ? `准备中${prep.prepUntil ? `，${formatTime(prep.prepUntil)} 前到岗` : ''}；到了选中他回车确认才上钟计时` : '已上钟计时'}，${afterDispatchText(call, board.rules)}；${formatYuan(unit)} 挂到手牌，记进技师业绩`,
+        picked,
+      );
+    });
   };
 
   // ── 下钟（选中在做的回车，或 F5） ──
@@ -826,6 +840,7 @@ export function PoolDeskPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-paper" data-testid="pool-desk" data-level={level}>
+      {planAsk}
       {level === 'menu' ? (
         <>
           <header className="flex shrink-0 flex-wrap items-center gap-x-6 gap-y-2 border-b border-line bg-paper-2 px-4 py-2.5 lg:px-6">

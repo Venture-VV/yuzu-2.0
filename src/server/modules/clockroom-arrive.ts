@@ -211,7 +211,8 @@ export async function arriveCore(deps: Deps, id: number, raw: unknown, ctx: OpCo
         at,
       });
     }
-    if (idem) await saveKey(tx, idem.key, 'technician_state', idem.requestHash, s.id, ctx.actor.id);
+    // 编号记在技师上，与钟房停牌、休假那几样同一类同一个口径（原来记钟单号，按编号查回时当技师号给了出去，Issue #976）
+    if (idem) await saveKey(tx, idem.key, 'technician_state', idem.requestHash, Number(s.technicianId), ctx.actor.id);
     return s.id;
   };
 

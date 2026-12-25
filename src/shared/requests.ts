@@ -1,5 +1,7 @@
 // 部门采购需求单与图片（v0.7.8，飞书需求 RQ-005 第二步，见 docs/REQUISITIONS.md）。
 
+import type { RequestLineHold, RequestReviewRoute } from './request-route';
+
 export type RequestStatus = 'submitted' | 'returned' | 'approved' | 'rejected' | 'cancelled' | 'issued';
 export const REQUEST_STATUS_LABELS: Record<RequestStatus, string> = {
   submitted: '待审核',
@@ -121,8 +123,10 @@ export interface RequestLineProgress {
   mergedLines: number;
   /** 还没下单、在没撤销的询价单里（v0.7.30）：询价、定标之后转采购单 */
   sourcing: { id: number; docNo: string } | null;
-  /** none 未下单；sourcing 询价中（v0.7.30）；ordered 已下单；partial 部分到货；received 已到货；closed 采购单已关闭、没到齐的不再到（v0.7.11）；issued 整行从库存领用（8.1.10） */
-  state: 'none' | 'sourcing' | 'ordered' | 'partial' | 'received' | 'closed' | 'issued';
+  /** 部门终止、不再要的数量（需求行的单位，docs/DEPT_ITEMS.md 第 4 节）；没终止为 0 */
+  stoppedMilli: number;
+  /** none 未下单；sourcing 询价中（v0.7.30）；ordered 已下单；partial 部分到货；received 已到货；closed 采购单已关闭、没到齐的不再到（v0.7.11）；issued 整行从库存领用（8.1.10）；stopped 整行终止、一点没到 */
+  state: 'none' | 'sourcing' | 'ordered' | 'partial' | 'received' | 'closed' | 'issued' | 'stopped';
 }
 
 export interface RequestLine {
@@ -154,6 +158,8 @@ export interface RequestLine {
   mall: RequestLineMallInfo | null;
   /** 到货与补发（8.2.32 R1）：下了采购单的行才有；待补发大于 0 时库管能「去补发」 */
   reissue: import('./dispatch').ReissueLine | null;
+  /** 在总仓留着的货（docs/DEPT_ASSETS.md 第 7 节）；发齐了、没排队的为空 */
+  hold: RequestLineHold | null;
 }
 
 /** 采购商城提来的需求单多记的几项（8.1.31） */
@@ -230,14 +236,24 @@ export const requestStatusLabel = (r: {
   stockCheck?: StockCheckState;
   unorderedLines?: number;
   orderedLines?: number;
+  lineCount?: number;
+  stoppedLines?: number;
+  reviewRoute?: RequestReviewRoute;
 }): string =>
-  r.status === 'submitted' && r.deptConfirm.state === 'pending'
-    ? '待主管确认'
-    : r.status === 'submitted' && r.stockCheck && stockCheckOpen(r.stockCheck)
-      ? STOCK_CHECK_LABELS[r.stockCheck]
-      : requestConverted(r)
-        ? '已转采购单'
-        : REQUEST_STATUS_LABELS[r.status];
+  r.status === 'submitted' && r.reviewRoute === 'gmo'
+    ? '待总经办批'
+    : r.status === 'submitted' && r.deptConfirm.state === 'pending'
+      ? '待主管确认'
+      : r.status === 'submitted' && r.stockCheck && stockCheckOpen(r.stockCheck)
+        ? STOCK_CHECK_LABELS[r.stockCheck]
+        : requestStopped(r)
+          ? '已终止'
+          : requestConverted(r)
+            ? '已转采购单'
+            : REQUEST_STATUS_LABELS[r.status];
+
+/** 每一行都终止了（库里仍是 approved，docs/DEPT_ITEMS.md 第 4 节） */
+export const requestStopped = (r: { status: RequestStatus; lineCount?: number; stoppedLines?: number }): boolean => r.status === 'approved' && !!r.lineCount && r.stoppedLines === r.lineCount;
 
 export interface PurchaseRequestSummary {
   id: number;
@@ -276,8 +292,14 @@ export interface PurchaseRequestSummary {
   openLineIds: number[];
   /** 还要买、还没在有效的采购单里的行数（询价中的也算，8.3.8）：为 0 且下过单的显示「已转采购单」 */
   unorderedLines: number;
+  /** 终止了的行数、还在等终止确认的行数（docs/DEPT_ITEMS.md 第 4 节） */
+  stoppedLines: number;
+  pendingStops: number;
   /** 已到货的行数 */
   receivedLines: number;
+  /** 提交时定的路（docs/DEPT_ASSETS.md 第 7 节）：照常审批、不用审批、超量由总经办批；为什么 */
+  reviewRoute: RequestReviewRoute;
+  routeNote: string;
 }
 
 export interface PettySource {
@@ -309,6 +331,13 @@ export interface PurchaseRequest extends PurchaseRequestSummary {
   stockCheckedByName: string | null;
   stockCheckedAt: string | null;
   note: string;
+  /** 超过免审批天数时提单人写的原因 */
+  overReason: string;
+  /** 一键申购带的收货地点、费用归属（没填为空） */
+  deliveryAddress: string;
+  budgetProject: string;
+  /** 超量申购在审批中心走到哪了；不走总经办的为空 */
+  overApproval: import('./approvals').ApprovalBrief | null;
   reviewedByName: string | null;
   reviewedAt: string | null;
   reason: string | null;
@@ -357,6 +386,8 @@ export interface OpenRequestLine {
   supplierInfo: string;
   /** 已经从库存领用的数量（这一行的单位，8.1.10）：转采购单时默认买剩下的 */
   issuedQtyMilli: number;
+  /** 总仓已经给它留着的数量（这一行的单位）：等库管发，不用买 */
+  heldQtyMilli: number;
   /** 商城需求选定的成交方案（8.1.51）：供应商（没建档的只有名字）、含税单价、交期；没选定的为空 */
   plan: { supplierId: number | null; supplierName: string; unitPriceCents: number; taxRateBp: number; leadDays: number } | null;
 }

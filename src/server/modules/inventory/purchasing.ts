@@ -4,6 +4,7 @@
 // 已确认的采购单改供应商、数量或价格时，先存一份旧版本，再回到待确认。
 // 先收货后补单：补单采购单确认后只关联原收货单，不再入库、不再形成应付。
 
+import { requestLineHeldSql } from './holds';
 import { PO_PAGE_SIZE, PO_SORTS, type PoSort, type SortDir } from '@shared/purchase-sort';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -31,8 +32,8 @@ import { isUniqueViolation, type Db, type Tx } from '../../db';
 import { guard } from '../../auth/guard';
 import { writeAudit } from '../../lib/audit';
 import type { Actor, Deps } from '../../lib/context';
-import { badRequest, conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
-import { lockOpKey } from '../../lib/fences';
+import { AppError, badRequest, conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
+import { assertNotFenced, lockOpKey } from '../../lib/fences';
 import { idParam, parse } from '../../lib/validate';
 import {
   assertNotFuture,
@@ -44,6 +45,7 @@ import {
   poSettlement,
   priceBaseline,
   requestLineIssuedSql,
+  requestLineStopLiveSql,
   setTxTimeouts,
   sourcingHolds,
   todayIn,
@@ -59,7 +61,7 @@ import { poContractDue } from './contract-due';
 import { poLineBreakdowns } from './po-breakdown';
 import { reissueByLines } from '../request-reissue';
 import { registerPoRejectRoutes } from './po-reject';
-import { priceGuard } from './price-guard';
+import { poPriceGuard, priceGuard } from './price-guard';
 
 // ───────────────────────── 输入 ─────────────────────────
 
@@ -159,10 +161,10 @@ const ReturnInput = ReasonInput.extend(ApprovalFence.omit({ comment: true }).sha
 
 // ───────────────────────── 读取 ─────────────────────────
 
-function receivingOf(lines: { baseQtyMilli: number; receivedMilli: number }[]): ReceivingState {
+function receivingOf(lines: { baseQtyMilli: number; stoppedMilli: number; receivedMilli: number }[]): ReceivingState {
   const received = lines.reduce((s, l) => s + l.receivedMilli, 0);
   if (received === 0) return 'none';
-  return lines.every((l) => l.receivedMilli >= l.baseQtyMilli) ? 'full' : 'partial';
+  return lines.every((l) => l.receivedMilli >= l.baseQtyMilli - l.stoppedMilli) ? 'full' : 'partial';
 }
 
 /**
@@ -243,12 +245,14 @@ export async function getPo(db: Db, poId: number): Promise<PurchaseOrder> {
 
   const rawLines = await db<Omit<PoLine, 'compare' | 'breakdown' | 'pendingReissue'>[]>`
     SELECT pl.id, pl.line_no, pl.material_id, m.code AS material_code, m.name AS material_name, m.specification, m.decimals, m.weighed,
-           pl.purchase_qty_milli, pl.purchase_unit, pl.inventory_unit, pl.factor_milli, pl.base_qty_milli,
+           pl.purchase_qty_milli, pl.purchase_unit, pl.inventory_unit, pl.factor_milli, pl.base_qty_milli, pl.stopped_milli,
            pl.price_cents, pl.amount_cents, pl.note, pl.spec,
            coalesce((SELECT json_agg(json_build_object('lineId', rl.id, 'requestId', r.id, 'requestNo', r.doc_no, 'departmentName', d.name,
-                                                       'name', rl.name, 'qtyMilli', rl.qty_milli, 'unit', rl.unit) ORDER BY r.id, rl.line_no)
+                                                       'name', rl.name, 'qtyMilli', rl.qty_milli, 'unit', rl.unit,
+                                                       'stop', CASE WHEN st.id IS NULL THEN NULL ELSE json_build_object('status', st.status, 'reason', st.reason, 'qtyMilli', coalesce(st.qty_milli, 0)) END) ORDER BY r.id, rl.line_no)
                      FROM purchase_order_line_requests x JOIN purchase_request_lines rl ON rl.id = x.request_line_id
                      JOIN purchase_requests r ON r.id = rl.request_id JOIN departments d ON d.id = r.department_id
+                     LEFT JOIN request_line_stops st ON st.request_line_id = rl.id AND st.status IN ('pending', 'approved')
                      WHERE x.po_line_id = pl.id), '[]'::json) AS requests,
            coalesce((SELECT json_agg(json_build_object('id', i.image_id, 'url', '/api/erp/images/' || i.image_id) ORDER BY i.sort_no)
                      FROM purchase_order_line_images i WHERE i.po_line_id = pl.id), '[]'::json) AS images,
@@ -261,7 +265,7 @@ export async function getPo(db: Db, poId: number): Promise<PurchaseOrder> {
   const breakdowns = await poLineBreakdowns(
     db,
     po.status,
-    rawLines.map((l) => ({ id: Number(l.id), baseQtyMilli: Number(l.baseQtyMilli), materialName: l.materialName, inventoryUnit: l.inventoryUnit })),
+    rawLines.map((l) => ({ id: Number(l.id), baseQtyMilli: Number(l.baseQtyMilli), stoppedMilli: Number(l.stoppedMilli), materialName: l.materialName, inventoryUnit: l.inventoryUnit })),
   );
   // 到货待补发（8.2.32 R1）：这一行合并的需求行
   const reissue = await reissueByLines(
@@ -288,7 +292,7 @@ export async function getPo(db: Db, poId: number): Promise<PurchaseOrder> {
   }
 
   const receipts = await db<PurchaseOrder['receipts']>`
-    SELECT id, doc_no, doc_type, status, doc_date, amount_cents FROM inv_docs
+    SELECT id, doc_no, doc_type, status, doc_date, amount_cents, (price_fix_of IS NOT NULL) AS price_fix FROM inv_docs
     WHERE purchase_order_id = ${poId} AND doc_type = 'receipt' ORDER BY doc_date, id`;
   const money = await poMoney(db, poId);
   const revisions = await db<PoRevision[]>`
@@ -307,7 +311,7 @@ export async function getPo(db: Db, poId: number): Promise<PurchaseOrder> {
     SELECT id, doc_no, status, amount_cents, expense_date FROM expense_claims WHERE purchase_order_id = ${poId} ORDER BY id`;
   const [unclaimed] = await db<{ n: number }[]>`
     SELECT count(*)::int AS n FROM purchase_order_lines pl
-    WHERE pl.po_id = ${poId} AND NOT EXISTS (
+    WHERE pl.po_id = ${poId} AND pl.stopped_milli < pl.base_qty_milli AND NOT EXISTS (
       SELECT 1 FROM expense_claim_lines l JOIN expense_claims c ON c.id = l.claim_id
       WHERE l.po_line_id = pl.id AND c.status IN ('submitted', 'returned', 'confirmed'))`;
   const reimbursement: PoReimbursement = {
@@ -382,6 +386,9 @@ export async function getPo(db: Db, poId: number): Promise<PurchaseOrder> {
  */
 export const REJECT_PENDING_SQL = (db: Db) => db`(po.status = 'approved' AND EXISTS (
   SELECT 1 FROM purchase_order_lines rpl WHERE rpl.po_id = po.id
+    -- 剩下的都终止了的行不再补发，拒收也不用再处理（docs/DEPT_ITEMS.md 第 4 节）
+    AND (rpl.stopped_milli = 0 OR rpl.base_qty_milli - rpl.stopped_milli > coalesce((SELECT sum(gl.qty_milli) FROM inv_doc_lines gl JOIN inv_docs gd ON gd.id = gl.doc_id
+                  WHERE gl.po_line_id = rpl.id AND gd.doc_type = 'receipt' AND gd.status = 'confirmed'), 0))
     AND coalesce((SELECT sum(coalesce(dl.rejected_milli, 0) - dl.redeliver_milli) FROM inv_doc_lines dl JOIN inv_docs dd ON dd.id = dl.doc_id
                   WHERE dl.po_line_id = rpl.id AND dd.doc_type = 'receipt' AND dd.status = 'confirmed'), 0)
       - coalesce((SELECT sum(f.qty_milli) FROM po_line_reject_followups f WHERE f.po_line_id = rpl.id), 0) > 0))`;
@@ -440,8 +447,8 @@ export async function listPos(
     LEFT JOIN suppliers s ON s.id = po.supplier_id
     JOIN staff cb ON cb.id = po.created_by
     LEFT JOIN LATERAL (
-      SELECT sum(x.got) AS received, count(*) FILTER (WHERE x.got >= x.base_qty_milli) AS full_lines
-      FROM (SELECT pl.base_qty_milli,
+      SELECT sum(x.got) AS received, count(*) FILTER (WHERE x.got >= x.wanted) AS full_lines
+      FROM (SELECT pl.base_qty_milli - pl.stopped_milli AS wanted,
                    coalesce((SELECT sum(l.qty_milli) FROM inv_doc_lines l JOIN inv_docs d ON d.id = l.doc_id
                              WHERE l.po_line_id = pl.id AND d.status = 'confirmed'), 0) AS got
             FROM purchase_order_lines pl WHERE pl.po_id = po.id) x
@@ -475,7 +482,9 @@ interface ExistingLine {
   baseQtyMilli: number;
   /** 已生效或在途收货占用的数量：不能改价、不能减到它以下（称重物料多到的除外，v0.7.13） */
   receivedMilli: number;
-  /** 被任何收货明细引用过（含已撤回）：不能删除 */
+  /** 部门终止了的数量（库存单位，docs/DEPT_ITEMS.md 第 4 节）：改版时数量不能减到已收加已终止以下 */
+  stoppedMilli: number;
+  /** 被任何收货明细引用过（含已撤回）、有终止记录的：不能删除 */
   referenced: boolean;
   requestLineIds: number[];
   spec: string;
@@ -484,12 +493,12 @@ interface ExistingLine {
 
 async function existingLines(db: Db, poId: number): Promise<Map<number, ExistingLine>> {
   const rows = await db<ExistingLine[]>`
-    SELECT pl.id, pl.line_no, pl.material_id, pl.purchase_unit, pl.factor_milli, pl.price_cents, pl.base_qty_milli, pl.spec,
+    SELECT pl.id, pl.line_no, pl.material_id, pl.purchase_unit, pl.factor_milli, pl.price_cents, pl.base_qty_milli, pl.stopped_milli, pl.spec,
            coalesce((SELECT array_agg(i.image_id ORDER BY i.sort_no) FROM purchase_order_line_images i WHERE i.po_line_id = pl.id), '{}') AS image_ids,
            coalesce((SELECT array_agg(x.request_line_id ORDER BY x.request_line_id) FROM purchase_order_line_requests x WHERE x.po_line_id = pl.id), '{}') AS request_line_ids,
            coalesce((SELECT sum(l.qty_milli) FROM inv_doc_lines l JOIN inv_docs d ON d.id = l.doc_id
                      WHERE l.po_line_id = pl.id AND d.status IN ('confirmed', 'submitted', 'draft', 'returned')), 0) AS received_milli,
-           EXISTS (SELECT 1 FROM inv_doc_lines WHERE po_line_id = pl.id) AS referenced
+           (EXISTS (SELECT 1 FROM inv_doc_lines WHERE po_line_id = pl.id) OR EXISTS (SELECT 1 FROM request_line_stops WHERE po_line_id = pl.id)) AS referenced
     FROM purchase_order_lines pl WHERE pl.po_id = ${poId}`;
   return new Map(rows.map((r) => [r.id, { ...r, imageIds: r.imageIds.map(Number), requestLineIds: r.requestLineIds.map(Number) }]));
 }
@@ -533,6 +542,13 @@ async function prepareLines(db: Db, body: z.infer<typeof PoBody>, existing: Map<
     if (base === null || !fitsDecimals(base, m.decimals)) {
       throw badRequest(`「${m.name}」的采购数量换算后不是整${m.inventoryUnit}，请调整数量`);
     }
+    // 部门终止了一部分的行：那一部分不再要，数量里仍然算着，改版不能把它改没了
+    if (prev && Number(prev.stoppedMilli) > 0) {
+      if (prev.materialId !== m.id) throw unprocessable('PO_LINE_STOPPED', `「${m.name}」所在行有部门终止的数量，不能更换物料`);
+      const floor = Number(prev.stoppedMilli) + prev.receivedMilli;
+      if (base < prev.baseQtyMilli && base < floor)
+        throw unprocessable('PO_QTY_BELOW_STOPPED', `「${m.name}」已收货加上部门终止的有 ${formatQty(floor)} ${m.inventoryUnit}，数量不能再少（终止的不会到货，不用改版）`);
+    }
     if (prev && prev.receivedMilli > 0) {
       if (prev.materialId !== m.id) throw unprocessable('PO_LINE_RECEIVED', `「${m.name}」所在行已有收货，不能更换物料`);
       // 称重物料按实际称重收货，可以比订购数量多出容差（v0.7.13）：数量没改的照旧；改了的，已收货不超过新数量加容差就行
@@ -569,23 +585,27 @@ async function prepareLines(db: Db, body: z.infer<typeof PoBody>, existing: Map<
  * 在没撤销的询价单里的需求行（v0.7.30）只能由那张询价单转采购单（sourcingEventId 是这张采购单来自的询价单）。
  * 加锁顺序：采购单 → 需求单。去掉关联（删行、撤回采购单）不需要审核权限，需求行回到「未下单」。
  */
-async function checkRequestLinks(tx: Tx, poId: number | null, lines: PreparedLine[], existing: Map<number, ExistingLine>, actor: Actor, sourcingEventId: number | null) {
+async function checkRequestLinks(tx: Tx, poId: number | null, lines: PreparedLine[], existing: Map<number, ExistingLine>, actor: Actor, sourcingEventId: number | null, keeper = false) {
   const all = lines.flatMap((l) => l.requestLineIds);
   if (new Set(all).size !== all.length) throw badRequest('同一行需求在一张采购单里只能出现一次');
   if (all.length === 0) return;
   const before = new Set([...existing.values()].flatMap((l) => l.requestLineIds));
   const added = all.filter((r) => !before.has(r));
   if (added.length > 0) {
-    if (!can(actor, 'request.review')) throw forbidden('当前账号不能把需求单转成采购单');
+    // keeper：库管直接下单（docs/DEPT_ASSETS.md 第 7.2 节），该不该由他下在 keeper-order.ts 核过
+    if (!keeper && !can(actor, 'request.review')) throw forbidden('当前账号不能把需求单转成采购单');
     await tx`
       SELECT r.id FROM purchase_requests r
       WHERE r.id IN (SELECT request_id FROM purchase_request_lines WHERE id IN ${tx(added)})
       ORDER BY r.id FOR UPDATE`;
   }
-  const rows = await tx<{ id: number; name: string; materialId: number | null; status: string; docNo: string; takenBy: string | null; inSourcing: string | null; issued: boolean }[]>`
-    SELECT l.id, l.name, l.material_id, r.status, r.doc_no,
+  const rows = await tx<
+    { id: number; name: string; materialId: number | null; status: string; docNo: string; takenBy: string | null; inSourcing: string | null; issued: boolean; held: boolean; stopping: boolean }[]
+  >`
+    SELECT l.id, l.name, l.material_id, r.status, r.doc_no, ${requestLineStopLiveSql(tx)} AS stopping,
            -- 整行从库存领用、补发齐了的（8.1.10 核库转领用；8.2.6 起补发也算）不再买
            ${requestLineIssuedSql(tx)} >= l.qty_milli AS issued,
+           ${requestLineHeldSql(tx)} > 0 AND ${requestLineIssuedSql(tx)} + ${requestLineHeldSql(tx)} >= l.qty_milli AS held,
            (SELECT po.doc_no FROM purchase_order_line_requests x JOIN purchase_order_lines pl ON pl.id = x.po_line_id
               JOIN purchase_orders po ON po.id = pl.po_id
              WHERE x.request_line_id = l.id AND po.status <> 'cancelled' ${poId ? tx`AND po.id <> ${poId}` : tx``} LIMIT 1) AS taken_by,
@@ -602,7 +622,9 @@ async function checkRequestLinks(tx: Tx, poId: number | null, lines: PreparedLin
       if (r.materialId !== null && Number(r.materialId) !== l.materialId) throw unprocessable('REQUEST_MATERIAL_MISMATCH', `「${r.name}」的物料与需求单不一致`);
       if (before.has(rid)) continue;
       if (r.status !== 'approved') throw conflict('REQUEST_NOT_APPROVED', `需求单 ${r.docNo} 还没通过审核，不能转采购单`);
+      if (r.stopping) throw conflict('REQUEST_LINE_STOPPED', `「${r.name}」部门已经终止、或在等终止确认（需求单 ${r.docNo}），不能转采购单`);
       if (r.issued) throw conflict('REQUEST_LINE_ISSUED', `「${r.name}」已经从库存领用，不用再买`);
+      if (r.held) throw conflict('REQUEST_LINE_HELD', `「${r.name}」总仓已经留好货，等库管发，不用再买`);
       if (r.takenBy) throw conflict('REQUEST_LINE_ORDERED', `「${r.name}」已经在采购单 ${r.takenBy} 里`, { docNo: r.takenBy });
       if (r.inSourcing) throw conflict('REQUEST_LINE_IN_SOURCING', `「${r.name}」在询价单 ${r.inSourcing} 里，请定标后从询价单转采购单`, { docNo: r.inSourcing });
     }
@@ -614,7 +636,7 @@ async function syncLines(tx: Tx, poId: number, lines: PreparedLine[], existing: 
   const keep = new Set(lines.filter((l) => l.id).map((l) => l.id!));
   for (const prev of existing.values()) {
     if (keep.has(prev.id)) continue;
-    if (prev.referenced) throw unprocessable('PO_LINE_RECEIVED', '已有收货记录的明细不能删除，可把数量改为已收货数量');
+    if (prev.referenced) throw unprocessable('PO_LINE_RECEIVED', '已有收货或终止记录的明细不能删除，可把数量改少');
     await tx`DELETE FROM purchase_order_lines WHERE id = ${prev.id}`;
   }
   let nextNo = Math.max(0, ...[...existing.values()].map((l) => l.lineNo)) + 1;
@@ -860,18 +882,31 @@ export function poRequestHashOf(raw: unknown) {
   return poRequestHash(parse(PoBody, raw), parse(Meta, raw));
 }
 
-export async function createPo(deps: Deps, raw: unknown, actor: Actor, opts: { backfillReceiptId?: number; ip?: string; deptConfirm?: boolean; sourcingEventId?: number } = {}) {
+export async function createPo(
+  deps: Deps,
+  raw: unknown,
+  actor: Actor,
+  opts: {
+    backfillReceiptId?: number;
+    ip?: string;
+    deptConfirm?: boolean;
+    sourcingEventId?: number;
+    /** 库管直接下单：编号按它自己的业务类型记，摘要是库管选的供应商与需求行（价格、数量由服务端算，重提时可能变了） */
+    keeperOp?: { type: 'keeper_order'; requestHash: string };
+  } = {},
+) {
   const meta = parse(CreateInput, raw);
   const body = parse(PoBody, raw);
   if (meta.approveNow && !can(actor, 'inventory.approve')) throw forbidden('当前账号不能确认采购单，请提交给负责人');
   assertNotFuture(body.orderDate, deps.config.timezone);
   if (body.expectedDate && body.expectedDate < body.orderDate) throw badRequest('预计到货日期不能早于下单日期');
-  const requestHash = poRequestHash(body, meta, opts);
+  const requestHash = opts.keeperOp?.requestHash ?? poRequestHash(body, meta, opts);
+  const opType = opts.keeperOp?.type ?? 'purchase_order';
   const findExisting = async (db: Db) => {
     const [row] = await db<{ opType: string; requestHash: string; refId: number }[]>`
       SELECT op_type, request_hash, ref_id FROM idempotency_keys WHERE key = ${meta.clientKey}`;
     if (!row) return null;
-    if (row.opType !== 'purchase_order' || row.requestHash !== requestHash) {
+    if (row.opType !== opType || row.requestHash !== requestHash) {
       throw conflict('IDEMPOTENCY_CONFLICT', '该操作编号已用于另一张不同的单据，请刷新页面后重新填写');
     }
     return row.refId;
@@ -884,6 +919,7 @@ export async function createPo(deps: Deps, raw: unknown, actor: Actor, opts: { b
       await lockOpKey(tx, meta.clientKey);
       const existing = await findExisting(tx);
       if (existing) return { id: existing, replayed: true };
+      if (opts.keeperOp) await assertNotFenced(tx, meta.clientKey, opts.keeperOp.type, () => conflict('OP_ABANDONED', '这次下单已确认作废，没有下；还要的话请重新点下单'));
       // 从询价单转（v0.7.29）：锁询价单一行、核对已定标（同一张询价单只转一张由唯一索引兜底）
       if (opts.sourcingEventId) {
         const [ev] = await tx<{ status: string }[]>`SELECT status FROM sourcing_events WHERE id = ${opts.sourcingEventId} FOR UPDATE`;
@@ -896,7 +932,7 @@ export async function createPo(deps: Deps, raw: unknown, actor: Actor, opts: { b
       const ch = resolveChannel(await loadPurchaseRules(tx), body, sup.defaultChannel);
       if (body.contractId && method.supplierId) await assertContractForPo(tx, body.contractId, method.supplierId, body.orderDate);
       const lines = await prepareLines(tx, body, new Map());
-      await checkRequestLinks(tx, null, lines, new Map(), actor, opts.sourcingEventId ?? null);
+      await checkRequestLinks(tx, null, lines, new Map(), actor, opts.sourcingEventId ?? null, !!opts.keeperOp);
       await checkImages(tx, lines);
       const settings = await loadInventorySettings(tx);
       const docNo = await nextDocNo(tx, 'purchase_order', 'CG', body.orderDate);
@@ -918,7 +954,7 @@ export async function createPo(deps: Deps, raw: unknown, actor: Actor, opts: { b
       await tx`UPDATE purchase_orders SET total_cents = ${total} WHERE id = ${newId}`;
       await tx`
         INSERT INTO idempotency_keys (key, op_type, request_hash, ref_id, staff_id)
-        VALUES (${meta.clientKey}, 'purchase_order', ${requestHash}, ${newId}, ${actor.id})`;
+        VALUES (${meta.clientKey}, ${opType}, ${requestHash}, ${newId}, ${actor.id})`;
       await logApproval(tx, 'purchase_order', newId, 'create', actor.id, '', 1);
       if (meta.action === 'submit') await submitLocked(tx, await lockPo(tx, newId), actor, meta.approveNow, deps.config.timezone, opts.deptConfirm);
       await writeAudit(tx, {
@@ -1057,6 +1093,25 @@ export async function submitPo(deps: Deps, poId: number, actor: Actor, approveNo
   return getPo(deps.sql, poId);
 }
 
+/**
+ * 自动补货的草稿自动提交（店主 2026-12-25，docs/DEPT_ASSETS.md 第 7.2 节，默认关）：只有提交就能生效、不用谁审批的才提交；
+ * 要审批、到了询价门槛、供应商没准入的整个撤回，留着草稿等人看。返回提交成了没有。
+ */
+export async function submitPoIfFree(deps: Pick<Deps, 'sql' | 'config'>, poId: number, actor: Actor): Promise<boolean> {
+  try {
+    await deps.sql.begin(async (tx) => {
+      await setTxTimeouts(tx);
+      await submitLocked(tx, await lockPo(tx, poId), actor, false, deps.config.timezone);
+      const [po] = await tx<{ status: string }[]>`SELECT status FROM purchase_orders WHERE id = ${poId}`;
+      if (po?.status !== 'approved') throw conflict('NEEDS_APPROVAL', '要审批，留着草稿');
+    });
+    return true;
+  } catch (error) {
+    if (error instanceof AppError && error.status < 500) return false;
+    throw error;
+  }
+}
+
 /** 同意（v0.7.30 起走审批中心）：同意的是当前这一级，最后一级同意后采购单确认（默认规则下一次就确认，与以前一样） */
 export async function approvePo(deps: Deps, poId: number, actor: Actor, raw: unknown = {}) {
   const fence = parse(ApprovalFence, raw ?? {});
@@ -1178,11 +1233,12 @@ export async function closePo(deps: Deps, poId: number, raw: unknown, actor: Act
 export async function backfillPo(deps: Deps, raw: unknown, actor: Actor, ip?: string) {
   const input = parse(z.object({ receiptDocId: id, clientKey: z.uuid(), approveNow: z.boolean().default(false), note: z.string().trim().max(200).default('') }), raw);
   const [rc] = await deps.sql<
-    { id: number; docType: string; status: string; supplierId: number; docDate: string; purchaseOrderId: number | null; docNo: string; urgent: boolean; departmentId: number | null }[]
+    { id: number; docType: string; status: string; supplierId: number | null; docDate: string; purchaseOrderId: number | null; docNo: string; urgent: boolean; departmentId: number | null }[]
   >`
     SELECT d.id, d.doc_type, d.status, d.supplier_id, d.doc_date, d.purchase_order_id, d.doc_no, d.urgent, w.department_id
     FROM inv_docs d LEFT JOIN warehouses w ON w.id = d.warehouse_id WHERE d.id = ${input.receiptDocId}`;
   if (!rc || rc.docType !== 'receipt') throw notFound('收货单不存在');
+  if (rc.supplierId === null) throw conflict('NO_SUPPLIER', '部门自己买的没有供应商，钱走报销，不用补采购单');
   if ((await deps.sql`SELECT 1 FROM gf_petty_receipts WHERE receipt_id=${rc.id}`).length) throw conflict('GF_PETTY_LINKED', '负责人自购已审批并关联原打款，不再补采购单');
   if (rc.urgent && input.approveNow) throw badRequest('急采的补单提交即确认，不用再选「提交并确认」');
   if (rc.status !== 'confirmed') throw unprocessable('BACKFILL_SOURCE_INVALID', '只有已生效的收货单可以补采购单');
@@ -1247,7 +1303,7 @@ export function registerPurchasingRoutes(app: FastifyInstance, deps: Deps) {
     const [row] = await sql<{ id: number }[]>`SELECT id FROM purchase_orders WHERE client_key = ${key}`;
     return row ? { found: true, po: await getPo(sql, row.id) } : { found: false };
   });
-  app.get('/api/purchase-orders/:id', { preSerialization: priceGuard, preHandler: guard('inventory.read') }, async (req) => {
+  app.get('/api/purchase-orders/:id', { preSerialization: poPriceGuard, preHandler: guard('inventory.read') }, async (req) => {
     const id = poId(req);
     // 8.1.10：补单采购单的急采要补合同时写着期限（CK19）
     return { ...(await getPo(sql, id)), contractDue: await poContractDue(sql, id, deps.config.timezone) };

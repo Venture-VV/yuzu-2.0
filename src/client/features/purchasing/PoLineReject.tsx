@@ -6,7 +6,7 @@
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Ban, RotateCcw } from 'lucide-react';
-import { REJECT_FOLLOWUP_LABELS, type PoLine, type PurchaseOrder } from '@shared/purchasing';
+import { poLineDue, REJECT_FOLLOWUP_LABELS, type PoLine, type PurchaseOrder } from '@shared/purchasing';
 import { formatQty } from '@shared/quantity';
 import { errorMessage, UncertainError } from '../../lib/api';
 import { sendErpOp, useErpRecorded } from '../../lib/erpPending';
@@ -161,7 +161,7 @@ export function ReissueReceiptHint({ po }: { po: PurchaseOrder }) {
     <Notice tone="warning" title="本次为拒收补发" data-testid="receipt-reissue-context">
       <ul className="space-y-0.5">
         {lines.map((l) => {
-          const expected = Math.min(l.breakdown.reject.reissueRequestedMilli, Math.max(0, l.baseQtyMilli - l.receivedMilli));
+          const expected = Math.min(l.breakdown.reject.reissueRequestedMilli, Math.max(0, poLineDue(l) - l.receivedMilli));
           const rks = [...new Set(l.breakdown.reject.followUps.filter((f) => f.kind === 'reissue_requested').map((f) => f.receipt.docNo))];
           return (
             <li key={l.id}>

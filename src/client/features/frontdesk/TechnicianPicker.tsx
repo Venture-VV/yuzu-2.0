@@ -29,6 +29,7 @@ export function TechnicianPicker({
   onPick,
   onCancel,
   mode,
+  held,
 }: {
   item: ServiceItem;
   /** 在项目卡片上点的价格档（价格不跟等级时按它计价） */
@@ -42,6 +43,8 @@ export function TechnicianPicker({
   onCancel: () => void;
   /** 下单台（出单，钟单进钟房等上钟）还是补单台（不出单，钟单记成已做完） */
   mode: 'order' | 'supplement';
+  /** 下单时别处正在安排的技师（防并发 BK25），按编号 */
+  held?: ReadonlyMap<string, string>;
 }) {
   const [gender, setGender] = useState<'all' | 'male' | 'female'>('all');
   const order = mode === 'order';
@@ -132,6 +135,9 @@ export function TechnicianPicker({
                           ? `${formatTime(q.booking.startsAt)} 有预约，已锁给预约的客人`
                           : null;
             const why = (t.listed || !order ? null : '未挂牌') ?? rotationWhy;
+            // 点钟、扩钟能排给正忙的，先写明要等
+            const waits = order && callType !== 'rotation' && q?.busy;
+            const by = held?.get(String(t.id));
             const charged = tierFor(t, item, tier, rules.tierByGrade);
             const price = tierPrice(item.prices, charged);
             return (
@@ -152,6 +158,12 @@ export function TechnicianPicker({
                   <span>{gradeLabel(t.grade)}</span>
                   {!why && price !== null && <Money cents={price} className="text-[12.5px] font-bold text-ink-2" />}
                 </span>
+                {!why && waits && <span className="text-[12px] font-semibold text-ember-deep">在钟上或已派钟，点他要等</span>}
+                {!why && by && (
+                  <span className="text-[12px] font-semibold text-yuzu-deep" data-testid={`tech-held-${t.techNo}`}>
+                    {by}
+                  </span>
+                )}
                 <span className={cn('mt-auto pt-0.5 text-[12px] font-semibold', why ? 'text-clay' : t.todayClocks === fewest ? 'text-pine' : 'text-ink-4')}>
                   {why ??
                     `${order && callType === 'rotation' && t.queue?.position ? `排第 ${t.queue.position} · ` : ''}今日 ${t.todayClocks} 钟${t.todayClocks === fewest ? ' · 钟最少' : ''}${

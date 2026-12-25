@@ -10,6 +10,7 @@ import { Plus } from 'lucide-react';
 import type { InvDocSummary } from '@shared/inventory';
 import { formatAmount } from '@shared/money';
 import type { UrgentContractDueRow } from '@shared/purchasing';
+import { DOC_ROW } from '../../lib/docRow';
 import { api, errorMessage } from '../../lib/api';
 import { useCan } from '../../lib/session';
 import { cn, formatDateTime } from '../../lib/utils';
@@ -140,7 +141,8 @@ export function UrgentPage() {
                     type="button"
                     onClick={() => set({ doc: String(d.id) })}
                     className={cn(
-                      'grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-4 py-3 text-left hover:bg-paper-2 md:grid-cols-[150px_minmax(0,1fr)_120px_auto]',
+                      'grid w-full items-center gap-x-4 gap-y-1 px-4 py-3 text-left hover:bg-paper-2 md:grid-cols-[150px_minmax(0,1fr)_120px_minmax(96px,auto)]',
+                      DOC_ROW.grid,
                       openId === d.id && 'bg-pine-tint/40',
                     )}
                     data-testid={`urgent-row-${d.id}`}
@@ -149,7 +151,7 @@ export function UrgentPage() {
                       {d.docNo}
                       <span className="block font-sans text-[12px] font-medium text-ink-3">{d.docDate}</span>
                     </span>
-                    <span className="min-w-0">
+                    <span className={DOC_ROW.summary}>
                       <span className="block truncate text-[13.5px] font-semibold">
                         {d.warehouseName ?? '—'} · {d.summary || '—'}
                       </span>
@@ -157,8 +159,8 @@ export function UrgentPage() {
                         {d.partyName ?? '—'} · {d.createdByName} 登记 · {formatDateTime(d.createdAt)}
                       </span>
                     </span>
-                    {d.amountCents !== null ? <Money cents={d.amountCents} className="hidden text-right text-[14px] font-bold md:block" /> : <span className="hidden md:block" />}
-                    <span className="flex flex-wrap items-center justify-end gap-1.5">{stage ? <Badge tone={stage.tone}>{stage.label}</Badge> : <StatusChip status={d.status} />}</span>
+                    <span className={DOC_ROW.amount}>{d.amountCents !== null && <Money cents={d.amountCents} className="text-[14px] font-bold" />}</span>
+                    <span className={DOC_ROW.status}>{stage ? <Badge tone={stage.tone}>{stage.label}</Badge> : <StatusChip status={d.status} />}</span>
                   </button>
                 </li>
               );
@@ -194,14 +196,14 @@ function ContractDueList({ due, onOpen }: { due: UseQueryResult<UrgentContractDu
           <button
             type="button"
             onClick={() => onOpen(r)}
-            className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-4 py-3 text-left hover:bg-paper-2 md:grid-cols-[150px_minmax(0,1fr)_120px_auto]"
+            className={cn('grid w-full items-center gap-x-4 gap-y-1 px-4 py-3 text-left hover:bg-paper-2 md:grid-cols-[150px_minmax(0,1fr)_120px_minmax(96px,auto)]', DOC_ROW.grid)}
             data-testid={`urgent-contract-${r.receiptId}`}
           >
             <span className="num text-[13.5px] font-bold">
               {r.docNo}
               <span className="block font-sans text-[12px] font-medium text-ink-3">{r.docDate}</span>
             </span>
-            <span className="min-w-0">
+            <span className={DOC_ROW.summary}>
               <span className="block truncate text-[13.5px] font-semibold">
                 {r.supplierName} · {r.departmentName ?? '—'}
               </span>
@@ -209,8 +211,10 @@ function ContractDueList({ due, onOpen }: { due: UseQueryResult<UrgentContractDu
                 {r.poNo ? `补单采购单 ${r.poNo}` : '还没补采购单（先补单，再补合同）'} · 期限 {r.dueOn}
               </span>
             </span>
-            <Money cents={r.amountCents} className="hidden text-right text-[14px] font-bold md:block" />
-            <span className="flex flex-wrap items-center justify-end gap-1.5">
+            <span className={DOC_ROW.amount}>
+              <Money cents={r.amountCents} className="text-[14px] font-bold" />
+            </span>
+            <span className={DOC_ROW.status}>
               <Badge tone={r.daysLeft < 0 ? 'clay' : 'yuzu'}>{r.daysLeft < 0 ? `超期 ${-r.daysLeft} 天` : `还剩 ${r.daysLeft} 天`}</Badge>
             </span>
           </button>

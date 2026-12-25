@@ -25,6 +25,7 @@ import { currentStoreId } from '../lib/store-context';
 import { setTxTimeouts } from '../lib/tx';
 import { idParam, parse } from '../lib/validate';
 import { roomCategoriesAdmin } from './room-center';
+import { assertSessionsKept, groupDispatchIds } from './room-dispatch';
 import { loadRoomRules } from './rooms';
 import { lockLedger } from './spaces';
 import { lockCategories } from './table-types';
@@ -230,6 +231,8 @@ export async function placeHotelRooms(deps: Deps, id: number, raw: unknown, ctx:
         : [];
       if (busy.length) throw conflict('ROOM_IN_USE', `${busy.map((b) => b.roomNo).join('、')} 有人住：客房房型要改，退房或换房以后再移`);
 
+      // 移到组头不派技师的房型：房里还有派不了钟的钟单整批拒绝（JG57，写前写后各取一次，room-dispatch.ts）
+      const dispatching = await groupDispatchIds(tx);
       const moved: string[] = [];
       const created: string[] = [];
       const setSpace = async (sid: number) => {
@@ -269,6 +272,7 @@ export async function placeHotelRooms(deps: Deps, id: number, raw: unknown, ctx:
         await setSpace(sid);
       }
       if (!moved.length && !created.length) return;
+      await assertSessionsKept(tx, dispatching);
       await writeAudit(tx, {
         staffId: ctx.actor.id,
         action: 'room_category',

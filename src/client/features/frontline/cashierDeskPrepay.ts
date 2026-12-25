@@ -202,6 +202,10 @@ export function depositWord(ds: readonly TagDeposit[]): string {
   return pre && dep ? '押金、预付' : pre ? '预付' : '押金';
 }
 
+/** 押着的一笔结账时怎么办：储值扣的退回原卡；团员结账时挂的账（CX100）写挂到哪个单位、最后转成应收；别的自动抵 */
+export const heldNote = (d: Pick<TagDeposit, 'method' | 'accountName'>): string =>
+  d.method === 'wallet' ? '结账时退回会员储值' : d.method === 'on_account' ? `挂到 ${d.accountName ?? '协议单位'}，团队一起结账时转成应收` : '结账时自动抵';
+
 export function prepaidNote(deposits: readonly TagDeposit[] | undefined, visitId?: number): string | null {
   const held = (deposits ?? []).filter((d) => d.status === 'held' && (visitId === undefined || d.visitId === visitId));
   if (!held.length) return null;

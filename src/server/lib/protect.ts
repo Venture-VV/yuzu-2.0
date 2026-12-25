@@ -142,6 +142,8 @@ const PUBLIC_PREFIX = '/api/public/';
 
 export interface ProtectionStats {
   inFlight: number;
+  /** 长轮询里只是在等的（不占名额） */
+  waiting: number;
   lagMs: number;
   overloaded: boolean;
   shed: number;
@@ -186,6 +188,11 @@ function reject(reply: FastifyReply, status: number, code: string, message: stri
   return reply.code(status).send({ error: { code, message } });
 }
 
+/** 每个请求怎么转成「只是在等」（gate 里登记） */
+const parkers = new WeakMap<FastifyRequest, () => void>();
+/** 长轮询开始等：不再占「同时在处理的请求」名额；重复调用没有影响 */
+export const parkRequest = (req: FastifyRequest): void => parkers.get(req)?.();
+
 export function createProtection(cfg: ProtectionConfig): Protection {
   const allow = buildAllowList(cfg.allowCidrs);
   const lag = cfg.maxLagMs > 0 ? lagMonitor() : null;
@@ -197,6 +204,7 @@ export function createProtection(cfg: ProtectionConfig): Protection {
   }, 60_000);
   sweeper.unref();
   let inFlight = 0;
+  let waiting = 0;
   const counters = { shed: 0, limited: 0, denied: 0 };
   const counted = new WeakSet<FastifyRequest>();
 
@@ -223,6 +231,12 @@ export function createProtection(cfg: ProtectionConfig): Protection {
       reply.raw.once('close', () => {
         if (counted.delete(req)) inFlight -= 1;
       });
+      parkers.set(req, () => {
+        if (!counted.delete(req)) return;
+        inFlight -= 1;
+        waiting += 1;
+        reply.raw.once('close', () => (waiting -= 1));
+      });
       return undefined;
     },
 
@@ -243,7 +257,7 @@ export function createProtection(cfg: ProtectionConfig): Protection {
     },
 
     stats() {
-      return { inFlight, lagMs: Math.round(lag?.current() ?? 0), overloaded: overloaded(), ...counters };
+      return { inFlight, waiting, lagMs: Math.round(lag?.current() ?? 0), overloaded: overloaded(), ...counters };
     },
 
     close() {

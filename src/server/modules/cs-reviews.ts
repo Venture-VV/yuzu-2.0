@@ -88,6 +88,7 @@ import { currentStoreId } from '../lib/store-context';
 import { dateSchema, idParam, parse } from '../lib/validate';
 import { bindAttachments, loadOrg, notify, NOT_EMPLOYEE_ROLES, registerAttachmentRef, registerNotificationVisibility } from './oa/index';
 import { departmentsOfReviews, deptTracksOfReviews, headCcsOfReviews, markReviewSeen, myUnreadReviewIds, pendingAlertsOf } from './cs-reviews-track';
+import { settingRow } from '../lib/store-settings';
 
 const IMAGE_REF = 'cs_review';
 const EVENT_IMAGE_REF = 'cs_review_event';
@@ -108,7 +109,7 @@ function assertEmployee(actor: Actor) {
 // ───────────────────────── 应用开关设置 ─────────────────────────
 
 export async function loadCsReviewSettings(db: Db): Promise<CsReviewSettings> {
-  const [row] = await db<{ value: Partial<CsReviewSettings> }[]>`SELECT value FROM settings WHERE key = ${CS_REVIEWS_SETTINGS_KEY}`;
+  const row = await settingRow<Partial<CsReviewSettings>>(db, CS_REVIEWS_SETTINGS_KEY);
   return normalizeCsReviewSettings(row?.value ?? DEFAULT_CS_REVIEW_SETTINGS);
 }
 

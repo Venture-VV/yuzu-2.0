@@ -47,7 +47,9 @@ import { PendingPanel, pendingFor, useFrontdeskOp, useFrontdeskPending } from '.
 import { PrintButton } from '../print/PrintButton';
 import { SWIPE_TEXT, useDeskCardSwipe, type CardMessage } from './deskCard';
 import { ArrangeColumn } from './RoomArrangeColumn';
+import { useGuestPlan } from './guestPlan';
 import { roomGone, useArrangeHolds } from './RoomArrangeHolds';
+import { useArrangeTechs } from './RoomArrangeTechs';
 import { GuestMassageAlerts, canViewGuestMassageOrders } from './GuestMassageAlerts';
 import { bindNightSlips } from './NightSlip';
 import {
@@ -237,6 +239,10 @@ export function RoomArrangePage() {
     canOverrideRoomFit,
   });
   const excluded = new Set(board?.autoExcluded ?? []);
+  // 别处正在给同一位客人安排、加单、结账（防并发 BK30）：刷上手牌就问，先不安排的只清掉这一位的手牌
+  const planAsk = useGuestPlan(op.locked ? [] : rows.flatMap((r) => (r.guest ? [r.guest] : [])), (visitId) =>
+    setRows((list) => list.map((r) => (r.guest?.visitId === visitId ? { ...r, tag: '', guest: null, lookupError: null } : r))),
+  );
   const holds = useArrangeHolds({
     rooms: board?.rooms ?? [],
     rows,
@@ -256,6 +262,27 @@ export function RoomArrangePage() {
         room,
         `${why}，${who}另排：`,
       );
+    },
+  });
+  /** 选好技师：预约里固定的那位记扩钟，别的点钟；null 改回轮排 */
+  const setTech = (rowId: string, techId: number | null) => {
+    const bk = rows.find((x) => x.id === rowId)?.booking ?? null;
+    const nextCall = techId !== null && bk && bookingCallType(bk.bookingType, bk.technicianId, techId) === 'call' ? 'call' : 'designated';
+    patch(rowId, { techId, techText: '', callType: nextCall });
+  };
+  // 技师先占住（防并发 BK25）
+  const techHolds = useArrangeTechs({
+    clock,
+    rows,
+    locked: op.locked,
+    refetch: () => clockQ.refetch(),
+    set: setTech,
+    release: (ids, why) => {
+      setRows((list) => list.map((r) => (ids.includes(r.id) ? { ...r, techId: null, techText: '' } : r)));
+      setProblems([]);
+      setConfirm(null);
+      const who = `第 ${rows.flatMap((r, i) => (ids.includes(r.id) ? [i + 1] : [])).join('、')} 位`;
+      setAutoNote({ tone: 'warning', title: `${why}：${who}换一位技师，不填就轮排（手牌、项目、房间都还在）`, lines: [] });
     },
   });
   /** 能勾的房型（按康美养生面板大类及旗下房型分组，剔除全员不参加自动排房的整组） */
@@ -586,11 +613,9 @@ export function RoomArrangePage() {
       onItem={() => setPicking({ id: r.id, what: 'item' })}
       onClearItem={() => patch(r.id, { itemId: null, tier: null, booking: null, callType: 'designated', overrideRoomFit: false })}
       onTier={(tier) => patch(r.id, { tier })}
-      onTech={(techId) => {
-        const bk = r.booking ?? null;
-        const nextCall = techId === null ? 'designated' : bk && bookingCallType(bk.bookingType, bk.technicianId, techId) === 'call' ? 'call' : 'designated';
-        patch(r.id, { techId, techText: '', callType: nextCall });
-      }}
+      onTech={(techId) => (techId === null ? setTech(r.id, null) : techHolds.choose(r, techId))}
+      techHeld={techHolds.held}
+      techAhead={r.techId === null ? null : techHolds.ahead(r.techId, r.guest?.visitId ?? null)}
       onTechText={(techText) => patch(r.id, { techText })}
       canManualCall={canManualCall}
       onCallType={(callType) => patch(r.id, { callType })}
@@ -980,7 +1005,9 @@ export function RoomArrangePage() {
         }}
         onClose={() => setPicking(null)}
       />
+      {planAsk}
       {holds.dialog}
+      {techHolds.dialog}
       <ItemPickerDialog
         open={picking?.what === 'item' && !!active}
         title={`第 ${activeN} 位 · 选项目`}

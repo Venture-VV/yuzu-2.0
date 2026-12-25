@@ -1,0 +1,49 @@
+-- yuzu:no-transaction
+-- 1083_dept_items.sql 的外键与 CHECK 校验（新表没有旧数据；inv_docs 新列全为空，放宽的约束现有数据照旧满足）。
+-- 风险已知：VALIDATE 只取 SHARE UPDATE EXCLUSIVE 锁，不挡读写；只读一遍 inv_docs、idempotency_keys、op_fences。
+-- 回滚：docs/rollback/1084_dept_items_validate.down.sql。
+
+ALTER TABLE virtual_assets VALIDATE CONSTRAINT virtual_assets_department_id_fkey;
+ALTER TABLE virtual_assets VALIDATE CONSTRAINT virtual_assets_keeper_id_fkey;
+ALTER TABLE virtual_assets VALIDATE CONSTRAINT virtual_assets_created_by_fkey;
+ALTER TABLE virtual_assets VALIDATE CONSTRAINT virtual_assets_confirmed_by_fkey;
+ALTER TABLE virtual_assets VALIDATE CONSTRAINT virtual_assets_stopped_by_fkey;
+ALTER TABLE virtual_assets VALIDATE CONSTRAINT virtual_assets_name_check;
+ALTER TABLE virtual_assets VALIDATE CONSTRAINT virtual_assets_kind_check;
+ALTER TABLE virtual_assets VALIDATE CONSTRAINT virtual_assets_text_check;
+ALTER TABLE virtual_assets VALIDATE CONSTRAINT virtual_assets_cost_check;
+ALTER TABLE virtual_assets VALIDATE CONSTRAINT virtual_assets_expires_check;
+ALTER TABLE virtual_assets VALIDATE CONSTRAINT virtual_assets_remind_check;
+ALTER TABLE virtual_assets VALIDATE CONSTRAINT virtual_assets_status_check;
+ALTER TABLE virtual_assets VALIDATE CONSTRAINT virtual_assets_confirmed_check;
+ALTER TABLE virtual_assets VALIDATE CONSTRAINT virtual_assets_stopped_check;
+
+ALTER TABLE virtual_asset_events VALIDATE CONSTRAINT virtual_asset_events_asset_id_fkey;
+ALTER TABLE virtual_asset_events VALIDATE CONSTRAINT virtual_asset_events_created_by_fkey;
+ALTER TABLE virtual_asset_events VALIDATE CONSTRAINT virtual_asset_events_kind_check;
+ALTER TABLE virtual_asset_events VALIDATE CONSTRAINT virtual_asset_events_detail_check;
+ALTER TABLE virtual_asset_events VALIDATE CONSTRAINT virtual_asset_events_cost_check;
+ALTER TABLE virtual_asset_events VALIDATE CONSTRAINT virtual_asset_events_note_check;
+
+ALTER TABLE dept_returns VALIDATE CONSTRAINT dept_returns_store_id_fkey;
+ALTER TABLE dept_returns VALIDATE CONSTRAINT dept_returns_department_id_fkey;
+ALTER TABLE dept_returns VALIDATE CONSTRAINT dept_returns_warehouse_id_fkey;
+ALTER TABLE dept_returns VALIDATE CONSTRAINT dept_returns_issue_doc_id_fkey;
+ALTER TABLE dept_returns VALIDATE CONSTRAINT dept_returns_created_by_fkey;
+ALTER TABLE dept_returns VALIDATE CONSTRAINT dept_returns_handled_by_fkey;
+ALTER TABLE dept_returns VALIDATE CONSTRAINT dept_returns_text_check;
+ALTER TABLE dept_returns VALIDATE CONSTRAINT dept_returns_status_check;
+ALTER TABLE dept_returns VALIDATE CONSTRAINT dept_returns_next_step_check;
+ALTER TABLE dept_returns VALIDATE CONSTRAINT dept_returns_handled_check;
+
+ALTER TABLE dept_return_lines VALIDATE CONSTRAINT dept_return_lines_return_id_fkey;
+ALTER TABLE dept_return_lines VALIDATE CONSTRAINT dept_return_lines_material_id_fkey;
+ALTER TABLE dept_return_lines VALIDATE CONSTRAINT dept_return_lines_qty_check;
+ALTER TABLE dept_return_lines VALIDATE CONSTRAINT dept_return_lines_note_check;
+
+ALTER TABLE inv_docs VALIDATE CONSTRAINT inv_docs_dept_return_id_fkey;
+ALTER TABLE inv_docs VALIDATE CONSTRAINT inv_docs_dept_return_kind_check;
+ALTER TABLE inv_docs VALIDATE CONSTRAINT inv_docs_issue_return_source_check;
+
+ALTER TABLE idempotency_keys VALIDATE CONSTRAINT idempotency_keys_op_type_check;
+ALTER TABLE op_fences VALIDATE CONSTRAINT op_fences_op_type_check;

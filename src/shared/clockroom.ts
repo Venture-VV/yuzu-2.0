@@ -30,6 +30,8 @@ export interface ClockroomRules {
   backToEnd: boolean;
   /** 轮钟不派给排在第一位的技师时必须写原因（默认是） */
   skipNeedsReason: boolean;
+  /** 点钟选了正忙的技师，先说前面还有几位、大约几点轮到，确认要等才排上（防并发 BK26，默认是） */
+  askQueued: boolean;
   /** 项目没有填时长时一钟按多少分钟（默认 60） */
   defaultMinutes: number;
   /** 快到钟提前几分钟提醒（默认 5） */
@@ -173,6 +175,7 @@ export const DEFAULT_CLOCKROOM_RULES: ClockroomRules = {
   rejectEndAfter: 3,
   backToEnd: true,
   skipNeedsReason: true,
+  askQueued: true,
   defaultMinutes: 60,
   remindMinutes: 5,
   extensionAsDesignated: false,
@@ -995,4 +998,18 @@ export interface CheckoutCommissionLine {
   /** 这一条的提成（分）：基本 + 奖励；扩钟已确认的按确认金额 */
   amount: number;
   callStatus: 'pending' | 'confirmed' | null;
+}
+
+/** 现在点他，前面还有几位（正在做的、派了还没做的都算）、大约几点轮到；同一位客人自己的钟不算 */
+export function aheadOf(
+  techId: number,
+  sessions: readonly Pick<BoardSession, 'technicianId' | 'visitId' | 'status' | 'plannedEnd' | 'minutes'>[],
+  now: number,
+  visitId: number | null = null,
+): { n: number; serving: boolean; freeAt: number } {
+  const mine = sessions.filter((s) => s.technicianId === techId && s.visitId !== visitId);
+  const serving = mine.find((s) => s.status === 'serving');
+  const from = serving?.plannedEnd ? Math.max(now, Date.parse(serving.plannedEnd)) : now;
+  const waiting = mine.filter((s) => s !== serving).reduce((a, s) => a + s.minutes, 0);
+  return { n: mine.length, serving: !!serving, freeAt: from + waiting * 60_000 };
 }

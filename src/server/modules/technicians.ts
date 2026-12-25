@@ -266,6 +266,7 @@ const ClockroomRulesInput = z.object({
   rejectEndAfter: z.number().int().min(0, '次数不能为负').max(20, '次数最多 20'),
   backToEnd: z.boolean(),
   skipNeedsReason: z.boolean(),
+  askQueued: z.boolean(),
   defaultMinutes: z.number().int().min(10, '一钟至少 10 分钟').max(240, '一钟最多 240 分钟'),
   remindMinutes: z.number().int().min(0).max(60, '提前提醒最多 60 分钟'),
   extensionAsDesignated: z.boolean(),

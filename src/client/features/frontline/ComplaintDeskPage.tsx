@@ -31,9 +31,11 @@ import { useServerNow } from '../../lib/serverClock';
 import { useCan, useSession } from '../../lib/session';
 import { cn, formatTime, isTypingTarget } from '../../lib/utils';
 import { DataTable, type DataColumn } from '../../components/DataTable';
+import { HeldMark } from '../../components/RecordHold';
 import { useToast } from '../../components/Toast';
 import { Badge, Kbd, Notice } from '../../components/ui';
 import { useDeskCardSwipe, type CardMessage } from './deskCard';
+import { RECORD_WORDS, useHeldSpots } from './deskHeld';
 import { AskPanel, useAsk } from './deskKit';
 import {
   complaintAccess,
@@ -171,6 +173,8 @@ export function ComplaintDeskPage() {
     toast({ tone: r.tone === 'ok' ? 'success' : r.tone === 'warn' ? 'info' : 'error', title: r.title, body: r.sub });
   };
   const refresh = () => void qc.invalidateQueries({ queryKey: ledgerKey });
+  // 先占住（防并发 BK29）：别处正在处理的那一条写着谁，点到先问
+  const held = useHeldSpots({ kind: 'complaint', words: RECORD_WORDS, kit, bad, refetch: () => qc.invalidateQueries({ queryKey: ledgerKey }) });
 
   // ── 就地问一句有选项时按的单个数字先等一下（读卡器打卡号时头几个字先进页面，照 LeisureDeskPage） ──
   const digitHold = useRef(createDigitHold()).current;
@@ -511,6 +515,10 @@ export function ComplaintDeskPage() {
     if (!access.handle) return bad(`${word}要值班经理及以上`, '派给值班经理（铃铛待办）暂未开放：先当面告诉值班经理');
     if (blocked()) return;
     setText('');
+    await held.run(String(r.remarkId), `手牌 ${r.tagCode} 的${r.tag}`, 'handle', () => resolveNow(r, word));
+  };
+  const resolveNow = async (r: ComplaintRow, word: string) => {
+    const complaint = isComplaintTag(r.tag);
     for (;;) {
       const v = await kit.askFor({
         title: `${complaint ? '处理客诉' : `${r.tag}标已处理`} · 手牌 ${r.tagCode}`,
@@ -839,6 +847,7 @@ export function ComplaintDeskPage() {
             {typeBadge(r)}
             {statusBadge(r)}
           </span>
+          <HeldMark text={held.texts.get(String(r.remarkId))} testId={`complaint-held-${r.remarkId}`} />
         </>
       ),
     },

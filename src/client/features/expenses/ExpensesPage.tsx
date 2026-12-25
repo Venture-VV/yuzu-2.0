@@ -11,6 +11,7 @@ import { PETTY_BACKFILL_LABELS } from '@shared/petty-uses';
 import { formatAmount } from '@shared/money';
 import { formatQty } from '@shared/quantity';
 import { channelText, RECEIVING_LABELS } from '@shared/purchasing';
+import { DOC_ROW } from '../../lib/docRow';
 import { errorMessage } from '../../lib/api';
 import { useCan, useSession } from '../../lib/session';
 import { cn, formatDateTime } from '../../lib/utils';
@@ -160,14 +161,14 @@ function ClaimsPage() {
                   <button
                     type="button"
                     onClick={() => open(c.id)}
-                    className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-4 py-3 text-left hover:bg-paper-2 md:grid-cols-[150px_minmax(0,1fr)_110px_110px_auto]"
+                    className={cn('grid w-full items-center gap-x-4 gap-y-1 px-4 py-3 text-left hover:bg-paper-2 md:grid-cols-[150px_minmax(0,1fr)_110px_110px_minmax(96px,auto)]', DOC_ROW.grid)}
                     data-testid={`claim-row-${c.id}`}
                   >
                     <span className="num text-[13.5px] font-bold">
                       {c.docNo}
                       <span className="block font-sans text-[12px] font-medium text-ink-3">{c.expenseDate}</span>
                     </span>
-                    <span className="min-w-0">
+                    <span className={DOC_ROW.summary}>
                       <span className="block truncate text-[13.5px] font-semibold">{c.summary || '—'}</span>
                       <span className="block truncate text-[12px] text-ink-3">
                         {c.department.name} · {c.handler.name} · {c.purpose}
@@ -179,11 +180,13 @@ function ClaimsPage() {
                       {PAY_SOURCE_LABELS[c.paySource]}
                       {c.advance && <span className="num block text-[12px] text-ink-3">{c.advance.docNo}</span>}
                     </span>
-                    <span className="flex flex-wrap items-center gap-1 justify-self-start md:justify-self-auto">
+                    <span className={cn('md:justify-start', DOC_ROW.status)}>
                       <Badge tone={STATUS_TONE[c.status]}>{CLAIM_STATUS_LABELS[c.status]}</Badge>
                       {c.overBudget && <Badge tone="clay">超预算</Badge>}
                     </span>
-                    <Money cents={c.amountCents} className="text-right font-bold" />
+                    <span className={DOC_ROW.amount}>
+                      <Money cents={c.amountCents} className="font-bold" />
+                    </span>
                   </button>
                 </li>
               ))}
@@ -438,14 +441,14 @@ function ToClaimCard() {
       </div>
       <ul className="divide-y divide-line/70">
         {shown.map((r) => (
-          <li key={r.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-2.5 md:grid-cols-[150px_minmax(0,1fr)_120px_auto]" data-testid={`to-claim-${r.id}`}>
+          <li key={r.id} className={cn('grid items-center gap-x-3 gap-y-1 px-4 py-2.5 md:grid-cols-[150px_minmax(0,1fr)_120px_minmax(84px,auto)]', DOC_ROW.grid)} data-testid={`to-claim-${r.id}`}>
             <span className="num text-[13.5px] font-bold">
               {r.docNo}
               <span className="block font-sans text-[12px] font-medium text-ink-3">
                 {r.orderDate} · {r.ageDays} 天
               </span>
             </span>
-            <span className="min-w-0 text-[12.5px] text-ink-2">
+            <span className={cn('text-[12.5px] text-ink-2', DOC_ROW.summary)}>
               <span className="block truncate font-semibold text-ink">
                 {r.supplierName}
                 {r.channel && <span className="ml-1.5 font-normal text-ink-3">{channelText(r.channel)}</span>}
@@ -462,9 +465,11 @@ function ToClaimCard() {
                 </span>
               )}
             </span>
-            <Money cents={r.openCents} className="text-right font-bold" />
+            <span className={DOC_ROW.amount}>
+              <Money cents={r.openCents} className="font-bold" />
+            </span>
             {can('expense.manage') ? (
-              <Link to={`/erp/expenses/new?po=${r.id}`} className="col-start-2 md:col-start-auto">
+              <Link to={`/erp/expenses/new?po=${r.id}`} className={DOC_ROW.status}>
                 <Button variant="secondary" size="sm" data-testid={`to-claim-go-${r.id}`}>
                   转报销
                 </Button>

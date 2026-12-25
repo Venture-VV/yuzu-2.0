@@ -62,6 +62,7 @@ import { writeAudit } from '../lib/audit';
 import { ctxOf, type Actor, type Deps, type OpContext } from '../lib/context';
 import { conflict, forbidden, notFound, unprocessable } from '../lib/errors';
 import { currentStoreId } from '../lib/store-context';
+import { accessKey, sharedRead } from '../lib/shared-read';
 import { idParam, parse } from '../lib/validate';
 import { monthDayTime, readBookings } from './bookings';
 import { openCleanTasks, registerCleanRoutes } from './room-clean';
@@ -103,7 +104,8 @@ import { loadUsageRules, usageBoard } from './usages';
 import { lockCategories } from './table-types';
 import { loadFeePlans, saveFeePlan, saveFeePlans } from './room-fee-plans';
 import { feeEventText, registerRoomFeeRoutes, roomFeeCards } from './room-fee-board';
-import { arrangeOnlyGuest, orderOnlyCard, statusOnlyCard, statusOnlyCheckoutPreview } from './room-center-cards';
+import { arrangeOnlyGuest, orderOnlyCard, sessionDetailCard, statusOnlyCard, statusOnlyCheckoutPreview } from './room-center-cards';
+import { assertSessionsKept, groupDispatchIds } from './room-dispatch';
 import { hotelRoomHomes, loadHotelLink } from './room-hotel-link';
 import { hotelCategoryOf } from '@shared/room-hotel-link';
 import { feeConvertPreview } from './room-fee-convert';
@@ -316,6 +318,8 @@ async function saveCategory(deps: Deps, id: number | null, raw: unknown, ctx: Op
         }
       }
       const at = ctx.at ?? new Date();
+      // 价格表的组头管派技师（JG57）：停用、改业态以后有的房不再归这一行，房里有派不了钟的钟单整笔拒绝（与价格表的写入同一条，写前写后各取一次）
+      const dispatching = await groupDispatchIds(tx);
       let targetId = id;
       if (id === null) {
         const [row] = await tx<{ id: number }[]>`
@@ -343,6 +347,7 @@ async function saveCategory(deps: Deps, id: number | null, raw: unknown, ctx: Op
                  version = version + 1, updated_by = ${ctx.actor.id}, updated_at = ${at}
           WHERE id = ${id}`;
       }
+      await assertSessionsKept(tx, dispatching);
       await writeAudit(tx, {
         staffId: ctx.actor.id,
         action: 'room_category',
@@ -741,7 +746,7 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
   const statusOnly = isRoomStatusOnly(actor);
   const shown = (list: RoomCard[]) =>
     list.map((r) => {
-      if (roomActions && roomSessionCard(r)) return billsRooms || !statusOnly ? r : { ...r, fee: null };
+      if (roomActions && roomSessionCard(r)) return statusOnly ? sessionDetailCard(r, billsRooms) : r;
       return statusOnly ? statusOnlyCard(r, billsRooms) : fullRead ? r : orderOnlyCard(r);
     });
   const vipStates = canReadWaits ? await loadVipQueueStates(db) : { awaitCutInCount: 0, waitCutIns: {} };
@@ -1194,7 +1199,7 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
   const roomBackfill = roomBackfillGuard(deps);
   // 改房态（待清、清洁完成、查房完成、维修、恢复）：客房打扫、维修，或房间调度（康美部，第 61 节；客房不在这里改）
   const housekeep = guardAny('room.housekeep', 'room.dispatch');
-  const board = (req: { actor: Actor }) => roomCenterBoard(deps, req.actor);
+  const board = (req: { actor: Actor }) => sharedRead(sql, `room-center:${accessKey(req.actor)}`, () => roomCenterBoard(deps, req.actor));
   const space = async (req: { params: unknown }) => {
     const { id } = parse(idParam, req.params);
     await assertSpace(sql, id);

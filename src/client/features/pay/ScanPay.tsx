@@ -113,6 +113,7 @@ export function ScanPayButton({
   disabled,
   maxCents,
   scope,
+  onOpen,
   onPaid,
 }: {
   provider: PayProvider;
@@ -123,12 +124,18 @@ export function ScanPayButton({
   maxCents?: number | null;
   /** CX54：结账时这次结的手牌或桌台 */
   scope?: PayScope;
+  /** 收款窗口打开、关上 */
+  onOpen?: (open: boolean) => void;
   /** 到账（或用了没入账的那一笔）；挪用别的手牌的带上当场授权 */
   onPaid: (tx: PayTxView, reuseGrantId?: string) => void;
 }) {
   const status = usePayTerminalStatus();
   const [open, setOpen] = useState(false);
   if (!scanPayUsable(status.data)) return null;
+  const toggle = (next: boolean) => {
+    setOpen(next);
+    onOpen?.(next);
+  };
   const over = maxCents !== undefined && maxCents !== null && !!amountCents && amountCents > maxCents;
   return (
     <>
@@ -138,20 +145,20 @@ export function ScanPayButton({
         icon={<ScanLine className="size-3.5" />}
         title={over ? `扫码金额不能超过还差的 ${formatYuan(Math.max(0, maxCents!))}` : undefined}
         disabled={disabled || !amountCents || amountCents <= 0 || over}
-        onClick={() => setOpen(true)}
+        onClick={() => toggle(true)}
         data-testid={`scan-pay-${provider}`}
       >
         扫码收款
       </Button>
       <ScanPayDialog
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={() => toggle(false)}
         provider={provider}
         amountCents={amountCents ?? 0}
         purpose={purpose}
         scope={scope}
         onPaid={(tx, grantId) => {
-          setOpen(false);
+          toggle(false);
           onPaid(tx, grantId);
         }}
       />

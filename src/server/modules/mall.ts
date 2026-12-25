@@ -64,10 +64,10 @@ import { allowedStores } from './stores';
 import { erpOpAbandoned, lookupErpOp } from './erp-ops';
 import { enabledErpModules, erpModuleDisabled } from './erp';
 import { loadExpenseRules } from './expenses';
-import { docDateSchema, logApproval } from './inventory/common';
+import { docDateSchema, logApproval, requestLineStoppedSql } from './inventory/common';
 import { loadPurchaseRules } from './inventory/purchase-rules';
 import { checkMallPetty, deptDailyQuota } from './govflow/index';
-import { enterStockCheck } from './request-stock';
+import { applyRoute, decideRoute } from './request-route';
 import { seesRequestPricesNow } from './requester-prices';
 import { fixItemsOf, saveVersion, terminationOf, versionsOf } from './mall-fix';
 import { canConfirmPlan, canSeeDealPrices, CustomSpecInput, requestQuotes, sourcingOwner, terminationAbility } from './mall-pilot';
@@ -278,7 +278,9 @@ export async function createMallRequest(
       const docNo = await nextDocNo(tx, 'purchase_request', 'XQ', today);
       const approvableOn = await approvableOnFor(tx, deps.config.timezone);
       // 全部需求单都要部门主管确认（店主 2026-11-24）：商城来的不看金额门槛
-      const confirm = await deptConfirmFor(tx, deptId, actor, lines, true);
+      // 常规物资不用审批（店主 2026-12-25 DA7，改掉这一半）；部门备用金付款的照旧审
+      const route = await decideRoute(tx, deps.config.timezone, { departmentId: deptId, actor, lines, note: input.note, allowed: input.paymentIntent !== 'dept_petty' });
+      const confirm = route.route === 'standard' ? await deptConfirmFor(tx, deptId, actor, lines, true) : { state: 'none' as const, headId: null };
       const [row] = await tx<{ id: number }[]>`
         INSERT INTO purchase_requests (doc_no, department_id, requester_id, need_by, note, status, client_key, priority, approvable_on,
                                        dept_confirm, dept_head_id, dept_confirmed_by, dept_confirmed_at,
@@ -290,10 +292,10 @@ export async function createMallRequest(
         RETURNING id`;
       await writeLines(tx, row!.id, lines);
       await saveVersion(tx, row!.id, 'submit', actor.id);
-      await enterStockCheck(tx, row!.id);
       await tx`INSERT INTO idempotency_keys (key, op_type, request_hash, ref_id, staff_id) VALUES (${input.clientKey}, 'purchase_request', ${requestHash}, ${row!.id}, ${actor.id})`;
       await logApproval(tx, 'purchase_request', row!.id, 'create', actor.id);
       await logApproval(tx, 'purchase_request', row!.id, 'submit', actor.id);
+      await applyRoute(tx, deps.config.timezone, Number(row!.id), actor, route);
       await writeAudit(tx, {
         staffId: actor.id,
         action: 'purchase_request',
@@ -347,8 +349,13 @@ function reviewDisplayOf(r: Pick<PurchaseRequestSummary, 'status' | 'deptConfirm
   return r.status !== 'approved' ? r.status : null;
 }
 
-/** 通过以后按各行进度合出来：都到齐（或领用、关单）= 已到货 / 已关闭；有到货的 = 部分到货；有下单的 = 已下单；询价中；都没动 = 已通过 */
-function progressDisplayOf(states: readonly RequestLineProgress['state'][]): MallDisplayStatus {
+/** 每一行都终止了、一点没拿到（docs/DEPT_ITEMS.md 第 4 节）：商城上归「已终止」 */
+const allStopped = (states: readonly RequestLineProgress['state'][]) => states.length > 0 && states.every((s) => s === 'stopped');
+
+/** 通过以后按各行进度合出来（终止了的行不算，全终止的算结束）：都到齐（或领用、关单）= 已到货 / 已关闭；有到货的 = 部分到货；有下单的 = 已下单；询价中；都没动 = 已通过 */
+function progressDisplayOf(all: readonly RequestLineProgress['state'][]): MallDisplayStatus {
+  if (allStopped(all)) return 'cancelled';
+  const states = all.filter((s) => s !== 'stopped');
   if (states.length && states.every((s) => s === 'received' || s === 'issued' || s === 'closed')) return states.some((s) => s === 'closed') ? 'closed' : 'received';
   if (states.some((s) => s === 'partial' || s === 'received')) return 'partial';
   if (states.some((s) => s === 'ordered' || s === 'closed')) return 'ordered';
@@ -357,7 +364,8 @@ function progressDisplayOf(states: readonly RequestLineProgress['state'][]): Mal
 }
 
 /** 终止申购（8.2.6）：与撤回同一个状态，商城上写「已终止」 */
-function terminatedLabel(r: { status: string; reason: string | null }): string | null {
+function terminatedLabel(r: { status: string; reason: string | null }, states: readonly RequestLineProgress['state'][]): string | null {
+  if (r.status === 'approved' && allStopped(states)) return MALL_TERMINATION_STATUS_LABELS.approved;
   return isTerminatedRequest(r) ? MALL_TERMINATION_STATUS_LABELS.approved : null;
 }
 
@@ -480,7 +488,11 @@ export async function mallRequest(deps: Deps, actor: Actor, requestId: number): 
     source: r.source,
     status: r.status,
     displayStatus: display,
-    displayLabel: terminatedLabel(r) ?? MALL_DISPLAY_LABELS[display],
+    displayLabel:
+      terminatedLabel(
+        r,
+        r.lines.map((l) => l.progress.state),
+      ) ?? MALL_DISPLAY_LABELS[display],
     reason: r.reason,
     department: r.department,
     requester: r.requester,
@@ -543,6 +555,7 @@ export async function mallRequest(deps: Deps, actor: Actor, requestId: number): 
       customSpec: l.mall?.customSpec ?? null,
       stock: l.stock,
       centralStock: l.centralStock,
+      hold: l.hold,
       progress: {
         state: l.progress.state,
         poNo: l.progress.po?.docNo ?? null,
@@ -568,7 +581,7 @@ function briefOf(r: PurchaseRequestSummary & { reason: string | null }, at: stri
     source: r.source,
     status: r.status,
     displayStatus: display,
-    displayLabel: terminatedLabel(r) ?? MALL_DISPLAY_LABELS[display],
+    displayLabel: terminatedLabel(r, states) ?? MALL_DISPLAY_LABELS[display],
     reason: r.reason,
     department: r.department,
     priority: r.priority,
@@ -684,7 +697,9 @@ function escapeLike(s: string): string {
 
 function groupSqlPreFilter(db: Db, group: MallRequestGroup | undefined) {
   if (!group) return db``;
-  if (group === 'ended') return db`AND r.status IN ('returned', 'rejected', 'cancelled')`;
+  if (group === 'ended')
+    return db`AND (r.status IN ('returned', 'rejected', 'cancelled')
+      OR (r.status = 'approved' AND NOT EXISTS (SELECT 1 FROM purchase_request_lines l WHERE l.request_id = r.id AND ${requestLineStoppedSql(db)} < l.qty_milli)))`;
   if (group === 'todo') return db`AND (r.status = 'returned' OR (r.status = 'submitted' AND (r.dept_confirm = 'pending' OR r.stock_check = 'confirming')))`;
   if (group === 'done') return db`AND r.status IN ('issued', 'approved')`;
   return db`AND r.status IN ('submitted', 'approved')`;

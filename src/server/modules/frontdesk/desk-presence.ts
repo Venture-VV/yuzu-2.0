@@ -11,6 +11,7 @@ import type { OpContext } from '../../lib/context';
 import { conflict } from '../../lib/errors';
 import { currentStoreId } from '../../lib/store-context';
 import { loadFrontdeskRules } from './common';
+import { noteConflict } from './conflict-stats';
 import { clearHolds, dropLoginHolds, reportHolds, type HoldReport } from './desk-holds';
 
 export interface PresenceItem {
@@ -67,6 +68,10 @@ export function reportPresence(storeId: number, who: PresenceWho, r: PresenceRep
       const same = old?.entries.find((e) => e.action === i.action && (shares(e.visitIds, i.visitIds) || shares(e.sessionIds, i.sessionIds)));
       return { action: i.action, visitIds: i.visitIds, sessionIds: i.sessionIds, id: same?.id ?? ++lastId };
     });
+  // 刚选上一位客人、别处正在给他安排、加单、结账：页面会问一句（BK30），每周统计记一次（BK31）
+  const planned = (r.items.find((i) => i.action === 'plan')?.visitIds ?? []).filter((v) => !old?.entries.some((e) => e.action === 'plan' && e.visitIds.includes(v)));
+  for (const v of planned)
+    if ([...pages.values()].some((p) => p.login !== who.login && p.entries.some((e) => e.action !== 'view' && e.visitIds.includes(v)))) noteConflict(storeId, 'guest', 'asked', new Date(now));
   // 同一个浏览器换了账号：这个页面原来那处登录的一起换掉
   for (const k of pages.keys()) if (k.endsWith(`:${r.page}`)) pages.delete(k);
   pages.set(key, { ...who, seq: r.seq, at: now, device: r.device, entries });

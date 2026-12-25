@@ -27,7 +27,7 @@ export async function inTransit(db: Db, days: InTransitDays, today: string): Pro
     SELECT pl.id AS po_line_id, po.id AS po_id, po.doc_no AS po_no, coalesce(s.name, '自购 · ' || po.self_channel) AS supplier_name,
            po.order_date, po.expected_date,
            m.id AS material_id, m.code AS material_code, m.name AS material_name, m.specification, m.inventory_unit, m.location,
-           pl.base_qty_milli AS ordered_milli,
+           pl.base_qty_milli - pl.stopped_milli AS ordered_milli,
            coalesce((SELECT sum(l.qty_milli) FROM inv_doc_lines l JOIN inv_docs d ON d.id = l.doc_id
                      WHERE l.po_line_id = pl.id AND d.doc_type = 'receipt' AND d.status = 'confirmed'), 0) AS received_milli,
            coalesce((SELECT json_agg(json_build_object('requestNo', r.doc_no, 'departmentId', dep.id, 'departmentName', dep.name)

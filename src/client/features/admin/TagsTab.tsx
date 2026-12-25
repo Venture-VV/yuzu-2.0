@@ -45,6 +45,7 @@ import { ReaderStatusLine, useCardReader, type CardMessage } from '../frontdesk/
 import { SubPane } from '../../components/SubNav';
 import { AdminPage } from './AdminShell';
 import { CashierRulesCard } from './CashierRulesCard';
+import { ConflictStatsCard } from './ConflictStatsCard';
 import { BillingRulesCard } from './BillingRulesCard';
 import { MassageGiftCard } from './MassageGiftCard';
 import { GuestRulesCard } from './GuestRulesCard';
@@ -102,6 +103,8 @@ export function TagsTab() {
               toast({ tone: 'success', title: '收银台规则已保存' });
             }}
           />
+          {/* 防并发 BK31：两处同时做同一件事，提前拦下多少、到提交才退回多少 */}
+          <ConflictStatsCard />
           {/* 门店需求 1205-00 / 1205-18：手牌结账的服务费与自动抹零 */}
           <BillingRulesCard
             rules={rules.data}

@@ -92,7 +92,7 @@ test('自动补货', async ({ step }) => {
     expect(left.groups.flatMap((g) => g.lines.map((l) => l.materialId))).toEqual([mat['AR-M3']]);
     // 页面读得到今天的结果
     const info = (await api(ctx.app, ctx.owner, 'GET', '/api/purchase-suggestions/auto')).body;
-    expect(info.rules).toEqual({ enabled: true, time: '05:30' });
+    expect(info.rules).toEqual({ enabled: true, time: '05:30', autoSubmit: false });
     expect(info.runs[0]).toMatchObject({ date: today, status: 'done', poNos: [expect.any(String), expect.any(String)] });
   });
   await step('「现在跑一次」：今天跑过也再跑，已经建过的草稿不重复建，只补新出现的建议', async () => {

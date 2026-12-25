@@ -96,7 +96,7 @@ describe('权限模板（表 3 逐列）', () => {
     });
     await step('管理员（各部门员工）：不能审核审批、不能配置账号权限与基础数据；只有财务部员工能看本岗账务、大客户部员工能登记权益', () => {
       for (const d of TABLE3_DEPARTMENTS) {
-        const cols = columnsOf(positionDefaults(`${d}.staff`, ALL_PERMISSIONS));
+        const cols = columnsOf(withoutOwnerGrants(`${d}.staff`, positionDefaults(`${d}.staff`, ALL_PERMISSIONS)));
         for (const c of ['approve', 'account', 'base'] as PermissionColumn[]) expect(cols.has(c), `${d}.staff ${c}`).toBe(false);
         expect(cols.has('cross'), `${d}.staff cross`).toBe(false);
         expect(cols.has('dept'), `${d}.staff dept`).toBe(d === 'finance');
@@ -118,7 +118,8 @@ describe('权限模板（表 3 逐列）', () => {
         wellness: false,
         eng: true,
         finance: true,
-        outreach: true,
+        // 外联部负责人的「看成本」店主 2026-12-25 收回（DA24）
+        outreach: false,
         vip: true,
       };
       const member: Record<string, boolean> = {
@@ -171,6 +172,7 @@ describe('权限模板（表 3 逐列）', () => {
           'print.network',
           'inventory.read',
           'inventory.operate',
+          'inventory.receiptPrice',
           'supplierReturn.create',
           'request.stock',
           'linen.read',
@@ -188,11 +190,14 @@ describe('权限模板（表 3 逐列）', () => {
       // 表 3 的 13 个部门的负责人与员工都有本部门小仓；保安部、客服部没有
       for (const d of TABLE3_DEPARTMENTS) for (const r of ['lead', 'staff'] as const) expect(positionDefaults(`${d}.${r}`, ALL_PERMISSIONS), `${d}.${r}`).toContain('deptStock.operate');
       for (const k of ['security.lead', 'security.staff', 'cs.lead', 'cs.staff'] as const) expect(positionDefaults(k, ALL_PERMISSIONS), k).not.toContain('deptStock.operate');
-      // 所有部门的小仓：库管、财务部负责人与总经办；总仓（库存台账）另有外联部（采购页要它）；成本金额库管不看（店主 2026-12-13）
+      // 所有部门的小仓：库管、财务部负责人与总经办；总仓（库存台账）另有外联部（采购页要它）；成本金额库管不看，只看入库价格（店主 2026-12-25）
       expect(holders('deptStock.audit').sort()).toEqual(['finance.keeper', 'finance.lead', 'gmo']);
       expect(holders('inventory.read').sort()).toEqual(['finance.keeper', 'finance.lead', 'gmo', 'outreach.lead', 'outreach.staff']);
-      expect(holders('inventory.operate').sort()).toEqual(['finance.keeper', 'gmo']);
-      expect(holders('inventory.cost').sort()).toEqual(['finance.lead', 'gmo', 'outreach.lead']);
+      for (const p of ['inventory.operate', 'inventory.receiptPrice'] as const) expect(holders(p).sort()).toEqual(['finance.keeper', 'gmo']);
+      expect(holders('inventory.cost').sort()).toEqual(['finance.lead', 'gmo']);
+      // 各部门的每月使用成本（店主 2026-12-25 DA9、DA24）：总经办、财务部负责人看全部；外联部负责人改成只看采购价
+      expect(holders('deptCost.read').sort()).toEqual(['finance.lead', 'gmo']);
+      expect(positionDefaults('outreach.lead', ALL_PERMISSIONS)).toContain('purchase.manage');
       // 核库：库管，外联部照 ES39（店主 2026-12-12「核库是采购做的」）留着
       expect(holders('request.stock').sort()).toEqual(['finance.keeper', 'gmo', 'outreach.lead', 'outreach.staff']);
       const keeper = positionDefaults('finance.keeper', ALL_PERMISSIONS);
@@ -322,6 +327,19 @@ test('保安部、技术支持部与自建部门（8.2.41，店主 2026-11-30）
 });
 
 test('算权限', async ({ step }) => {
+  await step('总经办默认没有董事会看板权限，库内建议、岗位调整和个人授权均可单独授予每一项', () => {
+    const gmo = { role: 'store_manager', position: 'gmo' } as const;
+    const board: Permission[] = ['board.read', 'board.submit', 'board.review'];
+    const granted = (perms: Permission[]) => board.filter((p) => perms.includes(p));
+    expect(granted(positionDefaults('gmo', ALL_PERMISSIONS))).toEqual([]);
+    expect(granted(permissionsOf(gmo))).toEqual([]);
+    for (const p of board) {
+      const adjust = { add: [p], remove: [] };
+      expect(permissionsOf(gmo, { roles: {}, positions: {}, suggested: { gmo: [p] } }), `库内建议 ${p}`).toEqual([p]);
+      expect(granted(permissionsOf(gmo, { roles: {}, positions: { gmo: adjust } })), `岗位调整 ${p}`).toEqual([p]);
+      expect(granted(permissionsOf({ ...gmo, adjust })), `个人授权 ${p}`).toEqual([p]);
+    }
+  });
   await step('有岗位的按岗位模板，后台按岗位的调整与个人微调依次生效；店主专属的加不上', () => {
     const subject = { role: 'clerk' as const, duties: [], position: 'front.staff' as PositionKey };
     const base = permissionsOf(subject);
@@ -396,7 +414,12 @@ describe('店主点名给的例外（OWNER_GRANTS）', () => {
     expect(positionDefaults('gmo', ALL_PERMISSIONS)).toContain('technician.manage');
     expect(positionDefaults('wellness.staff', ALL_PERMISSIONS)).not.toContain('technician.manage');
     expect(positionDefaults('dining.lead', ALL_PERMISSIONS)).not.toContain('technician.manage');
-    // 例外只有这两项：别的「基础数据 / 价格配置」照旧没有
-    expect(Object.values(OWNER_GRANTS).flat().sort()).toEqual(['dish.import', 'dish.import', 'technician.manage', 'technician.manage']);
+    // 店主 2026-12-25 DA3：财务维护分类表、采购建 SKU；部门档案只有总裁、技术支持部，总经办三项都不默认给
+    const holders = (perm: Permission) => POSITIONS.filter((p) => !hasAllPermissions(p.key) && positionDefaults(p.key, ALL_PERMISSIONS).includes(perm)).map((p) => p.key);
+    expect(holders('inventory.category')).toEqual(['finance.lead']);
+    expect(holders('inventory.master').sort()).toEqual(['outreach.lead', 'outreach.staff']);
+    expect(holders('inventory.department')).toEqual([]);
+    // 例外只有这四项：别的「基础数据 / 价格配置」照旧没有
+    expect(Object.values(OWNER_GRANTS).flat().sort()).toEqual(['dish.import', 'dish.import', 'inventory.category', 'inventory.master', 'inventory.master', 'technician.manage', 'technician.manage']);
   });
 });

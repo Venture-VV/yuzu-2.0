@@ -1,6 +1,6 @@
 import { guard } from './auth/guard';
 import { jobStatuses } from './jobs';
-import { baseServerOptions, installErrorHandler, installRequestId } from './lib/http-kit';
+import { baseServerOptions, installCompression, installErrorHandler, installRequestId } from './lib/http-kit';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import cookie from '@fastify/cookie';
@@ -38,12 +38,25 @@ import { registerCatalogRoutes } from './modules/catalog';
 import { registerCatalogOfficialRoutes } from './modules/catalog-official';
 import { registerServiceFeeExemptRoutes } from './modules/service-fee-exempt';
 import { registerFrontdeskRoutes } from './modules/frontdesk/routes';
-import { registerCashierRequestRoutes } from './modules/frontdesk/index';
+import { noteRejected, registerCashierRequestRoutes } from './modules/frontdesk/index';
 import { registerDiningV8230Routes } from './modules/dining-v8230';
 import { registerPartHoldRoutes } from './modules/part-hold';
 import { registerDeptStockRoutes } from './modules/inventory/dept-stock';
 import { registerDocRoutes } from './modules/inventory/docs';
-import { registerInboundRoutes, registerInTransitRoutes } from './modules/inventory';
+import {
+  registerCountRoutes,
+  registerDeptAssetRoutes,
+  registerDeptCostRoutes,
+  registerDeptInboundRoutes,
+  registerDeptPlaceRoutes,
+  registerDeptReturnRoutes,
+  registerInboundRoutes,
+  registerInTransitRoutes,
+  registerMaterialCategoryRoutes,
+  registerMaterialSaveRoutes,
+  registerReceiptPriceRoutes,
+  registerRequestStopRoutes,
+} from './modules/inventory';
 import { registerReceiptImportRoutes } from './modules/inventory/direct-import';
 import { registerLedgerImportRoutes } from './modules/inventory/ledger-import';
 import { registerMasterRoutes } from './modules/inventory/master';
@@ -62,6 +75,9 @@ import { authenticateMall, isMallPath, registerMallRoutes } from './modules/mall
 import { registerShopRoutes } from './modules/shop';
 import { registerDesignRoutes } from './modules/design';
 import { registerRequestDispatchRoutes } from './modules/request-dispatch';
+import { registerRequestHoldRoutes } from './modules/request-holds';
+import { registerDeptRequestRoutes } from './modules/dept-request';
+import { registerKeeperOrderRoutes } from './modules/keeper-order';
 import { registerRequestReissueRoutes } from './modules/request-reissue';
 import { registerRequestStockRoutes } from './modules/request-stock';
 import { registerRequestImportRoutes } from './modules/request-import';
@@ -85,6 +101,7 @@ import { registerOtaRoutes } from './modules/ota';
 import { registerIntegrationsAdminRoutes } from './modules/integrations-admin';
 import { registerReceivableRoutes } from './modules/receivables';
 import { registerAssetRoutes } from './modules/assets';
+import { registerVirtualAssetRoutes } from './modules/virtual-assets';
 import { registerExpiryRoutes } from './modules/inventory/expiry';
 import { registerCompareRoutes } from './modules/inventory/compare';
 import { registerGiftRoutes } from './modules/inventory/gifts';
@@ -136,6 +153,7 @@ import { registerBenefitTierRoutes } from './modules/benefit-tiers';
 import { registerTrialRoutes } from './modules/member-trials';
 import { registerDeviceRoutes } from './modules/devices';
 import { registerDeviceSheetRoutes } from './modules/device-sheet-import';
+import { registerPrinterConfigRoutes } from './modules/printer-config-import';
 import { registerOpeningRoutes } from './modules/opening';
 import { registerMemberHistoryRoutes } from './modules/member-history';
 import { registerPrintRoutes } from './modules/print';
@@ -339,6 +357,8 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   app.addHook('onError', async (req, _reply, error) => {
     const code = error instanceof AppError ? error.code : (error as { code?: unknown }).code;
     if (typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,40}$/.test(code)) probeCode.set(req, code);
+    // 防并发每周冲突统计（BK31）：两处同时做才常见的几种拒绝，按店记一次（只记次数）
+    if (error instanceof AppError) noteRejected(error.code);
   });
   app.addHook('onResponse', async (req, reply) => {
     try {
@@ -419,6 +439,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   });
 
   installRequestId(app);
+  installCompression(app);
   // 统一的错误出口（lib/http-kit.ts；映射规则与小程序、员工端口同一份）
   installErrorHandler(app, {
     busy: (req) => {
@@ -517,6 +538,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerTrialRoutes(app, deps);
   registerDeviceRoutes(app, deps);
   registerDeviceSheetRoutes(app, deps);
+  registerPrinterConfigRoutes(app, deps);
   registerWalletRoutes(app, deps);
   // 储值退回（v0.7.26）
   registerMemberRefundRoutes(app, deps);
@@ -586,6 +608,9 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerProductLibraryRoutes(app, deps);
   registerTechBoardRoutes(app, deps);
   registerMasterRoutes(app, deps);
+  registerMaterialSaveRoutes(app, deps);
+  registerMaterialCategoryRoutes(app, deps);
+  registerDeptCostRoutes(app, deps);
   registerDocRoutes(app, deps);
   registerInboundRoutes(app, deps);
   registerInTransitRoutes(app, deps);
@@ -594,6 +619,15 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerLedgerImportRoutes(app, deps);
   registerReportRoutes(app, deps);
   registerDeptStockRoutes(app, deps);
+  // 部门自己的东西（docs/DEPT_ITEMS.md）：退库、虚拟资产
+  registerDeptReturnRoutes(app, deps);
+  registerCountRoutes(app, deps);
+  // 部门的设备、小仓里的位置（docs/DEPT_ASSETS.md 第 4 节）
+  registerDeptAssetRoutes(app, deps);
+  registerDeptPlaceRoutes(app, deps);
+  registerReceiptPriceRoutes(app, deps);
+  registerDeptInboundRoutes(app, deps);
+  registerVirtualAssetRoutes(app, deps);
   registerPurchasingRoutes(app, deps);
   registerUrgentContractRoutes(app, deps);
   registerPurchaseRulesRoutes(app, deps);
@@ -662,7 +696,12 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerRequestStockRoutes(app, deps);
   // 物料发配记录（8.2.6，docs/MALL_V826.md）：分批发配、补发物料
   registerRequestDispatchRoutes(app, deps);
+  registerRequestHoldRoutes(app, deps);
+  registerDeptRequestRoutes(app, deps);
+  registerKeeperOrderRoutes(app, deps);
   registerRequestReissueRoutes(app, deps);
+  // 申请后终止（docs/DEPT_ITEMS.md 第 4 节）
+  registerRequestStopRoutes(app, deps);
   registerRequestImportRoutes(app, deps);
   registerRequestDraftRoutes(app, deps);
   registerRequestSheetRoutes(app, deps);

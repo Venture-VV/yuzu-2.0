@@ -59,7 +59,10 @@ import {
 import { bindNightSlips } from './NightSlip';
 import type { useAsk } from './deskKit';
 import { START_AGO_CHOICES, startModeOf, startProblem, startText, startedAtOf } from './roomDeskMerge';
+import { askHeldBy, TURN_WORDS } from './deskHeld';
+import { useGuestPlan } from './guestPlan';
 import { useOrderHold, type RoomHolds } from './roomDeskHolds';
+import { techAlso, useOrderTech } from './techHolds';
 import { oneSeat, singleFallback } from './roomRandom';
 import { bookingClash, capacityText, fitsParty, nextStep, notIdleText, ORDER_STEP_LABELS, prevStep, rankReason, rankRooms, stepNow, type OrderStep } from './roomDeskCrm';
 import {
@@ -595,6 +598,25 @@ export function useArrange(c: ArrangeCtx) {
     },
     joinIn: () => setOrder((o) => (o ? { ...o, join: true, autoRoom: false } : o)),
   });
+  // 别处正在给同一位客人安排、加单、结账（防并发 BK30）：选上就问，先不安排的这一单放下
+  const planAsk = useGuestPlan(order ? [order.guest] : [], () => {
+    if (kit.ask) kit.done(null);
+    setOrder(null);
+    no('这一位先不安排', '跟那边对好了再刷一次手牌');
+  });
+  useOrderTech({
+    kit,
+    holds: c.holds.tech,
+    order: order && item ? order.guest : null,
+    named: waiting ? null : named,
+    turn: waiting ? null : (queue[0] ?? null),
+    sending: !!op.pending || op.state.phase === 'busy',
+    bad: c.bad,
+    drop: (again) => {
+      setOrder((o) => (o ? { ...o, techId: null, call: 'rotation', skipReason: null, back: null } : o));
+      if (again) void pickTech();
+    },
+  });
 
   /** 点选（店主 2026-12-12）：正在用哪个弹窗选项目、房间；null 是没开 */
   const [picking, setPicking] = useState<'item' | 'room' | null>(null);
@@ -655,6 +677,8 @@ export function useArrange(c: ArrangeCtx) {
       c.bad(`${techLabel(t)}现在${notIdle}，不是当班空闲，请重新选择`, '点钟只能选当班、空闲的技师；不指定就按轮钟排');
       return void pickTech();
     }
+    // 防并发 BK25：点名的正忙，先说前面还有几位；别处点名在排他的，选上以后由 useOrderTech 问
+    if (t.busy && !(await c.holds.tech.waitOk(t, order.guest.visitId))) return void pickTech();
     // 康美部（solo）照项目安排：选了谁就是点钟，轮钟改派与无预约手选扩钟是钟房的事
     if (direct || solo || !queue[0] || queue[0].id === t.id || t.busy) {
       // 敲 #工号 是点钟；在钟上的只能点钟（要等钟）
@@ -790,17 +814,19 @@ export function useArrange(c: ArrangeCtx) {
         { label: '轮钟（默认）', sub: queue[0] ? `轮到 ${techLabel(queue[0])}` : '现在没人空：先开房候排，钟房补排技师', value: 'rotation' },
         ...list.slice(0, 8).map((t) => ({
           label: `指定 ${techLabel(t)}`,
-          sub: t.busy
-            ? t.busy.status === 'serving'
-              ? idleOnly
-                ? '在钟上，不能点'
-                : '在钟上，点钟要等钟'
-              : idleOnly
-                ? '派了还没到房，不能点'
-                : '派了还没到房，点钟要等钟'
-            : t.state === 'rest'
-              ? '暂离'
-              : '空闲',
+          sub:
+            c.holds.tech.text(t.id) ??
+            (t.busy
+              ? t.busy.status === 'serving'
+                ? idleOnly
+                  ? '在钟上，不能点'
+                  : '在钟上，点钟要等钟'
+                : idleOnly
+                  ? '派了还没到房，不能点'
+                  : '派了还没到房，点钟要等钟'
+              : t.state === 'rest'
+                ? '暂离'
+                : '空闲'),
           value: String(t.id),
         })),
       ],
@@ -829,6 +855,9 @@ export function useArrange(c: ArrangeCtx) {
     const start = startModeOf(order.start, { tagCheck: !!c.board?.tagCheck, awaitTech: waiting });
     const late = startProblem(start, waiting ? null : tech);
     if (late) return c.bad(late, '换一位空闲的技师，或按 F6 换开始时间');
+    // 轮钟轮到的那位别处正点名在排：问一句再派（点名的选上时就问过了）
+    const rival = !waiting && !named ? c.holds.tech.named(tech!.id)[0] : undefined;
+    if (rival && !(await askHeldBy(kit, techLabel(tech!), rival, TURN_WORDS))) return;
     const summary = `${solo ? '康美养生开单（照项目安排出）' : '房态登记'} ${where}：${item.name}（${waiting ? '暂不指定技师 · 候排' : `${techLabel(tech!)} · ${CALL_TYPE_LABELS[order.call]}`}，开单员 ${order.seller?.no ?? '没填（记登录账号）'}）${askNight && order.overnight ? '（过夜）' : ''}${start === 'later' ? '' : `（${ROOM_START_LABELS[start]}）`}`;
     const done = await op.submit((key) =>
       solo
@@ -1055,7 +1084,7 @@ export function useArrange(c: ArrangeCtx) {
               ? '轮排 · 现在没人空：先开房候排，钟房补排技师（点钟按 F2 敲工号）'
               : '先开房候排，钟房补排技师（F9）'
             : tech
-              ? `${techLabel(tech)} · ${CALL_TYPE_LABELS[order.call]}${order.skipReason ? `（改派：${order.skipReason}）` : ''}${tech.busy ? '（在钟上，要等钟）' : ''}`
+              ? `${techLabel(tech)} · ${CALL_TYPE_LABELS[order.call]}${order.skipReason ? `（改派：${order.skipReason}）` : ''}${tech.busy ? '（在钟上，要等钟）' : ''}${techAlso(c.holds.tech, tech.id, !named)}`
               : item
                 ? '技师排位还没取到'
                 : '定了项目再定',
@@ -1079,6 +1108,7 @@ export function useArrange(c: ArrangeCtx) {
   return {
     order,
     setOrder,
+    planAsk,
     item,
     /** 这一单现在能选的项目（先选了房间的只列这间能做的，需求 4） */
     itemChoices,

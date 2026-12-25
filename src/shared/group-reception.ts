@@ -483,7 +483,14 @@ export interface TeamSplit {
    * 不收服务费、全部挂主的为 0；升级前的服务端没有
    */
   selfFee?: number;
-  /** 这张牌上押着的预付（现金类；储值扣的结账时退回原卡，不算） */
+  /**
+   * CX100：登记在这张牌上的团购券抵他自己付的多少（分，挂主的不用团员的券抵）；needPrepay 已扣掉它。
+   * selfAmount 是扣券以前的（服务费按扣完券的算）。没有券、主手牌为 0，升级前的服务端没有
+   */
+  groupBuyAmount?: number;
+  /** 登记着的几张各抵他自己付的多少（按登记先后；主手牌的不在这里算） */
+  groupBuys?: { holdId: number; code: string; amount: number }[];
+  /** 这张牌上押着的预付（结账时抵应收的：现金类与挂账；储值扣的结账时退回原卡，不算） */
   prepaid: number;
   /** CX95：团员结账时已抹掉的零头（记在押着的预付上，分）；needPrepay 已扣掉它。没有为 0，升级前的服务端没有 */
   prepaidRoundOff?: number;
@@ -535,6 +542,8 @@ export interface TeamLeavePlan {
   /** 转给主手牌、自己付的合计（分） */
   masterAmount: number;
   selfAmount: number;
+  /** CX100：这几张的团购券一共抵了自己付的多少（分）；升级前的服务端没有 */
+  groupBuyAmount?: number;
   /** 不能一起离场的原因（每张的写明牌号；整笔的：跨团、勾了主手牌、勾的是最后还在店的几位） */
   blockers: string[];
 }

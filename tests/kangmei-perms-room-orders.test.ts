@@ -434,6 +434,21 @@ describe('康美部权限与房间点单规则（迁移 1033）', () => {
       const waitId = (waitAdd.body.waits as { id: number; tagCode: string }[]).find((w) => w.tagCode === gOutsider.tagCode)!.id;
       expect((await api(ctx.app, kmStaff, 'POST', `/api/room-center/waits/${waitId}/cancel`, { reason: '客人走了' })).status).toBe(200);
 
+      // 占用着的床位不能安排休息：康美部的看板与被拦的说法都没有占用原因（RF132），取消占用以后照常
+      const setBlock = async (action: 'block' | 'unblock', body: Record<string, unknown> = {}) => {
+        const version = (await board(ctx.owner)).rooms.find((r) => r.code === 'H802')!.version;
+        const r = await api(ctx.app, ctx.owner, 'POST', on('H802', action), { clientKey: randomUUID(), expectedVersion: version, ...body });
+        expect(r.status, JSON.stringify(r.body)).toBe(200);
+      };
+      const reason = '合成：留给老板的朋友';
+      await setBlock('block', { reason });
+      expect((await board(kmStaff)).rooms.find((r) => r.code === 'H802')).toMatchObject({ status: 'blocked', blocked: null });
+      const heldBed = await api(ctx.app, kmStaff, 'POST', on('H802', 'rest'), { clientKey: randomUUID(), tagCode: gRest.tagCode });
+      expect([heldBed.status, heldBed.body.error?.code]).toEqual([409, 'ROOM_BLOCKED']);
+      expect(heldBed.body.error.message).toContain('H802');
+      expect(heldBed.body.error.message).not.toContain(reason);
+      await setBlock('unblock');
+
       // 安排休息与虫洞进出
       expect((await api(ctx.app, kmStaff, 'POST', on('H802', 'rest'), { clientKey: randomUUID(), tagCode: gRest.tagCode })).status).toBe(200);
       const wormIn = await api(ctx.app, kmStaff, 'POST', on('W801', 'wormhole'), { clientKey: randomUUID(), tagCode: gWorm.tagCode, gender: 'female', expectedFee: 0 });

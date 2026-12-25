@@ -97,7 +97,7 @@ export interface MallTimelineNode {
   actorName: string | null;
 }
 
-export type MallLineState = 'none' | 'sourcing' | 'ordered' | 'partial' | 'received' | 'closed' | 'issued';
+export type MallLineState = 'none' | 'sourcing' | 'ordered' | 'partial' | 'received' | 'closed' | 'issued' | 'stopped';
 
 export interface MallRequestLine {
   id: number;
@@ -127,6 +127,8 @@ export interface MallRequestLine {
   stock: RequestLineStock | null;
   /** 选了物品的行：总仓现在的结存（部门也看得到，CK9、CK17）；自主申请的为空 */
   centralStock: RequestLineCentralStock | null;
+  /** 在总仓留着的货（docs/DEPT_ASSETS.md 第 7 节） */
+  hold: import('./request-route').RequestLineHold | null;
   progress: {
     state: MallLineState;
     /** 采购单号与供应商（没下单的为空） */

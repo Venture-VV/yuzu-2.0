@@ -159,6 +159,18 @@ test('支持休息大厅床位（lobby）与休闲娱乐（leisure：虫洞/电�
     { code: 'L102', bedNo: 'L102', businessType: '休息大厅', capacity: 1 },
   ]);
 
+  // 写的是某张床位的空间编码（那张床位另设了床位号）：预览列成要先改（原来当新建，导入撞唯一索引回 500）
+  await ctx.sql`UPDATE spaces SET bed_no = 'LX02' WHERE code = 'L102'`;
+  const byCode = await api<RoomListImportPreview>(ctx.app, ctx.owner, 'POST', '/api/admin/room-price-table/room-list/preview', {
+    fileName: '休息大厅床位.csv',
+    csv: lobbyCsv,
+    mode: 'overlay',
+    scope: 'lobby',
+  });
+  expect(byCode.body.ok, JSON.stringify(byCode.body.created)).toBe(false);
+  expect(byCode.body.blocked).toEqual([{ code: 'L102', row: 4, reason: expect.stringMatching(/房号 L102 是床位「LX02」的空间编码.*写 LX02/) }]);
+  await ctx.sql`UPDATE spaces SET bed_no = 'L102' WHERE code = 'L102'`;
+
   // 休闲娱乐（虫洞 / 电竞）：无需价格表预先存在也能建档
   const leisureCsv = [
     '填写须知：请勿修改表格结构',

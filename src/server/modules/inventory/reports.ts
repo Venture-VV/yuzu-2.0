@@ -3,7 +3,9 @@
 
 import type { FastifyInstance } from 'fastify';
 import { approvalChecks } from '../approvals/engine';
+import { holdChecks } from './holds';
 import { z } from 'zod';
+import { currentStoreId } from '../../lib/store-context';
 import {
   CENTRAL_WAREHOUSE_ID,
   ISSUE_SIGN_DUE_DAYS,
@@ -28,6 +30,7 @@ import { badRequest, notFound } from '../../lib/errors';
 import { idParam, parse } from '../../lib/validate';
 import { expiryLots } from './expiry';
 import { coverFor, docDateSchema, loadInventorySettings, todayIn, usageByMaterial, usageSince, warehouseInfo } from './common';
+import { manageModeSql } from './categories';
 import { getMaterial, listMaterials } from './master';
 import { reconciliationChecks } from './cycles';
 import { priceGuard } from './price-guard';
@@ -58,8 +61,9 @@ export async function listWarehouses(db: Db): Promise<Warehouse[]> {
 export async function warehouseStock(db: Db, warehouseId: number, timeZone?: string): Promise<WarehouseStockRow[]> {
   const rows = await db<Omit<WarehouseStockRow, 'dailyUsageMilli' | 'daysOfCover' | 'isLow'>[]>`
     SELECT m.id AS material_id, m.code, m.name, m.specification, m.category, m.inventory_unit, m.decimals, ws.stock_milli, m.cover_days,
-           m.counter_use, m.replenish_mode, (SELECT created_at FROM stock_moves WHERE id = ws.last_move_id) AS last_move_at
-    FROM warehouse_stock ws JOIN materials m ON m.id = ws.material_id
+           m.counter_use, m.replenish_mode, (SELECT created_at FROM stock_moves WHERE id = ws.last_move_id) AS last_move_at,
+           ${manageModeSql(db)} AS manage_mode, mc.code AS category_code, m.former_codes, m.barcode, m.purchase_unit, m.purchase_factor_milli
+    FROM warehouse_stock ws JOIN materials m ON m.id = ws.material_id LEFT JOIN material_categories mc ON mc.id = m.category_id
     WHERE ws.warehouse_id = ${warehouseId}
     ORDER BY ws.stock_milli = 0, m.counter_use, m.code`;
   if (!timeZone) return rows.map((r) => ({ ...r, dailyUsageMilli: 0, daysOfCover: null, isLow: false }));
@@ -163,6 +167,8 @@ export async function inventoryOverview(db: Db, timeZone: string): Promise<Inven
     SELECT
       (SELECT count(*) FROM inv_docs WHERE doc_type = 'issue' AND status = 'confirmed' AND warehouse_id IS NOT NULL
          AND dept_signed_at IS NULL AND confirmed_at < now() - make_interval(days => ${ISSUE_SIGN_DUE_DAYS})) AS unsigned_issues,
+      -- 部门退库等库管收货的（迁移 1083，docs/DEPT_ITEMS.md）
+      (SELECT count(*)::int FROM dept_returns WHERE status = 'submitted' AND store_id = ${currentStoreId()}) AS dept_returns_waiting,
       -- 急采待仓库验收：已经按金额分级审批过的（8.0.1；还在审批中的不算）
       (SELECT count(*) FROM inv_docs WHERE doc_type = 'receipt' AND urgent AND status = 'submitted' AND urgent_approved_at IS NOT NULL) AS urgent_to_verify,
       (SELECT count(*) FROM inv_docs WHERE doc_type = 'receipt' AND urgent AND status = 'confirmed' AND purchase_order_id IS NULL) AS urgent_to_backfill,
@@ -172,6 +178,11 @@ export async function inventoryOverview(db: Db, timeZone: string): Promise<Inven
       (SELECT count(*) FROM materials WHERE tracked AND active) AS material_count,
       (SELECT count(*) FROM inv_docs WHERE doc_type = 'count' AND status IN ('draft', 'submitted', 'returned')) AS pending_counts,
       (SELECT count(*) FROM inv_docs WHERE status = 'submitted') AS pending_approvals,
+      (SELECT count(*)::int FROM dept_inbounds b WHERE b.store_id = ${currentStoreId()} AND b.status = 'submitted'
+         AND NOT EXISTS (SELECT 1 FROM dept_inbound_lines l WHERE l.inbound_id = b.id AND l.material_id IS NULL)) AS dept_inbounds_to_sign,
+      (SELECT count(DISTINCT l.inbound_id)::int FROM dept_inbound_lines l JOIN dept_inbounds b ON b.id = l.inbound_id
+        WHERE b.store_id = ${currentStoreId()} AND b.status = 'submitted' AND l.material_id IS NULL) AS dept_inbounds_missing,
+      (SELECT count(DISTINCT doc_id)::int FROM receipt_price_diffs WHERE store_id = ${currentStoreId()} AND status = 'pending') AS price_diffs_pending,
       (SELECT count(DISTINCT doc_id) FROM stock_moves WHERE doc_date = ${today} AND qty_delta_milli > 0 AND move_type <> 'void') AS today_in,
       (SELECT count(DISTINCT doc_id) FROM stock_moves WHERE doc_date = ${today} AND qty_delta_milli < 0 AND move_type <> 'void') AS today_out`;
   // 提醒线（#22）：设了提醒天数且有用量的按可用天数，否则按固定数量
@@ -422,6 +433,20 @@ export async function inventoryChecks(db: Db): Promise<CheckItem[]> {
     detail: overUsed.length ? overUsed.map((o) => `${o.docNo}${o.problem}`).join('、') : '一致',
   });
 
+  // 入库差价单（docs/DEPT_ASSETS.md 第 6 节）：金额等于它补的那几条价格差的合计，对库存数量没有影响
+  const badFix = await db<{ docNo: string }[]>`
+    SELECT d.doc_no FROM inv_docs d
+    WHERE d.price_fix_of IS NOT NULL AND d.status IN ('confirmed', 'voided') AND (
+      d.amount_cents <> abs(coalesce((SELECT sum(f.delta_cents) FROM receipt_price_diffs f WHERE f.adjust_doc_id = d.id), 0))
+      OR EXISTS (SELECT 1 FROM inv_doc_lines l WHERE l.doc_id = d.id AND l.qty_milli <> 0)
+      OR coalesce((SELECT sum(sm.qty_delta_milli) FROM stock_moves sm WHERE sm.doc_id = d.id), 0) <> 0)`;
+  items.push({
+    key: 'receipt_price_fixes',
+    label: '入库差价单与采购确认的价格差一致，不动库存数量',
+    ok: badFix.length === 0,
+    detail: badFix.length ? badFix.map((o) => o.docNo).join('、') : '一致',
+  });
+
   // 待供应商确认的退货（#20）：没有库存流水、没有应付流水
   const awaitingPosted = await db<{ docNo: string }[]>`
     SELECT d.doc_no FROM inv_docs d WHERE d.status = 'awaiting_supplier'
@@ -444,6 +469,8 @@ export async function inventoryChecks(db: Db): Promise<CheckItem[]> {
 
   // 审批中心（v0.7.30）
   items.push(await approvalChecks(db));
+  // 申购留货（docs/DEPT_ASSETS.md 第 7 节）
+  items.push(await holdChecks(db));
   return items;
 }
 

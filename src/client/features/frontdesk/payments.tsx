@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type { ArAccountOption } from '@shared/ar';
+import { arCreditLeft, type ArAccountOption } from '@shared/ar';
 import { spendQuotaText, type SpendQuota } from '@shared/spend-quota';
 import { BadgePercent, Plus, ShieldCheck, Ticket, TicketCheck, Trash2, UserRound, WalletCards } from 'lucide-react';
 import { DISCOUNT_TARGET_LABELS, rateText } from '@shared/benefits';
@@ -27,6 +27,7 @@ import { formatHkd, hkdDue, hkdWorth, rateText as hkdRateText } from '@shared/ca
 import { DEFAULT_FRONTDESK_RULES, normalizeTagCode, type FrontdeskRules } from '@shared/frontdesk';
 import { checkoutRoundOff, checkoutServiceFee, withServiceFees, type RoundOffPlan, type ServiceFeePlan } from '@shared/frontdesk-billing';
 import { centsToInput, formatYuan, parseYuan } from '@shared/money';
+import type { TagDepositKind } from '@shared/tag-deposit';
 import { api, errorMessage } from '../../lib/api';
 import { useCan, useSession } from '../../lib/session';
 import { cn } from '../../lib/utils';
@@ -121,6 +122,8 @@ export interface PayRow {
    * 这一笔按这里的方式记收款，改了就成了凭空的「退现金、收微信」（Codex #309 P1）
    */
   deposit?: string;
+  /** 押着的这笔是押金还是预付：只用来定叫法（「押金抵扣」「预付抵扣」），不发给服务端 */
+  depositKind?: TagDepositKind;
   /**
    * 收银台（店主 2026-12-17，SY3）：收这一笔时按的那个按钮（人民币现金、POS机、第三方支付、会员卡……），结账区的分笔清单、核对清单照它叫；
    * 只在页面上用，不发给服务端（payments() 照字段一个个拼）。在收款明细里换了收款方式就不再算数
@@ -191,7 +194,7 @@ export type PaymentBody =
   | { method: 'store_coupon'; code: string; amount: number }
   | { method: 'member_discount'; memberId: number; benefitId: number; amount: number }
   | { method: 'count_card'; cardId: number; uses: number; amount: number }
-  | { method: 'on_account'; accountId: number; signer: string; amount: number }
+  | { method: 'on_account'; accountId: number; signer: string; amount: number; depositNo?: string }
   | { method: 'company'; amount: number; reason: CompanyReason; note: string; grantId: string }
   | {
       method: Exclude<CheckoutMethod, 'wallet' | 'coupon' | 'discount' | 'store_coupon' | 'member_discount' | 'count_card' | 'on_account' | 'company'>;
@@ -355,7 +358,8 @@ export function usePayRows(opts: {
     if (r.method === 'on_account') {
       if (!r.accountId) return '请选择协议单位';
       if (!r.signer.trim()) return '请写签单人';
-      if (rows.filter((x) => x.method === 'on_account').length > 1) return '一张结账单只能挂一笔账，请合并金额';
+      // CX100：团员结账离场时挂的、转到这张单上的几笔不算这次新挂的
+      if (!r.deposit && rows.filter((x) => x.method === 'on_account' && !x.deposit).length > 1) return '一张结账单只能挂一笔账，请合并金额';
     }
     if (r.method === 'other' && !r.ref.trim()) return '「其他」收款请在备注里写明收的是什么';
     const epay = manualEpayProblem(r, manualScanBlocked);
@@ -474,7 +478,7 @@ export function usePayRows(opts: {
       if (r.method === 'discount') return r.adjustmentId ? { method: 'discount' as const, amount, adjustmentId: r.adjustmentId } : { method: 'discount' as const, amount, grantId: r.grant!.grantId };
       if (r.method === 'company') return { method: 'company' as const, amount, reason: r.companyReason, note: r.reason.trim(), grantId: r.grant!.grantId };
       if (r.method === 'store_coupon') return { method: 'store_coupon' as const, code: r.coupon!.code, amount };
-      if (r.method === 'on_account') return { method: 'on_account' as const, accountId: r.accountId!, signer: r.signer.trim(), amount };
+      if (r.method === 'on_account') return { method: 'on_account' as const, accountId: r.accountId!, signer: r.signer.trim(), amount, ...(r.deposit ? { depositNo: r.deposit } : {}) };
       const method = r.method as Exclude<CheckoutMethod, 'wallet' | 'coupon' | 'discount' | 'store_coupon' | 'member_discount' | 'count_card' | 'on_account' | 'company'>;
       if (r.payTx) return { method, amount, ref: r.payTx.providerTradeNo ?? '', payTxId: r.payTx.id, ...(r.reuseGrantId ? { reuseGrantId: r.reuseGrantId } : {}) };
       if (r.method === 'cash' && r.hkd && cashRules.hkdRatePpm !== null) return { method, amount, ref: r.ref.trim(), hkd: { tendered: parseYuan(r.tendered)!, ratePpm: cashRules.hkdRatePpm } };
@@ -773,6 +777,8 @@ function PayRowEditor({
   const rate = cashRules.hkdRatePpm;
   const change = row.method === 'cash' ? cashChange(row, cents, rate) : null;
   const account = arAccounts.find((a) => a.id === row.accountId) ?? null;
+  // CX100：团员结账离场时挂的账转到这张单上——单位、签单人、金额都照那时的整笔转，不能改、不能去掉
+  const carried = row.method === 'on_account' && !!row.deposit;
   // 2026-12-04 收银需求 06：挂账要选协议单位，没有的时候就地新建（有「应收与挂账」管理权限的），没权限的写明找谁建
   const canNewAccount = useCan()('ar.manage');
   const [newAccount, setNewAccount] = useState(false);
@@ -815,7 +821,7 @@ function PayRowEditor({
             value={row.amount}
             onChange={(e) => onChange({ amount: e.target.value })}
             // 券抵扣的金额由服务端按此刻的明细算好，不能改；扫码到账、验过券的金额也不能改；收银台在 POS、收款机上已经收到的也不能改（SY7）
-            disabled={locked || row.method === 'store_coupon' || !!row.payTx || !!row.verification || !!row.adjustmentId || !!row.holdId || !!row.collected}
+            disabled={locked || row.method === 'store_coupon' || !!row.payTx || !!row.verification || !!row.adjustmentId || !!row.holdId || !!row.collected || carried}
             title={row.collected ? `已经在${row.via ?? '机器'}上收了：要改金额先在机器上撤销，再删掉这一笔重收` : undefined}
             aria-label={`${CHECKOUT_METHOD_LABELS[row.method]}金额`}
             className="h-10"
@@ -913,8 +919,16 @@ function PayRowEditor({
           type="button"
           aria-label="移除这笔收款"
           onClick={onRemove}
-          disabled={locked || !!row.holdId || !!row.payTx}
-          title={row.holdId ? '登记在账单上的团购券，要不用先在账单上撤掉它' : row.payTx ? '已扫码到账的不能删，要退给客人点「退回这笔」' : undefined}
+          disabled={locked || !!row.holdId || !!row.payTx || carried}
+          title={
+            row.holdId
+              ? '登记在账单上的团购券，要不用先在账单上撤掉它'
+              : row.payTx
+                ? '已扫码到账的不能删，要退给客人点「退回这笔」'
+                : carried
+                  ? '团员结账时挂的账，跟着这张单转成应收，不能去掉'
+                  : undefined
+          }
           className="tap relative flex size-9 items-center justify-center rounded-md text-ink-3 hover:bg-clay-soft hover:text-clay disabled:opacity-40"
         >
           <Trash2 className="size-4" />
@@ -933,7 +947,12 @@ function PayRowEditor({
         />
       )}
 
-      {row.method === 'on_account' && (
+      {carried && (
+        <p className="mt-2 text-[12.5px] text-ink-3" data-testid="on-account-carried">
+          {row.ref}
+        </p>
+      )}
+      {row.method === 'on_account' && !carried && (
         // 挂账（8.0.7 A3）：选协议单位、写签单人；算营业额不算实收，回款在 ERP「应收与挂账」登记
         <div className="mt-2 flex flex-wrap items-center gap-2" data-testid="on-account-row">
           <Select
@@ -984,9 +1003,8 @@ function PayRowEditor({
           {account && (
             <span className="text-[12px] text-ink-3">
               没结清 {formatYuan(account.outstandingCents)}
-              {account.creditLimitCents !== null
-                ? ` · 额度 ${formatYuan(account.creditLimitCents)}，还能挂 ${formatYuan(Math.max(0, account.creditLimitCents - account.outstandingCents))}`
-                : ' · 不限额'}
+              {(account.heldCents ?? 0) > 0 && ` · 团员结账挂着 ${formatYuan(account.heldCents!)}`}
+              {account.creditLimitCents !== null ? ` · 额度 ${formatYuan(account.creditLimitCents)}，还能挂 ${formatYuan(arCreditLeft(account)!)}` : ' · 不限额'}
             </span>
           )}
         </div>

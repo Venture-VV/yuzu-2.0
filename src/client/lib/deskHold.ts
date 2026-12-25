@@ -77,13 +77,14 @@ export const holdsAnswered = (): Promise<unknown> | null => {
 };
 
 /** 报到的回话；sent 是这一次报上去的那几件的编号 */
-export function applyHolds(sent: readonly string[], r: Pick<HoldReply, 'holds' | 'clashes'>): void {
-  setHolds(r.holds);
+export function applyHolds(sent: readonly string[], r: Partial<Pick<HoldReply, 'holds' | 'clashes'>>): void {
+  // 服务端还是上一版（刚更新、还没重启完）时回话里没有这两样：当没人占着，页面照常用
+  setHolds(r.holds ?? []);
   for (const id of sent) {
     const me = local.get(id);
     if (!me) continue;
     me.take = false;
-    const mine = r.clashes.filter((c) => c.claim === id).map((c) => ({ ...c, taken: c.taken || me.mine.has(c.key) }));
+    const mine = (r.clashes ?? []).filter((c) => c.claim === id).map((c) => ({ ...c, taken: c.taken || me.mine.has(c.key) }));
     const off = new Set(mine.map((c) => c.key));
     for (const k of me.keys) if (!off.has(k)) me.mine.add(k);
     // 又放开了、占上了的：再被接手时还要说
@@ -98,15 +99,16 @@ export function applyHolds(sent: readonly string[], r: Pick<HoldReply, 'holds' |
 export type HoldsByKey = ReadonlyMap<string, readonly DeskHold[]>;
 const NONE: HoldsByKey = new Map();
 /** 别处占着的，按房间（手牌）分好；没有变化时还是同一个对象 */
-function useLiveHolds(kind: HoldKind): HoldsByKey {
+function useLiveHolds(kind: HoldKind, on: boolean): HoldsByKey {
   useEffect(() => {
+    if (!on) return;
     watchers += 1;
     bumpPresence();
     return () => {
       watchers -= 1;
       if (!watchers) bumpPresence();
     };
-  }, []);
+  }, [on]);
   const all = useSyncExternalStore(subscribe, () => holds);
   return useMemo(() => {
     const map = new Map<string, DeskHold[]>();
@@ -115,9 +117,9 @@ function useLiveHolds(kind: HoldKind): HoldsByKey {
   }, [all, kind]);
 }
 
-/** 同上，再加一样：别处做完了先把页面的数据取回来（refetch）再去掉，中间不闪成空房、空牌 */
-export function useHoldsByKey(kind: HoldKind, refetch: () => Promise<unknown>): HoldsByKey {
-  const live = useLiveHolds(kind);
+/** 同上（on：窗口没开时不用勤报到），再加一样：别处做完了先把页面的数据取回来（refetch）再去掉，中间不闪成空房、空牌 */
+export function useHoldsByKey(kind: HoldKind, refetch: () => Promise<unknown>, on = true): HoldsByKey {
+  const live = useLiveHolds(kind, on);
   const latest = useRef(refetch);
   latest.current = refetch;
   const [linger, setLinger] = useState(NONE);

@@ -19,6 +19,7 @@ import type { ServiceItem } from '@shared/types';
 import { Badge, Button, IconButton, Input, Segmented } from '../../components/ui';
 import { composing } from '../../lib/keymap';
 import { cn, formatTime } from '../../lib/utils';
+import { DeskPresenceNote } from '../frontdesk/DeskPresence';
 import { NightPick } from './NightPick';
 import { NightSlipDraft } from './NightSlip';
 import { GuestItemNotes } from './roomDeskGuest';
@@ -50,6 +51,10 @@ export interface ArrangeColumnProps {
   onClearItem: () => void;
   onTier: (tier: PriceTier) => void;
   onTech: (id: number | null) => void;
+  /** 别处正在安排的技师（防并发 BK25），按编号 */
+  techHeld: ReadonlyMap<string, string>;
+  /** 选好的这位正忙：前面还有几位、大约几点轮到 */
+  techAhead: string | null;
   /** 技师框里敲的字（没选定的也记在这一列上，出单前核对） */
   onTechText: (text: string) => void;
   /** 无预约时能不能手选扩钟（仅钟房派钟权限） */
@@ -166,6 +171,7 @@ export function ArrangeColumn(p: ArrangeColumnProps) {
                 (r.lookupError ?? '刷手牌带出姓名')
               )}
             </p>
+            {r.guest && <DeskPresenceNote visitIds={[r.guest.visitId]} className="mt-1" />}
             {r.booking ? (
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5 rounded-md border border-pine/40 bg-pine-soft/40 px-2 py-1.5 text-[12px]" data-testid={`arrange-booking-active-${n}`}>
                 <Badge tone={r.callType === 'call' ? 'yuzu' : 'pine'}>
@@ -276,7 +282,10 @@ export function ArrangeColumn(p: ArrangeColumnProps) {
                     <span className="truncate font-semibold text-ink">
                       {CALL_TYPE_LABELS[r.callType ?? 'designated']} · {techLabel(picked)}
                     </span>
-                    <span className="truncate text-[12px] text-ink-3">{notIdleText(picked) ?? '空闲'}</span>
+                    <span className={cn('text-[12px]', p.techAhead ? 'font-medium text-ember-deep' : 'truncate text-ink-3')} data-testid={`arrange-tech-state-${n}`}>
+                      {p.techAhead ?? notIdleText(picked) ?? '空闲'}
+                    </span>
+                    {p.techHeld.has(String(picked.id)) && <span className="text-[12px] font-medium text-yuzu-deep">{p.techHeld.get(String(picked.id))}</span>}
                   </p>
                   <IconButton label={`第 ${n} 位改回轮排`} onClick={() => p.onTech(null)} data-testid={`arrange-tech-clear-${n}`}>
                     <X className="size-4" aria-hidden />
@@ -327,6 +336,7 @@ export function ArrangeColumn(p: ArrangeColumnProps) {
                   <ul className="mt-1.5 flex flex-wrap gap-1.5" aria-label={`第 ${n} 位可以点的技师`}>
                     {hits.map((t) => {
                       const busy = notIdleText(t);
+                      const held = p.techHeld.get(String(t.id));
                       return (
                         <li key={t.id}>
                           <button
@@ -339,6 +349,7 @@ export function ArrangeColumn(p: ArrangeColumnProps) {
                           >
                             {techLabel(t)}
                             {busy ? `（${busy}）` : ''}
+                            {held && <span className="ml-1 font-medium text-yuzu-deep">{held}</span>}
                           </button>
                         </li>
                       );

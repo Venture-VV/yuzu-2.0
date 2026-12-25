@@ -4,11 +4,13 @@
 //      退出、开完都放开；只开房（一问一答）做到一半也占着，被接手了停下来；
 //   ② 发卡台：两台同时敲人数，不会分到同一张；一台手点了另一台自动分的，那台自动换一张、称呼跟过去；两台都手点同一张当场问；
 //   ③ 项目安排：选房里写着谁在用，自动排房排开；手选了别处的先问；被接手的那一位只空出房间；
-//   ④ 窗口切到后台照旧占着；报到接口整个坏掉：照样选房、发牌，不弹报错。
+//   ④ 窗口切到后台照旧占着；报到接口整个坏掉：照样选房、发牌，不弹报错；
+//   ⑤ 技师（第 2 步 BK25）：点名选了谁，别处的钟房、选技师都写着；点到当场问，换一位、接手都不丢已填的；点了正忙的先说前面还有几位。
 // 依赖演示数据（店主 linlan、值班经理 zhangjl、前台 xiaozhou，密码 yuzu2026；仅独立演示库）。
 // 专用的空间（三层 Q361–Q363）、项目留在库里下次沿用；发的牌、开的房结束时收拾掉，可重复执行。
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Browser, type Page } from '@playwright/test';
+import type { ClockroomBoard } from '../src/shared/clockroom';
 import type { BoardTag } from '../src/shared/frontdesk';
 import type { RoomCenterBoard } from '../src/shared/room-center';
 import type { SpaceLedger } from '../src/shared/spaces';
@@ -22,6 +24,11 @@ const BASE = process.env.E2E_BASE_URL ?? 'http://localhost:8080';
 /** 两间单人的、一间双人的 */
 const [ONE, TWO, PAIR] = ['Q361', 'Q362', 'Q363'] as const;
 const ITEM = { name: 'E2E先占住足疗', category: 'E2E 先占住', price: 9900, durationMinutes: 60, technicianRequired: true };
+/** 专用的两位技师，平时停用，不占别的用例的轮钟 */
+const TECHS = [
+  { techNo: 'R93', name: 'E2E 先占住技师甲' },
+  { techNo: 'R94', name: 'E2E 先占住技师乙' },
+] as const;
 const PRESENCE = '**/api/frontdesk/presence';
 /** 别处 3 秒报到一次 */
 const SOON = { timeout: 12_000 };
@@ -103,6 +110,40 @@ async function prepare(page: Page) {
   await call(page, 'put', `/api/items/${itemId}`, { ...ITEM, active: true, roomSpaceIds });
   for (const c of [ONE, TWO, PAIR]) await clearRoom(page, c);
   return itemId;
+}
+
+type AdminTech = { id: number; techNo: string; active: boolean };
+/** 两位专用技师上牌；off：做完停用 */
+async function prepareTechs(page: Page): Promise<[number, number]> {
+  const admin = await call<{ rules: { enabled: boolean }; technicians: AdminTech[] }>(page, 'get', '/api/admin/technicians');
+  if (!admin.rules.enabled) await call(page, 'put', '/api/admin/technicians/rules', { enabled: true });
+  for (const t of TECHS) {
+    const old = admin.technicians.find((x) => x.techNo === t.techNo);
+    const body = { name: t.name, gender: 'female', grade: 'professional' };
+    if (!old) await call(page, 'post', '/api/admin/technicians', { ...body, techNo: t.techNo });
+    else if (!old.active) await call(page, 'put', `/api/admin/technicians/${old.id}`, { ...body, kind: '', active: true });
+  }
+  const clock = await call<ClockroomBoard>(page, 'get', '/api/clockroom');
+  const mine = TECHS.map((t) => clock.technicians.find((c) => c.techNo === t.techNo)!);
+  for (const t of mine) if (t.state !== 'on') await call(page, 'post', `/api/clockroom/technicians/${t.id}/state`, { action: 'sign_in' });
+  return [mine[0]!.id, mine[1]!.id];
+}
+async function techsOff(page: Page) {
+  const admin = await call<{ technicians: AdminTech[] }>(page, 'get', '/api/admin/technicians');
+  for (const t of TECHS) {
+    const old = admin.technicians.find((x) => x.techNo === t.techNo && x.active);
+    if (!old) continue;
+    await page.request.post(`/api/clockroom/technicians/${old.id}/state`, { data: { action: 'sign_out' } });
+    await call(page, 'put', `/api/admin/technicians/${old.id}`, { name: t.name, gender: 'female', grade: 'professional', kind: '', active: false });
+  }
+}
+/** 挂上的项目退掉（派出去的钟跟着撤） */
+async function voidLines(page: Page, codes: readonly string[]) {
+  for (const t of await tagsOf(page)) {
+    if (!codes.includes(t.code) || !t.visit) continue;
+    const v = await call<{ lines: { id: number; status: string }[] }>(page, 'get', `/api/frontdesk/visits/${t.visit.id}`);
+    for (const l of v.lines.filter((x) => x.status === 'active')) await call(page, 'post', `/api/frontdesk/lines/${l.id}/void`, { reason: 'E2E 收尾' });
+  }
 }
 
 /** 两间派对房（休闲娱乐的开房登记） */
@@ -386,6 +427,107 @@ test.describe('先占住房间、手牌（防并发 BK19）', () => {
     } finally {
       await leave(page, li);
       await release(page, [tag]);
+      await li.context().close();
+    }
+  });
+
+  test('技师：点名选了谁别处看得到；点到当场问，换一位、接手都不丢已填的；点了正忙的先说前面还有几位，等不等都行', async ({ page, browser }) => {
+    await login(page, 'linlan');
+    await prepare(page);
+    const [first] = await prepareTechs(page);
+    const li = await another(browser, 'zhangjl');
+    const [a, b] = [await checkin(page, 'E2E 先占住 丁'), await checkin(page, 'E2E 先占住 戊')];
+    const [T1, T2] = [TECHS[0].techNo, TECHS[1].techNo];
+    try {
+      const [wang, zhang] = [await nameOf(page), await nameOf(li)];
+      const techRow = (p: Page) => p.getByTestId('room-order-技师');
+      const order = async (p: Page, code: string, tag: string) => {
+        await expect(p.getByTestId(`room-${code}`)).toBeVisible();
+        await typeEnter(p, code);
+        await typeEnter(p, tag);
+        await expect(p.getByTestId('room-order-房间')).toContainText(code);
+        await typeEnter(p, '先占住足疗');
+        await expect(p.getByTestId('room-order-项目')).toContainText(ITEM.name);
+      };
+
+      // 甲点名一位；钟房的卡片上写着谁在安排
+      await page.goto('/crm/room-center');
+      await order(page, ONE, a);
+      await typeEnter(page, `#${T1}`);
+      await expect(techRow(page)).toContainText(`${T1} 号`);
+      await expect(techRow(page)).toContainText('点钟');
+      await li.goto('/crm/clockroom');
+      await expect(li.getByTestId(`board-held-${first}`)).toHaveText(`${wang} 正在安排`, SOON);
+
+      // 乙也点这一位：当场问；换一位，客人、项目、房间都在，接着选
+      await li.goto('/crm/room-center');
+      await order(li, TWO, b);
+      const ask = li.getByTestId('room-ask');
+      await typeEnter(li, `#${T1}`);
+      await expect(ask).toContainText(`${T1} 号 ${TECHS[0].name} 别处先选了`);
+      await expect(ask).toContainText(`${wang} 正在安排这位技师`);
+      await ask.getByRole('button', { name: /换一位/ }).click();
+      await expect(ask).toContainText('选技师');
+      await typeEnter(li, `#${T2}`);
+      await expect(techRow(li)).toContainText(`${T2} 号`);
+      await expect(li.getByTestId('room-order-房间')).toContainText(TWO);
+
+      // 乙改主意要接手：甲那边马上收到，只空出技师，客人、项目、房间都在
+      await typeEnter(li, `#${T1}`);
+      await expect(ask).toContainText('别处先选了');
+      await ask.getByRole('button', { name: /我来接手/ }).click();
+      await expect(techRow(li)).toContainText(`${T1} 号`);
+      await expect(page.getByText(`${T1} 号 ${TECHS[0].name} 被 ${zhang} 接手了`).first()).toBeVisible(SOON);
+      await expect(techRow(page)).not.toContainText('点钟');
+      await expect(page.getByTestId('room-order-房间')).toContainText(ONE);
+      await expect(page.getByTestId('room-order-项目')).toContainText(ITEM.name);
+
+      // 乙派出去；甲再点这一位：先说前面还有几位，不愿意等就换一位，愿意等就排上
+      await expect(li.getByTestId('room-go')).toContainText(`派钟 · 通知 ${T1} 号到 ${TWO}`);
+      await li.keyboard.press('Enter');
+      await expect(li.getByTestId('room-recent')).toContainText('已派钟');
+      await expect(page.getByTestId('room-order')).toBeVisible();
+      const mine = page.getByTestId('room-ask');
+      await expect.poll(async () => (await call<ClockroomBoard>(page, 'get', '/api/clockroom')).technicians.find((t) => t.id === first)?.busy?.status ?? null).toBe('waiting');
+      await expect(async () => {
+        await typeEnter(page, `#${T1}`);
+        await expect(mine).toContainText(`${T1} 号 ${TECHS[0].name} 现在不空`, { timeout: 3_000 });
+      }).toPass({ timeout: 20_000 });
+      await expect(mine).toContainText('前面还有 1 位');
+      await mine.getByRole('button', { name: /换一位/ }).click();
+      await expect(mine).toContainText('选技师');
+      await typeEnter(page, `#${T1}`);
+      await expect(mine).toContainText('现在不空');
+      await mine.getByRole('button', { name: /客人愿意等/ }).click();
+      await expect(techRow(page)).toContainText(`${T1} 号`);
+      await expect(techRow(page)).toContainText('要等钟');
+
+      // 项目安排页同一套：选项上写谁在安排；点到先问；换一位光标回到技师框
+      await li.goto('/crm/room-arrange');
+      const box = li.getByTestId('arrange-tech-1');
+      await box.fill(T1);
+      await expect(li.getByTestId(`arrange-tech-opt-1-${T1}`)).toContainText(`${wang} 正在安排`, SOON);
+      await box.press('Enter');
+      const dialog = li.getByTestId('arrange-tech-held');
+      await expect(dialog).toContainText('前面还有 1 位');
+      await li.getByTestId('arrange-tech-held-swap').click();
+      await expect(dialog).toHaveCount(0);
+      await expect(box).toBeFocused();
+      await box.fill(T1);
+      await box.press('Enter');
+      await li.getByTestId('arrange-tech-held-take').click();
+      await expect(dialog).toContainText(`${wang} 正在安排这位技师`);
+      await li.getByTestId('arrange-tech-held-take').click();
+      await expect(li.getByTestId('arrange-tech-picked-1')).toContainText(`${T1} 号`);
+      await expect(li.getByTestId('arrange-tech-state-1')).toContainText('前面还有 1 位');
+      await expect(page.getByText(`${T1} 号 ${TECHS[0].name} 被 ${zhang} 接手了`).first()).toBeVisible(SOON);
+      await expect(techRow(page)).not.toContainText('点钟');
+    } finally {
+      await leave(page, li);
+      await voidLines(page, [a, b]);
+      for (const c of [ONE, TWO, PAIR]) await clearRoom(page, c);
+      await release(page, [a, b]);
+      await techsOff(page);
       await li.context().close();
     }
   });

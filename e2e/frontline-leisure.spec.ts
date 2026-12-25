@@ -273,6 +273,64 @@ test.describe('前端线 · 休闲娱乐（新版）', () => {
     }
   });
 
+  test('先占住（防并发 BK24）：别处正在开的台写着谁；敲手牌时排到后面；点到当场问，换一台接着选、接手那边停下', async ({ page, browser }, testInfo) => {
+    test.skip(testInfo.project.name !== '门店电脑', '两处登录对着开台，只在门店电脑尺寸跑一次');
+    test.setTimeout(150_000);
+    await login(page, 'linlan');
+    const context = await browser.newContext({ baseURL: process.env.E2E_BASE_URL ?? 'http://localhost:8080', viewport: { width: 1440, height: 900 } });
+    const li = await context.newPage();
+    const soon = { timeout: 12_000 };
+    let original: UsageRules | null = null;
+    let tag: string | null = null;
+    try {
+      original = await setUp(page);
+      await tearDown(page, null, null);
+      tag = await checkin(page, 'E2E 前端线占台');
+      await login(li, 'zhangjl');
+      const nameOf = async (p: Page) => (await getJson<{ staff: { displayName: string } }>(p, '/api/auth/me')).staff.displayName;
+      const [wang, zhang] = [await nameOf(page), await nameOf(li)];
+      const [A, B] = SPACES;
+      for (const p of [page, li]) {
+        await p.goto(NEW_URL);
+        await expect(p.getByTestId(`leisure-space-${A}`)).toHaveAttribute('data-status', 'free');
+      }
+      const [mine, his] = [page.getByTestId('leisure-ask'), li.getByTestId('leisure-ask')];
+
+      // 甲选了一台、正在问手牌：别处的卡片上写着谁
+      await page.getByTestId(`leisure-space-${A}`).click();
+      await page.keyboard.press('Enter');
+      await expect(mine).toContainText(`开台 · ${A}`);
+      await expect(li.getByTestId(`leisure-held-${A}`)).toHaveText(`${wang} 正在开台`, soon);
+      await expect(page.getByTestId(`leisure-held-${A}`)).toHaveCount(0);
+
+      // 乙敲手牌：没人占着的那台排第一；硬选甲那一台就当场问，换一台回到选台
+      await typeEnter(li, tag);
+      await expect(his).toContainText(`开台 · 手牌 ${tag}`);
+      await expect(his.getByRole('button').first()).toContainText(B!);
+      await expect(his.getByRole('button', { name: new RegExp(A!) })).toContainText(`${wang} 正在开台`);
+      await his.getByRole('button', { name: new RegExp(A!) }).click();
+      await expect(his).toContainText(`${A} 别处先选了`);
+      await his.getByRole('button', { name: /换一台.*让给他/ }).click();
+      await expect(his).toContainText(`开台 · 手牌 ${tag}`);
+
+      // 再选它、接手：甲那一步停下，写明谁接手的；乙开成
+      await his.getByRole('button', { name: new RegExp(A!) }).click();
+      await his.getByRole('button', { name: /我来接手/ }).click();
+      await expect(his).toContainText('备注（选填');
+      await expect(mine.getByTestId('ask-panel')).toHaveCount(0, soon);
+      await expect(page.getByText(`${A} 被 ${zhang}`).first()).toBeVisible();
+      await li.keyboard.press('Enter');
+      await expect(li.getByTestId('leisure-recent')).toContainText(`开台了：手牌 ${tag}`);
+      await expect(page.getByTestId(`leisure-space-${A}`)).toHaveAttribute('data-status', 'in_use', soon);
+      await expect(page.getByTestId(`leisure-held-${A}`)).toHaveCount(0, soon);
+    } finally {
+      // 关页面之前先离开：占着的马上放开
+      for (const p of [page, li]) await p.goto('about:blank');
+      await context.close();
+      await tearDown(page, original, tag);
+    }
+  });
+
   test('没设计费的一类：写去哪设；开台那一问也写；结束不收费、提醒场次费到收银台挂', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== '门店电脑', '会开台、结束，只在门店电脑尺寸跑一次');
     await login(page, 'linlan');

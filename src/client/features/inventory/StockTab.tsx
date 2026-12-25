@@ -79,7 +79,7 @@ export function StockTab() {
         ? '/inventory/new/count'
         : null
       : can('deptStock.audit') && session.erpModules.includes('deptStock') && w.departmentId
-        ? `/erp/dept-stock/new/count?dept=${w.departmentId}`
+        ? `/erp/dept-count?dept=${w.departmentId}`
         : null;
 
   const tracked = useMemo(() => (materials.data ?? []).filter((m) => m.tracked), [materials.data]);
@@ -94,7 +94,7 @@ export function StockTab() {
       if (filter === 'empty' && m.hasMoves) return false;
       if (!inCategory(m.category, category)) return false;
       if (shelfQty && !shelfQty.has(m.id)) return false;
-      const text = `${m.code} ${m.barcode ?? ''} ${m.name} ${m.specification} ${m.category} ${m.location}`.toLowerCase();
+      const text = `${m.code} ${m.barcode ?? ''} ${m.name} ${m.specification} ${m.category} ${m.location} ${m.formerCodes?.join(' ') ?? ''}`.toLowerCase();
       return words.every((w) => text.includes(w));
     });
   }, [tracked, q, filter, category, shelfQty]);
@@ -131,6 +131,12 @@ export function StockTab() {
   const todo = overview.data
     ? [
         { n: reissues.data?.lines.length ?? 0, label: '笔到货待补发', to: '/inventory/dispatch?view=reissue', testId: 'todo-reissue', countFirst: true },
+        { n: overview.data.deptReturnsWaiting, label: '张部门退库等收货', to: '/inventory/returns', testId: 'todo-dept-returns', countFirst: true },
+        { n: overview.data.deptInboundsToSign, label: '张部门入库等签字', to: '/inventory/dept-inbound', testId: 'todo-dept-inbounds', countFirst: true },
+        ...(can('inventory.master')
+          ? [{ n: overview.data.deptInboundsMissing, label: '张部门入库等建物料', to: '/inventory/dept-inbound?view=missing', testId: 'todo-dept-inbound-missing', countFirst: true }]
+          : []),
+        ...(can('purchase.manage') ? [{ n: overview.data.priceDiffsPending, label: '张收货单的价格等确认', to: '/purchasing/prices', testId: 'todo-price-diffs', countFirst: true }] : []),
         { n: overview.data.urgentToVerify, label: '急采待仓库验收', to: '/purchasing/urgent?view=verifying' },
         { n: overview.data.unsignedIssues, label: `领料超过 ${ISSUE_SIGN_DUE_DAYS} 天部门没签收`, to: '/inventory/docs?type=issue&unsigned=1' },
         { n: overview.data.urgentToBackfill, label: '急采待补采购单', to: '/purchasing/urgent?view=backfill' },
@@ -288,7 +294,6 @@ export function StockTab() {
               <FilterChip active={filter === 'low'} onClick={() => setFilter('low')} tone="clay" testId="stock-filter-low">
                 低库存 {catRows.filter((m) => m.isLow).length}
               </FilterChip>
-              <span className="mx-1 h-5 w-px bg-line" aria-hidden />
               <CategoryCascader tree={tree} total={tracked.length} value={category} onChange={setCatPick} disabled={!materials.data} className="w-48" testId="stock-category" />
             </>
           )}
@@ -405,13 +410,11 @@ function MaterialRow({ m, shelfQty, selected, onSelect }: { m: Material; shelfQt
         onClick={onSelect}
         aria-current={selected || undefined}
         className={cn(
-          'grid w-full grid-cols-[84px_minmax(0,1fr)_auto] items-center gap-x-3 px-4 py-2.5 text-left transition-colors md:grid-cols-[84px_minmax(0,1fr)_140px_auto]',
+          'grid w-full grid-cols-[84px_minmax(0,1fr)_auto] items-center gap-x-3 px-4 py-2.5 text-left transition-colors md:grid-cols-[84px_minmax(0,1fr)_140px_minmax(116px,auto)]',
           selected ? 'bg-pine-tint' : 'hover:bg-paper/70',
         )}
       >
-        <span className="num truncate text-[12px] font-semibold text-ink-3" title={m.code}>
-          {m.code}
-        </span>
+        <span className="num text-[12px] leading-snug font-semibold text-ink-3 [overflow-wrap:anywhere]">{m.code}</span>
         <span className="min-w-0">
           <span className="flex items-center gap-2">
             <span className="truncate text-[14px] font-bold" title={m.name}>
@@ -463,9 +466,7 @@ function DeptRow({ r, shelfQty, selected, onSelect }: { r: WarehouseStockRow; sh
           r.stockMilli === 0 && 'opacity-60',
         )}
       >
-        <span className="num truncate text-[12px] font-semibold text-ink-3" title={r.code}>
-          {r.code}
-        </span>
+        <span className="num text-[12px] leading-snug font-semibold text-ink-3 [overflow-wrap:anywhere]">{r.code}</span>
         <span className="min-w-0">
           <span className="flex items-center gap-2">
             <span className="truncate text-[14px] font-bold">{r.name}</span>

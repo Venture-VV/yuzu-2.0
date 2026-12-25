@@ -1,5 +1,5 @@
 // 后台「设备」（飞书需求 RQ-001，v0.7.21，docs/HARDWARE.md 第 4、5 节）：设备登记（新建、修改、停用）、按表格导入（店主 2026-12-16）、
-// 按采购清单导入、最近的打印任务与设备事件。新建走「结果待确认」（同 ERP 一套）；修改带版本号，没收到结果再保存会因版本号对不上被拒绝，不会改两次。
+// 出单机配置表的模板与导入（店主 2026-12-19，第 4.2 节）、按采购清单导入、最近的打印任务与设备事件。新建走「结果待确认」（同 ERP 一套）；修改带版本号，没收到结果再保存会因版本号对不上被拒绝，不会改两次。
 
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -37,6 +37,7 @@ import { emptyRegistry, registryOf } from '@shared/device-registry';
 import { ADMIN_SECTIONS } from '@shared/admin';
 import { AdminPage } from './AdminShell';
 import { DeviceSheetImportDialog } from './DeviceSheetImportDialog';
+import { PrinterConfigImportDialog, PrinterConfigTemplateLink } from './PrinterConfigImportDialog';
 import { SubPane, useGoSubTab } from '../../components/SubNav';
 
 const keys = { list: ['devices', 'admin'] as const, jobs: ['devices', 'jobs'] as const, events: ['devices', 'events'] as const, preview: ['devices', 'import'] as const };
@@ -59,7 +60,7 @@ export function DevicesSection() {
     go('list');
   };
   const [target, setTarget] = useState<{ mode: 'new' } | { mode: 'edit'; device: Device } | null>(null);
-  const pendingNew = useErpPending(['device_create']).length > 0;
+  const pendingNew = useErpPending(['device_create', 'device_config']).length > 0;
   const invalidate = () => qc.invalidateQueries({ queryKey: ['devices'] });
   return (
     <AdminPage
@@ -74,10 +75,11 @@ export function DevicesSection() {
       tabs={DEVICE_TABS}
     >
       {/* 结果待确认的登记：在哪个页签都要看得到 */}
-      <ErpPendingPanel types={['device_create']} className="mb-4 space-y-2" onFound={() => void invalidate()} />
+      <ErpPendingPanel types={['device_create', 'device_config']} className="mb-4 space-y-2" onFound={() => void invalidate()} />
       <SubPane tab="import">
         <div className="space-y-3">
           <SheetImportCard disabled={pendingNew} onDone={showList} />
+          <PrinterConfigCard disabled={pendingNew} onDone={showList} />
           <ImportCard onDone={() => void invalidate()} />
         </div>
       </SubPane>
@@ -114,6 +116,27 @@ function SheetImportCard({ disabled, onDone }: { disabled: boolean; onDone: () =
         选表格导入
       </Button>
       <DeviceSheetImportDialog open={open} onClose={() => setOpen(false)} onDone={onDone} />
+    </Card>
+  );
+}
+
+/** 出单机配置表（店主 2026-12-19，#874）：下载模板填好，批量填 IP、端口、MAC、纸宽，绑好出品档口 */
+function PrinterConfigCard({ disabled, onDone }: { disabled: boolean; onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Card className="flex flex-wrap items-center gap-3 p-4" data-testid="printer-config-card">
+      <div className="min-w-0 flex-1 basis-56">
+        <p className="text-[14px] font-semibold">出单机配置表</p>
+        <p className="text-[12.5px] text-ink-3">
+          批量填小票打印机的 IP、端口、MAC、纸宽，并绑定出品档口。已有编号的更新，没有的新登记。
+          {disabled && ' 上一次登记或导入结果待确认，先在上方处理。'}
+        </p>
+      </div>
+      <PrinterConfigTemplateLink testId="printer-config-template" />
+      <Button className="min-h-11" icon={<FileSpreadsheet className="size-4" />} disabled={disabled} onClick={() => setOpen(true)} data-testid="printer-config-open">
+        选表格导入
+      </Button>
+      <PrinterConfigImportDialog open={open} onClose={() => setOpen(false)} onDone={onDone} />
     </Card>
   );
 }
@@ -179,6 +202,8 @@ interface Draft {
   labelLanguage: 'tspl' | 'escpos';
   labelWidthMm: string;
   labelHeightMm: string;
+  /** 网卡 MAC（选填，只登记）：原样发给服务端，空着是清掉 */
+  mac: string;
   note: string;
 }
 
@@ -200,6 +225,7 @@ const draftOf = (d: Device | null): Draft => ({
   labelLanguage: d?.options.labelLanguage ?? 'tspl',
   labelWidthMm: String(d?.options.labelWidthMm ?? 40),
   labelHeightMm: String(d?.options.labelHeightMm ?? 30),
+  mac: d?.options.mac ?? '',
   note: d?.note ?? '',
 });
 
@@ -240,9 +266,9 @@ function DeviceDialog({ target, devices, onClose, onSaved }: { target: { mode: '
     bridgeKey: draft.connection === 'bridge' ? draft.bridgeKey || null : null,
     options:
       draft.kind === 'printer'
-        ? { ...(draft.touchill ? { touchill: true } : {}), paperWidth: Number(draft.paperWidth) }
+        ? { ...(draft.touchill ? { touchill: true } : {}), paperWidth: Number(draft.paperWidth), mac: draft.mac }
         : draft.kind === 'label_printer'
-          ? { ...(draft.touchill ? { touchill: true } : {}), labelLanguage: draft.labelLanguage, labelWidthMm: Number(draft.labelWidthMm), labelHeightMm: Number(draft.labelHeightMm) }
+          ? { ...(draft.touchill ? { touchill: true } : {}), labelLanguage: draft.labelLanguage, labelWidthMm: Number(draft.labelWidthMm), labelHeightMm: Number(draft.labelHeightMm), mac: draft.mac }
           : {},
     note: draft.note,
   });
@@ -455,6 +481,11 @@ function DeviceDialog({ target, devices, onClose, onSaved }: { target: { mode: '
             <Field label="端口" hint={`不填按 ${DEFAULT_PRINTER_PORT}；经打印服务器的填它给这台打印机的端口`}>
               <Input value={draft.port} inputMode="numeric" onChange={(e) => set({ port: e.target.value.replace(/\D/g, '') })} placeholder={String(DEFAULT_PRINTER_PORT)} data-testid="device-port" />
             </Field>
+            {(draft.kind === 'printer' || draft.kind === 'label_printer') && (
+              <Field label="MAC 地址（选填）" hint="打印机自检页上有，换了 IP 靠它认是哪台；只登记，不影响打印">
+                <Input value={draft.mac} onChange={(e) => set({ mac: e.target.value })} placeholder="AA-BB-CC-DD-EE-01" maxLength={40} data-testid="device-mac" />
+              </Field>
+            )}
           </>
         )}
         {draft.connection === 'bridge' && (

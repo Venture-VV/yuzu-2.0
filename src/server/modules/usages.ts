@@ -6,7 +6,7 @@
 //   · 计费（v0.7.28，N2，docs/SCHEDULE_FINISH.md 第 3 节）：业态设了计费的，结束使用时按时长把房费（与开台费）挂到使用人的手牌账单上，
 //     明细是价目表里的项目（部门按项目的分类），space_usage_charges 记下是哪张使用单的；使用人结账前要先结束（不自动结束、不漏收）；
 //     撤单、撤销来访不收；没设计费的业态与 v0.7.19 一样。
-//   · 轰趴房按价目表（店主 2026-12-11，docs/CRM_ROOM_FLOW.md 第 44 节，RF52–RF54 待确认）：这间房的房号写在当前价目表「轰趴房」那一行里的，
+//   · 轰趴房按价目表（店主 2026-12-11，docs/CRM_ROOM_FLOW.md 第 44 节，RF52–RF54 已定）：这间房的房号写在当前价目表「轰趴房」那一行里的，
 //     结束使用时按那几档（6 小时、12 小时、包天……）算一条房费（@shared/party-room-price），在业态计费之前、不另收开台费；结账前同样要先结束。
 //   · 畅玩券（店主 2026-12-10，WQ5，docs/PLAY_PASS.md）：休闲娱乐里「免费」的那几类，选了票种的客人结束时挂的几行随门票结
 //     （记原价、同一笔里自动折成 0），结账时按每张票有没有畅玩券定另收什么（play-pass-data.ts）。
@@ -73,6 +73,7 @@ import { ctxOf } from '../lib/context';
 import { saveRuleSetting } from '../lib/rule-settings';
 import { settingRow } from '../lib/store-settings';
 import { currentStoreId } from '../lib/store-context';
+import { sharedRead } from '../lib/shared-read';
 import { assertSpaceNotBlocked, assertSpaceNotInMaintenance, closeRegistrationsOfVisits } from './room-state';
 import { assertNewTableTypes } from './table-types';
 
@@ -225,7 +226,7 @@ export async function usagePricingViews(db: Db, rules: UsageRules): Promise<Map<
 }
 
 /**
- * 价目表「轰趴房」写了房号的这几间（空间编号 → 几档与宽限）：开关与宽限用房态中心规则里「按导入的房间价格」那一项（RF52 待确认），关着的为空。
+ * 价目表「轰趴房」写了房号的这几间（空间编号 → 几档与宽限）：开关与宽限用房态中心规则里「按导入的房间价格」那一项（RF52 已定），关着的为空。
  * 页面估算（读使用单、看板、平面图、结账预览）与结束时记账、结账前核对都从这里取，同一个口径
  */
 export async function partyRoomViews(db: Db, spaceIds: readonly number[]): Promise<Map<number, PartyRoomPriceView>> {
@@ -1317,7 +1318,7 @@ export function registerUsageRoutes(app: FastifyInstance, deps: Deps) {
     const q = parse(ListQuery, req.query);
     return listUsages(sql, q.date, q.spaceId);
   });
-  app.get('/api/usages/board', { preHandler: read }, async () => usageBoard(sql));
+  app.get('/api/usages/board', { preHandler: read }, async () => sharedRead(sql, 'usages', () => usageBoard(sql)));
   app.get('/api/usages/:id', { preHandler: read }, async (req) => getUsage(sql, parse(idParam, req.params).id));
   const op = guard('room.operate');
   app.post('/api/usages', { preHandler: op }, async (req) => openUsage(deps, req.body, ctxOf(req)));

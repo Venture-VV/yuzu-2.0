@@ -29,6 +29,7 @@ import { assertItemsFitRoom, assertItemsFitSpace, takeHeldRoom } from './room-wa
 import { writeAudit } from '../lib/audit';
 import { endPauseLocked } from './clockroom-pause';
 import { assertNoBookingClash, remainingMinutes } from './room-center-conflicts';
+import { openRefusalFor } from './room-center-cards';
 import { bumpRoomVersion, logRoomEvent } from './room-center-core';
 import { carryFeeRunTx, loadRoomCenterRules } from './room-center-fees';
 import { endIdleFeeRunsTx } from './room-fee-runs-core';
@@ -128,6 +129,8 @@ export async function changeSessionItem(deps: Deps, sessionId: number, raw: unkn
   const peekFromSpaceId = peek.spaceId === null ? null : Number(peek.spaceId);
   const wantMove = input.toSpaceId !== undefined && peekFromSpaceId !== null && input.toSpaceId !== peekFromSpaceId;
   const { PostInput, postChargesTx } = await loadBills();
+  // 康美部（FT-13）换去的房间被拦时的说法要房号；项目是他自己选的，做不了的说法照原样（openRefusalFor）
+  const dest = { label: '换去的房间' };
   await runIdempotent(deps, { key, opType: 'bill_post', requestHash }, async (tx) => {
     const at = ctx.at ?? new Date();
     const today = await businessDate(tx, deps, at);
@@ -189,6 +192,7 @@ export async function changeSessionItem(deps: Deps, sessionId: number, raw: unkn
       : null;
     if (moveCtx) {
       const { from, to } = moveCtx;
+      dest.label = to.label;
       const roomRules = await loadRoomCenterRules(tx);
       assertMovable(from, to, roomRules, true);
       const guest = from.room.guests.find((g) => Number(g.visit.id) === Number(peek.visitId));
@@ -467,6 +471,8 @@ export async function changeSessionItem(deps: Deps, sessionId: number, raw: unkn
       businessDate: today,
     });
     return visit.id;
+  }).catch((e: unknown) => {
+    throw openRefusalFor(ctx.actor, dest.label)(e);
   });
   return clockroomBoard(deps.sql, deps);
 }

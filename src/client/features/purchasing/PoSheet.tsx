@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router';
 import { Ban, CircleCheck, CornerUpLeft, FilePen, Lock, PackagePlus, Pencil, ReceiptText, Send, X } from 'lucide-react';
 import { CLAIM_STATUS_LABELS } from '@shared/expenses';
 import { INV_STATUS_LABELS } from '@shared/inventory';
-import { channelText, partyLabel, PO_CLOSE_KIND_LABELS, SELF_PAY_METHOD_LABELS, SELF_REASON_LABELS, type PoCloseKind, type PurchaseOrder } from '@shared/purchasing';
+import { channelText, partyLabel, PO_CLOSE_KIND_LABELS, poLineDue, SELF_PAY_METHOD_LABELS, SELF_REASON_LABELS, type PoCloseKind, type PurchaseOrder } from '@shared/purchasing';
 import { formatAmount } from '@shared/money';
 import { formatQty } from '@shared/quantity';
 import { errorMessage } from '../../lib/api';
@@ -262,7 +262,8 @@ function PoBody({ po, onClose }: { po: PurchaseOrder; onClose: () => void }) {
           <h3 className="mb-2 text-[13px] font-bold text-ink-2">明细 · {po.lines.length} 行</h3>
           <ul className="divide-y divide-line/70 rounded-lg border border-line bg-card">
             {po.lines.map((l) => {
-              const ratio = Math.min(1, l.receivedMilli / l.baseQtyMilli);
+              const due = poLineDue(l);
+              const ratio = due > 0 ? Math.min(1, l.receivedMilli / due) : 1;
               return (
                 <li key={l.id} className="px-4 py-3">
                   <div className="flex items-start gap-3">
@@ -298,6 +299,9 @@ function PoBody({ po, onClose }: { po: PurchaseOrder; onClose: () => void }) {
                             {r.requestNo}
                           </Link>{' '}
                           {r.departmentName} {formatQty(r.qtyMilli)} {r.unit}
+                          {r.stop && (
+                            <span className={r.stop.status === 'pending' ? 'font-semibold text-ember' : 'text-ink-2'}>（{r.stop.status === 'pending' ? '申请终止，点单号去确认' : '已终止'}）</span>
+                          )}
                         </span>
                       ))}
                     </p>
@@ -308,11 +312,11 @@ function PoBody({ po, onClose }: { po: PurchaseOrder; onClose: () => void }) {
                         <span className="absolute inset-y-0 left-0 rounded-full bg-pine" style={{ width: `${ratio * 100}%` }} />
                       </span>
                       <span className="num shrink-0 text-[12px] text-ink-2">
-                        已收 {formatQty(l.receivedMilli)} / {formatQty(l.baseQtyMilli)} {l.inventoryUnit}
+                        已收 {formatQty(l.receivedMilli)} / {formatQty(due)} {l.inventoryUnit}
                         {/* 称重物料按实际称重收货，可以比订购数量多一点（v0.7.13） */}
-                        {l.weighed && l.receivedMilli > l.baseQtyMilli && (
+                        {l.weighed && l.receivedMilli > due && (
                           <span className="ml-1 font-semibold text-lake">
-                            · 称重多到 {formatQty(l.receivedMilli - l.baseQtyMilli)} {l.inventoryUnit}
+                            · 称重多到 {formatQty(l.receivedMilli - due)} {l.inventoryUnit}
                           </span>
                         )}
                       </span>
@@ -354,6 +358,7 @@ function PoBody({ po, onClose }: { po: PurchaseOrder; onClose: () => void }) {
                   >
                     <span className="num font-semibold whitespace-nowrap">{r.docNo}</span>
                     <span className="num whitespace-nowrap text-ink-3">{r.docDate}</span>
+                    {r.priceFix && <Badge tone="lake">入库差价</Badge>}
                     <span className="ml-auto flex shrink-0 items-center gap-3 whitespace-nowrap">
                       <Money cents={r.amountCents} className="font-semibold" />
                       <span className={cn('text-[12px] font-semibold', r.status === 'confirmed' ? 'text-pine' : 'text-ink-3')}>{INV_STATUS_LABELS[r.status]}</span>

@@ -857,9 +857,9 @@ function FilesCard({ c, manage, onChanged }: { c: ContractDetail; manage: boolea
   };
   return (
     <Card className="p-5">
-      <div className="mb-2 flex items-center gap-2">
-        <h2 className="text-[14px] font-bold">扫描件</h2>
-        <span className="text-[12.5px] text-ink-3">签好的合同按页拍照，或上传扫描好的 PDF；归档后只能追加</span>
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <h2 className="shrink-0 text-[14px] font-bold">扫描件</h2>
+        <span className="min-w-0 flex-1 basis-48 text-[12.5px] text-ink-3">签好的合同按页拍照，或上传扫描好的 PDF；归档后只能追加</span>
         {canAdd && (
           <>
             <input ref={input} type="file" accept="image/*,application/pdf,.pdf" multiple className="hidden" onChange={(e) => void upload(e.target.files)} data-testid="contract-file-input" />

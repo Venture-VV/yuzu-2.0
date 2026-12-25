@@ -68,6 +68,7 @@ import { INVOICE_ENTRY_METHODS } from '@shared/invoice-recognize';
 import { verifyFundingReplay, fundDepartment } from './advance-controls';
 import { claimUses, lockUsesForClaim, pettyUseCheck } from './petty-uses';
 import { assertPoContractNotDue } from './inventory/contract-due';
+import { settingRow } from '../lib/store-settings';
 
 const id = z.number().int().positive();
 const yuan = (cents: number) => (cents < 0 ? '-' : '') + formatAmount(Math.abs(cents)).replace(/,/g, '');
@@ -119,7 +120,7 @@ const RulesInput = z.object({
 });
 
 export async function loadExpenseRules(db: Db): Promise<ExpenseRules> {
-  const [row] = await db<{ value: Partial<ExpenseRules> }[]>`SELECT value FROM settings WHERE key = 'expense_rules'`;
+  const row = await settingRow<Partial<ExpenseRules>>(db, 'expense_rules');
   return { ...DEFAULT_EXPENSE_RULES, ...row?.value };
 }
 
@@ -464,8 +465,8 @@ export async function poForClaim(db: Db, poId: number, excludeClaimId: number | 
     settlement: await poSettlement(db, poId),
   };
   const lines = await db<{ poLineId: number; materialId: number; name: string; unit: string; boughtMilli: number; amountCents: number }[]>`
-    SELECT pl.id AS po_line_id, pl.material_id, m.name, pl.inventory_unit AS unit, pl.base_qty_milli AS bought_milli, pl.amount_cents
-    FROM purchase_order_lines pl JOIN materials m ON m.id = pl.material_id WHERE pl.po_id = ${poId} ORDER BY pl.line_no`;
+    SELECT pl.id AS po_line_id, pl.material_id, m.name, pl.inventory_unit AS unit, pl.base_qty_milli - pl.stopped_milli AS bought_milli, ${lineWantedCents(db)} AS amount_cents
+    FROM purchase_order_lines pl JOIN materials m ON m.id = pl.material_id WHERE pl.po_id = ${poId} AND pl.stopped_milli < pl.base_qty_milli ORDER BY pl.line_no`;
   const received = await receivedByLine(db, poId);
   const claimed = await db<{ poLineId: number; docNo: string }[]>`
     SELECT l.po_line_id, c.doc_no FROM expense_claim_lines l JOIN expense_claims c ON c.id = l.claim_id
@@ -488,9 +489,12 @@ const poIsCash = (db: Db) => db`
            -- 自购（8.2.13）没有供应商：按现付，在报销里报（员工垫付 / 备用金）
            CASE WHEN p.purchase_method = 'self' THEN 'cash' END,
            s.settlement) = 'cash'`;
-/** 采购单行 pl 已在有效的报销单里 */
+/** 采购单行 pl 不用再报销：已在有效的报销单里，或部门整行终止了（docs/DEPT_ITEMS.md 第 4 节） */
 const lineClaimed = (db: Db) => db`
-  EXISTS (SELECT 1 FROM expense_claim_lines l JOIN expense_claims c ON c.id = l.claim_id WHERE l.po_line_id = pl.id AND c.status IN ${db(ACTIVE_CLAIM)})`;
+  (pl.stopped_milli >= pl.base_qty_milli
+   OR EXISTS (SELECT 1 FROM expense_claim_lines l JOIN expense_claims c ON c.id = l.claim_id WHERE l.po_line_id = pl.id AND c.status IN ${db(ACTIVE_CLAIM)}))`;
+/** 采购单行 pl 还要付的金额（分）：部门终止了一部分的按还要的数量算 */
+const lineWantedCents = (db: Db) => db`round(pl.amount_cents::numeric * (pl.base_qty_milli - pl.stopped_milli) / pl.base_qty_milli)::bigint`;
 
 export async function poCandidates(db: Db, q: string): Promise<PoCandidate[]> {
   const like = `%${q.trim()}%`;
@@ -534,7 +538,7 @@ export async function toClaimList(db: Db, today: string): Promise<ToClaimPo[]> {
     WITH open_po AS (
       SELECT p.id,
              (SELECT count(*) FROM purchase_order_lines pl WHERE pl.po_id = p.id AND NOT ${lineClaimed(db)})::int AS open_lines,
-             coalesce((SELECT sum(pl.amount_cents) FROM purchase_order_lines pl WHERE pl.po_id = p.id AND NOT ${lineClaimed(db)}), 0)::bigint AS open_cents
+             coalesce((SELECT sum(${lineWantedCents(db)}) FROM purchase_order_lines pl WHERE pl.po_id = p.id AND NOT ${lineClaimed(db)}), 0)::bigint AS open_cents
       FROM purchase_orders p LEFT JOIN suppliers s ON s.id = p.supplier_id
       WHERE p.status IN ('approved', 'closed') AND ${poIsCash(db)}
     )
@@ -550,7 +554,7 @@ export async function toClaimList(db: Db, today: string): Promise<ToClaimPo[]> {
               WHERE pl.po_id = p.id),
              CASE WHEN cd.name IS NOT NULL THEN ARRAY[cd.name] END,
              '{}') AS departments,
-           (SELECT count(*) FROM purchase_order_lines pl WHERE pl.po_id = p.id AND pl.base_qty_milli <= coalesce(
+           (SELECT count(*) FROM purchase_order_lines pl WHERE pl.po_id = p.id AND pl.base_qty_milli - pl.stopped_milli <= coalesce(
               (SELECT sum(l.qty_milli) FROM inv_doc_lines l JOIN inv_docs d ON d.id = l.doc_id WHERE l.po_line_id = pl.id AND d.status = 'confirmed'), 0))::int AS full_lines,
            coalesce((SELECT sum(l.qty_milli) FROM inv_doc_lines l JOIN inv_docs d ON d.id = l.doc_id
                      JOIN purchase_order_lines pl ON pl.id = l.po_line_id WHERE pl.po_id = p.id AND d.status = 'confirmed'), 0)::bigint AS received_milli

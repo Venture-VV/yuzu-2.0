@@ -14,6 +14,7 @@ import { conflict, unprocessable } from '../lib/errors';
 import { currentStoreId } from '../lib/store-context';
 import { parse } from '../lib/validate';
 import { assertOpen, businessDate, hashRequest, lockVisits, runIdempotent, saveKey } from './frontdesk';
+import { openRefusalFor } from './room-center-cards';
 import { bumpRoomVersion, logRoomEvent } from './room-center-core';
 import { loadRoomCenterRules } from './room-center-fees';
 import { assertNotRegistered, assertOpenable, openRooms, roomOf } from './room-center-ops';
@@ -36,10 +37,12 @@ export async function restOnBed(deps: Deps, spaceId: number, raw: unknown, ctx: 
   const input = parse(RestInput, raw);
   const { clientKey: key, ...payload } = input;
   const requestHash = hashRequest({ op: 'room_rest', spaceId, ...payload });
+  const dest = { label: '这张床位' }; // 康美部（FT-13）被拦时的说法要房号（openRefusalFor）
   await runIdempotent(deps, { key, opType: 'bill_post', requestHash }, async (tx) => {
     const at = ctx.at ?? new Date();
     const today = await businessDate(tx, deps, at);
     const x = roomOf(await openRooms(tx, today, [spaceId]), spaceId);
+    dest.label = x.label;
     // 虫洞位不算床位（店主 2026-12-15 需求 3：不走康美养生那一套），业态带「大厅」也不行
     if (x.kind !== 'hall' || !isLobbyBusinessType(x.room.space.businessType) || isWormholeType(await loadRoomCenterRules(tx), x.room.space.businessType)) {
       throw unprocessable('NOT_LOBBY_BED', `${x.label} 不是休息大厅的床位：安排休息只用于休息大厅（技师服务的房间请用「登记」）`);
@@ -66,5 +69,7 @@ export async function restOnBed(deps: Deps, spaceId: number, raw: unknown, ctx: 
     await logRoomEvent(tx, { spaceId, kind: 'register', registrationId: Number(reg!.id), detail, staffId: ctx.actor.id, at });
     await writeAudit(tx, { staffId: ctx.actor.id, action: 'room_center_register', targetType: 'space', targetId: spaceId, detail, ip: ctx.ip, businessDate: today });
     return visitId;
+  }).catch((e: unknown) => {
+    throw openRefusalFor(ctx.actor, dest.label)(e);
   });
 }

@@ -5,6 +5,8 @@
 export { assertBillUnlocked, assertOpen, businessDate, hashRequest, loadFrontdeskRules, lockVisits, nextDocNo, runIdempotent, saveKey, setTxTimeouts } from './common';
 // 防并发 BK7：桌台点单也要查刚点过同样的
 export { assertNotSettling, leaveDesk } from './desk-presence';
+// 防并发每周冲突统计（BK31）：接口被拒绝时记一次，每分钟并进库
+export { flushConflicts, noteRejected } from './conflict-stats';
 export { assertNoRepeat } from './repeat-order';
 export { assertTableNotClosedBy, assertVisitNotClosedBy, recentBillChanges } from './who-did';
 export { sweepRiskAlerts } from './guest';

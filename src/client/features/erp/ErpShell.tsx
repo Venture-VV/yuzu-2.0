@@ -32,6 +32,7 @@ import {
   Store,
   Soup,
   type LucideIcon,
+  ChartColumn,
 } from 'lucide-react';
 import type { ApprovalCounts } from '@shared/approvals';
 import type { ContractExpiryItem } from '@shared/contracts';
@@ -51,7 +52,7 @@ import { PortalBackButton } from '../../components/PortalBack';
 import { LogoMark } from '../../components/Brand';
 import { InstanceBadge } from '../../components/InstanceTag';
 import { Notice } from '../../components/ui';
-import { useErpAccess } from './access';
+import { moduleAllowed, useErpAccess } from './access';
 import { erpSettingsTabs } from './settingsTabs';
 import { ErrorBoundary } from '../../components/ErrorBoundary';
 
@@ -63,6 +64,7 @@ const ICONS: Record<ErpModuleKey, LucideIcon> = {
   requests: ClipboardList,
   shop: Store,
   deptStock: Package,
+  deptCost: ChartColumn,
   payables: HandCoins,
   assets: Monitor,
   linen: Shirt,
@@ -186,9 +188,9 @@ export function ErpShell() {
                   ? supplyTodo.data.slowMoving + supplyTodo.data.expiringLots + supplyTodo.data.expiredLots + (supplyTodo.data.dispatchReady ?? 0) + (supplyTodo.data.stockAlerts ?? 0) || undefined
                   : k === 'purchasing' && supplyTodo.data
                     ? supplyTodo.data.pendingAdmission + supplyTodo.data.licensesDue + (supplyTodo.data.contractDue ?? 0) || undefined
-                    : // 待核库的需求单（8.1.10，给库管）
-                      k === 'requests' && supplyTodo.data && can('request.stock')
-                      ? supplyTodo.data.stockChecks || undefined
+                    : // 待核库的需求单（8.1.10，给库管）、等确认的终止（给采购）
+                      k === 'requests' && supplyTodo.data
+                      ? (can('request.stock') ? supplyTodo.data.stockChecks : 0) + (can('purchase.manage') ? (supplyTodo.data.requestStops ?? 0) : 0) || undefined
                       : k === 'receivables' && arTodo.data
                         ? arTodo.data.overdueCharges + (arTodo.data.platformOverdueCents > 0 ? 1 : 0) || undefined
                         : k === 'bank' && bankTodo.data
@@ -333,7 +335,7 @@ function ErpModuleGate({ module, children }: { module: ErpModuleKey | null; chil
   const can = useCan();
   if (!module) return <>{children}</>;
   const def = ERP_MODULES[module];
-  if (!def.perms.some((p) => can(p))) return <Navigate to="/erp" replace />;
+  if (!moduleAllowed(module, can, session.headOf)) return <Navigate to="/erp" replace />;
   if (!session.erpModules.includes(module)) {
     return (
       <div className="mx-auto w-full max-w-[720px] px-5 py-8" data-testid="erp-module-off">

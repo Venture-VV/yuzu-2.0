@@ -6,7 +6,7 @@
 import { PettySourceCard } from './PettySourceCard';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
-import { ClipboardList, Download, ExternalLink, Inbox, PackageCheck, PackageSearch, Pencil, Plus, ShoppingCart, X } from 'lucide-react';
+import { ClipboardList, Download, ExternalLink, Inbox, ListChecks, PackageCheck, PackageSearch, Pencil, Plus, ShoppingCart, X } from 'lucide-react';
 import { formatQty } from '@shared/quantity';
 import { formatYuan } from '@shared/money';
 import {
@@ -25,6 +25,8 @@ import {
 } from '@shared/requests';
 import { channelLabel } from '@shared/purchasing';
 import type { ReissueLine } from '@shared/dispatch';
+import { DOC_ROW } from '../../lib/docRow';
+import { LineHoldText } from '../dept-request/holds';
 import { api, errorMessage } from '../../lib/api';
 import { useCan, useSession } from '../../lib/session';
 import { cn, formatDateTime } from '../../lib/utils';
@@ -47,6 +49,7 @@ import { PriorityDot, PriorityTag } from './parts';
 import { useInvalidateRequests, useOpenLines, useRequest, useRequestMeta, useRequests } from './queries';
 import { LineStockInfo, StockCheckDialog, SubstituteAnswer } from './StockCheck';
 import { ReissueButton, useCanReissue } from './ReissueDialog';
+import { RequestStopsPanel } from './RequestStops';
 
 export const REQUEST_STATUS_TONE: Record<RequestStatus, 'pine' | 'yuzu' | 'neutral' | 'clay'> = {
   submitted: 'yuzu',
@@ -58,8 +61,8 @@ export const REQUEST_STATUS_TONE: Record<RequestStatus, 'pine' | 'yuzu' | 'neutr
 };
 
 /** 列表、详情上状态的颜色：等主管确认、在核库的标橙；都转了采购单的标蓝（8.3.8） */
-const statusTone = (r: Pick<PurchaseRequestSummary, 'status' | 'deptConfirm' | 'stockCheck' | 'unorderedLines' | 'orderedLines'>) =>
-  r.status === 'submitted' && (r.deptConfirm.state === 'pending' || stockCheckOpen(r.stockCheck)) ? 'ember' : requestConverted(r) ? 'lake' : REQUEST_STATUS_TONE[r.status];
+const statusTone = (r: Pick<PurchaseRequestSummary, 'status' | 'deptConfirm' | 'stockCheck' | 'unorderedLines' | 'orderedLines' | 'reviewRoute'>) =>
+  r.status === 'submitted' && (r.reviewRoute === 'gmo' || r.deptConfirm.state === 'pending' || stockCheckOpen(r.stockCheck)) ? 'ember' : requestConverted(r) ? 'lake' : REQUEST_STATUS_TONE[r.status];
 
 /** 转采购单（8.3.8，店主 2026-12-02）：带这张需求单待转的行去新建采购单（物料、数量带过去；同一行不会被转两次，服务端也拦） */
 const toPoPath = (lineIds: readonly number[]) => `/purchasing/new?requestLines=${lineIds.join(',')}`;
@@ -72,6 +75,7 @@ const PROGRESS: Record<RequestLineProgress['state'], { label: string; tone: 'neu
   received: { label: '已到货', tone: 'pine' },
   closed: { label: '采购单已关闭', tone: 'neutral' },
   issued: { label: '已领用', tone: 'pine' },
+  stopped: { label: '已终止', tone: 'neutral' },
 };
 
 const ACTION_LABELS: Record<string, string> = { create: '新建', submit: '提交', revise: '修改', approve: '通过', return: '退回', cancel: '结束', stock: '核库' };
@@ -82,6 +86,8 @@ export function RequestsPage() {
   const [params, setParams] = useSearchParams();
   // 转采购单要能编采购单：负责人（v0.7.11 起能审核需求单）只审核，不转单
   const canConvert = can('request.review') && can('purchase.manage');
+  /** 行内的「转采购单」（8.3.8）：已通过、还有待转的行时才有 */
+  const rowToPo = (r: { status: RequestStatus; openLineIds: number[] }) => canConvert && r.status === 'approved' && r.openLineIds.length > 0;
   // 核库（8.1.10）：库管的「待核库」页签
   const canStock = can('request.stock');
   const view = params.get('view') === 'open' && canConvert ? 'open' : params.get('view') === 'stock' && canStock ? 'stock' : 'list';
@@ -159,8 +165,16 @@ export function RequestsPage() {
           )}
           {can('request.create') && (
             <Link to="/erp/requests/new">
-              <Button variant="primary" icon={<Plus className="size-4" />} data-testid="request-new">
+              <Button variant="secondary" icon={<Plus className="size-4" />} data-testid="request-new">
                 提需求
+              </Button>
+            </Link>
+          )}
+          {/* 买过的东西勾一勾就能提（docs/DEPT_ASSETS.md 第 7.2 节）；新产品走「提需求」 */}
+          {can('request.create') && (
+            <Link to="/erp/dept-request">
+              <Button variant="primary" icon={<ListChecks className="size-4" />} data-testid="request-quick">
+                一键申购
               </Button>
             </Link>
           )}
@@ -238,7 +252,7 @@ export function RequestsPage() {
                 maxLength={64}
                 data-testid="requests-search"
               />
-              <label className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ink-3">
+              <label className="flex flex-wrap items-center gap-1.5 text-[12.5px] font-semibold text-ink-3">
                 提交日期
                 <Input type="date" fullWidth={false} value={from} max={to || session.calendarToday} onChange={(e) => setFrom(e.target.value)} className="h-9 w-36" aria-label="提交日期从" />
                 到
@@ -271,11 +285,11 @@ export function RequestsPage() {
               <Card className="overflow-hidden">
                 <ul className="divide-y divide-line/70">
                   {list.data!.requests.map((r) => (
-                    <li key={r.id} className="flex items-center hover:bg-paper-2">
+                    <li key={r.id} className="flex flex-wrap items-center hover:bg-paper-2 md:flex-nowrap">
                       <button
                         type="button"
                         onClick={() => open(r.id)}
-                        className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-4 py-3 text-left md:grid-cols-[150px_minmax(0,1fr)_150px_auto]"
+                        className={cn('grid min-w-0 flex-1 basis-full items-center gap-x-4 gap-y-1 px-4 py-3 text-left md:grid-cols-[150px_minmax(0,1fr)_150px_minmax(76px,auto)]', DOC_ROW.grid)}
                         data-testid={`request-row-${r.id}`}
                       >
                         <span className="num flex items-start gap-2 text-[13.5px] font-bold">
@@ -285,7 +299,7 @@ export function RequestsPage() {
                             <span className="block font-sans text-[12px] font-medium text-ink-3">{formatDateTime(r.submittedAt)}</span>
                           </span>
                         </span>
-                        <span className="min-w-0">
+                        <span className={DOC_ROW.summary}>
                           <span className="block truncate text-[13.5px] font-semibold">
                             {r.summary || '—'}
                             {r.lineCount > 3 ? ` 等 ${r.lineCount} 行` : ''}
@@ -295,6 +309,11 @@ export function RequestsPage() {
                             {r.needBy ? ` · 期望 ${r.needBy} 到货` : ''}
                             {r.source === 'import' ? ' · 集采导入' : r.source === 'sheet' ? ' · 表格导入' : r.source === 'mall' ? ` · 商城 ${r.externalNo ?? ''}` : ''}
                           </span>
+                          {r.pendingStops > 0 && (
+                            <span className="block text-[12px] font-semibold text-ember" data-testid={`request-stops-${r.id}`}>
+                              {r.pendingStops} 样申请终止，等确认
+                            </span>
+                          )}
                           {r.lockedToday && (
                             <span className="block text-[12px] font-semibold text-clay" data-testid={`request-locked-${r.id}`}>
                               截单以后提交，{r.approvableOn} 起可以通过
@@ -305,17 +324,19 @@ export function RequestsPage() {
                           {r.status === 'approved' ? `已下单 ${r.orderedLines}/${r.lineCount} 行 · 到货 ${r.receivedLines} 行` : `${r.lineCount} 行`}
                         </span>
                         {/* Badge 不带测试标识，外面包一层 */}
-                        <span className="justify-self-start md:justify-self-auto" data-testid={`request-status-${r.id}`}>
+                        <span className={DOC_ROW.status} data-testid={`request-status-${r.id}`}>
                           <Badge tone={statusTone(r)}>{requestStatusLabel(r)}</Badge>
                         </span>
                       </button>
-                      {/* 行内的「转采购单」（8.3.8）：已通过、还有待转的行时才有 */}
-                      {canConvert && r.status === 'approved' && r.openLineIds.length > 0 && (
-                        <Link to={toPoPath(r.openLineIds)} className="shrink-0 pr-4" data-testid={`request-row-to-po-${r.id}`}>
+                      {rowToPo(r) ? (
+                        <Link to={toPoPath(r.openLineIds)} className="ml-auto shrink-0 pr-4 pb-3 md:pb-0" data-testid={`request-row-to-po-${r.id}`}>
                           <Button variant="secondary" size="sm" icon={<ShoppingCart className="size-3.5" />}>
                             转采购单
                           </Button>
                         </Link>
+                      ) : (
+                        // 这一页有的行带按钮：没有按钮的行在电脑上留一样宽，上下几行的列才对得齐
+                        list.data!.requests.some(rowToPo) && <span className="hidden w-[114px] shrink-0 md:block" aria-hidden />
                       )}
                     </li>
                   ))}
@@ -420,7 +441,13 @@ function OpenLines() {
                 </span>
                 {l.issuedQtyMilli > 0 && (
                   <span className="num text-[12px] font-semibold text-pine" data-testid={`open-line-issued-${l.id}`}>
-                    已从库存领 {formatQty(l.issuedQtyMilli)}，还要买 {formatQty(l.qtyMilli - l.issuedQtyMilli)} {l.unit}
+                    已从库存领 {formatQty(l.issuedQtyMilli)}，还要买 {formatQty(l.qtyMilli - l.issuedQtyMilli - (l.heldQtyMilli ?? 0))} {l.unit}
+                  </span>
+                )}
+                {l.heldQtyMilli > 0 && (
+                  <span className="num text-[12px] font-semibold text-pine" data-testid={`open-line-held-${l.id}`}>
+                    总仓已留 {formatQty(l.heldQtyMilli)}
+                    {l.issuedQtyMilli === 0 && `，还要买 ${formatQty(l.qtyMilli - l.heldQtyMilli)} ${l.unit}`}
                   </span>
                 )}
                 {l.needBy && <span className="text-[12px] text-ink-3">期望 {l.needBy} 到货</span>}
@@ -523,7 +550,7 @@ function ReissueInfo({ r }: { r: ReissueLine }) {
   );
 }
 
-function LineCard({ l, canSeePo, request }: { l: RequestLine; canSeePo: boolean; request: PurchaseRequest }) {
+function LineCard({ l, canSeePo, canRequeue, request }: { l: RequestLine; canSeePo: boolean; canRequeue: boolean; request: PurchaseRequest }) {
   return (
     <li className="space-y-1 px-3 py-2.5 text-[13.5px]" data-testid={`request-line-${l.lineNo}`}>
       <p className="flex flex-wrap items-baseline gap-x-2">
@@ -556,9 +583,11 @@ function LineCard({ l, canSeePo, request }: { l: RequestLine; canSeePo: boolean;
       {l.mall && <MallLineInfo m={l.mall} />}
       {l.link && <ExternalLinkText href={l.link} />}
       <ImageThumbs images={l.images} />
+      <LineHoldText line={l} approved={request.status === 'approved'} canRequeue={canRequeue} />
       <LineStockInfo l={l} request={request} />
       <SubstituteAnswer l={l} request={request} />
-      <ProgressText p={l.progress} canSeePo={canSeePo} done={!!l.reissue?.completed} lineNo={l.lineNo} />
+      {/* 货都留好、还没下过单的，上面那一行已经说清楚了 */}
+      {!(l.progress.state === 'none' && (l.hold?.heldMilli ?? 0) > 0) && <ProgressText p={l.progress} canSeePo={canSeePo} done={!!l.reissue?.completed} lineNo={l.lineNo} />}
       {l.reissue && <ReissueInfo r={l.reissue} />}
     </li>
   );
@@ -623,7 +652,7 @@ function RequestSheet({ id, onClose }: { id: number | null; onClose: () => void 
       </div>
       <div className="scroll-thin min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4" data-testid="request-sheet">
         {/* 去补发没收到结果的（8.2.32 R1）：在这里查回、原样重提或确认作废 */}
-        {canReissue && <ErpPendingPanel types={['request_dispatch']} className="space-y-2" />}
+        <ErpPendingPanel types={canReissue ? ['request_dispatch', 'request_hold'] : ['request_hold']} className="space-y-2" />
         {!r ? (
           request.error ? (
             <Notice tone="error" title={errorMessage(request.error)} />
@@ -659,6 +688,27 @@ function RequestSheet({ id, onClose }: { id: number | null; onClose: () => void 
               id={r.id}
               version={`${r.status}|${r.deptConfirm.state}|${r.submittedAt}|${r.orderedLines}|${r.receivedLines}|${r.lines.map((l) => `${l.progress.state}${l.progress.po?.status ?? ''}`).join(',')}`}
             />
+            {/* 一键申购带的收货地点、费用归属；商城的在商城那一块里 */}
+            {!r.mall && (r.deliveryAddress || r.budgetProject) && (
+              <p className="text-[12.5px] text-ink-2" data-testid="request-delivery">
+                {[r.deliveryAddress && `送到${r.deliveryAddress}`, r.budgetProject && `费用归属：${r.budgetProject}`].filter(Boolean).join(' · ')}
+              </p>
+            )}
+            {/* 走哪条路（docs/DEPT_ASSETS.md 第 7 节） */}
+            {r.reviewRoute === 'auto' && (
+              <p className="text-[12.5px] text-ink-2" data-testid="request-route-auto">
+                {r.routeNote}
+              </p>
+            )}
+            {r.reviewRoute === 'gmo' && (
+              <Notice
+                tone={r.status === 'submitted' ? 'warning' : 'info'}
+                title={r.status === 'submitted' ? `等${r.overApproval?.stepLabels[r.overApproval.currentLevel - 1] ?? '总经办'}在「审批」里批` : '超量申购'}
+                data-testid="request-route-over"
+              >
+                {r.routeNote}。{r.overReason && `原因：${r.overReason}`}
+              </Notice>
+            )}
             {/* 部门主管确认（8.0.17，LC1） */}
             {r.deptConfirm.state === 'pending' && r.status === 'submitted' && (
               <Notice tone="warning" title={`等部门主管${r.deptConfirm.head ? `（${r.deptConfirm.head.name}）` : ''}确认`} data-testid="request-dept-pending">
@@ -706,9 +756,13 @@ function RequestSheet({ id, onClose }: { id: number | null; onClose: () => void 
             {r.note && <p className="text-[13px] text-ink-2">备注：{r.note}</p>}
             <ul className="divide-y divide-line rounded-lg border border-line">
               {r.lines.map((l) => (
-                <LineCard key={l.id} l={l} request={r} canSeePo={can('purchase.manage') || can('inventory.read')} />
+                <LineCard key={l.id} l={l} request={r} canRequeue={can('request.create')} canSeePo={can('purchase.manage') || can('inventory.read')} />
               ))}
             </ul>
+            {/* 已通过以后不要了（docs/DEPT_ITEMS.md 第 4 节） */}
+            {(r.status === 'approved' || r.stoppedLines > 0) && (
+              <RequestStopsPanel requestId={r.id} version={`${r.status}|${r.lines.map((l) => `${l.progress.state}${l.progress.receivedMilli}`).join(',')}`} />
+            )}
             <ol className="space-y-1 text-[12.5px] text-ink-3">
               {r.approvals.map((a) => (
                 <li key={a.id}>

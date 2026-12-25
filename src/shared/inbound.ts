@@ -2,6 +2,7 @@
 // 收货行的货架位置、按货架看库存的类型，入库时从物料档案查物品（名称 / 编号模糊、条码精确）与扫码枪识别的纯函数。
 
 import type { Material } from './inventory';
+import { poLineDue } from './purchasing';
 
 /** 收货行的货架位置（迁移 950 inv_doc_lines.shelf）：说明这一行入库的东西放在哪的一段文字（店主 2026-12-08：不建货架档案，IB3） */
 export const SHELF_MAX = 40;
@@ -32,11 +33,11 @@ export function searchMaterials(materials: readonly Material[], q: string, limit
   const query = norm(q);
   const usable = materials.filter((m) => m.tracked && m.active);
   if (!query) return { exact: [], list: usable.slice(0, limit) };
-  const exact = usable.filter((m) => (m.barcode !== null && norm(m.barcode) === query) || norm(m.code) === query);
+  const exact = usable.filter((m) => (m.barcode !== null && norm(m.barcode) === query) || norm(m.code) === query || !!m.formerCodes?.some((c) => norm(c) === query));
   const parts = query.split(/\s+/).filter(Boolean);
   const fuzzy = usable.filter((m) => {
     if (exact.includes(m)) return false;
-    const text = `${m.code} ${m.barcode ?? ''} ${m.name} ${m.specification} ${m.category} ${m.location}`.toLowerCase();
+    const text = `${m.code} ${m.barcode ?? ''} ${m.name} ${m.specification} ${m.category} ${m.location} ${m.formerCodes?.join(' ') ?? ''}`.toLowerCase();
     return parts.every((p) => text.includes(p));
   });
   return { exact, list: [...exact, ...fuzzy].slice(0, limit) };
@@ -121,7 +122,7 @@ export const RECEIPT_BATCH_MAX_POS = 10;
 export interface ReceiptCheckPo {
   id: number;
   docNo: string;
-  lines: { id: number; materialId: number; materialName: string; baseQtyMilli: number; receivedMilli: number; inventoryUnit: string }[];
+  lines: { id: number; materialId: number; materialName: string; baseQtyMilli: number; stoppedMilli?: number; receivedMilli: number; inventoryUnit: string }[];
 }
 
 /**
@@ -161,7 +162,7 @@ export function receiptDiffs(pos: readonly ReceiptCheckPo[], lines: readonly Rec
     }
     const hit = byLine.get(l.poLineId);
     if (!hit || l.deliveredMilli === null) continue;
-    const outstanding = Math.max(0, hit.pl.baseQtyMilli - hit.pl.receivedMilli);
+    const outstanding = Math.max(0, poLineDue(hit.pl) - hit.pl.receivedMilli);
     if (l.deliveredMilli === outstanding) continue;
     qty.push({
       kind: l.deliveredMilli < outstanding ? 'short' : 'over',
@@ -175,7 +176,7 @@ export function receiptDiffs(pos: readonly ReceiptCheckPo[], lines: readonly Rec
   }
   const missing: ReceiptDiff[] = pos.flatMap((po) =>
     po.lines
-      .filter((pl) => pl.baseQtyMilli > pl.receivedMilli && !used.has(pl.id))
+      .filter((pl) => poLineDue(pl) > pl.receivedMilli && !used.has(pl.id))
       .map((pl) => ({
         kind: 'missing' as const,
         poId: po.id,
@@ -183,7 +184,7 @@ export function receiptDiffs(pos: readonly ReceiptCheckPo[], lines: readonly Rec
         poLineId: pl.id,
         materialId: pl.materialId,
         name: pl.materialName,
-        outstandingMilli: pl.baseQtyMilli - pl.receivedMilli,
+        outstandingMilli: poLineDue(pl) - pl.receivedMilli,
         unit: pl.inventoryUnit,
       })),
   );

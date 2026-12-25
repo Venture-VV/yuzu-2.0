@@ -5,16 +5,19 @@
  */
 import { Hand } from 'lucide-react';
 import { useEffect, useMemo, useRef } from 'react';
-import { holdShort, holdText, holdsClash, type DeskHold, type HoldAct, type HoldClash } from '@shared/desk-hold';
+import type { ClockroomBoard } from '@shared/clockroom';
+import { holdShort, holdText, type DeskHold, type HoldAct } from '@shared/desk-hold';
 import { presenceWho } from '@shared/desk-presence';
 import { ROOM_STATUS_LABELS, type RoomCard as Room, type RoomGuestLookup } from '@shared/room-center';
-import { holdDesk, useDeskHolds, useHoldsByKey, type HoldHandle, type HoldWant } from '../../lib/deskHold';
+import { useDeskHolds, useHoldsByKey, type HoldWant } from '../../lib/deskHold';
 import { serverNowMs } from '../../lib/serverClock';
+import { askHeldBy, keepHeld, ROOM_WORDS, useHeldRun, type HeldKeep } from './deskHeld';
 import type { useAsk } from './deskKit';
 import { isMultiRoom } from './roomArrangeModel';
 import { canHostByHand, isPartyHost, roomName } from './roomDeskModel';
 import { seatsLeft } from './roomDeskCrm';
 import { oneSeat } from './roomRandom';
+import { useTechHolds, type TechHolds } from './techHolds';
 
 type Kit = ReturnType<typeof useAsk>;
 type Say = (title: string, body?: string) => void;
@@ -33,17 +36,7 @@ export const roomWant = (r: Room, act: HoldAct, party: number | null = null): Ho
 export const guestWant = (r: Room, party = 1): HoldWant => roomWant(r, r.guests.length || isPartyHost(r) ? 'arrange' : 'open', party);
 
 /** 别处占着这一间时先问一句；返回要不要接手 */
-export async function askHeld(kit: Kit, r: Room, by: DeskHold): Promise<boolean> {
-  const v = await kit.askFor({
-    title: `${roomName(r)} 别处先选了`,
-    prompt: `${holdText(by, serverNowMs())}。换一间最快；他走开了、或者跟他说好了，再接手`,
-    options: [
-      { label: '换一间', sub: '这间让给他', value: 'swap' },
-      { label: '我来接手', sub: `${by.by} 那边马上收到提示，他填好的客人、项目都留着`, value: 'take' },
-    ],
-  });
-  return v === 'take';
-}
+export const askHeld = (kit: Kit, r: Room, by: DeskHold): Promise<boolean> => askHeldBy(kit, roomName(r), by, ROOM_WORDS);
 
 /** 右栏上面的一句：选中的这间别处正在用 */
 export function HeldNote({ holds, room }: { holds: RoomHolds; room: Room | null }) {
@@ -68,10 +61,21 @@ export interface RoomHolds {
   texts: ReadonlyMap<string, string>;
   run: RunHeld;
   /** 一次填好几张床位的（大厅开单）：选一张占一张；别处占着的先问，不接手返回 false */
-  keep: () => { add: (r: Room) => Promise<boolean>; only: (keys: readonly string[]) => void };
+  keep: () => HeldKeep<Room>;
+  /** 技师先占住（techHolds.ts） */
+  tech: TechHolds;
 }
 
-export function useRoomHolds(c: { kit: Kit; rooms: readonly Room[]; no: Say; bad: Say; refetch: () => Promise<unknown>; join: { key: string | null; clear: () => void } }): RoomHolds {
+export function useRoomHolds(c: {
+  kit: Kit;
+  rooms: readonly Room[];
+  clock: ClockroomBoard | undefined;
+  no: Say;
+  bad: Say;
+  refetch: () => Promise<unknown>;
+  refetchClock: () => Promise<unknown>;
+  join: { key: string | null; clear: () => void };
+}): RoomHolds {
   const latest = useRef(c);
   latest.current = c;
   const all = useHoldsByKey('room', c.refetch);
@@ -94,67 +98,24 @@ export function useRoomHolds(c: { kit: Kit; rooms: readonly Room[]; no: Say; bad
     void askHeld(cur.kit, r, x!.by).then((take) => (take ? takeJoin(x!.key) : latest.current.join.clear()));
   });
 
-  /** 把正在问的那一句收起来，等这一步停下；已经提交出去的等它回来（由服务端说了算）。返回是不是收起来的 */
-  const stop = async (job: Promise<unknown>) => {
-    let over = false;
-    let shut = false;
-    const end = () => (over = true);
-    job.then(end, end);
-    for (; !over; await new Promise((r) => window.setTimeout(r, 30)))
-      if (latest.current.kit.ask) {
-        shut = true;
-        latest.current.kit.done(null);
-      }
-    return shut;
-  };
+  const go = useHeldRun(c);
   const run: RunHeld = async (r, act, fn, party = null) => {
-    const want = roomWant(r, act, party);
-    const known = of(r);
-    let take = holdsClash({ party, seats: want.seats }, known);
-    if (take && !(await askHeld(latest.current.kit, r, known[0]!))) return;
-    for (;;) {
-      // 边占边做，不等回话（刷卡器、手快的人不会落空）；没占上、被接手了再把正在问的收起来
-      let tell: (x: HoldClash) => void = () => undefined;
-      const lost = new Promise<HoldClash>((res) => (tell = res));
-      const h = holdDesk(want, ([x]) => tell(x!), take);
-      void h.ready.then(([x]) => x && tell(x));
-      const job = Promise.resolve(fn());
-      try {
-        const x = await Promise.race([job.then(() => null), lost]);
-        if (!x || !(await stop(job))) return;
-        if (x.taken) return latest.current.bad(`${roomName(r)} 被 ${presenceWho(x.by)} 接手了，这一步停了`, '换一间再来');
-        h.release();
-        if (!(await askHeld(latest.current.kit, r, x.by))) return;
-        take = true;
-      } finally {
-        h.release();
-      }
-    }
+    await go({ name: roomName(r), want: roomWant(r, act, party), known: of(r), words: ROOM_WORDS }, fn);
   };
-  const keep: RoomHolds['keep'] = () => {
-    const held = new Map<string, HoldHandle>();
-    const add = async (r: Room) => {
-      const by = of(r)[0];
-      if (by && !(await askHeld(latest.current.kit, r, by))) return false;
-      const late = ([x]: HoldClash[]) =>
-        x!.taken
-          ? latest.current.bad(`${roomName(r)} 被 ${presenceWho(x!.by)} 接手了`, '填好的还在：删掉这一行，换一张床位')
-          : latest.current.no(`${roomName(r)}：${holdText(x!.by, serverNowMs())}`, '提交前先跟他对一下，或换一张');
-      const h = holdDesk(roomWant(r, 'open'), late, !!by);
-      void h.ready.then((c) => c.length && late(c));
-      held.set(r.key, h);
-      return true;
-    };
-    const only = (keys: readonly string[]) => {
-      for (const [k, h] of held)
-        if (!keys.includes(k)) {
-          h.release();
-          held.delete(k);
-        }
-    };
-    return { add, only };
-  };
-  return { of, keep, busy: (r) => of(r).length > 0, texts, run };
+  const keep = () =>
+    keepHeld<Room>({
+      of,
+      want: (r) => roomWant(r, 'open'),
+      key: (r) => r.key,
+      name: roomName,
+      words: ROOM_WORDS,
+      lost: '填好的还在：删掉这一行，换一张床位',
+      kit: () => latest.current.kit,
+      no: (a, b) => latest.current.no(a, b),
+      bad: (a, b) => latest.current.bad(a, b),
+    });
+  const tech = useTechHolds({ kit: c.kit, clock: c.clock, no: c.no, bad: c.bad, refetch: c.refetchClock });
+  return { of, keep, busy: (r) => of(r).length > 0, texts, run, tech };
 }
 
 /**

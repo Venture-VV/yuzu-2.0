@@ -6,7 +6,7 @@
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { PackageOpen } from 'lucide-react';
-import type { ReissueLine, ReissueResult } from '@shared/dispatch';
+import { orderedPackText, type ReissueLine, type ReissueResult } from '@shared/dispatch';
 import { formatQty, parseQty } from '@shared/quantity';
 import { errorMessage, UncertainError } from '../../lib/api';
 import { sendErpOp, useErpRecorded } from '../../lib/erpPending';
@@ -143,6 +143,11 @@ export function ReissueDialog({ line, receiptId, onClose }: { line: ReissueLine;
         <Field label={`这次补发多少（${line.unit}，只能改小）`} htmlFor="reissue-qty">
           <Input id="reissue-qty" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} invalid={!q || tooMany} data-testid="reissue-qty" />
         </Field>
+        {line.packChanged && (
+          <p className="text-[12.5px] text-ink-2" data-testid="reissue-pack-note">
+            {orderedPackText(line, q)}
+          </p>
+        )}
         {tooMany && <p className="text-[12.5px] font-semibold text-clay">最多补 {qtyText(line.pendingMilli, line.unit)}（到货待补发），不能改大。</p>}
         {line.unitMode === null && (
           <Field label={`实际出库多少（${line.inventoryUnit ?? '库存单位'}）`} htmlFor="reissue-stock-qty" hint={`申请的单位「${line.unit}」换不成库存单位，请另填出库数`}>

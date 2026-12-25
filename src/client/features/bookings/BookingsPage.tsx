@@ -30,6 +30,7 @@ import { PageHeader } from '../../components/AppShell';
 import { DateNav } from '../../components/DateNav';
 import { EmptyState } from '../../components/EmptyState';
 import { Dialog } from '../../components/Overlay';
+import { HeldMark, useHeldTexts } from '../../components/RecordHold';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Field, Input, Notice, Segmented, Select, Skeleton } from '../../components/ui';
 import { PendingPanel, useFrontdeskOp } from '../frontdesk/pending';
@@ -56,6 +57,7 @@ export function BookingsPage() {
   const focus = Number(params.get('b')) || null;
   const board = useQuery({ queryKey: bookingBoardKey(date), queryFn: () => api.get<BookingBoard>(`/api/bookings?date=${date}`), refetchInterval: 30_000 });
   const [creating, setCreating] = useState(false);
+  const heldTexts = useHeldTexts('booking', board.refetch); // 别处正在处理哪一张（防并发 BK29）
   // 预约可以约到「今天 + 规则里最远能约的天数」（默认 7 天，后台可改）：日期条只在这一页放开到那一天（需求 2）。
   // 看板还没取回来时先按上一次知道的规则
   const [ahead, setAhead] = useState(DEFAULT_BOOKING_RULES.maxDaysAhead);
@@ -144,7 +146,7 @@ export function BookingsPage() {
                 ) : (
                   <div className="divide-y divide-line rounded-lg border border-line bg-card">
                     {list.map((b) => (
-                      <BookingRow key={b.id} b={b} focused={b.id === focus} onAction={(action) => setActing({ booking: b, action })} />
+                      <BookingRow key={b.id} b={b} held={heldTexts.get(String(b.id))} focused={b.id === focus} onAction={(action) => setActing({ booking: b, action })} />
                     ))}
                   </div>
                 )}
@@ -172,7 +174,7 @@ export function BookingsPage() {
   );
 }
 
-function BookingRow({ b, focused, onAction }: { b: BookingDetail; focused: boolean; onAction: (a: BookingAction) => void }) {
+function BookingRow({ b, held, focused, onAction }: { b: BookingDetail; held: string | undefined; focused: boolean; onAction: (a: BookingAction) => void }) {
   const open = b.status === 'pending' || b.status === 'confirmed';
   const who = b.memberName ? `${b.memberName}（会员）` : [b.guestName, b.guestPhone].filter(Boolean).join(' ');
   const what = b.kind === 'space' ? `${b.spaceCode} ${b.spaceName}` : b.roomTypeName;
@@ -226,6 +228,7 @@ function BookingRow({ b, focused, onAction }: { b: BookingDetail; focused: boole
           去开房 →
         </Link>
       )}
+      <HeldMark text={held} testId={`booking-held-${b.bookingNo}`} />
     </div>
   );
 }

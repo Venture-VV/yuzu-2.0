@@ -37,6 +37,7 @@ import { currentStoreId } from '../lib/store-context';
 import { setTxTimeouts } from '../lib/tx';
 import { parse } from '../lib/validate';
 import { erpOpAbandoned } from './erp-ops';
+import { bedCodeReason, bedCodesTaken, roomNoIn } from './room-codes';
 import { loadRoomPriceTable, recordRoomPriceChange } from './room-price-table';
 import { busySpaceIds } from './room-types';
 import { loadFloorsZones, resolveArea, type FloorRow, type ZoneRow } from './space-import-zones';
@@ -132,7 +133,7 @@ async function computeRoomListPreview(deps: Deps, db: Db, f: { fileName: string;
   const spaceRows = codes.length
     ? await db<SpaceRow[]>`
         SELECT id, coalesce(bed_no, code) AS code, active, deleted_at, floor_id, zone_id, room_category_id, business_type, capacity, display_name, name_en, note
-        FROM spaces WHERE store_id = ${currentStoreId()} AND coalesce(bed_no, code) IN ${db(codes)}`
+        FROM spaces WHERE ${roomNoIn(db, codes)}`
     : [];
   const spaces = new Map(
     spaceRows.map((s) => [
@@ -220,6 +221,14 @@ async function computeRoomListPreview(deps: Deps, db: Db, f: { fileName: string;
       changes,
     });
   }
+
+  // 新建的房号是某张床位的空间编码：照写会撞上空间编码唯一索引，导入回 500（与价格表导入同一条，room-codes.ts）
+  const fresh = planned.filter((p) => p.action === 'create');
+  for (const [code, bedNo] of await bedCodesTaken(
+    db,
+    fresh.map((p) => p.src.code),
+  ))
+    blocked.push({ code, row: fresh.find((p) => p.src.code === code)!.src.row, reason: bedCodeReason(code, bedNo) });
 
   // sync 模式：room 按涉及的房型清理；lobby / leisure 按涉及的 business_type 清理表外多余编号
   const removed: PlanState['removed'] = [];

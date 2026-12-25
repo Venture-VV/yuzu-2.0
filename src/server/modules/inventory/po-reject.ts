@@ -38,14 +38,15 @@ interface LineInfo {
   materialName: string;
   inventoryUnit: string;
   baseQtyMilli: number;
+  stoppedMilli: number;
 }
 
 /** 在锁住采购单以后：各行的拒收状态（与详情同一个算法） */
 async function lineStates(db: Db, poId: number, status: string): Promise<{ lines: LineInfo[]; states: Map<number, PoLineBreakdown> }> {
   const lines = await db<LineInfo[]>`
-    SELECT pl.id, pl.line_no, m.name AS material_name, pl.inventory_unit, pl.base_qty_milli
+    SELECT pl.id, pl.line_no, m.name AS material_name, pl.inventory_unit, pl.base_qty_milli, pl.stopped_milli
     FROM purchase_order_lines pl JOIN materials m ON m.id = pl.material_id WHERE pl.po_id = ${poId} ORDER BY pl.line_no`;
-  const ls = lines.map((l) => ({ ...l, id: Number(l.id), baseQtyMilli: Number(l.baseQtyMilli) }));
+  const ls = lines.map((l) => ({ ...l, id: Number(l.id), baseQtyMilli: Number(l.baseQtyMilli), stoppedMilli: Number(l.stoppedMilli) }));
   return { lines: ls, states: await poLineBreakdowns(db, status, ls) };
 }
 

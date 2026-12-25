@@ -15,6 +15,8 @@ import { CALL_TYPE_LABELS, type CallType } from '@shared/technicians';
 import type { ServiceItem } from '@shared/types';
 import { api, errorMessage } from '../../lib/api';
 import type { useFrontdeskOp } from '../frontdesk/pending';
+import { claimDesk } from '../../lib/deskPresence';
+import { guestBusyText, planTitle } from './guestPlan';
 import { roomUrl } from './roomQueries';
 import type { useAsk } from './deskKit';
 import type { RoomHolds } from './roomDeskHolds';
@@ -72,14 +74,24 @@ const rowText = (r: Row, i: number) => `${i + 1}. ${roomName(r.bed)} 手牌 ${r.
 export async function hallOrder(c: HallCtx, preferBed: Room | null) {
   // 填好的床位先占着（防并发 BK19），做完、不要了都放开
   const beds = c.holds.keep();
+  const hands = c.holds.tech.keep();
+  // 正在给这几位客人安排项目（BK30）：别处看得到
+  let plan = () => {};
+  const planning = (visitIds: number[]) => {
+    const before = plan;
+    plan = visitIds.length ? claimDesk({ action: 'plan', visitIds }) : () => {};
+    before();
+  };
   try {
-    await fillHall(c, preferBed, beds);
+    await fillHall(c, preferBed, beds, hands, planning);
   } finally {
     beds.only([]);
+    hands.only([]);
+    plan();
   }
 }
 
-async function fillHall(c: HallCtx, preferBed: Room | null, beds: ReturnType<RoomHolds['keep']>) {
+async function fillHall(c: HallCtx, preferBed: Room | null, beds: ReturnType<RoomHolds['keep']>, hands: ReturnType<RoomHolds['tech']['keep']>, planning: (visitIds: number[]) => void) {
   const { kit, no } = c;
   const rooms = c.board?.rooms ?? [];
   if (!rooms.some(isLobbyBed)) return no('这家店没有休息大厅床位', '大厅开单只给休息大厅的床位用；技师房刷手牌安排');
@@ -141,6 +153,19 @@ async function fillHall(c: HallCtx, preferBed: Room | null, beds: ReturnType<Roo
       no(`手牌 ${g.tagCode} 前面一行填过了`, '一张手牌一张床位');
       return pickGuest(bed);
     }
+    const busy = guestBusyText(g.visitId);
+    if (busy) {
+      const go = await kit.askFor({
+        title: planTitle(g),
+        prompt: busy,
+        options: [
+          { label: '先不安排', sub: '换一张手牌', value: 'no' },
+          { label: '照样安排', sub: '跟那边说好了', value: 'yes' },
+        ],
+      });
+      if (go !== 'yes') return pickGuest(bed);
+    }
+    planning([...rows.map((x) => x.guest.visitId), g.visitId]);
     return g;
   };
 
@@ -185,7 +210,7 @@ async function fillHall(c: HallCtx, preferBed: Room | null, beds: ReturnType<Roo
         { label: '轮钟', sub: queue[0] ? `轮到 ${techLabel(queue[0])}` : '现在没有空闲、会做的', value: 'rotation' },
         ...list.slice(0, booked ? 7 : 8).map((t) => ({
           label: techLabel(t),
-          sub: t.busy ? (t.busy.status === 'serving' ? '在钟上，点钟要等钟' : '派了还没到房，点钟要等钟') : t.state === 'rest' ? '暂离' : '空闲',
+          sub: c.holds.tech.text(t.id) ?? (t.busy ? (t.busy.status === 'serving' ? '在钟上，点钟要等钟' : '派了还没到房，点钟要等钟') : t.state === 'rest' ? '暂离' : '空闲'),
           value: String(t.id),
         })),
       ],
@@ -225,7 +250,9 @@ async function fillHall(c: HallCtx, preferBed: Room | null, beds: ReturnType<Roo
       ],
     });
     if (how !== 'designated' && how !== 'call') return null;
-    return { tech: t, call: how };
+    // 防并发 BK25：正忙的先说前面还有几位；别处点名在排他的先问
+    if (t.busy && how === 'designated' && !(await c.holds.tech.waitOk(t))) return pickTech(item, tier, booking);
+    return (await hands.add(t)) ? { tech: t, call: how } : pickTech(item, tier, booking);
   };
 
   /** 若客人有待派钟的技师预约，询问是否一键按预约开单（自动带项目、固定技师与扩钟标记） */
@@ -323,6 +350,8 @@ async function fillHall(c: HallCtx, preferBed: Room | null, beds: ReturnType<Roo
 
   for (;;) {
     beds.only(rows.map((r) => r.bed.key));
+    hands.only(rows.map((r) => String(r.tech.id)));
+    planning(rows.map((r) => r.guest.visitId));
     if (!rows.length) {
       const r = await addRow();
       if (r === null) return;

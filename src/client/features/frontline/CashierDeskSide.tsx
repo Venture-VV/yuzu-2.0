@@ -22,7 +22,7 @@ import { useGuestRules, type useBoard, type useCheckoutPreview } from '../frontd
 import { ticketDiscountTag } from '@shared/ticket-discount';
 import { ticketExtraLines, ticketPassSuffix } from '@shared/ticket-pick';
 import { serviceFeeText } from '@shared/table-charges';
-import { stagedCharges } from './cashierDeskPay';
+import { heldOffsetOf, stagedCharges } from './cashierDeskPay';
 import { depositWord, prepaidNote } from './cashierDeskPrepay';
 import { cardDueOf } from './cashierDeskGoLabel';
 import { dueWithStays, type StayLine } from './cashierDeskStay';
@@ -118,7 +118,8 @@ export function CashierDeskTeam({
   now: number;
 }) {
   const risksOf = useRiskOf(now);
-  useDeskAction(paying ? 'settle' : null, { visitIds: [...payIds, ...stayIds] });
+  // 打开着账单就写「已打开」（防并发 BK28），开始收款改成「正在结账」
+  useDeskAction(paying ? 'settle' : v && open ? 'view' : null, { visitIds: paying ? [...payIds, ...stayIds] : v ? [v.id] : [] });
   const inTeam = (!!v && open) || opening;
   return (
     <section className="flex min-h-0 w-full shrink-0 flex-col rounded-[14px] border border-line bg-card lg:w-[clamp(190px,22cqw,280px)]" data-testid="team-tags">
@@ -386,11 +387,9 @@ export function CashierDeskReceipt({
   countCard,
   perkCoupon,
   activeCoupons,
-  depositOffset,
   pay,
   change,
   dueShown,
-  depositSurplus,
   stays,
   leave = null,
   giftOff,
@@ -413,11 +412,9 @@ export function CashierDeskReceipt({
   countCard: CountCardPick;
   perkCoupon: CheckoutCouponOption | null;
   activeCoupons: StagedCoupon[];
-  depositOffset: number;
   pay: ReturnType<typeof usePayRows>;
   change: number;
   dueShown: number | null;
-  depositSurplus: number;
   /** CX12：买单不离场的几张此刻的全额（店主 2026-12-12：小票与应收要算进去） */
   stays: readonly StayLine[];
   /** 按摩礼遇（店主 2026-12-13 AY7）：收银员点了「不用按摩礼遇」；按摩要用次卡、券抵时点，再点恢复 */
@@ -427,6 +424,8 @@ export function CashierDeskReceipt({
   leave?: TeamLeavePlan | 'loading' | null;
 }) {
   const staysTotal = stays.reduce((n, l) => n + (l.amount ?? 0), 0);
+  // 押着的押金、预付、团员挂的账结账时抵多少（CX100：挂账抵不下的整笔放掉）
+  const { depositOffset, depositSurplus, offsetDeposits, dropped } = heldOffsetOf(p?.deposits, dueShown);
   // 门店需求 1205-18 自动抹零：收款中按登记的几笔算（usePayRows），收款前按会自动带上的优惠算（与应收大字同一个算法）
   const due = p && !p.visits.some((x) => x.needsTicket) ? p.totalAmount - lineDiscount : null;
   const dealCovered = p ? p.visits.reduce((sum, x) => sum + (x.deal?.coveredTotal ?? 0), 0) : 0;
@@ -737,10 +736,11 @@ export function CashierDeskReceipt({
               )}
             </p>
           )}
-          {!paying && !leave && depositOffset > 0 && (
+          {!paying && !leave && depositOffset + dropped > 0 && (
             <p className="mt-0.5 text-right text-[12px] text-ink-3" data-testid="receipt-deposit">
-              {depositWord((p?.deposits ?? []).filter((d) => d.method !== 'wallet'))} {formatYuan(depositOffset)} 结账时抵
+              {depositWord(offsetDeposits)} {formatYuan(depositOffset)} 结账时抵
               {depositSurplus > 0 ? `，多 ${formatYuan(depositSurplus)} 退给客人` : `，还要收 ${formatYuan(Math.max(0, (dueShown ?? 0) - depositOffset))}`}
+              {dropped > 0 && `；团员挂的账 ${formatYuan(dropped)} 应收不够抵，整笔不转`}
               {staysTotal > 0 && `；买单不离场的 ${formatYuan(staysTotal)} 另收`}（只是先押着，按结账才算结清）
             </p>
           )}
@@ -771,11 +771,17 @@ function LeaveReceipt({ leave }: { leave: TeamLeavePlan | 'loading' }) {
               <Money cents={s.selfFee!} />
             </div>
           )}
+          {(s.groupBuys ?? []).map((h) => (
+            <div key={h.holdId} className="flex items-baseline justify-between gap-2 text-ink-2" data-testid={`receipt-leave-coupon-${s.tagCode}`}>
+              <span>团购券 尾号 {h.code.slice(-4)}（只抵自己付的）</span>
+              <Money cents={-h.amount} signed />
+            </div>
+          ))}
           <div className="flex items-baseline justify-between gap-2 text-[12px] text-ink-3">
             <span>转给主手牌{s.dealPrice != null && `（含团队套餐 1 份 ${formatYuan(s.dealPrice)}）`}</span>
             <Money cents={s.masterAmount} />
           </div>
-          {leave.pays[i] !== undefined && leave.pays[i] !== Math.max(0, s.selfAmount - s.prepaid) && (
+          {leave.pays[i] !== undefined && leave.pays[i] !== Math.max(0, s.selfAmount - (s.groupBuyAmount ?? 0) - s.prepaid) && (
             <div className="flex items-baseline justify-between gap-2 text-[12px] text-ink-3">
               <span>这次收（全团还差的封顶）</span>
               <Money cents={leave.pays[i]!} />

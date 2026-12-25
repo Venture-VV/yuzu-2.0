@@ -4,6 +4,7 @@
 //   · 客房那一行改房号：建好看得见、再改是「留着」；还没有客房房间的标出来，提醒去建（不挡保存）；
 //   · 选了客房房型、建了客房房间以后不再提醒；挂着客房房间的不能在价格表停用、不能移到不按客房收的行，能移到别的客房行；
 //   · 有人住的客房：价格表上标在用，不能移；
+//   · 组头改成别的业态：组里挂着客房房间的先取消挂接，整笔拒绝；
 //   · 业态是「客房」的放不进不按客房收的行（放进去价格表、房态上都看不见）；
 //   · 导入以表为准：表里没有、挂着客房房间的客房整份不写（只停空间，客房房间还在、还能入住）。
 // 全部是合成数据。
@@ -121,6 +122,17 @@ describe('价格表客房那几行改房号', () => {
     expect([s!.businessType, Number(s!.roomCategoryId)]).toEqual(['客房', ids.舒享大床房]);
   });
 
+  it('组头改业态：组里有挂着客房房间的整笔拒绝，列出房号；组头与空间都不变', async () => {
+    const g = (await table()).groups.find((x) => x.name === '客房')!;
+    const r = await api(ctx.app, ctx.owner, 'PUT', `/api/admin/room-price-table/groups/${g.id}`, { name: '客房', ...head, businessType: '足浴', version: g.version });
+    // 原来：200，K801、K802 一起改成「足浴」，客房房间还在，客房那边就看不见它们了
+    expect([r.status, (r.body as { error?: { code: string } }).error?.code], JSON.stringify(r.body)).toEqual([409, 'SPACE_HAS_ROOM']);
+    expect((r.body as { error: { message: string } }).error.message).toContain('K801、K802 挂着客房房间，业态不能改成「足浴」');
+    expect((await table()).groups.find((x) => x.name === '客房')!.businessType).toBe('客房');
+    const types = await ctx.sql<{ businessType: string }[]>`SELECT DISTINCT business_type FROM spaces WHERE code IN ('K801', 'K802')`;
+    expect(types.map((x) => x.businessType)).toEqual(['客房']);
+  });
+
   it('有人住的客房：价格表标在用，不能移', async () => {
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'H', from: 1, to: 2, width: 3, zone: 'male' })).status).toBe(200);
     const enter = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: 'H001', zone: 'male' }] });
@@ -146,6 +158,41 @@ describe('价格表客房那几行改房号', () => {
     expect(await codesOf(ids.舒享大床房)).toEqual(['K802']);
   });
 
+  it('床位照床位号认（与导入同一套）：留着的不当新建、不停用；写空间编码的说明改写床位号', async () => {
+    await ctx.sql`
+      INSERT INTO spaces (code, bed_no, floor_id, business_type, capacity, display_name, room_category_id)
+      VALUES ('B811', 'L811', ${floor}, '足浴', 1, 'L811', ${ids.足浴包房})`;
+    expect(await codesOf(ids.足浴包房)).toEqual(['F801', 'L811']);
+    // 原来：L811 当新建，原来那张床位算停用
+    const keep = await preview(ids.足浴包房, 'F801、L811');
+    expect([keep.keep, keep.create, keep.disable, keep.blocked]).toEqual([['F801', 'L811'], [], [], []]);
+    const drop = await preview(ids.足浴包房, 'F801');
+    expect([drop.disable, drop.blocked]).toEqual([['L811'], []]);
+    const byCode = await preview(ids.足浴包房, 'F801、L811、B811');
+    expect(byCode.blocked).toEqual([{ code: 'B811', reason: expect.stringMatching(/房号 B811 是床位「L811」的空间编码.*写 L811.*换一个房号/) }]);
+    expect((await apply(ids.足浴包房, 'F801、L811、B811')).status).toBe(409);
+    // 单间设置清空显示名：写回床位号（原来写回空间编码 B811，价格表上多出一个显示名）
+    const bed = rowOf(await table(), ids.足浴包房).rooms.find((x) => x.code === 'L811')!;
+    const [sp] = await ctx.sql<{ version: number }[]>`SELECT version FROM spaces WHERE id = ${bed.spaceId}`;
+    const cleared = await api(ctx.app, ctx.owner, 'PUT', `/api/admin/room-price-table/spaces/${bed.spaceId}`, {
+      displayName: '',
+      capacity: 1,
+      floorId: floor,
+      zoneId: null,
+      orderOutlets: null,
+      version: Number(sp!.version),
+    });
+    expect(cleared.status, JSON.stringify(cleared.body)).toBe(200);
+    expect((await ctx.sql`SELECT display_name FROM spaces WHERE id = ${bed.spaceId}`)[0]).toEqual({ displayName: 'L811' });
+    // 停用再写回来：还是原来那张床位
+    expect((await apply(ids.足浴包房, 'F801')).status).toBe(200);
+    const back = await apply(ids.足浴包房, 'F801、L811');
+    expect(back.status, JSON.stringify(back.body)).toBe(200);
+    expect([back.body.plan.restore, back.body.plan.create]).toEqual([['L811'], []]);
+    expect(await ctx.sql`SELECT code, bed_no, active FROM spaces WHERE code IN ('B811', 'L811')`).toEqual([{ code: 'B811', bedNo: 'L811', active: true }]);
+    expect((await apply(ids.足浴包房, 'F801')).status).toBe(200);
+  });
+
   it('导入以表为准：表里没有、挂着客房房间的客房整份不写', async () => {
     const res = await ctx.app.inject({ method: 'GET', url: '/api/admin/room-price-table/export', headers: { cookie: ctx.owner } });
     expect(res.statusCode).toBe(200);
@@ -158,5 +205,24 @@ describe('价格表客房那几行改房号', () => {
     expect(gone.disabledRooms.map((r) => r.code)).toEqual(['K802']);
     expect(gone.ok).toBe(false);
     expect(gone.blocked).toContainEqual({ code: 'K802', row: 0, reason: 'K802 挂着客房房间「K802」，表里没有它、以表为准要停用：先在后台「房间 → 客房」里取消挂接或停用这间客房房间，或把它写回表里' });
+    // 换到不按客房收的行也一样：原来预览放行，导入以后业态跟着变成「足浴」，客房房间还挂着
+    const foot = back.skus.find((s) => s.name === '足浴包房')!.row;
+    const moved = (
+      await api<RoomPriceImportPreview>(ctx.app, ctx.owner, 'POST', '/api/admin/room-price-table/import/preview', {
+        ...body,
+        fixes: { [String(row)]: { 房号: '待补充' }, [String(foot)]: { 房号: 'F801、K802' } },
+      })
+    ).body;
+    expect([moved.movedRooms.map((r) => r.code), moved.ok]).toEqual([['K802'], false]);
+    expect(moved.blocked).toContainEqual({ code: 'K802', row: foot, reason: expect.stringMatching(/^K802 挂着客房房间「K802」，只能放在怎么收是「客房」/) });
+    // 换到别的客房行照常
+    const big = back.skus.find((s) => s.name === '豪华大床房')!.row;
+    const ok = (
+      await api<RoomPriceImportPreview>(ctx.app, ctx.owner, 'POST', '/api/admin/room-price-table/import/preview', {
+        ...body,
+        fixes: { [String(row)]: { 房号: '待补充' }, [String(big)]: { 房号: 'K801、K802' } },
+      })
+    ).body;
+    expect(ok.blocked.filter((b) => b.code === 'K802')).toEqual([]);
   });
 });

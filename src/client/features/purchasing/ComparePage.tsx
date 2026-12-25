@@ -56,7 +56,7 @@ export function ComparePage() {
       />
       <PurchasingTabs active="compare" />
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-5 py-3 md:px-7">
-        <label className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ink-3">
+        <label className="flex flex-wrap items-center gap-1.5 text-[12.5px] font-semibold text-ink-3">
           收货日期
           <Input type="date" fullWidth={false} value={from} max={to} onChange={(e) => setFrom(e.target.value)} className="h-9 w-36" aria-label="从" />
           到

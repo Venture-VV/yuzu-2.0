@@ -21,7 +21,9 @@ import { canJoinPriorityProtection, PRIORITY_PROTECT_MINUTES, waitedMinutesAt } 
 import { cn, formatDateTime, formatTime } from '../../lib/utils';
 import { keyed } from '../../lib/keysMode';
 import { Money } from '../../components/Money';
-import { Badge, Button, Kbd, Notice } from '../../components/ui';
+import { Badge, Button, Kbd } from '../../components/ui';
+import { DishBlockedNotice } from '../dining/DishBlockedNotice';
+import { DeskPresenceNote } from '../frontdesk/DeskPresence';
 import { GuestNoteStrip } from '../frontdesk/guest';
 import { PrintButton } from '../print/PrintButton';
 import { NightPick } from './NightPick';
@@ -122,6 +124,7 @@ export function OrderBox({
             </p>
           ))}
           <GuestNoteStrip visitId={visitId} remarks={!guest} className="my-0.5" />
+          {visitId !== undefined && <DeskPresenceNote visitIds={[visitId]} className="my-0.5" />}
           {guest}
         </section>
       )}
@@ -886,7 +889,7 @@ export function HotelPending<T>({ op, onResolved }: { op: ReturnType<typeof useF
   return (
     <>
       <PendingPanel op={op} onResolved={onResolved} />
-      {op.state.phase === 'error' && <Notice tone="error" title={op.state.message} className="mt-2" />}
+      <DishBlockedNotice state={op.state} from="房态" />
     </>
   );
 }

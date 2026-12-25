@@ -1,10 +1,12 @@
 // 康美部的账户（FT-13）换房被拦时的说法（店主 2026-12-16，docs/CRM_ROOM_FLOW.md 第 60 节；Codex 审查 P1），不要数据库：
 // 房里客人与钟单号（ROOM_IN_USE）、预约的单号与客人（ROOM_BOOKED）、维修原因（ROOM_MAINTENANCE）、占用原因（ROOM_BLOCKED，第 70 节）、项目名称（ROOM_NOT_FOR_ITEM）不写，details 不带；
 // 别的拦法原样（手牌号、房号、房型康美部本来看得到）；钟房、前厅的账户原样。连库的那一半在 tests/kangmei-room-dispatch.test.ts「换房」。
+// 有「房内项目操作」的康美部看完整房内明细（RF125），房间本身的维修、占用、待清说明照旧不给（RF120、RF132，sessionDetailCard）。
 import { describe, expect, it } from 'vitest';
 import type { Actor } from '../src/server/lib/context';
 import { AppError, conflict, unprocessable } from '../src/server/lib/errors';
-import { refuseAsStatusOnly, statusOnlyRefusal } from '../src/server/modules/room-center-cards';
+import { refuseAsStatusOnly, sessionDetailCard, statusOnlyRefusal } from '../src/server/modules/room-center-cards';
+import type { RoomCard } from '../src/shared/room-center';
 
 const km = { role: 'staff', position: 'kangmei.staff', duties: [] } as unknown as Actor;
 const desk = { role: 'staff', position: 'front.staff', duties: [] } as unknown as Actor;
@@ -48,5 +50,39 @@ describe('康美部换房被拦时的说法', () => {
     expect(thrown).not.toBe(e);
     expect((thrown as AppError).code).toBe('ROOM_BOOKED');
     expect((thrown as AppError).message).not.toContain('YY-SYN-1');
+  });
+});
+
+describe('有「房内项目操作」的康美部看到的房间卡片（RF125、RF120、RF132）', () => {
+  const card = {
+    key: 's1',
+    code: 'S711',
+    status: 'in_use',
+    version: 7,
+    guests: [{ tagCode: 'K001', guest: '王合成（手牌 K001）', amount: 98000, sessions: [{ sessionNo: 'ZD-SYN-1', techNo: '01' }] }],
+    guestText: '王合成（手牌 K001）',
+    techText: '01 合成技师',
+    amount: 98000,
+    booking: { id: 1, bookingNo: 'YY-SYN-1', guest: '合成预约客', guests: 2, startsAt: '2026-12-24T10:00:00.000Z', endsAt: '2026-12-24T12:00:00.000Z' },
+    maintenance: { reason: '合成：空调漏水', expectedAt: '2026-12-24T18:00:00.000Z', pending: 'dirty' },
+    blocked: { reason: '合成：留给老板的朋友', at: '2026-12-24T08:00:00.000Z', by: '合成店主' },
+    dirtySince: '2026-12-24T09:00:00.000Z',
+    dirtyNote: '合成：茶水打翻',
+    dirtyOvernight: true,
+    cleanTask: { id: 3, kind: 'clean', assigneeId: 9 },
+    fee: { state: 'running' },
+  } as unknown as RoomCard;
+
+  it('客人、项目、技师、金额照给；维修、占用、几点起待清与说明不给，别的格子原样', () => {
+    const { maintenance, blocked, dirtySince, dirtyNote, ...rest } = card;
+    expect([maintenance, blocked, dirtySince, dirtyNote].every(Boolean)).toBe(true);
+    const seen = sessionDetailCard(card, true);
+    expect(seen).toEqual({ ...rest, maintenance: null, blocked: null, dirtySince: null, dirtyNote: '' });
+    expect(JSON.stringify(seen)).not.toMatch(/空调漏水|老板的朋友|茶水打翻/);
+  });
+
+  it('房费看第二个参数（能管计费的才给）', () => {
+    expect(sessionDetailCard(card, true).fee).toEqual({ state: 'running' });
+    expect(sessionDetailCard(card).fee).toBeNull();
   });
 });
