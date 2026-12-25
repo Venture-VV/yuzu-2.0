@@ -203,6 +203,7 @@ export async function planLotRefund(
     mode: o.mode,
     reasonKind: reason.kind,
     reasonName: reason.name,
+    bonusDeducted: policy.bonusUsed[reason.kind] === 'deduct',
     lots,
     lines: lots.map((l) => {
       const { lotId: _lot, ...root } = roots.get(l.lotId)!;

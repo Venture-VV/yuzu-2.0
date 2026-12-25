@@ -83,7 +83,7 @@ export function DocDrawer({ row, onClose, onReverse }: { row: LedgerRow | null; 
             {row.entryType === 'refund'
               ? '会员退储值：本金按原收款方式退回，赠金扣回、不退钱，不是营业额。退回的明细、授权人在会员详情「储值与账户」里。'
               : row.entryType === 'refund_settle'
-                ? '退储值结清那笔充值以后，剩下没退给客人的本金转为收入：客人花掉的赠金按本金算，这部分不退。'
+                ? '退储值结清那笔充值以后，剩下没退给客人的本金转为收入：客人花掉的赠金、扣回的已享受折扣算在这里，不退给客人。'
                 : '两份会员档案合并：余额与赠金批次从来源会员转到目标会员，不是收款或退款。'}
           </Notice>
         ) : row.entryType === 'expire' ? (

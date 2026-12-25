@@ -118,6 +118,8 @@ export interface LotRefundPlan {
   mode: LotRefundMode;
   reasonKind: LotRefundReasonKind;
   reasonName: string;
+  /** 这次花掉的赠金从退款里扣不扣（按这类原因的退款设置） */
+  bonusDeducted: boolean;
   lots: LotRefundLot[];
   /** 按原收款方式退的每一行；rechargedOn 是原充值的营业日（没有原收款的为空） */
   lines: (RefundPlanLine & { rechargedOn: string | null })[];
@@ -153,6 +155,22 @@ export type LotRefundPreview =
       grade: { from: string; to: string } | null;
       onlineRoute: boolean;
     };
+
+/** 弹窗顶上那句「退的钱怎么算」：跟着这次实际用的算法走 */
+export function lotRefundFormula(p: Pick<LotRefundPlan, 'bonusDeducted' | 'reasonKind' | 'clawback'>): string {
+  const less = p.clawback > 0 ? ' − 扣回已享受的折扣' : '';
+  return p.bonusDeducted ? `退的钱 = 充的钱 − 花在这笔上的钱${less}` : `退的钱 = 这笔还剩的本金${less}。${LOT_REFUND_REASON_KIND_LABELS[p.reasonKind]}，花掉的赠金不扣`;
+}
+
+/**
+ * 一笔里「充 − 花」与「退」差在哪：没扣的赠金、扣回的折扣。退 = 充 − 花 + 没扣的赠金 − 扣回的折扣。
+ * bonusDeducted 不知道的（已经入账的退款单）由转收入与扣回折扣倒推：转收入全是扣回的折扣，就是没扣赠金
+ */
+export function lotRefundGap(l: { paid: Cents; spent: Cents; out: Cents; converted: Cents }, bonusDeducted: boolean): { bonusKept: Cents; clawback: Cents } {
+  const bonusUsed = l.spent + l.out + l.converted - l.paid;
+  return bonusDeducted ? { bonusKept: 0, clawback: l.converted - bonusUsed } : { bonusKept: bonusUsed, clawback: l.converted };
+}
+export const refundBonusDeducted = (r: { converted: Cents; clawback: Cents }): boolean => r.converted > r.clawback;
 
 /** 两个日子（YYYY-MM-DD）差几天 */
 export const daysBetween = (from: string, to: string): number => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
