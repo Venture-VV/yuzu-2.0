@@ -40,6 +40,7 @@ import { setTxTimeouts } from '../lib/tx';
 import { erpOpAbandoned } from './erp-ops';
 import { businessDate } from './frontdesk';
 import { loadRoomFacts, statusOfFacts } from './room-center-core';
+import { assertSessionsKept, groupDispatchIds } from './room-dispatch';
 import { lockCategories } from './table-types';
 import { feePlansByCategory, writeFeePlan } from './room-fee-plans';
 import { lockLedger } from './spaces';
@@ -479,6 +480,8 @@ export async function applyRoomTypeImport(
       if (beds.length) throw conflict('SPACE_CODE_TAKEN', `房号 ${beds.map((b) => `${b.bedNo}（床位 ${b.code} 的床位号）`).join('、')} 已被占用，请换一个`);
     }
 
+    // 换房型、停用房型以后不再算派技师的房里还有派不了钟的钟单：整份不写（JG57，写前写后各取一次，room-dispatch.ts）
+    const dispatching = await groupDispatchIds(tx);
     const { counts } = await writeRoomTypeRows(tx, p, rows, actor, {
       note: `《房间与房价》导入「${f.fileName}」`,
       keepFields: p.keepFields,
@@ -491,6 +494,7 @@ export async function applyRoomTypeImport(
       await tx`UPDATE room_categories SET active = false, deleted_at = now(), deleted_by = ${actor.id}, version = version + 1, updated_by = ${actor.id}, updated_at = now() WHERE id = ${c.id}`;
     if (removeRooms.length)
       await tx`UPDATE spaces SET active = false, deleted_at = now(), deleted_by = ${actor.id}, version = version + 1, updated_at = now() WHERE id IN ${tx(removeRooms.map((x) => Number(x.id)))}`;
+    await assertSessionsKept(tx, dispatching);
     // 导入记录只追加：条数都算好以后一次写
     const [imp] = await tx<{ id: number }[]>`
       INSERT INTO room_type_imports (mode, file_name, file_sha256, type_count, created_types, updated_types, unchanged_types, removed_types,

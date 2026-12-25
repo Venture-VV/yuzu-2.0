@@ -472,15 +472,28 @@ async function syncMembers(tx: Db, groupId: number, g: RoomGroupHead, by: OpCont
 
 /**
  * 业态跟着房间类型走（JG16，第 7 节）：组头设了业态的，组里房型的在用房间都改成这个业态（钟房、预约、休闲娱乐、团购都按空间的业态认房）。
- * 调用方已取台账咨询锁、房型咨询锁；这里按 id 升序锁住这些空间，有人在用的整笔拒绝（开着的单按业态结账，不中途换）
+ * 调用方已取台账咨询锁、房型咨询锁；这里按 id 升序锁住这些空间，有人在用的、挂着客房房间改成别的业态的整笔拒绝（开着的单按业态结账，不中途换）
  */
 async function syncGroupBusinessType(tx: Db, deps: Deps, groupId: number, businessType: string): Promise<number> {
   if (!businessType) return 0;
   const rows = await tx<{ id: number; code: string }[]>`
-    SELECT s.id, s.code FROM spaces s JOIN room_categories c ON c.id = s.room_category_id
+    SELECT s.id, coalesce(s.bed_no, s.code) AS code FROM spaces s JOIN room_categories c ON c.id = s.room_category_id
     WHERE c.group_id = ${groupId} AND c.deleted_at IS NULL AND s.active AND s.business_type IS DISTINCT FROM ${businessType}
     ORDER BY s.id FOR UPDATE OF s`;
   if (!rows.length) return 0;
+  // 挂着客房房间的只能是「客房」（JG62，与空间台账改业态同一条）：改了业态客房房间还挂着，客房里就看不见了。先取消挂接才能改，等客人退房也没用，
+  // 所以排在「有人在用」前面；不分客房房间停没停用，每日自检的挂接一致也不分。挂接要锁空间一行（rooms.ts 的 lockLinkableSpace），与这里排队
+  if (businessType !== ROOM_BUSINESS_TYPE) {
+    const linked = await tx<{ spaceId: number }[]>`SELECT space_id FROM rooms WHERE space_id IN ${tx(rows.map((r) => Number(r.id)))}`;
+    const hotel = rows.filter((r) => linked.some((l) => Number(l.spaceId) === Number(r.id))).map((r) => r.code);
+    if (hotel.length) {
+      throw conflict(
+        'SPACE_HAS_ROOM',
+        `${hotel.slice(0, 10).join('、')}${hotel.length > 10 ? ` 等 ${hotel.length} 间` : ''} 挂着客房房间，业态不能改成「${businessType}」：先在后台「房间 → 客房」里取消挂接再改`,
+        { rooms: hotel },
+      );
+    }
+  }
   const busy = await busySpaceIds(
     tx,
     deps,
