@@ -25,10 +25,10 @@ async function memberAvailableOf(db: Db, visit: Pick<VisitBatchItem, 'id' | 'mem
   const m = visit.member;
   if (!m) return null;
   const expired = (await expiredBonusOf(db, [m.id], at)).get(m.id) ?? 0;
-  const held = (await depositsOf(db, [visit.id], true)).filter((d) => d.memberId === m.id && d.split);
+  const held = (await depositsOf(db, [visit.id], true)).filter((d) => d.memberId === m.id && d.split && !d.carried); // 转记的（CX103）最后转到结账单，不退回卡里
   const reversing = (
     await db<{ consumptionId: number }[]>`
-      SELECT consumption_id FROM tag_deposits WHERE visit_id = ${visit.id} AND status = 'held' AND consumption_id IS NOT NULL`
+      SELECT consumption_id FROM tag_deposits WHERE visit_id = ${visit.id} AND status = 'held' AND consumption_id IS NOT NULL AND NOT carried`
   ).map((r) => Number(r.consumptionId));
   const principal = Number(m.principalBalance) + held.reduce((s, d) => s + d.split!.principal, 0);
   const bonus = Math.max(0, Number(m.bonusBalance) - expired) + held.reduce((s, d) => s + d.split!.bonus, 0);

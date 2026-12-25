@@ -348,8 +348,9 @@ export async function computeSettlement(db: Db, date: string, today: string): Pr
        LEFT JOIN (SELECT lot_id, sum(amount) AS a FROM bonus_lot_moves GROUP BY lot_id) mv ON mv.lot_id = b.id
        WHERE b.amount + coalesce(mv.a, 0) <> b.remaining) AS lots`;
 
-  // 营业口径与会员口径的桥：结账里的会员储值支付（净额）= 指向结账单的储值消费 − 其撤销
-  const [bridge] = await db<{ payments: number; consumed: number; reversed: number; bills: number }[]>`
+  // 营业口径与会员口径的桥：结账里的会员储值支付（净额）= 指向结账单的储值消费 − 其撤销。
+  // 团员离场时刷会员卡付的（CX103）在离场那天就扣了、消费单上没有结账单：最后一起结账那天转过来的（moved）加上，反结账那天撤销的（moved_back）减掉
+  const [bridge] = await db<{ payments: number; consumed: number; reversed: number; moved: number; movedBack: number; bills: number }[]>`
     SELECT
       (SELECT coalesce(sum(p.amount) FILTER (WHERE c.business_date = ${date}), 0)
               - coalesce(sum(p.amount) FILTER (WHERE c.void_business_date = ${date}), 0)
@@ -358,6 +359,10 @@ export async function computeSettlement(db: Db, date: string, today: string): Pr
       (SELECT coalesce(sum(total_amount), 0) FROM consumptions WHERE checkout_id IS NOT NULL AND business_date = ${date} AND store_id = ${sid()}) AS consumed,
       (SELECT coalesce(sum(r.principal_amount + r.bonus_amount), 0) FROM reversals r JOIN consumptions k ON k.id = r.consumption_id
        WHERE k.checkout_id IS NOT NULL AND r.business_date = ${date} AND r.store_id = ${sid()}) AS reversed,
+      (SELECT coalesce(sum(d.amount), 0) FROM tag_deposits d JOIN checkouts c ON c.id = d.checkout_id
+       WHERE d.carried AND d.method = 'wallet' AND d.refund_reversal_id IS NULL AND c.business_date = ${date} AND c.store_id = ${sid()}) AS moved,
+      (SELECT coalesce(sum(r.principal_amount + r.bonus_amount), 0) FROM reversals r JOIN tag_deposits d ON d.consumption_id = r.consumption_id
+       WHERE d.carried AND d.status = 'refunded' AND d.refund_reversal_id IS NULL AND r.business_date = ${date} AND r.store_id = ${sid()}) AS moved_back,
       (SELECT coalesce(sum(cb.amount) FILTER (WHERE c.business_date = ${date}), 0)
               - coalesce(sum(cb.amount) FILTER (WHERE c.void_business_date = ${date}), 0)
        FROM checkout_bills cb JOIN checkouts c ON c.id = cb.checkout_id
@@ -408,8 +413,10 @@ export async function computeSettlement(db: Db, date: string, today: string): Pr
     {
       key: 'wallet_bridge',
       label: '结账储值支付 = 储值消费（营业口径与会员口径的桥）',
-      ok: bridge!.payments === bridge!.consumed - bridge!.reversed,
-      detail: `结账储值支付（净额）${formatYuan(bridge!.payments)}；结账产生的储值消费 ${formatYuan(bridge!.consumed)}，其中当天撤销 ${formatYuan(bridge!.reversed)}`,
+      ok: bridge!.payments === bridge!.consumed - bridge!.reversed + bridge!.moved - bridge!.movedBack,
+      detail: `结账储值支付（净额）${formatYuan(bridge!.payments)}；结账产生的储值消费 ${formatYuan(bridge!.consumed)}，其中当天撤销 ${formatYuan(bridge!.reversed)}${
+        bridge!.moved || bridge!.movedBack ? `；团员结账离场时已扣、当天转来 ${formatYuan(bridge!.moved)}${bridge!.movedBack ? `，当天反结账退回 ${formatYuan(bridge!.movedBack)}` : ''}` : ''
+      }`,
     },
     {
       // 退款单（v0.7.20）：当天的退款单，退的项目合计 = 退款方式合计 = 退款单金额

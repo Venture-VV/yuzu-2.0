@@ -4,8 +4,8 @@
 //   · 交班：应有港元加上实给的，应有人民币现金扣掉折成的（只少了找零）；一笔港元付几张的只在第一段记，不重复数；
 //   · 团队最后一起结账：抵扣行就是普通现金抵扣，现金收退相抵、港元不动；漏带、只抵一部分照现金预付的规矩（写退给谁、退人民币）；
 //     离场以后不能单独退；反结账退人民币现金、港元不动，重结要重新收；自检与日结全过；
-//   · 带「照原方式转记」标记（carried）的会员卡预付这一版还没有入口：分账算它付过、不能单独退，最后结账明确拒绝（不当普通储值退回原卡）。
-//     挂账的在 tests/team-leave-account-cx100.test.ts，团购券在 tests/team-leave-group-buy-cx100.test.ts。
+//   · 「照原方式转记」标记（carried）管着三处：分账算不算它付过、能不能单独退、最后结账是转过去还是退回原卡——同一笔储值预付带不带标记，三处都不一样。
+//     刷会员卡离场整套在 tests/team-leave-wallet-cx103.test.ts，挂账的在 tests/team-leave-account-cx100.test.ts，团购券在 tests/team-leave-group-buy-cx100.test.ts。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect } from 'vitest';
 import { test } from './steps';
@@ -376,8 +376,8 @@ test('CX100 团员结账收港元', async ({ step }) => {
   });
 });
 
-test('照原方式转记的会员卡预付（carried，这一版还没有入口）', async ({ step }) => {
-  /** 押金的保护触发器只许「押着 → 已退」：这里直接造一笔这一版还没有入口的记录 */
+test('储值预付带不带「照原方式转记」（carried）', async ({ step }) => {
+  /** 押金的保护触发器只许「押着 → 已退」：这里拿一笔普通储值预付直接改标记，前后对着看 */
   const asIs = async (run: () => Promise<unknown>) => {
     await ctx.sql`ALTER TABLE tag_deposits DISABLE TRIGGER tag_deposits_guard`;
     try {
@@ -386,7 +386,7 @@ test('照原方式转记的会员卡预付（carried，这一版还没有入口�
       await ctx.sql`ALTER TABLE tag_deposits ENABLE TRIGGER tag_deposits_guard`;
     }
   };
-  await step('团员离场时用会员卡付的（只会由更新的版本记下）：不能单独退，最后结账明确拒绝、余额与押着的都不动', async () => {
+  await step('不带标记的不算付过；带了标记：算付过、不能单独退；最后结账漏带拒绝，带上整笔转过去、余额不动', async () => {
     const member = await createMember(ctx, '团员甲', '19900100001');
     const top = await api(ctx.app, ctx.clerk, 'POST', '/api/recharges', rechargeBody(member.id, 50000, 0));
     expect(top.status, JSON.stringify(top.body)).toBe(200);
@@ -413,10 +413,16 @@ test('照原方式转记的会员卡预付（carried，这一版还没有入口�
     expect([refund.status, code(refund)]).toEqual([409, 'TEAM_LEFT']);
     const balance = async () => (await ctx.sql<{ b: number }[]>`SELECT principal_balance::int AS b FROM members WHERE id = ${member.id}`)[0]!.b;
     expect(await balance()).toBe(41200);
-    const r = await settle([master!, a!, b!]);
-    expect([r.res.status, code(r.res)]).toEqual([409, 'DEPOSIT_CARRY_UNSUPPORTED']);
-    expect(JSON.stringify(r.res.body)).toContain(d!.depositNo);
+    const lost = await settle([master!, a!, b!]);
+    expect([lost.res.status, code(lost.res)]).toEqual([409, 'DEPOSIT_CARRY_REQUIRED']);
+    expect(JSON.stringify(lost.res.body)).toContain(d!.depositNo);
     expect(await balance()).toBe(41200);
     expect((await deposits(a!))[0]).toMatchObject({ status: 'held', carried: true });
+    const offset = { method: 'wallet', memberId: member.id, amount: 8800, expectedSplit: { principal: 8800, bonus: 0 }, ref: '', depositNo: d!.depositNo };
+    const ok = await settle([master!, a!, b!], (x) => [...x, offset]);
+    expect(ok.res.status, JSON.stringify(ok.res.body)).toBe(200);
+    expect(await balance()).toBe(41200);
+    expect((await deposits(a!))[0]).toMatchObject({ status: 'refunded', carried: true });
+    await booksOk();
   });
 });

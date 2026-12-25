@@ -82,15 +82,25 @@ export async function frontdeskChecks(db: Db): Promise<FrontdeskCheck[]> {
   const [paid] = await db<{ checkouts: number; total: number }[]>`
     SELECT count(*) AS checkouts, coalesce(sum(total_amount), 0) AS total FROM checkouts WHERE status = 'completed'`;
 
-  // ⑥ 会员储值支付 = 指向结账单的消费单（有效结账单对应未撤销的消费，反结账后对应已撤销的消费）
+  // ⑥ 会员储值支付 = 指向结账单的消费单（有效结账单对应未撤销的消费，反结账后对应已撤销的消费）。
+  //   团员离场时刷会员卡付的（CX103，押着的预付带 carried）：那张消费单不写结账单编号，从转到结账单的那笔预付认；转过的一定有同一张消费单、
+  //   同一张结账单、同样金额的收款行；还押着的，消费单一定还生效、金额一致
   const walletDiff = await db<{ ref: string }[]>`
     SELECT c.checkout_no AS ref FROM checkout_payments p JOIN checkouts c ON c.id = p.checkout_id
     LEFT JOIN consumptions k ON k.id = p.consumption_id
+    LEFT JOIN tag_deposits d ON d.consumption_id = k.id AND d.carried AND d.status = 'refunded' AND d.refund_reversal_id IS NULL
     WHERE p.method = 'wallet' AND (k.id IS NULL OR k.total_amount <> p.amount OR k.member_id <> p.member_id
-          OR k.checkout_id IS DISTINCT FROM c.id OR (c.status = 'completed') <> (k.status = 'completed'))
+          OR coalesce(k.checkout_id, d.checkout_id) IS DISTINCT FROM c.id OR (c.status = 'completed') <> (k.status = 'completed'))
     UNION ALL
     SELECT k.doc_no FROM consumptions k
-    WHERE k.checkout_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM checkout_payments p WHERE p.consumption_id = k.id)`;
+    WHERE k.checkout_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM checkout_payments p WHERE p.consumption_id = k.id)
+    UNION ALL
+    SELECT d.deposit_no FROM tag_deposits d
+    WHERE d.carried AND d.method = 'wallet' AND d.status = 'refunded' AND d.refund_reversal_id IS NULL
+      AND NOT EXISTS (SELECT 1 FROM checkout_payments p WHERE p.consumption_id = d.consumption_id AND p.checkout_id = d.checkout_id AND p.method = 'wallet' AND p.amount = d.amount)
+    UNION ALL
+    SELECT d.deposit_no FROM tag_deposits d JOIN consumptions k ON k.id = d.consumption_id
+    WHERE d.carried AND d.method = 'wallet' AND d.status = 'held' AND (k.status <> 'completed' OR k.total_amount <> d.amount OR k.member_id <> d.member_id)`;
 
   // ⑦ 团购券：有效登记对应有效结账单与金额一致的收款，反结账后登记作废
   const couponDiff = await db<{ code: string }[]>`

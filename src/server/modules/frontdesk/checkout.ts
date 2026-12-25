@@ -643,7 +643,16 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
       at,
       ctx,
       offsets: payments.flatMap((p) =>
-        isDepositOffset(p) ? [{ depositNo: p.depositNo, method: p.method, amount: p.amount, ...(p.method === 'on_account' ? { accountId: p.accountId, signer: p.signer } : {}) }] : [],
+        isDepositOffset(p)
+          ? [
+              {
+                depositNo: p.depositNo,
+                method: p.method,
+                amount: p.amount,
+                ...(p.method === 'on_account' ? { accountId: p.accountId, signer: p.signer } : p.method === 'wallet' ? { memberId: p.memberId } : {}),
+              },
+            ]
+          : [],
       ),
       room: total - lineDiscountTotal - round.amount - benefitTotal(payments),
       returnNote: input.depositReturnNote,
@@ -779,7 +788,7 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
             }
           : {}),
         ...(deposits.length ? { depositsRefunded: deposits } : {}),
-        // CX100：应收不够抵、整笔放掉的挂账（没生成应收）
+        // CX100：应收不够抵、整笔放掉的挂账（没生成应收）、会员卡（退回原卡）
         ...(settled.released.length ? { depositsReleased: settled.released } : {}),
         ...(stayRecords.length ? { stays: stayRecords } : {}),
         ...(settled.returned.length ? { depositReturned: { items: settled.returned, ...(input.depositReturnNote ? { note: input.depositReturnNote } : {}) } } : {}),

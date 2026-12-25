@@ -14,6 +14,7 @@ import { memberFamily } from '../membership';
 import { canonicalMemberId, nativeMemberSummaries } from '../concierge/native-links';
 import { checkoutOrderDetail } from '../orders';
 import { getConsumption } from '../wallet';
+import { notLeavePrepay } from '../frontdesk/tag-deposit-read';
 import { getBoard } from '../frontdesk/visits';
 
 const LIMIT = 50;
@@ -406,7 +407,7 @@ async function standaloneRows(db: Db, timezone: string, q: Q, day: string, id: n
     ${staff(db, 'c.operator_id')} AS operator,m.name,
     (c.business_date=${day}::date AND (${q.hour ?? null}::int IS NULL OR extract(hour FROM c.created_at AT TIME ZONE ${timezone})=${q.hour ?? null})) AS created_today,
     (r.business_date=${day}::date AND (${q.hour ?? null}::int IS NULL OR extract(hour FROM r.created_at AT TIME ZONE ${timezone})=${q.hour ?? null})) AS reversed_today FROM consumptions c JOIN members m ON m.id=c.member_id LEFT JOIN reversals r ON r.consumption_id=c.id
-    WHERE c.checkout_id IS NULL AND ((${id}::bigint IS NOT NULL AND c.id=${id}) OR (${id}::bigint IS NULL AND (c.business_date=${day} OR r.business_date=${day})))
+    WHERE c.checkout_id IS NULL AND ((${id}::bigint IS NOT NULL AND c.id=${id}) OR (${id}::bigint IS NULL AND ${notLeavePrepay(db, 'c')} AND (c.business_date=${day} OR r.business_date=${day})))
     AND (${access.operatorId}::bigint IS NULL OR c.operator_id=${access.operatorId})
     AND (${access.history} OR c.business_date=${access.today}::date) ORDER BY c.created_at DESC,c.id DESC`;
   return rows
@@ -845,8 +846,8 @@ export async function customerOverview(db: Db, actor: Actor, timezone: string, r
     SELECT p.method,p.amount,c.created_at AS at,'checkout' AS kind FROM checkout_payments p JOIN checkouts c ON c.id=p.checkout_id WHERE c.business_date=${day}
     UNION ALL SELECT p.method,-p.amount,c.voided_at,'checkout' FROM checkout_payments p JOIN checkouts c ON c.id=p.checkout_id WHERE c.void_business_date=${day}
     UNION ALL SELECT p.method,-p.amount,r.created_at,'refund' FROM refund_payments p JOIN refunds r ON r.id=p.refund_id WHERE r.business_date=${day} AND r.status='completed'
-    UNION ALL SELECT 'wallet',total_amount,created_at,'standalone' FROM consumptions WHERE checkout_id IS NULL AND business_date=${day}
-    UNION ALL SELECT 'wallet',-c.total_amount,r.created_at,'standalone' FROM reversals r JOIN consumptions c ON c.id=r.consumption_id WHERE c.checkout_id IS NULL AND r.business_date=${day}
+    UNION ALL SELECT 'wallet',c.total_amount,c.created_at,'standalone' FROM consumptions c WHERE c.checkout_id IS NULL AND ${notLeavePrepay(db, 'c')} AND c.business_date=${day}
+    UNION ALL SELECT 'wallet',-c.total_amount,r.created_at,'standalone' FROM reversals r JOIN consumptions c ON c.id=r.consumption_id WHERE c.checkout_id IS NULL AND ${notLeavePrepay(db, 'c')} AND r.business_date=${day}
     UNION ALL SELECT payment_method,paid_amount,created_at,'recharge' FROM recharges WHERE business_date=${day}
   ) SELECT method,kind,extract(hour FROM at AT TIME ZONE ${timezone})::int AS hour,sum(amount)::bigint AS amount FROM p GROUP BY method,kind,hour`;
   const visitsByHour =

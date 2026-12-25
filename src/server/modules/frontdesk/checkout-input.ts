@@ -47,6 +47,11 @@ const WalletPayment = z.object({
     .string()
     .regex(/^\d{6}$/, '消费密码是 6 位数字')
     .optional(),
+  /**
+   * CX103：团员结账离场时刷会员卡付的那一笔转到这张结账单（押金编号）——离场时已经扣过，这里不再动这张卡，不看余额、停用、密码与权限；
+   * 要整笔抵，会员与那笔预付对不上的拒绝。不带时不进入请求摘要
+   */
+  depositNo: z.string().trim().min(1).max(32).optional(),
 });
 const CouponPayment = z.object({
   method: z.literal('coupon'),
