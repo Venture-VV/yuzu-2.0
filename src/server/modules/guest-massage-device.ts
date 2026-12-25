@@ -99,7 +99,7 @@ async function terminalActorOf(db: Db, staffId: number, storeId: number): Promis
  * 绑着、这个位置有在用的终端、背后的终端号账号能用时，经办人换成这个账号（这些接口不看登录会话）。
  */
 export async function authenticateGuestMassageDevice(req: FastifyRequest, db: Db): Promise<void> {
-  const device = await loadDeviceAuth(db, keyHashOf(req.cookies[GM_DEVICE_COOKIE]), req.ip);
+  const device = await findDeviceByKey(db, keyHashOf(req.cookies[GM_DEVICE_COOKIE]), req.ip);
   if (!device) return;
   req.deviceMark = `gm${device.id}`;
   req.gmDevice = device;
@@ -112,7 +112,7 @@ export async function authenticateGuestMassageDevice(req: FastifyRequest, db: Db
 }
 
 /** 按钥匙摘要认出设备（顺便每 60 秒记一次最近在线与来源地址）；认不出为 null */
-async function loadDeviceAuth(db: Db, hash: string | null, ip: string | undefined): Promise<GuestMassageDeviceAuth | null> {
+async function findDeviceByKey(db: Db, hash: string | null, ip: string | undefined): Promise<GuestMassageDeviceAuth | null> {
   if (!hash) return null;
   const [d] = await db<
     {
@@ -557,6 +557,13 @@ export async function devicesView(db: Db, canManage: boolean): Promise<GuestMass
 export function registerGuestMassageDeviceRoutes(app: FastifyInstance, deps: Deps, legacyOf: (req: FastifyRequest) => Promise<LegacyBinding | null>) {
   const { sql } = deps;
 
+  /** 发了新钥匙的写上 Cookie，再按这把钥匙（没发新的用原来那把）重新认一次：返回的是这只 APK 现在的状态 */
+  const stateWithKey = async (req: FastifyRequest, reply: FastifyReply, key: string | null) => {
+    if (key) setDeviceCookie(deps, req, reply, key);
+    req.gmDevice = await findDeviceByKey(sql, keyHashOf(key ?? req.cookies[GM_DEVICE_COOKIE]), req.ip);
+    return deviceState(deps, req, async () => null);
+  };
+
   app.get(`${GM_DEVICE_PATH}/device`, async (req, reply) => {
     reply.header('cache-control', 'no-store');
     const state = await deviceState(deps, req, () => legacyOf(req));
@@ -566,21 +573,18 @@ export function registerGuestMassageDeviceRoutes(app: FastifyInstance, deps: Dep
     return state;
   });
 
+  // 领号、换钥匙：频率限制在所有接口前由 onRequest 统一执行（lib/protect.ts：有登录按会话、认出钥匙按设备、都没有按来源地址），
+  // 领号另外按来源地址限次（enrollLimiter）
   app.post(`${GM_DEVICE_PATH}/device/enroll`, async (req, reply) => {
     const { key } = await enrollDevice(deps, req, req.body);
-    if (key) setDeviceCookie(deps, req, reply, key);
-    // 领完重新认一次：返回的是这只 APK 现在的状态
-    req.gmDevice = await loadDeviceAuth(sql, keyHashOf(key ?? req.cookies[GM_DEVICE_COOKIE]), req.ip);
-    return deviceState(deps, req, async () => null);
+    return stateWithKey(req, reply, key);
   });
 
   app.post(`${GM_DEVICE_PATH}/device/adopt`, async (req, reply) => {
     const legacy = await legacyOf(req);
     if (!legacy) throw conflict('TERMINAL_NOT_BOUND', '这台电视没有用终端号登录并绑好位置：请看电视上的终端号，到后台绑定');
     const { key } = await adoptLegacyDevice(deps, req, req.body, legacy, ctxOf(req));
-    if (key) setDeviceCookie(deps, req, reply, key);
-    req.gmDevice = await loadDeviceAuth(sql, keyHashOf(key ?? req.cookies[GM_DEVICE_COOKIE]), req.ip);
-    return deviceState(deps, req, async () => null);
+    return stateWithKey(req, reply, key);
   });
 
   // 后台：看要能看「包房终端」页；绑定、解绑要「维护技师名册」（与解绑包房终端同一项）
