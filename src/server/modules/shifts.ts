@@ -40,7 +40,7 @@ import { writeAudit } from '../lib/audit';
 import type { Deps, OpContext } from '../lib/context';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors';
 import { cents, idParam, parse } from '../lib/validate';
-import { notLeavePrepay } from './frontdesk';
+import { notLeavePrepay } from './leave-prepay';
 import { resolveReadableDate } from './ledger';
 import { loadSettings } from './settings';
 import { nextDocNo, setTxTimeouts } from '../lib/tx';

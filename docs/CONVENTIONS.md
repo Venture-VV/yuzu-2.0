@@ -14,7 +14,7 @@
 - 库结构（`docs/DB_REVIEW_V8147.md`）：新表写 `COMMENT ON TABLE`（金额列注明单位），新外键同时建索引，外键、CHECK 先 `NOT VALID` 再 `VALIDATE`，改完表重新生成 `docs/DATA_DICTIONARY.md`。新端口用 `lib/http-kit.ts`，定时任务用 `lib/throttle.ts` 的 `every`（`docs/BACKEND_REVIEW_V8148.md`）。
 - 会员钱包（`members` / `recharges` / `consumptions` / `reversals` / `ledger_entries`）是唯一的储值账本，其他模块需要扣储值时在同一事务内调用钱包记账，不另建余额。
 - 经营规则未定时内置模拟默认值并标「待确认」，记录在 `docs/PENDING_DECISIONS.md`。
-- 按「消费单的 `checkout_id` 为空 = 会员工作台单独扣卡」统计时，要带上 `notLeavePrepay`（从 `frontdesk` 的 `index.ts` 引）：团员结账离场时刷的会员卡（CX103）也没有 `checkout_id`，钱算在团队最后那张结账单里，漏了会算两次。
+- 按「消费单的 `checkout_id` 为空 = 会员工作台单独扣卡」统计时，要带上 `notLeavePrepay`（`src/server/modules/leave-prepay.ts`；不从 `frontdesk` 引，会绕成一圈）：团员结账离场时刷的会员卡（CX103）也没有 `checkout_id`，钱算在团队最后那张结账单里，漏了会算两次。
 
 ## 1. 功能开关
 

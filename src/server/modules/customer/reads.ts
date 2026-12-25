@@ -14,7 +14,7 @@ import { memberFamily } from '../membership';
 import { canonicalMemberId, nativeMemberSummaries } from '../concierge/native-links';
 import { checkoutOrderDetail } from '../orders';
 import { getConsumption } from '../wallet';
-import { notLeavePrepay } from '../frontdesk';
+import { notLeavePrepay } from '../leave-prepay';
 import { getBoard } from '../frontdesk/visits';
 
 const LIMIT = 50;
