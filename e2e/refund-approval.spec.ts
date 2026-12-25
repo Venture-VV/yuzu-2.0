@@ -18,7 +18,7 @@ const base: RefundRequestView = {
   amount: 1_234_567_00,
   plan: {
     lots: [{ lotId: 1, docNo: 'CZ20251101-0001', date: '2025-11-01', paid: 1_300_000_00, spent: 65_433_00, out: 1_234_567_00, converted: 0, bonusVoid: 20_000_00 }],
-    lines: [{ source: 'recharge', id: 1, docNo: 'CZ20251101-0001', method: 'wechat', channel: 'counter', amount: 1_234_567_00 }],
+    lines: [{ source: 'recharge', id: 1, docNo: 'CZ20251101-0001', date: '2025-11-01', method: 'wechat', channel: 'counter', amount: 1_234_567_00 }],
     out: 1_234_567_00,
     converted: 0,
     clawback: 0,

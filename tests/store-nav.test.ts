@@ -305,7 +305,7 @@ test('康美部用「项目安排」（店主 2026-12-15，docs/CRM_ROOM_FLOW.md
   });
 });
 
-test('退储值审批：新的退款规则到了启用日才在侧栏出现，要有核对或批准的权限', () => {
+test('退储值审批：新的退款规则到了启用日才在侧栏出现，要有退储值、核对或批准的权限', () => {
   const shown = (from: string | null, perm: string) => {
     const session = { permissions: [perm], rules: { walletLotsFrom: from }, today: '2027-01-10' } as unknown as Parameters<typeof visibleStoreNav>[1];
     return visibleStoreNav((p) => p === perm, session)
@@ -314,5 +314,8 @@ test('退储值审批：新的退款规则到了启用日才在侧栏出现，�
   };
   expect(['2027-01-10', '2027-01-11', null].map((from) => shown(from, 'memberRefund.review'))).toEqual([true, false, false]);
   expect(shown('2027-01-10', 'memberRefund.approve')).toBe(true);
-  expect(shown('2027-01-10', 'member.refund')).toBe(false);
+  // 收银员：批准以后在这一页办理，地址不能被门店外壳拦回去
+  expect(shown('2027-01-10', 'member.refund')).toBe(true);
+  expect(storePageDenied('/crm/refund-requests', (p) => p === 'member.refund')).toBe(false);
+  expect(shown('2027-01-10', 'member.read')).toBe(false);
 });

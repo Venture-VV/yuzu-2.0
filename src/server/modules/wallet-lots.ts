@@ -477,6 +477,32 @@ export async function refundWalletLots(
   }
 }
 
+/** 一张退储值单退了哪几笔：充了多少、花了多少（按退款那一刻算）、退多少；合并搬来的写最初那一笔的单号 */
+export async function refundedLotsOf(db: Db, refundId: number) {
+  return db<{ docNo: string; date: string; paid: number; spent: number; out: number; converted: number; bonusVoid: number }[]>`
+    WITH RECURSIVE mv AS (
+      SELECT lot_id, min(id) AS first_id, -sum(principal_delta) FILTER (WHERE kind = 'refund') AS paid_out, coalesce(-sum(principal_delta) FILTER (WHERE kind = 'settle'), 0) AS converted,
+             -sum(bonus_delta) AS bonus_void
+      FROM wallet_lot_moves WHERE member_refund_id = ${refundId} GROUP BY lot_id
+    ), up AS (
+      SELECT l.id AS lot_id, l.id, l.origin_lot_id FROM wallet_lots l JOIN mv ON mv.lot_id = l.id
+      UNION ALL
+      SELECT up.lot_id, w.id, w.origin_lot_id FROM up JOIN wallet_lots w ON w.id = up.origin_lot_id
+    )
+    SELECT coalesce(rc.doc_no, ob.doc_no, mg.merge_no, '更早的余额') AS doc_no,
+           coalesce(to_char(coalesce(rc.business_date, oi.business_date, mg.business_date), 'YYYY-MM-DD'), '') AS date,
+           l.principal AS paid,
+           (l.principal - mv.paid_out - mv.converted
+             + (SELECT coalesce(sum(u.bonus_used_delta), 0) FROM wallet_lot_moves u WHERE u.lot_id = l.id AND u.id < mv.first_id))::bigint AS spent,
+           mv.paid_out::bigint AS out, mv.converted::bigint AS converted, mv.bonus_void::bigint AS bonus_void
+    FROM mv JOIN wallet_lots l ON l.id = mv.lot_id
+    JOIN up ON up.lot_id = l.id AND up.origin_lot_id IS NULL JOIN wallet_lots root ON root.id = up.id
+    LEFT JOIN recharges rc ON rc.id = root.recharge_id
+    LEFT JOIN opening_balances ob ON ob.id = root.opening_id LEFT JOIN opening_imports oi ON oi.id = ob.import_id
+    LEFT JOIN member_merges mg ON mg.id = root.member_merge_id
+    ORDER BY l.occurred_at, l.id`;
+}
+
 // ───────────────────────── 退款审批锁批 ─────────────────────────
 
 /** 退款申请锁住这几批（调用方已锁会员一行）：不能消费、不能撤销回来、不能合并。已被别的申请锁住、退过款的拒绝 */

@@ -1,17 +1,13 @@
 // 批准以后的两种办法：CompleteDialog 照原收款方式退（收银员）；PayDialog 公司转账，填流水号、传凭证（财务）。
-import { useEffect, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useRef, useState } from 'react';
 import { ImagePlus, Trash2 } from 'lucide-react';
-import type { RefundShiftOptions } from '@shared/checkout';
-import { PAYMENT_METHOD_LABELS } from '@shared/labels';
-import { onlineRoutable, refundRefRequired } from '@shared/member-refunds';
 import { formatYuan } from '@shared/money';
 import type { OaAttachment } from '@shared/oa';
 import type { RefundRequestView } from '@shared/refund-requests';
-import { api, errorMessage } from '../../lib/api';
+import { errorMessage } from '../../lib/api';
 import { Dialog } from '../../components/Overlay';
 import { Button, Field, IconButton, Input, Notice } from '../../components/ui';
-import { RefundDrawerPicker } from '../shift/RefundDrawerPicker';
+import { RefundDrawerField, RefundLineList, useRefundLines } from '../membership/RefundLines';
 import { uploadPhoto } from '../oa/oaImage';
 import { useRefundOp } from './useRefundOp';
 
@@ -19,30 +15,12 @@ const VOUCHER_MAX = 5;
 
 export function CompleteDialog({ r, onClose }: { r: RefundRequestView; onClose: () => void }) {
   const op = useRefundOp();
-  const lines = r.plan.lines;
-  const cash = lines.some((l) => l.method === 'cash');
-  const [refs, setRefs] = useState<Record<number, string>>({});
-  const [drawer, setDrawer] = useState<number | null>(null);
+  const fill = useRefundLines(r.memberId, r.plan.lines, r.onlineRoute);
   const [tried, setTried] = useState(false);
-  const drawers = useQuery({ queryKey: ['member-refund-drawers'], queryFn: () => api.get<RefundShiftOptions>(`/api/members/${r.memberId}/refund-drawers`), enabled: cash });
-  useEffect(() => {
-    if (drawer === null && drawers.data?.suggested) setDrawer(drawers.data.suggested);
-  }, [drawers.data, drawer]);
-  // 线上充值（小程序）的那一行：门店系统的原路退回开着时自动退，不用填单号
-  const auto = (i: number) => r.onlineRoute && onlineRoutable(lines[i]!);
-  const missing = (i: number) => !auto(i) && refundRefRequired(lines[i]!.method ?? 'other') && (refs[i] ?? '').trim().length < 2;
   const submit = async () => {
     setTried(true);
-    if (lines.some((_, i) => missing(i)) || (cash && drawer === null)) return;
-    const ok = await op.submit({
-      url: `/api/refund-requests/${r.id}/complete`,
-      body: {
-        lines: lines.map((l, i) => ({ source: l.source, id: l.id, method: l.method, amount: l.amount, ref: auto(i) ? '' : (refs[i] ?? '').trim(), route: auto(i) ? 'mp_auto' : 'manual' })),
-        ...(cash ? { refundShiftId: drawer } : {}),
-      },
-      summary: `${r.memberName}退储值 ${formatYuan(r.amount)}`,
-      done: '已退储值',
-    });
+    if (!fill.ready) return;
+    const ok = await op.submit({ url: `/api/refund-requests/${r.id}/complete`, body: fill.body, summary: `${r.memberName}退储值 ${formatYuan(r.amount)}`, done: '已退储值' });
     if (ok) onClose();
   };
   return (
@@ -63,24 +41,9 @@ export function CompleteDialog({ r, onClose }: { r: RefundRequestView; onClose: 
       }
     >
       <div className="grid gap-4">
-        {lines.map((l, i) => (
-          <div key={`${l.source}:${l.id}`} className="grid gap-2">
-            <p className="flex flex-wrap items-baseline justify-between gap-x-3 text-[13px]">
-              <span>
-                {PAYMENT_METHOD_LABELS[l.method ?? 'other']} <span className="num text-ink-3">{l.docNo}</span>
-              </span>
-              <span className="num text-[16px] font-bold">{formatYuan(l.amount)}</span>
-            </p>
-            {auto(i) && <p className="text-[12.5px] text-ink-3">门店系统会自动原路退回到顾客的微信，不用去商户平台。</p>}
-            {l.method !== 'cash' && !auto(i) && (
-              <Field label="商户后台的退款单号" htmlFor={`refund-ref-${i}`} error={tried && missing(i) ? '请填退款单号' : null}>
-                <Input id={`refund-ref-${i}`} value={refs[i] ?? ''} maxLength={64} onChange={(e) => setRefs((x) => ({ ...x, [i]: e.target.value }))} />
-              </Field>
-            )}
-          </div>
-        ))}
-        {cash && <RefundDrawerPicker query={drawers} value={drawer} onChange={setDrawer} then="再办理退款" />}
-        {tried && cash && drawer === null && <p className="text-[12.5px] font-medium text-clay">请选择从哪个钱箱退现金</p>}
+        <RefundLineList state={fill} onlineRoute={r.onlineRoute} title="按原收款方式退" disabled={op.busy} />
+        <RefundDrawerField state={fill} disabled={op.busy} />
+        {tried && !fill.ready && <Notice tone="error" title={fill.missingRef ? '请填商户后台的退款单号' : '请选择从哪个钱箱退现金'} />}
         {op.error && <Notice tone="error" title={op.error} />}
       </div>
     </Dialog>

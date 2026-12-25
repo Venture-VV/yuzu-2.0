@@ -103,6 +103,7 @@ const LookupPage = lazyPage(() => import('./features/membership/LookupPage').the
 const AdminShell = lazyPage(() => import('./features/admin/AdminShell').then((m) => m.AdminShell));
 const CheckoutPrintPage = lazyPage(() => import('./features/print/CheckoutPrintPage').then((m) => m.CheckoutPrintPage));
 const ContractPrintPage = lazyPage(() => import('./features/print/ContractPrintPage').then((m) => m.ContractPrintPage));
+const MemberRefundPrintPage = lazyPage(() => import('./features/print/MemberRefundPrintPage').then((m) => m.MemberRefundPrintPage));
 const RefundPrintPage = lazyPage(() => import('./features/print/RefundPrintPage').then((m) => m.RefundPrintPage));
 const CupLabelsPrintPage = lazyPage(() => import('./features/print/CupLabelsPrintPage').then((m) => m.CupLabelsPrintPage));
 const PrebillPrintPage = lazyPage(() => import('./features/print/PrebillPrintPage').then((m) => m.PrebillPrintPage));
@@ -498,6 +499,7 @@ const router = createBrowserRouter([
     children: [
       { path: 'checkout/:id', element: <CheckoutPrintPage /> },
       { path: 'refund/:id', element: <RefundPrintPage /> },
+      { path: 'member-refund/:id', element: <MemberRefundPrintPage /> },
       // 杯贴（8.2.30）：一单的饮品一杯一张
       { path: 'cup-labels/:orderNo', element: <CupLabelsPrintPage /> },
       // 收银台「打单」（8.1.44）：几张手牌的预结单

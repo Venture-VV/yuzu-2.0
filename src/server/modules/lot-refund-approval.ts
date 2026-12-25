@@ -292,7 +292,7 @@ const step = (type: 'refund_request' | 'refund_check', key: string, payload: unk
 
 const snapshotOf = (plan: LotRefundPlan): RefundRequestPlan => ({
   lots: plan.lots.filter((l) => l.out > 0).map((l) => ({ lotId: l.lotId, docNo: l.docNo, date: l.date, paid: l.paid, spent: l.spent, out: l.out, converted: l.converted, bonusVoid: l.bonusVoid })),
-  lines: plan.lines.map((l) => ({ source: l.source, id: l.id, docNo: l.docNo, method: l.method, channel: l.channel, amount: l.amount })),
+  lines: plan.lines.map((l) => ({ source: l.source, id: l.id, docNo: l.docNo, date: l.date, method: l.method, channel: l.channel, amount: l.amount })),
   out: plan.out,
   converted: plan.converted,
   clawback: plan.clawback,

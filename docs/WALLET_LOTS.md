@@ -62,6 +62,7 @@
 ## 5. 退款（迁移 `1129`–`1130`）
 
 - 退储值单加：`mode`（`latest` / `all`）、`reason_kind`（`customer` / `store`）、原因选项、`converted`（转收入的本金）、`clawback`（其中扣回的折扣）。`principal` 仍是退给客人的钱，`bonus` 仍是作废的赠金，现有读处口径不变。
+- 合并搬来的批顺着找回最初那一笔：是充值就写原充值单、按原收款方式退；最初是期初的写期初明细。分批前算不到哪一笔的（`carry`）记「更早的余额」，没有原收款方式，全部结清时也退给客人。
 - 流水：`refund` 记退的本金与作废的赠金；转收入另记一条新类型 `refund_settle`，只减本金。日结、导出加一行「退款结清转收入」；余额核对照旧要平。
 - 营销成本：赠金成本减去「转收入 − 扣回的折扣」，会员折扣成本减去扣回的折扣。
 - 退款设置（店主改，留记录）：
@@ -78,8 +79,10 @@
 | 各付款方式能原路退多久 | 天数，空 = 不限 | 微信 365，其余不限 |
 | 充值后多少天内退的，扣回已享受的折扣 | 天数，空 = 不扣 | 空（法务确认后再开） |
 
-- 退款前先拦住：名下有没结账的来访、桌台、客房；储值付的手牌押金没退；要退的充值有有效发票；这位会员有正在审批的退款。
-- 扣回折扣只对客人原因：这一批上每笔没撤销的消费，按「落在这一批的金额 ÷ 消费总额」分摊 `discount_saved`，扣到退款为 0 为止。
+- 退款前先拦住：名下有没结账的来访、桌台、客房；储值付的手牌押金没退；这位会员有正在审批的退款。要退的充值有有效发票的，由第 6 节决定暂缓还是走审批。
+- 退款时把赠金留下的（设置「保留」），那一批的赠金之后还能花；退款以后才发生的消费照常能撤销，退款以前的不能。
+- 办理审批过的申请只算那张申请锁住的几批，照提交时存下的退款设置，提交以后新充的不算进来。
+- 扣回折扣只对客人原因：这一批上每笔没撤销的消费，按「落在这一批的金额 ÷ 消费总额」分摊 `discount_saved`（逐笔向下取整），扣到退款为 0 为止；合并搬来的连合并以前的消费一起算。多少天按原充值的营业日算到退款的营业日。
 - 退款单打印：充了多少、花了多少、退多少、作废多少赠金、签字栏。
 
 ## 6. 退款审批（迁移 `1131`–`1134`）
@@ -120,8 +123,8 @@
 | --- | --- | --- |
 | B1 | `src/shared/wallet-lots.ts` | `splitByLots(amount, lots, rule)`、`lotRefundable(lot, policy)`，纯函数，页面与服务端共用 |
 | B1 | `src/server/modules/wallet-lots.ts` | `lotsEnabled(settings, businessDate)`、`ensureLots(tx, member, at)`、`openLots(db, memberId)`、`holdLots(tx, lotIds, requestId)`、`releaseLots(tx, requestId)`；消费、撤销、合并认 `wallet_lots.hold_request_id`，锁住的批不参与 |
-| B2 | `src/shared/lot-refunds.ts` | `LotRefundPlan`：`mode`、`reasonKind`、`reasonName`、`lots[]`（每批的充、花、剩本金、退、转收入、扣回折扣、作废赠金）、`lines[]`（沿用 `RefundPlanLine`）、`out`、`converted`、`clawback`、`bonusVoid`、`blocked` |
-| B2 | `src/server/modules/lot-refunds.ts` | `planLotRefund(db, deps, memberId, { mode, reasonName }, { at, requestId })`；`createLotRefundTx(tx, deps, { memberId, input, approval, requestId, ctx, at })` 返回退储值单 id。`approval = { approverId, approverName }`，当场授权与申请单两条路都走它 |
+| B2 | `src/shared/lot-refunds.ts` | `LotRefundPolicy`（设置键 `wallet_refund_policy`）；`LotRefundPlan`：`mode`、`reasonKind`、`reasonName`、`lots[]`（每批的充、花、剩本金、退、转收入、扣回折扣、作废赠金）、`lines[]`（沿用 `RefundPlanLine`）、`out`、`converted`、`clawback`、`bonusVoid`、`blocked` |
+| B2 | `src/server/modules/lot-refunds.ts` | `planLotRefund(db, deps, memberId, { mode, reasonName }, { at, requestId, policy })`；`createLotRefundTx(tx, deps, { memberId, input, approval, requestId, policy, shiftId, ctx, at })` 返回退储值单 id。`approval = { approverId, approverName }`，当场授权与申请单两条路都走它 |
 | C | `src/server/modules/lot-refund-approval.ts` | `approvalNeeds(db, deps, memberId, plan, at)` 返回 `{ kind: 'amount' \| 'route' \| 'invoice', text }[]`，空数组 = 可以当场授权。B2 在当场授权那条路上调用它；C 合并前 B2 放一个返回空数组的同名函数，C 换成真的 |
 | A | `src/server/modules/sales-invoices.ts` | `activeRechargeInvoices(db, rechargeIds)` 返回还有效（没作废、没红冲）的发票，B2 退款前核对用 |
 

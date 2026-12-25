@@ -4,7 +4,7 @@
 //   · 不能原路退的批准以后是「待打款」：财务从公司账户转账，填流水号、传凭证才算退完。
 
 import type { PaymentMethod } from './labels';
-import type { RefundSource } from './member-refunds';
+import type { RefundPlanLine } from './member-refunds';
 import type { OaAttachment } from './oa';
 
 export const REFUND_REQUEST_STATUSES = ['submitted', 'reviewed', 'approved', 'awaiting_payment', 'done', 'rejected', 'withdrawn'] as const;
@@ -71,17 +71,9 @@ export interface RefundRequestLot {
   converted: number;
   bonusVoid: number;
 }
-export interface RefundRequestLine {
-  source: RefundSource;
-  id: number;
-  docNo: string;
-  method: PaymentMethod | null;
-  channel: 'counter' | 'mp' | null;
-  amount: number;
-}
 export interface RefundRequestPlan {
   lots: RefundRequestLot[];
-  lines: RefundRequestLine[];
+  lines: RefundPlanLine[];
   out: number;
   converted: number;
   clawback: number;
