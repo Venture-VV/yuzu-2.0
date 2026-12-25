@@ -121,7 +121,7 @@ function teamSplitText(s: TeamSplit): string {
     const need = s.needPrepay > 0 ? `，至少再收定金 ${formatYuan(s.needPrepay)}（可以多收、不能少收）` : '';
     return `${head}。负责人（主手牌）先走：${est}，已预付 ${formatYuan(s.teamPrepaid ?? 0)}${need}${noTicket}；人走了不能回来、门票停在此刻，多退少补等最后一起结账${overText(s)}`;
   }
-  const prepaid = `${s.prepaid > 0 ? `（已预付 ${formatYuan(s.prepaid)}）` : ''}${leaveCouponText(s)}`;
+  const prepaid = `${s.prepaid > 0 ? `（已预付 ${formatYuan(s.prepaid)}）` : ''}${leaveMemberText({ memberDiscountAmount: s.memberDiscount?.amount })}${leaveCouponText(s)}`;
   const need = s.needPrepay > 0 ? `，现在收 ${formatYuan(s.needPrepay)}` : '';
   const deal = s.dealPrice != null ? `（含团队套餐 1 份 ${formatYuan(s.dealPrice)}）` : '';
   return `${head}。手牌 ${s.tagCode}：本人应付 ${formatYuan(s.selfAmount)}，转给主手牌 ${s.masterTagCode ?? ''} ${formatYuan(s.masterAmount)}${deal}${prepaid}${need}${overText(s)}`;
@@ -166,6 +166,9 @@ export function leavePayRows(plan: TeamLeavePlan | null) {
 /** CX95：团员结账这次真收的钱（抹零以后）；升级前的服务端没有 collect，照 needPrepay */
 export const leaveCollectOf = (plan: TeamLeavePlan): number => plan.collect ?? plan.needPrepay;
 
+/** CX104：会员折扣省了多少，写「，会员折扣省 ¥x」（接在「自己付的 ¥y」后面，券前面：先折再抵）；没有为空串 */
+export const leaveMemberText = (x: Pick<TeamLeavePlan, 'memberDiscountAmount'>): string => ((x.memberDiscountAmount ?? 0) > 0 ? `，会员折扣省 ${formatYuan(x.memberDiscountAmount!)}` : '');
+
 /** CX100：团购券抵了他自己付的多少，写「，团购券抵 ¥x」（接在「自己付的 ¥y」后面，抹零前面）；没有为空串 */
 export const leaveCouponText = (x: Pick<TeamLeavePlan, 'groupBuyAmount'>): string => ((x.groupBuyAmount ?? 0) > 0 ? `，团购券抵 ${formatYuan(x.groupBuyAmount!)}` : '');
 
@@ -176,7 +179,7 @@ export const leaveRoundOffText = (plan: TeamLeavePlan): string => ((plan.roundOf
 export function leaveDueNote(plan: TeamLeavePlan): string {
   const s0 = plan.splits[0];
   const prepaid = plan.splits.reduce((n, s) => n + s.prepaid, 0);
-  return `本人应付 ${formatYuan(plan.selfAmount)}${prepaid > 0 ? `（已预付 ${formatYuan(prepaid)}）` : ''}${leaveCouponText(plan)}${leaveRoundOffText(plan)} · 转给主手牌 ${s0?.masterTagCode ?? ''} ${formatYuan(plan.masterAmount)}`;
+  return `本人应付 ${formatYuan(plan.selfAmount)}${prepaid > 0 ? `（已预付 ${formatYuan(prepaid)}）` : ''}${leaveMemberText(plan)}${leaveCouponText(plan)}${leaveRoundOffText(plan)} · 转给主手牌 ${s0?.masterTagCode ?? ''} ${formatYuan(plan.masterAmount)}`;
 }
 
 export function useTeamLeave(o: { v: VisitDetail | null; askFor: AskFor; refreshTeam: (ids: number[]) => void; depositOp: VisitOp; maxCents: number | undefined }) {

@@ -22,7 +22,7 @@ import type { usePayRows } from '../frontdesk/payments';
 import type { useFrontdeskOp } from '../frontdesk/pending';
 import { collectNowOf, settleDeltaNote } from './cashierDeskPrepay';
 import type { TeamLeavePlan } from '@shared/group-reception';
-import { leaveCollectOf, leaveCouponText, leaveDueNote, leavePaidText, leaveRoundOffText, type LeaveDone } from './cashierDeskTeamLeave';
+import { leaveCollectOf, leaveCouponText, leaveDueNote, leaveMemberText, leavePaidText, leaveRoundOffText, type LeaveDone } from './cashierDeskTeamLeave';
 import { awayCodes, awayMinutesLabel, awayPlanLine, type AwayDone, type AwayPlan } from './cashierDeskAway';
 import { DeskStatusRow, type DeskStatus } from './CashierDeskStatus';
 import { CashierDeskAllCmds } from './CashierDeskAllCmds';
@@ -816,7 +816,8 @@ export function CashierDeskCheckout({
                   {/* CX89：团员结账只收他自己付的，挂主的不收 */}
                   {leave && leave !== 'loading' && (
                     <p className="mb-2 text-[13px] font-semibold text-pine" data-testid="pay-leave-note">
-                      只收 {codesText(leave.splits.map((x) => x.tagCode))} 自己付的{leaveCouponText(leave)}
+                      只收 {codesText(leave.splits.map((x) => x.tagCode))} 自己付的{leaveMemberText(leave)}
+                      {leaveCouponText(leave)}
                       {leaveRoundOffText(leave)} · 挂主的 {formatYuan(leave.masterAmount)} 转给主手牌 {leave.splits[0]?.masterTagCode ?? ''}
                     </p>
                   )}

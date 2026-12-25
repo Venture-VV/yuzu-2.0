@@ -3,7 +3,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { Users } from 'lucide-react';
-import { discountRateText, GROUP_PAY_MODE_LABELS, packageListCents, quotaText, teamPayText, type TeamSplit, type VisitTeamCard } from '@shared/group-reception';
+import { discountRateText, GROUP_PAY_MODE_LABELS, packageListCents, quotaText, selfNetOf, teamPayText, type TeamSplit, type VisitTeamCard } from '@shared/group-reception';
 import { formatYuan } from '@shared/money';
 import { Money } from '../../components/Money';
 import { api } from '../../lib/api';
@@ -126,13 +126,26 @@ export function TeamSelfDue({ visitId, stamp }: { visitId: number; stamp: string
       <span className="shrink-0 text-right">
         <span className="mr-2 text-[13px] font-semibold text-ink-2">
           本人应付
-          {(s.selfFee ?? 0) > 0 && (
+          {((s.selfFee ?? 0) > 0 || s.memberDiscount) && (
             <span className="font-normal text-ink-3" data-testid="team-self-fee">
-              （含服务费 <Money cents={s.selfFee!} />）
+              （
+              {(s.selfFee ?? 0) > 0 && (
+                <>
+                  含服务费 <Money cents={s.selfFee!} />
+                </>
+              )}
+              {(s.selfFee ?? 0) > 0 && s.memberDiscount && '，'}
+              {s.memberDiscount && (
+                <>
+                  已减会员折扣 <Money cents={s.memberDiscount.amount} />
+                </>
+              )}
+              ）
             </span>
           )}
         </span>
-        <Money cents={s.selfAmount} className="text-[22px] leading-none font-bold text-ink" />
+        {/* CX104：大字写折后的，省了多少写在旁边 */}
+        <Money cents={selfNetOf(s)} className="text-[22px] leading-none font-bold text-ink" />
       </span>
     </div>
   );
