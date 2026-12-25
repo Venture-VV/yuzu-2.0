@@ -60,6 +60,16 @@ const ship = (r: PurchaseRequest, n: number, extra: Record<string, unknown> = {}
   api(ctx.app, ctx.owner, 'POST', `/api/inventory/dispatch/requests/${r.id}/ship`, { clientKey: key, lines: [{ lineId: r.lines[0]!.id, qtyMilli: q(n) }], ...extra });
 const act = (r: PurchaseRequest, body: Record<string, unknown>, cookie = ctx.owner) => api(ctx.app, cookie, 'POST', `/api/inventory/holds/${r.lines[0]!.id}/act`, { clientKey: randomUUID(), ...body });
 const cancel = (who: 'a' | 'b' | 'c', r: PurchaseRequest) => api(ctx.app, as[who], 'POST', `/api/erp/requests/${r.id}/cancel`, { reason: '不要了' });
+/** 这期间留货一动就报错：主事照样成，留货没算成 */
+const whileHoldsFail = async (run: () => Promise<unknown>) => {
+  await ctx.sql.unsafe(`CREATE FUNCTION test_hold_boom() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'boom'; END $$;
+    CREATE TRIGGER test_hold_boom BEFORE INSERT ON request_hold_events FOR EACH ROW EXECUTE FUNCTION test_hold_boom()`);
+  try {
+    await run();
+  } finally {
+    await ctx.sql.unsafe('DROP TRIGGER test_hold_boom ON request_hold_events; DROP FUNCTION test_hold_boom()');
+  }
+};
 const notes = async (who: 'a' | 'b' | 'c') =>
   (await ctx.sql<{ title: string }[]>`SELECT n.title FROM oa_notifications n JOIN staff s ON s.id = n.staff_id WHERE s.username = ${`hold_${who}`} ORDER BY n.id`).map((n) => n.title);
 
@@ -178,6 +188,30 @@ describe('发货、领料、冲销', () => {
     expect([await held(a.id), await held(b.id)]).toEqual([6, 4]);
   });
 
+  it('冲销领料单时留货没算成：冲销照样成，下一分钟照原来的排队号重新排上，不和后面的留重；又发齐了的不再排', async () => {
+    const a = await request('a', 6);
+    const b = await request('b', 6);
+    for (const r of [a, b]) await ok(api(ctx.app, ctx.owner, 'POST', `/api/erp/requests/${r.id}/approve`, {}));
+    // a 发齐了，不再排队；剩下的 4 个留给 b
+    const { doc: first } = await ok<{ doc: { id: number } }>(ship(a, 6));
+    await whileHoldsFail(() => ok(api(ctx.app, ctx.owner, 'POST', `/api/inventory/docs/${first.id}/void`, { reason: '开错了' })));
+    expect(await central()).toBe(10);
+    expect([await held(a.id), await held(b.id)]).toEqual([0, 4]);
+    await sweepHolds({ sql: ctx.sql });
+    expect([await held(a.id), await held(b.id)]).toEqual([6, 4]);
+    const after = await board();
+    expect(after.lines.map((l) => [l.docNo, l.needMilli, l.heldMilli])).toEqual([
+      [a.docNo, q(6), q(6)],
+      [b.docNo, q(6), q(4)],
+    ]);
+    expect(after.freeMilli).toBe(0);
+    // 排上了就不再重算；重新发齐以后，冲销过的那张领料单不会让它又排上
+    expect((await sweepHolds({ sql: ctx.sql })).settled).toBe(0);
+    await ok(ship(a, 6));
+    expect((await sweepHolds({ sql: ctx.sql })).settled).toBe(0);
+    expect((await board()).lines.map((l) => l.docNo)).toEqual([b.docNo]);
+  });
+
   it('发得比留的多、会用掉别人的：拦下写明是谁的，写了原因照发并通知', async () => {
     const a = await request('a', 6);
     const b = await request('b', 6);
@@ -248,13 +282,7 @@ describe('自动扣料不能被留货挡住', () => {
 
   it('留货算不成也不影响扣料，下一分钟补上', async () => {
     const a = await request('a', 8);
-    await ctx.sql.unsafe(`CREATE FUNCTION test_hold_boom() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'boom'; END $$;
-      CREATE TRIGGER test_hold_boom BEFORE INSERT ON request_hold_events FOR EACH ROW EXECUTE FUNCTION test_hold_boom()`);
-    try {
-      await autoUse(5);
-    } finally {
-      await ctx.sql.unsafe('DROP TRIGGER test_hold_boom ON request_hold_events; DROP FUNCTION test_hold_boom()');
-    }
+    await whileHoldsFail(() => autoUse(5));
     expect(await central()).toBe(5);
     expect((await holdChecks(ctx.sql)).ok).toBe(false);
     await sweepHolds({ sql: ctx.sql });
@@ -358,6 +386,33 @@ describe('库管调整、没领', () => {
       await ok(check(b, [{ lineId: b.lines[0]!.id, decision: 'substitute', materialId: high, qtyMilli: q(2) }]));
       await whileLowLocked(() => api(ctx.app, ctx.owner, 'POST', `/api/erp/requests/${b.id}/lines/${b.lines[0]!.id}/substitute`, { clientKey: randomUUID(), accept: true }));
       expect(await held(b.id)).toBe(0);
+    } finally {
+      await ok(api(ctx.app, ctx.owner, 'PUT', '/api/inventory/purchase-rules', { stockCheckEnabled: false }));
+    }
+  });
+
+  it('用了替代品、替代品的领料单又冲销了：冲销只动替代品，原来那样下一分钟重新排上', async () => {
+    const m = await ok<{ id: number }>(
+      api(ctx.app, ctx.owner, 'POST', '/api/inventory/materials', { code: `HOLDT${seq}`, name: `替代物品${seq}`, inventoryUnit: '个', purchaseUnit: '箱', purchaseFactorMilli: q(6) }),
+      201,
+    );
+    await ok(doc({ docType: 'opening', approveNow: true, lines: [{ materialId: m.id, qtyMilli: q(10) }] }), 201);
+    await ok(api(ctx.app, ctx.owner, 'PUT', '/api/inventory/purchase-rules', { stockCheckEnabled: true }));
+    try {
+      const line = { materialId: mat, name: '留货物品', purpose: '客用消耗', qtyMilli: q(2), unit: '个' };
+      const { request: r } = await ok<{ request: PurchaseRequest }>(api(ctx.app, as.a, 'POST', '/api/erp/requests', { clientKey: randomUUID(), lines: [line, line] }), 201);
+      const lines = [
+        { lineId: r.lines[0]!.id, decision: 'substitute', materialId: m.id, qtyMilli: q(2) },
+        { lineId: r.lines[1]!.id, decision: 'purchase' },
+      ];
+      await ok(api(ctx.app, ctx.owner, 'POST', `/api/erp/requests/${r.id}/stock-check`, { clientKey: randomUUID(), lines }));
+      await ok(api(ctx.app, ctx.owner, 'POST', `/api/erp/requests/${r.id}/lines/${r.lines[0]!.id}/substitute`, { clientKey: randomUUID(), accept: true }));
+      const [d] = await ctx.sql<{ id: number }[]>`SELECT inv_doc_id AS id FROM request_line_issues WHERE request_line_id = ${r.lines[0]!.id}`;
+      await ok(api(ctx.app, ctx.owner, 'POST', `/api/inventory/docs/${d!.id}/void`, { reason: '开错了' }));
+      expect(await held(r.id)).toBe(0);
+      await sweepHolds({ sql: ctx.sql });
+      expect(await held(r.id)).toBe(2);
+      expect((await sweepHolds({ sql: ctx.sql })).settled).toBe(0);
     } finally {
       await ok(api(ctx.app, ctx.owner, 'PUT', '/api/inventory/purchase-rules', { stockCheckEnabled: false }));
     }

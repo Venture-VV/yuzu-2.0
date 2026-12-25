@@ -202,15 +202,15 @@ export async function actOnHold(deps: Deps, lineId: number, raw: unknown, actor:
 /** 每分钟：没算成的重算（一样物料一个事务）；备好货超过设定天数没领的，一张申购提醒一次 */
 export async function sweepHolds(deps: Pick<Deps, 'sql'>, now: Date = new Date()): Promise<{ settled: number; reminded: number }> {
   const { sql } = deps;
-  const ids = await holdsToSettle(sql);
+  const todo = await holdsToSettle(sql);
   await eachIsolated(
-    ids,
-    (id) =>
+    todo,
+    ({ materialId, touched }) =>
       sql.begin(async (tx) => {
         await setTxTimeouts(tx);
-        await settleHolds(tx, [id], { cause: 'stock', rethrow: true });
+        await settleHolds(tx, [materialId], { cause: 'stock', rethrow: true, touched });
       }),
-    (id) => `物料 ${id} 的留货`,
+    ({ materialId }) => `物料 ${materialId} 的留货`,
   );
   const { holdRemindDays } = await loadPurchaseRules(sql);
   const cutoff = new Date(now.getTime() - holdRemindDays * 86_400_000);
@@ -242,7 +242,7 @@ export async function sweepHolds(deps: Pick<Deps, 'sql'>, now: Date = new Date()
       }),
     (d) => `申购 ${d.requestId} 的没领提醒`,
   );
-  return { settled: ids.length, reminded };
+  return { settled: todo.length, reminded };
 }
 
 const PreviewInput = z.object({

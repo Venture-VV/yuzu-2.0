@@ -411,8 +411,10 @@ export async function recordDirectReceipt(tx: Tx, docId: number, lineIds: number
 /**
  * 每分钟：留货和结存对不上的、和申购对不上的重算（上次没算成的、开关关了的、结存从别处变了的）。一样物料一个事务。
  * 和申购对不上：撤回、退回、终止、发货时没算成，单子已经不要了，留着的货还占着——结存那边看不出来，照单子现在的情况比一遍。
+ * 发齐了的行（need = 0）平常不看；它的领料单（或直接送到部门的收货单）冲销过的也比一遍：冲销时没算成的话那一行又差着了，
+ * 别处都当它发齐了，不在这里找回来就再也排不上。这些行放在 touched 里，结算时才会把它们算进去。
  */
-export async function holdsToSettle(db: Db): Promise<number[]> {
+export async function holdsToSettle(db: Db): Promise<{ materialId: number; touched: number[] }[]> {
   const off = !(await loadPurchaseRules(db)).stockHoldEnabled;
   const rows = await db<{ id: number }[]>`
     SELECT m.id FROM materials m JOIN (
@@ -420,12 +422,18 @@ export async function holdsToSettle(db: Db): Promise<number[]> {
       FROM request_holds WHERE need_milli > 0 GROUP BY material_id) h ON h.material_id = m.id
     WHERE ${off} OR h.held > m.stock_milli OR (h.want IS NOT NULL AND m.stock_milli - h.held >= h.want)
     ORDER BY m.id LIMIT 500`;
-  const ids = new Set(rows.map((r) => Number(r.id)));
+  const todo = new Map<number, number[]>(rows.map((r) => [Number(r.id), []]));
   if (!off) {
     const open = (await db<{ id: number }[]>`SELECT DISTINCT material_id AS id FROM request_holds WHERE need_milli > 0`).map((r) => Number(r.id));
-    if (open.length) for (const h of await loadHolds(db, open, [], true)) if (h.needMilli !== h.oldNeedMilli) ids.add(h.materialId);
+    const voided = await db<{ lineId: number; materialId: number }[]>`
+      SELECT DISTINCT h.request_line_id AS line_id, h.material_id FROM inv_docs v JOIN request_line_issues i ON i.inv_doc_id = v.id
+      JOIN request_holds h ON h.request_line_id = i.request_line_id WHERE v.status = 'voided' AND h.need_milli = 0`;
+    const materialIds = [...new Set([...open, ...voided.map((v) => Number(v.materialId))])];
+    const lineIds = voided.map((v) => Number(v.lineId));
+    const lines = materialIds.length ? await loadHolds(db, materialIds, lineIds, true) : [];
+    for (const h of lines) if (h.needMilli !== h.oldNeedMilli) todo.set(h.materialId, [...(todo.get(h.materialId) ?? []), h.lineId]);
   }
-  return [...ids].sort((a, b) => a - b);
+  return [...todo].map(([materialId, touched]) => ({ materialId, touched })).sort((a, b) => a.materialId - b.materialId);
 }
 
 /** 自检：留出去的不超过总仓结存 */
