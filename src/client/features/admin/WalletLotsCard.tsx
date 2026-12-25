@@ -68,6 +68,7 @@ export function WalletLotsCard() {
               fullWidth={false}
               className="num w-44"
               min={tomorrow}
+              disabled={saving}
               value={value}
               onChange={(e) => {
                 setDraft(e.target.value);

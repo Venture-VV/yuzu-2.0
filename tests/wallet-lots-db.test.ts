@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, expect } from 'vitest';
 import { test } from './steps';
 import { DEDUCTION_RULES } from '../src/shared/deduction';
+import { businessDateOf } from '../src/shared/business-date';
 import { shiftDate } from '../src/shared/labels';
 import { fundsOf, lotRefundable, splitWallet } from '../src/shared/wallet-lots';
 import type { Actor } from '../src/server/lib/context';
@@ -18,10 +19,11 @@ import { lockMember } from '../src/server/modules/wallet-core';
 import { holdLots, openLots, previewLots, releaseLots, sweepWalletLots, walletLotChecks } from '../src/server/modules/wallet-lots';
 import { rechargeOnline } from '../src/server/modules/wallet-online';
 import { consume, recharge, reverse } from '../src/server/modules/wallet';
+import { createStaff } from '../src/server/modules/staff';
 import { expireMemberBonus } from '../src/server/modules/bonus';
 import { runInStore } from '../src/server/lib/store-context';
 import { upsertSetting } from '../src/server/lib/store-settings';
-import { api, balanceOf, createMember, setRule, setup, type TestContext } from './helpers';
+import { api, balanceOf, createMember, login, PASSWORD, setRule, setup, type TestContext } from './helpers';
 
 const DAY = 86_400_000;
 let ctx: TestContext;
@@ -84,6 +86,32 @@ beforeEach(async () => {
   await setRule(ctx, 'principal_first');
 });
 
+test('启用日期：只有店主能填，只能填明天或以后；到日子以前能改、能清空；没动它的保存照常', async () => {
+  const put = (cookie: string, body: Record<string, unknown>) => api(ctx.app, cookie, 'PUT', '/api/settings', body);
+  await createStaff(ctx.sql, { username: 'lotsmgr', displayName: '店总', role: 'store_manager', password: PASSWORD, mustChangePassword: false });
+  const manager = await login(ctx.app, 'lotsmgr');
+  const calendar = businessDateOf(new Date(), ctx.config.timezone, 0);
+  expect((await put(manager, { walletLotsFrom: shiftDate(calendar, 1) })).status).toBe(403);
+  expect((await put(ctx.owner, { walletLotsFrom: calendar })).body.error.code).toBe('WALLET_LOTS_DATE');
+  expect((await put(ctx.owner, { walletLotsFrom: shiftDate(calendar, 1) })).body.walletLotsFrom).toBe(shiftDate(calendar, 1));
+  expect((await put(ctx.owner, { walletLotsFrom: shiftDate(calendar, 9), storeName: '改名' })).body.walletLotsFrom).toBe(shiftDate(calendar, 9));
+  expect((await put(ctx.owner, { walletLotsFrom: null })).body.walletLotsFrom).toBeNull();
+  // 到了那一天：不能改、不能清空；整份带着原值保存别的设置照常
+  await enable(calendar);
+  for (const next of [null, shiftDate(calendar, 3)]) expect((await put(ctx.owner, { walletLotsFrom: next })).body.error.code).toBe('WALLET_LOTS_STARTED');
+  expect((await put(ctx.owner, { walletLotsFrom: calendar, storeName: '再改名' })).status).toBe(200);
+});
+
+test('启用日按营业日算：北京时间凌晨还是前一个营业日，到切换点才启用', async () => {
+  const m = await createMember(ctx, '凌晨');
+  await topUp(m.id, 1000);
+  await enable('2027-03-10');
+  const seen = (iso: string) => previewLots(ctx.sql, 'Asia/Shanghai', m.id, new Date(iso));
+  expect(await seen('2027-03-09T18:00:00Z')).toBeNull(); // 3 月 10 日 02:00
+  expect(await seen('2027-03-09T21:59:59Z')).toBeNull(); // 05:59:59
+  expect(await seen('2027-03-09T22:00:00Z')).toHaveLength(1); // 06:00
+});
+
 test('没启用：不写批，页面照旧按总额算', async () => {
   const m = await createMember(ctx, '没启用');
   await topUp(m.id, 10_000, 1000);
@@ -119,6 +147,24 @@ test('切换：余额一分不差，读页面不写库，记账时当场分，�
   expect(await brief(n.id)).toEqual([['recharge', 2000, 100, 0]]);
   expect(await balanceOf(ctx, n.id)).toEqual({ principal: 2000, bonus: 100 });
   expect(await sweepWalletLots(deps)).toBe(0);
+  await assertSound();
+  // 启用日前后几天的日结都平
+  for (const d of [-3, -2, -1]) {
+    for (const c of (await computeSettlement(ctx.sql, shiftDate(today, d), today)).checks) expect(c.ok, `${c.label}：${c.detail}`).toBe(true);
+  }
+});
+
+test('分批任务：一位对不上账的一直失败，后面的照样分', async () => {
+  const bad = await createMember(ctx, '对不上');
+  const good = await createMember(ctx, '对得上');
+  await topUp(good.id, 500);
+  await ctx.sql`UPDATE members SET bonus_balance = 7 WHERE id = ${bad.id}`;
+  await enable(today);
+  await expect(sweepWalletLots(deps)).rejects.toThrow(/储值批次与余额不一致/);
+  expect(await brief(good.id)).toEqual([['recharge', 500, 0, 0]]);
+  expect(await lotRows(bad.id)).toEqual([]);
+  await ctx.sql`UPDATE members SET bonus_balance = 0 WHERE id = ${bad.id}`;
+  expect(await sweepWalletLots(deps)).toBe(1);
   await assertSound();
 });
 
@@ -392,7 +438,7 @@ test('门店之间的储值结算：按每一批的收款门店，撤销冲回',
   expect((await storeSettlement(ctx.sql, today, today, stores)).pairs).toEqual([{ homeStoreId: 1, spendStoreId: Number(two!.id), count: 1, principal: 400, bonus: 0 }]);
 });
 
-test('启用日期：只有店主能改，只能填明天或以后，到了不能改；老的退储值办法不能再用', async () => {
+test('有会员分好批以后不能再改启用日期；老的退储值办法不能再用', async () => {
   const put = (cookie: string, walletLotsFrom: string | null) => api(ctx.app, cookie, 'PUT', '/api/settings', { walletLotsFrom });
   // 前面的用例已经有会员分好批：不能再改
   expect((await put(ctx.owner, shiftDate(today, 5))).body.error.code).toBe('WALLET_LOTS_STARTED');
