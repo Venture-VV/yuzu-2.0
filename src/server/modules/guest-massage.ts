@@ -84,6 +84,7 @@ import {
 } from './guest-massage-live';
 import { itemCategoryOptions } from './item-room-groups';
 import { loadPricedItems, priceLine } from './pricing';
+import { refuseOpening } from './room-center-cards';
 import { groupDispatchOf } from './room-dispatch';
 import { guestMassageTerminalGuard, registerGuestMassageDeviceRoutes } from './guest-massage-device';
 import { deviceOf, requireBound, touchTerminalSeen, type Bound } from './room-terminal';
@@ -700,7 +701,8 @@ export async function placeGuestMassageOrder(deps: Deps, bound: BoundSpaceInfo, 
         { key, requestHash, backfill: null },
         ctx,
         { session: { dispatch: { startNow: false, spaceId: bound.spaceId, via: 'seat' } } },
-      );
+        // 屏上客人自己看得到：床位占用中不写员工填的原因（RF158）
+      ).catch(refuseOpening(ctx.actor, bound.label));
       const [line] = await tx<{ sessionId: number | null }[]>`
         SELECT session_id::int AS session_id FROM bill_lines WHERE post_key = ${key} AND session_id IS NOT NULL ORDER BY id LIMIT 1`;
       if (!line?.sessionId) throw conflict('SEAT_DISPATCH_FAILED', '未能派出钟单，请联系服务员');

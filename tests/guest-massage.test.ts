@@ -368,6 +368,50 @@ test('对客按摩双 APK 全链路：权限卡绑定、同房共绑、解锁下
     expect(loungeView.groups).toEqual(['足浴', '采耳']);
   });
 
+  await step('床位占用中、技师有预约：客人的屏上照样拦，不写员工填的占用原因，也不写下一位客人的称呼与预约单号（RF158）', async () => {
+    const created = await api(ctx.app, ctx.owner, 'POST', '/api/admin/technicians', { techNo: '96', name: '宋六', gender: 'female', grade: 'professional' });
+    const id = created.body.technicians.find((t: { techNo: string }) => t.techNo === '96').id as number;
+    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/technicians/${id}/state`, { action: 'sign_in' })).status).toBe(200);
+    const guest = await enterGuest();
+    const lines = async () => (await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM bill_lines l JOIN visits v ON v.bill_id = l.bill_id WHERE v.id = ${guest.visitId}`)[0]!.n;
+    const place = async () => {
+      const ul = (await api(ctx.app, termLoungeBed, 'POST', '/api/room-terminal/guest-massage/unlock', { cardUid: CARD_UID })).body as GuestMassageUnlockView;
+      const r = await api(ctx.app, termLoungeBed, 'POST', '/api/room-terminal/guest-massage/orders', {
+        clientKey: randomUUID(),
+        mode: 'lounge',
+        unlockToken: ul.unlockToken,
+        cardUid: guest.uid,
+        technicianId: id,
+        itemId: footItemId,
+        expectedTotal: 30000,
+      });
+      return { status: r.status, code: r.body.error?.code, text: JSON.stringify(r.body) };
+    };
+
+    // 前面几步的钟单还排在这张床位上，占用接口只收空闲的床位：直接写库造「占用中」
+    await ctx.sql`
+      INSERT INTO space_room_states (space_id, cleaned_at, blocked_at, blocked_reason, blocked_by) VALUES (${spaceId.L105!}, now(), now(), '合成：留给投诉的客人', ${ctx.ownerId})
+      ON CONFLICT (space_id) DO UPDATE SET blocked_at = excluded.blocked_at, blocked_reason = excluded.blocked_reason, blocked_by = excluded.blocked_by`;
+    const blocked = await place();
+    expect([blocked.status, blocked.code], blocked.text).toEqual([409, 'ROOM_BLOCKED']);
+    expect(blocked.text).toContain('占用中');
+    expect(blocked.text).not.toContain('投诉');
+    await ctx.sql`UPDATE space_room_states SET blocked_at = NULL, blocked_reason = NULL, blocked_by = NULL WHERE space_id = ${spaceId.L105!}`;
+
+    const today = (await api(ctx.app, ctx.clerk, 'GET', '/api/room-center')).body.businessDate as string;
+    await ctx.sql`
+      INSERT INTO bookings (booking_no, kind, source, status, guest_name, guests, item_id, technician_id, starts_at, ends_at, business_date, created_by, client_key, request_hash, confirmed_by, confirmed_at)
+      VALUES ('YY-SYN-96', 'technician', 'phone', 'confirmed', '合成下一位客人', 1, ${footItemId}, ${id}, now() + interval '20 minutes', now() + interval '65 minutes', ${today},
+              ${ctx.clerkId}, ${randomUUID()}, ${'c'.repeat(64)}, ${ctx.clerkId}, now())`;
+    const booked = await place();
+    expect([booked.status, booked.code], booked.text).toEqual([409, 'TECHNICIAN_BOOKED']);
+    for (const word of ['YY-SYN-96', '合成下一位客人']) expect(booked.text).not.toContain(word);
+    expect(await lines()).toBe(0);
+
+    await ctx.sql`UPDATE bookings SET status = 'cancelled', cancelled_at = now(), cancel_reason = '合成：收掉' WHERE booking_no = 'YY-SYN-96'`;
+    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/technicians/${id}/state`, { action: 'sign_out' })).status).toBe(200);
+  });
+
   await step('没开「对客展示」的技师（GM16）：人照旧在墙上、照旧能选，照片和图片地址都不给；开了马上有，关了马上没', async () => {
     // 照片按内容去重，图片接口按「有没有一位同意的技师在用这张」认：95 号要用自己的一张，不能与已同意的 38、82 号同图
     const ownPhoto = Buffer.concat([Buffer.from(PNG, 'base64'), Buffer.from([0])]).toString('base64');
