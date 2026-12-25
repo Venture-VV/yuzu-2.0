@@ -288,6 +288,10 @@ test('合并以后再退：原来那笔充值的可开发票金额照样减，�
   expect(ids).toEqual([rc.id]);
   expect(await activeRechargeInvoices(ctx.sql, ids)).toHaveLength(1);
   expect((await sourceInfo(ctx.sql, 'recharge', rc.id)).invoiceableCents).toBe(10_000);
+  // 合并以前那笔充值开着发票：默认暂缓，当场授权退不了；设置选「只提醒」才能当场退（CZT6）
+  expect(p.needs.map((n) => n.kind)).toEqual(['invoice']);
+  expect((await post(b.id, await bodyOf(p, b.id))).body.error?.code).toBe('REFUND_NEEDS_APPROVAL');
+  await policy({ invoice: 'warn' });
   await refund(b.id);
   expect((await sourceInfo(ctx.sql, 'recharge', rc.id)).invoiceableCents).toBe(3000);
   await assertSound();
