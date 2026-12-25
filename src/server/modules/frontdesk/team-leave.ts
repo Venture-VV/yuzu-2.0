@@ -992,7 +992,8 @@ export async function teamLeave(deps: Deps, visitId: number, raw: unknown, ctx: 
       split = (await teamSplitOf(tx, deps, visitId, at))!;
       if (!cards.length) assertSameDiscount(split, discount);
     }
-    if (split.needPrepay > 0) {
+    // 刷过会员卡的不看收完再算的「还差」：当场升了阶、折扣跟着变，算出来的不是收钱时那一份；收的数在上面已经按收钱以前的核对到分
+    if (split.needPrepay > 0 && !cards.length) {
       const what = split.master
         ? `主手牌先走要先收定金：估 ${formatYuan(split.estimate?.amount ?? split.teamDue ?? 0)}（全团此刻应收 ${formatYuan(split.teamDue ?? 0)}${split.estimate?.perPerson ? `，套餐 ${formatYuan(split.estimate.perPerson)} × ${split.estimate.headcount} 人` : ''}），已预付 ${formatYuan(split.teamPrepaid ?? 0)}，还差 ${formatYuan(split.needPrepay)}`
         : `自付的部分 ${formatYuan(split.selfAmount)}${collectNote(discount?.amount ?? 0, split.groupBuyAmount ?? 0, 0)}，已预付 ${formatYuan(split.prepaid)}，还差 ${formatYuan(split.needPrepay)}`;
@@ -1168,10 +1169,10 @@ async function teamLeaveTogether(deps: Deps, leadId: number, input: TeamLeaveDat
       const c = collected.get(s.visitId) ?? { depositIds: [], total: 0 };
       collected.set(s.visitId, { depositIds: [...c.depositIds, depositId], total: c.total + part.amount });
     }
-    // 收完以后每张都不该再差（与一张时同一道核对）
-    for (const s of plan.splits) {
+    // 收完以后每张都不该再差（与一张时同一道核对；刷过会员卡的当场可能升阶，同样不看收完再算的）
+    for (const s of cardSplits.length ? [] : plan.splits) {
       const after = (await teamSplitOf(tx, deps, s.visitId, at))!;
-      if (!cardSplits.length) assertSameDiscount(after, s.memberDiscount);
+      assertSameDiscount(after, s.memberDiscount);
       if (after.needPrepay > 0) {
         throw conflict(
           'PREPAY_REQUIRED',

@@ -448,6 +448,11 @@ async function refundOne(
   return payRefund;
 }
 
+/** 先占住当天某一种钱包单号那一行（号不动，照旧由写单子的那一步取）：一次写几种单子、先后和别处反着时，用它把取号的先后对齐 */
+export const holdDocNo = (tx: Tx, type: 'consume' | 'reversal', date: string) => tx`
+  INSERT INTO doc_counters (doc_type, business_date, last_no) VALUES (${type}, ${date}, 0)
+  ON CONFLICT (doc_type, business_date) DO UPDATE SET last_no = doc_counters.last_no`;
+
 /**
  * CX103 ⑤：外出时用储值押过预付、这次团员结账又刷同一张会员卡的，先把押着的退回原卡再扣（来访、会员已锁；按押金 id 升序）。
  * 页面核对的余额本来就是按退回以后给的，不先退会报余额不足，或者同时押两笔。钱没有离开这张卡，不用值班经理授权。
@@ -553,7 +558,7 @@ async function settleCarried(tx: Tx, rows: readonly DepositRow[], offsets: reado
 /**
  * 结账时把这几位客人押着的押金一起退掉（在结账的事务里：来访、账单、会员都已锁住，记收款之前调用；押金按 id 升序锁）。
  * 储值扣的先退回原卡，之后的储值支付按退回以后的余额扣（与结账核对给的余额一致）；团员结账刷会员卡付的不退、转到结账单。
- * 返回退了哪几笔、照原方式转了哪几笔（settleCarried）
+ * 返回退了哪几笔、照原方式转了哪几笔（settleCarried）；应收不够抵、整笔放掉的会员卡那几笔这里不退，记完收款再退（cards，returnReleasedCards）
  */
 export async function settleDepositsAtCheckout(
   tx: Tx,
@@ -595,9 +600,14 @@ export async function settleDepositsAtCheckout(
     const surplus = d ? Number(d.amount) - (offsets.find((f) => f.depositNo === d.depositNo)?.amount ?? 0) : 0;
     if (!d || !refundsByOrigin(d) || surplus <= 0) throw conflict('DEPOSIT_CHANGED', `押金 ${r.depositNo} 这次没有要原路退的，请刷新后重新核对`);
   }
+  // 放掉的会员卡：结账核对给的余额不含它（那时还不知道放不放），剩下的又刷同一张卡时要照那个余额扣，所以排到记完收款再退。
+  // 别的储值预付都是先退（撤销单号）后扣（消费单号），这里先占住当天的撤销单号，先后才和它们一样
+  const cards = released.filter((d) => d.method === 'wallet').map((d) => ({ ...d, visitNo: rows.find((r) => r.id === d.id)!.visitNo }));
+  if (cards.length) await holdDocNo(tx, 'reversal', o.date);
   const payRefunds: number[] = [];
   const returned: { depositNo: string; amount: number; to: 'payer' | 'cash' | 'origin'; refundRef?: string }[] = [];
   for (const d of rows) {
+    if (cards.some((c) => c.id === d.id)) continue;
     // 储值扣的退回原卡（或整笔转到结账单）、挂账的没有收过钱：都没有「多出来当面退」
     const used = offsets.find((f) => f.depositNo === d.depositNo)?.amount ?? 0;
     const surplus = d.method === 'wallet' || d.carried ? 0 : Number(d.amount) - used;
@@ -629,5 +639,15 @@ export async function settleDepositsAtCheckout(
     }
   }
   const brief = (d: DepositRow) => ({ depositNo: d.depositNo, method: d.method, amount: Number(d.amount) });
-  return { deposits: rows.map(brief), payRefunds, returned, carried, released: released.map(brief) };
+  return { deposits: rows.map(brief), payRefunds, returned, carried, released: released.map(brief), cards };
+}
+
+/** CX103：应收不够抵、整笔放掉的会员卡那几笔，记完收款再按原单撤销、退回原卡（会员在前面锁好了：都是这几张手牌上的会员，或付款时锁的） */
+export async function returnReleasedCards(
+  tx: Tx,
+  deps: Deps,
+  cards: readonly (DepositRow & { visitNo: string })[],
+  o: { checkoutId: number; shiftId: number | null; date: string; at: Date; ctx: OpContext },
+): Promise<void> {
+  for (const d of cards) await refundOne(tx, deps, d, { ...o, kind: 'checkout', visitNo: d.visitNo });
 }

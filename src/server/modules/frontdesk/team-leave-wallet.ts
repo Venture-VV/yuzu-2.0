@@ -22,7 +22,7 @@ import { assertWithinSpendQuota, spendQuotaOf } from '../spend-quota';
 import { lockMember } from '../wallet-core';
 import { lotBalances, openLots } from '../wallet-lots';
 import { PayPinField, verifyPayPinsForOp, type PinProofs } from './pay-pin';
-import { returnWalletPrepays } from './tag-deposits';
+import { holdDocNo, returnWalletPrepays } from './tag-deposits';
 
 /** 会员卡付的一笔：格式与结账的储值支付一样；密码不进请求摘要 */
 export const LeaveWalletPayment = z.object({
@@ -123,8 +123,6 @@ export async function takeLeaveCards(
     for (const [j, x] of mine.entries()) out[x.n] = split.parts[j];
   }
   // 先占住今天的消费单号那一行（见开头「加锁顺序」）；号照旧由写消费单的那一步取
-  await tx`
-    INSERT INTO doc_counters (doc_type, business_date, last_no) VALUES ('consume', ${a.date}, 0)
-    ON CONFLICT (doc_type, business_date) DO UPDATE SET last_no = doc_counters.last_no`;
+  await holdDocNo(tx, 'consume', a.date);
   return out;
 }

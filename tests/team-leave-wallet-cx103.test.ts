@@ -12,7 +12,7 @@ import type { CheckoutPrint } from '@shared/print';
 import { DEDUCTION_RULES } from '@shared/deduction';
 import { shiftDate } from '@shared/labels';
 import { splitInOrder } from '@shared/leave-wallet';
-import { fundsOf } from '@shared/wallet-lots';
+import { fundsOf, splitWallet } from '@shared/wallet-lots';
 import type { TeamLeavePlan } from '@shared/group-reception';
 import { previewPayable } from '@shared/checkout-payable';
 import type { Actor, Deps } from '../src/server/lib/context';
@@ -519,6 +519,28 @@ for (const s of [
         expect(await money(m)).toEqual([20000, 0]);
         await booksOk();
       });
+      await step('减到只剩 ¥80、剩下的还刷他这张卡：按页面看到的余额扣 ¥80，离场时扣的 ¥88 整笔退回；合起来只扣了 ¥80', async () => {
+        const m = await member([5000, 2000], [20000, 4000]);
+        const { ids } = await team(2, { members: { 1: m } });
+        await k.post(ids[1]!, k.tea);
+        await leaveByCard([ids[1]!], m);
+        await setRule(k.ctx, 'proportional'); // 退回以前、以后按比例扣出来的构成不一样
+        const p = await k.preview(ids);
+        const off = previewPayable(p).payable - 8000;
+        const grantId = await k.grant(ids, off, '减到剩八十');
+        const s = splitWallet(8000, fundsOf(p.members.find((x) => x.id === m)!), 'proportional');
+        if (!s.ok) throw new Error('余额不够');
+        const again = card(m, 8000, { expectedSplit: { principal: s.principal, bonus: s.bonus } });
+        const r = await k.settle(ids, { change: () => [{ method: 'discount', amount: off, grantId }, again] });
+        expect(r.res.status, JSON.stringify(r.res.body)).toBe(200);
+        expect(r.cash).toBe(0);
+        expect(await money(m)).toEqual([25000 - s.principal, 6000 - s.bonus]);
+        expect((await deposits(ids[1]!))[0]).toMatchObject({ status: 'refunded', refundKind: 'checkout' });
+        await booksOk();
+        await voidIt((r.res.body as CheckoutDetail).id);
+        expect(await money(m)).toEqual([25000, 6000]);
+        await setRule(k.ctx, 'principal_first');
+      });
       await step('两笔只够抵一笔：带了的那笔转，没带的整笔退回', async () => {
         const [a, b] = [await member([20000, 0]), await member([20000, 0])];
         const { ids } = await team(3, { members: { 1: a, 2: b } });
@@ -667,6 +689,27 @@ for (const s of [
         const r = await k.settle(ids);
         expect(r.res.status, JSON.stringify(r.res.body)).toBe(200);
         expect([r.payable, r.cash]).toEqual([68400, 0]);
+        await d.pause('bill');
+        await booksOk();
+      });
+      await step('升阶以后的折扣反而少（权益配成这样）：一张走、和朋友两张一起走都离得了场，照扣钱以前的折扣', async () => {
+        await d.set('bill', 80);
+        const now = await d.find('bill');
+        const set = await api(k.app, k.ctx.owner, 'PUT', `/api/benefits/${now.id}`, { ...now, expectedVersion: now.version, tierQuantities: [{ grade: 1, tier: 1, quantity: 95 }] });
+        expect(set.status, JSON.stringify(set.body)).toBe(200);
+        for (const together of [false, true]) {
+          const m = await member();
+          await d.raise(m, 5000);
+          await spend(m, 100000); // 再花 ¥500 就升享阶
+          const { ids } = await team(3, { members: { 1: m }, fruitFor: [2] });
+          await k.post(ids[1]!, k.fruit, 10);
+          const p = await leaveByCard(together ? [ids[1]!, ids[2]!] : [ids[1]!], m);
+          expect([p.memberDiscountAmount, p.collect]).toEqual([17600, together ? 79200 : 70400]);
+          expect(await k.leftAt(ids[1]!)).not.toBeNull();
+          const r = await k.settle(ids);
+          expect(r.res.status, JSON.stringify(r.res.body)).toBe(200);
+          expect(r.cash).toBe(together ? 0 : 8800);
+        }
         await d.pause('bill');
         await booksOk();
       });
@@ -865,6 +908,27 @@ for (const s of [
             (checkout, leave) => Promise.all([leave(), checkout()]),
           );
         }
+        await booksOk();
+      });
+      await step('放掉的那笔排到记完收款再退：扣剩下的以前先占住撤销单号（别处都是先取撤销单号、后取消费单号）', async () => {
+        const m = await member([20000, 0]);
+        const { ids } = await team(2, { members: { 1: m } });
+        await k.post(ids[1]!, k.tea);
+        await leaveByCard([ids[1]!], m);
+        const off = previewPayable(await k.preview(ids)).payable - 8000;
+        const grantId = await k.grant(ids, off, '减到剩八十');
+        const free = async () => (await k.ctx.sql.begin((tx) => tx`SELECT 1 FROM doc_counters WHERE doc_type = 'reversal' AND business_date = ${k.today} FOR UPDATE SKIP LOCKED`)).length;
+        expect(await free()).toBe(1);
+        // 停在消费单号上：这时撤销单号要已经在它手里
+        const release = await k.hold((tx) => tx`SELECT 1 FROM doc_counters WHERE doc_type = 'consume' AND business_date = ${k.today} FOR UPDATE`);
+        const going = k.settle(ids, { change: () => [{ method: 'discount', amount: off, grantId }, card(m, 8000, { expectedSplit: { principal: 8000, bonus: 0 } })] });
+        await k
+          .waitForLockWaiters(1)
+          .then(async () => expect(await free()).toBe(0))
+          .finally(release);
+        const r = await going;
+        expect(r.res.status, JSON.stringify(r.res.body)).toBe(200);
+        expect(await money(m)).toEqual([12000, 0]);
         await booksOk();
       });
     });
