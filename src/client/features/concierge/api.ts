@@ -1,5 +1,4 @@
 import { api, request, isRejected, notSentAsRejection, UncertainError } from '../../lib/api';
-import { readLocalJson, writeLocal } from '../../lib/localValue';
 import type { WorkspaceData, Receipt } from './types';
 export type Pending = {
   requestId: string;
@@ -30,8 +29,12 @@ export function setConciergeActor(id: number) {
 }
 export function pendingRequests(): Pending[] {
   if (!actorId) return [];
-  const list = readLocalJson(key());
-  return Array.isArray(list) ? list : [];
+  try {
+    const list = JSON.parse(localStorage.getItem(key()) || '[]');
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
 }
 /**
  * 结果确实不明、要人处理的那几笔（不含本页正在发的）。本机存着、本页又没在发的都算：
@@ -47,13 +50,22 @@ function changed() {
 function putPending(value: Pending) {
   const list = pendingRequests().filter((p) => p.requestId !== value.requestId);
   list.push(value);
-  if (!writeLocal(key(), JSON.stringify(list))) throw new Error('设备无法保存操作编号，请先释放存储空间；本次尚未发送。');
+  try {
+    localStorage.setItem(key(), JSON.stringify(list));
+    const saved = JSON.parse(localStorage.getItem(key()) || '[]') as Pending[];
+    if (!saved.some((p) => p.requestId === value.requestId && JSON.stringify(p.payload) === JSON.stringify(value.payload))) throw new Error('not durable');
+  } catch {
+    throw new Error('设备无法保存操作编号，请先释放存储空间；本次尚未发送。');
+  }
   changed();
 }
 export function forgetPending(id: string) {
   const list = pendingRequests().filter((p) => p.requestId !== id);
-  // 记录清不掉不影响已经成功的这一笔：留着的那条之后可以「查回结果」再清
-  writeLocal(key(), JSON.stringify(list));
+  try {
+    localStorage.setItem(key(), JSON.stringify(list));
+  } catch {
+    // 记录清不掉不影响已经成功的这一笔：留着的那条之后可以「查回结果」再清
+  }
   changed();
 }
 export async function retryPending(value: Pending) {
