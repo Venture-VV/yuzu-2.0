@@ -3,14 +3,16 @@
 //   · 钱这时就从卡里扣，每张手牌写一张消费单、一笔带「照原方式转记」的预付；团队最后一起结账直接认这张消费单（tag-deposits.ts 的 settleCarried），
 //     不撤销再扣，所以离场以后停用、改密码、余额花光、赠金到期都不拦整团结账；
 //   · 权限、消费密码、停用、单笔上限、充值当日额度、扣款构成照普通结账核对；几张合着付的按整笔核对，再逐张扣（splitInOrder，与页面同一份）。
-// 加锁顺序（docs/LOCKING.md 第 1 节「团队接待」）：来访 → 要刷卡的与要打折扣的会员（id 升序，一次锁齐）→ 外出时押过的储值预付（id 升序，退回原卡）
+// 外出收款区收会员卡（AW19 待确认，docs/CASHIER_REVAMP.md 第 16.6 节）也在这里核对、锁会员、算扣款构成（takeAwayCards）：只付会员自己那张的，
+// 记的是普通储值预付，不带「照原方式转记」。
+// 加锁顺序（docs/LOCKING.md 第 1 节「团队接待」「几个人一起外出」）：来访 → 要刷卡的与要打折扣的会员（id 升序，一次锁齐）→ 外出时押过的储值预付（id 升序，退回原卡）
 // → 当天的消费单号 → 协议单位 → 扫码交易 → 押金取号。消费单号要先占住：普通结账「会员卡加买单不离场」是先取消费单号、后取押金号，
 // 这里一张张写时是先取押金号、后取消费单号，不先占住两边会互相等。
 
 import { formatYuan } from '@shared/money';
 import { splitInOrder } from '@shared/leave-wallet';
 import { spendRuleOf } from '@shared/spend-quota';
-import { allocatePayments, MAX_TAG_DEPOSIT } from '@shared/tag-deposit';
+import { allocateOwned, allocatePayments, MAX_TAG_DEPOSIT } from '@shared/tag-deposit';
 import { z } from 'zod';
 import type { Tx } from '../../db';
 import type { Deps, OpContext } from '../../lib/context';
@@ -43,10 +45,15 @@ const cardsOf = (payments: readonly { method: string }[] | undefined): LeaveWall
  * 事务外（与结账一样）：带了消费密码的先核对，错了记次数；到期的赠金先单独作废，入账时核对的余额不含它。
  * 同一编号已经入账的原样重提不再核对密码（verifyPayPinsForOp）。没有会员卡的什么都不做
  */
-export async function prepareLeaveCards(deps: Deps, op: { key: string; requestHash: string }, payments: readonly { method: string }[] | undefined, at: Date): Promise<PinProofs | undefined> {
+export async function prepareLeaveCards(
+  deps: Deps,
+  op: { key: string; opType: 'team_leave' | 'tag_away_lock'; requestHash: string },
+  payments: readonly { method: string }[] | undefined,
+  at: Date,
+): Promise<PinProofs | undefined> {
   const cards = cardsOf(payments);
   if (!cards.length) return undefined;
-  const proofs = await verifyPayPinsForOp(deps, { ...op, opType: 'team_leave' }, cards, at);
+  const proofs = await verifyPayPinsForOp(deps, op, cards, at);
   for (const c of cards) await expireMemberBonus(deps, c.memberId, at);
   return proofs;
 }
@@ -70,7 +77,7 @@ export async function takeLeaveCards(
     at: Date;
     ctx: OpContext;
   },
-): Promise<({ principal: number; bonus: number } | undefined)[]> {
+): Promise<CardSplit[]> {
   const cards = cardsOf(a.payments);
   if (!cards.length) return [];
   if (a.master) throw unprocessable('TEAM_LEAVE_WALLET_MASTER', '负责人先走的定金不能刷会员卡：请收现金、银行卡，或手工登记微信、支付宝');
@@ -79,16 +86,34 @@ export async function takeLeaveCards(
   if (outsider) {
     throw unprocessable('WALLET_MEMBER_NOT_IN_CHECKOUT', '只能刷这次一起结账离场的几位自己的会员卡；要刷同行别人的卡，把他也勾上一起走，或换别的方式付', { memberId: outsider.memberId });
   }
-  const ids = [...new Set([...cards.map((c) => c.memberId), ...a.discountMembers.filter((m): m is number => m !== undefined)])].sort((x, y) => x - y);
-  await tx`SELECT id FROM members WHERE id IN ${tx(ids)} ORDER BY id FOR UPDATE`;
+  await lockCardMembers(tx, [...cards.map((c) => c.memberId), ...a.discountMembers.filter((m): m is number => m !== undefined)]);
   await returnWalletPrepays(tx, deps, { visitIds: a.visits.map((v) => v.id), memberIds: cards.map((c) => c.memberId), shiftId: a.shiftId, date: a.date, at: a.at, ctx: a.ctx });
-
-  const settings = await loadSettings(tx);
   const parts = allocatePayments(
     a.payments.map((p) => p.amount),
     a.dues,
   );
-  const out: ({ principal: number; bonus: number } | undefined)[] = parts.map(() => undefined);
+  return splitCards(tx, deps, { payments: a.payments, parts, date: a.date, at: a.at });
+}
+
+/** 每一段从卡里扣多少本金、多少赠金；不是会员卡付的那一段为 undefined */
+type CardSplit = { principal: number; bonus: number } | undefined;
+
+/** 几位会员按 id 升序一次锁齐（与别处锁几位会员同一个方向） */
+const lockCardMembers = (tx: Tx, memberIds: readonly number[]) => tx`SELECT id FROM members WHERE id IN ${tx([...new Set(memberIds)].sort((x, y) => x - y))} ORDER BY id FOR UPDATE`;
+
+/**
+ * 会员已锁：每张卡按整笔核对停用、单笔上限、当天额度、余额与员工确认时看到的构成，算出每一段扣多少（parts 是几笔钱按张拆好的）；
+ * 最后占住当天的消费单号
+ */
+async function splitCards(
+  tx: Tx,
+  deps: Deps,
+  a: { payments: readonly { method: string; amount: number }[]; parts: readonly { payment: number; amount: number }[]; date: string; at: Date },
+): Promise<CardSplit[]> {
+  const settings = await loadSettings(tx);
+  const cards = cardsOf(a.payments);
+  const { parts } = a;
+  const out: CardSplit[] = parts.map(() => undefined);
   for (const [i, p] of a.payments.entries()) {
     const card = cards.find((c) => c === p);
     if (!card) continue;
@@ -125,4 +150,36 @@ export async function takeLeaveCards(
   // 先占住今天的消费单号那一行（见开头「加锁顺序」）；号照旧由写消费单的那一步取
   await holdDocNo(tx, 'consume', a.date);
   return out;
+}
+
+/**
+ * 外出收款区（AW19，事务里：来访、锁牌记录已锁，各张应收已对上）：会员卡只付会员自己那张的，别的几笔付剩下的（allocateOwned）。
+ * 有会员卡的锁好会员、核对、占住消费单号；没有的只拆，什么都不锁。返回每一段给第几张、用第几笔、多少，会员卡的带扣款构成
+ */
+export async function takeAwayCards(
+  tx: Tx,
+  deps: Deps,
+  a: { payments: readonly { method: string; amount: number }[]; cards: readonly { tagCode: string; due: number; memberId: number | null }[]; date: string; at: Date },
+): Promise<{ card: number; payment: number; amount: number; split: CardSplit }[]> {
+  const cards = cardsOf(a.payments);
+  const got = allocateOwned(
+    a.payments.map((p) => ({ amount: p.amount, memberId: cards.find((c) => c === p)?.memberId })),
+    a.cards,
+  );
+  if (!got.ok) {
+    const card = cards.find((c) => c === a.payments[got.payment])!;
+    if (got.card === null) throw unprocessable('WALLET_MEMBER_NOT_IN_CHECKOUT', '外出收预付只能刷这次一起外出的几位自己的会员卡；别人的换别的方式付', { memberId: card.memberId });
+    throw unprocessable(
+      'AWAY_WALLET_OWN',
+      `会员卡只付会员自己那张手牌的预付：手牌 ${a.cards[got.card]!.tagCode} 最多 ${formatYuan(got.own)}，这笔 ${formatYuan(card.amount)} 多了；别人的那份换别的方式付`,
+      { memberId: card.memberId, own: got.own },
+    );
+  }
+  if (!cards.length) return got.parts.map((p) => ({ ...p, split: undefined }));
+  await lockCardMembers(
+    tx,
+    cards.map((c) => c.memberId),
+  );
+  const splits = await splitCards(tx, deps, { payments: a.payments, parts: got.parts, date: a.date, at: a.at });
+  return got.parts.map((p, i) => ({ ...p, split: splits[i] }));
 }

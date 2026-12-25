@@ -895,7 +895,7 @@ export async function teamLeave(deps: Deps, visitId: number, raw: unknown, ctx: 
     ...(expectedMaster !== undefined ? { expectedMaster } : {}),
     ...(expectedSelf !== undefined ? { expectedSelf } : {}),
   });
-  const pinProofs = await prepareLeaveCards(deps, { key, requestHash }, payments, ctx.at ?? new Date());
+  const pinProofs = await prepareLeaveCards(deps, { key, opType: 'team_leave', requestHash }, payments, ctx.at ?? new Date());
   // CX20 / CX23：这一次一起收钱的，收款开始时经办人所在的班次（入账前已交班则整笔拒绝，同收押金）
   const seenShift = payments ? await openShiftOf(deps.sql, ctx.actor.id) : null;
   let overage = false;
@@ -1054,7 +1054,7 @@ async function teamLeaveTogether(deps: Deps, leadId: number, input: TeamLeaveDat
     ...(expectedMaster !== undefined ? { expectedMaster } : {}),
     ...(expectedSelf !== undefined ? { expectedSelf } : {}),
   });
-  const pinProofs = await prepareLeaveCards(deps, { key, requestHash }, payments, ctx.at ?? new Date());
+  const pinProofs = await prepareLeaveCards(deps, { key, opType: 'team_leave', requestHash }, payments, ctx.at ?? new Date());
   const seenShift = payments ? await openShiftOf(deps.sql, ctx.actor.id) : null;
   await runIdempotent(deps, { key, opType: 'team_leave', requestHash }, async (tx) => {
     const at = ctx.at ?? new Date();

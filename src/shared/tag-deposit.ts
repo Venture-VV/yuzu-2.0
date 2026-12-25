@@ -165,3 +165,31 @@ export function allocatePayments(payments: readonly number[], dues: readonly num
   }
   return out;
 }
+
+/**
+ * 外出收款区按张拆（AW19）：会员卡只付会员自己那张手牌的（一位会员同时只在一张在店手牌上），先分掉；剩下的应收再照 allocatePayments 分给别的几笔。
+ * 结账时储值退回原卡、由客人再付，替别人那张押没有意义，还会让别人那张结账时少一笔抵扣。
+ * payments 里带 memberId 的是会员卡；cards 是各张的应收与它上面的会员。有一张卡不在这几张上、或收的比他自己那张还多的，回是第几笔、
+ * 他是第几张（没有为 null）、最多能付多少。没有会员卡时与 allocatePayments 一模一样
+ */
+export function allocateOwned(
+  payments: readonly { amount: number; memberId?: number | undefined }[],
+  cards: readonly { due: number; memberId: number | null }[],
+): { ok: true; parts: { card: number; payment: number; amount: number }[] } | { ok: false; payment: number; card: number | null; own: number } {
+  const left = cards.map((c) => c.due);
+  const owned: { card: number; payment: number; amount: number }[] = [];
+  for (const [payment, p] of payments.entries()) {
+    if (p.memberId === undefined) continue;
+    const card = cards.findIndex((c) => c.memberId === p.memberId);
+    if (card < 0) return { ok: false, payment, card: null, own: 0 };
+    if (p.amount > left[card]!) return { ok: false, payment, card, own: left[card]! };
+    left[card]! -= p.amount;
+    owned.push({ card, payment, amount: p.amount });
+  }
+  const rest = payments.flatMap((p, payment) => (p.memberId === undefined ? [{ payment, amount: p.amount }] : []));
+  const parts = allocatePayments(
+    rest.map((p) => p.amount),
+    left,
+  ).map((x) => ({ ...x, payment: rest[x.payment]!.payment }));
+  return { ok: true, parts: [...owned, ...parts].sort((a, b) => a.card - b.card || a.payment - b.payment) };
+}
