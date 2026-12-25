@@ -191,4 +191,6 @@ E2E_BASE_URL=… npx playwright test e2e/old-addresses.spec.ts --project=门店�
 E2E_BASE_URL=… npx playwright test e2e/frontline-tables.spec.ts --project=门店电脑   # 新版桌台（docs/FRONTLINE_TABLES.md，8.3.25 起在原地址 /crm/dining/tables）：只读的几条五个尺寸组都跑；开台、催菜划菜、结账与合并结账、反结账、低消补足、返台、转挂账、用券、刷卡与会员码、维修原因、横幅五类「结果待确认」只在门店电脑（桌台自己备，用完收掉）；并台、维修、桌台历史在 dining-v8115.spec。集成：tests/frontline-tables-merge.test.ts（不要数据库）、dining-tables、dining-v8115
 E2E_MP_PORT=… E2E_MP_GATEWAY_KEY=… E2E_BASE_URL=… npx playwright test e2e/member-refund-online.spec.ts --project=门店电脑
                                            # 退储值「门店系统原路退回」（v0.7.29）：应用要用 MP_PORT、MP_GATEWAY_KEY、MP_PAY_MOCK=true 启动（只在 development、test）
+E2E_WALLET_LOTS_DB=… E2E_BASE_URL=… npx playwright test e2e/wallet-lots.spec.ts --project=门店电脑
+                                           # 储值按每笔充值分开扣、分开退「启用以后」：只在 npm run verify -- --serve 起的一次性库上跑，CI 不收（docs/TESTING.md 第 4 节末尾）
 ```

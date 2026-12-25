@@ -16,6 +16,7 @@ export const ENTRY_META = {
   opening: { label: '期初导入', icon: ArchiveRestore, tone: 'bg-pine-tint text-pine' },
   opening_void: { label: '期初作废', icon: ArchiveX, tone: 'bg-clay-soft text-clay' },
   refund: { label: '储值退回', icon: HandCoins, tone: 'bg-clay-soft text-clay' },
+  refund_settle: { label: '退款结清转收入', icon: HandCoins, tone: 'bg-paper-2 text-ink-3' },
   merge_out: { label: '合并转出', icon: Combine, tone: 'bg-paper-2 text-ink-3' },
   merge_in: { label: '合并转入', icon: Combine, tone: 'bg-pine-tint text-pine' },
 } as const satisfies Record<EntryType, { label: string; icon: unknown; tone: string }>;

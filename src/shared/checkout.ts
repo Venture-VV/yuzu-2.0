@@ -19,6 +19,7 @@ import { PAYMENT_METHOD_LABELS, PAYMENT_METHODS, type PaymentMethod } from './la
 import type { BackfillMark } from './backfill';
 import { normalizeTagCode, type BillAdjustmentView, type TagZone } from './frontdesk';
 import type { SpendQuota } from './spend-quota';
+import type { LotBalance } from './wallet-lots';
 import type { PayRefundStatus } from './integrations';
 import { TICKET_AUTH_ENABLED } from './grants';
 import type { InvoiceMark } from './sales-invoices';
@@ -398,6 +399,8 @@ export interface CheckoutMember {
   principalBalance: number;
   bonusBalance: number;
   spendQuota: SpendQuota | null;
+  /** 按每笔充值分批的各批余额（docs/WALLET_LOTS.md）；没启用时没有这一项 */
+  lots?: LotBalance[] | null;
 }
 
 /**

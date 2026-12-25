@@ -38,6 +38,7 @@ import { withTx } from '../lib/tx';
 import { cents, idParam, parse, positiveCents } from '../lib/validate';
 import { loadSettings } from './settings';
 import { withSpendQuota } from './spend-quota';
+import { previewLots } from './wallet-lots';
 import { spendRuleOf } from '@shared/spend-quota';
 import { expireMemberBonus } from './bonus';
 import { cancelKitchenItem, createKitchenItems, kitchenStationsOf, loadDiningRules, takeDishLimits, type KitchenLine } from './dining';
@@ -821,7 +822,12 @@ export async function previewTableCheckout(deps: Deps, sessionIds: number[], at 
           WHERE id IN ${tx(rows.flatMap((r) => (r.memberId ? [r.memberId] : [])))} ORDER BY id`
       : [];
     // 充值当日的储值额度（8.0.4 需求表 04）
-    const members = await withSpendQuota(tx, memberRows, await businessDate(tx, deps, at), spendRuleOf(await loadSettings(tx)));
+    const members: TableCheckoutPreview['members'] = await withSpendQuota(tx, memberRows, await businessDate(tx, deps, at), spendRuleOf(await loadSettings(tx)));
+    // 按每笔充值分批的会员：带上各批余额（docs/WALLET_LOTS.md）；没启用时不带
+    for (const m of members) {
+      const lots = await previewLots(tx, deps.config.timezone, m.id);
+      if (lots) m.lots = lots;
+    }
     const dishes = await tx<TableCheckoutPreview['dishes']>`
       SELECT t.name AS table_name, i.name, k.quantity, k.status
       FROM kitchen_items k JOIN bill_lines i ON i.id = k.bill_line_id JOIN table_sessions s ON s.id = k.table_session_id JOIN dining_tables t ON t.id = s.table_id

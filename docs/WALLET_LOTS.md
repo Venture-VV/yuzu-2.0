@@ -36,30 +36,33 @@
 
 - `wallet_lots`：`member_id`、`store_id`（收款门店）、`source`（`recharge` / `opening` / `merge` / `carry`）与对应的单据外键、`principal`（这一批起始本金）、`principal_left`、`bonus_used`（启用以后花在这一批上的赠金，扣掉已撤销的）、`occurred_at`（排先后）、`origin_lot_id`（合并搬来的）、`refunded_at`、`hold_request_id`（第 6 节）。
 - 赠金余额只有一处：`bonus_lots.remaining`。加可空的 `bonus_lots.wallet_lot_id`，指到它属于哪一批，不另存赠金余额。
-- `wallet_lot_moves`（只追加）：每次变动的批、类型、本金与赠金增减、消费单 / 撤销单 / 退储值单 / 合并单。
+- `wallet_lot_moves`（只追加）：每次变动的批、类型、本金与赠金增减、花掉的赠金增减、消费单 / 撤销单 / 退储值单 / 合并单。
 - `members.wallet_lots_at`：这位会员什么时候分好批；空 = 还没分。
-- `consumptions.discount_saved`（可空，分）：这笔储值消费享受的会员折扣省了多少。结账的会员折扣按「储值付的 ÷ 应付合计」分摊。空 = 升级前没记。
+- `consumptions.discount_saved`（可空，分）：这笔储值消费享受的会员折扣省了多少。结账的会员折扣按「储值付的 ÷ 应付合计」分摊。空 = 升级前没记。分母是折后应付（各种收款合计，不含会员折扣），向下取整到分。
 
 不变量（进会员自检）：分好批的会员，`principal_balance` = 各批 `principal_left` 之和；`bonus_balance` = 各赠金批次剩余之和（现有自检），且每个有剩余的赠金批次都指到一批；批的余额 = 各笔变动之和。
 
 ## 3. 启用与切换
 
 - 设置 `walletLotsFrom`（营业日，空 = 没启用），只有店主能改。只能填明天或以后；**到了这一天就不能再改、不能清空**。
-- `营业日 >= walletLotsFrom` 时走新规则。钱包每次记账先在会员锁里确认这位会员分好批了，没分的当场分；每分钟任务分批把其余会员分完（照 `sweepExpiredBonus`）。只读页面遇到没分的，用同一个纯函数现算，不写库。
-- 分批：剩余本金照现有 `attributeBalance`（最近的充值先占），分不完的记一批 `carry`，排最早。赠金批次按它的充值单、期初、合并单挂到对应的批；本金已花完、赠金还剩的，那一批本金为 0；升级前「恢复」的赠金挂到 `carry`。`bonus_used` 从 0 起，以前的消费不重算。
+- `营业日 >= walletLotsFrom` 时走新规则。**某位会员分好批以后就一直按批走，不再看日期**：各店的营业日切换时间可以不同，只看日期会出现一家按批、一家按总额。「到了这一天」按门店时区的自然日算。钱包每次记账先在会员锁里确认这位会员分好批了，没分的当场分；每分钟任务分批把其余会员分完（照 `sweepExpiredBonus`）。只读页面遇到没分的，用同一个纯函数现算，不写库。
+- 分批：剩余本金照现有 `attributeBalance`（最近的充值先占），分不完的记一批 `carry`，排最早。赠金批次按它的充值单、期初、合并单挂到对应的批；本金已花完的也建一批（剩余 0），以后撤销旧消费才补得回去；升级前「恢复」的赠金挂到 `carry`。`bonus_used` 从 0 起，以前的消费不重算。
 
 ## 4. 扣款与撤销
 
 - 消费（会员工作台、结账、手牌押金三处）按批算构成，写消费单、流水，再逐批减本金、减这一批自己的赠金批次、记变动、加 `bonus_used`。
 - 页面预览用同一个共享函数：会员资料带上各批的余额；没启用时照旧按总额算。服务端核对不一致照旧 `SPLIT_CHANGED`。
 - 撤销：原样回到原来的批，`bonus_used` 减回去。**那一批已经退过款的，不能撤销**（`LOT_REFUNDED`），反结账同样拦住，提示先按实际情况处理。
-- 撤销启用以前的消费：没有分批记录，本金从最近一批起往前补到各批起始本金为满，补不下的进 `carry`；赠金照旧回原来的批次。启用以后退过款的会员，不能再撤销启用以前的消费。
+- 撤销启用以前的消费：没有分批记录，本金从最近一批起往前补，每批最多补回「启用以前花掉、还没补回」的那部分（启用以后花掉的不占这个位置，它们还能各自撤销），补不下的进 `carry`；要补的批锁着时拒绝，不绕过去；赠金照旧回原来的批次。启用以后退过款的会员，不能再撤销启用以前的消费。
 - 充值、线上充值、期初导入与作废、会员合并、赠金到期都要同步写批。合并：来源会员每一批搬成目标会员的一批，保留收款门店、先后、`bonus_used`。
 - 加锁：会员一行 → 储值批次（id 升序）→ 赠金批次。
+- 提交时数据库再核对一次「本金 = 各批剩余之和、赠金 = 挂到批上的赠金之和」，对不上整笔回滚：漏写一处批账也记不进去。
+- 启用以后，原来「按比例扣回赠金」的退储值拒绝（`REFUND_BY_LOTS`），只走第 5 节。
 
 ## 5. 退款（迁移 `1129`–`1130`）
 
 - 退储值单加：`mode`（`latest` / `all`）、`reason_kind`（`customer` / `store`）、原因选项、`converted`（转收入的本金）、`clawback`（其中扣回的折扣）。`principal` 仍是退给客人的钱，`bonus` 仍是作废的赠金，现有读处口径不变。
+- 合并搬来的批顺着找回最初那一笔：是充值就写原充值单、按原收款方式退；最初是期初的写期初明细。分批前算不到哪一笔的（`carry`）记「更早的余额」，没有原收款方式，全部结清时也退给客人。
 - 流水：`refund` 记退的本金与作废的赠金；转收入另记一条新类型 `refund_settle`，只减本金。日结、导出加一行「退款结清转收入」；余额核对照旧要平。
 - 营销成本：赠金成本减去「转收入 − 扣回的折扣」，会员折扣成本减去扣回的折扣。
 - 退款设置（店主改，留记录）：
@@ -76,8 +79,10 @@
 | 各付款方式能原路退多久 | 天数，空 = 不限 | 微信 365，其余不限 |
 | 充值后多少天内退的，扣回已享受的折扣 | 天数，空 = 不扣 | 空（法务确认后再开） |
 
-- 退款前先拦住：名下有没结账的来访、桌台、客房；储值付的手牌押金没退；要退的充值有有效发票；这位会员有正在审批的退款。
-- 扣回折扣只对客人原因：这一批上每笔没撤销的消费，按「落在这一批的金额 ÷ 消费总额」分摊 `discount_saved`，扣到退款为 0 为止。
+- 退款前先拦住：名下有没结账的来访、桌台、客房；储值付的手牌押金没退；这位会员有正在审批的退款。要退的充值有有效发票的，由第 6 节决定暂缓还是走审批。
+- 退款时把赠金留下的（设置「保留」），那一批的赠金之后还能花；退款以后才发生的消费照常能撤销，退款以前的不能。
+- 办理审批过的申请只算那张申请锁住的几批，照提交时存下的退款设置，提交以后新充的不算进来。
+- 扣回折扣只对客人原因：这一批上每笔没撤销的消费，按「落在这一批的金额 ÷ 消费总额」分摊 `discount_saved`（逐笔向下取整），扣到退款为 0 为止；合并搬来的连合并以前的消费一起算。多少天按原充值的营业日算到退款的营业日。
 - 退款单打印：充了多少、花了多少、退多少、作废多少赠金、签字栏。
 
 ## 6. 退款审批（迁移 `1131`–`1134`）
@@ -91,7 +96,7 @@
 
 ## 7. 门店之间的储值结算
 
-启用以后的消费按每一批的收款门店算「谁收的钱、谁花的」。启用以前的照旧。
+按批扣的消费按每一批的收款门店算「谁收的钱、谁花的」，一笔花到几家店收的钱时每家各算一笔。没按批扣的（启用以前的）照旧算会员第一笔充值的门店，撤销跟着原消费走。
 
 ## 8. 开票防错（可独立启用，不等启用日）
 
@@ -118,9 +123,9 @@
 | --- | --- | --- |
 | B1 | `src/shared/wallet-lots.ts` | `splitByLots(amount, lots, rule)`、`lotRefundable(lot, policy)`，纯函数，页面与服务端共用 |
 | B1 | `src/server/modules/wallet-lots.ts` | `lotsEnabled(settings, businessDate)`、`ensureLots(tx, member, at)`、`openLots(db, memberId)`、`holdLots(tx, lotIds, requestId)`、`releaseLots(tx, requestId)`；消费、撤销、合并认 `wallet_lots.hold_request_id`，锁住的批不参与 |
-| B2 | `src/shared/lot-refunds.ts` | `LotRefundPlan`：`mode`、`reasonKind`、`reasonName`、`lots[]`（每批的充、花、剩本金、退、转收入、扣回折扣、作废赠金）、`lines[]`（沿用 `RefundPlanLine`）、`out`、`converted`、`clawback`、`bonusVoid`、`blocked` |
-| B2 | `src/server/modules/lot-refunds.ts` | `planLotRefund(db, deps, memberId, { mode, reasonName }, { at, requestId })`；`createLotRefundTx(tx, deps, { memberId, input, approval, requestId, ctx, at })` 返回退储值单 id。`approval = { approverId, approverName }`，当场授权与申请单两条路都走它 |
+| B2 | `src/shared/lot-refunds.ts` | `LotRefundPolicy`（设置键 `wallet_refund_policy`）；`LotRefundPlan`：`mode`、`reasonKind`、`reasonName`、`lots[]`（每批的充、花、剩本金、退、转收入、扣回折扣、作废赠金）、`lines[]`（沿用 `RefundPlanLine`）、`out`、`converted`、`clawback`、`bonusVoid`、`blocked` |
+| B2 | `src/server/modules/lot-refunds.ts` | `planLotRefund(db, deps, memberId, { mode, reasonName }, { at, requestId, policy })`；`createLotRefundTx(tx, deps, { memberId, input, approval, requestId, policy, shiftId, ctx, at })` 返回退储值单 id。`approval = { approverId, approverName }`，当场授权与申请单两条路都走它 |
 | C | `src/server/modules/lot-refund-approval.ts` | `approvalNeeds(db, deps, memberId, plan, at)` 返回 `{ kind: 'amount' \| 'route' \| 'invoice', text }[]`，空数组 = 可以当场授权。B2 在当场授权那条路上调用它；C 合并前 B2 放一个返回空数组的同名函数，C 换成真的 |
 | A | `src/server/modules/sales-invoices.ts` | `activeRechargeInvoices(db, rechargeIds)` 返回还有效（没作废、没红冲）的发票，B2 退款前核对用 |
 
-合并先后：A、B1 互不依赖，先好先上；B2 在 B1 之后；C 在 B2 之后。上线开关只有 `walletLotsFrom` 一个，C 合并以前不会有人填它。
+合并先后：A、B1 互不依赖，先好先上；B2 在 B1 之后（最后合成 #1002 一张一起上）；C 在 B2 之后。上线开关只有 `walletLotsFrom` 一个，C 合并以前不会有人填它。

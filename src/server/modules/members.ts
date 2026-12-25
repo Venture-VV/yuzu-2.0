@@ -28,6 +28,7 @@ import { consumeMemberPhoneGrant } from '../auth/grants';
 import { can } from '@shared/permissions';
 import { idParam, parse } from '../lib/validate';
 import { expireMemberBonus, openLots } from './bonus';
+import { previewLots } from './wallet-lots';
 import { issueOpenCardCoupons } from './coupons';
 import { onMemberSaved } from './benefits';
 import { erpOpAbandoned } from './erp-ops';
@@ -167,7 +168,7 @@ export async function searchMembers(db: Db, q: string, limit: number, tagId?: nu
 }
 
 /** today 是门店当前的营业日（等级卡按它推算到期与提醒） */
-export async function getMemberDetail(db: Db, id: number, today: string): Promise<MemberDetail> {
+export async function getMemberDetail(db: Db, id: number, today: string, timezone: string): Promise<MemberDetail> {
   const member = await getMember(db, id);
   const [extra] = await db<{ createdByName: string | null; stats: MemberDetail['stats'] }[]>`
     SELECT
@@ -182,6 +183,8 @@ export async function getMemberDetail(db: Db, id: number, today: string): Promis
       ) AS stats
     FROM members m WHERE m.id = ${id}`;
   const lots = await openLots(db, id);
+  // 储值按每笔充值分批的（docs/WALLET_LOTS.md）：带上各批余额，页面按批预览扣款；没启用时不带
+  const walletLots = await previewLots(db, timezone, id);
   // 全部赠金批次（可用、已用完、已过期）：消费扣用与撤销恢复相抵为「已用」，到期作废为「已过期」
   const lotRows = await db<(Omit<BonusLotRow, 'status' | 'used' | 'expired'> & { used: string; expired: string })[]>`
     SELECT l.id, l.source, r.doc_no, l.amount, l.remaining, l.expires_at, l.created_at,
@@ -214,6 +217,7 @@ export async function getMemberDetail(db: Db, id: number, today: string): Promis
     SELECT t.id, t.member_no, t.name FROM members m JOIN members t ON t.id = m.referrer_member_id WHERE m.id = ${id}`;
   return {
     ...member,
+    ...(walletLots ? { lots: walletLots } : {}),
     createdByName: extra?.createdByName ?? null,
     referrer: referrer ? { ...referrer, id: Number(referrer.id) } : null,
     // 押着的实体卡押金（8.1.15）：负债，不在储值余额里
@@ -494,7 +498,7 @@ export function registerMemberRoutes(app: FastifyInstance, deps: Deps) {
     const { id } = parse(idParam, req.params);
     // 先作废这位会员到期的赠金，员工看到的余额才是可用余额
     await expireMemberBonus(deps, id);
-    return getMemberDetail(sql, id, await todayOf());
+    return getMemberDetail(sql, id, await todayOf(), deps.config.timezone);
   });
 
   app.get('/api/members/:id/activity', { preHandler: guard('member.read') }, async (req): Promise<LedgerRow[]> => {
@@ -646,6 +650,6 @@ export function registerMemberRoutes(app: FastifyInstance, deps: Deps) {
       }
       throw error;
     }
-    return getMemberDetail(sql, id, date);
+    return getMemberDetail(sql, id, date, deps.config.timezone);
   });
 }

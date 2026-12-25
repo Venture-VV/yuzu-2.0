@@ -288,6 +288,7 @@ function Summary({ s, dayLabel }: { s: SettlementSummary; dayLabel: string }) {
                 </p>
                 <Row label="退回本金" cents={-s.memberRefund.principal} className="text-clay" />
                 <Row label="扣回赠金" cents={-s.memberRefund.bonus} className="text-ink-3" />
+                {!!s.memberRefund.converted && <Row label="退款结清转收入" cents={-s.memberRefund.converted} className="text-ink-3" />}
               </div>
             )}
           </div>

@@ -70,8 +70,8 @@ async function computeTotals(db: Db, date: string): Promise<SettlementTotals> {
     FROM opening_balances b JOIN opening_imports i ON i.id = b.import_id
     WHERE b.principal + b.bonus > 0 AND (i.business_date = ${date} OR b.void_business_date = ${date}) AND ${isDefaultStore()}`;
   // 储值退回（v0.7.26）：当天的退储值单，退的本金按退款方式、扣回的赠金（不能作废，没有作废的）
-  const [mr] = await db<{ count: number; principal: number; bonus: number }[]>`
-    SELECT count(*)::int AS count, coalesce(sum(principal), 0)::bigint AS principal, coalesce(sum(bonus), 0)::bigint AS bonus
+  const [mr] = await db<{ count: number; principal: number; bonus: number; converted: number }[]>`
+    SELECT count(*)::int AS count, coalesce(sum(principal), 0)::bigint AS principal, coalesce(sum(bonus), 0)::bigint AS bonus, coalesce(sum(converted), 0)::bigint AS converted
     FROM member_refunds WHERE business_date = ${date} AND store_id = ${sid()}`;
   const mrByMethod = await db<{ method: PaymentMethod; count: number; amount: number }[]>`
     SELECT l.method, count(DISTINCT r.id)::int AS count, sum(l.amount)::bigint AS amount
@@ -98,6 +98,7 @@ async function computeTotals(db: Db, date: string): Promise<SettlementTotals> {
       bonus: Number(mr!.bonus),
       byMethod: mrByMethod.map((m) => ({ ...m, amount: Number(m.amount) })),
       online: { count: mrOnline!.count, amount: Number(mrOnline!.amount), auto: Number(mrOnline!.auto) },
+      ...(mr!.converted > 0 ? { converted: mr!.converted } : {}),
     },
     net: net!,
     business: await businessTotals(db, date),
@@ -369,7 +370,7 @@ export async function computeSettlement(db: Db, date: string, today: string): Pr
            OR r.amount <> (SELECT coalesce(sum(amount), 0) FROM refund_payments WHERE refund_id = r.id))`;
 
   const docDelta = {
-    principal: totals.recharge.paid - totals.consume.principal + totals.reversal.principal + totals.opening.principal - totals.memberRefund.principal,
+    principal: totals.recharge.paid - totals.consume.principal + totals.reversal.principal + totals.opening.principal - totals.memberRefund.principal - (totals.memberRefund.converted ?? 0),
     bonus: totals.recharge.bonus - totals.consume.bonus + totals.reversal.bonus - totals.expiry.bonus + totals.opening.bonus - totals.memberRefund.bonus,
   };
   const checks: SettlementCheck[] = [
@@ -567,6 +568,7 @@ export async function computeSettlement(db: Db, date: string, today: string): Pr
       memberName: string;
       principal: number;
       bonus: number;
+      converted: number;
       reason: string;
       staffId: number;
       staffName: string;
@@ -574,7 +576,7 @@ export async function computeSettlement(db: Db, date: string, today: string): Pr
       pays: { method: PaymentMethod; amount: number; ref: string; route: string }[];
     }[]
   >`
-    SELECT r.refund_no, r.created_at, m.name AS member_name, r.principal, r.bonus, r.reason, s.id AS staff_id, s.display_name AS staff_name, a.display_name AS approver_name,
+    SELECT r.refund_no, r.created_at, m.name AS member_name, r.principal, r.bonus, r.converted, r.reason, s.id AS staff_id, s.display_name AS staff_name, a.display_name AS approver_name,
            (SELECT json_agg(json_build_object('method', l.method, 'amount', l.amount, 'ref', l.ref, 'route', l.route) ORDER BY l.id) FROM member_refund_lines l WHERE l.refund_id = r.id) AS pays
     FROM member_refunds r JOIN members m ON m.id = r.member_id JOIN staff s ON s.id = r.operator_id JOIN staff a ON a.id = r.approved_by
     WHERE r.business_date = ${date} AND r.store_id = ${sid()} ORDER BY r.id`;
@@ -588,7 +590,7 @@ export async function computeSettlement(db: Db, date: string, today: string): Pr
       amount: Number(r.principal),
       staffId: Number(r.staffId),
       staffName: r.staffName,
-      description: `储值退回 · ${pays}${Number(r.bonus) ? ` · 扣回赠金 ${formatYuan(Number(r.bonus))}` : ''} · ${r.reason} · 经办 ${r.staffName}，${r.approverName}当场授权`,
+      description: `储值退回 · ${pays}${Number(r.bonus) ? ` · 扣回赠金 ${formatYuan(Number(r.bonus))}` : ''}${r.converted ? ` · 转收入 ${formatYuan(r.converted)}` : ''} · ${r.reason} · 经办 ${r.staffName}，${r.approverName}当场授权`,
     });
   }
   // 前台少收与更正（R1.2，店主 2026-10-29 签认）：优惠 / 免单、降低票种或免票、接待超过时限后撤销误开的牌、作废明细
@@ -884,6 +886,7 @@ export function settlementCsv(s: SettlementSummary): string {
         ]
       : []),
     ['  · 扣回赠金', '', s.memberRefund.bonus ? '-' + y(s.memberRefund.bonus) : y(0), '赠金扣回，不退钱'],
+    ...(s.memberRefund.converted ? [['  · 退款结清转收入', '', '-' + y(s.memberRefund.converted), '退完以后剩下的本金，不退给客人，转为收入']] : []),
     [],
     ['营业口径（前台结账）', '笔数', '金额（元）', '说明'],
     ['结账', s.business.checkouts.count, y(s.business.checkouts.total), '当天结账的账单合计（含门票）'],
