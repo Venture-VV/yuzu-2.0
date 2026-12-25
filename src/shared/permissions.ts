@@ -116,6 +116,9 @@ export const PERMISSIONS = {
   'member.adjust': { roles: ['owner'] },
   // 会员体系收尾（v0.7.26）：退储值（店员及以上发起，店主或店总当场授权）、停用 / 启用、改手机号、合并
   'member.refund': { roles: ['owner', 'store_manager', 'duty_manager', 'account_manager', 'clerk'] },
+  /** 退储值审批（店主 2026-12-24，docs/WALLET_LOTS.md 第 6 节）：财务核对申请、打款、每日核对；店主批准 */
+  'member.refund.review': { roles: ['owner'], duties: ['payable'] },
+  'member.refund.approve': { roles: ['owner'] },
   'member.status': { roles: ['owner', 'store_manager'] },
   'member.phone': { roles: ['owner', 'store_manager', 'duty_manager'] },
   'member.merge': { roles: ['owner', 'store_manager'] },
@@ -697,6 +700,8 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   'member.rules': '修改会员规则（档级门槛、赠送比例、周期）',
   'member.adjust': '手动调整会员档阶（写原因）',
   'member.refund': '退储值（要店主或店总当场授权）',
+  'member.refund.review': '核对退储值：核对申请、登记打款、每日核对',
+  'member.refund.approve': '批准退储值申请',
   'member.status': '停用、启用会员（写原因）',
   'member.phone': '改会员手机号（不用授权；没有这一项的要当场授权）',
   'member.merge': '合并会员（同一个人的两份档案，写原因）',
@@ -955,6 +960,8 @@ export const PERMISSION_GROUPS: { title: string; items: Permission[] }[] = [
       'benefit.publish',
       'benefit.use',
       'member.refund',
+      'member.refund.review',
+      'member.refund.approve',
       'member.status',
       'member.phone',
       'member.merge',

@@ -103,6 +103,8 @@ const REF_OBJECT: Partial<Record<ErpOpType, string>> = {
   member_card: 'card',
   // 会员体系收尾（v0.7.26）：退储值返回那张退储值单，停用 / 启用返回那位会员，合并返回那张合并单
   member_refund: 'refund',
+  // 退储值审批：每一步都返回那张申请单
+  refund_request: 'request',
   member_merge: 'merge',
   // 生成礼品卡（8.1.40）：返回那一批
   gift_card_batch: 'batch',
@@ -176,6 +178,8 @@ const REF_NUMBER: Partial<Record<ErpOpType, string>> = {
   gift_issue: 'issueId',
   // 手动调整会员档阶（v0.7.23）：返回那位会员的等级卡
   grade_adjust: 'memberId',
+  // 退储值每日核对：返回那条核对记录
+  refund_check: 'checkId',
   member_status: 'memberId',
   // 消费密码（收银台改版 ⑦）：设 / 改、取消都返回那位会员的密码状态
   member_pay_pin: 'memberId',

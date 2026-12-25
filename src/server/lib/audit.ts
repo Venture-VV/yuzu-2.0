@@ -396,6 +396,9 @@ export type AuditAction =
   | 'member_trial_cancelled'
   // 会员体系收尾（v0.7.26）：退储值、小程序线上充值入账、停用 / 启用、改手机号、合并
   | 'member_refund'
+  // 退储值审批（迁移 1131）：申请单的每一步；每日核对
+  | 'refund_request'
+  | 'refund_check'
   | 'recharge_online'
   | 'member_status_changed'
   | 'member_phone_changed'
