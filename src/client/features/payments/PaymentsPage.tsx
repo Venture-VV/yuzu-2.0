@@ -89,7 +89,7 @@ export function PaymentsPage() {
             >
               {t.label}
               {t.value === 'requests' && !!todo.data?.awaitingPayment && can('payable.manage') && (
-                <span className="num ml-1.5 rounded-full bg-yuzu px-1.5 text-[12px] text-ink">{todo.data.awaitingPayment}</span>
+                <span className="num ml-1.5 rounded-full bg-yuzu px-1.5 text-[12px] text-on-bright">{todo.data.awaitingPayment}</span>
               )}
               {t.value === 'warranty' && !!todo.data?.warrantyDue && <span className="num ml-1.5 rounded-full bg-ember px-1.5 text-[12px] text-paper">{todo.data.warrantyDue}</span>}
             </button>

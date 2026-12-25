@@ -16,6 +16,7 @@ import type { Duty, Permission, Role } from './permissions';
 import type { PositionKey } from './positions';
 import type { Tunables } from './tunables';
 import type { LotBalance } from './wallet-lots';
+import type { InvoiceMark } from './sales-invoices';
 
 export type AppEnv = 'development' | 'trial' | 'production' | 'test';
 
@@ -388,6 +389,8 @@ export interface LedgerRow {
   relatedBusinessDate: string | null;
   /** 消费项目摘要 / 撤销原因 / 充值套餐 */
   summary: string;
+  /** 充值行：开票到哪一步（CZT13）；没有能开的是 null，不是充值的行没有 */
+  invoice?: InvoiceMark | null;
 }
 
 export interface SettlementCheck {

@@ -106,8 +106,8 @@ test('账号与绑定', async ({ step }) => {
     const o = await rooms(rt1);
     expect(o.device).toMatchObject({ account: 'rt0001', canBind: true, blocked: null });
     expect(o.device.bindSecondsLeft).toBeGreaterThan(14 * 60);
-    // 休息大厅的床位单独一组（座位屏，技师板块第 6 批）
-    expect(o.types.map((t) => t.label)).toEqual(['足浴房', '座位屏 · H2排']);
+    // 休息大厅的床位按排单独分组（JF17），叫法是位置的名字；「座位屏」2026-12-22 已废除，不再显示
+    expect(o.types.map((t) => t.label)).toEqual(['足浴房', '休息大厅 · H2排']);
     expect(o.types[0]!.rooms.map((r) => [r.code, r.taken])).toEqual([
       ['F311', null],
       ['F312', null],
@@ -132,8 +132,10 @@ test('账号与绑定', async ({ step }) => {
     const taken = await bindRoom(rt2, k2, 'F311');
     expect(taken.status).toBe(409);
     expect(taken.body.error!.code).toBe('TERMINAL_TAKEN');
-    // 休息大厅的床位能绑（座位屏，技师板块第 6 批），派对房这类不是技师服务的不能
-    expect((await bindRoom(rt2, k2, 'X901')).body.error!.code).toBe('NOT_TECHNICIAN_ROOM');
+    // 休息大厅的床位能绑（JF17），派对房这类不是技师服务的不能；报错里不再出现已废除的「座位屏」
+    const party = await bindRoom(rt2, k2, 'X901');
+    expect(party.body.error!.code).toBe('NOT_TECHNICIAN_ROOM');
+    expect(party.body.error!.message).toMatch(/休息大厅的床位$/);
     expect((await bindRoom(ctx.owner, k2, 'F312')).body.error!.code).toBe('NOT_TERMINAL_ACCOUNT');
     expect((await bindRoom(rt2, 'short-key', 'F312')).status).toBe(400);
     expect((await bindRoom(ctx.clerk, k2, 'F312')).status).toBe(403);

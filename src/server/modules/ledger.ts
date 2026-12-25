@@ -13,6 +13,7 @@ import { forbidden } from '../lib/errors';
 import { toCsv, CSV_TYPE, attachment } from '../lib/csv';
 import { likeContains } from '../lib/like';
 import { parse } from '../lib/validate';
+import { withInvoiceMarks } from './sales-invoice-sources';
 import { loadSettings } from './settings';
 
 export interface LedgerFilter {
@@ -81,6 +82,9 @@ export async function listLedger(db: Db, f: LedgerFilter): Promise<LedgerRow[]> 
     ${f.limit ? db`LIMIT ${f.limit}` : db``}`;
 }
 
+/** 充值行补上「已开票 / 未开票」（CZT13），一次查完；给员工看的列表才补 */
+export const withRechargeInvoices = (db: Db, rows: LedgerRow[]): Promise<LedgerRow[]> => withInvoiceMarks(db, 'recharge', rows, (r) => (r.entryType === 'recharge' ? r.rechargeId : null));
+
 const LedgerQuery = z.object({
   date: z.string().regex(ISO_DATE, '日期格式应为 YYYY-MM-DD').optional(),
   type: z.enum(ENTRY_TYPES).optional(),
@@ -131,7 +135,7 @@ export function registerLedgerRoutes(app: FastifyInstance, deps: Deps) {
   app.get('/api/ledger', { preHandler: guard('ledger.readToday') }, async (req) => {
     const query = parse(LedgerQuery, req.query);
     const date = await resolveReadableDate(deps, req, query.date);
-    return listLedger(sql, { ...query, date });
+    return withRechargeInvoices(sql, await listLedger(sql, { ...query, date }));
   });
 
   app.get('/api/ledger/export', { preHandler: guard('ledger.export') }, async (req, reply) => {

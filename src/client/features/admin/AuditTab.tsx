@@ -220,7 +220,7 @@ const ACTION_LABELS: Record<string, { label: string; tone: 'neutral' | 'pine' | 
   room_center_register: { label: '房态中心 · 登记', tone: 'lake' },
   room_terminal_bind: { label: '包房终端 · 绑定房间', tone: 'neutral' },
   seat_order_placed: { label: '座位屏 · 刷手牌下单', tone: 'neutral' },
-  seat_order_cancelled: { label: '座位屏 · 钟房撤销', tone: 'ember' },
+  seat_order_cancelled: { label: '休息按摩 · 钟房撤销', tone: 'ember' },
   massage_unlock_card_saved: { label: '按摩权限卡 · 绑定', tone: 'neutral' },
   massage_unlock_card_revoked: { label: '按摩权限卡 · 停用', tone: 'ember' },
   guest_massage_unlocked: { label: '对客按摩 · 权限卡解锁', tone: 'neutral' },

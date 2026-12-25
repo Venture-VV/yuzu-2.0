@@ -12,6 +12,7 @@ import { Money } from '../../components/Money';
 import { Badge, Button, IconButton, Notice, Skeleton } from '../../components/ui';
 import { BalanceChange, SummaryRow } from '../flows/parts';
 import type { ReversalTarget } from '../flows/ReversalDialog';
+import { InvoiceMarkBadge } from '../sales-invoices/InvoiceMarkBadge';
 import { ENTRY_META } from '../workbench/ActivityList';
 
 /** 流水单据详情：充值单 / 消费单 / 撤销单，含余额变化与关联单据 */
@@ -72,6 +73,11 @@ export function DocDrawer({ row, onClose, onReverse }: { row: LedgerRow | null; 
             <span className="num">{row.businessDate}</span>
           </SummaryRow>
           <SummaryRow label="经办">{row.operatorName}</SummaryRow>
+          {row.invoice && (
+            <SummaryRow label="开票">
+              <InvoiceMarkBadge mark={row.invoice} detail />
+            </SummaryRow>
+          )}
         </div>
 
         {row.entryType === 'opening' || row.entryType === 'opening_void' ? (

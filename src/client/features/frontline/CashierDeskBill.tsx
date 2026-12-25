@@ -560,7 +560,10 @@ export function CashierDeskBill({
               {/* 店主 2026-12-17：记在这张牌上的 1 米以下儿童，跟着这张牌离店 */}
               <SmallKidsMark kids={v.kids} code={v.tag.code} note />
               {v.memberGrade && (
-                <span className={cn('rounded-sm px-1 text-[12px] font-bold', v.memberGrade.graceUntil ? 'bg-ember-soft text-ember' : 'bg-yuzu-soft text-yuzu-deep')} data-testid="bill-member-grade">
+                <span
+                  className={cn('rounded-sm px-1 text-[12px] font-bold', v.memberGrade.graceUntil ? 'bg-ember-soft text-ember-deep' : 'bg-yuzu-soft text-yuzu-deep')}
+                  data-testid="bill-member-grade"
+                >
                   {v.memberGrade.label}
                 </span>
               )}
@@ -706,7 +709,7 @@ export function CashierDeskBill({
                     {v.ticket.discount && (
                       // 门票打折（8.3.32 I16）：赠送 / 几折 / 改价；改价失效（门票价钱变了）标红
                       <span
-                        className={cn('ml-2 rounded-sm px-1 text-[12px] font-bold', v.ticket.discount.stale ? 'bg-ember-soft text-ember' : 'bg-yuzu-soft text-yuzu-deep')}
+                        className={cn('ml-2 rounded-sm px-1 text-[12px] font-bold', v.ticket.discount.stale ? 'bg-ember-soft text-ember-deep' : 'bg-yuzu-soft text-yuzu-deep')}
                         data-testid="bill-ticket-discount"
                       >
                         {v.ticket.discount.stale ? '改价已失效' : ticketDiscountTag(v.ticket.discount)}

@@ -4,6 +4,7 @@ import type { LedgerRow } from '@shared/types';
 import { cn, formatDateTime } from '../../lib/utils';
 import { Money } from '../../components/Money';
 import { Badge, Button } from '../../components/ui';
+import { InvoiceMarkBadge } from '../sales-invoices/InvoiceMarkBadge';
 import { InvoiceRequestButton } from '../sales-invoices/InvoiceRequest';
 import { CheckoutNoLink } from '../ledger/CheckoutNoLink';
 
@@ -56,6 +57,7 @@ export function ActivityRow({
           </span>
           {reversed && <Badge tone="clay">已撤销</Badge>}
           {crossDay && <Badge tone="ember">跨日撤销</Badge>}
+          <InvoiceMarkBadge mark={row.invoice} />
           {showMember && <span className="text-[13px] font-semibold text-ink-2">{row.memberName}</span>}
         </div>
         <p className="num mt-0.5 truncate text-[12.5px] text-ink-3">

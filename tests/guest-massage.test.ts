@@ -368,6 +368,83 @@ test('对客按摩双 APK 全链路：权限卡绑定、同房共绑、解锁下
     expect(loungeView.groups).toEqual(['足浴', '采耳']);
   });
 
+  await step('没开「对客展示」的技师（GM16）：人照旧在墙上、照旧能选，照片和图片地址都不给；开了马上有，关了马上没', async () => {
+    // 照片按内容去重，图片接口按「有没有一位同意的技师在用这张」认：95 号要用自己的一张，不能与已同意的 38、82 号同图
+    const ownPhoto = Buffer.concat([Buffer.from(PNG, 'base64'), Buffer.from([0])]).toString('base64');
+    const created = await api(ctx.app, ctx.owner, 'POST', '/api/admin/technicians', { techNo: '95', name: '宋九', gender: 'female', grade: 'professional' });
+    const id = created.body.technicians.find((t: { techNo: string }) => t.techNo === '95').id as number;
+    const up = await api(ctx.app, ctx.owner, 'PUT', `/api/admin/technicians/${id}/photo`, { mime: 'image/png', data: ownPhoto, version: 0 });
+    expect(up.status, JSON.stringify(up.body)).toBe(200);
+    const photoId = Number(/\/(\d+)$/.exec(up.body.photoUrl as string)![1]);
+    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/technicians/${id}/state`, { action: 'sign_in' })).status).toBe(200);
+
+    const guestPhotoUrl = `/api/room-terminal/guest-massage/photos/${photoId}`;
+    const guestPhoto = (url = guestPhotoUrl) => ctx.app.inject({ method: 'GET', url, headers: { cookie: termPrimary } });
+    const setVisible = async (customerVisible: boolean) =>
+      expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/technicians/${id}`, { name: '宋九', gender: 'female', grade: 'professional', customerVisible })).status).toBe(200);
+    const live = async (since?: string) =>
+      (await api(ctx.app, termPrimary, 'GET', `/api/room-terminal/guest-massage/live?mode=room&${since === undefined ? 'wait=0' : `wait=1&since=${encodeURIComponent(since)}`}`))
+        .body as GuestMassageCatalogLivePayload;
+    const techOf = (v: GuestMassageView) => v.techs.find((t) => t.id === id);
+
+    // 1) 没开：两只 APK 上人都在、项目照旧可选，只是没有照片地址；知道编号直接取图也不给
+    for (const [cookie, mode, itemId] of [
+      [termPrimary, 'room', spaItemId],
+      [termCoBound, 'lounge', footItemId],
+    ] as const) {
+      const v = (await api(ctx.app, cookie, 'GET', `/api/room-terminal/guest-massage?mode=${mode}`)).body as GuestMassageView;
+      expect(techOf(v), mode).toMatchObject({ techNo: '95', status: 'idle', photos: [] });
+      expect(techOf(v)!.itemIds, mode).toContain(itemId);
+    }
+    expect((await guestPhoto()).statusCode).toBe(404);
+
+    // 2) 本人签字、店长打开：挂着的电视马上收到照片；图能取，本机最多留一小时（不能像员工侧那样留一年，关掉以后要收得回来）
+    const off = await live();
+    const onPush = live(off.version);
+    const t0 = Date.now();
+    await setVisible(true);
+    const on = await onPush;
+    expect(Date.now() - t0).toBeLessThan(1500);
+    expect(techOf(on.view)!.photos).toEqual([guestPhotoUrl]);
+    const shown = await guestPhoto();
+    expect(shown.statusCode).toBe(200);
+    expect(shown.headers['content-type']).toBe('image/png');
+    expect(shown.headers['cache-control']).toBe('private, max-age=3600');
+
+    // 3) 收回同意：马上没有照片、图也取不到，人还在墙上
+    const offPush = live(on.version);
+    const t1 = Date.now();
+    await setVisible(false);
+    const back = await offPush;
+    expect(Date.now() - t1).toBeLessThan(1500);
+    expect(techOf(back.view)).toMatchObject({ techNo: '95', status: 'idle', photos: [] });
+    expect((await guestPhoto()).statusCode).toBe(404);
+
+    // 4) 对照：开了展示的 38 号照旧有照片、取得到；员工侧看 95 号的照片不受这个开关管
+    const kept = back.view.techs.find((t) => t.id === techIdleId)!.photos;
+    expect(kept).toHaveLength(1);
+    expect((await guestPhoto(kept[0])).statusCode).toBe(200);
+    expect((await ctx.app.inject({ method: 'GET', url: `/api/technician-photos/${photoId}`, headers: { cookie: ctx.clerk } })).statusCode).toBe(200);
+
+    // 5) 没开展示的照旧能下单
+    const guest = await enterGuest();
+    const ul = (await api(ctx.app, termPrimary, 'POST', '/api/room-terminal/guest-massage/unlock', { cardUid: CARD_UID })).body as GuestMassageUnlockView;
+    const placed = await api(ctx.app, termPrimary, 'POST', '/api/room-terminal/guest-massage/orders', {
+      clientKey: randomUUID(),
+      mode: 'room',
+      unlockToken: ul.unlockToken,
+      cardUid: guest.uid,
+      technicianId: id,
+      itemId: spaItemId,
+      expectedTotal: 79900,
+    });
+    expect(placed.status, JSON.stringify(placed.body)).toBe(200);
+    expect(placed.body as GuestMassageOrderView).toMatchObject({ techNo: '95', status: 'pending' });
+
+    // 下牌，不影响后面的步骤
+    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/technicians/${id}/state`, { action: 'sign_out' })).status).toBe(200);
+  });
+
   await step('系统改价实时同步 + 70 分钟单/双钟规则 + 上钟中/即将上班提前预约 + 服务员二次确认加钟双向推送', async () => {
     // 1) 后台改 SPA 项目价格：79900 → 88000，APK 立即同步且双钟加单钟=44000(45分) / 加双钟=88000(90分)
     const updPrice = await api(ctx.app, ctx.owner, 'PUT', `/api/items/${spaItemId}`, {
