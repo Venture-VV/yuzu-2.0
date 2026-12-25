@@ -6,7 +6,7 @@ import { capByTeamGap, leaveRouteOf, type TeamLeavePlan, type TeamSplit } from '
 import { payMethodsOf, type Mate } from '../src/client/features/frontline/cashierDeskModel';
 import { ticksOf } from '../src/client/features/frontline/cashierDeskTeam';
 import { AWAY_PAY_OFF } from '../src/client/features/frontline/cashierDeskAway';
-import { leaveDueNote, leavePaymentsOf, leavePayRows, leaveStayBlock, leaveViewOf, prepayPaymentsOf } from '../src/client/features/frontline/cashierDeskTeamLeave';
+import { awayPaymentsOf, leaveDueNote, leavePaymentsOf, leavePayRows, leaveStayBlock, leaveViewOf } from '../src/client/features/frontline/cashierDeskTeamLeave';
 import { checkoutBlock } from '../src/client/features/frontline/cashierDeskActions';
 
 const mate = (visitId: number, tagCode: string, extra: Partial<Mate> = {}): Mate => ({ visitId, tagCode, label: '散客', amountCents: 0, lineCount: 0, ...extra });
@@ -151,7 +151,7 @@ test('leaveRouteOf 与结账区显示', async ({ step }) => {
       { method: 'cash' as const, amount: 50, ref: '' },
     ];
     expect(leavePaymentsOf(rows, 0)).toEqual(rows);
-    expect(prepayPaymentsOf(rows, 0, { name: '外出收预付', money: '外出预付' })).toMatch(/港元这一版还不能收外出预付/);
+    expect(awayPaymentsOf(rows, 0)).toMatch(/港元这一版还不能收外出预付/);
   });
   await step('CX100 挂账：带协议单位、签单人，和现金合着收时先后不变；押着的那笔不再收；外出收预付照旧不收', () => {
     const account = { method: 'on_account' as const, accountId: 7, signer: '张会计', amount: 5000 };
@@ -159,17 +159,19 @@ test('leaveRouteOf 与结账区显示', async ({ step }) => {
     expect(leavePaymentsOf([account, cash], 0)).toEqual([account, cash]);
     expect(leavePaymentsOf([{ ...account, depositNo: 'YJ1' }], 0)).toMatch(/押着的预付不用再登记/);
     expect(leavePaymentsOf([account], 500)).toMatch(/多扫了 ¥5.00/);
-    expect(prepayPaymentsOf([account], 0, { name: '外出收预付', money: '外出预付' })).toMatch(/挂账这一版还不能收外出预付/);
+    expect(awayPaymentsOf([account], 0)).toMatch(/挂账这一版还不能收外出预付：请收扫码、现金、会员卡、POS 机/);
   });
-  await step('CX103 会员卡：带哪位、扣多少本金赠金，和别的方式合着收时先后不变；押着的那笔不再收；外出收预付照旧不收', () => {
+  await step('CX103 会员卡：带哪位、扣多少本金赠金，和别的方式合着收时先后不变；押着的那笔不再收；外出收预付也收（AW19）', () => {
     const card = { method: 'wallet' as const, memberId: 5, amount: 5000, expectedSplit: { principal: 4000, bonus: 1000 } };
     const cash = { method: 'cash' as const, amount: 3800, ref: '' };
     expect(leavePaymentsOf([cash, card], 0)).toEqual([cash, card]);
     expect(leavePaymentsOf([{ ...card, depositNo: 'YJ1' }], 0)).toMatch(/押着的预付不用再登记/);
     expect(leavePaymentsOf([card], 500)).toMatch(/多扫了 ¥5.00/);
-    expect(prepayPaymentsOf([card], 0, { name: '外出收预付', money: '外出预付' })).toMatch(/会员储值这一版还不能收外出预付/);
+    expect(awayPaymentsOf([cash, card], 0)).toEqual([cash, card]);
+    expect(awayPaymentsOf([{ ...card, depositNo: 'YJ1' }], 0)).toMatch(/押着的预付不用再登记/);
+    expect(awayPaymentsOf([card], 500)).toMatch(/多扫了 ¥5.00：外出收预付/);
   });
-  await step('CX100 收款方式：团员结账和照常结账一样，几种都能选；外出收预付照旧不收会员卡、港元、挂账', () => {
+  await step('CX100 收款方式：团员结账和照常结账一样，几种都能选；外出收预付不收港元、挂账（会员卡 AW19 起能收）', () => {
     const offOf = (off?: Parameters<typeof payMethodsOf>[3]) => {
       const ms = payMethodsOf('on', true, { allowed: false, fault: null }, off);
       return Object.fromEntries(ms.list.map((m) => [m.id, ms.offOf(m)]));
@@ -179,7 +181,7 @@ test('leaveRouteOf 与结账区显示', async ({ step }) => {
       Object.entries(offOf(AWAY_PAY_OFF))
         .filter(([, why]) => why !== null)
         .map(([id]) => id),
-    ).toEqual(['wallet', 'hkd', 'account']);
+    ).toEqual(['hkd', 'account']);
   });
   await step('capByTeamGap：主手牌已先走时几张合起来不超过全团还差的', () => {
     expect(capByTeamGap([8800, 8800], 10000)).toEqual([8800, 1200]);

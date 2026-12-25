@@ -23,7 +23,7 @@ import type { useFrontdeskOp } from '../frontdesk/pending';
 import { collectNowOf, settleDeltaNote } from './cashierDeskPrepay';
 import type { TeamLeavePlan } from '@shared/group-reception';
 import { leaveCollectOf, leaveCouponText, leaveDueNote, leaveMemberText, leavePaidText, leaveRoundOffText, type LeaveDone } from './cashierDeskTeamLeave';
-import { awayCodes, awayMinutesLabel, awayPlanLine, type AwayDone, type AwayPlan } from './cashierDeskAway';
+import { awayCodes, awayDoneText, awayMinutesLabel, awayPlanLine, type AwayDone, type AwayPlan } from './cashierDeskAway';
 import { DeskStatusRow, type DeskStatus } from './CashierDeskStatus';
 import { CashierDeskAllCmds } from './CashierDeskAllCmds';
 import { HeldPayNote, type HeldPay } from './cashierDeskHeld';
@@ -574,14 +574,14 @@ export function CashierDeskCheckout({
         // AW3：外出办好了：大字写收了多少预付，下面写锁了哪几张、锁多久、牌放在哪；回车下一位
         <div data-testid="pay-done" data-route="away">
           <div className="mb-2 flex items-end justify-between gap-3">
-            <span className="text-[12.5px] text-ink-3">{awayDone.paid > 0 ? `已收预付${awayDone.change > 0 ? ` · 找零 ${formatYuan(awayDone.change)}` : ''}` : '没收预付'}</span>
+            <span className="text-[12.5px] text-ink-3">{awayDoneText(awayDone).paid}</span>
             <Money cents={awayDone.paid} className="text-[26px] leading-none font-bold" />
           </div>
           <p className="mb-0.5 text-[13px] font-bold text-pine" data-testid="pay-done-tag">
             手牌 {awayDone.codes.join('、')} 已外出锁牌（{awayMinutesLabel(awayDone.minutes)}）
           </p>
           <p className="mb-2 text-[12.5px] text-ink-2">
-            手牌放{awayDone.keepAt}；锁着期间不能挂账，客人回来打开手牌按 F2 解锁{awayDone.paid > 0 ? '，预付结账时抵' : ''}
+            手牌放{awayDone.keepAt}；锁着期间不能挂账，客人回来打开手牌按 F2 解锁{awayDoneText(awayDone).later}
           </p>
           <Button variant="primary" size="lg" className="h-14 w-full text-[16px]" onClick={() => nextGuest()}>
             下一位 <Kbd>Enter</Kbd>
@@ -862,7 +862,7 @@ export function CashierDeskCheckout({
                             {/* 会员卡上标这次还能扣多少（I14）；扣不了的淡下来，点了说原因 */}
                             {m.id === 'wallet' && walletLeft !== null && (
                               <span className={cn('num text-[12px]', walletLeft > 0 ? 'opacity-80' : 'opacity-50')} data-testid="pay-wallet-left" data-left={walletLeft}>
-                                · {walletLeft > 0 ? `可扣 ${formatYuan(walletLeft)}` : '余额不足 ¥0'}
+                                · {walletLeft > 0 ? `可扣 ${formatYuan(walletLeft)}` : away ? '可扣 ¥0' : '余额不足 ¥0'}
                               </span>
                             )}
                           </button>

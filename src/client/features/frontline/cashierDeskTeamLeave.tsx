@@ -37,25 +37,26 @@ type Card = { id: number; tag: { code: string } };
 type AskFor = (a: Omit<Ask, 'resolve'>) => Promise<string | null>;
 /** 问一句的标题（收银改版第一批：原来都叫「本人买单（团队先离场）」，和按钮、命令对不上）。CX89 起只有主手牌（负责人）还问 */
 const titleOf = (s: { master: boolean }) => (s.master ? '负责人先走' : '团员结账');
-/** 预付只收现金类（储值扣的结账时退回原卡、不抵）：负责人的定金、外出收预付就是这几种；团员结账另外能挂账、刷会员卡（CX100，leavePaymentsOf） */
+/** 预付只收现金类（储值扣的结账时退回原卡、不抵）：负责人的定金就是这几种；团员结账另外能挂账、刷会员卡（CX100，leavePaymentsOf），外出收预付另外能刷会员卡（AW19，awayPaymentsOf） */
 const LEAVE_METHODS = ['cash', 'wechat', 'alipay', 'bank_card'] as const;
 type LeaveMethod = (typeof LEAVE_METHODS)[number];
 type LeavePayment = { method: LeaveMethod; amount: number; ref: string; payTxId?: number; hkd?: { tendered: number; ratePpm: number } };
 type LeaveAccountPayment = { method: 'on_account'; accountId: number; signer: string; amount: number };
 type LeaveCardPayment = Pick<Extract<PaymentBody, { method: 'wallet' }>, 'method' | 'memberId' | 'amount' | 'expectedSplit'>;
+type DeskPayment = LeavePayment | LeaveAccountPayment | LeaveCardPayment;
 
 /**
  * CX89：团员结账时结账区登记的几笔换成离场收的钱。收扫码、人民币现金（找零照常）、POS 机 / 第三方支付（记银行卡）、微信、支付宝；
  * CX100 起团员结账也收港元（客人实给的与页面上看到的汇率原样带给服务端核对）、挂账、会员卡（leavePaymentsOf）；团购券先登记在账单上
  * （离场核对已经扣掉，不在这里收）。收不了的返回一句原因。
- * 外出收预付（AW3，店主 2026-12-13「收钱方式跟收银一样就行」）照同一套收、不收港元（AW4），what 写「外出预付」
+ * 外出收预付（AW3，店主 2026-12-13「收钱方式跟收银一样就行」）照同一套收、不收港元（AW19），what 写「外出预付」
  */
-export function prepayPaymentsOf(rows: readonly PaymentBody[], overScan: number, what: { name: string; money: string; hkd?: boolean }): LeavePayment[] | string {
+function prepayPaymentsOf(rows: readonly PaymentBody[], overScan: number, what: { name: string; money: string; hkd?: boolean }): LeavePayment[] | string {
   if (overScan > 0) return `多扫了 ${formatYuan(overScan)}：${what.name}要正好收齐，先把多扫的那笔退回再收`;
   const out: LeavePayment[] = [];
   for (const r of rows) {
     if (!('ref' in r) || !(LEAVE_METHODS as readonly string[]).includes(r.method))
-      return `${CHECKOUT_METHOD_LABELS[r.method]}这一版还不能收${what.money}：请收扫码、现金${what.hkd ? '、港元' : ''}、POS 机、微信或支付宝`;
+      return `${CHECKOUT_METHOD_LABELS[r.method]}这一版还不能收${what.money}：请收扫码、现金${what.hkd ? '、港元' : '、会员卡'}、POS 机、微信或支付宝`;
     if (r.hkd && !what.hkd) return `港元这一版还不能收${what.money}：请收人民币现金、扫码或 POS 机`;
     if (r.reuseGrantId) return `别的手牌扫的钱不能挪来收${what.money}：请客人重新扫码`;
     if ('depositNo' in r && r.depositNo) return `押着的预付不用再登记：刷新后再收`;
@@ -67,13 +68,23 @@ export function prepayPaymentsOf(rows: readonly PaymentBody[], overScan: number,
  * 团员结账收的几笔：挂账的带协议单位、签单人（CX100，服务端先占额度，团队一起结账时才成应收），会员卡的带是哪位、扣多少本金赠金（CX103，
  * 按张先后算好的，usePayRows 的 cards；这时就从卡里扣），别的照 prepayPaymentsOf；先后不变（几张一起时按先后分到各张）
  */
-export function leavePaymentsOf(rows: readonly PaymentBody[], overScan: number): (LeavePayment | LeaveAccountPayment | LeaveCardPayment)[] | string {
-  const cashOf = (list: readonly PaymentBody[]) => prepayPaymentsOf(list, overScan, { name: '团员结账', money: '团员的钱', hkd: true });
+export const leavePaymentsOf = (rows: readonly PaymentBody[], overScan: number): DeskPayment[] | string =>
+  tendersOf(rows, true, (list) => prepayPaymentsOf(list, overScan, { name: '团员结账', money: '团员的钱', hkd: true }));
+
+/** 外出收预付收的几笔（AW3；AW19 起能刷会员卡，只付会员自己那张的，收款区按 payCap 封顶）：会员卡的带是哪位、扣多少，别的照 prepayPaymentsOf；港元、挂账不收 */
+export const awayPaymentsOf = (rows: readonly PaymentBody[], overScan: number): DeskPayment[] | string =>
+  tendersOf(rows, false, (list) => prepayPaymentsOf(list, overScan, { name: '外出收预付', money: '外出预付' }));
+
+/** 这几笔是怎么收的，写进待确认记录：「扫码 + 会员卡」 */
+export const tendersText = (payments: readonly DeskPayment[]): string =>
+  [...new Set(payments.map((p) => (p.method === 'on_account' ? '挂账' : p.method === 'wallet' ? '会员卡' : p.payTxId ? '扫码' : p.hkd ? '港元' : TAG_DEPOSIT_METHOD_LABELS[p.method])))].join(' + ');
+
+function tendersOf(rows: readonly PaymentBody[], account: boolean, cashOf: (list: readonly PaymentBody[]) => LeavePayment[] | string): DeskPayment[] | string {
   const all = cashOf([]);
   if (typeof all === 'string') return all;
-  const out: (LeavePayment | LeaveAccountPayment | LeaveCardPayment)[] = [];
+  const out: DeskPayment[] = [];
   for (const r of rows) {
-    if (r.method === 'on_account' && !r.depositNo) {
+    if (account && r.method === 'on_account' && !r.depositNo) {
       out.push({ method: 'on_account', accountId: r.accountId, signer: r.signer, amount: r.amount });
       continue;
     }
@@ -81,7 +92,7 @@ export function leavePaymentsOf(rows: readonly PaymentBody[], overScan: number):
       out.push({ method: 'wallet', memberId: r.memberId, amount: r.amount, expectedSplit: r.expectedSplit });
       continue;
     }
-    const one = r.method === 'on_account' || r.method === 'wallet' ? '押着的预付不用再登记：刷新后再收' : cashOf([r]);
+    const one = (account && r.method === 'on_account') || r.method === 'wallet' ? '押着的预付不用再登记：刷新后再收' : cashOf([r]);
     if (typeof one === 'string') return one;
     out.push(...one);
   }
@@ -427,9 +438,7 @@ export function useTeamLeave(o: { v: VisitDetail | null; askFor: AskFor; refresh
     const codes = plan.splits.map((s) => s.tagCode);
     const ids = plan.splits.map((s) => s.visitId);
     const paid = payments.reduce((n, p) => n + p.amount, 0);
-    const how = [
-      ...new Set(payments.map((p) => (p.method === 'on_account' ? '挂账' : p.method === 'wallet' ? '会员卡' : p.payTxId ? '扫码' : p.hkd ? '港元' : TAG_DEPOSIT_METHOD_LABELS[p.method]))),
-    ].join(' + ');
+    const how = tendersText(payments);
     const sumOf = (method: string) => payments.reduce((n, p) => (p.method === method ? n + p.amount : n), 0);
     const res = await leaveOp.submit((key) => ({
       url: `/api/frontdesk/visits/${lead.visitId}/team-leave`,

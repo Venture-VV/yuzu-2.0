@@ -434,13 +434,12 @@ export function useDeskMember(o: {
   return { attach, detach, setPin, askPin: prompt.askPin, askPins: prompt.askPins, node, pending, detachOp };
 }
 
-/** 押金、锁牌外出的请求并进消费密码（CX61；at = 'deposit' 时并进 body.deposit）；没有密码时不并 */
-export function pinInto(pin: string | undefined, at?: 'deposit'): ((body: unknown) => unknown) | undefined {
+/** 押金、预付的请求并进消费密码（CX61）；没有密码时不并 */
+export function pinInto(pin: string | undefined): ((body: unknown) => unknown) | undefined {
   if (!pin) return undefined;
   return (body) => {
     if (!body || typeof body !== 'object') return body;
     const b = body as Record<string, unknown>;
-    if (at === 'deposit') return b.deposit && typeof b.deposit === 'object' ? { ...b, deposit: { ...(b.deposit as object), pin } } : body;
     return { ...b, pin };
   };
 }

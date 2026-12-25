@@ -72,7 +72,7 @@ import { withPins } from './deskMember';
 import { useAskPick, useCashierDeskCard, useLaterFocus } from './cashierDeskCard';
 import { CashierDeskDialogs } from './CashierDeskDialogs';
 import { CashierDeskBanners } from './CashierDeskBanners';
-import { AWAY_PAY_OFF, awayPayRows, useAwayPayPlan, useCashierDeskAway } from './cashierDeskAway';
+import { AWAY_PAY_OFF, AWAY_WALLET_HINT, awayPayRows, useAwayPayPlan, useCashierDeskAway } from './cashierDeskAway';
 import { useCashierDeskResume } from './cashierDeskResume';
 import { CashierDeskAwayRecords } from './CashierDeskAwayList';
 import { deskSearchHandlers } from './cashierDeskSearch';
@@ -259,6 +259,7 @@ export function CashierDeskPage() {
   // 外出改版 AW3：F2 那一问回车进来的「外出收预付」（收款区收这几张此刻的应收，收齐了锁牌；应收变了按新的数接着收）
   const awayPay = useAwayPayPlan({ paying, setPaying, awayOp, toast, reset: () => resetPay(), autoSubmit, setShowRows, inputRef });
   const awayPlan = awayPay.plan;
+  useStalePayRefresh(awayOp.state); // AW19：刷会员卡被拒（余额、额度、构成变了）马上重取，同结账
   const backOp = useVisitOp('tag_away_unlock', selectedId, session.staff.displayName, '没解锁成');
   const moveOp = useFrontdeskOp<VisitDetail>({ type: 'line_move', visitId: selectedId, staffName: session.staff.displayName, pick: (found) => (found.type === 'line_move' ? found.visit : null) });
   useOpErrorToast(moveOp, '没转成');
@@ -275,10 +276,11 @@ export function CashierDeskPage() {
     { allowed: terminal.data?.manualAllowed === true, fault: terminal.data?.fault ?? null },
     awayPlan ? AWAY_PAY_OFF : {},
   );
+  const payMembers = awayPlan ? awayPay.members : (p?.members ?? null); // 能刷的会员卡：外出收预付取手牌详情里的（AW19，cashierDeskAway.ts 的 awayMembersOf）
   const pay = usePayRows({
     open: paying,
     total: due,
-    members: p?.members ?? null,
+    members: payMembers,
     grantFits: (grant, cents) => discountGrantFits(grant, visitIds, cents),
     backfill: backfill.state.active,
     scopeName: '手牌',
@@ -335,7 +337,7 @@ export function CashierDeskPage() {
     const check = checks.find((c) => !c.ok);
     if (check) return void (check.key === 'big' ? setBigOk(check.mark) : setUnstartedOk(check.mark));
     // AW3：外出收预付收齐了锁牌（cashierDeskAway.ts 的 pay）
-    if (awayPlan) return void ((await away.pay(awayPlan, pay.payments(), { change, overScan: pay.overScan })) && (setPaying(false), setPayText('')));
+    if (awayPlan) return void ((await away.pay(awayPlan, pay.payments(), { change, overScan: pay.overScan, askPins: member.askPins })) && (setPaying(false), setPayText('')));
     if (leavePlan)
       return void (
         (await teamLeave.pay(leavePlan, pay.payments(), { change, overScan: pay.overScan, stays: stayIds.length, askPins: member.askPins })) && (setPaying(false), setPayText(''), setRemaining([]))
@@ -717,9 +719,10 @@ export function CashierDeskPage() {
       return;
     } else if (m === 'wallet') {
       if (backfill.state.active) return toast({ tone: 'error', title: '补录的结账不能用会员储值', body: '按纸质单上的实际收款方式登记' });
-      if (!(p?.members.length && can('consume.create'))) return toast({ tone: 'info', title: '这几张手牌上没有能用储值的会员', body: '先按 F1 把会员记到手牌上' });
+      if (awayPlan && !payMembers) return setPayNote({ tone: 'info', title: '会员余额还没取到', body: '稍等一下再按回车' });
+      if (!(payMembers?.length && can('consume.create'))) return toast({ tone: 'info', title: '这几张手牌上没有能用储值的会员', body: '先按 F1 把会员记到手牌上' });
       // I15：扣谁、扣多少（手输的金额、余额、当天额度取小）先算好；扣不了直接说原因，不插 ¥0 行、没会员的行
-      const w = walletPick({ members: p.members, rows: pay.rows, rowCents: pay.rowCents, remaining: payRemain, typed: payTyped });
+      const w = walletPick({ members: payMembers, rows: pay.rows, rowCents: pay.rowCents, remaining: payRemain, typed: payTyped });
       if (w.kind === 'error') return toast({ tone: 'error', title: w.title, body: w.body });
       pay.addPreset('wallet', w.amount, { member: w.member, via: payMethod.label, orig: w.amount });
       autoSubmit.current = w.short <= 0;
@@ -1294,6 +1297,8 @@ export function CashierDeskPage() {
           backfill={backfill}
           preview={preview}
           p={p}
+          payMembers={payMembers}
+          walletHint={awayPlan ? AWAY_WALLET_HINT : undefined}
           visitIds={visitIds}
           total={total}
           due={due}
@@ -1447,7 +1452,7 @@ export function CashierDeskPage() {
           posPush={posPush}
           scanLookup={scanLookup}
           scanCancel={scanCancel}
-          walletLeft={walletLeftOf(p?.members, pay.rows, pay.rowCents)}
+          walletLeft={walletLeftOf(payMembers, pay.rows, pay.rowCents)}
           status={deskStatus({ dueChange, merged: mates.filter((m) => m.merged).length, billLock: !!v?.billLock, backfill: backfill.state.active, locked: op.locked })}
           held={held.held}
           onDropHeld={() => void held.askDrop(askFor)}
@@ -1470,7 +1475,7 @@ export function CashierDeskPage() {
         setNewCard={setNewCard}
         rechargeId={rechargeId}
         setRechargeId={setRechargeId}
-        due={rechargeNeedOf(rechargeId, dueShown, depositOffset, paying ? pay : null, p?.deposits)}
+        due={rechargeNeedOf(rechargeId, dueShown, depositOffset, paying ? pay : null, awayPlan ? undefined : p?.deposits, awayPay.members?.find((m) => m.id === rechargeId)?.payCap)}
         refreshTeam={refreshTeam}
         topUp={topUp}
       />

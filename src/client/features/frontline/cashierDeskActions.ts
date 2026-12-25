@@ -56,7 +56,7 @@ import type { ReduceDraft } from './cashierDeskAdjust';
 import { moveBlock } from '../frontdesk/MoveLinesDialog';
 import { askPrepay, openPrepayReceipt } from './cashierDeskPrepay';
 import { askRefundRef } from './cashierDeskStay';
-import { askAwayPlan, awayMinutesLabel, awayPendingOf, awayTargetsOf, awayWalletOk, offerAwaySlip, type AwayPlan } from './cashierDeskAway';
+import { askAwayPlan, awayPendingOf, awayTargetsOf, type AwayPlan } from './cashierDeskAway';
 import { useFrontlineAltKeys } from './frontlineAltKeys';
 import { pinInto } from './deskMember';
 import { attachedTxIdsOf, type PayRow, type usePayRows } from '../frontdesk/payments';
@@ -192,7 +192,7 @@ export function cashierDeskCommands({
   /**
    * F2 外出（店主 2026-12-13 外出改版 AW2–AW7，cashierDeskAway.ts）：锁着的按 F2 就是「客人回来了？」→ 回车解锁（AW7）；
    * 没锁的照 CX78 按勾选（勾上的几张一起，一张都没勾就是开着的这张，AW6）：取各张此刻应收 → 「外出」那一问（一行写时长、放哪、应收）→
-   * 回车进收款区收预付（startAwayPay，收齐了锁牌，AW3）；「不收预付，只锁牌」直接锁（AW2）；「会员储值收预付」照旧单张收（AW4，问消费密码）。
+   * 回车进收款区收预付（startAwayPay，收齐了锁牌，AW3；会员卡也在那里收，AW19）；「不收预付，只锁牌」直接锁（AW2）。
    * 8.3.28 I05 起默认不限时；限时的最多 4 小时，到点不自动解锁（CX34）；锁的时候写手牌放在哪、锁完打保管条（CX35）；
    * 发卡台的「外出 / 返回」也跳到这一问（CX30）
    */
@@ -233,40 +233,10 @@ export function cashierDeskCommands({
     } catch (e) {
       return fail(e, '各张此刻的应收没取回来');
     }
-    const walletOk = awayWalletOk(x, targets, can('consume.create'));
-    const r = await askAwayPlan(askFor, { items, walletOk });
+    const r = await askAwayPlan(askFor, { items });
     if (!r) return;
     if (r.how === 'pay') return startAwayPay(r.plan);
-    if (r.how === 'none') return void lockAwayOnly(r.plan);
-    // AW4：会员储值收预付照旧单张收（问金额、消费密码），在收款区接上会员卡之前不倒退
-    const pay = await askPrepay({
-      x,
-      title: '外出 · 会员储值收预付',
-      askFor,
-      toast,
-      walletOk,
-      deductionRule: session.rules.deductionRule,
-      maxCents: board.data?.rules.tagDepositMaxCents,
-      askPin,
-      onlyWallet: true,
-    });
-    if (!pay || pay === 'none') return;
-    const { minutes, keepAt } = r.plan;
-    const deposit = { amount: pay.amount, method: pay.method, ref: '', kind: 'current_bill_prepay', ...(pay.expectedSplit ? { expectedSplit: pay.expectedSplit } : {}) };
-    const paid = `预付 ${formatYuan(pay.amount)}（${TAG_DEPOSIT_METHOD_LABELS[pay.method]}）`;
-    const done = await awayOp.submit((key) => ({
-      url: `/api/frontdesk/visits/${x.id}/away-lock`,
-      body: { clientKey: key, minutes, deposit, keepAt },
-      transient: pinInto(pay.pin, 'deposit'),
-      tagCodes: [x.tag.code],
-      summary: `外出锁牌 ${awayMinutesLabel(minutes)}，${paid}，手牌放在${keepAt}`,
-      amount: pay.amount,
-    }));
-    if (done) {
-      refreshTeam([x.id]);
-      toast({ tone: 'success', title: `手牌 ${x.tag.code} 已外出锁牌（${awayMinutesLabel(minutes)}）`, body: `${paid}；手牌放在${keepAt}，锁着期间这张牌不能再挂账` });
-      await offerAwaySlip(askFor, toast, '外出', [x.id]);
-    }
+    void lockAwayOnly(r.plan);
   };
   /**
    * F8 预付当前消费（8.3.28 I05）：按此刻应收收一笔预付（结账时照押金抵扣），可写谁付的；收完问要不要打确认单。

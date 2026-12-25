@@ -58,17 +58,22 @@ export interface PayMember {
   spendQuota?: SpendQuota | null;
   /** 按每笔充值分批的各批余额（docs/WALLET_LOTS.md）；没启用时没有这一项，照总额算 */
   lots?: LotBalance[] | null;
+  /** AW19：外出收预付——会员卡只付会员自己那张手牌的，最多付这么多（分）；照常结账、团员结账不带 */
+  payCap?: number;
 }
 
 /** 选储值会员时的说明：没有会员时的提示与规则 */
-interface WalletHint {
+export interface WalletHint {
   none: string;
   rule: string;
 }
 const VISIT_WALLET_HINT: WalletHint = { none: '本次结账的客人里没有会员。', rule: '只能用本次结账客人里的会员储值支付；同行朋友请合并到同一张结账单' };
 
-/** 这位会员这次最多能用储值付多少：可用余额（本金 + 赠金），当天充过值的再按储值额度封顶（8.0.4） */
-const walletCap = (m: PayMember) => Math.min(spendable(fundsOf(m)), m.spendQuota ? m.spendQuota.remaining : Number.MAX_SAFE_INTEGER);
+/** 这位会员这次最多能用储值付多少：可用余额（本金 + 赠金），当天充过值的再按储值额度封顶（8.0.4），外出收预付再按他自己那张封顶（AW19） */
+const walletCap = (m: PayMember) => Math.min(spendable(fundsOf(m)), m.spendQuota ? m.spendQuota.remaining : Number.MAX_SAFE_INTEGER, m.payCap ?? Number.MAX_SAFE_INTEGER);
+/** AW19：外出收预付时会员卡这一笔超过他自己那张手牌的应收（服务端 AWAY_WALLET_OWN 同一条）；没超、照常结账为 null */
+export const payCapProblem = (m: PayMember, cents: number): string | null =>
+  m.payCap !== undefined && cents > m.payCap ? `会员卡只付会员自己那张手牌的，最多 ${formatYuan(m.payCap)}；其余请用别的方式付` : null;
 
 /** 团员结账离场时挂的账、刷的会员卡转到这张单上的（CX100、CX103）：单位、会员、金额都照那时的整笔转，不能改、不能补齐、不能去掉 */
 const isCarried = (r: Pick<PayRow, 'method' | 'deposit'>): boolean => !!r.deposit && (r.method === 'on_account' || r.method === 'wallet');
@@ -362,6 +367,7 @@ export function usePayRows(opts: {
     // 8.3.26 I15 Bug 3：储值这一笔填的是 0、会员停用或余额 / 额度扣不了时，先说真实原因（原来只报「请填写金额」）
     if (r.method === 'wallet' && r.member && (c === null || c === undefined || c <= 0)) {
       if (r.member.status !== 'active') return '会员已停用';
+      if (r.member.payCap === 0) return '他自己那张没有要收的，请用别的方式付';
       if (walletCap(r.member) <= 0) return r.member.spendQuota && r.member.principalBalance + r.member.bonusBalance > 0 ? '今日充值可用额度已用完，请用别的方式付' : '储值余额为 ¥0，请用别的方式付';
     }
     if (c === null || c === undefined || c <= 0) return '请填写金额';
@@ -371,6 +377,8 @@ export function usePayRows(opts: {
       // 改了勾选的手牌（桌）后，原来选的会员可能已不在本次结账里
       if (opts.members && !opts.members.some((m) => m.id === r.member!.id)) return '这位会员不在本次结账的客人里，请重新选择';
       if (r.member.status !== 'active') return '会员已停用';
+      const over = payCapProblem(r.member, c);
+      if (over) return over;
       const s = splitOf(r, c);
       if (s && !s.ok) return `余额不足，还差 ¥${(s.shortfall / 100).toFixed(2)}`;
       // 充值当日的储值额度（8.0.4 需求表 04，HY02）：同一位会员几行储值合起来算，超了拦下并提示剩余额度
@@ -455,8 +463,11 @@ export function usePayRows(opts: {
       }
       setRows((list) => [...list, row]);
     });
-  /** 带好内容的一笔（8.0.21：预付的渠道订单默认带一行团购券） */
-  const addPreset = (method: CheckoutMethod, amount: number, patch: Partial<PayRow>) => setRows((list) => [...list, { ...newRow(method, amount), ...patch }]);
+  /**
+   * 带好内容的一笔（8.0.21：预付的渠道订单默认带一行团购券）。带回来的会员卡那笔记着退出收款时的会员：换成这一趟的
+   * （外出收预付和结账给的余额不是同一个口径，AW19）
+   */
+  const addPreset = (method: CheckoutMethod, amount: number, patch: Partial<PayRow>) => setRows((list) => refreshRowMembers([...list, { ...newRow(method, amount), ...patch }], opts.members));
   /** 自动带的几笔跟着账单换（防并发 BK18）：不是员工改的，不清结账的报错 */
   const syncPresets = (r: PresetSync) =>
     setRows((list) => [

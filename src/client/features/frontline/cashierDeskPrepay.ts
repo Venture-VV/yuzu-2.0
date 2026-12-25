@@ -84,8 +84,6 @@ export async function askPrepay(o: {
   full?: boolean;
   /** 收银台改版 CX61：储值收之前问消费密码（没设的回 undefined；不输、锁着的回 null） */
   askPin?: (memberId: number) => Promise<string | null | undefined>;
-  /** 外出改版 AW4：F2 那一问里选了「会员储值收预付」——只问金额，不再问怎么收 */
-  onlyWallet?: boolean;
 }): Promise<PrepayAnswer | 'none' | null> {
   const { x, title, askFor, toast } = o;
   const also = o.also ?? [];
@@ -167,16 +165,12 @@ export async function askPrepay(o: {
   }
   const split = also.length ? splitPrepay(amount, shares) : undefined;
   const splitText = split ? `：${split.map((p) => `${p.code} ${formatYuan(p.amount)}`).join('、')}` : '';
-  const method = (
-    o.onlyWallet && o.walletOk && !split
-      ? 'wallet'
-      : await askFor({
-          title,
-          prompt: `预付 ${formatYuan(amount)}${splitText}，怎么收？`,
-          // 几张一起付的不能用储值（储值只扣这张手牌上会员自己的）
-          options: TAG_DEPOSIT_METHODS.filter((k) => k !== 'wallet' || (o.walletOk && !split)).map((k) => ({ label: TAG_DEPOSIT_METHOD_LABELS[k], value: k })),
-        })
-  ) as TagDepositMethod | null;
+  const method = (await askFor({
+    title,
+    prompt: `预付 ${formatYuan(amount)}${splitText}，怎么收？`,
+    // 几张一起付的不能用储值（储值只扣这张手牌上会员自己的）
+    options: TAG_DEPOSIT_METHODS.filter((k) => k !== 'wallet' || (o.walletOk && !split)).map((k) => ({ label: TAG_DEPOSIT_METHOD_LABELS[k], value: k })),
+  })) as TagDepositMethod | null;
   if (!method || !TAG_DEPOSIT_METHODS.includes(method)) return null;
   if (split) return { amount, method, payerNote, split };
   if (method === 'wallet' && x.member) {
