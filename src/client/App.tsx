@@ -71,6 +71,7 @@ const GroupBookingsPage = lazyPage(() => import('./features/frontdesk/GroupBooki
 const PoolDeskPage = lazyPage(() => import('./features/frontline/PoolDeskPage').then((m) => m.PoolDeskPage));
 const ScreenDeskPage = lazyPage(() => import('./features/frontline/ScreenDeskPage').then((m) => m.ScreenDeskPage));
 const BarDeskPage = lazyPage(() => import('./features/frontline/BarDeskPage').then((m) => m.BarDeskPage));
+const RefundRequestsPage = lazyPage(() => import('./features/refund-approval/RefundRequestsPage').then((m) => m.RefundRequestsPage));
 const CashierRequestsPage = lazyPage(() => import('./features/frontdesk/CashierRequests').then((m) => m.CashierRequestsPage));
 const ComplaintsPrintPage = lazyPage(() => import('./features/print/ComplaintsPrintPage').then((m) => m.ComplaintsPrintPage));
 const CsReviewsPrintPage = lazyPage(() => import('./features/print/CsReviewsPrintPage').then((m) => m.CsReviewsPrintPage));
@@ -716,6 +717,8 @@ const router = createBrowserRouter([
       ...replacedRoutes('complaints', <ComplaintDeskPage />),
       // 收银申请（8.2.30，docs/V8230_CASHIER.md 第 2 节）：没权限的收银员申请退款、反结账，值班经理批准或驳回
       { path: 'cashier-requests', element: <CashierRequestsPage /> },
+      // 退储值审批、每日核对（docs/WALLET_LOTS.md 第 6 节）
+      { path: 'refund-requests', element: <RefundRequestsPage /> },
       // 团队预订（8.3.38 I09）：管家套餐与团队预订；按预订发牌在发卡台的「团队」页签（/crm/frontdesk?tab=groups）
       { path: 'group-bookings', element: <GroupBookingsPage /> },
       // 前端线第二波：钟房、房态的新版（两页一起换；8.3.23 换到原地址、旧版删了，QM9、QM10）

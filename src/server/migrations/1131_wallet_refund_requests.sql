@@ -4,7 +4,7 @@
 --   ② wallet_refund_request_events：每一步一条（谁、什么时候、意见），只追加；
 --   ③ wallet_refund_checks：当场授权的退储值，财务第二天逐张核对的记录，只追加；
 --   ④ 操作编号与「确认作废」加 refund_request（申请单的每一步）、refund_check（每日核对）；
---   ⑤ 新权限「核对退储值」（member.refund.review）给财务部负责人与员工；「批准退储值」（member.refund.approve）只有店主，不另加岗位。
+--   ⑤ 新权限「核对退储值」（memberRefund.review）给财务部负责人与员工；「批准退储值」（memberRefund.approve）只有店主，不另加岗位。
 -- 只在后台填的启用日期（walletLotsFrom）到了以后才会有申请单；没启用时这几张表是空的。
 -- 外键、CHECK 先 NOT VALID，1132 再 VALIDATE；外键各建索引。
 -- 风险已知：只加表、加岗位的建议权限、放宽两条取值约束，不改已有数据。
@@ -146,13 +146,13 @@ END $$;
 -- ───────────── ⑤ 岗位的建议权限 ─────────────
 INSERT INTO position_config_log (staff_id, action, position_key, detail)
 SELECT NULL, 'suggestions', c.key,
-  jsonb_build_object('added', '["member.refund.review"]'::jsonb, 'removed', '[]'::jsonb, 'note', '财务核对退储值（店主 2026-12-25，迁移 1131）')
+  jsonb_build_object('added', '["memberRefund.review"]'::jsonb, 'removed', '[]'::jsonb, 'note', '财务核对退储值（店主 2026-12-25，迁移 1131）')
 FROM position_catalog c
 WHERE c.key IN ('finance.lead', 'finance.staff')
-  AND NOT EXISTS (SELECT 1 FROM position_suggestions s WHERE s.position_key = c.key AND s.permission = 'member.refund.review')
+  AND NOT EXISTS (SELECT 1 FROM position_suggestions s WHERE s.position_key = c.key AND s.permission = 'memberRefund.review')
 ORDER BY c.key COLLATE "C";
 INSERT INTO position_suggestions (position_key, permission)
-SELECT l.position_key, 'member.refund.review'
+SELECT l.position_key, 'memberRefund.review'
 FROM position_config_log l
 WHERE l.action = 'suggestions' AND l.detail->>'note' = '财务核对退储值（店主 2026-12-25，迁移 1131）'
 ON CONFLICT DO NOTHING;

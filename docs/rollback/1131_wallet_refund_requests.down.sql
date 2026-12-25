@@ -32,9 +32,9 @@ BEGIN
 END $$;
 DELETE FROM position_suggestions s USING position_config_log l
 WHERE l.action = 'suggestions' AND l.detail->>'note' = '财务核对退储值（店主 2026-12-25，迁移 1131）'
-  AND s.position_key = l.position_key AND s.permission = 'member.refund.review';
+  AND s.position_key = l.position_key AND s.permission = 'memberRefund.review';
 INSERT INTO position_config_log (staff_id, action, position_key, detail)
-SELECT DISTINCT NULL::bigint, 'suggestions', l.position_key, jsonb_build_object('added', '[]'::jsonb, 'removed', '["member.refund.review"]'::jsonb, 'note', '回滚迁移 1131')
+SELECT DISTINCT NULL::bigint, 'suggestions', l.position_key, jsonb_build_object('added', '[]'::jsonb, 'removed', '["memberRefund.review"]'::jsonb, 'note', '回滚迁移 1131')
 FROM position_config_log l WHERE l.action = 'suggestions' AND l.detail->>'note' = '财务核对退储值（店主 2026-12-25，迁移 1131）';
 DROP TABLE wallet_refund_checks;
 DROP TABLE wallet_refund_request_events;

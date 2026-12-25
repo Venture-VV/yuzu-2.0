@@ -94,11 +94,19 @@ export async function approvalNeeds(db: Db, deps: Deps, memberId: number, plan: 
     if (text) needs.push({ kind: 'route', text });
   }
   if (policy.invoice === 'hold') {
-    const ids = plan.lots.filter((l) => l.out > 0 && l.rechargeId !== null).map((l) => l.rechargeId!);
-    const invoices = await activeRechargeInvoices(db, ids);
-    if (invoices.length) needs.push({ kind: 'invoice', text: `开过发票还没红冲：${invoices.map((i) => i.invoiceNo || '（没登记号码）').join('、')}` });
+    const text = await openInvoices(db, plan);
+    if (text) needs.push({ kind: 'invoice', text: `开过发票还没红冲：${text}` });
   }
   return needs;
+}
+
+/** 要退的充值上还有效的发票（号码连起来）；没有返回 null。先锁充值行，和登记已开、交服务商串行（sales-invoices.ts 的 loadSource） */
+async function openInvoices(db: Db, plan: LotRefundPlan): Promise<string | null> {
+  const ids = plan.lots.filter((l) => l.out > 0 && l.rechargeId !== null).map((l) => l.rechargeId!);
+  if (!ids.length) return null;
+  await db`SELECT id FROM recharges WHERE id IN ${db(ids)} ORDER BY id FOR KEY SHARE`;
+  const invoices = await activeRechargeInvoices(db, ids);
+  return invoices.length ? invoices.map((i) => i.invoiceNo || i.requestNo).join('、') : null;
 }
 
 /** 这一行为什么不能照原收款方式退；能退返回 null */
@@ -157,8 +165,8 @@ const same = (a: number | null, b: number) => a !== null && Number(a) === b;
 
 /** 此刻这个人能对这张单做什么；轮到他但前面的步骤是他做的，写明为什么不能 */
 function actionsOf(q: Pick<Row, 'status' | 'requestedBy' | 'reviewedBy'>, actor: Actor): { actions: RefundRequestAction[]; notice: string | null } {
-  const review = can(actor, 'member.refund.review');
-  const approve = can(actor, 'member.refund.approve');
+  const review = can(actor, 'memberRefund.review');
+  const approve = can(actor, 'memberRefund.approve');
   const refund = can(actor, 'member.refund');
   const mine = same(q.requestedBy, actor.id);
   const actions: RefundRequestAction[] = [];
@@ -183,7 +191,7 @@ function actionsOf(q: Pick<Row, 'status' | 'requestedBy' | 'reviewedBy'>, actor:
   return { actions, notice };
 }
 
-const seesAccount = (q: Pick<Row, 'requestedBy'>, actor: Actor) => can(actor, 'member.refund.review') || can(actor, 'member.refund.approve') || same(q.requestedBy, actor.id);
+const seesAccount = (q: Pick<Row, 'requestedBy'>, actor: Actor) => can(actor, 'memberRefund.review') || can(actor, 'memberRefund.approve') || same(q.requestedBy, actor.id);
 
 async function toViews(db: Db, rows: readonly Row[], actor: Actor): Promise<RefundRequestView[]> {
   if (!rows.length) return [];
@@ -274,14 +282,11 @@ const SubmitInput = z.object({
     .pipe(z.string().max(40, '收款账号最多 40 位')),
   payeeReason: short(200, '原因'),
 });
-export type RefundRequestInput = z.input<typeof SubmitInput>;
 
 const step = (type: 'refund_request' | 'refund_check', key: string, payload: unknown, ctx: OpContext) => ({ key, type, requestHash: hashRequest(payload), staffId: ctx.actor.id }) as const;
 
 const snapshotOf = (plan: LotRefundPlan): RefundRequestPlan => ({
-  lots: plan.lots
-    .filter((l) => l.out > 0)
-    .map((l) => ({ lotId: l.lotId, docNo: l.docNo, date: l.date, paid: l.paid, spent: l.spent, out: l.out, converted: l.converted, bonusVoid: l.bonusVoid })),
+  lots: plan.lots.filter((l) => l.out > 0).map((l) => ({ lotId: l.lotId, docNo: l.docNo, date: l.date, paid: l.paid, spent: l.spent, out: l.out, converted: l.converted, bonusVoid: l.bonusVoid })),
   lines: plan.lines.map((l) => ({ source: l.source, id: l.id, docNo: l.docNo, method: l.method, channel: l.channel, amount: l.amount })),
   out: plan.out,
   converted: plan.converted,
@@ -339,8 +344,23 @@ export async function submitRefundRequest(deps: Deps, memberId: number, raw: unk
       );
       await addEvent(tx, id, 'submit', ctx, input.note, at);
       // 审计不写收款账号
-      await audit(tx, ctx, id, date, { step: 'submit', docNo: requestNo, memberName: member.name, amount: plan.out, route, needs: needs.map((n) => n.text), ...(pay.payeeReason ? { payeeReason: pay.payeeReason } : {}) });
-      await tell(tx, await holdersOf(tx, 'member.refund.review', ctx.actor.id), { id, requestNo, memberName: member.name, amount: plan.out }, '待核对', `${ctx.actor.displayName}提交，${needs[0]!.text}`, true);
+      await audit(tx, ctx, id, date, {
+        step: 'submit',
+        docNo: requestNo,
+        memberName: member.name,
+        amount: plan.out,
+        route,
+        needs: needs.map((n) => n.text),
+        ...(pay.payeeReason ? { payeeReason: pay.payeeReason } : {}),
+      });
+      await tell(
+        tx,
+        await holdersOf(tx, 'memberRefund.review', ctx.actor.id),
+        { id, requestNo, memberName: member.name, amount: plan.out },
+        '待核对',
+        `${ctx.actor.displayName}提交，${needs[0]!.text}`,
+        true,
+      );
       await saveErpOp(tx, op, id);
       return { id, replayed: false };
     });
@@ -351,7 +371,7 @@ export async function submitRefundRequest(deps: Deps, memberId: number, raw: unk
 }
 
 /** 公司转账的收款资料：收款人要和付款人一致，不一致要写原因（CZT8） */
-function payeeOf(i: z.output<typeof SubmitInput>) {
+function payeeOf(i: Omit<z.output<typeof SubmitInput>, 'clientKey'>) {
   if (i.payerName.length < 2) throw badRequest('不能原路退，要由公司转账：请填当时付款的人');
   if (i.payeeName.length < 2 || i.payeeBank.length < 2 || i.payeeAccount.length < 6) throw badRequest('请填收款人、开户行和收款账号');
   if (samePerson(i.payerName, i.payeeName)) return { ...i, payeeName: i.payerName, payeeReason: '' };
@@ -409,12 +429,12 @@ export async function decideRefundRequest(deps: Deps, id: number, raw: unknown, 
     const requester = Number(q.requestedBy);
     if (action === 'review') {
       await tx`UPDATE wallet_refund_requests SET status = 'reviewed', reviewed_by = ${ctx.actor.id} WHERE id = ${id}`;
-      const next = (await holdersOf(tx, 'member.refund.approve', ctx.actor.id)).filter((s) => s !== requester);
+      const next = (await holdersOf(tx, 'memberRefund.approve', ctx.actor.id)).filter((s) => s !== requester);
       await tell(tx, next, q, '待批准', `${q.requestedByName}提交，${ctx.actor.displayName}已核对`, true);
     } else if (action === 'approve') {
       const status: RefundRequestStatus = q.route === 'transfer' ? 'awaiting_payment' : 'approved';
       await tx`UPDATE wallet_refund_requests SET status = ${status}, approved_by = ${ctx.actor.id} WHERE id = ${id}`;
-      if (q.route === 'transfer') await tell(tx, await holdersOf(tx, 'member.refund.review', ctx.actor.id), q, '待打款', `${ctx.actor.displayName}已批准，请从公司账户转账`, true);
+      if (q.route === 'transfer') await tell(tx, await holdersOf(tx, 'memberRefund.review', ctx.actor.id), q, '待打款', `${ctx.actor.displayName}已批准，请从公司账户转账`, true);
       else await tell(tx, [requester], q, '已批准', '可以给客人办理退款了', true);
     } else {
       const status: RefundRequestStatus = action === 'reject' ? 'rejected' : 'withdrawn';
@@ -471,11 +491,24 @@ function assertSamePlan(q: Row, now: LotRefundPlan): void {
 }
 
 /** 照这张批准过的申请出退储值单、解开锁住的批（会员、申请单已锁） */
-async function settle(tx: Tx, deps: Deps, q: Row, ctx: OpContext, at: Date, extra: Omit<Parameters<typeof createLotRefundTx>[2]['input'], 'mode' | 'reasonName' | 'expectedOut' | 'note'>, shiftId: number | null): Promise<number> {
+async function settle(
+  tx: Tx,
+  deps: Deps,
+  q: Row,
+  ctx: OpContext,
+  at: Date,
+  extra: Omit<Parameters<typeof createLotRefundTx>[2]['input'], 'mode' | 'reasonName' | 'expectedOut' | 'note'>,
+  shiftId: number | null,
+): Promise<number> {
   const id = Number(q.id);
   const memberId = Number(q.memberId);
   const plan = await planLotRefund(tx, deps, memberId, { mode: q.mode, reasonName: q.reasonName }, { at, requestId: id, policy: q.policy });
   assertSamePlan(q, plan);
+  // 批准以后才开的发票，店主没有放行过：先红冲，或者重新走申请
+  if (q.policy.invoice === 'hold' && !q.needs.some((n) => n.kind === 'invoice')) {
+    const invoices = await openInvoices(tx, plan);
+    if (invoices) throw conflict('REQUEST_INVOICED', `提交申请以后又开了发票（${invoices}）：先红冲再退，或者撤回后重新提交、由店主放行`);
+  }
   const refundId = await createLotRefundTx(tx, deps, {
     memberId,
     input: { mode: q.mode, reasonName: q.reasonName, note: q.note, expectedOut: Number(q.amount), ...extra },
@@ -628,12 +661,12 @@ const CheckQuery = z.object({ date: dateSchema('日期').optional() });
 
 export function registerRefundApprovalRoutes(app: FastifyInstance, deps: Deps) {
   const { sql } = deps;
-  const readers = guardAny('member.refund', 'member.refund.review', 'member.refund.approve');
+  const readers = guardAny('member.refund', 'memberRefund.review', 'memberRefund.approve');
   const idOf = (req: { params: unknown }) => parse(idParam, req.params).id;
   const respond = async (actor: Actor, r: { id: number; replayed: boolean }) => ({ request: await getRefundRequest(sql, r.id, actor), replayed: r.replayed });
   // 转账凭证：财务、店主看得到（传的人本来就看得到）
   registerAttachmentRef(VOUCHER_REF, async (db, actor, refId) => {
-    if (!can(actor, 'member.refund.review') && !can(actor, 'member.refund.approve')) return false;
+    if (!can(actor, 'memberRefund.review') && !can(actor, 'memberRefund.approve')) return false;
     const [q] = await db`SELECT 1 FROM wallet_refund_requests WHERE id = ${refId} AND store_id = ${currentStoreId()}`;
     return !!q;
   });
@@ -642,7 +675,7 @@ export function registerRefundApprovalRoutes(app: FastifyInstance, deps: Deps) {
   app.post('/api/members/:id/refund-requests', { preHandler: guard('member.refund') }, async (req) => respond(req.actor, await submitRefundRequest(deps, idOf(req), req.body, ctxOf(req))));
   app.post('/api/refund-requests/:id/decide', { preHandler: readers }, async (req) => respond(req.actor, await decideRefundRequest(deps, idOf(req), req.body, ctxOf(req))));
   app.post('/api/refund-requests/:id/complete', { preHandler: guard('member.refund') }, async (req) => respond(req.actor, await completeRefundRequest(deps, idOf(req), req.body, ctxOf(req))));
-  app.post('/api/refund-requests/:id/pay', { preHandler: guard('member.refund.review') }, async (req) => respond(req.actor, await payRefundRequest(deps, idOf(req), req.body, ctxOf(req))));
-  app.get('/api/refund-checks', { preHandler: guard('member.refund.review') }, async (req) => refundCheckList(deps, req.actor, parse(CheckQuery, req.query ?? {}).date));
-  app.post('/api/refund-checks/:id', { preHandler: guard('member.refund.review') }, async (req) => checkRefund(deps, idOf(req), req.body, ctxOf(req)));
+  app.post('/api/refund-requests/:id/pay', { preHandler: guard('memberRefund.review') }, async (req) => respond(req.actor, await payRefundRequest(deps, idOf(req), req.body, ctxOf(req))));
+  app.get('/api/refund-checks', { preHandler: guard('memberRefund.review') }, async (req) => refundCheckList(deps, req.actor, parse(CheckQuery, req.query ?? {}).date));
+  app.post('/api/refund-checks/:id', { preHandler: guard('memberRefund.review') }, async (req) => checkRefund(deps, idOf(req), req.body, ctxOf(req)));
 }

@@ -120,8 +120,8 @@ export const PERMISSION_COLUMN: Record<Permission, PermissionColumn> = {
   'consume.customAmount': 'entry',
   'member.refund': 'entry',
   // 退储值审批（店主 2026-12-24）：财务的账务录入；批准只有总裁
-  'member.refund.review': 'entry',
-  'member.refund.approve': 'approve',
+  'memberRefund.review': 'entry',
+  'memberRefund.approve': 'approve',
   'member.card': 'entry',
   'countcard.sell': 'entry',
   'platform.redeem': 'entry',
@@ -655,7 +655,7 @@ const BASE_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>, readonly P
     'expense.manage',
     'petty.manage',
     'payable.manage',
-    'member.refund.review',
+    'memberRefund.review',
     'invoice.manage',
     'invoice.issue',
     'ar.manage',
@@ -678,7 +678,7 @@ const BASE_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>, readonly P
     'expense.manage',
     'petty.manage',
     'payable.manage',
-    'member.refund.review',
+    'memberRefund.review',
     'invoice.manage',
     'invoice.issue',
     'ar.manage',
@@ -993,7 +993,17 @@ export function positionsOfDepartment(dept: PositionDepartment): PositionKey[] {
 }
 
 /** 总经办按列取默认权限时，排除专用账号权限、需单独授予的董事会看板权限，以及只给财务与店主的退储值审批（CZT7）。 */
-const GMO_EXCLUDE: readonly Permission[] = ['member.lookup', 'studio.edit', 'location.report', 'technician.roomTerminal', 'board.read', 'board.submit', 'board.review', 'member.refund.review', 'member.refund.approve'];
+const GMO_EXCLUDE: readonly Permission[] = [
+  'member.lookup',
+  'studio.edit',
+  'location.report',
+  'technician.roomTerminal',
+  'board.read',
+  'board.submit',
+  'board.review',
+  'memberRefund.review',
+  'memberRefund.approve',
+];
 function gmoDefaults(all: readonly Permission[]): Permission[] {
   const cols = positionOf('gmo').columns;
   return all.filter((p) => cols.includes(PERMISSION_COLUMN[p]) && !GMO_EXCLUDE.includes(p));
