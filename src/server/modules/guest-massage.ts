@@ -11,7 +11,7 @@
 //         与 clock_kind 区分加单钟/加双钟动态算价，实时挂账顺延钟单时长，并 0.5 秒双向推送康美与全店对客屏。
 
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { defaultTier, type ClockKind } from '@shared/catalog';
 import { EXTEND_MODES, itemClockCategory, plannedEndIso, quoteExtension, type ExtendMode } from '@shared/clockroom';
@@ -43,7 +43,7 @@ import {
 import { ROLE_LABELS } from '@shared/labels';
 import { can } from '@shared/permissions';
 import { isLobbyBusinessType } from '@shared/room-center';
-import { DEVICE_KEY_PATTERN, maskTag, ROOM_TERMINAL_DEVICE_COOKIE } from '@shared/room-terminal';
+import { maskTag } from '@shared/room-terminal';
 import { isTechnicianBusinessType, spaceLabel } from '@shared/spaces';
 import { canServe, tierFor } from '@shared/technicians';
 import { isUniqueViolation, type Db, type Tx } from '../db';
@@ -85,18 +85,17 @@ import {
 import { itemCategoryOptions } from './item-room-groups';
 import { loadPricedItems, priceLine } from './pricing';
 import { groupDispatchOf } from './room-dispatch';
-import { bindDevice, bindOptions, bindWindowOf, deviceOf, requireBound, touchTerminalSeen, type Bound } from './room-terminal';
+import { guestMassageTerminalGuard, registerGuestMassageDeviceRoutes } from './guest-massage-device';
+import { deviceOf, requireBound, touchTerminalSeen, type Bound } from './room-terminal';
 import { sendTechnicianPhoto } from './technician-ranking';
 import { loadTechnicianRules, loadTechnicians } from './technicians';
 
 export { guestMassageView, loadGuestMassageConfig };
 
-/** 同房双 APK 共绑 Cookie（不踢掉另一只 APK 或包房终端），只发给 /api/room-terminal 路径 */
+/** 同房双 APK 共绑 Cookie（2026-12-23 以前在电视上绑的第二只 APK 还在用；新绑的改用设备钥匙，见 guest-massage-device.ts） */
 export const GUEST_MASSAGE_COBIND_COOKIE = 'yuzu_gm_space';
-const COBIND_COOKIE_DAYS = 365;
 const COBIND_PATTERN = /^(\d+):([0-9a-f]{32})$/;
 const UNLOCK_TOKEN_PATTERN = /^[0-9a-f]{64}$/;
-const GUEST_ROOM_TYPE = '客房';
 const MAX_SCHEDULE_AHEAD_MS = 12 * 60 * 60_000;
 const MAX_SCHEDULE_PAST_MS = 5 * 60_000;
 
@@ -115,13 +114,16 @@ const ModeSchema = z.enum(GUEST_MASSAGE_MODES, '按摩模式不正确');
 async function resolveBoundSpace(db: Db, req: FastifyRequest): Promise<BoundSpaceInfo> {
   const actor = req.actor;
   const store = currentStoreId();
-  let bound: Bound | null = null;
-  try {
-    bound = await requireBound(db, actor, deviceOf(req));
-  } catch {
-    bound = null;
+  // 设备钥匙认出的电视（店主 2026-12-23）：位置在读会话那一步就认好了；没带钥匙的照旧按登录与原来的 Cookie 认（2026-12-23 以前绑的）
+  let bound: Bound | null = req.gmDevice?.bound ?? null;
+  if (!bound && !req.gmDevice) {
+    try {
+      bound = await requireBound(db, actor, deviceOf(req));
+    } catch {
+      bound = null;
+    }
   }
-  if (!bound) {
+  if (!bound && !req.gmDevice) {
     const raw = req.cookies[GUEST_MASSAGE_COBIND_COOKIE];
     const m = raw ? COBIND_PATTERN.exec(raw) : null;
     if (m) {
@@ -139,64 +141,13 @@ async function resolveBoundSpace(db: Db, req: FastifyRequest): Promise<BoundSpac
       }
     }
   }
-  if (!bound) throw conflict('TERMINAL_NOT_BOUND', '这台设备还没绑房间 / 床位：请用终端号登录后选定房间或床位');
+  if (!bound) throw conflict('TERMINAL_NOT_BOUND', '这台电视还没绑位置：请管理员在后台输入电视上显示的终端号');
   const [sp] = await db<{ code: string; displayName: string; businessType: string }[]>`
     SELECT coalesce(bed_no, code) AS code, display_name, business_type FROM spaces WHERE id = ${bound.spaceId} AND store_id = ${store}`;
   if (!sp) throw conflict('TERMINAL_NOT_BOUND', '绑定的房间已不存在，请重新绑定');
   await touchTerminalSeen(db, bound.id);
   const label = isLobbyBusinessType(sp.businessType) ? sp.code : spaceLabel(sp.code, sp.displayName);
   return { ...bound, code: sp.code, label, businessType: sp.businessType };
-}
-
-const GuestBindInput = z.object({
-  deviceKey: z.string('缺少设备钥匙，请刷新后重试').regex(DEVICE_KEY_PATTERN, '设备钥匙不正确，请刷新后重试'),
-  spaceId: z.number('请选择房号 / 床位').int().positive('请选择房号 / 床位'),
-  replace: z.boolean().default(false),
-  /** 同终端号下已有终端绑在这间房时共绑（不踢掉另一只 APK 或包房终端） */
-  coBind: z.boolean().default(true),
-});
-
-/** 对客按摩 APK 绑房：支持技师房、休息大厅床位与客房；同终端号已在用的房间默认共绑，互不踢出 */
-async function bindGuestMassageDevice(deps: Deps, req: FastifyRequest, reply: FastifyReply, raw: unknown, ctx: OpContext): Promise<{ mode: 'primary' | 'cobind' }> {
-  const input = parse(GuestBindInput, raw);
-  const bindable = await bindWindowOf(deps.sql, req);
-  const store = currentStoreId();
-  const actor = ctx.actor;
-  const setCookie = (name: string, value: string) =>
-    reply.setCookie(name, value, {
-      httpOnly: true,
-      sameSite: 'strict',
-      secure: req.protocol === 'https' || deps.config.cookieSecure,
-      path: '/api/room-terminal',
-      maxAge: COBIND_COOKIE_DAYS * 86_400,
-    });
-
-  if (input.coBind && !input.replace && actor.role === 'room_terminal' && bindable.secondsLeft > 0) {
-    const [existing] = await deps.sql<{ id: number; spaceId: number; deviceHash: string | null }[]>`
-      SELECT id, space_id, device_hash FROM room_terminals
-      WHERE space_id = ${input.spaceId} AND staff_id = ${actor.id} AND store_id = ${store} AND active AND device_hash IS NOT NULL
-      ORDER BY id DESC LIMIT 1`;
-    if (existing?.deviceHash && existing.deviceHash.length >= 32) {
-      const [sp] = await deps.sql<{ businessType: string; active: boolean; deleted: boolean }[]>`
-        SELECT business_type, active, deleted_at IS NOT NULL AS deleted FROM spaces WHERE id = ${input.spaceId} AND store_id = ${store}`;
-      if (
-        sp &&
-        sp.active &&
-        !sp.deleted &&
-        (isTechnicianBusinessType(sp.businessType) || isLobbyBusinessType(sp.businessType) || sp.businessType === GUEST_ROOM_TYPE || (await groupDispatchOf(deps.sql, input.spaceId)))
-      ) {
-        setCookie(GUEST_MASSAGE_COBIND_COOKIE, `${Number(existing.id)}:${existing.deviceHash.slice(0, 32)}`);
-        return { mode: 'cobind' };
-      }
-    }
-  }
-
-  const key = await bindDevice(deps, { deviceKey: input.deviceKey, spaceId: input.spaceId, replace: input.replace }, ctx, bindable, req.cookies[ROOM_TERMINAL_DEVICE_COOKIE] ?? null, {
-    allowGuestRooms: true,
-  });
-  setCookie(ROOM_TERMINAL_DEVICE_COOKIE, key);
-  reply.clearCookie(GUEST_MASSAGE_COBIND_COOKIE, { path: '/api/room-terminal' });
-  return { mode: 'primary' };
 }
 
 // ───────────────────────── 配置写入 ─────────────────────────
@@ -1105,12 +1056,22 @@ const CatalogLiveQuery = z.object({ mode: ModeSchema.default('room'), since: z.s
 
 export function registerGuestMassageRoutes(app: FastifyInstance, deps: Deps) {
   const { sql } = deps;
-  const terminal = guard('technician.roomTerminal');
+  // 电视凭设备钥匙认（店主 2026-12-23）；没带钥匙的照旧按终端号登录（2026-12-23 以前在电视上绑的，登录过期以前还能用）
+  const terminal = guestMassageTerminalGuard(guard('technician.roomTerminal'));
   const boundOfReq = (req: FastifyRequest) => resolveBoundSpace(sql, req);
 
-  // 终端侧：绑房（含客房 + 同房共绑）、快照目录、≤ 0.5 秒实时长轮询目录、照片代理、权限卡解锁、手牌校验、下单与二次确认加钟
-  app.get('/api/room-terminal/guest-massage/rooms', { preHandler: terminal }, async (req) => bindOptions(sql, req.actor, await bindWindowOf(sql, req), { allowGuestRooms: true }));
-  app.post('/api/room-terminal/guest-massage/bind', { preHandler: terminal }, async (req, reply) => bindGuestMassageDevice(deps, req, reply, req.body, ctxOf(req)));
+  // 电视的设备状态与领号（不用登录）、后台输入终端号绑定与解绑
+  registerGuestMassageDeviceRoutes(app, deps, async (req) => {
+    if (!req.hasSession || req.gmDevice?.bound || !can(req.actor, 'technician.roomTerminal')) return null;
+    try {
+      const b = await resolveBoundSpace(sql, req);
+      return { staffId: req.actor.id, terminalId: b.id, spaceId: b.spaceId };
+    } catch {
+      return null;
+    }
+  });
+
+  // 终端侧：快照目录、≤ 0.5 秒实时长轮询目录、照片代理、权限卡解锁、手牌校验、下单与二次确认加钟（绑位置改在后台做，见 guest-massage-device.ts）
 
   app.get('/api/room-terminal/guest-massage', { preHandler: terminal }, async (req, reply) => {
     reply.header('cache-control', 'no-store');

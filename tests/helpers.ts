@@ -971,6 +971,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '1084_dept_items_validate.sql',
   '1085_request_line_stops.sql',
   '1086_request_line_stops_validate.sql',
+  '1087_guest_massage_devices.sql',
+  '1088_guest_massage_devices_validate.sql',
   '1089_desk_conflict_daily.sql',
   '1094_device_config_op.sql',
   '1095_device_config_op_validate.sql',
