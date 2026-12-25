@@ -22,7 +22,7 @@ import {
   type RoomListScope,
 } from '@shared/room-list-import';
 import type { RoomPriceTableView } from '@shared/room-groups';
-import { MAX_BUSINESS_TYPE, ROOM_BUSINESS_TYPE } from '@shared/spaces';
+import { MAX_BUSINESS_TYPE, ROOM_BUSINESS_TYPE, ROOM_UNLINK_HINT } from '@shared/spaces';
 import type { Db } from '../db';
 import { guardAny } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
@@ -275,7 +275,8 @@ async function computeRoomListPreview(deps: Deps, db: Db, f: { fileName: string;
   const busy = checkBusyIds.length ? await busySpaceIds(db, deps, checkBusyIds) : new Set<number>();
 
   const touchedSpaceIds = [...new Set([...planned.filter((p) => p.space).map((p) => p.space!.id), ...removed.map((r) => r.spaceId)])];
-  const hotelRooms = touchedSpaceIds.length ? await db<{ spaceId: number; roomNo: string }[]>`SELECT space_id, room_no FROM rooms WHERE active AND space_id IN ${db(touchedSpaceIds)}` : [];
+  // 停用着、还挂着空间的客房房间一样挡（JG63，与价格表同一条）
+  const hotelRooms = touchedSpaceIds.length ? await db<{ spaceId: number; roomNo: string }[]>`SELECT space_id, room_no FROM rooms WHERE space_id IN ${db(touchedSpaceIds)}` : [];
   const hotelBySpace = new Map(hotelRooms.map((r) => [Number(r.spaceId), r.roomNo]));
 
   for (const p of planned) {
@@ -286,14 +287,14 @@ async function computeRoomListPreview(deps: Deps, db: Db, f: { fileName: string;
     if (p.space && (p.action === 'move' || p.action === 'restore' || btChanged)) {
       const roomNo = hotelBySpace.get(p.space.id);
       if (roomNo && p.targetBusinessType !== ROOM_BUSINESS_TYPE) {
-        blocked.push({ code: p.src.code, row: p.src.row, reason: `${p.src.code} 挂着客房房间「${roomNo}」，不能移出客房类型` });
+        blocked.push({ code: p.src.code, row: p.src.row, reason: `${p.src.code} 挂着客房房间「${roomNo}」，不能移出客房类型：${ROOM_UNLINK_HINT}` });
       }
     }
   }
   for (const r of removed) {
     if (busy.has(r.spaceId)) blocked.push({ code: r.code, row: 0, reason: `${r.code} 有人在用，不能去掉` });
     const roomNo = hotelBySpace.get(r.spaceId);
-    if (roomNo) blocked.push({ code: r.code, row: 0, reason: `${r.code} 挂着客房房间「${roomNo}」，不能直接去掉（请先在客房里停用或解除挂接）` });
+    if (roomNo) blocked.push({ code: r.code, row: 0, reason: `${r.code} 挂着客房房间「${roomNo}」，不能直接去掉：${ROOM_UNLINK_HINT}` });
   }
 
   const created = planned

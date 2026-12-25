@@ -75,7 +75,7 @@ import { roomOvernightOf, waiveRoomFeeLineTx } from './room-overnight';
 import { assertDesignatedIdle, assertNoBookingClash, conflictText, guestConflicts, remainingMinutes } from './room-center-conflicts';
 import { assertItemsFitRoom, claimRoomForItem, takeHeldRoom, type RoomFitOverrideRecord } from './room-waits';
 import { recordAwaitAssignCutInTx } from './vip-queue-state';
-import { refuseAsStatusOnly } from './room-center-cards';
+import { refuseAsStatusOnly, refuseOpening } from './room-center-cards';
 import { memberGradeBadges } from './membership';
 import { tagCodeInput, visitOfTag } from './room-tag-guest';
 import { plannedEndMs } from '@shared/clockroom';
@@ -357,7 +357,7 @@ export async function registerRoom(deps: Deps, spaceId: number, raw: unknown, ct
     // 加锁顺序：若关联技师预约，在锁房态行（space_room_states）之前先锁 bookings 行，与 bookings 模块同向
     const lockedBookings = await lockBookingsForRoomTx(tx, [input.bookingId]);
     const opened = await openRooms(tx, today, [spaceId]);
-    const plan = await prepareRegister(tx, deps, { spaceId, input, opened, at, ctx });
+    const plan = await prepareRegister(tx, deps, { spaceId, input, opened, at, ctx }).catch((e) => refuseOpening(ctx.actor, roomOf(opened, spaceId).label)(e));
     if (input.awaitTech) {
       return registerAwaiting(tx, {
         input,
@@ -814,7 +814,7 @@ export async function extendRoom(deps: Deps, spaceId: number, raw: unknown, ctx:
     // 单双钟：项目标了钟型的按标的，没标的按时长与分界（与挂账同一个判断）
     const perClock = input.extendMode ? quoteExtension(rawPerClock, 100, input.extendMode, clockRules.singleClockMaxMinutes, added?.clockKind ?? null).minutes : rawPerClock;
     const addMinutes = perClock * line.quantity;
-    await assertNoBookingClash(tx, x, new Date(base), addMinutes, deps.config.timezone);
+    await assertNoBookingClash(tx, x, new Date(base), addMinutes, deps.config.timezone).catch(refuseOpening(ctx.actor, x.label));
     const posted = await postChargesTx(tx, deps, ext.visitId, parse(PostInput, { clientKey: key, lines: [line], expectedTotal: input.expectedTotal }), { key, requestHash, backfill: null }, ctx, {
       session: { extendId: input.sessionId },
     });

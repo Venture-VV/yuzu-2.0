@@ -1,7 +1,7 @@
 // 房间第 2 批 2e（店主 2026-12-15 FJ23、FJ28，docs/ROOM_BILLING_1215.md 第 10 节）：客房这一类的房型挂客房房型、客房房间跟着房型走。
 //   · 选客房房型：PUT /api/admin/room-categories/:id/hotel-room-type —— 只有种类是「客房」的房型能选；在用的客房房型，一个只给一个在用的房型；带版本号。
 //   · 客房归到这个房型：PUT /api/admin/room-categories/:id/hotel-rooms —— 几间客房房间移过来（客房房型改成这个房型选的，空间记成按房号归这个房型），
-//     「客房」业态还没有客房房间的空间就地建房间（停用着的房间改回在用），建好就能入住；客房房型要改的那几间有人住的整批拒绝。
+//     「客房」业态还没有客房房间的空间就地建房间（停用着的房间改回在用，取消过挂接的同一房号也是，JG63），建好就能入住；客房房型要改的那几间有人住的整批拒绝。
 //     移到它现在归的房型就是「对上」：只把客房房型改成房型选的那个。
 //   · 在这个房型下批量建客房：走空间台账的按数量新建（spaces.ts，带 categoryId），建空间的同一个事务里用这里的 createHotelRooms 建客房房间。
 // 读：GET /api/admin/room-categories 的 hotel（loadHotelLink）：客房房型、每间客房归哪个房型、对不上的（房间的客房房型与房型选的不一样）、还没建房间的「客房」空间。
@@ -26,6 +26,7 @@ import { takenAs } from '../lib/taken';
 import { withTx } from '../lib/tx';
 import { idParam, parse } from '../lib/validate';
 import { roomCategoriesAdmin } from './room-center';
+import { stoppedRoomsOf } from './room-codes';
 import { assertSessionsKept, groupDispatchIds } from './room-dispatch';
 import { loadRoomRules } from './rooms';
 import { lockLedger } from './spaces';
@@ -196,7 +197,7 @@ export async function placeHotelRooms(deps: Deps, id: number, raw: unknown, ctx:
     // ① 客房房间（id 升序）：要移的，与要建房间的空间上已有的（停用着的改回在用）
     const rooms = await tx<{ id: number; roomNo: string; roomTypeId: number; spaceId: number | null; active: boolean }[]>`
       SELECT id, room_no, room_type_id, space_id, active FROM rooms
-      WHERE store_id = ${store} AND (id = ANY(${roomIds}::bigint[]) OR space_id = ANY(${spaceIds}::bigint[]))
+      WHERE store_id = ${store} AND (id = ANY(${roomIds}::bigint[]) OR space_id = ANY(${spaceIds}::bigint[]) OR ${stoppedRoomsOf(tx, spaceIds)})
       ORDER BY id FOR UPDATE`;
     const byId = new Map(rooms.map((r) => [Number(r.id), r]));
     if (roomIds.some((r) => !byId.get(r)?.active)) throw notFound('有客房房间不存在或已停用，请刷新后重试');
@@ -244,12 +245,13 @@ export async function placeHotelRooms(deps: Deps, id: number, raw: unknown, ctx:
     let order = (await tx<{ order: number }[]>`SELECT coalesce(max(sort_order), 0)::int AS order FROM rooms WHERE store_id = ${store}`)[0]!.order;
     for (const sid of spaceIds) {
       const sp = spaceOf.get(sid)!;
-      const had = rooms.find((r) => r.spaceId !== null && Number(r.spaceId) === sid);
+      // 停用以后取消过挂接的同一房号也按原来那间恢复（JG63，room-codes.ts）
+      const had = rooms.find((r) => (r.spaceId === null ? !r.active && r.roomNo.trim().toLowerCase() === sp.code.toLowerCase() : Number(r.spaceId) === sid));
       if (had?.active && Number(had.roomTypeId) === target.typeId) {
         // 已经有房间（页面看到的是刷新前的）：只归房型
         if (Number(sp.roomCategoryId ?? 0) !== id) moved.push(had.roomNo);
       } else if (had) {
-        await tx`UPDATE rooms SET active = true, room_type_id = ${target.typeId}, room_no = ${sp.code}, updated_at = now() WHERE id = ${had.id}`;
+        await tx`UPDATE rooms SET active = true, room_type_id = ${target.typeId}, room_no = ${sp.code}, space_id = ${sid}, updated_at = now() WHERE id = ${had.id}`;
         created.push(sp.code);
       } else {
         const [dup] = await tx<{ roomNo: string; spaceId: number | null }[]>`

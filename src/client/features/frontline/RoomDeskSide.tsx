@@ -34,7 +34,7 @@ import { PendingPanel, useFrontdeskOp } from '../frontdesk/pending';
 import { useRoomHistory } from './roomQueries';
 import { RoomCard } from './RoomCard';
 import { bookingFits, type ResumeAt } from './roomDeskMerge';
-import { capacityText } from './roomDeskCrm';
+import { bookedWho, capacityText } from './roomDeskCrm';
 import { DIRTY_LATE_MINUTES, awaitingOf, minutesSince, orderVoidTitle, overdueOf, partyLeadActs, roomName, sessionText, sessionsOf, techLabel, type DeskKey, type GuestSession } from './roomDeskModel';
 import { kindOf, kindPositionOf, queueKindsOf } from './clockDeskModel';
 
@@ -335,8 +335,8 @@ export function RoomDetailBox({
         )}
         {room.booking && (
           <li data-testid="room-detail-booking">
-            今天 {formatTime(room.booking.startsAt)}–{formatTime(room.booking.endsAt)} 已预订：{room.booking.guest} · {room.booking.guests} 人 · {room.booking.bookingNo}。
-            客人到店时在预约看板点「到店」；现在给别的客人用，注意别和预约的时间撞上。
+            今天 {formatTime(room.booking.startsAt)}–{formatTime(room.booking.endsAt)} {room.booking.bookingNo ? `已预订：${room.booking.guest}` : bookedWho(room.booking)} · {room.booking.guests} 人
+            {room.booking.bookingNo && ` · ${room.booking.bookingNo}`}。 客人到店时在预约看板点「到店」；现在给别的客人用，注意别和预约的时间撞上。
             {canBook ? (
               <Link to="/crm/bookings" className="ml-1 font-semibold text-pine underline-offset-2 hover:underline" data-testid="room-detail-booking-go">
                 去预约看板
