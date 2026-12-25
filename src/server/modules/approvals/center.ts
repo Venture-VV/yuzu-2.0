@@ -38,10 +38,9 @@ import { EXPENSE_CATEGORY_LABELS, PAY_SOURCE_LABELS, type ExpenseCategory, type 
 import { COUNT_REASON_LABELS, INV_DOC_META, isBigVariance, variancePct, type CountReason, type InvDocType } from '@shared/inventory';
 import { formatAmount } from '@shared/money';
 import { PAY_MODE_LABELS, THREE_WAY_STATUS_LABELS } from '@shared/payments';
-import { can, permissionsOf, type Duty, type Role } from '@shared/permissions';
+import { can } from '@shared/permissions';
 import { PAY_METHOD_LABELS, type PayMethod } from '@shared/purchasing';
 import { formatQty, lineAmountCents } from '@shared/quantity';
-import { loadRoleOverrides, staffSubject } from '../../auth/role-permissions';
 import type { Db } from '../../db';
 import type { BudgetCheckItem } from '@shared/budgets';
 import { budgetSummary } from '../budgets';
@@ -54,34 +53,18 @@ import { getPaymentRequest } from '../payments/requests';
 import { poContract, reviewsOf } from '../contracts/ledger';
 import { loadInventorySettings } from '../inventory/common';
 import { loadSettings } from '../settings';
-import { actionsOf, delegatorsOf, eligibleAt, requiredOf, staffNames, standingOf } from './engine';
+import { actionsOf, delegatorsOf, eligibleAt, requiredOf, staffNames, standingOf, activeSubjects } from './engine';
 
 /** 看「全部在审」、任意一张审批单的详情：负责人（采购、物资、货款或报销的确认）与管规则的（店主） */
 export function canViewAll(who: ApproverSubject): boolean {
   return can(who, 'inventory.approve') || can(who, 'expense.approve') || can(who, 'approval.rules');
 }
 
-interface RequestRow {
-  id: number;
-  docKind: ApprovalDocKind;
-  docId: number;
-  docType: ApprovalDocType;
-  docNo: string;
-  amountCents: number | null;
-  departmentName: string | null;
-  ruleId: number | null;
-  ruleNote: string | null;
+type RequestRow = Omit<ApprovalCard, 'summary' | 'levels' | 'currentStepLabel' | 'submittedById' | 'canAct' | 'actingFor' | 'stuck' | 'lastAction'> & {
   steps: ApprovalStep[];
   allowSelf: boolean;
-  currentLevel: number;
-  levelStartedAt: string;
-  status: ApprovalStatus;
   submittedBy: number;
-  submittedByName: string;
-  submittedAt: string;
-  finishedAt: string | null;
-  overdue: boolean;
-}
+};
 
 async function loadRequests(db: Db, where: { pending?: boolean; ids?: number[]; submittedBy?: number; limit?: number }): Promise<RequestRow[]> {
   // 超时的小时数（A6，8.0.7 起在「门店基本规则 → 可调的数值」里改）
@@ -99,25 +82,7 @@ async function loadRequests(db: Db, where: { pending?: boolean; ids?: number[]; 
       ${where.submittedBy !== undefined ? db`AND r.submitted_by = ${where.submittedBy}` : db``}
     ORDER BY r.id DESC
     ${where.limit ? db`LIMIT ${where.limit}` : db``}`;
-  return rows.map((r) => ({
-    ...r,
-    id: Number(r.id),
-    docId: Number(r.docId),
-    amountCents: r.amountCents === null ? null : Number(r.amountCents),
-    ruleId: r.ruleId === null ? null : Number(r.ruleId),
-    submittedBy: Number(r.submittedBy),
-  }));
-}
-
-/** 在用的员工（判断某一级有没有人能审） */
-async function activeSubjects(db: Db): Promise<ApproverSubject[]> {
-  const rows = await db<{ id: number; role: Role; duties: Duty[] | null; position: unknown; permissionAdjust: unknown }[]>`
-    SELECT id, role, duties, position, permission_adjust FROM staff WHERE active`;
-  const overrides = await loadRoleOverrides(db);
-  return rows.map((r) => {
-    const duties = r.duties ?? [];
-    return { id: Number(r.id), role: r.role, duties, permissions: permissionsOf(staffSubject(r), overrides) };
-  });
+  return rows;
 }
 
 /**
@@ -258,31 +223,22 @@ async function toCards(db: Db, reqs: RequestRow[], v: Viewer): Promise<ApprovalC
     reqs.map((r) => r.id),
   );
   const sums = await summaries(db, reqs);
-  const names = await staffNames(db, [...reqs.flatMap((r) => r.steps.flatMap((s) => ('staffIds' in s ? s.staffIds : []))), ...v.delegators.map((d) => d.id)]);
+  const names = await staffNames(
+    db,
+    reqs.flatMap((r) => r.steps),
+    v.delegators.map((d) => d.id),
+  );
   return reqs.map((r) => {
     const acts = actions.get(r.id) ?? [];
     const st = myStanding(r, v, acts);
+    const { steps, allowSelf: _s, submittedBy: submittedById, ...card } = r;
     return {
-      id: r.id,
-      docKind: r.docKind,
-      docId: r.docId,
-      docType: r.docType,
-      docNo: r.docNo,
-      amountCents: r.amountCents,
-      departmentName: r.departmentName,
+      ...card,
       summary: sums.get(`${r.docKind}:${r.docId}`) ?? '',
-      status: r.status,
-      ruleId: r.ruleId,
       ruleNote: r.ruleId === null ? null : r.ruleNote || null,
-      currentLevel: r.currentLevel,
-      levels: r.steps.length,
-      currentStepLabel: stepLabel(r.steps[r.currentLevel - 1]!, names),
-      submittedById: r.submittedBy,
-      submittedByName: r.submittedByName,
-      submittedAt: r.submittedAt,
-      levelStartedAt: r.levelStartedAt,
-      finishedAt: r.finishedAt,
-      overdue: r.overdue,
+      levels: steps.length,
+      currentStepLabel: stepLabel(steps[r.currentLevel - 1]!, names),
+      submittedById,
       canAct: st.canAct,
       actingFor: st.actingFor.map((id) => names.get(id) ?? `#${id}`),
       stuck: r.status === 'pending' && isStuck(r, v.staff),
@@ -715,10 +671,7 @@ export async function getApprovalDetail(db: Db, actor: Actor, timeZone: string, 
   // 能看：现在能审的、提交人、审过这张单的、负责人与店主
   const mine = card!.canAct || req.submittedBy === actor.id || actions.some((a) => a.actorId === actor.id) || canViewAll(actor);
   if (!mine) throw forbidden('这张审批单不在你的待办里');
-  const names = await staffNames(
-    db,
-    req.steps.flatMap((s) => ('staffIds' in s ? s.staffIds : [])),
-  );
+  const names = await staffNames(db, req.steps);
   const levelsDetail = req.steps.map((step, i) => {
     const level = i + 1;
     const acts = actions.filter((a) => a.level === level);
@@ -751,7 +704,7 @@ export async function getApprovalDetail(db: Db, actor: Actor, timeZone: string, 
     allowSelf: req.allowSelf,
     levelsDetail,
     doc: await digestOf(db, req.docKind, req.docId, req.id, timeZone),
-    previous: previous.map((p) => ({ ...p, id: Number(p.id) })),
+    previous,
   };
 }
 
@@ -766,14 +719,13 @@ export const yuan = (cents: number) => `¥${formatAmount(cents)}`;
  * 登记的人自己验收不了（店主除外），不算他的。
  */
 export async function urgentAwaitingAcceptance(db: Db, actor: Actor): Promise<UrgentAcceptItem[]> {
-  const rows = await db<{ docId: number; docNo: string; departmentName: string | null; supplierName: string | null; amountCents: number | null; createdAt: string; handlerName: string }[]>`
+  return db<UrgentAcceptItem[]>`
     SELECT d.id AS doc_id, d.doc_no, wd.name AS department_name, s.name AS supplier_name, d.amount_cents, d.created_at, cb.display_name AS handler_name
     FROM inv_docs d JOIN staff cb ON cb.id = d.created_by
     LEFT JOIN suppliers s ON s.id = d.supplier_id LEFT JOIN warehouses w ON w.id = d.warehouse_id LEFT JOIN departments wd ON wd.id = w.department_id
     WHERE d.doc_type = 'receipt' AND d.urgent AND d.status = 'submitted' AND d.urgent_approved_at IS NOT NULL
       ${actor.role === 'owner' ? db`` : db`AND d.created_by <> ${actor.id}`}
     ORDER BY d.created_at, d.id`;
-  return rows.map((r) => ({ ...r, docId: Number(r.docId), amountCents: r.amountCents === null ? null : Number(r.amountCents) }));
 }
 
 export async function urgentBackfills(db: Db, timeZone: string): Promise<UrgentBackfillItem[]> {
@@ -782,9 +734,7 @@ export async function urgentBackfills(db: Db, timeZone: string): Promise<UrgentB
   const today = todayIn(timeZone);
   // 急采待补单升级的天数（A10，8.0.7 起可改）
   const { urgentEscalateDays } = await loadSettings(db);
-  const rows = await db<
-    { receiptId: number; docNo: string; departmentName: string | null; supplierName: string | null; amountCents: number; confirmedAt: string; daysOver: number; handlerName: string }[]
-  >`
+  return db<UrgentBackfillItem[]>`
     SELECT d.id AS receipt_id, d.doc_no, wd.name AS department_name, s.name AS supplier_name, d.amount_cents, d.confirmed_at,
            (${today}::date - (d.confirmed_at AT TIME ZONE ${timeZone})::date) - ${urgentEscalateDays} AS days_over,
            cb.display_name AS handler_name
@@ -794,5 +744,4 @@ export async function urgentBackfills(db: Db, timeZone: string): Promise<UrgentB
       AND NOT EXISTS (SELECT 1 FROM purchase_orders p WHERE p.backfill_receipt_id = d.id AND p.status NOT IN ('cancelled'))
       AND (${today}::date - (d.confirmed_at AT TIME ZONE ${timeZone})::date) > ${urgentEscalateDays}
     ORDER BY d.confirmed_at, d.id`;
-  return rows.map((r) => ({ ...r, receiptId: Number(r.receiptId), amountCents: Number(r.amountCents) }));
 }

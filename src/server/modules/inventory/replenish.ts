@@ -165,18 +165,22 @@ export async function replenishSuggestions(db: Db, timezone: string): Promise<Re
       },
       rules.regularUseDays,
     );
+    // 提补货的、不提的两张表都列的几项
+    const shown = {
+      materialId: m.id,
+      code: m.code,
+      name: m.name,
+      specification: m.specification,
+      inventoryUnit: m.inventoryUnit,
+      stockMilli: stock,
+      inTransitMilli: inTransit,
+      owedMilli: owed,
+      mode: m.replenishMode,
+      modeRev: m.replenishRev,
+    };
     if (why) {
       skipped.push({
-        materialId: Number(m.id),
-        code: m.code,
-        name: m.name,
-        specification: m.specification,
-        inventoryUnit: m.inventoryUnit,
-        stockMilli: stock,
-        inTransitMilli: inTransit,
-        owedMilli: owed,
-        mode: m.replenishMode,
-        modeRev: m.replenishRev,
+        ...shown,
         why,
         useDays: use?.days ?? 0,
         lastUsedOn: use?.lastOn ?? null,
@@ -192,22 +196,13 @@ export async function replenishSuggestions(db: Db, timezone: string): Promise<Re
     );
     const priceCents = base?.priceCents ?? (m.refPriceCents === null ? null : Number(m.refPriceCents));
     const line: ReplenishLine = {
-      materialId: Number(m.id),
-      code: m.code,
-      name: m.name,
-      specification: m.specification,
-      inventoryUnit: m.inventoryUnit,
+      ...shown,
       purchaseUnit: m.purchaseUnit,
       factorMilli: Number(m.purchaseFactorMilli),
       decimals: m.decimals,
-      stockMilli: stock,
-      inTransitMilli: inTransit,
-      owedMilli: owed,
       openPos: tr?.docNos ?? [],
       dailyUsageMilli: daily > 0 ? Math.round(daily) : null,
       daysOfCover,
-      mode: m.replenishMode,
-      modeRev: m.replenishRev,
       reason,
       triggerDays,
       targetDays,

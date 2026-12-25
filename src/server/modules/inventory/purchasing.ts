@@ -27,30 +27,19 @@ import {
 } from '@shared/purchasing';
 import type { PoReimbursement } from '@shared/expenses';
 import { fitsDecimals, formatQty, lineAmountCents, priceChangePercent, toBaseQty, toPurchaseQty } from '@shared/quantity';
-import { isUniqueViolation, type Db, type Tx } from '../../db';
+import type { Db, Tx } from '../../db';
 import { guard } from '../../auth/guard';
 import { writeAudit } from '../../lib/audit';
 import type { Actor, Deps } from '../../lib/context';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
-import { lockOpKey } from '../../lib/fences';
 import { idParam, parse } from '../../lib/validate';
-import {
-  assertNotFuture,
-  docDateSchema,
-  loadInventorySettings,
-  logApproval,
-  nextDocNo,
-  overThreshold,
-  poSettlement,
-  priceBaseline,
-  requestLineIssuedSql,
-  requestLineStopLiveSql,
-  setTxTimeouts,
-  sourcingHolds,
-  todayIn,
-  weighedCapMilli,
-} from './common';
+import { assertNotFuture, docDateSchema, loadInventorySettings, logApproval, nextDocNo, overThreshold, poSettlement, priceBaseline, todayIn, weighedCapMilli } from './common';
 import { hashRequest } from '../../lib/idempotency';
+import { registerOnce, foundByKey } from '../../lib/op-keys';
+import { withTx } from '../../lib/tx';
+import { ApproveInput, ReasonInput, ReturnInput } from '../../lib/approval-input';
+import { replyOnce } from '../../lib/replies';
+import { onDuplicate } from '../../lib/duplicate';
 import { assertSupplierAdmitted } from './admission';
 import { ChannelKey, ChannelNote, loadPurchaseRules, resolveChannel, type ChannelColumns } from './purchase-rules';
 import { formatAmount } from '@shared/money';
@@ -61,6 +50,7 @@ import { poLineBreakdowns } from './po-breakdown';
 import { reissueByLines } from '../request-reissue';
 import { registerPoRejectRoutes } from './po-reject';
 import { priceGuard } from './price-guard';
+import { assertRequestLinesFree } from './request-lines';
 
 // ───────────────────────── 输入 ─────────────────────────
 
@@ -147,16 +137,6 @@ const Meta = z.object({
   approveNow: z.boolean().default(false),
 });
 const CreateInput = Meta.extend({ clientKey: z.uuid('缺少有效的操作编号，请刷新页面后重试') });
-const ReasonInput = z.object({ reason: z.string().trim().min(2, '请填写原因（至少 2 个字）').max(200) });
-/** 审批（v0.7.30）：页面看到的审批单与级别（审批单已经变了、走到别的级别时拒绝），同意时的意见 */
-export const ApprovalFence = z.object({
-  requestId: id.optional(),
-  level: z.number().int().min(1).max(3).optional(),
-  comment: z.string().trim().max(200, '意见最多 200 个字').default(''),
-  /** 审批中心的批量同意（记在审批记录上） */
-  batch: z.boolean().optional(),
-});
-const ReturnInput = ReasonInput.extend(ApprovalFence.omit({ comment: true }).shape);
 
 // ───────────────────────── 读取 ─────────────────────────
 
@@ -315,7 +295,7 @@ export async function getPo(db: Db, poId: number): Promise<PurchaseOrder> {
       WHERE l.po_line_id = pl.id AND c.status IN ('submitted', 'returned', 'confirmed'))`;
   const reimbursement: PoReimbursement = {
     settlement: await poSettlement(db, poId),
-    claims: claims.map((c) => ({ ...c, amountCents: Number(c.amountCents) })),
+    claims,
     unclaimedLines: unclaimed!.n,
   };
 
@@ -588,43 +568,15 @@ async function checkRequestLinks(tx: Tx, poId: number | null, lines: PreparedLin
   const all = lines.flatMap((l) => l.requestLineIds);
   if (new Set(all).size !== all.length) throw badRequest('同一行需求在一张采购单里只能出现一次');
   if (all.length === 0) return;
-  const before = new Set([...existing.values()].flatMap((l) => l.requestLineIds));
-  const added = all.filter((r) => !before.has(r));
-  if (added.length > 0) {
-    if (!can(actor, 'request.review')) throw forbidden('当前账号不能把需求单转成采购单');
-    await tx`
-      SELECT r.id FROM purchase_requests r
-      WHERE r.id IN (SELECT request_id FROM purchase_request_lines WHERE id IN ${tx(added)})
-      ORDER BY r.id FOR UPDATE`;
-  }
-  const rows = await tx<
-    { id: number; name: string; materialId: number | null; status: string; docNo: string; takenBy: string | null; inSourcing: string | null; issued: boolean; stopping: boolean }[]
-  >`
-    SELECT l.id, l.name, l.material_id, r.status, r.doc_no, ${requestLineStopLiveSql(tx)} AS stopping,
-           -- 整行从库存领用、补发齐了的（8.1.10 核库转领用；8.2.6 起补发也算）不再买
-           ${requestLineIssuedSql(tx)} >= l.qty_milli AS issued,
-           (SELECT po.doc_no FROM purchase_order_line_requests x JOIN purchase_order_lines pl ON pl.id = x.po_line_id
-              JOIN purchase_orders po ON po.id = pl.po_id
-             WHERE x.request_line_id = l.id AND po.status <> 'cancelled' ${poId ? tx`AND po.id <> ${poId}` : tx``} LIMIT 1) AS taken_by,
-           (SELECT e.doc_no FROM sourcing_line_requests sr JOIN sourcing_lines sl ON sl.id = sr.sourcing_line_id
-              JOIN sourcing_events e ON e.id = sl.event_id
-             WHERE sr.request_line_id = l.id AND ${sourcingHolds(tx)} ${sourcingEventId ? tx`AND e.id <> ${sourcingEventId}` : tx``} LIMIT 1) AS in_sourcing
-    FROM purchase_request_lines l JOIN purchase_requests r ON r.id = l.request_id
-    WHERE l.id IN ${tx(all)}`;
-  const byId = new Map(rows.map((r) => [Number(r.id), r]));
-  for (const l of lines) {
-    for (const rid of l.requestLineIds) {
-      const r = byId.get(rid);
-      if (!r) throw unprocessable('REQUEST_LINE_NOT_FOUND', '需求单的行不存在，请刷新后重试');
-      if (r.materialId !== null && Number(r.materialId) !== l.materialId) throw unprocessable('REQUEST_MATERIAL_MISMATCH', `「${r.name}」的物料与需求单不一致`);
-      if (before.has(rid)) continue;
-      if (r.status !== 'approved') throw conflict('REQUEST_NOT_APPROVED', `需求单 ${r.docNo} 还没通过审核，不能转采购单`);
-      if (r.stopping) throw conflict('REQUEST_LINE_STOPPED', `「${r.name}」部门已经终止、或在等终止确认（需求单 ${r.docNo}），不能转采购单`);
-      if (r.issued) throw conflict('REQUEST_LINE_ISSUED', `「${r.name}」已经从库存领用，不用再买`);
-      if (r.takenBy) throw conflict('REQUEST_LINE_ORDERED', `「${r.name}」已经在采购单 ${r.takenBy} 里`, { docNo: r.takenBy });
-      if (r.inSourcing) throw conflict('REQUEST_LINE_IN_SOURCING', `「${r.name}」在询价单 ${r.inSourcing} 里，请定标后从询价单转采购单`, { docNo: r.inSourcing });
-    }
-  }
+  const kept = new Set([...existing.values()].flatMap((l) => l.requestLineIds));
+  if (all.some((r) => !kept.has(r)) && !can(actor, 'request.review')) throw forbidden('当前账号不能把需求单转成采购单');
+  await assertRequestLinesFree(tx, lines, {
+    purpose: '转采购单',
+    inSourcing: (name, docNo) => `「${name}」在询价单 ${docNo} 里，请定标后从询价单转采购单`,
+    kept,
+    poId,
+    sourcingEventId,
+  });
 }
 
 /** 明细就地同步：已有行按 id 更新，删掉的行（无收货）删除，新行追加，保持收货对采购单行的引用 */
@@ -884,88 +836,61 @@ export async function createPo(deps: Deps, raw: unknown, actor: Actor, opts: { b
   if (meta.approveNow && !can(actor, 'inventory.approve')) throw forbidden('当前账号不能确认采购单，请提交给负责人');
   assertNotFuture(body.orderDate, deps.config.timezone);
   if (body.expectedDate && body.expectedDate < body.orderDate) throw badRequest('预计到货日期不能早于下单日期');
-  const requestHash = poRequestHash(body, meta, opts);
-  const findExisting = async (db: Db) => {
-    const [row] = await db<{ opType: string; requestHash: string; refId: number }[]>`
-      SELECT op_type, request_hash, ref_id FROM idempotency_keys WHERE key = ${meta.clientKey}`;
-    if (!row) return null;
-    if (row.opType !== 'purchase_order' || row.requestHash !== requestHash) {
-      throw conflict('IDEMPOTENCY_CONFLICT', '该操作编号已用于另一张不同的单据，请刷新页面后重新填写');
+  const op = { key: meta.clientKey, type: 'purchase_order', requestHash: poRequestHash(body, meta, opts), staffId: actor.id } as const;
+  const { id, replayed } = await registerOnce(deps.sql, 'purchase_orders', op, { mismatch: '该操作编号已用于另一张不同的单据，请刷新页面后重新填写' }, async (tx) => {
+    // 从询价单转（v0.7.29）：锁询价单一行、核对已定标（同一张询价单只转一张由唯一索引兜底）
+    if (opts.sourcingEventId) {
+      const [ev] = await tx<{ status: string }[]>`SELECT status FROM sourcing_events WHERE id = ${opts.sourcingEventId} FOR UPDATE`;
+      if (!ev) throw notFound('询价单不存在');
+      if (ev.status !== 'awarded') throw conflict('NOT_AWARDED', '询价单还没定标（或已撤销），不能转采购单');
     }
-    return row.refId;
-  };
-  let poId: number;
-  let replayed = false;
-  try {
-    const r = await deps.sql.begin(async (tx) => {
-      await setTxTimeouts(tx);
-      await lockOpKey(tx, meta.clientKey);
-      const existing = await findExisting(tx);
-      if (existing) return { id: existing, replayed: true };
-      // 从询价单转（v0.7.29）：锁询价单一行、核对已定标（同一张询价单只转一张由唯一索引兜底）
-      if (opts.sourcingEventId) {
-        const [ev] = await tx<{ status: string }[]>`SELECT status FROM sourcing_events WHERE id = ${opts.sourcingEventId} FOR UPDATE`;
-        if (!ev) throw notFound('询价单不存在');
-        if (ev.status !== 'awarded') throw conflict('NOT_AWARDED', '询价单还没定标（或已撤销），不能转采购单');
-      }
-      const method = await checkMethod(tx, body);
-      if (method.self && (opts.sourcingEventId || opts.backfillReceiptId)) throw unprocessable('SELF_NOT_ALLOWED', '询价单转的、补单的采购单要有供应商，不能选自购');
-      const sup = method.supplierId ? await assertSupplier(tx, method.supplierId) : { defaultChannel: null };
-      const ch = resolveChannel(await loadPurchaseRules(tx), body, sup.defaultChannel);
-      if (body.contractId && method.supplierId) await assertContractForPo(tx, body.contractId, method.supplierId, body.orderDate);
-      const lines = await prepareLines(tx, body, new Map());
-      await checkRequestLinks(tx, null, lines, new Map(), actor, opts.sourcingEventId ?? null);
-      await checkImages(tx, lines);
-      const settings = await loadInventorySettings(tx);
-      const docNo = await nextDocNo(tx, 'purchase_order', 'CG', body.orderDate);
-      const [row] = await tx<{ id: number }[]>`
-        INSERT INTO purchase_orders (doc_no, supplier_id, status, order_date, expected_date, note, price_basis, backfill,
-                                     backfill_receipt_id, client_key, created_by, channel, channel_label, channel_note, sourcing_event_id,
-                                     contract_id, contract_note, purchase_method, self_reason, self_reason_note, self_channel, self_handler_id,
-                                     self_pay_method, self_bought_on)
-        VALUES (${docNo}, ${method.supplierId}, 'draft', ${body.orderDate}, ${body.expectedDate}, ${body.note}, ${settings.priceBasis},
-                ${!!opts.backfillReceiptId}, ${opts.backfillReceiptId ?? null}, ${meta.clientKey}, ${actor.id},
-                ${ch.channel}, ${ch.channelLabel}, ${ch.channelNote}, ${opts.sourcingEventId ?? null},
-                ${body.contractId ?? null}, ${body.contractNote ?? ''}, ${body.purchaseMethod}, ${method.self?.reason ?? null},
-                ${method.self?.reasonNote ?? ''}, ${method.self?.channel ?? ''}, ${method.self?.handlerId ?? null},
-                ${method.self?.payMethod ?? null}, ${method.self?.boughtOn ?? null})
-        RETURNING id`;
-      const newId = row!.id;
-      await writeSelfReceipts(tx, newId, method.self);
-      const total = await syncLines(tx, newId, lines, new Map());
-      await tx`UPDATE purchase_orders SET total_cents = ${total} WHERE id = ${newId}`;
-      await tx`
+    const method = await checkMethod(tx, body);
+    if (method.self && (opts.sourcingEventId || opts.backfillReceiptId)) throw unprocessable('SELF_NOT_ALLOWED', '询价单转的、补单的采购单要有供应商，不能选自购');
+    const sup = method.supplierId ? await assertSupplier(tx, method.supplierId) : { defaultChannel: null };
+    const ch = resolveChannel(await loadPurchaseRules(tx), body, sup.defaultChannel);
+    if (body.contractId && method.supplierId) await assertContractForPo(tx, body.contractId, method.supplierId, body.orderDate);
+    const lines = await prepareLines(tx, body, new Map());
+    await checkRequestLinks(tx, null, lines, new Map(), actor, opts.sourcingEventId ?? null);
+    await checkImages(tx, lines);
+    const settings = await loadInventorySettings(tx);
+    const docNo = await nextDocNo(tx, 'purchase_order', 'CG', body.orderDate);
+    const [row] = await tx<{ id: number }[]>`
+      INSERT INTO purchase_orders (doc_no, supplier_id, status, order_date, expected_date, note, price_basis, backfill,
+                                   backfill_receipt_id, client_key, created_by, channel, channel_label, channel_note, sourcing_event_id,
+                                   contract_id, contract_note, purchase_method, self_reason, self_reason_note, self_channel, self_handler_id,
+                                   self_pay_method, self_bought_on)
+      VALUES (${docNo}, ${method.supplierId}, 'draft', ${body.orderDate}, ${body.expectedDate}, ${body.note}, ${settings.priceBasis},
+              ${!!opts.backfillReceiptId}, ${opts.backfillReceiptId ?? null}, ${meta.clientKey}, ${actor.id},
+              ${ch.channel}, ${ch.channelLabel}, ${ch.channelNote}, ${opts.sourcingEventId ?? null},
+              ${body.contractId ?? null}, ${body.contractNote ?? ''}, ${body.purchaseMethod}, ${method.self?.reason ?? null},
+              ${method.self?.reasonNote ?? ''}, ${method.self?.channel ?? ''}, ${method.self?.handlerId ?? null},
+              ${method.self?.payMethod ?? null}, ${method.self?.boughtOn ?? null})
+      RETURNING id`;
+    const newId = row!.id;
+    await writeSelfReceipts(tx, newId, method.self);
+    const total = await syncLines(tx, newId, lines, new Map());
+    await tx`UPDATE purchase_orders SET total_cents = ${total} WHERE id = ${newId}`;
+    await tx`
         INSERT INTO idempotency_keys (key, op_type, request_hash, ref_id, staff_id)
-        VALUES (${meta.clientKey}, 'purchase_order', ${requestHash}, ${newId}, ${actor.id})`;
-      await logApproval(tx, 'purchase_order', newId, 'create', actor.id, '', 1);
-      if (meta.action === 'submit') await submitLocked(tx, await lockPo(tx, newId), actor, meta.approveNow, deps.config.timezone, opts.deptConfirm);
-      await writeAudit(tx, {
-        staffId: actor.id,
-        action: 'purchase_order',
-        targetType: 'purchase_order',
-        targetId: newId,
-        detail: { docNo, action: meta.action, backfill: !!opts.backfillReceiptId, deptConfirm: !!opts.deptConfirm },
-        ip: opts.ip,
-      });
-      return { id: newId, replayed: false };
+        VALUES (${op.key}, ${op.type}, ${op.requestHash}, ${newId}, ${op.staffId})`;
+    await logApproval(tx, 'purchase_order', newId, 'create', actor.id, '', 1);
+    if (meta.action === 'submit') await submitLocked(tx, await lockPo(tx, newId), actor, meta.approveNow, deps.config.timezone, opts.deptConfirm);
+    await writeAudit(tx, {
+      staffId: actor.id,
+      action: 'purchase_order',
+      targetType: 'purchase_order',
+      targetId: newId,
+      detail: { docNo, action: meta.action, backfill: !!opts.backfillReceiptId, deptConfirm: !!opts.deptConfirm },
+      ip: opts.ip,
     });
-    poId = r.id;
-    replayed = r.replayed;
-  } catch (error) {
-    if (isUniqueViolation(error, 'idempotency_keys_pkey') || isUniqueViolation(error, 'purchase_orders_client_key_key')) {
-      const existing = await findExisting(deps.sql);
-      if (!existing) throw error;
-      poId = existing;
-      replayed = true;
-    } else if (isUniqueViolation(error, 'purchase_orders_backfill_once')) {
-      throw conflict('BACKFILL_EXISTS', '这张收货单已经有补单采购单');
-    } else if (isUniqueViolation(error, 'purchase_orders_sourcing_once')) {
-      throw conflict('SOURCING_ORDERED', '这张询价单已经转过采购单了（没撤回的那张），请在采购单里继续');
-    } else {
-      throw error;
-    }
-  }
-  return { po: await getPo(deps.sql, poId), replayed };
+    return newId;
+  }).catch(
+    onDuplicate({
+      purchase_orders_backfill_once: () => conflict('BACKFILL_EXISTS', '这张收货单已经有补单采购单'),
+      purchase_orders_sourcing_once: () => conflict('SOURCING_ORDERED', '这张询价单已经转过采购单了（没撤回的那张），请在采购单里继续'),
+    }),
+  );
+  return { po: await getPo(deps.sql, id), replayed };
 }
 
 /** 修改时的采购途径：传了按传的；没传保持原样（旧单据没记的按供应商的默认带上） */
@@ -984,8 +909,7 @@ export async function updatePo(deps: Deps, poId: number, raw: PoBodyInput & { ac
   const meta = parse(Meta, raw);
   if (meta.approveNow && !can(actor, 'inventory.approve')) throw forbidden('当前账号不能确认采购单，请提交给负责人');
   assertNotFuture(body.orderDate, deps.config.timezone);
-  await deps.sql.begin(async (tx) => {
-    await setTxTimeouts(tx);
+  await withTx(deps.sql, async (tx) => {
     let po = await lockPo(tx, poId);
     if (po.backfill) throw conflict('BACKFILL_LOCKED', '补单采购单按原收货单生成，不能修改；如有误请撤回后重新补单');
     const existing = await existingLines(tx, poId);
@@ -1068,8 +992,7 @@ export async function updatePo(deps: Deps, poId: number, raw: PoBodyInput & { ac
 }
 
 export async function submitPo(deps: Deps, poId: number, actor: Actor, approveNow: boolean) {
-  await deps.sql.begin(async (tx) => {
-    await setTxTimeouts(tx);
+  await withTx(deps.sql, async (tx) => {
     await submitLocked(tx, await lockPo(tx, poId), actor, approveNow, deps.config.timezone);
   });
   return getPo(deps.sql, poId);
@@ -1077,9 +1000,8 @@ export async function submitPo(deps: Deps, poId: number, actor: Actor, approveNo
 
 /** 同意（v0.7.30 起走审批中心）：同意的是当前这一级，最后一级同意后采购单确认（默认规则下一次就确认，与以前一样） */
 export async function approvePo(deps: Deps, poId: number, actor: Actor, raw: unknown = {}) {
-  const fence = parse(ApprovalFence, raw ?? {});
-  await deps.sql.begin(async (tx) => {
-    await setTxTimeouts(tx);
+  const fence = parse(ApproveInput, raw ?? {});
+  await withTx(deps.sql, async (tx) => {
     const po = await lockPo(tx, poId);
     if (po.status === 'approved') return;
     if (po.status !== 'submitted') throw conflict('INVALID_STATE', '只有待确认的采购单可以确认');
@@ -1260,11 +1182,9 @@ export function registerPurchasingRoutes(app: FastifyInstance, deps: Deps) {
     { preHandler: guard('inventory.read') },
     async () => sql<{ id: number; name: string }[]>`SELECT id, display_name AS name FROM staff WHERE active AND NOT system ORDER BY display_name`,
   );
-  app.get('/api/purchase-orders/by-key/:key', { preSerialization: priceGuard, preHandler: guard('inventory.read') }, async (req) => {
-    const { key } = parse(z.object({ key: z.uuid() }), req.params);
-    const [row] = await sql<{ id: number }[]>`SELECT id FROM purchase_orders WHERE client_key = ${key}`;
-    return row ? { found: true, po: await getPo(sql, row.id) } : { found: false };
-  });
+  app.get('/api/purchase-orders/by-key/:key', { preSerialization: priceGuard, preHandler: guard('inventory.read') }, async (req) =>
+    foundByKey(sql, 'purchase_orders', req.params, 'po', (id) => getPo(sql, id)),
+  );
   app.get('/api/purchase-orders/:id', { preSerialization: priceGuard, preHandler: guard('inventory.read') }, async (req) => {
     const id = poId(req);
     // 8.1.10：补单采购单的急采要补合同时写着期限（CK19）
@@ -1280,16 +1200,8 @@ export function registerPurchasingRoutes(app: FastifyInstance, deps: Deps) {
     return { baseline, priceBasis: basis };
   });
 
-  app.post('/api/purchase-orders', { preHandler: guard('purchase.manage') }, async (req, reply) => {
-    const r = await createPo(deps, req.body, req.actor, { ip: req.ip });
-    reply.code(r.replayed ? 200 : 201);
-    return r;
-  });
-  app.post('/api/purchase-orders/backfill', { preHandler: guard('purchase.manage') }, async (req, reply) => {
-    const r = await backfillPo(deps, req.body, req.actor, req.ip);
-    reply.code(r.replayed ? 200 : 201);
-    return r;
-  });
+  app.post('/api/purchase-orders', { preHandler: guard('purchase.manage') }, async (req, reply) => replyOnce(reply, await createPo(deps, req.body, req.actor, { ip: req.ip })));
+  app.post('/api/purchase-orders/backfill', { preHandler: guard('purchase.manage') }, async (req, reply) => replyOnce(reply, await backfillPo(deps, req.body, req.actor, req.ip)));
   app.put('/api/purchase-orders/:id', { preHandler: guard('purchase.manage') }, async (req) => updatePo(deps, poId(req), req.body as PoBodyInput, req.actor));
   app.post('/api/purchase-orders/:id/revise', { preHandler: guard('purchase.manage') }, async (req) => updatePo(deps, poId(req), req.body as PoBodyInput, req.actor, true));
   app.post('/api/purchase-orders/:id/submit', { preHandler: guard('purchase.manage') }, async (req) => {

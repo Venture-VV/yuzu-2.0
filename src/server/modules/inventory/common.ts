@@ -16,12 +16,12 @@ import { AppError, unprocessable } from '../../lib/errors';
 import { dateSchema } from '../../lib/validate';
 import { dateIn, todayIn } from '../../lib/dates';
 import { currentMonths } from '../settings';
-import { nextDocNo, setTxTimeouts } from '../../lib/tx';
+import { nextDocNo } from '../../lib/tx';
 import { loadPurchaseRules } from './purchase-rules';
 import { currentStoreId } from '../../lib/store-context';
 
 // 通用的日期与事务小工具已移到 lib（v0.7.22）；库存模块内部照旧从这里取
-export { dateIn, nextDocNo, setTxTimeouts, todayIn };
+export { dateIn, nextDocNo, todayIn };
 
 export const DEFAULT_APPROVAL_RULES: ApprovalRules = {
   purchase_order: true,
@@ -279,9 +279,9 @@ export interface LockedMaterial {
   purchaseFactorMilli: number;
 }
 
-/** 按 id 升序锁定物料，返回可变的结存快照 */
-export async function lockMaterials(tx: Tx, ids: number[]): Promise<Map<number, LockedMaterial>> {
-  const unique = [...new Set(ids)].sort((a, b) => a - b);
+/** 按 id 升序锁定这几行单据的物料，返回可变的结存快照 */
+export async function lockMaterials(tx: Tx, lines: { materialId: number }[]): Promise<Map<number, LockedMaterial>> {
+  const unique = [...new Set(lines.map((l) => l.materialId))].sort((a, b) => a - b);
   if (unique.length === 0) return new Map();
   const rows = await tx<LockedMaterial[]>`
     SELECT id, code, name, inventory_unit, decimals, stock_milli, last_move_id, tracked, active, counter_use, weighed,
@@ -310,8 +310,8 @@ export function assertEnoughStock(materials: Map<number, LockedMaterial>, outs: 
 }
 
 /** 部门小仓里这些物料的结存（没有记录的算 0）；调用方已锁定物料行 */
-export async function deptBalances(db: Db, warehouseId: number, materialIds: number[]): Promise<Map<number, { stockMilli: number; lastMoveId: number | null }>> {
-  const unique = [...new Set(materialIds)];
+export async function deptBalances(db: Db, warehouseId: number, lines: { materialId: number }[]): Promise<Map<number, { stockMilli: number; lastMoveId: number | null }>> {
+  const unique = [...new Set(lines.map((l) => l.materialId))];
   const rows = unique.length
     ? await db<{ materialId: number; stockMilli: number; lastMoveId: number | null }[]>`
         SELECT material_id, stock_milli, last_move_id FROM warehouse_stock WHERE warehouse_id = ${warehouseId} AND material_id IN ${db(unique)}`
@@ -325,7 +325,7 @@ export async function deptBalances(db: Db, warehouseId: number, materialIds: num
 export async function assertEnoughDeptStock(db: Db, warehouseId: number, warehouseName: string, materials: Map<number, LockedMaterial>, outs: { materialId: number; qtyMilli: number }[]) {
   const need = new Map<number, number>();
   for (const o of outs) need.set(o.materialId, (need.get(o.materialId) ?? 0) + o.qtyMilli);
-  const have = await deptBalances(db, warehouseId, [...need.keys()]);
+  const have = await deptBalances(db, warehouseId, outs);
   for (const [id, qty] of need) {
     const stock = have.get(id)!.stockMilli;
     if (stock < qty) {
