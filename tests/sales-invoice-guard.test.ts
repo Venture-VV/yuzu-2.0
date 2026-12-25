@@ -8,6 +8,7 @@ import type { InvoiceRecon, InvoiceReconItem } from '../src/shared/sales-invoice
 import type { Actor } from '../src/server/lib/context';
 import { checkout, type CheckoutInputData } from '../src/server/modules/frontdesk/checkout';
 import { checkin } from '../src/server/modules/frontdesk/visits';
+import { lockSalesInvoiceNo } from '../src/server/modules/sales-invoice-recon';
 import { activeRechargeInvoices } from '../src/server/modules/sales-invoices';
 import { pinBusinessDayAwayFromNow } from './business-day-pin';
 import { api, createMember, PASSWORD, rechargeBody, setup, type TestContext } from './helpers';
@@ -95,6 +96,37 @@ describe('退过储值的充值', () => {
     commit();
     await refunding;
     expect((await issuing).body.error.code).toBe('SOURCE_CHANGED');
+  });
+
+  it('登记进行到一半时来退储值：退储值等它提交，之后这张立刻标「要红冲」，可开金额也减下来', async () => {
+    const m = await createMember(ctx, '同时开退');
+    const rc = await recharge(m.id, yuan(500));
+    const id = await requested(rc.id, yuan(500));
+    const no = '26440000000000000204';
+    const waiting = async () => (await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted`)[0]!.n;
+    // 占住号码锁：登记已经锁住充值、核对过可开金额，停在查重这一步
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const ready = new Promise<void>((r) => (locked = r));
+    const holder = ctx.sql.begin(async (tx) => {
+      await lockSalesInvoiceNo(tx, no);
+      locked();
+      await held;
+    });
+    await ready;
+    const issuing = issue(id, no);
+    await expect.poll(waiting, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
+    let refunded = false;
+    const refunding = refund(m.id, yuan(100)).then(() => (refunded = true));
+    await expect.poll(waiting, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
+    expect(refunded).toBe(false);
+    release();
+    await holder;
+    expect((await issuing).body).toMatchObject({ status: 'issued', sourceReduced: false });
+    await refunding;
+    expect((await api(ctx.app, ctx.owner, 'GET', `/api/erp/sales-invoices/${id}`)).body).toMatchObject({ status: 'issued', sourceReduced: true });
+    expect((await api(ctx.app, ctx.clerk, 'GET', `/api/invoice-requests/source?type=recharge&id=${rc.id}`)).body.invoiceableCents).toBe(yuan(400));
   });
 });
 
@@ -248,7 +280,7 @@ describe('开票对账表', () => {
       ).toBe(t[k]);
     const listed = (await api(ctx.app, ctx.owner, 'GET', '/api/erp/sales-invoices?status=red')).body.rows as { sourceNo: string }[];
     expect(r.red.map((i) => i.no).sort()).toEqual(listed.map((i) => i.sourceNo).sort());
-    expect(t.redCount).toBe(2);
+    expect(t.redCount).toBe(3);
     expect(r.duplicates).toEqual([]);
     // 可开金额与申请页同一个数
     for (const i of items) expect((await api(ctx.app, ctx.owner, 'GET', `/api/invoice-requests/source?type=${i.type}&id=${i.id}`)).body.invoiceableCents, i.no).toBe(i.invoiceableCents);
