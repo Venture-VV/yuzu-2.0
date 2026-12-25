@@ -61,6 +61,7 @@ import { saveRuleSetting } from '../lib/rule-settings';
 import { discountOff } from '@shared/benefits';
 import { MAX_GRADE } from '@shared/membership';
 import type { RoomQuote } from '@shared/rooms';
+import { stoppedRoomFor } from './room-codes';
 import { clockStayDues, hotelPriceOf, hotelStayOffers, hotelStayTerms, type HotelPriceSnapshot } from './room-stay-price';
 import { bestRoomDiscountRate } from './member-discounts';
 import { benefitState } from './member-trials';
@@ -228,6 +229,7 @@ const RoomInput = z.object({
   spaceId: z.number('空间不正确').int().positive('空间不正确').nullable().optional(),
   /** 换挂、取消挂接的原因（例如现场核对后发现挂错了） */
   linkReason: z.string('原因不正确').trim().max(200, '原因最多 200 字').default(''),
+  stopped: z.literal(true).optional(), // 「停用着、还挂着空间的」那一行带：只对停用着的做，刚被启用的拒绝（JG63）
 });
 
 /**
@@ -253,8 +255,9 @@ async function saveRoom(deps: Deps, id: number | null, raw: unknown, ctx: OpCont
     .begin(async (tx) => {
       const [type] = await tx<{ active: boolean }[]>`SELECT active FROM room_types WHERE id = ${r.roomTypeId} AND store_id = ${currentStoreId()}`;
       if (!type) throw notFound('房型不存在，请刷新后重试');
+      if (id === null && !type.active) throw conflict('ROOM_TYPE_INACTIVE', '这个房型已停用，请换一个房型');
+      if (id === null && r.spaceId != null) id = await stoppedRoomFor(tx, r.spaceId); // 取消过挂接的同一房号：照改房间那一段恢复原来那间
       if (id === null) {
-        if (!type.active) throw conflict('ROOM_TYPE_INACTIVE', '这个房型已停用，请换一个房型');
         let roomNo = r.roomNo;
         let spaceId: number | null = null;
         if (r.spaceId != null) {
@@ -280,9 +283,10 @@ async function saveRoom(deps: Deps, id: number | null, raw: unknown, ctx: OpCont
         });
         return;
       }
-      const [cur] = await tx<{ roomNo: string; roomTypeId: number; spaceId: number | null }[]>`
-        SELECT room_no, room_type_id, space_id FROM rooms WHERE id = ${id} AND store_id = ${currentStoreId()} FOR UPDATE`;
+      const [cur] = await tx<{ roomNo: string; roomTypeId: number; spaceId: number | null; active: boolean }[]>`
+        SELECT room_no, room_type_id, space_id, active FROM rooms WHERE id = ${id} AND store_id = ${currentStoreId()} FOR UPDATE`;
       if (!cur) throw notFound('房间不存在');
+      if (r.stopped && cur.active) throw conflict('ROOM_ACTIVE', `房间「${cur.roomNo}」刚被启用了，没有取消挂接：请刷新后再看`);
       const [busy] = await tx<{ stayNo: string }[]>`SELECT stay_no FROM room_stays WHERE room_id = ${id} AND status = 'open'`;
       if (busy && (!r.active || r.roomTypeId !== cur.roomTypeId)) {
         throw conflict('ROOM_IN_USE', `房间「${cur.roomNo}」有人住（${busy.stayNo}），退房或换房后才能停用、改房型`);
@@ -317,7 +321,7 @@ async function saveRoom(deps: Deps, id: number | null, raw: unknown, ctx: OpCont
         targetType: 'room',
         targetId: id,
         detail: {
-          summary: `修改房间「${cur.roomNo}」${cur.roomNo !== roomNo ? ` → 「${roomNo}」` : ''}${linkNote}${r.active ? '' : '（停用）'}`,
+          summary: `${!cur.active && r.active ? '恢复' : '修改'}房间「${cur.roomNo}」${cur.roomNo !== roomNo ? ` → 「${roomNo}」` : ''}${linkNote}${r.active ? '' : '（停用）'}`,
           ...(relink ? { spaceBefore: cur.spaceId, spaceAfter: nextSpace, reason: r.linkReason || null } : {}),
         },
       });

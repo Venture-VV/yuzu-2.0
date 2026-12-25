@@ -47,7 +47,7 @@ import {
   type RoomSkuPlan,
   type RoomPriceTableView,
 } from '@shared/room-groups';
-import { MAX_BUSINESS_TYPE, ROOM_BUSINESS_TYPE } from '@shared/spaces';
+import { MAX_BUSINESS_TYPE, ROOM_BUSINESS_TYPE, ROOM_UNLINK_HINT } from '@shared/spaces';
 import { can } from '@shared/permissions';
 import type { RoomTypeImportRecord } from '@shared/room-types';
 import { isUniqueViolation, type Db } from '../db';
@@ -394,19 +394,19 @@ async function computePreview(
   );
   for (const c of activeTaken) if (busyTaken.has(Number(state.spaces.get(c)!.id))) blocked.push({ code: c, row: 0, reason: `${c} 有人在用，不能换到表里那一行` });
   // 挂着客房房间的客房（价格表 2026-12-18 起列出客房）：以表为准要停用的先在「房间 → 客房」处理——只停空间，客房房间还在、还能入住
-  // （与空间台账停用同一条 SPACE_HAS_ROOM）。原来价格表看不见客房，以表为准从不停它们
+  // （与空间台账停用同一条 SPACE_HAS_ROOM；停用着、还挂着空间的也算，JG63）。原来价格表看不见客房，以表为准从不停它们
   const goneId = new Map(d.disabledRooms.map((r) => [Number(state.spaces.get(r.code)!.id), r.code] as const));
   if (goneId.size)
     for (const r of await db<{ spaceId: number; roomNo: string }[]>`
-      SELECT space_id, room_no FROM rooms WHERE active AND space_id IN ${db([...goneId.keys()])} ORDER BY room_no`) {
+      SELECT space_id, room_no FROM rooms WHERE space_id IN ${db([...goneId.keys()])} ORDER BY room_no`) {
       const code = goneId.get(Number(r.spaceId))!;
-      blocked.push({ code, row: 0, reason: `${code} 挂着客房房间「${r.roomNo}」，表里没有它、以表为准要停用：先在后台「房间 → 客房」里取消挂接或停用这间客房房间，或把它写回表里` });
+      blocked.push({ code, row: 0, reason: `${code} 挂着客房房间「${r.roomNo}」，表里没有它、以表为准要停用：${ROOM_UNLINK_HINT}，或把它写回表里` });
     }
   // 挂着客房房间的只能放在按客房收、业态是「客房」的行（JG62，与改房号同一条，room-price-rooms.ts）：换行、恢复以后业态跟着组头改，客房房间还挂着
   const going = new Map([...d.movedRooms, ...d.newRooms.filter((r) => state.spaces.has(r.code))].map((r) => [Number(state.spaces.get(r.code)!.id), r] as const));
   if (going.size)
     for (const l of await db<{ spaceId: number; roomNo: string }[]>`
-      SELECT space_id, room_no FROM rooms WHERE active AND space_id IN ${db([...going.keys()])} ORDER BY room_no`) {
+      SELECT space_id, room_no FROM rooms WHERE space_id IN ${db([...going.keys()])} ORDER BY room_no`) {
       const r = going.get(Number(l.spaceId))!;
       const to = parsed.groups.find((g) => g.name === r.group)?.rows.find((x) => x.name === r.name);
       const head = state.table.groups.find((g) => g.name === r.group);
@@ -415,7 +415,7 @@ async function computePreview(
       blocked.push({
         code: r.code,
         row: to?.row ?? 0,
-        reason: `${r.code} 挂着客房房间「${l.roomNo}」，只能放在怎么收是「客房」、业态是「客房」的行：先在后台「房间 → 客房」里取消挂接，或把它写回客房那一行`,
+        reason: `${r.code} 挂着客房房间「${l.roomNo}」，只能放在怎么收是「客房」、业态是「客房」的行：${ROOM_UNLINK_HINT}，或把它写回客房那一行`,
       });
     }
   // 新建的房放哪一层：照这一行已有的房 → 框里选的楼层 → 第二张表写的楼层（只写了区域的照区域那一层，JG55）；都没有才要选

@@ -13,7 +13,7 @@ import { z } from 'zod';
 import { ORDER_SWITCHES, type OrderSwitch } from '@shared/room-orders';
 import { expandRoomList } from '@shared/room-types';
 import { MAX_ROOM_DISPLAY_NAME, type RoomCellPlan } from '@shared/room-groups';
-import { MAX_BUSINESS_TYPE, ROOM_BUSINESS_TYPE, SPACE_CODE_RE } from '@shared/spaces';
+import { MAX_BUSINESS_TYPE, ROOM_BUSINESS_TYPE, ROOM_UNLINK_HINT, SPACE_CODE_RE } from '@shared/spaces';
 import { guardAny } from '../auth/guard';
 import { ctxOf, type Deps, type OpContext } from '../lib/context';
 import { conflict, notFound, unprocessable } from '../lib/errors';
@@ -152,27 +152,29 @@ async function planCell(deps: Deps, db: Db, categoryId: number, input: z.infer<t
   const changing = new Set([...plan.create, ...plan.restore, ...plan.move.map((m) => m.code)]);
   const finalType = (code: string) => (changing.has(code) ? businessType : '') || spaces.get(code)?.businessType || '';
   const existingIds = [...spaces.values()].map((x) => Number(x.id));
+  // 停用着、还挂着空间的客房房间一样算挂着（JG63）：放行以后空间停用、改业态了它还挂着，每日自检「客房房间与空间台账挂接一致」变红
   const roomOf = new Map(
-    (existingIds.length ? await db<{ spaceId: number; roomNo: string }[]>`SELECT space_id, room_no FROM rooms WHERE active AND space_id IN ${db(existingIds)}` : []).map(
-      (r) => [Number(r.spaceId), r.roomNo] as const,
+    (existingIds.length ? await db<{ spaceId: number; roomNo: string; active: boolean }[]>`SELECT space_id, room_no, active FROM rooms WHERE space_id IN ${db(existingIds)}` : []).map(
+      (r) => [Number(r.spaceId), r] as const,
     ),
   );
   const linkedRoom = (code: string) => (spaces.has(code) ? roomOf.get(Number(spaces.get(code)!.id)) : undefined);
   // 挂着客房房间的：这里停了客房房间还在（还能入住），与空间台账停用同一条（SPACE_HAS_ROOM）；换到不按客房收的行、改成别的业态，客房房间就挂在不是客房的空间上
   for (const c of plan.disable) {
     const r = linkedRoom(c);
-    if (r !== undefined) plan.blocked.push({ code: c, reason: `${c} 挂着客房房间「${r}」，不能在这里停用：先在后台「房间 → 客房」里取消挂接或停用这间客房房间` });
+    if (r) plan.blocked.push({ code: c, reason: `${c} 挂着客房房间「${r.roomNo}」，不能在这里停用：${ROOM_UNLINK_HINT}` });
   }
   for (const c of [...plan.restore, ...plan.move.map((m) => m.code)]) {
     const r = linkedRoom(c);
-    if (r !== undefined && (!hotelRow || finalType(c) !== ROOM_BUSINESS_TYPE)) plan.blocked.push({ code: c, reason: `${c} 挂着客房房间「${r}」，只能放在按客房收、业态是「客房」的行` });
+    if (r && (!hotelRow || finalType(c) !== ROOM_BUSINESS_TYPE))
+      plan.blocked.push({ code: c, reason: `${c} 挂着客房房间「${r.roomNo}」，只能放在按客房收、业态是「客房」的行；要放在这里，${ROOM_UNLINK_HINT}` });
   }
   // 业态是「客房」的只归按客房收的行（hotelCategoryOf）：放进别的行价格表、房态上都看不见
   const wrongHotel = hotelRow ? [] : [...plan.create, ...plan.restore, ...plan.move.map((m) => m.code)].filter((c) => finalType(c) === ROOM_BUSINESS_TYPE);
   if (wrongHotel.length) plan.blocked.push({ code: wrongHotel.join('、'), reason: `${wrongHotel.join('、')} 的业态是「客房」，只能放在怎么收是「客房」的行：这一行放进来价格表、房态上都看不见` });
-  // 提醒：改好以后这一行没有客房房间的客房（前台还不能入住），不挡保存
+  // 提醒：改好以后这一行没有在用的客房房间的客房（前台还不能入住），不挡保存
   if (hotelRow) {
-    const bare = codes.filter((c) => finalType(c) === ROOM_BUSINESS_TYPE && linkedRoom(c) === undefined);
+    const bare = codes.filter((c) => finalType(c) === ROOM_BUSINESS_TYPE && !linkedRoom(c)?.active);
     if (bare.length) {
       const enabled = admin.hotel.enabled;
       plan.notes.push(

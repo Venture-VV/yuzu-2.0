@@ -45,6 +45,7 @@ import { OtaChannelsCard } from '../ota/OtaPanels';
 import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { useInvalidateSpaces } from '../spaces/queries';
 import { RoomCategoriesCard } from './RoomCategoriesCard';
+import { StoppedHotelRooms } from './StoppedHotelRooms';
 import { RoomPriceOverviewCard } from './RoomPriceOverviewCard';
 import { RoomPriceTableCard } from './RoomPriceTableCard';
 import { TablePricesCard } from './TablePricesCard';
@@ -503,7 +504,7 @@ function RoomsCard() {
   if (!admin.data) return <Skeleton className="h-40" />;
   const editable = can('catalog.manage');
   const { types, spaces, spaceRequired } = admin.data;
-  // 店主 2026-12-19：停用的房间不再显示，需要时新建
+  // 店主 2026-12-19：停用的房间不再显示，需要时新建（停用着还挂着空间的收在最底下一行，JG63）
   const rooms = admin.data.rooms.filter((r) => r.active);
   const typeName = (id: number) => types.find((t) => t.id === id)?.name ?? '';
   const unlinked = rooms.filter((r) => r.active && r.spaceId === null).length;
@@ -542,6 +543,7 @@ function RoomsCard() {
           ))}
         </ul>
       )}
+      <StoppedHotelRooms rooms={admin.data.rooms} editable={editable} />
       <RoomDialog target={editing} types={types} spaces={spaces} spaceRequired={spaceRequired} floors={[...new Set(rooms.map((r) => r.floor).filter(Boolean))]} onClose={() => setEditing(null)} />
     </Card>
   );
