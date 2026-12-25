@@ -82,7 +82,7 @@ import {
   type BookingCarry,
   type Refusal,
 } from './clockDeskModel';
-import { ClockCallsTable, useCallLog } from './ClockDeskCalls';
+import { callsText, ClockCallsTable, useCallLog } from './ClockDeskCalls';
 import { SeatOrderAlerts } from './SeatOrderAlerts';
 import { ClockStartOverdueAlerts } from './ClockStartOverdueAlerts';
 import { ClockDeskKanban, type BoardAlert } from './ClockDeskKanban';
@@ -1274,12 +1274,13 @@ export function ClockDeskPage() {
                 )}
                 {sel.offAfterSession && <li className="font-semibold text-ink">整班下班时还在钟上：下钟以后自动下牌</li>}
                 {sel.overtime && <li className="font-semibold text-yuzu-deep">今天加班：整班下班时留在牌上</li>}
-                {callStat.get(sel.id) && (
-                  <li>
-                    今天叫号 {callStat.get(sel.id)!.calls} 次，超时 {callStat.get(sel.id)!.late} 次
-                    {callStat.get(sel.id)!.avgMinutes !== null ? `，平均 ${callStat.get(sel.id)!.avgMinutes} 分钟到房` : ''}
-                  </li>
-                )}
+                {/*
+                  叫号记录比看板晚到：这一行一直占着、到了只换字（手机宽度下一句要两行，也先占两行）。原来到了才多出一行，
+                  下面一排按钮跟着往下移，手快点空（Issue #976，与房态页 #975 同一类）
+                */}
+                <li className="max-sm:min-h-[2lh]" data-testid="clock-detail-calls">
+                  {callsText(callLog, callStat.get(sel.id))}
+                </li>
                 {can('technician.phone') && (
                   <li data-testid="clock-phone">
                     电话：

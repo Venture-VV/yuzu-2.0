@@ -24,6 +24,7 @@ import {
 import { api, errorMessage } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import { useResetOnOpen } from '../../lib/useResetOnOpen';
+import { DishManageLink } from '../../components/DishManageLink';
 import { LoadFailed } from '../../components/LoadFailed';
 import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
@@ -263,6 +264,7 @@ function MenuCard({
                     <li key={`${t.itemId ?? t.categoryId}-${i}`} className="flex flex-wrap items-center gap-2 text-[13px]">
                       <span className="font-semibold">{t.name}</span>
                       <span className="text-ink-3">{t.detail}</span>
+                      {t.itemId !== null && <DishManageLink from="菜单" dish={t.itemId} />}
                       {t.kind === 'swap' && t.itemId !== null && (
                         <Button
                           size="sm"

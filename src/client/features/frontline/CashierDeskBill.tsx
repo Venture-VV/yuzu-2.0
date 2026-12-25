@@ -55,7 +55,8 @@ import { awayTicketDue, awayTicketLabel, awayTimesOf, dayTime } from './cashierD
 import { AwayTimesNote } from './CashierDeskAwayList';
 import { BillLockStrip } from './cashierDeskBillLock';
 import { CashierTrail, type ReduceDraft } from './cashierDeskAdjust';
-import { openPrepayReceipt, prepaidNote } from './cashierDeskPrepay';
+import { couponNote } from './cashierDeskGroupBuy';
+import { heldNote, openPrepayReceipt, prepaidNote } from './cashierDeskPrepay';
 import { DeskPresenceNote } from '../frontdesk/DeskPresence';
 import { GroupMark } from '../frontdesk/parts';
 import { PaymentsSection, type usePayRows } from '../frontdesk/payments';
@@ -952,14 +953,14 @@ export function CashierDeskBill({
                       <span className="font-semibold">团购券</span> · {COUPON_PLATFORM_LABELS[c.platform]} 尾号 {c.code.slice(-4)}
                       {c.dealName ? ` · ${c.dealName}` : ''} · {c.coverText}
                       {activeCoupons.some((y) => y.visitId !== c.visitId) ? ` · 手牌 ${c.tagCode}` : ''}{' '}
-                      <span className={c.problem ? 'text-[12px] text-clay' : 'text-[12px] text-ink-3'}>
-                        {c.problem ?? (c.amount < c.faceCents ? `面值 ${formatYuan(c.faceCents)}，多的不找零` : '收款时自动带上')}
-                      </span>
+                      <span className={c.problem ? 'text-[12px] text-clay' : 'text-[12px] text-ink-3'}>{couponNote(c)}</span>
                     </span>
                     <Money cents={-c.amount} signed className="font-semibold" />
-                    <Button variant="secondary" size="sm" disabled={paying} onClick={() => removeCoupon(c)}>
-                      撤掉
-                    </Button>
+                    {!c.fixed && (
+                      <Button variant="secondary" size="sm" disabled={paying} onClick={() => removeCoupon(c)}>
+                        撤掉
+                      </Button>
+                    )}
                   </div>
                 ))}
                 {heldDeposits.map((d) => (
@@ -967,7 +968,7 @@ export function CashierDeskBill({
                     <span className="min-w-0 flex-1 truncate">
                       <span className="font-semibold">{TAG_DEPOSIT_KIND_LABELS[d.kind ?? 'deposit']}</span> · <span className="num">{d.depositNo}</span> · {TAG_DEPOSIT_METHOD_LABELS[d.method]}
                       {d.ref && <span className="num"> · {d.ref}</span>}
-                      {d.payerNote && ` · ${d.payerNote}`} <span className="text-[12px] text-ink-3">{d.method === 'wallet' ? '结账时退回会员储值' : '结账时自动抵'}</span>
+                      {d.payerNote && ` · ${d.payerNote}`} <span className="text-[12px] text-ink-3">{heldNote(d)}</span>
                     </span>
                     <Money cents={d.amount} className="font-semibold" />
                     {/* 预付当前消费（8.3.28 I05）：补打确认单给客人签字 */}

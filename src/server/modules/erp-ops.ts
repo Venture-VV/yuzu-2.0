@@ -91,6 +91,8 @@ const WRITE: Record<ErpOpType, Permission[]> = {
   // 硬件连接（v0.7.21）
   device_create: ['device.manage'],
   device_job: ['device.test'],
+  // 出单机配置表导入（迁移 1094）：与导入接口一致
+  device_config: ['device.manage'],
   // 供应商付款、期初未付登记（v0.7.22）
   payment: ['payable.manage'],
   opening_payable: ['payable.manage'],
@@ -199,6 +201,9 @@ const WRITE: Record<ErpOpType, Permission[]> = {
   oa_announcement: ['oa.announce'],
   // 采购商城 V1.1：主数据维护（供应商、物料、批量改分类）
   shop_master: ['inventory.master'],
+  // 部门资产 A 线：归类两边都能做（财务管分类、采购管 SKU）；库管补条码、库位也记成 material_save
+  material_category: ['inventory.category', 'inventory.master'],
+  material_save: ['inventory.master', 'inventory.category', 'inventory.operate'],
   // 8.1.51 商城试点：记成交方案与提交接口同一组权限；补资料重提只能查回、作废自己的（SELF_OPS）
   mall_quote: ['purchase.manage', 'request.review'],
   mall_resubmit: [],
@@ -220,7 +225,16 @@ const WRITE: Record<ErpOpType, Permission[]> = {
   // 部门自己的东西（迁移 1083）：谁能办按部门在接口里核对，这里只能查回、作废自己的（SELF_OPS）
   virtual_asset: [],
   dept_return: [],
+  stock_count: [],
   request_stop: [],
+  dept_place: [],
+  inv_doc: [],
+  dept_asset: [],
+  receipt_price: [],
+  request_hold: [],
+  dept_inbound: [],
+  dept_minimum: [],
+  keeper_order: ['request.stock'],
 };
 /** 查回要的权限 */
 const READ: Record<ErpOpType, Permission[]> = {
@@ -251,6 +265,7 @@ const READ: Record<ErpOpType, Permission[]> = {
   coupon_issue: ['coupon.issue'],
   device_create: ['device.manage'],
   device_job: ['device.test'],
+  device_config: ['device.manage'],
   payment: ['payable.read'],
   opening_payable: ['payable.read'],
   grade_adjust: ['member.adjust'],
@@ -339,6 +354,9 @@ const READ: Record<ErpOpType, Permission[]> = {
   oa_announcement: ['oa.announce'],
   // 采购商城 V1.1：主数据维护
   shop_master: ['inventory.master'],
+  // 部门资产 A 线：归类两边都能做（财务管分类、采购管 SKU）；库管补条码、库位也记成 material_save
+  material_category: ['inventory.category', 'inventory.master'],
+  material_save: ['inventory.master', 'inventory.category', 'inventory.operate'],
   mall_quote: ['purchase.manage', 'request.review'],
   mall_resubmit: [],
   mall_quote_act: [],
@@ -359,7 +377,16 @@ const READ: Record<ErpOpType, Permission[]> = {
   // 部门自己的东西（迁移 1083）：谁能办按部门在接口里核对，这里只能查回、作废自己的（SELF_OPS）
   virtual_asset: [],
   dept_return: [],
+  stock_count: [],
   request_stop: [],
+  dept_place: [],
+  inv_doc: [],
+  dept_asset: [],
+  receipt_price: [],
+  request_hold: [],
+  dept_inbound: [],
+  dept_minimum: [],
+  keeper_order: ['request.stock'],
 };
 
 export async function lookupErpOp(db: Db, key: string, type: ErpOpType): Promise<ErpOpLookup> {
@@ -518,7 +545,15 @@ const SELF_OPS: ReadonlySet<ErpOpType> = new Set([
   'gf_advance',
   'virtual_asset',
   'dept_return',
+  'stock_count',
   'request_stop',
+  'dept_place',
+  'inv_doc',
+  'dept_asset',
+  'receipt_price',
+  'request_hold',
+  'dept_inbound',
+  'dept_minimum',
 ]);
 /** 排班与排班授权：考勤管理员全看全作废；部门经理与被授权人只能查回与作废自己那一笔 */
 const SCHEDULE_OPS: ReadonlySet<ErpOpType> = new Set(['oa_schedule_save', 'oa_schedule_publish', 'oa_schedule_grant']);

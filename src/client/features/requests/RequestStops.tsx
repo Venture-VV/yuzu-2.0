@@ -83,7 +83,7 @@ export function RequestStopsPanel({ requestId, version }: { requestId: number; v
           </Button>
         )}
       </div>
-      <p className="text-[12.5px] text-ink-3">还没到的可以终止；已经到部门的，在「本部门小仓」退库。</p>
+      <p className="text-[12.5px] text-ink-3">还没到的可以终止；已经到部门的，在「部门资产」退库。</p>
       {shown.length > 0 && (
         <ul className="divide-y divide-line rounded-lg border border-line">
           {shown.map((l) => (

@@ -187,6 +187,12 @@ test.describe('2026-12-13 品牌部菜单需求：选菜的来源提示、实时
       const made = (await getJson<EmenuAdmin>(page, '/api/admin/emenu')).dishes.find((d) => d.specs.some((s) => s.itemId === freshId))!;
       expect(made).toMatchObject({ name: FRESH, active: true });
       await expect(slot).toHaveAttribute('data-value', String(made.id));
+      // 位置上放着的这道：菜名、售价去菜品管理改（docs/DISH_SKU_MATRIX.md 第 3.1 节）；这一页有没保存的版面，开新标签页
+      await slot.click();
+      await expect(panel.getByTestId('dish-manage-link')).toHaveAttribute('href', `/admin/dining/dishes?dish=${freshId}`);
+      await expect(panel.getByTestId('dish-manage-link')).toHaveAttribute('target', '_blank');
+      await page.keyboard.press('Escape');
+      await expect(panel).toHaveCount(0);
       await page.getByTestId('emenu-admin-pages-save').click();
       await expect(page.getByText(`「${CATEGORY}」的版面已保存`)).toBeVisible();
       const saved = (await getJson<EmenuAdmin>(page, '/api/admin/emenu')).categories.find((c) => c.name === CATEGORY && c.menuId === menuId)!;

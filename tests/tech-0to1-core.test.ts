@@ -12,7 +12,7 @@
 //      · P0-06：在钟技师排下一钟不触发手机端接单倒计时/误倒牌，且起钟超时扫检对在钟技师豁免；
 //      · P0-07：designatedIdleOnly 开启下包房按摩待排房单带 guestMassageOrderId 经 arrange-batch 对在钟技师排下一钟成功并同事务标 arranged，已取消单拒排。
 
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect } from 'vitest';
 import { test } from './steps';
 import { shiftDate } from '../src/shared/labels';
@@ -24,6 +24,7 @@ import { sweepMobileDispatchTimeouts } from '../src/server/modules/clockroom-mob
 import { createStaff } from '../src/server/modules/staff';
 import { syncTechnicianLeave } from '../src/server/modules/technician-staff-leave';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { pairTv } from './guest-massage-pair';
 
 let ctx: TestContext;
 let today = '';
@@ -114,31 +115,10 @@ beforeAll(async () => {
   wellnessStaffCookie = await login(ctx.app, 'wl_staff');
   kangmeiCookie = await login(ctx.app, 'km_arr01');
 
-  // 终端账号 + 绑客房 L101（包房按摩）与休息大厅 L105（休息按摩）
+  // 终端账号（电视背后的经办人）+ 电视领号、后台绑客房 L101（包房按摩）与休息大厅 L105（休息按摩）（店主 2026-12-23 起电视不登录）
   await createStaff(ctx.sql, { username: 'rt_core01', displayName: '对客双APK终端', role: 'room_terminal', password: PASSWORD, mustChangePassword: false });
-  const s1 = await login(ctx.app, 'rt_core01');
-  const k1 = randomBytes(32).toString('base64url');
-  const b1 = await ctx.app.inject({
-    method: 'POST',
-    url: '/api/room-terminal/guest-massage/bind',
-    headers: { cookie: s1 },
-    payload: { deviceKey: k1, spaceId: spaceId.L101, replace: false, coBind: true },
-  });
-  expect(b1.statusCode, b1.body).toBe(200);
-  const c1 = b1.cookies.find((c) => c.name === 'yuzu_room_terminal')!;
-  termRoom = `${s1}; ${c1.name}=${c1.value}`;
-
-  const s2 = await login(ctx.app, 'rt_core01');
-  const k2 = randomBytes(32).toString('base64url');
-  const b2 = await ctx.app.inject({
-    method: 'POST',
-    url: '/api/room-terminal/guest-massage/bind',
-    headers: { cookie: s2 },
-    payload: { deviceKey: k2, spaceId: spaceId.L105, replace: false, coBind: true },
-  });
-  expect(b2.statusCode, b2.body).toBe(200);
-  const c2 = b2.cookies.find((c) => c.name === 'yuzu_room_terminal')!;
-  termLounge = `${s2}; ${c2.name}=${c2.value}`;
+  termRoom = await pairTv(ctx.app, ctx.owner, 'room', spaceId.L101!);
+  termLounge = await pairTv(ctx.app, ctx.owner, 'lounge', spaceId.L105!);
 
   today = ((await api(ctx.app, ctx.owner, 'GET', '/api/technician-admin')).body as TechnicianAdminView).businessDate;
 }, 90_000);

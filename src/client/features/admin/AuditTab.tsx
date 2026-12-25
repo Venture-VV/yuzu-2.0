@@ -228,6 +228,8 @@ const ACTION_LABELS: Record<string, { label: string; tone: 'neutral' | 'pine' | 
   guest_massage_extended: { label: '对客按摩 · 二次确认加钟', tone: 'yuzu' },
   guest_massage_order_arranged: { label: '对客按摩 · 康美已排房', tone: 'pine' },
   guest_massage_order_cancelled: { label: '对客按摩 · 取消待排房单', tone: 'ember' },
+  guest_massage_device_bind: { label: '对客按摩 · 电视绑定位置', tone: 'neutral' },
+  guest_massage_device_unbind: { label: '对客按摩 · 电视解绑', tone: 'ember' },
   room_terminal_unbind: { label: '包房终端 · 解绑', tone: 'neutral' },
   room_terminal_pause: { label: '包房终端 · 暂停计时', tone: 'yuzu' },
   room_terminal_resume: { label: '包房终端 · 恢复计时', tone: 'lake' },

@@ -62,6 +62,7 @@ import { deskTargetOf, useDeskAction } from '../../lib/deskPresence';
 import { GuestNoteStrip } from '../frontdesk/guest';
 import { PendingPanel, useFrontdeskOp, useFrontdeskPending } from '../frontdesk/pending';
 import { methodOptionsOf, needsOptions, swappableOf } from '../dining/DishOptionsDialog';
+import { DishBlockedNotice, OffSaleHint } from '../dining/DishBlockedNotice';
 import { guestParams, orderExtras, useOrderOutlets } from '../dining/OrderExtras';
 import { useDiningMenu, useTablesBoard } from '../dining/queries';
 import { afterPlaced, orderNosOf, sentFlags } from './placedOrder';
@@ -1233,6 +1234,7 @@ export function OrderDeskPage() {
                     );
                   })}
                 </div>
+                {searching && <OffSaleHint dish={hits[Math.min(hitCur, hits.length - 1)]} from="点单" />}
                 {!shown.length && <p className="px-1 py-6 text-center text-[13px] text-ink-3">{searching ? `没有找到「${parts?.[1]?.trim()}」` : '这一类没有能卖的'}</p>}
                 {hidden.length > 0 && (
                   <p className="mt-3 px-1 text-[12px] text-ink-3" data-testid="order-hidden">
@@ -1400,7 +1402,7 @@ export function OrderDeskPage() {
                     : settledEmpty(target, pendSummary))
                 }
               />
-              {op.state.phase === 'error' && <Notice tone="error" title={op.state.message} className="mt-2" />}
+              <DishBlockedNotice state={op.state} from="点单" />
             </div>
           )}
           <div className="shrink-0 px-3 pb-3">
