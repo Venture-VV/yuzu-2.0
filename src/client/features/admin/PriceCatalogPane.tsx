@@ -14,7 +14,7 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Download, FileUp, History, Plus, Undo2 } from 'lucide-react';
+import { Check, Download, FileUp, History, Undo2 } from 'lucide-react';
 import {
   PRICE_CHANGE_LABELS,
   MASSAGE_ALL_SECTIONS,
@@ -40,8 +40,8 @@ import {
 import type { LeisureSyncResult } from '@shared/leisure';
 import { normalizeGroupName, type PriceRoomSyncResult } from '@shared/price-room-sync';
 import { formatYuan } from '@shared/money';
-import { api, ApiError, errorMessage, UncertainError } from '../../lib/api';
-import { ErpPendingStoreError, sendErpOp, useErpRecorded } from '../../lib/erpPending';
+import { api, errorMessage, UncertainError } from '../../lib/api';
+import { sendErpOp, useErpRecorded } from '../../lib/erpPending';
 import { useSession } from '../../lib/session';
 import { bytesToBase64, loadTableFile, type LoadedTable } from '../../lib/import-file';
 import { isMediaPart, slimXlsx, zipEntries } from '../../lib/xlsx-slim';
@@ -60,6 +60,8 @@ import { StoreLinkedPrices } from './StoreLinkedPrices';
 import { invalidatePriceCaches, PENDING_TYPES } from './priceOps';
 import { LeisureSyncNotice, RoomSyncNotice } from './PriceActivateNotices';
 import { PriceImportRoomSyncPanel } from './PriceImportRoomSyncPanel';
+import { AddButton, DialogActions, optionList } from './formParts';
+import { marked } from './listOps';
 
 /** 价目表的查询都在这个前缀下：改了任何一处整体刷新（概要、条目、改动记录） */
 const overviewKey = ['admin', 'price-catalog'] as const;
@@ -365,15 +367,7 @@ function EntryList({ setId, entries, initialSheet }: { setId: number; entries: P
   const inactiveCount = entries.length - activeCount;
   return (
     <Card className="p-5">
-      <SectionTitle
-        aside={
-          <Button size="sm" variant="secondary" icon={<Plus className="size-4" />} disabled={locked} onClick={() => setEditing('new')} data-testid="price-catalog-add">
-            新增一项
-          </Button>
-        }
-      >
-        条目
-      </SectionTitle>
+      <SectionTitle aside={<AddButton label="新增一项" disabled={locked} onClick={() => setEditing('new')} data-testid="price-catalog-add" />}>条目</SectionTitle>
       {notice && <Notice tone={notice.tone} title={notice.text} className="mt-3" data-testid="price-catalog-entry-notice" />}
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <Segmented<SheetFilter>
@@ -389,11 +383,7 @@ function EntryList({ setId, entries, initialSheet }: { setId: number; entries: P
         {sections.length > 0 && (
           <Select fullWidth={false} value={section} onChange={(e) => setSection(e.target.value)} aria-label="板块" className="h-9" data-testid="price-catalog-section">
             <option value="">全部板块</option>
-            {sections.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
+            {optionList(sections, (s) => [s, s])}
           </Select>
         )}
         <Select fullWidth={false} value={only} onChange={(e) => setOnly(e.target.value as Only)} aria-label="只看" className="h-9" data-testid="price-catalog-only">
@@ -457,16 +447,7 @@ function EntryList({ setId, entries, initialSheet }: { setId: number; entries: P
         open={!!toggling && !toggling.active}
         onClose={() => setToggling(null)}
         title={toggling ? `启用「${toggling.name}」` : ''}
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setToggling(null)}>
-              取消
-            </Button>
-            <Button variant="primary" onClick={() => void (toggling && toggle(toggling, ''))} data-testid="price-entry-on-confirm">
-              启用
-            </Button>
-          </>
-        }
+        footer={<DialogActions onCancel={() => setToggling(null)} onConfirm={() => void (toggling && toggle(toggling, ''))} label="启用" testId="price-entry-on-confirm" />}
       >
         <p className="text-[13px] text-ink-2">启用后重新算进条数；同一个板块 / 餐段、同一个分类里已经有同名在用的不能启用。</p>
       </Dialog>
@@ -577,14 +558,14 @@ function SetActions({ shown, previous, onDone }: { shown: PriceCatalogSetSummary
           onClose={() => setOpen(null)}
           title={`切换生效「${shown.title}」`}
           footer={
-            <>
-              <Button variant="ghost" onClick={() => setOpen(null)}>
-                取消
-              </Button>
-              <Button variant="primary" loading={busy} onClick={() => void run('activate', { draftId: shown.id }, 'active')} data-testid="price-catalog-activate-confirm">
-                切换生效
-              </Button>
-            </>
+            <DialogActions
+              busy={busy}
+              onCancel={() => setOpen(null)}
+              onConfirm={() => void run('activate', { draftId: shown.id }, 'active')}
+              cancelDisabled={false}
+              label="切换生效"
+              testId="price-catalog-activate-confirm"
+            />
           }
         >
           <p className="text-[13px] text-ink-2">条数与表格一致（{shown.total.actual} 项）。切换后原来生效的那份换下来，可以整体回滚到它。</p>
@@ -607,14 +588,15 @@ function SetActions({ shown, previous, onDone }: { shown: PriceCatalogSetSummary
         onClose={() => setOpen(null)}
         title={`放弃草稿「${shown.title}」`}
         footer={
-          <>
-            <Button variant="ghost" onClick={() => setOpen(null)}>
-              取消
-            </Button>
-            <Button variant="danger" loading={busy} onClick={() => void run('discard', { draftId: shown.id }, 'active')} data-testid="price-catalog-discard-confirm">
-              放弃草稿
-            </Button>
-          </>
+          <DialogActions
+            busy={busy}
+            onCancel={() => setOpen(null)}
+            onConfirm={() => void run('discard', { draftId: shown.id }, 'active')}
+            cancelDisabled={false}
+            label="放弃草稿"
+            danger
+            testId="price-catalog-discard-confirm"
+          />
         }
       >
         <p className="text-[13px] text-ink-2">草稿和它的改动记录一起删掉（审计里留一条）；生效中的价目表不受影响。</p>
@@ -828,8 +810,7 @@ function ImportCard({ initial, onImported }: { initial: PriceSheet | null; onImp
         resetPreview();
         setFile(null);
         setDropped(null);
-      } else if (e instanceof ErpPendingStoreError) setError(e.message);
-      else setError(e instanceof ApiError ? e.message : errorMessage(e));
+      } else setError(errorMessage(e));
     } finally {
       setBusy(null);
     }
@@ -871,11 +852,7 @@ function ImportCard({ initial, onImported }: { initial: PriceSheet | null; onImp
             data-testid="price-catalog-target"
           >
             <option value="all">整份</option>
-            {PRICE_SHEETS.map((s) => (
-              <option key={s} value={s}>
-                只导「{PRICE_SHEET_NAMES[s]}」
-              </option>
-            ))}
+            {optionList(PRICE_SHEETS, (s) => [s, `只导「${PRICE_SHEET_NAMES[s]}」`])}
           </Select>
         }
       </div>
@@ -974,21 +951,9 @@ function ImportCard({ initial, onImported }: { initial: PriceSheet | null; onImp
               confirmed={confirmedGroups}
               onChangeAssignment={(entryKey, groupName) => {
                 setRoomAssignments((prev) => ({ ...prev, [entryKey]: groupName }));
-                if (normalizeGroupName(groupName)) {
-                  setConfirmedGroups((prev) => {
-                    const next = new Set(prev);
-                    next.add(entryKey);
-                    return next;
-                  });
-                }
+                if (normalizeGroupName(groupName)) setConfirmedGroups((prev) => marked(prev, [entryKey], true));
               }}
-              onConfirmItem={(entryKey) =>
-                setConfirmedGroups((prev) => {
-                  const next = new Set(prev);
-                  next.add(entryKey);
-                  return next;
-                })
-              }
+              onConfirmItem={(entryKey) => setConfirmedGroups((prev) => marked(prev, [entryKey], true))}
               onConfirmAll={() => setConfirmedGroups(new Set(preview.roomSync!.items.map((i) => i.entryKey)))}
             />
           )}

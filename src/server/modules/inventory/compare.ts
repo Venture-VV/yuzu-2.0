@@ -81,14 +81,8 @@ export async function supplierCompare(db: Db, timezone: string, raw: unknown): P
     const prev = r.prevAvgPriceCents === null ? null : Number(r.prevAvgPriceCents);
     return {
       ...r,
-      materialId: Number(r.materialId),
-      supplierId: Number(r.supplierId),
       receivedMilli: received,
-      amountCents: Number(r.amountCents),
-      lastPriceCents: r.lastPriceCents === null ? null : Number(r.lastPriceCents),
       avgPriceCents: avg,
-      minPriceCents: r.minPriceCents === null ? null : Number(r.minPriceCents),
-      maxPriceCents: r.maxPriceCents === null ? null : Number(r.maxPriceCents),
       prevAvgPriceCents: prev,
       changePercent: avg !== null && prev !== null ? priceChangePercent(prev, avg) : null,
       returnedMilli: returned,

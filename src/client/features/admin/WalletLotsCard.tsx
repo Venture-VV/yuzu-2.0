@@ -46,10 +46,10 @@ export function WalletLotsCard() {
 
   return (
     <Card className="p-5" data-testid="wallet-lots-card">
-      <SectionTitle aside={started ? <Badge tone="pine">已启用</Badge> : saved ? <Badge tone="yuzu">{saved} 起</Badge> : <Badge tone="neutral">没启用</Badge>}>储值按每笔充值分开扣、分开退</SectionTitle>
-      <p className="mt-1 text-[12.5px] text-ink-3">
-        启用以后，每笔充值的本金和赠金单独记：先充的先花，一笔连本带赠花完再花下一笔；同一笔里怎么扣照上面的扣款顺序。会员的余额不变，只是分开记。
-      </p>
+      <SectionTitle aside={started ? <Badge tone="pine">已启用</Badge> : saved ? <Badge tone="yuzu">{saved} 起</Badge> : <Badge tone="neutral">没启用</Badge>}>
+        储值按每笔充值分开扣、分开退
+      </SectionTitle>
+      <p className="mt-1 text-[12.5px] text-ink-3">启用以后，每笔充值的本金和赠金单独记：先充的先花，一笔连本带赠花完再花下一笔；同一笔里怎么扣照上面的扣款顺序。会员的余额不变，只是分开记。</p>
       {started ? (
         <Notice tone="info" title={`${saved} 起已按新规则扣款`}>
           启用以后不能改日期，也不能停用。

@@ -12,6 +12,7 @@ import type { VisitIncident } from './frontdesk-risk';
 import type { MemberGradeBadge } from './membership';
 import type { LineTechnician } from './technicians';
 import type { LotBalance } from './wallet-lots';
+import type { VoidTrail } from './doc-trail';
 
 /** 宾客与手牌的分区：只分男宾、女宾（店主 2026-10-27 #27：儿童跟同性别家长用男宾或女宾的牌） */
 export const ZONES = ['male', 'female'] as const;
@@ -471,7 +472,7 @@ export interface FrontdeskBoard {
   serverTime: string;
 }
 
-export interface BillLine {
+export interface BillLine extends VoidTrail {
   id: number;
   source: BillSource;
   itemId: number | null;
@@ -495,9 +496,6 @@ export interface BillLine {
   /** 这一行的单项折扣（8.2.1）；没打折的为 null。amount 照旧是原价 */
   discount?: import('./line-discount').LineDiscountInfo | null;
   postedAt: string;
-  voidReason: string | null;
-  voidedByName: string | null;
-  voidedAt: string | null;
   /** 按实际时间补录的明细（R1.9）：纸质单号、实际时间与补录人；平时为 null */
   backfill: BackfillMark | null;
   /** 做这项服务的技师与点钟 / 轮钟（v0.7.0）；没有指定技师时为 null */

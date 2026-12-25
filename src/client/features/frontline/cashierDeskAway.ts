@@ -21,7 +21,7 @@ import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router';
 import { AWAY_KEEP_AT_DEFAULT, AWAY_KEEP_AT_MAX, awayDueMinutes, awayTicketLabel, type AwayHistory, type AwayHistoryItem, type AwayList, type AwayListItem } from '@shared/away-lock';
-import type { BoardTag, FrontdeskOpLookup, VisitDetail } from '@shared/frontdesk';
+import type { BoardTag, VisitDetail } from '@shared/frontdesk';
 import { BATH_TICKET_HOURS, overstayOf } from '@shared/frontdesk-risk';
 import { formatYuan } from '@shared/money';
 import { TAG_DEPOSIT_METHOD_LABELS } from '@shared/tag-deposit';
@@ -35,6 +35,7 @@ import { stayMinutes, stayText } from '../frontdesk/queries';
 import { FRONTLINE_PATHS } from './frontlinePaths';
 import type { Ask, Mate } from './cashierDeskModel';
 import { prepayPaymentsOf } from './cashierDeskTeamLeave';
+import { useVisitOp } from './visitOps';
 import { autoFocusField } from '../../lib/keysMode';
 
 type AskFor = (a: Omit<Ask, 'resolve'>) => Promise<string | null>;
@@ -350,13 +351,12 @@ export function useCashierDeskAway(o: {
     o.setRiskOnly(false);
     if (o.v) o.select(null);
   };
-  const pick = (found: Extract<FrontdeskOpLookup, { found: true }>) => ('visit' in found ? found.visit : null);
-  const dismissOp = useFrontdeskOp<VisitDetail>({ type: 'overtime_dismiss', visitId: o.v?.id ?? null, staffName: o.staffName, pick });
+  const dismissOp = useVisitOp('overtime_dismiss', o.v?.id ?? null, o.staffName);
   // 外出清单里点「回来」（不先打开那张手牌）：编号记着是哪张（visitIds），打开那张手牌时它的「解锁」也认这一笔
-  const listBackOp = useFrontdeskOp<VisitDetail>({ type: 'tag_away_unlock', visitId: null, staffName: o.staffName, pick });
+  const listBackOp = useVisitOp('tag_away_unlock', null, o.staffName);
   // 左栏外出里的「锁单」「取消提醒」（AW13、AW16，不先打开那张手牌）：同上，编号记着是哪张
-  const listLockOp = useFrontdeskOp<VisitDetail>({ type: 'bill_lock', visitId: null, staffName: o.staffName, pick });
-  const listDismissOp = useFrontdeskOp<VisitDetail>({ type: 'overtime_dismiss', visitId: null, staffName: o.staffName, pick });
+  const listLockOp = useVisitOp('bill_lock', null, o.staffName);
+  const listDismissOp = useVisitOp('overtime_dismiss', null, o.staffName);
   const summary = awaySummary(o.tags, o.now);
   // 打开了别的手牌（滴牌、点清单里的「打开」）：左栏回到这一组，外出记录收起、中栏回到明细
   useEffect(() => {

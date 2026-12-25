@@ -137,6 +137,9 @@ export async function loadSettings(db: Db): Promise<StoreSettings> {
   return (await loadSettingsWith(db, [])).settings;
 }
 
+/** 某个时刻（不给就是现在）按门店的营业日切换时间算哪一天 */
+export const businessDay = async (db: Db, timeZone: string, at: Date = new Date()): Promise<string> => businessDateOf(at, timeZone, (await loadSettings(db)).businessDayStartHour);
+
 /** 可调的整数项（8.0.7 A1）：范围见 TUNABLE_LIMITS */
 function tunableInputs() {
   const out: Record<string, z.ZodNumber> = {};
@@ -153,6 +156,20 @@ function tunableInputs() {
 /** 建档表单里一个选填项的设置（8.1.15）；缺了哪一项整份拒绝 */
 const FORM_INCOMPLETE = '建档表单的字段设置不完整，请刷新页面后重试';
 const MemberFormFieldInput = z.object({ show: z.boolean('请选择显示不显示'), required: z.boolean('请选择必填不必填') }, FORM_INCOMPLETE);
+
+/** 渠道与钱箱：一行一个，编号保存后不变 */
+type KeyedItem = MemberChannel | CashDrawer;
+const keyedList = (noun: '渠道' | '钱箱', key: RegExp, labelMax: number, max: number) =>
+  z
+    .array(
+      z.object({
+        /** 已有的编号；新加的不带，由服务端分配 */
+        key: z.string().regex(key, `${noun}编号不正确`).nullable().optional(),
+        label: z.string().trim().min(1, `请填写${noun}名称`).max(labelMax, `${noun}名称最多 ${labelMax} 个字`),
+        active: z.boolean().default(true),
+      }),
+    )
+    .max(max, `${noun}最多 ${max} 个`);
 
 const SettingsInput = z
   .object({
@@ -175,16 +192,7 @@ const SettingsInput = z
     walletLotsFrom: dateSchema('启用日期').nullable(),
     requireOpenShift: z.boolean('请选择是否要求先开班'),
     hidePendingMarks: z.boolean('请选择是否隐藏「待确认」标记'),
-    memberChannels: z
-      .array(
-        z.object({
-          /** 已有渠道的编号；新渠道不带，由服务端分配 */
-          key: z.string().regex(MEMBER_CHANNEL_KEY, '渠道编号不正确').nullable().optional(),
-          label: z.string().trim().min(1, '请填写渠道名称').max(12, '渠道名称最多 12 个字'),
-          active: z.boolean().default(true),
-        }),
-      )
-      .max(MAX_MEMBER_CHANNELS, `渠道最多 ${MAX_MEMBER_CHANNELS} 个`),
+    memberChannels: keyedList('渠道', MEMBER_CHANNEL_KEY, 12, MAX_MEMBER_CHANNELS),
     shiftMode: z.enum(SHIFT_MODES, '交班方式不正确'),
     rechargeSpendPct: z.number('充值当日的消费比例请填整数').int('充值当日的消费比例请填整数').min(1, '比例至少 1%').max(100, '比例最多 100%').nullable(),
     rechargeSpendBase: z.enum(RECHARGE_SPEND_BASES, '请选择当天充值按什么算'),
@@ -221,65 +229,32 @@ const SettingsInput = z
         fields: z.object(Object.fromEntries(MEMBER_FORM_FIELDS.map((k) => [k, MemberFormFieldInput])) as Record<(typeof MEMBER_FORM_FIELDS)[number], typeof MemberFormFieldInput>, FORM_INCOMPLETE),
       })
       .transform(normalizeMemberFormRules),
-    cashDrawers: z
-      .array(
-        z.object({
-          /** 已有钱箱的编号；新钱箱不带，由服务端分配 */
-          key: z.string().regex(CASH_DRAWER_KEY, '钱箱编号不正确').nullable().optional(),
-          label: z.string().trim().min(1, '请填写钱箱名称').max(16, '钱箱名称最多 16 个字'),
-          active: z.boolean().default(true),
-        }),
-      )
-      .max(MAX_CASH_DRAWERS, `钱箱最多 ${MAX_CASH_DRAWERS} 个`),
+    cashDrawers: keyedList('钱箱', CASH_DRAWER_KEY, 16, MAX_CASH_DRAWERS),
   })
   // 只提交要修改的项（各设置卡片分别保存）；没有提交的项保持原值
   .partial();
 
-type ChannelInput = NonNullable<z.infer<typeof SettingsInput>['memberChannels']>[number];
-
-/** 渠道的保存规则：已有渠道不能删除（只能停用），名称不重复；新渠道按顺序分配编号（c1、c2…），保存后不变 */
-function normalizeChannels(current: readonly MemberChannel[], input: ChannelInput[]): MemberChannel[] {
-  const byKey = new Map(current.map((c) => [c.key, c]));
+/**
+ * 渠道、钱箱的保存规则：已有的不能删除（只能停用），名称不重复；新加的按顺序分配编号（渠道 c1、c2…，钱箱 k1、k2…），保存后不变
+ */
+function normalizeKeyed(noun: '渠道' | '钱箱', prefix: 'c' | 'k', current: readonly KeyedItem[], input: z.infer<ReturnType<typeof keyedList>>): KeyedItem[] {
+  const known = new Set(current.map((c) => c.key));
   const kept = new Set(input.map((c) => c.key).filter(Boolean));
   for (const c of current) {
-    if (!kept.has(c.key)) throw badRequest(`渠道「${c.label}」不能删除，只能停用（如果是其他人刚刚改过渠道，请刷新后再改）`);
+    if (!kept.has(c.key)) throw badRequest(`${noun}「${c.label}」不能删除，只能停用（如果是其他人刚刚改过${noun}，请刷新后再改）`);
   }
   let next = Math.max(0, ...current.map((c) => Number(c.key.slice(1))));
   const labels = new Set<string>();
   return input.map((c) => {
     const label = c.label.trim();
-    if (labels.has(label)) throw badRequest(`渠道「${label}」重复`);
+    if (labels.has(label)) throw badRequest(`${noun}「${label}」重复`);
     labels.add(label);
     if (c.key) {
-      if (!byKey.has(c.key)) throw badRequest('有未知的渠道，请刷新页面后重试');
+      if (!known.has(c.key)) throw badRequest(`有未知的${noun}，请刷新页面后重试`);
       return { key: c.key, label, active: c.active };
     }
     next += 1;
-    return { key: `c${next}`, label, active: c.active };
-  });
-}
-
-type DrawerInput = NonNullable<z.infer<typeof SettingsInput>['cashDrawers']>[number];
-
-/** 钱箱的保存规则（与渠道相同）：已有钱箱不能删除（只能停用），名称不重复；新钱箱按顺序分配编号（k1、k2…），保存后不变 */
-function normalizeDrawers(current: readonly CashDrawer[], input: DrawerInput[]): CashDrawer[] {
-  const byKey = new Map(current.map((d) => [d.key, d]));
-  const kept = new Set(input.map((d) => d.key).filter(Boolean));
-  for (const d of current) {
-    if (!kept.has(d.key)) throw badRequest(`钱箱「${d.label}」不能删除，只能停用（如果是其他人刚刚改过钱箱，请刷新后再改）`);
-  }
-  let next = Math.max(0, ...current.map((d) => Number(d.key.slice(1))));
-  const labels = new Set<string>();
-  return input.map((d) => {
-    const label = d.label.trim();
-    if (labels.has(label)) throw badRequest(`钱箱「${label}」重复`);
-    labels.add(label);
-    if (d.key) {
-      if (!byKey.has(d.key)) throw badRequest('有未知的钱箱，请刷新页面后重试');
-      return { key: d.key, label, active: d.active };
-    }
-    next += 1;
-    return { key: `k${next}`, label, active: d.active };
+    return { key: `${prefix}${next}`, label, active: c.active };
   });
 }
 
@@ -311,8 +286,8 @@ export function registerSettingsRoutes(app: FastifyInstance, { sql, config }: De
       }
       const input: Partial<StoreSettings> = {
         ...parsed,
-        ...(parsed.memberChannels ? { memberChannels: normalizeChannels(before.memberChannels, parsed.memberChannels) } : {}),
-        ...(parsed.cashDrawers ? { cashDrawers: normalizeDrawers(before.cashDrawers, parsed.cashDrawers) } : {}),
+        ...(parsed.memberChannels ? { memberChannels: normalizeKeyed('渠道', 'c', before.memberChannels, parsed.memberChannels) } : {}),
+        ...(parsed.cashDrawers ? { cashDrawers: normalizeKeyed('钱箱', 'k', before.cashDrawers, parsed.cashDrawers) } : {}),
         ...(parsed.dictionaries ? { dictionaries: { ...before.dictionaries, ...parsed.dictionaries } } : {}),
       } as Partial<StoreSettings>;
       // 按钱箱交班至少要有一个启用的钱箱（切换后新开的班按新做法，开着的班照旧到交班为止，所以切换不用等大家交班）

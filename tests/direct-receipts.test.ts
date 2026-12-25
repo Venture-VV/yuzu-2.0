@@ -7,7 +7,7 @@ import { test } from './steps';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { docRequestHashesOf } from '../src/server/modules/inventory/docs';
 import { seedInventoryDemo } from '../src/server/seed-inventory';
-import { api, login, setup, type TestContext } from './helpers';
+import { api, login, setup, type TestContext, milli as q } from './helpers';
 
 let ctx: TestContext;
 let today: string;
@@ -18,7 +18,6 @@ let credit: { id: number; code: string; name: string };
 let cash: { id: number; code: string; name: string };
 let mat: { id: number; code: string; name: string; inventoryUnit: string; purchaseUnit: string; purchaseFactorMilli: number };
 let mat2: { id: number; code: string; name: string; inventoryUnit: string };
-const q = (n: number) => Math.round(n * 1000);
 const stock = async (id: number) => Number((await ctx.sql<{ s: number }[]>`SELECT stock_milli AS s FROM materials WHERE id = ${id}`)[0]!.s);
 const direct = (body: Record<string, unknown> = {}, cookie = keeper) =>
   api(ctx.app, cookie, 'POST', '/api/inventory/docs', {

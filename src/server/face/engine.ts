@@ -8,6 +8,7 @@ import { fork, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { workerCommand, workerEnv } from '../lib/worker-process';
 import type { FaceMeasure } from './math';
 import { DET_MODEL, REC_MODEL, type WorkerReply, type WorkerRequest } from './worker';
 
@@ -48,22 +49,6 @@ export function modelDir(): string {
   const here = dirname(fileURLToPath(import.meta.url));
   const built = join(here, 'face-models');
   return existsSync(built) ? built : join(here, 'models');
-}
-
-function workerCommand(): { file: string; execArgv: string[] } {
-  const here = dirname(fileURLToPath(import.meta.url));
-  const built = join(here, 'face-worker.js');
-  if (existsSync(built)) return { file: built, execArgv: [] };
-  return { file: join(here, 'worker.ts'), execArgv: ['--import', 'tsx'] };
-}
-
-/** 子进程只拿到运行需要的环境变量（不带数据库地址、密钥） */
-function workerEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {};
-  for (const key of ['PATH', 'HOME', 'TMPDIR', 'TEMP', 'TMP', 'LANG', 'TZ', 'NODE_ENV', 'SYSTEMROOT']) {
-    if (process.env[key] !== undefined) env[key] = process.env[key];
-  }
-  return env;
 }
 
 type Pending = { req: WorkerRequest; resolve: (r: MeasureResult) => void };
@@ -109,7 +94,7 @@ export function createLocalEngine(opts: { idleMinutes: number; dir?: string }): 
     if (ready) return ready;
     state = 'loading';
     const t0 = Date.now();
-    const { file, execArgv } = workerCommand();
+    const { file, execArgv } = workerCommand(import.meta.url, 'face-worker.js');
     const c = fork(file, [dir], {
       execArgv: [...execArgv, `--max-old-space-size=${WORKER_HEAP_MB}`],
       env: workerEnv(),

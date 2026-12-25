@@ -19,6 +19,7 @@ import { finishSession } from '../src/server/modules/clockroom';
 import { sweepShiftEnds } from '../src/server/modules/technician-shift-end';
 import { pinBusinessDayAwayFromNow } from './business-day-pin';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { checkinTag, seqTag, payInCash, addTechnician } from './desk-kit';
 
 let ctx: TestContext;
 let spa = 0;
@@ -27,30 +28,13 @@ let date = '';
 const tech: Record<string, number> = {};
 
 const board = async () => (await api(ctx.app, ctx.clerk, 'GET', '/api/clockroom')).body;
-const enter = async () => {
-  tagNo += 1;
-  const r = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: `M${String(tagNo).padStart(3, '0')}`, zone: 'female' }] });
-  expect(r.status, JSON.stringify(r.body)).toBe(201);
-  return r.body.visits[0].id as number;
-};
+const enter = async () => (await checkinTag(ctx, seqTag('M', ++tagNo), { zone: 'female' })).id;
 const dispatch = (body: Record<string, unknown>) => api(ctx.app, ctx.clerk, 'POST', '/api/clockroom/dispatch', { clientKey: randomUUID(), quantity: 1, startNow: true, ...body });
 const sessionOf = async (visitId: number) => ((await board()).sessions as { id: number; visitId: number; techNo: string }[]).find((s) => s.visitId === visitId)!;
 const served = (sessionId: number, minutes: number) => ctx.sql`UPDATE technician_sessions SET started_at = now() - make_interval(mins => ${minutes}) WHERE id = ${sessionId}`;
-const pay = async (visitId: number) => {
-  const preview = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/checkout-preview?ids=${visitId}`)).body;
-  const r = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkouts', {
-    clientKey: randomUUID(),
-    visitIds: [visitId],
-    expectedTotal: preview.totalAmount,
-    payments: [{ method: 'cash', amount: preview.totalAmount }],
-  });
-  expect(r.status, JSON.stringify(r.body)).toBe(200);
-  return r.body as { id: number };
-};
+const pay = (visitId: number) => payInCash(ctx, [visitId]);
 const addTech = async (no: string, extra: Record<string, unknown> = {}) => {
-  const r = await api(ctx.app, ctx.owner, 'POST', '/api/admin/technicians', { techNo: no, name: `技师${no}`, gender: 'female', grade: 'professional', ...extra });
-  expect(r.status, JSON.stringify(r.body)).toBe(200);
-  tech[no] = r.body.technicians.find((t: { techNo: string }) => t.techNo === no).id;
+  tech[no] = await addTechnician(ctx, { techNo: no, name: `技师${no}`, gender: 'female', grade: 'professional', ...extra });
   return tech[no]!;
 };
 const signIn = async (no: string) => expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/technicians/${tech[no]}/state`, { action: 'sign_in' })).status).toBe(200);

@@ -10,7 +10,6 @@ import { useState, type ReactNode } from 'react';
 import { MEMBER_CARD_RE, normalizeCardNo } from '@shared/member-cards';
 import { detachNeedsGrant, PAY_PIN_LENGTH, weakPayPin, type PayPinState, type VisitMemberAttach } from '@shared/member-pin';
 import type { CashierMemberHit } from '@shared/cashier-member';
-import type { VisitDetail } from '@shared/frontdesk';
 import type { MemberAttachGrantRequest, MemberDetachGrantRequest } from '@shared/grants';
 import { MP_CODE } from '@shared/mp';
 import { AuthorizeDialog } from '../../components/AuthorizeDialog';
@@ -23,7 +22,7 @@ import { sendErpOp, useErpPending } from '../../lib/erpPending';
 import { serverNowMs } from '../../lib/serverClock';
 import { useSession } from '../../lib/session';
 import { formatTime, uuid } from '../../lib/utils';
-import { useFrontdeskOp } from '../frontdesk/pending';
+import { useVisitOp } from './visitOps';
 
 /** 两个台「就地问一句」的共同部分 */
 export type DeskAsk = (a: {
@@ -291,7 +290,7 @@ export function useDeskMember(o: {
   const prompt = usePinPrompt(toast);
   const [pinSet, setPinSet] = useState<PinSet | null>(null);
   const [grant, setGrant] = useState<GrantFor | null>(null);
-  const detachOp = useFrontdeskOp<VisitDetail>({ type: 'member_detach', visitId: o.visitId, staffName: o.staffName, pick: (found) => ('visit' in found ? found.visit : null) });
+  const detachOp = useVisitOp('member_detach', o.visitId, o.staffName);
   const fail = (e: unknown, title: string) => toast({ tone: 'error', title, body: errorMessage(e) });
 
   /** 挂会员的请求：服务端幂等（同一位再挂原样返回），结果不确定时原样再发一次 */

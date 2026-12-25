@@ -103,9 +103,7 @@ const planOf = (i: SplitInput): PlannedLot[] => planLots(i.sources, i.principal,
 /** 还没分批的会员现算（不写库）：编号是负数 */
 async function virtualLots(db: Db, memberId: number, at: Date, onlyOpen: boolean): Promise<WalletLot[]> {
   const input = await splitInput(db, memberId);
-  const due = new Set(
-    (await db<{ id: number }[]>`SELECT id FROM bonus_lots WHERE member_id = ${memberId} AND remaining > 0 AND expires_at <= ${at}`).map((r) => r.id),
-  );
+  const due = new Set((await db<{ id: number }[]>`SELECT id FROM bonus_lots WHERE member_id = ${memberId} AND remaining > 0 AND expires_at <= ${at}`).map((r) => r.id));
   const live = { ...input, bonusLots: input.bonusLots.map((b) => (due.has(b.id) ? { ...b, remaining: 0 } : b)) };
   return planOf(live)
     .map((p, i) => ({
@@ -152,9 +150,7 @@ export async function previewLots(db: Db, timezone: string, memberId: number, at
   if (s.walletLotsFrom === null) return null;
   const split = await lotsAt(db, memberId);
   if (!split && !lotsEnabled(s, businessDateOf(at, timezone, s.businessDayStartHour))) return null;
-  const mine = reversing.length
-    ? await db<{ id: number }[]>`SELECT id FROM consumptions WHERE id IN ${db([...reversing])} AND member_id = ${memberId} AND status = 'completed' ORDER BY id`
-    : [];
+  const mine = reversing.length ? await db<{ id: number }[]>`SELECT id FROM consumptions WHERE id IN ${db([...reversing])} AND member_id = ${memberId} AND status = 'completed' ORDER BY id` : [];
   if (mine.length === 0) return lotBalances(await openLots(db, memberId, at));
   let lots = split ? await readLots(db, memberId, at, false) : await virtualLots(db, memberId, at, false);
   // 已经补回去的旧消费（库里还没写）：接着算下一笔时不能再占同一段空位
@@ -245,11 +241,7 @@ export async function sweepWalletLots(deps: Deps, at: Date = new Date(), limit =
 // ───────────────────────── 写：进来的 ─────────────────────────
 
 /** 充值、期初：新建一批，返回编号（没分批的会员返回 null）。赠金批次由调用方建、带上这个编号 */
-export async function addWalletLot(
-  tx: Tx,
-  member: LockedMember,
-  o: { principal: number; bonus: number; at: Date } & ({ rechargeId: number } | { openingId: number }),
-): Promise<number | null> {
+export async function addWalletLot(tx: Tx, member: LockedMember, o: { principal: number; bonus: number; at: Date } & ({ rechargeId: number } | { openingId: number })): Promise<number | null> {
   if (!member.walletLotsAt) return null;
   const kind = 'rechargeId' in o ? 'recharge' : 'opening';
   const [lot] = await tx<{ id: number }[]>`
@@ -319,8 +311,11 @@ async function planReversal(db: Db, memberId: number, lots: readonly WalletLot[]
   const carryId = lots.find((l) => l.source === 'carry')?.id ?? 0;
   const lotOfBonus = (b: (typeof bonusMoves)[number]) =>
     b.walletLotId ??
-    lots.find((l) => l.originLotId === null && ((b.rechargeId !== null && l.rechargeId === b.rechargeId) || (b.openingId !== null && l.openingId === b.openingId) || (b.memberMergeId !== null && l.memberMergeId === b.memberMergeId)))
-      ?.id ??
+    lots.find(
+      (l) =>
+        l.originLotId === null &&
+        ((b.rechargeId !== null && l.rechargeId === b.rechargeId) || (b.openingId !== null && l.openingId === b.openingId) || (b.memberMergeId !== null && l.memberMergeId === b.memberMergeId)),
+    )?.id ??
     carryId;
   const parts = new Map<number, ReversalPlan['parts'][number]>();
   const part = (lotId: number) => {

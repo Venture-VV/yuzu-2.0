@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { test } from './steps';
 import { createStaff } from '../src/server/modules/staff';
 import { api, createMember, login, mapItems, PASSWORD, rechargeBody, setup, type TestContext } from './helpers';
+import { addItem } from './desk-kit';
 
 let ctx: TestContext;
 let boss: string;
@@ -62,8 +63,7 @@ beforeAll(async () => {
     ['柠檬茶', '饮品', 1500],
     ['一次性拖鞋', '洗浴用品', 500],
   ] as const) {
-    const r = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name, category, price });
-    item[name] = r.body.items.find((i: { name: string }) => i.name === name).id;
+    item[name] = await addItem(ctx, { name, category, price });
   }
   await mapItems(ctx, [
     { id: item['宫保鸡丁']!, stationId: station['热菜'] },

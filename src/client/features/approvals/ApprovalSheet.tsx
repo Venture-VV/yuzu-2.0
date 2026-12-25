@@ -22,6 +22,7 @@ import { ApprovalTimeline } from './ApprovalTimeline';
 import { PurchaseFlowPanel } from '../purchasing/PurchaseFlow';
 import { useApprovalDetail, useRefreshAfterApproval } from './queries';
 import { sendApproval, useSettleWhenFinished, useUncertainApprovals } from './uncertain';
+import { ValueOptions } from '../inventory/formParts';
 
 export function ApprovalSheet({ id, onClose }: { id: number | null; onClose: () => void }) {
   return (
@@ -169,11 +170,7 @@ function Body({ id, onClose }: { id: number; onClose: () => void }) {
                                 data-testid={`approval-reason-${l.id}`}
                               >
                                 <option value="">照提交时的</option>
-                                {COUNT_REASONS.map((r) => (
-                                  <option key={r} value={r}>
-                                    {COUNT_REASON_LABELS[r]}
-                                  </option>
-                                ))}
+                                <ValueOptions values={COUNT_REASONS} labels={COUNT_REASON_LABELS} />
                               </Select>
                             </label>
                           )}

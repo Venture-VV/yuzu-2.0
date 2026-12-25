@@ -7,7 +7,7 @@ import { test } from './steps';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { createStaff } from '../src/server/modules/staff';
 import { demoData, seedInventoryDemo } from '../src/server/seed-inventory';
-import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, login, PASSWORD, setup, type TestContext, milli as q } from './helpers';
 
 let ctx: TestContext;
 let today: string;
@@ -18,7 +18,6 @@ let payer: string; // 对账付款
 let approver: string; // 只有负责人职责
 let buyerId: number; // 收货时一起验收的采购经办（v0.7.11，#17）
 const demo = demoData();
-const q = (n: number) => Math.round(n * 1000);
 
 const byCode = async (code: string) => {
   const res = await api(ctx.app, ctx.owner, 'GET', '/api/inventory/materials?all=1');

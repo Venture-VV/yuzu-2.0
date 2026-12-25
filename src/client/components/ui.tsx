@@ -155,6 +155,29 @@ export function Select({ className, children, fullWidth = true, ...rest }: Selec
   );
 }
 
+type OptionValue = string | number;
+/** 各项是字符串、数字，或带 id 与 name 的，只给 of；只带 id 的要写 label；别的 value、label 都要写 */
+type OptionsProps<T> = { of: readonly T[] | null | undefined } & ([T] extends [OptionValue | { id: OptionValue; name: string }]
+  ? { value?: (item: T) => OptionValue; label?: (item: T) => ReactNode }
+  : [T] extends [{ id: OptionValue }]
+    ? { value?: (item: T) => OptionValue; label: (item: T) => ReactNode }
+    : { value: (item: T) => OptionValue; label: (item: T) => ReactNode });
+
+const hasId = (item: unknown): item is { id: OptionValue; name?: string } => typeof item === 'object' && item !== null && 'id' in item;
+
+/** 下拉框里的一组选项；还没取到（undefined）时一项也没有 */
+export function Options<T>(props: OptionsProps<T>) {
+  const { of, value, label }: { of: readonly T[] | null | undefined; value?: (item: T) => OptionValue; label?: (item: T) => ReactNode } = props;
+  return of?.map((item) => {
+    const v = value ? value(item) : hasId(item) ? item.id : String(item);
+    return (
+      <option key={v} value={v}>
+        {label ? label(item) : hasId(item) ? item.name : String(item)}
+      </option>
+    );
+  });
+}
+
 /** 金额输入：左侧 ¥，等宽数字，移动端弹出小数键盘 */
 export const MoneyInput = forwardRef<HTMLInputElement, Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> & { invalid?: boolean; large?: boolean }>(function MoneyInput(
   { className, invalid, large, autoFocus, ...rest },
@@ -218,6 +241,31 @@ export function Segmented<T extends string>({
       })}
     </div>
   );
+}
+
+/** 两选一的开关（在用 / 停用、挂牌 / 未挂牌）；offFirst：把「否」那一格放在前面 */
+export function OnOff({
+  value,
+  onChange,
+  on,
+  off,
+  offFirst,
+  disabled,
+  ...rest
+}: {
+  value: boolean;
+  onChange: (on: boolean) => void;
+  on: ReactNode;
+  off: ReactNode;
+  offFirst?: boolean;
+  disabled?: boolean;
+  className?: string;
+  size?: 'sm' | 'md';
+  ariaLabel?: string;
+}) {
+  const yes = { value: 'on' as const, label: on, disabled };
+  const no = { value: 'off' as const, label: off, disabled };
+  return <Segmented value={value ? 'on' : 'off'} onChange={(v) => onChange(v === 'on')} options={offFirst ? [no, yes] : [yes, no]} {...rest} />;
 }
 
 /** 大号确认勾选框（触控友好） */
