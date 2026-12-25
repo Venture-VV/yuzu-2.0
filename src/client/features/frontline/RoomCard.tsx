@@ -176,7 +176,7 @@ function CardBody({ room, now, awaitAlert }: { room: Room; now: number; awaitAle
           )}
           {/* 房态优化需求 6：VIP 队列的客人 */}
           {room.guests.some((g) => g.vip) && (
-            <span className="shrink-0 rounded bg-ember-soft px-1.5 text-[12px] font-bold text-ember" data-testid="rc-vip">
+            <span className="shrink-0 rounded bg-ember-soft px-1.5 text-[12px] font-bold text-ember-deep" data-testid="rc-vip">
               VIP
             </span>
           )}

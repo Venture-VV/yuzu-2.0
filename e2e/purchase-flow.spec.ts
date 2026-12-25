@@ -134,6 +134,21 @@ test.describe('8.0.17 ERP 采购流程图', () => {
     await expect(panel).toBeVisible();
     await expect(panel).toHaveAttribute('data-stage', 'receive');
     await expect(panel.getByTestId('flow-track')).toHaveAttribute('data-density', 'compact');
+    // 环节之间的连线不压在圆点上：每个圆点右半边、连线那个高度上，最上面的是这个环节自己（2026-12-24：线从上一个圆点的正中画起，压住了里面的字）
+    const struck = await panel
+      .getByTestId('flow-track')
+      .locator('ol > li')
+      .evaluateAll((items) =>
+        items.slice(0, -1).flatMap((li, i) => {
+          li.scrollIntoView({ block: 'nearest', inline: 'center' });
+          const node = li.querySelector('[data-testid^="flow-node-"]')!;
+          const dot = node.querySelector('span > span')!.getBoundingClientRect();
+          const line = items[i + 1]!.querySelector(':scope > span[aria-hidden]')!.getBoundingClientRect();
+          const top = document.elementFromPoint(dot.left + dot.width * 0.75, line.top + line.height / 2);
+          return node.contains(top) ? [] : [node.getAttribute('data-testid')];
+        }),
+      );
+    expect(struck).toEqual([]);
     const picked = panel.getByTestId('flow-selected');
     await expect(picked).toHaveAttribute('data-node', 'receive');
     await expect(picked).toContainText('超期 3 天');

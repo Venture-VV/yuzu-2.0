@@ -179,7 +179,7 @@ export function BillLockStrip({ lock, onUnlock }: { lock: BillLock; onUnlock?: (
   const payBy = !!lock.reason?.startsWith('代付离场');
   if (lock.teamLeft)
     return (
-      <span className="flex w-full min-w-0 items-center gap-2 rounded-sm bg-ember-soft px-2 py-1 text-[12.5px] font-semibold text-ember" data-testid="bill-lock-strip" data-team-left="1">
+      <span className="flex w-full min-w-0 items-center gap-2 rounded-sm bg-ember-soft px-2 py-1 text-[12.5px] font-semibold text-ember-deep" data-testid="bill-lock-strip" data-team-left="1">
         <Lock className="size-3.5 shrink-0" />
         <span className="min-w-0 truncate" title={payBy ? '已代付离场：不能再改账，付钱的手牌结账时一起结、自动解开' : '团队成员已离场：不能再改账，团队最后一起结账时自动解开'}>
           {formatTime(lock.lockedAt)} {payBy ? '代付离场' : '已离场'} · 牌已收回 ·{' '}
@@ -188,7 +188,7 @@ export function BillLockStrip({ lock, onUnlock }: { lock: BillLock; onUnlock?: (
       </span>
     );
   return (
-    <span className="flex w-full items-center gap-2 rounded-sm bg-ember-soft px-2 py-1 text-[12.5px] font-semibold text-ember" data-testid="bill-lock-strip">
+    <span className="flex w-full items-center gap-2 rounded-sm bg-ember-soft px-2 py-1 text-[12.5px] font-semibold text-ember-deep" data-testid="bill-lock-strip">
       <Lock className="size-3.5" />
       已锁单 · {lock.lockedByName} {formatTime(lock.lockedAt)} 锁{lock.reason ? ` · ${lock.reason}` : ''}
       <span className="font-normal text-ink-3">（客人核对过预打单，不能再挂账、转单、退项、打折）</span>

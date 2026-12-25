@@ -2692,7 +2692,7 @@ function DoneView({ scope, type, doc, docs, replayed, onAgain }: { scope: FormSc
       <PageHeader dateMode="calendar" title={meta.title} />
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-lg flex-col items-center px-6 py-14 text-center">
-          <span className={cn('flex size-16 animate-pop items-center justify-center rounded-full', effective ? 'bg-pine text-paper' : 'bg-yuzu text-ink')}>
+          <span className={cn('flex size-16 animate-pop items-center justify-center rounded-full', effective ? 'bg-pine text-paper' : 'bg-yuzu text-on-bright')}>
             <svg viewBox="0 0 24 24" className="size-8" fill="none" stroke="currentColor" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round">
               <path className="draw-check" d="M5 12.5l4.5 4.5L19 7.5" />
             </svg>
