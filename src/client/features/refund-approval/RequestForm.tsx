@@ -8,7 +8,20 @@ import { Dialog } from '../../components/Overlay';
 import { Button, Field, Input, Notice, Textarea } from '../../components/ui';
 import { useRefundOp } from './useRefundOp';
 
+/** 为什么要审批；开过发票的先提示红冲，办不了才提交申请（CZT6） */
 export function NeedsNotice({ needs }: { needs: readonly ApprovalNeed[] }) {
+  if (needs.some((n) => n.kind === 'invoice')) {
+    return (
+      <Notice tone="warning" title="先把发票红冲，再来退款" data-testid="refund-needs">
+        <ul className="list-disc space-y-0.5 pl-4">
+          {needs.map((n) => (
+            <li key={n.text}>{n.text}</li>
+          ))}
+        </ul>
+        <p className="mt-1.5">红冲实在办不了的，再提交申请，由店主写明原因放行。</p>
+      </Notice>
+    );
+  }
   return (
     <Notice tone="warning" title="这次要走申请：财务核对，再由店主批准" data-testid="refund-needs">
       <ul className="list-disc space-y-0.5 pl-4">

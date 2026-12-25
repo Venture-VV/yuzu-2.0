@@ -243,7 +243,7 @@ const STORE_NAV: StoreNavDomain[] = [
       { to: '/crm/settlement', label: '日结', icon: CalendarCheck2, perm: 'ledger.readToday' },
       { to: '/crm/shift', label: '交班', icon: ClipboardCheck, perm: 'ledger.readToday' },
       // 退储值审批与每日核对（店主 2026-12-25）：新的退款规则启用以后才有；收银员从会员资料和通知进来
-      { to: '/crm/refund-requests', label: '退储值审批', icon: HandCoins, perm: ['memberRefund.review', 'memberRefund.approve'], when: (s) => !!s.rules.walletLotsFrom },
+      { to: '/crm/refund-requests', label: '退储值审批', icon: HandCoins, perm: ['memberRefund.review', 'memberRefund.approve'], when: (s) => s.rules.walletLotsFrom !== null && s.rules.walletLotsFrom <= s.today },
       // 看板 2026-11-10 起整合到后台「数据看板」（店主：统一在后台查看、管理）；门店的旧地址 /dashboard 跳过去
     ],
   },

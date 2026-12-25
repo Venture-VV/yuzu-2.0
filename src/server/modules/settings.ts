@@ -22,8 +22,6 @@ import { lockSettings } from '../lib/rule-settings';
 
 export interface StoreSettings extends StoreRules {
   storeName: string;
-  /** 新扣款与退款规则的启用日期（YYYY-MM-DD，营业日）；null = 没启用 */
-  walletLotsFrom: string | null;
   walletRefundPolicy: object;
 }
 
