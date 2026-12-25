@@ -6,13 +6,14 @@
 //   · 每分钟的自动处理：没确认的自动取消、过时间没到店的记爽约、客房过了保留时间记爽约；自检。全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest';
 import { test } from './steps';
 import type { BookingBoard, BookingDetail, BookingSlot } from '../src/shared/bookings';
 import type { Deps } from '../src/server/lib/context';
 import { bookingChecks, cancelBookingFromMp, createBookingFromMp, memberBookings, monthDayTime, mpBookingBan, sweepBookings, type MpBookingInput } from '../src/server/modules/bookings';
 import { signInAll } from '../src/server/modules/clockroom-roll';
 import { postCharges } from '../src/server/modules/frontdesk/bills';
+import { pinBusinessDayAwayFromNow } from './business-day-pin';
 import { api, setup, type TestContext, errorOf } from './helpers';
 import { checkinTag, seqTag, addItem } from './desk-kit';
 
@@ -383,6 +384,12 @@ describe('后台「预约」规则（N4）', () => {
 
 describe('8.1.37：现场开单、现场入住让着已有的预订（对照领浴问题表：客房预定与前厅同步）', () => {
   it('派对房一小时内有预订：现场开单拒绝（SPACE_BOOKED），确认占用的照开并记审计；客房房型今天的房都被预订了：现场入住拒绝（ROOM_TYPE_RESERVED），确认占用的照住', async () => {
+    // 取「今天」以前先把营业日切换点挪开：默认 6 点换日，北京 05:58 起「此刻之后一分钟」就算明天的预订，今天的房没约满（R40）。
+    // 只在这一条里挪、跑完挪回：别的用例按 6 点换日写（上午 10 点上牌、11 点起能约），整份挪到 11、12 点就对不上了
+    onTestFinished(async () => {
+      expect((await api(ctx.app, ctx.owner, 'PUT', '/api/settings', { businessDayStartHour: 6 })).status).toBe(200);
+    });
+    await pinBusinessDayAwayFromNow(ctx);
     const today = (await api(ctx.app, ctx.clerk, 'GET', '/api/auth/me')).body.today as string;
     // 派对房：今天最早能约的时段（半小时一格，不会晚于一小时）
     const s = await slots({ kind: 'space', date: today, spaceId, durationMinutes: 60 });
