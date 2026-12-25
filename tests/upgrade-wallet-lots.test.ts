@@ -59,10 +59,9 @@ it('老会员升级、启用、分批：余额一分不差；回滚只在没人�
   expect(await sweepWalletLots(deps)).toBe(0);
   expect((await sql`SELECT count(*)::int AS n FROM wallet_lots`)[0]).toEqual({ n: 0 });
 
-  // 没人分批：能回滚、再升级
-  await rollback('1128_wallet_lots_validate.down.sql');
-  await rollback('1127_wallet_lots.down.sql');
-  expect(await migrate(sql)).toEqual(['1127_wallet_lots.sql', '1128_wallet_lots_validate.sql']);
+  // 没人分批：能回滚、再升级。后面的迁移指着这几张表（1133 的外键），从最后一份往前回滚
+  for (const f of [...migrationsFrom(FIRST)].reverse()) await rollback(f.replace(/\.sql$/, '.down.sql'));
+  expect(await migrate(sql)).toEqual(migrationsFrom(FIRST));
 
   await sql`INSERT INTO settings (key, value) VALUES ('wallet_lots_from', '"2026-01-01"'::jsonb)`;
   expect(await sweepWalletLots(deps)).toBe(3);
