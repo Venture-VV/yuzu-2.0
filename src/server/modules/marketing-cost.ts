@@ -19,6 +19,7 @@ import { badRequest, notFound } from '../lib/errors';
 import { idParam, parse } from '../lib/validate';
 import { couponGroupKeys, rollUp, type CouponCell } from './coupon-usage';
 import { loadMembershipRules } from './membership';
+import { settledLeaveDiscounts } from './team-leave-discounts';
 
 const Range = z.object({
   from: z.string().regex(ISO_DATE, '日期格式应为 YYYY-MM-DD'),
@@ -68,11 +69,13 @@ export async function marketingCost(db: Db, from: string, to: string, rules: Mem
     SELECT coalesce(sum(converted - clawback), 0)::bigint AS bonus, coalesce(sum(clawback), 0)::bigint AS clawback
     FROM member_refunds WHERE business_date BETWEEN ${from} AND ${to}`;
 
-  // ③ 会员折扣：没反结账的结账单上记的会员折扣，按权益
+  // ③ 会员折扣：没反结账的结账单上记的会员折扣，按权益；团员结账离场时打的（CX104）在结账单里归单项折扣，这里一起算
   const discounts = await db<MarketingCost['discounts']['rows']>`
-    SELECT p.benefit_id, b.code, b.name, count(DISTINCT p.checkout_id)::int AS checkouts, sum(p.amount)::bigint AS amount
-    FROM checkout_payments p JOIN checkouts k ON k.id = p.checkout_id JOIN benefits b ON b.id = p.benefit_id
-    WHERE p.method = 'member_discount' AND k.status = 'completed' AND k.business_date BETWEEN ${from} AND ${to}
+    SELECT x.benefit_id, b.code, b.name, count(DISTINCT x.checkout_id)::int AS checkouts, sum(x.amount)::bigint AS amount
+    FROM (SELECT p.benefit_id, p.checkout_id, p.amount FROM checkout_payments p JOIN checkouts k ON k.id = p.checkout_id
+          WHERE p.method = 'member_discount' AND k.status = 'completed' AND k.business_date BETWEEN ${from} AND ${to}
+          UNION ALL SELECT t.benefit_id, t.checkout_id, t.amount FROM (${settledLeaveDiscounts(db, from, to)}) t) x
+    JOIN benefits b ON b.id = x.benefit_id
     GROUP BY 1, 2, 3 ORDER BY b.code`;
 
   // ④ 服务类权益：登记使用（作废的不算）× 测算单价

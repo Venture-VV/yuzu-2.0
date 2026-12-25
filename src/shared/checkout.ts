@@ -468,6 +468,11 @@ export interface CheckoutPreview {
        * 没减为 null，升级前的服务端没有这一项
        */
       gift?: { amount: number; note: string } | null;
+      /**
+       * CX104：这位团员结账离场时，自己付的门票打过会员折扣，折掉多少（已算进 lineDiscount）、小票上那一句；没有为 null，升级前的服务端没有这一项。
+       * 不写进 discount：那是手工打折，团队套餐会当成「套餐内打过折」不让结
+       */
+      leaveCut?: { amount: number; note: string } | null;
     } | null;
     /** 这位客人跳档用的宽限（分钟）：「门票跳档宽限」+ 会员的浴票延迟（v0.7.25 续）；还没选票种时页面按它先算 */
     graceMinutes: number;

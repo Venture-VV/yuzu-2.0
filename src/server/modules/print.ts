@@ -104,8 +104,8 @@ export async function checkoutForPrint(db: Db, id: number): Promise<CheckoutPrin
                 : {
                     finalAmount: Number(finalAmount),
                     rule: (rule as NonNullable<CheckoutPrintLine['lineDiscount']>['rule']) ?? null,
-                    // 按摩礼遇（AY14）：小票上写减了多少、为什么
-                    ...(rule === 'massage_gift' && reason ? { note: reason } : {}),
+                    // 按摩礼遇（AY14）：小票上写减了多少、为什么；团员离场时打的会员折扣（CX104）写哪位会员、几折
+                    ...((rule === 'massage_gift' || rule === 'team_member') && reason ? { note: reason } : {}),
                   },
           }),
         );

@@ -102,7 +102,7 @@ describe('迁移 1139、1140 · 团员离场打的会员折扣', () => {
       created_by: by,
       ...extra,
     });
-    const put = (extra: Record<string, unknown> = {}) => sql`INSERT INTO team_leave_discounts ${sql(row(extra) as Record<string, never>)}`;
+    const put = (extra: Record<string, unknown> = {}) => sql`INSERT INTO team_leave_discounts ${sql(row(extra) as unknown as Record<string, string>)}`;
     for (const [bad, name] of [
       [{ rate: 9 }, 'team_leave_discounts_amount_check'],
       [{ rate: 100 }, 'team_leave_discounts_amount_check'],

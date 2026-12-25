@@ -8,6 +8,7 @@ import { usageCheck } from '../usages';
 import { bookingChecks } from '../bookings';
 import { countCardChecks } from '../count-cards';
 import { platformChecks } from '../platform-redemptions';
+import { REASON_WITH_ROUND_OFF } from '../team-leave-discounts';
 import { conciergeCheck } from '../concierge/checks';
 import { emenuCheck } from '../emenu/checks';
 
@@ -228,6 +229,29 @@ export async function frontdeskChecks(db: Db): Promise<FrontdeskCheck[]> {
     WHERE coalesce(i.amount, 0) <> c.total_amount OR coalesce(i.discount, 0) <> coalesce(d.amount, 0)
     LIMIT 5`;
   const [items] = await db<{ n: number }[]>`SELECT count(DISTINCT checkout_id)::int AS n FROM checkout_items`;
+  // ⑮b 团员结账离场时打过的会员折扣（CX104）：每张结清的单里，这位团员的折扣行合计 = 离场时记的数。离场以后作废了、另外打了折、改由团购券或
+  // 团队套餐抵了的行不再折（只会少）；自动抹零合进来的那一条在原因里写明（只会多）。别的不等、没记录却折了、没结清还挂着的都不对
+  const leaveDiff = await db<{ tagCode: string; visitNo: string }[]>`
+    WITH d AS (
+      SELECT bill_id, sum(list_amount - final_amount) AS off, bool_or(reason LIKE ${`${REASON_WITH_ROUND_OFF}%`}) AS rounded
+      FROM bill_line_discounts WHERE rule = 'team_member' AND status = 'active' GROUP BY bill_id
+    )
+    SELECT h.code AS tag_code, v.visit_no FROM visits v JOIN hand_tags h ON h.id = v.tag_id
+    LEFT JOIN team_leave_discounts t ON t.visit_id = v.id LEFT JOIN d ON d.bill_id = v.bill_id
+    WHERE (t.visit_id IS NOT NULL OR d.bill_id IS NOT NULL) AND CASE
+      WHEN t.visit_id IS NULL OR v.status <> 'settled' THEN d.bill_id IS NOT NULL
+      WHEN coalesce(d.off, 0) > t.amount_cents THEN NOT d.rounded
+      WHEN coalesce(d.off, 0) < t.amount_cents THEN NOT (
+        EXISTS (SELECT 1 FROM jsonb_array_elements(t.lines) x JOIN bill_lines l ON l.id = (x->>'line_id')::bigint
+                WHERE (x->>'hit')::boolean
+                  AND (l.status <> 'active'
+                       OR EXISTS (SELECT 1 FROM bill_line_discounts o WHERE o.line_id = l.id AND o.status = 'active' AND o.rule IS DISTINCT FROM 'team_member')
+                       OR EXISTS (SELECT 1 FROM group_buy_coupons g WHERE g.status = 'active' AND g.bound_line_ids @> ARRAY[l.id]::bigint[])))
+        OR (t.ticket_hit AND NOT EXISTS (SELECT 1 FROM bill_lines l JOIN bill_line_discounts o ON o.line_id = l.id AND o.status = 'active' AND o.rule = 'team_member'
+                                         WHERE l.bill_id = v.bill_id AND l.status = 'active' AND l.ticket_type_id IS NOT NULL AND l.amount >= t.ticket_cents)))
+      ELSE false END
+    ORDER BY h.code LIMIT 5`;
+  const [leaves] = await db<{ n: number; amount: number }[]>`SELECT count(*)::int AS n, coalesce(sum(amount_cents), 0)::bigint AS amount FROM team_leave_discounts`;
   // ⑯ 转单（v0.7.6）：原明细已作废、在原客人的账单上；新明细在目标客人的账单上，来源、项目、名称、档位、数量、金额、技师都相同。
   // 8.0.8：转过来时还没派技师、转过来以后钟房补派了的（记了补派 clock_assign），技师可以不同；钱的字段照旧逐项相同（Codex 审查 b4a83d9）
   const moveDiff = await db<{ ref: string }[]>`
@@ -362,6 +386,14 @@ export async function frontdeskChecks(db: Db): Promise<FrontdeskCheck[]> {
       detail: itemDiff.length
         ? `${itemDiff.length} 张结账单的部门快照与结账金额或优惠不符（如 ${itemDiff.map((d) => d.checkoutNo).join('、')}）`
         : `${items!.n} 张结账单有部门快照，每张的合计 = 结账金额，分摊的优惠 = 这张结账单的优惠 / 免单与券抵扣`,
+    },
+    {
+      key: 'team_leave_discounts',
+      label: '团员离场打的会员折扣与结账单一致',
+      ok: leaveDiff.length === 0,
+      detail: leaveDiff.length
+        ? `${leaveDiff.map((d) => `${d.tagCode}（${d.visitNo}）`).join('、')} 离场时打的会员折扣与结账单上折掉的对不上`
+        : `团员结账离场打过会员折扣 ${leaves!.n} 位共 ${formatYuan(leaves!.amount)}，结清的都照离场时的数记在那几行上，没有再打第二次`,
     },
     {
       key: 'line_moves',

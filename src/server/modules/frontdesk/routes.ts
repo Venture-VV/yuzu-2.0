@@ -514,8 +514,10 @@ export function registerFrontdeskRoutes(app: FastifyInstance, deps: Deps) {
       memberIds = pre.members.map((m) => m.id);
       lines = withTicketLines(
         await couponLines(sql, billIds),
-        // 打过折的门票（8.3.32）、按摩礼遇减过的门票（AY13）不再用券
-        pre.visits.flatMap((v) => (v.ticket && !v.ticket.discount && !v.ticket.gift ? [{ visitId: v.visitId, typeId: v.ticket.typeId, name: v.ticket.name, amount: v.ticket.amount }] : [])),
+        // 打过折的门票（8.3.32）、按摩礼遇减过的门票（AY13）、团员离场时折过的门票（CX104）不再用券
+        pre.visits.flatMap((v) =>
+          v.ticket && !v.ticket.discount && !v.ticket.gift && !v.ticket.leaveCut ? [{ visitId: v.visitId, typeId: v.ticket.typeId, name: v.ticket.name, amount: v.ticket.amount }] : [],
+        ),
       );
     } else {
       const pre = await previewTableCheckout(deps, input.tableSessionIds, at);
