@@ -20,7 +20,7 @@ import { addItem, addTechnician } from './desk-kit';
 let ctx: TestContext;
 let foot = 0;
 let techId = 0;
-const { spaceId, board, on, act, roomRules: rules } = roomKit(() => ctx);
+const { spaceId, board, room, on, act, roomRules: rules } = roomKit(() => ctx);
 const who: Record<string, number> = {};
 
 const SPACES_CSV = [
@@ -32,10 +32,6 @@ const SPACES_CSV = [
   'L2,T,T701,台球,4,合成台球一号,,合成 T701,',
 ].join('\r\n');
 
-const room = async (code: string) => {
-  const b = await board();
-  return (b.rooms.find((r) => r.code === code) ?? b.tables.find((r) => r.code === code))!;
-};
 const ok = async (code: string, action: string, body: Record<string, unknown> = {}) => {
   const r = await act(code, action, body);
   expect(r.status, `${code} ${action} ${JSON.stringify(r.body)}`).toBe(200);

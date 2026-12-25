@@ -39,7 +39,11 @@ export const spaceFields = (s: SpaceLedger['spaces'][number], patch: Record<stri
 export function roomKit(ctx: () => TestContext) {
   const spaceId: Record<string, number> = {};
   const board = async (cookie = ctx().clerk) => (await api(ctx().app, cookie, 'GET', '/api/room-center')).body as RoomCenterBoard;
-  const room = async (code: string, cookie = ctx().clerk) => (await board(cookie)).rooms.find((r) => r.code === code)!;
+  /** 这间房（或这个台位）此刻的样子 */
+  const room = async (code: string, cookie = ctx().clerk) => {
+    const b = await board(cookie);
+    return (b.rooms.find((r) => r.code === code) ?? b.tables.find((r) => r.code === code))!;
+  };
   const on = (code: string, action: string) => `/api/room-center/rooms/${spaceId[code]}/${action}`;
   /** 在房间上做一步，带着此刻的版本号；成没成由用例自己核对 */
   const act = async (code: string, action: string, body: Record<string, unknown> = {}, cookie = ctx().clerk, clientKey: string = randomUUID()) =>
