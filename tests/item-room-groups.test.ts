@@ -193,10 +193,8 @@ describe('按摩项目分类', () => {
     const store = await api(ctx.app, ctx.owner, 'POST', '/api/admin/stores', { code: 'FD', name: '合成分店', entityId: entity.body.id });
     expect(store.status, JSON.stringify(store.body)).toBe(201);
     const storeId = Number(store.body.id);
-    // 店主在分店另开一份登录。总店那份也选定门店：没选过门店的登录跟着这个账号最近用过的那家走，分店那份一换就把它带过去了
+    // 店主在分店另开一份登录
     const branch = await login(ctx.app, 'owner');
-    const [hqStore] = await ctx.sql<{ id: number }[]>`SELECT id::int AS id FROM stores WHERE id <> ${storeId}`;
-    expect((await api(ctx.app, ctx.owner, 'POST', '/api/auth/store', { storeId: hqStore!.id })).status).toBe(200);
     expect((await api(ctx.app, branch, 'POST', '/api/auth/store', { storeId })).status).toBe(200);
     // 分店自己设过「项目与房间」，也提到这个分类（按名字存，房型编号是分店自己的）
     await ctx.sql`
