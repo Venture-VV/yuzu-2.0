@@ -87,6 +87,7 @@ import { csvReply, toCsv } from '../lib/csv';
 import { issueBenefitCoupons, listTemplates } from './coupons';
 import { loadMembershipRules, projectedGrade, settleMemberDue } from './membership';
 import { benefitState } from './member-trials';
+import { settledLeaveDiscounts } from './team-leave-discounts';
 import { GIFT_BENEFIT_CODE } from '@shared/trials';
 import { businessDay, loadSettings } from './settings';
 
@@ -878,6 +879,7 @@ export async function updateBenefit(deps: Deps, id: number, raw: unknown, ctx: O
     if (b.category !== cur.category && (cur.category === 'discount' || cur.category === 'extension')) {
       const [used] = await tx<{ n: number }[]>`
         SELECT (SELECT count(*) FROM checkout_payments WHERE benefit_id = ${id})::int
+             + (SELECT count(*) FROM team_leave_discounts WHERE benefit_id = ${id})::int
              + (SELECT count(*) FROM checkout_bills WHERE ticket_extension_benefit_id = ${id})::int AS n`;
       if (used!.n) {
         throw unprocessable(
@@ -1248,11 +1250,12 @@ export async function benefitSummary(db: Db, date: string): Promise<BenefitSumma
     FROM benefit_uses WHERE status = 'active' AND business_date BETWEEN ${from} AND ${to}`;
   const rows = await db<CatalogRow[]>`${CATALOG_SELECT(db, from, to)} ORDER BY b.sort_order, b.id`;
   const [job] = await db<BenefitJobRun[]>`SELECT ${JOB_COLUMNS(db)} FROM membership_job_runs WHERE job = 'benefits' ORDER BY business_date DESC LIMIT 1`;
-  // 会员折扣（v0.7.25）：本月结账、没有反结账的
+  // 会员折扣（v0.7.25）：本月结账、没有反结账的；团员结账离场时打的（CX104）在结账单里归单项折扣，这里另外加上
   const [md] = await db<{ count: number; amount: number; members: number }[]>`
-    SELECT count(*)::int AS count, coalesce(sum(p.amount), 0)::bigint AS amount, count(DISTINCT p.discount_member_id)::int AS members
-    FROM checkout_payments p JOIN checkouts c ON c.id = p.checkout_id
-    WHERE p.method = 'member_discount' AND c.status = 'completed' AND c.business_date BETWEEN ${from} AND ${to}`;
+    SELECT count(*)::int AS count, coalesce(sum(x.amount), 0)::bigint AS amount, count(DISTINCT x.member_id)::int AS members
+    FROM (SELECT p.amount, p.discount_member_id AS member_id FROM checkout_payments p JOIN checkouts c ON c.id = p.checkout_id
+          WHERE p.method = 'member_discount' AND c.status = 'completed' AND c.business_date BETWEEN ${from} AND ${to}
+          UNION ALL SELECT t.amount, t.member_id FROM (${settledLeaveDiscounts(db, from, to)}) t) x`;
   return {
     memberDiscount: md!,
     from,

@@ -488,6 +488,11 @@ export interface TeamSplit {
    * selfAmount 是扣券以前的（服务费按扣完券的算）。没有券、主手牌为 0，升级前的服务端没有
    */
   groupBuyAmount?: number;
+  /**
+   * CX104：团员结账打的会员折扣（按他本人的档阶、只打他自己付的那几行里省得最多的一种）；needPrepay 已扣掉它，券抵的是折完剩下的。
+   * selfAmount 是打折以前的（服务费按折完的算）。已离场的是离场时存的那一份。没有能打的、主手牌为 null，升级前的服务端没有
+   */
+  memberDiscount?: import('./leave-discount').LeaveMemberDiscount | null;
   /** 登记着的几张各抵他自己付的多少（按登记先后；主手牌的不在这里算） */
   groupBuys?: { holdId: number; code: string; amount: number }[];
   /** 这张牌上押着的预付（结账时抵应收的：现金类与挂账；储值扣的结账时退回原卡，不算） */
@@ -518,6 +523,9 @@ export interface TeamSplit {
   exposure?: TeamExposure | null;
 }
 
+/** CX104：他自己付的减掉会员折扣（团购券、已预付、抹零以前）；账单上「本人应付」的大字写它，省多少写在下面 */
+export const selfNetOf = (s: Pick<TeamSplit, 'selfAmount' | 'memberDiscount'>): number => s.selfAmount - (s.memberDiscount?.amount ?? 0);
+
 /**
  * 收银台按勾选结账（店主 2026-12-12 CX78、CX80，`docs/CASHIER_REVAMP.md` 第 12.7 节）：勾的几张团员一起离场的核对
  * （GET /api/frontdesk/team-leave-plan?ids=…，服务端离场时在锁里同一个算法再算一遍）。一张时与 team-split 同一个数
@@ -544,6 +552,8 @@ export interface TeamLeavePlan {
   selfAmount: number;
   /** CX100：这几张的团购券一共抵了自己付的多少（分）；升级前的服务端没有 */
   groupBuyAmount?: number;
+  /** CX104：这几张打的会员折扣一共省了多少（分，各打各的）；升级前的服务端没有 */
+  memberDiscountAmount?: number;
   /** 不能一起离场的原因（每张的写明牌号；整笔的：跨团、勾了主手牌、勾的是最后还在店的几位） */
   blockers: string[];
 }

@@ -1018,6 +1018,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '1134_wallet_lots_hold_validate.sql',
   '1137_team_leave_tenders.sql',
   '1138_team_leave_tenders_validate.sql',
+  '1139_team_leave_discount.sql',
+  '1140_team_leave_discount_validate.sql',
 ];
 
 /** 从 first（含）起到最后一个迁移：升级用例从某个版本的库升级时应该应用的迁移 */

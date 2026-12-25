@@ -31,7 +31,7 @@ import { MATE_CHOICE_LABELS } from './cashierDeskTeam';
 import { AmountPending } from './CashierDeskMates';
 import type { CashierDeskAway } from './cashierDeskAway';
 import { AwaySideList, AwaySideToggle } from './CashierDeskAwayList';
-import { leaveTicketText, type TeamLeavePlan } from '@shared/group-reception';
+import { leaveTicketText, selfNetOf, type TeamLeavePlan } from '@shared/group-reception';
 import { leaveCollectOf, leaveRoundOffText } from './cashierDeskTeamLeave';
 import { isKid, KidMark } from './cashierDeskKid';
 import { RoomFeeWaive } from './CashierRoomFeeWaive';
@@ -510,6 +510,13 @@ export function CashierDeskReceipt({
                     {x.ticket.gift.note}
                   </div>
                 )}
+                {x.ticket?.leaveCut && (
+                  // CX104：团员离场时他自己付的门票打过会员折扣，写哪位会员、几折、减了多少
+                  <div className="mt-0.5 flex items-baseline justify-between gap-2 pl-3 text-[12px] text-ink-3" data-testid={`receipt-ticket-leave-${x.tagCode}`}>
+                    <span>{x.ticket.leaveCut.note}</span>
+                    <Money cents={-x.ticket.leaveCut.amount} signed />
+                  </div>
+                )}
                 {ticketExtraLines(x.ticket).map((e) => (
                   <div key={e.kind} className="mt-1 flex items-baseline justify-between gap-2 text-ink-2" data-testid={`receipt-${e.kind}-extra`}>
                     <span>{e.name}</span>
@@ -687,6 +694,12 @@ function LeaveReceipt({ leave }: { leave: TeamLeavePlan | 'loading' }) {
               <Money cents={s.selfFee!} />
             </div>
           )}
+          {s.memberDiscount && (
+            <div className="flex items-baseline justify-between gap-2 text-ink-2" data-testid={`receipt-leave-member-${s.tagCode}`}>
+              <span>会员折扣 · {s.memberDiscount.label}</span>
+              <Money cents={-s.memberDiscount.amount} signed />
+            </div>
+          )}
           {(s.groupBuys ?? []).map((h) => (
             <div key={h.holdId} className="flex items-baseline justify-between gap-2 text-ink-2" data-testid={`receipt-leave-coupon-${s.tagCode}`}>
               <span>团购券 尾号 {h.code.slice(-4)}（只抵自己付的）</span>
@@ -697,7 +710,7 @@ function LeaveReceipt({ leave }: { leave: TeamLeavePlan | 'loading' }) {
             <span>转给主手牌{s.dealPrice != null && `（含团队套餐 1 份 ${formatYuan(s.dealPrice)}）`}</span>
             <Money cents={s.masterAmount} />
           </div>
-          {leave.pays[i] !== undefined && leave.pays[i] !== Math.max(0, s.selfAmount - (s.groupBuyAmount ?? 0) - s.prepaid) && (
+          {leave.pays[i] !== undefined && leave.pays[i] !== Math.max(0, selfNetOf(s) - (s.groupBuyAmount ?? 0) - s.prepaid) && (
             <div className="flex items-baseline justify-between gap-2 text-[12px] text-ink-3">
               <span>这次收（全团还差的封顶）</span>
               <Money cents={leave.pays[i]!} />

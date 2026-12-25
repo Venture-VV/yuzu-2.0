@@ -1,11 +1,14 @@
-// 团员结账收挂账、团购券（店主 2026-12-18 CX100）两份用例共用的夹具：开团、离场核对、离场、最后一起结账、自检与持锁。
-// 收款都照收银台页面发的写：离场带每张的「转给主手牌、自己付」，最后一起结账照结账核对给的登记券与押着的预付带抵扣行。
+// 团员结账收挂账、团购券（店主 2026-12-18 CX100）、打会员折扣（2026-12-25 CX104）几份用例共用的夹具：开团、离场核对、离场、最后一起结账、
+// 自检与持锁；memberDiscounts 建会员、发布会员折扣。
+// 收款都照收银台页面发的写：离场带每张的「转给主手牌、自己付」，最后一起结账照结账核对给的登记券、会员折扣与押着的预付带抵扣行。
 import { randomUUID } from 'node:crypto';
 import { expect } from 'vitest';
+import type { Benefit, BenefitCatalog } from '@shared/benefits';
 import type { CheckoutPreview, ShiftRecord } from '@shared/checkout';
 import { previewPayable } from '@shared/checkout-payable';
 import type { VisitDetail } from '@shared/frontdesk';
 import type { GroupBookingDetail, GroupPackage, TeamLeavePlan, TeamSplit } from '@shared/group-reception';
+import { rechargeOutcome, type MemberGradeInfo, type MembershipRules } from '@shared/membership';
 import type { TagDeposit } from '@shared/tag-deposit';
 import type { SettlementSummary } from '@shared/types';
 import { createStaff } from '../src/server/modules/staff';
@@ -62,8 +65,11 @@ export async function teamLeaveKit(o: { prefix: string; packageCode: string }) {
     expect(x.status, JSON.stringify(x.body)).toBe(200);
     return x.body.lines.filter((l) => l.status === 'active').at(-1)!.id;
   };
-  /** 开一个团：第一张是主手牌；其余每位团员挂一份果盘（自己付 ¥88），withFruit 改成给哪几张挂 */
-  const team = async (size: number, extra: { payMode?: 'all_master' | 'partial_self'; fruitFor?: number[] } = {}) => {
+  /** 开一个团：第一张是主手牌；其余每位团员挂一份果盘（自己付 ¥88），fruitFor 改成给哪几张挂；members 是第几张带哪位会员；ticketTypeId 是发牌选的票种；booking 改预订（套餐） */
+  const team = async (
+    size: number,
+    extra: { payMode?: 'all_master' | 'partial_self'; fruitFor?: number[]; members?: Record<number, number | undefined>; ticketTypeId?: number; booking?: object } = {},
+  ) => {
     teams += 1;
     const codes = Array.from({ length: size }, () => `${o.prefix}${String(++tagNo).padStart(3, '0')}`);
     const b = await api<GroupBookingDetail>(app, ctx.owner, 'POST', '/api/group-bookings', {
@@ -74,17 +80,23 @@ export async function teamLeaveKit(o: { prefix: string; packageCode: string }) {
       expectedCount: size,
       packageId,
       ...(extra.payMode ? { payMode: extra.payMode } : {}),
+      ...extra.booking,
     });
     expect(b.status, JSON.stringify(b.body)).toBe(200);
     const r = await api<{ visits: { id: number; tagCode: string }[] }>(app, ctx.clerk, 'POST', '/api/frontdesk/checkins', {
       clientKey: randomUUID(),
-      guests: codes.map((tagCode) => ({ tagCode, zone: 'male' })),
+      guests: codes.map((tagCode, i) => ({
+        tagCode,
+        zone: 'male',
+        ...(extra.members?.[i] ? { memberId: extra.members[i] } : {}),
+        ...(extra.ticketTypeId ? { ticketTypeId: extra.ticketTypeId } : {}),
+      })),
       groupBookingId: b.body.id,
     });
     expect(r.status, JSON.stringify(r.body)).toBe(201);
     const ids = codes.map((c) => r.body.visits.find((v) => v.tagCode === c)!.id);
     for (const i of extra.fruitFor ?? ids.map((_, n) => n).slice(1)) await post(ids[i]!, fruit);
-    return { ids, codes };
+    return { ids, codes, bookingId: b.body.id };
   };
   const plan = async (ids: number[]) => (await api<{ plan: TeamLeavePlan }>(app, ctx.clerk, 'GET', `/api/frontdesk/team-leave-plan?ids=${ids.join(',')}`)).body.plan;
   const split = async (visitId: number) => (await api<{ split: TeamSplit }>(app, ctx.clerk, 'GET', `/api/frontdesk/visits/${visitId}/team-split`)).body.split;
@@ -105,7 +117,8 @@ export async function teamLeaveKit(o: { prefix: string; packageCode: string }) {
     return r.body;
   };
   /**
-   * 最后一起结账：登记的券整笔带、押着的预付各带一行抵扣（change 改这几行：漏带、只抵一部分、另加一笔），剩下的收现金。
+   * 最后一起结账：登记的券整笔带、会员折扣带省得最多的那一项（没有整单调整时，M45）、押着的预付各带一行抵扣（change 改这几行：漏带、只抵一部分、
+   * 另加一笔），剩下的收现金。
    * payable 是现在结要付的（服务费、券、抹零都算好）；cash 是这次收的现金
    */
   const settle = async (ids: number[], x: { change?: (rows: Pay[]) => Pay[]; extra?: object; cookie?: string; key?: string } = {}) => {
@@ -113,6 +126,8 @@ export async function teamLeaveKit(o: { prefix: string; packageCode: string }) {
     const p = await preview(ids, cookie);
     const money = previewPayable(p);
     const coupons: Pay[] = (p.groupBuys ?? []).filter((h) => h.amount > 0).map((h) => ({ method: 'coupon', platform: h.platform, code: h.code, dealName: h.dealName, amount: h.amount, holdId: h.id }));
+    const best = money.memberDiscount > 0 ? p.memberDiscounts![0]! : null;
+    const discounts: Pay[] = best ? [{ method: 'member_discount', memberId: best.memberId, benefitId: best.benefitId, amount: best.amount }] : [];
     const rows = (x.change ?? ((r: Pay[]) => r))(offsetsOf(p.deposits ?? []));
     const cash = money.payable - rows.reduce((n, r) => n + r.amount, 0);
     const body = {
@@ -120,7 +135,7 @@ export async function teamLeaveKit(o: { prefix: string; packageCode: string }) {
       visitIds: ids,
       expectedTotal: p.totalAmount + money.serviceFee,
       expectedLineDiscount: p.lineDiscountAmount,
-      payments: [...coupons, ...rows, ...(cash > 0 ? [{ method: 'cash', amount: cash }] : [])],
+      payments: [...coupons, ...discounts, ...rows, ...(cash > 0 ? [{ method: 'cash', amount: cash }] : [])],
       ...x.extra,
     };
     const res = await api(app, cookie, 'POST', '/api/frontdesk/checkouts', body);
@@ -167,3 +182,70 @@ export async function teamLeaveKit(o: { prefix: string; packageCode: string }) {
   return { ctx, app, duty, today, fruit, tea, newItem, post, team, plan, split, leave, preview, settle, shift, closeShift, settlement, booksOk, leftAt, grant, hold, waitForLockWaiters };
 }
 export type TeamLeaveKit = Awaited<ReturnType<typeof teamLeaveKit>>;
+
+/**
+ * 会员与会员折扣（CX104）：从会员权益清单导入，拿两项折扣类的来改——bill 打整张账单、ticket 打门票；set 改付几成（high 是 L3 以上的）并发布，
+ * setAs 把那一项改成打别的明细，pause 暂缓。member 建会员，充到 3 万的是 L3
+ */
+export async function memberDiscounts(k: TeamLeaveKit) {
+  const { app, ctx } = k;
+  const rules = (await api<MembershipRules>(app, ctx.clerk, 'GET', '/api/membership/rules')).body;
+  expect((await api(app, ctx.owner, 'PUT', '/api/membership/rules', { ...rules, firstRechargeMinCents: 100_000, topUpMinCents: 100_000 })).status).toBe(200);
+  expect((await api(app, ctx.owner, 'POST', '/api/benefits/import')).status).toBe(200);
+  const CODES = { bill: 'QY-011', ticket: 'QY-054' } as const;
+  const find = async (which: keyof typeof CODES): Promise<Benefit> => (await api<BenefitCatalog>(app, ctx.owner, 'GET', '/api/benefits')).body.items.find((b) => b.code === CODES[which])!;
+  const status = async (which: keyof typeof CODES, to: 'published' | 'paused') => {
+    const b = await find(which);
+    if (b.status === to || (to === 'paused' && b.status !== 'published')) return;
+    const r = await api(app, ctx.owner, 'POST', `/api/benefits/${b.id}/status`, { expectedVersion: b.version, status: to });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+  };
+  const set = (which: keyof typeof CODES, rate: number, o: { high?: number; weekdays?: number[] } = {}) => setAs(which, which, rate, o);
+  const setAs = async (which: keyof typeof CODES, target: keyof typeof CODES, rate: number, o: { high?: number; weekdays?: number[] } = {}) => {
+    const b = await find(which);
+    const r = await api(app, ctx.owner, 'PUT', `/api/benefits/${b.id}`, {
+      ...b,
+      expectedVersion: b.version,
+      name: target === 'bill' ? '整张账单折扣' : '门票折扣',
+      category: 'discount',
+      discountTarget: target,
+      startGrade: 0,
+      startTier: null,
+      period: 'none',
+      quantity: rate,
+      tierQuantities: o.high ? [{ grade: 3, tier: 0, quantity: o.high }] : [],
+      companionCount: null,
+      companionCounts: [],
+      weekdays: o.weekdays ?? [],
+      monthDays: [],
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    await status(which, 'published');
+  };
+  let n = 0;
+  const member = async (name: string, paidYuan = 0) => {
+    n += 1;
+    const r = await api(app, ctx.clerk, 'POST', '/api/members', { name, phone: `1994444${String(n).padStart(4, '0')}` });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    const id = r.body.id as number;
+    if (paidYuan > 0) await raise(id, paidYuan);
+    return id;
+  };
+  /** 充值升档（充到 3 万的是 L3） */
+  const raise = async (memberId: number, paidYuan: number) => {
+    const info = (await api<MemberGradeInfo>(app, ctx.owner, 'GET', `/api/members/${memberId}/grade`)).body;
+    const now = (await api<MembershipRules>(app, ctx.clerk, 'GET', '/api/membership/rules')).body;
+    const c = await api(app, ctx.clerk, 'POST', '/api/recharges', {
+      idempotencyKey: randomUUID(),
+      memberId,
+      planId: null,
+      paidAmount: paidYuan * 100,
+      bonusAmount: rechargeOutcome(now, info.state.grade, info.rollingRechargeCents, paidYuan * 100).bonusCents,
+      paymentMethod: 'wechat',
+      paymentConfirmed: true,
+      bonusMode: 'auto',
+    });
+    expect(c.status, JSON.stringify(c.body)).toBe(200);
+  };
+  return { set, setAs, pause: (which: keyof typeof CODES) => status(which, 'paused'), member, raise, find };
+}
