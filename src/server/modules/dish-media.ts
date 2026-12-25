@@ -13,10 +13,10 @@ import { DISH_MEDIA_LIMITS as L, DISH_OUTLET_PERMISSIONS, DISH_PERMISSIONS, type
 import { can, type Permission } from '@shared/permissions';
 import type { Db } from '../db';
 import { guardAny } from '../auth/guard';
-import { writeAudit } from '../lib/audit';
 import { ctxOf, type Deps, type OpContext } from '../lib/context';
 import { forbidden, notFound, unprocessable, conflict } from '../lib/errors';
 import { hashRequest } from '../lib/idempotency';
+import { auditOp } from '../lib/op-audit';
 import { parse } from '../lib/validate';
 import { getDish, isDishState, lockItems, runDishOp, slotOfState } from './dishes';
 import { settingRow } from '../lib/store-settings';
@@ -122,13 +122,11 @@ export async function saveDishMedia(deps: Deps, id: number, raw: unknown, ctx: O
                dish_attrs = ${media.attrs}, dish_attrs_en = ${media.attrsEn}, dish_image_id = ${media.imageId}, dish_detail_image_id = ${media.detailImageId},
                updated_at = clock_timestamp()
         WHERE id = ${id}`;
-      await writeAudit(tx, {
-        staffId: ctx.actor.id,
+      await auditOp(tx, ctx, {
         action: 'dish_saved',
         targetType: 'item',
         targetId: id,
         detail: { name: cur.name, summary: `改「${cur.name}」的图文：${changed.map((k) => LABELS[k]).join('、')}${manager ? '' : '（只改图文）'}` },
-        ip: ctx.ip,
       });
     }
     return { itemId: id, result: { changed: changed.length } };

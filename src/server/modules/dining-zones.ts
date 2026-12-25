@@ -16,8 +16,10 @@ import { guardAny } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
 import { ctxOf, type Deps, type OpContext } from '../lib/context';
 import { conflict, notFound, unprocessable } from '../lib/errors';
+import { auditOp } from '../lib/op-audit';
 import { idParam, parse } from '../lib/validate';
 import { currentStoreId } from '../lib/store-context';
+import { writeThen } from '../lib/write-then';
 import { loadDiningRules } from './dining';
 import { dropZoneFromLocations, zoneDishCounts } from './dish-locations';
 
@@ -110,13 +112,11 @@ async function addZone(deps: Deps, raw: unknown, ctx: OpContext) {
       INSERT INTO dining_zones (name, sort_order, active, buffet, updated_by)
       VALUES (${z0.name}, ${Math.min(n!.next, 9999)}, ${z0.active}, ${z0.buffet}, ${ctx.actor.id}) RETURNING id`;
     const flags = [z0.buffet ? '自助餐' : '', z0.active ? '' : '停用'].filter(Boolean).join('、');
-    await writeAudit(tx, {
-      staffId: ctx.actor.id,
+    await auditOp(tx, ctx, {
       action: 'dining_zone_saved',
       targetType: 'dining_zone',
       targetId: row!.id,
       detail: { summary: `新加分区「${z0.name}」${flags ? `（${flags}）` : ''}` },
-      ip: ctx.ip,
     });
   });
 }
@@ -161,13 +161,11 @@ async function updateZone(deps: Deps, id: number, raw: unknown, ctx: OpContext) 
     await tx`
       UPDATE dining_zones SET name = ${z0.name}, active = ${z0.active}, buffet = ${z0.buffet}, updated_by = ${ctx.actor.id}, updated_at = now()
       WHERE id = ${id}`;
-    await writeAudit(tx, {
-      staffId: ctx.actor.id,
+    await auditOp(tx, ctx, {
       action: 'dining_zone_saved',
       targetType: 'dining_zone',
       targetId: id,
       detail: { summary: `分区「${cur.name}」${changes.join('，')}`, before: cur, after: z0 },
-      ip: ctx.ip,
     });
   });
 }
@@ -190,13 +188,11 @@ async function deleteZone(deps: Deps, id: number, ctx: OpContext) {
     }
     await tx`DELETE FROM dining_zones WHERE id = ${id}`;
     await dropZoneFromLocations(tx, id, ctx.actor.id);
-    await writeAudit(tx, {
-      staffId: ctx.actor.id,
+    await auditOp(tx, ctx, {
       action: 'dining_zone_deleted',
       targetType: 'dining_zone',
       targetId: id,
       detail: { summary: `删掉分区「${cur.name}」${printers.length ? '（配的区域打印机一起去掉）' : ''}` },
-      ip: ctx.ip,
     });
   });
 }
@@ -214,25 +210,17 @@ async function reorderZones(deps: Deps, raw: unknown, ctx: OpContext) {
       await tx`UPDATE dining_zones SET sort_order = ${(i + 1) * 10}, updated_by = ${ctx.actor.id}, updated_at = now() WHERE id = ${zid} AND sort_order <> ${(i + 1) * 10}`;
     }
     const names = ids.map((zid) => have.find((h) => Number(h.id) === zid)!.name);
-    await writeAudit(tx, { staffId: ctx.actor.id, action: 'dining_zone_saved', targetType: 'dining_zone', detail: { summary: `分区排序：${names.join('、')}` }, ip: ctx.ip });
+    await auditOp(tx, ctx, { action: 'dining_zone_saved', targetType: 'dining_zone', detail: { summary: `分区排序：${names.join('、')}` } });
   });
 }
 
 export function registerDiningZoneRoutes(app: FastifyInstance, deps: Deps) {
   // 读：餐饮设置页、桌台页（建桌选分区）都要；改：餐饮设置（MC24）或管理价目
   app.get('/api/admin/dining/zones', { preHandler: guardAny('settings.manage', 'catalog.manage', 'dining.settings') }, async () => zonesAdmin(deps.sql));
-  app.post('/api/admin/dining/zones', { preHandler: guardAny('catalog.manage', 'dining.settings') }, async (req) => {
-    await addZone(deps, req.body, ctxOf(req));
-    return zonesAdmin(deps.sql);
-  });
-  app.put('/api/admin/dining/zones/order', { preHandler: guardAny('catalog.manage', 'dining.settings') }, async (req) => {
-    await reorderZones(deps, req.body, ctxOf(req));
-    return zonesAdmin(deps.sql);
-  });
-  app.put('/api/admin/dining/zones/:id', { preHandler: guardAny('catalog.manage', 'dining.settings') }, async (req) => {
-    await updateZone(deps, parse(idParam, req.params).id, req.body, ctxOf(req));
-    return zonesAdmin(deps.sql);
-  });
+  const thenZones = writeThen(deps, () => zonesAdmin(deps.sql));
+  app.post('/api/admin/dining/zones', { preHandler: guardAny('catalog.manage', 'dining.settings') }, thenZones.body(addZone));
+  app.put('/api/admin/dining/zones/order', { preHandler: guardAny('catalog.manage', 'dining.settings') }, thenZones.body(reorderZones));
+  app.put('/api/admin/dining/zones/:id', { preHandler: guardAny('catalog.manage', 'dining.settings') }, thenZones.byId(updateZone));
   app.post('/api/admin/dining/zones/:id/delete', { preHandler: guardAny('catalog.manage', 'dining.settings') }, async (req) => {
     await deleteZone(deps, parse(idParam, req.params).id, ctxOf(req));
     return zonesAdmin(deps.sql);

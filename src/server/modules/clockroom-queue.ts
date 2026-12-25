@@ -14,9 +14,9 @@ import type { Deps, OpContext } from '../lib/context';
 import { conflict, notFound, unprocessable } from '../lib/errors';
 import { parse } from '../lib/validate';
 import { currentStoreId } from '../lib/store-context';
-import { businessDate, hashRequest, runIdempotent, saveKey, setTxTimeouts } from './frontdesk/common';
+import { businessDate } from './frontdesk/common';
 import { loadTechnicians } from './technicians';
-import { clockroomBoard, lockQueue, logEvent, offStatus, statusMap, writeStatus, type Status } from './clockroom';
+import { clockroomBoard, lockQueue, logEvent, offStatus, runTechnicianOp, statusMap, writeStatus, type Status } from './clockroom';
 import { totalQueueOrder } from './clockroom-order';
 
 export const MoveBeforeInput = z.object({
@@ -53,16 +53,13 @@ export async function moveBefore(deps: Deps, technicianId: number, raw: unknown,
   const { clientKey, beforeId, reason = '' } = parse(MoveBeforeInput, raw);
   if (reason.length < 2) throw unprocessable('REASON_REQUIRED', '调位请写原因（至少 2 个字，例如：客人等着先叫他、补回刚才跳过的）');
   if (beforeId === technicianId) throw unprocessable('MOVE_SELF', '不能调到自己前面，请选另一位技师');
-  const requestHash = hashRequest({ technicianId, moveBefore: beforeId, reason });
-  await runIdempotent(deps, { key: clientKey, opType: 'technician_state', requestHash }, async (tx) => {
+  await runTechnicianOp(deps, ctx.actor, clientKey, { technicianId, moveBefore: beforeId, reason }, async (tx) => {
     await apply(tx);
-    await saveKey(tx, clientKey, 'technician_state', requestHash, technicianId, ctx.actor.id);
     return technicianId;
   });
   return clockroomBoard(deps.sql, deps);
 
   async function apply(tx: Tx) {
-    await setTxTimeouts(tx);
     const at = ctx.at ?? new Date();
     await lockQueue(tx);
     const techs = await loadTechnicians(tx);
@@ -127,17 +124,11 @@ const UndoQueueInput = z.object({
  */
 export async function undoQueueMove(deps: Deps, raw: unknown, ctx: OpContext) {
   const { clientKey, eventId } = parse(UndoQueueInput, raw);
-  const requestHash = hashRequest({ undoQueue: eventId });
-  await runIdempotent(deps, { key: clientKey, opType: 'technician_state', requestHash }, async (tx) => {
-    // 编号记在被调的那位技师上（查回时按技师认，同调排位）
-    const technicianId = await apply(tx);
-    await saveKey(tx, clientKey, 'technician_state', requestHash, technicianId, ctx.actor.id);
-    return technicianId;
-  });
+  // 编号记在被调的那位技师上（同调排位）
+  await runTechnicianOp(deps, ctx.actor, clientKey, { undoQueue: eventId }, apply);
   return clockroomBoard(deps.sql, deps);
 
   async function apply(tx: Tx): Promise<number> {
-    await setTxTimeouts(tx);
     const at = ctx.at ?? new Date();
     await lockQueue(tx);
     const [e] = await tx<{ id: number; kind: string; technicianId: number; businessDate: string; detail: Record<string, unknown>; techNo: string }[]>`
