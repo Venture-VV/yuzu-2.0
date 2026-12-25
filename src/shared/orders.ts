@@ -70,6 +70,8 @@ export interface OrderLine {
 }
 
 export interface CheckoutOrderDetail {
+  /** 开票到哪一步（CZT13）；没有能开的是 null */
+  invoice?: InvoiceMark | null;
   /** 与打印的结账单同一份（手牌、门票、逐行、收款、余额、退款单） */
   doc: CheckoutPrint;
   lines: OrderLine[];

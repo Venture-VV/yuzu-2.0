@@ -14,7 +14,7 @@ import { readSnapshot, type Db, type Tx } from '../db';
 import { guardAny } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
 import type { Actor, Deps } from '../lib/context';
-import { findErpOp, saveErpOp } from '../lib/erp-op';
+import { claimOp, saveErpOp } from '../lib/op-keys';
 import { conflict, forbidden, notFound, unprocessable } from '../lib/errors';
 import { hashRequest } from '../lib/idempotency';
 import { eachIsolated } from '../lib/throttle';
@@ -104,7 +104,7 @@ export async function actOnHold(deps: Deps, lineId: number, raw: unknown, actor:
   const op = { key, type: 'request_hold', requestHash: hashRequest({ lineId, ...input }), staffId: actor.id } as const;
   return deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
-    const done = await findErpOp(tx, op);
+    const done = await claimOp(tx, op);
     if (done !== null) return { materialId: done, replayed: true };
     const [at] = await tx<{ materialId: number }[]>`SELECT material_id FROM request_holds WHERE request_line_id = ${lineId}`;
     if (!at) throw notFound('这一行没有留货');

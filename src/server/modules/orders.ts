@@ -31,6 +31,7 @@ import { writeAudit } from '../lib/audit';
 import type { Deps } from '../lib/context';
 import { csvReply, toCsv } from '../lib/csv';
 import { forbidden, notFound } from '../lib/errors';
+import { likeContains } from '../lib/like';
 import { idParam, parse } from '../lib/validate';
 import { getRefund } from './frontdesk/refunds';
 import { resolveReadableDate } from './ledger';
@@ -51,11 +52,9 @@ export interface OrderSearchInput {
   historyAllowed: boolean;
 }
 
-const escapeLike = (q: string) => q.replace(/[\\%_]/g, (c) => `\\${c}`);
-
 /** 一张结账单（别名 c）符不符合搜索词：单号、手牌号、桌号、会员手机号、会员姓名、客人称呼 */
 function checkoutMatchSql(db: Db, q: string) {
-  const like = `%${escapeLike(q)}%`;
+  const like = likeContains(q);
   const phone = orderPhoneQuery(q);
   const digits = /^[0-9]+$/.test(q);
   const phoneOf = (m: string) => (phone === 'tail' ? db`OR right(${db(`${m}.phone`)}, 4) = ${q}` : phone === 'full' ? db`OR ${db(`${m}.phone`)} = ${q}` : db``);
@@ -113,7 +112,7 @@ const toRow = (r: RowRecord): OrderRow => ({
 export async function searchOrders(db: Db, input: OrderSearchInput): Promise<OrderSearchResult> {
   const { q, historyAllowed } = input;
   const date = q ? (historyAllowed ? null : input.today) : input.date;
-  const like = `%${escapeLike(q)}%`;
+  const like = likeContains(q);
   // 只查当前门店的（8.0.22）
   const checkoutWhere = db`
     c.store_id = ${currentStoreId()} AND ${date ? db`(c.business_date = ${date} OR c.void_business_date = ${date})` : db`true`}
@@ -233,7 +232,7 @@ export async function checkoutOrderDetail(db: Db, id: number): Promise<CheckoutO
     }
   }
   const invoice = (await invoiceMarks(db, 'checkout', [id])).get(id) ?? null;
-  return { doc: { ...doc, invoice }, lines: plain, source, amount: plain.reduce((s, l) => s + l.amount, 0), discount: plain.reduce((s, l) => s + l.discount, 0) };
+  return { doc, invoice, lines: plain, source, amount: plain.reduce((s, l) => s + l.amount, 0), discount: plain.reduce((s, l) => s + l.discount, 0) };
 }
 
 // ───────────────────────── 导出 ─────────────────────────

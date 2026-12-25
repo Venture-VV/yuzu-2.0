@@ -19,6 +19,7 @@ import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, ConfirmCheck, Field, Input, Notice, PendingBadge, SectionTitle, Segmented, Select, Skeleton, Textarea } from '../../components/ui';
 import { couponKeys, templateExpired, useCouponMeta, useCouponTemplates, useInvalidateCoupons } from '../coupons/queries';
 import { useMemberTags } from '../membership/TagPicker';
+import { optionList } from './formParts';
 
 const campaignKeys = { list: ['coupons', 'campaigns'] as const, one: (id: number) => ['coupons', 'campaigns', id] as const };
 
@@ -258,11 +259,7 @@ function CampaignDialog({ open, onClose, onDone }: { open: boolean; onClose: () 
               data-testid="campaign-template"
             >
               <option value={0}>请选择</option>
-              {choices.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name} · {t.summary}
-                </option>
-              ))}
+              {optionList(choices, (t) => [t.id, `${t.name} · ${t.summary}`])}
             </Select>
           </Field>
           <Field label="每人几张" htmlFor="campaign-qty">

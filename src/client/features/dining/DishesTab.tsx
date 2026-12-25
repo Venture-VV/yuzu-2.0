@@ -61,9 +61,9 @@ import { DISH_MANAGE_PATH, readDishManageParams } from '../../components/DishMan
 import { EmptyState } from '../../components/EmptyState';
 import { LoadFailed } from '../../components/LoadFailed';
 import { Money } from '../../components/Money';
-import { Dialog } from '../../components/Overlay';
+import { Dialog, DialogActions } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, Card, Input, Notice, Segmented, Select, Skeleton } from '../../components/ui';
+import { Badge, Button, Card, Input, Notice, Options, Segmented, Select, Skeleton } from '../../components/ui';
 import { StatusChip } from './DishChips';
 import { DishEditor } from './DishEditor';
 import { isWaterDrink, WaterDrinkEditor } from './WaterDrinkEditor';
@@ -478,11 +478,7 @@ export function DishesTab() {
           )}
           <Select aria-label="只看缺的" className="min-h-11 w-auto text-[13.5px]" value={lack} onChange={(e) => setLack(e.target.value as Lack | '')} data-testid="dishes-lack">
             <option value="">缺什么都看</option>
-            {LACK_KEYS.map((k) => (
-              <option key={k} value={k}>
-                只看{LACKS[k].label}（{all.filter(LACKS[k].test).length}）
-              </option>
-            ))}
+            <Options of={LACK_KEYS} label={(k) => `只看${LACKS[k].label}（${all.filter(LACKS[k].test).length}）`} />
           </Select>
           {(stationOffCount > 0 || stationOffOnly) && (
             <label className="inline-flex min-h-11 items-center gap-2 text-[13.5px] font-semibold text-clay" data-testid="dishes-station-off">
@@ -648,21 +644,18 @@ export function DishesTab() {
         title={deleting ? `删除「${deleting.name}」？` : ''}
         description="删除就是下架并从菜品表拿掉：点单页、电子菜单和各处列表上都不再有它；以前的订单、账单、报表照旧。删错了在最底下「已删除的菜」里恢复。"
         footer={
-          <>
-            <Button variant="ghost" className="min-h-11" onClick={() => setDeleting(null)}>
-              不删了
-            </Button>
-            <Button
-              variant="danger"
-              className="min-h-11"
-              icon={<Trash2 className="size-4" />}
-              loading={deleting !== null && busy === deleting.id}
-              onClick={() => deleting && void remove(deleting)}
-              data-testid="dish-delete-confirm"
-            >
-              确认删除
-            </Button>
-          </>
+          <DialogActions
+            onCancel={() => setDeleting(null)}
+            cancelText="不删了"
+            variant="danger"
+            className="min-h-11"
+            icon={<Trash2 className="size-4" />}
+            loading={deleting !== null && busy === deleting.id}
+            onClick={() => deleting && void remove(deleting)}
+            data-testid="dish-delete-confirm"
+          >
+            确认删除
+          </DialogActions>
         }
       >
         {deleting && deleting.usedBy.length > 0 ? (

@@ -15,7 +15,7 @@ import { guardAny } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
 import type { Actor, Deps } from '../lib/context';
 import { clockIn, dateIn } from '../lib/dates';
-import { findErpOp, saveErpOp } from '../lib/erp-op';
+import { claimOp, saveErpOp } from '../lib/op-keys';
 import { conflict, forbidden, notFound, unprocessable } from '../lib/errors';
 import { hashRequest } from '../lib/idempotency';
 import { currentStoreId } from '../lib/store-context';
@@ -159,7 +159,7 @@ export async function setMinimum(deps: Deps, raw: unknown, actor: Actor, ip?: st
   const op = { key: clientKey, type: 'dept_minimum', requestHash: hashRequest(input), staffId: actor.id } as const;
   return deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
-    const done = await findErpOp(tx, op);
+    const done = await claimOp(tx, op);
     const read = async (warehouseId: number, lock: boolean) => {
       const [row] = await tx<DeptMinimum[]>`
         SELECT low_milli, fill_milli, mode, version FROM dept_minimums WHERE warehouse_id = ${warehouseId} AND material_id = ${input.materialId} ${lock ? tx`FOR UPDATE` : tx``}`;

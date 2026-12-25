@@ -8,7 +8,7 @@ import { useErpPending } from '../../lib/erpPending';
 import { cn } from '../../lib/utils';
 import { Dialog } from '../../components/Overlay';
 import { Button, Input, Notice, Segmented } from '../../components/ui';
-import { useErpSubmit } from '../dept-items/useErpSubmit';
+import { useDeptSubmit } from '../dept-items/useDeptSubmit';
 import { matchesMaterial, useImeSearch } from '../inventory/inputs';
 import { placesUrl } from './PlacesSheet';
 
@@ -18,7 +18,7 @@ const plain = (milli: number | null) => (milli === null ? '' : formatQty(milli).
 
 /** 一样东西放在哪几处 */
 export function ItemPlacesDialog({ item, data, onClose }: { item: WarehouseStockRow; data: DeptPlaces; onClose: () => void }) {
-  const { submit, busy, error } = useErpSubmit('dept_place');
+  const { submit, busy, error } = useDeptSubmit('dept_place');
   const waiting = useErpPending(['dept_place']).length > 0;
   const places = data.places.filter((p) => p.active);
   const [pars, setPars] = useState<Record<number, string>>(() => Object.fromEntries(data.materials.filter((m) => m.materialId === item.materialId).map((m) => [m.placeId, plain(m.parMilli)])));
@@ -108,7 +108,7 @@ export function ItemPlacesDialog({ item, data, onClose }: { item: WarehouseStock
 
 /** 勾好的几样一起标到一个位置 */
 export function BatchPlaceDialog({ rows, data, here, onClose, onDone }: { rows: WarehouseStockRow[]; data: DeptPlaces; here: number | null; onClose: () => void; onDone: () => void }) {
-  const { submit, busy, error } = useErpSubmit('dept_place');
+  const { submit, busy, error } = useDeptSubmit('dept_place');
   const waiting = useErpPending(['dept_place']).length > 0;
   const [mode, setMode] = useState<'add' | 'move'>('add');
   const put = async (placeId: number, how: 'add' | 'move' | 'remove') => {
@@ -158,7 +158,7 @@ export function BatchPlaceDialog({ rows, data, here, onClose, onDone }: { rows: 
 
 /** 站在一个位置：勾这里有的东西 */
 export function AddHereDialog({ placeId, stock, data, onClose }: { placeId: number; stock: WarehouseStockRow[]; data: DeptPlaces; onClose: () => void }) {
-  const { submit, busy, error } = useErpSubmit('dept_place');
+  const { submit, busy, error } = useDeptSubmit('dept_place');
   const waiting = useErpPending(['dept_place']).length > 0;
   const search = useImeSearch();
   const [picked, setPicked] = useState<Set<number>>(() => new Set());

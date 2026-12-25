@@ -12,7 +12,7 @@ import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { ImagePicker } from '../../components/Images';
 import { Dialog } from '../../components/Overlay';
 import { Badge, Button, Card, Field, Input, Notice, Select } from '../../components/ui';
-import { useErpSubmit } from '../dept-items/useErpSubmit';
+import { useDeptSubmit } from '../dept-items/useDeptSubmit';
 import { matchesMaterial } from '../inventory/inputs';
 import { usePhotos } from './usePhotos';
 
@@ -35,7 +35,7 @@ export function AssetsView({
   query: string;
 }) {
   const url = `/api/erp/dept-stock/${departmentId}/assets`;
-  const { submit, busy, error } = useErpSubmit('dept_asset');
+  const { submit, busy, error } = useDeptSubmit('dept_asset');
   const waiting = useErpPending(['dept_asset']).length > 0;
   // 盘点结果里「去报损」点过来的（?scrap=设备编号）：直接打开那一件的报损；关掉就去掉，刷新不再弹
   const [params, setParams] = useSearchParams();
@@ -125,7 +125,7 @@ function MoveDialog({
   people: { id: number; name: string }[];
   onClose: () => void;
 }) {
-  const { submit, busy, error } = useErpSubmit('dept_asset');
+  const { submit, busy, error } = useDeptSubmit('dept_asset');
   const waiting = useErpPending(['dept_asset']).length > 0;
   const [keeper, setKeeper] = useState('');
   const [place, setPlace] = useState(String(asset.placeId ?? ''));
@@ -187,7 +187,7 @@ function MoveDialog({
 }
 
 function ScrapDialog({ url, asset, onClose }: { url: string; asset: DeptAsset; onClose: () => void }) {
-  const { submit, busy, error } = useErpSubmit('dept_asset');
+  const { submit, busy, error } = useDeptSubmit('dept_asset');
   const waiting = useErpPending(['dept_asset']).length > 0;
   const [reason, setReason] = useState('');
   const [uploading, setUploading] = useState(false);

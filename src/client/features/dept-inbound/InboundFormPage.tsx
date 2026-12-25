@@ -15,7 +15,7 @@ import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { ImagePicker } from '../../components/Images';
 import { Button, Card, Field, IconButton, Input, MoneyInput, Notice, Select, Skeleton } from '../../components/ui';
 import { useDeptMeta } from '../dept-stock/queries';
-import { useErpSubmit } from '../dept-items/useErpSubmit';
+import { useDeptSubmit } from '../dept-items/useDeptSubmit';
 import { ErpPage } from '../erp/ErpHome';
 import { deptMaterial } from '../inventory/DocFormPage';
 import { MaterialPicker } from '../inventory/inputs';
@@ -85,7 +85,7 @@ function Form({ kind, dept }: { kind: DeptInboundKind; dept: { id: number; name:
   const navigate = useNavigate();
   const meta = useDeptMeta().data!;
   const pos = useInboundPos(kind === 'direct' ? dept.id : null);
-  const { submit, busy, error } = useErpSubmit('dept_inbound');
+  const { submit, busy, error } = useDeptSubmit('dept_inbound');
   const stuck = useErpPending(['dept_inbound']).length > 0;
   const [po, setPo] = useState<DeptInboundPo | null>(null);
   const [supplierId, setSupplierId] = useState<number | null>(null);

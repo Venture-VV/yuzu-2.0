@@ -1,5 +1,7 @@
 // 8.0.21 开票申请（销项，docs/FINANCE_V8021.md 第 3 节，CW-B / CW2 / CW13–CW15）：前后端共用。
 
+import type { VoidTrail } from './doc-trail';
+
 export const INVOICE_SOURCE_TYPES = ['checkout', 'recharge', 'ar_collection'] as const;
 export type InvoiceSourceType = (typeof INVOICE_SOURCE_TYPES)[number];
 export const INVOICE_SOURCE_LABELS: Record<InvoiceSourceType, string> = { checkout: '结账单', recharge: '会员充值', ar_collection: '协议单位回款' };
@@ -16,7 +18,7 @@ export const SALES_INVOICE_KIND_LABELS: Record<SalesInvoiceKind, string> = { nor
 /** 税号：统一社会信用代码 18 位，老税号 15、17、20 位，数字与大写字母 */
 export const TAX_NO_PATTERN = /^[0-9A-Z]{15,20}$/;
 
-export interface SalesInvoice {
+export interface SalesInvoice extends VoidTrail {
   id: number;
   requestNo: string;
   sourceType: InvoiceSourceType;
@@ -38,14 +40,11 @@ export interface SalesInvoice {
   issuedVia: string | null;
   providerRef: string | null;
   rejectReason: string | null;
-  voidReason: string | null;
   version: number;
   requestedByName: string;
   requestedAt: string;
   handledByName: string | null;
   handledAt: string | null;
-  voidedByName: string | null;
-  voidedAt: string | null;
   /** 来源已反结账、作废（已开的要红冲：作废后重新申请，CW15） */
   sourceVoided: boolean;
   /** 结账单在申请或开票以后退了款、充值退了储值，这张的金额超过现在可开的（没开的处理时拦下、要驳回重申；已开的要红冲后重开，Codex 审查 0edd8df 后补） */

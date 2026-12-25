@@ -55,13 +55,14 @@ import { guardAny } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
 import { ctxOf, type Deps, type OpContext } from '../lib/context';
 import { conflict, unprocessable } from '../lib/errors';
-import { assertNotFenced, lockOpKey } from '../lib/fences';
+import { assertNotFenced } from '../lib/fences';
 import { hashRequest } from '../lib/idempotency';
 import { readSheet } from '../lib/sheet-read';
 import { currentStoreId } from '../lib/store-context';
-import { setTxTimeouts } from '../lib/tx';
+import { withTx } from '../lib/tx';
 import { parse } from '../lib/validate';
 import { buildWorkbook, type WbCell } from '../lib/xlsx';
+import { xlsxReply } from '../lib/xlsx-reply';
 import { erpOpAbandoned } from './erp-ops';
 import { lockSettings } from '../lib/rule-settings';
 import {
@@ -83,6 +84,7 @@ import { registerRoomListImportRoutes } from './room-list-import';
 import { bedCodeReason, bedCodesTaken, roomNoIn } from './room-codes';
 import { busySpaceIds } from './room-types';
 import { lockLedger } from './spaces';
+import { assertImportStore, priorSpaceImport } from './space-import-op';
 import { assertSessionsKept, groupDispatchIds } from './room-dispatch';
 import { lockCategories } from './table-types';
 
@@ -528,19 +530,14 @@ export async function previewRoomPriceImport(deps: Deps, raw: unknown, canRules:
 /** 导入（以表为准） */
 export async function applyRoomPriceImport(deps: Deps, raw: unknown, ctx: OpContext): Promise<{ import: RoomTypeImportRecord; replayed: boolean }> {
   const f = parse(ApplyInput, raw);
-  if (f.storeId !== undefined && f.storeId !== currentStoreId()) throw conflict('STORE_MISMATCH', '这次导入是在另一家门店提交的：请切回原来的门店再查回或重提');
+  assertImportStore(f.storeId);
   // 没在框里改、没选不导的：散列跟加这几项以前一模一样（部署前没收到结果的导入照样认）
   const sFix = settingsFixOf(f);
   const requestHash = hashRequest({ ...f, clientKey: undefined, fixes: fixesOf(f.fixes) ?? undefined, settingsFixes: sFix?.settingsFixes, settingsSkip: sFix?.settingsSkip });
   // 写库撞上的数据库保护（重名、重号、触发器）：事务已回滚，回明确的「没导入」和原因（importDbError），不回 500
-  const write = deps.sql.begin(async (tx) => {
-    await setTxTimeouts(tx);
-    await lockOpKey(tx, f.clientKey);
-    const [seenOp] = await tx<{ opType: string; requestHash: string; refId: number }[]>`SELECT op_type, request_hash, ref_id FROM idempotency_keys WHERE key = ${f.clientKey}`;
-    if (seenOp) {
-      if (seenOp.opType !== 'space_import' || seenOp.requestHash !== requestHash) throw conflict('IDEMPOTENCY_CONFLICT', '该操作编号已用于另一次导入，请刷新页面后重新选择文件');
-      return { id: Number(seenOp.refId), replayed: true };
-    }
+  const write = withTx(deps.sql, async (tx) => {
+    const prior = await priorSpaceImport(tx, f.clientKey, [requestHash]);
+    if (prior !== null) return { id: prior, replayed: true };
     await assertNotFenced(tx, f.clientKey, 'space_import', erpOpAbandoned);
     // 第二张表写了「不参加自动排房」的要改房态规则：规则锁排在台账锁前面（与休闲娱乐一键建同一个方向，docs/LOCKING.md）
     if (touchesAutoExcluded(readRoomSettings(f, settingsFix(sFix)))) await lockSettings(tx);
@@ -857,11 +854,7 @@ export function registerRoomPriceImportRoutes(app: FastifyInstance, deps: Deps):
   // 权限照现在：与房型、《房间与房价》导入同一道门
   const admin = guardAny('settings.manage', 'catalog.manage');
   const bodyLimit = 4 * 1024 * 1024;
-  app.get('/api/admin/room-price-table/export', { preHandler: admin }, async (_req, reply) => {
-    reply.header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    reply.header('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(ROOM_PRICE_TABLE_FILE)}`);
-    return exportRoomPriceTableXlsx(deps);
-  });
+  app.get('/api/admin/room-price-table/export', { preHandler: admin }, async (_req, reply) => xlsxReply(reply, ROOM_PRICE_TABLE_FILE, await exportRoomPriceTableXlsx(deps)));
   app.post('/api/admin/room-price-table/import/preview', { preHandler: admin, bodyLimit }, async (req) => previewRoomPriceImport(deps, req.body, can(req.actor, 'settings.manage')));
   app.post('/api/admin/room-price-table/import', { preHandler: admin, bodyLimit }, async (req, reply) => {
     const r = await applyRoomPriceImport(deps, req.body, ctxOf(req));

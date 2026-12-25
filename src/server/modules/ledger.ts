@@ -11,6 +11,7 @@ import { writeAudit } from '../lib/audit';
 import type { Deps } from '../lib/context';
 import { forbidden } from '../lib/errors';
 import { toCsv, CSV_TYPE, attachment } from '../lib/csv';
+import { likeContains } from '../lib/like';
 import { parse } from '../lib/validate';
 import { withInvoiceMarks } from './sales-invoice-sources';
 import { loadSettings } from './settings';
@@ -30,7 +31,7 @@ export interface LedgerFilter {
 }
 
 export async function listLedger(db: Db, f: LedgerFilter): Promise<LedgerRow[]> {
-  const like = f.q ? `%${f.q.replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null;
+  const like = f.q ? likeContains(f.q) : null;
   return db<LedgerRow[]>`
     SELECT le.id, le.entry_type, le.doc_no, le.member_id, m.member_no, m.name AS member_name, m.phone AS member_phone,
            le.principal_delta, le.bonus_delta, le.principal_after, le.bonus_after, le.business_date, le.created_at,

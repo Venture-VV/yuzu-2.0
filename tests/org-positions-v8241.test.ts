@@ -14,11 +14,10 @@ import type { PositionCatalogView } from '../src/shared/admin';
 import type { StaffRecord } from '../src/shared/types';
 import { patrolAccess } from '../src/server/modules/patrol';
 import { buildStaffMpApp } from '../src/server/modules/staffmp';
-import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, login, PASSWORD, setup, type TestContext, errCode as code } from './helpers';
 
 let ctx: TestContext;
 let staffApp: FastifyInstance;
-const code = (r: { body: unknown }) => (r.body as { error: { code: string } }).error.code;
 const owner = <T = any>(method: 'GET' | 'POST' | 'PUT', url: string, payload?: unknown) => api<T>(ctx.app, ctx.owner, method, url, payload);
 const org = async () => (await owner<OrgOverview>('GET', '/api/oa/org')).body;
 const staffByUser = async (username: string) => (await owner<StaffRecord[]>('GET', '/api/staff')).body.find((s) => s.username === username)!;

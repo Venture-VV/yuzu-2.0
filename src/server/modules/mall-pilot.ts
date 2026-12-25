@@ -14,13 +14,12 @@ import { MALL_FIX_FIELD_LABELS, MALL_FIX_HEADER_FIELDS, MALL_FIX_LINE_FIELDS, MA
 import type { Db, Tx } from '../db';
 import { writeAudit } from '../lib/audit';
 import type { Actor, Deps } from '../lib/context';
+import { claimOp, saveErpOp, type ErpOpKey } from '../lib/op-keys';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../lib/errors';
-import { assertNotFenced } from '../lib/fences';
 import { hashRequest } from '../lib/idempotency';
 import { setTxTimeouts } from '../lib/tx';
 import { parse } from '../lib/validate';
 import { docDateSchema, logApproval } from './inventory/common';
-import { erpOpAbandoned } from './erp-ops';
 import { ensureBaseline, type FixHeader, type FixLine, headerFieldValue, lineFieldValue, openFixItems, resolveAllOpen, resolveFixItem, saveVersion, stripCustomHead } from './mall-fix';
 import { closeDraftsOfRequest } from './request-drafts';
 import { clearStockDecisions, closeOpenStockCheck, hasIssuedLines } from './request-stock';
@@ -115,6 +114,13 @@ export const ResubmitLine = z.object({
   imageIds: z.array(id).max(9).optional(),
 });
 
+/** 商城单上的一步都记在需求单名下，做了什么写在 detail.action */
+const auditRequest = (db: Db, staffId: number, requestId: number, detail: Record<string, unknown>, ip?: string) =>
+  writeAudit(db, { staffId, action: 'purchase_request', targetType: 'purchase_request', targetId: requestId, detail, ip });
+
+/** 补资料、终止、记方案、选定方案的操作编号（调用方先锁好需求单）：作废过的拒绝；同一个人原样重提的返回 true，不再写 */
+const opDone = async (tx: Tx, op: ErpOpKey, what: string) => (await claimOp(tx, op, { mismatch: `这个操作编号已用于另一笔内容不同的${what}`, sameStaff: true })) !== null;
+
 const ResubmitInput = z.object({
   /** 操作编号（Codex 审查）：页面本机先记下再发；回复丢了在页面顶部查回 / 原样重提 / 确认作废（mall_resubmit） */
   clientKey: z.uuid('缺少操作编号，请刷新页面后重试'),
@@ -181,18 +187,12 @@ const toFixLine = (l: StoredLine | LineWrite, id: number, plain: string): FixLin
  */
 export async function resubmitMallRequest(deps: Deps, requestId: number, raw: unknown, actor: Actor, ip?: string): Promise<void> {
   const input = parse(ResubmitInput, raw);
-  const requestHash = hashRequest({ op: 'mall_resubmit', requestId, ...input, clientKey: undefined });
+  const op = { key: input.clientKey, type: 'mall_resubmit', requestHash: hashRequest({ op: 'mall_resubmit', requestId, ...input, clientKey: undefined }), staffId: actor.id } as const;
   await deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
     const r = await lockRequest(tx, requestId);
-    await assertNotFenced(tx, input.clientKey, 'mall_resubmit', erpOpAbandoned);
-    const [done] = await tx<{ opType: string; requestHash: string; staffId: number }[]>`
-      SELECT op_type, request_hash, staff_id FROM idempotency_keys WHERE key = ${input.clientKey}`;
-    if (done) {
-      // 同一个编号原样重提：第一次已经提交，不再写
-      if (done.opType !== 'mall_resubmit' || done.requestHash !== requestHash || Number(done.staffId) !== actor.id) throw conflict('IDEMPOTENCY_CONFLICT', '这个操作编号已用于另一笔内容不同的补资料');
-      return;
-    }
+    // 同一个编号原样重提：第一次已经提交，不再写
+    if (await opDone(tx, op, '补资料')) return;
     if (r.source !== 'mall') throw conflict('NOT_MALL', '这张需求单不是采购商城提的，请在 ERP 的采购需求单里改');
     if (r.requesterId !== actor.id && actor.role !== 'owner') throw forbidden('只能补自己提的需求单');
     if (r.status !== 'returned') throw conflict('INVALID_STATE', '只有被退回的需求单能在原单上补资料');
@@ -322,15 +322,8 @@ export async function resubmitMallRequest(deps: Deps, requestId: number, raw: un
     await logApproval(tx, 'purchase_request', requestId, 'submit', actor.id);
     await applyRoute(tx, deps.config.timezone, requestId, actor, route);
     await settleHolds(tx, freed, { cause: 'free', actorId: actor.id });
-    await writeAudit(tx, {
-      staffId: actor.id,
-      action: 'purchase_request',
-      targetType: 'purchase_request',
-      targetId: requestId,
-      detail: { action: 'mall_resubmit', mode: input.mode, remark, lines: lines.length, keptDeptConfirm: keepConfirm, widened },
-      ip,
-    });
-    await tx`INSERT INTO idempotency_keys (key, op_type, request_hash, ref_id, staff_id) VALUES (${input.clientKey}, 'mall_resubmit', ${requestHash}, ${requestId}, ${actor.id})`;
+    await auditRequest(tx, actor.id, requestId, { action: 'mall_resubmit', mode: input.mode, remark, lines: lines.length, keptDeptConfirm: keepConfirm, widened }, ip);
+    await saveErpOp(tx, op, requestId);
   });
 }
 
@@ -504,17 +497,11 @@ async function endRequest(tx: Tx, requestId: number, reason: string, actor: Acto
  */
 export async function terminateMallRequest(deps: Deps, requestId: number, raw: unknown, actor: Actor, ip?: string): Promise<'terminated' | 'pending'> {
   const input = parse(TerminateInput, raw);
-  const requestHash = hashRequest({ op: 'mall_terminate', requestId, reason: input.reason });
+  const op = { key: input.clientKey, type: 'mall_terminate', requestHash: hashRequest({ op: 'mall_terminate', requestId, reason: input.reason }), staffId: actor.id } as const;
   return deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
     const r = await lockRequest(tx, requestId);
-    await assertNotFenced(tx, input.clientKey, 'mall_terminate', erpOpAbandoned);
-    const [done] = await tx<{ opType: string; requestHash: string; staffId: number }[]>`
-      SELECT op_type, request_hash, staff_id FROM idempotency_keys WHERE key = ${input.clientKey}`;
-    if (done) {
-      if (done.opType !== 'mall_terminate' || done.requestHash !== requestHash || Number(done.staffId) !== actor.id) throw conflict('IDEMPOTENCY_CONFLICT', '这个操作编号已用于另一笔内容不同的操作');
-      return r.status === 'cancelled' ? 'terminated' : 'pending';
-    }
+    if (await opDone(tx, op, '操作')) return r.status === 'cancelled' ? 'terminated' : 'pending';
     if (r.source !== 'mall') throw conflict('NOT_MALL', '这张需求单不是采购商城提的，请在 ERP 的采购需求单里撤回');
     const approver = await canApproveTermination(tx, actor, r);
     if (r.requesterId !== actor.id && !approver) throw forbidden('只有提单人、部门负责人或供应链 BP 能终止这张申购');
@@ -539,7 +526,7 @@ export async function terminateMallRequest(deps: Deps, requestId: number, raw: u
       );
     }
     await writeAudit(tx, { staffId: actor.id, action: 'mall_terminate', targetType: 'purchase_request', targetId: requestId, detail: { status, reason: input.reason }, ip });
-    await tx`INSERT INTO idempotency_keys (key, op_type, request_hash, ref_id, staff_id) VALUES (${input.clientKey}, 'mall_terminate', ${requestHash}, ${requestId}, ${actor.id})`;
+    await saveErpOp(tx, op, requestId);
     return approver ? 'terminated' : 'pending';
   });
 }
@@ -551,18 +538,12 @@ export async function terminateMallRequest(deps: Deps, requestId: number, raw: u
  */
 export async function decideTermination(deps: Deps, requestId: number, raw: unknown, actor: Actor, ip?: string): Promise<'terminated' | 'declined'> {
   const input = parse(DecideTerminationInput, raw);
-  const requestHash = hashRequest({ op: 'mall_terminate_decide', requestId, ...input, clientKey: undefined });
+  const op = { key: input.clientKey, type: 'mall_terminate', requestHash: hashRequest({ op: 'mall_terminate_decide', requestId, ...input, clientKey: undefined }), staffId: actor.id } as const;
   const result = input.approve ? 'terminated' : 'declined';
   return deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
     const r = await lockRequest(tx, requestId);
-    await assertNotFenced(tx, input.clientKey, 'mall_terminate', erpOpAbandoned);
-    const [done] = await tx<{ opType: string; requestHash: string; staffId: number }[]>`
-      SELECT op_type, request_hash, staff_id FROM idempotency_keys WHERE key = ${input.clientKey}`;
-    if (done) {
-      if (done.opType !== 'mall_terminate' || done.requestHash !== requestHash || Number(done.staffId) !== actor.id) throw conflict('IDEMPOTENCY_CONFLICT', '这个操作编号已用于另一笔内容不同的操作');
-      return result;
-    }
+    if (await opDone(tx, op, '操作')) return result;
     const [t] = await tx<{ status: string; reason: string; requestedBy: number; same: boolean }[]>`
       SELECT status, reason, requested_by,
              date_trunc('milliseconds', requested_at) = date_trunc('milliseconds', ${input.expectedRequestedAt}::timestamptz) AS same
@@ -589,7 +570,7 @@ export async function decideTermination(deps: Deps, requestId: number, raw: unkn
       detail: { decide: input.approve ? 'approved' : 'declined', note: input.note },
       ip,
     });
-    await tx`INSERT INTO idempotency_keys (key, op_type, request_hash, ref_id, staff_id) VALUES (${input.clientKey}, 'mall_terminate', ${requestHash}, ${requestId}, ${actor.id})`;
+    await saveErpOp(tx, op, requestId);
     return result;
   });
 }
@@ -609,36 +590,29 @@ export async function claimMallRequest(deps: Deps, requestId: number, raw: unkno
   const { clientKey, release, take } = parse(QuoteActKey.extend({ release: z.boolean().default(false), take: z.boolean().default(false) }), raw ?? {});
   if (!canSource(actor)) throw forbidden('只有采购（供应链 BP）能接单');
   // 接单、放回也走「结果待确认」（Codex 审查，与选定 / 撤下方案同一类 mall_quote_act）：确认作废的晚到不会删掉之后别人接的单
-  const requestHash = hashRequest({ op: 'mall_claim', requestId, release, take });
+  const op = { key: clientKey, type: 'mall_quote_act', requestHash: hashRequest({ op: 'mall_claim', requestId, release, take }), staffId: actor.id } as const;
   await deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
     const r = await lockRequest(tx, requestId);
-    if (await quoteActDone(tx, clientKey, requestHash, actor)) return;
+    if (await opDone(tx, op, '方案操作')) return;
     if (r.source !== 'mall') throw conflict('NOT_MALL', '这张需求单不是采购商城提的');
     if (!['submitted', 'approved'].includes(r.status)) throw conflict('INVALID_STATE', '只有审核中、已通过的需求单能接单');
     // 接单记在 mall_request_sourcing（Codex 审查：需求单通过后整行不能改）；需求单一行已经锁着，同一张单的接单、放回串行
     const [cur] = await tx<{ ownerId: number | null }[]>`SELECT owner_id FROM mall_request_sourcing WHERE request_id = ${requestId}`;
     const owner = cur?.ownerId === null || cur?.ownerId === undefined ? null : Number(cur.ownerId);
     if (release) {
-      if (owner === null) return quoteActRecord(tx, clientKey, requestHash, requestId, actor);
+      if (owner === null) return saveErpOp(tx, op, requestId);
       if (owner !== actor.id && actor.role !== 'owner' && !can(actor, 'request.review')) throw forbidden('只有接单的人能放回需求池');
       await tx`DELETE FROM mall_request_sourcing WHERE request_id = ${requestId}`;
     } else {
-      if (owner === actor.id) return quoteActRecord(tx, clientKey, requestHash, requestId, actor);
+      if (owner === actor.id) return saveErpOp(tx, op, requestId);
       if (owner !== null && !(take && (actor.role === 'owner' || can(actor, 'request.review')))) throw conflict('ALREADY_CLAIMED', '这张单已经有人接了');
       await tx`
         INSERT INTO mall_request_sourcing (request_id, owner_id) VALUES (${requestId}, ${actor.id})
         ON CONFLICT (request_id) DO UPDATE SET owner_id = EXCLUDED.owner_id, claimed_at = now()`;
     }
-    await writeAudit(tx, {
-      staffId: actor.id,
-      action: 'purchase_request',
-      targetType: 'purchase_request',
-      targetId: requestId,
-      detail: { action: release ? 'mall_release' : 'mall_claim', from: owner },
-      ip,
-    });
-    await quoteActRecord(tx, clientKey, requestHash, requestId, actor);
+    await auditRequest(tx, actor.id, requestId, { action: release ? 'mall_release' : 'mall_claim', from: owner }, ip);
+    await saveErpOp(tx, op, requestId);
   });
 }
 
@@ -667,17 +641,11 @@ const QuoteInput = z.object({
 export async function addQuote(deps: Deps, requestId: number, raw: unknown, actor: Actor, ip?: string): Promise<void> {
   const input = parse(QuoteInput, raw);
   if (!canSource(actor)) throw forbidden('只有采购（供应链 BP）能记成交方案');
-  const requestHash = hashRequest({ op: 'mall_quote', requestId, ...input, clientKey: undefined });
+  const op = { key: input.clientKey, type: 'mall_quote', requestHash: hashRequest({ op: 'mall_quote', requestId, ...input, clientKey: undefined }), staffId: actor.id } as const;
   await deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
     const r = await lockRequest(tx, requestId);
-    await assertNotFenced(tx, input.clientKey, 'mall_quote', erpOpAbandoned);
-    const [done] = await tx<{ opType: string; requestHash: string; staffId: number }[]>`
-      SELECT op_type, request_hash, staff_id FROM idempotency_keys WHERE key = ${input.clientKey}`;
-    if (done) {
-      if (done.opType !== 'mall_quote' || done.requestHash !== requestHash || Number(done.staffId) !== actor.id) throw conflict('IDEMPOTENCY_CONFLICT', '这个操作编号已用于另一笔内容不同的方案');
-      return;
-    }
+    if (await opDone(tx, op, '方案')) return;
     if (r.source !== 'mall') throw conflict('NOT_MALL', '这张需求单不是采购商城提的');
     if (!['submitted', 'approved'].includes(r.status)) throw conflict('INVALID_STATE', '只有审核中、已通过的需求单能记方案');
     await assertSourcer(tx, requestId, actor);
@@ -704,8 +672,8 @@ export async function addQuote(deps: Deps, requestId: number, raw: unknown, acto
       RETURNING id`;
     // 记了方案还没人接的：顺手算接单
     await tx`INSERT INTO mall_request_sourcing (request_id, owner_id) VALUES (${requestId}, ${actor.id}) ON CONFLICT (request_id) DO NOTHING`;
-    await writeAudit(tx, { staffId: actor.id, action: 'purchase_request', targetType: 'purchase_request', targetId: requestId, detail: { action: 'mall_quote', quoteId: q!.id, supplierName }, ip });
-    await tx`INSERT INTO idempotency_keys (key, op_type, request_hash, ref_id, staff_id) VALUES (${input.clientKey}, 'mall_quote', ${requestHash}, ${requestId}, ${actor.id})`;
+    await auditRequest(tx, actor.id, requestId, { action: 'mall_quote', quoteId: q!.id, supplierName }, ip);
+    await saveErpOp(tx, op, requestId);
   });
 }
 
@@ -733,20 +701,20 @@ export async function canConfirmPlan(db: Db, actor: Actor, requestId: number): P
 export async function withdrawQuote(deps: Deps, quoteId: number, raw: unknown, actor: Actor, ip?: string): Promise<number> {
   const { clientKey } = parse(QuoteActKey, raw ?? {});
   if (!canSource(actor)) throw forbidden('只有采购（供应链 BP）能撤方案');
-  const requestHash = hashRequest({ op: 'mall_quote_withdraw', quoteId });
+  const op = { key: clientKey, type: 'mall_quote_act', requestHash: hashRequest({ op: 'mall_quote_withdraw', quoteId }), staffId: actor.id } as const;
   return deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
     const q = await lockQuoteAfterRequest(tx, quoteId);
-    if (await quoteActDone(tx, clientKey, requestHash, actor)) return q.requestId;
+    if (await opDone(tx, op, '方案操作')) return q.requestId;
     await assertSourcer(tx, q.requestId, actor);
     if (q.status === 'withdrawn') {
-      await quoteActRecord(tx, clientKey, requestHash, q.requestId, actor);
+      await saveErpOp(tx, op, q.requestId);
       return q.requestId;
     }
     if (q.status === 'selected' && (await lineOrdered(tx, q.lineId))) throw conflict('QUOTE_ORDERED', '这条方案已经转了采购单，不能撤');
     await tx`UPDATE mall_request_quotes SET status = 'withdrawn', recommended = false, selected_mode = NULL, selected_by = NULL, selected_at = NULL WHERE id = ${quoteId}`;
-    await writeAudit(tx, { staffId: actor.id, action: 'purchase_request', targetType: 'purchase_request', targetId: q.requestId, detail: { action: 'mall_quote_withdraw', quoteId }, ip });
-    await quoteActRecord(tx, clientKey, requestHash, q.requestId, actor);
+    await auditRequest(tx, actor.id, q.requestId, { action: 'mall_quote_withdraw', quoteId }, ip);
+    await saveErpOp(tx, op, q.requestId);
     return q.requestId;
   });
 }
@@ -756,16 +724,6 @@ export async function withdrawQuote(deps: Deps, quoteId: number, raw: unknown, a
  * 先锁需求单与方案、再认编号：同编号原样重提不再写；确认作废的编号晚到也不改（不会在部门改选了 B 以后又把晚到的 A 换回去）
  */
 const QuoteActKey = z.object({ clientKey: z.uuid('缺少操作编号，请刷新页面后重试') });
-async function quoteActDone(tx: Tx, key: string, requestHash: string, actor: Actor): Promise<boolean> {
-  await assertNotFenced(tx, key, 'mall_quote_act', erpOpAbandoned);
-  const [done] = await tx<{ opType: string; requestHash: string; staffId: number }[]>`SELECT op_type, request_hash, staff_id FROM idempotency_keys WHERE key = ${key}`;
-  if (!done) return false;
-  if (done.opType !== 'mall_quote_act' || done.requestHash !== requestHash || Number(done.staffId) !== actor.id) throw conflict('IDEMPOTENCY_CONFLICT', '这个操作编号已用于另一笔内容不同的方案操作');
-  return true;
-}
-async function quoteActRecord(tx: Tx, key: string, requestHash: string, requestId: number, actor: Actor) {
-  await tx`INSERT INTO idempotency_keys (key, op_type, request_hash, ref_id, staff_id) VALUES (${key}, 'mall_quote_act', ${requestHash}, ${requestId}, ${actor.id})`;
-}
 
 const SelectInput = QuoteActKey.extend({
   /** dept：部门在系统里确认；wechat：BP 记「部门已在微信上确认」（要写一句，比如谁、几点确认的） */
@@ -776,15 +734,15 @@ const SelectInput = QuoteActKey.extend({
 /** 选定方案：部门（提单人、这个部门的主管）确认，或 BP 代记已在微信确认；同一行原来选定的换掉（还没转采购单时） */
 export async function selectQuote(deps: Deps, quoteId: number, raw: unknown, actor: Actor, ip?: string): Promise<number> {
   const input = parse(SelectInput, raw);
-  const requestHash = hashRequest({ op: 'mall_quote_select', quoteId, mode: input.mode, note: input.note });
+  const op = { key: input.clientKey, type: 'mall_quote_act', requestHash: hashRequest({ op: 'mall_quote_select', quoteId, mode: input.mode, note: input.note }), staffId: actor.id } as const;
   return deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
     const q = await lockQuoteAfterRequest(tx, quoteId);
     const r = await lockRequest(tx, q.requestId);
-    if (await quoteActDone(tx, input.clientKey, requestHash, actor)) return q.requestId;
+    if (await opDone(tx, op, '方案操作')) return q.requestId;
     if (q.status === 'withdrawn') throw conflict('QUOTE_WITHDRAWN', '这条方案已经撤下了');
     if (q.status === 'selected') {
-      await quoteActRecord(tx, input.clientKey, requestHash, q.requestId, actor);
+      await saveErpOp(tx, op, q.requestId);
       return q.requestId;
     }
     if (!['submitted', 'approved'].includes(r.status)) throw conflict('INVALID_STATE', '这张需求单已经结束，不能再选方案');
@@ -800,15 +758,8 @@ export async function selectQuote(deps: Deps, quoteId: number, raw: unknown, act
     await tx`
       UPDATE mall_request_quotes SET status = 'selected', selected_mode = ${input.mode}, selected_by = ${actor.id}, selected_at = now(), selected_note = ${input.note}
       WHERE id = ${quoteId}`;
-    await writeAudit(tx, {
-      staffId: actor.id,
-      action: 'purchase_request',
-      targetType: 'purchase_request',
-      targetId: q.requestId,
-      detail: { action: 'mall_quote_select', quoteId, mode: input.mode },
-      ip,
-    });
-    await quoteActRecord(tx, input.clientKey, requestHash, q.requestId, actor);
+    await auditRequest(tx, actor.id, q.requestId, { action: 'mall_quote_select', quoteId, mode: input.mode }, ip);
+    await saveErpOp(tx, op, q.requestId);
     return q.requestId;
   });
 }
@@ -834,30 +785,7 @@ async function lineOrdered(db: Db, lineId: number): Promise<boolean> {
 
 /** 一张单的方案（详情页用）：看不到价格的账号把价格、截图、内部备注拿掉 */
 export async function requestQuotes(db: Db, requestId: number, actor: Actor): Promise<MallQuote[]> {
-  const rows = await db<
-    {
-      id: number;
-      lineId: number;
-      supplierId: number | null;
-      supplierName: string;
-      unitPriceCents: number;
-      taxRateBp: number;
-      freightCents: number;
-      leadDays: number;
-      validUntil: string | null;
-      planNote: string;
-      internalNote: string;
-      imageIds: number[];
-      recommended: boolean;
-      status: MallQuote['status'];
-      selectedMode: MallQuote['selectedMode'];
-      selectedAt: string | null;
-      selectedByName: string | null;
-      selectedNote: string;
-      createdAt: string;
-      createdByName: string;
-    }[]
-  >`
+  const rows = await db<MallQuote[]>`
     SELECT q.id, q.line_id, q.supplier_id, q.supplier_name, q.unit_price_cents, q.tax_rate_bp, q.freight_cents, q.lead_days,
            to_char(q.valid_until, 'YYYY-MM-DD') AS valid_until, q.plan_note, q.internal_note, q.image_ids, q.recommended, q.status,
            q.selected_mode, q.selected_at, sb.display_name AS selected_by_name, q.selected_note, q.created_at, cb.display_name AS created_by_name

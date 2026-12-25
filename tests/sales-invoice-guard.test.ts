@@ -199,7 +199,7 @@ describe('列表上的开票状态', () => {
     expect(pick((await api(ctx.app, ctx.clerk, 'GET', '/api/frontdesk/checkouts')).body)).toEqual(states);
     expect(pick((await api(ctx.app, ctx.owner, 'GET', '/api/ledger/orders')).body.rows)).toEqual(states);
     expect((await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/checkouts/${red.id}`)).body.invoice).toMatchObject({ state: 'red', invoiceNo: '26440000000000000602' });
-    expect((await api(ctx.app, ctx.owner, 'GET', `/api/ledger/orders/checkouts/${plain.id}`)).body.doc.invoice).toMatchObject({ state: 'none' });
+    expect((await api(ctx.app, ctx.owner, 'GET', `/api/ledger/orders/checkouts/${plain.id}`)).body.invoice).toMatchObject({ state: 'none' });
   });
 });
 

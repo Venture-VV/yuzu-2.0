@@ -26,25 +26,24 @@ import { MAX_BUSINESS_TYPE, ROOM_BUSINESS_TYPE } from '@shared/spaces';
 import type { Db } from '../db';
 import { guardAny } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
-import { attachment } from '../lib/csv';
 import { ctxOf, type Deps, type OpContext } from '../lib/context';
 import { conflict, unprocessable } from '../lib/errors';
-import { assertNotFenced, lockOpKey } from '../lib/fences';
+import { assertNotFenced } from '../lib/fences';
 import { hashRequest } from '../lib/idempotency';
 import { listTemplate } from '../lib/list-template';
 import { readSheet } from '../lib/sheet-read';
 import { currentStoreId } from '../lib/store-context';
-import { setTxTimeouts } from '../lib/tx';
+import { withTx } from '../lib/tx';
 import { parse } from '../lib/validate';
+import { xlsxReply } from '../lib/xlsx-reply';
 import { erpOpAbandoned } from './erp-ops';
 import { bedCodeReason, bedCodesTaken, roomNoIn } from './room-codes';
 import { loadRoomPriceTable, recordRoomPriceChange } from './room-price-table';
 import { busySpaceIds } from './room-types';
 import { loadFloorsZones, resolveArea, type FloorRow, type ZoneRow } from './space-import-zones';
 import { lockLedger } from './spaces';
+import { assertImportStore, priorSpaceImport } from './space-import-op';
 import { lockCategories } from './table-types';
-
-const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 const FileFields = {
   fileName: z.string('请选择文件').trim().min(1, '请选择文件').max(200, '文件名太长'),
@@ -339,16 +338,10 @@ export async function previewRoomListImport(deps: Deps, raw: unknown): Promise<R
 
 export async function applyRoomListImport(deps: Deps, raw: unknown, ctx: OpContext): Promise<{ replayed: boolean; table: RoomPriceTableView; summary: string }> {
   const f = parse(ApplyInput, raw);
-  if (f.storeId !== undefined && f.storeId !== currentStoreId()) throw conflict('STORE_MISMATCH', '这次导入是在另一家门店提交的：请切回原来的门店再查回或重提');
+  assertImportStore(f.storeId);
   const requestHash = hashRequest({ ...f, clientKey: undefined });
-  const write = await deps.sql.begin(async (tx) => {
-    await setTxTimeouts(tx);
-    await lockOpKey(tx, f.clientKey);
-    const [seenOp] = await tx<{ opType: string; requestHash: string; refId: number }[]>`SELECT op_type, request_hash, ref_id FROM idempotency_keys WHERE key = ${f.clientKey}`;
-    if (seenOp) {
-      if (seenOp.opType !== 'space_import' || seenOp.requestHash !== requestHash) throw conflict('IDEMPOTENCY_CONFLICT', '该操作编号已用于另一次导入，请刷新页面后重新选择文件');
-      return { replayed: true, summary: '这份《房间列表》之前已经导入过了' };
-    }
+  const write = await withTx(deps.sql, async (tx) => {
+    if ((await priorSpaceImport(tx, f.clientKey, [requestHash])) !== null) return { replayed: true, summary: '这份《房间列表》之前已经导入过了' };
     await assertNotFenced(tx, f.clientKey, 'space_import', erpOpAbandoned);
     await lockLedger(tx);
     await lockCategories(tx);
@@ -468,8 +461,7 @@ export function registerRoomListImportRoutes(app: FastifyInstance, deps: Deps): 
   const bodyLimit = 4 * 1024 * 1024;
   app.get('/api/admin/room-price-table/room-list/template', { preHandler: admin }, async (req, reply) => {
     const scope: RoomListScope = parse(TemplateQuery, req.query ?? {}).kind ?? 'room';
-    attachment(reply, ROOM_LIST_SCOPE_META[scope].fileName, XLSX_TYPE);
-    return reply.send(listTemplate(ROOM_LIST_COLUMNS, ROOM_LIST_NOTES, 165));
+    return xlsxReply(reply, ROOM_LIST_SCOPE_META[scope].fileName, listTemplate(ROOM_LIST_COLUMNS, ROOM_LIST_NOTES, 165));
   });
   app.post('/api/admin/room-price-table/room-list/preview', { preHandler: admin, bodyLimit }, async (req) => previewRoomListImport(deps, req.body));
   app.post('/api/admin/room-price-table/room-list/import', { preHandler: admin, bodyLimit }, async (req, reply) => {
