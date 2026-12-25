@@ -592,6 +592,8 @@ export interface MemberAvailable {
   /** principal + bonus */
   total: number;
   spendQuota: import('./spend-quota').SpendQuota | null;
+  /** AW19：押着的储值押金、预付不退时的当天额度（外出收预付用，那时不退）；升级前的服务端没有这一项 */
+  quotaHeld?: import('./spend-quota').SpendQuota | null;
   /** 这次能用储值付的上限：total 与当天额度取小 */
   cap: number;
 }

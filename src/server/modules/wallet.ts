@@ -540,12 +540,24 @@ export async function consumeForCheckout(
 /**
  * 手牌押金从会员储值扣（8.2.1，docs/V8221_CASHIER.md 第 5 节）：在收押金的事务里调用（来访之后锁会员）。
  * 生成一张标准消费单（明细为「手牌押金 YJ…」，不指向结账单）与余额流水；退押金时用 reverseForCheckout 按原单撤销、退回原卡。
- * 单笔上限、充值当日的储值额度、扣款规则与结账用储值相同；页面确认时看到的扣款构成不一致时拒绝
+ * 单笔上限、充值当日的储值额度、扣款规则与结账用储值相同；页面确认时看到的扣款构成不一致时拒绝。
+ * leave：团员结账离场时刷会员卡付的（CX103）——这张消费单最后由团队的结账单直接认，不退回再扣；消费单写了就不能改，
+ * 所以名字、备注、享受的会员折扣这时就写准
  */
 export async function consumeForDeposit(
   tx: Tx,
   deps: Deps,
-  o: { memberId: number; amount: number; expectedSplit: { principal: number; bonus: number }; depositNo: string; tagCode: string; businessDate: string; ctx: OpContext; at: Date },
+  o: {
+    memberId: number;
+    amount: number;
+    expectedSplit: { principal: number; bonus: number };
+    depositNo: string;
+    tagCode: string;
+    businessDate: string;
+    ctx: OpContext;
+    at: Date;
+    leave?: { discountSaved: number };
+  },
 ): Promise<{ consumptionId: number; docNo: string; split: { principal: number; bonus: number } }> {
   const settings = await loadSettings(tx);
   const member = await expireDueLots(tx, deps, await lockMember(tx, o.memberId), o.at);
@@ -568,14 +580,14 @@ export async function consumeForDeposit(
       split: { principal: split.principal, bonus: split.bonus },
     });
   }
-  const name = `手牌押金 ${o.depositNo}`;
+  const name = `${o.leave ? '团员结账' : '手牌押金'} ${o.depositNo}`;
   const { id, docNo } = await insertConsumption(tx, member, {
     total: o.amount,
     split,
-    discountSaved: 0,
+    discountSaved: o.leave?.discountSaved ?? 0,
     rule: settings.deductionRule,
     lines: [{ itemId: null, name, tier: null, unitPrice: o.amount, quantity: 1, amount: o.amount }],
-    note: `手牌 ${o.tagCode} 押金 ${o.depositNo}（退押金时原样退回）`,
+    note: o.leave ? `手牌 ${o.tagCode} 团员结账 ${o.depositNo}（团队一起结账时转到结账单）` : `手牌 ${o.tagCode} 押金 ${o.depositNo}（退押金时原样退回）`,
     businessDate: o.businessDate,
     operatorId: o.ctx.actor.id,
     at: o.at,

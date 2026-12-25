@@ -40,6 +40,7 @@ import { writeAudit } from '../lib/audit';
 import type { Deps, OpContext } from '../lib/context';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors';
 import { cents, idParam, parse } from '../lib/validate';
+import { notLeavePrepay } from './leave-prepay';
 import { resolveReadableDate } from './ledger';
 import { loadSettings } from './settings';
 import { nextDocNo, setTxTimeouts } from '../lib/tx';
@@ -225,9 +226,9 @@ async function shiftSummary(db: Db, s: ShiftScope, to: Date | string): Promise<S
     ), rf AS (
       SELECT p.method, sum(p.amount) AS amount FROM checkout_payments p JOIN vd ON vd.id = p.checkout_id GROUP BY p.method
     ), wc AS (
-      -- 按当班成员在班上的时段（按人交班时就是开班人从开班到此刻）
+      -- 按当班成员在班上的时段（按人交班时就是开班人从开班到此刻）；团员结账离场时刷卡的算在最后那张结账单里（CX103），不算单独扣卡
       SELECT w.total_amount FROM consumptions w
-      WHERE w.checkout_id IS NULL AND w.status = 'completed' AND w.created_at >= ${from} AND w.created_at < ${to}
+      WHERE w.checkout_id IS NULL AND ${notLeavePrepay(db, 'w')} AND w.status = 'completed' AND w.created_at >= ${from} AND w.created_at < ${to}
         AND EXISTS (SELECT 1 FROM shift_members m WHERE m.shift_id = ${s.id} AND m.staff_id = w.operator_id
                     AND w.created_at >= m.joined_at AND (m.left_at IS NULL OR w.created_at < m.left_at))
     ), dp AS (

@@ -2100,6 +2100,7 @@ test.describe('前端线 · 收银台（新版）· 收款方式与 ⌥ 键（�
       await openTag(page, prep.tag);
       await page.keyboard.press('F12');
       await expect(page.getByTestId('pay-dock')).toBeVisible();
+      await expect(page.getByTestId('checkout-due')).toContainText('¥'); // 应收取到以前回车不收
       await page.keyboard.press('Alt+Digit2');
       await page.keyboard.type('1', { delay: HAND_DELAY });
       await page.keyboard.press('Enter');
@@ -2173,6 +2174,7 @@ test.describe('前端线 · 收银台（新版）· 收款方式与 ⌥ 键（�
       await page.keyboard.press('F12');
       await expect(page.getByTestId('pay-dock')).toBeVisible();
       await expect(page.getByTestId('pay-go')).toContainText('扫码支付');
+      await expect(page.getByTestId('checkout-due')).toContainText('¥'); // 应收取到以前回车不收，机器慢时会抢在前面
       // 只扫 ¥1（不够应收，不会自动结账）
       await page.keyboard.type('1', { delay: HAND_DELAY });
       await page.keyboard.press('Enter');

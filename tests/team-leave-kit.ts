@@ -7,10 +7,13 @@ import type { Benefit, BenefitCatalog } from '@shared/benefits';
 import type { CheckoutPreview, ShiftRecord } from '@shared/checkout';
 import { previewPayable } from '@shared/checkout-payable';
 import type { VisitDetail } from '@shared/frontdesk';
+import type { DeductionRule } from '@shared/deduction';
 import type { GroupBookingDetail, GroupPackage, TeamLeavePlan, TeamSplit } from '@shared/group-reception';
+import { splitForDues } from '@shared/leave-wallet';
 import { rechargeOutcome, type MemberGradeInfo, type MembershipRules } from '@shared/membership';
 import type { TagDeposit } from '@shared/tag-deposit';
 import type { SettlementSummary } from '@shared/types';
+import { fundsOf } from '@shared/wallet-lots';
 import { createStaff } from '../src/server/modules/staff';
 import { pinBusinessDayAwayFromNow } from './business-day-pin';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
@@ -19,13 +22,15 @@ import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 export type Pay = { method: string; amount: number; depositNo?: string } & Record<string, unknown>;
 export const errorCode = (r: { body: unknown }) => (r.body as { error?: { code: string } }).error?.code;
 
-/** 押着的预付的抵扣行：现金类写备注，挂账的带协议单位与签单人 */
+/** 押着的预付的抵扣行：现金类写备注，挂账的带协议单位与签单人，团员刷会员卡付的（CX103）带是哪位会员、当时的扣款构成；普通储值预付不抵 */
 export const offsetsOf = (deposits: readonly TagDeposit[]): Pay[] =>
   deposits.flatMap((d): Pay[] =>
     d.method === 'on_account'
       ? [{ method: d.method, accountId: d.accountId, signer: d.ref, amount: d.amount, depositNo: d.depositNo }]
       : d.method === 'wallet'
-        ? []
+        ? d.carried
+          ? [{ method: d.method, memberId: d.memberId, amount: d.amount, expectedSplit: d.split, depositNo: d.depositNo }]
+          : []
         : [{ method: d.method, amount: d.amount, ref: `预付 ${d.depositNo} 抵扣`, depositNo: d.depositNo }],
   );
 
@@ -111,6 +116,20 @@ export async function teamLeaveKit(o: { prefix: string; packageCode: string }) {
       ...(payments.length ? { payments } : {}),
     });
   };
+  /**
+   * CX103：团员结账刷会员卡的几笔照收银台页面填扣款构成——余额取这几张的结账核对，按页面同一个分法分到各张、按张先后算（splitForDues）。
+   * 别的方式原样
+   */
+  const withSplits = async (p: TeamLeavePlan, pays: Pay[], rule: DeductionRule = 'principal_first'): Promise<Pay[]> => {
+    const { members } = await preview(p.splits.map((s) => s.visitId));
+    const dues = p.pays.map((n, i) => n - (p.roundOffs?.[i] ?? 0));
+    const amounts = pays.map((x) => x.amount);
+    return pays.map((x, i) => {
+      if (x.method !== 'wallet' || x.expectedSplit) return x;
+      const r = splitForDues(amounts, i, dues, fundsOf(members.find((m) => m.id === x.memberId)!), rule);
+      return { ...x, expectedSplit: r.ok ? { principal: r.principal, bonus: r.bonus } : { principal: x.amount, bonus: 0 } };
+    });
+  };
   const preview = async (ids: number[], cookie = ctx.clerk) => {
     const r = await api<CheckoutPreview>(app, cookie, 'GET', `/api/frontdesk/checkout-preview?ids=${ids.join(',')}`);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -179,7 +198,7 @@ export async function teamLeaveKit(o: { prefix: string; packageCode: string }) {
     throw new Error(`等待 ${n} 个锁等待者超时`);
   };
 
-  return { ctx, app, duty, today, fruit, tea, newItem, post, team, plan, split, leave, preview, settle, shift, closeShift, settlement, booksOk, leftAt, grant, hold, waitForLockWaiters };
+  return { ctx, app, duty, today, fruit, tea, newItem, post, team, plan, split, leave, withSplits, preview, settle, shift, closeShift, settlement, booksOk, leftAt, grant, hold, waitForLockWaiters };
 }
 export type TeamLeaveKit = Awaited<ReturnType<typeof teamLeaveKit>>;
 

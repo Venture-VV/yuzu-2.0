@@ -59,7 +59,7 @@ import { couponNote } from './cashierDeskGroupBuy';
 import { heldNote, openPrepayReceipt, prepaidNote } from './cashierDeskPrepay';
 import { DeskPresenceNote } from '../frontdesk/DeskPresence';
 import { GroupMark } from '../frontdesk/parts';
-import { PaymentsSection, type usePayRows } from '../frontdesk/payments';
+import { PaymentsSection, type PayMember, type usePayRows, type WalletHint } from '../frontdesk/payments';
 import { PayConflictNotice } from '../pay/PayConflictNotice';
 import type { PayScope } from '../pay/ScanPay';
 import { PendingPanel, type useFrontdeskOp } from '../frontdesk/pending';
@@ -115,6 +115,8 @@ export function CashierDeskBill({
   backfill,
   preview,
   p,
+  payMembers,
+  walletHint,
   visitIds,
   total,
   due,
@@ -200,6 +202,9 @@ export function CashierDeskBill({
   backfill: ReturnType<typeof useBackfill>;
   preview: ReturnType<typeof useCheckoutPreview>;
   p: CheckoutPreview | undefined;
+  /** 能刷的会员卡：结账是核对里的会员，外出收预付是这几张手牌上的（AW19）；没取到为 null */
+  payMembers: PayMember[] | null;
+  walletHint?: WalletHint;
   visitIds: number[];
   total: number | null;
   due: number | null;
@@ -519,7 +524,8 @@ export function CashierDeskBill({
                   pay={pay}
                   adders={false}
                   total={due}
-                  members={p?.members ?? []}
+                  members={payMembers ?? []}
+                  walletHint={walletHint}
                   canWallet={can('consume.create') && !backfill.state.active}
                   scanScope={payFor}
                   coupons={{

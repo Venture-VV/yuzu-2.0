@@ -8407,7 +8407,7 @@ v0.7.32（主线）付款流 第二部分（docs/PAYMENTS.md 第 4 节，默认 
 | refund_business_date | date |  | 是 |  |  | 退押金的营业日 |
 | refunded_by | bigint |  | 是 |  | staff | 退押金的人 |
 | refunded_at | timestamp with time zone |  | 是 |  |  | 退押金的时间 |
-| refund_reversal_id | bigint |  | 是 |  | reversals | 储值扣的押金退回原卡的那张撤销单 |
+| refund_reversal_id | bigint |  | 是 |  | reversals | 储值扣的押金退回原卡的那张撤销单；团员结账离场时刷会员卡付的（carried）最后转到结账单、没有退回卡里的为空，那张消费单由结账单的收款行指着（CX103） |
 | checkout_id | bigint |  | 是 |  | checkouts | 结账时退的：那张结账单 |
 | round_off | bigint |  |  | 0 |  | CX95：团员结账时自动抹掉的零头（分），记在那次收的第一笔预付上；结账时算进全团的自动抹零。没有为 0 |
 | refund_ref | text |  |  | ''::text |  | DL3（店主 2026-12-16）：手工登记的微信、支付宝、银行卡收的，原路退回时登记的退款参考号（POS 退款小票的参考号或商户后台的退款单号）；结账时多出的部分或单独退的整笔。现金、储值、扫码自动退的为空串 |
@@ -8415,7 +8415,7 @@ v0.7.32（主线）付款流 第二部分（docs/PAYMENTS.md 第 4 节，默认 
 | payer_note | text |  |  | ''::text |  | 8.3.28 I05：谁付的（例如「由 A8075 代付当前消费」），打在预付确认单上；不填为空串 |
 | pay_tx_id | bigint |  | 是 |  | pay_transactions | 这笔预付用的是哪笔扫码的钱：收银台改版 CX12 结账时替留下的手牌先付（paid_in_checkout_id 是那张结账单），或 CX89 团员结账离场、AW3 锁牌外出时自己扫码付的（paid_in_checkout_id 空）；多出的、单独退的原路退回付款人（CX13）。空 = 不是扫码的钱 |
 | paid_in_checkout_id | bigint |  | 是 |  | checkouts | 收银台改版 CX12：在哪张结账单里和离场的手牌一起收的（买单不离场）；空 = 单独收的 |
-| carried | boolean |  |  | false |  | CX100：照原方式转记——团员结账离场时用会员卡、挂账付的，团队最后一起结账时照原来的方式转到结账单（不退回原卡、不改收现金）；现金类与普通的储值预付为 false |
+| carried | boolean |  |  | false |  | CX100：照原方式转记——团员结账离场时用会员卡、挂账付的，团队最后一起结账时照原来的方式转到结账单（不退回原卡、不改收现金；会员卡的不再动储值账，1141）；现金类与普通的储值预付为 false |
 | ar_account_id | bigint |  | 是 |  | ar_accounts | CX100：团员结账离场时挂账的，挂到哪个协议单位（押着时占着它的额度，最后结账时才记成应收）；别的方式为空 |
 | fx_currency | text |  | 是 |  |  | CX100：团员结账离场时收的是外币现金的币种（只有 HKD）；空 = 人民币 |
 | fx_tendered | integer |  | 是 |  |  | CX100：客人实给的港元（港仙），全部进钱箱；一笔港元付几张牌的只记在第一段预付上 |

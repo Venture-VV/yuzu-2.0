@@ -23,7 +23,7 @@ import { useGuestRules, type useBoard, type useCheckoutPreview } from '../frontd
 import { ticketDiscountTag } from '@shared/ticket-discount';
 import { ticketExtraLines, ticketPassSuffix } from '@shared/ticket-pick';
 import { serviceFeeText } from '@shared/table-charges';
-import { heldOffsetOf, stagedCharges } from './cashierDeskPay';
+import { droppedText, heldOffsetOf, stagedCharges } from './cashierDeskPay';
 import { depositWord, prepaidNote } from './cashierDeskPrepay';
 import { cardDueOf } from './cashierDeskGoLabel';
 import { dueWithStays, type StayLine } from './cashierDeskStay';
@@ -425,7 +425,7 @@ export function CashierDeskReceipt({
   leave?: TeamLeavePlan | 'loading' | null;
 }) {
   const staysTotal = stays.reduce((n, l) => n + (l.amount ?? 0), 0);
-  // 押着的押金、预付、团员挂的账结账时抵多少（CX100：挂账抵不下的整笔放掉）
+  // 押着的押金、预付、团员挂的账、离场时刷的会员卡结账时抵多少（CX100：后两样抵不下的整笔放掉）
   const { depositOffset, depositSurplus, offsetDeposits, dropped } = heldOffsetOf(p?.deposits, dueShown);
   // 门店需求 1205-18 自动抹零：收款中按登记的几笔算（usePayRows），收款前按会自动带上的优惠算（与应收大字同一个算法）
   const due = p && !p.visits.some((x) => x.needsTicket) ? p.totalAmount - lineDiscount : null;
@@ -659,11 +659,11 @@ export function CashierDeskReceipt({
               )}
             </p>
           )}
-          {!paying && !leave && depositOffset + dropped > 0 && (
+          {!paying && !leave && (depositOffset > 0 || dropped.length > 0) && (
             <p className="mt-0.5 text-right text-[12px] text-ink-3" data-testid="receipt-deposit">
               {depositWord(offsetDeposits)} {formatYuan(depositOffset)} 结账时抵
               {depositSurplus > 0 ? `，多 ${formatYuan(depositSurplus)} 退给客人` : `，还要收 ${formatYuan(Math.max(0, (dueShown ?? 0) - depositOffset))}`}
-              {dropped > 0 && `；团员挂的账 ${formatYuan(dropped)} 应收不够抵，整笔不转`}
+              {droppedText(dropped)}
               {staysTotal > 0 && `；买单不离场的 ${formatYuan(staysTotal)} 另收`}（只是先押着，按结账才算结清）
             </p>
           )}

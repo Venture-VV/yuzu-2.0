@@ -23,6 +23,7 @@ import { chargeOnAccount } from '../receivables';
 import { discountShare } from '@shared/wallet-lots';
 import { consumeForCheckout } from '../wallet';
 import { assertPinInTx, type PinProofs } from './pay-pin';
+import type { CarriedDeposit } from './tag-deposits';
 import { type HkdTender, Payment } from './checkout-input';
 import { loadFrontdeskRules } from './common';
 import { assertNotHeld } from './group-buy-holds';
@@ -33,7 +34,9 @@ export type CheckoutPaymentInput = z.infer<typeof Payment>;
 
 /** 收款的基本核对（手牌结账与桌台结账共用）：优惠最多一笔、「其他」要备注、储值要有权限、同一会员与同一张券不重复 */
 export function splitPayments(payments: CheckoutPaymentInput[], actor: OpContext['actor']) {
-  const wallets = payments.filter((p) => p.method === 'wallet');
+  // CX103：带押金编号的是团员离场时已经扣过、转到这张单上的，不算这次新扣的——权限、一位会员一笔、只能刷这次客人的卡、补录不能用储值、
+  // 消费密码、到期赠金都只管新扣的（调用方按返回的 wallets 核对）
+  const wallets = payments.flatMap((p) => (p.method === 'wallet' && !isDepositOffset(p) ? [p] : []));
   const coupons = payments.filter((p) => p.method === 'coupon');
   const discounts = payments.filter((p) => p.method === 'discount');
   const storeCoupons = payments.filter((p) => p.method === 'store_coupon');
@@ -60,7 +63,8 @@ export function splitPayments(payments: CheckoutPaymentInput[], actor: OpContext
   // CX13：押金 / 预付的抵扣行（带押金编号）不是新收的钱，不要参考号
   if (payments.some((p) => 'ref' in p && isManualEpay(p) && !isDepositOffset(p) && !isPosRef(p.ref))) throw badRequest(MANUAL_EPAY_REF_REQUIRED, { field: 'ref' });
   const offsets = payments.flatMap((p) => (isDepositOffset(p) ? [p] : []));
-  if (offsets.some((p) => p.method !== 'on_account' && (p.method === 'other' || p.payTxId || p.hkd))) throw badRequest('押金抵扣只能是现金、微信、支付宝、银行卡，不能带扫码收款或港元');
+  if (offsets.some((p) => p.method !== 'on_account' && p.method !== 'wallet' && (p.method === 'other' || p.payTxId || p.hkd)))
+    throw badRequest('押金抵扣只能是现金、微信、支付宝、银行卡，不能带扫码收款或港元');
   if (new Set(offsets.map((p) => p.depositNo)).size !== offsets.length) throw badRequest('同一笔押金的抵扣请合并为一笔');
   // 公司承担（8.2.4）：一张结账单最多一笔；选「其他」要写说明
   const companies = payments.filter((p) => p.method === 'company');
@@ -248,8 +252,8 @@ export async function recordCheckoutPayments(
     pinProofs?: PinProofs;
     /** 按摩礼遇（AY7）：得了礼遇的牌算进按摩的明细，这几行不能再用次卡、券抵（手牌结账才有） */
     giftLines?: ReadonlySet<number>;
-    /** CX100：照原方式转记的挂账（押金编号 → 应收上写的说明；settleDepositsAtCheckout 核对过单位、签单人、金额）；桌台结账没有 */
-    carried?: ReadonlyMap<string, string>;
+    /** CX100：照原方式转记的挂账、会员卡（押金编号 → 应收上写的说明、离场时那张消费单；settleDepositsAtCheckout 核对过）；桌台结账没有 */
+    carried?: ReadonlyMap<string, CarriedDeposit>;
   },
 ) {
   // 收银台改版 CX74：扫码通道正常时不能手工登记微信 / 支付宝（后台开关默认开；通道故障时自动放开）。在结账的事务里、操作编号核对之后：
@@ -260,7 +264,7 @@ export async function recordCheckoutPayments(
       deps,
       a.payments.filter((p) => isManualEpay(p) && !isDepositOffset(p)).map((p) => p.method),
     );
-  const wallets = a.payments.filter((p) => p.method === 'wallet');
+  const wallets = a.payments.flatMap((p) => (p.method === 'wallet' && !isDepositOffset(p) ? [p] : []));
   const coupons = a.payments.filter((p) => p.method === 'coupon');
   const discounts = a.payments.filter((p) => p.method === 'discount');
   // 会员折扣省的钱按「储值付的 ÷ 折后应付」分给各笔储值消费（docs/WALLET_LOTS.md 第 2 节）
@@ -286,6 +290,15 @@ export async function recordCheckoutPayments(
     await tx`
       INSERT INTO checkout_payments (checkout_id, method, amount, member_id, consumption_id)
       VALUES (${a.checkoutId}, 'wallet', ${w.amount}, ${w.memberId}, ${r.consumptionId})`;
+  }
+  // CX103：团员离场时刷卡付的转过来——收款行直接指着离场那张消费单，会员余额、消费单、流水、批次都不再动；备注带押金编号（结账单认「此前先付」）
+  for (const p of a.payments) {
+    if (p.method !== 'wallet' || !isDepositOffset(p)) continue;
+    const from = a.carried?.get(p.depositNo)?.wallet;
+    if (!from) throw conflict('DEPOSIT_CHANGED', `预付 ${p.depositNo} 不在这次结账里，或已经退了，请刷新后重新核对`);
+    await tx`
+      INSERT INTO checkout_payments (checkout_id, method, amount, ref, member_id, consumption_id)
+      VALUES (${a.checkoutId}, 'wallet', ${p.amount}, ${`预付 ${p.depositNo} 抵扣`}, ${from.memberId}, ${from.consumptionId})`;
   }
   // 团购券：同一平台同一券码只能有一笔有效登记；也不能是已在平台核销补登记过的（v0.7.28，先取「平台 + 券码」的咨询锁，与补登记串行）
   for (const cp of coupons) {
@@ -375,7 +388,7 @@ export async function recordCheckoutPayments(
   // CX100：几位团员离场时可能挂在不同单位——按单位 id 升序逐笔锁；同一个单位的先转离场时挂的、再核对这次新挂的，额度才算得上刚转过来的
   const onAccounts = a.payments.flatMap((p) => (p.method === 'on_account' ? [p] : []));
   for (const p of onAccounts.sort((x, y) => x.accountId - y.accountId || Number(!x.depositNo) - Number(!y.depositNo))) {
-    const note = p.depositNo ? a.carried?.get(p.depositNo) : undefined;
+    const note = p.depositNo ? a.carried?.get(p.depositNo)?.note : undefined;
     if (p.depositNo && note === undefined) throw conflict('DEPOSIT_CHANGED', `预付 ${p.depositNo} 不在这次结账里，或已经退了，请刷新后重新核对`);
     await chargeOnAccount(tx, {
       checkoutId: a.checkoutId,

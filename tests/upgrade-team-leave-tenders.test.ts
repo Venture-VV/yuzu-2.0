@@ -13,6 +13,8 @@ import { schemaWhere, TEST_DB } from './helpers';
 
 const UP = '1137_team_leave_tenders.sql';
 const VALIDATE = '1138_team_leave_tenders_validate.sql';
+// 之后靠这一对的列放宽押金约束的迁移（1141、1142 团员结账收会员卡，CX103）：照真实的先后跟在后面升、倒着回滚
+const LATER = ['1141_team_leave_wallet_carry.sql', '1142_team_leave_wallet_carry_validate.sql'];
 let sql: Sql;
 
 const fileOf = (dir: string, f: string) => readFile(new URL(`${dir}/${f}`, import.meta.url), 'utf8');
@@ -45,7 +47,7 @@ afterAll(async () => {
 
 describe('迁移 1137、1138 · 团员结账四种付款的列', () => {
   it('旧数据升级后照旧能用；约束与保护；重复执行；回滚、再升级；有数据时回滚中止', async () => {
-    await schemaWhere(sql, (f) => f !== UP && f !== VALIDATE);
+    await schemaWhere(sql, (f) => f !== UP && f !== VALIDATE && !LATER.includes(f));
     const old = await shape();
     expect(old.cols).toEqual([]);
 
@@ -92,7 +94,7 @@ describe('迁移 1137、1138 · 团员结账四种付款的列', () => {
     const gb1 = await coupon('AAAA000001');
     const gb2 = await coupon('AAAA000002');
 
-    expect(await migrate(sql)).toEqual([UP, VALIDATE]);
+    expect(await migrate(sql)).toEqual([UP, VALIDATE, ...LATER]);
     const up = await shape();
     expect(up.cols).toHaveLength(9);
     expect(up.loose).toEqual([]);
@@ -133,12 +135,13 @@ describe('迁移 1137、1138 · 团员结账四种付款的列', () => {
     expect(await migrate(sql)).toEqual([]);
 
     // 没有新数据：回滚退回原样，再升级照样能跑；升级前的预付照旧能退
+    for (const f of [...LATER].reverse()) await rollback(f);
     await rollback(VALIDATE);
     await rollback(UP);
     expect(await shape()).toEqual(old);
-    expect(await sql`SELECT 1 FROM schema_migrations WHERE version IN (${UP}, ${VALIDATE})`).toHaveLength(0);
+    expect(await sql`SELECT 1 FROM schema_migrations WHERE version IN ${sql([UP, VALIDATE, ...LATER])}`).toHaveLength(0);
     await refund('YJ-U-2');
-    expect(await migrate(sql)).toEqual([UP, VALIDATE]);
+    expect(await migrate(sql)).toEqual([UP, VALIDATE, ...LATER]);
     expect(await shape()).toEqual(up);
 
     // 新列写了就不能改（退的那一次也不行）；不动它们照旧能退
@@ -154,6 +157,7 @@ describe('迁移 1137、1138 · 团员结账四种付款的列', () => {
     await expect(sql`UPDATE ar_charges SET status = 'voided', voided_by = ${by}, voided_at = now(), note = '改一句' WHERE id = ${ar!.id}`).rejects.toThrow(/别的不能改/);
 
     // 回滚中止：港元、挂账（转记）、团购券离场抵扣、应收说明各拦一次，列都还在
+    for (const f of [...LATER].reverse()) await rollback(f);
     await rollback(VALIDATE);
     const stays = async (why: RegExp) => {
       await expect(rollback(UP)).rejects.toThrow(why);

@@ -4,8 +4,9 @@
 // CX100（店主 2026-12-18）：团员自己付的那部分收港元——敲客人给的港元，按后台汇率折、找人民币，核对以后离场；主手牌最后一起结时自动带上「预付抵扣（现金）」、只收剩下的。
 // 挂账、团购券同一条：账单上登记的券只抵他自己付的，小票写抵多少；剩下的挂到协议单位、写签单人；主手牌一起结时自动带上「预付抵扣（挂账）」，应收上写两张手牌号。
 // CX104（店主 2026-12-25）：会员团员按 F12，小票有「会员折扣」一行、账单上的本人应付写折后的，收的就是大字；主手牌一起结时那一行写优惠，不再打第二次。
+// CX103（细节待确认）：刷会员卡——输消费密码、当场从卡里扣；主手牌一起结时自动带上「预付抵扣（会员储值）」，不再问密码、卡里余额不再动，这一笔不能改、不能去掉。
 // 数据库一半在 tests/cashier-leave-by-ticks.test.ts、tests/team-leave-tenders-cx100.test.ts、team-leave-account-cx100.test.ts、team-leave-group-buy-cx100.test.ts、
-// team-leave-member-discount-cx104.test.ts。
+// team-leave-member-discount-cx104.test.ts、team-leave-wallet-cx103.test.ts。
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { hkdDue, hkdWorth } from '../src/shared/cashier-v8230';
@@ -138,17 +139,14 @@ test('只勾两张团员：结账区写本人应付合计与转给主手牌，F1
   await expect(page.getByTestId('checkout-start')).toContainText('结账');
   await expect(page.getByTestId('checkout-start')).not.toContainText('先走');
 
-  // CX89：F12 直接进收款（不问），只收两张本人应付的合计；会员卡这一版灰着（港元、挂账 CX100 起能收）；人民币现金收齐、核对一下再结清
+  // CX89：F12 直接进收款（不问），只收两张本人应付的合计；收款方式和普通买单一样（港元、挂账、会员卡 CX100 起都能收）；人民币现金收齐、核对一下再结清
   await page.keyboard.press('F12');
   await expect(page.getByTestId('pay-dock')).toBeVisible();
   await expect(page.getByTestId('ask-panel')).toHaveCount(0);
   await expect(page.getByTestId('checkout-due')).toHaveText(formatYuan(plan.needPrepay));
   await expect(page.getByTestId('pay-leave-note')).toContainText(`只收 ${aTag}、${bTag} 自己付的`);
   await expect(page.getByTestId('pay-leave-note')).toContainText(`转给主手牌 ${masterTag}`);
-  const wallet = page.locator('[data-testid="pay-methods"] [data-pay="wallet"]');
-  await expect(wallet).toBeDisabled();
-  await expect(wallet).toHaveAttribute('title', /会员卡下一版加上/);
-  for (const m of ['hkd', 'account']) await expect(page.locator(`[data-testid="pay-methods"] [data-pay="${m}"]`)).toBeEnabled();
+  for (const m of ['wallet', 'hkd', 'account']) await expect(page.locator(`[data-testid="pay-methods"] [data-pay="${m}"]`)).toBeEnabled();
   await page.locator('[data-testid="pay-methods"] [data-pay="cash"]').click();
   await page.getByTestId('cashier-search').focus();
   await page.keyboard.press('Enter');
@@ -525,4 +523,93 @@ test('会员团员结账打会员折扣：小票写省多少，收的就是大�
   } finally {
     await setStatus('paused');
   }
+});
+
+/** 页面的全页按键在画完以后才换成新的：等这一拍过去再按，不然按到上一屏的处理上 */
+const keysReady = (page: Page) => page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => setTimeout(r, 0))));
+
+// CX100（店主 2026-12-18「四种都照普通结账开」）会员卡那一种，细节 CX103
+test('团员结账刷会员卡：输消费密码、当场扣；主手牌一起结时自动抵、不再问密码，卡里余额不再动', async ({ page }, info) => {
+  test.skip(info.project.name !== '门店电脑', '会收钱、改数据：只在门店电脑尺寸跑一次');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await login(page);
+  await ensureShift(page);
+  const PIN = '314159';
+  const made = await page.request.post('/api/members', { data: { name: '刷卡团员', phone: `196${String(Date.now()).slice(-8)}` } });
+  expect(made.status(), await made.text()).toBe(201);
+  const memberId = ((await made.json()) as { id: number }).id;
+  const top = await page.request.post('/api/recharges', {
+    data: { idempotencyKey: randomUUID(), memberId, planId: null, paidAmount: 500_000, bonusAmount: 0, bonusMode: 'auto', paymentMethod: 'cash', paymentConfirmed: true },
+  });
+  expect(top.status(), await top.text()).toBe(200);
+  const pin = await page.request.post(`/api/frontdesk/members/${memberId}/pay-pin`, { data: { clientKey: randomUUID(), pin: PIN, pinAgain: PIN } });
+  expect(pin.status(), await pin.text()).toBe(200);
+  const balance = async () => ((await (await page.request.get(`/api/members/${memberId}`)).json()) as { principalBalance: number }).principalBalance;
+  const { masterTag, aTag, idOf, retire } = await pairTeam(page, '刷卡', memberId);
+  const plan = await leavePlan(page, [idOf(aTag)]);
+  const due = plan.collect ?? plan.needPrepay;
+  expect(due).toBeGreaterThan(0);
+
+  await page.goto('/crm/cashier');
+  await expect(page.getByTestId('cashier-desk')).toBeVisible();
+  await page.keyboard.type(aTag, { delay: 60 });
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('bill-tag')).toHaveText(aTag);
+  await expect(page.getByTestId('checkout-leave-split')).toBeVisible();
+  await page.keyboard.press('F12');
+  await expect(page.getByTestId('pay-dock')).toBeVisible();
+  await expect(page.getByTestId('checkout-due')).toHaveText(formatYuan(due));
+  await page.locator('[data-testid="pay-methods"] [data-pay="wallet"]').click();
+  const box = page.getByTestId('cashier-search');
+  await box.focus();
+  await page.keyboard.press('Enter');
+  const summary = page.getByTestId('settle-summary');
+  await expect(summary).toContainText('会员卡');
+  await expect(summary).toHaveAttribute('data-ripe', 'true');
+  await page.keyboard.press('Enter');
+  // 客人输消费密码以后才扣
+  await expect(page.getByTestId('pay-pin')).toBeVisible();
+  expect(await balance()).toBe(500_000);
+  // 这一刻卡里的余额在别处变了：服务端拒绝，页面马上重取会员的余额（不等 30 秒的定时刷新），再按一次就成
+  const leave = '**/api/frontdesk/visits/*/team-leave';
+  await page.route(leave, (r) => r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'SPLIT_CHANGED', message: '余额刚刚有变化，请重新核对' } }) }));
+  await page.getByTestId('pay-pin').fill(PIN);
+  const refetched = page.waitForRequest((r) => r.url().includes('/api/frontdesk/checkout-preview?'), { timeout: 5_000 });
+  await page.getByTestId('pay-pin-ok').click();
+  await expect(page.getByText('余额刚刚有变化，请重新核对').first()).toBeVisible();
+  await refetched;
+  await page.unroute(leave);
+  await expect(page.getByTestId('pay-pin')).toHaveCount(0);
+  expect(await balance()).toBe(500_000);
+  await expect(summary).toHaveAttribute('data-ripe', 'true');
+  await keysReady(page);
+  await page.keyboard.press('Enter');
+  await page.getByTestId('pay-pin').fill(PIN);
+  await page.getByTestId('pay-pin-ok').click();
+  const done = page.getByTestId('pay-done');
+  await expect(done).toHaveAttribute('data-route', 'leave');
+  await expect(done).toContainText('已从会员卡扣');
+  await expect(done).toContainText(formatYuan(due));
+  await expect(done).toContainText(`手牌 ${aTag} 已收回，可以发给下一位客人`);
+  expect(await balance()).toBe(500_000 - due);
+  await page.keyboard.press('Enter');
+  await expect(done).toHaveCount(0);
+
+  // 主手牌最后一起结：刷卡的那笔自动带上，写是哪位会员、离场时已扣；不能改、不能去掉；不再问密码，卡里余额不动
+  await page.keyboard.type(masterTag, { delay: 60 });
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('bill-tag')).toHaveText(masterTag);
+  await expect(page.getByTestId('receipt-deposit')).toContainText(`预付 ${formatYuan(due)} 结账时抵`);
+  await page.keyboard.press('F12');
+  await expect(page.getByTestId('pay-got')).toContainText('预付抵扣（会员储值）');
+  await page.locator('[data-testid="pay-methods"] [data-pay="cash"]').click();
+  await box.focus();
+  await page.keyboard.press('Enter');
+  await expect(summary).toContainText('预付抵扣（会员储值）');
+  await expect(summary).toHaveAttribute('data-ripe', 'true');
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('pay-done-tag').or(page.getByTestId('pay-done-amount')).first()).toBeVisible();
+  await expect(page.getByTestId('pay-pin')).toHaveCount(0);
+  expect(await balance()).toBe(500_000 - due);
+  await retire();
 });

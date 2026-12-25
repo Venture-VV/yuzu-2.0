@@ -6,6 +6,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { BoardTag, VisitDetail } from '@shared/frontdesk';
+import { countsAtCheckout } from '@shared/tag-deposit';
 import type { Mate } from './cashierDeskModel';
 
 /** 当前手牌所在组在店的手牌（没有同行的就只有自己），当前手牌排在组里原来的位置，没在组里时排最前 */
@@ -310,9 +311,9 @@ export function useMateTicks(o: {
 
 /**
  * 团员先走时收的预付（这张已离场，或团里主手牌已先走）不能单独退（服务端 tag-deposits.ts 的 TEAM_LEFT）：中栏不给「退预付」，写「团队一起结账时抵」。
- * 储值扣的、押金照常能退
+ * 普通储值扣的、押金照常能退；离场时刷会员卡付的（CX103，照原方式转记）算放行的钱，也不能单独退
  */
-export function teamLeftPrepay(d: { method: string; kind?: string | null }, mates: readonly Mate[], visitId: number): boolean {
-  if (d.method === 'wallet' || (d.kind !== 'current_bill_prepay' && d.kind !== 'group_master_prepay')) return false;
+export function teamLeftPrepay(d: { method: string; kind?: string | null; carried?: boolean }, mates: readonly Mate[], visitId: number): boolean {
+  if (!countsAtCheckout(d) || (d.kind !== 'current_bill_prepay' && d.kind !== 'group_master_prepay')) return false;
   return mates.some((m) => m.teamLeft && !m.merged && (m.visitId === visitId || m.master));
 }

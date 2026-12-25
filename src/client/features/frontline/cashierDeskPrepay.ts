@@ -84,8 +84,6 @@ export async function askPrepay(o: {
   full?: boolean;
   /** 收银台改版 CX61：储值收之前问消费密码（没设的回 undefined；不输、锁着的回 null） */
   askPin?: (memberId: number) => Promise<string | null | undefined>;
-  /** 外出改版 AW4：F2 那一问里选了「会员储值收预付」——只问金额，不再问怎么收 */
-  onlyWallet?: boolean;
 }): Promise<PrepayAnswer | 'none' | null> {
   const { x, title, askFor, toast } = o;
   const also = o.also ?? [];
@@ -167,16 +165,12 @@ export async function askPrepay(o: {
   }
   const split = also.length ? splitPrepay(amount, shares) : undefined;
   const splitText = split ? `：${split.map((p) => `${p.code} ${formatYuan(p.amount)}`).join('、')}` : '';
-  const method = (
-    o.onlyWallet && o.walletOk && !split
-      ? 'wallet'
-      : await askFor({
-          title,
-          prompt: `预付 ${formatYuan(amount)}${splitText}，怎么收？`,
-          // 几张一起付的不能用储值（储值只扣这张手牌上会员自己的）
-          options: TAG_DEPOSIT_METHODS.filter((k) => k !== 'wallet' || (o.walletOk && !split)).map((k) => ({ label: TAG_DEPOSIT_METHOD_LABELS[k], value: k })),
-        })
-  ) as TagDepositMethod | null;
+  const method = (await askFor({
+    title,
+    prompt: `预付 ${formatYuan(amount)}${splitText}，怎么收？`,
+    // 几张一起付的不能用储值（储值只扣这张手牌上会员自己的）
+    options: TAG_DEPOSIT_METHODS.filter((k) => k !== 'wallet' || (o.walletOk && !split)).map((k) => ({ label: TAG_DEPOSIT_METHOD_LABELS[k], value: k })),
+  })) as TagDepositMethod | null;
   if (!method || !TAG_DEPOSIT_METHODS.includes(method)) return null;
   if (split) return { amount, method, payerNote, split };
   if (method === 'wallet' && x.member) {
@@ -203,9 +197,15 @@ export function depositWord(ds: readonly TagDeposit[]): string {
   return pre && dep ? '押金、预付' : pre ? '预付' : '押金';
 }
 
-/** 押着的一笔结账时怎么办：储值扣的退回原卡；团员结账时挂的账（CX100）写挂到哪个单位、最后转成应收；别的自动抵 */
-export const heldNote = (d: Pick<TagDeposit, 'method' | 'accountName'>): string =>
-  d.method === 'wallet' ? '结账时退回会员储值' : d.method === 'on_account' ? `挂到 ${d.accountName ?? '协议单位'}，团队一起结账时转成应收` : '结账时自动抵';
+/** 押着的一笔结账时怎么办：储值扣的退回原卡，团员离场时刷卡付的（CX103）不退、直接转；挂的账（CX100）写挂到哪个单位、最后转成应收；别的自动抵 */
+export const heldNote = (d: Pick<TagDeposit, 'method' | 'accountName' | 'memberName' | 'carried'>): string =>
+  d.method === 'wallet'
+    ? d.carried
+      ? `已从会员「${d.memberName ?? ''}」的卡扣，团队一起结账时抵，余额不再动`
+      : '结账时退回会员储值'
+    : d.method === 'on_account'
+      ? `挂到 ${d.accountName ?? '协议单位'}，团队一起结账时转成应收`
+      : '结账时自动抵';
 
 export function prepaidNote(deposits: readonly TagDeposit[] | undefined, visitId?: number): string | null {
   const held = (deposits ?? []).filter((d) => d.status === 'held' && (visitId === undefined || d.visitId === visitId));

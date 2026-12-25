@@ -151,7 +151,10 @@ async function mergeProblems(db: Db, source: MergeMemberRow, target: MergeMember
     SELECT count(*)::int AS n FROM coupons WHERE member_id = ${source.id} AND status = 'available' AND valid_to >= ${today}::date`;
   if (coupons!.n > 0) out.push(`「${source.name}」还有 ${coupons!.n} 张能用的券：先用掉，或作废后给「${target.name}」补发`);
   const [spent] = await db<{ n: number }[]>`
-    SELECT count(*)::int AS n FROM consumptions WHERE member_id = ${source.id} AND status = 'completed' AND business_date = ${today}`;
+    SELECT (SELECT count(*) FROM consumptions WHERE member_id = ${source.id} AND status = 'completed' AND business_date = ${today})::int
+         -- 团员结账离场时刷的卡（CX103）今天才转到团队的结账单：消费是前几天的，反结账也要退回这张卡
+         + (SELECT count(*) FROM tag_deposits d JOIN consumptions k ON k.id = d.consumption_id
+            WHERE d.member_id = ${source.id} AND d.carried AND d.refund_reversal_id IS NULL AND d.refund_business_date = ${today} AND k.status = 'completed')::int AS n`;
   if (spent!.n > 0) out.push(`「${source.name}」今天有储值消费（可能还要撤销或反结账），明天再合并`);
   // 会员卡押金（8.1.15）：押金记在人名下，不跟着余额转；先退卡退押金再合并
   const held = await heldCardDeposit(db, source.id);

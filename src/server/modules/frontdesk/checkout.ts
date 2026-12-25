@@ -81,7 +81,7 @@ import { insertAutoDiscount } from './line-discounts';
 import { giftMassageLines, massageGiftOf } from './massage-gift';
 import { prepayQuote } from './prepay';
 import { heldWaivedOf } from './tag-deposit-read';
-import { derivedKey, insertDeposit, settleDepositsAtCheckout } from './tag-deposits';
+import { derivedKey, insertDeposit, returnReleasedCards, settleDepositsAtCheckout } from './tag-deposits';
 import { assertPayByTogether } from './pay-by';
 import { verifyPayPinsForOp, walletPinsOf, withoutPins } from './pay-pin';
 import { applyTicketDiscount, ticketDiscountsAtCheckout } from './ticket-line-discount';
@@ -643,7 +643,16 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
       at,
       ctx,
       offsets: payments.flatMap((p) =>
-        isDepositOffset(p) ? [{ depositNo: p.depositNo, method: p.method, amount: p.amount, ...(p.method === 'on_account' ? { accountId: p.accountId, signer: p.signer } : {}) }] : [],
+        isDepositOffset(p)
+          ? [
+              {
+                depositNo: p.depositNo,
+                method: p.method,
+                amount: p.amount,
+                ...(p.method === 'on_account' ? { accountId: p.accountId, signer: p.signer } : p.method === 'wallet' ? { memberId: p.memberId } : {}),
+              },
+            ]
+          : [],
       ),
       room: total - lineDiscountTotal - round.amount - benefitTotal(payments),
       returnNote: input.depositReturnNote,
@@ -676,6 +685,7 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
       giftLines: giftMassageLines(gift),
       carried: settled.carried,
     });
+    await returnReleasedCards(tx, deps, settled.cards, { checkoutId, shiftId, date, at, ctx });
     // 房费挂到账单上，记哪张登记单收过、房间事件。挂在会员折扣与记收款以后：房费不打会员折扣、不进券的抵扣（与核对、预览一致）——
     // 先挂再记收款时，券、次卡按挂上以后的明细重算（redeemCoupon 重读 couponLines），限部门的折扣券多算房费那一行，整笔报「券额变了」（与 #803 客房同一个缺陷）
     if (roomFees.length) {
@@ -779,7 +789,7 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
             }
           : {}),
         ...(deposits.length ? { depositsRefunded: deposits } : {}),
-        // CX100：应收不够抵、整笔放掉的挂账（没生成应收）
+        // CX100：应收不够抵、整笔放掉的挂账（没生成应收）、会员卡（退回原卡）
         ...(settled.released.length ? { depositsReleased: settled.released } : {}),
         ...(stayRecords.length ? { stays: stayRecords } : {}),
         ...(settled.returned.length ? { depositReturned: { items: settled.returned, ...(input.depositReturnNote ? { note: input.depositReturnNote } : {}) } } : {}),
