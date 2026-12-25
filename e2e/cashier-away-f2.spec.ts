@@ -533,6 +533,7 @@ test('会员卡收外出预付：只付会员自己那张的，差的换现金�
     const wallet = page.locator('[data-testid="pay-methods"] [data-pay="wallet"]');
     await expect(page.getByTestId('pay-wallet-left')).toHaveAttribute('data-left', String(mine));
     await wallet.click();
+    await expect(page.getByTestId('pay-go')).toContainText(`会员卡 收 ${formatYuan(mine)}`); // 按钮写这一下真扣多少，不写两张的合计
     const box = page.getByTestId('cashier-search');
     await box.focus();
     await page.keyboard.press('Enter');

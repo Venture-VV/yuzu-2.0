@@ -630,6 +630,8 @@ export function CashierDeskPage() {
   const payIdx = payMs.resolve(payM);
   const payMethod = payMs.list[payIdx]!;
   const payThis = payTyped === null ? payRemain : Math.min(payTyped, payRemain);
+  // AW19：外出选着会员卡时，按钮写这一下真扣多少（只付他自己那张），不写几张还差的合计；和回车记下的是同一个算法
+  const cardNow = awayPlan && payMethod.id === 'wallet' && payMembers ? walletPick({ members: payMembers, rows: pay.rows, rowCents: pay.rowCents, remaining: payRemain, typed: payTyped }) : null;
   const settle = useSettleReview(paying && payRemain <= 0);
   // 扫码支付那一组（扫到付款码、到账、查回、撤销这次扫码、等客人输密码时每 3 秒查一次）在 cashierDeskActions.ts
   // AW3：外出收预付扫的码记在要锁的这几张上
@@ -1437,7 +1439,7 @@ export function CashierDeskPage() {
           payMethod={payMethod}
           payRemain={payRemain}
           payTyped={payTyped}
-          payThis={payThis}
+          payThis={cardNow?.kind === 'add' ? cardNow.amount : payThis}
           payStep={payStep}
           payGo={payGo}
           payEsc={payEsc}
