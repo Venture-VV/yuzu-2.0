@@ -158,6 +158,11 @@ export async function ruleCatalog(db: Db): Promise<RuleEntry[]> {
   // ── 储值与收款 ──
   const wallet = sheet(s, d, { group: 'wallet', section: 'rules' });
   wallet('deduction_rule', '本金与赠金的扣款顺序', ['deductionRule'], (r) => DEDUCTION_RULE_LABELS[r.deductionRule].title);
+  // 储值按每笔充值分开扣、分开退（docs/WALLET_LOTS.md，CZT12）
+  wallet('wallet_lots_from', '新扣款与退款规则的启用日期', ['walletLotsFrom'], (r) => r.walletLotsFrom ?? '没启用', {
+    pending: false,
+    hint: '到了这一天，储值按每笔充值分开扣、分开退；只有店主能改，启用以后不能改回',
+  });
   wallet('max_recharge_cents', '单笔充值上限', ['maxRechargeCents'], (r) => formatYuan(r.maxRechargeCents), { pending: false, hint: '超过需店主或店总当场授权' });
   wallet('max_consume_cents', '单笔消费上限', ['maxConsumeCents'], (r) => formatYuan(r.maxConsumeCents), { pending: false, hint: '超过需店主或店总当场授权' });
   // 充值当日的储值消费比例（8.0.4 需求表 04，HY01）
@@ -639,6 +644,7 @@ const SETTINGS_CHANGES: Record<string, string> = {
 const SETTING_LABELS: Record<string, string> = {
   storeName: '门店名称',
   deductionRule: '扣款顺序',
+  walletLotsFrom: '新扣款与退款规则的启用日期',
   businessDayStartHour: '营业日切换时间',
   maxRechargeCents: '单笔充值上限',
   maxConsumeCents: '单笔消费上限',

@@ -12,7 +12,7 @@ import { daysSince, maskAccount, overApprovalLimit, refundWindowStart, samePerso
 import type { LotRefundPlan } from '../src/shared/lot-refunds';
 import { approvalNeeds, refundedSince } from '../src/server/modules/lot-refund-approval';
 import { createStaff } from '../src/server/modules/staff';
-import { api, balanceOf, createMember, login, PASSWORD, rechargeBody, setup, type TestContext } from './helpers';
+import { api, balanceOf, consumeBody, createMember, login, PASSWORD, rechargeBody, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 const who: Record<string, string> = {};
@@ -277,6 +277,73 @@ describe('办理与重提', () => {
   });
 });
 
+describe('锁住以后', () => {
+  const consume = (memberId: number, amount: number) => api(ctx.app, ctx.clerk, 'POST', '/api/consumptions', consumeBody(memberId, amount));
+  /** 先花 400，再提申请：要退的那一批锁着 */
+  const held = async () => {
+    const m = await rich(640_000);
+    const spent = await consume(m.id, 40_000);
+    expect(spent.status, JSON.stringify(spent.body)).toBe(200);
+    const s = await submit('clerk', m.id, form(600_000));
+    expect(s.status, JSON.stringify(s.body)).toBe(200);
+    return { id: m.id, consumptionId: spent.body.consumption.id as number, r: s.body.request as RefundRequestView };
+  };
+  const reverse = (consumptionId: number) => api(ctx.app, ctx.owner, 'POST', `/api/consumptions/${consumptionId}/reverse`, { idempotencyKey: randomUUID(), reason: '录错了，撤销' });
+  const merge = (sourceId: number, targetId: number, principal: number) =>
+    api(ctx.app, ctx.owner, 'POST', `/api/members/${sourceId}/merge`, { clientKey: randomUUID(), targetId, expectedPrincipal: principal, expectedBonus: 0, reason: '同一个人两张卡' });
+
+  for (const [how, as] of [
+    ['reject', 'fin1'],
+    ['withdraw', 'clerk'],
+  ] as const)
+    it(`消费、撤销、再提一张都拦住，余额不动；${how === 'reject' ? '驳回' : '撤回'}以后都恢复`, async () => {
+      const h = await held();
+      const blocked = [await consume(h.id, 100), await reverse(h.consumptionId), await submit('owner', h.id, form(600_000))];
+      expect(blocked.map((b) => b.body.error?.code)).toEqual(['INSUFFICIENT_BALANCE', 'LOT_HELD', 'REFUND_NOT_AVAILABLE']);
+      expect(await balanceOf(ctx, h.id)).toEqual({ principal: 600_000, bonus: 0 });
+      expect((await decide(as, h.r.id, how, '资料不全')).status).toBe(200);
+      expect((await reverse(h.consumptionId)).status).toBe(200);
+      expect((await consume(h.id, 100)).status).toBe(200);
+      const again = await submit('clerk', h.id, form(639_900));
+      expect(again.status, JSON.stringify(again.body)).toBe(200);
+      await decide('clerk', again.body.request.id, 'withdraw');
+    });
+  it('锁住以后不能合并；撤回以后能合并', async () => {
+    // 当天有储值消费的会员本来就不能合并：这位只充不花，拦住的只能是锁
+    const m = await rich();
+    const other = await createMember(ctx, '合并目标');
+    const s = await submit('clerk', m.id, form(600_000));
+    expect((await merge(m.id, other.id, 600_000)).body.error?.code).toBe('LOT_HELD');
+    expect((await decide('clerk', s.body.request.id, 'withdraw')).status).toBe(200);
+    const merged = await merge(m.id, other.id, 600_000);
+    expect(merged.status, JSON.stringify(merged.body)).toBeLessThan(300);
+    expect(await balanceOf(ctx, other.id)).toEqual({ principal: 600_000, bonus: 0 });
+  });
+  it('提交以后又充了值：新充的能花，办理时只退申请锁住的那一笔', async () => {
+    const h = await held();
+    await recharge(h.id, 50_000);
+    const spent = await consume(h.id, 20_000);
+    expect(spent.status, JSON.stringify(spent.body)).toBe(200);
+    await decide('fin1', h.r.id, 'review');
+    await decide('owner', h.r.id, 'approve');
+    const done = await complete('clerk', h.r);
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    expect(await balanceOf(ctx, h.id)).toEqual({ principal: 30_000, bonus: 0 });
+    expect((await ctx.sql`SELECT 1 FROM wallet_lots WHERE hold_request_id IS NOT NULL AND member_id = ${h.id}`).length).toBe(0);
+  });
+  it('批准的金额和此刻算出来的不一样（余额被绕过锁改了）：整笔不办，状态不变，撤回以后可以重提', async () => {
+    const h = await held();
+    await decide('fin1', h.r.id, 'review');
+    await decide('owner', h.r.id, 'approve');
+    await ctx.sql`UPDATE wallet_refund_requests SET amount = 500000 WHERE id = ${h.r.id}`;
+    const done = await complete('clerk', h.r);
+    expect(done.body.error.code).toBe('REQUEST_PLAN_CHANGED');
+    expect(await balanceOf(ctx, h.id)).toEqual({ principal: 600_000, bonus: 0 });
+    expect((await decide('clerk', h.r.id, 'withdraw')).status).toBe(200);
+    expect((await submit('clerk', h.id, form(600_000))).status).toBe(200);
+  });
+});
+
 describe('公司转账', () => {
   const payee = { payerName: '张三', payeeName: '张三', payeeBank: '招商银行深圳分行', payeeAccount: '6222 0202 0000 1234' };
   const old = async () => {
@@ -345,12 +412,11 @@ describe('公司转账', () => {
 describe('每日核对', () => {
   it('当场退的逐张核对：自己办的、自己授权的不能核对；有出入要写备注，查清以后再记对得上；走申请的不在清单里', async () => {
     const m = await rich(100_000);
-    const plan = (await api(ctx.app, who.clerk!, 'GET', `/api/members/${m.id}/refund-plan`)).body;
     const refundId = Number(
       (
         await ctx.sql<{ id: number }[]>`
           INSERT INTO member_refunds (refund_no, member_id, principal, reason, operator_id, approved_by, business_date, client_key, request_hash)
-          SELECT ${`T${randomUUID()}`}, ${m.id}, ${plan.amount}, '当场退的', (SELECT id FROM staff WHERE username = 'fin2'), ${ctx.ownerId}, '2026-11-11', ${randomUUID()}, 'x' RETURNING id`
+          SELECT ${`T${randomUUID()}`}, ${m.id}, ${100_000}, '当场退的', (SELECT id FROM staff WHERE username = 'fin2'), ${ctx.ownerId}, '2026-11-11', ${randomUUID()}, 'x' RETURNING id`
       )[0]!.id,
     );
     const list = (as: string) => api(ctx.app, who[as]!, 'GET', '/api/refund-checks?date=2026-11-11');

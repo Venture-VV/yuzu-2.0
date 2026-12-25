@@ -54,6 +54,7 @@ import {
 import { assertAfterVisits, assertFreeAt, assertNotReused, backfillDetail, backfillMarkSql, BackfillInput, normalizeMark, recordBackfill, resolveBackfill } from './backfill';
 import { locateCheckin, locateGone } from '../locations';
 import { loadSettings } from '../settings';
+import { previewLots } from '../wallet-lots';
 import { getCheckout } from './checkout';
 import { getRefund } from './refunds';
 import { getStay } from '../rooms';
@@ -1229,6 +1230,8 @@ export async function getVisit(db: Db, id: number, timezone: string): Promise<Vi
   const lastCheckout = checkouts.at(-1);
   // 收银台改版 ⑦：谁挂的会员、消费密码状态、代付（member-attach-read.ts）
   const { payPin, ...memberExtras } = await visitMemberExtras(db, timezone, v);
+  // 储值按每笔充值分批的（docs/WALLET_LOTS.md）：带上各批余额，收押金、预付从储值扣时按批预览；没启用时不带
+  const lots = member && v.status === 'open' ? await previewLots(db, timezone, member.id) : null;
   return {
     id: v.id,
     visitNo: v.visitNo,
@@ -1254,7 +1257,7 @@ export async function getVisit(db: Db, id: number, timezone: string): Promise<Vi
       serviceStatus: v.tagServiceStatus,
       serviceNote: v.tagServiceNote,
     },
-    member: member ? { ...member, ...(payPin ? { payPin } : {}) } : null,
+    member: member ? { ...member, ...(lots ? { lots } : {}), ...(payPin ? { payPin } : {}) } : null,
     memberGrade,
     vipOverrideByName: v.vipOverrideByName,
     backfill,

@@ -14,14 +14,17 @@ import type { Db } from '../db';
 import { writeAudit } from '../lib/audit';
 import { currentStoreId, DEFAULT_STORE_ID } from '../lib/store-context';
 import { readSettingRows, upsertSetting } from '../lib/store-settings';
-import { badRequest } from '../lib/errors';
+import { badRequest, forbidden, unprocessable } from '../lib/errors';
 import type { Deps } from '../lib/context';
-import { parse } from '../lib/validate';
+import { dateSchema, parse } from '../lib/validate';
 import { guard } from '../auth/guard';
 import { lockSettings } from '../lib/rule-settings';
 
 export interface StoreSettings extends StoreRules {
   storeName: string;
+  /** 新扣款与退款规则的启用日期（YYYY-MM-DD，营业日）；null = 没启用 */
+  walletLotsFrom: string | null;
+  walletRefundPolicy: object;
 }
 
 const KEY_MAP = {
@@ -77,6 +80,10 @@ const KEY_MAP = {
   dictionaries: 'dictionaries',
   // 8.1.15 建档表单的字段显隐、必填与实体卡押金（按门店，docs/MEMBERS_V8115.md）
   member_form_rules: 'memberForm',
+  // 储值按每笔充值分开扣、分开退（docs/WALLET_LOTS.md 第 3 节）：启用日期（营业日，空 = 没启用），全公司一套
+  wallet_lots_from: 'walletLotsFrom',
+  // 临时：合入 B2 时用它的退款设置
+  wallet_refund_policy: 'walletRefundPolicy',
 } as const satisfies Record<string, keyof StoreSettings>;
 
 /** 设置项在库里的键（规则总表按它找最近修改的时间与人） */
@@ -109,6 +116,9 @@ const DEFAULTS: StoreSettings = {
   ...DEFAULT_TUNABLES,
   // 8.1.15：建档表单的选填项都显示、都不必填，实体卡押金 20 元（待确认）
   memberForm: DEFAULT_MEMBER_FORM_RULES,
+  // CZT12：做好先不启用，店主在后台填日期
+  walletLotsFrom: null,
+  walletRefundPolicy: {},
 };
 
 export const DEFAULT_SETTINGS: Readonly<StoreSettings> = DEFAULTS;
@@ -183,6 +193,7 @@ const SettingsInput = z
       .refine((h) => h.open !== h.close, '开门与打烊时间不能相同；全天营业请选「全天 24 小时」')
       .nullable(),
     customBonusValidDays: z.number().int('赠金有效期按整天填写').min(1, '赠金有效期至少 1 天').max(3650, '赠金有效期最多 3650 天').nullable(),
+    walletLotsFrom: dateSchema('启用日期').nullable(),
     requireOpenShift: z.boolean('请选择是否要求先开班'),
     hidePendingMarks: z.boolean('请选择是否隐藏「待确认」标记'),
     memberChannels: keyedList('渠道', MEMBER_CHANNEL_KEY, 12, MAX_MEMBER_CHANNELS),
@@ -251,7 +262,21 @@ function normalizeKeyed(noun: '渠道' | '钱箱', prefix: 'c' | 'k', current: r
   });
 }
 
-export function registerSettingsRoutes(app: FastifyInstance, { sql }: Deps) {
+/**
+ * 改启用日期（CZT12）：只有店主能改；只能填明天或以后；到了这一天（或已经有会员分好批）就不能再改、不能清空。
+ * 「今天」按门店时区的自然日：各店营业日切换时间可以不同，自然日最早到，不会有哪家店已经启用了还能改
+ */
+async function assertWalletLotsFrom(tx: Db, current: string | null, next: string | null, isOwner: boolean, timezone: string) {
+  if (!isOwner) throw forbidden('只有店主能改新扣款与退款规则的启用日期');
+  const today = businessDateOf(new Date(), timezone, 0);
+  const [split] = await tx<{ ok: boolean }[]>`SELECT EXISTS (SELECT 1 FROM members WHERE wallet_lots_at IS NOT NULL) AS ok`;
+  if ((current !== null && current <= today) || split!.ok) {
+    throw unprocessable('WALLET_LOTS_STARTED', `新扣款与退款规则已经启用${current ? `（${current} 起）` : ''}，不能再改日期或停用`, { walletLotsFrom: current });
+  }
+  if (next !== null && next <= today) throw unprocessable('WALLET_LOTS_DATE', '启用日期只能填明天或以后', { today });
+}
+
+export function registerSettingsRoutes(app: FastifyInstance, { sql, config }: Deps) {
   app.get('/api/settings', { preHandler: guard('settings.manage') }, async () => loadSettings(sql));
 
   app.put('/api/settings', { preHandler: guard('settings.manage') }, async (req) => {
@@ -260,6 +285,9 @@ export function registerSettingsRoutes(app: FastifyInstance, { sql }: Deps) {
       // 同时保存规则时串行执行，避免新字段编号冲突或互相覆盖
       await lockSettings(tx);
       const before = await loadSettings(tx);
+      if (parsed.walletLotsFrom !== undefined && parsed.walletLotsFrom !== before.walletLotsFrom) {
+        await assertWalletLotsFrom(tx, before.walletLotsFrom, parsed.walletLotsFrom, req.actor.role === 'owner', config.timezone);
+      }
       const input: Partial<StoreSettings> = {
         ...parsed,
         ...(parsed.memberChannels ? { memberChannels: normalizeKeyed('渠道', 'c', before.memberChannels, parsed.memberChannels) } : {}),

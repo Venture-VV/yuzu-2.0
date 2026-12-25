@@ -1000,8 +1000,12 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '1119_request_create_positions.sql',
   '1120_dept_minimums.sql',
   '1121_dept_minimums_validate.sql',
+  '1127_wallet_lots.sql',
+  '1128_wallet_lots_validate.sql',
   '1131_wallet_refund_requests.sql',
   '1132_wallet_refund_requests_validate.sql',
+  '1133_wallet_lots_hold.sql',
+  '1134_wallet_lots_hold_validate.sql',
   '1137_team_leave_tenders.sql',
   '1138_team_leave_tenders_validate.sql',
 ];

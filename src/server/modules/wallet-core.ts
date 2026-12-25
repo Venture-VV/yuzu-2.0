@@ -22,11 +22,13 @@ export interface LockedMember {
   principalBalance: number;
   bonusBalance: number;
   status: 'active' | 'frozen';
+  /** 储值什么时候按每笔充值分好批（docs/WALLET_LOTS.md）；空 = 还没分，扣款照总额 */
+  walletLotsAt: string | null;
 }
 
 export async function lockMember(tx: Tx, id: number): Promise<LockedMember> {
   const [m] = await tx<LockedMember[]>`
-    SELECT id, name, principal_balance, bonus_balance, status FROM members WHERE id = ${id} FOR UPDATE`;
+    SELECT id, name, principal_balance, bonus_balance, status, wallet_lots_at FROM members WHERE id = ${id} FOR UPDATE`;
   if (!m) throw notFound('会员不存在');
   return m;
 }

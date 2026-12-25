@@ -35,6 +35,7 @@ import {
 } from '@shared/member-refunds';
 import type { RefundShiftOptions } from '@shared/checkout';
 import { formatYuan } from '@shared/money';
+import { previewLots } from './wallet-lots';
 import { guard } from '../auth/guard';
 import { consumeMemberRefundGrant } from '../auth/grants';
 import { isUniqueViolation, type Db } from '../db';
@@ -210,6 +211,9 @@ async function memberRow(db: Db, memberId: number): Promise<MemberRow> {
   return m;
 }
 
+/** 已经按每笔充值分批的会员（docs/WALLET_LOTS.md）：按比例扣回赠金的老办法会让各批对不上，不能再用 */
+const LOTS_REFUND = '新的退款规则已经启用，这里按老规则算的退法不能再用；请刷新页面，用新的退款页面办理';
+
 const blockedReason = (m: MemberRow): string | null =>
   m.mergedIntoNo ? `这位会员已合并到 ${m.mergedIntoNo}，余额已经转过去，请到那位会员那里退` : m.principalBalance <= 0 ? '这位会员没有本金余额，没有可退的储值' : null;
 
@@ -223,7 +227,10 @@ export async function memberRefundPlan(deps: Deps, memberId: number, amount: num
   const { here: sources, elsewhere } = splitByStore(all, currentStoreId());
   const refundableHere = sources.reduce((t, s) => t + s.remaining, 0);
   const asked = Math.min(amount ?? Math.min(m.principalBalance, refundableHere), m.principalBalance);
-  const blocked = blockedReason(m) ?? (asked > refundableHere || (refundableHere === 0 && elsewhere.length > 0) ? otherStoreReason(refundableHere, elsewhere, formatYuan) : null);
+  const blocked =
+    blockedReason(m) ??
+    ((await previewLots(db, deps.config.timezone, memberId, at)) ? LOTS_REFUND : null) ??
+    (asked > refundableHere || (refundableHere === 0 && elsewhere.length > 0) ? otherStoreReason(refundableHere, elsewhere, formatYuan) : null);
   const want = blocked ? 0 : asked;
   const lines = blocked ? [] : allocateRefund(sources, want);
   return {
@@ -330,6 +337,7 @@ export async function createMemberRefund(deps: Deps, memberId: number, raw: Memb
       const at = ctx.at ?? new Date();
       // 会员一行：与充值、消费同一把锁；到期没用完的赠金先作废，扣回按作废之后的余额算
       const locked = await expireDueLots(tx, deps, await lockMember(tx, memberId), at);
+      if (locked.walletLotsAt) throw unprocessable('REFUND_BY_LOTS', LOTS_REFUND);
       const m = await memberRow(tx, memberId);
       const blocked = blockedReason({ ...m, principalBalance: locked.principalBalance });
       if (blocked) throw unprocessable('REFUND_NOT_AVAILABLE', blocked);

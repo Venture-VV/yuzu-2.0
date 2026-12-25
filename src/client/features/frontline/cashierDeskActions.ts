@@ -9,7 +9,7 @@ import { DEFAULT_FRONTDESK_RULES, normalizeTagCode, tagBlockedText, uniqueTagMat
 import { AUTH_CODE_PATTERN, type PayProvider, type PayTxView } from '@shared/integrations';
 import { CHECKOUT_METHOD_LABELS, ticketChangeNeedsGrant, ticketPriceText, type CheckoutDetail, type CheckoutPreview } from '@shared/checkout';
 import { AWAY_BATCH_MAX, awayUntilText } from '@shared/away-lock';
-import { splitDeduction } from '@shared/deduction';
+import { fundsOf, splitWallet } from '@shared/wallet-lots';
 import {
   MAX_TAG_DEPOSIT,
   PREPAY_REASON,
@@ -564,7 +564,7 @@ export function cashierDeskCommands({
     let expectedSplit: { principal: number; bonus: number } | undefined;
     let pin: string | undefined;
     if (method === 'wallet' && x.member) {
-      const sp = splitDeduction(amount, { principal: x.member.principalBalance, bonus: x.member.bonusBalance }, session.rules.deductionRule);
+      const sp = splitWallet(amount, fundsOf(x.member), session.rules.deductionRule);
       if (!sp.ok) return toast({ tone: 'error', title: '储值余额不够收这笔押金', body: '换一种方式收' });
       expectedSplit = { principal: sp.principal, bonus: sp.bonus };
       // CX61：储值押金也要输消费密码

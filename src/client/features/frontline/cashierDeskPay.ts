@@ -9,6 +9,7 @@ import { formatYuan } from '@shared/money';
 import type { CheckoutCouponOption } from '@shared/coupons';
 import type { CheckoutMethod, CheckoutPreview } from '@shared/checkout';
 import type { MemberAvailable } from '@shared/frontdesk';
+import { fundsOf, spendable } from '@shared/wallet-lots';
 import { checkoutRoundOff, checkoutServiceFee, withServiceFees, type RoundOffPlan, type ServiceFeePlan } from '@shared/frontdesk-billing';
 import { waivedOf, type TagDeposit } from '@shared/tag-deposit';
 import type { PayMember, PayRow } from '../frontdesk/payments';
@@ -28,7 +29,7 @@ export function memberPayState(a: MemberAvailable, frozen: boolean, due: number 
 }
 
 /** 这位会员这次最多能用储值付多少：可用余额（本金 + 赠金），当天充过值的再按储值额度封顶（与 payments.tsx 同一口径） */
-const walletCapOf = (m: PayMember) => Math.min(m.principalBalance + m.bonusBalance, m.spendQuota ? m.spendQuota.remaining : Number.MAX_SAFE_INTEGER);
+const walletCapOf = (m: PayMember) => Math.min(spendable(fundsOf(m)), m.spendQuota ? m.spendQuota.remaining : Number.MAX_SAFE_INTEGER);
 
 /** 已登记的储值里这位会员用了多少 */
 const walletUsedOf = (rows: readonly PayRow[], rowCents: readonly (number | null)[], memberId: number) =>

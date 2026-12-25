@@ -3,7 +3,8 @@ import { RECHARGE_SPEND_BASE_LABELS, RECHARGE_SPEND_BASES, type RechargeSpendBas
 import { useQueryClient } from '@tanstack/react-query';
 import { Check } from 'lucide-react';
 import { describeBusinessHours, HHMM } from '@shared/business-date';
-import { DEDUCTION_RULES, splitDeduction, type DeductionRule } from '@shared/deduction';
+import { DEDUCTION_RULES, type DeductionRule } from '@shared/deduction';
+import { splitWallet } from '@shared/wallet-lots';
 import { APPROVAL_RULE_LABELS, type ApprovalRules, type InventorySettings } from '@shared/inventory';
 import { DEDUCTION_RULE_LABELS, describeHours } from '@shared/labels';
 import { centsToInput, parseYuan } from '@shared/money';
@@ -16,6 +17,7 @@ import { Button, Card, Field, Input, MoneyInput, Notice, PendingBadge, SectionTi
 import { useInvSettings } from '../inventory/queries';
 import { ShiftModeCard } from './ShiftModeCard';
 import { TunablesCard } from './TunablesCard';
+import { WalletLotsCard } from './WalletLotsCard';
 import { SubPane } from '../../components/SubNav';
 import { AdminPage } from './AdminShell';
 import { OnOffSwitch, optionList } from './formParts';
@@ -139,7 +141,7 @@ export function RulesTab() {
           </p>
           <div className="mt-4 grid gap-3 md:grid-cols-3">
             {DEDUCTION_RULES.map((rule) => {
-              const r = splitDeduction(EXAMPLE.amount, EXAMPLE.balance, rule);
+              const r = splitWallet(EXAMPLE.amount, EXAMPLE.balance, rule);
               const active = draft.deductionRule === rule;
               return (
                 <button
@@ -173,6 +175,8 @@ export function RulesTab() {
             })}
           </div>
         </Card>
+
+        <WalletLotsCard />
 
         <Card className="grid gap-5 p-5 md:grid-cols-2">
           <Field label="门店名称" htmlFor="r-store">

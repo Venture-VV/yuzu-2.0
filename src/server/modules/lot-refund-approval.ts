@@ -45,6 +45,7 @@ import { claimOp, saveErpOp } from '../lib/op-keys';
 import { currentStoreId } from '../lib/store-context';
 import { nextDocNo, withTx } from '../lib/tx';
 import { dateSchema, idParam, parse, positiveCents } from '../lib/validate';
+import { expireDueLots } from './bonus';
 import { holdersOf } from './frontdesk/index';
 import { createLotRefundTx, planLotRefund, refundPolicyOf } from './lot-refunds';
 import { attachmentsOf, bindAttachments, notify, registerAttachmentRef } from './oa/index';
@@ -320,7 +321,8 @@ export async function submitRefundRequest(deps: Deps, memberId: number, raw: unk
       const settings = await loadSettings(tx);
       const date = businessDateOf(at, deps.config.timezone, settings.businessDayStartHour);
       if (!lotsEnabled(settings, date)) throw unprocessable('LOTS_NOT_ENABLED', '新的退款规则还没启用，请照原来的办法退储值');
-      const member = await lockMember(tx, memberId);
+      // 到期的赠金先作废、没分批的当场分好，再算退多少
+      const member = await expireDueLots(tx, deps, await lockMember(tx, memberId), at);
       const plan = await planLotRefund(tx, deps, memberId, { mode: input.mode, reasonName: input.reasonName }, { at });
       if (plan.blocked) throw unprocessable('REFUND_NOT_AVAILABLE', plan.blocked);
       if (plan.out !== input.expectedOut) throw conflict('REFUND_PLAN_CHANGED', `应退的钱现在是 ${formatYuan(plan.out)}（余额刚刚有变化），请重新核对`, { out: plan.out });

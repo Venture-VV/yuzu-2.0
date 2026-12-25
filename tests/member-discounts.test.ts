@@ -371,3 +371,23 @@ describe('用过的会员折扣不能再改类别', () => {
     await allChecksOk();
   });
 });
+
+test('储值付的那部分记下会员折扣省了多少（docs/WALLET_LOTS.md 第 2 节）：按储值付的 ÷ 折后应付分', async () => {
+  if ((await byCode('QY-011')).status !== 'published') await setStatus('QY-011', 'published');
+  const id = await member('折扣分摊', 30_000);
+  const v = await enter(id);
+  await roomFee(v.tagCode, v.billId);
+  const p = await preview([v.visitId]);
+  const d = p.memberDiscounts![0]!;
+  const payable = p.totalAmount - d.amount;
+  const wallet = Math.floor(payable / 3);
+  const r = await checkout([v.visitId], p.totalAmount, [
+    { method: 'member_discount', memberId: d.memberId, benefitId: d.benefitId, amount: d.amount },
+    { method: 'wallet', memberId: id, amount: wallet, expectedSplit: { principal: wallet, bonus: 0 } },
+    { method: 'cash', amount: payable - wallet },
+  ]);
+  expect(r.status, JSON.stringify(r.body)).toBe(200);
+  const [c] = await ctx.sql<{ saved: number }[]>`SELECT discount_saved AS saved FROM consumptions WHERE member_id = ${id}`;
+  expect(d.amount).toBeGreaterThan(0);
+  expect(c!.saved).toBe(Math.floor((d.amount * wallet) / payable));
+});
