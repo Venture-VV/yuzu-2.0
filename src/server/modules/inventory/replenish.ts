@@ -175,15 +175,15 @@ export async function replenishSuggestions(db: Db, timezone: string): Promise<Re
     // 提补货的、不提的两张表都列的几项
     const shown = {
       materialId: m.id,
-        code: m.code,
-        name: m.name,
-        specification: m.specification,
-        inventoryUnit: m.inventoryUnit,
-        stockMilli: stock,
-        inTransitMilli: inTransit,
-        owedMilli: owed,
-        mode: m.replenishMode,
-        modeRev: m.replenishRev,
+      code: m.code,
+      name: m.name,
+      specification: m.specification,
+      inventoryUnit: m.inventoryUnit,
+      stockMilli: stock,
+      inTransitMilli: inTransit,
+      owedMilli: owed,
+      mode: m.replenishMode,
+      modeRev: m.replenishRev,
     };
     if (why) {
       skipped.push({

@@ -647,14 +647,14 @@ export function DishesTab() {
           <DialogActions
             onCancel={() => setDeleting(null)}
             cancelText="不删了"
-              variant="danger"
-              className="min-h-11"
-              icon={<Trash2 className="size-4" />}
-              loading={deleting !== null && busy === deleting.id}
-              onClick={() => deleting && void remove(deleting)}
-              data-testid="dish-delete-confirm"
-            >
-              确认删除
+            variant="danger"
+            className="min-h-11"
+            icon={<Trash2 className="size-4" />}
+            loading={deleting !== null && busy === deleting.id}
+            onClick={() => deleting && void remove(deleting)}
+            data-testid="dish-delete-confirm"
+          >
+            确认删除
           </DialogActions>
         }
       >

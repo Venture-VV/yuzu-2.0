@@ -10,7 +10,7 @@ import { STAFF_IMPORT_MAX_ROWS, type StaffImportPreview, type StaffImportResult,
 import { departmentName, positionLabel } from '@shared/positions';
 import { api, errorMessage, UncertainError } from '../../lib/api';
 import { sendErpOp, useErpPending } from '../../lib/erpPending';
-import { type LoadedTable } from '../../lib/import-file';
+import type { LoadedTable } from '../../lib/import-file';
 import { useSession } from '../../lib/session';
 import { downloadCsvRows, uuid } from '../../lib/utils';
 import { DataTable, type DataColumn } from '../../components/DataTable';

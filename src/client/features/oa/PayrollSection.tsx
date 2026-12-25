@@ -31,7 +31,7 @@ import {
   type PayrollAuditPage,
 } from '@shared/oa-payroll';
 import { api, ApiError, errorMessage } from '../../lib/api';
-import { type LoadedTable } from '../../lib/import-file';
+import type { LoadedTable } from '../../lib/import-file';
 import { storeToday } from '../../lib/storeTime';
 import { downloadUrl, formatDateTime } from '../../lib/utils';
 import { DataTable, type DataColumn } from '../../components/DataTable';

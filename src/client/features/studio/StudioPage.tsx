@@ -1256,21 +1256,21 @@ function PublishDialog({
     }
     await submit(
       async () => {
-      // 先把还没存的草稿存上：发布的是存好的那一份
-      if (!(await flush())) {
-        toast({ tone: 'error', title: '草稿没存上，先处理顶上的提示再发布' });
-        return;
-      }
-      const key = uuid();
-      const v = await sendErpOp<StudioVersionView>({
-        key,
-        type: 'studio_publish',
-        url: `/api/studio/${surface}/publish`,
-        body: { clientKey: key, rev: revOf(), note: note.trim(), ...(effectiveAt ? { effectiveAt } : {}) },
-        summary: `${effectiveAt ? '定时发布' : '发布'}：${note.trim()}`.slice(0, 200),
-        staffName,
-      });
-      onDone(v);
+        // 先把还没存的草稿存上：发布的是存好的那一份
+        if (!(await flush())) {
+          toast({ tone: 'error', title: '草稿没存上，先处理顶上的提示再发布' });
+          return;
+        }
+        const key = uuid();
+        const v = await sendErpOp<StudioVersionView>({
+          key,
+          type: 'studio_publish',
+          url: `/api/studio/${surface}/publish`,
+          body: { clientKey: key, rev: revOf(), note: note.trim(), ...(effectiveAt ? { effectiveAt } : {}) },
+          summary: `${effectiveAt ? '定时发布' : '发布'}：${note.trim()}`.slice(0, 200),
+          staffName,
+        });
+        onDone(v);
       },
       () => toast({ tone: 'info', title: '发布的结果没有收到', body: '顶上的「结果待确认」里可以查回、按原内容重新提交或作废；不要另发一次。' }),
     );

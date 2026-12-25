@@ -367,7 +367,7 @@ function MenuDialog({ target, data, onClose }: { target: EmenuMenuAdmin | 'new' 
       width="max-w-xl"
       footer={
         <DialogActions onCancel={onClose} className="min-h-11" loading={busy} onClick={() => void save()} data-testid="emenu-menu-save">
-            保存
+          保存
         </DialogActions>
       }
     >
@@ -458,7 +458,7 @@ function CopyDialog({ source, onClose }: { source: EmenuMenuAdmin | null; onClos
       description="分类、页、每一页放的菜原样复制一份；位置与时间照原来的，复制好再改。"
       footer={
         <DialogActions onCancel={onClose} className="min-h-11" loading={busy} onClick={() => void save()} data-testid="emenu-menu-copy-save">
-            复制
+          复制
         </DialogActions>
       }
     >

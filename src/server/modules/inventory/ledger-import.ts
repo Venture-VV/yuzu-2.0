@@ -60,9 +60,9 @@ const PICK_ONE = { message: '请选择一个 Excel 或 CSV 文件', path: ['csv'
 const PreviewInput = sheetFile(120).refine(oneFile, PICK_ONE);
 const ApplyInput = sheetFile(120)
   .extend({
-  clientKey: z.uuid('缺少有效的操作编号，请刷新页面后重试'),
-  /** 用户看过的那次预览的摘要：导入时在锁里重新核对一遍，与它不一样（预览以后档案、参考价、结存变过）整份不导 */
-  previewDigest: z.string().regex(/^[0-9a-f]{64}$/, '请先预览，核对后再导入'),
+    clientKey: z.uuid('缺少有效的操作编号，请刷新页面后重试'),
+    /** 用户看过的那次预览的摘要：导入时在锁里重新核对一遍，与它不一样（预览以后档案、参考价、结存变过）整份不导 */
+    previewDigest: z.string().regex(/^[0-9a-f]{64}$/, '请先预览，核对后再导入'),
   })
   .refine(oneFile, PICK_ONE);
 const ExportQuery = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, '月份写成 2026-11 这样') });

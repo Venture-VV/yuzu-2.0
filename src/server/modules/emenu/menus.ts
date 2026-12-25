@@ -210,14 +210,14 @@ export async function createMenu(deps: Deps, raw: unknown, ctx: OpContext): Prom
   const m = parse(MenuFields, raw);
   await checkPlaces(deps.sql, m);
   return withTx(deps.sql, async (tx) => {
-      const [last] = await tx<{ n: number }[]>`SELECT coalesce(max(sort_order), 0)::int AS n FROM emenu_menus WHERE store_id = ${currentStoreId()}`;
-      const [row] = await tx<{ id: number }[]>`
+    const [last] = await tx<{ n: number }[]>`SELECT coalesce(max(sort_order), 0)::int AS n FROM emenu_menus WHERE store_id = ${currentStoreId()}`;
+    const [row] = await tx<{ id: number }[]>`
         INSERT INTO emenu_menus (name, name_en, zone_ids, rooms, all_zones, periods, sort_order, active, created_by, updated_by)
         VALUES (${m.name}, ${m.nameEn}, ${m.zoneIds}::bigint[], ${m.rooms}, ${m.allZones}, ${m.periods}::text[], ${m.sortOrder || last!.n + 10},
                 ${m.active}, ${ctx.actor.id}, ${ctx.actor.id})
         RETURNING id`;
-      await auditMenu(tx, ctx, Number(row!.id), `新建电子菜单「${m.name}」`);
-      return { id: Number(row!.id) };
+    await auditMenu(tx, ctx, Number(row!.id), `新建电子菜单「${m.name}」`);
+    return { id: Number(row!.id) };
   }).catch(onDuplicate({ emenu_menus_name_uq: () => nameTaken(m.name) }));
 }
 

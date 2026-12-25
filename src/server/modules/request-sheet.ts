@@ -221,7 +221,7 @@ export async function applyDeptSheet(deps: Deps, raw: unknown, actor: Actor, ip?
     const requestId = await findOp(db, op, { mismatch: '该操作编号已用于另一张单据或另一次导入，请刷新页面后重新选择文件' });
     if (requestId === null) return null;
     const [req] = await db<{ importId: number | null }[]>`SELECT import_id FROM purchase_requests WHERE id = ${requestId}`;
-      if (!req?.importId) throw conflict('IDEMPOTENCY_CONFLICT', '该操作编号已用于另一张需求单，请刷新页面后重新选择文件');
+    if (!req?.importId) throw conflict('IDEMPOTENCY_CONFLICT', '该操作编号已用于另一张需求单，请刷新页面后重新选择文件');
     return Number(req.importId);
   };
   const r = await submitOnce(deps.sql, { ...op, find }, async (tx) => {

@@ -412,19 +412,19 @@ async function lockCategory(tx: Tx, id: number, version: number) {
 export async function updateEmenuCategory(deps: Deps, id: number, raw: unknown, ctx: OpContext): Promise<EmenuAdmin> {
   const c = parse(CategoryUpdate, raw);
   await withTx(deps.sql, async (tx) => {
-      const cur = await lockCategory(tx, id, c.version);
-      await tx`
+    const cur = await lockCategory(tx, id, c.version);
+    await tx`
         UPDATE emenu_categories SET name = ${c.name}, name_en = ${c.nameEn},
                sort_order = ${c.sortOrder}, active = ${c.active}, version = version + 1, updated_by = ${ctx.actor.id}, updated_at = now()
         WHERE id = ${id}`;
-      await writeAudit(tx, {
-        staffId: ctx.actor.id,
-        action: 'emenu_saved',
-        targetType: 'emenu_category',
-        targetId: id,
-        detail: { summary: `修改电子菜单分类「${cur.name}」${cur.name !== c.name ? ` → 「${c.name}」` : ''}${c.active ? '' : '（停用）'}` },
-        ip: ctx.ip,
-      });
+    await writeAudit(tx, {
+      staffId: ctx.actor.id,
+      action: 'emenu_saved',
+      targetType: 'emenu_category',
+      targetId: id,
+      detail: { summary: `修改电子菜单分类「${cur.name}」${cur.name !== c.name ? ` → 「${c.name}」` : ''}${c.active ? '' : '（停用）'}` },
+      ip: ctx.ip,
+    });
   }).catch(onDuplicate({ emenu_categories_menu_name_uq: () => nameTaken(c.name) }));
   return emenuAdmin(deps.sql);
 }

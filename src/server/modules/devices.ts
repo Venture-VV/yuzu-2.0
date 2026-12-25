@@ -912,31 +912,31 @@ export async function createDocJob(
     return Number(p.id);
   };
   const create = async (tx: Tx) => {
-      const d = await lockDevice(tx, input.deviceId);
-      if (!d.enabled) throw unprocessable('DEVICE_DISABLED', DEVICE_ERROR_LABELS.DEVICE_DISABLED);
-      // 杯贴（店主 2026-12-12）只打到标签打印机，别的单据只打到小票打印机
-      if (input.kind === 'cup_label' ? d.kind !== 'label_printer' : d.kind !== 'printer') {
-        throw unprocessable('DEVICE_UNSUPPORTED', input.kind === 'cup_label' ? '杯贴只能打到标签打印机' : '单据只能打到小票打印机');
-      }
-      if (!NETWORK_CONNECTIONS.includes(d.connection as never) || !d.host || !d.port) throw unprocessable('DEVICE_NOT_CONFIGURED', DEVICE_ERROR_LABELS.DEVICE_NOT_CONFIGURED);
-      const [cur] = await tx<{ status: DeviceStatus; statusCode: DeviceErrorCode | null }[]>`SELECT status, status_code FROM devices WHERE id = ${input.deviceId}`;
-      // 打印机离线、故障：直接进「等打印机恢复」，恢复后自动补打
-      const waiting = cur!.status === 'offline' || cur!.status === 'error';
-      const waitCode: DeviceErrorCode | null = waiting ? (cur!.statusCode ?? (cur!.status === 'offline' ? 'DEVICE_OFFLINE' : 'DEVICE_FAULT')) : null;
-      const [row] = await tx<{ id: number }[]>`
+    const d = await lockDevice(tx, input.deviceId);
+    if (!d.enabled) throw unprocessable('DEVICE_DISABLED', DEVICE_ERROR_LABELS.DEVICE_DISABLED);
+    // 杯贴（店主 2026-12-12）只打到标签打印机，别的单据只打到小票打印机
+    if (input.kind === 'cup_label' ? d.kind !== 'label_printer' : d.kind !== 'printer') {
+      throw unprocessable('DEVICE_UNSUPPORTED', input.kind === 'cup_label' ? '杯贴只能打到标签打印机' : '单据只能打到小票打印机');
+    }
+    if (!NETWORK_CONNECTIONS.includes(d.connection as never) || !d.host || !d.port) throw unprocessable('DEVICE_NOT_CONFIGURED', DEVICE_ERROR_LABELS.DEVICE_NOT_CONFIGURED);
+    const [cur] = await tx<{ status: DeviceStatus; statusCode: DeviceErrorCode | null }[]>`SELECT status, status_code FROM devices WHERE id = ${input.deviceId}`;
+    // 打印机离线、故障：直接进「等打印机恢复」，恢复后自动补打
+    const waiting = cur!.status === 'offline' || cur!.status === 'error';
+    const waitCode: DeviceErrorCode | null = waiting ? (cur!.statusCode ?? (cur!.status === 'offline' ? 'DEVICE_OFFLINE' : 'DEVICE_FAULT')) : null;
+    const [row] = await tx<{ id: number }[]>`
         INSERT INTO device_jobs (device_id, kind, status, client_key, created_by, doc_ref, doc_label, payload, first_waited_at, wait_code)
         VALUES (${input.deviceId}, ${input.kind}, ${waiting ? 'waiting' : 'queued'}, ${input.clientKey}, ${ctx.actor.id}, ${input.docRef}, ${input.docLabel}, ${input.payload},
                 ${waiting ? tx`now()` : null}, ${waitCode})
         RETURNING id`;
-      await writeAudit(tx, {
-        staffId: ctx.actor.id,
-        action: 'device_job_created',
-        targetType: 'device',
-        targetId: input.deviceId,
-        detail: { code: d.code, kind: input.kind, doc: input.docLabel, jobId: row!.id, waiting },
-        ip: ctx.ip,
-      });
-      return { id: Number(row!.id), queued: !waiting };
+    await writeAudit(tx, {
+      staffId: ctx.actor.id,
+      action: 'device_job_created',
+      targetType: 'device',
+      targetId: input.deviceId,
+      detail: { code: d.code, kind: input.kind, doc: input.docLabel, jobId: row!.id, waiting },
+      ip: ctx.ip,
+    });
+    return { id: Number(row!.id), queued: !waiting };
   };
   return submitJob(deps, { key: input.clientKey, type: 'doc_print', deviceId: input.deviceId, find }, create, log);
 }
@@ -962,28 +962,28 @@ export async function createJob(deps: Deps, deviceId: number, raw: unknown, ctx:
     return Number(p.id);
   };
   const create = async (tx: Tx) => {
-      // 先锁设备一行：同一台的任务串行登记
-      const d = await lockDevice(tx, deviceId);
-      if (!d.enabled) throw unprocessable('DEVICE_DISABLED', DEVICE_ERROR_LABELS.DEVICE_DISABLED);
-      if (JOB_FOR_KIND[d.kind] !== input.kind) throw unprocessable('DEVICE_UNSUPPORTED', DEVICE_ERROR_LABELS.DEVICE_UNSUPPORTED);
-      if (!NETWORK_CONNECTIONS.includes(d.connection as never) || !d.host || !d.port) throw unprocessable('DEVICE_NOT_CONFIGURED', DEVICE_ERROR_LABELS.DEVICE_NOT_CONFIGURED);
-      const [cur] = await tx<{ status: DeviceStatus }[]>`SELECT status FROM devices WHERE id = ${deviceId}`;
-      // 离线时不攒着等它恢复（断网打印队列在 v0.2）：直接记失败
-      const offline = cur!.status === 'offline';
-      const [row] = await tx<{ id: number }[]>`
+    // 先锁设备一行：同一台的任务串行登记
+    const d = await lockDevice(tx, deviceId);
+    if (!d.enabled) throw unprocessable('DEVICE_DISABLED', DEVICE_ERROR_LABELS.DEVICE_DISABLED);
+    if (JOB_FOR_KIND[d.kind] !== input.kind) throw unprocessable('DEVICE_UNSUPPORTED', DEVICE_ERROR_LABELS.DEVICE_UNSUPPORTED);
+    if (!NETWORK_CONNECTIONS.includes(d.connection as never) || !d.host || !d.port) throw unprocessable('DEVICE_NOT_CONFIGURED', DEVICE_ERROR_LABELS.DEVICE_NOT_CONFIGURED);
+    const [cur] = await tx<{ status: DeviceStatus }[]>`SELECT status FROM devices WHERE id = ${deviceId}`;
+    // 离线时不攒着等它恢复（断网打印队列在 v0.2）：直接记失败
+    const offline = cur!.status === 'offline';
+    const [row] = await tx<{ id: number }[]>`
         INSERT INTO device_jobs (device_id, kind, status, client_key, created_by, error_code, error_message, finished_at)
         VALUES (${deviceId}, ${input.kind}, ${offline ? 'failed' : 'queued'}, ${input.clientKey}, ${ctx.actor.id},
                 ${offline ? 'DEVICE_OFFLINE' : null}, ${offline ? `${DEVICE_ERROR_LABELS.DEVICE_OFFLINE}，没有发送` : null}, ${offline ? tx`now()` : null})
         RETURNING id`;
-      await writeAudit(tx, {
-        staffId: ctx.actor.id,
-        action: 'device_job_created',
-        targetType: 'device',
-        targetId: deviceId,
-        detail: { code: d.code, kind: input.kind, jobId: row!.id, offline },
-        ip: ctx.ip,
-      });
-      return { id: Number(row!.id), queued: !offline };
+    await writeAudit(tx, {
+      staffId: ctx.actor.id,
+      action: 'device_job_created',
+      targetType: 'device',
+      targetId: deviceId,
+      detail: { code: d.code, kind: input.kind, jobId: row!.id, offline },
+      ip: ctx.ip,
+    });
+    return { id: Number(row!.id), queued: !offline };
   };
   return submitJob(deps, { key: input.clientKey, type: 'device_job', deviceId, find }, create, log);
 }

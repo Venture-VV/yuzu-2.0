@@ -741,12 +741,12 @@ export function registerMasterRoutes(app: FastifyInstance, { sql, config }: Deps
   app.get('/api/inventory/departments/:id/members', { preHandler: guardAny('inventory.read', 'inventory.department') }, async (req) => departmentMembers(sql, parse(idParam, req.params).id));
   app.post('/api/inventory/departments', { preHandler: guard('inventory.department') }, async (req) => {
     const d = parse(DepartmentInput, req.body);
-      await assertHead(sql, d.headId);
-      const [row] = await sql<{ id: number }[]>`
+    await assertHead(sql, d.headId);
+    const [row] = await sql<{ id: number }[]>`
         INSERT INTO departments (name, active, sort_order, head_id) VALUES (${d.name}, ${d.active}, ${d.sortOrder}, ${d.headId ?? null}) RETURNING id`.catch(
       onDuplicate(() => conflict('NAME_EXISTS', '部门名称已存在')),
     );
-      await writeAudit(sql, { staffId: req.actor.id, action: 'inventory_master_saved', targetType: 'department', targetId: row!.id, detail: d, ip: req.ip });
+    await writeAudit(sql, { staffId: req.actor.id, action: 'inventory_master_saved', targetType: 'department', targetId: row!.id, detail: d, ip: req.ip });
     return listDepartments(sql, true);
   });
   app.put('/api/inventory/departments/:id', { preHandler: guard('inventory.department') }, async (req) => {

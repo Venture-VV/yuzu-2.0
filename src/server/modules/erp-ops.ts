@@ -366,7 +366,7 @@ export async function lookupErpOp(db: Db, key: string, type: ErpOpType): Promise
     if (op) return { found: true, abandoned: false };
   }
   const refId = await ownTableRef(db, key, type);
-    if (refId !== null) return { found: true, abandoned: false, refId };
+  if (refId !== null) return { found: true, abandoned: false, refId };
   return { found: false, abandoned: await isFenced(db, key, [type]) };
 }
 

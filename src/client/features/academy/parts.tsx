@@ -1,6 +1,6 @@
 // 汤崎学堂 · 页面共用的几块（外框、进度条、没确认的操作、地图卡、课程行）。
 
-import { type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ChevronLeft, ChevronRight, GraduationCap, Map as MapIcon, RotateCw } from 'lucide-react';
 import { ACADEMY_CATEGORY_LABELS, ACADEMY_COVERS, type AcademyCourseSummary, type AcademyCover, type AcademyPathSummary } from '@shared/academy';

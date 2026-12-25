@@ -943,7 +943,7 @@ function CategoryDialog({
       description="分类显示在平板的顶栏；封面页用分类的名称做大标题。"
       footer={
         <DialogActions onCancel={onClose} cancelVariant="secondary" loading={busy} onClick={save} data-testid="emenu-admin-category-save">
-            保存
+          保存
         </DialogActions>
       }
     >

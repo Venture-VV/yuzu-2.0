@@ -183,16 +183,16 @@ async function createRule(deps: Deps, raw: unknown, actor: Actor, ip?: string) {
   const { clientKey, ...rule } = input;
   const requestHash = hashRequest(rule);
   return createOnce(deps.sql, 'approval_rules', { key: clientKey, type: 'approval_rule', requestHash }, '该操作编号已用于另一条规则，请刷新页面后重新填写', async (tx) => {
-      await checkDepartment(tx, rule.departmentId);
-      await checkSteps(tx, rule.steps, rule.docType);
-      const [row] = await tx<{ id: number }[]>`
+    await checkDepartment(tx, rule.departmentId);
+    await checkSteps(tx, rule.steps, rule.docType);
+    const [row] = await tx<{ id: number }[]>`
         INSERT INTO approval_rules (doc_type, min_cents, max_cents, department_id, steps, allow_self, note, client_key, request_hash, created_by, updated_by)
         VALUES (${rule.docType}, ${rule.minCents}, ${rule.maxCents}, ${rule.departmentId}, ${tx.json(rule.steps as never)}, ${rule.allowSelf}, ${rule.note},
                 ${clientKey}, ${requestHash}, ${actor.id}, ${actor.id})
         RETURNING id`;
-      await writeAudit(tx, { staffId: actor.id, action: 'approval_rule', targetType: 'approval_rule', targetId: row!.id, detail: { op: 'create', ...rule }, ip });
+    await writeAudit(tx, { staffId: actor.id, action: 'approval_rule', targetType: 'approval_rule', targetId: row!.id, detail: { op: 'create', ...rule }, ip });
     return Number(row!.id);
-    });
+  });
 }
 
 async function updateRule(deps: Deps, ruleId: number, raw: unknown, actor: Actor, ip?: string) {
@@ -262,24 +262,24 @@ async function createDelegation(deps: Deps, raw: unknown, actor: Actor, ip?: str
   if (d.endsOn < todayIn(deps.config.timezone)) throw badRequest('结束日期已经过了');
   const requestHash = hashRequest(d);
   return createOnce(deps.sql, 'approval_delegations', { key: clientKey, type: 'approval_delegation', requestHash }, '该操作编号已用于另一次设置，请刷新页面后重新填写', async (tx) => {
-      const people = await tx<{ id: number; displayName: string; role: Role; duties: Duty[] | null; position: unknown; permissionAdjust: unknown; active: boolean }[]>`
+    const people = await tx<{ id: number; displayName: string; role: Role; duties: Duty[] | null; position: unknown; permissionAdjust: unknown; active: boolean }[]>`
         SELECT id, display_name, role, duties, position, permission_adjust, active FROM staff WHERE id IN ${tx([d.staffId, d.delegateId])}`;
-      const staff = people.find((p) => Number(p.id) === d.staffId);
-      const delegate = people.find((p) => Number(p.id) === d.delegateId);
-      if (!staff?.active) throw unprocessable('STAFF_INVALID', '被代理的人不存在或已停用');
-      if (!delegate?.active) throw unprocessable('DELEGATE_INVALID', '代理人不存在或已停用');
-      const overrides = await loadRoleOverrides(tx);
-      const subject = { id: d.delegateId, role: delegate.role, duties: delegate.duties ?? [], permissions: permissionsOf(staffSubject(delegate), overrides) };
-      if (!hasApprovalAccess(subject)) {
-        throw unprocessable('DELEGATE_INVALID', `「${delegate.displayName}」没有审批中心的权限（岗位权限里的「审批中心：审批」），不能做代理人`);
-      }
-      const [row] = await tx<{ id: number }[]>`
+    const staff = people.find((p) => Number(p.id) === d.staffId);
+    const delegate = people.find((p) => Number(p.id) === d.delegateId);
+    if (!staff?.active) throw unprocessable('STAFF_INVALID', '被代理的人不存在或已停用');
+    if (!delegate?.active) throw unprocessable('DELEGATE_INVALID', '代理人不存在或已停用');
+    const overrides = await loadRoleOverrides(tx);
+    const subject = { id: d.delegateId, role: delegate.role, duties: delegate.duties ?? [], permissions: permissionsOf(staffSubject(delegate), overrides) };
+    if (!hasApprovalAccess(subject)) {
+      throw unprocessable('DELEGATE_INVALID', `「${delegate.displayName}」没有审批中心的权限（岗位权限里的「审批中心：审批」），不能做代理人`);
+    }
+    const [row] = await tx<{ id: number }[]>`
         INSERT INTO approval_delegations (staff_id, delegate_id, starts_on, ends_on, reason, client_key, request_hash, created_by)
         VALUES (${d.staffId}, ${d.delegateId}, ${d.startsOn}, ${d.endsOn}, ${d.reason}, ${clientKey}, ${requestHash}, ${actor.id})
         RETURNING id`;
-      await writeAudit(tx, { staffId: actor.id, action: 'approval_delegation', targetType: 'approval_delegation', targetId: row!.id, detail: { op: 'create', ...d }, ip });
+    await writeAudit(tx, { staffId: actor.id, action: 'approval_delegation', targetType: 'approval_delegation', targetId: row!.id, detail: { op: 'create', ...d }, ip });
     return Number(row!.id);
-    });
+  });
 }
 
 async function revokeDelegation(deps: Deps, delegationId: number, actor: Actor, ip?: string) {
