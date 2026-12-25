@@ -128,4 +128,4 @@
 | C | `src/server/modules/lot-refund-approval.ts` | `approvalNeeds(db, deps, memberId, plan, at)` 返回 `{ kind: 'amount' \| 'route' \| 'invoice', text }[]`，空数组 = 可以当场授权。B2 在当场授权那条路上调用它；C 合并前 B2 放一个返回空数组的同名函数，C 换成真的 |
 | A | `src/server/modules/sales-invoices.ts` | `activeRechargeInvoices(db, rechargeIds)` 返回还有效（没作废、没红冲）的发票，B2 退款前核对用 |
 
-合并先后：A、B1 互不依赖，先好先上；B2 在 B1 之后；C 在 B2 之后。上线开关只有 `walletLotsFrom` 一个，C 合并以前不会有人填它。
+合并先后：A、B1 互不依赖，先好先上；B2 在 B1 之后（最后合成 #1002 一张一起上）；C 在 B2 之后。上线开关只有 `walletLotsFrom` 一个，C 合并以前不会有人填它。
