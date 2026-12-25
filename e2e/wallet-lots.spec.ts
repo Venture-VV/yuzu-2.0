@@ -68,7 +68,12 @@ async function refund(page: Page, member: { id: number; name: string }, mode: st
   await page.getByTestId('member-account').getByTestId('member-refund-open').click();
   const dialog = page.getByRole('dialog').filter({ hasText: '退储值' });
   await dialog.getByText(mode, { exact: true }).click();
+  // 说明文字跟着算法走：门店原因花掉的赠金不扣，客人原因「充 − 花」
+  await dialog.getByTestId('lot-refund-reason').selectOption('门店停业');
+  await expect(dialog).toContainText('退的钱 = 这笔还剩的本金。门店原因，花掉的赠金不扣');
+  await expect(dialog.getByTestId('lot-refund-lots')).toContainText('不扣）');
   await dialog.getByTestId('lot-refund-reason').selectOption('个人原因');
+  await expect(dialog).toContainText('退的钱 = 充的钱 − 花在这笔上的钱。');
   await expect(dialog.getByTestId('lot-refund-out')).toHaveText(formatYuan(out));
   for (const t of note) await expect(dialog.getByTestId('lot-refund-note-line')).toContainText(t);
   await expect(dialog.getByTestId('member-refund-drawer')).not.toHaveValue('');

@@ -4,7 +4,16 @@ import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Send, ShieldCheck } from 'lucide-react';
 import type { Granted, MemberRefundGrantRequest } from '@shared/grants';
-import { LOT_REFUND_MODE_LABELS, LOT_REFUND_MODES, LOT_REFUND_REASON_KIND_LABELS, type LotRefundMode, type LotRefundPlanDetail, type LotRefundPreview } from '@shared/lot-refunds';
+import {
+  lotRefundFormula,
+  lotRefundGap,
+  LOT_REFUND_MODE_LABELS,
+  LOT_REFUND_MODES,
+  LOT_REFUND_REASON_KIND_LABELS,
+  type LotRefundMode,
+  type LotRefundPlanDetail,
+  type LotRefundPreview,
+} from '@shared/lot-refunds';
 import { formatYuan } from '@shared/money';
 import type { MemberDetail } from '@shared/types';
 import { api, errorMessage, UncertainError } from '../../lib/api';
@@ -103,7 +112,7 @@ export function LotRefundDialog({ member, onClose, onDone }: { member: MemberDet
       open
       onClose={busy ? () => undefined : onClose}
       title={`${member.name}：退储值`}
-      description="每笔充值分开算：退的钱 = 充的钱 − 花在这笔上的钱。退了不能作废，请与客人、授权人当场核对。"
+      description={`每笔充值分开算${p && !p.blocked && reasonName !== null ? `：${lotRefundFormula(p)}` : ''}。退了不能作废，请与客人、授权人当场核对。`}
       footer={
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose} disabled={busy}>
@@ -232,6 +241,7 @@ function RefundSums({ plan: p, pale }: { plan: LotRefundPlanDetail; pale: boolea
             </p>
             <p className="text-[12.5px] text-ink-3">
               充 {formatYuan(l.paid)}，花了 {formatYuan(l.spent)}
+              {lotRefundGap(l, p.bonusDeducted).bonusKept > 0 ? `（其中赠金 ${formatYuan(lotRefundGap(l, p.bonusDeducted).bonusKept)} 不扣）` : ''}
               {l.clawback > 0 ? `，扣回已享受的折扣 ${formatYuan(l.clawback)}` : ''}
             </p>
           </li>

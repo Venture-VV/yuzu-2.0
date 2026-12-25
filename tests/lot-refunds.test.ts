@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { test } from './steps';
 import { DEDUCTION_RULES } from '../src/shared/deduction';
-import { DEFAULT_LOT_REFUND_POLICY, lotRefundAmounts, type LotRefundPolicy, type LotRefundPreview } from '../src/shared/lot-refunds';
+import { DEFAULT_LOT_REFUND_POLICY, lotRefundAmounts, lotRefundFormula, lotRefundGap, refundBonusDeducted, type LotRefundPolicy, type LotRefundPreview } from '../src/shared/lot-refunds';
 import type { MemberRefundDetail } from '../src/shared/member-refunds';
 import type { Actor } from '../src/server/lib/context';
 import { runInStore } from '../src/server/lib/store-context';
@@ -196,7 +196,12 @@ test('退款设置：门店原因花掉的赠金不扣；没用完的赠金保�
   await policy({ bonusLeft: { customer: 'void', store: 'keep' } });
   const p = await preview(m.id, 'latest', '门店停业');
   expect([p.plan.reasonKind, p.plan.out, p.plan.converted, p.plan.bonusVoid, p.plan.left]).toEqual(['store', 10_000, 0, 0, 400]);
-  await refund(m.id, 'latest', '门店停业');
+  // 说明文字跟着实际算法：客人原因「充 − 花」，门店原因退剩下的本金；每一笔和退款单都对得平
+  expect(lotRefundFormula((await preview(m.id)).plan)).toBe('退的钱 = 充的钱 − 花在这笔上的钱');
+  expect(lotRefundFormula(p.plan)).toBe('退的钱 = 这笔还剩的本金。门店原因，花掉的赠金不扣');
+  expect(lotRefundGap(p.plan.lots[0]!, p.plan.bonusDeducted)).toEqual({ bonusKept: 600, clawback: 0 });
+  const slip = await refund(m.id, 'latest', '门店停业');
+  expect(lotRefundGap(slip.lots![0]!, refundBonusDeducted(slip))).toEqual({ bonusKept: 600, clawback: 0 });
   expect(await balanceOf(ctx, m.id)).toEqual({ principal: 0, bonus: 400 });
   const later = await spend(m.id, 300);
   await undo(later.id);
@@ -236,6 +241,7 @@ test('扣回已享受的折扣：只对客人原因、在天数内、没撤销�
   expect((await preview(to.id)).plan).toMatchObject({ out: 7900, converted: 100, clawback: 100 });
   const r = await refund(to.id);
   expect([r.principal, r.converted, r.clawback]).toEqual([7900, 100, 100]);
+  expect(lotRefundGap(r.lots!.at(-1)!, refundBonusDeducted(r))).toEqual({ bonusKept: 0, clawback: 100 });
   await assertSound();
 });
 
@@ -489,6 +495,25 @@ it('挑哪几批、退多少（纯函数）：客人原因与门店原因，保�
     { lotId: 1, out: 100, converted: 0, clawback: 0, bonusVoid: 0 },
     { lotId: 2, out: 50, converted: 0, clawback: 0, bonusVoid: 0 },
   ]);
+});
+
+it('退的钱怎么算那句与逐笔差额：两种原因 × 有没有扣回折扣，都能把充、花、退对平', () => {
+  const lot = { lotId: 1, principalLeft: 7000, bonusUsed: 500, bonusLeft: 0, clawback: 200 };
+  for (const [kind, deduct, clawback, text] of [
+    ['customer', true, 0, '退的钱 = 充的钱 − 花在这笔上的钱'],
+    ['customer', true, 200, '退的钱 = 充的钱 − 花在这笔上的钱 − 扣回已享受的折扣'],
+    ['customer', false, 200, '退的钱 = 这笔还剩的本金 − 扣回已享受的折扣。客人原因，花掉的赠金不扣'],
+    ['store', false, 0, '退的钱 = 这笔还剩的本金。门店原因，花掉的赠金不扣'],
+    ['store', true, 0, '退的钱 = 充的钱 − 花在这笔上的钱'],
+  ] as const) {
+    const how = deduct ? 'deduct' : 'ignore';
+    const [a] = lotRefundAmounts([{ ...lot, clawback }], 'latest', kind, { ...DEFAULT_LOT_REFUND_POLICY, bonusUsed: { customer: how, store: how } });
+    expect(lotRefundFormula({ bonusDeducted: deduct, reasonKind: kind, clawback: a!.clawback })).toBe(text);
+    const row = { paid: 10_000, spent: 3500, out: a!.out, converted: a!.converted };
+    const gap = lotRefundGap(row, refundBonusDeducted(a!));
+    expect(gap).toEqual({ bonusKept: deduct ? 0 : 500, clawback });
+    expect(row.paid - row.spent + gap.bonusKept - gap.clawback).toBe(row.out);
+  }
 });
 
 // 放在最后：这里手改过流水，后面不再核对日结

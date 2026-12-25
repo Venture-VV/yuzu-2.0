@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useParams } from 'react-router';
 import { PAYMENT_METHOD_LABELS } from '@shared/labels';
+import { lotRefundGap, refundBonusDeducted } from '@shared/lot-refunds';
 import type { MemberRefundDetail } from '@shared/member-refunds';
 import { api, errorMessage } from '../../lib/api';
 import { useSession } from '../../lib/session';
@@ -38,16 +39,20 @@ function Slip({ d }: { d: MemberRefundDetail }) {
           { left: pair('经办', d.operatorName), right: pair('批准', d.approverName) },
         ]}
       />
-      {(d.lots ?? []).map((l) => (
-        <div key={`${l.docNo}-${l.date}`}>
-          <TouchillSectionTitle left={l.docNo} right={l.date} />
-          <div className="border-b border-black pb-1.5">
-            <Row left="充了" right={yuan(l.paid)} />
-            <Row left="花了" right={yuan(l.spent)} />
-            <Row left="退" right={yuan(l.out)} strong />
+      {(d.lots ?? [])
+        .map((l) => ({ ...l, ...lotRefundGap(l, refundBonusDeducted(d)) }))
+        .map((l) => (
+          <div key={`${l.docNo}-${l.date}`}>
+            <TouchillSectionTitle left={l.docNo} right={l.date} />
+            <div className="border-b border-black pb-1.5">
+              <Row left="充了" right={yuan(l.paid)} />
+              <Row left="花了" right={yuan(l.spent)} />
+              {l.bonusKept > 0 && <Row left="花掉的赠金不扣，加回" right={yuan(l.bonusKept)} />}
+              {l.clawback > 0 && <Row left="扣回已享受的折扣" right={`-${yuan(l.clawback)}`} />}
+              <Row left="退" right={yuan(l.out)} strong />
+            </div>
           </div>
-        </div>
-      ))}
+        ))}
       <TouchillSectionTitle left="怎么退的" />
       <div className="space-y-1 border-b border-black pb-2">
         {d.lines.map((l) => (
