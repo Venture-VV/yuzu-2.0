@@ -18,12 +18,13 @@ import { test } from './steps';
 import { shiftDate } from '../src/shared/labels';
 import type { GuestMassageOrderView, GuestMassageUnlockView, GuestMassageView, SeatOrderList } from '../src/shared/guest-massage';
 import type { AttendanceMonth } from '../src/shared/oa';
-import type { SpaceLedger } from '../src/shared/spaces';
 import type { TechLeave, TechnicianAdminView } from '../src/shared/technician-admin';
 import { sweepMobileDispatchTimeouts } from '../src/server/modules/clockroom-mobile-timeout';
 import { createStaff } from '../src/server/modules/staff';
 import { syncTechnicianLeave } from '../src/server/modules/technician-staff-leave';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { checkinTag, seqTag, addItem, addTechnician } from './desk-kit';
+import { importSpaces } from './room-kit';
 
 let ctx: TestContext;
 let today = '';
@@ -52,52 +53,35 @@ const SPACES_CSV = [
 ].join('\r\n');
 
 const enterGuest = async () => {
-  tagSeq += 1;
-  const tagCode = `C${String(tagSeq).padStart(3, '0')}`;
-  const r = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', {
-    clientKey: randomUUID(),
-    guests: [{ tagCode, zone: 'female' }],
-  });
-  expect(r.status, JSON.stringify(r.body)).toBe(201);
+  const v = await checkinTag(ctx, seqTag('C', ++tagSeq), { zone: 'female' });
+  const { tagCode } = v;
   const uid = `COREUID${String(tagSeq).padStart(4, '0')}`;
   await ctx.sql`UPDATE hand_tags SET card_uid = ${uid} WHERE code = ${tagCode}`;
-  return { visitId: (r.body.visits as { id: number }[])[0]!.id, tagCode, uid };
+  return { visitId: v.id, tagCode, uid };
 };
 
 beforeAll(async () => {
   ctx = await setup();
-  const imp = await api(ctx.app, ctx.owner, 'POST', '/api/admin/spaces/imports', {
-    kind: 'spaces',
-    fileName: 'spaces.csv',
-    csv: SPACES_CSV,
-    encoding: 'UTF-8',
-    clientKey: randomUUID(),
-  });
-  expect(imp.status, JSON.stringify(imp.body)).toBe(201);
-  for (const s of ((await api(ctx.app, ctx.owner, 'GET', '/api/admin/spaces')).body as SpaceLedger).spaces) spaceId[s.code] = s.id;
+  Object.assign(spaceId, await importSpaces(ctx, { spaces: SPACES_CSV }));
   expect((await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'C', from: 1, to: 30, width: 3, zone: 'female' })).status).toBe(200);
   expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/rules', { enabled: true })).status).toBe(200);
 
   // 项目：SPA（包房按摩）+ 足浴（休息按摩）
-  const spaRes = await api(ctx.app, ctx.owner, 'POST', '/api/items', {
+  spaItemId = await addItem(ctx, {
     name: '芳香静愈SPA',
     category: 'SPA',
     durationMinutes: 90,
     technicianRequired: true,
     price: 59800,
   });
-  expect(spaRes.status, JSON.stringify(spaRes.body)).toBe(200);
-  spaItemId = spaRes.body.items.find((i: { name: string }) => i.name === '芳香静愈SPA').id;
 
-  const footRes = await api(ctx.app, ctx.owner, 'POST', '/api/items', {
+  footItemId = await addItem(ctx, {
     name: '草本足浴',
     category: '足浴',
     durationMinutes: 60,
     technicianRequired: true,
     price: 26800,
   });
-  expect(footRes.status, JSON.stringify(footRes.body)).toBe(200);
-  footItemId = footRes.body.items.find((i: { name: string }) => i.name === '草本足浴').id;
 
   // 账号：保健部负责人、总经办、保健部员工、康美安排岗、服务顾问（绑权限卡）与三名技师员工号
   await createStaff(ctx.sql, { username: 'wl_lead', displayName: '保健主管', role: 'duty_manager', position: 'wellness.lead', password: PASSWORD, mustChangePassword: false });
@@ -423,9 +407,7 @@ test('断点 5：废除清空旧座位屏 + 双 APK 补齐 + 钟房 2 分钟撤�
   await step('模式分类越界 ITEM_MODE_MISMATCH + offAfter 技师隐藏并拒单 + 休息按摩单手牌防重与 2 分钟撤销', async () => {
     // 绑权限卡 + 建技师丙（关联 techStaffC、会 SPA 与足浴）并上牌
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/guest-massage/admin/cards', { staffId: waiterId, cardUid: CARD_UID, label: '核心测试解锁卡' })).status).toBe(200);
-    const tC = await api(ctx.app, ctx.owner, 'POST', '/api/admin/technicians', { techNo: '703', name: '技师丙', gender: 'female', grade: 'professional', kind: 'SPA', extraKinds: ['足浴'] });
-    expect(tC.status, JSON.stringify(tC.body)).toBe(200);
-    techCId = tC.body.technicians.find((t: { techNo: string }) => t.techNo === '703').id;
+    techCId = await addTechnician(ctx, { techNo: '703', name: '技师丙', gender: 'female', grade: 'professional', kind: 'SPA', extraKinds: ['足浴'] });
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/technician-admin/technicians/${techCId}/staff`, { staffId: techStaffC })).status).toBe(200);
     expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/technicians/${techCId}/state`, { action: 'sign_in' })).status).toBe(200);
 
