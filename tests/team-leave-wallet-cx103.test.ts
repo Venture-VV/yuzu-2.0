@@ -16,6 +16,7 @@ import { fundsOf } from '@shared/wallet-lots';
 import type { TeamLeavePlan } from '@shared/group-reception';
 import { previewPayable } from '@shared/checkout-payable';
 import type { Actor, Deps } from '../src/server/lib/context';
+import { runInStore } from '../src/server/lib/store-context';
 import { upsertSetting } from '../src/server/lib/store-settings';
 import { expireMemberBonus } from '../src/server/modules/bonus';
 import { customerOverview, customerSettlements } from '../src/server/modules/customer/reads';
@@ -644,26 +645,28 @@ for (const s of [
         await set([{ grade: 1, tier: 1, quantity: 50 }]);
         const m = await member();
         await d.raise(m, 5000); // 云涧：周期消费满 1,500 升享阶
+        await spend(m, 100000); // 这个周期先花过 ¥1,000，这一笔 ¥684 正好过线
         const { ids } = await team(2, { members: { 1: m }, fruitFor: [] });
-        await k.post(ids[1]!, k.fruit, 20); // ¥1,760，九折 ¥1,584
+        await k.post(ids[1]!, k.fruit, 20); // ¥1,760，九折 ¥1,584；升阶以后是五折 ¥880，¥900 的券就只抵得了 ¥880
         const coupon = await api(k.app, k.ctx.clerk, 'POST', `/api/frontdesk/visits/${ids[1]}/group-buys`, {
           clientKey: randomUUID(),
           platform: 'meituan',
           dealName: '通用券',
           code: 'CARDUP000001',
-          faceCents: 1000,
+          faceCents: 90000,
         });
         expect(coupon.status, JSON.stringify(coupon.body)).toBe(200);
         const tier = async () => (await k.ctx.sql<{ tier: number | null }[]>`SELECT tier FROM members WHERE id = ${m}`)[0]!.tier;
         expect(await tier()).toBe(0);
         const p = await leaveByCard([ids[1]!], m);
-        expect([p.memberDiscountAmount, p.groupBuyAmount, p.collect]).toEqual([17600, 1000, 157400]);
+        expect([p.memberDiscountAmount, p.groupBuyAmount, p.collect]).toEqual([17600, 90000, 68400]);
         expect(await tier()).toBe(1);
         const [x] = await deposits(ids[1]!);
-        expect(await consumption(x!.consumptionId!)).toMatchObject({ total: 157400, saved: Math.floor((17600 * 157400) / 158400) });
+        expect(await consumption(x!.consumptionId!)).toMatchObject({ total: 68400, saved: Math.floor((17600 * 68400) / 158400) });
+        expect(await k.ctx.sql`SELECT leave_cents::int AS n FROM visit_group_buys WHERE visit_id = ${ids[1]!}`).toEqual([{ n: 90000 }]);
         const r = await k.settle(ids);
         expect(r.res.status, JSON.stringify(r.res.body)).toBe(200);
-        expect([r.payable, r.cash]).toEqual([157400, 0]);
+        expect([r.payable, r.cash]).toEqual([68400, 0]);
         await d.pause('bill');
         await booksOk();
       });
@@ -805,35 +808,62 @@ for (const s of [
         expect(await money(m)).toEqual([20000, 0]);
         expect((await api(k.app, k.duty, 'POST', '/api/shifts', { openingCash: 100000 })).status).toBe(200);
       });
-      await step('会员卡加挂账离场，和一笔「会员卡加挂账、替留下的先付」的普通结账同时办（同一家单位）：都成，不互相等死', async () => {
-        for (let round = 0; round < 6; round++) {
-          const [a, b] = [await member([50000, 0]), await member([50000, 0])];
-          const { ids } = await team(3, { members: { 1: a } });
-          const p = await k.plan([ids[1]!]);
-          const pays = await k.withSplits(p, [card(a, 5000), { method: 'on_account', accountId, signer: '张会计', amount: 3800 }]);
-          // 散客两张：一张刷卡加挂账离场，替另一张先付
+      await step('刷卡离场和一笔「会员卡加挂账、替留下的先付」的普通结账同时办：都成，不互相等死（消费单号先占住）', async () => {
+        // 散客两张：一张刷卡加挂账离场，替另一张先付。它先取消费单号，再锁协议单位，最后取押金号
+        const walkInBill = async (memberId: number) => {
           const r = await api<{ visits: { id: number; tagCode: string }[] }>(k.app, k.ctx.clerk, 'POST', '/api/frontdesk/checkins', {
             clientKey: randomUUID(),
             guests: [
-              { tagCode: walkIn(), zone: 'male', ticketTypeId: freeTicket, memberId: b },
+              { tagCode: walkIn(), zone: 'male', ticketTypeId: freeTicket, memberId },
               { tagCode: walkIn(), zone: 'male', ticketTypeId: freeTicket },
             ],
           });
           expect(r.status, JSON.stringify(r.body)).toBe(201);
           const [x, y] = [...r.body.visits].sort((p1, p2) => p1.tagCode.localeCompare(p2.tagCode)).map((v) => v.id) as [number, number];
           for (const id of [x, y]) await k.post(id, k.fruit);
-          const body = {
+          return {
             clientKey: randomUUID(),
             visitIds: [x],
             expectedTotal: 8800,
-            payments: [card(b, 5000, { expectedSplit: { principal: 5000, bonus: 0 } }), { method: 'on_account', accountId, signer: '李会计', amount: 3800 }, cash(8800)],
+            payments: [card(memberId, 5000, { expectedSplit: { principal: 5000, bonus: 0 } }), { method: 'on_account', accountId, signer: '李会计', amount: 3800 }, cash(8800)],
             stays: [{ visitId: y, amount: 8800 }],
           };
-          const got = await Promise.all([k.leave(p, pays, k.duty), api(k.app, k.duty, 'POST', '/api/frontdesk/checkouts', body)]);
+        };
+        const both = async (
+          pays: (p: TeamLeavePlan, m: number) => Pay[],
+          meet: (checkout: () => ReturnType<typeof api>, leave: () => ReturnType<typeof api>) => Promise<{ status: number; body: unknown }[]>,
+        ) => {
+          const [a, b] = [await member([50000, 0]), await member([50000, 0])];
+          const { ids } = await team(3, { members: { 1: a } });
+          const p = await k.plan([ids[1]!]);
+          const list = await k.withSplits(p, pays(p, a));
+          const body = await walkInBill(b);
+          const got = await meet(
+            () => api(k.app, k.duty, 'POST', '/api/frontdesk/checkouts', body),
+            () => k.leave(p, list, k.duty),
+          );
           expect(got.map((g) => [g.status, errorCode(g)])).toEqual([
             [200, undefined],
             [200, undefined],
           ]);
+        };
+        // 普通结账已经取了消费单号、停在协议单位上；这时来的离场只刷卡：要停在消费单号上，不能先拿走押金号
+        await both(
+          (p, m) => [card(m, p.collect!)],
+          async (checkout, leave) => {
+            const release = await k.hold((tx) => tx`SELECT id FROM ar_accounts WHERE id = ${accountId} FOR UPDATE`);
+            const first = checkout();
+            const second = k.waitForLockWaiters(1).then(() => leave());
+            await k.waitForLockWaiters(2).finally(release);
+            return Promise.all([first, second]);
+          },
+        );
+        // 两边都刷卡又挂同一家单位，随它们撞
+        for (let i = 0; i < 3; i++) {
+          await both(
+            (_, m) => [card(m, 5000), { method: 'on_account', accountId, signer: '张会计', amount: 3800 }],
+            (checkout, leave) => Promise.all([leave(), checkout()]),
+          );
         }
         await booksOk();
       });
@@ -914,45 +944,68 @@ for (const s of [
         for (const n of [0, 1, 2]) await ok(day(n));
         expect((await frontdeskChecks(k.ctx.sql)).filter((x) => !x.ok)).toEqual([]);
       });
-      await step('桌台结账带一个假的押金编号：拒绝；自检能看出「收款行没了」「押着的消费单被撤了」「金额对不上」', async () => {
+      await step('前台自检：押着的消费单被撤了、收款行没了、金额对不上、记成了别的结账单，都看得出来', async () => {
         const m = await member([20000, 0]);
         const { ids } = await team(2, { members: { 1: m } });
         await leaveByCard([ids[1]!], m);
         const [x] = await deposits(ids[1]!);
-        const wallet = async () => (await frontdeskChecks(k.ctx.sql)).find((c) => c.key === 'checkout_wallet')!;
-        expect((await wallet()).ok).toBe(true);
-        const off = async (table: string, run: () => Promise<unknown>) => {
-          await k.ctx.sql.unsafe(`ALTER TABLE ${table} DISABLE TRIGGER USER`);
-          await run();
-          await k.ctx.sql.unsafe(`ALTER TABLE ${table} ENABLE TRIGGER USER`);
+        /** 在一个事务里把账改坏、看这一项自检怎么说，再退回去 */
+        const broken = async (table: string, statement: (tx: typeof k.ctx.sql) => Promise<unknown>) => {
+          const conn = await k.ctx.sql.reserve();
+          await conn.unsafe('BEGIN');
+          await conn.unsafe(`ALTER TABLE ${table} DISABLE TRIGGER USER`);
+          await statement(conn as unknown as typeof k.ctx.sql);
+          const c = (await frontdeskChecks(conn as unknown as typeof k.ctx.sql)).find((y) => y.key === 'checkout_wallet')!;
+          await conn.unsafe('ROLLBACK');
+          conn.release();
+          return c.ok ? '平' : c.detail;
         };
-        await off('consumptions', () => k.ctx.sql`UPDATE consumptions SET status = 'reversed' WHERE id = ${x!.consumptionId}`);
-        expect((await wallet()).ok).toBe(false);
-        await off('consumptions', () => k.ctx.sql`UPDATE consumptions SET status = 'completed' WHERE id = ${x!.consumptionId}`);
+        expect(await broken('consumptions', (tx) => tx`UPDATE consumptions SET status = 'reversed' WHERE id = ${x!.consumptionId}`)).toContain(x!.depositNo);
+        expect(await broken('tag_deposits', (tx) => tx`UPDATE tag_deposits SET amount = amount + 1 WHERE id = ${x!.id}`)).toContain(x!.depositNo);
         const r = await k.settle(ids);
         expect(r.res.status, JSON.stringify(r.res.body)).toBe(200);
-        expect((await wallet()).ok).toBe(true);
-        const id = (r.res.body as CheckoutDetail).id;
-        await off('checkout_payments', () => k.ctx.sql`UPDATE checkout_payments SET amount = amount + 1 WHERE checkout_id = ${id} AND method = 'wallet'`);
-        expect((await wallet()).ok).toBe(false);
-        await off('checkout_payments', () => k.ctx.sql`UPDATE checkout_payments SET amount = amount - 1 WHERE checkout_id = ${id} AND method = 'wallet'`);
-        const [other] = await k.ctx.sql<{ id: number }[]>`SELECT id::int AS id FROM checkouts WHERE id <> ${id} AND status = 'completed' ORDER BY id DESC LIMIT 1`;
-        await off('tag_deposits', () => k.ctx.sql`UPDATE tag_deposits SET checkout_id = ${other!.id} WHERE id = ${x!.id}`);
-        expect((await wallet()).ok).toBe(false);
-        await off('tag_deposits', () => k.ctx.sql`UPDATE tag_deposits SET checkout_id = ${id} WHERE id = ${x!.id}`);
-        expect((await wallet()).ok).toBe(true);
+        const c = r.res.body as CheckoutDetail;
+        expect(await broken('checkout_payments', (tx) => tx`DELETE FROM checkout_payments WHERE checkout_id = ${c.id} AND method = 'wallet'`)).toContain(x!.depositNo);
+        expect(await broken('tag_deposits', (tx) => tx`UPDATE tag_deposits SET amount = amount + 1 WHERE id = ${x!.id}`)).toContain(x!.depositNo);
+        const [other] = await k.ctx.sql<{ id: number }[]>`SELECT id::int AS id FROM checkouts WHERE id <> ${c.id} AND status = 'completed' ORDER BY id DESC LIMIT 1`;
+        expect(await broken('tag_deposits', (tx) => tx`UPDATE tag_deposits SET checkout_id = ${other!.id} WHERE id = ${x!.id}`)).toContain(c.checkoutNo);
+        expect(await broken('consumptions', (tx) => tx`UPDATE consumptions SET status = 'reversed' WHERE id = ${x!.consumptionId}`)).toContain(c.checkoutNo);
         await booksOk();
       });
-      await step('门店之间的储值结算、会员资料累计：离场加最后结账只算一次', async () => {
-        const m = await member([20000, 0]);
+      await step('离场以后手牌详情、分账核对给的会员余额不把这一笔加回来（最后不会退回卡里）', async () => {
+        const m = await member([20000, 3000]);
         const { ids } = await team(2, { members: { 1: m } });
         await leaveByCard([ids[1]!], m);
+        const batch = await api<{ memberAvailable: { principal: number; bonus: number } }[]>(k.app, k.ctx.clerk, 'GET', `/api/frontdesk/visits/batch?ids=${ids[1]}`);
+        expect(batch.status, JSON.stringify(batch.body)).toBe(200);
+        expect(batch.body[0]!.memberAvailable).toMatchObject({ principal: 11200, bonus: 3000 });
+        const [x] = (await k.preview(ids)).members;
+        expect([x!.principalBalance, x!.bonusBalance]).toEqual([11200, 3000]);
+        if (lots) expect(x!.lots).toEqual([expect.objectContaining({ principal: 11200, bonus: 3000 })]);
         expect((await k.settle(ids)).res.status).toBe(200);
-        const info = (await api(k.app, k.ctx.owner, 'GET', `/api/members/${m}`)).body as { stats?: { totalConsumed: number; consumeCount: number } };
+      });
+      await step('门店之间的储值结算、会员资料累计：钱是二店收的，在本店离场再一起结，只算一次', async () => {
+        const [two] = await k.ctx.sql<{ id: number }[]>`INSERT INTO stores (code, name, entity_id) SELECT 'S2', '二店', entity_id FROM stores WHERE id = 1 RETURNING id::int AS id`;
+        const m = await d.member(`跨店团员${s.on ? 1 : 0}`);
+        await runInStore(two!.id, () => topUp(m, 20000));
+        const pairs = async () =>
+          (
+            await storeSettlement(k.ctx.sql, k.today, k.today, [
+              { id: 1, code: 'S1', name: '本店' },
+              { id: two!.id, code: 'S2', name: '二店' },
+            ])
+          ).pairs;
+        const { ids } = await team(2, { members: { 1: m } });
+        await leaveByCard([ids[1]!], m);
+        const once = [{ homeStoreId: two!.id, spendStoreId: 1, count: 1, principal: 8800, bonus: 0 }];
+        expect(await pairs()).toEqual(once);
+        const r = await k.settle(ids);
+        expect(r.res.status).toBe(200);
+        expect(await pairs()).toEqual(once);
+        const info = (await api(k.app, k.ctx.owner, 'GET', `/api/members/${m}`)).body;
         expect(JSON.stringify(info)).toContain('"totalConsumed":8800');
-        const stores = await k.ctx.sql<{ id: number; code: string; name: string }[]>`SELECT id::int AS id, code, name FROM stores ORDER BY id`;
-        const report = await storeSettlement(k.ctx.sql, k.today, k.today, stores as never);
-        expect(report.pairs).toEqual([]);
+        await voidIt((r.res.body as CheckoutDetail).id);
+        expect(await pairs()).toEqual([]);
       });
     });
 
