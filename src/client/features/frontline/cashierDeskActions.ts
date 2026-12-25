@@ -50,6 +50,7 @@ import {
   type PayStep,
   type StagedReduce,
 } from './cashierDeskModel';
+import { askWhy } from './cashierDeskReason';
 import { discountAmountOf } from '@shared/bill-adjust';
 import type { ReduceDraft } from './cashierDeskAdjust';
 import { moveBlock } from '../frontdesk/MoveLinesDialog';
@@ -913,17 +914,13 @@ export function cashierDeskCommands({
     if (countCard) return toast({ tone: 'error', title: '整单免掉不能和次卡一起用', body: '先撤销次卡，再整单免掉' });
     if (activeReduce) return toast({ tone: 'info', title: '已经有整单减免了', body: '先撤销那一笔，再整单免掉' });
     if (typed !== null && !(await confirmWaive(askFor, typed, baseOf(d)))) return;
-    const reason =
-      (
-        await askFor({
-          title: '整单免掉',
-          prompt: `${baseOf(d) < d ? '团购券抵掉的以外全免' : `应收 ${formatYuan(d)} 全免`}，原因是？收款时值班经理当场授权`,
-          options: ['服务补偿', '客诉补偿', '老客', '活动'].map((r) => ({ label: r, value: r })),
-          placeholder: '也可以直接敲原因',
-        })
-      )?.trim() ?? '';
+    const reason = await askWhy(askFor, toast, {
+      title: '整单免掉',
+      prompt: `${baseOf(d) < d ? '团购券抵掉的以外全免' : `应收 ${formatYuan(d)} 全免`}，原因是？收款时值班经理当场授权`,
+      placeholder: '也可以直接敲原因',
+      picks: ['服务补偿', '客诉补偿', '老客', '活动'],
+    });
     if (!reason) return;
-    if (reason.length < 2) return toast({ tone: 'error', title: '原因写清楚一点', body: '至少 2 个字' });
     if (perkCoupon) perks.setPerk(null);
     perks.setWaive({ key: teamKey, reason: reason.slice(0, WAIVE_REASON_MAX) });
     toast({ tone: 'success', title: '整单免掉记下了，还没授权', body: '按 F12 收款时带成一笔「优惠 / 免单」，回车请值班经理当场授权；不免了在账单上撤销' });
