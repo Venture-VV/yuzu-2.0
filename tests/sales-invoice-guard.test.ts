@@ -9,6 +9,7 @@ import type { Actor } from '../src/server/lib/context';
 import { checkout, type CheckoutInputData } from '../src/server/modules/frontdesk/checkout';
 import { checkin } from '../src/server/modules/frontdesk/visits';
 import { activeRechargeInvoices } from '../src/server/modules/sales-invoices';
+import { pinBusinessDayAwayFromNow } from './business-day-pin';
 import { api, createMember, PASSWORD, rechargeBody, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -17,6 +18,7 @@ const yuan = (n: number) => n * 100;
 
 beforeAll(async () => {
   ctx = await setup();
+  await pinBusinessDayAwayFromNow(ctx);
   const r = (await api(ctx.app, ctx.clerk, 'GET', '/api/membership/rules')).body as MembershipRules;
   expect((await api(ctx.app, ctx.owner, 'PUT', '/api/membership/rules', { ...r, firstRechargeMinCents: yuan(100), topUpMinCents: yuan(100) })).status).toBe(200);
   expect((await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'K', from: 1, to: 20, width: 3, zone: 'male' })).status).toBe(200);
@@ -69,6 +71,30 @@ describe('退过储值的充值', () => {
     const red = (await api(ctx.app, ctx.owner, 'GET', '/api/erp/sales-invoices?status=red')).body;
     expect((red.rows as { id: number }[]).find((r) => r.id === again)).toMatchObject({ sourceReduced: true, sourceVoided: false });
     expect(red.counts.redFlag).toBe(1);
+  });
+
+  it('退储值还没提交时来登记：等它提交，按减去已退的金额核对，不会照原来的全额开出去', async () => {
+    const m = await createMember(ctx, '同时退开');
+    const rc = await recharge(m.id, yuan(500));
+    const id = await requested(rc.id, yuan(500));
+    let commit!: () => void;
+    const held = new Promise<void>((r) => (commit = r));
+    let written!: () => void;
+    const ready = new Promise<void>((r) => (written = r));
+    const refunding = ctx.sql.begin(async (tx) => {
+      const [r] = await tx<{ id: number }[]>`
+        INSERT INTO member_refunds (refund_no, member_id, principal, reason, operator_id, approved_by, business_date, client_key, request_hash)
+        VALUES ('TC-RACE-1', ${m.id}, ${yuan(100)}, '并发用例', ${ctx.clerkId}, ${ctx.ownerId}, ${today}, ${randomUUID()}, 'x') RETURNING id`;
+      await tx`INSERT INTO member_refund_lines (refund_id, source, recharge_id, method, amount) VALUES (${r!.id}, 'recharge', ${rc.id}, 'cash', ${yuan(100)})`;
+      written();
+      await held;
+    });
+    await ready;
+    const issuing = issue(id, '26440000000000000203');
+    await expect.poll(async () => (await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted`)[0]!.n, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
+    commit();
+    await refunding;
+    expect((await issuing).body.error.code).toBe('SOURCE_CHANGED');
   });
 });
 
