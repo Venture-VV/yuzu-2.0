@@ -31,7 +31,7 @@ import { activeAdjustmentsOf } from './bill-adjustments';
 import { lessLeaveDiscounts, roundOffPlanOf, serviceFeePlanOf } from './checkout-charges';
 import { businessDate, loadFrontdeskRules } from './common';
 import { assertVisitNotClosedBy } from './who-did';
-import { groupBuyHoldsOf, lineNetsOf } from './group-buy-holds';
+import { giftRoomOf, groupBuyHoldsOf, lineNetsOf } from './group-buy-holds';
 import { lineDiscountsOf } from './line-discount-read';
 import { giftCutOf, massageGiftOf } from './massage-gift';
 import { depositsOf } from './tag-deposit-read';
@@ -277,6 +277,11 @@ export async function previewCheckout(
     // 按摩礼遇（店主 2026-12-12 至 12-13，massage-gift.ts，与结账同一个算法）：团队套餐算好以后，按每张牌按摩打完折的金额减裸票；
     // 打过折的门票、团队套餐抵到的门票不减，团队套餐与登记的团购券抵掉的按摩算 0。减掉的算进这位客人的单项打折（门票那一行的自动折扣）
     const holds = await groupBuyHoldsOf(tx, ids);
+    const lineNet = await lineNetsOf(
+      tx,
+      rows.map((r) => Number(r.billId)),
+      holds.flatMap((h) => h.lineIds ?? []),
+    );
     // 团员结账离场时打过的会员折扣（CX104，与结账同一个算法）：照离场时存的落到那几行，算进这位客人的单项打折；折过的门票不再减按摩礼遇
     const ticketTaken = (v: (typeof visits)[number]) =>
       !!v.ticket?.discount || (dealPlan.visits.get(Number(v.visitId))?.ticketCovered ?? 0) > 0 || holds.some((h) => h.coverTicket && h.visitId === Number(v.visitId));
@@ -302,6 +307,7 @@ export async function previewCheckout(
         cards: v.ticket?.pick?.cards ?? null,
         ticketExcluded: !!v.ticket?.discount || (dealPlan.visits.get(Number(v.visitId))?.ticketCovered ?? 0) > 0 || leave.tickets.has(Number(v.visitId)),
         dealCovered: dealPlan.visits.get(Number(v.visitId))?.lineCovered,
+        room: giftRoomOf(holds, Number(v.visitId), v.ticket?.amount ?? 0, lineNet),
       })),
       { holdLineIds: new Set(holds.flatMap((h) => h.lineIds ?? [])), off: opts.massageGift === false },
     );
@@ -332,11 +338,6 @@ export async function previewCheckout(
       leave.byVisit,
     );
     // 团购券收款前登记（8.3.34 I19）：按此刻的明细算每张抵多少；抵掉的明细由 couponLines 排除，抵掉的门票在下面排除（AY12：先减按摩礼遇，团购券抵剩下的）
-    const lineNet = await lineNetsOf(
-      tx,
-      rows.map((r) => Number(r.billId)),
-      holds.flatMap((h) => h.lineIds ?? []),
-    );
     const ticketNet = new Map(visits.map((v) => [Number(v.visitId), v.ticket ? v.ticket.amount - (v.ticket.discount?.discount ?? 0) - giftCutOf(gift, Number(v.visitId)) : 0]));
     const dueNow = visitsOut.reduce((s, v) => s + v.amount, 0) - lineDiscounts.total - ticketDiscountTotal - dealCoveredTotal - giftTotal - leave.total;
     // 团队套餐的成交价与保底差额不再用团购券（通用代金券）、整单打折（TD10）

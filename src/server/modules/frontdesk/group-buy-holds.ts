@@ -68,6 +68,15 @@ export async function groupBuyHoldsOf(db: Db, visitIds: number[]): Promise<Group
   }));
 }
 
+/**
+ * 按摩礼遇还能减这张门票多少（massage-gift.ts 的 room）：团员离场时券已经抵过这张门票的（leaveCents，CX100），留够券抵的那些；
+ * 没有这样的券不限。ticket 是此刻的门票，lineNet 是券一起抵的那几行此刻的金额
+ */
+export function giftRoomOf(holds: readonly GroupBuyHold[], visitId: number, ticket: number, lineNet: ReadonlyMap<number, number>): number | undefined {
+  const h = holds.find((x) => x.visitId === visitId && x.coverTicket && x.leaveCents != null);
+  return h ? Math.max(0, ticket + (h.lineIds ?? []).reduce((n, id) => n + (lineNet.get(id) ?? 0), 0) - h.leaveCents!) : undefined;
+}
+
 /** 这几张账单上有效明细此刻的金额（扣掉有效的单项打折）：只查给出的几行 */
 export async function lineNetsOf(db: Db, billIds: number[], lineIds: number[]): Promise<Map<number, number>> {
   if (billIds.length === 0 || lineIds.length === 0) return new Map();

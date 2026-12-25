@@ -75,7 +75,7 @@ import {
 } from './checkout-charges';
 import { loadTicketPick, pickVisitTicket, ticketDetailOf } from './ticket-pick';
 import { assertOpen, businessDate, closeGroupIfEmpty, hashRequest, loadFrontdeskRules, lockGroups, lockVisits, nextDocNo, runIdempotent, saveKey } from './common';
-import { assertHoldPayments, groupBuyHoldsOf, lineNetsOf, settleGroupBuyHolds } from './group-buy-holds';
+import { assertHoldPayments, giftRoomOf, groupBuyHoldsOf, lineNetsOf, settleGroupBuyHolds } from './group-buy-holds';
 import { lineDiscountsOf } from './line-discount-read';
 import { insertAutoDiscount } from './line-discounts';
 import { giftMassageLines, massageGiftOf } from './massage-gift';
@@ -415,6 +415,11 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
     // 按摩礼遇（店主 2026-12-12 至 12-13，massage-gift.ts，与核对同一个算法）：来访、账单已锁，按此刻每张牌按摩打完折的金额减裸票。
     // 减掉的与门票打折一样算进服务费的基数、团购券、抹零（ticketCuts）与单项打折合计；门票挂上以后记成那一行的自动折扣
     const holds = await groupBuyHoldsOf(tx, ids);
+    const holdLines = await lineNetsOf(
+      tx,
+      billIds,
+      holds.flatMap((h) => h.lineIds ?? []),
+    );
     // 团员结账离场时打过的会员折扣（CX104，与核对同一个算法）：照离场时存的落到那几行，和团队套餐抵扣、按摩礼遇一样算进单项打折合计，
     // 门票挂上以后记成那几行的自动折扣；折过的门票不再减按摩礼遇，这几行不再进会员折扣、券、次卡
     const leave = await leaveDiscountsOf(
@@ -437,6 +442,7 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
         cards: r.pick.cards,
         ticketExcluded: ticketDiscounts.has(Number(r.id)) || (dealPlan.visits.get(Number(r.id))?.ticketCovered ?? 0) > 0 || leave.tickets.has(Number(r.id)),
         dealCovered: dealPlan.visits.get(Number(r.id))?.lineCovered,
+        room: giftRoomOf(holds, Number(r.id), r.ticket.amount, holdLines),
       })),
       { holdLineIds: new Set(holds.flatMap((h) => h.lineIds ?? [])), off: input.massageGift === false },
     );
@@ -486,11 +492,6 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
     const payments = scan.payments;
     const paid = assertRoundedSettled(payments, total - lineDiscountTotal, round.amount) + lineDiscountTotal + round.amount;
     // 团购券收款前登记（8.3.34 I19）：按结账这一刻算每张抵多少（与核对同一个算法），收款里要一张不落、金额一致（上面已读）
-    const holdLines = await lineNetsOf(
-      tx,
-      billIds,
-      holds.flatMap((h) => h.lineIds ?? []),
-    );
     const groupBuys = applyGroupBuys(holds, {
       lineNet: holdLines,
       ticketNet: new Map(priced.map((r) => [Number(r.id), r.ticket.amount - (ticketCuts.get(Number(r.id))?.discount ?? 0)])),

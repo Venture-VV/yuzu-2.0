@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect } from 'vitest';
 import type { CheckoutDetail } from '@shared/checkout';
 import type { VisitDetail } from '@shared/frontdesk';
+import type { GroupPackage } from '@shared/group-reception';
 import { api } from './helpers';
 import { test } from './steps';
 import { errorCode, teamLeaveKit, type TeamLeaveKit } from './team-leave-kit';
@@ -291,6 +292,52 @@ test('团购券与服务费、抹零、反结账', async ({ step }) => {
     expect(end.res.status, JSON.stringify(end.res.body)).toBe(200);
     expect(couponsPaid(end.res.body)).toEqual([[code, 3000]]);
     await k.booksOk();
+  });
+
+  await step('抵门票的券：同行多出来的按摩礼遇不再减这张门票（离场时已经抵过），整团照样能结；自己的按摩减掉的那截照旧减，券抵剩下的', async () => {
+    const spa = await k.newItem('按摩整套', 160_000);
+    await k.ctx.sql`UPDATE service_items SET catalog_key = 'massage|大堂|按摩|按摩整套' WHERE id = ${spa.id}`;
+    const pkg = await api<GroupPackage[]>(k.app, k.ctx.owner, 'POST', '/api/group-packages', {
+      code: 'GBC-SELF',
+      name: 'GBC-SELF',
+      defaultPayMode: 'partial_self',
+      rules: { coverTicket: false, includedCategories: [], includedItemIds: [k.tea.id] },
+    });
+    expect(pkg.status, JSON.stringify(pkg.body)).toBe(200);
+    const packageId = pkg.body.find((p) => p.code === 'GBC-SELF')!.id;
+    const ticketOf = async (all: number[], id: number) => (await k.preview(all)).visits.find((v) => v.visitId === id)!.ticket!;
+    const finish = async (ids: number[], code: string, amount: number) => {
+      const end = await k.settle(ids);
+      expect(end.res.status, JSON.stringify(end.res.body)).toBe(200);
+      expect(couponsPaid(end.res.body)).toEqual([[code, amount]]);
+      await k.booksOk();
+    };
+
+    // 门票全用券抵了先走；主手牌的按摩满三张：自己一张，多的两张只减得到第三位
+    const a = await k.team(3, { fruitFor: [], booking: { packageId } });
+    const full = (await ticketOf([a.ids[1]!], a.ids[1]!)).amount;
+    const code = await held(a.ids[1]!, 200_000, { coverTicket: true });
+    await left(a.ids[1]!, 0);
+    expect((await holds(a.ids[1]!))[0]!.leaveCents).toBe(full);
+    await k.post(a.ids[0]!, spa, 4);
+    const q = await k.preview(a.ids);
+    expect(q.visits.map((v) => !!v.ticket?.gift)).toEqual([true, false, true]);
+    expect(q.groupBuys).toMatchObject([{ amount: full, problem: null }]);
+    await finish(a.ids, code, full);
+
+    // 含餐的门票：离场时自己的按摩减掉裸票那截、券抵剩下的；最后还是这两样，不会因为用了券就把自己的礼遇丢了
+    const meal = (await k.ctx.sql<{ id: number }[]>`SELECT id::int AS id FROM ticket_types WHERE name = '含餐门票'`)[0]!.id;
+    const b = await k.team(3, { fruitFor: [], ticketTypeId: meal, booking: { packageId } });
+    await k.post(b.ids[1]!, spa, 2);
+    const own = await ticketOf([b.ids[1]!], b.ids[1]!);
+    expect(own.gift!.amount).toBeGreaterThan(0);
+    const rest = own.amount - own.gift!.amount;
+    expect(rest).toBeGreaterThan(0);
+    const code2 = await held(b.ids[1]!, 200_000, { coverTicket: true });
+    await left(b.ids[1]!, 320_000);
+    expect((await holds(b.ids[1]!))[0]!.leaveCents).toBe(rest);
+    expect((await ticketOf(b.ids, b.ids[1]!)).gift!.amount).toBe(own.gift!.amount);
+    await finish(b.ids, code2, rest);
   });
 
   await step('代付离场不是团员结账：离场以后照旧能登记、能撤，券照面值算', async () => {
