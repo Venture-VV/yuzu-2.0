@@ -9,7 +9,7 @@ import { api } from '../../lib/api';
 import { useErpRecorded } from '../../lib/erpPending';
 import { LoadFailed } from '../../components/LoadFailed';
 import { Badge, Button, Card, Notice } from '../../components/ui';
-import { useErpSubmit } from '../dept-items/useErpSubmit';
+import { useDeptSubmit } from '../dept-items/useDeptSubmit';
 
 const ORDER_URL = '/api/inventory/to-buy/order';
 
@@ -41,7 +41,7 @@ export function ToBuyPanel() {
 }
 
 function GroupRow({ g }: { g: ToBuyGroup }) {
-  const { submit, busy, error } = useErpSubmit('keeper_order');
+  const { submit, busy, error } = useDeptSubmit('keeper_order');
   // 上一次下单还没确认结果的先不让再下
   const unsettled = useErpRecorded(['keeper_order']).some((op) => (op.body as { supplierId?: number }).supplierId === g.supplier.id);
   return (

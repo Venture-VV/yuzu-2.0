@@ -14,7 +14,7 @@ import { formatDateTime } from '../../lib/utils';
 import { LoadFailed } from '../../components/LoadFailed';
 import { Dialog } from '../../components/Overlay';
 import { Badge, Button, Field, Input, Notice, Select, Skeleton } from '../../components/ui';
-import { useErpSubmit } from '../dept-items/useErpSubmit';
+import { useDeptSubmit } from '../dept-items/useDeptSubmit';
 
 const holdUrl = (lineId: number) => `/api/inventory/holds/${lineId}/act`;
 /** 这一行上一次调整还没确认结果：换个编号再来一次会多调一次，先锁住 */
@@ -31,7 +31,7 @@ export function LineHoldText({
   approved: boolean;
   canRequeue: boolean;
 }) {
-  const { submit, busy, error } = useErpSubmit('request_hold');
+  const { submit, busy, error } = useDeptSubmit('request_hold');
   const unsettled = useHoldUnsettled(line.id);
   const h = line.hold;
   if (!h || h.paused === 'buy') return null;
@@ -190,7 +190,7 @@ export function HoldAdjustDialog({ materialId, lineId, onClose }: { materialId: 
 }
 
 function Adjust({ from, others, onDone }: { from: HoldEntry; others: HoldEntry[]; onDone: () => void }) {
-  const { submit, busy, error } = useErpSubmit('request_hold');
+  const { submit, busy, error } = useDeptSubmit('request_hold');
   const unsettled = useHoldUnsettled(from.lineId);
   const targets = others.filter((l) => l.lineId !== from.lineId && l.needMilli > l.heldMilli);
   const [to, setTo] = useState(targets[0]?.lineId ?? 0);

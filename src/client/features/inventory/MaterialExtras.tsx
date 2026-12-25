@@ -15,6 +15,7 @@ import { MaterialImagesEditor } from '../shop/ProductImage';
 import { ShopImageImportButton } from '../shop/ShopImageImport';
 import { useShopMasterWrite } from '../shop/useShopMasterWrite';
 import { useInvalidateInventory } from './queries';
+import { DialogActions, TextField } from './formParts';
 
 /** 能不能用这几样：采购商城模块开着、有「物料档案」权限 */
 function useMaterialShopTools(): boolean {

@@ -3,7 +3,7 @@
 
 import { VIRTUAL_PLANNED_MONTHS_MAX } from '@shared/dept-cost';
 import { useState } from 'react';
-import { CalendarClock, Check, CircleStop, FilePen, Plus, RefreshCw, Undo2, X } from 'lucide-react';
+import { CalendarClock, Check, CircleStop, FilePen, Plus, RefreshCw, Undo2 } from 'lucide-react';
 import {
   VIRTUAL_ASSET_EVENT_LABELS,
   VIRTUAL_ASSET_KIND_LABELS,
@@ -17,7 +17,7 @@ import {
   type VirtualAssetKind,
 } from '@shared/dept-items';
 import { centsToInput, parseYuan } from '@shared/money';
-import { ApiError, errorMessage } from '../../lib/api';
+import { ApiError } from '../../lib/api';
 import { useErpPending } from '../../lib/erpPending';
 import { useSession } from '../../lib/session';
 import { useResetOnOpen } from '../../lib/useResetOnOpen';
@@ -27,9 +27,12 @@ import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { Money } from '../../components/Money';
 import { Dialog, Sheet } from '../../components/Overlay';
 import { ReasonDialog } from '../../components/ReasonDialog';
-import { Badge, Button, Card, Field, IconButton, InfoItem, Input, MoneyInput, Notice, Segmented, Select, Skeleton, Spinner, Textarea } from '../../components/ui';
+import { Badge, Button, Card, Field, InfoItem, Input, Notice, Segmented, Select } from '../../components/ui';
 import { useVirtualAsset, useVirtualAssets } from './queries';
-import { useErpSubmit } from './useErpSubmit';
+import { useDeptSubmit } from './useDeptSubmit';
+import { DialogActions, ValueOptions, RowOptions, TextField, MoneyField, AreaField } from '../inventory/formParts';
+import { waiting } from '../inventory/listParts';
+import { SheetClose, waitingSheet } from '../inventory/sheetParts';
 
 type People = { id: number; name: string }[];
 const URL = '/api/erp/virtual-assets';
@@ -72,45 +75,42 @@ export function VirtualAssetsView({ dept, people, onOpen }: { dept: { id: number
           还要用的点开选「续费」，不用了的选「停用」。
         </Notice>
       )}
-      {q.isPending ? (
-        <Skeleton className="h-48" />
-      ) : q.error ? (
-        <Notice tone="error" title={errorMessage(q.error)} />
-      ) : q.data.items.length === 0 ? (
-        <EmptyState
-          art="calm"
-          title={filter === 'stopped' ? '没有停用的虚拟资产' : '还没有登记虚拟资产'}
-          description={filter === 'stopped' ? undefined : '部门自己买的软件、会员、账号、域名登记在这里，到期前会提醒保管人。不占库存。'}
-        />
-      ) : (
-        <Card className="overflow-hidden">
-          <ul className="divide-y divide-line/70">
-            {q.data.items.map((a) => (
-              <li key={a.id}>
-                <button
-                  type="button"
-                  onClick={() => onOpen(a.id)}
-                  className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-4 py-3 text-left hover:bg-paper-2"
-                  data-testid={`virtual-${a.id}`}
-                >
-                  <span className="min-w-0">
-                    <span className="block text-[14px] font-bold [overflow-wrap:anywhere]">{a.name}</span>
-                    <span className="block text-[12px] leading-relaxed text-ink-3">
-                      {VIRTUAL_ASSET_KIND_LABELS[a.kind]} · <span className="whitespace-nowrap">{a.expiresOn ? `到期 ${a.expiresOn}` : '长期有效'}</span> · 保管人 {a.keeper.name}
-                      {!a.keeper.active && '（已离职）'}
-                      {a.platform && ` · ${a.platform}`}
+      {waiting(q, 'h-48') ??
+        (q.data!.items.length === 0 ? (
+          <EmptyState
+            art="calm"
+            title={filter === 'stopped' ? '没有停用的虚拟资产' : '还没有登记虚拟资产'}
+            description={filter === 'stopped' ? undefined : '部门自己买的软件、会员、账号、域名登记在这里，到期前会提醒保管人。不占库存。'}
+          />
+        ) : (
+          <Card className="overflow-hidden">
+            <ul className="divide-y divide-line/70">
+              {q.data!.items.map((a) => (
+                <li key={a.id}>
+                  <button
+                    type="button"
+                    onClick={() => onOpen(a.id)}
+                    className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-4 py-3 text-left hover:bg-paper-2"
+                    data-testid={`virtual-${a.id}`}
+                  >
+                    <span className="min-w-0">
+                      <span className="block text-[14px] font-bold [overflow-wrap:anywhere]">{a.name}</span>
+                      <span className="block text-[12px] leading-relaxed text-ink-3">
+                        {VIRTUAL_ASSET_KIND_LABELS[a.kind]} · <span className="whitespace-nowrap">{a.expiresOn ? `到期 ${a.expiresOn}` : '长期有效'}</span> · 保管人 {a.keeper.name}
+                        {!a.keeper.active && '（已离职）'}
+                        {a.platform && ` · ${a.platform}`}
+                      </span>
                     </span>
-                  </span>
-                  <span className="flex flex-wrap items-center justify-end gap-1.5">
-                    <ExpiryBadge a={a} />
-                    {a.status !== 'active' && <Badge tone={STATUS_TONE[a.status]}>{VIRTUAL_ASSET_STATUS_LABELS[a.status]}</Badge>}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      )}
+                    <span className="flex flex-wrap items-center justify-end gap-1.5">
+                      <ExpiryBadge a={a} />
+                      {a.status !== 'active' && <Badge tone={STATUS_TONE[a.status]}>{VIRTUAL_ASSET_STATUS_LABELS[a.status]}</Badge>}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        ))}
       <AssetForm
         open={adding}
         onClose={() => setAdding(false)}
@@ -139,7 +139,7 @@ const blank = (today: string, keeperId: number) => ({
 /** 登记与修改共用一张表 */
 function AssetForm({ open, onClose, people, deptId, hint, editing }: { open: boolean; onClose: () => void; people: People; deptId: number; hint?: string; editing?: VirtualAssetDetail }) {
   const session = useSession();
-  const { submit, busy, error, clearError } = useErpSubmit('virtual_asset');
+  const { submit, busy, error, clearError } = useDeptSubmit('virtual_asset');
   const pending = useErpPending(['virtual_asset']);
   const [f, setF] = useState(() => blank(session.calendarToday, session.staff.id));
   useResetOnOpen(open, () => {
@@ -216,70 +216,45 @@ function AssetForm({ open, onClose, people, deptId, hint, editing }: { open: boo
       footer={
         <>
           {problem && <p className="min-w-0 basis-full self-center text-[12.5px] sm:flex-1 sm:basis-40 text-ink-2">{problem}</p>}
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} disabled={!!problem} onClick={() => void save()} data-testid="virtual-save">
-            {editing ? '保存' : '登记'}
-          </Button>
+          <DialogActions onCancel={onClose} busy={busy} disabled={!!problem} onConfirm={save} testId="virtual-save" confirmLabel={editing ? '保存' : '登记'} />
         </>
       }
     >
       <div className="space-y-3">
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="名称" htmlFor="va-name">
-            <Input id="va-name" value={f.name} maxLength={60} onChange={(e) => set({ name: e.target.value })} placeholder="例如：剪辑软件年费会员" data-testid="virtual-name" />
-          </Field>
+          <TextField label="名称" id="va-name" value={f.name} onValue={(v) => set({ name: v })} maxLength={60} placeholder="例如：剪辑软件年费会员" data-testid="virtual-name" />
           <Field label="类型" htmlFor="va-kind">
             <Select id="va-kind" value={f.kind} onChange={(e) => set({ kind: e.target.value as VirtualAssetKind })}>
-              {VIRTUAL_ASSET_KINDS.map((k) => (
-                <option key={k} value={k}>
-                  {VIRTUAL_ASSET_KIND_LABELS[k]}
-                </option>
-              ))}
+              <ValueOptions values={VIRTUAL_ASSET_KINDS} labels={VIRTUAL_ASSET_KIND_LABELS} />
             </Select>
           </Field>
-          <Field label="平台 / 供应商（选填）" htmlFor="va-platform">
-            <Input id="va-platform" value={f.platform} maxLength={40} onChange={(e) => set({ platform: e.target.value })} />
-          </Field>
-          <Field label="账号（选填）" htmlFor="va-account" hint="只写登录名，不要写密码">
-            <Input id="va-account" value={f.account} maxLength={60} autoComplete="off" onChange={(e) => set({ account: e.target.value })} />
-          </Field>
+          <TextField label="平台 / 供应商（选填）" id="va-platform" value={f.platform} onValue={(v) => set({ platform: v })} maxLength={40} />
+          <TextField label="账号（选填）" id="va-account" value={f.account} onValue={(v) => set({ account: v })} maxLength={60} autoComplete="off" hint="只写登录名，不要写密码" />
           <Field label="保管人" htmlFor="va-keeper" hint="到期前提醒这个人">
             <Select id="va-keeper" value={f.keeperId} onChange={(e) => set({ keeperId: e.target.value })} data-testid="virtual-keeper">
               <option value="">请选择</option>
               {editing && !people.some((p) => p.id === editing.keeper.id) && <option value={editing.keeper.id}>{editing.keeper.name}（已离职）</option>}
-              {people.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
+              <RowOptions rows={people} />
             </Select>
           </Field>
-          {!costHidden && (
-            <Field label="费用（元）" htmlFor="va-cost" hint="报销照旧走费用报销，这里只记账">
-              <MoneyInput id="va-cost" value={f.cost} onChange={(e) => set({ cost: e.target.value })} data-testid="virtual-cost" />
-            </Field>
-          )}
-          <Field label="购买日期" htmlFor="va-bought">
-            <Input id="va-bought" type="date" value={f.boughtOn} max={session.calendarToday} onChange={(e) => set({ boughtOn: e.target.value })} />
-          </Field>
+          {!costHidden && <MoneyField label="费用（元）" id="va-cost" value={f.cost} onValue={(v) => set({ cost: v })} data-testid="virtual-cost" hint="报销照旧走费用报销，这里只记账" />}
+          <TextField label="购买日期" id="va-bought" type="date" value={f.boughtOn} onValue={(v) => set({ boughtOn: v })} max={session.calendarToday} />
           <Field label="到期日" htmlFor="va-expires" hint="长期有效的不用填">
             <Input id="va-expires" type="date" value={f.expiresOn} min={f.boughtOn || undefined} onChange={(e) => set({ expiresOn: e.target.value })} data-testid="virtual-expires" />
           </Field>
-          {f.expiresOn && (
-            <Field label="到期前几天提醒" htmlFor="va-remind">
-              <Input id="va-remind" inputMode="numeric" value={f.remindDays} onChange={(e) => set({ remindDays: e.target.value })} />
-            </Field>
-          )}
+          {f.expiresOn && <TextField label="到期前几天提醒" id="va-remind" inputMode="numeric" value={f.remindDays} onValue={(v) => set({ remindDays: v })} />}
           {!f.expiresOn && (
-            <Field label="打算用几个月（选填）" htmlFor="va-planned" hint="每月成本按这么久平摊；不填就全算在购买那个月">
-              <Input id="va-planned" inputMode="numeric" value={f.plannedMonths} onChange={(e) => set({ plannedMonths: e.target.value.replace(/\D/g, '') })} data-testid="virtual-planned" />
-            </Field>
+            <TextField
+              label="打算用几个月（选填）"
+              id="va-planned"
+              hint="每月成本按这么久平摊；不填就全算在购买那个月"
+              inputMode="numeric"
+              value={f.plannedMonths}
+              onValue={(v) => set({ plannedMonths: v.replace(/\D/g, '') })}
+              data-testid="virtual-planned"
+            />
           )}
-          <Field label="备注（选填）" htmlFor="va-note" className="sm:col-span-2">
-            <Textarea id="va-note" rows={2} maxLength={200} value={f.note} onChange={(e) => set({ note: e.target.value })} />
-          </Field>
+          <AreaField label="备注（选填）" id="va-note" rows={2} maxLength={200} value={f.note} onValue={(v) => set({ note: v })} fieldClassName="sm:col-span-2" />
         </div>
         {error && <Notice tone="error" title={error} />}
       </div>
@@ -288,7 +263,7 @@ function AssetForm({ open, onClose, people, deptId, hint, editing }: { open: boo
 }
 
 function RenewDialog({ a, open, onClose }: { a: VirtualAssetDetail; open: boolean; onClose: () => void }) {
-  const { submit, busy, error, clearError } = useErpSubmit('virtual_asset');
+  const { submit, busy, error, clearError } = useDeptSubmit('virtual_asset');
   const [expiresOn, setExpiresOn] = useState('');
   const [cost, setCost] = useState('');
   const [note, setNote] = useState('');
@@ -310,15 +285,11 @@ function RenewDialog({ a, open, onClose }: { a: VirtualAssetDetail; open: boolea
       footer={
         <>
           {problem && <p className="min-w-0 basis-full self-center text-[12.5px] sm:flex-1 sm:basis-40 text-ink-2">{problem}</p>}
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button
-            variant="primary"
-            loading={busy}
+          <DialogActions
+            onCancel={onClose}
+            busy={busy}
             disabled={!!problem}
-            data-testid="virtual-renew-save"
-            onClick={async () => {
+            onConfirm={async () => {
               const ok = await submit({
                 url: `${URL}/${a.id}/act`,
                 body: { action: 'renew', expectedVersion: a.version, expiresOn, costCents: cents, note: note.trim() },
@@ -327,9 +298,9 @@ function RenewDialog({ a, open, onClose }: { a: VirtualAssetDetail; open: boolea
               });
               if (ok) onClose();
             }}
-          >
-            登记续费
-          </Button>
+            testId="virtual-renew-save"
+            confirmLabel="登记续费"
+          />
         </>
       }
     >
@@ -338,13 +309,9 @@ function RenewDialog({ a, open, onClose }: { a: VirtualAssetDetail; open: boolea
           <Field label="新的到期日" htmlFor="va-renew-date" hint={a.expiresOn ? `原来是 ${a.expiresOn}` : undefined}>
             <Input id="va-renew-date" type="date" value={expiresOn} min={a.expiresOn ?? undefined} onChange={(e) => setExpiresOn(e.target.value)} data-testid="virtual-renew-date" />
           </Field>
-          <Field label="续费费用（元）" htmlFor="va-renew-cost">
-            <MoneyInput id="va-renew-cost" value={cost} onChange={(e) => setCost(e.target.value)} />
-          </Field>
+          <MoneyField label="续费费用（元）" id="va-renew-cost" value={cost} onValue={setCost} />
         </div>
-        <Field label="说明（选填）" htmlFor="va-renew-note">
-          <Input id="va-renew-note" value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} />
-        </Field>
+        <TextField label="说明（选填）" id="va-renew-note" value={note} onValue={setNote} maxLength={200} />
         {error && <Notice tone="error" title={error} />}
       </div>
     </Dialog>
@@ -386,7 +353,7 @@ function eventText(e: VirtualAssetEvent): string {
 
 function AssetDetail({ id, people, onClose }: { id: number; people: People; onClose: () => void }) {
   const q = useVirtualAsset(id);
-  const { submit, busy, error } = useErpSubmit('virtual_asset');
+  const { submit, busy, error } = useDeptSubmit('virtual_asset');
   const [dialog, setDialog] = useState<'edit' | 'renew' | 'stop' | 'return' | null>(null);
   // 刚才还看得到、现在 404：自己把保管人换成了别人，不是出错
   if (q.data && q.error instanceof ApiError && q.error.status === 404)
@@ -398,13 +365,7 @@ function AssetDetail({ id, people, onClose }: { id: number; people: People; onCl
         <Button onClick={onClose}>关闭</Button>
       </div>
     );
-  if (q.error) return <Notice tone="error" title={errorMessage(q.error)} className="m-5" />;
-  if (!q.data)
-    return (
-      <div className="flex flex-1 items-center justify-center">
-        <Spinner />
-      </div>
-    );
+  if (q.error || !q.data) return waitingSheet(q);
   const a = q.data;
   const act = (body: Record<string, unknown>, label: string, done: string) => submit({ url: `${URL}/${a.id}/act`, body: { expectedVersion: a.version, ...body }, summary: `${label} ${a.name}`, done });
   const any = a.can.edit || a.can.decide || a.can.cancel || a.can.renew || a.can.stop;
@@ -423,9 +384,7 @@ function AssetDetail({ id, people, onClose }: { id: number; people: People; onCl
             <ExpiryBadge a={a} />
           </div>
         </div>
-        <IconButton label="关闭" onClick={onClose} className="-mt-1 -mr-2">
-          <X className="size-[18px]" />
-        </IconButton>
+        <SheetClose onClose={onClose} className="-mt-1 -mr-2" />
       </header>
       <div className="scroll-thin min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
         <ErpPendingPanel types={['virtual_asset']} />
