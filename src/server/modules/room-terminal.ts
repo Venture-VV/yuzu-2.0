@@ -400,7 +400,7 @@ export async function bindRoomTypes(db: Db, opts?: { allowGuestRooms?: boolean }
     ORDER BY f.sort_order, f.code, coalesce(sp.bed_no, sp.code)`;
   const types = new Map<string, { key: string; label: string; order: [number, number, number]; rooms: TerminalBindRoom[] }>();
   for (const r of rows) {
-    // 座位屏（技师板块第 6 批，JF17）：休息大厅的床位也能绑，按排分（L1 排……，与房态中心一样），排在技师房后面
+    // 休息大厅的床位也能绑（JF17），按排分（L1 排……，与房态中心一样），排在技师房后面
     const lobby = isLobbyBusinessType(r.businessType);
     const guestRoom = Boolean(opts?.allowGuestRooms && r.businessType === '客房');
     // 价格表组头选了「派」技师的房（JG57）与技师服务类业态一样能绑；对客按摩 APK 另外放行「客房」
@@ -414,7 +414,7 @@ export async function bindRoomTypes(db: Db, opts?: { allowGuestRooms?: boolean }
         : r.categoryId !== null
           ? [0, Number(r.categorySort ?? 0), Number(r.categoryId)]
           : [1, TECHNICIAN_BUSINESS_TYPES.indexOf(r.businessType as (typeof TECHNICIAN_BUSINESS_TYPES)[number]), 0];
-    const label = lobby ? `座位屏 · ${row ? `${row}排` : r.businessType}` : guestRoom ? '客房' : (r.categoryName ?? r.businessType);
+    const label = lobby ? (row ? `休息大厅 · ${row}排` : r.businessType) : guestRoom ? '客房' : (r.categoryName ?? r.businessType);
     const group = types.get(key) ?? { key, label, order, rooms: [] };
     group.rooms.push({ ...roomOfRow(r), taken: r.terminalId === null ? null : { online: r.online, lastSeenAt: r.lastSeenAt, legacy: r.legacy } });
     types.set(key, group);
@@ -476,10 +476,10 @@ export async function bindDevice(deps: Deps, raw: unknown, ctx: OpContext, binda
         SELECT business_type, active, deleted_at IS NOT NULL AS deleted, coalesce(bed_no, code) AS code, display_name
         FROM spaces WHERE id = ${input.spaceId} AND store_id = ${store} FOR UPDATE`;
       if (!sp) throw notFound('房间不存在');
-      // 座位屏（技师板块第 6 批，JF17）：休息大厅的床位也能绑
+      // 休息大厅的床位也能绑（JF17）
       // 价格表组头选了「派」技师的房（JG57）也能绑；锁住这一间以后再读组头
       if (!sp.active || sp.deleted || !(isTechnicianBusinessType(sp.businessType) || isLobbyBusinessType(sp.businessType) || (await groupDispatchOf(tx, input.spaceId)))) {
-        throw unprocessable('NOT_TECHNICIAN_ROOM', '只能绑在用的技师服务房间（按摩、足浴、SPA 等，或价格表里房间类型选了「派」技师的）或休息大厅的床位（座位屏）', {
+        throw unprocessable('NOT_TECHNICIAN_ROOM', '只能绑在用的技师服务房间（按摩、足浴、SPA 等，或价格表里房间类型选了「派」技师的）或休息大厅的床位', {
           field: 'spaceId',
         });
       }
