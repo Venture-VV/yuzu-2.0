@@ -201,7 +201,7 @@ export function cashierDeskCommands({
       const r = await askFor({
         title: '外出',
         prompt: `手牌 ${x.tag.code} 外出中（${awayUntilText(x.awayLock.lockUntil, formatTime)}${x.awayLock.keepAt ? `，手牌放在${x.awayLock.keepAt}` : ''}），客人回来了？`,
-        options: [{ label: '回来了，解锁', sub: '可以接着消费；预付的钱留着结账时抵', value: 'unlock' }],
+        options: [{ label: '回来了，解锁', sub: '可以接着消费；收过的预付结账时自动算', value: 'unlock' }],
       });
       if (r !== 'unlock') return;
       const done = await backOp.submit((key) => ({
@@ -213,7 +213,7 @@ export function cashierDeskCommands({
       }));
       if (done) {
         refreshTeam([x.id]);
-        toast({ tone: 'success', title: `手牌 ${x.tag.code} 已解锁`, body: '客人可以接着消费；预付留着结账时抵' });
+        toast({ tone: 'success', title: `手牌 ${x.tag.code} 已解锁`, body: '客人可以接着消费；收过的预付结账时自动算' });
       }
       return;
     }

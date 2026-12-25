@@ -525,6 +525,9 @@ test('会员团员结账打会员折扣：小票写省多少，收的就是大�
   }
 });
 
+/** 页面的全页按键在画完以后才换成新的：等这一拍过去再按，不然按到上一屏的处理上 */
+const keysReady = (page: Page) => page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => setTimeout(r, 0))));
+
 // CX100（店主 2026-12-18「四种都照普通结账开」）会员卡那一种，细节 CX103
 test('团员结账刷会员卡：输消费密码、当场扣；主手牌一起结时自动抵、不再问密码，卡里余额不再动', async ({ page }, info) => {
   test.skip(info.project.name !== '门店电脑', '会收钱、改数据：只在门店电脑尺寸跑一次');
@@ -567,6 +570,20 @@ test('团员结账刷会员卡：输消费密码、当场扣；主手牌一起�
   // 客人输消费密码以后才扣
   await expect(page.getByTestId('pay-pin')).toBeVisible();
   expect(await balance()).toBe(500_000);
+  // 这一刻卡里的余额在别处变了：服务端拒绝，页面马上重取会员的余额（不等 30 秒的定时刷新），再按一次就成
+  const leave = '**/api/frontdesk/visits/*/team-leave';
+  await page.route(leave, (r) => r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'SPLIT_CHANGED', message: '余额刚刚有变化，请重新核对' } }) }));
+  await page.getByTestId('pay-pin').fill(PIN);
+  const refetched = page.waitForRequest((r) => r.url().includes('/api/frontdesk/checkout-preview?'), { timeout: 5_000 });
+  await page.getByTestId('pay-pin-ok').click();
+  await expect(page.getByText('余额刚刚有变化，请重新核对').first()).toBeVisible();
+  await refetched;
+  await page.unroute(leave);
+  await expect(page.getByTestId('pay-pin')).toHaveCount(0);
+  expect(await balance()).toBe(500_000);
+  await expect(summary).toHaveAttribute('data-ripe', 'true');
+  await keysReady(page);
+  await page.keyboard.press('Enter');
   await page.getByTestId('pay-pin').fill(PIN);
   await page.getByTestId('pay-pin-ok').click();
   const done = page.getByTestId('pay-done');

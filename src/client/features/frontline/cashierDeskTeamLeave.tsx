@@ -29,6 +29,7 @@ import { useFrontdeskOp } from '../frontdesk/pending';
 import type { PaymentBody } from '../frontdesk/payments';
 import { fk, useTeamLeavePlan } from '../frontdesk/queries';
 import type { Ask, Mate } from './cashierDeskModel';
+import { useStalePayRefresh } from './cashierDeskWallet';
 import { withPins } from './deskMember';
 
 type VisitOp = ReturnType<typeof useFrontdeskOp<VisitDetail>>;
@@ -226,6 +227,7 @@ export function useTeamLeave(o: { v: VisitDetail | null; askFor: AskFor; refresh
     if (leaveOp.state.phase === 'error') toast({ tone: 'error', title: '没离场成', body: leaveOp.state.message });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [leaveOp.state]);
+  useStalePayRefresh(leaveOp.state); // CX103：刷会员卡被拒（余额、额度、构成变了）马上重取，同结账
   useEffect(() => {
     if (preauthOp.state.phase === 'error') toast({ tone: 'error', title: '预授权没办成', body: preauthOp.state.message });
     // eslint-disable-next-line react-hooks/exhaustive-deps

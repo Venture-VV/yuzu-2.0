@@ -410,7 +410,7 @@ export function useCashierDeskAway(o: {
 
   /** 外出清单「回来」（CX31）：解锁（接口同锁牌外出那一问里的解锁） */
   const back = async (x: { visitId: number; tagCode: string }) => {
-    const r = await askFor({ title: '外出清单', prompt: `手牌 ${x.tagCode} 的客人回来了？`, options: [{ label: '解锁', sub: '可以接着消费；预付的钱留着结账时抵', value: 'unlock' }] });
+    const r = await askFor({ title: '外出清单', prompt: `手牌 ${x.tagCode} 的客人回来了？`, options: [{ label: '解锁', sub: '可以接着消费；收过的预付结账时自动算', value: 'unlock' }] });
     if (r !== 'unlock') return;
     const done = await listBackOp.submit((key) => ({
       url: `/api/frontdesk/visits/${x.visitId}/away-unlock`,
