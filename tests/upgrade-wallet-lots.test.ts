@@ -60,9 +60,12 @@ it('老会员升级、启用、分批：余额一分不差；回滚只在没人�
   expect((await sql`SELECT count(*)::int AS n FROM wallet_lots`)[0]).toEqual({ n: 0 });
 
   // 没人分批：能回滚、再升级
+  // 后来的 1129 有外键指着储值批次：照倒序先退 1130、1129
+  await rollback('1130_lot_refunds_validate.down.sql');
+  await rollback('1129_lot_refunds.down.sql');
   await rollback('1128_wallet_lots_validate.down.sql');
   await rollback('1127_wallet_lots.down.sql');
-  expect(await migrate(sql)).toEqual(['1127_wallet_lots.sql', '1128_wallet_lots_validate.sql']);
+  expect(await migrate(sql)).toEqual(['1127_wallet_lots.sql', '1128_wallet_lots_validate.sql', '1129_lot_refunds.sql', '1130_lot_refunds_validate.sql']);
 
   await sql`INSERT INTO settings (key, value) VALUES ('wallet_lots_from', '"2026-01-01"'::jsonb)`;
   expect(await sweepWalletLots(deps)).toBe(3);
