@@ -58,7 +58,7 @@ export function WalletLotsCard() {
         <p className="mt-3 text-[13px] text-ink-3">启用日期只有店主能改。</p>
       ) : (
         <div className="mt-4 space-y-3">
-          <Notice tone="warning" title="新的退款页面和退款审批上线以前先不要填">
+          <Notice tone="warning" title="退款审批上线以前先不要填">
             启用以后，原来按比例扣回赠金的退储值不能再用。
           </Notice>
           <Field label="启用日期（营业日）" htmlFor="wallet-lots-from" hint="只能填明天或以后；留空就是不启用。到了那一天就不能再改、不能停用">

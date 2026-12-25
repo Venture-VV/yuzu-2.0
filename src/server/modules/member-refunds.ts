@@ -35,7 +35,7 @@ import {
 } from '@shared/member-refunds';
 import type { RefundShiftOptions } from '@shared/checkout';
 import { formatYuan } from '@shared/money';
-import { previewLots } from './wallet-lots';
+import { previewLots, refundedLotsOf } from './wallet-lots';
 import { guard } from '../auth/guard';
 import { consumeMemberRefundGrant } from '../auth/grants';
 import { isUniqueViolation, type Db, type Tx } from '../db';
@@ -512,7 +512,8 @@ async function toDetail(db: Db, r: DetailRow): Promise<MemberRefundDetail> {
 export async function getMemberRefund(db: Db, id: number): Promise<MemberRefundDetail> {
   const [r] = await db<DetailRow[]>`${detailSql(db)} WHERE r.id = ${id}`;
   if (!r) throw notFound('退储值单不存在');
-  return toDetail(db, r);
+  const lots = await refundedLotsOf(db, id);
+  return { ...(await toDetail(db, r)), ...(lots.length ? { lots } : {}) };
 }
 
 /** 这位会员退过的（最近的在前，最多 50 张） */

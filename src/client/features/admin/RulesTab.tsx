@@ -17,6 +17,7 @@ import { Button, Card, Field, Input, MoneyInput, Notice, PendingBadge, SectionTi
 import { useInvSettings } from '../inventory/queries';
 import { ShiftModeCard } from './ShiftModeCard';
 import { TunablesCard } from './TunablesCard';
+import { LotRefundPolicyCard } from './LotRefundPolicyCard';
 import { WalletLotsCard } from './WalletLotsCard';
 import { SubPane } from '../../components/SubNav';
 import { AdminPage } from './AdminShell';
@@ -177,6 +178,8 @@ export function RulesTab() {
         </Card>
 
         <WalletLotsCard />
+
+        <LotRefundPolicyCard />
 
         <Card className="grid gap-5 p-5 md:grid-cols-2">
           <Field label="门店名称" htmlFor="r-store">

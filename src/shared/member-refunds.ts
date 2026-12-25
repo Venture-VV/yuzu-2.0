@@ -172,6 +172,8 @@ export interface MemberRefundDetail {
   businessDate: string;
   createdAt: string;
   lines: (RefundPlanLine & { method: PaymentMethod; ref: string; route: RefundRoute })[];
+  /** 按每笔充值退的：每一笔充了多少、花了多少、退多少（退款单打印用）；老办法退的没有 */
+  lots?: { docNo: string; date: string; paid: number; spent: number; out: number; converted: number; bonusVoid: number }[];
   /** 这次退回降了档（M73） */
   grade: { from: string; to: string } | null;
 }

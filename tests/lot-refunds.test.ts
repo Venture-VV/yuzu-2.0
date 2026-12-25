@@ -174,6 +174,7 @@ test('退最近一笔：应退为 0 的跳过、退前一笔；余额留着能�
   const r = await refund(m.id);
   expect(r.lines.map((l) => [l.docNo, l.amount])).toEqual([[first.docNo, 8000]]);
   expect([r.principal, r.converted, r.bonus]).toEqual([8000, 1000, 0]);
+  expect(r.lots!.map((l) => [l.paid, l.spent, l.out, l.converted])).toEqual([[10_000, 2000, 8000, 1000]]);
   await expect(undo(c.id)).rejects.toMatchObject({ code: 'LOT_REFUNDED' });
   expect(await total(m.id)).toBe(0);
   const flow = await ctx.sql<
@@ -247,7 +248,9 @@ test('合并搬来的按原充值单退：收款方式、单号都是原来那�
     ['recharge', p.plan.lines[1]!.id, 'cash', 2000, p.plan.lines[1]!.date],
   ]);
   expect(p.plan.lots[0]!.rechargeId).toBe(rc.id);
-  await refund(b.id, 'all');
+  const r = await refund(b.id, 'all');
+  // 退款单打印用的逐笔明细：写原来那笔的单号
+  expect(r.lots!.map((l) => [l.docNo, l.paid, l.spent, l.out, l.bonusVoid])).toEqual([[rc.docNo, 10_000, 0, 10_000, 500], [r.lots![1]!.docNo, 2000, 0, 2000, 0]]); // prettier-ignore
   const [line] = await ctx.sql<{ n: number }[]>`SELECT sum(amount)::int AS n FROM member_refund_lines WHERE recharge_id = ${rc.id}`;
   expect(line!.n).toBe(10_000);
   await assertSound();
