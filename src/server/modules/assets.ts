@@ -15,11 +15,10 @@ import { writeAudit } from '../lib/audit';
 import type { Actor, Deps } from '../lib/context';
 import { todayIn } from '../lib/dates';
 import { badRequest, conflict, notFound, unprocessable } from '../lib/errors';
-import { assertNotFenced, lockOpKey } from '../lib/fences';
 import { hashRequest } from '../lib/idempotency';
+import { hashedRef, submitOnce, type HashedRow } from '../lib/submit-once';
 import { nextDocNo, setTxTimeouts } from '../lib/tx';
 import { dateSchema, idParam, parse } from '../lib/validate';
-import { erpOpAbandoned } from './erp-ops';
 
 const CARD_SELECT = (db: Db) => db`
   SELECT c.id, c.asset_no, c.name, c.category, c.department_id, d.name AS department_name, c.location, c.keeper, c.original_cents,
@@ -122,15 +121,13 @@ export async function createAssets(deps: Deps, raw: unknown, actor: Actor, ip?: 
   const input = parse(CreateInput, raw);
   if (input.acquiredOn > todayIn(deps.config.timezone)) throw badRequest('取得日期不能晚于今天');
   const requestHash = hashRequest({ ...input, clientKey: undefined });
-  return deps.sql.begin(async (tx) => {
-    await setTxTimeouts(tx);
-    await lockOpKey(tx, input.clientKey);
-    await assertNotFenced(tx, input.clientKey, 'asset_card', erpOpAbandoned);
-    const existing = await tx<{ id: number; requestHash: string }[]>`SELECT id, request_hash FROM asset_cards WHERE client_key = ${input.clientKey} ORDER BY id`;
-    if (existing.length) {
-      if (existing[0]!.requestHash !== requestHash) throw conflict('IDEMPOTENCY_CONFLICT', '该操作编号已用于另一次建卡，请刷新页面后重新填写');
-      return { ids: existing.map((e) => Number(e.id)), replayed: true };
-    }
+  // 一次建几张的共用一个编号：查回的是那一次的全部
+  const find = async (db: Db) => {
+    const rows = await db<HashedRow[]>`SELECT id, request_hash FROM asset_cards WHERE client_key = ${input.clientKey} ORDER BY id`;
+    if (rows.length && rows[0]!.requestHash !== requestHash) throw conflict('IDEMPOTENCY_CONFLICT', '该操作编号已用于另一次建卡，请刷新页面后重新填写');
+    return rows.length ? rows.map((e) => Number(e.id)) : null;
+  };
+  const r = await submitOnce(deps.sql, { key: input.clientKey, type: 'asset_card', find }, async (tx) => {
     if (input.departmentId) {
       const [d] = await tx<{ active: boolean }[]>`SELECT active FROM departments WHERE id = ${input.departmentId}`;
       if (!d || !d.active) throw unprocessable('DEPARTMENT_INACTIVE', '使用部门不存在或已停用');
@@ -167,8 +164,9 @@ export async function createAssets(deps: Deps, raw: unknown, actor: Actor, ip?: 
       detail: { op: 'create', name: input.name, quantity: input.quantity, receiptLineId: input.receiptLineId },
       ip,
     });
-    return { ids, replayed: false };
+    return ids;
   });
+  return { ids: r.id, replayed: r.replayed };
 }
 
 const ChangeInput = z.discriminatedUnion('kind', [
@@ -241,20 +239,7 @@ async function liveResult(db: Db, id: number, departmentId: number | null): Prom
 }
 
 export async function getStocktake(db: Db, id: number): Promise<AssetStocktake> {
-  const [s] = await db<
-    {
-      id: number;
-      docNo: string;
-      departmentId: number | null;
-      departmentName: string | null;
-      status: 'open' | 'closed';
-      note: string;
-      startedByName: string;
-      startedAt: string;
-      closedAt: string | null;
-      result: StocktakeResult | null;
-    }[]
-  >`
+  const [s] = await db<(Omit<AssetStocktake, 'expected' | 'found' | 'missing' | 'extra' | 'scans'> & { result: StocktakeResult | null })[]>`
     SELECT t.id, t.doc_no, t.department_id, d.name AS department_name, t.status, t.note, s.display_name AS started_by_name, t.started_at, t.closed_at, t.result
     FROM asset_stocktakes t JOIN staff s ON s.id = t.started_by LEFT JOIN departments d ON d.id = t.department_id WHERE t.id = ${id}`;
   if (!s) throw notFound('盘点不存在');
@@ -299,15 +284,9 @@ export async function startStocktake(deps: Deps, raw: unknown, actor: Actor, ip?
     raw,
   );
   const requestHash = hashRequest({ ...input, clientKey: undefined });
-  const r = await deps.sql.begin(async (tx) => {
-    await setTxTimeouts(tx);
-    await lockOpKey(tx, input.clientKey);
-    await assertNotFenced(tx, input.clientKey, 'asset_stocktake', erpOpAbandoned);
-    const [existing] = await tx<{ id: number; requestHash: string | null }[]>`SELECT id, request_hash FROM asset_stocktakes WHERE client_key = ${input.clientKey}`;
-    if (existing) {
-      if (existing.requestHash !== requestHash) throw conflict('IDEMPOTENCY_CONFLICT', '该操作编号已用于另一次盘点，请刷新页面后重新开始');
-      return { id: Number(existing.id), replayed: true };
-    }
+  const find = (db: Db) =>
+    hashedRef(db<HashedRow[]>`SELECT id, request_hash FROM asset_stocktakes WHERE client_key = ${input.clientKey}`, requestHash, '该操作编号已用于另一次盘点，请刷新页面后重新开始');
+  const { id, replayed } = await submitOnce(deps.sql, { key: input.clientKey, type: 'asset_stocktake', find }, async (tx) => {
     if (input.departmentId) {
       const [d] = await tx<{ active: boolean }[]>`SELECT active FROM departments WHERE id = ${input.departmentId}`;
       if (!d || !d.active) throw unprocessable('DEPARTMENT_INACTIVE', '盘点的部门不存在或已停用');
@@ -317,9 +296,9 @@ export async function startStocktake(deps: Deps, raw: unknown, actor: Actor, ip?
       INSERT INTO asset_stocktakes (doc_no, department_id, note, started_by, client_key, request_hash)
       VALUES (${docNo}, ${input.departmentId}, ${input.note}, ${actor.id}, ${input.clientKey}, ${requestHash}) RETURNING id`;
     await writeAudit(tx, { staffId: actor.id, action: 'asset_stocktake', targetType: 'asset_stocktake', targetId: row!.id, detail: { op: 'start', docNo, departmentId: input.departmentId }, ip });
-    return { id: Number(row!.id), replayed: false };
+    return Number(row!.id);
   });
-  return { stocktake: await getStocktake(deps.sql, r.id), replayed: r.replayed };
+  return { stocktake: await getStocktake(deps.sql, id), replayed };
 }
 
 /** 扫一个码（资产编号）：同一个码只记一次；对不上的也记下（结束时列在「不在范围里的」） */

@@ -8,6 +8,7 @@
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { shiftDate } from '@shared/labels';
 import { fitsDecimals, formatQty, toBaseQty } from '@shared/quantity';
 import { DISPATCH_RANGES, DISPATCH_TABS, type DispatchBoard, type DispatchDetail, type DispatchIssue, type DispatchRow, type DispatchStatus, type DispatchTab } from '@shared/dispatch';
 import { readSnapshot, type Db, type Fragment, type Tx } from '../db';
@@ -15,24 +16,23 @@ import { guardAny } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
 import type { Actor, Deps } from '../lib/context';
 import { dateIn, todayIn } from '../lib/dates';
+import { saveErpOp } from '../lib/erp-op';
 import { badRequest, conflict, notFound, unprocessable } from '../lib/errors';
-import { assertNotFenced, lockOpKey } from '../lib/fences';
 import { hashRequest } from '../lib/idempotency';
-import { setTxTimeouts } from '../lib/tx';
+import { doneRef, submitOnce } from '../lib/submit-once';
 import { idParam, parse } from '../lib/validate';
-import { erpOpAbandoned } from './erp-ops';
 import { createRequestIssue, requestLineStoppedSql } from './inventory';
 import { notify } from './oa';
 
 /** 一次最多给页面多少行（按提交时间倒序；超过的提示用搜索收窄） */
 const MAX_ROWS = 1000;
 
-interface RawLine {
+/** 一行需求的底子：发配记录与到货补发（request-reissue.ts）都读的字段 */
+export interface RequestLineBase {
   lineId: number;
   lineNo: number;
   requestId: number;
   docNo: string;
-  source: string;
   status: string;
   departmentId: number;
   departmentName: string;
@@ -40,7 +40,6 @@ interface RawLine {
   requesterName: string;
   submittedAt: string;
   name: string;
-  details: string;
   unit: string;
   appliedMilli: number;
   materialId: number | null;
@@ -48,15 +47,20 @@ interface RawLine {
   inventoryUnit: string | null;
   purchaseUnit: string | null;
   factorMilli: number | null;
-  packChanged: boolean;
   decimals: number | null;
   stockMilli: number | null;
   materialActive: boolean | null;
   issuedMilli: number;
+  terminated: boolean;
+}
+
+interface RawLine extends RequestLineBase {
+  source: string;
+  details: string;
+  packChanged: boolean;
   issueCount: number;
   inTransitMilli: number;
   expectedDate: string | null;
-  terminated: boolean;
 }
 
 const LINE_SQL = (db: Db, where: Fragment) => db<RawLine[]>`
@@ -251,7 +255,7 @@ export async function dispatchBoard(deps: Deps, raw: unknown): Promise<DispatchB
       if (q.range === 'all') return true;
       const day = dateIn(r.activityAt, tz);
       if (q.range === 'today') return day === today;
-      if (q.range === 'week') return day > shift(today, -7);
+      if (q.range === 'week') return day > shiftDate(today, -7);
       if (q.range === 'month') return day >= `${today.slice(0, 7)}-01`;
       return (!q.from || day >= q.from) && (!q.to || day <= q.to);
     };
@@ -269,12 +273,6 @@ export async function dispatchBoard(deps: Deps, raw: unknown): Promise<DispatchB
     return { rows: rows.slice(0, MAX_ROWS), counts, since, truncated: rows.length > MAX_ROWS };
   });
 }
-
-const shift = (day: string, days: number) => {
-  const d = new Date(`${day}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-};
 
 /** 库管待办（文档 6.8）：合格入库以后能补发的申请行有几行（库存「物料发配记录」可发配的） */
 export async function dispatchReadyCount(db: Db): Promise<number> {
@@ -438,17 +436,9 @@ const IssueInput = z.object({
  */
 export async function issueDispatch(deps: Deps, lineId: number, raw: unknown, actor: Actor, ip?: string): Promise<DispatchDetail> {
   const input = parse(IssueInput, raw);
-  const requestHash = hashRequest({ op: 'request_dispatch', lineId, ...input, clientKey: undefined });
-  await deps.sql.begin(async (tx) => {
-    await setTxTimeouts(tx);
-    await lockOpKey(tx, input.clientKey);
-    const [done] = await tx<{ opType: string; requestHash: string; staffId: number }[]>`
-      SELECT op_type, request_hash, staff_id FROM idempotency_keys WHERE key = ${input.clientKey}`;
-    if (done) {
-      if (done.opType !== 'request_dispatch' || done.requestHash !== requestHash) throw conflict('IDEMPOTENCY_CONFLICT', '这个操作编号已用于另一笔内容不同的发配');
-      return;
-    }
-    await assertNotFenced(tx, input.clientKey, 'request_dispatch', erpOpAbandoned);
+  const op = { key: input.clientKey, type: 'request_dispatch', requestHash: hashRequest({ op: 'request_dispatch', lineId, ...input, clientKey: undefined }) } as const;
+  const find = (db: Db) => doneRef(db, op, '这个操作编号已用于另一笔内容不同的发配');
+  await submitOnce(deps.sql, { ...op, find }, async (tx) => {
     // 锁这一行申请：同一行两个人同时补发，后来的按前一笔发完以后的待发配量核对
     const [locked] = await tx<{ id: number }[]>`SELECT id FROM purchase_request_lines WHERE id = ${lineId} FOR UPDATE`;
     if (!locked) throw notFound('这一行申请不存在');
@@ -483,7 +473,8 @@ export async function issueDispatch(deps: Deps, lineId: number, raw: unknown, ac
       ip,
     );
     await notifyIfDone(tx, l, pending - input.qtyMilli, doc.docNo);
-    await tx`INSERT INTO idempotency_keys (key, op_type, request_hash, ref_id, staff_id) VALUES (${input.clientKey}, 'request_dispatch', ${requestHash}, ${lineId}, ${actor.id})`;
+    await saveErpOp(tx, { ...op, staffId: actor.id }, lineId);
+    return lineId;
   });
   return dispatchDetail(deps, lineId);
 }

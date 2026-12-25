@@ -39,6 +39,7 @@ import { guard } from '../auth/guard';
 import { consumeMemberRefundGrant } from '../auth/grants';
 import { isUniqueViolation, type Db } from '../db';
 import { writeAudit } from '../lib/audit';
+import { checkItem } from '../lib/self-check';
 import { currentStoreId } from '../lib/store-context';
 import { ctxOf, type Deps, type OpContext } from '../lib/context';
 import { badRequest, conflict, notFound, unprocessable } from '../lib/errors';
@@ -532,16 +533,8 @@ export async function memberRefundChecks(db: Db): Promise<{ label: string; ok: b
       WHERE (SELECT coalesce(sum(l.amount), 0) FROM member_refund_lines l WHERE l.member_merge_id = g.id) > g.principal
     ) x`;
   return [
-    {
-      label: '储值退回：退储值单 = 退回的明细 = 余额流水 = 赠金扣回',
-      ok: a!.bad === 0,
-      detail: a!.bad ? `${a!.bad} 张退储值单的明细、流水或赠金扣回对不上` : `共 ${a!.n} 张退储值单，逐张核对一致`,
-    },
-    {
-      label: '储值退回：每一笔充值（期初、合并转入）退过的不超过它收的钱',
-      ok: b!.bad === 0,
-      detail: b!.bad ? `${b!.bad} 笔退过的超过了它收的钱` : '每一笔退过的都在它收的钱以内',
-    },
+    checkItem('储值退回：退储值单 = 退回的明细 = 余额流水 = 赠金扣回', a!.bad, `${a!.bad} 张退储值单的明细、流水或赠金扣回对不上`, `共 ${a!.n} 张退储值单，逐张核对一致`),
+    checkItem('储值退回：每一笔充值（期初、合并转入）退过的不超过它收的钱', b!.bad, `${b!.bad} 笔退过的超过了它收的钱`, '每一笔退过的都在它收的钱以内'),
   ];
 }
 
