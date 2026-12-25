@@ -22,15 +22,10 @@ import { lockSettings } from '../lib/rule-settings';
 
 export interface StoreSettings extends StoreRules {
   storeName: string;
-  /** 临时：合入 B 线时用它的 */
-  walletLotsFrom: string | null;
-  walletRefundPolicy: Record<string, never>;
 }
 
 const KEY_MAP = {
   store_name: 'storeName',
-  wallet_lots_from: 'walletLotsFrom',
-  wallet_refund_policy: 'walletRefundPolicy',
   deduction_rule: 'deductionRule',
   business_day_start_hour: 'businessDayStartHour',
   max_recharge_cents: 'maxRechargeCents',
@@ -91,8 +86,6 @@ export const SETTINGS_KEYS = KEY_MAP;
 // 撤销与反结账时限默认 48 小时、收款前必须先开班（店主 2026-10-29 签认，迁移 017 把仍是「不限」的时限改为 48 小时）
 const DEFAULTS: StoreSettings = {
   storeName: '柚子 · 城市汤泉',
-  walletLotsFrom: null,
-  walletRefundPolicy: {},
   deductionRule: 'principal_first',
   businessDayStartHour: 6,
   maxRechargeCents: 50_000_000,

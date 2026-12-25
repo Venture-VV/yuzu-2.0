@@ -152,6 +152,8 @@ export interface RefundCheckRow {
 }
 export interface RefundCheckList {
   enabled: boolean;
+  /** 门店系统此刻的营业日（选日期最晚到这一天） */
+  today: string;
   date: string;
   /** 启用以来，这一天以外还没核对完的日子（最早的在前，最多 31 天） */
   otherDates: { date: string; count: number }[];

@@ -604,6 +604,7 @@ export async function refundCheckList(deps: Deps, actor: Actor, date: string | u
     : [];
   return {
     enabled,
+    today,
     date: day,
     otherDates: [...others],
     rows: rows.map(({ operatorId, approvedBy, ...r }) => ({

@@ -7,7 +7,6 @@ import { PAYMENT_METHOD_LABELS } from '@shared/labels';
 import { formatYuan } from '@shared/money';
 import type { RefundCheckList, RefundCheckRow } from '@shared/refund-requests';
 import { api, errorMessage } from '../../lib/api';
-import { useSession } from '../../lib/session';
 import { formatDateTime } from '../../lib/utils';
 import { DateNav } from '../../components/DateNav';
 import { EmptyState } from '../../components/EmptyState';
@@ -18,7 +17,6 @@ import { Badge, Button, Notice, Skeleton } from '../../components/ui';
 import { refundApprovalKeys, useRefundOp } from './useRefundOp';
 
 export function RefundChecks() {
-  const session = useSession();
   const [params, setParams] = useSearchParams();
   const date = params.get('date');
   const go = (d: string) => setParams({ tab: 'checks', date: d }, { replace: true });
@@ -29,7 +27,7 @@ export function RefundChecks() {
   const left = rows.filter((r) => r.check?.result !== 'ok').length;
   return (
     <div className="space-y-3" data-testid="refund-checks">
-      <DateNav value={q.data.date} today={session.businessDate} onChange={go} />
+      <DateNav value={q.data.date} today={q.data.today} onChange={go} />
       {otherDates.length > 0 && (
         <Notice
           tone="warning"

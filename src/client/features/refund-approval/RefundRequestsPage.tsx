@@ -52,46 +52,48 @@ export function RefundRequestsPage() {
   const focus = Number(params.get('r')) || null;
   const first = (list: RefundRequestView[]) => [...list].sort((a, b) => Number(b.id === focus) - Number(a.id === focus));
   return (
-    <div className="space-y-4" data-testid="refund-requests-page">
+    <div data-testid="refund-requests-page">
       <PageHeader title="退储值审批" subtitle="收银员提交，财务核对，店主批准，再退给客人。这三步不能是同一个人。" />
-      {checker && (
-        <Segmented
-          value={tab}
-          onChange={(v) => setParams(v === 'checks' ? { tab: 'checks' } : {}, { replace: true })}
-          options={[
-            { value: 'requests', label: `申请${q.data?.todo.length ? `（${q.data.todo.length}）` : ''}` },
-            { value: 'checks', label: '每日核对' },
-          ]}
-        />
-      )}
-      <ErpPendingPanel types={['refund_request', 'refund_check']} onFound={() => void refresh()} />
-      {tab === 'checks' ? (
-        <RefundChecks />
-      ) : q.isPending ? (
-        <Skeleton className="h-40" />
-      ) : !q.data ? (
-        <LoadFailed title={`没取到申请单：${errorMessage(q.error)}`} onRetry={() => void q.refetch()} retrying={q.isFetching} />
-      ) : q.data.todo.length + q.data.others.length === 0 ? (
-        <EmptyState art="calm" title={q.data.enabled ? '还没有退储值申请' : '新的退款规则还没启用，现在没有申请单'} />
-      ) : (
-        <>
-          <section className="space-y-3" aria-label="等我处理">
-            <h2 className="text-[14px] font-bold">等我处理{q.data.todo.length ? `（${q.data.todo.length}）` : ''}</h2>
-            {q.data.todo.length === 0 && <p className="text-[13px] text-ink-3">没有等你处理的。</p>}
-            {first(q.data.todo).map((r) => (
-              <RequestCard key={r.id} r={r} open focused={r.id === focus} />
-            ))}
-          </section>
-          {q.data.others.length > 0 && (
-            <section className="space-y-3" aria-label="其他申请">
-              <h2 className="text-[14px] font-bold">其他申请</h2>
-              {first(q.data.others).map((r) => (
-                <RequestCard key={r.id} r={r} open={r.id === focus} focused={r.id === focus} />
+      <div className="mx-auto max-w-[1180px] space-y-4 px-5 py-5 md:px-7">
+        {checker && (
+          <Segmented
+            value={tab}
+            onChange={(v) => setParams(v === 'checks' ? { tab: 'checks' } : {}, { replace: true })}
+            options={[
+              { value: 'requests', label: `申请${q.data?.todo.length ? `（${q.data.todo.length}）` : ''}` },
+              { value: 'checks', label: '每日核对' },
+            ]}
+          />
+        )}
+        <ErpPendingPanel types={['refund_request', 'refund_check']} onFound={() => void refresh()} />
+        {tab === 'checks' ? (
+          <RefundChecks />
+        ) : q.isPending ? (
+          <Skeleton className="h-40" />
+        ) : !q.data ? (
+          <LoadFailed title={`没取到申请单：${errorMessage(q.error)}`} onRetry={() => void q.refetch()} retrying={q.isFetching} />
+        ) : q.data.todo.length + q.data.others.length === 0 ? (
+          <EmptyState art="calm" title={q.data.enabled ? '还没有退储值申请' : '新的退款规则还没启用，现在没有申请单'} />
+        ) : (
+          <>
+            <section className="space-y-3" aria-label="等我处理">
+              <h2 className="text-[14px] font-bold">等我处理{q.data.todo.length ? `（${q.data.todo.length}）` : ''}</h2>
+              {q.data.todo.length === 0 && <p className="text-[13px] text-ink-3">没有等你处理的。</p>}
+              {first(q.data.todo).map((r) => (
+                <RequestCard key={r.id} r={r} open focused={r.id === focus} />
               ))}
             </section>
-          )}
-        </>
-      )}
+            {q.data.others.length > 0 && (
+              <section className="space-y-3" aria-label="其他申请">
+                <h2 className="text-[14px] font-bold">其他申请</h2>
+                {first(q.data.others).map((r) => (
+                  <RequestCard key={r.id} r={r} open={r.id === focus} focused={r.id === focus} />
+                ))}
+              </section>
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 }
