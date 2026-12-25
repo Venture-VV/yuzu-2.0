@@ -51,6 +51,7 @@ export async function listLedger(db: Db, f: LedgerFilter): Promise<LedgerRow[]> 
              WHEN 'opening' THEN oi.source || ' 期初余额' || CASE WHEN ob.legacy_no <> '' THEN ' · 旧卡号 ' || ob.legacy_no ELSE '' END
              WHEN 'opening_void' THEN '作废期初：' || ob.void_reason
              WHEN 'refund' THEN '储值退回：' || mr.reason
+             WHEN 'refund_settle' THEN '退款结清，剩下的本金转收入：' || mr.reason
              WHEN 'merge_out' THEN '合并到 ' || mt.name || '（' || mt.member_no || '）'
              WHEN 'merge_in' THEN '合并转入：' || ms.name || '（' || ms.member_no || '）'
            END, '') AS summary

@@ -971,6 +971,20 @@ export async function voidCoupon(deps: Deps, id: number, raw: unknown, ctx: OpCo
   });
 }
 
+/** 退储值时一起作废随这几笔充值送的、还没用的券（调用方已锁会员一行；id 升序锁券）；返回张数 */
+export async function voidRechargeCoupons(tx: Tx, o: { rechargeIds: readonly number[]; reason: string; staffId: number; at: Date; date: string }): Promise<number> {
+  const rows = await tx<{ id: number }[]>`
+    SELECT c.id FROM coupons c JOIN coupon_issues i ON i.id = c.issue_id
+    WHERE i.recharge_id IN ${tx([...o.rechargeIds])} AND c.status = 'available' ORDER BY c.id FOR UPDATE OF c`;
+  if (!rows.length) return 0;
+  const ids = rows.map((r) => r.id);
+  await tx`UPDATE coupons SET status = 'voided' WHERE id IN ${tx(ids)}`;
+  await tx`
+    INSERT INTO coupon_events (coupon_id, kind, reason, staff_id, at, business_date)
+    SELECT unnest(${ids}::bigint[]), 'void', ${o.reason}, ${o.staffId}, ${o.at}, ${o.date}`;
+  return ids.length;
+}
+
 /** 按批次作废还没用的无记名券（id 升序锁券） */
 export async function voidBatch(deps: Deps, issueId: number, raw: unknown, ctx: OpContext): Promise<void> {
   const { reason } = parse(VoidInput, raw);

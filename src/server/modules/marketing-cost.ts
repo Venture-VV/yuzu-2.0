@@ -63,6 +63,11 @@ export async function marketingCost(db: Db, from: string, to: string, rules: Mem
            coalesce(-sum(bonus_delta) FILTER (WHERE entry_type = 'expire'), 0)::bigint AS expired
     FROM ledger_entries WHERE business_date BETWEEN ${from} AND ${to}`;
 
+  // 按每笔充值退储值时（docs/WALLET_LOTS.md 第 5 节）：花掉的赠金从退款里扣了、已享受的折扣扣回了的，不再算成本，记在退款那天
+  const [settled] = await db<{ bonus: number; clawback: number }[]>`
+    SELECT coalesce(sum(converted - clawback), 0)::bigint AS bonus, coalesce(sum(clawback), 0)::bigint AS clawback
+    FROM member_refunds WHERE business_date BETWEEN ${from} AND ${to}`;
+
   // ③ 会员折扣：没反结账的结账单上记的会员折扣，按权益
   const discounts = await db<MarketingCost['discounts']['rows']>`
     SELECT p.benefit_id, b.code, b.name, count(DISTINCT p.checkout_id)::int AS checkouts, sum(p.amount)::bigint AS amount
@@ -99,8 +104,8 @@ export async function marketingCost(db: Db, from: string, to: string, rules: Mem
 
   const discountRows = discounts.map((d) => ({ ...d, benefitId: Number(d.benefitId), amount: Number(d.amount) }));
   const couponAmount = coupons.totals.amount;
-  const bonusConsumed = Number(bonus?.consumed ?? 0);
-  const discountAmount = discountRows.reduce((s, d) => s + d.amount, 0);
+  const bonusConsumed = Number(bonus?.consumed ?? 0) - settled!.bonus;
+  const discountAmount = discountRows.reduce((s, d) => s + d.amount, 0) - settled!.clawback;
   const serviceAmount = serviceRows.reduce((s, r) => s + (r.amount ?? 0), 0);
   return {
     from,
@@ -113,8 +118,8 @@ export async function marketingCost(db: Db, from: string, to: string, rules: Mem
       issuedFace: Number(issued?.face ?? 0),
       groups: coupons.groups as Record<keyof typeof coupons.groups, CouponCostRow[]>,
     },
-    bonus: { consumed: bonusConsumed, issued: Number(bonus?.issued ?? 0), expired: Number(bonus?.expired ?? 0) },
-    discounts: { checkouts: discountRows.reduce((s, d) => s + d.checkouts, 0), amount: discountAmount, rows: discountRows },
+    bonus: { consumed: bonusConsumed, issued: Number(bonus?.issued ?? 0), expired: Number(bonus?.expired ?? 0), ...(settled!.bonus ? { settled: settled!.bonus } : {}) },
+    discounts: { checkouts: discountRows.reduce((s, d) => s + d.checkouts, 0), amount: discountAmount, ...(settled!.clawback ? { clawback: settled!.clawback } : {}), rows: discountRows },
     services: { uses: serviceRows.reduce((s, r) => s + r.uses, 0), amount: serviceAmount, rows: serviceRows },
     giftOuts: {
       counts: Object.fromEntries(giftCounts.map((g) => [g.status, g.n])),
@@ -132,7 +137,9 @@ export function marketingCostCsv(m: MarketingCost): string {
     ['券', '合计', '', `参考：这段时间发出 ${m.coupons.issued} 张，代金券面值 ${yuan(m.coupons.issuedFace)} 元`, m.coupons.used, yuan(m.coupons.amount)],
     ...USAGE_GROUPS.flatMap((g) => m.coupons.groups[g].map((r) => ['券', USAGE_GROUP_LABELS[g], r.label, r.note ?? '', r.used, yuan(r.amount)])),
     ['赠金', '用掉的赠金', '', `参考：充值送出 ${yuan(m.bonus.issued)} 元，到期作废 ${yuan(m.bonus.expired)} 元`, '', yuan(m.bonus.consumed)],
+    ...(m.bonus.settled ? [['赠金', '退储值时扣掉的', '', '已从「用掉的赠金」里减去：花掉的赠金从退款里扣了', '', `-${yuan(m.bonus.settled)}`]] : []),
     ['会员折扣', '合计', '', '', m.discounts.checkouts, yuan(m.discounts.amount)],
+    ...(m.discounts.clawback ? [['会员折扣', '退储值时扣回的', '', '已从合计里减去', '', `-${yuan(m.discounts.clawback)}`]] : []),
     ...m.discounts.rows.map((d) => ['会员折扣', '按权益', d.name, d.code, d.checkouts, yuan(d.amount)]),
     ['服务类权益', '合计', '', '只算填了测算单价的', m.services.uses, yuan(m.services.amount)],
     ...m.services.rows.map((s) => [
