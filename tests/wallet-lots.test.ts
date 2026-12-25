@@ -268,4 +268,12 @@ it('会员折扣分给储值付的部分：按折后应付的比例，向下取�
   expect(discountShare(100, 1, 3)).toBe(33);
   expect(discountShare(0, 40_000, 80_000)).toBe(0);
   expect(discountShare(20_000, 0, 0)).toBe(0);
+  // 几位会员一起付：分出去的加起来不超过省下的，每位最多少一分
+  const cents = fc.integer({ min: 0, max: 5_000_000 });
+  forAll([cents, cents, cents, cents], (saved, a, b, cash) => {
+    const payable = a + b + cash;
+    const total = discountShare(saved, a, payable) + discountShare(saved, b, payable) + discountShare(saved, cash, payable);
+    expect(total).toBeLessThanOrEqual(saved);
+    if (payable > 0) expect(saved - total).toBeLessThan(3);
+  });
 });

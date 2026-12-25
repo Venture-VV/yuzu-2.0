@@ -48,6 +48,7 @@
 | 不碰锁的设计 | `stock_usage_events.*`、`stock_usage_batches.warehouse_id`、`request_hold_events.request_id / request_line_id`（1117）                                                                                                                                                                                                                                                      | 销售扣料先记事件、批处理再入账，有意不跟物料、仓库表抢锁    |
 | 冗余指针     | `materials / warehouse_stock.last_move_id`、`inv_doc_lines.book_move_id`、`pay_transactions.consumed_id`、`payment_batch_items.payment_id`、`oa_im_members.last_read_message_id` / `cleared_message_id` / `hidden_message_id`（后两个 860：清空、删除聊天到哪一条，0 表示没清过）、`invoice_requests.source_id` | 「最后一次 / 对应的那条」的快捷指针，以流水为准；部分是多态 |
 | 小程序线     | `mp_booking_ops.member_id`、`mp_food_orders.member_id`                                                                                                                                                                                                                                                          | 小程序线的表，主线不动                                      |
+| 等后面的迁移 | `wallet_lots.hold_request_id`（1127）：指向退款申请单，那张表在退款审批的迁移（1131 起）才建，建好时一起挂上外键，再从白名单里拿掉 |
 
 ### 2.4 其他约束
 
