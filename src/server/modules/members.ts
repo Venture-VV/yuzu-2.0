@@ -32,7 +32,7 @@ import { previewLots } from './wallet-lots';
 import { issueOpenCardCoupons } from './coupons';
 import { onMemberSaved } from './benefits';
 import { erpOpAbandoned } from './erp-ops';
-import { listLedger } from './ledger';
+import { listLedger, withRechargeInvoices } from './ledger';
 import { assertDepositPay, CardNo, DepositPayInput, heldCardDeposit } from './member-card-deposits';
 import { issueCardInTx } from './member-cards';
 import { assignInitialGrade, memberGradeInfo } from './membership';
@@ -504,7 +504,7 @@ export function registerMemberRoutes(app: FastifyInstance, deps: Deps) {
   app.get('/api/members/:id/activity', { preHandler: guard('member.read') }, async (req): Promise<LedgerRow[]> => {
     const { id } = parse(idParam, req.params);
     await getMember(sql, id);
-    return listLedger(sql, { memberId: id, limit: 100 });
+    return withRechargeInvoices(sql, await listLedger(sql, { memberId: id, limit: 100 }));
   });
 
   app.post('/api/members', { preHandler: guard('member.write') }, async (req, reply) => {

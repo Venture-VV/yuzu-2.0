@@ -423,7 +423,7 @@ function BackfillStrip({
   return (
     <section className="rounded-lg border border-ember/30 bg-ember-soft/40 px-4 py-3" data-testid="approval-backfills">
       <button type="button" className="flex w-full items-center gap-2 text-left" onClick={() => setOpen((o) => !o)}>
-        <PackageX className="size-4 text-ember" />
+        <PackageX className="size-4 text-ember-deep" />
         <span className="text-[14px] font-bold">急采待补单 {items.length} 张</span>
         <span className="text-[12.5px] text-ink-3">收货生效后超过 {escalateDays} 天还没补采购单</span>
         <span className="ml-auto">{open ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}</span>

@@ -22,6 +22,7 @@ import type { SpendQuota } from './spend-quota';
 import type { LotBalance } from './wallet-lots';
 import type { PayRefundStatus } from './integrations';
 import { TICKET_AUTH_ENABLED } from './grants';
+import type { InvoiceMark } from './sales-invoices';
 import type { VoidTrail } from './doc-trail';
 
 export const TICKET_SEGMENT_MS = 12 * 3_600_000;
@@ -669,6 +670,8 @@ export interface CheckoutDetail extends VoidTrail {
   businessDate: string;
   operatorName: string;
   createdAt: string;
+  /** 开票到哪一步（CZT13）：「结账记录」点开的这一份才有 */
+  invoice?: InvoiceMark | null;
   /** 按实际时间补录的结账（R1.9）：纸质单号、实际时间与补录人；平时为 null */
   backfill: BackfillMark | null;
   bills: {
@@ -735,6 +738,8 @@ export interface CheckoutSummary {
   prepaidAmount?: number;
   packageAmount?: number;
   roundOffAmount?: number;
+  /** 开票到哪一步（CZT13）；没有能开的（全用储值付的、反结账的）是 null */
+  invoice?: InvoiceMark | null;
 }
 
 /** 一张结账单的金额分列：实付、此前先付、这次收、原合计、套餐抵扣、抹零、其他优惠（分） */

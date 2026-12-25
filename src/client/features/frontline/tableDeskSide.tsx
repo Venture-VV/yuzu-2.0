@@ -104,7 +104,7 @@ export function TableTile({
     >
       <span className="flex w-full items-center gap-2">
         <b className="num min-w-0 flex-1 truncate text-[18px] leading-tight">{t.name}</b>
-        {just && <span className="rounded-full bg-yuzu px-1.5 text-[12px] font-bold text-ink">刚刚</span>}
+        {just && <span className="rounded-full bg-yuzu px-1.5 text-[12px] font-bold text-on-bright">刚刚</span>}
         <span className={cn('shrink-0 text-[13px] font-bold', m.text)}>{m.label}</span>
       </span>
       <DeskPresenceMark sessionIds={s ? [s.id] : []} className="mt-0.5 self-start">
