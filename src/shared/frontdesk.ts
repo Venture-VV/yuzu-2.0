@@ -11,6 +11,7 @@ import type { CheckoutDetail } from './checkout';
 import type { VisitIncident } from './frontdesk-risk';
 import type { MemberGradeBadge } from './membership';
 import type { LineTechnician } from './technicians';
+import type { LotBalance } from './wallet-lots';
 
 /** 宾客与手牌的分区：只分男宾、女宾（店主 2026-10-27 #27：儿童跟同性别家长用男宾或女宾的牌） */
 export const ZONES = ['male', 'female'] as const;
@@ -527,6 +528,8 @@ export interface VisitMember {
   /** 仅供前台查看；S2 挂账不会扣减 */
   principalBalance: number;
   bonusBalance: number;
+  /** 按每笔充值分批的各批余额（docs/WALLET_LOTS.md）；没启用时没有这一项 */
+  lots?: LotBalance[] | null;
   /** 收银台改版 CX61：消费密码设没设、今天锁没锁、还能错几次（储值付款、储值押金要输）；升级前的服务端没有这一项 */
   payPin?: { set: boolean; locked: boolean; remaining: number };
 }

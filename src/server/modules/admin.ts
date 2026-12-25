@@ -210,6 +210,20 @@ export async function ruleCatalog(db: Db): Promise<RuleEntry[]> {
     dflt: d.deductionRule,
     metaKey: sk('deductionRule'),
   });
+  // 储值按每笔充值分开扣、分开退（docs/WALLET_LOTS.md，CZT12）
+  add({
+    key: 'wallet_lots_from',
+    group: 'wallet',
+    label: '新扣款与退款规则的启用日期',
+    value: s.walletLotsFrom ?? '没启用',
+    defaultValue: '没启用',
+    pending: false,
+    section: 'rules',
+    hint: '到了这一天，储值按每笔充值分开扣、分开退；只有店主能改，启用以后不能改回',
+    current: s.walletLotsFrom,
+    dflt: d.walletLotsFrom,
+    metaKey: sk('walletLotsFrom'),
+  });
   add({
     key: 'max_recharge_cents',
     group: 'wallet',
@@ -1636,6 +1650,7 @@ const CHANGE_ACTIONS = [
 const SETTING_LABELS: Record<string, string> = {
   storeName: '门店名称',
   deductionRule: '扣款顺序',
+  walletLotsFrom: '新扣款与退款规则的启用日期',
   businessDayStartHour: '营业日切换时间',
   maxRechargeCents: '单笔充值上限',
   maxConsumeCents: '单笔消费上限',

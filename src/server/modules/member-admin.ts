@@ -31,6 +31,7 @@ import { heldCardDeposit } from './member-card-deposits';
 import { applyMergeGrade, loadMembershipRules, previewMergeGrade } from './membership';
 import { loadSettings } from './settings';
 import { applyBalance, type LockedMember } from './wallet-core';
+import { ensureLots, mergeWalletLots } from './wallet-lots';
 
 const reasonField = z.string('请填写原因').trim().min(2, '请填写原因（至少 2 个字）').max(200, '原因最多 200 字');
 const clientKeyField = z.uuid('缺少有效的操作编号，请刷新页面后重试');
@@ -143,11 +144,12 @@ interface MergeMemberRow extends MergeParty {
   mergedIntoId: number | null;
   principalBalance: number;
   bonusBalance: number;
+  walletLotsAt: string | null;
 }
 
 async function mergeRows(db: Db, ids: number[], lock: boolean): Promise<MergeMemberRow[]> {
   const rows = await db<MergeMemberRow[]>`
-    SELECT id, member_no, name, phone, status, merged_into_id, principal_balance, bonus_balance FROM members
+    SELECT id, member_no, name, phone, status, merged_into_id, principal_balance, bonus_balance, wallet_lots_at FROM members
     WHERE id IN ${db(ids)} ORDER BY id ${lock ? db`FOR UPDATE` : db``}`;
   return rows.map((r) => ({ ...r, id: Number(r.id), mergedIntoId: r.mergedIntoId === null ? null : Number(r.mergedIntoId) }));
 }
@@ -268,7 +270,14 @@ export async function mergeMember(deps: Deps, sourceId: number, raw: unknown, ct
       // 到期没用完的赠金先作废（两位都是，按 id 升序），转的是作废之后的余额
       const locked = new Map<number, LockedMember>();
       for (const r of rows) {
-        locked.set(r.id, await expireDueLots(tx, deps, { id: r.id, name: r.name, principalBalance: r.principalBalance, bonusBalance: r.bonusBalance, status: r.status }, at));
+        locked.set(
+          r.id,
+          await expireDueLots(tx, deps, { id: r.id, name: r.name, principalBalance: r.principalBalance, bonusBalance: r.bonusBalance, status: r.status, walletLotsAt: r.walletLotsAt }, at),
+        );
+      }
+      // 储值按每笔充值分批的：一位分了、另一位还没分（各店营业日切换时间不同时会有），把另一位也分好再搬
+      if ([...locked.values()].some((m) => m.walletLotsAt)) {
+        for (const [id, m] of locked) locked.set(id, await ensureLots(tx, m, at));
       }
       const from = locked.get(sourceId)!;
       const into = locked.get(input.targetId)!;
@@ -314,7 +323,8 @@ export async function mergeMember(deps: Deps, sourceId: number, raw: unknown, ct
           },
         );
       }
-      await moveLotsForMerge(tx, { sourceId, targetId: input.targetId, mergeId, amount: from.bonusBalance, at });
+      const walletLots = await mergeWalletLots(tx, from, into, { mergeId, at });
+      await moveLotsForMerge(tx, { sourceId, targetId: input.targetId, mergeId, amount: from.bonusBalance, at, walletLots });
       // 档阶：目标会员取两位里高的状态
       const grade = await applyMergeGrade(tx, { sourceId, targetId: input.targetId, mergeId, today: date, staffId: ctx.actor.id, reason: input.reason });
       // 来源会员停用、记「合并到」（停用记录指向合并单）

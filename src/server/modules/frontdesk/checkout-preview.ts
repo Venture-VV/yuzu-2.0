@@ -22,6 +22,7 @@ import { cashierStayDues } from '../rooms';
 import { roomOvernightOf } from '../room-overnight';
 import { loadSettings } from '../settings';
 import { withSpendQuota } from '../spend-quota';
+import { previewLots } from '../wallet-lots';
 import { memberTicketExtensions } from '../ticket-extensions';
 import { cashierUsageDues, openUsagesOf } from '../usages';
 import { assertNotReused } from './backfill';
@@ -123,7 +124,12 @@ export async function previewCheckout(
       await tx<{ consumptionId: number }[]>`
         SELECT consumption_id FROM tag_deposits WHERE visit_id IN ${tx(ids)} AND status = 'held' AND consumption_id IS NOT NULL`
     ).map((r) => Number(r.consumptionId));
-    const members = await withSpendQuota(tx, memberRows, date, spendRuleOf(await loadSettings(tx)), reversing);
+    const members: CheckoutPreview['members'] = await withSpendQuota(tx, memberRows, date, spendRuleOf(await loadSettings(tx)), reversing);
+    // 按每笔充值分批的会员：带上各批余额，押着的储值押金按退回原卡以后的给；没启用时不带
+    for (const m of members) {
+      const lots = await previewLots(tx, deps.config.timezone, m.id, new Date(), reversing);
+      if (lots) m.lots = lots;
+    }
     // 浴票延迟（v0.7.25 续）：会员的门票在跳档宽限之上多给几分钟（按此刻推算的档阶，与结账时同一算法）
     const extensions = await memberTicketExtensions(
       tx,

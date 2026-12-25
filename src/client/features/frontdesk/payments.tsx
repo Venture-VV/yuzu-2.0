@@ -18,7 +18,7 @@ import {
   type MemberDiscountOption,
 } from '@shared/checkout';
 import { formatStoreCouponCode, normalizeStoreCouponCode, STORE_COUPON_CODE_PATTERN, type CheckoutCouponOption } from '@shared/coupons';
-import { splitDeduction } from '@shared/deduction';
+import { fundsOf, spendable, splitWallet, type LotBalance } from '@shared/wallet-lots';
 import type { CompanyChargeGrant, CompanyChargeGrantRequest, DiscountGrant, DiscountGrantRequest } from '@shared/grants';
 import type { CompanyReason } from '@shared/dining-v8224';
 import { companyGrantFits, CompanyPayRow, companyRequest } from './CompanyPayRow';
@@ -55,6 +55,8 @@ export interface PayMember {
   status: 'active' | 'frozen';
   /** 充值当日的储值额度（8.0.4 需求表 04）：当天没充值为空；结账前核对带来，服务端入账时再核对一遍 */
   spendQuota?: SpendQuota | null;
+  /** 按每笔充值分批的各批余额（docs/WALLET_LOTS.md）；没启用时没有这一项，照总额算 */
+  lots?: LotBalance[] | null;
 }
 
 /** 选储值会员时的说明：没有会员时的提示与规则 */
@@ -65,7 +67,7 @@ interface WalletHint {
 const VISIT_WALLET_HINT: WalletHint = { none: '本次结账的客人里没有会员。', rule: '只能用本次结账客人里的会员储值支付；同行朋友请合并到同一张结账单' };
 
 /** 这位会员这次最多能用储值付多少：可用余额（本金 + 赠金），当天充过值的再按储值额度封顶（8.0.4） */
-const walletCap = (m: PayMember) => Math.min(m.principalBalance + m.bonusBalance, m.spendQuota ? m.spendQuota.remaining : Number.MAX_SAFE_INTEGER);
+const walletCap = (m: PayMember) => Math.min(spendable(fundsOf(m)), m.spendQuota ? m.spendQuota.remaining : Number.MAX_SAFE_INTEGER);
 
 /** 能「补齐到应收」的一笔：金额能改（券、扫码到账、验过的券、优惠的金额不能随手改），补完以后大于 0 */
 const fillable = (r: PayRow, cents: number | null, remaining: number | null) =>
@@ -328,8 +330,7 @@ export function usePayRows(opts: {
   // 收银台改版 CX52：多收的不超过扫码到账的那几笔时，是「多扫」：照样能结，多出的结账时自动原路退回（服务端核对同一个数）
   const scanPaid = rows.reduce((n, r, i) => (r.payTx ? n + Math.max(0, rowCents[i] ?? 0) : n), 0);
   const overScan = remaining !== null && remaining < 0 && -remaining <= scanPaid ? -remaining : 0;
-  const splitOf = (r: PayRow, cents: number | null) =>
-    r.member && cents && cents > 0 ? splitDeduction(cents, { principal: r.member.principalBalance, bonus: r.member.bonusBalance }, session.rules.deductionRule) : null;
+  const splitOf = (r: PayRow, cents: number | null) => (r.member && cents && cents > 0 ? splitWallet(cents, fundsOf(r.member), session.rules.deductionRule) : null);
   const rowProblem = (r: PayRow, i: number): string | null => {
     const c = rowCents[i];
     // 8.3.26 I15 Bug 3：储值这一笔填的是 0、会员停用或余额 / 额度扣不了时，先说真实原因（原来只报「请填写金额」）
@@ -753,7 +754,7 @@ function PayRowEditor({
   cents: number | null;
   problem: string | null;
   members: PayMember[];
-  split: ReturnType<typeof splitDeduction> | null;
+  split: ReturnType<typeof splitWallet> | null;
   locked: boolean;
   /** 优惠 / 免单、公司承担（8.2.4）：授权仍覆盖这几张手牌（这几桌）与金额（公司承担还有原因） */
   granted: boolean;

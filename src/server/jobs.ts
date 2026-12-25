@@ -12,6 +12,7 @@ import type { AppConfig } from './config';
 import type { Sql } from './db';
 import { runBenefitsDaily, runVisitChallenges } from './modules/benefits';
 import { sweepExpiredBonus } from './modules/bonus';
+import { sweepWalletLots } from './modules/wallet-lots';
 import { sweepBookings } from './modules/bookings';
 import { expireCountCards } from './modules/count-cards';
 import { resumeCampaigns } from './modules/coupon-campaigns';
@@ -116,6 +117,11 @@ export async function runMinuteJobs(deps: { sql: Sql; config: AppConfig }, log: 
   await step('赠金到期作废扫描', '赠金到期作废扫描失败，下一分钟重试', async () => {
     const n = await sweepExpiredBonus({ sql, config }, now);
     if (n > 0) log.info(`赠金到期作废：${n} 位会员`);
+  });
+  // 储值按每笔充值分批（docs/WALLET_LOTS.md 第 3 节）：到了启用日把还没分的会员分完（记账时遇到没分的当场分）；没启用什么都不做
+  await step('储值分批', '储值分批失败，下一分钟重试', async () => {
+    const n = await sweepWalletLots({ sql, config }, now);
+    if (n > 0) log.info(`储值分批：${n} 位会员`);
   });
   // 会员到期处理（v0.7.23）：营业日开始后处理周期、补充期已结束的会员（今天跑过、没有到期的就什么都不做）
   await step('会员到期处理', '会员到期处理失败，下一分钟重试', async () => {

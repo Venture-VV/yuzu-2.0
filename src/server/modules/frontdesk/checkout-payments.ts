@@ -20,6 +20,7 @@ import { assertManualScanPayAllowed, lockPayTxForUse, markPayTxUsed, refundOverS
 import { lockPlatformCode, redemptionOfCode } from '../platform-redemptions';
 import { assertNotVerified, lockVerificationForUse, markVerificationUsed } from '../platform-verify';
 import { chargeOnAccount } from '../receivables';
+import { discountShare } from '@shared/wallet-lots';
 import { consumeForCheckout } from '../wallet';
 import { assertPinInTx, type PinProofs } from './pay-pin';
 import { type HkdTender, Payment } from './checkout-input';
@@ -262,6 +263,9 @@ export async function recordCheckoutPayments(
   const wallets = a.payments.filter((p) => p.method === 'wallet');
   const coupons = a.payments.filter((p) => p.method === 'coupon');
   const discounts = a.payments.filter((p) => p.method === 'discount');
+  // 会员折扣省的钱按「储值付的 ÷ 折后应付」分给各笔储值消费（docs/WALLET_LOTS.md 第 2 节）
+  const saved = a.payments.reduce((s, p) => s + (p.method === 'member_discount' ? p.amount : 0), 0);
+  const payable = a.payments.reduce((s, p) => s + p.amount, 0) - saved;
   // 会员储值：按会员 id 升序逐位记账（锁顺序固定）
   for (const w of [...wallets].sort((x, y) => x.memberId - y.memberId)) {
     const r = await consumeForCheckout(tx, deps, {
@@ -270,6 +274,7 @@ export async function recordCheckoutPayments(
       expectedSplit: w.expectedSplit,
       checkoutId: a.checkoutId,
       checkoutNo: a.checkoutNo,
+      discountSaved: discountShare(saved, w.amount, payable),
       tagCodes: a.tagCodes,
       tables: a.tables,
       businessDate: a.date,

@@ -15,6 +15,7 @@ import type { MemberGradeFields, MemberGradeInfo } from './membership';
 import type { Duty, Permission, Role } from './permissions';
 import type { PositionKey } from './positions';
 import type { Tunables } from './tunables';
+import type { LotBalance } from './wallet-lots';
 
 export type AppEnv = 'development' | 'trial' | 'production' | 'test';
 
@@ -152,6 +153,8 @@ export interface MemberDetail extends MemberSummary {
   gradeInfo: MemberGradeInfo;
   /** 全部赠金批次（可用、已用完、已过期），最近的在前（v0.6.0） */
   bonusLotHistory: BonusLotRow[];
+  /** 储值按每笔充值分批的各批余额，先花的在前（docs/WALLET_LOTS.md）；没启用时没有这一项，扣款照总额 */
+  lots?: LotBalance[] | null;
   /** 有剩余的赠金批次，先到期的在前（expiresAt 为 null 表示长期有效） */
   bonusLots: { remaining: number; expiresAt: string | null }[];
   /** 从旧系统导入的期初（有效的那一笔） */

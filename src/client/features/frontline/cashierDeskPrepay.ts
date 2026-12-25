@@ -7,7 +7,8 @@
 //     一起记（POST /api/frontdesk/deposits/split）；几张一起的不能用储值。
 
 import type { VisitDetail } from '@shared/frontdesk';
-import { splitDeduction, type DeductionRule } from '@shared/deduction';
+import type { DeductionRule } from '@shared/deduction';
+import { fundsOf, splitWallet } from '@shared/wallet-lots';
 import { centsToInput, formatYuan, parseYuan } from '@shared/money';
 import type { PayTxView } from '@shared/integrations';
 import { MAX_TAG_DEPOSIT, splitPrepay, TAG_DEPOSIT_METHOD_LABELS, TAG_DEPOSIT_METHODS, type PrepayQuote, type TagDeposit, type TagDepositMethod } from '@shared/tag-deposit';
@@ -179,7 +180,7 @@ export async function askPrepay(o: {
   if (!method || !TAG_DEPOSIT_METHODS.includes(method)) return null;
   if (split) return { amount, method, payerNote, split };
   if (method === 'wallet' && x.member) {
-    const sp = splitDeduction(amount, { principal: x.member.principalBalance, bonus: x.member.bonusBalance }, o.deductionRule);
+    const sp = splitWallet(amount, fundsOf(x.member), o.deductionRule);
     if (!sp.ok) {
       toast({ tone: 'error', title: '储值余额不够预付这么多', body: '换一种方式收' });
       return null;
