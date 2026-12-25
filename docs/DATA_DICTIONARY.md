@@ -7,7 +7,7 @@
 「只追加」的表（账本、流水、审批动作、归档表）有触发器拒绝改删，改错走冲正或作废登记。
 列表里「键」：`PK` 主键；「引用」是外键指向的表。
 
-共 657 张表、7936 列。
+共 657 张表、7942 列。
 
 ## 目录
 
@@ -4979,6 +4979,7 @@ v0.7.28 ⑩（主线）：旧 EBC 逐笔流水只读导入（N12，设计见 doc
 | amount | bigint |  |  |  |  |  |
 | ref | text |  |  | ''::text |  |  |
 | route | text |  |  | 'manual'::text |  | 2. 2d 线上充值的原路退回（docs/MP_RECHARGE.md 第 9 节，MP21）：退储值的每一行记「怎么退」。 manual 员工退：现金从钱箱退；扫码、银行卡在商户后台原路退回后登记退款单号（v0.7.26 的做法）； mp_auto 门店系统原路退回：来源是线上充值的那一行，由小程序线按行调微信支付的退款接口，退款单号空着。 |
+| wallet_lot_id | bigint |  | 是 |  | wallet_lots | 来源是「更早的余额」（carry）时，退的是哪一批储值；别的来源为空 |
 
 ### member_refunds
 
@@ -5000,6 +5001,11 @@ v0.7.28 ⑩（主线）：旧 EBC 逐笔流水只读导入（N12，设计见 doc
 | client_key | uuid |  |  |  |  |  |
 | request_hash | text |  |  |  |  |  |
 | store_id | bigint |  |  | yuzu_store() | stores |  |
+| mode | text |  | 是 |  |  | 按每笔充值退的退法：latest 退最近一笔 / all 全部结清；空 = 启用以前按比例扣回赠金的老办法 |
+| reason_kind | text |  | 是 |  |  | 原因归谁：customer 客人 / store 门店；空 = 老办法 |
+| reason_name | text |  | 是 |  |  | 选的退款原因（退款设置里的选项）；空 = 老办法 |
+| converted | bigint |  |  | 0 |  | 转收入的本金（分）：这几批退完以后剩下、不退给客人的，含扣回的折扣 |
+| clawback | bigint |  |  | 0 |  | 转收入里扣回的已享受折扣（分） |
 
 ### member_status_events
 

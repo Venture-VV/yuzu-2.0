@@ -12,7 +12,7 @@ import { daysSince, maskAccount, overApprovalLimit, refundWindowStart, samePerso
 import type { LotRefundPlan } from '../src/shared/lot-refunds';
 import { approvalNeeds, refundApprovalChecks, refundedSince } from '../src/server/modules/lot-refund-approval';
 import { createStaff } from '../src/server/modules/staff';
-import { api, balanceOf, consumeBody, createMember, login, PASSWORD, rechargeBody, setup, type TestContext } from './helpers';
+import { api, balanceOf, consumeBody, createMember, login, PASSWORD, rechargeBody, setRule, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 const who: Record<string, string> = {};
@@ -341,6 +341,119 @@ describe('锁住以后', () => {
     expect(await balanceOf(ctx, h.id)).toEqual({ principal: 600_000, bonus: 0 });
     expect((await decide('clerk', h.r.id, 'withdraw')).status).toBe(200);
     expect((await submit('clerk', h.id, form(600_000))).status).toBe(200);
+  });
+});
+
+describe('接上退款计算以后', () => {
+  const at = '2026-12-25';
+  /** 给这笔充值开一张发票（登记已开） */
+  const invoice = async (rechargeId: number, amountCents: number, no: string) => {
+    const ask = await api(ctx.app, ctx.clerk, 'POST', '/api/invoice-requests', {
+      clientKey: randomUUID(),
+      sourceType: 'recharge',
+      sourceId: rechargeId,
+      amountCents,
+      titleType: 'personal',
+      title: '王先生',
+    });
+    expect(ask.status, JSON.stringify(ask.body)).toBe(201);
+    const done = await api(ctx.app, ctx.owner, 'POST', `/api/erp/sales-invoices/${ask.body.request.id}/issue`, { version: 1, invoiceNo: no, invoiceDate: at });
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+  };
+  const preview = async (memberId: number) => (await api(ctx.app, ctx.clerk, 'GET', `/api/members/${memberId}/lot-refund-plan?mode=latest`)).body;
+  const authorize = (as: string, by: string, memberId: number, amount: number) =>
+    api(ctx.app, who[as]!, 'POST', '/api/auth/authorize', { username: by, password: PASSWORD, purpose: 'member_refund', scope: { memberId, amount } });
+  /** 当场授权退 */
+  const spot = async (as: string, memberId: number, grantId: string) => {
+    const { plan } = await preview(memberId);
+    return api(ctx.app, who[as]!, 'POST', `/api/members/${memberId}/lot-refunds`, {
+      clientKey: randomUUID(),
+      mode: 'latest',
+      reasonName: plan.reasonName,
+      expectedOut: plan.out,
+      expectedConverted: plan.converted,
+      expectedBonusVoid: plan.bonusVoid,
+      lines: plan.lines.map((l: { source: string; id: number; method: string; amount: number }) => ({ source: l.source, id: l.id, method: l.method, amount: l.amount })),
+      grantId,
+    });
+  };
+
+  it('开过发票没红冲：小额也要申请；店主批准必须写原因；设置选「只提醒」就不用', async () => {
+    const m = await rich(100_000);
+    await invoice(m.rc.id, 100_000, '24440000000000000001');
+    expect((await preview(m.id)).needs.map((n: { kind: string }) => n.kind)).toEqual(['invoice']);
+    await setting('wallet_refund_policy', { invoice: 'warn' });
+    expect((await preview(m.id)).needs).toEqual([]);
+    await setting('wallet_refund_policy', {});
+    const r = (await submit('clerk', m.id, form(100_000))).body.request as RefundRequestView;
+    await decide('fin1', r.id, 'review');
+    expect((await decide('owner', r.id, 'approve')).status).toBe(400);
+    expect((await decide('owner', r.id, 'approve', '客人急用，本周红冲')).status).toBe(200);
+    expect((await complete('clerk', r)).status).toBe(200);
+  });
+  it('提交以后才开的发票，店主没放行过：不能办理，撤回重提以后要店主放行', async () => {
+    const { memberId, r } = await submitted();
+    await decide('fin1', r.id, 'review');
+    await decide('owner', r.id, 'approve');
+    await invoice(r.plan.lines[0]!.id, 600_000, '24440000000000000002');
+    expect((await complete('clerk', r)).body.error.code).toBe('REQUEST_INVOICED');
+    expect(await balanceOf(ctx, memberId)).toEqual({ principal: 600_000, bonus: 0 });
+    await decide('clerk', r.id, 'withdraw');
+    const again = await submit('clerk', memberId, form(600_000));
+    expect(again.body.request.needs.map((n: { kind: string }) => n.kind)).toEqual(['amount', 'invoice']);
+  });
+  it('店总不能授权自己发起的，另一位能；店主可以授权自己；启用前签发的也不能拿来用', async () => {
+    const m = await rich(100_000);
+    const self = await authorize('boss', 'boss', m.id, 100_000);
+    expect([self.status, self.body.error.code]).toEqual([403, 'AUTH_SELF_NOT_ALLOWED']);
+    await setting('wallet_lots_from', '2099-01-01');
+    const early = await authorize('boss', 'boss', m.id, 100_000);
+    expect(early.status, JSON.stringify(early.body)).toBe(200);
+    await enable();
+    expect((await spot('boss', m.id, early.body.grantId)).body.error.code).toBe('AUTH_SELF_NOT_ALLOWED');
+    const other = await authorize('boss', 'owner', m.id, 100_000);
+    const done = await spot('boss', m.id, other.body.grantId);
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    const m2 = await rich(100_000);
+    const own = await authorize('owner', 'owner', m2.id, 100_000);
+    expect((await spot('owner', m2.id, own.body.grantId)).status).toBe(200);
+  });
+  it('同一位会员两笔当场退同时来，各 3000：只成一笔，另一笔要走申请', async () => {
+    const m = await rich(300_000);
+    await recharge(m.id, 300_000);
+    const { plan } = await preview(m.id);
+    expect(plan.out).toBe(300_000);
+    const g1 = await authorize('clerk', 'owner', m.id, 300_000);
+    const g2 = await authorize('clerk', 'boss', m.id, 300_000);
+    const [a, b] = await Promise.all([spot('clerk', m.id, g1.body.grantId), spot('clerk', m.id, g2.body.grantId)]);
+    expect([a.status, b.status].filter((s) => s === 200)).toHaveLength(1);
+    const next = await spot('clerk', m.id, (a.status === 200 ? g2 : g1).body.grantId);
+    expect(next.body.error.code).toBe('REFUND_NEEDS_APPROVAL');
+    expect(await balanceOf(ctx, m.id)).toEqual({ principal: 300_000, bonus: 0 });
+  });
+  it('提交以后店主改了退款设置：照提交时的算，批准的金额不变', async () => {
+    const m = await createMember(ctx, '改设置');
+    const r = await api(ctx.app, ctx.owner, 'POST', '/api/recharges', rechargeBody(m.id, 600_000, 100_000, { paymentMethod: 'cash', bonusMode: 'custom' }));
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    // 先花赠金：花掉的 400 默认从退款里扣
+    await setRule(ctx, 'bonus_first');
+    const spent = await api(ctx.app, ctx.clerk, 'POST', '/api/consumptions', consumeBody(m.id, 40_000, { expectedSplit: { principal: 0, bonus: 40_000 } }));
+    await setRule(ctx, 'principal_first');
+    expect(spent.status, JSON.stringify(spent.body)).toBe(200);
+    const s = await submit('clerk', m.id, form(560_000));
+    expect(s.status, JSON.stringify(s.body)).toBe(200);
+    await setting('wallet_refund_policy', { bonusUsed: { customer: 'ignore', store: 'ignore' }, reasons: [{ name: '别的', kind: 'customer' }] });
+    try {
+      await decide('fin1', s.body.request.id, 'review');
+      await decide('owner', s.body.request.id, 'approve');
+      const done = await complete('clerk', s.body.request);
+      expect(done.status, JSON.stringify(done.body)).toBe(200);
+      expect(await balanceOf(ctx, m.id)).toEqual({ principal: 0, bonus: 0 });
+      const [row] = await ctx.sql<{ principal: number; converted: number }[]>`SELECT principal, converted FROM member_refunds WHERE id = ${done.body.request.refundId}`;
+      expect({ ...row }).toEqual({ principal: 560_000, converted: 40_000 });
+    } finally {
+      await setting('wallet_refund_policy', {});
+    }
   });
 });
 

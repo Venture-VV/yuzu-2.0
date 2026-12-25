@@ -323,8 +323,8 @@ async function planReversal(db: Db, memberId: number, lots: readonly WalletLot[]
     parts.set(lotId, p);
     return p;
   };
-  const moves = await db<{ lotId: number; principal: number }[]>`
-    SELECT lot_id, -principal_delta AS principal FROM wallet_lot_moves WHERE consumption_id = ${consumptionId} AND kind = 'consume'`;
+  const moves = await db<{ lotId: number; principal: number; createdAt: string }[]>`
+    SELECT lot_id, -principal_delta AS principal, created_at FROM wallet_lot_moves WHERE consumption_id = ${consumptionId} AND kind = 'consume'`;
   const kind = moves.length ? 'reversal' : 'refill';
   if (moves.length) {
     for (const m of moves) part(m.lotId).principal += m.principal;
@@ -348,7 +348,9 @@ async function planReversal(db: Db, memberId: number, lots: readonly WalletLot[]
   }
   const touched = [...parts.keys()].flatMap((id) => (id === 0 ? [] : [byLot.get(id)]));
   if (touched.some((l) => !l)) throw mismatch();
-  const blocked = touched.some((l) => l!.refundedAt !== null) ? 'refunded' : touched.some((l) => l!.held) ? 'held' : null;
+  // 退款时把赠金留下的（退款设置「保留」），之后还能花这一批的赠金：退款以后才发生的消费照常能撤销
+  const spentAt = moves[0]?.createdAt;
+  const blocked = touched.some((l) => l!.refundedAt !== null && (!spentAt || spentAt <= l!.refundedAt)) ? 'refunded' : touched.some((l) => l!.held) ? 'held' : null;
   return { kind, parts: [...parts.values()].filter((p) => p.principal + p.bonus > 0), blocked };
 }
 
@@ -447,6 +449,32 @@ export async function mergeWalletLots(tx: Tx, source: LockedMember, target: Lock
     map.set(l.id, n!.id);
   }
   return map;
+}
+
+// ───────────────────────── 写：退款 ─────────────────────────
+
+/** 退掉这几批：剩余本金清零（退给客人的记 refund、转收入的记 settle），记下退过款。赠金批次由调用方按批扣 */
+export async function refundWalletLots(
+  tx: Tx,
+  o: { memberId: number; refundId: number; requestId: number | null; lots: readonly { lotId: number; out: number; converted: number; bonusVoid: number }[]; at: Date },
+) {
+  const lots = byId(o.lots);
+  const locked = await lockLots(
+    tx,
+    lots.map((l) => l.lotId),
+  );
+  if (locked.length !== lots.length || locked.some((l) => l.memberId !== o.memberId || l.holdRequestId !== o.requestId)) throw mismatch();
+  for (const l of lots) {
+    await tx`UPDATE wallet_lots SET principal_left = principal_left - ${l.out + l.converted}, refunded_at = ${o.at} WHERE id = ${l.lotId}`;
+    await tx`
+      INSERT INTO wallet_lot_moves (lot_id, kind, principal_delta, bonus_delta, member_refund_id, created_at)
+      VALUES (${l.lotId}, 'refund', ${-l.out}, ${-l.bonusVoid}, ${o.refundId}, ${o.at})`;
+    if (l.converted > 0) {
+      await tx`
+        INSERT INTO wallet_lot_moves (lot_id, kind, principal_delta, bonus_delta, member_refund_id, created_at)
+        VALUES (${l.lotId}, 'settle', ${-l.converted}, 0, ${o.refundId}, ${o.at})`;
+    }
+  }
 }
 
 // ───────────────────────── 退款审批锁批 ─────────────────────────

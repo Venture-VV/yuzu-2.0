@@ -496,6 +496,8 @@ export interface SettlementTotals {
      * 之前确认的快照没有，按 0 补齐
      */
     online?: { count: number; amount: number; auto: number };
+    /** 按每笔充值退的（docs/WALLET_LOTS.md）：剩下不退的本金转收入；没有就不带这一项 */
+    converted?: number;
   };
   /** 本营业日流水的余额净变动 */
   net: WalletBalance;

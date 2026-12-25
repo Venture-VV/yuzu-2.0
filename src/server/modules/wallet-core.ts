@@ -11,7 +11,7 @@ export type WalletDocType = 'recharge' | 'consume' | 'reversal' | 'expire' | 'op
  * 流水类型：单据类型之外还有「期初作废」（沿用期初明细的单号）；v0.7.26 起还有「储值退回」（退储值单）、
  * 「合并转出」「合并转入」（合并单，单号在 member-refunds / member-admin 里取）
  */
-export type WalletEntryType = WalletDocType | 'opening_void' | 'refund' | 'merge_out' | 'merge_in';
+export type WalletEntryType = WalletDocType | 'opening_void' | 'refund' | 'refund_settle' | 'merge_out' | 'merge_in';
 
 /** 单号前缀：充值 CZ、消费 XF、撤销 CX、赠金过期 GQ、期初导入批次 QC */
 const DOC_PREFIX: Record<WalletDocType, string> = { recharge: 'CZ', consume: 'XF', reversal: 'CX', expire: 'GQ', opening: 'QC' };

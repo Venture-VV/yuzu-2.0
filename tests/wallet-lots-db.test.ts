@@ -23,7 +23,7 @@ import { createStaff } from '../src/server/modules/staff';
 import { expireMemberBonus } from '../src/server/modules/bonus';
 import { runInStore } from '../src/server/lib/store-context';
 import { upsertSetting } from '../src/server/lib/store-settings';
-import { api, balanceOf, createMember, login, PASSWORD, setRule, setup, type TestContext } from './helpers';
+import { api, balanceOf, createMember, refundRequestFor, login, PASSWORD, setRule, setup, type TestContext } from './helpers';
 
 const DAY = 86_400_000;
 let ctx: TestContext;
@@ -42,15 +42,6 @@ const topUp = async (memberId: number, paid: number, bonus = 0, days = 0) => {
   if (r.type !== 'recharge') throw new Error('unexpected');
   return r.recharge.id;
 };
-/** 锁批要有一张真的退储值申请单（迁移 1133 的外键） */
-const requestFor = async (memberId: number) =>
-  Number(
-    (
-      await ctx.sql<{ id: number }[]>`
-        INSERT INTO wallet_refund_requests (request_no, member_id, mode, reason_name, amount, plan, policy, needs, route, requested_by, requested_at, business_date)
-        VALUES (${`TSQ${randomUUID()}`}, ${memberId}, 'latest', '搬家', 1, '{}', '{}', '[]', 'original', ${ctx.ownerId}, now(), ${today}) RETURNING id`
-    )[0]!.id,
-  );
 const spend = async (memberId: number, amount: number, days = 0) => {
   const r = await consume(
     deps,
@@ -252,7 +243,7 @@ test('退过款的批、锁着的批：不能撤销、不能花、不能合并�
   await topUp(m.id, 2000);
   const c = await spend(m.id, 300);
   const [first, second] = await openLots(ctx.sql, m.id);
-  const requestId = await requestFor(m.id);
+  const requestId = await refundRequestFor(ctx, m.id);
   await ctx.sql.begin(async (tx) => {
     await lockMember(tx, m.id);
     await holdLots(tx, [first!.id], requestId);
@@ -283,7 +274,7 @@ test('合并：每一批搬过去，保留先后、花掉的赠金；锁着的�
   const bal = await balanceOf(ctx, a.id);
   const merge = () => mergeMember(deps, a.id, { clientKey: randomUUID(), targetId: b.id, reason: '同一个人', expectedPrincipal: bal.principal, expectedBonus: bal.bonus }, { actor: owner });
   const [first] = await openLots(ctx.sql, a.id);
-  const requestId = await requestFor(a.id);
+  const requestId = await refundRequestFor(ctx, a.id);
   await ctx.sql.begin((tx) => holdLots(tx, [first!.id], requestId));
   await expect(merge()).rejects.toMatchObject({ code: 'LOT_HELD' });
   await ctx.sql.begin((tx) => releaseLots(tx, requestId));

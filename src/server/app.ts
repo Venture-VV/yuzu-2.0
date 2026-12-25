@@ -256,6 +256,7 @@ import { registerTechnicianStaffRoutes } from './modules/technician-staff-leave'
 import { registerTechnicianWebImportRoutes } from './modules/technician-import-web';
 import { registerWalletRoutes } from './modules/wallet';
 import { registerMemberRefundRoutes } from './modules/member-refunds';
+import { registerLotRefundRoutes } from './modules/lot-refunds';
 import { registerRefundApprovalRoutes } from './modules/lot-refund-approval';
 import { registerMemberAdminRoutes } from './modules/member-admin';
 import { registerErpModuleGate, registerErpRoutes } from './modules/erp';
@@ -543,6 +544,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerWalletRoutes(app, deps);
   // 储值退回（v0.7.26）
   registerMemberRefundRoutes(app, deps);
+  registerLotRefundRoutes(app, deps);
   // 退储值审批、每日核对（迁移 1131）
   registerRefundApprovalRoutes(app, deps);
   registerMemberAdminRoutes(app, deps);

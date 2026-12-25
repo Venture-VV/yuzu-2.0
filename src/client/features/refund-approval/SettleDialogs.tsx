@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ImagePlus, Trash2 } from 'lucide-react';
 import type { RefundShiftOptions } from '@shared/checkout';
 import { PAYMENT_METHOD_LABELS } from '@shared/labels';
-import { refundRefRequired } from '@shared/member-refunds';
+import { onlineRoutable, refundRefRequired } from '@shared/member-refunds';
 import { formatYuan } from '@shared/money';
 import type { OaAttachment } from '@shared/oa';
 import type { RefundRequestView } from '@shared/refund-requests';
@@ -28,14 +28,16 @@ export function CompleteDialog({ r, onClose }: { r: RefundRequestView; onClose: 
   useEffect(() => {
     if (drawer === null && drawers.data?.suggested) setDrawer(drawers.data.suggested);
   }, [drawers.data, drawer]);
-  const missing = (i: number) => refundRefRequired(lines[i]!.method ?? 'other') && (refs[i] ?? '').trim().length < 2;
+  // 线上充值（小程序）的那一行：门店系统的原路退回开着时自动退，不用填单号
+  const auto = (i: number) => r.onlineRoute && onlineRoutable(lines[i]!);
+  const missing = (i: number) => !auto(i) && refundRefRequired(lines[i]!.method ?? 'other') && (refs[i] ?? '').trim().length < 2;
   const submit = async () => {
     setTried(true);
     if (lines.some((_, i) => missing(i)) || (cash && drawer === null)) return;
     const ok = await op.submit({
       url: `/api/refund-requests/${r.id}/complete`,
       body: {
-        lines: lines.map((l, i) => ({ source: l.source, id: l.id, method: l.method, amount: l.amount, ref: (refs[i] ?? '').trim() })),
+        lines: lines.map((l, i) => ({ source: l.source, id: l.id, method: l.method, amount: l.amount, ref: auto(i) ? '' : (refs[i] ?? '').trim(), route: auto(i) ? 'mp_auto' : 'manual' })),
         ...(cash ? { refundShiftId: drawer } : {}),
       },
       summary: `${r.memberName}退储值 ${formatYuan(r.amount)}`,
@@ -69,7 +71,8 @@ export function CompleteDialog({ r, onClose }: { r: RefundRequestView; onClose: 
               </span>
               <span className="num text-[16px] font-bold">{formatYuan(l.amount)}</span>
             </p>
-            {l.method !== 'cash' && (
+            {auto(i) && <p className="text-[12.5px] text-ink-3">门店系统会自动原路退回到顾客的微信，不用去商户平台。</p>}
+            {l.method !== 'cash' && !auto(i) && (
               <Field label="商户后台的退款单号" htmlFor={`refund-ref-${i}`} error={tried && missing(i) ? '请填退款单号' : null}>
                 <Input id={`refund-ref-${i}`} value={refs[i] ?? ''} maxLength={64} onChange={(e) => setRefs((x) => ({ ...x, [i]: e.target.value }))} />
               </Field>

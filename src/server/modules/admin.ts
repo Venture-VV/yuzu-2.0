@@ -645,6 +645,7 @@ const SETTING_LABELS: Record<string, string> = {
   storeName: '门店名称',
   deductionRule: '扣款顺序',
   walletLotsFrom: '新扣款与退款规则的启用日期',
+  walletRefundPolicy: '退款设置',
   businessDayStartHour: '营业日切换时间',
   maxRechargeCents: '单笔充值上限',
   maxConsumeCents: '单笔消费上限',

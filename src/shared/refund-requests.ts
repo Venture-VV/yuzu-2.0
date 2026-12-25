@@ -4,6 +4,7 @@
 //   · 不能原路退的批准以后是「待打款」：财务从公司账户转账，填流水号、传凭证才算退完。
 
 import type { PaymentMethod } from './labels';
+import type { RefundSource } from './member-refunds';
 import type { OaAttachment } from './oa';
 
 export const REFUND_REQUEST_STATUSES = ['submitted', 'reviewed', 'approved', 'awaiting_payment', 'done', 'rejected', 'withdrawn'] as const;
@@ -71,7 +72,7 @@ export interface RefundRequestLot {
   bonusVoid: number;
 }
 export interface RefundRequestLine {
-  source: 'recharge' | 'opening' | 'merge';
+  source: RefundSource;
   id: number;
   docNo: string;
   method: PaymentMethod | null;
@@ -121,6 +122,8 @@ export interface RefundRequestView {
   notice: string | null;
   events: { id: number; kind: RefundRequestEventKind; actorName: string; note: string; createdAt: string }[];
   vouchers: OaAttachment[];
+  /** 线上充值的那一行此刻能不能交给门店系统原路退回（待办理时才查） */
+  onlineRoute: boolean;
 }
 export interface RefundRequestList {
   /** 新规则启用了没有（没启用时没有申请单） */

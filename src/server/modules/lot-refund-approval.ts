@@ -49,6 +49,7 @@ import { dateSchema, idParam, parse, positiveCents } from '../lib/validate';
 import { expireDueLots } from './bonus';
 import { holdersOf } from './frontdesk/index';
 import { createLotRefundTx, planLotRefund, refundPolicyOf } from './lot-refunds';
+import { onlineRouteAvailable } from './member-refunds';
 import { attachmentsOf, bindAttachments, notify, registerAttachmentRef } from './oa/index';
 import { activeRechargeInvoices } from './sales-invoices';
 import { loadSettings } from './settings';
@@ -201,6 +202,7 @@ async function toViews(db: Db, rows: readonly Row[], actor: Actor): Promise<Refu
   const events = await db<{ id: number; requestId: number; kind: RefundRequestEventKind; actorName: string; note: string; createdAt: Date }[]>`
     SELECT e.id, e.request_id, e.kind, s.display_name AS actor_name, e.note, e.created_at
     FROM wallet_refund_request_events e JOIN staff s ON s.id = e.actor_id WHERE e.request_id IN ${db(ids)} ORDER BY e.id`;
+  const onlineRoute = rows.some((q) => q.status === 'approved') && (await onlineRouteAvailable(db));
   const out: RefundRequestView[] = [];
   for (const q of rows) {
     const id = Number(q.id);
@@ -232,6 +234,7 @@ async function toViews(db: Db, rows: readonly Row[], actor: Actor): Promise<Refu
       ...actionsOf(q, actor),
       events: events.filter((e) => Number(e.requestId) === id).map((e) => ({ id: Number(e.id), kind: e.kind, actorName: e.actorName, note: e.note, createdAt: new Date(e.createdAt).toISOString() })),
       vouchers: q.route === 'transfer' && q.status === 'done' && seesAccount(q, actor) ? await attachmentsOf(db, { type: VOUCHER_REF, id }) : [],
+      onlineRoute: onlineRoute && q.status === 'approved',
     });
   }
   return out;

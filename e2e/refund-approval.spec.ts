@@ -48,6 +48,7 @@ const base: RefundRequestView = {
     { id: 2, kind: 'review', actorName: '财务小李', note: '', createdAt: at },
   ],
   vouchers: [],
+  onlineRoute: false,
 };
 const checks: RefundCheckList = {
   enabled: true,
