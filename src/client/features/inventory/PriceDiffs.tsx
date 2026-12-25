@@ -18,7 +18,7 @@ import { Money } from '../../components/Money';
 import { Dialog } from '../../components/Overlay';
 import { ReasonDialog } from '../../components/ReasonDialog';
 import { Badge, Button, Card, Input, MoneyInput, Notice, Skeleton } from '../../components/ui';
-import { useErpSubmit } from '../dept-items/useErpSubmit';
+import { useDeptSubmit } from '../dept-items/useDeptSubmit';
 import { PurchasingTabs } from '../purchasing/PurchasingTabs';
 import { usePendingPriceDocs } from './receipt-price-queries';
 
@@ -60,7 +60,7 @@ function DiffLine({ d }: { d: ReceiptPriceDiff }) {
 
 /** 等确认的几条一起处理：采购按实际价 / 按采购价，库管撤回重填 */
 function DiffActions({ docId, docNo, diffs }: { docId: number; docNo: string; diffs: ReceiptPriceDiff[] }) {
-  const { submit, busy, error } = useErpSubmit('receipt_price');
+  const { submit, busy, error } = useDeptSubmit('receipt_price');
   const stuck = useErpPending(['receipt_price']).length > 0;
   const [rejecting, setRejecting] = useState(false);
   const decide = diffs.filter((d) => d.can.decide);
@@ -152,7 +152,7 @@ export function DocPriceDiffs({ doc }: { doc: InvDoc }) {
 }
 
 function RaiseDialog({ open, onClose, doc, lines }: { open: boolean; onClose: () => void; doc: InvDoc; lines: InvDoc['lines'] }) {
-  const { submit, busy, error, clearError } = useErpSubmit('receipt_price');
+  const { submit, busy, error, clearError } = useDeptSubmit('receipt_price');
   const stuck = useErpPending(['receipt_price']).length > 0;
   const [prices, setPrices] = useState<Record<number, string>>({});
   const [note, setNote] = useState('');

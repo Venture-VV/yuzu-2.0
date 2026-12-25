@@ -3,7 +3,6 @@
 // 事项详情里（HrBatchPanel）：批次要点、人员明细（最小权限）、出纳复核三项一致后付款。
 
 import { useRef, useState, type ReactNode } from 'react';
-import { useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { GfDocDetail, GfMeta } from '@shared/govflow';
 import {
@@ -22,10 +21,11 @@ import { storeToday } from '../../lib/storeTime';
 import { formatDate, formatDateTime, uuid } from '../../lib/utils';
 import { DataTable } from '../../components/DataTable';
 import { Money } from '../../components/Money';
-import { Dialog } from '../../components/Overlay';
+import { Dialog, DialogActions } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, Card, Field, Input, Select, Textarea } from '../../components/ui';
+import { Badge, Button, Card, Field, Input, Options, Select, Textarea } from '../../components/ui';
 import { yuanToCents } from './money';
+import { useStartDoc } from './useStartDoc';
 
 export function HrPanel({ meta }: { meta: GfMeta }) {
   const [open, setOpen] = useState(false);
@@ -48,8 +48,6 @@ export function HrPanel({ meta }: { meta: GfMeta }) {
 }
 
 function BatchDialog({ meta, onClose }: { meta: GfMeta; onClose: () => void }) {
-  const navigate = useNavigate();
-  const toast = useToast();
   const [clientKey] = useState(uuid);
   const [f, setF] = useState({
     kind: 'salary' as HrBatchKind,
@@ -61,21 +59,18 @@ function BatchDialog({ meta, onClose }: { meta: GfMeta; onClose: () => void }) {
   const [evidence, setEvidence] = useState<Record<string, string>>({});
   const [lines, setLines] = useState<{ staffId: number | ''; amount: string; account: string; costDeptId: number | '' }[]>([{ staffId: '', amount: '', account: '', costDeptId: '' }]);
   const req = requiredEvidence(f.kind);
-  const m = useMutation({
-    mutationFn: () =>
-      api.post<{ docId: number }>('/api/gf/hr-batches', {
-        clientKey,
-        kind: f.kind,
-        period: f.period,
-        departmentId: f.departmentId,
-        originalBatchNo: f.originalBatchNo,
-        reason: f.reason,
-        evidence: req.filter((k) => evidence[k]?.trim()).map((k) => ({ kind: k, ref: evidence[k]!.trim() })),
-        lines: lines.map((l) => ({ staffId: l.staffId, amountCents: yuanToCents(l.amount), account: l.account, costDeptId: l.costDeptId })),
-      }),
-    onSuccess: (r) => navigate(`/oa/gov/${r.docId}`),
-    onError: (e) => toast({ tone: 'error', title: '没有生成', body: errorMessage(e) }),
-  });
+  const m = useStartDoc('没有生成', () =>
+    api.post<{ docId: number }>('/api/gf/hr-batches', {
+      clientKey,
+      kind: f.kind,
+      period: f.period,
+      departmentId: f.departmentId,
+      originalBatchNo: f.originalBatchNo,
+      reason: f.reason,
+      evidence: req.filter((k) => evidence[k]?.trim()).map((k) => ({ kind: k, ref: evidence[k]!.trim() })),
+      lines: lines.map((l) => ({ staffId: l.staffId, amountCents: yuanToCents(l.amount), account: l.account, costDeptId: l.costDeptId })),
+    }),
+  );
   const setLine = (i: number, patch: Partial<(typeof lines)[number]>) => setLines(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
   return (
     <Dialog
@@ -85,24 +80,15 @@ function BatchDialog({ meta, onClose }: { meta: GfMeta; onClose: () => void }) {
       title="生成 HR 付款批次"
       description="批次号系统生成、唯一；凭证按类型必备，不能只有总额表"
       footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            取消
-          </Button>
-          <Button loading={m.isPending} disabled={!f.departmentId || req.some((k) => !evidence[k]?.trim())} onClick={() => m.mutate()}>
-            提交审批
-          </Button>
-        </>
+        <DialogActions onCancel={onClose} variant="secondary" loading={m.isPending} disabled={!f.departmentId || req.some((k) => !evidence[k]?.trim())} onClick={() => m.mutate()}>
+          提交审批
+        </DialogActions>
       }
     >
       <div className="grid gap-3 sm:grid-cols-3">
         <Field label="类型">
           <Select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value as HrBatchKind })}>
-            {HR_BATCH_KINDS.map((k) => (
-              <option key={k} value={k}>
-                {HR_BATCH_KIND_LABELS[k]}
-              </option>
-            ))}
+            <Options of={HR_BATCH_KINDS} label={(k) => HR_BATCH_KIND_LABELS[k]} />
           </Select>
         </Field>
         <Field label="期间">
@@ -111,11 +97,7 @@ function BatchDialog({ meta, onClose }: { meta: GfMeta; onClose: () => void }) {
         <Field label="主责部门">
           <Select value={f.departmentId} onChange={(e) => setF({ ...f, departmentId: e.target.value ? Number(e.target.value) : '' })}>
             <option value="">请选择</option>
-            {meta.departments.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name}
-              </option>
-            ))}
+            <Options of={meta.departments} />
           </Select>
         </Field>
         {isAbnormalBatch(f.kind) && (
@@ -140,21 +122,13 @@ function BatchDialog({ meta, onClose }: { meta: GfMeta; onClose: () => void }) {
           <div key={i} className="grid gap-2 sm:grid-cols-[1fr_0.8fr_1.2fr_1fr_auto]">
             <Select value={l.staffId} onChange={(e) => setLine(i, { staffId: e.target.value ? Number(e.target.value) : '' })}>
               <option value="">员工</option>
-              {meta.staff.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
+              <Options of={meta.staff} />
             </Select>
             <Input inputMode="decimal" placeholder="金额（元）" value={l.amount} onChange={(e) => setLine(i, { amount: e.target.value })} />
             <Input className="num" placeholder="收款账号" value={l.account} onChange={(e) => setLine(i, { account: e.target.value.replace(/\D/g, '') })} />
             <Select value={l.costDeptId} onChange={(e) => setLine(i, { costDeptId: e.target.value ? Number(e.target.value) : '' })}>
               <option value="">成本中心</option>
-              {meta.departments.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                </option>
-              ))}
+              <Options of={meta.departments} />
             </Select>
             <Button size="sm" variant="ghost" disabled={lines.length === 1} onClick={() => setLines(lines.filter((_, j) => j !== i))}>
               去掉
@@ -322,11 +296,7 @@ function AllocSection({ meta }: { meta: GfMeta }) {
       <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
         <Select value={run.ruleId} onChange={(e) => setRun({ ...run, ruleId: e.target.value ? Number(e.target.value) : '' })}>
           <option value="">选规则</option>
-          {(rules.data ?? []).map((r) => (
-            <option key={r.id} value={r.id}>
-              {r.name}（第 {r.version} 版：{r.splits.map((s) => `${s.departmentName} ${s.bp / 100}%`).join('、')}）
-            </option>
-          ))}
+          <Options of={rules.data} label={(r) => `${r.name}（第 ${r.version} 版：${r.splits.map((s) => `${s.departmentName} ${s.bp / 100}%`).join('、')}）`} />
         </Select>
         <Input inputMode="decimal" placeholder="分摊金额（元）" value={run.amount} onChange={(e) => setRun({ ...run, amount: e.target.value })} />
         <Button size="sm" disabled={!run.ruleId || yuanToCents(run.amount) === null} onClick={() => doRun.mutate()}>

@@ -10,7 +10,7 @@ import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { ImagePicker, ImageThumbs } from '../../components/Images';
 import { Sheet } from '../../components/Overlay';
 import { Badge, Button, Field, IconButton, Input, Notice } from '../../components/ui';
-import { useErpSubmit } from '../dept-items/useErpSubmit';
+import { useDeptSubmit } from '../dept-items/useDeptSubmit';
 import { usePhotos } from './usePhotos';
 
 export const placesUrl = (departmentId: number) => `/api/erp/dept-stock/${departmentId}/places`;
@@ -24,7 +24,7 @@ export function PlacesSheet({ open, data, onClose, onPick }: { open: boolean; da
 }
 
 function PlacesBody({ data, onClose, onPick }: { data: DeptPlaces; onClose: () => void; onPick: (placeId: number) => void }) {
-  const { submit, busy, error } = useErpSubmit('dept_place');
+  const { submit, busy, error } = useDeptSubmit('dept_place');
   const waiting = useErpPending(['dept_place']).length > 0;
   /** 正在改哪一个；'new' 是新加 */
   const [editing, setEditing] = useState<number | 'new' | null>(data.places.length === 0 ? 'new' : null);
@@ -132,7 +132,7 @@ function PlacesBody({ data, onClose, onPick }: { data: DeptPlaces; onClose: () =
 }
 
 function PlaceForm({ data, place, onDone }: { data: DeptPlaces; place: WarehousePlace | null; onDone: () => void }) {
-  const { submit, busy, error } = useErpSubmit('dept_place');
+  const { submit, busy, error } = useDeptSubmit('dept_place');
   const waiting = useErpPending(['dept_place']).length > 0;
   const [name, setName] = useState(place?.name ?? '');
   const [note, setNote] = useState(place?.note ?? '');

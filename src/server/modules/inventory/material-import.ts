@@ -37,6 +37,7 @@ import {
   type MaterialImportPreview,
   type MaterialImportQuote,
   type MaterialImportResult,
+  type Material,
 } from '@shared/inventory';
 import { can } from '@shared/permissions';
 import { SHOP_SKU_STATUS_LABELS, type ShopSkuStatus } from '@shared/shop';
@@ -45,19 +46,20 @@ import { parseQty } from '@shared/quantity';
 import type { Db, Tx } from '../../db';
 import { guard } from '../../auth/guard';
 import { writeAudit } from '../../lib/audit';
-import { attachment } from '../../lib/csv';
 import type { Actor, Deps } from '../../lib/context';
 import { todayIn } from '../../lib/dates';
 import { conflict, notFound, unprocessable } from '../../lib/errors';
-import { assertNotFenced, lockOpKey } from '../../lib/fences';
 import { hashRequest } from '../../lib/idempotency';
 import { readSheet, type Sheet } from '../../lib/sheet-read';
+import { encoding, oneFile, sheetFile } from '../../lib/sheet-upload';
 import { parse } from '../../lib/validate';
 import { buildWorkbook } from '../../lib/xlsx';
+import { claimOp, saveErpOp } from '../../lib/op-keys';
+import { withTx } from '../../lib/tx';
+import { replyOnce, replyXlsx } from '../../lib/replies';
+import { toColumns } from '../../lib/columns';
 import { enabledErpModules } from '../erp';
-import { erpOpAbandoned } from '../erp-ops';
 import { loadQuoteRefs, readQuote, type QuoteFields, type QuoteRefs } from '../shop-quote-row';
-import { setTxTimeouts } from './common';
 import { MaterialInput } from './master';
 import {
   choiceProblem,
@@ -73,11 +75,8 @@ import {
   type MaterialSheetFormat,
 } from './material-import-format';
 
-const FileFields = z.object({
-  fileName: z.string().trim().min(1, '缺少文件名').max(200, '文件名太长'),
-  csv: z.string().max(2_000_000, '文件太大，请分批导入').optional(),
-  xlsxBase64: z.string().max(2_800_000, '文件太大，请分批导入').optional(),
-  encoding: z.string().max(16).default(''),
+const FileFields = sheetFile(200).extend({
+  encoding,
   mode: z.enum(MATERIAL_IMPORT_MODES, '导入方式只能选：追加、全部覆盖').default('append'),
   /** 追加时原物品编号已有的：true = 覆盖（原物料改成新编号、按表更新），false = 跳过（店主 2026-12-05「需要提醒是否覆盖」） */
   overwriteOld: z.boolean().default(false),
@@ -93,8 +92,8 @@ const FileFields = z.object({
   /** 一并建的报价建成待审核（同点「提交」）；false 建成草稿（ES28） */
   submitQuotes: z.boolean().default(false),
 });
-const oneFile = (f: { csv?: string; xlsxBase64?: string }) => !!f.csv !== !!f.xlsxBase64;
-const FileInput = FileFields.refine(oneFile, { message: '请选择一个 CSV 或 Excel 文件', path: ['csv'] });
+const PICK_ONE = { message: '请选择一个 CSV 或 Excel 文件', path: ['csv'] };
+const FileInput = FileFields.refine(oneFile, PICK_ONE);
 const ApplyInput = FileFields.extend({
   clientKey: z.uuid('缺少有效的操作编号，请刷新页面后重试'),
   /** 全部覆盖要页面上再确认一次（会停用表里没有的物料） */
@@ -105,7 +104,7 @@ const ApplyInput = FileFields.extend({
    */
   repeatOf: z.number().int().positive().nullable().default(null),
 })
-  .refine(oneFile, { message: '请选择一个 CSV 或 Excel 文件', path: ['csv'] })
+  .refine(oneFile, PICK_ONE)
   .refine((f) => f.mode !== 'replace' || f.confirmReplace, { message: '全部覆盖会停用表里没有的物料，请先在页面上确认', path: ['confirmReplace'] });
 
 const YES = new Set(['是', '管', 'Y', 'y', 'yes', 'YES', '1', '√', '✓']);
@@ -155,20 +154,7 @@ interface QuoteReady {
 type Ready = { row: number; code: string; name: string; input: z.infer<typeof MaterialInput> };
 /** perInventoryUnit：参考价是按库存单位写的（SCM 表的年采购单价），写入时按换算折成每个采购单位的价 */
 type Upd = { row: number; id: number; code: string; name: string; from: string | null; patch: Patch; perInventoryUnit: boolean };
-interface Existing {
-  id: number;
-  code: string;
-  name: string;
-  active: boolean;
-  inventoryUnit: string;
-  decimals: number;
-  hasMoves: boolean;
-  barcode: string | null;
-  stockMilli: number;
-  tracked: boolean;
-  note: string;
-  formerCodes: string[];
-}
+type Existing = Pick<Material, 'id' | 'code' | 'name' | 'active' | 'inventoryUnit' | 'decimals' | 'hasMoves' | 'barcode' | 'stockMilli' | 'tracked' | 'note'> & { formerCodes: string[] };
 interface Plan {
   sheet: Sheet;
   format: 'scm' | 'plain';
@@ -693,25 +679,7 @@ async function insertRows(tx: Tx, rows: Ready[], importId: number) {
   const failed: MaterialImportIssue[] = [];
   const ids = new Map<string, number>();
   if (!rows.length) return { created: 0, ids, skipped, failed };
-  const data = rows.map(({ input: m }, ord) => ({
-    ord,
-    code: m.code,
-    name: m.name,
-    category: m.category,
-    specification: m.specification,
-    inventory_unit: m.inventoryUnit,
-    decimals: m.decimals,
-    purchase_unit: m.purchaseUnit,
-    purchase_factor_milli: m.purchaseFactorMilli,
-    ref_price_cents: m.refPriceCents,
-    default_supplier_id: m.defaultSupplierId,
-    low_stock_milli: m.lowStockMilli,
-    expiry_tracked: m.expiryTracked,
-    shelf_life_days: m.shelfLifeDays,
-    note: m.note,
-    location: m.location ?? '',
-    barcode: m.barcode ?? null,
-  }));
+  const data = rows.map(({ input: m }, ord) => ({ ord, ...toColumns(m), location: m.location ?? '', barcode: m.barcode ?? null }));
   const hit = await tx<{ id: number; code: string }[]>`
     INSERT INTO materials (code, name, category, specification, inventory_unit, decimals, purchase_unit, purchase_factor_milli,
                            ref_price_cents, default_supplier_id, low_stock_milli, cover_days, counter_use, weighed, expiry_tracked, shelf_life_days,
@@ -754,19 +722,7 @@ async function insertQuotes(tx: Tx, quotes: QuoteReady[], newIds: Map<string, nu
     else lost.push({ row: q.row, code: q.code, message: '物品没建成，这一行的报价也没建' });
   }
   if (!go.length) return { ids: [] as number[], lost };
-  const data = go.map((q, ord) => ({
-    ord,
-    material_id: q.materialId,
-    supplier_id: q.f.supplier.id,
-    sku_code: q.skuCode,
-    price_cents: q.f.priceCents,
-    tax_rate_bp: q.f.taxRateBp,
-    moq_milli: q.f.moqMilli,
-    lead_days: q.f.leadDays,
-    freight_cents: q.f.freightCents,
-    valid_until: q.f.validUntil,
-    store_ids: q.f.storeIds,
-  }));
+  const data = go.map((q, ord) => ({ ord, ...toColumns(q.f), material_id: q.materialId, supplier_id: q.f.supplier.id, sku_code: q.skuCode }));
   const hit = await tx<{ id: number; skuCode: string }[]>`
     INSERT INTO mall_skus (material_id, supplier_id, sku_code, price_cents, tax_rate_bp, moq_milli, lead_days, freight_cents, valid_until, store_ids, note, created_by,
                            unit, unit_factor_milli, status, submitted_by, submitted_at)
@@ -787,26 +743,7 @@ async function insertQuotes(tx: Tx, quotes: QuoteReady[], newIds: Map<string, nu
 /** 全部覆盖：按表更新已有的（表里没写的保持原样，原物品编号对上的改成新编号），并重新启用 */
 async function updateRows(tx: Tx, rows: Upd[]) {
   if (!rows.length) return;
-  const data = rows.map(({ id, code, name, patch: p, perInventoryUnit }) => ({
-    id,
-    per_inv: perInventoryUnit,
-    code,
-    name,
-    category: p.category,
-    specification: p.specification,
-    inventory_unit: p.inventoryUnit,
-    decimals: p.decimals,
-    purchase_unit: p.purchaseUnit,
-    purchase_factor_milli: p.purchaseFactorMilli,
-    ref_price_cents: p.refPriceCents,
-    default_supplier_id: p.defaultSupplierId,
-    low_stock_milli: p.lowStockMilli,
-    expiry_tracked: p.expiryTracked,
-    shelf_life_days: p.shelfLifeDays,
-    location: p.location,
-    barcode: p.barcode,
-    note: p.note,
-  }));
+  const data = rows.map(({ id, code, name, patch, perInventoryUnit }) => ({ ...toColumns(patch), id, code, name, per_inv: perInventoryUnit }));
   await tx`
     UPDATE materials m SET code = x.code, name = x.name,
            -- 改了编号的，旧编码记下来照样搜得到；已经归到小类的，文字分类由小类决定，表里的那段字不改它
@@ -837,19 +774,13 @@ export async function applyMaterialImport(deps: Deps, raw: unknown, actor: Actor
   const mode = f.mode;
   const requestHash = hashRequest({ ...f, clientKey: undefined, kind: KIND[mode] });
   const ctx = await planCtx(deps, actor);
-  const r = await deps.sql.begin(async (tx) => {
-    await setTxTimeouts(tx);
-    await lockOpKey(tx, f.clientKey);
-    const [seen] = await tx<{ opType: string; requestHash: string; refId: number }[]>`
-      SELECT op_type, request_hash, ref_id FROM idempotency_keys WHERE key = ${f.clientKey}`;
-    if (seen) {
-      if (seen.opType !== 'erp_import' || seen.requestHash !== requestHash) throw conflict('IDEMPOTENCY_CONFLICT', '该操作编号已用于另一次导入，请刷新页面后重新选择文件');
-      return { id: Number(seen.refId), replayed: true };
-    }
-    await assertNotFenced(tx, f.clientKey, 'erp_import', erpOpAbandoned);
+  const r = await withTx(deps.sql, async (tx) => {
+    const op = { key: f.clientKey, type: 'erp_import', requestHash, staffId: actor.id } as const;
+    const seen = await claimOp(tx, op, { mismatch: '该操作编号已用于另一次导入，请刷新页面后重新选择文件' });
+    if (seen !== null) return { id: seen, replayed: true };
     const first = readMaterialSheet(f);
     await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`erp_import:${KIND[mode]}:${first.sha256}`}, 0))`;
-    const keep = (importId: number) => tx`INSERT INTO idempotency_keys (key, op_type, request_hash, ref_id, staff_id) VALUES (${f.clientKey}, 'erp_import', ${requestHash}, ${importId}, ${actor.id})`;
+    const keep = (importId: number) => saveErpOp(tx, op, importId);
     const dup = await duplicateOf(tx, first.sha256, mode);
     let repeatNo = 0;
     if (dup && (mode !== 'replace' || f.repeatOf === null)) {
@@ -981,16 +912,9 @@ export function materialImportTemplate(): Buffer {
 export function registerMaterialImportRoutes(app: FastifyInstance, deps: Deps) {
   const master = guard('inventory.master');
   const bodyLimit = 4 * 1024 * 1024;
-  app.get('/api/inventory/material-imports/template', { preHandler: master }, async (_req, reply) => {
-    attachment(reply, 'SKU物料信息导入模板.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    return reply.send(materialImportTemplate());
-  });
+  app.get('/api/inventory/material-imports/template', { preHandler: master }, async (_req, reply) => replyXlsx(reply, 'SKU物料信息导入模板.xlsx', materialImportTemplate()));
   app.get('/api/inventory/material-imports', { preHandler: master }, async () => listMaterialImports(deps.sql));
   app.get('/api/inventory/material-imports/:id', { preHandler: master }, async (req) => getMaterialImport(deps.sql, parse(z.object({ id: z.coerce.number().int().positive() }), req.params).id));
   app.post('/api/inventory/material-imports/preview', { preHandler: master, bodyLimit }, async (req) => previewMaterialImport(deps, req.body, req.actor));
-  app.post('/api/inventory/material-imports', { preHandler: master, bodyLimit }, async (req, reply) => {
-    const r = await applyMaterialImport(deps, req.body, req.actor, req.ip);
-    reply.code(r.replayed ? 200 : 201);
-    return r;
-  });
+  app.post('/api/inventory/material-imports', { preHandler: master, bodyLimit }, async (req, reply) => replyOnce(reply, await applyMaterialImport(deps, req.body, req.actor, req.ip)));
 }

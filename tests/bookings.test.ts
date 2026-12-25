@@ -13,7 +13,8 @@ import type { Deps } from '../src/server/lib/context';
 import { bookingChecks, cancelBookingFromMp, createBookingFromMp, memberBookings, monthDayTime, mpBookingBan, sweepBookings, type MpBookingInput } from '../src/server/modules/bookings';
 import { signInAll } from '../src/server/modules/clockroom-roll';
 import { postCharges } from '../src/server/modules/frontdesk/bills';
-import { api, setup, type TestContext } from './helpers';
+import { api, setup, type TestContext, errorOf } from './helpers';
+import { checkinTag, seqTag, addItem } from './desk-kit';
 
 let ctx: TestContext;
 let deps: Deps;
@@ -23,14 +24,6 @@ let itemId = 0;
 let spaceId = 0;
 let roomTypeId = 0;
 
-const errorOf = async (p: Promise<unknown>) => {
-  try {
-    await p;
-  } catch (e) {
-    return e as { code: string; status: number; message: string };
-  }
-  throw new Error('应该拒绝');
-};
 const slots = async (q: Record<string, string | number>) =>
   (await api(ctx.app, ctx.clerk, 'GET', `/api/bookings/slots?${new URLSearchParams(Object.entries(q).map(([k, v]) => [k, String(v)]))}`)).body as BookingSlot[];
 const create = (body: Record<string, unknown>, clientKey = randomUUID()) => api(ctx.app, ctx.clerk, 'POST', '/api/bookings', { clientKey, guestName: '电话客人', guestPhone: '13900000001', ...body });
@@ -45,13 +38,7 @@ const member = async (name: string) => {
 };
 const mp = (input: MpBookingInput) => ctx.sql.begin((tx) => createBookingFromMp(tx, deps, input));
 let tagNo = 0;
-const checkIn = async () => {
-  tagNo += 1;
-  const code = `Y${String(tagNo).padStart(3, '0')}`;
-  const r = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: code, zone: 'male' }] });
-  expect(r.status, JSON.stringify(r.body)).toBe(201);
-  return code;
-};
+const checkIn = async () => (await checkinTag(ctx, seqTag('Y', ++tagNo))).tagCode;
 
 beforeAll(async () => {
   ctx = await setup();
@@ -62,9 +49,7 @@ beforeAll(async () => {
   const me = (await api(ctx.app, ctx.owner, 'GET', '/api/auth/me')).body;
   tomorrow = new Date(Date.parse(`${me.today}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
   // 需要技师的项目（60 分钟）与三位技师
-  const it = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '合成足疗', category: '足疗', price: 16800, durationMinutes: 60 });
-  expect(it.status, JSON.stringify(it.body)).toBe(200);
-  itemId = it.body.items.find((i: { name: string }) => i.name === '合成足疗').id;
+  itemId = await addItem(ctx, { name: '合成足疗', category: '足疗', price: 16800, durationMinutes: 60 });
   expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/items', { items: [{ id: itemId, required: true }] })).status).toBe(200);
   for (const [techNo, name] of [
     ['B1', '甲'],

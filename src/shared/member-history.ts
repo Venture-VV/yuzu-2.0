@@ -10,6 +10,7 @@
 
 import { formatYuan, parseYuan } from './money';
 import { readCsvTable, unclosedQuoteMessage } from './csv-read';
+import type { VoidTrail } from './doc-trail';
 
 export const MEMBER_HISTORY_KINDS = ['recharge', 'consume', 'bonus', 'refund', 'adjust', 'other'] as const;
 export type MemberHistoryKind = (typeof MEMBER_HISTORY_KINDS)[number];
@@ -25,14 +26,8 @@ export const MEMBER_HISTORY_KIND_LABELS: Record<MemberHistoryKind, string> = {
 /** 一次最多导入的行数（更多的请分批导出） */
 export const MEMBER_HISTORY_MAX_ROWS = 100_000;
 
-export interface MemberHistoryCsvRow {
-  line: number;
-  phone: string;
-  legacyNo: string;
-  name: string;
-  /** 门店时区的日期与时分秒 */
-  date: string;
-  time: string;
+/** 旧系统一笔流水里原样记下的内容 */
+interface MemberHistoryAmounts {
   typeLabel: string;
   kind: MemberHistoryKind;
   amount: number;
@@ -43,6 +38,16 @@ export interface MemberHistoryCsvRow {
   store: string;
   operator: string;
   note: string;
+}
+
+export interface MemberHistoryCsvRow extends MemberHistoryAmounts {
+  line: number;
+  phone: string;
+  legacyNo: string;
+  name: string;
+  /** 门店时区的日期与时分秒 */
+  date: string;
+  time: string;
   raw: Record<string, string>;
 }
 
@@ -201,7 +206,7 @@ export interface MemberHistoryReport {
   duplicateOf: string | null;
 }
 
-export interface MemberHistoryImportSummary {
+export interface MemberHistoryImportSummary extends VoidTrail {
   id: number;
   importNo: string;
   source: string;
@@ -216,24 +221,11 @@ export interface MemberHistoryImportSummary {
   createdByName: string;
   createdAt: string;
   status: 'active' | 'voided';
-  voidedAt: string | null;
-  voidedByName: string | null;
-  voidReason: string | null;
 }
 
-export interface MemberHistoryEntry {
+export interface MemberHistoryEntry extends MemberHistoryAmounts {
   id: number;
   occurredAt: string;
-  typeLabel: string;
-  kind: MemberHistoryKind;
-  amount: number;
-  bonus: number | null;
-  balance: number | null;
-  bonusBalance: number | null;
-  docNo: string;
-  store: string;
-  operator: string;
-  note: string;
   importNo: string;
   source: string;
 }

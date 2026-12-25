@@ -23,9 +23,10 @@ import type {
   GuestMassageUnlockView,
   GuestMassageView,
 } from '../src/shared/guest-massage';
-import type { SpaceLedger } from '../src/shared/spaces';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { checkinTag, seqTag, addItem, addTechnician } from './desk-kit';
+import { importSpaces } from './room-kit';
 import { pairTv } from './guest-massage-pair';
 
 let ctx: TestContext;
@@ -50,39 +51,25 @@ const SPACES_CSV = [
 ].join('\r\n');
 
 const enterGuest = async () => {
-  tagSeq += 1;
-  const tagCode = `G${String(tagSeq).padStart(3, '0')}`;
-  const r = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode, zone: 'female' }] });
-  expect(r.status, JSON.stringify(r.body)).toBe(201);
+  const v = await checkinTag(ctx, seqTag('G', ++tagSeq), { zone: 'female' });
+  const { tagCode } = v;
   const uid = `C0DE00${String(tagSeq).padStart(4, '0')}`;
   await ctx.sql`UPDATE hand_tags SET card_uid = ${uid} WHERE code = ${tagCode}`;
-  return { visitId: (r.body.visits as { id: number }[])[0]!.id, tagCode, uid };
+  return { visitId: v.id, tagCode, uid };
 };
 
 beforeAll(async () => {
   ctx = await setup();
-  const imp = await api(ctx.app, ctx.owner, 'POST', '/api/admin/spaces/imports', {
-    kind: 'spaces',
-    fileName: 'spaces.csv',
-    csv: SPACES_CSV,
-    encoding: 'UTF-8',
-    clientKey: randomUUID(),
-  });
-  expect(imp.status, JSON.stringify(imp.body)).toBe(201);
-  for (const s of ((await api(ctx.app, ctx.owner, 'GET', '/api/admin/spaces')).body as SpaceLedger).spaces) spaceId[s.code] = s.id;
+  Object.assign(spaceId, await importSpaces(ctx, { spaces: SPACES_CSV }));
   expect((await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'G', from: 1, to: 30, width: 3, zone: 'female' })).status).toBe(200);
 
   // 建系统项目分类与测试项目
-  const spaRes = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '暖晶安睡疗愈SPA', category: 'SPA', durationMinutes: 90, technicianRequired: true, price: 79900 });
-  spaItemId = spaRes.body.items.find((i: { name: string }) => i.name === '暖晶安睡疗愈SPA').id;
-  const footRes = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '足部疗愈', category: '足浴', durationMinutes: 45, technicianRequired: true, price: 30000 });
-  footItemId = footRes.body.items.find((i: { name: string }) => i.name === '足部疗愈').id;
+  spaItemId = await addItem(ctx, { name: '暖晶安睡疗愈SPA', category: 'SPA', durationMinutes: 90, technicianRequired: true, price: 79900 });
+  footItemId = await addItem(ctx, { name: '足部疗愈', category: '足浴', durationMinutes: 45, technicianRequired: true, price: 30000 });
 
   // 建技师：01 空闲在牌，02 休息
-  const t1 = await api(ctx.app, ctx.owner, 'POST', '/api/admin/technicians', { techNo: '38', name: '小鹿', gender: 'female', grade: 'professional', customerVisible: true });
-  techIdleId = t1.body.technicians.find((t: { techNo: string }) => t.techNo === '38').id;
-  const t2 = await api(ctx.app, ctx.owner, 'POST', '/api/admin/technicians', { techNo: '82', name: '阿川', gender: 'male', grade: 'professional', customerVisible: true });
-  techOffId = t2.body.technicians.find((t: { techNo: string }) => t.techNo === '82').id;
+  techIdleId = await addTechnician(ctx, { techNo: '38', name: '小鹿', gender: 'female', grade: 'professional', customerVisible: true });
+  techOffId = await addTechnician(ctx, { techNo: '82', name: '阿川', gender: 'male', grade: 'professional', customerVisible: true });
 
   expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/rules', { enabled: true })).status).toBe(200);
   expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technician-ranking', { minClocks: 0 })).status).toBe(200);
@@ -309,8 +296,7 @@ test('对客按摩双 APK 全链路：权限卡绑定、同房共绑、解锁下
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '大堂肩颈舒压', category: '大堂按摩', durationMinutes: 40, technicianRequired: true, price: 22800 })).status).toBe(200);
 
     // 建无照片且未开对客展示的技师，上牌后立即出现在 APK 墙面（无照片由前端渲工号占位卡）
-    const tNoPhotoRes = await api(ctx.app, ctx.owner, 'POST', '/api/admin/technicians', { techNo: '91', name: '林七', gender: 'female', grade: 'professional', customerVisible: false });
-    const techNoPhotoId = tNoPhotoRes.body.technicians.find((t: { techNo: string }) => t.techNo === '91').id as number;
+    const techNoPhotoId = await addTechnician(ctx, { techNo: '91', name: '林七', gender: 'female', grade: 'professional', customerVisible: false });
 
     const snap0 = (await api(ctx.app, termPrimary, 'GET', '/api/room-terminal/guest-massage/live?mode=room&wait=0')).body as GuestMassageCatalogLivePayload;
     expect(snap0.view.techs.some((t) => t.id === techNoPhotoId)).toBe(false);

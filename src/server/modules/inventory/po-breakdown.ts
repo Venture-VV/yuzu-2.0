@@ -53,13 +53,8 @@ export async function poLineBreakdowns(db: Db, poStatus: string, lines: LineKey[
       .filter((r) => Number(r.poLineId) === l.id)
       .map(({ poLineId: _p, reasons, ...r }) => ({
         ...r,
-        id: Number(r.id),
-        qtyMilli: Number(r.qtyMilli),
-        rejectedMilli: Number(r.rejectedMilli),
         reasons,
         rejectReason: reasons.join('、'),
-        redeliverMilli: Number(r.redeliverMilli),
-        holdMilli: Number(r.holdMilli),
       }));
     const is = issues.filter((i) => Number(i.poLineId) === l.id).map(({ poLineId: _p, ...i }) => ({ ...i, id: Number(i.id), requestId: Number(i.requestId), qtyMilli: Number(i.qtyMilli) }));
     const sum = <T>(xs: T[], f: (x: T) => number) => xs.reduce((s, x) => s + f(x), 0);

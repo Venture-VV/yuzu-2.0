@@ -17,7 +17,7 @@ import { ReasonDialog } from '../../components/ReasonDialog';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, IconButton, Notice, Select, Spinner, Textarea } from '../../components/ui';
 import { ReturnForm } from '../dept-items/DeptReturns';
-import { useErpSubmit } from '../dept-items/useErpSubmit';
+import { useDeptSubmit } from '../dept-items/useDeptSubmit';
 import { useDeptDoc, useDeptPlaces, useInvalidateDept } from '../dept-stock/queries';
 import { Qty, SimRule, StatusChip } from '../inventory/parts';
 import { docTitle } from './DocList';
@@ -284,7 +284,7 @@ function Info({ label, value, wide }: { label: string; value: string; wide?: boo
 /** 签收时写出每样该放哪（店主 2026-12-25）：一处的直接写；放几处的按「来货先放这里」或应放数量分；第一次来的点一下选，不选也能签收 */
 function SignPlaces({ deptId, lines }: { deptId: number; lines: InvDoc['lines'] }) {
   const data = useDeptPlaces(deptId).data;
-  const { submit, busy, error } = useErpSubmit('dept_place');
+  const { submit, busy, error } = useDeptSubmit('dept_place');
   const waiting = useErpPending(['dept_place']).length > 0;
   const live = data?.places.filter((p) => p.active) ?? [];
   // 台面日耗品领到就算用掉，不标位置

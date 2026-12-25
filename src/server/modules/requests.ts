@@ -35,15 +35,15 @@ import {
   type MallCustomKind,
   type MallCustomSpec,
 } from '@shared/requests';
-import { isUniqueViolation, readSnapshot, type Db } from '../db';
+import { readSnapshot, type Db } from '../db';
 import { guard, guardAny } from '../auth/guard';
-import { assertNotFenced, lockOpKey } from '../lib/fences';
 import { writeAudit } from '../lib/audit';
 import { toCsv, CSV_TYPE, attachment } from '../lib/csv';
 import type { Actor, Deps } from '../lib/context';
+import { findOp, saveErpOp, submitOnce } from '../lib/op-keys';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../lib/errors';
+import { likeContains } from '../lib/like';
 import { idParam, parse } from '../lib/validate';
-import { erpOpAbandoned } from './erp-ops';
 import { FixItemsInput, recordFixItems } from './mall-fix';
 import { currentStoreId as activeRequestStore } from '../lib/store-context';
 import { closeDraftsOfRequest, closeDraftsOnSubmit, DraftRef } from './request-drafts';
@@ -267,7 +267,7 @@ const CONVERT_FILTER = (db: Db, convert: boolean | undefined) =>
 const SEARCH_FILTER = (db: Db, q: string | undefined) => {
   if (!q) return db``;
   const qNorm = q.toUpperCase().replace(/[^A-Z0-9]/g, '');
-  const qLike = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  const qLike = likeContains(q);
   return db`AND (${qNorm.length >= 3 ? db`regexp_replace(upper(r.doc_no || ' ' || coalesce(r.external_no, '')), '[^A-Z0-9 ]', '', 'g') LIKE ${`%${qNorm}%`} OR` : db``}
                  EXISTS (SELECT 1 FROM purchase_request_lines sl WHERE sl.request_id = r.id AND sl.name ILIKE ${qLike}))`;
 };
@@ -748,70 +748,47 @@ export async function createRequest(
   // 这一页的草稿（供应链二次整改 03）：提交成功时在同一个事务里关掉。另外解析，不算进原请求的摘要——
   // 升级前记在本机的「结果待确认」没有这一项，原样重提时摘要要与当时的一样
   const { draftKey } = parse(DraftRef, raw);
-  const requestHash = hashRequest({ ...input, clientKey: undefined, lines: input.lines.map(lineForHash) });
-  const findExisting = async (db: Db) => {
-    const [row] = await db<{ opType: string; requestHash: string; refId: number }[]>`SELECT op_type, request_hash, ref_id FROM idempotency_keys WHERE key = ${input.clientKey}`;
-    if (!row) return null;
-    if (row.opType !== 'purchase_request' || row.requestHash !== requestHash) throw conflict('IDEMPOTENCY_CONFLICT', '该操作编号已用于另一张不同的单据，请刷新页面后重新填写');
-    return row.refId;
-  };
-  let requestId: number;
-  let replayed = false;
-  try {
-    const r = await deps.sql.begin(async (tx) => {
-      await setTxTimeouts(tx);
-      await lockOpKey(tx, input.clientKey);
-      const existing = await findExisting(tx);
-      if (existing) return { id: existing, replayed: true };
-      await assertNotFenced(tx, input.clientKey, 'purchase_request', erpOpAbandoned);
-      const deptId = opts.forDepartment && input.departmentId ? input.departmentId : await resolveDepartment(tx, actor, input.departmentId);
-      await validateLines(tx, input.lines);
-      const lines = await withRefPrices(tx, actor, input.lines);
-      const docNo = await nextDocNo(tx, 'purchase_request', 'XQ', todayIn(deps.config.timezone));
-      const approvableOn = await approvableOnFor(tx, deps.config.timezone);
-      const [source] = draftKey
-        ? await tx<
-            { pettySource: NonNullable<PurchaseRequest['pettySource']>; closed: boolean }[]
-          >`SELECT petty_source,closed_at IS NOT NULL AS closed FROM erp_drafts WHERE key=${draftKey} AND staff_id=${actor.id} AND petty_source IS NOT NULL FOR UPDATE`
-        : [];
-      const route = await decideRoute(tx, deps.config.timezone, { departmentId: deptId, actor, lines, overReason: input.overReason, note: input.note, allowed: !source });
-      const confirm = source
-        ? await formalConfirm(tx, deptId, actor, actor.id, lines)
-        : route.route === 'standard'
-          ? await deptConfirmFor(tx, deptId, actor, lines)
-          : { state: 'none' as const, headId: null };
-      if (source?.closed) throw conflict('DRAFT_CLOSED', '零采草稿已提交或已删除，请查回原单。');
-      if (source) {
-        const [store] = await tx`SELECT 1 FROM stores WHERE id=${activeRequestStore()} AND id=${source.pettySource.storeId} AND entity_id=${source.pettySource.entityId} AND active`;
-        if (!store || source.pettySource.departmentId !== deptId) throw conflict('PETTY_SOURCE_CHANGED', '门店、主体或承担部门与转入的零采不一致，请核对。');
-      }
-      const [row] = await tx<{ id: number }[]>`
+  const op = { key: input.clientKey, type: 'purchase_request', requestHash: hashRequest({ ...input, clientKey: undefined, lines: input.lines.map(lineForHash) }) } as const;
+  const find = (db: Db) => findOp(db, op, { mismatch: '该操作编号已用于另一张不同的单据，请刷新页面后重新填写' });
+  const { id: requestId, replayed } = await submitOnce(deps.sql, { ...op, find, unique: ['idempotency_keys_pkey', 'purchase_requests_client_key_key'] }, async (tx) => {
+    const deptId = opts.forDepartment && input.departmentId ? input.departmentId : await resolveDepartment(tx, actor, input.departmentId);
+    await validateLines(tx, input.lines);
+    const lines = await withRefPrices(tx, actor, input.lines);
+    const docNo = await nextDocNo(tx, 'purchase_request', 'XQ', todayIn(deps.config.timezone));
+    const approvableOn = await approvableOnFor(tx, deps.config.timezone);
+    const [source] = draftKey
+      ? await tx<
+          { pettySource: NonNullable<PurchaseRequest['pettySource']>; closed: boolean }[]
+        >`SELECT petty_source,closed_at IS NOT NULL AS closed FROM erp_drafts WHERE key=${draftKey} AND staff_id=${actor.id} AND petty_source IS NOT NULL FOR UPDATE`
+      : [];
+    const route = await decideRoute(tx, deps.config.timezone, { departmentId: deptId, actor, lines, overReason: input.overReason, note: input.note, allowed: !source });
+    const confirm = source
+      ? await formalConfirm(tx, deptId, actor, actor.id, lines)
+      : route.route === 'standard'
+        ? await deptConfirmFor(tx, deptId, actor, lines)
+        : { state: 'none' as const, headId: null };
+    if (source?.closed) throw conflict('DRAFT_CLOSED', '零采草稿已提交或已删除，请查回原单。');
+    if (source) {
+      const [store] = await tx`SELECT 1 FROM stores WHERE id=${activeRequestStore()} AND id=${source.pettySource.storeId} AND entity_id=${source.pettySource.entityId} AND active`;
+      if (!store || source.pettySource.departmentId !== deptId) throw conflict('PETTY_SOURCE_CHANGED', '门店、主体或承担部门与转入的零采不一致，请核对。');
+    }
+    const [row] = await tx<{ id: number }[]>`
         INSERT INTO purchase_requests (doc_no, department_id, requester_id, need_by, note, status, client_key, priority, approvable_on,
                                        dept_confirm, dept_head_id, dept_confirmed_by, dept_confirmed_at,petty_source, delivery_address, budget_project)
         VALUES (${docNo}, ${deptId}, ${actor.id}, ${input.needBy}, ${input.note}, 'submitted', ${input.clientKey}, ${input.priority}, ${approvableOn},
                 ${confirm.state}, ${confirm.headId}, ${confirm.state === 'confirmed' ? actor.id : null}, ${confirm.state === 'confirmed' ? tx`now()` : null},${source ? tx.json(source.pettySource as never) : null},
                 ${input.deliveryAddress ?? ''}, ${input.budgetProject ?? ''})
         RETURNING id`;
-      await writeLines(tx, row!.id, lines);
-      await tx`INSERT INTO idempotency_keys (key, op_type, request_hash, ref_id, staff_id) VALUES (${input.clientKey}, 'purchase_request', ${requestHash}, ${row!.id}, ${actor.id})`;
-      await logApproval(tx, 'purchase_request', row!.id, 'create', actor.id);
-      await logApproval(tx, 'purchase_request', row!.id, 'submit', actor.id);
-      // 先留货，再照定好的路走：不用审批的直接通过、超量的交总经办、其余照旧（主管确认、核库、采购审核）
-      await applyRoute(tx, deps.config.timezone, Number(row!.id), actor, route);
-      await closeDraftsOnSubmit(tx, actor.id, { draftKey });
-      await writeAudit(tx, { staffId: actor.id, action: 'purchase_request', targetType: 'purchase_request', targetId: row!.id, detail: { docNo, lines: input.lines.length }, ip });
-      return { id: row!.id, replayed: false };
-    });
-    requestId = r.id;
-    replayed = r.replayed;
-  } catch (error) {
-    if (isUniqueViolation(error, 'idempotency_keys_pkey') || isUniqueViolation(error, 'purchase_requests_client_key_key')) {
-      const existing = await findExisting(deps.sql);
-      if (!existing) throw error;
-      requestId = existing;
-      replayed = true;
-    } else throw error;
-  }
+    await writeLines(tx, row!.id, lines);
+    await saveErpOp(tx, { ...op, staffId: actor.id }, row!.id);
+    await logApproval(tx, 'purchase_request', row!.id, 'create', actor.id);
+    await logApproval(tx, 'purchase_request', row!.id, 'submit', actor.id);
+    // 先留货，再照定好的路走：不用审批的直接通过、超量的交总经办、其余照旧（主管确认、核库、采购审核）
+    await applyRoute(tx, deps.config.timezone, Number(row!.id), actor, route);
+    await closeDraftsOnSubmit(tx, actor.id, { draftKey });
+    await writeAudit(tx, { staffId: actor.id, action: 'purchase_request', targetType: 'purchase_request', targetId: row!.id, detail: { docNo, lines: input.lines.length }, ip });
+    return row!.id;
+  });
   return { request: await getRequest(deps.sql, actor, requestId, deps.config.timezone), replayed };
 }
 

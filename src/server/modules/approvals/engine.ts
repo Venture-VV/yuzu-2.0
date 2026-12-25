@@ -26,6 +26,7 @@ import type { Db, Fragment, Tx } from '../../db';
 import type { Actor } from '../../lib/context';
 import { todayIn } from '../../lib/dates';
 import { AppError, conflict } from '../../lib/errors';
+import { checkItem } from '../../lib/self-check';
 import { loadPaymentRules } from '../payments/rules';
 import { loadSettings } from '../settings';
 
@@ -75,7 +76,7 @@ export function eligibleAt(step: ApprovalStep, who: ApproverSubject, kind: Appro
 // ───────────────────────── 单据的金额、部门、提交人 ─────────────────────────
 
 /** 物资单据的金额：有金额的按金额；没有的按参考价估算；盘点按各行差异数量 × 参考价取绝对值相加。有一行算不出返回 null */
-async function invDocAmount(db: Db, docId: number, count: boolean): Promise<number | null> {
+export async function invDocAmount(db: Db, docId: number, count: boolean): Promise<number | null> {
   const lines = await db<{ qtyMilli: number; factorMilli: number; amountCents: number | null; refPriceCents: number | null }[]>`
     SELECT l.qty_milli, l.factor_milli, l.amount_cents, m.ref_price_cents
     FROM inv_doc_lines l JOIN materials m ON m.id = l.material_id WHERE l.doc_id = ${docId}`;
@@ -348,18 +349,31 @@ export async function submitForApproval(
 
 // ───────────────────────── 谁能审 ─────────────────────────
 
+interface StaffRow {
+  id: number;
+  role: Role;
+  duties: Duty[] | null;
+  position: unknown;
+  permissionAdjust: unknown;
+}
+
+/** 按岗位、职责与后台调整算出各人现在的权限 */
+async function withPermissions(db: Db, rows: StaffRow[]): Promise<ApproverSubject[]> {
+  if (rows.length === 0) return [];
+  const overrides = await loadRoleOverrides(db);
+  return rows.map((r) => ({ id: r.id, role: r.role, duties: r.duties ?? [], permissions: permissionsOf(staffSubject(r), overrides) }));
+}
+
+/** 在用的员工（判断某一级有没有人能审） */
+export const activeSubjects = async (db: Db): Promise<ApproverSubject[]> => withPermissions(db, await db<StaffRow[]>`SELECT id, role, duties, position, permission_adjust FROM staff WHERE active`);
+
 /** 今天在代理期内、没收回、委托人在用的代理（delegate = 这个人）：委托人的岗位、职责与按后台调整算好的权限 */
 export async function delegatorsOf(db: Db, delegateId: number, today: string): Promise<ApproverSubject[]> {
-  const rows = await db<{ id: number; role: Role; duties: Duty[] | null; position: unknown; permissionAdjust: unknown }[]>`
+  const rows = await db<StaffRow[]>`
     SELECT DISTINCT s.id, s.role, s.duties, s.position, s.permission_adjust FROM approval_delegations g JOIN staff s ON s.id = g.staff_id
     WHERE g.delegate_id = ${delegateId} AND g.revoked_at IS NULL AND ${today}::date BETWEEN g.starts_on AND g.ends_on AND s.active
     ORDER BY s.id`;
-  if (rows.length === 0) return [];
-  const overrides = await loadRoleOverrides(db);
-  return rows.map((r) => {
-    const duties = r.duties ?? [];
-    return { id: Number(r.id), role: r.role, duties, permissions: permissionsOf(staffSubject(r), overrides) };
-  });
+  return withPermissions(db, rows);
 }
 
 export interface Standing {
@@ -395,8 +409,9 @@ export function requiredOf(req: { steps: ApprovalStep[]; currentLevel: number; a
   return step.staffIds.filter((id) => req.allowSelf || id !== req.submittedBy);
 }
 
-export async function staffNames(db: Db, ids: number[]): Promise<Map<number, string>> {
-  const uniq = [...new Set(ids)];
+/** 审批链里指定的人（加上 more 里的）的姓名，按编号 */
+export async function staffNames(db: Db, steps: ApprovalStep[], more: number[] = []): Promise<Map<number, string>> {
+  const uniq = [...new Set([...steps.flatMap((s) => ('staffIds' in s ? s.staffIds : [])), ...more])];
   if (uniq.length === 0) return new Map();
   const rows = await db<{ id: number; displayName: string }[]>`SELECT id, display_name FROM staff WHERE id IN ${db(uniq)}`;
   return new Map(rows.map((r) => [Number(r.id), r.displayName]));
@@ -408,7 +423,7 @@ async function notEligible(db: Db, req: RequestRow, standing: Standing, selfSubm
     return new AppError(403, 'APPROVAL_SELF_FORBIDDEN', `按审批规则，提交人不能审自己的单（也不能借代理审），要交给其他审批人${undo}`);
   }
   const step = req.steps[req.currentLevel - 1]!;
-  const names = await staffNames(db, 'staffIds' in step ? step.staffIds : []);
+  const names = await staffNames(db, [step]);
   const levels = req.steps.length > 1 ? `第 ${req.currentLevel} 级（共 ${req.steps.length} 级）` : '这一级';
   return new AppError(403, 'APPROVAL_NOT_ELIGIBLE', `这张单${levels}由「${stepLabel(step, names)}」审批，你不在这一级的审批人里${undo}`, { level: req.currentLevel });
 }
@@ -574,44 +589,20 @@ export async function approvalBriefById(db: Db, requestId: number): Promise<Appr
 
 async function briefOf(db: Db, where: Fragment): Promise<ApprovalBrief | null> {
   const { approvalOverdueHours } = await loadSettings(db);
-  const [r] = await db<
-    {
-      id: number;
-      docType: ApprovalDocType;
-      status: ApprovalStatus;
-      ruleId: number | null;
-      currentLevel: number;
-      steps: ApprovalStep[];
-      allowSelf: boolean;
-      submittedBy: number;
-      levelStartedAt: string;
-      overdue: boolean;
-    }[]
-  >`
+  const [r] = await db<(Omit<ApprovalBrief, 'requestId' | 'levels' | 'stepLabels' | 'approvedIds' | 'actions'> & { id: number })[]>`
     SELECT id, doc_type, status, rule_id, current_level, steps, allow_self, submitted_by, level_started_at,
            (status = 'pending' AND level_started_at < now() - make_interval(hours => ${approvalOverdueHours})) AS overdue
     FROM approval_requests WHERE ${where}
     ORDER BY (status = 'pending') DESC, id DESC LIMIT 1`;
   if (!r) return null;
-  const id = Number(r.id);
+  const { id, ...brief } = r;
   const actions = (await actionsOf(db, [id])).get(id) ?? [];
-  const names = await staffNames(
-    db,
-    r.steps.flatMap((s) => ('staffIds' in s ? s.staffIds : [])),
-  );
+  const names = await staffNames(db, r.steps);
   return {
+    ...brief,
     requestId: id,
-    docType: r.docType,
-    status: r.status,
-    ruleId: r.ruleId === null ? null : Number(r.ruleId),
-    currentLevel: r.currentLevel,
     levels: r.steps.length,
-    steps: r.steps,
     stepLabels: r.steps.map((s) => stepLabel(s, names)),
-    allowSelf: r.allowSelf,
-    submittedBy: Number(r.submittedBy),
-    levelStartedAt: r.levelStartedAt,
-    overdue: r.overdue,
     approvedIds: [...new Set(actions.filter((a) => a.level === r.currentLevel && a.action === 'approve').map((a) => a.onBehalfOf ?? a.actorId))],
     actions,
   };
@@ -657,10 +648,5 @@ export async function approvalChecks(db: Db): Promise<{ key: string; label: stri
       WHEN 'purchase_request' THEN (SELECT status FROM purchase_requests WHERE id = r.doc_id)
     END, '') <> 'submitted'`;
   const bad = [...docs.map((d) => `${d.docNo} 待确认但${d.n === 0 ? '没有在审的审批单' : `有 ${d.n} 张在审的审批单`}`), ...orphans.map((o) => `${o.docNo} 的审批单在审，单据已不在待确认`)];
-  return {
-    key: 'approval_requests',
-    label: '审批中心：待确认的单据各有一张在审的审批单，在审的审批单单据都还在待确认',
-    ok: bad.length === 0,
-    detail: bad.length ? bad.join('；') : '一致',
-  };
+  return checkItem('approval_requests', '审批中心：待确认的单据各有一张在审的审批单，在审的审批单单据都还在待确认', bad, String, '一致', '；');
 }

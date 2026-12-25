@@ -30,7 +30,7 @@ import { guard } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
 import type { Actor, Deps } from '../lib/context';
 import { todayIn } from '../lib/dates';
-import { findErpOp, saveErpOp } from '../lib/erp-op';
+import { claimOp, saveErpOp } from '../lib/op-keys';
 import { AppError, badRequest, conflict, forbidden, notFound, unprocessable } from '../lib/errors';
 import { hashRequest } from '../lib/idempotency';
 import { eachIsolated } from '../lib/throttle';
@@ -272,7 +272,7 @@ export async function createVirtualAsset(deps: Deps, raw: unknown, actor: Actor,
   const op = { key, type: 'virtual_asset', requestHash: hashRequest({ op: 'virtual_asset_create', ...input }), staffId: actor.id } as const;
   return deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
-    const done = await findErpOp(tx, op);
+    const done = await claimOp(tx, op);
     if (done !== null) return { id: done, replayed: true };
     const v = await viewerOf(tx, actor);
     if (!isInside(v, input.departmentId)) throw forbidden('只能登记自己部门的虚拟资产');
@@ -320,7 +320,7 @@ export async function actVirtualAsset(deps: Deps, id: number, raw: unknown, acto
   const op = { key, type: 'virtual_asset', requestHash: hashRequest({ op: 'virtual_asset_act', id, ...input }), staffId: actor.id } as const;
   return deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
-    const done = await findErpOp(tx, op);
+    const done = await claimOp(tx, op);
     if (done !== null) return { id: done, replayed: true };
     await tx`SELECT id FROM virtual_assets WHERE id = ${id} FOR UPDATE`;
     const [r] = await tx<Row[]>`${SELECT(tx)} WHERE a.id = ${id}`;

@@ -9,6 +9,7 @@ import type { EmenuAdmin } from '../src/shared/emenu';
 import { emenuDishPool, searchDishPool } from '../src/shared/emenu-dish-pool';
 import type { DishesBoard } from '../src/shared/dishes';
 import { api, mapItems, setup, type TestContext } from './helpers';
+import { addItem } from './desk-kit';
 
 let ctx: TestContext;
 let stationId = 0;
@@ -34,8 +35,7 @@ beforeAll(async () => {
     ['陈皮普洱', '茶', 3800],
     ['没挂档口的菜', '中式午餐', 1800],
   ] as const) {
-    const r = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name, category, price });
-    item[name] = r.body.items.find((i: { name: string }) => i.name === name).id;
+    item[name] = await addItem(ctx, { name, category, price });
   }
   const st = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/stations', { name: '厨房' });
   stationId = st.body.stations.find((s: { name: string }) => s.name === '厨房').id;

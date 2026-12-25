@@ -15,7 +15,9 @@ import type { SpaceLedger } from '../src/shared/spaces';
 import { spaceChecks } from '../src/server/modules/spaces';
 import { createStaff } from '../src/server/modules/staff';
 import { pinBusinessDayAwayFromNow } from './business-day-pin';
-import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, login, PASSWORD, setup, type TestContext, expectAllOk, errCode as code } from './helpers';
+import { checkinTag, seqTag, payInCash, addItem, addTechnician } from './desk-kit';
+import { spaceFields } from './room-kit';
 
 let ctx: TestContext;
 let foot = 0;
@@ -28,7 +30,6 @@ let tagNo = 0;
 const plan = { mode: 'massage', freeMinutes: 30, hourPrice: 8800 } as const;
 const more = { openAsk: 'ask', freeForService: true, corkage: false, capacityBlock: false, orderOutlets: null, revenueItem: '' } as const;
 const head = { department: 'kangmei', boardTab: '', productCategoryCode: '' } as const;
-const code = (r: { body: unknown }) => (r.body as { error?: { code: string } }).error?.code;
 const HEADER = ['房间类型', '房间名称', '可入住人数', '房间数量', '起开价', '超时每小时/其他时段', '过夜/封顶', '备注', '房号'];
 const MASSAGE = '按摩期间免费；按摩结束免费30分钟';
 const csvOf = (rows: string[][]) => [['房间价格表'], HEADER, ...rows].map((r) => r.join(',')).join('\n');
@@ -84,13 +85,7 @@ const saveTreeCategory = async (id: number, patch: Record<string, unknown>) => {
     ...patch,
   });
 };
-const enter = async () => {
-  tagNo += 1;
-  const tag = `F${String(tagNo).padStart(3, '0')}`;
-  const r = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: tag, zone: 'female' }] });
-  expect(r.status, JSON.stringify(r.body)).toBe(201);
-  return r.body.visits[0].id as number;
-};
+const enter = async () => (await checkinTag(ctx, seqTag('F', ++tagNo), { zone: 'female' })).id;
 const dispatch = (body: Record<string, unknown>) =>
   api(ctx.app, ctx.clerk, 'POST', '/api/clockroom/dispatch', {
     clientKey: randomUUID(),
@@ -104,19 +99,8 @@ const dispatch = (body: Record<string, unknown>) =>
   });
 const clockSpaces = async () => ((await api(ctx.app, ctx.clerk, 'GET', '/api/clockroom/spaces')).body as { code: string }[]).map((s) => s.code);
 const map = async () => (await api(ctx.app, ctx.clerk, 'GET', '/api/floormap')).body as FloorMapData;
-const pay = async (visitId: number) => {
-  const preview = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/checkout-preview?ids=${visitId}`)).body;
-  const r = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkouts', {
-    clientKey: randomUUID(),
-    visitIds: [visitId],
-    expectedTotal: preview.totalAmount,
-    payments: [{ method: 'cash', amount: preview.totalAmount }],
-  });
-  expect(r.status, JSON.stringify(r.body)).toBe(200);
-};
-const allChecksOk = async () => {
-  for (const c of await spaceChecks(ctx.sql)) expect(c.ok, `${c.label}：${c.detail}`).toBe(true);
-};
+const pay = (visitId: number) => payInCash(ctx, [visitId]);
+const allChecksOk = async () => expectAllOk(await spaceChecks(ctx.sql));
 
 beforeAll(async () => {
   ctx = await setup();
@@ -138,13 +122,9 @@ beforeAll(async () => {
   await cell(rowId['泰式房']!, 'T601、T602');
   await cell(rowId['棋牌房']!, 'Q601');
   expect((await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'F', from: 1, to: 20, width: 3, zone: 'female' })).status).toBe(200);
-  const item = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '足疗', category: '足疗', durationMinutes: 90, technicianRequired: true, price: 19800 });
-  expect(item.status, JSON.stringify(item.body)).toBe(200);
-  foot = item.body.items.find((i: { name: string }) => i.name === '足疗').id;
+  foot = await addItem(ctx, { name: '足疗', category: '足疗', durationMinutes: 90, technicianRequired: true, price: 19800 });
   for (const no of ['01', '02', '03', '04']) {
-    const r = await api(ctx.app, ctx.owner, 'POST', '/api/admin/technicians', { techNo: no, name: `技师${no}`, gender: 'female', grade: 'professional' });
-    expect(r.status, JSON.stringify(r.body)).toBe(200);
-    tech[no] = r.body.technicians.find((t: { techNo: string }) => t.techNo === no).id;
+    tech[no] = await addTechnician(ctx, { techNo: no, name: `技师${no}`, gender: 'female', grade: 'professional' });
   }
   expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/rules', { enabled: true })).status).toBe(200);
   for (const no of ['01', '02', '03']) expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/technicians/${tech[no]}/state`, { action: 'sign_in' })).status).toBe(200);
@@ -191,20 +171,7 @@ test('组头选了「派」技师的房能派钟', async ({ step }) => {
   });
   await step('空间台账改 T601 的业态：组头派技师，改成别的业态照样派得了钟，房里有钟也能改', async () => {
     const s = await space('T601');
-    const r = await api(ctx.app, ctx.owner, 'PUT', `/api/admin/spaces/${s.id}`, {
-      floorId: s.floorId,
-      zoneId: s.zoneId,
-      businessType: '泰式按摩',
-      capacity: s.capacity,
-      areaCentiM2: s.areaCentiM2,
-      displayName: s.displayName,
-      nameEn: s.nameEn,
-      sellable: s.sellable,
-      sourceLabel: s.sourceLabel,
-      note: s.note,
-      active: s.active,
-      version: s.version,
-    });
+    const r = await api(ctx.app, ctx.owner, 'PUT', `/api/admin/spaces/${s.id}`, spaceFields(s, { businessType: '泰式按摩' }));
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     await allChecksOk();
   });
@@ -305,20 +272,7 @@ test('空间台账改业态：按业态归房型的房，照改完的业态核�
   });
   await step('改成「茶室」（不归哪个房型、也不是那 6 种）：改完就派不了钟，房里有钟单整笔拒绝，业态不变；自检不报', async () => {
     const s = await space('Q609');
-    const r = await api(ctx.app, ctx.owner, 'PUT', `/api/admin/spaces/${s.id}`, {
-      floorId: s.floorId,
-      zoneId: s.zoneId,
-      businessType: '茶室',
-      capacity: s.capacity,
-      areaCentiM2: s.areaCentiM2,
-      displayName: s.displayName,
-      nameEn: s.nameEn,
-      sellable: s.sellable,
-      sourceLabel: s.sourceLabel,
-      note: s.note,
-      active: s.active,
-      version: s.version,
-    });
+    const r = await api(ctx.app, ctx.owner, 'PUT', `/api/admin/spaces/${s.id}`, spaceFields(s, { businessType: '茶室' }));
     expect([r.status, code(r)], JSON.stringify(r.body)).toEqual([409, 'SPACE_HAS_SESSIONS']);
     expect((await space('Q609')).businessType).toBe('棋牌');
     await allChecksOk();

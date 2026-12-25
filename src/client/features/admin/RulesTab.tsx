@@ -7,7 +7,7 @@ import { DEDUCTION_RULES, splitDeduction, type DeductionRule } from '@shared/ded
 import { APPROVAL_RULE_LABELS, type ApprovalRules, type InventorySettings } from '@shared/inventory';
 import { DEDUCTION_RULE_LABELS, describeHours } from '@shared/labels';
 import { centsToInput, parseYuan } from '@shared/money';
-import { api, errorMessage } from '../../lib/api';
+import { api } from '../../lib/api';
 import { qk, useSettings } from '../../lib/queries';
 import { cn } from '../../lib/utils';
 import { Money } from '../../components/Money';
@@ -18,6 +18,8 @@ import { ShiftModeCard } from './ShiftModeCard';
 import { TunablesCard } from './TunablesCard';
 import { SubPane } from '../../components/SubNav';
 import { AdminPage } from './AdminShell';
+import { OnOffSwitch, optionList } from './formParts';
+import { useSaving } from './useSaving';
 
 const EXAMPLE = { balance: { principal: 50000, bonus: 5000 }, amount: 11000 };
 /** 撤销时限的常用选项（小时）；null 为不限 */
@@ -49,8 +51,7 @@ export function RulesTab() {
   const qc = useQueryClient();
   const toast = useToast();
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const { busy: saving, error, setError, run } = useSaving();
 
   if (settings.data && !draft) {
     setDraft({
@@ -84,9 +85,7 @@ export function RulesTab() {
     if (customDays !== null && (!Number.isInteger(customDays) || customDays < 1 || customDays > 3650)) {
       return setError('自定义赠金有效期请填 1–3650 天，长期有效请留空');
     }
-    setSaving(true);
-    setError(null);
-    try {
+    await run(async () => {
       await api.put('/api/settings', {
         storeName: draft.storeName,
         deductionRule: draft.deductionRule,
@@ -104,11 +103,7 @@ export function RulesTab() {
       await qc.invalidateQueries({ queryKey: qk.settings });
       await qc.invalidateQueries({ queryKey: qk.session });
       toast({ tone: 'success', title: '经营规则已保存', body: '新规则对之后的业务生效，已入账的单据不受影响。' });
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setSaving(false);
-    }
+    });
   };
 
   // 二级页签（8.0.17）：原来一长页 5 张大卡。8.0.18：库存与采购的规则、可调的数值里属于 ERP 的，挪到「ERP 设置」
@@ -222,20 +217,12 @@ export function RulesTab() {
             hint="上面那个比例乘的「当天充值」：实收加赠金（店主 2026-12 定版默认，例：充 1 万赠 1 千、比例 70，当天最多用 7,700 储值），或只算实收（以前的算法）；收银台现场办卡推荐的最低充值也按这里算"
           >
             <Select id="r-spend-base" value={draft.spendBase} onChange={(e) => setDraft({ ...draft, spendBase: e.target.value as RechargeSpendBase })} data-testid="rules-spend-base">
-              {RECHARGE_SPEND_BASES.map((b) => (
-                <option key={b} value={b}>
-                  {RECHARGE_SPEND_BASE_LABELS[b]}
-                </option>
-              ))}
+              {optionList(RECHARGE_SPEND_BASES, (b) => [b, RECHARGE_SPEND_BASE_LABELS[b]])}
             </Select>
           </Field>
           <Field label="撤销与反结账时限" htmlFor="r-window" hint="消费或结账后多长时间内，值班经理及以上可以撤销消费、反结账；超过后只有店主可以（店主 2026-10-29 签认默认 48 小时）">
             <Select id="r-window" value={draft.reversalWindowHours ?? ''} onChange={(e) => setDraft({ ...draft, reversalWindowHours: e.target.value ? Number(e.target.value) : null })}>
-              {windowOptions.map((h) => (
-                <option key={h ?? 'none'} value={h ?? ''}>
-                  {h === null ? '不限' : `消费 / 结账后 ${describeHours(h)}内`}
-                </option>
-              ))}
+              {optionList(windowOptions, (h) => [h ?? '', h === null ? '不限' : `消费 / 结账后 ${describeHours(h)}内`])}
             </Select>
           </Field>
           <Field label="「待确认」标记" hint="页面上标着「待确认」的是还没签认、先按推荐做的模拟规则；店主签认后可以隐藏这些标记（只影响显示，不改任何规则，随时可以再显示）">
@@ -250,15 +237,7 @@ export function RulesTab() {
             />
           </Field>
           <Field label="收款前必须先开班" hint="开启时充值、结账、反结账前都要先开班（页面上可以就地开班），每笔收款都记到当班的交班表（店主 2026-10-29 签认默认开启）">
-            <Segmented
-              ariaLabel="收款前必须先开班"
-              value={draft.requireOpenShift ? 'on' : 'off'}
-              onChange={(v) => setDraft({ ...draft, requireOpenShift: v === 'on' })}
-              options={[
-                { value: 'on', label: '必须先开班' },
-                { value: 'off', label: '不要求（不记班次）' },
-              ]}
-            />
+            <OnOffSwitch ariaLabel="收款前必须先开班" value={draft.requireOpenShift} onChange={(on) => setDraft({ ...draft, requireOpenShift: on })} on="必须先开班" off="不要求（不记班次）" />
           </Field>
           <Field
             label={
@@ -379,8 +358,7 @@ export function InventoryRules() {
   });
   // 盘点大差异的金额（v0.7.30）：差异数量 × 参考价超过它也算大差异
   const [bigCentsText, setBigCentsText] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy: saving, error, setError, run } = useSaving();
   if (settings.data && !draft) {
     setDraft(settings.data);
     setCapText(centsToInput(settings.data.urgentCapCents));
@@ -406,17 +384,11 @@ export function InventoryRules() {
     }
     const countBigCents = parseYuan(bigCentsText);
     if (!countBigCents || countBigCents < 100 || countBigCents > 10_000_000) return setError('盘点大差异的金额要在 ¥1 到 ¥10 万之间');
-    setSaving(true);
-    setError(null);
-    try {
+    await run(async () => {
       const next = await api.put<InventorySettings>('/api/inventory/settings', { ...draft, urgentCapCents, approvalThresholdCents, usageWindowDays, ...cycleValues, countBigCents });
       qc.setQueryData(['inv', 'settings'], next);
       toast({ tone: 'success', title: '库存与采购规则已保存', body: '只影响之后提交的单据。' });
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setSaving(false);
-    }
+    });
   };
   const rule = (key: keyof ApprovalRules, value: boolean) => setDraft({ ...draft, approvalRules: { ...draft.approvalRules, [key]: value } });
 

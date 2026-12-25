@@ -397,6 +397,28 @@ export function GuestMassagePage({ mode, staffId, onLost }: { mode: GuestMassage
         return;
       }
       if ((screen.kind !== 'confirm' && screen.kind !== 'extend') || cardBusy) return;
+      /** 发出下单、加钟（已记在本机）：成了到「已提交」那一屏；解锁过期的重新解锁，价格、技师刚有变化的取一次最新的 */
+      const sendDraft = async (draft: ReturnType<typeof guestMassageOrderOp>, uncertainText: string): Promise<boolean> => {
+        setCardBusy(true);
+        try {
+          const order = await guestMassageOps.send<GuestMassageOrderView>(draft);
+          setUnlock(null);
+          setScreen({ kind: 'submitted', order });
+          void refreshSnapshot();
+          return true;
+        } catch (e) {
+          const code = e instanceof ApiError && isRejected(e) ? e.code : '';
+          const unlockGone = code === 'UNLOCK_REQUIRED' || code === 'UNLOCK_EXPIRED';
+          const stale = code === 'PRICE_CHANGED' || code === 'SEAT_TECH_OFF';
+          if (unlockGone) setUnlock(null);
+          if (stale) void refreshSnapshot();
+          const uncertain = !isRejected(e) && guestMassageOps.list().some((x) => x.key === draft.key);
+          setCardMessage({ tone: unlockGone || stale || uncertain ? 'warning' : 'error', text: uncertain ? uncertainText : errorMessage(e) });
+          return false;
+        } finally {
+          setCardBusy(false);
+        }
+      };
       const uid = normalizeCardUid(rawUid);
       if (!uid) return;
       touchedAt.current = Date.now();
@@ -469,32 +491,10 @@ export function GuestMassagePage({ mode, staffId, onLost }: { mode: GuestMassage
           },
           staffId,
         );
-        setCardBusy(true);
-        try {
-          const order = await guestMassageOps.send<GuestMassageOrderView>(extDraft);
-          setUnlock(null);
+        const sent = await sendDraft(extDraft, '网络抖动未收到加钟结果：已在顶部记入「结果待确认」，请点「查回结果 / 原样重提」，勿重复刷卡。');
+        if (sent) {
           setLookupSessions([]);
           setLookupTagHint(null);
-          setScreen({ kind: 'submitted', order });
-          void refreshSnapshot();
-        } catch (e) {
-          if (isRejected(e)) {
-            if (e instanceof ApiError && (e.code === 'UNLOCK_REQUIRED' || e.code === 'UNLOCK_EXPIRED')) {
-              setUnlock(null);
-              setCardMessage({ tone: 'warning', text: errorMessage(e) });
-            } else if (e instanceof ApiError && e.code === 'PRICE_CHANGED') {
-              void refreshSnapshot();
-              setCardMessage({ tone: 'warning', text: errorMessage(e) });
-            } else {
-              setCardMessage({ tone: 'error', text: errorMessage(e) });
-            }
-          } else if (guestMassageOps.list().some((x) => x.key === extDraft.key)) {
-            setCardMessage({ tone: 'warning', text: '网络抖动未收到加钟结果：已在顶部记入「结果待确认」，请点「查回结果 / 原样重提」，勿重复刷卡。' });
-          } else {
-            setCardMessage({ tone: 'error', text: errorMessage(e) });
-          }
-        } finally {
-          setCardBusy(false);
         }
         return;
       }
@@ -518,31 +518,7 @@ export function GuestMassagePage({ mode, staffId, onLost }: { mode: GuestMassage
         },
         staffId,
       );
-      setCardBusy(true);
-      try {
-        const order = await guestMassageOps.send<GuestMassageOrderView>(opDraft);
-        setUnlock(null);
-        setScreen({ kind: 'submitted', order });
-        void refreshSnapshot();
-      } catch (e) {
-        if (isRejected(e)) {
-          if (e instanceof ApiError && (e.code === 'UNLOCK_REQUIRED' || e.code === 'UNLOCK_EXPIRED')) {
-            setUnlock(null);
-            setCardMessage({ tone: 'warning', text: errorMessage(e) });
-          } else if (e instanceof ApiError && (e.code === 'PRICE_CHANGED' || e.code === 'SEAT_TECH_OFF')) {
-            void refreshSnapshot();
-            setCardMessage({ tone: 'warning', text: errorMessage(e) });
-          } else {
-            setCardMessage({ tone: 'error', text: errorMessage(e) });
-          }
-        } else if (guestMassageOps.list().some((x) => x.key === opDraft.key)) {
-          setCardMessage({ tone: 'warning', text: '网络抖动未收到下单结果：已在顶部记入「结果待确认」，请点「查回 / 原样重提」，勿重复换单刷卡。' });
-        } else {
-          setCardMessage({ tone: 'error', text: errorMessage(e) });
-        }
-      } finally {
-        setCardBusy(false);
-      }
+      await sendDraft(opDraft, '网络抖动未收到下单结果：已在顶部记入「结果待确认」，请点「查回 / 原样重提」，勿重复换单刷卡。');
     },
     [screen, cardBusy, unlock, pending.length, selectedExtendSession, selectedExtendMode, mode, staffId, refreshSnapshot, itemById, activeScheduleOption],
   );

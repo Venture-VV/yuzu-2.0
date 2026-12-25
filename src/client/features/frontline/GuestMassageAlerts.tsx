@@ -20,49 +20,18 @@ import {
 } from '@shared/guest-massage';
 import { formatYuan } from '@shared/money';
 import { api, errorMessage } from '../../lib/api';
-import { createLocalList } from '../../lib/localList';
 import { useCan } from '../../lib/session';
 import { cn, formatTime } from '../../lib/utils';
 import { Button } from '../../components/ui';
 import { ReasonDialog } from '../../components/ReasonDialog';
 import { useToast } from '../../components/Toast';
 import { createCallChimePlayer, readCallSoundMuted, writeCallSoundMuted, type CallChimePlayer } from './callAlertSound';
+import { createDismissedList, useLongPoll } from './liveAlerts';
 
 export { canViewGuestMassageOrders };
 
-const dismissed = createLocalList<number>('yuzu.guestMassageDismissed', (v): v is number => Number.isInteger(v));
-const KEEP_DISMISSED = 300;
-const RETRY_MS = 3_000;
-
-function useLiveGuestMassageOrders() {
-  const [state, setState] = useState<{ orders: GuestMassageDeskOrder[]; loaded: boolean }>({ orders: [], loaded: false });
-  useEffect(() => {
-    let alive = true;
-    let since = '';
-    void (async () => {
-      while (alive) {
-        try {
-          const q = since ? `?wait=1&since=${encodeURIComponent(since)}` : '?wait=0';
-          const live = await api.get<GuestMassageLivePayload>(`/api/guest-massage/orders/live${q}`, {
-            timeoutMs: (GUEST_MASSAGE_LIVE_WAIT_SECONDS + 15) * 1000,
-            cache: 'no-store',
-          });
-          if (!alive) return;
-          since = live.version;
-          setState({ orders: live.orders, loaded: true });
-        } catch {
-          if (!alive) return;
-          since = '';
-          await new Promise((r) => setTimeout(r, RETRY_MS));
-        }
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-  }, []);
-  return state;
-}
+const dismissed = createDismissedList('yuzu.guestMassageDismissed');
+const NO_ORDERS: GuestMassageDeskOrder[] = [];
 
 export function GuestMassageAlerts({
   surface,
@@ -80,7 +49,9 @@ export function GuestMassageAlerts({
   const can = useCan();
   const toast = useToast();
   const navigate = useNavigate();
-  const { orders, loaded } = useLiveGuestMassageOrders();
+  const live = useLongPoll<GuestMassageLivePayload>('/api/guest-massage/orders/live', GUEST_MASSAGE_LIVE_WAIT_SECONDS, 'no-store');
+  const loaded = live !== null;
+  const orders = live?.orders ?? NO_ORDERS;
   const closed = dismissed.useAll();
   const [busyId, setBusyId] = useState<number | null>(null);
   const [cancelTarget, setCancelTarget] = useState<GuestMassageDeskOrder | null>(null);
@@ -136,16 +107,11 @@ export function GuestMassageAlerts({
   const visible = orders.filter((o) => !closed.includes(o.id) && (o.status === 'pending' || (o.status === 'dispatched' && !o.ackedAt)));
   if (visible.length === 0 && !cancelTarget) return null;
 
-  const closeLocal = (id: number) => {
-    const next = [...dismissed.readAll().filter((x) => x !== id), id].slice(-KEEP_DISMISSED);
-    dismissed.persist(next);
-  };
-
   const ack = async (o: GuestMassageDeskOrder) => {
     setBusyId(o.id);
     try {
       await api.post(`/api/guest-massage/orders/${o.id}/ack`, {});
-      if (o.status === 'dispatched') closeLocal(o.id);
+      if (o.status === 'dispatched') dismissed.close(o.id);
     } catch (e) {
       toast({ tone: 'error', title: '确认失败', body: errorMessage(e) });
     } finally {
@@ -254,7 +220,7 @@ export function GuestMassageAlerts({
                   </div>
                 </div>
                 {!isPendingArrange && (
-                  <button type="button" aria-label="关闭" onClick={() => closeLocal(o.id)} className="tap relative -mt-1 -mr-1 self-start rounded p-1 text-ink-3 hover:bg-ink/5 hover:text-ink">
+                  <button type="button" aria-label="关闭" onClick={() => dismissed.close(o.id)} className="tap relative -mt-1 -mr-1 self-start rounded p-1 text-ink-3 hover:bg-ink/5 hover:text-ink">
                     <X className="size-4" aria-hidden />
                   </button>
                 )}
