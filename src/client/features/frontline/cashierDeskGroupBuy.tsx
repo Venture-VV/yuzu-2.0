@@ -9,6 +9,7 @@
 import { useEffect, useState } from 'react';
 import { COUPON_CODE_PATTERN, COUPON_PLATFORM_LABELS, COUPON_PLATFORMS, normalizeCouponCode, type CheckoutPreview, type CouponPlatform } from '@shared/checkout';
 import type { FrontdeskOpLookup, VisitDetail } from '@shared/frontdesk';
+import type { TeamLeavePlan } from '@shared/group-reception';
 import { GROUP_BUY_MAX_LINES, GROUP_BUY_MAX_PER_VISIT, withBenefit } from '@shared/group-buy';
 import type { VerificationView, VoucherPreview } from '@shared/integrations';
 import { formatYuan, parseYuan } from '@shared/money';
@@ -51,7 +52,25 @@ export const stagedHolds = (p: CheckoutPreview | undefined, due?: number | null,
     coverText: h.coverText,
     problem: h.problem,
     verified: h.verificationId !== null,
+    fixed: h.fixed === true,
   }));
+
+/**
+ * 账单上列的团购券：团员结账时（CX100，plan 是离场核对）只抵他自己付的部分，照核对写抵多少；抵不到的写先撤掉。不是团员结账的原样
+ */
+export function couponsShown(list: StagedCoupon[], plan: Pick<TeamLeavePlan, 'splits'> | null): StagedCoupon[] {
+  if (!plan) return list;
+  const self = new Map(plan.splits.flatMap((s) => s.groupBuys ?? []).map((h) => [h.holdId, h.amount]));
+  return list.map((c) => {
+    const amount = self.get(c.holdId);
+    if (amount === undefined) return c;
+    return { ...c, amount, leaving: true, coverText: `${c.coverText}，只抵自己付的`, problem: amount > 0 ? null : '抵不到自己付的部分，先撤掉它再结' };
+  });
+}
+
+/** 账单上这张券后面的一句：用不上的写原因；离场时抵过的写什么时候用；面值多的写不找零 */
+export const couponNote = (c: Pick<StagedCoupon, 'problem' | 'fixed' | 'leaving' | 'amount' | 'faceCents'>): string =>
+  c.problem ?? (c.fixed ? '团员结账时抵的，团队一起结账时照这个数用' : c.amount < c.faceCents ? `面值 ${formatYuan(c.faceCents)}，多的不找零` : c.leaving ? '这次收的已经减掉' : '收款时自动带上');
 
 type Found = { platform: CouponPlatform; faceCents: number; dealName: string; verificationId: number | null };
 

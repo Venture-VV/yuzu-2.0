@@ -54,13 +54,13 @@ import { CashierDeskReceipt, CashierDeskTeam, useRiskOf } from './CashierDeskSid
 import { billGate, chooseAll, choiceOf, payRoute, remainingAfter, ticksOf, useAnchoredTeam, useMateChoices, useMateTicks, useNextGate, useScannedTags, type MateChoice } from './cashierDeskTeam';
 import { nowAmountOf } from './cashierDeskGoLabel';
 import { checkoutInvoice, doneSplitOf, stayQuoteKey, useStays, type DoneSplit } from './cashierDeskStay';
-import { notifyOverPaid, payByNote, rechargeNeedOf, serviceFeeView, walletLeftOf, walletPick } from './cashierDeskPay';
+import { heldOffsetOf, notifyOverPaid, payByNote, rechargeNeedOf, serviceFeeView, walletLeftOf, walletPick } from './cashierDeskPay';
 import { leaveForPerk, PERK_CMDS, payFixOf, usePerks, useStagedDue } from './cashierDeskPerks';
 import { CashierDeskWalletDialogs, TopUpButton, useStalePayRefresh, type NewCard } from './cashierDeskWallet';
 import { useBillLock } from './cashierDeskBillLock';
 import { useBillAdjust } from './cashierDeskAdjust';
-import { useGroupBuy } from './cashierDeskGroupBuy';
-import { addPlan, leavePayRows, leaveStayBlock, useLeaveView, useLeftTeamGroups, useTeamLeave } from './cashierDeskTeamLeave';
+import { couponsShown, useGroupBuy } from './cashierDeskGroupBuy';
+import { addPlan, LEAVE_PAY_OFF, leavePayRows, leaveStayBlock, useLeaveView, useLeftTeamGroups, useTeamLeave } from './cashierDeskTeamLeave';
 import { confirmMerge, useBackfillGuard } from './cashierDeskBackfill';
 import { useCmdSearch, useQuickbar } from './cashierDeskQuickbar';
 import { deskStatus } from './CashierDeskStatus';
@@ -223,8 +223,6 @@ export function CashierDeskPage() {
   // 权益里选中的那张券（会员的、扫的券码）收款时变成一笔「券抵扣」，F4 整单免掉收款时变成一笔要授权的优惠 / 免单（一单一张、和整单减免二选一，SY5，cashierDeskPerks.ts）
   const perks = usePerks({ teamKey, visitIds, p });
   const heldStore = useHeldStore(); // 登记过的收款按组留着（usePayHeld）；整单免掉要先扣掉它们
-  // 现金类的押金结账时自动抵（储值扣的押金退回原卡，不抵）
-  const depositOffset = (p?.deposits ?? []).filter((d) => d.method !== 'wallet').reduce((a, d) => a + d.amount, 0);
   const nowPreview = skipIds.length > 0 ? allPreview : preview;
   const nowAmount = (id: number) => nowAmountOf(nowPreview, id, mates.find((m) => m.visitId === id)?.amountCents); // 一张一个数；核对在取时 null（#482，cashierDeskGoLabel.ts）
   // CX12：买单不离场的几张此刻的全额，和离场的一起收
@@ -289,7 +287,7 @@ export function CashierDeskPage() {
     scanOn ? 'on' : terminal.isLoading ? 'loading' : terminal.isError ? 'error' : 'off',
     can('frontdesk.onAccount'),
     { allowed: terminal.data?.manualAllowed === true, fault: terminal.data?.fault ?? null },
-    awayPlan ? AWAY_PAY_OFF : !!leavePlan,
+    awayPlan ? AWAY_PAY_OFF : leavePlan ? LEAVE_PAY_OFF : {},
   );
   const pay = usePayRows({
     open: paying,
@@ -311,8 +309,7 @@ export function CashierDeskPage() {
   });
   const kept = keptCents(heldStore, teamKey, paying, pay.rows);
   const { activeReduce, activeWaive, waiveShown, perkCoupon, autoDiscount, activeCoupons, offsets, staged, dueShown, dueWatched } = useStagedDue({ p, due, teamKey, visitIds, countCard, perks, kept });
-  /** 押金比应收还多：多出来的结账时当面退给客人 */
-  const depositSurplus = dueShown === null ? 0 : Math.max(0, depositOffset - dueShown);
+  const { depositOffset, offsetDeposits } = heldOffsetOf(p?.deposits, dueShown); // 押着的结账时抵多少（储值扣的退回原卡；团员挂的账抵不下的不算，CX100）
 
   const leavePay = deskLeavePay({ paying, pay, toast, setPaying, keep: (rows) => held.keep(rows) }); // CX53：收了扫码的钱不能丢下离开；登记的钱留着（cashierDeskHeld.tsx）
   // 不能直接收款的几种情况：写清为什么、先去做什么（cashierDeskActions.ts）
@@ -1334,7 +1331,7 @@ export function CashierDeskPage() {
           perkCoupon={perkCoupon}
           perks={perks}
           waiveShown={waiveShown}
-          activeCoupons={activeCoupons}
+          activeCoupons={couponsShown(activeCoupons, leavePlan)}
           removeCoupon={(c) => void groupBuy.remove(c)}
           heldDeposits={heldDeposits}
           refundOp={refundOp}
@@ -1365,11 +1362,9 @@ export function CashierDeskPage() {
           countCard={countCard}
           perkCoupon={perkCoupon}
           activeCoupons={activeCoupons}
-          depositOffset={depositOffset}
           pay={pay}
           change={change}
           dueShown={dueShown}
-          depositSurplus={depositSurplus}
           giftOff={giftOff}
           onGiftOff={(off) => setGiftOffFor(off ? teamKey : '')}
           stays={stays.lines}
@@ -1458,7 +1453,7 @@ export function CashierDeskPage() {
           payEsc={payEsc}
           reviewing={settle.reviewing && (settle.ripe ? 'ripe' : 'wait')}
           depositOffset={depositOffset}
-          depositLabel={depositWord((p?.deposits ?? []).filter((d) => d.method !== 'wallet'))}
+          depositLabel={depositWord(offsetDeposits)}
           showRows={showRows}
           setShowRows={setShowRows}
           scanOn={scanOn}

@@ -21,7 +21,7 @@ import type { usePayRows } from '../frontdesk/payments';
 import type { useFrontdeskOp } from '../frontdesk/pending';
 import { collectNowOf, settleDeltaNote } from './cashierDeskPrepay';
 import type { TeamLeavePlan } from '@shared/group-reception';
-import { leaveCollectOf, leaveDueNote, leaveRoundOffText, type LeaveDone } from './cashierDeskTeamLeave';
+import { leaveCollectOf, leaveCouponText, leaveDueNote, leavePaidText, leaveRoundOffText, type LeaveDone } from './cashierDeskTeamLeave';
 import { awayCodes, awayMinutesLabel, awayPlanLine, type AwayDone, type AwayPlan } from './cashierDeskAway';
 import { DeskStatusRow, type DeskStatus } from './CashierDeskStatus';
 import { CashierDeskAllCmds } from './CashierDeskAllCmds';
@@ -601,7 +601,7 @@ export function CashierDeskCheckout({
         // CX89：团员结账收好了：和普通买单收完一样，大字写收了多少，下面写牌收回了、挂主的转给谁；回车下一位
         <div data-testid="pay-done" data-route={leaveDone.payBy ? 'pay_by_leave' : 'leave'}>
           <div className="mb-2 flex items-end justify-between gap-3">
-            <span className="text-[12.5px] text-ink-3">{leaveDone.paid > 0 ? `已收款${leaveDone.change > 0 ? ` · 找零 ${formatYuan(leaveDone.change)}` : ''}` : '不用收钱'}</span>
+            <span className="text-[12.5px] text-ink-3">{leavePaidText(leaveDone)}</span>
             <Money cents={leaveDone.paid} className="text-[26px] leading-none font-bold" />
           </div>
           <p className="mb-0.5 text-[13px] font-bold text-pine" data-testid="pay-done-tag">
@@ -826,8 +826,8 @@ export function CashierDeskCheckout({
                   {/* CX89：团员结账只收他自己付的，挂主的不收 */}
                   {leave && leave !== 'loading' && (
                     <p className="mb-2 text-[13px] font-semibold text-pine" data-testid="pay-leave-note">
-                      只收 {codesText(leave.splits.map((x) => x.tagCode))} 自己付的{leaveRoundOffText(leave)} · 挂主的 {formatYuan(leave.masterAmount)} 转给主手牌{' '}
-                      {leave.splits[0]?.masterTagCode ?? ''}
+                      只收 {codesText(leave.splits.map((x) => x.tagCode))} 自己付的{leaveCouponText(leave)}
+                      {leaveRoundOffText(leave)} · 挂主的 {formatYuan(leave.masterAmount)} 转给主手牌 {leave.splits[0]?.masterTagCode ?? ''}
                     </p>
                   )}
                   {/* CX12：买单不离场的几张另起一节，要收的 = 离场的应收 + 买单不离场的全额 */}

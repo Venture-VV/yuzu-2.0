@@ -124,13 +124,12 @@ export function payMethodsOf(
   canOnAccount = true,
   manual: { allowed: boolean; fault: string | null } = { allowed: false, fault: null },
   /**
-   * CX89：团员结账（只勾了团员）这一版收不了会员卡、港元、挂账，灰着写原因（下一步再加）；
-   * 外出收预付（AW3、AW4）同样只收这几种，传进来的字就是灰着时写的原因
+   * 这一趟收不了的几种，灰着时写的原因：团员结账（LEAVE_PAY_OFF，CX100 起能收港元、挂账，会员卡下一版加上）、
+   * 外出收预付（AWAY_PAY_OFF，AW4）。照常结账不传
    */
-  member: boolean | string = false,
+  off: Partial<Record<PayMethod['id'], string>> = {},
 ) {
   const accountOff = canOnAccount ? null : '挂账要「挂账」权限（店主、店总、值班经理），请他们来收';
-  const memberOff = typeof member === 'string' ? member : member ? '团员结账这一版先收扫码、现金、POS 机、微信、支付宝；会员卡、港元、挂账下一版加上' : null;
   // 收银台改版 CX74：通道开着时不列微信、支付宝；通道出故障（或后台关了「不许手工登记」）时服务端放开，这里也列出来
   const list: readonly PayMethod[] = scan === 'on' && !manual.allowed ? PAY_METHODS.slice(0, SCAN_ON_COUNT) : PAY_METHODS;
   const faultNote = scan === 'on' && manual.fault ? `扫码通道${manual.fault}：客人付款码扫不了的，用收款机或扫码牌收，到账后选微信或支付宝登记（进日报）` : null;
@@ -143,7 +142,7 @@ export function payMethodsOf(
           ? '没查到扫码通道的状态：用收款机或扫码牌收，到账后选微信或支付宝登记'
           : '扫码通道没开：用收款机或扫码牌收，到账后选微信或支付宝登记';
   // 挂账没有「挂账」权限时灰着、写明找谁（收银台排查 2026-12-05：原来照样能选，提示成「还没有协议单位」，提交才被服务端拒）
-  const offOf = (m: PayMethod) => (m.id === 'scan' ? scanOff : memberOff && (m.id === 'wallet' || m.id === 'hkd' || m.id === 'account') ? memberOff : m.id === 'account' ? accountOff : null);
+  const offOf = (m: PayMethod) => off[m.id] ?? (m.id === 'scan' ? scanOff : m.id === 'account' ? accountOff : null);
   const first = Math.max(
     0,
     list.findIndex((m) => !offOf(m)),
@@ -349,6 +348,10 @@ export type StagedCoupon = {
   problem: string | null;
   /** 在平台验过券、核销了的 */
   verified: boolean;
+  /** CX100：团员离场时抵过、等团队一起结账的，不能撤 */
+  fixed?: boolean;
+  /** CX100：正在按团员结账显示：这次收的已经减掉它，不在收款里另带一笔 */
+  leaving?: boolean;
 };
 /** 整单减免：先记在这一单上，收款时变成一笔「优惠 / 免单」（要授权） */
 /** 整单调整（8.3.30 I17）：服务端记好的那一条（记的时候已授权），收款时自动带成一笔优惠 */

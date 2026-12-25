@@ -124,14 +124,47 @@ export function seedPresets(
     left += fee.amount;
     left -= checkoutRoundOff(due + fee.amount, pays, withServiceFees(round.plan, fee.byVisit), waivedOf(p.deposits)).amount; // CX95：团员结账已抹的零头
   }
+  // CX100：团员结账离场时挂的账先带，一笔一行整笔转成应收；抵不下的不带——服务端整笔放掉、不生成应收（和 tag-deposits.ts 的 settleCarried 同一个判断）
+  const carried = carriedFit(p.deposits, left).fit;
+  for (const d of carried) {
+    take('on_account', d.amount, { ref: `${d.accountName ?? ''} · 签单人 ${d.ref} · 预付 ${d.depositNo} 抵扣`, deposit: d.depositNo, depositKind: d.kind, accountId: d.accountId, signer: d.ref });
+  }
   for (const d of p.deposits ?? []) {
-    if (d.method === 'wallet') continue;
+    if (d.method === 'wallet' || d.method === 'on_account') continue;
     const amount = Math.min(d.amount, left);
     if (amount <= 0) break;
     const kind = d.kind ?? 'deposit';
     take(d.method, amount, { ref: `${kind === 'deposit' ? '押金' : '预付'} ${d.depositNo} 抵扣`, deposit: d.depositNo, depositKind: kind }); // deposit：这一笔的收款方式不能改（Codex #309）
   }
   return out;
+}
+
+/** CX100：押着的、团员挂的账按先后整笔往应收里放：放得下的转，放不下的整笔放掉 */
+function carriedFit(deposits: readonly TagDeposit[] | undefined, due: number): { fit: TagDeposit[]; dropped: TagDeposit[]; left: number } {
+  const fit: TagDeposit[] = [];
+  const dropped: TagDeposit[] = [];
+  let left = due;
+  for (const d of deposits ?? []) {
+    if (d.method !== 'on_account') continue;
+    if (d.amount > left) dropped.push(d);
+    else {
+      fit.push(d);
+      left -= d.amount;
+    }
+  }
+  return { fit, dropped, left };
+}
+
+/**
+ * 押着的押金、预付结账时抵多少（收款前的大字、小票用）：储值扣的退回原卡、不抵；团员挂的账（CX100）整笔转，应收抵不下的放掉、不算进来
+ * （dropped 是它们的合计）；现金类按押着的全数写，比应收多出来的是 surplus，结账时退给客人。due 没取到时都算上
+ */
+export function heldOffsetOf(deposits: readonly TagDeposit[] | undefined, due: number | null): { depositOffset: number; depositSurplus: number; offsetDeposits: TagDeposit[]; dropped: number } {
+  const carried = carriedFit(deposits, due ?? Number.MAX_SAFE_INTEGER);
+  const cash = (deposits ?? []).filter((d) => d.method !== 'wallet' && d.method !== 'on_account');
+  const sum = (ds: readonly TagDeposit[]) => ds.reduce((n, d) => n + d.amount, 0);
+  const depositOffset = sum(carried.fit) + sum(cash);
+  return { depositOffset, depositSurplus: due === null ? 0 : Math.max(0, depositOffset - due), offsetDeposits: [...carried.fit, ...cash], dropped: sum(carried.dropped) };
 }
 
 /** 收款区不用登记、自己就算进已收的：自动带上的会员折扣、次卡抵扣（seedPresets 的 credited） */
