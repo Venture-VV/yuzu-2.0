@@ -523,7 +523,7 @@ export interface TeamSplit {
   exposure?: TeamExposure | null;
 }
 
-/** CX104：他自己付的减掉会员折扣（团购券、已预付、抹零以前）；账单上「本人应付」的大字写它，省多少写在旁边 */
+/** CX104：他自己付的减掉会员折扣（团购券、已预付、抹零以前）；账单上「本人应付」的大字写它，省多少写在下面 */
 export const selfNetOf = (s: Pick<TeamSplit, 'selfAmount' | 'memberDiscount'>): number => s.selfAmount - (s.memberDiscount?.amount ?? 0);
 
 /**

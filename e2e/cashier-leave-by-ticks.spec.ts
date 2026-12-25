@@ -474,9 +474,9 @@ test('会员团员结账打会员折扣：小票写省多少，收的就是大�
     await page.keyboard.type(aTag, { delay: 60 });
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('bill-tag')).toHaveText(aTag);
-    // 账单底部的本人应付写折后的，旁边写省了多少；小票有一行会员折扣；结账区写怎么来的
+    // 账单底部的本人应付写折后的，下面写省了多少；小票有一行会员折扣；结账区写怎么来的
     await expect(page.getByTestId('team-self-due')).toContainText(formatYuan(plan.selfAmount - off));
-    await expect(page.getByTestId('team-self-fee')).toContainText(`已减会员折扣 ${formatYuan(off)}`);
+    await expect(page.getByTestId('team-self-member')).toContainText(`已减会员折扣 ${formatYuan(off)}`);
     await expect(page.getByTestId(`receipt-leave-member-${aTag}`)).toContainText('9 折');
     await expect(page.getByTestId(`receipt-leave-member-${aTag}`)).toContainText(formatYuan(off));
     await expect(page.getByTestId('checkout-leave-split')).toContainText(`会员折扣省 ${formatYuan(off)}`);
