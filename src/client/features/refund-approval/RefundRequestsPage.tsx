@@ -7,6 +7,7 @@ import { useSearchParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, ChevronDown, X } from 'lucide-react';
 import { PAYMENT_METHOD_LABELS } from '@shared/labels';
+import { lotRefundFormula, lotRefundGap } from '@shared/lot-refunds';
 import { formatYuan } from '@shared/money';
 import { REFUND_REQUEST_EVENT_LABELS, REFUND_REQUEST_STATUS_LABELS, type RefundRequestList, type RefundRequestStatus, type RefundRequestView } from '@shared/refund-requests';
 import { api, errorMessage } from '../../lib/api';
@@ -201,6 +202,9 @@ function Details({ r }: { r: RefundRequestView }) {
         {r.mode === 'latest' ? '退最近一笔' : '全部结清'}，原因：{r.reasonName}
         {r.note && `。${r.note}`}
       </p>
+      <p className="text-ink-2" data-testid="refund-formula">
+        {lotRefundFormula(p)}
+      </p>
       <ul className="divide-y divide-line/70 rounded-md ring-1 ring-line">
         {p.lots.map((l) => (
           <li key={l.lotId} className="px-3 py-2">
@@ -210,7 +214,10 @@ function Details({ r }: { r: RefundRequestView }) {
             </p>
             <p className="mt-0.5 flex flex-wrap gap-x-4 gap-y-0.5 text-ink-2">
               <span>充 {formatYuan(l.paid)}</span>
-              <span>花了 {formatYuan(l.spent)}</span>
+              <span>
+                花了 {formatYuan(l.spent)}
+                {lotRefundGap(l, p.bonusDeducted).bonusKept > 0 && `（其中赠金 ${formatYuan(lotRefundGap(l, p.bonusDeducted).bonusKept)} 不扣）`}
+              </span>
               <span className="font-bold text-clay">退 {formatYuan(l.out)}</span>
               {l.bonusVoid > 0 && <span>作废赠金 {formatYuan(l.bonusVoid)}</span>}
             </p>

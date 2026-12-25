@@ -4,6 +4,7 @@
 //   · 不能原路退的批准以后是「待打款」：财务从公司账户转账，填流水号、传凭证才算退完。
 
 import type { PaymentMethod } from './labels';
+import type { LotRefundReasonKind } from './lot-refunds';
 import type { RefundPlanLine } from './member-refunds';
 import type { OaAttachment } from './oa';
 
@@ -78,6 +79,9 @@ export interface RefundRequestPlan {
   converted: number;
   clawback: number;
   bonusVoid: number;
+  /** 客人原因、门店原因，和花掉的赠金有没有从退款里扣：核对、批准的人看得懂金额怎么来的 */
+  reasonKind: LotRefundReasonKind;
+  bonusDeducted: boolean;
 }
 
 /** 此刻这个人能对这张单做什么（服务端算，页面照着显示按钮；提交时服务端再核对一次） */

@@ -9,7 +9,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { daysSince, maskAccount, overApprovalLimit, refundWindowStart, samePerson, type RefundRequestView } from '../src/shared/refund-requests';
-import type { LotRefundPlan } from '../src/shared/lot-refunds';
+import { lotRefundFormula, type LotRefundPlan } from '../src/shared/lot-refunds';
 import { approvalNeeds, refundApprovalChecks, refundedSince } from '../src/server/modules/lot-refund-approval';
 import { createStaff } from '../src/server/modules/staff';
 import { api, balanceOf, consumeBody, createMember, login, PASSWORD, rechargeBody, setRule, setup, type TestContext } from './helpers';
@@ -102,6 +102,7 @@ describe('什么时候要审批', () => {
     converted: 0,
     clawback: 0,
     bonusVoid: 0,
+    bonusDeducted: true,
     blocked: null,
     ...over,
   });
@@ -430,6 +431,25 @@ describe('接上退款计算以后', () => {
     const next = await spot('clerk', m.id, (a.status === 200 ? g2 : g1).body.grantId);
     expect(next.body.error.code).toBe('REFUND_NEEDS_APPROVAL');
     expect(await balanceOf(ctx, m.id)).toEqual({ principal: 300_000, bonus: 0 });
+  });
+  it('门店原因：花掉的赠金不扣，申请单上存着，审批的人看得懂金额怎么来的', async () => {
+    await setting('wallet_refund_policy', { approvalLimit: 0 });
+    try {
+      const m = await createMember(ctx, '门店原因');
+      const r = await api(ctx.app, ctx.owner, 'POST', '/api/recharges', rechargeBody(m.id, 500_000, 100_000, { paymentMethod: 'cash', bonusMode: 'custom' }));
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      await setRule(ctx, 'bonus_first');
+      const spent = await api(ctx.app, ctx.clerk, 'POST', '/api/consumptions', consumeBody(m.id, 40_000, { expectedSplit: { principal: 0, bonus: 40_000 } }));
+      expect(spent.status, JSON.stringify(spent.body)).toBe(200);
+      const s = await submit('clerk', m.id, form(500_000, { reasonName: '门店停业' }));
+      expect(s.status, JSON.stringify(s.body)).toBe(200);
+      const { plan } = s.body.request as RefundRequestView;
+      expect(plan).toMatchObject({ reasonKind: 'store', bonusDeducted: false, out: 500_000 });
+      expect(lotRefundFormula(plan)).toBe('退的钱 = 这笔还剩的本金。门店原因，花掉的赠金不扣');
+    } finally {
+      await setRule(ctx, 'principal_first');
+      await setting('wallet_refund_policy', {});
+    }
   });
   it('提交以后店主改了退款设置：照提交时的算，批准的金额不变', async () => {
     const m = await createMember(ctx, '改设置');

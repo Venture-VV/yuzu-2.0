@@ -23,6 +23,8 @@ const base: RefundRequestView = {
     converted: 0,
     clawback: 0,
     bonusVoid: 20_000_00,
+    reasonKind: 'customer',
+    bonusDeducted: true,
   },
   needs: [
     { kind: 'amount', text: '近 30 天累计退 ¥1,234,567.00（含这一次 ¥1,234,567.00），超过 ¥5,000.00' },
@@ -106,11 +108,20 @@ test.describe('退储值审批（手机 390）', () => {
     await expect(card).toContainText('¥1,234,567.00');
     await expect(card.getByTestId('refund-payee-differs')).toContainText('付款人已注销账户，转给配偶');
     await expect(card).toContainText('不能原路退');
+    await expect(card.getByTestId('refund-formula')).toHaveText('退的钱 = 充的钱 − 花在这笔上的钱');
     await noSideScroll(page);
     await card.getByTestId('refund-approve').click();
     await expect(card).toContainText('待打款');
     expect(posts.map((p) => [p.url, p.body.action])).toEqual([['/api/refund-requests/7/decide', 'approve']]);
     expect(posts[0]!.body.clientKey).toMatch(/^[0-9a-f-]{36}$/);
+  });
+  test('门店原因：写明按剩的本金退、花掉的赠金不扣', async ({ page }) => {
+    const lot = { ...base.plan.lots[0]!, paid: 500_000, spent: 200_000, out: 333_333, converted: 0, bonusVoid: 66_667 };
+    await open(page, { ...base, amount: 333_333, plan: { ...base.plan, lots: [lot], out: 333_333, bonusVoid: 66_667, reasonKind: 'store', bonusDeducted: false } });
+    const card = page.getByTestId('refund-request-TSQ20261224-0001');
+    await expect(card.getByTestId('refund-formula')).toHaveText('退的钱 = 这笔还剩的本金。门店原因，花掉的赠金不扣');
+    await expect(card).toContainText('花了 ¥2,000.00（其中赠金 ¥333.33 不扣）');
+    await noSideScroll(page);
   });
   test('发票没红冲的，批准要先写原因', async ({ page }) => {
     const posts = await open(page, { ...base, needs: [{ kind: 'invoice', text: '开过发票还没红冲：24440001' }] });

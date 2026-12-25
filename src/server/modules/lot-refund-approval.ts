@@ -297,6 +297,8 @@ const snapshotOf = (plan: LotRefundPlan): RefundRequestPlan => ({
   converted: plan.converted,
   clawback: plan.clawback,
   bonusVoid: plan.bonusVoid,
+  reasonKind: plan.reasonKind,
+  bonusDeducted: plan.bonusDeducted,
 });
 
 async function addEvent(tx: Tx, requestId: number, kind: RefundRequestEventKind, ctx: OpContext, note: string, at: Date): Promise<void> {
