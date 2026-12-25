@@ -58,6 +58,7 @@ import { consumptionNoteMissing } from '@shared/supply';
 import { ReceiptPriceRow, type PriceMode } from './ReceiptPriceRow';
 import { useReceiptPriceHints } from './receipt-price-queries';
 import { seesReceiptPrices, type ReceiptPriceHint } from '@shared/receipt-price';
+import { RowOptions, codeAndName, ValueOptions, TextField, CheckLine } from './formParts';
 
 // ───────────────────────── 表单状态 ─────────────────────────
 
@@ -1405,11 +1406,7 @@ function DocForm({
                   >
                     <option value="">选择供应商</option>
                     {central && <option value="self">自购（不选供应商）</option>}
-                    {data.suppliers?.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.code} · {s.name}
-                      </option>
-                    ))}
+                    <RowOptions rows={data.suppliers} text={codeAndName} />
                   </Select>
                 </Field>
                 {central && (
@@ -1442,11 +1439,7 @@ function DocForm({
                       data-testid="receipt-doc-warehouse"
                     >
                       <option value={CENTRAL_WAREHOUSE_ID}>总仓</option>
-                      {receiptWarehouses.map((w) => (
-                        <option key={w.id} value={w.id}>
-                          {w.name}
-                        </option>
-                      ))}
+                      <RowOptions rows={receiptWarehouses} />
                       {/* 编辑时原来选的小仓已经停用：照样列出来，保存时服务端会拒 */}
                       {form.warehouseId && !receiptWarehouses.some((w) => w.id === form.warehouseId) && <option value={form.warehouseId}>{chosenWarehouse?.name ?? '已停用的仓'}</option>}
                       {/* 不选（2026-12-12）：明细逐行选；修改已有的单不能分到几个仓 */}
@@ -1459,11 +1452,7 @@ function DocForm({
                   <Field label="给哪个部门买的" htmlFor="urgent-dept" hint="验收后进这个部门的小仓">
                     <Select id="urgent-dept" value={form.departmentId ?? ''} disabled={locked} onChange={(e) => patch({ departmentId: Number(e.target.value) || null })} data-testid="urgent-dept">
                       <option value="">选择部门</option>
-                      {departments.data?.map((d) => (
-                        <option key={d.id} value={d.id}>
-                          {d.name}
-                        </option>
-                      ))}
+                      <RowOptions rows={departments.data} />
                     </Select>
                   </Field>
                 )}
@@ -1502,20 +1491,14 @@ function DocForm({
                     ))}
                   </div>
                 </Field>
-                <Field label="领料人" htmlFor="handler">
-                  <Input id="handler" value={form.handler} disabled={locked} onChange={(e) => patch({ handler: e.target.value })} placeholder="实际来领的人" className="h-10" />
-                </Field>
+                <TextField label="领料人" id="handler" value={form.handler} onValue={(v) => patch({ handler: v })} disabled={locked} placeholder="实际来领的人" className="h-10" />
               </>
             )}
 
             {sourceType && (
               <>
                 <SourcePicker type={sourceType} value={form.sourceDocId} disabled={locked || !!editing} onChange={chooseSource} className="sm:col-span-2 lg:col-span-2" />
-                {type === 'issue_return' && (
-                  <Field label="退回人" htmlFor="handler">
-                    <Input id="handler" value={form.handler} disabled={locked} onChange={(e) => patch({ handler: e.target.value })} className="h-10" />
-                  </Field>
-                )}
+                {type === 'issue_return' && <TextField label="退回人" id="handler" value={form.handler} onValue={(v) => patch({ handler: v })} disabled={locked} className="h-10" />}
               </>
             )}
 
@@ -1524,11 +1507,7 @@ function DocForm({
                 <Field label="用途" htmlFor="use-purpose" hint={scope.dept ? undefined : '在经营规则「可调的数值」里改'}>
                   <Select id="use-purpose" value={form.usePurpose} disabled={locked} onChange={(e) => patch({ usePurpose: e.target.value })} className="h-10" data-testid="use-purpose">
                     <option value="">选择用途</option>
-                    {session.rules.consumptionPurposes.map((p) => (
-                      <option key={p} value={p}>
-                        {p}
-                      </option>
-                    ))}
+                    <ValueOptions values={session.rules.consumptionPurposes} />
                   </Select>
                 </Field>
                 {data.staff && (
@@ -1541,11 +1520,7 @@ function DocForm({
                       className="h-10"
                       data-testid="use-handler"
                     >
-                      {data.staff.map((st) => (
-                        <option key={st.id} value={st.id}>
-                          {st.name}
-                        </option>
-                      ))}
+                      <RowOptions rows={data.staff} />
                     </Select>
                   </Field>
                 )}
@@ -1841,24 +1816,15 @@ function DocForm({
             {blocking && phase.kind === 'edit' && <span className="text-[12.5px] font-semibold text-clay">{blocking}</span>}
           </div>
           {type === 'count' && scope.kind !== 'dept' && blankCounts.length > 0 && (
-            <label className="flex cursor-pointer items-center gap-2 text-[13px] font-semibold text-ink-2">
-              <input
-                type="checkbox"
-                className="size-4 accent-[var(--color-pine)]"
-                checked={blankCounts.every((r) => r.same)}
-                disabled={locked}
-                onChange={(e) => setSameIds(new Set(e.target.checked ? blankCounts.map((r) => r.line.materialId) : []))}
-                data-testid="count-blank-same"
-              />
-              没填的 {blankCounts.length} 项都点过，和账面一样
-            </label>
+            <CheckLine
+              checked={blankCounts.every((r) => r.same)}
+              onChange={(on) => setSameIds(new Set(on ? blankCounts.map((r) => r.line.materialId) : []))}
+              disabled={locked}
+              testId="count-blank-same"
+              label={<>没填的 {blankCounts.length} 项都点过，和账面一样</>}
+            />
           )}
-          {needsApproval && canApprove && (
-            <label className="flex cursor-pointer items-center gap-2 text-[13px] font-semibold text-ink-2">
-              <input type="checkbox" className="size-4 accent-[var(--color-pine)]" checked={approveNow} disabled={locked} onChange={(e) => setApproveNow(e.target.checked)} />
-              同时以负责人身份确认
-            </label>
-          )}
+          {needsApproval && canApprove && <CheckLine checked={approveNow} onChange={setApproveNow} disabled={locked} label="同时以负责人身份确认" />}
           {(type === 'count' || editing || type === 'opening') && (
             <Button
               variant="secondary"
@@ -2123,11 +2089,7 @@ function LineRow({
                 aria-label={`${m.name}差异原因`}
               >
                 <option value="">原因类别</option>
-                {COUNT_REASONS.map((r) => (
-                  <option key={r} value={r}>
-                    {COUNT_REASON_LABELS[r]}
-                  </option>
-                ))}
+                <ValueOptions values={COUNT_REASONS} labels={COUNT_REASON_LABELS} />
               </Select>
               <Input
                 value={line.diffNote ?? ''}
@@ -2285,11 +2247,7 @@ function ReceiptCells({
               data-testid="receipt-warehouse"
             >
               {place.warehouseId != null && !place.warehouses.some((w) => w.id === place.warehouseId) && <option value={place.warehouseId}>{place.warehouseName}</option>}
-              {place.warehouses.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.name}
-                </option>
-              ))}
+              <RowOptions rows={place.warehouses} />
             </Select>
           ) : (
             <Select fullWidth={false} value="0" disabled className="h-9 w-32 text-[13px]" aria-label="仓库" data-testid="receipt-warehouse">
@@ -2488,11 +2446,7 @@ function ReceiptCells({
               >
                 {mi.weightNative && <option value="">{m.inventoryUnit}（不换算）</option>}
                 {line.measureUnit && !(WEIGHT_UNIT_CHOICES as readonly string[]).includes(line.measureUnit) && <option value={line.measureUnit}>{line.measureUnit}</option>}
-                {WEIGHT_UNIT_CHOICES.map((u) => (
-                  <option key={u} value={u}>
-                    {u}
-                  </option>
-                ))}
+                <ValueOptions values={WEIGHT_UNIT_CHOICES} />
               </Select>
             ) : (
               <Input

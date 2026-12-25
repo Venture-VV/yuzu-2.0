@@ -37,11 +37,11 @@ import {
 } from '@shared/refund-requests';
 import { guard, guardAny } from '../auth/guard';
 import { isUniqueViolation, type Db, type Fragment, type Tx } from '../db';
-import { writeAudit } from '../lib/audit';
 import { ctxOf, type Actor, type Deps, type OpContext } from '../lib/context';
-import { findErpOp, saveErpOp } from '../lib/erp-op';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../lib/errors';
 import { hashRequest } from '../lib/idempotency';
+import { auditOp } from '../lib/op-audit';
+import { claimOp, saveErpOp } from '../lib/op-keys';
 import { currentStoreId } from '../lib/store-context';
 import { nextDocNo, withTx } from '../lib/tx';
 import { dateSchema, idParam, parse, positiveCents } from '../lib/validate';
@@ -314,7 +314,7 @@ export async function submitRefundRequest(deps: Deps, memberId: number, raw: unk
   const op = step('refund_request', clientKey, { step: 'submit', memberId, ...input }, ctx);
   try {
     return await withTx(deps.sql, async (tx) => {
-      const prior = await findErpOp(tx, op);
+      const prior = await claimOp(tx, op);
       if (prior !== null) return { id: prior, replayed: true };
       const at = ctx.at ?? new Date();
       const settings = await loadSettings(tx);
@@ -380,7 +380,7 @@ function payeeOf(i: Omit<z.output<typeof SubmitInput>, 'clientKey'>) {
 }
 
 async function audit(tx: Tx, ctx: OpContext, id: number, businessDate: string, detail: Record<string, unknown>): Promise<void> {
-  await writeAudit(tx, { staffId: ctx.actor.id, action: 'refund_request', targetType: 'refund_request', targetId: id, detail, ip: ctx.ip, businessDate });
+  await auditOp(tx, ctx, { action: 'refund_request', targetType: 'refund_request', targetId: id, detail, businessDate });
 }
 
 // ───────────────────────── 核对、批准、驳回、撤回 ─────────────────────────
@@ -419,7 +419,7 @@ export async function decideRefundRequest(deps: Deps, id: number, raw: unknown, 
   const { clientKey, action, note } = parse(DecideInput, raw);
   const op = step('refund_request', clientKey, { step: action, id, note }, ctx);
   return withTx(deps.sql, async (tx) => {
-    const prior = await findErpOp(tx, op);
+    const prior = await claimOp(tx, op);
     if (prior !== null) return { id: prior, replayed: true };
     const at = ctx.at ?? new Date();
     const q = await lockRequest(tx, id);
@@ -530,7 +530,7 @@ export async function completeRefundRequest(deps: Deps, id: number, raw: unknown
   const drawer = input.refundShiftId ?? undefined;
   const seenShift = drawer === undefined ? await openShiftOf(deps.sql, ctx.actor.id) : null;
   return withTx(deps.sql, async (tx) => {
-    const prior = await findErpOp(tx, op);
+    const prior = await claimOp(tx, op);
     if (prior !== null) return { id: prior, replayed: true };
     const shiftId = drawer === undefined ? await lockPaymentShift(tx, ctx.actor.id, seenShift) : await lockRefundShift(tx, drawer);
     const at = ctx.at ?? new Date();
@@ -552,7 +552,7 @@ export async function payRefundRequest(deps: Deps, id: number, raw: unknown, ctx
   const op = step('refund_request', clientKey, { step: 'pay', id, ...input }, ctx);
   try {
     return await withTx(deps.sql, async (tx) => {
-      const prior = await findErpOp(tx, op);
+      const prior = await claimOp(tx, op);
       if (prior !== null) return { id: prior, replayed: true };
       const at = ctx.at ?? new Date();
       const q = await lockRequest(tx, id);
@@ -627,7 +627,7 @@ export async function checkRefund(deps: Deps, refundId: number, raw: unknown, ct
   const { clientKey, ...input } = parse(CheckInput, raw);
   const op = step('refund_check', clientKey, { refundId, ...input }, ctx);
   return withTx(deps.sql, async (tx) => {
-    const prior = await findErpOp(tx, op);
+    const prior = await claimOp(tx, op);
     if (prior !== null) return { checkId: prior, replayed: true };
     const at = ctx.at ?? new Date();
     const [r] = await tx<{ refundNo: string; operatorId: number; approvedBy: number }[]>`
@@ -641,13 +641,11 @@ export async function checkRefund(deps: Deps, refundId: number, raw: unknown, ct
     const [c] = await tx<{ id: number }[]>`
       INSERT INTO wallet_refund_checks (refund_id, result, note, checked_by, created_at) VALUES (${refundId}, ${input.result}, ${input.note}, ${ctx.actor.id}, ${at}) RETURNING id`;
     const checkId = Number(c!.id);
-    await writeAudit(tx, {
-      staffId: ctx.actor.id,
+    await auditOp(tx, ctx, {
       action: 'refund_check',
       targetType: 'member_refund',
       targetId: refundId,
       detail: { docNo: r.refundNo, result: input.result, note: input.note },
-      ip: ctx.ip,
       businessDate: await dateOf(tx, deps, at),
     });
     await saveErpOp(tx, op, checkId);

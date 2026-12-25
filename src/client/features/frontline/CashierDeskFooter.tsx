@@ -16,6 +16,7 @@ import { Money } from '../../components/Money';
 import { Button, Kbd } from '../../components/ui';
 import type { CashierDeskScan } from './cashierDeskActions';
 import { PosPushPanel, type CashierDeskPos } from './cashierDeskPos';
+import { AskOption } from './deskKit';
 import { itemDirect, payRowName, type Ask, type Cmd, type Mate, type PayMethod, type PayMethods, type PayNote, type PayStep } from './cashierDeskModel';
 import type { usePayRows } from '../frontdesk/payments';
 import type { useFrontdeskOp } from '../frontdesk/pending';
@@ -260,18 +261,7 @@ function AskPanel({
       {!!ask.options?.length && (
         <div ref={list} className="relative mt-2 flex max-h-[8.5rem] flex-wrap gap-1.5 overflow-y-auto" data-testid="ask-options">
           {ask.options.slice(0, 9).map((o, i) => (
-            <button
-              key={o.value}
-              type="button"
-              onClick={() => askDone(o.value)}
-              className={cn('flex min-h-9 items-center gap-2 rounded-[10px] border px-3 py-1 text-left text-[13px]', i === askCur && !askText ? 'border-pine bg-pine-tint' : 'border-line bg-paper-2')}
-            >
-              <span className="num text-ink-3">{i + 1}</span>
-              <span>
-                <span className="block font-semibold">{o.label}</span>
-                {o.sub && <span className="block text-[12px] text-ink-3">{o.sub}</span>}
-              </span>
-            </button>
+            <AskOption key={o.value} n={i + 1} o={o} on={i === askCur && !askText} onPick={() => askDone(o.value)} />
           ))}
         </div>
       )}

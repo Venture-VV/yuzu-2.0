@@ -31,12 +31,12 @@ import { withCallLog } from '../integrations/calls';
 import { writeAudit } from '../lib/audit';
 import { ctxOf, type Actor, type Deps, type OpContext } from '../lib/context';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../lib/errors';
-import { assertNotFenced } from '../lib/fences';
 import { hashRequest } from '../lib/idempotency';
+import { likeContains } from '../lib/like';
+import { hashedRef, submitOnce, type HashedRow } from '../lib/op-keys';
 import { nextDocNo, setTxTimeouts } from '../lib/tx';
 import { todayIn } from '../lib/dates';
 import { dateSchema, idParam, parse } from '../lib/validate';
-import { erpOpAbandoned } from './erp-ops';
 import { blobOffloadMode, cleanupQuarantinedAfterCommit, withBlobGcSharedLock } from './blobs';
 import { preparePdfForTx, readFile, savePreparedPdfTx, type PreparedPdf } from './inventory/files';
 import { systemStaffId } from './system-staff';
@@ -247,7 +247,7 @@ const ListQuery = z.object({
 
 export async function listSalesInvoices(db: Db, raw: unknown, mode: SalesInvoiceList['providerMode'], provider: SalesInvoiceList['provider'] = null): Promise<SalesInvoiceList> {
   const q = parse(ListQuery, raw);
-  const like = `%${q.q.replace(/[\\%_]/g, (c) => '\\' + c)}%`;
+  const like = likeContains(q.q);
   // 「要红冲」在 SQL 里先筛再取最近的 500 张（Codex 审查 beabd59 后补：原来先取 500 张已开的再在内存里筛，早的那张会漏掉）
   const rows = (
     await db<Raw[]>`
@@ -326,31 +326,23 @@ export async function requestInvoiceByQr(deps: Deps, checkoutId: number, raw: un
 
 async function createRequest(deps: Deps, input: RequestInputValue, by: Requester): Promise<{ request: SalesInvoice; replayed: boolean }> {
   const requestHash = hashRequest({ ...input, clientKey: undefined });
-  const find = async (db: Db) => {
-    const [row] = await db<{ id: number; requestHash: string }[]>`SELECT id, request_hash FROM invoice_requests WHERE client_key = ${input.clientKey}`;
-    if (!row) return null;
-    if (row.requestHash !== requestHash) throw conflict('IDEMPOTENCY_CONFLICT', '这个操作编号已用于另一份开票申请，请刷新页面后重新填写');
-    return Number(row.id);
-  };
-  try {
-    const result = await deps.sql.begin(async (tx) => {
-      await setTxTimeouts(tx);
-      await assertNotFenced(tx, input.clientKey, 'invoice_request', erpOpAbandoned);
-      const existing = await find(tx);
-      if (existing) return { id: existing, replayed: true };
-      const src = await loadSource(tx, input.sourceType, input.sourceId, true);
-      if (src.voided) throw unprocessable('SOURCE_VOIDED', `${INVOICE_SOURCE_LABELS[input.sourceType]} ${src.no} 已反结账或作废，不能申请开票`);
-      if (src.invoiceableCents <= 0) throw unprocessable('NOTHING_TO_INVOICE', `${INVOICE_SOURCE_LABELS[input.sourceType]} ${src.no} 没有能开票的金额（${src.basis.join('；')}）`);
-      if (input.amountCents > src.invoiceableCents) {
-        throw unprocessable('AMOUNT_OVER', `开票金额 ${yuan(input.amountCents)} 超过可开金额 ${yuan(src.invoiceableCents)}（${src.basis.join('；')}）`);
-      }
-      const [active] = await tx<{ requestNo: string }[]>`
+  const find = (db: Db) =>
+    hashedRef(db<HashedRow[]>`SELECT id, request_hash FROM invoice_requests WHERE client_key = ${input.clientKey}`, requestHash, '这个操作编号已用于另一份开票申请，请刷新页面后重新填写');
+  const op = { key: input.clientKey, type: 'invoice_request', find, unique: ['invoice_requests_client_key_key'] } as const;
+  const { id, replayed } = await submitOnce(deps.sql, op, async (tx) => {
+    const src = await loadSource(tx, input.sourceType, input.sourceId, true);
+    if (src.voided) throw unprocessable('SOURCE_VOIDED', `${INVOICE_SOURCE_LABELS[input.sourceType]} ${src.no} 已反结账或作废，不能申请开票`);
+    if (src.invoiceableCents <= 0) throw unprocessable('NOTHING_TO_INVOICE', `${INVOICE_SOURCE_LABELS[input.sourceType]} ${src.no} 没有能开票的金额（${src.basis.join('；')}）`);
+    if (input.amountCents > src.invoiceableCents) {
+      throw unprocessable('AMOUNT_OVER', `开票金额 ${yuan(input.amountCents)} 超过可开金额 ${yuan(src.invoiceableCents)}（${src.basis.join('；')}）`);
+    }
+    const [active] = await tx<{ requestNo: string }[]>`
         SELECT request_no FROM invoice_requests WHERE source_type = ${input.sourceType} AND source_id = ${input.sourceId} AND status IN ('requested', 'issued')`;
-      if (active) throw conflict('INVOICE_REQUEST_EXISTS', `这一笔已经有开票申请 ${active.requestNo}（同一笔只能开一次；要重开先作废原来那张）`);
-      const today = todayIn(deps.config.timezone);
-      const requestNo = await nextDocNo(tx, 'invoice_request', 'KP', today);
-      const staffId = by.via === 'staff' ? by.staffId : await systemStaffId(tx);
-      const [row] = await tx<{ id: number }[]>`
+    if (active) throw conflict('INVOICE_REQUEST_EXISTS', `这一笔已经有开票申请 ${active.requestNo}（同一笔只能开一次；要重开先作废原来那张）`);
+    const today = todayIn(deps.config.timezone);
+    const requestNo = await nextDocNo(tx, 'invoice_request', 'KP', today);
+    const staffId = by.via === 'staff' ? by.staffId : await systemStaffId(tx);
+    const [row] = await tx<{ id: number }[]>`
         INSERT INTO invoice_requests (request_no, source_type, source_id, source_no, amount_cents, title_type, title, tax_no, email, phone,
                                       invoice_kind, note, client_key, request_hash, requested_by, requested_via, entity_id)
         VALUES (${requestNo}, ${input.sourceType}, ${input.sourceId}, ${src.no}, ${input.amountCents}, ${input.titleType}, ${input.title}, ${input.taxNo},
@@ -364,28 +356,26 @@ async function createRequest(deps: Deps, input: RequestInputValue, by: Requester
                       : tx`NULL::bigint`
                 }), yuzu_entity()))
         RETURNING id`;
-      await writeAudit(tx, {
-        staffId,
-        action: 'invoice_request',
-        targetType: 'invoice_request',
-        targetId: row!.id,
-        detail: { op: 'request', requestNo, source: `${INVOICE_SOURCE_LABELS[input.sourceType]} ${src.no}`, amountCents: input.amountCents, title: input.title, via: by.via },
-        ip: by.ip,
-      });
-      return { id: Number(row!.id), replayed: false };
-    });
-    return { request: await getSalesInvoice(deps.sql, result.id), replayed: result.replayed };
-  } catch (error) {
-    if (isUniqueViolation(error, 'invoice_requests_client_key_key')) {
-      const existing = await find(deps.sql);
-      if (existing) return { request: await getSalesInvoice(deps.sql, existing), replayed: true };
-    }
+    await auditInvoice(
+      tx,
+      staffId,
+      row!.id,
+      { op: 'request', requestNo, source: `${INVOICE_SOURCE_LABELS[input.sourceType]} ${src.no}`, amountCents: input.amountCents, title: input.title, via: by.via },
+      by.ip,
+    );
+    return Number(row!.id);
+  }).catch((error) => {
     if (isUniqueViolation(error, 'invoice_requests_active_uq')) throw conflict('INVOICE_REQUEST_EXISTS', '这一笔已经有开票申请（同一笔只能开一次；要重开先作废原来那张）');
     throw error;
-  }
+  });
+  return { request: await getSalesInvoice(deps.sql, id), replayed };
 }
 
 // ───────────────────────── 处理 ─────────────────────────
+
+/** 开票申请的每一步都记一条审计（登记、交服务商、查回、冲红、作废……），做了什么写在 detail.op */
+export const auditInvoice = (db: Db, staffId: number | null, id: number, detail: Record<string, unknown>, ip?: string) =>
+  writeAudit(db, { staffId, action: 'invoice_request', targetType: 'invoice_request', targetId: id, detail, ip });
 
 const Version = z.number('缺少版本号，请刷新后重试').int().min(1);
 const Reason = z.string('请填写原因').trim().min(2, '请填写原因（至少 2 个字）').max(200, '原因最多 200 个字');
@@ -446,14 +436,7 @@ export async function issueManually(deps: Deps, id: number, raw: unknown, actor:
         SET status = 'issued', invoice_no = ${input.invoiceNo}, invoice_date = ${input.invoiceDate}, file_id = ${file?.id ?? null}, issued_via = 'manual',
             handled_by = ${actor.id}, handled_at = now(), version = version + 1
         WHERE id = ${id}`;
-      await writeAudit(tx, {
-        staffId: actor.id,
-        action: 'invoice_request',
-        targetType: 'invoice_request',
-        targetId: id,
-        detail: { op: 'issue', requestNo: r.requestNo, invoiceNo: input.invoiceNo, via: 'manual' },
-        ip,
-      });
+      await auditInvoice(tx, actor.id, id, { op: 'issue', requestNo: r.requestNo, invoiceNo: input.invoiceNo, via: 'manual' }, ip);
       return file?.registeredExternal ?? false;
     });
 
@@ -524,14 +507,7 @@ export async function issueViaProvider(deps: Deps, id: number, raw: unknown, act
       const [r] = await tx<{ status: string; issuedVia: string | null }[]>`SELECT status, issued_via FROM invoice_requests WHERE id = ${id} FOR UPDATE`;
       if (!r || r.status !== 'requested' || r.issuedVia !== 'sending') {
         // 中间被人改回了「申请中」或手工登记了：服务商这张记进审计，由财务去服务商那边作废
-        await writeAudit(tx, {
-          staffId: actor.id,
-          action: 'invoice_request',
-          targetType: 'invoice_request',
-          targetId: id,
-          detail: { op: 'provider_late', invoiceNo: result.invoiceNo, providerRef: result.providerRef },
-          ip,
-        });
+        await auditInvoice(tx, actor.id, id, { op: 'provider_late', invoiceNo: result.invoiceNo, providerRef: result.providerRef }, ip);
         return false;
       }
       const p = prepared ?? (await preparePdfForTx(tx, deps.config, 'sales_invoice', pdfBase64, { forceDb: true }));
@@ -541,14 +517,7 @@ export async function issueViaProvider(deps: Deps, id: number, raw: unknown, act
         SET status = 'issued', invoice_no = ${result.invoiceNo}, invoice_date = ${result.invoiceDate}, file_id = ${file.id}, issued_via = ${adapter.provider},
             provider_ref = ${result.providerRef}, handled_by = ${actor.id}, handled_at = now(), version = version + 1
         WHERE id = ${id}`;
-      await writeAudit(tx, {
-        staffId: actor.id,
-        action: 'invoice_request',
-        targetType: 'invoice_request',
-        targetId: id,
-        detail: { op: 'issue', requestNo: req.requestNo, invoiceNo: result.invoiceNo, via: adapter.provider },
-        ip,
-      });
+      await auditInvoice(tx, actor.id, id, { op: 'issue', requestNo: req.requestNo, invoiceNo: result.invoiceNo, via: adapter.provider }, ip);
       return file.registeredExternal;
     });
 
@@ -577,14 +546,7 @@ export async function resetSending(deps: Deps, id: number, raw: unknown, actor: 
     const [p] = await tx<{ orderNo: string | null; nextAt: Date | null }[]>`SELECT provider_order_no AS order_no, provider_next_check_at AS next_at FROM invoice_requests WHERE id = ${id}`;
     if (p?.orderNo && p.nextAt) throw conflict('INVOICE_SENDING', '这张交给通联了，柚子还在自动查（最长 30 分钟，查不到会自动改回「申请中」），不用手工改回');
     await tx`UPDATE invoice_requests SET issued_via = NULL, provider_status = NULL, version = version + 1 WHERE id = ${id}`;
-    await writeAudit(tx, {
-      staffId: actor.id,
-      action: 'invoice_request',
-      targetType: 'invoice_request',
-      targetId: id,
-      detail: { op: 'reset_sending', requestNo: r.requestNo, reason: input.reason },
-      ip,
-    });
+    await auditInvoice(tx, actor.id, id, { op: 'reset_sending', requestNo: r.requestNo, reason: input.reason }, ip);
   });
   return getSalesInvoice(deps.sql, id);
 }
@@ -598,7 +560,7 @@ export async function rejectRequest(deps: Deps, id: number, raw: unknown, actor:
     await tx`
       UPDATE invoice_requests SET status = 'rejected', reject_reason = ${input.reason}, handled_by = ${actor.id}, handled_at = now(), provider_next_check_at = NULL, version = version + 1
       WHERE id = ${id}`;
-    await writeAudit(tx, { staffId: actor.id, action: 'invoice_request', targetType: 'invoice_request', targetId: id, detail: { op: 'reject', requestNo: r.requestNo, reason: input.reason }, ip });
+    await auditInvoice(tx, actor.id, id, { op: 'reject', requestNo: r.requestNo, reason: input.reason }, ip);
   });
   return getSalesInvoice(deps.sql, id);
 }
@@ -617,14 +579,7 @@ export async function voidRequest(deps: Deps, id: number, raw: unknown, actor: A
     await tx`
       UPDATE invoice_requests SET status = 'voided', void_reason = ${input.reason}, voided_by = ${actor.id}, voided_at = now(), provider_next_check_at = NULL, version = version + 1
       WHERE id = ${id}`;
-    await writeAudit(tx, {
-      staffId: actor.id,
-      action: 'invoice_request',
-      targetType: 'invoice_request',
-      targetId: id,
-      detail: { op: 'void', requestNo: r.requestNo, wasIssued: r.status === 'issued', reason: input.reason },
-      ip,
-    });
+    await auditInvoice(tx, actor.id, id, { op: 'void', requestNo: r.requestNo, wasIssued: r.status === 'issued', reason: input.reason }, ip);
   });
   return getSalesInvoice(deps.sql, id);
 }

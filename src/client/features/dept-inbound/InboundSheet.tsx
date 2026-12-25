@@ -18,7 +18,7 @@ import { Money } from '../../components/Money';
 import { Sheet } from '../../components/Overlay';
 import { ReasonDialog } from '../../components/ReasonDialog';
 import { Button, Field, IconButton, InfoItem, Input, MoneyInput, Notice, Spinner } from '../../components/ui';
-import { useErpSubmit } from '../dept-items/useErpSubmit';
+import { useDeptSubmit } from '../dept-items/useDeptSubmit';
 import { MaterialPicker } from '../inventory/inputs';
 import { useMaterials } from '../inventory/queries';
 import { InboundStatus } from './InboundList';
@@ -49,7 +49,7 @@ const plain = (milli: number) => formatQty(milli).replaceAll(',', '');
 
 function Body({ b, onClose }: { b: DeptInbound; onClose: () => void }) {
   const can = useCan();
-  const { submit, busy, error } = useErpSubmit('dept_inbound');
+  const { submit, busy, error } = useDeptSubmit('dept_inbound');
   const stuck = useErpPending(['dept_inbound']).length > 0;
   const [rejecting, setRejecting] = useState(false);
   const missing = missingItems(b);

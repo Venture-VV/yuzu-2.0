@@ -21,6 +21,7 @@ import { normalizeTagCode, type BillAdjustmentView, type TagZone } from './front
 import type { SpendQuota } from './spend-quota';
 import type { PayRefundStatus } from './integrations';
 import { TICKET_AUTH_ENABLED } from './grants';
+import type { VoidTrail } from './doc-trail';
 
 export const TICKET_SEGMENT_MS = 12 * 3_600_000;
 
@@ -314,14 +315,11 @@ export interface RefundSummary {
   tableNames: string[];
 }
 
-export interface RefundDetail extends RefundSummary {
+export interface RefundDetail extends RefundSummary, VoidTrail {
   items: { category: string; name: string; quantity: number; amount: number }[];
   payments: { method: RefundMethod; amount: number; ref: string }[];
   /** 记到的班次（现金退款是所选钱箱当班的班次）；没有开班时为 null */
   shift: { id: number; shiftNo: string; staffName: string; drawerName: string | null; open: boolean } | null;
-  voidedAt: string | null;
-  voidedByName: string | null;
-  voidReason: string | null;
 }
 
 /** 开退款单前的核对：每项还能退多少、每种收款方式还能退多少 */
@@ -659,7 +657,7 @@ export function perkOperatorsText(p: Pick<CheckoutPerk, 'channel' | 'operators'>
 /** 这张结账单一共优惠了多少（签赠、券、会员折扣、优惠 / 免单相加） */
 export const perksTotal = (perks: readonly Pick<CheckoutPerk, 'amount'>[]) => perks.reduce((s, p) => s + p.amount, 0);
 
-export interface CheckoutDetail {
+export interface CheckoutDetail extends VoidTrail {
   id: number;
   checkoutNo: string;
   status: 'completed' | 'voided';
@@ -668,9 +666,6 @@ export interface CheckoutDetail {
   businessDate: string;
   operatorName: string;
   createdAt: string;
-  voidedAt: string | null;
-  voidedByName: string | null;
-  voidReason: string | null;
   /** 按实际时间补录的结账（R1.9）：纸质单号、实际时间与补录人；平时为 null */
   backfill: BackfillMark | null;
   bills: {

@@ -9,13 +9,14 @@ import type { Db, Tx } from '../../db';
 import { permissionHolders } from '../../auth/holders';
 import { writeAudit } from '../../lib/audit';
 import type { Actor, Deps } from '../../lib/context';
-import { findErpOp, saveErpOp } from '../../lib/erp-op';
+import { claimOp, saveErpOp } from '../../lib/op-keys';
 import { conflict, forbidden, notFound } from '../../lib/errors';
 import { hashRequest } from '../../lib/idempotency';
 import { parse } from '../../lib/validate';
 import { notify } from '../oa';
 import type { CountAssetInput } from './counts';
-import { loadInventorySettings, setTxTimeouts } from './common';
+import { setTxTimeouts } from '../../lib/tx';
+import { loadInventorySettings } from './common';
 import { cancelCountScrap, COUNT_LOST, openAssetScrap } from './dept-assets';
 
 interface AssetRow {
@@ -162,7 +163,7 @@ export async function resolveMissing(deps: Deps, id: number, raw: unknown, actor
   const op = { key: clientKey, type: 'stock_count', requestHash: hashRequest({ op: 'missing', id, ...input }), staffId: actor.id } as const;
   return deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
-    const done = await findErpOp(tx, op);
+    const done = await claimOp(tx, op);
     if (done !== null) return { countId: done, replayed: true };
     // 先盘点结果，再报损申请，再卡片（审批也是报损申请 → 卡片）
     const [x] = await tx<{ countId: number; assetId: number; state: string; resolution: string | null; countNo: string; departmentId: number }[]>`

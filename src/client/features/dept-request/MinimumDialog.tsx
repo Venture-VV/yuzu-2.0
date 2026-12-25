@@ -10,7 +10,7 @@ import { useToast } from '../../components/Toast';
 import { LoadFailed } from '../../components/LoadFailed';
 import { Dialog } from '../../components/Overlay';
 import { Button, Field, Input, Notice, Segmented, Skeleton } from '../../components/ui';
-import { useErpSubmit } from '../dept-items/useErpSubmit';
+import { useDeptSubmit } from '../dept-items/useDeptSubmit';
 import { useInvalidateDeptItems } from '../dept-items/queries';
 
 const MODES = (['notify', 'auto'] as const).map((value) => ({ value, label: MINIMUM_MODE_LABELS[value] }));
@@ -36,7 +36,7 @@ export function MinimumDialog({ departmentId, materialId, onClose }: { departmen
 }
 
 function MinimumForm({ item, options, onClose }: { item: DeptRequestItem; options: DeptRequestOptions; onClose: () => void }) {
-  const { submit, busy, error } = useErpSubmit('dept_minimum');
+  const { submit, busy, error } = useDeptSubmit('dept_minimum');
   const toast = useToast();
   const invalidate = useInvalidateDeptItems();
   const tip = suggestedMinimum(item);

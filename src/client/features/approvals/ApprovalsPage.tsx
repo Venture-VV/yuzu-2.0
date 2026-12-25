@@ -3,7 +3,7 @@
 // 竖屏可用：卡片一列，点开整屏详情，底部固定「同意」「退回」；只做看与批，新建、修改单据仍在电脑上。
 
 import { useMemo, useState } from 'react';
-import { Link, Navigate, useSearchParams } from 'react-router';
+import { Link, Navigate } from 'react-router';
 import { CheckCheck, ChevronDown, ChevronUp, PackageCheck, PackageX, RotateCcw, TriangleAlert } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { APPROVAL_DOC_TYPE_LABELS, NO_BATCH_DOC_TYPES, type ApprovalCard, type ApprovalCounts, type BatchApproveResult, type UrgentAcceptItem } from '@shared/approvals';
@@ -23,6 +23,7 @@ import { DelegationsPanel } from './DelegationsPanel';
 import { useApprovals, useRefreshAfterApproval, useUrgentAccepts, useUrgentBackfills, type ApprovalTab } from './queries';
 import { sendBatchApprove, sentLabel, useUncertainApprovals } from './uncertain';
 import { RangeExport } from '../../components/RangeExport';
+import { useUrlPatch } from '../inventory/listParts';
 
 type Tab = ApprovalTab | 'rules' | 'delegations';
 
@@ -30,19 +31,11 @@ export function ApprovalsPage() {
   // 超时的小时数等（A5、A6、A10）8.0.7 起在「门店基本规则 → 可调的数值」里改，随会话带过来
   const rules = useSession().rules;
   const can = useCan();
-  const [params, setParams] = useSearchParams();
+  const [params, setParam] = useUrlPatch();
   const canAct = can('approval.act') || can('inventory.approve') || can('expense.approve');
   const canViewAll = can('inventory.approve') || can('expense.approve') || can('approval.rules');
   const tab = (params.get('tab') as Tab | null) ?? 'mine';
   const openId = Number(params.get('open')) || null;
-  const setParam = (patch: Record<string, string | null>) => {
-    const next = new URLSearchParams(params);
-    for (const [k, v] of Object.entries(patch)) {
-      if (v) next.set(k, v);
-      else next.delete(k);
-    }
-    setParams(next, { replace: true });
-  };
   const listTab: ApprovalTab = tab === 'all' || tab === 'submitted' ? tab : 'mine';
   const mine = useApprovals('mine', undefined, canAct);
   const list = useApprovals(listTab, undefined, canAct && (tab === 'all' || tab === 'submitted'));

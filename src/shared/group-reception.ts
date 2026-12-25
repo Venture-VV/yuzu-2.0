@@ -637,13 +637,8 @@ export interface TeamPendingItem {
  * 团队手牌的套餐与备注（2026-12-04 收银需求 10：团队手牌入场后，下单、买单的地方都看得到完整的团队套餐和备注）。
  * GET /api/frontdesk/visits/:id/team；不是按团队预订发的牌为 null
  */
-export interface VisitTeamCard {
+export interface VisitTeamCard extends Pick<GroupBookingSummary, 'bookingNo' | 'teamName' | 'leaderName' | 'leaderPhone' | 'packageName' | 'ticketTypeName' | 'payMode' | 'specialRequirements'> {
   bookingId: number;
-  bookingNo: string;
-  teamName: string;
-  leaderName: string;
-  leaderPhone: string;
-  packageName: string | null;
   /** 套餐的说明（套餐里写的） */
   packageNote: string;
   /** 套餐每人参考价（分；只给报价参考，结账照单算）；清单套餐是这张预订记下的清单合计（门市价另加服务费，见 serviceFeeBp） */
@@ -654,8 +649,6 @@ export interface VisitTeamCard {
   dealPriceCents?: number | null;
   /** 保底人数（店主 2026-12-11）；没设、升级前的服务端为 null */
   minCount?: number | null;
-  ticketTypeName: string | null;
-  payMode: GroupPayMode;
   /** 这张预订记下的套餐清单（1206-10）；1206-10 以前的预订为 null，照下面四项 */
   quota: GroupQuotaLine[] | null;
   /** 部分挂主时主手牌付哪些：门票、分类、单个项目；自付的单个项目 */
@@ -663,8 +656,6 @@ export interface VisitTeamCard {
   coveredCategories: string[];
   coveredItems: string[];
   selfPayItems: string[];
-  /** 预订的特殊要求（备注） */
-  specialRequirements: string;
   masterTagCode: string | null;
   /** 这张就是主手牌 */
   isMaster: boolean;
