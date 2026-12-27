@@ -30,6 +30,7 @@ import { useInvalidateInventory } from './queries';
 import { fileBody, ImportFilePicker, ImportHistory, SheetLink, useErpTableImport } from './importParts';
 import { BackTitle } from './formParts';
 import { FormulaErrors } from './FormulaErrors';
+import { RevertAction, RevertDialog, RevertResult } from './MaterialImportRevert';
 import { sameLeft, SameNames } from './MaterialImportSameNames';
 import { loadPictureTable, uploadPictures, type PictureTable } from './sheet-pictures';
 
@@ -43,6 +44,7 @@ import { loadPictureTable, uploadPictures, type PictureTable } from './sheet-pic
 // 店主 2026-12-26（「加上同名提醒」，ES51）：名称和规格与已有的相同、编码不同的，预览里逐行选是不是同一样，选完自动再核对一次，没选完不能写入。
 // 店主 2026-12-27（「三样都做」，docs/ERP_V11.md 第 4.7 节）：多一种「按表更新」，导出来的表改完导回来，预览里逐样写明改了什么；
 // 表里嵌着的商品图跟着进去：选文件时先去掉图片本体，点写入时把要加的几张压缩后传上去，有传不上去的先停下来问。
+// 店主 2026-12-27（「全部覆盖太危险了，能不能加一个退回上一个版本」，ES85）：导错了在结果或导入记录里点「退回」（MaterialImportRevert.tsx）。
 
 const TEMPLATE_URL = '/api/inventory/material-imports/template';
 const SHEET_KIND_LABELS: Record<MaterialImportPreview['format'], string> = { sku: '《SKU 录入》表', scm: 'SCM 明细 / 编码总表', plain: '原来的模板' };
@@ -67,6 +69,7 @@ export function MaterialImportPage() {
     apply: write,
   } = useErpTableImport<MaterialImportPreview, PictureTable>({ types: ['erp_import'], load: loadPictureTable });
   const [result, setResult] = useState<MaterialImportResult | null>(null);
+  const [reverting, setReverting] = useState<MaterialImportResult | null>(null);
   const [mode, setMode] = useState<MaterialImportMode>('append');
   const [confirmed, setConfirmed] = useState(false);
   // 编码列的用途：null = 按表头猜（两列以上都像 SKU 编码时预览会要求选）；换了文件清掉
@@ -246,9 +249,9 @@ export function MaterialImportPage() {
             </div>
             <p className="text-[12.5px] leading-relaxed text-ink-3" data-testid="material-import-mode-hint">
               {mode === 'append'
-                ? '追加：只建表里的新编码，编码已有的资料不改（表里有商品图的，图照加）；原物品编号已有的，预览后会问你要不要覆盖（改成新编号、按表更新），不覆盖就跳过。编码不同、名称和规格与已有的相同的，会问你是不是同一样。'
+                ? '追加：只建表里的新编码，编码已有的资料不改（表里有商品图的，图照加）；原物品编号已有的，预览后会问你要不要覆盖（改成新编号、按表更新），不覆盖就跳过。编码不同、名称和规格与已有的相同的，会问你是不是同一样。导错了可以在下面的导入记录里点「退回」。'
                 : mode === 'update'
-                  ? '按表更新：在 SKU 维护导出的表，改完导回来选这个。编码已有的只改和现在不一样的几项，空着的格子不改；没有的编码新建；表里没有的物料不动、不停用。预览里逐样写明改了什么。'
+                  ? '按表更新：在 SKU 维护导出的表，改完导回来选这个。编码已有的只改和现在不一样的几项，空着的格子不改；没有的编码新建；表里没有的物料不动、不停用。预览里逐样写明改了什么。导错了可以在下面的导入记录里点「退回」。'
                   : '全部覆盖：只保留这次导入的物料——编码已有的按表更新，原物品编号对上的改成新编号，表里没有的物料停用（有库存流水，不能删；停用后档案里默认看不到，要用再启用）。已有出入库的物料不改库存单位。编码不同、名称和规格与已有的相同的，会问你是不是同一样。'}
             </p>
             <ImportFilePicker file={file} busy={busy} onPick={choose} label="选择导入文件" csvFirst repick testId="material-import-file" />
@@ -323,7 +326,8 @@ export function MaterialImportPage() {
               <ConfirmCheck tone="clay" checked={confirmed} onChange={setConfirmed}>
                 <span data-testid="material-import-confirm-replace">
                   我确认全部覆盖：表里没有的 {preview.deactivate.length} 样物料会停用
-                  {preview.deactivate.some((d) => d.hasStock) && `（其中 ${preview.deactivate.filter((d) => d.hasStock).length} 样还有库存）`}，{preview.updates.length} 样按表更新
+                  {preview.deactivate.some((d) => d.hasStock) && `（其中 ${preview.deactivate.filter((d) => d.hasStock).length} 样还有库存）`}，{preview.updates.length}{' '}
+                  样按表更新；导错了可以在下面的导入记录里退回
                 </span>
               </ConfirmCheck>
             )}
@@ -428,11 +432,12 @@ export function MaterialImportPage() {
             </section>
           )}
 
-          {result && <ResultCard r={result} />}
+          {result && <ResultCard r={result} onRevert={setReverting} />}
 
-          <ImportHistory query={history} empty="还没有导入过物料" row={(h) => <HistoryRow key={h.id} h={h} />} />
+          <ImportHistory query={history} empty="还没有导入过物料" row={(h) => <HistoryRow key={h.id} h={h} onRevert={setReverting} />} />
         </div>
       </div>
+      <RevertDialog target={reverting} onClose={() => setReverting(null)} onDone={(r) => setResult((now) => (now?.id === r.id ? r : now))} />
     </>
   );
 }
@@ -529,15 +534,25 @@ function IssueList({ title, tone, items, testId }: { title: string; tone: 'clay'
   );
 }
 
-function ResultCard({ r }: { r: MaterialImportResult }) {
+function ResultCard({ r, onRevert }: { r: MaterialImportResult; onRevert: (h: MaterialImportResult) => void }) {
   return (
     <section className="space-y-3 rounded-lg border border-pine/40 bg-card p-4 shadow-card" data-testid="material-import-result">
-      <p className="text-[14px] font-bold">
-        {r.fileName}：{resultTitle(r)}
-        {r.skipped.length > 0 && `，跳过 ${r.skipped.length} 行`}
-        {r.failed.length > 0 && `，失败 ${r.failed.length} 行`}
-      </p>
-      {r.deactivated.length > 0 && <NameList title={`停用的物料（${r.deactivatedCount} 样）`} items={r.deactivated.map((d) => `${d.code} ${d.name}`)} testId="material-import-result-deactivated" />}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <p className="min-w-0 flex-1 text-[14px] font-bold">
+          {r.fileName}：{resultTitle(r)}
+          {r.skipped.length > 0 && `，跳过 ${r.skipped.length} 行`}
+          {r.failed.length > 0 && `，失败 ${r.failed.length} 行`}
+        </p>
+        <RevertAction h={r} onRevert={onRevert} />
+      </div>
+      <RevertResult h={r} />
+      {r.deactivated.length > 0 && (
+        <NameList
+          title={`${r.revert ? '退回以前停用的物料' : '停用的物料'}（${r.deactivatedCount} 样）`}
+          items={r.deactivated.map((d) => `${d.code} ${d.name}`)}
+          testId="material-import-result-deactivated"
+        />
+      )}
       {r.quoteCount > 0 && (
         <p className="text-[13px] text-ink-2" data-testid="material-import-result-quotes">
           报价 {r.quoteCount} 条建成{r.quoteSubmitted ? '待审核：有「采购规则」权限的同事审核上架以后，采购商城里就看得到' : '草稿：到「SKU 维护 → 供应商报价」里提交审核，上架以后采购商城里才看得到'}
@@ -551,9 +566,9 @@ function ResultCard({ r }: { r: MaterialImportResult }) {
   );
 }
 
-function HistoryRow({ h }: { h: MaterialImportResult }) {
+function HistoryRow({ h, onRevert }: { h: MaterialImportResult; onRevert: (h: MaterialImportResult) => void }) {
   const [open, setOpen] = useState(false);
-  const problems = h.skipped.length + h.failed.length + h.deactivated.length;
+  const details = h.skipped.length + h.failed.length + h.deactivated.length > 0 || h.revert !== null;
   return (
     <li className="px-4 py-2.5 text-[13px]">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -564,7 +579,8 @@ function HistoryRow({ h }: { h: MaterialImportResult }) {
           {h.failed.length > 0 && ` · 失败 ${h.failed.length}`} · {h.createdByName} · {formatDateTime(h.createdAt)}
         </span>
         <span className="flex-1" />
-        {problems > 0 && (
+        <RevertAction h={h} onRevert={onRevert} />
+        {details && (
           <Button size="sm" variant="ghost" onClick={() => setOpen((o) => !o)}>
             {open ? '收起' : '看明细'}
           </Button>
@@ -572,11 +588,12 @@ function HistoryRow({ h }: { h: MaterialImportResult }) {
       </div>
       {open && (
         <div className="mt-2 space-y-2">
+          <RevertResult h={h} />
           {h.failed.length > 0 && <IssueList title="失败的行" tone="clay" items={h.failed} testId={`material-import-history-failed-${h.id}`} />}
           {h.skipped.length > 0 && <IssueList title="跳过的行（已存在）" tone="lake" items={h.skipped} testId={`material-import-history-skipped-${h.id}`} />}
           {h.deactivated.length > 0 && (
             <NameList
-              title={`停用的物料（${h.deactivatedCount} 样${h.deactivatedCount > h.deactivated.length ? `，这里列前 ${h.deactivated.length} 样` : ''}）`}
+              title={`${h.revert ? '退回以前停用的物料' : '停用的物料'}（${h.deactivatedCount} 样${h.deactivatedCount > h.deactivated.length ? `，这里列前 ${h.deactivated.length} 样` : ''}）`}
               items={h.deactivated.map((d) => `${d.code} ${d.name}`)}
               testId={`material-import-history-deactivated-${h.id}`}
             />
