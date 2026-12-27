@@ -19,7 +19,7 @@
 //   · ES36：全部覆盖同一个文件可以再写一次：页面多确认一次、带上确认时看到的最近那次导入记录（repeatOf），记第几次重写（erp_imports.repeat_no，迁移 666）。
 // 店主 2026-12-26（「加上同名提醒」，ES51，同上第 27 节）：要新建的行名称和规格与已有物料、或表里前面一行相同的，逐行选是不是同一样，
 //   没选完不写（material-import-same.ts）；选了是同一样的不新建——追加时原物料不改，全部覆盖时原物料按这一行更新、改成表里的编码。
-// 店主 2026-12-27（「全部覆盖太危险了，能不能加一个退回上一个版本」，ES71，docs/ERP_V11.md 第 4.7 节）：全部覆盖改之前先留底，能退回（material-import-revert.ts）。
+// 店主 2026-12-27（「全部覆盖太危险了，能不能加一个退回上一个版本」，ES85，docs/ERP_V11.md 第 4.8 节）：全部覆盖改之前先留底，能退回（material-import-revert.ts）。
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -838,7 +838,7 @@ export async function getMaterialImport(db: Db, importId: number, listLimit = In
   };
 }
 
-/** 能不能退回（ES71、ES72）：追加导入、退回过的都不写；没留底的、后面还有没退的写为什么 */
+/** 能不能退回（ES85、ES86）：追加导入、退回过的都不写；没留底的、后面还有没退的写为什么 */
 function revertState(ask: boolean, hasSnapshot: boolean, latest: boolean): Pick<MaterialImportResult, 'canRevert' | 'revertBlocked'> {
   if (!ask) return { canRevert: false, revertBlocked: null };
   if (!hasSnapshot) return { canRevert: false, revertBlocked: '那时还没有退回功能，没留底，退不了' };
@@ -1032,7 +1032,7 @@ export async function applyMaterialImport(deps: Deps, raw: unknown, actor: Actor
     // 导入记录只追加，结果要在建完物料后一次写进去：先取好记录编号，物料记着它，最后再写导入记录（物料到导入记录的外键推迟到提交时核对，迁移 791）
     const [seq] = await tx<{ id: number }[]>`SELECT nextval(pg_get_serial_sequence('erp_imports', 'id'))::bigint AS id`;
     const importId = Number(seq!.id);
-    // 全部覆盖改之前先留底，导错了能退回（店主 2026-12-27，ES71，material-import-revert.ts）
+    // 全部覆盖改之前先留底，导错了能退回（店主 2026-12-27，ES85，material-import-revert.ts）
     const deactivatedIds = p.deactivate.map((m) => Number(m.id));
     const saveSnapshot =
       mode === 'replace'

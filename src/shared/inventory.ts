@@ -1044,7 +1044,7 @@ export interface MaterialImportResult {
   repeatNo: number;
   createdByName: string;
   createdAt: string;
-  /** 退回过的：谁、几点、退了什么（店主 2026-12-27，ES71） */
+  /** 退回过的：谁、几点、退了什么（店主 2026-12-27，ES85） */
   revert: MaterialImportRevert | null;
   /** 这次全部覆盖能不能退回；不能的写为什么（追加导入、退回过的两个都是空） */
   canRevert: boolean;

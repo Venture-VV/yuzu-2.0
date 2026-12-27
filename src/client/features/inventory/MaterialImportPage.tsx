@@ -39,7 +39,7 @@ import { sameLeft, SameNames } from './MaterialImportSameNames';
 // 店主 2026-12-11（ES28「从同一张表格导入商品和报价，即SKU物料信息导入」）：表里带供应商报价几列的，同一行一并建报价（草稿或一并提交审核）；
 // 有问题的行在写入按钮上面提醒，可以「只导入没问题的」，也可以「取消导入」。
 // 店主 2026-12-26（「加上同名提醒」，ES51）：名称和规格与已有的相同、编码不同的，预览里逐行选是不是同一样，选完自动再核对一次，没选完不能写入。
-// 店主 2026-12-27（「全部覆盖太危险了，能不能加一个退回上一个版本」，ES71）：导错了在结果或导入记录里点「退回」（MaterialImportRevert.tsx）。
+// 店主 2026-12-27（「全部覆盖太危险了，能不能加一个退回上一个版本」，ES85）：导错了在结果或导入记录里点「退回」（MaterialImportRevert.tsx）。
 
 const TEMPLATE_URL = '/api/inventory/material-imports/template';
 const SHEET_KIND_LABELS: Record<MaterialImportPreview['format'], string> = { sku: '《SKU 录入》表', scm: 'SCM 明细 / 编码总表', plain: '原来的模板' };

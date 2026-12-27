@@ -1,5 +1,5 @@
 // 「SKU 物料信息导入」的全部覆盖能退回（店主 2026-12-27「这里的全部覆盖太危险了，能不能加一个退回上一个版本或回撤的功能」，
-// docs/ERP_V11.md 第 4.7 节，ES71–ES77，迁移 1162）。
+// docs/ERP_V11.md 第 4.8 节，ES85–ES91，迁移 1162）。
 //   · 每次全部覆盖在同一个事务里留一份底：真有变化的物料改之前、改之后的资料，和停用了哪几样（takeSnapshot，material-import.ts 调）；
 //   · 退回 = 停用的重新启用、改过的改回原样、那次新建的停用（档案不删）、一并提交的报价退回草稿；先看一遍再退；
 //   · 只退那次导入动过、之后没人再动过的：一项一项和「改之后」比，后来又改过的不动；新建的已经用上了（出入库、单据、配方……）不停用；
@@ -46,6 +46,8 @@ interface Snap {
   location: string;
   barcode: string | null;
   note: string;
+  /** 商品图（erp_images 编号），第一张是封面 */
+  imageIds: number[];
   active: boolean;
 }
 type Field = Exclude<keyof Snap, 'id' | 'active'>;
@@ -75,11 +77,13 @@ const GROUPS: Partial<Record<Field, string>>[] = [
   { location: '库位' },
   { barcode: '条形码' },
   { note: '备注' },
+  { imageIds: '商品图' },
 ];
 
 const readSnaps = (db: Db, ids: readonly number[]) => db<Snap[]>`
   SELECT id, code, name, former_codes, category, category_id, manage_mode, brand, specification, inventory_unit, decimals, purchase_unit, purchase_factor_milli,
-         issue_unit, issue_factor_milli, ref_price_cents, low_stock_milli, default_supplier_id, expiry_tracked, shelf_life_days, location, barcode, note, active
+         issue_unit, issue_factor_milli, ref_price_cents, low_stock_milli, default_supplier_id, expiry_tracked, shelf_life_days, location, barcode, note, active,
+         coalesce((SELECT jsonb_agg(i.image_id ORDER BY i.sort_no) FROM material_images i WHERE i.material_id = materials.id), '[]') AS image_ids
   FROM materials WHERE id = ANY(${[...ids]}::bigint[]) ORDER BY id`;
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -183,6 +187,8 @@ interface RevertPlan {
   deactivateIds: number[];
   /** 改回以后的整行（没退的几项照现在的） */
   restore: Snap[];
+  /** 其中商品图也要改回的 */
+  imageIds: number[];
   draftQuoteIds: number[];
 }
 
@@ -294,7 +300,15 @@ async function planRevert(db: Db, t: Target): Promise<RevertPlan> {
   const enableIds = ids(enable);
   const deactivateIds = ids(deactivate);
   const next = back.map((r) => r.next);
-  return { view, digest: hashRequest({ enableIds, deactivateIds, next, draftQuoteIds, kept }), enableIds, deactivateIds, restore: next, draftQuoteIds };
+  return {
+    view,
+    digest: hashRequest({ enableIds, deactivateIds, next, draftQuoteIds, kept }),
+    enableIds,
+    deactivateIds,
+    restore: next,
+    imageIds: ids(back.filter((r) => r.fields.has('商品图')).map((r) => r.now)),
+    draftQuoteIds,
+  };
 }
 
 const labels = (group: Partial<Record<Field, string>>, keys: Field[]) => [...new Set(keys.map((k) => group[k]!))].join('、');
@@ -369,6 +383,7 @@ export async function revertMaterialImport(deps: Deps, importId: number, raw: un
       if (p.enableIds.length) await tx`UPDATE materials SET active = true, updated_at = now() WHERE id = ANY(${p.enableIds}::bigint[])`;
       if (p.deactivateIds.length) await tx`UPDATE materials SET active = false, updated_at = now() WHERE id = ANY(${p.deactivateIds}::bigint[])`;
       await writeBack(tx, p.restore);
+      await writeImages(tx, p.restore, p.imageIds);
       if (p.draftQuoteIds.length) {
         await tx`UPDATE mall_skus SET status = 'draft', submitted_by = NULL, submitted_at = NULL, note = '建它的那次导入已退回', version = version + 1, updated_at = now()
                  WHERE id = ANY(${p.draftQuoteIds}::bigint[]) AND status = 'pending'`;
@@ -412,7 +427,7 @@ export async function revertMaterialImport(deps: Deps, importId: number, raw: un
 /** 改回原样：归了小类的，文字分类照小类现在的名字写 */
 async function writeBack(tx: Tx, rows: Snap[]) {
   if (!rows.length) return;
-  const data = rows.map(({ active: _active, ...m }) => toColumns(m));
+  const data = rows.map(({ active: _active, imageIds: _imageIds, ...m }) => toColumns(m));
   await tx`
     UPDATE materials m SET code = x.code, name = x.name, former_codes = ARRAY(SELECT jsonb_array_elements_text(x.former_codes)),
            category = coalesce((SELECT c.major_name || '/' || c.name FROM material_categories c WHERE c.id = x.category_id), x.category), category_id = x.category_id,
@@ -424,6 +439,16 @@ async function writeBack(tx: Tx, rows: Snap[]) {
          specification text, inventory_unit text, decimals smallint, purchase_unit text, purchase_factor_milli bigint, issue_unit text, issue_factor_milli bigint,
          ref_price_cents bigint, low_stock_milli bigint, default_supplier_id bigint, expiry_tracked boolean, shelf_life_days int, location text, barcode text, note text)
     WHERE m.id = x.id`;
+}
+
+/** 商品图整组换回（物料已经锁住；图片本体还在 erp_images，同物料主档里换图） */
+async function writeImages(tx: Tx, rows: Snap[], ids: number[]) {
+  if (!ids.length) return;
+  const pics = rows.filter((m) => ids.includes(Number(m.id))).flatMap((m) => m.imageIds.map((image_id, i) => ({ material_id: Number(m.id), sort_no: i + 1, image_id })));
+  await tx`DELETE FROM material_images WHERE material_id = ANY(${ids}::bigint[])`;
+  await tx`
+    INSERT INTO material_images (material_id, sort_no, image_id)
+    SELECT x.material_id, x.sort_no, x.image_id FROM jsonb_to_recordset(${tx.json(pics as never)}) AS x(material_id bigint, sort_no int, image_id bigint)`;
 }
 
 export function registerMaterialImportRevertRoutes(app: FastifyInstance, deps: Deps, view: (id: number) => Promise<MaterialImportResult>) {
