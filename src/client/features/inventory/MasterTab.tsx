@@ -47,6 +47,7 @@ import { SupplierBankSection } from './SupplierBank';
 import { profileForm, profilePayload, SupplierProfileFields, SupplierProfileSummary } from './SupplierProfileFields';
 import { usePurchaseRules } from '../purchasing/queries';
 import { MaterialImagesSection, MaterialShopPending, MaterialShopToolbar } from './MaterialExtras';
+import { lacksPhoto, matchesPhoto, MaterialExportButton, MaterialPhotoDialog, MaterialThumb, type PhotoFilter } from './MaterialPhotos';
 import { BatchClassifyButton, classifyForm, ClassifyFields, MaterialPartsDialog, similarOf, SimilarNotice, type ClassifyForm } from './categories/MaterialClassify';
 import { useCategoryWrite, useMaterialCategories } from './categories/useCategories';
 import { FillDialog } from './old-stock/FillDialog';
@@ -132,8 +133,11 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
   const [filling, setFilling] = useState<Material | null>(null);
   const fillCount = pool.filter((m) => m.infoPending).length;
   const fillOn = fillOnly && fillCount > 0;
-  const filtered = !!q.trim() || !!cat || pendingOn || fillOn || inactiveOn;
-  const list = pool.filter((m) => inCategory(m.category, cat) && (!pendingOn || hasPendingCode(m.note)) && (!fillOn || m.infoPending) && matchesMaterial(m, q));
+  // 有没有商品图（店主 2026-12-27）：筛出没图的，照着去补
+  const [photo, setPhoto] = useState<PhotoFilter>('all');
+  const [viewing, setViewing] = useState<Material | null>(null);
+  const filtered = !!q.trim() || !!cat || pendingOn || fillOn || inactiveOn || photo !== 'all';
+  const list = pool.filter((m) => inCategory(m.category, cat) && (!pendingOn || hasPendingCode(m.note)) && (!fillOn || m.infoPending) && matchesPhoto(m, photo) && matchesMaterial(m, q));
   const custom = useCustomListValues(
     'material',
     list.map((m) => m.id),
@@ -168,6 +172,19 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
           <option value="active">在用（{(materials.data ?? []).length - inactiveCount}）</option>
           <option value="inactive">已停用（{inactiveCount}）</option>
         </Select>
+        <Select
+          value={photo}
+          onChange={(e) => setPhoto(e.target.value as PhotoFilter)}
+          fullWidth={false}
+          aria-label="按有没有商品图筛选"
+          className="h-9! w-40 text-[13px] font-semibold"
+          disabled={!materials.data}
+          data-testid="material-photo-filter"
+        >
+          <option value="all">商品图：全部</option>
+          <option value="without">没有图（{pool.filter(lacksPhoto).length}）</option>
+          <option value="with">有图（{pool.filter((m) => m.coverImageId !== null).length}）</option>
+        </Select>
         {pendingCount > 0 && (
           <button
             type="button"
@@ -196,29 +213,31 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
             待补资料 {fillCount}
           </button>
         )}
-        {/* 自动外边距把后面的按钮推到右边：多出来的宽度先给搜索框（flex-1 会和它对半分，提示字放不下） */}
-        <span className="ml-auto" />
-        {classifies && <BatchClassifyButton picked={picked} onDone={() => setPicked([])} />}
-        <MaterialShopToolbar />
-        {editable && (
-          <Link
-            to="/inventory/materials/import"
-            className="tap relative flex h-9 items-center gap-1.5 rounded-md border border-line-strong bg-card px-3 text-[13px] font-bold text-ink-2 hover:border-ink-3 hover:text-ink"
-            data-testid="material-import-link"
-          >
-            <Upload className="size-4" />
-            SKU 物料信息导入
-          </Link>
-        )}
-        {editable && (
-          <Button size="sm" variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditing('new')}>
-            新增物料
-          </Button>
-        )}
+        {/* 操作按钮一组靠右：一行放不下时整组换到下一行，不会单掉一个。用自动外边距，多出来的宽度先给搜索框（flex-1 会和它对半分，提示字放不下） */}
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {classifies && <BatchClassifyButton picked={picked} onDone={() => setPicked([])} />}
+          <MaterialShopToolbar />
+          {editable && <MaterialExportButton materials={materials.data} />}
+          {editable && (
+            <Link
+              to="/inventory/materials/import"
+              className="tap relative flex h-9 items-center gap-1.5 rounded-md border border-line-strong bg-card px-3 text-[13px] font-bold text-ink-2 hover:border-ink-3 hover:text-ink"
+              data-testid="material-import-link"
+            >
+              <Upload className="size-4" />
+              SKU 物料信息导入
+            </Link>
+          )}
+          {editable && (
+            <Button size="sm" variant="primary" className="h-9" icon={<Plus className="size-4" />} onClick={() => setEditing('new')}>
+              新增物料
+            </Button>
+          )}
+        </div>
       </div>
       <DataTable
         onPage
-        tableClassName="min-w-[860px]"
+        tableClassName="min-w-[920px]"
         rows={materials.data && list}
         failed={!!materials.error}
         failedTitle={materials.error ? errorMessage(materials.error) : undefined}
@@ -238,6 +257,7 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
                 setPendingOnly(false);
                 setFillOnly(false);
                 setStatus('active');
+                setPhoto('all');
               }}
               data-testid="material-filter-clear"
             >
@@ -267,6 +287,7 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
                 },
               ]
             : []),
+          { key: 'photo', header: '商品图', headerClassName: 'w-[64px]', cell: (m) => <MaterialThumb material={m} onOpen={setViewing} /> },
           { key: 'code', header: 'SKU 编码', headerClassName: 'w-[64px]', cellClassName: 'num font-semibold text-ink-3', cell: (m) => m.code },
           {
             key: 'name',
@@ -381,6 +402,7 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
           },
         ]}
       />
+      <MaterialPhotoDialog material={viewing} onClose={() => setViewing(null)} />
       <FillDialog item={filling} onClose={() => setFilling(null)} />
       <MaterialPartsDialog material={partly && editing !== 'new' ? editing : null} onClose={() => setEditing(null)} />
       <MaterialDialog
