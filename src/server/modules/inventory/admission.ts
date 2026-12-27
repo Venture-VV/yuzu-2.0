@@ -33,7 +33,7 @@ import type { Db, Tx } from '../../db';
 import { guard } from '../../auth/guard';
 import { writeAudit } from '../../lib/audit';
 import { ctxOf, type Actor, type Deps, type OpContext } from '../../lib/context';
-import { notFound, unprocessable } from '../../lib/errors';
+import { conflict, notFound, unprocessable } from '../../lib/errors';
 import { saveRuleSetting } from '../../lib/rule-settings';
 import { settingRow } from '../../lib/store-settings';
 import { dateSchema, idParam, parse } from '../../lib/validate';
@@ -225,6 +225,16 @@ export async function addLicense(deps: Deps, supplierId: number, raw: unknown, a
       ORDER BY id FOR UPDATE`;
     const attached = (l: { imageId: number | null; fileId: number | null }) => (imageId !== null ? Number(l.imageId) === Number(imageId) : Number(l.fileId) === Number(fileId));
     if (same.length > 0 && ((imageId === null && fileId === null) || same.some(attached))) return;
+    // 这份文件在这张证照上登记过、后来换成了别的：多半是上次没收到回应的迟到重传，不能把后来换的顶掉；也不悄悄丢，明说怎么换回来。
+    // 现在这张没有文件的不算（挂上去不会顶掉谁的）
+    if (same.some((l) => l.imageId !== null || l.fileId !== null)) {
+      const [replaced] = await tx<{ id: number }[]>`
+        SELECT id FROM supplier_licenses
+        WHERE supplier_id = ${supplierId} AND kind = ${input.kind} AND license_no = ${input.licenseNo}
+          AND valid_until IS NOT DISTINCT FROM ${input.validUntil}::date AND (kind <> 'other' OR name = ${input.name})
+          AND removed_at IS NOT NULL AND (image_id = ${imageId} OR file_id = ${fileId}) LIMIT 1`;
+      if (replaced) throw conflict('LICENSE_FILE_REPLACED', '这份照片或 PDF 之前登记过，后来换成了现在这一份，这次没有改动。要换回来，请先撤下现在这张，再登记');
+    }
     for (const l of same) {
       const reason = l.imageId === null && l.fileId === null ? '补传照片或 PDF：换成带文件的这一张' : '换了照片或 PDF：换成新传的这一张';
       await retireLicense(tx, { id: Number(l.id), kind: input.kind, licenseNo: input.licenseNo }, { id: supplierId, name: s.name }, reason, actor, ip);

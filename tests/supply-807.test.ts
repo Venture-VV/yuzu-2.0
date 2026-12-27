@@ -195,11 +195,29 @@ test('2.1 供应商准入与证照', async ({ step }) => {
     const ops = await ctx.sql<{ op: string }[]>`SELECT detail->>'op' AS op FROM audit_logs WHERE action = 'supplier_license' AND target_id = ${String(id)} ORDER BY id`;
     expect(ops.map((o) => o.op)).toEqual(['add', 'remove', 'add', 'remove', 'add']);
 
+    // 传照片那次已经生效、没收到回应，这期间别人换成了 PDF：迟到的原样重传不能把 PDF 顶掉，明说登记过、换过了
+    const stale = await api(ctx.app, ctx.owner, 'POST', url, { ...no, ...photo });
+    expect(stale.status).toBe(409);
+    expect(stale.body.error.code).toBe('LICENSE_FILE_REPLACED');
+    expect((await add(no)).map((l) => l.id)).toEqual([withPdf[0]!.id]);
+    // 真要换回来：先撤下现在这张，再登记
+    await ok(api(ctx.app, ctx.owner, 'POST', `/api/inventory/supplier-licenses/${withPdf[0]!.id}/remove`, { reason: '换回照片' }), 200);
+    expect((await add({ ...no, ...photo })).map((l) => l.media?.kind)).toEqual(['image']);
+
+    // 撤下以后只登记了号码的，再补传以前那张照片：没有顶掉谁的，照样挂得上
+    const back = (await add(no))[0]!;
+    await ok(api(ctx.app, ctx.owner, 'POST', `/api/inventory/supplier-licenses/${back.id}/remove`, { reason: '重新登记' }), 200);
+    expect((await add(no)).map((l) => l.media)).toEqual([null]);
+    expect((await add({ ...no, ...photo })).map((l) => l.media?.kind)).toEqual(['image']);
+
     // 两个人同时给同一张补传不同的照片：最后只留一张在用
-    const [x, y] = await Promise.all([api(ctx.app, ctx.owner, 'POST', url, { ...no, ...photo }), api(ctx.app, ctx.owner, 'POST', url, { ...no, mime: 'image/png', data: PNG2 })]);
+    const race = { kind: 'business', licenseNo: 'PHOTO-002', validUntil: null };
+    await add(race);
+    const [x, y] = await Promise.all([api(ctx.app, ctx.owner, 'POST', url, { ...race, ...photo }), api(ctx.app, ctx.owner, 'POST', url, { ...race, mime: 'image/png', data: PNG2 })]);
     expect([x.status, y.status]).toEqual([201, 201]);
-    const [live] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM supplier_licenses WHERE supplier_id = ${id} AND removed_at IS NULL`;
-    expect(live!.n).toBe(1);
+    const live = await ctx.sql<{ imageId: number | null }[]>`SELECT image_id FROM supplier_licenses WHERE supplier_id = ${id} AND license_no = 'PHOTO-002' AND removed_at IS NULL`;
+    expect(live).toHaveLength(1);
+    expect(live[0]!.imageId).not.toBeNull();
 
     // 「其他」证照号码相同、名称不同的是两张：补传其中一张，不动另一张
     const other = { kind: 'other', licenseNo: 'SAME-9', validUntil: null };
