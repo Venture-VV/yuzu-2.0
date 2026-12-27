@@ -3,11 +3,12 @@
 // 店主 2026-12-10（docs/ERP_SUPPLY_1209.md 第 13 节）：证照由新增供应商的人在「新增供应商」里一并填好（LicenseDraftsEditor），
 // 档案里打开一家供应商是管理与审批：证照只读、负责人准入或暂停；到期换证、补登收在「补登 / 换证」后面，维护档案的人点开才有。
 // 接口不变（证照照旧一张一张登记，撤下写原因、留记录）。
+// 店主 2026-12-27：证照整行能点开看照片或 PDF，没传的写明、当场补传（SupplierLicenseView.tsx）；填了还没登记的，点档案的「保存」会拦下。
 // 店主 2026-12-13：准入通过后抄送给设置里的人（ERP 设置「采购规则」里设）；准入按钮下面、批量准入对话框里写明这次会抄送给谁。
 
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { FilePlus2, FileText, Plus, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { FilePlus2, Plus, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import type { Supplier } from '@shared/inventory';
 import {
   BATCH_ADMISSION_MAX,
@@ -31,6 +32,7 @@ import { ReasonDialog } from '../../components/ReasonDialog';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Field, IconButton, Input, Notice, Select, Skeleton } from '../../components/ui';
 import { useInvalidateInventory } from './queries';
+import { LicenseRowButton, LicenseViewDialog, sameLicense } from './SupplierLicenseView';
 import { AdmissionCcLine } from './SupplierAdmissionCcCard';
 import { DialogActions, ValueOptions, TextField } from './formParts';
 import { fileBase64 } from './fileBase64';
@@ -182,8 +184,11 @@ export function LicenseDraftsEditor({ drafts, onChange, disabled = false }: { dr
 
 // ───────────────────────── 档案里的准入与证照（管理与审批） ─────────────────────────
 
-/** openForm：新增供应商时有证照没登记上，转到这家供应商后直接展开「补登 / 换证」 */
-export function AdmissionSection({ supplier, openForm = false }: { supplier: Supplier; openForm?: boolean }) {
+/**
+ * openForm：新增供应商时有证照没登记上，转到这家供应商后直接展开「补登 / 换证」。
+ * onDraftChange：「补登 / 换证」里填了、还没点「登记证照」的有没有——档案的「保存」不会登记它，外面的对话框据此先拦下
+ */
+export function AdmissionSection({ supplier, openForm = false, onDraftChange }: { supplier: Supplier; openForm?: boolean; onDraftChange?: (pending: boolean) => void }) {
   const can = useCan();
   const session = useSession();
   const toast = useToast();
@@ -201,6 +206,14 @@ export function AdmissionSection({ supplier, openForm = false }: { supplier: Sup
   const [error, setError] = useState<string | null>(null);
   const [removing, setRemoving] = useState<SupplierLicense | null>(null);
   const [suspending, setSuspending] = useState(false);
+  // 点开看的那一张；补传以后编号换了，按同一张证照找回来
+  const [viewing, setViewing] = useState<SupplierLicense | null>(null);
+  const [viewError, setViewError] = useState<string | null>(null);
+  const shown = viewing && (view.data?.licenses.find((l) => l.id === viewing.id) ?? view.data?.licenses.find((l) => sameLicense(l, viewing)) ?? null);
+  const pending = !licenseDraftEmpty(draft);
+  useEffect(() => {
+    onDraftChange?.(pending);
+  }, [pending, onDraftChange]);
   const done = async (next: SupplierAdmissionView) => {
     qc.setQueryData(key, next);
     await invalidate();
@@ -220,6 +233,24 @@ export function AdmissionSection({ supplier, openForm = false }: { supplier: Sup
     } catch (e) {
       // 结果不确定（超时、断网、服务器出错）：可能已经登记上了。原样再登记一次不会多记一张（同种类、号码、有效期的服务端不重复记）
       setError(e instanceof UncertainError ? `${errorMessage(e)}：结果待确认，先看上面的列表里有没有这张；没有就原样再点「登记证照」（不会重复记）` : errorMessage(e));
+      if (e instanceof UncertainError) void view.refetch();
+    } finally {
+      setBusy(null);
+    }
+  };
+  /** 给已经登记的一张补传照片或 PDF：种类、号码、有效期照原来的，服务端换成带文件的这一张 */
+  const attach = async (l: SupplierLicense, file: File) => {
+    const sent: LicenseDraft = { key: 0, kind: l.kind, name: l.name, licenseNo: l.licenseNo, validUntil: l.validUntil ?? '', file };
+    setViewError(null);
+    const problem = licenseDraftProblem(sent, session.rules.pdfMaxMb);
+    if (problem) return setViewError(problem);
+    setBusy('attach');
+    try {
+      await done(await registerLicense(supplier.id, sent, session.rules));
+      toast({ tone: 'success', title: isPdf(file) ? 'PDF 已补传' : '照片已补传', body: `${LICENSE_KIND_LABELS[l.kind]} ${l.licenseNo}` });
+    } catch (e) {
+      // 结果不确定：可能已经传上了。同一个文件再传一次不会多记一张
+      setViewError(e instanceof UncertainError ? `${errorMessage(e)}：结果待确认，这里显示出照片或 PDF 就是传上了；没有就再选同一个文件传一次（不会重复记）` : errorMessage(e));
       if (e instanceof UncertainError) void view.refetch();
     } finally {
       setBusy(null);
@@ -281,21 +312,18 @@ export function AdmissionSection({ supplier, openForm = false }: { supplier: Sup
           {v.licenses.map((l) => {
             const days = l.validUntil ? Math.round((Date.parse(`${l.validUntil}T00:00:00Z`) - Date.parse(`${session.calendarToday}T00:00:00Z`)) / 86_400_000) : null;
             return (
-              <li key={l.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-[13px]">
-                <span className="font-semibold">{l.kind === 'other' ? l.name : LICENSE_KIND_LABELS[l.kind]}</span>
-                <span className="num text-ink-2">{l.licenseNo}</span>
-                <span className="text-[12.5px] text-ink-3">{l.validUntil ? `有效期至 ${l.validUntil}` : '长期'}</span>
-                {days !== null && days < 0 && <Badge tone="clay">已过期</Badge>}
-                {days !== null && days >= 0 && days <= session.rules.licenseRemindDays && <Badge tone="yuzu">{days} 天后到期</Badge>}
-                {l.media && (
-                  <a href={l.media.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[12.5px] font-semibold text-lake hover:underline">
-                    <FileText className="size-3.5" />
-                    {l.media.kind === 'pdf' ? 'PDF' : '照片'}
-                  </a>
-                )}
-                <span className="text-[12px] text-ink-3">{l.addedByName} 登记</span>
+              <li key={l.id} className="flex items-center">
+                <LicenseRowButton
+                  license={l}
+                  days={days}
+                  remindDays={session.rules.licenseRemindDays}
+                  onOpen={() => {
+                    setViewError(null);
+                    setViewing(l);
+                  }}
+                />
                 {filling && (
-                  <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setRemoving(l)}>
+                  <Button size="sm" variant="ghost" className="mr-2 shrink-0" onClick={() => setRemoving(l)}>
                     撤下
                   </Button>
                 )}
@@ -323,7 +351,9 @@ export function AdmissionSection({ supplier, openForm = false }: { supplier: Sup
                       size="sm"
                       variant="ghost"
                       onClick={() => {
+                        // 收起就是不登记了：填着的一起清掉，免得看不见还占着
                         setFilling(false);
+                        setDraft(blankLicense(0));
                         setError(null);
                       }}
                     >
@@ -340,6 +370,7 @@ export function AdmissionSection({ supplier, openForm = false }: { supplier: Sup
           </Button>
         ))}
       {error && <Notice tone="error" title={error} />}
+      <LicenseViewDialog license={shown} busy={busy === 'attach'} error={viewError} onUpload={manage ? (l, file) => void attach(l, file) : undefined} onClose={() => setViewing(null)} />
       <ReasonDialog
         open={!!removing}
         title={removing ? `撤下证照 · ${removing.licenseNo}` : '撤下证照'}

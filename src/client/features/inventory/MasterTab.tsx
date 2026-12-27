@@ -1060,6 +1060,8 @@ function SupplierDialog({
   };
   const [form, setForm] = useState(blank);
   const [licenses, setLicenses] = useState<LicenseDraft[]>(() => [blankLicense(1)]);
+  // 「补登 / 换证」里填了、还没点「登记证照」的：这里的「保存」不登记它，先拦下（店主 2026-12-27，照片选了却没登记上）
+  const [licensePending, setLicensePending] = useState(false);
   const [last, setLast] = useState<typeof editing>(null);
   const { run, busy: saving, error, setError } = useRun();
   if (editing !== last) {
@@ -1082,11 +1084,13 @@ function SupplierDialog({
         : blank,
     );
     setLicenses([blankLicense(1)]);
+    setLicensePending(false);
     setError(null);
   }
   const s = editing && editing !== 'new' ? editing : null;
   const save = async () => {
     if (!form.code.trim() || !form.name.trim()) return setError('请填写供应商编码和名称');
+    if (s && licensePending) return setError('「补登 / 换证」里填的证照还没登记：先点「登记证照」，不登记就点「收起」，再保存');
     const checked = profilePayload(form.profile);
     if ('error' in checked) return setError(checked.error);
     const body = { ...form, profile: checked.profile };
@@ -1220,7 +1224,7 @@ function SupplierDialog({
           <SupplierProfileFields value={form.profile} onChange={(profile) => setForm({ ...form, profile })} />
           {!s && <LicenseDraftsEditor drafts={licenses} onChange={setLicenses} disabled={saving} />}
           {error && <Notice tone="error" title={error} className="sm:col-span-3" />}
-          {s && <AdmissionSection key={s.id} supplier={s} openForm={openLicenseForm} />}
+          {s && <AdmissionSection key={s.id} supplier={s} openForm={openLicenseForm} onDraftChange={setLicensePending} />}
           {!s && (
             <p className="text-[12.5px] text-ink-3 sm:col-span-3">
               新建的供应商是「待准入」：保存时上面的证照一并登记，负责人在供应商档案里看证照、点「准入」（经营规则里打开「采购单只能给已准入的供应商」以后，没准入的不能下采购单）。

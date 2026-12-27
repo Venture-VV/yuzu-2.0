@@ -347,10 +347,12 @@ function SupplierDetailDialog({ supplierId, canEdit, onClose }: { supplierId: nu
                         有效期：{l.validUntil ?? '长期'} · {l.addedByName} 登记
                       </p>
                     </div>
-                    {l.mediaUrl && (
+                    {l.mediaUrl ? (
                       <a href={l.mediaUrl} target="_blank" rel="noreferrer noopener" className="text-[12.5px] font-semibold text-pine hover:underline">
                         查看凭证 ↗
                       </a>
+                    ) : (
+                      <span className="text-[12.5px] text-ink-3">没传照片</span>
                     )}
                   </li>
                 ))}
