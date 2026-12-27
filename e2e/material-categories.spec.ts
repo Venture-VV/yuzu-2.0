@@ -1,4 +1,4 @@
-// 信息管理 → 分类与编码（店主 2026-12-25、2026-12-26，docs/DEPT_ASSETS.md 第 3.1 节）：选小类自动编 8 位编码、名称相近先提醒、发过的编码改小类不变、
+// 信息管理 → 分类与编码（店主 2026-12-25、2026-12-26，docs/DEPT_ASSETS.md 第 3.1 节）：选小类自动编 8 位编码、名称相近先提醒、改小类编码跟着换、
 // 没归类的按名称先分好、人核对以后归类换编码、没收到结果的不会建出两样。
 import { expect, test, type Page } from '@playwright/test';
 import { passPortal } from './portal';
