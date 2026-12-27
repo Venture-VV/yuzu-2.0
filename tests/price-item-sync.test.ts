@@ -341,6 +341,45 @@ test('技师项目正式表：照生效中的价目表核对、套用', async ({
     await expect(ctx.sql`UPDATE service_item_spec_history SET duration_minutes = 1`).rejects.toThrow();
     await expect(ctx.sql`DELETE FROM service_item_spec_history`).rejects.toThrow();
   });
+  await step('停用行还留着旧对接、同名的在用项在别的板块：项目归在用项，不会同步完又被停掉', async () => {
+    const old: Row = ['SPA', 1, '合成挪板块', '房间', '60min', 399, 499];
+    await switchTo([old], '挪板块以前');
+    const was = (await named('合成挪板块'))[0]!;
+    const next = await draftOf([old], '挪板块以后');
+    const e = next.entries.find((x) => x.name === '合成挪板块')!;
+    expect((await post(`/api/admin/price-catalog/entries/${e.id}/active`, { opKey: randomUUID(), version: e.version, active: false })).status).toBe(200);
+    const { id: _id, version: _version, ...copy } = e;
+    const added = await post(`/api/admin/price-catalog/sets/${next.id}/entries`, { ...copy, section: '助浴', opKey: randomUUID() });
+    expect(added.status, JSON.stringify(added.body)).toBe(201);
+    const plan = await planOf(next.id);
+    expect([plan.create, plan.stop, plan.held]).toEqual([[], [], []]);
+    const r = await activate(next.id, { planHash: plan.planHash });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(await named('合成挪板块')).toMatchObject([{ id: was.id, active: true }]);
+  });
+  await step('对接收银项目、自动对接与升序锁几个项目的（按摩项目分类）同时来：排队，不互相等死', async () => {
+    const low = await makeItem('合成锁序低', 'SPA身体');
+    const high = await makeItem('合成锁序高', 'SPA身体');
+    await ctx.sql`UPDATE service_items SET active = false WHERE id = ${low}`;
+    const entryKey = (await get<{ entryKey: string }[]>('/api/admin/price-catalog/links'))[0]!.entryKey;
+    for (const send of [() => post('/api/admin/price-catalog/links', { opKey: randomUUID(), entryKey, itemId: high }), () => post('/api/admin/price-catalog/links/auto', { opKey: randomUUID() })]) {
+      let grab: () => Promise<unknown> = async () => {};
+      const release = await holdLock(ctx.sql, async (tx) => {
+        await tx`SELECT id FROM service_items WHERE id = ${low} FOR UPDATE`;
+        grab = () => tx`SELECT id FROM service_items WHERE id = ${high} FOR UPDATE NOWAIT`;
+      });
+      const going = send();
+      await waitForLockWaiters(ctx.sql, 1);
+      // 它在等编号小的那个时，编号大的还没被它占着
+      const got = await grab().then(
+        () => 'ok',
+        (e: Error) => e.message,
+      );
+      await release();
+      expect(got).toBe('ok');
+      expect((await going).status).toBe(200);
+    }
+  });
   await step('第二家店的价目表只写本店价：切换前没有名单，不新建、不停用收银项目', async () => {
     const before = await ctx.sql`SELECT id, active FROM service_items ORDER BY id`;
     const [store] = await ctx.sql<{ id: number }[]>`INSERT INTO stores (code, name, entity_id) VALUES ('PC38', '合成二店', 1) RETURNING id::int AS id`;

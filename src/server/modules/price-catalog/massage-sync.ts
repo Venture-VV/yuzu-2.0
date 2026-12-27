@@ -164,9 +164,12 @@ const itemRows = (db: Db | Tx) => db<ItemRow[]>`
   FROM service_items
   WHERE dish_deleted_at IS NULL AND (station_id IS NULL OR technician_required) ORDER BY id`;
 
-/** 不是菜的收银项目按 id 升序先锁上（与后台价目、同步价格同一个顺序），再算、再改 */
-export const lockServiceItems = (tx: Tx) => tx`
-  SELECT id FROM service_items WHERE dish_deleted_at IS NULL AND (station_id IS NULL OR technician_required) ORDER BY id FOR NO KEY UPDATE`;
+/**
+ * 不是菜的收银项目按 id 升序先锁上（与后台价目、同步价格同一个顺序），再算、再改。同一个事务里要先单独锁某一个的（对接收银项目），
+ * 把它放进 also 一次锁齐：先锁编号大的、再回头锁全部，会和「按摩项目分类」这类升序锁几行的互相等
+ */
+export const lockServiceItems = (tx: Tx, also: number | null = null) => tx`
+  SELECT id FROM service_items WHERE (dish_deleted_at IS NULL AND (station_id IS NULL OR technician_required)) OR id = ${also}::bigint ORDER BY id FOR NO KEY UPDATE`;
 
 /** 按这份价目表算要做什么（只读；写的时候调用方先锁再调）。只给本店（编号 1）用：收银项目全公司一份，只跟本店的价目表走 */
 export async function massageState(db: Db | Tx, entries: PriceCatalogEntry[], choices: Readonly<Record<string, string>> = {}): Promise<MassageState> {
@@ -206,9 +209,11 @@ export async function massageState(db: Db | Tx, entries: PriceCatalogEntry[], ch
     off.sort((a, b) => Number(linkedOnce.has(b.id)) - Number(linkedOnce.has(a.id)) || b.updatedSec - a.updatedSec || b.id - a.id);
     return off[0] ?? null;
   };
-  // 先把每一项对上谁定下来，再看同板块的老项目用什么分类
+  // 先把每一项对上谁定下来，再看同板块的老项目用什么分类。在用的先认：停用行还留着旧对接时，项目归同名的在用项，
+  // 不能因为停用行排在前面，就把刚对上的又列进要停的
   const matched = list
     .filter((x) => x.e.sheet === 'massage')
+    .sort((a, b) => Number(b.e.active) - Number(a.e.active))
     .map((x) => {
       const linked = links.has(x.key) ? (items.get(links.get(x.key)!) ?? null) : null;
       // 对接的那个已经让给别的在用项的（停用行留着旧对接）不算
