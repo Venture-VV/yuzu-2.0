@@ -1,16 +1,22 @@
 // 选物料、选供应商（店主 2026-12-27「支持分大小类去选中或手动输入搜索」）：
 //   · 新建 SKU：先点大类、再点小类，或者直接搜；供应商照供货品类分；手机上一样能用；
 //   · 物料搜索框旁边的「按分类选」：点着加一行，光标落到数量框；弹窗里扫码不会被收货页抢走。
-// 建几样现用的物料与供应商，单子只选不保存；所有尺寸都跑。
+// 只看、只选，不写数据，所有尺寸都跑。
 
-import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
+import type { PickGroupsBrief } from '../src/shared/pick-groups';
 import { passPortal } from './portal';
 
 interface Row {
   id: number;
   code: string;
   name: string;
+}
+interface Stock extends Row {
+  active: boolean;
+  tracked: boolean;
+  counterUse: boolean;
+  stockMilli: number;
 }
 
 async function open(page: Page, path: string) {
@@ -23,27 +29,29 @@ async function open(page: Page, path: string) {
 }
 const MAJOR = '客用消耗品';
 const MINOR = '卫生纸品';
-/** 演示物料没有归小类：现建两样，分在两个大类里；再建一家供应商，供货品类写小类的名字 */
-async function make(page: Page) {
-  const tag = randomUUID().slice(0, 8);
-  const post = async <T>(url: string, data: object) => {
-    const r = await page.request.post(url, { data });
-    expect(r.ok(), await r.text()).toBe(true);
-    return (await r.json()) as T;
-  };
-  const table = (await (await page.request.get('/api/inventory/material-categories')).json()) as { rows: { id: number; code: string }[] };
-  const material = async (name: string, code: string) => {
-    const unit = { specification: '通用', inventoryUnit: '个', purchaseUnit: '个', purchaseFactorMilli: 1000, issueUnit: '个', issueFactorMilli: 1000 };
-    await post('/api/inventory/materials', { clientKey: randomUUID(), name, categoryId: table.rows.find((c) => c.code === code)!.id, confirmSimilar: true, ...unit });
-    return ((await (await page.request.get('/api/inventory/materials')).json()) as Row[]).find((m) => m.name === name)!;
-  };
-  const suppliers = await post<Row[]>('/api/inventory/suppliers', { code: `PK${tag}`, name: `挑选供应商${tag}`, profile: { categories: MINOR } });
-  return { one: await material(`挑选纸品${tag}`, '0407'), other: await material(`挑选蔬菜${tag}`, '0101'), supplier: suppliers.find((s) => s.code === `PK${tag}`)! };
+/** 演示物料、供应商没有归小类：把页面取回来的分类改成分好的（只改这一页收到的，不写数据）——两样物料分在两个大类里，头一家供应商供其中一类 */
+async function sorted(page: Page) {
+  const get = async <T>(url: string) => (await (await page.request.get(url)).json()) as T;
+  const usable = (await get<Stock[]>('/api/inventory/materials')).filter((m) => m.active && m.tracked && !m.counterUse && m.stockMilli > 0);
+  const [one, other] = [usable[0]!, usable[1]!];
+  const supplier = (await get<Row[]>('/api/inventory/suppliers'))[0]!;
+  const groups = [
+    { major: MAJOR, minor: MINOR },
+    { major: '餐饮食材', minor: '鲜蔬与鲜菌' },
+    { major: '', minor: '' },
+  ];
+  await page.route('**/api/inventory/pick-groups/*', async (route) => {
+    const r = await route.fetch();
+    const { items } = (await r.json()) as PickGroupsBrief;
+    const ids = route.request().url().endsWith('/materials') ? [one.id, other.id] : [supplier.id];
+    await route.fulfill({ response: r, json: { groups, items: items.map((i) => ({ ...i, groups: [ids.includes(i.id) ? ids.indexOf(i.id) : 2] })) } });
+  });
+  return { one, other, supplier };
 }
 
 test('新建 SKU：物料先点大类再点小类，也能搜；供应商一样', async ({ page }) => {
   await open(page, '/erp/info?view=quotes');
-  const { one, other, supplier } = await make(page);
+  const { one, other, supplier } = await sorted(page);
   await page.reload();
   await page.getByTestId('shop-sku-new').click();
   await expect(page.getByTestId('shop-sku-save')).toBeDisabled();
@@ -87,9 +95,9 @@ test('新建 SKU：物料先点大类再点小类，也能搜；供应商一样'
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 });
 
-test('收货单：弹窗里扫码只加一行；初始库存：「按分类选」加一行接着敲数量，加过的不能再选', async ({ page }) => {
+test('收货单：弹窗里扫码只加一行；领料单：「按分类选」加一行接着敲数量，加过的不能再选', async ({ page }) => {
   await open(page, '/inventory/new/receipt');
-  const { one, other } = await make(page);
+  const { one, other } = await sorted(page);
   await page.reload();
   const dialog = page.getByTestId('by-category-dialog');
   await page.getByTestId('pick-by-category').click();
@@ -99,7 +107,7 @@ test('收货单：弹窗里扫码只加一行；初始库存：「按分类选�
   await expect(dialog).toHaveCount(0);
   await expect(page.getByText(one.name)).toHaveCount(1);
 
-  await page.goto('/inventory/new/opening');
+  await page.goto('/inventory/new/issue');
   await page.getByTestId('pick-by-category').click();
   await dialog.getByTestId(`by-category-cat-${MAJOR}`).click();
   await expect(dialog.getByTestId(`by-category-opt-${other.id}`)).toHaveCount(0);
