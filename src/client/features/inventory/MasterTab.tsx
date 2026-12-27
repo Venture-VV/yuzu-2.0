@@ -49,7 +49,7 @@ import { profileForm, profilePayload, SupplierProfileFields, SupplierProfileSumm
 import { usePurchaseRules } from '../purchasing/queries';
 import { MaterialImagesSection, MaterialShopPending, MaterialShopToolbar } from './MaterialExtras';
 import { lacksPhoto, matchesPhoto, MaterialExportButton, MaterialPhotoDialog, MaterialThumb, type PhotoFilter } from './MaterialPhotos';
-import { BatchClassifyButton, classifyForm, ClassifyFields, MaterialPartsDialog, similarOf, SimilarNotice, type ClassifyForm } from './categories/MaterialClassify';
+import { BatchClassifyButton, classifyForm, ClassifyFields, MaterialPartsDialog, similarOf, SimilarNotice, willRecode, type ClassifyForm } from './categories/MaterialClassify';
 import { useCategoryWrite, useMaterialCategories } from './categories/useCategories';
 import { FillDialog } from './old-stock/FillDialog';
 import { isIssuedCode, MANAGE_MODE_LABELS } from '@shared/material-categories';
@@ -496,6 +496,7 @@ export function MaterialDialog({
   const set = (p: Partial<typeof form>) => setForm((f) => ({ ...f, ...p }));
   const categories = useMaterialCategories();
   const issued = !!m && isIssuedCode(m.code, new Set(categories.data?.rows.map((c) => c.code)));
+  const recoding = willRecode(m, classify, categories.data?.rows ?? []);
   const decimals = Number(form.decimals);
   const factor = parseQty(form.factor, decimals);
   const low = form.low.trim() ? parseQty(form.low, decimals) : null;
@@ -513,7 +514,7 @@ export function MaterialDialog({
   const save = async (confirmSimilar = false) => {
     if (!form.name.trim()) return setError('请填写名称');
     if (!m && !classify.categoryId) return setError('请选小类：编码按小类自动编');
-    if (m && !form.code.trim() && !classify.recode) return setError('请填写编码');
+    if (m && !form.code.trim() && !recoding) return setError('请填写编码');
     if (m && (!form.inventoryUnit.trim() || !form.purchaseUnit.trim())) return setError('请填写库存单位和采购单位');
     if (m && !issueFactor) return setError('请填写领用换算');
     if (!same && form.factor.trim() && !factor) return setError(`换算数量格式不正确（最多 ${decimals} 位小数）`);
@@ -580,7 +581,7 @@ export function MaterialDialog({
     setSimilar(null);
     // 没收到结果：窗口留着，上面能查回、原样重提；查到了照保存成功走（下面 onFound）
     if (r.status === 'uncertain') return;
-    toast({ tone: 'success', title: m ? '已保存' : `已建好，编码 ${r.result.code}`, body: body.name });
+    toast({ tone: 'success', title: m ? '已保存' : `已建好，编码 ${r.result.code}`, body: m && r.result.code !== m.code ? `${body.name}，编码换成 ${r.result.code}` : body.name });
     onSaved?.(r.result);
     onClose();
   };
@@ -630,15 +631,15 @@ export function MaterialDialog({
           label="编码"
           htmlFor="m-code"
           className="sm:col-span-3"
-          hint={!m ? '空着就行，保存时按小类自动编' : classify.recode ? '保存时按小类换新编码' : issued ? '新编码发了以后不再变' : '改了编码，旧编码照样搜得到'}
+          hint={!m ? '空着就行，保存时按小类自动编' : recoding ? '跟着小类换，保存时自动编' : issued ? '系统按小类编的，换小类才会变' : '改了编码，旧编码照样搜得到'}
         >
           <Input
             id="m-code"
-            value={classify.recode ? '' : form.code}
+            value={recoding ? '' : form.code}
             maxLength={16}
-            disabled={classify.recode || issued}
+            disabled={recoding || issued}
             onChange={(e) => set({ code: e.target.value })}
-            placeholder={m && !classify.recode ? undefined : '自动编号'}
+            placeholder={m && !recoding ? undefined : '自动编号'}
             className="num"
           />
         </Field>

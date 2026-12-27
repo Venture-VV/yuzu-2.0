@@ -4,7 +4,7 @@
 // 库存收发只锁物料、不锁小类，所以小类一律排在物料前面。取新编码锁小类一行 FOR NO KEY UPDATE（整批归类换编码的锁好几行，也按 id 升序）：两个人同时在一个小类里建 SKU 排队取号，
 // 又不挡别的物料写入时外键要的 KEY SHARE。
 
-import { CATEGORY_TEXT_MAX, categoryText, MATERIAL_SERIAL_DIGITS, type ManageMode } from '@shared/material-categories';
+import { CATEGORY_TEXT_MAX, categoryText, isIssuedCode, MATERIAL_SERIAL_DIGITS, ownCodeIn, type ManageMode } from '@shared/material-categories';
 import type { Db, Tx } from '../../db';
 import type { Actor } from '../../lib/context';
 import { conflict, unprocessable } from '../../lib/errors';
@@ -85,6 +85,20 @@ export const nextMaterialCode = async (tx: Tx, category: LockedCategory): Promis
 
 /** 分类表里有哪些小类编码（连停用的）：判断一个编码是不是已经按现在的规则发过（isIssuedCode） */
 export const categoryCodes = async (db: Db): Promise<ReadonlySet<string>> => new Set((await db<{ code: string }[]>`SELECT code FROM material_categories`).map((c) => c.code));
+
+/**
+ * 改完小类以后的编码（店主 2026-12-27「修改分类就生成新的SKU编码」）：换了小类、或点了换编码的，用这个小类的编码——
+ * 自己在这个小类用过的拿回来，没有就发新号；小类没动的照旧。category 要先锁住（numbering）
+ */
+export async function codeAfterClassify(tx: Tx, before: { code: string; formerCodes: string[]; categoryId: number | null }, category: LockedCategory | null | undefined, recode: boolean): Promise<string> {
+  if (!category || (!recode && Number(before.categoryId) === category.id)) return before.code;
+  return ownCodeIn(before, category.code) ?? (await nextMaterialCode(tx, category));
+}
+
+/** 发过的八位编码不能手工改；多半是页面打开以后别人刚换了小类，编码跟着换了 */
+export async function assertCodeNotIssued(db: Db, current: string) {
+  if (isIssuedCode(current, await categoryCodes(db))) throw conflict('CODE_ISSUED', `编码 ${current} 是系统按小类编的，不能手工改；刚换过小类的请刷新页面再改别的`);
+}
 
 /** 换编码之前用过的旧编码不再给别的物品：不然按旧编码搜会搜出两样 */
 export async function assertCodeNotFormer(db: Db, code: string, selfId: number | null) {
