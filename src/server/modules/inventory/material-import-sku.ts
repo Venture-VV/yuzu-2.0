@@ -3,7 +3,7 @@
 // 只做纯函数，不碰数据库；预览与写入（锁里）用同一份。
 
 import { effectiveManageMode, type ManageMode } from '@shared/material-categories';
-import { SKU_SHEET_REQUIRED, skuProblems } from '@shared/material-rules';
+import { MANAGE_MODE_SHEET_NAMES, SKU_SHEET_REQUIRED, skuProblems } from '@shared/material-rules';
 import { formatAmount } from '@shared/money';
 import { parseQty, qtyDecimals } from '@shared/quantity';
 import { isMeasuredUnit, matchCategory, tidyName } from '@shared/old-stock';
@@ -20,6 +20,24 @@ export interface SkuCategory {
 export interface SkuRefs {
   categories: readonly SkuCategory[];
   suppliers: readonly { id: number; code: string; name: string; active: boolean }[];
+}
+
+/** 按表更新时表里这个编码已有的那一样：空着的格子照它的算，不当成漏填 */
+export interface KnownSku {
+  categoryId: number | null;
+  /** 单独定的管法，null = 照小类；effectiveMode 是算下来现在的 */
+  manageMode: ManageMode | null;
+  effectiveMode: ManageMode;
+  specification: string;
+  inventoryUnit: string;
+  decimals: number;
+  purchaseUnit: string;
+  purchaseFactorMilli: number;
+  issueUnit: string;
+  issueFactorMilli: number;
+  defaultSupplierId: number | null;
+  expiryTracked: boolean;
+  shelfLifeDays: number | null;
 }
 
 /** 表里的列名 → 认列时用的规范名；没列的两边一样 */
@@ -40,8 +58,8 @@ const MODES: Record<string, (ofCategory: ManageMode) => ManageMode> = {
 };
 const label = (c: { code: string; name: string }) => `${c.code} ${c.name}`;
 
-/** 建档、调整两组大类小类各认一次 */
-function readCategory(major: string, minor: string, what: string, refs: SkuRefs, p: string[], w: string[]): SkuCategory | null {
+/** 建档、调整两组大类小类各认一次；stay：已有物料本来就在里面的小类，停用了也不拦（不是这次选的） */
+function readCategory(major: string, minor: string, what: string, refs: SkuRefs, p: string[], w: string[], stay: (c: SkuCategory) => boolean = () => false): SkuCategory | null {
   if (!major || !minor) {
     p.push(what ? `${what}大类和${what}小类要一起填` : `没选${!major && !minor ? '建档大类和建档小类' : !major ? '建档大类' : '建档小类'}`);
     return null;
@@ -56,7 +74,7 @@ function readCategory(major: string, minor: string, what: string, refs: SkuRefs,
     p.push(`${what || '建档'}大类「${major}」和小类「${minor}」对不上`);
     return null;
   }
-  if (!cat.active) p.push(`小类「${label(cat)}」已停用，请换一个，或到「分类与编码」启用`);
+  if (!cat.active && !stay(cat)) p.push(`小类「${label(cat)}」已停用，请换一个，或到「分类与编码」启用`);
   const written = minor.normalize('NFKC').replace(/^\d{4}\s*/, '');
   if (written && !minor.includes('/') && tidyName(written) !== tidyName(cat.name)) w.push(`小类 ${cat.code} 在系统里叫「${cat.name}」，表里写的是「${written}」：按编码归`);
   return cat;
@@ -90,25 +108,57 @@ function readQty(name: string, text: string, p: string[]): number | null {
   return null;
 }
 
-/** 一行读成要写的值与问题（不看库：编码、条码、同名撞没撞在后面看） */
-export function readSkuLine(r: { row: number; cells: string[] }, fmt: MaterialSheetFormat, refs: SkuRefs, hasQuote: (cell: (name: string) => string) => boolean): ImportLine {
+const ONE = 1000;
+/** 换算没写：单位没换的照原来的，换成和库存单位一样的是 1，换成别的单位要写 */
+const keepFactor = (typed: string, unit: string, had: { unit: string; factor: number }, stock: string) =>
+  typed ? parseQty(typed, 3) : !unit || unit === had.unit ? (had.unit ? had.factor : ONE) : unit === stock ? ONE : null;
+
+/** 已有的那一样：表里空着的照它现在的，凑齐了再核对单位和换算（以前建的可能没有领用单位，不拦） */
+function fillKnown(cell: (name: string) => string, had: KnownSku) {
+  const inventoryUnit = cell('库存单位') || had.inventoryUnit;
+  return {
+    name: cell('名称'),
+    specification: cell('规格') || had.specification || '通用',
+    inventoryUnit,
+    purchaseUnit: cell('采购单位') || had.purchaseUnit,
+    purchaseFactorMilli: keepFactor(cell('换算'), cell('采购单位'), { unit: had.purchaseUnit, factor: had.purchaseFactorMilli }, inventoryUnit),
+    issueUnit: cell('领用单位') || had.issueUnit || inventoryUnit,
+    issueFactorMilli: keepFactor(cell('领用换算'), cell('领用单位'), { unit: had.issueUnit, factor: had.issueFactorMilli }, inventoryUnit),
+  };
+}
+
+/**
+ * 一行读成要写的值与问题（不看库：编码、条码、同名撞没撞在后面看）。
+ * known：按表更新时按编码找已有的那一样；找到的空着的格子不改，编码照表里写的认、不按流水号算
+ */
+export function readSkuLine(
+  r: { row: number; cells: string[] },
+  fmt: MaterialSheetFormat,
+  refs: SkuRefs,
+  hasQuote: (cell: (name: string) => string) => boolean,
+  known: (code: string) => KnownSku | undefined = () => undefined,
+): ImportLine {
   const cell = (name: string) => {
     const i = fmt.col.get(name);
     return i === undefined ? '' : (r.cells[i] ?? '').trim();
   };
   const p: string[] = [];
   const w: string[] = [];
-  const filed = readCategory(cell('建档大类'), cell('建档小类'), '', refs, p, w);
+  const written = scmCode(cell('编码'));
+  const had = known(written);
+  const [major, minor] = [cell('建档大类'), cell('建档小类')];
+  const filed = had && !major && !minor ? null : readCategory(major, minor, '', refs, p, w, (c) => !!had && (c.id === had.categoryId || written.startsWith(c.code)));
   // 编码 = 小类四位 + 流水四位；表里那一列是公式，存成别的格式时可能是空的，按这两格算
   const serialText = cell('流水号').replace(/^(\d+)\.0+$/, '$1');
   const serial = /^\d{1,4}$/.test(serialText) ? Number(serialText) : 0;
-  if (!serial) p.push(serialText ? `流水号「${serialText}」不对，要填 1–9999 的整数` : '没填流水号（1–9999，同一个小类里不重复）');
-  const written = scmCode(cell('编码'));
+  if (!serial && (serialText || !had)) p.push(serialText ? `流水号「${serialText}」不对，要填 1–9999 的整数` : '没填流水号（1–9999，同一个小类里不重复）');
   const code = filed && serial ? `${filed.code}${String(serial).padStart(4, '0')}` : written;
-  if (written && written !== code) p.push(`SKU编码 ${written} 和小类、流水号对不上（按小类和流水号是 ${code}）`);
+  if (written && written !== code) {
+    p.push(`SKU编码 ${written} 和小类、流水号对不上（按小类和流水号是 ${code}）${had ? '：编码发过不能改，要换分类请填「调整大类」和「调整小类」，建档的两格改回去' : ''}`);
+  }
   // 发码以后改分类：编码照建档小类，归到调整后的小类
   const [toMajor, toMinor] = [cell('调整大类'), cell('调整小类')];
-  const category = toMajor || toMinor ? readCategory(toMajor, toMinor, '调整', refs, p, w) : filed;
+  const category = toMajor || toMinor ? readCategory(toMajor, toMinor, '调整', refs, p, w, (c) => c.id === had?.categoryId) : filed;
 
   const inventoryUnit = cell('库存单位');
   const purchaseFactorMilli = parseQty(cell('换算'), 3);
@@ -120,7 +170,12 @@ export function readSkuLine(r: { row: number; cells: string[] }, fmt: MaterialSh
   const shelfLifeDays = /^[1-9]\d*$/.test(shelfText) ? Number(shelfText) : null;
   if (shelfText && shelfLifeDays === null) p.push(`保质期（天）「${shelfText}」要是大于 0 的整数`);
   const basics = { name: cell('名称'), specification: cell('规格'), inventoryUnit, purchaseUnit: cell('采购单位'), purchaseFactorMilli, issueUnit: cell('领用单位'), issueFactorMilli };
-  p.push(...skuProblems({ ...basics, expiryTracked: shelfText && shelfLifeDays === null ? null : expiryTracked, shelfLifeDays }));
+  const filled = had && fillKnown(cell, had);
+  if (filled) {
+    // 效期只核对这次改的：原来就管效期、没填天数的不拦
+    const turnedOn = expiryTracked && !had!.expiryTracked && had!.shelfLifeDays === null;
+    p.push(...skuProblems({ ...filled, expiryTracked: turnedOn || (expiryTracked === false && shelfText) ? expiryTracked : null, shelfLifeDays }));
+  } else p.push(...skuProblems({ ...basics, expiryTracked: shelfText && shelfLifeDays === null ? null : expiryTracked, shelfLifeDays }));
 
   const refPriceCents = readPrice(cell('参考价（元）').replace(/[¥￥元,，\s]/g, ''), p, w);
   const lowStockMilli = readQty('安全库存', cell('低库存提醒'), p);
@@ -129,18 +184,25 @@ export function readSkuLine(r: { row: number; cells: string[] }, fmt: MaterialSh
   // 选填的对不上不拦这一行：先不带，说清楚
   const supplierText = cell('默认供应商');
   const supplier = supplierText ? refs.suppliers.find((s) => s.code === supplierText || tidyName(s.name) === tidyName(supplierText)) : undefined;
-  if (supplierText && !supplier?.active) w.push(`默认供应商「${supplierText}」${supplier ? '已停用' : '在供应商档案里没有'}，没带进来`);
+  if (supplierText && !supplier?.active && !(supplier && supplier.id === had?.defaultSupplierId)) w.push(`默认供应商「${supplierText}」${supplier ? '已停用' : '在供应商档案里没有'}，没带进来`);
   const typeText = cell('管理类型');
-  const mode = MODES[typeText];
-  if (typeText && !mode) w.push(`管理类型「${typeText}」认不出，按小类的管法`);
+  // 已有的：写的就是现在的管法，不算改（改了小类的照新小类走）
+  const mode = had && typeText === MANAGE_MODE_SHEET_NAMES[had.effectiveMode] ? undefined : MODES[typeText];
+  if (typeText && !MODES[typeText]) w.push(`管理类型「${typeText}」认不出，按小类的管法`);
   const status = cell('启用状态');
   if (!['', '启用', '停用', '待确认'].includes(status)) p.push(`启用状态「${status}」只能写「启用」「停用」或「待确认」`);
-  if (status === '待确认') w.push('启用状态是「待确认」：先按停用建，定了以后在 SKU 维护里启用');
+  if (status === '待确认' && !had) w.push('启用状态是「待确认」：先按停用建，定了以后在 SKU 维护里启用');
   const note = [...TO_NOTE.filter((c) => cell(c)).map((c) => `${c}：${cell(c)}`), cell('备注')].filter(Boolean).join('；');
   if (note.length > NOTE_MAX) w.push(`备注太长，只留前 ${NOTE_MAX} 个字`);
 
   const ofCategory = effectiveManageMode(null, category?.manageMode);
   const picked = mode?.(ofCategory);
+  // 换了小类、管理类型那一格还是原来的：照新小类走，说一声（真要单独定的，换完再填一次）
+  if (had && typeText && !mode && MODES[typeText] && had.manageMode === null && category && category.id !== had.categoryId && MODES[typeText](ofCategory) !== ofCategory) {
+    w.push(`小类换成了 ${category.code} ${category.name}，管理类型跟着变成「${MANAGE_MODE_SHEET_NAMES[ofCategory]}」；要单独定成「${typeText}」，换好小类以后再导一次`);
+  }
+  const needed = Math.max(0, ...[purchaseFactorMilli, issueFactorMilli, lowStockMilli].map((v) => qtyDecimals(v ?? 0)));
+  const decimals = Math.max(isMeasuredUnit(inventoryUnit) ? 2 : 0, needed);
   return {
     row: r.row,
     code,
@@ -154,24 +216,26 @@ export function readSkuLine(r: { row: number; cells: string[] }, fmt: MaterialSh
       category: null,
       specification: basics.specification || null,
       inventoryUnit: inventoryUnit || null,
-      decimals: Math.max(isMeasuredUnit(inventoryUnit) ? 2 : 0, ...[purchaseFactorMilli, issueFactorMilli, lowStockMilli].map((v) => qtyDecimals(v ?? 0))),
+      // 已有的：单位没换就不动小数位，除非表里的数要更多位
+      decimals: !had || (inventoryUnit && inventoryUnit !== had.inventoryUnit) ? decimals : needed > had.decimals ? needed : null,
       purchaseUnit: basics.purchaseUnit || null,
-      purchaseFactorMilli,
+      // 已有的：换算空着、单位换成和库存单位一样的，换算跟着改成 1
+      purchaseFactorMilli: filled ? filled.purchaseFactorMilli : purchaseFactorMilli,
       refPriceCents,
       defaultSupplierId: supplier?.active ? supplier.id : null,
       lowStockMilli,
       expiryTracked,
       shelfLifeDays,
-      location: null,
+      location: cell('库位') || null,
       barcode: cell('条形码') || null,
       note: note.slice(0, NOTE_MAX) || null,
       brand: cell('品牌') || null,
       issueUnit: basics.issueUnit || null,
-      issueFactorMilli,
+      issueFactorMilli: filled ? (basics.issueUnit || cell('领用换算') ? filled.issueFactorMilli : null) : issueFactorMilli,
       categoryId: category?.id ?? null,
       // 和小类的管法一样的不单独记，以后小类改了跟着走
       manageMode: picked === undefined ? undefined : picked === ofCategory ? null : picked,
-      active: status === '' ? null : status === '启用',
+      active: status === '' || (had && status === '待确认') ? null : status === '启用',
     },
   };
 }
