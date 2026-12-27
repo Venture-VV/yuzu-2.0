@@ -249,7 +249,15 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
         rowKey={(m) => m.id}
         onRowClick={editable || partly ? (m) => setEditing(m) : undefined}
         empty={allPriced ? '参考价都设好了' : filtered ? '没有符合条件的物品' : inactiveCount > 0 ? '没有在用的物品' : '还没有物品资料'}
-        emptyDescription={allPriced ? '这里没有还没设参考价的物品。' : filtered ? '换个分类或关键词再找。' : inactiveCount > 0 ? '停用的在状态筛选「已停用」里看。' : '先建立首批试点物料：明确名称、规格、库存单位与采购包装换算。'}
+        emptyDescription={
+          allPriced
+            ? '这里没有还没设参考价的物品。'
+            : filtered
+              ? '换个分类或关键词再找。'
+              : inactiveCount > 0
+                ? '停用的在状态筛选「已停用」里看。'
+                : '先建立首批试点物料：明确名称、规格、库存单位与采购包装换算。'
+        }
         emptyAction={
           filtered ? (
             <Button
