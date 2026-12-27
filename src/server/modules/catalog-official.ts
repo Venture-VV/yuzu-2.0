@@ -1,4 +1,4 @@
-// 技师项目核对。有生效中的价目表时（店主 2026-12-26，docs/PRICE_CATALOG.md 第 18 节，PC45）照它的「按摩及助浴价格」核对：平时切换生效、
+// 技师项目核对。有生效中的价目表时（店主 2026-12-26，docs/PRICE_CATALOG.md 第 19 节，PC45）照它的「按摩及助浴价格」核对：平时切换生效、
 // 改价目时已经自动同步，这里只列还对不上的，点套用照价目表再同步一次；下面照 12-08 正式表的只在还没有生效的价目表时用。
 //
 // 按正式表核对项目（技师项目与提成 12.08 第 3 批，docs/TECH_COMMISSION_1208.md 第 6 节，TK15、TK16）：
@@ -24,12 +24,10 @@ import { sameJson } from '../lib/rule-settings';
 import { DEFAULT_STORE_ID, runInStore } from '../lib/store-context';
 import { settingRow, upsertSetting } from '../lib/store-settings';
 import { parse } from '../lib/validate';
+import { productWrite } from './product-library-hook';
 import { writeItem } from './catalog';
 import { setTxTimeouts } from './frontdesk';
-import { lockStoreCatalog, syncCatalogItems } from './price-catalog/links';
-import { assertChoices, assertMassageListed, lockServiceItems, massageState, sectionOf, type MassageState } from './price-catalog/massage-sync';
-import { entriesOf } from './price-catalog/read';
-import { syncPriceCatalogRooms } from './price-catalog/room-sync';
+import { assertChoices, assertMassageListed, entriesOf, lockServiceItems, lockStoreCatalog, massageState, runRoomsSync, sectionOf, syncCatalogItems, type MassageState } from './price-catalog';
 
 const APPLIED_KEY = 'catalog_official_applied';
 type Applied = { clientKey: string; planHash: string; at: string; staffId: number; staffName: string; updated: number; created: number; stopped?: number; categories?: Record<string, string> };
@@ -121,7 +119,15 @@ export async function officialPlan(db: Db | Tx): Promise<OfficialPlan> {
   const state = await massageState(db, await entriesOf(db, set.id));
   const rows = priceRows(state);
   const [applied] = await appliedLog(db);
-  return { source: 'price', title: set.title, rows, counts: countsOf(rows), toStop: state.gone.filter((g) => g.item.stopAt === null).length, planHash: planHashOf(rows), lastApplied: lastAppliedOf(applied) };
+  return {
+    source: 'price',
+    title: set.title,
+    rows,
+    counts: countsOf(rows),
+    toStop: state.gone.filter((g) => g.item.stopAt === null).length,
+    planHash: planHashOf(rows),
+    lastApplied: lastAppliedOf(applied),
+  };
 }
 
 /** 还没有生效的价目表：照门店 12-08 的正式表核对 */
@@ -158,17 +164,14 @@ async function sheetPlan(db: Db | Tx): Promise<OfficialPlan> {
 }
 
 const ApplyInput = z.object({
-  clientKey: z.uuid('缺少有效的操作编号，请刷新页面后重试'), planHash: z.string().regex(/^[0-9a-f]{64}$/, '核对摘要不对，请重新核对'),
+  clientKey: z.uuid('缺少有效的操作编号，请刷新页面后重试'),
+  planHash: z.string().regex(/^[0-9a-f]{64}$/, '核对摘要不对，请重新核对'),
   /** 分类认不准的选了哪个（价目表的名称键 → 分类） */
   itemCategories: z.record(z.string().min(3).max(400), z.string().trim().min(1).max(40)).optional(),
 });
 
 /** 套用；made 是照价目表新建了的那几项（路由接着把它们归到按摩项目分类，另起事务，没归成不影响已经套用的） */
-export async function applyOfficialPlan(
-  deps: Pick<Deps, 'sql'>,
-  raw: unknown,
-  ctx: OpContext,
-): Promise<{ result: OfficialApplyResult; made: { setId: number; keys: string[] } | null }> {
+export async function applyOfficialPlan(deps: Pick<Deps, 'sql'>, raw: unknown, ctx: OpContext): Promise<{ result: OfficialApplyResult; made: { setId: number; keys: string[] } | null }> {
   const input = parse(ApplyInput, raw);
   const replay = async (db: Db | Tx): Promise<OfficialApplyResult | null> => {
     const a = (await appliedLog(db)).find((x) => x.clientKey === input.clientKey);
@@ -276,15 +279,12 @@ export async function applyOfficialPlan(
 
 export function registerCatalogOfficialRoutes(app: FastifyInstance, deps: Deps) {
   app.get('/api/admin/catalog/official', { preHandler: guard('catalog.manage') }, async () => officialPlan(deps.sql));
-  app.post('/api/admin/catalog/official', { preHandler: guard('catalog.manage') }, async (req) => {
+  app.post('/api/admin/catalog/official', { preHandler: guard('catalog.manage'), ...productWrite(deps, '套用技师项目正式表') }, async (req) => {
     const ctx = ctxOf(req);
     const { result, made } = await applyOfficialPlan(deps, req.body, ctx);
+    // 新建的归到按摩项目分类、项目与房间：没做成不影响已经套用的，留痕、亮提示、能重新同步（sync-run.ts）
     if (made?.keys.length) {
-      try {
-        await runInStore(DEFAULT_STORE_ID, () => syncPriceCatalogRooms(deps, ctx, { setId: made.setId, onlyEntryKeys: made.keys, opKey: parse(ApplyInput, req.body).clientKey }));
-      } catch (e) {
-        req.log.error({ err: e }, 'official table apply: room sync failed');
-      }
+      await runInStore(DEFAULT_STORE_ID, () => runRoomsSync(deps, ctx, '套用技师项目正式表', { setId: made.setId, onlyEntryKeys: made.keys, opKey: parse(ApplyInput, req.body).clientKey }));
     }
     return result;
   });

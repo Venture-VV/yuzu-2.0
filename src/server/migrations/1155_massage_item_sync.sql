@@ -1,4 +1,4 @@
--- 技师项目信息以「全品类价目表」的「按摩及助浴」为准自动同步（店主 2026-12-26「补上并开始开发」，docs/PRICE_CATALOG.md 第 18 节，PC38–PC46）。
+-- 技师项目信息以「全品类价目表」的「按摩及助浴」为准自动同步（店主 2026-12-26「补上并开始开发」，docs/PRICE_CATALOG.md 第 19 节，PC38–PC46）。
 --   · service_item_spec_history：项目按价目表改时长、分类以前是什么样（只追加）。技师提成按项目现在的时长、分类算（bill_lines 不留快照），
 --     改之前先记一行，改之前挂的单照旧按原来的算；从来没改过的项目没有行；
 --   · service_items.catalog_stop_at：价目表里没有了、但还有人在做、在排队、约好了，或者次卡、兑换券没用完——先记下，每分钟的任务等空下来再停用；
@@ -21,7 +21,7 @@ CREATE INDEX service_item_spec_history_item_idx ON service_item_spec_history (it
 CREATE TRIGGER service_item_spec_history_append_only BEFORE UPDATE OR DELETE ON service_item_spec_history
   FOR EACH ROW EXECUTE FUNCTION yuzu_forbid_mutation();
 
-COMMENT ON TABLE service_item_spec_history IS '项目按价目表改时长、分类以前是什么样（店主 2026-12-26，docs/PRICE_CATALOG.md 第 18 节）：改之前挂的单，技师提成照旧按这里的算；只追加，没改过的项目没有行。没有金额列';
+COMMENT ON TABLE service_item_spec_history IS '项目按价目表改时长、分类以前是什么样（店主 2026-12-26，docs/PRICE_CATALOG.md 第 19 节）：改之前挂的单，技师提成照旧按这里的算；只追加，没改过的项目没有行。没有金额列';
 COMMENT ON COLUMN service_item_spec_history.category IS '改之前的分类（提成的板块按它认）';
 COMMENT ON COLUMN service_item_spec_history.duration_minutes IS '改之前的时长（分钟），没设过的为空';
 COMMENT ON COLUMN service_item_spec_history.until_at IS '用到什么时候为止：这个时刻以前挂的单（bill_lines.posted_at）按这一行算';

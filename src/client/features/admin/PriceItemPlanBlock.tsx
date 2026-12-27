@@ -1,4 +1,4 @@
-// 切换生效以前给人看的「技师项目会怎么变」（店主 2026-12-26，docs/PRICE_CATALOG.md 第 18 节）：新建、恢复、停用哪几个，哪几个先不停；
+// 切换生效以前给人看的「技师项目会怎么变」（店主 2026-12-26，docs/PRICE_CATALOG.md 第 19 节）：新建、恢复、停用哪几个，哪几个先不停；
 // 分类认不准的在这里选。名单由服务端算，切换时在锁里再算一遍，看过以后有变化的不切换。
 
 import { planNames, type PriceItemPlan } from '@shared/price-item-sync';
@@ -9,7 +9,7 @@ import { optionList } from './formParts';
 /** 还不能点「切换生效」的原因；能点的为 null */
 export const itemPlanBlocked = (plan: PriceItemPlan | undefined, picks: Readonly<Record<string, string>>): string | null => {
   if (!plan) return '技师项目还没核对完';
-  const missing = plan.choose.filter((c) => !picks[c.entryKey]);
+  const missing = plan.choose.filter((c) => !c.options.includes(picks[c.entryKey] ?? ''));
   return missing.length ? `先给${planNames(missing, 3)}选分类` : null;
 };
 

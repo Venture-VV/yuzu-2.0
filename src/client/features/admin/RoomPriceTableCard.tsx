@@ -3,7 +3,7 @@
 //   · 点一行改这一行（收费、更多设置）；「改」里能删这一行（先列出一起停用的房号再确认，店主 2026-12-18）；
 //     房号格子点「改房号」先预览再确认；点房号打开单间设置（跟这一行不一样的带小点）；
 //   · 勾几行「一起改」同一列；「改动记录」能改回去；「试算」照现在的价算、只算不记；
-//   · 不动钱：新收法这一批只存，结账照旧（门店打开「新房费计价」、5e 接上以后才按这里收）。
+//   · 开单计时的房照这里收；技师服务的房、客房，门店打开「新房费计价」以后才按这里收。还没照这里收的房顶上列出来（RoomLegacyPrices）。
 // 读 GET /api/admin/room-price-table；写的接口在 room-price-table.ts、room-price-rooms.ts，带看到的版本号。
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -15,8 +15,10 @@ import { ROOM_PRICE_TABLE_FILE, type RoomGroupView, type RoomPriceRoomView, type
 import { api } from '../../lib/api';
 import { useCan } from '../../lib/session';
 import { cn } from '../../lib/utils';
+import { invalidateDomain } from '../../lib/queryDomains';
 import { DataTable, type DataColumn } from '../../components/DataTable';
 import { Badge, Button, Card, Notice, SectionTitle } from '../../components/ui';
+import { RoomLegacyPricesNotice } from './RoomLegacyPrices';
 import { RoomPriceImportDialog } from './RoomPriceImportDialog';
 import { RoomAutoArrangeBatchDialog } from './RoomAutoArrangeBatchDialog';
 import { BatchDialog, ChangesDialog, GroupDialog, RoomCellDialog, RoomSpaceDialog, RowDeleteDialog, RowDialog, TryDialog } from './RoomPriceDialogs';
@@ -49,7 +51,11 @@ export function RoomPriceTableCard() {
   const newRoomFeeEnabled = Boolean(rulesQ.data?.newRoomFee?.enabled);
   const [open, setOpen] = useState<Open>(null);
   const [picked, setPicked] = useState<Set<number>>(new Set());
-  const saved = (t: RoomPriceTableView) => qc.setQueryData(ROOM_PRICE_TABLE_KEY, t);
+  /** 每一种保存（分组、改行、删行、改格、单间、批量、撤回、导入）都走这里：表用回包，房态、房型、台位、改动记录这些跟着刷新 */
+  const saved = (t: RoomPriceTableView) => {
+    qc.setQueryData(ROOM_PRICE_TABLE_KEY, t);
+    void invalidateDomain(qc, 'rooms', { keep: ROOM_PRICE_TABLE_KEY });
+  };
   /** 「改」框里点「删这一行」：关掉改的框，打开删的确认 */
   const editingRow = open?.kind === 'row' ? open.row : null;
   const allRows = useMemo(() => (q.data ? [...q.data.groups.flatMap((g) => g.rows), ...q.data.ungrouped] : []), [q.data]);
@@ -203,6 +209,7 @@ export function RoomPriceTableCard() {
           ? '已开启「新房费计价」，当前价格表直接生效计费。'
           : '棋牌房、轰趴房、台位、电竞房、拼豆房这些开单计时的房已经照这里收；按摩房、足浴包房这些技师服务的房，还有客房，门店打开「新房费计价」以后才按这里收。'}
       </p>
+      <RoomLegacyPricesNotice />
       {q.isError && <Notice tone="error">价格表没有取回来，请刷新重试。</Notice>}
       {!q.data && !q.isError && table([], '价格表')}
       {q.data?.groups.map((g) => (

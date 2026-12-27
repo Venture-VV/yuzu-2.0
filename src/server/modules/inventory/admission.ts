@@ -2,6 +2,7 @@
 //   · 准入状态：待准入 / 已准入 / 暂停。页面上新建的供应商是「待准入」；已有的（升级前）都是「已准入」。
 //   · 准入由负责人（inventory.approve）登记：要有一张没过期的营业执照（V1）；暂停要写原因。
 //   · 证照：号码、有效期至（空 = 长期）、照片或 PDF；不能删，撤下要写原因（换证 = 撤下旧的、登记新的）。
+//     同一张证照后来补传照片或 PDF（店主 2026-12-27）：同一个事务里撤下没带文件的那张、登记带文件的这一张。
 //     店主 2026-12-10 起由新增供应商的人在「新增供应商」里一并填（页面保存供应商后逐张调这里的登记接口），负责人只看、只准入；接口不变。
 //   · 采购单提交时：供应商不是「已准入」的，打开了「采购单只能给已准入的供应商」（V2，默认关）就拒绝（SUPPLIER_NOT_ADMITTED），
 //     关着只在页面上提醒；补单（急采后补）、演示数据不拦。
@@ -9,7 +10,7 @@
 //   · 准入抄送（店主 2026-12-13「同意供应商准入后，能够抄送这个通知给到哪个管理者这个设置」）：规则设置 supplier_admission_cc
 //     存要抄送的人（最多 10 个，在 ERP 设置「采购规则」里设，要「维护采购规则」）；供应商真的从待准入 / 暂停变成已准入时，
 //     在同一个事务里给名单里当时在职的人发一条站内通知（批量准入每人只发一条汇总）。重提、暂停、没设都不发。
-// 加锁：照片、PDF 先按内容存（唯一索引去重，不加锁），再锁供应商一行（FOR NO KEY UPDATE）写证照；撤下：供应商一行 → 证照一行；
+// 加锁：照片、PDF 先按内容存（唯一索引去重，不加锁），再锁供应商一行（FOR NO KEY UPDATE）写证照（补传时先撤下原来那张）；撤下：供应商一行 → 证照一行；
 // 准入、暂停只锁供应商一行（FOR NO KEY UPDATE，锁里读证照）；准入时锁住以后读抄送设置（只读、不加锁）、写站内通知（只插入 oa_notifications）。
 // 采购单提交在采购单的锁里只读供应商，不加锁。保存抄送设置只取规则设置那一把咨询锁（saveRuleSetting），不碰供应商。
 
@@ -31,9 +32,8 @@ import {
 import type { Db, Tx } from '../../db';
 import { guard } from '../../auth/guard';
 import { writeAudit } from '../../lib/audit';
-import { attachment } from '../../lib/csv';
 import { ctxOf, type Actor, type Deps, type OpContext } from '../../lib/context';
-import { notFound, unprocessable } from '../../lib/errors';
+import { conflict, notFound, unprocessable } from '../../lib/errors';
 import { saveRuleSetting } from '../../lib/rule-settings';
 import { settingRow } from '../../lib/store-settings';
 import { dateSchema, idParam, parse } from '../../lib/validate';
@@ -214,12 +214,31 @@ export async function addLicense(deps: Deps, supplierId: number, raw: unknown, a
   }
   await withTx(deps.sql, async (tx) => {
     const s = await lockSupplier(tx, supplierId);
-    // 同一种、同一个号码、同一个有效期的已经登记着（上次没收到结果、重新提交的）：不另记一份
-    const [dup] = await tx<{ id: number }[]>`
-      SELECT id FROM supplier_licenses
+    // 同一种、同一个号码、同一个有效期的已经登记着（「其他」还要名称相同）：
+    //   · 这次没带文件，或带的就是挂着的那一份（上次没收到结果、重新提交的）：不另记一份；
+    //   · 带了照片或 PDF、原来那张没有或不是这一份：是来补传的，撤下原来那张、登记带文件的这一张（证照不能改，换证也是这样）。
+    //     以前一律当成重复直接返回，页面提示「证照已登记」，补传的照片却没挂上（店主 2026-12-27）
+    const same = await tx<{ id: number; imageId: number | null; fileId: number | null }[]>`
+      SELECT id, image_id, file_id FROM supplier_licenses
       WHERE supplier_id = ${supplierId} AND kind = ${input.kind} AND license_no = ${input.licenseNo}
-        AND valid_until IS NOT DISTINCT FROM ${input.validUntil}::date AND removed_at IS NULL`;
-    if (dup) return;
+        AND valid_until IS NOT DISTINCT FROM ${input.validUntil}::date AND (kind <> 'other' OR name = ${input.name}) AND removed_at IS NULL
+      ORDER BY id FOR UPDATE`;
+    const attached = (l: { imageId: number | null; fileId: number | null }) => (imageId !== null ? Number(l.imageId) === Number(imageId) : Number(l.fileId) === Number(fileId));
+    if (same.length > 0 && ((imageId === null && fileId === null) || same.some(attached))) return;
+    // 这份文件在这张证照上登记过、后来换成了别的：多半是上次没收到回应的迟到重传，不能把后来换的顶掉；也不悄悄丢，明说怎么换回来。
+    // 现在这张没有文件的不算（挂上去不会顶掉谁的）
+    if (same.some((l) => l.imageId !== null || l.fileId !== null)) {
+      const [replaced] = await tx<{ id: number }[]>`
+        SELECT id FROM supplier_licenses
+        WHERE supplier_id = ${supplierId} AND kind = ${input.kind} AND license_no = ${input.licenseNo}
+          AND valid_until IS NOT DISTINCT FROM ${input.validUntil}::date AND (kind <> 'other' OR name = ${input.name})
+          AND removed_at IS NOT NULL AND (image_id = ${imageId} OR file_id = ${fileId}) LIMIT 1`;
+      if (replaced) throw conflict('LICENSE_FILE_REPLACED', '这份照片或 PDF 之前登记过，后来换成了现在这一份，这次没有改动。要换回来，请先撤下现在这张，再登记');
+    }
+    for (const l of same) {
+      const reason = l.imageId === null && l.fileId === null ? '补传照片或 PDF：换成带文件的这一张' : '换了照片或 PDF：换成新传的这一张';
+      await retireLicense(tx, { id: Number(l.id), kind: input.kind, licenseNo: input.licenseNo }, { id: supplierId, name: s.name }, reason, actor, ip);
+    }
     const [row] = await tx<{ id: number }[]>`
       INSERT INTO supplier_licenses (supplier_id, kind, name, license_no, valid_until, image_id, file_id, added_by)
       VALUES (${supplierId}, ${input.kind}, ${input.name}, ${input.licenseNo}, ${input.validUntil}, ${imageId}, ${fileId}, ${actor.id})
@@ -236,6 +255,19 @@ export async function addLicense(deps: Deps, supplierId: number, raw: unknown, a
   return admissionView(deps.sql, supplierId, todayIn(deps.config.timezone));
 }
 
+/** 撤下一张证照（供应商一行与这张证照已经锁住、还没撤下）：写撤下的人、时间、原因，记审计 */
+async function retireLicense(tx: Tx, l: { id: number; kind: string; licenseNo: string }, supplier: { id: number; name: string }, reason: string, actor: Actor, ip?: string) {
+  await tx`UPDATE supplier_licenses SET removed_by = ${actor.id}, removed_at = now(), remove_reason = ${reason} WHERE id = ${l.id}`;
+  await writeAudit(tx, {
+    staffId: actor.id,
+    action: 'supplier_license',
+    targetType: 'supplier',
+    targetId: supplier.id,
+    detail: { op: 'remove', supplier: supplier.name, licenseId: l.id, kind: l.kind, licenseNo: l.licenseNo, reason },
+    ip,
+  });
+}
+
 export async function removeLicense(deps: Deps, licenseId: number, raw: unknown, actor: Actor, ip?: string) {
   const { reason } = parse(RemoveInput, raw);
   const [l] = await deps.sql<{ supplierId: number }[]>`SELECT supplier_id FROM supplier_licenses WHERE id = ${licenseId}`;
@@ -246,15 +278,7 @@ export async function removeLicense(deps: Deps, licenseId: number, raw: unknown,
     const [row] = await tx<{ removedAt: string | null; kind: string; licenseNo: string }[]>`
       SELECT removed_at, kind, license_no FROM supplier_licenses WHERE id = ${licenseId} FOR UPDATE`;
     if (!row || row.removedAt) return; // 已经撤下了
-    await tx`UPDATE supplier_licenses SET removed_by = ${actor.id}, removed_at = now(), remove_reason = ${reason} WHERE id = ${licenseId}`;
-    await writeAudit(tx, {
-      staffId: actor.id,
-      action: 'supplier_license',
-      targetType: 'supplier',
-      targetId: supplierId,
-      detail: { op: 'remove', supplier: s.name, licenseId, kind: row.kind, licenseNo: row.licenseNo, reason },
-      ip,
-    });
+    await retireLicense(tx, { id: licenseId, kind: row.kind, licenseNo: row.licenseNo }, { id: supplierId, name: s.name }, reason, actor, ip);
   });
   return admissionView(deps.sql, supplierId, todayIn(deps.config.timezone));
 }
@@ -412,7 +436,8 @@ export function registerAdmissionRoutes(app: FastifyInstance, deps: Deps) {
     if (!l || !l.fileId) throw notFound('证照文件不存在');
     const file = await readFile(sql, deps.config, Number(l.fileId), 'supplier_license', { staffId: req.actor.id, via: 'erp.supplier_license' });
     if (!file) throw notFound('证照文件不存在');
-    attachment(reply, `证照-${l.licenseNo}.pdf`, file.mime);
+    // 点「查看」就在浏览器里打开，不下载到电脑上（店主 2026-12-27；与合同扫描件一样）
+    reply.header('content-type', file.mime).header('content-disposition', `inline; filename*=UTF-8''${encodeURIComponent(`证照-${l.licenseNo}.pdf`)}`);
     return reply.send(file.data);
   });
   app.post('/api/inventory/suppliers/:id/admission', { preHandler: guard('inventory.approve') }, async (req) => setAdmission(deps, parse(idParam, req.params).id, req.body, req.actor, req.ip));

@@ -1,4 +1,4 @@
-// 技师项目照全品类价目表的「按摩及助浴」自动同步（店主 2026-12-26「补上并开始开发」，docs/PRICE_CATALOG.md 第 18 节，PC38–PC46）：
+// 技师项目照全品类价目表的「按摩及助浴」自动同步（店主 2026-12-26「补上并开始开发」，docs/PRICE_CATALOG.md 第 19 节，PC38–PC46）：
 //   · 切换生效：两边都有的名称、时长、钟型、价格照价目表；没有的新建、分类照同板块的老项目；不在表里的停用；全半角括号当一样；
 //   · 停不停：有人在做、有预约的等空下来再停（每分钟的任务）；次卡没用完的先不停；店主重新启用的不会又被停；
 //   · 切换前给人看的名单：看过以后有变化的拒绝；分类认不准的要选；空的按摩表拦下；第二家店的不动收银项目；
@@ -70,7 +70,8 @@ interface Item {
 }
 const item = async (id: number) =>
   (await ctx.sql<Item[]>`SELECT id::int AS id, name, category, duration_minutes, clock_kind, active, catalog_managed, catalog_stop_at AS stop_at FROM service_items WHERE id = ${id}`)[0]!;
-const named = (name: string) => ctx.sql<Item[]>`SELECT id::int AS id, name, category, duration_minutes, clock_kind, active, catalog_managed, catalog_stop_at AS stop_at FROM service_items WHERE name = ${name} ORDER BY id`;
+const named = (name: string) =>
+  ctx.sql<Item[]>`SELECT id::int AS id, name, category, duration_minutes, clock_kind, active, catalog_managed, catalog_stop_at AS stop_at FROM service_items WHERE name = ${name} ORDER BY id`;
 const tiers = async (id: number) =>
   Object.fromEntries((await ctx.sql<{ tier: string; price: number }[]>`SELECT tier, price FROM service_item_prices WHERE item_id = ${id} ORDER BY tier`).map((r) => [r.tier, Number(r.price)]));
 const rules = (body: Record<string, unknown>) => api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/rules', body);
@@ -81,7 +82,8 @@ const dispatch = async (visitId: number, itemId: number) => {
   expect(r.status, JSON.stringify(r.body)).toBe(200);
 };
 const commissionBase = async () =>
-  (((await get(`/api/reports/technicians?from=${date}&to=${date}`)) as { rows: { techNo: string; commission: { base: number } }[] }).rows.find((r) => r.techNo === '81')?.commission.base ?? 0) as number;
+  (((await get(`/api/reports/technicians?from=${date}&to=${date}`)) as { rows: { techNo: string; commission: { base: number } }[] }).rows.find((r) => r.techNo === '81')?.commission.base ??
+    0) as number;
 const stopAudits = () => ctx.sql<{ staffId: number | null; label: string }[]>`
   SELECT staff_id::int AS staff_id, detail->>'label' AS label FROM audit_logs WHERE action = 'price_catalog' AND detail->>'action' = 'items_stop' ORDER BY id`;
 const names = (rows: readonly { name: string }[]) => rows.map((r) => r.name).sort();
@@ -113,7 +115,9 @@ test('切换生效：同步、新建、停用、恢复', async ({ step }) => {
     expect((await rules({ enabled: true })).status).toBe(200);
     expect((await post(`/api/clockroom/technicians/${tech}/state`, { action: 'sign_in' }, ctx.clerk)).status).toBe(200);
     const perMinute = { boards: [{ key: 'spa', name: 'SPA', professional: 190, premium: 210 }], categories: { SPA身体: 'spa' }, items: {} };
-    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/commission', { rules: { base: { kind: 'percent', rateBp: 4000 }, designatedBonus: 0, items: {}, perMinute } })).status).toBe(200);
+    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/commission', { rules: { base: { kind: 'percent', rateBp: 4000 }, designatedBonus: 0, items: {}, perMinute } })).status).toBe(
+      200,
+    );
     const old = await enter();
     const [bill] = await ctx.sql<{ id: number }[]>`SELECT bill_id::int AS id FROM visits WHERE id = ${old}`;
     await ctx.sql`

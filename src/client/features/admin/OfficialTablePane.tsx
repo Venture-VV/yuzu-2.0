@@ -1,5 +1,5 @@
 // 价目与套餐 · 技师项目正式表（技师项目与提成 12.08 第 3 批，docs/TECH_COMMISSION_1208.md 第 6 节）：
-//   · 有生效中的全品类价目表时（店主 2026-12-26，docs/PRICE_CATALOG.md 第 18 节）：照它的「按摩及助浴价格」核对。切换生效、改价目时已经自动同步，
+//   · 有生效中的全品类价目表时（店主 2026-12-26，docs/PRICE_CATALOG.md 第 19 节）：照它的「按摩及助浴价格」核对。切换生效、改价目时已经自动同步，
 //     都对得上时这里是空的；列出来的点「套用」照价目表再同步一次；分类认不准的选一个；次卡、兑换券没用完、先不停的能自己点停；
 //   · 还没有生效的价目表时，按正式表核对项目：正式表一行对系统里的一个项目，列出要改的分类、时长、钟型与要新建的；点「套用」才改，已有项目的价格不动（TK15），
 //     缺时长、价格的列为待补（TK16）。套用带核对时的摘要与操作编号：核对后有人改过项目就拒绝；
@@ -15,13 +15,13 @@ import { api, errorMessage, isRejected } from '../../lib/api';
 import { createLocalOps } from '../../lib/localOps';
 import { useCatalog } from '../../lib/queries';
 import { formatDateTime, uuid } from '../../lib/utils';
+import { invalidateDomain } from '../../lib/queryDomains';
 import { DataTable, type DataColumn } from '../../components/DataTable';
 import { Money } from '../../components/Money';
 import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Notice, SectionTitle, Segmented, Select } from '../../components/ui';
 import { DialogActions, optionList } from './formParts';
-import { itemRoomGroupsKey } from './ItemRoomGroupsPane';
 import { useSaving } from './useSaving';
 import { PendingResend, useLocalOpSave } from './localOpSave';
 
@@ -64,7 +64,7 @@ function OfficialTableCard() {
     refused: '那一次没有套用',
     onSaved: (r) => {
       qc.setQueryData(PLAN_KEY, r.plan);
-      void qc.invalidateQueries({ queryKey: ['catalog'] });
+      void invalidateDomain(qc, 'prices', { keep: PLAN_KEY });
       setPicks({});
       toast({ tone: 'success', title: `${r.replayed ? '这一次之前已经套用过：' : '已套用：'}改了 ${r.updated} 个、新建 ${r.created} 个${r.stopped ? `、停用 ${r.stopped} 个` : ''}` });
     },
@@ -106,14 +106,19 @@ function OfficialTableCard() {
     runStop(async () => {
       await api.post(STOP_URL, { itemIds: [r.itemId] });
       setStopping(null);
-      await Promise.all([q.refetch(), qc.invalidateQueries({ queryKey: ['catalog'] }), qc.invalidateQueries({ queryKey: itemRoomGroupsKey })]);
+      await invalidateDomain(qc, 'prices');
       toast({ tone: 'success', title: `「${r.name}」已停用` });
     });
 
   const columns: DataColumn<OfficialPlanRow>[] = [
     { key: 'name', header: byPrice ? '项目' : '正式表项目', className: 'pl-4', cell: (r) => <span className="font-semibold">{r.name}</span> },
     { key: 'cat', header: '分类', cellClassName: 'text-ink-2', cell: (r) => r.category },
-    { key: 'min', header: '时长', cellClassName: 'num text-ink-2', cell: (r) => (r.minutes ? `${r.minutes} 分钟${r.clockKind ? ` · ${CLOCK_KIND_LABELS[r.clockKind]}` : ''}` : byPrice ? '—' : '待补') },
+    {
+      key: 'min',
+      header: '时长',
+      cellClassName: 'num text-ink-2',
+      cell: (r) => (r.minutes ? `${r.minutes} 分钟${r.clockKind ? ` · ${CLOCK_KIND_LABELS[r.clockKind]}` : ''}` : byPrice ? '—' : '待补'),
+    },
     {
       key: 'price',
       header: byPrice ? '价目表价格（专业 / 资深）' : '正式表价格（专业 / 资深）',
@@ -191,7 +196,8 @@ function OfficialTableCard() {
           </p>
         ) : (
           <p className="mt-1 text-[12.5px] text-ink-3">
-            全品类价目表还没有生效，先按门店正式表《汤崎技师项目1.xlsx》（2026-12-08）共 {plan.rows.length} 项核对。名称不管空格对系统里的项目：已有的改分类、时长、钟型并标「需要技师」，<b>价格一律不动</b>
+            全品类价目表还没有生效，先按门店正式表《汤崎技师项目1.xlsx》（2026-12-08）共 {plan.rows.length} 项核对。名称不管空格对系统里的项目：已有的改分类、时长、钟型并标「需要技师」，
+            <b>价格一律不动</b>
             （价格待定）；系统里没有的按正式表的价格新建；缺时长、价格的列为待补。由全品类价目表管的项目只改钟型。
           </p>
         ))}
@@ -266,13 +272,9 @@ function OfficialTableCard() {
         open={stopping !== null}
         onClose={() => setStopping(null)}
         title={`停用「${stopping?.name ?? ''}」`}
-        footer={
-          <DialogActions busy={stopBusy} onCancel={() => setStopping(null)} onConfirm={() => stopping && void stop(stopping)} label="停用" danger testId="official-stop-confirm" />
-        }
+        footer={<DialogActions busy={stopBusy} onCancel={() => setStopping(null)} onConfirm={() => stopping && void stop(stopping)} label="停用" danger testId="official-stop-confirm" />}
       >
-        <p className="text-[13px] text-ink-2">
-          客人手里还有能用在它上面的次卡或兑换券没用完。停用以后前台开不了这个项目，那几张卡、券就抵不了它；历史单据照旧。以后加回价目表，恢复成原来这个项目。
-        </p>
+        <p className="text-[13px] text-ink-2">客人手里还有能用在它上面的次卡或兑换券没用完。停用以后前台开不了这个项目，那几张卡、券就抵不了它；历史单据照旧。以后加回价目表，恢复成原来这个项目。</p>
       </Dialog>
     </Card>
   );
@@ -301,7 +303,7 @@ function CategoryKeysCard() {
       // 设置是整份覆盖（同一份原样再存结果一样），没收到回话的再点一次即可
       await api.put('/api/admin/catalog/category-keys', cur);
       setDraft(null);
-      await qc.invalidateQueries({ queryKey: ['catalog'] });
+      await invalidateDomain(qc, 'prices');
       toast({ tone: 'success', title: '分类快捷键已保存' });
     });
   const official = () => setDraft(Object.fromEntries(TANGQI_CATEGORIES.slice(0, CATEGORY_HOTKEYS.length).map((n, i) => [n, CATEGORY_HOTKEYS[i]!])));
@@ -334,7 +336,15 @@ function CategoryKeysCard() {
         {names.map((n) => (
           <label key={n} className="flex items-center gap-2 text-[13px]">
             <span className="min-w-0 flex-1 truncate font-semibold">{n}</span>
-            <Select value={cur[n] ?? ''} disabled={busy} onChange={(e) => setKey(n, e.target.value)} aria-label={`${n} 的快捷键`} fullWidth={false} className="h-9 w-24 shrink-0" data-testid={`category-key-${n}`}>
+            <Select
+              value={cur[n] ?? ''}
+              disabled={busy}
+              onChange={(e) => setKey(n, e.target.value)}
+              aria-label={`${n} 的快捷键`}
+              fullWidth={false}
+              className="h-9 w-24 shrink-0"
+              data-testid={`category-key-${n}`}
+            >
               <option value="">不设</option>
               {optionList(CATEGORY_HOTKEYS, (k) => [k, `${k}${used.has(k) && cur[n] !== k ? '（换过来）' : ''}`])}
             </Select>

@@ -204,6 +204,54 @@ test.describe('ERP 供应链优化 P03（2026-12-09）', () => {
     expect((await page.request.put(`/api/inventory/suppliers/${sup.id}`, { data: { code, name, active: false } })).ok()).toBe(true);
   });
 
+  test('店主 2026-12-27：证照点得开 → 没传照片的写明、当场补传，点开看得到照片；「补登 / 换证」填了没登记，点「保存」拦下', async ({ page }) => {
+    const tag = String(Date.now()).slice(-6);
+    const code = `ZP${tag}`;
+    const name = `E2E 证照照片 ${tag}`;
+    const licNo = `91PIC${tag}`;
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+    await login(page);
+    const list = (await (await page.request.post('/api/inventory/suppliers', { data: { code, name } })).json()) as { id: number; code: string }[];
+    const sup = list.find((x) => x.code === code)!;
+    expect((await page.request.post(`/api/inventory/suppliers/${sup.id}/licenses`, { data: { kind: 'business', licenseNo: licNo } })).ok()).toBe(true);
+
+    await page.goto('/erp/info/suppliers');
+    await page.getByRole('button', { name: new RegExp(code) }).click();
+    const edit = page.getByRole('dialog', { name: new RegExp(`编辑供应商 · ${name}`) });
+    const row = edit.getByTestId('supplier-licenses').getByRole('button', { name: new RegExp(licNo) });
+    // 只登记了号码：列表上就写明没传照片，点开也写明，补传不用重新填号码
+    await expect(row).toContainText('没传照片');
+    await row.click();
+    const view = page.getByRole('dialog', { name: `营业执照 · ${licNo}` });
+    await expect(view.getByTestId('license-no-media')).toContainText('没有传照片');
+    await view.getByTestId('license-media-file').setInputFiles({ name: 'license.png', mimeType: 'image/png', buffer: png });
+    const photo = view.getByTestId('license-photo');
+    await expect(photo).toBeVisible();
+    await expect.poll(() => photo.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+    await expect(view.getByTestId('license-no-media')).toHaveCount(0);
+    await view.getByRole('button', { name: '关闭' }).last().click();
+    await expect(view).toHaveCount(0);
+    // 还是一张（没有多记），写着「查看照片」，再点开照样看得到
+    await expect(edit.getByTestId('supplier-licenses').getByRole('listitem')).toHaveCount(1);
+    await expect(row).toContainText('查看照片');
+    await row.click();
+    await expect(view.getByTestId('license-photo')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(view).toHaveCount(0);
+
+    // 「补登 / 换证」里选了文件、没点「登记证照」就点「保存」：拦下写明；收起以后能存
+    await edit.getByTestId('license-fill-open').click();
+    await edit.getByTestId('license-no').fill('HALF-1');
+    await edit.getByRole('button', { name: '保存' }).click();
+    await expect(edit.getByText(/填的证照还没登记/)).toBeVisible();
+    await edit.getByRole('button', { name: '收起' }).click();
+    await edit.getByRole('button', { name: '保存' }).click();
+    await expect(edit).toBeHidden();
+
+    // 用完停用（不留在别的用例的下拉里）
+    expect((await page.request.put(`/api/inventory/suppliers/${sup.id}`, { data: { code, name, active: false } })).ok()).toBe(true);
+  });
+
   test('需求 10：按模板导入供应商 → 只有问题行没有可写的、可以取消导入 → 提醒有问题的供应商、只导入没问题的（新建待审核） → 已有的选覆盖才更新 → 批量准入勾不了没执照的 → 档案里看得到入库资料', async ({
     page,
   }) => {

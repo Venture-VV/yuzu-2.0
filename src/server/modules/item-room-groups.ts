@@ -39,7 +39,8 @@ import { auditOp } from '../lib/op-audit';
 import { lockSettings } from '../lib/rule-settings';
 import { DEFAULT_STORE_ID, runInStore } from '../lib/store-context';
 import { idParam, parse } from '../lib/validate';
-import { entriesOf, lockStoreCatalog, syncGroupAssignToMassageTypes, usageItemIds } from './price-catalog';
+import { entriesOf, lockStoreCatalog, runMassageTypesSync, usageItemIds } from './price-catalog';
+import { productWrite } from './product-library-hook';
 
 /** 项目分类的保存（加、改名、排序、删除、归类）串行：全公司一把 */
 const lockGroups = (tx: Tx) => tx`SELECT pg_advisory_xact_lock(hashtext('item_room_groups'))`;
@@ -362,7 +363,7 @@ async function assignItems(deps: Deps, raw: unknown, ctx: OpContext) {
       },
     });
   });
-  await syncGroupAssignToMassageTypes(deps, ctx, itemIds);
+  await runMassageTypesSync(deps, ctx, '改按摩项目归类', { itemIds });
 }
 
 /**
@@ -429,7 +430,7 @@ export function registerItemRoomGroupRoutes(app: FastifyInstance, deps: Deps) {
     return itemRoomGroupsAdmin(deps.sql);
   });
   // 停用收银项目：与「消费项目」里停用同一个权限
-  app.post('/api/admin/item-room-groups/stop-outside', { preHandler: guard('catalog.manage') }, async (req) => {
+  app.post('/api/admin/item-room-groups/stop-outside', { preHandler: guard('catalog.manage'), ...productWrite(deps, '停用不在价目表里的项目') }, async (req) => {
     await stopOutside(deps, req.body, ctxOf(req));
     wakeGuestMassageCatalogWatchers();
     return itemRoomGroupsAdmin(deps.sql);

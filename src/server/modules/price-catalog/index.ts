@@ -38,17 +38,22 @@ import { registerPriceCatalogEditRoutes } from './edit';
 import { lockStoreCatalog, registerPriceLinkRoutes, syncCatalogItems } from './links';
 import { parsePriceCatalog, PriceFileError } from './parse';
 import { priceSheet, priceSheets } from './sheet-io';
-import { activePriceCatalog, entriesOf, priceCatalogOverview, priceCatalogSet, rowOf } from './read';
+import { activePriceCatalog, entriesOf, PRICE_LIVE_ENTRY, priceCatalogOverview, priceCatalogSet, retiredRoomCodes, roomEntryKey, rowOf } from './read';
 import { backfillStoreLinkedCodes, storeLinkedRows } from './store-linked';
-import { massageState, sweepCatalogStops } from './massage-sync';
+import { assertChoices, assertMassageListed, lockServiceItems, massageState, sectionOf, sweepCatalogStops, type MassageState } from './massage-sync';
 import { alignPriceItemCategories } from './materialize';
-import { buildImportRoomSyncPreview, diffTouchedMatrixGroups, syncGroupAssignToMassageTypes, syncItemRoomsToMassageTypes, syncMatrixToMassageItems, updateDraftRoomSyncPlan } from './room-sync';
+import { buildImportRoomSyncPreview, diffTouchedMatrixGroups } from './room-sync';
+import { registerPriceSyncRoutes, runDraftPlanSync, runLeisureSync, runMassageTypesSync, runRoomsSync } from './sync-run';
 import type { Db, Tx } from '../../db';
 import { usageItemIds } from './audit';
 // 商品库（modules/product-library）读门票、餐段连同它们的门店编码用 storeLinkedRows
-export { activePriceCatalog, alignPriceItemCategories, massageState, sweepCatalogStops, syncCatalogItems, backfillPriceItemCodes, backfillStoreLinkedCodes, storeLinkedRows };
+export { activePriceCatalog, alignPriceItemCategories, sweepCatalogStops, backfillPriceItemCodes, backfillStoreLinkedCodes, storeLinkedRows };
+// 技师项目正式表（modules/catalog-official，第 19 节）照生效中的价目表核对、套用
+export { assertChoices, assertMassageListed, lockServiceItems, massageState, runRoomsSync, sectionOf, syncCatalogItems, type MassageState };
 // 按摩项目分类（modules/item-room-groups，XF7）认价目表里的项目、停用不在价目表里的：读条目、门店锁、「开单即占用」在用的项目；双向同步支持房型
-export { diffTouchedMatrixGroups, entriesOf, lockStoreCatalog, syncGroupAssignToMassageTypes, syncItemRoomsToMassageTypes, syncMatrixToMassageItems, usageItemIds };
+// 商品库、价格表导入：还管着的条目用同一句条件；房型沿用以前在价目表里发的编码
+export { PRICE_LIVE_ENTRY, retiredRoomCodes, roomEntryKey };
+export { diffTouchedMatrixGroups, entriesOf, lockStoreCatalog, runLeisureSync, runMassageTypesSync, usageItemIds };
 
 const FileFields = z.object({
   fileName: z.string().trim().min(1, '缺少文件名').max(120, '文件名太长'),
@@ -270,13 +275,12 @@ export async function importPriceCatalog(deps: Deps, raw: unknown, ctx: OpContex
   });
   if (!imported.replayed) {
     const carryExisting = f.mode === 'append' || Boolean(f.sheet && f.sheet !== 'massage');
-    await updateDraftRoomSyncPlan(deps.sql, {
+    await runDraftPlanSync(deps, ctx, `导入「${imported.view.title}」`, {
       setId: imported.setId,
       replacedDraftId: imported.replacedDraftId,
       carryExisting,
       validEntryKeys: imported.activeMassageKeys,
-      assignments: f.roomGroupAssignments,
-      staffId: ctx.actor.id,
+      ...(f.roomGroupAssignments ? { assignments: f.roomGroupAssignments } : {}),
     });
   }
   return imported.view;
@@ -334,4 +338,5 @@ export function registerPriceCatalogRoutes(app: FastifyInstance, deps: Deps) {
   app.get('/api/price-catalog/active', { preHandler: guardAny('frontdesk.read', 'catalog.manage') }, async () => activePriceCatalog(deps.sql));
   registerPriceCatalogEditRoutes(app, deps);
   registerPriceLinkRoutes(app, deps);
+  registerPriceSyncRoutes(app, deps);
 }

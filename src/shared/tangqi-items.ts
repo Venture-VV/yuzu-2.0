@@ -102,7 +102,7 @@ export const officialNameKey = (name: string) => name.replace(/\s+/g, '').replac
 
 /**
  * 核对的一行：same 已一致、update 要改名称 / 时长 / 钟型 / 分类、create 系统里没有要新建、skip 不处理（缺资料、待定价、同名几个）；
- * outside 价目表里没有（照生效中的价目表核对时才有，docs/PRICE_CATALOG.md 第 18 节）
+ * outside 价目表里没有（照生效中的价目表核对时才有，docs/PRICE_CATALOG.md 第 19 节）
  */
 export interface OfficialPlanRow {
   /** 一行一个：价目表的名称键、正式表的名称，价目表里没有的是 item:编号 */

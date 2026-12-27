@@ -147,11 +147,10 @@ describe('商品库：统一建档与 SKU 编码（店主 2026-12-11）', () => 
       const ov = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog')).body as PriceCatalogOverview;
       const act = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/activate', { draftId: ov.draft!.id, opKey: randomUUID(), countReason: '用例：合成的表格条数与原表不同' });
       expect(act.status, JSON.stringify(act.body)).toBe(200);
-      const res = await sync();
-      expect(res.coded).toBeGreaterThan(10);
-      expect(res.pending).toBe(0);
-
+      // 切换生效时商品库当场跟上（店主 2026-12-26）：回包回来编码就在，再同步没有剩下的
       const lib = await library();
+      expect(lib.products.filter((x) => x.codeOrigin === 'price').length).toBeGreaterThan(10);
+      expect(await sync()).toMatchObject({ coded: 0, pending: 0 });
       const active = ((await api(ctx.app, ctx.owner, 'GET', `/api/admin/price-catalog/sets/${draft.id}`)).body as PriceCatalogSet).entries.filter((e) => e.itemCode);
       expect(active.length).toBeGreaterThan(15);
       for (const e of active) {
@@ -370,7 +369,8 @@ describe('商品库：统一建档与 SKU 编码（店主 2026-12-11）', () => 
     expect(list[0]!.at(-1)).toBe('导入能改');
     const row = list.find((r) => r[1] === spa.skuCode)!;
     expect(row[0]).toBe(String(spa.id));
-    expect(row).toEqual(expect.arrayContaining([spa.skuCode, 'AM-02', '康美理疗', 'SPA', '泰式 SPA', '专业 ¥499.00 / 资深 ¥599.00', '在用', '消费项目', '商品库', '美团同款']));
+    // 前面切换价目表时表里没有它，照规则自动停用（店主 2026-12-26，docs/PRICE_CATALOG.md 第 19 节），商品库跟着写停用
+    expect(row).toEqual(expect.arrayContaining([spa.skuCode, 'AM-02', '康美理疗', 'SPA', '泰式 SPA', '专业 ¥499.00 / 资深 ¥599.00', '停用', '消费项目', '商品库', '美团同款']));
     expect(list.length - 1).toBe(lib.products.length);
     const tiers = grid(sheets[3]!);
     // 90 分钟、没标钟型：按单双钟分界（默认 70 分钟）算双钟，多出加单钟（半个项目）的 -4、-5，价格是那一档的一半（店主 2026-12-15）

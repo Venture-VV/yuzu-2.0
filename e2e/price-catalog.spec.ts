@@ -240,7 +240,7 @@ test.describe('价目表录入 第三批：编辑与校验', () => {
     await root.getByTestId('price-catalog-only').selectOption('active');
 
     // 切换生效：合成的表娱乐只有 1 项，条数对不上，要写原因；按摩导进来几项就是几项（PC43）。
-    // 弹窗里先列这次技师项目会新建、停用哪几个（docs/PRICE_CATALOG.md 第 18 节）：另建一个不在表里的，切换以后自动停
+    // 弹窗里先列这次技师项目会新建、停用哪几个（docs/PRICE_CATALOG.md 第 19 节）：另建一个不在表里的，切换以后自动停
     const stray = `演练旧项目${Date.now() % 100000}`;
     const strayBody = { name: stray, category: '演练', technicianRequired: true, durationMinutes: 60, price: 19800 };
     expect((await page.request.post('/api/items', { data: strayBody })).ok()).toBe(true);

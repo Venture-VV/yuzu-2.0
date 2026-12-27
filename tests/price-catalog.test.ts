@@ -376,9 +376,7 @@ test('价目表录入 第三批：编辑与校验', async ({ step }) => {
 
     // 切换生效：娱乐的条数与表格（8 项）对不上，要写原因；按摩导进来几项就是几项，不用写（PC43）
     const foosball = ((await api(ctx.app, ctx.owner, 'GET', `/api/admin/price-catalog/sets/${draft.id}`)).body as PriceCatalogSet).entries.find((e) => e.name === '手动足球')!;
-    expect(
-      (await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${foosball.id}/active`, { opKey: randomUUID(), version: foosball.version, active: false })).status,
-    ).toBe(200);
+    expect((await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${foosball.id}/active`, { opKey: randomUUID(), version: foosball.version, active: false })).status).toBe(200);
     const short = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/activate', { opKey: randomUUID(), draftId: draft.id });
     expect(short.status).toBe(422);
     expect(short.body.error.code).toBe('PRICE_COUNT_MISMATCH');

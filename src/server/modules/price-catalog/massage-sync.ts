@@ -1,4 +1,4 @@
-// 技师项目照价目表的「按摩及助浴」自动同步（店主 2026-12-26，docs/PRICE_CATALOG.md 第 18 节，PC38–PC46；迁移 1155、1156）。
+// 技师项目照价目表的「按摩及助浴」自动同步（店主 2026-12-26，docs/PRICE_CATALOG.md 第 19 节，PC38–PC46；迁移 1155、1156）。
 // 切换生效、整体回滚、改生效中的一项、「技师项目正式表」里点套用，写的都是这里算出来的同一份：
 //   · 两边都有的：名称、时长按价目表；钟型标反了的改回按时长算；停用着的恢复在用（还是原来那个项目）；
 //   · 价目表有、系统没有的：先找同名的（空格、大小写、全半角括号不管，停用着的也找），找不到才新建；换了板块、改了括号的还是原来那个；
@@ -13,7 +13,7 @@
 import { CLOCK_KIND_LABELS, type ClockKind } from '@shared/catalog';
 import { itemClockCategory } from '@shared/clockroom';
 import { priceCategoriesOf, priceNameKey, PRICE_NOT_ITEM_KINDS, type PriceCatalogEntry, type PriceCategory } from '@shared/price-catalog';
-import { type PriceItemChoice, type PriceItemHeld, type PriceItemPlan } from '@shared/price-item-sync';
+import type { PriceItemChoice, PriceItemHeld, PriceItemPlan } from '@shared/price-item-sync';
 import { officialNameKey } from '@shared/tangqi-items';
 import type { Db, Sql, Tx } from '../../db';
 import { writeAudit } from '../../lib/audit';
@@ -23,6 +23,7 @@ import { hashRequest } from '../../lib/idempotency';
 import { currentStoreId, DEFAULT_STORE_ID, runInStore } from '../../lib/store-context';
 import { withTx } from '../../lib/tx';
 import { loadClockroomRules } from '../clockroom';
+import { wakeGuestMassageCatalogWatchers } from '../guest-massage-live';
 import { businessDay } from '../settings';
 import { usageItemIds } from './audit';
 import { entriesOf } from './read';
@@ -238,7 +239,22 @@ export async function massageState(db: Db | Tx, entries: PriceCatalogEntry[], ch
   const gone: { item: ItemRow; key: string | null }[] = [];
   const rows: MassageRow[] = [];
   for (const { key, e, c, item, linked, relink } of matched) {
-    const base = { key, e, c, item, linked, relink, patch: {} as ItemPatch, category: item?.category ?? '', categoryKept: false, clock: clockOf(minutesOf(e)), changes: [] as string[], choose: null, misfit: null, note: '' };
+    const base = {
+      key,
+      e,
+      c,
+      item,
+      linked,
+      relink,
+      patch: {} as ItemPatch,
+      category: item?.category ?? '',
+      categoryKept: false,
+      clock: clockOf(minutesOf(e)),
+      changes: [] as string[],
+      choose: null,
+      misfit: null,
+      note: '',
+    };
     if (!sellable(e)) {
       const pending = e.active && e.orderable;
       if (item?.active && (!pending || item.catalogManaged)) gone.push({ item, key });
@@ -490,7 +506,7 @@ export async function priceItemPlan(db: Db, setId: number): Promise<PriceItemPla
 export async function sweepCatalogStops(sql: Sql): Promise<number> {
   const waiting = await sql<{ id: number }[]>`SELECT id FROM service_items WHERE catalog_stop_at IS NOT NULL LIMIT 1`;
   if (waiting.length === 0) return 0;
-  return runInStore(DEFAULT_STORE_ID, () =>
+  const stopped = await runInStore(DEFAULT_STORE_ID, () =>
     withTx(sql, async (tx) => {
       await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`price_catalog:${DEFAULT_STORE_ID}`}, 0))`;
       const [set] = await tx<{ id: number }[]>`SELECT id FROM price_catalog_sets WHERE store_id = ${DEFAULT_STORE_ID} AND status = 'active' FOR SHARE`;
@@ -509,4 +525,7 @@ export async function sweepCatalogStops(sql: Sql): Promise<number> {
       return free.length;
     }),
   );
+  // 停了的，对客按摩平板跟着重取
+  if (stopped) wakeGuestMassageCatalogWatchers();
+  return stopped;
 }

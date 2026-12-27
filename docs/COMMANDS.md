@@ -14,6 +14,7 @@ npm run typecheck && npm run build          # 类型检查与构建
 npm run lint                               # 工程治理二期（CI 跑，一秒内）：oxlint 查会出错的写法（缺 key、多余的非空断言、没用到的表达式……），配置 .oxlintrc.json；能自动改的 npx oxlint --fix；小程序线的目录不查
 npm run check:bundle                       # 工程治理二期（CI 跑，要先 npm run build）：首屏主包不超过上限（scripts/governance-baseline.json 的 entryChunkMaxKb）
 npm run check:code                         # 8.1.3 代码整洁检查（CI 跑）：没用到的导入与变量、事务里没等结果的查询、只用到类型的导入写成 import type；小程序线的目录不查
+node scripts/check-data-consumers.mjs --show service_items   # 改价格、名称、上下架以前先看：这张表谁写、谁读、写完刷哪里（docs/DATA_CONSUMERS.md）；不带参数就是 check:code 第 13–15 条
 npm run check:docs                         # 工程治理一期（docs/GOVERNANCE.md，CI 跑）：AGENTS.md 的体积预算、指不到文件的相对链接、引用了不存在的文档、docs/README.md 的索引、开发约定小节；加了文档跑 npm run check:docs -- --fix 重新生成索引
 npm run check:gov                          # 工程治理一期（CI 跑，约 5 秒）：治理基线 scripts/governance-baseline.json，只许持平或下降——分层、页面里的十六进制颜色与手写字号、超过 1,500 行的文件、没人引用的导出（knip）、重复率（jscpd）；清掉一批后 -- --update 收紧
 npm run format                             # 8.1.3 排版（Prettier 固定版本，.prettierrc.json）；提交前跑一次，CI 跑 npm run format:check；小程序线的目录、迁移、静态资源不排（.prettierignore）
@@ -95,6 +96,7 @@ node dist/server/cli.js membership-daily               # 会员到期处理与�
 ```bash
 node dist/server/cli.js import-hand-tags --store-list   # 预览导入店主 747 个真实柜号；--apply 才写入（真实业务数据，门店环境须店主同意）
 node dist/server/cli.js price-audit                    # 8.1.34 价目核对：收银项目与全品类价目表对不上的地方（只读）；--apply 只停用门票项目、与已对接项目同名的两类（不删，docs/PRICE_V8134.md）。老的 import-price-list 已删，价目在后台「全品类价目表」导入
+node dist/server/cli.js room-legacy-prices             # 哪些房还按旧「房间价格」收房费（只读，每家店各列一份；docs/ROOM_PRICE_TABLE.md 第 4.7 节）。后台「房间 → 价格表」顶上是同一份
 node dist/server/cli.js import-legacy <原始.xlsx> --operator <店主账号>   # 预览导入 8–10 月旧账（四份原始 Excel 之一）的只读对照；--apply 才写入（真实业务数据，门店环境须店主同意；不进正式账）
 node dist/server/cli.js void-legacy-import <导入编号> --operator <店主账号> --reason <原因>   # 作废一次 8–10 月旧账只读导入（页面上不再显示，不删，v0.7.10）
 node dist/server/cli.js import-opening <余额.csv> --operator <店主账号> --control 人数,本金,赠金,累计充值 [--exclude <排除清单.csv>]

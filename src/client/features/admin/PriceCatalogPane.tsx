@@ -54,6 +54,7 @@ import { ReasonDialog } from '../../components/ReasonDialog';
 import { Badge, Button, Card, Input, Notice, SectionTitle, Segmented, Select, Skeleton } from '../../components/ui';
 import { DishManageLink } from '../../components/DishManageLink';
 import { ErpPendingPanel } from '../../components/ErpPendingPanel';
+import { PriceSyncNotice } from '../../components/PriceSyncNotice';
 import { ChangeLines, PriceEntryDialog, PriceEntryHistory } from './PriceEntryDialog';
 import { PriceCategoryChecks } from './PriceCategoryChecks';
 import { PriceLinksCard } from './PriceLinksCard';
@@ -95,6 +96,7 @@ export function PriceCatalogPane() {
 
   return (
     <div className="space-y-4" data-testid="price-catalog">
+      <PriceSyncNotice />
       {/* 导入、整体回滚结果不确定时（断网、超时）：查回、按原内容重新提交（同一编号）或确认作废，不另起一笔 */}
       <ErpPendingPanel types={PENDING_TYPES} className="space-y-2" onFound={() => void invalidatePriceCaches(qc)} />
       <ImportCard initial={moduleSheet} onImported={() => setWhich('draft')} />
@@ -471,7 +473,7 @@ function SetActions({ shown, previous, onDone }: { shown: PriceCatalogSetSummary
   const [leisure, setLeisure] = useState<LeisureSyncResult | null>(null);
   const [roomSync, setRoomSync] = useState<PriceRoomSyncResult | null>(null);
   const mismatches = countMismatches(shown.counts);
-  // 切换以前先看：技师项目会新建、停用哪几个（第 18 节）；每次打开都重新核对
+  // 切换以前先看：技师项目会新建、停用哪几个（第 19 节）；每次打开都重新核对
   const itemPlan = useQuery({
     queryKey: [...setKey(shown.id), 'item-plan'],
     queryFn: () => api.get<PriceItemPlan>(`/api/admin/price-catalog/sets/${shown.id}/item-plan`),
@@ -513,10 +515,6 @@ function SetActions({ shown, previous, onDone }: { shown: PriceCatalogSetSummary
       onDone(which);
       if (r.leisure) setLeisure(r.leisure);
       if (r.roomSync) setRoomSync(r.roomSync);
-      if (r.leisure?.created.length || r.leisure?.types.length) {
-        // 台位、计费变了：房态、休闲娱乐、空间台账跟着刷新
-        for (const queryKey of [['usages'], ['room-center'], ['admin', 'spaces'], ['admin', 'usage-rules']]) void qc.invalidateQueries({ queryKey });
-      }
     } catch (e) {
       setError(e instanceof UncertainError ? '结果待确认：已记在本机，请在页面上方查回、按原内容重新提交或作废，不要再点一次' : errorMessage(e));
       setOpen(null);
@@ -834,7 +832,7 @@ function ImportCard({ initial, onImported }: { initial: PriceSheet | null; onImp
       setFile(null);
       setDropped(null);
       onImported();
-      await qc.invalidateQueries({ queryKey: overviewKey });
+      await invalidatePriceCaches(qc);
     } catch (e) {
       if (e instanceof UncertainError) {
         setError('导入结果待确认：已记在本机，请在页面上方查回、按原内容重新提交或作废，不要换了文件再导入');

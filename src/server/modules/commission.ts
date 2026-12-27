@@ -124,7 +124,7 @@ export interface CommissionLine {
 }
 
 /**
- * 明细那个项目挂单时的分类、时长（店主 2026-12-26，docs/PRICE_CATALOG.md 第 18 节，PC44）：照价目表改过时长、分类的，改之前挂的单按改之前的算
+ * 明细那个项目挂单时的分类、时长（店主 2026-12-26，docs/PRICE_CATALOG.md 第 19 节，PC44）：照价目表改过时长、分类的，改之前挂的单按改之前的算
  * （service_item_spec_history 里用到挂单以后的最早一行）；没改过的就是项目现在的。查询里明细叫 l、项目叫 i
  */
 export const itemSpecColumns = (db: Db) => db`coalesce(spec.category, i.category) AS category, CASE WHEN spec.id IS NULL THEN i.duration_minutes ELSE spec.duration_minutes END AS duration`;
