@@ -3,7 +3,7 @@
 // 两种导出混成一份；带图的表图没跟着进去也不说；同一张图加两遍、超过 6 张；看不到单价的人从导出或预览里看到价钱。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { MaterialImportPreview, MaterialImportResult } from '../src/shared/inventory';
+import type { MaterialImportPreview, MaterialImportResult, MaterialImportRevertPreview } from '../src/shared/inventory';
 import type { MaterialCategoryList } from '../src/shared/material-categories';
 import { MATERIAL_EXPORTS, SKU_SHEET_IMAGES, SKU_SHEET_REQUIRED, type MaterialExportKind } from '../src/shared/material-rules';
 import { materialExport } from '../src/server/modules/inventory/material-export';
@@ -323,5 +323,51 @@ describe('表里带商品图', () => {
     expect(shop.status, JSON.stringify(shop.body)).toBe(200);
     expect(said(r.warnings, 4)).toContain('有 1 张图没传上来');
     expect(await photos('09070017')).toHaveLength(2);
+  });
+
+  it('按表更新带着图进去，导错了能退回：资料改回、加的图拿掉、那次新建的停用；后来又换过图的不动', async () => {
+    const images = { ID_P: png(31), ID_Q: png(32), ID_R: png(33) };
+    const head = ['SKU编码', ...SKU_SHEET_REQUIRED, SKU_SHEET_IMAGES[0]];
+    // 单位、换算、小类都空着：已有的照现在的
+    const file = (name: string) =>
+      book(
+        {
+          head,
+          rows: [
+            { SKU编码: '09070016', 商品名称: '带图拖把', 规格型号: name, [SKU_SHEET_IMAGES[0]]: 'ID_P' },
+            { SKU编码: '09070012', 商品名称: '管法单独定的', 规格型号: name, [SKU_SHEET_IMAGES[0]]: 'ID_Q' },
+            { ...GOOD, 商品名称: `${name}新建的`, [SKU_SHEET_IMAGES[0]]: 'ID_R' },
+          ],
+        },
+        images,
+      );
+    // 09070016 前面已经放满 6 张：先拿掉两张，才加得进去
+    await ctx.sql`DELETE FROM material_images WHERE sort_no > 4 AND material_id = (SELECT id FROM materials WHERE code = '09070016')`;
+    const state = async (code: string) => ({ row: { ...(await material(code)), updatedAt: null }, photos: await photos(code) });
+    const before = { a: await state('09070016'), b: await state('09070012') };
+    const f = file('要退回的规格');
+    const p = await preview(f, 'update');
+    expect(p.failed).toEqual([]);
+    const r = await apply(f, 'update', { images: await uploads(p, images) });
+    expect(r).toMatchObject({ mode: 'update', createdCount: 1, updatedCount: 2, imageCount: 3, canRevert: true });
+    expect(await photos('09070016')).toHaveLength(before.a.photos.length + 1);
+    // 09070012 后来有人把图又换过：资料照退，图不动
+    const [mine] = await ctx.sql<{ id: number }[]>`SELECT id FROM materials WHERE code = '09070012'`;
+    await ctx.sql`DELETE FROM material_images WHERE material_id = ${mine!.id} AND sort_no = 1`;
+    const later = await photos('09070012');
+    const revert = `${URL}/${r.id}/revert`;
+    const seen = await ok<MaterialImportRevertPreview>(api(ctx.app, ctx.owner, 'GET', revert));
+    expect(seen.restore.map((x) => [x.code, x.fields])).toEqual(
+      expect.arrayContaining([
+        ['09070016', ['规格', '商品图']],
+        ['09070012', ['规格']],
+      ]),
+    );
+    expect(seen.kept).toEqual([expect.objectContaining({ code: '09070012', reason: '导入以后又改过商品图，商品图不改回' })]);
+    expect(seen.deactivate.map((x) => x.code)).toEqual(['09070018']);
+    await ok(api(ctx.app, ctx.owner, 'POST', revert, { clientKey: randomUUID(), digest: seen.digest }), 201);
+    expect(await state('09070016')).toEqual(before.a);
+    expect(await state('09070012')).toEqual({ row: before.b.row, photos: later });
+    expect(await material('09070018')).toMatchObject({ active: false });
   });
 });
