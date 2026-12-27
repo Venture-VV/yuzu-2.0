@@ -566,4 +566,45 @@ describe('全部覆盖', () => {
     expect(await get(a.code)).toMatchObject({ id: a.id, brand: '新牌子', active: true });
     expect(await get(b.code)).toMatchObject({ id: b.id, brand: '二牌子', active: true });
   });
+
+  it('导错了退回（ES85）：换的编码还原，新建的停用、号还占着；改好表再导认得出，不另建、不撞号', async () => {
+    const bucket = await old('0410009901', '退回旧桶');
+    const f = { ...book([line('退回旧桶', { 规格型号: '20 L' }), line('退回新来的')]), mode: 'replace' };
+    const [first, second] = [await next(1), await next(2)];
+    const r = await apply(f, { sameNames: [{ row: 4, same: '0410009901', seen: ['0410009901'] }], confirmReplace: true });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    expect(r.body.import.numbered.map((x: { row: number; code: string }) => [x.row, x.code]).sort()).toEqual([
+      [4, expect.any(String)],
+      [5, expect.any(String)],
+    ]);
+    const [b, n] = [(await named('退回旧桶'))!, (await named('退回新来的'))!];
+    expect([b.code, n.code].sort()).toEqual([first, second]);
+    const revert = `${URL}/${r.body.import.id}/revert`;
+    const look = await api(ctx.app, ctx.owner, 'GET', revert);
+    expect(look.body.restore).toMatchObject([{ code: b.code, toCode: '0410009901' }]);
+    expect(look.body.deactivate).toEqual([{ code: n.code, name: '退回新来的' }]);
+    const back = await api(ctx.app, ctx.owner, 'POST', revert, { clientKey: randomUUID(), digest: look.body.digest });
+    expect(back.status, JSON.stringify(back.body)).toBe(201);
+    expect(await named('退回旧桶')).toMatchObject({ id: bucket, code: '0410009901', specification: '', active: true });
+    expect(await named('退回新来的')).toMatchObject({ id: n.id, code: n.code, active: false });
+
+    // 改好表再导：两样都按名称认出来问；旧桶重新发号，不和停用的那一样撞；停用的那一样重新启用、编码不变
+    const again = { ...book([line('退回旧桶', { 规格型号: '18 L' }), line('退回新来的'), line('退回以后才有的')]), mode: 'replace' };
+    expect((await preview(again)).sameNames.map((x) => [x.row, ...x.matches.map((m) => m.code)])).toEqual([
+      [4, '0410009901'],
+      [5, n.code],
+    ]);
+    const sameNames = [
+      { row: 4, same: '0410009901', seen: ['0410009901'] },
+      { row: 5, same: n.code, seen: [n.code] },
+    ];
+    const r2 = await apply(again, { sameNames, confirmReplace: true });
+    expect(r2.status, JSON.stringify(r2.body)).toBe(201);
+    expect(r2.body.import).toMatchObject({ createdCount: 1, updatedCount: 2, renamedCount: 1 });
+    expect(await named('退回新来的')).toMatchObject({ id: n.id, code: n.code, active: true });
+    const [b2, late] = [(await named('退回旧桶'))!, (await named('退回以后才有的'))!];
+    expect(b2.id).toBe(bucket);
+    expect(new Set([b2.code, late.code, n.code]).size).toBe(3);
+    for (const x of [b2, late]) expect(x.code).toMatch(/^0907\d{4}$/);
+  });
 });
