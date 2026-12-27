@@ -194,7 +194,7 @@ test('个人权限深链不挂载绑定审核且地址参数不能放宽充值�
   expect(query.has('managerId')).toBe(false);
   expect(query.has('scope')).toBe(false);
   await expect(page.getByRole('textbox', { name: '搜索充值原单', exact: true })).toBeVisible();
-  await expect(page.getByRole('combobox', { name: '客户经理筛选', exact: true })).toHaveCount(0);
+  await expect(page.getByTestId('customer-filter-manager')).toHaveCount(0);
 });
 test('原生资金及历史项权限收回时保留客户服务并明确说明受限范围', async ({ page }) => {
   await login(page);
@@ -434,11 +434,10 @@ test('店主申请维护绑定时下拉里选得到本人，其余是在岗的�
   const form = page.getByRole('dialog', { name: '申请维护绑定 / 换绑', exact: true });
   const select = form.getByLabel('拟绑定维护人 *');
   await expect(select).toBeEnabled();
-  const options = await select.locator('option').evaluateAll((nodes) => nodes.map((node) => ({ value: (node as HTMLOptionElement).value, text: node.textContent ?? '' })));
-  const self = options.filter((option) => option.value === String(session.staff.id));
-  expect(self, JSON.stringify(options)).toHaveLength(1);
-  expect(self[0]!.text).toContain(session.staff.displayName);
-  await select.selectOption(String(session.staff.id));
-  await expect(select).toHaveValue(String(session.staff.id));
+  await select.click();
+  const self = page.getByTestId(`customer-form-staff-opt-${session.staff.id}`);
+  await expect(self).toContainText(session.staff.displayName);
+  await self.click();
+  await expect(select).toHaveAttribute('data-value', String(session.staff.id));
   await form.getByRole('button', { name: '关闭', exact: true }).first().click();
 });

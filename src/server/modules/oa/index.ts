@@ -26,6 +26,7 @@ export { registerOaAnnouncementRoutes } from './announcements';
 export { registerOaPayrollRoutes } from './payroll';
 export { registerOaPayrollTechCommissionRoutes } from './payroll-tech-commission';
 export { registerOaDirectoryRoutes } from './directory';
+export { registerStaffOrgBriefRoutes } from './staff-org-brief';
 export { registerOaProfileRoutes } from './profile';
 // 8.3.64 审批流程管理 2.0（docs/OA_APPROVAL_V2.md）
 export { registerOaApprovalDesignerRoutes } from './approval-designer';

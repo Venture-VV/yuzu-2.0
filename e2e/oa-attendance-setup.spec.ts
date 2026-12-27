@@ -50,7 +50,7 @@ test.describe('OA-04 考勤设置', () => {
     await page.getByTestId('att-group-name').fill(`前厅${stamp}`);
     await expect(page.getByTestId('att-group-save')).toBeDisabled();
     await page.getByTestId(`att-group-loc-大门${stamp}`).click();
-    const first = page.locator('[data-testid^="att-group-member-"]').first();
+    const first = page.locator('[data-testid^="att-group-member-opt-"]').first();
     await first.check();
     await page.getByTestId('att-group-save').click();
     const list = page.getByTestId('att-group-list');

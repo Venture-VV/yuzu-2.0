@@ -10,6 +10,7 @@ import type { ApprovalPerson } from '@shared/oa-approval';
 import { api, errorMessage } from '../../lib/api';
 import { LoadFailed } from '../../components/LoadFailed';
 import { Dialog } from '../../components/Overlay';
+import { StaffBrowser } from '../../components/StaffBrowser';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Field, Input, Skeleton, Textarea } from '../../components/ui';
 
@@ -242,34 +243,16 @@ export function GroupSettingsDialog({
 /** 拉人：从在职同事里勾选（已经在群里的不列） */
 function AddMembers({ exclude, room, busy, onCancel, onAdd }: { exclude: number[]; room: number; busy: boolean; onCancel: () => void; onAdd: (ids: number[]) => void }) {
   const people = useQuery({ queryKey: ['oa', 'approval-people'], queryFn: () => api.get<ApprovalPerson[]>('/api/oa/approval/people') });
-  const [q, setQ] = useState('');
   const [picked, setPicked] = useState<number[]>([]);
-  const shown = (people.data ?? []).filter((p) => !exclude.includes(p.id) && (!q || p.name.includes(q) || p.department.includes(q)));
+  const others = people.data?.filter((p) => !exclude.includes(p.id));
   return (
     <div className="mb-2 space-y-2 rounded-lg border border-line p-3" data-testid="im-gs-add-panel">
-      <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="按姓名、部门找" aria-label="找同事" data-testid="im-gs-add-search" />
       {people.isPending ? (
         <Skeleton className="h-24" />
       ) : people.isError && !people.data ? (
         <LoadFailed title="同事名单没有取回来" onRetry={() => people.refetch()} retrying={people.isFetching} />
       ) : (
-        <ul className="max-h-48 divide-y divide-line overflow-y-auto">
-          {shown.map((p) => (
-            <li key={p.id}>
-              <label className="tap relative flex items-center gap-2 py-2 text-[14px]">
-                <input
-                  type="checkbox"
-                  checked={picked.includes(p.id)}
-                  onChange={(e) => setPicked((xs) => (e.target.checked ? [...xs, p.id] : xs.filter((x) => x !== p.id)))}
-                  data-testid={`im-gs-pick-${p.id}`}
-                />
-                <span className="flex-1">{p.name}</span>
-                <span className="text-[12px] text-ink-3">{p.department}</span>
-              </label>
-            </li>
-          ))}
-          {!shown.length && <li className="py-2 text-[13px] text-ink-3">没有可以拉的同事</li>}
-        </ul>
+        <StaffBrowser compact people={others} picked={picked} onToggle={(ids, on) => setPicked((xs) => (on ? [...new Set([...xs, ...ids])] : xs.filter((x) => !ids.includes(x))))} testId="im-gs-add" />
       )}
       <div className="flex gap-2">
         <Button size="sm" variant="secondary" onClick={onCancel}>

@@ -1,6 +1,7 @@
 // 费用报销、备用金平账、采购台账顶上同一条筛选：起止日期、部门、经办人。
 
 import { useSession } from '../../lib/session';
+import { StaffPicker } from '../../components/StaffPicker';
 import { Input, Select } from '../../components/ui';
 import { RowOptions } from '../inventory/formParts';
 import { useDepartments } from '../inventory/queries';
@@ -36,10 +37,16 @@ export function ExpenseFilterFields({ value, onChange, label }: { value: Expense
         <option value="">全部部门</option>
         <RowOptions rows={departments.data} />
       </Select>
-      <Select fullWidth={false} aria-label="经办人" value={value.handlerId ?? ''} onChange={(e) => onChange({ ...value, handlerId: e.target.value || undefined })} className="h-9 w-36">
-        <option value="">全部经办人</option>
-        <RowOptions rows={handlers.data} />
-      </Select>
+      <StaffPicker
+        value={Number(value.handlerId)}
+        people={handlers.data}
+        onChange={(id) => onChange({ ...value, handlerId: id ? String(id) : undefined })}
+        emptyText="全部经办人"
+        title="按经办人看"
+        label="经办人"
+        className="h-9 w-40"
+        testId="expense-filter-handler"
+      />
     </>
   );
 }

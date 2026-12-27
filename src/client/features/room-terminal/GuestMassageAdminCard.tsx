@@ -9,7 +9,8 @@ import { GUEST_MASSAGE_UNLOCK_TTL_MAX, GUEST_MASSAGE_UNLOCK_TTL_MIN, isRoomOnlyM
 import { api, errorMessage, isRejected } from '../../lib/api';
 import { useCardReader } from '../frontdesk/TagCardInput';
 import { formatDateTime } from '../../lib/utils';
-import { Badge, Button, Card, Field, Input, Notice, Options, SectionTitle, Select } from '../../components/ui';
+import { StaffPicker } from '../../components/StaffPicker';
+import { Badge, Button, Card, Field, Input, Notice, SectionTitle } from '../../components/ui';
 
 export function GuestMassageAdminCard() {
   const [data, setData] = useState<GuestMassageAdminView | null>(null);
@@ -127,9 +128,14 @@ export function GuestMassageAdminCard() {
         {data.canManageCards && (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-[200px_1fr_200px_auto] md:items-end">
             <Field label="绑定员工" htmlFor="gm-card-staff">
-              <Select id="gm-card-staff" value={staffId} onChange={(e) => setStaffId(e.target.value)}>
-                <Options of={data.staffOptions} label={(s) => `${s.displayName}（${s.roleLabel}）`} />
-              </Select>
+              <StaffPicker
+                id="gm-card-staff"
+                value={Number(staffId)}
+                people={data.staffOptions.map((s) => ({ id: s.id, name: s.displayName, note: s.roleLabel }))}
+                onChange={(id) => setStaffId(String(id))}
+                title="选绑定员工"
+                testId="gm-card-staff"
+              />
             </Field>
             <Field label="权限卡芯片号（可直接刷卡）" htmlFor="gm-card-uid">
               <Input id="gm-card-uid" value={cardUid} onChange={(e) => setCardUid(e.target.value)} placeholder="贴近读卡器刷入或手输 4–32 位字母数字" data-testid="gm-card-uid" />

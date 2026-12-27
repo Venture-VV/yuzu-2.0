@@ -4,7 +4,8 @@ import { liveRefresh } from './live';
 import type { FormEvent } from 'react';
 import { ArrowRight, Award, ChevronLeft, ChevronRight, Crown, Heart, ImagePlus, Images, Medal, Plus, RefreshCw, Sparkles, Trophy, X } from 'lucide-react';
 import { Dialog, DialogActions } from '../../components/Overlay';
-import { Button, Field, Input, Options, Select, Textarea } from '../../components/ui';
+import { StaffPicker } from '../../components/StaffPicker';
+import { Button, Field, Input, Textarea } from '../../components/ui';
 import { api } from '../../lib/api';
 import { displayTimeZone, uuid } from '../../lib/utils';
 import type { PraiseCenterData, PraisePage, PraiseRanking, PraiseRecord, PraiseStaff } from '@shared/concierge/praise-types';
@@ -385,11 +386,17 @@ export function PraiseCenter({ data, busy, saveError, onMutate }: Props) {
               </label>
               <label>
                 管家
-                <select aria-label="筛选管家" value={staffFilter} onChange={(event) => setStaffFilter(event.target.value)}>
-                  <option value="">全部管家</option>
-                  <Options of={staffCards} label={(staff) => `${staff.name}${staff.active ? '' : '（历史）'}`} />
-                  {staffFilter && !staffCards.some((staff) => staff.id === staffFilter) && <option value={staffFilter}>已选管家（历史档案）</option>}
-                </select>
+                <StaffPicker
+                  value={Number(staffFilter)}
+                  people={staffCards.map((staff) => ({ id: Number(staff.id), name: staff.name, extra: staff.active ? undefined : '历史' }))}
+                  onChange={(id) => setStaffFilter(id ? String(id) : '')}
+                  emptyText="全部管家"
+                  title="按管家看"
+                  label="筛选管家"
+                  missingText="已选管家（历史档案）"
+                  className="h-[41px] min-w-[145px] text-[14px]!"
+                  testId="praise-filter-staff"
+                />
               </label>
               {center.data.canManage && (
                 <label>
@@ -666,15 +673,18 @@ function PraiseEntry({
       <form id={formId} onSubmit={(event) => void submit(event)} className="praise-form">
         <div className="praise-form-grid">
           <Field label="获好评管家 *" htmlFor={`${formId}-staff`}>
-            <Select id={`${formId}-staff`} value={staffId} required disabled={working} onChange={(event) => setStaffId(event.target.value)}>
-              <option value="">请选择在岗管家</option>
-              <Options of={center?.staff} />
-              {staffId && !eligible && (
-                <option value={staffId} disabled>
-                  该管家已不可选，请重新选择
-                </option>
-              )}
-            </Select>
+            <StaffPicker
+              id={`${formId}-staff`}
+              value={Number(staffId)}
+              people={center?.staff.map((staff) => ({ id: Number(staff.id), name: staff.name }))}
+              required
+              disabled={working}
+              onChange={(id) => setStaffId(String(id))}
+              placeholder="请选择在岗管家"
+              title="选获好评管家"
+              missingText={center ? '该管家已不可选，请重新选择' : undefined}
+              testId="praise-staff"
+            />
           </Field>
           <Field label="好评日期 *" htmlFor={`${formId}-date`} hint="按门店日期归入对应月份">
             <Input id={`${formId}-date`} type="date" value={date} max={center?.today} required disabled={working} onChange={(event) => setOccurredOn(event.target.value)} />

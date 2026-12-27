@@ -34,6 +34,7 @@ import { imagePayload } from '../../components/Images';
 import { Money } from '../../components/Money';
 import { Dialog } from '../../components/Overlay';
 import { ReasonDialog } from '../../components/ReasonDialog';
+import { StaffPicker } from '../../components/StaffPicker';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Notice, Select } from '../../components/ui';
 import { ApprovalProgress } from '../approvals/ApprovalProgress';
@@ -709,13 +710,7 @@ function SealDialog({ open, c, seal, onClose, onDone }: { open: boolean; c: Cont
         </Field>
         <TextField label="份数" id="sl-copies" inputMode="numeric" value={copies} onValue={setCopies} className="h-10 text-right" />
         <Field label="用印人" htmlFor="sl-op">
-          <Select id="sl-op" value={operatorId} onChange={(e) => setOperatorId(Number(e.target.value))}>
-            {(meta.data?.staff ?? []).map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.displayName}
-              </option>
-            ))}
-          </Select>
+          <StaffPicker id="sl-op" value={operatorId} people={meta.data?.staff.map((s) => ({ id: s.id, name: s.displayName }))} onChange={setOperatorId} title="选用印人" />
         </Field>
         <TextField label="用印日期" id="sl-date" type="date" value={sealDate} onValue={setSealDate} className="h-10" />
         <TextField label="用途" id="sl-purpose" value={purpose} onValue={setPurpose} maxLength={100} className="h-10" fieldClassName="sm:col-span-2" />

@@ -7,6 +7,7 @@ import { GF_DOC_TYPES, GF_OA_DOC_TYPE_LABELS, GF_FLAG_LABELS, GF_FLAGS, type GfD
 import type { GfFlowConfigView, GfPreviewResult, GfConfigOverview } from '@shared/govflow-config';
 import { api, errorMessage } from '../../lib/api';
 import { Money } from '../../components/Money';
+import { StaffPicker } from '../../components/StaffPicker';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Options, Select, Textarea } from '../../components/ui';
 import { yuanToCents } from './money';
@@ -78,22 +79,13 @@ export function FlowPreview({ meta, flows, rules }: { meta: GfMeta; flows: GfFlo
           </Select>
         </Field>
         <Field label="谁提交" htmlFor="gf-pv-by">
-          <Select id="gf-pv-by" value={submittedBy} onChange={(e) => setSubmittedBy(e.target.value ? Number(e.target.value) : '')}>
-            <option value="">我自己</option>
-            <Options of={meta.staff} />
-          </Select>
+          <StaffPicker id="gf-pv-by" value={submittedBy} people={meta.staff} onChange={(id) => setSubmittedBy(id || '')} emptyText="我自己" title="谁提交" testId="gf-pv-by" />
         </Field>
         <Field label="事项本人" htmlFor="gf-pv-subject">
-          <Select id="gf-pv-subject" value={subjectStaffId} onChange={(e) => setSubject(e.target.value ? Number(e.target.value) : '')}>
-            <option value="">未另指定</option>
-            <Options of={meta.staff} />
-          </Select>
+          <StaffPicker id="gf-pv-subject" value={subjectStaffId} people={meta.staff} onChange={(id) => setSubject(id || '')} emptyText="未另指定" title="选事项本人" testId="gf-pv-subject" />
         </Field>
         <Field label="内部履约执行人" htmlFor="gf-pv-performer">
-          <Select id="gf-pv-performer" value={performerId} onChange={(e) => setPerformerId(e.target.value ? Number(e.target.value) : '')}>
-            <option value="">不选</option>
-            <Options of={meta.staff} />
-          </Select>
+          <StaffPicker id="gf-pv-performer" value={performerId} people={meta.staff} onChange={(id) => setPerformerId(id || '')} emptyText="不选" title="选内部履约执行人" testId="gf-pv-performer" />
         </Field>
       </div>
       <div className="flex flex-wrap gap-x-3 gap-y-1.5">

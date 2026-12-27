@@ -57,8 +57,9 @@ import { ReceiptEditor, ReceiptDetail, BalanceDetail } from './ReceiptExperience
 import { CatalogManager } from './CatalogManager';
 import type { ReceiptDraft } from './ReceiptExperience';
 import { connectionSnapshot, onReconnect } from '../../lib/connection';
-import { Dialog, Field, Empty, Status, amount, csv, date, dayKey, download, iso, initial, localTime, time, uid } from './WorkspaceParts';
+import { Dialog, Field, Empty, Status, amount, csv, date, dayKey, download, iso, initial, localTime, time, uid, TEAM_PICKER, TeamPicker } from './WorkspaceParts';
 import { pretty, timelineFor } from './workspaceTimeline';
+import { StaffPicker } from '../../components/StaffPicker';
 import { Options } from '../../components/ui';
 
 type View = 'dashboard' | 'members' | 'appointments' | 'followup' | 'balances' | 'segments' | 'receipts' | 'receiptArchive' | 'tasks' | 'gifts' | 'manager';
@@ -690,12 +691,8 @@ export default function Workspace({ initialData }: { initialData: WorkspaceData 
       <Options of={data.members} label={(m) => `${m.code} · ${m.name}${m.phone ? ` · ${m.phone}` : ''}`} />
     </select>
   );
-  const staffSelect = (selected = '', name = 'hostId', required = false) => (
-    <select name={name} defaultValue={selected} required={required}>
-      <option value="">待分配</option>
-      <Options of={data.team.filter((t) => t.active || t.id === selected)} label={(t) => `${t.name}${!t.active ? '（已停用）' : ''}`} />
-    </select>
-  );
+  const teamPeople = data.team.map((t) => ({ id: Number(t.id), name: t.name }));
+  const staffSelect = (selected = '', name = 'hostId', required = false) => <TeamPicker key={modal?.key} team={data.team} name={name} selected={selected} required={required} />;
   function MemberTable({ items, kind = 'member' }: { items: Member[]; kind?: 'member' | 'followup' }) {
     return items.length ? (
       <div className="table-scroll">
@@ -796,10 +793,16 @@ export default function Workspace({ initialData }: { initialData: WorkspaceData 
               ))}
             </select>
           )}
-          <select aria-label="负责管家" value={owner} onChange={(e) => setOwner(e.target.value)}>
-            <option value="">全部管家</option>
-            <Options of={data.team} />
-          </select>
+          <StaffPicker
+            label="负责管家"
+            value={Number(owner)}
+            people={teamPeople}
+            onChange={(id) => setOwner(id ? String(id) : '')}
+            emptyText="全部管家"
+            title="按负责管家看"
+            className={`w-40 max-sm:w-full ${TEAM_PICKER}`}
+            testId="concierge-filter-owner"
+          />
         </div>
       </div>
     );
@@ -1639,10 +1642,16 @@ export default function Workspace({ initialData }: { initialData: WorkspaceData 
                       </button>
                     </div>
                     <div className="audit-filters">
-                      <select value={auditActor} onChange={(e) => setAuditActor(e.target.value)} aria-label="日志操作人">
-                        <option value="">全部操作人</option>
-                        <Options of={data.team} />
-                      </select>
+                      <StaffPicker
+                        label="日志操作人"
+                        value={Number(auditActor)}
+                        people={teamPeople}
+                        onChange={(id) => setAuditActor(id ? String(id) : '')}
+                        emptyText="全部操作人"
+                        title="按操作人看"
+                        className={`w-40 max-sm:w-[calc(50%-4px)] ${TEAM_PICKER}`}
+                        testId="concierge-filter-actor"
+                      />
                       <select value={auditType} onChange={(e) => setAuditType(e.target.value)} aria-label="日志对象">
                         <option value="">全部对象</option>
                         {[...new Set(audits.map((a) => a.objectType))].map((t) => (

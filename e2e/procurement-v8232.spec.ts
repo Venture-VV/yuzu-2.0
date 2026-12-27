@@ -453,10 +453,20 @@ test.describe('8.2.32 采购链路：到货补发闭环与采购单数量拆解'
     const me = (await json<{ staff: { id: number } }>(page, 'get', '/api/auth/me')).staff.id;
     const defaults = all.filter((x) => x.receiving && x.id !== me);
     const everyone = all.filter((x) => x.id !== me);
-    await expect(select.locator('option')).toHaveCount(defaults.length + 1);
-    for (const x of defaults) await expect(select.locator('option', { hasText: `${x.displayName}（${x.positionLabel}）` })).toHaveCount(1);
+    // 2026-12-27 起是公共选人部件：名单按部门分组，姓名后面写岗位
+    const options = page.locator('[data-testid^="co-acceptor-opt-"]');
+    await select.click();
+    await expect(options).toHaveCount(defaults.length);
+    for (const x of defaults) {
+      const row = page.getByTestId(`co-acceptor-opt-${x.id}`);
+      await expect(row).toContainText(x.displayName);
+      await expect(row).toContainText(x.positionLabel);
+    }
+    await page.keyboard.press('Escape');
+    await expect(options).toHaveCount(0);
     await page.getByTestId('co-acceptor-all').check();
-    await expect(select.locator('option')).toHaveCount(everyone.length + 1);
+    await select.click();
+    await expect(options).toHaveCount(everyone.length);
   });
 
   test('R9 领料换单位：「包」下填 20 切「箱」先问换算为 1，确认后是 1；除不尽的只能清空或不换；生效数量对', async ({ page }) => {

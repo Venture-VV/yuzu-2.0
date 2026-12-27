@@ -25,6 +25,7 @@ import { formatDate, formatDateTime, uuid } from '../../lib/utils';
 import { DataTable } from '../../components/DataTable';
 import { Money } from '../../components/Money';
 import { Dialog, DialogActions } from '../../components/Overlay';
+import { StaffPicker } from '../../components/StaffPicker';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Options, Select, Textarea } from '../../components/ui';
 import { yuanToCents } from './money';
@@ -123,10 +124,15 @@ function BatchDialog({ meta, onClose }: { meta: GfMeta; onClose: () => void }) {
         <p className="text-[13px] font-semibold text-ink">人员明细</p>
         {lines.map((l, i) => (
           <div key={i} className="grid gap-2 sm:grid-cols-[1fr_0.8fr_1.2fr_1fr_auto]">
-            <Select value={l.staffId} onChange={(e) => setLine(i, { staffId: e.target.value ? Number(e.target.value) : '' })}>
-              <option value="">员工</option>
-              <Options of={meta.staff} />
-            </Select>
+            <StaffPicker
+              value={l.staffId}
+              people={meta.staff}
+              onChange={(staffId) => setLine(i, { staffId })}
+              placeholder="员工"
+              title="选员工"
+              label={`第 ${i + 1} 位员工`}
+              testId={`gf-hr-staff-${i}`}
+            />
             <Input inputMode="decimal" placeholder="金额（元）" value={l.amount} onChange={(e) => setLine(i, { amount: e.target.value })} />
             <Input className="num" placeholder="收款账号" value={l.account} onChange={(e) => setLine(i, { account: e.target.value.replace(/\D/g, '') })} />
             <Select value={l.costDeptId} onChange={(e) => setLine(i, { costDeptId: e.target.value ? Number(e.target.value) : '' })}>

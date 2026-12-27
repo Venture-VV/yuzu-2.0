@@ -35,7 +35,7 @@ import { LoadFailed } from '../../components/LoadFailed';
 import { Dialog, DialogActions } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, ConfirmCheck, Field, Input, Notice, Options, Select, Skeleton } from '../../components/ui';
-import { StaffPicker } from '../../components/StaffPicker';
+import { StaffMultiPicker, StaffPicker } from '../../components/StaffPicker';
 
 const GRANTS_KEY = ['oa', 'schedule-grants'] as const;
 
@@ -340,7 +340,6 @@ function CreateGrantDialog({
       return next;
     });
   };
-  const toggleStaff = (id: number) => setScopeStaffIds((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
 
   const submit = async () => {
     if (blocked) {
@@ -453,15 +452,13 @@ function CreateGrantDialog({
 
         {scopeType === 'staff' && (
           <Field label={`勾选范围员工（已选 ${scopeStaffIds.length} 人）`}>
-            <div className="max-h-44 space-y-1.5 overflow-y-auto rounded-md border border-line p-2">
-              {data.candidates.map((c) => (
-                <ConfirmCheck key={c.staffId} checked={scopeStaffIds.includes(c.staffId)} onChange={() => toggleStaff(c.staffId)}>
-                  <span data-testid={`grant-scope-staff-${c.staffId}`}>
-                    {c.name}（{positionLabel(c.position)}）
-                  </span>
-                </ConfirmCheck>
-              ))}
-            </div>
+            <StaffMultiPicker
+              value={scopeStaffIds}
+              people={data.candidates.map((c) => ({ id: c.staffId, name: c.name, note: positionLabel(c.position) }))}
+              onChange={setScopeStaffIds}
+              title="选范围员工"
+              testId="grant-scope-staff"
+            />
           </Field>
         )}
 

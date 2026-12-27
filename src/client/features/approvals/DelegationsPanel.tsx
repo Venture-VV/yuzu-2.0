@@ -13,10 +13,11 @@ import { useResetOnOpen } from '../../lib/useResetOnOpen';
 import { formatDateTime, uuid } from '../../lib/utils';
 import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { Dialog } from '../../components/Overlay';
+import { StaffPicker } from '../../components/StaffPicker';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, Field, Notice, Select, Skeleton } from '../../components/ui';
+import { Badge, Button, Field, Notice, Skeleton } from '../../components/ui';
 import { useApprovers, useDelegations, useRefreshAfterApproval } from './queries';
-import { DialogActions, RowOptions, TextField, CheckLine } from '../inventory/formParts';
+import { DialogActions, TextField, CheckLine } from '../inventory/formParts';
 import { useErpSubmit } from '../inventory/useErpSubmit';
 
 const DELEGATION_PENDING = ['approval_delegation'] as const;
@@ -137,17 +138,26 @@ function DelegationDialog({ open, onClose }: { open: boolean; onClose: () => voi
         {error && <Notice tone="error" title={error} />}
         {manage && (
           <Field label="谁请假（被代理的人）" htmlFor="del-staff">
-            <Select id="del-staff" value={staffId} onChange={(e) => setStaffId(Number(e.target.value))}>
-              <option value={session.staff.id}>我自己</option>
-              <RowOptions rows={people.filter((p) => p.id !== session.staff.id)} />
-            </Select>
+            <StaffPicker
+              id="del-staff"
+              value={staffId}
+              people={people.some((p) => p.id === session.staff.id) ? people : [{ id: session.staff.id, name: session.staff.displayName }, ...people]}
+              onChange={setStaffId}
+              title="谁请假"
+            />
           </Field>
         )}
         <Field label="代理人" htmlFor="del-delegate" hint="要有审批中心的权限">
-          <Select id="del-delegate" value={delegateId} onChange={(e) => setDelegateId(e.target.value)} data-testid="delegation-delegate">
-            <option value="">请选择</option>
-            <RowOptions rows={people.filter((p) => p.id !== staffId)} />
-          </Select>
+          <StaffPicker
+            id="del-delegate"
+            value={Number(delegateId)}
+            people={people.filter((p) => p.id !== staffId)}
+            onChange={(id) => setDelegateId(String(id))}
+            placeholder="请选择"
+            title="选代理人"
+            loading={approvers.isPending}
+            testId="delegation-delegate"
+          />
         </Field>
         <div className="grid grid-cols-2 gap-3">
           <TextField label="开始" id="del-start" type="date" value={startsOn} onValue={setStartsOn} min={today} />

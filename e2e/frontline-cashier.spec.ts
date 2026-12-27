@@ -28,6 +28,7 @@ import { pinyinInitials } from '../src/shared/pinyin-initials';
 import { expectFits } from './fits';
 import { passPortal } from './portal';
 import { closeShiftAtExpected } from './shift';
+import { pickStaff } from './pick-staff';
 
 const PASSWORD = 'yuzu2026';
 /**
@@ -1276,7 +1277,7 @@ test.describe('前端线 · 收银台（新版）· 发放签赠（8.3.21 补）
       await expect(dialog.getByTestId('gift-member-picked')).toContainText(memberName);
       await expect(dialog.getByTestId('gift-member-search')).toHaveCount(0);
       await dialog.getByTestId('gift-type').selectOption(String(type.id));
-      await dialog.getByTestId('gift-authorizer').selectOption({ label: '张经理' });
+      await pickStaff(dialog, 'gift-authorizer', '张经理');
       await dialog.getByTestId('gift-reason').fill('E2E：前端线收银台签赠');
       // 发完以后的核对慢 2 秒回来：这时候打开「权益」要等它，不能拿发之前的说「没有券」
       await page.route('**/api/frontdesk/checkout-preview*', async (route) => {

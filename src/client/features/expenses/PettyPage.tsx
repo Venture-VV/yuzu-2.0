@@ -19,6 +19,7 @@ import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { Money } from '../../components/Money';
 import { Dialog, Sheet } from '../../components/Overlay';
 import { ReasonDialog } from '../../components/ReasonDialog';
+import { StaffPicker } from '../../components/StaffPicker';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Notice, Select, Skeleton } from '../../components/ui';
 import { ErpPage } from '../erp/ErpHome';
@@ -472,10 +473,16 @@ function AdvanceDialog({ open, onClose, onDone }: { open: boolean; onClose: () =
           </Select>
         </Field>
         <Field label="经办人（拿钱去采购的人）" htmlFor="adv-handler">
-          <Select id="adv-handler" value={handlerId} disabled={locked} onChange={(e) => setHandlerId(e.target.value)} data-testid="adv-handler">
-            <option value="">选择经办人</option>
-            <RowOptions rows={handlers.data} />
-          </Select>
+          <StaffPicker
+            id="adv-handler"
+            value={Number(handlerId)}
+            people={handlers.data}
+            disabled={locked}
+            onChange={(id) => setHandlerId(String(id))}
+            placeholder="选择经办人"
+            title="选经办人"
+            testId="adv-handler"
+          />
         </Field>
         <TextField label="打款日期" id="adv-date" type="date" value={date} onValue={setDate} max={session.calendarToday} disabled={locked} className="h-10" />
         <MoneyField label="金额" id="adv-amount" value={amount} onValue={setAmount} disabled={locked} className="h-10" data-testid="adv-amount" />

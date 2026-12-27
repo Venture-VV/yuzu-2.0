@@ -32,6 +32,7 @@ import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { LoadFailed } from '../../components/LoadFailed';
 import { Dialog } from '../../components/Overlay';
 import { ReasonDialog } from '../../components/ReasonDialog';
+import { StaffPicker } from '../../components/StaffPicker';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, MoneyInput, Notice, Select, Skeleton } from '../../components/ui';
 import { ExpenseTabs } from './ExpenseTabs';
@@ -498,10 +499,16 @@ function Filters({ filters, setFilter, applicants }: { filters: Record<string, s
         <option value="done">已补单</option>
         <option value="none">补单未填</option>
       </Select>
-      <Select value={filters.applicantId} onChange={(e) => setFilter('applicant', e.target.value)} fullWidth={false} className="h-8 w-[130px] text-[12.5px]" aria-label="申请人">
-        <option value="">申请人：全部</option>
-        <RowOptions rows={unique} />
-      </Select>
+      <StaffPicker
+        value={Number(filters.applicantId)}
+        people={unique}
+        onChange={(id) => setFilter('applicant', id ? String(id) : '')}
+        emptyText="申请人：全部"
+        title="按申请人看"
+        label="申请人"
+        className="h-8 w-[150px] text-[12.5px]"
+        testId="pu-filter-applicant"
+      />
       <span className="flex items-center gap-1 text-[12.5px] text-ink-3">
         <Input type="date" value={filters.from} onChange={(e) => setFilter('from', e.target.value)} className="h-8 w-[136px] text-[12.5px]" aria-label="从" />
         至
@@ -587,9 +594,7 @@ function UseDialog({ board, applicants, onClose, onDone }: { board: PettyUseBoar
       <div className="space-y-3" data-testid="pu-use-dialog">
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="申请人" htmlFor="pu-applicant">
-            <Select id="pu-applicant" value={applicantId} disabled={uncertain} onChange={(e) => setApplicantId(Number(e.target.value))}>
-              <RowOptions rows={options} />
-            </Select>
+            <StaffPicker id="pu-applicant" value={applicantId} people={options} disabled={uncertain} onChange={setApplicantId} title="选申请人" testId="pu-applicant" />
           </Field>
           <TextField label="申用日期" id="pu-date" type="date" value={useDate} onValue={setUseDate} max={session.calendarToday} disabled={uncertain} />
         </div>

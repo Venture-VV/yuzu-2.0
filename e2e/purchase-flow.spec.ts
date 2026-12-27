@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { passPortal } from './portal';
 import { logoutByApi } from './session';
+import { pickStaff } from './pick-staff';
 
 const PASSWORD = 'yuzu2026';
 
@@ -189,7 +190,7 @@ test.describe('8.0.17 ERP 采购流程图', () => {
     const dept = (await getJson<Dept[]>(api, '/api/inventory/departments')).find((d) => d.name === deptName)!;
     const mat = (await getJson<{ id: number; code: string; name: string }[]>(api, '/api/inventory/materials?all=1')).find((m) => m.code === 'M016')!;
     // 主管：采购经办 zhouyi（演示账号）；提单人：新建一个只有「部门申购」职责的账号（第一次登录先改密码）
-    const heads = (await getJson<{ people: { id: number; name: string }[] }>(api, '/api/inventory/department-head-candidates')).people;
+    const heads = await getJson<{ id: number; name: string }[]>(api, '/api/inventory/department-head-options');
     const staffList = await getJson<{ id: number; username: string; displayName: string }[]>(api, '/api/staff');
     const zhouyi = staffList.find((x) => x.username === 'zhouyi')!;
     expect(heads.some((h) => h.id === zhouyi.id)).toBe(true);
@@ -204,10 +205,7 @@ test.describe('8.0.17 ERP 采购流程图', () => {
       // ① 信息管理 → 部门档案（2026-12-09 起；原「库存 → 档案 → 部门」）：给这个部门选主管
       await page.goto('/erp/info/departments');
       await expect(page.getByTestId('department-head-hint')).toBeVisible();
-      const head = `department-head-${deptName}`;
-      await page.getByTestId(head).click();
-      await page.getByTestId(`${head}-search`).fill(zhouyi.displayName);
-      await page.getByTestId(`${head}-opt-${zhouyi.id}`).click();
+      await pickStaff(page, `department-head-${deptName}`, zhouyi.displayName);
       await expect.poll(async () => (await getJson<Dept[]>(api, '/api/inventory/departments')).find((d) => d.id === dept.id)!.head?.id).toBe(zhouyi.id);
 
       // ② 部门同事提一张需求单：等主管确认

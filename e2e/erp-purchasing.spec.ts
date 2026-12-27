@@ -10,6 +10,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { passPortal } from './portal';
+import { pickStaff } from './pick-staff';
 
 const PASSWORD = 'yuzu2026';
 
@@ -130,7 +131,7 @@ test.describe('ERP 采购五项（v0.7.29）', () => {
     await expect(page).toHaveURL(new RegExp(`/erp/expenses/new\\?po=${po.po.id}`));
     // 带好的：经办人 = 采购单的编制人，采购途径照采购单
     await expect(page.getByTestId('claim-prefill-note')).toBeVisible();
-    await expect(page.getByTestId('ex-handler')).toHaveValue(String(me.staff.id));
+    await expect(page.getByTestId('ex-handler')).toHaveAttribute('data-value', String(me.staff.id));
     await expect(page.getByTestId('ex-po-channel')).toHaveText(`网购 · E2E 网店${tag}`);
     if ((await page.getByTestId('ex-dept').inputValue()) === '') {
       const dept = await firstDepartment(page);
@@ -166,9 +167,8 @@ test.describe('ERP 采购五项（v0.7.29）', () => {
     await page.goto('/erp/petty/accounts');
     await expect(page.getByTestId(`petty-account-${dept.id}`)).toBeVisible();
     await page.getByTestId(`petty-account-edit-${dept.id}`).click();
-    const holder = page.getByTestId('pa-custodian');
-    await expect(holder.locator(`option:not([value=""]):not([value="${me.staff.id}"])`).first()).toBeAttached();
-    await holder.selectOption((await holder.locator(`option:not([value=""]):not([value="${me.staff.id}"])`).first().getAttribute('value'))!);
+    const other = ((await (await page.request.get('/api/erp/expenses/handlers')).json()) as { id: number }[]).find((h) => h.id !== me.staff.id)!;
+    await pickStaff(page, 'pa-custodian', other.id);
     await page.getByTestId('pa-limit').fill('2000');
     await page.getByTestId('petty-account-save').click();
     // 定额 ¥2,000 − 余额 ¥500 = 建议补足 ¥1,500

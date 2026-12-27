@@ -12,7 +12,8 @@ import { PageHeader } from '../../components/AppShell';
 import { DateNav } from '../../components/DateNav';
 import { EmptyState } from '../../components/EmptyState';
 import { Money } from '../../components/Money';
-import { Badge, Button, Notice, Options, Segmented, Select, Skeleton } from '../../components/ui';
+import { StaffPicker } from '../../components/StaffPicker';
+import { Badge, Button, Notice, Segmented, Skeleton } from '../../components/ui';
 import { ReversalDialog, type ReversalTarget } from '../flows/ReversalDialog';
 import { ActivityRow, ENTRY_META } from '../workbench/ActivityList';
 import { InvoiceMarkBadge } from '../sales-invoices/InvoiceMarkBadge';
@@ -99,10 +100,18 @@ function BalanceLedger() {
             { value: 'opening', label: '期初' },
           ]}
         />
-        <Select fullWidth={false} value={operator} onChange={(e) => setOperator(e.target.value)} className="h-9 min-w-[128px] text-[13px]" aria-label="操作人">
-          <option value="">全部操作人</option>
-          <Options of={operators} />
-        </Select>
+        <StaffPicker
+          // 流水里只有操作人的名字，没有编号：按名字排个号来选
+          noOrg
+          value={operators.indexOf(operator) + 1}
+          people={operators.map((name, i) => ({ id: i + 1, name }))}
+          onChange={(id) => setOperator(operators[id - 1] ?? '')}
+          emptyText="全部操作人"
+          title="按操作人看"
+          label="操作人"
+          className="h-9 w-40 text-[13px]"
+          testId="ledger-operator"
+        />
         <div className="relative min-w-[200px] flex-1 md:max-w-xs">
           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-3" />
           <input

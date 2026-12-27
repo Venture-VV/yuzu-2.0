@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { GF_ROLE_SHORT, type GfMeta, type GfRoleMember } from '@shared/govflow';
 import type { ProxyView } from '@shared/govflow-control';
+import { StaffPicker } from '../../components/StaffPicker';
 import { Button, Field, Input, Options, Select } from '../../components/ui';
 import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { useToast } from '../../components/Toast';
@@ -99,10 +100,15 @@ export function ProxyPanel({ members, meta }: { members: GfRoleMember[]; meta: G
             </Select>
           </Field>
           <Field label="代理人" htmlFor="gf-proxy-agent">
-            <Select id="gf-proxy-agent" value={agentId} onChange={(e) => agent(e.target.value)}>
-              <option value="">请选择</option>
-              <Options of={meta.staff.filter((s) => s.id !== source?.staffId && s.id !== session.staff.id)} />
-            </Select>
+            <StaffPicker
+              id="gf-proxy-agent"
+              value={Number(agentId)}
+              people={meta.staff.filter((s) => s.id !== source?.staffId && s.id !== session.staff.id)}
+              onChange={(id) => agent(String(id))}
+              placeholder="请选择"
+              title="选代理人"
+              testId="gf-proxy-agent"
+            />
           </Field>
           <Field label="开始日" htmlFor="gf-proxy-from">
             <Input id="gf-proxy-from" type="date" min={source?.validFrom ?? undefined} value={from} onChange={(e) => setFrom(e.target.value)} />

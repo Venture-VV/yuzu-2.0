@@ -5,7 +5,6 @@ import type { ManageMode } from './material-categories';
 import type { ExpiryLot } from './supply';
 import type { PriceCompare } from './purchasing';
 import type { DocTrail, VoidTrail } from './doc-trail';
-import type { OrgDepartmentBrief } from './oa';
 
 // 调出、调入（8.0.22，门店间调拨）：由调拨单生成、一建就生效，不能单独新建或冲销（在「调拨」里撤回）
 export const INV_DOC_TYPES = ['opening', 'receipt', 'issue', 'issue_return', 'direct_use', 'damage', 'count', 'supplier_return', 'transfer_out', 'transfer_in'] as const;
@@ -314,12 +313,6 @@ export interface Department {
   canteen: boolean;
   /** 组织架构里设的主管和这里不一样时：那边是谁 */
   orgHead: { id: number; name: string } | null;
-}
-
-/** 选部门主管用的名单：组织架构里的部门（含上下级），和在职的员工各在哪个部门、什么岗位 */
-export interface DepartmentHeadCandidates {
-  departments: OrgDepartmentBrief[];
-  people: { id: number; name: string; department: string; note: string }[];
 }
 
 export interface Supplier {

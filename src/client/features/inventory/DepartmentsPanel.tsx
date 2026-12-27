@@ -2,11 +2,10 @@
 // 这里定主管、看成员、停用不需要小仓的部门。员工食堂是单独的小仓；别的不在组织架构里的标出来，
 // 名字起错的归到真正的部门、没用过的删掉（OldDepartment）；停用了的收在下面。
 
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
-import type { Department, DepartmentHeadCandidates } from '@shared/inventory';
-import { flattenOrgTree } from '@shared/oa';
+import type { Department } from '@shared/inventory';
 import { LoadFailed } from '../../components/LoadFailed';
 import { StaffPicker } from '../../components/StaffPicker';
 import { Badge, Button } from '../../components/ui';
@@ -27,12 +26,7 @@ export function DepartmentsPanel({ editable }: { editable: boolean }) {
   const [openId, setOpenId] = useState<number | null>(null);
   const [showStopped, setShowStopped] = useState(false);
   // 部门主管（8.0.17，LC1）：需求单要主管确认时由他确认。名单只有能维护档案的人取得到
-  const heads = useQuery({
-    queryKey: ['inv', 'department-head-candidates'],
-    queryFn: () => api.get<DepartmentHeadCandidates>('/api/inventory/department-head-candidates'),
-    enabled: editable,
-  });
-  const org = useMemo(() => flattenOrgTree(heads.data?.departments ?? []).map(({ dept, depth }) => ({ name: dept.name, depth })), [heads.data]);
+  const heads = useQuery({ queryKey: ['inv', 'department-head-options'], queryFn: () => api.get<{ id: number; name: string }[]>('/api/inventory/department-head-options'), enabled: editable });
   const save = (d: Department, change: { active?: boolean; headId?: number | null }) =>
     run(async () => {
       await api.put(`/api/inventory/departments/${d.id}`, { name: d.name, active: d.active, sortOrder: d.sortOrder, ...change });
@@ -62,12 +56,10 @@ export function DepartmentsPanel({ editable }: { editable: boolean }) {
       {editable ? (
         <StaffPicker
           value={d.head?.id}
-          people={heads.data?.people ?? []}
-          org={org}
+          people={heads.data}
           startDept={d.name}
-          onChange={(headId) => headId !== d.head?.id && void save(d, { headId })}
-          onClear={() => void save(d, { headId: null })}
-          clearText="不设主管"
+          onChange={(headId) => headId !== d.head?.id && void save(d, { headId: headId || null })}
+          emptyText="不设主管"
           placeholder="没设主管"
           title={`选${d.name}的主管`}
           label={`${d.name}的主管`}

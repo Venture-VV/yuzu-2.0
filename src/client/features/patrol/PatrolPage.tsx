@@ -39,6 +39,7 @@ import { DataTable, type DataColumn } from '../../components/DataTable';
 import { Dialog, DialogActions } from '../../components/Overlay';
 import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { ReasonDialog } from '../../components/ReasonDialog';
+import { StaffPicker } from '../../components/StaffPicker';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Notice, OnOff, Options, SectionTitle, Segmented, Select, Skeleton } from '../../components/ui';
 import { AdminModuleGate, AdminPage } from '../admin/AdminShell';
@@ -301,20 +302,21 @@ function RecordsTab({ manage }: { manage: boolean }) {
           </Select>
         </Field>
         <Field label="巡场的人" htmlFor="patrol-person">
-          <Select
+          <StaffPicker
+            // 巡场记的是食堂员工的编号，不是员工账号的
+            noOrg
             id="patrol-person"
-            value={employeeId}
-            onChange={(e) => {
-              setEmployeeId(e.target.value);
-              setEmployeeLabel(e.target.selectedOptions[0]?.text ?? '');
+            value={Number(employeeId)}
+            people={people.map(([id, name]) => ({ id, name }))}
+            onChange={(id) => {
+              setEmployeeId(id ? String(id) : '');
+              setEmployeeLabel(people.find(([p]) => p === id)?.[1] ?? '');
             }}
-            fullWidth={false}
+            emptyText="全部"
+            title="按巡场的人看"
             className="w-44"
-            data-testid="patrol-records-person"
-          >
-            <option value="">全部</option>
-            <Options of={people} value={([id]) => id} label={([, label]) => label} />
-          </Select>
+            testId="patrol-records-person"
+          />
         </Field>
         <Button variant="secondary" disabled={!!tooLong || !rows.length} onClick={() => downloadUrl(`/api/erp/patrol/records/export?${exportQuery}`)} data-testid="patrol-records-export">
           导出

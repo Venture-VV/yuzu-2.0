@@ -23,6 +23,7 @@ import { api, errorMessage } from '../../lib/api';
 import { cn, formatDateTime, uuid } from '../../lib/utils';
 import { Money } from '../../components/Money';
 import { Dialog, DialogActions } from '../../components/Overlay';
+import { StaffPicker } from '../../components/StaffPicker';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Options, Select, Textarea } from '../../components/ui';
 import { yuanToCents } from './money';
@@ -185,10 +186,15 @@ function ContractDialog({ meta, onClose }: { meta: GfMeta; onClose: () => void }
             </Select>
           </Field>
           <Field label="内部履约执行人">
-            <Select value={f.performerId} onChange={(e) => setF({ ...f, performerId: e.target.value ? Number(e.target.value) : '' })}>
-              <option value="">请选择</option>
-              <Options of={meta.staff} />
-            </Select>
+            <StaffPicker
+              value={f.performerId}
+              people={meta.staff}
+              onChange={(performerId) => setF({ ...f, performerId })}
+              placeholder="请选择"
+              title="选内部履约执行人"
+              label="内部履约执行人"
+              testId="gf-contract-performer"
+            />
           </Field>
           <Field label="库内供应商（选了才能免重复准入）">
             <Select

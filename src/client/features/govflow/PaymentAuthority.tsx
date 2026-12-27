@@ -8,6 +8,7 @@ import { formatDateTime, uuid } from '../../lib/utils';
 import { parseStoreWall } from '../../lib/storeTime';
 import { Money } from '../../components/Money';
 import { Dialog } from '../../components/Overlay';
+import { StaffPicker } from '../../components/StaffPicker';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Options, Select } from '../../components/ui';
 import { yuanToCents } from './money';
@@ -276,10 +277,15 @@ function ConsentDialog({ a, meta, close }: { a: Authority; meta: GfMeta; close: 
           rows.map((r, i) => (
             <div key={r.seat} className="grid gap-2 sm:grid-cols-2">
               <Field label={PAYMENT_SEAT_NAMES[i]!}>
-                <Select value={r.staffId} onChange={(e) => setRows(rows.map((x) => (x === r ? { ...x, staffId: Number(e.target.value) } : x)))}>
-                  <option value={0}>选择确认人</option>
-                  <Options of={meta.staff} />
-                </Select>
+                <StaffPicker
+                  value={r.staffId}
+                  people={meta.staff}
+                  onChange={(staffId) => setRows(rows.map((x) => (x === r ? { ...x, staffId } : x)))}
+                  placeholder="选择确认人"
+                  title={`选${PAYMENT_SEAT_NAMES[i]!}`}
+                  label={PAYMENT_SEAT_NAMES[i]!}
+                  testId={`gf-authority-seat-${i}`}
+                />
               </Field>
               <Field label="同意时间（门店时间）">
                 <Input type="datetime-local" step={1} value={r.at} onChange={(e) => setRows(rows.map((x) => (x === r ? { ...x, at: e.target.value } : x)))} />

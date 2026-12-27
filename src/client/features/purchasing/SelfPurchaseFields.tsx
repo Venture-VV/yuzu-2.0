@@ -8,9 +8,10 @@ import { SELF_PAY_METHOD_LABELS, SELF_PAY_METHODS, SELF_REASON_LABELS, SELF_REAS
 import type { ImageRef } from '@shared/requests';
 import { api } from '../../lib/api';
 import { ImagePicker } from '../../components/Images';
+import { StaffPicker } from '../../components/StaffPicker';
 import { Field, Input, Select } from '../../components/ui';
 import { usePurchaseRules } from './queries';
-import { ValueOptions, RowOptions, TextField } from '../inventory/formParts';
+import { ValueOptions, TextField } from '../inventory/formParts';
 
 export interface SelfState {
   reason: SelfReason | '';
@@ -78,10 +79,16 @@ export function SelfPurchaseFields({ s, set, disabled, onUploading }: { s: SelfS
         <Input id="po-self-channel" maxLength={100} value={s.channel} disabled={disabled} placeholder="例如：楼下五金店、某电商店铺" onChange={(e) => put({ channel: e.target.value })} />
       </Field>
       <Field label="经办人" htmlFor="po-self-handler">
-        <Select id="po-self-handler" value={s.handlerId ?? ''} disabled={disabled} onChange={(e) => put({ handlerId: Number(e.target.value) || null })}>
-          <option value="">选择经办人</option>
-          <RowOptions rows={handlers.data} />
-        </Select>
+        <StaffPicker
+          id="po-self-handler"
+          value={s.handlerId}
+          people={handlers.data}
+          disabled={disabled}
+          onChange={(handlerId) => put({ handlerId })}
+          placeholder="选择经办人"
+          title="选经办人"
+          testId="po-self-handler"
+        />
       </Field>
       <Field label="付款方式" htmlFor="po-self-pay">
         <Select id="po-self-pay" value={s.payMethod} disabled={disabled} onChange={(e) => put({ payMethod: e.target.value as SelfPayMethod })}>

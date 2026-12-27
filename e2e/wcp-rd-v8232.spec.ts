@@ -268,14 +268,16 @@ test.describe('RD-04 组织架构管理', () => {
     await expect(parent.locator(`option[value="${a.key}"]`)).toHaveCount(0);
     await expect(parent.locator(`option[value="${b.key}"]`)).toHaveCount(0);
     await page.getByTestId('org-dept-name').fill(`改名部门${stamp}`);
+    await page.getByTestId('org-head').click();
     await page.getByTestId('org-head-search').fill(`E${stamp}`.slice(0, 4));
-    const option = page.getByTestId(`org-head-option-${emp.id}`);
+    const option = page.getByTestId(`org-head-opt-${emp.id}`);
     await page.getByTestId('org-head-search').fill(`e${stamp}`);
     await expect(option).toContainText(`主管候选${stamp}`);
     await expect(option).toContainText(`工号 E${stamp}`);
     await expect(option).toContainText('工程');
     await option.click();
-    await expect(page.getByTestId('org-head-current')).toContainText(`主管候选${stamp}（工号 E${stamp}）`);
+    await expect(page.getByTestId('org-head')).toContainText(`主管候选${stamp}`);
+    await expect(page.getByTestId('org-head')).toHaveAttribute('data-value', String(emp.id));
     await page.getByTestId('org-dept-save').click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(tree.getByTestId(`org-dept-name-${a.key}`)).toHaveText(`改名部门${stamp}`);
