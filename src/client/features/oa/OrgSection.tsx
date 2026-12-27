@@ -7,8 +7,8 @@
 // 8.3.64（docs/OA_APPROVAL_V2.md 第 7 节）：职位字典（OrgJobs.tsx）；员工档案加职位、职级；「导入覆盖」按手机号更新已有员工的信息。
 
 import { useMemo, useState } from 'react';
-import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, Building2, FileUp, GripVertical, IndentDecrease, IndentIncrease, Move, Plus, QrCode as QrIcon, Search, UserPlus, X } from 'lucide-react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowDown, ArrowUp, Building2, FileUp, GripVertical, IndentDecrease, IndentIncrease, Move, Plus, QrCode as QrIcon, Search, UserPlus } from 'lucide-react';
 import {
   EMPLOYMENT_STATUS_LABELS,
   flattenOrgTree,
@@ -19,7 +19,6 @@ import {
   type EmployeeProfile,
   type OrgDepartmentNode,
   type OrgOverview,
-  type OrgStaffHit,
   type StaffImportResult,
 } from '@shared/oa';
 import { positionLabel, setCustomDepartmentNames } from '@shared/positions';
@@ -27,13 +26,13 @@ import { api, ApiError, errorMessage, UncertainError } from '../../lib/api';
 import { useSubmit } from '../../lib/useSubmit';
 import { sendErpOp, useErpPending } from '../../lib/erpPending';
 import { useSession } from '../../lib/session';
-import { useDebounced } from '../../lib/useDebounced';
 import { storeToday } from '../../lib/storeTime';
 import { cn, uuid } from '../../lib/utils';
 import { DataTable, type DataColumn } from '../../components/DataTable';
 import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { LoadFailed } from '../../components/LoadFailed';
 import { Dialog, DialogActions } from '../../components/Overlay';
+import { StaffPicker } from '../../components/StaffPicker';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Notice, Options, Segmented, Select, Skeleton } from '../../components/ui';
 import { AdminPage } from '../admin/AdminShell';
@@ -320,9 +319,14 @@ function IconBtn({ label, onClick, testId, children, disabled }: { label: string
 function DepartmentDialog({ dept, org, onClose }: { dept: OrgDepartmentNode | null; org: OrgOverview; onClose: () => void }) {
   const [name, setName] = useState(dept?.name ?? '');
   const [parentKey, setParentKey] = useState<string>(dept ? (dept.parentKey ?? '') : 'company');
-  const initialHead = dept?.headStaffId ? org.employees.find((e) => e.staffId === dept.headStaffId) : undefined;
-  const [head, setHead] = useState<{ staffId: number; name: string; empNo: string | null } | null>(
-    dept?.headStaffId ? { staffId: dept.headStaffId, name: initialHead?.name ?? dept.head?.name ?? `#${dept.headStaffId}`, empNo: initialHead?.empNo ?? null } : null,
+  const [headId, setHeadId] = useState(dept?.headStaffId ?? 0);
+  // 能指定的：在职的员工，工号、账号也能搜（WCP RD-04）
+  const candidates = useMemo(
+    () =>
+      org.employees
+        .filter((e) => e.active && e.status === 'active')
+        .map((e) => ({ id: e.staffId, name: e.name, note: positionLabel(e.position), extra: e.empNo ? `工号 ${e.empNo}` : undefined, keywords: e.username })),
+    [org.employees],
   );
   const [confirmDelete, setConfirmDelete] = useState(false);
   const { saving, run } = useOrgWrite(onClose);
@@ -355,7 +359,7 @@ function DepartmentDialog({ dept, org, onClose }: { dept: OrgDepartmentNode | nu
   const save = () =>
     run(
       async () => {
-        const body = { name: trimmed, parentKey: parentKey || null, headStaffId: head?.staffId ?? null };
+        const body = { name: trimmed, parentKey: parentKey || null, headStaffId: headId || null };
         if (dept) return api.put<OrgOverview>(`/api/oa/org/departments/${dept.key}`, { ...body, version: dept.version });
         // 新建带操作编号（Codex 审查 4acb976 的 P1）：先存本机并读回核对（存不了就不发），没收到结果时记在页面上方，
         // 查回、按原内容重新提交（同一编号只建一个）或确认作废；每点一次「新建」是一个新编号
@@ -409,7 +413,17 @@ function DepartmentDialog({ dept, org, onClose }: { dept: OrgDepartmentNode | nu
           </Select>
         </Field>
         <Field label="指定主管" hint="不指定时按本部门在职的负责人岗位自动取；审批的「本部门主管」从这里取">
-          <HeadPicker value={head} onChange={setHead} />
+          <StaffPicker
+            value={headId}
+            people={candidates}
+            onChange={setHeadId}
+            emptyText="按负责人岗位自动取"
+            title="选指定主管"
+            label="指定主管"
+            missingText={dept?.headStaffId === headId ? dept.head?.name : undefined}
+            startDept={dept?.name}
+            testId="org-head"
+          />
         </Field>
         {dept?.builtin && <p className="text-[12px] text-ink-3">这是岗位体系里的部门（下设岗位，员工按岗位归属），可以改名、换上级，不能删。</p>}
         {!dept?.builtin && (
@@ -433,67 +447,6 @@ function DepartmentDialog({ dept, org, onClose }: { dept: OrgDepartmentNode | nu
         )}
       </div>
     </Dialog>
-  );
-}
-
-/** 选主管（WCP RD-04）：按姓名 / 工号 / 账号在服务端搜（停 300 毫秒才搜），单选；选错了重选或清空 */
-function HeadPicker({
-  value,
-  onChange,
-}: {
-  value: { staffId: number; name: string; empNo: string | null } | null;
-  onChange: (v: { staffId: number; name: string; empNo: string | null } | null) => void;
-}) {
-  const [text, setText] = useState('');
-  const q = useDebounced(text.trim(), 300);
-  const hits = useQuery({
-    queryKey: [...ORG_KEY, 'staff-search', q],
-    queryFn: () => api.get<OrgStaffHit[]>(`/api/oa/org/staff-search?${new URLSearchParams({ q }).toString()}`),
-    placeholderData: keepPreviousData,
-  });
-  return (
-    <div className="space-y-2" data-testid="org-head-picker">
-      <div className="flex flex-wrap items-center gap-2 rounded-md border border-line bg-paper px-3 py-2 text-[13px]" data-testid="org-head-current">
-        {value ? (
-          <>
-            <span className="font-semibold text-ink">{headText(value)}</span>
-            <Button size="sm" variant="ghost" icon={<X className="size-4" />} onClick={() => onChange(null)} data-testid="org-head-clear">
-              清空
-            </Button>
-          </>
-        ) : (
-          <span className="text-ink-3">按负责人岗位自动取</span>
-        )}
-      </div>
-      <div className="relative">
-        <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-3" aria-hidden />
-        <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="搜姓名或工号" className="pl-9" maxLength={40} aria-label="搜主管：姓名或工号" data-testid="org-head-search" />
-      </div>
-      <ul className="max-h-52 divide-y divide-line/70 overflow-y-auto rounded-md border border-line" data-testid="org-head-options">
-        {hits.isPending ? (
-          <li className="px-3 py-2 text-[13px] text-ink-3">正在搜…</li>
-        ) : hits.isError && !hits.data ? (
-          <li className="px-3 py-2 text-[13px] text-clay">没有取回来：{errorMessage(hits.error)}</li>
-        ) : hits.data?.length === 0 ? (
-          <li className="px-3 py-2 text-[13px] text-ink-3">没有找到在职员工</li>
-        ) : (
-          hits.data?.map((h) => (
-            <li key={h.staffId}>
-              <button
-                type="button"
-                className={cn('tap relative flex w-full flex-wrap items-baseline gap-x-2 px-3 py-2 text-left text-[13px] hover:bg-paper-2', value?.staffId === h.staffId && 'bg-pine-soft')}
-                onClick={() => onChange({ staffId: h.staffId, name: h.name, empNo: h.empNo })}
-                data-testid={`org-head-option-${h.staffId}`}
-              >
-                <span className="font-semibold text-ink">{h.name}</span>
-                <span className="text-ink-3">工号 {h.empNo ?? '—'}</span>
-                <span className="text-ink-3">{[h.departmentName, h.positionTitle].filter(Boolean).join(' · ') || '未分部门'}</span>
-              </button>
-            </li>
-          ))
-        )}
-      </ul>
-    </div>
   );
 }
 

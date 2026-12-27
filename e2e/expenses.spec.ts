@@ -5,6 +5,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { deputyApproveClaim, makeDeputy } from './deputy';
 import { passPortal } from './portal';
+import { pickStaff } from './pick-staff';
 
 const PASSWORD = 'yuzu2026';
 
@@ -34,7 +35,7 @@ test.describe('费用与备用金', () => {
     await expect(page.getByTestId('petty-page')).toBeVisible();
     await page.getByTestId('advance-new').click();
     await page.getByTestId('adv-dept').selectOption(String(dept.id));
-    await page.getByTestId('adv-handler').selectOption({ label: '林岚' });
+    await pickStaff(page, 'adv-handler', '林岚');
     await page.getByTestId('adv-amount').fill('500');
     await page.getByTestId('adv-evidence').fill('微信转账尾号 E2E1');
     await page.getByTestId('advance-submit').click();

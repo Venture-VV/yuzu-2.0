@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import type { CustomerMeta, CustomerPage, CustomerMember, CustomerRechargePage, CustomerStaff, CustomerVisitPage } from '@shared/customer';
 import { ArrowRight } from 'lucide-react';
 import { DataTable } from '../../components/DataTable';
+import { StaffPicker } from '../../components/StaffPicker';
 import { Badge, Button, Card, Input, Options, SectionTitle, Select } from '../../components/ui';
 import { customerUrl, useCustomerRead } from './api';
 import { Amount, AmountFigure, GradeCell, localTime, MemberCell, PageControls, ProfileButton, ReadStatus } from './ui';
@@ -43,10 +44,16 @@ export function ListFilters({
       {managerVisible && (
         <label>
           客户经理
-          <Select aria-label="客户经理筛选" value={filters.managerId} onChange={(event) => patch({ managerId: event.target.value })}>
-            <option value="">全部客户经理</option>
-            <Options of={managers} />
-          </Select>
+          <StaffPicker
+            value={Number(filters.managerId)}
+            people={managers}
+            onChange={(id) => patch({ managerId: id ? String(id) : '' })}
+            emptyText="全部客户经理"
+            title="按客户经理看"
+            label="客户经理筛选"
+            className="w-full text-[12px]"
+            testId="customer-filter-manager"
+          />
         </label>
       )}
       {statusOptions.length > 0 && (

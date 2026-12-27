@@ -254,7 +254,8 @@ test.describe('部门资产', () => {
     await expect(row).toContainText('没有保管人');
     await expect(row).not.toContainText('2,000');
     await page.getByTestId(`asset-move-${card.assetNo}`).click();
-    await page.getByTestId('asset-keeper').selectOption({ index: 1 });
+    await page.getByTestId('asset-keeper').click();
+    await page.locator('[data-testid^="asset-keeper-opt-"]').first().click();
     await page.getByTestId('asset-move-save').click();
     await expect(row).toContainText('保管人');
     // 店主自己报的一并批准：卡片直接报废、从列表里去掉

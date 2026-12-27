@@ -46,6 +46,7 @@ import { EmptyState } from '../../components/EmptyState';
 import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { LoadFailed } from '../../components/LoadFailed';
 import { Dialog, DialogActions } from '../../components/Overlay';
+import { StaffBrowser } from '../../components/StaffBrowser';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Skeleton, Textarea } from '../../components/ui';
 import { uploadFile } from './oaImage';
@@ -189,7 +190,6 @@ function NewChatDialog({ mode, onClose, onCreated }: { mode: 'direct' | 'group' 
   const toast = useToast();
   const me = session.staff.id;
   const people = useQuery({ queryKey: ['oa', 'approval-people'], queryFn: () => api.get<ApprovalPerson[]>('/api/oa/approval/people'), enabled: mode !== null });
-  const [q, setQ] = useState('');
   const [name, setName] = useState('');
   const [picked, setPicked] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
@@ -198,13 +198,12 @@ function NewChatDialog({ mode, onClose, onCreated }: { mode: 'direct' | 'group' 
   const pendingGroup = useErpRecorded(['oa_im_group']).filter((op) => op.staffId === me);
   useEffect(() => {
     if (mode) {
-      setQ('');
       setName('');
       setPicked([]);
       setError('');
     }
   }, [mode]);
-  const shown = (people.data ?? []).filter((p) => p.id !== me && (!q || p.name.includes(q) || p.department.includes(q)));
+  const others = useMemo(() => people.data?.filter((p) => p.id !== me), [people.data, me]);
   const start = async (staffId: number) => {
     setBusy(true);
     try {
@@ -248,6 +247,7 @@ function NewChatDialog({ mode, onClose, onCreated }: { mode: 'direct' | 'group' 
     <Dialog
       open={mode !== null}
       onClose={onClose}
+      width="max-w-2xl"
       title={mode === 'group' ? '建群' : '发起单聊'}
       description={mode === 'group' ? `连自己至少 ${IM_GROUP_MIN} 人、最多 ${IM_GROUP_MAX} 人；建群的人是群主` : '点一位同事就开始聊；以前聊过的打开原来的会话'}
       footer={
@@ -269,7 +269,6 @@ function NewChatDialog({ mode, onClose, onCreated }: { mode: 'direct' | 'group' 
             <Input value={name} maxLength={IM_GROUP_NAME_MAX} onChange={(e) => setName(e.target.value)} placeholder="例如 前厅早班" data-testid="im-group-name" />
           </Field>
         )}
-        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="按姓名、部门找" aria-label="找同事" data-testid="im-people-search" />
         {error && (
           <p className="text-[13px] text-clay" role="alert">
             {error}
@@ -280,30 +279,16 @@ function NewChatDialog({ mode, onClose, onCreated }: { mode: 'direct' | 'group' 
         ) : people.isError && !people.data ? (
           <LoadFailed title="同事名单没有取回来" onRetry={() => people.refetch()} retrying={people.isFetching} />
         ) : (
-          <ul className="max-h-[50dvh] divide-y divide-line overflow-y-auto" data-testid="im-people">
-            {shown.map((p) => (
-              <li key={p.id}>
-                {mode === 'group' ? (
-                  <label className="tap relative flex items-center gap-3 py-2.5">
-                    <input
-                      type="checkbox"
-                      checked={picked.includes(p.id)}
-                      onChange={(e) => setPicked((xs) => (e.target.checked ? [...xs, p.id] : xs.filter((x) => x !== p.id)))}
-                      className="size-4 accent-pine"
-                      data-testid={`im-pick-${p.id}`}
-                    />
-                    <span className="font-semibold text-ink">{p.name}</span>
-                    <span className="text-[13px] text-ink-3">{p.department}</span>
-                  </label>
-                ) : (
-                  <button type="button" disabled={busy} onClick={() => void start(p.id)} className="tap relative flex w-full items-center gap-3 py-2.5 text-left" data-testid={`im-person-${p.id}`}>
-                    <span className="font-semibold text-ink">{p.name}</span>
-                    <span className="text-[13px] text-ink-3">{p.department}</span>
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
+          <StaffBrowser
+            key={mode}
+            focusSearch={mode !== 'group'}
+            people={others}
+            disabled={busy}
+            testId="im-people"
+            {...(mode === 'group'
+              ? { picked, onToggle: (ids: number[], on: boolean) => setPicked((xs) => (on ? [...new Set([...xs, ...ids])] : xs.filter((x) => !ids.includes(x)))) }
+              : { onPick: (id: number) => void start(id) })}
+          />
         )}
       </div>
     </Dialog>

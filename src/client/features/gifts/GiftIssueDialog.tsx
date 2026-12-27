@@ -16,6 +16,7 @@ import { cn, uuid } from '../../lib/utils';
 import { LoadFailed } from '../../components/LoadFailed';
 import { Dialog } from '../../components/Overlay';
 import { QtyInput } from '../../components/QtyInput';
+import { StaffPicker } from '../../components/StaffPicker';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Field, Input, Notice, Options, Select, Skeleton, Textarea } from '../../components/ui';
 import { useGiftAuthorizers, useGiftRules, useGiftTypes } from './queries';
@@ -247,10 +248,16 @@ export function GiftIssueDialog({
                 </div>
               </Field>
               <Field label="授权人" htmlFor="gift-authorizer">
-                <Select id="gift-authorizer" value={authorizedBy} disabled={locked} onChange={(e) => setAuthorizedBy(e.target.value ? Number(e.target.value) : '')} data-testid="gift-authorizer">
-                  <option value="">请选择</option>
-                  <Options of={authorizers.data} />
-                </Select>
+                <StaffPicker
+                  id="gift-authorizer"
+                  value={authorizedBy}
+                  people={authorizers.data}
+                  disabled={locked}
+                  onChange={setAuthorizedBy}
+                  placeholder="请选择"
+                  title="选授权人"
+                  testId="gift-authorizer"
+                />
               </Field>
               <Field label="发放渠道" htmlFor="gift-channel">
                 <Select id="gift-channel" value={channel} disabled={locked} onChange={(e) => setChannel(e.target.value)} data-testid="gift-channel">

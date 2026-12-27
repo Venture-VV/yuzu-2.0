@@ -7,6 +7,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { passPortal } from './portal';
+import { pickStaff } from './pick-staff';
 
 const PASSWORD = 'yuzu2026';
 
@@ -79,7 +80,7 @@ test.describe('8.1.9 签赠', () => {
     await expect(issue.getByTestId('gift-member-picked')).toContainText(member!.name);
     await issue.getByTestId('gift-type').selectOption(String(type.id));
     await expect(issue.getByTestId('gift-type-info')).toContainText('值班经理以上授权');
-    await issue.getByTestId('gift-authorizer').selectOption({ label: '张经理' });
+    await pickStaff(issue, 'gift-authorizer', '张经理');
     await expect(issue.getByTestId('gift-channel')).toHaveValue('管家部');
     await issue.getByTestId('gift-reason').fill('E2E：老客户回馈');
     await page.getByTestId('gift-issue-save').click();
@@ -126,7 +127,7 @@ test.describe('8.1.9 签赠', () => {
     await dialog.getByTestId('gift-member-search').fill(member.phone);
     await dialog.getByTestId(`gift-member-${member.id}`).click();
     await dialog.getByTestId('gift-type').selectOption(String(type.id));
-    await dialog.getByTestId('gift-authorizer').selectOption({ label: '张经理' });
+    await pickStaff(dialog, 'gift-authorizer', '张经理');
     await dialog.getByTestId('gift-reason').fill('E2E：结果待确认');
     await page.getByTestId('gift-issue-save').click();
     // 只认标题那一行（exact）：原因框里填的「E2E：结果待确认」也带这几个字，

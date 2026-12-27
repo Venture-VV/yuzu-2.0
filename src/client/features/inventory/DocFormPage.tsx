@@ -38,6 +38,7 @@ import { EmptyState } from '../../components/EmptyState';
 import { ImagePicker, ImageThumbs } from '../../components/Images';
 import type { ImageRef } from '@shared/requests';
 import { Money } from '../../components/Money';
+import { StaffPicker } from '../../components/StaffPicker';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Field, IconButton, Input, MoneyInput, Notice, Select, Skeleton, Spinner } from '../../components/ui';
 import { emptyQty, MaterialPicker, qtyEntryFromMilli, QtyInput, resolveQty, type QtyEntry } from './inputs';
@@ -1512,16 +1513,15 @@ function DocForm({
                 </Field>
                 {data.staff && (
                   <Field label="经办人" htmlFor="use-handler">
-                    <Select
+                    <StaffPicker
                       id="use-handler"
                       value={form.useHandlerId ?? session.staff.id}
+                      people={data.staff}
                       disabled={locked}
-                      onChange={(e) => patch({ useHandlerId: Number(e.target.value) || null })}
-                      className="h-10"
-                      data-testid="use-handler"
-                    >
-                      <RowOptions rows={data.staff} />
-                    </Select>
+                      onChange={(useHandlerId) => patch({ useHandlerId })}
+                      title="选经办人"
+                      testId="use-handler"
+                    />
                   </Field>
                 )}
               </>

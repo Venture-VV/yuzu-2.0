@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { AlertTriangle, Check, CheckCheck, Clock3, ImagePlus, Search, Trash2, X } from 'lucide-react';
+import { AlertTriangle, CheckCheck, Clock3, ImagePlus, Search, Trash2, X } from 'lucide-react';
 import {
   CS_EVENT_KIND_LABELS,
   CS_MAX_IMAGES,
@@ -30,6 +30,7 @@ import { DataTable, type DataColumn } from '../../components/DataTable';
 import { LoadFailed } from '../../components/LoadFailed';
 import { ImageThumbs } from '../../components/Images';
 import { Dialog, Sheet } from '../../components/Overlay';
+import { StaffMultiPicker } from '../../components/StaffPicker';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Field, Input, Notice, Options, Segmented, Select, Textarea } from '../../components/ui';
 import { uploadPhoto } from '../oa/oaImage';
@@ -675,14 +676,6 @@ export function ReplyForm({ detail, onDone }: { detail: CsReviewDetail; onDone: 
   const { busy, error, setError, submit: run } = useSubmit();
   const key = useRef(uuid());
 
-  const toggleMention = (id: number) => {
-    setMentionStaffIds((old) => {
-      if (old.includes(id)) return old.filter((x) => x !== id);
-      if (old.length >= CS_MAX_OWNERS) return old;
-      return [...old, id];
-    });
-  };
-
   const submit = async () => {
     if (!note.trim()) return setError('请填写部门回复');
     await run(async () => {
@@ -711,31 +704,15 @@ export function ReplyForm({ detail, onDone }: { detail: CsReviewDetail; onDone: 
       </Field>
       {detail.involvedStaff.length > 0 && (
         <Field label={`勾选涉及部门员工（选填，已选 ${mentionStaffIds.length} 位）`} hint="提交部门回复后，所选员工将随回复一并抄送回大客户部">
-          <div className="grid grid-cols-2 gap-1.5" data-testid="cs-reply-mentions">
-            {detail.involvedStaff.map((s) => {
-              const on = mentionStaffIds.includes(s.id);
-              return (
-                <button
-                  key={s.id}
-                  type="button"
-                  role="checkbox"
-                  aria-checked={on}
-                  onClick={() => toggleMention(s.id)}
-                  data-testid={`cs-reply-mention-${s.id}`}
-                  className={cn(
-                    'tap relative flex items-center gap-1.5 rounded-md border px-2 py-1.5 text-left text-[12.5px] transition-colors',
-                    on ? 'border-pine bg-pine-soft text-ink' : 'border-line bg-card text-ink-2 hover:border-ink-4',
-                  )}
-                >
-                  <span aria-hidden className={cn('inline-flex size-3.5 shrink-0 items-center justify-center rounded border', on ? 'border-pine bg-pine text-paper' : 'border-line-strong bg-paper')}>
-                    {on && <Check className="size-2.5" />}
-                  </span>
-                  <span className="truncate font-medium">{s.name}</span>
-                  <span className="ml-auto shrink-0 text-[12px] text-ink-3">{s.deptName}</span>
-                </button>
-              );
-            })}
-          </div>
+          <StaffMultiPicker
+            value={mentionStaffIds}
+            people={detail.involvedStaff.map((s) => ({ id: s.id, name: s.name, department: s.deptName }))}
+            onChange={setMentionStaffIds}
+            max={CS_MAX_OWNERS}
+            title="选涉及部门员工"
+            startDept={detail.deptName}
+            testId="cs-reply-mentions"
+          />
         </Field>
       )}
       <Field label="预计完成日期（可不填）" htmlFor="cs-reply-plan">

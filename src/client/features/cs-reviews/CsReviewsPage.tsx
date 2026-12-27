@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router';
-import { Check, Download, Forward, ListChecks, Pencil, Plus, Printer, Search, ShieldCheck, X } from 'lucide-react';
+import { Download, Forward, ListChecks, Pencil, Plus, Printer, ShieldCheck } from 'lucide-react';
 import {
   CS_ALL_FROM,
   CS_MAX_IMAGES,
@@ -38,9 +38,10 @@ import { cn, downloadUrl, formatDateTime, relativeTime, uuid } from '../../lib/u
 import { DataTable, type DataColumn } from '../../components/DataTable';
 import { LoadFailed } from '../../components/LoadFailed';
 import { Dialog, DialogActions } from '../../components/Overlay';
+import { StaffMultiPicker } from '../../components/StaffPicker';
 import { SubPane, useGoSubTab, type SubTab } from '../../components/SubNav';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, Card, Field, IconButton, Input, Notice, Options, Segmented, Select, Skeleton, Textarea } from '../../components/ui';
+import { Badge, Button, Card, Field, Input, Notice, Options, Segmented, Select, Skeleton, Textarea } from '../../components/ui';
 import { AdminPage } from '../admin/AdminShell';
 import { CS_KEY, CsPendingPanel, listQuery, pickedQuery, useCsDepartments, useCsOp, useCsRefresh, useCsReviewSettings, useCsStaff, useCsStats, type CsFilter } from './csApi';
 import { CsActivityFeed } from './csActivity';
@@ -447,34 +448,15 @@ function ReviewForm({ detail, onNext }: { detail: CsReviewDetail; onNext?: () =>
   const [note, setNote] = useState(detail.note);
   const [ownerStaffIds, setOwnerStaffIds] = useState<number[]>(detail.ownerStaffIds ?? []);
   const [ownerText, setOwnerText] = useState(detail.ownerStaffIds?.length ? '' : detail.ownerName);
-  const [ownerSearch, setOwnerSearch] = useState('');
   const [images, setImages] = useState<OaAttachment[]>([]);
   const [notifyHeads, setNotifyHeads] = useState(true);
   const [uploading, setUploading] = useState(false);
   const { busy, error, setError, submit: run } = useSubmit((e) => (isRejected(e) ? errorMessage(e) : `没收到结果：${errorMessage(e)}。页面上方会列出这一笔，原样重提核对。`));
   const [busyMode, setBusyMode] = useState<'primary' | 'close' | 'next'>('primary');
 
-  const involvedDeptKeys = useMemo(() => new Set((detail.departments.length ? detail.departments.map((d) => d.key) : [detail.deptKey]).filter(Boolean)), [detail.departments, detail.deptKey]);
-  const staffList = useMemo(() => staff.data ?? [], [staff.data]);
-  const staffById = useMemo(() => new Map(staffList.map((s) => [s.id, s])), [staffList]);
+  const staffById = useMemo(() => new Map(staff.data?.map((s) => [s.id, s])), [staff.data]);
 
   const latestReply = useMemo(() => [...detail.events].reverse().find((e) => e.kind === 'reply') ?? null, [detail.events]);
-
-  const filteredStaff = useMemo(() => {
-    const q = ownerSearch.trim().toLowerCase();
-    const list = q ? staffList.filter((s) => s.name.toLowerCase().includes(q) || s.deptName.toLowerCase().includes(q)) : staffList;
-    const deptPeople = list.filter((s) => s.deptKey && involvedDeptKeys.has(s.deptKey));
-    const otherPeople = list.filter((s) => !s.deptKey || !involvedDeptKeys.has(s.deptKey));
-    return { deptPeople, otherPeople };
-  }, [staffList, ownerSearch, involvedDeptKeys]);
-
-  const toggleOwner = (id: number) => {
-    setOwnerStaffIds((old) => {
-      if (old.includes(id)) return old.filter((x) => x !== id);
-      if (old.length >= CS_MAX_OWNERS) return old;
-      return [...old, id];
-    });
-  };
 
   const selectedNames = ownerStaffIds
     .map((id) => staffById.get(id)?.name ?? `#${id}`)
@@ -523,35 +505,6 @@ function ReviewForm({ detail, onNext }: { detail: CsReviewDetail; onNext?: () =>
     });
   };
 
-  const renderStaffCheckbox = (s: (typeof staffList)[number]) => {
-    const on = ownerStaffIds.includes(s.id);
-    return (
-      <button
-        key={s.id}
-        type="button"
-        role="checkbox"
-        aria-checked={on}
-        onClick={() => toggleOwner(s.id)}
-        data-testid={`cs-owner-opt-${s.id}`}
-        className={cn(
-          'tap relative flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-left text-[12.5px] transition-colors',
-          on ? 'border-pine bg-pine-soft text-ink' : 'border-line bg-card text-ink-2 hover:border-ink-4',
-        )}
-      >
-        <span aria-hidden className={cn('inline-flex size-3.5 shrink-0 items-center justify-center rounded border', on ? 'border-pine bg-pine text-paper' : 'border-line-strong bg-paper')}>
-          {on && <Check className="size-2.5" />}
-        </span>
-        <span className="truncate font-medium">{s.name}</span>
-        {s.isHead && (
-          <Badge tone="pine" className="shrink-0 px-1 py-0 text-[12px]">
-            负责人
-          </Badge>
-        )}
-        {s.deptName && <span className="ml-auto shrink-0 text-[12px] text-ink-3">{s.deptName}</span>}
-      </button>
-    );
-  };
-
   return (
     <div className="flex flex-col gap-4 border-t border-line pt-4" data-testid="cs-review-form">
       {isClosed ? (
@@ -598,51 +551,17 @@ function ReviewForm({ detail, onNext }: { detail: CsReviewDetail; onNext?: () =>
 
       <Field label={`责任人（可多选，已选 ${ownerStaffIds.length} 位）`} hint="可多选关联责任人，保存并抄送时通过站内消息同步回执">
         <div className="flex flex-col gap-2.5 rounded-lg border border-line bg-paper-2/50 p-3" data-testid="cs-owner-picker">
-          {ownerStaffIds.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
-              {ownerStaffIds.map((id) => {
-                const s = staffById.get(id);
-                const label = s ? `${s.name}${s.deptName ? `（${s.deptName}）` : ''}` : `#${id}`;
-                return (
-                  <span key={id} className="inline-flex items-center gap-1 rounded-full bg-pine-soft py-0.5 pr-1 pl-2.5 text-[12.5px] font-medium text-pine">
-                    {label}
-                    <IconButton label={`移除责任人 ${label}`} className="size-5" onClick={() => toggleOwner(id)}>
-                      <X className="size-3" aria-hidden />
-                    </IconButton>
-                  </span>
-                );
-              })}
-            </div>
-          )}
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-ink-4" aria-hidden />
-            <Input
-              className="h-9 pl-8 text-[13px]"
-              value={ownerSearch}
-              onChange={(e) => setOwnerSearch(e.target.value)}
-              placeholder="搜索姓名或部门，勾选一位或多位责任人"
-              data-testid="cs-owner-search"
-            />
-          </div>
-          {staff.isPending ? (
-            <p className="text-[12.5px] text-ink-3">正在加载员工名单…</p>
-          ) : (
-            <div className="scroll-thin flex max-h-44 flex-col gap-2.5 overflow-y-auto pr-1">
-              {filteredStaff.deptPeople.length > 0 && (
-                <div>
-                  <p className="mb-1 text-[12px] font-semibold text-pine">涉及部门员工（优先）</p>
-                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">{filteredStaff.deptPeople.map(renderStaffCheckbox)}</div>
-                </div>
-              )}
-              {filteredStaff.otherPeople.length > 0 && (
-                <div>
-                  <p className="mb-1 text-[12px] font-semibold text-ink-3">其他部门员工</p>
-                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">{filteredStaff.otherPeople.map(renderStaffCheckbox)}</div>
-                </div>
-              )}
-              {filteredStaff.deptPeople.length === 0 && filteredStaff.otherPeople.length === 0 && <p className="text-[12.5px] text-ink-3">没有匹配的在职员工</p>}
-            </div>
-          )}
+          <StaffMultiPicker
+            value={ownerStaffIds}
+            people={staff.data}
+            onChange={setOwnerStaffIds}
+            max={CS_MAX_OWNERS}
+            loading={staff.isPending}
+            buttonText="选责任人"
+            title="选责任人"
+            startDept={detail.deptName}
+            testId="cs-owner"
+          />
           {ownerStaffIds.length === 0 && (
             <Input
               id="cs-owner"

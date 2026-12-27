@@ -17,12 +17,13 @@ import { cn } from '../../lib/utils';
 import { EmptyState } from '../../components/EmptyState';
 import { Money } from '../../components/Money';
 import { Dialog } from '../../components/Overlay';
+import { StaffPicker } from '../../components/StaffPicker';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, Card, Field, Notice, Select } from '../../components/ui';
+import { Badge, Button, Card, Field, Notice } from '../../components/ui';
 import { ErpPage } from '../erp/ErpHome';
 import { monthRange, search, useHandlers, useInvalidateExpenses, usePettyAccounts, usePettyJournal } from './queries';
 import { DateRangeFields } from './ExpenseFilters';
-import { DialogActions, RowOptions, MoneyField, TextField } from '../inventory/formParts';
+import { DialogActions, MoneyField, TextField } from '../inventory/formParts';
 import { waiting } from '../inventory/listParts';
 import { useRun } from '../inventory/useRun';
 
@@ -307,10 +308,17 @@ function AccountDialog({ row, onClose }: { row: PettyAccountRow | null; onClose:
           </Link>
         </div>
         <Field label="保管人" htmlFor="pa-custodian">
-          <Select disabled={!!row?.custodian} id="pa-custodian" value={custodianId} onChange={(e) => setCustodianId(e.target.value)} data-testid="pa-custodian">
-            <option value="">请选择保管人</option>
-            <RowOptions rows={handlers.data} />
-          </Select>
+          <StaffPicker
+            id="pa-custodian"
+            value={Number(custodianId)}
+            people={handlers.data}
+            disabled={!!row?.custodian}
+            onChange={(id) => setCustodianId(String(id))}
+            placeholder="请选择保管人"
+            title="选保管人"
+            missingText={row?.custodian?.name}
+            testId="pa-custodian"
+          />
         </Field>
         <MoneyField label="定额" id="pa-limit" value={limit} onValue={setLimit} className="h-10" data-testid="pa-limit" hint="留空 = 不设定额" />
         <TextField label="备注" id="pa-note" value={note} onValue={setNote} maxLength={200} placeholder="可选" className="h-10" fieldClassName="sm:col-span-2" />

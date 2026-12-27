@@ -5,6 +5,7 @@ import type { GfDocDetail } from '@shared/govflow';
 import type { ImageRef } from '@shared/requests';
 import { ImagePicker } from '../../components/Images';
 import { Money } from '../../components/Money';
+import { StaffPicker } from '../../components/StaffPicker';
 import { Button, Card, Field, Input, Options, Select } from '../../components/ui';
 import { api, errorMessage } from '../../lib/api';
 import { useSession } from '../../lib/session';
@@ -79,10 +80,15 @@ function Assign({ doc, write, current }: { doc: GfDocDetail; write: Write; curre
           </Select>
         </Field>
         <Field label="验收人" htmlFor="petty-person">
-          <Select id="petty-person" value={person} onChange={(e) => setPerson(e.target.value)}>
-            <option value="">请选择</option>
-            <Options of={q.data.people.filter((x) => capacity === 'user' || x.sameDept)} label={(x) => `${x.name} · ${x.department ?? '未分部门'} #${x.id}`} />
-          </Select>
+          <StaffPicker
+            id="petty-person"
+            value={Number(person)}
+            people={q.data.people.filter((x) => capacity === 'user' || x.sameDept)}
+            onChange={(id) => setPerson(String(id))}
+            placeholder="请选择"
+            title="选验收人"
+            testId="petty-person"
+          />
         </Field>
         <Field label="原备用金打款" htmlFor="petty-advance">
           <Select id="petty-advance" value={advance} onChange={(e) => setAdvance(e.target.value)}>

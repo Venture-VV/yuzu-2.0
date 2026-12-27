@@ -30,6 +30,7 @@ import { EmptyState } from '../../components/EmptyState';
 import { LoadFailed } from '../../components/LoadFailed';
 import { Money } from '../../components/Money';
 import { Dialog, DialogActions } from '../../components/Overlay';
+import { StaffPicker } from '../../components/StaffPicker';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Options, Segmented, Select, Skeleton, Textarea } from '../../components/ui';
 import { yuanToCents } from './money';
@@ -275,10 +276,7 @@ function NewDocDialog({ meta, onClose }: { meta: GfMeta; onClose: () => void }) 
         </Field>
         {contractLike && (
           <Field label="内部履约执行人" className="sm:col-span-2">
-            <Select value={performerId} onChange={(e) => setPerformerId(e.target.value ? Number(e.target.value) : '')} data-testid="gf-new-performer">
-              <option value="">请选择</option>
-              <Options of={meta.staff} />
-            </Select>
+            <StaffPicker value={performerId} people={meta.staff} onChange={setPerformerId} placeholder="请选择" title="选内部履约执行人" label="内部履约执行人" testId="gf-new-performer" />
           </Field>
         )}
         <Field label="风险与情形" className="sm:col-span-2">
@@ -669,10 +667,7 @@ function SpecialDialog({ meta, docId, onClose }: { meta: GfMeta; docId: number |
   });
   const people = (v: number | '', set: (n: number | '') => void, label: string) => (
     <Field label={label}>
-      <Select value={v} onChange={(e) => set(e.target.value ? Number(e.target.value) : '')}>
-        <option value="">请选择</option>
-        <Options of={meta.staff} />
-      </Select>
+      <StaffPicker value={v} people={meta.staff} onChange={set} placeholder="请选择" title={`选${label}`} label={label} />
     </Field>
   );
   return (

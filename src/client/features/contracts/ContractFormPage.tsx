@@ -39,6 +39,7 @@ import { sendErpOp, useErpPending } from '../../lib/erpPending';
 import { useCan, useSession } from '../../lib/session';
 import { cn, uuid } from '../../lib/utils';
 import { ErpPendingPanel } from '../../components/ErpPendingPanel';
+import { StaffPicker } from '../../components/StaffPicker';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, MoneyInput, Notice, Select, Skeleton, Textarea } from '../../components/ui';
 import { ErpPage } from '../erp/ErpHome';
@@ -548,13 +549,14 @@ function ContractForm({ mode, meta, contract, change, renew }: { mode: ContractF
               </Select>
             </Field>
             <Field label="经办人" htmlFor="ct-handler">
-              <Select id="ct-handler" value={header.handlerId} disabled={fieldsDisabled} onChange={(e) => setHeader((h) => ({ ...h, handlerId: Number(e.target.value) }))}>
-                {meta.staff.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.displayName}
-                  </option>
-                ))}
-              </Select>
+              <StaffPicker
+                id="ct-handler"
+                value={header.handlerId}
+                people={meta.staff.map((s) => ({ id: s.id, name: s.displayName }))}
+                disabled={fieldsDisabled}
+                onChange={(handlerId) => setHeader((h) => ({ ...h, handlerId }))}
+                title="选经办人"
+              />
             </Field>
             {renew && contract && (
               <Field label="续签自">

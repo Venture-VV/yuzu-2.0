@@ -15,7 +15,8 @@ import { api } from '../../lib/api';
 import { serverNowMs } from '../../lib/serverClock';
 import { parseStoreWall, storeWallValue } from '../../lib/storeTime';
 import { displayTimeZone, formatDateTime } from '../../lib/utils';
-import { Button, Input, Notice, Options, Select } from '../../components/ui';
+import { StaffPicker } from '../../components/StaffPicker';
+import { Button, Input, Notice } from '../../components/ui';
 
 interface BackfillState {
   active: boolean;
@@ -140,20 +141,19 @@ function SupplementBar() {
         <NotebookPen className="size-4" /> 正在补单{state.at ? ` · ${state.at.slice(11, 16)}` : ''}
       </span>
       <ActualTime testId="supplement-at" />
-      <label className="flex items-center gap-1.5 text-[13px] font-semibold text-ink-2">
+      <div className="flex items-center gap-1.5 text-[13px] font-semibold text-ink-2">
         出单员
-        <Select
-          value={state.issuerId ?? ''}
-          onChange={(e) => setState({ ...state, issuerId: Number(e.target.value) || null })}
-          fullWidth={false}
+        <StaffPicker
+          value={state.issuerId}
+          people={issuers.data}
+          onChange={(issuerId) => setState({ ...state, issuerId })}
+          placeholder={issuers.isPending ? '读取中…' : '请选择'}
+          title="选出单员"
+          label="出单员"
           className="h-9 w-36"
-          aria-label="出单员"
-          data-testid="supplement-issuer"
-        >
-          <option value="">{issuers.isPending ? '读取中…' : '请选择'}</option>
-          <Options of={issuers.data} />
-        </Select>
-      </label>
+          testId="supplement-issuer"
+        />
+      </div>
       <label className="flex items-center gap-1.5 text-[13px] font-semibold text-ink-2">
         单号
         <Input

@@ -104,11 +104,13 @@ test.describe('WCP 应用工作台：差评公示', () => {
     expect(options).toEqual(['待部门回复（不改）', '已核实', '整改中', '已闭环']);
 
     // 多选责任人（勾选前两位在职员工）+ 填写「对客回复」+ 导入对客回复图片并验证删除图片模式与预览删除
-    const ownerPicker = page.getByTestId('cs-owner-picker');
-    const ownerBoxes = ownerPicker.locator('[data-testid^="cs-owner-opt-"]');
-    const count = await ownerBoxes.count();
-    if (count > 0) await ownerBoxes.nth(0).click();
-    if (count > 1) await ownerBoxes.nth(1).click();
+    await page.getByTestId('cs-owner-open').click();
+    await page.getByTestId('cs-owner-dept-全部').click();
+    const ownerBoxes = page.locator('[data-testid^="cs-owner-opt-"]');
+    await ownerBoxes.nth(0).check();
+    await ownerBoxes.nth(1).check();
+    await page.getByTestId('cs-owner-done').click();
+    await expect(page.getByTestId('cs-owner').getByRole('button', { name: /^去掉 / })).toHaveCount(2);
 
     await page.locator('#cs-note').fill('已致电客人致歉并附现场改善照片');
     const reviewImages = page.getByTestId('cs-review-images');

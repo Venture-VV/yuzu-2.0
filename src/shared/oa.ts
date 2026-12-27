@@ -79,6 +79,15 @@ export interface OrgDepartmentBrief {
   parentKey: string | null;
 }
 
+/**
+ * 选员工用的「谁在哪个部门」（店主 2026-12-27「选员工的地方都要能搜、能按组织架构选」）：全公司一份，公共选人部件照它排部门。
+ * 只有编号、部门、岗位，没有姓名、手机号；能选哪些人由各处自己的名单定。people 按部门顺序排，同部门负责人在前
+ */
+export interface StaffOrgBrief {
+  departments: OrgDepartmentBrief[];
+  people: { id: number; departmentKey: string; position: string }[];
+}
+
 /** 按上下级排成一列（先序：父部门后面紧跟它的子部门），带层级深度；没有上级或上级不在名单里的当根 */
 export function flattenOrgTree<T extends OrgDepartmentBrief>(depts: readonly T[]): { dept: T; depth: number }[] {
   const keys = new Set(depts.map((d) => d.key));

@@ -5,7 +5,8 @@ import type { ErpOpType } from '@shared/erp';
 import { businessDayStart } from '@shared/business-date';
 import { centsToInput, parseYuan } from '@shared/money';
 import { Dialog, DialogActions } from '../../components/Overlay';
-import { Field, Input, MoneyInput, Notice, Options, Select, Textarea } from '../../components/ui';
+import { StaffPicker } from '../../components/StaffPicker';
+import { Field, Input, MoneyInput, Notice, Select, Textarea } from '../../components/ui';
 import { sendErpOp, useErpRecorded } from '../../lib/erpPending';
 import { useSession } from '../../lib/session';
 import { uuid } from '../../lib/utils';
@@ -228,13 +229,18 @@ export function CustomerFormDialog({ form, meta, managers, onClose, onSaved }: {
             htmlFor={`${formId.current}-staff`}
             hint={!canManage ? '按当前登录员工登记，不能代记他人。' : undefined}
           >
-            <Select id={`${formId.current}-staff`} value={managerId} required={form.kind !== 'credit'} disabled={locked || !canManage} onChange={(event) => setManagerId(event.target.value)}>
-              {form.kind === 'credit' && canManage && <option value="">未明确成交人</option>}
-              {!eligibleManagers.some((manager) => String(manager.id) === managerId) && managerId && (
-                <option value={managerId}>{Number(managerId) === session.staff.id ? session.staff.displayName : '原记录员工'}</option>
-              )}
-              <Options of={eligibleManagers} />
-            </Select>
+            <StaffPicker
+              id={`${formId.current}-staff`}
+              value={Number(managerId)}
+              people={eligibleManagers}
+              required={form.kind !== 'credit'}
+              disabled={locked || !canManage}
+              onChange={(id) => setManagerId(id ? String(id) : '')}
+              emptyText={form.kind === 'credit' && canManage ? '未明确成交人' : undefined}
+              title={form.kind === 'binding' ? '选拟绑定维护人' : form.kind === 'credit' ? '选实际成交人' : '选实际服务人员'}
+              missingText={Number(managerId) === session.staff.id ? session.staff.displayName : '原记录员工'}
+              testId="customer-form-staff"
+            />
           </Field>
         )}
         {form.kind === 'note' && (

@@ -11,6 +11,7 @@ import { EmptyState } from '../../components/EmptyState';
 import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { ImagePicker } from '../../components/Images';
 import { Dialog } from '../../components/Overlay';
+import { StaffPicker } from '../../components/StaffPicker';
 import { Badge, Button, Card, Field, Input, Notice, Select } from '../../components/ui';
 import { useDeptSubmit } from '../dept-items/useDeptSubmit';
 import { matchesMaterial } from '../inventory/inputs';
@@ -160,14 +161,15 @@ function MoveDialog({
       <div className="space-y-3">
         {canKeeper && (
           <Field label="保管人" htmlFor="asset-keeper">
-            <Select id="asset-keeper" value={keeper} onChange={(e) => setKeeper(e.target.value)} data-testid="asset-keeper">
-              <option value="">{asset.keeper ? `不换（现在是${asset.keeper}）` : '还没有，请选'}</option>
-              {people.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </Select>
+            <StaffPicker
+              id="asset-keeper"
+              value={Number(keeper)}
+              people={people}
+              onChange={(id) => setKeeper(id ? String(id) : '')}
+              emptyText={asset.keeper ? `不换（现在是${asset.keeper}）` : '还没有，请选'}
+              title={`选「${asset.name}」的保管人`}
+              testId="asset-keeper"
+            />
           </Field>
         )}
         <Field label="放在哪" htmlFor="asset-place" hint={places.length === 0 ? '还没设位置，主管设好以后再选' : asset.location ? `原来写的是「${asset.location}」` : undefined}>

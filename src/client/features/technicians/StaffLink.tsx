@@ -9,8 +9,9 @@ import { api, errorMessage } from '../../lib/api';
 import { useSubmit } from '../../lib/useSubmit';
 import { useResetOnOpen } from '../../lib/useResetOnOpen';
 import { Dialog } from '../../components/Overlay';
+import { StaffPicker } from '../../components/StaffPicker';
 import { useToast } from '../../components/Toast';
-import { Button, Field, Notice, Select } from '../../components/ui';
+import { Button, Field, Notice } from '../../components/ui';
 import { useTechAdminRefresh } from './queries';
 
 /** 打码的手机号；点「看」取完整的（记审计） */
@@ -88,14 +89,16 @@ export function StaffLinkDialog({ target, onClose }: { target: RosterTechnician 
       }
     >
       <Field label="员工账号" htmlFor="staff-link" hint="只列在职的员工；一个账号只能绑一位技师">
-        <Select id="staff-link" value={staffId} onChange={(e) => setStaffId(e.target.value)} disabled={options.isPending} data-testid="staff-link-select">
-          <option value="">不绑</option>
-          {(options.data?.staff ?? []).map((s) => (
-            <option key={s.id} value={String(s.id)}>
-              {s.displayName}（{s.username}）
-            </option>
-          ))}
-        </Select>
+        <StaffPicker
+          id="staff-link"
+          value={Number(staffId)}
+          people={options.data?.staff.map((s) => ({ id: Number(s.id), name: s.displayName, extra: s.username }))}
+          onChange={(id) => setStaffId(id ? String(id) : '')}
+          emptyText="不绑"
+          title={`选${label}的员工账号`}
+          loading={options.isPending}
+          testId="staff-link-select"
+        />
       </Field>
       {options.isError && <Notice tone="error" title="员工账号没取到" className="mt-3" />}
       {error && <Notice tone="error" title={error} className="mt-3" />}

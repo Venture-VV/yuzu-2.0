@@ -10,6 +10,7 @@ import type { ConsumptionRecord } from '@shared/supply';
 import { api, errorMessage } from '../../lib/api';
 import { useSession } from '../../lib/session';
 import { DataTable } from '../../components/DataTable';
+import { StaffPicker } from '../../components/StaffPicker';
 import { Badge, Input, Segmented, Select } from '../../components/ui';
 import { DeptReturnsView } from '../dept-items/DeptReturns';
 import { CountHistory } from '../dept-count/CountHistory';
@@ -112,14 +113,16 @@ function ConsumptionView({ deptId, meta, onOpen }: { deptId: number; meta: DeptS
             </option>
           ))}
         </Select>
-        <Select fullWidth={false} value={handlerId} onChange={(e) => setHandlerId(e.target.value)} className="h-9 min-w-[120px] text-[13px]" aria-label="经办人">
-          <option value="">全部经办人</option>
-          {meta.staff.map((st) => (
-            <option key={st.id} value={st.id}>
-              {st.name}
-            </option>
-          ))}
-        </Select>
+        <StaffPicker
+          value={Number(handlerId)}
+          people={meta.staff}
+          onChange={(id) => setHandlerId(id ? String(id) : '')}
+          emptyText="全部经办人"
+          title="按经办人看"
+          label="经办人"
+          className="h-9 w-40 text-[13px]"
+          testId="consumption-handler"
+        />
         <a
           href={`/api/erp/dept-stock/${deptId}/consumption/export?${qs}`}
           className="tap relative ml-auto flex h-9 items-center gap-1.5 rounded-md border border-line-strong bg-card px-3 text-[13px] font-bold text-ink-2 hover:border-ink-3"

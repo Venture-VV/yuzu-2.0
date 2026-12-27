@@ -21,6 +21,7 @@ import { EmptyState } from '../../components/EmptyState';
 import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { LoadFailed } from '../../components/LoadFailed';
 import { ReasonDialog } from '../../components/ReasonDialog';
+import { StaffPicker } from '../../components/StaffPicker';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Input, Options, Select, Skeleton } from '../../components/ui';
 import { GiftIssueDialog } from './GiftIssueDialog';
@@ -129,10 +130,15 @@ export function GiftLedger({ channel, testId = 'gift-ledger' }: { channel?: stri
             <option value="">全部券种</option>
             <Options of={types.data} />
           </Select>
-          <Select aria-label="授权人" value={filters.authorizerId} onChange={(e) => setFilter('authorizerId', e.target.value)} data-testid="gift-filter-authorizer">
-            <option value="">全部授权人</option>
-            <Options of={authorizerOptions} value={([id]) => id} label={([, name]) => name} />
-          </Select>
+          <StaffPicker
+            value={Number(filters.authorizerId)}
+            people={authorizerOptions.map(([id, name]) => ({ id: Number(id), name }))}
+            onChange={(id) => setFilter('authorizerId', id ? String(id) : '')}
+            emptyText="全部授权人"
+            title="按授权人看"
+            label="授权人"
+            testId="gift-filter-authorizer"
+          />
           <Select aria-label="状态" value={filters.status} onChange={(e) => setFilter('status', e.target.value)} data-testid="gift-filter-status">
             <option value="">全部状态</option>
             <Options of={Object.keys(GIFT_STATUS_LABELS) as GiftStatus[]} label={(s) => GIFT_STATUS_LABELS[s]} />

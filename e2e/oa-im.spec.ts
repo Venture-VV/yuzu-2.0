@@ -33,7 +33,7 @@ test.describe('OA-14 即时通讯', () => {
     await a.page.goto('/oa/im');
     await a.page.getByTestId('im-new-direct').click();
     await a.page.getByTestId('im-people-search').fill(b.name);
-    await a.page.getByTestId(`im-person-${b.id}`).click();
+    await a.page.getByTestId(`im-people-opt-${b.id}`).click();
     await expect(a.page.getByTestId('im-chat')).toBeVisible();
     await a.page.getByTestId('im-input').fill('你好，下午换班吗 😀');
     await a.page.getByTestId('im-send').click();

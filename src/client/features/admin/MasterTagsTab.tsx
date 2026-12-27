@@ -30,6 +30,8 @@ import { useCan, useSession } from '../../lib/session';
 import { cn, downloadUrl, formatFullDateTime, relativeTime } from '../../lib/utils';
 import { DataTable, type DataColumn } from '../../components/DataTable';
 import { Dialog } from '../../components/Overlay';
+import type { PickablePerson } from '../../components/StaffBrowser';
+import { StaffPicker } from '../../components/StaffPicker';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, ConfirmCheck, Field, Input, Notice, SectionTitle, Segmented, Select, Skeleton } from '../../components/ui';
 import { MasterSwipePendingBanner } from '../frontdesk/MasterSwipePendingBanner';
@@ -204,7 +206,7 @@ export function MasterTagsPanel({ mode = 'admin' }: { mode?: 'admin' | 'frontdes
 
   const tags = listQ.data?.tags ?? [];
   const deletedTags = listQ.data?.deleted ?? [];
-  const staffOptions = listQ.data?.staffOptions ?? [];
+  const holders = listQ.data?.staffOptions.map((s) => ({ id: s.id, name: s.displayName, note: s.roleLabel }));
   const activeCount = tags.filter((t) => t.active).length;
   const boundCount = tags.filter((t) => t.active && t.cardUid).length;
 
@@ -622,10 +624,10 @@ export function MasterTagsPanel({ mode = 'admin' }: { mode?: 'admin' | 'frontdes
       </Card>
 
       {/* 弹窗：新增万能卡 */}
-      {creating && <MasterTagFormDialog staffOptions={staffOptions} canEncoder={!!ctl?.canCard} onClose={() => setCreating(false)} onDone={done(() => setCreating(false))} />}
+      {creating && <MasterTagFormDialog holders={holders} canEncoder={!!ctl?.canCard} onClose={() => setCreating(false)} onDone={done(() => setCreating(false))} />}
 
       {/* 弹窗：编辑万能卡 */}
-      {editing && <MasterTagEditDialog tag={editing} staffOptions={staffOptions} onClose={() => setEditing(null)} onDone={done(() => setEditing(null))} />}
+      {editing && <MasterTagEditDialog tag={editing} holders={holders} onClose={() => setEditing(null)} onDone={done(() => setEditing(null))} />}
 
       {/* 弹窗：录入 / 更换 / 解绑芯片号 */}
       {bindingCard && <MasterCardUidDialog tag={bindingCard} canEncoder={!!ctl?.canCard} onClose={() => setBindingCard(null)} onDone={done(() => setBindingCard(null))} />}
@@ -741,17 +743,7 @@ function CardUidInput({
 
 // ───────────────────────── 弹窗：新增万能卡 ─────────────────────────
 
-function MasterTagFormDialog({
-  staffOptions,
-  canEncoder,
-  onClose,
-  onDone,
-}: {
-  staffOptions: { id: number; displayName: string; roleLabel: string }[];
-  canEncoder: boolean;
-  onClose: () => void;
-  onDone: (msg: string) => void;
-}) {
+function MasterTagFormDialog({ holders, canEncoder, onClose, onDone }: { holders: PickablePerson[] | undefined; canEncoder: boolean; onClose: () => void; onDone: (msg: string) => void }) {
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [holderId, setHolderId] = useState('');
@@ -792,10 +784,15 @@ function MasterTagFormDialog({
           <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} placeholder="例如 值班经理万能卡" data-testid="master-create-name" />
         </Field>
         <Field label="保管人（选填）">
-          <Select value={holderId} onChange={(e) => setHolderId(e.target.value)} data-testid="master-create-holder">
-            <option value="">暂不指定保管人</option>
-            {optionList(staffOptions, (s) => [String(s.id), `${s.displayName}（${s.roleLabel}）`])}
-          </Select>
+          <StaffPicker
+            value={Number(holderId)}
+            people={holders}
+            onChange={(id) => setHolderId(id ? String(id) : '')}
+            emptyText="暂不指定保管人"
+            title="选保管人"
+            label="保管人"
+            testId="master-create-holder"
+          />
         </Field>
         <Field label="录入芯片号（选填，可直接刷卡）" error={normUid && !uidOk ? '芯片号应为 4–32 位数字或字母' : null}>
           <ReaderStatusLine message={card.note} className="mb-2" />
@@ -809,17 +806,7 @@ function MasterTagFormDialog({
 
 // ───────────────────────── 弹窗：编辑万能卡 ─────────────────────────
 
-function MasterTagEditDialog({
-  tag,
-  staffOptions,
-  onClose,
-  onDone,
-}: {
-  tag: MasterHandTag;
-  staffOptions: { id: number; displayName: string; roleLabel: string }[];
-  onClose: () => void;
-  onDone: (msg: string) => void;
-}) {
+function MasterTagEditDialog({ tag, holders, onClose, onDone }: { tag: MasterHandTag; holders: PickablePerson[] | undefined; onClose: () => void; onDone: (msg: string) => void }) {
   const [code, setCode] = useState(tag.code);
   const [name, setName] = useState(tag.name);
   const [holderId, setHolderId] = useState(tag.holderStaffId ? String(tag.holderStaffId) : '');
@@ -858,10 +845,15 @@ function MasterTagEditDialog({
           <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} data-testid="master-edit-name" />
         </Field>
         <Field label="保管人">
-          <Select value={holderId} onChange={(e) => setHolderId(e.target.value)} data-testid="master-edit-holder">
-            <option value="">未指定保管人</option>
-            {optionList(staffOptions, (s) => [String(s.id), `${s.displayName}（${s.roleLabel}）`])}
-          </Select>
+          <StaffPicker
+            value={Number(holderId)}
+            people={holders}
+            onChange={(id) => setHolderId(id ? String(id) : '')}
+            emptyText="未指定保管人"
+            title="选保管人"
+            label="保管人"
+            testId="master-edit-holder"
+          />
         </Field>
         <Field label="使用状态">
           <OnOffSwitch ariaLabel="万能卡启停" value={active} onChange={setActive} on="在用" />

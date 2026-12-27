@@ -1,9 +1,11 @@
 // 管家部工作区的小部件与格式化（8.1.3 从 Workspace.tsx 拆出来，内容没改）
 import { clock, dayStamp, shortStamp } from './format';
+import type { TeamUser } from './types';
+import { StaffPicker } from '../../components/StaffPicker';
 import { parseStoreWall } from '../../lib/storeTime';
 import { displayTimeZone, downloadBlob, uuid } from '../../lib/utils';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { FileText, Plus, X } from 'lucide-react';
 
@@ -78,6 +80,26 @@ export function Field({ label, children, wide = false, hint }: { label: string; 
       {children}
       {hint && <small>{hint}</small>}
     </label>
+  );
+}
+/** 管家部页面的样式把按钮的边框、底色都去掉了，选人的按钮要加回来 */
+export const TEAM_PICKER = 'border! border-solid! border-line-strong! bg-card! text-[13px]!';
+/** 表单里选管家：选了谁写进同名的表单项，提交时照旧按 name 取；停用了的只在原来就是他时列出来 */
+export function TeamPicker({ team, name, selected, required }: { team: TeamUser[]; name: string; selected: string; required: boolean }) {
+  const options = team.filter((t) => t.active || t.id === selected);
+  const [id, setId] = useState(options.some((t) => t.id === selected) ? Number(selected) : 0);
+  return (
+    <StaffPicker
+      name={name}
+      required={required}
+      value={id}
+      people={options.map((t) => ({ id: Number(t.id), name: t.name, extra: t.active ? undefined : '已停用' }))}
+      onChange={setId}
+      emptyText={required ? undefined : '待分配'}
+      title="选管家"
+      className={`w-full ${TEAM_PICKER}`}
+      testId={`concierge-${name}`}
+    />
   );
 }
 export function Status({ value }: { value: string }) {

@@ -14,6 +14,7 @@ import { POSITIONS } from '@shared/positions';
 import { api, errorMessage } from '../../lib/api';
 import { formatDateTime } from '../../lib/utils';
 import { Dialog, DialogActions } from '../../components/Overlay';
+import { StaffPicker } from '../../components/StaffPicker';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Options, Select, Skeleton } from '../../components/ui';
 
@@ -113,10 +114,7 @@ export function RolesPanel() {
           <option value="">角色</option>
           <Options of={meta.data?.roles} value={(r) => r.role} label={(r) => r.label} />
         </Select>
-        <Select value={staffId} onChange={(e) => setStaffId(e.target.value ? Number(e.target.value) : '')} data-testid="gf-role-staff">
-          <option value="">员工</option>
-          <Options of={meta.data?.staff} />
-        </Select>
+        <StaffPicker value={staffId} people={meta.data?.staff} onChange={setStaffId} placeholder="员工" title="选员工" label="员工" testId="gf-role-staff" />
         <Select value={entityId} onChange={(e) => setEntityId(e.target.value ? Number(e.target.value) : '')}>
           <option value="">所有经营主体</option>
           <Options of={meta.data?.entities} />
@@ -219,9 +217,7 @@ function EditDialog({ member, meta, onClose, onSaved }: { member: GfRoleMember; 
       <div className="space-y-3">
         <p className="text-[13px] text-ink-3">角色不能改；要换角色请撤销后新加。已经提交的单仍按提交时的审批人走。</p>
         <Field label="员工" htmlFor="gf-edit-staff">
-          <Select id="gf-edit-staff" value={staffId} onChange={(e) => setStaffId(Number(e.target.value))} data-testid="gf-edit-staff">
-            <Options of={meta?.staff} />
-          </Select>
+          <StaffPicker id="gf-edit-staff" value={staffId} people={meta?.staff} onChange={setStaffId} title="选员工" testId="gf-edit-staff" />
         </Field>
         <Field label="经营主体" htmlFor="gf-edit-entity">
           <Select id="gf-edit-entity" value={entityId} onChange={(e) => setEntityId(e.target.value ? Number(e.target.value) : '')}>

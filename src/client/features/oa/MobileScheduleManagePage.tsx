@@ -18,6 +18,7 @@ import { PageHeader } from '../../components/AppShell';
 import { EmptyState } from '../../components/EmptyState';
 import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { LoadFailed } from '../../components/LoadFailed';
+import { StaffPicker } from '../../components/StaffPicker';
 import { Badge, Button, Card, Notice, Options, Select, Skeleton } from '../../components/ui';
 import { mondayOf, sameScheduleCell, scheduleCellKey, type ScheduleDraftCell } from './ScheduleDialogs';
 import { useScheduleDraft, type ScheduleWords } from './useScheduleDraft';
@@ -231,9 +232,14 @@ export function MobileScheduleManagePage() {
               <EmptyState title="这个考勤组里还没有可管理的员工" />
             ) : mode === 'person' ? (
               <Card className="space-y-3 p-3.5">
-                <Select value={activeStaffId ?? ''} onChange={(e) => setSelectedStaffId(Number(e.target.value))} aria-label="选择员工" data-testid="mobile-sch-staff-select">
-                  <Options of={w.members} value={(m) => m.staffId} label={(m) => `${m.name}（${positionLabel(m.position)}）${!m.editable ? ' [只读]' : ''}`} />
-                </Select>
+                <StaffPicker
+                  value={activeStaffId}
+                  people={w.members.map((m) => ({ id: m.staffId, name: m.name, note: positionLabel(m.position), extra: m.editable ? undefined : '只读' }))}
+                  onChange={setSelectedStaffId}
+                  label="选择员工"
+                  className="w-full"
+                  testId="mobile-sch-staff-select"
+                />
                 {activeMember && (
                   <div className="space-y-2">
                     {dates.map((d) => {

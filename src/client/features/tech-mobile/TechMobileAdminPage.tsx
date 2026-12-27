@@ -18,8 +18,9 @@ import { useCan } from '../../lib/session';
 import { formatDateTime, formatTime } from '../../lib/utils';
 import { DataTable, type DataColumn } from '../../components/DataTable';
 import { ReasonDialog } from '../../components/ReasonDialog';
+import { StaffPicker } from '../../components/StaffPicker';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, Card, Notice, SectionTitle, Segmented, Select, Skeleton } from '../../components/ui';
+import { Badge, Button, Card, Notice, SectionTitle, Segmented, Skeleton } from '../../components/ui';
 import { AdminPage } from '../admin/AdminShell';
 import { TechMobileDevicesTab } from './TechMobileDevicesTab';
 import { TechMobileSettingsTab } from './TechMobileSettingsTab';
@@ -252,25 +253,20 @@ function LinksTab() {
       align: 'right',
       cell: (r) => (
         <div className="flex items-center justify-end gap-2">
-          <Select
-            aria-label={`为 ${r.techNo} 号技师选择 WCP 员工账号`}
-            value={r.linked ? String(r.linked.staffId) : ''}
+          <StaffPicker
+            label={`为 ${r.techNo} 号技师选择 WCP 员工账号`}
+            title={`选 ${r.techNo} 号技师的员工账号`}
+            value={r.linked?.staffId}
+            people={q.data?.staffOptions.map((s) => {
+              const taken = !!s.linkedTechNo && s.linkedTechNo !== r.techNo;
+              return { id: s.id, name: s.displayName, department: s.department, extra: taken ? `已绑${s.linkedTechNo}号` : undefined, disabled: taken };
+            })}
             disabled={busyId === r.technicianId}
-            onChange={(e) => {
-              const v = e.target.value;
-              void saveLink(r.technicianId, v ? Number(v) : null);
-            }}
+            onChange={(id) => void saveLink(r.technicianId, id || null)}
+            emptyText="不关联"
             className="w-52"
-            data-testid={`tm-link-select-${r.technicianId}`}
-          >
-            <option value="">不关联</option>
-            {(q.data?.staffOptions ?? []).map((s) => (
-              <option key={s.id} value={s.id} disabled={!!s.linkedTechNo && s.linkedTechNo !== r.techNo}>
-                {s.displayName}（{s.department ?? '无部门'}
-                {s.linkedTechNo && s.linkedTechNo !== r.techNo ? ` · 已绑${s.linkedTechNo}号` : ''}）
-              </option>
-            ))}
-          </Select>
+            testId={`tm-link-select-${r.technicianId}`}
+          />
         </div>
       ),
     },

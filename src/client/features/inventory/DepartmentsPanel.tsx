@@ -6,12 +6,13 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import type { Department } from '@shared/inventory';
-import { Badge, Button, Select } from '../../components/ui';
+import { LoadFailed } from '../../components/LoadFailed';
+import { StaffPicker } from '../../components/StaffPicker';
+import { Badge, Button } from '../../components/ui';
 import { api } from '../../lib/api';
 import { useCan } from '../../lib/session';
 import { cn } from '../../lib/utils';
 import { DepartmentMemberList } from '../dept-items/DepartmentMembers';
-import { RowOptions } from './formParts';
 import { OldDepartment } from './OldDepartment';
 import { useDepartments, useInvalidateInventory } from './queries';
 import { useRun } from './useRun';
@@ -53,24 +54,22 @@ export function DepartmentsPanel({ editable }: { editable: boolean }) {
         {!d.active && <Badge>已停用</Badge>}
       </div>
       {editable ? (
-        <Select
-          value={d.head ? String(d.head.id) : ''}
-          disabled={busy}
-          onChange={(e) => void save(d, { headId: e.target.value ? Number(e.target.value) : null })}
-          className="h-9 w-full text-[13px]"
-          aria-label={`${d.name}的主管`}
-          data-testid={`department-head-${d.name}`}
-        >
-          <option value="">没设主管</option>
-          {/* 现在的主管停用了、不在名单里：照样列出来，免得一打开就像是没设 */}
-          {d.head && !heads.data?.some((h) => h.id === d.head!.id) && (
-            <option value={d.head.id}>
-              {d.head.name}
-              {d.head.active ? '' : '（已停用）'}
-            </option>
-          )}
-          <RowOptions rows={heads.data} />
-        </Select>
+        <StaffPicker
+          value={d.head?.id}
+          people={heads.data}
+          startDept={d.name}
+          onChange={(headId) => headId !== d.head?.id && void save(d, { headId: headId || null })}
+          emptyText="不设主管"
+          placeholder="没设主管"
+          title={`选${d.name}的主管`}
+          label={`${d.name}的主管`}
+          // 现在的主管停用了、不在名单里：照样写出名字，免得看着像是没设
+          missingText={d.head ? `${d.head.name}${d.head.active ? '' : '（已停用）'}` : undefined}
+          disabled={busy || !heads.data}
+          loading={heads.isPending}
+          className="h-9 w-full"
+          testId={`department-head-${d.name}`}
+        />
       ) : (
         <span className="text-[12.5px] text-ink-3">{d.head ? `主管 ${d.head.name}` : '没设主管'}</span>
       )}
@@ -120,6 +119,7 @@ export function DepartmentsPanel({ editable }: { editable: boolean }) {
         部门主管：需求单要主管先确认时（「ERP 设置 →
         采购规则」里定哪些要确认）由他确认，确认以后采购才能审核通过。没设主管的部门不拦。用不着小仓的部门可以停用，停用前要先把它的小仓清空（退回总仓或盘点到 0）。
       </p>
+      {heads.isError && !heads.data && <LoadFailed title="员工名单没有取回来，暂时选不了主管" onRetry={() => void heads.refetch()} retrying={heads.isFetching} />}
       <div className="overflow-hidden rounded-lg border border-line bg-card shadow-card">
         <div className="hidden grid-cols-[minmax(0,1fr)_11rem_9.5rem] gap-3 border-b border-line bg-paper-2/60 px-4 py-2 text-[12.5px] font-semibold text-ink-3 sm:grid">
           <span>部门</span>

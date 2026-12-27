@@ -27,10 +27,11 @@ import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { Money } from '../../components/Money';
 import { Dialog, Sheet } from '../../components/Overlay';
 import { ReasonDialog } from '../../components/ReasonDialog';
+import { StaffPicker } from '../../components/StaffPicker';
 import { Badge, Button, Card, Field, InfoItem, Input, Notice, Segmented, Select } from '../../components/ui';
 import { useVirtualAsset, useVirtualAssets } from './queries';
 import { useDeptSubmit } from './useDeptSubmit';
-import { DialogActions, ValueOptions, RowOptions, TextField, MoneyField, AreaField } from '../inventory/formParts';
+import { DialogActions, ValueOptions, TextField, MoneyField, AreaField } from '../inventory/formParts';
 import { waiting } from '../inventory/listParts';
 import { SheetClose, waitingSheet } from '../inventory/sheetParts';
 
@@ -231,11 +232,16 @@ function AssetForm({ open, onClose, people, deptId, hint, editing }: { open: boo
           <TextField label="平台 / 供应商（选填）" id="va-platform" value={f.platform} onValue={(v) => set({ platform: v })} maxLength={40} />
           <TextField label="账号（选填）" id="va-account" value={f.account} onValue={(v) => set({ account: v })} maxLength={60} autoComplete="off" hint="只写登录名，不要写密码" />
           <Field label="保管人" htmlFor="va-keeper" hint="到期前提醒这个人">
-            <Select id="va-keeper" value={f.keeperId} onChange={(e) => set({ keeperId: e.target.value })} data-testid="virtual-keeper">
-              <option value="">请选择</option>
-              {editing && !people.some((p) => p.id === editing.keeper.id) && <option value={editing.keeper.id}>{editing.keeper.name}（已离职）</option>}
-              <RowOptions rows={people} />
-            </Select>
+            <StaffPicker
+              id="va-keeper"
+              value={Number(f.keeperId)}
+              people={people}
+              onChange={(id) => set({ keeperId: String(id) })}
+              placeholder="请选择"
+              title="选保管人"
+              missingText={editing && String(editing.keeper.id) === f.keeperId ? `${editing.keeper.name}（已离职）` : undefined}
+              testId="virtual-keeper"
+            />
           </Field>
           {!costHidden && <MoneyField label="费用（元）" id="va-cost" value={f.cost} onValue={(v) => set({ cost: v })} data-testid="virtual-cost" hint="报销照旧走费用报销，这里只记账" />}
           <TextField label="购买日期" id="va-bought" type="date" value={f.boughtOn} onValue={(v) => set({ boughtOn: v })} max={session.calendarToday} />

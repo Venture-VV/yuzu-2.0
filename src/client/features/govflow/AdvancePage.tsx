@@ -12,8 +12,9 @@ import { Money } from '../../components/Money';
 import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { Dialog, DialogActions } from '../../components/Overlay';
 import { LoadFailed } from '../../components/LoadFailed';
+import { StaffPicker } from '../../components/StaffPicker';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, Card, Field, Input, MoneyInput, Notice, Options, Select, Skeleton, Textarea } from '../../components/ui';
+import { Badge, Button, Card, Field, Input, MoneyInput, Notice, Skeleton, Textarea } from '../../components/ui';
 import { yuanToCents } from './money';
 
 const base = '/api/gf/advances';
@@ -250,10 +251,15 @@ function AdvanceDialog({ task, data, blocked, onDone, onClose }: { task: Task; d
         )}
         {needsPerson && (
           <Field label={row ? '接任保管人' : '保管人'} htmlFor="advance-holder">
-            <Select id="advance-holder" value={person} onChange={(e) => setPerson(e.target.value)}>
-              <option value="">请选择本部门员工</option>
-              <Options of={data.candidates.filter((s) => s.departmentId === (row?.departmentId ?? data.myDepartmentId) && s.id !== row?.holderId && (!row || s.id !== staff.id))} />
-            </Select>
+            <StaffPicker
+              id="advance-holder"
+              value={Number(person)}
+              people={data.candidates.filter((s) => s.departmentId === (row?.departmentId ?? data.myDepartmentId) && s.id !== row?.holderId && (!row || s.id !== staff.id))}
+              onChange={(id) => setPerson(String(id))}
+              placeholder="请选择本部门员工"
+              title={row ? '选接任保管人' : '选保管人'}
+              testId="advance-holder"
+            />
           </Field>
         )}
         {needsAmount && (

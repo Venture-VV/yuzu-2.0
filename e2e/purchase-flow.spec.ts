@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { passPortal } from './portal';
 import { logoutByApi } from './session';
+import { pickStaff } from './pick-staff';
 
 const PASSWORD = 'yuzu2026';
 
@@ -204,7 +205,7 @@ test.describe('8.0.17 ERP 采购流程图', () => {
       // ① 信息管理 → 部门档案（2026-12-09 起；原「库存 → 档案 → 部门」）：给这个部门选主管
       await page.goto('/erp/info/departments');
       await expect(page.getByTestId('department-head-hint')).toBeVisible();
-      await page.getByTestId(`department-head-${deptName}`).selectOption(String(zhouyi.id));
+      await pickStaff(page, `department-head-${deptName}`, zhouyi.displayName);
       await expect.poll(async () => (await getJson<Dept[]>(api, '/api/inventory/departments')).find((d) => d.id === dept.id)!.head?.id).toBe(zhouyi.id);
 
       // ② 部门同事提一张需求单：等主管确认

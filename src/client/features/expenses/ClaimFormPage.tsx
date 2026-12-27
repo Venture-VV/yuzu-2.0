@@ -24,6 +24,7 @@ import { LoadFailed } from '../../components/LoadFailed';
 import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { Money } from '../../components/Money';
 import { PoReceiptsList } from '../../components/ReceiptAttachments';
+import { StaffPicker } from '../../components/StaffPicker';
 import { useToast } from '../../components/Toast';
 import { Button, Field, Input, MoneyInput, Notice, Segmented, Select, Skeleton } from '../../components/ui';
 import { useDepartments } from '../inventory/queries';
@@ -408,19 +409,19 @@ export function ClaimFormPage() {
               </Select>
             </Field>
             <Field label="经办人" htmlFor="ex-handler">
-              <Select
+              <StaffPicker
                 id="ex-handler"
-                value={handlerId ?? ''}
+                value={handlerId}
+                people={handlers.data}
                 disabled={locked}
-                onChange={(e) => {
+                onChange={(id) => {
                   touch('handler');
-                  setHandlerId(Number(e.target.value) || null);
+                  setHandlerId(id);
                 }}
-                data-testid="ex-handler"
-              >
-                <option value="">选择经办人</option>
-                <RowOptions rows={handlers.data} />
-              </Select>
+                placeholder="选择经办人"
+                title="选经办人"
+                testId="ex-handler"
+              />
             </Field>
             <Field label="用途" htmlFor="ex-purpose">
               <Select
