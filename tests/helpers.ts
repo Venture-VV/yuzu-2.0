@@ -1031,6 +1031,7 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '1146_dept_org_link_validate.sql',
   '1147_old_stock_out.sql',
   '1148_old_stock_out_validate.sql',
+  '1150_mp_support.sql',
   '1151_canteen_warehouse.sql',
   '1152_old_departments.sql',
   '1153_material_issue_unit.sql',

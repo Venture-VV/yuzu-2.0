@@ -314,6 +314,7 @@ export const PERMISSION_COLUMN: Record<Permission, PermissionColumn> = {
   'mp.invite': 'base',
   'mp.food': 'base',
   'mp.booking': 'base',
+  'mp.support': 'base',
   'studio.publish': 'base',
   'patrol.manage': 'base',
   // 差评评查（KF7）：登记、评查、转发是业务录入；看的是全部门的差评，但公示栏本来全店可看，不另算跨部门

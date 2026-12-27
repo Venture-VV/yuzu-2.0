@@ -48,8 +48,9 @@ import { FoodTab } from './FoodTab';
 import { InviteTab } from './InviteTab';
 import { RechargeTab } from './RechargeTab';
 import { ReminderTab } from './ReminderTab';
+import { SupportTab } from './SupportTab';
 
-type Tab = 'store' | 'banners' | 'items' | 'recharge' | 'coupons' | 'reminders' | 'invites' | 'food' | 'bookings' | 'bindings';
+type Tab = 'store' | 'banners' | 'items' | 'recharge' | 'coupons' | 'reminders' | 'invites' | 'food' | 'bookings' | 'support' | 'bindings';
 const key = mpAdminKey;
 const imageUrl = (id: number) => `/api/admin/mp/images/${id}`;
 
@@ -98,10 +99,12 @@ export function MpAdminSection() {
   const canInvite = can('mp.invite');
   const canFood = can('mp.food');
   const canBooking = can('mp.booking');
+  const canSupport = can('mp.support');
   const q = useQuery({ queryKey: key, queryFn: () => api.get<MpAdminData>('/api/admin/mp') });
   const tabs = useMemo(
     () =>
       [
+        { value: 'support' as const, label: '客服咨询', show: canSupport },
         { value: 'store' as const, label: '开关与门店', show: canContent },
         { value: 'banners' as const, label: '首页轮播', show: canContent },
         { value: 'items' as const, label: '项目介绍', show: canContent },
@@ -113,7 +116,7 @@ export function MpAdminSection() {
         { value: 'bookings' as const, label: '预约', show: canBooking },
         { value: 'bindings' as const, label: '会员的微信', show: true },
       ].filter((t) => t.show),
-    [canContent, canRecharge, canCoupon, canReminder, canInvite, canFood, canBooking],
+    [canSupport, canContent, canRecharge, canCoupon, canReminder, canInvite, canFood, canBooking],
   );
   const [tab, setTab] = useState<Tab>(tabs[0]!.value);
   const unreadable = useMpPendingUnreadable();
@@ -159,6 +162,8 @@ export function MpAdminSection() {
           <FoodTab data={q.data} />
         ) : tab === 'bookings' ? (
           <BookingTab data={q.data} />
+        ) : tab === 'support' ? (
+          <SupportTab data={q.data} />
         ) : (
           <BindingsTab />
         )}

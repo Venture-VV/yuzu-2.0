@@ -493,6 +493,8 @@ export const PERMISSIONS = {
   'mp.invite': { roles: ['owner', 'store_manager'] },
   'mp.food': { roles: ['owner', 'store_manager'] },
   'mp.booking': { roles: ['owner', 'store_manager'] },
+  // 在线客服工作台（小程序线方案 B）：客服部接待顾客在线聊天、转人工、回复消息、处理留言与回访工单
+  'mp.support': { roles: ['owner', 'store_manager', 'duty_manager'] },
   'settings.manage': { roles: ['owner'] },
   /** 岗位权限（8.2.44，店主 2026-11-30「人事要给员工账号管理和岗位权限」）：按岗位调整权限（分部门岗位职权配置、旧岗位的权限表），不含其他经营规则；岗位默认给人力行政部负责人 */
   'positions.manage': { roles: ['owner'] },
@@ -856,6 +858,7 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   'mp.invite': '小程序邀请好友：开关、看邀请记录',
   'mp.food': '小程序扫码点餐：开关、可点的菜、打印桌码、看点单记录',
   'mp.booking': '小程序预约：开关、可约的项目与房间、看小程序的预约',
+  'mp.support': '小程序在线客服：客服部坐席接待、转人工回复、查看会员档案、处理留言回访单与设置规则',
   'settings.manage': '修改经营规则设置',
   'positions.manage': '岗位权限：按岗位调整权限',
   'audit.read': '查看操作审计',
@@ -973,7 +976,7 @@ export const PERMISSION_GROUPS: { title: string; items: Permission[] }[] = [
   { title: '券与会员权益', items: ['coupon.manage', 'coupon.issue', 'coupon.void'] },
   { title: '签赠', items: ['gift.read', 'gift.issue', 'gift.authorize', 'gift.manage'] },
   { title: '设备', items: ['device.view', 'device.test', 'device.manage', 'print.network'] },
-  { title: '微信小程序', items: ['mp.content', 'mp.unbind', 'mp.recharge', 'mp.coupon', 'mp.reminder', 'mp.invite', 'mp.food', 'mp.booking'] },
+  { title: '微信小程序', items: ['mp.content', 'mp.unbind', 'mp.recharge', 'mp.coupon', 'mp.reminder', 'mp.invite', 'mp.food', 'mp.booking', 'mp.support'] },
   {
     title: 'ERP（库存、采购、货款、费用、营业数据）',
     items: [
