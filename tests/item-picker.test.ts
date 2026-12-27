@@ -42,20 +42,21 @@ test('选物料：大类小类', async ({ step }) => {
     expect(list.groups.map((g) => `${g.major}/${g.minor}`)).toEqual(['客用品/洗浴用品', '客用品/一次性用品', '客用品/', '食品/蔬菜', '杂物/其他', '/']);
     expect(toPickList([{ id: 1, name: '土豆' }], brief).groups).toEqual([{ major: '食品', minor: '蔬菜' }]);
   });
-  await step('左边一栏：大类的数量是小类加起来，没分类的不再往下分', () => {
-    expect(pickMajors(list, '').map((m) => [m.major, m.count, m.minors.map((x) => `${x.minor}${x.count}`)])).toEqual([
+  await step('大类与各自的小类：大类的数量是小类加起来，没分类的不再往下分', () => {
+    expect(pickMajors(list).map((m) => [m.major, m.count, m.minors.map((x) => `${x.minor}${x.count}`)])).toEqual([
       ['客用品', 4, ['洗浴用品2', '一次性用品1', '1']],
       ['食品', 1, ['蔬菜1']],
       ['杂物', 1, ['其他1']],
       ['', 1, []],
     ]);
   });
-  await step('点大类看整个大类，点小类只看那一类；数量跟着搜索变', () => {
+  await step('选了大类只出这个大类的，选了小类只出那一类的；在一类里搜也只搜这一类', () => {
     expect(ids('', { major: '客用品' })).toEqual([2, 5, 3, 6]);
     expect(ids('', { major: '客用品', minor: '一次性用品' })).toEqual([3]);
     expect(ids('', { major: '客用品', minor: '' })).toEqual([6]);
     expect(ids('', { major: '', minor: '' })).toEqual([4]);
-    expect(pickMajors(list, '洗').find((m) => m.major === '客用品')!.count).toBe(2);
+    expect(ids('洗', { major: '客用品' })).toEqual([2, 5]);
+    expect(ids('土豆', { major: '客用品' })).toEqual([]);
   });
   await step('统一的分类没取到，或者刚建的还不在里面：照名单自己带的分类分组', () => {
     expect(toPickList(goods).groups).toHaveLength(6);
@@ -116,7 +117,7 @@ test('选供应商：供货品类对到大类小类', async ({ step }) => {
     expect(at(null)).toEqual([1, 2, 3]);
     expect(at({ major: '客用品', minor: '一次性用品' })).toEqual([1]);
     expect(at({ major: '食品' })).toEqual([1, 2]);
-    expect(pickMajors(suppliers, '').map((m) => [m.major, m.count])).toEqual([
+    expect(pickMajors(suppliers).map((m) => [m.major, m.count])).toEqual([
       ['客用品', 1],
       ['食品', 2],
       ['', 1],

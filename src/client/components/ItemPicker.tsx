@@ -1,5 +1,5 @@
 // 选物料、选供应商的按钮（店主 2026-12-27「选择商品和供应商的也需要按照员工搜索这种支持分大小类去选中或手动输入搜索」）：
-// 一个像下拉框的按钮，点开是弹窗，里面是 ItemBrowser（搜，或先点大类再点小类）；点一样就选上、弹窗关掉。
+// 一个像下拉框的按钮，点开是弹窗，里面是 ItemBrowser（搜，或大类、小类一级一级点）；点一样就选上、弹窗关掉。
 //   · MaterialSelect、SupplierSelect：表单里、筛选条上选一样，替掉原生下拉。
 //   · ItemPickDialog：只要那个弹窗的（物料搜索框旁边的「按分类选」）。
 // 供应链里选物料、选供应商都用它们，不用原生下拉把几千样列出来（docs/DESIGN.md「公共部件」）。
@@ -29,7 +29,7 @@ export function ItemPickDialog<T extends PickableItem>({
   top?: ReactNode;
 }) {
   return (
-    <Dialog open={open} onClose={onClose} title={title ?? `选${NAMES[browser.kind]}`} description="直接搜，或先点大类、再点小类" width="max-w-3xl">
+    <Dialog open={open} onClose={onClose} title={title ?? `选${NAMES[browser.kind]}`} description="直接搜，或者一级一级点：大类、小类、再选" width="max-w-3xl">
       <div className="space-y-3" data-testid={browser.testId && `${browser.testId}-dialog`}>
         {top}
         <ItemBrowser

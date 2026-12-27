@@ -27,14 +27,14 @@ export interface PickableItem {
 export const pickNote = (i: PickableItem) => i.specification || i.contact || '';
 
 /** 键挂在库存下面：建了物料、改了分类，这里跟着重取 */
-export const usePickGroups = (kind: PickKind, enabled = true): PickGroupsBrief | undefined =>
+export const usePickGroups = (kind: PickKind, enabled = true) =>
   useQuery({
     queryKey: ['inv', 'pick-groups', kind],
     queryFn: () => api.get<PickGroupsBrief>(`/api/inventory/pick-groups/${kind}`),
     enabled,
     staleTime: 60_000,
     retry: false,
-  }).data;
+  });
 
 export interface PickRow<T extends PickableItem = PickableItem> {
   item: T;
@@ -97,8 +97,8 @@ export interface PickMajor {
   minors: { minor: string; count: number }[];
 }
 
-/** 左边那一栏：大类与各自的小类，数量跟着搜索变（纯函数，用例里核对） */
-export function pickMajors(list: PickList, q: string): PickMajor[] {
+/** 有哪些大类、各自有哪些小类、各多少（纯函数，用例里核对） */
+export function pickMajors(list: PickList): PickMajor[] {
   const majors = new Map<string, PickMajor>();
   const nodes = list.groups.map((g) => {
     const major = majors.get(g.major) ?? { major: g.major, count: 0, minors: [] };
@@ -107,16 +107,14 @@ export function pickMajors(list: PickList, q: string): PickMajor[] {
     major.minors.push(minor);
     return { major, minor };
   });
-  const hit = searcher(q);
   for (const r of list.rows) {
-    if (!hit(r)) continue;
     for (const g of r.at) nodes[g]!.minor.count += 1;
     for (const m of new Set(r.at.map((g) => nodes[g]!.major))) m.count += 1;
   }
   return [...majors.values()].map((m) => (m.minors.length === 1 && !m.minors[0]!.minor ? { ...m, minors: [] } : m));
 }
 
-/** 右边的名单：搜到的按小类分段；供好几类的供应商只在排在前面的那一段里出现一次（纯函数，用例里核对） */
+/** 名单：搜到的按小类分段；供好几类的供应商只在排在前面的那一段里出现一次（纯函数，用例里核对） */
 export function pickSections<T extends PickableItem>(list: PickList<T>, q: string, at: PickAt): { group: PickGroup; items: T[] }[] {
   const hit = searcher(q);
   const by = new Map<number, T[]>();
