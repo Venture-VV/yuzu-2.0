@@ -6,7 +6,7 @@
 
 import type { FastifyInstance } from 'fastify';
 import { effectiveManageMode, type ManageMode } from '@shared/material-categories';
-import { MANAGE_MODE_SHEET_NAMES, MATERIAL_EXPORTS, SKU_SHEET_IMAGES, type MaterialExportKind } from '@shared/material-rules';
+import { EXPORTED_IMAGE_COUNT, MANAGE_MODE_SHEET_NAMES, MATERIAL_EXPORTS, SKU_SHEET_IMAGES, type MaterialExportKind } from '@shared/material-rules';
 import { tidyName } from '@shared/old-stock';
 import type { Db } from '../../db';
 import { guard } from '../../auth/guard';
@@ -54,7 +54,7 @@ const INFO = '建档大类 建档小类 调整大类 调整小类 库存单位 �
   ' ',
 );
 const COLUMNS: Record<MaterialExportKind, string[]> = {
-  all: ['SKU编码', '商品名称', '规格型号', ...INFO, '现有几张', ...SKU_SHEET_IMAGES],
+  all: ['SKU编码', '商品名称', '规格型号', ...INFO, EXPORTED_IMAGE_COUNT, ...SKU_SHEET_IMAGES],
   'no-image': ['SKU编码', '商品名称', '规格型号', ...SKU_SHEET_IMAGES, ...INFO],
 };
 const TITLES: Record<MaterialExportKind, string> = { all: 'SKU 物料信息', 'no-image': '未有商品图的物料信息' };
@@ -114,7 +114,7 @@ export async function materialExport(db: Db, kind: MaterialExportKind, prices: b
       默认供应商: m.supplierName && names.get(tidyName(m.supplierName))! > 1 ? m.supplierCode : m.supplierName,
       库位: m.location,
       备注: m.note,
-      现有几张: m.images,
+      [EXPORTED_IMAGE_COUNT]: m.images,
     };
   };
   const highlight = new Set(['SKU编码', ...(kind === 'no-image' ? [SKU_SHEET_IMAGES[0]] : [])]);
@@ -123,7 +123,7 @@ export async function materialExport(db: Db, kind: MaterialExportKind, prices: b
   const file = buildWorkbook(
     [
       {
-        name: kind === 'all' ? 'SKU物料信息' : '未有商品图',
+        name: MATERIAL_EXPORTS[kind].sheet,
         widths: cols.map(skuColumnWidth),
         merges: ['A1:L1', 'A2:L2'],
         freezeRows: HEAD_ROW,

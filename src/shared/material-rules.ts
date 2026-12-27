@@ -39,10 +39,15 @@ export const MANAGE_MODE_SHEET_NAMES: Record<ManageMode, string> = { consume: '�
  * all 在用的 SKU 全部资料，改完按「按表更新」导回来；no-image 还没有商品图的物料，补上图再导回来
  */
 export const MATERIAL_EXPORTS = {
-  all: { path: '/api/inventory/material-exports/all', file: 'SKU物料信息' },
-  'no-image': { path: '/api/inventory/material-exports/no-image', file: '未有商品图物料信息' },
+  all: { path: '/api/inventory/material-exports/all', file: 'SKU物料信息', sheet: 'SKU物料信息' },
+  'no-image': { path: '/api/inventory/material-exports/no-image', file: '未有商品图物料信息', sheet: '未有商品图' },
 } as const;
 export type MaterialExportKind = keyof typeof MATERIAL_EXPORTS;
+/** 导出才有的一列，另存成 CSV 也认得出 */
+export const EXPORTED_IMAGE_COUNT = '现有几张';
+/** 是不是系统导出来的表：里面的编码是系统发的，导回来照编码认，不管选哪种方式（ES80） */
+export const isExportedSheet = (s: { name?: string; header: readonly string[] }) =>
+  Object.values(MATERIAL_EXPORTS).some((e) => e.sheet === s.name?.trim()) || s.header.some((h) => h.trim() === EXPORTED_IMAGE_COUNT);
 
 export interface SkuUnits {
   inventoryUnit: string;

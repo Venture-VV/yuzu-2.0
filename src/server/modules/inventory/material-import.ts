@@ -52,6 +52,7 @@ import {
   type MaterialSheetKind,
 } from '@shared/inventory';
 import { effectiveManageMode, isIssuedCode, type ManageMode } from '@shared/material-categories';
+import { isExportedSheet } from '@shared/material-rules';
 import { SIMILAR_LIMIT, specKey } from '@shared/material-similar';
 import { sameUnit, tidyName } from '@shared/old-stock';
 import { can } from '@shared/permissions';
@@ -498,8 +499,8 @@ async function plan(db: Db, f: PlanInput, mode: MaterialImportMode, overwriteOld
   /** 《SKU 录入》表：写的编码是别的物品的，新建时另外编号、说一声 */
   const foreign = new Map<ImportLine, { code: string; m: Existing }>();
   if (sku) {
-    // 按表更新照编码认，名称规格可以改；别的方式编码、名称规格都对得上的才算已有的那一样
-    if (mode === 'update') for (const l of lines) l.code = byAnyCode(l.code) ? l.code : '';
+    // 按表更新、系统导出来的表照编码认，名称规格可以改；别的编码、名称规格都对得上的才算已有的那一样
+    if (mode === 'update' || isExportedSheet(sheet)) for (const l of lines) l.code = byAnyCode(l.code) ? l.code : '';
     else {
       for (const l of lines) {
         const m = byAnyCode(l.code);

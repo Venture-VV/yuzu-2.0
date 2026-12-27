@@ -189,7 +189,7 @@ describe('导出，改完按表更新导回来', () => {
     expect(said(p.failed, 4)).toContain('调整小类');
   });
 
-  it('改了名称：按表更新照编码认，改的是原来那样；误选「追加」会另建一样，写入前提醒编码是谁的', async () => {
+  it('改了名称：按表更新照编码认，改的是原来那样；误选「追加」不另建一样，说该选「按表更新」', async () => {
     const s = await exported('all');
     const pick = (code: string, over: Record<string, WpsCell>) => ({ ...s.rows.find((r) => r['SKU编码'] === code)!, ...over });
     // 八位的、十位旧编码的都照编码认，编码不变；同一个编码写了两行的不猜
@@ -201,10 +201,18 @@ describe('导出，改完按表更新导回来', () => {
     ]);
     expect(p).toMatchObject({ ready: [], sameNames: [] });
     expect(said(p.failed, 6)).toContain('与第 5 行重复');
-    const wrong = await preview(book({ head: s.head, rows: [pick('09070012', { 商品名称: '改过名的', 商品条码: '' })] }), 'append');
-    expect(wrong.ready).toMatchObject([{ row: 4, name: '改过名的' }]);
-    expect(said(wrong.warnings, 4)).toContain('表里写的编码 09070012 是「管法单独定的');
-    expect(said(wrong.warnings, 4)).toContain('按表更新');
+    const edited = [pick('09070012', { 商品名称: '改过名的', 商品条码: '' })];
+    const wrong = await preview(book({ head: s.head, rows: edited }), 'append');
+    expect(wrong).toMatchObject({ ready: [], sameNames: [] });
+    expect(said(wrong.skipped, 4)).toContain('按表更新');
+    // 全部覆盖也照编码更新原来那样，不停用它、不另建
+    const all = await preview(book({ head: s.head, rows: edited }), 'replace');
+    expect(all.ready).toEqual([]);
+    expect(all.updates).toMatchObject([{ row: 4, code: '09070012', name: '改过名的' }]);
+    // 「现有几张」删掉了，看不出是导出来的：当新的另外编号，写入前提醒那个编码是谁的
+    const cut = await preview(book({ head: s.head.filter((h) => h !== '现有几张'), rows: edited }), 'append');
+    expect(cut.ready).toMatchObject([{ row: 4, name: '改过名的' }]);
+    expect(said(cut.warnings, 4)).toContain('表里写的编码 09070012 是「管法单独定的');
   });
 
   it('原样选「追加」：编码、名称都对得上的全部跳过，十位旧编码的也不问、不另建', async () => {
