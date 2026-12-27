@@ -3,7 +3,7 @@
 // 两种导出混成一份；带图的表图没跟着进去也不说；同一张图加两遍、超过 6 张；看不到单价的人从导出或预览里看到价钱。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { MaterialImportPreview, MaterialImportResult } from '../src/shared/inventory';
+import type { MaterialImportPreview, MaterialImportResult, MaterialImportRevertPreview } from '../src/shared/inventory';
 import type { MaterialCategoryList } from '../src/shared/material-categories';
 import { MATERIAL_EXPORTS, SKU_SHEET_IMAGES, SKU_SHEET_REQUIRED, type MaterialExportKind } from '../src/shared/material-rules';
 import { materialExport } from '../src/server/modules/inventory/material-export';
@@ -245,6 +245,31 @@ describe('导出，改完按表更新导回来', () => {
     const p = await preview(book(s), 'append');
     expect(p).toMatchObject({ ready: [], updates: [], failed: [], sameNames: [] });
     expect(p.skipped).toHaveLength(s.rows.length);
+  });
+
+  it('按表换了小类又退回：编码和小类一起退，那个号留着不给别人；导入以后又换过小类的两样都不退', async () => {
+    const s = await exported('all');
+    const { id } = await material('09070012');
+    const { id: other } = await material('09070011');
+    const move = (code: string, 建档大类: string, 建档小类: string) => ({ ...s.rows.find((r) => r['SKU编码'] === code)!, 建档大类, 建档小类 });
+    const r = await apply(book({ head: s.head, rows: [move('09070012', '08 工程物资', '0802'), move('09070011', '08 工程物资', '0802')] }), 'update');
+    expect(r).toMatchObject({ updatedCount: 2, renamedCount: 2, canRevert: true });
+    const [code, second] = r.numbered.map((x) => x.code);
+    expect([code, second].every((c) => c!.startsWith('0802'))).toBe(true);
+    // 导入以后又有人把其中一样换到别的小类
+    const [cat] = await ctx.sql<{ id: number }[]>`SELECT id FROM material_categories WHERE code = '0702'`;
+    await ok(api(ctx.app, ctx.owner, 'PUT', `/api/inventory/materials/${other}/classify`, { categoryId: cat!.id, clientKey: randomUUID() }));
+    const url = `${URL}/${r.id}/revert`;
+    const pv = await ok<MaterialImportRevertPreview>(api(ctx.app, ctx.owner, 'GET', url));
+    expect(pv.restore).toMatchObject([{ code, toCode: '09070012' }]);
+    expect(pv.restore[0]!.fields).toEqual(expect.arrayContaining(['编码', '分类']));
+    expect(pv.kept).toMatchObject([{ reason: expect.stringMatching(/^导入以后又改过编码、分类.*编码、分类.*不改回$/) }]);
+    await ok(api(ctx.app, ctx.owner, 'POST', url, { clientKey: randomUUID(), digest: pv.digest }), 201);
+    expect(await material('09070012')).toMatchObject({ id, category: '运营器具及设备/清洁工具及容器', formerCodes: expect.arrayContaining([code]) });
+    expect(await ctx.sql`SELECT code FROM materials WHERE id = ${other}`).toEqual([{ code: expect.stringMatching(/^0702\d{4}$/) }]);
+    // 退掉的号不发给别的：再往那个小类建，接着往后编
+    const next = await preview(book({ head: NEW_HEAD, rows: [{ ...GOOD, 商品名称: '退回以后新建的', 建档大类: '08 工程物资', 建档小类: '0802' }] }), 'append');
+    expect(Number(next.ready[0]!.code)).toBe(Math.max(Number(code), Number(second)) + 1);
   });
 
   it('按表更新时没写编码、和旧编码的那样同名：选「同一样」就换成系统编的新编码，改动里写明', async () => {

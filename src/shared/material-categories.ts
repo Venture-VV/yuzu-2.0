@@ -55,7 +55,7 @@ export interface MaterialCategory {
 export const CATEGORY_TEXT_MAX = 16;
 /** SKU 编码 = 小类四位 + 流水四位（店主 2026-12-26，门店《SKU 录入》表）：1–9999，同一个小类里不重复 */
 export const MATERIAL_SERIAL_DIGITS = 4;
-const ISSUED_CODE_RE = /^[0-9]{8}$/;
+export const ISSUED_CODE_RE = /^[0-9]{8}$/;
 /**
  * 是不是已经按现在的规则发过的编码：八位数字，前四位是分类表里有的小类（停用的也算）。
  * 发过的不能手工改，只在换小类时由系统换成新小类的（店主 2026-12-27「修改分类就生成新的SKU编码」）；换掉的旧编码都留着搜得到
