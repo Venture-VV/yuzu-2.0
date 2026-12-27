@@ -3,6 +3,7 @@
 // 场景按 npm run verify -- --serve 灌的五块演示数据（seed-demo、库存、前台、结账、旧系统）写：餐饮、技师、客房一开始是空的，
 // 由 C 开头的配置场景照业务描述从后台配出来（这正是配置人员开业前要做的），F 开头的流程场景接着用。
 import { openNav, type ProbeContext, type Scenario } from './probe';
+import { pickItem } from '../pick-item';
 
 /** 这一轮跑的记号：建的档案名字带上它，重复跑不撞名 */
 const RUN = String(Date.now()).slice(-5);
@@ -1347,7 +1348,7 @@ export const SCENARIOS: Scenario[] = [
           .first()
           .click(),
       );
-      await c.step('供应商选「净序纸品清洁」', () => p.getByLabel('供应商', { exact: true }).selectOption({ label: 'S003 · 净序纸品清洁（模拟）' }));
+      await c.step('供应商选「净序纸品清洁」', () => pickItem(p, 'po-supplier', '净序纸品清洁（模拟）'));
       await c.step('「添加物料」敲「卷纸」回车', async () => {
         const box = p.getByLabel('添加物料');
         await box.fill('卷纸');
