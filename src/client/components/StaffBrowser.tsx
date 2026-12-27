@@ -160,7 +160,8 @@ export function StaffBrowser({ people: raw, value, onPick, picked, onToggle, max
         {(p.note || p.extra) && <span className="min-w-0 truncate text-[12.5px] text-ink-3">{[p.note, p.extra].filter(Boolean).join(' · ')}</span>}
       </>
     );
-    const look = cn('tap relative flex w-full items-center gap-3 px-4 py-2.5 text-left', p.disabled ? 'opacity-55' : 'cursor-pointer hover:bg-paper-2', isOn && 'bg-yuzu/15');
+    // 一行自己就够 44 高，不用 .tap 往外扩：上下挨着的行外扩会盖住隔壁那行，也盖住自己的勾选框
+    const look = cn('flex min-h-11 w-full items-center gap-3 px-4 py-2 text-left', p.disabled ? 'opacity-55' : 'cursor-pointer hover:bg-paper-2', isOn && 'bg-yuzu/15');
     if (picked) {
       return (
         <label className={look}>
@@ -241,7 +242,7 @@ export function StaffBrowser({ people: raw, value, onPick, picked, onToggle, max
                 onClick={() => setDept(d.name)}
                 aria-pressed={dept === d.name}
                 className={cn(
-                  'tap relative h-8 shrink-0 rounded-full border px-3 text-[13px] sm:flex sm:h-9 sm:items-center sm:justify-between sm:rounded-md sm:border-transparent sm:pl-(--indent) sm:text-left',
+                  'tap relative h-8 shrink-0 rounded-full border px-3 text-[13px] sm:flex sm:h-9 sm:items-center sm:pointer-coarse:h-11 sm:justify-between sm:rounded-md sm:border-transparent sm:pl-(--indent) sm:text-left',
                   dept === d.name ? 'border-yuzu bg-yuzu font-semibold text-on-bright' : 'border-line-strong text-ink-2 hover:border-ink-4 sm:hover:bg-paper-2',
                 )}
                 style={{ '--indent': `${12 + d.depth * 14}px` } as React.CSSProperties}
