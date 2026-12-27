@@ -30,6 +30,8 @@ let mgr: string; // 负责人（inventory.approve）
 let matId: number;
 
 const PDF = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n').toString('base64');
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+const PNG2 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
 const ok = <T = any>(res: Promise<{ status: number; body: any }>, status = 201) => expectOk<T>(res, status);
 const settings = (body: Record<string, unknown>) => ok(api(ctx.app, ctx.owner, 'PUT', '/api/settings', body), 200);
@@ -155,6 +157,58 @@ test('2.1 供应商准入与证照', async ({ step }) => {
     expect((await api(ctx.app, mgr, 'POST', `/api/inventory/suppliers/${sid}/admission`, { action: 'suspend' })).body.error.code).toBe('REASON_REQUIRED');
     const suspended = await ok(api(ctx.app, mgr, 'POST', `/api/inventory/suppliers/${sid}/admission`, { action: 'suspend', note: '质量问题待整改' }), 200);
     expect(suspended.admission).toBe('suspended');
+  });
+  await step('号码先登记着、后来补传照片：照片挂得上去（店主 2026-12-27），原来那张撤下留记录；原样重传不多记；PDF 在浏览器里直接打开', async () => {
+    const id = await newSupplier('S807P', '补传照片供应商');
+    const url = `/api/inventory/suppliers/${id}/licenses`;
+    type Lic = { id: number; licenseNo: string; name: string; media: { kind: string; url: string } | null };
+    const add = async (body: Record<string, unknown>) => (await ok(api(ctx.app, ctx.owner, 'POST', url, body))).licenses as Lic[];
+    const no = { kind: 'business', licenseNo: 'PHOTO-001', validUntil: null };
+    const [bare] = await add(no);
+    expect(bare!.media).toBeNull();
+    // 只有号码的原样再登记：还是那一张
+    expect((await add(no)).map((l) => l.id)).toEqual([bare!.id]);
+
+    // 同一个号码带照片再登记：以前当成重复、照片悄悄丢了
+    const photo = { mime: 'image/png', data: PNG };
+    const withPhoto = await add({ ...no, ...photo });
+    expect(withPhoto).toHaveLength(1);
+    expect(withPhoto[0]!.media?.kind).toBe('image');
+    const img = await ctx.app.inject({ method: 'GET', url: withPhoto[0]!.media!.url, headers: { cookie: ctx.owner } });
+    expect(img.statusCode).toBe(200);
+    expect(img.rawPayload.toString('base64')).toBe(PNG);
+    const [old] = await ctx.sql<{ removedAt: string | null; removeReason: string | null }[]>`SELECT removed_at, remove_reason FROM supplier_licenses WHERE id = ${bare!.id}`;
+    expect(old!.removedAt).not.toBeNull();
+    expect(old!.removeReason).toContain('补传');
+    // 没收到结果、原样重传，或者又只报了一次号码：不多记，照片也不会没了
+    expect((await add({ ...no, ...photo })).map((l) => l.id)).toEqual([withPhoto[0]!.id]);
+    expect((await add(no)).map((l) => l.id)).toEqual([withPhoto[0]!.id]);
+
+    // 换成 PDF：换上新的那份，浏览器里直接打开（不是下载）
+    const withPdf = await add({ ...no, mime: 'application/pdf', data: PDF });
+    expect(withPdf).toHaveLength(1);
+    expect(withPdf[0]!.media?.kind).toBe('pdf');
+    const dl = await ctx.app.inject({ method: 'GET', url: withPdf[0]!.media!.url, headers: { cookie: ctx.owner } });
+    expect(dl.statusCode).toBe(200);
+    expect(dl.headers['content-disposition']).toMatch(/^inline;/);
+    // 登记、撤下都有审计
+    const ops = await ctx.sql<{ op: string }[]>`SELECT detail->>'op' AS op FROM audit_logs WHERE action = 'supplier_license' AND target_id = ${String(id)} ORDER BY id`;
+    expect(ops.map((o) => o.op)).toEqual(['add', 'remove', 'add', 'remove', 'add']);
+
+    // 两个人同时给同一张补传不同的照片：最后只留一张在用
+    const [x, y] = await Promise.all([api(ctx.app, ctx.owner, 'POST', url, { ...no, ...photo }), api(ctx.app, ctx.owner, 'POST', url, { ...no, mime: 'image/png', data: PNG2 })]);
+    expect([x.status, y.status]).toEqual([201, 201]);
+    const [live] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM supplier_licenses WHERE supplier_id = ${id} AND removed_at IS NULL`;
+    expect(live!.n).toBe(1);
+
+    // 「其他」证照号码相同、名称不同的是两张：补传其中一张，不动另一张
+    const other = { kind: 'other', licenseNo: 'SAME-9', validUntil: null };
+    await add({ ...other, name: '检疫证明' });
+    const two = (await add({ ...other, name: '授权书', ...photo })).filter((l) => l.licenseNo === 'SAME-9');
+    expect(two.map((l) => [l.name, l.media?.kind ?? null]).sort()).toEqual([
+      ['授权书', 'image'],
+      ['检疫证明', null],
+    ]);
   });
   await step('打开「只能给已准入的供应商」后，暂停的供应商采购单提交被拒；关着照常', async () => {
     const draft = async () =>
