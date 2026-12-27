@@ -118,8 +118,10 @@ describe('导出，改完按表更新导回来', () => {
     expect(codes).not.toContain('09070014');
     const row = (code: string) => s.rows.find((r) => r['SKU编码'] === code)!;
     expect(row('0101000001')).toMatchObject({ 建档小类: '', 领用单位: '', 管理类型: '', 参考采购价: '36.5' });
-    expect(row('0907000002')).toMatchObject({ 建档小类: '0907 清洁工具及容器', 流水号: '' });
-    expect(row('09070011')).toMatchObject({ 建档小类: '0907 清洁工具及容器', 流水号: '11', 调整小类: expect.stringMatching(/^0403 /) });
+    expect(row('0907000002')).toMatchObject({ 建档小类: '0907 清洁工具及容器' });
+    // 编码由系统编（ES79）：导出来的表也没有流水号
+    expect(s.head).not.toContain('流水号');
+    expect(row('09070011')).toMatchObject({ 建档小类: '0907 清洁工具及容器', 调整小类: expect.stringMatching(/^0403 /) });
     expect(row('09070012')).toMatchObject({ 管理类型: '耐用工具', 品牌: '示例牌', 库位: 'A-01', 商品条码: '6900000000011', 现有几张: '0' });
     expect(row('04030021')).toMatchObject({ 采购换算: '5000', 领用换算: '1000', 安全库存: '2.5', 默认供应商: 'EXP-A' });
     const p = await preview(book(s), 'update');
@@ -143,8 +145,8 @@ describe('导出，改完按表更新导回来', () => {
         pick('09070011', { 调整大类: '', 调整小类: '' }),
         pick('0101000001', { 商品名称: '' }),
         pick('0907000002', { 建档大类: '04 清洁用品', 建档小类: '0403 随便写的' }),
-        { ...GOOD, 商品名称: '表里新加的拖把', 流水号: 31 },
-        { 商品名称: '缺必填的', 流水号: 32, 建档大类: GOOD['建档大类'], 建档小类: GOOD['建档小类'] },
+        { ...GOOD, 商品名称: '表里新加的拖把', SKU编码: '09070031' },
+        { 商品名称: '缺必填的', 建档大类: GOOD['建档大类'], 建档小类: GOOD['建档小类'] },
       ],
     });
     const p = await preview(f, 'update');
@@ -152,7 +154,8 @@ describe('导出，改完按表更新导回来', () => {
     // 调整的两格清空：照建档的小类
     expect(p.updates.find((u) => u.code === '09070011')!.changes).toEqual([expect.stringMatching(/^小类 0403 .* → 0907 /)]);
     for (const row of [5, 7]) expect(said(p.warnings, row)).toContain('管理类型跟着变成');
-    expect(p.ready.map((r) => r.code)).toEqual(['09070031']);
+    // 系统里没有的编码不照用：接着这个小类用过的号编
+    expect(p.ready.map((r) => r.code)).toEqual(['09070015']);
     expect(p.deactivate).toEqual([]);
     expect(said(p.failed, 6)).toContain('商品名称');
     expect(said(p.failed, 9)).toContain('库存单位');
@@ -172,7 +175,10 @@ describe('导出，改完按表更新导回来', () => {
       [5, '管法 照小类 → 消耗'],
       [7, '管法 照小类 → 耐用'],
     ]);
-    expect(await apply(f, 'update', { repeatOf: r.id })).toMatchObject({ repeatNo: 1, createdCount: 0, updatedCount: 3 });
+    // 上次新建的那一行没有系统里的编码：按名称规格认出来问，选「同一样」不另建
+    expect((await send(f, 'update', { repeatOf: r.id })).body.error.code).toBe('CHOICE_REQUIRED');
+    const sameNames = [{ row: 8, same: '09070015', seen: ['09070015'] }];
+    expect(await apply(f, 'update', { repeatOf: r.id, sameNames })).toMatchObject({ repeatNo: 1, createdCount: 0, updatedCount: 3 });
     expect(await material('09070012')).toMatchObject({ specification: '加厚' });
   });
 
@@ -181,6 +187,48 @@ describe('导出，改完按表更新导回来', () => {
     const p = await preview(book({ head: s.head, rows: [{ ...s.rows.find((r) => r['SKU编码'] === '09070012')!, 建档大类: '04 易耗品', 建档小类: '0403' }] }), 'update');
     expect(p.updates).toEqual([]);
     expect(said(p.failed, 4)).toContain('调整小类');
+  });
+
+  it('改了名称：按表更新照编码认，改的是原来那样；误选「追加」不另建一样，说该选「按表更新」', async () => {
+    const s = await exported('all');
+    const pick = (code: string, over: Record<string, WpsCell>) => ({ ...s.rows.find((r) => r['SKU编码'] === code)!, ...over });
+    // 八位的、十位旧编码的都照编码认，编码不变；同一个编码写了两行的不猜
+    const f = book({ head: s.head, rows: [pick('09070012', { 商品名称: '改过名的' }), pick('0907000002', { 商品名称: '旧编码改名' }), pick('0907000002', { 商品名称: '又写一行' })] });
+    const p = await preview(f, 'update');
+    expect(p.updates.map((u) => [u.row, u.code, u.from, ...u.changes!])).toEqual([
+      [4, '09070012', null, '名称 管法单独定的 → 改过名的'],
+      [5, '0907000002', null, '名称 旧货归了类 → 旧编码改名'],
+    ]);
+    expect(p).toMatchObject({ ready: [], sameNames: [] });
+    expect(said(p.failed, 6)).toContain('与第 5 行重复');
+    const edited = [pick('09070012', { 商品名称: '改过名的', 商品条码: '' })];
+    const wrong = await preview(book({ head: s.head, rows: edited }), 'append');
+    expect(wrong).toMatchObject({ ready: [], sameNames: [] });
+    expect(said(wrong.skipped, 4)).toContain('按表更新');
+    // 全部覆盖也照编码更新原来那样，不停用它、不另建
+    const all = await preview(book({ head: s.head, rows: edited }), 'replace');
+    expect(all.ready).toEqual([]);
+    expect(all.updates).toMatchObject([{ row: 4, code: '09070012', name: '改过名的' }]);
+    // 「现有几张」删掉了，看不出是导出来的：当新的另外编号，写入前提醒那个编码是谁的
+    const cut = await preview(book({ head: s.head.filter((h) => h !== '现有几张'), rows: edited }), 'append');
+    expect(cut.ready).toMatchObject([{ row: 4, name: '改过名的' }]);
+    expect(said(cut.warnings, 4)).toContain('表里写的编码 09070012 是「管法单独定的');
+  });
+
+  it('原样选「追加」：编码、名称都对得上的全部跳过，十位旧编码的也不问、不另建', async () => {
+    const s = await exported('all');
+    const p = await preview(book(s), 'append');
+    expect(p).toMatchObject({ ready: [], updates: [], failed: [], sameNames: [] });
+    expect(p.skipped).toHaveLength(s.rows.length);
+  });
+
+  it('按表更新时没写编码、和旧编码的那样同名：选「同一样」就换成系统编的新编码，改动里写明', async () => {
+    const f = book({ head: NEW_HEAD, rows: [{ ...GOOD, 商品名称: '旧货归了类', 规格型号: '大号' }] });
+    const sameNames = [{ row: 4, same: '0907000002', seen: ['0907000002'] }];
+    expect((await preview(f, 'update')).sameNames).toMatchObject([{ row: 4, matches: [{ code: '0907000002' }] }]);
+    const p = await ok<MaterialImportPreview>(api(ctx.app, ctx.owner, 'POST', `${URL}/preview`, { ...f, mode: 'update', sameNames }));
+    expect(p.updates).toMatchObject([{ row: 4, code: '09070016', from: '0907000002' }]);
+    expect(p.updates[0]!.changes).toContain('编码 0907000002 → 09070016');
   });
 
   it('看不到单价的：导出里参考采购价空着', async () => {
@@ -196,30 +244,30 @@ describe('表里带商品图', () => {
       {
         head: NEW_HEAD,
         rows: [
-          { ...GOOD, 商品名称: '带图拖把', 流水号: 41, [SKU_SHEET_IMAGES[0]]: 'ID_A', [SKU_SHEET_IMAGES[1]]: 'ID_B' },
-          { ...GOOD, 商品名称: '没图拖把', 流水号: 42 },
+          { ...GOOD, 商品名称: '带图拖把', [SKU_SHEET_IMAGES[0]]: 'ID_A', [SKU_SHEET_IMAGES[1]]: 'ID_B' },
+          { ...GOOD, 商品名称: '没图拖把' },
         ],
       },
       images,
     );
     const p = await preview(f, 'append');
     expect(p.failed).toEqual([]);
-    expect(p.pictures).toEqual([{ row: 4, code: '09070041', name: '带图拖把', existing: false, paths: ['xl/media/image1.png', 'xl/media/image2.png'] }]);
+    expect(p.pictures).toEqual([{ row: 4, code: '09070016', name: '带图拖把', existing: false, paths: ['xl/media/image1.png', 'xl/media/image2.png'] }]);
     const body = { ...f, mode: 'append', images: await uploads(p, images), mediaKey: 'k1', clientKey: randomUUID() };
     const first = await api(ctx.app, ctx.owner, 'POST', URL, body);
     expect(first.status, JSON.stringify(first.body)).toBe(201);
     expect(first.body.import).toMatchObject({ createdCount: 2, imageCount: 2, imageMaterials: 1 });
     const again = await api(ctx.app, ctx.owner, 'POST', URL, body);
     expect(again.body).toMatchObject({ replayed: true, import: { id: first.body.import.id } });
-    expect(await photos('09070041')).toEqual(body.images.map((x) => x.imageId));
-    expect(await photos('09070042')).toEqual([]);
+    expect(await photos('09070016')).toEqual(body.images.map((x) => x.imageId));
+    expect(await photos('09070017')).toEqual([]);
   });
 
   it('未有商品图的那一份是另一个导出：只列没图的，补上图导回来就加上，资料不动，下一次导出不再列', async () => {
     const s = await exported('no-image');
     const codes = s.rows.map((r) => r['SKU编码']);
     expect(codes).toContain('09070012');
-    expect(codes).not.toContain('09070041');
+    expect(codes).not.toContain('09070016');
     expect(s.head.indexOf(SKU_SHEET_IMAGES[0])).toBe(3);
     const images = { ID_C: png(3) };
     const at = codes.indexOf('09070012');
@@ -239,9 +287,9 @@ describe('表里带商品图', () => {
   it('加在原来的后面，同一张不重复，最多 6 张；放错地方的写明第几行', async () => {
     const images = Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`ID_${i}`, png(2 + i)]));
     const head = ['SKU编码', '商品名称', '库存单位', '商品图', '图2', '照片3', '图4', '图5', '图6', '备注'];
-    const row = { SKU编码: '09070041', 商品名称: '带图拖把', 库存单位: '把', 商品图: 'ID_0', 图2: 'ID_1', 照片3: 'ID_2', 图4: 'ID_3', 图5: 'ID_4', 图6: 'ID_5' };
-    const f = book({ head, rows: [row, { SKU编码: '09070042', 商品名称: '没图拖把', 库存单位: '把', 备注: 'ID_6' }] }, images, [5]);
-    const had = await photos('09070041');
+    const row = { SKU编码: '09070016', 商品名称: '带图拖把', 库存单位: '把', 商品图: 'ID_0', 图2: 'ID_1', 照片3: 'ID_2', 图4: 'ID_3', 图5: 'ID_4', 图6: 'ID_5' };
+    const f = book({ head, rows: [row, { SKU编码: '09070017', 商品名称: '没图拖把', 库存单位: '把', 备注: 'ID_6' }] }, images, [5]);
+    const had = await photos('09070016');
     const p = await preview(f, 'append');
     expect(said(p.warnings, 4)).toContain('最多 6 张');
     expect(said(p.warnings, 5)).toContain('浮在格子上面');
@@ -251,15 +299,15 @@ describe('表里带商品图', () => {
     // 第一张（ID_0）原来就有：不再加，后面的补满 6 张
     expect(sent[0]!.imageId).toBe(had[1]);
     expect(r.imageCount).toBe(4);
-    expect(await photos('09070041')).toEqual([...had, ...sent.slice(1, 5).map((x) => x.imageId)]);
+    expect(await photos('09070016')).toEqual([...had, ...sent.slice(1, 5).map((x) => x.imageId)]);
     expect(said(r.warnings, 4)).toContain('有 1 张没加');
-    expect(await photos('09070042')).toEqual([]);
+    expect(await photos('09070017')).toEqual([]);
   });
 
   it('没传上来的写明；编号不是图片库里的整份拒绝；和「批量导入商品图」同时加也不撞', async () => {
     const images = { ID_X: png(21), ID_Y: png(22) };
     const head = ['SKU编码', '商品名称', '库存单位', '商品图1', '商品图2'];
-    const f = book({ head, rows: [{ SKU编码: '09070042', 商品名称: '没图拖把', 库存单位: '把', 商品图1: 'ID_X', 商品图2: 'ID_Y' }] }, images);
+    const f = book({ head, rows: [{ SKU编码: '09070017', 商品名称: '没图拖把', 库存单位: '把', 商品图1: 'ID_X', 商品图2: 'ID_Y' }] }, images);
     const sent = await uploads(await preview(f, 'append'), images);
     const bad = await send(f, 'append', { images: [{ path: sent[0]!.path, imageId: 999_999_999 }] });
     expect(bad.body.error.code).toBe('IMAGE_INVALID');
@@ -267,14 +315,14 @@ describe('表里带商品图', () => {
     const [r, shop] = await Promise.all([
       apply(f, 'append', { images: sent.slice(0, 1) }),
       api(ctx.app, ctx.owner, 'POST', '/api/erp/shop/materials/images/import', {
-        ...book({ head: head.slice(0, 4), rows: [{ SKU编码: '09070042', 商品名称: '没图拖把', 商品图1: 'ID_Z' }] }, other),
+        ...book({ head: head.slice(0, 4), rows: [{ SKU编码: '09070017', 商品名称: '没图拖把', 商品图1: 'ID_Z' }] }, other),
         mode: 'append',
         apply: true,
       }),
     ]);
     expect(shop.status, JSON.stringify(shop.body)).toBe(200);
     expect(said(r.warnings, 4)).toContain('有 1 张图没传上来');
-    expect(await photos('09070042')).toHaveLength(2);
+    expect(await photos('09070017')).toHaveLength(2);
   });
 
   it('按表更新带着图进去，导错了能退回：资料改回、加的图拿掉、那次新建的停用；后来又换过图的不动', async () => {
@@ -286,23 +334,23 @@ describe('表里带商品图', () => {
         {
           head,
           rows: [
-            { SKU编码: '09070041', 商品名称: '带图拖把', 规格型号: name, [SKU_SHEET_IMAGES[0]]: 'ID_P' },
+            { SKU编码: '09070016', 商品名称: '带图拖把', 规格型号: name, [SKU_SHEET_IMAGES[0]]: 'ID_P' },
             { SKU编码: '09070012', 商品名称: '管法单独定的', 规格型号: name, [SKU_SHEET_IMAGES[0]]: 'ID_Q' },
-            { ...GOOD, 流水号: 51, 商品名称: `${name}新建的`, [SKU_SHEET_IMAGES[0]]: 'ID_R' },
+            { ...GOOD, 商品名称: `${name}新建的`, [SKU_SHEET_IMAGES[0]]: 'ID_R' },
           ],
         },
         images,
       );
-    // 09070041 前面已经放满 6 张：先拿掉两张，才加得进去
-    await ctx.sql`DELETE FROM material_images WHERE sort_no > 4 AND material_id = (SELECT id FROM materials WHERE code = '09070041')`;
+    // 09070016 前面已经放满 6 张：先拿掉两张，才加得进去
+    await ctx.sql`DELETE FROM material_images WHERE sort_no > 4 AND material_id = (SELECT id FROM materials WHERE code = '09070016')`;
     const state = async (code: string) => ({ row: { ...(await material(code)), updatedAt: null }, photos: await photos(code) });
-    const before = { a: await state('09070041'), b: await state('09070012') };
+    const before = { a: await state('09070016'), b: await state('09070012') };
     const f = file('要退回的规格');
     const p = await preview(f, 'update');
     expect(p.failed).toEqual([]);
     const r = await apply(f, 'update', { images: await uploads(p, images) });
     expect(r).toMatchObject({ mode: 'update', createdCount: 1, updatedCount: 2, imageCount: 3, canRevert: true });
-    expect(await photos('09070041')).toHaveLength(before.a.photos.length + 1);
+    expect(await photos('09070016')).toHaveLength(before.a.photos.length + 1);
     // 09070012 后来有人把图又换过：资料照退，图不动
     const [mine] = await ctx.sql<{ id: number }[]>`SELECT id FROM materials WHERE code = '09070012'`;
     await ctx.sql`DELETE FROM material_images WHERE material_id = ${mine!.id} AND sort_no = 1`;
@@ -311,15 +359,15 @@ describe('表里带商品图', () => {
     const seen = await ok<MaterialImportRevertPreview>(api(ctx.app, ctx.owner, 'GET', revert));
     expect(seen.restore.map((x) => [x.code, x.fields])).toEqual(
       expect.arrayContaining([
-        ['09070041', ['规格', '商品图']],
+        ['09070016', ['规格', '商品图']],
         ['09070012', ['规格']],
       ]),
     );
     expect(seen.kept).toEqual([expect.objectContaining({ code: '09070012', reason: '导入以后又改过商品图，商品图不改回' })]);
-    expect(seen.deactivate.map((x) => x.code)).toEqual(['09070051']);
+    expect(seen.deactivate.map((x) => x.code)).toEqual(['09070018']);
     await ok(api(ctx.app, ctx.owner, 'POST', revert, { clientKey: randomUUID(), digest: seen.digest }), 201);
-    expect(await state('09070041')).toEqual(before.a);
+    expect(await state('09070016')).toEqual(before.a);
     expect(await state('09070012')).toEqual({ row: before.b.row, photos: later });
-    expect(await material('09070051')).toMatchObject({ active: false });
+    expect(await material('09070018')).toMatchObject({ active: false });
   });
 });

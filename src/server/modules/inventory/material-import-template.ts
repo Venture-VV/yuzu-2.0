@@ -1,5 +1,5 @@
 // 「SKU 物料信息导入」下载的模板：门店《SKU 录入》表的样式（店主 2026-12-26；以前是 SCM 商品分类明细的样式，那种表照旧能导）。
-// 必填的表头标色；小类、大类、管理类型这些从下拉里选；「小类」那张带每个小类下一个没用过的流水号，免得和已有的撞。
+// 必填的表头标色；小类、大类、管理类型这些从下拉里选。编码由系统按小类接着编，表里没有「流水号」（店主 2026-12-27，ES79）；以前下载的带这一列的照旧能导，不看它。
 // 店主 2026-12-11（ES28）：后面的供应商报价几列选填，同一行一并建这一家的报价，不建的空着。
 // 店主 2026-12-27：再加几列「商品图」，嵌进单元格的图跟着物料一起导入；下拉和小类、大类两张表抽出来给导出（material-export.ts）共用。
 
@@ -11,9 +11,8 @@ import { buildWorkbook, colName, type WbName, type WbSheet, type WbValidation } 
 export const HEAD_ROW = 3;
 const MODES = ['消耗品', '周转用品', '耐用工具', '设备设施', '零售商品'];
 const TIPS: Record<string, string> = {
-  SKU编码: '空着就行，按小类和流水号编；填了要和它们对得上',
+  SKU编码: '新物品空着，系统按小类接着编；系统里已有的可以填它的编码，免得再问',
   规格型号: '必填；不限规格的写「通用」',
-  流水号: '1–9999，同一个小类里不重复；接着哪个号往下填，看「小类」那张的第三列',
   库存单位: '盘点时数的单位，如「瓶」；有出入库以后不能改',
   采购换算: '1 个采购单位合多少库存单位；单位一样填 1',
   领用换算: '1 个领用单位合多少库存单位；单位一样填 1',
@@ -24,9 +23,9 @@ const TIPS: Record<string, string> = {
   ...Object.fromEntries(SKU_SHEET_IMAGES.map((c) => [c, '选填；WPS 里选「插入 → 图片 → 嵌入单元格」'])),
 };
 const SAMPLES: (string | number | null)[][] = [
-  ['02010001', '瓶装饮用水', '500 mL/瓶', '02 酒水饮料', '0201 饮用水', 1, '瓶', '箱', 24, '瓶', 1, 36],
-  ['01020001', '鲜橙', '散装称重', '01 餐饮食材', '0102 鲜切及整果', 1, '克', '千克', 1000, '千克', 1000, 9],
-  ['04010001', '洗发水', '5 L/桶', '04 客用消耗品', '0401 洗发及护发', 1, '毫升', '桶', 5000, '升', 1000, 85],
+  [null, '瓶装饮用水', '500 mL/瓶', '02 酒水饮料', '0201 饮用水', '瓶', '箱', 24, '瓶', 1, 36],
+  [null, '鲜橙', '散装称重', '01 餐饮食材', '0102 鲜切及整果', '克', '千克', 1000, '千克', 1000, 9],
+  [null, '洗发水', '5 L/桶', '04 客用消耗品', '0401 洗发及护发', '毫升', '桶', 5000, '升', 1000, 85],
 ];
 
 const body = (cells: (string | number | null)[]) => ({ cells: cells.map((v) => ({ v, style: 'body' as const })) });
@@ -36,11 +35,7 @@ export const skuColumnWidth = (c: string) => (WIDE.includes(c) ? 22 : c.startsWi
 
 /** 大类、小类、管理类型这些从下拉里选；「小类」「大类」两张表也是下拉的来源 */
 export async function skuSheetParts(db: Db, cols: readonly string[], rows: number): Promise<{ validations: WbValidation[]; sheets: WbSheet[]; names: WbName[] }> {
-  const categories = await db<{ code: string; majorName: string; name: string; next: number }[]>`
-    SELECT c.code, c.major_name, c.name, coalesce(max(right(u.code, 4)::int), 0) + 1 AS next
-    FROM material_categories c
-    LEFT JOIN (SELECT code FROM materials UNION SELECT unnest(former_codes) FROM materials) u ON u.code ~ '^[0-9]{8}$' AND left(u.code, 4) = c.code
-    WHERE c.active GROUP BY c.code, c.major_name, c.name ORDER BY c.code`;
+  const categories = await db<{ code: string; majorName: string; name: string }[]>`SELECT code, major_name, name FROM material_categories WHERE active ORDER BY code`;
   const majors = [...new Set(categories.map((c) => `${c.code.slice(0, 2)} ${c.majorName}`))];
   const major = { name: 'opt_major' };
   const minor = { name: 'opt_minor' };
@@ -60,9 +55,9 @@ export async function skuSheetParts(db: Db, cols: readonly string[], rows: numbe
     sheets: [
       {
         name: '小类',
-        widths: [26, 18, 16],
+        widths: [26, 18],
         freezeRows: 1,
-        rows: [{ cells: ['建档小类', '建档大类', '流水号从这个往下填'] }, ...categories.map((c) => body([`${c.code} ${c.name}`, `${c.code.slice(0, 2)} ${c.majorName}`, c.next]))],
+        rows: [{ cells: ['建档小类', '建档大类'] }, ...categories.map((c) => body([`${c.code} ${c.name}`, `${c.code.slice(0, 2)} ${c.majorName}`]))],
       },
       { name: '大类', widths: [26], rows: majors.map((m) => body([m])) },
     ],
@@ -81,7 +76,7 @@ export async function materialImportTemplate(db: Db): Promise<Buffer> {
   const head = cols.map((c) => ({ v: c, style: required.has(c) ? ('required' as const) : ('optional' as const) }));
   const widths = cols.map(skuColumnWidth);
   const parts = await skuSheetParts(db, cols, MATERIAL_IMPORT_MAX_ROWS);
-  const note = `从第 ${HEAD_ROW + 1} 行开始填，每行一样东西。标色的 ${SKU_SHEET_REQUIRED.length} 列必填，其余选填；先选大类，再选同一个大类里的小类。一样东西的规格、尺码不同就分开建。有商品图的嵌进「商品图」那几格，跟着一起导入。最后几列是供应商报价，不建报价的空着。`;
+  const note = `从第 ${HEAD_ROW + 1} 行开始填，每行一样东西。标色的 ${SKU_SHEET_REQUIRED.length} 列必填，其余选填；先选大类，再选同一个大类里的小类；SKU 编码空着，导入时系统接着现有的号编。一样东西的规格、尺码不同就分开建。有商品图的嵌进「商品图」那几格，跟着一起导入。最后几列是供应商报价，不建报价的空着。`;
   return buildWorkbook(
     [
       {

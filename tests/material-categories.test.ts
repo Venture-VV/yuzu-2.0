@@ -366,10 +366,11 @@ describe('门店《SKU 录入》表', () => {
     const url = '/api/inventory/material-imports';
     const p = await api(ctx.app, buyer, 'POST', `${url}/preview`, { ...f, mode: 'append' });
     expect(p.status, JSON.stringify(p.body)).toBe(200);
-    expect(p.body).toMatchObject({ ready: [{ code: '01070055' }], failed: [] });
+    // 表里的编码、流水号（55）不用，系统按小类接着编（店主 2026-12-27，ES79）
+    expect(p.body).toMatchObject({ ready: [{ code: '01070001' }], failed: [] });
     const r = await api(ctx.app, buyer, 'POST', url, { ...f, mode: 'append', clientKey: randomUUID() });
     expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
-    const [row] = await ctx.sql<{ id: number }[]>`SELECT id FROM materials WHERE code = '01070055'`;
+    const [row] = await ctx.sql<{ id: number }[]>`SELECT id FROM materials WHERE code = '01070001'`;
     expect(await get(Number(row!.id))).toMatchObject({
       specification: '400g/盒',
       category: '餐饮食材/豆制品',
@@ -381,7 +382,7 @@ describe('门店《SKU 录入》表', () => {
       shelfLifeDays: 7,
       lowStockMilli: 10000,
     });
-    expect((await post(buyer, '/api/inventory/materials', sku({ categoryId: (await cat('0107')).id }))).body.code).toBe('01070056');
+    expect((await post(buyer, '/api/inventory/materials', sku({ categoryId: (await cat('0107')).id }))).body.code).toBe('01070002');
   });
 });
 
