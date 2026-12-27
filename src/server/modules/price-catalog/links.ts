@@ -30,7 +30,8 @@ import { parse } from '../../lib/validate';
 import { productWrite } from '../product-library-hook';
 import { recordStorePriceChange } from '../dish-prices';
 import { erpOpAbandoned } from '../erp-ops';
-import { materializeCatalog } from './materialize';
+import { auditStops, lockServiceItems } from './massage-sync';
+import { materializeCatalog, type MaterializeResult } from './materialize';
 import { entriesOf } from './read';
 import { wakeGuestMassageCatalogWatchers } from '../guest-massage-live';
 
@@ -107,14 +108,27 @@ async function itemPrices(db: Db | Tx, ids: number[]): Promise<Map<number, { nam
  * 把生效中的价目表写到对接的收银项目上（调用方的事务里，价目表那几行已经锁住）。keys 不给 = 这家门店全部对接；
  * 没有生效的价目表时什么都不做。返回每个对接的结果；改了的记审计一条。
  */
-export async function syncLinkedPrices(tx: Tx, ctx: OpContext, opts: { keys?: string[]; why: string }): Promise<PriceSyncResult[]> {
+export async function syncLinkedPrices(
+  tx: Tx,
+  ctx: OpContext,
+  opts: { keys?: string[]; why: string; categories?: Readonly<Record<string, string>>; fixCategories?: boolean },
+): Promise<PriceSyncResult[]> {
+  return (await syncCatalogItems(tx, ctx, opts)).prices;
+}
+
+/** 同上，连新建、改、停了哪些技师项目一起返回（「技师项目正式表」套用完要说） */
+export async function syncCatalogItems(
+  tx: Tx,
+  ctx: OpContext,
+  opts: { keys?: string[]; why: string; categories?: Readonly<Record<string, string>>; fixCategories?: boolean },
+): Promise<{ prices: PriceSyncResult[]; made: MaterializeResult | null }> {
   const storeId = currentStoreId();
   const [active] = await tx<{ id: number }[]>`SELECT id FROM price_catalog_sets WHERE store_id = ${storeId} AND status = 'active'`;
-  if (!active) return [];
+  if (!active) return { prices: [], made: null };
   const entries = await entriesOf(tx, Number(active.id));
   // 重做第一批：先落库（没对接的新建收银项目并对上、补分类），再按对接写价（零点菜品 3c 起不在价目表里管，不建菜、不碰菜）
-  const made = await materializeCatalog(tx, entries, { keys: opts.keys, staffId: ctx.actor.id });
-  // 原有的同名收银项目补齐了设置（PC28）：记一条审计，写明哪几个、改了什么
+  const made = await materializeCatalog(tx, entries, { keys: opts.keys, staffId: ctx.actor.id, categories: opts.categories, fixCategories: opts.fixCategories });
+  // 技师项目照价目表改了名称、时长这些（PC28、PC38）：记一条审计，写明哪几个、改了什么
   if (made.fitted.length) {
     await writeAudit(tx, {
       staffId: ctx.actor.id,
@@ -123,16 +137,19 @@ export async function syncLinkedPrices(tx: Tx, ctx: OpContext, opts: { keys?: st
       targetId: String(active.id),
       detail: {
         action: 'fit_items',
-        label: `${opts.why}：${made.fitted.length} 个原有的收银项目补齐了设置（需要技师、时长）`,
+        label: `${opts.why}：${made.fitted.length} 个技师项目照价目表改了（名称、时长、钟型这些）`,
         items: made.fitted,
       },
       ip: ctx.ip,
     });
   }
+  await auditStops(tx, { setId: Number(active.id), staffId: ctx.actor.id, ip: ctx.ip, why: opts.why, stopped: made.stopped, held: made.held });
+  // 价格没变、只新建、改名、停用的，对客屏也要跟着换
+  if (made.created || made.fitted.length || made.stopped.length) wakeGuestMassageCatalogWatchers();
   const links = await tx<{ entryKey: string; itemId: number }[]>`
     SELECT entry_key, item_id FROM price_catalog_links WHERE store_id = ${storeId} ${opts.keys ? tx`AND entry_key IN ${tx(opts.keys.length ? opts.keys : [''])}` : tx``}
     ORDER BY item_id`;
-  if (links.length === 0) return [];
+  if (links.length === 0) return { prices: [], made };
   // 同名的在用项优先（与对比、查重同一个键）
   const byKey = new Map<string, PriceCatalogEntry>();
   for (const e of entries) {
@@ -206,7 +223,7 @@ export async function syncLinkedPrices(tx: Tx, ctx: OpContext, opts: { keys?: st
       ip: ctx.ip,
     });
   }
-  return out;
+  return { prices: out, made };
 }
 
 export async function priceLinks(db: Db | Tx): Promise<PriceLink[]> {
@@ -288,8 +305,10 @@ export async function setPriceLink(deps: Deps, raw: unknown, ctx: OpContext): Pr
     }
     if (!entry) throw notFound('生效中的价目表里没有这一项，刷新后再看');
     if (entry.priceMode === 'rate') throw unprocessable('PRICE_LINK_INVALID', '服务费是比例，不对接收银项目');
+    // 后面同步要锁全部不是菜的收银项目：连这一个一起按 id 升序一次锁齐
+    await lockServiceItems(tx, f.itemId);
     const [item] = await tx<{ name: string; dish: boolean }[]>`
-      SELECT name, (station_id IS NOT NULL AND NOT technician_required) AS dish FROM service_items WHERE id = ${f.itemId} FOR NO KEY UPDATE`;
+      SELECT name, (station_id IS NOT NULL AND NOT technician_required) AS dish FROM service_items WHERE id = ${f.itemId}`;
     if (!item) throw notFound('没有这个收银项目');
     // 菜品 SKU 表第 3 批 3c：菜只在「餐饮 → 菜品管理」管，价目表不对接菜
     if (item.dish) throw unprocessable('PRICE_LINK_INVALID', `「${item.name}」是菜：菜在「餐饮 → 菜品管理」里管，不对接价目表`);
@@ -322,9 +341,11 @@ export async function autoPriceLinks(deps: Deps, raw: unknown, ctx: OpContext): 
     const linked = await tx<{ entryKey: string; itemId: number }[]>`SELECT entry_key, item_id FROM price_catalog_links WHERE store_id = ${storeId}`;
     const usedKeys = new Set(linked.map((l) => l.entryKey));
     const usedItems = new Set(linked.map((l) => Number(l.itemId)));
+    // 停用着的也一起锁（后面同步要用），不分两批
+    await lockServiceItems(tx);
     // 菜（挂了出品档口、不要技师的）不对（3c：价目表不管菜）
     const items = await tx<{ id: number; name: string }[]>`
-      SELECT id, name FROM service_items WHERE active AND NOT (station_id IS NOT NULL AND NOT technician_required) ORDER BY id FOR NO KEY UPDATE`;
+      SELECT id, name FROM service_items WHERE active AND NOT (station_id IS NOT NULL AND NOT technician_required) ORDER BY id`;
     const itemsByName = new Map<string, number[]>();
     for (const it of items) itemsByName.set(nameKey(it.name), [...(itemsByName.get(nameKey(it.name)) ?? []), Number(it.id)]);
     const entries = (await entriesOf(tx, activeSetId)).filter((e) => e.active && e.priceMode !== 'rate');

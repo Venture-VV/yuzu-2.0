@@ -100,35 +100,52 @@ export const TANGQI_CATEGORIES: readonly string[] = ['SPA身体', 'SPA面护', '
 /** 名称比对时不管空格、全角半角括号与竖线两边的空格 */
 export const officialNameKey = (name: string) => name.replace(/\s+/g, '').replace(/（/g, '(').replace(/）/g, ')').toLowerCase();
 
-/** 核对的一行：same 已一致、update 要改分类 / 时长 / 钟型、create 系统里没有要新建、skip 不处理（缺资料、同名几个、价目表管的） */
+/**
+ * 核对的一行：same 已一致、update 要改名称 / 时长 / 钟型 / 分类、create 系统里没有要新建、skip 不处理（缺资料、待定价、同名几个）；
+ * outside 价目表里没有（照生效中的价目表核对时才有，docs/PRICE_CATALOG.md 第 19 节）
+ */
 export interface OfficialPlanRow {
+  /** 一行一个：价目表的名称键、正式表的名称，价目表里没有的是 item:编号 */
+  key: string;
   name: string;
   category: string;
   minutes: number | null;
   clockKind: ClockKind | null;
   professional: number | null;
   premium: number | null;
-  action: 'same' | 'update' | 'create' | 'skip';
+  action: 'same' | 'update' | 'create' | 'skip' | 'outside';
   itemId: number | null;
   /** 系统里现在的名字（对上了的） */
   itemName: string | null;
   /** 要改的几样，写成「分类 头疗 → SPA面护」这样 */
   changes: string[];
   note: string;
+  /** 分类认不准，要从这几个里选一个；must：不选不能套用（新建的），不是 must 的不选就先不改 */
+  choose?: { options: string[]; must: boolean };
+  /** 价目表里没有的怎么停：now 点套用就停，later 占着的、点套用以后空下来自动停，ask 次卡或兑换券没用完、先不停（要停的店主自己点）；已经在等着停的没有 */
+  stop?: 'now' | 'later' | 'ask';
 }
 
 export interface OfficialPlan {
+  /** 照什么核对：price 生效中的价目表「按摩及助浴价格」；sheet 还没有生效的价目表，照门店 12-08 的正式表 */
+  source: 'price' | 'sheet';
+  /** 价目表的名称（照正式表核对时为空） */
+  title: string;
   rows: OfficialPlanRow[];
   counts: Record<OfficialPlanRow['action'], number>;
+  /** 有几个点套用会停、或记下等空下来停 */
+  toStop: number;
   /** 生效时带回：预览以后项目被改过、计划不一样了就拒绝，请重新核对 */
   planHash: string;
   /** 上一次套用（没有为 null） */
-  lastApplied: { at: string; staffName: string; updated: number; created: number } | null;
+  lastApplied: { at: string; staffName: string; updated: number; created: number; stopped?: number } | null;
 }
 
 export interface OfficialApplyResult {
   updated: number;
   created: number;
+  /** 照价目表套用时停用了几个 */
+  stopped?: number;
   plan: OfficialPlan;
   /** 同一个操作编号原样重提，拿回的是第一次的结果 */
   replayed: boolean;

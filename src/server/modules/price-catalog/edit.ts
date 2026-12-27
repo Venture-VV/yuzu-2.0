@@ -47,11 +47,12 @@ import { conflict, notFound, unprocessable } from '../../lib/errors';
 import { assertNotFenced, lockOpKey } from '../../lib/fences';
 import { productWrite } from '../product-library-hook';
 import { erpOpAbandoned } from '../erp-ops';
-import { currentStoreId } from '../../lib/store-context';
+import { currentStoreId, DEFAULT_STORE_ID } from '../../lib/store-context';
 import { parse } from '../../lib/validate';
 import { replyCreated } from '../../lib/replies';
 import { assignItemCodes, registerRenamedItemCode, usedItemCodes } from './item-codes';
 import { lockStoreCatalog, syncLinkedPrices } from './links';
+import { assertChoices, assertMassageListed, lockServiceItems, massageState, priceItemPlan } from './massage-sync';
 import { clearDraftRoomSyncPlan } from './room-sync';
 import { ENTRY_COLUMNS, entriesOf, entryOf, PRICE_LIVE_ENTRY, priceCatalogOverview, rowOf } from './read';
 import { syncAfterEntry, syncAfterSwitch } from './sync-run';
@@ -118,6 +119,10 @@ const ActivateInput = z.object({
   draftId: z.number().int().positive(),
   /** 条数与表格对不上时，写明为什么仍要切换 */
   countReason: z.string().trim().max(200, '原因最多 200 个字').optional(),
+  /** 看过的「这次会新建、停用哪几个」那一份的摘要：之后有变化的不切换，请再看一眼（第 19 节） */
+  planHash: z.string().max(64).optional(),
+  /** 新建的项目分类认不准的，选了同板块老项目的哪个分类（名称键 → 分类） */
+  itemCategories: z.record(z.string().min(3).max(400), z.string().trim().min(1).max(40)).optional(),
   opKey: OpKey,
 });
 const RollbackInput = z.object({
@@ -398,6 +403,14 @@ export async function activatePriceCatalog(deps: Deps, raw: unknown, ctx: OpCont
     if (mismatches.length && (f.countReason ?? '').length < 2) {
       throw unprocessable('PRICE_COUNT_MISMATCH', `条数与表格对不上，核对后写明原因再切换：${mismatches.join('；')}`, { mismatches });
     }
+    // 技师项目照这一份的「按摩及助浴」同步（第 19 节）：空表会把技师项目全停掉，直接拦下；看过的那一份之后有变化的再看一眼；分类认不准的要选好
+    if (currentStoreId() === DEFAULT_STORE_ID) {
+      await lockServiceItems(tx);
+      const { plan } = await massageState(tx, entries);
+      assertMassageListed(plan);
+      if (f.planHash !== undefined && f.planHash !== plan.planHash) throw conflict('PRICE_PLAN_CHANGED', '看过以后技师项目有变化，请再看一眼这次会新建、停用哪几个');
+      assertChoices(plan, f.itemCategories ?? {});
+    }
     const old = sets.find((s) => s.status === 'active');
     // 先把原来生效的换下来（一家门店只能有一份生效，唯一索引逐条检查），再让草稿生效
     if (old) await tx`UPDATE price_catalog_sets SET status = 'retired', retired_at = now() WHERE id = ${old.id}`;
@@ -406,7 +419,7 @@ export async function activatePriceCatalog(deps: Deps, raw: unknown, ctx: OpCont
       INSERT INTO price_catalog_set_ops (op_key, action, from_set_id, to_set_id, staff_id)
       VALUES (${f.opKey}, 'activate', ${old?.id ?? null}, ${draft.id}, ${ctx.actor.id})`;
     // 第四批：对接了的收银项目跟着换成这一份的价（PC17）
-    await syncLinkedPrices(tx, ctx, { why: `切换生效「${draft.title}」` });
+    await syncLinkedPrices(tx, ctx, { why: `切换生效「${draft.title}」`, categories: f.itemCategories });
     await writeAudit(tx, {
       staffId: ctx.actor.id,
       action: 'price_catalog',
@@ -441,6 +454,7 @@ export async function rollbackPriceCatalog(deps: Deps, raw: unknown, ctx: OpCont
     if (!current.active || current.active.id !== f.activeId) throw conflict('PRICE_SET_CHANGED', '生效中的价目表已经变了，刷新后再看');
     const prev = current.previous;
     if (!prev) throw unprocessable('PRICE_NO_PREVIOUS', '没有上一版可以回滚');
+    if (currentStoreId() === DEFAULT_STORE_ID) assertMassageListed((await massageState(tx, await entriesOf(tx, prev.id))).plan);
     await tx`UPDATE price_catalog_sets SET status = 'retired', retired_at = now() WHERE id = ${current.active.id}`;
     await tx`UPDATE price_catalog_sets SET status = 'active', activated_at = now(), activated_by = ${ctx.actor.id}, retired_at = NULL WHERE id = ${prev.id}`;
     await tx`
@@ -506,6 +520,8 @@ export function registerPriceCatalogEditRoutes(app: FastifyInstance, deps: Deps)
     const q = parse(z.object({ entryId: z.coerce.number().int().positive().optional(), priceOnly: z.enum(['1', '0']).optional() }), req.query);
     return priceChanges(deps, parse(Id, req.params).id, { entryId: q.entryId, priceOnly: q.priceOnly === '1' });
   });
+  // 切换生效以前先看：技师项目会新建、停用哪几个（第 19 节）
+  app.get('/api/admin/price-catalog/sets/:id/item-plan', { preHandler: manage }, async (req) => priceItemPlan(deps.sql, parse(Id, req.params).id));
   // 店主 2026-12-13（TZ2、TZ12，docs/PRICE_CATALOG.md 第 15 节）：价目表只管价格——切换生效不再建房型、房间、客房房间、
   // 休息大厅分区、餐饮包房的桌台与台位（这些在「房间 → 导入导出」导入《房间列表》《台位与价格》、在「餐饮 → 桌台」导入《桌台列表》）；
   // 台位的计费照「娱乐价格」同名的那一行，只给台账里已有台位的业态设，单独设了价的不改（第 3 批 FJ49）。

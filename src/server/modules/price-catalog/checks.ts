@@ -7,7 +7,8 @@ import { minutesText, PRICE_GENDER_LABELS, PRICE_SHEET_NAMES, PRICE_SHEETS, pric
 import type { Db } from '../../db';
 import { currentStoreId } from '../../lib/store-context';
 import { buildWorkbook, type WbSheet } from '../../lib/xlsx';
-import { NOT_ITEMS, sellable } from './materialize';
+import { sellable } from './massage-sync';
+import { NOT_ITEMS } from './materialize';
 import { entriesOf } from './read';
 
 /**

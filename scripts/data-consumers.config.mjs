@@ -162,6 +162,10 @@ export const TABLES = {
     outside: '顾客小程序的菜单、预约项目（src/gateway、src/server/modules/mp），最多晚 5 分钟',
     library: {
       'src/server/modules/price-catalog/audit.ts': { why: '只从命令行跑（价目核对），每分钟的同步接着补' },
+      'src/server/modules/price-catalog/massage-sync.ts': {
+        by: 'src/server/modules/price-catalog/edit.ts',
+        why: '切换、回滚、改条目的路由里做，正式表套用在 catalog-official.ts 的路由里做；每分钟的自动停用由每分钟的同步接着补',
+      },
       'src/server/modules/price-catalog/materialize.ts': { by: 'src/server/modules/price-catalog/edit.ts', why: '切换、回滚的路由里做' },
     },
     writers: {
@@ -173,7 +177,8 @@ export const TABLES = {
       'src/server/modules/item-room-groups.ts': ['UPDATE active'],
       'src/server/modules/price-catalog/audit.ts': ['UPDATE active'],
       'src/server/modules/price-catalog/links.ts': ['UPDATE price'],
-      'src/server/modules/price-catalog/materialize.ts': ['INSERT *', 'UPDATE *', 'UPDATE active', 'UPDATE category', 'UPDATE duration_minutes'],
+      'src/server/modules/price-catalog/massage-sync.ts': ['INSERT *', 'UPDATE *', 'UPDATE active'],
+      'src/server/modules/price-catalog/materialize.ts': ['INSERT *', 'UPDATE active', 'UPDATE category', 'UPDATE name duration_minutes active'],
     },
     readers: {
       'src/server/modules/benefit-tiers.ts': '按档阶算权益、赠券值多少钱',
@@ -194,12 +199,14 @@ export const TABLES = {
     watch: ['tier', 'price'],
     domains: ['prices', 'dishes'],
     library: {
+      'src/server/modules/price-catalog/massage-sync.ts': { by: 'src/server/modules/price-catalog/edit.ts', why: '切换、回滚、改条目的路由里做' },
       'src/server/modules/price-catalog/materialize.ts': { by: 'src/server/modules/price-catalog/edit.ts', why: '切换、回滚的路由里做' },
     },
     writers: {
       'src/server/modules/catalog.ts': ['DELETE', 'INSERT tier price'],
       'src/server/modules/dishes.ts': ['DELETE', 'INSERT tier price'],
       'src/server/modules/price-catalog/links.ts': ['DELETE', 'INSERT tier price'],
+      'src/server/modules/price-catalog/massage-sync.ts': ['INSERT tier price'],
       'src/server/modules/price-catalog/materialize.ts': ['INSERT tier price'],
     },
     readers: {
@@ -284,6 +291,7 @@ export const TABLES = {
     writers: {
       'src/server/modules/price-catalog/edit.ts': ['UPDATE entry_key'],
       'src/server/modules/price-catalog/links.ts': ['DELETE', 'INSERT item_id entry_key'],
+      'src/server/modules/price-catalog/massage-sync.ts': ['DELETE', 'INSERT item_id entry_key'],
       'src/server/modules/price-catalog/materialize.ts': ['INSERT item_id entry_key'],
     },
     readers: {

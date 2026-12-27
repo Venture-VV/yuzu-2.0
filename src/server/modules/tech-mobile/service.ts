@@ -57,7 +57,7 @@ import { checkVersion, lockBooking, stillOpen } from '../bookings';
 import { finishLocked, lockQueue, lockSession, logEvent, queueSnapshot } from '../clockroom';
 import { arriveCore } from '../clockroom-arrive';
 import { notifyEarlyFinishClockroomTx } from '../clockroom-early-finish';
-import { commissionSettings, settledTechnicianLines, withCommission } from '../commission';
+import { commissionSettings, itemSpecColumns, itemSpecJoin, settledTechnicianLines, withCommission } from '../commission';
 import { businessDate, runIdempotent, saveKey } from '../frontdesk';
 import { wakeGuestMassageCatalogWatchers } from '../guest-massage-live';
 import { notify, orgScope, storeCond } from '../oa';
@@ -992,12 +992,13 @@ export async function getMyCommission(db: Db, deps: Deps, actor: Actor, tech: Li
     >`
       SELECT l.id AS line_id, l.session_id, l.posted_at, v.business_date::text AS business_date, h.code AS tag_code,
              l.item_id, l.name, l.tier, l.quantity, l.amount, l.call_type, l.tech_star AS star,
-             i.category, i.duration_minutes AS duration, l.planned_minutes,
+             ${itemSpecColumns(db)}, l.planned_minutes,
              s.started_at, s.ended_at, s.paused_seconds, da.adjusted_minutes, s.status AS session_status
       FROM bill_lines l
       JOIN visits v ON v.bill_id = l.bill_id AND v.status = 'open' AND v.store_id = ${currentStoreId()}
       JOIN hand_tags h ON h.id = v.tag_id
       LEFT JOIN service_items i ON i.id = l.item_id
+      ${itemSpecJoin(db)}
       LEFT JOIN technician_sessions s ON s.id = l.session_id
       LEFT JOIN LATERAL (
         SELECT a.adjusted_minutes FROM technician_session_duration_adjustments a
