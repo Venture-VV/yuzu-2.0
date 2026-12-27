@@ -205,12 +205,7 @@ export function ItemBrowser<T extends PickableItem>({ kind, items, value, onPick
           )}
         </nav>
       )}
-      <div
-        ref={panel}
-        tabIndex={-1}
-        className={cn('overflow-y-auto overscroll-contain rounded-lg border border-line outline-none', leveled || loading ? 'h-[50dvh]' : 'max-h-[50dvh]')}
-        data-testid={tid('list')}
-      >
+      <div ref={panel} tabIndex={-1} className={cn('overflow-y-auto overscroll-contain rounded-lg border border-line', leveled || loading ? 'h-[50dvh]' : 'max-h-[50dvh]')} data-testid={tid('list')}>
         {loading ? (
           <p className="px-4 py-6 text-center text-[13px] text-ink-3">{items ? '正在取分类…' : `${words.what}名单还没取到`}</p>
         ) : level === 'major' ? (
