@@ -319,6 +319,8 @@ export interface WbSheet {
   merges?: string[];
   /** 冻结前几行 */
   freezeRows?: number;
+  /** 表头带筛选箭头的范围，如「A3:E500」 */
+  autoFilter?: string;
   validations?: WbValidation[];
   /** 打开文件时选中这一张 */
   active?: boolean;
@@ -383,6 +385,7 @@ function worksheetXml(sheet: WbSheet): { xml: string; links: string[] } {
     `<sheetFormatPr defaultColWidth="14" defaultRowHeight="18"/>` +
     `<cols>${sheet.widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>` +
     `<sheetData>${rowsXml.join('')}</sheetData>` +
+    (sheet.autoFilter ? `<autoFilter ref="${sheet.autoFilter}"/>` : '') +
     (sheet.merges?.length ? `<mergeCells count="${sheet.merges.length}">${sheet.merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : '') +
     (sheet.validations?.length ? `<dataValidations count="${sheet.validations.length}">${sheet.validations.map(validationXml).join('')}</dataValidations>` : '') +
     (links.length ? `<hyperlinks>${links.map((l, i) => `<hyperlink ref="${l.ref}" r:id="rId${i + 1}"/>`).join('')}</hyperlinks>` : '') +

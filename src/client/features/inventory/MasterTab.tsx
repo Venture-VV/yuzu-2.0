@@ -113,10 +113,11 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
     setEditing('new');
     setParams({}, { replace: true });
   }, [params, editable, setParams]);
-  // 列表只列在用的（店主 2026-12-13，LS13，docs/CONVENTIONS.md 第 4 节）：停用的默认不列、不算进分类与「全部」的件数，点「已停用 N」单独看
-  const [inactiveOnly, setInactiveOnly] = useState(false);
+  // 列表只列在用的（店主 2026-12-13，LS13，docs/CONVENTIONS.md 第 4 节）：停用的默认不列、不算进分类与「全部」的件数，在状态筛选「已停用」里单独看。
+  // 和「供应商档案」一样用下拉（店主 2026-12-27）：原来是一个「已停用 N」按钮，看着像操作，点了也看不出怎么回去
+  const [status, setStatus] = useState<'active' | 'inactive'>('active');
+  const inactiveOn = status === 'inactive';
   const inactiveCount = (materials.data ?? []).filter((m) => !m.active).length;
-  const inactiveOn = inactiveOnly && inactiveCount > 0;
   const pool = useMemo(() => materialsInView(materials.data ?? [], inactiveOn), [materials.data, inactiveOn]);
   // 分类下拉（店主 2026-12-11，ES31；一级一级选，ES34）：与搜索一起筛；选的分类已经没有了（改了分类）回到全部
   const [catPick, setCatPick] = useState<CategoryPick>('');
@@ -155,6 +156,18 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <SearchBox value={q} onChange={setQ} placeholder="编码（旧编码也行）/ 名称 / 拼音首字母" label="搜索物品资料" />
         <CategoryCascader tree={tree} total={pool.length} value={cat} onChange={setCatPick} disabled={!materials.data} className="w-48" testId="material-category-filter" />
+        <Select
+          value={status}
+          onChange={(e) => setStatus(e.target.value as typeof status)}
+          fullWidth={false}
+          aria-label="按状态筛选"
+          className="h-9! w-36 text-[13px] font-semibold"
+          disabled={!materials.data}
+          data-testid="material-status-filter"
+        >
+          <option value="active">在用（{(materials.data ?? []).length - inactiveCount}）</option>
+          <option value="inactive">已停用（{inactiveCount}）</option>
+        </Select>
         {pendingCount > 0 && (
           <button
             type="button"
@@ -183,21 +196,8 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
             待补资料 {fillCount}
           </button>
         )}
-        {inactiveCount > 0 && (
-          <button
-            type="button"
-            aria-pressed={inactiveOn}
-            onClick={() => setInactiveOnly((v) => !v)}
-            data-testid="material-inactive-filter"
-            className={cn(
-              'tap relative h-9 rounded-md px-3 text-[13px] font-semibold whitespace-nowrap transition-colors',
-              inactiveOn ? 'bg-ink text-paper' : 'border border-line-strong bg-card text-ink-2 hover:border-ink-3',
-            )}
-          >
-            已停用 {inactiveCount}
-          </button>
-        )}
-        <span className="flex-1" />
+        {/* 自动外边距把后面的按钮推到右边：多出来的宽度先给搜索框（flex-1 会和它对半分，提示字放不下） */}
+        <span className="ml-auto" />
         {classifies && <BatchClassifyButton picked={picked} onDone={() => setPicked([])} />}
         <MaterialShopToolbar />
         {editable && (
@@ -226,9 +226,8 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
         retrying={materials.isFetching}
         rowKey={(m) => m.id}
         onRowClick={editable || partly ? (m) => setEditing(m) : undefined}
-        rowClassName={(m) => (!m.active ? 'opacity-55' : undefined)}
         empty={filtered ? '没有符合条件的物品' : inactiveCount > 0 ? '没有在用的物品' : '还没有物品资料'}
-        emptyDescription={filtered ? '换个分类或关键词再找。' : inactiveCount > 0 ? '停用的点上面「已停用」看。' : '先建立首批试点物料：明确名称、规格、库存单位与采购包装换算。'}
+        emptyDescription={filtered ? '换个分类或关键词再找。' : inactiveCount > 0 ? '停用的在状态筛选「已停用」里看。' : '先建立首批试点物料：明确名称、规格、库存单位与采购包装换算。'}
         emptyAction={
           filtered ? (
             <Button
@@ -238,7 +237,7 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
                 setCatPick('');
                 setPendingOnly(false);
                 setFillOnly(false);
-                setInactiveOnly(false);
+                setStatus('active');
               }}
               data-testid="material-filter-clear"
             >

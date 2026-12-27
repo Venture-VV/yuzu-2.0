@@ -103,6 +103,15 @@
 - **领用单位现在只记在资料里**，SKU 列表看得到；领料、出库照旧按库存单位填。
 - 用例：`tests/material-sku-rules.test.ts`、`tests/material-rules-unit.test.ts`、`tests/material-quote-import.test.ts`、`tests/upgrade-material-issue-unit.test.ts`；`e2e/material-categories.spec.ts`。
 
+### 4.5 批量导入商品图的模板（店主 2026-12-27）
+
+店主对着「批量导入商品图」的窗口说「这里需要提供一个批量导入商品图的一个模版」。做法在 `PENDING_DECISIONS.md` ES66–ES67。
+
+- **下载**：`GET /api/erp/shop/materials/images/import/template`（`shop-image-template.ts`，权限和导入一样是「物料档案」）。第一张「商品图」：第 3 行表头，物料编码、名称、规格、分类、现有几张、图片1（封面）到图片6；在用的物料都列好，还没有图的在前，表头带筛选箭头。第二张是「填写说明」。候选和停用的不列。
+- **没放图的行跳过**：原来有一行没图整份都写不进去，列好全部物料的模板就没法用。现在跳过、不改那样物料的图（替换也不清空），预览里写有几行没放图；一张图都没有的报 `IMPORT_NO_IMAGES`，写明怎么放。
+- **没嵌进格子的图不悄悄漏掉**：浮在格子上面的（`readXlsx` 的 `floatingImages`，读工作表的绘图锚点）、Excel「放置在单元格中」的、图片格里写了字又没有图的，都算有问题，写明第几行，整份不写。
+- 用例：`tests/shop.test.ts`「商品图批量导入」、`e2e/erp-ia.spec.ts`「批量导入商品图有模板」。
+
 ## 5. 8.3.16：预警（FR-09、FR-10）
 
 迁移 `792`：`materials.low_stock_remind_at`（低库存提醒时间）、`materials.expiry_remind_days`（保质期提前天数）、新表 `stock_alerts`（预警记录）。

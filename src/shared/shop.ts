@@ -722,6 +722,9 @@ export interface ShopMaterialRow {
 /** 每样物料最多几张商品图（8.1.50，迁移 510） */
 export const SHOP_MAX_MATERIAL_IMAGES = 6;
 
+/** 「批量导入商品图」下载的模板 */
+export const SHOP_IMAGE_TEMPLATE_FILE = '商品图导入模板.xlsx';
+
 /** 商品图批量导入（8.1.55）：一行一样物料 */
 export interface ShopImageImportRow {
   /** 文件里的第几行 */
@@ -741,7 +744,10 @@ export interface ShopImageImportRow {
 export interface ShopImageImportResult {
   mode: 'append' | 'replace';
   applied: boolean;
+  /** 放了图的行、有问题的行；没放图的行不列，只在 skippedCount 里数 */
   rows: ShopImageImportRow[];
+  /** 写了物料、没放图的行数：这几样的图不动 */
+  skippedCount: number;
   issueCount: number;
   changedCount: number;
 }
