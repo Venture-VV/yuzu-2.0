@@ -9,7 +9,8 @@ import { pagedMall } from '../src/server/modules/mall';
 import { requestChecks } from '../src/server/modules/requests';
 import { createStaff } from '../src/server/modules/staff';
 import { seedInventoryDemo } from '../src/server/seed-inventory';
-import { zip } from '../src/server/lib/xlsx';
+import { buildXlsx, zip } from '../src/server/lib/xlsx';
+import { readXlsx, unzip } from '../src/server/lib/xlsx-read';
 import { shiftDate } from '../src/shared/labels';
 import { api, login, PASSWORD, setup, type TestContext, milli as q, addDepartment } from './helpers';
 
@@ -1037,6 +1038,115 @@ test('商品图批量导入（8.1.55）', async ({ step }) => {
     );
     expect(seven.body.rows[0].issues[0]).toContain('最多 6 张');
     await ctx.sql`DELETE FROM material_images WHERE material_id = ${mat.id}`;
+  });
+  await step('模板：在用的物料已经列好、没图的在前、停用的不列；原样传回来写明还没放图；放了图的那一行导得进，没放图的行跳过、图不动', async () => {
+    const url = '/api/erp/shop/materials/images/import/template';
+    expect((await ctx.app.inject({ method: 'GET', url, headers: { cookie: reqA } })).statusCode).toBe(403);
+    const [m] = await ctx.sql<{ code: string; name: string }[]>`SELECT code, name FROM materials WHERE id = ${mat.id}`;
+    const [other] = await ctx.sql<{ id: number; code: string }[]>`SELECT id, code FROM materials WHERE tracked AND active AND id <> ${mat.id} ORDER BY code LIMIT 1`;
+    const [off] = await ctx.sql<{ code: string }[]>`
+      INSERT INTO materials (code, name, specification, category, inventory_unit, purchase_unit, purchase_factor_milli, active) VALUES ('TPL-OFF', '停用的物料', '', '', '个', '个', 1000, false) RETURNING code`;
+    // other 已经有一张图：排到没图的后面，导入时没放图就不动它
+    expect(
+      (
+        await send(
+          boss,
+          workbook(
+            [
+              ['物料编码', '图'],
+              [other!.code, 'ID_A'],
+            ],
+            { ID_A: pngBuf(31) },
+          ),
+          'replace',
+          true,
+        )
+      ).status,
+    ).toBe(200);
+    const imagesOf = async (id: number) => (await ctx.sql`SELECT 1 FROM material_images WHERE material_id = ${id}`).length;
+
+    const file = await ctx.app.inject({ method: 'GET', url, headers: { cookie: boss } });
+    expect(file.statusCode).toBe(200);
+    expect(decodeURIComponent(String(file.headers['content-disposition']))).toContain('商品图导入模板.xlsx');
+    const sheet = readXlsx(file.rawPayload).sheets[0]!;
+    const line = (r: number) => [...(sheet.rows.get(r)?.values() ?? [])].map((c) => c.value);
+    expect(line(3)).toEqual(['物料编码', '物料名称', '规格型号', '分类', '现有几张', '图片1（封面）', '图片2', '图片3', '图片4', '图片5', '图片6']);
+    const codes = [...sheet.rows.keys()].filter((r) => r > 3).map((r) => sheet.rows.get(r)!.get(0)!.value);
+    expect(codes).toContain(m!.code);
+    expect(codes).not.toContain(off!.code);
+    expect(codes.at(-1)).toBe(other!.code);
+
+    const untouched = await send(boss, file.rawPayload.toString('base64'), 'append', false);
+    expect(untouched.body.error).toMatchObject({ code: 'IMPORT_NO_IMAGES' });
+    expect(untouched.body.error.message).toContain('嵌入单元格');
+
+    // 往下载的模板里放一张图（照 WPS 存的样子：格子里是 DISPIMG，图片在 cellimages.xml），别的行原样留着
+    const parts = unzip(file.rawPayload);
+    for (const [name, data] of unzip(Buffer.from(workbook([['x']], { ID_B: pngBuf(32) }), 'base64'))) if (/cellimages|media/.test(name)) parts.set(name, data);
+    const at = codes.indexOf(m!.code) + 4;
+    const xml = parts.get('xl/worksheets/sheet1.xml')!.toString('utf8');
+    const filled = xml.replace(new RegExp(`(<row r="${at}"[^>]*>.*?)</row>`), `$1<c r="F${at}" t="str"><f>_xlfn.DISPIMG("ID_B",1)</f></c></row>`);
+    expect(filled).not.toBe(xml);
+    parts.set('xl/worksheets/sheet1.xml', Buffer.from(filled));
+    const mine = zip([...parts].map(([name, data]) => ({ name, data }))).toString('base64');
+    const pv = await send(boss, mine, 'replace', false);
+    expect(pv.status, JSON.stringify(pv.body)).toBe(200);
+    expect(pv.body).toMatchObject({ issueCount: 0, changedCount: 1, skippedCount: codes.length - 1 });
+    expect(pv.body.rows).toHaveLength(1);
+    expect(pv.body.rows[0]).toMatchObject({ row: at, materialCode: m!.code, before: 0, after: 1 });
+    expect((await send(boss, mine, 'replace', true)).status).toBe(200);
+    expect([await imagesOf(Number(mat.id)), await imagesOf(Number(other!.id))]).toEqual([1, 1]);
+    await ctx.sql`DELETE FROM material_images WHERE material_id IN (${mat.id}, ${other!.id})`;
+    await ctx.sql`DELETE FROM materials WHERE code = 'TPL-OFF'`;
+  });
+  await step('图片没嵌进格子的不悄悄漏掉：浮在格子上面的、Excel 放进格子的、格子里写的是字的，都写明是哪一行', async () => {
+    const [m] = await ctx.sql<{ code: string }[]>`SELECT code FROM materials WHERE id = ${mat.id}`;
+    const floating = buildXlsx({
+      name: '商品图',
+      columns: [{ header: '物料编码' }, { header: '图片1' }],
+      rows: [[m!.code, null]],
+      images: [{ row: 0, col: 1, image: { data: pngBuf(41), ext: 'png' } }],
+    });
+    const float = await send(boss, floating.toString('base64'), 'append', false);
+    expect(float.body).toMatchObject({ issueCount: 1, skippedCount: 0 });
+    expect(float.body.rows[0]).toMatchObject({ row: 2, materialCode: m!.code });
+    expect(float.body.rows[0].issues[0]).toContain('浮在格子上面');
+    const typed = await send(
+      boss,
+      workbook(
+        [
+          ['物料编码', '图片1'],
+          [m!.code, '见附件'],
+        ],
+        {},
+      ),
+      'append',
+      false,
+    );
+    expect(typed.body.rows[0].issues[0]).toContain('写的是字');
+    const parts = unzip(
+      Buffer.from(
+        workbook(
+          [
+            ['物料编码', '图片1'],
+            [m!.code, '占位'],
+          ],
+          {},
+        ),
+        'base64',
+      ),
+    );
+    parts.set(
+      'xl/worksheets/sheet1.xml',
+      Buffer.from(
+        parts
+          .get('xl/worksheets/sheet1.xml')!
+          .toString('utf8')
+          .replace(/<c r="B2".*?<\/c>/, '<c r="B2" t="e" vm="1"><v>#VALUE!</v></c>'),
+      ),
+    );
+    const inCell = await send(boss, zip([...parts].map(([name, data]) => ({ name, data }))).toString('base64'), 'append', false);
+    expect(inCell.body.rows[0].issues[0]).toContain('读不出图片');
   });
   await step('没有表头、不是 Excel 的给出能看懂的错', async () => {
     expect((await send(boss, workbook([['随便', '什么']], {}), 'append', false)).body.error.code).toBe('IMPORT_HEADER');

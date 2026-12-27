@@ -99,7 +99,7 @@ export function pickLabel(tree: readonly CategoryNode[], pick: CategoryPick): st
 
 /**
  * 物品资料列表看哪一组（列表只列在用的，店主 2026-12-13，`docs/PENDING_DECISIONS.md` LS13，`docs/CONVENTIONS.md` 第 4 节）：
- * 默认只看在用的（还没管库存的候选也算在用），停用的点「已停用 N」单独看；分类下拉的件数、「全部」的件数都只算这一组
+ * 默认只看在用的（还没管库存的候选也算在用），停用的在状态筛选「已停用」里单独看；分类下拉的件数、「全部」的件数都只算这一组
  */
 export function materialsInView<T extends { active: boolean }>(materials: readonly T[], inactiveOnly: boolean): T[] {
   return materials.filter((m) => (inactiveOnly ? !m.active : m.active));

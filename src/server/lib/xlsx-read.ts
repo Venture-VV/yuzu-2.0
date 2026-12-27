@@ -235,6 +235,8 @@ export interface XlsxSheet {
   merges: XlsxMerge[];
   /** 单元格引用（如「J3」）→ 超链接网址 */
   hyperlinks: Map<string, string>;
+  /** 浮在格子上面的图片（没有嵌进单元格）左上角在第几行（从 1 起）；只在 limits.floatingImages 时读 */
+  floatingImageRows?: number[];
 }
 
 export interface XlsxWorkbook {
@@ -316,6 +318,8 @@ export interface XlsxLimits {
   maxNodes?: number;
   /** 只读前几张工作表（工资表只要第一张） */
   maxSheets?: number;
+  /** 顺便看哪几行有浮在格子上面的图片（商品图导入要提醒「没嵌进单元格」）；别的导入不用，不读 */
+  floatingImages?: boolean;
 }
 
 /**
@@ -425,6 +429,21 @@ export function readXlsx(buf: Buffer, limits: XlsxLimits = {}): XlsxWorkbook {
       const id = attr(h, 'id');
       const target = id ? sheetRels.get(id) : undefined;
       if (ref && target?.external) sheet.hyperlinks.set(ref.split(':')[0]!.toUpperCase(), target.target);
+    }
+    if (limits.floatingImages) {
+      sheet.floatingImageRows = [];
+      for (const d of descendants(root, 'drawing')) {
+        const id = attr(d, 'id');
+        const part = id ? sheetRels.get(id) : undefined;
+        const drawing = part && !part.external ? files.get(part.target) : undefined;
+        if (!drawing) continue;
+        // 锚点（oneCellAnchor / twoCellAnchor）的 from 是图片左上角，行号从 0 起；文本框、图表不是图片，不算
+        for (const anchor of xml(drawing).children.flatMap((c) => c.children)) {
+          const from = child(anchor, 'from');
+          const row = from && child(from, 'row');
+          if (row && !descendants(anchor, 'pic').next().done) sheet.floatingImageRows.push(checkRow(Number(row.text) + 1, row.text));
+        }
+      }
     }
     sheets.push(sheet);
     if (limits.maxSheets !== undefined && sheets.length >= limits.maxSheets) break;

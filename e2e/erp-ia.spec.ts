@@ -5,6 +5,7 @@
 //   · 采购、费用与备用金的子页顶上是同一排页签，地址没变；
 //   · 柚子饭堂、安保巡场在后台「应用工作台」（8.2.42；原在「人员与行政」），营业数据在数据看板；旧地址跳过去；
 //   · 规则总表里 ERP 的规则「去 ERP 设置」直达页签。
+import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { passPortal } from './portal';
 
@@ -321,7 +322,7 @@ test.describe('8.0.18 ERP 的信息架构', () => {
     if (other) await expect(box.getByRole('cell', { name: other.code, exact: true })).toBeVisible();
   });
 
-  test('物品资料只列在用的（店主 2026-12-13，LS13）：停用的默认不列、分类下拉里没有它，点「已停用 N」单独看，再点回到在用的', async ({ page }, info) => {
+  test('物品资料只列在用的（店主 2026-12-13，LS13）：停用的默认不列、分类下拉里没有它，状态筛选「已停用」里单独看，切回「在用」又不列', async ({ page }, info) => {
     test.skip(info.project.name !== '门店电脑', '会建一样停用的物料，只在门店电脑这一组执行一次');
     await login(page, 'linlan');
     const run = Date.now().toString(36).slice(-5).toUpperCase();
@@ -342,18 +343,45 @@ test.describe('8.0.18 ERP 的信息架构', () => {
     await page.getByTestId('material-category-filter-option-all').click();
     await box.getByLabel('搜索物品资料').fill(code);
     await expect(box.getByText('没有符合条件的物品')).toBeVisible();
-    // 「已停用 N」单独看：搜到了，这一行标着已停用
-    const off = box.getByTestId('material-inactive-filter');
-    await expect(off).toHaveText(/^已停用 \d+$/);
-    await off.click();
-    await expect(off).toHaveAttribute('aria-pressed', 'true');
+    // 状态筛选「已停用」里单独看（店主 2026-12-27，与供应商档案一样）：搜到了，这一行标着已停用
+    const all = (await (await page.request.get('/api/inventory/materials?all=1')).json()) as { active: boolean }[];
+    const status = box.getByRole('combobox', { name: '按状态筛选' });
+    await expect(status).toHaveValue('active');
+    await expect(status.locator('option[value="active"]')).toHaveText(`在用（${all.filter((x) => x.active).length}）`);
+    await expect(status.locator('option[value="inactive"]')).toHaveText(`已停用（${all.filter((x) => !x.active).length}）`);
+    await status.selectOption('inactive');
     const row = box.getByRole('row').filter({ has: page.getByRole('cell', { name: code, exact: true }) });
     await expect(row).toBeVisible();
     await expect(row).toContainText('已停用');
-    // 再点一下回到在用的
-    await off.click();
-    await expect(off).toHaveAttribute('aria-pressed', 'false');
+    // 切回「在用」又不列；「清除筛选」连状态一起清
+    await status.selectOption('active');
     await expect(box.getByText('没有符合条件的物品')).toBeVisible();
+    await status.selectOption('inactive');
+    await box.getByLabel('搜索物品资料').fill('没有这样的物品-LS13');
+    await box.getByTestId('material-filter-clear').click();
+    await expect(status).toHaveValue('active');
+    await expect(box.getByLabel('搜索物品资料')).toHaveValue('');
+  });
+
+  test('批量导入商品图有模板（店主 2026-12-27）：下载下来在用的物料已经列好；一张图没放就传回来，写明怎么放', async ({ page }, info) => {
+    test.skip(info.project.name !== '门店电脑', '下载、上传文件只在门店电脑这一组核对');
+    await login(page, 'linlan');
+    await page.goto('/erp/info');
+    await page.getByTestId('shop-img-import-btn').click();
+    const box = page.getByRole('dialog', { name: '批量导入商品图' });
+    const link = box.getByTestId('shop-img-import-template');
+    // 文件名在响应头里，链接上也写明（无头浏览器的 suggestedFilename 不一定认中文文件名）
+    await expect(link).toHaveAttribute('download', '商品图导入模板.xlsx');
+    const waiting = page.waitForEvent('download');
+    await link.click();
+    const file = await waiting;
+    await box.getByTestId('shop-img-import-file').setInputFiles({
+      name: '商品图导入模板.xlsx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      buffer: await readFile(await file.path()),
+    });
+    await expect(box.getByText(/表里 \d+ 行都还没放图片/)).toBeVisible({ timeout: 20_000 });
+    await expect(box.getByTestId('shop-img-import-apply')).toBeDisabled();
   });
 
   test('供应商档案只列在用的（店主 2026-12-13，LS13，#549）：停用的默认不列、搜不到，状态筛选「已停用」里单独看，切回「全部在用」又不列', async ({ page }, info) => {
