@@ -218,25 +218,26 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
             待补资料 {fillCount}
           </button>
         )}
-        {/* 自动外边距把后面的按钮推到右边：多出来的宽度先给搜索框（flex-1 会和它对半分，提示字放不下） */}
-        <span className="ml-auto" />
-        {classifies && <BatchClassifyButton picked={picked} onDone={() => setPicked([])} />}
-        <MaterialShopToolbar />
-        {editable && (
-          <Link
-            to="/inventory/materials/import"
-            className="tap relative flex h-9 items-center gap-1.5 rounded-md border border-line-strong bg-card px-3 text-[13px] font-bold text-ink-2 hover:border-ink-3 hover:text-ink"
-            data-testid="material-import-link"
-          >
-            <Upload className="size-4" />
-            SKU 物料信息导入
-          </Link>
-        )}
-        {editable && (
-          <Button size="sm" variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditing('new')}>
-            新增物料
-          </Button>
-        )}
+        {/* 自动外边距把按钮推到右边：多出来的宽度先给搜索框（flex-1 会和它对半分，提示字放不下）。收成一组：窄一些的屏幕上整组换行，不拆成两行 */}
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {classifies && <BatchClassifyButton picked={picked} onDone={() => setPicked([])} />}
+          <MaterialShopToolbar />
+          {editable && (
+            <Link
+              to="/inventory/materials/import"
+              className="tap relative flex h-9 items-center gap-1.5 rounded-md border border-line-strong bg-card px-3 text-[13px] font-bold text-ink-2 hover:border-ink-3 hover:text-ink"
+              data-testid="material-import-link"
+            >
+              <Upload className="size-4" />
+              SKU 物料信息导入
+            </Link>
+          )}
+          {editable && (
+            <Button size="sm" variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditing('new')}>
+              新增物料
+            </Button>
+          )}
+        </div>
       </div>
       <DataTable
         onPage
