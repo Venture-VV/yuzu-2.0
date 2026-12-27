@@ -23,14 +23,10 @@ interface Row {
   name: string;
   specification: string;
   brand: string;
-  /** 编码前四位是哪个小类（发码时的） */
-  issuedCode: string | null;
-  issuedName: string | null;
-  issuedMajor: string | null;
-  /** 现在归在哪个小类 */
-  nowCode: string | null;
-  nowName: string | null;
-  nowMajor: string | null;
+  /** 归在哪个小类；还没归类是 null */
+  categoryCode: string | null;
+  categoryName: string | null;
+  majorName: string | null;
   manageMode: ManageMode | null;
   ofCategory: ManageMode | null;
   inventoryUnit: string;
@@ -50,9 +46,7 @@ interface Row {
   images: number;
 }
 
-const INFO = '建档大类 建档小类 调整大类 调整小类 库存单位 采购单位 采购换算 领用单位 领用换算 参考采购价 品牌 商品条码 管理类型 启用状态 管理效期 保质期（天） 安全库存 默认供应商 库位 备注'.split(
-  ' ',
-);
+const INFO = '建档大类 建档小类 库存单位 采购单位 采购换算 领用单位 领用换算 参考采购价 品牌 商品条码 管理类型 启用状态 管理效期 保质期（天） 安全库存 默认供应商 库位 备注'.split(' ');
 const COLUMNS: Record<MaterialExportKind, string[]> = {
   all: ['SKU编码', '商品名称', '规格型号', ...INFO, EXPORTED_IMAGE_COUNT, ...SKU_SHEET_IMAGES],
   'no-image': ['SKU编码', '商品名称', '规格型号', ...SKU_SHEET_IMAGES, ...INFO],
@@ -60,18 +54,17 @@ const COLUMNS: Record<MaterialExportKind, string[]> = {
 const TITLES: Record<MaterialExportKind, string> = { all: 'SKU 物料信息', 'no-image': '未有商品图的物料信息' };
 const EMBED = '用 WPS 点中那一格，选「插入 → 图片 → 嵌入单元格」';
 const NOTES: Record<MaterialExportKind, string> = {
-  all: `改完到「SKU 物料信息导入」选「按表更新」导回来：只改改过的，空着的格子不改，表里没有的物料不动。SKU 编码不要改；要换分类填「调整大类」和「调整小类」。要加图就嵌进「商品图」那几格（${EMBED}）。`,
+  all: `改完到「SKU 物料信息导入」选「按表更新」导回来：只改改过的，空着的格子不改，表里没有的物料不动。SKU 编码不要改；要换分类就改「建档大类」和「建档小类」，编码跟着换成新小类的。要加图就嵌进「商品图」那几格（${EMBED}）。`,
   'no-image': `这些物料还没有商品图。${EMBED}，商品图1 是封面。没图的行空着就行。存好后到「SKU 物料信息导入」选这个文件，图会加到对应的物料上。SKU 编码不要改。`,
 };
 
 const loadRows = (db: Db, noImage: boolean) => db<Row[]>`
   SELECT m.code, m.name, m.specification, m.brand, m.manage_mode, c.manage_mode AS of_category,
-         i.code AS issued_code, i.name AS issued_name, i.major_name AS issued_major, c.code AS now_code, c.name AS now_name, c.major_name AS now_major,
+         c.code AS category_code, c.name AS category_name, c.major_name,
          m.inventory_unit, m.purchase_unit, m.purchase_factor_milli, m.issue_unit, m.issue_factor_milli, m.ref_price_cents, m.barcode,
          m.expiry_tracked, m.shelf_life_days, m.low_stock_milli, s.code AS supplier_code, s.name AS supplier_name, m.location, m.note, x.images
   FROM materials m
   LEFT JOIN material_categories c ON c.id = m.category_id
-  LEFT JOIN material_categories i ON m.code ~ '^[0-9]{8}$' AND i.code = left(m.code, 4)
   LEFT JOIN suppliers s ON s.id = m.default_supplier_id
   CROSS JOIN LATERAL (SELECT count(*)::int AS images FROM material_images mi WHERE mi.material_id = m.id) x
   WHERE m.active AND m.tracked ${noImage ? db`AND x.images = 0` : db``}
@@ -84,19 +77,13 @@ export async function materialExport(db: Db, kind: MaterialExportKind, prices: b
   for (const s of await db<{ name: string }[]>`SELECT name FROM suppliers`) names.set(tidyName(s.name), (names.get(tidyName(s.name)) ?? 0) + 1);
   const cols = COLUMNS[kind];
   const cells = (m: Row): Record<string, string | number | null> => {
-    // 编码照发码时的小类写，后来换过小类的写在「调整」两格；还没归类的空着，导回来不会替它归类
-    const filed = m.nowCode === null ? null : m.issuedCode !== null ? [m.issuedCode, m.issuedName, m.issuedMajor] : [m.nowCode, m.nowName, m.nowMajor];
-    const moved = filed && m.issuedCode !== null && m.issuedCode !== m.nowCode ? [m.nowCode, m.nowName, m.nowMajor] : null;
-    const major = (c: (string | null)[] | null) => (c ? `${c[0]!.slice(0, 2)} ${c[2]}` : null);
-    const minor = (c: (string | null)[] | null) => (c ? `${c[0]} ${c[1]}` : null);
     return {
       SKU编码: m.code,
       商品名称: m.name,
       规格型号: m.specification,
-      建档大类: major(filed),
-      建档小类: minor(filed),
-      调整大类: major(moved),
-      调整小类: minor(moved),
+      // 写现在的小类；还没归类的空着，导回来不会替它归类
+      建档大类: m.categoryCode && `${m.categoryCode.slice(0, 2)} ${m.majorName}`,
+      建档小类: m.categoryCode && `${m.categoryCode} ${m.categoryName}`,
       库存单位: m.inventoryUnit,
       采购单位: m.purchaseUnit,
       采购换算: m.purchaseFactorMilli / 1000,

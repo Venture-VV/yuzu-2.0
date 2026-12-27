@@ -52,7 +52,7 @@ import {
   type Material,
   type MaterialSheetKind,
 } from '@shared/inventory';
-import { effectiveManageMode, isIssuedCode, type ManageMode } from '@shared/material-categories';
+import { effectiveManageMode, isIssuedCode, ownCodeIn, type ManageMode } from '@shared/material-categories';
 import { isExportedSheet } from '@shared/material-rules';
 import { SIMILAR_LIMIT, specKey } from '@shared/material-similar';
 import { sameUnit, tidyName } from '@shared/old-stock';
@@ -471,8 +471,14 @@ async function plan(db: Db, f: PlanInput, mode: MaterialImportMode, overwriteOld
   const formerOwner = new Map(existing.flatMap((m) => m.formerCodes.map((c) => [c, m] as const)));
   const byAnyCode = (code: string) => (code ? (byCode.get(code) ?? formerOwner.get(code)) : undefined);
   const issuedPrefixes = await categoryCodes(db);
-  /** 更新以后的编码：已经按现在的规则发过的八位编码不改；表里写的是它换掉的旧编码的，也照旧用现在的 */
-  const codeFor = (m: Existing, code: string) => (isIssuedCode(m.code, issuedPrefixes) || formerOwner.get(code)?.id === m.id ? m.code : code);
+  /**
+   * 更新以后的编码：《SKU 录入》表换了小类的换成新小类的（DA83），空着 = 下面发号；小类没动的，已经按现在的规则发过的八位编码不改，
+   * 表里写的是它换掉的旧编码的，也照旧用现在的
+   */
+  const codeFor = (m: Existing, l: ImportLine) => {
+    if (l.numberIn && l.numberIn.id !== m.categoryId) return ownCodeIn(m, l.numberIn.code) ?? '';
+    return isIssuedCode(m.code, issuedPrefixes) || formerOwner.get(l.code)?.id === m.id ? m.code : l.code;
+  };
   const barcodeOwner = new Map(existing.filter((m) => m.barcode).map((m) => [m.barcode!, m.id]));
   const suppliers = await db<{ id: number; code: string; name: string; active: boolean }[]>`SELECT id, code, name, active FROM suppliers`;
   const supplierByCode = new Map(suppliers.map((s) => [s.code, s]));
@@ -604,7 +610,7 @@ async function plan(db: Db, f: PlanInput, mode: MaterialImportMode, overwriteOld
       const lead = same.joins.get(l);
       // 按表更新的会重新启用，只看是不是库存物料；不动的那一样还要在用
       if (hit) quoteRes.set(l, quoteOf(l, { ...hit, code: l.code }));
-      else if (t) quoteRes.set(l, quoteOf(l, { ...t, code: l.code || codeFor(t, ''), active: true }));
+      else if (t) quoteRes.set(l, quoteOf(l, { ...t, code: sku ? codeFor(t, l) : l.code, active: true }));
       // 选了是同一样的：报价挂在那一样上，编码也用它的（ES51）
       else if (stay) quoteRes.set(l, quoteOf(l, { ...stay, active: stay.active || claimed.has(stay.id) }));
       else if (lead) quoteRes.set(l, quoteOf(l, { id: null, code: lead.code, name: lead.name, active: true, tracked: true }));
@@ -736,10 +742,10 @@ async function plan(db: Db, f: PlanInput, mode: MaterialImportMode, overwriteOld
     }
     if (qr?.ready) quotes.push(qr.ready);
     if (t) {
-      const code = codeFor(t, l.code);
+      const code = codeFor(t, l);
       // 早就换成八位新编码的，不再记「新编号待确认」
       if (l.pendingCode && code !== l.code) l.patch.note = dropPendingNote(l.patch.note ?? '') || null;
-      if (same.adopts.has(l) && l.code && code !== l.code) warnings.push({ row: l.row, code: l.code, message: `按你选的更新 ${code}「${t.name}」；它的编码已经发过，不改成表里的 ${l.code}` });
+      if (same.adopts.has(l) && l.code && code !== l.code) warnings.push({ row: l.row, code: l.code, message: `按你选的更新 ${t.code}「${t.name}」；编码由系统编，不用表里的 ${l.code}` });
       const u: Upd = { row: l.row, id: t.id, code, name: l.name, from: code === t.code ? null : t.code, patch: l.patch, perInventoryUnit: scm, numberIn: l.numberIn };
       picture(l, t, code, l.name);
       // 按表更新只写真改了的：导出来只动了几样，别的几千样不算更新
@@ -768,7 +774,7 @@ async function plan(db: Db, f: PlanInput, mode: MaterialImportMode, overwriteOld
     if (badRows.has(lead.row)) failed.push({ row: l.row, code: l.code, name: l.name, message: `选了和第 ${lead.row} 行是同一样，第 ${lead.row} 行有问题没导入，这一行也不导入` });
     else if (keepQuote(l, `和表里第 ${lead.row} 行「${lead.name}」选了是同一样`, quoteRes.get(l), { skipped, failed, warnings, quotes })) {
       const m = target.get(lead) ?? null;
-      picture(l, m, m ? codeFor(m, lead.code) : lead.code, lead.name);
+      picture(l, m, m ? codeFor(m, lead) : lead.code, lead.name);
     }
   }
   // 都核对完了才发号：有问题的、不新建的行不占号

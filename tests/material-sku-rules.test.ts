@@ -258,8 +258,8 @@ describe('按《SKU 录入》表导入', () => {
     expect(cart.defaultSupplierId).not.toBeNull();
     // 小类是消耗、表里写了耐用工具的单独记；待确认的先停用
     expect(await named('示例小方巾')).toMatchObject({ code: expect.stringMatching(/^0406/), manageMode: 'durable', active: false, defaultSupplierId: null });
-    // 编号照建档小类，归到调整后的小类
-    expect(await named('示例挪类')).toMatchObject({ code: expect.stringMatching(/^0907/), category: '客用消耗品/一次性浴用及穿戴品', active: false, refPriceCents: null });
+    // 填了调整小类的：归到调整后的小类，编号也用它的
+    expect(await named('示例挪类')).toMatchObject({ code: expect.stringMatching(/^0406/), category: '客用消耗品/一次性浴用及穿戴品', active: false, refPriceCents: null });
     expect(await named('示例浮点')).toMatchObject({ refPriceCents: 935 });
     expect(await named('示例香料')).toMatchObject({ decimals: 3, purchaseFactorMilli: 2500, issueUnit: '克', issueFactorMilli: 1 });
   });

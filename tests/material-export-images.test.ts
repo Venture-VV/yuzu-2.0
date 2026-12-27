@@ -84,6 +84,7 @@ beforeAll(async () => {
   for (const m of [
     { code: '0101000001', name: '旧货没归类', category: '老分类/杂项', specification: '', ref_price_cents: 3650 },
     { code: '0907000002', name: '旧货归了类', category_id: cat('0907'), specification: '大号' },
+    { code: '0907000003', name: '旧货要换类', category_id: cat('0907'), specification: '小号' },
     { code: '09070011', name: '换过小类的', category_id: cat('0403'), specification: '通用', issue_unit: '个', ref_price_cents: 1200 },
     { code: '09070012', name: '管法单独定的', category_id: cat('0907'), specification: '通用', issue_unit: '个', manage_mode: 'durable', brand: '示例牌', location: 'A-01', barcode: '6900000000011' },
     {
@@ -121,7 +122,9 @@ describe('导出，改完按表更新导回来', () => {
     expect(row('0907000002')).toMatchObject({ 建档小类: '0907 清洁工具及容器' });
     // 编码由系统编（ES79）：导出来的表也没有流水号
     expect(s.head).not.toContain('流水号');
-    expect(row('09070011')).toMatchObject({ 建档小类: '0907 清洁工具及容器', 调整小类: expect.stringMatching(/^0403 /) });
+    // 换过小类、编码还没跟着换的：写现在的小类，原样导回去不换编码
+    expect(row('09070011')).toMatchObject({ 建档小类: expect.stringMatching(/^0403 /) });
+    expect(s.head).not.toContain('调整小类');
     expect(row('09070012')).toMatchObject({ 管理类型: '耐用工具', 品牌: '示例牌', 库位: 'A-01', 商品条码: '6900000000011', 现有几张: '0' });
     expect(row('04030021')).toMatchObject({ 采购换算: '5000', 领用换算: '1000', 安全库存: '2.5', 默认供应商: 'EXP-A' });
     const p = await preview(book(s), 'update');
@@ -142,17 +145,21 @@ describe('导出，改完按表更新导回来', () => {
       head: s.head,
       rows: [
         pick('09070012', { 参考采购价: 38, 规格型号: '加厚', 品牌: '', 商品条码: '', 库位: '' }),
-        pick('09070011', { 调整大类: '', 调整小类: '' }),
+        pick('09070011', { 建档大类: '09 运营器具及设备', 建档小类: '0907 清洁工具及容器' }),
         pick('0101000001', { 商品名称: '' }),
-        pick('0907000002', { 建档大类: '04 清洁用品', 建档小类: '0403 随便写的' }),
+        pick('0907000003', { 建档大类: '04 清洁用品', 建档小类: '0403 随便写的' }),
         { ...GOOD, 商品名称: '表里新加的拖把', SKU编码: '09070031' },
         { 商品名称: '缺必填的', 建档大类: GOOD['建档大类'], 建档小类: GOOD['建档小类'] },
       ],
     });
     const p = await preview(f, 'update');
     expect(p.updates.find((u) => u.code === '09070012')!.changes).toEqual(['规格 通用 → 加厚', '参考价 空着 → ¥38.00']);
-    // 调整的两格清空：照建档的小类
+    // 换到的小类就是编码那个小类：编码不用换
     expect(p.updates.find((u) => u.code === '09070011')!.changes).toEqual([expect.stringMatching(/^小类 0403 .* → 0907 /)]);
+    // 旧编码的换了小类：编码跟着换
+    const recoded = p.updates.find((u) => u.from === '0907000003')!;
+    expect(recoded.code).toMatch(/^0403\d{4}$/);
+    expect(recoded.changes).toEqual([`编码 0907000003 → ${recoded.code}`, expect.stringMatching(/^小类 0907 .* → 0403 /)]);
     for (const row of [5, 7]) expect(said(p.warnings, row)).toContain('管理类型跟着变成');
     // 系统里没有的编码不照用：接着这个小类用过的号编
     expect(p.ready.map((r) => r.code)).toEqual(['09070015']);
@@ -182,11 +189,29 @@ describe('导出，改完按表更新导回来', () => {
     expect(await material('09070012')).toMatchObject({ specification: '加厚' });
   });
 
-  it('编码和小类对不上：不让改编码，写明要填「调整」两格', async () => {
+  it('表里换了小类：编码跟着换成新小类的，旧编码认得出；拿换之前导出的表再导，按旧编码对上、换回去拿回原号', async () => {
     const s = await exported('all');
-    const p = await preview(book({ head: s.head, rows: [{ ...s.rows.find((r) => r['SKU编码'] === '09070012')!, 建档大类: '04 易耗品', 建档小类: '0403' }] }), 'update');
-    expect(p.updates).toEqual([]);
-    expect(said(p.failed, 4)).toContain('调整小类');
+    const was = s.rows.find((r) => r['SKU编码'] === '09070012')!;
+    // 以前导出的表带「调整」两格，照样认
+    const old = { head: [...s.head, '调整大类', '调整小类'], rows: [{ ...was, 调整大类: '04 易耗品', 调整小类: '0403' }] };
+    const plain = { head: s.head, rows: [{ ...was, 建档大类: '04 易耗品', 建档小类: '0403' }] };
+    const [p, q] = [await preview(book(old), 'update'), await preview(book(plain), 'update')];
+    expect(p.failed).toEqual([]);
+    const code = p.updates[0]!.code;
+    expect(code).toMatch(/^0403\d{4}$/);
+    expect(p.updates).toMatchObject([{ from: '09070012', changes: [`编码 09070012 → ${code}`, expect.stringMatching(/^小类 0907 .* → 0403 /)] }]);
+    expect(q.updates.map((u) => [u.from, u.code])).toEqual([['09070012', code]]);
+    const { id } = await material('09070012');
+    expect(await apply(book(plain), 'update')).toMatchObject({ updatedCount: 1, renamedCount: 1, numbered: [{ row: 4, code }] });
+    expect(await material(code)).toMatchObject({ id, formerCodes: ['09070012'] });
+    // 换之前导出的那份：小类写的还是 0907
+    const back = await preview(book({ head: s.head, rows: [was] }), 'update');
+    expect(back.updates).toMatchObject([{ code: '09070012', from: code }]);
+    // 全部覆盖也一样换
+    const all = await preview(book({ head: s.head, rows: [was] }), 'replace');
+    expect(all.updates).toMatchObject([{ code: '09070012', from: code }]);
+    expect(await apply(book({ head: s.head, rows: [was] }), 'update')).toMatchObject({ renamedCount: 1 });
+    expect(await material('09070012')).toMatchObject({ id, formerCodes: [code] });
   });
 
   it('改了名称：按表更新照编码认，改的是原来那样；误选「追加」不另建一样，说该选「按表更新」', async () => {
@@ -220,6 +245,31 @@ describe('导出，改完按表更新导回来', () => {
     const p = await preview(book(s), 'append');
     expect(p).toMatchObject({ ready: [], updates: [], failed: [], sameNames: [] });
     expect(p.skipped).toHaveLength(s.rows.length);
+  });
+
+  it('按表换了小类又退回：编码和小类一起退，那个号留着不给别人；导入以后又换过小类的两样都不退', async () => {
+    const s = await exported('all');
+    const { id } = await material('09070012');
+    const { id: other } = await material('09070011');
+    const move = (code: string, 建档大类: string, 建档小类: string) => ({ ...s.rows.find((r) => r['SKU编码'] === code)!, 建档大类, 建档小类 });
+    const r = await apply(book({ head: s.head, rows: [move('09070012', '08 工程物资', '0802'), move('09070011', '08 工程物资', '0802')] }), 'update');
+    expect(r).toMatchObject({ updatedCount: 2, renamedCount: 2, canRevert: true });
+    const [code, second] = r.numbered.map((x) => x.code);
+    expect([code, second].every((c) => c!.startsWith('0802'))).toBe(true);
+    // 导入以后又有人把其中一样换到别的小类
+    const [cat] = await ctx.sql<{ id: number }[]>`SELECT id FROM material_categories WHERE code = '0702'`;
+    await ok(api(ctx.app, ctx.owner, 'PUT', `/api/inventory/materials/${other}/classify`, { categoryId: cat!.id, clientKey: randomUUID() }));
+    const url = `${URL}/${r.id}/revert`;
+    const pv = await ok<MaterialImportRevertPreview>(api(ctx.app, ctx.owner, 'GET', url));
+    expect(pv.restore).toMatchObject([{ code, toCode: '09070012' }]);
+    expect(pv.restore[0]!.fields).toEqual(expect.arrayContaining(['编码', '分类']));
+    expect(pv.kept).toMatchObject([{ reason: expect.stringMatching(/^导入以后又改过编码、分类.*编码、分类.*不改回$/) }]);
+    await ok(api(ctx.app, ctx.owner, 'POST', url, { clientKey: randomUUID(), digest: pv.digest }), 201);
+    expect(await material('09070012')).toMatchObject({ id, category: '运营器具及设备/清洁工具及容器', formerCodes: expect.arrayContaining([code]) });
+    expect(await ctx.sql`SELECT code FROM materials WHERE id = ${other}`).toEqual([{ code: expect.stringMatching(/^0702\d{4}$/) }]);
+    // 退掉的号不发给别的：再往那个小类建，接着往后编
+    const next = await preview(book({ head: NEW_HEAD, rows: [{ ...GOOD, 商品名称: '退回以后新建的', 建档大类: '08 工程物资', 建档小类: '0802' }] }), 'append');
+    expect(Number(next.ready[0]!.code)).toBe(Math.max(Number(code), Number(second)) + 1);
   });
 
   it('按表更新时没写编码、和旧编码的那样同名：选「同一样」就换成系统编的新编码，改动里写明', async () => {

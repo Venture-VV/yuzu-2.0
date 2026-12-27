@@ -149,12 +149,9 @@ export function readSkuLine(
   const written = scmCode(cell('编码'));
   const had = known(written);
   const [major, minor] = [cell('建档大类'), cell('建档小类')];
+  // 以前导出来的表，换过小类的把编码那个小类写在建档两格：停用了也不拦
   const filed = had && !major && !minor ? null : readCategory(major, minor, '', refs, p, w, (c) => !!had && (c.id === had.categoryId || had.code.startsWith(c.code)));
-  // 发过的八位编码前四位就是建档小类，改不了；表里的流水号不看（店主 2026-12-27，ES79）
-  if (had && filed && /^\d{8}$/.test(had.code) && !had.code.startsWith(filed.code) && refs.categories.some((c) => had.code.startsWith(c.code))) {
-    p.push(`SKU编码 ${had.code} 不在小类「${label(filed)}」里：编码发过不能改，要换分类请填「调整大类」和「调整小类」，建档的两格改回去`);
-  }
-  // 发码以后改分类：编号照建档小类，归到调整后的小类
+  // 填了「调整小类」的归到调整后的小类，编码也用那个小类的（店主 2026-12-27，DA83）；表里的流水号不看（ES79）
   const [toMajor, toMinor] = [cell('调整大类'), cell('调整小类')];
   const category = toMajor || toMinor ? readCategory(toMajor, toMinor, '调整', refs, p, w, (c) => c.id === had?.categoryId) : filed;
 
@@ -211,7 +208,7 @@ export function readSkuLine(
     warnings: w,
     quoteCell: hasQuote(cell) ? cell : null,
     pendingCode: false,
-    numberIn: filed && !had ? { id: filed.id, code: filed.code, name: filed.name } : null,
+    numberIn: category && { id: category.id, code: category.code, name: category.name },
     patch: {
       category: null,
       specification: basics.specification || null,
