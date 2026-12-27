@@ -528,6 +528,23 @@ describe('模板', () => {
 });
 
 describe('全部覆盖', () => {
+  it('表里写的编码是别的物品的：那一样不停用（可能是改了名称的它），这一行有没有填错都一样', async () => {
+    const [a, b] = [(await named('先来的'))!, (await named('先来的二'))!];
+    const f = { ...book([line('改了名的甲', { SKU编码: a.code }), line('改了名的乙', { SKU编码: b.code, 库存单位: null }), line('再导一样', { SKU编码: b.code, 采购单位: null })]), mode: 'replace' };
+    const p = await preview(f);
+    expect(p.updates).toEqual([]);
+    expect(p.ready).toMatchObject([{ row: 4, code: await next(), name: '改了名的甲' }]);
+    expect(said(p.warnings, 4)).toContain(`表里写的编码 ${a.code} 是「先来的`);
+    expect(said(p.failed, 5)).toContain(`原物料 ${b.code}「先来的二」保留不动`);
+    // 名称是一样、编码是另一样的，又没填全：两样都留着
+    const c = (await named('再导一样'))!;
+    expect(said(p.failed, 6)).toContain(`${b.code}「先来的二」、${c.code}「再导一样」保留不动`);
+    const off = p.deactivate.map((x) => x.code);
+    expect(off.length).toBeGreaterThan(0);
+    expect(off).not.toContain(a.code);
+    expect(off).not.toContain(b.code);
+    expect(off).not.toContain(c.code);
+  });
   it('表里写了编码的按编码更新，没写的问过再更新、编码不变；新的接着编号', async () => {
     const [a, b] = [(await named('先来的'))!, (await named('先来的二'))!];
     const f = { ...book([line('先来的', { SKU编码: a.code, 品牌: '新牌子' }), line('先来的二', { 品牌: '二牌子' }), line('覆盖新来的'), line('再导一样', { 库存单位: null })]), mode: 'replace' };

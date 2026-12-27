@@ -623,7 +623,8 @@ async function plan(db: Db, f: PlanInput, mode: MaterialImportMode, overwriteOld
   const updates: Upd[] = [];
   const failed: MaterialImportIssue[] = [];
   const warnings: MaterialImportIssue[] = [];
-  const protectedIds = new Set<number>();
+  // 表里写了它的编码、名称规格对不上的：可能是改了名称的同一样，不当成「表里没有」停用
+  const protectedIds = new Set<number>([...foreign.values()].map((x) => x.m.id));
   /** 《SKU 录入》表没写编码的行有问题：按名称认它原来是哪一样，全部覆盖时不停用 */
   const byName = new Map<string, Existing[]>();
   if (sku && mode === 'replace') for (const m of existing) byName.set(tidyName(m.name), [...(byName.get(tidyName(m.name)) ?? []), m]);
@@ -722,7 +723,8 @@ async function plan(db: Db, f: PlanInput, mode: MaterialImportMode, overwriteOld
     if (l.problems.length || !input) {
       // 有问题的行：全部覆盖时它对得上的原物料保留不动、不停用
       const keep = byAnyCode(l.code) ?? byAnyCode(l.oldCode) ?? t;
-      const mine = !edits ? [] : keep ? [keep] : (byName.get(tidyName(l.name)) ?? []);
+      const other = foreign.get(l)?.m;
+      const mine = !edits ? [] : keep ? [keep] : [...new Set([...(other ? [other] : []), ...(byName.get(tidyName(l.name)) ?? [])])];
       for (const m of mine) protectedIds.add(m.id);
       const kept = mine.length ? `（原物料 ${mine.map((m) => `${m.code}「${m.name}」`).join('、')}保留不动）` : '';
       failed.push({ row: l.row, code: l.code, name: l.name, message: sayFormulaErrors(l.problems, bad.byRow.get(l.row)).join('；') + kept });
@@ -761,8 +763,6 @@ async function plan(db: Db, f: PlanInput, mode: MaterialImportMode, overwriteOld
           ...at(l),
           message: `表里写的编码 ${other.code} 是「${other.m.name}${other.m.specification ? ` ${other.m.specification}` : ''}」的，这一行当新物品另外编号；要改那一样的资料，请选「按表更新」`,
         });
-        // 可能是改了名称规格的同一样：不当成「表里没有」停用
-        protectedIds.add(other.m.id);
       }
     }
   }
