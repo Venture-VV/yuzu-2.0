@@ -99,12 +99,12 @@ test.describe('价目表录入 第二批：列表与搜索', () => {
     await root.getByTestId('price-catalog-preview').click();
     const result = root.getByTestId('price-catalog-preview-result');
     // 1206-03：门票两行跳过并提示（门票只在「门票」页配），不挡导入
-    await expect(result).toContainText('没有问题：3 项（表格应有 75 项）');
+    await expect(result).toContainText('没有问题：3 项（表格应有 10 项）');
     await expect(result.getByTestId('price-catalog-issues')).toContainText('「门票」这一行没有导入');
     // 3c：旧文件里的零点菜品整张跳过，提示去「餐饮 → 菜品管理」
     await expect(result.getByTestId('price-catalog-issues')).toContainText('零点菜品不在价目表里管了');
     await expect(result.getByTestId('price-catalog-issues')).not.toContainText('蚝皇扣鲍鱼');
-    await expect(result.getByTestId('price-count-massage')).toContainText('康疗 1/4');
+    await expect(result.getByTestId('price-count-massage')).toContainText('康疗 1/1');
     await root.getByTestId('price-catalog-apply').click();
     await expect(root.getByTestId('price-catalog-done')).toContainText('已存成草稿');
 
@@ -239,9 +239,15 @@ test.describe('价目表录入 第三批：编辑与校验', () => {
     await expect(row('肩颈放松')).toContainText('已停用');
     await root.getByTestId('price-catalog-only').selectOption('active');
 
-    // 切换生效：合成的表只有几项，条数对不上，要写原因
+    // 切换生效：合成的表娱乐只有 1 项，条数对不上，要写原因；按摩导进来几项就是几项（PC43）。
+    // 弹窗里先列这次技师项目会新建、停用哪几个（docs/PRICE_CATALOG.md 第 18 节）：另建一个不在表里的，切换以后自动停
+    const stray = `演练旧项目${Date.now() % 100000}`;
+    const strayBody = { name: stray, category: '演练', technicianRequired: true, durationMinutes: 60, price: 19800 };
+    expect((await page.request.post('/api/items', { data: strayBody })).ok()).toBe(true);
     await root.getByTestId('price-catalog-activate').click();
-    await expect(page.getByTestId('price-catalog-mismatches')).toContainText('按摩及助浴价格');
+    await expect(page.getByTestId('price-catalog-mismatches')).toContainText('娱乐价格');
+    await expect(page.getByTestId('price-catalog-mismatches')).not.toContainText('按摩及助浴价格');
+    await expect(page.getByTestId('price-item-plan-stop')).toContainText(`「${stray}」`);
     await page.getByTestId('price-catalog-activate-reason').fill('演练用的合成表');
     await page.getByTestId('price-catalog-activate-confirm').click();
     await expect(root.getByTestId('price-catalog-meta')).toContainText('切换生效');
@@ -249,6 +255,15 @@ test.describe('价目表录入 第三批：编辑与校验', () => {
     // 3c：生效的这一版里也没有零点菜品；按摩照旧能改
     await expect(row('蚝皇扣鲍鱼')).toHaveCount(0);
     await expect(row('古法中式').getByTestId('price-entry-edit')).toBeVisible();
+    // 「技师项目正式表」照生效中的价目表核对：都同步好了，没有要改、要新建的；不在表里的那个已经停了
+    await page.goto('/admin/catalog/official');
+    const official = page.getByTestId('official-table');
+    await expect(official).toContainText('按价目表核对技师项目');
+    await expect(official).toContainText(/已一致 [1-9]\d* · 要改 0 · 要新建 0/);
+    await expect(page.getByTestId(`official-row-${stray}`)).toHaveCount(0);
+    const items = (await (await page.request.get('/api/catalog?all=1')).json()).items as { name: string; active: boolean }[];
+    expect(items.find((i) => i.name === stray)!.active).toBe(false);
+    await page.goto('/admin/catalog/full');
 
     // 再导一份、切换：刚才那份成了上一版；整体回滚回到它（改过的价还在）
     await importDraft(root);

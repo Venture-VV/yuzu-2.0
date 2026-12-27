@@ -1,6 +1,6 @@
 // 价目表录入（店主 2026-11-22《汤崎宝安全品类价目表录入系统需求说明》，docs/PRICE_CATALOG.md，PC1 起）。
 // 第一批：数据模型与导入——六张表导入成「草稿」价目表数据集（替换原来的草稿），逐行校验带工作表、行号、字段与原因，
-// 条数对照（门店 0、娱乐 8、房间 12、按摩 67；零点菜品 3c 起不在价目表里管）。单条新增、改价、停用、改价留痕、切换生效与回滚在 edit.ts（第三批），
+// 条数对照（门店 0、娱乐 8；按摩导进来几项就是几项；零点菜品 3c 起不在价目表里管）。单条新增、改价、停用、改价留痕、切换生效与回滚在 edit.ts（第三批），
 // 读数据集在 read.ts，开单取新价在第四批。
 // 权限沿用「管理充值套餐与消费项目」（catalog.manage，需求说明：不改权限模型）。
 // 加锁：导入草稿只碰这家门店的草稿那一行——先按门店锁住数据集（FOR UPDATE 门店的草稿行，没有就靠「一家门店一份草稿」的唯一索引兜底），
@@ -35,17 +35,18 @@ import { replyCreated, replyXlsx } from '../../lib/replies';
 import { exportPriceCatalog, priceCategoryChecks } from './checks';
 import { assignItemCodes, backfillPriceItemCodes } from './item-codes';
 import { registerPriceCatalogEditRoutes } from './edit';
-import { lockStoreCatalog, registerPriceLinkRoutes } from './links';
+import { lockStoreCatalog, registerPriceLinkRoutes, syncCatalogItems } from './links';
 import { parsePriceCatalog, PriceFileError } from './parse';
 import { priceSheet, priceSheets } from './sheet-io';
 import { activePriceCatalog, entriesOf, priceCatalogOverview, priceCatalogSet, rowOf } from './read';
 import { backfillStoreLinkedCodes, storeLinkedRows } from './store-linked';
+import { massageState, sweepCatalogStops } from './massage-sync';
 import { alignPriceItemCategories } from './materialize';
 import { buildImportRoomSyncPreview, diffTouchedMatrixGroups, syncGroupAssignToMassageTypes, syncItemRoomsToMassageTypes, syncMatrixToMassageItems, updateDraftRoomSyncPlan } from './room-sync';
 import type { Db, Tx } from '../../db';
 import { usageItemIds } from './audit';
 // 商品库（modules/product-library）读门票、餐段连同它们的门店编码用 storeLinkedRows
-export { activePriceCatalog, alignPriceItemCategories, backfillPriceItemCodes, backfillStoreLinkedCodes, storeLinkedRows };
+export { activePriceCatalog, alignPriceItemCategories, massageState, sweepCatalogStops, syncCatalogItems, backfillPriceItemCodes, backfillStoreLinkedCodes, storeLinkedRows };
 // 按摩项目分类（modules/item-room-groups，XF7）认价目表里的项目、停用不在价目表里的：读条目、门店锁、「开单即占用」在用的项目；双向同步支持房型
 export { diffTouchedMatrixGroups, entriesOf, lockStoreCatalog, syncGroupAssignToMassageTypes, syncItemRoomsToMassageTypes, syncMatrixToMassageItems, usageItemIds };
 
