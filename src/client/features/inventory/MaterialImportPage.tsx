@@ -37,6 +37,7 @@ import { sameLeft, SameNames } from './MaterialImportSameNames';
 // 两列以上时预览里列出来，导入的人定哪一列当 SKU 编码、哪一列记原编码或条形码；两列以上都像 SKU 编码的必须先选。
 // 店主 2026-12-11（ES28「从同一张表格导入商品和报价，即SKU物料信息导入」）：表里带供应商报价几列的，同一行一并建报价（草稿或一并提交审核）；
 // 有问题的行在写入按钮上面提醒，可以「只导入没问题的」，也可以「取消导入」。
+// 店主 2026-12-27（ES69）：《SKU 录入》表新建的由系统按小类接着编号，不看表里的流水号；预览列出每一行编成什么号，写完以实际编的为准。
 // 店主 2026-12-26（「加上同名提醒」，ES51）：名称和规格与已有的相同、编码不同的，预览里逐行选是不是同一样，选完自动再核对一次，没选完不能写入。
 
 const TEMPLATE_URL = '/api/inventory/material-imports/template';
@@ -172,10 +173,8 @@ export function MaterialImportPage() {
             </div>
             <p className="text-[12.5px] leading-relaxed text-ink-3">
               <b className="text-ink-2">门店《SKU 录入》表</b>直接选文件就能导，逐行按必填、选填核对，缺了、对不上的写明原因，不导那一行。必填：{SKU_SHEET_REQUIRED.join('、')}
-              。规格不限写「通用」；单位一样换算填 1；编码按小类加流水号，编码给了别的东西会提醒。系统没有单独一栏的（常用部门、默认仓库、最小采购量这些）记进备注。一份最多 {
-                MATERIAL_IMPORT_MAX_ROWS
-              }{' '}
-              行。
+              。规格不限写「通用」；单位一样换算填 1。选好小类就行，新物品的 SKU
+              编码由系统接着现有的号编，表里的流水号不用填、填了也不看。系统没有单独一栏的（常用部门、默认仓库、最小采购量这些）记进备注。一份最多 {MATERIAL_IMPORT_MAX_ROWS} 行。
             </p>
             <p className="text-[12.5px] leading-relaxed text-ink-3">
               以前的三种表也还认：SCM 商品分类明细、物资编码总表（SKU 编码清单）、原来的模板（编码、名称、库存单位……）。它们没有领用单位这些必填的列，新建的导完要到 SKU 维护补齐。表头在前 12
@@ -196,7 +195,7 @@ export function MaterialImportPage() {
             </div>
             <p className="text-[12.5px] leading-relaxed text-ink-3" data-testid="material-import-mode-hint">
               {mode === 'append'
-                ? '追加：只建表里的新编码，编码已有的跳过；原物品编号已有的，预览后会问你要不要覆盖（改成新编号、按表更新），不覆盖就跳过。编码不同、名称和规格与已有的相同的，会问你是不是同一样。'
+                ? '追加：只建系统里没有的，编码已有的跳过；原物品编号已有的，预览后会问你要不要覆盖（改成新编号、按表更新），不覆盖就跳过。编码不同、名称和规格与已有的相同的，会问你是不是同一样。'
                 : '全部覆盖：只保留这次导入的物料——编码已有的按表更新，原物品编号对上的改成新编号，表里没有的物料停用（有库存流水，不能删；停用后档案里默认看不到，要用再启用）。已有出入库的物料不改库存单位。编码不同、名称和规格与已有的相同的，会问你是不是同一样。'}
             </p>
             <ImportFilePicker file={file} busy={busy} onPick={choose} label="选择导入文件" csvFirst repick testId="material-import-file" />
@@ -315,7 +314,7 @@ export function MaterialImportPage() {
                   <p className="max-h-40 overflow-y-auto text-[12.5px] leading-relaxed text-ink-2">
                     {preview.oldMatches
                       .slice(0, 200)
-                      .map((m) => `第 ${m.row} 行 ${m.from}「${m.fromName}」→ ${m.code}「${m.name}」`)
+                      .map((m) => `第 ${m.row} 行 ${m.from}「${m.fromName}」→ ${m.code || '系统编新号'}「${m.name}」`)
                       .join('；')}
                     {preview.oldMatches.length > 200 && ` 等 ${preview.oldMatches.length} 行`}
                   </p>
@@ -341,7 +340,14 @@ export function MaterialImportPage() {
                 />
               )}
               {preview.quotes.length > 0 && <QuoteList quotes={preview.quotes} />}
-              {preview.ready.length > 0 && (
+              {preview.format === 'sku' && preview.ready.length > 0 && (
+                <NameList
+                  title={`系统编好号的（${preview.ready.length} 样）：接着各小类现有的号往下编，写入前别人先用了的往后顺延`}
+                  items={preview.ready.map(numberedLabel)}
+                  testId="material-import-numbered"
+                />
+              )}
+              {preview.format !== 'sku' && preview.ready.length > 0 && (
                 <p className="text-[12.5px] text-ink-3">
                   能建的：
                   {preview.ready
@@ -460,6 +466,7 @@ function ResultCard({ r }: { r: MaterialImportResult }) {
         {r.failed.length > 0 && `，失败 ${r.failed.length} 行`}
       </p>
       {r.deactivated.length > 0 && <NameList title={`停用的物料（${r.deactivatedCount} 样）`} items={r.deactivated.map((d) => `${d.code} ${d.name}`)} testId="material-import-result-deactivated" />}
+      {r.numbered.length > 0 && <NameList title={`系统编的 SKU 编码（${r.numberedCount} 样）`} items={r.numbered.map(numberedLabel)} testId="material-import-result-numbered" />}
       {r.quoteCount > 0 && (
         <p className="text-[13px] text-ink-2" data-testid="material-import-result-quotes">
           报价 {r.quoteCount} 条建成{r.quoteSubmitted ? '待审核：有「采购规则」权限的同事审核上架以后，采购商城里就看得到' : '草稿：到「SKU 维护 → 供应商报价」里提交审核，上架以后采购商城里才看得到'}
@@ -475,7 +482,7 @@ function ResultCard({ r }: { r: MaterialImportResult }) {
 
 function HistoryRow({ h }: { h: MaterialImportResult }) {
   const [open, setOpen] = useState(false);
-  const problems = h.skipped.length + h.failed.length + h.deactivated.length;
+  const details = h.skipped.length + h.failed.length + h.deactivated.length + h.numbered.length;
   return (
     <li className="px-4 py-2.5 text-[13px]">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -486,7 +493,7 @@ function HistoryRow({ h }: { h: MaterialImportResult }) {
           {h.failed.length > 0 && ` · 失败 ${h.failed.length}`} · {h.createdByName} · {formatDateTime(h.createdAt)}
         </span>
         <span className="flex-1" />
-        {problems > 0 && (
+        {details > 0 && (
           <Button size="sm" variant="ghost" onClick={() => setOpen((o) => !o)}>
             {open ? '收起' : '看明细'}
           </Button>
@@ -494,6 +501,13 @@ function HistoryRow({ h }: { h: MaterialImportResult }) {
       </div>
       {open && (
         <div className="mt-2 space-y-2">
+          {h.numbered.length > 0 && (
+            <NameList
+              title={`系统编的 SKU 编码（${h.numberedCount} 样${h.numberedCount > h.numbered.length ? `，这里列前 ${h.numbered.length} 样` : ''}）`}
+              items={h.numbered.map(numberedLabel)}
+              testId={`material-import-history-numbered-${h.id}`}
+            />
+          )}
           {h.failed.length > 0 && <IssueList title="失败的行" tone="clay" items={h.failed} testId={`material-import-history-failed-${h.id}`} />}
           {h.skipped.length > 0 && <IssueList title="跳过的行（已存在）" tone="lake" items={h.skipped} testId={`material-import-history-skipped-${h.id}`} />}
           {h.deactivated.length > 0 && (
@@ -508,6 +522,9 @@ function HistoryRow({ h }: { h: MaterialImportResult }) {
     </li>
   );
 }
+
+/** 系统编的号：照表里的行号找得到 */
+const numberedLabel = (x: { row: number; code: string; name: string }) => `第 ${x.row} 行 ${x.code} ${x.name}`;
 
 /** 一句话：建了、更新了、停用了几样，一并建了几条报价 */
 function resultTitle(r: MaterialImportResult) {

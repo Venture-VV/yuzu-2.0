@@ -7,6 +7,7 @@ import { SKU_SHEET_REQUIRED, skuProblems } from '@shared/material-rules';
 import { formatAmount } from '@shared/money';
 import { parseQty, qtyDecimals } from '@shared/quantity';
 import { isMeasuredUnit, matchCategory, tidyName } from '@shared/old-stock';
+import { codesAfter } from './category-write';
 import { roundYuanToCents, scmCode, type ImportLine, type MaterialSheetFormat } from './material-import-format';
 
 export interface SkuCategory {
@@ -99,14 +100,7 @@ export function readSkuLine(r: { row: number; cells: string[] }, fmt: MaterialSh
   const p: string[] = [];
   const w: string[] = [];
   const filed = readCategory(cell('建档大类'), cell('建档小类'), '', refs, p, w);
-  // 编码 = 小类四位 + 流水四位；表里那一列是公式，存成别的格式时可能是空的，按这两格算
-  const serialText = cell('流水号').replace(/^(\d+)\.0+$/, '$1');
-  const serial = /^\d{1,4}$/.test(serialText) ? Number(serialText) : 0;
-  if (!serial) p.push(serialText ? `流水号「${serialText}」不对，要填 1–9999 的整数` : '没填流水号（1–9999，同一个小类里不重复）');
-  const written = scmCode(cell('编码'));
-  const code = filed && serial ? `${filed.code}${String(serial).padStart(4, '0')}` : written;
-  if (written && written !== code) p.push(`SKU编码 ${written} 和小类、流水号对不上（按小类和流水号是 ${code}）`);
-  // 发码以后改分类：编码照建档小类，归到调整后的小类
+  // 发码以后改分类：编号照建档小类，归到调整后的小类
   const [toMajor, toMinor] = [cell('调整大类'), cell('调整小类')];
   const category = toMajor || toMinor ? readCategory(toMajor, toMinor, '调整', refs, p, w) : filed;
 
@@ -143,13 +137,15 @@ export function readSkuLine(r: { row: number; cells: string[] }, fmt: MaterialSh
   const picked = mode?.(ofCategory);
   return {
     row: r.row,
-    code,
+    // 只用来认是不是已有的那一样（keepKnownCodes）：新建的由系统编，表里的编码和流水号不用（店主 2026-12-27，ES69）
+    code: scmCode(cell('编码')),
     oldCode: scmCode(cell('原编码')),
     name: basics.name,
     problems: p,
     warnings: w,
     quoteCell: hasQuote(cell) ? cell : null,
     pendingCode: false,
+    numberIn: filed ? { id: filed.id, code: filed.code, name: filed.name } : null,
     patch: {
       category: null,
       specification: basics.specification || null,
@@ -188,12 +184,36 @@ export function markSameRows(lines: readonly ImportLine[]) {
   }
 }
 
-/** 编码被别的东西占了时，这个小类接下来能用的号（已有的、换掉的旧编码、这份表里写的都算用过）；给过的记进 used，下一行不再给同一个 */
-export function nextFreeSerial(code: string, used: Set<string>): string {
-  const prefix = code.slice(0, 4);
-  let top = 0;
-  for (const c of used) if (c.length === 8 && c.startsWith(prefix)) top = Math.max(top, Number(c.slice(4)) || 0);
-  if (top >= 9999) return '';
-  used.add(`${prefix}${String(top + 1).padStart(4, '0')}`);
-  return `，流水号可以改成 ${top + 1}`;
+/**
+ * 表里写的编码只当线索：系统里就是这个编码、名称规格也一样的，才算已有的那一样（同一样只算一行）；
+ * 别的（公式按表里的流水号拼的、给了别的东西的、还没换成八位的）清掉，照名称规格去认，认不出的当新物品编号
+ */
+export function keepKnownCodes<M extends { id: number }>(lines: readonly ImportLine[], find: (l: ImportLine) => M | undefined) {
+  const seen = new Set<number>();
+  for (const l of lines) {
+    const hit = l.code ? find(l) : undefined;
+    if (hit && !seen.has(hit.id)) seen.add(hit.id);
+    else l.code = '';
+  }
+}
+
+/**
+ * 给要写的行发号：按小类、按行的先后，接着系统里用过的最大号（taken：现在的编码和换掉的旧编码）往下编。
+ * 只给真要写的行，有问题的、不新建的不占号。返回行号 → 编码
+ */
+export function numberRows(rows: readonly { row: number; numberIn: ImportLine['numberIn'] }[], taken: readonly string[]): Map<number, string> {
+  const groups = new Map<string, { category: NonNullable<ImportLine['numberIn']>; rows: number[] }>();
+  for (const { row, numberIn } of rows) {
+    if (!numberIn) continue;
+    const g = groups.get(numberIn.code);
+    if (g) g.rows.push(row);
+    else groups.set(numberIn.code, { category: numberIn, rows: [row] });
+  }
+  const out = new Map<number, string>();
+  for (const [prefix, g] of groups) {
+    const used = new Set(taken.filter((c) => /^\d{8}$/.test(c) && c.startsWith(prefix)).map((c) => Number(c.slice(4))));
+    const codes = codesAfter(g.category, used, g.rows.length);
+    g.rows.sort((x, y) => x - y).forEach((row, i) => out.set(row, codes[i]!));
+  }
+  return out;
 }

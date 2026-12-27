@@ -57,9 +57,20 @@ export const inactiveCategory = (c: LockedCategory) => unprocessable('CATEGORY_I
 export const categoryTextProblem = (majorName: string, name: string): string | null =>
   [...categoryText({ majorName, name })].length > CATEGORY_TEXT_MAX ? `大类和小类的名称加起来最多 ${CATEGORY_TEXT_MAX - 1} 个字` : null;
 
+/** 接着用过的最大流水往下给 count 个编码，编到头了从头找空号 */
+export function codesAfter(category: Pick<LockedCategory, 'code' | 'name'>, used: ReadonlySet<number>, count: number): string[] {
+  const limit = 10 ** MATERIAL_SERIAL_DIGITS - 1;
+  const top = Math.max(0, ...used);
+  const free: number[] = [];
+  for (let n = top + 1; n <= limit && free.length < count; n += 1) free.push(n);
+  for (let n = 1; n < top && free.length < count; n += 1) if (!used.has(n)) free.push(n);
+  if (free.length < count) throw unprocessable('CATEGORY_CODES_FULL', `小类「${category.code} ${category.name}」的流水号不够用了，请另建一个小类`);
+  return free.map((n) => `${category.code}${String(n).padStart(MATERIAL_SERIAL_DIGITS, '0')}`);
+}
+
 /**
- * 这个小类接下来的 count 个编码：接着用过的最大流水往下编，停用的、换过的旧编码都算用过。调用前已经锁住小类一行。
- * 只看八位的，原来十位的不算；流水编到头了从头找空号
+ * 这个小类接下来的 count 个编码：停用的、换过的旧编码都算用过。调用前已经锁住小类一行。
+ * 只看八位的，原来十位的不算
  */
 export async function nextMaterialCodes(tx: Tx, category: LockedCategory, count: number): Promise<string[]> {
   const pattern = `^${category.code}[0-9]{${MATERIAL_SERIAL_DIGITS}}$`;
@@ -68,14 +79,7 @@ export async function nextMaterialCodes(tx: Tx, category: LockedCategory, count:
       SELECT code FROM materials WHERE code ~ ${pattern}
       UNION SELECT f.code FROM materials m CROSS JOIN LATERAL unnest(m.former_codes) AS f (code) WHERE m.former_codes <> '{}' AND f.code ~ ${pattern}
     ) AS u`;
-  const used = new Set(rows.map((r) => Number(r.n)));
-  const limit = 10 ** MATERIAL_SERIAL_DIGITS - 1;
-  const top = Math.max(0, ...used);
-  const free: number[] = [];
-  for (let n = top + 1; n <= limit && free.length < count; n += 1) free.push(n);
-  for (let n = 1; n < top && free.length < count; n += 1) if (!used.has(n)) free.push(n);
-  if (free.length < count) throw unprocessable('CATEGORY_CODES_FULL', `小类「${category.code} ${category.name}」的流水号不够用了，请另建一个小类`);
-  return free.map((n) => `${category.code}${String(n).padStart(MATERIAL_SERIAL_DIGITS, '0')}`);
+  return codesAfter(category, new Set(rows.map((r) => Number(r.n))), count);
 }
 export const nextMaterialCode = async (tx: Tx, category: LockedCategory): Promise<string> => (await nextMaterialCodes(tx, category, 1))[0]!;
 

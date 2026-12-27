@@ -1032,6 +1032,9 @@ export interface MaterialImportResult {
   deactivatedCount: number;
   /** 停用的物料（导入记录列表里最多带 200 样，看单次记录是全部） */
   deactivated: { code: string; name: string }[];
+  /** 《SKU 录入》表里由系统编的号（店主 2026-12-27，ES69；同上，列表里最多带 200 样） */
+  numberedCount: number;
+  numbered: { row: number; code: string; name: string }[];
   skipped: MaterialImportIssue[];
   failed: MaterialImportIssue[];
   warnings: MaterialImportIssue[];

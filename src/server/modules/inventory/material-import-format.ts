@@ -50,6 +50,8 @@ export interface ImportLine {
   quoteCell: ((name: string) => string) | null;
   /** SCM 表「处理结果：待确认」、新编号还没定、先用原物品编号导入的行（店主 2026-12-11，ES35）：备注记「新编号待确认」 */
   pendingCode: boolean;
+  /** 《SKU 录入》表的行：要新建时在哪个小类里接着编号（店主 2026-12-27，ES69）；小类不对的、别的表是 null */
+  numberIn: { id: number; code: string; name: string } | null;
 }
 
 /** 规范名 → 表头里可能的写法 */
