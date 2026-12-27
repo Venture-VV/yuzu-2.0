@@ -5,7 +5,8 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { DepartmentMembers } from '@shared/dept-items';
-import type { Department } from '@shared/inventory';
+import type { Department, DepartmentHeadCandidates } from '@shared/inventory';
+import type { OrgDepartmentBrief } from '@shared/oa';
 import { isPositionKey, positionLabel } from '@shared/positions';
 import type { Db, Sql, Tx } from '../../db';
 import { guard, guardAny } from '../../auth/guard';
@@ -50,6 +51,20 @@ async function departmentMembers(db: Db, id: number): Promise<DepartmentMembers>
       isHead: r.id === d.headId,
     })),
     orgMatched: d.orgKey !== null,
+  };
+}
+
+/** 选部门主管（店主 2026-12-27「支持搜索或者按组织架构选中」）：组织架构里的部门，和在职的员工各在哪个部门、什么岗位。同一个部门里负责人排前面 */
+async function headCandidates(db: Db): Promise<DepartmentHeadCandidates> {
+  const departments = await db<OrgDepartmentBrief[]>`SELECT key, name, parent_key FROM org_departments ORDER BY sort, key`;
+  const people = await db<{ id: number; name: string; position: string | null; department: string }[]>`
+    SELECT s.id, s.display_name AS name, s.position, COALESCE(o.name, '') AS department
+    FROM staff s LEFT JOIN position_catalog pc ON pc.key = s.position
+      LEFT JOIN org_departments o ON o.key = COALESCE(pc.department, CASE WHEN s.role = 'owner' THEN 'company' END)
+    WHERE s.active ORDER BY o.sort NULLS LAST, (s.position LIKE '%.lead') DESC NULLS LAST, s.display_name, s.id`;
+  return {
+    departments,
+    people: people.map(({ position, ...p }) => ({ ...p, note: isPositionKey(position) ? positionLabel(position) : '' })),
   };
 }
 
@@ -130,12 +145,8 @@ async function dropDepartment(sql: Sql, id: number) {
 }
 
 export function registerDepartmentRoutes(app: FastifyInstance, { sql }: Deps) {
-  // 选部门主管用的名单（8.0.17，LC1）：在职的员工
-  app.get(
-    '/api/inventory/department-head-options',
-    { preHandler: guard('inventory.department') },
-    async () => sql<{ id: number; name: string }[]>`SELECT id, display_name AS name FROM staff WHERE active ORDER BY role = 'owner' DESC, display_name, id`,
-  );
+  // 选部门主管用的名单（8.0.17，LC1）：在职的员工，带岗位所在的部门，和组织架构一个顺序
+  app.get('/api/inventory/department-head-candidates', { preHandler: guard('inventory.department') }, () => headCandidates(sql));
 
   // 部门：库存之外，费用报销（只有费用职责的员工也要选部门）与需求单也要用
   app.get('/api/inventory/departments', { preHandler: guardAny('inventory.read', 'expense.read', 'request.create', 'request.review') }, async (req) => {

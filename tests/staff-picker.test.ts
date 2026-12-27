@@ -24,6 +24,10 @@ test('选人：按部门分组、搜索', async ({ step }) => {
     expect(groupPeople(people, '主管', '').flatMap((x) => x.people.map((p) => p.id))).toEqual([2]);
     expect(groupPeople(people, '没有这个人', '')).toEqual([]);
   });
+  await step('打拼音首字母也能找到；给了组织架构的顺序就照它排，没列出来的跟在后面，未分部门还是最后', () => {
+    expect(groupPeople(people, 'HLK', '').flatMap((x) => x.people.map((p) => p.id))).toEqual([5]);
+    expect(groupPeople(people, '', '', ['新生乐园', '康美部']).map((x) => x.department)).toEqual(['新生乐园', '康美部', '池里商业', '未分部门']);
+  });
   await step('只看某个部门；与搜索一起用', () => {
     expect(groupPeople(people, '', '康美部')).toEqual([{ department: '康美部', people: [people[2], people[4]] }]);
     expect(groupPeople(people, '利坤', '康美部').flatMap((x) => x.people.map((p) => p.id))).toEqual([5]);

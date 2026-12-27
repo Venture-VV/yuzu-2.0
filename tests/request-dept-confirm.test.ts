@@ -7,6 +7,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { test } from './steps';
+import type { DepartmentHeadCandidates } from '../src/shared/inventory';
 import { DEFAULT_PURCHASE_RULES } from '../src/shared/purchasing';
 import type { PurchaseFlow } from '../src/shared/purchase-flow';
 import { requestStatusLabel } from '../src/shared/requests';
@@ -69,9 +70,15 @@ describe('部门档案：主管', () => {
   it('设主管、换主管、不设；没带这一项的保存不动主管；停用的员工不能设；有档案权限的才能改', async () => {
     expect(DEFAULT_PURCHASE_RULES.deptConfirm).toBe('threshold');
     expect((await api(ctx.app, boss, 'GET', '/api/inventory/departments?all=1')).body.find((d: { id: number }) => d.id === deptA).head).toBeNull();
-    const options = (await api(ctx.app, boss, 'GET', '/api/inventory/department-head-options')).body as { id: number; name: string }[];
-    expect(options.map((o) => o.name)).toEqual(expect.arrayContaining(['王主管', '李主管']));
-    expect((await api(ctx.app, reqA, 'GET', '/api/inventory/department-head-options')).status).toBe(403);
+    // 名单带岗位所在的部门，和组织架构一个顺序；没选岗位的部门空着、排最后；停用的不在
+    await ctx.sql`UPDATE staff SET position = 'female.lead' WHERE id = ${headAId}`;
+    const options = (await api(ctx.app, boss, 'GET', '/api/inventory/department-head-candidates')).body as DepartmentHeadCandidates;
+    expect(options.people.find((o) => o.id === headAId)).toEqual({ id: headAId, name: '王主管', department: '女宾部', note: '女宾部负责人' });
+    expect(options.people.find((o) => o.id === head2Id)).toEqual({ id: head2Id, name: '李主管', department: '', note: '' });
+    expect(options.people.findIndex((o) => o.id === headAId)).toBeLessThan(options.people.findIndex((o) => o.id === head2Id));
+    expect(options.departments.find((o) => o.key === 'female')).toEqual({ key: 'female', name: '女宾部', parentKey: 'gmo' });
+    await ctx.sql`UPDATE staff SET position = NULL WHERE id = ${headAId}`;
+    expect((await api(ctx.app, reqA, 'GET', '/api/inventory/department-head-candidates')).status).toBe(403);
     const saved = await setHead(deptA, headAId);
     expect(saved.status).toBe(200);
     expect(saved.body.find((d: { id: number }) => d.id === deptA).head).toEqual({ id: headAId, name: '王主管', active: true });
