@@ -191,8 +191,8 @@ function OfficialTableCard() {
       {plan &&
         (byPrice ? (
           <p className="mt-1 text-[12.5px] text-ink-3">
-            照生效中的价目表「{plan.title}」里的「按摩及助浴价格」核对，共 {plan.rows.length - plan.counts.outside} 项。切换生效、在「全品类价目表」里改项目时已经自动同步：
-            名称、时长、价格照价目表，单钟 / 双钟按时长算，价目表里没有的停用（历史单据保留）。平时这里是空的；列出来的点「套用」再同步一次。
+            照生效中的价目表「{plan.title}」里的「按摩及助浴价格」核对，共 {plan.rows.length - plan.counts.outside} 项。切换生效、在「全品类价目表」里改项目时已经自动同步：名称、时长、价格照价目表，单钟 /
+            双钟按时长算，价目表里没有的停用（历史单据保留）。平时这里是空的；列出来的点「套用」再同步一次。
           </p>
         ) : (
           <p className="mt-1 text-[12.5px] text-ink-3">
