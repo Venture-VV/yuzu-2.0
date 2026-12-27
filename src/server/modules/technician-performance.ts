@@ -35,7 +35,7 @@ import { currentStoreId } from '../lib/store-context';
 import { parse } from '../lib/validate';
 import { buildWorkbook, type WbSheet } from '../lib/xlsx';
 import { xlsxReply } from '../lib/xlsx-reply';
-import { commissionSettings, settledTechnicianLines, withCommission } from './commission';
+import { commissionSettings, itemSpecColumns, itemSpecJoin, settledTechnicianLines, withCommission } from './commission';
 import { loadSettings } from './settings';
 import { reportClock, reportPeriod } from './reports';
 import { loadTechnicianKinds, loadTechnicians } from './technicians';
@@ -65,12 +65,13 @@ async function loadUnsettledFinishedLines(db: Db): Promise<UnsettledFinishedLine
   return db<UnsettledFinishedLine[]>`
     SELECT l.id AS line_id, l.session_id, l.technician_id, l.item_id, l.tier, l.quantity, l.amount,
            l.call_type, l.clock_extension AS extension, l.tech_star AS star,
-           i.category, i.duration_minutes AS duration, l.planned_minutes,
+           ${itemSpecColumns(db)}, l.planned_minutes,
            s.started_at, s.ended_at, s.paused_seconds, da.adjusted_minutes
     FROM bill_lines l
     JOIN technician_sessions s ON s.id = l.session_id
     JOIN visits v ON v.bill_id = l.bill_id
     LEFT JOIN service_items i ON i.id = l.item_id
+    ${itemSpecJoin(db)}
     LEFT JOIN LATERAL (
       SELECT a.adjusted_minutes FROM technician_session_duration_adjustments a
       WHERE a.session_id = l.session_id ORDER BY a.id DESC LIMIT 1

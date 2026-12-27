@@ -54,7 +54,9 @@ describe('迁移 1022 · 按摩项目分类', () => {
 
     // 别的列一样不改（updated_at 也不动）
     const rows = await sql`SELECT * FROM service_items WHERE id IN ${sql(mine)} ORDER BY id`;
-    expect(rows.map(({ roomGroupId: _, ...rest }) => rest)).toEqual(before);
+    // 1155 加的两列（技师项目照价目表同步）老项目上都是默认值
+    const added = { catalogCategoryKept: false, catalogStopAt: null };
+    expect(rows.map(({ roomGroupId: _, ...rest }) => rest)).toEqual(before.map((r) => ({ ...r, ...added })));
     // 外键与索引在 1023
     const [fk] = await sql<{ validated: boolean }[]>`SELECT convalidated AS validated FROM pg_constraint WHERE conname = 'service_items_room_group_id_fkey'`;
     expect(fk!.validated).toBe(true);

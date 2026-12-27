@@ -44,27 +44,16 @@ export const PRICE_MOVED_CATEGORY_CODES: readonly string[] = ['store.ticket', 's
  * 每张表应有的条数（需求说明第二节，录完逐项核对；门店价格不含服务费那一条规则）。
  * 门店价格原来的 9 项（门票 4、夜间票 1、餐票 4）1206-03 起不在价目表里管，按 0 项核对（合计 224 → 215）。
  * 零点菜品 2026-12-09 起按品牌部《厨房零点总表（中英对照）1208》核对 106 项；2026-12-15 起不在价目表里管（SKU 表第 3 批 3c，合计 193 → 87）
- * 房间价格 2026-12-19 起整合到「CRM 设置 → 房间 → 价格表」，不再在价目表核对（合计 87 → 75）
+ * 房间价格 2026-12-19 起整合到「CRM 设置 → 房间 → 价格表」，不再在价目表核对（合计 87 → 75）。
+ * 按摩及助浴 2026-12-26 起不按固定的 67 项核对（PC43）：门店自己的表有几项就是几项
  */
-export const PRICE_EXPECTED_COUNTS: Record<PriceSheet, number> = { store: 0, entertainment: 8, massage: 67 };
-export const PRICE_EXPECTED_TOTAL = 75;
+export const PRICE_EXPECTED_COUNTS: Record<Exclude<PriceSheet, 'massage'>, number> = { store: 0, entertainment: 8 };
 
-/** 按摩及助浴的原有 9 个板块与项数（保持 massage.01–09 与商品库 AM-01–09 编码稳定） */
+/** 按摩及助浴的原有 9 个板块（保持 massage.01–09 与商品库 AM-01–09 编码稳定） */
 export const MASSAGE_SECTIONS = ['康疗', 'SPA', '中医', '面护', '头疗房', '大堂按摩', '加项', '助浴', '护理'] as const;
 /** 按摩及助浴全部可用板块（兼容旧表 9 板块与新版细分的康养、康美、头疗、足疗、采耳、小项） */
 export const MASSAGE_ALL_SECTIONS = ['康养', '康美', '康疗', 'SPA', '中医', '面护', '头疗', '头疗房', '足疗', '采耳', '大堂按摩', '小项', '加项', '助浴', '护理'] as const;
 export const isMassageSection = (section: string): boolean => (MASSAGE_ALL_SECTIONS as readonly string[]).includes(section);
-export const MASSAGE_SECTION_COUNTS: Record<(typeof MASSAGE_SECTIONS)[number], number> = {
-  康疗: 4,
-  SPA: 5,
-  中医: 6,
-  面护: 16,
-  头疗房: 5,
-  大堂按摩: 11,
-  加项: 3,
-  助浴: 14,
-  护理: 3,
-};
 
 export type PriceKind = 'ticket' | 'night_ticket' | 'meal_ticket' | 'service_fee' | 'play_pass' | 'entertainment' | 'room_type' | 'party_room' | 'dining_room' | 'massage';
 
@@ -248,10 +237,14 @@ export function priceCounts(entries: Pick<PriceCatalogEntry, 'sheet' | 'kind' | 
   const live = entries.filter((e) => e.active && e.kind !== 'service_fee' && !priceKindMoved(e.kind));
   const counts = PRICE_SHEETS.map((sheet) => {
     const mine = live.filter((e) => e.sheet === sheet);
-    const parts = sheet === 'massage' ? MASSAGE_SECTIONS.map((s) => ({ name: s, expected: MASSAGE_SECTION_COUNTS[s], actual: mine.filter((e) => e.section === s).length })) : [];
-    return { sheet, name: PRICE_SHEET_NAMES[sheet], expected: PRICE_EXPECTED_COUNTS[sheet], actual: mine.length, parts };
+    // 按摩及助浴导进来几项就是几项（店主 2026-12-26，PC43）：只列各板块几项，不和固定的项数比
+    if (sheet === 'massage') {
+      const parts = MASSAGE_ALL_SECTIONS.map((s) => ({ name: s, n: mine.filter((e) => e.section === s).length })).filter((p) => p.n > 0);
+      return { sheet, name: PRICE_SHEET_NAMES[sheet], expected: mine.length, actual: mine.length, parts: parts.map((p) => ({ name: p.name, expected: p.n, actual: p.n })) };
+    }
+    return { sheet, name: PRICE_SHEET_NAMES[sheet], expected: PRICE_EXPECTED_COUNTS[sheet], actual: mine.length, parts: [] };
   });
-  return { counts, total: { expected: PRICE_EXPECTED_TOTAL, actual: counts.reduce((n, c) => n + c.actual, 0) } };
+  return { counts, total: { expected: counts.reduce((n, c) => n + c.expected, 0), actual: counts.reduce((n, c) => n + c.actual, 0) } };
 }
 
 // ───────────────────────── 列表与搜索（第二批） ─────────────────────────

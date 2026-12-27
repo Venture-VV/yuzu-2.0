@@ -15,6 +15,7 @@ import { sweepExpiredBonus } from './modules/bonus';
 import { sweepWalletLots } from './modules/wallet-lots';
 import { sweepBookings } from './modules/bookings';
 import { expireCountCards } from './modules/count-cards';
+import { sweepCatalogStops } from './modules/price-catalog';
 import { resumeCampaigns } from './modules/coupon-campaigns';
 import { processGiftOuts } from './modules/gift-outs';
 import { processStockUsage } from './modules/stock-usage';
@@ -383,6 +384,11 @@ export async function runMinuteJobs(deps: { sql: Sql; config: AppConfig }, log: 
   await step('次卡的过期处理', '次卡的过期处理失败，下一分钟重试', async () => {
     const n = await expireCountCards(sql, { config }, now);
     if (n > 0) log.info(`次卡：${n} 张过期作废`);
+  });
+  // 价目表里没有了、切换生效时还占着的技师项目（docs/PRICE_CATALOG.md 第 19 节）：空下来就停用。排在次卡过期后面：过期的卡不再占着
+  await step('价目表里没有的技师项目停用', '价目表里没有的技师项目没停成，下一分钟重试', async () => {
+    const n = await sweepCatalogStops(sql);
+    if (n > 0) log.info(`技师项目：${n} 个不在价目表里、空下来了，已停用`);
   });
   // 企业微信每周一推（8.0.7）：周一 9:00 以后、开关打开、.env 配了机器人地址时推这一周的（同一周只推一次）
   await step('企业微信每周一推', '企业微信每周一推失败，下一分钟重试', async () => {

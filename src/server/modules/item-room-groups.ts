@@ -389,7 +389,7 @@ async function stopOutside(deps: Deps, raw: unknown, ctx: OpContext): Promise<vo
       const held = live.filter((r) => kept.has(r.id));
       if (held.length) throw unprocessable('ITEM_OUTSIDE_KEPT', `${namesText(held)}在「开单即占用」规则里当房费、开台费用着，不停用`);
       if (!live.length) return;
-      await tx`UPDATE service_items SET active = false, updated_at = clock_timestamp() WHERE id IN ${tx(live.map((r) => r.id))}`;
+      await tx`UPDATE service_items SET active = false, catalog_stop_at = NULL, updated_at = clock_timestamp() WHERE id IN ${tx(live.map((r) => r.id))}`;
       await auditOp(tx, ctx, {
         action: 'price_catalog',
         targetType: 'price_catalog_set',

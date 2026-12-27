@@ -123,6 +123,17 @@ export interface CommissionLine {
   adjustedMinutes?: number | null;
 }
 
+/**
+ * 明细那个项目挂单时的分类、时长（店主 2026-12-26，docs/PRICE_CATALOG.md 第 19 节，PC44）：照价目表改过时长、分类的，改之前挂的单按改之前的算
+ * （service_item_spec_history 里用到挂单以后的最早一行）；没改过的就是项目现在的。查询里明细叫 l、项目叫 i
+ */
+export const itemSpecColumns = (db: Db) => db`coalesce(spec.category, i.category) AS category, CASE WHEN spec.id IS NULL THEN i.duration_minutes ELSE spec.duration_minutes END AS duration`;
+export const itemSpecJoin = (db: Db) => db`
+    LEFT JOIN LATERAL (
+      SELECT h.id, h.category, h.duration_minutes FROM service_item_spec_history h
+      WHERE h.item_id = l.item_id AND h.until_at > l.posted_at ORDER BY h.until_at, h.id LIMIT 1
+    ) spec ON true`;
+
 /** 时段内结账（计正数）与反结账（计负数）的技师明细，结账那一刻账单上的（与部门构成同一口径） */
 export async function settledTechnicianLines(db: Db, from: string, to: string): Promise<CommissionLine[]> {
   return db<CommissionLine[]>`
@@ -134,12 +145,13 @@ export async function settledTechnicianLines(db: Db, from: string, to: string): 
     SELECT k.sign, k.id AS checkout_id, k.checkout_no, k.created_at AS checkout_at, k.business_date::text AS business_date,
            h.code AS tag_code, l.technician_id, l.item_id, l.name, l.tier, l.quantity, l.amount, l.call_type,
            l.clock_extension AS extension, l.tech_star AS star, k.store_id::int AS store_id,
-           l.id AS line_id, l.session_id, i.category, i.duration_minutes AS duration, l.planned_minutes, s.started_at, s.ended_at, s.paused_seconds,
+           l.id AS line_id, l.session_id, ${itemSpecColumns(db)}, l.planned_minutes, s.started_at, s.ended_at, s.paused_seconds,
            da.adjusted_minutes
     FROM k JOIN checkout_bills cb ON cb.checkout_id = k.id
     JOIN bill_lines l ON l.bill_id = cb.bill_id AND l.posted_at <= k.created_at AND (l.voided_at IS NULL OR l.voided_at > k.created_at)
     JOIN visits v ON v.id = cb.visit_id JOIN hand_tags h ON h.id = v.tag_id
     LEFT JOIN service_items i ON i.id = l.item_id
+    ${itemSpecJoin(db)}
     LEFT JOIN technician_sessions s ON s.id = l.session_id
     LEFT JOIN LATERAL (
       SELECT a.adjusted_minutes FROM technician_session_duration_adjustments a

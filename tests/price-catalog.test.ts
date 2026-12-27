@@ -180,7 +180,11 @@ test('价目表录入 第一批：数据模型与导入', async ({ step }) => {
     expect(rateRow!.n).toBe(1);
     const overview = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog')).body as PriceCatalogOverview;
     expect(overview.active).toBeNull();
-    expect(overview.draft).toMatchObject({ id: set.id, status: 'draft', total: { expected: 75, actual: 18 } });
+    expect(overview.draft).toMatchObject({ id: set.id, status: 'draft', total: { expected: 18, actual: 18 } });
+    // 按摩导进来几项就是几项（PC43）：不和固定的 67 项比，各板块照实列；娱乐照旧核对 8 项
+    const massageCount = (overview.draft as unknown as PriceCatalogSet).counts.find((c) => c.sheet === 'massage')!;
+    expect(massageCount).toMatchObject({ expected: 10, actual: 10 });
+    expect(massageCount.parts.every((x) => x.expected === x.actual && x.actual > 0)).toBe(true);
     // 再导一份：替换原来的草稿（一家门店只有一份草稿）
     const again = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import', {
       fileName: '第二版.xlsx',
@@ -370,11 +374,14 @@ test('价目表录入 第三批：编辑与校验', async ({ step }) => {
     // 店员不能改
     expect((await put(neu, { priceCents: 100 }, ctx.clerk)).status).toBe(403);
 
-    // 切换生效：条数与表格（190）对不上，要写原因
+    // 切换生效：娱乐的条数与表格（8 项）对不上，要写原因；按摩导进来几项就是几项，不用写（PC43）
+    const foosball = ((await api(ctx.app, ctx.owner, 'GET', `/api/admin/price-catalog/sets/${draft.id}`)).body as PriceCatalogSet).entries.find((e) => e.name === '手动足球')!;
+    expect((await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${foosball.id}/active`, { opKey: randomUUID(), version: foosball.version, active: false })).status).toBe(200);
     const short = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/activate', { opKey: randomUUID(), draftId: draft.id });
     expect(short.status).toBe(422);
     expect(short.body.error.code).toBe('PRICE_COUNT_MISMATCH');
-    expect(short.body.error.message).toContain('按摩及助浴价格');
+    expect(short.body.error.message).toContain('娱乐价格：系统 7 / 表格 8');
+    expect(short.body.error.message).not.toContain('按摩及助浴价格');
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/activate', { opKey: randomUUID(), draftId: draft.id + 999, countReason: '演练' })).body.error.code).toBe(
       'PRICE_SET_CHANGED',
     );
@@ -1015,9 +1022,9 @@ test('价目表重做 第一批：分类与落库到收银项目', async ({ step
     expect(categories.filter((c) => c.code.startsWith('massage.')).map((c) => c.name)).toEqual(['康疗', '中医', '面护', '大堂按摩', '助浴', '护理']);
   });
   await step('切换生效后每一项都有收银项目（服务费、房型、门票与餐票除外）；旧文件里的零点菜品不建菜；前台按价目表的分类切换；停用跟着走', async () => {
-    // 从一家还没有收银项目的门店开始（前面的用例建过同名的）
+    // 从一家还没有收银项目的门店开始（前面的用例建过同名的：改了名再停，不然停用着的同名技师项目会恢复成原来那个，PC42）
     await ctx.sql`DELETE FROM price_catalog_links`;
-    await ctx.sql`UPDATE service_items SET active = false, catalog_managed = false, catalog_key = NULL`;
+    await ctx.sql`UPDATE service_items SET active = false, catalog_managed = false, catalog_key = NULL, name = name || '（前面用例 ' || id || '）'`;
     await ctx.sql`INSERT INTO kitchen_stations (name) SELECT '演练热菜' WHERE NOT EXISTS (SELECT 1 FROM kitchen_stations WHERE active)`;
     const dishesBefore = (await ctx.sql`SELECT 1 FROM service_items WHERE station_id IS NOT NULL AND NOT technician_required`).length;
     // 旧文件里还带着零点菜品那张（菜品 SKU 表第 3 批 3c 起整张不读）：切换生效不建菜
@@ -1205,13 +1212,13 @@ test('价目表重做 第一批：分类与落库到收银项目', async ({ step
     checks = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog/category-checks')).body as PriceCategoryCheck[];
     expect(checks.filter((c) => c.items !== null && c.items !== c.sellable)).toEqual([]);
     expect(checks.every((c) => c.hidden.length === 0)).toBe(true);
-    // 补齐设置记了审计，写明哪几个、改了什么；名称、类别不动
+    // 照价目表改了的记了审计，写明哪几个、改了什么；类别不动
     const audit = await ctx.sql<{ detail: { label: string; items: { itemId: number; changes: string[] }[] } }[]>`
       SELECT detail FROM audit_logs WHERE action = 'price_catalog' AND detail->>'action' = 'fit_items' ORDER BY id`;
     const changesOf = (id: number) => audit.flatMap((a) => a.detail.items.filter((i) => i.itemId === id).map((i) => i.changes));
     expect(changesOf(gufa)).toEqual([['标为需要技师', '时长 — → 80 分钟']]); // 补过一次，第二次切换不再改
     expect(changesOf(porridge)).toEqual([]);
-    expect(audit.at(-1)!.detail.label).toMatch(/原有的收银项目补齐了设置/);
+    expect(audit.at(-1)!.detail.label).toMatch(/个技师项目照价目表改了/);
     catalog = (await api(ctx.app, ctx.clerk, 'GET', '/api/catalog')).body as Catalog;
     expect(catalog.items.find((i) => i.id === porridge)).toMatchObject({ name: '生滚牛肉粥', category: '餐饮' });
     expect(catalog.items.find((i) => i.id === gufa)).toMatchObject({ name: '古法中式', category: '按摩' });

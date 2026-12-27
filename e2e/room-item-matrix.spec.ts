@@ -8,7 +8,11 @@ import { priceNameKey, type PriceCatalogEntry, type PriceCatalogOverview } from 
 import type { RoomCategoriesAdmin } from '../src/shared/room-center';
 import type { SpaceLedger } from '../src/shared/spaces';
 import type { Catalog } from '../src/shared/types';
+import { restoreItemRoomGroupsAfterEach } from './item-room-groups-restore';
 import { passPortal } from './portal';
+
+// 往生效中的价目表里新增项目会自动补建「康疗」「大堂按摩」两个项目分类：用完删掉，不然同一通道后面的用例导入价目表要先确认存疑分类
+restoreItemRoomGroupsAfterEach();
 
 async function login(page: Page) {
   await page.goto('/login');

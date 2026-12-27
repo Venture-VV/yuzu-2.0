@@ -1,7 +1,8 @@
 // 按摩项目分类只列价目表的，其余停用（店主 2026-12-18「只列价目表的，其余停用」，XF7；docs/ITEM_ROOM_GROUPS.md 第 7 节）：
 //   · 本店还没有生效的全品类价目表：照旧列全部在用技师项目，没有「不在价目表里」；
 //   · 生效以后：「按摩项目分类」页与「项目与房间」的行只看价目表「按摩及助浴价格」里的项目（板块、价目表名称带上），
-//     技师项目正式表另建的这种不在价目表里的单列（最近开单、是不是「开单即占用」在用的）；
+//     不在价目表里的在用技师项目，切换生效时自动停用（店主 2026-12-26「可以，自动停用」，docs/PRICE_CATALOG.md 第 19 节）；
+//     开单即占用在用的不停、单列；以后另建的不在价目表里的也单列（最近开单、是不是「开单即占用」在用的）；
 //   · 「停用这几个」：要「管理消费项目」；已在价目表里的、开单即占用在用的拒绝且什么都不改；停用不删、记审计，重提不再记；
 //   · 只有「管理消费项目」、没有「系统设置」的岗位（店总）：看得到、能停用，分类的加、改名、排先后、归类、删一样都改不了。
 // 全部是合成数据。
@@ -41,12 +42,14 @@ async function activate(xlsxBase64: string) {
 }
 
 describe('按摩项目分类：只列价目表的，其余停用', () => {
-  it('没有生效的价目表照旧全列；生效以后只列价目表里的，其余单列；停用要管理消费项目、锁里重算、不删、重提不重记', async () => {
-    // 技师项目正式表另建的那种：价目表里没有
+  it('没有生效的价目表照旧全列；生效以后只列价目表里的，不在里面的自动停，另建的单列；停用要管理消费项目、锁里重算、不删、重提不重记', async () => {
+    // 门店自己另建的那种：价目表里没有，切换生效时自动停
+    const dropped = await makeItem('合成淋巴舒缓', '合成SPA身体');
+    // 切换以后又启用的：不在价目表里，单列出来给店主停
     const official = await makeItem('合成瑞典式舒压SPA', '合成SPA身体');
     // 被「开单即占用」规则当房费用着的技师项目：不停用
     const fee = await makeItem('合成包房按摩费', '合成包房');
-    // 门店原有、名字只差一个空格：价目表切换生效时按名称对上（不改名），名称与价目表不一样
+    // 门店原有、名字只差一个空格：价目表切换生效时按名称对上，名称改成价目表的
     const local = await makeItem('古法 中式', '合成康疗');
     const water = await makeItem('合成矿泉水', '合成零售', false);
 
@@ -57,10 +60,13 @@ describe('按摩项目分类：只列价目表的，其余停用', () => {
     expect(before.items.map((i) => i.id)).not.toContain(water);
     expect((await stop([official])).status).toBe(409);
 
-    await activate(priceWorkbook());
     await ctx.sql`
       INSERT INTO settings (key, value) VALUES ('usage_rules', ${ctx.sql.json({ businessTypes: ['派对房'], pricing: { 派对房: { feeItemId: fee, minMinutes: 60, stepMinutes: 30, openFeeItemId: null } } } as never)})
       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+    await activate(priceWorkbook());
+    // 不在价目表里的两个自动停了、不删；开单即占用在用的、不要技师的不动
+    expect([await active(dropped), await active(official), await active(fee), await active(water)]).toEqual([false, false, true, true]);
+    await ctx.sql`UPDATE service_items SET active = true WHERE id = ${official}`;
 
     const after = await view();
     expect(after.priceList).not.toBeNull();
@@ -68,8 +74,9 @@ describe('按摩项目分类：只列价目表的，其余停用', () => {
     // 价目表新建的：板块与名称照价目表
     expect(listed.get('瑜伽泰式')).toMatchObject({ section: '康疗', entryName: '瑜伽泰式' });
     expect(listed.get('十二经络疏通调理')).toMatchObject({ section: '中医' });
-    // 门店原有、对上了的：名称不改，带上价目表里的名称
-    expect(listed.get('古法 中式')).toMatchObject({ id: local, entryName: '古法中式', section: '康疗' });
+    // 门店原有、对上了的：还是原来那个，名称照价目表
+    expect(listed.get('古法中式')).toMatchObject({ id: local, entryName: '古法中式', section: '康疗' });
+    expect(listed.has('古法 中式')).toBe(false);
     expect(after.items.map((i) => i.id)).not.toContain(official);
     expect(after.outside.map((i) => i.id).sort()).toEqual([official, fee].sort());
     expect(after.outside.find((i) => i.id === official)).toMatchObject({ kept: false, lastSoldAt: null, category: '合成SPA身体' });

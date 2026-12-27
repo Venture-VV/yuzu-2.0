@@ -38,6 +38,7 @@ import {
   type PriceSheet,
 } from '@shared/price-catalog';
 import type { LeisureSyncResult } from '@shared/leisure';
+import type { PriceItemPlan } from '@shared/price-item-sync';
 import { normalizeGroupName, type PriceRoomSyncResult } from '@shared/price-room-sync';
 import { formatYuan } from '@shared/money';
 import { api, errorMessage, UncertainError } from '../../lib/api';
@@ -61,6 +62,7 @@ import { StoreLinkedPrices } from './StoreLinkedPrices';
 import { invalidatePriceCaches, PENDING_TYPES } from './priceOps';
 import { LeisureSyncNotice, RoomSyncNotice } from './PriceActivateNotices';
 import { PriceImportRoomSyncPanel } from './PriceImportRoomSyncPanel';
+import { itemPlanBlocked, itemPlanBody, PriceItemPlanBlock } from './PriceItemPlanBlock';
 import { AddButton, DialogActions, optionList } from './formParts';
 import { marked } from './listOps';
 
@@ -471,6 +473,27 @@ function SetActions({ shown, previous, onDone }: { shown: PriceCatalogSetSummary
   const [leisure, setLeisure] = useState<LeisureSyncResult | null>(null);
   const [roomSync, setRoomSync] = useState<PriceRoomSyncResult | null>(null);
   const mismatches = countMismatches(shown.counts);
+  // 切换以前先看：技师项目会新建、停用哪几个（第 19 节）；每次打开都重新核对
+  const itemPlan = useQuery({
+    queryKey: [...setKey(shown.id), 'item-plan'],
+    queryFn: () => api.get<PriceItemPlan>(`/api/admin/price-catalog/sets/${shown.id}/item-plan`),
+    enabled: open === 'activate',
+    staleTime: 0,
+    gcTime: 0,
+  });
+  const plan = itemPlan.isFetching ? undefined : itemPlan.data;
+  const [picks, setPicks] = useState<Record<string, string>>({});
+  const planBlocked = itemPlanBlocked(plan, picks);
+  const planBlock = (
+    <PriceItemPlanBlock
+      plan={plan}
+      failed={itemPlan.isError && !itemPlan.isFetching}
+      onRetry={() => void itemPlan.refetch()}
+      picks={picks}
+      onPick={(k, c) => setPicks((p) => ({ ...p, [k]: c }))}
+      disabled={busy}
+    />
+  );
   const run = async (path: string, body: unknown, which: Which) => {
     setBusy(true);
     setError(null);
@@ -540,15 +563,19 @@ function SetActions({ shown, previous, onDone }: { shown: PriceCatalogSetSummary
           confirmLabel="仍然切换生效"
           busy={busy}
           testId="price-catalog-activate"
+          blocked={planBlocked}
           extra={
-            <ul className="mt-3 space-y-0.5 text-[12.5px] text-clay" data-testid="price-catalog-mismatches">
-              {mismatches.map((m) => (
-                <li key={m}>{m}</li>
-              ))}
-            </ul>
+            <>
+              <ul className="mt-3 space-y-0.5 text-[12.5px] text-clay" data-testid="price-catalog-mismatches">
+                {mismatches.map((m) => (
+                  <li key={m}>{m}</li>
+                ))}
+              </ul>
+              {planBlock}
+            </>
           }
           onClose={() => setOpen(null)}
-          onConfirm={(countReason) => void run('activate', { draftId: shown.id, countReason }, 'active')}
+          onConfirm={(countReason) => void run('activate', { draftId: shown.id, countReason, ...itemPlanBody(plan, picks) }, 'active')}
         />
       ) : (
         <Dialog
@@ -559,14 +586,18 @@ function SetActions({ shown, previous, onDone }: { shown: PriceCatalogSetSummary
             <DialogActions
               busy={busy}
               onCancel={() => setOpen(null)}
-              onConfirm={() => void run('activate', { draftId: shown.id }, 'active')}
+              onConfirm={() => void run('activate', { draftId: shown.id, ...itemPlanBody(plan, picks) }, 'active')}
               cancelDisabled={false}
+              disabled={planBlocked !== null}
               label="切换生效"
               testId="price-catalog-activate-confirm"
-            />
+            >
+              {plan && planBlocked && <span className="mr-auto text-[12.5px] text-clay">{planBlocked}</span>}
+            </DialogActions>
           }
         >
-          <p className="text-[13px] text-ink-2">条数与表格一致（{shown.total.actual} 项）。切换后原来生效的那份换下来，可以整体回滚到它。</p>
+          <p className="text-[13px] text-ink-2">共 {shown.total.actual} 项。切换后原来生效的那份换下来，可以整体回滚到它。</p>
+          {planBlock}
         </Dialog>
       )}
       <ReasonDialog
