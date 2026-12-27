@@ -10,6 +10,7 @@ import {
   REPLENISH_MODE_LABELS,
   REPLENISH_MODES,
   hasPendingCode,
+  seesPrices,
   type Material,
   type ReconcileCycle,
   type ReplenishMode,
@@ -56,7 +57,7 @@ import type { SimilarMaterial } from '@shared/material-similar';
 import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { matchesMaterial } from './inputs';
 import { CategoryCascader } from './CategoryCascader';
-import { categoryTree, inCategory, materialsInView, validPick, type CategoryPick } from './materialCategories';
+import { categoryTree, inCategory, inRefPriceFilter, materialsInView, validPick, type CategoryPick, type RefPriceFilter } from './materialCategories';
 import { SupplierShopSection, useShopQuoteAccess, useShopSupplierRows } from '../shop/SupplierShopSection';
 import { DialogActions, RowOptions, TextField, MoneyField } from './formParts';
 import { SearchBox } from './listParts';
@@ -132,8 +133,14 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
   const [filling, setFilling] = useState<Material | null>(null);
   const fillCount = pool.filter((m) => m.infoPending).length;
   const fillOn = fillOnly && fillCount > 0;
-  const filtered = !!q.trim() || !!cat || pendingOn || fillOn || inactiveOn;
-  const list = pool.filter((m) => inCategory(m.category, cat) && (!pendingOn || hasPendingCode(m.note)) && (!fillOn || m.infoPending) && matchesMaterial(m, q));
+  // 按参考价筛（店主 2026-12-27，ES69）：还没设参考价的单独筛出来补。件数跟着选的分类算；看不到单价的人那一列都是空的，不给这个下拉
+  const pricesShown = seesPrices(can);
+  const [priceFilter, setPriceFilter] = useState<RefPriceFilter>('');
+  const inCat = pool.filter((m) => inCategory(m.category, cat));
+  const unsetCount = inCat.filter((m) => inRefPriceFilter(m, 'unset')).length;
+  const filtered = !!q.trim() || !!cat || pendingOn || fillOn || inactiveOn || !!priceFilter;
+  const list = inCat.filter((m) => (!pendingOn || hasPendingCode(m.note)) && (!fillOn || m.infoPending) && inRefPriceFilter(m, priceFilter) && matchesMaterial(m, q));
+  const allPriced = priceFilter === 'unset' && unsetCount === 0;
   const custom = useCustomListValues(
     'material',
     list.map((m) => m.id),
@@ -168,6 +175,21 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
           <option value="active">在用（{(materials.data ?? []).length - inactiveCount}）</option>
           <option value="inactive">已停用（{inactiveCount}）</option>
         </Select>
+        {pricesShown && (
+          <Select
+            value={priceFilter}
+            onChange={(e) => setPriceFilter(e.target.value as RefPriceFilter)}
+            fullWidth={false}
+            aria-label="按参考价筛选"
+            className="h-9! w-44 text-[13px] font-semibold"
+            disabled={!materials.data}
+            data-testid="material-price-filter"
+          >
+            <option value="">参考价不限</option>
+            <option value="unset">未设参考价（{unsetCount}）</option>
+            <option value="set">已设参考价（{inCat.length - unsetCount}）</option>
+          </Select>
+        )}
         {pendingCount > 0 && (
           <button
             type="button"
@@ -226,8 +248,8 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
         retrying={materials.isFetching}
         rowKey={(m) => m.id}
         onRowClick={editable || partly ? (m) => setEditing(m) : undefined}
-        empty={filtered ? '没有符合条件的物品' : inactiveCount > 0 ? '没有在用的物品' : '还没有物品资料'}
-        emptyDescription={filtered ? '换个分类或关键词再找。' : inactiveCount > 0 ? '停用的在状态筛选「已停用」里看。' : '先建立首批试点物料：明确名称、规格、库存单位与采购包装换算。'}
+        empty={allPriced ? '参考价都设好了' : filtered ? '没有符合条件的物品' : inactiveCount > 0 ? '没有在用的物品' : '还没有物品资料'}
+        emptyDescription={allPriced ? '这里没有还没设参考价的物品。' : filtered ? '换个分类或关键词再找。' : inactiveCount > 0 ? '停用的在状态筛选「已停用」里看。' : '先建立首批试点物料：明确名称、规格、库存单位与采购包装换算。'}
         emptyAction={
           filtered ? (
             <Button
@@ -238,6 +260,7 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
                 setPendingOnly(false);
                 setFillOnly(false);
                 setStatus('active');
+                setPriceFilter('');
               }}
               data-testid="material-filter-clear"
             >
