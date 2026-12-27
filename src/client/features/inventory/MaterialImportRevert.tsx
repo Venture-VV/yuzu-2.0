@@ -81,7 +81,7 @@ export function RevertDialog({ target, onClose, onDone }: { target: MaterialImpo
         type: 'erp_import',
         url: url!,
         body: { clientKey: key, digest: p.digest },
-        summary: `退回全部覆盖 · ${target.fileName}`,
+        summary: `退回物料导入 · ${target.fileName}`,
         staffName: session.staff.displayName,
         staffId: session.staff.id,
       });
@@ -106,7 +106,7 @@ export function RevertDialog({ target, onClose, onDone }: { target: MaterialImpo
     <Dialog
       open={target !== null}
       onClose={busy ? () => {} : onClose}
-      title="退回这次全部覆盖？"
+      title="退回这次导入？"
       description={target && `${target.fileName} · ${target.createdByName} · ${formatDateTime(target.createdAt)}`}
       width="max-w-3xl"
       footer={

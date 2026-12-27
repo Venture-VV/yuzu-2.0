@@ -88,7 +88,7 @@ import {
 } from './material-import-format';
 import { findFormulaErrors, markFormulaErrors, sayFormulaErrors, sayQuoteFormulaErrors, sumFormulaErrors } from './material-import-formulas';
 import { markSameRows, missingSkuColumns, nextFreeSerial, readSkuLine, type SkuCategory, type SkuRefs } from './material-import-sku';
-import { latestReplaceSql, registerMaterialImportRevertRoutes, takeSnapshot, type StoredRevert } from './material-import-revert';
+import { latestRevertibleSql, registerMaterialImportRevertRoutes, takeSnapshot, type StoredRevert } from './material-import-revert';
 import { materialImportTemplate } from './material-import-template';
 
 const FileFields = sheetFile(200).extend({
@@ -807,7 +807,7 @@ export async function getMaterialImport(db: Db, importId: number, listLimit = In
     }[]
   >`
     SELECT i.id, i.file_name, i.row_count, i.result, i.repeat_no, s.display_name AS created_by_name, i.created_at,
-           i.id = ${latestReplaceSql(db)} AS latest, n.import_id IS NOT NULL AS has_snapshot, v.result AS revert, vs.display_name AS reverted_by_name, v.created_at AS reverted_at
+           i.id = ${latestRevertibleSql(db)} AS latest, n.import_id IS NOT NULL AS has_snapshot, v.result AS revert, vs.display_name AS reverted_by_name, v.created_at AS reverted_at
     FROM erp_imports i JOIN staff s ON s.id = i.created_by
     LEFT JOIN material_import_snapshots n ON n.import_id = i.id LEFT JOIN material_import_reverts v ON v.import_id = i.id LEFT JOIN staff vs ON vs.id = v.created_by
     WHERE i.id = ${importId} AND i.kind IN ('materials', 'materials_replace')`;
@@ -834,7 +834,7 @@ export async function getMaterialImport(db: Db, importId: number, listLimit = In
     createdByName: row.createdByName,
     createdAt: row.createdAt,
     revert: row.revert && { ...row.revert, createdByName: row.revertedByName!, createdAt: row.revertedAt!, keptCount: row.revert.kept.length, kept: row.revert.kept.slice(0, listLimit) },
-    ...revertState(r.mode === 'replace' && !row.revert, row.hasSnapshot, !!row.latest),
+    ...revertState(!row.revert && (row.hasSnapshot || r.mode === 'replace'), row.hasSnapshot, !!row.latest),
   };
 }
 
@@ -842,7 +842,7 @@ export async function getMaterialImport(db: Db, importId: number, listLimit = In
 function revertState(ask: boolean, hasSnapshot: boolean, latest: boolean): Pick<MaterialImportResult, 'canRevert' | 'revertBlocked'> {
   if (!ask) return { canRevert: false, revertBlocked: null };
   if (!hasSnapshot) return { canRevert: false, revertBlocked: '那时还没有退回功能，没留底，退不了' };
-  return latest ? { canRevert: true, revertBlocked: null } : { canRevert: false, revertBlocked: '后面还有一次全部覆盖，先退那次' };
+  return latest ? { canRevert: true, revertBlocked: null } : { canRevert: false, revertBlocked: '后面还有一次导入没退，先退那次' };
 }
 
 export async function listMaterialImports(db: Db): Promise<MaterialImportResult[]> {
@@ -1032,16 +1032,9 @@ export async function applyMaterialImport(deps: Deps, raw: unknown, actor: Actor
     // 导入记录只追加，结果要在建完物料后一次写进去：先取好记录编号，物料记着它，最后再写导入记录（物料到导入记录的外键推迟到提交时核对，迁移 791）
     const [seq] = await tx<{ id: number }[]>`SELECT nextval(pg_get_serial_sequence('erp_imports', 'id'))::bigint AS id`;
     const importId = Number(seq!.id);
-    // 全部覆盖改之前先留底，导错了能退回（店主 2026-12-27，ES85，material-import-revert.ts）
+    // 改已有物料的导入（追加以外）改之前先留底，导错了能退回（店主 2026-12-27，ES85，material-import-revert.ts）
     const deactivatedIds = p.deactivate.map((m) => Number(m.id));
-    const saveSnapshot =
-      mode === 'replace'
-        ? await takeSnapshot(
-            tx,
-            p.updates.map((u) => u.id),
-            deactivatedIds,
-          )
-        : null;
+    const saveSnapshot = mode === 'append' ? null : await takeSnapshot(tx, p.seenIds, deactivatedIds);
     if (deactivatedIds.length) await tx`UPDATE materials SET active = false, updated_at = now() WHERE id = ANY(${deactivatedIds}::bigint[])`;
     await updateRows(tx, p.updates);
     const done = await insertRows(tx, p.ready, importId);

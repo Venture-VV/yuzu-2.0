@@ -224,7 +224,7 @@ test('退回全部覆盖', async ({ step }) => {
     const list = await ok<MaterialImportResult[]>(get(IMPORTS));
     expect(list.slice(0, 2).map((h) => [h.id, h.canRevert, h.revertBlocked])).toEqual([
       [b.id, true, null],
-      [a.id, false, '后面还有一次全部覆盖，先退那次'],
+      [a.id, false, '后面还有一次导入没退，先退那次'],
     ]);
     expect(errCode(await get(`${IMPORTS}/${a.id}/revert`))).toBe('REVERT_NOT_LATEST');
 

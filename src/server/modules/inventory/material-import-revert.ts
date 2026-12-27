@@ -1,6 +1,6 @@
 // 「SKU 物料信息导入」的全部覆盖能退回（店主 2026-12-27「这里的全部覆盖太危险了，能不能加一个退回上一个版本或回撤的功能」，
 // docs/ERP_V11.md 第 4.8 节，ES85–ES91，迁移 1162）。
-//   · 每次全部覆盖在同一个事务里留一份底：真有变化的物料改之前、改之后的资料，和停用了哪几样（takeSnapshot，material-import.ts 调）；
+//   · 每次全部覆盖（追加以外的方式都算）在同一个事务里留一份底：真有变化的物料改之前、改之后的资料，和停用了哪几样（takeSnapshot，material-import.ts 调）；
 //   · 退回 = 停用的重新启用、改过的改回原样、那次新建的停用（档案不删）、一并提交的报价退回草稿；先看一遍再退；
 //   · 只退那次导入动过、之后没人再动过的：一项一项和「改之后」比，后来又改过的不动；新建的已经用上了（出入库、单据、配方……）不停用；
 //   · 只能退最近一次没退过的全部覆盖，退完再退前一次；一次导入只能退一次，退回也留记录、写审计。
@@ -90,12 +90,16 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 /** 归了小类的，文字分类跟着小类走（小类后来改了名不算有人改过这样物料） */
 const sameField = (k: Field, a: Snap, b: Snap) => (k === 'category' && a.categoryId !== null && a.categoryId === b.categoryId) || same(a[k], b[k]);
 
-/** 全部覆盖留底：改之前调一次，拿到的函数在改完、写了导入记录以后再调（都在导入那个事务里，物料已经锁住） */
-export async function takeSnapshot(tx: Tx, updatedIds: readonly number[], deactivatedIds: readonly number[]) {
-  const before = await readSnaps(tx, updatedIds);
+/**
+ * 留底：改之前调一次，拿到的函数在改完、写了导入记录以后再调（都在导入那个事务里，物料已经锁住）。
+ * ids 给导入时读到的全部物料：改前改后各读一遍、只留真变了的，不管导入改的是哪几项都漏不掉；停用的只记编号
+ */
+export async function takeSnapshot(tx: Tx, ids: readonly number[], deactivatedIds: readonly number[]) {
+  const off = new Set(deactivatedIds.map(Number));
+  const watched = ids.map(Number).filter((id) => !off.has(id));
+  const before = await readSnaps(tx, watched);
   return async (importId: number) => {
-    const now = new Map((await readSnaps(tx, updatedIds)).map((m) => [Number(m.id), m]));
-    // 照原样又写了一遍的不用留：一份表改几样再导，几千样里真变的没几样
+    const now = new Map((await readSnaps(tx, watched)).map((m) => [Number(m.id), m]));
     const changed = before.map((b) => ({ before: b, after: now.get(Number(b.id))! })).filter((x) => !same(x.before, x.after));
     await tx`
       INSERT INTO material_import_snapshots (import_id, before_rows, after_rows, deactivated_ids)
@@ -103,9 +107,9 @@ export async function takeSnapshot(tx: Tx, updatedIds: readonly number[], deacti
   };
 }
 
-/** 最近一次没退过的全部覆盖：只有它能退 */
-export const latestReplaceSql = (db: Db) => db`
-  (SELECT max(x.id) FROM erp_imports x WHERE x.kind = 'materials_replace' AND NOT EXISTS (SELECT 1 FROM material_import_reverts v WHERE v.import_id = x.id))`;
+/** 最近一次留了底、还没退过的导入：只有它能退 */
+export const latestRevertibleSql = (db: Db) => db`
+  (SELECT max(x.import_id) FROM material_import_snapshots x WHERE NOT EXISTS (SELECT 1 FROM material_import_reverts v WHERE v.import_id = x.import_id))`;
 
 interface Target {
   id: number;
@@ -120,17 +124,17 @@ interface Target {
 
 async function loadTarget(db: Db, importId: number): Promise<Target> {
   const [head] = await db<{ kind: string; fileName: string; createdByName: string; createdAt: string; revertedAt: string | null; latest: boolean; quoteSkuIds: number[] | null }[]>`
-    SELECT i.kind, i.file_name, s.display_name AS created_by_name, i.created_at, v.created_at AS reverted_at, i.id = ${latestReplaceSql(db)} AS latest,
+    SELECT i.kind, i.file_name, s.display_name AS created_by_name, i.created_at, v.created_at AS reverted_at, i.id = ${latestRevertibleSql(db)} AS latest,
            i.result -> 'quoteSkuIds' AS quote_sku_ids
     FROM erp_imports i JOIN staff s ON s.id = i.created_by LEFT JOIN material_import_reverts v ON v.import_id = i.id
     WHERE i.id = ${importId} AND i.kind IN ('materials', 'materials_replace')`;
   if (!head) throw notFound('导入记录不存在');
-  if (head.kind !== 'materials_replace') throw conflict('REVERT_NOT_REPLACE', '只有「全部覆盖」的导入能退回');
+  if (head.kind !== 'materials_replace') throw conflict('REVERT_NOT_REPLACE', '「追加」的导入不能退回');
   if (head.revertedAt) throw conflict('REVERT_DONE', '这次导入已经退回过了，请刷新后再看');
-  if (!head.latest) throw conflict('REVERT_NOT_LATEST', '后面还有一次全部覆盖没退：先退后面那次，再退这一次');
   const [snap] = await db<{ beforeRows: Snap[]; afterRows: Snap[]; deactivatedIds: number[] }[]>`
     SELECT before_rows, after_rows, deactivated_ids FROM material_import_snapshots WHERE import_id = ${importId}`;
   if (!snap) throw conflict('REVERT_NO_SNAPSHOT', '这次导入时系统还没有退回功能，没留下原来的资料，退不了');
+  if (!head.latest) throw conflict('REVERT_NOT_LATEST', '后面还有一次导入没退：先退后面那次，再退这一次');
   return {
     id: importId,
     fileName: head.fileName,
