@@ -160,7 +160,12 @@ export function FillDialog({ item, onClose }: { item: Material | null; onClose: 
         />
         {way === 'new' ? (
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="小类" htmlFor="f-cat" className="sm:col-span-2" hint={own === item.code ? `编码 ${item.code} 就是这个小类的，不用换` : `保存后编码换成这个小类的 8 位编码，${item.code} 照样搜得到`}>
+            <Field
+              label="小类"
+              htmlFor="f-cat"
+              className="sm:col-span-2"
+              hint={own === item.code ? `编码 ${item.code} 就是这个小类的，不用换` : `保存后编码换成这个小类的 8 位编码，${item.code} 照样搜得到`}
+            >
               <CategoryPicker
                 id="f-cat"
                 categories={categories.data?.rows ?? []}

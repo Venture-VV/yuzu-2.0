@@ -46,9 +46,7 @@ interface Row {
   images: number;
 }
 
-const INFO = '建档大类 建档小类 库存单位 采购单位 采购换算 领用单位 领用换算 参考采购价 品牌 商品条码 管理类型 启用状态 管理效期 保质期（天） 安全库存 默认供应商 库位 备注'.split(
-  ' ',
-);
+const INFO = '建档大类 建档小类 库存单位 采购单位 采购换算 领用单位 领用换算 参考采购价 品牌 商品条码 管理类型 启用状态 管理效期 保质期（天） 安全库存 默认供应商 库位 备注'.split(' ');
 const COLUMNS: Record<MaterialExportKind, string[]> = {
   all: ['SKU编码', '商品名称', '规格型号', ...INFO, EXPORTED_IMAGE_COUNT, ...SKU_SHEET_IMAGES],
   'no-image': ['SKU编码', '商品名称', '规格型号', ...SKU_SHEET_IMAGES, ...INFO],

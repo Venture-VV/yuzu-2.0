@@ -1,7 +1,16 @@
 // SKU 上的归类与管法：新增 / 编辑 SKU 里的几格、勾选几样批量改小类、名称相近的提醒、财务与库管点开一样时的小窗（只有自己能改的几项）。
 import { useState, type ReactNode } from 'react';
 import type { Material } from '@shared/inventory';
-import { DEFAULT_MANAGE_MODE, MANAGE_MODE_HINTS, MANAGE_MODE_LABELS, MANAGE_MODES, ownCodeIn, type ManageMode, type MaterialCategory, type MaterialCategoryOpResult } from '@shared/material-categories';
+import {
+  DEFAULT_MANAGE_MODE,
+  MANAGE_MODE_HINTS,
+  MANAGE_MODE_LABELS,
+  MANAGE_MODES,
+  ownCodeIn,
+  type ManageMode,
+  type MaterialCategory,
+  type MaterialCategoryOpResult,
+} from '@shared/material-categories';
 import type { SimilarMaterial } from '@shared/material-similar';
 import { ApiError } from '../../../lib/api';
 import { useCan } from '../../../lib/session';
@@ -138,8 +147,7 @@ export function BatchClassifyButton({ picked, onDone }: { picked: readonly numbe
       summary: `${picked.length} 样 SKU 归到 ${cat.code} ${cat.name}`,
     });
     if (r.status === 'error') return;
-    if (r.status === 'ok')
-      toast({ tone: 'success', title: `${r.result.materials} 样已归到「${cat.name}」`, body: r.result.recoded ? `${r.result.recoded} 样换了编码，旧编码照样搜得到` : undefined });
+    if (r.status === 'ok') toast({ tone: 'success', title: `${r.result.materials} 样已归到「${cat.name}」`, body: r.result.recoded ? `${r.result.recoded} 样换了编码，旧编码照样搜得到` : undefined });
     setOpen(false);
     onDone();
   };

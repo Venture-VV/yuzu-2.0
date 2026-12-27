@@ -90,7 +90,12 @@ export const categoryCodes = async (db: Db): Promise<ReadonlySet<string>> => new
  * 改完小类以后的编码（店主 2026-12-27「修改分类就生成新的SKU编码」）：换了小类、或点了换编码的，用这个小类的编码——
  * 自己在这个小类用过的拿回来，没有就发新号；小类没动的照旧。category 要先锁住（numbering）
  */
-export async function codeAfterClassify(tx: Tx, before: { code: string; formerCodes: string[]; categoryId: number | null }, category: LockedCategory | null | undefined, recode: boolean): Promise<string> {
+export async function codeAfterClassify(
+  tx: Tx,
+  before: { code: string; formerCodes: string[]; categoryId: number | null },
+  category: LockedCategory | null | undefined,
+  recode: boolean,
+): Promise<string> {
   if (!category || (!recode && Number(before.categoryId) === category.id)) return before.code;
   return ownCodeIn(before, category.code) ?? (await nextMaterialCode(tx, category));
 }

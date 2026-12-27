@@ -145,6 +145,15 @@ describe('改小类与编码', () => {
     expect((await put(finance, `${url(m.id)}/classify`, { categoryId: a.id })).body).toMatchObject({ code: m.code, formerCodes: [moved.body.code], categoryId: a.id });
     expect((await put(finance, `${url(m.id)}/classify`, { categoryId: b.id })).body).toMatchObject({ code: moved.body.code, formerCodes: [m.code] });
   });
+  it('只改管法、不带小类的不动编码；换了编码，库存和流水还是原来那样东西的', async () => {
+    const [a, b] = [await cat('0407'), await cat('0907')];
+    const m = (await post(buyer, '/api/inventory/materials', sku({ categoryId: a.id }))).body as Material;
+    await ctx.sql`UPDATE materials SET stock_milli = 5000 WHERE id = ${m.id}`;
+    expect((await put(finance, `/api/inventory/materials/${m.id}/classify`, { manageMode: 'durable' })).body).toMatchObject({ code: m.code, manageMode: 'durable' });
+    // 页面明说不换编码的（升级前打开的旧页面）也照换
+    expect((await put(buyer, `/api/inventory/materials/${m.id}`, { ...(await get(m.id)), categoryId: b.id, recode: false })).status).toBe(200);
+    expect(await get(m.id)).toMatchObject({ code: expect.stringMatching(/^0907\d{4}$/), stockMilli: 5000, formerCodes: [m.code] });
+  });
   it('系统编的编码不能手工改；页面打开以后别人换过小类的，晚到的保存被拒，换好的小类和编码不会被改回去', async () => {
     const [a, b] = [await cat('0407'), await cat('0907')];
     const m = (await post(buyer, '/api/inventory/materials', sku({ categoryId: a.id }))).body as Material;

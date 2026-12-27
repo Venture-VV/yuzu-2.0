@@ -743,7 +743,7 @@ async function plan(db: Db, f: PlanInput, mode: MaterialImportMode, overwriteOld
       const code = codeFor(t, l);
       // 早就换成八位新编码的，不再记「新编号待确认」
       if (l.pendingCode && code !== l.code) l.patch.note = dropPendingNote(l.patch.note ?? '') || null;
-      if (same.adopts.has(l) && l.code && code !== l.code) warnings.push({ row: l.row, code: l.code, message: `按你选的更新 ${code}「${t.name}」；它的编码已经发过，不改成表里的 ${l.code}` });
+      if (same.adopts.has(l) && l.code && code !== l.code) warnings.push({ row: l.row, code: l.code, message: `按你选的更新 ${t.code}「${t.name}」；编码由系统编，不用表里的 ${l.code}` });
       const u: Upd = { row: l.row, id: t.id, code, name: l.name, from: code === t.code ? null : t.code, patch: l.patch, perInventoryUnit: scm, numberIn: l.numberIn };
       picture(l, t, code, l.name);
       // 按表更新只写真改了的：导出来只动了几样，别的几千样不算更新
