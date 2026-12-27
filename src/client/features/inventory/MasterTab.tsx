@@ -10,6 +10,7 @@ import {
   REPLENISH_MODE_LABELS,
   REPLENISH_MODES,
   hasPendingCode,
+  seesPrices,
   type Material,
   type ReconcileCycle,
   type ReplenishMode,
@@ -47,6 +48,7 @@ import { SupplierBankSection } from './SupplierBank';
 import { profileForm, profilePayload, SupplierProfileFields, SupplierProfileSummary } from './SupplierProfileFields';
 import { usePurchaseRules } from '../purchasing/queries';
 import { MaterialImagesSection, MaterialShopPending, MaterialShopToolbar } from './MaterialExtras';
+import { lacksPhoto, matchesPhoto, MaterialExportButton, MaterialPhotoDialog, MaterialThumb, type PhotoFilter } from './MaterialPhotos';
 import { BatchClassifyButton, classifyForm, ClassifyFields, MaterialPartsDialog, similarOf, SimilarNotice, type ClassifyForm } from './categories/MaterialClassify';
 import { useCategoryWrite, useMaterialCategories } from './categories/useCategories';
 import { FillDialog } from './old-stock/FillDialog';
@@ -54,11 +56,12 @@ import { isIssuedCode, MANAGE_MODE_LABELS } from '@shared/material-categories';
 import { skuProblems } from '@shared/material-rules';
 import type { SimilarMaterial } from '@shared/material-similar';
 import { ErpPendingPanel } from '../../components/ErpPendingPanel';
+import { SupplierSelect } from '../../components/ItemPicker';
 import { matchesMaterial } from './inputs';
 import { CategoryCascader } from './CategoryCascader';
-import { categoryTree, inCategory, materialsInView, validPick, type CategoryPick } from './materialCategories';
+import { categoryTree, inCategory, inRefPriceFilter, materialsInView, validPick, type CategoryPick, type RefPriceFilter } from './materialCategories';
 import { SupplierShopSection, useShopQuoteAccess, useShopSupplierRows } from '../shop/SupplierShopSection';
-import { DialogActions, RowOptions, TextField, MoneyField } from './formParts';
+import { DialogActions, TextField, MoneyField } from './formParts';
 import { SearchBox } from './listParts';
 import { useRun } from './useRun';
 import { fileBase64 } from './fileBase64';
@@ -132,8 +135,17 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
   const [filling, setFilling] = useState<Material | null>(null);
   const fillCount = pool.filter((m) => m.infoPending).length;
   const fillOn = fillOnly && fillCount > 0;
-  const filtered = !!q.trim() || !!cat || pendingOn || fillOn || inactiveOn;
-  const list = pool.filter((m) => inCategory(m.category, cat) && (!pendingOn || hasPendingCode(m.note)) && (!fillOn || m.infoPending) && matchesMaterial(m, q));
+  // 有没有商品图（店主 2026-12-27）：筛出没图的，照着去补
+  const [photo, setPhoto] = useState<PhotoFilter>('all');
+  const [viewing, setViewing] = useState<Material | null>(null);
+  // 按参考价筛（店主 2026-12-27，ES69）：还没设参考价的单独筛出来补。件数跟着选的分类算；看不到单价的人那一列都是空的，不给这个下拉
+  const pricesShown = seesPrices(can);
+  const [priceFilter, setPriceFilter] = useState<RefPriceFilter>('');
+  const inCat = pool.filter((m) => inCategory(m.category, cat));
+  const unsetCount = inCat.filter((m) => inRefPriceFilter(m, 'unset')).length;
+  const filtered = !!q.trim() || !!cat || pendingOn || fillOn || inactiveOn || !!priceFilter || photo !== 'all';
+  const list = inCat.filter((m) => (!pendingOn || hasPendingCode(m.note)) && (!fillOn || m.infoPending) && inRefPriceFilter(m, priceFilter) && matchesPhoto(m, photo) && matchesMaterial(m, q));
+  const allPriced = priceFilter === 'unset' && unsetCount === 0;
   const custom = useCustomListValues(
     'material',
     list.map((m) => m.id),
@@ -168,6 +180,34 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
           <option value="active">在用（{(materials.data ?? []).length - inactiveCount}）</option>
           <option value="inactive">已停用（{inactiveCount}）</option>
         </Select>
+        {pricesShown && (
+          <Select
+            value={priceFilter}
+            onChange={(e) => setPriceFilter(e.target.value as RefPriceFilter)}
+            fullWidth={false}
+            aria-label="按参考价筛选"
+            className="h-9! w-44 text-[13px] font-semibold"
+            disabled={!materials.data}
+            data-testid="material-price-filter"
+          >
+            <option value="">参考价不限</option>
+            <option value="unset">未设参考价（{unsetCount}）</option>
+            <option value="set">已设参考价（{inCat.length - unsetCount}）</option>
+          </Select>
+        )}
+        <Select
+          value={photo}
+          onChange={(e) => setPhoto(e.target.value as PhotoFilter)}
+          fullWidth={false}
+          aria-label="按有没有商品图筛选"
+          className="h-9! w-40 text-[13px] font-semibold"
+          disabled={!materials.data}
+          data-testid="material-photo-filter"
+        >
+          <option value="all">商品图不限</option>
+          <option value="without">没有图（{inCat.filter(lacksPhoto).length}）</option>
+          <option value="with">有图（{inCat.filter((m) => m.coverImageId !== null).length}）</option>
+        </Select>
         {pendingCount > 0 && (
           <button
             type="button"
@@ -196,29 +236,31 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
             待补资料 {fillCount}
           </button>
         )}
-        {/* 自动外边距把后面的按钮推到右边：多出来的宽度先给搜索框（flex-1 会和它对半分，提示字放不下） */}
-        <span className="ml-auto" />
-        {classifies && <BatchClassifyButton picked={picked} onDone={() => setPicked([])} />}
-        <MaterialShopToolbar />
-        {editable && (
-          <Link
-            to="/inventory/materials/import"
-            className="tap relative flex h-9 items-center gap-1.5 rounded-md border border-line-strong bg-card px-3 text-[13px] font-bold text-ink-2 hover:border-ink-3 hover:text-ink"
-            data-testid="material-import-link"
-          >
-            <Upload className="size-4" />
-            SKU 物料信息导入
-          </Link>
-        )}
-        {editable && (
-          <Button size="sm" variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditing('new')}>
-            新增物料
-          </Button>
-        )}
+        {/* 操作按钮一组靠右：一行放不下时整组换到下一行，不会单掉一个。用自动外边距，多出来的宽度先给搜索框（flex-1 会和它对半分，提示字放不下） */}
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {classifies && <BatchClassifyButton picked={picked} onDone={() => setPicked([])} />}
+          <MaterialShopToolbar />
+          {editable && <MaterialExportButton materials={materials.data} />}
+          {editable && (
+            <Link
+              to="/inventory/materials/import"
+              className="tap relative flex h-9 items-center gap-1.5 rounded-md border border-line-strong bg-card px-3 text-[13px] font-bold text-ink-2 hover:border-ink-3 hover:text-ink"
+              data-testid="material-import-link"
+            >
+              <Upload className="size-4" />
+              SKU 物料信息导入
+            </Link>
+          )}
+          {editable && (
+            <Button size="sm" variant="primary" className="h-9" icon={<Plus className="size-4" />} onClick={() => setEditing('new')}>
+              新增物料
+            </Button>
+          )}
+        </div>
       </div>
       <DataTable
         onPage
-        tableClassName="min-w-[860px]"
+        tableClassName="min-w-[920px]"
         rows={materials.data && list}
         failed={!!materials.error}
         failedTitle={materials.error ? errorMessage(materials.error) : undefined}
@@ -226,8 +268,16 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
         retrying={materials.isFetching}
         rowKey={(m) => m.id}
         onRowClick={editable || partly ? (m) => setEditing(m) : undefined}
-        empty={filtered ? '没有符合条件的物品' : inactiveCount > 0 ? '没有在用的物品' : '还没有物品资料'}
-        emptyDescription={filtered ? '换个分类或关键词再找。' : inactiveCount > 0 ? '停用的在状态筛选「已停用」里看。' : '先建立首批试点物料：明确名称、规格、库存单位与采购包装换算。'}
+        empty={allPriced ? '参考价都设好了' : filtered ? '没有符合条件的物品' : inactiveCount > 0 ? '没有在用的物品' : '还没有物品资料'}
+        emptyDescription={
+          allPriced
+            ? '这里没有还没设参考价的物品。'
+            : filtered
+              ? '换个分类或关键词再找。'
+              : inactiveCount > 0
+                ? '停用的在状态筛选「已停用」里看。'
+                : '先建立首批试点物料：明确名称、规格、库存单位与采购包装换算。'
+        }
         emptyAction={
           filtered ? (
             <Button
@@ -238,6 +288,8 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
                 setPendingOnly(false);
                 setFillOnly(false);
                 setStatus('active');
+                setPriceFilter('');
+                setPhoto('all');
               }}
               data-testid="material-filter-clear"
             >
@@ -267,6 +319,7 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
                 },
               ]
             : []),
+          { key: 'photo', header: '商品图', headerClassName: 'w-[64px]', cell: (m) => <MaterialThumb material={m} onOpen={setViewing} /> },
           { key: 'code', header: 'SKU 编码', headerClassName: 'w-[64px]', cellClassName: 'num font-semibold text-ink-3', cell: (m) => m.code },
           {
             key: 'name',
@@ -381,6 +434,7 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
           },
         ]}
       />
+      <MaterialPhotoDialog material={viewing} onClose={() => setViewing(null)} />
       <FillDialog item={filling} onClose={() => setFilling(null)} />
       <MaterialPartsDialog material={partly && editing !== 'new' ? editing : null} onClose={() => setEditing(null)} />
       <MaterialDialog
@@ -663,10 +717,7 @@ export function MaterialDialog({
 
         <MoneyField label={`参考价（元/${form.purchaseUnit || '采购单位'}）`} id="m-price" value={form.price} onValue={(v) => set({ price: v })} fieldClassName="sm:col-span-3" />
         <Field label="常用供应商" htmlFor="m-sup" className="sm:col-span-3">
-          <Select id="m-sup" value={form.supplierId} onChange={(e) => set({ supplierId: e.target.value })}>
-            <option value="">不指定</option>
-            <RowOptions rows={suppliers.data} />
-          </Select>
+          <SupplierSelect id="m-sup" value={form.supplierId} items={suppliers.data} onChange={(id) => set({ supplierId: id ? String(id) : '' })} emptyText="不指定" testId="material-supplier" />
         </Field>
         {/* 补货方式（迁移 161）在前：它管下面两个提醒用不用 */}
         <Field label="补货方式" className="sm:col-span-6" hint={REPLENISH_MODE_LABELS[form.replenishMode].hint}>

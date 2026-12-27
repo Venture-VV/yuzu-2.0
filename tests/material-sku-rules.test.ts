@@ -1,7 +1,7 @@
 // 新建和导入按门店《SKU 录入》表的必填选填核对（店主 2026-12-26「新建和导入时需要严格按照里面必填和选填的规则来，如果不对需要提醒」，ES57–ES64，迁移 1153，docs/ERP_V11.md 第 4.4 节）。
 // 拦的是：缺了必填的还建得出来；换算、效期对不上没人说；没有单独一栏的几列丢了；
 // 旧编码的同一样另建一份；升级前已经建好的，原样重提反而被新规则挡住。
-// 编号由系统来（店主 2026-12-27「改成自动接号」「流水号不按表格的走，不是必填项」，ES69）：照表里的流水号编、没填就不让导、
+// 编号由系统来（店主 2026-12-27「改成自动接号」「流水号不按表格的走，不是必填项」，ES79）：照表里的流水号编、没填就不让导、
 // 有问题的行占了号、几个人同时建撞了号或少建了一样，都算错。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -314,6 +314,11 @@ describe('按《SKU 录入》表导入', () => {
       [7, await next(2)],
     ]);
     expect(p.sameNames).toMatchObject([{ row: 6, code: '', matches: [{ code: a.code }] }]);
+    for (const [row, owner] of [
+      [5, '先来的二'],
+      [7, '换过编码的'],
+    ] as const)
+      expect(said(p.warnings, row)).toContain(`是「${owner}`);
   });
   it('改好的表再导一次：没写编码的按名称规格认出来问，选「同一样」不另建、不占号', async () => {
     expect((await apply(book([line('再导一样'), line('再导缺项', { 规格型号: null })]))).body.import).toMatchObject({ createdCount: 1, numberedCount: 1 });
@@ -331,8 +336,8 @@ describe('按《SKU 录入》表导入', () => {
   it('已有的旧编码那一样：选「同一样」就换成系统编的新编码、按表补齐，不另建；八位新编码的不改', async () => {
     const id = await old('0410009001', '旧编码水桶');
     await ctx.sql`UPDATE materials SET stock_milli = 0, brand = '' WHERE id = ${id}`;
-    // 表里写着它的旧编码也一样问，不当成「已有、跳过」
-    const f = book([line('旧编码水桶', { SKU编码: '0410009001', 规格型号: '20 L', 参考采购价: 12, 品牌: '示例牌' }), line('好拖把')]);
+    // 编码照表里的流水号拼出来的（和它的旧编码对不上）：照名称规格问
+    const f = book([line('旧编码水桶', { SKU编码: '09070990', 规格型号: '20 L', 参考采购价: 12, 品牌: '示例牌' }), line('好拖把')]);
     const p = await preview(f);
     expect(p.sameNames).toMatchObject([{ row: 4, matches: [{ code: '0410009001' }] }]);
     expect(p.ready.map((r) => r.row)).toEqual([5]);
@@ -417,7 +422,7 @@ describe('按《SKU 录入》表导入', () => {
   });
 });
 
-describe('系统接着编号（ES69）', () => {
+describe('系统接着编号（ES79）', () => {
   it('几个小类各接各的号，停用的、换掉的旧编码都算用过；带报价的，报价编码跟着新编码', async () => {
     await ctx.sql`INSERT INTO suppliers (code, name) VALUES ('NO-S1', '编号供应商')`;
     await old('08020007', '停用的耗材', { active: false });

@@ -23,6 +23,7 @@ export function SameNames({ preview, picks, busy, onPick }: { preview: MaterialI
   const list = preview.sameNames;
   const left = sameLeft(list, picks);
   const single = left.filter((x) => x.matches.length === 1);
+  const gone = preview.mode === 'replace' ? '，原来那样表里没有的话会停用' : '';
   return (
     <div className="space-y-3 rounded-lg border border-yuzu/50 bg-yuzu-soft/40 p-4" data-testid="material-import-same">
       <div className="space-y-1">
@@ -36,8 +37,8 @@ export function SameNames({ preview, picks, busy, onPick }: { preview: MaterialI
               ? '同一样：不新建。原来那样还是旧编码的，换成系统编的新编码、按这一行补齐资料，库存和单据跟着它；已经是八位新编码的不改。不是同一样：另外编号新建一样，库存分开记。'
               : '同一样：这一行不新建，原来那样不改。不是同一样：照表里的编码新建一样，库存分开记。'
             : preview.format === 'sku'
-              ? '同一样：不新建，把原来那样按这一行更新，库存跟着它；还是旧编码的换成系统编的新编码（表里另有一行已经对上它的，这一行就不导入）。不是同一样：另外编号新建，原来那样表里没有的话会停用。'
-              : '同一样：不新建，把原来那样按这一行更新、改成表里的编码，库存跟着它（表里另有一行已经对上它的，这一行就不导入）。不是同一样：照建，原来那样表里没有的话会停用。'}
+              ? `同一样：不新建，把原来那样按这一行更新，库存跟着它；还是旧编码的换成系统编的新编码（表里另有一行已经对上它的，这一行就不导入）。不是同一样：另外编号新建${gone}。`
+              : `同一样：不新建，把原来那样按这一行更新、改成表里的编码，库存跟着它（表里另有一行已经对上它的，这一行就不导入）。不是同一样：照建${gone}。`}
         </p>
       </div>
       {left.length > 0 && (

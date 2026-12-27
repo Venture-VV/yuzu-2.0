@@ -2,7 +2,9 @@
 // 照门店《SKU 录入》表「录入示例」写的规则和它「录入检查」那一列的公式。新建 SKU 的页面、接口、按这份表导入共用同一份。
 // 修改已有的不拦：以前建的没有领用单位。旧货入库先录后补，也不走这里（docs/OLD_STOCK.md）。
 
-/** 《SKU 录入》表的列：必填的表里都要有，每一行都要填。没有「流水号」：编码由系统按小类接着编，不按表格的（店主 2026-12-27，ES69） */
+import type { ManageMode } from './material-categories';
+
+/** 《SKU 录入》表的列：必填的表里都要有，每一行都要填。没有「流水号」：编码由系统按小类接着编，不按表格的（店主 2026-12-27，ES79） */
 export const SKU_SHEET_REQUIRED = ['商品名称', '规格型号', '建档大类', '建档小类', '库存单位', '采购单位', '采购换算', '领用单位', '领用换算'] as const;
 /** 选填的；后面几样系统没有单独一栏，导入时记进备注 */
 export const SKU_SHEET_OPTIONAL = [
@@ -24,6 +26,23 @@ export const SKU_SHEET_OPTIONAL = [
   '会计科目',
   '备注',
 ] as const;
+
+/** 表里放商品图的几列（WPS「嵌入单元格」的图）；一样物料最多 6 张，和 SHOP_MAX_MATERIAL_IMAGES 一样 */
+export const SKU_SHEET_IMAGES = ['商品图1（封面）', '商品图2', '商品图3', '商品图4', '商品图5', '商品图6'] as const;
+/** 这一列放的是不是商品图：表头带「图」字，或写的是照片 */
+export const isImageHeader = (h: string) => /图|照片|相片/.test(h) && !/图片说明|备注/.test(h);
+/** 管法在《SKU 录入》表「管理类型」里怎么写 */
+export const MANAGE_MODE_SHEET_NAMES: Record<ManageMode, string> = { consume: '消耗品', linen: '周转用品', durable: '耐用工具', goods: '零售商品' };
+
+/**
+ * SKU 维护的两种导出（店主 2026-12-27：两样都要、是两个功能，也都不是「批量导入商品图」的模板）：
+ * all 在用的 SKU 全部资料，改完按「按表更新」导回来；no-image 还没有商品图的物料，补上图再导回来
+ */
+export const MATERIAL_EXPORTS = {
+  all: { path: '/api/inventory/material-exports/all', file: 'SKU物料信息' },
+  'no-image': { path: '/api/inventory/material-exports/no-image', file: '未有商品图物料信息' },
+} as const;
+export type MaterialExportKind = keyof typeof MATERIAL_EXPORTS;
 
 export interface SkuUnits {
   inventoryUnit: string;

@@ -30,7 +30,7 @@ export interface FormulaErrors {
 
 export function findFormulaErrors(sheet: Pick<Sheet, 'header' | 'rows'>, fmt: MaterialSheetFormat, quoteMode: boolean): FormulaErrors {
   const reads = new Map<number, string[]>();
-  // 《SKU 录入》表的编码、流水号多半是公式，系统不按它们编号（ES69）：坏了不管
+  // 《SKU 录入》表的编码、流水号多半是公式，系统不按它们编号（ES79）：坏了不管
   const unread = (name: string) => (!quoteMode && QUOTE.has(name)) || (fmt.kind === 'sku' && (name === '编码' || name === '流水号'));
   for (const [name, i] of fmt.col) if (!unread(name)) reads.set(i, [...(reads.get(i) ?? []), name]);
   const byRow: FormulaErrors['byRow'] = new Map();
